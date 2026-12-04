@@ -208,6 +208,19 @@ fn isTripletCovarianceUsable(first: vec3f, second: vec3f) -> bool {
 }
 `;
 
+// Share the projection and packing expressions without changing the emitted decoder shader.
+const SPLAT_TRIPLET_PROJECTION_WGSL = /* wgsl */ `// GASP keeps the first edge and uses the perpendicular component of the second.
+      // The double cross evaluates the projection without subtracting a parallel vector.
+      let firstDirection = firstEdge / getMaximumSplatTripletComponent(firstEdge);
+      let perpendicularEdge = cross(cross(firstDirection, secondEdge), firstDirection)
+        / dot(firstDirection, firstDirection);`;
+
+const SPLAT_TRIPLET_COVARIANCE_WORDS_WGSL = /* wgsl */ `let firstWords = bitcast<vec3u>(firstEdge.x * firstEdge
+        + perpendicularEdge.x * perpendicularEdge);
+      let secondWords = bitcast<vec3u>(vec3f(
+        firstEdge.y * firstEdge.yz + perpendicularEdge.y * perpendicularEdge.yz,
+        firstEdge.z * firstEdge.z + perpendicularEdge.z * perpendicularEdge.z));`;
+
 export function getSplatFromTripletBody(hasMask: boolean): string {
   return /* wgsl */ `
 let pointsIndex = tripletPositionsOffset + 9u * index;
@@ -231,16 +244,8 @@ if (included) {
     let plane = getSplatTripletPlane(firstEdge, secondEdge);
     code = plane.code;
     if (code == SPLAT_TRIPLET_VALID) {
-      // GASP keeps the first edge and uses the perpendicular component of the second.
-      // The double cross evaluates the projection without subtracting a parallel vector.
-      let firstDirection = firstEdge / getMaximumSplatTripletComponent(firstEdge);
-      let perpendicularEdge = cross(cross(firstDirection, secondEdge), firstDirection)
-        / dot(firstDirection, firstDirection);
-      let firstWords = bitcast<vec3u>(firstEdge.x * firstEdge
-        + perpendicularEdge.x * perpendicularEdge);
-      let secondWords = bitcast<vec3u>(vec3f(
-        firstEdge.y * firstEdge.yz + perpendicularEdge.y * perpendicularEdge.yz,
-        firstEdge.z * firstEdge.z + perpendicularEdge.z * perpendicularEdge.z));
+      ${SPLAT_TRIPLET_PROJECTION_WGSL}
+      ${SPLAT_TRIPLET_COVARIANCE_WORDS_WGSL}
       if (isTripletCovarianceUsable(bitcast<vec3f>(firstWords), bitcast<vec3f>(secondWords))) {
         centre = first;
         normal = plane.normal;
@@ -261,4 +266,133 @@ ${writeTripletVector('outputPositions', 'positionIndex', 'centre')}
 ${writeTripletVector('outputNormals', 'normalIndex', 'normal')}
 ${writeTripletVector('outputCovariance', 'covarianceIndex', 'covarianceFirst')}
 ${writeTripletVector('outputCovariance', '(covarianceIndex + 3u)', 'covarianceSecond')}`;
+}
+
+export const SPLAT_TRIPLET_MOTION_WGSL = /* wgsl */ `
+${SPLAT_FROM_TRIPLET_WGSL}
+
+const SPLAT_TRIPLET_MOTION_CENTRE_VALID: u32 = 1u;
+const SPLAT_TRIPLET_MOTION_AXES_VALID: u32 = 2u;
+const SPLAT_TRIPLET_MOTION_DEGENERATE: u32 = 4u;
+const SPLAT_TRIPLET_MOTION_INVALID: u32 = 8u;
+
+struct SplatTripletMotionFrame {
+  firstAxis: vec3f,
+  secondAxis: vec3f,
+  code: u32,
+}
+
+struct SplatTripletMotion {
+  centreDisplacement: vec3f,
+  firstAxisChange: vec3f,
+  secondAxisChange: vec3f,
+  rowStatus: u32,
+}
+
+fn wouldSplatTripletComponentOverflow(first: f32, second: f32) -> bool {
+  let firstWord = bitcast<u32>(first);
+  let secondWord = bitcast<u32>(second);
+  let firstMagnitude = firstWord & 0x7fffffffu;
+  let secondMagnitude = secondWord & 0x7fffffffu;
+  let larger = max(firstMagnitude, secondMagnitude);
+  if (larger < 0x7f000000u || ((firstWord ^ secondWord) & 0x80000000u) == 0u) {
+    return false;
+  }
+  // In the top binade the remaining headroom to MAX(f32) is an exact multiple of 2^104.
+  // Reject exact results beyond MAX(f32), where rounding up could produce infinity.
+  let headroom = f32(0x7f7fffffu - larger) * 0x1p104f;
+  return min(firstMagnitude, secondMagnitude) > bitcast<u32>(headroom);
+}
+
+fn wouldSplatTripletDifferenceOverflow(first: vec3f, second: vec3f) -> bool {
+  return wouldSplatTripletComponentOverflow(first.x, second.x)
+    || wouldSplatTripletComponentOverflow(first.y, second.y)
+    || wouldSplatTripletComponentOverflow(first.z, second.z);
+}
+
+fn getSplatTripletReferenceFrame(centre: vec3f, firstPoint: vec3f, secondPoint: vec3f)
+    -> SplatTripletMotionFrame {
+  var frame = SplatTripletMotionFrame(vec3f(0.0), vec3f(0.0), SPLAT_TRIPLET_INVALID);
+  if (!isSplatTripletFinitePoint(centre) || !isSplatTripletFinitePoint(firstPoint)
+      || !isSplatTripletFinitePoint(secondPoint)
+      || wouldSplatTripletDifferenceOverflow(firstPoint, centre)
+      || wouldSplatTripletDifferenceOverflow(secondPoint, centre)) {
+    return frame;
+  }
+  let firstEdge = firstPoint - centre;
+  let secondEdge = secondPoint - centre;
+  let plane = getSplatTripletPlane(firstEdge, secondEdge);
+  if (plane.code == SPLAT_TRIPLET_DEGENERATE) {
+    frame.code = SPLAT_TRIPLET_DEGENERATE;
+  } else if (plane.code == SPLAT_TRIPLET_VALID) {
+      ${SPLAT_TRIPLET_PROJECTION_WGSL}
+      ${SPLAT_TRIPLET_COVARIANCE_WORDS_WGSL}
+    if (isTripletCovarianceUsable(bitcast<vec3f>(firstWords), bitcast<vec3f>(secondWords))) {
+      frame = SplatTripletMotionFrame(firstEdge, perpendicularEdge, SPLAT_TRIPLET_VALID);
+    }
+  }
+  return frame;
+}
+
+fn measureSplatTripletMotion(deformedCode: u32, deformedCentre: vec3f, firstPoint: vec3f,
+    secondPoint: vec3f, originalCentre: vec3f, original: SplatTripletMotionFrame)
+    -> SplatTripletMotion {
+  let zero = vec3f(0.0);
+  let invalidMotion = SplatTripletMotion(zero, zero, zero, SPLAT_TRIPLET_MOTION_INVALID);
+  if (original.code == SPLAT_TRIPLET_INVALID
+      || wouldSplatTripletDifferenceOverflow(deformedCentre, originalCentre)) {
+    return invalidMotion;
+  }
+  let displacement = deformedCentre - originalCentre;
+  if (deformedCode == SPLAT_TRIPLET_DEGENERATE || original.code == SPLAT_TRIPLET_DEGENERATE) {
+    return SplatTripletMotion(displacement, zero, zero,
+      SPLAT_TRIPLET_MOTION_CENTRE_VALID | SPLAT_TRIPLET_MOTION_DEGENERATE);
+  }
+  let firstEdge = firstPoint - deformedCentre;
+  let secondEdge = secondPoint - deformedCentre;
+  ${SPLAT_TRIPLET_PROJECTION_WGSL}
+  // The projection has at most the second edge's norm, so the bounded axis differences fit.
+  return SplatTripletMotion(displacement, firstEdge - original.firstAxis,
+    perpendicularEdge - original.secondAxis,
+    SPLAT_TRIPLET_MOTION_CENTRE_VALID | SPLAT_TRIPLET_MOTION_AXES_VALID);
+}
+`;
+
+export function getSplatTripletMotionBody(
+  hasTripletMask: boolean,
+  hasReferenceMask: boolean
+): string {
+  const tripletIncluded = hasTripletMask ? 'tripletMask[tripletMaskOffset + index] != 0u' : 'true';
+  const referenceIncluded = hasReferenceMask
+    ? 'referenceMask[referenceMaskOffset + index] != 0u'
+    : 'true';
+  return /* wgsl */ `
+let pointsIndex = tripletPositionsOffset + 9u * index;
+let referenceIndex = referencePositionsOffset + 9u * index;
+let motionIndex = motionVectorsOffset + 9u * index;
+let motionStatusIndex = motionRowStatusOffset + index;
+var motion = SplatTripletMotion(vec3f(0.0), vec3f(0.0), vec3f(0.0), 0u);
+if (${tripletIncluded} && ${referenceIncluded}) {
+  motion.rowStatus = SPLAT_TRIPLET_MOTION_INVALID;
+  if (motionRowStatus[motionStatusIndex] != 0u) {
+    let deformedCode = select(
+      select(SPLAT_TRIPLET_INVALID, SPLAT_TRIPLET_DEGENERATE,
+        deformedDegenerate[deformedDegenerateOffset + index] != 0u),
+      SPLAT_TRIPLET_VALID, deformedValidity[deformedValidityOffset + index] != 0u);
+    let deformedCentre = ${readTripletVector('tripletPositions', 'pointsIndex')};
+    let originalCentre = ${readTripletVector('referencePositions', 'referenceIndex')};
+    if (deformedCode != SPLAT_TRIPLET_INVALID) {
+      let original = getSplatTripletReferenceFrame(originalCentre,
+        ${readTripletVector('referencePositions', '(referenceIndex + 3u)')},
+        ${readTripletVector('referencePositions', '(referenceIndex + 6u)')});
+      motion = measureSplatTripletMotion(deformedCode, deformedCentre,
+        ${readTripletVector('tripletPositions', '(pointsIndex + 3u)')},
+        ${readTripletVector('tripletPositions', '(pointsIndex + 6u)')}, originalCentre, original);
+    }
+  }
+}
+motionRowStatus[motionStatusIndex] = motion.rowStatus;
+${writeTripletVector('motionVectors', 'motionIndex', 'motion.centreDisplacement')}
+${writeTripletVector('motionVectors', '(motionIndex + 3u)', 'motion.firstAxisChange')}
+${writeTripletVector('motionVectors', '(motionIndex + 6u)', 'motion.secondAxisChange')}`;
 }

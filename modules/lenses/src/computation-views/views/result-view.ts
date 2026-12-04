@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  createCaptureValueInterpreter,
   isUnknownCaptureValue,
   getInterpretedCaptureValue,
   isUncertifiedRasterJoinCapture
@@ -229,13 +230,21 @@ function buildPanel(capture: GPUComputationCapture, context: ViewContext): Resul
     panel.notes.push('unknown — raster join assignments are uncertified for this graph and frame');
   if (palette === 'nom' && values) {
     const frequencies = new Map<number, number>();
-    const finalValues =
-      geometry?.kind === 'points' && geometry.countCapture !== undefined
-        ? points.map(
-            (_, index) => getCaptureValue(values, getCaptureFirstKey(capture) + index) ?? NaN
-          )
-        : (getFinalStateCapture(context.record, values.name)?.values ?? values.values);
-    for (const value of Array.from(finalValues)) {
+    const countLimited = geometry?.kind === 'points' && geometry.countCapture !== undefined;
+    const frequencyCapture =
+      countLimited || (values.geometry?.kind === 'raster' && values.geometry.validityCapture)
+        ? values
+        : (getFinalStateCapture(context.record, values.name) ?? values);
+    const {interpret} = createCaptureValueInterpreter(context.record, frequencyCapture);
+    const firstKey = getCaptureFirstKey(countLimited ? capture : frequencyCapture);
+    const components = frequencyCapture.components ?? 1;
+    const length = countLimited ? points.length : frequencyCapture.values.length;
+    for (let index = 0; index < length; index++) {
+      const key = firstKey + (countLimited ? index : Math.floor(index / components));
+      const stored = countLimited
+        ? (getCaptureValue(frequencyCapture, key) ?? NaN)
+        : frequencyCapture.values[index];
+      const value = interpret(stored, key);
       if (Number.isFinite(value)) frequencies.set(value, (frequencies.get(value) ?? 0) + 1);
     }
     panel.categories = [...frequencies.keys()];
@@ -765,7 +774,7 @@ function drawMark(
   const interpreted =
     value === undefined
       ? value
-      : getInterpretedCaptureValue(context.record, panel.values ?? panel.capture, value);
+      : getInterpretedCaptureValue(context.record, panel.values ?? panel.capture, value, key);
   const style = getMarkStyle(panel, shape, interpreted, model, role);
   const provenance = provenanceMarkAttributes(
     getCaptureProvenance(panel.values ?? panel.capture),
@@ -912,22 +921,23 @@ function drawPanel(
     const [left, firstEdge] = project(placement.columns(0), placement.rows(0));
     const [right, lastEdge] = project(placement.columns(columns), placement.rows(rows));
     if (!highlightOnly) {
+      const interpreter = createCaptureValueInterpreter(context.record, panel.capture);
       marks.push(
         renderRasterImage({
           columns,
           rows,
           limit: model.thumbnail ? 64 : model.frames.length ? 96 : 160,
-          valueAt: key =>
-            getInterpretedCaptureValue(
-              context.record,
-              panel.capture,
-              getCaptureValue(panel.capture, key) ?? NaN
-            ),
+          valueAt: key => interpreter.interpret(getCaptureValue(panel.capture, key) ?? NaN, key),
           categorical: panel.palette === 'nom',
           flipRows: firstEdge > lastEdge,
           colorFor: value => String(getMarkStyle(panel, 'cell', value, model)['fill']),
           attributes: {
-            ...getMarkStyle(panel, 'cell', 0, model),
+            ...getMarkStyle(
+              panel,
+              'cell',
+              geometry.validityCapture === undefined ? 0 : (panel.categories?.[0] ?? 0),
+              model
+            ),
             x: left,
             y: Math.min(firstEdge, lastEdge),
             width: right - left,
@@ -1363,7 +1373,7 @@ function formatCaptureEntity(
   const components = capture.components ?? 1;
   const index = (key - getCaptureFirstKey(capture)) * components;
   return Array.from({length: components}, (_, component) =>
-    isUnknownCaptureValue(context.record, capture, Number(capture.values[index + component]))
+    isUnknownCaptureValue(context.record, capture, Number(capture.values[index + component]), key)
       ? 'unknown'
       : formatValue(Number(capture.values[index + component]))
   ).join(', ');
@@ -1726,6 +1736,7 @@ export function renderResultView(model: ResultViewModel, context: ViewContext): 
     'section',
     {class: 'lens-view lens-result-view'},
     figure,
+    model.thumbnail ? null : renderSelectedRasterValue(model.output, context),
     model.grammar === 'geometry' &&
       !model.thumbnail &&
       model.panels.some(panel => !panel.geometry && panel.role !== 'context')
@@ -1740,6 +1751,25 @@ export function renderResultView(model: ResultViewModel, context: ViewContext): 
           notes.length ? h('p', {class: 'cv-note'}, notes.join(' · ')) : null
         ]
   );
+}
+
+function renderSelectedRasterValue(panel: ResultPanel, context: ViewContext) {
+  const {capture, geometry} = panel;
+  const key = getPinnedEntity(context);
+  if (
+    geometry?.kind !== 'raster' ||
+    geometry.validityCapture === undefined ||
+    key === undefined ||
+    capture.keySpace !== getDatumKeySpace(context)
+  )
+    return null;
+  const value = getCaptureValue(capture, key);
+  if (value === undefined) return null;
+  const label =
+    isUnknownCaptureValue(context.record, capture, value, key) || !Number.isFinite(value)
+      ? 'No data'
+      : [formatValue(value), geometry.valueUnit].filter(Boolean).join(' ');
+  return h('p', {class: 'cv-selected-value'}, `${capture.name}, cell ${key}: ${label}`);
 }
 
 /** Public native-geometry result rung for tagged input and output captures. */

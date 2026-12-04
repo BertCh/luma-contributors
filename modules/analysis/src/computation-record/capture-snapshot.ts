@@ -59,6 +59,8 @@ export function snapshotCaptureGeometry(
         'frameId',
         'crs',
         'shape',
+        'validityCapture',
+        'valueUnit',
         'coordinateModel',
         'cellSize',
         'unit',

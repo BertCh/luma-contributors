@@ -3,6 +3,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  GPUMeshExpansion,
+  GPUMeshWeld,
+  GPU_MESH_CONVERSION_MAXIMUM_TRIANGLES,
+  GPU_MESH_CONVERSION_MAXIMUM_VERTICES,
+  GPU_MESH_WELD_PARAMETER_LENGTH,
   GPUSplatToMesh,
   GPU_SPLAT_TO_MESH_MAXIMUM_TRIANGLES,
   GPU_SPLAT_TO_MESH_PARAMETER_LENGTH,
@@ -55,6 +60,105 @@ export function createSplatMeshAuditProps({view}: KernelAuditContext): GPUSplatT
 
 /** Maximal mesh declaration and one case just above each implemented shape cap. */
 export const SPLAT_MESH_CASES: KernelAuditCase[] = [
+  {
+    exportName: 'GPUMeshWeld',
+    name: 'maximum triangle and vertex capacities, radix sort and all supplied status ports',
+    build(context) {
+      const {view} = context;
+      const faceCapacity = GPU_MESH_CONVERSION_MAXIMUM_TRIANGLES;
+      const vertexCapacity = GPU_MESH_CONVERSION_MAXIMUM_VERTICES;
+      const word = () => view('uint32', 1);
+      const contributor = context.construct(GPUMeshWeld, {
+        input: {
+          positions: view('float32x3', 3 * faceCapacity),
+          status: {
+            count: word(),
+            requiredCount: word(),
+            overflow: word(),
+            complete: word(),
+            candidateOverflow: word(),
+            unresolvedCount: word(),
+            precisionCullCount: word(),
+            approximation: word()
+          }
+        },
+        frame: {id: 'mesh-audit', axes: ['x', 'y', 'z'], units: ['m', 'm', 'm']},
+        parameters: view('float32', GPU_MESH_WELD_PARAMETER_LENGTH),
+        output: {
+          positions: view('float32x3', vertexCapacity),
+          triangles: view('uint32x3', faceCapacity),
+          vertexSourceRows: view('uint32', vertexCapacity),
+          triangleSourceRows: view('uint32', faceCapacity),
+          status: {
+            count: word(),
+            requiredCount: word(),
+            overflow: word(),
+            complete: word(),
+            vertexCount: word(),
+            requiredVertexCount: word(),
+            invalidCount: word(),
+            approximation: word()
+          }
+        }
+      });
+      context.graph.add(contributor);
+      const nodeCount = getDeclaredNodes(context).length;
+      if (nodeCount > contributor.estimatedCommandNodeCount) {
+        throw new Error(
+          `${contributor.id} declared ${nodeCount} nodes, estimated at most ${contributor.estimatedCommandNodeCount}`
+        );
+      }
+    }
+  },
+  {
+    exportName: 'GPUMeshExpansion',
+    name: 'maximum triangle and vertex capacities with smoothing status',
+    build(context) {
+      const {view} = context;
+      const faceCapacity = GPU_MESH_CONVERSION_MAXIMUM_TRIANGLES;
+      const vertexCapacity = GPU_MESH_CONVERSION_MAXIMUM_VERTICES;
+      const word = () => view('uint32', 1);
+      const contributor = context.construct(GPUMeshExpansion, {
+        input: {
+          frame: {id: 'mesh-audit', axes: ['x', 'y', 'z'], units: ['m', 'm', 'm']},
+          positions: view('float32x3', vertexCapacity),
+          triangles: view('uint32x3', faceCapacity),
+          normals: view('float32x3', vertexCapacity),
+          vertexSourceRows: view('uint32', vertexCapacity),
+          triangleSourceRows: view('uint32', faceCapacity),
+          status: {
+            count: word(),
+            requiredCount: word(),
+            overflow: word(),
+            complete: word(),
+            vertexCount: word(),
+            requiredVertexCount: word(),
+            iterationCount: word(),
+            converged: word(),
+            iterationLimitReached: word()
+          }
+        },
+        output: {
+          positions: view('float32x3', 3 * faceCapacity),
+          triangleSourceRows: view('uint32', faceCapacity),
+          status: {
+            count: word(),
+            requiredCount: word(),
+            overflow: word(),
+            complete: word(),
+            invalidCount: word()
+          }
+        }
+      });
+      context.graph.add(contributor);
+      const nodeCount = getDeclaredNodes(context).length;
+      if (nodeCount > contributor.estimatedCommandNodeCount) {
+        throw new Error(
+          `${contributor.id} declared ${nodeCount} nodes, estimated at most ${contributor.estimatedCommandNodeCount}`
+        );
+      }
+    }
+  },
   {
     exportName: 'GPUSplatToMesh',
     name: 'maximum axis, voxel volume and triangle capacity',

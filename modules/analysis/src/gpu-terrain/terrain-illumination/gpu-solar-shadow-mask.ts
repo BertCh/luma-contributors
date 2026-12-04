@@ -18,6 +18,7 @@ import {
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import {TERRAIN_INCIDENCE_WGSL} from '../../analysis-core/kernels/terrain-incidence-wgsl';
 import {
   captureGraphCommandNodes,
   validateGraphViewsBelongToGraph
@@ -319,7 +320,8 @@ export class GPUSolarShadowMask implements GPUCommandNodeProducer {
         bindings,
         invocationCount: pixelCount,
         declarations: `${TERRAIN_ILLUMINATION_WGSL_CONSTANTS}
-${getTerrainSolarVisibilityWGSL(this.horizonFormat, 'horizon', directionCount)}`,
+${getTerrainSolarVisibilityWGSL(this.horizonFormat, 'horizon', directionCount)}
+${TERRAIN_INCIDENCE_WGSL}`,
         body: `let azimuthDegrees = settings[settingsOffset];
   let altitudeDegrees = settings[settingsOffset + 1u];
   let radiusDegrees = settings[settingsOffset + 2u];
@@ -336,8 +338,9 @@ ${getTerrainSolarVisibilityWGSL(this.horizonFormat, 'horizon', directionCount)}`
   let altitude = altitudeDegrees * DEGREES_TO_RADIANS;
   var cosIncidence = sin(altitude);
   if (aspect >= 0.0) {
-    cosIncidence = cos(slope) * sin(altitude) +
-      sin(slope) * cos(altitude) * cos(azimuth - aspect * DEGREES_TO_RADIANS);
+    cosIncidence = getTerrainIncidenceCosine(
+      vec2f(sin(slope), cos(slope)), vec2f(sin(altitude), cos(altitude)),
+      cos(azimuth - aspect * DEGREES_TO_RADIANS));
   }
   let ambient = settings[settingsOffset + 4u] * ${props.skyViewFactor ? 'skyView[skyViewOffset + index]' : '1.0'};
   let illumination = ambient + settings[settingsOffset + 3u] * visibility * max(cosIncidence, 0.0);

@@ -1,30 +1,31 @@
 {
-  "recordCount": 430,
+  "recordCount": 439,
   "packs": {
     "gpu-dataframe": 26,
     "gpu-network": 44,
-    "gpu-raster": 54,
-    "gpu-spatial-analysis": 259,
-    "gpu-terrain": 47
+    "gpu-raster": 55,
+    "gpu-spatial-analysis": 262,
+    "gpu-terrain": 47,
+    "splat-analysis": 5
   },
-  "kernels": 40508,
-  "copies": 595,
-  "gatedKernels": 11475,
+  "kernels": 40873,
+  "copies": 607,
+  "gatedKernels": 11593,
   "dependencies": {
-    "raw": 134413,
-    "war": 36035,
-    "waw": 3384
+    "raw": 135445,
+    "war": 36158,
+    "waw": 3392
   },
-  "resourceCount": 26908,
+  "resourceCount": 27433,
   "inventoryKnown": true,
-  "resourceBytes": 521039204,
+  "resourceBytes": 521691160,
   "resourceBytesKind": "lower-bound",
-  "snapshots": 3545,
-  "formulas": 1004,
-  "recordsWithFormulas": 256,
+  "snapshots": 3746,
+  "formulas": 1013,
+  "recordsWithFormulas": 265,
   "kernelsPerRecord": {
     "minimum": 1,
-    "median": 30,
+    "median": 29,
     "maximum": 1029
   },
   "smallest": {
@@ -35,6 +36,6 @@
     "id": "gpu-spatial-analysis.max-p-regions",
     "kernels": 1029
   },
-  "recordBytes": 56097214,
-  "viewModelBytes": 8171760
+  "recordBytes": 57288088,
+  "viewModelBytes": 8378686
 }

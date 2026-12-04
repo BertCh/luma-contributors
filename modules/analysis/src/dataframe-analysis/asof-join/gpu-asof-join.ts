@@ -183,7 +183,12 @@ export class GPUAsOfJoin implements GPUCommandNodeProducer {
       validateViewLength(id, name, view, length);
     }
     if (parameters !== undefined) {
-      validateSinglePackedView(parameters, [wordMode ? 'uint32' : 'float32'], identity, 'parameters');
+      validateSinglePackedView(
+        parameters,
+        [wordMode ? 'uint32' : 'float32'],
+        identity,
+        'parameters'
+      );
       validateViewLength(id, 'parameters', parameters, wordMode ? 2 : 1);
     }
     for (const [name, view, optional] of [
@@ -194,13 +199,7 @@ export class GPUAsOfJoin implements GPUCommandNodeProducer {
     ] as const) {
       if (optional && view === undefined) continue;
       validateSinglePackedView(view!, ['uint32'], identity, name);
-      validateCapacity(
-        id,
-        `${name} length`,
-        view!.length,
-        leftCount,
-        AS_OF_JOIN_MAXIMUM_ROW_COUNT
-      );
+      validateCapacity(id, `${name} length`, view!.length, leftCount, AS_OF_JOIN_MAXIMUM_ROW_COUNT);
     }
     validateSinglePackedView(this.output.status.count, ['uint32'], identity, 'output.status.count');
     validateViewLength(id, 'output.status.count', this.output.status.count, 1);

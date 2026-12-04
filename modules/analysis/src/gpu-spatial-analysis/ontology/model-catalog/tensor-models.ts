@@ -32,20 +32,40 @@ import {NEURAL_TILE_CODEC_MAXIMUM_ITERATIONS} from '../../../raster-analysis/neu
 import type {ModelCatalogDefinitions, ModelPort} from './model-catalog-record';
 
 const DENSE_GRADIENT_OUTPUTS = [
-  {port: 'backward.parameterGradients', dtype: 'float32', shape: 'Gradient in packed parameter order'},
+  {
+    port: 'backward.parameterGradients',
+    dtype: 'float32',
+    shape: 'Gradient in packed parameter order'
+  },
   {port: 'backward.inputGradients', dtype: 'float32', shape: '[batch row, input channel]'}
 ] as const satisfies readonly ModelPort[];
 
 const CODEC_STATUS = [
   {port: 'status.complete', dtype: 'uint32', shape: 'One certificate for the selected codec route'},
-  {port: 'status.approximation', dtype: 'uint32', shape: 'One approximation flag for the codec result'}
+  {
+    port: 'status.approximation',
+    dtype: 'uint32',
+    shape: 'One approximation flag for the codec result'
+  }
 ] as const satisfies readonly ModelPort[];
 
 function describeCodecErrorTable(table: 'tiles' | 'global', rows: string): ModelPort[] {
   return [
-    {port: `error.${table}.metrics`, dtype: 'float32x4', shape: `${rows}. Maximum absolute error, RMSE, PSNR and mean bias`},
-    {port: `error.${table}.counts`, dtype: 'uint32x4', shape: `${rows}. Paired valid, both missing, reference only and reconstruction only counts`},
-    {port: `error.${table}.diagnostics`, dtype: 'uint32x4', shape: `${rows}. Above tolerance count, infinite PSNR flag, validity and numeric failure count`}
+    {
+      port: `error.${table}.metrics`,
+      dtype: 'float32x4',
+      shape: `${rows}. Maximum absolute error, RMSE, PSNR and mean bias`
+    },
+    {
+      port: `error.${table}.counts`,
+      dtype: 'uint32x4',
+      shape: `${rows}. Paired valid, both missing, reference only and reconstruction only counts`
+    },
+    {
+      port: `error.${table}.diagnostics`,
+      dtype: 'uint32x4',
+      shape: `${rows}. Above tolerance count, infinite PSNR flag, validity and numeric failure count`
+    }
   ];
 }
 
@@ -71,13 +91,18 @@ export const CORE_TENSOR_MODELS = {
     routes: {
       externalAdjoint: {
         selector: 'Supply backward.outputGradients alone as the backward signal.',
-        input: [{port: 'backward.outputGradients', dtype: 'float32', shape: '[batch row, output channel]'}],
+        input: [
+          {port: 'backward.outputGradients', dtype: 'float32', shape: '[batch row, output channel]'}
+        ],
         output: DENSE_GRADIENT_OUTPUTS
       },
       supervisedLoss: {
         selector: 'Supply backward.targets and backward.loss (mse or huber).',
         input: [{port: 'backward.targets', dtype: 'float32', shape: '[batch row, output channel]'}],
-        output: [...DENSE_GRADIENT_OUTPUTS, {port: 'backward.meanLoss', dtype: 'float32', shape: 'One supervised mean loss'}]
+        output: [
+          ...DENSE_GRADIENT_OUTPUTS,
+          {port: 'backward.meanLoss', dtype: 'float32', shape: 'One supervised mean loss'}
+        ]
       }
     },
     weights: {
@@ -160,8 +185,7 @@ export const RASTER_TENSOR_MODELS = {
   GPUNeuralCellularAutomaton: {
     task: 'Growing neural cellular automaton inference',
     variants: ['Caller-defined two-layer residual update'],
-    coordinateFrame:
-      'Source raster in pixel coordinates with a zero-padded perception stencil.',
+    coordinateFrame: 'Source raster in pixel coordinates with a zero-padded perception stencil.',
     bands: {},
     input: [
       {
@@ -225,14 +249,22 @@ export const RASTER_TENSOR_MODELS = {
         dtype: 'uint32',
         shape: 'One certificate for the selected route'
       },
-      {port: 'status.approximation', dtype: 'uint32', shape: 'One coordinate-network approximation flag'}
+      {
+        port: 'status.approximation',
+        dtype: 'uint32',
+        shape: 'One coordinate-network approximation flag'
+      }
     ],
     routes: {
       fit: {
         selector: "Set mode to 'fit' and supply batchSize and maximumIterations.",
         input: [
           {port: 'bands', dtype: 'float32', shape: 'One buffer band per target in model order'},
-          {port: 'initialWeights', dtype: 'float32', shape: 'Packed initial model weights and biases'},
+          {
+            port: 'initialWeights',
+            dtype: 'float32',
+            shape: 'Packed initial model weights and biases'
+          },
           {port: 'minibatchParameters', dtype: 'uint32', shape: '[seedLow, seedHigh, epoch]'},
           {port: 'adamParameters', dtype: 'float32', shape: 'Packed optimizer controls'}
         ],
@@ -241,15 +273,29 @@ export const RASTER_TENSOR_MODELS = {
           {port: 'lossHistory', dtype: 'float32', shape: '[maximumIterations + 1]'},
           {port: 'status.iterationCount', dtype: 'uint32', shape: 'One issued update count'},
           {port: 'status.converged', dtype: 'uint32', shape: 'One fit convergence flag'},
-          {port: 'status.iterationLimitReached', dtype: 'uint32', shape: 'One iteration budget flag'},
-          {port: 'status.invalidCount', dtype: 'uint32', shape: 'One scalar, set to one for an unusable fit'}
+          {
+            port: 'status.iterationLimitReached',
+            dtype: 'uint32',
+            shape: 'One iteration budget flag'
+          },
+          {
+            port: 'status.invalidCount',
+            dtype: 'uint32',
+            shape: 'One scalar, set to one for an unusable fit'
+          }
         ]
       },
       decode: {
-        selector: "Set mode to 'decode'. Use the model and coordinate controls associated with the weights.",
+        selector:
+          "Set mode to 'decode'. Use the model and coordinate controls associated with the weights.",
         input: [
           {port: 'weights', dtype: 'float32', shape: 'Packed fitted weights and biases'},
-          {port: 'fitComplete', dtype: 'uint32', shape: 'One upstream fit certificate', optional: true}
+          {
+            port: 'fitComplete',
+            dtype: 'uint32',
+            shape: 'One upstream fit certificate',
+            optional: true
+          }
         ],
         output: [{port: 'values', dtype: 'float32', layout: 'NHWC', shape: '[row, column, band]'}]
       }
@@ -284,45 +330,124 @@ export const RASTER_TENSOR_MODELS = {
       'An invertible planar source affine. Decode resolution may change while keeping the source footprint.',
     bands: {},
     input: [
-      {port: 'denseControls', dtype: 'float32', shape: 'Controls shared between encoding and decoding'},
-      {port: 'frequencies', dtype: 'float32', shape: 'Required basis for Fourier, omitted for SIREN', optional: true}
+      {
+        port: 'denseControls',
+        dtype: 'float32',
+        shape: 'Controls shared between encoding and decoding'
+      },
+      {
+        port: 'frequencies',
+        dtype: 'float32',
+        shape: 'Required basis for Fourier, omitted for SIREN',
+        optional: true
+      }
     ],
     output: CODEC_STATUS,
     routes: {
       encode: {
-        selector: "Set mode to 'encode'. Use the same model and controls for reconstruction and any warm start.",
+        selector:
+          "Set mode to 'encode'. Use the same model and controls for reconstruction and any warm start.",
         input: [
           {port: 'band', dtype: 'float32', shape: 'One source raster band'},
           {port: 'initialWeights', dtype: 'float32', shape: 'Packed initial model weights'},
           {port: 'minibatchParameters', dtype: 'uint32', shape: '[seedLow, seedHigh, epoch]'},
-          {port: 'adamParameters', dtype: 'float32', shape: 'Six packed optimizer words from getGPUAdamStepParameterValues'},
-          {port: 'errorParameters', dtype: 'float32', shape: 'Two packed words from getGPURepresentationErrorReportParameterValues'},
-          {port: 'warmStart.models', dtype: 'uint32', shape: 'Prior-slice models, required for warmStart.kind previous', optional: true}
+          {
+            port: 'adamParameters',
+            dtype: 'float32',
+            shape: 'Six packed optimizer words from getGPUAdamStepParameterValues'
+          },
+          {
+            port: 'errorParameters',
+            dtype: 'float32',
+            shape: 'Two packed words from getGPURepresentationErrorReportParameterValues'
+          },
+          {
+            port: 'warmStart.models',
+            dtype: 'uint32',
+            shape: 'Prior-slice models, required for warmStart.kind previous',
+            optional: true
+          }
         ],
         output: [
-          {port: 'encoded.models', dtype: 'uint32', shape: 'One magnitude header then four int8 weights per word, per tile'},
-          {port: 'encoded.validity', dtype: 'uint32', shape: 'One source validity bit per cell, low bit first'},
+          {
+            port: 'encoded.models',
+            dtype: 'uint32',
+            shape: 'One magnitude header then four int8 weights per word, per tile'
+          },
+          {
+            port: 'encoded.validity',
+            dtype: 'uint32',
+            shape: 'One source validity bit per cell, low bit first'
+          },
           {port: 'reconstruction.values', dtype: 'float32', shape: '[source row, source column]'},
           {port: 'reconstruction.validity', dtype: 'uint32', shape: '[source row, source column]'},
           ...describeCodecErrorTable('tiles', 'One row per source tile'),
           ...describeCodecErrorTable('global', 'One row for the whole grid'),
           {port: 'error.status.complete', dtype: 'uint32', shape: 'One error report certificate'},
-          {port: 'error.status.validity', dtype: 'uint32', shape: 'One flag for paired cells in the completed report'},
-          {port: 'error.status.invalidCount', dtype: 'uint32', shape: 'One count of unpaired cells and numeric failures'},
-          {port: 'status.iterationCount', dtype: 'uint32', shape: 'Maximum updates performed by any tile'},
-          {port: 'status.converged', dtype: 'uint32', shape: 'One convergence flag across nonempty fits'},
-          {port: 'status.iterationLimitReached', dtype: 'uint32', shape: 'One flag for any exhausted usable tile'},
-          {port: 'status.invalidCount', dtype: 'uint32', shape: 'One count of unusable nonempty fits'}
+          {
+            port: 'error.status.validity',
+            dtype: 'uint32',
+            shape: 'One flag for paired cells in the completed report'
+          },
+          {
+            port: 'error.status.invalidCount',
+            dtype: 'uint32',
+            shape: 'One count of unpaired cells and numeric failures'
+          },
+          {
+            port: 'status.iterationCount',
+            dtype: 'uint32',
+            shape: 'Maximum updates performed by any tile'
+          },
+          {
+            port: 'status.converged',
+            dtype: 'uint32',
+            shape: 'One convergence flag across nonempty fits'
+          },
+          {
+            port: 'status.iterationLimitReached',
+            dtype: 'uint32',
+            shape: 'One flag for any exhausted usable tile'
+          },
+          {
+            port: 'status.invalidCount',
+            dtype: 'uint32',
+            shape: 'One count of unusable nonempty fits'
+          }
         ]
       },
       decode: {
-        selector: "Set mode to 'decode'. Optional temporal interpolation requires an upper slice, temporal context and timing parameters.",
+        selector:
+          "Set mode to 'decode'. Optional temporal interpolation requires an upper slice, temporal context and timing parameters.",
         input: [
-          {port: 'encoded.models', dtype: 'uint32', shape: 'One magnitude header then four int8 weights per word, per tile'},
-          {port: 'encoded.validity', dtype: 'uint32', shape: 'One source validity bit per cell, low bit first'},
-          {port: 'temporal.upper.models', dtype: 'uint32', shape: 'Upper slice with the same model layout', optional: true},
-          {port: 'temporal.upper.validity', dtype: 'uint32', shape: 'Upper source validity bitmap', optional: true},
-          {port: 'temporal.parameters', dtype: 'float32', shape: '[lowerTime, upperTime, time] relative ticks', optional: true}
+          {
+            port: 'encoded.models',
+            dtype: 'uint32',
+            shape: 'One magnitude header then four int8 weights per word, per tile'
+          },
+          {
+            port: 'encoded.validity',
+            dtype: 'uint32',
+            shape: 'One source validity bit per cell, low bit first'
+          },
+          {
+            port: 'temporal.upper.models',
+            dtype: 'uint32',
+            shape: 'Upper slice with the same model layout',
+            optional: true
+          },
+          {
+            port: 'temporal.upper.validity',
+            dtype: 'uint32',
+            shape: 'Upper source validity bitmap',
+            optional: true
+          },
+          {
+            port: 'temporal.parameters',
+            dtype: 'float32',
+            shape: '[lowerTime, upperTime, time] relative ticks',
+            optional: true
+          }
         ],
         output: [
           {port: 'values', dtype: 'float32', shape: '[output row, output column]'},

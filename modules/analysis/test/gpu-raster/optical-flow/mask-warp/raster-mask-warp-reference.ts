@@ -42,9 +42,11 @@ export function warpRasterMaskReference(frame: RasterMaskWarpFrame) {
         continue;
       }
       if (
-        (frame.inputComplete ?? 1) !== 1 || (frame.flowComplete ?? 1) !== 1 ||
+        (frame.inputComplete ?? 1) !== 1 ||
+        (frame.flowComplete ?? 1) !== 1 ||
         frame.flowValidity?.[index] === 0
-      ) continue;
+      )
+        continue;
       const horizontal = frame.horizontal[index];
       const vertical = frame.vertical[index];
       if (!Number.isFinite(horizontal) || !Number.isFinite(vertical)) continue;
@@ -56,22 +58,25 @@ export function warpRasterMaskReference(frame: RasterMaskWarpFrame) {
         // Check the closed center domain before computing weights. Even float64 can round
         // the weight of an off-grid tap to zero when the displacement is close to a center.
         if (
-          horizontal < -column || horizontal > width - 1 - column ||
-          vertical < -row || vertical > height - 1 - row
-        ) continue;
+          horizontal < -column ||
+          horizontal > width - 1 - column ||
+          vertical < -row ||
+          vertical > height - 1 - row
+        )
+          continue;
         const firstColumnOffset = Math.floor(horizontal);
         const firstRowOffset = Math.floor(vertical);
         // Accumulate the four tent weights directly as distances to the opposite endpoints.
         for (let rowOffset = 0; rowOffset < 2; rowOffset++) {
-          const rowWeight = rowOffset === 0
-            ? firstRowOffset + 1 - vertical
-            : vertical - firstRowOffset;
+          const rowWeight =
+            rowOffset === 0 ? firstRowOffset + 1 - vertical : vertical - firstRowOffset;
           for (let columnOffset = 0; columnOffset < 2; columnOffset++) {
             const tapColumn = column + firstColumnOffset + columnOffset;
             const tapRow = row + firstRowOffset + rowOffset;
-            const columnWeight = columnOffset === 0
-              ? firstColumnOffset + 1 - horizontal
-              : horizontal - firstColumnOffset;
+            const columnWeight =
+              columnOffset === 0
+                ? firstColumnOffset + 1 - horizontal
+                : horizontal - firstColumnOffset;
             const weight = columnWeight * rowWeight;
             if (weight > 0) value += weight * sourceAt(tapColumn, tapRow);
           }
@@ -139,7 +144,13 @@ export function maskWarpSamplingChecks(): {
         visibility: Uint32Array.of(1, 1),
         sampling: 'nearest'
       },
-      expected: {values: [11, 22], coverage: [1, 1], validity: [1, 1], complete: 1, unresolvedCount: 0}
+      expected: {
+        values: [11, 22],
+        coverage: [1, 1],
+        validity: [1, 1],
+        complete: 1,
+        unresolvedCount: 0
+      }
     },
     {
       name: 'bilinear displacement just beyond the upper center',
@@ -151,7 +162,13 @@ export function maskWarpSamplingChecks(): {
         visibility: Uint32Array.of(1, 1),
         sampling: 'bilinear'
       },
-      expected: {values: [0.25, NaN], coverage: [1, 0], validity: [1, 0], complete: 0, unresolvedCount: 1}
+      expected: {
+        values: [0.25, NaN],
+        coverage: [1, 0],
+        validity: [1, 0],
+        complete: 0,
+        unresolvedCount: 1
+      }
     },
     {
       name: 'bilinear lower-right tap with weight one eighth',

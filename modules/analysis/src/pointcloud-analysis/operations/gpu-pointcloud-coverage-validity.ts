@@ -16,6 +16,9 @@ import {getPointCloudKernelNodes, validatePointCloudPackedViews} from './pointcl
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 
+/** Coverage mask for a canopy height above the finite float32 range. */
+export const GPU_POINT_CLOUD_COVERAGE_CANOPY_OVERFLOW = 4;
+
 /**
  * Convert ground-coverage bit 2 to uint32 seed flags (0 or 1), in the coverage cell-row domain.
  * Writes every row, including zero-elevation ground. Only the caller's single output is needed;
@@ -83,7 +86,7 @@ type GPUPointCloudCoverageValiditySnapshot = Readonly<
   }
 >;
 
-/** Convert coverage bits to per-cell raster validity: surface uses bit 1; terrain/canopy use bit 2.
+/** Convert coverage bits to per-cell raster validity. Canopy requires ground and no overflow.
  * Every output has the coverage row domain. Zero ground elevation remains valid. All rows are written.
  */
 export class GPUPointCloudCoverageValidity implements GPUCommandNodeProducer {
@@ -114,7 +117,11 @@ export class GPUPointCloudCoverageValidity implements GPUCommandNodeProducer {
       length: this.props.coverage.length,
       inputs: {coverage: this.props.coverage},
       outputs: this.props.output,
-      body: 'let coverage = readCoverage(index); writeSurfaceValidity(index, select(0u, 1u, (coverage & 1u) != 0u)); let ground = select(0u, 1u, (coverage & 2u) != 0u); writeTerrainValidity(index, ground); writeCanopyValidity(index, ground);'
+      body: `let flags = readCoverage(index);
+writeSurfaceValidity(index, u32((flags & 1u) != 0u));
+let hasGround = (flags & 2u) != 0u;
+writeTerrainValidity(index, u32(hasGround));
+writeCanopyValidity(index, u32(hasGround && (flags & ${GPU_POINT_CLOUD_COVERAGE_CANOPY_OVERFLOW}u) == 0u));`
     });
   }
 }

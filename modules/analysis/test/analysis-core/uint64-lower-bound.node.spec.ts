@@ -126,7 +126,11 @@ it('shares one assembly across tiled deduplication and ranking while retaining t
     expect(ranks).toHaveLength(6);
     for (const [group, inputs, outputName] of [
       [deduplications, ['keys', 'otherKeys', 'otherCount'], 'owned'],
-      [ranks, ['keys', 'otherKeys', 'otherCount', 'tileCounts', 'otherPrefix', 'otherOwned'], 'rank']
+      [
+        ranks,
+        ['keys', 'otherKeys', 'otherCount', 'tileCounts', 'otherPrefix', 'otherOwned'],
+        'rank'
+      ]
     ] as const) {
       const bindings = [
         ...inputs.map((name, location) => ({

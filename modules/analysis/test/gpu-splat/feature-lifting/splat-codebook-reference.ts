@@ -86,10 +86,7 @@ type Fixture = ReturnType<typeof makeCodebookRetrievalFixture>;
 function isCodebookFixtureVisible(fixture: Fixture, row: number): boolean {
   const weight = fixture.weightSum[row];
   return (
-    fixture.mask[row] !== 0 &&
-    fixture.validity[row] !== 0 &&
-    weight > 0 &&
-    Number.isFinite(weight)
+    fixture.mask[row] !== 0 && fixture.validity[row] !== 0 && weight > 0 && Number.isFinite(weight)
   );
 }
 

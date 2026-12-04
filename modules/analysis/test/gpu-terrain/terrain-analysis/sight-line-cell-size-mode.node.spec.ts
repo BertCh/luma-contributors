@@ -101,10 +101,8 @@ it('sight-line uniform declarations, bodies and variants retain the reviewed val
     expect(kernel).toEqual(captureKernel(kernelCase, {cellSizeMode: 'uniform'}));
     expect(kernel.declarations).not.toContain('getRayGroundCell');
     expect(kernel.body).not.toContain('getRayGroundCell');
-    // The old fingerprints predated the approved finite-height and positive-weight fixes.
-    // Keep full declaration/body fingerprints, and explicitly pin their sampling contracts:
-    // zero-weight corners cannot affect interpolation, and integer lattice hits avoid reciprocal
-    // rounding. These are policy assertions, not values inferred from a GPU readback.
+    // Zero-weight corners cannot affect interpolation, and integer lattice hits avoid reciprocal
+    // rounding. These assertions pin the sampling contract alongside the full fingerprints.
     expect(kernel.declarations).toContain('if (weights.x > 0.0)');
     expect(kernel.declarations).toContain('if (weights.y > 0.0)');
     expect(kernel.declarations).toContain('if (weights.z > 0.0)');
@@ -128,46 +126,48 @@ it('sight-line uniform declarations, bodies and variants retain the reviewed val
       body: hash(kernel.body)
     };
   });
+  // Declaration hashes come from the reviewed R19 baseline (ad6721bf9) with just the shared
+  // finite-value helper refactored. The same binary32 exponent mask now lives in isFiniteValueBits.
   expect(snapshots).toMatchInlineSnapshot(`
     [
       {
         "body": "d538b04ef8326092911ab7933a51084f05afcc4c820e43d336f95167664f036c",
-        "declarations": "bef2d61ccb28243d99fae80f034561b011309221ee1750a7eae0c0fdf4cd54e6",
+        "declarations": "ab0a5165eea60fe4a7cd9485a699ddda2cb82ef3d50d4c01bf1480507ed2bc74",
         "variant": "line-of-sight",
       },
       {
         "body": "7aa5ed301c35ced7447e480e1966ee71b2f3cee85eec4a523ec4ffc107907010",
-        "declarations": "8dd309be100c0624b2f68b114014709c506f44a16d3fa135a050fd5419adef04",
+        "declarations": "27a252ce5e902d47a823e51a3f1979fd9e2149579e26dcbc3d8040436260b3fe",
         "variant": "tolerance",
       },
       {
         "body": "1f807151993f7835a8aafc9795e183f5846865b406269c5b6c7102b29cb150c8",
-        "declarations": "d67ab8863cda2a547872d66d26e69de4d30516754240d63e7f3fab6f645050bb",
+        "declarations": "9af531c31f2f0867ecbfa67ab535697b475a69fd056b7967ba047e6c79fe8019",
         "variant": "pyramid",
       },
       {
         "body": "7aa5ed301c35ced7447e480e1966ee71b2f3cee85eec4a523ec4ffc107907010",
-        "declarations": "d67ab8863cda2a547872d66d26e69de4d30516754240d63e7f3fab6f645050bb",
+        "declarations": "9af531c31f2f0867ecbfa67ab535697b475a69fd056b7967ba047e6c79fe8019",
         "variant": "pyramid",
       },
       {
         "body": "79e8d4029a7f0ff1b1f0619d46413b04cfc5a3a94b539ad222710a2cc79cbadc",
-        "declarations": "bcd5f4ca2b85a0fe4e9e6f2b6696f2b1c9278b1e8e57c836bd8f6074c5dcad28",
+        "declarations": "1e91ae2aae9e549e3e41d4810d6b507d3af9f3d63ca041142f21868f3d9fc77d",
         "variant": "march",
       },
       {
         "body": "79e8d4029a7f0ff1b1f0619d46413b04cfc5a3a94b539ad222710a2cc79cbadc",
-        "declarations": "f3160a287ff86fb419f54fb4b59527f963a55f17fcee1bea56d05b82da319354",
+        "declarations": "07af8b6c84ae2614da94ab4c932b0739fc601892da1d785d21b8ce8ad4b72761",
         "variant": "pyramid",
       },
       {
         "body": "043a29e482c192ac5c1135c8c31879e2055d4bb2999b03dfd1c7a3d7f571ce74",
-        "declarations": "1379cb5be0154fdd50f9c5ca60359a4801af145b55000c8361907657a82506e4",
+        "declarations": "5b5edb717809c835042cf8dff93f04fa5eafe9a2daed53cbb16e7af49cf779dc",
         "variant": "march",
       },
       {
         "body": "043a29e482c192ac5c1135c8c31879e2055d4bb2999b03dfd1c7a3d7f571ce74",
-        "declarations": "2111f055f7291883d91bca636968edf5bb769929125dca1eaa17f72b7c273424",
+        "declarations": "e8f8c30a268df0172c583611a8f50fcd5e93d43ef31b58c356eb547159689c2e",
         "variant": "pyramid",
       },
     ]

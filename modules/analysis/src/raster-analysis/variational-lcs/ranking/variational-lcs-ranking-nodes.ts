@@ -70,7 +70,8 @@ export function getVariationalLCSRankingBindings(
   const {output} = ranking;
   const rankingParameters = read('rankingParameters', ranking.parameters, 'f32');
   const hasSeeds = source.seeds.length > 0;
-  const canPublish = hasSeeds && output.sourceFeatureRows.length > 0 && output.positions.length >= 2;
+  const canPublish =
+    hasSeeds && output.sourceFeatureRows.length > 0 && output.positions.length >= 2;
   return {
     score: hasSeeds
       ? [
@@ -105,10 +106,18 @@ export function preflightVariationalLCSRanking<Parameters>(
   seedCount: number
 ): void {
   validateGPUStorageBindingByteLength(
-    graph.device, id, 'ranking pair scratch', 4 * seedCount ** 2, 'use fewer seeds'
+    graph.device,
+    id,
+    'ranking pair scratch',
+    4 * seedCount ** 2,
+    'use fewer seeds'
   );
   validateGPUStorageBindingByteLength(
-    graph.device, id, 'ranking plan scratch', 4 * getPlanWordCount(seedCount), 'use fewer seeds'
+    graph.device,
+    id,
+    'ranking plan scratch',
+    4 * getPlanWordCount(seedCount),
+    'use fewer seeds'
   );
 }
 
@@ -132,7 +141,12 @@ export function getVariationalLCSRankingNodes<Parameters>(
   const planShape = /* wgsl */ `
 const LINE_CAPACITY: u32 = ${lineCapacity}u;
 const VERTEX_CAPACITY: u32 = ${vertexCapacity}u;`;
-  const plan = createTransientView(graph, `${id}-ranking-plan`, 'uint32', getPlanWordCount(seedCount));
+  const plan = createTransientView(
+    graph,
+    `${id}-ranking-plan`,
+    'uint32',
+    getPlanWordCount(seedCount)
+  );
   const planRead = read('plan', plan, 'u32');
   const planWrite = write('plan', plan, 'u32');
   const nodes: GPUCommandNode<Parameters>[] = [];
@@ -142,8 +156,18 @@ const VERTEX_CAPACITY: u32 = ${vertexCapacity}u;`;
     const seedRows = createTransientView(graph, `${id}-ranking-seeds`, 'uint32', seedCount);
     const issueFlags = createTransientView(graph, `${id}-ranking-issues`, 'uint32', seedCount);
     const sortedKeys = createTransientView(graph, `${id}-ranking-sorted-keys`, 'uint32', seedCount);
-    const sortedSeeds = createTransientView(graph, `${id}-ranking-sorted-seeds`, 'uint32', seedCount);
-    const equivalents = createTransientView(graph, `${id}-ranking-pairs`, 'uint32', seedCount * seedCount);
+    const sortedSeeds = createTransientView(
+      graph,
+      `${id}-ranking-sorted-seeds`,
+      'uint32',
+      seedCount
+    );
+    const equivalents = createTransientView(
+      graph,
+      `${id}-ranking-pairs`,
+      'uint32',
+      seedCount * seedCount
+    );
     const traceRead = read('traceRows', trace.traceRows, 'f32');
     const pointCounts = read('pointCounts', trace.pointCounts, 'u32');
     nodes.push(
@@ -152,8 +176,12 @@ const VERTEX_CAPACITY: u32 = ${vertexCapacity}u;`;
         operation,
         invocationCount: seedCount,
         bindings: [
-          ...bindings.score, traceRead, pointCounts, read('iterationCodes', trace.iterationCodes, 'u32'),
-          write('scoreKeys', scoreKeys, 'u32'), write('seedRows', seedRows, 'u32'),
+          ...bindings.score,
+          traceRead,
+          pointCounts,
+          read('iterationCodes', trace.iterationCodes, 'u32'),
+          write('scoreKeys', scoreKeys, 'u32'),
+          write('seedRows', seedRows, 'u32'),
           write('issueFlags', issueFlags, 'u32')
         ],
         declarations: dimensions + traceShape + RANKING_SCORE_WGSL,
@@ -164,7 +192,10 @@ const VERTEX_CAPACITY: u32 = ${vertexCapacity}u;`;
         operation,
         invocationCount: seedCount * seedCount,
         bindings: [
-          ...bindings.pairs, traceRead, pointCounts, read('scoreKeys', scoreKeys, 'u32'),
+          ...bindings.pairs,
+          traceRead,
+          pointCounts,
+          read('scoreKeys', scoreKeys, 'u32'),
           write('equivalents', equivalents, 'u32')
         ],
         declarations: seedShape + traceShape + RANKING_PAIR_WGSL,
@@ -185,8 +216,12 @@ const VERTEX_CAPACITY: u32 = ${vertexCapacity}u;`;
         // contract-allow: single-invocation optional reference ranking visits at most GPU_VARIATIONAL_LCS_RANKING_MAXIMUM_SEED_COUNT = 128 sorted seeds and compares each with earlier representatives in a precomputed pair table.
         invocationCount: 1,
         bindings: [
-          ...bindings.plan, planWrite, pointCounts, read('sortedKeys', sortedKeys, 'u32'),
-          read('sortedSeeds', sortedSeeds, 'u32'), read('equivalents', equivalents, 'u32'),
+          ...bindings.plan,
+          planWrite,
+          pointCounts,
+          read('sortedKeys', sortedKeys, 'u32'),
+          read('sortedSeeds', sortedSeeds, 'u32'),
+          read('equivalents', equivalents, 'u32'),
           read('issueFlags', issueFlags, 'u32')
         ],
         declarations: seedShape + planShape + RANKING_PARAMETER_WGSL + RANKING_PLAN_WGSL,
@@ -194,24 +229,28 @@ const VERTEX_CAPACITY: u32 = ${vertexCapacity}u;`;
       })
     );
     if (bindings.vertices.length > 0) {
-      nodes.push(createWGSLKernelNode(graph, {
-        id: `${id}-publish-ranked-vertices`,
-        operation,
-        invocationCount: Math.min(seedCount, lineCapacity) * tracePointStride,
-        bindings: [planRead, traceRead, ...bindings.vertices],
-        declarations: traceShape + RANKING_PLAN_WGSL + RANKING_TRACE_WGSL,
-        body: RANKING_PUBLISH_VERTICES_BODY
-      }));
+      nodes.push(
+        createWGSLKernelNode(graph, {
+          id: `${id}-publish-ranked-vertices`,
+          operation,
+          invocationCount: Math.min(seedCount, lineCapacity) * tracePointStride,
+          bindings: [planRead, traceRead, ...bindings.vertices],
+          declarations: traceShape + RANKING_PLAN_WGSL + RANKING_TRACE_WGSL,
+          body: RANKING_PUBLISH_VERTICES_BODY
+        })
+      );
     }
   } else {
-    nodes.push(createWGSLKernelNode(graph, {
-      id: `${id}-select-empty-curves`,
-      operation,
-      invocationCount: 1,
-      bindings: [...bindings.plan, planWrite],
-      declarations: RANKING_PARAMETER_WGSL + RANKING_PLAN_WGSL,
-      body: RANKING_PLAN_EMPTY_BODY
-    }));
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        id: `${id}-select-empty-curves`,
+        operation,
+        invocationCount: 1,
+        bindings: [...bindings.plan, planWrite],
+        declarations: RANKING_PARAMETER_WGSL + RANKING_PLAN_WGSL,
+        body: RANKING_PLAN_EMPTY_BODY
+      })
+    );
   }
   nodes.push(
     createWGSLKernelNode(graph, {
@@ -220,7 +259,8 @@ const VERTEX_CAPACITY: u32 = ${vertexCapacity}u;`;
       invocationCount: bindings.vertices.length > 0 ? Math.min(seedCount, lineCapacity) : 1,
       bindings: [planRead, ...bindings.lines],
       declarations: RANKING_PLAN_WGSL,
-      body: bindings.vertices.length > 0 ? RANKING_PUBLISH_LINES_BODY : 'offsets[offsetsOffset] = 0u;'
+      body:
+        bindings.vertices.length > 0 ? RANKING_PUBLISH_LINES_BODY : 'offsets[offsetsOffset] = 0u;'
     }),
     createWGSLKernelNode(graph, {
       id: `${id}-publish-ranked-cardinality`,

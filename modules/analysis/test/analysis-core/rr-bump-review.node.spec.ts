@@ -320,20 +320,31 @@ it.each([
     callerBounds[2] = 0;
     const nodes = contributor.getCommandNodes(graph);
     expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
-    expect(getParsedKernelSources(nodes).size).toBeGreaterThan(1);
-    const initializer = getGPUCommandNodeKernelSources(nodes).find(kernel =>
-      kernel.source.includes('boundsValues[boundsValuesOffset + index] =')
-    )!;
+    const kernels = getParsedKernelSources(nodes);
+    expect(kernels.size).toBeGreaterThan(1);
+    const keyKernels = kernels.configurations.filter(kernel =>
+      kernel.id.includes('-sums-grid-keys-')
+    );
+    expect(keyKernels).toHaveLength(1);
+    const [keyKernel] = keyKernels;
+    // The exact-key route embeds the bounds. Probe those declarations directly because
+    // WgslExec cannot index a packed dispatch-uniform vector by subscript.
+    const capturedBounds = ['minimumX', 'minimumY', 'maximumX', 'maximumY'].map(name => {
+      const declaration = keyKernel.source.match(new RegExp(`\\blet ${name} = [^;]+;`));
+      expect(declaration, `${name} in the grid-key kernel`).not.toBeNull();
+      return declaration![0];
+    });
+    const probe = `
+@group(0) @binding(0) var<storage, read_write> bounds: array<f32>;
+@compute @workgroup_size(1) fn main() {
+  ${capturedBounds.join('\n  ')}
+  bounds[0] = minimumX; bounds[1] = minimumY;
+  bounds[2] = maximumX; bounds[3] = maximumY;
+}`;
     const bounds = new Float32Array(4).fill(99);
-    const bindings = Object.fromEntries(
-      new WgslReflect(initializer.source).storage.map(binding => [binding.binding, bounds])
-    );
-    new WgslExec(new WgslParser().parse(initializer.source)).dispatchWorkgroups(
-      'main',
-      [1, 1, 1],
-      {0: bindings},
-      {constants: initializer.constants}
-    );
+    new WgslExec(new WgslParser().parse(probe)).dispatchWorkgroups('main', [1, 1, 1], {
+      0: {0: bounds}
+    });
     // Independent binary32 rounding of the four accepted literal bounds.
     expect(Array.from(bounds)).toEqual([-3.0000000054977558e38, 0, 3.0000000054977558e38, 1]);
   } finally {

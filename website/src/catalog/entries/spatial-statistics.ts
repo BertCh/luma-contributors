@@ -353,6 +353,11 @@ graph.add(new GPUHotSpotAnalysis({
         description: 'Statistic, expectation, variance, z and p per requested block.'
       },
       {
+        name: 'status.inputIncomplete',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional flag. One when the supplied weights certificate is zero.'
+      },
+      {
         name: 'joinCounts',
         type: 'GraphDataView<"uint32">',
         description: 'Ordered-pair [BB, BW, WW] join counts.'
@@ -1211,6 +1216,116 @@ graph.add(new GPUSpatialEmpiricalBayesRates({
     lensScenario: 'gpu-spatial-analysis.spatial-empirical-bayes-rates',
     reference: REFERENCE,
     maturity: 'stable'
+  },
+  {
+    id: 'bym2-conditional-mode',
+    symbol: 'GPUBYM2ConditionalMode',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Conditional BYM2 mode',
+    summary: 'Fits the Poisson BYM2 conditional mode at fixed mixing and precision.',
+    explanation:
+      'This dense reference solver uses expected-count offsets and a zero additional intercept on one connected, symmetric CSR graph of 2–16 areas and 1–256 allocated slots. The initialization uses eight storage bindings, and a budget exit can return a finite iterate before convergence. Hyperparameter integration and uncertainty estimates remain open.',
+    dataTypes: {input: ['table', 'spatial-weights'], output: ['table']},
+    useCases: ['model', 'summarize'],
+    domains: ['demographics', 'spatial-statistics'],
+    params: [
+      {
+        name: 'counts',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'Observed counts per area, each at most 16,777,216.'
+      },
+      {
+        name: 'expectedCounts',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Nonnegative finite expected counts. Zero requires zero observed count.'
+      },
+      {
+        name: 'weights',
+        type: "GPUBYM2ConditionalModeProps['weights']",
+        required: true,
+        description: 'Packed symmetric CSR with sorted unique neighbors and no self slots.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Packed mixing [0, 1], precision ≥ 2^-96 and tolerance [1e-6, 1e-2].'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number | undefined',
+        default: '24',
+        description: 'Construction-time Newton update budget from 0 to 64.'
+      },
+      {
+        name: 'output',
+        type: 'GPUBYM2ConditionalModeOutput',
+        required: true,
+        description:
+          'Four packed per-area float32 columns plus uint32 validity and four status words.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'structuredEffects',
+        type: 'GraphDataView<"float32">',
+        description: 'Sum-constrained spatial contribution to each log-relative risk.'
+      },
+      {
+        name: 'unstructuredEffects',
+        type: 'GraphDataView<"float32">',
+        description: 'Independent contribution to each log-relative risk.'
+      },
+      {
+        name: 'logRelativeRisks',
+        type: 'GraphDataView<"float32">',
+        description: 'Sum of the spatial and independent contributions per area.'
+      },
+      {
+        name: 'fittedCounts',
+        type: 'GraphDataView<"float32">',
+        description: 'Expected count times the exponentiated log-relative risk.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One for a finite iterate, including a budget exit.'
+      },
+      {
+        name: 'status',
+        type: 'GPUBYM2ConditionalModeStatus',
+        description: 'Attempted iterations, convergence, budget exit and input loss.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUBYM2ConditionalMode,
+  getGPUBYM2ConditionalModeParameterValues
+} from '${IMPORT_PATH}';
+
+// device, graph, counts, expectedCounts, weights and output are caller-owned.
+const parameterBuffer = new GPUParameterBuffer(device, {
+  id: 'bym2-parameters',
+  format: 'float32',
+  length: 3,
+  values: getGPUBYM2ConditionalModeParameterValues({mixing: 0.5, precision: 2})
+});
+graph.add(new GPUBYM2ConditionalMode({
+  counts, expectedCounts, weights,
+  parameters: parameterBuffer.importToGraph(graph),
+  output
+}));`,
+    preview: {
+      kind: 'spatial-weights',
+      caption: 'Spatial, independent and total log-risk effects on a three-area weighted path.',
+      seed: 517
+    },
+    related: ['spatial-empirical-bayes-rates', 'empirical-bayes-rates'],
+    reference: REFERENCE,
+    maturity: 'experimental'
   },
   // ---------------------------------------------------------------- space-time
   {

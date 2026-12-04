@@ -95,12 +95,13 @@ it.each(['getter', 'proxy'] as const)('group table detects %s-installed writable
       expect(() =>
         captureWritableStatusFields('group-statistics', direct.status, COMPACT_FIELDS)
       ).toThrow(message);
-      expect(() =>
-        new GPUGroupStatistics({
-          keys,
-          columns: [],
-          output: {keys: outputKeys, rowCount, status: caller.status}
-        })
+      expect(
+        () =>
+          new GPUGroupStatistics({
+            keys,
+            columns: [],
+            output: {keys: outputKeys, rowCount, status: caller.status}
+          })
       ).toThrow(message);
       expect(direct.read).toHaveBeenCalledTimes(1);
       expect(caller.read).toHaveBeenCalledTimes(1);
@@ -119,19 +120,20 @@ it('group columns share one captured status for alias validation', () => {
       statistics: ['sum'] as const,
       output: {status, fixedPointSum: createTransientView(graph, `${name}-sum`, 'uint32x2', 1)}
     });
-    expect(() =>
-      new GPUGroupStatistics({
-        keys: createTransientView(graph, 'keys', 'uint32', 3),
-        columns: [column('first'), column('second')],
-        output: {
-          keys: createTransientView(graph, 'output-keys', 'uint32', 1),
-          rowCount: createTransientView(graph, 'row-count', 'uint32', 1),
-          status: {
-            count: createTransientView(graph, 'count', 'uint32', 1),
-            overflow: createTransientView(graph, 'overflow', 'uint32', 1)
+    expect(
+      () =>
+        new GPUGroupStatistics({
+          keys: createTransientView(graph, 'keys', 'uint32', 3),
+          columns: [column('first'), column('second')],
+          output: {
+            keys: createTransientView(graph, 'output-keys', 'uint32', 1),
+            rowCount: createTransientView(graph, 'row-count', 'uint32', 1),
+            status: {
+              count: createTransientView(graph, 'count', 'uint32', 1),
+              overflow: createTransientView(graph, 'overflow', 'uint32', 1)
+            }
           }
-        }
-      })
+        })
     ).toThrow(
       /columns\[0\]\.output\.status\.sumOverflow.*columns\[1\]\.output\.status\.sumOverflow.*overlap/
     );
@@ -158,39 +160,43 @@ it('group columns reject a destination installed between uses of a shared status
       status.sumOverflow = sumOverflow;
       return {status, fixedPointSum: secondSum};
     });
-    expect(() =>
-      new GPUGroupStatistics({
-        keys: createTransientView(graph, 'keys', 'uint32', 3),
-        columns: [
-          {
-            values: createTransientView(graph, 'first-values', 'float32', 3),
-            statistics: ['sum'] as const,
-            output: {status, fixedPointSum: firstSum}
-          },
-          {
-            values: createTransientView(graph, 'second-values', 'float32', 3),
-            statistics: ['sum'] as const,
-            get output() {
-              return secondOutput();
+    expect(
+      () =>
+        new GPUGroupStatistics({
+          keys: createTransientView(graph, 'keys', 'uint32', 3),
+          columns: [
+            {
+              values: createTransientView(graph, 'first-values', 'float32', 3),
+              statistics: ['sum'] as const,
+              output: {status, fixedPointSum: firstSum}
+            },
+            {
+              values: createTransientView(graph, 'second-values', 'float32', 3),
+              statistics: ['sum'] as const,
+              get output() {
+                return secondOutput();
+              }
+            }
+          ],
+          output: {
+            keys: createTransientView(graph, 'output-keys', 'uint32', 1),
+            rowCount: createTransientView(graph, 'row-count', 'uint32', 1),
+            status: {
+              count: createTransientView(graph, 'count', 'uint32', 1),
+              overflow: createTransientView(graph, 'overflow', 'uint32', 1)
             }
           }
-        ],
-        output: {
-          keys: createTransientView(graph, 'output-keys', 'uint32', 1),
-          rowCount: createTransientView(graph, 'row-count', 'uint32', 1),
-          status: {
-            count: createTransientView(graph, 'count', 'uint32', 1),
-            overflow: createTransientView(graph, 'overflow', 'uint32', 1)
-          }
-        }
-      })
+        })
     ).toThrow('group-statistics columns[1].output.status.sumOverflow was added or removed');
     expect(read).toHaveBeenCalledTimes(1);
     expect(secondOutput).toHaveBeenCalledTimes(1);
   });
 });
 
-it.each(['getter', 'proxy'] as const)('HAC captures %s changes in views, names and CPU rows', kind => {
+it.each([
+  'getter',
+  'proxy'
+] as const)('HAC captures %s changes in views, names and CPU rows', kind => {
   withGraph(graph => {
     const completeView = createTransientView(graph, 'complete', 'uint32', 1);
     const viewStatus = mutateOnRead<
@@ -218,32 +224,33 @@ it.each(['getter', 'proxy'] as const)('HAC captures %s changes in views, names a
         }
       );
       expect(
-        () => new Operation({
-          id: 'hac-names',
-          rowCount: 8,
-          predictors: 'predictors',
-          predictorCount: 1,
-          response: 'response',
-          regimes: 'regimes',
-          regimeCount: 2,
-          common: [false, true],
-          robust: {
-            type: 'hac',
-            kernelWeights: {
-              offsets: 'offsets',
-              neighbors: 'neighbors',
-              weights: 'weights',
-              status: named.status
+        () =>
+          new Operation({
+            id: 'hac-names',
+            rowCount: 8,
+            predictors: 'predictors',
+            predictorCount: 1,
+            response: 'response',
+            regimes: 'regimes',
+            regimeCount: 2,
+            common: [false, true],
+            robust: {
+              type: 'hac',
+              kernelWeights: {
+                offsets: 'offsets',
+                neighbors: 'neighbors',
+                weights: 'weights',
+                status: named.status
+              }
+            },
+            output: {
+              coefficients: 'coefficients',
+              covariance: 'covariance',
+              fitted: 'fitted',
+              chow: 'chow',
+              status: 'status'
             }
-          },
-          output: {
-            coefficients: 'coefficients',
-            covariance: 'covariance',
-            fitted: 'fitted',
-            chow: 'chow',
-            status: 'status'
-          }
-        })
+          })
       ).toThrow('hac-names robust.kernelWeights.status.overflow was added or removed');
       expect(named.read).toHaveBeenCalledTimes(1);
     }
@@ -342,7 +349,10 @@ it('HAC snapshots descriptors before the retired-name probe and checks strict ke
   expect(lateKey.read).toHaveBeenCalledTimes(1);
 });
 
-it.each(['getter', 'proxy'] as const)('detects %s changes to an existing prepared status field', kind => {
+it.each([
+  'getter',
+  'proxy'
+] as const)('detects %s changes to an existing prepared status field', kind => {
   withGraph(graph => {
     const count = createTransientView(graph, 'count', 'uint32', 1);
     const overflow = createTransientView(graph, 'overflow', 'uint32', 1);
@@ -422,7 +432,12 @@ it.each([
       tableCapacity: 1,
       before: {positions: createTransientView(graph, 'before', 'float32x2', 1)},
       after: {positions: createTransientView(graph, 'after', 'float32x2', 1)},
-      classBreaksParameters: createTransientView(graph, 'breaks', 'float32', parameterValues.length),
+      classBreaksParameters: createTransientView(
+        graph,
+        'breaks',
+        'float32',
+        parameterValues.length
+      ),
       maximumClassCount: 2,
       methods: ['custom'],
       palette: createTransientView(graph, 'palette', 'uint32', 2),

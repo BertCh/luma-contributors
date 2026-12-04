@@ -77,26 +77,33 @@ describe('dense volume occupancy fusion CPU oracle', () => {
   });
 
   it('assigns a face ray to the upper column and skips cells touched only at a corner', () => {
-    const face = fuseOccupancyOnLattice([3, 2, 1], [
-      {start: [12, 4, 2], endpoint: [4, 4, 2]},
-      {start: [0, 8, 2], endpoint: [12, 8, 2]}
-    ]);
+    const face = fuseOccupancyOnLattice(
+      [3, 2, 1],
+      [
+        {start: [12, 4, 2], endpoint: [4, 4, 2]},
+        {start: [0, 8, 2], endpoint: [12, 8, 2]}
+      ]
+    );
     expect(face.logOdds).toEqual([0, 0, 0, 0, 1024, -512]);
     expect(face.validity).toEqual([0, 0, 0, 0, 1, 1]);
-    const corner = fuseOccupancyOnLattice([3, 3, 3], [
-      {start: [-2, -2, -2], endpoint: [10, 10, 10]}
-    ]);
+    const corner = fuseOccupancyOnLattice(
+      [3, 3, 3],
+      [{start: [-2, -2, -2], endpoint: [10, 10, 10]}]
+    );
     expect(corner.logOdds.filter(Boolean)).toEqual([-512, -512, 1024]);
     expect(corner.validity.flatMap((valid, index) => (valid ? [index] : []))).toEqual([0, 13, 26]);
   });
 
   it('distinguishes a lower-face hit, an upper-face no-hit, and zero-length contact', () => {
-    const frame = fuseOccupancyOnLattice([2, 1, 1], [
-      {start: [-4, 1, 1], endpoint: [0, 1, 1]},
-      {start: [4, 1, 1], endpoint: [8, 1, 1]},
-      {start: [4, 1, 1], endpoint: [4, 1, 1]},
-      {start: [NaN, 1, 1], endpoint: [4, 1, 1], mask: 0}
-    ]);
+    const frame = fuseOccupancyOnLattice(
+      [2, 1, 1],
+      [
+        {start: [-4, 1, 1], endpoint: [0, 1, 1]},
+        {start: [4, 1, 1], endpoint: [8, 1, 1]},
+        {start: [4, 1, 1], endpoint: [4, 1, 1]},
+        {start: [NaN, 1, 1], endpoint: [4, 1, 1], mask: 0}
+      ]
+    );
     expect(frame).toEqual({logOdds: [1024, -512], validity: [1, 1], invalidCount: 1});
   });
 });
@@ -138,7 +145,8 @@ describe('GPUVolumeOccupancyFusion construction', () => {
         })
     ).toThrow(/volume-occupancy-fusion origins must be packed.*float32x3/);
     expect(
-      () => new GPUVolumeOccupancyFusion({...props, origins: view('too-many', 'float32x3', 1048577)})
+      () =>
+        new GPUVolumeOccupancyFusion({...props, origins: view('too-many', 'float32x3', 1048577)})
     ).toThrow('volume-occupancy-fusion origins.length must be at most 1048576');
     expect(
       () => new GPUVolumeOccupancyFusion({...props, endpoints: view('short-ends', 'float32x3', 3)})
@@ -178,7 +186,8 @@ describe('GPUVolumeOccupancyFusion construction', () => {
       'volume-occupancy-fusion output must be given'
     );
     expect(
-      () => new GPUVolumeOccupancyFusion({...props, output: {...output, status: undefined as never}})
+      () =>
+        new GPUVolumeOccupancyFusion({...props, output: {...output, status: undefined as never}})
     ).toThrow('volume-occupancy-fusion output.status must be given');
     expect(
       () =>
@@ -198,7 +207,10 @@ describe('GPUVolumeOccupancyFusion construction', () => {
       () =>
         new GPUVolumeOccupancyFusion({
           ...props,
-          output: {...output, status: {...output.status, complete: view('wide-complete', 'uint32', 2)}}
+          output: {
+            ...output,
+            status: {...output.status, complete: view('wide-complete', 'uint32', 2)}
+          }
         })
     ).toThrow('volume-occupancy-fusion output.status.complete must have 1 rows');
     const unsupported = {...output.status, overflow: view('overflow', 'uint32', 1)};

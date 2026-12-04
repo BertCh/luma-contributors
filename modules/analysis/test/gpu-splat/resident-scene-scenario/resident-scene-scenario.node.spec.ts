@@ -22,15 +22,12 @@ it.each([0, 8, 1.5, NaN])('refuses pairCapacity %s before allocating', async pai
   );
 });
 
-it.each([-1, 5, 0.5, NaN])(
-  'refuses maximumIterations %s',
-  async maximumIterations => {
-    const device = await getNullTestDevice();
-    expect(() => createResidentSceneScenario(device, {maximumIterations})).toThrow(
-      'resident-scene-scenario maximumIterations must be an integer in [0, 4]'
-    );
-  }
-);
+it.each([-1, 5, 0.5, NaN])('refuses maximumIterations %s', async maximumIterations => {
+  const device = await getNullTestDevice();
+  expect(() => createResidentSceneScenario(device, {maximumIterations})).toThrow(
+    'resident-scene-scenario maximumIterations must be an integer in [0, 4]'
+  );
+});
 
 it('requires WebGPU for valid settings', async () => {
   const device = await getNullTestDevice();
@@ -42,16 +39,35 @@ it('requires WebGPU for valid settings', async () => {
 it('uses a full one-tile budget by default and allows a zero camera budget', () => {
   expect(resolveSceneScenarioOptions({})).toEqual({pairCapacity: 7, maximumIterations: 4});
   expect(resolveSceneScenarioOptions({pairCapacity: 1, maximumIterations: 0})).toEqual({
-    pairCapacity: 1, maximumIterations: 0
+    pairCapacity: 1,
+    maximumIterations: 0
   });
 });
 
 it('places ground in north-up row order with a separate partially transparent roof', () => {
   const {positions, opacities} = makeSceneSplats();
   expect(Array.from(positions)).toEqual([
-    0.5, 1.5, GROUND_ELEVATIONS[0], 1.5, 1.5, GROUND_ELEVATIONS[1], 2.5, 1.5, GROUND_ELEVATIONS[2],
-    0.5, 0.5, GROUND_ELEVATIONS[3], 1.5, 0.5, GROUND_ELEVATIONS[4], 2.5, 0.5, GROUND_ELEVATIONS[5],
-    1.5, 1.5, 3.5
+    0.5,
+    1.5,
+    GROUND_ELEVATIONS[0],
+    1.5,
+    1.5,
+    GROUND_ELEVATIONS[1],
+    2.5,
+    1.5,
+    GROUND_ELEVATIONS[2],
+    0.5,
+    0.5,
+    GROUND_ELEVATIONS[3],
+    1.5,
+    0.5,
+    GROUND_ELEVATIONS[4],
+    2.5,
+    0.5,
+    GROUND_ELEVATIONS[5],
+    1.5,
+    1.5,
+    3.5
   ]);
   expect(Array.from(opacities)).toEqual([1, 1, 1, 1, 1, 1, 0.75]);
 });

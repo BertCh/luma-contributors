@@ -36,18 +36,20 @@ export function createPoseLeastSquaresAuditProps(
 
 export const POSE_LEAST_SQUARES_AUDIT_CASES: readonly KernelAuditCase[] = [
   {
-    entry: 'analysis-core',
     exportName: 'GPUPoseLeastSquares',
     name: 'maximum batch and observation sizes with eight bindings',
     build: context =>
-      context.graph.add(new GPUPoseLeastSquares(createPoseLeastSquaresAuditProps(
-        context,
-        POSE_LEAST_SQUARES_MAXIMUM_BATCH_COUNT,
-        POSE_LEAST_SQUARES_MAXIMUM_OBSERVATIONS
-      )))
+      context.graph.add(
+        new GPUPoseLeastSquares(
+          createPoseLeastSquaresAuditProps(
+            context,
+            POSE_LEAST_SQUARES_MAXIMUM_BATCH_COUNT,
+            POSE_LEAST_SQUARES_MAXIMUM_OBSERVATIONS
+          )
+        )
+      )
   },
   {
-    entry: 'analysis-core',
     exportName: 'GPUPoseLeastSquares',
     name: 'batchCount-above-maximum',
     build: context =>
@@ -57,7 +59,6 @@ export const POSE_LEAST_SQUARES_AUDIT_CASES: readonly KernelAuditCase[] = [
       })
   },
   {
-    entry: 'analysis-core',
     exportName: 'GPUPoseLeastSquares',
     name: 'observationCount-above-maximum',
     build: context =>

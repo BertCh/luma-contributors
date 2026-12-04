@@ -50,7 +50,9 @@ type ReachabilityConstructionProps = (
   >;
 
 type ReachabilityStatusSnapshot<Status> = Status extends object
-  ? Readonly<Pick<Status, Extract<keyof Status, (typeof STATUS_FIELDS)[number]>>>
+  ? Readonly<
+      Pick<Status, Extract<keyof Status, (typeof STATUS_FIELDS)[number] | 'inputIncomplete'>>
+    >
   : Status;
 
 type ReachabilityOutputSnapshot<Output> = Readonly<{
@@ -61,7 +63,12 @@ type ReachabilityOutputSnapshot<Output> = Readonly<{
 
 type ReachabilityConstructionSnapshot<Props extends ReachabilityConstructionProps> = Readonly<{
   [Field in keyof Props as Field & (typeof REACHABILITY_FIELDS)[number]]: Field extends 'topology'
-    ? Readonly<Pick<Props['topology'], (typeof TOPOLOGY_FIELDS)[number] & keyof Props['topology']>>
+    ? Readonly<
+        Pick<
+          Props['topology'],
+          ((typeof TOPOLOGY_FIELDS)[number] | 'status') & keyof Props['topology']
+        >
+      >
     : Field extends 'output'
       ? ReachabilityOutputSnapshot<Props['output']>
       : Props[Field];
@@ -74,14 +81,37 @@ export function snapshotNetworkReachabilityConstructionProps<
 export function snapshotNetworkReachabilityConstructionProps(props: ReachabilityConstructionProps) {
   const snapshot = captureConstructionFields(props, REACHABILITY_FIELDS);
   const output = captureConstructionFields(snapshot.output, OUTPUT_FIELDS);
+  const topologyStatus = snapshot.topology
+    ? (Reflect.get(
+        snapshot.topology,
+        'status'
+      ) as GPUNetworkReachabilityProps['topology']['status'])
+    : undefined;
   return Object.freeze({
     ...snapshot,
-    topology: snapshot.topology && captureConstructionFields(snapshot.topology, TOPOLOGY_FIELDS),
+    topology:
+      snapshot.topology &&
+      Object.freeze({
+        ...captureConstructionFields(snapshot.topology, TOPOLOGY_FIELDS),
+        ...(topologyStatus !== undefined
+          ? {
+              status:
+                topologyStatus && typeof topologyStatus === 'object'
+                  ? captureConstructionFields(topologyStatus, ['complete'])
+                  : Object.freeze({})
+            }
+          : {})
+      }),
     output: Object.freeze({
       ...output,
       ...(output.status
         ? {
-            status: captureConstructionFields(output.status, STATUS_FIELDS)
+            status: Object.freeze({
+              ...captureConstructionFields(output.status, STATUS_FIELDS),
+              ...captureConstructionFields(output.status as {inputIncomplete?: unknown}, [
+                'inputIncomplete'
+              ])
+            })
           }
         : {})
     })

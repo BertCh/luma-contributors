@@ -19,8 +19,15 @@ export function getAnalysisTooltipLabel(mode: string, column: string): string {
 
 type AnalysisTooltipSource = Pick<AnalysisRuntime, 'datasetId' | 'settings' | 'readRow'> &
   Partial<
-    Pick<AnalysisRuntime, 'getTableColumns' | 'readInterpolationPage' | 'resultColumn' | 'summary' |
-      'subscribe' | 'tooltipResultRevision'>
+    Pick<
+      AnalysisRuntime,
+      | 'getTableColumns'
+      | 'readInterpolationPage'
+      | 'resultColumn'
+      | 'summary'
+      | 'subscribe'
+      | 'tooltipResultRevision'
+    >
   >;
 
 export type AnalysisTooltipOptions = {

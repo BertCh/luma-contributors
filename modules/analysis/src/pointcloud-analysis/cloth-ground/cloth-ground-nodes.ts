@@ -69,7 +69,7 @@ export function getPointCloudClothGroundNodes<Parameters>(
   const minima = scratch('minima', 'uint32', cellCount);
   const occupied = scratch('occupied', 'uint32', cellCount);
   const extent = scratch('extent', 'uint32', 2);
-  const control = scratch('control', 'uint32', 3);
+  const control = scratch('control', 'uint32', 4);
   const firstCloth = scratch('first-cloth', 'float32', cellCount);
   const secondCloth =
     maximumIterations > 0 ? scratch('second-cloth', 'float32', cellCount) : undefined;

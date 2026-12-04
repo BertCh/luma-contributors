@@ -925,7 +925,12 @@ describe('operator paths', () => {
   });
 
   it('finds cell centers from an S2 covering completeness summary', () => {
-    const {paths} = findGPUAnalysisOperatorPaths('summary', 'points', 2);
+    const {paths} = findGPUAnalysisOperatorPaths(
+      'summary',
+      'points',
+      2,
+      GPU_ANALYSIS_MAXIMUM_PATH_COUNT_LIMIT
+    );
     expect(paths.map(path => path.map(step => step.exportName))).toContainEqual([
       'computeS2CoveringMinimizationOnCPU',
       'GPUCellGeometry'
@@ -934,7 +939,12 @@ describe('operator paths', () => {
 
   it('finds the training path from points to neural-field parameters through a surface', () => {
     expect(findGPUAnalysisOperatorPaths('points', 'parameters', 1).paths).toEqual([]);
-    const {paths} = findGPUAnalysisOperatorPaths('points', 'parameters', 2);
+    const {paths} = findGPUAnalysisOperatorPaths(
+      'points',
+      'parameters',
+      2,
+      GPU_ANALYSIS_MAXIMUM_PATH_COUNT_LIMIT
+    );
     expect(paths.map(path => path.map(step => step.exportName))).toContainEqual([
       'GPUKernelDensity',
       'GPURasterNeuralField'
@@ -1127,13 +1137,17 @@ describe('vocabulary input checks and immutability', () => {
   });
 });
 
-describe('operator path ranking beyond the candidate limit', () => {
+describe('operator path ranking and candidate limits', () => {
   it.each([
-    'cells',
-    'points'
-  ] as const)('returns the globally best 500 %s-to-network chains', fromKind => {
+    {fromKind: 'cells', maximumSteps: 2, exceedsCandidateLimit: false},
+    {fromKind: 'cells', maximumSteps: 3, exceedsCandidateLimit: true},
+    {fromKind: 'points', maximumSteps: 3, exceedsCandidateLimit: true}
+  ] as const)('returns up to the best 500 $fromKind-to-network chains in $maximumSteps steps', ({
+    fromKind,
+    maximumSteps,
+    exceedsCandidateLimit
+  }) => {
     // Independent exhaustive enumeration from the review probe, without the production search cap.
-    // Corrected recipe kinds put cells below the cap; points still exercises capped ranking.
     const operators = getGPUAnalysisOperatorCatalog()
       .filter(operator => operator.role !== 'helper')
       .map(operator => ({
@@ -1149,7 +1163,7 @@ describe('operator path ranking beyond the candidate limit', () => {
       chain: string[],
       visitedKinds: ReadonlySet<GPUSpatialAnalysisDataKind>
     ): void => {
-      if (chain.length === 3) return;
+      if (chain.length === maximumSteps) return;
       for (const operator of operators) {
         if (!operator.kinds.inputs.includes(kind) || chain.includes(operator.name)) continue;
         for (const output of operator.kinds.outputs) {
@@ -1172,19 +1186,20 @@ describe('operator path ranking beyond the candidate limit', () => {
         count(right, 'recipe') - count(left, 'recipe') ||
         compareNames(left.join('\u0000'), right.join('\u0000'))
     );
-    if (fromKind === 'points')
+    expect(chains.size).toBeGreaterThan(GPU_ANALYSIS_MAXIMUM_PATH_COUNT);
+    if (exceedsCandidateLimit)
       expect(chains.size).toBeGreaterThan(GPU_ANALYSIS_MAXIMUM_PATH_CANDIDATES);
     else expect(chains.size).toBeLessThan(GPU_ANALYSIS_MAXIMUM_PATH_CANDIDATES);
-    const result = findGPUAnalysisOperatorPaths(fromKind, 'network', 3, 500);
+    const result = findGPUAnalysisOperatorPaths(fromKind, 'network', maximumSteps, 500);
     expect(
       result.paths.map(path => path.map(step => `${step.exportName}\u0000${step.package}`))
     ).toEqual(expected.slice(0, 500));
     expect(result).toMatchObject({
       totalFound: Math.min(chains.size, GPU_ANALYSIS_MAXIMUM_PATH_CANDIDATES),
-      truncated: true
+      truncated: chains.size > 500
     });
     expect(
-      findGPUAnalysisOperatorPaths(fromKind, 'network', 3).paths.map(path =>
+      findGPUAnalysisOperatorPaths(fromKind, 'network', maximumSteps).paths.map(path =>
         path.map(step => `${step.exportName}\u0000${step.package}`)
       )
     ).toEqual(expected.slice(0, 50));

@@ -827,7 +827,8 @@ export function WorkbenchResultView({store}: {store: WorkbenchStore}): React.JSX
   const resultRun = result
     ? state.runLog.find(run =>
         run.steps.some(
-          entry => entry.stepId === selected.id && entry.key === result.key && entry.status === 'done'
+          entry =>
+            entry.stepId === selected.id && entry.key === result.key && entry.status === 'done'
         )
       )
     : undefined;

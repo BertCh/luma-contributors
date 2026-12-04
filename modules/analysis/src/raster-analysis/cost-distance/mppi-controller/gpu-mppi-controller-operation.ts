@@ -41,21 +41,45 @@ export type MPPIControllerOperationProps = Pick<
 export class GPUMPPIControllerOperation extends GPUContributorOperation {
   constructor(suppliedProps: MPPIControllerOperationProps) {
     const captured = captureConstructionFields(suppliedProps, [
-      'id', 'grid', 'spatialContext', 'field', 'fieldMode', 'stepCount', 'rolloutCount',
-      'controls', 'parameters', 'output'
+      'id',
+      'grid',
+      'spatialContext',
+      'field',
+      'fieldMode',
+      'stepCount',
+      'rolloutCount',
+      'controls',
+      'parameters',
+      'output'
     ]);
     const id = captured.id ?? MPPI_CONTROLLER_ID;
     const grid = snapshotRasterGrid(captured.grid);
     const spatialContext = resolveGPUSpatialContext(id, captured.spatialContext);
     validateReactionDiffusionGridUnits(id, grid.coordinateReferenceSystem, spatialContext);
     const field = captureConstructionFields(captured.field, [
-      'id', 'format', 'storage', 'scale', 'offset', 'noDataValue', 'validity'
+      'id',
+      'format',
+      'storage',
+      'scale',
+      'offset',
+      'noDataValue',
+      'validity'
     ]);
     const storage = captureConstructionFields(field.storage, ['kind', 'values']);
     const output = captureConstructionFields(captured.output, [
-      'controls', 'weights', 'effectiveSupport', 'trajectories', 'status'
+      'controls',
+      'weights',
+      'effectiveSupport',
+      'trajectories',
+      'status'
     ]);
-    const status = captureWritableStatusFields(id, output.status, MPPI_STATUS_FIELDS, 'output.status', 'resource-names');
+    const status = captureWritableStatusFields(
+      id,
+      output.status,
+      MPPI_STATUS_FIELDS,
+      'output.status',
+      'resource-names'
+    );
     const {rolloutCount, stepCount, fieldMode} = captured;
     validateMPPICounts(id, stepCount, rolloutCount);
     super({
@@ -74,7 +98,13 @@ export class GPUMPPIControllerOperation extends GPUContributorOperation {
         invalidCount: {value: status.invalidCount, format: 'uint32', length: 1},
         approximation: {value: status.approximation, format: 'uint32', length: 1},
         ...(output.trajectories !== undefined
-          ? {trajectories: {value: output.trajectories, format: 'float32x2' as const, length: rolloutCount * (stepCount + 1)}}
+          ? {
+              trajectories: {
+                value: output.trajectories,
+                format: 'float32x2' as const,
+                length: rolloutCount * (stepCount + 1)
+              }
+            }
           : {})
       },
       createContributor: getView =>
@@ -96,7 +126,8 @@ export class GPUMPPIControllerOperation extends GPUContributorOperation {
             controls: getView('updatedControls', 'float32x2'),
             weights: getView('weights', 'float32'),
             effectiveSupport: getView('effectiveSupport', 'float32'),
-            trajectories: output.trajectories !== undefined ? getView('trajectories', 'float32x2') : undefined,
+            trajectories:
+              output.trajectories !== undefined ? getView('trajectories', 'float32x2') : undefined,
             status: {
               complete: getView('complete', 'uint32'),
               invalidCount: getView('invalidCount', 'uint32'),

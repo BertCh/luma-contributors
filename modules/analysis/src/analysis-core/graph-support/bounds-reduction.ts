@@ -126,11 +126,11 @@ var<workgroup> sharedMaxima: array<vec2f, ${REDUCTION_WORKGROUP_SIZE}>;`;
       declarations: commonDeclarations,
       body: `${scanItems}
   if (localInvocationIndex == 0u) {
-    let block = index / WORKGROUP_THREADS;
-    partials[partialsOffset + block * 4u] = sharedMinima[0].x;
-    partials[partialsOffset + block * 4u + 1u] = sharedMinima[0].y;
-    partials[partialsOffset + block * 4u + 2u] = sharedMaxima[0].x;
-    partials[partialsOffset + block * 4u + 3u] = sharedMaxima[0].y;
+    let partialIndex = index / WORKGROUP_THREADS;
+    partials[partialsOffset + partialIndex * 4u] = sharedMinima[0].x;
+    partials[partialsOffset + partialIndex * 4u + 1u] = sharedMinima[0].y;
+    partials[partialsOffset + partialIndex * 4u + 2u] = sharedMaxima[0].x;
+    partials[partialsOffset + partialIndex * 4u + 3u] = sharedMaxima[0].y;
   }`
     }),
     createWGSLKernelNode<Parameters>(graph, {

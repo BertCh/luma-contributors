@@ -3,7 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {dggs} from '@luma.gl/shaders';
-import {validateCapacity, validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  validateCapacity,
+  validateRequirement
+} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   resolveGPUSpatialContext,
   type GPUSpatialContext,

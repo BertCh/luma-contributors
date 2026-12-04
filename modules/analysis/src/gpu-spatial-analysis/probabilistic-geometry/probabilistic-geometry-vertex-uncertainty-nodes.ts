@@ -216,7 +216,12 @@ export function addVertexUncertaintySummaryNodes<Parameters>(
   const outcomes = createTransientView(graph, `${id}-draw-outcomes`, 'uint32', drawCount);
   const diagnostics = createTransientView(graph, `${id}-draw-diagnostics`, 'uint32', drawCount);
   const outcomeTotals = createTransientView(graph, `${id}-outcome-totals`, 'uint32', pairCount);
-  const diagnosticTotals = createTransientView(graph, `${id}-diagnostic-totals`, 'uint32', pairCount);
+  const diagnosticTotals = createTransientView(
+    graph,
+    `${id}-diagnostic-totals`,
+    'uint32',
+    pairCount
+  );
   const segments = createTransientView(graph, `${id}-draw-segments`, 'uint32', pairCount + 1);
   const {inside, boundary, uncertain} = GPU_POINT_IN_POLYGON_CLASSIFICATION;
   nodes.push(

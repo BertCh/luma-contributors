@@ -8,6 +8,7 @@ import {validateRegressionAllocations} from '../spatial-regression/spatial-likel
 import type {GPUSpatialCrossValidationProps} from './gpu-spatial-cross-validation';
 import {getSpatialBlockRangeOutputViews, getSpatialDesignInputs} from './spatial-validation-design';
 import {getHierarchicalCandidateCount} from '../spatial-cross-validation/spatial-block-design-parameters';
+import {getSpatialBlockPolygonScratchLength} from '../spatial-cross-validation/spatial-block-polygon-parameters';
 import {
   GPU_SPATIAL_BLOCK_RANGE_PARAMETER_LENGTH,
   RANGE_STATE_LENGTH
@@ -44,7 +45,10 @@ export function getSpatialCrossValidationAllocationLengths(
         ? {}
         : {'range search parameters': GPU_SPATIAL_BLOCK_RANGE_PARAMETER_LENGTH}),
       'range search state': RANGE_STATE_LENGTH,
-      'range search distances': (rows + design.predictionPositions.length) * rows
+      'range search distances': (rows + design.predictionPositions.length) * rows,
+      ...(design.polygons
+        ? {'range polygon scratch': getSpatialBlockPolygonScratchLength(rows)}
+        : {})
     };
   }
   if (design.mode === 'knndm' && design.candidateMethod === 'hierarchical') {

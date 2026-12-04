@@ -110,6 +110,11 @@ export type {GPUVecchiaLikelihoodOutput} from './vecchia-likelihood-nodes';
 export {GPULocalRBF, decodeGPULocalRBFStatus} from './gpu-local-rbf';
 export type {GPULocalRBFProps, GPULocalRBFSampleIndex} from './gpu-local-rbf';
 export {
+  getGPULocalRBFParameterValues,
+  GPU_LOCAL_RBF_PARAMETER_LENGTH
+} from './local-rbf-parameters';
+export type {GPULocalRBFSettings} from './local-rbf-parameters';
+export {
   GPUGlobalRBF,
   getGPUGlobalRBFParameterValues,
   GPU_GLOBAL_RBF_MAXIMUM_ITERATIONS,
@@ -139,8 +144,37 @@ export type {
   GPUGlobalKrigingOutput,
   GPUGlobalKrigingProps
 } from './global-kriging/index';
+export {
+  GPUIndicatorKriging,
+  GPU_INDICATOR_KRIGING_MAXIMUM_THRESHOLD_COUNT
+} from './indicator-kriging/index';
+export type {GPUIndicatorKrigingOutput, GPUIndicatorKrigingProps} from './indicator-kriging/index';
 export {GPUNaturalNeighbor} from './gpu-natural-neighbor';
 export type {GPUNaturalNeighborProps} from './gpu-natural-neighbor';
+export {
+  GPUTINGrid,
+  GPUTINGridOperation,
+  getGPUTINGridParameterValues,
+  GPU_TIN_GRID_MAXIMUM_CELL_COUNT,
+  GPU_TIN_GRID_MAXIMUM_POINT_COUNT,
+  GPU_TIN_GRID_MAXIMUM_TRIANGLE_COUNT,
+  GPU_TIN_GRID_PARAMETER_LENGTH
+} from './tin-grid/index';
+export type {
+  GPUTINGridOutput,
+  GPUTINGridProps,
+  GPUTINGridStatus,
+  TinGridOperationProps
+} from './tin-grid/index';
+export {
+  addRegressionKrigingRecipe,
+  GPU_REGRESSION_KRIGING_STATUS
+} from './regression-kriging/index';
+export type {
+  GPURegressionKrigingOutput,
+  GPURegressionKrigingRecipeProps,
+  GPURegressionKrigingRecipeResult
+} from './regression-kriging/index';
 export {GPUConditionalGaussianSimulation} from './gpu-conditional-gaussian-simulation';
 export type {GPUConditionalGaussianSimulationProps} from './gpu-conditional-gaussian-simulation';
 
@@ -220,6 +254,8 @@ export {GPUConditionalGaussianSimulationOperation} from './gpu-conditional-gauss
 export type {ConditionalGaussianSimulationOperationProps} from './gpu-conditional-gaussian-simulation-operation';
 export {GPULocalKrigingOperation} from './gpu-local-kriging-operation';
 export type {LocalKrigingOperationProps} from './gpu-local-kriging-operation';
+export {GPUIndicatorKrigingOperation} from './indicator-kriging/index';
+export type {IndicatorKrigingOperationProps} from './indicator-kriging/index';
 export {GPUVecchiaFisherScoringOperation} from './gpu-vecchia-fisher-scoring-operation';
 export type {VecchiaFisherScoringOperationProps} from './gpu-vecchia-fisher-scoring-operation';
 export {GPUVecchiaLogLikelihoodOperation} from './gpu-vecchia-log-likelihood-operation';

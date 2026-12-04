@@ -46,9 +46,9 @@ it('uploads the same signed words, validity and batch boundaries as Arrow JS dec
         expect(
           new Uint32Array(valueChunk.buffer, valueChunk.byteOffset, width * batch.numRows)
         ).toEqual(expected.words);
-        expect(new Uint32Array(validityChunk.buffer, validityChunk.byteOffset, batch.numRows)).toEqual(
-          expected.validity
-        );
+        expect(
+          new Uint32Array(validityChunk.buffer, validityChunk.byteOffset, batch.numRows)
+        ).toEqual(expected.validity);
       }
     } finally {
       upload.destroy();

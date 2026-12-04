@@ -14,6 +14,10 @@ import {
   createWGSLKernelNode,
   getWGSLKernelBinding
 } from '../../../analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  createRasterMaskAssociationNodes,
+  preflightRasterMaskAssociation
+} from '../mask-association/raster-mask-association-nodes';
 import type {RasterMaskWarpPlan} from './gpu-raster-mask-warp';
 import {getMaskWarpEligibilityWGSL, getMaskWarpSamplingWGSL} from './raster-mask-warp-kernels';
 
@@ -32,6 +36,7 @@ export function createRasterMaskWarpNodes<Parameters>(
   const {id, pixelCount, width, height, output} = plan;
   const {complete, unresolvedCount} = output.status ?? {};
   validateGraphChunkBindingRanges(graph, id, {...plan.namedInputs, ...plan.namedOutputs});
+  preflightRasterMaskAssociation(graph, plan);
   if (complete || unresolvedCount) {
     validateGPUStorageBindingByteLength(
       graph.device,
@@ -53,7 +58,9 @@ export function createRasterMaskWarpNodes<Parameters>(
         coverage,
         getWGSLKernelBinding('visibility', plan.visibility),
         ...(plan.flowValidity ? [getWGSLKernelBinding('flowUsable', plan.flowValidity)] : []),
-        ...(plan.inputComplete ? [getWGSLKernelBinding('inputCertificate', plan.inputComplete)] : []),
+        ...(plan.inputComplete
+          ? [getWGSLKernelBinding('inputCertificate', plan.inputComplete)]
+          : []),
         ...(plan.flowComplete ? [getWGSLKernelBinding('flowCertificate', plan.flowComplete)] : [])
       ],
       ...getMaskWarpEligibilityWGSL(plan)
@@ -92,7 +99,9 @@ export function createRasterMaskWarpNodes<Parameters>(
         bindings: [
           getWGSLKernelBinding('validCount', validCount),
           ...(complete ? [getWGSLKernelBinding('complete', complete, 'read_write')] : []),
-          ...(unresolvedCount ? [getWGSLKernelBinding('unresolvedCount', unresolvedCount, 'read_write')] : [])
+          ...(unresolvedCount
+            ? [getWGSLKernelBinding('unresolvedCount', unresolvedCount, 'read_write')]
+            : [])
         ],
         declarations: 'override PIXEL_COUNT: u32;',
         body: /* wgsl */ `
@@ -103,5 +112,6 @@ ${unresolvedCount ? 'unresolvedCount[unresolvedCountOffset] = unavailable;' : ''
       })
     );
   }
+  nodes.push(...createRasterMaskAssociationNodes(graph, plan));
   return nodes;
 }

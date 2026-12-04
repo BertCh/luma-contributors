@@ -1021,28 +1021,27 @@ export function addOperatorsCellsExample10(graph: GPUCommandGraph, inputs: {
   (`GPU_CELL_SET_OUTLINE_VERTEX_TOLERANCE`), valid up to H3 resolution 12 and Quadbin zoom 22. Pass about
   a quarter of the shortest edge for finer cells.
 - **Shells and holes.** The signed area (shoelace, relative to the first vertex) is compared with
-  `interiorSide`: with `'left'` shells are counter-clockwise. `ringIsHole` flags holes. `ringShells`
-  assigns every hole to its innermost enclosing shell (same group), a
-  shell to itself, and a hole without a shell to `GPU_SEGMENT_RING_ASSEMBLY_NONE`. Of two shells that
-  contain the hole, the inner one is the one whose bounding box lies inside the other's, which is exact
-  for a planar boundary; float32 areas order only shells whose boxes are equal or do not nest (smaller
-  first, lowest index on ties). Until 2026-11-11 the choice was the smallest float32 area among shells
-  larger than the hole, which left a hole unowned, or gave it to an outer shell, when a thin shell and its
-  hole had areas that rounded to the wrong order. A BVH over shell boxes rejects whole
-  subtrees whose bounds cannot contain the hole box. Its two-word Morton key interleaves every
-  bit of the ordered float32 centers, avoiding global-extent quantization: a distant shell cannot
-  collapse nearby shells into an unresolved key tie. The index reuses the four-float ring bounds
-  and stores area, ring kind and group in a separate
-  three-word record. At 8,388,608 rings these bindings use 128 MiB and 96 MiB respectively, retaining
-  the default device's ring capacity and eight-storage-binding traversal limit.
-  Only candidate shells receive a vertex walk; equal-area ties still select the lowest ring index,
-  independently of BVH order. Containment is exact: the probe is the symbolic point infinitesimally
-  beside the midpoint of the hole's first edge, on the side away from the hole, classified with the exact
-  point-in-ring rule of `utils/exact-geometry-wgsl.ts`, so a hole whose edge runs along another ring is
-  still assigned correctly. A ring of area 0 is an empty walk and is left out of `polygons`; a face
-  thinner than one float32 step, whose float32 area sums to exactly 0 although it has an exact non-zero
-  turn at a lowest vertex it passes once, reports `1.17549435e-38` with the sign of that turn in
-  `ringAreas` and is kept.
+  `interiorSide`. With `'left'`, shells are counter-clockwise. `ringIsHole` flags holes. `ringShells`
+  assigns holes to enclosing shells in the same group and shells to themselves. A hole without a
+  shell receives `GPU_SEGMENT_RING_ASSEMBLY_NONE`. When both shells contain the hole and one
+  bounding box is a proper subset of the other, the shell with the smaller box takes precedence.
+  For equal or non-nested boxes, the smaller published absolute area wins. If the published
+  magnitudes are equal and nonzero and both shells used the wide shoelace calculation, the smaller
+  exact unsigned shoelace magnitude wins. The lowest ring index breaks a remaining tie,
+  independently of BVH order. For a tied ordinary shell and wide shell, the ring-index rule can
+  choose the larger exact area.
+  Until 2026-11-11 the choice was the smallest float32 area among shells larger than the hole,
+  which left a hole unowned or gave it to an outer shell when a thin shell and its hole had areas
+  that rounded to the wrong order. A BVH over shell boxes rejects whole subtrees whose bounds
+  cannot contain the hole box. Its two-word Morton key interleaves every bit of the ordered
+  float32 centers, avoiding global-extent quantization so distant shells cannot collapse nearby
+  shells into an unresolved key tie. Only candidate shells receive a vertex walk. Containment
+  uses a symbolic probe infinitesimally beside the midpoint of the hole's first edge, on the side
+  away from the hole, so a hole whose edge runs along another ring can still be assigned.
+  A ring of area 0 is an empty walk and is left out of `polygons`. A face thinner than one
+  float32 step whose float32 area sums to exactly 0, but which has an exact nonzero turn at a
+  lowest vertex it passes once, reports `1.17549435e-38` with the sign of that turn in `ringAreas`
+  and is kept.
 - **Touching vertices.** When more than one segment starts at a segment's end vertex (Quadbin cells that
   meet at a corner; H3 hexagons never do), the continuation is the outgoing segment that turns tightest
   toward the interior, so regions that touch at a point stay separate rings. The turns
@@ -1105,10 +1104,19 @@ and its offsets remain available within the output capacities.
 
 Wide shell containment uses the symbolic side of the midpoint of the hole's
 first edge, including when a subnormal vertex lies away from the ring's bounds.
-Strictly nested boxes select the inner containing shell. For equal or non-nested
-boxes, the smallest published area magnitude wins, with the lowest ring index
-breaking ties. Rounded or saturated magnitudes can tie even when the exact
-areas differ.
+The signed float32 areas are published in ring order, and `output.polygons` groups
+holes with their selected shells.
+
+The shell index stores four float32 bounds and three metadata words per reserved
+ring. For shell ownership, the planner can reserve 19 uint32 words per exact area
+key slot. The slot count is capped at the smallest of the ring capacity,
+`floor(endpoint row count / 3)`, and `floor((position capacity - 1) / 3)`.
+The position bound leaves room for a closing vertex. The planner distributes
+the key words across the shell record, ring offset and BVH leaf ID bindings
+within the device's storage binding and buffer limits. This adds scratch storage
+while keeping shell traversal at eight storage bindings. Isoband rings, cell-set
+outline, coverage dissolve, polygon overlay and polygonize check the same shell
+layout before declaring graph resources when they request shell ownership.
 
 #### How it computes
 
@@ -1510,3 +1518,110 @@ The stop-cube recipe takes `stops.status.overflow`, `stops.status.candidateOverf
 `sliceStatuses[].overflow`/`.candidateOverflow`, and the weights port's loss fields. Its aggregate
 `status.overflow` and `status.candidateOverflow` OR the corresponding upstream losses. Either flag
 suppresses counts to zero: the zero-filled cube cannot certify empty observed bins on loss.
+
+## Raster and H3 value exchange
+
+Both contributors take original H3 keys as packed `uint32x2` low/high words by default. Set
+`geometry.wordOrder: 'high-low'` for the reverse word order. Set `geometry.boundaryStride` to
+the number of `float32x2` slots per row, from 3 to 11 (default 11). Supply the aligned
+`geometry.boundaryCounts` view with the live vertex count of each boundary. Use simple
+projected rings with every face-crossing vertex. Open and explicitly closed rings are accepted.
+Nonadjacent edge crossings or contacts invalidate the supplied ring before area publication or
+rasterization. Optional centers must be the projected H3 centers in the same original row order.
+
+Project boundaries and centers into the raster CRS before upload. Use a planar native
+`spatialContext` with `frame.crs` matching `grid.coordinateReferenceSystem.authority`. Supply a
+positive linear `frame.unit` when the CRS resolver needs one. Areas are in squared projected
+coordinate units. Rotated, reflected and sheared affines are supported. To retain local precision,
+subtract `localOrigin` in float64 before packing positions. Use that origin with
+`getGPURasterCellExchangeParameterValues(grid, localOrigin)` and upload the packet using
+`GPUParameterBuffer` from `@luma-contributors/analysis/analysis-core` or an equivalent packed
+`parameters` view. A point-pixel affine describes pixel centers. Sampling uses
+lower-inclusive, upper-exclusive pixel footprints. Polygon clipping and rasterization can snap
+to a boundary within four float32 steps, capped at `1e-5` pixel on nonidentity transforms.
+
+### `GPURasterToH3`
+
+Import `GPURasterToH3` from `@luma-contributors/analysis/gpu-spatial-analysis` and add it to a
+command graph. Supply one published `GPURasterBand` and destination views in original H3 row order.
+For each fractional row the contributor clips the supplied polygon to pixels and divides the sum
+of calibrated value times overlapping pixel area by the valid overlapping area. `cellArea` gives
+the full projected polygon area independently of raster placement. `coveredArea` includes no-data
+inside the raster, and `validArea` includes only usable pixels. Outside polygons have zero overlap
+and a missing mean. The original IDs remain in the caller's `geometry.cells` view.
+
+A nonzero `centerSampling.mask` selects a containing-pixel sample using the unsnapped affine
+inverse. All three area outputs are NaN for sampled rows, and `status.approximation` records use
+of that route. `status.candidateOverflow` combines indexed-candidate and positive-tuple capacity
+loss. Optional `output.coverage.status.candidateOverflow` and `.overflow` distinguish the two.
+Either loss withholds results that depend on those tuples. Full projected area, independently
+established zero overlap and valid center samples remain available.
+
+The required `status.unresolvedCount` counts unavailable fractional rows caused by pixel-space
+geometry loss or a zonal numerical failure. The inherited reducer can withhold a representable
+mean if float32 dispersion is unrepresentable. Usable areas remain available, and `status.complete`
+clears. Ordinary no-data and outside results can still be complete.
+
+The reference tier accepts up to 65,536 H3 rows. `tupleCapacity` is 1 to 65,536 positive tuples,
+and the zonal reducer can make several serial passes of up to `tupleCapacity` in one invocation,
+including its median walk. `candidateCapacity` is 0 to 4,194,304, inclusive. Each grid axis is
+limited to 2²³. Device storage and dispatch limits can further reduce supported shapes.
+
+{/* lens:GPURasterToH3 */}
+
+{/* parameters: GPURasterToH3 generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPURasterToH3` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPURasterToH3`.
+
+- Packer: `getGPURasterCellExchangeParameterValues(grid, localOrigin?)`, writes `GPU_RASTER_CELL_EXCHANGE_PARAMETER_LENGTH` (8) `float32` values.
+  - Input port: `parameters`.
+  - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+  - `localOrigin` (`readonly [number, number]`)
+
+{/* /parameters */}
+
+### `GPUH3ToRaster`
+
+Import `GPUH3ToRaster` from `@luma-contributors/analysis/gpu-spatial-analysis`. Supply one
+float32 value for each original H3 row and an optional uint32 `mask`. Zero masks and nonfinite
+values exclude rows. To round-trip, pass `GPURasterToH3.output.mean` as `values`, its `validity`
+as `mask` and its `status.complete` as `inputComplete`. A supplied `inputComplete` must equal 1
+for the burn to publish. Pack the target affine separately when its grid differs. Both grids use
+the same projected CRS as the supplied boundaries.
+
+Target pixels take the value from the lowest eligible original row covering their centers, using
+half-open scanlines and spans. `cellRows` writes the original winning input row. Unassigned
+pixels carry NaN, validity 0 and row `0xffffffff`. If an eligible ring loses pixel-space area or
+produces nonfinite pixel coordinates without a certified miss, `status.complete` clears and the
+entire output raster is withdrawn with the same sentinels. This happens even when the optional
+`status.unresolvedCount` destination is omitted. `status.candidateOverflow` separately reports
+insufficient crossing capacity. An invalid affine or incomplete upstream input also withdraws
+the output. Center assignment preserves constant intensive values on assigned pixels. Extensive
+totals require a fractionally conservative burn.
+
+The reference tier accepts up to 65,536 H3 rows and 2 to 4,194,304 scanline crossings. Each grid
+axis is limited to 2²³, and `grid.height * (grid.width + 1)` must fit uint32. The rasterizer fills
+each span in one invocation of up to `grid.width` columns. The crossing budget bounds a separate
+table. Device storage and dispatch limits can further reduce supported shapes.
+
+The `raster-cell-exchange` fixtures include a projected H3 exactextract mean and count comparison,
+a constant-band conservation case and a pixel-center point-in-polygon reference. Run the independent
+comparison on the identical projected polygon and raster with `verify-projected-h3.py` in the
+test directory.
+
+{/* lens:GPUH3ToRaster */}
+
+{/* parameters: GPUH3ToRaster generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUH3ToRaster` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUH3ToRaster`.
+
+- Packer: `getGPURasterCellExchangeParameterValues(grid, localOrigin?)`, writes `GPU_RASTER_CELL_EXCHANGE_PARAMETER_LENGTH` (8) `float32` values.
+  - Input port: `parameters`.
+  - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+  - `localOrigin` (`readonly [number, number]`)
+
+{/* /parameters */}

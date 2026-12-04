@@ -417,8 +417,16 @@ function snapshotReference(
   ]) as GPURasterBand;
   validateRequirement(id, bandFields.storage != null, 'reference.band must supply raster storage');
   const band = snapshotRasterBand(bandFields);
-  validateRequirement(id, fields.output != null, 'reference.output must supply tiles, global and status');
-  const {tiles, global, status} = captureConstructionFields(fields.output, ['tiles', 'global', 'status']);
+  validateRequirement(
+    id,
+    fields.output != null,
+    'reference.output must supply tiles, global and status'
+  );
+  const {tiles, global, status} = captureConstructionFields(fields.output, [
+    'tiles',
+    'global',
+    'status'
+  ]);
   validateRequirement(
     id,
     tiles != null && global != null && status != null,

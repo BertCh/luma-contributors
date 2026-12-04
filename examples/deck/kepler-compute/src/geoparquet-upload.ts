@@ -21,7 +21,7 @@ import type {SourceCandidate} from './source-workspace-panel';
 
 type GeoParquetPublication = {
   table: arrow.Table;
-  route: 'preview' | 'gpu' | 'wasm';
+  route: 'preview' | 'gpu' | 'cpu';
   geometryRole?: string;
 };
 
@@ -47,14 +47,16 @@ export async function publishKeplerGeoParquetUpload<Result>(
   geometryRole = resolveKeplerGeoParquetGeometryRole(candidate, geometryRole);
   const geometryColumn = geometryRole && source?.pointGeometryColumns.get(geometryRole);
   const requireCurrent = () => {
-    if (!isCurrent() || device.isLost) throw new Error('Source changed or device lost during GeoParquet upload');
+    if (!isCurrent() || device.isLost)
+      throw new Error('Source changed or device lost during GeoParquet upload');
   };
   requireCurrent();
   if (!source?.bytes || !geometryRole || !geometryColumn) {
     return publish({table: candidate.table, route: 'preview', geometryRole});
   }
-  const scalarColumns = (selectedColumns ?? candidate.table.schema.fields.map(field => field.name))
-    .filter(name => name !== geometryRole && name !== geometryColumn);
+  const scalarColumns = (
+    selectedColumns ?? candidate.table.schema.fields.map(field => field.name)
+  ).filter(name => name !== geometryRole && name !== geometryColumn);
 
   const prepared = await routeGeoParquetFileUpload(source.bytes, {
     openSource: openKeplerParquetSource,
@@ -83,7 +85,9 @@ export async function publishKeplerGeoParquetUpload<Result>(
               const replacement = columns.get(field.name);
               if (!replacement) return batch.getChildAt(fieldIndex)!.data[0];
               if (String(replacement.type) !== String(field.type)) {
-                throw new Error(`GeoParquet output type for ${field.name} differs from the preview`);
+                throw new Error(
+                  `GeoParquet output type for ${field.name} differs from the preview`
+                );
               }
               return replacement.slice(batchOffset, batchOffset + batch.numRows).data[0];
             })
@@ -92,18 +96,31 @@ export async function publishKeplerGeoParquetUpload<Result>(
           batchOffset += batch.numRows;
         }
       }
-      return {table: new arrow.Table(candidate.table.schema, batches), route: 'gpu' as const, geometryRole};
+      return {
+        table: new arrow.Table(candidate.table.schema, batches),
+        route: 'gpu' as const,
+        geometryRole
+      };
     },
     async uploadFallback(original) {
       requireCurrent();
-      const bytes = original instanceof Blob ? new Uint8Array(await original.arrayBuffer()) : original;
-      const decoded = await decodeParquetToArrowTable(bytes, candidate.table.schema.metadata.get('geo'));
+      const bytes =
+        original instanceof Blob ? new Uint8Array(await original.arrayBuffer()) : original;
+      const decoded = await decodeParquetToArrowTable(
+        bytes,
+        candidate.table.schema.metadata.get('geo')
+      );
       requireCurrent();
       const fallback = makeSourceCandidateFromTable(decoded, candidate.label, 'parquet', {}, bytes);
-      if (fallback.table.numRows !== candidate.table.numRows || !fallback.table.getChild(geometryRole)) {
-        throw new Error('GeoParquet fallback differs from the selected source rows or geometry role');
+      if (
+        fallback.table.numRows !== candidate.table.numRows ||
+        !fallback.table.getChild(geometryRole)
+      ) {
+        throw new Error(
+          'GeoParquet fallback differs from the selected source rows or geometry role'
+        );
       }
-      return {table: fallback.table, route: 'wasm' as const, geometryRole};
+      return {table: fallback.table, route: 'cpu' as const, geometryRole};
     }
   });
   requireCurrent();
@@ -115,7 +132,10 @@ async function readCertifiedGroup(device: Device, group: GeoParquetFileRowGroup)
   const inputBuffer = createGPUParquetEncodedPageBatchInputBuffer(device, group.pageBatch);
   const buffers = [inputBuffer];
   const {rowCount, rowGroupIndex, outputLengths, attributes} = group;
-  const fail = () => new Error(`GPUGeoParquetTable row group ${rowGroupIndex} did not certify geometry and selected scalar output`);
+  const fail = () =>
+    new Error(
+      `GPUGeoParquetTable row group ${rowGroupIndex} did not certify geometry and selected scalar output`
+    );
   try {
     const makeOutput = <Format extends 'uint32' | 'float32x2' | 'float32' | 'sint32'>(
       name: string,
@@ -149,24 +169,33 @@ async function readCertifiedGroup(device: Device, group: GeoParquetFileRowGroup)
       validity: makeOutput(`attribute-${index}-validity`, 'uint32', rowCount),
       complete: makeStatus(`attribute-${index}-complete`)
     }));
-    graph.add(new GPUGeoParquetTable({
-      ...group,
-      inputBuffer,
-      output: {
-        geometry: {kind: 'points', positionCapacity: positions.view, featureOffsets: offsets.view},
-        sourceFeatureRows: sourceRows.view,
-        validity: geometryValidity.view,
-        attributes: Object.fromEntries(scalarOutputs.map(({name, values, validity, complete: scalarComplete}) =>
-          [name, {values: values.view, validity: validity.view, complete: scalarComplete.view}]
-        )),
-        status: {
-          complete: complete.view,
-          invalidCount: invalidCount.view,
-          layoutInvalid: layoutInvalid.view,
-          vertexCount: vertexCount.view
+    graph.add(
+      new GPUGeoParquetTable({
+        ...group,
+        inputBuffer,
+        output: {
+          geometry: {
+            kind: 'points',
+            positionCapacity: positions.view,
+            featureOffsets: offsets.view
+          },
+          sourceFeatureRows: sourceRows.view,
+          validity: geometryValidity.view,
+          attributes: Object.fromEntries(
+            scalarOutputs.map(({name, values, validity, complete: scalarComplete}) => [
+              name,
+              {values: values.view, validity: validity.view, complete: scalarComplete.view}
+            ])
+          ),
+          status: {
+            complete: complete.view,
+            invalidCount: invalidCount.view,
+            layoutInvalid: layoutInvalid.view,
+            vertexCount: vertexCount.view
+          }
         }
-      }
-    }));
+      })
+    );
     const compiled = await graph.compileAsync();
     try {
       const encoder = device.createCommandEncoder({id: 'kepler-geoparquet-upload'});
@@ -176,15 +205,25 @@ async function readCertifiedGroup(device: Device, group: GeoParquetFileRowGroup)
       } finally {
         encoder.destroy();
       }
-      for (const [status, expected] of [[complete, 1], [invalidCount, 0], [layoutInvalid, 0]] as const) {
+      for (const [status, expected] of [
+        [complete, 1],
+        [invalidCount, 0],
+        [layoutInvalid, 0]
+      ] as const) {
         if ((await readPackedBuffer(status.buffer, 0, 'uint32', 1))[0] !== expected) throw fail();
       }
       for (const attribute of scalarOutputs) {
-        if ((await readPackedBuffer(attribute.complete.buffer, 0, 'uint32', 1))[0] !== 1) throw fail();
+        if ((await readPackedBuffer(attribute.complete.buffer, 0, 'uint32', 1))[0] !== 1)
+          throw fail();
       }
       const [liveVertices] = await readPackedBuffer(vertexCount.buffer, 0, 'uint32', 1);
       if (liveVertices > outputLengths.positions) throw fail();
-      const featureOffsets = await readPackedBuffer(offsets.buffer, 0, 'uint32', outputLengths.featureOffsets);
+      const featureOffsets = await readPackedBuffer(
+        offsets.buffer,
+        0,
+        'uint32',
+        outputLengths.featureOffsets
+      );
       if (featureOffsets[0] !== 0 || featureOffsets[rowCount] !== liveVertices) throw fail();
       const validity = await readPackedBuffer(geometryValidity.buffer, 0, 'uint32', rowCount);
       const rows = await readPackedBuffer(sourceRows.buffer, 0, 'uint32', rowCount);
@@ -192,22 +231,37 @@ async function readCertifiedGroup(device: Device, group: GeoParquetFileRowGroup)
         const valid = validity[row];
         const start = featureOffsets[row];
         const end = featureOffsets[row + 1];
-        if (rows[row] !== row || end < start || end > liveVertices || end - start > 1 || valid > 1 || (!valid && end !== start)) {
+        if (
+          rows[row] !== row ||
+          end < start ||
+          end > liveVertices ||
+          end - start > 1 ||
+          valid > 1 ||
+          (!valid && end !== start)
+        ) {
           throw fail();
         }
       }
       const columns = new Map<string, arrow.Vector>();
       for (const attribute of scalarOutputs) {
         const validity = await readPackedBuffer(attribute.validity.buffer, 0, 'uint32', rowCount);
-        const values = await readPackedBuffer(attribute.values.buffer, 0, attribute.format === 'sint32' ? 'uint32' : 'float32', rowCount);
+        const values = await readPackedBuffer(
+          attribute.values.buffer,
+          0,
+          attribute.format === 'sint32' ? 'uint32' : 'float32',
+          rowCount
+        );
         const signed = attribute.format === 'sint32';
         const column = Array.from(values, (value, row) => {
           if (validity[row] > 1) throw fail();
           return validity[row] ? (signed ? value | 0 : value) : null;
         });
-        columns.set(attribute.name, signed
-          ? arrow.vectorFromArray(column, new arrow.Int32())
-          : arrow.vectorFromArray(column, new arrow.Float32()));
+        columns.set(
+          attribute.name,
+          signed
+            ? arrow.vectorFromArray(column, new arrow.Int32())
+            : arrow.vectorFromArray(column, new arrow.Float32())
+        );
       }
       return columns;
     } finally {

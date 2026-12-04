@@ -24,7 +24,12 @@ export const CLASSES = ['Forest', 'Water', 'Built'] as const;
 export const MISSING = 0xffffffff;
 
 export const PIXEL_CENTERS = [
-  [11, 19], [11, 16], [11, 13], [13, 20], [13, 17], [13, 14]
+  [11, 19],
+  [11, 16],
+  [11, 13],
+  [13, 20],
+  [13, 17],
+  [13, 14]
 ] as const;
 
 type Stage = 'add' | 'relabel' | 'erase-first' | 'masked-relabel' | 'erase-last';
@@ -54,8 +59,24 @@ export function expectedCorrectionFrame(stage: Stage) {
     return {
       labels: [0, 1, 0, 0, 1, MISSING],
       probabilities: [
-        higher, lower, 0, lower, higher, 0, 0.5, 0.5, 0,
-        0.5, 0.5, 0, lower, higher, 0, NaN, NaN, NaN
+        higher,
+        lower,
+        0,
+        lower,
+        higher,
+        0,
+        0.5,
+        0.5,
+        0,
+        0.5,
+        0.5,
+        0,
+        lower,
+        higher,
+        0,
+        NaN,
+        NaN,
+        NaN
       ],
       margin: [gap, gap, 0, 0, gap, NaN],
       validity: ordinaryValidity,

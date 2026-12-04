@@ -109,8 +109,20 @@ export function captureParticleLocalizationObservation(
       Math.sign(packedDeterminant) === Math.sign(determinant),
     `observation.grid.affine must have a nonsingular float32 inverse with axes within ±${lengthLimit}`
   );
-  validateFiniteNumber(identity, 'observation.grid.affine originX', originX, -lengthLimit, lengthLimit);
-  validateFiniteNumber(identity, 'observation.grid.affine originY', originY, -lengthLimit, lengthLimit);
+  validateFiniteNumber(
+    identity,
+    'observation.grid.affine originX',
+    originX,
+    -lengthLimit,
+    lengthLimit
+  );
+  validateFiniteNumber(
+    identity,
+    'observation.grid.affine originY',
+    originY,
+    -lengthLimit,
+    lengthLimit
+  );
 
   validateRequirement(
     identity,
@@ -126,7 +138,11 @@ export function captureParticleLocalizationObservation(
     'noDataValue'
   ]);
   validateRequirement(identity, format === 'float32', 'observation.band.format must be float32');
-  validateRequirement(identity, storage?.kind === 'buffer', 'observation.band.storage must be buffer');
+  validateRequirement(
+    identity,
+    storage?.kind === 'buffer',
+    'observation.band.storage must be buffer'
+  );
   const {values} = captureConstructionFields(storage, ['values']);
   validateRequirement(
     identity,

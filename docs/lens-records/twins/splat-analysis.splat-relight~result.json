@@ -1,0 +1,42 @@
+{
+  "schema": "luma.lens-twin/1",
+  "scenario": "splat-analysis.splat-relight",
+  "rung": "result",
+  "size": "full",
+  "example": {
+    "code": "// Bind a material and a normal per mast row. Supply row validity and the visibility\n// batch certificate with solarExposure so the output retains both kinds of evidence.\ngraph.add(new GPUSplatRelight(props));",
+    "language": "ts",
+    "lineCount": 3
+  },
+  "scenarioId": "splat-analysis.splat-relight",
+  "viewId": "result-view",
+  "caption": "Result of splat-analysis.splat-relight: positions, normals, albedo, roughness, lighting, solarExposure, solarValidity, solarCandidateOverflow, solarComplete → relitColors. rows: 4. values read back from the GPU run. input positions: 4 rows.",
+  "description": "Result of splat-analysis.splat-relight: positions, normals, albedo, roughness, lighting, solarExposure, solarValidity, solarCandidateOverflow, solarComplete → relitColors. rows: 4. values read back from the GPU run. input positions: 4 rows.",
+  "llms": "Result of splat-analysis.splat-relight: positions, normals, albedo, roughness, lighting, solarExposure, solarValidity, solarCandidateOverflow, solarComplete → relitColors\n\n- rows: 4\n- input positions: 4 rows\n- input normals: 4 rows\n- input albedo: 4 rows\n- input roughness: 4 rows\n- input lighting: 13 rows\n- input solarExposure: 4 rows\n- input solarValidity: 4 rows\n- input solarCandidateOverflow: 1 rows\n- input solarComplete: 1 rows\n- Coordinate model unknown: drawn as planar x, y.\n- timestamps disabled compute-pass coalescing, so passes differ from production\n- 1 observation tap inserted\n- lens twin: docs-sized data\n\nProvenance: values read back from the GPU run.\nAdapter: apple (unknown).",
+  "keyNumber": {
+    "label": "rows",
+    "value": "4"
+  },
+  "figure": {
+    "html": "<section class=\"lens-view lens-result-view\"><div class=\"cv-result-tables\"><table class=\"cv-table\" data-key-space=\"splats\"><caption>Mast strut from bottom to top (splats) · 4 rows</caption><thead><tr><th scope=\"col\">positions</th><th scope=\"col\">normals</th><th scope=\"col\">albedo</th><th scope=\"col\">roughness</th><th scope=\"col\">solarExposure</th><th scope=\"col\">solarValidity</th></tr></thead><tbody><tr><td data-provenance=\"readback\">0, 0, 0</td><td data-provenance=\"readback\">0, 0, 1</td><td data-provenance=\"readback\">0.77, 0.65, 0.44, 0.97</td><td data-provenance=\"readback\">1</td><td data-provenance=\"readback\">1</td><td data-provenance=\"readback\">1</td></tr><tr><td data-provenance=\"readback\">0, 0, 0.5</td><td data-provenance=\"readback\">0, 0, 1</td><td data-provenance=\"readback\">0.77, 0.65, 0.44, 0.97</td><td data-provenance=\"readback\">1</td><td data-provenance=\"readback\">0.5</td><td data-provenance=\"readback\">1</td></tr><tr><td data-provenance=\"readback\">0, 0, 1</td><td data-provenance=\"readback\">0, 0, 1</td><td data-provenance=\"readback\">0.77, 0.65, 0.44, 0.97</td><td data-provenance=\"readback\">1</td><td data-provenance=\"readback\">0</td><td data-provenance=\"readback\">1</td></tr><tr><td data-provenance=\"readback\">0, 0, 1.5</td><td data-provenance=\"readback\">0, 0, 1</td><td data-provenance=\"readback\">0.77, 0.65, 0.44, 0.97</td><td data-provenance=\"readback\">1</td><td data-provenance=\"readback\">1</td><td data-provenance=\"readback\">0</td></tr></tbody></table><table class=\"cv-table\" data-key-space=\"light-words\"><caption>Packed sun, sky, eye and original-light parameters (light-words) · 13 rows</caption><thead><tr><th scope=\"col\">lighting</th></tr></thead><tbody><tr><td data-provenance=\"readback\">0</td></tr><tr><td data-provenance=\"readback\">0</td></tr><tr><td data-provenance=\"readback\">1</td></tr><tr><td data-provenance=\"readback\">2</td></tr><tr><td data-provenance=\"readback\">0.25</td></tr><tr><td data-provenance=\"readback\">0</td></tr><tr><td colspan=\"1\">… 7 more rows</td></tr></tbody></table><table class=\"cv-table\" data-key-space=\"visibility-status\"><caption>Supplied visibility batch status (visibility-status) · 1 rows</caption><thead><tr><th scope=\"col\">solarCandidateOverflow</th><th scope=\"col\">solarComplete</th></tr></thead><tbody><tr><td data-provenance=\"readback\">1</td><td data-provenance=\"readback\">0</td></tr></tbody></table><table class=\"cv-table\" data-key-space=\"splats\"><caption>Mast strut from bottom to top (splats) · 4 rows</caption><thead><tr><th class=\"cv-col--output\" scope=\"col\">relitColors</th><th class=\"cv-col--output\" scope=\"col\">validity</th></tr></thead><tbody><tr><td class=\"cv-col--output\" data-provenance=\"readback\">0.669, 0.566, 0.385, 0.97</td><td class=\"cv-col--output\" data-provenance=\"readback\">1</td></tr><tr><td class=\"cv-col--output\" data-provenance=\"readback\">0.431, 0.364, 0.248, 0.97</td><td class=\"cv-col--output\" data-provenance=\"readback\">1</td></tr><tr><td class=\"cv-col--output\" data-provenance=\"readback\">0.192, 0.162, 0.11, 0.97</td><td class=\"cv-col--output\" data-provenance=\"readback\">1</td></tr><tr><td class=\"cv-col--output\" data-provenance=\"readback\">NaN, NaN, NaN, 0</td><td class=\"cv-col--output\" data-provenance=\"readback\">0</td></tr></tbody></table><table class=\"cv-table\" data-key-space=\"status\"><caption>Relight batch status (status) · 1 rows</caption><thead><tr><th class=\"cv-col--output\" scope=\"col\">candidateOverflow</th><th class=\"cv-col--output\" scope=\"col\">inputIncomplete</th><th class=\"cv-col--output\" scope=\"col\">invalidCount</th><th class=\"cv-col--output\" scope=\"col\">approximation</th></tr></thead><tbody><tr><td class=\"cv-col--output\" data-provenance=\"readback\">1</td><td class=\"cv-col--output\" data-provenance=\"readback\">1</td><td class=\"cv-col--output\" data-provenance=\"readback\">1</td><td class=\"cv-col--output\" data-provenance=\"readback\">0</td></tr></tbody></table></div><p class=\"cv-legend\">grey: input positions, normals, albedo, roughness, lighting, solarExposure, solarValidity, solarCandidateOverflow, solarComplete · blue: output relitColors, validity, candidateOverflow, inputIncomplete, invalidCount, approximation</p></section>",
+    "width": 640,
+    "height": 0
+  },
+  "provenance": {
+    "adapter": "apple (unknown)",
+    "date": "2026-12-04T05:14:15.058Z",
+    "runId": "run-dda086f0",
+    "observerEffects": [
+      "timestamps disabled compute-pass coalescing, so passes differ from production",
+      "1 observation tap inserted",
+      "lens twin: docs-sized data"
+    ]
+  },
+  "state": {
+    "runId": "run-dda086f0",
+    "rung": "result",
+    "bindings": {},
+    "clauses": [],
+    "params": {}
+  }
+}

@@ -126,6 +126,77 @@ and pass its `status.complete` as `inputComplete` when available. `GPUModelTenso
 and `GPUModelMaskDecoder.classIdBand` can be passed directly to the command contributor with their
 `0xffffffff` no-data declaration. Supply target visibility separately.
 
+### Associate warped and current-frame instances
+
+For a nearest-neighbor `uint32` warp, supply `association` and `output.association` together.
+`association.currentInstances` is an identity-calibrated, packed `uint32` buffer band on the
+target grid. Zero is observed background, `0xffffffff` is no data, and zero in the optional
+`uint32` validity band excludes the pixel. If supplied, `association.currentComplete` is a
+one-row `uint32` certificate that must equal one, like `inputComplete` and `flowComplete`.
+
+Set `previousInstanceCapacity` and `currentInstanceCapacity` to the exact lengths of their
+packed `uint32` `previousInstanceIds` and `currentInstanceIds` views. Each table contains
+strictly increasing positive application IDs, followed by optional `0xffffffff` padding. An
+all-padding table represents an empty dictionary. Each capacity is 1 through
+`MAXIMUM_RASTER_MASK_ASSOCIATION_INSTANCE_COUNT` (256). The graph reads the bands, dictionaries,
+masks and certificates on each submission. Association adds seven command nodes and up to
+270,348 bytes of scratch before alignment. The device must support at least seven storage
+buffer bindings per shader stage. Warp grid and storage binding limits also apply.
+
+The association domain contains pixels with a covered warp sample and a valid current sample.
+Occluded and uncovered pixels contribute to neither instance area. Observed background on one
+side contributes to the instance area on the other. For pairs with a positive intersection,
+intersection over union (IoU) is `intersection / (previous area + current area - intersection)`.
+Each instance selects its unique highest IoU by exact integer cross multiplication. Only a
+reciprocal selection publishes a match. Ties and nonreciprocal selections are `ambiguous`.
+An instance without positive overlap is `unmatched`.
+
+Provide these packed views in both `output.association.previous` and
+`output.association.current`, with one row per slot of the corresponding dictionary in input
+order. Keep output ranges disjoint from input storage. Output views used in separate dispatches
+can share an allocation when their logical ranges are disjoint. Views bound together for
+association publication must also have disjoint aligned binding ranges.
+
+| View | Format | Meaning |
+| --- | --- | --- |
+| `matchedInstanceIds` | `uint32` | Opposite application ID for a match. Otherwise `0xffffffff`. |
+| `intersectionOverUnion` | `float32` | IoU for a match. Otherwise NaN. |
+| `associationStatus` | `uint32` | `unmatched` (0), `matched` (1), `ambiguous` (2), `unavailable` (3) or `unused` (4). Use `RASTER_MASK_ASSOCIATION_STATUS` or `decodeRasterMaskAssociationStatus` to interpret the word. |
+
+Provide two packed one-row `uint32` views in `output.association.status`. `complete = 1`
+certifies the jointly observed domain, even when it is empty or contains ambiguous or unmatched
+rows. Padding rows are `unused` on a complete submission. A failed certificate, malformed
+dictionary or undeclared ID at a jointly observed pixel sets `complete = 0` and marks every
+association row `unavailable`. `invalidCount` counts malformed dictionary rows once each,
+including zero IDs, every live row after the first padding word and live IDs that are less than
+or equal to their predecessor. When both dictionaries and all supplied certificates are valid,
+`invalidCount` counts jointly observed pixels with an undeclared nonzero ID on either side once
+per pixel. A failed certificate with valid dictionaries yields `invalidCount = 0`. Warp coverage
+and `output.status` continue to describe the warp. Association results stay on the GPU.
+
+#### Use labels from `addInstanceSegmentationRecipe`
+
+Convert each frame’s `output.labels` before supplying the previous warp input or the current
+association band. Encode each live recipe root, including root `0`, as `root + 1` in both
+rasters and both ID dictionaries. Encode observed recipe background (`0xffffffff`) as
+association background (`0`) in the rasters. Carry missing coverage in `input.validity` and
+`association.currentInstances.validity`. Use per-pixel coverage from the caller, such as the
+observed tile footprint. The recipe’s lineage validity is per prompt. Keep `0xffffffff` as
+padding in the dictionaries.
+
+The example uses identity flow and a visibility word of one at each pixel. `B` denotes recipe
+background and `–` denotes dictionary padding. Both are `0xffffffff`. Pixels with validity zero
+are excluded from the association domain regardless of the label payload.
+
+| Frame | Recipe labels | Per-pixel validity | Association labels | Association dictionary |
+| --- | --- | --- | --- | --- |
+| Previous | `[0, 0, B, 2, 0, B]` | `[1, 1, 1, 1, 0, 1]` | `[1, 1, 0, 3, 1, 0]` | `[1, 3, –]` |
+| Current | `[4, B, 4, 0, 4, 4]` | `[1, 1, 1, 1, 1, 0]` | `[5, 0, 5, 1, 5, 5]` | `[1, 5, –]` |
+
+The jointly observed indices are `{0, 1, 2, 3}`. Previous root `0` (ID `1`) and current root
+`4` (ID `5`) intersect at `{0}`. Their union is `{0, 1, 2}`, giving an IoU of `1/3`. Previous
+root `2` (ID `3`) and current root `0` (ID `1`) match at `{3}` with IoU `1`.
+
 {/* lens:GPURasterMaskWarp */}
 
 ## `GPURasterMaskWarpOperation`
@@ -136,6 +207,11 @@ Supply `input.format` and graph value names for `input.values`, `flow.u`, `flow.
 declares `output.values` in the input format, `output.validity` and `output.coverage` as
 `uint32` raster views, and any requested one-row `output.status.complete` and
 `output.status.unresolvedCount` views.
+
+For instance association, supply graph value names for both ID dictionaries,
+`association.currentInstances.values`, optional `association.currentInstances.validity`, optional
+`association.currentComplete` and every `output.association` destination. Dictionary capacities,
+row order, formats and status semantics follow the command contributor contract.
 
 ## `GPURasterSceneFlow`
 
@@ -151,14 +227,16 @@ no-data indicated by NaN or a zero band-validity word.
 | `grid` | Shared integer `width` and `height` from 1 through 8192 and at most 8,388,608 pixels. |
 | `flow` | Packed `float32` views `u` and `v`, each with one row per source pixel. |
 | `firstDepth`, `secondDepth` | Packed `GPURasterBufferBand<'float32'>` with one value per pixel and optional `uint32` validity. |
-| `mask` | Optional source-aligned `uint32` view. Zero excludes unknown flow and known occlusions. |
+| `predictedSecondDepth` | Optional packed `GPURasterBufferBand<'float32'>` of independently predicted second-camera Z, indexed by first-image pixel, with optional `uint32` validity. Supply with `output.rowStatus`. |
+| `mask` | Optional source-aligned `uint32` view. Zero excludes the row on either route. |
 | `inputComplete` | Optional one-row `uint32` view. Exactly one allows classification. |
-| `parameters` | Packed 34-word `float32` view from `getGPURasterSceneFlowParameterValues`. |
+| `parameters` | Packed `float32` view from `getGPURasterSceneFlowParameterValues`. Use 34 words for the mask-only route and 35 words for paired-depth visibility. |
 | `spatialContext` | Native planar metric with metre units, the default. |
-| `output` | Caller-owned packed displacement, validity and status with disjoint writable bindings. |
+| `output` | Caller-owned packed displacement, validity and frame status. Supply a packed `rowStatus` view with `predictedSecondDepth`. Writable bindings must be disjoint. |
 
 Use a caller-owned `GPUParameterBuffer` with format `float32` and length
-`GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH` for the packed camera and threshold values. The cameras use
+`GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH` for the mask-only route or
+`GPU_RASTER_SCENE_FLOW_VISIBILITY_PARAMETER_LENGTH` for paired-depth visibility. The cameras use
 row-major 3 × 3 zero-skew intrinsics with integer pixel centres and row-major 3 × 4
 world-to-camera extrinsics in the same right-handed metre frame. Camera axes point right,
 down and forward. The packer also accepts `GPUSplatPerspectiveCamera` records and converts
@@ -173,8 +251,9 @@ integer destination anchor and signed subpixel offsets and samples only depth ta
 bilinear weight. All contributing depths must be usable. The destination uses inverse-depth
 interpolation. `maximumDepthDifference` rejects footprints whose contributing camera-Z depths
 spread farther than the threshold in metres. Zero requires equal depths. Omission allows any
-spread in the accepted range. A valid depth may belong to an occluder, so supply a visibility mask
-when correspondence visibility is known.
+spread in the accepted range. Supply a source mask when correspondence visibility is known. The
+optional [paired-depth check](#checking-visibility-with-paired-depths) compares the sampled depth
+with a caller-supplied prediction.
 
 Each depth uses its own camera. The GPU differences the scene-space anchor points and accounts for
 camera translation before adding the rotated fractional destination ray. This preserves small
@@ -192,8 +271,46 @@ the normalized ray limit decreases in proportion to reciprocal depth.
 
 Rejected frames publish zero in both status words and classify all pixels as unknown. At the
 maximum image size the packed XYZ output uses 96 MiB and the graph scratch uses 32 MiB. The
-operator has three dispatches and uses at most eight storage bindings per dispatch. Inputs stay
-read-only and all storage ranges must fit the device. Execution requires no readback.
+mask-only route uses three dispatches. Paired-depth visibility uses four dispatches and the same
+scratch plane, plus a caller-owned `rowStatus` band of up to 32 MiB. Both routes use at most eight
+storage bindings per dispatch. Inputs stay read-only and all bound ranges must fit the device.
+Execution requires no readback.
+
+### Checking visibility with paired depths
+
+Supply `predictedSecondDepth` and `output.rowStatus` together to enable the check. Each prediction
+is the independently predicted second-camera axial Z of the transported source point in metres.
+Index it by **first-image pixel**. Use identity band scale and offset and a finite positive depth
+within the second camera's inclusive near/far interval. A zero band-validity word or NaN marks
+missing prediction evidence. `output.rowStatus` is a separate packed `uint32` view with one word
+per source pixel.
+
+Pass `visibilityDepthTolerance` to `getGPURasterSceneFlowParameterValues` to append the absolute
+tolerance in metres to the existing 34 calibration and spread-threshold words. The encoded
+tolerance must be zero or a positive normal float32 in [2⁻¹²⁶, 3.4028234663852886 × 10³⁸]. At zero
+tolerance the GPU compares the positive depth words directly, including when their difference is
+subnormal. The packer rejects values that encode as nonzero subnormals. A raw parameter view
+with a nonzero subnormal tolerance rejects the frame. Prediction, validity and tolerance contents
+can change on replay.
+
+The GPU compares the prediction with the inverse-depth bilinear sample of `secondDepth` at the
+forward-flow destination. Every positive-weight tap must be usable and the footprint must satisfy
+`maximumDepthDifference`. A nearer observation beyond the tolerance indicates an occlusion. A
+farther observation beyond the tolerance leaves the predicted point unobserved. The tolerance
+boundary is inclusive. Admitted rows use the original observed sample and the same displacement
+calculation as the mask-only route. Classification depends on prediction quality and the sampling
+footprint, especially along depth boundaries.
+
+| `GPU_RASTER_SCENE_FLOW_ROW_STATUS` | Value | Meaning |
+| --- | ---: | --- |
+| `unobserved` | 0 | Frame or mask rejected the row, depth evidence was missing or inconsistent, flow was nonfinite, or the lift yielded no usable motion. |
+| `valid` | 1 | Paired depths agree and the vector is usable, including zero motion. |
+| `occluded` | 2 | The observed surface is nearer than the prediction by more than the tolerance. |
+| `outsideImage` | 3 | Finite forward flow leaves the rectangle of sampleable second-image pixel centres. |
+
+Frame and mask rejection take precedence. Bounds are checked before depth evidence. Each rejected
+row has zero validity and three NaNs for displacement. Rejected calibration, tolerance or input
+completeness clears both frame status words and publishes `unobserved` for every row.
 
 {/* lens:GPURasterSceneFlow */}
 
@@ -206,16 +323,23 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterSceneFlow`.
 - Packer: `getGPURasterSceneFlowParameterValues({
   firstCamera,
   secondCamera,
-  maximumDepthDifference = FLOAT32_MAXIMUM
-})`, writes `GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH` (34) `float32` values.
+  maximumDepthDifference = FLOAT32_MAXIMUM,
+  visibilityDepthTolerance
+})`, writes `GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH` (34) without `visibilityDepthTolerance` or `GPU_RASTER_SCENE_FLOW_VISIBILITY_PARAMETER_LENGTH` (35) with `visibilityDepthTolerance` `float32` values.
 
-Parameter-buffer settings packed by `getGPURasterSceneFlowParameterValues`:
+Parameter-buffer settings packed by `getGPURasterSceneFlowParameterValues({
+  firstCamera,
+  secondCamera,
+  maximumDepthDifference = FLOAT32_MAXIMUM,
+  visibilityDepthTolerance
+})`:
 
 | Field | Type | Description |
 |---|---|---|
-| `firstCamera` | `GPUSplatPerspectiveCamera` | Cameras share a right-handed scene frame in metres. viewMatrix maps scene to camera. |
-| `secondCamera` | `GPUSplatPerspectiveCamera` | - |
+| `firstCamera` | `GPUSplatPerspectiveCamera \| RasterSceneFlowCalibration` | Cameras share a right-handed scene frame in metres. Splat records retain their native grid. |
+| `secondCamera` | `GPUSplatPerspectiveCamera \| RasterSceneFlowCalibration` | - |
 | `maximumDepthDifference` (optional) | `number` | Maximum spread in metres among destination depths with positive interpolation weight. Zero requires equal depths. Omission allows any spread. |
+| `visibilityDepthTolerance` (optional) | `number` | Absolute camera-Z tolerance in metres. The packed float32 value must be zero or positive normal. |
 
 {/* /parameters */}
 
@@ -225,3 +349,7 @@ Use this operation in a `GPUGraph` with the same dimensions and named graph valu
 depth as `{values, validity?}` and `flow` as `{u, v}`. The operation resolves the optional mask and
 certificate and the packed parameters by name. It declares the same displacement and validity
 formats and the two one-word status outputs.
+
+For paired-depth visibility, pass the named `predictedSecondDepth` band as `{values, validity?}`
+and give `output.rowStatus` a graph value name. Use the 35-word parameter view. The operation
+declares one `uint32` status word per source pixel.

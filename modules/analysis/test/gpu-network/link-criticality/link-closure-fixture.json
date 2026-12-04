@@ -1,0 +1,60 @@
+{
+  "SPDX-License-Identifier": "MIT",
+  "SPDX-FileCopyrightText": "Copyright (c) vis.gl contributors",
+  "nodeCount": 6,
+  "edges": [[0, 1, 2], [0, 1, 5], [1, 2, 3], [2, 3, 4], [4, 5, 7]],
+  "origins": [0, 1],
+  "destinations": [1, 2, 3, 0],
+  "demand": [2, 3, 0, 13, 5, 7, 11, 17],
+  "baselineCosts": [2, 5, 9, 0, 0, 3, 7, null],
+  "closures": [
+    {
+      "edgeRow": 2,
+      "costs": [2, null, null, 0, 0, null, null, null],
+      "reachableDemandDelta": -21,
+      "finiteCostDelta": 0,
+      "newlyDisconnectedPairs": 4
+    },
+    {
+      "edgeRow": 0,
+      "costs": [5, 8, 12, 0, 0, 3, 7, null],
+      "reachableDemandDelta": 0,
+      "finiteCostDelta": 9,
+      "newlyDisconnectedPairs": 0
+    },
+    {
+      "edgeRow": 4,
+      "costs": [2, 5, 9, 0, 0, 3, 7, null],
+      "reachableDemandDelta": 0,
+      "finiteCostDelta": 0,
+      "newlyDisconnectedPairs": 0
+    }
+  ],
+  "additionalCases": [
+    {
+      "name": "impassable parallel slots and signed zero",
+      "nodeCount": 5,
+      "edges": [[0, 1, -1], [0, 1, "NaN"], [0, 1, "Infinity"], [0, 1, "-Infinity"], [0, 1, 5], [1, 2, "-0"], [3, 4, 1]],
+      "origins": [0],
+      "destinations": [1, 2],
+      "demand": [2, 4],
+      "baselineCosts": [5, 5],
+      "closures": [
+        {"edgeRow": 6, "costs": [5, 5], "reachableDemandDelta": 0, "finiteCostDelta": 0, "newlyDisconnectedPairs": 0},
+        {"edgeRow": 4, "costs": [null, null], "reachableDemandDelta": -6, "finiteCostDelta": 0, "newlyDisconnectedPairs": 2}
+      ]
+    },
+    {
+      "name": "mixed closure with large retained demand",
+      "nodeCount": 3,
+      "edges": [[0, 1, 1], [0, 2, 5], [1, 2, 1]],
+      "origins": [0],
+      "destinations": [1, 2],
+      "demand": [1, 1152921504606846976],
+      "baselineCosts": [1, 2],
+      "closures": [
+        {"edgeRow": 0, "costs": [null, 5], "reachableDemandDelta": -1, "finiteCostDelta": 3, "newlyDisconnectedPairs": 1}
+      ]
+    }
+  ]
+}

@@ -100,11 +100,16 @@ async function runFixture(
     );
     return {buffer, view: graph.createDataView(handle, {format, length: buffer.byteLength / 4})};
   }
-  const input = (values: Float32Array) => importBuffer(createInputBuffer(device, values), 'float32');
+  const input = (values: Float32Array) =>
+    importBuffer(createInputBuffer(device, values), 'float32');
   const allocate = <Format extends 'float32' | 'uint32'>(format: Format, length: number) =>
     importBuffer(createOutputBuffer(device, length), format);
   function band(id: string, index: number): GPUImageMultiviewDepthImage[number] {
-    return {id, format: 'float32', storage: {kind: 'buffer', values: input(fixture.colorBands[index]).view}};
+    return {
+      id,
+      format: 'float32',
+      storage: {kind: 'buffer', values: input(fixture.colorBands[index]).view}
+    };
   }
 
   try {
@@ -120,9 +125,10 @@ async function runFixture(
     const extrinsics = allocate('float32', viewCount * 12);
     const intrinsics = allocate('float32', viewCount * 9);
     const complete = allocate('uint32', 1);
-    const poseInput = cameraConditioning && replayCamera
-      ? input(packMultiviewDepthCameraPoses(cameraConditioning, grid, viewCount))
-      : undefined;
+    const poseInput =
+      cameraConditioning && replayCamera
+        ? input(packMultiviewDepthCameraPoses(cameraConditioning, grid, viewCount))
+        : undefined;
     const resolved = resolveMultiviewDepthProps(
       {
         id: ID,
@@ -134,7 +140,9 @@ async function runFixture(
         image: [band('red', 0), band('green', 1), band('blue', 2)],
         weights: {
           buffers: shards.map(shard => shard.view),
-          maximumShardBytes: replayCamera ? CAMERA_FIXTURE_MAXIMUM_SHARD_BYTES : FIXTURE_MAXIMUM_SHARD_BYTES
+          maximumShardBytes: replayCamera
+            ? CAMERA_FIXTURE_MAXIMUM_SHARD_BYTES
+            : FIXTURE_MAXIMUM_SHARD_BYTES
         },
         output: {
           depth: depth.view,
@@ -168,7 +176,8 @@ async function runFixture(
           body: 'destination[destinationOffset + index] = source[sourceOffset + index];'
         })
       ];
-    })) graph.add(node);
+    }))
+      graph.add(node);
     compiled = graph.compile();
     submitGraph(device, compiled);
     expect(await readUint32(complete.buffer)).toEqual([1]);
@@ -192,7 +201,9 @@ async function runFixture(
       for (const [stage, buffer] of captures) replayStages.set(stage, await readFloat32(buffer));
       poseInput.buffer.write(packMultiviewDepthCameraPoses(cameraConditioning, grid, viewCount));
 
-      const weight = layout.tensors.find(tensor => tensor.name === 'model.cam_enc.trunk_norm.bias')!;
+      const weight = layout.tensors.find(
+        tensor => tensor.name === 'model.cam_enc.trunk_norm.bias'
+      )!;
       const buffer = shards[weight.shard].buffer;
       buffer.write(Float32Array.of(NaN), weight.offset * 4);
       submitGraph(device, compiled);
@@ -228,18 +239,26 @@ it('uses the known-camera tokens in multiview depth and extrinsics and clears in
     CAMERA_FIXTURE_MODEL
   );
   const expected = computeMultiviewDepthReference(
-    fixture.tensors, fixture.colorBands, 'first',
-    [encodedTokens[0], undefined, encodedTokens[1]], CAMERA_FIXTURE_MODEL
+    fixture.tensors,
+    fixture.colorBands,
+    'first',
+    [encodedTokens[0], undefined, encodedTokens[1]],
+    CAMERA_FIXTURE_MODEL
   );
   // For the first camera only, world-to-camera translation y equals center x.
   const replayExtrinsics = cameraConditioning.extrinsics.slice();
   replayExtrinsics[7] = -2;
   const replayCamera = {...cameraConditioning, extrinsics: replayExtrinsics};
   const {words, stages, replayStages} = await runFixture(device, layout, fixture, {
-    cameraConditioning, replayCamera
+    cameraConditioning,
+    replayCamera
   });
   expectClose('camera-token-norm', stages.get('camera-token-norm')!, normalizedTokens.flat());
-  expectClose('camera-encoder-block-0-join', stages.get('camera-encoder-block-0-join')!, joinedAttention.flat());
+  expectClose(
+    'camera-encoder-block-0-join',
+    stages.get('camera-encoder-block-0-join')!,
+    joinedAttention.flat()
+  );
   expectClose('camera-encoder-tokens', stages.get('camera-encoder-tokens')!, encodedTokens.flat());
   for (const stage of OBSERVED_STAGES.slice(3)) {
     expectClose(stage, stages.get(stage)!, expected.stages[stage]);
@@ -249,10 +268,20 @@ it('uses the known-camera tokens in multiview depth and extrinsics and clears in
   }
   const changedPose = [-2, ...expectedPoses[0].slice(1)];
   const changed = encodeKnownDepthCamerasReference(
-    fixture.tensors, [changedPose, expectedPoses[1]], CAMERA_FIXTURE_MODEL
+    fixture.tensors,
+    [changedPose, expectedPoses[1]],
+    CAMERA_FIXTURE_MODEL
   );
-  expectClose('replayed camera-token-norm', replayStages.get('camera-token-norm')!, changed.normalizedTokens.flat());
-  expectClose('replayed camera encoder', replayStages.get('camera-encoder-tokens')!, changed.encodedTokens.flat());
+  expectClose(
+    'replayed camera-token-norm',
+    replayStages.get('camera-token-norm')!,
+    changed.normalizedTokens.flat()
+  );
+  expectClose(
+    'replayed camera encoder',
+    replayStages.get('camera-encoder-tokens')!,
+    changed.encodedTokens.flat()
+  );
   const before = stages.get('camera-token-norm')!;
   const after = replayStages.get('camera-token-norm')!;
   expect(before[0] - after[0]).toBeGreaterThan(10);

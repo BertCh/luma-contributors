@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
-import {RING_SHELL_RECORD_WORDS} from '../../analysis-core/ring-assembly/ring-shell-index';
+import {getRingShellScratchPlan} from '../../analysis-core/ring-assembly/ring-assembly-planning';
 import {
   validateRasterAlgebraInput,
   validateRasterAlgebraInputBindings
@@ -382,10 +382,6 @@ export class GPUIsobandRings implements GPUCommandNodeProducer {
     const storageProps = this.props;
     validateRasterAlgebraInputBindings(graph, this.id, [storageProps.values], storageProps.grid);
     const storageRingCapacity = storageProps.output.ringOffsets.length - 1;
-    const storageNeedsShells = Boolean(
-      storageProps.output.ringShells || storageProps.output.polygons
-    );
-    const storageLeafCapacity = 2 ** Math.ceil(Math.log2(Math.max(1, storageRingCapacity)));
     validateRasterStorageBindings(
       graph,
       this.id,
@@ -401,12 +397,23 @@ export class GPUIsobandRings implements GPUCommandNodeProducer {
         'cell counts and offsets':
           (storageProps.grid.width - 1) * (storageProps.grid.height - 1) * 4,
         'ring scalar planes': storageRingCapacity * 4,
-        'ring counters': 24,
-        'shell records': storageNeedsShells ? storageRingCapacity * RING_SHELL_RECORD_WORDS * 4 : 0,
-        'shell bounds': storageNeedsShells ? storageRingCapacity * 16 : 0,
-        'shell BVH nodes': storageNeedsShells ? (2 * storageLeafCapacity - 1) * 8 : 0
+        'ring counters': 24
       }
     );
+    if (output.ringShells || output.polygons) {
+      getRingShellScratchPlan(
+        graph.device,
+        id,
+        props.edgeCapacity,
+        storageRingCapacity,
+        output.positions.length,
+        {
+          records: 'shell records scratch',
+          bounds: 'shell bounds scratch',
+          hierarchy: 'shell BVH nodes scratch'
+        }
+      );
+    }
 
     const edges = createTransientView(graph, `${id}-edges`, 'float32x4', props.edgeCapacity);
     const edgeBands = createTransientView(graph, `${id}-edge-bands`, 'uint32', props.edgeCapacity);

@@ -3,18 +3,23 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, type Device} from '@luma.gl/core';
+import {
+  getArrowTemporalVectorInfo,
+  makeGPUAnalyticsTableFromArrowTable
+} from '@luma.gl/graph/arrow';
 import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
 import {GPUTable} from '@luma.gl/graph/gpu-tables';
 import {
+  validateRequirement,
   type PreparedArrowAnalyticsTable,
   type PrepareArrowTableForGPUAnalyticsOptions
 } from '@luma-contributors/analysis/analysis-core';
-import {DataType, Precision, type Table} from 'apache-arrow';
+import {DataType, IntervalUnit, Precision, type Table} from 'apache-arrow';
 import type {GPUResidentColumns} from '../exploration/gpu-resident-explorer';
 import type {KeplerDatasetRequest, KeplerMemoryReservation} from '../runtime/dataset-registry';
 import type {KeplerArrowDataset} from './compute-session';
 
-/** Caller verifies result values against its bounded GPU readback before adoption. No upload occurs. */
+/** Caller verifies scalar result values against its bounded GPU readback before adoption. */
 export type KeplerAdoptedArrowDatasetOptions = {
   id: string;
   table: Table;
@@ -25,6 +30,7 @@ export type KeplerAdoptedArrowDatasetOptions = {
   metadata?: Readonly<Record<string, unknown>>;
   request: KeplerDatasetRequest;
   cpuReservation: KeplerMemoryReservation;
+  /** Covers the borrowed scalar buffers and uploads of any prepared time span words and validity. */
   gpuReservation: KeplerMemoryReservation;
   /** Owns dedicated output buffers, not borrowed source chunks. Called only after successful adoption. */
   destroy(): void;
@@ -39,13 +45,18 @@ export function makeAdoptedArrowAnalytics(
   const {table: source, prepared, columns, validity} = options;
   const fields = prepared.table.schema.fields;
   const names = fields.map(field => field.name);
+  const spans = prepared.timeSpanColumns ?? {};
+  const scalarSourceFields = source.schema.fields.filter(
+    field => !Object.hasOwn(spans, field.name)
+  );
   if (
     !options.id ||
-    !names.length ||
+    (!names.length && !Object.keys(spans).length) ||
     new Set(names).size !== names.length ||
     prepared.sourceRowCount !== source.numRows ||
-    prepared.table.numRows !== source.numRows ||
-    source.schema.fields.length !== fields.length ||
+    (names.length > 0 && prepared.table.numRows !== source.numRows) ||
+    scalarSourceFields.length !== fields.length ||
+    source.schema.fields.length !== fields.length + Object.keys(spans).length ||
     Object.keys(columns).length !== names.length ||
     Object.keys(validity).some(name => !names.includes(name)) ||
     Object.keys(prepared.timeColumns).length ||
@@ -60,11 +71,28 @@ export function makeAdoptedArrowAnalytics(
       identity.sourceBatchIndex !== index ||
       identity.sourceRowIndexOffset !== sourceOffset ||
       identity.sourceRowCount !== batch.numRows ||
-      prepared.table.batches[index].numRows !== batch.numRows
+      (names.length > 0 && prepared.table.batches[index].numRows !== batch.numRows)
     )
       throw new Error('Adoption must preserve result batch boundaries');
     sourceOffset += batch.numRows;
   }
+  for (const [name, column] of Object.entries(spans)) {
+    const type = source.schema.fields.find(field => field.name === name)?.type;
+    const matchesSource =
+      type &&
+      (DataType.isDuration(type)
+        ? column.kind === 'duration' && getArrowTemporalVectorInfo({type})?.unit === column.unit
+        : DataType.isInterval(type) &&
+          ((type.unit === IntervalUnit.YEAR_MONTH && column.kind === 'year-month') ||
+            (type.unit === IntervalUnit.DAY_TIME && column.kind === 'day-time')));
+    validateRequirement(
+      'KeplerComputeSession',
+      matchesSource === true,
+      `prepared.timeSpanColumns[${JSON.stringify(name)}] must match the retained Arrow duration or interval layout and unit`
+    );
+  }
+  // A zero-field prepared table loses its Arrow row counts. Keep the original batch topology.
+  if (!names.length) return makeGPUAnalyticsTableFromArrowTable(device, source, {columns: []});
   const buffers = new Set<Buffer>();
   const validateVector = (vector: GPUVector | undefined, format: string): void => {
     if (
@@ -92,7 +120,7 @@ export function makeAdoptedArrowAnalytics(
   };
   const nullCounts: KeplerArrowDataset['analytics']['nullCounts'] = {};
   for (const [index, field] of fields.entries()) {
-    if (source.schema.fields[index].name !== field.name)
+    if (scalarSourceFields[index].name !== field.name)
       throw new Error('Adopted field order must match retained source');
     const type = field.type;
     const dictionary = prepared.dictionaries[field.name];

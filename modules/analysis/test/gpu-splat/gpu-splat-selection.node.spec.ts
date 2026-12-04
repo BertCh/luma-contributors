@@ -10,8 +10,17 @@ import {
   GPU_SPLAT_SELECTION_PARAMETER_LENGTH,
   getGPUSplatSelectionParameterValues,
   type GPUSplatSelectionProps
-} from '@luma-contributors/analysis/splat-analysis';
+} from '../../src/splat-analysis/operations/gpu-splat-selection';
 import {GPU_SPLAT_TRANSFORM_MAXIMUM_ROWS} from '../../src/splat-analysis/operations/gpu-splat-transform-validity';
+import {
+  ADJACENT_SUBNORMAL_SPHERE_CENTER,
+  selectZeroRadiusSphereRowsOnCPU,
+  SIGNED_ZERO_SPHERE_CENTER,
+  SPHERE_SELECTION_REPLAY_ROWS,
+  SPHERE_SELECTION_ROWS,
+  SPHERE_SUBNORMAL_DISPLACEMENT,
+  SUBNORMAL_SPHERE_CENTER
+} from './gpu-splat-selection-sphere-reference';
 import {
   auditSplatTransformNodeSources,
   makeSplatTransformNodeFixture
@@ -53,6 +62,10 @@ it('validates selection ports, caps, local context and aliasing', () => {
     expect(
       () => new GPUSplatSelection({...props, criteria: {classes: {mode: 'exclude', capacity: 33}}})
     ).toThrow(/^selection-validation criteria\.classes\.capacity.*32/);
+    const invalidRegionMode = 'point' as unknown as GPUSplatSelectionProps['regionMode'];
+    expect(() => new GPUSplatSelection({...props, regionMode: invalidRegionMode})).toThrow(
+      /^selection-validation regionMode must be 'centers' or 'extent'$/
+    );
     expect(
       () => new GPUSplatSelection({...props, scene: {...props.scene, semanticIds: undefined}})
     ).toThrow(/^selection-validation scene\.semanticIds must be given/);
@@ -198,6 +211,98 @@ it('packs exact uint32 class IDs and validates enabled settings and class-list c
   expect(() => getGPUSplatSelectionParameterValues({}, {supportSigma: NaN})).toThrow(
     /^gpu-splat-selection supportSigma.*finite/
   );
+});
+
+it('packs subnormal coordinates and distinguishes signed zero and positive subnormal radii', () => {
+  for (const [radius, radiusWord] of [
+    [0, 0x00000000],
+    [-0, 0x80000000],
+    [SPHERE_SUBNORMAL_DISPLACEMENT, 0x00000200]
+  ]) {
+    const words = getGPUSplatSelectionParameterValues(
+      {sphere: true},
+      {
+        sphere: {
+          center: [SPHERE_SUBNORMAL_DISPLACEMENT, ADJACENT_SUBNORMAL_SPHERE_CENTER[0], -0],
+          radius
+        }
+      }
+    );
+    expect(Array.from(words.slice(10, 14))).toEqual([
+      0x00000200,
+      0x00000201,
+      0x80000000,
+      radiusWord
+    ]);
+  }
+});
+
+it('uses the original coordinate words only for a packed zero radius in center mode', () => {
+  const fixture = makeSplatTransformNodeFixture();
+  try {
+    const props = makeSelectionProps(fixture, SPHERE_SELECTION_ROWS.length);
+    const centers = new GPUSplatSelection({
+      ...props,
+      id: 'center-sphere',
+      criteria: {sphere: true},
+      regionMode: undefined
+    });
+    const extent = new GPUSplatSelection({
+      ...props,
+      id: 'extent-sphere',
+      criteria: {sphere: true},
+      regionMode: 'extent'
+    });
+    const centerSource = auditSplatTransformNodeSources(centers.getCommandNodes(fixture.graph)).get(
+      'center-sphere-select'
+    );
+    const extentSource = auditSplatTransformNodeSources(extent.getCommandNodes(fixture.graph)).get(
+      'extent-sphere-select'
+    );
+    expect(centerSource).toContain('var<storage, read> positions: array<u32>');
+    expect(centerSource).toContain('if ((parameters[parametersOffset + 13u] & 0x7fffffffu) == 0u)');
+    expect(centerSource).toMatch(
+      /if \(!all\(canonicalPosition == canonicalCenter\)\) \{ return; \}\s*\} else \{\s*let sphereDelta/
+    );
+    expect(extentSource).toContain('var<storage, read> positions: array<f32>');
+    expect(extentSource).toContain('let sphereSupport = getSelectionSupport');
+    expect(extentSource).not.toContain('sphereCenterWords');
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('distinguishes exact duplicates, displaced centers, masked rows and invalid rows on the CPU', () => {
+  const cases = [
+    {rows: SPHERE_SELECTION_ROWS, center: SIGNED_ZERO_SPHERE_CENTER, keptRows: [0, 1], invalid: 2},
+    {rows: SPHERE_SELECTION_REPLAY_ROWS, center: SUBNORMAL_SPHERE_CENTER, keptRows: [2], invalid: 0}
+  ];
+  for (const {rows, center, keptRows, invalid} of cases) {
+    expect(selectZeroRadiusSphereRowsOnCPU(rows, center)).toEqual({
+      mask: rows.map((_, rowIndex) => Number(keptRows.includes(rowIndex))),
+      keptCount: keptRows.length,
+      invalidCount: invalid
+    });
+  }
+});
+
+it('pins the positive-radius boundary that rounded Euclidean distances can misclassify', () => {
+  const unitsPerCoordinate = 2 ** 26;
+  const radius = 5;
+  const positions = [
+    [3, 4, 0],
+    [3, 4, 1 / unitsPerCoordinate]
+  ] as const;
+  const squaredRadius = BigInt(radius * unitsPerCoordinate) ** 2n;
+  const squaredDistances = positions.map(position =>
+    position.reduce((sum, component) => sum + BigInt(component * unitsPerCoordinate) ** 2n, 0n)
+  );
+  // In squared units of 2^-52 the second row is exactly one unit outside.
+  expect(squaredDistances.map(distance => distance - squaredRadius)).toEqual([0n, 1n]);
+  expect(squaredDistances.map(distance => Number(distance <= squaredRadius))).toEqual([1, 0]);
+  // Both squared distances round to the same float64 value.
+  const roundedSquaredRadius = Number(squaredRadius);
+  expect(squaredDistances.map(Number)).toEqual([roundedSquaredRadius, roundedSquaredRadius]);
 });
 
 it('declares a selection with no optional criteria or mask', () => {

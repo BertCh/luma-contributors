@@ -89,7 +89,11 @@ export function createTerrainBranchingPageGPU(
     const outputValues = createBuffer('output-values', wordPlaneByteLength, download);
     const outputStatus = createBuffer('output-status', wordPlaneByteLength, download);
     const unresolvedCount = createBuffer('unresolved-count', WORD_BYTE_LENGTH, Buffer.STORAGE);
-    const readback = createBuffer('readback', readbackByteLength, Buffer.MAP_READ | Buffer.COPY_DST);
+    const readback = createBuffer(
+      'readback',
+      readbackByteLength,
+      Buffer.MAP_READ | Buffer.COPY_DST
+    );
 
     const graph = new GPUCommandGraph<undefined>(device, {id});
     // Each sweep settles at least one of the remaining reachable owned cells, even in the
@@ -134,7 +138,11 @@ export function createTerrainBranchingPageGPU(
         for (let row = 0; row < tile.height; row++) {
           const source = row * tile.width;
           const destination = (row + 1) * paddedWidth + 1;
-          packedState.fill(TERRAIN_BRANCHING_PAGE_STATE.owned, destination, destination + tile.width);
+          packedState.fill(
+            TERRAIN_BRANCHING_PAGE_STATE.owned,
+            destination,
+            destination + tile.width
+          );
           packedValues.set(input.values.subarray(source, source + tile.width), destination);
           packedFractions.set(
             input.fractions.subarray(source * 8, (source + tile.width) * 8),

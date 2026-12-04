@@ -11,14 +11,24 @@ import {
 import {createLivingAtlasStages} from '../../../../examples/deck/spatial-analysis-showcase/src/scenes/living-atlas/living-atlas-graph';
 import scene from '../../../../examples/deck/spatial-analysis-showcase/src/scenes/living-atlas/living-atlas.scene';
 import {SpatialAnalysisResources} from '../../../../examples/deck/spatial-analysis-shared/resources';
-import {EDGE_VIEWPORT, getLivingAtlasBundleOracle, getLivingAtlasOracle, REPLAY_VIEWPORTS} from './living-atlas-oracle';
+import {
+  EDGE_VIEWPORT,
+  getLivingAtlasBundleOracle,
+  getLivingAtlasOracle,
+  REPLAY_VIEWPORTS
+} from './living-atlas-oracle';
 
 it('declares the display-only toggle and an accessible description and controls for each step', () => {
   expect(scene.options.find(option => option.id === 'showStraightRoutes')).toMatchObject({
-    kind: 'toggle', apply: 'param', default: false
+    kind: 'toggle',
+    apply: 'param',
+    default: false
   });
   expect(scene.story.map(step => step.controls)).toEqual([
-    ['replayCamera'], [], [], ['showStraightRoutes', 'replayCamera']
+    ['replayCamera'],
+    [],
+    [],
+    ['showStraightRoutes', 'replayCamera']
   ]);
   for (const step of scene.story) {
     expect((step.textAlternative ?? '').trim().length).toBeGreaterThanOrEqual(24);
@@ -65,7 +75,9 @@ it('projects a fixed slot order and detects identical inputs on a stationary map
   expect(isSameLivingAtlasFrame(frames[0], {...frames[0], targetFeatureCount: 6})).toBe(false);
   const changedObstacles = frames[0].obstacleBoxes.slice();
   changedObstacles[0] -= 1;
-  expect(isSameLivingAtlasFrame(frames[0], {...frames[0], obstacleBoxes: changedObstacles})).toBe(false);
+  expect(isSameLivingAtlasFrame(frames[0], {...frames[0], obstacleBoxes: changedObstacles})).toBe(
+    false
+  );
 });
 
 it('keeps inward edge candidates and blocks just the outward footprints', () => {
@@ -103,5 +115,7 @@ it('pins both terminals while the CPU bundle moves interior controls', () => {
   expect(Array.from(bundled.slice(14, 16))).toEqual([24, 4]);
   expect(Array.from(bundled.slice(-2))).toEqual([26, 9]);
   expect(Array.from(bundled).every(Number.isFinite)).toBe(true);
-  expect(Math.max(...bundled.map((value, word) => Math.abs(value - straight[word])))).toBeGreaterThan(0.1);
+  expect(
+    Math.max(...bundled.map((value, word) => Math.abs(value - straight[word])))
+  ).toBeGreaterThan(0.1);
 });

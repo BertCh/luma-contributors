@@ -95,15 +95,25 @@ export function prepareRegistrationInputs(props: ImageRegistrationProps) {
 
   const {layout, channels, shards, keypointCount = DEFAULT_KEYPOINT_COUNT} = input;
   validateCapacity(
-    IMAGE_REGISTRATION_ID, 'input.keypointCount', keypointCount, 1, MAXIMUM_XFEAT_KEYPOINT_COUNT
+    IMAGE_REGISTRATION_ID,
+    'input.keypointCount',
+    keypointCount,
+    1,
+    MAXIMUM_XFEAT_KEYPOINT_COUNT
   );
   validateRecord(layout, 'input.layout', 'a weight layout record');
   if (channels !== undefined) validateRecord(channels, 'input.channels', 'a channel record');
   const {shardLengths, layers} = layout;
   validateRequirement(
-    IMAGE_REGISTRATION_ID, Array.isArray(shardLengths), 'input.layout.shardLengths must be an array'
+    IMAGE_REGISTRATION_ID,
+    Array.isArray(shardLengths),
+    'input.layout.shardLengths must be an array'
   );
-  validateRequirement(IMAGE_REGISTRATION_ID, Array.isArray(shards), 'input.shards must be an array');
+  validateRequirement(
+    IMAGE_REGISTRATION_ID,
+    Array.isArray(shards),
+    'input.shards must be an array'
+  );
   validateRecord(layers, 'input.layout.layers', 'a weight layer record');
 
   const capturedShards = Array.from(shards);
@@ -150,8 +160,20 @@ function validateRecord(value: unknown, name: string, expected: string): asserts
 function captureImage(name: string, image: RegistrationImage): RegistrationImage {
   validateRecord(image, name, 'an image record');
   const {width, height, values} = image;
-  validateCapacity(IMAGE_REGISTRATION_ID, `${name}.width`, width, XFEAT_IMAGE_ALIGNMENT, MAXIMUM_XFEAT_IMAGE_AXIS);
-  validateCapacity(IMAGE_REGISTRATION_ID, `${name}.height`, height, XFEAT_IMAGE_ALIGNMENT, MAXIMUM_XFEAT_IMAGE_AXIS);
+  validateCapacity(
+    IMAGE_REGISTRATION_ID,
+    `${name}.width`,
+    width,
+    XFEAT_IMAGE_ALIGNMENT,
+    MAXIMUM_XFEAT_IMAGE_AXIS
+  );
+  validateCapacity(
+    IMAGE_REGISTRATION_ID,
+    `${name}.height`,
+    height,
+    XFEAT_IMAGE_ALIGNMENT,
+    MAXIMUM_XFEAT_IMAGE_AXIS
+  );
   const length = width * height;
   validateRequirement(
     IMAGE_REGISTRATION_ID,
@@ -165,10 +187,18 @@ function captureFeatures(name: string, features: RegistrationFeatures): Registra
   validateRecord(features, name, 'a feature record');
   const {validity, coordinates, descriptors} = features;
   validateRequirement(
-    IMAGE_REGISTRATION_ID, validity instanceof Uint32Array, `${name}.validity must be a Uint32Array`
+    IMAGE_REGISTRATION_ID,
+    validity instanceof Uint32Array,
+    `${name}.validity must be a Uint32Array`
   );
   const count = validity.length;
-  validateCapacity(IMAGE_REGISTRATION_ID, `${name}.validity length`, count, 1, MAXIMUM_XFEAT_KEYPOINT_COUNT);
+  validateCapacity(
+    IMAGE_REGISTRATION_ID,
+    `${name}.validity length`,
+    count,
+    1,
+    MAXIMUM_XFEAT_KEYPOINT_COUNT
+  );
   validateRequirement(
     IMAGE_REGISTRATION_ID,
     coordinates instanceof Float32Array && coordinates.length === count * 2,

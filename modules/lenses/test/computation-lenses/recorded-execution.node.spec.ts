@@ -117,16 +117,13 @@ test('recorder module names derived from caller-chosen node IDs supply no primit
 test.each([
   ['aggregate', {kernelCount: 1, recordCount: 1, unknownRecordCount: 0}],
   ['GPUScan', {kernelCount: 0, recordCount: 0, unknownRecordCount: 1}]
-] as const)(
-  'preserves explicit primitive evidence with workload %s or marks a conflict',
-  (operation, expected) => {
-    const record = makeRecordedExecutionOracle();
-    const graph = record.graphs[0];
-    const node = {...graph.nodes[0], workload: {operation}};
-    const singleKernel = {...record, graphs: [{...graph, nodes: [node], edges: []}]};
-    expect(summarizeRecordedBuildingBlocks([singleKernel]).uses.reduction).toEqual(expected);
-  }
-);
+] as const)('preserves explicit primitive evidence with workload %s or marks a conflict', (operation, expected) => {
+  const record = makeRecordedExecutionOracle();
+  const graph = record.graphs[0];
+  const node = {...graph.nodes[0], workload: {operation}};
+  const singleKernel = {...record, graphs: [{...graph, nodes: [node], edges: []}]};
+  expect(summarizeRecordedBuildingBlocks([singleKernel]).uses.reduction).toEqual(expected);
+});
 
 test('copies recorded source bytes, measured zero, raw endpoints and missing evidence', () => {
   const input = makeRecordedExecutionOracle();
@@ -168,9 +165,9 @@ test('copies recorded source bytes, measured zero, raw endpoints and missing evi
   const sidecars = input.metrics!;
   const previousRun = {...sidecars[0], runId: 'other-run'};
   const previousExecution = {...sidecars[0], executionId: 'other-execution'};
-  expect(
-    extractRecordedExecution({...input, metrics: [previousRun, previousExecution]})
-  ).toEqual(untimed);
+  expect(extractRecordedExecution({...input, metrics: [previousRun, previousExecution]})).toEqual(
+    untimed
+  );
 });
 
 test('the shipped terrain example preserves the archive source and measured values', () => {

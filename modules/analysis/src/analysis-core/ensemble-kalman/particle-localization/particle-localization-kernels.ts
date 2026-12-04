@@ -164,7 +164,11 @@ fn getRangeResidualMagnitude(position: vec2f) -> vec2f {
 export function getParticleScoreDeclarations(observation: ParticleLocalizationObservation): string {
   const common = PARTICLE_BOUNDS_WGSL + GET_NAN_WGSL + GET_ORDERED_KEY_WGSL;
   if (observation.kind === 'range') return common + SCORE_RANGE_WGSL;
-  return common + IS_NAN_VALUE_WGSL + ROUNDED_DIFFERENCE_WGSL + /* wgsl */ `
+  return (
+    common +
+    IS_NAN_VALUE_WGSL +
+    ROUNDED_DIFFERENCE_WGSL +
+    /* wgsl */ `
 fn getObservationScore(position: vec2f) -> f32 {
   let runtimeZero = atomicLoad(&diagnostics[diagnosticsOffset + ROUNDED_DIFFERENCE_ZERO_WORD]);
   let relativeHigh = vec2f(
@@ -197,7 +201,8 @@ fn getObservationScore(position: vec2f) -> f32 {
   if (occupancy == 1.0) { return getNaN(); }
   return log(1.0 - occupancy);
 }
-`;
+`
+  );
 }
 
 export function getScoreParticlesWGSL(kind: ParticleLocalizationObservation['kind']): string {
@@ -206,7 +211,10 @@ export function getScoreParticlesWGSL(kind: ParticleLocalizationObservation['kin
   let priorLogWeight = candidates[candidateOffset + 3u];
   let position = vec2f(candidates[candidateOffset], candidates[candidateOffset + 1u]);
 `;
-  if (kind === 'range') return candidate + /* wgsl */ `
+  if (kind === 'range')
+    return (
+      candidate +
+      /* wgsl */ `
   let scoreOffset = scoresOffset + 2u * index;
   scores[scoreOffset] = getNaN();
   scores[scoreOffset + 1u] = 0.0;
@@ -217,8 +225,11 @@ export function getScoreParticlesWGSL(kind: ParticleLocalizationObservation['kin
   scores[scoreOffset] = residual.x;
   scores[scoreOffset + 1u] = residual.y;
   atomicMax(&diagnostics[diagnosticsOffset + OBSERVATION_PEAK_WORD], getOrderedKey(-residual.x));
-`;
-  return candidate + /* wgsl */ `
+`
+    );
+  return (
+    candidate +
+    /* wgsl */ `
   scores[scoresOffset + index] = getNaN();
   if (!isFiniteValue(priorLogWeight)) { return; }
   let score = getObservationScore(position);
@@ -226,7 +237,8 @@ export function getScoreParticlesWGSL(kind: ParticleLocalizationObservation['kin
     scores[scoresOffset + index] = score;
     atomicMax(&diagnostics[diagnosticsOffset + OBSERVATION_PEAK_WORD], getOrderedKey(score));
   }
-`;
+`
+  );
 }
 
 export const RANGE_REFERENCE_DECLARATIONS_WGSL = IS_FINITE_VALUE_WGSL + GET_ORDERED_KEY_WGSL;
@@ -255,8 +267,13 @@ const COMBINE_RANGE_WGSL = /* wgsl */ `
   let relativeLogLikelihood = -0.5 * (residualDifference / deviation) * (residualSum / deviation);
 `;
 
-export function getCombineParticleWeightsWGSL(kind: ParticleLocalizationObservation['kind']): string {
-  const centerLikelihood = kind === 'range' ? COMBINE_RANGE_WGSL : /* wgsl */ `
+export function getCombineParticleWeightsWGSL(
+  kind: ParticleLocalizationObservation['kind']
+): string {
+  const centerLikelihood =
+    kind === 'range'
+      ? COMBINE_RANGE_WGSL
+      : /* wgsl */ `
   let peakScore = decodeOrderedKey(atomicLoad(&diagnostics[diagnosticsOffset + OBSERVATION_PEAK_WORD]));
   let relativeLogLikelihood = score - peakScore;`;
   return /* wgsl */ `
@@ -275,8 +292,8 @@ export function getCombineParticleWeightsWGSL(kind: ParticleLocalizationObservat
 `;
 }
 
-export const COMBINE_DECLARATIONS_WGSL = IS_FINITE_VALUE_WGSL + GET_NAN_WGSL +
-  GET_ORDERED_KEY_WGSL + DECODE_ORDERED_KEY_WGSL;
+export const COMBINE_DECLARATIONS_WGSL =
+  IS_FINITE_VALUE_WGSL + GET_NAN_WGSL + GET_ORDERED_KEY_WGSL + DECODE_ORDERED_KEY_WGSL;
 export const MASS_DECLARATIONS_WGSL = IS_FINITE_VALUE_WGSL + DECODE_ORDERED_KEY_WGSL;
 export const PREPARE_MASSES_WGSL = /* wgsl */ `
   let weightOffset = candidatesOffset + 4u * index + 3u;

@@ -14,7 +14,11 @@ import {
   EXTREME_POLYGON_FIXTURES,
   reverseClipCoordinates
 } from './rectangle-clip-extreme-fixtures';
-import {clipLineRational, clipRingRational, getFloat32Words} from './rectangle-clip-rational-reference';
+import {
+  clipLineRational,
+  clipRingRational,
+  getFloat32Words
+} from './rectangle-clip-rational-reference';
 
 const LINE_CAPACITY = 6;
 const VERTEX_CAPACITY = 24;
@@ -72,7 +76,10 @@ it.each(EXTREME_LINE_FIXTURES)('publishes rational line crossings for $name', as
         geometryType: 'lines',
         positions: fixture.input('positions', packed, 'float32x2', packed.length / 2),
         lineOffsets: fixture.input(
-          'line-offsets', Uint32Array.of(0, inputVertexCount, 2 * inputVertexCount), 'uint32', 3
+          'line-offsets',
+          Uint32Array.of(0, inputVertexCount, 2 * inputVertexCount),
+          'uint32',
+          3
         ),
         parameters: fixture.parameters('bounds', 'float32', Float32Array.from(clip.bounds)),
         output: {

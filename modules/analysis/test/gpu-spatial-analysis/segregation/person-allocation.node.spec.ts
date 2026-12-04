@@ -207,15 +207,18 @@ it('rejects separate graph imports whose input and report seeds share a native h
     Object.defineProperty(outputBuffer, 'handle', {value: nativeHandle, writable: true});
     const seed = importGraphBuffer(graph, 'live-seed', inputBuffer, 'uint32', 1);
     const usedSeed = importGraphBuffer(graph, 'used-seed', outputBuffer, 'uint32', 1);
-    expect(() => new GPUSegregationChange({
-      ...props,
-      randomization: {...options, seed},
-      output: {
-        ...props.output,
-        randomization: {...inference, personAllocation: {...allocation, seed: usedSeed}}
-      }
-    })).toThrow(
-      'person-null randomization.seed and output.randomization.personAllocation.seed must use one graph handle for the same writable physical buffer'
+    expect(
+      () =>
+        new GPUSegregationChange({
+          ...props,
+          randomization: {...options, seed},
+          output: {
+            ...props.output,
+            randomization: {...inference, personAllocation: {...allocation, seed: usedSeed}}
+          }
+        })
+    ).toThrow(
+      /^person-null outputs must not share buffers with inputs: output\.randomization\.personAllocation\.seed conflicts with randomization\.seed$/
     );
   } finally {
     outputBuffer.destroy();

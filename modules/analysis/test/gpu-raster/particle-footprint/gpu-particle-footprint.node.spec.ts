@@ -871,7 +871,8 @@ it.each([
 
 function createOriginProps(graph: GPUCommandGraph): GPUParticleFootprintProps {
   const props = createProps(graph);
-  const words = (name: string, length: number) => createTransientView(graph, name, 'uint32', length);
+  const words = (name: string, length: number) =>
+    createTransientView(graph, name, 'uint32', length);
   props.originAttribution = {
     regionCount: 2,
     regionLabels: {
@@ -962,14 +963,24 @@ const originRefusals: Refusal[] = [
   [
     'short label band',
     (props, graph) => {
-      props.originAttribution!.regionLabels.storage.values = createTransientView(graph, 'short-labels', 'uint32', 11);
+      props.originAttribution!.regionLabels.storage.values = createTransientView(
+        graph,
+        'short-labels',
+        'uint32',
+        11
+      );
     },
     /originAttribution\.regionLabels\.storage\.values must have 12 rows/
   ],
   [
     'short label validity',
     (props, graph) => {
-      props.originAttribution!.regionLabels.validity = createTransientView(graph, 'short-label-validity', 'uint32', 11);
+      props.originAttribution!.regionLabels.validity = createTransientView(
+        graph,
+        'short-label-validity',
+        'uint32',
+        11
+      );
     },
     /originAttribution\.regionLabels\.validity must have 12 rows/
   ],
@@ -998,21 +1009,36 @@ const originRefusals: Refusal[] = [
   [
     'short matrix',
     (props, graph) => {
-      props.output.originAttribution!.transitionCounts = createTransientView(graph, 'short-matrix', 'uint32', 3);
+      props.output.originAttribution!.transitionCounts = createTransientView(
+        graph,
+        'short-matrix',
+        'uint32',
+        3
+      );
     },
     /output\.originAttribution\.transitionCounts must have 4 rows/
   ],
   [
     'short origin labels',
     (props, graph) => {
-      props.output.originAttribution!.originRegionId = createTransientView(graph, 'short-origin-ids', 'uint32', 2);
+      props.output.originAttribution!.originRegionId = createTransientView(
+        graph,
+        'short-origin-ids',
+        'uint32',
+        2
+      );
     },
     /output\.originAttribution\.originRegionId must have 3 rows/
   ],
   [
     'non-scalar status',
     (props, graph) => {
-      props.output.originAttribution!.status.outOfDomainCount = createTransientView(graph, 'wide-exits', 'uint32', 2);
+      props.output.originAttribution!.status.outOfDomainCount = createTransientView(
+        graph,
+        'wide-exits',
+        'uint32',
+        2
+      );
     },
     /output\.originAttribution\.status\.outOfDomainCount must have 1 rows/
   ],
@@ -1039,7 +1065,9 @@ it.each(originRefusals)('rejects attribution with %s at construction', (_name, m
     const graph = new GPUCommandGraph(device);
     const props = createOriginProps(graph);
     mutate(props, graph);
-    expect(() => new GPUParticleFootprint(props)).toThrow(new RegExp(`^footprint ${message.source}`));
+    expect(() => new GPUParticleFootprint(props)).toThrow(
+      new RegExp(`^footprint ${message.source}`)
+    );
   } finally {
     device.destroy();
   }
@@ -1087,10 +1115,20 @@ it('snapshots attribution and declares bounded single-endpoint counting and publ
     const complete = output.status.complete;
     const footprint = new GPUParticleFootprint(props);
     attribution.regionCount = 3;
-    attribution.regionLabels.storage.values = createTransientView(graph, 'replacement-labels', 'uint32', 12);
+    attribution.regionLabels.storage.values = createTransientView(
+      graph,
+      'replacement-labels',
+      'uint32',
+      12
+    );
     attribution.regionLabels.validity = undefined;
     output.transitionCounts = createTransientView(graph, 'replacement-transitions', 'uint32', 9);
-    output.status.complete = createTransientView(graph, 'replacement-attribution-complete', 'uint32', 1);
+    output.status.complete = createTransientView(
+      graph,
+      'replacement-attribution-complete',
+      'uint32',
+      1
+    );
     props.originAttribution = undefined;
     props.output.originAttribution = undefined;
     const nodes = footprint.getCommandNodes(graph);
@@ -1098,24 +1136,30 @@ it('snapshots attribution and declares bounded single-endpoint counting and publ
     expect(nodes.filter(node => node.id.startsWith('footprint-origin-histogram-'))).toHaveLength(2);
     const integration = getWGSLKernelNodeRecord(graph, 'footprint-integrate')!;
     expect(integration.body).toMatch(/ENDPOINT_NO_RELEASE;\s+if \(!parametersAreValid/);
-    expect(integration.body).toMatch(/if \(!velocityIsUsable\(velocity\)\)[\s\S]+if \(steps == MAXIMUM_STEPS\)/);
+    expect(integration.body).toMatch(
+      /if \(!velocityIsUsable\(velocity\)\)[\s\S]+if \(steps == MAXIMUM_STEPS\)/
+    );
     const classification = getWGSLKernelNodeRecord(graph, 'footprint-attribute-origins')!;
     expect(classification.invocationCount).toBe(3);
     expect(classification.constants).toMatchObject({REGION_COUNT: 2, MATRIX_LENGTH: 4});
-    expect(classification.bindings).toEqual(expect.arrayContaining([
-      expect.objectContaining({name: 'endpoints', access: 'read_write'}),
-      expect.objectContaining({name: 'regionLabels', view: labels}),
-      expect.objectContaining({name: 'labelValidity', view: validity})
-    ]));
+    expect(classification.bindings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({name: 'endpoints', access: 'read_write'}),
+        expect.objectContaining({name: 'regionLabels', view: labels}),
+        expect.objectContaining({name: 'labelValidity', view: validity})
+      ])
+    );
     expect(classification.body).toContain('releaseLabel * REGION_COUNT + label');
     expect(classification.body).toContain('endpoints[particleSlot] = binKey');
     expect(classification.body).not.toContain('atomicAdd');
     const publish = getWGSLKernelNodeRecord(graph, 'footprint-publish-origins')!;
     expect(publish.invocationCount).toBe(4);
-    expect(publish.bindings).toEqual(expect.arrayContaining([
-      expect.objectContaining({name: 'transitionCounts', view: transitionCounts}),
-      expect.objectContaining({name: 'complete', view: complete})
-    ]));
+    expect(publish.bindings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({name: 'transitionCounts', view: transitionCounts}),
+        expect.objectContaining({name: 'complete', view: complete})
+      ])
+    );
   } finally {
     device.destroy();
   }

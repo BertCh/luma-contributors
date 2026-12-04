@@ -47,8 +47,7 @@ export const GEOMETRY_COVERAGE_SETUP_NODE_COUNT = 6;
 export const GEOMETRY_COVERAGE_LEVEL_NODE_ALLOWANCE = 512;
 
 const read = getWGSLKernelBinding;
-const write = (name: string, view: GraphDataView) =>
-  getWGSLKernelBinding(name, view, 'read_write');
+const write = (name: string, view: GraphDataView) => getWGSLKernelBinding(name, view, 'read_write');
 
 export function getGeometryCoverageSetup<Parameters>(
   graph: GPUCommandGraph<Parameters>,
@@ -62,23 +61,41 @@ export function getGeometryCoverageSetup<Parameters>(
   const partCount = partOffsets.length - 1;
   const featureCount = featureOffsets.length - 1;
   const coveragePositions = createTransientView(
-    graph, `${id}-coverage-positions`, 'float32x2', vertexCount - partCount
+    graph,
+    `${id}-coverage-positions`,
+    'float32x2',
+    vertexCount - partCount
   );
   const ringOffsets = createTransientView(graph, `${id}-ring-offsets`, 'uint32', partCount + 1);
   const polygonFeatures = createTransientView(
-    graph, `${id}-polygon-features`, 'uint32', featureCount + 1
+    graph,
+    `${id}-polygon-features`,
+    'uint32',
+    featureCount + 1
   );
   const polygonRings = createTransientView(
-    graph, `${id}-polygon-rings`, 'uint32', featureCount + 1
+    graph,
+    `${id}-polygon-rings`,
+    'uint32',
+    featureCount + 1
   );
   const adjacency = createTransientView(graph, `${id}-coverage-adjacency`, 'uint32', featureCount);
-  const components = createTransientView(graph, `${id}-coverage-components`, 'uint32', featureCount);
+  const components = createTransientView(
+    graph,
+    `${id}-coverage-components`,
+    'uint32',
+    featureCount
+  );
   const sourceLinks = createTransientView(graph, `${id}-source-links`, 'uint32x4', vertexCount);
   // Across levels: bit 0 withheld geometry, bit 1 error over tolerance, bit 2 repair budget.
   const summary = createTransientView(graph, `${id}-coverage-summary`, 'uint32', 1);
   nodes.push(
     createFillNode(graph, {
-      id: `${id}-coverage-reset`, operation: OPERATION, view: summary, type: 'u32', value: '0u'
+      id: `${id}-coverage-reset`,
+      operation: OPERATION,
+      view: summary,
+      type: 'u32',
+      value: '0u'
     }),
     createWGSLKernelNode(graph, {
       id: `${id}-coverage-polygons`,
@@ -86,8 +103,10 @@ export function getGeometryCoverageSetup<Parameters>(
       variant: 'coverage-polygons',
       invocationCount: featureCount + 1,
       bindings: [
-        read('codecState', codecState), read('featureOffsets', featureOffsets),
-        write('polygonFeatures', polygonFeatures), write('polygonRings', polygonRings)
+        read('codecState', codecState),
+        read('featureOffsets', featureOffsets),
+        write('polygonFeatures', polygonFeatures),
+        write('polygonRings', polygonRings)
       ],
       declarations: 'override FEATURE_COUNT: u32;\noverride PART_COUNT: u32;',
       constants: {FEATURE_COUNT: featureCount, PART_COUNT: partCount},
@@ -159,9 +178,12 @@ ${getBinarySearchWGSL('featureOffsets')}`,
       variant: 'coverage-adjacency',
       invocationCount: featureCount,
       bindings: [
-        read('positions', positions), read('sourceLinks', sourceLinks),
-        read('partOffsets', partOffsets), read('featureOffsets', featureOffsets),
-        read('codecState', codecState), write('adjacency', adjacency)
+        read('positions', positions),
+        read('sourceLinks', sourceLinks),
+        read('partOffsets', partOffsets),
+        read('featureOffsets', featureOffsets),
+        read('codecState', codecState),
+        write('adjacency', adjacency)
       ],
       declarations: `override VERTEX_COUNT: u32;\n${COVERAGE_COMPONENT_LINKS_WGSL}`,
       constants: {VERTEX_COUNT: vertexCount},
@@ -215,7 +237,15 @@ ${getBinarySearchWGSL('featureOffsets')}`,
   }`
     })
   );
-  return {coveragePositions, ringOffsets, polygonFeatures, polygonRings, sourceLinks, components, summary};
+  return {
+    coveragePositions,
+    ringOffsets,
+    polygonFeatures,
+    polygonRings,
+    sourceLinks,
+    components,
+    summary
+  };
 }
 
 export function getGeometryCoverageLevelNodes<Parameters>(
@@ -232,7 +262,13 @@ export function getGeometryCoverageLevelNodes<Parameters>(
 ): GraphDataView<'uint32'> {
   const {positions, partOffsets, featureOffsets, parameters, spatialContext} = props;
   const {
-    coveragePositions, ringOffsets, polygonFeatures, polygonRings, sourceLinks, components, summary
+    coveragePositions,
+    ringOffsets,
+    polygonFeatures,
+    polygonRings,
+    sourceLinks,
+    components,
+    summary
   } = setup;
   const vertexCount = positions.length;
   const partCount = partOffsets.length - 1;
@@ -241,10 +277,16 @@ export function getGeometryCoverageLevelNodes<Parameters>(
   const view = (name: string, length: number) =>
     createTransientView(graph, `${id}-${name}`, 'uint32', length);
   const tolerance = createTransientView(
-    graph, `${id}-tolerance`, 'float32', GPU_LINE_SIMPLIFICATION_PARAMETER_LENGTH
+    graph,
+    `${id}-tolerance`,
+    'float32',
+    GPU_LINE_SIMPLIFICATION_PARAMETER_LENGTH
   );
   const coverageKeep = view('coverage-keep', coveragePositions.length);
-  const topology = view('coverage-topology', GPU_COVERAGE_SIMPLIFICATION_TOPOLOGY_STATISTICS_LENGTH);
+  const topology = view(
+    'coverage-topology',
+    GPU_COVERAGE_SIMPLIFICATION_TOPOLOGY_STATISTICS_LENGTH
+  );
   const converged = view('coverage-converged', 1);
   const overflow = view('coverage-overflow', 1);
   const selected = view('coverage-selected', vertexCount);
@@ -260,13 +302,22 @@ export function getGeometryCoverageLevelNodes<Parameters>(
     kernel: Omit<WGSLKernelProps<Parameters>, 'id' | 'operation' | 'variant'>
   ) => {
     nodes.push(
-      createWGSLKernelNode(graph, {...kernel, id: `${id}-${variant}`, operation: OPERATION, variant})
+      createWGSLKernelNode(graph, {
+        ...kernel,
+        id: `${id}-${variant}`,
+        operation: OPERATION,
+        variant
+      })
     );
   };
 
   add('coverage-tolerance', {
     invocationCount: GPU_LINE_SIMPLIFICATION_PARAMETER_LENGTH,
-    bindings: [read('parameters', parameters), read('codecState', codecState), write('tolerance', tolerance)],
+    bindings: [
+      read('parameters', parameters),
+      read('codecState', codecState),
+      write('tolerance', tolerance)
+    ],
     declarations: 'override TOLERANCE_WORD: u32;',
     constants: {TOLERANCE_WORD: toleranceWord},
     body: `tolerance[toleranceOffset + index] = select(0.0,
@@ -287,7 +338,12 @@ export function getGeometryCoverageLevelNodes<Parameters>(
       // Each polygon edge can contribute at most one pair with each other edge.
       topologyPairCapacity: coveragePositions.length * coveragePositions.length,
       output: {
-        positions: createTransientView(graph, `${id}-coverage-output`, 'float32x2', coveragePositions.length),
+        positions: createTransientView(
+          graph,
+          `${id}-coverage-output`,
+          'float32x2',
+          coveragePositions.length
+        ),
         ringOffsets: view('coverage-output-offsets', partCount + 1),
         outputMask: coverageKeep,
         topologyStatistics: topology,
@@ -298,8 +354,11 @@ export function getGeometryCoverageLevelNodes<Parameters>(
   add('coverage-augment-mask', {
     invocationCount: vertexCount,
     bindings: [
-      read('positions', positions), read('sourceLinks', sourceLinks), read('coverageKeep', coverageKeep),
-      read('tolerance', tolerance), write('selected', selected)
+      read('positions', positions),
+      read('sourceLinks', sourceLinks),
+      read('coverageKeep', coverageKeep),
+      read('tolerance', tolerance),
+      write('selected', selected)
     ],
     declarations: COVERAGE_KEEP_WGSL,
     constants: {VERTEX_COUNT: vertexCount},
@@ -315,7 +374,11 @@ export function getGeometryCoverageLevelNodes<Parameters>(
   });
   add('coverage-link-mask', {
     invocationCount: vertexCount,
-    bindings: [read('sourceLinks', sourceLinks), read('selected', selected), write('candidateNext', candidateNext)],
+    bindings: [
+      read('sourceLinks', sourceLinks),
+      read('selected', selected),
+      write('candidateNext', candidateNext)
+    ],
     declarations: `
 const NO_EDGE: u32 = 0xffffffffu;
 const ROW_LIMIT: u32 = ${GPU_GEOMETRY_QUANTIZATION_MAXIMUM_FEATURE_VERTICES}u;`,
@@ -337,14 +400,15 @@ const ROW_LIMIT: u32 = ${GPU_GEOMETRY_QUANTIZATION_MAXIMUM_FEATURE_VERTICES}u;`,
   routeFlags[routeFlagsOffset + index] = u32(codecState[codecStateOffset + 1u] != 0u);`
   });
   const geometry = [
-    read('positions', positions), read('snappedPositions', snappedPositions),
-    read('sourceLinks', sourceLinks), read('candidateNext', candidateNext)
+    read('positions', positions),
+    read('snappedPositions', snappedPositions),
+    read('sourceLinks', sourceLinks),
+    read('candidateNext', candidateNext)
   ];
-  const localAudit = [
-    ...geometry, getWGSLKernelBinding('routeFlags', routeFlags, 'atomic')
-  ];
+  const localAudit = [...geometry, getWGSLKernelBinding('routeFlags', routeFlags, 'atomic')];
   const tileAudit = [
-    ...geometry, read('mixedNext', mixedNext),
+    ...geometry,
+    read('mixedNext', mixedNext),
     getWGSLKernelBinding('routeFlags', tileFlags, 'atomic')
   ];
   const addSegmentAudit = (variant: string, junction: boolean, combined: boolean) => {
@@ -363,18 +427,25 @@ ${combined ? getCombinedCoverageAuditWGSL(kernel) : kernel}`,
   let second = index % VERTEX_COUNT;
   if (first > second || sourceNext(first) == NO_EDGE || sourceNext(second) == NO_EDGE) { return; }
   let component = sourceComponent(first);
-  ${combined ? /* wgsl */ `
+  ${
+    combined
+      ? /* wgsl */ `
   _ = FEATURE_COUNT;
   if (component == sourceComponent(second)) { return; }
-  let flag = routeFlagsOffset + route;` : /* wgsl */ `
+  let flag = routeFlagsOffset + route;`
+      : /* wgsl */ `
   if (component != sourceComponent(second)) { return; }
-  let flag = routeFlagsOffset + route * FEATURE_COUNT + component;`}
+  let flag = routeFlagsOffset + route * FEATURE_COUNT + component;`
+  }
   if ((atomicLoad(&routeFlags[flag]) & TOPOLOGY_UNCERTIFIED) != 0u) { return; }
   let firstEnd = routeNext(first, route);
   let secondEnd = routeNext(second, route);
   if (firstEnd == NO_EDGE || secondEnd == NO_EDGE) { return; }
-  if (!${junction ? 'junctionPairIsSafe(first, firstEnd, second, secondEnd, route)' :
-    'segmentPairIsSafe(first, firstEnd, second, secondEnd)'}) {
+  if (!${
+    junction
+      ? 'junctionPairIsSafe(first, firstEnd, second, secondEnd, route)'
+      : 'segmentPairIsSafe(first, firstEnd, second, secondEnd)'
+  }) {
     atomicOr(&routeFlags[flag], TOPOLOGY_UNCERTIFIED);
   }`
     });
@@ -386,29 +457,40 @@ ${combined ? getCombinedCoverageAuditWGSL(kernel) : kernel}`,
       declarations: `
 override PART_COUNT: u32;
 override FEATURE_COUNT: u32;
-${combined ? getCombinedCoverageAuditWGSL(COVERAGE_CONTAINMENT_AUDIT_WGSL) :
-    COVERAGE_CONTAINMENT_AUDIT_WGSL}`,
+${
+  combined
+    ? getCombinedCoverageAuditWGSL(COVERAGE_CONTAINMENT_AUDIT_WGSL)
+    : COVERAGE_CONTAINMENT_AUDIT_WGSL
+}`,
       constants: {PART_COUNT: partCount, FEATURE_COUNT: featureCount},
       body: /* wgsl */ `
   let route = index / (PART_COUNT * PART_COUNT);
-  ${combined ? /* wgsl */ `
+  ${
+    combined
+      ? /* wgsl */ `
   _ = FEATURE_COUNT;
   if ((atomicLoad(&routeFlags[routeFlagsOffset + route]) & TOPOLOGY_UNCERTIFIED) != 0u) {
     return;
-  }` : /* wgsl */ `
-  if (atomicLoad(&routeFlags[routeFlagsOffset + 2u * FEATURE_COUNT]) != 0u) { return; }`}
+  }`
+      : /* wgsl */ `
+  if (atomicLoad(&routeFlags[routeFlagsOffset + 2u * FEATURE_COUNT]) != 0u) { return; }`
+  }
   let first = index / PART_COUNT % PART_COUNT;
   let second = index % PART_COUNT;
   if (first == second) { return; }
   let firstRow = partOffsets[partOffsetsOffset + first];
   let secondRow = partOffsets[partOffsetsOffset + second];
   let component = sourceComponent(firstRow);
-  ${combined ? /* wgsl */ `
+  ${
+    combined
+      ? /* wgsl */ `
   if (component == sourceComponent(secondRow)) { return; }
-  let flag = routeFlagsOffset + route;` : /* wgsl */ `
+  let flag = routeFlagsOffset + route;`
+      : /* wgsl */ `
   if (component != sourceComponent(secondRow)) { return; }
   let flag = routeFlagsOffset + route * FEATURE_COUNT + component;
-  if ((atomicLoad(&routeFlags[flag]) & TOPOLOGY_UNCERTIFIED) != 0u) { return; }`}
+  if ((atomicLoad(&routeFlags[flag]) & TOPOLOGY_UNCERTIFIED) != 0u) { return; }`
+  }
   var relations = vec2i(0);
   for (var check = 0u; check < 2u; check++) {
     relations[check] = ringRelation(firstRow, secondRow, route, check == 0u);
@@ -447,7 +529,9 @@ ${COVERAGE_ORIENTATION_AUDIT_WGSL}`,
   add('coverage-check-error', {
     invocationCount: 2 * featureCount,
     bindings: [
-      ...localAudit, read('partOffsets', partOffsets), read('featureOffsets', featureOffsets),
+      ...localAudit,
+      read('partOffsets', partOffsets),
+      read('featureOffsets', featureOffsets),
       read('tolerance', tolerance)
     ],
     declarations: `override FEATURE_COUNT: u32;\n${COVERAGE_ERROR_AUDIT_WGSL}`,
@@ -471,13 +555,20 @@ ${COVERAGE_ORIENTATION_AUDIT_WGSL}`,
   }`
   });
 
-  nodes.push(createFillNode(graph, {
-    id: `${id}-coverage-tile-reset`, operation: OPERATION, view: tileFlags, type: 'u32', value: '0u'
-  }));
+  nodes.push(
+    createFillNode(graph, {
+      id: `${id}-coverage-tile-reset`,
+      operation: OPERATION,
+      view: tileFlags,
+      type: 'u32',
+      value: '0u'
+    })
+  );
   add('coverage-choose-component-routes', {
     invocationCount: featureCount,
     bindings: [
-      read('routeFlags', routeFlags), read('components', components),
+      read('routeFlags', routeFlags),
+      read('components', components),
       write('componentChoices', componentChoices),
       getWGSLKernelBinding('tileFlags', tileFlags, 'atomic')
     ],
@@ -504,8 +595,10 @@ ${COVERAGE_ORIENTATION_AUDIT_WGSL}`,
   add('coverage-mix-component-routes', {
     invocationCount: vertexCount,
     bindings: [
-      read('positions', positions), read('sourceLinks', sourceLinks),
-      read('candidateNext', candidateNext), read('componentChoices', componentChoices),
+      read('positions', positions),
+      read('sourceLinks', sourceLinks),
+      read('candidateNext', candidateNext),
+      read('componentChoices', componentChoices),
       write('mixedNext', mixedNext)
     ],
     declarations: COVERAGE_COMPONENT_LINKS_WGSL,
@@ -525,9 +618,13 @@ ${COVERAGE_ORIENTATION_AUDIT_WGSL}`,
   add('coverage-choose-tile-route', {
     invocationCount: 1,
     bindings: [
-      read('tileFlags', tileFlags), read('codecState', codecState),
-      read('converged', converged), read('topology', topology), read('tolerance', tolerance),
-      write('choice', choice), getWGSLKernelBinding('summary', summary, 'atomic')
+      read('tileFlags', tileFlags),
+      read('codecState', codecState),
+      read('converged', converged),
+      read('topology', topology),
+      read('tolerance', tolerance),
+      write('choice', choice),
+      getWGSLKernelBinding('summary', summary, 'atomic')
     ],
     body: /* wgsl */ `
   let proposal = tileFlags[tileFlagsOffset];
@@ -564,8 +661,12 @@ ${COVERAGE_ORIENTATION_AUDIT_WGSL}`,
   add('coverage-publish-route', {
     invocationCount: vertexCount,
     bindings: [
-      read('choice', choice), read('selected', selected), read('mixedNext', mixedNext),
-      read('featureState', featureState), write('quantized', quantized), write('levelState', levelState)
+      read('choice', choice),
+      read('selected', selected),
+      read('mixedNext', mixedNext),
+      read('featureState', featureState),
+      write('quantized', quantized),
+      write('levelState', levelState)
     ],
     declarations: 'override FEATURE_COUNT: u32;',
     constants: {FEATURE_COUNT: featureCount},

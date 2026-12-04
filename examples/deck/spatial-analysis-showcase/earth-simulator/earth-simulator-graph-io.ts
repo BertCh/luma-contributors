@@ -48,7 +48,10 @@ export function createEarthSimulatorGraphIO(
     prefix: string,
     names: readonly Key[],
     format: Format,
-    allocate: (name: string, length: number) => {
+    allocate: (
+      name: string,
+      length: number
+    ) => {
       buffer: Buffer;
       view: GraphDataView<Format>;
       read: () => Promise<ArrayLike<number>>;

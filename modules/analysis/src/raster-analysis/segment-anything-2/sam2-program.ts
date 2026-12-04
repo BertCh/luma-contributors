@@ -101,14 +101,26 @@ export class SAM2Program extends MobileSAMProgram {
       this.attentionCompletes.push(complete);
     } else {
       const invalid = this.allocate(`${name}-invalid-chunks`, chunkCount, 'uint32');
-      this.kernel(invalid.name, {complete}, {invalid}, chunkCount, /* wgsl */ `
+      this.kernel(
+        invalid.name,
+        {complete},
+        {invalid},
+        chunkCount,
+        /* wgsl */ `
         invalid[invalidOffset + index] = u32(complete[completeOffset + index] != 1u);
-      `);
+      `
+      );
       const anyInvalid = this.reduce(`${name}-any-invalid-chunks`, invalid);
       const certificate = this.allocate(`${name}-all-complete`, 1, 'uint32');
-      this.kernel(certificate.name, {anyInvalid}, {certificate}, 1, /* wgsl */ `
+      this.kernel(
+        certificate.name,
+        {anyInvalid},
+        {certificate},
+        1,
+        /* wgsl */ `
         certificate[certificateOffset] = u32(anyInvalid[anyInvalidOffset] == 0u);
-      `);
+      `
+      );
       this.attentionCompletes.push(certificate);
     }
     return result;
@@ -281,7 +293,9 @@ export function getSAM2CommandNodes<Parameters>(
           // Finish each query chunk before allocating the next chunk's live tile summaries.
           for (const node of chunkNodes) {
             nodes.push(
-              previousChunk ? {...node, dependsOn: [...(node.dependsOn ?? []), previousChunk]} : node
+              previousChunk
+                ? {...node, dependsOn: [...(node.dependsOn ?? []), previousChunk]}
+                : node
             );
           }
           previousChunk = chunkNodes[chunkNodes.length - 1].id;

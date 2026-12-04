@@ -5,6 +5,7 @@
 import * as arrow from 'apache-arrow';
 import {convertGeoArrowGeometry} from '@loaders.gl/core/geoarrow';
 import {expect, test, vi} from 'vitest';
+import * as gpuVectorLayerUtils from '../../../../examples/deck/kepler-compute/gpu-layers/layers/gpu-vector-layer-utils';
 import {
   assembleKeplerGroupedPolygons,
   type GroupedPolygonColumns
@@ -29,15 +30,6 @@ import {
   makeTriangleVertices,
   makeVertexTable
 } from './grouped-polygons-reference';
-
-vi.mock(
-  import('../../../../examples/deck/kepler-compute/gpu-layers/layers/gpu-vector-layer-utils'),
-  async importOriginal => ({
-    ...(await importOriginal()),
-    // Exercise the real picking-cap check with three tiny features.
-    GPU_VECTOR_MAXIMUM_PICKABLE_ROWS: 2
-  })
-);
 
 function readLayout(vector: arrow.Vector) {
   const features = vector.data[0];
@@ -88,9 +80,11 @@ test('visits each UTF-8 ID chunk once during many-batch assembly', () => {
   const featureIds = getSourceColumn(VERTEX_COLUMNS.featureId)!;
   expect(featureIds.data).toHaveLength(partCount);
   const reads = trackChunkReads(featureIds);
-  const spy = vi.spyOn(source, 'getChild').mockImplementation(name =>
-    name === VERTEX_COLUMNS.featureId ? featureIds : getSourceColumn(name)
-  );
+  const spy = vi
+    .spyOn(source, 'getChild')
+    .mockImplementation(name =>
+      name === VERTEX_COLUMNS.featureId ? featureIds : getSourceColumn(name)
+    );
   try {
     const prepared = assembleKeplerGroupedPolygons(source, VERTEX_COLUMNS);
     expect(Array.from(prepared.sourceFeatureRows)).toEqual([0, 96]);
@@ -119,13 +113,25 @@ test('indexes random chunked dictionary IDs once and skips empty chunks', () => 
     });
   });
   const empty = chunks[0].slice(0, 0);
-  const column = new arrow.Vector([empty, ...chunks.slice(0, 32), empty, ...chunks.slice(32), empty]);
+  const column = new arrow.Vector([
+    empty,
+    ...chunks.slice(0, 32),
+    empty,
+    ...chunks.slice(32),
+    empty
+  ]);
   const reads = trackChunkReads(column);
   expect(readGroupedPolygonId(column, 63)).toBe('\uFEFF63');
   expect(reads()).toBe(column.data.length + 1);
   const indexedReads = reads();
   expect([0, 32, 31, 30, 63, -1, 64].map(row => readGroupedPolygonId(column, row))).toEqual([
-    '\uFEFF0', '\uFEFF32', '\uFEFF31', null, '\uFEFF63', null, null
+    '\uFEFF0',
+    '\uFEFF32',
+    '\uFEFF31',
+    null,
+    '\uFEFF63',
+    null,
+    null
   ]);
   expect(reads() - indexedReads).toBe(5);
   expect(Array.from(iterateGroupedPolygonIds(column))).toEqual(
@@ -188,18 +194,24 @@ test('closes rings in XYZ, preserving a final vertex that shares only the starti
   const {table} = assembleKeplerGroupedPolygons(makeVertexTable(vertices), VERTEX_COLUMNS);
   const {xyz, ringVertices} = readLayout(table.getChild('geometry')!);
   expect(ringVertices).toEqual([0, 5]);
-  expect(xyz.slice(-6)).toEqual([longitude, latitude, altitude + 10, longitude, latitude, altitude]);
+  expect(xyz.slice(-6)).toEqual([
+    longitude,
+    latitude,
+    altitude + 10,
+    longitude,
+    latitude,
+    altitude
+  ]);
 });
 
-test.each(Object.keys(VERTEX_COLUMNS) as (keyof GroupedPolygonColumns)[])(
-  'refuses a missing %s column before ingesting vertices',
-  role => {
-    const source = makeVertexTable(makeTriangleVertices());
-    expect(() =>
-      assembleKeplerGroupedPolygons(source, {...VERTEX_COLUMNS, [role]: 'missing'})
-    ).toThrow(`grouped-polygons ${role} must name one Arrow source column`);
-  }
-);
+test.each(
+  Object.keys(VERTEX_COLUMNS) as (keyof GroupedPolygonColumns)[]
+)('refuses a missing %s column before ingesting vertices', role => {
+  const source = makeVertexTable(makeTriangleVertices());
+  expect(() =>
+    assembleKeplerGroupedPolygons(source, {...VERTEX_COLUMNS, [role]: 'missing'})
+  ).toThrow(`grouped-polygons ${role} must name one Arrow source column`);
+});
 
 test.each([
   ['partOrder', 'component'],
@@ -224,20 +236,30 @@ test.each([
   }
 });
 
-test.each(['plain', 'dictionary'] as const)('keeps leading U+FEFF in %s Arrow IDs through IPC', storage => {
+test.each([
+  'plain',
+  'dictionary'
+] as const)('keeps leading U+FEFF in %s Arrow IDs through IPC', storage => {
   const first = makeTriangleVertices();
   const vertices = [
     ...first,
-    ...first.map(vertex => ({...vertex, partOrder: 2,
-      position: [vertex.position[0] + 1, vertex.position[1], vertex.position[2]] as typeof vertex.position
+    ...first.map(vertex => ({
+      ...vertex,
+      partOrder: 2,
+      position: [
+        vertex.position[0] + 1,
+        vertex.position[1],
+        vertex.position[2]
+      ] as typeof vertex.position
     }))
   ];
   const ids = ['A', 'A', 'A', '\uFEFFA', '\uFEFFA', '\uFEFFA'];
-  const source = makeVertexTable(vertices).setChild(
-    'parcel',
-    storage === 'dictionary' ? arrow.vectorFromArray(ids) : arrow.vectorFromArray(ids, new arrow.Utf8())
-  );
-  const retained = arrow.tableFromIPC(arrow.tableToIPC(source));
+  const featureIds =
+    storage === 'dictionary'
+      ? arrow.vectorFromArray(ids, new arrow.Dictionary(new arrow.Utf8(), new arrow.Int8()))
+      : arrow.vectorFromArray(ids, new arrow.Utf8());
+  // Construct the field with its final type so the IPC schema and record batch agree.
+  const retained = arrow.tableFromIPC(arrow.tableToIPC(makeVertexTable(vertices, featureIds)));
   const {table, sourceFeatureRows} = assembleKeplerGroupedPolygons(retained, VERTEX_COLUMNS);
   expect(table.numRows).toBe(2);
   expect(Array.from(sourceFeatureRows)).toEqual([0, 3]);
@@ -328,9 +350,16 @@ test('refuses source-offset and pickable-feature overflow before publishing', ()
   const threeFeatures = makeVertexTable(
     [1n, 2n, 3n].flatMap(featureId => triangle.map(vertex => ({...vertex, featureId})))
   );
-  expect(() => assembleKeplerGroupedPolygons(threeFeatures, VERTEX_COLUMNS)).toThrow(
-    'grouped-polygons feature count must be at most 2'
-  );
+  const pickingLimit = vi
+    .spyOn(gpuVectorLayerUtils, 'GPU_VECTOR_MAXIMUM_PICKABLE_ROWS', 'get')
+    .mockReturnValue(2 as number as typeof gpuVectorLayerUtils.GPU_VECTOR_MAXIMUM_PICKABLE_ROWS);
+  try {
+    expect(() => assembleKeplerGroupedPolygons(threeFeatures, VERTEX_COLUMNS)).toThrow(
+      'grouped-polygons feature count must be at most 2'
+    );
+  } finally {
+    pickingLimit.mockRestore();
+  }
 });
 
 test('standalone viewer keeps grouped IDs and legacy GeoJSON source row identities', () => {
@@ -361,13 +390,19 @@ test('standalone viewer keeps grouped IDs and legacy GeoJSON source row identiti
     row === 1 ? legacyFeature : null
   );
   const context = {
-    datasets: new Map([['grouped', grouped], ['legacy', legacy]]),
+    datasets: new Map([
+      ['grouped', grouped],
+      ['legacy', legacy]
+    ]),
     currentTime: 0,
     parseJson
   };
   const result = buildViewerLayers(specs, {...context, filters: []});
   expect(result.skipped).toEqual([]);
-  expect([...result.pickTargets]).toEqual([['grouped', 'grouped'], ['legacy', 'legacy']]);
+  expect([...result.pickTargets]).toEqual([
+    ['grouped', 'grouped'],
+    ['legacy', 'legacy']
+  ]);
   const [groupedLayer, legacyLayer] = result.layers;
   expect(groupedLayer.props.data.map((feature: {id: string}) => feature.id)).toEqual(FEATURE_IDS);
   expect(
@@ -379,62 +414,95 @@ test('standalone viewer keeps grouped IDs and legacy GeoJSON source row identiti
   expect(legacyLayer.props.data).toEqual([
     {type: 'Feature', geometry: legacyFeature.geometry, properties: {label: 'original', __row: 1}}
   ]);
-  expect(parseJson.mock.calls).toEqual([['legacy', 'geometry', 0], ['legacy', 'geometry', 1]]);
+  expect(parseJson.mock.calls).toEqual([
+    ['legacy', 'geometry', 0],
+    ['legacy', 'geometry', 1]
+  ]);
 
   const filtered = buildViewerLayers([specs[0]], {
     ...context,
-    filters: [{
-      id: 'first-center',
-      type: 'polygon',
-      enabled: true,
-      datasetIds: ['grouped'],
-      fieldNames: [],
-      layerIds: ['grouped'],
-      value: {
-        type: 'Polygon',
-        coordinates: [[[-0.001, 0], [0, 0], [0, 0.002], [-0.001, 0.002], [-0.001, 0]]]
+    filters: [
+      {
+        id: 'first-center',
+        type: 'polygon',
+        enabled: true,
+        datasetIds: ['grouped'],
+        fieldNames: [],
+        layerIds: ['grouped'],
+        value: {
+          type: 'Polygon',
+          coordinates: [
+            [
+              [-0.001, 0],
+              [0, 0],
+              [0, 0.002],
+              [-0.001, 0.002],
+              [-0.001, 0]
+            ]
+          ]
+        }
       }
-    }]
+    ]
   });
   expect(filtered.layers[0].props.data.map((feature: {id: string}) => feature.id)).toEqual([
     FEATURE_IDS[0]
   ]);
 });
 
-test.each(['interleaved', 'separated'] as const)(
-  'uses the resident mean for grouped %s polygons and the bounding-box midpoint for legacy JSON',
-  storage => {
-    const vertices = makeTriangleVertices();
-    vertices[0].position = [0, 0, 0];
-    vertices[1].position = [6, 0, 11];
-    vertices[2].position = [0, 3, 22];
-    const {table} = assembleKeplerGroupedPolygons(makeVertexTable(vertices), VERTEX_COLUMNS);
-    const encoded = convertGeoArrowGeometry(table, 'geoarrow.multipolygon', {
-      geometryColumn: 'geometry',
-      coordinates: storage,
-      dimension: 'xyz'
-    });
-    const coordinateType = encoded.getChild('geometry')!.data[0]
-      .children[0].children[0].children[0].type;
-    expect(arrow.DataType.isStruct(coordinateType)).toBe(storage === 'separated');
-    const resident = preparePublishedGeometry(encoded, 'geometry');
-    expect(Array.from(resident.batches[0].representative!.positions)).toEqual([2, 1]);
-    const grouped = createViewerDataset('grouped', encoded);
-    const geometry = grouped.readGroupedPolygon('geometry', 0)?.feature.geometry;
-    expect(geometry?.coordinates).toEqual([[[[0, 0, 0], [6, 0, 11], [0, 3, 22], [0, 0, 0]]]]);
-    const legacy = createViewerDataset('legacy', arrow.tableFromArrays({
+test.each([
+  'interleaved',
+  'separated'
+] as const)('uses the resident mean for grouped %s polygons and the bounding-box midpoint for legacy JSON', storage => {
+  const vertices = makeTriangleVertices();
+  vertices[0].position = [0, 0, 0];
+  vertices[1].position = [6, 0, 11];
+  vertices[2].position = [0, 3, 22];
+  const {table} = assembleKeplerGroupedPolygons(makeVertexTable(vertices), VERTEX_COLUMNS);
+  const encoded = convertGeoArrowGeometry(table, 'geoarrow.multipolygon', {
+    geometryColumn: 'geometry',
+    coordinates: storage,
+    dimension: 'xyz'
+  });
+  const coordinateType =
+    encoded.getChild('geometry')!.data[0].children[0].children[0].children[0].type;
+  expect(arrow.DataType.isStruct(coordinateType)).toBe(storage === 'separated');
+  const resident = preparePublishedGeometry(encoded, 'geometry');
+  expect(Array.from(resident.batches[0].representative!.positions)).toEqual([2, 1]);
+  const grouped = createViewerDataset('grouped', encoded);
+  const geometry = grouped.readGroupedPolygon('geometry', 0)?.feature.geometry;
+  expect(geometry?.coordinates).toEqual([
+    [
+      [
+        [0, 0, 0],
+        [6, 0, 11],
+        [0, 3, 22],
+        [0, 0, 0]
+      ]
+    ]
+  ]);
+  const legacy = createViewerDataset(
+    'legacy',
+    arrow.tableFromArrays({
       geometry: [JSON.stringify(geometry)]
-    }));
-    const layers = [grouped, legacy].map(dataset => readViewerLayer({
-      id: dataset.datasetId,
-      type: 'geojson',
-      config: {dataId: dataset.datasetId, columns: {geojson: 'geometry'}}
-    })!);
-    const result = buildViewerLayers(layers, {
-      datasets: new Map([['grouped', grouped], ['legacy', legacy]]),
-      currentTime: 0,
-      parseJson: () => geometry,
-      filters: [{
+    })
+  );
+  const layers = [grouped, legacy].map(
+    dataset =>
+      readViewerLayer({
+        id: dataset.datasetId,
+        type: 'geojson',
+        config: {dataId: dataset.datasetId, columns: {geojson: 'geometry'}}
+      })!
+  );
+  const result = buildViewerLayers(layers, {
+    datasets: new Map([
+      ['grouped', grouped],
+      ['legacy', legacy]
+    ]),
+    currentTime: 0,
+    parseJson: () => geometry,
+    filters: [
+      {
         id: 'mean-only',
         type: 'polygon',
         enabled: true,
@@ -443,11 +511,19 @@ test.each(['interleaved', 'separated'] as const)(
         fieldNames: [],
         value: {
           type: 'Polygon',
-          coordinates: [[[1.9, 0.9], [2.1, 0.9], [2.1, 1.1], [1.9, 1.1], [1.9, 0.9]]]
+          coordinates: [
+            [
+              [1.9, 0.9],
+              [2.1, 0.9],
+              [2.1, 1.1],
+              [1.9, 1.1],
+              [1.9, 0.9]
+            ]
+          ]
         }
-      }]
-    });
-    expect(result.layers[0].props.data.map((feature: {id: string}) => feature.id)).toEqual(['17']);
-    expect(result.layers[1].props.data).toEqual([]);
-  }
-);
+      }
+    ]
+  });
+  expect(result.layers[0].props.data.map((feature: {id: string}) => feature.id)).toEqual(['17']);
+  expect(result.layers[1].props.data).toEqual([]);
+});

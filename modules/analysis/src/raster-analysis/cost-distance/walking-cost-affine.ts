@@ -22,7 +22,7 @@ function decodePackedWalkingCoordinate(bits: number): bigint {
   const exponent = (bits >>> 23) & 0xff;
   const significand = (bits & 0x7fffff) | (exponent === 0 ? 0 : 0x800000);
   const magnitude = BigInt(significand) << BigInt(Math.max(0, exponent - 1));
-  return (bits >>> 31) !== 0 ? -magnitude : magnitude;
+  return bits >>> 31 !== 0 ? -magnitude : magnitude;
 }
 
 /** Validates the source affine and its four independently rounded parameter words. @internal */

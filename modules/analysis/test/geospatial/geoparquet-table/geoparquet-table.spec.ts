@@ -59,8 +59,7 @@ const UNWRITTEN = 0xa5a5a5a5;
 let testDevice: Device | undefined;
 
 beforeAll(async () => {
-  // Vite can reload the graph and core modules when gpu-parse is first optimized. Own a
-  // device from this module instance so its pipeline factory shares the resource classes.
+  // Own the debug device for the lifetime of the page fixtures.
   testDevice = await luma.createDevice({
     id: 'geoparquet-test-device',
     type: 'webgpu',

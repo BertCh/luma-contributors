@@ -53,6 +53,14 @@ import {
 } from '../spatial-cross-validation/spatial-block-design-parameters';
 import {createSpatialBlockRangeNodes} from '../spatial-cross-validation/spatial-block-range-nodes';
 import {
+  BLOCK_POLYGON_LINEAGE_FIELDS,
+  BLOCK_POLYGON_OFFSET_FIELDS,
+  BLOCK_POLYGON_STATUS_FIELDS,
+  type GPUSpatialBlockPolygonOutput,
+  type SpatialBlockPolygonOperationOutput,
+  validateSpatialBlockPolygonOutput
+} from '../spatial-cross-validation/spatial-block-polygon-parameters';
+import {
   GPU_SPATIAL_BLOCK_RANGE_PARAMETER_LENGTH,
   MAXIMUM_RANGE_PREDICTION_ROW_COUNT,
   RANGE_DIAGNOSTIC_LENGTH,
@@ -150,9 +158,47 @@ export function snapshotSpatialCrossValidationProps(input: CrossValidationInput)
       'diagnostics',
       'rangeSearch',
       'parameters',
-      'status'
+      'status',
+      'polygons'
     ]);
   const id = props.id ?? 'spatial-cross-validation';
+  const polygons = design && 'polygons' in design ? design.polygons : undefined;
+  if (polygons !== undefined) {
+    validateRequirement(
+      id,
+      design?.mode === 'knndm' && design.candidateMethod === 'continuous-range',
+      'design.polygons requires design.candidateMethod continuous-range with design.mode knndm'
+    );
+    validateRequirement(
+      id,
+      typeof polygons === 'object' && polygons !== null,
+      'design.polygons must supply a polygon output object'
+    );
+  }
+  const polygonSource: Partial<GPUSpatialBlockPolygonOutput | SpatialBlockPolygonOperationOutput> =
+    polygons ?? {};
+  const polygonOutput = polygons
+    ? captureConstructionFields(polygonSource, [
+        'capacity',
+        'geometry',
+        ...BLOCK_POLYGON_LINEAGE_FIELDS,
+        'status'
+      ])
+    : undefined;
+  if (polygonOutput?.geometry !== undefined) {
+    validateRequirement(
+      id,
+      typeof polygonOutput.geometry === 'object' && polygonOutput.geometry !== null,
+      'design.polygons.geometry must supply a polygons port'
+    );
+  }
+  if (polygonOutput?.status !== undefined) {
+    validateRequirement(
+      id,
+      typeof polygonOutput.status === 'object' && polygonOutput.status !== null,
+      'design.polygons.status must supply a status record'
+    );
+  }
   if (
     design &&
     (('rangeSearch' in design && design.rangeSearch !== undefined) ||
@@ -194,6 +240,33 @@ export function snapshotSpatialCrossValidationProps(input: CrossValidationInput)
                           'design.status',
                           'resource-names'
                         )
+                      }
+                    : {}),
+                  ...(polygonOutput
+                    ? {
+                        polygons: Object.freeze({
+                          ...polygonOutput,
+                          ...(polygonOutput.geometry
+                            ? {
+                                geometry: captureConstructionFields(polygonOutput.geometry, [
+                                  'kind',
+                                  'positions',
+                                  ...BLOCK_POLYGON_OFFSET_FIELDS
+                                ])
+                              }
+                            : {}),
+                          ...(polygonOutput.status
+                            ? {
+                                status: captureWritableStatusFields(
+                                  id,
+                                  polygonOutput.status,
+                                  BLOCK_POLYGON_STATUS_FIELDS,
+                                  'design.polygons.status',
+                                  'resource-names'
+                                )
+                              }
+                            : {})
+                        })
                       }
                     : {})
                 })
@@ -264,6 +337,8 @@ export type GPUSpatialValidationDesign =
       parameters?: GraphDataView<'uint32'>;
       /** Optional per-search status scalars for continuous-range. */
       status?: GPUSpatialBlockRangeSearchStatus;
+      /** Optional whole squares for the selected continuous-range design. */
+      polygons?: GPUSpatialBlockPolygonOutput;
       maximumFoldFraction?: number;
       /**
        * [status, candidate count, pre-buffer Wasserstein score, selected candidate].
@@ -297,13 +372,28 @@ export function validateSpatialValidationDesignMode(id: string, mode: unknown): 
 
 export function getSpatialBlockRangeOutputViews(
   design?: GPUSpatialValidationDesign
-): Record<string, GraphDataView<'uint32'> | undefined> {
+): Record<string, GraphDataView | undefined> {
   if (design?.mode !== 'knndm' || design.candidateMethod !== 'continuous-range') return {};
-  return Object.fromEntries(
-    RANGE_SEARCH_STATUS_FIELDS.map(
+  const polygons = design.polygons;
+  return Object.fromEntries<GraphDataView | undefined>([
+    ...RANGE_SEARCH_STATUS_FIELDS.map(
       field => [`design.status.${field}`, design.status?.[field]] as const
-    )
-  );
+    ),
+    ...(polygons
+      ? [
+          ['design.polygons.geometry.positions', polygons.geometry?.positions] as const,
+          ...BLOCK_POLYGON_OFFSET_FIELDS.map(
+            field => [`design.polygons.geometry.${field}`, polygons.geometry?.[field]] as const
+          ),
+          ...BLOCK_POLYGON_LINEAGE_FIELDS.map(
+            field => [`design.polygons.${field}`, polygons[field]] as const
+          ),
+          ...BLOCK_POLYGON_STATUS_FIELDS.map(
+            field => [`design.polygons.status.${field}`, polygons.status?.[field]] as const
+          )
+        ]
+      : [])
+  ]);
 }
 
 /** Diagnostics retain their existing lengths for every discrete design. */
@@ -369,15 +459,34 @@ export function validateSpatialValidationDesign(
         validateSinglePackedView(design.diagnostics, ['float32'], identity, 'design.diagnostics');
         validateViewLength(id, 'design.diagnostics', design.diagnostics, RANGE_DIAGNOSTIC_LENGTH);
       }
-      const searchStatusViews = getSpatialBlockRangeOutputViews(design);
-      for (const [field, view] of Object.entries(searchStatusViews)) {
+      for (const field of RANGE_SEARCH_STATUS_FIELDS) {
+        const view: GraphDataView<'uint32'> | undefined = design.status?.[field];
         if (view === undefined) continue;
-        validateSinglePackedView(view, ['uint32'], identity, field);
-        validateViewLength(id, field, view, 1);
+        const path = `design.status.${field}`;
+        validateSinglePackedView(view, ['uint32'], identity, path);
+        validateViewLength(id, path, view, 1);
       }
-      const outputs = {...props.output, 'design.diagnostics': design.diagnostics, ...searchStatusViews};
+      if (design.polygons) validateSpatialBlockPolygonOutput(id, design.polygons, rows);
+      const outputs = {
+        ...props.output,
+        'design.diagnostics': design.diagnostics,
+        ...getSpatialBlockRangeOutputViews(design)
+      };
       validateRegressionOutputDispatches(id, outputs, [
-        ['design.diagnostics', ...Object.keys(searchStatusViews)]
+        [
+          'design.diagnostics',
+          ...RANGE_SEARCH_STATUS_FIELDS.map(field => `design.status.${field}`)
+        ],
+        ...(design.polygons
+          ? [
+              [
+                'design.polygons.geometry.positions',
+                ...BLOCK_POLYGON_LINEAGE_FIELDS.map(field => `design.polygons.${field}`)
+              ],
+              BLOCK_POLYGON_OFFSET_FIELDS.map(field => `design.polygons.geometry.${field}`),
+              BLOCK_POLYGON_STATUS_FIELDS.map(field => `design.polygons.status.${field}`)
+            ]
+          : [])
       ]);
       validateGraphOutputsDisjointFromInputs(id, outputs, {
         positions: props.positions,

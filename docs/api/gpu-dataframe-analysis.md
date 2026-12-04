@@ -92,6 +92,10 @@ filter, or aggregation plan.
   keys. Use `GPUDataFrameJoinQuery` for a unique right-side key lookup between dataframes.
 - `GPUAsOfJoin` finds the latest eligible right time at or before each left time, with optional
   groups and tolerance.
+- `GPUIntervalOverlapJoin` joins two unsorted tables of half-open Int64 intervals and writes
+  a bounded list of original row pairs.
+- `GPUPartitionWindows` adds rank, lag, lead and inclusive running totals to an unsorted
+  partitioned table, preserving original row order.
 - `GPUColumnProfile` fuses count, nulls, moments, histogram, distinct estimate, and top categories
   into one statistics panel. Use `GPUDataFrameHistogramQuery` when you only need an explicit
   histogram.
@@ -496,6 +500,11 @@ with an active batch prefix, an expiry or a reset, preflight accumulates the sur
 new observations exactly. Sums and sums of squares round once to the nearest Float32, with ties
 to even and support for subnormal results. Zero sums and empty statistics publish positive zero.
 For extrema, negative zero precedes positive zero.
+
+Preflight accumulates sums and sums of squares in signed 18-word integers in units of `2^-298`.
+It adds each finite observation as a shifted significand and computes its square with the
+shared exact float32 product routine. The window operation handles nearest-even rounding
+and refuses the update if either statistic would round to infinity.
 
 Supply `sumOverflow` and `invalidCount` as additional one-row `uint32` destinations in
 `output.status`. `sumOverflow` marks an in-capacity group whose sum or sum of squares would round
@@ -1205,7 +1214,7 @@ Parameter-buffer settings packed by `getGPUScalarScaleParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `scale` | `'linear' \| 'sqrt' \| 'log' \| 'identity' \| 'point'` | Selects linear, square-root, logarithmic, identity or point-domain mapping. |
+| `scale` | `'linear' \| 'point' \| 'sqrt' \| 'log' \| 'identity'` | Selects linear, square-root, logarithmic, identity or point-domain mapping. |
 | `domainCount` | `number` | Numeric modes require exactly two entries. Point accepts zero through the capacity. |
 | `nullValue` (optional) | `number` | A finite value written for nulls, unknown categories and invalid numerical results. |
 | `invert` (optional) | `boolean` | Reverse the GPU domain as the output range of the native fixed (identity) scale only. |
@@ -1587,6 +1596,105 @@ use the same signed low/high representation.
 ::lens{scenario=gpu-dataframe.group-statistics rung=formula bind=page datum=34}
 ::lens{scenario=gpu-dataframe.group-statistics rung=kernel caption="Look at the corrected two-pass moments: deviations from the fixed-point mean are summed before the variance divides by n - 1."}
 ::lens{scenario=gpu-dataframe.group-statistics rung=graph caption="A radix sort of rows by key, group ranges from head flags and a scan, then the moment and order-statistic nodes."}
+
+## `GPUMinimumCountSuppression`
+
+`GPUMinimumCountSuppression` from `@luma-contributors/analysis/dataframe-analysis` gates a resident
+aggregate column before publication. Supply packed `float32`, `uint32` or `uint32x2` `values`, a
+`uint32` group row and stable person ID per contribution, and caller-owned outputs. A person counts
+once per group, including when they contributed several records to that group. A nonzero `mask`
+includes a contribution. Match the source aggregate's value or weight eligibility and mask out
+rows outside the release domain. Supply `aggregateValidity` for per-value invalidity and
+`geometryMask` for known geometric absence. Use `sourceStatus.count` for a compact live prefix.
+
+The inclusive threshold is one mutable `uint32` word. The packer accepts integers from 1 through
+4,294,967,295. A raw zero threshold or a malformed included contribution invalidates all present
+rows. Malformed contributions include the reserved person ID `0xffffffff` and group indices
+outside the live prefix. A zero validity word in `aggregateValidity` or a nonfinite `float32`
+aggregate invalidates the corresponding present row.
+
+| `output.rowStatus` | Meaning | `output.validity` |
+| --- | --- | --- |
+| 0, absent | Beyond the live prefix or geometry is absent | 0 |
+| 1, invalid | Invalid value, invalid threshold, malformed included contribution or insufficient source evidence | 0 |
+| 2, suppressed | Fewer distinct people than the threshold | 0 |
+| 3, published | Eligible value with at least the threshold, including genuine zero | 1 |
+
+States 0 through 2 write zero payloads, which also request zero dots. Use `output.validity` to
+select releasable values and `output.rowStatus` to explain unavailable values. `status.complete`
+certifies evaluation against the supplied evidence for the whole, untruncated source table.
+Deliberate suppression and individual value invalidity can occur in a complete evaluation.
+`status.invalidCount` counts malformed included contribution rows once per row.
+
+### Flow, cell and dot-density handoffs
+
+- For `GPUFlowAggregation`, gate `flowCounts` or `flowWeights` and map contributions to the
+  current submission's pair ranks. For packed pair IDs through 65,535 zones, build a published
+  `GPUHashIndex` over the producer's `ids` with rank values and query accepted contribution IDs
+  with `GPUHashIndexQuery`. Pass the resulting ranks to `groupRows` and combine the query's
+  found flags with source eligibility for `mask`. At larger zone counts, align against the
+  producer's origin and destination pair tuples.
+- For `GPUCellAggregation`, map accepted contributions to current cell table rows and gate
+  `rowCount`, `sum` or `fixedPointSum`. Supply the producer's compact count and loss evidence
+  as `sourceStatus`. Apply the same publication policy to each released value column.
+- For `GPUDotDensity`, provide float32 values in feature-major order
+  (`feature * categoryCount + category`). If the gating result uses flow ranks, query the
+  current rank index with each polygon slot's stable pair ID and `GPUGather` the gated weights
+  into polygon order. An out-of-range rank for a missing pair gathers zero. This keeps weights
+  aligned with their polygons when ranks change between submissions.
+
+The default `sourceOverflowPolicy: 'withhold'` treats final capacity loss as invalid. Use
+`'retain-exact-rows'` for final top-K truncation when the source guarantees exact retained
+aggregates. Supply `sourceStatus.count`, `overflow`, and `pairOverflow` or `candidateOverflow`,
+and mask contributions to omitted groups. Truncation still sets `output.status.complete` to 0
+and the optional `output.status.overflow` to 1. Pair-table, candidate or sum loss and any supplied
+`sourceStatus.complete` other than 1 invalidate present rows under both policies.
+
+### Recording a submission
+
+Import a dedicated one-word `uint32` `GPUParameterBuffer` from `@luma-contributors/analysis/analysis-core`
+and pass its graph view as `parameters`. After compiling, call
+`contributor.createRecordedSubmission(compiled, parameterBuffer)` once, then call the returned
+function with `{minimumPersonCount, encodeOptions, record}` for each replay. Setup checks the
+compiled parameter binding and compares the initializer's workload variant with the contributor's
+`sourceOverflowPolicy`. The submission writes and records the same threshold snapshot. Its
+computation record carries the contributor-scoped basis `distinct-contributing-persons-per-group`,
+threshold and verified compiled overflow policy in its run identity. Coordinate the metadata for
+other stages when one graph has multiple independently controlled thresholds. The low-level packer
+returns `.values` and `.computationParameters` for callers managing their own encodes.
+
+### Limits
+
+The contributor accepts up to 16,777,216 contributions and 16,777,216 group rows. Each packed view
+and transient must fit the device's storage binding limit. The largest shaders use eight storage
+bindings per stage. Output ranges must be disjoint from the inputs and from one another. Views
+bound together in a dispatch must also satisfy its aligned binding-range checks. Callers are
+responsible for stable person identity, matched eligibility and current row mapping. Keep person
+IDs, exact distinct counts, raw suppressed values and statistics derived from those raw values out
+of releases. Compact ranks and marginal totals need a separate publication policy. This rule
+implements primary threshold suppression. Seeded noise, sensitivity bounds, complementary
+suppression and formal privacy accounting remain open.
+
+#### How it computes
+
+Two stable luma.gl `GPUSort` passes order included contributions by person and then by group. Each
+run of equal `(groupRow, personId)` contributes one to its group's private count. The publication
+pass combines that count with the threshold, source evidence and per-group validity and geometry.
+
+{/* lens:GPUMinimumCountSuppression */}
+
+{/* parameters: GPUMinimumCountSuppression generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUMinimumCountSuppression` parameters
+
+Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUMinimumCountSuppression`.
+
+- Packer: `getGPUMinimumCountSuppressionParameters(minimumPersonCount, id?).values`, writes the `uint32` parameter view.
+  - Input port: `parameters`.
+  - `minimumPersonCount` (`number`)
+  - `id` (`string`)
+
+{/* /parameters */}
 
 ## `GPUProgressiveAggregation`
 
@@ -2285,6 +2393,224 @@ Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUAsOfJoin`.
 
 {/* /parameters */}
 
+## `GPUIntervalOverlapJoin`
+
+Import `GPUIntervalOverlapJoin` from `@luma-contributors/analysis/dataframe-analysis` and add
+it with `graph.add(new GPUIntervalOverlapJoin(props))`. Both tables can be unsorted. For two
+eligible intervals written as `[start, end)`, a pair exists when each starts strictly before
+the other ends. Intervals that only touch at an endpoint produce no pair. Both endpoints are
+required for eligibility.
+
+- Supply `leftStarts`, `leftEnds`, `rightStarts` and `rightEnds` as single packed `uint32x2`
+  views with the low word first and a signed two's-complement high word. All endpoints share
+  one tick unit and epoch. Supply `temporalContext` to describe them when available. Use zero
+  in a side's optional packed `uint32` mask for filtered rows or missing endpoints.
+- Supply equally sized packed `uint32` `output.leftRows` and `output.rightRows` views.
+  They receive original zero-based table row indices. For opaque `uint32` identities, pair
+  `leftSourceIds` with capacity-matched `output.leftIds`, and `rightSourceIds` with
+  capacity-matched `output.rightIds`. Each identity route is optional.
+- Each pair belongs to the earlier-starting interval. The left side owns ties. Pairs from
+  left owners come first in original left row order, followed by right owners in original
+  right row order. Within an owner, pairs follow the opposite start time, with opposite
+  original row order breaking ties.
+
+Supply a one-row `uint32` view for each status field. The three row diagnostics count across
+both tables. Those rows are excluded from the join.
+
+| `output.status` field | Meaning |
+| --- | --- |
+| `count` | Number of pairs written. Only this prefix of each pair output is current. The tail keeps its prior bytes. |
+| `requiredCount` | Total eligible pair count, capped at `0xffffffff`. |
+| `overflow` | One when pair capacity is too small, otherwise zero. |
+| `complete` | One when every eligible pair was written, including a complete empty result. |
+| `maskedCount` | Rows with a zero mask, including caller-marked missing endpoints. Masking takes precedence over endpoint diagnostics. |
+| `emptyCount` | Unmasked rows whose start equals their end. |
+| `invalidCount` | Unmasked rows whose start is after their end. |
+
+Zero pair capacity publishes counts and diagnostics without emitting pair rows. An empty side
+still produces diagnostics and a complete empty result. Every supplied view belongs to the
+target graph. Use separate input and output buffers. Writable outputs may share one graph
+handle through disjoint aligned views. Storage binding limits apply to views the selected
+execution path binds. Pair destinations and source-ID inputs stay unbound with zero capacity
+or an empty side.
+
+The construction ceilings are 16,777,215 rows per side and 1,073,741,823 pair slots, subject
+to device buffer and storage binding limits. The join uses the opposite start index to count
+matching pairs, with graph scratch proportional to the total input row count. Materialization
+writes only the prefix that fits. The contributor publishes GPU-resident outputs.
+
+### `GPUIntervalOverlapJoin` parameters
+
+- Per frame (no recompile) the contents of the endpoint, mask and source-ID views can change.
+- Compile-time props include the ID, temporal context, view layouts, row counts, pair capacity
+  and optional port presence. Construction captures the original views.
+- The join has no configuration packer. `getInt64TimeWords` converts `BigInt64Array` endpoint
+  data into input words.
+
+{/* lens:GPUIntervalOverlapJoin */}
+
+## `GPUPartitionWindows`
+
+Add `new GPUPartitionWindows(props)` to a command graph to compute rank, lag, lead and a
+running total over a single unsorted table. All input columns use the original row order.
+Every row participates, and each result is written to its original row index.
+
+- `partitionIds` is one packed `uint32` per row. The sentinel `0xffffffff` forms the SQL NULL
+  partition. Other IDs can be sparse.
+- `timestamps` holds ascending sort keys as `float32` relative ticks or signed Int64 words in
+  `uint32x2`, low word first. The input can arrive in any order. Optional `temporalContext`
+  describes the common time axis and must match the encoding. Both signs of float32 zero
+  compare equal. Nonfinite float32 timestamps and rows with zero `timestampValidity` sort
+  last within the partition. All null timestamps in a partition are peers.
+- `values` holds packed `float32` observations. NaN, either infinity and observations with
+  zero `observationValidity` are SQL NULL. Both optional validity inputs are packed `uint32`
+  views with one word per input row.
+- `output.rank` is a one-based `uint32` rank with gaps. Peers share a rank based on timestamp
+  equality within their partition. For `output.lag`, `output.lead` and `output.sum`, timestamp
+  peers are ordered by ascending original row index.
+- `output.lag` and `output.lead` count null observations toward the offset and write canonical
+  NaN for a null or missing neighbor. Both offsets default to one when `parameters` is omitted.
+  To change them per submission, write
+  `getGPUPartitionWindowParameterValues(lagOffset, leadOffset)` to the two-word `uint32` view.
+  Each offset is an unsigned 32-bit integer. Zero selects the current row.
+- `output.sum` uses `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`. It skips null
+  observations and writes canonical NaN for an all-null prefix. Each exact prefix is rounded
+  once to binary32, ties to even. Overflow writes signed infinity, and later cancellation can
+  bring a later prefix back into range. Lag, lead and sum are packed `float32` outputs.
+- `output.validity` stores packed `uint32x3` flags in lag, lead, sum order. Each flag is one for a
+  finite result and zero for a null or unrepresentable result. The one-word `output.status.count`
+  receives the original row count, including rows with null results. Extra row-output capacity
+  stays untouched.
+
+For a nonempty table, use separate active input and output buffers and disjoint, aligned
+active output ranges. An empty submission binds and writes only the count. The count word's
+logical bytes must be disjoint from every nonempty view, including spare output capacity and
+the optional parameter words. Zero-length end-of-buffer views are allowed.
+
+The encoding, context, view lengths, layouts and optional-view presence are fixed for a
+contributor. Input contents and offsets can change between submissions. The published stable
+`GPUSort` carries original row indices. Two published segmented `GPUScan` passes find offsets
+within each partition and within each peer group for rank. The prefix tree merges adjacent
+partial sums at doubling strides within each partition. The results stay in caller-owned
+buffers without readback.
+
+The operator supports up to 1,048,576 rows, subject to device buffer and storage binding
+limits. The exact prefix uses up to two 44-byte-per-row scratch buffers and 20 merge
+dispatches. A dispatch uses at most eight storage bindings. The running sum has the single
+inclusive row frame described above. General `RANGE` frames and moving aggregates remain
+open.
+
+The DuckDB comparison fixture uses original tables and the explicit SQL row frame with
+small values. The BigInt oracle specifies binary32 rounding, subnormals and recovery from
+overflow. DuckDB uses its own floating-point accumulation.
+
+{/* lens:GPUPartitionWindows */}
+
+{/* parameters: GPUPartitionWindows generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUPartitionWindows` parameters
+
+Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUPartitionWindows`.
+
+- Packer: `getGPUPartitionWindowParameterValues(lagOffset?, leadOffset?)`, writes the `uint32` parameter view.
+  - Input port: `parameters`.
+  - `lagOffset` (`unknown`)
+  - `leadOffset` (`unknown`)
+
+{/* /parameters */}
+
+## `GPUEmbeddingMixture`
+
+Import `GPUEmbeddingMixture` from `@luma-contributors/analysis/dataframe-analysis`. It fits a
+diagonal Gaussian mixture to packed embedding rows by float32 expectation–maximization (EM).
+Each submission starts from the caller's supplied model and normalizes its initial weights.
+The fit is local to that initialization. Layouts, view bindings and mask presence are fixed at
+construction. The caller can rewrite all view contents between submissions.
+
+For N rows, D dimensions and K components, supply `vectors` as N × D scalar float32 values in
+row-major order and an optional N-word uint32 `mask`. Zero mask entries skip the row before
+numeric validation. Supply K scalar float32 `initialWeights` and K × D scalar float32 values
+each for `initialMeans` and `initialVariance`, with dimension as the inner index.
+Usable vector values and initial means have magnitude at most 2^30. Initial variances
+lie in [2^-32, 2^63]. Weights are zero or in [2^-120, 1], with at least one positive weight.
+
+Pack `regularization` and `tolerance` with `getGPUEmbeddingMixtureParameterValues` into a
+two-word float32 `GPUParameterBuffer` and bind it as `parameters`. Regularization is additive
+in squared embedding units, in [2^-32, 2^60]. The absolute tolerance must be finite and
+nonnegative. Zero disables early stopping.
+
+Allocate the destinations and use `graph.add(new GPUEmbeddingMixture(props))`:
+
+| Output | Scalar format | Layout |
+| --- | --- | --- |
+| `labels` | uint32 | N component indices in source order. Ties choose the lowest index. |
+| `responsibilities` | float32 | N × K posterior probabilities, indexed by row × K + component. |
+| `weights` | float32 | K fitted weights in initialization order. |
+| `means`, `variance` | float32 | K × D values each in component-major order. |
+| `logLikelihood` | float32 | One total natural log likelihood over usable rows under the published model. |
+| `validity` | uint32 | One word for the fitted model, including a finite budget-limited result. |
+| `status` | uint32 | One word per field: `invalidCount`, `emptyComponentCount`, `iterationCount`, `converged`, `iterationLimitReached`. |
+
+Use packed views, keep writable aligned binding ranges disjoint, and use separate physical
+buffers for inputs and outputs. The graph writes its destinations without internal readback.
+
+Each EM update uses the previous posteriors to fit weighted means and centered population
+variances, then evaluates the updated model. Weighted sums and mean offsets carry rounding
+corrections through the lane tree and across tiles, including the correction lost by subtracting
+the anchor. Variance uses the anchor and weighted offset before rounding the published mean.
+Component-relative scoring cancels common feature penalties before summing contrasts for
+log-sum-exp. Float32 can still leave distinct densities unresolved in extreme tails.
+Identical densities reduce to prior odds.
+
+Convergence tests the absolute mean of per-row log-likelihood changes against a strict
+tolerance, using a common per-row density reference. The published total is independently
+rounded and may repeat across successive updates. A component with effective mass no greater
+than 2^-24 retains its mean and variance and receives zero weight on update.
+`emptyComponentCount` counts such components in the published evaluation. With
+`maximumIterations: 0` the initial model is evaluated once. A valid unconverged budget exit
+publishes the current model, likelihood and posteriors with `iterationLimitReached: 1`.
+
+Masked rows and nonfinite or out-of-range unmasked rows receive label `0xffffffff` and zero
+responsibilities. `invalidCount` counts rejected unmasked rows. Invalid initialization, invalid
+settings or an empty usable set publish missing row outputs, NaN fitted parameters and
+likelihood, and zero validity, iteration, convergence, budget-exit and empty-component words.
+
+`rowCount` is 1–65,536, `dimensions` 1–128, `componentCount` 1–16 and `maximumIterations`
+0–64 (default 16). Their row, dimension and component product must be at most 16,777,216 per
+sweep. The longest declaration has 648 command nodes. Caller views and scratch must fit device
+buffer and binding limits. The reductions use 256 threads and the declaration requires eight
+storage bindings per dispatch. Scratch resource IDs use the contributor prefix with numbered
+suffixes for collisions. The contributor ID must be unique within the graph.
+
+The standalone scikit-learn fixture compares one update with matched initial parameters and
+regularization, aligning component IDs after reversing initialization. The published total
+corresponds to summing `score_samples` over the usable rows.
+
+{/* lens:GPUEmbeddingMixture */}
+
+{/* parameters: GPUEmbeddingMixture generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUEmbeddingMixture` parameters
+
+Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUEmbeddingMixture`.
+
+- Packer: `getGPUEmbeddingMixtureParameterValues({
+  regularization = 1e-6,
+  tolerance = 1e-4
+}?)`, writes the `float32` parameter view.
+
+Parameter-buffer settings packed by `getGPUEmbeddingMixtureParameterValues({
+  regularization = 1e-6,
+  tolerance = 1e-4
+}?)`:
+
+| Field | Type | Description |
+|---|---|---|
+| `regularization` (optional) | `number` | Additive diagonal regularization, default 1e-6. |
+| `tolerance` (optional) | `number` | Absolute change threshold on mean log likelihood, default 1e-4. Zero disables early stop. |
+
+{/* /parameters */}
+
 ## `GPUVariogram`, `GPUSpatialCorrelogram`, `GPURipley`, `GPURipleyDistanceFunctions`, and `GPUPointPatternIndices`
 
 Every contributor here accepts at most `getGPUPairStatisticsMaximumRowCount(device)` (11,184,810 on a default device, never above 2^24 - 1) `positions`
@@ -2323,9 +2649,13 @@ origin. Every caller-owned output view goes in one `output` prop (`GPUVariogramO
 `GPURipleyDistanceFunctionsOutput`, `GPUPointPatternIndicesOutput`); only `GPUVariogramOutput`
 and `GPUSpatialCorrelogramOutput` carry the optional `overflow` status word.
 
-When adding multiple variogram or correlogram instances to one graph, give each a distinct `id`
-and keep caller resource IDs separate from `<id>-internal-statistics`. A collision on that
-scratch ID fails graph construction and identifies the contributor and resource.
+When adding multiple variogram or correlogram instances to one graph, give each a distinct `id`.
+Ordinary declarations prefer `<id>-internal-statistics` and use the first free numbered
+suffix when that ID is occupied.
+For recorded lens declarations with kernel recording enabled, the matching graph and contributor
+pairs `gpu-dataframe.variogram` / `variogram` and `gpu-dataframe.spatial-correlogram` /
+`spatial-correlogram` request `<id>-statistics` first. On a collision, they try
+`<id>-internal-statistics` and then its numbered suffixes starting at `-1`.
 
 All five classes (and `GPURipleyEnvelope`) take an optional `spatialContext` and are planar only:
 distances and window areas are Euclidean in the units of `positions`. Omitting it means native
@@ -2972,6 +3302,98 @@ Parameter-buffer settings packed by `getGPUCompositeScoreParameterValues`:
 
 {/* /parameters */}
 
+## `GPUColumnCorrelation`
+
+Compute a square Pearson correlation matrix with pairwise deletion. Each entry uses the
+rows where both columns are finite and their optional mask cells are nonzero. The pair's
+means and scatter are computed on that intersection. A constant on the intersection or
+fewer than two common observations yields NaN and zero validity, with the actual pair count.
+A defined diagonal is exactly one. Different pairs can use different row sets, so this
+matrix can be indefinite. Use the complete-case covariance from [GPUColumnPCA](#gpucolumnpca)
+for a covariance eigensystem.
+
+The fixed-order reduction uses power-of-two scaling. Normalized subnormal observations and
+scatter terms can flush to zero on the device.
+
+### `GPUColumnCorrelation` parameters
+
+Import `GPUColumnCorrelation` from `@luma-contributors/analysis/dataframe-analysis`.
+
+| Prop | Contract |
+| --- | --- |
+| `id` | Optional graph prefix. Defaults to `'column-correlation'`. |
+| `values` | Packed `float32`, indexed by `row * columnCount + column`. |
+| `columnCount` | From 1 to 16. The packed length determines the number of rows, from 0 to 1,048,576. Aligned storage bindings must fit the device. |
+| `mask` | Optional packed `uint32` view with the same shape as `values`. Zero excludes the cell. |
+| `output` | Disjoint row-major square views of `columnCount²` entries in input column order. `correlation` is `float32`. `pairCounts` and `validity` are `uint32`. |
+
+The view shapes and mask presence are fixed at construction. The view contents can change
+on replay. For zero rows, the contributor fills correlations with NaN and both integer
+matrices with zero. Empty input and mask views may be end-of-buffer slices owned by the
+same command graph.
+
+## `GPUColumnPCA`
+
+Fit principal components using sample covariance on rows where every value is finite and
+every optional mask cell is nonzero. The symmetric covariance divides centered scatter by
+`validCount - 1` and is positive semidefinite in exact arithmetic. The fit uses the original
+column scales. The published mean and the score projection use the same signed fixed-point
+totals of shifted, normalized values. Values below the fixed-point resolution can round
+away. Subnormal precision is device-dependent.
+
+Loadings are component-major. The first largest-magnitude loading sets each vector's sign
+so that loading is positive. Repeated eigenvalues identify a subspace that can be compared
+by its projector. A selection through a tie can choose any orthonormal directions in that
+eigenspace. The contributor clips negative computed variances to zero.
+
+### `GPUColumnPCA` parameters
+
+Import `GPUColumnPCA` from `@luma-contributors/analysis/dataframe-analysis`.
+
+| Prop | Contract |
+| --- | --- |
+| `id` | Optional graph prefix. Defaults to `'column-pca'`. |
+| `values` | Packed `float32` observations in row-major order. |
+| `columnCount` | From 1 to 16. The packed length determines the number of rows, from 0 to 1,048,576. Aligned storage bindings must fit the device. |
+| `mask` | Optional packed `uint32` view with the same shape as `values`. A zero in any column excludes the row. |
+| `componentCount` | Number of leading components, from 1 to `columnCount`. |
+| `maximumIterations` | Cyclic Jacobi sweep budget, from 0 to 32. Defaults to 24. |
+| `output` | Caller-owned views described below. |
+
+| Output | Format and shape |
+| --- | --- |
+| `covariance`, `mean` | `float32`, with `columnCount²` row-major covariance entries and `columnCount` means. |
+| `eigenvalues`, `explainedVarianceRatio` | `float32`, with `componentCount` entries ordered by decreasing eigenvalue. |
+| `loadings` | `float32`, indexed by `component * columnCount + column`. |
+| `scores` | Row-major `float32` of length `rowCount * componentCount`. For two, three or four components, a matching `float32x2`, `float32x3` or `float32x4` view of length `rowCount` is also accepted. |
+| `validity`, `sourceRows` | `uint32`, one entry per input row. A complete row in a usable fit has validity 1. `sourceRows[row] = row` even for excluded rows. |
+| `validCount` | One `uint32` word counting complete rows, including on a fit failure. |
+| `status` | One `uint32` view each for `validity`, `complete`, `converged`, `iterationLimitReached` and `iterationCount`. |
+
+Inputs and outputs occupy disjoint storage. Aligned writable bindings are disjoint from
+one another. Mask presence, layout and the sweep budget are fixed at construction. Supply
+new observations or mask contents by updating the views before replay.
+
+`status.validity` reports a usable eigensystem. `complete` and `converged` require the full
+set of eigenpairs to pass a relative residual check against the published covariance,
+scaled per row and eigenpair. A finite uncertified iterate still publishes scores.
+`iterationLimitReached` marks such an iterate when it used the full sweep budget. At
+extreme variance ratios the shared solver can stop before the residual check passes.
+Check `complete` before using scores downstream.
+
+One complete row yields a mean and count. A failed fit yields NaN loadings, eigenvalues,
+ratios and scores. The covariance remains available when at least two complete rows
+contribute and the covariance fits float32. Selected eigenvalues must also fit float32
+for a usable fit. A constant table with at least two complete rows yields a valid
+zero-variance fit, with zero scores and ratios. For zero rows, the contributor fills fit
+outputs with NaN and count and status words with zero. Empty input, mask and row-output
+views may be end-of-buffer slices owned by the same graph.
+
+With two components, use the packed `float32x2` score view directly as planar
+`GPUSpatialKMeans.positions`. Excluded rows have NaN scores and become noise. For
+regionalization, use `validity` to prepare eligible attribute and adjacency rows and
+carry `sourceRows` to map the result back to the source table.
+
 ## `GPUParetoRanking`
 
 Rank candidate sites or scenario rows across objectives with separate minimize or maximize
@@ -3077,6 +3499,90 @@ Parameter-buffer settings packed by `getGPUParetoRankingParameterValues`:
 
 {/* /parameters */}
 
+## `GPUAreaAdjustedAccuracy`
+
+Estimates joint confusion-cell area proportions, reference class proportions and areas, and
+overall accuracy from independently sampled strata. The design assumes simple random samples
+of equal-area units within each stratum and negligible sampling fractions. Strata can be mapped
+classes or other independent survey strata containing several mapped classes.
+
+### `GPUAreaAdjustedAccuracy` parameters
+
+Import `GPUAreaAdjustedAccuracy` from `@luma-contributors/analysis/dataframe-analysis`.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` (optional) | `string` | Defaults to `area-adjusted-accuracy`. |
+| `strata` | `readonly GPUAreaAdjustedAccuracyStratum[]` | One to 64 strata, each with the same ordered class dictionary and one square, packed `uint32` or `float32` count matrix. Reference classes index rows and mapped classes index columns. Supply one to 64 unique integer class labels in the inclusive range −2³¹ to 2³²−2. |
+| `mappedAreas` | `GraphDataView<'float32'>` | One packed area per stratum in a common caller-chosen unit. The sum is the study area. Positive values lie in [2⁻¹⁶, 2⁶⁴]. |
+| `output` | `GPUAreaAdjustedAccuracyOutput` | Exact-length caller-owned GPU views listed below. |
+
+Each matrix contains nonnegative integer counts with a total of at most 2²⁴. An unweighted
+`GPUClassificationAgreement` over each independent sample can supply its `classOrder`,
+`output.confusionMatrix` and `output.status`. A supplied `status.complete` must equal 1, a supplied
+`status.invalidCount` must equal 0, and a supplied `status.validCount` must match the sum of the cells.
+The caller is responsible for the sampling design and for checking that masks and missing-label
+exclusions preserve it. Convert stratum area fractions to the desired area unit before upload by
+multiplying by total study area.
+
+```ts
+import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUAreaAdjustedAccuracy,
+  type GPUAreaAdjustedAccuracyOutput,
+  type GPUAreaAdjustedAccuracyStratum
+} from '@luma-contributors/analysis/dataframe-analysis';
+
+declare const graph: GPUCommandGraph;
+declare const strata: readonly GPUAreaAdjustedAccuracyStratum[];
+declare const mappedAreas: GraphDataView<'float32'>;
+declare const output: GPUAreaAdjustedAccuracyOutput;
+
+graph.add(new GPUAreaAdjustedAccuracy({strata, mappedAreas, output}));
+```
+
+For stratum `h`, let `A_h` be the mapped area, `A` the study area and `n_h` the sample count.
+Each joint cell sums `(A_h / A) * (cellCount_h / n_h)` over the sampled strata. Reference
+row totals give class proportions and diagonal totals give overall accuracy. Multiplying
+class proportions by `A` gives class areas. The operator uses compensated float32 sums for
+total area and the area-weighted numerators.
+
+For the indicator of reference class membership or exact agreement, the within-stratum
+sample mean `p_h` gives an estimated variance of `p_h * (1 - p_h) / (n_h - 1)`. The operator
+combines these variances with squared area weights and takes the square root for the standard
+error. For overall accuracy the indicator uses the full diagonal count in each stratum.
+The unclipped normal-approximation interval is `estimate ± 1.96 * standardError`. Bounds can go
+outside the physical range. Finite population corrections, clustering and unequal-probability
+selection remain open. [Olofsson et al. (2014), equations 4–5 and 9–11 and section 5.2](https://doi.org/10.1016/j.rse.2014.02.015)
+
+For `K` classes, allocate these exact-length packed views. Every estimate vector is ordered
+estimate, standard error, 95% lower bound, 95% upper bound.
+
+| Output | Format | Rows and meaning |
+| --- | --- | --- |
+| `areaProportions` | `float32` | K² joint proportions, reference rows by mapped columns. |
+| `classProportions` | `float32x4` | K estimate vectors in reference class order, as shares of study area. |
+| `classAreas` | `float32x4` | K estimate vectors in reference class order, in the supplied area unit. |
+| `overallAccuracy` | `float32x4` | One estimate vector for the share of study area with matching labels. |
+| `validity` | `uint32` | One word. Bit mask `1` marks point estimates and bit mask `2` marks uncertainty. See `GPU_AREA_ADJUSTED_ACCURACY_VALIDITY`. |
+| `status.complete` | `uint32` | One word. `1` certifies the full report including uncertainty. |
+| `status.invalidCount` | `uint32` | One word with the number of unusable strata, counted once each. |
+| `status.inputIncomplete` | `uint32` | One word. `1` if supplied source completeness or invalid-count evidence indicates loss. |
+| `status.approximation` | `uint32` | One word. `1` when the normal-approximation intervals are available. |
+
+A positive-area stratum with zero observations, a sampled zero-area stratum, inadmissible counts
+or area, a supplied valid-count mismatch, or explicit upstream loss makes the stratum unusable.
+One unusable stratum or zero total area withholds all estimates. A positive-area singleton leaves
+point estimates available and withholds all uncertainty fields. Withheld components are NaN.
+
+The contributor exposes a frozen copy of the indexed class order. Class order, view shapes and
+evidence ports are fixed at construction. Counts, areas and evidence words can change on replay.
+Use output buffers separate from input buffers and disjoint logical
+output ranges. Outputs bound together in a dispatch also need disjoint aligned binding ranges.
+At the shape caps, graph scratch is about 1.02 MiB and a dispatch uses at most seven storage bindings.
+
+{/* lens:GPUAreaAdjustedAccuracy */}
+
 ## `GPUInequality`
 
 Parallel and reference routes support at most 2,147,483,648 rows, subject to sort and device
@@ -3165,6 +3671,9 @@ the other global fields use cooperative workgroup reductions.
 Atkinson epsilon is in `[0,32]` before and after packing: explicit zero is legal, but a positive
 value rounded to zero is rejected. Each Palma share remains in `(0,1]` after float32 packing.
 Invalid settings leave reusable targets unchanged.
+
+The fixed-station exposure example weights each zone's mean by its covered population to compute
+a between-zone Gini. [Fixed stations to population exposure](./gpu-spatial-analysis/operators-density.md#fixed-stations-to-population-exposure)
 
 #### How it computes
 
@@ -3563,6 +4072,9 @@ for downstream consumers and compact missing rows (preserving source-row mapping
 cannot accept them. Units are ticks of `temporalContext.unit`, with the stated epoch;
 conversion changes the encoding, not the unit.
 
+The fixed-station exposure example converts original observations and kriging queries with the same
+Int64 origin to keep the second offsets aligned. [Fixed stations to population exposure](./gpu-spatial-analysis/operators-density.md#fixed-stations-to-population-exposure)
+
 ### `GPUTimeWordsRelative` parameters
 
 - Per frame (no recompile): the contents of `timestamps`, `mask` and `output`.
@@ -3695,6 +4207,49 @@ if (decoded !== undefined) {
 - Per frame (no recompile): the contents of `cells`, `periods` and `mask`.
 - Compile-time (needs a new graph): the row count, `periodCount`, `fill`, `layout`, and whether `mask` and `status.invalidCount` are present.
 - Packer: none.
+
+## `GPUStationStackLagDifference`
+
+Compute a lag and current-minus-lag difference in a dense float32 station-major stack.
+Supply `stationCount`, `periodCount`, `values` and an optional aligned uint32 `mask`. Each dense
+view has exactly `stationCount * periodCount` rows and fits one storage binding. The positive
+dimensions have a logical product limit of `0xfffffffe`, subject to the device binding limit.
+
+Write the lag in periods into the one-word uint32 `parameters` view. Gaps consume periods.
+The packer accepts `1 <= lag <= periodCount`. A lag equal to the period count yields all missing
+outputs. The output has dense `lag`, `difference` and `validity` columns. The lag may be usable
+when the current sample is missing or when the exact difference exceeds the largest finite
+float32 magnitude. In either case the difference is NaN and its validity is zero. Shapes and
+mask presence are fixed. The lag and input contents can change between submissions.
+
+{/* lens:GPUStationStackLagDifference */}
+
+{/* parameters: GPUStationStackLagDifference generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUStationStackLagDifference` parameters
+
+Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUStationStackLagDifference`.
+
+- Packer: `getGPUStationStackLagParameterValues(lag, periodCount)`, writes `GPU_STATION_STACK_LAG_PARAMETER_LENGTH` (1) `uint32` values.
+  - Input port: `parameters`.
+  - `lag` (`number`)
+  - `periodCount` (`number`)
+
+{/* /parameters */}
+
+## `GPUStationStackToRows`
+
+Gather a packed dense float32 `values` column back onto the source table using `rowSlots` from
+[`addStationStackRecipe`](./gpu-raster/raster-time-series.md#addstationstackrecipe). An optional uint32 `mask` must align with the dense result. A zero mask
+word, out-of-range slot or nonfinite value publishes NaN and validity 0. Accepted duplicates read
+the same result. Projection writes one float32 value and one uint32 validity flag per original
+row, so missing periods never create new rows.
+
+All views fit single storage bindings. Sizes and mask presence are construction-time choices.
+The contents of the views can change between submissions. The projection uses the published
+`GPUGather`.
+
+{/* lens:GPUStationStackToRows */}
 
 ## Related pages
 
@@ -3934,6 +4489,172 @@ Apply an imported random forest or boosted model to resident feature rows or co-
 bands. The synthetic raster-stack lens shows a tied classification leaf, the missing-feature branch,
 and a masked padding row. See [Forest inference](./forest-inference.md) for model import formats,
 parameters, output scores and leaf indices, limits and validation.
+
+## `GPUForestTraining`
+
+Use `GPUForestTraining` from `@luma-contributors/analysis/dataframe-analysis` to fit a bagged
+classification forest from caller-binned features. Supply exact-length packed views. The `uint32`
+`featureBins` view holds `rowCount * featureCount` codes at `featureIndex * rowCount + rowIndex`.
+The `uint32` `labels` view holds one class index in `[0, outputCount)` per source row.
+
+Supply exactly one of these `uint32` bootstrap inputs.
+
+- `bootstrapRows` contains `treeCount * bootstrapRowCount` row indices in tree-major order.
+  Repeated rows contribute repeated counts. The indices can restrict each tree to a caller-selected
+  training subset.
+- `parameters` holds two words from `getGPUForestTrainingParameterValues(seed, scenario)`.
+  Each tree samples the supplied population with replacement. The `forestBootstrap` Philox purpose
+  addresses words by draw index, tree index and retry block. Multiply-high rejection removes range
+  bias. Eight rejected words count as one rejected draw.
+
+At each active depth, the trainer uses dense integer histograms to count classes for every
+node, feature and bin. It evaluates all features and every threshold after a declared bin.
+Codes at or above `binCount`, including `0xffffffff`, enter the missing bucket. Every threshold
+considers both directions for that bucket. The last threshold can separate present from missing rows.
+
+Both children must contain draws and strictly improve weighted Gini impurity. For child draw counts
+`L` and `R` and sums of squared class counts `S_L`, `S_R` and `S_P` (parent), the score is
+`S_L / L + S_R / R`. A split must exceed `S_P / (L + R)`. Exact integer cross-products compare
+scores. Ties choose the smallest feature index, then the smallest bin index, then missing-right.
+Leaves hold empirical class probabilities. Inference averages the trees with equal weight.
+
+For maximum depth `d`, `trainer.model` declares a classification model with identity transform
+and `nodeCount = treeCount * (2 ** (d + 1) - 1)`. Each tree reserves a complete binary heap.
+Children at local slots `2 * slot + 1` and `2 * slot + 2` are stored as global node indices.
+Leaf IDs are local heap slots. Unused slots are unreachable leaves with zero values.
+
+| Caller-owned output | Exact format and size |
+| --- | --- |
+| `nodes` | Six `uint32` words per node slot. |
+| `trees` | Four `uint32` words per tree. |
+| `leafValues` | `outputCount` `float32` probabilities per node slot, in class order. |
+| `parameters` | `outputCount + 1` `float32` words for inference, with multiplier 1 and zero base scores. |
+| `status.complete` | One `uint32`, set to 1 when all requested draws and supplied boundaries were accepted. |
+| `status.invalidCount` | One `uint32` counting rejected draws and malformed boundary rows. |
+
+Add `graph.add(trainer)` before [GPUForestInference](./forest-inference.md) and pass it
+`trainer.model` and the four model views. In the default bin-code route, supply query bin IDs
+as `float32`. Encode missing values as `NaN` in both routes. For permutation importance, pass those same model views and shape to
+`createForestPermutationImportancePredictor`, which expects feature-major query rows. To fit on a
+particular fold, run training with the fold's explicit bootstrap indices before scoring.
+
+A draw is rejected when its row index is out of range, its label is outside the class range, or its
+seeded sampler exhausts the retries. Any rejected draw clears `complete` and sets its tree's
+exclusive node end to the root. Inference rejects the empty tree range and publishes zero prediction
+validity and NaN predictions and scores. The trainer still writes diagnostic nodes and leaf values.
+Every submission resets model data, dispatch gates and status. Declared dimensions and view layouts
+are fixed at construction. Replay can update bins, labels and the selected bootstrap input.
+
+Use output buffers distinct from the inputs. Output views must have disjoint logical byte ranges.
+Views written by the same dispatch also need disjoint aligned storage binding ranges. For example,
+`output.trees` and `output.parameters` may be adjacent in one buffer because they are written in
+separate dispatches. Import each shared writable buffer under one graph handle.
+
+The individual limits are 1,048,576 rows, 32 features, 32 bins plus the missing bucket, 32 classes,
+64 trees, 2,048 draws per tree and depth 0–8. Each dense level histogram must fit 4,194,304 `uint32`
+words. Its length is `treeCount * 2 ** level * levelFeatureCount * (binCount + 1) * outputCount`,
+where `levelFeatureCount` is `featureCount` at nonterminal levels and 1 at maximum depth. Device
+storage and dispatch limits further constrain the combined shape.
+
+To score raw features, supply `binEdges` in feature-major order with exactly
+`binCount - 1` strictly increasing, finite float32 boundaries per feature. Use the
+same lower-inclusive boundaries to build `featureBins`, including
+[`GPURasterTrainingFold`](./gpu-raster/training-samples.md). An interior split uses
+strict less-than at that boundary. A split after the last bin uses +Infinity to
+distinguish finite values from missing values. A malformed boundary clears fit
+completeness and adds to `status.invalidCount`. Check fit completeness before
+consuming the model. Without `binEdges`, inference continues to accept float32 bin
+codes.
+
+{/* lens:GPUForestTraining */}
+
+{/* parameters: GPUForestTraining generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUForestTraining` parameters
+
+Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUForestTraining`.
+
+- Packer: `getGPUForestTrainingParameterValues(seed, scenario?)`, writes the `uint32` parameter view.
+  - `seed` (`number`)
+  - `scenario` (`unknown`)
+
+{/* /parameters */}
+
+## `GPUClassificationAgreement`
+
+{/* lens:GPUClassificationAgreement */}
+
+Import `GPUClassificationAgreement` from `@luma-contributors/analysis/dataframe-analysis` and
+add it with `graph.add(new GPUClassificationAgreement(props))`. Compare shared class identities
+at matching row or cell positions. Use the same encoding for both inputs, including any class-index
+mapping applied to a model's output. The report measures agreement in sample-weight units.
+Design-based accuracy and area inference use `GPUAreaAdjustedAccuracy`.
+
+### `GPUClassificationAgreement` parameters
+
+| Prop | Contract |
+| --- | --- |
+| `columns` | Set `referenceLabels` and `predictedLabels`, each with a packed scalar `values` view and optional `uint32` `mask`. Both columns have the same row count. |
+| `rasterPair` | Supply `referenceBand`, `predictedBand` and one shared `grid` for already co-registered bands. Use nonempty band IDs, identity calibration and packed row-major buffer storage. Convert texture-backed bands with luma.gl's `GPURasterTextureToBuffer` first. |
+| `classOrder` | Supply 1–64 unique integers from −2,147,483,648 to 4,294,967,294. The contributor exposes the declared order as a frozen snapshot. |
+| `mask` | An optional packed `uint32` view. Nonzero rows are eligible. |
+| `weights` | Optional packed `float32` sample weights. Positive weights are in [2⁻³², 2³²]. Omitting the view assigns unit weight. |
+| `output` | Caller-owned packed views described below. |
+
+Choose exactly one of `columns` and `rasterPair`. Either path accepts `uint32`, `sint32` or
+`float32` labels. Integer labels match by identity, including both encodings of zero. A class
+unrepresentable in one input format is absent on that axis. The row cap is 16,777,216 and device
+storage limits apply. Construction fixes class order, formats, view shapes and optional bindings.
+Updated view contents are picked up on replay.
+
+Each mask and raster validity view keeps a row when nonzero. Zero masks or validity, band
+nodata, float NaN labels, `0xffffffff` in unsigned labels and zero weights exclude pairs.
+Float band nodata may be NaN or round to a finite float32. An otherwise eligible pair with an
+undeclared label or malformed nonzero weight increments `invalidCount` once and clears
+`complete`. Accepted pairs still contribute to the report. `validCount` counts accepted
+rows before summing their weights.
+
+### Outputs and status
+
+| Output | Format | Length and layout for *K* classes |
+| --- | --- | --- |
+| `confusionMatrix` | `float32` | *K*² in row-major order, reference rows and prediction columns in `classOrder`. |
+| `support` | `float32` | *K* reference row sums in sample-weight units. |
+| `precision`, `recall`, `f1`, `intersectionOverUnion` | `float32` | *K* each, in `classOrder`. |
+| `validity` | `uint32` | *K* words. Precision uses bit value 1, recall 2, F1 4 and IoU 8. |
+| `overallAccuracy`, `kappa` | `float32` | One scalar each. |
+| `status.validCount`, `status.invalidCount`, `status.complete`, `status.code` | `uint32` | One scalar each. |
+
+Provide disjoint logical ranges for the outputs and separate buffers for inputs and outputs.
+Outputs written in the same dispatch also need disjoint aligned binding ranges. Keep the class
+scores and support in separate buffers from the confusion matrix they read.
+
+Precision uses the prediction column total and recall uses the reference row total. If a score's
+denominator is zero or nonfinite, its value is zero and its validity bit is clear. The global status
+codes are `success` (0), `empty` (1) for no positive mass, `undefinedKappa` (2) for zero
+expected disagreement and `nonFiniteWeightSum` (3) for a nonfinite aggregate. Empty input
+publishes two zero global scores. Undefined kappa publishes zero kappa with the computed
+accuracy. A detected nonfinite aggregate publishes NaN global scores and clears `complete`.
+Zero denominators can occur in a complete result.
+
+The unweighted path uses a histogram and publishes exact integer confusion entries and support
+through the row cap. The weighted path sorts encoded pairs and reduces each matrix cell in
+float32. Accepted mass is bounded by 2⁵⁶. Large weight differences can round away small
+contributions. All scores use float32.
+
+### Asymmetric example
+
+With class order `[17, 4, 92]`, reference labels `[17, 17, 17, 17, 4, 4, 4]` and predictions
+`[17, 17, 4, 4, 17, 4, 4]`, the unweighted matrix rows are `[2, 2, 0]`, `[1, 2, 0]` and
+`[0, 0, 0]`. Overall accuracy is 4/7 and kappa is 4/25. With weights
+`[1, 2, 0.5, 1.5, 1, 1, 4]`, the rows are `[3, 2, 0]`, `[1, 5, 0]` and `[0, 0, 0]`,
+giving accuracy 8/11 and kappa 26/59. Class 92 has zero support and a zero validity word in both
+cases. For a scikit-learn comparison, pass the same `labels` order and `sample_weight`,
+and request `zero_division=0` for undefined class scores.
+[Confusion matrix](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.confusion_matrix.html)
+[Cohen's kappa](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.cohen_kappa_score.html)
+[Precision, recall and F1](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.precision_recall_fscore_support.html)
+[Jaccard score](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.jaccard_score.html)
 
 ## `GPUPermutationImportance`
 

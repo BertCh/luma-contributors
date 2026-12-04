@@ -59,22 +59,24 @@ async function runSignedBuffer(
     for (const ring of rings) ringOffsets.push(ringOffsets.at(-1)! + ring.length / 2);
     const offset = (name: string, values: number[]) =>
       buffers.input(name, Uint32Array.from(values), 'uint32', values.length);
-    graph.add(new BufferSurface({
-      geometry: {
-        kind: 'polygons',
-        positions: buffers.input('positions', positions, 'float32x2', positions.length / 2),
-        featureOffsets: offset('features', [0, 1]),
-        polygonOffsets: offset('polygons', [0, rings.length]),
-        ringOffsets: offset('rings', ringOffsets)
-      },
-      parameters: parameters.importToGraph(graph),
-      vertexTolerance: 2 ** -16,
-      capacity: {intersections: 1024, nodedSegments: 1024},
-      output: {
-        ...result.output,
-        status: {...result.output.status, candidateOverflow: candidateOverflow.view}
-      }
-    }));
+    graph.add(
+      new BufferSurface({
+        geometry: {
+          kind: 'polygons',
+          positions: buffers.input('positions', positions, 'float32x2', positions.length / 2),
+          featureOffsets: offset('features', [0, 1]),
+          polygonOffsets: offset('polygons', [0, rings.length]),
+          ringOffsets: offset('rings', ringOffsets)
+        },
+        parameters: parameters.importToGraph(graph),
+        vertexTolerance: 2 ** -16,
+        capacity: {intersections: 1024, nodedSegments: 1024},
+        output: {
+          ...result.output,
+          status: {...result.output.status, candidateOverflow: candidateOverflow.view}
+        }
+      })
+    );
     const compiled = graph.compile();
     try {
       const frames = [];
@@ -149,11 +151,22 @@ async function runClosing(
     const leftRows = buffers.output('closed-membership-left', 'uint32', pairCapacity);
     const rightRows = buffers.output('closed-membership-right', 'uint32', pairCapacity);
     const geometryStatus = makeStatus('geometry', [
-      'count', 'ringCount', 'requiredRingCount', 'overflow',
-      'candidateOverflow', 'unresolvedCount', 'approximation', 'complete'
+      'count',
+      'ringCount',
+      'requiredRingCount',
+      'overflow',
+      'candidateOverflow',
+      'unresolvedCount',
+      'approximation',
+      'complete'
     ] as const);
     const membershipStatus = makeStatus('membership', [
-      'count', 'requiredCount', 'overflow', 'candidateOverflow', 'unresolvedCount', 'complete'
+      'count',
+      'requiredCount',
+      'overflow',
+      'candidateOverflow',
+      'unresolvedCount',
+      'complete'
     ] as const);
     const status = <Field extends string>(record: Record<Field, {view: GraphDataView<'uint32'>}>) =>
       Object.fromEntries(
@@ -167,38 +180,58 @@ async function runClosing(
         polygonOffsets: outputPolygonOffsets.view,
         ringOffsets: outputRingOffsets.view
       },
-      membership: {leftRows: leftRows.view, rightRows: rightRows.view, status: status(membershipStatus)},
+      membership: {
+        leftRows: leftRows.view,
+        rightRows: rightRows.view,
+        status: status(membershipStatus)
+      },
       status: status(geometryStatus)
     };
-    graph.add(new GPUMapBufferClosing({
-      geometry: {
-        kind: 'polygons',
-        positions: buffers.input('input-positions', Float32Array.from(positions), 'float32x2', positions.length / 2),
-        featureOffsets: offset('input-features', featureOffsets),
-        polygonOffsets: offset('input-polygons', polygonOffsets),
-        ringOffsets: offset('input-rings', ringOffsets)
-      },
-      parameters: parameters.importToGraph(graph),
-      vertexTolerance: 2 ** -16,
-      capacity: {
-        expansion: {vertices: 128, rings: expandedRings, intersections: 1024, nodedSegments: 1024},
-        contraction: {intersections: 1024, nodedSegments: contractionNodedSegments}
-      },
-      output
-    }));
+    graph.add(
+      new GPUMapBufferClosing({
+        geometry: {
+          kind: 'polygons',
+          positions: buffers.input(
+            'input-positions',
+            Float32Array.from(positions),
+            'float32x2',
+            positions.length / 2
+          ),
+          featureOffsets: offset('input-features', featureOffsets),
+          polygonOffsets: offset('input-polygons', polygonOffsets),
+          ringOffsets: offset('input-rings', ringOffsets)
+        },
+        parameters: parameters.importToGraph(graph),
+        vertexTolerance: 2 ** -16,
+        capacity: {
+          expansion: {
+            vertices: 128,
+            rings: expandedRings,
+            intersections: 1024,
+            nodedSegments: 1024
+          },
+          contraction: {intersections: 1024, nodedSegments: contractionNodedSegments}
+        },
+        output
+      })
+    );
     const compiled = graph.compile();
     try {
       const readStatus = async <Field extends string>(record: Record<Field, {buffer: Buffer}>) => {
-        const values = await Promise.all((Object.keys(record) as Field[]).map(async field =>
-          [field, (await readUint32(record[field].buffer, 1))[0]] as const
-        ));
+        const values = await Promise.all(
+          (Object.keys(record) as Field[]).map(
+            async field => [field, (await readUint32(record[field].buffer, 1))[0]] as const
+          )
+        );
         return Object.fromEntries(values) as Record<Field, number>;
       };
       const frames = [];
       for (const radius of radii) {
-        parameters.write(Number.isNaN(radius)
-          ? Float32Array.of(radius)
-          : getGPUMapBufferClosingParameterValues({radius}));
+        parameters.write(
+          Number.isNaN(radius)
+            ? Float32Array.of(radius)
+            : getGPUMapBufferClosingParameterValues({radius})
+        );
         submitGraph(device, compiled, undefined);
         const geometry = await readStatus(geometryStatus);
         const membership = await readStatus(membershipStatus);
@@ -219,10 +252,16 @@ async function runClosing(
             polygons.push(outputPolygon);
           }
         }
-        const closedRows = membership.count ? await readUint32(leftRows.buffer, membership.count) : [];
-        const sourceRows = membership.count ? await readUint32(rightRows.buffer, membership.count) : [];
+        const closedRows = membership.count
+          ? await readUint32(leftRows.buffer, membership.count)
+          : [];
+        const sourceRows = membership.count
+          ? await readUint32(rightRows.buffer, membership.count)
+          : [];
         frames.push({
-          geometry, membership, polygons,
+          geometry,
+          membership,
+          polygons,
           pairs: closedRows.map((row, index) => [row, sourceRows[index]])
         });
       }
@@ -236,18 +275,31 @@ async function runClosing(
   }
 }
 
-it.each(MAP_BUFFER_CLOSING_FIXTURES)('matches planar closing and lineage on $name', async fixture => {
+it.each(
+  MAP_BUFFER_CLOSING_FIXTURES
+)('matches planar closing and lineage on $name', async fixture => {
   const [result] = await runClosing(fixture);
   const reference = referencePlanarClosing(fixture.features, 1);
-  const expectedPairCount = fixture.components.reduce((sum, component) => sum + component.sources.length, 0);
+  const expectedPairCount = fixture.components.reduce(
+    (sum, component) => sum + component.sources.length,
+    0
+  );
   expect(result.geometry).toMatchObject({
-    count: fixture.components.length, overflow: 0, candidateOverflow: 0,
-    unresolvedCount: 0, approximation: 1, complete: 1
+    count: fixture.components.length,
+    overflow: 0,
+    candidateOverflow: 0,
+    unresolvedCount: 0,
+    approximation: 1,
+    complete: 1
   });
   expect(result.geometry.requiredRingCount).toBe(result.geometry.ringCount);
   expect(result.membership).toEqual({
-    count: expectedPairCount, requiredCount: expectedPairCount, overflow: 0,
-    candidateOverflow: 0, unresolvedCount: 0, complete: 1
+    count: expectedPairCount,
+    requiredCount: expectedPairCount,
+    overflow: 0,
+    candidateOverflow: 0,
+    unresolvedCount: 0,
+    complete: 1
   });
   // Allows 1/32-unit oracle sampling error and eight chords per quarter-circle on the GPU.
   expect(Math.abs(getPolygonsArea(result.polygons) - reference.area)).toBeLessThan(0.3);
@@ -311,9 +363,11 @@ it('detects an empty convex inset when no two support lines are parallel', async
     const angle = (index * 2 * Math.PI) / 5;
     return [2 * Math.cos(angle), 2 * Math.sin(angle)];
   }).flat();
-  const [retained, collapsed] = await runSignedBuffer(GPUClosingBufferSurface, [pentagon], [
-    -1.5, -1.75
-  ]);
+  const [retained, collapsed] = await runSignedBuffer(
+    GPUClosingBufferSurface,
+    [pentagon],
+    [-1.5, -1.75]
+  );
   const inradius = 2 * Math.cos(Math.PI / 5);
   const expectedArea = 10 * Math.sin((2 * Math.PI) / 5) * (1 - 1.5 / inradius) ** 2;
   expect(retained).toHaveLength(1);
@@ -349,7 +403,9 @@ it('rewrites status and uses a new radius when the same graph replays', async ()
   const fixture = MAP_BUFFER_CLOSING_FIXTURES.find(
     candidate => candidate.name === 'bridge across a narrow gap'
   )!;
-  const [merged, invalid, separated, replay] = await runClosing(fixture, {radii: [1, NaN, 0.25, 1]});
+  const [merged, invalid, separated, replay] = await runClosing(fixture, {
+    radii: [1, NaN, 0.25, 1]
+  });
   expect(merged.geometry).toMatchObject({count: 1, unresolvedCount: 0, complete: 1});
   expect(merged.membership).toMatchObject({count: 2, complete: 1});
   expect(invalid.geometry).toMatchObject({count: 0, unresolvedCount: 1, complete: 0});
@@ -371,19 +427,39 @@ it('replays a fixed expansion ring capacity from overflow to a complete result',
     radii: [0.25, 1, 0.25, 1]
   });
   expect(overflow.geometry).toMatchObject({
-    count: 0, ringCount: 0, candidateOverflow: 1, overflow: 0, complete: 0
+    count: 0,
+    ringCount: 0,
+    candidateOverflow: 1,
+    overflow: 0,
+    complete: 0
   });
   expect(overflow.membership).toMatchObject({
-    count: 0, requiredCount: 0, candidateOverflow: 1, complete: 0
+    count: 0,
+    requiredCount: 0,
+    candidateOverflow: 1,
+    complete: 0
   });
   expect(overflow.pairs).toEqual([]);
   expect(fit.geometry).toMatchObject({
-    count: 1, ringCount: 1, requiredRingCount: 1, candidateOverflow: 0, overflow: 0, complete: 1
+    count: 1,
+    ringCount: 1,
+    requiredRingCount: 1,
+    candidateOverflow: 0,
+    overflow: 0,
+    complete: 1
   });
   expect(fit.membership).toEqual({
-    count: 2, requiredCount: 2, candidateOverflow: 0, overflow: 0, unresolvedCount: 0, complete: 1
+    count: 2,
+    requiredCount: 2,
+    candidateOverflow: 0,
+    overflow: 0,
+    unresolvedCount: 0,
+    complete: 1
   });
-  expect(fit.pairs).toEqual([[0, 0], [0, 1]]);
+  expect(fit.pairs).toEqual([
+    [0, 0],
+    [0, 1]
+  ]);
   expect(overflowAgain).toEqual(overflow);
   expect(fitAgain).toEqual(fit);
 });
@@ -392,7 +468,12 @@ it('reports contraction noding loss separately from final storage overflow', asy
   const fixture = {features: MAP_BUFFER_CLOSING_FIXTURES[0].features.slice(0, 1)};
   const [complete] = await runClosing(fixture);
   const [limited] = await runClosing(fixture, {contractionNodedSegments: 1});
-  expect(complete.geometry).toMatchObject({count: 1, overflow: 0, candidateOverflow: 0, complete: 1});
+  expect(complete.geometry).toMatchObject({
+    count: 1,
+    overflow: 0,
+    candidateOverflow: 0,
+    complete: 1
+  });
   expect(limited.geometry).toMatchObject({overflow: 0, candidateOverflow: 1, complete: 0});
   expect(limited.membership).toMatchObject({count: 0, candidateOverflow: 1, complete: 0});
 });
@@ -400,7 +481,12 @@ it('reports contraction noding loss separately from final storage overflow', asy
 it('propagates expansion loss, final ring loss, and membership truncation to the right certificates', async () => {
   const separated = MAP_BUFFER_CLOSING_FIXTURES[0];
   const [expansionLoss] = await runClosing(separated, {expandedRings: 1});
-  expect(expansionLoss.geometry).toMatchObject({count: 0, candidateOverflow: 1, overflow: 0, complete: 0});
+  expect(expansionLoss.geometry).toMatchObject({
+    count: 0,
+    candidateOverflow: 1,
+    overflow: 0,
+    complete: 0
+  });
   expect(expansionLoss.membership).toMatchObject({count: 0, candidateOverflow: 1, complete: 0});
 
   const [ringLoss] = await runClosing(separated, {outputRings: 1});
@@ -408,9 +494,18 @@ it('propagates expansion loss, final ring loss, and membership truncation to the
   expect(ringLoss.membership).toMatchObject({count: 0, candidateOverflow: 1, complete: 0});
 
   const [pairLoss] = await runClosing(MAP_BUFFER_CLOSING_FIXTURES[1], {pairCapacity: 1});
-  expect(pairLoss.geometry).toMatchObject({count: 1, candidateOverflow: 0, overflow: 0, complete: 1});
+  expect(pairLoss.geometry).toMatchObject({
+    count: 1,
+    candidateOverflow: 0,
+    overflow: 0,
+    complete: 1
+  });
   expect(pairLoss.membership).toMatchObject({
-    count: 1, requiredCount: 2, overflow: 1, candidateOverflow: 0, complete: 0
+    count: 1,
+    requiredCount: 2,
+    overflow: 1,
+    candidateOverflow: 0,
+    complete: 0
   });
   expect(pairLoss.pairs).toEqual([[0, 0]]);
 });

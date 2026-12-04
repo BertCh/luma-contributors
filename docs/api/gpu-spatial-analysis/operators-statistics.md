@@ -90,35 +90,37 @@ Neighbors, islands and re-standardization follow the shared rules of the local s
   `S2` and from the neighbors of other rows, in one pass with no cascade (a row whose only neighbors
   were islands keeps its place in `n` and adds no weight). `islands: 'keep'` is esda's convention.
   The summary `islandCount` reports the islands under either policy. esda parity needs `'keep'`.
-- **Incomplete weights.** If either `weights.status.overflow` or `weights.status.candidateOverflow`
-  is nonzero, the weight sums, mean, variance and every statistic block (including analytic
-  p-values) are NaN. Population, island and black counts remain available; `output.joinCounts`
-  holds 0 as an unavailable value, not an observed zero. Display consumers must check both loss
-  flags: unavailable means or lags have no quadrant, and join counts are unavailable until recovery.
+- **Incomplete weights.** A nonzero `weights.status.overflow` or `weights.status.candidateOverflow`,
+  or a supplied `weights.status.complete` equal to zero, makes the weight sums, mean, variance
+  and every statistic block (including analytic p-values) NaN. Population, island and black
+  counts remain available. In this case, `output.joinCounts` holds 0 to indicate the counts
+  are unavailable. Display consumers must check all
+  supplied loss diagnostics. Unavailable means or lags have no quadrant, and join counts are
+  unavailable until recovery.
   This applies to packed and chunked weights in both `mode: 'tiled'` and
   `mode: 'reference'`, even when no output status is requested. Pass the producer's `outputWeights`
-  directly so its loss flags travel with the CSR buffers.
+  directly so its loss flags and certificate travel with the CSR buffers.
   Observed joins use up to one fractional digit: asymmetric weights can produce half joins.
   The showcase tooltip reads the published join class (the no-class sentinel means no data),
   and the quadrant legend counts unavailable rows separately from its reported island total.
 - **Loss diagnostics.** Optional `output.status.overflow` and `output.status.candidateOverflow`
-  are separate uint32 scalars. They forward the producer's corresponding flags as 0 or 1,
-  and write 0 for an absent input flag. Overflow reports final capacity loss; candidateOverflow
-  reports intermediate loss. Contiguity pair-only loss reports `[0, 1]`, even if the final slots
-  are ample. The statistic forwards these causes independently. The writable status fields are
-  `overflow`, `candidateOverflow` and `invalidCount`, each a one-row uint32 view. Supplying
+  forward the producer's flags separately as 0 or 1. Overflow reports final capacity loss.
+  Candidate overflow reports intermediate loss. Contiguity pair-only loss reports `[0, 1]`,
+  even if the final slots are ample. Optional `output.status.inputIncomplete` is one when a
+  supplied input certificate is zero. Each of these diagnostics is zero when its corresponding
+  input field is absent. The writable status fields are `overflow`, `candidateOverflow`,
+  `inputIncomplete` and `invalidCount`, each a one-row uint32 view. Supplying
   another writable field, such as `output.status.complete`, throws during construction.
 
-`GPUGlobalSpatialStatistics` rejects a supplied `weights.status.complete` certificate at either
-matrix or child-chunk scope during construction, even alongside clear overflow flags. It does
-not interpret that inverse-polarity certificate or label its loss as either output cause.
-  Each is overwritten on every submission, so
-  inference resumes when the producer clears both flags. Increasing final output capacity cannot
-  recover dropped candidates. The summary layout, scalar allocation ownership and baseline limit
-  of eight storage bindings per kernel are unchanged.
-  Bind `weights.status.overflow` and `candidateOverflow` as one-row uint32 views, for packed weights
-  and at the root of chunked weights. A view can select a word in a larger buffer. A supplied
-  `requiredCount` needs the producer's final overflow flag covering those slots. For chunked
+  `GPUGlobalSpatialStatistics` accepts a certificate on packed weights or on the root
+  `weights.status` of chunked weights. Both modes reject child-chunk certificates. The
+  diagnostics are overwritten on every submission. With both overflow flags clear, a root
+  certificate changing from zero to one clears `inputIncomplete` and lets inference resume
+  wherever the statistic is defined. Increasing final output capacity cannot recover dropped
+  candidates.
+  Bind `weights.status.overflow`, `candidateOverflow` and `complete` as one-row uint32 views.
+  A view can select a word in a larger buffer. A supplied `requiredCount` needs the
+  producer's final overflow flag covering those slots. For chunked
   weights, supply the producer's aggregate final overflow at the root. Verify completeness before
   omitting `converged`, `iterationLimitReached` or `unresolvedCount` and passing the CSR.
 
@@ -2358,10 +2360,11 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPURobustFacili
 
 ### `GPUFacilityScenarioEvaluation`
 
-Evaluate caller-supplied facility sets over equally probable scenarios. Declare the contributor
-with `graph.add(new GPUFacilityScenarioEvaluation(props))`. Supply one opaque uint32 identity
-per decision in `candidateIds`. For equal published objective scores, the earlier decision row
-wins. Use that row to look up the chosen facility membership, or use its published candidate ID.
+Evaluate facility sets over equally probable scenarios. Declare the contributor with
+`graph.add(new GPUFacilityScenarioEvaluation(props))`. For supplied facility sets or decision
+costs, give one opaque uint32 identity per decision in `candidateIds`. For equal published
+objective scores, the earlier decision row wins. Use the published row or candidate ID to
+identify the winning plan.
 
 In demand mode (`scenario.kind = 'demand'`), pack distinct zero-based facility indices at
 `selectedFacilities[decision * selectCount + slot]`, travel costs at
@@ -2385,7 +2388,7 @@ In supplied-cost mode (`scenario.kind = 'costs'`), pass the packed float32 matri
 The finite costs follow the selector's signed range, with zero and normal float32 magnitudes
 from `2^-126` through `2^118`. When reusing a generated matrix that contains unreachable
 costs, set `scenario.allowInfeasibleCosts: true` to preserve decision exclusions. The default
-policy counts positive infinity as invalid. Both modes use `GPURobustFacilityChoice` and the
+policy counts positive infinity as invalid. All modes use `GPURobustFacilityChoice` and the
 same one-row float32 alpha in `[0, 1)`.
 With the same packed costs, alpha and infeasibility policy, complete runs use the same ranking
 schedule and tie breaker as the standalone selector.
@@ -2404,7 +2407,7 @@ The bindings and selector workgroup storage must fit the device limits.
 | `selectedDecisions`, `selectedDecisionIds` | uint32, 3 each | Winner rows and original IDs in the minimax regret, cost CVaR and expected cost order of `GPU_ROBUST_FACILITY_CHOICE_SELECTION`. |
 | `status.complete` | uint32, 1 | One certifies ranking. An empty feasible set clears completeness. |
 | `status.invalidCount` | uint32, 1 | Counts malformed cost cells independently of upstream loss. Known infeasibility contributes zero. |
-| `status.inputIncomplete` | uint32, 1 | One if any supplied upstream certificate differs from one. |
+| `status.inputIncomplete` | uint32, 1 | One when a supplied upstream certificate differs from one or generated candidates exceed capacity. |
 
 Each optional certificate (`candidatesComplete`, `scenario.costsComplete`, and
 `scenario.demandComplete`) is a one-row uint32 view. In supplied-cost mode, `demandComplete`
@@ -2422,6 +2425,46 @@ released with the compiled graph. Source kind, counts, view shapes, certificate 
 the supplied-cost infeasibility policy are fixed at declaration. Update the contents of the
 inputs and alpha between submissions. Every output is rewritten. Demand mode declares 21
 commands. Supplied-cost mode declares 16 by default or 18 with infeasibility handling enabled.
+
+#### Generated facility sets
+
+Use `GPUGeneratedFacilityScenarioEvaluationProps` with `scenario.kind: 'generated-demand'`
+and the demand and travel-cost layouts above. Set `scenario.selectCount` to the number of
+facilities per set and `decisionCount` to the allocated candidate capacity. If supplied,
+`scenario.mask` has one packed uint32 per facility row and admits each row with a nonzero
+value. Omitting the mask admits every facility. The optional top-level `candidatesComplete`
+word certifies eligibility coverage when it equals one.
+
+In this mode, omit top-level `candidateIds` and `scenario.selectedFacilities`. Supply the
+caller-owned `output.candidates.ids` with `decisionCount` uint32 rows and
+`output.candidates.selectedFacilities` with `decisionCount * selectCount` packed uint32 rows
+at `decision * selectCount + slot`. Facility rows increase within each tuple, and the tuples
+are ordered lexicographically. With four eligible facilities and `selectCount` equal to two,
+the order is `(0,1), (0,2), (0,3), (1,2), (1,3), (2,3)`. The ID sets bit `r` for each selected
+facility row `r`. A set keeps its ID and can change position as eligibility or capacity changes.
+Keep facility row assignments consistent across submissions to preserve the meaning of these IDs.
+Equal published objective scores select the earliest tuple.
+
+| `output.candidates.status` field | Meaning |
+| --- | --- |
+| `requiredCount` | Exact tuple count for the supplied eligibility mask. Zero if fewer than `selectCount` rows are eligible. |
+| `count` | `min(requiredCount, decisionCount)`, the number of live rows at the front of the candidate views. |
+| `overflow` | One if the tuple count exceeds capacity. |
+| `complete` | One if all tuples fit and `candidatesComplete`, when present, equals one. An empty enumeration can be complete. |
+
+Each status field is a one-row uint32 view. Unused rows publish `0xffffffff` in the candidate
+views and positive infinity in `output.costs`. These rows are excluded from ranking and contribute
+zero to `output.status.invalidCount`. On overflow or a failed eligibility, travel-cost or demand
+certificate, `output.status.inputIncomplete` is one, all ranking floats are NaN, and winner rows
+and IDs are `0xffffffff`. The cost matrix remains available for diagnostics. A complete empty
+enumeration or an all-infeasible pool has no winner and clears `output.status.complete`.
+
+Generation supports 1–32 facilities and 1–8 selections per set, up to `facilityCount`, for
+an exact requirement of up to 10,518,300 sets. Capacity is 1–2,047 decisions with 1–256 scenarios
+and 1–256 demand locations. The demand limits above apply, including at most 1,048,576
+`decisionCount * scenarioCount * demandCount` terms based on allocated capacity. Mask and
+certificate presence are fixed at construction. Update their values between submissions.
+Generated-demand mode declares 22 commands.
 
 {/* lens:GPUFacilityScenarioEvaluation */}
 
@@ -3552,6 +3595,99 @@ graph.add(new GPUSpatialEmpiricalBayesRates({events, populations, weights, outpu
 ::lens{scenario=gpu-spatial-analysis.spatial-empirical-bayes-rates rung=kernel caption="Inspect 791 invocations, each summing its own and its neighbours' events and populations."}
 ::lens{scenario=gpu-spatial-analysis.spatial-empirical-bayes-rates rung=graph caption="Trace queen weights into the neighbourhood-pooled smoothing kernel."}
 
+### `GPUBYM2ConditionalMode`
+
+Fit the joint conditional Poisson posterior mode of areal log-relative risks at caller-supplied
+BYM2 mixing `phi` and precision `tau`. Expected counts `E` set the baseline and the additional
+intercept is fixed at zero. Each fitted mean is
+`E[i] * exp(structuredEffects[i] + unstructuredEffects[i])`.
+
+The structured field has sum zero. For the graph Laplacian `Q = D - W`, the operator computes
+the geometric mean `s` of the diagonal of the constrained inverse `Q+` and uses `s * Q` as the
+intrinsic precision. It scales the structured field by `sqrt(phi / tau)` and the independent
+standard normal field by `sqrt((1 - phi) / tau)`. Uniformly rescaling the conductances preserves
+the scaled prior in exact arithmetic. Both mixing endpoints are supported. At zero mixing the
+graph still undergoes CSR and connectivity validation and spatial factorization is skipped.
+The independent effect can have a nonzero mean. [Riebler, Sørbye, Simpson and Rue (2016)](https://doi.org/10.1177/0962280216660421)
+
+| Port | Format and shape |
+| --- | --- |
+| `counts` | Packed `uint32`. Original observed counts for 2–16 areas, each at most 16,777,216. |
+| `expectedCounts` | Packed `float32`. One finite nonnegative expected count per area. A zero expectation requires a zero observed count. |
+| `weights` | One square packed CSR with 1–256 allocated neighbor slots. Use ascending unique neighbor IDs with no self slots. Positive weights are symmetric conductances. Zero weights do not connect areas. Capacity after the terminal offset is ignored. |
+| `parameters` | Three packed `float32` values for mixing in [0, 1], finite precision of at least 2^-96, and Newton step tolerance in [1e-6, 1e-2]. The tolerance defaults to 2e-6. |
+| `maximumIterations` | Construction-time Newton update budget from 0 to 64, default 24. |
+| `output` | Four packed `float32` views with exactly one row per area, and one `output.validity` word and four one-row `uint32` status views. |
+
+```ts
+import type {Device} from '@luma.gl/core';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUBYM2ConditionalMode, getGPUBYM2ConditionalModeParameterValues,
+  type GPUBYM2ConditionalModeProps
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+declare const device: Device;
+declare const graph: GPUCommandGraph<void>;
+declare const views: Pick<GPUBYM2ConditionalModeProps, 'counts' | 'expectedCounts' | 'weights' | 'output'>;
+
+const parameters = new GPUParameterBuffer(device, {
+  id: 'bym2-parameters',
+  format: 'float32',
+  length: 3,
+  values: getGPUBYM2ConditionalModeParameterValues({mixing: 0.5, precision: 2})
+});
+graph.add(new GPUBYM2ConditionalMode({...views, parameters: parameters.importToGraph(graph)}));
+```
+
+Input contents can change between graph submissions while view shapes and the Newton budget stay
+fixed. Each fit starts at zero and uses dense float32 Cholesky with a bounded line search. At the
+area cap the Newton matrix is 31 × 31, and initialization uses eight storage bindings. The precision
+floor reserves exponent headroom for the likelihood curvature. Ill-conditioned graphs and extreme
+inputs can still invalidate the fit.
+
+The four outputs are the additive `structuredEffects` and `unstructuredEffects`, their sum in
+`logRelativeRisks`, and `fittedCounts` with the expected-count offset applied. All output views
+must be disjoint from the inputs, including supplied CSR status and distance views. The effect
+and status publications can use disjoint regions of one buffer. Views bound within one
+publication require disjoint aligned binding ranges.
+
+- `validity` is one for a finite result, including a budget exit. A malformed or disconnected CSR,
+  invalid count or parameter, or unresolved numerical fit clears validity and publishes NaN in
+  all four row outputs.
+- `converged` certifies that every area's full Newton displacement in each additive effect is
+  within `tolerance * max(1, abs(currentEffect))`. With a zero budget the initial iterate is
+  certified if its gradient is zero.
+- `iterationCount` counts attempted Newton updates. A finite budget exit with convergence still
+  unresolved has `iterationLimitReached = 1` and `converged = 0`.
+- `inputIncomplete` flags a supplied zero CSR completeness word or nonzero overflow, candidate
+  overflow or input incompleteness. Those inputs invalidate the fit.
+
+Interpret the result as a mode conditional on the supplied hyperparameters. Hyperparameter
+integration, posterior uncertainty and scaling disconnected components remain open.
+
+{/* lens:GPUBYM2ConditionalMode */}
+
+{/* parameters: GPUBYM2ConditionalMode generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUBYM2ConditionalMode` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUBYM2ConditionalMode`.
+
+- Packer: `getGPUBYM2ConditionalModeParameterValues(parameters, id?)`, writes the `float32` parameter view.
+  - `id` (`unknown`)
+
+Parameter-buffer settings packed by `getGPUBYM2ConditionalModeParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `mixing` | `number` | Fraction assigned to the scaled spatial prior, in [0, 1]. |
+| `precision` | `number` | Overall prior precision, a finite float32 of at least 2^-96. |
+| `tolerance` (optional) | `number` | Additive-effect Newton step tolerance. Defaults to 2e-6. |
+
+{/* /parameters */}
+
 ### `GPUEmergingHotSpots`
 
 Classify a space-time cube into ArcGIS emerging hot and cold spot categories, returning Gi* z-scores, Mann-Kendall trends and categories.
@@ -3620,10 +3756,19 @@ Passes (deterministic, no float atomics):
 1. Global `n`, mean and population standard deviation of valid bins: fixed workgroup trees over
    4096-bin blocks, followed by a workgroup tree over block partials. A second-pass mean correction
    and stored centered deviations keep an additive offset from destroying the variance and Gi*.
-   These reductions require finite float32 intermediates. The undivided sum of squared centered
-   deviations must fit in float32 (maximum about `3.402823466e38`), even when the variance after
-   division by the included-bin count fits. Overflow in this sum can give incorrect Gi* scores
-   and classifications.
+   When a range bound certifies that the unscaled square sum fits, the reduction uses the
+   original float32 arithmetic. Otherwise it scales the corrected deviations by a common power
+   of two before squaring, divides the scaled square sum by the exact included-bin count, then
+   restores the variance to the original units. This covers overflow of an individual square or
+   of the undivided sum of finite squares when the final variance has enough float32 headroom.
+   For six bins `0..5` scaled by `2^62`, the population variance is `(35/12) * 2^124`.
+
+   Raw-value and first-deviation partial sums and their merges must fit float32 before division.
+   For example, two values of `2^127` overflow the raw sum even though their mean and variance
+   fit. The mean, its correction and the Gi* window intermediates must also fit float32. Near the
+   float32 maximum, rounding in the scaled squares, sums or division can turn a finite binary64
+   variance into positive infinity during restoration. Gi* scores are outside the supported
+   numerical range in that case.
 2. Space-time Gi* per bin: the spatial neighbors (lattice cells with `dx^2 + dy^2 <= radius^2`, or
    the cell's weights row plus the cell itself at `selfWeight`) over the current and `temporalWindow`
    previous slices, `z = sum w (x - X) / (S sqrt((n S1 - W^2) / (n - 1)))` over valid bins.
@@ -4225,6 +4370,9 @@ the default when every point-rate input (positions, values, weights, `pointFeatu
 Chunked inputs fall back to `sumOrder: 'atomic'`, whose float atomics can vary in the last bits
 between runs and serialize when many points share a feature.
 
+The fixed-station exposure example uses `feature-rows` and reduces each zone twice to retain both
+the population with a usable prediction and the total population. [Fixed stations to population exposure](./operators-density.md#fixed-stations-to-population-exposure)
+
 ```ts
 import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
 import {
@@ -4381,14 +4529,23 @@ focalParameters.write(
 - Window cells outside the raster and nodata cells are skipped, so edge windows are clipped.
   A cell is nodata (NaN) with fewer than `max(minimumCount, 1)` valid cells, or when its own value
   is nodata and `propagateCenterNoData` is set. `count` is written for every cell.
-- Direct gather visits each window in fixed row-major order, so results are deterministic without
-  atomics. Standard deviation subtracts the window mean in a second pass. The sum and mean use
-  the unscaled sum when it stays finite, preserving small terms after large values cancel. An
-  overflowing sum or squared-deviation total is recomputed in scaled units. The final sum can
-  still exceed float32 range. Moments and extremes are separate kernels, each scheduled
-  only when one of its outputs is requested.
-- Cost is `(2r + 1)^2` reads per cell; see Status and limitations for the still-open separable and
-  summed-area variants.
+- Direct gather visits valid cells in fixed row-major order without atomics. If adding the next
+  value to the running float32 sum would exceed the finite float32 range, the moments kernel
+  continues counting valid cells and replays the window if its statistics are defined. Replay
+  accumulates the float32 values as signed integers in ten 32-bit words per invocation. It rounds
+  the exact sum and the exact sum divided by the valid count independently to nearest-even
+  float32. Replay writes the result bits directly, preserving subnormal results and allowing a
+  signed infinite sum with a finite mean.
+- Population standard deviation uses a centered pass around the rounded mean and computes the
+  deviations in scaled units on the sum replay path. For windows that stay on the ordinary
+  sum path, recovery from overflow in a deviation or squared-deviation total still depends on
+  backend float32 behavior. Rounding the mean to one endpoint can still bias the ordinary
+  two-value standard deviation. Subnormal inputs and ordinary subnormal outputs remain subject
+  to backend flush-to-zero behavior.
+- Each gather visits at most `(2r + 1)^2` candidate cells, up to 16,641 for a radius-64 square.
+  Sum replay adds a gather, and standard deviation uses further gathers as needed. Moments and
+  extremes are separate kernels, each scheduled only when one of its outputs is requested. The
+  separable and summed-area variants remain open.
 
 #### How it computes
 
@@ -4552,24 +4709,6 @@ explanation pass reads the former and writes the latter.
 
 {/* lens:GPUMultimodalAnalogueSearch */}
 
-{/* parameters: GPUMultimodalAnalogueSearch generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
-
-#### `GPUMultimodalAnalogueSearch` parameters
-
-Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUMultimodalAnalogueSearch`.
-
-- Packer: `getGPUMultimodalAnalogueSearchParameterValues(settings, blockCount)`, writes `getGPUMultimodalAnalogueSearchParameterLength(...)` `float32` values.
-  - `blockCount` (`number`)
-
-Parameter-buffer settings packed by `getGPUMultimodalAnalogueSearchParameterValues`:
-
-| Field | Type | Description |
-|---|---|---|
-| `exclusionRadius` (optional) | `number` | Inclusive exclusion radius in spatial context units. Zero disables the radius test. |
-| `weights` (optional) | `ArrayLike<number>` | One non-negative weight per block. Defaults to 1. Zero disables that block. |
-
-{/* /parameters */}
-
 #### Graph and CPU forms of multimodal analogue search
 
 Import `GPUMultimodalAnalogueSearchOperation`, `CPUMultimodalAnalogueSearchOperation` and
@@ -4605,6 +4744,24 @@ scores rounded to float32, and contributions round at publication. Magnitudes at
 near radius thresholds. Malformed controls or a positive radius without positions clear
 completeness for either backend. The GPU also clears completeness on detected Euclidean
 squared-norm underflow. Valid controls with all weights zero yield a complete empty result.
+
+{/* parameters: GPUMultimodalAnalogueSearch generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUMultimodalAnalogueSearch` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUMultimodalAnalogueSearch`.
+
+- Packer: `getGPUMultimodalAnalogueSearchParameterValues(settings, blockCount)`, writes `getGPUMultimodalAnalogueSearchParameterLength(...)` `float32` values.
+  - `blockCount` (`number`)
+
+Parameter-buffer settings packed by `getGPUMultimodalAnalogueSearchParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `exclusionRadius` (optional) | `number` | Inclusive exclusion radius in spatial context units. Zero disables the radius test. |
+| `weights` (optional) | `ArrayLike<number>` | One non-negative weight per block. Defaults to 1. Zero disables that block. |
+
+{/* /parameters */}
 
 ### `GPULocalOutlierFactor`
 

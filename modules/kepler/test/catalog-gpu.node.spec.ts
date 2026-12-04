@@ -10,6 +10,7 @@ import * as geometryContributors from '@luma-contributors/analysis/geospatial-an
 import * as dataframeContributors from '@luma-contributors/analysis/dataframe-analysis';
 import * as rasterContributors from '@luma-contributors/analysis/raster-analysis';
 import * as pointCloudContributors from '@luma-contributors/analysis/pointcloud-analysis';
+import * as splatContributors from '@luma-contributors/analysis/splat-analysis';
 import * as publishedRasterContributors from '@luma.gl/graph/gpu-raster';
 import {
   KEPLER_CATALOG_BINDINGS,
@@ -488,6 +489,7 @@ test('every GPU contributor a binding names exists at its public package entry p
     ...publishedRasterContributors,
     ...rasterContributors,
     ...pointCloudContributors,
+    ...splatContributors,
     ...dataframeContributors
   } as Record<string, unknown>;
   const missing: string[] = [];

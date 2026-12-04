@@ -698,12 +698,22 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         'Packed planar shells and holes, including small multipart features.',
         {required: true}
       ),
-      makeParam('parameters', 'GraphDataView<"float32">', 'One radius in [2^-20, 2^24] native units.', {
-        required: true
-      }),
-      makeParam('quadSegments', 'number', 'Segments per quarter-circle in both buffers, from 1 to 8.', {
-        default: '8'
-      }),
+      makeParam(
+        'parameters',
+        'GraphDataView<"float32">',
+        'One radius in [2^-20, 2^24] native units.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'quadSegments',
+        'number',
+        'Segments per quarter-circle in both buffers, from 1 to 8.',
+        {
+          default: '8'
+        }
+      ),
       makeParam('vertexTolerance', 'number', 'Minimum overlay snap step, in [2^-126, 2^127].', {
         required: true
       }),
@@ -722,9 +732,21 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
       SPATIAL_CONTEXT
     ],
     outputs: [
-      makeOutput('geometry', "GPUMapBufferClosingOutput['geometry']", 'One shell and its holes per closed feature.'),
-      makeOutput('membership', 'GPUMapBufferClosingMembership', 'Result and original rows with positive-area overlap.'),
-      makeOutput('status', "GPUMapBufferClosingOutput['status']", 'One-row geometry counts, loss flags and completeness.')
+      makeOutput(
+        'geometry',
+        "GPUMapBufferClosingOutput['geometry']",
+        'One shell and its holes per closed feature.'
+      ),
+      makeOutput(
+        'membership',
+        'GPUMapBufferClosingMembership',
+        'Result and original rows with positive-area overlap.'
+      ),
+      makeOutput(
+        'status',
+        "GPUMapBufferClosingOutput['status']",
+        'One-row geometry counts, loss flags and completeness.'
+      )
     ],
     example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {GPUMapBufferClosing, getGPUMapBufferClosingParameterValues} from '${IMPORT_PATH}';
@@ -2695,6 +2717,146 @@ device.submit(encoder.finish());`,
     lensScenario: 'gpu-spatial-analysis.local-frame-projection',
     reference: 'api/gpu-spatial-analysis/operators-geometry',
     maturity: 'stable'
+  },
+  {
+    id: 'local-frame-recipe',
+    symbol: 'addLocalFrameRecipe',
+    kind: 'recipe',
+    importPath: IMPORT_PATH,
+    title: 'Extent-based local frame',
+    summary:
+      'Selects a local projection, runs a planar operation and maps the results back to degrees.',
+    explanation:
+      'Choose mean-sphere AEQD for distance or WGS84 LAEA for area. The extent can cross the dateline and must fit a 5° cap. One packed, row-aligned stage runs in frame metres and publishes inverse validity and analytical scale bounds.',
+    interpretation: {
+      summary:
+        'Inspect the selected frame, inverse positions, row validity and both rejection counts.',
+      cautions: [
+        {
+          text: 'Longitude span must be in (0, 180] degrees, wrapped endpoints strictly inside ±180°, and latitudes strictly ordered inside the poles. The midpoint latitude is limited to ±89.99°.'
+        },
+        {
+          text: 'Float32 pairs require 8-byte alignment. Device storage and projection fitting limits apply.'
+        },
+        {
+          text: 'The scale bounds cover the mathematical projection within the input extent. Projection fitting, GPU rounding and planar operation errors are separate.'
+        }
+      ]
+    },
+    dataTypes: {input: ['points'], output: ['points']},
+    useCases: ['transform'],
+    domains: ['cartography'],
+    params: [
+      makeParam(
+        'objective',
+        'GPULocalFrameObjective',
+        'Distance on the mean sphere or WGS84 area.',
+        {
+          required: true
+        }
+      ),
+      makeParam('extent', 'GPULocalFrameExtent', 'WGS84 bounds, with east below west for a wrap.', {
+        required: true
+      }),
+      makeParam(
+        'positions',
+        'GraphDataView<"float32x2"> | GraphDataView<"uint32x4">',
+        'Nonempty packed WGS84 degrees, in float32 or raw binary64 words.',
+        {required: true}
+      ),
+      makeParam('mask', 'GraphDataView<"uint32">', 'Optional source mask. Zero excludes a row.'),
+      makeParam(
+        'longitudeConvention',
+        '"canonical" | "continuous"',
+        'Longitude spelling at a wrap.',
+        {
+          default: "'canonical'"
+        }
+      ),
+      makeParam(
+        'planarBounds',
+        'ProjectionBounds',
+        'Inverse bounds, within 1,000 km and 90% of the nearer projected pole radius.',
+        {required: true}
+      ),
+      makeParam(
+        'createPlanarStage',
+        'GPULocalFrameRecipeProps["createPlanarStage"]',
+        'Fresh frame-metre stage that writes one result per row in source order.',
+        {required: true}
+      ),
+      makeParam(
+        'output',
+        'GPULocalFrameRecipeOutput',
+        'Positions, validity and optional status destinations.',
+        {
+          required: true
+        }
+      )
+    ],
+    outputs: [
+      makeOutput(
+        'outputs.positions, outputs.validity, outputs.status',
+        'GPULocalFrameRecipeResult["outputs"]',
+        'Double-single degrees on the continuous branch. Valid rows have validity 1.'
+      ),
+      makeOutput(
+        'status',
+        'GPURecipeStatusPort',
+        'Forward and cumulative inverse invalid counts, approximation and planar status.'
+      ),
+      makeOutput(
+        'contributors, intermediates',
+        'GPULocalFrameRecipeResult["contributors" | "intermediates"]',
+        'Ordered contributors, forward positions and validity, and planar positions.'
+      ),
+      makeOutput('frame', 'GPULocalFrame', 'Selected local projection frame.'),
+      makeOutput(
+        'extent, continuousBounds',
+        'GPULocalFrameExtent',
+        'Declared WGS84 bounds and their continuous longitude branch.'
+      ),
+      makeOutput(
+        'maximumCentralAngleRadians, forwardToleranceMeters',
+        'number',
+        'Farthest corner angle in radians and requested forward fit tolerance in metres.'
+      ),
+      makeOutput(
+        'scaleBound',
+        'GPULocalFrameScaleBound',
+        'Analytical projection scale interval for distance or area within the extent.'
+      ),
+      makeOutput(
+        'destroy',
+        '() => void',
+        'Release owned contributor resources after destroying the compiled graph.'
+      )
+    ],
+    example: [
+      `import {addLocalFrameRecipe, GPUAffineTransform} from '${IMPORT_PATH}';`,
+      '',
+      'const recipe = addLocalFrameRecipe(graph, {',
+      "  objective: 'distance',",
+      '  extent: [179, 19, -179, 21],',
+      '  planarBounds: [-60000, -80000, 40000, 80000],',
+      '  positions, mask, output,',
+      '  createPlanarStage: ({id, positions, spatialContext, output}, stageGraph) => ({',
+      '    contributor: new GPUAffineTransform({',
+      "      id, geometryType: 'points', positions, spatialContext, output,",
+      '      parameters: affineParameters.importToGraph(stageGraph)',
+      '    })',
+      '  })',
+      '});',
+      '// After consuming the result, destroy the compiled graph, then recipe.destroy().'
+    ].join('\n'),
+    preview: {
+      kind: 'points',
+      seed: 4234,
+      caption: 'A synthetic dateline grid contracts in frame metres and returns to degrees.'
+    },
+    related: ['local-frame-projection', 'affine-transform', 'geodesic-pairs'],
+    reference: 'api/gpu-spatial-analysis/operators-lines',
+    maturity: 'partial'
   },
   {
     id: 'lon-lat-polygon-preparation',

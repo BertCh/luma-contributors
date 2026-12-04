@@ -20,6 +20,7 @@ export const SHADOW_PLAN_WORDS = {
   slopeFixed: 6,
   travelSign: 7,
   maximumMajorSteps: 8,
-  groundStep: 9
+  groundStep: 9,
+  referenceCurvature: 10
 } as const;
-export const SHADOW_PLAN_WORD_COUNT = SHADOW_PLAN_WORDS.groundStep + 1;
+export const SHADOW_PLAN_WORD_COUNT = SHADOW_PLAN_WORDS.referenceCurvature + 1;

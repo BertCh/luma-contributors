@@ -29,9 +29,13 @@ import {
 import {validateKeplerOperationDescriptor} from '../../src/descriptors/validate-operation-descriptor';
 import {resolveKeplerOperationParameters} from '../../src/descriptors/default-parameters';
 import {evaluateKeplerOperationApplicability} from '../../src/descriptors/applicability';
-import {profileKeplerFeatureCollection} from '../../src/profile/dataset-profile';
+import {
+  profileKeplerColumnTable,
+  profileKeplerFeatureCollection
+} from '../../src/profile/dataset-profile';
 import type {KeplerDatasetProfile} from '../../src/profile/dataset-profile-types';
 import {SPACETIME_TEST_POINTS} from '../catalog-spacetime-fixture';
+import {makeTributaryTable} from '../workflows/workflow-drainage-reachability-reference';
 
 const BINDING_IDS = [
   'space-time-kernel-density',
@@ -187,6 +191,23 @@ describe('space-time registration and integrated requirement design', () => {
       ).toBe(true);
     }
     expect(getDescriptor('colocation-quotient')).toBeDefined();
+  });
+
+  it('requires reach-topology columns and accepts a topology with only its header', () => {
+    const options = {datasetId: 'table', label: 'Candidate table'};
+    const generic = profileKeplerColumnTable(
+      {rowCount: 1, columns: [{name: 'value', values: [1]}]},
+      options
+    );
+    const topology = profileKeplerColumnTable(makeTributaryTable([]).table, options);
+    const bindingId = 'curated-drainage-reachability';
+    const overrides = {startCell: 1};
+    const rejected = evaluate(bindingId, generic, overrides);
+    expect(rejected.status).toBe('blocked');
+    expect(rejected.missing.map(item => item.what).join(' ')).toMatch(
+      /numeric columns: .*cell_count/
+    );
+    expect(evaluate(bindingId, topology, overrides).status).toBe('ready');
   });
 
   it('consolidates maximum bounds in numeric-range, including every point-cloud classification user', () => {

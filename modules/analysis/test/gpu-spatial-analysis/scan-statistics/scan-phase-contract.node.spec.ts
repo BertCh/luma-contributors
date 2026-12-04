@@ -97,10 +97,9 @@ for (const model of ['poisson', 'bernoulli', 'space-time-permutation'] as const)
         } as const;
         const scan = new GPUSpatialScanStatistic(props);
         const nodes = scan.getCommandNodes(graph);
-        // Reviewed phase contract, refreshed for B1/B2's exact fraction comparison and scoring.
-        // Digests refreshed 2026-12-02: the contract JSON is byte-identical between bed78b077 and the
-        // release pass; the old digests predate the luma.gl 10.0.0 graph (already stale at base).
-        // Pins resources/gates as well as node order, complete WGSL and dispatch constants.
+        // The release contract at a7439cd6e pins resources, gates, node order, complete WGSL and
+        // dispatch constants. The only amendment is the shared philoxBelow declaration in the
+        // Poisson scatter, Bernoulli label draw and space-time permutation time draw modules.
         const kernels = getGPUCommandNodeKernelSources(nodes);
         const contract = getPhaseContract(nodes, kernels);
         const signature = (candidate: readonly GPUCommandNode[]) =>
@@ -155,16 +154,16 @@ for (const model of ['poisson', 'bernoulli', 'space-time-permutation'] as const)
         const digest = createHash('sha256').update(JSON.stringify(contract)).digest('hex');
         const expected = {
           poisson: [
-            '9b653c648f92e981acd73e9754a92571cdfdca41eb63f598e5212f4b0596a472',
-            '9b653c648f92e981acd73e9754a92571cdfdca41eb63f598e5212f4b0596a472'
+            '17045ac97766b9020bd54650ddd302c9fdc3f06bff310709dc5cbe8d75ad9ff1',
+            '17045ac97766b9020bd54650ddd302c9fdc3f06bff310709dc5cbe8d75ad9ff1'
           ],
           bernoulli: [
-            'a8730db0d37e9abacf9f471fe6a274b5ac8b84501f1af2c94e7da86e01916dd4',
-            '9756d856bac365a2906019b8d93425b64b83ef5093b9309669c1406a2fb71efa'
+            'f1aef22c69d1ecf8b43f416c5d4f7303b7b728ce3bc1aaaa612057aef4061bb0',
+            '231dfe667298808be078c973f0e44ad6da9ce265aa7dab3a7d335fe043c49737'
           ],
           'space-time-permutation': [
-            '590de5ac5ee187c43a0bb570ebbcd8a31e484607e874b38be623e588689be78b',
-            '371fc90ffad16910b07296f327dfa7b1a68accbdeaf1ef11aae57acbf1c0f41c'
+            'd4f84fdd4a2a42d6b05acde919e16bf4e85306a2b7907ee6190a977e4203aeaa',
+            'c2fa20e47855b35a88b353ed3d9b2f4eb719110823173fffa56e2081bbf55a9f'
           ]
         };
         expect(digest).toBe(expected[model][Number(parallelDraws)]);

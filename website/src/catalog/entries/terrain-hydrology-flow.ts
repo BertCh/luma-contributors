@@ -191,6 +191,132 @@ device.submit();`,
     maturity: 'stable'
   },
   {
+    id: 'forcing-schedule',
+    symbol: 'GPUForcingSchedule',
+    kind: 'class',
+    importPath: TERRAIN,
+    title: 'Simulation forcing schedule',
+    summary:
+      'Samples scalar or gridded forcing at a simulation time using hold or linear interpolation.',
+    explanation:
+      'Use the sampled band as rainfall for a runoff or infiltration step, or as depth for tracer transport. Supply the step time and advance it after solver acceptance. The live example samples three synthetic rainfall grids.',
+    interpretation: {
+      summary: 'The band contains instantaneous rates or values in the supplied unit.',
+      cautions: [
+        {text: 'All knots share one affine grid and one strictly increasing relative-second axis.'},
+        {
+          text: 'At most 65,536 knots, 33,554,432 packed values and 33,554,432 output cells. Device binding and dispatch limits also apply.'
+        },
+        {
+          text: 'Times must be zero or normal positive float32 values. Linear intervals, interior distances and weights must be normal float32.'
+        },
+        {
+          text: 'Samples outside the knot span or on a malformed axis are invalid. A cell with a missing required value is invalid.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster', 'time-series'], output: ['raster']},
+    useCases: ['simulate'],
+    domains: ['hydrology'],
+    params: [
+      {
+        ...gridParameter,
+        description: 'Shared affine grid for the sampled band and each gridded knot.'
+      },
+      {
+        name: 'temporalContext',
+        type: 'GPUTemporalContext',
+        required: true,
+        description: 'Irregular float32-relative seconds with a signed Int64 bigint epoch.'
+      },
+      {
+        name: 'unit',
+        type: 'string',
+        required: true,
+        description: 'Value unit retained by the sampler, such as m/s for rainfall.'
+      },
+      {
+        name: 'layout',
+        type: '"scalar" | "gridded"',
+        required: true,
+        description: 'One value per knot or one whole affine raster plane per knot.'
+      },
+      {
+        name: 'interpolation',
+        type: '"hold" | "linear"',
+        required: true,
+        description: 'Use the previous knot or interpolate. Exact knots use their stored value.'
+      },
+      {
+        name: 'timestamps',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Strictly increasing packed relative seconds, one word per knot.'
+      },
+      {
+        name: 'values',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Packed knot-major values. Optional validity flags follow the same layout.'
+      },
+      {
+        ...parametersParameter,
+        description: 'One float32 elapsedTime value in seconds.'
+      }
+    ],
+    moreRequired: ['output'],
+    outputs: [
+      {
+        name: 'values',
+        type: 'GraphDataView<"float32">',
+        description: 'Sampled field in the declared unit. Invalid cells are NaN.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One per usable cell, zero per invalid cell. The band retains this view.'
+      },
+      {
+        name: 'elapsedTime',
+        type: 'GraphDataView<"float32">',
+        description: 'Elapsed seconds for a valid query encoding, even outside coverage.'
+      },
+      {
+        name: 'status',
+        type: 'GPUForcingScheduleStatus',
+        description: 'One-word complete flag and invalidCount of unusable cells.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  getGPUForcingScheduleParameterValues, GPU_FORCING_SCHEDULE_PARAMETER_LENGTH,
+  GPUForcingSchedule
+} from '@luma-contributors/analysis/gpu-terrain';
+
+const parameters = new GPUParameterBuffer(device, {
+  id: 'forcing-time', format: 'float32', length: GPU_FORCING_SCHEDULE_PARAMETER_LENGTH,
+  values: getGPUForcingScheduleParameterValues({elapsedTime: 2})
+});
+// timestamps, rainfallKnots and output are packed views on graph.
+const forcing = new GPUForcingSchedule({
+  grid,
+  temporalContext: {
+    encoding: 'float32-relative', epoch: 0n, unit: 'second', axis: {kind: 'irregular'}
+  },
+  unit: 'm/s', layout: 'gridded', interpolation: 'linear',
+  timestamps, values: rainfallKnots, parameters: parameters.importToGraph(graph), output
+});
+graph.add(forcing);
+// Bind forcing.band as rainfall on a downstream stage with the same grid.`,
+    preview: {
+      kind: 'raster',
+      caption: 'Three synthetic rainfall knots above the selected GPU sample.'
+    },
+    related: ['terrain-surface-runoff', 'raster-infiltration', 'raster-tracer-transport'],
+    reference: TERRAIN_PROCESSING,
+    maturity: 'experimental'
+  },
+  {
     id: 'terrain-surface-runoff',
     symbol: 'GPUTerrainSurfaceRunoff',
     kind: 'class',
@@ -402,7 +528,10 @@ graph.add(new GPUTerrainShallowWaterRunoff({
   grid, elevation, parameters: parameters.importToGraph(graph),
   state, output, stepCount: 24, boundary: 'closed'
 }));`,
-    preview: {kind: 'terrain', caption: 'Water depth as a one-meter reservoir drains onto a dry bed.'},
+    preview: {
+      kind: 'terrain',
+      caption: 'Water depth as a one-meter reservoir drains onto a dry bed.'
+    },
     related: ['terrain-surface-runoff', 'raster-tracer-transport', 'terrain-flow'],
     reference: TERRAIN_PROCESSING,
     maturity: 'experimental'
@@ -413,16 +542,26 @@ graph.add(new GPUTerrainShallowWaterRunoff({
     kind: 'function',
     importPath: TERRAIN,
     title: 'Runoff rainfall calibration',
-    summary: 'Scores rainfall multipliers against observed runoff storage on a metre-based terrain grid.',
+    summary:
+      'Scores rainfall multipliers against observed runoff storage on a metre-based terrain grid.',
     explanation:
       'Connect the model to CMA-ES to fit one rainfall multiplier from up to four stored-volume observations. The preview scores a fixed population in one replayable batch.',
     interpretation: {
-      summary: 'Lower mean squared volume error indicates a closer match to the supplied observations.',
+      summary:
+        'Lower mean squared volume error indicates a closer match to the supplied observations.',
       cautions: [
-        {text: 'Hold the forcing key, terrain workspace inputs and observations fixed throughout a search.'},
-        {text: 'Use an orthogonal metre-based pixel-area grid with at most 65,536 cells and 1–256 fixed steps per observation.'},
-        {text: 'A refused step or invalid observation produces a nonfinite score. Work must fit the device and batch command limits.'},
-        {text: 'Observation workspaces retain the final candidate’s accepted state and native mass ledger.'}
+        {
+          text: 'Hold the forcing key, terrain workspace inputs and observations fixed throughout a search.'
+        },
+        {
+          text: 'Use an orthogonal metre-based pixel-area grid with at most 65,536 cells and 1–256 fixed steps per observation.'
+        },
+        {
+          text: 'A refused step or invalid observation produces a nonfinite score. Work must fit the device and batch command limits.'
+        },
+        {
+          text: 'Observation workspaces retain the final candidate’s accepted state and native mass ledger.'
+        }
       ]
     },
     dataTypes: {input: ['raster', 'terrain', 'table'], output: ['raster', 'terrain', 'table']},
@@ -467,7 +606,10 @@ graph.add(new GPUEnsembleCMAESBatch({
     () => ({level, forcing, observedVolume}), 789
   )
 }));`,
-    preview: {kind: 'regression', caption: 'Candidate losses against two synthetic basin observations.'},
+    preview: {
+      kind: 'regression',
+      caption: 'Candidate losses against two synthetic basin observations.'
+    },
     related: ['terrain-surface-runoff', 'terrain-runoff-multilevel-monte-carlo'],
     reference: TERRAIN_PROCESSING,
     maturity: 'experimental'
@@ -478,17 +620,29 @@ graph.add(new GPUEnsembleCMAESBatch({
     kind: 'class',
     importPath: TERRAIN,
     title: 'Multilevel runoff Monte Carlo',
-    summary: 'Estimates expected finest-grid runoff storage from paired coarse and fine simulations.',
+    summary:
+      'Estimates expected finest-grid runoff storage from paired coarse and fine simulations.',
     explanation:
       'Use the same rainfall draw on two nested grids to estimate the fine-grid mean. The preview plots the eager coarse and fine production paths in a synthetic basin.',
     interpretation: {
-      summary: 'Compare paired storage responses and use the estimator’s validity and sampling MSE to assess its mean.',
+      summary:
+        'Compare paired storage responses and use the estimator’s validity and sampling MSE to assess its mean.',
       cautions: [
-        {text: 'Use integer-nested metre-based pixel-area grids with matching boundaries and fixed-step observation times.'},
-        {text: 'Each level is limited to 65,536 cells, 1–4 observations and 1–256 steps per observation.'},
-        {text: 'Pilot and production each allow 2–8 paths per term, subject to device and shared command limits.'},
-        {text: 'The eager cost counts all attempted paths, including unused or failed paths. The estimator cost counts its consumed prefix and pilot paths.'},
-        {text: 'The control-variate method needs the exact coarse mean. Pilot noise and float32 moments limit precision.'}
+        {
+          text: 'Use integer-nested metre-based pixel-area grids with matching boundaries and fixed-step observation times.'
+        },
+        {
+          text: 'Each level is limited to 65,536 cells, 1–4 observations and 1–256 steps per observation.'
+        },
+        {
+          text: 'Pilot and production each allow 2–8 paths per term, subject to device and shared command limits.'
+        },
+        {
+          text: 'The eager cost counts all attempted paths, including unused or failed paths. The estimator cost counts its consumed prefix and pilot paths.'
+        },
+        {
+          text: 'The control-variate method needs the exact coarse mean. Pilot noise and float32 moments limit precision.'
+        }
       ]
     },
     dataTypes: {input: ['raster', 'terrain'], output: ['raster', 'terrain', 'table']},
@@ -591,8 +745,141 @@ graph.add(new GPUTerrainRunoffMultilevelMonteCarlo({
   pilotSampleCount: 2,
   maximumSampleCount: 2
 }));`,
-    preview: {kind: 'time-series', caption: 'Common-rainfall coarse and fine storage for each production path.'},
+    preview: {
+      kind: 'time-series',
+      caption: 'Common-rainfall coarse and fine storage for each production path.'
+    },
     related: ['terrain-surface-runoff', 'terrain-runoff-cma-es', 'multilevel-monte-carlo'],
+    reference: TERRAIN_PROCESSING,
+    maturity: 'experimental'
+  },
+  {
+    id: 'terrain-runoff-ensemble',
+    symbol: 'GPUTerrainRunoffEnsemble',
+    kind: 'class',
+    importPath: TERRAIN,
+    title: 'Runoff scenario ensemble',
+    summary: 'Maps the fraction of accepted runoff worlds whose depth exceeds a threshold.',
+    explanation:
+      'Advance independent local-inertial or shallow-water runoff worlds on a shared DEM. Each world keeps its own forcing, state and native ledger. The preview varies rain and the depth threshold in a synthetic basin with two accepted worlds and a third beyond the fixed-step CFL bound.',
+    interpretation: {
+      summary:
+        'Read the exceedance fraction together with its valid-world count and each world’s simulated time.',
+      cautions: [
+        {
+          text: 'The fraction describes the supplied worlds. Only complete worlds with valid depth vote at each cell.'
+        },
+        {
+          text: 'Use 1–128 worlds and at most 16,777,216 cells, subject to the 32,768-command limit and the device’s storage binding and dispatch limits.'
+        },
+        {
+          text: 'All worlds share the grid and solver. Use separate packed buffers at byte zero for each world’s scalar forcing, state and native outputs.'
+        },
+        {
+          text: 'The shared cellSizeMode supports uniform metric spacing by default, geographic grids or Web Mercator. The boundary can be closed (default) or open.'
+        },
+        {
+          text: 'For shallow water, maximumIterations allows 0–264 trials per world. maximumRetries allows 0–8 adaptive retries and zero fixed-step retries.'
+        },
+        {
+          text: 'Adaptive worlds can reach different simulated times. Compare their native time outputs before interpreting the fraction at a common time.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster', 'terrain'], output: ['raster', 'terrain', 'table']},
+    useCases: ['simulate', 'summarize'],
+    domains: ['hydrology'],
+    params: [
+      gridParameter,
+      {
+        name: 'elevation',
+        type: 'GPURasterBufferBand',
+        required: true,
+        description: 'Read-only buffer DEM aligned with the shared orthogonal grid.'
+      },
+      {
+        name: 'solver',
+        type: '"surface" | "shallow-water"',
+        default: 'surface',
+        description: 'Local-inertial runoff or the native MUSCL–Hancock/HLLC solver.'
+      },
+      {
+        name: 'timeStepping',
+        type: '"fixed" | "adaptive"',
+        default: 'adaptive',
+        description: 'Shared stepping mode, with native time controls in each world’s parameters.'
+      },
+      {
+        name: 'stepCount',
+        type: 'number',
+        required: true,
+        description: 'Requested native step count per world, from 0 to 256.'
+      },
+      {
+        name: 'worlds',
+        type: 'GPUTerrainRunoffEnsembleProps["worlds"]',
+        required: true,
+        description: '1–128 worlds with their own parameters, state, velocity, validity and status.'
+      },
+      {
+        name: 'depthThreshold',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'One finite, nonnegative threshold in meters.'
+      },
+      {
+        name: 'output',
+        type: 'GPUTerrainRunoffEnsembleOutput',
+        required: true,
+        description: 'Separate packed buffers for the fold and its status.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'exceedanceProbability',
+        type: "GraphDataView<'float32'>",
+        description: 'Strict compensated-depth exceedance fraction per cell, or NaN when invalid.'
+      },
+      {
+        name: 'validCount / validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'Per-cell denominator and usability flag.'
+      },
+      {
+        name: 'status.complete',
+        type: "GraphDataView<'uint32'>",
+        description: 'One-row flag for a usable threshold and completion of every world.'
+      },
+      {
+        name: 'status.invalidCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'One-row count of worlds with incomplete native status.'
+      },
+      {
+        name: 'worlds[].state / worlds[].output',
+        type: 'GPUTerrainRunoffEnsembleProps["worlds"][number]["state" | "output"]',
+        description: 'Native checkpoints, speed, validity, time, status and mass ledger.'
+      }
+    ],
+    example: `import {GPUTerrainRunoffEnsemble} from '@luma-contributors/analysis/gpu-terrain';
+
+// Supply disjoint native surface-runoff views in worlds and the five fold views in output.
+// Write depthThreshold with getGPUTerrainRunoffEnsembleParameterValues.
+const ensemble = new GPUTerrainRunoffEnsemble({
+  grid, elevation, worlds, depthThreshold, output,
+  timeStepping: 'fixed',
+  stepCount: 1
+});
+graph.add(ensemble);`,
+    preview: {
+      kind: 'raster',
+      caption: 'Depth exceedance among accepted worlds in a synthetic basin.'
+    },
+    related: [
+      'terrain-surface-runoff',
+      'terrain-shallow-water-runoff',
+      'terrain-runoff-multilevel-monte-carlo'
+    ],
     reference: TERRAIN_PROCESSING,
     maturity: 'experimental'
   },
@@ -604,7 +891,7 @@ graph.add(new GPUTerrainRunoffMultilevelMonteCarlo({
     title: 'Raster tracer transport',
     summary: 'Moves a tracer through shallow flow with advection, diffusion, decay and settling.',
     explanation:
-      'Use signed face discharges to track dissolved or settling material and account for its mass. In the preview, a pulse drifts downstream as time increases and spreads as diffusivity increases.',
+      'Use signed face discharges to track dissolved or settling material and account for its mass. The `boundary` defaults to closed and also supports open or periodic edges, with periodic edges sharing seam flux on uniform grids. In the preview, a pulse drifts downstream as time increases and spreads as diffusivity increases.',
     dataTypes: {input: ['raster'], output: ['raster', 'table']},
     useCases: ['simulate'],
     domains: ['hydrology'],
@@ -1323,6 +1610,110 @@ try {
     maturity: 'experimental'
   },
   {
+    id: 'terrain-slope-stability',
+    symbol: 'GPUTerrainSlopeStability',
+    kind: 'class',
+    importPath: TERRAIN,
+    title: 'Terrain slope stability',
+    summary:
+      'Computes an infinite-slope factor of safety from ground inclination and soil settings.',
+    explanation:
+      'Screen shallow sliding for a declared soil depth, strength and water table. Replay a slope grid with new soil settings or stack independent soil records in a scenario batch.',
+    interpretation: {
+      summary:
+        'A factor of safety of one is limit equilibrium. Lower values mean driving stress exceeds modeled resistance.',
+      cautions: [
+        {
+          text: 'Each scenario uses uniform soil and steady seepage parallel to a shallow slip plane.'
+        },
+        {
+          text: 'Flat, missing, out-of-domain and numerically unusable cells have validity zero. Positive percent rise is capped at 100 × 2⁶².'
+        },
+        {
+          text: 'Grid cells, batch output rows and parameter words must fit uint32. Device binding and dispatch limits also apply.'
+        },
+        {text: 'Rainfall-driven hydrology and calibrated failure probabilities remain open.'}
+      ]
+    },
+    dataTypes: {input: ['terrain'], output: ['raster']},
+    useCases: ['measure', 'classify'],
+    domains: ['hydrology'],
+    params: [
+      {...gridParameter, description: 'Grid shared by the slope band and output cells.'},
+      {
+        name: 'slope',
+        type: 'GPURasterBufferBand<"float32">',
+        required: true,
+        description: 'Packed ground inclination with optional validity, raw nodata and calibration.'
+      },
+      {
+        name: 'slopeUnits',
+        type: 'GPUTerrainSlopeUnits | undefined',
+        default: "'degrees'",
+        description: 'Calibrated slope in degrees or percent rise.'
+      },
+      {
+        ...parametersParameter,
+        description: 'Seven float32 soil words per scenario, from the matching packer.'
+      },
+      {
+        name: 'scenarioBatch',
+        type: 'GPUTerrainSlopeStabilityScenarioBatch | undefined',
+        description: 'Optional ensemble lane capacity, batch words and matching cell count.'
+      },
+      {
+        name: 'output',
+        type: 'GPUTerrainSlopeStabilityOutput',
+        required: true,
+        description: 'Caller-owned factor and validity views, sized for all lanes.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'factorOfSafety',
+        type: 'GraphDataView<"float32">',
+        description: 'Dimensionless resisting-to-driving shear stress ratio. NaN if unusable.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One for a usable ratio. Zero otherwise.'
+      },
+      {
+        name: 'status.complete',
+        type: 'GraphDataView<"uint32">',
+        description: 'Optional standalone word. One when the soil record is usable.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  getGPUTerrainSlopeStabilityParameterValues,
+  GPU_TERRAIN_SLOPE_STABILITY_PARAMETER_LENGTH,
+  GPUTerrainSlopeStability
+} from '@luma-contributors/analysis/gpu-terrain';
+
+const soil = new GPUParameterBuffer(device, {
+  id: 'soil', format: 'float32',
+  length: GPU_TERRAIN_SLOPE_STABILITY_PARAMETER_LENGTH,
+  values: getGPUTerrainSlopeStabilityParameterValues({
+    soilDepth: 2, unsaturatedUnitWeight: 16, saturatedUnitWeight: 20,
+    waterUnitWeight: 10, cohesion: 4, frictionAngleDegrees: 45, waterTableFraction: 0.5
+  })
+});
+// slope is a degree band on grid. Output views belong to graph.
+graph.add(new GPUTerrainSlopeStability({
+  grid, slope, parameters: soil.importToGraph(graph),
+  output: {factorOfSafety, validity}
+}));`,
+    preview: {
+      kind: 'terrain',
+      caption: 'Factor of safety on a synthetic slope grid. The ramp midpoint marks 1.'
+    },
+    related: ['slope-aspect-hillshade', 'terrain-rockfall-ensemble', 'scenario-ensemble'],
+    reference: TERRAIN_PROCESSING,
+    maturity: 'experimental'
+  },
+  {
     id: 'vegetation-stand-model',
     symbol: 'GPUVegetationStandModel',
     kind: 'class',
@@ -1487,7 +1878,8 @@ device.submit();`,
     kind: 'class',
     importPath: TERRAIN,
     title: 'Pour-point snapping',
-    summary: 'Moves each outlet to the highest eligible flow accumulation within a ground distance.',
+    summary:
+      'Moves each outlet to the highest eligible flow accumulation within a ground distance.',
     explanation:
       'Align supplied outlets to a flow-accumulation raster before delineating their watersheds. Use band validity to limit eligible cells to a stream network.',
     interpretation: {
@@ -1713,6 +2105,147 @@ device.submit();`,
     lensScenario: 'gpu-terrain.terrain-height-above-drainage',
     reference: TERRAIN_OPERATORS,
     maturity: 'stable'
+  },
+  {
+    id: 'terrain-static-inundation',
+    symbol: 'addTerrainStaticInundationRecipe',
+    kind: 'recipe',
+    importPath: TERRAIN,
+    title: 'Static inundation',
+    summary:
+      'Maps wet extent and depth at a fixed stage using source connectivity or height above drainage.',
+    explanation:
+      'Screen one elevation tile for coastal or river flooding. Connected-stage admits only below-stage cells reached from a source. HAND applies a stage above the first downstream drainage reference.',
+    interpretation: {
+      summary: 'Read wet extent with depth and validity. An unresolved cell is unknown.',
+      cautions: [
+        {
+          text: 'Connected-stage stops at nodata and barriers. Eight neighbors allow diagonal contact.'
+        },
+        {
+          text: 'HAND excludes missing drainage. Supply barrier-conditioned routes if a barrier changes drainage.'
+        },
+        {
+          text: 'Stage and depth use float32. Integer samples must be within ±2²⁴ of the calibration origin.'
+        },
+        {
+          text: 'One tile under device storage and dispatch limits. Labeling allows up to 64 rounds and HAND up to 1,024.'
+        },
+        {
+          text: 'An overflowing wet depth retains its extent flag and clears validity and completeness.'
+        },
+        {
+          text: 'For arrival, duration or velocity, use the time-varying runoff and record operations.'
+        }
+      ]
+    },
+    dataTypes: {input: ['terrain'], output: ['raster', 'table']},
+    useCases: ['measure', 'model'],
+    domains: ['hydrology'],
+    params: [
+      gridParameter,
+      {
+        name: 'mode',
+        type: 'GPUTerrainStaticInundationMode',
+        required: true,
+        description: 'Absolute source-connected stage or relative stage above drainage.'
+      },
+      {
+        name: 'elevation',
+        type: 'GPURasterBand',
+        required: true,
+        description: 'DEM band with calibration and nodata metadata.'
+      },
+      {
+        ...parametersParameter,
+        description: 'One float32 stage in calibrated elevation units.'
+      },
+      {
+        name: 'sourceMask',
+        type: 'GraphDataView<"uint32">',
+        description: 'Required for connected-stage. Nonzero cells are candidate water sources.'
+      },
+      {
+        name: 'connectivity',
+        type: '4 | 8',
+        default: '4',
+        description: 'Connected-stage neighbors. Eight includes diagonal contact.'
+      },
+      {
+        name: 'barrierMask',
+        type: 'GraphDataView<"uint32">',
+        description: 'Nonzero cells are excluded and block paths in connected-stage mode.'
+      },
+      {
+        name: 'streams',
+        type: 'GraphDataView<"uint32">',
+        description: 'Required for HAND with either flowDirections or flowFractions.'
+      }
+    ],
+    moreRequired: ['output'],
+    outputs: [
+      {
+        name: 'outputs.wetExtent',
+        type: 'GraphDataView<"uint32">',
+        description: 'One for known wet cells, zero for dry or unresolved cells.'
+      },
+      {
+        name: 'outputs.depth',
+        type: 'GraphDataView<"float32">',
+        description: 'Wet depth in elevation units, zero if dry and NaN if invalid.'
+      },
+      {
+        name: 'outputs.validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One where classification and depth are both usable.'
+      },
+      {
+        name: 'status',
+        type: 'GPURecipeStatusPort',
+        description: 'Stage status groups with iteration and completeness words.'
+      },
+      {
+        name: 'intermediates.heightAboveDrainage',
+        type: 'GraphDataView<"float32"> | undefined',
+        description: 'Graph-owned height above drainage in HAND mode.'
+      },
+      {
+        name: 'contributors',
+        type: 'readonly GPUCommandNodeProducer<never>[]',
+        description: 'Contributors added in declaration order.'
+      },
+      {
+        name: 'estimatedCommandNodeCount',
+        type: 'number',
+        description: 'Upper bound on the recipe command count.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  addTerrainStaticInundationRecipe, getGPUTerrainStaticInundationParameterValues,
+  GPU_TERRAIN_STATIC_INUNDATION_PARAMETER_LENGTH
+} from '@luma-contributors/analysis/gpu-terrain';
+
+const stage = new GPUParameterBuffer(device, {
+  id: 'inundation-stage',
+  format: 'float32',
+  length: GPU_TERRAIN_STATIC_INUNDATION_PARAMETER_LENGTH,
+  values: getGPUTerrainStaticInundationParameterValues({mode: 'connected-stage', stage: 3.5})
+});
+
+// elevation is a DEM band. Supply aligned source and barrier views and separate output buffers.
+addTerrainStaticInundationRecipe(graph, {
+  mode: 'connected-stage', grid, elevation, sourceMask, barrierMask, connectivity: 4,
+  parameters: stage.importToGraph(graph), output
+});`,
+    preview: {kind: 'terrain', caption: 'Raise the stage across an original seeded levee basin.'},
+    related: [
+      'terrain-height-above-drainage',
+      'terrain-surface-runoff',
+      'raster-inundation-record'
+    ],
+    reference: TERRAIN_PROCESSING,
+    maturity: 'experimental'
   },
   {
     id: 'terrain-hydrologic-indices',
@@ -2436,7 +2969,7 @@ async function accumulatePages(props: TerrainPagedD8AccumulationProps) {
     title: 'Paged branching flow',
     summary: 'Accumulates pre-routed branching flow across caller-owned raster pages.',
     explanation:
-      'Use this when pre-routed flow splits or rejoins across tile seams. One reusable WebGPU page graph pulls finalized donor values through successive seam sweeps.',
+      'Use this when pre-routed flow splits or rejoins across tile seams. One reusable WebGPU page graph pulls finalized donor values through successive seam sweeps. `run()` reports completion, convergence, sweep counts, and mass and seam totals.',
     dataTypes: {input: ['raster', 'terrain'], output: ['raster', 'table']},
     useCases: ['simulate', 'summarize'],
     domains: ['hydrology'],
@@ -2475,14 +3008,9 @@ async function accumulatePages(props: TerrainPagedD8AccumulationProps) {
     ],
     outputs: [
       {
-        name: 'output.writeTile',
+        name: 'writeTile',
         type: 'TerrainPagedBranchingFlowOutput["writeTile"]',
-        description: 'Receives packed accumulation and per-cell validity or resolution status.'
-      },
-      {
-        name: 'run()',
-        type: 'Promise<TerrainPagedBranchingFlowStatus>',
-        description: 'Returns completion, convergence, sweep counts, and mass and seam totals.'
+        description: 'Receives packed accumulation and status codes for each clipped page.'
       }
     ],
     interpretation: {
@@ -2926,6 +3454,132 @@ device.submit();`,
     maturity: 'stable'
   },
   {
+    id: 'terrain-dem-difference',
+    symbol: 'GPUTerrainDEMDifference',
+    kind: 'class',
+    importPath: TERRAIN,
+    title: 'DEM cut and fill',
+    summary:
+      'Measures cut, fill and signed net volume between aligned DEMs over a fractional footprint.',
+    explanation:
+      'Use two elevation bands on one grid with a common vertical unit after calibration. The full measured change counts where its magnitude exceeds the detection threshold, weighted by ground area and fractional coverage.',
+    interpretation: {
+      summary:
+        'Fill and cut are positive magnitudes and net is signed. A partial footprint reports only observed overlap.',
+      cautions: [
+        {
+          text: 'Use one packed view per port and at most 8,388,608 cells. Device binding and allocation limits apply. Count scratch reaches 96 MiB at the cap. Each output needs its own buffer.'
+        },
+        {
+          text: 'Match vertical datums. Uniform mode needs a nonsingular affine and common horizontal and vertical length units. Geographic and Web Mercator need axis-aligned grids and metre elevations. Their ground areas use WGS84 row-center approximations. Geographic edges must stay within the poles, including the extent of point pixels.'
+        },
+        {
+          text: 'Recognized CRS metadata must agree with the area mode. EPSG:3857 and equivalent spherical Mercator definitions require web-mercator.'
+        },
+        {
+          text: 'Detected cells require normal float32 covered area and finite nonzero terms. A term magnitude at or above 2^(127 - ceil(log2(grid cell count))) withholds all volumes. Volume intervals require a covariance model.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster', 'terrain'], output: ['table']},
+    useCases: ['detect-change', 'measure'],
+    domains: ['hydrology', 'remote-sensing'],
+    params: [
+      {
+        ...gridParameter,
+        description: 'Shared affine grid for both epochs and polygon coverage.'
+      },
+      {
+        name: 'before',
+        type: 'GPURasterBand & GPUVerticalDatumMetadata',
+        required: true,
+        description: 'Reference DEM with optional scale, offset, nodata, mask and vertical datum.'
+      },
+      {
+        name: 'after',
+        type: 'GPURasterBand & GPUVerticalDatumMetadata',
+        required: true,
+        description: 'Later DEM with optional scale, offset, nodata, mask and vertical datum.'
+      },
+      {
+        name: 'coverage',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Packed row-major polygon coverage fractions in [0, 1].'
+      },
+      {
+        ...parametersParameter,
+        description: 'Four float32 words for area, row coordinates and levelOfDetection.'
+      },
+      {
+        name: 'cellSizeMode',
+        type: 'GPURasterCellSizeMode',
+        default: 'uniform',
+        description: 'Uniform affine area or geographic or Web Mercator ground area.'
+      },
+      {
+        name: 'output',
+        type: 'GPUTerrainDEMDifferenceOutput',
+        required: true,
+        description: 'Separate caller-owned buffers for volumes, validity and each status.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'volume',
+        type: 'GraphDataView<"float32">',
+        description: 'Three rows in cubic units, in order fill, cut magnitude and signed net.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One when the volumes are usable. Zero accompanies three NaNs.'
+      },
+      {
+        name: 'status.invalidCount',
+        type: 'GraphDataView<"uint32">',
+        description: 'Count of invalid fractions, missing covered epochs or cell arithmetic errors.'
+      },
+      {
+        name: 'status.complete',
+        type: 'GraphDataView<"uint32">',
+        description: 'One when the volumes are usable and every covered cell is usable.'
+      },
+      {
+        name: 'status.approximation',
+        type: 'GraphDataView<"uint32">',
+        description: 'One for geographic or Web Mercator row-center ground area.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  getGPUTerrainDEMDifferenceParameterValues,
+  GPU_TERRAIN_DEM_DIFFERENCE_PARAMETER_LENGTH,
+  GPUTerrainDEMDifference
+} from '@luma-contributors/analysis/gpu-terrain';
+
+// Both DEM bands and coverage already share a metre-based grid.
+const settings = new GPUParameterBuffer(device, {
+  id: 'dem-difference-settings',
+  format: 'float32',
+  length: GPU_TERRAIN_DEM_DIFFERENCE_PARAMETER_LENGTH,
+  values: getGPUTerrainDEMDifferenceParameterValues(grid, {levelOfDetection: 0.25})
+});
+graph.add(new GPUTerrainDEMDifference({
+  grid, before, after, coverage,
+  parameters: settings.importToGraph(graph),
+  output: {volume, validity, status: {invalidCount, complete, approximation}}
+}));`,
+    preview: {
+      kind: 'raster',
+      seed: 315,
+      caption: 'Synthetic cut and fill with fractional edges and missing later elevations.'
+    },
+    related: ['terrain-dem-coregistration', 'splat-change-detection'],
+    reference: TERRAIN_PROCESSING,
+    maturity: 'experimental'
+  },
+  {
     id: 'cost-distance',
     symbol: 'GPUCostDistance',
     kind: 'class',
@@ -3213,21 +3867,29 @@ device.submit();`,
     kind: 'class',
     importPath: RASTER,
     title: 'Constrained spline trajectory fit',
-    summary: 'Refines a planar cubic spline against a clearance raster while keeping both endpoints fixed.',
+    summary:
+      'Refines a planar cubic spline against a clearance raster while keeping both endpoints fixed.',
     explanation:
       'Refine one caller-supplied spline with projected-gradient steps and a smoothness penalty. The fit supports 4–32 controls, up to 16 sample intervals per knot span and up to 128 updates. The interval check covers at most 4 by 4 bilinear cells at a time.',
     interpretation: {
       summary: 'Read unresolvedCount alongside the sampled clearance deficits.',
       cautions: [
-        {text: 'Missing support or an inconclusive float32 lower bound can leave an interval unresolved even at zero sampled deficit.'},
-        {text: 'The clearance result applies to the supplied planar raster interpolant. Physical clearance depends on the raster.'}
+        {
+          text: 'Missing support or an inconclusive float32 lower bound can leave an interval unresolved even at zero sampled deficit.'
+        },
+        {
+          text: 'The clearance result applies to the supplied planar raster interpolant. Physical clearance depends on the raster.'
+        }
       ]
     },
     dataTypes: {input: ['raster', 'terrain', 'points'], output: ['points', 'table']},
     useCases: ['route'],
     domains: ['transport'],
     params: [
-      {...gridParameter, description: 'Planar axis-aligned grid. At least 2 cells per axis, up to 4,194,304 total.'},
+      {
+        ...gridParameter,
+        description: 'Planar axis-aligned grid. At least 2 cells per axis, up to 4,194,304 total.'
+      },
       {
         name: 'clearance',
         type: 'GPURasterBufferBand<"float32">',
@@ -3552,18 +4214,29 @@ device.submit();`,
     kind: 'class',
     importPath: RASTER,
     title: 'Bounded planar MPPI control',
-    summary: 'Samples point-velocity rollouts over a cost or clearance raster and publishes one weighted control update.',
+    summary:
+      'Samples point-velocity rollouts over a cost or clearance raster and publishes one weighted control update.',
     explanation:
       'Seeded rollouts integrate bounded planar velocities and reject sweeps through blocked cells. Use temperature to change how strongly the scores concentrate the weights, and move the goal to rescore the same seeded proposals.',
     interpretation: {
       summary:
         'Brighter paths have larger normalized weights. Faint paths include retained prefixes of rejected rollouts.',
       cautions: [
-        {text: 'One point-velocity update with at most 8,192 rollouts and 128 steps. Validate the weighted mean against obstacles before applying it.'},
-        {text: 'Area pixels on a linear planar affine, with at most 2²⁰ cells per axis and 2³²−1 packed cells. Device storage limits and the 256-lane reduction requirement also apply.'},
-        {text: 'Each sweep allows at most four represented pixels of displacement and 1/8 pixel of uncertainty per axis. The inverse-affine packing residual norm is capped at 0.25.'},
-        {text: 'Unscaled weighted cost products and centered scores must fit finite float32. Positive time step and temperature start at 2⁻²⁰, and the velocity bound and nonzero noise scale range from 2⁻²⁰ to 10⁶.'},
-        {text: 'An all-inadmissible batch publishes zero weights and support, NaN controls and complete = 0.'}
+        {
+          text: 'One point-velocity update with at most 8,192 rollouts and 128 steps. Validate the weighted mean against obstacles before applying it.'
+        },
+        {
+          text: 'Area pixels on a linear planar affine, with at most 2²⁰ cells per axis and 2³²−1 packed cells. Device storage limits and the 256-lane reduction requirement also apply.'
+        },
+        {
+          text: 'Each sweep allows at most four represented pixels of displacement and 1/8 pixel of uncertainty per axis. The inverse-affine packing residual norm is capped at 0.25.'
+        },
+        {
+          text: 'Unscaled weighted cost products and centered scores must fit finite float32. Positive time step and temperature start at 2⁻²⁰, and the velocity bound and nonzero noise scale range from 2⁻²⁰ to 10⁶.'
+        },
+        {
+          text: 'An all-inadmissible batch publishes zero weights and support, NaN controls and complete = 0.'
+        }
       ]
     },
     dataTypes: {input: ['raster', 'table'], output: ['trajectories', 'table']},
@@ -3615,11 +4288,31 @@ device.submit();`,
       }
     ],
     outputs: [
-      {name: 'controls', type: 'GraphDataView<"float32x2">', description: 'Weighted and clamped velocity update per step.'},
-      {name: 'weights', type: 'GraphDataView<"float32">', description: 'Normalized rollout weights, with zero for rejected rollouts.'},
-      {name: 'effectiveSupport', type: 'GraphDataView<"float32">', description: 'Reciprocal squared-weight sum, or zero on failure.'},
-      {name: 'trajectories', type: 'GraphDataView<"float32x2">', description: 'Optional rollout-major paths with NaN for rejected steps and suffixes.'},
-      {name: 'status', type: 'GPUMPPIControllerStatus', description: 'One uint32 row each for complete, invalidCount and approximation.'}
+      {
+        name: 'controls',
+        type: 'GraphDataView<"float32x2">',
+        description: 'Weighted and clamped velocity update per step.'
+      },
+      {
+        name: 'weights',
+        type: 'GraphDataView<"float32">',
+        description: 'Normalized rollout weights, with zero for rejected rollouts.'
+      },
+      {
+        name: 'effectiveSupport',
+        type: 'GraphDataView<"float32">',
+        description: 'Reciprocal squared-weight sum, or zero on failure.'
+      },
+      {
+        name: 'trajectories',
+        type: 'GraphDataView<"float32x2">',
+        description: 'Optional rollout-major paths with NaN for rejected steps and suffixes.'
+      },
+      {
+        name: 'status',
+        type: 'GPUMPPIControllerStatus',
+        description: 'One uint32 row each for complete, invalidCount and approximation.'
+      }
     ],
     example: [
       "import type {Device} from '@luma.gl/core';",
@@ -3640,7 +4333,11 @@ device.submit();`,
       '});',
       'graph.add(new GPUMPPIController({...inputs, parameters: parameters.importToGraph(graph)}));'
     ].join('\n'),
-    preview: {kind: 'trajectories', caption: 'Weighted rollouts over a synthetic clearance raster.', seed: 4058174404},
+    preview: {
+      kind: 'trajectories',
+      caption: 'Weighted rollouts over a synthetic clearance raster.',
+      seed: 4058174404
+    },
     related: ['distance-field', 'cost-distance', 'crowd-simulation'],
     reference: RASTER_REFERENCE,
     maturity: 'experimental'
@@ -3900,7 +4597,8 @@ device.submit();`,
         name: 'shared',
         type: 'GPURasterFireSpreadEnsembleProps["shared"]',
         required: true,
-        description: 'Aligned calibrated rates, validity, optional masks and ellipse maps, deadline.'
+        description:
+          'Aligned calibrated rates, validity, optional masks and ellipse maps, deadline.'
       },
       {
         name: 'worlds',
@@ -3943,7 +4641,8 @@ device.submit();`,
       {
         name: 'worlds[].output',
         type: 'GPURasterFireSpreadWorld["output"]',
-        description: 'Arrival seconds, incoming directions, samples, validity and four status words.'
+        description:
+          'Arrival seconds, incoming directions, samples, validity and four status words.'
       },
       {
         name: 'summary.exceedanceProbability',
@@ -4664,7 +5363,8 @@ graph.add(new GPUFlowPathlines({
     explanation:
       'Bilinear interpolation of cell-centre velocities uses the same forward sampling order as streamlines and line integral convolution. The Jacobian gives how the sampled vector changes with each planar coordinate.',
     interpretation: {
-      summary: 'Move the sample to see its velocity and both Jacobian columns, including at the clamped raster edges.',
+      summary:
+        'Move the sample to see its velocity and both Jacobian columns, including at the clamped raster edges.',
       cautions: [
         {
           text: 'The planar grid is half open in index order. Its outer half-cell strips have zero derivative along the clamped axis. Interior centre knots use the increasing-index side.'
@@ -4759,7 +5459,8 @@ graph.add(new GPUDifferentiableFieldSampling({
     explanation:
       'The model samples velocity at position plus lag times direction in a signed planar grid. Projected scalar Gauss–Newton follows a one-sided descent direction and halves rejected steps. The history records the accepted loss after each trial.',
     interpretation: {
-      summary: 'Compare the fitted lag with the known synthetic lag and look for flat steps in the accepted-loss history.',
+      summary:
+        'Compare the fitted lag with the known synthetic lag and look for flat steps in the accepted-loss history.',
       cautions: [
         {
           text: 'This is a one-step displacement fit. Rank is local to the accepted lag and gives no global uniqueness guarantee. Rounded history words can tie after an improvement.'

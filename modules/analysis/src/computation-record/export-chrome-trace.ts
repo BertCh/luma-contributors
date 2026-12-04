@@ -22,7 +22,8 @@ export type ChromeTraceEvent = {
  * Exports measured nodes and RAW flows for Perfetto. Counter indices use the earliest begin
  * of a matching loop iteration when the axis is `iteration` or the loop id; otherwise ts is 0.
  * For multiple measurements, metadata.adapter and metadata.encoding are parallel arrays in
- * input order. Each measurement retains its own relative time origin.
+ * input order. Optional metadata.byteAccounting follows that order and includes untimed nodes.
+ * Each measurement retains its own relative time origin.
  */
 export function toChromeTraceEvents(
   record: GPUComputationRecord,
@@ -64,6 +65,7 @@ export function toChromeTraceEvents(
     const graph = record.graphs.find(candidate => candidate.id === measurement.graph);
     if (!graph) continue;
     const scale = measurement.timebase === 'ns' ? 1 / 1000 : 1000;
+    const byteNodes = measurement.byteAccounting?.nodes;
     const timed = new Map<string, ChromeTraceEvent>();
     for (const node of graph.nodes) {
       const timing = measurement.nodes[node.id];
@@ -75,6 +77,8 @@ export function toChromeTraceEvents(
         timing.gpuEnd < timing.gpuBegin
       )
         continue;
+      const byteAccounting =
+        byteNodes && Object.hasOwn(byteNodes, node.id) ? byteNodes[node.id] : undefined;
       const event: ChromeTraceEvent = {
         name: node.label,
         ph: 'X',
@@ -88,7 +92,8 @@ export function toChromeTraceEvents(
           graph: graph.id,
           namespace: node.namespace,
           ...(node.op !== undefined && {op: node.op}),
-          ...(timing.passIndex !== undefined && {passIndex: timing.passIndex})
+          ...(timing.passIndex !== undefined && {passIndex: timing.passIndex}),
+          ...(byteAccounting !== undefined && {byteAccounting})
         }
       };
       traceEvents.push(event);
@@ -145,6 +150,11 @@ export function toChromeTraceEvents(
       }
     }
   }
+  const byteAccounting = metrics.map(measurement =>
+    measurement.byteAccounting === undefined
+      ? null
+      : {...measurement.byteAccounting, graph: measurement.graph}
+  );
   return {
     traceEvents,
     displayTimeUnit: 'ns',
@@ -159,7 +169,10 @@ export function toChromeTraceEvents(
       encoding:
         metrics.length === 1
           ? metrics[0].encoding
-          : metrics.map(measurement => measurement.encoding)
+          : metrics.map(measurement => measurement.encoding),
+      ...(byteAccounting.some(entry => entry !== null) && {
+        byteAccounting: metrics.length === 1 ? byteAccounting[0] : byteAccounting
+      })
     }
   };
 }

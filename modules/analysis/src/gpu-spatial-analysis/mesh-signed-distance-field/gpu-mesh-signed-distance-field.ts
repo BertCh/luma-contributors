@@ -39,9 +39,11 @@ import {validateRasterStorageBindings} from '../../raster-analysis/raster-grid/r
 import {createMeshSignedDistanceFieldNodes} from './mesh-signed-distance-field-kernels';
 import {
   captureMeshFieldGrid,
+  getMeshFieldDistanceIterationLimit,
   GPU_MESH_SIGNED_DISTANCE_FIELD_MAXIMUM_PAIR_COUNT,
   GPU_MESH_SIGNED_DISTANCE_FIELD_PARAMETER_LENGTH,
-  type GPUMeshSignedDistanceFieldGrid
+  type GPUMeshSignedDistanceFieldGrid,
+  type GPUMeshSignedDistanceFieldSearchOptions
 } from './mesh-signed-distance-field-parameters';
 
 const MESH_FIELD_STATUS_FIELDS = [
@@ -67,7 +69,7 @@ export type GPUMeshSignedDistanceFieldStatus = Readonly<
 export type GPUMeshSignedDistanceFieldOutput = {
   /** Negative inside, positive outside, positive zero for certified surface points, NaN otherwise. */
   distances: GraphDataView<'float32'>;
-  /** Magnitude for the processed prefix, or NaN when empty or invalid. */
+  /** Best magnitude found, including on a budget exit, or NaN when empty or invalid. */
   unsignedDistances: GraphDataView<'float32'>;
   /** Signed winding for the processed prefix, NaN on a detected surface or on winding failure. */
   windingNumber: GraphDataView<'float32'>;
@@ -76,7 +78,8 @@ export type GPUMeshSignedDistanceFieldOutput = {
   /**
    * complete certifies the entire signed field, or a valid grid with empty geometry.
    * unresolvedCount counts missing signed samples, excluding well-formed empty geometry.
-   * iterationCount, converged and iterationLimitReached describe traversal of triangle tiles.
+   * iterationCount counts winding tiles. converged and iterationLimitReached also account for
+   * unfinished indexed distance queries when distanceSearch is supplied.
    */
   status: GPUMeshSignedDistanceFieldStatus;
 };
@@ -93,6 +96,10 @@ export type GPUMeshSignedDistanceFieldProps = {
   triangles: GraphDataView<'uint32x3'>;
   /** Tile budget in [0, 256]. Each tile visits up to 64 triangles. Defaults to 256. */
   maximumIterations?: number;
+  /** Supply to index unsigned distance over the same triangle prefix used by winding. */
+  distanceSearch?: GPUMeshSignedDistanceFieldSearchOptions;
+  /** Enable cancellation checks for face and segment distance and the lower winding band edge. */
+  robustNumerics?: boolean;
   output: GPUMeshSignedDistanceFieldOutput;
 };
 
@@ -107,13 +114,18 @@ export type GPUMeshSignedDistanceFieldProps = {
  * inclusive tolerance band around 0.5 leaves sign unresolved. Winding outside the band classifies the
  * point by the signed 0.5 threshold; this is a geometric rule for the supplied orientation,
  * with no watertightness or orientation certificate. A short budget preserves prefix
- * magnitudes and winding while withholding all signed rows.
+ * magnitudes and winding while withholding all signed rows. With distanceSearch, a cell whose
+ * tree walk exhausts its budget also withholds its signed distance and retains its best magnitude
+ * if one was found. The tree refits on replay and performs best with spatially grouped triangles.
  * A subnormal raw origin or tolerance makes that frame no-data. A subnormal constructed
  * coordinate or an uncertified zero distance leaves the affected cell unresolved.
+ * Both traversal modes use the same selected distance and winding-band predicates. Compatibility
+ * numerics are the default and preserve the original exhaustive field words. The indexed result can
+ * differ if a pruned triangle's legacy distance fell below the geometric box bound.
  *
  * Compile-time: ID, spatial context, grid dimensions and sample location, maximumIterations,
- * and view identities/layouts. Per-frame: origin, spacing, windingTolerance, positions and
- * indices. All outputs and status are rewritten on each submission.
+ * distanceSearch, robustNumerics, and view identities/layouts. Per-frame: origin, spacing, windingTolerance,
+ * positions and indices. All outputs and status are rewritten on each submission.
  */
 export class GPUMeshSignedDistanceField implements GPUCommandNodeProducer {
   readonly id: string;
@@ -121,9 +133,17 @@ export class GPUMeshSignedDistanceField implements GPUCommandNodeProducer {
   readonly cellCount: number;
   readonly estimatedCommandNodeCount: number;
   private readonly grid: GPUMeshSignedDistanceFieldGrid;
-  private readonly inputs: Readonly<Pick<GPUMeshSignedDistanceFieldProps, 'positions' | 'triangles'>>;
+  private readonly inputs: Readonly<
+    Pick<GPUMeshSignedDistanceFieldProps, 'positions' | 'triangles'>
+  >;
   private readonly output: Readonly<GPUMeshSignedDistanceFieldOutput>;
   private readonly tileCount: number;
+  private readonly robustNumerics: boolean;
+  private readonly distanceSearch?: Readonly<{
+    triangleCount: number;
+    leafCapacity: number;
+    maximumIterations: number;
+  }>;
 
   constructor(props: GPUMeshSignedDistanceFieldProps) {
     const captured = captureConstructionFields(props, [
@@ -133,16 +153,22 @@ export class GPUMeshSignedDistanceField implements GPUCommandNodeProducer {
       'positions',
       'triangles',
       'maximumIterations',
+      'distanceSearch',
+      'robustNumerics',
       'output'
     ]);
     const id = captured.id ?? 'mesh-signed-distance-field';
     this.id = id;
-    this.spatialContext = resolveGPUSpatialContext(`${id} spatialContext`, captured.spatialContext, {
-      coordinateSpaces: ['planar'],
-      metrics: ['native'],
-      units: ['native', 'meters'],
-      measure: 'distance'
-    });
+    this.spatialContext = resolveGPUSpatialContext(
+      `${id} spatialContext`,
+      captured.spatialContext,
+      {
+        coordinateSpaces: ['planar'],
+        metrics: ['native'],
+        units: ['native', 'meters'],
+        measure: 'distance'
+      }
+    );
     // The winding stage also checks a supplied CRS independently of its caller-defined unit.
     const coordinateReferenceSystem = this.spatialContext.frame?.crs;
     if (coordinateReferenceSystem !== undefined) {
@@ -177,7 +203,11 @@ export class GPUMeshSignedDistanceField implements GPUCommandNodeProducer {
     validateSinglePackedView(positions, ['float32x3'], `${id} positions`, id);
     validateSinglePackedView(triangles, ['uint32x3'], `${id} triangles`, id);
     validateCapacity(
-      id, 'triangles.length', triangles.length, 0, GPU_WINDING_NUMBER_MAXIMUM_PRIMITIVE_COUNT
+      id,
+      'triangles.length',
+      triangles.length,
+      0,
+      GPU_WINDING_NUMBER_MAXIMUM_PRIMITIVE_COUNT
     );
     validateCapacity(
       id,
@@ -192,19 +222,37 @@ export class GPUMeshSignedDistanceField implements GPUCommandNodeProducer {
         ? GPU_WINDING_NUMBER_MAXIMUM_TILE_BUDGET
         : captured.maximumIterations;
     validateCapacity(
-      id, 'maximumIterations', maximumIterations, 0, GPU_WINDING_NUMBER_MAXIMUM_TILE_BUDGET
+      id,
+      'maximumIterations',
+      maximumIterations,
+      0,
+      GPU_WINDING_NUMBER_MAXIMUM_TILE_BUDGET
     );
     this.tileCount = Math.min(
       maximumIterations,
       Math.ceil(triangles.length / GPU_WINDING_NUMBER_TILE_SIZE)
     );
+    const processedTriangleCount = Math.min(
+      triangles.length,
+      this.tileCount * GPU_WINDING_NUMBER_TILE_SIZE
+    );
     validateCapacity(
       id,
       'grid cellCount × processed triangles.length (set a lower maximumIterations or reduce inputs)',
-      cellCount * Math.min(triangles.length, this.tileCount * GPU_WINDING_NUMBER_TILE_SIZE),
+      cellCount * processedTriangleCount,
       0,
       GPU_MESH_SIGNED_DISTANCE_FIELD_MAXIMUM_PAIR_COUNT
     );
+    const distanceIterationLimit = getMeshFieldDistanceIterationLimit(id, captured.distanceSearch);
+    this.robustNumerics = resolveMeshFieldRobustNumerics(id, captured.robustNumerics);
+    if (distanceIterationLimit !== undefined && processedTriangleCount > 0) {
+      const leafCapacity = 2 ** Math.ceil(Math.log2(processedTriangleCount));
+      this.distanceSearch = Object.freeze({
+        triangleCount: processedTriangleCount,
+        leafCapacity,
+        maximumIterations: Math.min(distanceIterationLimit, 2 * leafCapacity - 1)
+      });
+    }
 
     validateRequirement(id, captured.output != null, 'output must supply caller-owned views');
     const output = captureConstructionFields(captured.output, [
@@ -254,15 +302,30 @@ export class GPUMeshSignedDistanceField implements GPUCommandNodeProducer {
       writableBuffers.set(identity, name);
     }
 
+    // Indexed distance adds triangle bounds, one published BVH command per level, and a query.
+    const distanceNodeCount = this.distanceSearch
+      ? 3 + Math.log2(this.distanceSearch.leafCapacity)
+      : this.tileCount;
     // Grid queries, winding initialization/publication/status, field publication and completion.
-    this.estimatedCommandNodeCount = 2 * this.tileCount + 6 + MESH_FIELD_REDUCTION_NODE_ALLOWANCE;
+    this.estimatedCommandNodeCount =
+      this.tileCount + distanceNodeCount + 6 + MESH_FIELD_REDUCTION_NODE_ALLOWANCE;
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    const {id, cellCount, grid, inputs, output, spatialContext, tileCount} = this;
+    const {
+      id,
+      cellCount,
+      grid,
+      inputs,
+      output,
+      spatialContext,
+      tileCount,
+      distanceSearch,
+      robustNumerics
+    } = this;
     const views = [...Object.values(this.getInputViews()), ...Object.values(this.getOutputViews())];
     validateGraphViewsBelongToGraph(id, graph, views);
     validateRasterStorageBindings(
@@ -271,9 +334,16 @@ export class GPUMeshSignedDistanceField implements GPUCommandNodeProducer {
       tileCount > 0 ? views : [grid.parameters, ...Object.values(this.getOutputViews())],
       {
         'grid queries': cellCount * 12,
-        'minimum distance': cellCount * 4,
+        'minimum distance': cellCount * (distanceSearch ? 8 : 4),
         'winding classification and accumulation (each)': cellCount * 4,
-        'unresolved flags': cellCount * 4
+        'unresolved flags': cellCount * 4,
+        ...(distanceSearch && {
+          'triangle bounds (each)': distanceSearch.triangleCount * 12,
+          'distance BVH node bounds (each)': (2 * distanceSearch.leafCapacity - 1) * 12,
+          'distance BVH child pairs': (2 * distanceSearch.leafCapacity - 1) * 8,
+          'distance BVH leaf IDs': distanceSearch.leafCapacity * 4,
+          'distance traversal state': 8
+        })
       }
     );
     return createMeshSignedDistanceFieldNodes(graph, {
@@ -283,7 +353,9 @@ export class GPUMeshSignedDistanceField implements GPUCommandNodeProducer {
       ...inputs,
       output,
       spatialContext,
-      tileCount
+      tileCount,
+      distanceSearch,
+      robustNumerics
     });
   }
 
@@ -305,6 +377,16 @@ export class GPUMeshSignedDistanceField implements GPUCommandNodeProducer {
       'output.status.iterationLimitReached': status.iterationLimitReached
     };
   }
+}
+
+/** Resolves the compile-time numerical policy shared by the producer and graph operation. @internal */
+export function resolveMeshFieldRobustNumerics(id: string, value: boolean | undefined): boolean {
+  validateRequirement(
+    id,
+    value === undefined || typeof value === 'boolean',
+    'robustNumerics must be true or false'
+  );
+  return value === true;
 }
 
 function getMeshFieldBufferIdentity(view: GraphDataView): object {
@@ -331,7 +413,8 @@ export function captureMeshFieldStatus<Value>(
     id,
     status,
     MESH_FIELD_STATUS_FIELDS,
-    name => `output.status.${String(name)} is unsupported; use ${MESH_FIELD_STATUS_FIELDS.join(', ')}`
+    name =>
+      `output.status.${String(name)} is unsupported; use ${MESH_FIELD_STATUS_FIELDS.join(', ')}`
   );
   return captureConstructionFields(status, MESH_FIELD_STATUS_FIELDS);
 }

@@ -56,7 +56,11 @@ function createContributorProps(
 }
 
 it.each([
-  -1, 0.5, Infinity, NaN, 4294967296
+  -1,
+  0.5,
+  Infinity,
+  NaN,
+  4294967296
 ])('rejects traversal budget %s at construction in all forms', maximumIterations => {
   const device = createNullWebGPUDevice();
   try {
@@ -73,7 +77,9 @@ it.each([
   }
 });
 
-it.each([0, 1.5, 4294967296])('rejects invalid GPU operation lineCount %s before lowering', lineCount => {
+it.each([
+  0, 1.5, 4294967296
+])('rejects invalid GPU operation lineCount %s before lowering', lineCount => {
   expect(
     () => new GPUOffsetCurveComponentsOperation({...OFFSET_TRAVERSAL_OPERATION_PROPS, lineCount})
   ).toThrow(/offset-traversal-test.*lineCount must be an integer in \[1, 4294967295\]/);
@@ -153,17 +159,23 @@ it.each([
     ).toBe(fragmentCapacity);
     const firstBoundary = nodes.findIndex(node => node.id.includes('-assembly-pass-boundary-'));
     expect(firstBoundary).toBeGreaterThanOrEqual(0);
-    const traversalBatches = nodes.filter(node =>
-      node.id.startsWith('offset-traversal-test-assembly-traversal') &&
-      node.workload?.variant === 'bounded-assembly'
+    const traversalBatches = nodes.filter(
+      node =>
+        node.id.startsWith('offset-traversal-test-assembly-traversal') &&
+        node.workload?.variant === 'bounded-assembly'
     );
     expect(traversalBatches.length).toBeGreaterThan(0);
     for (const batch of traversalBatches) {
       expect(batch.resources?.some(resource => resource.usage === 'indirect')).toBe(true);
-      expect(batch.resources?.some(resource =>
-        resource.usage === 'storage-read-write' && 'buffer' in resource &&
-        'format' in resource.buffer && resource.buffer.buffer.id.endsWith('-traversal-dispatch')
-      )).toBe(true);
+      expect(
+        batch.resources?.some(
+          resource =>
+            resource.usage === 'storage-read-write' &&
+            'buffer' in resource &&
+            'format' in resource.buffer &&
+            resource.buffer.buffer.id.endsWith('-traversal-dispatch')
+        )
+      ).toBe(true);
     }
     let total = 0;
     let dispatchesInPass = 0;

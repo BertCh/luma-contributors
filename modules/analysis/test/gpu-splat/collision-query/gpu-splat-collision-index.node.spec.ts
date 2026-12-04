@@ -9,7 +9,10 @@ import {
   GPU_SPLAT_COLLISION_QUERY_CONTACT_TOLERANCE,
   type GPUSplatCollisionQueryProps
 } from '../../../src/splat-analysis/collision-query/index';
-import {createNullWebGPUDevice, getParsedKernelSources} from '../../utils/gpu-contributor-test-utils';
+import {
+  createNullWebGPUDevice,
+  getParsedKernelSources
+} from '../../utils/gpu-contributor-test-utils';
 import {
   getCollisionScoreIdCases,
   getIndexedCollisionFixture,
@@ -67,57 +70,67 @@ it('validates source ID formats, lengths, and aliasing at construction', () => {
   try {
     const {graph, view, props} = fixture;
     const base = props(5, 1);
-    expect(() =>
-      new GPUSplatCollisionQuery({...base, sourceIds: view('uint32', 4)})
-    ).toThrow(/^collision-index sourceIds must have 5 rows/);
-    expect(() =>
-      new GPUSplatCollisionQuery({
-        ...base,
-        sourceIds: view('float32', 5) as unknown as typeof base.sourceIds
-      })
+    expect(() => new GPUSplatCollisionQuery({...base, sourceIds: view('uint32', 4)})).toThrow(
+      /^collision-index sourceIds must have 5 rows/
+    );
+    expect(
+      () =>
+        new GPUSplatCollisionQuery({
+          ...base,
+          sourceIds: view('float32', 5) as unknown as typeof base.sourceIds
+        })
     ).toThrow(/^collision-index sourceIds must be packed.*uint32/);
-    expect(() =>
-      new GPUSplatCollisionQuery({
-        ...base,
-        output: {...base.output, nearestSourceIds: view('uint32', 2)}
-      })
+    expect(
+      () =>
+        new GPUSplatCollisionQuery({
+          ...base,
+          output: {...base.output, nearestSourceIds: view('uint32', 2)}
+        })
     ).toThrow(/^collision-index output\.nearestSourceIds must have 1 rows/);
-    expect(() =>
-      new GPUSplatCollisionQuery({
-        ...base,
-        output: {
-          ...base.output,
-          nearestSourceIds: view('float32', 1) as unknown as typeof base.output.nearestSourceIds
-        }
-      })
+    expect(
+      () =>
+        new GPUSplatCollisionQuery({
+          ...base,
+          output: {
+            ...base.output,
+            nearestSourceIds: view('float32', 1) as unknown as typeof base.output.nearestSourceIds
+          }
+        })
     ).toThrow(/^collision-index output\.nearestSourceIds must be packed.*uint32/);
 
     const shared = view('uint32', 5);
     const sourceIdOutput = graph.createDataView(shared.buffer, {format: 'uint32', length: 1});
-    expect(() =>
-      new GPUSplatCollisionQuery({
-        ...base,
-        sourceIds: shared,
-        output: {...base.output, nearestSourceIds: sourceIdOutput}
-      })
-    ).toThrow(/^collision-index outputs must not share buffers with inputs: output\.nearestSourceIds conflicts with sourceIds/);
-    expect(() =>
-      new GPUSplatCollisionQuery({
-        ...base,
-        output: {...base.output, validity: sourceIdOutput, nearestSourceIds: sourceIdOutput}
-      })
+    expect(
+      () =>
+        new GPUSplatCollisionQuery({
+          ...base,
+          sourceIds: shared,
+          output: {...base.output, nearestSourceIds: sourceIdOutput}
+        })
+    ).toThrow(
+      /^collision-index outputs must not share buffers with inputs: output\.nearestSourceIds conflicts with sourceIds/
+    );
+    expect(
+      () =>
+        new GPUSplatCollisionQuery({
+          ...base,
+          output: {...base.output, validity: sourceIdOutput, nearestSourceIds: sourceIdOutput}
+        })
     ).toThrow(/^collision-index .*byte ranges must not overlap/);
     const disjointIdOutput = graph.createDataView(shared.buffer, {
       format: 'uint32',
       length: 1,
       byteOffset: 4
     });
-    expect(() =>
-      new GPUSplatCollisionQuery({
-        ...base,
-        output: {...base.output, validity: sourceIdOutput, nearestSourceIds: disjointIdOutput}
-      })
-    ).toThrow(/^collision-index output\.nearestSourceIds must not share a buffer with read-only output\.validity/);
+    expect(
+      () =>
+        new GPUSplatCollisionQuery({
+          ...base,
+          output: {...base.output, validity: sourceIdOutput, nearestSourceIds: disjointIdOutput}
+        })
+    ).toThrow(
+      /^collision-index output\.nearestSourceIds must not share a buffer with read-only output\.validity/
+    );
   } finally {
     fixture.destroy();
   }
@@ -220,12 +233,12 @@ it('declares two public refits, bounded walks and source selection with snapshot
       QUERY_COUNT: 3
     });
     expect(kernels.has('collision-index-test-pairs')).toBe(false);
-    expect(
-      nodes.find(node => node.id === 'collision-index-publish-source-ids')?.resources
-    ).toEqual(expect.arrayContaining([
-      expect.objectContaining({buffer: originalIds, usage: 'storage-read'}),
-      expect.objectContaining({buffer: originalDestination, usage: 'storage-read-write'})
-    ]));
+    expect(nodes.find(node => node.id === 'collision-index-publish-source-ids')?.resources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({buffer: originalIds, usage: 'storage-read'}),
+        expect.objectContaining({buffer: originalDestination, usage: 'storage-read-write'})
+      ])
+    );
   } finally {
     fixture.destroy();
   }
@@ -234,7 +247,12 @@ it('declares two public refits, bounded walks and source selection with snapshot
 it('distinguishes grazing from separation, rotated contact from a bounds overlap, and row ties from ID order', () => {
   const {queries, splats, sourceIds} = getIndexedCollisionFixture();
   const result = referenceIndexedCollision(
-    queries, splats, 1, 1, GPU_SPLAT_COLLISION_QUERY_CONTACT_TOLERANCE, sourceIds
+    queries,
+    splats,
+    1,
+    1,
+    GPU_SPLAT_COLLISION_QUERY_CONTACT_TOLERANCE,
+    sourceIds
   );
   expect(result.rows.map(row => row.collides)).toEqual([1, 1, 0, 1, 0, 1, 0, 0]);
   expect(result.rows.map(row => row.collisionCount)).toEqual([1, 1, 0, 1, 0, 1, 0, 0]);
@@ -252,7 +270,11 @@ it('keeps a distant unresolved pair observable even when a nearer pair collides'
   const pose = ellipsoid([0, 0, 0], [1, 1, 1]);
   const far = ellipsoid([1000, 0, 0], [1, 1e-6, 1]);
   const result = referenceIndexedCollision(
-    [pose], [pose, far], 1, 2, GPU_SPLAT_COLLISION_QUERY_CONTACT_TOLERANCE
+    [pose],
+    [pose, far],
+    1,
+    2,
+    GPU_SPLAT_COLLISION_QUERY_CONTACT_TOLERANCE
   );
   expect(result.rows).toEqual([{collides: 1, collisionCount: 1, nearestMargin: NaN, validity: 0}]);
   expect(result.unresolvedCount).toBe(1);
@@ -263,9 +285,17 @@ it('ranks scores before subtracting one and ties subnormal scores with zero', ()
   for (const {id, pose, splats, sourceIds, score, expectedId} of getCollisionScoreIdCases()) {
     expect(getPairScore(pose, splats[0]) / score, id).toBeCloseTo(1, 12);
     expect(getPairScore(pose, splats[1]), id).toBe(0);
-    expect(splats.map(splat => getPairMargin(pose, splat)), id).toEqual([-1, -1]);
+    expect(
+      splats.map(splat => getPairMargin(pose, splat)),
+      id
+    ).toEqual([-1, -1]);
     const result = referenceIndexedCollision(
-      [pose], splats, 1, 2, GPU_SPLAT_COLLISION_QUERY_CONTACT_TOLERANCE, sourceIds
+      [pose],
+      splats,
+      1,
+      2,
+      GPU_SPLAT_COLLISION_QUERY_CONTACT_TOLERANCE,
+      sourceIds
     );
     expect(result.nearestSourceIds, id).toEqual([expectedId]);
   }

@@ -528,6 +528,105 @@ classes.write(getGPUBivariateClassificationParameterValues({classCountX: 3, clas
     maturity: 'stable'
   },
   {
+    id: 'area-adjusted-accuracy',
+    symbol: 'GPUAreaAdjustedAccuracy',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/dataframe-analysis',
+    title: 'Stratified Area-Adjusted Accuracy',
+    summary:
+      'Estimates class areas and overall accuracy with uncertainty from stratified confusion counts.',
+    explanation:
+      'Use independent simple random samples of equal-area units within strata and negligible sampling fractions, with 1–64 strata, 1–64 classes and up to 2²⁴ unweighted observations per stratum. Float32 estimates use compensated area sums and unclipped normal-approximation 95% intervals, with positive areas in [2⁻¹⁶, 2⁶⁴]. An unusable stratum or zero total area withholds the estimates, and a positive-area singleton withholds uncertainty.',
+    interpretation: {
+      summary:
+        'Each confusion cell estimates a share of total area. Reference rows sum to class proportions and the diagonal sums to overall accuracy.',
+      cautions: [
+        {text: 'Clustered and unequal-probability samples require a different variance estimator.'},
+        {
+          text: 'At the shape caps, scratch is about 1.02 MiB and a dispatch uses at most seven storage bindings.'
+        }
+      ]
+    },
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['measure', 'summarize'],
+    domains: ['remote-sensing', 'spatial-statistics'],
+    params: [
+      {
+        name: 'strata',
+        type: 'readonly GPUAreaAdjustedAccuracyStratum[]',
+        required: true,
+        description:
+          'Packed unweighted confusion matrix and optional agreement evidence per stratum.'
+      },
+      {
+        name: 'mappedAreas',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'External area per stratum in one unit. Zero area requires an empty stratum.'
+      },
+      {
+        name: 'output',
+        type: 'GPUAreaAdjustedAccuracyOutput',
+        required: true,
+        description: 'Caller-owned exact-length estimate, validity and status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'areaProportions',
+        type: "GraphDataView<'float32'>",
+        description: 'Joint area proportions with reference rows and mapped columns.'
+      },
+      {
+        name: 'classProportions',
+        type: "GraphDataView<'float32x4'>",
+        description: 'Per reference class: proportion, standard error and lower and upper bounds.'
+      },
+      {
+        name: 'classAreas',
+        type: "GraphDataView<'float32x4'>",
+        description:
+          'Per reference class: area, standard error and bounds in the supplied area unit.'
+      },
+      {
+        name: 'overallAccuracy',
+        type: "GraphDataView<'float32x4'>",
+        description: 'Area share with matching labels, standard error and confidence bounds.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One word with separate flags for point estimates and uncertainty.'
+      },
+      {
+        name: 'status',
+        type: 'GPUAreaAdjustedAccuracyStatus',
+        description: 'Completeness, unusable stratum count, source loss and interval availability.'
+      }
+    ],
+    example: `import {GPUAreaAdjustedAccuracy} from '@luma-contributors/analysis/dataframe-analysis';
+
+// firstCounts, secondCounts: packed 2 × 2 unweighted confusion count views
+// mappedAreas: float32 view of the two areas in a common unit
+// output: caller-owned estimate, validity and status views
+graph.add(new GPUAreaAdjustedAccuracy({
+  strata: [
+    {classOrder: [17, 4], confusionMatrix: firstCounts},
+    {classOrder: [17, 4], confusionMatrix: secondCounts}
+  ],
+  mappedAreas,
+  output
+}));`,
+    preview: {
+      kind: 'classification',
+      seed: 9137,
+      caption: 'Weighted cells and class area intervals from two synthetic survey strata.'
+    },
+    related: ['bivariate-classification', 'ensemble-reliability'],
+    reference: 'api/gpu-dataframe-analysis',
+    maturity: 'experimental'
+  },
+  {
     id: 'variable-standardization',
     symbol: 'GPUVariableStandardization',
     kind: 'class',
@@ -670,6 +769,176 @@ parameters.write(getGPUCompositeScoreParameterValues({
     lensScenario: 'gpu-dataframe.composite-score',
     reference: 'api/gpu-dataframe-analysis',
     maturity: 'stable'
+  },
+  {
+    id: 'column-correlation',
+    symbol: 'GPUColumnCorrelation',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/dataframe-analysis',
+    title: 'Column Correlation',
+    summary: 'Computes Pearson correlations and valid observation counts for each pair of columns.',
+    explanation:
+      'Each pair uses its own common finite, unmasked rows, so the matrix can be indefinite. A constant column on that support or fewer than two common rows yields NaN. Subnormal normalized values and scatter terms can flush to zero.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['summarize', 'measure'],
+    domains: ['data-engineering', 'spatial-statistics'],
+    params: [
+      {
+        name: 'values',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Packed row-major values for 0–1,048,576 rows, within device binding limits.'
+      },
+      {
+        name: 'columnCount',
+        type: 'number',
+        required: true,
+        description: 'Number of columns, from 1 to 16.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional mask in the same layout as values. Zero excludes the cell.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'correlation',
+        type: "GraphDataView<'float32'>",
+        description: 'Square row-major Pearson matrix. Undefined entries are NaN.'
+      },
+      {
+        name: 'pairCounts',
+        type: "GraphDataView<'uint32'>",
+        description: 'Exact count of common valid rows for each pair, including undefined entries.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for each defined coefficient, zero otherwise.'
+      }
+    ],
+    example: `import {GPUColumnCorrelation} from '@luma-contributors/analysis/dataframe-analysis';
+
+// values and mask hold four cells per row; each output view holds 16 entries.
+graph.add(new GPUColumnCorrelation({
+  values, columnCount: 4, mask,
+  output: {correlation, pairCounts, validity}
+}));`,
+    preview: {
+      kind: 'raster',
+      seed: 9122,
+      caption: 'Synthetic column pairs with different valid rows and one constant column.'
+    },
+    related: ['column-pca', 'column-profile'],
+    reference: 'api/gpu-dataframe-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'column-pca',
+    symbol: 'GPUColumnPCA',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/dataframe-analysis',
+    title: 'Column Principal Components',
+    summary: 'Fits covariance PCA on complete rows and returns scores aligned to the input table.',
+    explanation:
+      'A row participates when all its cells are finite and unmasked. Covariance and selected eigenvalues must fit float32, and centering uses fixed-point totals. Check fit completeness before using scores because extreme variance ratios can leave a finite iterate uncertified.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['summarize', 'measure'],
+    domains: ['data-engineering', 'spatial-statistics'],
+    params: [
+      {
+        name: 'values',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Packed row-major values for 0–1,048,576 rows, within device binding limits.'
+      },
+      {
+        name: 'columnCount',
+        type: 'number',
+        required: true,
+        description: 'Number of columns, from 1 to 16.'
+      },
+      {
+        name: 'componentCount',
+        type: 'number',
+        required: true,
+        description: 'Number of leading components, from 1 to columnCount.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional cell mask. A zero in any column excludes the row.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '24',
+        description: 'Maximum number of cyclic Jacobi sweeps, from 0 to 32.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'covariance',
+        type: "GraphDataView<'float32'>",
+        description: 'Symmetric row-major complete-case sample covariance.'
+      },
+      {
+        name: 'mean',
+        type: "GraphDataView<'float32'>",
+        description: 'Mean for each column over the complete rows.'
+      },
+      {
+        name: 'eigenvalues / explainedVarianceRatio',
+        type: "GraphDataView<'float32'>",
+        description:
+          'Leading variances and their fractions of the total. Ratios are zero if constant.'
+      },
+      {
+        name: 'loadings',
+        type: "GraphDataView<'float32'>",
+        description: 'Unit eigenvectors in component-major order.'
+      },
+      {
+        name: 'scores',
+        type: "GraphDataView<'float32' | 'float32x2' | 'float32x3' | 'float32x4'>",
+        description: 'Row-aligned projections. Excluded rows carry NaN scores.'
+      },
+      {
+        name: 'validity / sourceRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'A usable-row flag and a zero-based source index for every row.'
+      },
+      {
+        name: 'validCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'One word counting the rows complete across all input columns.'
+      },
+      {
+        name: 'status',
+        type: 'GPUColumnPCAStatus',
+        description: 'Scalar fit validity, certificate, convergence, sweep count and limit flag.'
+      }
+    ],
+    example: `import {GPUColumnPCA} from '@luma-contributors/analysis/dataframe-analysis';
+
+// values: four float32 cells per row. scores: a float32x2 view with one slot per row.
+// The remaining names are caller-owned fit, row and scalar status destinations.
+graph.add(new GPUColumnPCA({
+  values, columnCount: 4, componentCount: 2, mask,
+  output: {
+    covariance, mean, eigenvalues, loadings, explainedVarianceRatio,
+    scores, validity, sourceRows, validCount, status
+  }
+}));`,
+    preview: {
+      kind: 'raster',
+      seed: 9123,
+      caption: 'Component scores by source row. Blank slots mark excluded observations.'
+    },
+    related: ['column-correlation', 'composite-score', 'k-means-clustering'],
+    reference: 'api/gpu-dataframe-analysis',
+    maturity: 'experimental'
   },
   {
     id: 'pareto-ranking',
@@ -1157,6 +1426,135 @@ graph.add(new GPUGroupStatistics({
     maturity: 'stable'
   },
   {
+    id: 'minimum-count-suppression',
+    symbol: 'GPUMinimumCountSuppression',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/dataframe-analysis',
+    title: 'Minimum-count suppression',
+    summary: 'Publishes grouped values that meet a minimum distinct-person count.',
+    explanation:
+      'Gate a resident flow or cell aggregate before release or before drawing dots. Repeated contributions from one person count once per group, and a count equal to the threshold passes. The output carries separate states for absent, invalid, suppressed and published values.',
+    interpretation: {
+      summary:
+        'Read validity alongside the released value. A published zero remains valid, and the other three states carry zero payloads.',
+      cautions: [
+        {
+          text: 'Align group rows to the current source table and match its contribution eligibility.'
+        },
+        {
+          text: 'At most 16,777,216 contribution rows and 16,777,216 group rows. Each packed view and transient must fit the device storage binding limit. The largest shaders use eight storage bindings.'
+        },
+        {
+          text: 'The unsigned threshold can range from 1 to 4,294,967,295. A zero threshold or malformed included contribution invalidates all present rows.'
+        },
+        {
+          text: 'Only exact retained rows may publish after final truncation with the opt-in policy. Whole-table completeness remains clear, and pair, candidate or sum loss still invalidates the present rows.'
+        },
+        {
+          text: 'This rule covers primary suppression. Noise, sensitivity bounds, complementary suppression and formal privacy accounting remain open.'
+        }
+      ]
+    },
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['summarize'],
+    domains: ['data-engineering'],
+    params: [
+      {
+        name: 'values',
+        type: "GraphDataView<'float32' | 'uint32' | 'uint32x2'>",
+        required: true,
+        description: 'Packed aggregate value per group, including any compact tail.'
+      },
+      {
+        name: 'groupRows',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Current zero-based group row per contribution.'
+      },
+      {
+        name: 'personIds',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Stable person ID per contribution. The word 0xffffffff is reserved.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'Nonzero includes the contribution. Match source eligibility.'
+      },
+      {
+        name: 'aggregateValidity',
+        type: "GraphDataView<'uint32'>",
+        description: 'Per-group validity. Zero marks an invalid aggregate.'
+      },
+      {
+        name: 'sourceStatus',
+        type: 'GPUMinimumCountSuppressionSourceStatus',
+        description: 'Compact live count and completeness or loss evidence from the producer.'
+      },
+      {
+        name: 'sourceOverflowPolicy',
+        type: "'withhold' | 'retain-exact-rows'",
+        default: 'withhold',
+        description: 'Can retain exact rows after final truncation with the required loss evidence.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'One mutable word packed by getGPUMinimumCountSuppressionParameters.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'values',
+        type: "GraphDataView<'float32' | 'uint32' | 'uint32x2'>",
+        description: 'Same format and group order as the input. Withheld rows receive zero.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for each published value, including a genuine zero.'
+      },
+      {
+        name: 'rowStatus',
+        type: "GraphDataView<'uint32'>",
+        description: 'Per group. 0 absent, 1 invalid, 2 suppressed, 3 published.'
+      },
+      {
+        name: 'status',
+        type: "GPUMinimumCountSuppressionOutput['status']",
+        description: 'Scalar complete, invalidCount and optional source overflow.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {GPUMinimumCountSuppression} from '@luma-contributors/analysis/dataframe-analysis';
+
+// Group rows, person IDs and eligibility align with values for this submission.
+const threshold = new GPUParameterBuffer(device, {
+  id: 'publication-threshold', format: 'uint32', length: 1
+});
+const publication = new GPUMinimumCountSuppression({
+  values, groupRows, personIds, mask, aggregateValidity, geometryMask, sourceStatus,
+  parameters: threshold.importToGraph(graph), output
+});
+graph.add(publication);
+const submit = publication.createRecordedSubmission(graph.compile(), threshold);
+const record = submit({
+  minimumPersonCount: 3,
+  encodeOptions: {parameters: undefined},
+  record: {id: 'public-table', domains: ['dataframe-analysis']}
+});`,
+    preview: {
+      kind: 'classification',
+      seed: 9129,
+      caption: 'Synthetic groups show their publication states and released values.'
+    },
+    related: ['group-statistics', 'flow-aggregation', 'dot-density'],
+    reference: 'api/gpu-dataframe-analysis',
+    maturity: 'experimental'
+  },
+  {
     id: 'progressive-aggregation',
     symbol: 'GPUProgressiveAggregation',
     kind: 'class',
@@ -1401,6 +1799,213 @@ graph.add(new GPUPermutationImportance({
       caption: 'Illustrative linear model. Within-block shuffling preserves the Block feature.'
     },
     related: ['composite-score', 'variable-standardization'],
+    reference: 'api/gpu-dataframe-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'classification-agreement',
+    symbol: 'GPUClassificationAgreement',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/dataframe-analysis',
+    title: 'Classification Agreement',
+    summary: 'Compares shared class labels and reports a confusion matrix and agreement scores.',
+    explanation:
+      'Pair label columns by row or compare packed, co-registered label bands with identity calibration. Up to 64 classes and 16,777,216 pairs fit subject to device limits. Positive sample weights span [2⁻³², 2³²], with float32 sums and scores and explicit validity for zero denominators.',
+    dataTypes: {input: ['table', 'raster', 'terrain'], output: ['table']},
+    useCases: ['measure', 'summarize'],
+    domains: ['data-engineering', 'remote-sensing'],
+    params: [
+      {
+        name: 'classOrder',
+        type: 'readonly number[]',
+        required: true,
+        description: 'One to 64 unique integer labels, in output order.'
+      },
+      {
+        name: 'columns',
+        type: "GPUClassificationAgreementProps['columns']",
+        description: 'Paired packed label columns with optional masks. Choose this or rasterPair.'
+      },
+      {
+        name: 'rasterPair',
+        type: "GPUClassificationAgreementProps['rasterPair']",
+        description: 'Two packed label bands on a shared grid. Choose this or columns.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional shared row filter. Nonzero rows are eligible.'
+      },
+      {
+        name: 'weights',
+        type: "GraphDataView<'float32'>",
+        description: 'Positive weights in [2⁻³², 2³²]. Zero excludes a pair. Omit for unit mass.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'confusionMatrix',
+        type: "GraphDataView<'float32'>",
+        description: 'Reference rows by prediction columns, both in classOrder.'
+      },
+      {
+        name: 'support',
+        type: "GraphDataView<'float32'>",
+        description: 'Reference weight summed per class.'
+      },
+      {
+        name: 'precision, recall, f1, intersectionOverUnion',
+        type: "GraphDataView<'float32'>",
+        description: 'One value per class in each view. Zero when undefined.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'Per-class bit flags marking which scores have valid denominators.'
+      },
+      {
+        name: 'overallAccuracy, kappa',
+        type: "GraphDataView<'float32'>",
+        description: 'One scalar per view. Kappa is zero when undefined.'
+      },
+      {
+        name: 'status',
+        type: 'GPUClassificationAgreementStatus',
+        description: 'Accepted and invalid row counts, completeness and global score code.'
+      }
+    ],
+    example: `import {GPUClassificationAgreement} from '@luma-contributors/analysis/dataframe-analysis';
+
+// Labels, weights and the caller-owned output use packed views on graph.
+graph.add(new GPUClassificationAgreement({
+  classOrder: [17, 4, 92],
+  columns: {
+    referenceLabels: {values: referenceLabels},
+    predictedLabels: {values: predictedLabels}
+  },
+  weights,
+  output
+}));`,
+    preview: {
+      kind: 'raster',
+      seed: 9174,
+      caption: 'Synthetic pairs. Rows are reference classes and columns are predictions.'
+    },
+    related: ['region-partition-evaluation', 'raster-embedding-few-shot-classifier'],
+    reference: 'api/gpu-dataframe-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'forest-training',
+    symbol: 'GPUForestTraining',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/dataframe-analysis',
+    title: 'Histogram Forest Training',
+    summary:
+      'Fits a bagged classification forest on fixed feature bins and writes a resident inference model.',
+    explanation:
+      'Train with supplied bootstrap rows or seed words, using exact Gini split search and learned missing directions. The limits are 1,048,576 rows, 32 features, 32 bins plus missing, 32 classes, 64 trees, 2,048 draws per tree and depth 8. The dense frontier is limited to 4,194,304 uint32 words and device storage limits also apply.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['model', 'classify'],
+    domains: ['data-engineering'],
+    params: [
+      {
+        name: 'featureBins',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Feature-major bin IDs. Codes at or above binCount are missing.'
+      },
+      {
+        name: 'binEdges',
+        type: "GraphDataView<'float32'>",
+        description: 'Optional lower-inclusive boundaries per feature for inference on raw values.'
+      },
+      {
+        name: 'labels',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'One zero-based class index per training row.'
+      },
+      {
+        name: 'bootstrapRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Tree-major row draws. Repeated draws count. Supply these or seed words.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'uint32'>",
+        description: 'Two Philox key words for seeded draws. Omit with explicit bootstrap rows.'
+      },
+      {
+        name: 'rowCount',
+        type: 'number',
+        required: true,
+        description: 'Training rows, from 1 to 1,048,576.'
+      },
+      {
+        name: 'featureCount',
+        type: 'number',
+        required: true,
+        description: 'Binned input features, from 1 to 32.'
+      },
+      {
+        name: 'maximumDepth',
+        type: 'number',
+        required: true,
+        description: 'Maximum split depth, from 0 to 8.'
+      }
+    ],
+    moreRequired: ['binCount', 'outputCount', 'treeCount', 'bootstrapRowCount'],
+    outputs: [
+      {
+        name: 'nodes',
+        type: "GraphDataView<'uint32'>",
+        description: 'Six inference words per reserved heap slot.'
+      },
+      {
+        name: 'trees',
+        type: "GraphDataView<'uint32'>",
+        description: 'Four words per tree. A rejected draw empties its tree range.'
+      },
+      {
+        name: 'leafValues',
+        type: "GraphDataView<'float32'>",
+        description: 'Class probabilities in node-major order.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Inference multiplier and base scores, one plus the class count.'
+      },
+      {
+        name: 'status',
+        type: 'GPUForestTrainingOutput status',
+        description: 'One uint32 per field, complete and invalidCount.'
+      }
+    ],
+    example: `import {GPUForestInference, GPUForestTraining} from '@luma-contributors/analysis/dataframe-analysis';
+
+// All views belong to graph. Allocate 120 node slots, eight tree records,
+// 240 leaf values, three inference parameters and one word per status field.
+const modelViews = {nodes, trees, leafValues, parameters: inferenceParameters};
+const trainer = new GPUForestTraining({
+  rowCount: 512, featureCount: 4, binCount: 16, outputCount: 2,
+  treeCount: 8, maximumDepth: 3, bootstrapRowCount: 512,
+  featureBins, labels, bootstrapRows,
+  output: {...modelViews, status: {complete, invalidCount}}
+});
+graph.add(trainer);
+graph.add(new GPUForestInference({
+  ...modelViews, model: trainer.model, rowCount: queryRowCount,
+  featureLayout: 'feature-major', features: queryBins,
+  output: {predictions, validity}
+}));`,
+    preview: {
+      kind: 'classification',
+      seed: 9129,
+      caption: 'Synthetic training labels on the left, forest predictions on the right.'
+    },
+    related: ['permutation-importance', 'group-statistics'],
     reference: 'api/gpu-dataframe-analysis',
     maturity: 'experimental'
   },
@@ -2667,7 +3272,8 @@ graph.add(new GPUKeyLookup({
     kind: 'class',
     importPath: '@luma-contributors/analysis/dataframe-analysis',
     title: 'Ordered As-of Join',
-    summary: 'Finds the latest eligible right timestamp at or before each left timestamp on the GPU.',
+    summary:
+      'Finds the latest eligible right timestamp at or before each left timestamp on the GPU.',
     explanation:
       'Use shared-unit float32 ticks or signed Int64 words, with optional groups and inclusive tolerance. Sort eligible right times within each group; the last eligible duplicate wins. Keep each side within 2,147,483,616 rows and device buffer and binding limits.',
     dataTypes: {input: ['table'], output: ['table']},
@@ -2762,6 +3368,385 @@ tolerance.write(getGPUAsOfJoinParameterValues(2));`,
       caption: 'Links connect lower query dots to earlier or equal upper timestamps.'
     },
     related: ['key-join', 'time-window-filter'],
+    reference: 'api/gpu-dataframe-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'embedding-mixture',
+    symbol: 'GPUEmbeddingMixture',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/dataframe-analysis',
+    title: 'Diagonal Gaussian Mixture',
+    summary:
+      'Fits a diagonal Gaussian mixture to embedding rows and reports labels and component probabilities.',
+    explanation:
+      'Start from caller-supplied component weights, means and variances. Each usable embedding gets a label and posterior probabilities, and the fitted model is available for reuse.',
+    interpretation: {
+      summary:
+        'Inspect how strongly each embedding belongs to the fitted components and whether the fit converged within its update budget.',
+      cautions: [
+        {text: 'The fit is local to one supplied diagonal model and uses float32 arithmetic.'},
+        {text: 'At most 65,536 rows, 128 dimensions, 16 components and 64 updates are allowed.'},
+        {text: 'Rows × dimensions × components must stay within 16,777,216 terms per sweep.'},
+        {
+          text: 'The longest declaration has 648 command nodes. Views and scratch must fit device limits.'
+        },
+        {
+          text: 'Initial means and usable values have magnitude at most 2^30. Initial weights are zero or in [2^-120, 1], with at least one positive weight.'
+        },
+        {
+          text: 'Regularization ranges from 2^-32 to 2^60 in squared feature units. Zero tolerance disables early stopping.'
+        },
+        {
+          text: 'Valid budget exits can be unconverged. Components at or below 2^-24 effective mass retain their mean and variance and receive zero weight on update.'
+        },
+        {text: 'Masked and invalid rows have a missing label and all-zero responsibilities.'},
+        {text: 'In extreme tails, distinct scores within float32 spacing can be unresolved.'}
+      ]
+    },
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['find-patterns', 'model'],
+    domains: ['data-engineering', 'remote-sensing'],
+    params: [
+      {
+        name: 'rowCount',
+        type: 'number',
+        required: true,
+        description: 'Source rows, from 1 to 65,536.'
+      },
+      {
+        name: 'dimensions',
+        type: 'number',
+        required: true,
+        description: 'Embedding width, from 1 to 128.'
+      },
+      {
+        name: 'componentCount',
+        type: 'number',
+        required: true,
+        description: 'Components, from 1 to 16.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '16',
+        description: 'EM updates, from 0 to 64. Zero evaluates only the supplied model.'
+      },
+      {
+        name: 'vectors',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Packed row-major values, each with magnitude at most 2^30.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'One word per row. Zero skips the row before numeric validation.'
+      },
+      {
+        name: 'initialVariance',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Component-major diagonal variances in [2^-32, 2^63].'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Two runtime values, regularization and mean log-likelihood tolerance.'
+      }
+    ],
+    moreRequired: ['initialWeights', 'initialMeans', 'output'],
+    outputs: [
+      {
+        name: 'labels',
+        type: "GraphDataView<'uint32'>",
+        description: 'Best component per row, or 0xffffffff when missing.'
+      },
+      {
+        name: 'responsibilities',
+        type: "GraphDataView<'float32'>",
+        description: 'Posterior probabilities, indexed by row then component.'
+      },
+      {
+        name: 'weights',
+        type: "GraphDataView<'float32'>",
+        description: 'Fitted weights in supplied component order.'
+      },
+      {
+        name: 'means',
+        type: "GraphDataView<'float32'>",
+        description: 'Fitted means, indexed by component then dimension.'
+      },
+      {
+        name: 'variance',
+        type: "GraphDataView<'float32'>",
+        description: 'Fitted diagonal variances, in the same layout as means.'
+      },
+      {
+        name: 'logLikelihood',
+        type: "GraphDataView<'float32'>",
+        description: 'Total natural log likelihood over usable rows.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One word for a usable model.'
+      },
+      {
+        name: 'status',
+        type: 'GPUEmbeddingMixtureStatus',
+        description: 'Scalar invalid rows, empty components and stopping diagnostics.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {GPUEmbeddingMixture, getGPUEmbeddingMixtureParameterValues} from '@luma-contributors/analysis/dataframe-analysis';
+
+// Prepare two-dimensional vectors and two initial components as packed views.
+// Allocate separate output views, including one-word validity and five status fields.
+const settings = new GPUParameterBuffer(device, {
+  id: 'mixture-settings', format: 'float32', length: 2,
+  values: getGPUEmbeddingMixtureParameterValues({regularization: 0.125, tolerance: 1e-4})
+});
+graph.add(new GPUEmbeddingMixture({
+  rowCount: vectors.length / 2, dimensions: 2, componentCount: 2, maximumIterations: 3,
+  vectors, mask, initialWeights, initialMeans, initialVariance,
+  parameters: settings.importToGraph(graph), output
+}));`,
+    preview: {
+      kind: 'point-clusters',
+      seed: 8313,
+      caption: 'Color shows the probability of component 1 for each synthetic embedding.'
+    },
+    related: ['raster-embedding-kmeans', 'raster-embedding-covariance'],
+    reference: 'api/gpu-dataframe-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'partition-windows',
+    symbol: 'GPUPartitionWindows',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/dataframe-analysis',
+    title: 'Ordered Partition Windows',
+    summary:
+      'Adds rank, lag, lead and inclusive running totals to unsorted rows in their original order.',
+    explanation:
+      'Use a packed table of up to 1,048,576 rows with float32 observations and float32 or signed Int64 times. Totals use an inclusive ROWS frame with up to 20 merge passes and two 44-byte-per-row prefix buffers. Each dispatch uses at most eight storage bindings, subject to device limits.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['summarize', 'relate'],
+    domains: ['data-engineering'],
+    params: [
+      {
+        name: 'partitionIds',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Partition ID per row. The 0xffffffff sentinel forms the null partition.'
+      },
+      {
+        name: 'timestamps',
+        type: "GraphDataView<'float32' | 'uint32x2'>",
+        required: true,
+        description: 'Relative ticks or signed Int64 words, low word first. Nulls sort last.'
+      },
+      {
+        name: 'values',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'One observation per original row. Nonfinite values become null.'
+      },
+      {
+        name: 'timestampValidity',
+        type: "GraphDataView<'uint32'>",
+        description: 'Zero marks a null time. Null times within a partition share a rank.'
+      },
+      {
+        name: 'observationValidity',
+        type: "GraphDataView<'uint32'>",
+        description: 'Zero marks a null observation and preserves its offset position.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'uint32'>",
+        default: '[1, 1]',
+        description: 'Two words for lagOffset and leadOffset. Zero selects the current row.'
+      },
+      {
+        name: 'temporalContext',
+        type: 'GPUTemporalContext',
+        description: 'Time-axis metadata compatible with the timestamp encoding.'
+      }
+    ],
+    moreRequired: ['output'],
+    outputs: [
+      {
+        name: 'rank',
+        type: "GraphDataView<'uint32'>",
+        description: 'One-based timestamp rank with gaps within each partition.'
+      },
+      {
+        name: 'lag',
+        type: "GraphDataView<'float32'>",
+        description: 'Earlier observation. Ties follow original row order. NaN for nulls.'
+      },
+      {
+        name: 'lead',
+        type: "GraphDataView<'float32'>",
+        description: 'Later observation. Ties follow original row order. NaN for nulls.'
+      },
+      {
+        name: 'sum',
+        type: "GraphDataView<'float32'>",
+        description: 'Exact prefix rounded once. NaN for all-null prefixes, infinity on overflow.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32x3'>",
+        description: 'One for a finite result and zero otherwise, in lag, lead, sum order.'
+      },
+      {
+        name: 'status.count',
+        type: "GraphDataView<'uint32'>",
+        description: 'One word containing the number of original rows, including nulls.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {GPUPartitionWindows, getGPUPartitionWindowParameterValues} from '@luma-contributors/analysis/dataframe-analysis';
+
+const offsets = new GPUParameterBuffer(device, {id: 'window-offsets', format: 'uint32', length: 2});
+graph.add(new GPUPartitionWindows({
+  partitionIds, timestamps, values,
+  parameters: offsets.importToGraph(graph),
+  output: {rank, lag, lead, sum, validity, status: {count}}
+}));
+offsets.write(getGPUPartitionWindowParameterValues(1, 2));`,
+    preview: {
+      kind: 'time-series',
+      seed: 9113,
+      caption: 'Synthetic rows in input order. Muted bars show inputs. Dots show lag and lead.'
+    },
+    related: ['as-of-join', 'streaming-window', 'time-window-filter'],
+    reference: 'api/gpu-dataframe-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'interval-overlap',
+    symbol: 'GPUIntervalOverlapJoin',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/dataframe-analysis',
+    title: 'Exact-Time Interval Overlap Join',
+    summary:
+      'Pairs overlapping half-open signed Int64 intervals from two unsorted tables on the GPU.',
+    explanation:
+      'Use two endpoints per row in a shared time unit and epoch. Each side can hold up to 16,777,215 rows, with up to 1,073,741,823 pair slots subject to device buffer and binding limits. Short outputs retain a deterministic prefix and requiredCount saturates at 0xffffffff.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['relate'],
+    domains: ['data-engineering'],
+    params: [
+      {
+        name: 'leftStarts',
+        type: "GraphDataView<'uint32x2'>",
+        required: true,
+        description: 'Inclusive left starts as signed Int64 words, low word first.'
+      },
+      {
+        name: 'leftEnds',
+        type: "GraphDataView<'uint32x2'>",
+        required: true,
+        description: 'Exclusive left ends in the same layout and row order as leftStarts.'
+      },
+      {
+        name: 'rightStarts',
+        type: "GraphDataView<'uint32x2'>",
+        required: true,
+        description: 'Inclusive right starts with the same encoding, unit and epoch.'
+      },
+      {
+        name: 'rightEnds',
+        type: "GraphDataView<'uint32x2'>",
+        required: true,
+        description: 'Exclusive right ends in the same layout and row order as rightStarts.'
+      },
+      {
+        name: 'leftMask',
+        type: "GraphDataView<'uint32'>",
+        description: 'Zero excludes a left row, including a row with a missing endpoint.'
+      },
+      {
+        name: 'rightMask',
+        type: "GraphDataView<'uint32'>",
+        description: 'Zero excludes a right row, including a row with a missing endpoint.'
+      },
+      {
+        name: 'leftSourceIds',
+        type: "GraphDataView<'uint32'>",
+        description: 'Opaque left identities. Supply with output.leftIds.'
+      },
+      {
+        name: 'rightSourceIds',
+        type: "GraphDataView<'uint32'>",
+        description: 'Opaque right identities. Supply with output.rightIds.'
+      }
+    ],
+    moreRequired: ['output'],
+    outputs: [
+      {
+        name: 'leftRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Original left row per pair, valid below status.count.'
+      },
+      {
+        name: 'rightRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Original right row per pair, with capacity matching leftRows.'
+      },
+      {
+        name: 'leftIds',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional left source identity per pair.'
+      },
+      {
+        name: 'rightIds',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional right source identity per pair.'
+      },
+      {
+        name: 'status.count',
+        type: "GraphDataView<'uint32'>",
+        description: 'Number of pairs written. Capacity zero still counts eligible pairs.'
+      },
+      {
+        name: 'status.requiredCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Eligible pair count before truncation, capped at 0xffffffff.'
+      },
+      {
+        name: 'status.overflow, status.complete',
+        type: "GraphDataView<'uint32'>",
+        description: 'Flags for insufficient capacity and full output, respectively.'
+      },
+      {
+        name: 'status.maskedCount, status.emptyCount, status.invalidCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Counts of masked, zero-length and reversed rows across both tables.'
+      }
+    ],
+    example: `import {GPUIntervalOverlapJoin} from '@luma-contributors/analysis/dataframe-analysis';
+
+// Endpoints are uint32x2 views. Masks skip rows with missing endpoints.
+// Pair views share a capacity, and each status view is one uint32 row.
+graph.add(new GPUIntervalOverlapJoin({
+  leftStarts, leftEnds, rightStarts, rightEnds, leftMask, rightMask,
+  output: {
+    leftRows, rightRows,
+    status: {count, requiredCount, overflow, complete, maskedCount, emptyCount, invalidCount}
+  }
+}));`,
+    preview: {
+      kind: 'time-series',
+      seed: 9112,
+      caption: 'Links pair upper and lower intervals at the midpoint of their shared ticks.'
+    },
+    related: ['as-of-join', 'key-join', 'time-window-filter'],
     reference: 'api/gpu-dataframe-analysis',
     maturity: 'experimental'
   },
@@ -3153,6 +4138,263 @@ buckets.write(getGPUTemporalReductionParameterValues(originTime, 3600));`,
     lensScenario: 'gpu-dataframe.temporal-reduction',
     reference: 'api/gpu-dataframe-analysis',
     maturity: 'stable'
+  },
+  {
+    id: 'station-stack',
+    symbol: 'addStationStackRecipe',
+    kind: 'recipe',
+    importPath: '@luma-contributors/analysis/raster-analysis',
+    title: 'Station time-series stack',
+    summary: 'Bins exact-time station readings and optionally rolls and projects the dense result.',
+    explanation:
+      'Caller-assigned ordinals set station order and fixed periods are half-open. Empty bins stay missing, and trailing windows require every period. All views are single bindings, with 12 scratch bytes per bin for the mean or separate 8-byte-per-row and 8-byte-per-bin bindings plus an occupancy scan for endpoints.',
+    interpretation: {
+      summary:
+        'Each station-period slot has a value, validity flag and accepted observation count.',
+      cautions: [
+        {text: 'Duplicate means quantize by bin magnitude and count.'},
+        {
+          text: 'Rolling uses a signed 96-bit sum and rounds the retained mean once. Above a nonzero exponent span of 63, each sample can round by up to half the accumulator unit.'
+        },
+        {text: 'Co-bound output ranges must meet device alignment and storage access rules.'}
+      ]
+    },
+    dataTypes: {input: ['time-series', 'table'], output: ['time-series', 'table']},
+    useCases: ['transform', 'summarize'],
+    domains: ['data-engineering'],
+    params: [
+      {
+        name: 'stationIds',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'One zero-based station ordinal per observation.'
+      },
+      {
+        name: 'stationCount',
+        type: 'number',
+        required: true,
+        description: 'Declared stations, at least one, including stations with no readings.'
+      },
+      {
+        name: 'timestamps',
+        type: "GraphDataView<'uint32x2'>",
+        required: true,
+        description: 'Signed Int64 Unix-epoch ticks, low word then high word.'
+      },
+      {
+        name: 'values',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'One reading per row. Selected nonfinite readings are rejected.'
+      },
+      {
+        name: 'periodAxis',
+        type: 'GPUPeriodIndexFixedPeriods',
+        required: true,
+        description: 'Fixed half-open periods with exact positive width below 2^63 ticks.'
+      },
+      {
+        name: 'duplicateObservations',
+        type: "'mean' | 'first' | 'last'",
+        default: "'mean'",
+        description: 'Per-bin fixed-point mean, or exact-time endpoint with lowest-row ties.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'Nonzero selects a row. Masked rows contribute zero to invalidCount.'
+      },
+      {
+        name: 'rollingMean',
+        type: 'GPUStationStackRollingMean',
+        description: 'Full windows of 1–128 periods, with at most 256 periods on the axis.'
+      }
+    ],
+    moreRequired: ['temporalContext', 'output'],
+    outputs: [
+      {
+        name: 'contributors',
+        type: "GPUStationStackResult['contributors']",
+        description: 'Contributors added to the graph in declaration order.'
+      },
+      {
+        name: 'outputs',
+        type: "GPUStationStackResult['outputs']",
+        description:
+          'Dense values, validity and counts, source slots, and optional rolling results.'
+      },
+      {
+        name: 'intermediates',
+        type: "GPUStationStackResult['intermediates']",
+        description: 'Graph-owned period index per source row.'
+      },
+      {
+        name: 'status',
+        type: "GPUStationStackResult['status']",
+        description: 'Row-mapper invalid count for rejected selected observations.'
+      }
+    ],
+    example: `import {addStationStackRecipe} from '@luma-contributors/analysis/raster-analysis';
+
+// Views are allocated on graph for two stations and 24 periods.
+const stack = addStationStackRecipe(graph, {
+  stationIds, timestamps, values, stationCount: 2,
+  temporalContext: {
+    encoding: 'int64-words', unit: 'second', epoch: 'unix', axis: {kind: 'irregular'}
+  },
+  periodAxis: {kind: 'fixed', origin: 0n, width: 3600n, count: 24},
+  output: {values: denseValues, validity, validCount, rowSlots, status: {invalidCount}},
+  rollingMean: {
+    windowLength: 3, values: rollingValues,
+    rows: {values: rowMeans, validity: rowMeanValidity}
+  }
+});`,
+    preview: {
+      kind: 'time-series',
+      caption: 'Binned synthetic readings above, trailing means below.'
+    },
+    related: ['period-index', 'value-cube', 'rolling-mean', 'station-stack-to-rows'],
+    reference: 'api/gpu-raster/raster-time-series',
+    maturity: 'experimental'
+  },
+  {
+    id: 'station-stack-lag-difference',
+    symbol: 'GPUStationStackLagDifference',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/dataframe-analysis',
+    title: 'Station lag and difference',
+    summary: 'Finds each station’s earlier value and subtracts it from the current value.',
+    explanation:
+      'Lag counts periods, including gaps, within each station. Packed views fit single bindings. A lag equal to the period count is all missing, and a missing or overflowing difference has validity zero even when the lag is usable.',
+    dataTypes: {input: ['time-series', 'table'], output: ['time-series', 'table']},
+    useCases: ['detect-change', 'transform'],
+    domains: ['data-engineering'],
+    params: [
+      {
+        name: 'stationCount',
+        type: 'number',
+        required: true,
+        description: 'Number of contiguous station series, at least one.'
+      },
+      {
+        name: 'periodCount',
+        type: 'number',
+        required: true,
+        description: 'Periods per station, at least one.'
+      },
+      {
+        name: 'values',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Packed station-major values, stationCount × periodCount rows.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'One lag word in periods. Use the packer for the range [1, periodCount].'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional packed dense mask aligned with values.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'lag',
+        type: "GraphDataView<'float32'>",
+        description: 'Earlier value within the station, or NaN.'
+      },
+      {
+        name: 'difference',
+        type: "GraphDataView<'float32'>",
+        description: 'Current minus lag, or NaN for missing inputs or float32 overflow.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One flag per difference. The lag can be usable on its own.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUStationStackLagDifference, getGPUStationStackLagParameterValues,
+  GPU_STATION_STACK_LAG_PARAMETER_LENGTH
+} from '@luma-contributors/analysis/dataframe-analysis';
+
+const parameters = new GPUParameterBuffer(device, {
+  id: 'station-lag', format: 'uint32', length: GPU_STATION_STACK_LAG_PARAMETER_LENGTH
+});
+// Allocate dense views for stationCount * periodCount on graph.
+graph.add(new GPUStationStackLagDifference({
+  stationCount, periodCount, values, mask,
+  parameters: parameters.importToGraph(graph),
+  output: {lag, difference, validity}
+}));
+parameters.write(getGPUStationStackLagParameterValues(2, periodCount));`,
+    preview: {kind: 'time-series', caption: 'Period differences in the lower panel.'},
+    related: ['station-stack', 'station-stack-to-rows', 'rolling-mean'],
+    reference: 'api/gpu-dataframe-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'station-stack-to-rows',
+    symbol: 'GPUStationStackToRows',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/dataframe-analysis',
+    title: 'Station stack to source rows',
+    summary: 'Projects one dense station-stack result back to the original observation order.',
+    explanation:
+      'Use the source-row slot map from the station stack. Duplicates read the same result, and masked, nonfinite or out-of-range results produce NaN and validity zero. All views use single packed bindings.',
+    dataTypes: {input: ['time-series', 'table'], output: ['table']},
+    useCases: ['transform'],
+    domains: ['data-engineering'],
+    params: [
+      {
+        name: 'values',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'One packed dense result aligned with the station periods.'
+      },
+      {
+        name: 'rowSlots',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'One dense slot index per original row, with 0xffffffff for excluded rows.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional dense validity mask. Zero excludes the slot.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'values',
+        type: "GraphDataView<'float32'>",
+        description: 'One projected value per original row.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One validity flag per original row.'
+      }
+    ],
+    example: `import {GPUStationStackToRows} from '@luma-contributors/analysis/dataframe-analysis';
+
+// rowSlots comes from stack.outputs. Allocate rowValues and rowValidity per source row.
+graph.add(new GPUStationStackToRows({
+  values: denseResult, mask: denseValidity, rowSlots,
+  output: {values: rowValues, validity: rowValidity}
+}));`,
+    preview: {
+      kind: 'time-series',
+      caption: 'A strip of results in the original observation order.'
+    },
+    related: ['station-stack', 'station-stack-lag-difference'],
+    reference: 'api/gpu-dataframe-analysis',
+    maturity: 'experimental'
   },
   {
     id: 'ripley-k',
@@ -4282,6 +5524,149 @@ graph.add(new GPUPointCloudNormalOrientation({
     maturity: 'experimental'
   },
   {
+    id: 'pointcloud-plane-segmentation',
+    symbol: 'GPUPointCloudPlaneSegmentation',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/pointcloud-analysis',
+    title: 'Point Cloud Plane Segmentation',
+    summary:
+      'Finds one supported plane in packed XYZ with seeded sampling, distance scoring and optional normal agreement.',
+    explanation:
+      'Extract candidates for a roof, facade or ground plane from a local Cartesian cloud. The highest-support sampled triangle supplies the plane, with residual sum of squares and proposal order breaking ties. Use the named GPUPointCloudPlaneSegmentationOperation form to wire graph values by name.',
+    interpretation: {
+      summary:
+        'Read validity before using the plane. The count gives the live prefix of ascending source rows. The full support is available even at zero output capacity.',
+      cautions: [
+        {
+          text: 'One infinite plane, with up to 131,072 input rows and output slots, and 1–256 proposals (128 by default). The largest shape tests 33,554,432 proposal-row pairs, with score and membership bindings up to 4 MiB each. Device binding limits apply.'
+        },
+        {
+          text: 'A finite proposal batch can miss a stronger plane. Float32 decisions can vary near cutoffs and near ties. Evaluate residuals relative to the sampled anchor and use a cutoff on the scale of those residuals.'
+        },
+        {
+          text: 'Use one linear unit on all XYZ axes. Rows with nonfinite positions or coordinate magnitude above 2^120 are excluded. Supplied normals require finite components and maximum magnitude in [2^-60, 2^120]. Nonzero normalStatus words exclude rows.'
+        },
+        {
+          text: 'The zero-degree angle checks exact proportionality of the triangle area direction and the row normal. Proposals with edge scale below 2^-60 or doubled area at most 10^-6 times the squared edge scale are degenerate.'
+        },
+        {
+          text: 'Outcome code 0 marks a valid plane, 1 marks degeneracy, 2 marks insufficient support and 3 marks invalid runtime parameters. The proposal-budget flags are independent.'
+        }
+      ]
+    },
+    dataTypes: {input: ['point-cloud'], output: ['table']},
+    useCases: ['classify', 'measure'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Packed local Cartesian XYZ in source order.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'One word per source row. Zero excludes the row.'
+      },
+      {
+        name: 'normals',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Source-aligned normals. Agreement ignores magnitude and orientation.'
+      },
+      {
+        name: 'normalStatus',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional row status from GPUPointCloudFeatures. Requires normals.'
+      },
+      {
+        name: 'distanceThreshold',
+        type: 'number',
+        default: '0.1',
+        description: 'Inclusive orthogonal distance cutoff in XYZ units, from 2^-60 to 2^24.'
+      },
+      {
+        name: 'maximumNormalAngleDegrees',
+        type: 'number',
+        default: '30',
+        description: 'Inclusive unoriented cutoff from 0 to 90 degrees. Requires normals when set.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '128',
+        description: 'Fixed proposal budget from 1 to 256.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'uint32'>",
+        description: 'Three packed uint32 words override the literal seed and cutoffs.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'sourceRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Ascending input row indices, up to the caller’s capacity.'
+      },
+      {
+        name: 'coefficients',
+        type: "GraphDataView<'float32x4'>",
+        description: 'Unit normal and offset in one row, or NaNs when invalid.'
+      },
+      {
+        name: 'anchor',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Sampled XYZ for reproducing orthogonal residuals.'
+      },
+      {
+        name: 'rootMeanSquareError',
+        type: "GraphDataView<'float32'>",
+        description: 'Anchored RMS residual over full support, or NaN when invalid.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for a usable plane, even when source rows overflow.'
+      },
+      {
+        name: 'status',
+        type: 'GPUPointCloudPlaneSegmentationStatus',
+        description: 'Written count, full support, overflow, proposal budget and outcome code.'
+      }
+    ],
+    example: `import {GPUPointCloudPlaneSegmentation} from '@luma-contributors/analysis/pointcloud-analysis';
+import {createTransientView} from '@luma.gl/graph/gpu-core';
+
+// positions is a packed float32x3 view of local XYZ.
+const word = (name: string) => createTransientView(graph, name, 'uint32', 1);
+graph.add(new GPUPointCloudPlaneSegmentation({
+  positions,
+  output: {
+    sourceRows: createTransientView(graph, 'inlier-rows', 'uint32', positions.length),
+    coefficients: createTransientView(graph, 'plane-coefficients', 'float32x4', 1),
+    anchor: createTransientView(graph, 'plane-anchor', 'float32x3', 1),
+    rootMeanSquareError: createTransientView(graph, 'plane-rms', 'float32', 1),
+    validity: word('validity'),
+    status: {
+      count: word('count'), requiredCount: word('required-count'), overflow: word('overflow'),
+      iterationCount: word('iteration-count'),
+      converged: word('converged'),
+      iterationLimitReached: word('iteration-limit-reached'),
+      approximation: word('approximation'),
+      code: word('code')
+    }
+  }
+}));`,
+    preview: {
+      kind: 'point-cloud',
+      caption: 'Highlighted inliers in a synthetic roof, wall and outlier cloud.'
+    },
+    related: ['pointcloud-features', 'pointcloud-neighborhoods', 'pointcloud-normal-orientation'],
+    reference: 'api/pointcloud-analysis',
+    maturity: 'experimental'
+  },
+  {
     id: 'pointcloud-statistical-filter',
     symbol: 'GPUPointCloudStatisticalFilter',
     kind: 'class',
@@ -4539,6 +5924,67 @@ graph.add(new GPUPointCloudVoxelMerge({
     maturity: 'stable'
   },
   {
+    id: 'las-point-cloud',
+    symbol: 'LASPointCloud',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/pointcloud-analysis',
+    title: 'LAS Point Cloud Views',
+    summary: 'Packs decoded LAS points and dimensions into local point-cloud storage views.',
+    explanation:
+      'Prepare one Cartesian LAS batch with common linear XYZ units and finite local float32 positions. Decode Arrow with fp64 or supply an already packed compatible mesh. Each column needs its own caller-owned view, and source rows are limited to 4,294,967,294.',
+    dataTypes: {input: ['point-cloud', 'table'], output: ['point-cloud', 'table']},
+    useCases: ['transform'],
+    domains: ['three-d', 'data-engineering'],
+    params: [
+      {
+        name: 'data',
+        type: "Extract<LASPointCloudSource, {data: object}>['data']",
+        description: 'Arrow POSITION is raw Int32 or scaled Float64, with optional LAS dimensions.'
+      },
+      {
+        name: 'loaderData',
+        type: "LASPointCloudSource['loaderData']",
+        description: 'Raw XYZ need positive scales and finite offsets. CRS metadata is checked.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'frame',
+        type: 'LASPointCloudFrame',
+        description: 'Binary64 XYZ origin, spatial context and units.'
+      },
+      {
+        name: 'data',
+        type: 'LASPointCloudData',
+        description: 'Packed local XYZ, source rows and available dimensions.'
+      },
+      {
+        name: 'gpsTimeEncoding',
+        type: "LASPointCloud['gpsTimeEncoding']",
+        description: 'Header encoding for GPS time stored as low and high uint32 words.'
+      }
+    ],
+    example: `import {LASColumnLoader} from '@loaders.gl/pointclouds/las/bundled';
+import {LASPointCloud} from '@luma-contributors/analysis/pointcloud-analysis';
+
+const source = LASColumnLoader.parseSync(bytes, {
+  las: {shape: 'arrow', fp64: true, columns: ['classification']}
+});
+const cloud = new LASPointCloud(source, {
+  spatialContext: {coordinateSpace: 'planar', metric: 'native',
+    units: 'meters', axisMetersPerUnit: [1, 1, 1]}
+});
+// Supply distinct packed STORAGE | COPY_DST views with cloud.pointCount rows.
+const views = cloud.addToGraph(graph, {positions, sourceRows, classifications});`,
+    preview: {
+      kind: 'terrain',
+      caption: 'Synthetic LAS returns feed a local GPU terrain and surface grid.'
+    },
+    related: ['pointcloud-surfaces', 'pointcloud-features'],
+    reference: 'api/pointcloud-analysis',
+    maturity: 'partial'
+  },
+  {
     id: 'pointcloud-surfaces',
     symbol: 'GPUPointCloudSurfaces',
     kind: 'class',
@@ -4547,7 +5993,7 @@ graph.add(new GPUPointCloudVoxelMerge({
     summary:
       'Cell-minimum terrain (DTM), cell-maximum surface (DSM) and canopy height from classified points.',
     explanation:
-      'Rasterizes a classified lidar cloud on a planar grid. Terrain is the minimum ground-class elevation per cell, surface the maximum of all points, and coverage tells you which cells are supported.',
+      'Sorts classified returns by cell and reduces ground minima and surface maxima in parallel. Uses a local float32 grid with rounded or exact binning, bounded to 16,777,216 cells per axis and 4,294,967,294 total, subject to device limits. Canopy overflow writes zero and sets coverage mask 4.',
     dataTypes: {input: ['point-cloud'], output: ['terrain', 'raster']},
     useCases: ['transform', 'measure'],
     domains: ['three-d', 'remote-sensing', 'hydrology'],
@@ -4586,7 +6032,11 @@ graph.add(new GPUPointCloudVoxelMerge({
       },
       {name: 'surface', type: "GraphDataView<'float32'>", description: 'DSM per cell.'},
       {name: 'canopy', type: "GraphDataView<'float32'>", description: 'Canopy height per cell.'},
-      {name: 'coverage', type: "GraphDataView<'uint32'>", description: 'Support bits per cell.'}
+      {
+        name: 'coverage',
+        type: "GraphDataView<'uint32'>",
+        description: 'Masks 1 (any finite return), 2 (ground), and 4 (canopy overflow).'
+      }
     ],
     example: `import {GPUPointCloudSurfaces} from '@luma-contributors/analysis/pointcloud-analysis';
 
@@ -4601,9 +6051,237 @@ graph.add(new GPUPointCloudSurfaces({
       seed: 9129,
       caption: 'Ground and canopy surfaces rasterized from points.'
     },
-    related: ['pointcloud-height', 'pointcloud-ground', 'pointcloud-smrf'],
+    related: [
+      'pointcloud-surfaces-operation',
+      'pointcloud-height',
+      'pointcloud-ground',
+      'pointcloud-smrf'
+    ],
     reference: 'api/pointcloud-analysis',
     maturity: 'stable'
+  },
+  {
+    id: 'pointcloud-surfaces-operation',
+    symbol: 'GPUPointCloudSurfaces',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/pointcloud-analysis',
+    title: 'Point Cloud Surfaces in a Graph',
+    summary:
+      'Connect classified point columns to named terrain, surface, canopy and coverage rasters.',
+    explanation:
+      'The graph form reduces equally long packed position and classification columns to per-cell extrema in local float32 coordinates. The grid is limited to 16,777,216 cells per axis and 4,294,967,294 total, subject to device limits. Named validity requires a fixed grid, and canopy overflow writes zero with coverage mask 4.',
+    dataTypes: {input: ['point-cloud'], output: ['terrain', 'raster']},
+    useCases: ['transform', 'measure'],
+    domains: ['three-d', 'remote-sensing', 'hydrology'],
+    params: [
+      {
+        name: 'positions',
+        type: 'string',
+        required: true,
+        description: 'Graph value with one packed float32x3 row per point.'
+      },
+      {
+        name: 'classifications',
+        type: 'string',
+        required: true,
+        description: 'Graph value with one packed uint32 class per point.'
+      },
+      {
+        name: 'grid',
+        type: 'PointCloudRasterGrid',
+        required: true,
+        description: 'Local XY grid. Rows default south, with rounded or exact membership.'
+      },
+      {
+        name: 'groundClass',
+        type: 'number',
+        default: '2',
+        description: 'Class used for terrain when the parameters port is absent.'
+      },
+      {
+        name: 'parameters',
+        type: 'string',
+        description: 'Named one-row uint32 vector for the ground class.'
+      },
+      {
+        name: 'gridParameters',
+        type: 'string',
+        description: 'Four float32 rows for origin and cell size. Invalid geometry clears outputs.'
+      },
+      {
+        name: 'output',
+        type: "PointCloudSurfacesOperationProps['output']",
+        required: true,
+        description: 'Graph value names for the rasters and optional fixed-grid validity.'
+      }
+    ],
+    outputs: [
+      {name: 'terrain', type: "GPUVector<'float32'>", description: 'Ground minimum per cell.'},
+      {
+        name: 'surface',
+        type: "GPUVector<'float32'>",
+        description: 'Maximum finite elevation per cell.'
+      },
+      {
+        name: 'canopy',
+        type: "GPUVector<'float32'>",
+        description: 'Surface minus terrain where valid.'
+      },
+      {
+        name: 'coverage',
+        type: "GPUVector<'uint32'>",
+        description: 'Masks 1 (any finite return), 2 (ground), and 4 (canopy overflow).'
+      }
+    ],
+    example: `import {GPUPointCloudSurfacesOperation} from '@luma-contributors/analysis/pointcloud-analysis';
+
+// graph is a GPUGraph with inputs cloudXYZ and cloudClasses.
+graph.add(new GPUPointCloudSurfacesOperation({
+  positions: 'cloudXYZ',
+  classifications: 'cloudClasses',
+  grid: {origin: [10, -2], cellSize: 2, width: 3, height: 2},
+  output: {terrain: 'terrain', surface: 'surface', canopy: 'canopy', coverage: 'coverage'}
+}));`,
+    preview: {
+      kind: 'terrain',
+      seed: 9129,
+      caption: 'Canopy from classified returns. Probe a cell for its coverage.'
+    },
+    related: ['pointcloud-surfaces', 'pointcloud-height', 'pointcloud-ground'],
+    reference: 'api/pointcloud-analysis',
+    maturity: 'stable'
+  },
+  {
+    id: 'pointcloud-tree-crowns',
+    symbol: 'addPointCloudTreeCrownsRecipe',
+    kind: 'recipe',
+    importPath: '@luma-contributors/analysis/gpu-terrain',
+    title: 'Individual Tree Crowns',
+    summary: 'Finds treetops and assigns crown labels to raster cells and original lidar returns.',
+    explanation:
+      'Use classified local metre returns to build a canopy above cell-local ground. A four-connected FIFO watershed grows crowns from local summits on the smoothed canopy.',
+    interpretation: {
+      summary:
+        'Labels identify the summit cell and stay stable if the compact tree table is truncated. The table reports summit locations, cell and return counts, and the maximum raw canopy height.',
+      cautions: [
+        {
+          text: 'The FIFO reference route admits up to 16,384 square cells and uses device-limited packed point bindings within a 128 MiB position envelope.'
+        },
+        {
+          text: 'Cell sizes range from 2⁻⁶⁰ through 2⁵⁴ metres. The maximum summit radius is 1–64 pixels, and the FIFO pop budget is 1 through the cell count.'
+        },
+        {
+          text: 'A flat top can contain several local seeds. FIFO can fill a seeded component to its eligible boundary. lidR Dalponte growth also applies seed and region height tests.'
+        },
+        {
+          text: 'A spent FIFO budget leaves marker-only labels. Inspect the completeness, radius-clamp and table-overflow words.'
+        }
+      ]
+    },
+    dataTypes: {input: ['point-cloud', 'table'], output: ['raster', 'terrain', 'table']},
+    useCases: ['transform', 'measure'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Packed local planar XYZ in metres.'
+      },
+      {
+        name: 'classifications',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'One classification per original return.'
+      },
+      {
+        name: 'groundClass',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'One live ground class code for surface and point labeling.'
+      },
+      {
+        name: 'grid',
+        type: 'PointCloudRasterGrid',
+        required: true,
+        description: 'Fixed square metre cells and point-cloud row direction.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Packed minimumHeight, radius and minimumDrop in metres.'
+      },
+      {
+        name: 'maximumRadiusPixels',
+        type: 'number',
+        default: '16',
+        description: 'Summit radius ceiling in pixels, from 1 to 64.'
+      },
+      {
+        name: 'maximumSteps',
+        type: 'number',
+        default: 'Grid cell count',
+        description: 'Maximum FIFO pops, from 1 through the grid cell count.'
+      },
+      {
+        name: 'output',
+        type: 'GPUPointCloudTreeCrownsOutput',
+        required: true,
+        description: 'Caller-owned raster, source-order point and compact tree destinations.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'outputs',
+        type: 'GPUPointCloudTreeCrownsOutput',
+        description: 'Crown and point labels, compact trees and qualification words.'
+      },
+      {
+        name: 'intermediates',
+        type: 'GPUPointCloudTreeCrownsRecipeResult["intermediates"]',
+        description: 'Raster grid, raw and smoothed canopy, validity and summit markers.'
+      },
+      {
+        name: 'status',
+        type: 'GPURecipeStatusPort',
+        description: 'Status stages for canopy admission, summits, watershed and tree table.'
+      },
+      {
+        name: 'contributors',
+        type: 'GPUPointCloudTreeCrownsRecipeResult["contributors"]',
+        description: 'Recipe contributors in declaration order.'
+      },
+      {
+        name: 'estimatedCommandNodeCount',
+        type: 'number',
+        description: 'Upper bound on the number of graph command nodes.'
+      }
+    ],
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  addPointCloudTreeCrownsRecipe, getGPUPointCloudTreeCrownsParameterValues,
+  type GPUPointCloudTreeCrownsRecipeProps
+} from '@luma-contributors/analysis/gpu-terrain';
+
+function addCrowns(graph: GPUCommandGraph, inputs: Omit<GPUPointCloudTreeCrownsRecipeProps, 'parameters'>) {
+  const values = getGPUPointCloudTreeCrownsParameterValues({minimumHeight: 2, radius: 1.25});
+  const parameters = new GPUParameterBuffer(graph.device, {
+    id: 'tree-crown-settings', format: 'float32', length: values.length, values
+  });
+  const result = addPointCloudTreeCrownsRecipe(graph, {
+    ...inputs, parameters: parameters.importToGraph(graph, 'tree-crown-settings')
+  });
+  return {result, parameters};
+}`,
+    preview: {
+      kind: 'raster',
+      caption: 'Probe crown labels and return counts in a synthetic plot.'
+    },
+    related: ['pointcloud-surfaces', 'terrain-summits', 'watershed-segmentation'],
+    reference: 'api/gpu-terrain/terrain-processing',
+    maturity: 'experimental'
   },
   {
     id: 'pointcloud-height',
@@ -4891,6 +6569,262 @@ graph.add(new GPUPointCloudRasterize({
     maturity: 'experimental'
   },
   {
+    id: 'pointcloud-plot-metrics',
+    symbol: 'GPUPointCloudPlotMetrics',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/pointcloud-analysis',
+    title: 'Point Cloud Plot and Cell Metrics',
+    summary:
+      'Summarizes height percentiles, canopy cover, density and LAS return ratios by plot or cell.',
+    explanation:
+      'Supply cell bin rows or an overlap-preserving polygon membership matrix and explicit areas. Cover counts heights strictly above a threshold, and percentiles use type-7 interpolation. Return ratios divide by all admitted points, including points with unknown return numbers.',
+    interpretation: {
+      summary:
+        'Read the dense rows in raster storage order or polygon feature order. Inspect completeness before using the metrics.',
+      cautions: [
+        {
+          text: 'Up to 4,194,304 source or membership rows, counting the entire point × polygon matrix. Up to 1,048,576 groups and 1–32 probabilities. Cell affine and device binding limits apply.'
+        },
+        {
+          text: 'Density above 2^127 and a nonzero subnormal percentile weight between distinct heights yield NaN. Empty groups have validity zero and NaN cover, percentiles and ratios.'
+        },
+        {
+          text: 'Only LAS return numbers 1–15 have numerators. An absent return column yields NaN ratios.'
+        }
+      ]
+    },
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['summarize', 'measure'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'membership',
+        type: 'GPUPointCloudPlotMembership',
+        required: true,
+        description: 'Cell bin rows or the join’s dense point-major polygon membership matrix.'
+      },
+      {
+        name: 'elevations',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Source elevations in the same units and datum as the height threshold.'
+      },
+      {
+        name: 'sourceRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Maps membership point rows to elevations, masks and return numbers.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'A zero source-aligned word excludes that point from every metric.'
+      },
+      {
+        name: 'returnNumber',
+        type: "GraphDataView<'uint32'>",
+        description: 'Source-aligned LAS return numbers. Ordinals 1–15 add to a numerator.'
+      },
+      {
+        name: 'areas',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Explicit area per group. Invalid areas yield NaN density.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Packed heightThreshold followed by 1–32 percentileProbabilities.'
+      },
+      {
+        name: 'output',
+        type: 'GPUPointCloudPlotMetricsOutput',
+        required: true,
+        description: 'Caller-owned dense group destinations and one completeness word.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'pointCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Admitted point count per group.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'Zero for an empty group and one otherwise.'
+      },
+      {
+        name: 'canopyCover',
+        type: "GraphDataView<'float32'>",
+        description: 'Fraction of admitted heights strictly above the threshold.'
+      },
+      {
+        name: 'pointDensity',
+        type: "GraphDataView<'float32'>",
+        description: 'Admitted points per supplied area, up to 2^127.'
+      },
+      {
+        name: 'heightPercentile',
+        type: "GraphDataView<'float32'>",
+        description: 'Group-major type-7 height quantiles in requested probability order.'
+      },
+      {
+        name: 'returnRatio',
+        type: "GraphDataView<'float32'>",
+        description: 'Group-major fractions, one for each LAS return ordinal from 1 to 15.'
+      },
+      {
+        name: 'status.complete',
+        type: "GraphDataView<'uint32'>",
+        description: 'One when reduction and supplied upstream status indicate completeness.'
+      }
+    ],
+    example: `import {GPUPointCloudPlotMetrics} from '@luma-contributors/analysis/pointcloud-analysis';
+
+// cellRows and binComplete are resident outputs of the bin-mode rasterizer.
+// parameters contains [heightThreshold, ...percentileProbabilities].
+graph.add(new GPUPointCloudPlotMetrics({
+  membership: {kind: 'cells', grid, cellRows, status: {complete: binComplete}},
+  elevations,
+  returnNumber,
+  areas,
+  parameters,
+  output: {pointCount, validity, canopyCover, pointDensity, heightPercentile,
+    returnRatio, status: {complete}}
+}));`,
+    preview: {
+      kind: 'raster',
+      seed: 3421,
+      caption: 'Synthetic returns. Canopy cover on the left and height percentile on the right.'
+    },
+    related: ['pointcloud-rasterize', 'point-in-polygon-join'],
+    reference: 'api/pointcloud-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'pointcloud-section',
+    symbol: 'GPUPointCloudSection',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-spatial-analysis',
+    title: 'Point Cloud Section',
+    summary:
+      'Extracts point elevations, chainage and signed offsets inside a slab along a polyline.',
+    explanation:
+      'Use a local planar alignment to sample an elevation profile with inclusive round caps and earliest-segment ties. Supports up to 1,048,576 input points and output rows, 2–4096 vertices and 1–8,388,608 candidates, subject to device limits. XY must lie within ±2^40, half-width in [0, 2^62], and each nonzero leg needs a component step of at least 2^-63.',
+    dataTypes: {input: ['point-cloud', 'lines', 'table'], output: ['table']},
+    useCases: ['relate', 'measure'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Packed local XYZ rows. Nonfinite rows are excluded.'
+      },
+      {
+        name: 'alignment',
+        type: "GraphDataView<'float32x2'>",
+        required: true,
+        description: 'Ordered XY vertices of one finite polyline, including repeated vertices.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'Nonzero rows participate in the section.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Replayable [halfWidth] in native XY units.'
+      },
+      {
+        name: 'candidateCapacity',
+        type: 'number',
+        required: true,
+        description: 'Maximum number of point–segment bounding-box candidates.'
+      },
+      {
+        name: 'output',
+        type: 'GPUPointCloudSectionOutput',
+        required: true,
+        description: 'Disjoint equal-capacity columns and six disjoint status words.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'ids',
+        type: "GraphDataView<'uint32'>",
+        description: 'Source rows in ascending order through status.count.'
+      },
+      {
+        name: 'chainage',
+        type: "GraphDataView<'float32'>",
+        description: 'Distance along the polyline from its first vertex.'
+      },
+      {
+        name: 'signedOffsets',
+        type: "GraphDataView<'float32'>",
+        description: 'Distance to the clamped foot, positive on the left and zero if collinear.'
+      },
+      {
+        name: 'elevations',
+        type: "GraphDataView<'float32'>",
+        description: 'Source Z in its original units and datum.'
+      },
+      {
+        name: 'status.count',
+        type: "GraphDataView<'uint32'>",
+        description: 'Size of the live compact prefix.'
+      },
+      {
+        name: 'status.requiredCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Rows found before truncation, a lower bound after candidate loss.'
+      },
+      {
+        name: 'status.overflow / status.candidateOverflow',
+        type: "GraphDataView<'uint32'>",
+        description: 'Output and candidate loss flags. Candidate loss can yield second-best feet.'
+      },
+      {
+        name: 'validity / status.complete',
+        type: "GraphDataView<'uint32'>",
+        description: 'Usable alignment and width, and a usable frame with no loss, respectively.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  getGPUPointCloudSectionParameterValues,
+  GPU_POINT_CLOUD_SECTION_PARAMETER_LENGTH,
+  GPUPointCloudSection
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+// positions, alignment and the output views belong to graph.
+const settings = new GPUParameterBuffer(device, {
+  id: 'section-settings',
+  format: 'float32',
+  length: GPU_POINT_CLOUD_SECTION_PARAMETER_LENGTH,
+  values: getGPUPointCloudSectionParameterValues({halfWidth: 1})
+});
+graph.add(new GPUPointCloudSection({
+  positions,
+  alignment,
+  parameters: settings.importToGraph(graph),
+  candidateCapacity: 16384,
+  output: {ids, chainage, signedOffsets, elevations, validity, status}
+}));`,
+    preview: {
+      kind: 'points',
+      seed: 9147,
+      caption: 'A bent slab selects synthetic points for an elevation profile.'
+    },
+    related: ['linear-referencing', 'splat-elevation-profile', 'pointcloud-rasterize'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'experimental'
+  },
+  {
     id: 'pointcloud-ground',
     symbol: 'GPUPointCloudGround',
     kind: 'class',
@@ -5072,7 +7006,8 @@ graph.add(new GPUPointCloudSMRF({
     kind: 'class',
     importPath: '@luma-contributors/analysis/pointcloud-analysis',
     title: 'Cloth Ground Filter',
-    summary: 'Classifies point-cloud ground returns and reports convergence or sweep budget exhaustion.',
+    summary:
+      'Classifies point-cloud ground returns and reports convergence or sweep budget exhaustion.',
     explanation:
       'Relaxes a four-neighbor cloth over inverted cell minima and compares each return with its containing cell. Packed planar XYZ needs calibrated positive-up Z with magnitude at most 2^120 and finite float32 XY offsets. Steep slopes, gaps, low outliers and float32 resolution can affect labels, and real-scene calibration remains open.',
     dataTypes: {input: ['point-cloud'], output: ['point-cloud', 'terrain']},
@@ -5174,6 +7109,131 @@ graph.add(new GPUPointCloudClothGround({
       caption: 'Cloth terrain and labels on a synthetic slope with a roof.'
     },
     related: ['pointcloud-smrf', 'pointcloud-ground', 'pointcloud-ground-height'],
+    reference: 'api/pointcloud-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'pointcloud-rule-classification',
+    symbol: 'GPUPointCloudRuleClassification',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/pointcloud-analysis',
+    title: 'Building and Vegetation Rules',
+    summary:
+      'Assigns ground, building, vegetation and unknown labels from supplied lidar evidence.',
+    explanation:
+      'Uses source-aligned ground, planarity, height and return number with one compact plane result. Building wins when both rules match. Rows with missing required evidence are withheld, and usable unmatched rows remain unknown.',
+    interpretation: {
+      summary:
+        'Adjust planarity thresholds to see which generated roof and canopy returns change classes.',
+      cautions: [
+        {text: 'The rules use one supplied plane, which can miss other roof faces.'},
+        {
+          text: 'A clipped plane can leave building membership unresolved. An uncertified cloth withholds both ground and non-ground labels.'
+        },
+        {
+          text: 'Limits are 16,777,216 point rows and 131,072 compact plane slots before device limits. Seven threshold words must encode zero or normal float32 values.'
+        },
+        {
+          text: 'The agreement recipe groups reference LAS vegetation classes 3–5 in a separate view. Threshold calibration across landscapes remains open.'
+        }
+      ]
+    },
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['classify'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'returnNumber',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'One LAS return number per source row. Non-ground values are 1–15.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional source-aligned selection. Zero excludes the return.'
+      },
+      {
+        name: 'features',
+        type: "GPUPointCloudRuleClassificationProps['features']",
+        required: true,
+        description: 'Packed shape and status views. Planarity is the middle shape component.'
+      },
+      {
+        name: 'height',
+        type: "GPUPointCloudRuleClassificationProps['height']",
+        required: true,
+        description: 'Source-aligned height above ground and its status.'
+      },
+      {
+        name: 'ground',
+        type: 'GPUPointCloudRuleClassificationGround',
+        required: true,
+        description: 'Ground or SMRF mask and status, or cloth mask, validity and certificate.'
+      },
+      {
+        name: 'plane',
+        type: 'GPUPointCloudRuleClassificationPlane',
+        required: true,
+        description: 'Ordered live source-row prefix, validity and plane search diagnostics.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Seven live thresholds for planarity, height, return number and plane support.'
+      },
+      {
+        name: 'output',
+        type: 'GPUPointCloudRuleClassificationOutput',
+        required: true,
+        description: 'Caller-owned prediction, validity and scalar status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'classifications',
+        type: "GraphDataView<'uint32'>",
+        description: 'Unknown 1, ground 2, vegetation 5, building 6 or missing 0xffffffff.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for a usable label, including unknown. Zero for a withheld label.'
+      },
+      {
+        name: 'status',
+        type: 'GPUPointCloudRuleClassificationStatus',
+        description: 'Three words for completeness, invalid rows and incomplete input evidence.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  getGPUPointCloudRuleClassificationParameterValues, GPUPointCloudRuleClassification,
+  GPU_POINT_CLOUD_RULE_CLASSIFICATION_PARAMETER_LENGTH
+} from '@luma-contributors/analysis/pointcloud-analysis';
+
+const parameters = new GPUParameterBuffer(device, {
+  id: 'rules', format: 'float32', length: GPU_POINT_CLOUD_RULE_CLASSIFICATION_PARAMETER_LENGTH,
+  values: getGPUPointCloudRuleClassificationParameterValues({
+    minimumBuildingPlanarity: 0.5, minimumBuildingHeight: 2,
+    maximumBuildingReturnNumber: 2, minimumPlaneSupport: 7,
+    maximumVegetationPlanarity: 0.5, minimumVegetationHeight: 1,
+    minimumVegetationReturnNumber: 2
+  })
+});
+// Schedule the four evidence producers first and retain original row order.
+graph.add(new GPUPointCloudRuleClassification({
+  returnNumber, features, height, ground, plane,
+  parameters: parameters.importToGraph(graph),
+  output: {classifications, validity, status: {complete, invalidCount, inputIncomplete}}
+}));`,
+    preview: {
+      kind: 'terrain',
+      seed: 15106,
+      caption: 'Building, vegetation, ground and unknown labels on generated returns.'
+    },
+    related: ['pointcloud-features', 'pointcloud-height', 'pointcloud-cloth-ground'],
     reference: 'api/pointcloud-analysis',
     maturity: 'experimental'
   },
@@ -5562,6 +7622,223 @@ const local = makePointCloudLocalPositions(absolute, origin);
     maturity: 'stable'
   },
   {
+    id: 'pointcloud-coordinate-views',
+    symbol: 'GPUPointCloudCoordinateViews',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/pointcloud-analysis',
+    title: 'Point Cloud Coordinate Views',
+    summary:
+      'Splits resident XYZ into packed XY and local elevations while keeping source rows aligned.',
+    explanation:
+      'Use packed XY for a polygon crop or raster lookup. XY and Z have independent validity, so a missing elevation can still have a crop match and raster sample. Every output has the same row count as the packed XYZ input.',
+    interpretation: {
+      summary: 'Read horizontal validity and elevation validity independently.',
+      cautions: [
+        {text: 'The 357,913,941-row address limit can be lower on a device.'},
+        {text: 'Nonzero XY origin requires a compatible relative storage frame.'},
+        {text: 'Linear longitude/latitude uses metric none and zero XY origin.'}
+      ]
+    },
+    dataTypes: {input: ['point-cloud', 'table'], output: ['points', 'table']},
+    useCases: ['transform', 'relate'],
+    domains: ['three-d', 'data-engineering'],
+    params: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description:
+          'One packed XYZ view in the input frame, already relative to the storage origin.'
+      },
+      {
+        name: 'pointCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional one-row live prefix length. The full view is used by default.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional source-sized mask. Zero makes both XY and Z invalid.'
+      },
+      {
+        name: 'origin',
+        type: 'readonly [number, number, number]',
+        description: 'Float64 storage origin, with Z in the original units and vertical datum.'
+      },
+      {
+        name: 'spatialContext',
+        type: 'GPUSpatialContext',
+        description: 'Frozen XY frame metadata. Defaults to native planar.'
+      },
+      {
+        name: 'output',
+        type: 'GPUPointCloudCoordinateViewsOutput',
+        required: true,
+        description: 'Disjoint packed output ranges in caller-owned buffers separate from inputs.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x2'>",
+        description: 'Packed XY in the input frame. Invalid XY writes NaN to both components.'
+      },
+      {
+        name: 'elevations',
+        type: "GraphDataView<'float32'>",
+        description: 'Local Z, or NaN when invalid.'
+      },
+      {
+        name: 'sourceRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Zero-based input row in each output slot, including invalid slots.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for active, unmasked rows with finite XY.'
+      },
+      {
+        name: 'elevationValidity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for active, unmasked rows with finite Z.'
+      },
+      {
+        name: 'status.complete',
+        type: "GraphDataView<'uint32'>",
+        description: 'One when the live prefix fits the source view, including an empty prefix.'
+      }
+    ],
+    example: `import {GPUPointCloudCoordinateViews} from '@luma-contributors/analysis/pointcloud-analysis';
+
+// The XYZ, optional inputs and output views belong to graph.
+const split = new GPUPointCloudCoordinateViews({
+  positions: xyz, pointCount, mask, origin, spatialContext,
+  output: {positions: xy, elevations, sourceRows, validity, elevationValidity, status: {complete}}
+});
+graph.add(split);
+
+// Pass split.output.positions to the polygon join and raster sampler.
+// Use split.output.sourceRows to keep attributes aligned.`,
+    preview: {
+      kind: 'point-cloud',
+      seed: 9135,
+      caption: 'A synthetic triangle crop and 3 × 3 DEM lookup share the packed XY output.'
+    },
+    related: ['pointcloud-local-positions', 'point-in-polygon-join', 'raster-sampling'],
+    reference: 'api/pointcloud-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'copc-page-octree',
+    symbol: 'GPUCOPCPageOctree',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/pointcloud-analysis',
+    title: 'COPC Page Octrees',
+    summary:
+      'Indexes immutable batches from selected COPC nodes in a shared local Cartesian frame.',
+    explanation:
+      'Use COPCPointCloudPages to decode caller-selected nodes through loaders.gl and retain their original node ordinals. Each page feeds its own additive luma.gl octree. Map the tree’s local point indices through the page source rows to recover original record identities.',
+    interpretation: {
+      summary:
+        'Colors are the octree levels that own each return. Point to a return to see its original node and row.',
+      cautions: [
+        {
+          text: 'Pages hold 1–65,536 rows. Loaders.gl may retain the full compressed node in memory, and its float32 tile offsets limit native precision.'
+        },
+        {
+          text: 'Projected offsets require the loader’s matching inverse, with height-independent horizontal coordinates. Pages share the frame identity and XYZ storage origin resolved from the source.'
+        },
+        {
+          text: 'Each page needs 1–65,536 node slots and a finite padded float32 cube. A complete tree covers its own page. Global mutable indexing and file export are separate work.'
+        }
+      ]
+    },
+    dataTypes: {input: ['point-cloud'], output: ['table']},
+    useCases: ['index', 'transform'],
+    domains: ['three-d', 'data-engineering'],
+    params: [
+      {
+        name: 'page',
+        type: 'COPCPointCloudPage',
+        required: true,
+        description: 'One decoded page, including its common frame and node ordinals.'
+      },
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'One immutable packed XYZ view uploaded from the page.'
+      },
+      {
+        name: 'maximumDepth',
+        type: 'number',
+        default: '6',
+        description: 'Subdivisions below the root, from 0 to 10.'
+      },
+      {
+        name: 'nodePointLimit',
+        type: 'number',
+        default: '64',
+        description: 'Maximum points sampled at a nonterminal node, from 1 to 65,536.'
+      },
+      {
+        name: 'samplingLevels',
+        type: 'number',
+        default: '2',
+        description: 'Log2 of the sampling cell count per axis, from 1 to 10.'
+      },
+      {
+        name: 'output',
+        type: 'GPUCOPCPageOctreeOutput',
+        required: true,
+        description: 'Point indices, eight words per node, and six scalar status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'pointIndices',
+        type: "GraphDataView<'uint32'>",
+        description: 'Page-local point rows in additive node-range order.'
+      },
+      {
+        name: 'nodes',
+        type: "GraphDataView<'uint32'>",
+        description: 'Breadth-first octree records, eight words per node.'
+      },
+      {
+        name: 'status',
+        type: 'GPUCOPCPageOctreeStatus',
+        description: 'Counts, overflow, invalid rows, page completeness and decode approximation.'
+      }
+    ],
+    example: `import {COPCPointCloudPages, GPUCOPCPageOctree} from '@luma-contributors/analysis/pointcloud-analysis';
+
+// source is a caller-owned COPCTileSource.
+const pages = await COPCPointCloudPages.create({
+  source, batchSize: 2048,
+  spatialContext: {
+    coordinateSpace: 'planar', metric: 'native', units: 'meters', axisMetersPerUnit: [1, 1, 1]
+  }
+});
+const tile = await source.getRootTile();
+for await (const page of pages.readNode(tile)) {
+  // Allocate a graph and caller-owned input and output views for this page.
+  const {graph, columns, output} = allocatePageGraph(page.cloud.pointCount);
+  const {positions} = page.cloud.addToGraph(graph, columns);
+  graph.add(new GPUCOPCPageOctree({page, positions, output}));
+  // Submit this graph, check output.status.complete and release its resources.
+}`,
+    preview: {
+      kind: 'point-cloud',
+      seed: 9136,
+      caption: 'A synthetic COPC file decoded into pages and colored by octree ownership.'
+    },
+    related: ['pointcloud-local-positions', 'pointcloud-neighborhoods'],
+    reference: 'api/pointcloud-analysis',
+    maturity: 'experimental'
+  },
+  {
     id: 'representation-descriptor',
     symbol: 'validateGPURepresentationDescriptor',
     kind: 'function',
@@ -5823,6 +8100,847 @@ graph.add(new GPUDatumGridTransform({
     related: ['local-frame-projection'],
     reference: 'api/geospatial',
     maturity: 'stable'
+  },
+  {
+    id: 'geoparquet-table',
+    symbol: 'GPUGeoParquetTable',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/geospatial-analysis',
+    title: 'GeoParquet Table',
+    summary:
+      'Decodes one framed GeoParquet row group into packed XY geometry and optional scalar columns.',
+    explanation:
+      'Materialize one geometry column from GPU-decodable Parquet pages. Output coordinates follow source axis order and features retain their row-group indices.',
+    interpretation: {
+      summary:
+        'After execution, read point positions only in `[0, status.vertexCount)`, even when `status.complete` is 1.',
+      cautions: [
+        {
+          text: 'Each table decodes one row group and one geometry column. Limits are 32 planned pages, 32 projected physical leaves, 1,048,576 rows or native slots, 64 MiB each for the upload and total planned decoded values, and 8,192 WKB bytes per feature. Device binding limits apply.'
+        },
+        {
+          text: 'A native layout failure or a single rejected native feature suppresses all geometry and clears every geometry validity word in the group. WKB preserves accepted rows when another row is rejected.'
+        },
+        {
+          text: 'For direct native input, verify the original Parquet footer schema before construction. Only the geometry root may be optional. Use canonical LIST nesting where applicable and required DOUBLE leaves for X and Y.'
+        },
+        {
+          text: 'For file input, frameGeoParquetFile checks the footer schema. Forward rowGroup.nativeOffsetIndex when constructing the table from that row group. For direct input, set each flag to true if its leaf has an offset index. Omit the prop only when neither leaf is indexed.'
+        },
+        {
+          text: 'On each native leaf, V2 pages and offset-indexed V1 pages must start at a feature boundary. An unindexed V1 page may continue a feature from a preceding V1 page when its final slot defines the continued ancestor.'
+        }
+      ]
+    },
+    dataTypes: {input: ['table'], output: ['points', 'lines', 'polygons', 'table']},
+    useCases: ['transform'],
+    domains: ['data-engineering', 'cartography'],
+    params: [
+      {
+        name: 'pageBatch',
+        type: 'GPUParquetEncodedPageBatchPlan',
+        required: true,
+        description: 'GPU decode plan for one framed row group.'
+      },
+      {
+        name: 'nativeOffsetIndex',
+        type: 'Readonly<{x: boolean; y: boolean}>',
+        default: 'Both false',
+        description: 'Offset-index presence for each native X and Y leaf in this row group.'
+      },
+      {
+        name: 'inputBuffer',
+        type: 'Buffer',
+        required: true,
+        description: 'Caller-owned immutable upload for the page plan.'
+      },
+      {
+        name: 'geo',
+        type: 'string',
+        required: true,
+        description: 'GeoParquet footer geometry metadata as JSON.'
+      },
+      {
+        name: 'geometryColumn',
+        type: 'string',
+        default: 'Footer primary column',
+        description: 'Geometry column to materialize.'
+      },
+      {
+        name: 'rowCount',
+        type: 'number',
+        required: true,
+        description: 'Source rows in the group, up to 1,048,576.'
+      },
+      {
+        name: 'output',
+        type: 'GPUGeoParquetTableOutput',
+        required: true,
+        description: 'Caller-owned destinations with rowCount + 1 feature offsets.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'geometry',
+        type: "GPUGeoParquetTableOutput['geometry']",
+        description: 'Packed float32 XY in source axis order, with offsets for the selected family.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for published geometry, including accepted empty geometry.'
+      },
+      {
+        name: 'sourceFeatureRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Zero-based row-group indices, including null and empty features.'
+      },
+      {
+        name: 'attributes',
+        type: "GPUGeoParquetTableOutput['attributes']",
+        description: 'Optional row-aligned INT32 or FLOAT columns, with validity and completeness.'
+      },
+      {
+        name: 'status',
+        type: "GPUGeoParquetTableOutput['status']",
+        description: 'Completeness, invalid row count, layout validity and live geometry counts.'
+      }
+    ],
+    example: `import {GPUGeoParquetTable, type GPUGeoParquetTableOutput} from '@luma-contributors/analysis/geospatial-analysis';
+import {
+  createGPUParquetEncodedPageBatchInputBuffer,
+  planGPUParquetEncodedPageBatch
+} from '@luma.gl/graph/gpu-parse';
+
+// WKB point example. framedPages, geo and rowCount come from the caller's Parquet reader.
+// For WKB, decodedWkbBytes sums page.values.decodedByteLength over the selected column's pages.
+// Allocate at least Math.max(1, Math.floor(decodedWkbBytes / 16)) float32x2 slots in positionCapacity.
+// Use distinct destination buffers on graph, with featureOffsets.length === rowCount + 1.
+const output: GPUGeoParquetTableOutput = {
+  geometry: {kind: 'points', positionCapacity, featureOffsets},
+  validity, sourceFeatureRows,
+  status: {complete, invalidCount, layoutInvalid, vertexCount}
+};
+const pageBatch = planGPUParquetEncodedPageBatch(framedPages, {requireGPU: true});
+const inputBuffer = createGPUParquetEncodedPageBatchInputBuffer(device, pageBatch);
+graph.add(new GPUGeoParquetTable({pageBatch, inputBuffer, geo, rowCount, output}));`,
+    preview: {
+      kind: 'points',
+      caption: 'Synthetic survey points decoded from the selected WKB geometry column.'
+    },
+    related: ['datum-grid-transform', 'point-buffer'],
+    reference: 'api/geospatial',
+    maturity: 'experimental'
+  },
+  {
+    id: 'tile-feature-merge',
+    symbol: 'GPUTileFeatureMerge',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-spatial-analysis',
+    title: 'Vector Tile Footprint Merge',
+    summary:
+      'Removes tile buffers and dissolves decoded footprint fragments by stable provider, layer and feature ID.',
+    explanation:
+      'Prepare decoded polygons with TileFeatureMergePlan using declared tile cores and a common planar frame. Run one GPU dissolve per group. Explicit materialization returns native GeoArrow MultiPolygon rows with source attribution.',
+    interpretation: {
+      summary:
+        'Read the batch completeness flag before using footprints as a reference. The raw polygon count is per group and materialization emits one row per nonempty group with complete overlay geometry.',
+      cautions: [
+        {
+          text: 'Use a provider-guaranteed stable ID or explicitly select a stable property. Missing identity keeps fragments separate and increments unresolvedCount, including for collapsed or withheld groups.'
+        },
+        {
+          text: 'The common snap cell must be a power of two from 2⁻¹⁰⁰ to 2⁷⁰ in normalized units. Clipped positions must be within 2²¹ cells of zero per axis. Buffered positions and core bounds must be within 2²⁴ cells.'
+        },
+        {
+          text: 'Snap movement and unverified oblique edges clear completeness, including in a single uncut group. Either overlay overflow flag withholds the group geometry.'
+        },
+        {
+          text: 'One plan accepts 4,096 tiles, 16,384 decoded features, 262,144 decoded ring positions and 262,144 clipped positions. Each group inherits overlay, device and caller destination limits.'
+        }
+      ]
+    },
+    dataTypes: {input: ['polygons'], output: ['polygons', 'lines']},
+    useCases: ['transform'],
+    domains: ['data-engineering', 'cartography'],
+    params: [
+      {
+        name: 'plan',
+        type: 'TileFeatureMergePlan',
+        required: true,
+        description: 'Plan with normalized tile cores, stable identities and a shared snap cell.'
+      },
+      {
+        name: 'groupIndex',
+        type: 'number',
+        required: true,
+        description: 'Zero-based index of the group to dissolve.'
+      },
+      {
+        name: 'capacity',
+        type: 'GPUPolygonOverlayCapacity',
+        required: true,
+        description: 'Bounds for intersections and noded segments in the group.'
+      },
+      {
+        name: 'output',
+        type: 'GPUTileFeatureMergeOutput',
+        required: true,
+        description: 'Caller-owned geometry, boundary and one-row status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'geometry',
+        type: "GPUTileFeatureMergeOutput['geometry']",
+        description: 'Packed XY polygons and offsets, including holes.'
+      },
+      {
+        name: 'boundary',
+        type: "GPUTileFeatureMergeOutput['boundary']",
+        description: 'Selected boundary segments, provenance and counts.'
+      },
+      {
+        name: 'status',
+        type: "GPUTileFeatureMergeOutput['status']",
+        description: 'Raw polygon count and overflow flags for this group.'
+      },
+      {
+        name: 'featureSources',
+        type: "GPUTileFeatureMergeOutput['featureSources']",
+        description: 'Optional representative boundary sources for raw polygons.'
+      }
+    ],
+    example: `import {
+  GPUTileFeatureMerge, materializeTileFeatureMerge
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+import {TileFeatureMergePlan} from '@luma-contributors/analysis/geospatial-analysis';
+
+// tiles are decoded with core bounds, frame transforms and stable IDs.
+// Allocate distinct overlay output views for each group using the documented capacities.
+const plan = new TileFeatureMergePlan({tiles, spatialContext, vertexTolerance: 1 / 16});
+const merges = plan.groups.map((_, groupIndex) => {
+  const {capacity, output} = allocateOverlayOutput(graph, groupIndex);
+  const merge = new GPUTileFeatureMerge(graph, {plan, groupIndex, capacity, output});
+  graph.add(merge);
+  return merge;
+});
+await submit(graph);
+// resolveBuffer looks up each submitted destination buffer.
+const {table, features, status} = await materializeTileFeatureMerge(plan, {merges, resolveBuffer});`,
+    preview: {
+      kind: 'polygons',
+      caption: 'Two synthetic building tiles share a courtyard across the seam.'
+    },
+    related: ['geoparquet-table', 'polygon-overlay'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'experimental'
+  },
+  {
+    id: 'prepare-geoarrow-geometry-port',
+    symbol: 'prepareGeoArrowGeometryPort',
+    kind: 'function',
+    importPath: '@luma-contributors/analysis/geospatial-analysis',
+    title: 'Prepare a GeoArrow Geometry Port',
+    summary:
+      'Packs a GeoArrow XY column into local float32 geometry with validity and source rows.',
+    explanation:
+      'Begin with a loaders.gl Arrow table containing one homogeneous point, line or polygon geometry column. Origin subtraction uses binary64 before float32 packing.',
+    interpretation: {
+      summary:
+        'Validity distinguishes Arrow nulls from empty geometry. Precision reports the loss from packing.',
+      cautions: [
+        {text: 'Use planar-edge XY. Supply a native target encoding for WKB or WKT.'},
+        {
+          text: 'Native Float32 and Float64 layouts are checked per batch. Nulls are supported at the feature level.'
+        },
+        {
+          text: 'Standard Arrow List limits the packed counts and offset terminals to 2,147,483,647. Host storage and the precision map grow with the input.'
+        }
+      ]
+    },
+    dataTypes: {input: ['table'], output: ['points', 'lines', 'polygons', 'table']},
+    useCases: ['transform'],
+    domains: ['data-engineering', 'cartography'],
+    params: [
+      {
+        name: 'table',
+        type: 'Table',
+        required: true,
+        description: 'Arrow table returned by the loader.'
+      },
+      {
+        name: 'options.geometryColumn',
+        type: 'string',
+        description: 'Selects one declared geometry field.'
+      },
+      {
+        name: 'options.encoding',
+        type: 'GeoArrowPortEncoding',
+        description: 'Native XY encoding required when converting WKB or WKT.'
+      },
+      {
+        name: 'options.localOrigin',
+        type: 'readonly [number, number]',
+        description: 'Origin in source XY, defaulting to the frame origin or zero.'
+      },
+      {
+        name: 'options.sourceRowOffset',
+        type: 'number',
+        default: '0',
+        description: 'Absolute source index of the first supplied row.'
+      },
+      {
+        name: 'options.precision',
+        type: "'reject-loss' | 'allow-loss'",
+        default: 'allow-loss',
+        description: 'Refuses or reports rounding of relative ordinates.'
+      },
+      {
+        name: 'options.maximumAbsoluteError',
+        type: 'number',
+        description: 'Maximum source ordinate error after storage and restoration.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'geometry',
+        type: 'GeoArrowHostGeometryPort',
+        description: 'Packed positions and zero-based geometry offsets.'
+      },
+      {name: 'encoding', type: 'GeoArrowPortEncoding', description: 'Selected native XY encoding.'},
+      {
+        name: 'frame',
+        type: 'GeoArrowPortFrame',
+        description: 'Local origin and source spatial metadata.'
+      },
+      {
+        name: 'precision',
+        type: 'GeoArrowPortPrecision',
+        description: 'Rounding, collapsed positions and maximum ordinate errors.'
+      },
+      {
+        name: 'sourceFeatureRows',
+        type: 'Uint32Array',
+        description: 'Absolute source indices in feature order.'
+      },
+      {
+        name: 'validity',
+        type: 'Uint32Array',
+        description: 'Feature-aligned flags with zero for Arrow null.'
+      }
+    ],
+    example: `import {prepareGeoArrowGeometryPort} from '@luma-contributors/analysis/geospatial-analysis';
+
+// table is the Arrow result returned by a loaders.gl loader.
+const prepared = prepareGeoArrowGeometryPort(table, {
+  geometryColumn: 'geometry', localOrigin: [500000, 4600000], maximumAbsoluteError: 0.02
+});`,
+    preview: {
+      kind: 'pipeline',
+      caption: 'Illustration of one XY column packed around a local origin.'
+    },
+    related: ['upload-geoarrow-geometry-port', 'geoparquet-table'],
+    reference: 'api/geospatial',
+    maturity: 'experimental'
+  },
+  {
+    id: 'upload-geoarrow-geometry-port',
+    symbol: 'uploadGeoArrowGeometryPort',
+    kind: 'function',
+    importPath: '@luma-contributors/analysis/geospatial-analysis',
+    title: 'Upload a GeoArrow Geometry Port',
+    summary: 'Uploads prepared GeoArrow geometry and lineage as packed graph views.',
+    explanation:
+      'Use a caller-owned graph to connect a prepared point, line or polygon port to an analysis contributor. The published Arrow adapter uploads the packed arrays.',
+    interpretation: {
+      summary: 'Keep the backing buffers alive through all GPU submissions that use these views.',
+      cautions: [
+        {
+          text: 'Every buffer must fit both the device buffer-size limit and the storage binding limit.'
+        },
+        {
+          text: 'Apply validity and handle empty point tuples before passing positions to finite-only consumers.'
+        }
+      ]
+    },
+    dataTypes: {input: ['points', 'lines', 'polygons'], output: ['points', 'lines', 'polygons']},
+    useCases: ['transform'],
+    domains: ['data-engineering', 'cartography'],
+    params: [
+      {
+        name: 'geometry',
+        type: 'GeoArrowHostGeometryPort',
+        required: true,
+        description: 'Prepared packed positions and offsets.'
+      },
+      {
+        name: 'encoding',
+        type: 'GeoArrowPortEncoding',
+        required: true,
+        description: 'Native geometry encoding of the prepared port.'
+      },
+      {
+        name: 'frame',
+        type: 'GeoArrowPortFrame',
+        required: true,
+        description: 'Frame and origin to snapshot with the graph inputs.'
+      },
+      {
+        name: 'precision',
+        type: 'GeoArrowPortPrecision',
+        required: true,
+        description: 'Precision diagnostics from host packing.'
+      },
+      {
+        name: 'sourceFeatureRows',
+        type: 'Uint32Array',
+        required: true,
+        description: 'One original index per feature.'
+      },
+      {
+        name: 'validity',
+        type: 'Uint32Array',
+        required: true,
+        description: 'One feature validity word per feature.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'geometry',
+        type: 'GeoArrowResidentGeometryPort',
+        description: 'Canonical packed point, line or polygon views.'
+      },
+      {
+        name: 'encoding',
+        type: 'GeoArrowPortEncoding',
+        description: 'Native geometry encoding to carry across a round trip.'
+      },
+      {
+        name: 'frame',
+        type: 'GeoArrowPortFrame',
+        description: 'Snapshot of the source frame and local origin.'
+      },
+      {
+        name: 'precision',
+        type: 'GeoArrowPortPrecision',
+        description: 'Snapshot of the input precision diagnostics.'
+      },
+      {name: 'validity', type: "GraphDataView<'uint32'>", description: 'Feature validity view.'},
+      {
+        name: 'sourceFeatureRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Original feature row view.'
+      },
+      {
+        name: 'buffers',
+        type: 'ReadonlyMap<GraphBufferHandle, Buffer>',
+        description: 'Physical buffers imported into the graph.'
+      },
+      {
+        name: 'destroy',
+        type: '() => void',
+        description: 'Releases uploads after graph executions and GPU work finish.'
+      }
+    ],
+    example: `import {prepareGeoArrowGeometryPort, uploadGeoArrowGeometryPort} from '@luma-contributors/analysis/geospatial-analysis';
+
+const prepared = prepareGeoArrowGeometryPort(table, {geometryColumn: 'geometry'});
+const upload = uploadGeoArrowGeometryPort(graph, prepared, 'source-geometry');
+// Use upload.geometry and upload.validity in the graph and keep upload alive.
+// Destroy graph executions and finish GPU work before upload.destroy().`,
+    preview: {
+      kind: 'pipeline',
+      caption: 'Illustration of packed geometry and lineage imported into a graph.'
+    },
+    related: ['prepare-geoarrow-geometry-port', 'materialize-gpu-geoarrow-geometry-port'],
+    reference: 'api/geospatial',
+    maturity: 'experimental'
+  },
+  {
+    id: 'materialize-geoarrow-geometry-port',
+    symbol: 'materializeGeoArrowGeometryPort',
+    kind: 'function',
+    importPath: '@luma-contributors/analysis/geospatial-analysis',
+    title: 'Materialize Host Geometry as GeoArrow',
+    summary:
+      'Writes live packed host geometry and feature lineage to a native Float64 XY Arrow table.',
+    explanation:
+      'Materialize a host readback for a loaders.gl writer. The adapter restores the local origin in binary64 and closes open polygon rings.',
+    interpretation: {
+      summary:
+        'Check the live count, supplied producer evidence and the original packing diagnostics before exporting.',
+      cautions: [
+        {
+          text: 'Uses signed 32-bit List offsets. Host work and memory grow with the live geometry.'
+        },
+        {
+          text: 'A single encoding permits at most one part per valid feature. Feature validity distinguishes nulls from empties.'
+        },
+        {text: 'Distinct edge endpoints that collapse when restoring the origin are refused.'}
+      ]
+    },
+    dataTypes: {input: ['points', 'lines', 'polygons', 'table'], output: ['table']},
+    useCases: ['transform'],
+    domains: ['data-engineering', 'cartography'],
+    params: [
+      {
+        name: 'geometry',
+        type: 'GeoArrowHostGeometryPort',
+        required: true,
+        description: 'Host geometry arrays with packed XY and applicable offsets.'
+      },
+      {
+        name: 'encoding',
+        type: 'GeoArrowPortEncoding',
+        description: 'Selects a compatible native single or multipart encoding.'
+      },
+      {
+        name: 'frame',
+        type: 'GeoArrowPortFrame',
+        description: 'Source metadata and the origin to restore.'
+      },
+      {
+        name: 'status',
+        type: 'GeoArrowPortStatus',
+        description: 'Optional live count and named producer status.'
+      },
+      {name: 'validity', type: 'Uint32Array', description: 'Feature-aligned flags for null rows.'},
+      {
+        name: 'sourceFeatureRows',
+        type: 'Uint32Array',
+        description: 'Optional original row index per live feature.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'table',
+        type: 'Table',
+        description: 'Native Float64 XY geometry and supplied lineage columns.'
+      },
+      {
+        name: 'encoding',
+        type: 'GeoArrowPortEncoding',
+        description: 'Native encoding of the geometry field.'
+      },
+      {
+        name: 'frame',
+        type: 'GeoArrowPortFrame',
+        description: 'Storage frame used to restore absolute XY, when supplied.'
+      },
+      {
+        name: 'precision',
+        type: 'GeoArrowPortPrecision',
+        description: 'Original packing diagnostics, when supplied.'
+      },
+      {
+        name: 'status',
+        type: 'GeoArrowPortStatus & {count: number}',
+        description: 'Live count and any supplied producer evidence.'
+      }
+    ],
+    example: `import {materializeGeoArrowGeometryPort, prepareGeoArrowGeometryPort} from '@luma-contributors/analysis/geospatial-analysis';
+
+const prepared = prepareGeoArrowGeometryPort(table, {geometryColumn: 'geometry'});
+const output = materializeGeoArrowGeometryPort(prepared);`,
+    preview: {kind: 'pipeline', caption: 'Illustration of packed host geometry returned to Arrow.'},
+    related: ['prepare-geoarrow-geometry-port', 'materialize-gpu-geoarrow-geometry-port'],
+    reference: 'api/geospatial',
+    maturity: 'experimental'
+  },
+  {
+    id: 'materialize-gpu-geoarrow-geometry-port',
+    symbol: 'materializeGPUGeoArrowGeometryPort',
+    kind: 'function',
+    importPath: '@luma-contributors/analysis/geospatial-analysis',
+    title: 'Materialize Resident Geometry as GeoArrow',
+    summary:
+      'Reads a submitted geometry port’s live prefixes and writes a native Float64 XY Arrow table.',
+    explanation:
+      'Resolve each graph handle to the physical buffer used by the completed submission. The host materializer consumes only the live geometry and feature lineage.',
+    interpretation: {
+      summary:
+        'Supplied producer loss evidence remains attached to the retained rows. An inferred count alone creates no certificate.',
+      cautions: [
+        {
+          text: 'Read buffers require COPY_SRC or MAP_READ and must remain stable through readback.'
+        },
+        {
+          text: 'Count and lineage address logical features. Adapt per-piece output before materializing grouped geometry.'
+        },
+        {
+          text: 'Native export uses signed 32-bit List offsets and the host materializer’s restoration limits.'
+        }
+      ]
+    },
+    dataTypes: {input: ['points', 'lines', 'polygons', 'table'], output: ['table']},
+    useCases: ['transform'],
+    domains: ['data-engineering', 'cartography'],
+    params: [
+      {
+        name: 'geometry',
+        type: 'GeoArrowResidentGeometryPort',
+        required: true,
+        description: 'Resident packed XY geometry views from the submitted graph.'
+      },
+      {
+        name: 'encoding',
+        type: 'GeoArrowPortEncoding',
+        description: 'Selects a compatible native single or multipart encoding.'
+      },
+      {
+        name: 'frame',
+        type: 'GeoArrowPortFrame',
+        description: 'Source metadata and the origin to restore.'
+      },
+      {
+        name: 'status',
+        type: 'Partial<GPUGeneratedGeometryStatusPort>',
+        description: 'Live feature count and optional producer evidence views.'
+      },
+      {name: 'validity', type: 'GPUUint32Rows', description: 'Feature-aligned validity words.'},
+      {
+        name: 'sourceFeatureRows',
+        type: 'GPUUint32Rows',
+        description: 'Optional feature-aligned source row view.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'table',
+        type: 'Table',
+        description: 'Native Float64 XY geometry and supplied lineage columns.'
+      },
+      {
+        name: 'encoding',
+        type: 'GeoArrowPortEncoding',
+        description: 'Native encoding of the geometry field.'
+      },
+      {
+        name: 'frame',
+        type: 'GeoArrowPortFrame',
+        description: 'Storage frame used to restore absolute XY, when supplied.'
+      },
+      {
+        name: 'precision',
+        type: 'GeoArrowPortPrecision',
+        description: 'Original packing diagnostics, when supplied.'
+      },
+      {
+        name: 'status',
+        type: 'GeoArrowPortStatus & {count: number}',
+        description: 'Live count and any supplied producer evidence.'
+      }
+    ],
+    example: `import {materializeGPUGeoArrowGeometryPort} from '@luma-contributors/analysis/geospatial-analysis';
+
+// result holds the completed submission's geometry, frame and optional status views.
+const output = await materializeGPUGeoArrowGeometryPort(result, {
+  resolveBuffer: handle => submittedBuffers.get(handle)
+});`,
+    preview: {
+      kind: 'pipeline',
+      caption: 'Illustration of a live geometry prefix read from GPU buffers.'
+    },
+    related: ['upload-geoarrow-geometry-port', 'materialize-geoarrow-geometry-port'],
+    reference: 'api/geospatial',
+    maturity: 'experimental'
+  },
+  {
+    id: 'geoarrow-result-export',
+    symbol: 'exportGeoArrowResult',
+    kind: 'function',
+    importPath: '@luma-contributors/analysis/geospatial-analysis',
+    title: 'GeoArrow Result Export',
+    summary:
+      'Writes a GeoArrow result as Arrow IPC or GeoParquet with CRS and computation provenance.',
+    explanation:
+      'Export one materialized native XY geometry column. Arrow IPC keeps the native layout, and GeoParquet 1.1 stores WKB. Both formats keep feature row order and write source and computation identities in file metadata.',
+    interpretation: {
+      summary:
+        'Save the returned bytes as a file and read its metadata for lineage and computation identity.',
+      cautions: [
+        {
+          text: 'The table must have one top-level homogeneous native XY point, line or polygon field, including multi-geometries. A retained geo footer must describe that same sole geometry column.'
+        },
+        {
+          text: 'GeoParquet needs equivalent inline PROJJSON for a string CRS other than OGC:CRS84. Coordinate values stay in source units and axes.'
+        },
+        {
+          text: 'Use IPC for List, LargeList, FixedSizeList, Date, Timestamp, TimeSecond, Decimal and Map attributes, including nested and dictionary values, with loaders.gl 5.0.3.'
+        },
+        {
+          text: 'Both writers buffer the full file in memory. WKB offsets are signed 32-bit per Arrow batch, and GeoParquet reserves the field name __proto__.'
+        }
+      ]
+    },
+    dataTypes: {input: ['table'], output: []},
+    useCases: ['transform'],
+    domains: ['data-engineering', 'cartography'],
+    params: [
+      {
+        name: 'table',
+        type: 'Table',
+        required: true,
+        description: 'Materialized native GeoArrow table.'
+      },
+      {
+        name: 'options',
+        type: 'GeoArrowResultExportOptions',
+        required: true,
+        description: 'Format, ordered source IDs, computation record and optional inline PROJJSON.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'file',
+        type: 'ArrayBuffer',
+        description: 'Caller-owned Arrow IPC or GeoParquet file bytes.'
+      }
+    ],
+    example: `import {exportGeoArrowResult} from '@luma-contributors/analysis/geospatial-analysis';
+
+// materialized.table comes from a GeoArrow result materializer.
+const file = await exportGeoArrowResult(materialized.table, {
+  format: 'geoparquet',
+  sourceDatasetIds: ['synthetic:survey/footprints'],
+  computationRecord: record
+});`,
+    preview: {
+      kind: 'pipeline',
+      caption: 'Illustrative pipeline from a materialized table to file bytes.'
+    },
+    related: ['geoparquet-table', 'raster-mask-polygons'],
+    reference: 'api/geospatial',
+    maturity: 'experimental'
+  },
+  {
+    id: 'partitioned-table',
+    symbol: 'PartitionedTableScan',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/geospatial-analysis',
+    title: 'Partitioned Parquet Table',
+    summary:
+      'Uploads ordered Parquet dataset batches as resident chunk views for GPU table analysis.',
+    explanation:
+      'Pass a loaders.gl Parquet scan and project numeric columns into value, validity and file-row chunks. Each color in the preview marks a nonempty uploaded batch, and the probe shows a row’s original file position.',
+    interpretation: {
+      summary:
+        'Chunk offsets follow the filtered scan. Each file ID and absolute row identify a source row within that scan.',
+      cautions: [
+        {
+          text: 'The source applies bounding-box and partition filters. Files with missing descriptor statistics may remain candidates.'
+        },
+        {
+          text: 'Cross-scan joins require unique, stable file IDs. Absolute file rows are exact through Number.MAX_SAFE_INTEGER.'
+        },
+        {
+          text: 'Resident upload accepts up to 64 columns, 32,768 chunks and 4,294,967,294 rows. The default payload budget is 256 MiB, and per-buffer and storage-binding limits also apply.'
+        },
+        {
+          text: 'Upload consumes decoded Arrow. Use Arrow 21.2.0 or later and share its instance with loaders.gl.'
+        }
+      ]
+    },
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['transform'],
+    domains: ['data-engineering'],
+    params: [
+      {
+        name: 'source',
+        type: "PartitionedTableScanProps['source']",
+        required: true,
+        description: 'Caller-owned ordered Parquet dataset scan with batch provenance.'
+      },
+      {
+        name: 'columns',
+        type: 'Readonly<Record<string, PartitionedTableScanFormat>>',
+        required: true,
+        description: 'Top-level Float32, Int32 or Uint32 scalars or fixed-size lists of 2–4.'
+      },
+      {
+        name: 'query',
+        type: "PartitionedTableScanProps['query']",
+        description: 'BBox, partitions, predicate and scan controls. Default batchSize is 65,536.'
+      },
+      {
+        name: 'maximumResidentBytes',
+        type: 'number',
+        default: '256 MiB',
+        description: 'Combined value, validity and file-row buffer payload budget.'
+      },
+      {
+        name: 'maximumChunks',
+        type: 'number',
+        default: '32,768',
+        description: 'Maximum nonempty batches retained by the upload.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'columns',
+        type: "PartitionedTableScanOutput['columns']",
+        description: 'A batch-aligned GPU vector per projected column.'
+      },
+      {
+        name: 'validity',
+        type: "PartitionedTableScanOutput['validity']",
+        description: 'One uint32 mask per column, with nonzero for valid rows.'
+      },
+      {
+        name: 'sourceRows',
+        type: "GPUVector<'uint32x2'>",
+        description: 'Absolute file rows as low and high uint32 words.'
+      },
+      {
+        name: 'sourceIdentityScope',
+        type: "'scan-local'",
+        description: 'File IDs may be assigned from positions in the provider output.'
+      },
+      {
+        name: 'chunks',
+        type: 'readonly GPUParquetDatasetChunk[]',
+        description: 'File, row group, partitions, scan offset and row count per batch.'
+      },
+      {
+        name: 'rowCount',
+        type: 'number',
+        description: 'Total rows across nonempty batches, including null-valued rows.'
+      },
+      {
+        name: 'destroy',
+        type: '() => void',
+        description: 'Releases owned buffers after graph submissions using them finish.'
+      }
+    ],
+    example: `import {ParquetDatasetSource} from '@loaders.gl/tables/parquet/bundled';
+import {PartitionedTableScan} from '@luma-contributors/analysis/geospatial-analysis';
+
+const source = new ParquetDatasetSource(files);
+try {
+  const ingress = new PartitionedTableScan({
+    source,
+    columns: {measurement: 'float32'},
+    query: {bbox: [0, 0, 10, 10], partitions: {region: 'keep'}, batchSize: 2048}
+  });
+  const uploaded = await ingress.upload(device);
+  try {
+    const values = graph.importGPUVector('measurement', uploaded.columns.measurement);
+    const validity = graph.importGPUVector('validity', uploaded.validity.measurement);
+    // Add a chunk-capable consumer and await its last submission.
+  } finally {
+    uploaded.destroy();
+  }
+} finally {
+  await source.close();
+}`,
+    preview: {
+      kind: 'points',
+      caption: 'Five synthetic files in provider order, colored by uploaded batch.'
+    },
+    related: ['geoparquet-table', 'column-profile'],
+    reference: 'api/geospatial',
+    maturity: 'experimental'
   },
   {
     id: 'point-buffer',

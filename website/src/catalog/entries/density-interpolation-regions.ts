@@ -115,11 +115,13 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
     kind: 'class',
     importPath: ANALYSIS,
     title: 'Bounded progressive density',
-    summary: 'Refines cellwise census bounds for rectangular point counts and bounded integer sums as batches arrive.',
+    summary:
+      'Refines cellwise census bounds for rectangular point counts and bounded integer sums as batches arrive.',
     explanation:
       'Use this when you know how many rows will arrive and how much each can contribute. Each cell keeps its observed mass and allows for the entire unseen contribution until every row has been counted.',
     interpretation: {
-      summary: 'The observed field is the lower endpoint, and each cell has its own inclusive upper endpoint.',
+      summary:
+        'The observed field is the lower endpoint, and each cell has its own inclusive upper endpoint.',
       cautions: [
         {
           text: 'Uses narrow unsmoothed rectangular grids and upstream float32 binning. Rounding can move points across an exact geometric cell edge.'
@@ -136,21 +138,76 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
     useCases: ['summarize', 'find-patterns'],
     domains: ['spatial-statistics', 'urban'],
     params: [
-      {name: 'positions', type: F32X2, required: true, description: 'Packed planar XY rows for this batch.'},
-      {name: 'weights', type: F32, description: 'Finite nonnegative integers at most the cap. Omit for counts.'},
-      {name: 'populationRowCount', type: 'number', required: true, description: 'Number of rows in the entire population.'},
-      {name: 'bounds', type: INDEX_BOUNDS, required: true, description: 'Fixed finite endpoints [minX, minY, maxX, maxY] below the wide limit.'},
-      {name: 'gridSize', type: INDEX_SIZE, required: true, description: 'Fixed grid columns and rows.'},
-      {name: 'parameters', type: U32, required: true, description: 'Three words for rowOffset, remainingRowCount and maximumContribution.'},
-      {name: 'state', type: 'GPUProgressiveDensityState', required: true, description: 'Separate retained progress and sum buffers, zeroed before the first batch.'},
-      {name: 'output', type: 'GPUProgressiveDensityOutput', required: true, description: 'Disjoint destination views for the grids, coverage and statuses.'}
+      {
+        name: 'positions',
+        type: F32X2,
+        required: true,
+        description: 'Packed planar XY rows for this batch.'
+      },
+      {
+        name: 'weights',
+        type: F32,
+        description: 'Finite nonnegative integers at most the cap. Omit for counts.'
+      },
+      {
+        name: 'populationRowCount',
+        type: 'number',
+        required: true,
+        description: 'Number of rows in the entire population.'
+      },
+      {
+        name: 'bounds',
+        type: INDEX_BOUNDS,
+        required: true,
+        description: 'Fixed finite endpoints [minX, minY, maxX, maxY] below the wide limit.'
+      },
+      {
+        name: 'gridSize',
+        type: INDEX_SIZE,
+        required: true,
+        description: 'Fixed grid columns and rows.'
+      },
+      {
+        name: 'parameters',
+        type: U32,
+        required: true,
+        description: 'Three words for rowOffset, remainingRowCount and maximumContribution.'
+      },
+      {
+        name: 'state',
+        type: 'GPUProgressiveDensityState',
+        required: true,
+        description: 'Separate retained progress and sum buffers, zeroed before the first batch.'
+      },
+      {
+        name: 'output',
+        type: 'GPUProgressiveDensityOutput',
+        required: true,
+        description: 'Disjoint destination views for the grids, coverage and statuses.'
+      }
     ],
     outputs: [
-      {name: 'values', type: F32, description: 'Observed density and inclusive lower bound per cell.'},
-      {name: 'upperBound', type: F32, description: 'Inclusive upper bound per cell, including all unseen mass.'},
-      {name: 'rowCount', type: U32, description: 'Admitted rows with valid contributions, including off-grid points.'},
+      {
+        name: 'values',
+        type: F32,
+        description: 'Observed density and inclusive lower bound per cell.'
+      },
+      {
+        name: 'upperBound',
+        type: F32,
+        description: 'Inclusive upper bound per cell, including all unseen mass.'
+      },
+      {
+        name: 'rowCount',
+        type: U32,
+        description: 'Admitted rows with valid contributions, including off-grid points.'
+      },
       {name: 'coverage', type: F32, description: 'Fraction of the population counted.'},
-      {name: 'status', type: 'GPUProgressiveDensityStatus', description: 'One word each for complete, approximation and invalidCount.'}
+      {
+        name: 'status',
+        type: 'GPUProgressiveDensityStatus',
+        description: 'One word each for complete, approximation and invalidCount.'
+      }
     ],
     example: `import {GPUProgressiveDensity, getGPUProgressiveDensityBatchParameterValues} from '${ANALYSIS}';
 
@@ -223,7 +280,8 @@ compiled.encode(encoder, {parameters: undefined});`,
       {
         name: 'weights',
         type: "GraphDataView<'float32'> | GraphVectorView<'float32'>",
-        description: 'Optional weights with matching chunks. Nonfinite or negative weights skip a row.'
+        description:
+          'Optional weights with matching chunks. Nonfinite or negative weights skip a row.'
       },
       {
         name: 'mask',
@@ -839,6 +897,101 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
     maturity: 'stable'
   },
   {
+    id: 'indicator-kriging',
+    symbol: 'GPUIndicatorKriging',
+    kind: 'class',
+    importPath: ANALYSIS,
+    title: 'Indicator kriging',
+    summary: 'Estimates cumulative and exceedance probabilities at planar query points.',
+    explanation:
+      'Supply one variogram per threshold for up to 15 ordered thresholds and 32 neighbors. The valid raw estimates are projected to a nondecreasing CDF in [0, 1]. Packed views must fit device binding limits, and covariate models remain open.',
+    dataTypes: {input: ['points', 'table'], output: ['table']},
+    useCases: ['interpolate', 'model'],
+    domains: ['spatial-statistics'],
+    params: [
+      {
+        name: 'positions',
+        type: F32X2,
+        required: true,
+        description: 'Original planar sample locations.'
+      },
+      {
+        name: 'observations',
+        type: F32,
+        required: true,
+        description: 'One observation per sample. Zero and normal float32 values are eligible.'
+      },
+      {name: 'mask', type: U32, description: 'Optional nonzero keep flag per sample.'},
+      {name: 'queries', type: F32X2, required: true, description: 'Planar prediction locations.'},
+      {
+        name: 'thresholds',
+        type: 'readonly number[] | Float32Array',
+        required: true,
+        description: '1–15 finite nondecreasing thresholds, encoding as zero or normal float32.'
+      },
+      {
+        name: 'covariance',
+        type: 'readonly GPUPredictionCovariance[]',
+        required: true,
+        description: 'One model per threshold with positive finite float32 total sill.'
+      },
+      {
+        name: 'neighborCount',
+        type: 'number',
+        default: '16',
+        description: '1–32 nearest usable samples.'
+      },
+      {
+        name: 'output',
+        type: 'GPUIndicatorKrigingOutput',
+        required: true,
+        description: 'Three disjoint query-major views with one word per query and threshold.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'rawProbabilities',
+        type: F32,
+        description: 'Raw cumulative estimates. NaN on failure.'
+      },
+      {
+        name: 'values',
+        type: F32,
+        description: 'Bounded nondecreasing CDF. Strict exceedance is one minus this value.'
+      },
+      {
+        name: 'validity',
+        type: U32,
+        description: 'One for a finite successful solve, zero on failure.'
+      }
+    ],
+    example: `import {GPUCommandGraph} from '${GRAPH}';
+import {GPUIndicatorKriging} from '${ANALYSIS}';
+
+const graph = new GPUCommandGraph(device, {id: 'indicator-kriging'});
+// Input and output variables are packed graph views.
+// Each output holds two words per query. Use a separate buffer for values.
+graph.add(new GPUIndicatorKriging({
+  positions, observations, queries,
+  thresholds: [0, 1],
+  covariance: [
+    {model: 'spherical', sill: 1, range: 0.2},
+    {model: 'spherical', sill: 1, range: 2}
+  ],
+  neighborCount: 3,
+  output: {rawProbabilities, values, validity}
+}));
+graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'interpolation',
+      seed: 9212,
+      caption: 'Corrected exceedance of 1. Hover to compare raw and corrected estimates.'
+    },
+    related: ['local-kriging', 'kriging', 'conditional-gaussian-simulation'],
+    reference: 'api/gpu-spatial-analysis/operators-density',
+    maturity: 'experimental'
+  },
+  {
     id: 'kriging-variance-reduction',
     symbol: 'GPUKrigingVarianceReduction',
     kind: 'class',
@@ -939,7 +1092,8 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
     explanation:
       'Use it to choose new measurements for a fixed set of planar targets. Each pick recomputes the gains in nats given the information already supplied by earlier picks. Repeated target coordinates count once.',
     interpretation: {
-      summary: 'Candidate scores show initial gain. The selected rows carry the updated gain at each pick.',
+      summary:
+        'Candidate scores show initial gain. The selected rows carry the updated gain at each pick.',
       cautions: [
         {
           text: 'Independent measurement noise can make repeat measurements informative. Exact noiseless revelation of a still-random target has infinite gain.'
@@ -975,7 +1129,8 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
         name: 'targetPositions',
         type: F32X2,
         required: true,
-        description: 'Planar latent prediction sites, 1–256. Positions use the covariance range units.'
+        description:
+          'Planar latent prediction sites, 1–256. Positions use the covariance range units.'
       },
       {
         name: 'parameters',
@@ -1286,7 +1441,8 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
     explanation:
       'Use one joint fit for planar observations with independent error variances. The spherical range sets where covariance falls to zero. Beyond all sample support the prediction returns to the supplied mean.',
     interpretation: {
-      summary: 'The raster shows latent predictions from the same fitted system at every cell center.',
+      summary:
+        'The raster shows latent predictions from the same fitted system at every cell center.',
       cautions: [
         {
           text: 'Limits are 2,048 sample rows, 4,096 query rows, 131,072 directed candidates per relation and 128 PCG rounds. Device binding limits apply.'
@@ -1314,7 +1470,12 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
         required: true,
         description: 'One pair of observed value and independent error variance per sample.'
       },
-      {name: 'queries', type: F32X2, required: true, description: 'Native planar prediction points.'},
+      {
+        name: 'queries',
+        type: F32X2,
+        required: true,
+        description: 'Native planar prediction points.'
+      },
       {
         name: 'parameters',
         type: F32,
@@ -1453,6 +1614,89 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
     lensScenario: 'gpu-spatial-analysis.natural-neighbor',
     reference: 'api/gpu-spatial-analysis/interpolation-expansion',
     maturity: 'stable'
+  },
+  {
+    id: 'tin-grid',
+    symbol: 'GPUTINGrid',
+    kind: 'class',
+    importPath: ANALYSIS,
+    title: 'Delaunay TIN gridding',
+    summary:
+      'Samples a Delaunay surface at raster cell centers and marks cells with valid coverage.',
+    explanation:
+      'Barycentric weights blend the three source values in the triangle covering each cell center. Use one certified, ungrouped planar triangulation in the grid’s coordinate frame. Hull exterior stays invalid.',
+    interpretation: {
+      summary: 'The band carries a float32 value and a coverage mask for each cell.',
+      cautions: [
+        {
+          text: 'Caps are 1,048,576 point rows, 65,536 triangle slots and 4,194,304 cells. The candidate binding reaches 64 MiB and device limits still apply.'
+        },
+        {
+          text: 'Cells can visit up to 131,071 BVH nodes. Coordinates must be normal float32 or zero. Affine edge products spanning more than 180 exponent bits or unsafe height scaling can leave cells unresolved.'
+        },
+        {
+          text: 'Check the completeness status before using the full band. Constrained breaklines and large-domain paging remain open.'
+        }
+      ]
+    },
+    dataTypes: {input: ['points'], output: ['raster', 'terrain']},
+    useCases: ['interpolate'],
+    domains: ['spatial-statistics', 'hydrology'],
+    params: [
+      {name: 'grid', type: GRID, required: true, description: 'Affine raster metadata.'},
+      {name: 'parameters', type: F32, required: true, description: 'Eight packed affine words.'},
+      {
+        name: 'positions',
+        type: F32X2,
+        required: true,
+        description: 'Original planar Delaunay sites.'
+      },
+      {
+        name: 'values',
+        type: F32,
+        required: true,
+        description: 'One scalar per original point row.'
+      },
+      {
+        name: 'triangulation',
+        type: 'GPUDelaunayTessellationOutput',
+        required: true,
+        description: 'Live ungrouped triangles and upstream completeness evidence.'
+      },
+      {
+        name: 'output',
+        type: 'GPUTINGridOutput',
+        required: true,
+        description: 'Caller-owned outputs.'
+      }
+    ],
+    outputs: [
+      {name: 'values', type: F32, description: 'Row-major samples, with NaN for invalid cells.'},
+      {name: 'validity', type: U32, description: 'One for a usable sample and zero otherwise.'},
+      {
+        name: 'status',
+        type: 'GPUTINGridStatus',
+        description: 'Four scalar completeness and loss fields.'
+      }
+    ],
+    example: `import {GPUCommandGraph} from '${GRAPH}';
+import {GPUDelaunayTessellation, GPUTINGrid} from '${ANALYSIS}';
+
+const graph = new GPUCommandGraph(device, {id: 'tin-grid'});
+// Provide packed views on graph, with parameters populated by getGPUTINGridParameterValues(grid).
+graph.add(new GPUDelaunayTessellation({positions, output: triangulation}));
+const gridder = new GPUTINGrid({grid, parameters, positions, values, triangulation, output});
+graph.add(gridder);
+// gridder.band provides the masked raster output.
+graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'raster',
+      seed: 9213,
+      caption: 'Two triangles interpolate a crease and leave the hull exterior empty.'
+    },
+    related: ['delaunay-tessellation', 'natural-neighbor', 'inverse-distance-weighting'],
+    reference: 'api/gpu-spatial-analysis/interpolation-expansion',
+    maturity: 'partial'
   },
   {
     id: 'focal-statistics',
@@ -1916,8 +2160,12 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
     interpretation: {
       summary: 'Use the returned source rows to gather original positions and provenance.',
       cautions: [
-        {text: 'The first unusable wave stops selection. Check unresolvedCount and inputIncomplete.'},
-        {text: 'Finite marginals come from the caller. Continuous-frame GRTS variance remains open.'}
+        {
+          text: 'The first unusable wave stops selection. Check unresolvedCount and inputIncomplete.'
+        },
+        {
+          text: 'Finite marginals come from the caller. Continuous-frame GRTS variance remains open.'
+        }
       ]
     },
     dataTypes: {input: ['table'], output: ['table']},
@@ -1995,7 +2243,11 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
       seed: 9232,
       caption: 'Move a nonresponse window over synthetic primary and reserve sites.'
     },
-    related: ['continuous-spatial-sample', 'spatial-balanced-sample', 'spatial-sample-local-variance'],
+    related: [
+      'continuous-spatial-sample',
+      'spatial-balanced-sample',
+      'spatial-sample-local-variance'
+    ],
     reference: 'api/gpu-spatial-analysis/point-process',
     maturity: 'experimental'
   },
@@ -2845,6 +3097,110 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
     lensScenario: 'gpu-spatial-analysis.rank-markov',
     reference: 'api/gpu-spatial-analysis/coverage-statistics',
     maturity: 'stable'
+  },
+  {
+    id: 'sparse-rank-markov',
+    symbol: 'GPUSparseRankMarkov',
+    kind: 'class',
+    importPath: ANALYSIS,
+    title: 'Sparse Rank Markov',
+    summary: 'Counts observed rank transitions between adjacent periods in sparse rows.',
+    explanation:
+      'Tracks ranks or the occupants of fixed ranks across a balanced panel. It groups observed pairs in ascending source and destination order and reports how many entries the caller needs.',
+    interpretation: {
+      summary:
+        'Each stored row lists destination states with exact counts. A diagonal entry counts transitions that stayed in the same state.',
+      cautions: [
+        {
+          text: 'Check overflow before interpreting absent entries as zero. When capacity runs out, the first pairs in source and destination order retain their full counts.'
+        },
+        {
+          text: 'The panel accepts 2 to 65,536 periods and at most 2³¹ observations. Sorted ranking allows 65,535 ordinal rows, or 32,768 rows for full-rank average ties. Pairwise ranking allows 64 rows.'
+        },
+        {
+          text: 'Bindings and linear scratch must fit the device. The status pass uses five storage bindings, or seven with ignored counts. Float32 rounding can change the rank order near ties.'
+        },
+        {text: 'Use dense Rank Markov for probabilities, steady states and diagnostics.'}
+      ]
+    },
+    dataTypes: {input: ['table', 'time-series'], output: ['table']},
+    useCases: ['detect-change', 'summarize'],
+    domains: ['demographics', 'spatial-statistics'],
+    params: [
+      {name: 'values', type: F32, required: true, description: 'Period-major panel values.'},
+      {name: 'periodCount', type: 'number', required: true, description: 'Number of periods.'},
+      {name: 'mask', type: U32, description: 'Zero excludes a row from all periods.'},
+      {
+        name: 'mode',
+        type: "'full-rank' | 'geographic-rank'",
+        default: "'full-rank'",
+        description: 'Follow locations through ranks or fixed ranks through occupants.'
+      },
+      {
+        name: 'rankingMethod',
+        type: "'auto' | 'pairwise' | 'sorted'",
+        default: "'auto'",
+        description: 'Pairwise ranking through 64 rows in auto mode, then stable sorting.'
+      },
+      {
+        name: 'tieOrder',
+        type: "'giddy' | 'row-id' | 'average'",
+        default: "'giddy'",
+        description: 'Ordinal tie order or doubled midranks in full-rank mode.'
+      },
+      {
+        name: 'missingPanel',
+        type: "'complete-case' | 'interpolate'",
+        default: "'complete-case'",
+        description: 'Exclude incomplete rows or fill interior gaps on an equal period axis.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSparseRankMarkovOutput',
+        required: true,
+        description: 'Caller-owned views for ranks, CSR and status.'
+      }
+    ],
+    outputs: [
+      {name: 'ranks', type: U32, description: 'Rank state for each location and period.'},
+      {name: 'rowOffsets', type: U32, description: 'CSR row offsets and terminal stored count.'},
+      {name: 'columnIndices', type: U32, description: 'Ascending destination states in each row.'},
+      {
+        name: 'counts',
+        type: U32,
+        description: 'Exact count per stored pair. The tail is untouched.'
+      },
+      {
+        name: 'status',
+        type: 'Required<GPUCardinalityPort> & GPUOverflowStatusPort',
+        description: 'One-word stored count, required count and overflow views.'
+      },
+      {name: 'ignored', type: U32, description: 'Optional count of excluded transitions.'},
+      {
+        name: 'mobility',
+        type: F32,
+        description: 'Optional mean absolute rank move per period pair.'
+      }
+    ],
+    example: `import {GPUCommandGraph} from '${GRAPH}';
+import {GPUSparseRankMarkov} from '${ANALYSIS}';
+
+const graph = new GPUCommandGraph(device, {id: 'sparse-rank-markov'});
+// values and outputs are graph views; counts and columnIndices have equal capacity.
+graph.add(
+  new GPUSparseRankMarkov({
+    values,
+    periodCount: 4,
+    tieOrder: 'average',
+    missingPanel: 'interpolate',
+    output: {ranks, rowOffsets, columnIndices, counts, status: {count, requiredCount, overflow}}
+  })
+);
+graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {kind: 'raster', seed: 9231, caption: 'Observed transitions between doubled ranks.'},
+    related: ['rank-markov', 'transition-matrix', 'transition-diagnostics'],
+    reference: 'api/gpu-spatial-analysis/coverage-statistics',
+    maturity: 'partial'
   },
   {
     id: 'transition-diagnostics',

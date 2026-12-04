@@ -100,7 +100,8 @@ export function validateShallowWaterDevice<Parameters>(
   );
   validateRequirement(
     id,
-    !bands.some(band => band.storage.kind === 'texture') || limits.maxSampledTexturesPerShaderStage >= 1,
+    !bands.some(band => band.storage.kind === 'texture') ||
+      limits.maxSampledTexturesPerShaderStage >= 1,
     'device maxSampledTexturesPerShaderStage must be at least 1 for texture-backed bands'
   );
 }
@@ -127,7 +128,10 @@ export function getShallowWaterRunoffNodes<Parameters>(
   const canonicalize = (name: string, band: GPURasterBand) => {
     const decoded = getRasterBufferBandNodes(graph, `${id}-${name}`, band, grid, true);
     nodes.push(...decoded.nodes);
-    return [read('sourceValues', decoded.band.storage.values), read('sourceValidity', decoded.band.validity!)];
+    return [
+      read('sourceValues', decoded.band.storage.values),
+      read('sourceValidity', decoded.band.validity!)
+    ];
   };
   const settings = read('settings', props.parameters);
   const terrain = scratch('bed', cellCount);
@@ -162,13 +166,21 @@ export function getShallowWaterRunoffNodes<Parameters>(
       nodes.push(...passes);
       return;
     }
-    validateRequirement(id, passes.length === reductionShapes.length,
-      'GPUReduction must match the documented 256-row hierarchy and finalizer');
+    validateRequirement(
+      id,
+      passes.length === reductionShapes.length,
+      'GPUReduction must match the documented 256-row hierarchy and finalizer'
+    );
     for (const [passIndex, pass] of passes.entries()) {
-      validateRequirement(id, pass.type === 'compute', 'GPUReduction round nodes must be compute nodes');
+      validateRequirement(
+        id,
+        pass.type === 'compute',
+        'GPUReduction round nodes must be compute nodes'
+      );
       const gate = trials.getGate(passIndex + 2);
       nodes.push({
-        ...pass, condition: gate.condition,
+        ...pass,
+        condition: gate.condition,
         resources: [...(pass.resources ?? []), ...gate.extraResources]
       });
     }
@@ -190,7 +202,10 @@ export function getShallowWaterRunoffNodes<Parameters>(
     // A constant vertical datum cancels out of hydrostatic reconstruction and free-surface slopes.
     bindings: [
       ...canonicalize('dem', {...props.elevation, offset: 0}),
-      settings, write('terrain', terrain), write('forcing', forcing), write('ledger', ledger)
+      settings,
+      write('terrain', terrain),
+      write('forcing', forcing),
+      write('ledger', ledger)
     ],
     declarations: numerics,
     body: `
@@ -225,8 +240,11 @@ export function getShallowWaterRunoffNodes<Parameters>(
   append('load-accepted-cells', {
     invocationCount: cellCount,
     bindings: [
-      read('depth', state.depth), read('depthRemainder', state.depthRemainder),
-      read('momentum', state.momentum), read('maximumDepth', state.maximumDepth), write('accepted', accepted)
+      read('depth', state.depth),
+      read('depthRemainder', state.depthRemainder),
+      read('momentum', state.momentum),
+      read('maximumDepth', state.maximumDepth),
+      write('accepted', accepted)
     ],
     declarations: numerics,
     body: `
@@ -240,13 +258,22 @@ export function getShallowWaterRunoffNodes<Parameters>(
   const measureAcceptedRate = (name: string, gated: boolean) => {
     append(`measure-${name}`, {
       invocationCount: cellCount,
-      bindings: [read('accepted', accepted), read('terrain', terrain), settings, write('terms', terms)],
+      bindings: [
+        read('accepted', accepted),
+        read('terrain', terrain),
+        settings,
+        write('terms', terms)
+      ],
       declarations: cellState,
-      body: `${props.cellSizeMode === 'geographic' ? `
+      body: `${
+        props.cellSizeMode === 'geographic'
+          ? `
   if (!(abs(settings[settingsOffset + 2u]) <= 90.0 && abs(settings[settingsOffset + 3u]) <= 90.0)) {
     terms[termsOffset + index] = INVALID_DEPTH;
     return;
-  }` : ''}${SHALLOW_WATER_RATE_BODY}`,
+  }`
+          : ''
+      }${SHALLOW_WATER_RATE_BODY}`,
       ...(gated ? cellGate : {})
     });
     reduce(`maximum-${name}`, maximumRate, 'max', gated);
@@ -254,7 +281,12 @@ export function getShallowWaterRunoffNodes<Parameters>(
   measureAcceptedRate('initial-rate', false);
   append('measure-initial-storage', {
     invocationCount: cellCount,
-    bindings: [read('accepted', accepted), read('terrain', terrain), settings, write('terms', terms)],
+    bindings: [
+      read('accepted', accepted),
+      read('terrain', terrain),
+      settings,
+      write('terms', terms)
+    ],
     declarations: cellState,
     body: `
   terms[termsOffset + index] = 0.0;
@@ -268,8 +300,12 @@ export function getShallowWaterRunoffNodes<Parameters>(
   append('initialize-control', {
     invocationCount: 1,
     bindings: [
-      settings, read('maximumRate', maximumRate), read('initialStorage', mass.initialStorage),
-      write('control', control), write('acceptedSummary', acceptedSummary), trials.binding
+      settings,
+      read('maximumRate', maximumRate),
+      read('initialStorage', mass.initialStorage),
+      write('control', control),
+      write('acceptedSummary', acceptedSummary),
+      trials.binding
     ],
     declarations: boundedController,
     constants: budgets,
@@ -278,7 +314,9 @@ export function getShallowWaterRunoffNodes<Parameters>(
 
   if (attemptBudget > 0) {
     const commits = createWGSLDispatchGate(graph, {
-      id: `${id}-commit-dispatch`, operation, shapes: [[cellCount], [faceCount]]
+      id: `${id}-commit-dispatch`,
+      operation,
+      shapes: [[cellCount], [faceCount]]
     });
     const predicted = scratch('predicted', PREDICTED_CELL_WORD_COUNT * cellCount);
     const trialFaces = scratch('trial-faces', TRIAL_FACE_WORD_COUNT * faceCount);
@@ -288,7 +326,9 @@ export function getShallowWaterRunoffNodes<Parameters>(
     const maximumCode = scratch('maximum-refusal-code', 1);
     const summaryViews = Array.from({length: TRIAL_SUMMARY_WORD_COUNT}, (_, field) =>
       graph.createDataView(summary.buffer, {
-        format: 'float32', byteOffset: summary.byteOffset + field * Float32Array.BYTES_PER_ELEMENT, length: 1
+        format: 'float32',
+        byteOffset: summary.byteOffset + field * Float32Array.BYTES_PER_ELEMENT,
+        length: 1
       })
     );
     for (let attempt = 0; attempt < attemptBudget; attempt++) {
@@ -296,44 +336,69 @@ export function getShallowWaterRunoffNodes<Parameters>(
       measureAcceptedRate(`${prefix}-rate`, true);
       append(`${prefix}-select-duration`, {
         invocationCount: 1,
-        bindings: [settings, read('maximumRate', maximumRate), write('control', control), trials.binding],
+        bindings: [
+          settings,
+          read('maximumRate', maximumRate),
+          write('control', control),
+          trials.binding
+        ],
         declarations: controller,
         body: getShallowWaterSelectDuration(fixed, trials.disarmWGSL)
       });
       append(`${prefix}-predict`, {
         invocationCount: cellCount,
         bindings: [
-          settings, read('terrain', terrain), read('control', control),
-          read('accepted', accepted), write('predicted', predicted)
+          settings,
+          read('terrain', terrain),
+          read('control', control),
+          read('accepted', accepted),
+          write('predicted', predicted)
         ],
-        declarations: cellState + bedDifferences + SHALLOW_WATER_EDGE_WGSL + SHALLOW_WATER_PREDICT_WGSL,
+        declarations:
+          cellState + bedDifferences + SHALLOW_WATER_EDGE_WGSL + SHALLOW_WATER_PREDICT_WGSL,
         body: SHALLOW_WATER_PREDICT_BODY,
         ...cellGate
       });
       append(`${prefix}-solve-faces`, {
         invocationCount: faceCount,
         bindings: [
-          settings, read('terrain', terrain), read('accepted', accepted),
-          read('predicted', predicted), write('trialFaces', trialFaces)
+          settings,
+          read('terrain', terrain),
+          read('accepted', accepted),
+          read('predicted', predicted),
+          write('trialFaces', trialFaces)
         ],
-        declarations: cellState + bedDifferences + SHALLOW_WATER_EDGE_WGSL + SHALLOW_WATER_RIEMANN_WGSL,
+        declarations:
+          cellState + bedDifferences + SHALLOW_WATER_EDGE_WGSL + SHALLOW_WATER_RIEMANN_WGSL,
         body: getShallowWaterFaceBody(props.boundary === 'open'),
         ...faceGate
       });
       append(`${prefix}-project-cells`, {
         invocationCount: cellCount,
         bindings: [
-          settings, read('terrain', terrain), read('control', control), read('accepted', accepted),
-          read('trialFaces', trialFaces), read('forcing', forcing), write('tentative', tentative)
+          settings,
+          read('terrain', terrain),
+          read('control', control),
+          read('accepted', accepted),
+          read('trialFaces', trialFaces),
+          read('forcing', forcing),
+          write('tentative', tentative)
         ],
-        declarations: cellState + RUNOFF_DEPTH_ARITHMETIC_WGSL + RUNOFF_VOLUME_ARITHMETIC_WGSL +
+        declarations:
+          cellState +
+          RUNOFF_DEPTH_ARITHMETIC_WGSL +
+          RUNOFF_VOLUME_ARITHMETIC_WGSL +
           SHALLOW_WATER_PROJECT_WGSL,
         body: SHALLOW_WATER_PROJECT_BODY,
         ...cellGate
       });
       append(`${prefix}-project-ledger`, {
         invocationCount: cellCount,
-        bindings: [write('tentative', tentative), read('ledger', ledger), write('nextLedger', nextLedger)],
+        bindings: [
+          write('tentative', tentative),
+          read('ledger', ledger),
+          write('nextLedger', nextLedger)
+        ],
         declarations: numerics + RUNOFF_DEPTH_ARITHMETIC_WGSL,
         body: SHALLOW_WATER_TRIAL_LEDGER_BODY,
         ...cellGate
@@ -372,21 +437,32 @@ export function getShallowWaterRunoffNodes<Parameters>(
       append(`${prefix}-decide`, {
         invocationCount: 1,
         bindings: [
-          read('maximumCode', maximumCode), read('summary', summary), write('acceptedSummary', acceptedSummary),
-          write('control', control), trials.binding, {...commits.binding, name: 'commitDispatch'}
+          read('maximumCode', maximumCode),
+          read('summary', summary),
+          write('acceptedSummary', acceptedSummary),
+          write('control', control),
+          trials.binding,
+          {...commits.binding, name: 'commitDispatch'}
         ],
-        declarations: boundedController + '\noverride MAXIMUM_RETRIES: u32 = 0u;',
+        declarations:
+          boundedController +
+          RUNOFF_DEPTH_ARITHMETIC_WGSL +
+          '\noverride MAXIMUM_RETRIES: u32 = 0u;',
         constants: fixed ? budgets : {...budgets, MAXIMUM_RETRIES: props.maximumRetries},
         body: getShallowWaterDecision(
-          fixed, trials.disarmWGSL, commits.armWGSL.replaceAll('dispatch', 'commitDispatch'),
+          fixed,
+          trials.disarmWGSL,
+          commits.armWGSL.replaceAll('dispatch', 'commitDispatch'),
           commits.disarmWGSL.replaceAll('dispatch', 'commitDispatch')
         )
       });
       append(`${prefix}-commit-cells`, {
         invocationCount: cellCount,
         bindings: [
-          read('tentative', tentative), write('accepted', accepted),
-          read('nextLedger', nextLedger), write('ledger', ledger)
+          read('tentative', tentative),
+          write('accepted', accepted),
+          read('nextLedger', nextLedger),
+          write('ledger', ledger)
         ],
         declarations: numerics,
         body: SHALLOW_WATER_COMMIT_CELLS_BODY,
@@ -405,8 +481,11 @@ export function getShallowWaterRunoffNodes<Parameters>(
   append('publish-cells', {
     invocationCount: cellCount,
     bindings: [
-      read('control', control), read('accepted', accepted), write('depth', state.depth),
-      write('depthRemainder', state.depthRemainder), write('momentum', state.momentum),
+      read('control', control),
+      read('accepted', accepted),
+      write('depth', state.depth),
+      write('depthRemainder', state.depthRemainder),
+      write('momentum', state.momentum),
       write('maximumDepth', state.maximumDepth)
     ],
     declarations: numerics,
@@ -422,8 +501,11 @@ export function getShallowWaterRunoffNodes<Parameters>(
   append('publish-cell-velocity', {
     invocationCount: cellCount,
     bindings: [
-      settings, read('terrain', terrain), read('accepted', accepted),
-      write('velocity', output.velocityMagnitude), write('cellValidity', output.validity)
+      settings,
+      read('terrain', terrain),
+      read('accepted', accepted),
+      write('velocity', output.velocityMagnitude),
+      write('cellValidity', output.validity)
     ],
     declarations: cellState,
     body: `
@@ -440,7 +522,11 @@ export function getShallowWaterRunoffNodes<Parameters>(
   const invalidRetainedFaces = scratch('invalid-retained-faces', 1);
   append('measure-retained-faces', {
     invocationCount: faceCount,
-    bindings: [read('control', control), read('discharge', state.faceDischarge), write('faceTerms', faceTerms)],
+    bindings: [
+      read('control', control),
+      read('discharge', state.faceDischarge),
+      write('faceTerms', faceTerms)
+    ],
     declarations: RUNOFF_NUMERICS_WGSL,
     body: `
   var invalid = 0.0;
@@ -449,18 +535,24 @@ export function getShallowWaterRunoffNodes<Parameters>(
   }
   faceTerms[faceTermsOffset + index] = invalid;`
   });
-  nodes.push(...new GPUReduction({
-    id: `${id}-maximum-retained-face-validity`,
-    input: faceTerms,
-    output: invalidRetainedFaces,
-    operation: 'max'
-  }).getCommandNodes(graph));
+  nodes.push(
+    ...new GPUReduction({
+      id: `${id}-maximum-retained-face-validity`,
+      input: faceTerms,
+      output: invalidRetainedFaces,
+      operation: 'max'
+    }).getCommandNodes(graph)
+  );
   append('publish-status', {
     invocationCount: 1,
     bindings: [
-      read('control', control), write('complete', status.complete), write('converged', status.converged),
-      write('validity', status.validity), write('approximation', status.approximation),
-      write('cflExceeded', status.cflExceeded), write('iterationLimitReached', status.iterationLimitReached),
+      read('control', control),
+      write('complete', status.complete),
+      write('converged', status.converged),
+      write('validity', status.validity),
+      write('approximation', status.approximation),
+      write('cflExceeded', status.cflExceeded),
+      write('iterationLimitReached', status.iterationLimitReached),
       read('invalidRetainedFaces', invalidRetainedFaces)
     ],
     declarations: boundedController,
@@ -482,9 +574,12 @@ export function getShallowWaterRunoffNodes<Parameters>(
   append('publish-time', {
     invocationCount: 1,
     bindings: [
-      read('control', control), write('iterationCount', status.iterationCount),
-      write('rejectionCount', status.rejectionCount), write('elapsed', status.simulatedTime),
-      write('lastStep', status.lastTimeStep), write('retryLimitReached', status.retryLimitReached),
+      read('control', control),
+      write('iterationCount', status.iterationCount),
+      write('rejectionCount', status.rejectionCount),
+      write('elapsed', status.simulatedTime),
+      write('lastStep', status.lastTimeStep),
+      write('retryLimitReached', status.retryLimitReached),
       write('minimumDurationReached', status.minimumDurationReached)
     ],
     declarations: controller,
@@ -505,8 +600,9 @@ export function getShallowWaterRunoffNodes<Parameters>(
     ],
     body: `
   stored[storedOffset] = acceptedSummary[acceptedSummaryOffset];
-  ${TRIAL_LEDGER_FIELDS.map((field, index) =>
-    `${field}[${field}Offset] = acceptedSummary[acceptedSummaryOffset + ${index + 1}u];`
+  ${TRIAL_LEDGER_FIELDS.map(
+    (field, index) =>
+      `${field}[${field}Offset] = acceptedSummary[acceptedSummaryOffset + ${index + 1}u];`
   ).join('\n  ')}`
   });
   return nodes;

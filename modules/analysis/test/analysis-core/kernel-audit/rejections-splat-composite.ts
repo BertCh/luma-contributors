@@ -106,7 +106,8 @@ export const SPLAT_COMPOSITE_REJECTIONS: readonly KernelAuditRejection[] = [
     phase: 'construction',
     kind: 'dispatch',
     limit: 256,
-    rejects: /^Error: gpu-splat-training-projection positions\.length must be an integer in \[1, 256\]$/
+    rejects:
+      /^Error: gpu-splat-training-projection positions\.length must be an integer in \[1, 256\]$/
   },
   {
     exportName: 'GPUSplatTrainingProjection',
@@ -122,7 +123,8 @@ export const SPLAT_COMPOSITE_REJECTIONS: readonly KernelAuditRejection[] = [
     phase: 'construction',
     kind: 'dispatch',
     limit: 256,
-    rejects: /^Error: gpu-splat-training-projection-adjoint positions\.length must be an integer in \[1, 256\]$/
+    rejects:
+      /^Error: gpu-splat-training-projection-adjoint positions\.length must be an integer in \[1, 256\]$/
   },
   {
     exportName: 'GPUSplatTrainingProjectionAdjoint',

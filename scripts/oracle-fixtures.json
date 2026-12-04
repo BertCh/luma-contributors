@@ -401,6 +401,15 @@
       "profile": "python-pinned",
       "outputs": ["oracles/fixtures/network-time-geography-mob09.json"]
     },
+    "overture_transportation_oracle.py": {
+      "kind": "fixture",
+      "profile": "python-pinned",
+      "inputs": [
+        "gpu-network/transportation-extract/overture_transportation_oracle.py",
+        "gpu-network/transportation-extract/overture-transportation-oracle-input.json"
+      ],
+      "outputs": ["gpu-network/transportation-extract/overture-transportation-networkx.json"]
+    },
     "p-median-oracle.py": {
       "kind": "unconfigured",
       "profile": "python-pinned",

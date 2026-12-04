@@ -51,6 +51,8 @@ export type {
   NetworkTransitStopTime,
   NetworkTransitTrip
 } from './time-routing-schedule/feed/index';
+export {prepareGPUNetworkTransitFeedFromText} from './time-routing-schedule/feed/gtfs-text/index';
+export type {NetworkTransitFeedTextProps} from './time-routing-schedule/feed/gtfs-text/index';
 export {GPUNetworkPointRouting} from './gpu-network-point-routing';
 export type {GPUNetworkPointRoutingProps} from './gpu-network-point-routing';
 export {

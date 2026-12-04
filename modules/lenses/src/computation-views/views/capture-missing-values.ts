@@ -7,7 +7,8 @@ import {
 } from '@luma-contributors/analysis/computation-record';
 import {getCaptureProducer} from '../registry/record-operator';
 import type {LensRecord} from '../registry/view-registration';
-import {getAllCaptures} from './record-queries';
+import {resolveCaptureCompanion} from './capture-scope';
+import {getAllCaptures, getCaptureValue} from './record-queries';
 
 /** Binding evidence survives renamed captures and caller-named backing resources. */
 function getRasterJoinEvidence(record: LensRecord, capture: GPUComputationCapture) {
@@ -92,6 +93,20 @@ export function isUncertifiedRasterJoinCapture(
 /** Resolve producer and certificate once, then interpret lanes without walking graph metadata. */
 export function createCaptureValueInterpreter(record: LensRecord, capture: GPUComputationCapture) {
   const uncertified = isUncertifiedRasterJoinCapture(record, capture);
+  const validityReference =
+    capture.geometry?.kind === 'raster' ? capture.geometry.validityCapture : undefined;
+  const validity = resolveCaptureCompanion(record, capture, validityReference, {
+    allowStatic: false,
+    provenance: capture.provenance
+  });
+  const alignedValidity =
+    validity &&
+    capture.keySpace !== undefined &&
+    validity.keySpace === capture.keySpace &&
+    validity.elementType === 'u32' &&
+    (validity.components ?? 1) === 1
+      ? validity
+      : undefined;
   let catchment = false;
   if (
     capture.elementType === 'u32' &&
@@ -104,24 +119,34 @@ export function createCaptureValueInterpreter(record: LensRecord, capture: GPUCo
         : capture.graph === undefined &&
           record.id === 'gpu-spatial-analysis.catchment-accessibility';
   }
-  const isUnknown = (value: number) => uncertified || (catchment && value === 0xffffffff);
-  return {isUnknown, interpret: (value: number) => (isUnknown(value) ? NaN : value)};
+  const isUnknown = (value: number, key: number) => {
+    if (uncertified || (catchment && value === 0xffffffff)) return true;
+    if (validityReference === undefined) return false;
+    const valid = alignedValidity && getCaptureValue(alignedValidity, key);
+    return valid === undefined || !(valid > 0);
+  };
+  return {
+    isUnknown,
+    interpret: (value: number, key: number) => (isUnknown(value, key) ? NaN : value)
+  };
 }
 
 /** Producer-scoped unavailable values carry no numeric claim. Captured storage stays intact. */
 export function isUnknownCaptureValue(
   record: LensRecord,
   capture: GPUComputationCapture,
-  value: number
+  value: number,
+  key: number
 ): boolean {
-  return createCaptureValueInterpreter(record, capture).isUnknown(value);
+  return createCaptureValueInterpreter(record, capture).isUnknown(value, key);
 }
 
 /** Numeric readers use NaN for scoped missing lanes, without changing captured storage. */
 export function getInterpretedCaptureValue(
   record: LensRecord,
   capture: GPUComputationCapture,
-  value: number
+  value: number,
+  key: number
 ): number {
-  return createCaptureValueInterpreter(record, capture).interpret(value);
+  return createCaptureValueInterpreter(record, capture).interpret(value, key);
 }

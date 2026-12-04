@@ -11,7 +11,6 @@ import {
 import {
   createTransientView,
   GPUCompaction,
-  GPUScan,
   GPUSort,
   type GPUCommandGraph,
   type GPUCommandNode,
@@ -25,7 +24,7 @@ import {
 } from '../../analysis-core/kernels/construction-snapshot';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
 import {createFillNode, createPublishNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {createSaturatedScanTotalNodes} from '../../analysis-core/kernels/scan-total';
+import {createSaturatedCountScanNodes} from '../../analysis-core/kernels/scan-total';
 import {
   validateCapacity,
   validateGraphOutputsDisjointFromInputs,
@@ -141,7 +140,10 @@ export type GPUTrajectoryClosestApproachProps = GPUTrajectoryGeometryFields & {
    * Optional per-frame gap limit, read from the first float32 row in the timestamps' unit. A segment whose
    * duration is longer than the limit is not linear motion and is skipped (it adds no hits and no
    * cell entries, so a long gap cannot raise `entryOverflow`); a duration equal to the limit is
-   * still bridged. Omitted or 0 means no limit.
+   * still bridged. Int64 durations are compared exactly with the represented float32 limit.
+   * Omission or a finite nonpositive value disables the cutoff. For Int64 timestamps, NaN and
+   * negative infinity also disable the cutoff, and positive infinity admits every duration.
+   * Supply a finite limit for float32 timestamps.
    */
   maximumGap?: GraphDataView<'float32'>;
   /**
@@ -159,8 +161,9 @@ export type GPUTrajectoryClosestApproachProps = GPUTrajectoryGeometryFields & {
    */
   entryCapacity: number;
   /**
-   * Maximum `(segment, segment)` hits per encoding; also the sorted hit scratch length. Its 24-byte
-   * records must fit one storage binding (5592405 hits on a default device).
+   * Maximum `(segment, segment)` hits per encoding. The hit table stores 28 bytes per hit,
+   * allowing at most 4,793,490 hits with a 128 MiB storage binding. A separate sorted value
+   * table stores 20 bytes per hit and must also fit a storage binding.
    */
   hitCapacity: number;
   /** Caller-owned pair list and status. */
@@ -168,9 +171,11 @@ export type GPUTrajectoryClosestApproachProps = GPUTrajectoryGeometryFields & {
 };
 
 /**
- * Continuous-time encounters between trajectories, the MobilityDB `tdwithin` / `nearestApproachDistance`
- * question on the raw samples: tracks move linearly between their samples, and two tracks are an
- * encounter while their positions at the same instant are at most `distance` apart.
+ * Finds continuous-time encounters between linearly moving planar tracks with float32 or signed
+ * Int64 timestamps, using exact Int64 duration comparisons against the stored float32 gap limit.
+ *
+ * This answers the MobilityDB `tdwithin` / `nearestApproachDistance` question on the raw samples.
+ * Two tracks are an encounter while their positions at the same instant are at most `distance` apart.
  *
  * Unlike the clock (bucket) mode of `GPUTrajectoryEncounters` and `addClockEncounters`, which
  * compares positions only at shared bucket instants and misses tracks that pass each other between
@@ -181,8 +186,9 @@ export type GPUTrajectoryClosestApproachProps = GPUTrajectoryGeometryFields & {
  * Composition: one kernel turns every sample row into a segment to the next sample of its track
  * with a space-time box (`x`, `y` padded by half the distance, time measured from row 0), counts
  * the cells of a hashed space-time grid (`cellSize` by `cellSize` by `timeCellSize`) that the box
- * covers, a `GPUScan` gives the entry offsets, and one kernel writes a `(cell hash, segment, cell)`
- * entry per covered cell, sorted with `GPUSort`. Each entry tests the later entries of its cell
+ * covers, a saturated count scan gives the entry offsets and total, and one kernel writes a
+ * `(cell hash, segment, cell)` entry per covered cell up to capacity. `GPUSort` sorts those entries.
+ * Each entry tests the later entries of its cell
  * that belong to other tracks; a segment pair is tested once, in the cell that holds the minimum
  * corner of its box intersection. The test solves the separation `D + V tau` over the common time
  * interval: closest approach at `tau = -(D . V) / |V|^2` and time within the distance between the
@@ -199,8 +205,8 @@ export type GPUTrajectoryClosestApproachProps = GPUTrajectoryGeometryFields & {
  * word can sum in reservation order and lose small contributions beside much longer hits.
  * The chord calculation retains at most 512 significant bits in its integer intermediates.
  * Endpoint membership can lose a residual beyond that span, including for finite inputs.
- * The maximum-gap check compares the source difference rounded to float32 with the supplied
- * limit. A larger exact difference that rounds to the limit is admitted.
+ * Maximum-gap admission compares the exact Int64 duration with the supplied float32 limit in
+ * timestamp units. The float32 timestamp route compares the existing float32 difference.
  *
  * Bounds: `entryCapacity` (cell entries) and `hitCapacity` (segment-pair hits) are scratch
  * capacities reported in `output.status`; `output.pairs.status.overflow` reports the pair capacity.
@@ -309,7 +315,7 @@ export class GPUTrajectoryClosestApproach implements GPUCommandNodeProducer {
       throw new Error(`${id} distance must contain one float32 row`);
     }
     if (props.maximumGap) {
-      validateSinglePackedView(props.maximumGap, ['float32'], `${id} maximumGap`);
+      validateSinglePackedView(props.maximumGap, ['float32'], `${id} maximumGap`, id);
       validateRequirement(
         id,
         props.maximumGap.length >= 1,
@@ -512,13 +518,7 @@ export class GPUTrajectoryClosestApproach implements GPUCommandNodeProducer {
         segmentCounts,
         state
       }),
-      ...new GPUScan({
-        id: `${id}-segment-scan`,
-        input: segmentCounts,
-        output: segmentStarts,
-        mode: 'exclusive'
-      }).getCommandNodes(graph),
-      ...createSaturatedScanTotalNodes<Parameters>(graph, {
+      ...createSaturatedCountScanNodes<Parameters>(graph, {
         id: `${id}-entry`,
         operation: OPERATION,
         counts: segmentCounts,

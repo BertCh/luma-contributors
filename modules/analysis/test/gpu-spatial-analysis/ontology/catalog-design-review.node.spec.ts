@@ -249,19 +249,25 @@ it('describes the bounded heap and links the alternative routes contract', () =>
   expect(operator.evidence.documentation).toBe('docs/api/gpu-network/alternative-routes.md');
 });
 
-it('describes height interpolation and both ICP metrics in the catalog and class comment', () => {
+it('describes height interpolation and all three ICP metrics in the catalog and class comment', () => {
   const height = getGPUAnalysisOperator('GPUPointCloudHeight')!.summary;
   expect(height).toContain('bilinear sampling or inverse-distance weighting');
   expect(height).toContain('preserving negative heights');
   const icp = getGPUAnalysisOperator('GPUPointCloudICP')!.summary;
-  expect(icp).toContain('point-to-point and point-to-plane');
+  expect(icp).toContain('point-to-point, point-to-plane and covariance-weighted generalized');
+  expect(icp).toContain('Euclidean distance rejection');
   const source = readFileSync(
     'modules/analysis/src/pointcloud-analysis/operations/gpu-pointcloud-icp.ts',
     'utf8'
   );
   const classComment = source.slice(0, source.indexOf('export class GPUPointCloudICP'));
-  const openingSentence = classComment.slice(classComment.lastIndexOf('/**')).split('\n')[1];
-  expect(openingSentence?.trim()).toBe(`* ${icp}`);
+  const openingSentence = classComment
+    .slice(classComment.lastIndexOf('/**') + 3)
+    .replace(/^\s*\* ?/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .match(/^[^.]+\./)?.[0];
+  expect(openingSentence).toBe(icp);
 });
 
 it('points directly to the track-similarity and chunked-weights contracts', () => {
@@ -314,9 +320,11 @@ it('counts tier evidence across the two registration paths and keeps audited tie
   expect(
     GPU_SPATIAL_ANALYSIS_OPERATORS.filter(operator => operator.tier === 'unknown')
   ).toHaveLength(244);
-  expect(queryGPUAnalysisOperators({tier: 'scale', includeHelpers: true})).toHaveLength(298);
-  expect(queryGPUAnalysisOperators({tier: 'reference', includeHelpers: true})).toHaveLength(91);
-  expect(queryGPUAnalysisOperators({tier: 'unknown', includeHelpers: true})).toHaveLength(500);
+  // The entry-point capability declarations add 106 operators and the tier annotations add
+  // 76 scale and 16 reference classifications to the previous inventory of 298, 91 and 500.
+  expect(queryGPUAnalysisOperators({tier: 'scale', includeHelpers: true})).toHaveLength(374);
+  expect(queryGPUAnalysisOperators({tier: 'reference', includeHelpers: true})).toHaveLength(107);
+  expect(queryGPUAnalysisOperators({tier: 'unknown', includeHelpers: true})).toHaveLength(514);
   expect(getGPUAnalysisOperator('GPUTrajectoryHampel')?.tier).toBe('unknown');
   expect(getGPUAnalysisOperator('GPUHDBSCAN')?.tier).toBe('scale');
   expect(getGPUAnalysisOperator('GPUPredictionReconciliation')?.tier).toBe('scale');
@@ -326,7 +334,7 @@ it('counts tier evidence across the two registration paths and keeps audited tie
 
 it('publishes unspecified per-operator size without changing published coordinate models', () => {
   const operators = getGPUAnalysisOperatorCatalog();
-  expect(operators.filter(operator => operator.cardinality === 'unspecified')).toHaveLength(460);
+  expect(operators.filter(operator => operator.cardinality === 'unspecified')).toHaveLength(459);
   expect(getGPUAnalysisOperator('GPUForestInference')).toMatchObject({
     cardinality: 'unspecified',
     coordinateModels: ['none', 'grid']

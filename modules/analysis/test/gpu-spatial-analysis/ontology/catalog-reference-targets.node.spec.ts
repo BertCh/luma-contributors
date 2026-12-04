@@ -1380,10 +1380,13 @@ describe('catalog reference targets', () => {
     expect(getArraySourceIssues(guide)).toEqual([]);
     const links = [...guide.matchAll(/\[\x60(compute\w+OnCPU)\x60\]\(([^)]+)\)/g)];
     expect(links.length).toBeGreaterThan(125);
-    const first = links[0];
-    const second = links.find(link => link[2] !== first?.[2]);
+    const first = links.find(link => link[1] === 'computePointToCellOnCPU');
+    const second = links.find(link => link[1] === 'computePettittTestOnCPU');
     if (!first || !second) throw new Error('missing independent CPU references');
-    expect(getArraySourceIssues(guide.replace(first[2], second[2]))).not.toEqual([]);
+    const swapped = guide.replace(first[0], first[0].replace(first[2], second[2]));
+    expect(getArraySourceIssues(swapped)).toContain(
+      `@luma-contributors/analysis/gpu-spatial-analysis:computePointToCellOnCPU wrong source target: ${second[2]}`
+    );
   });
 
   it('review S2 preserves complete sibling distinctions and all editorial questions', () => {

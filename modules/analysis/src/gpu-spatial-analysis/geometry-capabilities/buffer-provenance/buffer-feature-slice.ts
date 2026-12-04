@@ -22,7 +22,12 @@ export function createBufferFeatureSlice<Parameters>(
   id: string,
   geometry: GPUBufferSurfaceProps['geometry']
 ) {
-  const positions = createTransientView(graph, `${id}-slice-positions`, 'float32x2', geometry.positions.length);
+  const positions = createTransientView(
+    graph,
+    `${id}-slice-positions`,
+    'float32x2',
+    geometry.positions.length
+  );
   const featureOffsets = createTransientView(graph, `${id}-slice-features`, 'uint32', 2);
   const parameters = createTransientView(graph, `${id}-slice-parameters`, 'float32', 4);
   const ranges = createTransientView(graph, `${id}-slice-ranges`, 'uint32', 8);
@@ -32,14 +37,29 @@ export function createBufferFeatureSlice<Parameters>(
           kind: 'lines',
           positions,
           featureOffsets,
-          lineOffsets: createTransientView(graph, `${id}-slice-lines`, 'uint32', geometry.lineOffsets.length)
+          lineOffsets: createTransientView(
+            graph,
+            `${id}-slice-lines`,
+            'uint32',
+            geometry.lineOffsets.length
+          )
         }
       : {
           kind: 'polygons',
           positions,
           featureOffsets,
-          polygonOffsets: createTransientView(graph, `${id}-slice-polygons`, 'uint32', geometry.polygonOffsets.length),
-          ringOffsets: createTransientView(graph, `${id}-slice-rings`, 'uint32', geometry.ringOffsets.length)
+          polygonOffsets: createTransientView(
+            graph,
+            `${id}-slice-polygons`,
+            'uint32',
+            geometry.polygonOffsets.length
+          ),
+          ringOffsets: createTransientView(
+            graph,
+            `${id}-slice-rings`,
+            'uint32',
+            geometry.ringOffsets.length
+          )
         };
   return {geometry: sliced, featureOffsets, parameters, ranges};
 }
@@ -89,15 +109,19 @@ export function getBufferFeatureSliceNodes<Parameters>(
   var endVertex = 0u;
   if (firstPart > endPart || endPart >= ${parts.length}u) { valid = false; }
   if (valid) {
-    ${rings ? `firstRing = parts[partsOffset + firstPart];
+    ${
+      rings
+        ? `firstRing = parts[partsOffset + firstPart];
     endRing = parts[partsOffset + endPart];
     if (firstRing > endRing || endRing >= ${rings.length}u) {
       valid = false;
     } else {
       firstVertex = rings[ringsOffset + firstRing];
       endVertex = rings[ringsOffset + endRing];
-    }` : `firstVertex = parts[partsOffset + firstPart];
-    endVertex = parts[partsOffset + endPart];`}
+    }`
+        : `firstVertex = parts[partsOffset + firstPart];
+    endVertex = parts[partsOffset + endPart];`
+    }
     if (firstVertex > endVertex || endVertex > ${geometry.positions.length}u) { valid = false; }
   }
   if (!valid) {

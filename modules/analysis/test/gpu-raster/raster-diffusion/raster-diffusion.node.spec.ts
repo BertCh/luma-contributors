@@ -364,7 +364,10 @@ it('names malformed optional band storage and the selected view under a caller-p
       [{storage: {kind: 'unknown'}}, 'storage must be a buffer or texture'],
       [{storage: {kind: 'buffer'}}, 'storage.values must be one packed view'],
       [{storage: {kind: 'texture'}}, 'storage.view must be a graph texture view'],
-      [{storage: {kind: 'texture', view: {texture: {}}}}, 'storage.view must be a graph texture view']
+      [
+        {storage: {kind: 'texture', view: {texture: {}}}},
+        'storage.view must be a graph texture view'
+      ]
     ] as const;
     for (const name of ['diffusivity', 'source'] as const) {
       for (const [fields, message] of cases) {
@@ -383,46 +386,46 @@ it('names malformed optional band storage and the selected view under a caller-p
   }
 });
 
-it.each(['explicit', 'implicit-jacobi'] as const)(
-  'declares %s diffusion with textures from the CommonJS graph entry',
-  method => {
-    const requiredGraph: typeof import('@luma.gl/graph/gpu-core') = createRequire(import.meta.url)(
-      '@luma.gl/graph/gpu-core'
-    );
-    const {device, graph, props} = setup(3, 3, requiredGraph.GPUCommandGraph);
-    try {
-      const textureBand = (owner: GPUCommandGraph, id: string): GPURasterTextureBand<'float32'> => ({
-        id,
-        format: 'float32',
-        storage: {
-          kind: 'texture',
-          view: owner.createTextureView(
-            owner.createTransientTexture({
-              id,
-              format: 'r32float',
-              width: props.grid.width,
-              height: props.grid.height,
-              usage: Texture.SAMPLE
-            })
-          )
-        }
-      });
-      const diffusivity = textureBand(graph, 'diffusivity');
-      const source = textureBand(graph, 'source');
-      expect(source.storage.view).toBeInstanceOf(requiredGraph.GraphTextureView);
-      expect(source.storage.view).not.toBeInstanceOf(GraphTextureView);
+it.each([
+  'explicit',
+  'implicit-jacobi'
+] as const)('declares %s diffusion with textures from the CommonJS graph entry', method => {
+  const requiredGraph: typeof import('@luma.gl/graph/gpu-core') = createRequire(import.meta.url)(
+    '@luma.gl/graph/gpu-core'
+  );
+  const {device, graph, props} = setup(3, 3, requiredGraph.GPUCommandGraph);
+  try {
+    const textureBand = (owner: GPUCommandGraph, id: string): GPURasterTextureBand<'float32'> => ({
+      id,
+      format: 'float32',
+      storage: {
+        kind: 'texture',
+        view: owner.createTextureView(
+          owner.createTransientTexture({
+            id,
+            format: 'r32float',
+            width: props.grid.width,
+            height: props.grid.height,
+            usage: Texture.SAMPLE
+          })
+        )
+      }
+    });
+    const diffusivity = textureBand(graph, 'diffusivity');
+    const source = textureBand(graph, 'source');
+    expect(source.storage.view).toBeInstanceOf(requiredGraph.GraphTextureView);
+    expect(source.storage.view).not.toBeInstanceOf(GraphTextureView);
 
-      const options = {...props, method, maximumIterations: 0, diffusivity};
-      const wrongOwner = new requiredGraph.GPUCommandGraph(device);
-      expect(() =>
-        graph.add(new GPURasterDiffusion({...options, source: textureBand(wrongOwner, 'source')}))
-      ).toThrow(/^raster-diffusion views must belong to the target graph/);
-      expect(() => graph.add(new GPURasterDiffusion({...options, source}))).not.toThrow();
-    } finally {
-      device.destroy();
-    }
+    const options = {...props, method, maximumIterations: 0, diffusivity};
+    const wrongOwner = new requiredGraph.GPUCommandGraph(device);
+    expect(() =>
+      graph.add(new GPURasterDiffusion({...options, source: textureBand(wrongOwner, 'source')}))
+    ).toThrow(/^raster-diffusion views must belong to the target graph/);
+    expect(() => graph.add(new GPURasterDiffusion({...options, source}))).not.toThrow();
+  } finally {
+    device.destroy();
   }
-);
+});
 
 it('preflights update and domain storage binding peaks before a same-ID explicit retry', () => {
   const {device, graph, props, view} = setup();

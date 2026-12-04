@@ -28,68 +28,72 @@ import {
   S2_POINT_PRECISION_LEVELS
 } from './s2-point-precision-fixture';
 
-it.each(S2_POINT_PRECISION_LEVELS)(
-  'matches CPU keys, validity and unresolved count at S2 level %i',
-  async resolution => {
-    const device = await getWebGPUTestDevice();
-    requireTestDevice(device);
-    const fixture = getS2PointPrecisionFixture(resolution);
-    const props: PointToCellOperationProps = {
-      family: 's2',
-      resolution,
-      precision: 'double-single',
-      longitudePolicy: resolution === 30 ? 'wrap' : 'family-default',
-      rowCount: fixture.mask.length,
-      positions: 'positions',
-      mask: 'mask',
-      output: {cells: 'cells', validity: 'validity', status: {unresolvedCount: 'unresolved'}}
-    };
-    const inputs: OperationGraphProps['inputs'] = {
-      positions: {format: 'float32x2', values: fixture.positions},
-      mask: {format: 'uint32', values: fixture.mask}
-    };
-    const expected = {
-      cells: fixture.cells,
-      validity: fixture.validity,
-      unresolved: Uint32Array.of(fixture.unresolvedCount)
-    };
-    for (const Operation of [GPUPointToCellOperation, CPUPointToCellOperation]) {
-      const result = await runOperationGraph(device, {
-        inputs, operations: [new Operation(props)], outputs: ['cells', 'validity', 'unresolved']
-      });
-      expect(result).toEqual(expected);
-    }
-  },
-  180_000
-);
+it.each(
+  S2_POINT_PRECISION_LEVELS
+)('matches CPU keys, validity and unresolved count at S2 level %i', async resolution => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = getS2PointPrecisionFixture(resolution);
+  const props: PointToCellOperationProps = {
+    family: 's2',
+    resolution,
+    precision: 'double-single',
+    longitudePolicy: resolution === 30 ? 'wrap' : 'family-default',
+    rowCount: fixture.mask.length,
+    positions: 'positions',
+    mask: 'mask',
+    output: {cells: 'cells', validity: 'validity', status: {unresolvedCount: 'unresolved'}}
+  };
+  const inputs: OperationGraphProps['inputs'] = {
+    positions: {format: 'float32x2', values: fixture.positions},
+    mask: {format: 'uint32', values: fixture.mask}
+  };
+  const expected = {
+    cells: fixture.cells,
+    validity: fixture.validity,
+    unresolved: Uint32Array.of(fixture.unresolvedCount)
+  };
+  for (const Operation of [GPUPointToCellOperation, CPUPointToCellOperation]) {
+    const result = await runOperationGraph(device, {
+      inputs,
+      operations: [new Operation(props)],
+      outputs: ['cells', 'validity', 'unresolved']
+    });
+    expect(result).toEqual(expected);
+  }
+}, 180_000);
 
 it.each([
   {resolution: 26, fixture: getS2PointPrecisionFaceFixture()},
   {resolution: 30, fixture: getS2PointPrecisionCutoffFixture()}
-])(
-  'matches literal S2 edge and face keys in both operations at level $resolution',
-  async ({resolution, fixture}) => {
-    const device = await getWebGPUTestDevice();
-    requireTestDevice(device);
-    for (const Operation of [GPUPointToCellOperation, CPUPointToCellOperation]) {
-      const result = await runOperationGraph(device, {
-        inputs: {positions: {format: 'float32x2', values: fixture.positions}},
-        operations: [new Operation({
-          family: 's2', precision: 'double-single', resolution, rowCount: fixture.validity.length,
+])('matches literal S2 edge and face keys in both operations at level $resolution', async ({
+  resolution,
+  fixture
+}) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  for (const Operation of [GPUPointToCellOperation, CPUPointToCellOperation]) {
+    const result = await runOperationGraph(device, {
+      inputs: {positions: {format: 'float32x2', values: fixture.positions}},
+      operations: [
+        new Operation({
+          family: 's2',
+          precision: 'double-single',
+          resolution,
+          rowCount: fixture.validity.length,
           positions: 'positions',
           output: {cells: 'cells', validity: 'validity', status: {unresolvedCount: 'unresolved'}}
-        })],
-        outputs: ['cells', 'validity', 'unresolved']
-      });
-      expect(result).toEqual({
-        cells: fixture.cells,
-        validity: fixture.validity,
-        unresolved: Uint32Array.of(fixture.unresolvedCount)
-      });
-    }
-  },
-  180_000
-);
+        })
+      ],
+      outputs: ['cells', 'validity', 'unresolved']
+    });
+    expect(result).toEqual({
+      cells: fixture.cells,
+      validity: fixture.validity,
+      unresolved: Uint32Array.of(fixture.unresolvedCount)
+    });
+  }
+}, 180_000);
 
 it('recomputes the unresolved count across offset chunks sharing its output buffer', async () => {
   const device = await getWebGPUTestDevice();
@@ -104,35 +108,72 @@ it('recomputes the unresolved count across offset chunks sharing its output buff
   try {
     const positionView = importGraphBuffer(graph, 'positions', positions, 'float32x2', rowCount);
     const maskView = importGraphBuffer(graph, 'mask', mask, 'uint32', rowCount);
-    const cellView = importGraphBuffer(graph, 'cells-and-count', outputBuffer, 'uint32x2', rowCount);
-    const slices = [[0, 8], [8, 0], [8, rowCount - 8]];
-    graph.add(new GPUPointToCell({
-      family: 's2',
-      resolution: 30,
-      precision: 'double-single',
-      positions: createVectorView('position-chunks', 'float32x2', slices.map(([start, length]) =>
-        graph.createDataView(positionView.buffer, {format: 'float32x2', length, byteOffset: start * 8})
-      )),
-      mask: createVectorView('mask-chunks', 'uint32', slices.map(([start, length]) =>
-        graph.createDataView(maskView.buffer, {format: 'uint32', length, byteOffset: start * 4})
-      )),
-      output: {
-        cells: createVectorView('cell-chunks', 'uint32x2', slices.map(([start, length]) =>
-          graph.createDataView(cellView.buffer, {format: 'uint32x2', length, byteOffset: start * 8})
-        )),
-        status: {
-          unresolvedCount: graph.createDataView(cellView.buffer, {
-            format: 'uint32', length: 1, byteOffset: (keyWordCount + 1) * 4
-          })
+    const cellView = importGraphBuffer(
+      graph,
+      'cells-and-count',
+      outputBuffer,
+      'uint32x2',
+      rowCount
+    );
+    const slices = [
+      [0, 8],
+      [8, 0],
+      [8, rowCount - 8]
+    ];
+    graph.add(
+      new GPUPointToCell({
+        family: 's2',
+        resolution: 30,
+        precision: 'double-single',
+        positions: createVectorView(
+          'position-chunks',
+          'float32x2',
+          slices.map(([start, length]) =>
+            graph.createDataView(positionView.buffer, {
+              format: 'float32x2',
+              length,
+              byteOffset: start * 8
+            })
+          )
+        ),
+        mask: createVectorView(
+          'mask-chunks',
+          'uint32',
+          slices.map(([start, length]) =>
+            graph.createDataView(maskView.buffer, {format: 'uint32', length, byteOffset: start * 4})
+          )
+        ),
+        output: {
+          cells: createVectorView(
+            'cell-chunks',
+            'uint32x2',
+            slices.map(([start, length]) =>
+              graph.createDataView(cellView.buffer, {
+                format: 'uint32x2',
+                length,
+                byteOffset: start * 8
+              })
+            )
+          ),
+          status: {
+            unresolvedCount: graph.createDataView(cellView.buffer, {
+              format: 'uint32',
+              length: 1,
+              byteOffset: (keyWordCount + 1) * 4
+            })
+          }
         }
-      }
-    }));
+      })
+    );
     const compiled = graph.compile();
     try {
       outputBuffer.write(Uint32Array.of(19, 99, 23), keyWordCount * 4);
       submitGraph(device, compiled, undefined);
       expect(await readUint32(outputBuffer)).toEqual([
-        ...fixture.cells, 19, fixture.unresolvedCount, 23
+        ...fixture.cells,
+        19,
+        fixture.unresolvedCount,
+        23
       ]);
 
       mask.write(new Uint32Array(rowCount));
@@ -152,8 +193,12 @@ it('publishes zero unresolved rows from both empty named operations', async () =
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const props: PointToCellOperationProps = {
-    family: 's2', precision: 'double-single', resolution: 30, rowCount: 0,
-    positions: 'positions', output: {cells: 'cells', validity: 'validity', status: {unresolvedCount: 'unresolved'}}
+    family: 's2',
+    precision: 'double-single',
+    resolution: 30,
+    rowCount: 0,
+    positions: 'positions',
+    output: {cells: 'cells', validity: 'validity', status: {unresolvedCount: 'unresolved'}}
   };
   for (const Operation of [GPUPointToCellOperation, CPUPointToCellOperation]) {
     const result = await runOperationGraph(device, {
@@ -161,7 +206,11 @@ it('publishes zero unresolved rows from both empty named operations', async () =
       operations: [new Operation(props)],
       outputs: ['cells', 'validity', 'unresolved']
     });
-    expect(result).toEqual({cells: new Uint32Array(), validity: new Uint32Array(), unresolved: Uint32Array.of(0)});
+    expect(result).toEqual({
+      cells: new Uint32Array(),
+      validity: new Uint32Array(),
+      unresolved: Uint32Array.of(0)
+    });
   }
 
   const graph = new GPUCommandGraph(device);
@@ -171,13 +220,17 @@ it('publishes zero unresolved rows from both empty named operations', async () =
     const positions = createTransientView(graph, 'empty-positions', 'float32x2', 0);
     const backing = importGraphBuffer(graph, 'count-buffer', countBuffer, 'uint32', 3);
     const unresolvedCount = graph.createDataView(backing.buffer, {
-      format: 'uint32', length: 1, byteOffset: 4
+      format: 'uint32',
+      length: 1,
+      byteOffset: 4
     });
-    graph.add(operation.createContributor(port => {
-      if (port === 'positions') return positions as never;
-      if (port === 'unresolvedCount') return unresolvedCount as never;
-      throw new Error(`Unexpected empty GPU point-to-cell port ${port}`);
-    }));
+    graph.add(
+      operation.createContributor(port => {
+        if (port === 'positions') return positions as never;
+        if (port === 'unresolvedCount') return unresolvedCount as never;
+        throw new Error(`Unexpected empty GPU point-to-cell port ${port}`);
+      })
+    );
     const compiled = graph.compile();
     try {
       countBuffer.write(Uint32Array.of(19, 99, 23));
@@ -198,7 +251,11 @@ it('keeps legacy float32 words and indexes the off-centre row with or without th
   // Fixture row 3 has IJ offsets (+1.25, +1.5) from the face centre before flooring.
   const offCentre = getS2PointPrecisionFixture(30).positions.slice(6, 8);
   const props: PointToCellOperationProps = {
-    family: 's2', resolution: 30, rowCount: 4, positions: 'positions', mask: 'mask',
+    family: 's2',
+    resolution: 30,
+    rowCount: 4,
+    positions: 'positions',
+    mask: 'mask',
     output: {cells: 'cells', validity: 'validity'}
   };
   for (const precision of [undefined, 'float32'] as const) {
@@ -219,10 +276,15 @@ it('keeps legacy float32 words and indexes the off-centre row with or without th
   for (const status of [undefined, {unresolvedCount: 'unresolved'}]) {
     const result = await runOperationGraph(device, {
       inputs: {positions: {format: 'float32x2', values: offCentre}},
-      operations: [new GPUPointToCellOperation({
-        ...props, precision: 'double-single', rowCount: 1, mask: undefined,
-        output: {...props.output, status}
-      })],
+      operations: [
+        new GPUPointToCellOperation({
+          ...props,
+          precision: 'double-single',
+          rowCount: 1,
+          mask: undefined,
+          output: {...props.output, status}
+        })
+      ],
       outputs: status ? ['cells', 'validity', 'unresolved'] : ['cells', 'validity']
     });
     // The retained IJ offsets change the last Hilbert digit from 0 to 2.

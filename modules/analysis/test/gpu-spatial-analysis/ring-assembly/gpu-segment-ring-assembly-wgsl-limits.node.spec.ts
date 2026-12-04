@@ -5,6 +5,7 @@
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {GPUSegmentRingAssembly} from '../../../src/analysis-core/ring-assembly/index';
+import {getRingShellScratchPlan} from '../../../src/analysis-core/ring-assembly/ring-assembly-planning';
 import {
   getWGSLKernelNodeRecord,
   recordWGSLKernelNodes
@@ -77,9 +78,65 @@ it('shell indexing accepts the maximum isoband ring capacity within 128 MiB bind
   expect(traversal.bindings).toHaveLength(8);
   const records = traversal.bindings.find(binding => binding.name === 'records')!.view;
   const bounds = traversal.bindings.find(binding => binding.name === 'ringBounds')!.view;
-  expect(records.length * 4).toBe(96 * 1024 * 1024);
+  // Sixteen endpoint rows can supply at most five independent nonzero area keys.
+  expect(records.length * 4).toBe(96 * 1024 * 1024 + 5 * 19 * 4);
   expect(bounds.length * 4).toBe(bindingLimit);
   for (const {id, source} of getGPUCommandNodeKernelSources(nodes)) {
     expect(getStorageBindingCount(source), id).toBeLessThanOrEqual(8);
+  }
+});
+
+it('accepts a counted shape with 2^21 endpoints and 2^22 positions at 128 MiB', () => {
+  const bindingLimit = 128 * 1024 * 1024;
+  const ringCapacity = 2 ** 21;
+  const device = createNullWebGPUDevice();
+  try {
+    device.limits.maxStorageBufferBindingSize = bindingLimit;
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const contributor = new GPUSegmentRingAssembly({
+      id: 'large-counted-shells',
+      endpoints: createTransientView(graph, 'endpoints', 'float32x4', 2 ** 21),
+      count: createTransientView(graph, 'count', 'uint32', 1),
+      output: {
+        positions: createTransientView(graph, 'positions', 'float32x2', 2 ** 22),
+        ringOffsets: createTransientView(graph, 'offsets', 'uint32', ringCapacity + 1),
+        ringShells: createTransientView(graph, 'shells', 'uint32', ringCapacity),
+        status: {
+          count: createTransientView(graph, 'rings-count', 'uint32', 1),
+          overflow: createTransientView(graph, 'overflow', 'uint32', 1)
+        }
+      }
+    });
+    contributor.getCommandNodes(graph);
+    const traversal = getWGSLKernelNodeRecord(graph, 'large-counted-shells-ring-shells')!;
+    const records = traversal.bindings.find(binding => binding.name === 'records')!.view;
+    expect(records.length * 4).toBe(24 * 1024 * 1024 + Math.floor(2 ** 21 / 3) * 19 * 4);
+    expect(traversal.bindings).toHaveLength(8);
+  } finally {
+    device.destroy();
+  }
+});
+
+it('partitions the key words at the full legacy endpoint, ring and position binding sizes', () => {
+  const bindingLimit = 128 * 1024 * 1024;
+  const device = createNullWebGPUDevice();
+  try {
+    device.limits.maxStorageBufferBindingSize = bindingLimit;
+    const {partitions} = getRingShellScratchPlan(
+      device,
+      'full-shell-bindings',
+      2 ** 23,
+      2 ** 23,
+      2 ** 24
+    );
+    expect(partitions.map(({binding}) => binding)).toEqual(['records', 'ringOffsets', 'leafIds']);
+    expect(partitions.map(({firstWord}) => firstWord)).toEqual([0, 2 ** 23, 2 ** 25 - 1]);
+    expect(partitions[2].endWord).toBe(19 * Math.floor(2 ** 23 / 3));
+    for (const {wordCount} of partitions) {
+      expect(wordCount * 4).toBeLessThanOrEqual(bindingLimit);
+    }
+  } finally {
+    device.destroy();
   }
 });

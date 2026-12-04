@@ -118,7 +118,10 @@ export function createSplatTrainingFixture(
       }),
       status: {
         complete: status('complete', 'Rendering and gradient evidence were complete'),
-        invalidCount: status('invalidCount', 'Invalid input splats plus invalid supervision pixels'),
+        invalidCount: status(
+          'invalidCount',
+          'Invalid input splats plus invalid supervision pixels'
+        ),
         candidateOverflow: status('candidateOverflow', 'Tile candidate capacity was exceeded'),
         approximation: status('approximation', 'Four-sigma projected Gaussian support was used')
       },
@@ -152,7 +155,11 @@ export function createSplatTrainingFixture(
           'Pre-update loss at scored iterates. Unscored slots are missing'
         ),
         status: {
-          iterationCount: optimizerStatus('iterationCount', resumed ? 1 : 0, 'Adam updates performed'),
+          iterationCount: optimizerStatus(
+            'iterationCount',
+            resumed ? 1 : 0,
+            'Adam updates performed'
+          ),
           converged: optimizerStatus('converged', 0, 'Adam convergence criterion met'),
           iterationLimitReached: optimizerStatus(
             'iterationLimitReached',
@@ -212,14 +219,24 @@ function runTraining(
       return {
         keySpaces: [
           PIXEL,
-          {id: 'splats', label: 'Projected splat in input order', size: SPLAT_COUNT, indexSpace: '1d'},
+          {
+            id: 'splats',
+            label: 'Projected splat in input order',
+            size: SPLAT_COUNT,
+            indexSpace: '1d'
+          },
           {
             id: 'weight-words',
             label: 'Component within a source row, nine per splat',
             size: WEIGHT_COUNT,
             indexSpace: '1d'
           },
-          {id: 'training-status', label: 'Training render and adjoint status', size: 1, indexSpace: '1d'},
+          {
+            id: 'training-status',
+            label: 'Training render and adjoint status',
+            size: 1,
+            indexSpace: '1d'
+          },
           {id: 'optimizer-status', label: 'Optimizer status', size: 1, indexSpace: '1d'},
           {
             id: 'iterates',
@@ -243,7 +260,12 @@ function runTraining(
             alternatives: [1, 2],
             sweepable: true
           },
-          {stage: 'iteration', name: 'maximumIterations', value: maximumIterations, sweepable: true},
+          {
+            stage: 'iteration',
+            name: 'maximumIterations',
+            value: maximumIterations,
+            sweepable: true
+          },
           {
             stage: 'iteration',
             name: 'learningRate',

@@ -53,7 +53,8 @@ function renderViews() {
 
 export default defineOperationRun({
   parameters,
-  caption: 'Sweep a tilted plane with one occluded source. Ambiguity compares the selected depth with nonadjacent planes.',
+  caption:
+    'Sweep a tilted plane with one occluded source. Ambiguity compares the selected depth with nonadjacent planes.',
   createInputs: renderViews,
   build(builder, {luminance, mask}) {
     const image = builder.upload('luminance', 'float32', luminance);
@@ -62,7 +63,15 @@ export default defineOperationRun({
       'float32',
       Float32Array.from(
         CAMERA_CENTERS.flatMap(() => [
-          FOCAL_LENGTH, 0, CENTER_COLUMN, 0, FOCAL_LENGTH, CENTER_ROW, 0, 0, 1
+          FOCAL_LENGTH,
+          0,
+          CENTER_COLUMN,
+          0,
+          FOCAL_LENGTH,
+          CENTER_ROW,
+          0,
+          0,
+          1
         ])
       )
     );
@@ -71,7 +80,18 @@ export default defineOperationRun({
       'float32',
       Float32Array.from(
         CAMERA_CENTERS.flatMap(([centerX, centerY]) => [
-          1, 0, 0, -centerX, 0, 1, 0, -centerY, 0, 0, 1, 0
+          1,
+          0,
+          0,
+          -centerX,
+          0,
+          1,
+          0,
+          -centerY,
+          0,
+          0,
+          1,
+          0
         ])
       )
     );

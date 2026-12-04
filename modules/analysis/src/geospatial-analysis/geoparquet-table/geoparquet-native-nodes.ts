@@ -23,6 +23,7 @@ import {GEOPARQUET_FLOAT_WORDS_WGSL} from './geoparquet-wkb-wgsl';
 
 type NativeEncoding = Exclude<GeoParquetGeometryMetadata['encoding'], 'WKB'>;
 type NativePage = GPUParquetDecodedPage & {values: GPUParquetFixedPageValues};
+type NativeLeaf = {pages: readonly NativePage[]; hasOffsetIndex: boolean};
 type Uint32View = GraphDataView<'uint32'>;
 type SlotSelection = {flags: Uint32View; indices: Uint32View; count: Uint32View};
 
@@ -56,8 +57,8 @@ function getContainerStarts(encoding: NativeEncoding, rootDefinition: number) {
 export function addGeoParquetNativeNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  xPages: readonly NativePage[],
-  yPages: readonly NativePage[],
+  xLeaf: NativeLeaf,
+  yLeaf: NativeLeaf,
   encoding: NativeEncoding,
   rootDefinition: number,
   rowCount: number,
@@ -65,7 +66,7 @@ export function addGeoParquetNativeNodes<Parameters>(
 ): void {
   const maximumRepetition = getGeoParquetNativeListDepth(encoding);
   const maximumDefinition = rootDefinition + maximumRepetition;
-  const slotCount = xPages.reduce((sum, page) => sum + page.plan.valueCount, 0);
+  const slotCount = xLeaf.pages.reduce((sum, page) => sum + page.plan.valueCount, 0);
   const {status, geometry} = output;
   const positions = geometry.kind === 'points' ? geometry.positionCapacity : geometry.positions;
   const levels = createTransientView(graph, `${id}-native-levels`, 'uint32x3', slotCount);
@@ -123,96 +124,158 @@ export function addGeoParquetNativeNodes<Parameters>(
     );
   const vertices = selection('native-vertices', slotCount);
 
-  let nextSlot = 0;
-  const pages = xPages.map((xPage, pageIndex) => {
-    const length = xPage.plan.valueCount;
-    const yPage = yPages[pageIndex];
-    const slotStart = nextSlot;
-    nextSlot += length;
-    const mustStartRow =
-      slotStart === 0 ||
-      xPage.plan.pageType === 'data-v2' ||
-      xPages[pageIndex - 1]?.plan.pageType === 'data-v2';
-    const physical = selection(`native-physical-${pageIndex}`, length);
-    kernel(`native-pack-levels-${pageIndex}`, {
+  const prepareLeaf = (axis: 'x' | 'y', {pages, hasOffsetIndex}: NativeLeaf) => {
+    let slotEnd = 0;
+    return pages.map((page, pageIndex) => {
+      const slotStart = slotEnd;
+      const length = page.plan.valueCount;
+      slotEnd += length;
+      const mustStartRow =
+        hasOffsetIndex ||
+        slotStart === 0 ||
+        page.plan.pageType === 'data-v2' ||
+        pages[pageIndex - 1]?.plan.pageType === 'data-v2';
+      const label = `internal-native-${axis}-physical-${pageIndex}`;
+      const physical = selection(label, length);
+      kernel(`${label}-flags`, {
+        bindings: [
+          getWGSLKernelBinding('definitions', page.definitionLevels ?? dummy),
+          getWGSLKernelBinding('physicalFlags', physical.flags, 'read_write')
+        ],
+        invocationCount: length,
+        declarations: 'override MAXIMUM_DEFINITION: u32;',
+        constants: {MAXIMUM_DEFINITION: maximumDefinition},
+        body: /* wgsl */ `
+  var present = true;
+  if (MAXIMUM_DEFINITION != 0u) {
+    present = definitions[definitionsOffset + index] == MAXIMUM_DEFINITION;
+  }
+  physicalFlags[physicalFlagsOffset + index] = select(0u, 1u, present);`
+      });
+      scanFlags(label, physical);
+      return {page, slotStart, slotEnd, mustStartRow, physical};
+    });
+  };
+  const xSpans = prepareLeaf('x', xLeaf);
+  const ySpans = prepareLeaf('y', yLeaf);
+
+  // Within the row group, both required children have one slot per logical row for Point,
+  // or per shared nested level entry for LIST. Nulls occupy slots but have no physical value.
+  // Sweep the two half-open partitions: every overlap ends at a page boundary of either leaf.
+  const overlaps = [];
+  let xPageIndex = 0;
+  let yPageIndex = 0;
+  while (xPageIndex < xSpans.length && yPageIndex < ySpans.length) {
+    const xSpan = xSpans[xPageIndex];
+    const ySpan = ySpans[yPageIndex];
+    const slotStart = Math.max(xSpan.slotStart, ySpan.slotStart);
+    const slotEnd = Math.min(xSpan.slotEnd, ySpan.slotEnd);
+    overlaps.push({xSpan, ySpan, slotStart, length: slotEnd - slotStart});
+    if (xSpan.slotEnd === slotEnd) xPageIndex++;
+    if (ySpan.slotEnd === slotEnd) yPageIndex++;
+  }
+
+  for (const [intervalIndex, {xSpan, ySpan, slotStart, length}] of overlaps.entries()) {
+    kernel(`native-pack-levels-${intervalIndex}`, {
       bindings: [
-        getWGSLKernelBinding('xDefinitions', xPage.definitionLevels ?? dummy),
-        getWGSLKernelBinding('yDefinitions', yPage.definitionLevels ?? dummy),
-        getWGSLKernelBinding('xRepetitions', xPage.repetitionLevels ?? dummy),
-        getWGSLKernelBinding('yRepetitions', yPage.repetitionLevels ?? dummy),
-        getWGSLKernelBinding('levels', levels, 'read_write'),
-        getWGSLKernelBinding('physicalFlags', physical.flags, 'read_write')
+        getWGSLKernelBinding('xDefinitions', xSpan.page.definitionLevels ?? dummy),
+        getWGSLKernelBinding('yDefinitions', ySpan.page.definitionLevels ?? dummy),
+        getWGSLKernelBinding('xRepetitions', xSpan.page.repetitionLevels ?? dummy),
+        getWGSLKernelBinding('yRepetitions', ySpan.page.repetitionLevels ?? dummy),
+        getWGSLKernelBinding('xObservedCount', xSpan.physical.count),
+        getWGSLKernelBinding('yObservedCount', ySpan.physical.count),
+        getWGSLKernelBinding('levels', levels, 'read_write')
       ],
       invocationCount: length,
       declarations: /* wgsl */ `
 override MAXIMUM_DEFINITION: u32;
 override MAXIMUM_REPETITION: u32;
 override SLOT_START: u32;
-override MUST_START_ROW: u32;
+override X_LOCAL_START: u32;
+override Y_LOCAL_START: u32;
+override X_MUST_START_ROW: u32;
+override Y_MUST_START_ROW: u32;
+override X_PHYSICAL_COUNT: u32;
+override Y_PHYSICAL_COUNT: u32;
 `,
       constants: {
         MAXIMUM_DEFINITION: maximumDefinition,
         MAXIMUM_REPETITION: maximumRepetition,
         SLOT_START: slotStart,
-        MUST_START_ROW: mustStartRow ? 1 : 0
+        X_LOCAL_START: slotStart - xSpan.slotStart,
+        Y_LOCAL_START: slotStart - ySpan.slotStart,
+        X_MUST_START_ROW: xSpan.mustStartRow ? 1 : 0,
+        Y_MUST_START_ROW: ySpan.mustStartRow ? 1 : 0,
+        X_PHYSICAL_COUNT: xSpan.page.values.valueCount,
+        Y_PHYSICAL_COUNT: ySpan.page.values.valueCount
       },
       body: /* wgsl */ `
+  let xIndex = X_LOCAL_START + index;
+  let yIndex = Y_LOCAL_START + index;
   var definition = 0u;
   var otherDefinition = 0u;
   var repetition = 0u;
   var otherRepetition = 0u;
   if (MAXIMUM_DEFINITION != 0u) {
-    definition = xDefinitions[xDefinitionsOffset + index];
-    otherDefinition = yDefinitions[yDefinitionsOffset + index];
+    definition = xDefinitions[xDefinitionsOffset + xIndex];
+    otherDefinition = yDefinitions[yDefinitionsOffset + yIndex];
   }
   if (MAXIMUM_REPETITION != 0u) {
-    repetition = xRepetitions[xRepetitionsOffset + index];
-    otherRepetition = yRepetitions[yRepetitionsOffset + index];
+    repetition = xRepetitions[xRepetitionsOffset + xIndex];
+    otherRepetition = yRepetitions[yRepetitionsOffset + yIndex];
   }
   let badSlot = definition != otherDefinition || repetition != otherRepetition ||
     definition > MAXIMUM_DEFINITION;
   let badLayout = (repetition == 0u) != (otherRepetition == 0u) ||
     repetition > MAXIMUM_REPETITION || otherRepetition > MAXIMUM_REPETITION ||
-    (MUST_START_ROW != 0u && index == 0u && repetition != 0u);
+    (X_MUST_START_ROW != 0u && xIndex == 0u && repetition != 0u) ||
+    (Y_MUST_START_ROW != 0u && yIndex == 0u && otherRepetition != 0u) ||
+    xObservedCount[xObservedCountOffset] != X_PHYSICAL_COUNT ||
+    yObservedCount[yObservedCountOffset] != Y_PHYSICAL_COUNT;
   let word = levelsOffset + 3u * (SLOT_START + index);
   levels[word] = definition;
   levels[word + 1u] = repetition;
-  levels[word + 2u] = select(0u, 1u, badSlot) | select(0u, 2u, badLayout);
-  physicalFlags[physicalFlagsOffset + index] = select(0u, 1u, definition == MAXIMUM_DEFINITION);`
+  levels[word + 2u] = select(0u, 1u, badSlot) | select(0u, 2u, badLayout);`
     });
-    scanFlags(`native-physical-${pageIndex}`, physical);
-    return {xPage, yPage, slotStart, physical};
-  });
+  }
 
-  for (const [pageIndex, {xPage, yPage, slotStart, physical}] of pages.entries()) {
-    const physicalCount = xPage.values.valueCount;
-    kernel(`native-check-coordinates-${pageIndex}`, {
+  // Pack all levels first so continuation checks can inspect the previous slot across overlaps.
+  for (const [intervalIndex, {xSpan, ySpan, slotStart, length}] of overlaps.entries()) {
+    const xValues = xSpan.page.values;
+    const yValues = ySpan.page.values;
+    kernel(`native-check-coordinates-${intervalIndex}`, {
       modules: [fp64arithmetic],
       bindings: [
         getWGSLKernelBinding('levels', levels),
-        getWGSLKernelBinding('physicalIndices', physical.indices),
-        getWGSLKernelBinding('observedCount', physical.count),
-        getWGSLKernelBinding('wordsX', physicalCount ? xPage.values.values : dummy),
-        getWGSLKernelBinding('wordsY', physicalCount ? yPage.values.values : dummy),
+        getWGSLKernelBinding('xPhysicalIndices', xSpan.physical.indices),
+        getWGSLKernelBinding('yPhysicalIndices', ySpan.physical.indices),
+        getWGSLKernelBinding('wordsX', xValues.valueCount ? xValues.values : dummy),
+        getWGSLKernelBinding('wordsY', yValues.valueCount ? yValues.values : dummy),
         getWGSLKernelBinding('coordinates', coordinates, 'read_write'),
         getWGSLKernelBinding('vertexFlags', vertices.flags, 'read_write'),
         getWGSLKernelBinding('slotFailures', slotFailures, 'read_write')
       ],
-      invocationCount: xPage.plan.valueCount,
+      invocationCount: length,
       declarations:
         GEOPARQUET_FLOAT_WORDS_WGSL +
         /* wgsl */ `
 override MAXIMUM_DEFINITION: u32;
 override ROOT_DEFINITION: u32;
-override PAGE_PHYSICAL_COUNT: u32;
 override SLOT_START: u32;
+override X_LOCAL_START: u32;
+override Y_LOCAL_START: u32;
+override X_PHYSICAL_COUNT: u32;
+override Y_PHYSICAL_COUNT: u32;
 override ALLOW_EMPTY: u32;
 `,
       constants: {
         MAXIMUM_DEFINITION: maximumDefinition,
         ROOT_DEFINITION: rootDefinition,
-        PAGE_PHYSICAL_COUNT: physicalCount,
         SLOT_START: slotStart,
+        X_LOCAL_START: slotStart - xSpan.slotStart,
+        Y_LOCAL_START: slotStart - ySpan.slotStart,
+        X_PHYSICAL_COUNT: xValues.valueCount,
+        Y_PHYSICAL_COUNT: yValues.valueCount,
         ALLOW_EMPTY: encoding === 'point' ? 1 : 0
       },
       body: /* wgsl */ `
@@ -228,13 +291,13 @@ override ALLOW_EMPTY: u32;
       failures |= 1u;
     }
   }
-  if (observedCount[observedCountOffset] != PAGE_PHYSICAL_COUNT) { failures |= 2u; }
   var hasVertex = 0u;
   if (definition == MAXIMUM_DEFINITION && failures == 0u) {
-    let physicalIndex = physicalIndices[physicalIndicesOffset + index];
-    if (physicalIndex < PAGE_PHYSICAL_COUNT) {
-      let wordX = wordsXOffset + 2u * physicalIndex;
-      let wordY = wordsYOffset + 2u * physicalIndex;
+    let xPhysicalIndex = xPhysicalIndices[xPhysicalIndicesOffset + X_LOCAL_START + index];
+    let yPhysicalIndex = yPhysicalIndices[yPhysicalIndicesOffset + Y_LOCAL_START + index];
+    if (xPhysicalIndex < X_PHYSICAL_COUNT && yPhysicalIndex < Y_PHYSICAL_COUNT) {
+      let wordX = wordsXOffset + 2u * xPhysicalIndex;
+      let wordY = wordsYOffset + 2u * yPhysicalIndex;
       let sourceX = vec2u(wordsX[wordX + 1u], wordsX[wordX]);
       let sourceY = vec2u(wordsY[wordY + 1u], wordsY[wordY]);
       let emptyPoint = isNan64(sourceX) && isNan64(sourceY);

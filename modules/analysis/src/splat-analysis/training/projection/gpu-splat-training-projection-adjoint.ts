@@ -99,7 +99,12 @@ export class GPUSplatTrainingProjectionAdjoint implements GPUCommandNodeProducer
   private readonly props: Readonly<
     Pick<
       GPUSplatTrainingProjectionAdjointProps,
-      'positions' | 'covariances' | 'camera' | 'projectionValidity' | 'projectedGradients' | 'depthAdjoints'
+      | 'positions'
+      | 'covariances'
+      | 'camera'
+      | 'projectionValidity'
+      | 'projectedGradients'
+      | 'depthAdjoints'
     >
   >;
   private readonly bindings: Record<string, GraphDataView | undefined>;
@@ -120,7 +125,8 @@ export class GPUSplatTrainingProjectionAdjoint implements GPUCommandNodeProducer
     const id = props.id ?? SPLAT_TRAINING_PROJECTION_ADJOINT_ID;
     this.id = id;
     const {splatCount, spatialContext} = validateSplatTrainingProjectionInput(id, props);
-    const {positions, covariances, camera, projectionValidity, projectedGradients, depthAdjoints} = props;
+    const {positions, covariances, camera, projectionValidity, projectedGradients, depthAdjoints} =
+      props;
     validateProjectionView(id, 'projectionValidity', projectionValidity, 'uint32', splatCount);
     validateProjectionView(
       id,

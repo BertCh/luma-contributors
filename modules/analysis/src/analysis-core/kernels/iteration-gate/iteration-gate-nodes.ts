@@ -65,7 +65,6 @@ export function createIterationState<Parameters>(
   id: string,
   operation: string,
   invocationCount: number,
-  contributorId: string = id,
   options: {
     /** Caller-owned status view (at least 4 words) used instead of a graph transient. */
     status?: GraphDataView<'uint32'>;
@@ -79,9 +78,7 @@ export function createIterationState<Parameters>(
     shapes: [[invocationCount, ITERATION_GATE_WORKGROUP_SIZE]]
   });
   return {
-    status:
-      options.status ??
-      createContributorTransientView(graph, operation, contributorId, `${id}-status`, 'uint32', 4),
+    status: options.status ?? createContributorTransientView(graph, `${id}-status`, 'uint32', 4),
     limitWord: options.limitWord,
     dispatch: gate.view,
     gate,
@@ -122,9 +119,7 @@ export function createIterationResetNode<Parameters>(
 
 /** Returns the static budget or its absolute continuation limit in the bound status words. */
 function getIterationLimitWGSL(limitWord: number | undefined, maximumIterations: number): string {
-  return limitWord === undefined
-    ? `${maximumIterations}u`
-    : `status[statusOffset + ${limitWord}u]`;
+  return limitWord === undefined ? `${maximumIterations}u` : `status[statusOffset + ${limitWord}u]`;
 }
 
 /**
@@ -206,7 +201,7 @@ export type IterationGateSlotTable<Parameters> = {
 /** Creates a {@link IterationGateSlotTable} for groups of up to `groupSize` rounds. @internal */
 export function createIterationGateSlotTable<Parameters>(
   graph: GPUCommandGraph<Parameters>,
-  props: {id: string; operation: string; contributorId?: string; groupSize: number}
+  props: {id: string; operation: string; groupSize: number}
 ): IterationGateSlotTable<Parameters> {
   const {groupSize} = props;
   validateCapacity(
@@ -218,8 +213,6 @@ export function createIterationGateSlotTable<Parameters>(
   );
   const table = createContributorTransientView(
     graph,
-    props.operation,
-    props.contributorId ?? props.id,
     `${props.id}-slots`,
     'uint32',
     (groupSize + 1) * ITERATION_GATE_SLOT_STRIDE
@@ -372,10 +365,7 @@ export function createGatedLoopNodes<Parameters>(
     for (let groupOffset = 0; groupOffset < size; groupOffset++) {
       const iteration = start + groupOffset;
       const nodeId = `${props.id}-${iteration}`;
-      const {condition, extraResources} = getIterationCondition<Parameters>(
-        props.state,
-        nodeId
-      );
+      const {condition, extraResources} = getIterationCondition<Parameters>(props.state, nodeId);
       nodes.push(
         props.createRound({
           nodeId,

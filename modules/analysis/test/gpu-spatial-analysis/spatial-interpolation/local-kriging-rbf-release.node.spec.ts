@@ -24,6 +24,16 @@ import {
 } from '../segment-intersection/wgsl-graph-executor';
 import {adaptMultipartNearestUniforms} from '../spatial-join/multipart-nearest-executor';
 import {createNullWebGPUDevice, createVectorView} from '../../utils/gpu-contributor-test-utils';
+import {
+  COINCIDENT_AFFINE_SCENE,
+  COINCIDENT_GRID_BOUNDARY_SCENE,
+  COINCIDENT_OMITTED_ADMISSION_SCENE,
+  COINCIDENT_RANKING_SCENE,
+  COINCIDENT_SUPPORT_CASES,
+  COINCIDENT_TINY_RADIUS_SCENES,
+  predictCoincidentSupportOnCPU,
+  TIGHT_KRIGING_SEARCH_RADIUS
+} from './local-kriging-coincident-support-reference';
 
 const device = createNullWebGPUDevice();
 afterAll(() => device.destroy());
@@ -68,6 +78,12 @@ function createFixture() {
                         .replace(
                           'all(first == second)',
                           '(first.x == second.x && first.y == second.y)'
+                        )
+                        // Index a named vector so the interpreter retains the selected lane.
+                        .replace(
+                          'let value = select((read_positions(neighbors[row]) - center)[',
+                          'let centeredPosition = read_positions(neighbors[row]) - center;\n' +
+                            '    let value = select(centeredPosition['
                         )
                         // Keep array members out of the executor's vector-member rewrite.
                         .replace(/(result\.\w+\[)(\w+)(\] =)/g, '$1$2 + 0u$3');
@@ -121,16 +137,7 @@ function runRbf(offsets: number[], chunked: boolean) {
   return {values: [...memory.readFloat32(values)], status: memory.readUint32(status)[0]};
 }
 
-function runKriging({
-  sampleIndex = 'brute-force',
-  positions = [4, 0],
-  observations = [7, 0, 0, 1],
-  supports = [4, 0, 1, 0],
-  mean = 0,
-  offsets,
-  neighborCount = 1,
-  searchRadius
-}: {
+type KrigingFixtureOptions = {
   sampleIndex?: 'brute-force' | 'grid';
   positions?: number[];
   observations?: number[];
@@ -139,13 +146,26 @@ function runKriging({
   offsets?: number[];
   neighborCount?: number;
   searchRadius?: number;
-} = {}) {
+  mode?: 'simple' | 'ordinary' | 'universal';
+};
+
+function createKrigingFixture({
+  sampleIndex = 'brute-force',
+  positions = [4, 0],
+  observations = [7, 0, 0, 1],
+  supports = [4, 0, 1, 0],
+  mean = 0,
+  offsets,
+  neighborCount = 1,
+  searchRadius,
+  mode = 'simple'
+}: KrigingFixtureOptions = {}) {
   const {graph, memory, input, execute} = createFixture();
   const values = createTransientView(graph, 'results', 'float32x4', 1);
   const status = createTransientView(graph, 'status', 'uint32', 1);
   const weights = createTransientView(graph, 'weights', 'float32', neighborCount);
   const backing = input('one-physical-word', 'uint32', [0]);
-  const contributor = new GPULocalKriging({
+  const props = {
     positions: input('positions', 'float32x2', positions),
     observations: input('observations', 'float32x4', observations),
     supports: input('supports', 'float32x4', supports),
@@ -156,16 +176,21 @@ function runKriging({
       neighborhoodOffsets: input('offsets', 'uint32', offsets)
     }),
     parameters: input('params', 'float32', [...getGPULocalKrigingParameterValues({covariance})]),
-    mode: 'simple',
+    mode,
     means: [mean],
-    emptyNeighborhood: 'prior',
+    emptyNeighborhood: mode === 'simple' ? ('prior' as const) : undefined,
     neighborCount,
     searchRadius,
     output: {values, status, weights: offsets ? undefined : weights}
-  });
+  };
+  return {graph, memory, execute, values, status, weights, props};
+}
 
+function runKriging(options: KrigingFixtureOptions = {}) {
+  const {graph, memory, execute, values, status, weights, props} = createKrigingFixture(options);
+  const contributor = new GPULocalKriging(props);
   const nodes = contributor.getCommandNodes(graph);
-  if (sampleIndex === 'brute-force') {
+  if (props.sampleIndex === 'brute-force') {
     execute(nodes);
   } else {
     const prepareIndex = nodes.findIndex(node => node.id === 'local-kriging-index-prepare');
@@ -178,9 +203,9 @@ function runKriging({
     // Emulate the published unit-domain GPUGridIndex, whose workgroups use barriers.
     // The preceding reduction/encoding and the following pack, walk and solve use emitted WGSL.
     const prepared = memory.readFloat32(view(nodes[prepareIndex], 'gridPositions'));
-    const side = Math.ceil(Math.sqrt(positions.length / 4));
+    const side = Math.ceil(Math.sqrt(props.positions.length / 2));
     const cells = Array.from({length: side * side}, () => [] as number[]);
-    for (let row = 0; row < positions.length / 2; row++) {
+    for (let row = 0; row < props.positions.length; row++) {
       const [x, y] = prepared.subarray(row * 2, row * 2 + 2);
       if (Number.isFinite(x) && Number.isFinite(y)) {
         const column = Math.min(side - 1, Math.floor(Math.fround(x * side)));
@@ -245,6 +270,117 @@ it('preserves noise and solve checks for exact simple kriging', () => {
   expect(singular).toMatchObject({values: [NaN, NaN, 0, 0], status: 2, weights: [0, 0]});
 });
 
+it('represents both legacy centroids one float32 step below the common support coordinate', () => {
+  const coordinate = Math.fround(0.7);
+  const lowerCoordinate = coordinate - 2 ** -24;
+  const singleton = Math.fround(Math.fround(coordinate * 13) / 13);
+  const pair = Math.fround(Math.fround(Math.fround(coordinate * 3) + coordinate * 4) / 7);
+  expect(singleton).toBe(lowerCoordinate);
+  expect(pair).toBe(lowerCoordinate);
+  expect(coordinate - lowerCoordinate).toBeGreaterThan(TIGHT_KRIGING_SEARCH_RADIUS);
+});
+
+it.each(COINCIDENT_SUPPORT_CASES)('corrects tight radius admission for $name', scene => {
+  const expected = predictCoincidentSupportOnCPU(scene);
+  expect(expected.values[3]).toBe(scene.admitted ? 1 : 0);
+  for (const sampleIndex of ['brute-force', 'grid'] as const) {
+    const result = runKriging({...scene, sampleIndex, searchRadius: TIGHT_KRIGING_SEARCH_RADIUS});
+    expect(result.status, sampleIndex).toBe(expected.status);
+    expect(result.values.slice(2), sampleIndex).toEqual(expected.values.slice(2));
+    expect(result.values[0], sampleIndex).toBeCloseTo(expected.values[0], 5);
+    expect(result.values[1], sampleIndex).toBeCloseTo(expected.values[1], 5);
+    expect(result.weights[0], sampleIndex).toBeCloseTo(expected.weights[0], 5);
+  }
+});
+
+it('reviews the full grid list when its exact-center ordering can hide a legacy nearer row', () => {
+  const scene = COINCIDENT_GRID_BOUNDARY_SCENE;
+  const scan = runKriging({...scene, sampleIndex: 'brute-force'});
+  expect(scan.status).toBe(0);
+  expect(scan.values[0]).toBeCloseTo(23, 4);
+  expect(scan.values[3]).toBe(1);
+  expect(runKriging({...scene, sampleIndex: 'grid'})).toEqual(scan);
+});
+
+it.each([
+  'brute-force',
+  'grid'
+] as const)('uses one center for every ranked neighbor (%s)', sampleIndex => {
+  const result = runKriging({...COINCIDENT_RANKING_SCENE, sampleIndex});
+  expect(result).toMatchObject({values: [7, 0, 1, 1], status: 0, weights: [1]});
+});
+
+it.each([
+  'brute-force',
+  'grid'
+] as const)('reproduces affine drift at the recovered support (%s)', sampleIndex => {
+  const result = runKriging({...COINCIDENT_AFFINE_SCENE, sampleIndex});
+  // The three noncollinear samples uniquely constrain the affine weights to [1, 0, 0].
+  expect(result.status).toBe(0);
+  expect(result.values[0]).toBeCloseTo(0, 5);
+  expect(result.values[1]).toBeCloseTo(0, 5);
+  expect(result.values[3]).toBe(3);
+  expect(result.weights[0]).toBeCloseTo(1, 5);
+  expect(result.weights[1]).toBeCloseTo(0, 5);
+  expect(result.weights[2]).toBeCloseTo(0, 5);
+});
+
+it.each([
+  'brute-force',
+  'grid'
+] as const)('detects changed admission beyond the retained prefix (%s)', sampleIndex => {
+  const result = runKriging({...COINCIDENT_OMITTED_ADMISSION_SCENE, sampleIndex});
+  expect(result).toMatchObject({values: [7, 0, 1, 1], status: 0, weights: [1]});
+});
+
+it.each(COINCIDENT_TINY_RADIUS_SCENES)('retains the in-radius sample for $name', scene => {
+  for (const sampleIndex of ['brute-force', 'grid'] as const) {
+    const result = runKriging({...scene, sampleIndex, mode: 'ordinary'});
+    expect(result.status, sampleIndex).toBe(0);
+    expect(result.values[0], sampleIndex).toBeCloseTo(7, 5);
+    expect(result.values[1], sampleIndex).toBeCloseTo(0, 5);
+    expect(Number.isFinite(result.values[2]) && result.values[2] > 0, sampleIndex).toBe(true);
+    expect(result.values[3], sampleIndex).toBe(1);
+    expect(result.weights[0], sampleIndex).toBeCloseTo(1, 5);
+  }
+});
+
+it.each([
+  0,
+  Number.MIN_VALUE,
+  NaN,
+  1e40
+])('rejects an unrepresentable searchRadius %s at construction', searchRadius => {
+  const {props} = createKrigingFixture({searchRadius});
+  expect(() => new GPULocalKriging(props)).toThrow(
+    /^local-kriging searchRadius must be a finite number other than 0/
+  );
+});
+
+it('rejects a negative searchRadius at construction', () => {
+  const {props} = createKrigingFixture({searchRadius: -1});
+  expect(() => new GPULocalKriging(props)).toThrow(
+    /^local-kriging .*searchRadius must be positive when supplied/
+  );
+});
+
+it.each([
+  ['nonfinite coordinate at zero weight', NaN, 0],
+  ['negative weight', 0, -1],
+  ['infinite weight', 0, Infinity]
+] as const)('retains invalid-support status for %s with an otherwise recoverable sample', (_name, positionX, weight) => {
+  const scene = COINCIDENT_SUPPORT_CASES[0];
+  for (const sampleIndex of ['brute-force', 'grid'] as const) {
+    const result = runKriging({
+      ...scene,
+      sampleIndex,
+      supports: [...scene.supports, positionX, 0, weight, 0],
+      searchRadius: TIGHT_KRIGING_SEARCH_RADIUS
+    });
+    expect(result, sampleIndex).toMatchObject({values: [NaN, NaN, 0, 0], status: 1, weights: [0]});
+  }
+});
+
 it.each([
   'brute-force',
   'grid'
@@ -298,19 +434,21 @@ it.each([
     neighborCount: 2,
     mean: 0.5
   });
-  const point = runKriging({
+  const pointProps = {
     sampleIndex,
     // The old product/divide moved the ordinary singleton one float32 step to the lower row.
     positions: [12.399998664855957, 0, 12.399999618530273, 0],
     observations: [11, 0, 0, 1, 7, 0, 0, 1],
     supports: [12.399999618530273, 0, 1.5, 0]
-  });
+  };
+  const point = runKriging(pointProps);
   expect([block.status, point.status]).toEqual([0, 0]);
   // Captured from the pre-fix shaders, including the two retained block weights.
   expect(block.words).toEqual([
     1086008691, 1057590609, 1065335313, 1073741824, 1052873993, 1040757917
   ]);
   expect(point.words).toEqual([1093664752, 910163968, 1065353216, 1065353216, 1065353192]);
+  expect(runKriging({...pointProps, searchRadius: 1e-3})).toEqual(point);
 });
 
 it.each([

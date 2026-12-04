@@ -59,7 +59,10 @@ function makeOutput(fixture: Fixture, rowCount: number) {
       iterationLimitReached: iterationLimitReached.view
     }
   };
-  async function check(expected: Reference, progress: {converged: number; rounds?: number} = {converged: 1}) {
+  async function check(
+    expected: Reference,
+    progress: {converged: number; rounds?: number} = {converged: 1}
+  ) {
     const [ids, sizes, count, overflow, incomplete, certificate, rounds, stable, limit] =
       await Promise.all([
         readIntegers(componentIds.buffer, 20),
@@ -75,7 +78,10 @@ function makeOutput(fixture: Fixture, rowCount: number) {
     expect(ids.slice(0, rowCount)).toEqual(expected.componentIds);
     expect(sizes.slice(0, rowCount)).toEqual(expected.componentSizes);
     expect([count[0], overflow[0], incomplete[0], certificate[0]]).toEqual([
-      expected.componentCount, expected.candidateOverflow, expected.inputIncomplete, expected.complete
+      expected.componentCount,
+      expected.candidateOverflow,
+      expected.inputIncomplete,
+      expected.complete
     ]);
     expect([stable[0], limit[0]]).toEqual([progress.converged, 1 - progress.converged]);
     if (progress.rounds !== undefined) {
@@ -101,19 +107,33 @@ it('separates disconnected same-label objects and republishes loss for masked an
     const flags = new Uint32Array(scene.counts.length);
     const neighborStatus = fixture.view('uint32', flags, 20);
     const sourceScores = Float32Array.of(0, 0.25, NaN, 0.5, 0.75, -1, NaN, NaN, 1);
-    const sourceFeatures = Float32Array.from(scene.labels, label => label === MISSING_COMPONENT ? NaN : label + 0.25);
+    const sourceFeatures = Float32Array.from(scene.labels, label =>
+      label === MISSING_COMPONENT ? NaN : label + 0.25
+    );
     const scores = fixture.view('float32', sourceScores, 8);
     const mean = fixture.view('float32', sourceFeatures, 12);
     const result = makeOutput(fixture, scene.counts.length);
-    const semantics = {labels: labels.view, validity: validity.view, scores: scores.view, mean: mean.view};
-    fixture.graph.add(new GPUSplatSemanticComponents({
-      mode: 'labels',
-      input: semantics,
-      mask: fixture.view('uint32', scene.mask, 8).view,
-      neighbors: {indices: indices.view, counts: counts.view, capacity: scene.capacity, status: neighborStatus.view},
-      maximumIterations: 8,
-      output: result.output
-    }));
+    const semantics = {
+      labels: labels.view,
+      validity: validity.view,
+      scores: scores.view,
+      mean: mean.view
+    };
+    fixture.graph.add(
+      new GPUSplatSemanticComponents({
+        mode: 'labels',
+        input: semantics,
+        mask: fixture.view('uint32', scene.mask, 8).view,
+        neighbors: {
+          indices: indices.view,
+          counts: counts.view,
+          capacity: scene.capacity,
+          status: neighborStatus.view
+        },
+        maximumIterations: 8,
+        output: result.output
+      })
+    );
     await fixture.run();
     await result.check(computeSplatSemanticComponentsReference(scene));
 
@@ -141,8 +161,12 @@ it('separates disconnected same-label objects and republishes loss for masked an
     await fixture.run();
     await result.check(computeSplatSemanticComponentsReference(scene));
     expect(await readIntegers(labels.buffer, 4)).toEqual(Array.from(scene.labels));
-    expect(await readIntegers(scores.buffer, 8)).toEqual(Array.from(new Uint32Array(sourceScores.buffer)));
-    expect(await readIntegers(mean.buffer, 12)).toEqual(Array.from(new Uint32Array(sourceFeatures.buffer)));
+    expect(await readIntegers(scores.buffer, 8)).toEqual(
+      Array.from(new Uint32Array(sourceScores.buffer))
+    );
+    expect(await readIntegers(mean.buffer, 12)).toEqual(
+      Array.from(new Uint32Array(sourceFeatures.buffer))
+    );
   } finally {
     fixture.destroy();
   }
@@ -155,47 +179,61 @@ it('replays inclusive score cutoffs and distinguishes invalid cutoff and inherit
   try {
     const scene = makeSemanticScoreFixture();
     const scores = fixture.view('float32', scene.scores, 16);
-    const parameters = fixture.view('float32', getGPUSplatSemanticComponentsParameterValues(scene), 12);
+    const parameters = fixture.view(
+      'float32',
+      getGPUSplatSemanticComponentsParameterValues(scene),
+      12
+    );
     const inputComplete = fixture.view('uint32', Uint32Array.of(1), 8);
     const inputApproximation = fixture.view('uint32', Uint32Array.of(0), 4);
     const upstreamIncomplete = fixture.view('uint32', Uint32Array.of(0), 12);
     const result = makeOutput(fixture, scene.counts.length);
-    fixture.graph.add(new GPUSplatSemanticComponents({
-      mode: 'scores',
-      input: {
-        scores: scores.view,
-        status: {
-          complete: inputComplete.view,
-          approximation: inputApproximation.view,
-          inputIncomplete: upstreamIncomplete.view
-        }
-      },
-      neighbors: {
-        indices: fixture.view('uint32', scene.indices, 4).view,
-        counts: fixture.view('uint32', scene.counts, 8).view,
-        capacity: scene.capacity
-      },
-      parameters: parameters.view,
-      maximumIterations: 8,
-      output: result.output
-    }));
+    fixture.graph.add(
+      new GPUSplatSemanticComponents({
+        mode: 'scores',
+        input: {
+          scores: scores.view,
+          status: {
+            complete: inputComplete.view,
+            approximation: inputApproximation.view,
+            inputIncomplete: upstreamIncomplete.view
+          }
+        },
+        neighbors: {
+          indices: fixture.view('uint32', scene.indices, 4).view,
+          counts: fixture.view('uint32', scene.counts, 8).view,
+          capacity: scene.capacity
+        },
+        parameters: parameters.view,
+        maximumIterations: 8,
+        output: result.output
+      })
+    );
     for (const [minimumSimilarity, upstreamComplete, approximation, incomplete] of [
-      [0.5, 1, 0, 0], [0.25, 0, 0, 0], [0.25, 1, 1, 0],
-      [0.25, 1, 0, 1], [NaN, 1, 0, 0], [-1, 1, 0, 0]
+      [0.5, 1, 0, 0],
+      [0.25, 0, 0, 0],
+      [0.25, 1, 1, 0],
+      [0.25, 1, 0, 1],
+      [NaN, 1, 0, 0],
+      [-1, 1, 0, 0]
     ]) {
       parameters.buffer.write(Float32Array.of(minimumSimilarity), 12);
       inputComplete.buffer.write(Uint32Array.of(upstreamComplete), 8);
       inputApproximation.buffer.write(Uint32Array.of(approximation), 4);
       upstreamIncomplete.buffer.write(Uint32Array.of(incomplete), 12);
       await fixture.run();
-      await result.check(computeSplatSemanticComponentsReference({
-        ...scene,
-        minimumSimilarity,
-        inputComplete: upstreamComplete,
-        inputLoss: [incomplete]
-      }));
+      await result.check(
+        computeSplatSemanticComponentsReference({
+          ...scene,
+          minimumSimilarity,
+          inputComplete: upstreamComplete,
+          inputLoss: [incomplete]
+        })
+      );
     }
-    expect(await readIntegers(scores.buffer, 16)).toEqual(Array.from(new Uint32Array(scene.scores.buffer)));
+    expect(await readIntegers(scores.buffer, 16)).toEqual(
+      Array.from(new Uint32Array(scene.scores.buffer))
+    );
   } finally {
     fixture.destroy();
   }
@@ -221,20 +259,22 @@ it('keeps complete codebook scores certified and inherits explicit loss on repla
         approximation: scoreApproximation.view
       }
     };
-    fixture.graph.add(new GPUSplatCodebookQuery({
-      rowCount,
-      featureCount: 2,
-      codebookCount: 1,
-      codebook: fixture.view('float32', Float32Array.of(1, 0)).view,
-      codes: fixture.view('uint32', Uint32Array.of(0)).view,
-      query: fixture.view('float32', Float32Array.of(1, 0)).view,
-      sourceIds: fixture.view('uint32', Uint32Array.of(42, 17)).view,
-      inputStatus: {
-        complete: fixture.view('uint32', Uint32Array.of(1)).view,
-        inputIncomplete: inheritedLoss.view
-      },
-      output: decoded
-    }));
+    fixture.graph.add(
+      new GPUSplatCodebookQuery({
+        rowCount,
+        featureCount: 2,
+        codebookCount: 1,
+        codebook: fixture.view('float32', Float32Array.of(1, 0)).view,
+        codes: fixture.view('uint32', Uint32Array.of(0)).view,
+        query: fixture.view('float32', Float32Array.of(1, 0)).view,
+        sourceIds: fixture.view('uint32', Uint32Array.of(42, 17)).view,
+        inputStatus: {
+          complete: fixture.view('uint32', Uint32Array.of(1)).view,
+          inputIncomplete: inheritedLoss.view
+        },
+        output: decoded
+      })
+    );
 
     const scene = {
       mode: 'scores' as const,
@@ -245,27 +285,35 @@ it('keeps complete codebook scores certified and inherits explicit loss on repla
       capacity: 1
     };
     const result = makeOutput(fixture, rowCount);
-    fixture.graph.add(new GPUSplatSemanticComponents({
-      mode: 'scores',
-      input: decoded,
-      neighbors: {
-        indices: fixture.view('uint32', scene.indices).view,
-        counts: fixture.view('uint32', scene.counts).view,
-        capacity: scene.capacity
-      },
-      minimumSimilarity: scene.minimumSimilarity,
-      maximumIterations: 8,
-      output: result.output
-    }));
+    fixture.graph.add(
+      new GPUSplatSemanticComponents({
+        mode: 'scores',
+        input: decoded,
+        neighbors: {
+          indices: fixture.view('uint32', scene.indices).view,
+          counts: fixture.view('uint32', scene.counts).view,
+          capacity: scene.capacity
+        },
+        minimumSimilarity: scene.minimumSimilarity,
+        maximumIterations: 8,
+        output: result.output
+      })
+    );
     for (const loss of [0, 1, 0]) {
       inheritedLoss.buffer.write(Uint32Array.of(loss), inheritedLoss.view.byteOffset);
       await fixture.run();
-      const status = await Promise.all([scoreComplete, scoreIncomplete, scoreApproximation].map(
-        ({buffer, view}) => readIntegers(buffer, view.byteOffset)
-      ));
+      const status = await Promise.all(
+        [scoreComplete, scoreIncomplete, scoreApproximation].map(({buffer, view}) =>
+          readIntegers(buffer, view.byteOffset)
+        )
+      );
       expect(status.flat()).toEqual([1 - loss, loss, 1]);
       await result.check(
-        computeSplatSemanticComponentsReference({...scene, inputComplete: 1 - loss, inputLoss: [loss]}),
+        computeSplatSemanticComponentsReference({
+          ...scene,
+          inputComplete: 1 - loss,
+          inputLoss: [loss]
+        }),
         {converged: 1, rounds: 2}
       );
     }
@@ -297,26 +345,32 @@ it('hooks edges listed in the second solver workgroup with all score inputs boun
       indices
     };
     const result = makeOutput(fixture, rowCount);
-    fixture.graph.add(new GPUSplatSemanticComponents({
-      mode: 'scores',
-      input: {
-        scores: fixture.view('float32', scene.scores, 4).view,
-        validity: fixture.view('uint32', scene.validity, 8).view
-      },
-      mask: fixture.view('uint32', scene.mask, 12).view,
-      neighbors: {
-        indices: fixture.view('uint32', indices, 4).view,
-        counts: fixture.view('uint32', counts, 8).view,
-        status: fixture.view('uint32', scene.neighborStatus, 12).view,
-        capacity: scene.capacity
-      },
-      parameters: fixture.view('float32', Float32Array.of(scene.minimumSimilarity), 16).view,
-      maximumIterations: 8,
-      output: result.output
-    }));
+    fixture.graph.add(
+      new GPUSplatSemanticComponents({
+        mode: 'scores',
+        input: {
+          scores: fixture.view('float32', scene.scores, 4).view,
+          validity: fixture.view('uint32', scene.validity, 8).view
+        },
+        mask: fixture.view('uint32', scene.mask, 12).view,
+        neighbors: {
+          indices: fixture.view('uint32', indices, 4).view,
+          counts: fixture.view('uint32', counts, 8).view,
+          status: fixture.view('uint32', scene.neighborStatus, 12).view,
+          capacity: scene.capacity
+        },
+        parameters: fixture.view('float32', Float32Array.of(scene.minimumSimilarity), 16).view,
+        maximumIterations: 8,
+        output: result.output
+      })
+    );
     const expected = computeSplatSemanticComponentsReference(scene);
     expect([expected.componentIds[0], expected.componentIds[lastRow]]).toEqual([0, 0]);
-    expect([expected.componentSizes[0], expected.componentSizes[lastRow], expected.componentCount]).toEqual([2, 2, 256]);
+    expect([
+      expected.componentSizes[0],
+      expected.componentSizes[lastRow],
+      expected.componentCount
+    ]).toEqual([2, 2, 256]);
     await fixture.run();
     await result.check(expected, {converged: 1, rounds: 2});
   } finally {
@@ -332,27 +386,29 @@ it('rejects either sign of subnormal cutoff and treats subnormal score words as 
     const scene = makeSemanticSmallScoreFixture();
     const parameters = fixture.view('float32', Uint32Array.of(0x00000001), 12);
     const result = makeOutput(fixture, scene.counts.length);
-    fixture.graph.add(new GPUSplatSemanticComponents({
-      mode: 'scores',
-      input: {scores: fixture.view('float32', scene.scores, 4).view},
-      neighbors: {
-        indices: fixture.view('uint32', scene.indices, 8).view,
-        counts: fixture.view('uint32', scene.counts, 12).view,
-        capacity: scene.capacity
-      },
-      parameters: parameters.view,
-      maximumIterations: 8,
-      output: result.output
-    }));
+    fixture.graph.add(
+      new GPUSplatSemanticComponents({
+        mode: 'scores',
+        input: {scores: fixture.view('float32', scene.scores, 4).view},
+        neighbors: {
+          indices: fixture.view('uint32', scene.indices, 8).view,
+          counts: fixture.view('uint32', scene.counts, 12).view,
+          capacity: scene.capacity
+        },
+        parameters: parameters.view,
+        maximumIterations: 8,
+        output: result.output
+      })
+    );
     for (const cutoff of [0x00000001, 0x80000001, 0x00000000, 0x80000000, 0x00800000]) {
       const cutoffWords = Uint32Array.of(cutoff);
       parameters.buffer.write(cutoffWords, 12);
       await fixture.run();
       const minimumSimilarity = new Float32Array(cutoffWords.buffer)[0];
-      await result.check(
-        computeSplatSemanticComponentsReference({...scene, minimumSimilarity}),
-        {converged: 1, rounds: 1}
-      );
+      await result.check(computeSplatSemanticComponentsReference({...scene, minimumSimilarity}), {
+        converged: 1,
+        rounds: 1
+      });
     }
   } finally {
     fixture.destroy();
@@ -368,10 +424,18 @@ it('publishes singletons with a zero budget, a partition at exhaustion, and stop
       mode: 'labels' as const,
       labels: Uint32Array.of(7, 7, 7, 7),
       indices: Uint32Array.of(
-        MISSING_COMPONENT, MISSING_COMPONENT, MISSING_COMPONENT,
-        MISSING_COMPONENT, MISSING_COMPONENT, MISSING_COMPONENT,
-        MISSING_COMPONENT, MISSING_COMPONENT, MISSING_COMPONENT,
-        2, 1, 0
+        MISSING_COMPONENT,
+        MISSING_COMPONENT,
+        MISSING_COMPONENT,
+        MISSING_COMPONENT,
+        MISSING_COMPONENT,
+        MISSING_COMPONENT,
+        MISSING_COMPONENT,
+        MISSING_COMPONENT,
+        MISSING_COMPONENT,
+        2,
+        1,
+        0
       ),
       counts: Uint32Array.of(0, 0, 0, 3),
       capacity: 3
@@ -385,24 +449,42 @@ it('publishes singletons with a zero budget, a partition at exhaustion, and stop
     const budgets = [0, 1, 8];
     const results = budgets.map(maximumIterations => {
       const result = makeOutput(fixture, scene.counts.length);
-      fixture.graph.add(new GPUSplatSemanticComponents({
-        id: `semantic-budget-${maximumIterations}`, mode: 'labels', input, neighbors,
-        maximumIterations, output: result.output
-      }));
+      fixture.graph.add(
+        new GPUSplatSemanticComponents({
+          id: `semantic-budget-${maximumIterations}`,
+          mode: 'labels',
+          input,
+          neighbors,
+          maximumIterations,
+          output: result.output
+        })
+      );
       return result;
     });
     await fixture.run();
     const expected = computeSplatSemanticComponentsReference(scene);
-    await results[0].check({
-      ...expected, componentIds: [0, 1, 2, 3], componentSizes: [1, 1, 1, 1],
-      componentCount: 4, complete: 0
-    }, {converged: 0, rounds: 0});
+    await results[0].check(
+      {
+        ...expected,
+        componentIds: [0, 1, 2, 3],
+        componentSizes: [1, 1, 1, 1],
+        componentCount: 4,
+        complete: 0
+      },
+      {converged: 0, rounds: 0}
+    );
     // Row 3 hooks to row 2, then lowers parent[2] first to 1 and then to 0 in the same round.
     // Row 1 remains its own root until the next hook.
-    await results[1].check({
-      ...expected, componentIds: [0, 1, 0, 0], componentSizes: [3, 1, 3, 3],
-      componentCount: 2, complete: 0
-    }, {converged: 0, rounds: 1});
+    await results[1].check(
+      {
+        ...expected,
+        componentIds: [0, 1, 0, 0],
+        componentSizes: [3, 1, 3, 3],
+        componentCount: 2,
+        complete: 0
+      },
+      {converged: 0, rounds: 1}
+    );
     expect(expected.componentIds).toEqual([0, 0, 0, 0]);
     await results[2].check(expected, {converged: 1, rounds: 3});
   } finally {
@@ -415,24 +497,49 @@ it('flattens a seeded non-flat parent forest into the original parent view', asy
   requireTestDevice(device);
   const fixture = makeSpatialFixture(device);
   try {
-    const parents = fixture.view('uint32', Uint32Array.of(0, 0, 1, 2, 3, 4, 5, 6, 7, 9, 9, MISSING_COMPONENT), 8);
+    const parents = fixture.view(
+      'uint32',
+      Uint32Array.of(0, 0, 1, 2, 3, 4, 5, 6, 7, 9, 9, MISSING_COMPONENT),
+      8
+    );
     const gate = createWGSLDispatchGate(fixture.graph, {
       id: 'seeded-forest-gate',
       operation: 'seeded-forest',
       shapes: [[parents.view.length, COMPONENT_WORKGROUP_SIZE]]
     });
-    fixture.graph.add(createWGSLKernelNode(fixture.graph, {
-      id: 'seeded-forest-arm',
-      operation: 'seeded-forest',
-      invocationCount: 1,
-      bindings: [gate.binding],
-      body: gate.armWGSL
-    }));
-    fixture.graph.add(getWeakComponentFlattenNodes(
-      fixture.graph, 'seeded-forest', 'seeded-forest', parents.view, gate.getGate(0)
-    ));
+    fixture.graph.add(
+      createWGSLKernelNode(fixture.graph, {
+        id: 'seeded-forest-arm',
+        operation: 'seeded-forest',
+        invocationCount: 1,
+        bindings: [gate.binding],
+        body: gate.armWGSL
+      })
+    );
+    fixture.graph.add(
+      getWeakComponentFlattenNodes(
+        fixture.graph,
+        'seeded-forest',
+        'seeded-forest',
+        parents.view,
+        gate.getGate(0)
+      )
+    );
     await fixture.run();
-    expect(await readIntegers(parents.buffer, 8)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 9, MISSING_COMPONENT]);
+    expect(await readIntegers(parents.buffer, 8)).toEqual([
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      9,
+      9,
+      MISSING_COMPONENT
+    ]);
   } finally {
     fixture.destroy();
   }
@@ -448,18 +555,36 @@ it('publishes every status for an empty scene and still propagates the supplied 
     const scores = new Float32Array();
     const inputComplete = fixture.view('uint32', Uint32Array.of(0), 8);
     const result = makeOutput(fixture, 0);
-    fixture.graph.add(new GPUSplatSemanticComponents({
-      mode: 'scores',
-      input: {scores: fixture.view('float32', scores).view, status: {complete: inputComplete.view}},
-      neighbors: {indices: fixture.view('uint32', indices).view, counts: fixture.view('uint32', counts).view, capacity: 1},
-      output: result.output
-    }));
+    fixture.graph.add(
+      new GPUSplatSemanticComponents({
+        mode: 'scores',
+        input: {
+          scores: fixture.view('float32', scores).view,
+          status: {complete: inputComplete.view}
+        },
+        neighbors: {
+          indices: fixture.view('uint32', indices).view,
+          counts: fixture.view('uint32', counts).view,
+          capacity: 1
+        },
+        output: result.output
+      })
+    );
     for (const certificate of [0, 1]) {
       inputComplete.buffer.write(Uint32Array.of(certificate), 8);
       await fixture.run();
-      await result.check(computeSplatSemanticComponentsReference({
-        mode: 'scores', scores, minimumSimilarity: 0.5, counts, indices, capacity: 1, inputComplete: certificate
-      }), {converged: 1, rounds: 0});
+      await result.check(
+        computeSplatSemanticComponentsReference({
+          mode: 'scores',
+          scores,
+          minimumSimilarity: 0.5,
+          counts,
+          indices,
+          capacity: 1,
+          inputComplete: certificate
+        }),
+        {converged: 1, rounds: 0}
+      );
     }
   } finally {
     fixture.destroy();
@@ -472,18 +597,23 @@ it('consumes feature lifting directly and preserves its published words bit for 
   const fixture = makeSpatialFixture(device);
   try {
     const rowCount = 5;
-    const cameraParameters = fixture.view('float32', getGPUSplatCameraParameterValues({
-      kind: 'orthographic',
-      viewMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
-      principalPoint: [0.5, 0.5],
-      pixelSize: [1, 1],
-      near: 0.25,
-      far: 10
-    })).view;
+    const cameraParameters = fixture.view(
+      'float32',
+      getGPUSplatCameraParameterValues({
+        kind: 'orthographic',
+        viewMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+        principalPoint: [0.5, 0.5],
+        pixelSize: [1, 1],
+        near: 0.25,
+        far: 10
+      })
+    ).view;
     const sceneMask = Uint32Array.of(1, 1, 0, 1, 1);
     const mask = fixture.view('uint32', sceneMask).view;
     const rotations = fixture.view('float32', new Float32Array(rowCount * 4));
-    rotations.buffer.write(Float32Array.of(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0));
+    rotations.buffer.write(
+      Float32Array.of(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+    );
     const frame = new GPUSplatFrame({
       width: 1,
       height: 1,
@@ -491,14 +621,21 @@ it('consumes feature lifting directly and preserves its published words bit for 
       cameraKind: 'orthographic',
       cameraParameters,
       scene: {
-        positions: fixture.view('float32x3', Float32Array.of(0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0, 5)).view,
+        positions: fixture.view(
+          'float32x3',
+          Float32Array.of(0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0, 5)
+        ).view,
         scales: fixture.view('float32x3', new Float32Array(rowCount * 3).fill(1)).view,
-        rotations: fixture.graph.createDataView(rotations.view.buffer, {format: 'float32x4', length: rowCount}),
+        rotations: fixture.graph.createDataView(rotations.view.buffer, {
+          format: 'float32x4',
+          length: rowCount
+        }),
         opacities: fixture.view('float32', new Float32Array(rowCount).fill(0.25)).view,
         mask
       },
       output: {
-        records: fixture.view('float32', new Float32Array(rowCount * GPU_SPLAT_FRAME_RECORD_STRIDE)).view,
+        records: fixture.view('float32', new Float32Array(rowCount * GPU_SPLAT_FRAME_RECORD_STRIDE))
+          .view,
         tileOffsets: fixture.view('uint32', new Uint32Array(2)).view,
         sceneRows: fixture.view('uint32', new Uint32Array(rowCount)).view,
         status: {
@@ -530,13 +667,20 @@ it('consumes feature lifting directly and preserves its published words bit for 
           approximation: fixture.view('uint32', Uint32Array.of(99)).view
         }
       };
-      fixture.graph.add(new GPUSplatFeatureLifting({
-        id, mode: 'feature', views: [{frame: frame.port, values}], featureCount: 2, query: values,
-        output
-      }));
-      const readWords = () => Promise.all([mean, scores, labels, validity, weightSum].map(
-        ({buffer}) => readIntegers(buffer)
-      ));
+      fixture.graph.add(
+        new GPUSplatFeatureLifting({
+          id,
+          mode: 'feature',
+          views: [{frame: frame.port, values}],
+          featureCount: 2,
+          query: values,
+          output
+        })
+      );
+      const readWords = () =>
+        Promise.all(
+          [mean, scores, labels, validity, weightSum].map(({buffer}) => readIntegers(buffer))
+        );
       return {output, readWords};
     }
     const control = addLifting('semantic-control-lifting');
@@ -548,23 +692,33 @@ it('consumes feature lifting directly and preserves its published words bit for 
       counts: Uint32Array.of(0, 2, 1, 1, 0),
       capacity: 2,
       indices: Uint32Array.of(
-        MISSING_COMPONENT, MISSING_COMPONENT, 0, 2, 3, MISSING_COMPONENT,
-        4, MISSING_COMPONENT, MISSING_COMPONENT, MISSING_COMPONENT
+        MISSING_COMPONENT,
+        MISSING_COMPONENT,
+        0,
+        2,
+        3,
+        MISSING_COMPONENT,
+        4,
+        MISSING_COMPONENT,
+        MISSING_COMPONENT,
+        MISSING_COMPONENT
       )
     };
     const result = makeOutput(fixture, rowCount);
-    fixture.graph.add(new GPUSplatSemanticComponents({
-      mode: 'labels',
-      input: lifted.output,
-      mask,
-      neighbors: {
-        counts: fixture.view('uint32', scene.counts).view,
-        indices: fixture.view('uint32', scene.indices).view,
-        capacity: scene.capacity
-      },
-      maximumIterations: 8,
-      output: result.output
-    }));
+    fixture.graph.add(
+      new GPUSplatSemanticComponents({
+        mode: 'labels',
+        input: lifted.output,
+        mask,
+        neighbors: {
+          counts: fixture.view('uint32', scene.counts).view,
+          indices: fixture.view('uint32', scene.indices).view,
+          capacity: scene.capacity
+        },
+        maximumIterations: 8,
+        output: result.output
+      })
+    );
     await fixture.run();
     await result.check(computeSplatSemanticComponentsReference(scene));
     const liftedWords = await lifted.readWords();

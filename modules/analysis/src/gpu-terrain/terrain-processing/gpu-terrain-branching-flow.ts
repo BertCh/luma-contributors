@@ -243,6 +243,12 @@ function getTerrainBranchingFlowNodes<Parameters>(
 ): {nodes: readonly GPUCommandNode<Parameters>[]; iterationStatus: GraphDataView<'uint32'>} {
   const {props, id} = contributor;
   const count = props.values.length;
+  validateTerrainBranchingFlowScratch(
+    graph,
+    id,
+    count,
+    props.maximumIterations ?? clamp(props.grid.width + props.grid.height, 128, 1024)
+  );
   if (page) {
     validateRequirement(id, props.mode === 'transport', 'page requires transport mode');
     for (const [name, view, length] of [
@@ -276,40 +282,21 @@ function getTerrainBranchingFlowNodes<Parameters>(
     ...(page ? [page.state, page.token, page.completion] : []),
     ...Object.values(props.output)
   ]);
-  validateTerrainBranchingFlowScratch(
-    graph,
-    id,
-    count,
-    props.maximumIterations ?? clamp(props.grid.width + props.grid.height, 128, 1024)
-  );
   const masked = createTerrainValidityMask(graph, {
     id,
     operation: 'GPUTerrainBranchingFlow',
     values: props.values,
     validity: props.validity
   });
-  const state = createContributorTransientView(
-    graph,
-    'GPUTerrainBranchingFlow',
-    id,
-    `${id}-state`,
-    'uint32',
-    count
-  );
+  const state = createContributorTransientView(graph, `${id}-state`, 'uint32', count);
   const useRecordedStatusId =
     id === 'terrain-branching-flow' &&
     graph.id === 'gpu-terrain-terrain-branching-flow' &&
     isRecordingWGSLKernelNodes(graph);
-  const iterationState = createIterationState(graph, id, 'GPUTerrainBranchingFlow', count, id, {
-    status: createContributorTransientView(
-      graph,
-      'GPUTerrainBranchingFlow',
-      id,
-      `${id}-internal-status`,
-      'uint32',
-      4,
-      {recordedId: useRecordedStatusId ? `${id}-status` : undefined}
-    )
+  const iterationState = createIterationState(graph, id, 'GPUTerrainBranchingFlow', count, {
+    status: createContributorTransientView(graph, `${id}-internal-status`, 'uint32', 4, {
+      recordedId: useRecordedStatusId ? `${id}-status` : undefined
+    })
   });
   const declarations = `${getTerrainFlowTracingWGSL(props.grid.width, props.grid.height)}\n${TERRAIN_FINITE_WGSL}`;
   const nodes: GPUCommandNode<Parameters>[] = [
@@ -329,15 +316,21 @@ function getTerrainBranchingFlowNodes<Parameters>(
         ...(page ? [terrainBinding('fixedPageState', page.state)] : [])
       ],
       declarations,
-      body: `${page ? `let pageWord = fixedPageState[fixedPageStateOffset + index];
+      body: `${
+        page
+          ? `let pageWord = fixedPageState[fixedPageStateOffset + index];
 if (pageWord != ${TERRAIN_BRANCHING_PAGE_STATE.owned}u) {
  state[stateOffset + index] = select(pageWord, ${TERRAIN_BRANCHING_PAGE_STATE.unavailable}u, pageWord == ${TERRAIN_BRANCHING_PAGE_STATE.outside}u);
  return;
 }
-` : ''}var valid = isFiniteValue(source[sourceOffset + index]) && source[sourceOffset + index] >= 0.0;
+`
+          : ''
+      }var valid = isFiniteValue(source[sourceOffset + index]) && source[sourceOffset + index] >= 0.0;
 var total = 0.0;
 ${page ? 'var routingMagnitude = 0u;\n' : ''}for (var direction = 0u; direction < 8u; direction++) {
- ${page ? `let fractionWord = fractions[fractionsOffset + index * 8u + direction];
+ ${
+   page
+     ? `let fractionWord = fractions[fractionsOffset + index * 8u + direction];
  let magnitude = fractionWord & 0x7fffffffu;
  routingMagnitude |= magnitude;
  valid = valid && magnitude < 0x7f800000u && (fractionWord == magnitude || magnitude == 0u);
@@ -345,9 +338,11 @@ ${page ? 'var routingMagnitude = 0u;\n' : ''}for (var direction = 0u; direction 
   let receiver = getFlowReceiver(index, 1u << direction);
   if (receiver == NO_CELL || fixedPageState[fixedPageStateOffset + receiver] == ${TERRAIN_BRANCHING_PAGE_STATE.outside}u) { valid = false; }
  }
- let fraction = bitcast<f32>(fractionWord);` : `let fraction = fractions[fractionsOffset + index * 8u + direction];
+ let fraction = bitcast<f32>(fractionWord);`
+     : `let fraction = fractions[fractionsOffset + index * 8u + direction];
  valid = valid && isFiniteValue(fraction) && fraction >= 0.0;
- if (fraction > 0.0 && getFlowReceiver(index, 1u << direction) == NO_CELL) { valid = false; }`}
+ if (fraction > 0.0 && getFlowReceiver(index, 1u << direction) == NO_CELL) { valid = false; }`
+ }
  total += fraction;
 }
 valid = valid && (${page ? 'routingMagnitude == 0u' : 'total == 0.0'} || abs(total - 1.0) <= 0.00001);
@@ -477,8 +472,12 @@ if (published) { ${markChangedWGSL} }`
       body: `let bits = state[stateOffset + index];
 let statusValue = select(select(1u, 0u, bits == 0xfffffffeu), 2u, bits == 0xffffffffu);
 status[statusOffset + index] = statusValue;
-values[valuesOffset + index] = select(getNaN(), bitcast<f32>(bits), statusValue == 1u);${page ? `
-if (index == 0u) { completion[completionOffset] = pageToken[pageTokenOffset]; }` : ''}`
+values[valuesOffset + index] = select(getNaN(), bitcast<f32>(bits), statusValue == 1u);${
+        page
+          ? `
+if (index == 0u) { completion[completionOffset] = pageToken[pageTokenOffset]; }`
+          : ''
+      }`
     }),
     ...createRasterCountNodes(graph, {
       id: `${id}-status`,

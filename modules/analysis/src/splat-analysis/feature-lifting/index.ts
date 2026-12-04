@@ -32,6 +32,8 @@ export type {
   GPUSplatCodebookQueryInputStatus,
   GPUSplatCodebookQueryOutput,
   GPUSplatCodebookQueryProps,
+  GPUSplatCodebookRayHits,
+  GPUSplatCodebookRayOutput,
   GPUSplatCodebookShape,
   GPUSplatCodebookStatus
 } from './codebook-query/index';

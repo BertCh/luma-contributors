@@ -36,7 +36,7 @@ export function getGlobalSpatialStatisticsInvalidCountNodes<Parameters>(
     : [];
 }
 
-/** Folds weights loss for inference while forwarding both producer flags independently. @internal */
+/** Folds weights loss for inference while forwarding each cause independently. @internal */
 export function getGlobalSpatialStatisticsStatusNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GPUGlobalSpatialStatisticsProps
@@ -45,17 +45,21 @@ export function getGlobalSpatialStatisticsStatusNodes<Parameters>(
   const input = props.weights.status;
   const output = props.output.status;
   const incomplete =
-    input?.overflow || input?.candidateOverflow
+    input?.overflow || input?.candidateOverflow || input?.complete
       ? createTransientView(graph, `${id}-weights-incomplete`, 'uint32', 1)
       : undefined;
-  if (!incomplete && !output?.overflow && !output?.candidateOverflow) return {nodes: []};
+  if (!incomplete && !output?.overflow && !output?.candidateOverflow && !output?.inputIncomplete) {
+    return {nodes: []};
+  }
   const bindings: WGSLKernelBinding[] = [];
   for (const [name, view, access] of [
     ['inputOverflow', input?.overflow, 'read'],
     ['inputCandidateOverflow', input?.candidateOverflow, 'read'],
+    ['inputComplete', input?.complete, 'read'],
     ['incomplete', incomplete, 'read_write'],
     ['overflow', output?.overflow, 'read_write'],
-    ['candidateOverflow', output?.candidateOverflow, 'read_write']
+    ['candidateOverflow', output?.candidateOverflow, 'read_write'],
+    ['inputIncomplete', output?.inputIncomplete, 'read_write']
   ] as const) {
     if (view) bindings.push({name, view, type: 'u32', access});
   }
@@ -69,9 +73,11 @@ export function getGlobalSpatialStatisticsStatusNodes<Parameters>(
         bindings,
         body: `let finalLoss = ${input?.overflow ? 'u32(inputOverflow[inputOverflowOffset] != 0u)' : '0u'};
   let candidateLoss = ${input?.candidateOverflow ? 'u32(inputCandidateOverflow[inputCandidateOverflowOffset] != 0u)' : '0u'};
-  ${incomplete ? 'incomplete[incompleteOffset] = finalLoss | candidateLoss;' : ''}
+  ${input?.complete ? 'let certificateLoss = u32(inputComplete[inputCompleteOffset] == 0u);' : ''}
+  ${incomplete ? `incomplete[incompleteOffset] = finalLoss | candidateLoss${input?.complete ? ' | certificateLoss' : ''};` : ''}
   ${output?.overflow ? 'overflow[overflowOffset] = finalLoss;' : ''}
-  ${output?.candidateOverflow ? 'candidateOverflow[candidateOverflowOffset] = candidateLoss;' : ''}`
+  ${output?.candidateOverflow ? 'candidateOverflow[candidateOverflowOffset] = candidateLoss;' : ''}
+  ${output?.inputIncomplete ? `inputIncomplete[inputIncompleteOffset] = ${input?.complete ? 'certificateLoss' : '0u'};` : ''}`
       })
     ]
   };

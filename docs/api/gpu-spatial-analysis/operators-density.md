@@ -173,7 +173,11 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUProgressiveD
   maximumContribution
 })`, writes the `uint32` parameter view.
 
-Parameter-buffer settings packed by `getGPUProgressiveDensityBatchParameterValues`:
+Parameter-buffer settings packed by `getGPUProgressiveDensityBatchParameterValues({
+  rowOffset,
+  remainingRowCount,
+  maximumContribution
+})`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -874,21 +878,85 @@ Parameter-buffer settings packed by `getGPULocalKrigingParameterValues(settings)
 
 | Field | Type | Description |
 |---|---|---|
+| `layout` (optional) | `'standard' \| 'extended'` | Opt into up to eight co-kriging variables and structures. |
 | `covariance` | `GPUPredictionCovariance` | Covariance of the univariate modes and of the two-by-two `coregionalization` shortcut. |
 | `coregionalization` (optional) | `readonly [number, number, number, number]` | Two-by-two row-major loading matrix `L`, with `B = L L^T`, as in the contributor props. |
-| `coregionalizationModels` (optional) | `readonly { covariance: GPUPredictionCovariance; loadings: readonly number[]; }[]` | One to four covariance structures with row-major square loading factors. |
-| `variableCount` (optional) | `number` | Co-kriging variables, 2..4. Defaults to 2 when loadings are supplied. |
+| `coregionalizationModels` (optional) | `readonly { covariance: GPUPredictionCovariance; loadings: readonly number[]; }[]` | Covariance structures with row-major square loading factors. |
+| `variableCount` (optional) | `number` | Co-kriging variables. Defaults to 2 when loadings are supplied. |
 
 Parameter-buffer settings packed by `getGPULocalKrigingParameterValues(settings)` for `LocalKrigingSettingsOptions & { coregionalizationModels: readonly { covariance: GPUPredictionCovariance; loadings: readonly number[]; }[]; }`:
 
 | Field | Type | Description |
 |---|---|---|
+| `layout` (optional) | `'standard' \| 'extended'` | Opt into up to eight co-kriging variables and structures. |
 | `covariance` (optional) | `GPUPredictionCovariance` | Covariance of the univariate modes and of the two-by-two `coregionalization` shortcut. |
 | `coregionalization` (optional) | `readonly [number, number, number, number]` | Two-by-two row-major loading matrix `L`, with `B = L L^T`, as in the contributor props. |
-| `coregionalizationModels` | `readonly { covariance: GPUPredictionCovariance; loadings: readonly number[]; }[]` | One to four covariance structures with row-major square loading factors. |
-| `variableCount` (optional) | `number` | Co-kriging variables, 2..4. Defaults to 2 when loadings are supplied. |
+| `coregionalizationModels` | `readonly { covariance: GPUPredictionCovariance; loadings: readonly number[]; }[]` | Covariance structures with row-major square loading factors. |
+| `variableCount` (optional) | `number` | Co-kriging variables. Defaults to 2 when loadings are supplied. |
 
 {/* /parameters */}
+
+### `GPUIndicatorKriging`
+
+{/* lens:GPUIndicatorKriging */}
+
+Estimates `P(Z ≤ threshold)` at planar query points. For each declared threshold the contributor
+forms `1[value <= threshold]` at the original sample positions and uses ordinary `GPULocalKriging`
+with the supplied variogram. Enter planar coordinates in a common distance context. The local
+route selects a bounded scan or spatial grid and uses the private solver.
+
+The corrected CDF is the unweighted least-squares projection of the valid raw lanes onto
+nondecreasing values in `[0, 1]`. Valid lanes whose thresholds round to the same float32 value
+share one fitted value, with unit weight for each valid lane. Failed lanes keep zero validity and
+NaN in both probability views and are excluded from the projection. Empty or wholly unusable
+samples invalidate every lane. Strict exceedance `P(Z > threshold)` is
+`1 - output.values` on a valid lane.
+
+The repository includes a synthetic spherical and pure-nugget fixture, a standalone gstat
+ordinary-kriging reproduction and an independent binary64 reference for the solve and order
+correction. Supply one covariance model per threshold explicitly. Automatic variogram fitting and probability kriging
+with covariates remain open.
+
+#### `GPUIndicatorKriging` parameters
+
+Import `GPUIndicatorKriging` from `@luma-contributors/analysis/gpu-spatial-analysis` and add
+`new GPUIndicatorKriging(props)` to a GPU command graph.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` (optional) | `string` | Defaults to `indicator-kriging`. |
+| `spatialContext` (optional) | `GPUSpatialContext` | Native planar Euclidean distance context for both position views. |
+| `positions` | `GraphDataView<'float32x2'>` | One packed coordinate pair per original sample. Nonfinite coordinates exclude the row. |
+| `observations` | `GraphDataView<'float32'>` | One observation per sample. Nonfinite and subnormal float32 values are excluded. Zero and normal float32 values are eligible. |
+| `mask` (optional) | `GraphDataView<'uint32'>` | One word per sample. A nonzero word keeps an otherwise eligible row. |
+| `queries` | `GraphDataView<'float32x2'>` | Packed query coordinates in the same planar context. |
+| `thresholds` | `readonly number[]` or `Float32Array` | 1–15 finite nondecreasing thresholds. Each encodes as zero or has float32 magnitude of at least `2^-126`. |
+| `covariance` | `readonly GPUPredictionCovariance[]` | One model per threshold, using the local solver's covariance families and effective ranges. Partial sill and process nugget are nonnegative and their total must be positive and finite in float32. |
+| `neighborCount` (optional) | `number` | At most this many nearest eligible samples enter each solve. Accepts 1–32 and defaults to 16. |
+| `output` | `GPUIndicatorKrigingOutput` | Three caller-owned packed destination views. |
+
+Each view in `output` contains exactly `queries.length * thresholds.length` words,
+indexed by `queryRow * thresholds.length + thresholdIndex`.
+
+| Output | Format | Meaning |
+| --- | --- | --- |
+| `rawProbabilities` | `float32` | Unconstrained cumulative estimates, which can cross or extend outside `[0, 1]`. |
+| `values` | `float32` | Bounded nondecreasing cumulative estimates over the valid lanes. |
+| `validity` | `uint32` | One for a successful finite prediction and zero for a failed lane. |
+
+Use separate buffers for inputs and outputs, keep the writable views disjoint and give
+`values` its own buffer. Packed bindings must fit the device limits.
+Call `setThresholdModels(thresholds, covariance)` after submitting any earlier encodings to
+update both arrays at the same lane count. The compiled graph owns the parameter upload buffer
+and releases it on destruction.
+
+#### `GPUIndicatorKrigingOperation`
+
+Import `GPUIndicatorKrigingOperation` from `@luma-contributors/analysis/gpu-spatial-analysis`.
+Pass `IndicatorKrigingOperationProps` with the same initial model settings and graph value names
+for `positions`, `observations`, optional `mask`, `queries` and the three `output` fields.
+Declare `queryCount` to match the named query view. Each output has
+`queryCount * thresholds.length` words in the same query-major order.
 
 ### `GPUKrigingVarianceReduction`
 
@@ -1001,6 +1069,36 @@ Local simple or ordinary space-time kriging over the separable, product-sum, met
 - A system below `KRIGING_PIVOT_RATIO_TOLERANCE` (1e-4) reports status 2 and writes its pivot ratio to `values.z`.
 - `sampleIndex` (construction-time, default `'auto'`): auto scans every sample through 4,096 samples, then uses the per-frame metric grid. Forced `'brute-force'` scans at most 1,048,576 samples; `'grid'` always indexes, with a structural sample-row ceiling of `GPU_SPACE_TIME_KRIGING_INDEX_MAXIMUM_SAMPLE_COUNT` (1,073,741,808). The usable indexed row count is constrained separately by the device and by every shared packed sample binding. For a 128 MiB storage binding, `observations` as `float32x4` (16 bytes per observation) holds at most 8,388,608 observations at byte offset zero, or 8,388,607 at byte offset 16. Query/output chunking does not split this shared observation binding. Other sample bindings, dispatch limits and scratch must also fit. Coincident samples, wide ties or restrictive filters can make an indexed query visit the whole index.
 - Verified against independent binary64 solves for every family, mode and search; GSTools 1.7.0 for the metric family. **gstat fixtures pending** (R not available).
+
+#### Fixed stations to population exposure
+
+Open `#/story/sensor-exposure-journey` in the spatial analysis showcase, or call its local
+`runSensorExposureJourney(device, signal?)` with a WebGPU device. The synthetic fixture has two fixed
+stations, six original observation rows, two four-second periods and sixteen population cells in
+four zones. The station stack supplies an original-row slot. The scene skips missing slots and
+uses `floor(slot / periodCount)` to recover the station ordinal. The four accepted readings keep
+their original values and times, including two readings in the same station period. The scene
+uses one local planar metre frame and subtracts a common origin from the signed Int64 Unix times
+before converting observations and cell query times to float32 seconds. The offsets are exact for
+this fixture.
+
+Simple kriging uses a known mean of 10 µg/m³ and a separable spherical covariance with unit marginal
+sills, a joint sill of 4, ranges of 400 metres and 4 seconds, zero nuggets and zero observation
+error. The search radius is 250 metres and the six neighbor slots hold every eligible observation
+in this fixture. The runner returns cell predictions, latent variance, solve status, validity and
+the raw float32 neighbor count. Status zero and a finite prediction are both required for a cell
+to contribute to the zonal mean.
+
+The zone mean divides the sum of population × prediction by covered population. Every original
+cell contributes to total population. A valid zero-population cell counts as valid and adds zero
+weight. The fixture expects coverage for 410 of 610 residents, including 50 of 130 for Fringe and
+zero of 120 for Outer. A zero covered population yields a missing mean. The map distinguishes
+unsupported cells even inside a zone with a usable mean. The between-zone Gini assigns each
+covered resident their zone's mean and therefore omits variation within zones.
+
+The runner submits one compute graph and then reads 16 buffers, each with a WebGPU staging copy.
+The readings, model, search radius and population distribution are illustrative. Mobile tracks
+and mobile-sensor sampling bias remain open. [Showcase example source](https://github.com/visgl/luma-contributors/tree/master/examples/deck/spatial-analysis-showcase/src/scenes/sensor-exposure-journey)
 
 {/* parameters: GPUSpaceTimeKriging generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 

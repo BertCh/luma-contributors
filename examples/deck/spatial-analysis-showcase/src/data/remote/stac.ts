@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {STACItem, STACSearchQuery} from '@loaders.gl/ogc/stac';
 import {fetchValidated} from './fetch-cache';
 import {EARTH_SEARCH} from './providers';
 
@@ -19,7 +20,7 @@ export type StacItem = {
   type: 'Feature';
   id: string;
   collection?: string;
-  bbox?: number[];
+  bbox?: readonly number[];
   properties: Record<string, unknown>;
   assets: Record<string, StacAsset>;
 };
@@ -112,4 +113,59 @@ export async function searchStac(
     },
     {redirect: 'error'}
   );
+}
+
+/** Stream Earth Search Items in provider order using the published STAC API source. */
+export async function* searchEarthSearchItems(query: STACSearchQuery): AsyncGenerator<STACItem> {
+  const {signal} = query;
+  signal?.throwIfAborted();
+  const root = new URL(EARTH_SEARCH.baseUrl);
+  const searchPath = `${root.pathname}/search`;
+  let currentUrl = root.href;
+  try {
+    // The public runtime loader constructs the source without a workspace-level core factory.
+    const {STACLoader} = await import('@loaders.gl/ogc/stac-loader');
+    signal?.throwIfAborted();
+    const source = STACLoader.createDataSourceSync(root.href, {
+      signal,
+      core: {
+        attributions: [EARTH_SEARCH.attribution],
+        fetch: async (url: string, options?: RequestInit) => {
+          signal?.throwIfAborted();
+          const destination = new URL(url);
+          const isSearch = destination.pathname === searchPath;
+          const isRoot = destination.pathname === root.pathname && !destination.search;
+          const method = options?.method ?? 'GET';
+          if (
+            destination.origin !== root.origin ||
+            destination.username ||
+            destination.password ||
+            destination.hash ||
+            !(isSearch || isRoot) ||
+            !(method === 'GET' || (isSearch && method === 'POST'))
+          ) {
+            throw new Error('unexpected STAC search destination');
+          }
+          currentUrl = destination.href;
+          return await fetch(currentUrl, {
+            ...options,
+            // STACSource shares root initialization and supplies no signal for its root fetch.
+            // This source is local to one search, so the caller can cancel that fetch too.
+            signal,
+            redirect: 'error',
+            credentials: 'omit'
+          });
+        }
+      }
+    });
+    for await (const item of source.search(query)) {
+      signal?.throwIfAborted();
+      yield item;
+    }
+    signal?.throwIfAborted();
+  } catch (error) {
+    signal?.throwIfAborted();
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`${EARTH_SEARCH.name} ${currentUrl}: ${message}`, {cause: error});
+  }
 }

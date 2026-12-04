@@ -10,9 +10,16 @@ export type PagedReferenceGaussian = {centre: Point3; worldScales: Point3; opaci
 export const PAGED_GRID = {origin: [0, 0, 0], cellSize: 1, dimensions: [4, 2, 2]} as const;
 export const PAGED_ISOVALUE = 0.26;
 export const PAGED_SCALE = [1, 1, 0.5] as const;
-export const PAGED_CENTERS = [[1.5, 1, 0.5], [2.5, 1, 0.5]] as const;
+export const PAGED_CENTERS = [
+  [1.5, 1, 0.5],
+  [2.5, 1, 0.5]
+] as const;
 export const PAGED_SECOND_WORLD_SCALE = [1.0625, 1, 0.5] as const;
-export const PAGED_QUERIES = [[0.5, 1, 0.5], [2, 1, 2], [3.5, 2, 0.7]] as const;
+export const PAGED_QUERIES = [
+  [0.5, 1, 0.5],
+  [2, 1, 2],
+  [3.5, 2, 0.7]
+] as const;
 
 /** Direct float64 Gaussian evaluation for axis-aligned fixture covariances. */
 export function pagedGaussianDensity(
@@ -57,10 +64,13 @@ export function referencePagedStrip(rows: readonly PagedReferenceGaussian[]): Po
 }
 
 export function referencePagedArea(strip: readonly Point2[]): number {
-  return strip.slice(1).reduce(
-    (sum, point, index) => sum + Math.hypot(point[0] - strip[index][0], point[1] - strip[index][1]),
-    0
-  );
+  return strip
+    .slice(1)
+    .reduce(
+      (sum, point, index) =>
+        sum + Math.hypot(point[0] - strip[index][0], point[1] - strip[index][1]),
+      0
+    );
 }
 
 function distanceToStrip(point: Point2, strip: readonly Point2[]): number {

@@ -327,7 +327,7 @@ export class TimeBar {
     const move = (value: number) =>
       this.snap(event.key === 'Home' || event.key === 'End' ? edge : value + delta);
     if (handle && this.spec.window) {
-      const index = handle.dataset.handle === 'windowStart' ? 0 : 1;
+      const index = handle.dataset['handle'] === 'windowStart' ? 0 : 1;
       const range = this.store.get(this.spec.window);
       if (Array.isArray(range)) this.writeWindow(index, move(range[index]));
       return;

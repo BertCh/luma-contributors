@@ -15,6 +15,8 @@ import {
   hasLonLatPolygonStatus
 } from '../../analysis-core/kernels/lon-lat-ring-wgsl';
 import {createFillNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import type {GPURepresentationFrame} from '../../analysis-core/representation-contract/representation-descriptor';
+import {validateGPURepresentationFrameCompatibility} from '../../analysis-core/representation-contract/representation-frame';
 
 import {
   createTransientView,
@@ -314,6 +316,11 @@ export type GPUPointInPolygonJoinProps<
    * Omitted means `spatialContext` describes both inputs.
    */
   polygonsSpatialContext?: GPUSpatialContext;
+  /** Stored XY frames for a framed handoff. Include each port's effective origin and coordinate epoch. */
+  representationFrames?: Readonly<{
+    points: GPURepresentationFrame;
+    polygons: GPURepresentationFrame;
+  }>;
   /**
    * Compile-time. When true, features are reordered along a Hilbert curve (see `spatialSortCurve`) of their bound
    * centers before the BVH build, so leaves that are close in space are close in the tree and
@@ -448,6 +455,15 @@ export class GPUPointInPolygonJoin<
     this.id = inputProps.id ?? 'point-in-polygon-join';
     const {id} = this;
     const {output: requestedOutput, ...remainingProps} = inputProps;
+    const frames = remainingProps.representationFrames;
+    if (frames !== undefined) {
+      validateRequirement(
+        id,
+        frames?.points != null && frames.polygons != null,
+        'representationFrames must declare both points and polygons frames'
+      );
+      validateGPURepresentationFrameCompatibility(id, frames.points, frames.polygons, 'horizontal');
+    }
     const pointsSnapshot = capturePointInPolygonPoints(inputProps.points);
     const capturedOutput = captureConstructionFields(requestedOutput, [
       'pointFeatureIds',

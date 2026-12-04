@@ -14,19 +14,15 @@ import {
   SCENARIOS,
   type ResidentSceneScenarioOptions
 } from './scene-parameters';
-import {
-  addSceneReadback,
-  type ResidentSceneReadback,
-  type SceneScalarView
-} from './scene-readback';
+import {addSceneReadback, type ResidentSceneReadback, type SceneScalarView} from './scene-readback';
 import {addSceneFrame, addSceneRunoff, addSceneSensor, addSceneSurfaces} from './scene-stages';
 
 export type ResidentSceneScenarioReport = ResidentSceneReadback & {readonly complete: boolean};
 
 function prefixColumns(prefix: string, columns: Record<string, SceneScalarView>) {
-  return Object.fromEntries(Object.entries(columns).map(([name, column]) => [
-    `${prefix}.${name}`, column
-  ]));
+  return Object.fromEntries(
+    Object.entries(columns).map(([name, column]) => [`${prefix}.${name}`, column])
+  );
 }
 
 /** Build one fixed analysis graph over imported buffers owned by the example's caller. */
@@ -41,11 +37,18 @@ export function createResidentSceneScenario(device: Device, options: ResidentSce
     const scenarios = SCENARIOS.map(({name, rainfallRate}) => {
       const {terrain, exposed} = surfaces;
       const runoff = addSceneRunoff(buffers, name, terrain, rainfallRate);
-      const sensor = addSceneSensor(buffers, name, terrain, exposed.elevations, {
-        depth: runoff.state.depth,
-        validity: runoff.output.validity,
-        complete: runoff.output.status.complete
-      }, maximumIterations);
+      const sensor = addSceneSensor(
+        buffers,
+        name,
+        terrain,
+        exposed.elevations,
+        {
+          depth: runoff.state.depth,
+          validity: runoff.output.validity,
+          complete: runoff.output.status.complete
+        },
+        maximumIterations
+      );
       return {name, runoff, sensor};
     });
     comparison = addSceneComparison(buffers, [
@@ -62,7 +65,8 @@ export function createResidentSceneScenario(device: Device, options: ResidentSce
     for (const {name, runoff, sensor} of scenarios) {
       const {massBalance, ...runoffStatus} = runoff.output.status;
       const {status: cameraStatus, ...camera} = sensor.output;
-      Object.assign(reportColumns,
+      Object.assign(
+        reportColumns,
         prefixColumns(`${name}.runoff`, runoffStatus),
         prefixColumns(`${name}.runoff.massBalance`, massBalance),
         prefixColumns(`${name}.camera`, {
@@ -84,14 +88,23 @@ export function createResidentSceneScenario(device: Device, options: ResidentSce
       async readReport(): Promise<ResidentSceneScenarioReport> {
         const report = await readback.read();
         const {values} = report;
-        const complete = values['frame.count'] === values['frame.requiredCount'] &&
-          values['frame.overflow'] === 0 && values['frame.invalidCount'] === 0 &&
+        const complete =
+          values['frame.count'] === values['frame.requiredCount'] &&
+          values['frame.overflow'] === 0 &&
+          values['frame.invalidCount'] === 0 &&
           values['frame.precisionCullCount'] === 0 &&
-          values['ground.validCount'] === CELL_COUNT && values['ground.candidateOverflow'] === 0 &&
-          values['exposed.validCount'] === CELL_COUNT && values['exposed.candidateOverflow'] === 0 &&
-          scenarios.every(({name}) => values[`${name}.runoff.complete`] === 1 &&
-            values[`${name}.camera.complete`] === 1 && values[`${name}.camera.acceptedValidity`] === 1) &&
-          values['comparison.complete'] === 1 && values['comparison.validCount'] === SCENARIOS.length;
+          values['ground.validCount'] === CELL_COUNT &&
+          values['ground.candidateOverflow'] === 0 &&
+          values['exposed.validCount'] === CELL_COUNT &&
+          values['exposed.candidateOverflow'] === 0 &&
+          scenarios.every(
+            ({name}) =>
+              values[`${name}.runoff.complete`] === 1 &&
+              values[`${name}.camera.complete`] === 1 &&
+              values[`${name}.camera.acceptedValidity`] === 1
+          ) &&
+          values['comparison.complete'] === 1 &&
+          values['comparison.validCount'] === SCENARIOS.length;
         return {...report, complete};
       },
       destroy(): void {

@@ -137,7 +137,8 @@ for (const Operation of [GPUSinkhornDivergenceOperation, CPUSinkhornDivergenceOp
         })
     ).toThrow('sinkhorn-cross-plan output.crossPlan must provide five graph value names');
     expect(
-      () => new Operation({...props, output: {...props.output, crossPlan: {...crossPlan, epsilon: ''}}})
+      () =>
+        new Operation({...props, output: {...props.output, crossPlan: {...crossPlan, epsilon: ''}}})
     ).toThrow('sinkhorn-cross-plan outputs.epsilon.value must be a non-empty graph value name');
     for (const usedName of [props.parameters, crossPlan.sourceLogMass, props.output.divergence]) {
       expect(
@@ -234,7 +235,9 @@ it('refuses malformed CPU inputs before allocating grid-sized factors', () => {
       operation.execute({inputs: {source: inputMass, target: shortMass, parameters}})
     ).toThrow('target length must equal grid.width * grid.height');
     expect(() =>
-      operation.execute({inputs: {source: inputMass, target: inputMass, parameters: shortParameters}})
+      operation.execute({
+        inputs: {source: inputMass, target: inputMass, parameters: shortParameters}
+      })
     ).toThrow('parameters must hold the Sinkhorn parameter layout');
   } finally {
     vi.unstubAllGlobals();
@@ -313,12 +316,10 @@ it('withholds rounded CPU factors when the float64 potential exceeds float32 ran
   });
   // A singleton source fixes the far target potential at the squared separation, 2^128.
   const legacy = computeSinkhornDivergenceOnCPU(source, target, parameters, props);
-  const {crossPlan, ...diagnostics} = computeSinkhornDivergenceOnCPU(
-    source,
-    target,
-    parameters,
-    {...props, includeCrossPlan: true}
-  );
+  const {crossPlan, ...diagnostics} = computeSinkhornDivergenceOnCPU(source, target, parameters, {
+    ...props,
+    includeCrossPlan: true
+  });
   expect(legacy.converged[0]).toBe(1);
   expect(legacy.iterationLimitReached[0]).toBe(0);
   expect(Number.isFinite(legacy.divergence[0])).toBe(true);

@@ -33,8 +33,7 @@ export function createTrainingProjectionInputs({world}: RunInputContext) {
     world,
     positions: Float32Array.of(-4, -0.8, 4.4, -0.1, 0.45, 3.25),
     covariances: Float32Array.from([
-      0.31, -0.045, 0.061, 0.24, -0.033, 0.37,
-      0.17, 0.036, -0.029, 0.25, 0.04, 0.31
+      0.31, -0.045, 0.061, 0.24, -0.033, 0.37, 0.17, 0.036, -0.029, 0.25, 0.04, 0.31
     ]),
     appearance: Float32Array.of(0.1, 0.8, 0.4, -0.3, 0.7, 0.2, 0.1, 0.4)
   };
@@ -60,40 +59,56 @@ export function addTrainingProjection(
   const appearance = builder.upload('appearance', 'float32x4', inputs.appearance);
   const splatCount = positions.length;
   const weights = builder.allocate(
-    'projected-weights', 'float32', splatCount * GPU_SPLAT_TRAINING_WEIGHT_LENGTH
+    'projected-weights',
+    'float32',
+    splatCount * GPU_SPLAT_TRAINING_WEIGHT_LENGTH
   );
   const depths = builder.allocate('depths', 'float32', splatCount);
   const validity = builder.allocate('projection-validity', 'uint32', splatCount);
   const scene = {positions: positions.view, covariances: covariances.view, camera: camera.view};
-  builder.graph.add(new GPUSplatTrainingProjection({
-    ...scene,
-    appearance: appearance.view,
-    output: {
-      weights: weights.view,
-      depths: depths.view,
-      validity: validity.view,
-      status: allocateTrainingProjectionStatus(builder, 'projection')
-    }
-  }));
+  builder.graph.add(
+    new GPUSplatTrainingProjection({
+      ...scene,
+      appearance: appearance.view,
+      output: {
+        weights: weights.view,
+        depths: depths.view,
+        validity: validity.view,
+        status: allocateTrainingProjectionStatus(builder, 'projection')
+      }
+    })
+  );
   return {
-    scene, splatCount, weights, validity,
+    scene,
+    splatCount,
+    weights,
+    validity,
     update: (current: ParameterValues) => camera.write(packCamera(current))
   };
 }
 
 export default defineOperationRun({
   parameters,
-  caption: 'Two-standard-deviation outlines from projected covariance. The dot marks the principal point.',
+  caption:
+    'Two-standard-deviation outlines from projected covariance. The dot marks the principal point.',
   createInputs: createTrainingProjectionInputs,
   build(builder, inputs, values) {
     const {splatCount, weights, validity, update} = addTrainingProjection(builder, inputs, values);
     const horizontalScale = inputs.world.width / IMAGE_WIDTH;
     const verticalScale = inputs.world.height / IMAGE_HEIGHT;
-    const principalPoint = builder.upload('principal-point', 'float32x2', Float32Array.of(
-      PRINCIPAL_POINT[0] * horizontalScale,
-      inputs.world.height - PRINCIPAL_POINT[1] * verticalScale
-    ));
-    const ellipses = builder.allocate('ellipse-segments', 'float32x4', splatCount * ELLIPSE_SEGMENTS);
+    const principalPoint = builder.upload(
+      'principal-point',
+      'float32x2',
+      Float32Array.of(
+        PRINCIPAL_POINT[0] * horizontalScale,
+        inputs.world.height - PRINCIPAL_POINT[1] * verticalScale
+      )
+    );
+    const ellipses = builder.allocate(
+      'ellipse-segments',
+      'float32x4',
+      splatCount * ELLIPSE_SEGMENTS
+    );
     addSplatDisplayKernel(builder, {
       id: 'display-projection-ellipses',
       count: ellipses.length,

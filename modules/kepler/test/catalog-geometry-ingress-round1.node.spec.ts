@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 import {expect, it} from 'vitest';
+import {GeoArrowBuilder} from '@math.gl/core/arrow';
 import {
   makeGeoArrowColumnFromCatalogGeometries,
   readGeoArrowMultiPoint,
@@ -291,8 +292,7 @@ it('B6 each geometry reader refuses offsets belonging to another family', () => 
   expect(() => readGeoArrowMultiPoint(polygon)).toThrow(/multipoint/i);
 });
 
-import {GeoArrowBuilder} from '@math.gl/core/arrow';
-it('S3 records float64 rounding, non-XY and installed int64-offset refusals', () => {
+it('S3 refuses float64 rounding and non-XY coordinates and validates int64 offsets', () => {
   const rounded = GeoArrowBuilder.build([{type: 'MultiPoint', coordinates: [[0.1, 0]]}], {
     encoding: 'geoarrow.multipoint',
     dimension: 'xy',
@@ -316,7 +316,13 @@ it('S3 records float64 rounding, non-XY and installed int64-offset refusals', ()
     coordinateLayout: 'interleaved',
     offsetType: 'int64'
   });
-  expect(() => readGeoArrowMultiPoint(int64)).toThrow(
-    /LargeList requires a newer Apache Arrow runtime/
-  );
+  expect(readGeoArrowMultiPoint(int64)).toEqual({
+    positions: Float32Array.of(1, 2),
+    featureOffsets: Uint32Array.of(0, 1)
+  });
+  const [chunk] = int64.chunks;
+  if (chunk.kind !== 'list') throw new Error('Expected a MultiPoint list');
+  expect(chunk.offsets).toBeInstanceOf(BigInt64Array);
+  const invalid = {...int64, chunks: [{...chunk, offsets: BigInt64Array.of(0n, 1n << 32n)}]};
+  expect(() => readGeoArrowMultiPoint(invalid)).toThrow(/list offsets.*child capacity/);
 });

@@ -603,12 +603,24 @@ export type {
   GPURasterCellSizeMode
 } from './contracts/raster-grid';
 export {validateGPURepresentationDescriptor} from './representation-contract/index';
+export {
+  GPURepresentationHandoff,
+  validateGPURepresentationFrameCompatibility
+} from './representation-contract/index';
 export type {
   GPURepresentationDescriptor,
   GPURepresentationEmpty,
   GPURepresentationField,
   GPURepresentationFrame,
   GPURepresentationVolumeGrid
+} from './representation-contract/index';
+export {GPUIndexedMesh} from './representation-contract/index';
+export type {
+  GPUIndexedMeshDescriptor,
+  GPUIndexedMeshLiveViews,
+  GPUIndexedMeshPort,
+  GPUIndexedMeshStatus,
+  GPUIndexedMeshStatusValues
 } from './representation-contract/index';
 export {
   ANALYSIS_DEFAULT_BUFFER_SIZE,
@@ -659,3 +671,5 @@ export type {
   GPUAnalysisRoute,
   GPUAnalysisExecutionPlanner
 } from './contracts/analysis-execution-planning';
+
+export {declarePreparedAnalysisStages} from './graph-support/prepared-recipe';

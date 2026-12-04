@@ -56,15 +56,24 @@ function renderResults(result: ImageRegistrationResult) {
   const first = paintImage(firstCanvas, example.first);
   const second = paintImage(secondCanvas, example.second);
   for (const pair of diagnostics.pairs) {
-    const color = pair.classification === 'Host inlier' ? COLORS.inlier :
-      pair.classification === 'Host outlier' ? COLORS.outlier : COLORS.unclassified;
+    const color =
+      pair.classification === 'Host inlier'
+        ? COLORS.inlier
+        : pair.classification === 'Host outlier'
+          ? COLORS.outlier
+          : COLORS.unclassified;
     drawMarker(first, pair.source, color, 'circle');
     drawMarker(second, pair.observed, color, 'circle');
     if (pair.residual) drawLine(second, pair.residual.recovered, pair.observed, color);
   }
   for (const feature of diagnostics.unmatched) {
     if (feature.point.every(Number.isFinite)) {
-      drawMarker(feature.image === 'First' ? first : second, feature.point, COLORS.excluded, 'cross');
+      drawMarker(
+        feature.image === 'First' ? first : second,
+        feature.point,
+        COLORS.excluded,
+        'cross'
+      );
     }
   }
   for (const control of diagnostics.controls) {
@@ -76,35 +85,50 @@ function renderResults(result: ImageRegistrationResult) {
     }
   }
 
-  replaceTableRows('#control-rows', diagnostics.controls.map(control => [
-    formatPoint(control.first), formatPoint(control.second),
-    control.residual ? formatPoint(control.residual.recovered) : '—',
-    formatDistance(control.residual?.distance)
-  ]));
+  replaceTableRows(
+    '#control-rows',
+    diagnostics.controls.map(control => [
+      formatPoint(control.first),
+      formatPoint(control.second),
+      control.residual ? formatPoint(control.residual.recovered) : '—',
+      formatDistance(control.residual?.distance)
+    ])
+  );
   replaceTableRows('#match-rows', [
     ...diagnostics.pairs.map(pair => [
-      String(pair.leftRow), String(pair.rightRow), pair.score.toFixed(3),
-      formatDistance(pair.residual?.distance), pair.classification
+      String(pair.leftRow),
+      String(pair.rightRow),
+      pair.score.toFixed(3),
+      formatDistance(pair.residual?.distance),
+      pair.classification
     ]),
     ...diagnostics.unmatched.map(feature => [
       feature.image === 'First' ? String(feature.row) : '—',
       feature.image === 'Second' ? String(feature.row) : '—',
-      '—', '—', feature.classification
+      '—',
+      '—',
+      feature.classification
     ])
   ]);
-  document.querySelector('#operator-status')!.textContent = JSON.stringify({
-    first: result.first.status,
-    second: result.second.status,
-    matches: result.matches.status,
-    affine: {
-      validity: result.affine.validity,
-      inlierCount: result.affine.inlierCount,
-      coefficients: result.affine.validity ? Array.from(result.affine.coefficients) : undefined,
-      status: result.affine.status
-    }
-  }, null, 2);
+  document.querySelector('#operator-status')!.textContent = JSON.stringify(
+    {
+      first: result.first.status,
+      second: result.second.status,
+      matches: result.matches.status,
+      affine: {
+        validity: result.affine.validity,
+        inlierCount: result.affine.inlierCount,
+        coefficients: result.affine.validity ? Array.from(result.affine.coefficients) : undefined,
+        status: result.affine.status
+      }
+    },
+    null,
+    2
+  );
   const count = result.matches.status.count;
-  const fit = result.affine.validity ? `${result.affine.inlierCount} GPU consensus inliers` : 'affine fit unavailable';
+  const fit = result.affine.validity
+    ? `${result.affine.inlierCount} GPU consensus inliers`
+    : 'affine fit unavailable';
   const completeness = result.matches.status.complete ? '' : ' Match output is incomplete.';
   status.textContent = `${count} mutual matches · ${fit}.${completeness}`;
   results.hidden = false;
@@ -133,7 +157,12 @@ function paintImage(canvas: HTMLCanvasElement, image: RegistrationImage) {
   return context;
 }
 
-function drawMarker(context: CanvasRenderingContext2D, point: PixelPoint, color: string, shape: 'circle' | 'square' | 'cross' | 'plus') {
+function drawMarker(
+  context: CanvasRenderingContext2D,
+  point: PixelPoint,
+  color: string,
+  shape: 'circle' | 'square' | 'cross' | 'plus'
+) {
   const [column, row] = point;
   context.strokeStyle = color;
   context.beginPath();
@@ -160,7 +189,12 @@ function drawMarker(context: CanvasRenderingContext2D, point: PixelPoint, color:
   context.stroke();
 }
 
-function drawLine(context: CanvasRenderingContext2D, start: PixelPoint, end: PixelPoint, color: string) {
+function drawLine(
+  context: CanvasRenderingContext2D,
+  start: PixelPoint,
+  end: PixelPoint,
+  color: string
+) {
   context.strokeStyle = color;
   context.beginPath();
   context.moveTo(...start);
@@ -169,11 +203,13 @@ function drawLine(context: CanvasRenderingContext2D, start: PixelPoint, end: Pix
 }
 
 function replaceTableRows(selector: string, rows: readonly (readonly string[])[]) {
-  document.querySelector(selector)!.replaceChildren(...rows.map(values => {
-    const row = document.createElement('tr');
-    for (const value of values) row.insertCell().textContent = value;
-    return row;
-  }));
+  document.querySelector(selector)!.replaceChildren(
+    ...rows.map(values => {
+      const row = document.createElement('tr');
+      for (const value of values) row.insertCell().textContent = value;
+      return row;
+    })
+  );
 }
 
 function formatPoint(point: PixelPoint) {

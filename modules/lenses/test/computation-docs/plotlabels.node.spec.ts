@@ -66,8 +66,7 @@ test('superscript two draws one scaled quad with the existing digit cell and a l
   // The digit's 30-texel cell is 12.5 px tall at 10 px per 24-texel em, then scaled to 70%.
   expect(raised.instances[27]).toBe(8.75);
   // Recover the baseline by adding the atlas quad-top offset back in device pixels.
-  expect(ordinary.instances[25] + 9.479 - (raised.instances[25] + 0.9479 * 7))
-    .toBeCloseTo(2.5, 5);
+  expect(ordinary.instances[25] + 9.479 - (raised.instances[25] + 0.9479 * 7)).toBeCloseTo(2.5, 5);
   expect(measureText('²')).toBe(0.35);
 });
 
@@ -84,7 +83,8 @@ test('colours follow Unicode code points through spaces, fallback glyphs and exp
       normal.instances.subarray(offset, offset + 16)
     );
     expect(Array.from(colored.instances.subarray(offset + 16, offset + 20))).toEqual([
-      ...expectedColors[index % 4], 0.5
+      ...expectedColors[index % 4],
+      0.5
     ]);
   }
 });
@@ -97,7 +97,17 @@ test('log ticks, grids and references align to powers in data units', () => {
     references: [{value: 4, label: 'reference'}, {value: -1}, {value: Infinity}]
   });
   const labels = axes.labels ?? [];
-  expect(labels.map(label => label.text)).toEqual(['1', '2', '8', '64', '1', '8', '32', '64', 'reference']);
+  expect(labels.map(label => label.text)).toEqual([
+    '1',
+    '2',
+    '8',
+    '64',
+    '1',
+    '8',
+    '32',
+    '64',
+    'reference'
+  ]);
   LOG_X_POSITIONS.forEach((position, index) => {
     expect(labels[index].at[0]).toBeCloseTo(position, 10);
     expect(axes.grid.rules?.[index].from[0]).toBeCloseTo(position, 10);
@@ -117,18 +127,33 @@ test('log defaults and refusals cover narrow and extreme domains', () => {
   expect(defaults.labels?.map(label => label.text)).toEqual(['10^−4', '0.001', '0.01', '0.1']);
   const narrow = createChartAxes({rectangle, x: {range: [10, 10.00001], scale: 'log10'}});
   expect(narrow.labels?.map(label => label.at[0])).toEqual([32, 224]);
-  for (const range of [[10, 10.000001], [1, 1 + Number.EPSILON]] as const) {
+  for (const range of [
+    [10, 10.000001],
+    [1, 1 + Number.EPSILON]
+  ] as const) {
     expect(() => createChartAxes({rectangle, x: {range, scale: 'log10'}})).toThrow(
       'createChartAxes x.range must span at least 1e-12 after the float32 log transform'
     );
   }
   const wide = createChartAxes({
     rectangle,
-    x: {range: [1e-300, 1e300], scale: 'log10', ticks: [1], format: (value, step) => `${value}/${step}`}
+    x: {
+      range: [1e-300, 1e300],
+      scale: 'log10',
+      ticks: [1],
+      format: (value, step) => `${value}/${step}`
+    }
   });
   expect(wide.labels?.[0].at[0]).toBeCloseTo(128, 10);
   expect(wide.labels?.[0].text).toBe('1/0');
-  for (const range of [[0, 1], [-1, 1], [1, 1], [2, 1], [1, Infinity], [NaN, 10]] as const) {
+  for (const range of [
+    [0, 1],
+    [-1, 1],
+    [1, 1],
+    [2, 1],
+    [1, Infinity],
+    [NaN, 10]
+  ] as const) {
     expect(() => createChartAxes({rectangle, x: {range, scale: 'log10'}})).toThrow(
       'createChartAxes x.range must be finite, positive and increasing for a log axis'
     );
@@ -143,7 +168,9 @@ test('log defaults and refusals cover narrow and extreme domains', () => {
 test('linear placement keeps its existing coordinate convention', () => {
   const axes = createChartAxes({rectangle: LOG_RECTANGLE, x: {range: [0, 10], ticks: [0, 5, 10]}});
   expect(axes.labels?.map(label => [label.text, ...label.at])).toEqual([
-    ['0', 32, 32], ['5', 128, 32], ['10', 224, 32]
+    ['0', 32, 32],
+    ['5', 128, 32],
+    ['10', 224, 32]
   ]);
 });
 
@@ -165,7 +192,9 @@ test('the capture harness uses the intended text scale for each poster destinati
   expect(getTextScale(960, defaultLayout.displayWidth) * (111 / 960)).toBeCloseTo(111 / 265, 10);
   expect(getRunPosterLayout(null)).toBeUndefined();
   for (const [size, width, aspectRatio, expectedScale] of [
-    ['compact', 111, 16 / 10, 0.85], ['card', 265, 16 / 9, 1], ['hero', 887, 16 / 9, 1.45]
+    ['compact', 111, 16 / 10, 0.85],
+    ['card', 265, 16 / 9, 1],
+    ['hero', 887, 16 / 9, 1.45]
   ] as const) {
     const layout = getRunPosterLayout(size)!;
     expect(layout).toEqual({displayWidth: width, aspectRatio});
@@ -190,21 +219,34 @@ test('the four-coefficient panel places both rows of names and its standard-erro
   const height = 166;
   // Draw descriptors only carry buffer identities. No GPU reads or writes take place in layout.
   const buffer = {format: 'float32', length: 4} as RunBuffer<'float32'>;
-  const layers = drawCoefficientPanel({
-    estimates: buffer, standardErrors: buffer, positions: buffer, truth: buffer, zeros: buffer,
-    names: LAG_COEFFICIENT_NAMES
-  }, {world: {width: width / height, height: 1}});
+  const layers = drawCoefficientPanel(
+    {
+      estimates: buffer,
+      standardErrors: buffer,
+      positions: buffer,
+      truth: buffer,
+      zeros: buffer,
+      names: LAG_COEFFICIENT_NAMES
+    },
+    {world: {width: width / height, height: 1}}
+  );
   const foreground = layers.filter(layer => layer.layer === 'text' && layer.labels?.length);
   expect(foreground).toHaveLength(1);
   const text = foreground[0];
   if (text.layer !== 'text') throw new Error('Expected chart foreground text');
-  const viewport = {width, height, toPixel: (x: number, y: number) => [x * height, (1 - y) * height] as const};
+  const viewport = {
+    width,
+    height,
+    toPixel: (x: number, y: number) => [x * height, (1 - y) * height] as const
+  };
   const layout = layoutText(text, viewport, getTextScale(width, width), PALETTE);
   expect(layout.placed).toContain('Std. error');
   for (const name of LAG_COEFFICIENT_NAMES) {
     expect(layout.placed.filter(label => label === name)).toHaveLength(2);
   }
-  expect(new Set(text.labels?.filter(label => label.text === 'x1').map(label => label.group)).size).toBe(2);
+  expect(
+    new Set(text.labels?.filter(label => label.text === 'x1').map(label => label.group)).size
+  ).toBe(2);
 });
 
 test('a 111-pixel live card keeps the log labels and evenly thins crowded ticks', () => {

@@ -17,7 +17,8 @@ const COEFFICIENT_RANGE = [-8, 8] as const;
 
 export default defineOperationRun({
   parameters,
-  caption: 'Signed coefficients for a four-vertex cycle. The two eigenvalue-1 modes rotate together.',
+  caption:
+    'Signed coefficients for a four-vertex cycle. The two eigenvalue-1 modes rotate together.',
   createInputs({world}) {
     const left = 0.32 * world.width;
     const right = 0.68 * world.width;
@@ -62,10 +63,22 @@ export default defineOperationRun({
         const sine = Math.sin(angle) * Math.SQRT1_2;
         vectors.write(
           Float32Array.of(
-            0.5, 0.5, 0.5, 0.5,
-            cosine, sine, -cosine, -sine,
-            -sine, cosine, sine, -cosine,
-            0.5, -0.5, 0.5, -0.5
+            0.5,
+            0.5,
+            0.5,
+            0.5,
+            cosine,
+            sine,
+            -cosine,
+            -sine,
+            -sine,
+            cosine,
+            sine,
+            -cosine,
+            0.5,
+            -0.5,
+            0.5,
+            -0.5
           )
         );
       }

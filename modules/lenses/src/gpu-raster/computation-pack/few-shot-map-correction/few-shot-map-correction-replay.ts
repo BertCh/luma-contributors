@@ -42,6 +42,11 @@ export type FewShotMapCorrectionResult = {
   status: Readonly<{invalidCount: number; candidateOverflow: number; complete: number}>;
 };
 
+// Keep readonly tuple types when checking metadata supplied by callers at runtime.
+function isReadonlyArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
 function snapshotGrid(grid: GPURasterMetadata): GPURasterMetadata {
   const {
     width,
@@ -55,13 +60,11 @@ function snapshotGrid(grid: GPURasterMetadata): GPURasterMetadata {
   return {
     width,
     height,
-    affine: Array.isArray(affine) ? ([...affine] as GPURasterMetadata['affine']) : affine,
+    affine: isReadonlyArray(affine) ? [...affine] : affine,
     pixelInterpretation,
     coordinateReferenceSystem,
     level,
-    levelZeroOrigin: Array.isArray(levelZeroOrigin)
-      ? ([...levelZeroOrigin] as GPURasterMetadata['levelZeroOrigin'])
-      : levelZeroOrigin
+    levelZeroOrigin: isReadonlyArray(levelZeroOrigin) ? [...levelZeroOrigin] : levelZeroOrigin
   };
 }
 
@@ -127,8 +130,16 @@ export function createFewShotMapCorrectionReplay(
   const buffers = new Map<GraphBufferHandle, Buffer>();
 
   const importBuffer: FewShotMapCorrectionImport = (name, buffer, format, length, byteOffset) => {
-    validateRequirement(id, buffer?.device === device, `${name} must be a buffer on the lens device`);
-    validateRequirement(id, (buffer.usage & Buffer.STORAGE) !== 0, `${name} requires STORAGE usage`);
+    validateRequirement(
+      id,
+      buffer?.device === device,
+      `${name} must be a buffer on the lens device`
+    );
+    validateRequirement(
+      id,
+      (buffer.usage & Buffer.STORAGE) !== 0,
+      `${name} requires STORAGE usage`
+    );
     let handle = handles.get(buffer);
     if (!handle) {
       handle = graph.importBuffer(
@@ -185,7 +196,12 @@ export function createFewShotMapCorrectionReplay(
     classCount === classifierClassCount,
     'classes.length must equal classifier classCount'
   );
-  const getBuffer = (name: string, view: GraphDataView, usage: number, usageName: string): Buffer => {
+  const getBuffer = (
+    name: string,
+    view: GraphDataView,
+    usage: number,
+    usageName: string
+  ): Buffer => {
     const buffer = buffers.get(view.buffer);
     validateRequirement(
       id,

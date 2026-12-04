@@ -150,8 +150,20 @@ it('passes GPU lookup words to A5 aggregation across the face seam, poles and a 
       ]) {
         maskBuffer.write(mask, maskByteOffset);
         for (const output of [
-          keys, validity, flags, invalid, unresolved, complete, aggregateCells, aggregateRows,
-          aggregateSum, count, requiredCount, overflow, aggregateInvalid, aggregateComplete
+          keys,
+          validity,
+          flags,
+          invalid,
+          unresolved,
+          complete,
+          aggregateCells,
+          aggregateRows,
+          aggregateSum,
+          count,
+          requiredCount,
+          overflow,
+          aggregateInvalid,
+          aggregateComplete
         ]) {
           output.poison();
         }
@@ -236,17 +248,19 @@ it('matches interiors across twelve faces and finds a pentagon beyond the first 
   expect([...result[LOOKUP_PORTS.status.complete]]).toEqual([0]);
 });
 
-it.each(A5_INTERIOR_REFERENCE_POINTS)(
-  'matches both key words at interior resolution $resolution',
-  async ({coordinates, resolution}) => {
-    const positions = new Float32Array(coordinates);
-    const expected = referenceA5Lookup(positions, resolution, undefined, []);
-    const result = await runA5Lookup(positions, resolution);
-    expect(result[LOOKUP_PORTS.cells]).toEqual(expected.cells);
-    expect([...result[LOOKUP_PORTS.validity]]).toEqual([1]);
-    expect([...result[LOOKUP_PORTS.status.complete]]).toEqual([1]);
-  }
-);
+it.each(
+  A5_INTERIOR_REFERENCE_POINTS
+)('matches both key words at interior resolution $resolution', async ({
+  coordinates,
+  resolution
+}) => {
+  const positions = new Float32Array(coordinates);
+  const expected = referenceA5Lookup(positions, resolution, undefined, []);
+  const result = await runA5Lookup(positions, resolution);
+  expect(result[LOOKUP_PORTS.cells]).toEqual(expected.cells);
+  expect([...result[LOOKUP_PORTS.validity]]).toEqual([1]);
+  expect([...result[LOOKUP_PORTS.status.complete]]).toEqual([1]);
+});
 
 it('keeps the parent and child digits across all six A5 curve orientations', async () => {
   const resolution = 3;
@@ -347,41 +361,43 @@ it('publishes empty status with zero-row subviews at the end of their buffers', 
     const emptyInput = fixture.input('float32x2', [0, 0]).buffer;
     const emptyMask = fixture.input('uint32', [1]).buffer;
     const emptyOutput = fixture.output('uint32x2', 1).view.buffer;
-    graph.add(new GPUA5PointToCell({
-      resolution: 29,
-      positions: graph.createDataView(emptyInput, {
-        format: 'float32x2',
-        length: 0,
-        byteOffset: emptyInput.byteLength
-      }),
-      mask: graph.createDataView(emptyMask, {
-        format: 'uint32',
-        length: 0,
-        byteOffset: emptyMask.byteLength
-      }),
-      output: {
-        cells: graph.createDataView(emptyOutput, {
-          format: 'uint32x2',
+    graph.add(
+      new GPUA5PointToCell({
+        resolution: 29,
+        positions: graph.createDataView(emptyInput, {
+          format: 'float32x2',
           length: 0,
-          byteOffset: emptyOutput.byteLength
+          byteOffset: emptyInput.byteLength
         }),
-        validity: graph.createDataView(emptyOutput, {
+        mask: graph.createDataView(emptyMask, {
           format: 'uint32',
           length: 0,
-          byteOffset: emptyOutput.byteLength
+          byteOffset: emptyMask.byteLength
         }),
-        flags: graph.createDataView(emptyOutput, {
-          format: 'uint32',
-          length: 0,
-          byteOffset: emptyOutput.byteLength
-        }),
-        status: {
-          invalidCount: invalid.view,
-          unresolvedCount: unresolved.view,
-          complete: complete.view
+        output: {
+          cells: graph.createDataView(emptyOutput, {
+            format: 'uint32x2',
+            length: 0,
+            byteOffset: emptyOutput.byteLength
+          }),
+          validity: graph.createDataView(emptyOutput, {
+            format: 'uint32',
+            length: 0,
+            byteOffset: emptyOutput.byteLength
+          }),
+          flags: graph.createDataView(emptyOutput, {
+            format: 'uint32',
+            length: 0,
+            byteOffset: emptyOutput.byteLength
+          }),
+          status: {
+            invalidCount: invalid.view,
+            unresolvedCount: unresolved.view,
+            complete: complete.view
+          }
         }
-      }
-    }));
+      })
+    );
     const compiled = graph.compile();
     try {
       submitGraph(device, compiled, undefined);

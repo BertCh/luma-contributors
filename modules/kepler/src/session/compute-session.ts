@@ -29,6 +29,13 @@ import {
   type KeplerResidentDatasetOptions
 } from './resident-dataset';
 import {
+  destroyResidentTimeSpans,
+  EMPTY_TIME_BUFFER_BYTES,
+  getTimeSpanUploadByteLength,
+  uploadResidentTimeSpans,
+  type KeplerResidentTimeSpanColumns
+} from './resident-time-spans';
+import {
   GPUResidentExplorer,
   type GPUResidentColumns,
   type GPUResidentExplorerProps,
@@ -52,13 +59,17 @@ type KeplerGPUAnalytics = GPUAnalyticsTableFromArrowTableResult<
   Record<string, GPUResidentScalarFormat>
 >;
 
+type KeplerTimestampColumns = Readonly<Record<string, GPUTimeVectorFromPreparedArrowColumn>>;
+
 /** CPU representations remain explicit for export and device recovery. */
 export type KeplerArrowDataset = {
   source: Table;
   prepared: PreparedArrowAnalyticsTable;
   analytics: KeplerGPUAnalytics;
   columns: GPUResidentColumns;
-  timeColumns: Readonly<Record<string, GPUTimeVectorFromPreparedArrowColumn>>;
+  timeColumns: KeplerTimestampColumns;
+  /** Exact durations and intervals with batch-aligned validity. Their buffers belong to the dataset. */
+  readonly timeSpanColumns: KeplerResidentTimeSpanColumns;
   /** Unique retained ArrayBuffer capacities within this dataset; excludes JavaScript object overhead. */
   retainedArrayBufferBytes: number;
   /** Actual buffer byte lengths, including empty-chunk allocations. */
@@ -223,6 +234,7 @@ export class KeplerComputeSession {
 
   /**
    * Adopt completed, caller-owned scalar outputs without uploading their retained Arrow copy.
+   * Prepared duration and interval words receive separate session-owned uploads.
    * Request admission is atomic. Failure leaves GPU ownership with the caller; success transfers
    * it to this dataset generation. Both reservations are consumed/released during registration.
    */
@@ -230,6 +242,7 @@ export class KeplerComputeSession {
     options: KeplerAdoptedArrowDatasetOptions
   ): KeplerDatasetSnapshot<KeplerArrowDataset> | null {
     this.assertActive();
+    if (options.request.signal.aborted) return null;
     if (
       !options.cpuReservation.isActive ||
       options.cpuReservation.memoryKind !== 'cpu' ||
@@ -242,8 +255,9 @@ export class KeplerComputeSession {
       this.registry.getRecoverySources().some(source => source.id === options.id)
     )
       throw new Error('Adopted result ID is already occupied');
-    validateKeplerArrowTimeSpans(options.prepared);
+    const timeSpanUploadBytes = getTimeSpanUploadByteLength(options.prepared);
     const analytics = makeAdoptedArrowAnalytics(this.device, options);
+    let timeSpanColumns: KeplerResidentTimeSpanColumns = {};
     let adopted = false;
     try {
       const retainedArrayBufferBytes = getRetainedArrowArrayBufferBytes(
@@ -259,17 +273,19 @@ export class KeplerComputeSession {
       const retainedBytes = retainedArrayBufferBytes + retainedStringBytes;
       if (
         retainedBytes > options.cpuReservation.byteLength ||
-        uploadedBufferBytes > options.gpuReservation.byteLength
+        uploadedBufferBytes + timeSpanUploadBytes > options.gpuReservation.byteLength
       )
         throw new Error('Adopted outputs exceed their memory reservations');
+      timeSpanColumns = uploadResidentTimeSpans(this.device, options.prepared);
       const value: KeplerArrowDataset = {
         source: options.table,
         prepared: options.prepared,
         analytics,
         columns: getResidentColumns(analytics),
         timeColumns: {},
+        timeSpanColumns,
         retainedArrayBufferBytes,
-        uploadedBufferBytes
+        uploadedBufferBytes: getUploadedBufferBytes(analytics, {}, timeSpanColumns)
       };
       const resourceId = `kepler-adopted-${++this.resourceSequence}`;
       const dataset = this.registry.publishResult(
@@ -303,12 +319,11 @@ export class KeplerComputeSession {
             {
               id: `${resourceId}-gpu`,
               value: analytics,
-              byteLength: uploadedBufferBytes,
+              byteLength: value.uploadedBufferBytes,
               memoryKind: 'gpu',
               ownership: 'owned',
               destroy: () => {
-                analytics.table.destroy();
-                for (const vector of Object.values(analytics.validity)) vector?.destroy();
+                destroyUploadedDataset(analytics, {}, timeSpanColumns);
                 options.destroy();
               }
             }
@@ -322,6 +337,7 @@ export class KeplerComputeSession {
       if (!adopted) {
         analytics.table.destroy();
         for (const vector of Object.values(analytics.validity)) vector?.destroy();
+        destroyResidentTimeSpans(timeSpanColumns);
       }
     }
   }
@@ -336,6 +352,7 @@ export class KeplerComputeSession {
     options: KeplerResidentDatasetOptions
   ): KeplerDatasetSnapshot<KeplerArrowDataset> | null {
     this.assertActive();
+    if (options.request.signal.aborted) return null;
     if (
       !options.cpuReservation.isActive ||
       options.cpuReservation.memoryKind !== 'cpu' ||
@@ -351,13 +368,16 @@ export class KeplerComputeSession {
     const resident = new KeplerResidentRows(this.device, options);
     let analytics: KeplerGPUAnalytics | undefined;
     const timeColumns: Record<string, GPUTimeVectorFromPreparedArrowColumn> = Object.create(null);
+    let timeSpanColumns: KeplerResidentTimeSpanColumns = {};
     let adopted = false;
     try {
       const prepared = makeResidentPreparedTable(
         resident,
         options.schema,
-        options.timeColumns ?? {}
+        options.timeColumns ?? {},
+        options.timeSpanColumns
       );
+      const timeSpanUploadBytes = getTimeSpanUploadByteLength(prepared);
       // Time words upload beside the scalar columns; the dataset owns and destroys them.
       for (const [name, column] of Object.entries(prepared.timeColumns)) {
         if (!options.schema.some(entry => entry.name === name))
@@ -365,36 +385,33 @@ export class KeplerComputeSession {
         timeColumns[name] = makeGPUTimeVectorFromPreparedArrowColumn(this.device, column);
       }
       analytics = makeResidentAnalytics(this.device, options, resident, prepared);
+      const temporalBuffers = new Set<ArrayBufferLike>();
+      collectPreparedTemporalBuffers(temporalBuffers, prepared);
       const retainedBytes =
         estimateKeplerResidentRowCacheByteLength(
           options.schema,
           prepared.sourceBatches.map(batch => batch.sourceRowCount)
-        ) +
-        Object.values(prepared.timeColumns).reduce(
-          (total, column) =>
-            total +
-            column.chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0) +
-            column.validity.reduce((sum, chunk) => sum + chunk.byteLength, 0),
-          0
-        );
+        ) + [...temporalBuffers].reduce((total, buffer) => total + buffer.byteLength, 0);
       const uploadedBufferBytes = getUploadedBufferBytes(analytics, timeColumns);
       if (
         retainedBytes > options.cpuReservation.byteLength ||
-        uploadedBufferBytes > options.gpuReservation.byteLength
+        uploadedBufferBytes + timeSpanUploadBytes > options.gpuReservation.byteLength
       )
         throw new Error('Adopted outputs exceed their memory reservations');
+      timeSpanColumns = uploadResidentTimeSpans(this.device, prepared);
+      const gpuAnalytics = analytics;
       const value: KeplerArrowDataset = {
         source: resident.table,
         prepared,
         analytics,
         columns: getResidentColumns(analytics),
         timeColumns,
+        timeSpanColumns,
         retainedArrayBufferBytes: retainedBytes,
-        uploadedBufferBytes,
+        uploadedBufferBytes: getUploadedBufferBytes(analytics, timeColumns, timeSpanColumns),
         resident
       };
       const resourceId = `kepler-resident-${++this.resourceSequence}`;
-      const gpuAnalytics = analytics;
       const dataset = this.registry.publishResult(
         options.request,
         {
@@ -416,14 +433,12 @@ export class KeplerComputeSession {
             },
             {
               id: `${resourceId}-gpu`,
-              value: gpuAnalytics,
-              byteLength: uploadedBufferBytes,
+              value: analytics,
+              byteLength: value.uploadedBufferBytes,
               memoryKind: 'gpu',
               ownership: 'owned',
               destroy: () => {
-                gpuAnalytics.table.destroy();
-                for (const vector of Object.values(gpuAnalytics.validity)) vector?.destroy();
-                for (const column of Object.values(timeColumns)) column.destroy();
+                destroyUploadedDataset(gpuAnalytics, timeColumns, timeSpanColumns);
                 options.destroy();
               }
             }
@@ -439,6 +454,7 @@ export class KeplerComputeSession {
         analytics?.table.destroy();
         for (const vector of Object.values(analytics?.validity ?? {})) vector?.destroy();
         for (const column of Object.values(timeColumns)) column.destroy();
+        destroyResidentTimeSpans(timeSpanColumns);
       }
     }
   }
@@ -507,6 +523,7 @@ export class KeplerComputeSession {
     let uploadReservation: KeplerMemoryReservation | undefined;
     let analytics: KeplerGPUAnalytics | undefined;
     const timeColumns: Record<string, GPUTimeVectorFromPreparedArrowColumn> = Object.create(null);
+    let timeSpanColumns: KeplerResidentTimeSpanColumns = {};
     let adopted = false;
     try {
       uploadReservation = this.registry.reserveMemory(expectedUploadBytes, 'gpu', 'source');
@@ -518,14 +535,17 @@ export class KeplerComputeSession {
       for (const [name, column] of Object.entries(prepared.timeColumns)) {
         timeColumns[name] = makeGPUTimeVectorFromPreparedArrowColumn(this.device, column);
       }
+      timeSpanColumns = uploadResidentTimeSpans(this.device, prepared);
+      const gpuAnalytics = analytics;
       const columns = getResidentColumns(analytics);
-      const uploadedBufferBytes = getUploadedBufferBytes(analytics, timeColumns);
+      const uploadedBufferBytes = getUploadedBufferBytes(analytics, timeColumns, timeSpanColumns);
       const value: KeplerArrowDataset = {
         source: options.table,
         prepared,
         analytics,
         columns,
         timeColumns,
+        timeSpanColumns,
         retainedArrayBufferBytes,
         uploadedBufferBytes
       };
@@ -579,7 +599,7 @@ export class KeplerComputeSession {
               byteLength: uploadedBufferBytes,
               memoryKind: 'gpu',
               ownership: 'owned',
-              destroy: () => destroyUploadedDataset(value)
+              destroy: () => destroyUploadedDataset(gpuAnalytics, timeColumns, timeSpanColumns)
             }
           ]
         },
@@ -594,6 +614,7 @@ export class KeplerComputeSession {
         analytics?.table.destroy();
         for (const vector of Object.values(analytics?.validity ?? {})) vector?.destroy();
         for (const column of Object.values(timeColumns)) column.destroy();
+        destroyResidentTimeSpans(timeSpanColumns);
       }
     }
   }
@@ -922,6 +943,17 @@ export function getRetainedArrowArrayBufferBytes(
   source: Table,
   prepared?: PreparedArrowAnalyticsTable
 ): number {
+  return [...getRetainedArrowArrayBuffers(source, prepared)].reduce(
+    (total, buffer) => total + buffer.byteLength,
+    0
+  );
+}
+
+/** Retained backing identities for the stream's incremental CPU accounting. */
+export function getRetainedArrowArrayBuffers(
+  source: Table,
+  prepared?: PreparedArrowAnalyticsTable
+): Set<ArrayBufferLike> {
   const buffers = new Set<ArrayBufferLike>();
   const visited = new Set<Data>();
   function visit(data: Data): void {
@@ -934,19 +966,25 @@ export function getRetainedArrowArrayBufferBytes(
   }
   for (const table of prepared ? [source, prepared.table] : [source])
     for (const batch of table.batches) visit(batch.data);
+  if (prepared) collectPreparedTemporalBuffers(buffers, prepared);
+  return buffers;
+}
+
+function collectPreparedTemporalBuffers(
+  buffers: Set<ArrayBufferLike>,
+  prepared: PreparedArrowAnalyticsTable
+): void {
   for (const column of [
-    ...Object.values(prepared?.timeColumns ?? {}),
-    ...Object.values(prepared?.timeSpanColumns ?? {})
+    ...Object.values(prepared.timeColumns),
+    ...Object.values(prepared.timeSpanColumns ?? {})
   ]) {
     for (const values of [...column.chunks, ...column.validity]) buffers.add(values.buffer);
   }
-  return [...buffers].reduce((total, buffer) => total + buffer.byteLength, 0);
 }
 
-/** Portable scalar uploads are four bytes per row; time words are eight plus four for validity. */
+/** Estimate scalar, timestamp and time-span uploads, including nonzero empty-chunk allocations. */
 export function getPreparedArrowUploadByteLength(prepared: PreparedArrowAnalyticsTable): number {
-  validateKeplerArrowTimeSpans(prepared);
-  let byteLength = 0;
+  let byteLength = getTimeSpanUploadByteLength(prepared);
   for (const batch of prepared.table.batches) {
     for (const field of prepared.table.schema.fields) {
       byteLength += Math.max(4, batch.numRows * 4) * (field.nullable ? 2 : 1);
@@ -954,20 +992,12 @@ export function getPreparedArrowUploadByteLength(prepared: PreparedArrowAnalytic
   }
   for (const time of Object.values(prepared.timeColumns)) {
     for (const [index, values] of time.chunks.entries()) {
-      byteLength += Math.max(8, values.byteLength) + Math.max(8, time.validity[index].byteLength);
+      byteLength +=
+        (values.byteLength || EMPTY_TIME_BUFFER_BYTES) +
+        (time.validity[index].byteLength || EMPTY_TIME_BUFFER_BYTES);
     }
   }
   return byteLength;
-}
-
-/** Kepler's resident dataset and recovery snapshot expose scalars and absolute time. */
-function validateKeplerArrowTimeSpans(prepared: PreparedArrowAnalyticsTable): void {
-  const names = Object.keys(prepared.timeSpanColumns ?? {});
-  if (names.length) {
-    throw new Error(
-      `Kepler resident Arrow datasets cannot publish duration or interval columns ${JSON.stringify(names)}; omit these fields from normalization.columns`
-    );
-  }
 }
 
 function getResidentColumns(analytics: KeplerGPUAnalytics): GPUResidentColumns {
@@ -983,7 +1013,8 @@ function getResidentColumns(analytics: KeplerGPUAnalytics): GPUResidentColumns {
 
 function getUploadedBufferBytes(
   analytics: KeplerGPUAnalytics,
-  times: Readonly<Record<string, GPUTimeVectorFromPreparedArrowColumn>>
+  times: KeplerTimestampColumns,
+  spans: KeplerResidentTimeSpanColumns = {}
 ): number {
   const buffers = new Set<GPUVector['data'][number]['buffer']>();
   const vectors = [
@@ -991,12 +1022,18 @@ function getUploadedBufferBytes(
     ...Object.values(analytics.validity)
   ];
   for (const time of Object.values(times)) vectors.push(time.timestamps, time.validity);
+  for (const span of Object.values(spans)) vectors.push(span.values, span.validity);
   for (const vector of vectors) for (const data of vector?.data ?? []) buffers.add(data.buffer);
   return [...buffers].reduce((total, buffer) => total + buffer.byteLength, 0);
 }
 
-function destroyUploadedDataset(dataset: KeplerArrowDataset): void {
-  dataset.analytics.table.destroy();
-  for (const vector of Object.values(dataset.analytics.validity)) vector?.destroy();
-  for (const column of Object.values(dataset.timeColumns)) column.destroy();
+function destroyUploadedDataset(
+  analytics: KeplerGPUAnalytics,
+  timeColumns: KeplerTimestampColumns,
+  timeSpanColumns: KeplerResidentTimeSpanColumns
+): void {
+  analytics.table.destroy();
+  for (const vector of Object.values(analytics.validity)) vector?.destroy();
+  for (const column of Object.values(timeColumns)) column.destroy();
+  destroyResidentTimeSpans(timeSpanColumns);
 }

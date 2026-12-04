@@ -848,7 +848,7 @@ const SPATIOTEMPORAL_REVIEW_OPERATOR_OVERRIDES: Readonly<
     tests: `${TEST_ROOT}/stx08-spatial-methods/stx08-adaptive-bandwidth-kernel-density.spec.ts`,
     documentation: `${DOCUMENTATION_ROOT}/colocation-category-dependence-adaptive-density.md`,
     summary:
-      'Abramson variable-bandwidth kernel density on a raster: a pilot density at the points sets each point bandwidth, clamped to a factor limit; reuses the GPUKernelDensity kernels and grid index.',
+      'Abramson variable-bandwidth raster density on packed points or ordered chunks with matching optional weights and masks. The pilot and raster use eligible samples across chunks, and packed diagnostics retain input order. Multi-chunk execution requires eight storage buffers per shader stage and allows up to 90 nonempty chunks within the 32,768-command estimate. The sort allows up to 2^31 rows per chunk and vectors allow up to 2^32 − 1 logical rows, subject to device limits. The smallest clamped bandwidth must be at least 2^-63 and the largest clamped kernel support radius must be below 2^64 on the multi-chunk route.',
     contract: 'GPUAdaptiveBandwidthKernelDensityProps'
   },
   GPURasterFalseDiscoveryRateMask: {

@@ -61,7 +61,13 @@ export function checkCompositionPorts(
       shape: '[batch row, output channel]',
       layout: model.output.layout
     },
-    {port: 'status.complete', ports: record.output, view: views.complete, dtype: 'uint32', length: 1}
+    {
+      port: 'status.complete',
+      ports: record.output,
+      view: views.complete,
+      dtype: 'uint32',
+      length: 1
+    }
   ];
   for (const {port, ports, view, dtype, length, shape, layout} of contracts) {
     const declared = ports.find(candidate => candidate.port === port);
@@ -74,7 +80,9 @@ export function checkCompositionPorts(
       (declared.layout !== undefined && declared.layout !== layout) ||
       (shape !== undefined && declared.shape !== shape)
     ) {
-      throw new Error(`Model composition requires compatible ${port} with ${length} ${dtype} values`);
+      throw new Error(
+        `Model composition requires compatible ${port} with ${length} ${dtype} values`
+      );
     }
   }
 }
@@ -119,7 +127,11 @@ export function evaluateCompositionOnCPU(
   redBand: readonly number[],
   nearInfraredBand: readonly number[]
 ): number[] {
-  const firstBand = redBand.map((red, index) => 3 * (nearInfraredBand[index] / 2 - 1) + 2 * (red - 1) - 1);
-  const secondBand = redBand.map((red, index) => -(nearInfraredBand[index] / 2 - 1) + 4 * (red - 1) + 0.5);
+  const firstBand = redBand.map(
+    (red, index) => 3 * (nearInfraredBand[index] / 2 - 1) + 2 * (red - 1) - 1
+  );
+  const secondBand = redBand.map(
+    (red, index) => -(nearInfraredBand[index] / 2 - 1) + 4 * (red - 1) + 0.5
+  );
   return [...firstBand, ...secondBand];
 }

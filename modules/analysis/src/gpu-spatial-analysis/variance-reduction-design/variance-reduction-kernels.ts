@@ -7,6 +7,7 @@ import {
   getDenseLUWGSL
 } from '../../analysis-core/kernels/dense-solve-wgsl';
 import {COMPENSATED_SUM_WGSL} from '../../analysis-core/kernels/compensated-sum-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
@@ -52,6 +53,7 @@ fn measurementErrorFraction() -> f32 {
 export const DESIGN_COVARIANCE_WGSL = /* wgsl */ `
 ${getPerFramePredictionCovarianceWGSL(1, 1)}
 ${DESIGN_MEASUREMENT_WGSL}
+${ROUNDED_DIFFERENCE_WGSL}
 const MINIMUM_NORMAL: f32 = ${getWGSLFloatLiteral(MINIMUM_NORMAL_FLOAT32)};
 // At this scaled lag every supported correlation rounds to zero in float32.
 const MAXIMUM_SCALED_LAG: f32 = 128.0;
@@ -60,12 +62,18 @@ fn validDesignParameters() -> bool {
   let model = covarianceStructures[0u];
   let errorFlag = params[paramsOffset + 2u];
   let errorFraction = measurementErrorFraction();
+  if (!((errorFlag == 0.0 && errorFraction == 0.0) ||
+        (errorFlag == 1.0 && errorFraction >= MINIMUM_NORMAL))) { return false; }
+  // The validated flag is 0 or 1, so its significand field is zero. Preserve
+  // the packed float32 sum order even when the compiler reassociates arithmetic.
+  let runtimeZero = bitcast<u32>(errorFlag) & 0x007fffffu;
+  let latentVariance = getRoundedDifference(model.y, -model.z, runtimeZero);
+  let totalWord = bitcast<u32>(latentVariance + errorFraction);
+  // These are the first and last float32 values within 4e-7 of one.
   return isFiniteValue(varianceScale) && varianceScale >= MINIMUM_NORMAL &&
-    ((errorFlag == 0.0 && errorFraction == 0.0) ||
-     (errorFlag == 1.0 && errorFraction >= MINIMUM_NORMAL)) &&
     model.x == floor(model.x) && model.x <= ${MAXIMUM_PREDICTION_COVARIANCE_MODEL_CODE}.0 &&
-    isFiniteValue(model.w) && model.w >= MINIMUM_NORMAL && model.y + model.z > 0.0 &&
-    abs(model.y + model.z + errorFraction - 1.0) <= 4e-7;
+    isFiniteValue(model.w) && model.w >= MINIMUM_NORMAL && latentVariance > 0.0 &&
+    totalWord >= 0x3f7ffffau && totalWord <= 0x3f800003u;
 }
 fn processCovariance(first: vec2f, second: vec2f) -> f32 {
   let model = covarianceStructures[0u];

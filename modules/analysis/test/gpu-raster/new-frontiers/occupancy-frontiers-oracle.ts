@@ -42,7 +42,11 @@ export function enumerateFrontiers(scene: FrontierScene, connectivity: 4 | 8) {
     const row = Math.floor(index / width);
     const column = index % width;
     const indices: number[] = [];
-    for (let otherRow = Math.max(0, row - 1); otherRow <= Math.min(height - 1, row + 1); otherRow++) {
+    for (
+      let otherRow = Math.max(0, row - 1);
+      otherRow <= Math.min(height - 1, row + 1);
+      otherRow++
+    ) {
       for (
         let otherColumn = Math.max(0, column - 1);
         otherColumn <= Math.min(width - 1, column + 1);

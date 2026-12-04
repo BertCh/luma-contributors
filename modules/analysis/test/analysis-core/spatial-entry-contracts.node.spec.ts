@@ -984,7 +984,7 @@ it('NOTE-2 global metadata rejects uint32 elements even when their bits encode v
   ).toThrow();
 });
 
-it('NOTE-1 island planning refuses unsupported distances output like the constructor', () => {
+it('NOTE-1 island planning and construction agree on distance output capacity', () => {
   const device = createNullWebGPUDevice();
   try {
     const graph = new GPUCommandGraph(device);
@@ -1001,17 +1001,25 @@ it('NOTE-1 island planning refuses unsupported distances output like the constru
         weights: createTransientView(graph, 'distance-output-weights', 'float32', 6),
         attachment: createTransientView(graph, 'distance-attachment', 'uint32', 3),
         added: createTransientView(graph, 'distance-added', 'uint32', 6),
-        distances: createTransientView(graph, 'distance-output-distances', 'float32', 6),
+        addedDistances: createTransientView(graph, 'distance-output-distances', 'float32', 6),
         status: {overflow: createTransientView(graph, 'distance-overflow', 'uint32', 1)}
       }
     };
-    expect(() => new spatial.GPUIslandAttachment(props)).toThrow(/distances/);
-    expect(spatial.getGPUIslandAttachmentExecutionPlan(props, device.limits).feasible).toBe(false);
-    const withoutDistances = {...props, output: {...props.output, distances: undefined}};
-    expect(() => new spatial.GPUIslandAttachment(withoutDistances)).not.toThrow();
+    expect(() => new spatial.GPUIslandAttachment(props)).not.toThrow();
+    expect(spatial.getGPUIslandAttachmentExecutionPlan(props, device.limits).feasible).toBe(true);
+    const shortDistances = {
+      ...props,
+      output: {
+        ...props.output,
+        addedDistances: createTransientView(graph, 'distance-output-short', 'float32', 5)
+      }
+    };
+    expect(() => new spatial.GPUIslandAttachment(shortDistances)).toThrow(
+      /output\.addedDistances length must equal output\.neighbors length/
+    );
     expect(
-      spatial.getGPUIslandAttachmentExecutionPlan(withoutDistances, device.limits).feasible
-    ).toBe(true);
+      spatial.getGPUIslandAttachmentExecutionPlan(shortDistances, device.limits).feasible
+    ).toBe(false);
   } finally {
     device.destroy();
   }

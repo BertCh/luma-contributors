@@ -985,39 +985,41 @@ it.each([
     ...CROSS_SECTION_OPPOSITE_WORD_CANCELLATION,
     blue: CROSS_SECTION_OPPOSITE_WORD_CANCELLATION.colors
   }
-])(
-  'returns to unscaled color when the overflowing prefix leaves $name',
-  ({colors, mean, density, blue}) =>
-    withFixture(async fixture => {
-      const section = addSection(
-        fixture,
-        {
-          positions: colors.flatMap(() => [0, 0, 0]),
-          scales: colors.flatMap(() => [1, 1, 1]),
-          rotations: colors.flatMap(() => [1, 0, 0, 0]),
-          opacities: colors.map(() => 1),
-          colors: colors.flatMap((value, row) => [value, -value, blue[row], 0])
-        },
-        centeredSlice(1, 1),
-        {width: 1, height: 1}
-      );
-      await fixture.run();
-      // Keeping blue scaled after either cancelling prefix would put its residual below
-      // the rounding-correction cutoff for a 25-bit exponent gap.
-      const occupancy = Math.fround(1 - (1 / 100) ** colors.length);
-      expect(await readFloats(section.colorWords.buffer, 8)).toEqual([
-        mean,
-        -mean,
-        Math.fround(2 ** -103 / density),
-        occupancy
-      ]);
-      expect(await readFloats(section.fieldDensity.buffer, 12)).toEqual([density]);
-      expect(await readFloats(section.occupancy.buffer, 4)).toEqual([occupancy]);
-      expect(await readIntegers(section.validity.buffer)).toEqual([1]);
-      expect(await readIntegers(section.contributingCount.buffer)).toEqual([density]);
-      expect(await readIntegers(section.candidateOverflow.buffer, 4)).toEqual([0]);
-    })
-);
+])('returns to unscaled color when the overflowing prefix leaves $name', ({
+  colors,
+  mean,
+  density,
+  blue
+}) =>
+  withFixture(async fixture => {
+    const section = addSection(
+      fixture,
+      {
+        positions: colors.flatMap(() => [0, 0, 0]),
+        scales: colors.flatMap(() => [1, 1, 1]),
+        rotations: colors.flatMap(() => [1, 0, 0, 0]),
+        opacities: colors.map(() => 1),
+        colors: colors.flatMap((value, row) => [value, -value, blue[row], 0])
+      },
+      centeredSlice(1, 1),
+      {width: 1, height: 1}
+    );
+    await fixture.run();
+    // Keeping blue scaled after either cancelling prefix would put its residual below
+    // the rounding-correction cutoff for a 25-bit exponent gap.
+    const occupancy = Math.fround(1 - (1 / 100) ** colors.length);
+    expect(await readFloats(section.colorWords.buffer, 8)).toEqual([
+      mean,
+      -mean,
+      Math.fround(2 ** -103 / density),
+      occupancy
+    ]);
+    expect(await readFloats(section.fieldDensity.buffer, 12)).toEqual([density]);
+    expect(await readFloats(section.occupancy.buffer, 4)).toEqual([occupancy]);
+    expect(await readIntegers(section.validity.buffer)).toEqual([1]);
+    expect(await readIntegers(section.contributingCount.buffer)).toEqual([density]);
+    expect(await readIntegers(section.candidateOverflow.buffer, 4)).toEqual([0]);
+  }));
 
 it('matches the same-device legacy float32 words for ordinary product cancellation', () =>
   withFixture(async fixture => {

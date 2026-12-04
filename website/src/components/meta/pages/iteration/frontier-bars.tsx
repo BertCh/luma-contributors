@@ -37,7 +37,11 @@ export function FrontierBars({
         const x = left + index * step;
         const height = Math.max(size * scale, 0);
         return (
-          <g key={index} className="iteration-bars__bar" onClick={onRound && (() => onRound(index))}>
+          <g
+            key={index}
+            className="iteration-bars__bar"
+            onClick={onRound && (() => onRound(index))}
+          >
             <rect x={x} y={top} width={step} height={bottom - top} fill="transparent" />
             {size > 0 ? (
               <rect

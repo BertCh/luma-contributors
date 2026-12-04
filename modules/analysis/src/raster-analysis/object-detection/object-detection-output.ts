@@ -7,6 +7,11 @@ import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import type {ObjectDetectionPlan} from './gpu-image-object-detection';
 import type {DetectionFloatView, ObjectDetectionGraph} from './object-detection-graph';
 
+const LOAD_BOX_WGSL = /* wgsl */ `let center = vec2f(boxes[word], boxes[word + 1u]);
+let extent = vec2f(boxes[word + 2u], boxes[word + 3u]);`;
+const CLIP_BOX_WGSL = /* wgsl */ `let first = clamp(center - 0.5 * extent, vec2f(0.0), vec2f(1.0));
+let second = clamp(center + 0.5 * extent, vec2f(0.0), vec2f(1.0));`;
+
 export function publishObjectDetections<Parameters>(
   commands: ObjectDetectionGraph<Parameters>,
   plan: Pick<ObjectDetectionPlan, 'classCount' | 'pointPixels' | 'parameters' | 'output'> & {
@@ -63,8 +68,7 @@ invalidQueries[invalidQueriesOffset + index] = 0u;
 finiteLogits[finiteLogitsOffset + index] = 0u;
 if (frame[frameOffset] == 0u) { return; }
 let word = boxesOffset + index * 4u;
-let center = vec2f(boxes[word], boxes[word + 1u]);
-let extent = vec2f(boxes[word + 2u], boxes[word + 3u]);
+${LOAD_BOX_WGSL}
 var logitsUsable = true;
 // contract-allow: single-invocation bounded class axis, at most 256 checkpoint classes.
 for (var classIndex = 0u; classIndex < ${classCount}u; classIndex++) {
@@ -77,8 +81,7 @@ if (!boxUsable || !logitsUsable) {
   invalidQueries[invalidQueriesOffset + index] = 1u;
   return;
 }
-let first = clamp(center - 0.5 * extent, vec2f(0.0), vec2f(1.0));
-let second = clamp(center + 0.5 * extent, vec2f(0.0), vec2f(1.0));
+${CLIP_BOX_WGSL}
 // A box entirely outside the image has no intersection to report.
 if (any(first >= second)) { return; }
 let lower = first * ${inputSize}.0 - vec2f(${pointPixels ? '0.5' : '0.0'});
@@ -216,6 +219,36 @@ classIds[classIdsOffset + index] = candidate % ${classCount}u;
 queryIds[queryIdsOffset + index] = query;
 `
   );
+  const {pixelBoxes} = output;
+  if (pixelBoxes !== undefined) {
+    // Clip only retained rows using the same normalized edges as the affine kernel.
+    // Reading the decoder boxes here keeps the affine shader and binding limits identical.
+    commands.dispatch(
+      'publish-pixel-boxes',
+      capacity,
+      [
+        ['compactIds', compactIds],
+        ['required', required],
+        ['boxes', boxes],
+        ['pixelBoxes', pixelBoxes, 'read_write']
+      ],
+      /* wgsl */ `
+if (index >= required[requiredOffset]) { return; }
+let candidate = compactIds[compactIdsOffset + index];
+let query = candidate / ${classCount}u;
+let word = boxesOffset + query * 4u;
+${LOAD_BOX_WGSL}
+${CLIP_BOX_WGSL}
+let lower = first * ${inputSize}.0;
+let upper = second * ${inputSize}.0;
+let destinationWord = pixelBoxesOffset + index * 4u;
+pixelBoxes[destinationWord] = lower.x;
+pixelBoxes[destinationWord + 1u] = lower.y;
+pixelBoxes[destinationWord + 2u] = upper.x;
+pixelBoxes[destinationWord + 3u] = upper.y;
+`
+    );
+  }
   commands.dispatch(
     'publish-status',
     1,

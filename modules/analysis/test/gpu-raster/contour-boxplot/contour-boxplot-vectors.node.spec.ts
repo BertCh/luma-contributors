@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {createTransientView, GPUCommandGraph, GPUMask} from '@luma.gl/graph/gpu-core';
-import {expect, it} from 'vitest';
+import {expect, it, vi} from 'vitest';
 import {captureGraphCommandNodes} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {
   addContourBoxplotVectorRecipe,
@@ -55,8 +55,7 @@ function createFixture() {
   const reject = (
     changes: Partial<typeof props> & Pick<GPUContourBoxplotVectorRecipeProps, 'localOrigin'>,
     message: RegExp
-  ) =>
-    expect(() => addContourBoxplotVectorRecipe(graph, {...props, ...changes})).toThrow(message);
+  ) => expect(() => addContourBoxplotVectorRecipe(graph, {...props, ...changes})).toThrow(message);
   return {device, graph, view, props, reject};
 }
 
@@ -64,7 +63,10 @@ it('validates vector placement, the boxplot ports and common support at declarat
   const {device, view, props, reject} = createFixture();
   try {
     reject({grid: null as never}, /^vector-boxplot-test grid must describe the boxplot raster/);
-    reject({grid: undefined as never}, /^vector-boxplot-test grid must describe the boxplot raster/);
+    reject(
+      {grid: undefined as never},
+      /^vector-boxplot-test grid must describe the boxplot raster/
+    );
     reject(
       {grid: {...props.grid, affine: [1] as never}},
       /^vector-boxplot-test grid\.affine must contain six finite values/
@@ -107,7 +109,12 @@ it('validates vector placement, the boxplot ports and common support at declarat
       /^vector-boxplot-test input\.status\.validCount must have 1 rows/
     );
     reject(
-      {input: {...props.input, status: {...props.input.status, complete: view('float32', 1) as never}}},
+      {
+        input: {
+          ...props.input,
+          status: {...props.input.status, complete: view('float32', 1) as never}
+        }
+      },
       /^vector-boxplot-test input\.status\.complete must be packed, uint32-aligned uint32/
     );
     reject(
@@ -213,6 +220,7 @@ it('uses the producer lattice and rejects same-sized grids with conflicting plac
 
 it('keeps unrelated graph resources at the recipe placement and mask labels', () => {
   const {device, graph, props} = createFixture();
+  const addCopyPass = vi.spyOn(graph, 'addCopyPass');
   try {
     const occupied = [
       `${ID}-polygon-placement`,
@@ -221,12 +229,16 @@ it('keeps unrelated graph resources at the recipe placement and mask labels', ()
       `${ID}-nonOutlierEnvelope-mask`
     ].map(id => createTransientView(graph, id, 'uint32', 1));
     const recipe = addContourBoxplotVectorRecipe(graph, props);
+    expect(addCopyPass).toHaveBeenCalledWith(
+      expect.objectContaining({id: `${ID}-polygon-placement-1-upload`})
+    );
     expect(recipe.status.stages.map(stage => stage.stage)).toEqual(['boxplot', ...VECTOR_BANDS]);
     for (const view of occupied) {
       const preserved = graph.createDataView(view.buffer, {format: 'uint32', length: 1});
       expect(preserved.buffer).toBe(view.buffer);
     }
   } finally {
+    addCopyPass.mockRestore();
     device.destroy();
   }
 });
@@ -392,8 +404,12 @@ it('distinguishes the nested bands, a true hole and diagonal contacts in the CPU
   expect(result.median[20]).toBe(0);
   expect(result.validity[20]).toBe(1);
   expect(getMaskComponents(grid, result.centralRegion).map(cells => cells[0])).toEqual([8]);
-  expect(getMaskComponents(grid, result.nonOutlierEnvelope).map(cells => cells[0])).toEqual([8, 16, 23]);
-  expect(getMaskComponents(grid, result.nonOutlierUpper).map(cells => cells[0])).toEqual([8, 10, 16]);
+  expect(getMaskComponents(grid, result.nonOutlierEnvelope).map(cells => cells[0])).toEqual([
+    8, 16, 23
+  ]);
+  expect(getMaskComponents(grid, result.nonOutlierUpper).map(cells => cells[0])).toEqual([
+    8, 10, 16
+  ]);
 
   // Explicit 3 × 3 square minus its center, in the local affine frame.
   const donut = rasterizePolygonCenters(grid, [25, 40], {

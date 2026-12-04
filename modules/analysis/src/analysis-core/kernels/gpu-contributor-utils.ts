@@ -19,7 +19,7 @@ import {
 import {getGPUVectorFormatInfo, type GPUVectorFormat} from '@luma.gl/graph/gpu-data';
 import type {GPUCompactOutput} from './gpu-contributor-types';
 import type {GPUSpatialParameterArray} from '../contracts/parameter-schema';
-import {getGraphViewBufferIdentity} from '../graph-support/buffer-identity';
+import {getGraphViewPhysicalBufferIdentity} from '../graph-support/buffer-identity';
 import {isRootObjectPrototype} from './construction-snapshot';
 
 import {
@@ -460,10 +460,10 @@ export function getGraphViewChunks<Format extends GPUVectorFormat>(
   return isGraphVectorView<Format>(view) ? view.data : [view];
 }
 
-/** Throws when any view or vector chunk belongs to a different graph than `graph`. */
-export function validateGraphViewsBelongToGraph<Parameters>(
+/** Throws when any view or vector chunk belongs to a different graph owner. */
+export function validateGraphViewsBelongToGraph(
   id: string,
-  graph: GPUCommandGraph<Parameters>,
+  graph: Pick<GPUCommandGraph, 'id'>,
   views: readonly (GraphDataView | GraphVectorView | undefined)[]
 ): void {
   for (const view of views) {
@@ -500,7 +500,7 @@ export function validateGraphOutputsDisjointFromInputs(
     if (!view) continue;
     const port = Array.isArray(inputs) ? `inputs[${name}]` : name;
     for (const chunk of getGraphViewChunks(view)) {
-      const buffer = getGraphViewBufferIdentity(chunk);
+      const buffer = getGraphViewPhysicalBufferIdentity(chunk);
       if (!inputBuffers.has(buffer)) inputBuffers.set(buffer, port);
     }
   }
@@ -508,7 +508,7 @@ export function validateGraphOutputsDisjointFromInputs(
     if (!view) continue;
     const port = Array.isArray(outputs) ? `outputs[${name}]` : name;
     for (const chunk of getGraphViewChunks(view)) {
-      const inputPort = inputBuffers.get(getGraphViewBufferIdentity(chunk));
+      const inputPort = inputBuffers.get(getGraphViewPhysicalBufferIdentity(chunk));
       if (inputPort !== undefined) {
         throw new Error(
           `${id} outputs must not share buffers with inputs: ${port} conflicts with ${inputPort}`
@@ -540,14 +540,14 @@ export function validateWritableBuffersDisjointFromReadOnly(
   for (const [port, view] of Object.entries(readOnly)) {
     if (!view) continue;
     for (const chunk of getGraphViewChunks(view)) {
-      const buffer = getGraphViewBufferIdentity(chunk);
+      const buffer = getGraphViewPhysicalBufferIdentity(chunk);
       if (!readOnlyBuffers.has(buffer)) readOnlyBuffers.set(buffer, port);
     }
   }
   for (const [port, view] of Object.entries(writable)) {
     if (!view) continue;
     for (const chunk of getGraphViewChunks(view)) {
-      const readOnlyPort = readOnlyBuffers.get(getGraphViewBufferIdentity(chunk));
+      const readOnlyPort = readOnlyBuffers.get(getGraphViewPhysicalBufferIdentity(chunk));
       validateRequirement(
         id,
         readOnlyPort === undefined,

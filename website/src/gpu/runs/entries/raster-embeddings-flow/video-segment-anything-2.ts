@@ -110,16 +110,27 @@ function createFrame(shift: number) {
   const embedding = new Float32Array(SIZES.embedding);
   for (let index = 0; index < EMBEDDING_SIDE ** 2; index++) {
     embedding.set(
-      describePixel(index % EMBEDDING_SIDE, Math.floor(index / EMBEDDING_SIDE), EMBEDDING_SIDE, EMBEDDING_SIDE),
+      describePixel(
+        index % EMBEDDING_SIDE,
+        Math.floor(index / EMBEDDING_SIDE),
+        EMBEDDING_SIDE,
+        EMBEDDING_SIDE
+      ),
       index * EMBEDDING_CHANNELS
     );
   }
   const colors = new Float32Array(GRID.width * GRID.height * 4);
   for (let index = 0; index < GRID.width * GRID.height; index++) {
     const [horizontal, ridge, vertical, crest] = describePixel(
-      index % GRID.width, Math.floor(index / GRID.width), GRID.width, GRID.height
+      index % GRID.width,
+      Math.floor(index / GRID.width),
+      GRID.width,
+      GRID.height
     );
-    colors.set([0.10 + 0.05 * ridge, 0.21 + 0.10 * horizontal * vertical, 0.24 + 0.09 * crest, 1], index * 4);
+    colors.set(
+      [0.1 + 0.05 * ridge, 0.21 + 0.1 * horizontal * vertical, 0.24 + 0.09 * crest, 1],
+      index * 4
+    );
   }
   return {embedding, colors};
 }
@@ -127,8 +138,13 @@ function createFrame(shift: number) {
 export default defineOperationRun({
   parameters,
   rebuildOn: ['stage'],
-  caption: 'Synthetic frame features and sparse illustrative weights. Place a prior mask, then switch to track.',
-  createInputs: () => ({anchor: createFrame(0), next: createFrame(0.14), center: [...ANCHOR] as [number, number]}),
+  caption:
+    'Synthetic frame features and sparse illustrative weights. Place a prior mask, then switch to track.',
+  createInputs: () => ({
+    anchor: createFrame(0),
+    next: createFrame(0.14),
+    center: [...ANCHOR] as [number, number]
+  }),
   build(builder, inputs, values) {
     const {device, graph} = builder;
     const stage = values.stage === 0 ? 'initialize' : 'track';
@@ -157,34 +173,46 @@ export default defineOperationRun({
           ? buffer.view
           : importBufferView(target, buffer.id, buffer.buffer, buffer.format, buffer.length);
       const controls = builder.upload(
-        `${frameStage}-parameters`, 'uint32',
+        `${frameStage}-parameters`,
+        'uint32',
         getSAM2VideoFrameParameterValues(initializing ? 10 : 11, 17, 2)
       );
       const route = initializing
         ? {stage: 'initialize' as const, maskPrompt: bind(prior)}
         : {stage: 'track' as const};
-      target.add(new GPUVideoSegmentAnything2({
-        ...route,
-        device,
-        grid: GRID,
-        memoryCapacity: MEMORY_CAPACITY,
-        memory: bind(memory),
-        memoryState: bind(memoryState),
-        parameters: bind(controls),
-        features: {
-          embedding: bind(builder.upload(`${frameStage}-embedding`, 'float32', frame.embedding)),
-          highResolutionFeatures: [bind(fine), bind(middle)],
-          status: {complete: bind(certificate)}
-        },
-        weights: Object.fromEntries(Object.entries(createIllustrativeWeights(frameStage)).map(
-          ([name, data]) => [name, bind(builder.upload(`${frameStage}-${name}`, 'float32', data))]
-        )),
-        output: {
-          maskLogits: bind(maskLogits), lowResolutionLogits: bind(native),
-          iou: bind(iou), objectScoreLogit: bind(objectScore),
-          status: {complete: bind(complete), overflow: bind(overflow), inputIncomplete: bind(inputIncomplete)}
-        }
-      }));
+      target.add(
+        new GPUVideoSegmentAnything2({
+          ...route,
+          device,
+          grid: GRID,
+          memoryCapacity: MEMORY_CAPACITY,
+          memory: bind(memory),
+          memoryState: bind(memoryState),
+          parameters: bind(controls),
+          features: {
+            embedding: bind(builder.upload(`${frameStage}-embedding`, 'float32', frame.embedding)),
+            highResolutionFeatures: [bind(fine), bind(middle)],
+            status: {complete: bind(certificate)}
+          },
+          weights: Object.fromEntries(
+            Object.entries(createIllustrativeWeights(frameStage)).map(([name, data]) => [
+              name,
+              bind(builder.upload(`${frameStage}-${name}`, 'float32', data))
+            ])
+          ),
+          output: {
+            maskLogits: bind(maskLogits),
+            lowResolutionLogits: bind(native),
+            iou: bind(iou),
+            objectScoreLogit: bind(objectScore),
+            status: {
+              complete: bind(complete),
+              overflow: bind(overflow),
+              inputIncomplete: bind(inputIncomplete)
+            }
+          }
+        })
+      );
     };
     let anchor: ReturnType<GPUCommandGraph<void>['compile']> | undefined;
     if (stage === 'track') {
@@ -193,16 +221,21 @@ export default defineOperationRun({
       anchor = builder.own(anchorGraph.compile());
     }
     addFrame(graph, stage);
-    const colors = builder.upload('frame-colors', 'float32x4', (stage === 'initialize' ? inputs.anchor : inputs.next).colors);
+    const colors = builder.upload(
+      'frame-colors',
+      'float32x4',
+      (stage === 'initialize' ? inputs.anchor : inputs.next).colors
+    );
     const priorValues = new Float32Array(prior.length);
     return {
       outputs: {maskLogits, colors},
       update(current) {
         const [column, row] = inputs.center;
         for (let index = 0; index < priorValues.length; index++) {
-          const horizontal = ((index % NATIVE_SIDE) + 0.5) * GRID.width / NATIVE_SIDE;
-          const vertical = (Math.floor(index / NATIVE_SIDE) + 0.5) * GRID.height / NATIVE_SIDE;
-          priorValues[index] = current.maskPrompt - Math.hypot(horizontal - column - 0.5, vertical - row - 0.5);
+          const horizontal = (((index % NATIVE_SIDE) + 0.5) * GRID.width) / NATIVE_SIDE;
+          const vertical = ((Math.floor(index / NATIVE_SIDE) + 0.5) * GRID.height) / NATIVE_SIDE;
+          priorValues[index] =
+            current.maskPrompt - Math.hypot(horizontal - column - 0.5, vertical - row - 0.5);
         }
         prior.write(priorValues);
         if (anchor) {
@@ -229,7 +262,12 @@ export default defineOperationRun({
       inputs.center = [column, row];
       return {
         rerun,
-        glyphs: [{shape: 'crosshair', at: getRasterCellCenter(GRID.width, GRID.height, bounds, column, row)}],
+        glyphs: [
+          {
+            shape: 'crosshair',
+            at: getRasterCellCenter(GRID.width, GRID.height, bounds, column, row)
+          }
+        ],
         readout: `maskPrompt (${column}, ${row}), r=${values.maskPrompt} px`
       };
     }
@@ -237,8 +275,15 @@ export default defineOperationRun({
   draw: ({outputs}) => [
     {layer: 'image', context: true, colors: outputs.colors, columns: GRID.width, rows: GRID.height},
     {
-      layer: 'raster', values: outputs.maskLogits, columns: GRID.width, rows: GRID.height,
-      ramp: 'sequential', range: [0, 10], fade: true, smoothing: true, alpha: 0.83
+      layer: 'raster',
+      values: outputs.maskLogits,
+      columns: GRID.width,
+      rows: GRID.height,
+      ramp: 'sequential',
+      range: [0, 10],
+      fade: true,
+      smoothing: true,
+      alpha: 0.83
     }
   ]
 });

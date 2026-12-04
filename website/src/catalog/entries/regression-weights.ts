@@ -255,6 +255,87 @@ export const entries: CatalogEntry[] = [
     maturity: 'stable'
   },
   {
+    id: 'cell-weights',
+    symbol: 'GPUCellWeights',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'H3 cell weights',
+    summary: 'Builds one H3 neighbor graph for spatial statistics and unit-hop routing.',
+    explanation:
+      'Each H3 disk is intersected with the supplied rows and keeps isolated cells. Radius 0–8 gives a row limit of floor(16,777,216 / (3r(r+1)+1)). The three slot columns share a capacity of 1–33,554,432, subject to device buffer limits and a minimum of eight storage bindings.',
+    dataTypes: {input: ['cells'], output: ['spatial-weights', 'network']},
+    useCases: ['relate', 'index'],
+    domains: ['spatial-statistics', 'transport'],
+    params: [
+      param('cells', "GraphDataView<'uint32x2'>", 'Packed H3 IDs, low word first.', {
+        required: true
+      }),
+      param('radius', 'number | undefined', 'H3 grid steps from 0 to 8.', {default: '1'}),
+      param('includeSelf', 'boolean | undefined', 'Add one self link per accepted cell.', {
+        default: 'false'
+      }),
+      param(
+        'normalization',
+        'GPUCellWeightsNormalization',
+        'Binary or divide by retained degree.',
+        {
+          default: "'binary'"
+        }
+      ),
+      param(
+        'duplicatePolicy',
+        'GPUCellWeightsDuplicatePolicy',
+        'Reject all duplicates or keep the first row.',
+        {
+          default: "'exclude'"
+        }
+      ),
+      param('output', 'GPUCellWeightsOutput', 'Caller-owned CSR and status in separate buffers.', {
+        required: true
+      })
+    ],
+    outputs: [
+      output('offsets', "GraphDataView<'uint32'>", 'CSR offsets in original row order.'),
+      output('neighbors', "GraphDataView<'uint32'>", 'Ascending destination row IDs per row.'),
+      output('weights', "GraphDataView<'float32'>", 'Binary or row-standardized weights.'),
+      output('costs', "GraphDataView<'float32'>", 'Unit costs for the same CSR slots.'),
+      output(
+        'status',
+        'GPUCellWeightsStatus',
+        'Count, required count, overflow, invalid count and completeness.'
+      )
+    ],
+    example: makeExample(
+      ['GPUCellWeights'],
+      [
+        '// cells is a packed graph view of H3 IDs. Each destination has its own buffer.',
+        'const capacity = Math.max(1, 6 * cells.length);',
+        'const scalar = (name: string) => output(name, "uint32", 1);',
+        'const cellWeights = new GPUCellWeights({',
+        '  cells, radius: 1,',
+        '  output: {',
+        '    offsets: output("offsets", "uint32", cells.length + 1),',
+        '    neighbors: output("neighbors", "uint32", capacity),',
+        '    weights: output("weights", "float32", capacity),',
+        '    costs: output("costs", "float32", capacity),',
+        '    status: {count: scalar("count"), requiredCount: scalar("required-count"),',
+        '      overflow: scalar("overflow"), invalidCount: scalar("invalid-count"),',
+        '      complete: scalar("complete")}',
+        '  }',
+        '});',
+        'graph.add(cellWeights);',
+        '// Use cellWeights.outputWeights or cellWeights.networkTopology.'
+      ]
+    ),
+    preview: {
+      kind: 'spatial-weights',
+      caption: 'H3 pentagon neighbors and an island, colored by CSR row degree.'
+    },
+    related: ['cell-topology', 'lattice-weights', 'network-reachability'],
+    reference: 'api/gpu-spatial-analysis/operators-weights',
+    maturity: 'experimental'
+  },
+  {
     id: 'neighbor-search',
     symbol: 'GPUNeighborSearch',
     kind: 'class',
@@ -1253,6 +1334,101 @@ export const entries: CatalogEntry[] = [
     maturity: 'stable'
   },
   {
+    id: 'global-poisson-glm',
+    symbol: 'GPUGlobalPoissonGLM',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Global Poisson regression',
+    summary: 'Fit expected counts with a log-link Poisson model and optional log exposure.',
+    explanation:
+      'Use fitted counts and coefficients to examine residuals or predict held-out counts. The GPU accepts up to 1,048,576 rows, eight predictors and 128 updates, subject to device limits. Nonzero columns need normal float32 weighted information diagonals, and the binary64 CPU operation is available for host data or harder conditioning.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['model'],
+    domains: ['spatial-statistics'],
+    params: [
+      param(
+        'response',
+        "GraphDataView<'float32'>",
+        'Packed integer counts in [0, 2^24], one per row.',
+        {required: true}
+      ),
+      param('predictorCount', 'number', '0–8 supplied columns, excluding the intercept.', {
+        required: true
+      }),
+      param(
+        'predictors',
+        "GraphDataView<'float32'> | undefined",
+        'Row-major predictors in [-1024, 1024]. Omit for zero columns.'
+      ),
+      param(
+        'offset',
+        "GraphDataView<'float32'> | undefined",
+        'One log exposure per row in [-20, 20].',
+        {default: 'zero'}
+      ),
+      param(
+        'mask',
+        "GraphDataView<'uint32'> | undefined",
+        'Zero excludes the row before inspecting its values.'
+      ),
+      param(
+        'parameters',
+        "GraphDataView<'float32'>",
+        'Packed tolerance in [1e-7, 1e-3]. The packer defaults to 1e-5.',
+        {required: true}
+      ),
+      param(
+        'maximumIterations',
+        'number | undefined',
+        '0–128 coefficient updates. Zero uses the initialized fit.',
+        {default: '64'}
+      ),
+      param('output', 'GPUGlobalPoissonGLMOutput', 'Disjoint caller-owned result views.', {
+        required: true
+      })
+    ],
+    outputs: [
+      output(
+        'fittedMeans',
+        "GraphDataView<'float32'>",
+        'One expected count per row. NaN for exclusions.'
+      ),
+      output(
+        'coefficients',
+        "GraphDataView<'float32'>",
+        'Intercept followed by slopes in column order.'
+      ),
+      output('validity', 'GPUStatusScalar', 'One for a usable fit, including budget exhaustion.'),
+      output(
+        'status',
+        'GPUGlobalPoissonGLMStatus',
+        'Fit code, counts, convergence and update limit.'
+      )
+    ],
+    example: [
+      "import {GPUGlobalPoissonGLM} from '@luma-contributors/analysis/gpu-spatial-analysis';",
+      '',
+      '// graph and packed data and output views are supplied by the caller.',
+      '// toleranceView contains one value from getGPUGlobalPoissonGLMParameterValues.',
+      'graph.add(new GPUGlobalPoissonGLM({',
+      '  response, predictors, predictorCount: 2, offset, mask,',
+      '  parameters: toleranceView,',
+      '  output: {',
+      '    fittedMeans, coefficients, validity,',
+      '    status: {validCount, invalidCount, iterationCount, converged, iterationLimitReached, code}',
+      '  }',
+      '}));'
+    ].join('\n'),
+    preview: {
+      kind: 'regression',
+      seed: 232,
+      caption: 'Observed bars and fitted dots for synthetic counts with unequal exposures.'
+    },
+    related: ['ordinary-least-squares', 'generalized-gwr', 'spatial-interaction-glm'],
+    reference: 'api/gpu-spatial-analysis/operators-regression',
+    maturity: 'partial'
+  },
+  {
     id: 'spatial-regression-diagnostics',
     symbol: 'GPUSpatialRegressionDiagnostics',
     kind: 'class',
@@ -2014,6 +2190,86 @@ graph.add(new GPUNeuralKernelSet({
     ],
     reference: 'api/gpu-spatial-analysis/operators-regression',
     maturity: 'stable'
+  },
+  {
+    id: 'spatial-durbin-impacts',
+    symbol: 'GPUSpatialDurbinImpacts',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Spatial Durbin impacts',
+    summary: 'Direct, indirect and total marginal effects per original predictor of a Durbin fit.',
+    explanation:
+      'Combines fitted predictor and spatially lagged coefficients using normalized moments of the fit weights. Both interior and boundary fits can publish when solver code is 0 and `abs(rho) * infinityNorm < 1`. Float32 rounding, series truncation and sampling error from stochastic traces limit accuracy.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['model', 'measure'],
+    domains: ['spatial-statistics'],
+    params: [
+      param('id', 'string | undefined', 'Node and scratch prefix.', {
+        default: "'spatial-durbin-impacts'"
+      }),
+      param(
+        'fit',
+        "GPUSpatialDurbinImpactsProps['fit']",
+        'Durbin table, solver status and moments.',
+        {
+          required: true
+        }
+      ),
+      param('predictorCount', 'number', 'Original predictor columns, 1 to 13.', {required: true}),
+      param(
+        'laggedPredictorColumns',
+        'readonly number[] | undefined',
+        'Unique zero-based columns in the order used by the fit.',
+        {default: 'all predictor columns'}
+      ),
+      param('rowCount', 'number', 'Number of rows of the weights.', {required: true}),
+      param('maximumPower', 'number', 'Number of published moment powers to use, 1 to 256.', {
+        required: true
+      }),
+      param('output', 'GPUSpatialDurbinImpactsOutput', 'Caller-owned outputs.', {required: true})
+    ],
+    outputs: [
+      output(
+        'impacts',
+        "GraphDataView<'float32'>",
+        'Direct, indirect and total per original predictor.'
+      ),
+      output(
+        'status.approximation',
+        "GraphDataView<'uint32'> | undefined",
+        'Optional one-word method flag set to 1 each submission.'
+      )
+    ],
+    example: makeExample(
+      ['GPUSpatialLaggedRegression', 'GPUSpatialDurbinImpacts'],
+      [
+        '// The caller supplies inputs, table, summary, code, laggedPredictors and design.',
+        'const maximumPower = 24;',
+        'const fit = {',
+        '  table, summary, status: {code},',
+        "  powerTraces: output('power-traces', 'float32', maximumPower),",
+        "  powerSums: output('power-sums', 'float32', maximumPower),",
+        "  infinityNorm: output('infinity-norm', 'float32', 1)",
+        '};',
+        'graph.add(new GPUSpatialLaggedRegression({',
+        '  weights, predictors, predictorCount: 1, response,',
+        "  model: {kind: 'durbin', maximumPower, traceMode: 'exact', output: fit},",
+        '  output: {laggedPredictors, design}',
+        '}));',
+        'graph.add(new GPUSpatialDurbinImpacts({',
+        '  fit, predictorCount: 1, rowCount, maximumPower,',
+        "  output: {impacts: output('impacts', 'float32', 3)}",
+        '}));'
+      ]
+    ),
+    preview: {
+      kind: 'regression',
+      seed: 284,
+      caption: 'Own-observation and spillover effects from illustrative Durbin coefficients.'
+    },
+    related: ['spatial-lagged-regression', 'spatial-lag-impacts', 'spatial-weights-traces'],
+    reference: 'api/gpu-spatial-analysis/operators-regression',
+    maturity: 'partial'
   },
   {
     id: 'spatial-error-gm',
@@ -2919,10 +3175,13 @@ graph.add(new GPUNeuralKernelSet({
     explanation:
       'First differences remove entity fixed effects in a balanced, equally spaced panel. The first equation uses periods 2, 1 and 0. Supply instruments for both lags and each predictor.',
     interpretation: {
-      summary: 'Validity indicates numerical usability. Instrument exogeneity is a caller assumption.',
+      summary:
+        'Validity indicates numerical usability. Instrument exogeneity is a caller assumption.',
       cautions: [
         {text: 'The GPU accepts consumed input magnitudes up to 65,536.'},
-        {text: 'The estimator fits one temporal lag and reports point estimates only.'},
+        {
+          text: 'The estimator fits one temporal lag. An optional output reports entity-clustered CR0 covariance.'
+        },
         {text: 'System GMM and automatic instrument selection are outside this fit.'}
       ]
     },
@@ -2930,9 +3189,14 @@ graph.add(new GPUNeuralKernelSet({
     useCases: ['model'],
     domains: ['spatial-statistics', 'urban'],
     params: [
-      param('weights', 'GPUSpatialWeights', 'Packed, time-invariant entity CSR. Up to 2,048 slots.', {
-        required: true
-      }),
+      param(
+        'weights',
+        'GPUSpatialWeights',
+        'Packed, time-invariant entity CSR. Up to 2,048 slots.',
+        {
+          required: true
+        }
+      ),
       param('periodCount', 'number', 'Periods in the balanced panel, 1 to 16. A fit needs three.', {
         required: true
       }),
@@ -2972,33 +3236,50 @@ graph.add(new GPUNeuralKernelSet({
       ),
       output('rowCount', "GraphDataView<'uint32'>", 'Number of eligible equations.'),
       output(
+        'clusteredCovariance.matrix',
+        "GraphDataView<'float32'>",
+        'Optional row-major CR0 covariance with (predictorCount + 2)² entries.'
+      ),
+      output(
+        'clusteredCovariance.validity',
+        "GraphDataView<'uint32'>",
+        'Optional covariance validity. Check this separately from coefficient validity.'
+      ),
+      output(
         'status.code',
         "GraphDataView<'uint32'>",
         'DYNAMIC_PANEL_STATUS, including period, rank and identification codes.'
       ),
       output('status.validity', "GraphDataView<'uint32'>", 'One when coefficients are usable.')
     ],
-    example: makeExample(['GPUDynamicSpatialPanelRegression'], [
-      '// response and predictors have one level per row. instruments has four columns per row.',
-      'graph.add(new GPUDynamicSpatialPanelRegression({',
-      '  periodCount: 4, predictorCount: 1, instrumentCount: 4,',
-      '  weights, response, predictors, instruments,',
-      '  output: {',
-      "    coefficients: output('coefficients', 'float32', 3),",
-      "    rowCount: output('row-count', 'uint32', 1),",
-      '    status: {',
-      "      code: output('code', 'uint32', 1),",
-      "      validity: output('validity', 'uint32', 1)",
-      '    }',
-      '  }',
-      '}));'
-    ]),
+    example: makeExample(
+      ['GPUDynamicSpatialPanelRegression'],
+      [
+        '// response and predictors have one level per row. instruments has four columns per row.',
+        'graph.add(new GPUDynamicSpatialPanelRegression({',
+        '  periodCount: 4, predictorCount: 1, instrumentCount: 4,',
+        '  weights, response, predictors, instruments,',
+        '  output: {',
+        "    coefficients: output('coefficients', 'float32', 3),",
+        "    rowCount: output('row-count', 'uint32', 1),",
+        '    status: {',
+        "      code: output('code', 'uint32', 1),",
+        "      validity: output('validity', 'uint32', 1)",
+        '    }',
+        '  }',
+        '}));'
+      ]
+    ),
     preview: {
       kind: 'time-series',
       seed: 251,
       caption: 'Fitted lag coefficients for a synthetic three-entity panel.'
     },
-    related: ['spatial-panel-regression', 'spatial-panel-lag-ml', 'spatial-two-stage-least-squares'],
+    related: [
+      'spatial-panel-regression',
+      'spatial-panel-lag-ml',
+      'spatial-two-stage-least-squares'
+    ],
     reference: 'api/gpu-spatial-analysis/operators-regression',
     maturity: 'partial'
   },
@@ -3101,12 +3382,28 @@ graph.add(new GPUNeuralKernelSet({
     ],
     outputs: [
       output('exposure', "GraphDataView<'float32'>", 'Raw exposure W × treatment per unit.'),
-      output('coefficients', "GraphDataView<'float32'>", 'Baseline trend, direct effect and spillover slope.'),
-      output('standardErrors', "GraphDataView<'float32'>", 'CR1 errors in coefficient order. Uses independent clusters.'),
-      output('supportCounts', "GraphDataView<'uint32x4'>", 'Zero and positive exposure counts, untreated first and then treated.'),
+      output(
+        'coefficients',
+        "GraphDataView<'float32'>",
+        'Baseline trend, direct effect and spillover slope.'
+      ),
+      output(
+        'standardErrors',
+        "GraphDataView<'float32'>",
+        'CR1 errors in coefficient order. Uses independent clusters.'
+      ),
+      output(
+        'supportCounts',
+        "GraphDataView<'uint32x4'>",
+        'Zero and positive exposure counts, untreated first and then treated.'
+      ),
       output('validity', "GraphDataView<'uint32'>", 'One word indicating coefficient validity.'),
       output('clusterCount', "GraphDataView<'uint32'>", 'Number of occupied clusters.'),
-      output('status', 'GPUSpatialInterferenceSensitivityOutput["status"]', 'Completion, invalid panel row count and incomplete weight evidence.')
+      output(
+        'status',
+        'GPUSpatialInterferenceSensitivityOutput["status"]',
+        'Completion, invalid panel row count and incomplete weight evidence.'
+      )
     ],
     example: makeExample(
       ['GPUSpatialInterferenceSensitivity'],

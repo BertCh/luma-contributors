@@ -40,6 +40,69 @@ domain edge; clamping at internal tile boundaries changes the statistic.
 See [spatial focal parameters](../gpu-spatial-analysis/operators-statistics.md#gpufocalstatistics),
 [paired statistics](./focal-pairs.md), and [rank filtering](./expansion.md#operations-and-contracts).
 
+## `planRasterWindows`
+
+Import `planRasterWindows` from `@luma-contributors/analysis/raster-analysis` to divide one affine
+raster level into disjoint output cores under a declared byte budget. The helper plans on the
+host. The caller owns window reads, padding, allocation, graph execution and result publication.
+Set `halo` to the complete receptive field in level pixels, as one radius or
+`[horizontal, vertical]`. For sequential stencil passes, add their radii along each axis.
+
+The planner grows the largest fitting square within the grid and optional axis caps, then grows
+width and height in that order. It retries height-first when the first shape yields an unsafe
+window count. The slot reservation uses a conservative footprint that can exceed any actual
+window's charge when the lattice intersects the raster edges. The final row and column shrink
+to the edge. Call `getWindow(index)` with row-major indices from zero to `windowCount - 1`.
+
+Read the half-open `availablePixelBounds` and write only the half-open `corePixelBounds`.
+`paddedPixelBounds` describes the full halo and can extend beyond the raster. `padding` is
+`[left, top, right, bottom]` in cells, and `coreOffsetInInput` locates the core inside the
+selected input allocation. `inputLayout: 'clipped'` is the default. Use `'padded'` to allocate
+the virtual halo and fill it according to the operation's border policy.
+
+To compose with luma.gl's `GPURasterTileHaloAssembler`, declare one unique `input.bandIds` entry
+per `input.bandByteWidths` entry in the same order. Then pass `window.haloRequest` to
+`assembler.plan()`. With band IDs omitted, use the window geometry directly. The source level
+must share the grid's level-pixel domain and origin, and its selected bands must match the
+declared sample and validity widths. The source's tiles can have different dimensions from the
+planned cores.
+
+The translated grids retain the affine basis, pixel interpretation and frozen CRS metadata.
+The basis can be rotated, sheared or signed. At level zero, `levelZeroOrigin` is translated
+from the supplied origin or `[0, 0]`. At an overview level the value is cleared for windows
+that move the origin. Derive it using the source's explicit downsample if a later operation
+requires it.
+
+### Byte budget
+
+| Charge | Footprint |
+| --- | --- |
+| `input` | Packed band values and declared validity over the clipped or padded input allocation. |
+| `output` | Packed band values and declared validity over the owned core. |
+| `scratch` | Fixed bytes per slot, plus declared rates per input cell, clipped input cell or core cell. |
+| `readback` | Packed staging values and their own declared validity over the owned core. |
+| `sharedByteLength` | Live bytes charged once across all slots. |
+
+Each validity plane costs four bytes per cell. A numeric plane count can describe layouts
+where only some bands carry separate validity. Declare full-window intermediates and
+coexisting decoded copies as scratch. Include alignment and transfer padding in scratch or
+shared bytes. `reservedByteLength` is `sharedByteLength` plus `reservedSlotByteLengths.totalByteLength`
+times `concurrentSlots`, even if there are fewer windows. Each window reports its own exact
+declared charges. Keep a slot reserved until all of its charged work and transfers release it.
+The caller checks device binding limits and manages source-cache residency, transport and
+submission.
+
+On a 7 × 5 grid, a `[2, 1]` halo, one float32 band and one shared validity plane for input,
+output and readback, and `scratch.bytesPerInputCell: 8`, a budget of 1,088 bytes across two
+slots gives 3 × 2 cores and nine windows. Each slot reserves 544 bytes for up to 28 input
+cells at 16 bytes each and six core cells at 16 bytes each.
+
+Grid axes and halo radii must fit uint32, and each materialized input is limited to
+4,294,967,295 cells. The byte budget and window count must fit JavaScript's safe-integer range.
+The affine must have a finite nonzero determinant and yield finite window origins. Planning
+throws if the requested slots cannot each accommodate a one-cell core under the conservative
+reservation.
+
 ## Choose a page
 
 | Page | Use it for |
@@ -89,6 +152,8 @@ See [spatial focal parameters](../gpu-spatial-analysis/operators-statistics.md#g
 - [Focal cross-band statistics](./focal-pairs.md)
 
 - [Raster patch metrics and sieving](./raster-patches.md)
+
+- [Raster object classification](./remote-sensing.md#addrasterobjectclassificationrecipe)
 
 - [GPUIsolines: seam-safe tiles and vector overlays](./isolines-tiles.md)
 
@@ -333,8 +398,33 @@ Each submission rewrites the reported rows and leaves any trailing capacity unto
 supports 1–16 candidates, up to 8,388,608 raster cells and up to 8,388,608 task rows. Device binding
 and command-node limits also apply. Grid, candidate layout, payload sizes and adapter topology are
 fixed. Raster content, task input values and tolerance may change between submissions. Results apply
-to the supplied raster and task. Use a fresh graph if an adapter throws or exceeds its node
-allowance during declaration, because some transient IDs may already be reserved.
+to the supplied raster and task.
+
+Selector-owned transient buffers prefer the `<selector-id>-internal-` prefix and use the first
+free numbered suffix when a preferred ID is occupied. Task adapters receive their dedicated
+invocation IDs. Published reductions and adapters manage their own resource IDs. If one of those
+declarations fails, use a fresh graph because earlier transients may already be reserved.
+
+### Score a tile core
+
+Set `task.core` to `{column, row, width, height}` to score a half-open rectangle in the supplied
+grid. Use integer grid-local coordinates and extents. The core covers columns `[column, column + width)`
+and rows `[row, row + height)` and must fit within the grid. An origin at `grid.width` or
+`grid.height` requires zero extent on that axis.
+
+Set `task.rowCount` to `grid.width * grid.height`. The adapter writes one result row per cell in
+full-grid row-major order and publishes its completion certificate. The selector compares source
+and candidate rows at the same core coordinates for direct BC4 and decoded candidates. Focal
+windows still read the full supplied raster, including halo cells outside the core. Encoded byte
+lengths still account for the full raster. Omit `task.core` to score every task row.
+
+When all required completion certificates pass, `table.count` includes core rows present on either
+side of the comparison. If the core has zero width or height, every candidate has NaN `table.error`
+and zero `table.count`, `table.validity` and `table.withinTolerance`. The selected index is
+`0xffffffff` and all three selection status words are zero.
+
+The selector captures the entire core rectangle as part of the task row mapping. Changing the
+origin or extent requires graph redeclaration. Tolerance remains a per-frame parameter.
 
 ### Direct BC4 focal tasks
 
@@ -344,10 +434,9 @@ score BC4 candidates directly from their encoded blocks. Set `task.kind` to `'st
 construction. The integer radius ranges from 0 to 8 pixels, for up to 289 cells per window.
 Omitting `task.compressedFocal` selects the decode-then-evaluate route for BC4.
 
-Write one result per grid cell in row-major order. The square window clips to the supplied
-grid and skips cells with zero validity or nonfinite values. A missing center can have a valid
-extremum when a neighbor participates. An empty window has zero validity. The selector scores
-every center in the supplied grid, including any halo centers.
+Write one result per grid cell in row-major order. The square window clips to the supplied grid's
+outer boundary and skips cells with zero validity or nonfinite values. A missing center can have a
+valid extremum when a neighbor participates. An empty window has zero validity.
 
 Keep `task.getCommandNodes` for the dense source and any caller-supplied decoded candidates.
 Evaluate the same statistic over the same windows, preserve the original binary32 extrema

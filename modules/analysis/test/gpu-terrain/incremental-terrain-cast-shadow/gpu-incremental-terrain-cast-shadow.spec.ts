@@ -108,9 +108,12 @@ const fixtures = [
 
 const cellIndex = ([column, row]: readonly [number, number]) => row * WIDTH + column;
 
-it.each(fixtures)('matches the whole-grid sweep after raising and lowering a wall: $name', async fixture => {
-  const device = await getWebGPUTestDevice('core');
-  requireTestDevice(device);
+it.each(
+  fixtures
+)('matches the whole-grid sweep after raising and lowering a wall: $name', async fixture => {
+  const candidateDevice = await getWebGPUTestDevice('core');
+  requireTestDevice(candidateDevice);
+  const device = candidateDevice;
   const grid: GPURasterMetadata = {
     width: WIDTH,
     height: HEIGHT,
@@ -178,7 +181,11 @@ it.each(fixtures)('matches the whole-grid sweep after raising and lowering a wal
   }
 
   function output<Format extends 'float32' | 'uint32'>(
-    graph: GPUCommandGraph, name: string, format: Format, length: number, padded = false
+    graph: GPUCommandGraph,
+    name: string,
+    format: Format,
+    length: number,
+    padded = false
   ) {
     const buffer = createOutputBuffer(device, length + (padded ? 2 : 0));
     buffers.push(buffer);
@@ -206,29 +213,35 @@ it.each(fixtures)('matches the whole-grid sweep after raising and lowering a wal
     const fullShadow = output(fullGraph, 'sun-visibility', 'float32', CELL_COUNT);
     const fullValidity = output(fullGraph, 'validity', 'uint32', CELL_COUNT);
 
-    dirtyGraph.add(new GPUIncrementalTerrainCastShadow({
-      grid,
-      elevation: importElevation(dirtyGraph),
-      editBounds: importGraphBuffer(dirtyGraph, 'edit-bounds', editBuffer, 'uint32'),
-      parameters: importGraphBuffer(dirtyGraph, 'parameters', parametersBuffer, 'float32'),
-      maximumRadius: scene.maximumRadius,
-      output: {
-        sunVisibility: shadowCache.view,
-        validity: validityCache.view,
-        pixelBounds: pixelBounds.view,
-        tileMask: tileMask.view,
-        status: {count: count.view, complete: complete.view, invalidCount: invalidCount.view}
-      }
-    }));
-    fullGraph.add(new GPUTerrainCastShadow({
-      grid,
-      elevation: importElevation(fullGraph),
-      parameters: importGraphBuffer(fullGraph, 'parameters', parametersBuffer, 'float32'),
-      maximumRadius: scene.maximumRadius,
-      output: {sunVisibility: fullShadow.view, validity: fullValidity.view}
-    }));
-    const dirty = compiledDirty = dirtyGraph.compile();
-    const full = compiledFull = fullGraph.compile();
+    dirtyGraph.add(
+      new GPUIncrementalTerrainCastShadow({
+        grid,
+        elevation: importElevation(dirtyGraph),
+        editBounds: importGraphBuffer(dirtyGraph, 'edit-bounds', editBuffer, 'uint32'),
+        parameters: importGraphBuffer(dirtyGraph, 'parameters', parametersBuffer, 'float32'),
+        maximumRadius: scene.maximumRadius,
+        output: {
+          sunVisibility: shadowCache.view,
+          validity: validityCache.view,
+          pixelBounds: pixelBounds.view,
+          tileMask: tileMask.view,
+          status: {count: count.view, complete: complete.view, invalidCount: invalidCount.view}
+        }
+      })
+    );
+    fullGraph.add(
+      new GPUTerrainCastShadow({
+        grid,
+        elevation: importElevation(fullGraph),
+        parameters: importGraphBuffer(fullGraph, 'parameters', parametersBuffer, 'float32'),
+        maximumRadius: scene.maximumRadius,
+        output: {sunVisibility: fullShadow.view, validity: fullValidity.view}
+      })
+    );
+    const dirty = dirtyGraph.compile();
+    compiledDirty = dirty;
+    const full = fullGraph.compile();
+    compiledFull = full;
 
     async function compareFrame(edit: GPURasterPixelBounds) {
       editBuffer.write(Uint32Array.from(edit));
@@ -261,7 +274,9 @@ it.each(fixtures)('matches the whole-grid sweep after raising and lowering a wal
     }
 
     async function expectPlan(
-      bounds: readonly number[], selectedTiles: readonly number[], valid = true
+      bounds: readonly number[],
+      selectedTiles: readonly number[],
+      valid = true
     ) {
       expect(await readUint32(pixelBounds.buffer)).toEqual(bounds);
       expect(await readUint32(tileMask.buffer)).toEqual(
@@ -273,7 +288,10 @@ it.each(fixtures)('matches the whole-grid sweep after raising and lowering a wal
     }
 
     const initial = await compareFrame(FULL_BOUNDS);
-    await expectPlan(FULL_BOUNDS, Array.from({length: TILE_COUNT}, (_, index) => index));
+    await expectPlan(
+      FULL_BOUNDS,
+      Array.from({length: TILE_COUNT}, (_, index) => index)
+    );
     const shadowCell = cellIndex(fixture.shadowCell);
     expect(initial[shadowCell]).toBe(1);
 
@@ -300,7 +318,11 @@ it.each(fixtures)('matches the whole-grid sweep after raising and lowering a wal
       expect(await readUint32(shadowCache.buffer)).toEqual(raisedWords);
       expect(await readUint32(validityCache.buffer)).toEqual(raisedValidity);
     }
-    for (const [word, value] of [[9, 0.25], [13, 2], [0, fixture.columnStep * 2]] as const) {
+    for (const [word, value] of [
+      [9, 0.25],
+      [13, 2],
+      [0, fixture.columnStep * 2]
+    ] as const) {
       // Reject a nonzero solar disk radius, an impossible pixel step, and wrong grid spacing.
       const invalidParameters = solarParameters.slice();
       invalidParameters[word] = value;
@@ -328,9 +350,15 @@ it.each(fixtures)('matches the whole-grid sweep after raising and lowering a wal
 
     // Changing the sun reseeds the whole cache. Subsequent edits dilate in the other direction.
     scene.travelSign = -1;
-    parametersBuffer.write(getGPUTerrainCastShadowParameterValues({
-      ...settings, azimuthDegrees: fixture.azimuthDegrees + 180
-    }, grid));
+    parametersBuffer.write(
+      getGPUTerrainCastShadowParameterValues(
+        {
+          ...settings,
+          azimuthDegrees: fixture.azimuthDegrees + 180
+        },
+        grid
+      )
+    );
     const reversed = await compareFrame(FULL_BOUNDS);
     const reverseShadowCell = cellIndex(fixture.reverseShadowCell);
     expect(reversed[reverseShadowCell]).toBe(1);
@@ -352,15 +380,22 @@ it.each(fixtures)('matches the whole-grid sweep after raising and lowering a wal
     submitGraph(device, dirty);
     await expectPlan(fixture.reverseFootprint, fixture.reverseTiles);
     for (const buffer of [shadowCache.buffer, validityCache.buffer]) {
-      expect(Array.from(await readPackedBuffer(buffer, cleanCellByteOffset, 'uint32', 1))).toEqual(
-        [SENTINEL]
-      );
+      expect(Array.from(await readPackedBuffer(buffer, cleanCellByteOffset, 'uint32', 1))).toEqual([
+        SENTINEL
+      ]);
     }
 
     scene.altitudeDegrees = 0;
-    parametersBuffer.write(getGPUTerrainCastShadowParameterValues({
-      ...settings, altitudeDegrees: 0, azimuthDegrees: fixture.azimuthDegrees + 180
-    }, grid));
+    parametersBuffer.write(
+      getGPUTerrainCastShadowParameterValues(
+        {
+          ...settings,
+          altitudeDegrees: 0,
+          azimuthDegrees: fixture.azimuthDegrees + 180
+        },
+        grid
+      )
+    );
     await compareFrame(FULL_BOUNDS);
     elevation[obstruction] = 0;
     elevationBuffer.write(elevation.subarray(obstruction, obstruction + 1), obstruction * 4);
@@ -425,9 +460,12 @@ const ROUNDING_FIXTURES = [
   }
 ] as const;
 
-it.each(ROUNDING_FIXTURES)('matches the full sweep and hand-checked result: $name', async fixture => {
-  const device = await getWebGPUTestDevice('core');
-  requireTestDevice(device);
+it.each(
+  ROUNDING_FIXTURES
+)('matches the full sweep and hand-checked result: $name', async fixture => {
+  const candidateDevice = await getWebGPUTestDevice('core');
+  requireTestDevice(candidateDevice);
+  const device = candidateDevice;
   const elevation = Float32Array.from(fixture.elevation);
   const width = elevation.length;
   const grid: GPURasterMetadata = {
@@ -438,16 +476,26 @@ it.each(ROUNDING_FIXTURES)('matches the full sweep and hand-checked result: $nam
   };
   const graph = new GPUCommandGraph(device);
   const elevationBuffer = createInputBuffer(device, elevation);
-  const parametersBuffer = createInputBuffer(device, getGPUTerrainCastShadowParameterValues({
-    azimuthDegrees: 90,
-    altitudeDegrees: fixture.altitudeDegrees,
-    angularRadiusDegrees: 0,
-    zFactor: 1,
-    curvatureCoefficient: fixture.curvatureCoefficient
-  }, grid));
+  const parametersBuffer = createInputBuffer(
+    device,
+    getGPUTerrainCastShadowParameterValues(
+      {
+        azimuthDegrees: 90,
+        altitudeDegrees: fixture.altitudeDegrees,
+        angularRadiusDegrees: 0,
+        zFactor: 1,
+        curvatureCoefficient: fixture.curvatureCoefficient
+      },
+      grid
+    )
+  );
   const editBuffer = createInputBuffer(device, Uint32Array.of(0, 0, width, 1));
   const buffers = [elevationBuffer, parametersBuffer, editBuffer];
-  function output<Format extends 'float32' | 'uint32'>(name: string, format: Format, length: number) {
+  function output<Format extends 'float32' | 'uint32'>(
+    name: string,
+    format: Format,
+    length: number
+  ) {
     const buffer = createOutputBuffer(device, length);
     buffers.push(buffer);
     return {buffer, view: importGraphBuffer(graph, name, buffer, format)};
@@ -476,25 +524,29 @@ it.each(ROUNDING_FIXTURES)('matches the full sweep and hand-checked result: $nam
     const fullVisibility = output('full-visibility', 'float32', width);
     const fullValidity = output('full-validity', 'uint32', width);
     const complete = output('complete', 'uint32', 1);
-    graph.add(new GPUIncrementalTerrainCastShadow({
-      ...common,
-      editBounds: importGraphBuffer(graph, 'edit-bounds', editBuffer, 'uint32'),
-      output: {
-        sunVisibility: cacheVisibility.view,
-        validity: cacheValidity.view,
-        pixelBounds: output('bounds', 'uint32', 4).view,
-        tileMask: output('tile-mask', 'uint32', 1).view,
-        status: {
-          count: output('count', 'uint32', 1).view,
-          complete: complete.view,
-          invalidCount: output('invalid-count', 'uint32', 1).view
+    graph.add(
+      new GPUIncrementalTerrainCastShadow({
+        ...common,
+        editBounds: importGraphBuffer(graph, 'edit-bounds', editBuffer, 'uint32'),
+        output: {
+          sunVisibility: cacheVisibility.view,
+          validity: cacheValidity.view,
+          pixelBounds: output('bounds', 'uint32', 4).view,
+          tileMask: output('tile-mask', 'uint32', 1).view,
+          status: {
+            count: output('count', 'uint32', 1).view,
+            complete: complete.view,
+            invalidCount: output('invalid-count', 'uint32', 1).view
+          }
         }
-      }
-    }));
-    graph.add(new GPUTerrainCastShadow({
-      ...common,
-      output: {sunVisibility: fullVisibility.view, validity: fullValidity.view}
-    }));
+      })
+    );
+    graph.add(
+      new GPUTerrainCastShadow({
+        ...common,
+        output: {sunVisibility: fullVisibility.view, validity: fullValidity.view}
+      })
+    );
     compiled = graph.compile();
     submitGraph(device, compiled);
     expect(await readUint32(complete.buffer)).toEqual([1]);

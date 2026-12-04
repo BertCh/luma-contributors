@@ -48,7 +48,9 @@ const COMPLETE_FORMS: Record<string, readonly string[]> = {
     AlternativeRoutes KShortestPaths MapMatching NetworkCentrality NetworkCostMatrix
     NetworkCirculation NetworkCostTable NetworkFlow NetworkLouvain NetworkPathExtraction NetworkPointRouting
     NetworkRationalAccess NetworkReachability NetworkServiceAreas NetworkStructure
+    NetworkStopTour
     NetworkTimeRouting NetworkTravelTimePercentiles RadiationFlowModel
+    TrafficAssignment
   `
     .trim()
     .split(/\s+/),
@@ -72,6 +74,7 @@ const COMPLETE_FORMS: Record<string, readonly string[]> = {
     SpatialLagImpacts SpatialLagMaximumLikelihood
     SpatialPanelErrorMaximumLikelihood SpatialPanelErrorRandomEffectsMaximumLikelihood
     DynamicSpatialPanelRegression
+    GlobalPoissonGLM
     SpatialPanelLagMaximumLikelihood SpatialRegressionDiagnostics
     SpatialSampleLocalVariance
     SpatialSyntheticControl
@@ -127,12 +130,17 @@ const GPU_ONLY_FORMS: Record<string, readonly string[]> = {
   'geospatial-analysis': ['A5CellAggregation', 'A5PointToCell'],
   'gpu-spatial-analysis': [
     'FlowCartogram',
+    'IndicatorKriging',
     'LocalKriging',
     'MeshDifferentialOperators',
     'MeshHelmholtzHodge',
+    'MeshSignedDistanceField',
+    'TINGrid',
+    'MeshSimplification',
     'PoissonDiskSample'
   ],
-  'splat-analysis': ['SplatDepthCamera'],
+  'splat-analysis': ['SplatDepthCamera', 'SplatCrossSection'],
+  'pointcloud-analysis': ['PointCloudPlaneSegmentation', 'PointCloudSurfaces'],
   'raster-analysis': [
     'CrowdSimulation',
     'DFineObjectDetectionHead',
@@ -146,7 +154,6 @@ const GPU_ONLY_FORMS: Record<string, readonly string[]> = {
     'ImageSegmentAnything',
     'ImageSegmentAnything2',
     'MPPIController',
-    'MeshSignedDistanceField',
     'RasterBlockCodec',
     'RasterGalileoEncoder',
     'RasterBlockCompressedStatistics',
@@ -157,6 +164,7 @@ const GPU_ONLY_FORMS: Record<string, readonly string[]> = {
     'RasterPrithviEncoder',
     'RasterSceneFlow',
     'RasterStructureTensor',
+    'RasterTopographicCorrection',
     'RasterTravelTime',
     'RepresentationErrorReport',
     'ScalarFieldPersistence',
@@ -196,6 +204,7 @@ function getExpectedForms(): Set<string> {
     expected.add(qualifyForm('gpu-spatial-analysis', name));
   }
   expected.add(qualifyForm('gpu-spatial-analysis', 'computeSpatialDifferenceInDifferencesOnCPU'));
+  expected.add(qualifyForm('gpu-network', 'computeNearestSegmentOnCPU'));
   for (const name of [
     'GPUSegregationCounterfactualTables',
     'GPUSegregationCounterfactualOperation',
@@ -210,7 +219,8 @@ function getExpectedForms(): Set<string> {
     'CPUPairwiseResistanceOperation',
     'computePairwiseResistanceOnCPU',
     'CPUResistanceConnectivityOperation',
-    'computeResistanceConnectivityOnCPU'
+    'computeResistanceConnectivityOnCPU',
+    'computeResistanceCellCurrentsOnCPU'
   ]) {
     expected.add(qualifyForm('gpu-spatial-analysis', name));
   }
@@ -224,9 +234,24 @@ function getExpectedForms(): Set<string> {
     'GPUInstanceDeduplication',
     'GPUInstanceDeduplicationOperation',
     'CPUInstanceDeduplicationOperation',
+    'GPURPC00BForward',
+    'CPURPCGeographicToPixelOperation',
+    'CPURPCPixelToGeographicOperation',
+    'computeRPCGeographicToPixelOnCPU',
+    'computeRPCPixelToGeographicOnCPU',
     'computeBoxInstanceDeduplicationOnCPU'
   ]) {
     expected.add(qualifyForm('raster-analysis', name));
+  }
+  // The wave page pairs each contributor with a CPU reference function.
+  for (const stem of [
+    'WaveRefraction',
+    'WaveBreaking',
+    'SurfZoneMetrics',
+    'WaveKinematicBathymetry'
+  ]) {
+    expected.add(qualifyForm('raster-analysis', `GPU${stem}`));
+    expected.add(qualifyForm('raster-analysis', `compute${stem}OnCPU`));
   }
   for (const name of [
     'GPUAdaptiveS2PredicateFilter',

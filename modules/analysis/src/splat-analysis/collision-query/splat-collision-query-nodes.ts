@@ -257,7 +257,9 @@ function createPairReductions<Parameters>(
   needsSourceRows: boolean
 ): QueryReduction {
   const indexed = search === 'indexed';
-  const partsPerQuery = indexed ? getSplatCollisionIndexLayout(sceneCount).subtreeCount : sceneCount;
+  const partsPerQuery = indexed
+    ? getSplatCollisionIndexLayout(sceneCount).subtreeCount
+    : sceneCount;
   const pairCount = queryCount * partsPerQuery;
   const pairScores = createTransientView(graph, `${id}-pair-scores`, 'uint32', pairCount);
   const pairHits = createTransientView(graph, `${id}-pair-hits`, 'uint32', pairCount);
@@ -409,7 +411,12 @@ function createNearestSourceRows<Parameters>(
   partScores: GraphDataView<'uint32'>,
   partRows: GraphDataView<'uint32'> | undefined
 ) {
-  const matchingRows = createTransientView(graph, `${id}-matching-rows`, 'uint32', partScores.length);
+  const matchingRows = createTransientView(
+    graph,
+    `${id}-matching-rows`,
+    'uint32',
+    partScores.length
+  );
   const sourceRows = createTransientView(graph, `${id}-query-source-rows`, 'uint32', scores.length);
   nodes.push(
     createWGSLKernelNode(graph, {

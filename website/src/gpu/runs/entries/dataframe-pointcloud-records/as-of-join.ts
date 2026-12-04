@@ -34,7 +34,10 @@ export default defineOperationRun({
     const leftPositions = new Float32Array(2 * LEFT_TIMES.length);
     const rightPositions = new Float32Array(2 * RIGHT_TIMES.length);
     LEFT_TIMES.forEach((time, row) => {
-      leftPositions.set([getTimePosition(time, world.width), 0.7 - 0.26 * LEFT_GROUPS[row]], 2 * row);
+      leftPositions.set(
+        [getTimePosition(time, world.width), 0.7 - 0.26 * LEFT_GROUPS[row]],
+        2 * row
+      );
     });
     RIGHT_TIMES.forEach((time, row) => {
       const duplicateOffset = time === RIGHT_TIMES[row - 1] ? 0.06 : 0;

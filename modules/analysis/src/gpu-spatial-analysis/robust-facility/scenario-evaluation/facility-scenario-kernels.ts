@@ -3,12 +3,12 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  createTransientView,
   GPUSegmentedReduction,
   type GPUCommandGraph,
   type GPUCommandNode,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
+import {createContributorTransientView} from '../../../analysis-core/kernels/contributor-transient-view';
 import {GET_NAN_WGSL} from '../../../analysis-core/kernels/wgsl-common';
 import {
   createWGSLKernelNode,
@@ -29,7 +29,8 @@ export function buildFacilityScenarioCosts<Parameters>(
   id: string,
   source: GPUFacilityScenarioDemandSource,
   decisionCount: number,
-  scenarioCount: number
+  scenarioCount: number,
+  hasGeneratedCandidates: boolean
 ): {
   costs: GraphDataView<'float32'>;
   cellStatus: GraphDataView<'uint32'>;
@@ -38,11 +39,16 @@ export function buildFacilityScenarioCosts<Parameters>(
   const {facilityCount, selectCount, demandCount, selectedFacilities, travelCosts, demand} = source;
   const cellCount = decisionCount * scenarioCount;
   const termCount = cellCount * demandCount;
-  const terms = createTransientView(graph, `${id}-terms`, 'float32', termCount);
-  const termStatus = createTransientView(graph, `${id}-term-status`, 'uint32', termCount);
-  const offsets = createTransientView(graph, `${id}-offsets`, 'uint32', cellCount + 1);
-  const costs = createTransientView(graph, `${id}-sums`, 'float32', cellCount);
-  const cellStatus = createTransientView(graph, `${id}-cell-status`, 'uint32', cellCount);
+  const scratch = <Format extends 'float32' | 'uint32'>(
+    name: string,
+    format: Format,
+    length: number
+  ) => createContributorTransientView(graph, `${id}-internal-${name}`, format, length);
+  const terms = scratch('terms', 'float32', termCount);
+  const termStatus = scratch('term-status', 'uint32', termCount);
+  const offsets = scratch('offsets', 'uint32', cellCount + 1);
+  const costs = scratch('sums', 'float32', cellCount);
+  const cellStatus = scratch('cell-status', 'uint32', cellCount);
   return {
     costs,
     cellStatus,
@@ -85,7 +91,15 @@ fn isUsableOperand(bits: u32) -> bool {
     (bits >= MINIMUM_NORMAL_BITS && bits <= bitcast<u32>(MAXIMUM_INPUT));
 }
 
-fn getDemandTerm(decision: u32, scenarioRow: u32, demandRow: u32) -> vec2u {
+fn getDemandTerm(decision: u32, scenarioRow: u32, demandRow: u32) -> vec2u {${
+          hasGeneratedCandidates
+            ? `
+  // Empty capacity rows contribute an infeasible decision without reading demand or travel costs.
+  if (selectedFacilities[selectedFacilitiesOffset + decision * SELECT_COUNT] == 0xffffffffu) {
+    return vec2u(0u, UNREACHABLE);
+  }`
+            : ''
+        }
   let weightBits = demandBits[demandBitsOffset + scenarioRow * DEMAND_COUNT + demandRow];
   if (!isUsableOperand(weightBits)) { return vec2u(0u, MALFORMED); }
   let hasDemand = (weightBits & 0x7fffffffu) != 0u;

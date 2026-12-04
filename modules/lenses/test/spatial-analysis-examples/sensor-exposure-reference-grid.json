@@ -1,0 +1,23 @@
+{
+  "license": "SPDX-License-Identifier: MIT",
+  "copyright": "SPDX-FileCopyrightText: Copyright (c) vis.gl contributors",
+  "source": "Independent binary64 Cholesky solve. gstat capture pending.",
+  "cells": [
+    {"prediction": 18.36573817868782, "variance": 2.129711615323126},
+    {"prediction": 15.293943691200885, "variance": 3.251039911385195},
+    {"prediction": 15.765695136198733, "variance": 3.634709299867798},
+    {"prediction": 16.38158895960155, "variance": 3.251039911385195},
+    {"prediction": 20.08448625714813, "variance": 2.129711615323126},
+    {"prediction": 16.38158895960155, "variance": 3.251039911385195},
+    {"prediction": 13.15140195535879, "variance": 3.817354649933899},
+    {"prediction": null, "variance": null},
+    {"prediction": 15.293943691200885, "variance": 3.251039911385195},
+    {"prediction": 14.11399397546997, "variance": 3.547699213793751},
+    {"prediction": 14.590801704099649, "variance": 3.768413982808246},
+    {"prediction": 14.959217563527012, "variance": 3.547699213793751},
+    {"prediction": 16.38158895960155, "variance": 3.251039911385195},
+    {"prediction": 14.959217563527012, "variance": 3.547699213793751},
+    {"prediction": 12.509231085794514, "variance": 3.884206991404123},
+    {"prediction": null, "variance": null}
+  ]
+}

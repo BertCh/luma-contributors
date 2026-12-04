@@ -141,8 +141,10 @@ var<workgroup> factorFailed: atomic<u32>;
 
 export const FACTOR_TARGETS_WGSL = /* wgsl */ `
 if (localInvocationIndex == 0u) {
+  // The score pass writes zeros for selected rows without consulting the factor.
   shouldFactor = u32(state[stateOffset + VALIDITY] != 0u &&
-    state[stateOffset + ACTIVE_TARGET_COUNT] != 0u);
+    state[stateOffset + ACTIVE_TARGET_COUNT] != 0u &&
+    state[stateOffset + ITERATION_COUNT] < CANDIDATE_COUNT);
   atomicStore(&factorFailed, 0u);
 }
 if (workgroupUniformLoad(&shouldFactor) == 0u) { return; }

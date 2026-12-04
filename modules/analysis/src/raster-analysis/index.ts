@@ -2,6 +2,42 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+export {describeRasterWindow, GPURasterWindow} from './raster-window/index';
+export type {
+  GPURasterWindowBandOutput,
+  GPURasterWindowOutput,
+  GPURasterWindowProps,
+  RasterWindowBandDescription,
+  RasterWindowDescription,
+  RasterWindowOptions
+} from './raster-window/index';
+
+export {
+  decodeRasterWindowFloatSum,
+  decodeRasterWindowIntegerSum,
+  GPURasterWindowReduction,
+  planRasterWindowExecution,
+  RASTER_WINDOW_FLOAT_SUM_UNIT,
+  RASTER_WINDOW_FLOAT_SUM_WORD_COUNT,
+  RasterWindowExecution
+} from './windowed-execution/index';
+export type {
+  GPURasterWindowReductionOutput,
+  GPURasterWindowReductionProps,
+  RasterWindowExecutionContext,
+  RasterWindowExecutionInput,
+  RasterWindowExecutionOutput,
+  RasterWindowExecutionProps,
+  RasterWindowReduction
+} from './windowed-execution/index';
+
+export {GPURasterExportTiles} from './raster-export/index';
+export type {
+  GPURasterExportLevel,
+  GPURasterExportTile,
+  GPURasterExportTilesProps
+} from './raster-export/index';
+
 export {
   createGPURickerWavelet,
   getGPUAcousticWaveFieldParameterValues,
@@ -83,6 +119,7 @@ export type {
 export * from './change-detection/index';
 export * from './cost-distance/index';
 export * from './travel-time/index';
+export * from './wave-refraction/index';
 export {
   getGPUCrowdSimulationParameterValues,
   GPU_CROWD_SIMULATION_MAXIMUM_AGENT_COUNT,
@@ -145,6 +182,25 @@ export type {
 } from './weighted-voronoi/index';
 export * from './flow-texture/index';
 export * from './focal-pairs/index';
+export {
+  getGPURasterLeeSpeckleFilterParameterValues,
+  GPUGalileoRadarNormalize,
+  GPURasterLeeSpeckleFilter,
+  GPURasterBackscatter,
+  GPUTesseraRadarPack
+} from './radar-backscatter/index';
+export type {
+  GPUGalileoRadarNormalizeProps,
+  GPURasterLeeSpeckleFilterOutput,
+  GPURasterLeeSpeckleFilterProps,
+  GPURasterBackscatterOutput,
+  GPURasterBackscatterProps,
+  GPUTesseraRadarPackOutput,
+  GPUTesseraRadarPackProps,
+  LeeSpeckleBorderMode,
+  RadarBackscatterEncoding,
+  TesseraRadarAcquisition
+} from './radar-backscatter/index';
 export {
   getGPURasterStructureTensorParameterValues,
   GPURasterStructureTensor,
@@ -241,6 +297,66 @@ export type {
   GPURasterReprojectionSettings
 } from './gpu-raster-reprojection';
 export {
+  createRPC00BReference,
+  getGPURPC00BParameterValues,
+  GPURPC00BForward,
+  GPU_RPC00B_MAXIMUM_POSITION_COUNT,
+  GPU_RPC00B_PARAMETER_LENGTH,
+  normalizeRPC00BGround,
+  RPC00B_LOCAL_WGSL
+} from './rpc-model/index';
+export type {
+  GPURPC00BForwardOutput,
+  GPURPC00BForwardProps,
+  RPC00BForwardOptions,
+  RPC00BGround,
+  RPC00BLineSample,
+  RPC00BModel,
+  RPC00BNormalizedGround,
+  RPC00BResult
+} from './rpc-model/index';
+export {
+  getGPURasterOrthorectificationParameterValues,
+  GPURasterOrthorectification,
+  GPU_RASTER_ORTHORECTIFICATION_MAXIMUM_CELL_COUNT,
+  GPU_RASTER_ORTHORECTIFICATION_PARAMETER_LENGTH
+} from './orthorectification/index';
+export type {
+  GPURasterOrthorectificationGeoid,
+  GPURasterOrthorectificationOutput,
+  GPURasterOrthorectificationParameterOptions,
+  GPURasterOrthorectificationProps
+} from './orthorectification/index';
+export {
+  computeRPCGeographicToPixelOnCPU,
+  computeRPCPixelToGeographicOnCPU,
+  CPURPCGeographicToPixelOperation,
+  CPURPCPixelToGeographicOperation,
+  RPC00BTransform,
+  CPU_RPC_TRANSFORM_MAXIMUM_ITERATIONS,
+  CPU_RPC_TRANSFORM_MAXIMUM_POINT_COUNT
+} from './rpc-transform/index';
+export type {
+  CPURPCGeographicToPixelOperationProps,
+  CPURPCGeographicToPixelResult,
+  CPURPCInverseResult,
+  CPURPCInverseStatus,
+  CPURPCPixelToGeographicOperationProps,
+  CPURPCPixelToGeographicResult,
+  RPC00BTransformProps
+} from './rpc-transform/index';
+export {
+  fitRasterGroundControlPoints,
+  GPURasterGCPWarp,
+  GPU_RASTER_GCP_WARP_PARAMETER_LENGTH
+} from './gcp-warp/index';
+export type {
+  GPURasterGCPWarpOutput,
+  GPURasterGCPWarpProps,
+  RasterGCPWarpFit,
+  RasterGroundControlPoint
+} from './gcp-warp/index';
+export {
   GPURasterMedialAxis,
   GPURasterSkeleton
 } from './gpu-raster-skeleton';
@@ -273,6 +389,20 @@ export type {
   GPURoadEndpointStitchingOutput,
   GPURoadEndpointStitchingProps,
   GPURoadEndpointStitchingTile
+} from './road-extraction/index';
+export {
+  addPreparedRoadExtractionRecipe,
+  GPURoadTilePreparation,
+  GPU_ROAD_TILE_PREPARATION_MAXIMUM_ITERATIONS,
+  GPU_ROAD_TILE_PREPARATION_MAXIMUM_TILES,
+  GPU_ROAD_TILE_PREPARATION_MAXIMUM_WINDOW_CELLS
+} from './road-extraction/index';
+export type {
+  GPUPreparedRoadExtractionRecipeProps,
+  GPURoadTilePreparationMask,
+  GPURoadTilePreparationOutput,
+  GPURoadTilePreparationProps,
+  GPURoadTilePreparationTile
 } from './road-extraction/index';
 export {
   GPURasterSkeletonNetwork,
@@ -312,6 +442,18 @@ export type {
   GPURasterTileReprojectionProps
 } from './gpu-raster-tile-reprojection';
 export {
+  addRasterStackAlignmentRecipe,
+  getGPURasterStackAlignmentPixelBounds
+} from './stack-alignment/index';
+export type {
+  GPURasterStackAlignmentBand,
+  GPURasterStackAlignmentBandOutput,
+  GPURasterStackAlignmentClip,
+  GPURasterStackAlignmentRecipeProps,
+  GPURasterStackAlignmentRecipeResult,
+  RasterStackPixelBounds
+} from './stack-alignment/index';
+export {
   GPURasterQualityMask,
   GPU_RASTER_QUALITY_MASK_PARAMETER_LENGTH,
   MAXIMUM_RASTER_QUALITY_MASK_CELL_COUNT,
@@ -322,6 +464,17 @@ export type {
   GPURasterQualityMaskProps,
   GPURasterQualityMaskSettings
 } from './quality-mask/index';
+export {GPURasterBandCalibration} from './band-calibration/index';
+export type {
+  GPURasterBandCalibrationEncoding,
+  GPURasterBandCalibrationOutput,
+  GPURasterBandCalibrationProps
+} from './band-calibration/index';
+export {GPURasterDarkObjectCorrection} from './dark-object-correction/index';
+export type {
+  GPURasterDarkObjectCorrectionOutput,
+  GPURasterDarkObjectCorrectionProps
+} from './dark-object-correction/index';
 export {
   GPURasterMosaic,
   getGPURasterMosaicParameterValues,
@@ -341,6 +494,20 @@ export type {
   GPURasterMosaicSource
 } from './raster-mosaic/index';
 export {
+  getGPURasterTopographicCorrectionParameterValues,
+  GPU_RASTER_TOPOGRAPHIC_CORRECTION_MINIMUM_COSINE,
+  GPU_RASTER_TOPOGRAPHIC_CORRECTION_PARAMETER_LENGTH,
+  GPU_RASTER_TOPOGRAPHIC_CORRECTION_STATUS,
+  GPURasterTopographicCorrection,
+  GPURasterTopographicCorrectionOperation
+} from './topographic-correction/index';
+export type {
+  GPURasterTopographicCorrectionOutput,
+  GPURasterTopographicCorrectionProps,
+  GPURasterTopographicCorrectionSettings,
+  RasterTopographicCorrectionOperationProps
+} from './topographic-correction/index';
+export {
   GPURasterWalkingCost,
   GPU_RASTER_WALKING_COST_PARAMETER_LENGTH,
   getGPURasterWalkingCostParameterValues
@@ -355,8 +522,20 @@ export type {
   GPURasterWatershedSegmentationProps,
   GPURasterWatershedSegmentationStatus
 } from './gpu-raster-watershed-segmentation';
+export {addRasterObjectClassificationRecipe} from './object-classification/index';
+export type {
+  GPURasterObjectClassificationOutput,
+  GPURasterObjectClassificationRecipeProps,
+  GPURasterObjectClassificationRecipeResult
+} from './object-classification/index';
+export {GPURasterWatershedSeamEvidence} from './raster-watershed/index';
+export type {
+  GPURasterWatershedSeamEvidenceOutput,
+  GPURasterWatershedSeamEvidenceProps
+} from './raster-watershed/index';
 export {
   getGPURasterSuperpixelsParameterValues,
+  GPU_RASTER_SUPERPIXEL_CLASS_DIAGNOSTICS,
   GPU_RASTER_SUPERPIXELS_PARAMETER_LENGTH,
   GPURasterSuperpixels
 } from './superpixels/index';
@@ -364,6 +543,9 @@ export type {
   GPURasterSuperpixelsOutput,
   GPURasterSuperpixelsParameters,
   GPURasterSuperpixelsProps,
+  GPURasterSuperpixelRefinement,
+  GPURasterSuperpixelRefinementOutput,
+  GPURasterSuperpixelRefinementStatus,
   GPURasterSuperpixelsStatus
 } from './superpixels/index';
 export {
@@ -397,6 +579,7 @@ export type {
 } from './segmentation-topology-cleanup/index';
 export * from './isolines/index';
 export {
+  addContourBoxplotVectorRecipe,
   CONTOUR_BOXPLOT_MISSING_MEMBER,
   getGPUContourBoxplotParameterValues,
   GPU_CONTOUR_BOXPLOT_PARAMETER_LENGTH,
@@ -406,7 +589,10 @@ export type {
   GPUContourBoxplotOutput,
   GPUContourBoxplotParameters,
   GPUContourBoxplotProps,
-  GPUContourBoxplotStatus
+  GPUContourBoxplotStatus,
+  GPUContourBoxplotVectorOutput,
+  GPUContourBoxplotVectorRecipeProps,
+  GPUContourBoxplotVectorRecipeResult
 } from './contour-boxplot/index';
 export * from './lagrangian-diagnostics/index';
 export {
@@ -579,6 +765,12 @@ export type {
   GPUPhysarumNetworkUint32Settings
 } from './physarum-network/index';
 export * from './polygon-rasterization/index';
+export {GPUPolygonAttributeBurn} from './polygon-attribute-burn/index';
+export type {
+  GPUPolygonAttributeBurnOutput,
+  GPUPolygonAttributeBurnProps,
+  GPUPolygonAttributeBurnSource
+} from './polygon-attribute-burn/index';
 export * from './raster-algebra/index';
 export * from './raster-diffusion/index';
 export {
@@ -596,6 +788,17 @@ export type {
   GPURasterSpectralPoissonProps,
   GPURasterSpectralPoissonSettings
 } from './spectral-poisson/index';
+export {
+  GPURasterTerrainWind,
+  getGPURasterTerrainWindParameterValues,
+  GPU_RASTER_TERRAIN_WIND_PARAMETER_LENGTH
+} from './terrain-wind/index';
+export type {
+  GPURasterTerrainWindOutput,
+  GPURasterTerrainWindProps,
+  GPURasterTerrainWindSettings,
+  GPURasterTerrainWindStatus
+} from './terrain-wind/index';
 export {
   getGPURadiositySolveParameterValues,
   getGPUViewFactorHitsParameterValues,
@@ -661,6 +864,8 @@ export type {
 export {
   getGPURasterSceneFlowParameterValues,
   GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH,
+  GPU_RASTER_SCENE_FLOW_ROW_STATUS,
+  GPU_RASTER_SCENE_FLOW_VISIBILITY_PARAMETER_LENGTH,
   GPURasterSceneFlow,
   GPURasterSceneFlowOperation,
   MAXIMUM_RASTER_SCENE_FLOW_AXIS,
@@ -685,6 +890,17 @@ export type {
   RasterMaskWarpFormat,
   RasterMaskWarpOperationProps,
   RasterMaskWarpSampling
+} from './optical-flow/index';
+export {
+  decodeRasterMaskAssociationStatus,
+  MAXIMUM_RASTER_MASK_ASSOCIATION_INSTANCE_COUNT,
+  RASTER_MASK_ASSOCIATION_STATUS
+} from './optical-flow/index';
+export type {
+  GPURasterMaskWarpAssociation,
+  GPURasterMaskWarpAssociationOutput,
+  RasterMaskWarpOperationAssociation,
+  RasterMaskWarpOperationAssociationOutput
 } from './optical-flow/index';
 export {
   getBootsTapirWeightLayout,
@@ -747,12 +963,14 @@ export type {
 } from './multiview-depth/index';
 export {
   getGPUImagePlaneSweepDepthParameterValues,
+  getGPUImagePlaneSweepDepthSourcePixelOriginValues,
   GPUImagePlaneSweepDepth,
   GPUImagePlaneSweepDepthOperation
 } from './multiview-depth/index';
 export type {
   GPUImagePlaneSweepDepthOutput,
   GPUImagePlaneSweepDepthParameters,
+  GPUImagePlaneSweepDepthPointsOutput,
   GPUImagePlaneSweepDepthProps,
   GPUImagePlaneSweepDepthStatus,
   ImagePlaneSweepDepthOperationProps
@@ -819,6 +1037,7 @@ export {
 export type {
   EfficientTAMCheckpointTensors,
   EfficientTAMConfiguration,
+  EfficientTAMDirection,
   GPUVideoSegmentAnythingOperationProps,
   GPUVideoSegmentAnythingOutput,
   GPUVideoSegmentAnythingProps
@@ -1033,6 +1252,7 @@ export type {
 } from './image-dense-features/index';
 
 export {
+  getGPUDetectionBoxPrompt,
   getGPUImageObjectDetectionParameterValues,
   getImageObjectDetectionWeightLayout,
   GPUImageObjectDetection,
@@ -1074,6 +1294,8 @@ export type {
   GPUModelBandNormalization,
   GPUModelCapability,
   GPUModelInputSchema,
+  GPUModelMaskDecoderNearestClassMean,
+  GPUModelMaskDecoderNearestClassMeanProps,
   GPUModelMaskDecoderOutput,
   GPUModelMaskDecoderParameterOptions,
   GPUModelMaskDecoderProps,
@@ -1118,6 +1340,16 @@ export type {
   TiledInferenceViewportRequest,
   TiledInferenceViewportValue
 } from './tiled-inference/index';
+export {planRasterWindows} from './raster-window-planning/index';
+export type {
+  RasterWindow,
+  RasterWindowBandLayout,
+  RasterWindowByteLengths,
+  RasterWindowInputBandLayout,
+  RasterWindowPlan,
+  RasterWindowPlanProps,
+  RasterWindowScratchLayout
+} from './raster-window-planning/index';
 export {
   GPURasterCloudMask,
   packRasterCloudMaskWeights,
@@ -1215,6 +1447,20 @@ export type {
   GPURasterEmbeddingHeadProps,
   GPURasterEmbeddingHeadRegressionOutput
 } from './embedding-head/index';
+
+export {
+  GPURasterTrainingFold,
+  GPURasterTrainingSamples,
+  GPU_RASTER_TRAINING_SAMPLES_PARAMETER_LENGTH,
+  getGPURasterTrainingSamplesParameterValues
+} from './training-samples/index';
+export type {
+  GPURasterTrainingFoldOutput,
+  GPURasterTrainingFoldProps,
+  GPURasterTrainingSamplesOutput,
+  GPURasterTrainingSamplesParameters,
+  GPURasterTrainingSamplesProps
+} from './training-samples/index';
 
 export {
   GPURasterEmbeddingTrajectory,
@@ -1396,11 +1642,13 @@ export type {
   GPURasterNeuralFieldFitOutput,
   GPURasterNeuralFieldFitProps,
   GPURasterNeuralFieldFittedModel,
+  GPURasterNeuralFieldFrames,
   GPURasterNeuralFieldInitialization,
   GPURasterNeuralFieldLayout,
   GPURasterNeuralFieldModel,
   GPURasterNeuralFieldOutput,
-  GPURasterNeuralFieldProps
+  GPURasterNeuralFieldProps,
+  GPURasterNeuralFieldTemporalFitProps
 } from './neural-field/index';
 
 export {
@@ -1451,6 +1699,25 @@ export type {
   GPURasterPredictionConfidenceTemperatureOutput,
   GPURasterPredictionConfidenceTemperatureStatus
 } from './prediction-confidence/index';
+export {
+  GPURasterChangeSignificance,
+  GPURasterGaussianExceedance,
+  getGPURasterGaussianExceedanceParameterValues,
+  getGPUVarianceBandCalibrationParameterValues,
+  GPU_RASTER_GAUSSIAN_EXCEEDANCE_PARAMETER_LENGTH,
+  GPU_VARIANCE_BAND_CALIBRATION_PARAMETER_LENGTH,
+  GPU_VARIANCE_PRODUCTS_MAXIMUM_CELL_COUNT
+} from './variance-products/index';
+export type {
+  GPURasterChangeSignificanceDependence,
+  GPURasterChangeSignificanceOutput,
+  GPURasterChangeSignificanceProps,
+  GPURasterGaussianExceedanceOutput,
+  GPURasterGaussianExceedanceProps,
+  GPUVarianceBandCalibration,
+  GPUVarianceProductInput,
+  GPUVarianceProductStatus
+} from './variance-products/index';
 export * from './raster-grid/index';
 export type {RasterIterationStatusOutputs} from './raster-expansion-utils';
 export {
@@ -1478,6 +1745,8 @@ export {
   GPURasterOccupancyFrontiers
 } from './connected-components/index';
 export type {
+  GPURasterFrontierInformationGainOptions,
+  GPURasterFrontierInformationGainOutput,
   GPURasterFrontierTable,
   GPURasterOccupancyFrontiersOutput,
   GPURasterOccupancyFrontiersProps
@@ -1555,6 +1824,18 @@ export type {
 } from './raster-zonal-distribution/index';
 export * from './remote-sensing/index';
 export {
+  GPURasterSpectralClassification,
+  MAXIMUM_RASTER_SPECTRAL_CLASSIFICATION_BANDS,
+  MAXIMUM_RASTER_SPECTRAL_CLASSIFICATION_CELLS,
+  MAXIMUM_RASTER_SPECTRAL_CLASSIFICATION_CLASSES
+} from './spectral-classification/index';
+export type {
+  GPURasterSpectralClassificationMethod,
+  GPURasterSpectralClassificationOutput,
+  GPURasterSpectralClassificationProps,
+  GPURasterSpectralClassificationStatus
+} from './spectral-classification/index';
+export {
   DENSE_DISPLACEMENT_PARAMETER_COUNT,
   getGPURasterDenseDisplacementParameterValues,
   GPURasterDenseDisplacement,
@@ -1584,6 +1865,18 @@ export type {
   GPURasterSimilarityRegistrationProps,
   GPURasterSimilarityRegistrationTile
 } from './similarity-registration/index';
+export {
+  getGPURasterInterferometricCoherenceParameterValues,
+  GPURasterInterferometricCoherence,
+  INTERFEROMETRIC_COHERENCE_PARAMETER_LENGTH,
+  MAXIMUM_INTERFEROMETRIC_COHERENCE_RADIUS
+} from './interferometric-coherence/index';
+export type {
+  GPUInterferometricCoherenceCalibration,
+  GPUInterferometricComplexBand,
+  GPURasterInterferometricCoherenceOutput,
+  GPURasterInterferometricCoherenceProps
+} from './interferometric-coherence/index';
 export {
   getGPURasterPansharpenParameterValues,
   GPU_RASTER_PANSHARPEN_PARAMETER_LENGTH,
@@ -1630,6 +1923,13 @@ export type {
 } from './mask-polygons/index';
 
 export {
+  getGPURasterToPointsParameterValues,
+  GPU_RASTER_TO_POINTS_PARAMETER_LENGTH,
+  GPURasterToPoints
+} from './raster-to-points/index';
+export type {GPURasterToPointsOutput, GPURasterToPointsProps} from './raster-to-points/index';
+
+export {
   getGPUVolumeIsosurfaceParameterValues,
   GPU_VOLUME_ISOSURFACE_MAXIMUM_SAMPLES,
   GPU_VOLUME_ISOSURFACE_PARAMETER_LENGTH,
@@ -1643,12 +1943,14 @@ export type {
 } from './volume-isosurface/index';
 export {
   getGPUVolumeGradientParameterValues,
+  GPU_VOLUME_GRADIENT_MAXIMUM_BRICK_AXIS,
   GPU_VOLUME_GRADIENT_MAXIMUM_SAMPLES,
   GPU_VOLUME_GRADIENT_PARAMETER_LENGTH,
   GPUVolumeGradient
 } from './voxelization/index';
 export type {
   GPUVolumeGradientBoundary,
+  GPUVolumeGradientBrickBoundsOutput,
   GPUVolumeGradientGrid,
   GPUVolumeGradientOutput,
   GPUVolumeGradientProps,
@@ -1727,6 +2029,8 @@ export {
 } from './voxelization/index';
 export type {
   GPUSemanticVoxelFusionOutput,
+  GPUSemanticVoxelFusionPointQuery,
+  GPUSemanticVoxelFusionPointQueryOutput,
   GPUSemanticVoxelFusionProps,
   GPUSemanticVoxelFusionSettings,
   GPUSemanticVoxelFusionStatus
@@ -1749,3 +2053,11 @@ export * from './raster-watershed/index';
 export * from './raster-morphology/index';
 
 export * from './spectral-filter/index';
+
+export {addStationStackRecipe} from './station-stack/index';
+export type {
+  GPUStationStackOutput,
+  GPUStationStackProps,
+  GPUStationStackResult,
+  GPUStationStackRollingMean
+} from './station-stack/index';

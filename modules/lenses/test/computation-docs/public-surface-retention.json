@@ -45,7 +45,15 @@
     "defineLadderLensElement",
     "mountLadderLens"
   ],
-  "./computation-lenses/scenarios/index": [],
+  "./computation-lenses/scenarios/index": [
+    "SPLAT_COLLISION_QUERY_SCENARIO_ID",
+    "SPLAT_COMPUTATION_PACK_ID",
+    "SPLAT_RELIGHT_SCENARIO_ID",
+    "SPLAT_TRAINING_REFUSAL_SCENARIO_ID",
+    "SPLAT_TRAINING_STEP_SCENARIO_ID",
+    "SPLAT_WALKABLE_SURFACE_SCENARIO_ID",
+    "getSplatViewPack"
+  ],
   "./computation-lenses/registry": [
     "fromRecordedLensFile",
     "registerLensScenario",

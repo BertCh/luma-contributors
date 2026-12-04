@@ -40,40 +40,100 @@ export const TINYCLIP_TEST_MERGES = [
   ['Ã', '©</w>']
 ] as const;
 
-const identity: Matrix = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]];
+const identity: Matrix = [
+  [1, 0, 0, 0],
+  [0, 1, 0, 0],
+  [0, 0, 1, 0],
+  [0, 0, 0, 1]
+];
 const norm: Norm = {scale: [1, 0.75, 1.25, 1], shift: [0.125, -0.25, 0, 0.125]};
 
 export const TINYCLIP_TEST_BLOCK: Block = {
   attentionNorm: norm,
   query: {weights: identity, bias: [0.25, 0, -0.125, 0]},
-  key: {weights: [[0.5, 0, 0, 0.5], [0, 0.25, 0, 0], [0, 0, 0, 1], [0, 0, -1, 0]],
-    bias: [0, 0.125, 0, 0]},
-  value: {weights: [[0, 1, 0, 0], [0, 0, 0.5, 0], [1, 0, 0, 0], [0, 0, 0, -0.5]],
-    bias: [0, -0.125, 0.25, 0]},
+  key: {
+    weights: [
+      [0.5, 0, 0, 0.5],
+      [0, 0.25, 0, 0],
+      [0, 0, 0, 1],
+      [0, 0, -1, 0]
+    ],
+    bias: [0, 0.125, 0, 0]
+  },
+  value: {
+    weights: [
+      [0, 1, 0, 0],
+      [0, 0, 0.5, 0],
+      [1, 0, 0, 0],
+      [0, 0, 0, -0.5]
+    ],
+    bias: [0, -0.125, 0.25, 0]
+  },
   attentionOutput: {weights: identity, bias: [0, 0.125, 0, -0.125]},
   feedForwardNorm: norm,
-  feedForwardExpansion: {weights: [[1, -0.5, 0, 0], [0, 0, 1, 0.5], [0, 0.5, -1, 0]],
-    bias: [-0.125, 0.125, 0.25]},
-  feedForwardOutput: {weights: [[0.25, 0, -0.5], [0, -0.5, 0], [0.5, 0, 0], [0, 0.25, 0.5]],
-    bias: [0.125, 0, -0.125, 0]}
+  feedForwardExpansion: {
+    weights: [
+      [1, -0.5, 0, 0],
+      [0, 0, 1, 0.5],
+      [0, 0.5, -1, 0]
+    ],
+    bias: [-0.125, 0.125, 0.25]
+  },
+  feedForwardOutput: {
+    weights: [
+      [0.25, 0, -0.5],
+      [0, -0.5, 0],
+      [0.5, 0, 0],
+      [0, 0.25, 0.5]
+    ],
+    bias: [0.125, 0, -0.125, 0]
+  }
 };
 export const TINYCLIP_TEST_SECOND_BLOCK: Block = {
   ...TINYCLIP_TEST_BLOCK,
-  query: {weights: [[0, 0, 1, 0], [0, 1, 0, 0], [1, 0, 0, 0], [0, 0, 0, 1]],
-    bias: [-0.125, 0.25, 0, 0]},
-  feedForwardOutput: {weights: [[-0.25, 0.5, 0], [0.5, 0, 0], [0.25, 0, 0], [0, 0, -0.5]],
-    bias: [0.5, 0, -0.25, 0.125]}
+  query: {
+    weights: [
+      [0, 0, 1, 0],
+      [0, 1, 0, 0],
+      [1, 0, 0, 0],
+      [0, 0, 0, 1]
+    ],
+    bias: [-0.125, 0.25, 0, 0]
+  },
+  feedForwardOutput: {
+    weights: [
+      [-0.25, 0.5, 0],
+      [0.5, 0, 0],
+      [0.25, 0, 0],
+      [0, 0, -0.5]
+    ],
+    bias: [0.5, 0, -0.25, 0.125]
+  }
 };
 
 export const TINYCLIP_TEXT_EMBEDDINGS: Matrix = [
-  [4, 9, -2, -3], [0.5, -1, 1.5, 0], [-0.5, 1, -1, 0.25], [1.5, 0.5, -1, -0.5],
-  [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]
+  [4, 9, -2, -3],
+  [0.5, -1, 1.5, 0],
+  [-0.5, 1, -1, 0.25],
+  [1.5, 0.5, -1, -0.5],
+  [0, 0, 0, 0],
+  [0, 0, 0, 0],
+  [0, 0, 0, 0],
+  [0, 0, 0, 0],
+  [0, 0, 0, 0]
 ];
 export const TINYCLIP_TEXT_POSITIONS: Matrix = [
-  [0, 0, 0.25, 0], [0.25, 0, 0, -0.25], [0, -0.5, 0, 0.25], [9, -3, 2, 0]
+  [0, 0, 0.25, 0],
+  [0.25, 0, 0, -0.25],
+  [0, -0.5, 0, 0.25],
+  [9, -3, 2, 0]
 ];
 export const TINYCLIP_IMAGE_POSITIONS: Matrix = [
-  [0, 0.25, 0, -0.5], [0.25, 0, 0, 0], [0, -0.25, 0.5, 0], [0, 0, 0.25, 0], [0, 0, 0, 0.75]
+  [0, 0.25, 0, -0.5],
+  [0.25, 0, 0, 0],
+  [0, -0.25, 0.5, 0],
+  [0, 0, 0.25, 0],
+  [0, 0, 0, 0.75]
 ];
 export const TINYCLIP_IMAGE: Matrix = [
   [1, 2, -1, 0, 0, 1, -2, 1, 0, 2, 1, 1, -1, 0, 1.5, 0],
@@ -90,7 +150,10 @@ export const TINYCLIP_CLASS_EMBEDDING = [0.5, -0.5, 1, 0];
 export const TINYCLIP_INPUT_NORM = norm;
 export const TINYCLIP_OUTPUT_NORM = {scale: [1, 0.5, 1, 0.75], shift: [0, 0.25, -0.25, 0]};
 export const TINYCLIP_PROJECTION: Matrix = [
-  [1, -0.5, 0], [0.125, 1, 0], [0, 0.25, -0.5], [0.5, 0, 1]
+  [1, -0.5, 0],
+  [0.125, 1, 0],
+  [0, 0.25, -0.5],
+  [0.5, 0, 1]
 ];
 
 export function dot(left: Row, right: Row): number {
@@ -104,8 +167,11 @@ function add(left: Row, right: Row): number[] {
 function normalize(row: Row, {scale, shift}: Norm): number[] {
   const mean = row.reduce((total, value) => total + value, 0) / row.length;
   const variance = row.reduce((total, value) => total + (value - mean) ** 2, 0) / row.length;
-  return row.map((value, channel) =>
-    ((value - mean) / Math.sqrt(variance + TINYCLIP_TEST_EPSILON_PACKED)) * scale[channel] + shift[channel]);
+  return row.map(
+    (value, channel) =>
+      ((value - mean) / Math.sqrt(variance + TINYCLIP_TEST_EPSILON_PACKED)) * scale[channel] +
+      shift[channel]
+  );
 }
 
 function linear(input: Row, {weights, bias}: Linear): number[] {
@@ -122,7 +188,7 @@ function gelu(value: number): number {
     const offset = index * step;
     samples += (index % 2 ? 4 : 2) * Math.exp(-0.5 * offset * offset);
   }
-  return value * (0.5 + samples * step / (3 * Math.sqrt(2 * Math.PI)));
+  return value * (0.5 + (samples * step) / (3 * Math.sqrt(2 * Math.PI)));
 }
 
 function runBlock(tokens: Matrix, causal: boolean, weights: Block): number[][] {
@@ -137,52 +203,83 @@ function runBlock(tokens: Matrix, causal: boolean, weights: Block): number[][] {
       const offset = head * channels;
       const queryHead = query.slice(offset, offset + channels);
       const liveKeys = causal ? keys.slice(0, row + 1) : keys;
-      const logits = liveKeys.map(key => dot(queryHead, key.slice(offset, offset + channels)) / Math.sqrt(channels));
+      const logits = liveKeys.map(
+        key => dot(queryHead, key.slice(offset, offset + channels)) / Math.sqrt(channels)
+      );
       const exponentials = logits.map(logit => Math.exp(logit));
       const denominator = exponentials.reduce((total, value) => total + value, 0);
       return Array.from({length: channels}, (_, channel) =>
-        exponentials.reduce((total, weight, keyRow) =>
-          total + weight / denominator * values[keyRow][offset + channel], 0));
+        exponentials.reduce(
+          (total, weight, keyRow) =>
+            total + (weight / denominator) * values[keyRow][offset + channel],
+          0
+        )
+      );
     }).flat();
     const afterAttention = add(tokens[row], linear(attended, weights.attentionOutput));
-    const expanded = linear(normalize(afterAttention, weights.feedForwardNorm), weights.feedForwardExpansion);
+    const expanded = linear(
+      normalize(afterAttention, weights.feedForwardNorm),
+      weights.feedForwardExpansion
+    );
     return add(afterAttention, linear(expanded.map(gelu), weights.feedForwardOutput));
   });
 }
 
 export function projectTinyCLIPReference(row: Row, projection: Matrix) {
   const pooled = projection[0].map((_, channel) =>
-    projection.reduce((sum, weights, source) => sum + row[source] * weights[channel], 0));
+    projection.reduce((sum, weights, source) => sum + row[source] * weights[channel], 0)
+  );
   const length = Math.hypot(...pooled);
-  return {pooled, embedding: pooled.map(value => length === 0 ? 0 : value / length)};
+  return {pooled, embedding: pooled.map(value => (length === 0 ? 0 : value / length))};
 }
 
 export function projectTinyCLIPImagePatches(): number[][] {
   return [0, 2, 8, 10].map(topLeft => {
-    const pixels = TINYCLIP_IMAGE.flatMap(plane =>
-      [plane[topLeft], plane[topLeft + 1], plane[topLeft + 4], plane[topLeft + 5]]);
+    const pixels = TINYCLIP_IMAGE.flatMap(plane => [
+      plane[topLeft],
+      plane[topLeft + 1],
+      plane[topLeft + 4],
+      plane[topLeft + 5]
+    ]);
     return TINYCLIP_PATCH_WEIGHTS.map(weights => dot(weights, pixels));
   });
 }
 
-export function encodeTinyCLIPReference(kind: 'text' | 'image', causal = kind === 'text',
-  tokenIds = TINYCLIP_TEST_TOKENS, endPosition = TINYCLIP_TEST_END,
-  secondBlock = TINYCLIP_TEST_SECOND_BLOCK) {
+export function encodeTinyCLIPReference(
+  kind: 'text' | 'image',
+  causal = kind === 'text',
+  tokenIds = TINYCLIP_TEST_TOKENS,
+  endPosition = TINYCLIP_TEST_END,
+  secondBlock = TINYCLIP_TEST_SECOND_BLOCK
+) {
   // The text reference removes the unused suffix completely. The GPU instead runs its
   // fixed-size graph with a triangular mask, so looking beyond EOT changes the result.
-  const tokens = kind === 'text'
-    ? (causal ? tokenIds.slice(0, endPosition + 1) : tokenIds).map((tokenId, index) =>
-        index > endPosition ? [0, 0, 0, 0] : add(TINYCLIP_TEXT_EMBEDDINGS[tokenId], TINYCLIP_TEXT_POSITIONS[index]))
-    : [TINYCLIP_CLASS_EMBEDDING, ...projectTinyCLIPImagePatches()]
-      .map((row, index) => normalize(add(row, TINYCLIP_IMAGE_POSITIONS[index]), TINYCLIP_INPUT_NORM));
+  const tokens =
+    kind === 'text'
+      ? (causal ? tokenIds.slice(0, endPosition + 1) : tokenIds).map((tokenId, index) =>
+          index > endPosition
+            ? [0, 0, 0, 0]
+            : add(TINYCLIP_TEXT_EMBEDDINGS[tokenId], TINYCLIP_TEXT_POSITIONS[index])
+        )
+      : [TINYCLIP_CLASS_EMBEDDING, ...projectTinyCLIPImagePatches()].map((row, index) =>
+          normalize(add(row, TINYCLIP_IMAGE_POSITIONS[index]), TINYCLIP_INPUT_NORM)
+        );
   const final = runBlock(runBlock(tokens, causal, TINYCLIP_TEST_BLOCK), causal, secondBlock);
-  return projectTinyCLIPReference(normalize(final[kind === 'text' ? endPosition : 0], TINYCLIP_OUTPUT_NORM),
-    TINYCLIP_PROJECTION);
+  return projectTinyCLIPReference(
+    normalize(final[kind === 'text' ? endPosition : 0], TINYCLIP_OUTPUT_NORM),
+    TINYCLIP_PROJECTION
+  );
 }
 
 export function selectTinyCLIPReference(
-  text: Row, images: Matrix, ids: Row, minimumSimilarity: number, count: number,
-  imageComplete: Row = ids.map(() => 1), textComplete = 1, detectorComplete = 1
+  text: Row,
+  images: Matrix,
+  ids: Row,
+  minimumSimilarity: number,
+  count: number,
+  imageComplete: Row = ids.map(() => 1),
+  textComplete = 1,
+  detectorComplete = 1
 ) {
   const scores = ids.map((id, row) => {
     if (row >= count || id === 0xffffffff || imageComplete[row] !== 1 || textComplete !== 1) {
@@ -192,8 +289,19 @@ export function selectTinyCLIPReference(
     return Number.isFinite(rawScore) ? Math.max(-1, Math.min(1, rawScore)) : NaN;
   });
   const parameterValid = Number.isFinite(minimumSimilarity) && Math.abs(minimumSimilarity) <= 1;
-  const objectRows = scores.flatMap((score, row) => parameterValid && score >= minimumSimilarity ? [row] : []);
-  return {scores, objectRows, objectIds: objectRows.map(row => ids[row]), complete: Number(
-    parameterValid && textComplete === 1 && detectorComplete === 1
-    && count <= ids.length && scores.slice(0, count).every(Number.isFinite))};
+  const objectRows = scores.flatMap((score, row) =>
+    parameterValid && score >= minimumSimilarity ? [row] : []
+  );
+  return {
+    scores,
+    objectRows,
+    objectIds: objectRows.map(row => ids[row]),
+    complete: Number(
+      parameterValid &&
+        textComplete === 1 &&
+        detectorComplete === 1 &&
+        count <= ids.length &&
+        scores.slice(0, count).every(Number.isFinite)
+    )
+  };
 }

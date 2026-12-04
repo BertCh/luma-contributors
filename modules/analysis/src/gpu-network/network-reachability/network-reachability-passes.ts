@@ -27,6 +27,12 @@ const REACHABILITY_WGSL_CONSTANTS = /* wgsl */ `
 const INFINITY_BITS: u32 = 0x7f800000u;
 const NONE: u32 = 0xffffffffu;`;
 
+/** Check the word before float arithmetic. Both signed zeros represent passable arcs. */
+const REACHABILITY_PASSABLE_WEIGHT_WGSL = /* wgsl */ `
+fn isPassableWeight(weightBits: u32) -> bool {
+  return weightBits < 0x7f800000u || (weightBits & 0x7fffffffu) == 0u;
+}`;
+
 /**
  * Control words of the inflation counters, placed after every phase region of the frontier control
  * buffer: relaxation count (low, high) then reached edge count (low, high). @internal
@@ -310,6 +316,7 @@ export function createReachabilityRelaxNode<Parameters>(
       }
     ],
     declarations: `${REACHABILITY_WGSL_CONSTANTS}
+${REACHABILITY_PASSABLE_WEIGHT_WGSL}
 const NODE_COUNT: u32 = ${laneNodeCount ?? props.nodeCount}u;
 const EDGE_COUNT: u32 = ${csr.neighbors.length}u;${isCounting ? COUNTER_WGSL : ''}`,
     visitSource: `fn visit(node: u32) {
@@ -325,8 +332,9 @@ const EDGE_COUNT: u32 = ${csr.neighbors.length}u;${isCounting ? COUNTER_WGSL : '
   ${isCounting ? 'addCount(select(0u, lastEdge - firstEdge, lastEdge > firstEdge));' : ''}
   for (var edgeIndex = firstEdge; edgeIndex < lastEdge; edgeIndex++) {
     let targetCsrNode = neighbors[neighborsOffset + edgeIndex];
-    let weight = weights[weightsOffset + edgeIndex];
-    if (targetCsrNode >= NODE_COUNT || !(weight >= 0.0)) { continue; }
+    let weightBits = bitcast<u32>(weights[weightsOffset + edgeIndex]);
+    if (targetCsrNode >= NODE_COUNT || !isPassableWeight(weightBits)) { continue; }
+    let weight = bitcast<f32>(weightBits);
     let targetNode = laneBase + targetCsrNode;
     let candidate = sourceCost + weight;
     ${props.hasCostLimit ? 'if (candidate > costLimitValue) { continue; }' : ''}
@@ -524,6 +532,7 @@ export function createReachabilityPredecessorsNode<Parameters>(
     bindings,
     invocationCount: props.nodeCount,
     declarations: `${REACHABILITY_WGSL_CONSTANTS}
+${REACHABILITY_PASSABLE_WEIGHT_WGSL}
 const NODE_COUNT: u32 = ${props.nodeCount}u;
 const EDGE_COUNT: u32 = ${csr.neighbors.length}u;`,
     body: `let sourceCost = costs[costsOffset + index];
@@ -533,8 +542,9 @@ const EDGE_COUNT: u32 = ${csr.neighbors.length}u;`,
   let lastEdge = min(offsets[offsetsOffset + index + 1u], EDGE_COUNT);
   for (var edgeIndex = firstEdge; edgeIndex < lastEdge; edgeIndex++) {
     let targetNode = neighbors[neighborsOffset + edgeIndex];
-    let weight = weights[weightsOffset + edgeIndex];
-    if (targetNode >= NODE_COUNT || !(weight >= 0.0)) { continue; }
+    let weightBits = bitcast<u32>(weights[weightsOffset + edgeIndex]);
+    if (targetNode >= NODE_COUNT || !isPassableWeight(weightBits)) { continue; }
+    let weight = bitcast<f32>(weightBits);
     let targetCost = costs[costsOffset + targetNode];
     if (bitcast<u32>(targetCost) >= INFINITY_BITS || sourceCost + weight != targetCost) { continue; }
     ${props.labels ? 'if (labels[labelsOffset + index] != labels[labelsOffset + targetNode]) { continue; }' : ''}
@@ -633,6 +643,7 @@ function getTieEdgeSource(
       : `levels[levelsOffset + NODE_COUNT + ${node}]`;
   return /* wgsl */ `
 ${REACHABILITY_WGSL_CONSTANTS}
+${REACHABILITY_PASSABLE_WEIGHT_WGSL}
 const NODE_COUNT: u32 = ${tie.costs.length}u;
 const EDGE_COUNT: u32 = ${edgeCount}u;
 
@@ -647,7 +658,7 @@ fn isTieEdge(sourceNode: u32, targetNode: u32, edgeIndex: u32) -> bool {
   };
   if ((sourceBits & 0x7fffffffu) >= INFINITY_BITS ||
       (targetBits & 0x7fffffffu) >= INFINITY_BITS ||
-      (weightBits & 0x7fffffffu) >= INFINITY_BITS) { return false; }
+      !isPassableWeight(weightBits)) { return false; }
   let sourceCost = bitcast<f32>(sourceBits);
   let targetCost = bitcast<f32>(targetBits);
   let weight = bitcast<f32>(weightBits);
@@ -659,7 +670,7 @@ fn isTieEdge(sourceNode: u32, targetNode: u32, edgeIndex: u32) -> bool {
   }`
       : ''
   }
-  return weight >= 0.0 && sourceCost == targetCost && sourceCost + weight == targetCost;
+  return sourceCost == targetCost && sourceCost + weight == targetCost;
 }
 
 fn hasTieOutEdge(node: u32) -> bool {
@@ -994,6 +1005,7 @@ export function createReachabilityPredecessorEdgesNode<Parameters>(
     operation: 'GPUNetworkReachability',
     variant: 'predecessor-edges',
     invocationCount: props.predecessors.length,
+    declarations: REACHABILITY_PASSABLE_WEIGHT_WGSL,
     bindings: [
       {name: 'parents', view: props.predecessors, type: 'u32', access: 'read'},
       {name: 'offsets', view: props.topology.offsets, type: 'u32', access: 'read'},
@@ -1007,8 +1019,7 @@ export function createReachabilityPredecessorEdgesNode<Parameters>(
       if (head >= ${props.predecessors.length}u || parents[parentsOffset + head] != index) { continue; }
       let weightBits = bitcast<u32>(weights[weightsOffset + edge]);
       let bits = weightBits & 0x7fffffffu;
-      // Permit either signed zero; reject every other negative word before any float comparison.
-      if (weightBits < 0x7f800000u || bits == 0u) {
+      if (isPassableWeight(weightBits)) {
         let selected = edges[edgesOffset + head];
         if (selected == 0xffffffffu) { edges[edgesOffset + head] = edge; }
         else if (bits < (bitcast<u32>(weights[weightsOffset + selected]) & 0x7fffffffu)) { edges[edgesOffset + head] = edge; }

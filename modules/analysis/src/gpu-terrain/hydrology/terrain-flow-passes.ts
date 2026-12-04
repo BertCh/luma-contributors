@@ -277,7 +277,6 @@ function createTerrainFlowTourAccumulationNodes<Parameters>(
   const tour = createTerrainFlowEulerTourNodes<Parameters>(graph, {
     id: `${props.id}-accumulate`,
     operation: OPERATION,
-    contributorId: props.id,
     width: props.width,
     height: props.height,
     declarations: `fn getTourParent(cell: u32) -> u32 { return receivers[receiversOffset + cell]; }`,

@@ -105,12 +105,13 @@ export function createResidentChartPopoverFactory(
               getRevision={getRevision}
               subscribe={options.subscribe}
               compare={
-                primaryData instanceof ResidentHoverIdentity && pin &&
+                primaryData instanceof ResidentHoverIdentity &&
+                pin &&
                 primaryData.sourceRowIndex === pin.sourceRowIndex
                   ? {
                       pin,
                       type:
-                        props.layerHoverProp.compareType === 'relative' ? 'relative' : 'absolute'
+                        props.layerHoverProp?.compareType === 'relative' ? 'relative' : 'absolute'
                     }
                   : undefined
               }
@@ -210,7 +211,11 @@ export function ResidentChartCard({
     (listener: () => void) => provider?.subscribe(listener) ?? (() => {}),
     [provider]
   );
-  const {response: current, viewAvailable, viewRevision} = useResidentPanelRequest({
+  const {
+    response: current,
+    viewAvailable,
+    viewRevision
+  } = useResidentPanelRequest({
     source: provider,
     subscribe,
     getRevision: () => provider?.getRevision() ?? '',

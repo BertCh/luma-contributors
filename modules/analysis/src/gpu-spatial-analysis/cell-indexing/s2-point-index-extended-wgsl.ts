@@ -40,12 +40,12 @@ fn cellIndexS2ExtendedCoordinate(ratio: vec2f, level: u32) -> u32 {
   let centered = div_fp64(fp64_scale_fp64(tripleRatio, -1), sum_fp64(root, one));
   let scaled = fp64_scale_fp64(centered, i32(level));
   // The high limb can be integral and differ from the nearest true integer by several cells.
-  // Round only the small residual, then compare against that integer in double-single. Either
-  // nearest integer works at a half-cell tie: subtract one exactly when the residual is negative.
+  // Subtract in integer-backed double-single so the backend cannot reassociate the low limb
+  // with the high limb and lose the correction before rounding it to the nearest integer.
   let coarse = i32(scaled.x);
-  let correction = round((scaled.x - f32(coarse)) + scaled.y);
-  let nearest = sum_fp64(vec2f(f32(coarse), 0.0), vec2f(correction, 0.0));
-  let difference = sub_fp64(scaled, nearest);
+  let residual = sub_fp64(scaled, vec2f(f32(coarse), 0.0));
+  let correction = round(residual.x);
+  let difference = sub_fp64(residual, vec2f(correction, 0.0));
   let tolerance = S2_POINT_INDEX_BOUNDARY_TOLERANCE * f32(1u << level);
   // The high limb of the subtraction rounds the edge residual to f32, as in the CPU guard.
   if (abs(difference.x) <= tolerance) {

@@ -87,50 +87,68 @@ it('checks signed affine interpolation, clamping, support and both position deri
   expect(interpolateVelocity(SIGNED_FIELD, 15, 14)).toEqual([21, -10]);
   expect(interpolateVelocity(SIGNED_FIELD, 16, 17)).toEqual([NaN, NaN]);
   expect(interpolateVelocity(SIGNED_FIELD, 11, 12)).toEqual([NaN, NaN]);
-  expect(interpolateVelocity({
-    ...SIGNED_FIELD,
-    validity: Uint32Array.of(1, 0, 1, 1, 1, 1)
-  }, 11, 18)).toEqual([NaN, NaN]);
+  expect(
+    interpolateVelocity(
+      {
+        ...SIGNED_FIELD,
+        validity: Uint32Array.of(1, 0, 1, 1, 1, 1)
+      },
+      11,
+      18
+    )
+  ).toEqual([NaN, NaN]);
   expect(differenceVelocity(PRODUCT_FIELD, 0.75, 1.125)).toEqual([0.625, 0, 0.25, 0]);
 });
 
 it('checks the inverse normal equation and the backtracking fixture by hand', () => {
   const observations = predictVelocities(AFFINE_FIELD, FIT_POSITIONS, FIT_DIRECTIONS, 0.5);
-  const loss = (parameter: number) => computeVectorLoss(
-    predictVelocities(AFFINE_FIELD, FIT_POSITIONS, FIT_DIRECTIONS, parameter),
-    observations
-  );
+  const loss = (parameter: number) =>
+    computeVectorLoss(
+      predictVelocities(AFFINE_FIELD, FIT_POSITIONS, FIT_DIRECTIONS, parameter),
+      observations
+    );
   expect(fitAffineLag(observations, 0, 1)).toBe(0.5);
   expect(fitAffineLag(observations, 0, 0.375)).toBe(0.375);
   expect(loss(0.25)).toBe(0.162109375);
   expect((loss(0.25 + 1 / 1024) - loss(0.25 - 1 / 1024)) * 512).toBe(-1.296875);
   expect(interpolateVelocity(PRODUCT_FIELD, 0.625, 0.625)).toEqual([1 / 64, 0]);
-  expect(computeVectorLoss(interpolateVelocity(PRODUCT_FIELD, 1.375, 1.375), [0.25, 0]))
-    .toBeGreaterThan(computeVectorLoss([1 / 64, 0], [0.25, 0]));
+  expect(
+    computeVectorLoss(interpolateVelocity(PRODUCT_FIELD, 1.375, 1.375), [0.25, 0])
+  ).toBeGreaterThan(computeVectorLoss([1 / 64, 0], [0.25, 0]));
   expect(interpolateVelocity(PRODUCT_FIELD, 1, 1)).toEqual([0.25, 0]);
 });
 
 it('packs signed placement in a local frame and refuses invalid packed fit arguments', () => {
   const fieldPlacement = {origin: [1e8 + 10, -1e8 + 20], cellSize: [2, -4]} as const;
   const sampling = {fieldPlacement, localOrigin: [1e8, -1e8] as const};
-  expect(getGPUDifferentiableFieldSamplingParameterValues(sampling))
-    .toEqual(Float32Array.of(10, 20, 2, -4));
+  expect(getGPUDifferentiableFieldSamplingParameterValues(sampling)).toEqual(
+    Float32Array.of(10, 20, 2, -4)
+  );
   const settings = {...sampling, initialParameter: 0.25, minimumParameter: 0, maximumParameter: 1};
-  expect(getGPUFlowParameterInverseParameterValues(settings))
-    .toEqual(Float32Array.of(10, 20, 2, -4, 0.25, 0, 1, 1e-5, 1e-12));
+  expect(getGPUFlowParameterInverseParameterValues(settings)).toEqual(
+    Float32Array.of(10, 20, 2, -4, 0.25, 0, 1, 1e-5, 1e-12)
+  );
   for (const [overrides, message] of [
     [{maximumParameter: 1e7}, 'maximumParameter must be a finite number in [-1000000, 1000000]'],
-    [{minimumParameter: 1 - 1e-9}, 'minimumParameter must be less than maximumParameter in float32'],
+    [
+      {minimumParameter: 1 - 1e-9},
+      'minimumParameter must be less than maximumParameter in float32'
+    ],
     [{initialParameter: 2}, 'initialParameter must be in [minimumParameter, maximumParameter]'],
     [{lossTolerance: NaN}, 'lossTolerance must be a finite number'],
     [{minimumSensitivity: 0}, 'minimumSensitivity must be a finite number']
   ] as const) {
-    expect(() => getGPUFlowParameterInverseParameterValues({...settings, ...overrides}))
-      .toThrow(`flow-parameter-inverse ${message}`);
+    expect(() => getGPUFlowParameterInverseParameterValues({...settings, ...overrides})).toThrow(
+      `flow-parameter-inverse ${message}`
+    );
   }
-  expect(() => getGPUDifferentiableFieldSamplingParameterValues({
-    fieldPlacement: {origin: [0, 0], cellSize: [1, 0]}
-  })).toThrow('differentiable-field-sampling fieldPlacement absolute cell height must be a finite number');
+  expect(() =>
+    getGPUDifferentiableFieldSamplingParameterValues({
+      fieldPlacement: {origin: [0, 0], cellSize: [1, 0]}
+    })
+  ).toThrow(
+    'differentiable-field-sampling fieldPlacement absolute cell height must be a finite number'
+  );
 });
 
 it('validates sampling shapes, context, formats and aliasing at construction', () => {
@@ -142,17 +160,29 @@ it('validates sampling shapes, context, formats and aliasing at construction', (
     const refusals: [Partial<GPUDifferentiableFieldSamplingProps>, string][] = [
       [{fieldWidth: 0}, 'fieldWidth must be an integer in [1, 65535]'],
       [{fieldHeight: 1.5}, 'fieldHeight must be an integer in [1, 65535]'],
-      [{fieldWidth: 65535, fieldHeight: 65535}, 'fieldWidth * fieldHeight must be an integer in [1, 16777216]'],
+      [
+        {fieldWidth: 65535, fieldHeight: 65535},
+        'fieldWidth * fieldHeight must be an integer in [1, 16777216]'
+      ],
       [{velocities: view('float32x2', 5)}, 'velocities must have 6 rows'],
       [{fieldValidity: view('uint32', 5)}, 'fieldValidity must have 6 rows'],
       [{positions: view('float32x2', 0)}, 'positions.length must be an integer in [1, 1048576]'],
       [{positions: wrongFormat}, 'positions must be packed, uint32-aligned float32x2 GPU data'],
       [{parameters: view('float32', 3)}, 'parameters must have 4 rows'],
-      [{spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'none'}}, 'does not support longitude-latitude coordinates'],
-      [{output: {...output, velocities: view('float32x2', 1)}}, 'output.velocities must have 2 rows'],
+      [
+        {spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'none'}},
+        'does not support longitude-latitude coordinates'
+      ],
+      [
+        {output: {...output, velocities: view('float32x2', 1)}},
+        'output.velocities must have 2 rows'
+      ],
       [{output: {...output, jacobians: view('float32x4', 1)}}, 'output.jacobians must have 2 rows'],
       [{output: {...output, validity: view('uint32', 1)}}, 'output.validity must have 2 rows'],
-      [{output: {...output, velocities: props.positions}}, 'output.velocities conflicts with positions']
+      [
+        {output: {...output, velocities: props.positions}},
+        'output.velocities conflicts with positions'
+      ]
     ];
     const before = getAuditResourceCounts({graph, device});
     for (const [overrides, message] of refusals) {
@@ -161,17 +191,25 @@ it('validates sampling shapes, context, formats and aliasing at construction', (
     expect(getAuditResourceCounts({graph, device})).toEqual(before);
 
     const wrongOutputFormat = view('uint32', 2) as unknown as GraphDataView<'float32x4'>;
-    expect(() => new GPUDifferentiableFieldSampling({
-      ...props,
-      output: {...output, jacobians: wrongOutputFormat}
-    })).toThrow('differentiable-field-sampling output.jacobians must be packed, uint32-aligned float32x4 GPU data');
+    expect(
+      () =>
+        new GPUDifferentiableFieldSampling({
+          ...props,
+          output: {...output, jacobians: wrongOutputFormat}
+        })
+    ).toThrow(
+      'differentiable-field-sampling output.jacobians must be packed, uint32-aligned float32x4 GPU data'
+    );
     const stridedPositions = graph.createDataView(props.velocities.buffer, {
       format: 'float32x2',
       length: 2,
       byteStride: 12
     });
-    expect(() => new GPUDifferentiableFieldSampling({...props, positions: stridedPositions}))
-      .toThrow('differentiable-field-sampling positions must be packed, uint32-aligned float32x2 GPU data');
+    expect(
+      () => new GPUDifferentiableFieldSampling({...props, positions: stridedPositions})
+    ).toThrow(
+      'differentiable-field-sampling positions must be packed, uint32-aligned float32x2 GPU data'
+    );
   } finally {
     device.destroy();
   }
@@ -191,34 +229,65 @@ it('validates inverse ports, refuses unsupported status and snapshots the graph 
       [{observedVelocities: view('float32x2', 1)}, 'observedVelocities must have 2 rows'],
       [{mask: view('uint32', 1)}, 'mask must have 2 rows'],
       [{parameters: view('float32', 8)}, 'parameters must have 9 rows'],
-      [{spatialContext: {coordinateSpace: 'planar', metric: 'none'}}, 'does not support the none metric'],
-      [{output: {...output, lossHistory: view('float32', 2)}}, 'output.lossHistory must have 3 rows'],
+      [
+        {spatialContext: {coordinateSpace: 'planar', metric: 'none'}},
+        'does not support the none metric'
+      ],
+      [
+        {output: {...output, lossHistory: view('float32', 2)}},
+        'output.lossHistory must have 3 rows'
+      ],
       [{output: {...output, validity: view('uint32', 2)}}, 'output.validity must have 1 rows'],
-      [{output: {...output, gradient: output.residual}}, 'aligned binding byte ranges must not overlap']
+      [
+        {output: {...output, gradient: output.residual}},
+        'aligned binding byte ranges must not overlap'
+      ]
     ];
     for (const [overrides, message] of refusals) {
       expect(() => new GPUFlowParameterInverse({...props, ...overrides})).toThrow(message);
     }
     for (const name of ['fittedParameter', 'gradient', 'residual', 'sensitivity'] as const) {
-      expect(() => new GPUFlowParameterInverse({
-        ...props, output: {...output, [name]: view('float32', 2)}
-      })).toThrow(`flow-parameter-inverse output.${name} must have 1 rows`);
+      expect(
+        () =>
+          new GPUFlowParameterInverse({
+            ...props,
+            output: {...output, [name]: view('float32', 2)}
+          })
+      ).toThrow(`flow-parameter-inverse output.${name} must have 1 rows`);
     }
     for (const name of Object.keys(output.status)) {
-      expect(() => new GPUFlowParameterInverse({
-        ...props, output: {...output, status: {...output.status, [name]: view('uint32', 2)}}
-      })).toThrow(`flow-parameter-inverse output.status.${name} must have 1 rows`);
+      expect(
+        () =>
+          new GPUFlowParameterInverse({
+            ...props,
+            output: {...output, status: {...output.status, [name]: view('uint32', 2)}}
+          })
+      ).toThrow(`flow-parameter-inverse output.status.${name} must have 1 rows`);
     }
     const unsupported = {...output.status, complete: view('uint32', 1)};
-    expect(() => new GPUFlowParameterInverse({
-      ...props, output: {...output, status: unsupported}
-    })).toThrow('flow-parameter-inverse output.status.complete has no writer');
-    expect(() => new GPUFlowParameterInverse({
-      ...props, output: {...output, validity: view('float32', 1) as unknown as GraphDataView<'uint32'>}
-    })).toThrow('flow-parameter-inverse output.validity must be packed, uint32-aligned uint32 GPU data');
-    expect(() => new GPUFlowParameterInverse({
-      ...props, mask: props.parameters as unknown as GraphDataView<'uint32'>
-    })).toThrow('flow-parameter-inverse mask must be packed, uint32-aligned uint32 GPU data');
+    expect(
+      () =>
+        new GPUFlowParameterInverse({
+          ...props,
+          output: {...output, status: unsupported}
+        })
+    ).toThrow('flow-parameter-inverse output.status.complete has no writer');
+    expect(
+      () =>
+        new GPUFlowParameterInverse({
+          ...props,
+          output: {...output, validity: view('float32', 1) as unknown as GraphDataView<'uint32'>}
+        })
+    ).toThrow(
+      'flow-parameter-inverse output.validity must be packed, uint32-aligned uint32 GPU data'
+    );
+    expect(
+      () =>
+        new GPUFlowParameterInverse({
+          ...props,
+          mask: props.parameters as unknown as GraphDataView<'uint32'>
+        })
+    ).toThrow('flow-parameter-inverse mask must be packed, uint32-aligned uint32 GPU data');
     const initialHistory = output.lossHistory;
     const initialCount = output.status.iterationCount;
     const contributor = new GPUFlowParameterInverse(props);
@@ -237,12 +306,16 @@ it('validates inverse ports, refuses unsupported status and snapshots the graph 
     expect(prediction?.body).toContain('let forward = sampleField(position, extent);');
     expect(prediction?.body).toContain('getLagDerivative(local, extent.zw, direction, -1.0)');
     expect(prediction?.body).toContain('getLagDerivative(local, extent.zw, direction, 1.0)');
-    const contribution = getWGSLKernelNodeRecord(graph, 'flow-parameter-inverse-iteration-0-contribute');
+    const contribution = getWGSLKernelNodeRecord(
+      graph,
+      'flow-parameter-inverse-iteration-0-contribute'
+    );
     expect(contribution?.body).toContain('dot(predicted - accepted, error + acceptedError)');
     for (let iteration = 0; iteration <= 2; iteration++) {
       for (const suffix of ['predict', 'contribute', 'sum', 'accept-and-arm']) {
-        expect(nodes.find(node => node.id.endsWith(`iteration-${iteration}-${suffix}`))?.condition)
-          .toMatchObject({source: 'gpu', mode: 'indirect'});
+        expect(
+          nodes.find(node => node.id.endsWith(`iteration-${iteration}-${suffix}`))?.condition
+        ).toMatchObject({source: 'gpu', mode: 'indirect'});
       }
     }
     const initial = nodes.find(node => node.id.endsWith('iteration-0-accept-and-arm'));
@@ -263,8 +336,16 @@ it('accepts a planar Lambert equal-area frame for both position readers', () => 
   const {view, device} = createKernelAuditContext('flow-sampling-lambert-frame');
   try {
     const frame = createGPULocalSpatialFrame({kind: 'lambert-equal-area', origin: [10, 20]});
-    const spatialContext = {coordinateSpace: 'planar', metric: 'native', units: 'meters', frame} as const;
-    const sampler = new GPUDifferentiableFieldSampling({...createSamplingProps(view), spatialContext});
+    const spatialContext = {
+      coordinateSpace: 'planar',
+      metric: 'native',
+      units: 'meters',
+      frame
+    } as const;
+    const sampler = new GPUDifferentiableFieldSampling({
+      ...createSamplingProps(view),
+      spatialContext
+    });
     const inverse = new GPUFlowParameterInverse({...createInverseProps(view), spatialContext});
     expect(sampler.props.spatialContext).toEqual(spatialContext);
     expect(inverse.props.spatialContext).toEqual(spatialContext);
@@ -278,21 +359,33 @@ it('names missing output records before inspecting any output fields', () => {
   try {
     const {output: samplingOutput, ...samplingWithoutOutput} = createSamplingProps(view);
     const {output: inverseOutput, ...inverseWithoutOutput} = createInverseProps(view);
-    expect(() => new GPUDifferentiableFieldSampling(
-      samplingWithoutOutput as GPUDifferentiableFieldSamplingProps
-    )).toThrow('differentiable-field-sampling output must be a map of caller-owned graph views');
-    expect(() => new GPUDifferentiableFieldSampling({
-      ...samplingWithoutOutput, output: {...samplingOutput, validity: undefined}
-    } as unknown as GPUDifferentiableFieldSamplingProps))
-      .toThrow('differentiable-field-sampling output.validity must be one packed view');
-    expect(() => new GPUFlowParameterInverse(inverseWithoutOutput as GPUFlowParameterInverseProps))
-      .toThrow('flow-parameter-inverse output must be a map of caller-owned graph views');
-    const inverseWithoutStatus: Partial<GPUFlowParameterInverseProps['output']> = {...inverseOutput};
+    expect(
+      () =>
+        new GPUDifferentiableFieldSampling(
+          samplingWithoutOutput as GPUDifferentiableFieldSamplingProps
+        )
+    ).toThrow('differentiable-field-sampling output must be a map of caller-owned graph views');
+    expect(
+      () =>
+        new GPUDifferentiableFieldSampling({
+          ...samplingWithoutOutput,
+          output: {...samplingOutput, validity: undefined}
+        } as unknown as GPUDifferentiableFieldSamplingProps)
+    ).toThrow('differentiable-field-sampling output.validity must be one packed view');
+    expect(
+      () => new GPUFlowParameterInverse(inverseWithoutOutput as GPUFlowParameterInverseProps)
+    ).toThrow('flow-parameter-inverse output must be a map of caller-owned graph views');
+    const inverseWithoutStatus: Partial<GPUFlowParameterInverseProps['output']> = {
+      ...inverseOutput
+    };
     delete inverseWithoutStatus.status;
-    expect(() => new GPUFlowParameterInverse({
-      ...inverseWithoutOutput, output: inverseWithoutStatus
-    } as GPUFlowParameterInverseProps))
-      .toThrow('flow-parameter-inverse output.status must be a map of named scalar views');
+    expect(
+      () =>
+        new GPUFlowParameterInverse({
+          ...inverseWithoutOutput,
+          output: inverseWithoutStatus
+        } as GPUFlowParameterInverseProps)
+    ).toThrow('flow-parameter-inverse output.status must be a map of named scalar views');
   } finally {
     device.destroy();
   }
@@ -304,8 +397,9 @@ it('requires all declared views to belong to the command graph before reserving 
   try {
     const fit = new GPUFlowParameterInverse(createInverseProps(owner.view));
     const before = getAuditResourceCounts(other);
-    expect(() => fit.getCommandNodes(other.graph))
-      .toThrow('flow-parameter-inverse views must belong to the target graph');
+    expect(() => fit.getCommandNodes(other.graph)).toThrow(
+      'flow-parameter-inverse views must belong to the target graph'
+    );
     expect(getAuditResourceCounts(other)).toEqual(before);
   } finally {
     owner.device.destroy();

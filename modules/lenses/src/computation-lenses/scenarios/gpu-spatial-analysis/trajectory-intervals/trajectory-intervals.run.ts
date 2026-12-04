@@ -93,7 +93,11 @@ async function buildCrossing(
     capture(name, view, {role: 'intermediate', keySpace: 'status', meaning});
 
   try {
-    const positions = upload('positions', Float32Array.from(options.positions ?? POSITIONS), 'float32x2');
+    const positions = upload(
+      'positions',
+      Float32Array.from(options.positions ?? POSITIONS),
+      'float32x2'
+    );
     const trackOffsets = upload('trackOffsets', Uint32Array.from(TRACK_OFFSETS), 'uint32');
     const timestampWords = getInt64TimeWords(
       BigInt64Array.from(RELATIVE_SECONDS, second => TIME_WORD_ORIGIN + BigInt(second))
@@ -121,50 +125,121 @@ async function buildCrossing(
       spatialContext: SPATIAL_CONTEXT,
       temporalContext: TEMPORAL_CONTEXT
     };
-    capture('positions', positions, {role: 'input', keySpace: 'fix', meaning: 'Planar positions in metres'});
+    capture('positions', positions, {
+      role: 'input',
+      keySpace: 'fix',
+      meaning: 'Planar positions in metres'
+    });
     capture('timestamps', timestamps, {
-      role: 'input', keySpace: 'fix', meaning: 'Int64 Unix seconds in low, high word order'
+      role: 'input',
+      keySpace: 'fix',
+      meaning: 'Int64 Unix seconds in low, high word order'
     });
     capture('trackOffsets', trackOffsets, {
-      role: 'input', keySpace: 'trackOffset', meaning: 'Track starts followed by the terminal fix offset'
+      role: 'input',
+      keySpace: 'trackOffset',
+      meaning: 'Track starts followed by the terminal fix offset'
     });
 
     if (encounters) {
       const distance = upload('distance', Float32Array.of(encounterSettings.distance), 'float32');
-      capture('distance', distance, {role: 'input', keySpace: 'distance', meaning: 'Encounter distance in metres'});
+      capture('distance', distance, {
+        role: 'input',
+        keySpace: 'distance',
+        meaning: 'Encounter distance in metres'
+      });
       const {pairs, status} = await runEncounterExample(graph, tracks, distance, {
         ...encounterSettings,
         pairCapacity: PAIR_CAPACITY
       });
       const capturePair = (name: string, view: GraphDataView, meaning: string) =>
-        capture(name, view, {role: 'output', keySpace: 'pair', meaning: `${meaning}. Rows past pairCount are unused.`});
+        capture(name, view, {
+          role: 'output',
+          keySpace: 'pair',
+          meaning: `${meaning}. Rows past pairCount are unused.`
+        });
       capturePair('pairTracks', pairs.ids, 'Lower track row');
       capturePair('pairPartners', pairs.partners, 'Higher track row');
-      capturePair('firstTimes', pairs.firstTimes, 'First time in range, in seconds since the lower track began');
-      capturePair('closestTimes', pairs.closestTimes, 'Earliest closest time, in seconds since the lower track began');
-      capturePair('durations', pairs.durations, 'Total seconds in range across all encounters of the pair');
+      capturePair(
+        'firstTimes',
+        pairs.firstTimes,
+        'First time in range, in seconds since the lower track began'
+      );
+      capturePair(
+        'closestTimes',
+        pairs.closestTimes,
+        'Earliest closest time, in seconds since the lower track began'
+      );
+      capturePair(
+        'durations',
+        pairs.durations,
+        'Total seconds in range across all encounters of the pair'
+      );
       capturePair('minimumDistances', pairs.minimumDistances, 'Minimum separation in metres');
       captureStatus('pairCount', pairs.status.count, 'Number of published pairs');
-      captureStatus('pairRequiredCount', pairs.status.requiredCount, 'Pairs required before truncation');
+      captureStatus(
+        'pairRequiredCount',
+        pairs.status.requiredCount,
+        'Pairs required before truncation'
+      );
       captureStatus('pairOverflow', pairs.status.overflow, 'Pair output capacity loss');
       captureStatus('entryOverflow', status.entryOverflow, 'Space-time grid entry loss');
       captureStatus('hitOverflow', status.hitOverflow, 'Segment-pair hit loss');
       captureStatus('candidateOverflow', status.candidateOverflow, 'Combined candidate-stage loss');
     } else {
       const radius = upload('radius', Float32Array.of(recursionSettings.radius), 'float32');
-      capture('radius', radius, {role: 'input', keySpace: 'radius', meaning: 'Disc radius in metres'});
-      const output = await runRecursionExample(graph, tracks, radius, recursionSettings.maximumTrackSegments);
+      capture('radius', radius, {
+        role: 'input',
+        keySpace: 'radius',
+        meaning: 'Disc radius in metres'
+      });
+      const output = await runRecursionExample(
+        graph,
+        tracks,
+        radius,
+        recursionSettings.maximumTrackSegments
+      );
       const captureFix = (name: string, view: GraphDataView, meaning: string) =>
         capture(name, view, {role: 'output', keySpace: 'fix', meaning});
-      captureFix('revisits', output.revisits, 'Visit count excluding the visit containing this fix');
-      captureFix('firstPassageTimes', output.firstPassageTimes, 'Seconds from the fix to the first exit or the track end');
-      captureFix('firstPassageCensored', output.firstPassageCensored, 'One when no forward exit was observed');
-      captureFix('residenceTimes', output.residenceTimes, 'Seconds in the disc over the whole track');
-      captureStatus('candidateOverflow', output.status.candidateOverflow, 'A track exceeded the segment window');
+      captureFix(
+        'revisits',
+        output.revisits,
+        'Visit count excluding the visit containing this fix'
+      );
+      captureFix(
+        'firstPassageTimes',
+        output.firstPassageTimes,
+        'Seconds from the fix to the first exit or the track end'
+      );
+      captureFix(
+        'firstPassageCensored',
+        output.firstPassageCensored,
+        'One when no forward exit was observed'
+      );
+      captureFix(
+        'residenceTimes',
+        output.residenceTimes,
+        'Seconds in the disc over the whole track'
+      );
+      captureStatus(
+        'candidateOverflow',
+        output.status.candidateOverflow,
+        'A track exceeded the segment window'
+      );
     }
 
-    const fixSpace = {id: 'fix', label: 'Track fix', size: positions.length, indexSpace: '1d'} as const;
-    const pairSpace = {id: 'pair', label: 'Track pair', size: PAIR_CAPACITY, indexSpace: '1d'} as const;
+    const fixSpace = {
+      id: 'fix',
+      label: 'Track fix',
+      size: positions.length,
+      indexSpace: '1d'
+    } as const;
+    const pairSpace = {
+      id: 'pair',
+      label: 'Track pair',
+      size: PAIR_CAPACITY,
+      indexSpace: '1d'
+    } as const;
     const datumSpace = encounters ? pairSpace : fixSpace;
     const props: SpatialScenarioRun = {
       id,
@@ -177,12 +252,25 @@ async function buildCrossing(
       datasetVersion: options.datasetVersion ?? CROSSING_DATASET.id,
       seed: 0,
       axes: {
-        axes: [{id: 'entity', label: datumSpace.label, kind: 'data', keySpace: datumSpace.id, size: datumSpace.size}],
+        axes: [
+          {
+            id: 'entity',
+            label: datumSpace.label,
+            kind: 'data',
+            keySpace: datumSpace.id,
+            size: datumSpace.size
+          }
+        ],
         keySpaces: [
           ...(encounters ? [pairSpace] : []),
           fixSpace,
           {id: 'trackOffset', label: 'Track boundary', size: trackOffsets.length, indexSpace: '1d'},
-          {id: encounters ? 'distance' : 'radius', label: 'Distance in metres', size: 1, indexSpace: '1d'},
+          {
+            id: encounters ? 'distance' : 'radius',
+            label: 'Distance in metres',
+            size: 1,
+            indexSpace: '1d'
+          },
           {id: 'status', label: 'Status scalar', size: 1, indexSpace: '1d'}
         ]
       },
@@ -214,14 +302,17 @@ export function createCrossingScenario(
       const {props, destroy} = await buildCrossing(device, kind, options);
       try {
         const record = await runSpatialScenario(props);
-        const lossFlags = kind === 'encounters'
-          ? ['pairOverflow', 'entryOverflow', 'hitOverflow', 'candidateOverflow']
-          : ['candidateOverflow'];
+        const lossFlags =
+          kind === 'encounters'
+            ? ['pairOverflow', 'entryOverflow', 'hitOverflow', 'candidateOverflow']
+            : ['candidateOverflow'];
         for (const name of lossFlags) {
           const capture = record.captures?.snapshots.find(snapshot => snapshot.name === name);
           validateRequirement(
             props.id,
-            capture?.elementType === 'u32' && capture.values.length === 1 && capture.values[0] === 0,
+            capture?.elementType === 'u32' &&
+              capture.values.length === 1 &&
+              capture.values[0] === 0,
             `${name} must be a zero uint32 word to publish a complete trajectory result`
           );
         }
@@ -238,7 +329,10 @@ export function createCrossingScenario(
         try {
           const compiled = await graph.compileAsync();
           try {
-            const description = describeGPUCommandGraph(compiled, {graph, sourceText: LENS_RECORD_SOURCE_TEXT});
+            const description = describeGPUCommandGraph(compiled, {
+              graph,
+              sourceText: LENS_RECORD_SOURCE_TEXT
+            });
             const record = createGPUComputationRecord({
               id,
               adapter: getGPUComputationAdapter(device),
@@ -253,7 +347,9 @@ export function createCrossingScenario(
                 'tex' in entry.formula ? [entry.formula] : []
               ),
               choices: [
-                ...entry.choices.map(template => createSpatialChoice(template, props.choices[template.name])),
+                ...entry.choices.map(template =>
+                  createSpatialChoice(template, props.choices[template.name])
+                ),
                 ...Object.entries(metadata ?? {}).map(([name, value]) =>
                   createSpatialChoice({name, stage: 'presentation', sweepable: false}, value)
                 )

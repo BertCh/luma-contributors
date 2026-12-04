@@ -37,9 +37,9 @@ export type GTWRPredictionScene = ReturnType<typeof makeGTWRPredictionScene>;
 
 function makeCoincidentScene(
   predictorCount: number,
-  predictors: Float32Array,
-  response: Float32Array,
-  queryPredictors: Float32Array
+  predictors: Float32Array<ArrayBuffer>,
+  response: Float32Array<ArrayBuffer>,
+  queryPredictors: Float32Array<ArrayBuffer>
 ): GTWRPredictionScene {
   const rowCount = response.length;
   const queryCount = queryPredictors.length / predictorCount;
@@ -110,7 +110,12 @@ export function makeGTWRPredictionReviewCases() {
       expected: [NaN]
     },
     {name: '4000 collinear predictor pairs', scene: deficient, settings: gaussian, expected: [NaN]},
-    {name: 'small response after large values', scene: largeResponse, settings: gaussian, expected: [1]},
+    {
+      name: 'small response after large values',
+      scene: largeResponse,
+      settings: gaussian,
+      expected: [1]
+    },
     {
       name: 'small response before large values',
       scene: {
@@ -121,7 +126,12 @@ export function makeGTWRPredictionReviewCases() {
       settings: gaussian,
       expected: [1]
     },
-    {name: 'negligible remote predictor first', scene: remoteLeverage, settings: gaussian, expected: [2]},
+    {
+      name: 'negligible remote predictor first',
+      scene: remoteLeverage,
+      settings: gaussian,
+      expected: [2]
+    },
     {
       name: 'negligible remote predictor last',
       scene: {

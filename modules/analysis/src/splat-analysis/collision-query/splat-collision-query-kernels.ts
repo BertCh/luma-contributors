@@ -38,7 +38,10 @@ fn isCollisionParametersValid(sigmaWord: u32, capWord: u32) -> bool {
 `;
 
 /** Reads the packed preparation output without converting the original centre and radius words. @internal */
-export function getShapeReaders(name: 'Query' | 'Splat', binding: 'preparedQueries' | 'preparedScene') {
+export function getShapeReaders(
+  name: 'Query' | 'Splat',
+  binding: 'preparedQueries' | 'preparedScene'
+) {
   return /* wgsl */ `
     fn read${name}Group(base: u32) -> vec4u {
       return vec4u(${binding}[base], ${binding}[base + 1u], ${binding}[base + 2u], ${binding}[base + 3u]);

@@ -22,7 +22,11 @@ import {
   FLOAT_WINDOW_RESIDENT_CAPACITY,
   FLOAT_WINDOW_SQUARE_OVERFLOW_RESET
 } from './streaming-window-float-fixture';
-import {getFloatBits, replayFloatWindows, type FloatWindowFrame} from './streaming-window-float-oracle';
+import {
+  getFloatBits,
+  replayFloatWindows,
+  type FloatWindowFrame
+} from './streaming-window-float-oracle';
 
 const PADDING_WORD = 0x85ab75de;
 const STALE_WORD = 0xccbadbad;
@@ -128,38 +132,40 @@ async function checkReplay(
     const statusValidity = allocate('status-validity', 'uint32', 1);
     const sumOverflow = allocate('sum-overflow', 'uint32', 1);
     const invalidCount = allocate('invalid-count', 'uint32', 1);
-    graph.add(new GPUStreamingWindowAggregation({
-      groupCount,
-      batchRowCapacity,
-      residentRowCapacity,
-      temporalContext: {
-        encoding: 'int64-words',
-        unit: 'nanosecond',
-        epoch: 'unix',
-        axis: {kind: 'irregular'}
-      },
-      timestamps: timestamps.view,
-      values: values.view,
-      mask: mask?.view,
-      batchRowCounts: batchCounts.view,
-      parameters: parameters.view,
-      state: {rows: rows.view, summary: summary.view, window: window.view},
-      output: {
-        count: count.view,
-        sum: sum.view,
-        sumOfSquares: sumOfSquares.view,
-        minimum: minimum.view,
-        maximum: maximum.view,
-        validity: validity.view,
-        status: {
-          complete: complete.view,
-          candidateOverflow: candidateOverflow.view,
-          validity: statusValidity.view,
-          sumOverflow: sumOverflow.view,
-          invalidCount: invalidCount.view
+    graph.add(
+      new GPUStreamingWindowAggregation({
+        groupCount,
+        batchRowCapacity,
+        residentRowCapacity,
+        temporalContext: {
+          encoding: 'int64-words',
+          unit: 'nanosecond',
+          epoch: 'unix',
+          axis: {kind: 'irregular'}
+        },
+        timestamps: timestamps.view,
+        values: values.view,
+        mask: mask?.view,
+        batchRowCounts: batchCounts.view,
+        parameters: parameters.view,
+        state: {rows: rows.view, summary: summary.view, window: window.view},
+        output: {
+          count: count.view,
+          sum: sum.view,
+          sumOfSquares: sumOfSquares.view,
+          minimum: minimum.view,
+          maximum: maximum.view,
+          validity: validity.view,
+          status: {
+            complete: complete.view,
+            candidateOverflow: candidateOverflow.view,
+            validity: statusValidity.view,
+            sumOverflow: sumOverflow.view,
+            invalidCount: invalidCount.view
+          }
         }
-      }
-    }));
+      })
+    );
 
     const statistics = {count, sum, sumOfSquares, minimum, maximum, validity} as const;
     const statuses = {
@@ -188,7 +194,8 @@ async function checkReplay(
         mask?.write(batch.mask);
         batchCounts.write(batch.counts);
         parameters.write(batch.parameters);
-        for (const port of [...Object.values(statistics), ...Object.values(statuses)]) port.poison();
+        for (const port of [...Object.values(statistics), ...Object.values(statuses)])
+          port.poison();
         submitGraph(device, compiled);
 
         const expectedFrame = expected[frameIndex];

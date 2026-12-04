@@ -178,11 +178,15 @@ fn readTile(cell: vec2<u32>) -> ClearanceTile {
     boundedValue(corners.y, -MAXIMUM_MAGNITUDE, MAXIMUM_MAGNITUDE) &&
     boundedValue(corners.z, -MAXIMUM_MAGNITUDE, MAXIMUM_MAGNITUDE) &&
     boundedValue(corners.w, -MAXIMUM_MAGNITUDE, MAXIMUM_MAGNITUDE)
-    ${hasValidity ? `&&
+    ${
+      hasValidity
+        ? `&&
     clearanceValidity[clearanceValidityOffset + offsets.x] != 0u &&
     clearanceValidity[clearanceValidityOffset + offsets.y] != 0u &&
     clearanceValidity[clearanceValidityOffset + offsets.z] != 0u &&
-    clearanceValidity[clearanceValidityOffset + offsets.w] != 0u` : ''};
+    clearanceValidity[clearanceValidityOffset + offsets.w] != 0u`
+        : ''
+    };
   return ClearanceTile(corners, usable);
 }
 fn interpolateClearance(corners: vec4<f32>, fraction: vec2<f32>) -> f32 {

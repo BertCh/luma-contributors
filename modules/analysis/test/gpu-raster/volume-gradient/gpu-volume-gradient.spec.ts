@@ -37,20 +37,26 @@ function attachVolumeGradient(
   const sourceValidity = sourceFlags && fixture.view('uint32', sourceFlags, INPUT_VALIDITY_OFFSET);
   const parameters = runtimeSpacing && fixture.view('float32', runtimeSpacing, SPACING_OFFSET);
   const gradient = fixture.view(
-    'float32x3', new Float32Array(3 * samples.length).fill(SENTINEL), GRADIENT_OFFSET
+    'float32x3',
+    new Float32Array(3 * samples.length).fill(SENTINEL),
+    GRADIENT_OFFSET
   );
   const validity = fixture.view(
-    'uint32', new Uint32Array(samples.length).fill(SENTINEL), OUTPUT_VALIDITY_OFFSET
+    'uint32',
+    new Uint32Array(samples.length).fill(SENTINEL),
+    OUTPUT_VALIDITY_OFFSET
   );
   const complete = fixture.view('uint32', Uint32Array.of(SENTINEL), STATUS_OFFSET);
-  fixture.graph.add(new GPUVolumeGradient({
-    grid,
-    boundary,
-    values: values.view,
-    validity: sourceValidity?.view,
-    parameters: parameters?.view,
-    output: {gradient: gradient.view, validity: validity.view, status: {complete: complete.view}}
-  }));
+  fixture.graph.add(
+    new GPUVolumeGradient({
+      grid,
+      boundary,
+      values: values.view,
+      validity: sourceValidity?.view,
+      parameters: parameters?.view,
+      output: {gradient: gradient.view, validity: validity.view, status: {complete: complete.view}}
+    })
+  );
   return {values, sourceValidity, parameters, gradient, validity, complete};
 }
 
@@ -71,7 +77,8 @@ async function expectVolumeGradient(
       expect(Number.isNaN(gradient[index]), `missing gradient word ${index}`).toBe(true);
     } else {
       expect(
-        Number.isFinite(gradient[index]) && Math.abs(gradient[index] - component) <= GRADIENT_TOLERANCE,
+        Number.isFinite(gradient[index]) &&
+          Math.abs(gradient[index] - component) <= GRADIENT_TOLERANCE,
         `gradient word ${index} (${gradient[index]}) vs ${component}, ${GRADIENT_TOLERANCE} absolute`
       ).toBe(true);
     }
@@ -85,12 +92,19 @@ it('replays a plane and a cross-term quadratic on a non-cubic grid with physical
   const fixture = makeSpatialFixture(device);
   try {
     const grid = {dimensions: [5, 4, 6], spacing: [2, 3, 0.5]} as const;
-    const plane = sampleVolumeGradientField(grid, (horizontal, vertical, depth) =>
-      2 * horizontal - 3 * vertical + 5 * depth + 11
+    const plane = sampleVolumeGradientField(
+      grid,
+      (horizontal, vertical, depth) => 2 * horizontal - 3 * vertical + 5 * depth + 11
     );
-    const quadratic = sampleVolumeGradientField(grid, (horizontal, vertical, depth) =>
-      2 * horizontal ** 2 + 3 * horizontal * vertical - 0.5 * vertical ** 2 +
-      0.5 * depth ** 2 - 2 * horizontal * depth + 7 * depth
+    const quadratic = sampleVolumeGradientField(
+      grid,
+      (horizontal, vertical, depth) =>
+        2 * horizontal ** 2 +
+        3 * horizontal * vertical -
+        0.5 * vertical ** 2 +
+        0.5 * depth ** 2 -
+        2 * horizontal * depth +
+        7 * depth
     );
     const result = attachVolumeGradient(fixture, grid, 'one-sided', plane);
     await fixture.run();
@@ -99,15 +113,25 @@ it('replays a plane and a cross-term quadratic on a non-cubic grid with physical
     await expectVolumeGradient(result, planeReference);
     result.values.buffer.write(quadratic, FIELD_OFFSET);
     await fixture.run();
-    const quadraticGradient = await expectVolumeGradient(result,
+    const quadraticGradient = await expectVolumeGradient(
+      result,
       evaluateVolumeGradient({grid, values: quadratic, boundary: 'one-sided'})
     );
-    for (const [index, coordinate] of Array.from(iterateVolumeCoordinates(grid.dimensions)).entries()) {
-      const [horizontal, vertical, depth] = coordinate.map((value, axis) => value * grid.spacing[axis]);
-      const derivatives = [4 * horizontal + 3 * vertical - 2 * depth,
-        3 * horizontal - vertical, depth - 2 * horizontal + 7];
+    for (const [index, coordinate] of Array.from(
+      iterateVolumeCoordinates(grid.dimensions)
+    ).entries()) {
+      const [horizontal, vertical, depth] = coordinate.map(
+        (value, axis) => value * grid.spacing[axis]
+      );
+      const derivatives = [
+        4 * horizontal + 3 * vertical - 2 * depth,
+        3 * horizontal - vertical,
+        depth - 2 * horizontal + 7
+      ];
       for (const [axis, derivative] of derivatives.entries()) {
-        expect(Math.abs(quadraticGradient[3 * index + axis] - derivative)).toBeLessThan(GRADIENT_TOLERANCE);
+        expect(Math.abs(quadraticGradient[3 * index + axis] - derivative)).toBeLessThan(
+          GRADIENT_TOLERANCE
+        );
       }
     }
   } finally {
@@ -118,7 +142,11 @@ it('replays a plane and a cross-term quadratic on a non-cubic grid with physical
 it.each([
   {width: 4, value: 1000 + 2 ** -14, spacing: 2 ** -10},
   {width: 3, value: 2 ** 20, spacing: 3 * 2 ** -20}
-])('keeps a constant field flat with one-sided edges at width $width', async ({width, value, spacing}) => {
+])('keeps a constant field flat with one-sided edges at width $width', async ({
+  width,
+  value,
+  spacing
+}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = makeSpatialFixture(device);
@@ -144,15 +172,25 @@ it('propagates masked far and nonfinite neighbors, overwrites status, and preser
   try {
     // X uses local quadratic stencils, Y is singleton, and padded Z reuses luma.gl's stencil.
     const grid = {dimensions: [3, 1, 5], spacing: [2, 1, 0.5]} as const;
-    const values = sampleVolumeGradientField(grid, (horizontal, _vertical, depth) =>
-      horizontal ** 2 + 3 * horizontal * depth + 2 * depth ** 2 - depth
+    const values = sampleVolumeGradientField(
+      grid,
+      (horizontal, _vertical, depth) =>
+        horizontal ** 2 + 3 * horizontal * depth + 2 * depth ** 2 - depth
     );
     const validity = new Uint32Array(values.length).fill(7);
     const result = attachVolumeGradient(
-      fixture, grid, 'one-sided', values, validity, getGPUVolumeGradientParameterValues(grid.spacing)
+      fixture,
+      grid,
+      'one-sided',
+      values,
+      validity,
+      getGPUVolumeGradientParameterValues(grid.spacing)
     );
     await fixture.run();
-    await expectVolumeGradient(result, evaluateVolumeGradient({grid, values, validity, boundary: 'one-sided'}));
+    await expectVolumeGradient(
+      result,
+      evaluateVolumeGradient({grid, values, validity, boundary: 'one-sided'})
+    );
 
     const missing = values.slice();
     const sampleWords = new Uint32Array(missing.buffer);
@@ -163,16 +201,26 @@ it('propagates masked far and nonfinite neighbors, overwrites status, and preser
     result.values.buffer.write(sampleWords, FIELD_OFFSET);
     result.sourceValidity!.buffer.write(flags, INPUT_VALIDITY_OFFSET);
     await fixture.run();
-    const missingReference = evaluateVolumeGradient({grid, values: missing, validity: flags, boundary: 'one-sided'});
+    const missingReference = evaluateVolumeGradient({
+      grid,
+      values: missing,
+      validity: flags,
+      boundary: 'one-sided'
+    });
     expect(Array.from(missingReference.validity.slice(0, 3))).toEqual([1, 0, 0]);
     await expectVolumeGradient(result, missingReference);
     expect(await readIntegers(result.values.buffer, FIELD_OFFSET)).toEqual(Array.from(sampleWords));
-    expect(await readIntegers(result.sourceValidity!.buffer, INPUT_VALIDITY_OFFSET)).toEqual(Array.from(flags));
+    expect(await readIntegers(result.sourceValidity!.buffer, INPUT_VALIDITY_OFFSET)).toEqual(
+      Array.from(flags)
+    );
 
     const invalidGrid = {...grid, spacing: [2, 0, 0.5]} as const;
     result.parameters!.buffer.write(Float32Array.from(invalidGrid.spacing), SPACING_OFFSET);
     await fixture.run();
-    await expectVolumeGradient(result, evaluateVolumeGradient({grid: invalidGrid, values: missing, boundary: 'one-sided'}));
+    await expectVolumeGradient(
+      result,
+      evaluateVolumeGradient({grid: invalidGrid, values: missing, boundary: 'one-sided'})
+    );
 
     const changedGrid = {...grid, spacing: [1, 2, 2]} as const;
     const changedSpacing = getGPUVolumeGradientParameterValues(changedGrid.spacing);
@@ -180,11 +228,22 @@ it('propagates masked far and nonfinite neighbors, overwrites status, and preser
     result.values.buffer.write(values, FIELD_OFFSET);
     result.sourceValidity!.buffer.write(validity, INPUT_VALIDITY_OFFSET);
     await fixture.run();
-    await expectVolumeGradient(result, evaluateVolumeGradient({grid: changedGrid, values, validity, boundary: 'one-sided'}));
-    expect(await readFloats(result.parameters!.buffer, SPACING_OFFSET)).toEqual(Array.from(changedSpacing));
-    expect((await readIntegers(result.gradient.buffer)).slice(0, GRADIENT_OFFSET / 4)).toEqual([0, 0, 0, 0]);
-    expect((await readIntegers(result.validity.buffer)).slice(0, OUTPUT_VALIDITY_OFFSET / 4)).toEqual([0, 0]);
-    expect((await readIntegers(result.complete.buffer)).slice(0, STATUS_OFFSET / 4)).toEqual([0, 0, 0]);
+    await expectVolumeGradient(
+      result,
+      evaluateVolumeGradient({grid: changedGrid, values, validity, boundary: 'one-sided'})
+    );
+    expect(await readFloats(result.parameters!.buffer, SPACING_OFFSET)).toEqual(
+      Array.from(changedSpacing)
+    );
+    expect((await readIntegers(result.gradient.buffer)).slice(0, GRADIENT_OFFSET / 4)).toEqual([
+      0, 0, 0, 0
+    ]);
+    expect(
+      (await readIntegers(result.validity.buffer)).slice(0, OUTPUT_VALIDITY_OFFSET / 4)
+    ).toEqual([0, 0]);
+    expect((await readIntegers(result.complete.buffer)).slice(0, STATUS_OFFSET / 4)).toEqual([
+      0, 0, 0
+    ]);
   } finally {
     fixture.destroy();
   }
@@ -200,7 +259,8 @@ it('wraps the x edge, marks an invalid wrapped neighbor and keeps a valid two-sa
     const validity = new Uint32Array(values.length).fill(3);
     const result = attachVolumeGradient(fixture, grid, 'periodic', values, validity);
     await fixture.run();
-    const gradient = await expectVolumeGradient(result,
+    const gradient = await expectVolumeGradient(
+      result,
       evaluateVolumeGradient({grid, values, validity, boundary: 'periodic'})
     );
     expect(gradient.slice(0, 3)).toEqual([-3.75, 0, 0]);
@@ -236,7 +296,9 @@ it('publishes a three-sample periodic derivative across multiple workgroups', as
       evaluateVolumeGradient({grid, values, boundary: 'periodic'})
     );
     const verticalDerivatives = [-1.5, 2, -0.5];
-    for (const [row, [, vertical]] of Array.from(iterateVolumeCoordinates(grid.dimensions)).entries()) {
+    for (const [row, [, vertical]] of Array.from(
+      iterateVolumeCoordinates(grid.dimensions)
+    ).entries()) {
       expect(gradient[3 * row + 1]).toBe(verticalDerivatives[vertical]);
     }
     expect(gradient.slice(3 * 256, 3 * 257)).toEqual([2, -1.5, 2]);
@@ -252,14 +314,16 @@ it('handles a two-sample secant and three-sample quadratic without expanding sin
   const fixture = makeSpatialFixture(device);
   try {
     const grid = {dimensions: [1, 2, 3], spacing: [4, 0.5, 2]} as const;
-    const values = sampleVolumeGradientField(grid, (_horizontal, vertical, depth) =>
-      -7 * vertical + 2 * depth ** 2 - 3 * depth
+    const values = sampleVolumeGradientField(
+      grid,
+      (_horizontal, vertical, depth) => -7 * vertical + 2 * depth ** 2 - 3 * depth
     );
     const result = attachVolumeGradient(fixture, grid, 'one-sided', values);
     const point = {dimensions: [1, 1, 1], spacing: grid.spacing} as const;
     // The helper's default ID is graph-wide, so test the one-voxel volume on a separate graph.
     await fixture.run();
-    const gradient = await expectVolumeGradient(result,
+    const gradient = await expectVolumeGradient(
+      result,
       evaluateVolumeGradient({grid, values, boundary: 'one-sided'})
     );
     expect(gradient).toEqual([0, -7, -3, 0, -7, -3, 0, -7, 5, 0, -7, 5, 0, -7, 13, 0, -7, 13]);
@@ -269,13 +333,15 @@ it('handles a two-sample secant and three-sample quadratic without expanding sin
       const pointValues = Float32Array.of(23);
       const pointResult = attachVolumeGradient(pointFixture, point, 'periodic', pointValues);
       await pointFixture.run();
-      await expectVolumeGradient(pointResult,
+      await expectVolumeGradient(
+        pointResult,
         evaluateVolumeGradient({grid: point, values: pointValues, boundary: 'periodic'})
       );
       pointValues[0] = -Infinity;
       pointResult.values.buffer.write(pointValues, FIELD_OFFSET);
       await pointFixture.run();
-      await expectVolumeGradient(pointResult,
+      await expectVolumeGradient(
+        pointResult,
         evaluateVolumeGradient({grid: point, values: pointValues, boundary: 'periodic'})
       );
     } finally {

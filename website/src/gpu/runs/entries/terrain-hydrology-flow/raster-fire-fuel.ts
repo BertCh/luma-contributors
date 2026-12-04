@@ -50,7 +50,11 @@ export default defineOperationRun({
     const fuelMoisture = builder.upload('fuel-moisture', 'float32', inputs.moisture);
     const slopeGradient = builder.upload('slope-gradient', 'float32x2', inputs.slope);
     const windVelocity = builder.allocate('wind-velocity', 'float32x2', cellCount);
-    const settings = builder.allocate('parameters', 'float32', GPU_RASTER_FIRE_FUEL_PARAMETER_LENGTH);
+    const settings = builder.allocate(
+      'parameters',
+      'float32',
+      GPU_RASTER_FIRE_FUEL_PARAMETER_LENGTH
+    );
     const headRate = builder.allocate('head-rate', 'float32', cellCount);
     builder.graph.add(
       new GPURasterFireFuel({

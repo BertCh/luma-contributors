@@ -14,6 +14,7 @@ import {
   INTRINSIC_WORDS,
   MAXIMUM_PARALLAX,
   MAXIMUM_PIXEL_MAGNITUDE,
+  MAXIMUM_TRANSLATION_MAGNITUDE,
   MINIMUM_FOCAL_LENGTH,
   MINIMUM_SOLVABLE_SINE,
   ROTATION_TOLERANCE
@@ -27,6 +28,9 @@ const RIGHT_CAMERA = 1u;
 const FIRST_MATCH = 2u;
 const MATCH_COUNT_IN_PAIR = 3u;
 const PAIR_READY = 4u;
+const BASELINE_X = 5u;
+const BASELINE_Y = 6u;
+const BASELINE_Z = 7u;
 const INTRINSIC_WORDS = ${INTRINSIC_WORDS}u;
 const EXTRINSIC_WORDS = ${EXTRINSIC_WORDS}u;
 `;
@@ -103,6 +107,13 @@ ${PINHOLE_WGSL}
 ${INVERSE_ROTATION_WGSL}
 override CAMERA_COUNT: u32;
 override MATCH_COUNT: u32;
+override USE_DLT: u32;
+
+fn getCenterWords(center: vec3f) -> vec3u {
+  let words = bitcast<vec3u>(center);
+  // Either sign of zero encodes the same coordinate.
+  return select(words, vec3u(0u), (words & vec3u(0x7fffffffu)) == vec3u(0u));
+}
 
 fn usableCamera(camera: TriangulationCamera) -> bool {
   let rows = transpose(camera.rotation);
@@ -117,6 +128,8 @@ fn usableCamera(camera: TriangulationCamera) -> bool {
     all(camera.focalLength <= vec2<f32>(MAXIMUM_PIXEL_MAGNITUDE)) &&
     abs(camera.skew) <= MAXIMUM_PIXEL_MAGNITUDE &&
     finiteTriangulationVector(camera.translation) &&
+    (USE_DLT == 0u ||
+      maximumComponentMagnitude(camera.translation) <= ${getWGSLFloatLiteral(MAXIMUM_TRANSLATION_MAGNITUDE)}) &&
     finiteTriangulationVector(first) && finiteTriangulationVector(second) &&
     finiteTriangulationVector(third) &&
     abs(dot(first, first) - 1.0) <= tolerance &&
@@ -169,13 +182,37 @@ if (!usableCamera(left) || !usableCamera(right) ||
     !isFiniteValue(maximumResidual) || maximumResidual < 0.0) {
   return;
 }
-let leftCenter = inverseRotation(left.rotation) * -left.translation;
-let rightCenter = inverseRotation(right.rotation) * -right.translation;
-let baseline = rightCenter - leftCenter;
+let leftInverse = inverseRotation(left.rotation);
+let rightInverse = inverseRotation(right.rotation);
+var baseline: vec3<f32>;
+if (USE_DLT != 0u && all(left.rotation[0] == right.rotation[0]) &&
+    all(left.rotation[1] == right.rotation[1]) && all(left.rotation[2] == right.rotation[2])) {
+  // Equal rotations let DLT subtract the packed translations before absolute centers round.
+  baseline = leftInverse * (left.translation - right.translation);
+} else {
+  // Compute the centers first when rotations differ. Subtracting translations in different
+  // camera frames can round away a representable world-space displacement.
+  let leftCenter = leftInverse * -left.translation;
+  let rightCenter = rightInverse * -right.translation;
+  // Midpoint eligibility depends on the rounded world centers. A floating-point
+  // subtraction alone can be reassociated with the matrix products by the shader compiler.
+  if (USE_DLT == 0u && all(getCenterWords(leftCenter) == getCenterWords(rightCenter))) { return; }
+  baseline = rightCenter - leftCenter;
+}
 if (finiteTriangulationVector(baseline) && maximumComponentMagnitude(baseline) > 0.0) {
+  if (USE_DLT != 0u) {
+    pairState[pairStateOffset + BASELINE_X] = bitcast<u32>(baseline.x);
+    pairState[pairStateOffset + BASELINE_Y] = bitcast<u32>(baseline.y);
+    pairState[pairStateOffset + BASELINE_Z] = bitcast<u32>(baseline.z);
+  }
   pairState[pairStateOffset + PAIR_READY] = 1u;
 }
 `;
+
+const NORMALIZE_PIXEL_BODY = /* wgsl */ `
+  let normalizedRow = (pixel.y - camera.opticalCenter.y) / camera.focalLength.y;
+  let normalizedColumn =
+    (pixel.x - camera.opticalCenter.x - camera.skew * normalizedRow) / camera.focalLength.x;`;
 
 export const TRIANGULATE_WGSL = /* wgsl */ `
 ${PAIR_STATE_WGSL}
@@ -187,10 +224,7 @@ const DIAGNOSTIC_WORDS = ${DIAGNOSTIC_WORDS}u;
 
 fn worldBearing(
   camera: TriangulationCamera, cameraToWorld: mat3x3<f32>, pixel: vec2<f32>
-) -> vec3<f32> {
-  let normalizedRow = (pixel.y - camera.opticalCenter.y) / camera.focalLength.y;
-  let normalizedColumn =
-    (pixel.x - camera.opticalCenter.x - camera.skew * normalizedRow) / camera.focalLength.x;
+) -> vec3<f32> {${NORMALIZE_PIXEL_BODY}
   let bearing = vec3<f32>(normalizedColumn, normalizedRow, 1.0);
   if (!finiteTriangulationVector(bearing)) { return vec3<f32>(0.0); }
   let direction = cameraToWorld * (bearing / maximumComponentMagnitude(bearing));
@@ -198,12 +232,19 @@ fn worldBearing(
 }
 `;
 
-export const TRIANGULATE_BODY = /* wgsl */ `
+export const TRIANGULATE_DLT_WGSL = /* wgsl */ `${TRIANGULATE_WGSL}
+fn normalizedTriangulationPixel(camera: TriangulationCamera, pixel: vec2<f32>) -> vec2<f32> {${NORMALIZE_PIXEL_BODY}
+  return vec2<f32>(normalizedColumn, normalizedRow);
+}
+`;
+
+const TRIANGULATION_INPUT_BODY = /* wgsl */ `
 let destination = diagnosticsOffset + DIAGNOSTIC_WORDS * index;
 let missing = getNaN();
 diagnostics[destination] = missing;
 diagnostics[destination + 1u] = missing;
 diagnostics[destination + 2u] = missing;
+// The scratch word for the iteration flag maps to zero padding in the public XYZ output.
 diagnostics[destination + 3u] = 0.0;
 diagnostics[destination + 4u] = missing;
 diagnostics[destination + 5u] = missing;
@@ -237,7 +278,9 @@ let angle = guardedAtan2(sine, abs(dot(leftDirection, rightDirection)));
 diagnostics[destination + 6u] = angle;
 if (sine <= ${getWGSLFloatLiteral(MINIMUM_SOLVABLE_SINE)}) { return; }
 
-let leftCenter = leftInverse * -left.translation;
+let leftCenter = leftInverse * -left.translation;`;
+
+const MIDPOINT_SOLVE_BODY = /* wgsl */ `
 let baseline = rightInverse * -right.translation - leftCenter;
 let baselineScale = maximumComponentMagnitude(baseline);
 let scaledBaseline = baseline / baselineScale;
@@ -249,12 +292,40 @@ let localPoint =
   (0.5 * (leftDistance * leftDirection + rightDistance * rightDirection + scaledBaseline)) *
   baselineScale;
 let worldPoint = leftCenter + localPoint;
-if (!finiteTriangulationVector(localPoint) || !finiteTriangulationVector(worldPoint)) { return; }
+if (!finiteTriangulationVector(localPoint) || !finiteTriangulationVector(worldPoint)) { return; }`;
+
+const STORE_WORLD_POINT_BODY = /* wgsl */ `
 
 diagnostics[destination] = worldPoint.x;
 diagnostics[destination + 1u] = worldPoint.y;
 diagnostics[destination + 2u] = worldPoint.z;
 `;
+
+export const TRIANGULATE_BODY =
+  TRIANGULATION_INPUT_BODY + MIDPOINT_SOLVE_BODY + STORE_WORLD_POINT_BODY;
+
+export const TRIANGULATE_DLT_BODY = `${TRIANGULATION_INPUT_BODY}
+let baseline = vec3<f32>(
+  bitcast<f32>(pairState[pairStateOffset + BASELINE_X]),
+  bitcast<f32>(pairState[pairStateOffset + BASELINE_Y]),
+  bitcast<f32>(pairState[pairStateOffset + BASELINE_Z])
+);
+// Evaluate the Euclidean norm after scaling the baseline components into [-1, 1].
+let baselineScale = maximumComponentMagnitude(baseline);
+let scaledBaseline = baseline / baselineScale;
+let scaledLength = length(scaledBaseline);
+let baselineLength = baselineScale * scaledLength;
+let halfBaseline = (0.5 * scaledBaseline) / scaledLength;
+let result = solveNormalizedDlt(left, right, leftPixel, rightPixel, halfBaseline);
+if (result.iterationLimitReached) {
+  // Keep the approximate XYZ and camera diagnostics, but exclude this row from the seed.
+  diagnostics[destination + 3u] = 1.0;
+  atomicOr(&iterationLimit[iterationLimitOffset], 1u);
+}
+if (!finiteTriangulationVector(result.point)) { return; }
+// Reconstruct world XYZ from a point centered between the cameras, in baseline units.
+let worldPoint = leftCenter + (halfBaseline + result.point) * baselineLength;
+if (!finiteTriangulationVector(worldPoint)) { return; }${STORE_WORLD_POINT_BODY}`;
 
 export const EVALUATE_REPROJECTION_WGSL = /* wgsl */ `
 ${PAIR_STATE_WGSL}
@@ -282,7 +353,7 @@ validity[validityOffset + index] = 0u;
 if (pairState[pairStateOffset + PAIR_READY] == 0u) { return; }
 let destination = diagnosticsOffset + DIAGNOSTIC_WORDS * index;
 // A separate dispatch reloads the same float32 coordinates the graph will publish. The
-// camera-space tests must include any precision loss from translating the midpoint to world space.
+// camera-space tests include any precision loss from storing the reconstructed world coordinates.
 let worldPoint = vec3<f32>(
   diagnostics[destination], diagnostics[destination + 1u], diagnostics[destination + 2u]
 );
@@ -305,7 +376,8 @@ diagnostics[destination + 8u] = rightResidual;
 
 let ids = featureIdsOffset + index * 2u;
 let maximumResidual = parameters[parametersOffset + 1u];
-let keep = featureIds[ids] != MISSING_ROW && featureIds[ids + 1u] != MISSING_ROW &&
+let keep = diagnostics[destination + 3u] == 0.0 &&
+  featureIds[ids] != MISSING_ROW && featureIds[ids + 1u] != MISSING_ROW &&
   leftPosition.z > 0.0 && rightPosition.z > 0.0 &&
   diagnostics[destination + 6u] >= parameters[parametersOffset] &&
   isFiniteValue(leftResidual) && isFiniteValue(rightResidual) &&

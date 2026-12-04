@@ -1,0 +1,82 @@
+{
+  "SPDX-License-Identifier": "MIT",
+  "SPDX-FileCopyrightText": "Copyright (c) vis.gl contributors",
+  "provenance": "Synthetic pixels with hand-derived expectations. check-rasterio-reference.py checks these against Rasterio raw reads and NumPy.",
+  "width": 5,
+  "height": 2,
+  "cases": [
+    {
+      "name": "pre-04.00 raw DN",
+      "format": "uint32",
+      "encoding": {"kind": "sentinel-2-l2a-dn", "processingBaseline": "03.01"},
+      "samples": [0, 500, 1000, 2000, 20000, 4000, 42, 6000, 8000, 10000],
+      "sourceValidity": [1, 1, 1, 1, 1, 1, 7, 1, 1, 1],
+      "expected": [null, 0.05, 0.1, 0.2, 2, 0.4, 0.0042, 0.6, 0.8, 1]
+    },
+    {
+      "name": "04.00 raw DN",
+      "format": "uint32",
+      "encoding": {"kind": "sentinel-2-l2a-dn", "processingBaseline": "04.00"},
+      "samples": [0, 500, 1000, 3000, 21000, 5000, 1042, 7000, 9000, 11000],
+      "sourceValidity": [1, 9, 1, 1, 1, 0, 7, 1, 1, 1],
+      "expected": [null, -0.05, 0, 0.2, 2, null, 0.0042, 0.6, 0.8, 1]
+    },
+    {
+      "name": "asset with native nodata and explicit affine calibration",
+      "format": "uint32",
+      "encoding": {"kind": "asset-scale-offset"},
+      "scale": 5.960464477539063e-8,
+      "offset": -0.125,
+      "noDataValue": 16777217,
+      "samples": [0, 16777216, 16777217, 4194304, 2097152, 8388608, 1, 1048576, 25165824, 4194304],
+      "sourceValidity": [1, 1, 1, 1, 1, 0, 5, 1, 1, 1],
+      "expected": [-0.125, 0.875, null, 0.125, 0, null, -0.12499994039535522, -0.0625, 1.375, 0.125]
+    },
+    {
+      "name": "already harmonized float32 reflectance",
+      "format": "float32",
+      "encoding": {"kind": "harmonized-reflectance"},
+      "samples": [0, -0.05, 0, 0.2, 2, -99, 0.0042, 0.6, 0.8, 1],
+      "sourceValidity": [0, 1, 1, 1, 1, 1, 7, 1, 1, 1],
+      "noDataValue": -99,
+      "expected": [null, -0.05, 0, 0.2, 2, null, 0.0042, 0.6, 0.8, 1]
+    },
+    {
+      "name": "asset cancellation preserves the low integer bit",
+      "format": "uint32",
+      "encoding": {"kind": "asset-scale-offset"},
+      "scale": 1,
+      "offset": -16777216,
+      "samples": [16777217, 16777216, 16777215, 16777218, 16777219, 16777213, 0, 16777217, 16777214, 16777220],
+      "sourceValidity": [1, 1, 1, 1, 1, 1, 1, 0, 1, 1],
+      "expected": [1, 0, -1, 2, 3, -3, -16777216, null, -2, 4]
+    },
+    {
+      "name": "decimal float32 nodata beside an adjacent valid word",
+      "format": "float32",
+      "encoding": {"kind": "harmonized-reflectance"},
+      "noDataValue": 0.1,
+      "samples": [0.1, 0.10000000894069672, 0.09999999403953552, 0.1, 0, -0.1, 1, 2, -1, 0.5],
+      "sourceValidity": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "expected": [null, 0.10000000894069672, 0.09999999403953552, null, 0, -0.1, 1, 2, -1, 0.5]
+    },
+    {
+      "name": "stored nonfinite reflectance with clear source flags",
+      "format": "float32",
+      "encoding": {"kind": "harmonized-reflectance"},
+      "samples": ["NaN", "Infinity", "-Infinity", 0.2, 2, 0, 0.0042, 0.6, 0.8, 1],
+      "sourceValidity": [1, 1, 1, 1, 1, 1, 7, 1, 1, 1],
+      "expected": [null, null, null, 0.2, 2, 0, 0.0042, 0.6, 0.8, 1]
+    },
+    {
+      "name": "binary64 asset values overflowing at float32 publication",
+      "format": "float32",
+      "encoding": {"kind": "asset-scale-offset"},
+      "scale": 2,
+      "offset": 0,
+      "samples": [3e38, -3e38, 1, -1, 2, 0, 3, 4, 5, 6],
+      "sourceValidity": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "expected": [null, null, 2, -2, 4, 0, 6, 8, 10, 12]
+    }
+  ]
+}

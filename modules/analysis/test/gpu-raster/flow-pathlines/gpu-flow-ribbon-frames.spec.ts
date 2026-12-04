@@ -136,7 +136,12 @@ it('matches serial transport on straight, circular and helical paths and replays
   const testGraph = createTestGraph(device, 'ribbon-curves');
   const samplesPerTrajectory = 97;
   const trajectories: RibbonTrajectory[] = [
-    {positions: Array.from({length: samplesPerTrajectory}, (_, row): RibbonPoint => [row * 0.5, 2, 3])},
+    {
+      positions: Array.from(
+        {length: samplesPerTrajectory},
+        (_, row): RibbonPoint => [row * 0.5, 2, 3]
+      )
+    },
     makeQuarterTurnTrajectory(samplesPerTrajectory, 0),
     makeQuarterTurnTrajectory(samplesPerTrajectory, 0.625)
   ];
@@ -144,22 +149,43 @@ it('matches serial transport on straight, circular and helical paths and replays
   const initialNormal: RibbonPoint = [1, 1, 0.125];
   try {
     const {graph} = testGraph;
-    const positions = testGraph.input('positions', 'float32x3', Float32Array.from(
-      trajectories.flatMap(trajectory => trajectory.positions.flat())
-    ));
-    const parameters = testGraph.input('shape', 'float32', getGPUFlowRibbonFramesParameterValues({ribbonWidth: width, initialNormal}));
+    const positions = testGraph.input(
+      'positions',
+      'float32x3',
+      Float32Array.from(trajectories.flatMap(trajectory => trajectory.positions.flat()))
+    );
+    const parameters = testGraph.input(
+      'shape',
+      'float32',
+      getGPUFlowRibbonFramesParameterValues({ribbonWidth: width, initialNormal})
+    );
     const output = makeRibbonOutputs(testGraph, trajectories.length * samplesPerTrajectory);
-    graph.add(new GPUFlowRibbonFrames({positions: positions.view, samplesPerTrajectory, parameters: parameters.view, output: output.views}));
+    graph.add(
+      new GPUFlowRibbonFrames({
+        positions: positions.view,
+        samplesPerTrajectory,
+        parameters: parameters.view,
+        output: output.views
+      })
+    );
     const compiled = graph.compile();
     try {
       submitGraph(device, compiled);
-      expectRibbon(await output.read(), computeRibbonFramesReference(trajectories, width, initialNormal));
+      expectRibbon(
+        await output.read(),
+        computeRibbonFramesReference(trajectories, width, initialNormal)
+      );
 
       const newWidth = 2.5;
       const newNormal: RibbonPoint = [0, 0, 2];
-      parameters.buffer.write(getGPUFlowRibbonFramesParameterValues({ribbonWidth: newWidth, initialNormal: newNormal}));
+      parameters.buffer.write(
+        getGPUFlowRibbonFramesParameterValues({ribbonWidth: newWidth, initialNormal: newNormal})
+      );
       submitGraph(device, compiled);
-      expectRibbon(await output.read(), computeRibbonFramesReference(trajectories, newWidth, newNormal));
+      expectRibbon(
+        await output.read(),
+        computeRibbonFramesReference(trajectories, newWidth, newNormal)
+      );
     } finally {
       compiled.destroy();
     }
@@ -180,16 +206,37 @@ it('handles duplicate spans, both reversal routes, missing runs and sample-major
   const trajectories: RibbonTrajectory[] = [
     {
       positions: [
-        ...Array<RibbonPoint>(9).fill(repeatedOrigin), [1, 0, 0], [0, 0, 0], [1, 0, 0],
-        [2, 0, 0], [2, 1, 0], [2, 1, 0], [2, 1, 0], [2, 1, 0]
+        ...Array<RibbonPoint>(9).fill(repeatedOrigin),
+        [1, 0, 0],
+        [0, 0, 0],
+        [1, 0, 0],
+        [2, 0, 0],
+        [2, 1, 0],
+        [2, 1, 0],
+        [2, 1, 0],
+        [2, 1, 0]
       ],
-      mask: Array.from({length: samplesPerTrajectory}, (_, row) => row === 15 ? 0 : 9)
+      mask: Array.from({length: samplesPerTrajectory}, (_, row) => (row === 15 ? 0 : 9))
     },
-    {positions: [
-      [0, 0, 0], [1, 0, 0], [0, nearRise, 0], [-1, nearRise, 0], [0, nearRise + cuspRise, 0],
-      ...Array<RibbonPoint>(12).fill([1, nearRise + cuspRise, 0.25])
-    ]},
-    {positions: [[0, 0, 0], [0, 1, 0], [NaN, 1, 0], [0, 1, 0], ...Array<RibbonPoint>(13).fill(stationary)]},
+    {
+      positions: [
+        [0, 0, 0],
+        [1, 0, 0],
+        [0, nearRise, 0],
+        [-1, nearRise, 0],
+        [0, nearRise + cuspRise, 0],
+        ...Array<RibbonPoint>(12).fill([1, nearRise + cuspRise, 0.25])
+      ]
+    },
+    {
+      positions: [
+        [0, 0, 0],
+        [0, 1, 0],
+        [NaN, 1, 0],
+        [0, 1, 0],
+        ...Array<RibbonPoint>(13).fill(stationary)
+      ]
+    },
     {positions: Array<RibbonPoint>(samplesPerTrajectory).fill(stationary)}
   ];
   const vertexCount = trajectories.length * samplesPerTrajectory;
@@ -207,17 +254,22 @@ it('handles duplicate spans, both reversal routes, missing runs and sample-major
   try {
     const {graph} = testGraph;
     const mask = testGraph.input('mask', 'uint32', selection);
-    const packedParameters = getGPUFlowRibbonFramesParameterValues({ribbonWidth: width, initialNormal});
+    const packedParameters = getGPUFlowRibbonFramesParameterValues({
+      ribbonWidth: width,
+      initialNormal
+    });
     const parameters = testGraph.input('shape', 'float32', packedParameters);
     const output = makeRibbonOutputs(testGraph, vertexCount);
-    graph.add(new GPUFlowRibbonFrames({
-      positions: testGraph.input('positions', 'float32x4', positions).view,
-      mask: mask.view,
-      inputLayout: 'sample-major',
-      samplesPerTrajectory,
-      parameters: parameters.view,
-      output: output.views
-    }));
+    graph.add(
+      new GPUFlowRibbonFrames({
+        positions: testGraph.input('positions', 'float32x4', positions).view,
+        mask: mask.view,
+        inputLayout: 'sample-major',
+        samplesPerTrajectory,
+        parameters: parameters.view,
+        output: output.views
+      })
+    );
     const compiled = graph.compile();
     try {
       submitGraph(device, compiled);
@@ -229,12 +281,18 @@ it('handles duplicate spans, both reversal routes, missing runs and sample-major
 
       parameters.buffer.write(Float32Array.of(NaN, ...initialNormal));
       submitGraph(device, compiled);
-      expectRibbon(await output.read(), computeRibbonFramesReference(trajectories, NaN, initialNormal));
+      expectRibbon(
+        await output.read(),
+        computeRibbonFramesReference(trajectories, NaN, initialNormal)
+      );
 
       parameters.buffer.write(packedParameters);
       mask.buffer.write(new Uint32Array(vertexCount));
       submitGraph(device, compiled);
-      const masked = trajectories.map(trajectory => ({...trajectory, mask: Array<number>(samplesPerTrajectory).fill(0)}));
+      const masked = trajectories.map(trajectory => ({
+        ...trajectory,
+        mask: Array<number>(samplesPerTrajectory).fill(0)
+      }));
       expectRibbon(await output.read(), computeRibbonFramesReference(masked, width, initialNormal));
     } finally {
       compiled.destroy();
@@ -249,25 +307,56 @@ it('normalizes a chord beyond float32 subtraction range and marks unrepresentabl
   requireTestDevice(device);
   const testGraph = createTestGraph(device, 'ribbon-large-coordinates');
   const trajectories: RibbonTrajectory[] = [
-    {positions: [[-3e38, 0, 0], [3e38, 0, 0]]},
-    {positions: [[0, 0, 3e38], [1, 0, 3e38]]}
+    {
+      positions: [
+        [-3e38, 0, 0],
+        [3e38, 0, 0]
+      ]
+    },
+    {
+      positions: [
+        [0, 0, 3e38],
+        [1, 0, 3e38]
+      ]
+    }
   ];
   const initialNormal: RibbonPoint = [0, 0, 1];
   try {
     const {graph} = testGraph;
-    const positions = testGraph.input('positions', 'float32x3', Float32Array.from(
-      trajectories.flatMap(trajectory => trajectory.positions.flat())
-    ));
-    const parameters = testGraph.input('shape', 'float32', getGPUFlowRibbonFramesParameterValues({ribbonWidth: 2, initialNormal}));
+    const positions = testGraph.input(
+      'positions',
+      'float32x3',
+      Float32Array.from(trajectories.flatMap(trajectory => trajectory.positions.flat()))
+    );
+    const parameters = testGraph.input(
+      'shape',
+      'float32',
+      getGPUFlowRibbonFramesParameterValues({ribbonWidth: 2, initialNormal})
+    );
     const output = makeRibbonOutputs(testGraph, 4);
-    graph.add(new GPUFlowRibbonFrames({positions: positions.view, samplesPerTrajectory: 2, parameters: parameters.view, output: output.views}));
+    graph.add(
+      new GPUFlowRibbonFrames({
+        positions: positions.view,
+        samplesPerTrajectory: 2,
+        parameters: parameters.view,
+        output: output.views
+      })
+    );
     const compiled = graph.compile();
     try {
       submitGraph(device, compiled);
-      expectRibbon(await output.read(), computeRibbonFramesReference(trajectories, 2, initialNormal));
-      parameters.buffer.write(getGPUFlowRibbonFramesParameterValues({ribbonWidth: 3e38, initialNormal}));
+      expectRibbon(
+        await output.read(),
+        computeRibbonFramesReference(trajectories, 2, initialNormal)
+      );
+      parameters.buffer.write(
+        getGPUFlowRibbonFramesParameterValues({ribbonWidth: 3e38, initialNormal})
+      );
       submitGraph(device, compiled);
-      expectRibbon(await output.read(), computeRibbonFramesReference(trajectories, 3e38, initialNormal));
+      expectRibbon(
+        await output.read(),
+        computeRibbonFramesReference(trajectories, 3e38, initialNormal)
+      );
     } finally {
       compiled.destroy();
     }
@@ -282,23 +371,45 @@ it('classifies two representable corners on opposite sides of the 180-degree fal
   const testGraph = createTestGraph(device, 'ribbon-cusp-threshold');
   const quantum = 2 ** -26;
   const getTrajectory = (height: number): RibbonTrajectory => ({
-    positions: [[0, 0, 0], [1, 1, 1], [136 * quantum, 0, height]]
+    positions: [
+      [0, 0, 0],
+      [1, 1, 1],
+      [136 * quantum, 0, height]
+    ]
   });
   try {
-    const positions = testGraph.input('positions', 'float32x3', Float32Array.from(getTrajectory(quantum).positions.flat()));
-    const parameters = testGraph.input('shape', 'float32', getGPUFlowRibbonFramesParameterValues({ribbonWidth: 2}));
+    const positions = testGraph.input(
+      'positions',
+      'float32x3',
+      Float32Array.from(getTrajectory(quantum).positions.flat())
+    );
+    const parameters = testGraph.input(
+      'shape',
+      'float32',
+      getGPUFlowRibbonFramesParameterValues({ribbonWidth: 2})
+    );
     const output = makeRibbonOutputs(testGraph, 3);
-    testGraph.graph.add(new GPUFlowRibbonFrames({
-      positions: positions.view, samplesPerTrajectory: 3, parameters: parameters.view, output: output.views
-    }));
+    testGraph.graph.add(
+      new GPUFlowRibbonFrames({
+        positions: positions.view,
+        samplesPerTrajectory: 3,
+        parameters: parameters.view,
+        output: output.views
+      })
+    );
     const compiled = testGraph.graph.compile();
     try {
-      for (const [height, expected] of [[quantum, [1, 0, 1]], [-quantum, [0, 0, 0]]] as const) {
+      for (const [height, expected] of [
+        [quantum, [1, 0, 1]],
+        [-quantum, [0, 0, 0]]
+      ] as const) {
         const trajectory = getTrajectory(height);
         positions.buffer.write(Float32Array.from(trajectory.positions.flat()));
         submitGraph(device, compiled);
         const result = await output.read();
-        expect([result.uncertainCount, result.unresolvedCount, result.approximation]).toEqual(expected);
+        expect([result.uncertainCount, result.unresolvedCount, result.approximation]).toEqual(
+          expected
+        );
         expectRibbon(result, computeRibbonFramesReference([trajectory], 2));
       }
     } finally {
@@ -314,26 +425,53 @@ it('preserves the least-aligned axis across chord rounding and uses X for an act
   requireTestDevice(device);
   const testGraph = createTestGraph(device, 'ribbon-axis-selection');
   const trajectories: RibbonTrajectory[] = [
-    {positions: [[-(2 ** -26), 0, 0], [1, 1, 2]]},
-    {positions: [[0, 0, 0], [1, 1, 2]]}
+    {
+      positions: [
+        [-(2 ** -26), 0, 0],
+        [1, 1, 2]
+      ]
+    },
+    {
+      positions: [
+        [0, 0, 0],
+        [1, 1, 2]
+      ]
+    }
   ];
   try {
-    const positions = testGraph.input('positions', 'float32x3', Float32Array.from(
-      trajectories.flatMap(trajectory => trajectory.positions.flat())
-    ));
-    const parameters = testGraph.input('shape', 'float32', getGPUFlowRibbonFramesParameterValues({ribbonWidth: 2}));
+    const positions = testGraph.input(
+      'positions',
+      'float32x3',
+      Float32Array.from(trajectories.flatMap(trajectory => trajectory.positions.flat()))
+    );
+    const parameters = testGraph.input(
+      'shape',
+      'float32',
+      getGPUFlowRibbonFramesParameterValues({ribbonWidth: 2})
+    );
     const output = makeRibbonOutputs(testGraph, 4);
-    testGraph.graph.add(new GPUFlowRibbonFrames({
-      positions: positions.view, samplesPerTrajectory: 2, parameters: parameters.view, output: output.views
-    }));
+    testGraph.graph.add(
+      new GPUFlowRibbonFrames({
+        positions: positions.view,
+        samplesPerTrajectory: 2,
+        parameters: parameters.view,
+        output: output.views
+      })
+    );
     const compiled = testGraph.graph.compile();
     try {
       submitGraph(device, compiled);
       const result = await output.read();
       expectRibbon(result, computeRibbonFramesReference(trajectories, 2));
       const inverseLength = 1 / Math.sqrt(30);
-      expectRibbonWords(result.frames.slice(3, 6), Float32Array.of(-inverseLength, 5 * inverseLength, -2 * inverseLength));
-      expectRibbonWords(result.frames.slice(21, 24), Float32Array.of(5 * inverseLength, -inverseLength, -2 * inverseLength));
+      expectRibbonWords(
+        result.frames.slice(3, 6),
+        Float32Array.of(-inverseLength, 5 * inverseLength, -2 * inverseLength)
+      );
+      expectRibbonWords(
+        result.frames.slice(21, 24),
+        Float32Array.of(5 * inverseLength, -inverseLength, -2 * inverseLength)
+      );
     } finally {
       compiled.destroy();
     }
@@ -348,17 +486,34 @@ it('reports subnormal hint and offset limits on replay while keeping supported b
   const testGraph = createTestGraph(device, 'ribbon-subnormal-limits');
   const minimumNormal = 2 ** -126;
   const trajectory: RibbonTrajectory = {
-    positions: [[0, 3 * minimumNormal, 3 * minimumNormal], [1, 3 * minimumNormal, 3 * minimumNormal]]
+    positions: [
+      [0, 3 * minimumNormal, 3 * minimumNormal],
+      [1, 3 * minimumNormal, 3 * minimumNormal]
+    ]
   };
   try {
-    const positions = testGraph.input('positions', 'float32x3', Float32Array.from(trajectory.positions.flat()));
-    const parameters = testGraph.input('shape', 'float32', getGPUFlowRibbonFramesParameterValues({
-      ribbonWidth: 2, initialNormal: [0, 0, minimumNormal]
-    }));
+    const positions = testGraph.input(
+      'positions',
+      'float32x3',
+      Float32Array.from(trajectory.positions.flat())
+    );
+    const parameters = testGraph.input(
+      'shape',
+      'float32',
+      getGPUFlowRibbonFramesParameterValues({
+        ribbonWidth: 2,
+        initialNormal: [0, 0, minimumNormal]
+      })
+    );
     const output = makeRibbonOutputs(testGraph, 2);
-    testGraph.graph.add(new GPUFlowRibbonFrames({
-      positions: positions.view, samplesPerTrajectory: 2, parameters: parameters.view, output: output.views
-    }));
+    testGraph.graph.add(
+      new GPUFlowRibbonFrames({
+        positions: positions.view,
+        samplesPerTrajectory: 2,
+        parameters: parameters.view,
+        output: output.views
+      })
+    );
     const compiled = testGraph.graph.compile();
     try {
       submitGraph(device, compiled);
@@ -367,25 +522,34 @@ it('reports subnormal hint and offset limits on replay while keeping supported b
       expectRibbonWords(normalHint.frames.slice(3, 6), Float32Array.of(0, 0, 1));
 
       for (const [width, hint] of [
-        [2, [0, 0, minimumNormal / 2]], [2 * minimumNormal, [0, 1, 1]]
+        [2, [0, 0, minimumNormal / 2]],
+        [2 * minimumNormal, [0, 1, 1]]
       ] as const) {
         // Bypass the packer deliberately to test replay of raw parameter records.
         parameters.buffer.write(Float32Array.of(width, ...hint));
         submitGraph(device, compiled);
         const rejected = await output.read();
         expect(rejected.validity).toEqual([0, 0]);
-        expect([rejected.uncertainCount, rejected.unresolvedCount, rejected.approximation]).toEqual([0, 2, 0]);
+        expect([rejected.uncertainCount, rejected.unresolvedCount, rejected.approximation]).toEqual(
+          [0, 2, 0]
+        );
         expectRibbon(rejected, computeRibbonFramesReference([trajectory], width, hint));
       }
 
-      parameters.buffer.write(getGPUFlowRibbonFramesParameterValues({
-        ribbonWidth: 2 * minimumNormal, initialNormal: [0, 1, 0]
-      }));
+      parameters.buffer.write(
+        getGPUFlowRibbonFramesParameterValues({
+          ribbonWidth: 2 * minimumNormal,
+          initialNormal: [0, 1, 0]
+        })
+      );
       submitGraph(device, compiled);
       const axisAligned = await output.read();
       expect(axisAligned.validity).toEqual([1, 1]);
       expect(axisAligned.unresolvedCount).toBe(0);
-      expect([axisAligned.ribbonEdges[1], axisAligned.ribbonEdges[4]]).toEqual([2 * minimumNormal, 4 * minimumNormal]);
+      expect([axisAligned.ribbonEdges[1], axisAligned.ribbonEdges[4]]).toEqual([
+        2 * minimumNormal,
+        4 * minimumNormal
+      ]);
     } finally {
       compiled.destroy();
     }
@@ -400,8 +564,21 @@ it('frames a GPUFlowPathlines accepted prefix while preserving its exact words a
   const testGraph = createTestGraph(device, 'ribbon-integrated-pathlines');
   const {graph, input, output} = testGraph;
   const trajectories: RibbonTrajectory[] = [
-    {positions: [[0.5, 1.5, 0], [1.5, 1.5, 0], [2.5, 1.5, 0]]},
-    {positions: [[2.5, 1.5, 0], [3.5, 1.5, 0], [NaN, NaN, 0]], mask: [1, 1, 0]}
+    {
+      positions: [
+        [0.5, 1.5, 0],
+        [1.5, 1.5, 0],
+        [2.5, 1.5, 0]
+      ]
+    },
+    {
+      positions: [
+        [2.5, 1.5, 0],
+        [3.5, 1.5, 0],
+        [NaN, NaN, 0]
+      ],
+      mask: [1, 1, 0]
+    }
   ];
   try {
     const positions = output('path-positions', 'float32x2', 6);
@@ -412,36 +589,79 @@ it('frames a GPUFlowPathlines accepted prefix while preserving its exact words a
     const trace = new GPUFlowPathlines({
       mode: 'pathline',
       grid: {width: 4, height: 3, affine: [1, 0, 0, 0, -1, 3], pixelInterpretation: 'area'},
-      temporalContext: {axis: {kind: 'irregular'}, encoding: 'float32-relative', unit: 'second', epoch: 0n},
+      temporalContext: {
+        axis: {kind: 'irregular'},
+        encoding: 'float32-relative',
+        unit: 'second',
+        epoch: 0n
+      },
       snapshotCount: 2,
       maximumIterations: 2,
       seeds: input('seeds', 'float32x2', Float32Array.of(0.5, 1.5, 2.5, 1.5)).view,
-      parameters: input('timing', 'float32', getGPUFlowPathlinesParameterValues({
-        snapshotTimes: [0, 4], startTime: 0, endTime: 4, timeStep: 1
-      })).view,
-      velocityX: {id: 'east', format: 'float32', storage: {kind: 'buffer', values: input('east', 'float32', new Float32Array(24).fill(1)).view}},
-      velocityY: {id: 'north', format: 'float32', storage: {kind: 'buffer', values: input('north', 'float32', new Float32Array(24)).view}},
-      output: {positions: positions.view, times: times.view, validity: validity.view,
-        traceDiagnostics: traceDiagnostics.view, status: {approximation: approximation.view}}
+      parameters: input(
+        'timing',
+        'float32',
+        getGPUFlowPathlinesParameterValues({
+          snapshotTimes: [0, 4],
+          startTime: 0,
+          endTime: 4,
+          timeStep: 1
+        })
+      ).view,
+      velocityX: {
+        id: 'east',
+        format: 'float32',
+        storage: {
+          kind: 'buffer',
+          values: input('east', 'float32', new Float32Array(24).fill(1)).view
+        }
+      },
+      velocityY: {
+        id: 'north',
+        format: 'float32',
+        storage: {kind: 'buffer', values: input('north', 'float32', new Float32Array(24)).view}
+      },
+      output: {
+        positions: positions.view,
+        times: times.view,
+        validity: validity.view,
+        traceDiagnostics: traceDiagnostics.view,
+        status: {approximation: approximation.view}
+      }
     });
     graph.add(trace);
     const ribbon = makeRibbonOutputs(testGraph, 6);
-    graph.add(new GPUFlowRibbonFrames({
-      positions: positions.view,
-      mask: validity.view,
-      samplesPerTrajectory: trace.slotsPerSeed,
-      parameters: input('shape', 'float32', getGPUFlowRibbonFramesParameterValues({ribbonWidth: 1})).view,
-      output: ribbon.views
-    }));
+    graph.add(
+      new GPUFlowRibbonFrames({
+        positions: positions.view,
+        mask: validity.view,
+        samplesPerTrajectory: trace.slotsPerSeed,
+        parameters: input(
+          'shape',
+          'float32',
+          getGPUFlowRibbonFramesParameterValues({ribbonWidth: 1})
+        ).view,
+        output: ribbon.views
+      })
+    );
     const compiled = graph.compile();
     try {
       submitGraph(device, compiled);
-      const [positionWords, timeWords, validityWords, diagnostics, approximationWords, result] = await Promise.all([
-        readUint32(positions.buffer), readUint32(times.buffer), readUint32(validity.buffer),
-        readUint32(traceDiagnostics.buffer), readUint32(approximation.buffer), ribbon.read()
-      ]);
-      const expectedPosition = new Uint32Array(Float32Array.of(0.5, 1.5, 1.5, 1.5, 2.5, 1.5, 2.5, 1.5, 3.5, 1.5, 0, 0).buffer);
-      const expectedTime = new Uint32Array(Float32Array.of(0, 0, 1, 0, 2, 0, 0, 0, 1, 0, 0, 0).buffer);
+      const [positionWords, timeWords, validityWords, diagnostics, approximationWords, result] =
+        await Promise.all([
+          readUint32(positions.buffer),
+          readUint32(times.buffer),
+          readUint32(validity.buffer),
+          readUint32(traceDiagnostics.buffer),
+          readUint32(approximation.buffer),
+          ribbon.read()
+        ]);
+      const expectedPosition = new Uint32Array(
+        Float32Array.of(0.5, 1.5, 1.5, 1.5, 2.5, 1.5, 2.5, 1.5, 3.5, 1.5, 0, 0).buffer
+      );
+      const expectedTime = new Uint32Array(
+        Float32Array.of(0, 0, 1, 0, 2, 0, 0, 0, 1, 0, 0, 0).buffer
+      );
       expectedPosition.fill(0x7fc00000, 10);
       expectedTime.fill(0x7fc00000, 10);
       expect(positionWords).toEqual(Array.from(expectedPosition));

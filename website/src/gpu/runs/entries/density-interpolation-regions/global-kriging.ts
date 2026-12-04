@@ -28,12 +28,18 @@ export default defineOperationRun({
     return {
       queries,
       positions: Float32Array.of(
-        0.22 * world.width, 0.6,
-        0.22 * world.width, 0.4,
-        0.38 * world.width, 0.51,
-        0.54 * world.width, 0.43,
-        0.69 * world.width, 0.57,
-        0.82 * world.width, 0.41
+        0.22 * world.width,
+        0.6,
+        0.22 * world.width,
+        0.4,
+        0.38 * world.width,
+        0.51,
+        0.54 * world.width,
+        0.43,
+        0.69 * world.width,
+        0.57,
+        0.82 * world.width,
+        0.41
       ),
       observations: Float32Array.of(7, 0.5, 3, 0, 9, 0.75, 1, 0.25, 8, 0.5, 2, 0.25)
     };

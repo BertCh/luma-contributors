@@ -40,7 +40,7 @@ export class GPUSpatialLagImpactsOperation extends GPUContributorOperation {
         powerTraces: props.traces.powerTraces,
         powerSums: props.traces.powerSums,
         infinityNorm: props.traces.infinityNorm,
-      ...(props.parameters !== undefined ? {parameters: props.parameters} : {}),
+        ...(props.parameters !== undefined ? {parameters: props.parameters} : {}),
         ...(props.status !== undefined ? {status: props.status} : {})
       },
       outputs: {

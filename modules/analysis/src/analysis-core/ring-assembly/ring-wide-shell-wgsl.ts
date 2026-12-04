@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {RingShellAreaPartition} from './ring-assembly-planning';
+
 /**
  * Symbolic ray from the side of a hole edge at extreme magnitudes. Its probe is the
  * exact midpoint plus an infinitesimal normal toward the filled face, with the
@@ -74,3 +76,64 @@ fn ringWideBoundsContain(outer: vec4f, inner: vec4f) -> bool {
     ringWideCompare(outer.z, inner.z) >= 0 && ringWideCompare(outer.w, inner.w) >= 0;
 }
 `;
+
+/** Access the exact magnitudes in storage without extending any binding past its limit. @internal */
+export function getRingWideShellAreaWGSL(
+  partitions: readonly RingShellAreaPartition[],
+  indexByRing: boolean
+): {store: string; compare: string} {
+  if (!partitions.length) return {store: '', compare: ''};
+  const key = /* wgsl */ `
+fn ringWideShellAreaSlot(ring: u32, firstVertex: u32) -> u32 {
+  return ${indexByRing ? 'ring' : '(firstVertex - ring) / 3u'};
+}`;
+  const getAddress = (partition: RingShellAreaPartition, binding: string) =>
+    `${binding}Offset + ${partition.prefixWords}u + (address - ${partition.firstWord}u)`;
+  return {
+    store: /* wgsl */ `${key}
+fn ringWideStoreShellAreaWord(address: u32, value: u32) {
+  ${partitions
+    .map(
+      (partition, index) => /* wgsl */ `
+  if (address < ${partition.endWord}u) {
+    areaKeys${index}[${getAddress(partition, `areaKeys${index}`)}] = value;
+    return;
+  }`
+    )
+    .join('')}
+}
+
+fn ringWideStoreShellArea(ring: u32, firstVertex: u32, sum: ptr<function, RingWideSum>) {
+  let base = ringWideShellAreaSlot(ring, firstVertex) * RING_WIDE_WORDS;
+  for (var word = 0u; word < RING_WIDE_WORDS; word++) {
+    ringWideStoreShellAreaWord(base + word, (*sum)[word]);
+  }
+}`,
+    compare: /* wgsl */ `${key}
+fn ringWideShellAreaWord(address: u32) -> u32 {
+  ${partitions
+    .map(
+      partition => /* wgsl */ `
+  if (address < ${partition.endWord}u) {
+    return ${partition.binding}[${getAddress(partition, partition.binding)}];
+  }`
+    )
+    .join('')}
+  return 0u;
+}
+
+fn ringWideCompareShellAreas(first: u32, second: u32) -> i32 {
+  let firstBase = ringWideShellAreaSlot(first, ringOffsets[ringOffsetsOffset + first]) * RING_WIDE_WORDS;
+  let secondBase = ringWideShellAreaSlot(second, ringOffsets[ringOffsetsOffset + second]) * RING_WIDE_WORDS;
+  for (var remaining = RING_WIDE_WORDS; remaining > 0u; remaining--) {
+    let word = remaining - 1u;
+    let firstWord = ringWideShellAreaWord(firstBase + word);
+    let secondWord = ringWideShellAreaWord(secondBase + word);
+    if (firstWord < secondWord) { return -1; }
+    if (firstWord > secondWord) { return 1; }
+  }
+  return 0;
+}
+`
+  };
+}

@@ -8,6 +8,7 @@ import {
 } from '../../analysis-core/operations/gpu-contributor-operation';
 import {
   validateCapacity,
+  validateRequirement,
   validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
@@ -22,6 +23,13 @@ import {
   validateGPUSpatialBlockRangeCapacity,
   validateSpatialBlockRangeSearch
 } from '../spatial-cross-validation/spatial-block-range-parameters';
+import {
+  BLOCK_POLYGON_OFFSET_FIELDS,
+  BLOCK_POLYGON_STATUS_FIELDS,
+  BLOCK_POLYGON_VERTEX_COUNT,
+  type SpatialBlockPolygonOperationOutput,
+  validateSpatialBlockPolygonCapacity
+} from '../spatial-cross-validation/spatial-block-polygon-parameters';
 import {
   GPUSpatialCrossValidation,
   type GPUSpatialCrossValidationProps
@@ -45,6 +53,7 @@ type OperationDesign<Design = GPUSpatialValidationDesign> =
         | 'response'
         | 'status'
         | 'parameters'
+        | 'polygons'
       > & {
         diagnostics?: string;
       } & (Design extends {mode: 'environmental'} ? {features: string} : {}) &
@@ -57,6 +66,7 @@ type OperationDesign<Design = GPUSpatialValidationDesign> =
               candidates?: string;
               parameters?: string;
               status?: Partial<Record<keyof GPUSpatialBlockRangeSearchStatus, string>>;
+              polygons?: SpatialBlockPolygonOperationOutput;
             }
           : {})
     : never;
@@ -79,6 +89,21 @@ export function getSpatialCrossValidationOperationPorts(
   props: SpatialCrossValidationOperationProps
 ): {inputs: Record<string, string>; outputs: Record<string, GPUContributorOperationOutput>} {
   const {design, rowCount, foldCount, output} = props;
+  const polygons = design?.mode === 'knndm' ? design.polygons : undefined;
+  if (polygons) {
+    const id = props.id ?? 'spatial-cross-validation';
+    validateSpatialBlockPolygonCapacity(id, polygons.capacity, rowCount);
+    validateRequirement(
+      id,
+      polygons.geometry?.kind === 'polygons',
+      'design.polygons.geometry.kind must be polygons'
+    );
+    validateRequirement(
+      id,
+      polygons.status !== undefined && polygons.status !== null,
+      'design.polygons.status must supply five graph value names'
+    );
+  }
   return {
     inputs: {
       positions: props.positions,
@@ -102,6 +127,47 @@ export function getSpatialCrossValidationOperationPorts(
       testing: {value: output.testing, format: 'uint32' as const, length: rowCount * foldCount},
       counts: {value: output.counts, format: 'uint32' as const, length: foldCount * 3},
       status: {value: output.status, format: 'uint32' as const, length: foldCount},
+      ...(polygons
+        ? {
+            polygonPositions: {
+              value: polygons.geometry.positions,
+              format: 'float32x2' as const,
+              length: BLOCK_POLYGON_VERTEX_COUNT * polygons.capacity
+            },
+            polygonSourceFeatureRows: {
+              value: polygons.sourceFeatureRows,
+              format: 'uint32' as const,
+              length: polygons.capacity
+            },
+            polygonFoldIds: {
+              value: polygons.foldIds,
+              format: 'uint32' as const,
+              length: polygons.capacity
+            },
+            ...Object.fromEntries(
+              BLOCK_POLYGON_OFFSET_FIELDS.map(
+                field =>
+                  [
+                    `polygonGeometry.${field}`,
+                    {
+                      value: polygons.geometry[field],
+                      format: 'uint32',
+                      length: polygons.capacity + 1
+                    }
+                  ] as const
+              )
+            ),
+            ...Object.fromEntries(
+              BLOCK_POLYGON_STATUS_FIELDS.map(
+                field =>
+                  [
+                    `polygonStatus.${field}`,
+                    {value: polygons.status[field], format: 'uint32', length: 1}
+                  ] as const
+              )
+            )
+          }
+        : {}),
       ...(design?.diagnostics !== undefined
         ? {
             diagnostics: {
@@ -223,6 +289,27 @@ export class GPUSpatialCrossValidationOperation extends GPUContributorOperation 
                               ] as const
                           )
                         )
+                      : undefined,
+                    polygons: design.polygons
+                      ? {
+                          capacity: design.polygons.capacity,
+                          geometry: {
+                            kind: 'polygons',
+                            positions: getView<'float32x2'>('polygonPositions'),
+                            featureOffsets: getView<'uint32'>('polygonGeometry.featureOffsets'),
+                            polygonOffsets: getView<'uint32'>('polygonGeometry.polygonOffsets'),
+                            ringOffsets: getView<'uint32'>('polygonGeometry.ringOffsets')
+                          },
+                          sourceFeatureRows: getView<'uint32'>('polygonSourceFeatureRows'),
+                          foldIds: getView<'uint32'>('polygonFoldIds'),
+                          status: {
+                            count: getView<'uint32'>('polygonStatus.count'),
+                            requiredCount: getView<'uint32'>('polygonStatus.requiredCount'),
+                            overflow: getView<'uint32'>('polygonStatus.overflow'),
+                            complete: getView<'uint32'>('polygonStatus.complete'),
+                            unresolvedCount: getView<'uint32'>('polygonStatus.unresolvedCount')
+                          }
+                        }
                       : undefined,
                     candidates:
                       design.candidates !== undefined ? getView('candidates', 'uint32') : undefined

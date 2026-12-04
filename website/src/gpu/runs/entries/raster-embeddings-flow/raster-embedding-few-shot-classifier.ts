@@ -253,12 +253,15 @@ export async function mountFewShotCorrectionDemo(
 
   try {
     signal.throwIfAborted();
-    const [{Buffer, luma}, {webgpuAdapter}, {FewShotMapCorrectionLens, mountFewShotMapCorrectionLens}] =
-      await Promise.all([
-        import('@luma.gl/core'),
-        import('@luma.gl/core/webgpu'),
-        import('@luma-contributors/lenses/gpu-raster/computation-pack/index')
-      ]);
+    const [
+      {Buffer, luma},
+      {webgpuAdapter},
+      {FewShotMapCorrectionLens, mountFewShotMapCorrectionLens}
+    ] = await Promise.all([
+      import('@luma.gl/core'),
+      import('@luma.gl/core/webgpu'),
+      import('@luma-contributors/lenses/gpu-raster/computation-pack/index')
+    ]);
     signal.throwIfAborted();
     const correctionDevice = await luma.createDevice({type: 'webgpu', adapters: [webgpuAdapter]});
     device = correctionDevice;

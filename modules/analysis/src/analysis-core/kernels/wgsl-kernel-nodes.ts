@@ -94,13 +94,9 @@ export function createWGSLActiveCountDispatch<Parameters>(
     workgroupSize,
     graph.device.limits.maxComputeWorkgroupsPerDimension
   );
-  const dispatch = createTransientView(
-    graph,
-    `${props.id}-buffer`,
-    'uint32',
-    3,
-    Buffer.STORAGE | Buffer.INDIRECT
-  );
+  const dispatch = createContributorTransientView(graph, `${props.id}-buffer`, 'uint32', 3, {
+    usage: Buffer.STORAGE | Buffer.INDIRECT
+  });
   const updateNode = createWGSLKernelNode<Parameters>(graph, {
     id: props.id,
     operation: props.operation,
@@ -175,6 +171,12 @@ export type WGSLDispatchGate<Parameters> = {
   disarmWGSL: string;
 };
 
+type WGSLDispatchGateProps = {
+  id: string;
+  operation: string;
+  shapes: readonly (readonly [invocationCount: number, workgroupSize?: number])[];
+};
+
 /**
  * Creates GPU-written indirect dispatch triples that gate unrolled loop kernels on a GPU state
  * word (library rule 13): once the one-thread node that owns the state word runs `disarmWGSL`,
@@ -191,11 +193,7 @@ export type WGSLDispatchGate<Parameters> = {
  */
 export function createWGSLDispatchGate<Parameters>(
   graph: GPUCommandGraph<Parameters>,
-  props: {
-    id: string;
-    operation: string;
-    shapes: readonly (readonly [invocationCount: number, workgroupSize?: number])[];
-  }
+  props: WGSLDispatchGateProps
 ): WGSLDispatchGate<Parameters> {
   const {id} = props;
   const maximumWorkgroupsPerDimension = graph.device.limits.maxComputeWorkgroupsPerDimension;
@@ -207,21 +205,15 @@ export function createWGSLDispatchGate<Parameters>(
       maximumWorkgroupsPerDimension
     )
   );
-  const view = createContributorTransientView(
-    graph,
-    props.operation,
-    id,
-    id,
-    'uint32',
-    3 * layouts.length,
-    {usage: Buffer.STORAGE | Buffer.INDIRECT}
-  );
+  const length = 3 * layouts.length;
+  const usage = Buffer.STORAGE | Buffer.INDIRECT;
+  const view = createContributorTransientView(graph, id, 'uint32', length, {usage});
   return {
     view,
     binding: {name: 'dispatch', view, type: 'u32', access: 'read_write'},
     getGate: slot => ({
       condition: {
-        id: `${id}-${slot}`,
+        id: `${view.buffer.id}-${slot}`,
         source: 'gpu',
         mode: 'indirect',
         buffer: view.buffer,

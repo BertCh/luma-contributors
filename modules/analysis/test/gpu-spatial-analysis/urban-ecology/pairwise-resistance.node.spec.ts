@@ -56,7 +56,12 @@ const LEGACY_PROPS: ResistanceConnectivityOperationProps = {
   vertexCount: 6,
   source: 0,
   sink: 2,
-  output: {potentials: 'potentials', currents: 'currents', diagnostics: 'diagnostics', status: 'status'}
+  output: {
+    potentials: 'potentials',
+    currents: 'currents',
+    diagnostics: 'diagnostics',
+    status: 'status'
+  }
 };
 
 function callbackVector(
@@ -70,18 +75,30 @@ function callbackVector(
 it('checks pairwise shapes, iteration budgets and graph destinations at construction', () => {
   const build = (changes: Partial<PairwiseResistanceOperationProps>) =>
     new CPUPairwiseResistanceOperation({...PAIRWISE_PROPS, ...changes});
-  expect(() => build({vertexCount: 0})).toThrow('focal-check vertexCount must be an integer in [1, 1048576]');
-  expect(() => build({edgeCount: 2097153})).toThrow('focal-check edgeCount must be an integer in [0, 2097152]');
-  expect(() => build({focalCount: 33})).toThrow('focal-check focalCount must be an integer in [2, 32]');
+  expect(() => build({vertexCount: 0})).toThrow(
+    'focal-check vertexCount must be an integer in [1, 1048576]'
+  );
+  expect(() => build({edgeCount: 2097153})).toThrow(
+    'focal-check edgeCount must be an integer in [0, 2097152]'
+  );
+  expect(() => build({focalCount: 33})).toThrow(
+    'focal-check focalCount must be an integer in [2, 32]'
+  );
   expect(() => build({maximumIterations: 0})).toThrow(
     'focal-check maximumIterations must be an integer in [1, 67108864]'
   );
-  expect(() => build({tolerance: NaN})).toThrow('focal-check tolerance must be a positive finite number');
-  expect(() => build({tolerance: 1})).toThrow('focal-check tolerance must be less than 1 for unit injection');
+  expect(() => build({tolerance: NaN})).toThrow(
+    'focal-check tolerance must be a positive finite number'
+  );
+  expect(() => build({tolerance: 1})).toThrow(
+    'focal-check tolerance must be less than 1 for unit injection'
+  );
   expect(() => build({edgeCount: 65536, focalCount: 32})).toThrow(
     'focal-check pairCount * maximumIterations * (edgeCount + vertexCount) must be at most 67108864'
   );
-  expect(() => build({focalNodes: ''})).toThrow('focal-check inputs.focalNodes must be a non-empty graph value name');
+  expect(() => build({focalNodes: ''})).toThrow(
+    'focal-check inputs.focalNodes must be a non-empty graph value name'
+  );
   expect(() => build({conductances: 'edges'})).toThrow(
     'focal-check edges, conductances and focalNodes must name distinct graph values'
   );
@@ -95,9 +112,16 @@ it('checks pairwise shapes, iteration budgets and graph destinations at construc
   expect(() => build({output: {...PAIRWISE_PROPS.output, status}})).toThrow(
     'focal-check output.status.overflow has no writer'
   );
-  expect(() => build({output: undefined})).toThrow('focal-check output must name the pair, resistance, validity and status vectors');
-  const missingStatus = { ...PAIRWISE_PROPS.output, status: undefined } as unknown as PairwiseResistanceOperationProps['output'];
-  expect(() => build({output: missingStatus})).toThrow('focal-check output.status must name all four scalar vectors');
+  expect(() => build({output: undefined})).toThrow(
+    'focal-check output must name the pair, resistance, validity and status vectors'
+  );
+  const missingStatus = {
+    ...PAIRWISE_PROPS.output,
+    status: undefined
+  } as unknown as PairwiseResistanceOperationProps['output'];
+  expect(() => build({output: missingStatus})).toThrow(
+    'focal-check output.status must name all four scalar vectors'
+  );
 });
 
 it('rejects a status destination added by a getter during pairwise construction', () => {
@@ -108,39 +132,58 @@ it('rejects a status destination added by a getter during pairwise construction'
       return 'complete';
     }
   };
-  expect(() => new CPUPairwiseResistanceOperation({
-    ...PAIRWISE_PROPS,
-    output: {...PAIRWISE_PROPS.output, status}
-  })).toThrow('focal-check output.status.overflow was added or removed while output.status was being read');
+  expect(
+    () =>
+      new CPUPairwiseResistanceOperation({
+        ...PAIRWISE_PROPS,
+        output: {...PAIRWISE_PROPS.output, status}
+      })
+  ).toThrow(
+    'focal-check output.status.overflow was added or removed while output.status was being read'
+  );
 });
 
 it('checks legacy mixed-solver terminals and names before modifying the graph', () => {
   const graph = new GPUGraph();
   const build = (changes: Partial<ResistanceConnectivityOperationProps>) =>
     addResistanceConnectivityRecipe(graph, {...LEGACY_PROPS, ...changes});
-  expect(() => build({vertexCount: 257})).toThrow('dense-check vertexCount must be an integer in [2, 256]');
-  expect(() => build({edgeCount: 0})).toThrow('dense-check edgeCount must be an integer in [1, 65536]');
+  expect(() => build({vertexCount: 257})).toThrow(
+    'dense-check vertexCount must be an integer in [2, 256]'
+  );
+  expect(() => build({edgeCount: 0})).toThrow(
+    'dense-check edgeCount must be an integer in [1, 65536]'
+  );
   expect(() => build({source: -1})).toThrow('dense-check source must be an integer in [0, 5]');
   expect(() => build({sink: 6})).toThrow('dense-check sink must be an integer in [0, 5]');
   expect(() => build({sink: 0})).toThrow('dense-check source and sink must be different vertices');
   expect(() => build({maximumIterations: 4097})).toThrow(
     'dense-check maximumIterations must be an integer in [1, 4096]'
   );
-  expect(() => build({tolerance: 0})).toThrow('dense-check tolerance must be a positive finite number');
+  expect(() => build({tolerance: 0})).toThrow(
+    'dense-check tolerance must be a positive finite number'
+  );
   expect(() => build({conductances: 'edges'})).toThrow(
     'dense-check edges and conductances must name distinct graph values'
   );
   expect(() => build({output: {...LEGACY_PROPS.output, status: ''}})).toThrow(
     'dense-check outputs.status.value must be a non-empty graph value name'
   );
-  expect(() => build({output: undefined})).toThrow('dense-check output must name all four destination vectors');
+  expect(() => build({output: undefined})).toThrow(
+    'dense-check output must name all four destination vectors'
+  );
   expect(graph.operations).toHaveLength(0);
   expect(build({})).toEqual({
     outputs: {potentials: 'potentials', currents: 'currents', diagnostics: 'diagnostics'},
     status: 'status',
     provenance: {
-      edges: 'edges', conductances: 'conductances', source: 0, sink: 2, injection: 1,
-      tolerance: 1e-5, maximumIterations: 256, solver: 'grounded-conjugate-gradient'
+      edges: 'edges',
+      conductances: 'conductances',
+      source: 0,
+      sink: 2,
+      injection: 1,
+      tolerance: 1e-5,
+      maximumIterations: 256,
+      solver: 'grounded-conjugate-gradient'
     }
   });
   expect(graph.operations[0]).toBeInstanceOf(GPUCPUOperation);
@@ -164,15 +207,19 @@ it('captures logical destinations and keeps the legacy GPU node IDs and caller v
     const conductances = createTransientView(graph, 'conductances', 'float32', 2);
     const status = createTransientView(graph, 'result-status', 'uint32x4', 1);
     const result = addResistanceConnectivityRecipe(graph, {
-      id: 'dense-check', edges, conductances, vertexCount: 3, source: 0, sink: 2, output: {status}
+      id: 'dense-check',
+      edges,
+      conductances,
+      vertexCount: 3,
+      source: 0,
+      sink: 2,
+      output: {status}
     });
     expect(result.status).toBe(status);
     expect(result.provenance.edges).toBe(edges);
     expect(result.provenance.conductances).toBe(conductances);
     const nodes = (graph as unknown as {nodes: readonly {id: string}[]}).nodes;
-    expect(nodes.map(node => node.id)).toEqual([
-      'dense-check-solve', 'dense-check-edge-currents'
-    ]);
+    expect(nodes.map(node => node.id)).toEqual(['dense-check-solve', 'dense-check-edge-currents']);
   } finally {
     device.destroy();
   }
@@ -186,11 +233,15 @@ it('refuses overlapping current and diagnostic destinations before changing the 
     const conductances = createTransientView(graph, 'conductances', 'float32', 4);
     const currents = createTransientView(graph, 'shared-result', 'float32', 4);
     const diagnostics = graph.createDataView(currents.buffer, {format: 'float32x4', length: 1});
-    const graphState = graph as unknown as {nodes: readonly unknown[]; buffers: ReadonlyMap<string, unknown>};
+    const graphState = graph as unknown as {
+      nodes: readonly unknown[];
+      buffers: ReadonlyMap<string, unknown>;
+    };
     const bufferCount = graphState.buffers.size;
     const props = {id: 'dense-check', edges, conductances, vertexCount: 2, source: 0, sink: 1};
-    expect(() => addResistanceConnectivityRecipe(graph, {...props, output: {currents, diagnostics}}))
-      .toThrow('dense-check outputs must not share a buffer');
+    expect(() =>
+      addResistanceConnectivityRecipe(graph, {...props, output: {currents, diagnostics}})
+    ).toThrow('dense-check outputs must not share a buffer');
     expect(graphState.nodes).toHaveLength(0);
     expect(graphState.buffers.size).toBe(bufferCount);
     addResistanceConnectivityRecipe(graph, {...props, output: {currents}});
@@ -208,7 +259,11 @@ it('rejects runtime vector lengths different from the declared mixed shape', () 
   };
   const legacy = new CPUResistanceConnectivityOperation(LEGACY_PROPS);
   const pairwise = new CPUPairwiseResistanceOperation(PAIRWISE_PROPS);
-  const shortConductances = callbackVector('float32', 6, RESISTANCE_NETWORK.conductances.slice(0, 6));
+  const shortConductances = callbackVector(
+    'float32',
+    6,
+    RESISTANCE_NETWORK.conductances.slice(0, 6)
+  );
   const shortFocalNodes = callbackVector('uint32', 4, FOCAL_NODES.slice(0, 4));
   expect(() => legacy.execute({inputs: {...inputs, conductances: shortConductances}})).toThrow(
     'dense-check conductances must have 7 rows'
@@ -223,18 +278,24 @@ it('checks packed CPU arrays and distinguishes series, parallel conductance and 
   expect(() => computePairwiseResistanceOnCPU({...input, edges: new Uint32Array(13)})).toThrow(
     'pairwise-resistance edges must have 7 uint32x2 rows'
   );
-  expect(() => computeResistanceConnectivityOnCPU({...input, edges: new Uint32Array(13), source: 0, sink: 2})).toThrow(
-    'resistance-connectivity edges must have 7 uint32x2 rows'
-  );
+  expect(() =>
+    computeResistanceConnectivityOnCPU({...input, edges: new Uint32Array(13), source: 0, sink: 2})
+  ).toThrow('resistance-connectivity edges must have 7 uint32x2 rows');
   const result = computePairwiseResistanceOnCPU(input);
-  expect(Array.from(result.pairs)).toEqual([2, 4, 2, 0, 2, 3, 2, 1, 4, 0, 4, 3, 4, 1, 0, 3, 0, 1, 3, 1]);
+  expect(Array.from(result.pairs)).toEqual([
+    2, 4, 2, 0, 2, 3, 2, 1, 4, 0, 4, 3, 4, 1, 0, 3, 0, 1, 3, 1
+  ]);
   // 2–0: two 2-ohm routes in parallel. 0–1 and 2–1: 1 ohm in parallel with 3 ohms.
   expect(Array.from(result.resistance)).toEqual([NaN, 1, NaN, 0.75, NaN, 0.5, NaN, NaN, 0.75, NaN]);
   expect(Array.from(result.validity)).toEqual([0, 1, 0, 1, 0, 1, 0, 0, 1, 0]);
   expect(Array.from(result.status.complete)).toEqual([1]);
   expect(Array.from(result.status.unresolvedCount)).toEqual([0]);
   for (let row = 0; row < result.resistance.length; row++) {
-    const oracle = solveDenseResistanceReference(input, result.pairs[2 * row], result.pairs[2 * row + 1]);
+    const oracle = solveDenseResistanceReference(
+      input,
+      result.pairs[2 * row],
+      result.pairs[2 * row + 1]
+    );
     if (Number.isNaN(oracle.resistance)) expect(result.resistance[row]).toBeNaN();
     else expect(result.resistance[row]).toBeCloseTo(oracle.resistance, 6);
   }
@@ -244,7 +305,9 @@ it('keeps duplicate and out-of-range focal identities and distinguishes invalid 
   const empty = {vertexCount: 2, edges: new Uint32Array(), conductances: new Float32Array()};
   const focalNodes = Uint32Array.of(1, 0, 1, 0xffffffff);
   const isolated = computePairwiseResistanceOnCPU({...empty, focalNodes});
-  expect(Array.from(isolated.pairs)).toEqual([1, 0, 1, 1, 1, 0xffffffff, 0, 1, 0, 0xffffffff, 1, 0xffffffff]);
+  expect(Array.from(isolated.pairs)).toEqual([
+    1, 0, 1, 1, 1, 0xffffffff, 0, 1, 0, 0xffffffff, 1, 0xffffffff
+  ]);
   expect(Array.from(isolated.resistance)).toEqual([NaN, 0, NaN, NaN, NaN, NaN]);
   expect(Array.from(isolated.validity)).toEqual([0, 1, 0, 0, 0, 0]);
   expect(Array.from(isolated.status.complete)).toEqual([0]);
@@ -252,8 +315,11 @@ it('keeps duplicate and out-of-range focal identities and distinguishes invalid 
   expect(Array.from(isolated.status.iterationLimitReached)).toEqual([0]);
 
   const series = {
-    vertexCount: 3, edges: Uint32Array.of(0, 1, 1, 2), conductances: Float32Array.of(1, 1),
-    focalNodes: Uint32Array.of(0, 2), maximumIterations: 1
+    vertexCount: 3,
+    edges: Uint32Array.of(0, 1, 1, 2),
+    conductances: Float32Array.of(1, 1),
+    focalNodes: Uint32Array.of(0, 2),
+    maximumIterations: 1
   };
   const exhausted = computePairwiseResistanceOnCPU(series);
   expect(Array.from(exhausted.resistance)).toEqual([1]);
@@ -292,7 +358,10 @@ it('does not certify a finite binary64 resistance outside the float32 output ran
 
 it('keeps legacy packed values and only certifies balance of the published voltages', () => {
   const series = {vertexCount: 3, edges: Uint32Array.of(0, 1, 2, 1), source: 0, sink: 2};
-  const exact = computeResistanceConnectivityOnCPU({...series, conductances: Float32Array.of(1, 1)});
+  const exact = computeResistanceConnectivityOnCPU({
+    ...series,
+    conductances: Float32Array.of(1, 1)
+  });
   expect(Array.from(exact.potentials)).toEqual([2, 1, 0]);
   expect(Array.from(exact.currents)).toEqual([1, -1]);
   expect(Array.from(exact.diagnostics)).toEqual([2, 0, 2, 0]);
@@ -313,7 +382,10 @@ it('keeps legacy packed values and only certifies balance of the published volta
 });
 
 it('continues after the recursive norm passes tolerance while sink balance still fails', () => {
-  const first = computeResistanceConnectivityOnCPU({...SINK_RESIDUAL_NETWORK, maximumIterations: 1});
+  const first = computeResistanceConnectivityOnCPU({
+    ...SINK_RESIDUAL_NETWORK,
+    maximumIterations: 1
+  });
   expect(first.diagnostics[3]).toBeLessThan(SINK_RESIDUAL_NETWORK.tolerance);
   expect(first.diagnostics[1]).toBeCloseTo(1 / 6, 6);
   expect(Array.from(first.status)).toEqual([0, 1, 1, 0]);
@@ -354,12 +426,16 @@ it('admits standalone CPU graphs beyond the legacy private-array bound', () => {
     maximumIterations: 1
   });
   expect(pairwiseOperation.outputs['resistance']).toMatchObject({length: 1});
-  expect(() => computeResistanceConnectivityOnCPU({
-    ...network,
-    source: 0,
-    sink: 1,
-    maximumIterations: 1000000
-  })).toThrow('resistance-connectivity maximumIterations * (edgeCount + vertexCount) must be at most 67108864');
+  expect(() =>
+    computeResistanceConnectivityOnCPU({
+      ...network,
+      source: 0,
+      sink: 1,
+      maximumIterations: 1000000
+    })
+  ).toThrow(
+    'resistance-connectivity maximumIterations * (edgeCount + vertexCount) must be at most 67108864'
+  );
 });
 
 it('handles an empty standalone edge list as a known disconnection', () => {

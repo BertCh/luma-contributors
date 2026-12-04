@@ -130,21 +130,34 @@ export default defineOperationRun({
     hint: 'inspect a cell',
     rest: [0.41, 0.3125],
     resolve(pointer, {inputs, outputs, peek}) {
-      const {column, row, index} = getRasterCell(COLUMNS, ROWS, inputs.bounds, pointer.x, pointer.y);
+      const {column, row, index} = getRasterCell(
+        COLUMNS,
+        ROWS,
+        inputs.bounds,
+        pointer.x,
+        pointer.y
+      );
       const colors = peek(outputs.colors);
       const count = peek(outputs.count)?.[0];
       const overflow = peek(outputs.overflow)?.[0];
       if (!inputs.grid[index * 2]) {
         return {
-          readout: count === undefined ? 'Reading cover…' : `${count} cells${overflow ? ' · overflow' : ''}`
+          readout:
+            count === undefined
+              ? 'Reading cover…'
+              : `${count} cells${overflow ? ' · overflow' : ''}`
         };
       }
       const face = FACES[Math.floor((column - 1) / 5)];
       const wasCovered = inputs.grid[index * 2 + 1] === 1;
       const coverageLabels = wasCovered ? ['omitted', 'retained'] : ['empty', 'added'];
-      const coverage = colors ? coverageLabels[Number(colors[index * 4 + 3] > 0)] : 'reading cover…';
+      const coverage = colors
+        ? coverageLabels[Number(colors[index * 4 + 3] > 0)]
+        : 'reading cover…';
       return {
-        glyphs: [{shape: 'crosshair', at: getRasterCellCenter(COLUMNS, ROWS, inputs.bounds, column, row)}],
+        glyphs: [
+          {shape: 'crosshair', at: getRasterCellCenter(COLUMNS, ROWS, inputs.bounds, column, row)}
+        ],
         readout: `Face ${face} · ${coverage}`
       };
     }

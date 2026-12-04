@@ -17,7 +17,10 @@ import {
   submitGraph
 } from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
-import {liftTemporalWaveletOnCPU} from './temporal-wavelet-transform-reference';
+import {
+  liftMultilevelTemporalWaveletOnCPU,
+  liftTemporalWaveletOnCPU
+} from './temporal-wavelet-transform-reference';
 
 const GUARD_VALUE = 123456789;
 const MAXIMUM_SIGNED_WORD = 2147483647;
@@ -137,13 +140,15 @@ const CASES = [
     width: 2,
     height: 2,
     frameCount: 5,
-    samples: Int32Array.from([
-      [3, 8, -11, 5],
-      [-1, 5, 4, 1],
-      [2, 2, 7, -9],
-      [-4, -1, 5, 3],
-      [5, -4, -5, 8]
-    ].flat())
+    samples: Int32Array.from(
+      [
+        [3, 8, -11, 5],
+        [-1, 5, 4, 1],
+        [2, 2, 7, -9],
+        [-4, -1, 5, 3],
+        [5, -4, -5, 8]
+      ].flat()
+    )
   },
   {
     name: 'four frames with even endpoint reflection and wide prediction numerators',
@@ -266,7 +271,9 @@ it('reports temporal prediction and update overflow, propagates input status and
     fixture.writeInput(Int32Array.of(MAXIMUM_SIGNED_WORD, MAXIMUM_SIGNED_WORD, 0));
     await checkStatus(0, 1);
     // The difference between the odd sample and the prediction exceeds the signed range.
-    fixture.writeInput(Int32Array.of(MINIMUM_SIGNED_WORD, MAXIMUM_SIGNED_WORD, MINIMUM_SIGNED_WORD));
+    fixture.writeInput(
+      Int32Array.of(MINIMUM_SIGNED_WORD, MAXIMUM_SIGNED_WORD, MINIMUM_SIGNED_WORD)
+    );
     await checkStatus(0, 1);
 
     fixture.writeInput(valid);
@@ -283,9 +290,17 @@ it('reports temporal prediction and update overflow, propagates input status and
 });
 
 it.each([
-  {operation: 'odd addition', coefficients: Int32Array.of(MAXIMUM_SIGNED_WORD, 2)},
-  {operation: 'even subtraction', coefficients: Int32Array.of(MAXIMUM_SIGNED_WORD, 0, -2)}
-])('reports local inverse overflow from $operation', async ({coefficients}) => {
+  {
+    operation: 'odd addition',
+    coefficients: Int32Array.of(MAXIMUM_SIGNED_WORD, 2),
+    expected: [2147483646, -2147483648]
+  },
+  {
+    operation: 'even subtraction',
+    coefficients: Int32Array.of(MAXIMUM_SIGNED_WORD, 0, -2),
+    expected: [-2147483648, -1073741826, 1]
+  }
+])('wraps inverse words and flags $operation overflow', async ({coefficients, expected}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = createFixture(device, 1, 1, coefficients);
@@ -298,6 +313,33 @@ it.each([
         input,
         frameCount: coefficients.length,
         direction: 'inverse',
+        output: result.output
+      })
+    );
+    fixture.submit();
+    expect(await result.readValues()).toEqual(expected);
+    expect(await result.readStatus()).toEqual({complete: 0, overflow: 1});
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('retains forward overflow from the first level when the second level fits', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  // The first detail is INT32_MIN - 1 and wraps to INT32_MAX. The resulting low prefix
+  // [1073741824, 536870914] produces detail -536870910 and low word 805306369, both in range.
+  const fixture = createFixture(device, 1, 1, Int32Array.of(0, MINIMUM_SIGNED_WORD, 2, 2));
+  const {graph, grid, input, allocateOutput} = fixture;
+  try {
+    const result = allocateOutput('early-overflow', COEFFICIENT_PREFIX_WORD_COUNT);
+    graph.add(
+      new GPURasterTemporalWaveletTransform({
+        grid,
+        input,
+        frameCount: 4,
+        levelCount: 2,
+        direction: 'forward',
         output: result.output
       })
     );
@@ -346,6 +388,141 @@ it('preserves the existing spatial atlas words when the temporal contributor con
     expect(await spatial.readStatus()).toEqual({complete: 1, overflow: 0});
     expect(await temporal.readValues()).toEqual([0, -2, 2, 1]);
     expect(await temporal.readStatus()).toEqual({complete: 1, overflow: 0});
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it.each([
+  {
+    name: 'four frames at one cell',
+    width: 1,
+    height: 1,
+    frameCount: 4,
+    levelCount: 2,
+    samples: Int32Array.of(3, -2, 4, 0)
+  },
+  {...CASES[1], levelCount: 2},
+  {...CASES[1], levelCount: 3},
+  {...CASES[3], levelCount: 1},
+  {
+    name: 'seven frames across multiple workgroups with an even inner extent',
+    width: 17,
+    height: 9,
+    frameCount: 7,
+    levelCount: 3,
+    samples: Int32Array.from({length: 17 * 9 * 7}, (_, index) => ((index * index * 13) % 107) - 50)
+  }
+])('matches every band and reconstructs $name at depth $levelCount', async data => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const {width, height, frameCount, levelCount, samples} = data;
+  const fixture = createFixture(device, width, height, samples);
+  const {graph, grid, input, allocateOutput} = fixture;
+  try {
+    const coefficients = allocateOutput('multilevel-coefficients', COEFFICIENT_PREFIX_WORD_COUNT);
+    const reconstruction = allocateOutput(
+      'multilevel-reconstruction',
+      RECONSTRUCTION_PREFIX_WORD_COUNT
+    );
+    graph.add(
+      new GPURasterTemporalWaveletTransform({
+        id: 'decompose-time',
+        grid,
+        input,
+        frameCount,
+        levelCount,
+        direction: 'forward',
+        output: coefficients.output
+      })
+    );
+    graph.add(
+      new GPURasterTemporalWaveletTransform({
+        id: 'reconstruct-time',
+        grid,
+        input: coefficients.output.values,
+        inputStatus: coefficients.output.status,
+        frameCount,
+        levelCount,
+        direction: 'inverse',
+        output: reconstruction.output
+      })
+    );
+    fixture.submit();
+
+    const expectedBands = liftMultilevelTemporalWaveletOnCPU(
+      samples,
+      frameCount,
+      levelCount,
+      'forward'
+    );
+    expect(await coefficients.readValues()).toEqual(expectedBands);
+    expect(await coefficients.readStatus()).toEqual({complete: 1, overflow: 0});
+    const expectedSamples = liftMultilevelTemporalWaveletOnCPU(
+      expectedBands,
+      frameCount,
+      levelCount,
+      'inverse'
+    );
+    expect(await reconstruction.readValues()).toEqual(expectedSamples);
+    expect(expectedSamples).toEqual(Array.from(samples));
+    expect(await reconstruction.readStatus()).toEqual({complete: 1, overflow: 0});
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it.each([
+  {
+    direction: 'forward',
+    // Both outer details are zero. The inner prediction subtracts INT32_MIN from INT32_MAX.
+    overflowing: Int32Array.of(MINIMUM_SIGNED_WORD, -1, MAXIMUM_SIGNED_WORD, MAXIMUM_SIGNED_WORD),
+    valid: Int32Array.of(3, -2, 4, 0)
+  },
+  {
+    direction: 'inverse',
+    // The deepest even sample is INT32_MAX - 1. Adding detail 2 to it overflows.
+    overflowing: Int32Array.of(MAXIMUM_SIGNED_WORD, 2, 0, 0),
+    valid: Int32Array.of(2, 1, -5, -4)
+  }
+] as const)('reports inner $direction overflow and clears status on replay', async data => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const {direction, overflowing, valid} = data;
+  const fixture = createFixture(device, 1, 1, overflowing);
+  const {graph, grid, input, allocateOutput} = fixture;
+  try {
+    const singleLevel = allocateOutput('single-level', COEFFICIENT_PREFIX_WORD_COUNT);
+    const multilevel = allocateOutput('two-level', RECONSTRUCTION_PREFIX_WORD_COUNT);
+    const settings = {grid, input, direction, frameCount: 4};
+    graph.add(
+      new GPURasterTemporalWaveletTransform({
+        ...settings,
+        id: 'single-time-level',
+        output: singleLevel.output
+      })
+    );
+    graph.add(
+      new GPURasterTemporalWaveletTransform({
+        ...settings,
+        id: 'two-time-levels',
+        levelCount: 2,
+        output: multilevel.output
+      })
+    );
+    fixture.submit();
+    expect(await singleLevel.readValues()).toEqual(
+      liftTemporalWaveletOnCPU(overflowing, 4, direction)
+    );
+    expect(await singleLevel.readStatus()).toEqual({complete: 1, overflow: 0});
+    expect(await multilevel.readStatus()).toEqual({complete: 0, overflow: 1});
+
+    fixture.writeInput(valid);
+    fixture.submit();
+    expect(await multilevel.readValues()).toEqual(
+      liftMultilevelTemporalWaveletOnCPU(valid, 4, 2, direction)
+    );
+    expect(await multilevel.readStatus()).toEqual({complete: 1, overflow: 0});
   } finally {
     fixture.destroy();
   }

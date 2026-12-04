@@ -10,15 +10,15 @@
 // plots its observations across the six bands with the medoid and the plain mean of the valid ones.
 
 import {GPURasterMedoidComposite} from '@luma-contributors/analysis/raster-analysis';
-import {defineOperationRun} from '../../define-run';
+import {defineOperationRun, type OperationRunSpec, type RunBuffer} from '../../define-run';
 import {formatNumber} from '../../interaction';
+import {getThemeColor} from './support/panel';
 import {
-  createPanelData,
-  getPanelLayers,
-  getPanelRectangle,
-  getThemeColor,
-  uploadPanel
-} from './support/panel';
+  MEDOID_SPECTRA_PANEL,
+  getClimatePanelLayers,
+  getClimatePanelWorldBounds,
+  uploadClimatePanelBacking
+} from './support/positioned-panel';
 import {parameters} from './medoid-composite.parameters';
 import {getCellAt, getCellBox, getCellCenter} from '../raster-bands-indices/support/gestures';
 import {
@@ -29,21 +29,38 @@ import {
   getSpectraPoints,
   findShowcaseCell,
   getValidMean,
-  type ComposedScenes
+  type ComposedScenes,
+  type HazyScenes
 } from './support/hazy-scenes';
 
 const NO_SLICE = 0xffffffff;
-const INSET = [0.03, 0.06, 0.4, 0.44] as const;
 const REFLECTANCE_RANGE = [0, 0.55] as const;
 
-export default defineOperationRun({
+type MedoidInputs = {
+  world: {width: number; height: number};
+  scenes: HazyScenes;
+  composed: ComposedScenes | null;
+};
+
+type MedoidOutputs = {
+  backing: ReturnType<typeof uploadClimatePanelBacking>;
+  composite: RunBuffer<'float32'>;
+  sliceIndex: RunBuffer<'uint32'>;
+  bandX: RunBuffer<'float32'>;
+  validY: RunBuffer<'float32'>;
+  flaggedY: RunBuffer<'float32'>;
+  meanLine: RunBuffer<'float32'>;
+  medoidLine: RunBuffer<'float32'>;
+};
+
+export const medoidCompositeSpec = {
   parameters,
   rebuildOn: ['sliceCount'],
   caption: 'Eight synthetic scenes from one July image in; one real observation per cell out.',
-  createInputs: async ({random, aspect, world}) => ({
-    panel: createPanelData(world, [getPanelRectangle(INSET)]),
+  createInputs: async ({random, aspect, world}): Promise<MedoidInputs> => ({
+    world,
     scenes: await createHazyScenes(random, aspect, 20),
-    composed: null as ComposedScenes | null
+    composed: null
   }),
   build(builder, inputs, values) {
     const {cellCount} = inputs.scenes;
@@ -67,7 +84,7 @@ export default defineOperationRun({
     const bandNumbers = Float32Array.from({length: pointCount}, (_, index) => index % BAND_COUNT);
     return {
       outputs: {
-        panel: uploadPanel(builder, inputs.panel),
+        backing: uploadClimatePanelBacking(builder, inputs.world, [MEDOID_SPECTRA_PANEL]),
         composite,
         sliceIndex,
         bandX: builder.upload('band-x', 'float32', bandNumbers),
@@ -126,14 +143,15 @@ export default defineOperationRun({
       for (let slice = 0; slice < sliceCount; slice++)
         validCount += composed.validity[index * sliceCount + slice];
       const scene = chosen ? chosen[index] : NO_SLICE;
+      const [left, bottom, right, top] = getClimatePanelWorldBounds(MEDOID_SPECTRA_PANEL, world);
       return {
         spotlight: null,
         glyphs: [
           getCellBox(grid, world, column, row),
           {
             shape: 'box',
-            minimum: [world.width * INSET[0], world.height * INSET[1]],
-            maximum: [world.width * INSET[2], world.height * INSET[3]]
+            minimum: [left, bottom],
+            maximum: [right, top]
           }
         ],
         readout:
@@ -152,7 +170,7 @@ export default defineOperationRun({
       ramp: 'sequential',
       range: [0, 0.3]
     },
-    ...getPanelLayers(outputs.panel, theme),
+    ...getClimatePanelLayers(outputs.backing, theme),
     {
       layer: 'chart',
       kind: 'scatter',
@@ -160,7 +178,7 @@ export default defineOperationRun({
       xValues: outputs.bandX,
       xRange: [-0.5, BAND_COUNT - 0.5],
       range: REFLECTANCE_RANGE,
-      rectangle: INSET,
+      panel: MEDOID_SPECTRA_PANEL,
       radius: 3.5,
       color: [1, 0.72, 0.2, 0.95]
     },
@@ -171,7 +189,7 @@ export default defineOperationRun({
       xValues: outputs.bandX,
       xRange: [-0.5, BAND_COUNT - 0.5],
       range: REFLECTANCE_RANGE,
-      rectangle: INSET,
+      panel: MEDOID_SPECTRA_PANEL,
       radius: 3.5,
       color: getThemeColor(theme.ink, 0.8)
     },
@@ -180,7 +198,7 @@ export default defineOperationRun({
       kind: 'line',
       values: outputs.meanLine,
       range: REFLECTANCE_RANGE,
-      rectangle: INSET,
+      panel: MEDOID_SPECTRA_PANEL,
       color: getThemeColor(theme.muted, 1)
     },
     {
@@ -188,8 +206,10 @@ export default defineOperationRun({
       kind: 'line',
       values: outputs.medoidLine,
       range: REFLECTANCE_RANGE,
-      rectangle: INSET,
+      panel: MEDOID_SPECTRA_PANEL,
       color: getThemeColor(theme.categories[0], 1)
     }
   ]
-});
+} satisfies OperationRunSpec<MedoidInputs, MedoidOutputs, {nearInfrared: RunBuffer<'float32'>}>;
+
+export default defineOperationRun(medoidCompositeSpec);

@@ -160,7 +160,9 @@ export class CPUPointToCellOperation extends GPUCPUOperation {
         );
         return {
           [props.output.cells]: result.cells,
-          ...(props.output.validity === undefined ? {} : {[props.output.validity]: result.validity}),
+          ...(props.output.validity === undefined
+            ? {}
+            : {[props.output.validity]: result.validity}),
           ...(unresolvedCount === undefined
             ? {}
             : {[unresolvedCount]: Uint32Array.of(result.status?.unresolvedCount ?? 0)})

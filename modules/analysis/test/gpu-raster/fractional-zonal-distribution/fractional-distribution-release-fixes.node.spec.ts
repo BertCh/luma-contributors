@@ -187,6 +187,7 @@ it('pins the cutoff and exactly balanced mean words in the binary-rational oracl
   );
   expect(means).toEqual([
     getFloat32Word(-(2 ** -70)),
+    getFloat32Word(-(2 ** -72) / (1 + 2 ** -20)),
     getFloat32Word(2 ** -70),
     0,
     getFloat32Word(2 ** -40 / 3),
@@ -226,36 +227,38 @@ it('reports the GPU precision limit when distinct observations collapse at the r
   expect(new Float32Array(Uint32Array.from(actual['populationVariance']).buffer)[0]).toBeNaN();
 });
 
-it.each(['exactextract', 'inverse-cdf'] as const)(
-  'returns the recorded maximum for %s when cumulative weight rounds early',
-  quantileMethod => {
-    for (const smallWeight of [2 ** -26, 2 ** -55]) {
-      const values = Float32Array.of(2, 0, 1);
-      const input = createUnitDistributionInput(values, Float32Array.of(0, 0.5, 1));
-      const observationWeights = Float32Array.of(smallWeight, 1, smallWeight);
-      input.observationWeights = observationWeights;
-      const [minimum, maximum] = getSortedFractionalEndpoints(values, observationWeights);
-      const expected = [minimum, quantileMethod === 'exactextract' ? 0.5 : 0, maximum];
-      const options = {
-        grid: makeGPURasterMetadata({width: 3, height: 1}),
-        zoneCount: 1,
-        quantileMethod
-      };
-      const cpu = computeRasterFractionalZonalDistributionOnCPU(input, options);
-      expect(cpu.quantiles).toEqual(Float32Array.from(expected));
-      expect(cpu.quantileValidity).toEqual(Uint32Array.of(1, 1, 1));
-      const actual = executeDistribution(input, quantileMethod);
-      expect(actual['quantiles']).toEqual(expected.map(getFloat32Word));
-      expect(actual['quantileValidity']).toEqual([1, 1, 1]);
-    }
+it.each([
+  'exactextract',
+  'inverse-cdf'
+] as const)('returns the recorded maximum for %s when cumulative weight rounds early', quantileMethod => {
+  for (const smallWeight of [2 ** -26, 2 ** -55]) {
+    const values = Float32Array.of(2, 0, 1);
+    const input = createUnitDistributionInput(values, Float32Array.of(0, 0.5, 1));
+    const observationWeights = Float32Array.of(smallWeight, 1, smallWeight);
+    input.observationWeights = observationWeights;
+    const [minimum, maximum] = getSortedFractionalEndpoints(values, observationWeights);
+    const expected = [minimum, quantileMethod === 'exactextract' ? 0.5 : 0, maximum];
+    const options = {
+      grid: makeGPURasterMetadata({width: 3, height: 1}),
+      zoneCount: 1,
+      quantileMethod
+    };
+    const cpu = computeRasterFractionalZonalDistributionOnCPU(input, options);
+    expect(cpu.quantiles).toEqual(Float32Array.from(expected));
+    expect(cpu.quantileValidity).toEqual(Uint32Array.of(1, 1, 1));
+    const actual = executeDistribution(input, quantileMethod);
+    expect(actual['quantiles']).toEqual(expected.map(getFloat32Word));
+    expect(actual['quantileValidity']).toEqual([1, 1, 1]);
   }
-);
+});
 
 it.each([
   {route: 'CPU', Operation: CPURasterFractionalZonalDistributionOperation},
   {route: 'GPU', Operation: GPURasterFractionalZonalDistributionOperation}
 ])('preflights named diagnostic graph values for the $route operation', ({Operation}) => {
-  type ZoneStatus = NonNullable<RasterFractionalZonalDistributionOperationProps['output']['zoneStatus']>;
+  type ZoneStatus = NonNullable<
+    RasterFractionalZonalDistributionOperationProps['output']['zoneStatus']
+  >;
   const prepare = (zoneStatus: ZoneStatus) =>
     new Operation({...DISTRIBUTION_PROPS, output: {...DISTRIBUTION_PROPS.output, zoneStatus}});
   expect(() => prepare({complete: 'unsupported'} as ZoneStatus)).toThrow(

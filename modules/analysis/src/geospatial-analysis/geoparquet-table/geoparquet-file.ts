@@ -26,6 +26,15 @@ const MAXIMUM_FILE_ROW_GROUPS = 1024;
 const MINIMUM_PARQUET_FILE_BYTES = 12;
 
 type RowGroupMetadata = Readonly<{index: number; rowOffset: number; rowCount: number}>;
+type FooterRowGroupMetadata = RowGroupMetadata &
+  Readonly<{
+    /** Sources report normalized offset-index metadata for indexed native leaves. */
+    columns?: readonly Readonly<{
+      path: readonly string[];
+      offsetIndexOffset?: number;
+      offsetIndexByteLength?: number;
+    }>[];
+  }>;
 type PageBatch = GPUGeoParquetTableProps['pageBatch']['source'] & {
   readonly rowGroup: RowGroupMetadata;
 };
@@ -36,7 +45,7 @@ export type GeoParquetPageSource = {
   getMetadata(options: {signal?: AbortSignal; formatSpecificMetadata: true}): Promise<{
     readonly keyValueMetadata: Readonly<Record<string, string>>;
     readonly rowCount: number;
-    readonly rowGroups: readonly RowGroupMetadata[];
+    readonly rowGroups: readonly FooterRowGroupMetadata[];
     readonly formatSpecificMetadata?: {readonly schema: readonly GeoParquetFooterElement[]};
   }>;
   readPages(options: {columns: readonly string[]; signal?: AbortSignal}): AsyncIterable<PageBatch>;
@@ -56,7 +65,7 @@ export type GeoParquetFileOptions = Readonly<{
 }>;
 
 export type GeoParquetFileRowGroup = Readonly<
-  Pick<GPUGeoParquetTableProps, 'pageBatch' | 'geo' | 'rowCount'> & {
+  Pick<GPUGeoParquetTableProps, 'pageBatch' | 'geo' | 'rowCount' | 'nativeOffsetIndex'> & {
     /** Absolute file row offset. The contributor's output source rows remain group-local. */
     rowOffset: number;
     rowGroupIndex: number;
@@ -128,7 +137,12 @@ export async function frameGeoParquetFile(
       !scalarColumns.includes(metadata.columnName),
       'scalarColumns must exclude the selected geometryColumn'
     );
-    validateGeoParquetFileSchema(id, footer.formatSpecificMetadata?.schema, metadata, scalarColumns);
+    validateGeoParquetFileSchema(
+      id,
+      footer.formatSpecificMetadata?.schema,
+      metadata,
+      scalarColumns
+    );
     validateCapacity(
       id,
       'file.rowGroups.length',
@@ -187,6 +201,10 @@ export async function frameGeoParquetFile(
         0,
         MAXIMUM_RETAINED_FRAME_BYTES
       );
+      const nativeOffsetIndex =
+        metadata.encoding === 'WKB'
+          ? undefined
+          : getNativeOffsetIndex(expected, metadata.columnName);
       rowGroups.push(
         Object.freeze({
           geo,
@@ -195,6 +213,7 @@ export async function frameGeoParquetFile(
           rowOffset,
           rowGroupIndex,
           pageBatch,
+          ...(nativeOffsetIndex && {nativeOffsetIndex}),
           attributes: Object.freeze(attributes),
           outputLengths: Object.freeze({...outputLengths, featureOffsets: rowCount + 1})
         })
@@ -217,6 +236,17 @@ export async function frameGeoParquetFile(
   }
   signal?.throwIfAborted();
   return frame;
+}
+
+function getNativeOffsetIndex(rowGroup: FooterRowGroupMetadata, geometryColumn: string) {
+  const hasIndex = (axis: 'x' | 'y') =>
+    rowGroup.columns?.some(
+      column =>
+        column.path[0] === geometryColumn &&
+        column.path.at(-1) === axis &&
+        (column.offsetIndexOffset !== undefined || column.offsetIndexByteLength !== undefined)
+    ) ?? false;
+  return Object.freeze({x: hasIndex('x'), y: hasIndex('y')});
 }
 
 function createFileBlob(bytes: Uint8Array): Blob {

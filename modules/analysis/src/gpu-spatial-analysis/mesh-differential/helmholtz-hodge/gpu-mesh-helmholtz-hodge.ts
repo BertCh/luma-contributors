@@ -160,7 +160,13 @@ export class GPUMeshHelmholtzHodge implements GPUCommandNodeProducer {
     validateSinglePackedView(captured.triangles, ['uint32x3'], identity, 'triangles');
     const vertexCount = captured.positions.length;
     const triangleCount = captured.triangles.length;
-    validateCapacity(id, 'positions.length', vertexCount, 3, MESH_DIFFERENTIAL_MAXIMUM_VERTEX_COUNT);
+    validateCapacity(
+      id,
+      'positions.length',
+      vertexCount,
+      3,
+      MESH_DIFFERENTIAL_MAXIMUM_VERTEX_COUNT
+    );
     validateCapacity(
       id,
       'triangles.length',

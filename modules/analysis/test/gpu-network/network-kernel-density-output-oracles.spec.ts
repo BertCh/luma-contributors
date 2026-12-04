@@ -3,7 +3,7 @@
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
-import {GPUNetworkKernelDensity} from '../../src/gpu-network/gpu-network-kernel-density';
+import {GPUNetworkKernelDensity} from '../../src/gpu-network/network-point-process/gpu-network-kernel-density';
 import {requireTestDevice} from '../../src/testing/require-test-device';
 import {createOracleContext} from './adjacency-matrix/network-output-oracle-test-utils';
 

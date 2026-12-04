@@ -133,6 +133,11 @@ the last output and survives serialization; omitting presentation permits a scen
   so `package.json` lists them in `sideEffects`. Import `computation-lenses/scenarios/index` for
   the full registry, including the core array-result view registration. Both source and built
   registration modules must survive consumer tree shaking.
+- The scenario entry also exports `getSplatViewPack` and `SPLAT_COMPUTATION_PACK_ID` for
+  caller-owned view registries. The exported scenario IDs are
+  `SPLAT_COLLISION_QUERY_SCENARIO_ID`, `SPLAT_RELIGHT_SCENARIO_ID`,
+  `SPLAT_TRAINING_REFUSAL_SCENARIO_ID`, `SPLAT_TRAINING_STEP_SCENARIO_ID` and
+  `SPLAT_WALKABLE_SURFACE_SCENARIO_ID`.
 - A named family scenario can demonstrate variants explicitly listed in the coverage spec's
   `familyScenarios` records. Each record names the scenario and explains the relationship.
   Pending captures require an entry in `test/computation-docs/pending-lens-records.ts`; existing

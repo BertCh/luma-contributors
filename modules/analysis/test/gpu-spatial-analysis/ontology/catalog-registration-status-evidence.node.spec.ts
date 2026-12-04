@@ -6,6 +6,10 @@ import {readFileSync} from 'node:fs';
 import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../segment-intersection/wgsl-graph-executor';
+import {
   getWGSLKernelNodeRecord,
   recordWGSLKernelNodes
 } from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
@@ -458,13 +462,13 @@ it('CCK-02 discovers coverage validity and binds all three cell-domain outputs',
   try {
     const graph = new GPUCommandGraph(device);
     recordWGSLKernelNodes(graph);
-    const coverage = createTransientView(graph, 'coverage', 'uint32', 4);
+    const coverage = createTransientView(graph, 'coverage', 'uint32', 5);
     const output = {
-      surfaceValidity: createTransientView(graph, 'surface-validity', 'uint32', 4),
-      terrainValidity: createTransientView(graph, 'terrain-validity', 'uint32', 4),
-      canopyValidity: createTransientView(graph, 'canopy-validity', 'uint32', 4)
+      surfaceValidity: createTransientView(graph, 'surface-validity', 'uint32', 5),
+      terrainValidity: createTransientView(graph, 'terrain-validity', 'uint32', 5),
+      canopyValidity: createTransientView(graph, 'canopy-validity', 'uint32', 5)
     };
-    new GPUPointCloudCoverageValidity({coverage, output}).getCommandNodes(graph);
+    const nodes = new GPUPointCloudCoverageValidity({coverage, output}).getCommandNodes(graph);
     const kernel = getWGSLKernelNodeRecord(graph, 'gpu-pointcloud-coverage-validity');
     expect(kernel).toBeDefined();
     for (const [name, destination] of Object.entries(output)) {
@@ -473,14 +477,15 @@ it('CCK-02 discovers coverage validity and binds all three cell-domain outputs',
       expect(binding?.access, name).toBe('read_write');
       expect(destination.length).toBe(coverage.length);
     }
-    // Coverage 0,1,2,3 means surface 0,1,0,1 and ground/canopy 0,0,1,1.
-    // Pin independent bit definitions in the real publisher; device numeric coverage lives in
-    // pointcloud-coverage-validity-w3.spec.ts, the catalog's evidence destination.
-    expect(kernel?.declarations).toContain('(coverage & 1u) != 0u');
-    expect(kernel?.declarations).toContain('(coverage & 2u) != 0u');
-    expect(kernel?.declarations).toContain(
-      'writeTerrainValidity(index, ground); writeCanopyValidity(index, ground);'
-    );
+    const memory = createCPUGraphMemory();
+    memory.write(coverage, Uint32Array.of(0, 1, 2, 3, 7));
+    for (const destination of Object.values(output)) {
+      memory.write(destination, new Uint32Array(5).fill(99));
+    }
+    executeCommandNodesOnCPU(nodes, memory);
+    expect([...memory.readUint32(output.surfaceValidity)]).toEqual([0, 1, 0, 1, 1]);
+    expect([...memory.readUint32(output.terrainValidity)]).toEqual([0, 0, 1, 1, 1]);
+    expect([...memory.readUint32(output.canopyValidity)]).toEqual([0, 0, 1, 1, 0]);
   } finally {
     device.destroy();
   }

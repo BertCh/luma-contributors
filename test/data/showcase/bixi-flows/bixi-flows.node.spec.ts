@@ -41,19 +41,35 @@ const TRIP_GROUPS = [
 async function writeTripArchive(directory: string) {
   const csv = join(directory, 'trips.csv');
   const archive = join(directory, 'trips.zip');
-  const stationFields = ['STATIONNAME', 'STATIONARRONDISSEMENT', 'STATIONLATITUDE', 'STATIONLONGITUDE'];
+  const stationFields = [
+    'STATIONNAME',
+    'STATIONARRONDISSEMENT',
+    'STATIONLATITUDE',
+    'STATIONLONGITUDE'
+  ];
   const lines = [
-    ['STARTTIMEMS', 'ENDTIMEMS', ...stationFields.map(field => `START${field}`),
-      ...stationFields.map(field => `END${field}`)].join(',')
+    [
+      'STARTTIMEMS',
+      'ENDTIMEMS',
+      ...stationFields.map(field => `START${field}`),
+      ...stationFields.map(field => `END${field}`)
+    ].join(',')
   ];
   for (const [time, origin, destination, count, duration] of TRIP_GROUPS) {
     const start = Date.parse(time);
     const values = [start, start + duration, ...STATIONS[origin], ...STATIONS[destination]];
-    const row = values.map(value => typeof value === 'string' ? `"${value}"` : value).join(',');
+    const row = values.map(value => (typeof value === 'string' ? `"${value}"` : value)).join(',');
     for (let ride = 0; ride < count; ride++) lines.push(row);
   }
   await writeFile(csv, `${lines.join('\n')}\n`);
-  await run(process.env['SHOWCASE_BIXI_PYTHON'] || 'python3', ['-I', '-m', 'zipfile', '-c', archive, csv]);
+  await run(process.env['SHOWCASE_BIXI_PYTHON'] || 'python3', [
+    '-I',
+    '-m',
+    'zipfile',
+    '-c',
+    archive,
+    csv
+  ]);
   return archive;
 }
 
@@ -81,7 +97,10 @@ test('BIXI rebuild preserves directed thresholds, ordering and Montreal time buc
   equal(manifest.properties.sameStationRides, 1);
   equal(manifest.properties.droppedShortRides, 1);
   deepStrictEqual(await readColumn('stationBorough', 1), [0, 1, 1]);
-  deepStrictEqual(await readColumn('locations', 4, true), [-73.5, 45.5, -73.25, 45.25, -73.75, 45.75]);
+  deepStrictEqual(
+    await readColumn('locations', 4, true),
+    [-73.5, 45.5, -73.25, 45.25, -73.75, 45.75]
+  );
   deepStrictEqual(await readColumn('stationDepartures', 4), [13, 12, 3]);
   deepStrictEqual(await readColumn('stationArrivals', 4), [13, 10, 5]);
 
@@ -102,9 +121,15 @@ test('BIXI rebuild preserves directed thresholds, ordering and Montreal time buc
 
   const month = await readColumn('monthHourly', 4);
   equal(month.length, 744);
-  deepStrictEqual(Object.entries(month).filter(([, count]) => count !== 0), [
-    ['0', 6], ['47', 8], ['48', 14], ['743', 1]
-  ]);
+  deepStrictEqual(
+    Object.entries(month).filter(([, count]) => count !== 0),
+    [
+      ['0', 6],
+      ['47', 8],
+      ['48', 14],
+      ['743', 1]
+    ]
+  );
 });
 
 test('BIXI preparation refuses archive drift without replacing the existing cache', async context => {
@@ -136,15 +161,26 @@ test('BIXI publication rejects a same-length count change with valid staged meta
   context.onTestFinished(() => rm(cacheRoot, {recursive: true, force: true}));
   const directory = join(cacheRoot, 'showcase', 'bixi-flows');
   const staged = join(cacheRoot, 'showcase', '.bixi-stage');
-  const manifest = Buffer.from(JSON.stringify({
-    id: 'bixi-flows', columns: {count: {file: 'count.bin', dtype: 'uint16', length: 2}}
-  }));
+  const manifest = Buffer.from(
+    JSON.stringify({
+      id: 'bixi-flows',
+      columns: {count: {file: 'count.bin', dtype: 'uint16', length: 2}}
+    })
+  );
   const counts = Buffer.from([10, 0, 3, 0]);
-  const files = [['manifest.json', manifest], ['count.bin', counts]] as const;
-  const expectedFiles = Object.fromEntries(files.map(([filename, bytes]) => [filename, {
-    bytes: bytes.length,
-    sha256: createHash('sha256').update(bytes).digest('hex')
-  }]));
+  const files = [
+    ['manifest.json', manifest],
+    ['count.bin', counts]
+  ] as const;
+  const expectedFiles = Object.fromEntries(
+    files.map(([filename, bytes]) => [
+      filename,
+      {
+        bytes: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex')
+      }
+    ])
+  );
   await mkdir(directory, {recursive: true});
   await mkdir(staged);
   await writeFile(join(directory, 'manifest.json'), manifest);
@@ -169,17 +205,25 @@ test('BIXI locking recovers a dead owner and preserves a live owner', async cont
   const lock = join(directory, '.bixi-flows.prepare.lock');
   const {stdout} = await run(process.execPath, ['-p', 'process.pid']);
   await mkdir(lock);
-  await writeFile(join(lock, 'owner-0000.json'), JSON.stringify({
-    host: hostname(), pid: Number(stdout.trim())
-  }));
+  await writeFile(
+    join(lock, 'owner-0000.json'),
+    JSON.stringify({
+      host: hostname(),
+      pid: Number(stdout.trim())
+    })
+  );
 
-  const result = await withBixiFlowLock(lock, async () => {
-    await rejects(
-      withBixiFlowLock(lock, () => 'second holder ran', {waitMilliseconds: 0}),
-      /Timed out waiting for BIXI cache lock/
-    );
-    return 'recovered';
-  }, {waitMilliseconds: 0});
+  const result = await withBixiFlowLock(
+    lock,
+    async () => {
+      await rejects(
+        withBixiFlowLock(lock, () => 'second holder ran', {waitMilliseconds: 0}),
+        /Timed out waiting for BIXI cache lock/
+      );
+      return 'recovered';
+    },
+    {waitMilliseconds: 0}
+  );
   equal(result, 'recovered');
   equal(await withBixiFlowLock(lock, () => 'released', {waitMilliseconds: 0}), 'released');
 });

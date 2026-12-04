@@ -6,22 +6,29 @@ import {resolveKernelShapeName} from '../shared/kernel-shape-name';
 import {
   createTransientView,
   GPUReduction,
+  GPU_GRID_COORDINATE_WGSL,
   type GPUCommandGraph,
   type GPUCommandNode,
   type GPUCommandNodeProducer,
-  type GraphDataView
+  type GraphDataView,
+  type GraphVectorView
 } from '@luma.gl/graph/gpu-core';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   getGPUGridIndexMaximumCellCount,
+  getGraphViewChunks,
+  isGraphVectorView,
   validateCapacity,
+  validateCommandNodeBudget,
   validateFiniteNumber,
   validateGraphOutputsDisjointFromInputs,
+  validateGraphViewTopology,
   validateGraphViewsBelongToGraph,
   validateMaximumCount,
   validateSinglePackedView,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import {validateRasterGrid} from '../../analysis-core/graph-support/raster-grid-metadata';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral,
@@ -34,7 +41,6 @@ import {
 } from '../../analysis-core/contracts/index';
 import {createGridCellRowOrderNodes} from '../shared/grid-cell-row-order';
 import {createPointNeighborGridIndexNodes} from '../../analysis-core/kernels/point-neighbor-grid-index';
-import {GPU_GRID_COORDINATE_WGSL} from '@luma.gl/graph/gpu-core';
 import {
   getDensityDomainConstantsWGSL,
   getDensityNeighborScanWGSL,
@@ -42,6 +48,7 @@ import {
 } from './density-neighbor-wgsl';
 import {
   getGPUKernelDensityParameterValues,
+  GPU_KERNEL_DENSITY_MAXIMUM_POINT_COUNT,
   GPU_KERNEL_DENSITY_PARAMETER_LENGTH,
   type GPUKernelDensityNormalization
 } from './gpu-kernel-density';
@@ -65,6 +72,21 @@ import {
   snapshotDensityConstructionProps,
   type DensityConstructionSnapshot
 } from './density-construction-snapshot';
+import {
+  getAdaptiveChunkNodeEstimate,
+  getChunkedAdaptiveDensityNodes,
+  type AdaptiveDensityChunk
+} from './adaptive-density-chunks';
+import {
+  ADAPTIVE_PARAMETER_VALIDITY_WGSL,
+  ADAPTIVE_POINT_BANDWIDTH_WGSL,
+  ADAPTIVE_SENSITIVITY_WGSL,
+  getAdaptivePilotContributionWGSL,
+  getAdaptivePointWeightsWGSL,
+  getAdaptiveRasterContributionWGSL,
+  getAdaptiveRasterFrameWGSL,
+  getAdaptiveRasterResultWGSL
+} from './adaptive-density-wgsl';
 
 const OPERATION = 'GPUAdaptiveBandwidthKernelDensity';
 
@@ -85,7 +107,7 @@ export const GPU_ADAPTIVE_BANDWIDTH_MAXIMUM_FACTOR_LIMIT = 16;
 
 /** Per-frame settings of {@link GPUAdaptiveBandwidthKernelDensity}. */
 export type GPUAdaptiveBandwidthKernelDensitySettings = {
-  /** Pilot and global bandwidth `h` in position units. Positive and finite. */
+  /** Pilot and global bandwidth `h` in position units. Positive and finite as float32. */
   bandwidth: number;
   /** Abramson exponent `alpha` in `[0, 1]`; 0 is the fixed bandwidth. Defaults to 1/2. */
   sensitivity?: number;
@@ -120,15 +142,22 @@ export function getGPUAdaptiveBandwidthKernelDensityParameterValues(
 }
 
 /** Properties for {@link GPUAdaptiveBandwidthKernelDensity}. */
-export type GPUAdaptiveBandwidthKernelDensityProps = {
+export type GPUAdaptiveBandwidthKernelDensityProps<
+  Positions extends
+    | GraphDataView<'float32x2'>
+    | GraphVectorView<'float32x2'> = GraphDataView<'float32x2'>,
+  Weights extends GraphDataView<'float32'> | GraphVectorView<'float32'> = GraphDataView<'float32'>
+> = {
   /** Prefix for generated node and transient IDs. Defaults to `'adaptive-kernel-density'`. */
   id?: string;
   /** Planar/native only, as {@link GPUKernelDensity}. */
   spatialContext?: GPUSpatialContext;
-  /** Packed point positions in the same units as the grid and bandwidth. */
-  positions: GraphDataView<'float32x2'>;
-  /** Optional non-negative per-point weights; non-finite and negative weights exclude the point. */
-  weights?: GraphDataView<'float32'>;
+  /** Packed or ordered chunked point positions in the same units as the grid and bandwidth. */
+  positions: Positions;
+  /** Optional non-negative weights, with the same layout as positions. Non-finite weights exclude the row. */
+  weights?: Weights;
+  /** Optional uint32 inclusion mask, packed or chunked to match positions. Nonzero keeps a row. */
+  mask?: GraphDataView<'uint32'> | GraphVectorView<'uint32'>;
   /**
    * Per-frame float32 view of at least
    * {@link GPU_ADAPTIVE_BANDWIDTH_KERNEL_DENSITY_PARAMETER_LENGTH} values written with
@@ -156,13 +185,13 @@ export type GPUAdaptiveBandwidthKernelDensityProps = {
 
 /** Caller-owned outputs of {@link GPUAdaptiveBandwidthKernelDensity}. */
 export type GPUAdaptiveBandwidthKernelDensityOutput = {
-  /** Density per output cell (`grid.width * grid.height` rows), NaN where the bandwidth is invalid. */
+  /** Density per cell (`grid.width * grid.height` rows). NaN for an invalid frame or probability with zero weight. */
   values: GraphDataView<'float32'>;
   /** Optional one-row sum of the included weights, the divisor of `'probability'`. */
   weightSum?: GraphDataView<'float32'>;
-  /** Optional bandwidth of each point (0 for excluded points), in position units. */
+  /** Packed bandwidths in original row order. Zero for excluded rows or invalid adaptive parameters. */
   pointBandwidths?: GraphDataView<'float32'>;
-  /** Optional fixed-bandwidth pilot density at each point (0 for excluded points). */
+  /** Packed pilots in original row order. Zero for excluded rows or invalid adaptive parameters. */
   pilotDensities?: GraphDataView<'float32'>;
 };
 
@@ -173,6 +202,7 @@ const CONSTRUCTION_FIELDS = [
   'indexBounds',
   'indexGridSize',
   'kernel',
+  'mask',
   'normalization',
   'output',
   'parameters',
@@ -187,8 +217,11 @@ const CONSTRUCTION_OUTPUT_FIELDS = [
   'pilotDensities'
 ] as const;
 
-type AdaptiveBandwidthKernelDensityConstructionSnapshot = DensityConstructionSnapshot<
-  GPUAdaptiveBandwidthKernelDensityProps,
+type AdaptiveBandwidthKernelDensityConstructionSnapshot<
+  Positions extends GraphDataView<'float32x2'> | GraphVectorView<'float32x2'>,
+  Weights extends GraphDataView<'float32'> | GraphVectorView<'float32'>
+> = DensityConstructionSnapshot<
+  GPUAdaptiveBandwidthKernelDensityProps<Positions, Weights>,
   (typeof CONSTRUCTION_FIELDS)[number],
   (typeof CONSTRUCTION_OUTPUT_FIELDS)[number],
   never
@@ -216,16 +249,32 @@ type AdaptiveBandwidthKernelDensityConstructionSnapshot = DensityConstructionSna
  * search radius finite. Not implemented: edge correction, the binned method, polygon windows,
  * bandwidth selection.
  *
- * Per-frame: the contents of `parameters` (bandwidth, sensitivity) and the inputs. Compile-time:
- * grid size, point count, index size and bounds, `kernel`, `normalization`,
- * `bandwidthFactorLimit` and which optional outputs exist. Float32 throughout; the specs measure
- * agreement with binary64.
+ * Multi-chunk pilot queries visit every nonempty source chunk before the global geometric mean.
+ * Inputs use matching ordered chunk boundaries (including an explicit singleton vector). Ineligible
+ * rows (zero mask or weight, negative/non-finite weight, or an out-of-domain/non-finite position) keep
+ * their row slots. Chunked execution is subject to per-binding limits and a command budget for the
+ * quadratic number of chunk pairs. Its float32 summation order can differ from the packed path.
+ * Resident bandwidth must be positive and finite, and sensitivity must be in `[0, 1]`. The
+ * multi-chunk route additionally checks that the smallest clamped bandwidth is at least `2^-63`
+ * and the largest clamped kernel support radius is below `2^64`, using float32 arithmetic. Invalid
+ * parameters produce NaN raster values and zero point diagnostics. The eligible `weightSum`
+ * is still published. The packed and single-nonempty-chunk routes use the legacy raster search.
+ *
+ * Per-frame: contents of `parameters` (bandwidth, sensitivity), positions, weights and mask.
+ * Compile-time: grid size, point count and chunk boundaries, index size and bounds, `kernel`,
+ * `normalization`, `bandwidthFactorLimit` and the presence of optional inputs and outputs.
  */
-export class GPUAdaptiveBandwidthKernelDensity implements GPUCommandNodeProducer {
+export class GPUAdaptiveBandwidthKernelDensity<
+  Positions extends
+    | GraphDataView<'float32x2'>
+    | GraphVectorView<'float32x2'> = GraphDataView<'float32x2'>,
+  Weights extends GraphDataView<'float32'> | GraphVectorView<'float32'> = GraphDataView<'float32'>
+> implements GPUCommandNodeProducer
+{
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: AdaptiveBandwidthKernelDensityConstructionSnapshot;
+  readonly props: AdaptiveBandwidthKernelDensityConstructionSnapshot<Positions, Weights>;
   /** Resolved coordinate and metric contract (planar/native). */
   readonly spatialContext: GPUSpatialContext;
   /** Canonical kernel name; `'bisquare'` reads back as `'quartic'`. */
@@ -236,8 +285,11 @@ export class GPUAdaptiveBandwidthKernelDensity implements GPUCommandNodeProducer
   readonly bandwidthFactorLimit: number;
   /** `grid.width * grid.height`. */
   readonly cellCount: number;
+  /** Upper bound on the graph's command count when there are multiple nonempty chunks. */
+  readonly estimatedCommandNodeCount: number | undefined;
+  private readonly chunks: readonly AdaptiveDensityChunk[];
 
-  constructor(inputProps: GPUAdaptiveBandwidthKernelDensityProps) {
+  constructor(inputProps: GPUAdaptiveBandwidthKernelDensityProps<Positions, Weights>) {
     const props = snapshotDensityConstructionProps(
       inputProps,
       CONSTRUCTION_FIELDS,
@@ -247,6 +299,7 @@ export class GPUAdaptiveBandwidthKernelDensity implements GPUCommandNodeProducer
     const id = props.id ?? 'adaptive-kernel-density';
     this.id = id;
     this.props = props;
+    this.cellCount = validateRasterGrid(id, props.grid);
     this.spatialContext = resolveGPUSpatialContext(id, props.spatialContext, {
       ...GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
       measure: 'area'
@@ -259,7 +312,6 @@ export class GPUAdaptiveBandwidthKernelDensity implements GPUCommandNodeProducer
     this.normalization = props.normalization ?? 'intensity';
     this.bandwidthFactorLimit =
       props.bandwidthFactorLimit ?? GPU_ADAPTIVE_BANDWIDTH_DEFAULT_FACTOR_LIMIT;
-    this.cellCount = props.grid.width * props.grid.height;
     validateRequirement(
       id,
       ['gaussian', 'quartic', 'epanechnikov'].includes(this.kernel),
@@ -276,6 +328,11 @@ export class GPUAdaptiveBandwidthKernelDensity implements GPUCommandNodeProducer
       this.bandwidthFactorLimit >= 1 &&
         this.bandwidthFactorLimit <= GPU_ADAPTIVE_BANDWIDTH_MAXIMUM_FACTOR_LIMIT,
       `bandwidthFactorLimit must be in [1, ${GPU_ADAPTIVE_BANDWIDTH_MAXIMUM_FACTOR_LIMIT}]`
+    );
+    validateRequirement(
+      id,
+      props.indexGridSize.length === 2,
+      'indexGridSize must contain exactly two dimensions'
     );
     for (const [name, size] of [
       ['indexGridSize[0]', props.indexGridSize[0]],
@@ -295,22 +352,87 @@ export class GPUAdaptiveBandwidthKernelDensity implements GPUCommandNodeProducer
         minY <= maxY,
       'indexBounds must be finite and ordered'
     );
-    validateSinglePackedView(props.positions, ['float32x2'], `${id} positions`);
+    const chunked = isGraphVectorView(props.positions);
+    const positionChunks = getGraphViewChunks(props.positions);
+    const weightChunks = props.weights && getGraphViewChunks(props.weights);
+    const maskChunks = props.mask && getGraphViewChunks(props.mask);
+    const validationIdentity = {id, contributor: OPERATION};
+    for (const [chunkIndex, positions] of positionChunks.entries()) {
+      validateSinglePackedView(
+        positions,
+        ['float32x2'],
+        validationIdentity,
+        chunked ? `positions[${chunkIndex}]` : 'positions'
+      );
+      if (chunked) {
+        validateCapacity(
+          id,
+          `positions[${chunkIndex}].length`,
+          positions.length,
+          0,
+          DENSITY_MAXIMUM_SORT_ROW_COUNT
+        );
+      }
+    }
     validateCapacity(
       id,
       'positions length',
       props.positions.length,
       1,
-      DENSITY_MAXIMUM_SORT_ROW_COUNT
+      chunked ? GPU_KERNEL_DENSITY_MAXIMUM_POINT_COUNT : DENSITY_MAXIMUM_SORT_ROW_COUNT
     );
     const pointCount = props.positions.length;
     if (props.weights) {
-      validateSinglePackedView(props.weights, ['float32'], `${id} weights`);
       validateRequirement(
         id,
         props.weights.length === pointCount,
         'weights length must equal positions length'
       );
+      validateGraphViewTopology(id, 'weights', props.positions, props.weights);
+    }
+    validateGraphViewTopology(id, 'mask', props.positions, props.mask);
+    for (const [chunkIndex, weights] of (weightChunks ?? []).entries()) {
+      validateSinglePackedView(
+        weights,
+        ['float32'],
+        validationIdentity,
+        chunked ? `weights[${chunkIndex}]` : 'weights'
+      );
+    }
+    for (const [chunkIndex, mask] of (maskChunks ?? []).entries()) {
+      validateSinglePackedView(
+        mask,
+        ['uint32'],
+        validationIdentity,
+        chunked ? `mask[${chunkIndex}]` : 'mask'
+      );
+    }
+    const chunks: AdaptiveDensityChunk[] = [];
+    let firstRow = 0;
+    for (const [chunkIndex, positions] of positionChunks.entries()) {
+      if (positions.length > 0) {
+        chunks.push({
+          chunkIndex,
+          firstRow,
+          positions,
+          weights: weightChunks?.[chunkIndex],
+          mask: maskChunks?.[chunkIndex]
+        });
+      }
+      firstRow += positions.length;
+    }
+    validateRequirement(
+      id,
+      firstRow === pointCount,
+      'positions length must equal the sum of its ordered chunk lengths'
+    );
+    this.chunks = chunks;
+    const multipleChunks = chunks.length > 1;
+    this.estimatedCommandNodeCount = multipleChunks
+      ? getAdaptiveChunkNodeEstimate(chunks.length)
+      : undefined;
+    if (this.estimatedCommandNodeCount !== undefined) {
+      validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     }
     validateSinglePackedView(props.parameters, ['float32'], `${id} parameters`);
     validateRequirement(
@@ -357,7 +479,12 @@ export class GPUAdaptiveBandwidthKernelDensity implements GPUCommandNodeProducer
         props.output.pointBandwidths,
         props.output.pilotDensities
       ],
-      [props.positions, props.weights, props.parameters]
+      {
+        positions: props.positions,
+        weights: props.weights,
+        mask: props.mask,
+        parameters: props.parameters
+      }
     );
   }
 
@@ -367,16 +494,34 @@ export class GPUAdaptiveBandwidthKernelDensity implements GPUCommandNodeProducer
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, props, kernel, normalization, bandwidthFactorLimit, cellCount} = this;
     const {output: callerOutput, grid, indexGridSize, indexBounds} = props;
-    let output = callerOutput;
+    const {width, height} = grid;
     validateGraphViewsBelongToGraph(id, graph, [
       props.positions,
       props.weights,
+      props.mask,
       props.parameters,
-      output.values,
-      output.weightSum,
-      output.pointBandwidths,
-      output.pilotDensities
+      callerOutput.values,
+      callerOutput.weightSum,
+      callerOutput.pointBandwidths,
+      callerOutput.pilotDensities
     ]);
+    if (this.chunks.length > 1) {
+      return getChunkedAdaptiveDensityNodes(graph, {
+        id,
+        chunks: this.chunks,
+        parameters: props.parameters,
+        output: callerOutput,
+        width,
+        height,
+        indexGridSize,
+        indexBounds,
+        kernel,
+        normalization,
+        bandwidthFactorLimit
+      });
+    }
+    const {positions, weights, mask} = this.chunks[0];
+    let output = callerOutput;
     validateMaximumCount(
       id,
       'indexGridSize cells',
@@ -387,8 +532,9 @@ export class GPUAdaptiveBandwidthKernelDensity implements GPUCommandNodeProducer
       graph,
       id,
       [
-        ['positions', props.positions],
-        ['weights', props.weights],
+        ['positions', positions],
+        ['weights', weights],
+        ['mask', mask],
         ['parameters', props.parameters],
         ['output.values', output.values],
         ['output.weightSum', output.weightSum],
@@ -397,24 +543,18 @@ export class GPUAdaptiveBandwidthKernelDensity implements GPUCommandNodeProducer
       ],
       {dispatchMetadata: false}
     );
-    validateDensityIndexedScratch(
-      graph,
-      id,
-      props.positions.length,
-      indexGridSize[0] * indexGridSize[1]
-    );
+    validateDensityIndexedScratch(graph, id, positions.length, indexGridSize[0] * indexGridSize[1]);
     const staged = stageDensityOutputViews(graph, id, OPERATION, callerOutput, {
       values: cellCount,
-      pointBandwidths: props.positions.length,
-      pilotDensities: props.positions.length
+      pointBandwidths: positions.length,
+      pilotDensities: positions.length
     });
     output = staged.views;
-    const {width, height} = grid;
-    const pointCount = props.positions.length;
+    const pointCount = positions.length;
     const index = createPointNeighborGridIndexNodes<Parameters>(graph, {
       id,
       indexId: `${id}-index`,
-      positions: props.positions,
+      positions,
       gridSize: indexGridSize,
       bounds: indexBounds,
       rowCount: pointCount
@@ -456,7 +596,7 @@ export class GPUAdaptiveBandwidthKernelDensity implements GPUCommandNodeProducer
 const INDEX_HEIGHT: u32 = ${indexGridSize[1]}u;
 const SUPPORT_FACTOR: f32 = ${supportFactor};
 ${domainConstants}
-${DENSITY_VALUE_WGSL}${GPU_GRID_COORDINATE_WGSL}
+${DENSITY_VALUE_WGSL}${GPU_GRID_COORDINATE_WGSL}${ADAPTIVE_PARAMETER_VALIDITY_WGSL}
 ${getKernelValueWGSL(kernel)}`;
     const getScan = getDensityNeighborScanWGSL;
 
@@ -466,21 +606,17 @@ ${getKernelValueWGSL(kernel)}`;
         operation: OPERATION,
         variant: 'point-weights',
         bindings: [
-          {name: 'positions', view: props.positions, type: 'f32', access: 'read'},
-          ...(props.weights
-            ? [{name: 'inputWeights', view: props.weights, type: 'f32', access: 'read'} as const]
+          {name: 'positions', view: positions, type: 'f32', access: 'read'},
+          ...(weights
+            ? [{name: 'inputWeights', view: weights, type: 'f32', access: 'read'} as const]
             : []),
+          ...(mask ? [{name: 'rowMask', view: mask, type: 'u32', access: 'read'} as const] : []),
           {name: 'pointWeights', view: pointWeights, type: 'f32', access: 'read_write'}
         ],
         invocationCount: pointCount,
         declarations: `${domainConstants}
 ${DENSITY_VALUE_WGSL}${GPU_GRID_COORDINATE_WGSL}`,
-        body: `let position = vec2f(positions[positionsOffset + 2u * index], positions[positionsOffset + 2u * index + 1u]);
-  let weight = ${props.weights ? 'inputWeights[inputWeightsOffset + index]' : '1.0'};
-  let included = isFiniteValue(position.x) && isFiniteValue(position.y) &&
-    all(position >= DOMAIN_MIN) && all(position <= DOMAIN_MAX) &&
-    isFiniteValue(weight) && weight >= 0.0;
-  pointWeights[pointWeightsOffset + index] = select(0.0, weight, included);`
+        body: getAdaptivePointWeightsWGSL(Boolean(weights), Boolean(mask))
       }),
       ...new GPUReduction({
         id: `${id}-weight-sum`,
@@ -495,7 +631,7 @@ ${DENSITY_VALUE_WGSL}${GPU_GRID_COORDINATE_WGSL}`,
         operation: OPERATION,
         variant: `pilot-${kernel}`,
         bindings: [
-          {name: 'positions', view: props.positions, type: 'f32', access: 'read'},
+          {name: 'positions', view: positions, type: 'f32', access: 'read'},
           {name: 'pointWeights', view: pointWeights, type: 'f32', access: 'read'},
           {name: 'params', view: props.parameters, type: 'f32', access: 'read'},
           ...indexBindings,
@@ -509,23 +645,14 @@ ${DENSITY_VALUE_WGSL}${GPU_GRID_COORDINATE_WGSL}`,
   pilot[pilotOffset + index] = 0.0;
   logTerms[logTermsOffset + index] = 0.0;
   let bandwidth = params[paramsOffset + 4u];
-  if (!(own > 0.0) || !(bandwidth > 0.0) || !isFiniteValue(bandwidth)) {
+  if (!(own > 0.0) || !validAdaptiveParameters(bandwidth, ${ADAPTIVE_SENSITIVITY_WGSL})) {
     return;
   }
   let center = vec2f(positions[positionsOffset + 2u * index], positions[positionsOffset + 2u * index + 1u]);
   let radius = SUPPORT_FACTOR * bandwidth;
   let supportSquared = radius * radius;
   var total = 0.0;
-  ${getScan(`let pointWeight = pointWeights[pointWeightsOffset + sample];
-        if (!(pointWeight > 0.0)) {
-          continue;
-        }
-        let delta = vec2f(positions[positionsOffset + 2u * sample], positions[positionsOffset + 2u * sample + 1u]) - center;
-        let distanceSquared = dot(delta, delta);
-        if (!(distanceSquared < supportSquared)) {
-          continue;
-        }
-        total += pointWeight * getKernelValue(distanceSquared, bandwidth);`)}
+  ${getScan(getAdaptivePilotContributionWGSL('sample'))}
   pilot[pilotOffset + index] = total;
   logTerms[logTermsOffset + index] = select(0.0, own * log(total), total > 0.0);`
       }),
@@ -550,25 +677,14 @@ ${DENSITY_VALUE_WGSL}${GPU_GRID_COORDINATE_WGSL}`,
         invocationCount: pointCount,
         workgroupSize: 64,
         declarations: `const FACTOR_LIMIT: f32 = ${getWGSLFloatLiteral(bandwidthFactorLimit)};`,
-        body: `let own = pointWeights[pointWeightsOffset + index];
-  let pilotValue = pilot[pilotOffset + index];
-  let bandwidth = params[paramsOffset + 4u];
-  let sensitivity = params[paramsOffset + ${GPU_KERNEL_DENSITY_PARAMETER_LENGTH}u];
-  if (!(own > 0.0) || !(pilotValue > 0.0)) {
-    bandwidths[bandwidthsOffset + index] = 0.0;
-    return;
-  }
-  let logMean = logSum[logSumOffset] / weightSum[weightSumOffset];
-  // (pilot / g)^(-alpha) = exp(-alpha (ln pilot - ln g)) keeps the ratio out of f32 overflow.
-  let factor = clamp(exp(-sensitivity * (log(pilotValue) - logMean)), 1.0 / FACTOR_LIMIT, FACTOR_LIMIT);
-  bandwidths[bandwidthsOffset + index] = bandwidth * factor;`
+        body: ADAPTIVE_POINT_BANDWIDTH_WGSL
       }),
       createWGSLKernelNode<Parameters>(graph, {
         id: `${id}-gather`,
         operation: OPERATION,
         variant: `gather-${kernel}-${normalization}`,
         bindings: [
-          {name: 'positions', view: props.positions, type: 'f32', access: 'read'},
+          {name: 'positions', view: positions, type: 'f32', access: 'read'},
           {name: 'pointWeights', view: pointWeights, type: 'f32', access: 'read'},
           {name: 'bandwidths', view: bandwidths, type: 'f32', access: 'read'},
           {name: 'params', view: props.parameters, type: 'f32', access: 'read'},
@@ -584,43 +700,12 @@ ${DENSITY_VALUE_WGSL}${GPU_GRID_COORDINATE_WGSL}`,
 const HEIGHT: u32 = ${height}u;
 const FACTOR_LIMIT: f32 = ${getWGSLFloatLiteral(bandwidthFactorLimit)};
 ${indexDeclarations}`,
-        body: `let column = index % WIDTH;
-  let rasterRow = index / WIDTH;
-  let gridStart = vec2f(params[paramsOffset], params[paramsOffset + 1u]);
-  let gridEnd = vec2f(params[paramsOffset + 2u], params[paramsOffset + 3u]);
-  let globalBandwidth = params[paramsOffset + 4u];
-  let cellSize = (gridEnd - gridStart) / vec2f(f32(WIDTH), f32(HEIGHT));
-  let cellOffset = (vec2f(f32(column), f32(rasterRow)) + vec2f(0.5)) * cellSize;
-  let center = gridStart + cellOffset;
-  let radius = SUPPORT_FACTOR * globalBandwidth * FACTOR_LIMIT;
-  let valid = isFiniteValue(center.x) && isFiniteValue(center.y) &&
-    isFiniteValue(globalBandwidth) && globalBandwidth > 0.0 && all(gridEnd != gridStart);
+        body: `${getAdaptiveRasterFrameWGSL(false)}
   var total = 0.0;
   if (valid) {
-    ${getScan(`let pointWeight = pointWeights[pointWeightsOffset + sample];
-        if (!(pointWeight > 0.0)) {
-          continue;
-        }
-        let pointBandwidth = bandwidths[bandwidthsOffset + sample];
-        let pointRadius = SUPPORT_FACTOR * pointBandwidth;
-        // Distances come from local-origin offsets so large absolute coordinates cancel exactly.
-        let delta = (vec2f(positions[positionsOffset + 2u * sample], positions[positionsOffset + 2u * sample + 1u]) - gridStart) - cellOffset;
-        let distanceSquared = dot(delta, delta);
-        if (!(distanceSquared < pointRadius * pointRadius)) {
-          continue;
-        }
-        total += pointWeight * getKernelValue(distanceSquared, pointBandwidth);`)}
+    ${getScan(getAdaptiveRasterContributionWGSL('sample'))}
   }
-  var result = select(getNaN(), total, valid);
-  ${
-    normalization === 'probability'
-      ? `if (valid) {
-    let totalWeight = weightSum[weightSumOffset];
-    result = select(getNaN(), result / totalWeight, totalWeight > 0.0);
-  }`
-      : ''
-  }
-  valuesOut[valuesOutOffset + index] = result;`
+  ${getAdaptiveRasterResultWGSL(normalization === 'probability')}`
       })
     );
     return [...nodes, ...staged.publishNodes];

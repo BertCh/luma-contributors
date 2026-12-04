@@ -598,7 +598,7 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
       floorKeys: createTransientView(graph, `${id}-floor-keys`, 'uint32', rowCount),
       pendingFlags: createTransientView(graph, `${id}-pending-flags`, 'uint32', rowCount)
     };
-    const state = createIterationState(graph, `${id}-rounds`, OPERATION, rowCount, id);
+    const state = createIterationState(graph, `${id}-rounds`, OPERATION, rowCount);
     const nodes: GPUCommandNode<Parameters>[] = [
       createIterationResetNode<Parameters>(graph, {
         id: `${id}-rounds-reset`,
@@ -670,7 +670,7 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
       bestKeys: createTransientView(graph, `${id}-best-keys`, 'uint32', rowCount),
       bestRows: createTransientView(graph, `${id}-best-rows`, 'uint32', rowCount)
     };
-    const state = createIterationState(graph, `${id}-rounds`, OPERATION, rowCount, id);
+    const state = createIterationState(graph, `${id}-rounds`, OPERATION, rowCount);
     const nodes: GPUCommandNode<Parameters>[] = [
       createIterationResetNode<Parameters>(graph, {
         id: `${id}-rounds-reset`,

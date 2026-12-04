@@ -81,7 +81,9 @@ function isWithinTolerance(
   }
   const limit = Math.fround(Number(tolerance));
   if (!Number.isFinite(limit) || limit < 0) return false;
-  return getBinary32Units(Number(left)) - getBinary32Units(Number(right)) <= getBinary32Units(limit);
+  return (
+    getBinary32Units(Number(left)) - getBinary32Units(Number(right)) <= getBinary32Units(limit)
+  );
 }
 
 /** Every finite binary32 value is a signed integer multiple of the minimum positive subnormal. */
@@ -93,7 +95,7 @@ function getBinary32Units(value: number): bigint {
   const exponent = (bits >>> 23) & 0xff;
   const significand = (bits & 0x7fffff) + (exponent === 0 ? 0 : 0x800000);
   const magnitude = BigInt(significand) << BigInt(Math.max(0, exponent - 1));
-  return (bits >>> 31) === 0 ? magnitude : -magnitude;
+  return bits >>> 31 === 0 ? magnitude : -magnitude;
 }
 
 export const MAXIMUM_FLOAT_TIME = (2 - 2 ** -23) * 2 ** 127;
@@ -123,24 +125,74 @@ export const FLOAT_RIGHT: AsOfJoinSide<number> = {
 };
 
 export const FLOAT_MATCHES = [
-  7, 2, 3, MISSING_ROW, MISSING_ROW, MISSING_ROW, MISSING_ROW, 2,
-  MISSING_ROW, 3, MISSING_ROW, MISSING_ROW, 5, MISSING_ROW, MISSING_ROW
+  7,
+  2,
+  3,
+  MISSING_ROW,
+  MISSING_ROW,
+  MISSING_ROW,
+  MISSING_ROW,
+  2,
+  MISSING_ROW,
+  3,
+  MISSING_ROW,
+  MISSING_ROW,
+  5,
+  MISSING_ROW,
+  MISSING_ROW
 ];
 
 export const WORD_LEFT: AsOfJoinSide<bigint> = {
   timestamps: [
-    LARGE_TIME + 1n, LARGE_TIME, LARGE_TIME - 1n, -4294967296n, -2n,
-    -1n, 0n, MINIMUM_TIME, MAXIMUM_TIME, 1n, LARGE_TIME + 3n, LARGE_TIME - 2n,
-    MINIMUM_TIME + 1n, MAXIMUM_TIME - 1n, 8589934592n
+    LARGE_TIME + 1n,
+    LARGE_TIME,
+    LARGE_TIME - 1n,
+    -4294967296n,
+    -2n,
+    -1n,
+    0n,
+    MINIMUM_TIME,
+    MAXIMUM_TIME,
+    1n,
+    LARGE_TIME + 3n,
+    LARGE_TIME - 2n,
+    MINIMUM_TIME + 1n,
+    MAXIMUM_TIME - 1n,
+    8589934592n
   ]
 };
 
 export const WORD_RIGHT: AsOfJoinSide<bigint> = {
   timestamps: [
-    MINIMUM_TIME, -4294967297n, -1n, -1n, 0n, 8589934591n,
-    LARGE_TIME - 1n, LARGE_TIME, LARGE_TIME, LARGE_TIME + 2n, MAXIMUM_TIME
+    MINIMUM_TIME,
+    -4294967297n,
+    -1n,
+    -1n,
+    0n,
+    8589934591n,
+    LARGE_TIME - 1n,
+    LARGE_TIME,
+    LARGE_TIME,
+    LARGE_TIME + 2n,
+    MAXIMUM_TIME
   ],
   mask: [1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1]
 };
 
-export const WORD_MATCHES = [8, 8, 6, 1, MISSING_ROW, 2, 4, 0, 10, 4, 9, MISSING_ROW, 0, MISSING_ROW, 5];
+export const WORD_MATCHES = [
+  8,
+  8,
+  6,
+  1,
+  MISSING_ROW,
+  2,
+  4,
+  0,
+  10,
+  4,
+  9,
+  MISSING_ROW,
+  0,
+  MISSING_ROW,
+  5
+];

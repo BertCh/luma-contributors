@@ -56,6 +56,13 @@ export type GPUDynamicSpatialPanelRegressionOutput = {
   coefficients: GraphDataView<'float32'>;
   /** One uint32. Eligible equation count after completeness and input checks, including range failures. */
   rowCount: GPUStatusScalar;
+  /** Optional CR0 with one cluster per entity, without a degrees-of-freedom correction. */
+  clusteredCovariance?: {
+    /** Row-major float32 square matrix in coefficient order. All NaN when covariance is unusable. */
+    matrix: GraphDataView<'float32'>;
+    /** One uint32. One when a usable fit produced covariance within the GPU precision and range limits. */
+    validity: GPUStatusScalar;
+  };
   status: {
     /** One uint32 from DYNAMIC_PANEL_STATUS. */
     code: GPUStatusScalar;
@@ -84,10 +91,16 @@ export type GPUDynamicSpatialPanelRegressionProps = DynamicPanelOptions & {
  * Malformed CSR or nonfinite consumed values invalidate the entire fit. The supplied W is used
  * at its original scale, with zero spatial lag for islands. Fit validity certifies numerical
  * usability, without testing instrument exogeneity. Prefer the CPU twin for panel data on the host.
+ * Optional entity-clustered CR0 uses projected regressors and structural differenced residuals.
+ * Covariance validity is separate from fit validity. Singular covariance is possible.
+ * The GPU withholds covariance when residual cancellation can dominate a coefficient's standard
+ * error or any cluster influence exceeds 2^63 / sqrt(entityCount) in original coefficient units.
  *
  * Compile-time: all dimensions, port identities and optional bindings. Per-frame: view contents.
  * Limits: 512 level rows, 16 periods, 2,048 CSR slots, 4 predictors and 8 instrument columns.
  * The GPU accepts consumed input magnitudes up to 65,536. Column scales have a 2^-32 floor.
+ * Without covariance, each GPU equation reports its first failing check. With covariance,
+ * detected invalid input takes precedence over finite values outside the GPU range.
  */
 export class GPUDynamicSpatialPanelRegression implements GPUCommandNodeProducer {
   readonly id: string;
@@ -113,21 +126,40 @@ export class GPUDynamicSpatialPanelRegression implements GPUCommandNodeProducer 
     this.id = props.id ?? DYNAMIC_PANEL_ID;
     const id = this.id;
     const identity = {id, contributor: 'GPUDynamicSpatialPanelRegression'};
-    validateRequirement(id, Boolean(props.weights) && typeof props.weights === 'object',
-      'weights must contain the three packed CSR views');
+    validateRequirement(
+      id,
+      Boolean(props.weights) && typeof props.weights === 'object',
+      'weights must contain the three packed CSR views'
+    );
     validateRequirement(id, !('chunks' in props.weights), 'weights must be one packed entity CSR');
-    validateRequirement(id, Boolean(props.output) && typeof props.output === 'object',
-      'output must contain coefficients, rowCount and status views');
-    const {coefficients, rowCount, status} = captureConstructionFields(props.output, [
-      'coefficients',
-      'rowCount',
-      'status'
-    ]);
-    validateRequirement(id, Boolean(status) && typeof status === 'object',
-      'output.status must contain code and validity views');
+    validateRequirement(
+      id,
+      Boolean(props.output) && typeof props.output === 'object',
+      'output must contain coefficients, rowCount and status views'
+    );
+    const {coefficients, rowCount, status, clusteredCovariance} = captureConstructionFields(
+      props.output,
+      ['coefficients', 'rowCount', 'status', 'clusteredCovariance']
+    );
+    validateRequirement(
+      id,
+      Boolean(status) && typeof status === 'object',
+      'output.status must contain code and validity views'
+    );
+    validateRequirement(
+      id,
+      clusteredCovariance === undefined ||
+        (clusteredCovariance !== null && typeof clusteredCovariance === 'object'),
+      'output.clusteredCovariance must be omitted or contain matrix and validity views'
+    );
+    const covariance =
+      clusteredCovariance === undefined
+        ? undefined
+        : captureConstructionFields(clusteredCovariance, ['matrix', 'validity']);
     const output = Object.freeze({
       coefficients,
       rowCount,
+      clusteredCovariance: covariance,
       status: captureWritableStatusFields(id, status, DYNAMIC_PANEL_OUTPUT_STATUS_FIELDS)
     });
     const weights = snapshotWeightsDescription(props.weights);
@@ -182,7 +214,7 @@ export class GPUDynamicSpatialPanelRegression implements GPUCommandNodeProducer 
     }
     validateRequirement(
       id,
-      Boolean(props.predictors) === (props.predictorCount > 0),
+      Boolean(props.predictors) === props.predictorCount > 0,
       'predictors must be supplied exactly when predictorCount is positive'
     );
     validateSinglePackedView(props.response, ['float32'], identity, 'response');
@@ -196,6 +228,27 @@ export class GPUDynamicSpatialPanelRegression implements GPUCommandNodeProducer 
     this.coefficientCount = props.predictorCount + 2;
     validateSinglePackedView(output.coefficients, ['float32'], identity, 'output.coefficients');
     validateViewLength(id, 'output.coefficients', output.coefficients, this.coefficientCount);
+    if (covariance) {
+      validateSinglePackedView(
+        covariance.matrix,
+        ['float32'],
+        identity,
+        'output.clusteredCovariance.matrix'
+      );
+      validateViewLength(
+        id,
+        'output.clusteredCovariance.matrix',
+        covariance.matrix,
+        this.coefficientCount ** 2
+      );
+      validateSinglePackedView(
+        covariance.validity,
+        ['uint32'],
+        identity,
+        'output.clusteredCovariance.validity'
+      );
+      validateViewLength(id, 'output.clusteredCovariance.validity', covariance.validity, 1);
+    }
     for (const [name, view] of Object.entries({
       'output.rowCount': output.rowCount,
       'output.status.code': output.status.code,
@@ -219,10 +272,14 @@ export class GPUDynamicSpatialPanelRegression implements GPUCommandNodeProducer 
 
   getCommandNodes<Parameters>(graph: GPUCommandGraph<Parameters>): GPUCommandNode<Parameters>[] {
     const {id, props, entityCount, equationCount, coefficientCount} = this;
-    const {weights, predictors, instruments, response, output, instrumentCount, predictorCount} = props;
+    const {weights, predictors, instruments, response, output, instrumentCount, predictorCount} =
+      props;
     const inputViews = this.getInputViews();
     const outputViews = this.getOutputViews();
-    validateGraphViewsBelongToGraph(id, graph, [...Object.values(inputViews), ...Object.values(outputViews)]);
+    validateGraphViewsBelongToGraph(id, graph, [
+      ...Object.values(inputViews),
+      ...Object.values(outputViews)
+    ]);
     validateGraphChunkBindingRanges(graph, id, {
       ...inputViews,
       'weights.distances': undefined,
@@ -230,7 +287,11 @@ export class GPUDynamicSpatialPanelRegression implements GPUCommandNodeProducer 
       'weights.weights': weights.weights.length > 0 ? weights.weights : undefined,
       ...outputViews
     });
-    const equationLength = equationCount * this.equationStride;
+    const covariance = output.clusteredCovariance;
+    // Preserve the fit's original interleaved prefix. Covariance adds normalized original
+    // and projected regressors in an equally sized pair of columns per coefficient.
+    const equationLength =
+      equationCount * (this.equationStride + (covariance ? 2 * coefficientCount : 0));
     if (equationLength > 0) {
       validateGPUStorageBindingByteLength(
         graph.device,
@@ -255,23 +316,28 @@ export class GPUDynamicSpatialPanelRegression implements GPUCommandNodeProducer 
           {name: 'retainedCount', view: count, type: 'u32', access: 'read'},
           {name: 'offsets', view: weights.offsets, type: 'u32', access: 'read'}
         );
-        conditions.push(`retainedCount[retainedCountOffset] != offsets[offsetsOffset + ${entityCount}u]`);
+        conditions.push(
+          `retainedCount[retainedCountOffset] != offsets[offsetsOffset + ${entityCount}u]`
+        );
       }
       if (invalidCount) {
         bindings.push({name: 'invalidCount', view: invalidCount, type: 'u32', access: 'read'});
         conditions.push('invalidCount[invalidCountOffset] != 0u');
       }
-      nodes.push(createWGSLKernelNode(graph, {
-        id: `${id}-check-weights-diagnostics`,
-        operation: 'GPUDynamicSpatialPanelRegression',
-        invocationCount: 1,
-        bindings,
-        body: `loss[lossOffset] = select(0u, 1u, ${conditions.join(' || ')});`
-      }));
+      nodes.push(
+        createWGSLKernelNode(graph, {
+          id: `${id}-check-weights-diagnostics`,
+          operation: 'GPUDynamicSpatialPanelRegression',
+          invocationCount: 1,
+          bindings,
+          body: `loss[lossOffset] = select(0u, 1u, ${conditions.join(' || ')});`
+        })
+      );
     }
-    const equations = equationLength > 0
-      ? createTransientView(graph, `${id}-equations`, 'float32', equationLength)
-      : undefined;
+    const equations =
+      equationLength > 0
+        ? createTransientView(graph, `${id}-equations`, 'float32', equationLength)
+        : undefined;
     if (equations) {
       const bindings: WGSLKernelBinding[] = [
         {name: 'response', view: response, type: 'u32', access: 'read'},
@@ -279,7 +345,8 @@ export class GPUDynamicSpatialPanelRegression implements GPUCommandNodeProducer 
         {name: 'offsets', view: weights.offsets, type: 'u32', access: 'read'},
         {name: 'equations', view: equations, type: 'f32', access: 'read_write'}
       ];
-      if (predictors) bindings.push({name: 'predictors', view: predictors, type: 'u32', access: 'read'});
+      if (predictors)
+        bindings.push({name: 'predictors', view: predictors, type: 'u32', access: 'read'});
       if (weights.neighbors.length > 0) {
         bindings.push(
           {name: 'neighbors', view: weights.neighbors, type: 'u32', access: 'read'},
@@ -287,18 +354,24 @@ export class GPUDynamicSpatialPanelRegression implements GPUCommandNodeProducer 
         );
       }
       if (loss) bindings.push({name: 'weightsLoss', view: loss, type: 'u32', access: 'read'});
-      nodes.push(createWGSLKernelNode(graph, {
-        id: `${id}-assemble`,
-        operation: 'GPUDynamicSpatialPanelRegression',
-        variant: 'first-difference-equations',
-        invocationCount: equationCount,
-        bindings,
-        declarations: getDynamicPanelAssemblyWGSL(
-          entityCount, predictorCount, instrumentCount, weights.neighbors.length
-        ),
-        body: `${loss ? 'if (weightsLoss[weightsLossOffset] != 0u) { return; }' : ''}
+      nodes.push(
+        createWGSLKernelNode(graph, {
+          id: `${id}-assemble`,
+          operation: 'GPUDynamicSpatialPanelRegression',
+          variant: 'first-difference-equations',
+          invocationCount: equationCount,
+          bindings,
+          declarations: getDynamicPanelAssemblyWGSL(
+            entityCount,
+            predictorCount,
+            instrumentCount,
+            weights.neighbors.length,
+            Boolean(covariance)
+          ),
+          body: `${loss ? 'if (weightsLoss[weightsLossOffset] != 0u) { return; }' : ''}
 recordEquation(index);`
-      }));
+        })
+      );
     }
     const bindings: WGSLKernelBinding[] = [
       {name: 'coefficients', view: output.coefficients, type: 'f32', access: 'read_write'},
@@ -306,19 +379,35 @@ recordEquation(index);`
       {name: 'code', view: output.status.code, type: 'u32', access: 'read_write'},
       {name: 'validity', view: output.status.validity, type: 'u32', access: 'read_write'}
     ];
-    if (equations) bindings.push({name: 'equations', view: equations, type: 'f32', access: 'read_write'});
+    if (equations)
+      bindings.push({name: 'equations', view: equations, type: 'f32', access: 'read_write'});
     if (loss) bindings.push({name: 'weightsLoss', view: loss, type: 'u32', access: 'read'});
-    nodes.push(createWGSLKernelNode(graph, {
-      id: `${id}-fit`,
-      operation: 'GPUDynamicSpatialPanelRegression',
-      variant: 'first-difference-2sls',
-      // contract-allow: single-invocation Reference-tier pivoted QR of at most DYNAMIC_PANEL_MAXIMUM_ROW_COUNT = 512 equations. The constructor caps all level rows at that bound.
-      invocationCount: 1,
-      workgroupSize: 1,
-      bindings,
-      declarations: getDynamicPanelFitWGSL(coefficientCount, instrumentCount, equationCount, Boolean(loss)),
-      body: 'publishFit();'
-    }));
+    if (covariance) {
+      bindings.push(
+        {name: 'covariance', view: covariance.matrix, type: 'f32', access: 'read_write'},
+        {name: 'covarianceValidity', view: covariance.validity, type: 'u32', access: 'read_write'}
+      );
+    }
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        id: `${id}-fit`,
+        operation: 'GPUDynamicSpatialPanelRegression',
+        variant: 'first-difference-2sls',
+        // contract-allow: single-invocation reference-tier pivoted QR and optional entity CR0 of at most DYNAMIC_PANEL_MAXIMUM_ROW_COUNT = 512 equations. The constructor caps all level rows at that bound.
+        invocationCount: 1,
+        // The dispatch planner requires at least two lanes. The index guard leaves one active.
+        workgroupSize: 2,
+        bindings,
+        declarations: getDynamicPanelFitWGSL(
+          coefficientCount,
+          instrumentCount,
+          equationCount,
+          Boolean(loss),
+          covariance ? entityCount : undefined
+        ),
+        body: 'publishFit();'
+      })
+    );
     return nodes;
   }
 
@@ -332,9 +421,12 @@ recordEquation(index);`
       'weights.neighbors': weights.neighbors,
       'weights.weights': weights.weights,
       'weights.distances': weights.distances,
-      ...Object.fromEntries(DYNAMIC_PANEL_WEIGHT_STATUS_FIELDS.map(
-        name => [`weights.status.${name}`, weights.status?.[name]]
-      ))
+      ...Object.fromEntries(
+        DYNAMIC_PANEL_WEIGHT_STATUS_FIELDS.map(name => [
+          `weights.status.${name}`,
+          weights.status?.[name]
+        ])
+      )
     };
   }
 
@@ -342,6 +434,8 @@ recordEquation(index);`
     const {output} = this.props;
     return {
       'output.coefficients': output.coefficients,
+      'output.clusteredCovariance.matrix': output.clusteredCovariance?.matrix,
+      'output.clusteredCovariance.validity': output.clusteredCovariance?.validity,
       'output.rowCount': output.rowCount,
       'output.status.code': output.status.code,
       'output.status.validity': output.status.validity

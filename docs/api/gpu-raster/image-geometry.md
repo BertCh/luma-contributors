@@ -293,7 +293,7 @@ Parameter-buffer settings packed by `getGPUImageHeightSurfaceParameterValues`:
 | Field | Type | Description |
 |---|---|---|
 | `viewMatrix` | `readonly number[]` | Column-major 4x4 rigid transform from the scene frame to camera space (x right, y down, z forward). Sixteen numbers. The upper 3x3 block must be a proper rotation within the validation tolerance. Packing corrects excess Gram error before float32 encoding. |
-| `principalPoint` | `readonly [number, number]` | Pixel coordinates `[cx, cy]` of the camera-space origin. |
+| `principalPoint` | `readonly [number, number]` | Pixel coordinates `[cx, cy]` of the camera-space origin, with half-integer pixel centers. |
 | `kind` | `'perspective'` | - |
 | `focalLength` | `readonly [number, number]` | Focal lengths `[fx, fy]` in pixels. |
 | `near` | `number` | Nearest accepted centre depth; positive. |
@@ -381,7 +381,10 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterSpatialSupe
   maximumAbsoluteResidual
 })`, writes `GPU_RASTER_SPATIAL_SUPER_RESOLUTION_PARAMETER_LENGTH` (9) `float32` values.
 
-Parameter-buffer settings packed by `getGPURasterSpatialSuperResolutionParameterValues`:
+Parameter-buffer settings packed by `getGPURasterSpatialSuperResolutionParameterValues({
+  coefficients,
+  maximumAbsoluteResidual
+})`:
 
 | Field | Type | Description |
 |---|---|---|

@@ -263,7 +263,10 @@ export function getSedimentTransportNodes<Parameters>(
             })
           ],
           declarations:
-            SEDIMENT_SETTINGS_WGSL + SEDIMENT_FLOW_WGSL + durationWGSL + RUNOFF_DEPTH_ARITHMETIC_WGSL +
+            SEDIMENT_SETTINGS_WGSL +
+            SEDIMENT_FLOW_WGSL +
+            durationWGSL +
+            RUNOFF_DEPTH_ARITHMETIC_WGSL +
             SEDIMENT_SOURCED_WATER_LIMIT_WGSL,
           body: getSedimentWaterSourcesBody(waterSources),
           ...cellGate
@@ -281,7 +284,10 @@ export function getSedimentTransportNodes<Parameters>(
           write('faces', faces)
         ],
         declarations:
-          simulation + flowWGSL + durationWGSL + (usesSources ? SEDIMENT_SOURCED_ADVECTION_WGSL : ''),
+          simulation +
+          flowWGSL +
+          durationWGSL +
+          (usesSources ? SEDIMENT_SOURCED_ADVECTION_WGSL : ''),
         body: usesSources ? SEDIMENT_SOURCED_FACE_BODY : getSedimentFaceBody(usesVelocity),
         ...dispatch.getGate(1)
       });
@@ -298,8 +304,10 @@ export function getSedimentTransportNodes<Parameters>(
           ...(usesSources && flow.faceDischarge ? [read('waterDischarge', flow.faceDischarge)] : [])
         ],
         declarations:
-          simulation + flowWGSL +
-          getSedimentTrialWGSL(usesSources ? SEDIMENT_SOURCED_ADVECTION_WGSL : undefined) + durationWGSL,
+          simulation +
+          flowWGSL +
+          getSedimentTrialWGSL(usesSources ? SEDIMENT_SOURCED_ADVECTION_WGSL : undefined) +
+          durationWGSL,
         body: getSedimentTrialBody(usesVelocity, usesSources, sourcesAfterAdvection),
         ...cellGate
       });
@@ -317,7 +325,8 @@ export function getSedimentTransportNodes<Parameters>(
             write('trial', trial),
             write('flags', flags)
           ],
-          declarations: simulation + SEDIMENT_SOURCED_FLOW_WGSL + getSedimentTrialWGSL() + durationWGSL,
+          declarations:
+            simulation + SEDIMENT_SOURCED_FLOW_WGSL + getSedimentTrialWGSL() + durationWGSL,
           body: getSedimentPostSourceProposalBody(),
           ...cellGate
         });
@@ -386,11 +395,15 @@ export function getSedimentTransportNodes<Parameters>(
         bindings: [
           read('trial', trial),
           write('state', state),
-          ...(usesSources && sourcedCells ? [settings, read('flow', sourcedCells), accumulateMaterial] : []),
+          ...(usesSources && sourcedCells
+            ? [settings, read('flow', sourcedCells), accumulateMaterial]
+            : []),
           ...(sourcesAfterAdvection ? [read('transportedFlow', flowCells)] : [])
         ],
         declarations: usesSources ? geometry + EROSION_ACCUMULATE_MATERIAL_WGSL : undefined,
-        body: (usesSources ? getSedimentAccumulateSourcesBody(sourcesAfterAdvection) : '') + SEDIMENT_COMMIT_BODY,
+        body:
+          (usesSources ? getSedimentAccumulateSourcesBody(sourcesAfterAdvection) : '') +
+          SEDIMENT_COMMIT_BODY,
         ...cellGate
       });
     }
@@ -433,8 +446,9 @@ export function getSedimentTransportNodes<Parameters>(
       ],
       declarations: EROSION_FINALIZE_MATERIAL_WGSL,
       body: extraMassFields
-        .map(name =>
-          `${name}[${name}Offset] = bitcast<f32>(encodeMaterial(readMaterial(${SEDIMENT_EXTENDED_LEDGER_INDEX[name]}u)));`
+        .map(
+          name =>
+            `${name}[${name}Offset] = bitcast<f32>(encodeMaterial(readMaterial(${SEDIMENT_EXTENDED_LEDGER_INDEX[name]}u)));`
         )
         .join('\n')
     });

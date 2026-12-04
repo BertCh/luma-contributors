@@ -143,7 +143,9 @@ export function createDenseDisplacementNodes<Parameters>(
       : undefined;
   const window = getDenseDisplacementWindow(configuration.radius, configuration.gaussian);
 
-  let previousLevel: {flow: GraphDataView<'float32x2'>; level: RegistrationPyramidLevel} | undefined;
+  let previousLevel:
+    | {flow: GraphDataView<'float32x2'>; level: RegistrationPyramidLevel}
+    | undefined;
   for (const [levelIndex, level] of [...pyramid].reverse().entries()) {
     const levelId = `${id}-solve-${levelIndex}`;
     const flow = createTransientView(graph, `${levelId}-flow`, 'float32x2', level.cellCount);
@@ -172,7 +174,7 @@ export function createDenseDisplacementNodes<Parameters>(
       );
     }
 
-    const state = createIterationState(graph, levelId, operation, level.cellCount, id);
+    const state = createIterationState(graph, levelId, operation, level.cellCount);
     nodes.push(createIterationResetNode(graph, {id: `${levelId}-reset`, operation, state}));
     for (let iteration = 0; iteration < maximumIterations; iteration++) {
       const iterationId = `${levelId}-warp-${iteration}`;

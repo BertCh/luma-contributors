@@ -99,7 +99,8 @@ export const POINTCLOUD_REJECTIONS: readonly KernelAuditRejection[] = [
     name: 'sweep budget one above the maximum',
     kind: 'dispatch',
     limit: 256,
-    rejects: /^Error: gpu-pointcloud-cloth-ground maximumIterations must be an integer in \[0, 256\]$/
+    rejects:
+      /^Error: gpu-pointcloud-cloth-ground maximumIterations must be an integer in \[0, 256\]$/
   },
   {
     exportName: 'GPUPointCloudClothGround',
@@ -107,6 +108,42 @@ export const POINTCLOUD_REJECTIONS: readonly KernelAuditRejection[] = [
     kind: 'binding',
     limit: 4,
     rejects: /^Error: gpu-pointcloud-cloth-ground parameters must have 4 rows$/
+  },
+  {
+    exportName: 'GPUPointCloudRuleClassification',
+    name: 'plane source-row capacity one above the maximum',
+    kind: 'dispatch',
+    limit: 131072,
+    rejects:
+      /^Error: gpu-pointcloud-rule-classification plane\.sourceRows\.length must be an integer in \[0, 131072\]$/
+  },
+  {
+    exportName: 'addPointCloudTreeCrownsRecipe',
+    name: 'FIFO grid cell count one above the maximum',
+    kind: 'binding',
+    limit: 16384,
+    rejects: /^Error: pointcloud-tree-crowns grid cell count must be at most 16384$/
+  },
+  {
+    exportName: 'addPointCloudTreeCrownsRecipe',
+    name: 'FIFO pop budget one above the cell count',
+    kind: 'dispatch',
+    limit: 16384,
+    rejects: /^Error: pointcloud-tree-crowns maximumSteps must be an integer in \[1, 16384\]$/
+  },
+  {
+    exportName: 'addPointCloudTreeCrownsRecipe',
+    name: 'point count one above the packed position limit',
+    kind: 'binding',
+    limit: 11184810,
+    rejects: /^Error: pointcloud-tree-crowns positions\.length must be at most 11184810$/
+  },
+  {
+    exportName: 'addPointCloudTreeCrownsRecipe',
+    name: 'settings view one row short',
+    kind: 'binding',
+    limit: 3,
+    rejects: /^Error: pointcloud-tree-crowns parameters must have 3 rows$/
   },
   {
     exportName: 'GPUPointCloudICP',
@@ -182,6 +219,30 @@ export const POINTCLOUD_REJECTIONS: readonly KernelAuditRejection[] = [
     limit: 11184810,
     rejects:
       /^Error: gpu-pointcloud-rasterize positions\.length must be an integer in \[0, 11184810\]$/
+  },
+  {
+    exportName: 'GPUPointCloudPlotMetrics',
+    name: 'dense polygon membership one row above the maximum',
+    kind: 'binding',
+    limit: 4194304,
+    rejects:
+      /^Error: gpu-pointcloud-plot-metrics membership\.featurePolygonMembership row count must be at most 4194304$/
+  },
+  {
+    exportName: 'GPUPointCloudPlotMetrics',
+    name: 'group count one above the maximum',
+    kind: 'binding',
+    limit: 1048576,
+    rejects:
+      /^Error: gpu-pointcloud-plot-metrics areas\.length must be an integer in \[0, 1048576\]$/
+  },
+  {
+    exportName: 'GPUPointCloudPlotMetrics',
+    name: 'parameter view one row above the maximum',
+    kind: 'binding',
+    limit: 33,
+    rejects:
+      /^Error: gpu-pointcloud-plot-metrics parameters\.length must be an integer in \[2, 33\]$/
   },
   {
     exportName: 'GPUPointCloudHeight',

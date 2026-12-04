@@ -5,6 +5,7 @@
 import type {GPUPolygonOverlayOutput} from './gpu-polygon-overlay';
 import type {Device} from '@luma.gl/core';
 import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {getRingShellScratchPlan} from '../../analysis-core/ring-assembly/ring-assembly-planning';
 import {
   getNextPowerOfTwo,
   getGraphOutputViews,
@@ -105,7 +106,6 @@ export function validateOverlayScratchByteLengthsForDevice(
     props.nodedSegments + props.expandedVertexCount,
     2 * hotCapacity
   );
-  const ringLeafCapacity = getNextPowerOfTwo(props.outputRingCapacity);
   const groupLeafCapacity = Math.max(2, getNextPowerOfTwo(props.nodedSegments));
   for (const [name, bytes] of Object.entries({
     combinedPositions: props.expandedVertexCount * 8,
@@ -117,10 +117,7 @@ export function validateOverlayScratchByteLengthsForDevice(
     groupHierarchy: (2 * groupLeafCapacity - 1) * 8,
     latticeBoundary: props.boundaryCapacity * 16,
     ringPositions: props.outputVertexCapacity * 8,
-    ringBounds: props.outputRingCapacity * 16,
-    ringShellRecords: props.outputRingCapacity * 3 * 4,
     ringOffsets: (props.outputRingCapacity + 1) * 4,
-    ringShellHierarchy: (2 * ringLeafCapacity - 1) * 8,
     boundsPartials:
       Math.min(
         256,
@@ -141,6 +138,14 @@ export function validateOverlayScratchByteLengthsForDevice(
     );
     validateCapacity(id, `${name} byteLength`, byteLength, 4, device.limits.maxBufferSize);
   }
+  getRingShellScratchPlan(
+    device,
+    id,
+    props.boundaryCapacity,
+    props.outputRingCapacity,
+    props.outputVertexCapacity,
+    {records: 'ringShellRecords', bounds: 'ringBounds', hierarchy: 'ringShellHierarchy'}
+  );
 }
 
 /** Every bound view of the nested polygon/boundary/provenance output, without flattening data. */

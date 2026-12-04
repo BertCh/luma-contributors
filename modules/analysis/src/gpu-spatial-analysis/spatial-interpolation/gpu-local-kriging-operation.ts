@@ -119,7 +119,8 @@ export class GPULocalKrigingOperation extends GPUContributorOperation {
     const {neighborhoodStatus} = props;
     validateRequirement(
       id,
-      !neighborhoodStatus || !('complete' in neighborhoodStatus) ||
+      !neighborhoodStatus ||
+        !('complete' in neighborhoodStatus) ||
         neighborhoodStatus.complete === undefined,
       'neighborhoodStatus.complete requires a completeness-aware consumer'
     );

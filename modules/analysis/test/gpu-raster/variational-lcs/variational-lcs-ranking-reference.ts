@@ -21,10 +21,13 @@ function getExactCurveCorners(points: readonly Point[]): Point[] {
       const start = corners[corners.length - 2];
       const middle = corners[corners.length - 1];
       if (
-        middle[0] < Math.min(start[0], point[0]) || middle[0] > Math.max(start[0], point[0]) ||
-        middle[1] < Math.min(start[1], point[1]) || middle[1] > Math.max(start[1], point[1]) ||
+        middle[0] < Math.min(start[0], point[0]) ||
+        middle[0] > Math.max(start[0], point[0]) ||
+        middle[1] < Math.min(start[1], point[1]) ||
+        middle[1] > Math.max(start[1], point[1]) ||
         orientSignExact(start, middle, point) !== 0
-      ) break;
+      )
+        break;
       corners.pop();
     }
     corners.push(point);
@@ -59,28 +62,39 @@ export function getCurveDistance(first: readonly Point[], second: readonly Point
   const firstCorners = getExactCurveCorners(first);
   const maximumSeparation = (oriented: readonly Point[]) => {
     const secondCorners = getExactCurveCorners(oriented);
-    if (firstCorners.length === secondCorners.length && firstCorners.every(([x, y], corner) =>
-      x === secondCorners[corner][0] && y === secondCorners[corner][1]
-    )) return 0;
+    if (
+      firstCorners.length === secondCorners.length &&
+      firstCorners.every(
+        ([x, y], corner) => x === secondCorners[corner][0] && y === secondCorners[corner][1]
+      )
+    )
+      return 0;
     const secondCurve = parameterize(oriented);
     const breakpoints = [...firstCurve.breakpoints, ...secondCurve.breakpoints];
-    return Math.max(...breakpoints.map(time => {
-      const [firstX, firstY] = evaluate(firstCurve, time);
-      const [secondX, secondY] = evaluate(secondCurve, time);
-      return Math.hypot(firstX - secondX, firstY - secondY);
-    }));
+    return Math.max(
+      ...breakpoints.map(time => {
+        const [firstX, firstY] = evaluate(firstCurve, time);
+        const [secondX, secondY] = evaluate(secondCurve, time);
+        return Math.hypot(firstX - secondX, firstY - secondY);
+      })
+    );
   };
   return Math.min(maximumSeparation(second), maximumSeparation([...second].reverse()));
 }
 
 export function rankLCSCurvesOnCPU(curves: readonly RankingCurve[], distanceTolerance: number) {
   const scored = curves.map(curve => ({...curve, score: Math.min(...curve.normalStretchSquared)}));
-  scored.sort((first, second) =>
-    Math.fround(second.score) - Math.fround(first.score) || first.seedRow - second.seedRow
+  scored.sort(
+    (first, second) =>
+      Math.fround(second.score) - Math.fround(first.score) || first.seedRow - second.seedRow
   );
   const representatives: typeof scored = [];
   for (const curve of scored) {
-    if (representatives.every(earlier => getCurveDistance(curve.points, earlier.points) > distanceTolerance)) {
+    if (
+      representatives.every(
+        earlier => getCurveDistance(curve.points, earlier.points) > distanceTolerance
+      )
+    ) {
       representatives.push(curve);
     }
   }
@@ -100,7 +114,8 @@ export function computeLCSRankingReference(fixture: LCSFixture, distanceToleranc
 
   for (let seedRow = 0; seedRow < seeds.length / 2; seedRow++) {
     const {lines, cells, status} = computeLCSReference({
-      ...fixture, seeds: seeds.subarray(2 * seedRow, 2 * seedRow + 2)
+      ...fixture,
+      seeds: seeds.subarray(2 * seedRow, 2 * seedRow + 2)
     });
     unresolvedCount += status.unresolvedCount;
     iterationLimitReached |= status.iterationLimitReached;
@@ -109,15 +124,32 @@ export function computeLCSRankingReference(fixture: LCSFixture, distanceToleranc
     const normalStretchSquared = points.map(([x, y]) => {
       const relativeX = x - originX + localX;
       const relativeY = y - originY + localY;
-      const column = Math.max(2, Math.min(grid.width - 3,
-        (rowY * relativeX - rowX * relativeY) / determinant - centerShift));
-      const row = Math.max(2, Math.min(grid.height - 3,
-        (columnX * relativeY - columnY * relativeX) / determinant - centerShift));
+      const column = Math.max(
+        2,
+        Math.min(grid.width - 3, (rowY * relativeX - rowX * relativeY) / determinant - centerShift)
+      );
+      const row = Math.max(
+        2,
+        Math.min(
+          grid.height - 3,
+          (columnX * relativeY - columnY * relativeX) / determinant - centerShift
+        )
+      );
       const columns = [...new Set([Math.floor(column), Math.ceil(column)])];
       const rows = [...new Set([Math.floor(row), Math.ceil(row)])];
-      return rows.reduce((total, sampleRow) => total + columns.reduce((sum, sampleColumn) =>
-        sum + (1 - Math.abs(column - sampleColumn)) * (1 - Math.abs(row - sampleRow)) *
-          cells[sampleRow * grid.width + sampleColumn].larger, 0), 0);
+      return rows.reduce(
+        (total, sampleRow) =>
+          total +
+          columns.reduce(
+            (sum, sampleColumn) =>
+              sum +
+              (1 - Math.abs(column - sampleColumn)) *
+                (1 - Math.abs(row - sampleRow)) *
+                cells[sampleRow * grid.width + sampleColumn].larger,
+            0
+          ),
+        0
+      );
     });
     if (normalStretchSquared.some(value => !Number.isFinite(value) || value <= 1)) {
       unresolvedCount++;
@@ -125,7 +157,11 @@ export function computeLCSRankingReference(fixture: LCSFixture, distanceToleranc
     }
     curves.push({seedRow, points, normalStretchSquared});
   }
-  return {representatives: rankLCSCurvesOnCPU(curves, distanceTolerance), unresolvedCount, iterationLimitReached};
+  return {
+    representatives: rankLCSCurvesOnCPU(curves, distanceTolerance),
+    unresolvedCount,
+    iterationLimitReached
+  };
 }
 
 /** The center differences give stretch factors 3 and 4 at columns 4 and 10. */

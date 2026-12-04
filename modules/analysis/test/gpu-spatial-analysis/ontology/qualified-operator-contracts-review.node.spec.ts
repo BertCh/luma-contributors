@@ -3,6 +3,12 @@
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
+import * as dataframeAnalysis from '../../../src/dataframe-analysis/index';
+import * as gpuNetwork from '../../../src/gpu-network/index';
+import * as gpuSpatialAnalysis from '../../../src/gpu-spatial-analysis/index';
+import * as gpuTerrain from '../../../src/gpu-terrain/index';
+import * as pointCloudAnalysis from '../../../src/pointcloud-analysis/index';
+import * as rasterAnalysis from '../../../src/raster-analysis/index';
 import {OPERATION_FORM_CONTRACTS} from '../../../src/gpu-spatial-analysis/ontology/all-entry-points/operation-form-contracts';
 import {RECIPE_OPERATION_FORMS} from '../../../src/gpu-spatial-analysis/ontology/all-entry-points/recipe-operation-forms';
 import {computeMobilityIndicatorsOnCPU} from '../../../src/gpu-spatial-analysis/trajectory-mobility/cpu-mobility-indicators-operation';
@@ -704,7 +710,13 @@ it('B4-B6 publishes enforced KDE, natural-breaks and relate conditions', () => {
     appliesWhen: expect.stringContaining('only quantile is compiled')
   });
   const naturalBreakRoutes = classBreakRoutes.filter(route => route.name !== 'quantile-rows');
-  expect(naturalBreakRoutes).toHaveLength(3);
+  expect(naturalBreakRoutes.map(({name, kind, maximum}) => [name, kind, maximum])).toEqual([
+    ['materialized', 'hard-limit', 1024],
+    ['recompute', 'hard-limit', 8192],
+    ['divide-and-conquer', 'hard-limit', 16384],
+    ['auto-storage', 'auto-crossover', 1024],
+    ['monotone', 'hard-limit', 262144]
+  ]);
   for (const route of naturalBreakRoutes) {
     expect(route.appliesWhen).toContain('natural-breaks enabled');
   }
@@ -734,7 +746,7 @@ it('B7 keeps array numerical and padding notes aligned with producers', () => {
       ?.forms?.arrays?.flatMap(form => (form.differences === 'unknown' ? [] : form.differences))
       .join(' ');
   expect(notes('GPURankMarkov')).toContain('pairwise');
-  expect(notes('GPURankMarkov')).toContain('sorted');
+  expect(notes('GPURankMarkov')).toContain('Sorting replaces pairwise ranking');
   expect(notes('GPUColumnQuantiles')).toContain('above 2^24');
   expect(notes('GPUStreamlines')).toContain('repeated terminal offsets');
 });
@@ -763,13 +775,17 @@ it('B10 independently pins contributor/form identities and outline conditions', 
     // The counts-only entry shares the sparse join implementation.
     computePointInPolygonCountsOnCPU: 'GPUPointInPolygonJoin',
     computeBoxInstanceDeduplicationOnCPU: 'GPUInstanceDeduplication',
+    computeNearestSegmentOnCPU: 'GPUNetworkSnapping',
     computeA5PointToCellOnCPU: 'CPUA5PointToCellOperation',
     computeAdaptiveS2PredicatesOnCPU: 'GPUAdaptiveS2PredicateFilter',
     computeS2CoveringMinimizationOnCPU: 'computeS2CoveringMinimizationOnCPU',
     computeSpatialDifferenceInDifferencesOnCPU: 'GPUSpatialSyntheticControl',
     computeSegregationCounterfactualOnCPU: 'GPUSegregationCounterfactualTables',
     computePairwiseResistanceOnCPU: 'CPUPairwiseResistanceOperation',
-    computeResistanceConnectivityOnCPU: 'CPUResistanceConnectivityOperation'
+    computeResistanceConnectivityOnCPU: 'CPUResistanceConnectivityOperation',
+    computeResistanceCellCurrentsOnCPU: 'CPUResistanceConnectivityOperation',
+    computeRPCGeographicToPixelOnCPU: 'CPURPCGeographicToPixelOperation',
+    computeRPCPixelToGeographicOnCPU: 'CPURPCPixelToGeographicOperation'
   };
   const geospatialCPUForms: Readonly<Record<string, string>> = {
     CPUA5PointToCellOperation: 'CPUA5PointToCellOperation',
@@ -796,6 +812,8 @@ it('B10 independently pins contributor/form identities and outline conditions', 
       expect(forms?.gpu).toBeUndefined();
     } else if (
       operator.exportName === 'CPUPairwiseResistanceOperation' ||
+      operator.exportName === 'CPURPCGeographicToPixelOperation' ||
+      operator.exportName === 'CPURPCPixelToGeographicOperation' ||
       operator.exportName === 'CPUResistanceConnectivityOperation'
     ) {
       expect(forms?.cpu).toMatchObject({
@@ -925,11 +943,26 @@ it('S2 checks complete paths, formats, capacities, optionality and status associ
   expect(searchGPUAnalysisTasks('Pettitt', {question: 'prepare-data'})).toEqual([]);
 });
 
-it('UNFINISHED FRM-13 declares all qualified recipes and the named prepared/tiled cases', () => {
-  const recipes = getGPUAnalysisOperatorCatalog().filter(operator =>
-    /^add.*Recipe$/.test(operator.exportName)
+it('FRM-13 declares all qualified recipes and the named prepared/tiled cases', () => {
+  const entryPoints = {
+    'dataframe-analysis': dataframeAnalysis,
+    'gpu-network': gpuNetwork,
+    'gpu-spatial-analysis': gpuSpatialAnalysis,
+    'gpu-terrain': gpuTerrain,
+    'pointcloud-analysis': pointCloudAnalysis,
+    'raster-analysis': rasterAnalysis
+  };
+  const isRecipe = (name: string) => /^add.*Recipe$/.test(name);
+  const recipes = getGPUAnalysisOperatorCatalog().filter(operator => isRecipe(operator.exportName));
+  expect(recipes.map(recipe => `${recipe.package}:${recipe.exportName}`).sort()).toEqual(
+    Object.entries(entryPoints)
+      .flatMap(([entryPoint, exports]) =>
+        Object.keys(exports)
+          .filter(isRecipe)
+          .map(name => `@luma-contributors/analysis/${entryPoint}:${name}`)
+      )
+      .sort()
   );
-  expect(recipes).toHaveLength(53);
   for (const recipe of recipes) {
     expect(recipe.forms?.recipeStages, recipe.exportName).toBeDefined();
     expect(recipe.forms?.recipeImplementation, recipe.exportName).toBeTruthy();
@@ -949,7 +982,7 @@ it('UNFINISHED FRM-13 declares all qualified recipes and the named prepared/tile
     ).toContain(variant);
 });
 
-it('UNFINISHED FRM-13 records signatures, supported inputs and option contracts for every registered form', () => {
+it('FRM-13 records signatures, supported inputs and option contracts for every registered form', () => {
   for (const operator of getGPUAnalysisOperatorCatalog()) {
     for (const form of [
       operator.forms?.cpu,
@@ -984,6 +1017,7 @@ it('B10 pins each qualified recipe stage mapping independently of the catalog ta
     ClusterAndOutline: 'DBSCAN GroupGeometry GroupConvexHull GeometryMeasures GroupConcaveHull',
     ChangeOfSupport: 'LonLatPolygonPreparation PolygonRasterization ArealInterpolation SpatialLag',
     StraightLineCatchments: 'DistanceField RasterZonalStatistics',
+    LocalFrame: 'LocalFrameProjection',
     FleetDwell: 'TrajectoryMetrics PointInPolygonJoin GroupStatistics',
     FleetDwellZoneEvents: 'ZoneEvents GroupStatistics',
     ZonalDistribution: 'PointInPolygonJoin GroupStatistics',
@@ -1021,19 +1055,35 @@ it('B10 pins each qualified recipe stage mapping independently of the catalog ta
     DriveTimeCatchment:
       'NetworkSnapping NetworkServiceAreas NetworkIsochrones PointInPolygonJoin GroupStatistics',
     NetworkDisruption: 'NetworkCostMatrix NetworkAccessibility',
+    NetworkStopTourLegPath: 'NetworkReachability NetworkPathExtraction',
     FacilityScenario: 'NetworkAccessibility',
     TrackQuality: 'TrajectoryMetrics TrackSimilarity MapMatching',
     VisibilityGraph: 'NetworkCentrality NetworkReachability'
   };
   for (const [packageName, expected] of [
     [SPATIAL, spatial],
+    [
+      '@luma-contributors/analysis/pointcloud-analysis',
+      {PointCloudRuleClassification: 'PointCloudRuleClassification ClassificationAgreement'}
+    ],
     ['@luma-contributors/analysis/gpu-network', network],
     [
       '@luma-contributors/analysis/gpu-terrain',
       {
         MeanRadiantTemperature:
           'TerrainHorizon SolarIrradiance SolarShadowMask TerrainCastShadow MeanRadiantTemperature',
+        RoofStatistics: 'PolygonRasterization TerrainDerivatives RasterZonalDistribution',
+        PointCloudTreeCrowns: 'PointCloudSurfaces TerrainSummits RasterWatershedSegmentation',
+        UrbanSurface: 'PolygonAttributeBurn',
+        UrbanSunJourney: 'TerrainCastShadow TerrainHorizon SolarIrradiance',
         ViewshedCoverageMasks: 'TerrainViewshed'
+      }
+    ],
+    [
+      '@luma-contributors/analysis/raster-analysis',
+      {
+        ContourBoxplotVector: 'RasterMaskPolygons',
+        StationStack: 'PeriodIndex ValueCube TemporalReduction RasterRollingMean StationStackToRows'
       }
     ]
   ] as const) {

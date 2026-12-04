@@ -37,7 +37,12 @@ export const THREE_CELL_ENDPOINT_GRID = {
 } as const;
 
 export const THREE_CELL_ENDPOINT_POSITIONS = Float32Array.of(
-  MAXIMUM_FINITE_FLOAT32, 0, 0, MAXIMUM_FINITE_FLOAT32, 0, 0
+  MAXIMUM_FINITE_FLOAT32,
+  0,
+  0,
+  MAXIMUM_FINITE_FLOAT32,
+  0,
+  0
 );
 
 export const ORDINARY_ROUNDING_GRID = {
@@ -54,22 +59,30 @@ export const ICP_CANCELLATION_CASE = {
 } as const;
 
 export const LOWER_FACE_POSITIONS = Float32Array.of(
-  MAXIMUM_FINITE_FLOAT32, -(2 ** -30), 0,
-  MAXIMUM_FINITE_FLOAT32, 0, 0,
-  MAXIMUM_FINITE_FLOAT32, 0, 0
+  MAXIMUM_FINITE_FLOAT32,
+  -(2 ** -30),
+  0,
+  MAXIMUM_FINITE_FLOAT32,
+  0,
+  0,
+  MAXIMUM_FINITE_FLOAT32,
+  0,
+  0
 );
 
 export function getEndpointPositions(endpoint: number): Float32Array {
-  return Float32Array.from([
-    [endpoint, 2, 0],
-    [endpoint, 3, 0],
-    [endpoint, 1, 0],
-    [endpoint, 2, 0],
-    [endpoint, 5, 0],
-    [NaN, 2, 0],
-    [Infinity, 2, 0],
-    [-Infinity, 2, 0]
-  ].flat());
+  return Float32Array.from(
+    [
+      [endpoint, 2, 0],
+      [endpoint, 3, 0],
+      [endpoint, 1, 0],
+      [endpoint, 2, 0],
+      [endpoint, 5, 0],
+      [NaN, 2, 0],
+      [Infinity, 2, 0],
+      [-Infinity, 2, 0]
+    ].flat()
+  );
 }
 
 export function getEndpointCorrespondencePoints(endpoint: number) {

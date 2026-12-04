@@ -14,7 +14,12 @@ import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {readFloat32, readUint32, submitGraph} from '../../utils/gpu-contributor-test-utils';
 import {WeightsRig} from '../spatial-weights/spatial-weights-harness';
 import {makeContiguity} from '../stx08-redcap/redcap-ssd-oracle';
-import {enumerateForestCuts, makeForestFixture, makePathEdges, TIE_EDGES} from './redcap-ssd-forest-cut-oracle';
+import {
+  enumerateForestCuts,
+  makeForestFixture,
+  makePathEdges,
+  TIE_EDGES
+} from './redcap-ssd-forest-cut-oracle';
 
 function makeOutputs(rig: WeightsRig, rows: number) {
   const labels = rig.output('uint32', rows);
@@ -30,13 +35,17 @@ function makeOutputs(rig: WeightsRig, rows: number) {
       objective: objective.view,
       regionCount: regionCount.view,
       status: {
-        complete: complete.view, inputIncomplete: inputIncomplete.view,
-        invalidCount: invalidCount.view, unresolvedCount: unresolvedCount.view
+        complete: complete.view,
+        inputIncomplete: inputIncomplete.view,
+        invalidCount: invalidCount.view,
+        unresolvedCount: unresolvedCount.view
       }
     },
     async read() {
       const status = await Promise.all(
-        [complete, inputIncomplete, invalidCount, unresolvedCount].map(({buffer}) => readUint32(buffer, 1))
+        [complete, inputIncomplete, invalidCount, unresolvedCount].map(({buffer}) =>
+          readUint32(buffer, 1)
+        )
       );
       return {
         labels: await readUint32(labels.buffer, rows),
@@ -66,18 +75,34 @@ it('matches reference labels and every status on the same tied CSR and on replay
     const reference = makeOutputs(rig, 4);
     const scalable = makeOutputs(rig, 4);
     const props: GPURedcapSSDRegionsProps = {
-      id: 'reference-tied-star', weights, values, parameters, standardize: false,
-      constraint: 'first-order', linkage: 'single', output: reference.views
+      id: 'reference-tied-star',
+      weights,
+      values,
+      parameters,
+      standardize: false,
+      constraint: 'first-order',
+      linkage: 'single',
+      output: reference.views
     };
     rig.graph.add(new GPURedcapSSDRegions(props));
     // Force the scalable kernels on the same four rows, below their production crossover.
     rig.graph.add({
       getCommandNodes: <Parameters>(graph: GPUCommandGraph<Parameters>) =>
-        createRedcapFirstOrderNodes(graph, 'scalable-tied-star', {...props, output: scalable.views}, 4)
+        createRedcapFirstOrderNodes(
+          graph,
+          'scalable-tied-star',
+          {...props, output: scalable.views},
+          4
+        )
     });
     const compiled = await rig.graph.compileAsync();
     try {
-      const compare = async (labels: number[], count: number, status: number[], objective: number) => {
+      const compare = async (
+        labels: number[],
+        count: number,
+        status: number[],
+        objective: number
+      ) => {
         submitGraph(device, compiled, undefined);
         expect(await reference.read()).toEqual({labels, count, status, objective});
         expect(await scalable.read()).toEqual({labels, count, status, objective});
@@ -106,7 +131,9 @@ it('routes seventeen CSR rows through the tiled scorer and suppresses asymmetric
   const rig = new WeightsRig(device);
   const edges = [...makePathEdges(0, 14), [15, 16] as const];
   const csr = makeContiguity(17, edges);
-  const raw = Array.from({length: 17}, (_, row) => [row < 8 ? 0 : row < 15 ? 8 : row === 15 ? 20 : 22]);
+  const raw = Array.from({length: 17}, (_, row) => [
+    row < 8 ? 0 : row < 15 ? 8 : row === 15 ? 20 : 22
+  ]);
   const forest = makeForestFixture(17, edges);
   const oracle = enumerateForestCuts(raw, edges, forest.orderedEdges, 3, 2);
   try {
@@ -114,37 +141,50 @@ it('routes seventeen CSR rows through the tiled scorer and suppresses asymmetric
     const parameters = rig.input(Uint32Array.of(3, 2), 'uint32', 2);
     const attributes = rig.input(Float32Array.from(raw.flat()), 'float32', 17);
     const output = makeOutputs(rig, 17);
-    rig.graph.add(new GPURedcapSSDRegions({
-      weights: {
-        offsets: rig.input(Uint32Array.from(csr.offsets), 'uint32', 18),
-        neighbors,
-        weights: rig.input(Float32Array.from(csr.weights), 'float32', csr.weights.length)
-      },
-      values: attributes,
-      parameters,
-      standardize: false,
-      constraint: 'first-order',
-      linkage: 'single',
-      output: output.views
-    }));
+    rig.graph.add(
+      new GPURedcapSSDRegions({
+        weights: {
+          offsets: rig.input(Uint32Array.from(csr.offsets), 'uint32', 18),
+          neighbors,
+          weights: rig.input(Float32Array.from(csr.weights), 'float32', csr.weights.length)
+        },
+        values: attributes,
+        parameters,
+        standardize: false,
+        constraint: 'first-order',
+        linkage: 'single',
+        output: output.views
+      })
+    );
     const compiled = await rig.graph.compileAsync();
     try {
       submitGraph(device, compiled, undefined);
       const result = await output.read();
-      expect(result).toEqual({labels: oracle?.labels, count: 3, objective: 2, status: [1, 0, 0, 0]});
+      expect(result).toEqual({
+        labels: oracle?.labels,
+        count: 3,
+        objective: 2,
+        status: [1, 0, 0, 0]
+      });
       const changed = Uint32Array.from(csr.neighbors);
       // Row zero lists row two. Row two still lists only one and three.
       changed[0] = 2;
       rig.bufferOf(neighbors).write(changed);
       submitGraph(device, compiled, undefined);
       expect(await output.read()).toEqual({
-        labels: new Array(17).fill(0xffffffff), count: 0, objective: NaN, status: [0, 1, 0, 0]
+        labels: new Array(17).fill(0xffffffff),
+        count: 0,
+        objective: NaN,
+        status: [0, 1, 0, 0]
       });
       rig.bufferOf(neighbors).write(Uint32Array.from(csr.neighbors));
       rig.bufferOf(parameters).write(Uint32Array.of(4, 1));
       submitGraph(device, compiled, undefined);
       expect(await output.read()).toEqual({
-        labels: new Array(17).fill(0xffffffff), count: 0, objective: NaN, status: [0, 0, 0, 0]
+        labels: new Array(17).fill(0xffffffff),
+        count: 0,
+        objective: NaN,
+        status: [0, 0, 0, 0]
       });
       rig.bufferOf(parameters).write(Uint32Array.of(3, 2));
       const outOfRange = Float32Array.from(raw.flat());
@@ -152,7 +192,10 @@ it('routes seventeen CSR rows through the tiled scorer and suppresses asymmetric
       rig.bufferOf(attributes).write(outOfRange);
       submitGraph(device, compiled, undefined);
       expect(await output.read()).toEqual({
-        labels: new Array(17).fill(0xffffffff), count: 0, objective: NaN, status: [0, 0, 0, 1]
+        labels: new Array(17).fill(0xffffffff),
+        count: 0,
+        objective: NaN,
+        status: [0, 0, 0, 1]
       });
       rig.bufferOf(attributes).write(Float32Array.from(raw.flat()));
       submitGraph(device, compiled, undefined);

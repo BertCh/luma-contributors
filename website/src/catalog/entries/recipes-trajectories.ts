@@ -2203,6 +2203,161 @@ ${COMPILE_AND_ENCODE}
     maturity: 'stable'
   },
   {
+    id: 'regression-kriging-recipe',
+    symbol: 'addRegressionKrigingRecipe',
+    kind: 'recipe',
+    importPath: IMPORT_PATH,
+    title: 'Regression kriging',
+    summary: 'Predicts at query points with an OLS trend and local kriging of the residuals.',
+    explanation:
+      'Use matched predictor columns at samples and queries in one planar distance frame. The recipe fits one residual variogram and uses up to 32 neighbors. Reported point variance treats the fitted trend and covariance as fixed.',
+    interpretation: {
+      summary: 'Prediction combines the fitted OLS trend and the local residual correction.',
+      cautions: [
+        {text: 'Point variance excludes uncertainty in the estimated trend and variogram.'},
+        {
+          text: 'Empirical overflow invalidates the handoff. A failed covariance fit can use a zero residual process only for exact zero residuals or a certified single-predictor affine trend.'
+        },
+        {
+          text: 'A zero mask or nonfinite sample data excludes a row. Use a shared distance-compatible planar coordinate frame.'
+        },
+        {
+          text: 'Size the variogram grid in columns and rows and select 1–512 omnidirectional Matheron lag bins.'
+        },
+        {
+          text: 'Model families are spherical, exponential, Gaussian, Matérn 3/2 and Matérn 5/2. Fit weighting is by pair count, unweighted or Cressie. Defaults are spherical and pair-count weighting.'
+        },
+        {
+          text: 'Use 3–1024 candidate effective ranges (default 200) and 0–64 refinement iterations per round (default 32). Each query uses 1–32 nearest usable residuals (default 16), including samples outside calibration bounds.'
+        }
+      ]
+    },
+    dataTypes: {input: ['points', 'table'], output: ['table']},
+    useCases: ['interpolate', 'model'],
+    domains: ['spatial-statistics'],
+    params: [
+      {
+        name: 'positions',
+        type: 'GraphDataView<"float32x2">',
+        required: true,
+        description: 'At least predictorCount + 2 planar sample rows.'
+      },
+      {
+        name: 'queries',
+        type: 'GraphDataView<"float32x2">',
+        required: true,
+        description: 'At least one planar query in the same frame as the samples.'
+      },
+      {
+        name: 'predictors',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Packed row-major sample predictors. OLS adds the intercept.'
+      },
+      {
+        name: 'queryPredictors',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Packed row-major query predictors in the same column order.'
+      },
+      {
+        name: 'observations',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'One response per sample.'
+      },
+      {
+        name: 'predictorCount',
+        type: 'number',
+        required: true,
+        description: '1–15 columns. Combined rows are below 2²⁴ and device limits apply.'
+      },
+      {
+        name: 'covariance',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Resident calibration bounds and cutoff packed with the variogram helper.'
+      },
+      {
+        name: 'output',
+        type: 'GPURegressionKrigingOutput',
+        required: true,
+        description: 'Caller-owned prediction, variance and validity, plus optional fit and code.'
+      }
+    ],
+    moreRequired: ['gridSize', 'lagCount'],
+    outputs: [
+      {
+        name: 'outputs.values',
+        type: 'GraphDataView<"float32">',
+        description: 'OLS trend and residual prediction summed per query, or NaN on failure.'
+      },
+      {
+        name: 'outputs.variance',
+        type: 'GraphDataView<"float32">',
+        description: 'Residual point variance in squared response units, or NaN on failure.'
+      },
+      {
+        name: 'outputs.validity',
+        type: 'GraphDataView<"uint32">',
+        description: '1 for a usable prediction and variance, otherwise 0.'
+      },
+      {
+        name: 'outputs.fittedVariogram',
+        type: 'GraphDataView<"float32x4">',
+        description: 'Raw nugget, partial sill, effective range and weighted residual.'
+      },
+      {
+        name: 'outputs.status.code',
+        type: 'GraphDataView<"uint32">',
+        description: '0 usable, 1 trend failure, 2 empirical overflow, 3 invalid covariance.'
+      },
+      {
+        name: 'contributors',
+        type: "GPURegressionKrigingRecipeResult['contributors']",
+        description: 'Graph contributors in execution order.'
+      },
+      {
+        name: 'intermediates',
+        type: "GPURegressionKrigingRecipeResult['intermediates']",
+        description: 'Graph-owned trend, residual and kriging stage views.'
+      },
+      {
+        name: 'status.stages',
+        type: 'GPURecipeStatusPort["stages"]',
+        description: 'Raw stage diagnostics, including the affine roundoff fallback flag.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {getGPUVariogramParameterValues, GPU_VARIOGRAM_PARAMETER_LENGTH} from '@luma-contributors/analysis/dataframe-analysis';
+import {addRegressionKrigingRecipe} from '${IMPORT_PATH}';
+
+const calibration = new GPUParameterBuffer(device, {
+  id: 'residual-variogram-parameters', format: 'float32', length: GPU_VARIOGRAM_PARAMETER_LENGTH
+});
+calibration.write(getGPUVariogramParameterValues({bounds: [0, 0, 400, 650], maximumDistance: 550}));
+
+const fit = addRegressionKrigingRecipe(graph, {
+  positions, queries, predictors, queryPredictors, observations: response,
+  predictorCount: 2,
+  covariance: calibration.importToGraph(graph),
+  gridSize: [8, 8],
+  lagCount: 12,
+  neighborCount: 8,
+  output: {values: prediction, variance, validity}
+});
+${COMPILE_AND_ENCODE}
+// fit.outputs.variance is conditional on the fitted trend and covariance.`,
+    preview: {
+      kind: 'interpolation',
+      caption: 'Predictions from four synthetic samples.',
+      seed: 423
+    },
+    related: ['local-kriging', 'ordinary-least-squares', 'variogram-model-fit'],
+    reference: 'api/gpu-spatial-analysis/interpolation-expansion',
+    maturity: 'partial'
+  },
+  {
     id: 'drainage-network-recipe',
     symbol: 'addDrainageNetworkRecipe',
     kind: 'recipe',
@@ -2602,30 +2757,87 @@ ${COMPILE_AND_ENCODE}
     explanation:
       'Use a caller-supplied network to measure connectivity across parallel routes. The CPU stage solves every pair in focal order and reports which resistances are certified.',
     interpretation: {
-      summary: 'Each result row refers to two focal vertex IDs. Read resistance where validity is one.',
+      summary:
+        'Each result row refers to two focal vertex IDs. Read resistance where validity is one.',
       cautions: [
-        {text: 'A disconnected pair has NaN resistance and zero validity. An unresolved pair can have a finite candidate with zero validity.'},
-        {text: 'Uses 1–1,048,576 vertices, 0–2,097,152 edges and 2–32 focal rows. The product of pair count, iteration budget and edge-plus-vertex count is capped at 2^26.'}
+        {
+          text: 'A disconnected pair has NaN resistance and zero validity. An unresolved pair can have a finite candidate with zero validity.'
+        },
+        {
+          text: 'Uses 1–1,048,576 vertices, 0–2,097,152 edges and 2–32 focal rows. The product of pair count, iteration budget and edge-plus-vertex count is capped at 2^26.'
+        }
       ]
     },
     dataTypes: {input: ['network', 'table'], output: ['table']},
     useCases: ['route', 'model'],
     domains: ['ecology'],
     params: [
-      {name: 'edges', type: 'string', required: true, description: 'Named undirected uint32x2 edge vector.'},
-      {name: 'conductances', type: 'string', required: true, description: 'Named float32 conductance per edge.'},
-      {name: 'focalNodes', type: 'string', required: true, description: 'Named uint32 focal vertex vector in caller order.'},
-      {name: 'edgeCount', type: 'number', required: true, description: 'Number of edge rows, up to 2,097,152.'},
-      {name: 'focalCount', type: 'number', required: true, description: 'Number of focal rows, from 2 to 32.'},
-      {name: 'vertexCount', type: 'number', required: true, description: 'Number of network vertices, from 1 to 1,048,576.'},
-      {name: 'maximumIterations', type: 'number | undefined', default: '256', description: 'Iteration budget per focal pair.'},
-      {name: 'tolerance', type: 'number | undefined', default: '1e-5', description: 'Absolute current-balance tolerance strictly between zero and one.'}
+      {
+        name: 'edges',
+        type: 'string',
+        required: true,
+        description: 'Named undirected uint32x2 edge vector.'
+      },
+      {
+        name: 'conductances',
+        type: 'string',
+        required: true,
+        description: 'Named float32 conductance per edge.'
+      },
+      {
+        name: 'focalNodes',
+        type: 'string',
+        required: true,
+        description: 'Named uint32 focal vertex vector in caller order.'
+      },
+      {
+        name: 'edgeCount',
+        type: 'number',
+        required: true,
+        description: 'Number of edge rows, up to 2,097,152.'
+      },
+      {
+        name: 'focalCount',
+        type: 'number',
+        required: true,
+        description: 'Number of focal rows, from 2 to 32.'
+      },
+      {
+        name: 'vertexCount',
+        type: 'number',
+        required: true,
+        description: 'Number of network vertices, from 1 to 1,048,576.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number | undefined',
+        default: '256',
+        description: 'Iteration budget per focal pair.'
+      },
+      {
+        name: 'tolerance',
+        type: 'number | undefined',
+        default: '1e-5',
+        description: 'Absolute current-balance tolerance strictly between zero and one.'
+      }
     ],
     outputs: [
-      {name: 'pairs', type: 'uint32x2', description: 'Vertex IDs in strict upper-triangle focal order.'},
-      {name: 'resistance', type: 'float32', description: 'Resistance in inverse conductance units.'},
+      {
+        name: 'pairs',
+        type: 'uint32x2',
+        description: 'Vertex IDs in strict upper-triangle focal order.'
+      },
+      {
+        name: 'resistance',
+        type: 'float32',
+        description: 'Resistance in inverse conductance units.'
+      },
       {name: 'validity', type: 'uint32', description: 'One for a certified finite resistance.'},
-      {name: 'status', type: 'PairwiseResistanceOperationProps["output"]["status"]', description: 'Names of complete, invalid, unresolved and iteration-limit uint32 scalars.'}
+      {
+        name: 'status',
+        type: 'PairwiseResistanceOperationProps["output"]["status"]',
+        description: 'Names of complete, invalid, unresolved and iteration-limit uint32 scalars.'
+      }
     ],
     example: `import {CPUPairwiseResistanceOperation} from '${IMPORT_PATH}';
 
@@ -2666,28 +2878,84 @@ graph.add(new CPUPairwiseResistanceOperation({
     interpretation: {
       summary: 'Use a convergence word of one to read a certified resistance and signed currents.',
       cautions: [
-        {text: 'Reachable solves can retain candidate voltages when precision or iteration limits withhold certification.'},
-        {text: 'Uses 2–1,048,576 vertices and 0–2,097,152 edges. Iteration budget times edge-plus-vertex count is capped at 2^26.'}
+        {
+          text: 'Reachable solves can retain candidate voltages when precision or iteration limits withhold certification.'
+        },
+        {
+          text: 'Uses 2–1,048,576 vertices and 0–2,097,152 edges. Iteration budget times edge-plus-vertex count is capped at 2^26.'
+        }
       ]
     },
     dataTypes: {input: ['network', 'table'], output: ['table']},
     useCases: ['route', 'model'],
     domains: ['ecology'],
     params: [
-      {name: 'edges', type: 'string', required: true, description: 'Named undirected uint32x2 edge vector.'},
-      {name: 'conductances', type: 'string', required: true, description: 'Named float32 conductance per edge.'},
-      {name: 'edgeCount', type: 'number', required: true, description: 'Number of edge rows, up to 2,097,152.'},
-      {name: 'vertexCount', type: 'number', required: true, description: 'Number of network vertices, from 2 to 1,048,576.'},
-      {name: 'source', type: 'number', required: true, description: 'Vertex that injects unit current.'},
-      {name: 'sink', type: 'number', required: true, description: 'Distinct grounded vertex that extracts unit current.'},
-      {name: 'maximumIterations', type: 'number | undefined', default: '256', description: 'Grounded conjugate gradient iteration budget.'},
-      {name: 'tolerance', type: 'number | undefined', default: '1e-5', description: 'Positive finite absolute current-balance tolerance.'}
+      {
+        name: 'edges',
+        type: 'string',
+        required: true,
+        description: 'Named undirected uint32x2 edge vector.'
+      },
+      {
+        name: 'conductances',
+        type: 'string',
+        required: true,
+        description: 'Named float32 conductance per edge.'
+      },
+      {
+        name: 'edgeCount',
+        type: 'number',
+        required: true,
+        description: 'Number of edge rows, up to 2,097,152.'
+      },
+      {
+        name: 'vertexCount',
+        type: 'number',
+        required: true,
+        description: 'Number of network vertices, from 2 to 1,048,576.'
+      },
+      {
+        name: 'source',
+        type: 'number',
+        required: true,
+        description: 'Vertex that injects unit current.'
+      },
+      {
+        name: 'sink',
+        type: 'number',
+        required: true,
+        description: 'Distinct grounded vertex that extracts unit current.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number | undefined',
+        default: '256',
+        description: 'Grounded conjugate gradient iteration budget.'
+      },
+      {
+        name: 'tolerance',
+        type: 'number | undefined',
+        default: '1e-5',
+        description: 'Positive finite absolute current-balance tolerance.'
+      }
     ],
     outputs: [
       {name: 'potentials', type: 'float32', description: 'One candidate voltage per vertex.'},
-      {name: 'currents', type: 'float32', description: 'Signed current per edge, masked when the solve is uncertified.'},
-      {name: 'diagnostics', type: 'float32x4', description: 'Resistance, true residual, energy and recursive norm.'},
-      {name: 'status', type: 'uint32x4', description: 'Converged word, iterations, source reachability and invalid-edge count.'}
+      {
+        name: 'currents',
+        type: 'float32',
+        description: 'Signed current per edge, masked when the solve is uncertified.'
+      },
+      {
+        name: 'diagnostics',
+        type: 'float32x4',
+        description: 'Resistance, true residual, energy and recursive norm.'
+      },
+      {
+        name: 'status',
+        type: 'uint32x4',
+        description: 'Converged word, iterations, source reachability and invalid-edge count.'
+      }
     ],
     example: `import {CPUResistanceConnectivityOperation} from '${IMPORT_PATH}';
 
@@ -2725,21 +2993,81 @@ graph.add(new CPUResistanceConnectivityOperation({
     useCases: ['route', 'model'],
     domains: ['ecology'],
     params: [
-      {name: 'edges', type: 'string', required: true, description: 'Named undirected uint32x2 edges, one row per branch.'},
-      {name: 'conductances', type: 'string', required: true, description: 'Named float32 conductance per edge.'},
-      {name: 'edgeCount', type: 'number', required: true, description: 'Number of edge rows, from 1 to 65,536.'},
-      {name: 'vertexCount', type: 'number', required: true, description: 'Number of vertices, from 2 to 256.'},
-      {name: 'source', type: 'number', required: true, description: 'Vertex that injects unit current.'},
-      {name: 'sink', type: 'number', required: true, description: 'Distinct grounded vertex that extracts it.'},
-      {name: 'maximumIterations', type: 'number | undefined', default: '256', description: 'Iteration budget, up to 4,096.'},
-      {name: 'tolerance', type: 'number | undefined', default: '1e-5', description: 'Positive finite absolute current-balance tolerance.'}
+      {
+        name: 'edges',
+        type: 'string',
+        required: true,
+        description: 'Named undirected uint32x2 edges, one row per branch.'
+      },
+      {
+        name: 'conductances',
+        type: 'string',
+        required: true,
+        description: 'Named float32 conductance per edge.'
+      },
+      {
+        name: 'edgeCount',
+        type: 'number',
+        required: true,
+        description: 'Number of edge rows, from 1 to 65,536.'
+      },
+      {
+        name: 'vertexCount',
+        type: 'number',
+        required: true,
+        description: 'Number of vertices, from 2 to 256.'
+      },
+      {
+        name: 'source',
+        type: 'number',
+        required: true,
+        description: 'Vertex that injects unit current.'
+      },
+      {
+        name: 'sink',
+        type: 'number',
+        required: true,
+        description: 'Distinct grounded vertex that extracts it.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number | undefined',
+        default: '256',
+        description: 'Iteration budget, up to 4,096.'
+      },
+      {
+        name: 'tolerance',
+        type: 'number | undefined',
+        default: '1e-5',
+        description: 'Positive finite absolute current-balance tolerance.'
+      }
     ],
     outputs: [
-      {name: 'outputs.potentials', type: 'string', description: 'Name of the float32 voltage vector.'},
-      {name: 'outputs.currents', type: 'string', description: 'Name of the signed float32 edge-current vector.'},
-      {name: 'outputs.diagnostics', type: 'string', description: 'Name of the float32x4 resistance and residual diagnostics.'},
-      {name: 'status', type: 'string', description: 'Name of the uint32x4 status. The first word is one if converged.'},
-      {name: 'provenance', type: 'CPUResistanceConnectivityRecipeResult["provenance"]', description: 'Input names, terminals and solver settings.'}
+      {
+        name: 'outputs.potentials',
+        type: 'string',
+        description: 'Name of the float32 voltage vector.'
+      },
+      {
+        name: 'outputs.currents',
+        type: 'string',
+        description: 'Name of the signed float32 edge-current vector.'
+      },
+      {
+        name: 'outputs.diagnostics',
+        type: 'string',
+        description: 'Name of the float32x4 resistance and residual diagnostics.'
+      },
+      {
+        name: 'status',
+        type: 'string',
+        description: 'Name of the uint32x4 status. The first word is one if converged.'
+      },
+      {
+        name: 'provenance',
+        type: 'CPUResistanceConnectivityRecipeResult["provenance"]',
+        description: 'Input names, terminals and solver settings.'
+      }
     ],
     example: `import {addResistanceConnectivityRecipe} from '${IMPORT_PATH}';
 
@@ -3159,25 +3487,39 @@ ${COMPILE_AND_ENCODE}
     ],
     outputs: [
       {
-        name: 'outputs.populations',
-        type: 'GraphDataView<"float32x2">',
-        description: 'Counterfactual tables for both orders.'
+        name: 'outputs',
+        type: 'ReturnType<typeof addSegregationCounterfactualRecipe>["outputs"]',
+        description: 'Generated tables, dissimilarity indices, validity and Shapley components.'
       },
       {
         name: 'counterfactuals',
-        type: '{compositionOnly, spatialOnly}',
-        description: 'The two tables a decomposition needs.'
+        type: 'ReturnType<typeof addSegregationCounterfactualRecipe>["counterfactuals"]',
+        description: 'The same composition-only and spatial-only tables exposed by outputs.'
       },
-      {name: 'outputs.validity', type: 'GraphDataView<"uint32">', description: 'Validity flags.'},
+      {
+        name: 'status',
+        type: 'ReturnType<typeof addSegregationCounterfactualRecipe>["status"]',
+        description: 'Four scenario completeness words that alias dissimilarity validity.'
+      },
+      {
+        name: 'contributors',
+        type: 'GPUCommandNodeProducer<Parameters>[]',
+        description: 'Counterfactual table generation followed by dissimilarity decomposition.'
+      },
+      {
+        name: 'intermediates',
+        type: '{}',
+        description: 'Empty record.'
+      },
       {
         name: 'provenance',
-        type: 'Record<string, GraphDataView>',
-        description: 'Stage ports that show how the result was built.'
+        type: 'ReturnType<typeof addSegregationCounterfactualRecipe>["provenance"]',
+        description: 'Support ID, method, population views and quantile conventions.'
       },
       {
         name: 'randomization',
-        type: '{seed, permutations}',
-        description: 'Randomization distribution and inference.'
+        type: 'undefined',
+        description: 'Always undefined for this recipe.'
       }
     ],
     example: `import {addSegregationCounterfactualRecipe} from '${IMPORT_PATH}';
@@ -3188,7 +3530,7 @@ const counterfactual = addSegregationCounterfactualRecipe(graph, {
   supportId: 'tracts-2010',
   method: 'composition'
 });
-// feed counterfactual.counterfactuals into addSegregationDecompositionRecipe
+// counterfactual.outputs includes the Shapley decomposition and both generated tables.
 ${COMPILE_AND_ENCODE}`,
     preview: {kind: 'histogram', caption: 'Two what-if populations from two periods.', seed: 427},
     related: [
@@ -3210,9 +3552,12 @@ ${COMPILE_AND_ENCODE}`,
     explanation:
       'Maps average percentile ranks to interpolated quantiles in both directions. The GPU reference path uses two serial quadratic dispatches for 1–2,048 units. The CPU graph form uses float64 sorting and arithmetic and can pack chunked host inputs.',
     interpretation: {
-      summary: 'The tables map average percentile ranks to interpolated quantiles in both directions.',
+      summary:
+        'The tables map average percentile ranks to interpolated quantiles in both directions.',
       cautions: [
-        {text: 'Each period must contain both groups on the same support, with counts and totals in the finite float32 range.'},
+        {
+          text: 'Each period must contain both groups on the same support, with counts and totals in the finite float32 range.'
+        },
         {
           text: 'The GPU reference path uses two serial quadratic dispatches for 1–2,048 units. The CPU graph form uses float64 sorting and arithmetic and can pack chunked host inputs.'
         },
@@ -4174,6 +4519,11 @@ ${COMPILE_AND_ENCODE}
         description: 'Pairs with partners, minimumDistances, firstBuckets.'
       },
       {
+        name: 'hits',
+        type: 'NonNullable<GPUTrajectoryEncounterOutput["hits"]>',
+        description: 'Optional per-bucket track pairs with independent loss and coverage status.'
+      },
+      {
         name: 'status',
         type: '{ candidateOverflow: GraphDataView<"uint32">; }',
         description: 'GPU status words; zero means complete.'
@@ -4202,6 +4552,104 @@ ${COMPILE_AND_ENCODE}`,
     lensScenario: 'gpu-spatial-analysis.trajectory-encounters',
     reference: LINES_REFERENCE,
     maturity: 'stable'
+  },
+  {
+    id: 'trajectory-convoys',
+    symbol: 'GPUTrajectoryConvoys',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Consecutive-bucket convoy groups',
+    summary:
+      'Finds density-connected groups of tracks that persist across consecutive encounter buckets.',
+    explanation:
+      'Use per-bucket encounter edges to find persistent co-movement on a shared clock. Border tracks join the adjacent core component with the lowest core track row. A missing bucket breaks continuity.',
+    interpretation: {
+      summary: 'Each row gives an inclusive bucket span and a bit mask of original track rows.',
+      cautions: [
+        {
+          text: 'Candidate loss suppresses all rows. Solver exhaustion can return provisional rows.'
+        },
+        {text: 'Certification requires complete source hits, convergence and enough output slots.'}
+      ]
+    },
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['find-patterns', 'relate'],
+    domains: ['transport', 'urban'],
+    params: [
+      idParameter,
+      {
+        name: 'edges',
+        type: 'GPUTrajectoryConvoyEdges',
+        required: true,
+        description: 'Packed endpoints and buckets, up to 1,048,576 rows, with source status.'
+      },
+      {
+        name: 'trackCount',
+        type: 'number',
+        required: true,
+        description: 'Original track rows, from 2 to 32.'
+      },
+      {
+        name: 'bucketCount',
+        type: 'number',
+        required: true,
+        description: 'Shared clock size, from 1 to 64. Preserve gaps in the bucket indices.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'Per-frame minimum group size (2–32) and consecutive buckets (1–64).'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number | undefined',
+        default: 'min(trackCount + 1, 32)',
+        description: 'Weak-component budget of 1–497 rounds. Device and graph budgets apply.'
+      },
+      {
+        name: 'output',
+        type: 'GPUTrajectoryConvoyOutput',
+        required: true,
+        description: 'Equal column capacities up to trackCount × bucketCount², plus status.'
+      }
+    ],
+    outputs: [
+      {name: 'ids', type: 'uint32', description: 'Lowest original track row in each convoy.'},
+      {
+        name: 'firstBuckets, lastBuckets',
+        type: 'uint32',
+        description: 'Inclusive endpoints on the original bucket clock.'
+      },
+      {name: 'memberMasks', type: 'uint32', description: 'Bit n marks original track row n.'},
+      {
+        name: 'status',
+        type: 'GPUTrajectoryConvoyOutput["status"]',
+        description: 'Live and required counts, loss, iteration evidence and completeness.'
+      }
+    ],
+    example: `import {
+  GPUTrajectoryConvoys,
+  getGPUTrajectoryConvoyParameterValues
+} from '${IMPORT_PATH}';
+
+// hits: the output.hits views supplied to the encounter contributor
+// parameterBuffer: backing buffer of the two-word uint32 parameters view
+parameterBuffer.write(getGPUTrajectoryConvoyParameterValues({
+  minimumGroupSize: 3, minimumBucketCount: 2
+}));
+graph.add(new GPUTrajectoryConvoys({
+  edges: hits, trackCount: 4, bucketCount: 6, parameters, output
+}));
+${COMPILE_AND_ENCODE}`,
+    preview: {
+      kind: 'trajectories',
+      caption: 'Convoy spans over a split, a reunion and a gap.',
+      seed: 439
+    },
+    related: ['trajectory-encounters', 'clock-encounters', 'trajectory-resample'],
+    reference: LINES_REFERENCE,
+    maturity: 'partial'
   },
   {
     id: 'clock-encounters',

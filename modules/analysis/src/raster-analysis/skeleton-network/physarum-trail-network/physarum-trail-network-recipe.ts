@@ -15,7 +15,10 @@ import {
   capturePreparedRecipeStatusFields,
   writeRecipeParameters
 } from '../../../analysis-core/graph-support/prepared-recipe';
-import {RecipeBuilder, type GPURecipeResult} from '../../../analysis-core/graph-support/recipe-builder';
+import {
+  RecipeBuilder,
+  type GPURecipeResult
+} from '../../../analysis-core/graph-support/recipe-builder';
 import {captureConstructionFields} from '../../../analysis-core/kernels/construction-snapshot';
 import {validateDisjointWritableViews} from '../../../analysis-core/kernels/graph-chunk-dispatch';
 import {
@@ -63,7 +66,11 @@ const NETWORK_STATUS_FIELDS = [
   'iterationLimitReached'
 ] as const;
 const COMPACT_STATUS_FIELDS = ['count', 'requiredCount', 'overflow'] as const;
-const EDGE_STATUS_FIELDS = [...COMPACT_STATUS_FIELDS, 'vertexCount', 'requiredVertexCount'] as const;
+const EDGE_STATUS_FIELDS = [
+  ...COMPACT_STATUS_FIELDS,
+  'vertexCount',
+  'requiredVertexCount'
+] as const;
 
 export type GPUPhysarumTrailNetworkRecipeProps = Pick<
   GPURasterSkeletonNetworkProps,
@@ -438,7 +445,9 @@ function snapshotTrailOutput(id: string, output: GPURasterSkeletonNetworkOutput)
   };
 }
 
-function getTrailOutputViews(output: GPURasterSkeletonNetworkOutput): Record<string, GraphDataView> {
+function getTrailOutputViews(
+  output: GPURasterSkeletonNetworkOutput
+): Record<string, GraphDataView> {
   const {status: edgeStatus, ...edgeViews} = output.edges;
   return {
     'output.nodes.positions': output.nodes.positions,

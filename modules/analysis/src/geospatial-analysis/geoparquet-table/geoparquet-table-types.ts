@@ -73,8 +73,17 @@ export type GPUGeoParquetTableOutput = GeoParquetRows &
 export type GPUGeoParquetTableProps = {
   /** Prefix for analysis graph nodes and construction diagnostics. */
   id?: string;
-  /** Result of luma.gl's planGPUParquetEncodedPageBatch for one framed row group. */
+  /**
+   * Result of luma.gl's planGPUParquetEncodedPageBatch for one framed row group.
+   * For direct native input, verify the original schema before construction. Only the root
+   * may be optional. LIST nesting must be canonical and X and Y must be required DOUBLE leaves.
+   * The native complete certificate assumes this check. Leaf paths and maximum levels alone
+   * cannot distinguish a null outer geometry from null children of a required geometry.
+   * frameGeoParquetFile performs the schema check for file input.
+   */
   pageBatch: GPUParquetEncodedPageBatchPlan;
+  /** Whether each native leaf has a Parquet offset index in this row group. Omit for unindexed leaves. */
+  nativeOffsetIndex?: Readonly<{x: boolean; y: boolean}>;
   /** Caller-owned immutable upload from createGPUParquetEncodedPageBatchInputBuffer. */
   inputBuffer: Buffer;
   /** JSON string from the GeoParquet file footer's geo metadata key. */

@@ -57,7 +57,13 @@ export class GPUMeshHelmholtzHodgeOperation extends GPUContributorOperation {
     const id = props.id ?? MESH_HODGE_ID;
     const {vertexCount, triangleCount, maximumIterations, toleranceSquared} = props;
     validateCapacity(id, 'vertexCount', vertexCount, 3, MESH_DIFFERENTIAL_MAXIMUM_VERTEX_COUNT);
-    validateCapacity(id, 'triangleCount', triangleCount, 1, MESH_DIFFERENTIAL_MAXIMUM_TRIANGLE_COUNT);
+    validateCapacity(
+      id,
+      'triangleCount',
+      triangleCount,
+      1,
+      MESH_DIFFERENTIAL_MAXIMUM_TRIANGLE_COUNT
+    );
     const spatialContext = props.spatialContext
       ? snapshotConstructionSpatialContext(props.spatialContext)
       : undefined;

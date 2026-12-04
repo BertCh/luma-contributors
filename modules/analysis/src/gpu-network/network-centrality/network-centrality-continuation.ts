@@ -621,7 +621,9 @@ export function createCentralityContinuationGraphs(
       for (const name of ['sigma', 'delta'] as const) {
         buildGraph(`initialize-${name}`, (graph, views) => {
           const initialize =
-            name === 'sigma' ? createCentralitySigmaInitializeNode : createCentralityDeltaInitializeNode;
+            name === 'sigma'
+              ? createCentralitySigmaInitializeNode
+              : createCentralityDeltaInitializeNode;
           const nodes = [
             reset(graph, views),
             initialize(graph, {id: `${id}-${name}-initialize`, ...phaseProps(views)})

@@ -9,9 +9,23 @@ import {
   getDeclaredNodes,
   recordShaderModules
 } from './kernel-audit-context';
+import {
+  auditKernelCase,
+  formatKernelAuditFindings,
+  getExpectedRejection,
+  getKernelAuditResultFailures
+} from './kernel-audit-runner';
 import {auditWGSLModule} from './kernel-audit-wgsl';
 
-it.each(COVERAGE_STATISTICS_CASES)('$exportName $name compiles maximal options', entry => {
+it.each(COVERAGE_STATISTICS_CASES)('$exportName $name satisfies its audit contract', entry => {
+  const rejection = getExpectedRejection(entry);
+  if (rejection) {
+    const result = auditKernelCase(entry, rejection);
+    const failures = getKernelAuditResultFailures(result);
+    expect(failures, formatKernelAuditFindings(failures)).toEqual([]);
+    expect(result.rejected).toBe(true);
+    return;
+  }
   const context = createKernelAuditContext(`${entry.exportName}-${entry.name}`);
   try {
     entry.build(context);

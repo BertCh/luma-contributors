@@ -15,10 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {fromRecordedLensFile} from '@luma-contributors/lenses/computation-lenses/registry';
-import {
-  countBuildingBlockSourceFiles,
-  summarizeRecordedBuildingBlocks
-} from './recorded-usage.ts';
+import {countBuildingBlockSourceFiles, summarizeRecordedBuildingBlocks} from './recorded-usage.ts';
 
 const pageDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repositoryDirectory = path.resolve(pageDirectory, '../../../../../..');

@@ -1,0 +1,37 @@
+{
+  "schema": "luma.lens-twin/1",
+  "scenario": "splat-analysis.splat-walkable-surface",
+  "rung": "result",
+  "size": "thumbnail",
+  "scenarioId": "splat-analysis.splat-walkable-surface",
+  "viewId": "result-view",
+  "caption": "Result of splat-analysis.splat-walkable-surface: positions, scales, rotations,…",
+  "description": "Result of splat-analysis.splat-walkable-surface: positions, scales, rotations, opacities, walkabilityParameters → slowness. cells: 3. values read back from the GPU run. input positions: 4 rows.",
+  "llms": "Result of splat-analysis.splat-walkable-surface: positions, scales, rotations, opacities, walkabilityParameters → slowness\n\n- cells: 3\n- input positions: 4 rows\n- input scales: 4 rows\n- input rotations: 4 rows\n- input opacities: 4 rows\n- input walkabilityParameters: 8 rows\n- Planar coordinates (m); uniform scale.\n- cell size 1 m\n- cell size 1 m\n- cell size 1 m\n- cell size 1 m\n- timestamps disabled compute-pass coalescing, so passes differ from production\n- 1 observation tap inserted\n- lens twin: docs-sized data\n\nProvenance: values read back from the GPU run.\nAdapter: apple (unknown).",
+  "keyNumber": {
+    "label": "cells",
+    "value": "3"
+  },
+  "figure": {
+    "html": "<section class=\"lens-view lens-result-view\"><svg class=\"cv-figure\" width=\"160\" height=\"96\" viewBox=\"0 0 160 96\" preserveAspectRatio=\"xMidYMid meet\" data-extent=\"[[0,0],[3,1]]\" role=\"img\" aria-label=\"Result: slowness\"><defs><pattern id=\"lens-splat-analysis-splat-walkable-surface-result-hatched\" patternUnits=\"userSpaceOnUse\" width=\"3\" height=\"3\" patternTransform=\"rotate(45)\"><line x1=\"0\" y1=\"0\" x2=\"0\" y2=\"6\" stroke=\"#595959\" stroke-width=\"1\"></line></pattern></defs><defs><filter id=\"lens-splat-analysis-splat-walkable-surface-result-provisional\"><feGaussianBlur stdDeviation=\"1.2\"></feGaussianBlur></filter><filter id=\"lens-splat-analysis-splat-walkable-surface-result-unconverged\"><feGaussianBlur stdDeviation=\"2.4\"></feGaussianBlur></filter></defs><g data-role=\"output\"><image width=\"148\" height=\"49.34\" preserveAspectRatio=\"none\" image-rendering=\"pixelated\" class=\"cv-mark cv-mark--output cv-cell cv-v cv-seq-1\" data-role=\"output\" stroke-width=\"0.6\" fill=\"#c6dbef\" stroke=\"#ffffff\" x=\"6\" y=\"23.33\" data-provenance=\"readback\" data-raster-width=\"3\" data-raster-height=\"1\" data-sampling=\"mean\" href=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAABCAMAAAAsPuSGAAAABlBMVEWKv93Z2dlxSGppAAAAD0lEQVR4AQEEAPv/AAAAAQAFAALA4tFdAAAAAElFTkSuQmCC\"></image></g><g data-role=\"highlight\"></g></svg></section>",
+    "width": 160,
+    "height": 96
+  },
+  "provenance": {
+    "adapter": "apple (unknown)",
+    "date": "2026-12-04T05:14:15.710Z",
+    "runId": "run-a53ac0c8",
+    "observerEffects": [
+      "timestamps disabled compute-pass coalescing, so passes differ from production",
+      "1 observation tap inserted",
+      "lens twin: docs-sized data"
+    ]
+  },
+  "state": {
+    "runId": "run-a53ac0c8",
+    "rung": "result",
+    "bindings": {},
+    "clauses": [],
+    "params": {}
+  }
+}

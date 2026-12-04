@@ -154,32 +154,39 @@ let costRank = edgeWord & LOW_BITS;
 atomicMin(&bestCosts[bestCostsOffset + firstRoot], costRank);
 atomicMin(&bestCosts[bestCostsOffset + secondRoot], costRank);`;
 
-export const NORMAL_ORIENTATION_CHOOSE_SLOT_BODY = /* wgsl */ `
+export function getNormalOrientationChooseSlotBody(indexed: boolean): string {
+  // Indexed storage is in sorted-axis order. Ties still use original endpoint order.
+  const edgeOrder = indexed ? 'endpoints.x * POINT_COUNT + endpoints.y' : 'index';
+  return /* wgsl */ `
 ${NORMAL_ORIENTATION_READ_CUT_EDGE_WGSL}
 let costRank = edgeWord & LOW_BITS;
 if (costRank == bestCosts[bestCostsOffset + firstRoot]) {
-  atomicMin(&bestSlots[bestSlotsOffset + firstRoot], index);
+  atomicMin(&bestSlots[bestSlotsOffset + firstRoot], ${edgeOrder});
 }
 if (costRank == bestCosts[bestCostsOffset + secondRoot]) {
-  atomicMin(&bestSlots[bestSlotsOffset + secondRoot], index);
+  atomicMin(&bestSlots[bestSlotsOffset + secondRoot], ${edgeOrder});
 }`;
+}
 
-export const NORMAL_ORIENTATION_LINK_BODY = /* wgsl */ `
+export function getNormalOrientationLinkBody(indexed: boolean): string {
+  return /* wgsl */ `
 parentOut[parentOutOffset + index] = index;
-let slot = bestSlots[bestSlotsOffset + index];
-if (slot == NONE) { return; }
+let edgeOrder = bestSlots[bestSlotsOffset + index];
+if (edgeOrder == NONE) { return; }
+let slot = ${indexed ? 'getIndexedEdgeSlot(edgeOrder)' : 'edgeOrder'};
 let endpoints = readEdgeEndpoints(slot);
 let first = components[componentsOffset + endpoints.x];
 let second = components[componentsOffset + endpoints.y];
 let firstRoot = first & LOW_BITS;
 let secondRoot = second & LOW_BITS;
 let otherRoot = select(firstRoot, secondRoot, firstRoot == index);
-// The global (cost, slot) order prevents cycles longer than two. Keep the mutual edge once.
-if (bestSlots[bestSlotsOffset + otherRoot] == slot && index < otherRoot) { return; }
+// The global (cost, edgeOrder) order prevents cycles longer than two. Keep the mutual edge once.
+if (bestSlots[bestSlotsOffset + otherRoot] == edgeOrder && index < otherRoot) { return; }
 // Relate the existing component signs through the two points incident on this edge.
 let flip = (first ^ second ^ edgeWords[edgeWordsOffset + slot]) & FLIP;
 parentOut[parentOutOffset + index] = otherRoot | flip;
 atomicOr(&state[stateOffset + PENDING], 1u);`;
+}
 
 export const NORMAL_ORIENTATION_JUMP_BODY = /* wgsl */ `
 let parent = parentIn[parentInOffset + index];

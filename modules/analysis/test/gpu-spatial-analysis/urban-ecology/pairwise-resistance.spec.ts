@@ -158,7 +158,10 @@ it('matches mixed focal rows and the legacy GPU outputs to a dense Laplacian ora
         diagnosticValues,
         connected ? [expected.resistance, 0, expected.resistance, 0] : [NaN, NaN, NaN, 1]
       );
-      const [converged, iterationCount, reachable, invalidCount] = await fixture.readUint32(status, 4);
+      const [converged, iterationCount, reachable, invalidCount] = await fixture.readUint32(
+        status,
+        4
+      );
       expect([converged, reachable, invalidCount]).toEqual([connected, connected, 0]);
       if (connected) expect(iterationCount).toBeGreaterThan(0);
       else expect(iterationCount).toBe(0);

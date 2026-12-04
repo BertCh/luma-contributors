@@ -66,13 +66,20 @@ export function getSampleEliminationNodes<Parameters>(
   const scratchRows = Math.max(candidateCount, 1);
   const liveRows = createTransientView(graph, `${id}-live-rows`, 'uint32', scratchRows);
   const eligibleCount = createTransientView(graph, `${id}-eligible-count`, 'uint32', 1);
-  const state = createTransientView(graph, `${id}-state`, 'uint32', SAMPLE_ELIMINATION_STATE_LENGTH);
+  const state = createTransientView(
+    graph,
+    `${id}-state`,
+    'uint32',
+    SAMPLE_ELIMINATION_STATE_LENGTH
+  );
   const nodes: GPUCommandNode<Parameters>[] = [];
   const append = (
     suffix: string,
     kernel: Omit<WGSLKernelProps<Parameters>, 'id' | 'operation'>
   ) => {
-    nodes.push(createWGSLKernelNode(graph, {id: `${id}-${suffix}`, operation: OPERATION, ...kernel}));
+    nodes.push(
+      createWGSLKernelNode(graph, {id: `${id}-${suffix}`, operation: OPERATION, ...kernel})
+    );
   };
 
   const classifyRows = candidateCount > 0 && sampleCount > 0;
@@ -86,27 +93,30 @@ export function getSampleEliminationNodes<Parameters>(
     declarations: classifyRows ? ELIGIBILITY_DECLARATIONS : undefined,
     body: classifyRows ? ELIGIBILITY_BODY : 'liveRows[liveRowsOffset + index] = 0u;'
   });
-  nodes.push(...new GPUReduction({
-    id: `${id}-count-eligible`,
-    operation: 'sum',
-    input: liveRows,
-    output: eligibleCount
-  }).getCommandNodes(graph));
+  nodes.push(
+    ...new GPUReduction({
+      id: `${id}-count-eligible`,
+      operation: 'sum',
+      input: liveRows,
+      output: eligibleCount
+    }).getCommandNodes(graph)
+  );
 
   const weightSlot = 0;
   const scoreSlot = 1;
   const eliminationSlot = 2;
-  const dispatch = roundCount > 0
-    ? createWGSLDispatchGate(graph, {
-        id: `${id}-dispatch`,
-        operation: OPERATION,
-        shapes: [
-          [candidateCount ** 2],
-          [candidateCount],
-          [SAMPLE_ELIMINATION_WORKGROUP_SIZE, SAMPLE_ELIMINATION_WORKGROUP_SIZE]
-        ]
-      })
-    : undefined;
+  const dispatch =
+    roundCount > 0
+      ? createWGSLDispatchGate(graph, {
+          id: `${id}-dispatch`,
+          operation: OPERATION,
+          shapes: [
+            [candidateCount ** 2],
+            [candidateCount],
+            [SAMPLE_ELIMINATION_WORKGROUP_SIZE, SAMPLE_ELIMINATION_WORKGROUP_SIZE]
+          ]
+        })
+      : undefined;
 
   append('open', {
     variant: 'initialize-elimination-state',
@@ -205,12 +215,14 @@ export function getSampleEliminationNodes<Parameters>(
   const capacity = output.ids.length;
   if (classifyRows && capacity > 0) {
     const prefix = createTransientView(graph, `${id}-prefix`, 'uint32', candidateCount);
-    nodes.push(...new GPUScan({
-      id: `${id}-scan-survivors`,
-      input: liveRows,
-      output: prefix,
-      mode: 'inclusive'
-    }).getCommandNodes(graph));
+    nodes.push(
+      ...new GPUScan({
+        id: `${id}-scan-survivors`,
+        input: liveRows,
+        output: prefix,
+        mode: 'inclusive'
+      }).getCommandNodes(graph)
+    );
     append('scatter', {
       variant: 'scatter-survivors',
       invocationCount: candidateCount,
@@ -239,7 +251,8 @@ export function getSampleEliminationNodes<Parameters>(
       storage('overflow', status.overflow, 'read_write'),
       storage('complete', status.complete, 'read_write')
     ],
-    declarations: ELIMINATION_STATE_DECLARATIONS + 'override SAMPLE_COUNT: u32; override CAPACITY: u32;',
+    declarations:
+      ELIMINATION_STATE_DECLARATIONS + 'override SAMPLE_COUNT: u32; override CAPACITY: u32;',
     constants: {SAMPLE_COUNT: sampleCount, CAPACITY: capacity},
     body: ELIMINATION_CARDINALITY_BODY
   });

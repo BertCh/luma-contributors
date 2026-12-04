@@ -24,7 +24,10 @@ function makeDeclarationFixture(rowCount = 2) {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   let nextView = 0;
-  function view<Format extends 'float32' | 'float32x3' | 'float32x4' | 'uint32'>(format: Format, length: number) {
+  function view<Format extends 'float32' | 'float32x3' | 'float32x4' | 'uint32'>(
+    format: Format,
+    length: number
+  ) {
     return createTransientView(graph, `test-${nextView++}`, format, length);
   }
   const status = () => ({
@@ -75,7 +78,9 @@ it('derives the pinhole and symmetric covariance derivatives by hand', () => {
     }
   };
   // J rows are (1, 0, -1/4) and (0, 3/2, 3/4). Contracting with this covariance gives:
-  expect(Array.from(evaluateProjectionReference(scene))).toEqual([2, -1, 2.5, -1.03125, 10.6875, 4]);
+  expect(Array.from(evaluateProjectionReference(scene))).toEqual([
+    2, -1, 2.5, -1.03125, 10.6875, 4
+  ]);
   const derivative = differenceProjectionAdjoint(scene, [0, 0, 0, 1, 0, 0.5]);
   const expected = [-1.03125, 0.5625, 1.5546875, 0, 1.5, 0.75, 0, -0.375, -0.1875];
   expected.forEach((value, index) => expect(derivative[index]).toBeCloseTo(value, 8));
@@ -92,7 +97,9 @@ it('derives the pinhole and symmetric covariance derivatives by hand', () => {
     expect(depthDerivative[9 + index]).toBeCloseTo(value, 8)
   );
   for (const depth of [0, scene.camera.near, scene.camera.far]) {
-    expect(evaluateProjectionReference({...scene, positions: [1, -2, depth]}).every(Number.isNaN)).toBe(true);
+    expect(
+      evaluateProjectionReference({...scene, positions: [1, -2, depth]}).every(Number.isNaN)
+    ).toBe(true);
   }
 });
 
@@ -102,34 +109,67 @@ it('refuses malformed ports, unsupported status, non-Cartesian context and alias
     const forwardOutput = projection.output;
     const reverseOutput = adjoint.output;
     const unsupported = {coordinateSpace: 'longitude-latitude', metric: 'great-circle'} as const;
-    const sharedWeightBuffer = graph.createDataView(projection.covariances.buffer, {format: 'float32', length: 2});
+    const sharedWeightBuffer = graph.createDataView(projection.covariances.buffer, {
+      format: 'float32',
+      length: 2
+    });
     const forwardRefusals: [Partial<GPUSplatTrainingProjectionProps>, RegExp][] = [
       [{positions: view('float32x3', 0)}, /positions\.length must be an integer in \[1, 256\]/],
       [{positions: view('float32x3', 257)}, /positions\.length must be an integer in \[1, 256\]/],
-      [{positions: view('float32x4', 2) as never}, /positions must be packed, uint32-aligned float32x3/],
+      [
+        {positions: view('float32x4', 2) as never},
+        /positions must be packed, uint32-aligned float32x3/
+      ],
       [{covariances: view('float32', 11)}, /covariances must have 12 rows/],
       [{camera: view('float32', 23)}, /camera must have 24 rows/],
-      [{appearance: view('float32x3', 2) as never}, /appearance must be packed, uint32-aligned float32x4/],
+      [
+        {appearance: view('float32x3', 2) as never},
+        /appearance must be packed, uint32-aligned float32x4/
+      ],
       [{appearance: view('float32x4', 1)}, /appearance must have 2 rows/],
       [{spatialContext: unsupported}, /does not support longitude-latitude coordinates/],
       [{output: undefined}, /output must be given/],
       [{output: {...forwardOutput, status: null as never}}, /output\.status must be an object/],
-      [{output: {...forwardOutput, weights: view('float32', 17)}}, /output\.weights must have 18 rows/],
+      [
+        {output: {...forwardOutput, weights: view('float32', 17)}},
+        /output\.weights must have 18 rows/
+      ],
       [{output: {...forwardOutput, depths: view('float32', 3)}}, /output\.depths must have 2 rows/],
-      [{output: {...forwardOutput, validity: view('float32', 2) as never}}, /output\.validity must be packed, uint32-aligned uint32/],
-      [{output: {...forwardOutput, validity: view('uint32', 1)}}, /output\.validity must have 2 rows/],
-      [{output: {...forwardOutput, depths: sharedWeightBuffer}}, /output\.depths must not share a buffer with read-only covariances/]
+      [
+        {output: {...forwardOutput, validity: view('float32', 2) as never}},
+        /output\.validity must be packed, uint32-aligned uint32/
+      ],
+      [
+        {output: {...forwardOutput, validity: view('uint32', 1)}},
+        /output\.validity must have 2 rows/
+      ],
+      [
+        {output: {...forwardOutput, depths: sharedWeightBuffer}},
+        /output\.depths must not share a buffer with read-only covariances/
+      ]
     ];
     const reverseRefusals: [Partial<GPUSplatTrainingProjectionAdjointProps>, RegExp][] = [
       [{projectionValidity: undefined}, /projectionValidity must be one packed view/],
       [{projectionValidity: view('uint32', 1)}, /projectionValidity must have 2 rows/],
-      [{projectionValidity: view('float32', 2) as never}, /projectionValidity must be packed, uint32-aligned uint32/],
+      [
+        {projectionValidity: view('float32', 2) as never},
+        /projectionValidity must be packed, uint32-aligned uint32/
+      ],
       [{projectedGradients: view('float32', 17)}, /projectedGradients must have 18 rows/],
       [{depthAdjoints: view('float32', 1)}, /depthAdjoints must have 2 rows/],
       [{output: undefined}, /output must be given/],
-      [{output: {...reverseOutput, gradients: view('float32', 17)}}, /output\.gradients must have 18 rows/],
-      [{output: {...reverseOutput, gradients: adjoint.projectedGradients}}, /output\.gradients must not share a buffer with read-only projectedGradients/],
-      [{output: {...reverseOutput, cameraGradients: view('float32', 9)}}, /output\.cameraGradients must have 10 rows/]
+      [
+        {output: {...reverseOutput, gradients: view('float32', 17)}},
+        /output\.gradients must have 18 rows/
+      ],
+      [
+        {output: {...reverseOutput, gradients: adjoint.projectedGradients}},
+        /output\.gradients must not share a buffer with read-only projectedGradients/
+      ],
+      [
+        {output: {...reverseOutput, cameraGradients: view('float32', 9)}},
+        /output\.cameraGradients must have 10 rows/
+      ]
     ];
     for (const [overrides, message] of forwardRefusals) {
       expect(() => new GPUSplatTrainingProjection({...projection, ...overrides})).toThrow(
@@ -142,16 +182,35 @@ it('refuses malformed ports, unsupported status, non-Cartesian context and alias
       );
     }
     const extraStatus = {...forwardOutput.status, overflow: view('uint32', 1)};
-    expect(() => new GPUSplatTrainingProjection({...projection, output: {...forwardOutput, status: extraStatus}}))
-      .toThrow(/^gpu-splat-training-projection output\.status\.overflow has no writer/);
+    expect(
+      () =>
+        new GPUSplatTrainingProjection({
+          ...projection,
+          output: {...forwardOutput, status: extraStatus}
+        })
+    ).toThrow(/^gpu-splat-training-projection output\.status\.overflow has no writer/);
     for (const field of ['complete', 'invalidCount', 'approximation'] as const) {
       const status = {...reverseOutput.status, [field]: view('uint32', 2)};
-      expect(() => new GPUSplatTrainingProjectionAdjoint({...adjoint, output: {...reverseOutput, status}}))
-        .toThrow(new RegExp(`^gpu-splat-training-projection-adjoint output\\.status\\.${field} must have 1 rows`));
+      expect(
+        () =>
+          new GPUSplatTrainingProjectionAdjoint({...adjoint, output: {...reverseOutput, status}})
+      ).toThrow(
+        new RegExp(
+          `^gpu-splat-training-projection-adjoint output\\.status\\.${field} must have 1 rows`
+        )
+      );
     }
-    const overlappingStatus = {...reverseOutput.status, complete: reverseOutput.status.invalidCount};
-    expect(() => new GPUSplatTrainingProjectionAdjoint({...adjoint, output: {...reverseOutput, status: overlappingStatus}}))
-      .toThrow(/^gpu-splat-training-projection-adjoint .*logical byte ranges must not overlap/);
+    const overlappingStatus = {
+      ...reverseOutput.status,
+      complete: reverseOutput.status.invalidCount
+    };
+    expect(
+      () =>
+        new GPUSplatTrainingProjectionAdjoint({
+          ...adjoint,
+          output: {...reverseOutput, status: overlappingStatus}
+        })
+    ).toThrow(/^gpu-splat-training-projection-adjoint .*logical byte ranges must not overlap/);
   } finally {
     device.destroy();
   }
@@ -162,7 +221,11 @@ it('captures view identities and lowers both projection routes within their decl
   try {
     const forward = new GPUSplatTrainingProjection(projection);
     const reverse = new GPUSplatTrainingProjectionAdjoint(adjoint);
-    const noDepth = new GPUSplatTrainingProjectionAdjoint({...adjoint, id: 'no-depth', depthAdjoints: undefined});
+    const noDepth = new GPUSplatTrainingProjectionAdjoint({
+      ...adjoint,
+      id: 'no-depth',
+      depthAdjoints: undefined
+    });
     const originalWeights = projection.output.weights;
     const originalComplete = adjoint.output.status.complete;
     projection.output.weights = view('float32', 1);
@@ -176,14 +239,27 @@ it('captures view identities and lowers both projection routes within their decl
     expect(reverseNodes.length).toBeLessThanOrEqual(reverse.estimatedCommandNodeCount);
     const forwardSources = getParsedKernelSources(forwardNodes);
     const reverseSources = getParsedKernelSources(reverseNodes);
-    expect(forwardSources.get('gpu-splat-training-projection-project')).toContain('positionsOffset + rowIndex * 3u');
-    expect(forwardSources.get('gpu-splat-training-projection-project')).toContain('isProjectionPositiveDefinite(first, remaining)');
-    expect(forwardSources.get('gpu-splat-training-projection-project')).toContain('contractProjectionCovariance(residualAxis, covariance, residualAxis)');
-    expect(reverseSources.get('gpu-splat-training-projection-adjoint-differentiate')).toContain('depthAdjoints[depthAdjointsOffset + index]');
-    expect(getParsedKernelSources(noDepth.getCommandNodes(graph)).get('no-depth-differentiate'))
-      .toContain('let depthAdjoint = 0.0');
-    expect(reverseSources.get('gpu-splat-training-projection-adjoint-publish')).toContain('rejected == 0u');
-    expect(reverseSources.get('gpu-splat-training-projection-adjoint-publish')).toContain('addTrainingCameraTerm(&sum');
+    expect(forwardSources.get('gpu-splat-training-projection-project')).toContain(
+      'positionsOffset + rowIndex * 3u'
+    );
+    expect(forwardSources.get('gpu-splat-training-projection-project')).toContain(
+      'isProjectionPositiveDefinite(first, remaining)'
+    );
+    expect(forwardSources.get('gpu-splat-training-projection-project')).toContain(
+      'contractProjectionCovariance(residualAxis, covariance, residualAxis)'
+    );
+    expect(reverseSources.get('gpu-splat-training-projection-adjoint-differentiate')).toContain(
+      'depthAdjoints[depthAdjointsOffset + index]'
+    );
+    expect(
+      getParsedKernelSources(noDepth.getCommandNodes(graph)).get('no-depth-differentiate')
+    ).toContain('let depthAdjoint = 0.0');
+    expect(reverseSources.get('gpu-splat-training-projection-adjoint-publish')).toContain(
+      'rejected == 0u'
+    );
+    expect(reverseSources.get('gpu-splat-training-projection-adjoint-publish')).toContain(
+      'addTrainingCameraTerm(&sum'
+    );
   } finally {
     device.destroy();
   }

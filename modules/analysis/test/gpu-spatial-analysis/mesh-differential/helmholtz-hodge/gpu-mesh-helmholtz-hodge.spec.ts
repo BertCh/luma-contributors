@@ -103,15 +103,21 @@ it.each(comparisonCases)(
   'matches a dense constrained solve for $name',
   ({mesh, field}) =>
     withFixture(async (_device, fixture) => {
-      const output = createHodgeOutput(fixture.output, mesh.positions.length, mesh.triangles.length);
+      const output = createHodgeOutput(
+        fixture.output,
+        mesh.positions.length,
+        mesh.triangles.length
+      );
       const toleranceSquared = 1e-10;
-      fixture.graph.add(new GPUMeshHelmholtzHodge({
-        ...createMeshInputs(fixture, mesh),
-        faceVectors: fixture.input('face-vectors', 'float32x3', new Float32Array(field.flat())),
-        output,
-        maximumIterations: 16,
-        toleranceSquared
-      }));
+      fixture.graph.add(
+        new GPUMeshHelmholtzHodge({
+          ...createMeshInputs(fixture, mesh),
+          faceVectors: fixture.input('face-vectors', 'float32x3', new Float32Array(field.flat())),
+          output,
+          maximumIterations: 16,
+          toleranceSquared
+        })
+      );
       const compiled = fixture.graph.compile();
       try {
         const result = await fixture.submitTwice(compiled, () => readProjection(fixture, output));
@@ -138,13 +144,23 @@ it(
   () =>
     withFixture(async (_device, fixture) => {
       const mesh = LIMITED_MESH;
-      const output = createHodgeOutput(fixture.output, mesh.positions.length, mesh.triangles.length);
-      fixture.graph.add(new GPUMeshHelmholtzHodge({
-        ...createMeshInputs(fixture, mesh),
-        faceVectors: fixture.input('face-vectors', 'float32x3', new Float32Array(LIMITED_FIELD.flat())),
-        output,
-        maximumIterations: 1
-      }));
+      const output = createHodgeOutput(
+        fixture.output,
+        mesh.positions.length,
+        mesh.triangles.length
+      );
+      fixture.graph.add(
+        new GPUMeshHelmholtzHodge({
+          ...createMeshInputs(fixture, mesh),
+          faceVectors: fixture.input(
+            'face-vectors',
+            'float32x3',
+            new Float32Array(LIMITED_FIELD.flat())
+          ),
+          output,
+          maximumIterations: 1
+        })
+      );
       const compiled = fixture.graph.compile();
       try {
         const result = await fixture.submitTwice(compiled, () => readProjection(fixture, output));
@@ -177,8 +193,20 @@ it(
       const faceBuffer = createOutputBuffer(device, 6);
       const triangleBuffer = createOutputBuffer(device, 6);
       try {
-        const faceVectors = importGraphBuffer(fixture.graph, 'mutable-face', faceBuffer, 'float32x3', 2);
-        const triangles = importGraphBuffer(fixture.graph, 'mutable-triangle', triangleBuffer, 'uint32x3', 2);
+        const faceVectors = importGraphBuffer(
+          fixture.graph,
+          'mutable-face',
+          faceBuffer,
+          'float32x3',
+          2
+        );
+        const triangles = importGraphBuffer(
+          fixture.graph,
+          'mutable-triangle',
+          triangleBuffer,
+          'uint32x3',
+          2
+        );
         fixture.graph.add(
           new GPUMeshHelmholtzHodge({
             positions,
@@ -204,12 +232,7 @@ it(
               MESH_HODGE_CODE.NONFINITE_RIGHT_HAND_SIDE,
               undefined
             ],
-            [
-              originalTriangles,
-              [1e25, 0, 0, 0, 0, 0],
-              MESH_HODGE_CODE.SOLVER_BREAKDOWN,
-              undefined
-            ],
+            [originalTriangles, [1e25, 0, 0, 0, 0, 0], MESH_HODGE_CODE.SOLVER_BREAKDOWN, undefined],
             // The second component's free-row load is 2^62. It exceeds the declared
             // 2^63/sqrt(6) bound, but would solve exactly in one PCG round without the guard.
             [
@@ -256,7 +279,11 @@ it(
       const output = createHodgeOutput(fixture.output, 3, 1);
       const contributor = new GPUMeshHelmholtzHodge({
         ...createMeshInputs(fixture, LIMITED_MESH),
-        faceVectors: fixture.input('face-vectors', 'float32x3', new Float32Array(LIMITED_FIELD.flat())),
+        faceVectors: fixture.input(
+          'face-vectors',
+          'float32x3',
+          new Float32Array(LIMITED_FIELD.flat())
+        ),
         output,
         maximumIterations: 1
       });
@@ -364,28 +391,42 @@ async function readLegacyMeshResults(withProjection: boolean) {
     const mesh = CIRCULATION_MESH;
     const {positions, triangles} = createMeshInputs(fixture, mesh);
     if (withProjection) {
-      fixture.graph.add(new GPUMeshHelmholtzHodge({
+      fixture.graph.add(
+        new GPUMeshHelmholtzHodge({
+          positions,
+          triangles,
+          faceVectors: fixture.input(
+            'face-vectors',
+            'float32x3',
+            new Float32Array(MIXED_FIELD.flat())
+          ),
+          output: createHodgeOutput(fixture.output, mesh.positions.length, mesh.triangles.length),
+          maximumIterations: 8
+        })
+      );
+    }
+    const output = createMeshOutputs(fixture.output, mesh.positions.length, mesh.triangles.length, {
+      heat: true
+    });
+    const heat = output.geodesic!;
+    fixture.graph.add(
+      new GPUMeshDifferentialOperators({
         positions,
         triangles,
-        faceVectors: fixture.input('face-vectors', 'float32x3', new Float32Array(MIXED_FIELD.flat())),
-        output: createHodgeOutput(fixture.output, mesh.positions.length, mesh.triangles.length),
-        maximumIterations: 8
-      }));
-    }
-    const output = createMeshOutputs(fixture.output, mesh.positions.length, mesh.triangles.length, {heat: true});
-    const heat = output.geodesic!;
-    fixture.graph.add(new GPUMeshDifferentialOperators({
-      positions,
-      triangles,
-      output,
-      geodesic: {
-        maximumIterations: 16,
-        parameters: fixture.input('heat-parameters', 'float32', getGPUMeshDifferentialParameterValues({
-          sourceVertex: 0,
-          timeStep: 1
-        }))
-      }
-    }));
+        output,
+        geodesic: {
+          maximumIterations: 16,
+          parameters: fixture.input(
+            'heat-parameters',
+            'float32',
+            getGPUMeshDifferentialParameterValues({
+              sourceVertex: 0,
+              timeStep: 1
+            })
+          )
+        }
+      })
+    );
     const compiled = fixture.graph.compile();
     try {
       return await fixture.submitTwice(compiled, async () => {
@@ -394,11 +435,16 @@ async function readLegacyMeshResults(withProjection: boolean) {
         return {
           offsets,
           columns: (await fixture.read(output.laplacian.columnIndices)).slice(0, liveEntries),
-          stiffness: getFiniteFloatWords((await fixture.read(output.laplacian.values)).slice(0, liveEntries)),
+          stiffness: getFiniteFloatWords(
+            (await fixture.read(output.laplacian.values)).slice(0, liveEntries)
+          ),
           mass: getFiniteFloatWords(await fixture.read(output.mass)),
           distance: getFiniteFloatWords(await fixture.read(heat.distance)),
           validity: await fixture.read(heat.validity),
-          status: await fixture.readRows([...Object.values(output.status), ...Object.values(heat.status)])
+          status: await fixture.readRows([
+            ...Object.values(output.status),
+            ...Object.values(heat.status)
+          ])
         };
       });
     } finally {

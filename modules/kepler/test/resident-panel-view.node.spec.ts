@@ -78,14 +78,24 @@ test('pin retirement releases closed views and replaced sources without clearing
     resolve: () => ({source, revision: 'dataset:1'}),
     subscribe: listener => {
       listeners.add(listener);
-      return () => { listeners.delete(listener); };
+      return () => {
+        listeners.delete(listener);
+      };
     }
   });
   const click = (view: ResidentPanelView, pick: object) => {
-    pins.capture({
-      datasetId: 'dataset', datasetRevision: 1, layerId: 'points', layerType: 'point',
-      layerIndex: 0, sourceRowIndex: 2
-    }, view, pick);
+    pins.capture(
+      {
+        datasetId: 'dataset',
+        datasetRevision: 1,
+        layerId: 'points',
+        layerType: 'point',
+        layerIndex: 0,
+        sourceRowIndex: 2
+      },
+      view,
+      pick
+    );
     clicked = pick;
     notify();
   };

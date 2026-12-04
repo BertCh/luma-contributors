@@ -4,6 +4,11 @@
 
 import {getPhilox4x32, PHILOX_PURPOSES} from '../../analysis-core/kernels/philox-random';
 import {
+  getSpatialBlockPolygonsOnCPU,
+  type CPUSpatialBlockPolygonResult,
+  type SpatialBlockPolygonCell
+} from './spatial-block-polygon-cpu';
+import {
   RANGE_KS_TAIL_DENOMINATOR,
   RANGE_STATE_LENGTH,
   RANGE_STATE_WORD,
@@ -62,10 +67,8 @@ function getKSTail(
         first--
       ) {
         const second = rank - first;
-        below[first] =
-          (first > 0 ? below[first - 1] : 0n) + (second > 0 ? below[first] : 0n);
-        crossed[first] =
-          (first > 0 ? crossed[first - 1] : 0n) + (second > 0 ? crossed[first] : 0n);
+        below[first] = (first > 0 ? below[first - 1] : 0n) + (second > 0 ? below[first] : 0n);
+        crossed[first] = (first > 0 ? crossed[first - 1] : 0n) + (second > 0 ? crossed[first] : 0n);
         if (rank === pooledCount && first * secondLength - second * firstLength >= observed) {
           crossed[first] += below[first];
           below[first] = 0n;
@@ -89,9 +92,8 @@ function getRangeFolds(
   range: number,
   foldCount: number,
   maximumFoldSize: number
-): Uint32Array | undefined {
-  type Block = {column: number; row: number; members: number[]};
-  const blocks = new Map<string, Block>();
+): {folds: Uint32Array; blocks: Map<string, SpatialBlockPolygonCell>} | undefined {
+  const blocks = new Map<string, SpatialBlockPolygonCell>();
   for (let sample = 0; sample < offsets.length / 2; sample++) {
     const column = Math.floor(offsets[2 * sample] / range);
     const row = Math.floor(offsets[2 * sample + 1] / range);
@@ -121,7 +123,7 @@ function getRangeFolds(
     if (loads[lightest] > maximumFoldSize) return undefined;
     for (const member of members) folds[member] = lightest;
   }
-  return folds;
+  return {folds, blocks};
 }
 
 /**
@@ -135,8 +137,9 @@ export function getSpatialBlockRangeFoldsOnCPU(
   predictionPositions: Float32Array,
   usable: readonly boolean[],
   foldCount: number,
-  parameters: SpatialBlockRangeSearchParameters | undefined
-): {folds: Uint32Array; state: Float64Array} {
+  parameters: SpatialBlockRangeSearchParameters | undefined,
+  polygonCapacity?: number
+): {folds: Uint32Array; state: Float64Array; polygons?: CPUSpatialBlockPolygonResult} {
   const rowCount = positions.length / 2;
   const predictionCount = predictionPositions.length / 2;
   const result = {
@@ -147,8 +150,25 @@ export function getSpatialBlockRangeFoldsOnCPU(
   state[RANGE_STATE_WORD.objective] = state[RANGE_STATE_WORD.range] = NaN;
   state[RANGE_STATE_WORD.ksStatistic] = state[RANGE_STATE_WORD.ksPValue] = NaN;
   state[RANGE_STATE_WORD.outcome] = 1;
+  const origin: [number, number] = [0, 0];
+  let bestCells: Map<string, SpatialBlockPolygonCell> | undefined;
+  const finish = () =>
+    polygonCapacity === undefined
+      ? result
+      : {
+          ...result,
+          polygons: getSpatialBlockPolygonsOnCPU(
+            polygonCapacity,
+            state[RANGE_STATE_WORD.outcome] === 0,
+            state[RANGE_STATE_WORD.range],
+            origin,
+            positions,
+            result.folds,
+            bestCells?.values() ?? []
+          )
+        };
   if (!parameters || usable.some(value => !value) || !predictionPositions.every(Number.isFinite)) {
-    return result;
+    return finish();
   }
 
   const distances = new Float64Array(rowCount * rowCount);
@@ -167,7 +187,7 @@ export function getSpatialBlockRangeFoldsOnCPU(
         !Number.isFinite(Math.fround(distance)) ||
         (distance > 0 && distance < MINIMUM_NORMAL_DISTANCE)
       ) {
-        return result;
+        return finish();
       }
       if (query < rowCount) {
         distances[query * rowCount + sample] = distance;
@@ -206,7 +226,7 @@ export function getSpatialBlockRangeFoldsOnCPU(
     parameters;
   state[RANGE_STATE_WORD.outcome] = 2;
   // No partition can respect the cap if the most even allocation already exceeds it.
-  if (Math.ceil(rowCount / foldCount) > maximumFoldSize) return result;
+  if (Math.ceil(rowCount / foldCount) > maximumFoldSize) return finish();
   if (useFallback) {
     const order = Array.from({length: rowCount}, (_, row) => ({
       row,
@@ -220,20 +240,21 @@ export function getSpatialBlockRangeFoldsOnCPU(
     state[RANGE_STATE_WORD.outcome] = 0;
     state[RANGE_STATE_WORD.objective] = score(result.folds);
     state[RANGE_STATE_WORD.converged] = 1;
-    return result;
+    return finish();
   }
 
   const offsets = new Float64Array(positions.length);
   for (let component = 0; component < 2; component++) {
-    let origin = Infinity;
+    let minimum = Infinity;
     for (let row = 0; row < rowCount; row++) {
-      origin = Math.min(origin, positions[2 * row + component]);
+      minimum = Math.min(minimum, positions[2 * row + component]);
     }
+    origin[component] = minimum;
     for (let row = 0; row < rowCount; row++) {
-      const offset = positions[2 * row + component] - origin;
+      const offset = positions[2 * row + component] - minimum;
       if (offset / minimumRange > Number.MAX_SAFE_INTEGER) {
         state[RANGE_STATE_WORD.outcome] = 1;
-        return result;
+        return finish();
       }
       offsets[2 * row + component] = offset;
     }
@@ -244,13 +265,14 @@ export function getSpatialBlockRangeFoldsOnCPU(
   let bestRange = Infinity;
   const evaluate = (range: number) => {
     state[RANGE_STATE_WORD.iterationCount]++;
-    const folds = getRangeFolds(offsets, range, foldCount, maximumFoldSize);
-    if (!folds) return;
-    const objective = score(folds);
+    const candidate = getRangeFolds(offsets, range, foldCount, maximumFoldSize);
+    if (!candidate) return;
+    const objective = score(candidate.folds);
     if (objective < best || (objective === best && range < bestRange)) {
       best = objective;
       bestRange = range;
-      result.folds.set(folds);
+      result.folds.set(candidate.folds);
+      if (polygonCapacity !== undefined) bestCells = candidate.blocks;
     }
   };
   evaluate(minimumRange);
@@ -279,5 +301,5 @@ export function getSpatialBlockRangeFoldsOnCPU(
     state[RANGE_STATE_WORD.objective] = best;
     state[RANGE_STATE_WORD.range] = bestRange;
   }
-  return result;
+  return finish();
 }

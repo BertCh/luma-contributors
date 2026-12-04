@@ -4,7 +4,10 @@
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
-import {getWGSLKernelNodeRecord} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  getWGSLKernelNodeRecord,
+  recordWGSLKernelNodes
+} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {
   GPUTerrainPourPointSnap,
   type GPUTerrainPourPointSnapProps
@@ -48,127 +51,238 @@ function createFixture(outletCount = 2) {
 type InvalidCase = [message: RegExp, change: (fixture: ReturnType<typeof createFixture>) => void];
 
 const INVALID_CASES: InvalidCase[] = [
-  [/cellSizeMode must be uniform/, ({props}) => {
-    props.cellSizeMode = 'geographic';
-  }],
-  [/grid\.coordinateReferenceSystem must identify planar linear coordinates/, ({props}) => {
-    props.grid.coordinateReferenceSystem = {authority: 'EPSG:4326'};
-    props.grid.affine = [0.01, 0, 0, 0, -0.01, 60];
-  }],
-  [/grid\.coordinateReferenceSystem must identify planar linear coordinates/, ({props}) => {
-    props.grid.coordinateReferenceSystem = {
-      wellKnownText:
-        'GEOGCS["Local geographic CRS",DATUM["Local datum",SPHEROID["Sphere",6371000,0]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]]'
-    };
-  }],
-  [/grid\.coordinateReferenceSystem must identify planar linear coordinates/, ({props}) => {
-    props.grid.coordinateReferenceSystem = {
-      projectionJson: {
-        type: 'GeographicCRS',
-        coordinate_system: {subtype: 'ellipsoidal', axis: [{unit: 'degree'}, {unit: 'degree'}]}
-      }
-    };
-  }],
-  [/grid dimensions must be positive integers/, ({props}) => {
-    props.grid.width = 0;
-  }],
-  [/grid cell count.*must be at most/, ({props}) => {
-    props.grid.width = 2 ** 32;
-  }],
-  [/grid affine must be six finite values/, ({props}) => {
-    props.grid.affine = [1, 0, Infinity, 0, -1, 0];
-  }],
-  [/grid\.affine largest linear coefficient magnitude must be in/, ({props}) => {
-    props.grid.affine = [0, 0, 0, 0, 0, 0];
-  }],
-  [/grid\.affine normalized determinant magnitude must be at least/, ({props}) => {
-    props.grid.affine = [1, 2, 0, 2, 4, 0];
-  }],
-  [/searchDistance must be a finite number in/, ({props}) => {
-    props.searchDistance = -1;
-  }],
-  [/searchDistance must be a finite number in/, ({props}) => {
-    props.searchDistance = Infinity;
-  }],
-  [/searchDistance column radius in pixels must be at most 32/, ({props}) => {
-    props.searchDistance = 33;
-  }],
-  [/searchDistance row radius in pixels must be at most 32/, ({props}) => {
-    props.searchDistance = 33;
-    props.grid.affine = [2, 0, 0, 0, -1, 0];
-  }],
-  [/accumulation must be a buffer-backed float32 raster band/, ({props}) => {
-    Object.assign(props.accumulation, {storage: {kind: 'texture'}});
-  }],
-  [/accumulation\.scale must be a finite number/, ({props}) => {
-    props.accumulation.scale = Infinity;
-  }],
-  [/accumulation\.offset must be a finite number/, ({props}) => {
-    props.accumulation.offset = NaN;
-  }],
-  [/accumulation\.noDataValue must be a number/, ({props}) => {
-    Object.assign(props.accumulation, {noDataValue: 'missing'});
-  }],
-  [/accumulation\.noDataValue must be a finite number/, ({props}) => {
-    props.accumulation.noDataValue = Number.MAX_VALUE;
-  }],
-  [/accumulation\.noDataValue must be a finite number/, ({props}) => {
-    props.accumulation.noDataValue = Infinity;
-  }],
-  [/accumulation\.noDataValue must be a finite number/, ({props}) => {
-    props.accumulation.noDataValue = -Infinity;
-  }],
-  [/accumulation\.storage\.values must have 6400 rows/, ({props, view}) => {
-    props.accumulation.storage.values = view('float32', 6399);
-  }],
-  [/accumulation\.storage\.values must be packed.*float32/, ({props, view}) => {
-    Object.assign(props.accumulation.storage, {values: view('uint32', 6400)});
-  }],
-  [/accumulation\.validity must have 6400 rows/, ({props, view}) => {
-    props.accumulation.validity = view('uint32', 6399);
-  }],
-  [/accumulationConverged must have 1 rows/, ({props, view}) => {
-    props.accumulationConverged = view('uint32', 2);
-  }],
-  [/pourPoints must be packed.*uint32/, ({props, view}) => {
-    Object.assign(props, {pourPoints: view('float32', 2)});
-  }],
-  [/pourPointIds must have 2 rows/, ({props, view}) => {
-    props.pourPointIds = view('uint32', 1);
-  }],
-  [/output\.pourPoints must have 2 rows/, ({props, view}) => {
-    props.output.pourPoints = view('uint32', 1);
-  }],
-  [/output\.pourPointIds must have 2 rows/, ({props, view}) => {
-    props.output.pourPointIds = view('uint32', 1);
-  }],
-  [/output\.distance must have 2 rows/, ({props, view}) => {
-    props.output.distance = view('float32', 1);
-  }],
-  [/output\.distance must be packed.*float32/, ({props, view}) => {
-    Object.assign(props.output, {distance: view('uint32', 2)});
-  }],
-  [/output\.validity must have 2 rows/, ({props, view}) => {
-    props.output.validity = view('uint32', 1);
-  }],
-  [/output\.status must provide the unresolvedCount/, ({props}) => {
-    Object.assign(props.output, {status: undefined});
-  }],
-  [/output\.status\.unresolvedCount must be a packed uint32 view/, ({props}) => {
-    Object.assign(props.output.status, {unresolvedCount: undefined});
-  }],
-  [/output\.status\.unresolvedCount must have 1 rows/, ({props, view}) => {
-    props.output.status.unresolvedCount = view('uint32', 2);
-  }],
-  [/output\.status\.complete is unsupported/, ({props, view}) => {
-    Object.assign(props.output.status, {complete: view('uint32', 1)});
-  }],
-  [/outputs must not share buffers with inputs: output\.pourPoints conflicts with pourPoints/, ({props}) => {
-    props.output.pourPoints = props.pourPoints;
-  }],
-  [/output\.pourPoints.*output\.validity.*aligned binding byte ranges must not overlap/, ({props}) => {
-    props.output.validity = props.output.pourPoints;
-  }]
+  [
+    /cellSizeMode must be uniform/,
+    ({props}) => {
+      props.cellSizeMode = 'geographic';
+    }
+  ],
+  [
+    /grid\.coordinateReferenceSystem must identify planar linear coordinates/,
+    ({props}) => {
+      props.grid.coordinateReferenceSystem = {authority: 'EPSG:4326'};
+      props.grid.affine = [0.01, 0, 0, 0, -0.01, 60];
+    }
+  ],
+  [
+    /grid\.coordinateReferenceSystem must identify planar linear coordinates/,
+    ({props}) => {
+      props.grid.coordinateReferenceSystem = {
+        wellKnownText:
+          'GEOGCS["Local geographic CRS",DATUM["Local datum",SPHEROID["Sphere",6371000,0]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]]'
+      };
+    }
+  ],
+  [
+    /grid\.coordinateReferenceSystem must identify planar linear coordinates/,
+    ({props}) => {
+      props.grid.coordinateReferenceSystem = {
+        projectionJson: {
+          type: 'GeographicCRS',
+          coordinate_system: {subtype: 'ellipsoidal', axis: [{unit: 'degree'}, {unit: 'degree'}]}
+        }
+      };
+    }
+  ],
+  [
+    /grid dimensions must be positive integers/,
+    ({props}) => {
+      props.grid.width = 0;
+    }
+  ],
+  [
+    /grid cell count.*must be at most/,
+    ({props}) => {
+      props.grid.width = 2 ** 32;
+    }
+  ],
+  [
+    /grid affine must be six finite values/,
+    ({props}) => {
+      props.grid.affine = [1, 0, Infinity, 0, -1, 0];
+    }
+  ],
+  [
+    /grid\.affine largest linear coefficient magnitude must be in/,
+    ({props}) => {
+      props.grid.affine = [0, 0, 0, 0, 0, 0];
+    }
+  ],
+  [
+    /grid\.affine normalized determinant magnitude must be at least/,
+    ({props}) => {
+      props.grid.affine = [1, 2, 0, 2, 4, 0];
+    }
+  ],
+  [
+    /searchDistance must be a finite number in/,
+    ({props}) => {
+      props.searchDistance = -1;
+    }
+  ],
+  [
+    /searchDistance must be a finite number in/,
+    ({props}) => {
+      props.searchDistance = Infinity;
+    }
+  ],
+  [
+    /searchDistance column radius in pixels must be at most 32/,
+    ({props}) => {
+      props.searchDistance = 33;
+    }
+  ],
+  [
+    /searchDistance row radius in pixels must be at most 32/,
+    ({props}) => {
+      props.searchDistance = 33;
+      props.grid.affine = [2, 0, 0, 0, -1, 0];
+    }
+  ],
+  [
+    /accumulation must be a buffer-backed float32 raster band/,
+    ({props}) => {
+      Object.assign(props.accumulation, {storage: {kind: 'texture'}});
+    }
+  ],
+  [
+    /accumulation\.scale must be a finite number/,
+    ({props}) => {
+      props.accumulation.scale = Infinity;
+    }
+  ],
+  [
+    /accumulation\.offset must be a finite number/,
+    ({props}) => {
+      props.accumulation.offset = NaN;
+    }
+  ],
+  [
+    /accumulation\.noDataValue must be a number/,
+    ({props}) => {
+      Object.assign(props.accumulation, {noDataValue: 'missing'});
+    }
+  ],
+  [
+    /accumulation\.noDataValue must be a finite number/,
+    ({props}) => {
+      props.accumulation.noDataValue = Number.MAX_VALUE;
+    }
+  ],
+  [
+    /accumulation\.noDataValue must be a finite number/,
+    ({props}) => {
+      props.accumulation.noDataValue = Infinity;
+    }
+  ],
+  [
+    /accumulation\.noDataValue must be a finite number/,
+    ({props}) => {
+      props.accumulation.noDataValue = -Infinity;
+    }
+  ],
+  [
+    /accumulation\.storage\.values must have 6400 rows/,
+    ({props, view}) => {
+      props.accumulation.storage.values = view('float32', 6399);
+    }
+  ],
+  [
+    /accumulation\.storage\.values must be packed.*float32/,
+    ({props, view}) => {
+      Object.assign(props.accumulation.storage, {values: view('uint32', 6400)});
+    }
+  ],
+  [
+    /accumulation\.validity must have 6400 rows/,
+    ({props, view}) => {
+      props.accumulation.validity = view('uint32', 6399);
+    }
+  ],
+  [
+    /accumulationConverged must have 1 rows/,
+    ({props, view}) => {
+      props.accumulationConverged = view('uint32', 2);
+    }
+  ],
+  [
+    /pourPoints must be packed.*uint32/,
+    ({props, view}) => {
+      Object.assign(props, {pourPoints: view('float32', 2)});
+    }
+  ],
+  [
+    /pourPointIds must have 2 rows/,
+    ({props, view}) => {
+      props.pourPointIds = view('uint32', 1);
+    }
+  ],
+  [
+    /output\.pourPoints must have 2 rows/,
+    ({props, view}) => {
+      props.output.pourPoints = view('uint32', 1);
+    }
+  ],
+  [
+    /output\.pourPointIds must have 2 rows/,
+    ({props, view}) => {
+      props.output.pourPointIds = view('uint32', 1);
+    }
+  ],
+  [
+    /output\.distance must have 2 rows/,
+    ({props, view}) => {
+      props.output.distance = view('float32', 1);
+    }
+  ],
+  [
+    /output\.distance must be packed.*float32/,
+    ({props, view}) => {
+      Object.assign(props.output, {distance: view('uint32', 2)});
+    }
+  ],
+  [
+    /output\.validity must have 2 rows/,
+    ({props, view}) => {
+      props.output.validity = view('uint32', 1);
+    }
+  ],
+  [
+    /output\.status must provide the unresolvedCount/,
+    ({props}) => {
+      Object.assign(props.output, {status: undefined});
+    }
+  ],
+  [
+    /output\.status\.unresolvedCount must be a packed uint32 view/,
+    ({props}) => {
+      Object.assign(props.output.status, {unresolvedCount: undefined});
+    }
+  ],
+  [
+    /output\.status\.unresolvedCount must have 1 rows/,
+    ({props, view}) => {
+      props.output.status.unresolvedCount = view('uint32', 2);
+    }
+  ],
+  [
+    /output\.status\.complete is unsupported/,
+    ({props, view}) => {
+      Object.assign(props.output.status, {complete: view('uint32', 1)});
+    }
+  ],
+  [
+    /outputs must not share buffers with inputs: output\.pourPoints conflicts with pourPoints/,
+    ({props}) => {
+      props.output.pourPoints = props.pourPoints;
+    }
+  ],
+  [
+    /output\.pourPoints.*output\.validity.*aligned binding byte ranges must not overlap/,
+    ({props}) => {
+      props.output.validity = props.output.pourPoints;
+    }
+  ]
 ];
 
 it.each(INVALID_CASES)('rejects malformed construction with %s', (message, change) => {
@@ -186,6 +300,7 @@ it.each(INVALID_CASES)('rejects malformed construction with %s', (message, chang
 it('captures nested bindings and geometry and emits a bounded search plus status sum', () => {
   const {device, graph, props, view} = createFixture(257);
   try {
+    recordWGSLKernelNodes(graph);
     const originalAccumulation = props.accumulation.storage.values;
     const originalStatus = props.output.status.unresolvedCount;
     const snapper = new GPUTerrainPourPointSnap(props);
@@ -207,7 +322,10 @@ it('captures nested bindings and geometry and emits a bounded search plus status
     expect(snap?.source).toContain('const MAXIMUM_OFFSET_COUNT: u32 = 4225u;');
     expect(snap?.bindings.find(binding => binding.name === 'parameters')?.view.length).toBe(15);
     expect(snap?.body).toContain('bestDistanceBits = parameters[word + 1u]');
-    const status = getWGSLKernelNodeRecord(graph, 'terrain-pour-point-snap-publish-unresolved-count');
+    const status = getWGSLKernelNodeRecord(
+      graph,
+      'terrain-pour-point-snap-publish-unresolved-count'
+    );
     expect(status?.bindings.find(binding => binding.name === 'unresolvedCount')?.view).toBe(
       originalStatus
     );
@@ -260,20 +378,24 @@ it('rejects an empty snap status that aliases a nonempty input', () => {
   }
 });
 
-it.each(POUR_POINT_SNAP_BOUNDARY_CASES)(
-  'exhaustive enumeration $name',
-  ({input, winner, distance, unresolvedCount}) => {
-    const result = enumeratePourPointSnaps(input);
-    expect(result.pourPoints).toEqual([winner]);
-    expect(result.distance).toEqual([distance]);
-    expect(result.unresolvedCount).toBe(unresolvedCount);
-  }
-);
+it.each(POUR_POINT_SNAP_BOUNDARY_CASES)('exhaustive enumeration $name', ({
+  input,
+  winner,
+  distance,
+  unresolvedCount
+}) => {
+  const result = enumeratePourPointSnaps(input);
+  expect(result.pourPoints).toEqual([winner]);
+  expect(result.distance).toEqual([distance]);
+  expect(result.unresolvedCount).toBe(unresolvedCount);
+});
 
 it('enumerates the sheared fixture by accumulation, distance and cell index', () => {
   const input = createShearedPourPointSnapCase();
   const result = enumeratePourPointSnaps(input);
-  expect(result.pourPoints).toEqual([10, 10, 10, 0xffffffff, 33, 0xffffffff, 0xffffffff, 0xffffffff]);
+  expect(result.pourPoints).toEqual([
+    10, 10, 10, 0xffffffff, 33, 0xffffffff, 0xffffffff, 0xffffffff
+  ]);
   expect(result.pourPointIds).toEqual([901, 17, 44, 7, 1234, 77, 0, 0xffffffff]);
   expect(result.validity).toEqual([1, 1, 1, 0, 1, 0, 0, 0]);
   expect(result.distance).toEqual([Math.SQRT2, Math.SQRT2, Math.SQRT2, NaN, 0, NaN, NaN, NaN]);

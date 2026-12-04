@@ -14,7 +14,7 @@ type RasterizeOracleInput = GPUPointCloudRasterizeSettings & {
 };
 
 export type RasterizeOracleResult = Record<
-  Exclude<keyof GPUPointCloudRasterizeOutput, 'status'>,
+  Exclude<keyof GPUPointCloudRasterizeOutput, 'status' | 'cellRows'>,
   number[]
 >;
 

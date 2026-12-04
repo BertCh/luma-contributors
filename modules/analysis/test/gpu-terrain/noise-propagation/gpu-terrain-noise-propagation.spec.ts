@@ -16,7 +16,10 @@ import {
   GPU_TERRAIN_NOISE_PARAMETER_LENGTH,
   getGPUTerrainNoisePropagationParameterValues
 } from '../../../src/gpu-terrain/noise-propagation/index';
-import {makeGPURasterBand, makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';
+import {
+  makeGPURasterBand,
+  makeGPURasterMetadata
+} from '../../../src/raster-analysis/raster-grid/index';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {
   createInputBuffer,
@@ -54,7 +57,9 @@ function createFixture(
   const barrier = initial.barrierHeight
     ? createInputBuffer(device, encodeBarrierHeights(initial.barrierHeight))
     : undefined;
-  const barrierMask = barrier ? createInputBuffer(device, new Uint32Array(cells).fill(1)) : undefined;
+  const barrierMask = barrier
+    ? createInputBuffer(device, new Uint32Array(cells).fill(1))
+    : undefined;
   const positions = createInputBuffer(device, initial.sourcePositions);
   const spectra = createInputBuffer(device, initial.sourceSoundPowerLevels);
   const levels = createOutputBuffer(device, cells);
@@ -98,7 +103,8 @@ function createFixture(
           barrier && barrierMask
             ? {
                 ...asBand('barrier', barrier, barrierMask),
-                noDataValue: initial.declareBarrierNoData === false ? undefined : RAW_BARRIER_NODATA,
+                noDataValue:
+                  initial.declareBarrierNoData === false ? undefined : RAW_BARRIER_NODATA,
                 scale: 0.5,
                 offset: 1
               }

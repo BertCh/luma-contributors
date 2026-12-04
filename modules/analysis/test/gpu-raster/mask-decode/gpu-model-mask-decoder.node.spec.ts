@@ -69,7 +69,11 @@ it('uses the model-mask-decoder ID and names the schema, interpolation and rank 
     'model-mask-decoder model.output.kind must be logit'
   );
   const manyClasses = makeFixture(
-    makeLogitModel('NCHW', 'float32', Array.from({length: 33}, (_, index) => `class${index}`))
+    makeLogitModel(
+      'NCHW',
+      'float32',
+      Array.from({length: 33}, (_, index) => `class${index}`)
+    )
   ).props;
   expect(() => new GPUModelMaskDecoder(manyClasses)).toThrow(
     'model-mask-decoder model.output.classNames count must be an integer in [1, 32]'
@@ -104,7 +108,10 @@ it('refuses wrong formats, lengths, graph ownership and aliases', () => {
     [{inputValidity: view('uint32', 5)}, 'inputValidity must have 6 rows'],
     [{predictionValidity: view('uint32', 5)}, 'predictionValidity must have 6 rows'],
     [{sourceValidity: view('uint32', 5)}, 'sourceValidity must have 6 rows'],
-    [{predictionStatus: {complete: view('uint32', 2)}}, 'predictionStatus.complete must have 1 rows'],
+    [
+      {predictionStatus: {complete: view('uint32', 2)}},
+      'predictionStatus.complete must have 1 rows'
+    ],
     [{parameters: view('float32', 2)}, 'parameters must have 1 rows'],
     [{output: {...props.output, classIds: view('uint32', 5)}}, 'output.classIds must have 6 rows'],
     [{output: {...props.output, validity: view('uint32', 5)}}, 'output.validity must have 6 rows'],
@@ -131,16 +138,20 @@ it('refuses wrong formats, lengths, graph ownership and aliases', () => {
     );
   }
   expect(
-    () => new GPUModelMaskDecoder({...props, output: {...props.output, validity: props.output.classIds}})
+    () =>
+      new GPUModelMaskDecoder({
+        ...props,
+        output: {...props.output, validity: props.output.classIds}
+      })
   ).toThrow(/^model-mask-decoder .*aligned binding byte ranges must not overlap/);
   const unsupportedStatus = {...props.output.status, overflow: view('uint32', 1)};
   expect(
     () => new GPUModelMaskDecoder({...props, output: {...props.output, status: unsupportedStatus}})
   ).toThrow(/^model-mask-decoder output\.status\.overflow/);
   const {view: otherView, graph: otherGraph} = makeFixture();
-  expect(
-    () => new GPUModelMaskDecoder({...props, predictions: otherView('float32', 18)})
-  ).toThrow('model-mask-decoder predictions must belong to the graph of output.classIds');
+  expect(() => new GPUModelMaskDecoder({...props, predictions: otherView('float32', 18)})).toThrow(
+    'model-mask-decoder predictions must belong to the graph of output.classIds'
+  );
   const contributor = new GPUModelMaskDecoder(props);
   expect(() => contributor.getCommandNodes(otherGraph)).toThrow(
     'model-mask-decoder graph must match the graph of the caller views'
@@ -201,7 +212,9 @@ it('declares bounded cell kernels and snapshots compile-time fields and writable
   expect(decoding).toContain('const RANK_COUNT = 2u');
   expect(decoding).toContain('probability >= threshold');
   expect(decoding).toContain('predictionComplete[predictionCompleteOffset] == 1u');
-  expect(getStorageBindingCount(decoding)).toBe(8);
+  for (const {source} of sources.getConfigurations('model-mask-decoder-decode-mask')) {
+    expect(getStorageBindingCount(source)).toBe(8);
+  }
 });
 
 it('adds a decoder whose caller uses the old scratch names for input and output', () => {
@@ -233,8 +246,20 @@ it('matches hand-computed winners, runner-ups, threshold rejection and NaN propa
   const scene = makeTranslatedMaskScene();
   const result = decodeMaskOnCPU({...scene, confidenceThreshold: 0.6});
   expect([...result.classIds]).toEqual([
-    1, UNKNOWN, 0, UNKNOWN, 2, UNKNOWN, UNKNOWN,
-    UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN, 2, UNKNOWN, UNKNOWN
+    1,
+    UNKNOWN,
+    0,
+    UNKNOWN,
+    2,
+    UNKNOWN,
+    UNKNOWN,
+    UNKNOWN,
+    UNKNOWN,
+    UNKNOWN,
+    UNKNOWN,
+    2,
+    UNKNOWN,
+    UNKNOWN
   ]);
   expect([...result.topClassIds].slice(0, 7)).toEqual([1, 0, 0, 0, 2, UNKNOWN, UNKNOWN]);
   expect([...result.topClassIds].slice(14, 21)).toEqual([0, 1, 1, 2, 0, UNKNOWN, UNKNOWN]);

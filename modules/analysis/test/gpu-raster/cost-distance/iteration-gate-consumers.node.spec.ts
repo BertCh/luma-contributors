@@ -16,21 +16,30 @@ import {
   createCPUGraphMemory,
   executeCommandNodesOnCPU
 } from '../../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
-import {createNullWebGPUDevice, getParsedKernelSources} from '../../utils/gpu-contributor-test-utils';
+import {
+  createNullWebGPUDevice,
+  getParsedKernelSources
+} from '../../utils/gpu-contributor-test-utils';
 
 it('spill gates use the workgroup width of each shape and retain separate indirect slots', () => {
   const device = createNullWebGPUDevice();
   try {
     for (const testCase of [
       {shapes: [[257, 64]], statusLength: 4, record: [5, 1, 1]},
-      {shapes: [[257, 256], [257, 64]], statusLength: 8, record: [2, 1, 1, 5, 1, 1]}
+      {
+        shapes: [
+          [257, 256],
+          [257, 64]
+        ],
+        statusLength: 8,
+        record: [2, 1, 1, 5, 1, 1]
+      }
     ] as const) {
       const graph = new GPUCommandGraph(device);
       const operation = 'GPUTerrainFlow';
       const state = createSpillLoopState(graph, {
         id: 'spill',
         operation,
-        contributorId: 'terrain-flow',
         shapes: testCase.shapes,
         statusLength: testCase.statusLength
       });

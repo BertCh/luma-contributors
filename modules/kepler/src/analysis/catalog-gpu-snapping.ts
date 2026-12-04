@@ -4,6 +4,8 @@
 
 import {
   computeMapMatchingOnCPU,
+  getCPUNearestSegmentLowerBound,
+  getCPUNearestSegmentProjection,
   getGPUMapMatchingParameterValues,
   GPU_MAP_MATCHING_NONE,
   GPU_NETWORK_SNAPPING_NONE,
@@ -14,9 +16,7 @@ import type {CatalogGpuContext} from './catalog-binding-types';
 import type {CatalogPosition} from './catalog-geojson';
 import {makeLocalFrame} from './catalog-local-frame';
 import {
-  getNetworkSnapSegmentLowerBound,
   getNetworkSnapSegments,
-  getNetworkSegmentProjection,
   makeSnappedNetworkPoint,
   snapProjectedNetworkPoint,
   type NetworkGraph,
@@ -66,9 +66,8 @@ function prepareSnapTopology(segments: readonly NetworkSnapSegment[]) {
 }
 
 /**
- * Seed the search with the CPU map-matching twin on losslessly packed coordinates. Verify
- * candidates that can beat that bound using the original coordinates and radius. Reconstructing
- * the foot before measuring the distance can give different results for a road and its reverse.
+ * Seed the search with the CPU map-matching twin on losslessly packed coordinates. The Float64
+ * nearest-segment search verifies candidates that can beat that bound on the original coordinates.
  */
 export function snapCatalogPointsOnCpu(
   graph: NetworkGraph,
@@ -98,7 +97,8 @@ export function snapCatalogPointsOnCpu(
   const pointValues: number[] = [];
   const snapped = projectedPoints.map((point, pointIndex) => {
     const [horizontal, vertical] = point;
-    if (!isLosslesslyPacked(horizontal) || !isLosslesslyPacked(vertical)) return snapReference(point);
+    if (!isLosslesslyPacked(horizontal) || !isLosslesslyPacked(vertical))
+      return snapReference(point);
     pointRows.push(pointIndex);
     pointValues.push(horizontal, vertical);
     return null;
@@ -158,6 +158,7 @@ export async function snapCatalogPointsOnGpu(
   const segments = Array.from(getNetworkSnapSegments(graph, frame.forward));
   if (!segments.length) return points.map(() => null);
   const {nodeValues, neighborValues, offsets} = prepareSnapTopology(segments);
+  const packedNodes = Float32Array.from(nodeValues);
   const weights = new Float32Array(segments.length);
   segments.forEach(({start, end}, segment) => {
     weights[segment] = Math.hypot(end[0] - start[0], end[1] - start[1]);
@@ -202,7 +203,7 @@ export async function snapCatalogPointsOnGpu(
             offsets: session.input('offsets', offsets, 'uint32'),
             neighbors: session.input('neighbors', Uint32Array.from(neighborValues), 'uint32'),
             weights: session.input('weights', weights, 'float32'),
-            nodePositions: session.input('nodes', Float32Array.from(nodeValues), 'float32x2')
+            nodePositions: session.input('nodes', packedNodes, 'float32x2')
           },
           maximumSnapDistance: session.input(
             'maximum-distance',
@@ -250,21 +251,33 @@ export async function snapCatalogPointsOnGpu(
     const segment = row === GPU_NETWORK_SNAPPING_NONE ? undefined : segments[row];
     if (!segment && canPad && maximumDistance > 0) return null;
     if (segment && canPad) {
+      // Packing can erase the segment direction even when its distance is well inside the radius.
+      const nodeOffset = 4 * row;
+      const collapsed =
+        packedNodes[nodeOffset] === packedNodes[nodeOffset + 2] &&
+        packedNodes[nodeOffset + 1] === packedNodes[nodeOffset + 3] &&
+        (segment.start[0] !== segment.end[0] || segment.start[1] !== segment.end[1]);
+      if (collapsed)
+        return snapProjectedNetworkPoint(graph, segments, point, maximumDistance, segment);
       const distance = result.distances[pointIndex];
       const fraction = result.fractions[pointIndex];
-      const host = getNetworkSegmentProjection(point, segment.start, segment.end);
+      const host = getCPUNearestSegmentProjection(point, segment);
+      // Float32 packing can move an interior foot to an endpoint while preserving its distance.
+      const lostInteriorProjection =
+        (fraction <= 0 || fraction >= 1) && host.fraction > 0 && host.fraction < 1;
       // The GPU only returns one candidate. A competitor inside this interval could have
       // lost a float32 tie despite being closer on the original coordinates.
       const competingDistance = Math.max(distance, host.distance) + 2 * boundaryTolerance;
       if (
         Number.isFinite(fraction) &&
+        !lostInteriorProjection &&
         distance > boundaryTolerance &&
         distance < maximumDistance - boundaryTolerance &&
         host.distance > boundaryTolerance &&
         host.distance < maximumDistance - boundaryTolerance &&
         !segments.some(
           other =>
-            other !== segment && getNetworkSnapSegmentLowerBound(other, point) <= competingDistance
+            other !== segment && getCPUNearestSegmentLowerBound(other, point) <= competingDistance
         )
       ) {
         return makeSnappedNetworkPoint(

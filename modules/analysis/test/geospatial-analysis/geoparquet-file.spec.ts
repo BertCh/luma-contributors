@@ -5,7 +5,10 @@
 import {luma, type Buffer, type Device} from '@luma.gl/core';
 import {webgpuAdapter} from '@luma.gl/core/webgpu';
 import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {createGPUParquetEncodedPageBatchInputBuffer, planGPUParquetEncodedPageBatch} from '@luma.gl/graph/gpu-parse';
+import {
+  createGPUParquetEncodedPageBatchInputBuffer,
+  planGPUParquetEncodedPageBatch
+} from '@luma.gl/graph/gpu-parse';
 import initializeParquetWasm, {readParquet} from 'parquet-wasm/esm';
 import parquetWasmUrl from 'parquet-wasm/esm/parquet_wasm_bg.wasm?url';
 import {afterAll, beforeAll, expect, it} from 'vitest';
@@ -16,7 +19,12 @@ import {
   type GeoParquetFileRowGroup,
   type GPUGeoParquetTableOutput
 } from '../../src/geospatial-analysis/geoparquet-table/index';
-import {createOutputBuffer, readFloat32, readUint32, submitGraph} from '../utils/gpu-contributor-test-utils';
+import {
+  createOutputBuffer,
+  readFloat32,
+  readUint32,
+  submitGraph
+} from '../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../utils/require-test-device';
 import {
   decodeGeoParquetReference,
@@ -46,7 +54,11 @@ async function compareGroup(
   rowGroup: GeoParquetFileRowGroup,
   decoded: ReturnType<typeof decodeGeoParquetReference>
 ): Promise<Record<string, number[]>> {
-  const expected = packGeoParquetGroupReference(decoded.rows, rowGroup.rowOffset, rowGroup.rowCount);
+  const expected = packGeoParquetGroupReference(
+    decoded.rows,
+    rowGroup.rowOffset,
+    rowGroup.rowCount
+  );
   expect(rowGroup.rowCount).toBe(3);
   const graph = new GPUCommandGraph(device);
   const inputBuffer = createGPUParquetEncodedPageBatchInputBuffer(device, rowGroup.pageBatch);
@@ -118,7 +130,10 @@ async function compareGroup(
       expect(await readWords('measurementComplete')).toEqual([1]);
       const words: Record<string, number[]> = {};
       for (const [name, buffer] of buffers) {
-        words[name] = await readUint32(buffer, name === 'positions' ? expected.positions.length : undefined);
+        words[name] = await readUint32(
+          buffer,
+          name === 'positions' ? expected.positions.length : undefined
+        );
       }
       return words;
     } finally {
@@ -144,13 +159,26 @@ it('uploads each complete GeoParquet row group and matches the independently dec
       expect(frame.rowGroups.map(group => group.rowOffset)).toEqual([0, 3]);
       for (const rowGroup of frame.rowGroups) {
         const fileWords = await compareGroup(device, rowGroup, decoded);
-        const legacyWords = await compareGroup(device, {
-          ...rowGroup,
-          geo: FILE_GEO,
-          geometryColumn: 'shape',
-          pageBatch: planGPUParquetEncodedPageBatch(makeLegacyGeoParquetFrame(rowGroup.rowGroupIndex), {requireGPU: true}),
-          outputLengths: {positions: 2, featureOffsets: 4, lineOffsets: 5, polygonOffsets: 5, ringOffsets: 11}
-        }, decoded);
+        const legacyWords = await compareGroup(
+          device,
+          {
+            ...rowGroup,
+            geo: FILE_GEO,
+            geometryColumn: 'shape',
+            pageBatch: planGPUParquetEncodedPageBatch(
+              makeLegacyGeoParquetFrame(rowGroup.rowGroupIndex),
+              {requireGPU: true}
+            ),
+            outputLengths: {
+              positions: 2,
+              featureOffsets: 4,
+              lineOffsets: 5,
+              polygonOffsets: 5,
+              ringOffsets: 11
+            }
+          },
+          decoded
+        );
         expect(fileWords).toEqual(legacyWords);
       }
       return frame.rowCount;

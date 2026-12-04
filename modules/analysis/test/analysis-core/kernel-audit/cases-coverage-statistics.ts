@@ -714,6 +714,37 @@ export const COVERAGE_STATISTICS_CASES: KernelAuditCase[] = [
     }
   },
   {
+    exportName: 'GPUSparseRankMarkov',
+    name: 'maximum-ordinal-state-domain-all-outputs',
+    build({graph, view}) {
+      const stateCount = 65535;
+      const periodCount = 2;
+      const entryCapacity = 8;
+      graph.add(
+        new spatial.GPUSparseRankMarkov({
+          rankingMethod: 'sorted',
+          missingPanel: 'interpolate',
+          values: view('float32', stateCount * periodCount),
+          periodCount,
+          mask: view('uint32', stateCount),
+          output: {
+            ranks: view('uint32', stateCount * periodCount),
+            rowOffsets: view('uint32', stateCount + 1),
+            columnIndices: view('uint32', entryCapacity),
+            counts: view('uint32', entryCapacity),
+            ignored: view('uint32', 1),
+            mobility: view('float32', periodCount - 1),
+            status: {
+              count: view('uint32', 1),
+              requiredCount: view('uint32', 1),
+              overflow: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
+  {
     exportName: 'GPUFuzzyContiguity',
     name: 'maximum-polygons-and-vertices',
     build({graph, view}) {

@@ -135,8 +135,10 @@ it('F2 declares seed-bit extraction and rejects every nonzero ground status', ()
     createSupportedGroundClassesNode(graph, input, status, output)
   ]);
   expect(sources).toHaveLength(2);
-  expect(sources[0].source).toContain('& 2u) != 0u');
-  expect(sources[0].source).toContain('writeTerrainValidity(index, ground)');
+  // The terrain seed is a uint32 mask of the ground-return bit, independent of occupancy.
+  expect(sources[0].source).toMatch(
+    /let (\w+) = \(flags & 2u\) != 0u;\s*writeTerrainValidity\(index, u32\(\1\)\);/
+  );
   expect(sources[1].source).toContain('classification == 2u && status[statusOffset + index] != 0u');
   for (const source of sources)
     expect(auditWGSLModule(source.source, source.constants)).toEqual([]);

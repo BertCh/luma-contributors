@@ -10,6 +10,33 @@ type WebsiteHelperKinds = Readonly<{
 }>;
 
 const HELPER_KINDS = {
+  prepareTrajectoryObservationsFromArrow: {
+    input: ['attributes'],
+    output: ['trajectories', 'attributes']
+  },
+  declarePreparedAnalysisStages: {input: [], output: []},
+  getIndicatorGroupMeans: {input: ['attributes'], output: ['summary']},
+  getGPUDetectionBoxPrompt: {input: ['regions'], output: ['regions']},
+  computeResistanceCellCurrentsOnCPU: {
+    input: ['network', 'parameters'],
+    output: ['attributes', 'summary']
+  },
+  createUrbanSunPlan: {input: [], output: ['parameters']},
+  summarizeTerrainExposureAlongLine: {input: ['surface', 'lines'], output: ['summary']},
+  GPUComputationByteLedger: {input: ['parameters'], output: ['summary']},
+  // Reads CRS metadata from a decoded Arrow schema and optional caller-supplied CRS.
+  resolveGeoArrowCRS: {input: [], output: []},
+  // Plans merge groups from decoded polygon fragments and their source rows.
+  TileFeatureMergePlan: {input: ['polygons', 'attributes'], output: ['polygons', 'attributes']},
+  // Indexed mesh metadata and exact live views preserve the underlying triangle mesh.
+  GPUIndexedMesh: {input: ['triangle-mesh'], output: ['triangle-mesh']},
+  getGPUIndexedMeshDifferentialInputs: {input: ['triangle-mesh'], output: ['triangle-mesh']},
+  getGPUIndexedMeshSignedDistanceInputs: {input: ['triangle-mesh'], output: ['triangle-mesh']},
+  getGPUIndexedMeshWindingNumberInputs: {input: ['triangle-mesh'], output: ['triangle-mesh']},
+  getGPUIndexedMeshVoxelizationInputs: {input: ['triangle-mesh'], output: ['triangle-mesh']},
+  getGPULabelSurfaceNetsMesh: {input: ['triangle-mesh'], output: ['triangle-mesh']},
+  getGPUTerrainAdaptiveMesh: {input: ['triangle-mesh'], output: ['triangle-mesh']},
+  getGPUVolumeIsosurfaceMesh: {input: ['triangle-mesh'], output: ['triangle-mesh']},
   // geospatial-analysis/s2-adaptive/adaptive-s2-predicate-operations.ts: named inputs and results.
   createAdaptiveS2PredicateOperations: {
     input: ['points', 'parameters'],
@@ -19,6 +46,8 @@ const HELPER_KINDS = {
   GPUDatumGridTileCache: {input: ['surface'], output: ['surface']},
   // geospatial-analysis/geoparquet-table: narrow existing packed storage to the live point prefix.
   createGeoParquetPointGeometryView: {input: ['points'], output: ['points']},
+  // geospatial-analysis/vector-export: materialized Arrow table to encoded file bytes.
+  exportGeoArrowResult: {input: ['attributes'], output: []},
   // analysis-core/active-set/active-set-iterations.ts: seed flags, frontier sizes and work status.
   createGPUActiveSetIterations: {input: ['attributes'], output: ['summary']},
   // dataframe-analysis/permutation-importance: borrow packed model views and return host adapters.
@@ -49,8 +78,24 @@ const HELPER_KINDS = {
   createGPURasterStreamingAccumulatorEncodingPlan: {input: [], output: []},
   createGPURasterStandardizedIndexCalibrationEncodingPlan: {input: [], output: []},
   createGPURasterClimateRunAccumulatorEncodingPlan: {input: [], output: []},
+  // raster-analysis/raster-window-planning: host grid and byte layout to lazy window metadata.
+  planRasterWindows: {input: [], output: []},
+  // raster-analysis/rpc-model/rpc-model-reference.ts returns a host point evaluator.
+  createRPC00BReference: {input: [], output: []},
   // analysis-core/representation-contract/representation-descriptor.ts: reads view metadata only.
   validateGPURepresentationDescriptor: {input: [], output: []},
+  // gpu-network/transportation-extract: decoded road geometry and rules to host routing tables.
+  prepareOvertureTransportationExtract: {
+    input: ['lines', 'points', 'attributes'],
+    output: ['network', 'attributes', 'summary']
+  },
+  prepareOvertureTransportationRouting: {
+    input: ['network', 'attributes', 'summary'],
+    output: ['network', 'attributes', 'summary']
+  },
+  // The handoff borrows caller views without fixed port kinds. The compatibility check reads frame metadata.
+  GPURepresentationHandoff: {input: [], output: []},
+  validateGPURepresentationFrameCompatibility: {input: [], output: []},
   // raster-analysis/acoustic-wave/acoustic-wave-parameters.ts: host settings to pressure samples.
   createGPURickerWavelet: {input: [], output: ['time-series']},
   // raster-analysis/reaction-diffusion/reaction-diffusion-parameters.ts: seed disks to packed state.

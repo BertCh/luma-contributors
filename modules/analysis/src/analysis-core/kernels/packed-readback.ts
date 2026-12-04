@@ -1,13 +1,39 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Buffer} from '@luma.gl/core';
+import {Buffer} from '@luma.gl/core';
 import {AnalysisValidationError} from './analysis-validation-error';
 
 /** Bytes from a GPU read, or numeric words (ordinary arrays retain numeric-word semantics). */
 export type GPUPackedReadbackValues = ArrayBuffer | ArrayLike<number>;
 /** Scalar formats supported by the packed application reader. */
 export type GPUPackedReadbackFormat = 'uint32' | 'float32';
+
+const pendingDirectMappings = new WeakMap<object, Promise<void>>();
+
+async function readWithDirectMappingQueue<Result>(
+  buffer: Buffer,
+  read: () => Promise<Result>
+): Promise<Result> {
+  const handle = buffer.handle;
+  const identity =
+    (typeof handle === 'object' && handle !== null) || typeof handle === 'function'
+      ? handle
+      : buffer;
+  const previous = pendingDirectMappings.get(identity) ?? Promise.resolve();
+  const result = previous.then(read);
+  // A read failure belongs to that caller. Queued callers still get a turn.
+  const settled = result.then(
+    () => undefined,
+    () => undefined
+  );
+  pendingDirectMappings.set(identity, settled);
+  try {
+    return await result;
+  } finally {
+    if (pendingDirectMappings.get(identity) === settled) pendingDirectMappings.delete(identity);
+  }
+}
 
 /**
  * Copies little-endian uint32 words from bytes, including unaligned subviews. Numeric arrays are
@@ -192,18 +218,24 @@ export async function readPackedBuffer<Format extends GPUPackedReadbackFormat>(
     return getPackedValues(bytes, elementCount, format) as Result;
   };
   if (typeof buffer.mapAndReadAsync === 'function' && buffer.device?.type === 'webgpu') {
-    const result = await buffer.mapAndReadAsync(
-      bytes => {
-        // A thrown callback prevents the published direct-mapping path from unmapping.
-        try {
-          return {ok: true as const, values: decode(bytes)};
-        } catch (error) {
-          return {ok: false as const, error};
-        }
-      },
-      byteOffset,
-      byteLength
-    );
+    const map = () =>
+      buffer.mapAndReadAsync(
+        bytes => {
+          // A thrown callback prevents the published direct-mapping path from unmapping.
+          try {
+            return {ok: true as const, values: decode(bytes)};
+          } catch (error) {
+            return {ok: false as const, error};
+          }
+        },
+        byteOffset,
+        byteLength
+      );
+    // COPY_SRC uses per-read staging buffers. Only direct maps share native mapping state.
+    const result =
+      (buffer.usage & Buffer.MAP_READ) !== 0
+        ? await readWithDirectMappingQueue(buffer, map)
+        : await map();
     if (!result.ok) throw result.error;
     return result.values;
   }

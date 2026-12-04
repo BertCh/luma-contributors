@@ -54,7 +54,10 @@ it.each([
       format: 'float32x2' as const,
       values: OFFSET_TRAVERSAL_INPUT.original.positions
     },
-    originalOffsets: {format: 'uint32' as const, values: OFFSET_TRAVERSAL_INPUT.original.lineOffsets},
+    originalOffsets: {
+      format: 'uint32' as const,
+      values: OFFSET_TRAVERSAL_INPUT.original.lineOffsets
+    },
     rawPositions: {format: 'float32x2' as const, values: rawPositions},
     rawOffsets: {format: 'uint32' as const, values: OFFSET_TRAVERSAL_INPUT.raw.lineOffsets}
   };
@@ -69,7 +72,9 @@ it.each([
     outputs,
     operations: [new CPUOffsetCurveComponentsOperation(props)]
   });
-  const expectedStatus = noSurvivors ? Array(8).fill(0) : OFFSET_TRAVERSAL_STATUS[maximumIterations];
+  const expectedStatus = noSurvivors
+    ? Array(8).fill(0)
+    : OFFSET_TRAVERSAL_STATUS[maximumIterations];
   expect(Array.from(gpu['status'])).toEqual(expectedStatus);
   expect(gpu['status']).toEqual(cpu['status']);
   if (maximumIterations === 3) {
@@ -86,13 +91,58 @@ const RIVER_INTERSECTION_TOLERANCE = 2e-5;
 
 function getVertexWordKeys(positions: Float32Array): string[] {
   const words = new Uint32Array(positions.buffer, positions.byteOffset, positions.length);
-  return Array.from({length: positions.length / 2}, (_, vertex) =>
-    `${words[vertex * 2]}:${words[vertex * 2 + 1]}`
+  return Array.from(
+    {length: positions.length / 2},
+    (_, vertex) => `${words[vertex * 2]}:${words[vertex * 2 + 1]}`
   );
 }
 
+type OffsetPolyline = {positions: Float32Array; sourceEdges: ArrayLike<number>};
+
+// Each sample must advance along the comparison line on the same source edge. Checking both
+// directions also catches a shortened or skipped span whose remaining vertices still match.
+function expectOrderedOffsetCoverage(line: OffsetPolyline, reference: OffsetPolyline): void {
+  let referenceEnd = 2;
+  let fraction = 0;
+  for (let end = 2; end < line.positions.length; end += 2) {
+    const sourceEdge = line.sourceEdges[end / 2];
+    for (const sample of [0.5, 1]) {
+      const sampleX = (1 - sample) * line.positions[end - 2] + sample * line.positions[end];
+      const sampleY = (1 - sample) * line.positions[end - 1] + sample * line.positions[end + 1];
+      let matched = false;
+      while (referenceEnd < reference.positions.length) {
+        const startX = reference.positions[referenceEnd - 2];
+        const startY = reference.positions[referenceEnd - 1];
+        const edgeX = reference.positions[referenceEnd] - startX;
+        const edgeY = reference.positions[referenceEnd + 1] - startY;
+        const squaredLength = edgeX ** 2 + edgeY ** 2;
+        if (sourceEdge === reference.sourceEdges[referenceEnd / 2] && squaredLength > 0) {
+          const projection =
+            ((sampleX - startX) * edgeX + (sampleY - startY) * edgeY) / squaredLength;
+          const nextFraction = Math.max(fraction, Math.min(1, projection));
+          const distance = Math.hypot(
+            sampleX - startX - nextFraction * edgeX,
+            sampleY - startY - nextFraction * edgeY
+          );
+          if (distance <= RIVER_INTERSECTION_TOLERANCE) {
+            matched = true;
+            fraction = nextFraction;
+            break;
+          }
+        }
+        referenceEnd += 2;
+        fraction = 0;
+      }
+      expect(matched, `vertex ${end / 2}, fraction ${sample}, source edge ${sourceEdge}`).toBe(
+        true
+      );
+    }
+  }
+}
+
 it.each([
-  REDUCED_RIVER_VERTEX_COUNT, 24
+  REDUCED_RIVER_VERTEX_COUNT,
+  24
 ])('matches the CPU operation on the %i-vertex Ohio River offset', async vertexCount => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
@@ -182,38 +232,54 @@ it.each([
       outputs: Object.values(props.output),
       operations: [new CPUOffsetCurveComponentsOperation(props)]
     });
-    expect(words).toEqual(Array.from(cpu['status']));
-    expect((await components.read()).slice(0, writtenComponents * 4)).toEqual(
-      Array.from(cpu['components'].subarray(0, writtenComponents * 4))
+    // Clip intersections can subdivide the same raw segment differently in f32 and f64.
+    // Require the same component, ordered geometry and origin of every segment in both directions.
+    const expectedVertexCount = cpu['status'][1];
+    expect(Array.from(cpu['status'])).toEqual([
+      1,
+      expectedVertexCount,
+      1,
+      expectedVertexCount,
+      0,
+      0,
+      0,
+      0
+    ]);
+    expect(words).toEqual([1, writtenVertices, 1, writtenVertices, 0, 0, 0, 0]);
+    expect((await components.read()).slice(0, 4)).toEqual([0, writtenVertices, 0, 0]);
+    expect(Array.from(cpu['components'].subarray(0, 4))).toEqual([0, expectedVertexCount, 0, 0]);
+    const expectedPositions = Float32Array.from(
+      cpu['positions'].subarray(0, expectedVertexCount * 2)
     );
-    expect((await sourceEdges.read()).slice(0, writtenVertices)).toEqual(
-      Array.from(cpu['sourceEdges'].subarray(0, writtenVertices))
+    const actualPositions = Float32Array.from(
+      (await positions.read()).slice(0, writtenVertices * 2)
     );
-    const expectedPositions = Float32Array.from(cpu['positions'].subarray(0, writtenVertices * 2));
-    const actualPositions = Float32Array.from((await positions.read()).slice(0, writtenVertices * 2));
-    const rawWords = new Set(getVertexWordKeys(gpuRawPositions));
-    const expectedWords = getVertexWordKeys(expectedPositions);
-    const actualWords = getVertexWordKeys(actualPositions);
-    let copiedEndpoints = 0;
-    for (let vertex = 0; vertex < writtenVertices; vertex++) {
-      const horizontal = vertex * 2;
-      const vertical = horizontal + 1;
-      expect(Number.isFinite(actualPositions[horizontal])).toBe(true);
-      expect(Number.isFinite(actualPositions[vertical])).toBe(true);
-      if (rawWords.has(expectedWords[vertex])) {
-        expect(actualWords[vertex], `copied endpoint ${vertex}`).toBe(expectedWords[vertex]);
-        copiedEndpoints++;
-      } else {
-        const distance = Math.hypot(
-          actualPositions[horizontal] - expectedPositions[horizontal],
-          actualPositions[vertical] - expectedPositions[vertical]
-        );
-        expect(distance, `computed intersection ${vertex}`).toBeLessThanOrEqual(
-          RIVER_INTERSECTION_TOLERANCE
-        );
-      }
+    const actualSources = (await sourceEdges.read()).slice(0, writtenVertices);
+    const expectedSources = cpu['sourceEdges'].subarray(0, expectedVertexCount);
+    expect(actualSources[0]).toBe(expectedSources[0]);
+    for (const endpoint of [0, 1]) {
+      const actualStart = endpoint * (actualPositions.length - 2);
+      const expectedStart = endpoint * (expectedPositions.length - 2);
+      expect(
+        Math.hypot(
+          actualPositions[actualStart] - expectedPositions[expectedStart],
+          actualPositions[actualStart + 1] - expectedPositions[expectedStart + 1]
+        )
+      ).toBeLessThanOrEqual(RIVER_INTERSECTION_TOLERANCE);
     }
-    expect(copiedEndpoints).toBeGreaterThan(0);
+    const rawWords = new Set(getVertexWordKeys(gpuRawPositions));
+    const copiedEndpoints = (polyline: Float32Array, sources: ArrayLike<number>) =>
+      getVertexWordKeys(polyline).flatMap((key, vertex) =>
+        rawWords.has(key) ? [{key, source: sources[vertex]}] : []
+      );
+    const expectedEndpoints = copiedEndpoints(expectedPositions, expectedSources);
+    expect(expectedEndpoints.length).toBeGreaterThan(0);
+    expect(copiedEndpoints(actualPositions, actualSources)).toEqual(expectedEndpoints);
+
+    const actualLine = {positions: actualPositions, sourceEdges: actualSources};
+    const expectedLine = {positions: expectedPositions, sourceEdges: expectedSources};
+    expectOrderedOffsetCoverage(actualLine, expectedLine);
+    expectOrderedOffsetCoverage(expectedLine, actualLine);
   } finally {
     compiled?.destroy();
     fixture.destroy();
@@ -302,7 +368,9 @@ it.each([
   }
 });
 
-it.each([1024, 1025])('qualifies the noding successor limit at %i raw slots', async successorStride => {
+it.each([
+  1024, 1025
+])('qualifies the noding successor limit at %i raw slots', async successorStride => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = createOffsetSuccessorFixture(successorStride);

@@ -1,6 +1,7 @@
 # @luma-contributors/analysis
 
 GPU geospatial and analysis operations built on published [luma.gl](https://luma.gl).
+This package targets luma.gl `10.0.0`.
 The GPU infrastructure, including command graphs, GPU Core operations, GPU tables, dataframes
 and graph algorithms, comes from luma.gl.
 
@@ -29,9 +30,10 @@ Find an operation through the [API task chooser](https://github.com/visgl/luma-c
 
 ## Installation contract
 
-Compatibility testing targets luma.gl `10.0.0` and Apache Arrow 17. The required peer
+The integration target is luma.gl `10.0.0` and Apache Arrow `21.2.0`. The required peer
 ranges are `~10.0.0` for `@luma.gl/core`, `@luma.gl/shaders` and `@luma.gl/graph`
-and `>=17.0.0` for `apache-arrow`. Install Arrow even when importing only construction helpers
+and `>=21.2.0` for `apache-arrow`. Partitioned Parquet scans use Arrow batch metadata.
+Install Arrow even when importing only construction helpers
 or network contributors. See the [alpha package contract](https://github.com/visgl/luma-contributors/blob/master/dev-docs/release-package.md)
 for release status and offline verification of the packed package.
 

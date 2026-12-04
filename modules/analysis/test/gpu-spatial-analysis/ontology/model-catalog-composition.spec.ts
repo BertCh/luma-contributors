@@ -30,8 +30,14 @@ import {
 
 it('composes catalog-resolved raster preparation, a dense network and raster restoration', async () => {
   const entryPoint = '@luma-contributors/analysis/raster-analysis';
-  const inputOperator = getGPUAnalysisOperator({package: entryPoint, exportName: 'GPUModelTensorInput'});
-  const outputOperator = getGPUAnalysisOperator({package: entryPoint, exportName: 'GPUModelTensorOutput'});
+  const inputOperator = getGPUAnalysisOperator({
+    package: entryPoint,
+    exportName: 'GPUModelTensorInput'
+  });
+  const outputOperator = getGPUAnalysisOperator({
+    package: entryPoint,
+    exportName: 'GPUModelTensorOutput'
+  });
   const networkOperator = getGPUAnalysisOperator({
     package: '@luma-contributors/analysis/analysis-core',
     exportName: 'GPUDenseNetwork'
@@ -67,8 +73,18 @@ it('composes catalog-resolved raster preparation, a dense network and raster res
       model,
       sourceGrid: COMPOSITION_GRID,
       bands: [
-        {id: 'red', format: 'float32', storage: {kind: 'buffer', values: red.view}, scale: 2, offset: 1},
-        {id: 'nearInfrared', format: 'float32', storage: {kind: 'buffer', values: nearInfrared.view}}
+        {
+          id: 'red',
+          format: 'float32',
+          storage: {kind: 'buffer', values: red.view},
+          scale: 2,
+          offset: 1
+        },
+        {
+          id: 'nearInfrared',
+          format: 'float32',
+          storage: {kind: 'buffer', values: nearInfrared.view}
+        }
       ],
       output: {
         tensor: inputTensor.view,
@@ -103,7 +119,11 @@ it('composes catalog-resolved raster preparation, a dense network and raster res
       predictions: predictions.view,
       inputValidity: inputValidity.view,
       predictionStatus: {complete: predictionComplete.view},
-      output: {values: restored.view, validity: restoredValidity.view, status: {complete: restoredComplete.view}}
+      output: {
+        values: restored.view,
+        validity: restoredValidity.view,
+        status: {complete: restoredComplete.view}
+      }
     });
     graph.add(restorer);
     expect(restorer.geometry.sourceGrid.affine).toEqual(COMPOSITION_GRID.affine);
@@ -145,15 +165,17 @@ it('suppresses finite predictions when the model certificate is cleared', async 
     const restored = view('float32', new Float32Array(12));
     const validity = view('uint32', new Uint32Array(6));
     const complete = view('uint32', new Uint32Array(1));
-    graph.add(new GPUModelTensorOutput({
-      device,
-      model,
-      geometry: {sourceGrid: COMPOSITION_GRID, modelSize: [3, 2]},
-      predictions: predictions.view,
-      inputValidity: inputValidity.view,
-      predictionStatus: {complete: predictionComplete.view},
-      output: {values: restored.view, validity: validity.view, status: {complete: complete.view}}
-    }));
+    graph.add(
+      new GPUModelTensorOutput({
+        device,
+        model,
+        geometry: {sourceGrid: COMPOSITION_GRID, modelSize: [3, 2]},
+        predictions: predictions.view,
+        inputValidity: inputValidity.view,
+        predictionStatus: {complete: predictionComplete.view},
+        output: {values: restored.view, validity: validity.view, status: {complete: complete.view}}
+      })
+    );
     await fixture.run();
     expect(await readFloats(restored.buffer)).toEqual(
       evaluateCompositionOnCPU(COMPOSITION_RED, COMPOSITION_NEAR_INFRARED)

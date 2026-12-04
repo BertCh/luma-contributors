@@ -102,7 +102,11 @@ function createHarness(
       }
     }
   });
-  const writeInputs = (positionValues: Float32Array, lostCandidates: number, certificate: number) => {
+  const writeInputs = (
+    positionValues: Float32Array,
+    lostCandidates: number,
+    certificate: number
+  ) => {
     positionStorage.buffer.write(positionValues, 4 * GUARD_LENGTH);
     inputOverflow.buffer.write(new Uint32Array([lostCandidates]));
     inputComplete?.buffer.write(new Uint32Array([certificate]));
@@ -349,7 +353,10 @@ describe('GPUIslandAttachment geographic representatives', () => {
     }
   });
 
-  it.each(['scan', 'grid'] as const)('resolves a second query batch on the %s route', async nearestSearch => {
+  it.each([
+    'scan',
+    'grid'
+  ] as const)('resolves a second query batch on the %s route', async nearestSearch => {
     const device = await getWebGPUTestDevice();
     requireTestDevice(device);
     const rig = new GraphRig(device, `geographic-batches-${nearestSearch}`);
@@ -360,15 +367,22 @@ describe('GPUIslandAttachment geographic representatives', () => {
     positions[2 * 127] = positions[2 * 128] = 16;
     const scene = createEmptyIslandScene(positions);
     try {
-      const harness = createHarness(rig, scene, {
-        nearestSearch,
-        reciprocal: false,
-        spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}
-      }, rowCount);
+      const harness = createHarness(
+        rig,
+        scene,
+        {
+          nearestSearch,
+          reciprocal: false,
+          spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}
+        },
+        rowCount
+      );
       const expected = getGeographicIslandAttachments(scene);
       expect(expected.slice(-2)).toEqual([128, 127]);
       harness.run(0);
-      await harness.expectResult(expected, {uncertainCount: nearestSearch === 'grid' ? rowCount : 0});
+      await harness.expectResult(expected, {
+        uncertainCount: nearestSearch === 'grid' ? rowCount : 0
+      });
     } finally {
       rig.destroy();
     }
@@ -380,10 +394,15 @@ describe('GPUIslandAttachment geographic representatives', () => {
     const rig = new GraphRig(device, 'spherical-rank');
     const scene = createThreeRepresentativeScene([0, 80, 120, 80, 0, 62]);
     try {
-      const harness = createHarness(rig, scene, {
-        nearestSearch: 'grid',
-        spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}
-      }, 8);
+      const harness = createHarness(
+        rig,
+        scene,
+        {
+          nearestSearch: 'grid',
+          spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}
+        },
+        8
+      );
       harness.run(0);
       await harness.expectResult(getGeographicIslandAttachments(scene));
     } finally {
@@ -397,12 +416,18 @@ describe('GPUIslandAttachment geographic representatives', () => {
     const rig = new GraphRig(device, 'island-destination-context');
     const scene = createThreeRepresentativeScene([179, 0, -179, 0, 170, 0]);
     try {
-      const harness = createHarness(rig, scene, {
-        destinationContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}
-      }, 8);
+      const harness = createHarness(
+        rig,
+        scene,
+        {
+          destinationContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}
+        },
+        8
+      );
       expect(getGeographicIslandAttachments(scene)[0]).toBe(1);
       expect(harness.outputWeights.spatialContext).toMatchObject({
-        coordinateSpace: 'planar', metric: 'native'
+        coordinateSpace: 'planar',
+        metric: 'native'
       });
       harness.run(0);
       await harness.expectResult([2, ISLAND_ATTACHMENT_NONE, ISLAND_ATTACHMENT_NONE]);
@@ -417,10 +442,15 @@ describe('GPUIslandAttachment geographic representatives', () => {
     const rig = new GraphRig(device, 'truncated-island-symmetry');
     const scene = createEmptyIslandScene(Float32Array.of(0, 0, 1, 0));
     try {
-      const harness = createHarness(rig, scene, {
-        symmetricInput: true,
-        spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}
-      }, 1);
+      const harness = createHarness(
+        rig,
+        scene,
+        {
+          symmetricInput: true,
+          spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}
+        },
+        1
+      );
       expect(harness.outputWeights.information?.symmetric).toBe('unknown');
       harness.run(0);
       // The shared reference asserts CSR offsets [0, 1, 1], neighbor [1], and overflow 1.

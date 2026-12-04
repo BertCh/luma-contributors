@@ -21,7 +21,10 @@ import {
 import {getRasterBandViews, getRasterBufferBandNodes} from '../raster-band-utils';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import type {ImageHeightSurfacePlan} from './gpu-image-height-surface';
-import {createHeightControlNodes, preflightHeightControlScratch} from './image-height-control-nodes';
+import {
+  createHeightControlNodes,
+  preflightHeightControlScratch
+} from './image-height-control-nodes';
 import {
   getHeightSurfaceAnchorWGSL,
   getHeightSurfaceBandCalibrationBody,
@@ -129,7 +132,9 @@ export function createImageHeightSurfaceNodes<Parameters>(
       'depth plane': pixelCount * Float32Array.BYTES_PER_ELEMENT,
       'terrain plane and height key plane': cellBytes,
       'calibration state': HEIGHT_SURFACE_CALIBRATION_WORD_COUNT * Float32Array.BYTES_PER_ELEMENT,
-      ...(groundControls ? preflightHeightControlScratch(graph, id, groundControls, pixelCount) : {})
+      ...(groundControls
+        ? preflightHeightControlScratch(graph, id, groundControls, pixelCount)
+        : {})
     }
   );
   const depth = getHeightBandNodes(graph, `${id}-depth`, plan.depth, imageGrid);

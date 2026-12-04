@@ -315,7 +315,9 @@ it('preserves the two-dimensional pressure, velocity and receiver words', async 
   try {
     await fixture.submit();
     const result = await fixture.read();
-    const words = (values: readonly number[]) => [...new Uint32Array(Float32Array.from(values).buffer)];
+    const words = (values: readonly number[]) => [
+      ...new Uint32Array(Float32Array.from(values).buffer)
+    ];
     // Two 1/2 outgoing velocities remove 1/2 at the corner and deliver 1/4 to each
     // neighbor. The diagonal cell receives only its 1/8 source increment.
     expect(words(result.pressure)).toEqual([0x3f000000, 0x3e800000, 0x3e800000, 0x3e000000]);

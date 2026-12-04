@@ -131,12 +131,13 @@ async function withRegistration(
       getGPURasterSimilarityRegistrationParameterValues({minimumOverlapFraction})
     );
     const tileCount = namedTiles.length;
-    const refinementStatus = (maximumPyramidLevels ?? 1) > 1
-      ? {
-          converged: output('converged', 'uint32', 1),
-          iterationLimitReached: output('iteration-limit-reached', 'uint32', 1)
-        }
-      : undefined;
+    const refinementStatus =
+      (maximumPyramidLevels ?? 1) > 1
+        ? {
+            converged: output('converged', 'uint32', 1),
+            iterationLimitReached: output('iteration-limit-reached', 'uint32', 1)
+          }
+        : undefined;
     const views = {
       ...refinementStatus,
       transform: output('transform', 'float32x4', 1, 4),
@@ -463,46 +464,69 @@ it('clamps both endpoint phase bins and refuses the next bins beyond them', asyn
   }
 });
 
-
-it('recovers a large translation with rotation and scale through three Gaussian levels', {timeout: 60_000}, async () => {
+it('recovers a large translation with rotation and scale through three Gaussian levels', {
+  timeout: 60_000
+}, async () => {
   const images = makePyramidRegistrationPair();
-  const registrationGrid = {...grid, width: PYRAMID_REGISTRATION_SIZE, height: PYRAMID_REGISTRATION_SIZE};
+  const registrationGrid = {
+    ...grid,
+    width: PYRAMID_REGISTRATION_SIZE,
+    height: PYRAMID_REGISTRATION_SIZE
+  };
   const namedTiles = [{id: 'features', column: 32, row: 32, width: 64, height: 64}];
-  await withRegistration(images, registrationGrid, namedTiles, 0.4, async ({
-    run, writeMovingValidity, writeParameters
-  }) => {
-    const actual = await run();
-    expectGlobal(actual, PYRAMID_REGISTRATION_TRUTH, 0.025, 0.8);
-    expect(actual.confidence[0]).toBeGreaterThanOrEqual(0.12);
-    for (const point of [[53.5, 59.5], [72.5, 50.5], [61.5, 83.5]]) {
-      const expected = applyAffine(
-        registrationGrid.affine,
-        transformPoint(PYRAMID_REGISTRATION_TRUTH, point, PYRAMID_REGISTRATION_SIZE / 2)
+  await withRegistration(
+    images,
+    registrationGrid,
+    namedTiles,
+    0.4,
+    async ({run, writeMovingValidity, writeParameters}) => {
+      const actual = await run();
+      expectGlobal(actual, PYRAMID_REGISTRATION_TRUTH, 0.025, 0.8);
+      expect(actual.confidence[0]).toBeGreaterThanOrEqual(0.12);
+      for (const point of [
+        [53.5, 59.5],
+        [72.5, 50.5],
+        [61.5, 83.5]
+      ]) {
+        const expected = applyAffine(
+          registrationGrid.affine,
+          transformPoint(PYRAMID_REGISTRATION_TRUTH, point, PYRAMID_REGISTRATION_SIZE / 2)
+        );
+        const position = applyAffine(actual.affine, point);
+        expect(Math.abs(position[0] - expected[0])).toBeLessThan(4);
+        expect(Math.abs(position[1] - expected[1])).toBeLessThan(4);
+      }
+
+      expect(actual.tileValidity).toEqual([1]);
+      expect(actual.unresolvedCount).toEqual([0]);
+      expect(actual.tileConfidence[0]).toBeGreaterThanOrEqual(0.2);
+      const tile = measurePyramidTileOnCPU(
+        images,
+        namedTiles[0],
+        actual.transform,
+        actual.displacement
       );
-      const position = applyAffine(actual.affine, point);
-      expect(Math.abs(position[0] - expected[0])).toBeLessThan(4);
-      expect(Math.abs(position[1] - expected[1])).toBeLessThan(4);
-    }
+      expect(actual.overlap).toEqual([tile.overlap]);
+      expect(Math.abs(actual.residualError[0] - tile.residualError)).toBeLessThan(1e-4);
 
-    expect(actual.tileValidity).toEqual([1]);
-    expect(actual.unresolvedCount).toEqual([0]);
-    expect(actual.tileConfidence[0]).toBeGreaterThanOrEqual(0.2);
-    const tile = measurePyramidTileOnCPU(images, namedTiles[0], actual.transform, actual.displacement);
-    expect(actual.overlap).toEqual([tile.overlap]);
-    expect(Math.abs(actual.residualError[0] - tile.residualError)).toBeLessThan(1e-4);
-
-    writeMovingValidity(new Uint32Array(images.movingValidity.length));
-    expectUnresolved(await run(), namedTiles.length);
-    writeMovingValidity(images.movingValidity);
-    writeParameters(Float32Array.of(NaN, 0.2, 0.4));
-    expectUnresolved(await run(), namedTiles.length);
-    writeParameters(getGPURasterSimilarityRegistrationParameterValues({minimumOverlapFraction: 0.4}));
-    expect(await run()).toEqual(actual);
-  }, 3);
+      writeMovingValidity(new Uint32Array(images.movingValidity.length));
+      expectUnresolved(await run(), namedTiles.length);
+      writeMovingValidity(images.movingValidity);
+      writeParameters(Float32Array.of(NaN, 0.2, 0.4));
+      expectUnresolved(await run(), namedTiles.length);
+      writeParameters(
+        getGPURasterSimilarityRegistrationParameterValues({minimumOverlapFraction: 0.4})
+      );
+      expect(await run()).toEqual(actual);
+    },
+    3
+  );
 });
 
 for (const kind of ['wrap-global', 'coarse-noise'] as const) {
-  it(`publishes the same raw legacy words for both options on ${kind}`, {timeout: 60_000}, async () => {
+  it(`publishes the same raw legacy words for both options on ${kind}`, {
+    timeout: 60_000
+  }, async () => {
     const regression = regressions.find(candidate => candidate.kind === kind);
     if (!regression?.oracle.transform) throw new Error(`Missing legacy fixture for ${kind}`);
     const registrationGrid = {...grid, width: regression.width, height: regression.height};
@@ -541,7 +565,9 @@ for (const kind of ['wrap-global', 'coarse-noise'] as const) {
   });
 }
 
-it('retries on the input grid when checkerboard validity blanks the Gaussian level', {timeout: 60_000}, async () => {
+it('retries on the input grid when checkerboard validity blanks the Gaussian level', {
+  timeout: 60_000
+}, async () => {
   const regression = regressions.find(candidate => candidate.kind === 'checkerboard-mask');
   if (!regression) throw new Error('Missing checkerboard mask fixture');
   const registrationGrid = {...grid, width: regression.width, height: regression.height};
@@ -562,22 +588,31 @@ it('retries on the input grid when checkerboard validity blanks the Gaussian lev
   );
 });
 
-it('converges at identity despite a radiometric offset larger than the gain cap', {timeout: 60_000}, async () => {
+it('converges at identity despite a radiometric offset larger than the gain cap', {
+  timeout: 60_000
+}, async () => {
   const regression = regressions.find(candidate => candidate.kind === 'checkerboard-mask');
   if (!regression) throw new Error('Missing textured fixture');
   const {reference} = makeRegressionPair(regression);
   const maximum = reference.reduce((largest, value) => Math.max(largest, value), 0);
-  const centered = reference.map(value => 2 * value / maximum - 1);
+  const centered = reference.map(value => (2 * value) / maximum - 1);
   const images = {
     reference: centered,
     moving: centered.map(value => value + 100),
     movingValidity: new Uint32Array(centered.length).fill(1)
   };
   const registrationGrid = {...grid, width: regression.width, height: regression.height};
-  await withRegistration(images, registrationGrid, regression.tiles, 0.5, async ({run}) => {
-    const actual = await run();
-    expectGlobal(actual, [1, 0, 0, 0], 0.001, 0.125);
-    expect(actual.converged).toEqual([1]);
-    expect(actual.iterationLimitReached).toEqual([0]);
-  }, 2);
+  await withRegistration(
+    images,
+    registrationGrid,
+    regression.tiles,
+    0.5,
+    async ({run}) => {
+      const actual = await run();
+      expectGlobal(actual, [1, 0, 0, 0], 0.001, 0.125);
+      expect(actual.converged).toEqual([1]);
+      expect(actual.iterationLimitReached).toEqual([0]);
+    },
+    2
+  );
 });

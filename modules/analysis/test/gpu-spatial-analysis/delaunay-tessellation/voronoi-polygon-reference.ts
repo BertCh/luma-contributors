@@ -43,11 +43,13 @@ export function clipVoronoiReference(
   bounds: VoronoiBounds
 ): Map<number, VoronoiPoint[]> {
   const [minimumX, minimumY, maximumX, maximumY] = bounds;
-  const unique = sites.map((point, row) => ({
-    point,
-    row,
-    owner: sites.findIndex(other => point[0] === other[0] && point[1] === other[1])
-  })).filter(site => site.row === site.owner);
+  const unique = sites
+    .map((point, row) => ({
+      point,
+      row,
+      owner: sites.findIndex(other => point[0] === other[0] && point[1] === other[1])
+    }))
+    .filter(site => site.row === site.owner);
   const cells = new Map<number, VoronoiPoint[]>();
   for (const site of unique) {
     let ring: VoronoiPoint[] = [

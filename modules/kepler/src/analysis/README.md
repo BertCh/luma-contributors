@@ -59,6 +59,30 @@ using multi-chunk inputs. The router reports this limitation instead of concaten
 saved selection revision and a `mask` already intersected with input validity. Externally supplied spatial
 weights require both a matching weights revision and the dataset revision to which they belong.
 
+## Catalog GeoJSON and GeoArrow ingress
+
+`parseCatalogFeatureCollection(text)` synchronously normalizes a GeoJSON FeatureCollection, a single
+Feature, or a bare geometry into a FeatureCollection. It uses the loaders.gl GeoJSON parser in raw
+`geojson-table` mode to retain feature IDs, properties, null geometries, and raw ordinates including
+Z in source order. The loaders.gl JSON parser supplies the original syntax error when the GeoJSON
+loader returns an empty table for invalid syntax. Each binding controls the geometry families and
+coordinate systems it accepts and applies its projection where needed. Feature and vertex budgets
+apply when the binding admits the input.
+
+GPU catalog bindings pack points, lines, and polygons via native GeoArrow MultiPoint,
+MultiLineString, and MultiPolygon columns using the shared geospatial port adapter. The descriptor
+readers require physical XY in every chunk, a physical layout that matches any declared layout, and
+planar or undeclared edges. They return interleaved Float32 XY and nested Uint32 offsets in logical
+row order. Each offset level indexes the next level, with the deepest indexing vertices. The
+signed 32-bit Arrow List offset range applies. Null and empty rows repeat the feature offset, and
+the MultiPoint reader skips empty point members. Bindings that filter features keep a mapping from
+packed rows to original catalog indices.
+
+The packers check that projected XY has a finite Float32 representation before building the catalog
+columns. When reading a descriptor, Kepler requests `precision: 'reject-loss'` to diagnose the first
+position that would round in the supplied frame, with its original XY in the message. The shared
+adapter defaults to `precision: 'allow-loss'` and reports rounding counters.
+
 ## Point weights and projected coordinates
 
 `spatial-rate-points` records `{events, populations, weights, scale, islandPolicy}`. Rates, point hot

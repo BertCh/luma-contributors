@@ -19,7 +19,11 @@ export function horizontalTrack(
 }
 
 function stationaryTrack(coordinate: number, times: number[], height = 0): ClosestApproachTrack {
-  return horizontalTrack(times.map(() => coordinate), times, height);
+  return horizontalTrack(
+    times.map(() => coordinate),
+    times,
+    height
+  );
 }
 
 const longClock = 2 ** 25;
@@ -64,7 +68,13 @@ export const clockIntervalFixtures: EncounterFixture[] = [
       name: `07 staggered translation ${height} at radius ${radius}`,
       tracks: [
         stationaryTrack(0, [1, 2], height),
-        {positions: [[0, height], [0, height + 2]], times: [0, 4]}
+        {
+          positions: [
+            [0, height],
+            [0, height + 2]
+          ],
+          times: [0, 4]
+        }
       ] as EncounterFixture['tracks'],
       radius
     }))
@@ -72,8 +82,20 @@ export const clockIntervalFixtures: EncounterFixture[] = [
   {
     name: '16 retains the interpolated offset when overlap starts a quarter into a wide diagonal',
     tracks: [
-      {positions: [[0, 2], [0, 4]], times: [2 ** 25, 2 ** 27]},
-      {positions: [[2 ** 26, 2 ** 26], [-(2 ** 26), -(2 ** 26)]], times: [0, 2 ** 27]}
+      {
+        positions: [
+          [0, 2],
+          [0, 4]
+        ],
+        times: [2 ** 25, 2 ** 27]
+      },
+      {
+        positions: [
+          [2 ** 26, 2 ** 26],
+          [-(2 ** 26), -(2 ** 26)]
+        ],
+        times: [0, 2 ** 27]
+      }
     ],
     radius: 2
   }
@@ -94,7 +116,11 @@ export const circleIntervalFixtures: EncounterFixture[] = [
   ...[1, -1].map(direction => ({
     name: `04 preserves half the span at the radius, direction ${direction}`,
     tracks: [
-      horizontalTrack([direction * smallMotion, -direction * smallMotion], [0, 2 ** 105], translatedHeight),
+      horizontalTrack(
+        [direction * smallMotion, -direction * smallMotion],
+        [0, 2 ** 105],
+        translatedHeight
+      ),
       stationaryTrack(1, [0, 2 ** 105], translatedHeight)
     ] as EncounterFixture['tracks'],
     radius: 1
@@ -118,7 +144,13 @@ export const circleIntervalFixtures: EncounterFixture[] = [
   {
     name: '08 retains a tiny perpendicular offset on a diagonal crossing',
     tracks: [
-      {positions: [[2 ** 100, 2 ** 100], [-(2 ** 100), -(2 ** 100)]], times: [0, 2 ** 101]},
+      {
+        positions: [
+          [2 ** 100, 2 ** 100],
+          [-(2 ** 100), -(2 ** 100)]
+        ],
+        times: [0, 2 ** 101]
+      },
       stationaryTrack(0, [0, 2 ** 101], shortRadius / 2)
     ],
     radius: shortRadius
@@ -134,17 +166,20 @@ export const circleIntervalFixtures: EncounterFixture[] = [
   ...[0, 4 * 2 ** -120].map(height => ({
     name: `09 wide diagonal with stationary offset ${height}`,
     tracks: [
-      {positions: [[2 ** 120, 2 ** 120], [-(2 ** 120), -(2 ** 120)]], times: [0, 2 ** 121]},
+      {
+        positions: [
+          [2 ** 120, 2 ** 120],
+          [-(2 ** 120), -(2 ** 120)]
+        ],
+        times: [0, 2 ** 121]
+      },
       stationaryTrack(0, [0, 2 ** 121], height)
     ] as EncounterFixture['tracks'],
     radius: 2 ** -120
   })),
   {
     name: '11 recovers a two-tick crossing when displacement exceeds float32',
-    tracks: [
-      horizontalTrack([2 ** 127, -(2 ** 127)], [0, 256]),
-      stationaryTrack(0, [0, 256])
-    ],
+    tracks: [horizontalTrack([2 ** 127, -(2 ** 127)], [0, 256]), stationaryTrack(0, [0, 256])],
     radius: 2 ** 120
   },
   ...[1, 2].map(height => ({
@@ -157,17 +192,17 @@ export const circleIntervalFixtures: EncounterFixture[] = [
   })),
   {
     name: '13 clips the exit at the end of a long segment',
-    tracks: [
-      horizontalTrack([8192, 0.5], [0, 8191.5]),
-      stationaryTrack(0, [0, 8191.5])
-    ],
+    tracks: [horizontalTrack([8192, 0.5], [0, 8191.5]), stationaryTrack(0, [0, 8191.5])],
     radius: 1
   },
   ...[1, Math.fround(Math.SQRT2), 2].map(radius => ({
     name: `14 wide diagonal with a four-unit endpoint offset at radius ${radius}`,
     tracks: [
       {
-        positions: [[diagonalExtent, diagonalExtent], [-diagonalExtent, -diagonalExtent + 4]],
+        positions: [
+          [diagonalExtent, diagonalExtent],
+          [-diagonalExtent, -diagonalExtent + 4]
+        ],
         times: [0, 2 * diagonalExtent]
       },
       stationaryTrack(0, [0, 2 * diagonalExtent])
@@ -177,9 +212,18 @@ export const circleIntervalFixtures: EncounterFixture[] = [
   ...[2, 3].map(radius => ({
     name: `15 moving partner offsets the diagonal at radius ${radius}`,
     tracks: [
-      {positions: [[0, 2], [0, 4]], times: [0, 2 * diagonalExtent]},
       {
-        positions: [[diagonalExtent, diagonalExtent], [-diagonalExtent, -diagonalExtent]],
+        positions: [
+          [0, 2],
+          [0, 4]
+        ],
+        times: [0, 2 * diagonalExtent]
+      },
+      {
+        positions: [
+          [diagonalExtent, diagonalExtent],
+          [-diagonalExtent, -diagonalExtent]
+        ],
         times: [0, 2 * diagonalExtent]
       }
     ] as EncounterFixture['tracks'],
@@ -196,7 +240,12 @@ export const recursionIntervalFixtures = [
   ...[1, 2].map(radius => ({
     name: `12 recursion at radius ${radius} for a long pass at height two`,
     track: {
-      positions: [[0, 0], [0, 2], [8192, 2], [-8192, 2]],
+      positions: [
+        [0, 0],
+        [0, 2],
+        [8192, 2],
+        [-8192, 2]
+      ],
       times: [0, 2, 8194, 24578]
     } as ClosestApproachTrack,
     radius
@@ -215,6 +264,43 @@ export const recursionIntervalFixtures = [
   }))
 ];
 
+const recursionClippingExtent = 2 ** 80;
+export const recursionWidthClipFixtures = [
+  {
+    name: 'return ends before the chord centre',
+    track: horizontalTrack(
+      [0, recursionClippingExtent, 0.5],
+      [0, recursionClippingExtent, 2 * recursionClippingExtent]
+    ),
+    radius: 1,
+    expectedResidence: 1.5
+  },
+  {
+    name: 'return ends beyond the chord centre',
+    track: horizontalTrack(
+      [0, recursionClippingExtent, -0.5],
+      [0, recursionClippingExtent, 2 * recursionClippingExtent]
+    ),
+    radius: 1,
+    expectedResidence: 2.5
+  },
+  {
+    name: 'diagonal return retains its perpendicular offset at the end',
+    track: {
+      positions: [
+        [0, 0],
+        [recursionClippingExtent, recursionClippingExtent],
+        [0, 0.5]
+      ],
+      times: [0, recursionClippingExtent, 2 * recursionClippingExtent]
+    } satisfies ClosestApproachTrack,
+    radius: 1,
+    // Outgoing speed sqrt(2). On return the endpoint has along and perpendicular magnitudes
+    // 1/sqrt(8), so its time inside is (sqrt(7/8) - 1/sqrt(8)) / sqrt(2).
+    expectedResidence: Math.SQRT1_2 + (Math.sqrt(7) - 1) / 4
+  }
+];
+
 export const scaledOverlapClockFixture: EncounterFixture = {
   name: '19 uses the actual overlap boundary after a change of time units',
   tracks: [
@@ -228,7 +314,13 @@ export const rescaledNearMissFixture: EncounterFixture = {
   name: '07 rejects a staggered near miss below the former coordinate floor',
   tracks: [
     stationaryTrack(0, [1, 2], 1024),
-    {positions: [[0, 1024], [0, 1024 + 2 ** -13]], times: [0, 4]}
+    {
+      positions: [
+        [0, 1024],
+        [0, 1024 + 2 ** -13]
+      ],
+      times: [0, 4]
+    }
   ],
   radius: 2 ** -16
 };
@@ -250,8 +342,13 @@ const longDuration = 2 ** 24;
 export const tiedEntryPrecisionFixture: EncounterFixture = {
   name: 'sum the long hit and two one-tick hits at the same published entry time',
   tracks: [
-    stationaryTrack(0, [0, tiedEntryBase, tiedEntryBase + longDuration,
-      tiedEntryBase + longDuration + 1, tiedEntryBase + longDuration + 2]),
+    stationaryTrack(0, [
+      0,
+      tiedEntryBase,
+      tiedEntryBase + longDuration,
+      tiedEntryBase + longDuration + 1,
+      tiedEntryBase + longDuration + 2
+    ]),
     stationaryTrack(0, [tiedEntryBase, tiedEntryBase + longDuration + 2])
   ],
   radius: 1
@@ -261,7 +358,13 @@ export const wideEndpointResidualFixture: EncounterFixture = {
   name: 'reject a tangent outside the overlap whose endpoint residual spans more than 512 bits',
   tracks: [
     stationaryTrack(0, [1, 2]),
-    {positions: [[2 ** 120, 0], [2 ** 120, 2 ** -100]], times: [0, 2 ** 100]}
+    {
+      positions: [
+        [2 ** 120, 0],
+        [2 ** 120, 2 ** -100]
+      ],
+      times: [0, 2 ** 100]
+    }
   ],
   radius: 2 ** 120
 };

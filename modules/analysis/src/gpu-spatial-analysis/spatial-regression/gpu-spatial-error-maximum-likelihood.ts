@@ -1433,9 +1433,11 @@ function getFilteredSolveBodyWGSL(
   var filtered: array<f32, ${p}>;
   var errorSumOfSquares = getGramValue(K + 1u, K + 1u, ${solveParameter});
   for (var row = 0u; row < P; row++) {
-    filtered[row] = rhs[row] / scale[row];${retainProfileCorrection
-      ? '\n    workspace[workspaceOffset + W_PROFILE_CORRECTION + row] = filtered[row];'
-      : ''}
+    filtered[row] = rhs[row] / scale[row];${
+      retainProfileCorrection
+        ? '\n    workspace[workspaceOffset + W_PROFILE_CORRECTION + row] = filtered[row];'
+        : ''
+    }
     errorSumOfSquares -= 2.0 * filtered[row] * getGramValue(row, K + 1u, ${solveParameter});
     for (var column = 0u; column < P; column++) {
       errorSumOfSquares += filtered[row] * (rhs[column] / scale[column]) * getGramValue(row, column, ${solveParameter});

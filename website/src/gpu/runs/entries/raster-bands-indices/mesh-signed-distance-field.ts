@@ -27,22 +27,92 @@ export default defineOperationRun({
     const low = -0.25;
     const high = 0.25;
     const positions = Float32Array.of(
-      left, top, low, right, top, low, right, bottom, low, left, bottom, low,
-      left, top, high, right, top, high, right, bottom, high, left, bottom, high
+      left,
+      top,
+      low,
+      right,
+      top,
+      low,
+      right,
+      bottom,
+      low,
+      left,
+      bottom,
+      low,
+      left,
+      top,
+      high,
+      right,
+      top,
+      high,
+      right,
+      bottom,
+      high,
+      left,
+      bottom,
+      high
     );
     // Outward-facing triangles from the open-cube fixture, with the +z face omitted.
     const triangles = Uint32Array.of(
-      0, 2, 1, 0, 3, 2, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5,
-      2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7
+      0,
+      2,
+      1,
+      0,
+      3,
+      2,
+      0,
+      1,
+      5,
+      0,
+      5,
+      4,
+      1,
+      2,
+      6,
+      1,
+      6,
+      5,
+      2,
+      3,
+      7,
+      2,
+      7,
+      6,
+      3,
+      0,
+      4,
+      3,
+      4,
+      7
     );
     // Mesh coordinates increase down the slice. Convert the projected outline to drawing y.
     const upperY = world.height - top;
     const lowerY = world.height - bottom;
     const outline = Float32Array.of(
-      left, upperY, right, upperY, right, upperY, right, lowerY,
-      right, lowerY, left, lowerY, left, lowerY, left, upperY
+      left,
+      upperY,
+      right,
+      upperY,
+      right,
+      upperY,
+      right,
+      lowerY,
+      right,
+      lowerY,
+      left,
+      lowerY,
+      left,
+      lowerY,
+      left,
+      upperY
     );
-    return {world, bounds: [0, 0, world.width, world.height] as const, positions, triangles, outline};
+    return {
+      world,
+      bounds: [0, 0, world.width, world.height] as const,
+      positions,
+      triangles,
+      outline
+    };
   },
   build(builder, inputs) {
     const cellCount = COLUMNS * ROWS;
@@ -97,7 +167,13 @@ export default defineOperationRun({
     hint: 'probe mesh distance',
     rest: [0.58, 0.55],
     resolve(pointer, {inputs, outputs, peek}) {
-      const {column, row, index} = getRasterCell(COLUMNS, ROWS, inputs.bounds, pointer.x, pointer.y);
+      const {column, row, index} = getRasterCell(
+        COLUMNS,
+        ROWS,
+        inputs.bounds,
+        pointer.x,
+        pointer.y
+      );
       const at = getRasterCellCenter(COLUMNS, ROWS, inputs.bounds, column, row);
       const signed = peek(outputs.distances)?.[index];
       const unsigned = peek(outputs.unsignedDistances)?.[index];

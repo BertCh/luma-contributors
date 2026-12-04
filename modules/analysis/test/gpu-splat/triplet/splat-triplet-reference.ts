@@ -8,8 +8,19 @@ export type Quaternion = readonly [number, number, number, number];
 export type Matrix = readonly [Point, Point, Point];
 
 const ZERO: Point = [0, 0, 0];
-const AXES: Matrix = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-const COVARIANCE_INDICES = [[0, 0], [0, 1], [0, 2], [1, 1], [1, 2], [2, 2]] as const;
+const AXES: Matrix = [
+  [1, 0, 0],
+  [0, 1, 0],
+  [0, 0, 1]
+];
+const COVARIANCE_INDICES = [
+  [0, 0],
+  [0, 1],
+  [0, 2],
+  [1, 1],
+  [1, 2],
+  [2, 2]
+] as const;
 
 function cross(first: Point, second: Point): Point {
   return [
@@ -90,10 +101,11 @@ function isPackedCovarianceUsable(covariance: Float32Array): boolean {
     return word >>> 31 ? -magnitude : magnitude;
   });
   const minors = [xx * yy - xy * xy, xx * zz - xz * xz, yy * zz - yz * yz];
-  const determinant = xx * yy * zz + 2n * xy * xz * yz
-    - xx * yz * yz - yy * xz * xz - zz * xy * xy;
-  return [xx, yy, zz, ...minors, determinant].every(value => value >= 0n)
-    && minors.some(value => value > 0n);
+  const determinant = xx * yy * zz + 2n * xy * xz * yz - xx * yz * yz - yy * xz * xz - zz * xy * xy;
+  return (
+    [xx, yy, zz, ...minors, determinant].every(value => value >= 0n) &&
+    minors.some(value => value > 0n)
+  );
 }
 
 /** Classifies float32 point differences and checks the covariance after packing. */
@@ -119,8 +131,10 @@ export function reconstructTripletOnCPU(points: Triplet, included = true) {
     secondEdge[1] - projection * firstEdge[1],
     secondEdge[2] - projection * firstEdge[2]
   ];
-  const covariance = Float32Array.from(COVARIANCE_INDICES, ([row, column]) =>
-    firstEdge[row] * firstEdge[column] + perpendicular[row] * perpendicular[column]
+  const covariance = Float32Array.from(
+    COVARIANCE_INDICES,
+    ([row, column]) =>
+      firstEdge[row] * firstEdge[column] + perpendicular[row] * perpendicular[column]
   );
   if (!isPackedCovarianceUsable(covariance)) return {...empty, invalid: 1};
   return {...empty, centre, covariance: Array.from(covariance), normal, validity: 1};

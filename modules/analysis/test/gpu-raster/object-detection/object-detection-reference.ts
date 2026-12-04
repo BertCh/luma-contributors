@@ -443,8 +443,7 @@ export function selectDetectionsOnCPU(
     return {detections: [], invalidCount: 0};
 
   const originShift = pixelInterpretation === 'point' ? 0.5 : 0;
-  const clip = (coordinate: number) =>
-    round(round(Math.min(1, Math.max(0, coordinate)) * size) - originShift);
+  const clip = (coordinate: number) => Math.min(1, Math.max(0, coordinate));
   let invalidCount = 0;
   const packedLogits = logits.map(row => row.map(round));
   const usableLogits = packedLogits.map(row => row.every(Number.isFinite));
@@ -455,15 +454,15 @@ export function selectDetectionsOnCPU(
       invalidCount++;
       return undefined;
     }
-    const columns = [
-      clip(round(centerX - round(width / 2))),
-      clip(round(centerX + round(width / 2)))
-    ];
-    const rows = [
-      clip(round(centerY - round(height / 2))),
-      clip(round(centerY + round(height / 2)))
-    ];
-    if (columns[0] >= columns[1] || rows[0] >= rows[1]) return undefined;
+    const left = clip(round(centerX - round(width / 2)));
+    const right = clip(round(centerX + round(width / 2)));
+    const top = clip(round(centerY - round(height / 2)));
+    const bottom = clip(round(centerY + round(height / 2)));
+    if (left >= right || top >= bottom) return undefined;
+    const pixelBox = [left, top, right, bottom].map(edge => round(edge * size));
+    const [pixelLeft, pixelTop, pixelRight, pixelBottom] = pixelBox;
+    const columns = [round(pixelLeft - originShift), round(pixelRight - originShift)];
+    const rows = [round(pixelTop - originShift), round(pixelBottom - originShift)];
     // Enumerate all four corners independently of the shader's interval extrema.
     const corners = columns.flatMap(column =>
       rows.map(row => [
@@ -483,7 +482,7 @@ export function selectDetectionsOnCPU(
       invalidCount++;
       return undefined;
     }
-    return bounds;
+    return {bounds, pixelBox};
   });
   const ranked = packedLogits.flatMap((row, queryId) =>
     usableLogits[queryId]
@@ -499,11 +498,49 @@ export function selectDetectionsOnCPU(
       second.score - first.score || first.queryId - second.queryId || first.classId - second.classId
   );
   const detections = ranked.slice(0, boxes.length).flatMap(detection => {
-    const bounds = boundsByQuery[detection.queryId];
-    return bounds && detection.score > packedThreshold ? [{...detection, bounds}] : [];
+    const coordinates = boundsByQuery[detection.queryId];
+    return coordinates && detection.score > packedThreshold ? [{...detection, ...coordinates}] : [];
   });
   return {detections, invalidCount};
 }
+
+// Its normalized right edge is 2^-35. Both shifted X coordinates round to -0.5.
+export const THIN_POINT_DETECTION_FIXTURE = {
+  size: 384,
+  rawBoxes: [[-(2 ** -11) + 2 ** -35, 0.5, 2 ** -10, 0.5]],
+  identityAffine: [1, 0, 0, 0, 1, 0] as const,
+  rotatedAffine: [2, 1, 10, 1, -2, 20] as const,
+  pixelBox: [0, 96, 3 * 2 ** -28, 288],
+  worldBox: [104.5, -555.5, 296.5, -171.5]
+};
+
+// Original tile (2, 1) and translated affine from TinyCLIP's grounding fixture.
+// Query 2 crosses the left edge, query 1 is entirely outside, and query 2 ranks twice.
+export const DETECTOR_GROUNDING_FIXTURE = {
+  size: 4,
+  affine: [2, 1, 500005, 1, -3, 1999999] as const,
+  rawBoxes: [
+    [0.625, 0.25, 0.25, 0.5],
+    [2, 0.25, 0.25, 0.5],
+    [0, 0.25, 0.5, 0.5],
+    [0.5, 0.75, 0.5, 0.5],
+    [0.5, 0.5, 0.25, 0.25],
+    [0.5, 0.5, 0.25, 0.25]
+  ],
+  logits: [
+    [0, 3],
+    [8, -8],
+    [5, 2],
+    [1, -8],
+    [0, -8],
+    [-8, -8]
+  ],
+  capacity: 3,
+  leftBox: [0, 0, 1, 2],
+  rightBox: [2, 0, 3, 2],
+  leftWorld: [500005, 1999993, 500009, 2000000],
+  rightWorld: [500009, 1999995, 500013, 2000002]
+};
 
 export const DEFORMABLE_FIXTURE = {
   values: [

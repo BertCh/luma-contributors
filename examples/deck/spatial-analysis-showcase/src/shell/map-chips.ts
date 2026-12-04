@@ -86,7 +86,7 @@ export class MapChips {
       this.statusChips.set(key, chip);
       this.element.append(chip);
     }
-    chip.dataset.tone = tone;
+    chip.dataset['tone'] = tone;
     chip.textContent = text;
   }
 

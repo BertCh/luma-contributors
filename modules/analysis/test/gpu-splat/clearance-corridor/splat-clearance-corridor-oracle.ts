@@ -27,7 +27,10 @@ export function float32Vector(vector: Vector3): Vector3 {
   return [Math.fround(vector[0]), Math.fround(vector[1]), Math.fround(vector[2])];
 }
 
-function getConfidenceEllipsoid(source: SplatEllipsoid, sigma: number): Ellipsoid | null | undefined {
+function getConfidenceEllipsoid(
+  source: SplatEllipsoid,
+  sigma: number
+): Ellipsoid | null | undefined {
   if (source.mask === 0) return undefined;
   const shape = roundEllipsoid(source);
   const opacity = Math.fround(source.opacity ?? 1);
@@ -36,7 +39,8 @@ function getConfidenceEllipsoid(source: SplatEllipsoid, sigma: number): Ellipsoi
     shape.radii.every(radius => Number.isFinite(radius) && radius > 0) &&
     shape.rotation.every(Number.isFinite) &&
     shape.rotation.some(value => value !== 0) &&
-    opacity >= 0 && opacity <= 1;
+    opacity >= 0 &&
+    opacity <= 1;
   if (!shapeValid) return null;
   const [first, second, third] = shape.radii.map(radius => radius * sigma);
   return {...shape, radii: [first, second, third]};
@@ -62,7 +66,11 @@ function checkPair(sphere: Ellipsoid, obstacle: Ellipsoid): 'clear' | 'blocked' 
   const radii = [sphere.radii[0], ...obstacle.radii];
   const smallest = Math.min(...radii);
   const largest = Math.max(...radii);
-  if (smallest < MINIMUM_NORMAL_FLOAT32 || largest > MAXIMUM_FLOAT32 || smallest < largest / 65536) {
+  if (
+    smallest < MINIMUM_NORMAL_FLOAT32 ||
+    largest > MAXIMUM_FLOAT32 ||
+    smallest < largest / 65536
+  ) {
     return 'unresolved';
   }
 
@@ -94,14 +102,22 @@ export function referenceSphere(
   splats: readonly SplatEllipsoid[],
   sigmaLevel: number
 ): SphereEvidence {
-  return checkSphere(center, radius, splats.map(splat => getConfidenceEllipsoid(splat, Math.fround(sigmaLevel))));
+  return checkSphere(
+    center,
+    radius,
+    splats.map(splat => getConfidenceEllipsoid(splat, Math.fround(sigmaLevel)))
+  );
 }
 
 /** Exhaustive contact checks on guarded probes built from independent float64 endpoint distances. */
 export function referenceCorridor(
   path: readonly Vector3[],
   splats: readonly SplatEllipsoid[],
-  {sigmaLevel, minimumClearance, maximumClearance}: {
+  {
+    sigmaLevel,
+    minimumClearance,
+    maximumClearance
+  }: {
     sigmaLevel: number;
     minimumClearance: number;
     maximumClearance: number;
@@ -113,14 +129,26 @@ export function referenceCorridor(
   const maximum = Math.fround(maximumClearance);
   const sigma = Math.fround(sigmaLevel);
   const scene = splats.map(source => getConfidenceEllipsoid(source, sigma));
-  const settingsValid = sigma >= 1 / 256 && sigma <= 16 && minimum >= 2 ** -14 &&
-    maximum >= minimum && maximum <= 65536;
-  const levels = [minimum, (3 * minimum + maximum) / 4, (minimum + maximum) / 2,
-    (minimum + 3 * maximum) / 4, maximum].map(Math.fround);
+  const settingsValid =
+    sigma >= 1 / 256 &&
+    sigma <= 16 &&
+    minimum >= 2 ** -14 &&
+    maximum >= minimum &&
+    maximum <= 65536;
+  const levels = [
+    minimum,
+    (3 * minimum + maximum) / 4,
+    (minimum + maximum) / 2,
+    (minimum + 3 * maximum) / 4,
+    maximum
+  ].map(Math.fround);
   const sections = waypoints.slice(1).map((finish, index) => {
     const start = waypoints[index];
-    const center = float32Vector([(start[0] + finish[0]) / 2, (start[1] + finish[1]) / 2,
-      (start[2] + finish[2]) / 2]);
+    const center = float32Vector([
+      (start[0] + finish[0]) / 2,
+      (start[1] + finish[1]) / 2,
+      (start[2] + finish[2]) / 2
+    ]);
     if (!settingsValid || !validWaypoints[index] || !validWaypoints[index + 1]) {
       return {code: 3, obstacleId: MISSING_ROW, center, clearance: NaN, radius: NaN};
     }
@@ -149,12 +177,18 @@ export function referenceCorridor(
     count: firstStop < 0 ? sections.length : firstStop,
     complete: Number(firstStop < 0),
     firstStop: firstStop < 0 ? MISSING_ROW : firstStop,
-    invalidCount: validWaypoints.filter(valid => !valid).length + scene.filter(row => row === null).length,
+    invalidCount:
+      validWaypoints.filter(valid => !valid).length + scene.filter(row => row === null).length,
     unresolvedCount: sections.filter(section => section.code === 3).length
   };
 }
 
-export const STRAIGHT_PATH: readonly Vector3[] = [[0, 0, 0], [2, 0, 0], [4, 0, 0], [6, 0, 0]];
+export const STRAIGHT_PATH: readonly Vector3[] = [
+  [0, 0, 0],
+  [2, 0, 0],
+  [4, 0, 0],
+  [6, 0, 0]
+];
 export const STRAIGHT_SCENE: readonly SplatEllipsoid[] = [
   {...ellipsoid([1, 0, 0], [1, 1, 1]), mask: 0},
   ellipsoid([1, 0, 1.92], [0.26, 0.12, 0.13], axisRotation([0, 1, 0], Math.PI / 2)),
@@ -162,7 +196,12 @@ export const STRAIGHT_SCENE: readonly SplatEllipsoid[] = [
 ];
 export const STRAIGHT_SETTINGS = {sigmaLevel: 1, minimumClearance: 0.25, maximumClearance: 1.25};
 
-export const TURNING_PATH: readonly Vector3[] = [[0, 0, 0], [2, 0, 0], [2, 2, 0], [2, 2, 2]];
+export const TURNING_PATH: readonly Vector3[] = [
+  [0, 0, 0],
+  [2, 0, 0],
+  [2, 2, 0],
+  [2, 2, 2]
+];
 export const TURNING_SCENE: readonly SplatEllipsoid[] = [
   {...ellipsoid([NaN, 0, 0], [1, 1, 1]), mask: 0},
   ellipsoid([2, 1, 0], [0.125, 0.125, 0.125]),
@@ -170,10 +209,24 @@ export const TURNING_SCENE: readonly SplatEllipsoid[] = [
 ];
 export const TURNING_SETTINGS = {sigmaLevel: 1, minimumClearance: 0.25, maximumClearance: 0.5};
 
-export const COINCIDENT_PATH: readonly Vector3[] = [[0, 0, 0], [0, 0, 0]];
-export const OBLIQUE_PATH: readonly Vector3[] = [[0, 0, 0], [2, 2, 0]];
-export const QUARTER_METER_SETTINGS = {sigmaLevel: 1, minimumClearance: 0.25, maximumClearance: 0.25};
-export const ROTATED_OBSTACLE = ellipsoid([1, 1, 0], [1.2, 0.1, 0.1], axisRotation([0, 0, 1], Math.PI / 4));
+export const COINCIDENT_PATH: readonly Vector3[] = [
+  [0, 0, 0],
+  [0, 0, 0]
+];
+export const OBLIQUE_PATH: readonly Vector3[] = [
+  [0, 0, 0],
+  [2, 2, 0]
+];
+export const QUARTER_METER_SETTINGS = {
+  sigmaLevel: 1,
+  minimumClearance: 0.25,
+  maximumClearance: 0.25
+};
+export const ROTATED_OBSTACLE = ellipsoid(
+  [1, 1, 0],
+  [1.2, 0.1, 0.1],
+  axisRotation([0, 0, 1], Math.PI / 4)
+);
 export const RATIO_SETTINGS = {sigmaLevel: 1, minimumClearance: 256, maximumClearance: 256};
 export const RATIO_OBSTACLE = ellipsoid([512, 0, 0], [1 / 256, 1 / 256, 1 / 256]);
 export const SCORE_SETTINGS = {sigmaLevel: 1, minimumClearance: 1, maximumClearance: 1};

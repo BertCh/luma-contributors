@@ -37,7 +37,10 @@ export function enumeratePourPointSnaps(input: PourPointSnapCase) {
   for (const outlet of pourPoints) {
     const candidates: {cell: number; accumulation: number; distance: number}[] = [];
     const source = centers[outlet];
-    if (source && (input.accumulationConverged === undefined || input.accumulationConverged === 1)) {
+    if (
+      source &&
+      (input.accumulationConverged === undefined || input.accumulationConverged === 1)
+    ) {
       for (const [cell, center] of centers.entries()) {
         const value = accumulation[cell];
         const score = value * scale + offset;
@@ -82,7 +85,10 @@ type BoundaryCase = {
   unresolvedCount: number;
 };
 
-const TWO_CELL_OUTLET: Pick<PourPointSnapCase, 'grid' | 'searchDistance' | 'pourPoints' | 'pourPointIds'> = {
+const TWO_CELL_OUTLET: Pick<
+  PourPointSnapCase,
+  'grid' | 'searchDistance' | 'pourPoints' | 'pourPointIds'
+> = {
   grid: {width: 2, height: 1, affine: [1, 0, 0, 0, 1, 0], pixelInterpretation: 'area'},
   searchDistance: 1,
   pourPoints: Uint32Array.of(0),

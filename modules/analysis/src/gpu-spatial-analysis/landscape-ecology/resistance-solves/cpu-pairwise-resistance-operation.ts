@@ -88,7 +88,11 @@ function getPairwiseShape(
     tolerance,
     PAIRWISE_RESISTANCE_MAXIMUM_ITERATION_WORK
   );
-  validateRequirement(id, options.tolerance < 1, 'tolerance must be less than 1 for unit injection');
+  validateRequirement(
+    id,
+    options.tolerance < 1,
+    'tolerance must be less than 1 for unit injection'
+  );
   const pairCount = (focalCount * (focalCount - 1)) / 2;
   validateMaximumCount(
     id,

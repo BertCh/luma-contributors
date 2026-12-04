@@ -37,7 +37,10 @@ import {store} from './app-store';
 import {scheduleRecoveryCheckpoint} from './recovery';
 import {getSampleMapProvenance, SAMPLE_MAP_METADATA_KEY} from './sample-map-provenance';
 import {getActiveRuntime} from './native-config';
-import {publishKeplerGeoParquetUpload, resolveKeplerGeoParquetGeometryRole} from './geoparquet-upload';
+import {
+  publishKeplerGeoParquetUpload,
+  resolveKeplerGeoParquetGeometryRole
+} from './geoparquet-upload';
 
 /**
  * The globe basemap's resident tiles are painter-ordered (no depth), so they must draw right after
@@ -422,25 +425,32 @@ async function publishSourceNow(
   const uploadStartMilliseconds = performance.now();
   const uploadBytesBefore = activeRuntime.uploadBytes ?? 0;
   const isCurrent = () => appState.runtime === activeRuntime && candidate.isCurrent();
-  const importSource = ({table}: Pick<SourceCandidate, 'table'>) => activeRuntime.session.importArrowDataset({
-    id: nativeReplacement?.datasetId ?? createPublicationId(activeRuntime),
-    table,
-    normalization,
-    metadata: {
-      ...(candidate.analysisResult
-        ? {[ANALYSIS_RESULT_METADATA_KEY]: getAnalysisResultMetadata(candidate.analysisResult)}
-        : {}),
-      ...(candidate.cellIndex ? {[CELL_INDEX_METADATA_KEY]: candidate.cellIndex} : {}),
-      ...(nativeReplacement?.nativeConfig?.sampleMap
-        ? {[SAMPLE_MAP_METADATA_KEY]: nativeReplacement.nativeConfig.sampleMap}
-        : {})
-    }
-  });
-  const dataset = candidate.parquetSource && geometryColumn && !tripOptions && !h3Column && !coordinates
-    ? await publishKeplerGeoParquetUpload(
-        activeRuntime.device, candidate, geometryColumn, normalization.columns, importSource, isCurrent
-      )
-    : importSource(candidate);
+  const importSource = ({table}: Pick<SourceCandidate, 'table'>) =>
+    activeRuntime.session.importArrowDataset({
+      id: nativeReplacement?.datasetId ?? createPublicationId(activeRuntime),
+      table,
+      normalization,
+      metadata: {
+        ...(candidate.analysisResult
+          ? {[ANALYSIS_RESULT_METADATA_KEY]: getAnalysisResultMetadata(candidate.analysisResult)}
+          : {}),
+        ...(candidate.cellIndex ? {[CELL_INDEX_METADATA_KEY]: candidate.cellIndex} : {}),
+        ...(nativeReplacement?.nativeConfig?.sampleMap
+          ? {[SAMPLE_MAP_METADATA_KEY]: nativeReplacement.nativeConfig.sampleMap}
+          : {})
+      }
+    });
+  const dataset =
+    candidate.parquetSource && geometryColumn && !tripOptions && !h3Column && !coordinates
+      ? await publishKeplerGeoParquetUpload(
+          activeRuntime.device,
+          candidate,
+          geometryColumn,
+          normalization.columns,
+          importSource,
+          isCurrent
+        )
+      : importSource(candidate);
   try {
     if (!candidate.isCurrent()) throw new Error('Source changed during upload');
     await attachPublishedDataset(

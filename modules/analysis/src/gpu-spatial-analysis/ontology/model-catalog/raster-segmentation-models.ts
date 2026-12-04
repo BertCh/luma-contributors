@@ -34,13 +34,18 @@ const SAM2_ENCODER_INPUT = [
 ] as const satisfies readonly ModelPort[];
 const SAM2_SKIP_SHAPE = '[256, 256, 32] and [128, 128, 64], pixel-major with interleaved channels';
 const SAM2_ENCODER_SKIP = {
-  port: 'highResolutionFeatures', dtype: 'float32', shape: SAM2_SKIP_SHAPE
+  port: 'highResolutionFeatures',
+  dtype: 'float32',
+  shape: SAM2_SKIP_SHAPE
 } as const satisfies ModelPort;
 const SAM2_INPUT_SKIP = {
-  ...SAM2_ENCODER_SKIP, port: 'features.highResolutionFeatures'
+  ...SAM2_ENCODER_SKIP,
+  port: 'features.highResolutionFeatures'
 } as const satisfies ModelPort;
 const SAM2_INPUT_CERTIFICATE = {
-  port: 'features.status.complete', dtype: 'uint32', shape: 'One encoder certificate'
+  port: 'features.status.complete',
+  dtype: 'uint32',
+  shape: 'One encoder certificate'
 } as const satisfies ModelPort;
 const SAM2_PROMPTS = [
   {port: 'points.coordinates', dtype: 'float32', shape: '[point, xy]', optional: true},
@@ -57,7 +62,13 @@ export const RASTER_SEGMENTATION_MODELS = {
       'Source pixel grid for image, prompts and masks. Supply prompt coordinates in the original image pixel frame.',
     bands: {image: RGB_BANDS},
     input: [
-      {port: 'image', dtype: 'float32', sampleRange: [0, 255], shape: 'Three planar RGB bands, encode stage. Calibrated values round to the nearest byte with half ties rounded up before resizing.'},
+      {
+        port: 'image',
+        dtype: 'float32',
+        sampleRange: [0, 255],
+        shape:
+          'Three planar RGB bands, encode stage. Calibrated values round to the nearest byte with half ties rounded up before resizing.'
+      },
       {port: 'embedding', dtype: 'float32', shape: 'Saved encoder embedding, decode stage'},
       {
         port: 'inputStatus.complete',
@@ -89,7 +100,8 @@ export const RASTER_SEGMENTATION_MODELS = {
       {
         port: 'promptEmbedding',
         dtype: 'float32',
-        shape: '[token, configuration.embeddingChannels] before the decoder transformer. One IoU token, four mask tokens, the supplied points, then two box corners if a box is present or one absent-point token for points without a box. One point without a box uses seven vectors.',
+        shape:
+          '[token, configuration.embeddingChannels] before the decoder transformer. One IoU token, four mask tokens, the supplied points, then two box corners if a box is present or one absent-point token for points without a box. One point without a box uses seven vectors.',
         optional: true
       },
       {
@@ -134,7 +146,12 @@ export const RASTER_SEGMENTATION_MODELS = {
         selector: "Set stage to 'encode' and use embeddingMode 'image' (the default).",
         input: SAM2_ENCODER_INPUT,
         output: [
-          {port: 'embedding', dtype: 'float32', shape: '[64, 64, 256], includes learned no_mem_embed', featureSemantic: 'sam2-image-no-memory'},
+          {
+            port: 'embedding',
+            dtype: 'float32',
+            shape: '[64, 64, 256], includes learned no_mem_embed',
+            featureSemantic: 'sam2-image-no-memory'
+          },
           SAM2_ENCODER_SKIP
         ]
       },
@@ -142,19 +159,40 @@ export const RASTER_SEGMENTATION_MODELS = {
         selector: "Set stage to 'encode' and embeddingMode to 'video'.",
         input: SAM2_ENCODER_INPUT,
         output: [
-          {port: 'embedding', dtype: 'float32', shape: '[64, 64, 256], raw embedding before no_mem_embed', featureSemantic: 'sam2-video-raw'},
+          {
+            port: 'embedding',
+            dtype: 'float32',
+            shape: '[64, 64, 256], raw embedding before no_mem_embed',
+            featureSemantic: 'sam2-video-raw'
+          },
           SAM2_ENCODER_SKIP
         ]
       },
       decode: {
-        selector: "Set stage to 'decode'. Supply an image-mode embedding and at least one point, box or mask prompt.",
+        selector:
+          "Set stage to 'decode'. Supply an image-mode embedding and at least one point, box or mask prompt.",
         input: [
-          {port: 'features.embedding', dtype: 'float32', shape: '[64, 64, 256], includes learned no_mem_embed', featureSemantic: 'sam2-image-no-memory'},
-          SAM2_INPUT_SKIP, SAM2_INPUT_CERTIFICATE, ...SAM2_PROMPTS
+          {
+            port: 'features.embedding',
+            dtype: 'float32',
+            shape: '[64, 64, 256], includes learned no_mem_embed',
+            featureSemantic: 'sam2-image-no-memory'
+          },
+          SAM2_INPUT_SKIP,
+          SAM2_INPUT_CERTIFICATE,
+          ...SAM2_PROMPTS
         ],
         output: [
-          {port: 'lowResolutionLogits', dtype: 'float32', shape: '[mask, 256, 256], clamped to [-32, 32]'},
-          {port: 'maskLogits', dtype: 'float32', shape: '[mask, source row, source column], unclamped'},
+          {
+            port: 'lowResolutionLogits',
+            dtype: 'float32',
+            shape: '[mask, 256, 256], clamped to [-32, 32]'
+          },
+          {
+            port: 'maskLogits',
+            dtype: 'float32',
+            shape: '[mask, source row, source column], unclamped'
+          },
           {port: 'iou', dtype: 'float32', shape: '[mask]'},
           {port: 'objectScoreLogit', dtype: 'float32', shape: 'One raw object-score logit'}
         ]
@@ -178,41 +216,113 @@ export const RASTER_SEGMENTATION_MODELS = {
   },
   GPUVideoSegmentAnything2: {
     task: 'Promptable single-object video segmentation',
-    variants: ['SAM 2.1 Hiera-Tiny forward propagation'],
-    coordinateFrame: 'Zero-based original image pixels. Keep the frame grid, checkpoint and memory capacity fixed for each sequence.',
+    variants: [
+      'SAM 2.1 Hiera-Tiny forward propagation',
+      'SAM 2.1 Hiera-Tiny binary-mask initialization'
+    ],
+    coordinateFrame:
+      'Zero-based original image pixels. A supplied binary mask uses the encoder’s square model canvas. Keep the frame grid, checkpoint and memory capacity fixed for each sequence.',
     bands: {},
     input: [
-      {port: 'features.embedding', dtype: 'float32', shape: '[64, 64, 256], raw video-mode encoder output', featureSemantic: 'sam2-video-raw'},
+      {
+        port: 'features.embedding',
+        dtype: 'float32',
+        shape: '[64, 64, 256], raw video-mode encoder output',
+        featureSemantic: 'sam2-video-raw'
+      },
       SAM2_INPUT_SKIP,
       SAM2_INPUT_CERTIFICATE,
-      {port: 'parameters', dtype: 'uint32', shape: 'Three words from getSAM2VideoFrameParameterValues. Zero totalVideoFrames means unknown.', wordOrder: ['frameIndex', 'objectId', 'totalVideoFrames']},
-      {port: 'memory', dtype: 'float32', shape: 'Imported persistent read/write bank. Each slot has [4096, 64] spatial tokens followed by one 256-channel pointer.'},
-      {port: 'memoryState', dtype: 'uint32', shape: 'Imported persistent read/write state. Initialize count to zero.', wordOrder: ['count', 'lastFrameIndex', 'objectId']}
+      {
+        port: 'parameters',
+        dtype: 'uint32',
+        shape:
+          'Three words from getSAM2VideoFrameParameterValues. Zero totalVideoFrames means unknown.',
+        wordOrder: ['frameIndex', 'objectId', 'totalVideoFrames']
+      },
+      {
+        port: 'memory',
+        dtype: 'float32',
+        shape:
+          'Imported persistent read/write bank. Each slot has [4096, 64] spatial tokens followed by one 256-channel pointer.'
+      },
+      {
+        port: 'memoryState',
+        dtype: 'uint32',
+        shape: 'Imported persistent read/write state. Initialize count to zero.',
+        wordOrder: ['count', 'lastFrameIndex', 'objectId']
+      }
     ],
     output: [
-      {port: 'lowResolutionLogits', dtype: 'float32', shape: '[256, 256], unclamped native mask'},
-      {port: 'maskLogits', dtype: 'float32', shape: '[source row, source column], unclamped'},
-      {port: 'iou', dtype: 'float32', shape: 'One sigmoid IoU of the selected mask'},
-      {port: 'objectScoreLogit', dtype: 'float32', shape: 'One raw object score. Nonpositive scores publish an occluded mask.'},
-      {port: 'status.complete', dtype: 'uint32', shape: 'One certificate for outputs and memory commit'},
-      {port: 'status.overflow', dtype: 'uint32', shape: 'One flag when an otherwise admissible next frame reaches a full bank'},
-      {port: 'status.inputIncomplete', dtype: 'uint32', shape: 'One flag when the encoder certificate fails to certify the frame'}
+      {
+        port: 'lowResolutionLogits',
+        dtype: 'float32',
+        shape:
+          '[256, 256], unclamped native mask. Binary initialization uses antialiased bilinear reduction of the supplied mask mapped to ±10.'
+      },
+      {
+        port: 'maskLogits',
+        dtype: 'float32',
+        shape: '[source row, source column], bilinear resize of the native logits'
+      },
+      {
+        port: 'iou',
+        dtype: 'float32',
+        shape:
+          'One sigmoid IoU of the selected decoder mask, or the placeholder one for binary initialization'
+      },
+      {
+        port: 'objectScoreLogit',
+        dtype: 'float32',
+        shape:
+          'One raw decoder object score, or +10 for a nonempty supplied mask and −10 for an empty supplied mask'
+      },
+      {
+        port: 'status.complete',
+        dtype: 'uint32',
+        shape: 'One certificate for outputs and memory commit'
+      },
+      {
+        port: 'status.overflow',
+        dtype: 'uint32',
+        shape: 'One flag when an otherwise admissible next frame reaches a full bank'
+      },
+      {
+        port: 'status.inputIncomplete',
+        dtype: 'uint32',
+        shape: 'One flag when the encoder certificate fails to certify the frame'
+      }
     ],
     routes: {
       initialize: {
-        selector: "Set stage to 'initialize' with a point, box or mask prompt. The stage adds no_mem_embed to the raw video embedding and commits slot zero on success.",
+        selector:
+          "Set stage to 'initialize' with a point, box or mask prompt and use inputMode 'decoder' (the default). The stage adds no_mem_embed to the raw video embedding and commits slot zero on success.",
         input: SAM2_PROMPTS,
         output: []
       },
+      initializeBinaryMask: {
+        selector:
+          "Set stage to 'initialize' and inputMode to 'binary-mask'. Omit points, box and maskPrompt. Successful initialization commits spatial memory and the object pointer to slot zero.",
+        input: [
+          {
+            port: 'binaryMask',
+            dtype: 'uint32',
+            sampleRange: [0, 1],
+            shape: '[1024, 1024], one packed row-major model-canvas plane'
+          }
+        ],
+        output: []
+      },
       track: {
-        selector: "Set stage to 'track' for the next frame of the committed object. Memory attention consumes the raw video embedding and the existing bank.",
+        selector:
+          "Set stage to 'track' for the next frame of the committed object. Memory attention consumes the raw video embedding and the existing bank.",
         input: [],
         output: []
       }
     },
     weights: {
       binding: 'named-float32-views',
-      layout: 'Caller-owned packed groups from getSAM2VideoWeightLayout and prepareSAM2VideoWeights for initialize or track.'
+      layout:
+        "Caller-owned packed groups from getSAM2VideoWeightLayout and prepareSAM2VideoWeights for the selected stage and input mode. Use 'binary-mask' for the initializer layout with the 17-word mask_downsample group."
     },
     shapeLimits: {
       'grid.width': [1, SAM2_MAXIMUM_GRID_SIDE],
@@ -220,9 +330,11 @@ export const RASTER_SEGMENTATION_MODELS = {
       'points.count': [1, SAM2_MAXIMUM_POINTS],
       memoryCapacity: [1, SAM2_VIDEO_MAXIMUM_MEMORY_CAPACITY]
     },
-    shapeRequirements: 'The encoder mode must be video. Use getSAM2VideoMemorySizes for the bank and state lengths. A successful frame commits one slot. A failed frame publishes NaN and leaves both persistent views untouched.',
+    shapeRequirements:
+      'The encoder mode must be video. Use getSAM2VideoMemorySizes for the bank and state lengths. One successful frame commits one slot. A failed frame, including a supplied mask with a word above one, publishes NaN to the floating outputs and leaves both persistent views untouched.',
     memory: {
-      checks: 'Construction checks persistent lengths and aligned bindings, attention summaries and activation allocations against device limits.'
+      checks:
+        'Construction checks persistent lengths and aligned bindings, attention summaries and activation allocations against device limits.'
     }
   },
   GPUVideoSegmentAnything: {
@@ -232,7 +344,13 @@ export const RASTER_SEGMENTATION_MODELS = {
       'Source image grid. Keep the grid, stream order and caller memory consistent across frame submissions.',
     bands: {image: RGB_BANDS},
     input: [
-      {port: 'image', dtype: 'float32', sampleRange: [0, 1], shape: 'Three planar RGB buffer bands over one frame. Calibrated float32 values resize without byte rounding.'},
+      {
+        port: 'image',
+        dtype: 'float32',
+        sampleRange: [0, 1],
+        shape:
+          'Three planar RGB buffer bands over one frame. Calibrated float32 values resize without byte rounding.'
+      },
       {
         port: 'memory',
         dtype: 'float32',
@@ -241,7 +359,14 @@ export const RASTER_SEGMENTATION_MODELS = {
       {
         port: 'memoryState',
         dtype: 'uint32',
-        shape: 'Persistent stream cursor and initialization state, read and written'
+        shape:
+          'Persistent read-write state with three uint32 words for forward and four for reverse'
+      },
+      {
+        port: 'frameIndex',
+        dtype: 'uint32',
+        shape: 'One packed row. Required for reverse initialize and track. Omit in forward mode.',
+        optional: true
       },
       {
         port: 'points.coordinates',
@@ -264,7 +389,8 @@ export const RASTER_SEGMENTATION_MODELS = {
       {
         port: 'maskPrompt',
         dtype: 'uint32',
-        shape: 'Binary [configuration.imageSize, configuration.imageSize] in model-canvas row-major order, initialization only. Supply without points or box.',
+        shape:
+          'Binary [configuration.imageSize, configuration.imageSize] in model-canvas row-major order, initialization only. Supply without points or box.',
         optional: true
       }
     ],
@@ -291,10 +417,9 @@ export const RASTER_SEGMENTATION_MODELS = {
       'points.count': [1, EFFICIENT_TAM_MAXIMUM_POINTS]
     },
     shapeRequirements:
-      'One object and one frame per submission. Model canvas side is a multiple of 16. Initialize with a model-canvas mask alone or with points and/or a box in source pixels. Omit all prompts when tracking.',
+      'One object and one frame per submission. Model canvas side is a multiple of 16. Initialize with a model-canvas mask alone or with points and/or a box in source pixels. Omit all prompts when tracking. Initialize reverse mode at any uint32 frame index and submit consecutive descending indices through zero. A rejected frame preserves the bank and state.',
     memory: {
-      checks:
-        `The caller bank has ${EFFICIENT_TAM_SPATIAL_HISTORY} spatial history slots and ${EFFICIENT_TAM_POINTER_HISTORY} pointer slots. Construction checks exact state layouts and device limits for bindings and scratch.`
+      checks: `The caller bank has ${EFFICIENT_TAM_SPATIAL_HISTORY} spatial history slots and ${EFFICIENT_TAM_POINTER_HISTORY} pointer slots. Construction checks exact state layouts and device limits for bindings and scratch.`
     }
   },
   GPURasterCloudMask: {
@@ -303,21 +428,45 @@ export const RASTER_SEGMENTATION_MODELS = {
     coordinateFrame:
       'Co-registered input affine. Output follows the requested source-grid window and row order.',
     bands: {input: ['red', 'green', 'nearInfrared']},
-    input: [{port: 'input', dtype: 'float32', shape: 'Three calibrated bands over the planned source window'}],
+    input: [
+      {
+        port: 'input',
+        dtype: 'float32',
+        shape: 'Three calibrated bands over the planned source window'
+      }
+    ],
     output: [
       {
         port: 'probabilities',
         dtype: 'float32',
-        shape: '[clear/thick cloud/thin cloud/cloud shadow, output row, output column]. Nonfinal graph partitions leave running logits where weightSum > 0. The final partition publishes softmax probabilities.'
+        shape:
+          '[clear/thick cloud/thin cloud/cloud shadow, output row, output column]. Nonfinal graph partitions leave running logits where weightSum > 0. The final partition publishes softmax probabilities.'
       },
       {port: 'labels', dtype: 'uint32', shape: '[output row, output column]'},
       {port: 'validity', dtype: 'uint32', shape: '[output row, output column]'},
       {port: 'weightSum', dtype: 'float32', shape: '[output row, output column]'},
-      {port: 'status.tileCount', dtype: 'uint32', shape: 'One cumulative tile count for the output window'},
-      {port: 'status.batchCount', dtype: 'uint32', shape: 'One count of stitched batches for the window'},
-      {port: 'status.budgetLimitedBatchCount', dtype: 'uint32', shape: 'One count of extra batches required by the byte budget'},
+      {
+        port: 'status.tileCount',
+        dtype: 'uint32',
+        shape: 'One cumulative tile count for the output window'
+      },
+      {
+        port: 'status.batchCount',
+        dtype: 'uint32',
+        shape: 'One count of stitched batches for the window'
+      },
+      {
+        port: 'status.budgetLimitedBatchCount',
+        dtype: 'uint32',
+        shape: 'One count of extra batches required by the byte budget'
+      },
       {port: 'status.approximation', dtype: 'uint32', shape: 'One tiling approximation flag'},
-      {port: 'status.complete', dtype: 'uint32', shape: 'One window certificate, zero on a nonfinal partition and set only after final probability publication'}
+      {
+        port: 'status.complete',
+        dtype: 'uint32',
+        shape:
+          'One window certificate, zero on a nonfinal partition and set only after final probability publication'
+      }
     ],
     weights: {
       binding: 'float32-shards',
@@ -345,7 +494,13 @@ export const RASTER_SEGMENTATION_MODELS = {
     coordinateFrame:
       'Source photo indices with rows increasing downward. Skyline rows are measured from the upper edge.',
     bands: {image: RGB_BANDS},
-    input: [{port: 'image', dtype: 'uint32', shape: '[row, column], RGBA8 with red in the lowest byte, alpha ignored'}],
+    input: [
+      {
+        port: 'image',
+        dtype: 'uint32',
+        shape: '[row, column], RGBA8 with red in the lowest byte, alpha ignored'
+      }
+    ],
     output: [
       {
         port: 'skyProbability',

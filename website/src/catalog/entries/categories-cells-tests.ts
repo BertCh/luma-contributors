@@ -901,13 +901,15 @@ graph.add(new GPUBayesianChangeAccumulation({
         name: 'lineage',
         type: "GPUObjectLineageChangeProps['lineage']",
         required: true,
-        description: 'Sorted object, observation and epoch views plus the lineage completeness flag.'
+        description:
+          'Sorted object, observation and epoch views plus the lineage completeness flag.'
       },
       {
         name: 'objectIds',
         type: "GraphDataView<'uint32'>",
         required: true,
-        description: 'One selected persistent ID per series. Repeated IDs request independent series.'
+        description:
+          'One selected persistent ID per series. Repeated IDs request independent series.'
       },
       {
         name: 'priors',
@@ -925,7 +927,8 @@ graph.add(new GPUBayesianChangeAccumulation({
         name: 'appearanceEvidence',
         type: "GraphDataView<'float32x3'>",
         required: true,
-        description: 'Detection probability × conditional appearance likelihood for each hypothesis.'
+        description:
+          'Detection probability × conditional appearance likelihood for each hypothesis.'
       },
       {
         name: 'mask',
@@ -960,7 +963,8 @@ graph.add(new GPUBayesianChangeAccumulation({
       {
         name: 'appearanceEvidence',
         type: "GraphDataView<'float32x3'>",
-        description: 'Original detection-weighted appearance words, with zeros outside observed slots.'
+        description:
+          'Original detection-weighted appearance words, with zeros outside observed slots.'
       },
       {
         name: 'posterior',
@@ -1107,7 +1111,9 @@ parametersBuffer.write(getGPUConstrainedSingleLinkageRegionsParameterValues({reg
       cautions: [
         {text: 'The optimum is over edge cuts of the constructed forest.'},
         {text: 'Near ties are float32-sensitive, and the objective can overflow when rescaled.'},
-        {text: 'On larger inputs, nonzero link differences outside 2^-63 to 2^60 withhold the cut.'},
+        {
+          text: 'On larger inputs, nonzero link differences outside 2^-63 to 2^60 withhold the cut.'
+        },
         {text: 'Check completion before interpreting a partition.'}
       ]
     },
@@ -1216,7 +1222,8 @@ parametersBuffer.write(getGPURedcapSSDParameterValues({regionCount: 2, minimumRe
     kind: 'class',
     importPath: IMPORT_PATH,
     title: 'REDCAP SSD forest cut',
-    summary: 'Scores zero or one removed edge of a supplied spanning forest at an exact region count.',
+    summary:
+      'Scores zero or one removed edge of a supplied spanning forest at an exact region count.',
     explanation:
       'Pass a contiguity spanning forest in depth-first preorder and attributes in the desired scoring scale. Request the original component count or one more, with a row floor on every resulting region. The limits are 1,048,576 rows and 32 columns, subject to device storage binding limits.',
     interpretation: {
@@ -1224,7 +1231,9 @@ parametersBuffer.write(getGPURedcapSSDParameterValues({regionCount: 2, minimumRe
       cautions: [
         {text: 'Equal float32 gains choose the earliest child in preorder.'},
         {text: 'Near ties can reorder and the objective can overflow after rescaling.'},
-        {text: 'Nonzero scaled deviations below 2^-60 or eligible mean gaps below 2^-63 withhold the result.'},
+        {
+          text: 'Nonzero scaled deviations below 2^-60 or eligible mean gaps below 2^-63 withhold the result.'
+        },
         {text: 'Check completion before using labels.'}
       ]
     },
@@ -1525,7 +1534,9 @@ parametersBuffer.write(
     interpretation: {
       summary: 'Read the larger L1 marginal error and convergence status with the ground cost.',
       cautions: [
-        {text: 'Pair work grows with the product of the cloud sizes and device storage limits apply.'},
+        {
+          text: 'Pair work grows with the product of the cloud sizes and device storage limits apply.'
+        },
         {text: 'Browser throughput and semi-discrete capacity allocation remain open.'}
       ]
     },

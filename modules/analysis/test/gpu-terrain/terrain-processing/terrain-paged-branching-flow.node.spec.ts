@@ -4,7 +4,10 @@
 
 import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
 import {expect, it, vi} from 'vitest';
-import {createNullWebGPUDevice, getParsedKernelSources} from '../../utils/gpu-contributor-test-utils';
+import {
+  createNullWebGPUDevice,
+  getParsedKernelSources
+} from '../../utils/gpu-contributor-test-utils';
 import {
   TerrainPagedBranchingFlow,
   type TerrainPagedBranchingFlowProps
@@ -39,14 +42,22 @@ it('refuses invalid construction geometry, bounds, device and callbacks', () => 
   const refusals: [Partial<TerrainPagedBranchingFlowProps>, string][] = [
     [{grid: undefined as unknown as typeof props.grid}, 'grid affine must be six finite values'],
     [{grid: makeBranchingPageGrid(0, 1)}, 'grid dimensions must be positive integers'],
-    [{grid: makeBranchingPageGrid(65536, 65536)}, 'grid cell count (4294967296) must be at most 4294967295'],
-    [{grid: {...props.grid, affine: [1, 0, 0, 0, Infinity, 0]}}, 'grid affine must be six finite values'],
+    [
+      {grid: makeBranchingPageGrid(65536, 65536)},
+      'grid cell count (4294967296) must be at most 4294967295'
+    ],
+    [
+      {grid: {...props.grid, affine: [1, 0, 0, 0, Infinity, 0]}},
+      'grid affine must be six finite values'
+    ],
     [{tileSize: 0}, 'tileSize must be an integer in [1, 32]'],
     [{tileSize: 33}, 'tileSize must be an integer in [1, 32]'],
     [{maximumIterations: 1.5}, 'maximumIterations must be an integer in [1, 1024]'],
     [{maximumIterations: 1025}, 'maximumIterations must be an integer in [1, 1024]'],
-    [{grid: makeBranchingPageGrid(1025, 1025), tileSize: 1},
-      'sum of tile perimeter cell counts must be at most 1048576'],
+    [
+      {grid: makeBranchingPageGrid(1025, 1025), tileSize: 1},
+      'sum of tile perimeter cell counts must be at most 1048576'
+    ],
     [{device: undefined as unknown as typeof props.device}, 'device must be a WebGPU device'],
     [{readTile: undefined as unknown as typeof props.readTile}, 'readTile must be a function'],
     [{output: {} as typeof props.output}, 'output.writeTile must be a function']
@@ -89,8 +100,10 @@ it('refuses malformed source page arrays', async () => {
   const tile = {column: 0, row: 0, width: 1, height: 1};
   const input = await props.readTile(tile);
   for (const [override, message] of [
-    [{fractions: new Uint32Array(8) as unknown as Float32Array},
-      'fractions must be a Float32Array with 8 values'],
+    [
+      {fractions: new Uint32Array(8) as unknown as Float32Array},
+      'fractions must be a Float32Array with 8 values'
+    ],
     [{values: new Float32Array(0)}, 'values must be a Float32Array with 1 cells'],
     [{validity: new Uint32Array(2)}, 'validity must be a Uint32Array with 1 cells']
   ] as const) {
@@ -144,11 +157,15 @@ it('adds halo seeds and submission evidence only to paged initialization and pub
   };
   const resident = getParsedKernelSources(createTerrainBranchingFlowNodes(graph, props).nodes);
   const paged = getParsedKernelSources(
-    createTerrainBranchingFlowNodes(graph, {...props, id: 'kernel-branch-paged'}, {
-      state: createTransientView(graph, 'fixed-state', 'uint32', 9),
-      token: createTransientView(graph, 'token', 'uint32', 1),
-      completion: createTransientView(graph, 'completion', 'uint32', 1)
-    }).nodes
+    createTerrainBranchingFlowNodes(
+      graph,
+      {...props, id: 'kernel-branch-paged'},
+      {
+        state: createTransientView(graph, 'fixed-state', 'uint32', 9),
+        token: createTransientView(graph, 'token', 'uint32', 1),
+        completion: createTransientView(graph, 'completion', 'uint32', 1)
+      }
+    ).nodes
   );
   expect(resident.get('kernel-branch-page-initialize')).not.toContain('fixedPageState');
   expect(resident.get('kernel-branch-page-initialize')).toContain('total == 0.0');

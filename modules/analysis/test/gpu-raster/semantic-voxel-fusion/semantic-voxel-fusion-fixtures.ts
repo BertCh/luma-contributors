@@ -84,14 +84,30 @@ export function createCollisionFrame(): SemanticVoxelTestFrame {
     mask: new Uint32Array([1, 1, 1, 1, 1, 1, 1, 0]),
     pixelWeights: new Float32Array([1, 3, 1, 0, 0.3, 1, 1, 1]),
     values: new Float32Array([
-      2, -4, 1,
-      -2, 4, -1,
-      2, NaN, 7,
-      NaN, NaN, NaN,
-      -0, 2 ** -149, -3.123,
-      50, 50, 50,
-      70, 70, 70,
-      90, 90, 90
+      2,
+      -4,
+      1,
+      -2,
+      4,
+      -1,
+      2,
+      NaN,
+      7,
+      NaN,
+      NaN,
+      NaN,
+      -0,
+      2 ** -149,
+      -3.123,
+      50,
+      50,
+      50,
+      70,
+      70,
+      70,
+      90,
+      90,
+      90
     ]),
     occupancy: new Uint32Array([0xa5a5a5a7]),
     occupancyComplete: 1,
@@ -107,7 +123,11 @@ export const CLIP_GRID: SemanticVoxelTestGrid = {
   featureCount: 1
 };
 
-export function createCentralFrame(depth: number, feature: number, weight = 1): SemanticVoxelTestFrame {
+export function createCentralFrame(
+  depth: number,
+  feature: number,
+  weight = 1
+): SemanticVoxelTestFrame {
   return {
     width: 1,
     height: 1,

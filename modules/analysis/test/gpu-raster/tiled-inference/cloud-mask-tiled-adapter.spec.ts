@@ -81,22 +81,27 @@ async function evaluateCloudMask(
       const cellCount = width * SCENE_HEIGHT;
       const cropIndex = (index: number) =>
         Math.floor(index / width) * SCENE_WIDTH + (left ?? 0) + (index % width);
-      const values = createInputBuffer(device, Float32Array.from(
-        {length: cellCount}, (_, index) => source[cropIndex(index)]
-      ));
+      const values = createInputBuffer(
+        device,
+        Float32Array.from({length: cellCount}, (_, index) => source[cropIndex(index)])
+      );
       buffers.push(values);
       let validity;
       if (sourceValidity) {
-        const mask = createInputBuffer(device, Uint32Array.from(
-          {length: cellCount}, (_, index) => sourceValidity[cropIndex(index)]
-        ));
+        const mask = createInputBuffer(
+          device,
+          Uint32Array.from({length: cellCount}, (_, index) => sourceValidity[cropIndex(index)])
+        );
         buffers.push(mask);
         validity = importGraphBuffer(graph, `cropped-${name}-validity`, mask, 'uint32');
       }
       return {
         id: name,
         format: 'float32',
-        storage: {kind: 'buffer', values: importGraphBuffer(graph, `cropped-${name}`, values, 'float32')},
+        storage: {
+          kind: 'buffer',
+          values: importGraphBuffer(graph, `cropped-${name}`, values, 'float32')
+        },
         validity
       };
     };
@@ -109,8 +114,12 @@ async function evaluateCloudMask(
         ...CLOUD_GRID,
         width,
         affine: [
-          columnX, rowX, originX + columnOffset * columnX,
-          columnY, rowY, originY + columnOffset * columnY
+          columnX,
+          rowX,
+          originX + columnOffset * columnX,
+          columnY,
+          rowY,
+          originY + columnOffset * columnY
         ]
       },
       input: [
@@ -207,22 +216,24 @@ async function stitchCloudViewport(device: Device, tiles: readonly CloudTileLogi
             length: tile.prediction.length,
             byteOffset: tile.prediction.byteOffset
           });
-          tileGraph.add(createWGSLKernelNode(tileGraph, {
-            id: `${tile.id}-load-logits`,
-            operation: 'LoadCloudTileLogits',
-            invocationCount: destination.length,
-            constants: {TILE_CELL_COUNT: retained.validity.length},
-            declarations: 'override TILE_CELL_COUNT: u32;',
-            bindings: [
-              getWGSLKernelBinding('logitWords', retained.values),
-              getWGSLKernelBinding('validityWords', retained.validity),
-              getWGSLKernelBinding('predictionWords', destination, 'read_write')
-            ],
-            body: /* wgsl */ `
+          tileGraph.add(
+            createWGSLKernelNode(tileGraph, {
+              id: `${tile.id}-load-logits`,
+              operation: 'LoadCloudTileLogits',
+              invocationCount: destination.length,
+              constants: {TILE_CELL_COUNT: retained.validity.length},
+              declarations: 'override TILE_CELL_COUNT: u32;',
+              bindings: [
+                getWGSLKernelBinding('logitWords', retained.values),
+                getWGSLKernelBinding('validityWords', retained.validity),
+                getWGSLKernelBinding('predictionWords', destination, 'read_write')
+              ],
+              body: /* wgsl */ `
 let available = validityWords[validityWordsOffset + index % TILE_CELL_COUNT] != 0u;
 let logitWord = logitWords[logitWordsOffset + index];
 predictionWords[predictionWordsOffset + index] = select(0x7fc00000u, logitWord, available);`
-          }));
+            })
+          );
         }
       }
     });
@@ -263,10 +274,15 @@ async function evaluateMixedCloudViewport(
   headWeight: number
 ) {
   const cache = new TiledInferenceViewportCache<Buffer, Buffer>({
-    levels: [{
-      grid: CLOUD_GRID, tileWidth: TILE_WIDTH, tileHeight: SCENE_HEIGHT,
-      halo: TILE_HALO, inputRevision: 0
-    }],
+    levels: [
+      {
+        grid: CLOUD_GRID,
+        tileWidth: TILE_WIDTH,
+        tileHeight: SCENE_HEIGHT,
+        halo: TILE_HALO,
+        inputRevision: 0
+      }
+    ],
     maximumEntryCount: 2,
     maximumCacheByteLength: 64 * 1024,
     maximumViewportTileCount: 2
@@ -275,26 +291,34 @@ async function evaluateMixedCloudViewport(
   const request = {level: 0, modelId: 'synthetic-v4-cloud-logits', kind: 'prediction'} as const;
   try {
     const firstViewport = cache.requestViewport({
-      ...request, outputBounds: [0, 0, CLOUD_SEAM_COLUMN, SCENE_HEIGHT]
+      ...request,
+      outputBounds: [0, 0, CLOUD_SEAM_COLUMN, SCENE_HEIGHT]
     });
     expect(firstViewport.tiles.map(({tile}) => tile.bounds[0])).toEqual([0]);
     const {logits: leftLogits, ...left} = await evaluateCloudMask(
-      device, scene, headWeight, 0, snapshots
+      device,
+      scene,
+      headWeight,
+      0,
+      snapshots
     );
     expect(firstViewport.tiles[0].publish(leftLogits!).accepted).toBe(true);
 
     const expandedViewport = cache.requestViewport({
-      ...request, outputBounds: [0, 0, SCENE_WIDTH, SCENE_HEIGHT]
+      ...request,
+      outputBounds: [0, 0, SCENE_WIDTH, SCENE_HEIGHT]
     });
-    expect(expandedViewport.tiles.map(({tile}) => tile.bounds[0])).toEqual(
-      CLOUD_TEST_TILE_ORIGINS
-    );
+    expect(expandedViewport.tiles.map(({tile}) => tile.bounds[0])).toEqual(CLOUD_TEST_TILE_ORIGINS);
     const [hit, miss] = expandedViewport.tiles;
     expect(hit.value?.values).toBe(leftLogits!.values);
     expect(hit.value?.validity).toBe(leftLogits!.validity);
     expect(miss.value).toBeUndefined();
     const {logits: rightLogits, ...right} = await evaluateCloudMask(
-      device, scene, headWeight, CLOUD_SEAM_COLUMN, snapshots
+      device,
+      scene,
+      headWeight,
+      CLOUD_SEAM_COLUMN,
+      snapshots
     );
     expect(miss.publish(rightLogits!).accepted).toBe(true);
 
@@ -318,7 +342,9 @@ it('compares freshly inferred cloud tiles with an independent assembly and a mix
   const headWeight = getCloudTestHeadWeight(scene);
   const mosaic = await evaluateCloudMask(device, scene, headWeight);
   const {standalone: independentRuns, stitched} = await evaluateMixedCloudViewport(
-    device, scene, headWeight
+    device,
+    scene,
+    headWeight
   );
   expect(stitched.probabilityWords).toEqual(mosaic.probabilityWords);
   expect(stitched.labels).toEqual(mosaic.labels);

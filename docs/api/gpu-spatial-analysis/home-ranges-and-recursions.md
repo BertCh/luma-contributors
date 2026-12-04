@@ -219,9 +219,19 @@ reached from outside counts as a visit with zero residence time.
 Recovery uses bounded dyadic arithmetic with 32 base-65,536 digits. Intermediates spanning more
 than 512 bits retain their leading bits, so endpoint membership can lose a small residual even
 for finite coordinates and times. A recovered subnormal time can flush to zero when converted
-to float32. The CPU recursion operation uses float64 unit-interval roots. If both roots round
-to the same value, it reports zero residence for that crossing even when its duration in the
-timestamp unit is representable.
+to float32.
+
+`CPUTrajectoryRecursionsOperation` and `computeTrajectoryRecursionsOnCPU` compute intersections
+and accumulate residence in float64, then publish times in float32. When the intersection solver
+accepts a chord with a positive half-width and its clipped endpoint fractions coincide, residence
+uses the chord width clipped against both segment ends relative to the chord centre. The result
+is multiplied by the segment duration. Revisit and first-passage calculations still use the
+float64 interval and endpoint membership.
+
+At extreme scales, float64 rounding can erase a perpendicular separation and give an interior
+miss positive residence, round a true near-tangent crossing to zero width, or cancel the small
+remaining width near a segment end. These precision limits can occur with `candidateOverflow`
+equal to zero.
 
 The GPU reference tier supports up to 32 radii and a `maximumTrackSegments` setting of up to
 65,536. The optional `output.status.candidateOverflow` must be exactly one uint32 row. Like every

@@ -369,7 +369,8 @@ export class GPUGeometryQuantization implements GPUCommandNodeProducer {
       SETUP_NODE_ALLOWANCE +
       LEVEL_NODE_ALLOWANCE * levels.length +
       (simplification === 'coverage'
-        ? GEOMETRY_COVERAGE_SETUP_NODE_COUNT + GEOMETRY_COVERAGE_LEVEL_NODE_ALLOWANCE * levels.length
+        ? GEOMETRY_COVERAGE_SETUP_NODE_COUNT +
+          GEOMETRY_COVERAGE_LEVEL_NODE_ALLOWANCE * levels.length
         : 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }

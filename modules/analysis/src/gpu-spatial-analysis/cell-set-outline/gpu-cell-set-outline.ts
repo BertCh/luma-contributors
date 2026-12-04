@@ -50,6 +50,7 @@ import {
   type GPUSpatialEdgeModel
 } from '../../analysis-core/contracts/spatial-context';
 import {GPUSegmentRingAssembly} from '../../analysis-core/ring-assembly/index';
+import {getRingShellScratchPlan} from '../../analysis-core/ring-assembly/ring-assembly-planning';
 import type {
   GPUSegmentRingAssemblyInteriorSide,
   GPUSegmentRingAssemblyOutput
@@ -445,8 +446,8 @@ export class GPUCellSetOutline implements GPUCommandNodeProducer {
       ['outline scan scratch', props.cells.length * 4],
       ['outline total scratch', 4]
     ];
-    if (props.rings) {
-      const rings = props.rings.output;
+    const rings = props.rings?.output;
+    if (rings) {
       const ringCapacity = rings.ringOffsets.length - 1;
       scratch.push(
         ['ring input count', 4],
@@ -455,14 +456,6 @@ export class GPUCellSetOutline implements GPUCommandNodeProducer {
         ['ring counter scratch', 24],
         ['ring statistics scratch', ringCapacity * 4]
       );
-      if (rings.ringShells || rings.polygons) {
-        const leaves = 2 ** Math.ceil(Math.log2(ringCapacity));
-        scratch.push(
-          ['ring shell records', ringCapacity * 12],
-          ['ring bounds', ringCapacity * 16],
-          ['ring shell BVH', (2 * leaves - 1) * 8]
-        );
-      }
     }
     validateCellDispatchBindings(
       graph,
@@ -479,6 +472,16 @@ export class GPUCellSetOutline implements GPUCommandNodeProducer {
       },
       scratch
     );
+    if (rings?.ringShells || rings?.polygons) {
+      getRingShellScratchPlan(
+        graph.device,
+        id,
+        output.endpoints.length,
+        rings.ringOffsets.length - 1,
+        rings.positions.length,
+        {records: 'ring shell records', bounds: 'ring bounds', hierarchy: 'ring shell BVH'}
+      );
+    }
     validateGraphViewsBelongToGraph(id, graph, [
       props.cells,
       props.count,

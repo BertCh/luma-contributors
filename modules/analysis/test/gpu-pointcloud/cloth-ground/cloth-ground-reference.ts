@@ -168,7 +168,11 @@ export const UNEQUAL_CLOTH_SETTINGS = {...CLOTH_TEST_SETTINGS, gravityStep: 0.12
 
 export const STOPPING_CLOTH: ClothScene = {
   grid: {origin: [0, 0], cellSize: 1, width: 3, height: 1},
-  points: [[0, 0, 0], [1, 0, 0.5], [2, 0, 0]],
+  points: [
+    [0, 0, 0],
+    [1, 0, 0.5],
+    [2, 0, 0]
+  ],
   maximumIterations: 5
 };
 export const STOPPING_CLOTH_SETTINGS = {
@@ -180,7 +184,10 @@ export const STOPPING_CLOTH_SETTINGS = {
 export function makeDatumCloth(originElevation: number, maximumIterations = 5): ClothScene {
   return {
     grid: {origin: [0, 0], cellSize: 1, width: 2, height: 1},
-    points: [[0, 0, originElevation], [1, 0, originElevation + 2 ** -14]],
+    points: [
+      [0, 0, originElevation],
+      [1, 0, originElevation + 2 ** -14]
+    ],
     maximumIterations
   };
 }
@@ -194,7 +201,10 @@ export const DATUM_CLOTH_SETTINGS = {
 
 export const FLOAT32_EDGE_CLOTH: ClothScene = {
   grid: {origin: [0, 0], cellSize: 1, width: 1, height: 1},
-  points: [[0.5, 0, 0], [1 - 2 ** -26, 0, 8]],
+  points: [
+    [0.5, 0, 0],
+    [1 - 2 ** -26, 0, 8]
+  ],
   maximumIterations: 3
 };
 
@@ -211,6 +221,9 @@ export const LOWER_FACE_CLOTH: ClothScene = {
 
 export const OVERFLOWING_OFFSET_CLOTH: ClothScene = {
   grid: {origin: [-(2 ** 127), 0], cellSize: 2 ** 127, width: 3, height: 1},
-  points: [[2 ** 127, 0, -10], [0, 0, 5]],
+  points: [
+    [2 ** 127, 0, -10],
+    [0, 0, 5]
+  ],
   maximumIterations: 3
 };

@@ -149,7 +149,7 @@ Add the lineage producer to the command graph, then pass its output as `lineage`
 `GPUObjectLineageChange`. Both stages run on the GPU. The likelihood prefixes use the
 same Bayesian scan as [GPUBayesianChangeAccumulation](#gpubayesianchangeaccumulation).
 
-### `GPUObjectLineageChange` parameters
+### Input and output views
 
 Import `GPUObjectLineageChange` and `GPU_OBJECT_LINEAGE_OBSERVATION` from
 `@luma-contributors/analysis/gpu-spatial-analysis`. All views use packed storage.
@@ -165,11 +165,12 @@ Import `GPUObjectLineageChange` and `GPU_OBJECT_LINEAGE_OBSERVATION` from
 | `semanticLikelihoods` | One `float32x3` per source observation, giving conditional category likelihoods for a detection. |
 | `appearanceEvidence` | One `float32x3` per source observation, with each conditional appearance likelihood multiplied by its detection probability. |
 | `mask` | One `uint32` per output slot. Zero indicates a coverage gap and nonzero indicates a surveyed slot. |
-| `output` | Caller-owned views for the gathered observation, posterior, validity and batch status. |
+| `parameters` | Optional packed `float32` view of length two. Supply it exactly when requesting `output.onsetEpoch`, `output.reversalEpoch` or both. |
+| `output` | Caller-owned views for gathered observations, posterior, validity and batch status, with optional onset and reversal views. |
 
-The source columns use the same original epoch and feature order. The mask and every dense
-output use `seriesRow * epochCount + epoch`. Each slot gets an observation state independent of
-posterior validity.
+The source columns use the same original epoch and feature order. The mask and per-slot outputs
+use `seriesRow * epochCount + epoch`. Each slot gets an observation state independent of posterior
+validity.
 
 | `GPU_OBJECT_LINEAGE_OBSERVATION` | Evidence at this slot |
 | --- | --- |
@@ -210,17 +211,69 @@ Split and merge branches use the producer's ID assignment directly. Each ID has 
 posterior history. An existing ID can resume contributing observations when coverage returns.
 A geometric reappearance assigned a new ID starts a separate series. The scan assumes one
 fixed hypothesis per series and conditionally independent appearance and label evidence given
-the hypothesis and detection. Change onset, reversal and latent occlusion require separate models.
+the hypothesis and detection. Latent occlusion modelling remains outside this evidence model.
 
 Active outputs and active inputs use separate physical buffers. Both gathered destinations
 also use buffers separate from `output.observationRows`. Writable views have disjoint logical
 ranges and disjoint aligned binding ranges when written together. Register one graph handle per
-physical buffer. A batch accepts at most 262,144 source observations and 1,048,576 selected
-object–epoch slots. Nonempty and empty batches require eight and five storage bindings per
-shader stage, respectively. Device buffer and dispatch limits also apply. Replay with new
-contents to recompute the prefixes. The graph fixes the view identities, shapes and epoch count.
+physical buffer. Inactive source views in an empty source history can share backing with
+outputs and still undergo shape validation. That route fills gathered labels with `0xffffffff`
+and appearance evidence with `[0, 0, 0]`.
+
+A batch accepts 1–64 ordinal epochs, up to 262,144 source observations and up to 1,048,576
+selected object–epoch slots. Nonempty batches require eight storage bindings per shader stage.
+Empty batches require five, or six with thresholds. Device buffer and dispatch limits apply.
+Replay with new contents to recompute the prefixes. The graph fixes the view identities,
+shapes and epoch count.
+
+### First onset and subsequent reversal
+
+Supply a packed `uint32` view of exactly `objectIds.length` rows for each requested destination.
+Pack `parameters` with `getGPUObjectLineageChangeParameterValues` using `onsetThreshold` and
+`reversalThreshold`, in that order. After float32 rounding the values must satisfy
+`0 <= reversalThreshold < onsetThreshold <= 1`. Update the caller-owned `GPUParameterBuffer`
+between submissions to apply new thresholds to the same graph.
+
+Onset is the first eligible epoch at or above `onsetThreshold`. Reversal is the first strictly
+later eligible epoch at or below `reversalThreshold`. The pass finds onset internally for a
+reversal-only request. An eligible slot has a valid posterior and an `observed` or `missed`
+coverage state. Pre-birth slots and coverage gaps can carry probability and are skipped when
+dating either event. Each output uses zero-based ordinal epochs and writes `0xffffffff` when
+the event is missing. Thresholds are compared against component 3 of the published float32
+posterior, the combined probability of disappearance or modification. Log-evidence quantization
+can affect decisions near a threshold. These epochs summarize evidence under one fixed
+hypothesis over the supplied history.
+
+The optional pass adds one command on a nonempty batch and reads at most 64 slots per series.
+Each requested destination is overwritten on every nonempty submission and must use a buffer
+separate from `output.observationStates`, `output.posterior` and `output.validity`. A malformed
+threshold update clears `status.complete` on every batch and writes missing epochs on a nonempty
+batch. `status.invalidCount` still counts undefined posteriors and `status.inputIncomplete`
+still reflects the lineage certificate. With valid thresholds, any epochs reported while the
+batch is incomplete are provisional.
+
+The contributor uses graph-owned scratch under `<id>-internal-`. History key, likelihood and
+Bayesian certificate allocations try numbered suffixes when their preferred IDs are occupied.
+The delegated Bayesian accumulator uses the same policy for its own scratch buffers.
 
 {/* lens:GPUObjectLineageChange */}
+
+{/* parameters: GPUObjectLineageChange generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUObjectLineageChange` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUObjectLineageChange`.
+
+- Packer: `getGPUObjectLineageChangeParameterValues(settings)`, writes the `float32` parameter view.
+
+Parameter-buffer settings packed by `getGPUObjectLineageChangeParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `onsetThreshold` | `number` | First eligible epoch at or above this combined-change probability. |
+| `reversalThreshold` | `number` | First later eligible epoch at or below this combined-change probability. |
+
+{/* /parameters */}
 
 ## Pettitt test: `GPUPettittTest`
 

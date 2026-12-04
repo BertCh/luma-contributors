@@ -19,8 +19,8 @@ export function getBFASTStableDesignWGSL(
       : ''
   }
 ${
-    hasHarmonics
-      ? `${UINT64_WGSL}
+  hasHarmonics
+    ? `${UINT64_WGSL}
 fn bfastSeasonalTurns(date: vec2<u32>, origin: vec2<u32>, period: f32) -> f32 {
   let periodTicks = period * ${getWGSLFloatLiteral(Math.fround(ticksPerYear))};
   let periodBits = bitcast<u32>(periodTicks);
@@ -55,8 +55,8 @@ fn bfastSeasonalBasis(turns: f32, harmonic: u32) -> vec2<f32> {
   let angle = 6.283185307179586 * f32(harmonic) * turns;
   return vec2<f32>(cos(angle), sin(angle));
 }`
-      : ''
-  }
+    : ''
+}
 fn bfastStableDesignColumn(column: u32, trend: f32, turns: f32) -> f32 {
   if (column == 0u) { return 1.0; }
   ${includeTrend ? 'if (column == 1u) { return trend; }' : ''}

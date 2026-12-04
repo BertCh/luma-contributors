@@ -8,6 +8,12 @@ import {UINT64_WGSL} from '../../analysis-core/kernels/uint64-wgsl';
 import {GET_NAN_WGSL, IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
+  BLOCK_POLYGON_CELL_OFFSET,
+  BLOCK_POLYGON_CELL_STRIDE,
+  BLOCK_POLYGON_ORIGIN_OFFSET,
+  MISSING_BLOCK_POLYGON_FOLD
+} from './spatial-block-polygon-parameters';
+import {
   MAXIMUM_BLOCK_RANGE,
   MINIMUM_BLOCK_RANGE,
   RANGE_CELL_ORDINAL_LIMIT,
@@ -68,7 +74,8 @@ export function getSpatialBlockRangeSearchWGSL(
   predictionCount: number,
   foldCount: number,
   maximumIterations: number,
-  hasMask: boolean
+  hasMask: boolean,
+  hasPolygons = false
 ) {
   const declarations = /* wgsl */ `
 ${GET_NAN_WGSL}
@@ -92,6 +99,7 @@ alias PredictionDistances = array<f32, PREDICTION_COUNT>;
 alias FoldAssignments = array<u32, ROW_COUNT>;
 alias GridOffsets = array<vec2f, ROW_COUNT>;
 alias TieGroupEnds = array<u32, POOLED_COUNT>;
+${hasPolygons ? 'alias RangeCells = array<vec2u, ROW_COUNT>;' : ''}
 
 fn insertRowDistance(values: ptr<function, RowDistances>, count: u32, value: f32) {
   var insertion = count;
@@ -266,7 +274,11 @@ fn assignRangeFolds(
   offsets: ptr<function, GridOffsets>,
   range: f32,
   maximumFoldSize: u32,
-  assigned: ptr<function, FoldAssignments>
+  assigned: ptr<function, FoldAssignments>${
+    hasPolygons
+      ? ', selectedCells: ptr<function, RangeCells>, selectedOwners: ptr<function, FoldAssignments>'
+      : ''
+  }
 ) -> bool {
   var cells: array<vec2u, ROW_COUNT>;
   var owners: array<u32, ROW_COUNT>;
@@ -312,6 +324,7 @@ fn assignRangeFolds(
   for (var row = 0u; row < ROW_COUNT; row++) {
     (*assigned)[row] = blockFolds[owners[row]];
   }
+  ${hasPolygons ? '(*selectedCells) = cells; (*selectedOwners) = owners;' : ''}
   return true;
 }
 
@@ -342,11 +355,15 @@ if (!isFiniteBits(minimumRange) || !isFiniteBits(maximumRange) || !isFiniteBits(
   minimumRange < MINIMUM_RANGE || maximumRange > MAXIMUM_RANGE || minimumRange > maximumRange ||
   rangeTolerance < MINIMUM_RANGE || rangeTolerance > MAXIMUM_RANGE ||
   maximumFoldSize == 0u || maximumFoldSize >= ROW_COUNT) { return; }
-${hasMask ? /* wgsl */ `
+${
+  hasMask
+    ? /* wgsl */ `
 for (var row = 0u; row < ROW_COUNT; row++) {
   if (mask[maskOffset + row] == 0u) { return; }
 }
-` : ''}
+`
+    : ''
+}
 
 var leaveOneOut: RowDistances;
 var predictions: PredictionDistances;
@@ -424,6 +441,16 @@ var interval = 0u;
 var best = MAXIMUM_DISTANCE;
 var bestRange = 0.0;
 var bestFolds: FoldAssignments;
+${
+  hasPolygons
+    ? /* wgsl */ `
+var candidateCells: RangeCells;
+var candidateOwners: FoldAssignments;
+var bestCells: RangeCells;
+var bestOwners: FoldAssignments;
+`
+    : ''
+}
 for (var evaluation = 0u; evaluation < MAXIMUM_ITERATIONS; evaluation++) {
   var range = minimumRange;
   if (evaluation == 1u) {
@@ -440,7 +467,9 @@ for (var evaluation = 0u; evaluation < MAXIMUM_ITERATIONS; evaluation++) {
     }
   }
   iterationCount++;
-  if (!assignRangeFolds(&offsets, range, maximumFoldSize, &assigned)) { continue; }
+  if (!assignRangeFolds(&offsets, range, maximumFoldSize, &assigned${
+    hasPolygons ? ', &candidateCells, &candidateOwners' : ''
+  })) { continue; }
   let objective = getObjective(&assigned, &predictions);
   if (!isFiniteBits(objective)) {
     state[stateOffset + ${RANGE_STATE_WORD.outcome}u] = 1.0;
@@ -451,6 +480,7 @@ for (var evaluation = 0u; evaluation < MAXIMUM_ITERATIONS; evaluation++) {
     best = objective;
     bestRange = range;
     bestFolds = assigned;
+    ${hasPolygons ? 'bestCells = candidateCells; bestOwners = candidateOwners;' : ''}
   }
 }
 let converged = span / f32(intervalCount) <= rangeTolerance;
@@ -463,6 +493,21 @@ if (bestRange != 0.0) {
   state[stateOffset + ${RANGE_STATE_WORD.outcome}u] = 0.0;
   state[stateOffset + ${RANGE_STATE_WORD.objective}u] = best;
   state[stateOffset + ${RANGE_STATE_WORD.range}u] = bestRange;
+  ${
+    hasPolygons
+      ? /* wgsl */ `
+  polygonScratch[polygonScratchOffset + ${BLOCK_POLYGON_ORIGIN_OFFSET}u] = bitcast<u32>(origin.x);
+  polygonScratch[polygonScratchOffset + ${BLOCK_POLYGON_ORIGIN_OFFSET + 1}u] = bitcast<u32>(origin.y);
+  for (var row = 0u; row < ROW_COUNT; row++) {
+    let base = polygonScratchOffset + ${BLOCK_POLYGON_CELL_OFFSET}u + ${BLOCK_POLYGON_CELL_STRIDE}u * row;
+    polygonScratch[base] = bestCells[row].x;
+    polygonScratch[base + 1u] = bestCells[row].y;
+    polygonScratch[base + 2u] = select(${MISSING_BLOCK_POLYGON_FOLD}u, bestFolds[row], bestOwners[row] == row);
+    polygonScratch[base + 3u] = bestOwners[row];
+  }
+  `
+      : ''
+  }
 }
 `;
   return {declarations, body};

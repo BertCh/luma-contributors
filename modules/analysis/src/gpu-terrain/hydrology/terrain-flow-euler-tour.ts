@@ -136,7 +136,6 @@ export function createTerrainFlowEulerTourNodes<Parameters>(
   props: {
     id: string;
     operation: string;
-    contributorId: string;
     width: number;
     height: number;
     /** WGSL defining `getTourParent`, plus anything it needs. */
@@ -148,25 +147,12 @@ export function createTerrainFlowEulerTourNodes<Parameters>(
   const cellCount = props.width * props.height;
   const edgeCount = 2 * cellCount;
   const create = (suffix: string) =>
-    createContributorTransientView(
-      graph,
-      props.operation,
-      props.contributorId,
-      `${props.id}-tour-${suffix}`,
-      'uint32',
-      edgeCount
-    );
+    createContributorTransientView(graph, `${props.id}-tour-${suffix}`, 'uint32', edgeCount);
   const successor = create('successor');
   const distance = create('distance');
   const scratchSuccessor = create('successor-scratch');
   const scratchDistance = create('distance-scratch');
-  const state = createIterationState(
-    graph,
-    `${props.id}-tour`,
-    props.operation,
-    edgeCount,
-    props.contributorId
-  );
+  const state = createIterationState(graph, `${props.id}-tour`, props.operation, edgeCount);
   const link = createWGSLKernelNode<Parameters>(graph, {
     id: `${props.id}-tour-link`,
     operation: props.operation,

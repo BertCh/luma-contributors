@@ -135,9 +135,21 @@ async function expectReconstruction(
     destination.readInvalidCount(),
     destination.readUnresolvedCount()
   ]);
-  expectClose(centres, expected.flatMap(row => row.centre), 'centres');
-  expectClose(covariance, expected.flatMap(row => row.covariance), 'packed covariances');
-  expectClose(normals, expected.flatMap(row => row.normal), 'oriented normals');
+  expectClose(
+    centres,
+    expected.flatMap(row => row.centre),
+    'centres'
+  );
+  expectClose(
+    covariance,
+    expected.flatMap(row => row.covariance),
+    'packed covariances'
+  );
+  expectClose(
+    normals,
+    expected.flatMap(row => row.normal),
+    'oriented normals'
+  );
   expect(validity).toEqual(expected.map(row => row.validity));
   expect(degenerate).toEqual(expected.map(row => row.degenerate));
   expect(outputMaterials).toEqual(materialIds);
@@ -154,34 +166,50 @@ it('round-trips ordered splat triplets and passes validity and identities throug
   try {
     const materialIds = SCENE_ROWS.map(row => row.materialId);
     const sourceIds = SCENE_ROWS.map(row => row.sourceId);
-    const positions = fixture.view('float32x3', Float32Array.from(SCENE_ROWS.flatMap(row => row.centre)), 4);
-    const scales = fixture.view('float32x3', Float32Array.from(SCENE_ROWS.flatMap(row => row.scales)), 8);
-    const rotations = makeSplatTransformRotationView(fixture, SCENE_ROWS.flatMap(row => row.rotation), 12);
+    const positions = fixture.view(
+      'float32x3',
+      Float32Array.from(SCENE_ROWS.flatMap(row => row.centre)),
+      4
+    );
+    const scales = fixture.view(
+      'float32x3',
+      Float32Array.from(SCENE_ROWS.flatMap(row => row.scales)),
+      8
+    );
+    const rotations = makeSplatTransformRotationView(
+      fixture,
+      SCENE_ROWS.flatMap(row => row.rotation),
+      12
+    );
     const mask = fixture.view('uint32', Uint32Array.from(SCENE_ROWS.map(row => row.mask)), 4);
     const source = fixture.view('uint32', Uint32Array.from(sourceIds), 12);
     const material = fixture.view('uint32', Uint32Array.from(materialIds), 8);
     const encoded = makeEncoderDestinations(fixture, SCENE_ROWS.length);
     const decoded = makeDecoderDestinations(fixture, SCENE_ROWS.length);
-    fixture.graph.add(new GPUSplatToTriplet({
-      scene: {
-        positions: positions.view,
-        scales: scales.view,
-        rotations: rotations.view,
-        materialIds: material.view,
-        sourceIds: source.view,
-        mask: mask.view
-      },
-      output: encoded.output
-    }));
-    fixture.graph.add(new GPUSplatFromTriplet({
-      triplets: {
-        positions: encoded.output.positions,
-        mask: encoded.output.validity,
-        materialIds: encoded.output.materialIds,
-        sourceIds: encoded.output.sourceIds
-      },
-      output: decoded.output
-    }));
+    fixture.graph.add(
+      new GPUSplatToTriplet({
+        scene: {
+          positions: positions.view,
+          scales: scales.view,
+          rotations: rotations.view,
+          materialIds: material.view,
+          sourceIds: source.view,
+          mask: mask.view
+        },
+        output: encoded.output
+      })
+    );
+    fixture.graph.add(
+      new GPUSplatFromTriplet({
+        triplets: {
+          positions: encoded.output.positions,
+          mask: encoded.output.validity,
+          materialIds: encoded.output.materialIds,
+          sourceIds: encoded.output.sourceIds
+        },
+        output: decoded.output
+      })
+    );
     await fixture.run();
     const expected = SCENE_ROWS.map(({centre, scales, rotation, mask}) =>
       encodeTripletOnCPU(centre, scales, rotation, mask !== 0)
@@ -193,7 +221,11 @@ it('round-trips ordered splat triplets and passes validity and identities throug
       encoded.readSourceIds(),
       encoded.readInvalidCount()
     ]);
-    expectClose(points, expected.flatMap(row => row.points.flat()), 'ordered points');
+    expectClose(
+      points,
+      expected.flatMap(row => row.points.flat()),
+      'ordered points'
+    );
     expect(validity).toEqual(expected.map(row => row.validity));
     expect(outputMaterials).toEqual(materialIds);
     expect(outputSources).toEqual(sourceIds);
@@ -210,7 +242,10 @@ it('round-trips ordered splat triplets and passes validity and identities throug
     expect(validity[roundingRow]).toBe(1);
     expect(reconstructed.validity[roundingRow]).toBe(1);
     // At 8192 the endpoints round to two spacings instead of the requested 1.5.
-    const roundedCovariance = reconstructed.covariance.slice(6 * roundingRow, 6 * (roundingRow + 1));
+    const roundedCovariance = reconstructed.covariance.slice(
+      6 * roundingRow,
+      6 * (roundingRow + 1)
+    );
     expect(roundedCovariance[0]).toBe(2 ** -18);
     expect(roundedCovariance[3]).toBe(2 ** -18);
     expect(roundedCovariance[0] / ROUNDING_LIMIT_ROW.scales[0] ** 2).toBe(16 / 9);
@@ -234,7 +269,9 @@ it('reconstructs a caller-deformed buffer and clears previous failures on replay
     const {centre, scales, rotation} = SCENE_ROWS[0];
     const original = encodeTripletOnCPU(centre, scales, rotation).points;
     const points: readonly Triplet[] = [
-      ...ORTHOGONAL_CASES.map(({linear, translation}) => deformTriplet(original, linear, translation)),
+      ...ORTHOGONAL_CASES.map(({linear, translation}) =>
+        deformTriplet(original, linear, translation)
+      ),
       SHEARED_POINTS,
       TILTED_SHEARED_POINTS,
       COLLAPSED_POINTS,
@@ -254,15 +291,17 @@ it('reconstructs a caller-deformed buffer and clears previous failures on replay
     const mask = [2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1];
     const input = fixture.view('float32x3', Float32Array.from(points.flat(2)), 8);
     const decoded = makeDecoderDestinations(fixture, points.length);
-    fixture.graph.add(new GPUSplatFromTriplet({
-      triplets: {
-        positions: input.view,
-        materialIds: fixture.view('uint32', Uint32Array.from(materialIds), 4).view,
-        sourceIds: fixture.view('uint32', Uint32Array.from(sourceIds), 8).view,
-        mask: fixture.view('uint32', Uint32Array.from(mask), 4).view
-      },
-      output: decoded.output
-    }));
+    fixture.graph.add(
+      new GPUSplatFromTriplet({
+        triplets: {
+          positions: input.view,
+          materialIds: fixture.view('uint32', Uint32Array.from(materialIds), 4).view,
+          sourceIds: fixture.view('uint32', Uint32Array.from(sourceIds), 8).view,
+          mask: fixture.view('uint32', Uint32Array.from(mask), 4).view
+        },
+        output: decoded.output
+      })
+    );
     await fixture.run();
     const {covariance, normals, validity} = await expectReconstruction(
       decoded,
@@ -287,7 +326,11 @@ it('reconstructs a caller-deformed buffer and clears previous failures on replay
     expect(getReturnedXYDeterminant(shearOffset)).toBeGreaterThan(0);
     const indefiniteRow = points.indexOf(INDEFINITE_XY_POINTS);
     expect(getReturnedXYDeterminant(6 * indefiniteRow)).toBe(0);
-    for (const rejected of [INDEFINITE_XY_POINTS, INDEFINITE_TILTED_POINTS, ROUNDED_RANK_ONE_POINTS]) {
+    for (const rejected of [
+      INDEFINITE_XY_POINTS,
+      INDEFINITE_TILTED_POINTS,
+      ROUNDED_RANK_ONE_POINTS
+    ]) {
       const row = points.indexOf(rejected);
       expect(validity[row]).toBe(0);
       expect(covariance.slice(6 * row, 6 * (row + 1))).toEqual([0, 0, 0, 0, 0, 0]);
@@ -328,24 +371,28 @@ it('clears all packed counters for an empty encode and decode', async () => {
   try {
     const encoded = makeEncoderDestinations(fixture, 0);
     const decoded = makeDecoderDestinations(fixture, 0);
-    fixture.graph.add(new GPUSplatToTriplet({
-      scene: {
-        positions: fixture.view('float32x3', new Float32Array(0)).view,
-        scales: fixture.view('float32x3', new Float32Array(0)).view,
-        rotations: makeSplatTransformRotationView(fixture, []).view,
-        materialIds: fixture.view('uint32', new Uint32Array(0)).view,
-        sourceIds: fixture.view('uint32', new Uint32Array(0)).view
-      },
-      output: encoded.output
-    }));
-    fixture.graph.add(new GPUSplatFromTriplet({
-      triplets: {
-        positions: encoded.output.positions,
-        materialIds: encoded.output.materialIds,
-        sourceIds: encoded.output.sourceIds
-      },
-      output: decoded.output
-    }));
+    fixture.graph.add(
+      new GPUSplatToTriplet({
+        scene: {
+          positions: fixture.view('float32x3', new Float32Array(0)).view,
+          scales: fixture.view('float32x3', new Float32Array(0)).view,
+          rotations: makeSplatTransformRotationView(fixture, []).view,
+          materialIds: fixture.view('uint32', new Uint32Array(0)).view,
+          sourceIds: fixture.view('uint32', new Uint32Array(0)).view
+        },
+        output: encoded.output
+      })
+    );
+    fixture.graph.add(
+      new GPUSplatFromTriplet({
+        triplets: {
+          positions: encoded.output.positions,
+          materialIds: encoded.output.materialIds,
+          sourceIds: encoded.output.sourceIds
+        },
+        output: decoded.output
+      })
+    );
     await fixture.run();
     expect(await encoded.readInvalidCount()).toEqual([0]);
     expect(await decoded.readInvalidCount()).toEqual([0]);

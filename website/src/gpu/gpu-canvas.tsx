@@ -404,23 +404,26 @@ export function GpuCanvas({
   const chipText = gesture.hint && !gesture.hasMoved ? gesture.hint : readout;
   const keyboardControls = isReady && pointerSurface === 'canvas' ? keyboardGesture : null;
   const hintBelow = forwardsPointer && hint && hintPlacement === 'below';
-  const hintChip = forwardsPointer && hint && isReady ? (
-    <span
-      className="gpu-canvas-hint"
-      data-card={pointerSurface === 'card' || Boolean(gesture.hint) || undefined}
-      data-gesture={gesture.hint ? 'true' : undefined}
-      aria-hidden="true"
-    >
-      {pointerSurface === 'card'
-        // Once the reader is steering, the whole chip belongs to the readout.
-        ? (gesture.hasMoved && chipText ? [chipText] : [backend, chipText])
-            .filter(Boolean)
-            .join(' · ')
-        : gesture.hint
-          ? [chipText, gesture.isPinned ? 'pinned, click to release' : null].filter(Boolean).join(' · ')
-          : 'move pointer'}
-    </span>
-  ) : null;
+  const hintChip =
+    forwardsPointer && hint && isReady ? (
+      <span
+        className="gpu-canvas-hint"
+        data-card={pointerSurface === 'card' || Boolean(gesture.hint) || undefined}
+        data-gesture={gesture.hint ? 'true' : undefined}
+        aria-hidden="true"
+      >
+        {pointerSurface === 'card'
+          ? // Once the reader is steering, the whole chip belongs to the readout.
+            (gesture.hasMoved && chipText ? [chipText] : [backend, chipText])
+              .filter(Boolean)
+              .join(' · ')
+          : gesture.hint
+            ? [chipText, gesture.isPinned ? 'pinned, click to release' : null]
+                .filter(Boolean)
+                .join(' · ')
+            : 'move pointer'}
+      </span>
+    ) : null;
 
   const showInputPreview = Boolean(inputPreview && !isReady && inputStatus === 'loading');
   const canvasBlock = (
@@ -505,7 +508,9 @@ export function GpuCanvas({
 
   if (!controls && !hintBelow) return canvasBlock;
   return (
-    <div className={hintBelow ? 'gpu-canvas-frame gpu-canvas-frame--hint-below' : 'gpu-canvas-frame'}>
+    <div
+      className={hintBelow ? 'gpu-canvas-frame gpu-canvas-frame--hint-below' : 'gpu-canvas-frame'}
+    >
       {canvasBlock}
       {hintBelow ? <div className="gpu-canvas-hint-row">{hintChip}</div> : null}
       {controls && isReady && inputNote ? <p className="function-caption">{inputNote}</p> : null}

@@ -46,7 +46,10 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {snapshotRasterGrid} from '../../raster-analysis/raster-grid/raster-construction-snapshot';
 import {validateReactionDiffusionGridUnits} from '../../raster-analysis/reaction-diffusion/reaction-diffusion-grid';
-import {ROCKFALL_STATUS_FIELDS, getRockfallStateWordCount} from './terrain-rockfall-ensemble-kernels';
+import {
+  ROCKFALL_STATUS_FIELDS,
+  getRockfallStateWordCount
+} from './terrain-rockfall-ensemble-kernels';
 import {getRockfallCommandNodes} from './terrain-rockfall-ensemble-nodes';
 import {
   GPU_TERRAIN_ROCKFALL_ENSEMBLE_MAXIMUM_ITERATIONS,
@@ -719,7 +722,8 @@ function captureRockfallProps<Parameters>(
     GPU_TERRAIN_ROCKFALL_ENSEMBLE_MAXIMUM_VISITATION_BYTES
   );
   const ledgerByteLength = 4 * ROCKFALL_CELL_WORDS * cellCount;
-  const stateByteLength = 4 * getRockfallStateWordCount(realizationCount, sweptContact !== undefined);
+  const stateByteLength =
+    4 * getRockfallStateWordCount(realizationCount, sweptContact !== undefined);
   const parameterByteLength = 4 * (ROCKFALL_PARAMETER_PREFIX + 2 * cellCount);
   const analysisByteLength =
     visitationByteLength +

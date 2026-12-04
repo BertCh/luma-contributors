@@ -32,7 +32,10 @@ import {
 type StatusWords = Record<keyof GPUSegmentationTopologyCleanupStatus, number>;
 
 const STATUS_SENTINELS: StatusWords = {
-  iterationCount: 91, converged: 92, iterationLimitReached: 93, complete: 94
+  iterationCount: 91,
+  converged: 92,
+  iterationLimitReached: 93,
+  complete: 94
 };
 
 function createFixture(device: Device) {
@@ -47,7 +50,8 @@ function createFixture(device: Device) {
     const buffer = createOutputBuffer(device, length);
     const result = importGraphBuffer(graph, name, buffer, format, length);
     buffers.set(result, buffer);
-    if (values) buffer.write(format === 'float32' ? Float32Array.from(values) : Uint32Array.from(values));
+    if (values)
+      buffer.write(format === 'float32' ? Float32Array.from(values) : Uint32Array.from(values));
     return result;
   };
   const words = (name: string, length: number, values?: readonly number[]) =>
@@ -74,13 +78,24 @@ function createFixture(device: Device) {
   };
   const readOutput = async (source: GPUSegmentationTopologyCleanupOutput) => {
     const [classes, instanceIds, validity, rounds, converged, limit, complete] = await Promise.all([
-      read(source.classes), read(source.instanceIds), read(source.validity),
-      read(source.status.iterationCount), read(source.status.converged),
-      read(source.status.iterationLimitReached), read(source.status.complete)
+      read(source.classes),
+      read(source.instanceIds),
+      read(source.validity),
+      read(source.status.iterationCount),
+      read(source.status.converged),
+      read(source.status.iterationLimitReached),
+      read(source.status.complete)
     ]);
     return {
-      classes, instanceIds, validity,
-      status: {iterationCount: rounds[0], converged: converged[0], iterationLimitReached: limit[0], complete: complete[0]}
+      classes,
+      instanceIds,
+      validity,
+      status: {
+        iterationCount: rounds[0],
+        converged: converged[0],
+        iterationLimitReached: limit[0],
+        complete: complete[0]
+      }
     };
   };
   const addCleanup = (id: string, input: CleanupOracleInput, maximumIterations = 16) => {
@@ -88,85 +103,129 @@ function createFixture(device: Device) {
     const cellCount = width * height;
     const grid = getSeamGrid(width, height);
     const probability = {
-      id: `${id}-probability`, format: 'float32' as const,
-      storage: {kind: 'buffer' as const, values: view(`${id}-probability`, 'float32', cellCount, input.probabilities)}
+      id: `${id}-probability`,
+      format: 'float32' as const,
+      storage: {
+        kind: 'buffer' as const,
+        values: view(`${id}-probability`, 'float32', cellCount, input.probabilities)
+      }
     };
     const classes = words(`${id}-input-classes`, cellCount, input.classes);
     const instanceIds = words(`${id}-input-instances`, cellCount, input.instances);
-    const parameters = view(`${id}-settings`, 'float32', 2, [input.probabilityThreshold ?? 0.5, input.persistenceThreshold ?? 0]);
+    const parameters = view(`${id}-settings`, 'float32', 2, [
+      input.probabilityThreshold ?? 0.5,
+      input.persistenceThreshold ?? 0
+    ]);
     const destination = output(`${id}-output`, cellCount);
-    graph.add(new GPUSegmentationTopologyCleanup({
-      id, grid, probability, classes, instanceIds, instanceCount, parameters,
-      forbiddenAdjacencies: input.rules, maximumIterations, output: destination
-    }));
+    graph.add(
+      new GPUSegmentationTopologyCleanup({
+        id,
+        grid,
+        probability,
+        classes,
+        instanceIds,
+        instanceCount,
+        parameters,
+        forbiddenAdjacencies: input.rules,
+        maximumIterations,
+        output: destination
+      })
+    );
     return {grid, probability, parameters, instanceIds, output: destination};
   };
   return {
-    graph, view, words, write, writeStatus, output, readOutput, addCleanup,
-    destroy: () => {for (const buffer of buffers.values()) buffer.destroy();}
+    graph,
+    view,
+    words,
+    write,
+    writeStatus,
+    output,
+    readOutput,
+    addCleanup,
+    destroy: () => {
+      for (const buffer of buffers.values()) buffer.destroy();
+    }
   };
 }
 
-it.each(['neighbor-mask', 'watershed-equivalence'] as const)(
-  'reconciles four live cleanup outputs with %s and agrees with the untiled cleanup on replay',
-  async kind => {
-    const device = await getWebGPUTestDevice();
-    requireTestDevice(device);
-    const fixture = createFixture(device);
-    const {graph, words, write, output, readOutput, addCleanup} = fixture;
-    let compiled: ReturnType<typeof graph.compile> | undefined;
-    try {
-      const initial = makeFourTileScene(kind);
-      const monolithic = addCleanup('monolithic', initial.monolithic);
-      const tiles = initial.local.map(({pixelBounds, evidence, input}, tileIndex) => ({
-        pixelBounds,
-        cleanup: addCleanup(`local-${tileIndex}`, input).output,
-        seamEvidence: {kind, values: words(`seam-evidence-${tileIndex}`, 9, evidence)}
-      }));
-      const destination = output('mosaic-result', 36);
-      graph.add(new GPUTiledSegmentationTopologyCleanup({
-        grid: monolithic.grid, probability: monolithic.probability, parameters: monolithic.parameters,
-        tiles, output: destination, maximumIterations: 16
-      }));
-      compiled = graph.compile();
-      for (const open of [false, true, false]) {
-        const scene = makeFourTileScene(kind, open);
-        write(monolithic.instanceIds, scene.monolithic.instances);
-        for (const [tileIndex, tile] of tiles.entries()) {
-          write(tile.seamEvidence.values, scene.local[tileIndex].evidence);
-        }
-        submitGraph(device, compiled, undefined);
-        const localResults = await Promise.all(tiles.map(tile => readOutput(tile.cleanup)));
-        for (const [tileIndex, local] of localResults.entries()) {
-          const expected = computeTopologyCleanupOracle(scene.local[tileIndex].input);
-          expect(local.instanceIds).toEqual(expected.instanceIds);
-          expect(local.classes).toEqual(expected.classes);
-          expect(local.validity).toEqual(expected.validity);
-          expect(local.status.complete).toBe(1);
-        }
-        const oracle = computeTiledSegmentationOracle(scene.monolithic, scene.local.map(({input, ...tile}) => ({
-          ...tile, ...computeTopologyCleanupOracle(input)
-        })), kind);
-        const [actual, untiled] = await Promise.all([readOutput(destination), readOutput(monolithic.output)]);
-        expect(actual.instanceIds).toEqual(scene.expectedInstances);
-        expect(actual.instanceIds.slice(2, 4)).toEqual(open ? [3, 3] : [3, 4]);
-        expect(scene.hole.map(cell => actual.instanceIds[cell])).toEqual([8, 8, 8, 8]);
-        expect(actual.instanceIds).toEqual(oracle.instanceIds);
-        expect(actual.classes).toEqual(oracle.classes);
-        expect(actual.validity).toEqual(oracle.validity);
-        expect(actual.instanceIds).toEqual(untiled.instanceIds);
-        expect(actual.classes).toEqual(untiled.classes);
-        expect(actual.validity).toEqual(untiled.validity);
-        expect(actual.status).toMatchObject({converged: 1, complete: 1, iterationLimitReached: 0});
-        expect(untiled.status.complete).toBe(1);
-        expect(actual.status.iterationCount).toBeGreaterThanOrEqual(1);
-        expect(actual.status.iterationCount).toBeLessThanOrEqual(16);
+it.each([
+  'neighbor-mask',
+  'watershed-equivalence'
+] as const)('reconciles four live cleanup outputs with %s and agrees with the untiled cleanup on replay', async kind => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = createFixture(device);
+  const {graph, words, write, output, readOutput, addCleanup} = fixture;
+  let compiled: ReturnType<typeof graph.compile> | undefined;
+  try {
+    const initial = makeFourTileScene(kind);
+    const monolithic = addCleanup('monolithic', initial.monolithic);
+    const tiles = initial.local.map(({pixelBounds, evidence, input}, tileIndex) => ({
+      pixelBounds,
+      cleanup: addCleanup(`local-${tileIndex}`, input).output,
+      seamEvidence: {kind, values: words(`seam-evidence-${tileIndex}`, 9, evidence)}
+    }));
+    const destination = output('mosaic-result', 36);
+    graph.add(
+      new GPUTiledSegmentationTopologyCleanup({
+        grid: monolithic.grid,
+        probability: monolithic.probability,
+        parameters: monolithic.parameters,
+        tiles,
+        output: destination,
+        maximumIterations: 16
+      })
+    );
+    compiled = graph.compile();
+    for (const open of [false, true, false]) {
+      const scene = makeFourTileScene(kind, open);
+      write(monolithic.instanceIds, scene.monolithic.instances);
+      for (const [tileIndex, tile] of tiles.entries()) {
+        write(tile.seamEvidence.values, scene.local[tileIndex].evidence);
       }
+      submitGraph(device, compiled, undefined);
+      const localResults = await Promise.all(tiles.map(tile => readOutput(tile.cleanup)));
+      for (const [tileIndex, local] of localResults.entries()) {
+        const expected = computeTopologyCleanupOracle(scene.local[tileIndex].input);
+        expect(local.instanceIds).toEqual(expected.instanceIds);
+        expect(local.classes).toEqual(expected.classes);
+        expect(local.validity).toEqual(expected.validity);
+        expect(local.status.complete).toBe(1);
+      }
+      const oracle = computeTiledSegmentationOracle(
+        scene.monolithic,
+        scene.local.map(({input, ...tile}) => ({
+          ...tile,
+          ...computeTopologyCleanupOracle(input)
+        })),
+        kind
+      );
+      const [actual, untiled] = await Promise.all([
+        readOutput(destination),
+        readOutput(monolithic.output)
+      ]);
+      expect(actual.instanceIds).toEqual(scene.expectedInstances);
+      expect(actual.instanceIds.slice(2, 4)).toEqual(open ? [3, 3] : [3, 4]);
+      expect(scene.hole.map(cell => actual.instanceIds[cell])).toEqual([8, 8, 8, 8]);
+      expect(actual.instanceIds).toEqual(oracle.instanceIds);
+      expect(actual.classes).toEqual(oracle.classes);
+      expect(actual.validity).toEqual(oracle.validity);
+      expect(actual.instanceIds).toEqual(untiled.instanceIds);
+      expect(actual.classes).toEqual(untiled.classes);
+      expect(actual.validity).toEqual(untiled.validity);
+      expect(actual.status).toMatchObject({converged: 1, complete: 1, iterationLimitReached: 0});
+      expect(untiled.status.complete).toBe(1);
+      expect(actual.status.iterationCount).toBeGreaterThanOrEqual(1);
+      expect(actual.status.iterationCount).toBeLessThanOrEqual(16);
+    }
+  } finally {
+    try {
+      compiled?.destroy();
     } finally {
-      try {compiled?.destroy();} finally {fixture.destroy();}
+      fixture.destroy();
     }
   }
-);
+});
 
 it('prunes disconnected pieces of the reconciled ID after enforcing a global adjacency rule', async () => {
   const device = await getWebGPUTestDevice();
@@ -186,15 +245,24 @@ it('prunes disconnected pieces of the reconciled ID after enforcing a global adj
       }
     }));
     const destination = output('blocked-bridge-result', 10);
-    graph.add(new GPUTiledSegmentationTopologyCleanup({
-      grid: monolithic.grid, probability: monolithic.probability, parameters: monolithic.parameters, tiles,
-      forbiddenAdjacencies: scene.monolithic.rules, output: destination, maximumIterations: 16
-    }));
+    graph.add(
+      new GPUTiledSegmentationTopologyCleanup({
+        grid: monolithic.grid,
+        probability: monolithic.probability,
+        parameters: monolithic.parameters,
+        tiles,
+        forbiddenAdjacencies: scene.monolithic.rules,
+        output: destination,
+        maximumIterations: 16
+      })
+    );
     compiled = graph.compile();
     submitGraph(device, compiled, undefined);
     const oracle = computeTopologyCleanupOracle(scene.monolithic);
     const [actual, untiled, rightTile] = await Promise.all([
-      readOutput(destination), readOutput(monolithic.output), readOutput(tiles[2].cleanup)
+      readOutput(destination),
+      readOutput(monolithic.output),
+      readOutput(tiles[2].cleanup)
     ]);
     expect(rightTile.instanceIds).toEqual([1, 1]);
     expect(actual.instanceIds).toEqual(scene.expectedInstances);
@@ -204,7 +272,11 @@ it('prunes disconnected pieces of the reconciled ID after enforcing a global adj
     expect(actual.validity).toEqual(untiled.validity);
     expect(actual.status).toMatchObject({converged: 1, complete: 1, iterationLimitReached: 0});
   } finally {
-    try {compiled?.destroy();} finally {fixture.destroy();}
+    try {
+      compiled?.destroy();
+    } finally {
+      fixture.destroy();
+    }
   }
 });
 
@@ -216,43 +288,75 @@ it('copies single-tile labels and all status words on valid, invalid and exhaust
   let compiled: ReturnType<typeof graph.compile> | undefined;
   try {
     const input: CleanupOracleInput = {
-      width: 3, height: 2, probabilities: [0.875, 0, NaN, 0, 0, 0.625],
-      classes: [7, 0, 0, 0, 0, 8], instances: [4, 0, 0, 0, 0, 2], instanceCount: 6
+      width: 3,
+      height: 2,
+      probabilities: [0.875, 0, NaN, 0, 0, 0.625],
+      classes: [7, 0, 0, 0, 0, 8],
+      instances: [4, 0, 0, 0, 0, 2],
+      instanceCount: 6
     };
     const monolithic = addCleanup('single-valid', input);
     const failed = addCleanup('single-failed', {...input, persistenceThreshold: NaN});
-    const exhausted = addCleanup('single-exhausted', {
-      width: 3, height: 1, probabilities: [0.875, 0, 0.875],
-      classes: [1, 0, 1], instances: [1, 0, 1], instanceCount: 1
-    }, 1);
+    const exhausted = addCleanup(
+      'single-exhausted',
+      {
+        width: 3,
+        height: 1,
+        probabilities: [0.875, 0, 0.875],
+        classes: [1, 0, 1],
+        instances: [1, 0, 1],
+        instanceCount: 1
+      },
+      1
+    );
     const copySettings = view('unused-single-settings', 'float32', 2, [NaN, NaN]);
     const destinations = [monolithic, failed, exhausted].map((local, index) => {
       const {width, height} = local.grid;
       const destination = output(`single-copy-${index}`, width * height);
       writeStatus(destination.status, STATUS_SENTINELS);
-      graph.add(new GPUTiledSegmentationTopologyCleanup({
-        id: `single-tiled-${index}`, grid: local.grid, probability: local.probability,
-        parameters: copySettings,
-        tiles: [{pixelBounds: [0, 0, width, height], cleanup: local.output}], output: destination
-      }));
+      graph.add(
+        new GPUTiledSegmentationTopologyCleanup({
+          id: `single-tiled-${index}`,
+          grid: local.grid,
+          probability: local.probability,
+          parameters: copySettings,
+          tiles: [{pixelBounds: [0, 0, width, height], cleanup: local.output}],
+          output: destination
+        })
+      );
       return destination;
     });
     compiled = graph.compile();
     submitGraph(device, compiled, undefined);
-    const [original, originalFailed, originalExhausted, single, singleFailed, singleExhausted] = await Promise.all(
-      [monolithic.output, failed.output, exhausted.output, ...destinations].map(readOutput)
-    );
+    const [original, originalFailed, originalExhausted, single, singleFailed, singleExhausted] =
+      await Promise.all(
+        [monolithic.output, failed.output, exhausted.output, ...destinations].map(readOutput)
+      );
     expect(original.instanceIds).toEqual([4, 0, MISSING, 0, 0, 2]);
     expect(original.status.complete).toBe(1);
     expect(originalFailed.instanceIds).toEqual(Array<number>(6).fill(MISSING));
-    expect(originalFailed.status).toEqual({iterationCount: 0, converged: 0, iterationLimitReached: 0, complete: 0});
+    expect(originalFailed.status).toEqual({
+      iterationCount: 0,
+      converged: 0,
+      iterationLimitReached: 0,
+      complete: 0
+    });
     expect(originalExhausted.instanceIds).toEqual([1, 0, 0]);
-    expect(originalExhausted.status).toEqual({iterationCount: 1, converged: 0, iterationLimitReached: 1, complete: 0});
+    expect(originalExhausted.status).toEqual({
+      iterationCount: 1,
+      converged: 0,
+      iterationLimitReached: 1,
+      complete: 0
+    });
     expect(single).toEqual(original);
     expect(singleFailed).toEqual(originalFailed);
     expect(singleExhausted).toEqual(originalExhausted);
   } finally {
-    try {compiled?.destroy();} finally {fixture.destroy();}
+    try {
+      compiled?.destroy();
+    } finally {
+      fixture.destroy();
+    }
   }
 });
 
@@ -274,18 +378,39 @@ it('preserves zero-cut background and gaps while republishing every aggregated s
       write(cleanup.classes, classes);
       write(cleanup.instanceIds, instances);
       write(cleanup.validity, Array<number>(length).fill(1));
-      writeStatus(cleanup.status, {iterationCount: 2, converged: 1, iterationLimitReached: 0, complete: 1});
+      writeStatus(cleanup.status, {
+        iterationCount: 2,
+        converged: 1,
+        iterationLimitReached: 0,
+        complete: 1
+      });
       return {
-        pixelBounds, cleanup,
-        seamEvidence: {kind: 'neighbor-mask' as const, values: words(`zero-cut-evidence-${tileIndex}`, length, [0, 0].slice(0, length))}
+        pixelBounds,
+        cleanup,
+        seamEvidence: {
+          kind: 'neighbor-mask' as const,
+          values: words(`zero-cut-evidence-${tileIndex}`, length, [0, 0].slice(0, length))
+        }
       };
     });
     const destination = output('zero-cut-result', 4);
-    graph.add(new GPUTiledSegmentationTopologyCleanup({
-      grid: getSeamGrid(4, 1), tiles, output: destination, maximumIterations: 16,
-      probability: {id: 'zero-cut', format: 'float32', storage: {kind: 'buffer', values: view('zero-cut-probabilities', 'float32', 4, [0, 0.875, 0.5, 0.875])}},
-      parameters: view('zero-cut-settings', 'float32', 2, [0, 0])
-    }));
+    graph.add(
+      new GPUTiledSegmentationTopologyCleanup({
+        grid: getSeamGrid(4, 1),
+        tiles,
+        output: destination,
+        maximumIterations: 16,
+        probability: {
+          id: 'zero-cut',
+          format: 'float32',
+          storage: {
+            kind: 'buffer',
+            values: view('zero-cut-probabilities', 'float32', 4, [0, 0.875, 0.5, 0.875])
+          }
+        },
+        parameters: view('zero-cut-settings', 'float32', 2, [0, 0])
+      })
+    );
     compiled = graph.compile();
     // Source tile budgets can exceed the adapter's 16 rounds. These counts dominate every
     // recomputed stage and make the exact aggregate independently predictable.
@@ -309,53 +434,75 @@ it('preserves zero-cut background and gaps while republishing every aggregated s
       const error = await nativeDevice.popErrorScope();
       expect(error?.message, 'two-tile WebGPU validation').toBeUndefined();
     } finally {
-      try {compiled?.destroy();} finally {fixture.destroy();}
+      try {
+        compiled?.destroy();
+      } finally {
+        fixture.destroy();
+      }
     }
   }
 });
 
-it.each([2, 3] as const)(
-  'replays global validity before forming border pairs and recalculates width-%i tile components',
-  async leftWidth => {
-    const device = await getWebGPUTestDevice();
-    requireTestDevice(device);
-    const fixture = createFixture(device);
-    const {graph, view, words, write, output, readOutput, addCleanup} = fixture;
-    let compiled: ReturnType<typeof graph.compile> | undefined;
-    try {
-      const {input, local, expectedInstances} = makeMissingObservationScene(leftWidth);
-      const tiles = local.map(({pixelBounds, input: tileInput, evidence}, tileIndex) => ({
-        pixelBounds,
-        cleanup: addCleanup(`mask-local-${tileIndex}`, tileInput).output,
-        seamEvidence: {kind: 'neighbor-mask' as const, values: words(`mask-evidence-${tileIndex}`, evidence.length, evidence)}
-      }));
-      const validity = words('global-input-validity', input.width);
-      const destination = output('global-mask-result', input.width);
-      graph.add(new GPUTiledSegmentationTopologyCleanup({
-        grid: getSeamGrid(input.width, input.height), tiles, output: destination, maximumIterations: 8,
+it.each([
+  2, 3
+] as const)('replays global validity before forming border pairs and recalculates width-%i tile components', async leftWidth => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = createFixture(device);
+  const {graph, view, words, write, output, readOutput, addCleanup} = fixture;
+  let compiled: ReturnType<typeof graph.compile> | undefined;
+  try {
+    const {input, local, expectedInstances} = makeMissingObservationScene(leftWidth);
+    const tiles = local.map(({pixelBounds, input: tileInput, evidence}, tileIndex) => ({
+      pixelBounds,
+      cleanup: addCleanup(`mask-local-${tileIndex}`, tileInput).output,
+      seamEvidence: {
+        kind: 'neighbor-mask' as const,
+        values: words(`mask-evidence-${tileIndex}`, evidence.length, evidence)
+      }
+    }));
+    const validity = words('global-input-validity', input.width);
+    const destination = output('global-mask-result', input.width);
+    graph.add(
+      new GPUTiledSegmentationTopologyCleanup({
+        grid: getSeamGrid(input.width, input.height),
+        tiles,
+        output: destination,
+        maximumIterations: 8,
         parameters: view('global-mask-settings', 'float32', 2, [0.5, 0]),
         probability: {
-          id: 'global-mask-probability', format: 'float32', validity,
-          storage: {kind: 'buffer', values: view('global-mask-probability', 'float32', input.width, input.probabilities)}
+          id: 'global-mask-probability',
+          format: 'float32',
+          validity,
+          storage: {
+            kind: 'buffer',
+            values: view('global-mask-probability', 'float32', input.width, input.probabilities)
+          }
         }
-      }));
-      compiled = graph.compile();
-      const allValid = Array<number>(input.width).fill(1);
-      for (const mask of [allValid, input.validity!, allValid]) {
-        write(validity, mask);
-        submitGraph(device, compiled, undefined);
-        const actual = await readOutput(destination);
-        const expected = mask === allValid ? allValid : expectedInstances;
-        expect(actual.instanceIds).toEqual(expected);
-        expect(actual.classes).toEqual(expected.map(instance => instance === MISSING ? MISSING : 4));
-        expect(actual.validity).toEqual(mask);
-        expect(actual.status).toMatchObject({converged: 1, iterationLimitReached: 0, complete: 1});
-      }
+      })
+    );
+    compiled = graph.compile();
+    const allValid = Array<number>(input.width).fill(1);
+    for (const mask of [allValid, input.validity!, allValid]) {
+      write(validity, mask);
+      submitGraph(device, compiled, undefined);
+      const actual = await readOutput(destination);
+      const expected = mask === allValid ? allValid : expectedInstances;
+      expect(actual.instanceIds).toEqual(expected);
+      expect(actual.classes).toEqual(
+        expected.map(instance => (instance === MISSING ? MISSING : 4))
+      );
+      expect(actual.validity).toEqual(mask);
+      expect(actual.status).toMatchObject({converged: 1, iterationLimitReached: 0, complete: 1});
+    }
+  } finally {
+    try {
+      compiled?.destroy();
     } finally {
-      try {compiled?.destroy();} finally {fixture.destroy();}
+      fixture.destroy();
     }
   }
-);
+});
 
 it('keeps a complete mixed-class cleanup instance intact beside a background core', async () => {
   const device = await getWebGPUTestDevice();
@@ -368,20 +515,35 @@ it('keeps a complete mixed-class cleanup instance intact beside a background cor
     const tiles = local.map(({pixelBounds, input: tileInput, evidence}, tileIndex) => ({
       pixelBounds,
       cleanup: addCleanup(`mixed-local-${tileIndex}`, tileInput).output,
-      seamEvidence: {kind: 'neighbor-mask' as const, values: words(`mixed-evidence-${tileIndex}`, evidence.length, evidence)}
+      seamEvidence: {
+        kind: 'neighbor-mask' as const,
+        values: words(`mixed-evidence-${tileIndex}`, evidence.length, evidence)
+      }
     }));
     const destination = output('mixed-class-result', 4);
-    graph.add(new GPUTiledSegmentationTopologyCleanup({
-      grid: getSeamGrid(4, 1), tiles, output: destination, maximumIterations: 8,
-      probability: {
-        id: 'mixed-class-probability', format: 'float32',
-        storage: {kind: 'buffer', values: view('mixed-class-probability', 'float32', 4, input.probabilities)}
-      },
-      parameters: view('mixed-class-settings', 'float32', 2, [0.5, 0])
-    }));
+    graph.add(
+      new GPUTiledSegmentationTopologyCleanup({
+        grid: getSeamGrid(4, 1),
+        tiles,
+        output: destination,
+        maximumIterations: 8,
+        probability: {
+          id: 'mixed-class-probability',
+          format: 'float32',
+          storage: {
+            kind: 'buffer',
+            values: view('mixed-class-probability', 'float32', 4, input.probabilities)
+          }
+        },
+        parameters: view('mixed-class-settings', 'float32', 2, [0.5, 0])
+      })
+    );
     compiled = graph.compile();
     submitGraph(device, compiled, undefined);
-    const [tile, actual] = await Promise.all([readOutput(tiles[0].cleanup), readOutput(destination)]);
+    const [tile, actual] = await Promise.all([
+      readOutput(tiles[0].cleanup),
+      readOutput(destination)
+    ]);
     expect(tile.status.complete).toBe(1);
     expect(tile.classes).toEqual([4, 9, 4]);
     expect(tile.instanceIds).toEqual([1, 1, 1]);
@@ -390,6 +552,10 @@ it('keeps a complete mixed-class cleanup instance intact beside a background cor
     expect(actual.validity).toEqual([1, 1, 1, 1]);
     expect(actual.status).toMatchObject({converged: 1, iterationLimitReached: 0, complete: 1});
   } finally {
-    try {compiled?.destroy();} finally {fixture.destroy();}
+    try {
+      compiled?.destroy();
+    } finally {
+      fixture.destroy();
+    }
   }
 });

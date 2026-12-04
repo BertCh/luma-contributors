@@ -83,6 +83,14 @@ export * from './cell-indexing/index';
 export * from './cell-set-outline/index';
 export * from './cell-table-compare/index';
 export * from './cell-topology/index';
+export {GPUCellWeights} from './cell-weights/index';
+export type {
+  GPUCellWeightsDuplicatePolicy,
+  GPUCellWeightsNormalization,
+  GPUCellWeightsOutput,
+  GPUCellWeightsProps,
+  GPUCellWeightsStatus
+} from './cell-weights/index';
 export * from './delaunay-tessellation/index';
 export * from './distribution-dynamics/index';
 export * from './dot-density/index';
@@ -114,6 +122,20 @@ export type {
   GPUFeatureDisplacementProps,
   GPUFeatureDisplacementStatus
 } from './feature-displacement/index';
+export {
+  GPUFootprintRegularization,
+  GPU_FOOTPRINT_REGULARIZATION_MAXIMUM_VERTICES_PER_FEATURE,
+  GPU_FOOTPRINT_REGULARIZATION_PARAMETER_LENGTH,
+  getGPUFootprintRegularizationParameterValues
+} from './footprint-regularization/index';
+export type {
+  GPUFootprintRegularizationInput,
+  GPUFootprintRegularizationOutput,
+  GPUFootprintRegularizationParameters,
+  GPUFootprintRegularizationProps,
+  GPUFootprintRegularizationStatus,
+  GPURegularizedFootprintPort
+} from './footprint-regularization/index';
 
 export {
   GPUAntimeridianLineCut,
@@ -302,6 +324,48 @@ export type {
   MeshDifferentialOperatorsOperationProps,
   MeshHelmholtzHodgeOperationProps
 } from './mesh-differential/index';
+export {
+  GPUMeshMeasures,
+  GPU_MESH_MEASURES_MAXIMUM_ABSOLUTE_COORDINATE,
+  GPU_MESH_MEASURES_MAXIMUM_TRIANGLE_COUNT,
+  GPU_MESH_MEASURES_MAXIMUM_VERTEX_COUNT,
+  GPU_MESH_MEASURES_MINIMUM_NORMAL_SCALE,
+  GPU_MESH_MEASURES_MINIMUM_VOLUME_PRODUCT_EXPONENT
+} from './mesh-measures/index';
+export type {
+  GPUMeshMeasuresOutput,
+  GPUMeshMeasuresProps,
+  GPUMeshMeasuresStatus
+} from './mesh-measures/index';
+export {
+  GPUMeshSampling,
+  getGPUMeshSamplingParameterValues,
+  GPU_MESH_SAMPLING_MAXIMUM_COORDINATE,
+  GPU_MESH_SAMPLING_MAXIMUM_ROW_COUNT,
+  GPU_MESH_SAMPLING_PARAMETER_LENGTH
+} from './mesh-sampling/index';
+export type {
+  GPUMeshSamplingOutput,
+  GPUMeshSamplingProps,
+  GPUMeshSamplingStatus
+} from './mesh-sampling/index';
+export {
+  getGPUMeshSimplificationParameterValues,
+  GPUMeshSimplification,
+  GPUMeshSimplificationOperation,
+  GPU_MESH_SIMPLIFICATION_MAXIMUM_COORDINATE,
+  GPU_MESH_SIMPLIFICATION_MAXIMUM_ERROR,
+  GPU_MESH_SIMPLIFICATION_MAXIMUM_INCIDENT_FACES,
+  GPU_MESH_SIMPLIFICATION_MAXIMUM_TRIANGLE_COUNT,
+  GPU_MESH_SIMPLIFICATION_MAXIMUM_VERTEX_COUNT,
+  GPU_MESH_SIMPLIFICATION_PARAMETER_LENGTH
+} from './mesh-simplification/index';
+export type {
+  GPUMeshSimplificationOutput,
+  GPUMeshSimplificationProps,
+  GPUMeshSimplificationStatus,
+  MeshSimplificationOperationProps
+} from './mesh-simplification/index';
 export * from './minimum-bounds/index';
 export * from './minimum-clearance/index';
 export * from './multiple-testing/index';
@@ -327,6 +391,8 @@ export type {
   GPUObjectLineageChangeOutput,
   GPUObjectLineageChangeProps
 } from './object-lineage/index';
+export {getGPUObjectLineageChangeParameterValues} from './object-lineage/index';
+export type {GPUObjectLineageChangeSettings} from './object-lineage/index';
 export {
   GPULinearNetworkConflation,
   NETWORK_CONFLATION_PATH_STATE,
@@ -389,6 +455,24 @@ export type {
   GPUPredictionReconciliationZones
 } from './prediction-reconciliation/index';
 export {
+  GPUBinaryExtentAgreement,
+  GPUObjectAgreement,
+  getGPUBinaryExtentAgreementParameterValues,
+  getGPUObjectAgreementParameterValues,
+  GPU_BINARY_EXTENT_AGREEMENT_MAXIMUM_CELL_MASS,
+  GPU_BINARY_EXTENT_AGREEMENT_PARAMETER_LENGTH,
+  GPU_OBJECT_AGREEMENT_MAXIMUM_FEATURE_COUNT,
+  GPU_OBJECT_AGREEMENT_PARAMETER_LENGTH
+} from './object-agreement/index';
+export type {
+  GPUBinaryExtentAgreementOutput,
+  GPUBinaryExtentAgreementParameters,
+  GPUBinaryExtentAgreementProps,
+  GPUObjectAgreementOutput,
+  GPUObjectAgreementParameters,
+  GPUObjectAgreementProps
+} from './object-agreement/index';
+export {
   GPUScalableRadiationFlowModel,
   GPU_SCALABLE_RADIATION_FLOW_MODEL_MAXIMUM_ZONES
 } from './radiation-flow-model/index';
@@ -396,6 +480,19 @@ export type {
   GPUScalableRadiationFlowModelOutput,
   GPUScalableRadiationFlowModelProps
 } from './radiation-flow-model/index';
+export {
+  GPUH3ToRaster,
+  GPURasterToH3,
+  GPU_RASTER_CELL_EXCHANGE_PARAMETER_LENGTH,
+  getGPURasterCellExchangeParameterValues
+} from './raster-cell-exchange/index';
+export type {
+  GPUH3RasterExchangeCells,
+  GPUH3ToRasterOutput,
+  GPUH3ToRasterProps,
+  GPURasterToH3Output,
+  GPURasterToH3Props
+} from './raster-cell-exchange/index';
 
 export * from './rate-smoothing/index';
 export * from './recipes/index';
@@ -423,11 +520,14 @@ export {
   GPU_FACILITY_SCENARIO_MAXIMUM_TERM_COUNT
 } from './robust-facility/index';
 export type {
+  GPUFacilityScenarioCandidateOutput,
   GPUFacilityScenarioCostSource,
   GPUFacilityScenarioDemandSource,
   GPUFacilityScenarioEvaluationOutput,
   GPUFacilityScenarioEvaluationProps,
-  GPUFacilityScenarioEvaluationStatus
+  GPUFacilityScenarioEvaluationStatus,
+  GPUFacilityScenarioGeneratedDemandSource,
+  GPUGeneratedFacilityScenarioEvaluationProps
 } from './robust-facility/index';
 export * from './scan-statistics/index';
 export * from './scoring-rules/index';
@@ -457,6 +557,18 @@ export * from './space-time-hawkes/index';
 export * from './segment-intersection/index';
 export * from './segregation/index';
 export * from './shape-descriptors/index';
+export {
+  addShorelineChangeRecipe,
+  getGPUShorelineChangeParameterValues,
+  GPU_SHORELINE_CHANGE_MAXIMUM_DATE_COUNT,
+  GPU_SHORELINE_CHANGE_PARAMETER_LENGTH
+} from './shoreline-change/index';
+export type {
+  GPUShorelineChangeOutput,
+  GPUShorelineChangeRecipeProps,
+  GPUShorelineChangeRecipeResult,
+  GPUShorelineChangeSettings
+} from './shoreline-change/index';
 export * from './similar-locations/index';
 export {
   GPUMultimodalAnalogueSearch,
@@ -674,6 +786,7 @@ export {
   PROBABILISTIC_GEOMETRY_PARAMETER_LENGTH
 } from './probabilistic-geometry/index';
 export type {
+  GPUProbabilisticGeometryAreaVarianceOutput,
   GPUProbabilisticGeometryOutput,
   GPUProbabilisticGeometryPolygon,
   GPUProbabilisticGeometryPredicate,
@@ -752,6 +865,12 @@ export type {
   GPUSpatialBlockRangeSearchOptions,
   GPUSpatialBlockRangeSearchStatus
 } from './spatial-cross-validation/index';
+export type {
+  CPUSpatialBlockPolygonResult,
+  GPUSpatialBlockPolygonOutput,
+  GPUSpatialBlockPolygonStatus,
+  SpatialBlockPolygonOperationOutput
+} from './spatial-cross-validation/index';
 
 export {
   GPUMeshSignedDistanceField,
@@ -768,6 +887,7 @@ export type {
   GPUMeshSignedDistanceFieldGrid,
   GPUMeshSignedDistanceFieldOutput,
   GPUMeshSignedDistanceFieldProps,
+  GPUMeshSignedDistanceFieldSearchOptions,
   GPUMeshSignedDistanceFieldSettings,
   GPUMeshSignedDistanceFieldStatus,
   MeshSignedDistanceFieldOperationProps
@@ -778,3 +898,38 @@ export type {
   GPURasterMaskPolygonSimplificationProps,
   GPURasterMaskPolygonSimplificationStatus
 } from './raster-mask-polygon-simplification/index';
+
+export {
+  getGPUPointCloudSectionParameterValues,
+  GPUPointCloudSection,
+  GPU_POINT_CLOUD_SECTION_MAXIMUM_CANDIDATE_CAPACITY,
+  GPU_POINT_CLOUD_SECTION_MAXIMUM_HALF_WIDTH,
+  GPU_POINT_CLOUD_SECTION_MAXIMUM_POINT_COUNT,
+  GPU_POINT_CLOUD_SECTION_MAXIMUM_VERTEX_COUNT,
+  GPU_POINT_CLOUD_SECTION_PARAMETER_LENGTH
+} from './sections/index';
+export type {
+  GPUPointCloudSectionOutput,
+  GPUPointCloudSectionProps,
+  GPUPointCloudSectionSettings,
+  GPUPointCloudSectionStatus
+} from './sections/index';
+
+export {GPUTileFeatureMerge, materializeTileFeatureMerge} from './tile-feature-merge/index';
+export type {
+  GPUTileFeatureMergeOutput,
+  GPUTileFeatureMergeProps,
+  MaterializeTileFeatureMergeOptions,
+  TileFeatureMergeResult
+} from './tile-feature-merge/index';
+
+export {
+  getGPUIndexedMeshDifferentialInputs,
+  getGPUIndexedMeshSignedDistanceInputs,
+  getGPUIndexedMeshWindingNumberInputs,
+  getGPUIndexedMeshVoxelizationInputs,
+  getGPULabelSurfaceNetsMesh,
+  getGPUTerrainAdaptiveMesh,
+  getGPUVolumeIsosurfaceMesh
+} from './indexed-mesh-handoffs/index';
+export type {GPUIndexedMeshHandoffOptions} from './indexed-mesh-handoffs/index';

@@ -109,7 +109,10 @@ export function getConflationAssignmentNodes<Parameters>(
   );
   const stationEvidence = props.topologyStage
     ? createTransientView(
-        graph, `${id}-candidate-stations`, 'uint32', candidateCapacity * TOPOLOGY_STATION_WORDS
+        graph,
+        `${id}-candidate-stations`,
+        'uint32',
+        candidateCapacity * TOPOLOGY_STATION_WORDS
       )
     : undefined;
   const flags = segmentPairs

@@ -158,9 +158,7 @@ colors[firstWord + 3u] = color.a;`
       inputs.sensor = sensor;
       return {
         rerun: changed,
-        glyphs: [
-          {shape: 'crosshair', at: [(sensor[0] / WIDTH) * world.width, sensor[1] / HEIGHT]}
-        ],
+        glyphs: [{shape: 'crosshair', at: [(sensor[0] / WIDTH) * world.width, sensor[1] / HEIGHT]}],
         readout: `Sensor cell (${Math.floor(sensor[0])}, ${Math.floor(sensor[1])})`
       };
     }

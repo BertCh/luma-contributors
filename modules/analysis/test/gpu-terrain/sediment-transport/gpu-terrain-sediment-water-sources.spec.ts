@@ -63,7 +63,11 @@ function createSourcedSimulation(
   const faceCount = getGPUTerrainSurfaceRunoffFaceCount(width, 1);
   const graph = new GPUCommandGraph(device, {id: 'sediment-sourced-runoff'});
   const owned: Buffer[] = [];
-  function allocate<Format extends 'float32' | 'float32x2' | 'uint32'>(id: string, format: Format, rows: number) {
+  function allocate<Format extends 'float32' | 'float32x2' | 'uint32'>(
+    id: string,
+    format: Format,
+    rows: number
+  ) {
     const wordCount = rows * (format === 'float32x2' ? 2 : 1);
     const buffer = createOutputBuffer(device, wordCount);
     owned.push(buffer);
@@ -72,7 +76,8 @@ function createSourcedSimulation(
       write(values: ArrayLike<number>) {
         buffer.write(format === 'uint32' ? Uint32Array.from(values) : Float32Array.from(values));
       },
-      read: () => format === 'uint32' ? readUint32(buffer, wordCount) : readFloat32(buffer, wordCount)
+      read: () =>
+        format === 'uint32' ? readUint32(buffer, wordCount) : readFloat32(buffer, wordCount)
     };
   }
   const raster = (id: string) => allocate(id, 'float32', width);
@@ -97,7 +102,8 @@ function createSourcedSimulation(
     infiltration.write(input.cells.map(cell => cell.infiltration ?? 0));
     rainConcentration.write(input.cells.map(cell => cell.rainfallConcentration ?? 0));
     initialSuspended.write(input.cells.map(cell => cell.suspended));
-    const makeBand = (id: string, field: ReturnType<typeof raster>) => makeGPURasterBand(field.view, grid, {id});
+    const makeBand = (id: string, field: ReturnType<typeof raster>) =>
+      makeGPURasterBand(field.view, grid, {id});
     const elevation = makeBand('bed', bed);
 
     const runoffParameters = getGPUTerrainSurfaceRunoffParameterValues({manningRoughness: 0}, grid);
@@ -105,7 +111,9 @@ function createSourcedSimulation(
     const runoffDepth = raster('runoff-depth');
     const runoffRemainder = raster('runoff-depth-remainder');
     const runoffMaximum = raster('runoff-maximum');
-    const momentum = options.shallowWater ? allocate('runoff-momentum', 'float32x2', width) : undefined;
+    const momentum = options.shallowWater
+      ? allocate('runoff-momentum', 'float32x2', width)
+      : undefined;
     const discharge = allocate('runoff-discharge', 'float32', faceCount);
     const runoffAccepted = statusWord('runoff-complete');
     const runoffCount = statusWord('runoff-count');
@@ -149,32 +157,37 @@ function createSourcedSimulation(
       }
     };
     if (momentum) {
-      graph.add(new GPUTerrainShallowWaterRunoff({
-        ...runoffProps,
-        state: {...runoffProps.state, momentum: momentum.view},
-        output: {
-          ...runoffProps.output,
-          status: {
-            ...runoffProps.output.status,
-            converged: statusWord('runoff-converged').view,
-            iterationLimitReached: statusWord('runoff-iteration-limit').view,
-            rejectionCount: statusWord('runoff-rejections').view,
-            retryLimitReached: statusWord('runoff-retry-limit').view,
-            minimumDurationReached: statusWord('runoff-minimum-duration').view
+      graph.add(
+        new GPUTerrainShallowWaterRunoff({
+          ...runoffProps,
+          state: {...runoffProps.state, momentum: momentum.view},
+          output: {
+            ...runoffProps.output,
+            status: {
+              ...runoffProps.output.status,
+              converged: statusWord('runoff-converged').view,
+              iterationLimitReached: statusWord('runoff-iteration-limit').view,
+              rejectionCount: statusWord('runoff-rejections').view,
+              retryLimitReached: statusWord('runoff-retry-limit').view,
+              minimumDurationReached: statusWord('runoff-minimum-duration').view
+            }
           }
-        }
-      }));
+        })
+      );
     } else {
       graph.add(new GPUTerrainSurfaceRunoff(runoffProps));
     }
 
-    const sedimentParameters = getGPUTerrainSedimentTransportParameterValues({
-      dryDepth: options.dryDepth,
-      erosionRate: options.erosionRate ?? 0,
-      sedimentCapacity: options.sedimentCapacity,
-      depositionRate: input.deposition ? 1 / WATER_SOURCE_TIME_STEP : 0,
-      maximumBedChange: input.deposition ?? 1
-    }, grid);
+    const sedimentParameters = getGPUTerrainSedimentTransportParameterValues(
+      {
+        dryDepth: options.dryDepth,
+        erosionRate: options.erosionRate ?? 0,
+        sedimentCapacity: options.sedimentCapacity,
+        depositionRate: input.deposition ? 1 / WATER_SOURCE_TIME_STEP : 0,
+        maximumBedChange: input.deposition ?? 1
+      },
+      grid
+    );
     const sedimentSettings = allocate('sediment-settings', 'float32', sedimentParameters.length);
     sedimentSettings.write(sedimentParameters);
     const bedOutput = raster('bed-output');
@@ -238,35 +251,37 @@ function createSourcedSimulation(
         status: {complete: runoffAccepted.view, iterationCount: runoffCount.view}
       }
     });
-    graph.add(new GPUTerrainSedimentTransport({
-      grid,
-      elevation,
-      sediment: initialSuspended.view,
-      parameters: sedimentSettings.view,
-      flowSteps,
-      output: {
-        elevation: bedOutput.view,
-        sediment: sedimentOutput.view,
-        validity: validityOutput.view,
-        status: {
-          complete: words.complete.view,
-          validity: words.validity.view,
-          approximation: words.approximation.view,
-          stepCount: words.stepCount.view,
-          cflExceeded: words.cflExceeded.view,
-          massBalanceExceeded: words.massBalanceExceeded.view,
-          massBalance: {
-            initialMaterial: mass.initialMaterial.view,
-            storedMaterial: mass.storedMaterial.view,
-            outflow: mass.outflow.view,
-            residual: mass.residual.view,
-            rainIn: mass.rainIn.view,
-            infiltrationLoss: mass.infiltrationLoss.view,
-            bedExchange: mass.bedExchange.view
+    graph.add(
+      new GPUTerrainSedimentTransport({
+        grid,
+        elevation,
+        sediment: initialSuspended.view,
+        parameters: sedimentSettings.view,
+        flowSteps,
+        output: {
+          elevation: bedOutput.view,
+          sediment: sedimentOutput.view,
+          validity: validityOutput.view,
+          status: {
+            complete: words.complete.view,
+            validity: words.validity.view,
+            approximation: words.approximation.view,
+            stepCount: words.stepCount.view,
+            cflExceeded: words.cflExceeded.view,
+            massBalanceExceeded: words.massBalanceExceeded.view,
+            massBalance: {
+              initialMaterial: mass.initialMaterial.view,
+              storedMaterial: mass.storedMaterial.view,
+              outflow: mass.outflow.view,
+              residual: mass.residual.view,
+              rainIn: mass.rainIn.view,
+              infiltrationLoss: mass.infiltrationLoss.view,
+              bedExchange: mass.bedExchange.view
+            }
           }
         }
-      }
-    }));
+      })
+    );
     const compiled = graph.compile();
     const readScalars = async <Name extends string>(
       fields: Record<Name, {read(): Promise<number[]>}>
@@ -279,7 +294,9 @@ function createSourcedSimulation(
     };
     return {
       async run(timeStep = WATER_SOURCE_TIME_STEP) {
-        runoffSettings.write(getGPUTerrainSurfaceRunoffParameterValues({timeStep, manningRoughness: 0}, grid));
+        runoffSettings.write(
+          getGPUTerrainSurfaceRunoffParameterValues({timeStep, manningRoughness: 0}, grid)
+        );
         runoffDepth.write(initialDepth);
         runoffRemainder.write(initialRemainder);
         runoffMaximum.write(initialDepth);
@@ -288,13 +305,29 @@ function createSourcedSimulation(
         if (width === 2) seededDischarge[1] = input.initialDischarge ?? 0;
         discharge.write(seededDischarge);
         submitGraph(device, compiled, undefined);
-        const [high, low, faceDischarge, elevationValues, sedimentValues, cellValidity, status, ledger, runoffStatus, waterInfiltrated] =
-          await Promise.all([
-            runoffDepth.read(), runoffRemainder.read(), discharge.read(), bedOutput.read(),
-            sedimentOutput.read(), validityOutput.read(), readScalars(words), readScalars(mass),
-            readScalars({complete: runoffAccepted, stepCount: runoffCount, timeStep: runoffTimeStep}),
-            runoffInfiltrationLoss.read()
-          ]);
+        const [
+          high,
+          low,
+          faceDischarge,
+          elevationValues,
+          sedimentValues,
+          cellValidity,
+          status,
+          ledger,
+          runoffStatus,
+          waterInfiltrated
+        ] = await Promise.all([
+          runoffDepth.read(),
+          runoffRemainder.read(),
+          discharge.read(),
+          bedOutput.read(),
+          sedimentOutput.read(),
+          validityOutput.read(),
+          readScalars(words),
+          readScalars(mass),
+          readScalars({complete: runoffAccepted, stepCount: runoffCount, timeStep: runoffTimeStep}),
+          runoffInfiltrationLoss.read()
+        ]);
         return {
           depth: Array.from(high, (value, index) => value + low[index]),
           discharge: Array.from(faceDischarge),
@@ -329,19 +362,23 @@ function expectClose(actual: number, expected: number) {
 it('infiltrates sediment carried to a dry receiver by Tier B before mixing the donor rain', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  const simulation = createSourcedSimulation(device, {
-    cellSize: 1,
-    cells: [
-      {bed: 0, depth: 1, suspended: 1, rainfall: 4, rainfallConcentration: 3},
-      {bed: 0, depth: 0, suspended: 0, rainfall: 2, rainfallConcentration: 2, infiltration: 8}
-    ]
-  }, {shallowWater: true});
+  const simulation = createSourcedSimulation(
+    device,
+    {
+      cellSize: 1,
+      cells: [
+        {bed: 0, depth: 1, suspended: 1, rainfall: 4, rainfallConcentration: 3},
+        {bed: 0, depth: 0, suspended: 0, rainfall: 2, rainfallConcentration: 2, infiltration: 8}
+      ]
+    },
+    {shallowWater: true}
+  );
   try {
     const duration = 1 / 32;
     const result = await simulation.run(duration);
     // At this flat wet/dry interface the Riemann speeds are -c and 2c. The unit-width
     // mass flux for unit donor depth at rest is 2c/3. Initial sediment concentration is one.
-    const discharge = 2 * Math.sqrt(9.81) / 3;
+    const discharge = (2 * Math.sqrt(9.81)) / 3;
     const transported = duration * discharge;
     const donorRainMaterial = 0.375;
     const receiverRainMaterial = 0.125;
@@ -357,7 +394,12 @@ it('infiltrates sediment carried to a dry receiver by Tier B before mixing the d
     expectClose(result.ledger.infiltrationLoss, transported + receiverRainMaterial);
     expectClose(result.ledger.storedMaterial, 1 - transported + donorRainMaterial);
     expectClose(result.ledger.residual, 0);
-    expect(result.status).toMatchObject({complete: 1, validity: 1, stepCount: 1, massBalanceExceeded: 0});
+    expect(result.status).toMatchObject({
+      complete: 1,
+      validity: 1,
+      stepCount: 1,
+      massBalanceExceeded: 0
+    });
   } finally {
     simulation.destroy();
   }
@@ -366,23 +408,51 @@ it('infiltrates sediment carried to a dry receiver by Tier B before mixing the d
 it('matches independent budgets using accepted runoff depths, rates, time and discharge', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  for (const input of [CLEAN_RAIN, RAIN_AND_DEPOSITION, INFILTRATION, FULL_INFILTRATION, TWO_CELL_WATER_TRANSFER, LIMITED_REVERSE_TRANSFER]) {
+  for (const input of [
+    CLEAN_RAIN,
+    RAIN_AND_DEPOSITION,
+    INFILTRATION,
+    FULL_INFILTRATION,
+    TWO_CELL_WATER_TRANSFER,
+    LIMITED_REVERSE_TRANSFER
+  ]) {
     const simulation = createSourcedSimulation(device, input);
     try {
       const result = await simulation.run();
       const expected = computeSedimentWaterSourceReference(input);
-      expect(result.runoffStatus).toEqual({complete: 1, stepCount: 1, timeStep: WATER_SOURCE_TIME_STEP});
+      expect(result.runoffStatus).toEqual({
+        complete: 1,
+        stepCount: 1,
+        timeStep: WATER_SOURCE_TIME_STEP
+      });
       expect(result.status).toEqual({
-        complete: 1, validity: 1, approximation: 1, stepCount: 1, cflExceeded: 0, massBalanceExceeded: 0
+        complete: 1,
+        validity: 1,
+        approximation: 1,
+        stepCount: 1,
+        cflExceeded: 0,
+        massBalanceExceeded: 0
       });
       expect(result.cellValidity).toEqual(input.cells.map(() => 1));
       result.discharge.forEach((value, face) =>
-        expectClose(value, input.cells.length === 2 && face === 1 ? (input.waterTransfer ?? 0) / WATER_SOURCE_TIME_STEP : 0)
+        expectClose(
+          value,
+          input.cells.length === 2 && face === 1
+            ? (input.waterTransfer ?? 0) / WATER_SOURCE_TIME_STEP
+            : 0
+        )
       );
       for (const field of ['depth', 'elevation', 'sediment'] as const) {
         expected[field].forEach((value, index) => expectClose(result[field][index], value));
       }
-      for (const name of ['initialMaterial', 'storedMaterial', 'rainIn', 'infiltrationLoss', 'bedExchange', 'residual'] as const) {
+      for (const name of [
+        'initialMaterial',
+        'storedMaterial',
+        'rainIn',
+        'infiltrationLoss',
+        'bedExchange',
+        'residual'
+      ] as const) {
         expectClose(result.ledger[name], expected[name]);
       }
       expect(result.ledger.outflow).toBe(0);
@@ -404,8 +474,13 @@ it('clears external terms on upstream rejection and rearms the same compiled gra
     expect(rejected.status).toMatchObject({complete: 0, validity: 0, stepCount: 0, cflExceeded: 0});
     expect(rejected.sediment).toEqual([1]);
     expect(rejected.ledger).toEqual({
-      initialMaterial: 16, storedMaterial: 16, outflow: 0, rainIn: 0,
-      infiltrationLoss: 0, bedExchange: 0, residual: 0
+      initialMaterial: 16,
+      storedMaterial: 16,
+      outflow: 0,
+      rainIn: 0,
+      infiltrationLoss: 0,
+      bedExchange: 0,
+      residual: 0
     });
     expect(await simulation.run()).toEqual(first);
   } finally {
@@ -439,7 +514,11 @@ it('books tiny incoming rain separately when the same step infiltrates all mater
   });
   try {
     const result = await simulation.run();
-    expect(result.runoffStatus).toEqual({complete: 1, stepCount: 1, timeStep: WATER_SOURCE_TIME_STEP});
+    expect(result.runoffStatus).toEqual({
+      complete: 1,
+      stepCount: 1,
+      timeStep: WATER_SOURCE_TIME_STEP
+    });
     expect(result.depth).toEqual([0]);
     expect(result.sediment).toEqual([0]);
     expect(result.ledger).toMatchObject({
@@ -450,7 +529,12 @@ it('books tiny incoming rain separately when the same step infiltrates all mater
       bedExchange: 0,
       residual: 0
     });
-    expect(result.status).toMatchObject({complete: 1, validity: 1, stepCount: 1, massBalanceExceeded: 0});
+    expect(result.status).toMatchObject({
+      complete: 1,
+      validity: 1,
+      stepCount: 1,
+      massBalanceExceeded: 0
+    });
   } finally {
     simulation.destroy();
   }
@@ -462,7 +546,11 @@ it('reports the exact represented-state loss when tiny rain stays in the cell', 
   const simulation = createSourcedSimulation(device, ROUNDED_RAIN_INPUT);
   try {
     const result = await simulation.run();
-    expect(result.runoffStatus).toEqual({complete: 1, stepCount: 1, timeStep: WATER_SOURCE_TIME_STEP});
+    expect(result.runoffStatus).toEqual({
+      complete: 1,
+      stepCount: 1,
+      timeStep: WATER_SOURCE_TIME_STEP
+    });
     expect(result.sediment).toEqual([1]);
     expect(result.ledger).toMatchObject({
       initialMaterial: 2 ** 14,
@@ -471,7 +559,12 @@ it('reports the exact represented-state loss when tiny rain stays in the cell', 
       infiltrationLoss: 0,
       residual: -(2 ** -11)
     });
-    expect(result.status).toMatchObject({complete: 0, validity: 1, stepCount: 1, massBalanceExceeded: 1});
+    expect(result.status).toMatchObject({
+      complete: 0,
+      validity: 1,
+      stepCount: 1,
+      massBalanceExceeded: 1
+    });
   } finally {
     simulation.destroy();
   }
@@ -485,7 +578,11 @@ it('retains suspension with the rain depth remainder after near-total face expor
     const result = await simulation.run();
     const retainedWater = 2 ** -25;
     const concentration = 1 / (1 + retainedWater);
-    expect(result.runoffStatus).toEqual({complete: 1, stepCount: 1, timeStep: WATER_SOURCE_TIME_STEP});
+    expect(result.runoffStatus).toEqual({
+      complete: 1,
+      stepCount: 1,
+      timeStep: WATER_SOURCE_TIME_STEP
+    });
     expect(result.discharge[1]).toBe(64);
     expect(result.depth).toEqual([retainedWater, 2]);
     expect(result.sediment).toEqual([
@@ -512,7 +609,11 @@ it('advects sourced suspension below dryDepth while keeping bed exchange capacit
   try {
     const result = await simulation.run();
     const expected = computeSedimentWaterSourceReference(input);
-    expect(result.runoffStatus).toEqual({complete: 1, stepCount: 1, timeStep: WATER_SOURCE_TIME_STEP});
+    expect(result.runoffStatus).toEqual({
+      complete: 1,
+      stepCount: 1,
+      timeStep: WATER_SOURCE_TIME_STEP
+    });
     expect(result.discharge[1]).toBe(4);
     expect(result.elevation).toEqual(expected.elevation);
     expect(result.sediment).toEqual([0.0625, 0.0625]);
@@ -529,7 +630,11 @@ it('refuses the last discharge of a successful multi-step runoff encoding', asyn
   const simulation = createSourcedSimulation(device, INFILTRATION, {upstreamSteps: 2});
   try {
     const result = await simulation.run();
-    expect(result.runoffStatus).toEqual({complete: 1, stepCount: 2, timeStep: WATER_SOURCE_TIME_STEP});
+    expect(result.runoffStatus).toEqual({
+      complete: 1,
+      stepCount: 2,
+      timeStep: WATER_SOURCE_TIME_STEP
+    });
     expect(result.status).toMatchObject({complete: 0, validity: 0, stepCount: 0, cflExceeded: 0});
     expect(result.sediment).toEqual([1]);
     expect(result.ledger.infiltrationLoss).toBe(0);
@@ -541,20 +646,33 @@ it('refuses the last discharge of a successful multi-step runoff encoding', asyn
 it('rejects an incomplete runoff certificate with a usable count and time after a committed prefix', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  const simulation = createSourcedSimulation(device, {
-    cells: [{bed: 0, depth: 1, suspended: 1, rainfall: 256, rainfallConcentration: 1 / 16}]
-  }, {
-    upstreamSteps: 2,
-    acceptedPrefix: {depth: 0.5, rainfall: 8, concentration: 1}
-  });
+  const simulation = createSourcedSimulation(
+    device,
+    {
+      cells: [{bed: 0, depth: 1, suspended: 1, rainfall: 256, rainfallConcentration: 1 / 16}]
+    },
+    {
+      upstreamSteps: 2,
+      acceptedPrefix: {depth: 0.5, rainfall: 8, concentration: 1}
+    }
+  );
   try {
     const result = await simulation.run();
     // At depth 17 the second fixed step exceeds runoff's two-axis CFL bound.
     expect(result.depth).toEqual([17]);
-    expect(result.runoffStatus).toEqual({complete: 0, stepCount: 1, timeStep: WATER_SOURCE_TIME_STEP});
+    expect(result.runoffStatus).toEqual({
+      complete: 0,
+      stepCount: 1,
+      timeStep: WATER_SOURCE_TIME_STEP
+    });
     expect(result.status).toMatchObject({complete: 0, validity: 0, stepCount: 1, cflExceeded: 0});
     expect(result.sediment).toEqual([1.5]);
-    expect(result.ledger).toMatchObject({initialMaterial: 4, storedMaterial: 6, rainIn: 2, residual: 0});
+    expect(result.ledger).toMatchObject({
+      initialMaterial: 4,
+      storedMaterial: 6,
+      rainIn: 2,
+      residual: 0
+    });
   } finally {
     simulation.destroy();
   }
@@ -593,7 +711,11 @@ it('rejects an unresolved rate even if runoff could use its scalar fallback', as
   });
   try {
     const result = await simulation.run();
-    expect(result.runoffStatus).toEqual({complete: 1, stepCount: 1, timeStep: WATER_SOURCE_TIME_STEP});
+    expect(result.runoffStatus).toEqual({
+      complete: 1,
+      stepCount: 1,
+      timeStep: WATER_SOURCE_TIME_STEP
+    });
     expect(result.depth).toEqual([1]);
     expect(result.status).toMatchObject({complete: 0, validity: 0, stepCount: 0, cflExceeded: 0});
     expect(result.sediment).toEqual([1]);

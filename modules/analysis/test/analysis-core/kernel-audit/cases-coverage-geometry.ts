@@ -27,6 +27,17 @@ import {
   getMeshDifferentialEntryCapacity,
   GPUMeshDifferentialOperators,
   GPUMeshHelmholtzHodge,
+  GPUMeshSimplification,
+  GPU_MESH_SIMPLIFICATION_MAXIMUM_TRIANGLE_COUNT,
+  GPU_MESH_SIMPLIFICATION_MAXIMUM_VERTEX_COUNT,
+  GPU_MESH_SIMPLIFICATION_PARAMETER_LENGTH,
+  GPUMeshSampling,
+  GPU_MESH_SAMPLING_MAXIMUM_ROW_COUNT,
+  GPU_MESH_SAMPLING_PARAMETER_LENGTH,
+  type GPUMeshSamplingProps,
+  GPUMeshMeasures,
+  GPU_MESH_MEASURES_MAXIMUM_TRIANGLE_COUNT,
+  GPU_MESH_MEASURES_MAXIMUM_VERTEX_COUNT,
   MESH_DIFFERENTIAL_MAXIMUM_ITERATIONS,
   MESH_DIFFERENTIAL_MAXIMUM_TRIANGLE_COUNT,
   MESH_DIFFERENTIAL_MAXIMUM_VERTEX_COUNT,
@@ -43,6 +54,13 @@ import {
   GPU_PREDICTION_RECONCILIATION_PARAMETER_LENGTH,
   GPU_PREDICTION_RECONCILIATION_RASTER_PARAMETER_LENGTH,
   type GPUPredictionReconciliationProps,
+  GPUBinaryExtentAgreement,
+  GPUObjectAgreement,
+  getGPUBinaryExtentAgreementParameterValues,
+  GPU_BINARY_EXTENT_AGREEMENT_PARAMETER_LENGTH,
+  GPU_OBJECT_AGREEMENT_MAXIMUM_FEATURE_COUNT,
+  GPU_OBJECT_AGREEMENT_PARAMETER_LENGTH,
+  type GPUObjectAgreementProps,
   GPUFlowCartogram,
   GPUGeometryQuantization,
   GPU_GEOMETRY_QUANTIZATION_MAXIMUM_BITS,
@@ -114,6 +132,8 @@ import {
   makeOverlayOutput
 } from '../../gpu-spatial-analysis/geometry-capabilities/geometry-capabilities-fixtures';
 import {makeBufferMembershipOutput} from '../../gpu-spatial-analysis/geometry-capabilities/buffer-provenance-fixture';
+import {makeMeshMeasuresOutput} from '../../gpu-spatial-analysis/mesh-measures/mesh-measures-fixture';
+import {MESH_FRAME} from '../../gpu-spatial-analysis/mesh-measures/mesh-measures-reference';
 
 const cases: KernelAuditCase[] = [];
 function add(exportName: string, name: string, build: KernelAuditCase['build']) {
@@ -725,6 +745,67 @@ add('GPUPredictionReconciliation', 'insufficient storage bindings', context => {
   context.device.limits.maxStorageBuffersPerShaderStage = 7;
   context.graph.add(context.construct(GPUPredictionReconciliation, props));
 });
+
+function objectAgreementProps(
+  {view}: KernelAuditContext,
+  predictionCapacity: number,
+  thresholdRows = GPU_OBJECT_AGREEMENT_PARAMETER_LENGTH
+): GPUObjectAgreementProps {
+  return {
+    reconciliation: {
+      prediction: {
+        matchRows: view('uint32', predictionCapacity),
+        metrics: view('float32x3', predictionCapacity),
+        validity: view('uint32', predictionCapacity)
+      },
+      summary: {counts: view('uint32x3', 1)},
+      status: {complete: view('uint32', 1)}
+    },
+    parameters: view('float32', thresholdRows),
+    output: {
+      counts: view('uint32x3', 1),
+      metrics: view('float32x2', 1),
+      status: {complete: view('uint32', 1)}
+    }
+  };
+}
+
+for (const {name, predictionCapacity} of [
+  {
+    name: 'maximum prediction capacity with all score ports',
+    predictionCapacity: GPU_OBJECT_AGREEMENT_MAXIMUM_FEATURE_COUNT
+  },
+  {name: 'zero prediction capacity with the global summary', predictionCapacity: 0}
+]) {
+  add('GPUObjectAgreement', name, context => {
+    const props = objectAgreementProps(context, predictionCapacity);
+    context.graph.add(context.construct(GPUObjectAgreement, props));
+  });
+}
+add('GPUObjectAgreement', 'prediction capacity above the maximum', context => {
+  const props = objectAgreementProps(context, GPU_OBJECT_AGREEMENT_MAXIMUM_FEATURE_COUNT + 1);
+  context.construct(GPUObjectAgreement, props);
+});
+add('GPUObjectAgreement', 'threshold view above one row', context => {
+  const props = objectAgreementProps(context, 1, GPU_OBJECT_AGREEMENT_PARAMETER_LENGTH + 1);
+  context.construct(GPUObjectAgreement, props);
+});
+add('GPUBinaryExtentAgreement', 'four cells with a live event class', context => {
+  const {view} = context;
+  const props = {
+    uint32Parameters: view('uint32', GPU_BINARY_EXTENT_AGREEMENT_PARAMETER_LENGTH),
+    agreement: {
+      confusionMatrix: view('float32', 4),
+      status: {complete: view('uint32', 1)}
+    },
+    output: {metrics: view('float32x2', 1), status: {complete: view('uint32', 1)}}
+  };
+  context.graph.add(context.construct(GPUBinaryExtentAgreement, props));
+});
+add('GPUBinaryExtentAgreement', 'event class index above one', context => {
+  context.declare(getGPUBinaryExtentAgreementParameterValues, {positiveClassIndex: 2});
+});
+
 for (const {name, width, height, vertexCount, crossingCapacity, callerBand} of [
   {name: 'fractional coverage with a correction', width: 4, height: 4, vertexCount: 32},
   {
@@ -1367,6 +1448,237 @@ for (const {name, vertexCount, triangleCount, maximumIterations} of [
   });
 }
 
+for (const {
+  name,
+  vertexCount = GPU_MESH_MEASURES_MAXIMUM_VERTEX_COUNT,
+  triangleCount = GPU_MESH_MEASURES_MAXIMUM_TRIANGLE_COUNT
+} of [
+  {name: 'maximum mesh capacities with all destinations and smoothing status'},
+  {
+    name: 'position capacity above the maximum',
+    vertexCount: GPU_MESH_MEASURES_MAXIMUM_VERTEX_COUNT + 1
+  },
+  {
+    name: 'triangle capacity above the maximum',
+    triangleCount: GPU_MESH_MEASURES_MAXIMUM_TRIANGLE_COUNT + 1
+  }
+]) {
+  add('GPUMeshMeasures', name, ({construct, graph, view}) => {
+    const scalar = (name: string) => view('uint32', 1, name);
+    graph.add(
+      construct(GPUMeshMeasures, {
+        mesh: {
+          frame: MESH_FRAME,
+          positions: view('float32x3', vertexCount, 'positions'),
+          triangles: view('uint32x3', triangleCount, 'triangles'),
+          status: {
+            vertexCount: scalar('mesh-vertex-count'),
+            count: scalar('mesh-face-count'),
+            requiredVertexCount: scalar('mesh-required-vertex-count'),
+            requiredCount: scalar('mesh-required-face-count'),
+            overflow: scalar('mesh-overflow'),
+            complete: scalar('mesh-complete'),
+            iterationCount: scalar('mesh-smoothing-iterations'),
+            converged: scalar('mesh-smoothing-converged'),
+            iterationLimitReached: scalar('mesh-smoothing-limit-reached')
+          }
+        },
+        output: makeMeshMeasuresOutput((name, format, length) => view(format, length, name))
+      })
+    );
+  });
+}
+function createMeshSamplingAuditProps(
+  context: KernelAuditContext,
+  {
+    vertexCapacity = 7,
+    triangleCapacity = 259,
+    outputCapacity = 12,
+    sampleCount = 16,
+    byteOffset = 0
+  } = {}
+): GPUMeshSamplingProps {
+  const allocate = <Format extends 'uint32' | 'float32x3' | 'uint32x3'>(
+    name: string,
+    format: Format,
+    length: number
+  ) => {
+    if (byteOffset === 0) return context.view(format, length, name);
+    const bytesPerRow = format === 'uint32' ? 4 : 12;
+    return context.graph.createDataView(context.buffer(byteOffset + bytesPerRow * length, name), {
+      format,
+      length,
+      byteOffset
+    });
+  };
+  const word = (name: string) => allocate(name, 'uint32', 1);
+  return {
+    mesh: {
+      frame: {
+        id: 'mesh-sampling-audit',
+        axes: ['x', 'y', 'z'],
+        units: ['meters', 'meters', 'meters']
+      },
+      positions: allocate('mesh-positions', 'float32x3', vertexCapacity),
+      triangles: allocate('mesh-triangles', 'uint32x3', triangleCapacity),
+      status: {
+        count: word('mesh-count'),
+        requiredCount: word('mesh-required-count'),
+        vertexCount: word('mesh-vertex-count'),
+        requiredVertexCount: word('mesh-required-vertex-count'),
+        overflow: word('mesh-overflow'),
+        complete: word('mesh-complete'),
+        iterationCount: word('mesh-iteration-count'),
+        converged: word('mesh-converged'),
+        iterationLimitReached: word('mesh-iteration-limit-reached')
+      }
+    },
+    sampleCount,
+    parameters: allocate('parameters', 'uint32', GPU_MESH_SAMPLING_PARAMETER_LENGTH),
+    output: {
+      positions: allocate('sample-positions', 'float32x3', outputCapacity),
+      ids: allocate('sample-ids', 'uint32', outputCapacity),
+      sourceTriangleRows: allocate('sample-triangle-rows', 'uint32', outputCapacity),
+      barycentricCoordinates: allocate('sample-barycentrics', 'float32x3', outputCapacity),
+      validity: allocate('sample-validity', 'uint32', outputCapacity),
+      status: {
+        count: word('count'),
+        requiredCount: word('required-count'),
+        overflow: word('overflow'),
+        complete: word('complete'),
+        inputIncomplete: word('input-incomplete'),
+        invalidCount: word('invalid-count'),
+        approximation: word('approximation'),
+        unresolvedCount: word('unresolved-count')
+      }
+    }
+  };
+}
+
+add('GPUMeshSampling', 'maximum live mesh and sample capacities with all status views', context => {
+  const props = createMeshSamplingAuditProps(context, {
+    vertexCapacity: GPU_MESH_SAMPLING_MAXIMUM_ROW_COUNT,
+    triangleCapacity: GPU_MESH_SAMPLING_MAXIMUM_ROW_COUNT,
+    outputCapacity: GPU_MESH_SAMPLING_MAXIMUM_ROW_COUNT,
+    sampleCount: GPU_MESH_SAMPLING_MAXIMUM_ROW_COUNT
+  });
+  context.graph.add(context.construct(GPUMeshSampling, props));
+});
+
+add('GPUMeshSampling', 'padded mesh and output views with a short sample capacity', context => {
+  const props = createMeshSamplingAuditProps(context, {byteOffset: 268});
+  context.graph.add(context.construct(GPUMeshSampling, props));
+});
+
+add('GPUMeshSampling', 'zero vertex and output capacities with live status views', context => {
+  const props = createMeshSamplingAuditProps(context, {vertexCapacity: 0, outputCapacity: 0});
+  context.graph.add(context.construct(GPUMeshSampling, props));
+});
+
+for (const {name, options} of [
+  {
+    name: 'vertex capacity above the maximum',
+    options: {vertexCapacity: GPU_MESH_SAMPLING_MAXIMUM_ROW_COUNT + 1}
+  },
+  {
+    name: 'triangle capacity above the maximum',
+    options: {triangleCapacity: GPU_MESH_SAMPLING_MAXIMUM_ROW_COUNT + 1}
+  },
+  {
+    name: 'output capacity above the maximum',
+    options: {outputCapacity: GPU_MESH_SAMPLING_MAXIMUM_ROW_COUNT + 1}
+  },
+  {
+    name: 'sample count above the maximum',
+    options: {sampleCount: GPU_MESH_SAMPLING_MAXIMUM_ROW_COUNT + 1}
+  }
+]) {
+  add('GPUMeshSampling', name, context => {
+    const props = createMeshSamplingAuditProps(context, options);
+    context.graph.add(context.construct(GPUMeshSampling, props));
+  });
+}
+
+for (const [name, byteOffset] of [
+  ['overlapping aligned count bindings', 4],
+  ['disjoint aligned count bindings sharing storage', 256]
+] as const) {
+  add('GPUMeshSampling', name, context => {
+    const props = createMeshSamplingAuditProps(context);
+    const counts = context.buffer(byteOffset + 4, 'shared-counts');
+    const status = {
+      ...props.output.status,
+      count: context.graph.createDataView(counts, {format: 'uint32', length: 1}),
+      requiredCount: context.graph.createDataView(counts, {
+        format: 'uint32',
+        length: 1,
+        byteOffset
+      })
+    };
+    context.graph.add(
+      context.construct(GPUMeshSampling, {...props, output: {...props.output, status}})
+    );
+  });
+}
+
+for (const {name, vertexCapacity, triangleCapacity} of [
+  {
+    name: 'maximum mesh capacities with smoothing status and all outputs',
+    vertexCapacity: GPU_MESH_SIMPLIFICATION_MAXIMUM_VERTEX_COUNT,
+    triangleCapacity: GPU_MESH_SIMPLIFICATION_MAXIMUM_TRIANGLE_COUNT
+  },
+  {name: 'zero mesh capacities with scalar publication', vertexCapacity: 0, triangleCapacity: 0},
+  {
+    name: 'input vertex capacity above the maximum',
+    vertexCapacity: GPU_MESH_SIMPLIFICATION_MAXIMUM_VERTEX_COUNT + 1,
+    triangleCapacity: 1
+  }
+]) {
+  add('GPUMeshSimplification', name, ({graph, view, construct}) => {
+    const statusWord = () => view('uint32', 1);
+    const geometryStatus = () => ({
+      vertexCount: statusWord(),
+      requiredVertexCount: statusWord(),
+      count: statusWord(),
+      requiredCount: statusWord(),
+      overflow: statusWord(),
+      complete: statusWord()
+    });
+    graph.add(
+      construct(GPUMeshSimplification, {
+        input: {
+          frame: {id: 'audit-mesh', axes: ['x', 'y', 'z'], units: ['native', 'native', 'native']},
+          positions: view('float32x3', vertexCapacity),
+          triangles: view('uint32x3', triangleCapacity),
+          status: {
+            ...geometryStatus(),
+            iterationCount: statusWord(),
+            converged: statusWord(),
+            iterationLimitReached: statusWord()
+          }
+        },
+        parameters: view('float32', GPU_MESH_SIMPLIFICATION_PARAMETER_LENGTH),
+        output: {
+          positions: view('float32x3', vertexCapacity),
+          triangles: view('uint32x3', triangleCapacity),
+          vertexSourceRows: view('uint32', vertexCapacity),
+          triangleSourceRows: view('uint32', triangleCapacity),
+          remap: view('uint32', vertexCapacity),
+          maximumDisplacement: view('float32', 1),
+          status: {
+            ...geometryStatus(),
+            candidateOverflow: statusWord(),
+            inputIncomplete: statusWord(),
+            invalidCount: statusWord(),
+            approximation: statusWord(),
+            collapseCount: statusWord(),
+            errorLimitReached: statusWord()
+          }
+        }
+      })
+    );
+  });
+}
 add('GPUPolygonOverlayWithMembership', 'binary overlay with two pages per operand', context => {
   const packed = () => ({...polygons(context, 8), kind: 'polygons' as const});
   const allocate = <Format extends 'uint32' | 'float32x2' | 'float32x4'>(
@@ -1387,58 +1699,66 @@ add('GPUPolygonOverlayWithMembership', 'binary overlay with two pages per operan
   );
 });
 
-add('GPUBufferSurfaceWithMembership', 'independent polygon buffers with dissolve and provenance', context => {
-  const allocate = <Format extends 'uint32' | 'float32x2' | 'float32x4'>(
-    name: string,
-    format: Format,
-    length: number
-  ) => context.view(format, length, name);
-  context.graph.add(
-    context.construct(GPUBufferSurfaceWithMembership, {
-      geometry: {
-        kind: 'polygons',
-        positions: context.view('float32x2', 16, 'positions'),
-        featureOffsets: context.view('uint32', 5, 'feature-offsets'),
-        polygonOffsets: context.view('uint32', 5, 'polygon-offsets'),
-        ringOffsets: context.view('uint32', 5, 'ring-offsets'),
-        sourceIds: context.view('uint32', 4, 'source-ids')
-      },
-      parameters: context.view('float32', 4, 'parameters'),
-      distances: context.view('float32', 4, 'distances'),
-      dissolve: true,
-      joinStyle: 'mitre',
-      vertexTolerance: 1 / 64,
-      capacity: {intersections: 256, nodedSegments: 512},
-      output: makeBufferMembershipOutput(allocate)
-    })
-  );
-});
-add('GPUBufferSurfaceWithMembership', 'undissolved multiline buffers with square caps and small destinations', context => {
-  const allocate = <Format extends 'uint32' | 'float32x2' | 'float32x4'>(
-    name: string,
-    format: Format,
-    length: number
-  ) => context.view(format, length, name);
-  context.graph.add(
-    context.construct(GPUBufferSurfaceWithMembership, {
-      geometry: {
-        kind: 'lines',
-        positions: context.view('float32x2', 6, 'positions'),
-        featureOffsets: context.view('uint32', 3, 'feature-offsets'),
-        lineOffsets: context.view('uint32', 4, 'line-offsets'),
-        sourceIds: context.view('uint32', 2, 'source-ids')
-      },
-      parameters: context.view('float32', 4, 'parameters'),
-      distances: context.view('float32', 2, 'distances'),
-      dissolve: false,
-      joinStyle: 'mitre',
-      capStyle: 'square',
-      vertexTolerance: 1 / 64,
-      capacity: {intersections: 256, nodedSegments: 512},
-      output: makeBufferMembershipOutput(allocate, 2, 5)
-    })
-  );
-});
+add(
+  'GPUBufferSurfaceWithMembership',
+  'independent polygon buffers with dissolve and provenance',
+  context => {
+    const allocate = <Format extends 'uint32' | 'float32x2' | 'float32x4'>(
+      name: string,
+      format: Format,
+      length: number
+    ) => context.view(format, length, name);
+    context.graph.add(
+      context.construct(GPUBufferSurfaceWithMembership, {
+        geometry: {
+          kind: 'polygons',
+          positions: context.view('float32x2', 16, 'positions'),
+          featureOffsets: context.view('uint32', 5, 'feature-offsets'),
+          polygonOffsets: context.view('uint32', 5, 'polygon-offsets'),
+          ringOffsets: context.view('uint32', 5, 'ring-offsets'),
+          sourceIds: context.view('uint32', 4, 'source-ids')
+        },
+        parameters: context.view('float32', 4, 'parameters'),
+        distances: context.view('float32', 4, 'distances'),
+        dissolve: true,
+        joinStyle: 'mitre',
+        vertexTolerance: 1 / 64,
+        capacity: {intersections: 256, nodedSegments: 512},
+        output: makeBufferMembershipOutput(allocate)
+      })
+    );
+  }
+);
+add(
+  'GPUBufferSurfaceWithMembership',
+  'undissolved multiline buffers with square caps and small destinations',
+  context => {
+    const allocate = <Format extends 'uint32' | 'float32x2' | 'float32x4'>(
+      name: string,
+      format: Format,
+      length: number
+    ) => context.view(format, length, name);
+    context.graph.add(
+      context.construct(GPUBufferSurfaceWithMembership, {
+        geometry: {
+          kind: 'lines',
+          positions: context.view('float32x2', 6, 'positions'),
+          featureOffsets: context.view('uint32', 3, 'feature-offsets'),
+          lineOffsets: context.view('uint32', 4, 'line-offsets'),
+          sourceIds: context.view('uint32', 2, 'source-ids')
+        },
+        parameters: context.view('float32', 4, 'parameters'),
+        distances: context.view('float32', 2, 'distances'),
+        dissolve: false,
+        joinStyle: 'mitre',
+        capStyle: 'square',
+        vertexTolerance: 1 / 64,
+        capacity: {intersections: 256, nodedSegments: 512},
+        output: makeBufferMembershipOutput(allocate, 2, 5)
+      })
+    );
+  }
+);
 
 add(
   'GPUAntimeridianLineCut',

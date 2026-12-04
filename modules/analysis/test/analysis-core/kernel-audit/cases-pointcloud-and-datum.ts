@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {makeArrowVectorFromArray} from '@luma.gl/graph/arrow';
+import {GPU_POINT_CLOUD_OCTREE_NODE_STRIDE} from '@luma.gl/graph/gpu-pointcloud';
+import * as arrow from 'apache-arrow';
+
 import {
   createGPUParquetEncodedPageBatchInputBuffer,
   planGPUParquetEncodedPageBatch
@@ -21,6 +25,9 @@ import {
 } from '../../../src/geospatial-analysis/index';
 import {
   GPULidarNoiseModel,
+  COPC_MAXIMUM_BATCH_SIZE,
+  GPUCOPCPageOctree,
+  LASPointCloud,
   GPU_LIDAR_NOISE_MAXIMUM_RETURNS,
   GPU_LIDAR_NOISE_MAXIMUM_SAMPLE_COUNT,
   GPU_LIDAR_NOISE_MAXIMUM_SUB_RAYS,
@@ -29,6 +36,9 @@ import {
   GPUPointCloudClothGround,
   GPU_POINT_CLOUD_CLOTH_GROUND_MAXIMUM_ITERATIONS,
   GPU_POINT_CLOUD_CLOTH_GROUND_PARAMETER_LENGTH,
+  GPUPointCloudCoordinateViews,
+  GPU_POINT_CLOUD_COORDINATE_VIEWS_MAXIMUM_POINT_COUNT,
+  type GPUPointCloudCoordinateViewsProps,
   GPUPointCloudCoverageValidity,
   GPUPointCloudNormalScale,
   GPUPointCloudFeatures,
@@ -46,21 +56,47 @@ import {
   GPUPointCloudNeighborhoods,
   GPUPointCloudNormalOrientation,
   GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_ITERATIONS,
+  GPUPointCloudPlotMetrics,
+  GPU_POINT_CLOUD_PLOT_METRICS_MAXIMUM_GROUP_COUNT,
+  GPU_POINT_CLOUD_PLOT_METRICS_MAXIMUM_MEMBERSHIP_COUNT,
+  GPU_POINT_CLOUD_PLOT_METRICS_MAXIMUM_PERCENTILE_COUNT,
+  GPU_POINT_CLOUD_PLOT_METRICS_RETURN_NUMBER_COUNT,
+  type GPUPointCloudPlotMembership,
+  GPUPointCloudPlaneSegmentation,
+  GPU_POINT_CLOUD_PLANE_SEGMENTATION_MAXIMUM_DISTANCE_THRESHOLD,
+  GPU_POINT_CLOUD_PLANE_SEGMENTATION_MAXIMUM_ITERATIONS,
+  GPU_POINT_CLOUD_PLANE_SEGMENTATION_MAXIMUM_ROWS,
+  GPU_POINT_CLOUD_PLANE_SEGMENTATION_PARAMETER_LENGTH,
   GPUPointCloudRasterize,
   GPU_POINT_CLOUD_RASTERIZE_MAXIMUM_AXIS_CELLS,
   GPU_POINT_CLOUD_RASTERIZE_MAXIMUM_POINT_COUNT,
   GPU_POINT_CLOUD_RASTERIZE_MAXIMUM_RADIUS_CELLS,
   GPU_POINT_CLOUD_RASTERIZE_PARAMETER_LENGTH,
   type GPUPointCloudRasterizeSettings,
+  addPointCloudRuleClassificationRecipe,
+  GPUPointCloudRuleClassification,
+  type GPUPointCloudRuleClassificationProps,
+  GPU_POINT_CLOUD_RULE_CLASSIFICATION_MAXIMUM_POINT_COUNT,
+  GPU_POINT_CLOUD_RULE_CLASSIFICATION_PARAMETER_LENGTH,
   GPUPointCloudSMRF,
   GPUPointCloudStatisticalFilter,
   GPUPointCloudSurfaces,
+  GPU_POINT_CLOUD_SURFACES_PARAMETER_LENGTH,
   GPUPointCloudVoxelCentroids,
   GPU_POINT_CLOUD_VOXEL_CENTROIDS_MAXIMUM_POINT_COUNT,
   GPU_POINT_CLOUD_VOXEL_CENTROIDS_PARAMETER_LENGTH,
   GPUPointCloudVoxelMerge,
   GPU_POINT_CLOUD_MAXIMUM_UNINDEXED_WORK
 } from '../../../src/pointcloud-analysis/index';
+import {
+  addPointCloudTreeCrownsRecipe,
+  GPU_POINT_CLOUD_TREE_CROWNS_MAXIMUM_CELL_COUNT,
+  GPU_POINT_CLOUD_TREE_CROWNS_PARAMETER_LENGTH
+} from '../../../src/gpu-terrain/index';
+import {
+  GPUPointCloudSection,
+  GPU_POINT_CLOUD_SECTION_PARAMETER_LENGTH
+} from '../../../src/gpu-spatial-analysis/index';
 import {createVectorView} from '../../utils/gpu-contributor-test-utils';
 import {
   nativePolygonFixture,
@@ -68,6 +104,126 @@ import {
   polygonFixture
 } from '../../geospatial/geoparquet-table/geoparquet-table-reference';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
+
+const TREE_CROWNS_AUDIT_SIDE = Math.sqrt(GPU_POINT_CLOUD_TREE_CROWNS_MAXIMUM_CELL_COUNT);
+
+function buildPointCloudTreeCrowns(
+  context: KernelAuditContext,
+  {
+    width = TREE_CROWNS_AUDIT_SIDE,
+    height = TREE_CROWNS_AUDIT_SIDE,
+    pointCount = context.maximumRows(12),
+    maximumSteps = width * height,
+    parameterLength = GPU_POINT_CLOUD_TREE_CROWNS_PARAMETER_LENGTH
+  }: {
+    width?: number;
+    height?: number;
+    pointCount?: number;
+    maximumSteps?: number;
+    parameterLength?: number;
+  } = {}
+) {
+  const {graph, view} = context;
+  const cellCount = width * height;
+  const unsigned = (length: number) => view('uint32', length);
+  context.declare(addPointCloudTreeCrownsRecipe, graph, {
+    positions: view('float32x3', pointCount),
+    classifications: unsigned(pointCount),
+    groundClass: unsigned(1),
+    grid: {origin: [0, 0], cellSize: 1, width, height},
+    parameters: view('float32', parameterLength),
+    maximumRadiusPixels: 64,
+    maximumSteps,
+    output: {
+      crowns: {labels: unsigned(cellCount), validity: unsigned(cellCount)},
+      points: {labels: unsigned(pointCount), validity: unsigned(pointCount)},
+      trees: {
+        ids: unsigned(cellCount),
+        positions: view('float32x3', cellCount),
+        cellCount: unsigned(cellCount),
+        pointCount: unsigned(cellCount),
+        maximum: view('float32', cellCount),
+        status: {count: unsigned(1), requiredCount: unsigned(1), overflow: unsigned(1)}
+      },
+      status: {
+        code: unsigned(1),
+        radiusClamped: unsigned(1),
+        converged: unsigned(1),
+        iterationLimitReached: unsigned(1),
+        complete: unsigned(1)
+      }
+    }
+  });
+}
+
+function buildPlaneSegmentation(
+  {graph, view, buffer, construct}: KernelAuditContext,
+  pointCount: number,
+  sourceRowCapacity: number,
+  maximumIterations: number
+) {
+  const positions =
+    pointCount === 0
+      ? graph.createDataView(buffer(12), {format: 'float32x3', length: 0, byteOffset: 12})
+      : view('float32x3', pointCount);
+  const sourceRows =
+    sourceRowCapacity === 0
+      ? graph.createDataView(buffer(4), {format: 'uint32', length: 0, byteOffset: 4})
+      : view('uint32', sourceRowCapacity);
+  const statusWord = () => view('uint32', 1);
+  graph.add(
+    construct(GPUPointCloudPlaneSegmentation, {
+      positions,
+      distanceThreshold: GPU_POINT_CLOUD_PLANE_SEGMENTATION_MAXIMUM_DISTANCE_THRESHOLD,
+      maximumIterations,
+      ...(pointCount === 0
+        ? {}
+        : {
+            mask: view('uint32', pointCount),
+            normals: view('float32x3', pointCount),
+            normalStatus: view('uint32', pointCount),
+            parameters: view('uint32', GPU_POINT_CLOUD_PLANE_SEGMENTATION_PARAMETER_LENGTH)
+          }),
+      output: {
+        sourceRows,
+        coefficients: view('float32x4', 1),
+        anchor: view('float32x3', 1),
+        rootMeanSquareError: view('float32', 1),
+        validity: statusWord(),
+        status: {
+          count: statusWord(),
+          requiredCount: statusWord(),
+          overflow: statusWord(),
+          iterationCount: statusWord(),
+          converged: statusWord(),
+          iterationLimitReached: statusWord(),
+          approximation: statusWord(),
+          code: statusWord()
+        }
+      }
+    })
+  );
+}
+
+function buildPointCloudCoordinateViews(
+  {graph, view, construct}: KernelAuditContext,
+  pointCapacity: number
+) {
+  const props = {
+    positions: view('float32x3', pointCapacity),
+    mask: view('uint32', pointCapacity),
+    pointCount: view('uint32', 1),
+    output: {
+      positions: view('float32x2', pointCapacity),
+      elevations: view('float32', pointCapacity),
+      sourceRows: view('uint32', pointCapacity),
+      validity: view('uint32', pointCapacity),
+      elevationValidity: view('uint32', pointCapacity),
+      status: {complete: view('uint32', 1)}
+    }
+  } satisfies GPUPointCloudCoordinateViewsProps;
+  graph.add(construct(GPUPointCloudCoordinateViews, props));
+}
 
 function buildClothGround(
   {graph, view, construct}: KernelAuditContext,
@@ -101,6 +257,86 @@ function buildClothGround(
   );
 }
 
+function createRuleClassificationPorts(
+  view: KernelAuditContext['view'],
+  pointCount: number,
+  planeCapacity: number
+): GPUPointCloudRuleClassificationProps {
+  const statusWord = () => view('uint32', 1);
+  return {
+    returnNumber: view('uint32', pointCount),
+    mask: view('uint32', pointCount),
+    features: {shapes: view('float32x3', pointCount), status: view('uint32', pointCount)},
+    height: {heights: view('float32', pointCount), status: view('uint32', pointCount)},
+    ground: {
+      kind: 'cloth',
+      groundMask: view('uint32', pointCount),
+      validity: view('uint32', pointCount),
+      status: {complete: statusWord()}
+    },
+    plane: {
+      sourceRows: view('uint32', planeCapacity),
+      validity: statusWord(),
+      status: {
+        count: statusWord(),
+        requiredCount: statusWord(),
+        overflow: statusWord(),
+        code: statusWord(),
+        iterationCount: statusWord(),
+        converged: statusWord(),
+        iterationLimitReached: statusWord(),
+        approximation: statusWord()
+      }
+    },
+    parameters: view('float32', GPU_POINT_CLOUD_RULE_CLASSIFICATION_PARAMETER_LENGTH),
+    output: {
+      classifications: view('uint32', pointCount),
+      validity: view('uint32', pointCount),
+      status: {complete: statusWord(), invalidCount: statusWord(), inputIncomplete: statusWord()}
+    }
+  };
+}
+
+function buildRuleClassification(
+  {graph, view, construct}: KernelAuditContext,
+  pointCount: number,
+  planeCapacity: number
+) {
+  graph.add(
+    construct(
+      GPUPointCloudRuleClassification,
+      createRuleClassificationPorts(view, pointCount, planeCapacity)
+    )
+  );
+}
+
+function buildRuleClassificationRecipe({graph, view}: KernelAuditContext, pointCount: number) {
+  const statusWord = () => view('uint32', 1);
+  const classCount = 4;
+  const classScores = () => view('float32', classCount);
+  addPointCloudRuleClassificationRecipe(graph, {
+    classification: createRuleClassificationPorts(view, pointCount, 4),
+    referenceLabels: {values: view('uint32', pointCount)},
+    agreement: {
+      confusionMatrix: view('float32', classCount * classCount),
+      support: classScores(),
+      precision: classScores(),
+      recall: classScores(),
+      f1: classScores(),
+      intersectionOverUnion: classScores(),
+      validity: view('uint32', classCount),
+      overallAccuracy: view('float32', 1),
+      kappa: view('float32', 1),
+      status: {
+        validCount: statusWord(),
+        invalidCount: statusWord(),
+        complete: statusWord(),
+        code: statusWord()
+      }
+    }
+  });
+}
+
 function buildPointCloudRasterize(
   context: KernelAuditContext,
   settings: GPUPointCloudRasterizeSettings,
@@ -126,6 +362,7 @@ function buildPointCloudRasterize(
         standardDeviation: view('float32', outputRows),
         idw: view('float32', outputRows),
         validity: view('uint32', outputRows),
+        ...(settings.mode === 'bin' ? {cellRows: view('uint32', pointRows)} : {}),
         status: {complete: view('uint32', 1)}
       }
     })
@@ -152,6 +389,57 @@ const NEIGHBOR_CAPACITY = 64;
 /** Rotation about Z by 30 degrees plus a translation, column-major. */
 const ROTATION_TRANSFORM = [0.8660254, 0.5, 0, 0, -0.5, 0.8660254, 0, 0, 0, 0, 1, 0, 10, -20, 3, 1];
 const SYMMETRIC_COVARIANCE = [1, 0.1, 0, 1, 0, 1] as const;
+
+function buildPointCloudPlotMetrics(
+  {graph, view, construct}: KernelAuditContext,
+  kind: 'cells' | 'polygons',
+  pointRows: number,
+  groupRows: number,
+  parameterRows = GPU_POINT_CLOUD_PLOT_METRICS_MAXIMUM_PERCENTILE_COUNT + 1
+) {
+  const statusWord = () => view('uint32', 1);
+  const status = {complete: statusWord(), unresolvedCount: statusWord(), overflow: statusWord()};
+  const membership: GPUPointCloudPlotMembership =
+    kind === 'cells'
+      ? {
+          kind,
+          grid: POINT_CLOUD_RASTERIZE_AUDIT_GRID,
+          cellRows: view('uint32', pointRows),
+          status: {...status, candidateOverflow: statusWord()}
+        }
+      : {
+          kind,
+          featurePolygonMembership: view('uint32', pointRows * groupRows),
+          status: {
+            ...status,
+            candidateOverflow: statusWord(),
+            uncertainCount: statusWord(),
+            antimeridianUncertainCount: statusWord(),
+            poleUncertainCount: statusWord()
+          }
+        };
+  graph.add(
+    construct(GPUPointCloudPlotMetrics, {
+      membership,
+      elevations: view('float32', pointRows),
+      sourceRows: view('uint32', pointRows),
+      sourceStatus: {complete: statusWord()},
+      mask: view('uint32', pointRows),
+      returnNumber: view('uint32', pointRows),
+      areas: view('float32', groupRows),
+      parameters: view('float32', parameterRows),
+      output: {
+        pointCount: view('uint32', groupRows),
+        validity: view('uint32', groupRows),
+        canopyCover: view('float32', groupRows),
+        pointDensity: view('float32', groupRows),
+        heightPercentile: view('float32', groupRows * (parameterRows - 1)),
+        returnRatio: view('float32', groupRows * GPU_POINT_CLOUD_PLOT_METRICS_RETURN_NUMBER_COUNT),
+        status: {complete: statusWord()}
+      }
+    })
+  );
+}
 
 /** Builds the point-cloud neighborhoods case with `positions` points and `queries` query rows. */
 function buildNeighborhoods(
@@ -481,6 +769,48 @@ function getPointCloudLimitCases(): KernelAuditCase[] {
 /** Kernel-audit cases for point clouds and datum grids. */
 export const POINTCLOUD_AND_DATUM_CASES: KernelAuditCase[] = [
   {
+    exportName: 'GPUCOPCPageOctree',
+    name: 'maximum page and cube depth with all six status outputs',
+    build: ({graph, view, construct}) => {
+      const pointCount = COPC_MAXIMUM_BATCH_SIZE;
+      const coordinates = new Float64Array(pointCount * 3);
+      coordinates[coordinates.length - 1] = 1;
+      const positions = makeArrowVectorFromArray(coordinates, new arrow.Float64(), 3);
+      const cloud = new LASPointCloud(
+        {data: {numRows: pointCount, getChild: name => (name === 'POSITION' ? positions : null)}},
+        {
+          spatialContext: {
+            coordinateSpace: 'planar',
+            metric: 'native',
+            units: 'meters',
+            axisMetersPerUnit: [1, 1, 1]
+          }
+        }
+      );
+      graph.add(
+        construct(GPUCOPCPageOctree, {
+          page: {nodeId: '0-0-0-0', nodeRowOffset: 0, cloud, approximation: 1},
+          positions: view('float32x3', pointCount, 'positions'),
+          maximumDepth: 10,
+          nodePointLimit: pointCount,
+          samplingLevels: 10,
+          output: {
+            pointIndices: view('uint32', pointCount, 'point-indices'),
+            nodes: view('uint32', pointCount * GPU_POINT_CLOUD_OCTREE_NODE_STRIDE, 'nodes'),
+            status: {
+              count: view('uint32', 1, 'count'),
+              requiredCount: view('uint32', 1, 'required-count'),
+              overflow: view('uint32', 1, 'overflow'),
+              invalidCount: view('uint32', 1, 'invalid-count'),
+              complete: view('uint32', 1, 'complete'),
+              approximation: view('uint32', 1, 'approximation')
+            }
+          }
+        })
+      );
+    }
+  },
+  {
     exportName: 'GPULidarNoiseModel',
     name: 'maximum sub-rays and returns with all optional bindings',
     build: ({graph, view, construct}) => {
@@ -736,6 +1066,27 @@ export const POINTCLOUD_AND_DATUM_CASES: KernelAuditCase[] = [
     }
   },
   {
+    exportName: 'GPUPointCloudPlaneSegmentation',
+    name: 'maximum rows and proposals with mask, normals, status and parameter words',
+    build: context =>
+      buildPlaneSegmentation(
+        context,
+        GPU_POINT_CLOUD_PLANE_SEGMENTATION_MAXIMUM_ROWS,
+        GPU_POINT_CLOUD_PLANE_SEGMENTATION_MAXIMUM_ROWS,
+        GPU_POINT_CLOUD_PLANE_SEGMENTATION_MAXIMUM_ITERATIONS
+      )
+  },
+  {
+    exportName: 'GPUPointCloudPlaneSegmentation',
+    name: 'empty cloud and empty destination at their buffer boundaries',
+    build: context => buildPlaneSegmentation(context, 0, 0, 1)
+  },
+  {
+    exportName: 'GPUPointCloudPlaneSegmentation',
+    name: 'nonempty cloud with support-only output at the buffer boundary',
+    build: context => buildPlaneSegmentation(context, 4097, 0, 4)
+  },
+  {
     exportName: 'GPUPointCloudGround',
     name: 'thirty-two radii on a binding-limit square grid',
     build: context => {
@@ -986,8 +1337,7 @@ export const POINTCLOUD_AND_DATUM_CASES: KernelAuditCase[] = [
   {
     exportName: 'GPUPointCloudClothGround',
     name: 'sweep budget one above the maximum',
-    build: context =>
-      buildClothGround(context, GPU_POINT_CLOUD_CLOTH_GROUND_MAXIMUM_ITERATIONS + 1)
+    build: context => buildClothGround(context, GPU_POINT_CLOUD_CLOTH_GROUND_MAXIMUM_ITERATIONS + 1)
   },
   {
     exportName: 'GPUPointCloudClothGround',
@@ -998,6 +1348,46 @@ export const POINTCLOUD_AND_DATUM_CASES: KernelAuditCase[] = [
         GPU_POINT_CLOUD_CLOTH_GROUND_MAXIMUM_ITERATIONS,
         GPU_POINT_CLOUD_CLOTH_GROUND_PARAMETER_LENGTH - 1
       )
+  },
+  {
+    exportName: 'GPUPointCloudRuleClassification',
+    name: 'binding-limited source with maximum plane capacity, mask and cloth certificate',
+    build: context =>
+      buildRuleClassification(
+        context,
+        Math.min(GPU_POINT_CLOUD_RULE_CLASSIFICATION_MAXIMUM_POINT_COUNT, context.maximumRows(12)),
+        GPU_POINT_CLOUD_PLANE_SEGMENTATION_MAXIMUM_ROWS
+      )
+  },
+  {
+    exportName: 'GPUPointCloudRuleClassification',
+    name: 'zero point and plane rows',
+    build: context => buildRuleClassification(context, 0, 0)
+  },
+  {
+    exportName: 'GPUPointCloudRuleClassification',
+    name: 'plane source-row capacity one above the maximum',
+    build: context =>
+      buildRuleClassification(context, 3, GPU_POINT_CLOUD_PLANE_SEGMENTATION_MAXIMUM_ROWS + 1)
+  },
+  {
+    exportName: 'addPointCloudRuleClassificationRecipe',
+    name: 'classification, reference normalization and agreement',
+    build: context => buildRuleClassificationRecipe(context, 16)
+  },
+  {
+    exportName: 'GPUPointCloudCoordinateViews',
+    name: 'device-sized packed split with point count and mask',
+    build: context =>
+      buildPointCloudCoordinateViews(
+        context,
+        Math.min(context.maximumRows(12), GPU_POINT_CLOUD_COORDINATE_VIEWS_MAXIMUM_POINT_COUNT)
+      )
+  },
+  {
+    exportName: 'GPUPointCloudCoordinateViews',
+    name: 'empty source with scalar completeness publication',
+    build: context => buildPointCloudCoordinateViews(context, 0)
   },
   {
     exportName: 'GPUPointCloudStatisticalFilter',
@@ -1063,6 +1453,87 @@ export const POINTCLOUD_AND_DATUM_CASES: KernelAuditCase[] = [
         })
       );
     }
+  },
+  ...(['fixed grid and validity', 'runtime grid'] as const).map(
+    (configuration): KernelAuditCase => ({
+      exportName: 'GPUPointCloudSurfaces',
+      name: `exact membership with ${configuration}`,
+      build: ({graph, view}) => {
+        const grid = {
+          origin: [10, -2],
+          width: 17,
+          height: 3,
+          cellSize: 0.5,
+          cellMembership: 'exact'
+        } as const;
+        const cellCount = grid.width * grid.height;
+        graph.add(
+          new GPUPointCloudSurfaces({
+            positions: view('float32x3', 257),
+            classifications: view('uint32', 257),
+            parameters: view('uint32', GPU_POINT_CLOUD_SURFACES_PARAMETER_LENGTH),
+            grid,
+            output: {
+              terrain: view('float32', cellCount),
+              surface: view('float32', cellCount),
+              canopy: view('float32', cellCount),
+              coverage: view('uint32', cellCount)
+            },
+            ...(configuration === 'runtime grid'
+              ? {gridParameters: view('float32', GPU_POINT_CLOUD_GRID_PARAMETER_LENGTH)}
+              : {
+                  elevationRaster: {
+                    coverageValidity: {
+                      output: {
+                        terrainValidity: view('uint32', cellCount),
+                        surfaceValidity: view('uint32', cellCount),
+                        canopyValidity: view('uint32', cellCount)
+                      }
+                    }
+                  }
+                })
+          })
+        );
+      }
+    })
+  ),
+  {
+    exportName: 'addPointCloudTreeCrownsRecipe',
+    name: 'maximum FIFO grid, summit radius and packed points with all outputs',
+    build: context => buildPointCloudTreeCrowns(context)
+  },
+  {
+    exportName: 'addPointCloudTreeCrownsRecipe',
+    name: 'FIFO grid cell count one above the maximum',
+    build: context =>
+      buildPointCloudTreeCrowns(context, {
+        width: GPU_POINT_CLOUD_TREE_CROWNS_MAXIMUM_CELL_COUNT + 1,
+        height: 1,
+        pointCount: 1
+      })
+  },
+  {
+    exportName: 'addPointCloudTreeCrownsRecipe',
+    name: 'FIFO pop budget one above the cell count',
+    build: context =>
+      buildPointCloudTreeCrowns(context, {
+        pointCount: 1,
+        maximumSteps: GPU_POINT_CLOUD_TREE_CROWNS_MAXIMUM_CELL_COUNT + 1
+      })
+  },
+  {
+    exportName: 'addPointCloudTreeCrownsRecipe',
+    name: 'point count one above the packed position limit',
+    build: context => buildPointCloudTreeCrowns(context, {pointCount: context.maximumRows(12) + 1})
+  },
+  {
+    exportName: 'addPointCloudTreeCrownsRecipe',
+    name: 'settings view one row short',
+    build: context =>
+      buildPointCloudTreeCrowns(context, {
+        pointCount: 1,
+        parameterLength: GPU_POINT_CLOUD_TREE_CROWNS_PARAMETER_LENGTH - 1
+      })
   },
   ...(
     [{method: 'idw', radius: 64, power: 8, minimumSupport: 4}, {method: 'bilinear'}] as const
@@ -1222,6 +1693,101 @@ export const POINTCLOUD_AND_DATUM_CASES: KernelAuditCase[] = [
         context,
         {grid: POINT_CLOUD_RASTERIZE_AUDIT_GRID},
         GPU_POINT_CLOUD_RASTERIZE_MAXIMUM_POINT_COUNT + 1
+      )
+  },
+  {
+    exportName: 'GPUPointCloudSection',
+    name: 'bent alignment fixture shape with mask and both compact row passes',
+    build: ({graph, view, construct}) => {
+      const pointCount = 14;
+      const vertexCount = 5;
+      const outputCapacity = 11;
+      const statusWord = () => view('uint32', 1);
+      graph.add(
+        construct(GPUPointCloudSection, {
+          positions: view('float32x3', pointCount),
+          alignment: view('float32x2', vertexCount),
+          mask: view('uint32', pointCount),
+          parameters: view('float32', GPU_POINT_CLOUD_SECTION_PARAMETER_LENGTH),
+          candidateCapacity: 64,
+          output: {
+            ids: view('uint32', outputCapacity),
+            chainage: view('float32', outputCapacity),
+            signedOffsets: view('float32', outputCapacity),
+            elevations: view('float32', outputCapacity),
+            validity: statusWord(),
+            status: {
+              count: statusWord(),
+              requiredCount: statusWord(),
+              overflow: statusWord(),
+              candidateOverflow: statusWord(),
+              complete: statusWord()
+            }
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPUPointCloudPlotMetrics',
+    name: 'cell radix sort with maximum source rows and all source attributes',
+    build: context =>
+      buildPointCloudPlotMetrics(
+        context,
+        'cells',
+        GPU_POINT_CLOUD_PLOT_METRICS_MAXIMUM_MEMBERSHIP_COUNT,
+        POINT_CLOUD_RASTERIZE_AUDIT_GRID.width * POINT_CLOUD_RASTERIZE_AUDIT_GRID.height
+      )
+  },
+  {
+    exportName: 'GPUPointCloudPlotMetrics',
+    name: 'maximum dense polygon matrix and group tables with geographic status',
+    build: context =>
+      buildPointCloudPlotMetrics(
+        context,
+        'polygons',
+        GPU_POINT_CLOUD_PLOT_METRICS_MAXIMUM_MEMBERSHIP_COUNT /
+          GPU_POINT_CLOUD_PLOT_METRICS_MAXIMUM_GROUP_COUNT,
+        GPU_POINT_CLOUD_PLOT_METRICS_MAXIMUM_GROUP_COUNT
+      )
+  },
+  {
+    exportName: 'GPUPointCloudPlotMetrics',
+    name: 'empty plot populations and dense destinations',
+    build: context => buildPointCloudPlotMetrics(context, 'polygons', 0, 3, 2)
+  },
+  {
+    exportName: 'GPUPointCloudPlotMetrics',
+    name: 'zero plots and completeness only',
+    build: context => buildPointCloudPlotMetrics(context, 'polygons', 3, 0, 2)
+  },
+  {
+    exportName: 'GPUPointCloudPlotMetrics',
+    name: 'dense polygon membership one row above the maximum',
+    build: context => buildPointCloudPlotMetrics(context, 'polygons', 5, 838861, 2)
+  },
+  {
+    exportName: 'GPUPointCloudPlotMetrics',
+    name: 'group count one above the maximum',
+    build: context =>
+      buildPointCloudPlotMetrics(
+        context,
+        'polygons',
+        1,
+        GPU_POINT_CLOUD_PLOT_METRICS_MAXIMUM_GROUP_COUNT + 1,
+        2
+      )
+  },
+  {
+    exportName: 'GPUPointCloudPlotMetrics',
+    name: 'parameter view one row above the maximum',
+    build: context =>
+      buildPointCloudPlotMetrics(
+        context,
+        'polygons',
+        1,
+        1,
+        GPU_POINT_CLOUD_PLOT_METRICS_MAXIMUM_PERCENTILE_COUNT + 2
       )
   },
   {

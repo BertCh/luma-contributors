@@ -9,7 +9,8 @@ import {
   SAMPLE_ELIMINATION_COUNTER
 } from './sample-elimination-parameters';
 
-export const SAMPLE_ELIMINATION_WORKGROUP_SIZE = POISSON_DISK_SAMPLE_ELIMINATION_MAXIMUM_CANDIDATE_COUNT;
+export const SAMPLE_ELIMINATION_WORKGROUP_SIZE =
+  POISSON_DISK_SAMPLE_ELIMINATION_MAXIMUM_CANDIDATE_COUNT;
 export const SAMPLE_ELIMINATION_STATE_LENGTH = 6;
 // Each weight is in [0, 1]. In units of 2^-149, fewer than 128 weights fit in 156 bits.
 export const SAMPLE_ELIMINATION_SCORE_WORD_COUNT = 5;
@@ -44,7 +45,9 @@ export function getSampleEliminationOpenKernel(
   hasParameters: boolean,
   gate?: {armWGSL: string; disarmWGSL: string}
 ) {
-  const areaBits = hasParameters ? 'parameters[parametersOffset + 1u]' : 'bitcast<u32>(DOMAIN_AREA)';
+  const areaBits = hasParameters
+    ? 'parameters[parametersOffset + 1u]'
+    : 'bitcast<u32>(DOMAIN_AREA)';
   const seed = hasParameters ? 'parameters[parametersOffset]' : 'SEED';
   return {
     declarations: /* wgsl */ `
@@ -74,8 +77,12 @@ ${hasParameters ? '' : 'override DOMAIN_AREA: f32; override SEED: u32;'}`,
     state[stateOffset + HALF_CUTOFF_WORD] = bitcast<u32>(halfCutoff);
     state[stateOffset + LOWER_FRACTION_WORD] = bitcast<u32>(lowerFraction);
   }
-  ${gate ? `${gate.armWGSL}
-  if (total <= SAMPLE_COUNT) { ${gate.disarmWGSL} }` : ''}`
+  ${
+    gate
+      ? `${gate.armWGSL}
+  if (total <= SAMPLE_COUNT) { ${gate.disarmWGSL} }`
+      : ''
+  }`
   };
 }
 

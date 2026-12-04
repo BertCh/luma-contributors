@@ -3,13 +3,19 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
-import {GPUTrajectoryClosestApproach, GPUTrajectoryRecursions} from '@luma-contributors/analysis/gpu-spatial-analysis';
+import {
+  GPUTrajectoryClosestApproach,
+  GPUTrajectoryRecursions
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {createNullWebGPUDevice} from '@luma-contributors/analysis/testing';
 import {expect, test} from 'vitest';
 import {getLensScenario} from '../../src/computation-lenses/index';
 import '../../src/computation-lenses/scenarios/index';
 import {evaluateGuards} from '../../src/computation-views/guards/guards';
-import {getSpatialGuardMetadata, SPATIAL_GUARDS} from '../../src/gpu-spatial-analysis/computation-pack/guards';
+import {
+  getSpatialGuardMetadata,
+  SPATIAL_GUARDS
+} from '../../src/gpu-spatial-analysis/computation-pack/guards';
 import {declareLensScenario} from '../computation-lenses/scenario-declaration.test-utils';
 import {runExample as runEncounterExample} from '../../src/computation-lenses/scenarios/gpu-spatial-analysis/trajectory-intervals/crossing-encounters.example';
 import {runExample as runRecursionExample} from '../../src/computation-lenses/scenarios/gpu-spatial-analysis/trajectory-intervals/crossing-recursions.example';
@@ -23,7 +29,11 @@ import {
   CROSSING_ENCOUNTER_SCENARIO,
   CROSSING_RECURSION_SCENARIO
 } from '../../src/computation-lenses/scenarios/gpu-spatial-analysis/trajectory-intervals/trajectory-intervals-scenarios';
-import {referenceCrossing, referenceOffsetCrossing, referenceRecursions} from './trajectory-intervals-reference';
+import {
+  referenceCrossing,
+  referenceOffsetCrossing,
+  referenceRecursions
+} from './trajectory-intervals-reference';
 
 test('the public scenario index discovers both trajectory interval examples', () => {
   // Descriptor imports are side-effect free. Only the public scenario index can register them here.
@@ -34,11 +44,24 @@ test('the public scenario index discovers both trajectory interval examples', ()
 
 test('the analytic crossing distinguishes total time, earliest closest time and track IDs', () => {
   expect(referenceCrossing()).toMatchObject({
-    intervals: [[12, 16], [20, 24]],
-    pairTracks: [1], pairPartners: [2], firstTimes: [2], closestTimes: [4], durations: [8]
+    intervals: [
+      [12, 16],
+      [20, 24]
+    ],
+    pairTracks: [1],
+    pairPartners: [2],
+    firstTimes: [2],
+    closestTimes: [4],
+    durations: [8]
   });
   expect(referenceOffsetCrossing()).toMatchObject({
-    intervals: [[13, 15], [21, 23]], firstTimes: [3], minimumDistances: [0.75], durations: [4]
+    intervals: [
+      [13, 15],
+      [21, 23]
+    ],
+    firstTimes: [3],
+    minimumDistances: [0.75],
+    durations: [4]
   });
   expect(referenceRecursions()).toEqual({
     revisits: [0, 0, 1, 0, 1, 0, 0],
@@ -67,14 +90,25 @@ test('the encounter and recursion outputs retain the existing construction limit
     const props = {...tracks, ...ENCOUNTER_SETTINGS, distance, output};
     const wrongLengthTime = createTransientView(graph, 'wrongLengthTime', 'float32', 2);
     const wrongLengthStatus = createTransientView(graph, 'wrongLengthStatus', 'uint32', 2);
-    expect(() => new GPUTrajectoryClosestApproach({...props, timeCellSize: 0}))
-      .toThrow('trajectory-closest-approach timeCellSize must be a positive finite number');
-    expect(() => new GPUTrajectoryClosestApproach({
-      ...props, output: {...output, pairs: {...output.pairs, firstTimes: wrongLengthTime}}
-    })).toThrow('trajectory-closest-approach pairs.firstTimes length must equal the capacity');
-    expect(() => new GPUTrajectoryClosestApproach({
-      ...props, output: {...output, status: {...output.status, entryOverflow: wrongLengthStatus}}
-    })).toThrow('trajectory-closest-approach output.status.entryOverflow must contain exactly one uint32 row');
+    expect(() => new GPUTrajectoryClosestApproach({...props, timeCellSize: 0})).toThrow(
+      'trajectory-closest-approach timeCellSize must be a positive finite number'
+    );
+    expect(
+      () =>
+        new GPUTrajectoryClosestApproach({
+          ...props,
+          output: {...output, pairs: {...output.pairs, firstTimes: wrongLengthTime}}
+        })
+    ).toThrow('trajectory-closest-approach pairs.firstTimes length must equal the capacity');
+    expect(
+      () =>
+        new GPUTrajectoryClosestApproach({
+          ...props,
+          output: {...output, status: {...output.status, entryOverflow: wrongLengthStatus}}
+        })
+    ).toThrow(
+      'trajectory-closest-approach output.status.entryOverflow must contain exactly one uint32 row'
+    );
 
     const recursionGraph = new GPUCommandGraph(device);
     const recursionTracks = {
@@ -85,11 +119,21 @@ test('the encounter and recursion outputs retain the existing construction limit
     };
     const radii = createTransientView(recursionGraph, 'radii', 'float32', 1);
     const recursionOutput = await runRecursionExample(
-      recursionGraph, recursionTracks, radii, RECURSION_SETTINGS.maximumTrackSegments
+      recursionGraph,
+      recursionTracks,
+      radii,
+      RECURSION_SETTINGS.maximumTrackSegments
     );
-    expect(() => new GPUTrajectoryRecursions({
-      ...recursionTracks, radii, output: {...recursionOutput, firstPassageTimes: undefined}
-    })).toThrow('trajectory-recursions output.firstPassageCensored requires output.firstPassageTimes');
+    expect(
+      () =>
+        new GPUTrajectoryRecursions({
+          ...recursionTracks,
+          radii,
+          output: {...recursionOutput, firstPassageTimes: undefined}
+        })
+    ).toThrow(
+      'trajectory-recursions output.firstPassageCensored requires output.firstPassageTimes'
+    );
   } finally {
     device.destroy();
   }
@@ -100,7 +144,14 @@ test.each([
     scenario: CROSSING_ENCOUNTER_SCENARIO,
     element: 'GPUTrajectoryClosestApproach',
     formula: 's3.trajectory-closest-approach',
-    outputs: ['pairTracks', 'pairPartners', 'firstTimes', 'closestTimes', 'durations', 'minimumDistances'],
+    outputs: [
+      'pairTracks',
+      'pairPartners',
+      'firstTimes',
+      'closestTimes',
+      'durations',
+      'minimumDistances'
+    ],
     status: {
       pairCount: 'trajectory-closest-approach-publish',
       pairRequiredCount: 'trajectory-closest-approach-publish',
@@ -120,7 +171,12 @@ test.each([
     parameter: 'radius'
   }
 ])('$scenario.id declares the formula and reads named GPU outputs through a snapshot tap', async ({
-  scenario, element, formula, outputs, status, parameter
+  scenario,
+  element,
+  formula,
+  outputs,
+  status,
+  parameter
 }) => {
   expect(scenario.element).toBe(element);
   expect(scenario.rungs).toEqual(['result', 'datum', 'formula', 'kernel', 'graph']);
@@ -130,11 +186,20 @@ test.each([
   expect(record.refs.formulas.map(reference => reference.id)).toContain(formula);
   expect(record.choices).toContainEqual(expect.objectContaining({name: parameter, value: 2}));
   expect(getSpatialGuardMetadata(record)).toMatchObject({
-    coordinateModel: 'projected', coordinateFrame: 'synthetic local Cartesian metres'
+    coordinateModel: 'projected',
+    coordinateFrame: 'synthetic local Cartesian metres'
   });
-  expect(evaluateGuards([SPATIAL_GUARDS['coordinate-model']], {metadata: {}, record}))
-    .toEqual([expect.objectContaining({guardId: 'coordinate-model', status: 'pass'})]);
-  const names = ['positions', 'timestamps', 'trackOffsets', parameter, ...outputs, ...Object.keys(status)];
+  expect(evaluateGuards([SPATIAL_GUARDS['coordinate-model']], {metadata: {}, record})).toEqual([
+    expect.objectContaining({guardId: 'coordinate-model', status: 'pass'})
+  ]);
+  const names = [
+    'positions',
+    'timestamps',
+    'trackOffsets',
+    parameter,
+    ...outputs,
+    ...Object.keys(status)
+  ];
   expect(captureNames).toEqual(names.sort());
   const {nodes} = record.graphs[0];
   const snapshot = nodes.find(node => node.id === `${scenario.id}-snapshot-tap`);

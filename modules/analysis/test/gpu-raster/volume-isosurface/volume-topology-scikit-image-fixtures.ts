@@ -22,8 +22,14 @@ export const SCIKIT_IMAGE_TOPOLOGY = {
     boundaryEdges: 8,
     // The x coordinate is 1 for all four endpoints, stored here in y/z order.
     segments: [
-      [[0, 0.3333333432674408], [0.3333333432674408, 0]],
-      [[0.6666666865348816, 1], [1, 0.6666666865348816]]
+      [
+        [0, 0.3333333432674408],
+        [0.3333333432674408, 0]
+      ],
+      [
+        [0.6666666865348816, 1],
+        [1, 0.6666666865348816]
+      ]
     ]
   }
 } as const;

@@ -61,7 +61,11 @@ function makeHarness(device: Device) {
     graph,
     allocate,
     output<Format extends RoadTestFormat>(name: string, format: Format, length: number) {
-      return allocate(name, format, new Array<number>(length * (format.endsWith('x2') ? 2 : 1)).fill(12345));
+      return allocate(
+        name,
+        format,
+        new Array<number>(length * (format.endsWith('x2') ? 2 : 1)).fill(12345)
+      );
     },
     write(name: string, values: Uint32Array) {
       buffers.get(name)!.buffer.write(values);
@@ -106,10 +110,14 @@ function addRoadTile(
       storage: {kind: 'buffer', values: harness.allocate(`${name}-mask`, 'float32', probabilities)}
     },
     thresholds: harness.allocate(
-      `${name}-thresholds`, 'float32', getGPURoadExtractionThresholdValues(roadThresholds)
+      `${name}-thresholds`,
+      'float32',
+      getGPURoadExtractionThresholdValues(roadThresholds)
     ),
     parameters: harness.allocate(
-      `${name}-parameters`, 'float32', getGPURasterSkeletonNetworkParameterValues({grid, cellSizeMode})
+      `${name}-parameters`,
+      'float32',
+      getGPURasterSkeletonNetworkParameterValues({grid, cellSizeMode})
     ),
     cellSizeMode,
     ...stitchingBudgets,
@@ -134,7 +142,8 @@ function addStitching(
     maximumIterations,
     maximumThinningIterations: stitchingBudgets.maximumThinningIterations,
     parameters: harness.allocate(
-      'stitch-parameters', 'float32',
+      'stitch-parameters',
+      'float32',
       getGPURasterSkeletonNetworkParameterValues({grid, cellSizeMode, minimumSpurLength})
     ),
     output: makeRoadStitchingOutput(
@@ -146,8 +155,22 @@ function addStitching(
 }
 
 async function readStitching(harness: Harness) {
-  const [offsets, neighbors, weights, nodes, [nodeCount], [count], [pieces], [complete], [overflow],
-    [inputIncomplete], [uncertainCount], [approximation], [converged], [iterationLimitReached]] = await Promise.all([
+  const [
+    offsets,
+    neighbors,
+    weights,
+    nodes,
+    [nodeCount],
+    [count],
+    [pieces],
+    [complete],
+    [overflow],
+    [inputIncomplete],
+    [uncertainCount],
+    [approximation],
+    [converged],
+    [iterationLimitReached]
+  ] = await Promise.all([
     harness.read('stitched-offsets'),
     harness.read('stitched-neighbors'),
     harness.read('stitched-weights', 'float'),
@@ -167,8 +190,20 @@ async function readStitching(harness: Harness) {
   expect(neighbors.slice(count)).toEqual(new Array(neighbors.length - count).fill(MISSING_NODE));
   expect(weights.slice(count).every(Number.isNaN)).toBe(true);
   return {
-    offsets, neighbors, weights, nodes, nodeCount, count, pieces, complete, overflow,
-    inputIncomplete, uncertainCount, approximation, converged, iterationLimitReached
+    offsets,
+    neighbors,
+    weights,
+    nodes,
+    nodeCount,
+    count,
+    pieces,
+    complete,
+    overflow,
+    inputIncomplete,
+    uncertainCount,
+    approximation,
+    converged,
+    iterationLimitReached
   };
 }
 
@@ -179,15 +214,25 @@ for (const kind of roadSeamScenes) {
     const harness = makeHarness(device);
     try {
       const scene = makeRoadSeamScene(kind);
-      addStitching(harness, scene.tiles.map(({layer, bounds}, index) =>
-        addRoadTile(harness, `tile-${index}`, bounds, layer.cells, layer.grade, scene.grid)
-      ), scene.grid);
+      addStitching(
+        harness,
+        scene.tiles.map(({layer, bounds}, index) =>
+          addRoadTile(harness, `tile-${index}`, bounds, layer.cells, layer.grade, scene.grid)
+        ),
+        scene.grid
+      );
       harness.submit();
       const stitched = await readStitching(harness);
       expect(stitched).toMatchObject({
-        complete: 1, overflow: 0, inputIncomplete: 0, uncertainCount: 0, approximation: 0,
-        converged: 1, iterationLimitReached: 0,
-        count: scene.directedCount, pieces: Math.ceil(scene.directedCount / 2)
+        complete: 1,
+        overflow: 0,
+        inputIncomplete: 0,
+        uncertainCount: 0,
+        approximation: 0,
+        converged: 1,
+        iterationLimitReached: 0,
+        count: scene.directedCount,
+        pieces: Math.ceil(scene.directedCount / 2)
       });
       const nodes = scene.terminals.map(({cell}) => findRoadSeamNode(stitched, cell, scene.grid));
       const costs = getDirectedRoadDistances(stitched);
@@ -220,8 +265,13 @@ it('publishes the retained junction on a retrace pruning limit', async () => {
     addStitching(harness, tiles, scene.grid, 'uniform', 5, 0);
     harness.submit();
     expect(await readStitching(harness)).toMatchObject({
-      complete: 0, inputIncomplete: 0, overflow: 0, converged: 0, iterationLimitReached: 1,
-      count: 6, pieces: 3
+      complete: 0,
+      inputIncomplete: 0,
+      overflow: 0,
+      converged: 0,
+      iterationLimitReached: 1,
+      count: 6,
+      pieces: 3
     });
   } finally {
     harness.destroy();
@@ -239,21 +289,37 @@ it('propagates a source certificate independently of retrace convergence and cap
     );
     tiles[0].network = {
       ...tiles[0].network,
-      status: {...tiles[0].network.status, complete: harness.allocate('source-certificate', 'uint32', [1])}
+      status: {
+        ...tiles[0].network.status,
+        complete: harness.allocate('source-certificate', 'uint32', [1])
+      }
     };
     addStitching(harness, tiles, scene.grid);
     harness.submit();
-    expect(await readStitching(harness)).toMatchObject({complete: 1, inputIncomplete: 0, overflow: 0});
+    expect(await readStitching(harness)).toMatchObject({
+      complete: 1,
+      inputIncomplete: 0,
+      overflow: 0
+    });
 
     harness.write('source-certificate', Uint32Array.of(0));
     harness.submit();
     expect(await readStitching(harness)).toMatchObject({
-      complete: 0, inputIncomplete: 1, overflow: 0, converged: 1, iterationLimitReached: 0, count: 6
+      complete: 0,
+      inputIncomplete: 1,
+      overflow: 0,
+      converged: 1,
+      iterationLimitReached: 0,
+      count: 6
     });
 
     harness.write('source-certificate', Uint32Array.of(1));
     harness.submit();
-    expect(await readStitching(harness)).toMatchObject({complete: 1, inputIncomplete: 0, overflow: 0});
+    expect(await readStitching(harness)).toMatchObject({
+      complete: 1,
+      inputIncomplete: 0,
+      overflow: 0
+    });
   } finally {
     harness.destroy();
   }
@@ -264,13 +330,24 @@ it('preserves every original CSR word for a single tile with a self-edge', async
   requireTestDevice(device);
   const harness = makeHarness(device);
   try {
-    addStitching(harness, [addRoadTile(harness, 'original', fullBounds, [
-      [7, 3], [8, 4], [9, 5], [8, 6], [7, 7], [6, 6], [5, 5], [6, 4]
-    ])]);
+    addStitching(harness, [
+      addRoadTile(harness, 'original', fullBounds, [
+        [7, 3],
+        [8, 4],
+        [9, 5],
+        [8, 6],
+        [7, 7],
+        [6, 6],
+        [5, 5],
+        [6, 4]
+      ])
+    ]);
     harness.submit();
     for (const name of ['offsets', 'neighbors', 'weights'] as const) {
       // Reading weights as uint32 also compares untouched sentinel NaN payloads bit for bit.
-      expect(await harness.read(`stitched-${name}`)).toEqual(await harness.read(`original-${name}`));
+      expect(await harness.read(`stitched-${name}`)).toEqual(
+        await harness.read(`original-${name}`)
+      );
     }
     expect(await harness.read('stitched-count')).toEqual([1]);
     expect(await harness.read('stitched-pieces')).toEqual([1]);
@@ -286,7 +363,14 @@ it('preserves fixed single-tile CSR words including source ties and padding', as
   const harness = makeHarness(device);
   try {
     const scene = makeRoadSeamScene('elbow');
-    const tile = addRoadTile(harness, 'original', fullBounds, scene.layers[0].cells, 0, unitStitchingGrid);
+    const tile = addRoadTile(
+      harness,
+      'original',
+      fullBounds,
+      scene.layers[0].cells,
+      0,
+      unitStitchingGrid
+    );
     addStitching(harness, [tile], unitStitchingGrid);
     harness.submit();
     // Node order: west, junction, south. The junction row follows west, corner loop, south.
@@ -298,8 +382,20 @@ it('preserves fixed single-tile CSR words including source ties and padding', as
     const expected = {
       offsets: [0, 1, 4, 5, 5, 5, 5],
       neighbors: [1, 0, 1, 2, 1, missing, missing, missing, missing, missing, missing, missing],
-      weights: [four, four, two, three, three,
-        quietNaN, quietNaN, quietNaN, quietNaN, quietNaN, quietNaN, quietNaN]
+      weights: [
+        four,
+        four,
+        two,
+        three,
+        three,
+        quietNaN,
+        quietNaN,
+        quietNaN,
+        quietNaN,
+        quietNaN,
+        quietNaN,
+        quietNaN
+      ]
     };
     for (const [name, words] of Object.entries(expected)) {
       expect(await harness.read(`stitched-${name}`)).toEqual(words);
@@ -310,7 +406,10 @@ it('preserves fixed single-tile CSR words including source ties and padding', as
   }
 });
 
-it.each(['retrace', 'explicit'] as const)('uses the nonzero global latitude on a %s seam', route => {
+it.each([
+  'retrace',
+  'explicit'
+] as const)('uses the nonzero global latitude on a %s seam', route => {
   return expectGeographicSeam(route === 'explicit');
 });
 
@@ -320,10 +419,18 @@ async function expectGeographicSeam(explicit: boolean) {
   const harness = makeHarness(device);
   try {
     const grid: GPURasterMetadata = {
-      width: 8, height: 12, affine: [1, 0, -10, 0, 1, 60], pixelInterpretation: 'point',
+      width: 8,
+      height: 12,
+      affine: [1, 0, -10, 0, 1, 60],
+      pixelInterpretation: 'point',
       coordinateReferenceSystem: {authority: 'EPSG:4326'}
     };
-    const cells = [[2, 7], [3, 7], [4, 7], [5, 7]] as const;
+    const cells = [
+      [2, 7],
+      [3, 7],
+      [4, 7],
+      [5, 7]
+    ] as const;
     const west = addRoadTile(harness, 'west', [1, 6, 4, 9], cells, 0, grid, 'geographic');
     const east = addRoadTile(harness, 'east', [4, 6, 7, 9], cells, 0, grid, 'geographic');
     if (explicit) {
@@ -331,21 +438,27 @@ async function expectGeographicSeam(explicit: boolean) {
       const eastCells = new Uint32Array(9).fill(MISSING_NODE);
       westCells[5] = 1;
       eastCells[3] = 0;
-      west.attachmentNodes = harness.allocate('west-attachments', 'uint32', westCells);
-      east.attachmentNodes = harness.allocate('east-attachments', 'uint32', eastCells);
+      west.attachmentNodes = harness.allocate('west-explicit-attachments', 'uint32', westCells);
+      east.attachmentNodes = harness.allocate('east-explicit-attachments', 'uint32', eastCells);
     }
     addStitching(harness, [west, east], grid, 'geographic');
     harness.submit();
     const stitched = await readStitching(harness);
-    const latitude = 67 * Math.PI / 180;
+    const latitude = (67 * Math.PI) / 180;
     const primeVertical = 6378137 / Math.sqrt(1 - 0.0066943799901413165 * Math.sin(latitude) ** 2);
-    const step = primeVertical * Math.cos(latitude) * Math.PI / 180;
+    const step = (primeVertical * Math.cos(latitude) * Math.PI) / 180;
     expect(stitched).toMatchObject({complete: 1, approximation: 1, count: explicit ? 6 : 2});
     const first = findRoadSeamNode(stitched, explicit ? [3, 7] : [2, 7], grid);
     const second = findRoadSeamNode(stitched, explicit ? [4, 7] : [5, 7], grid);
-    for (const [source, destination] of [[first, second], [second, first]]) {
-      const slot = stitched.neighbors.findIndex((neighbor, index) =>
-        index >= stitched.offsets[source] && index < stitched.offsets[source + 1] && neighbor === destination
+    for (const [source, destination] of [
+      [first, second],
+      [second, first]
+    ]) {
+      const slot = stitched.neighbors.findIndex(
+        (neighbor, index) =>
+          index >= stitched.offsets[source] &&
+          index < stitched.offsets[source + 1] &&
+          neighbor === destination
       );
       expect(slot).toBeGreaterThanOrEqual(0);
       expect(stitched.weights[slot] / (explicit ? step : 3 * step)).toBeCloseTo(1, 5);
@@ -355,7 +468,10 @@ async function expectGeographicSeam(explicit: boolean) {
   }
 }
 
-it.each([false, true])('publishes displaced and isolated attachments with explicit coverage %s', async explicit => {
+it.each([
+  false,
+  true
+])('publishes displaced and isolated attachments with explicit coverage %s', async explicit => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const harness = makeHarness(device);
@@ -375,7 +491,11 @@ it.each([false, true])('publishes displaced and isolated attachments with explic
             status: {count: allocate(`${name}-nodes`, 'uint32', [positions.length / 2])}
           },
           edges: {
-            endpoints: allocate(`${name}-ends`, 'uint32x2', hasEdge ? [0, 1] : [MISSING_NODE, MISSING_NODE]),
+            endpoints: allocate(
+              `${name}-ends`,
+              'uint32x2',
+              hasEdge ? [0, 1] : [MISSING_NODE, MISSING_NODE]
+            ),
             lengths: allocate(`${name}-length`, 'float32', [11]),
             sourceFeatureRows: allocate(`${name}-source`, 'uint32', [31]),
             endAttachmentCells: allocate(`${name}-attachment`, 'uint32', [35]),
@@ -388,9 +508,12 @@ it.each([false, true])('publishes displaced and isolated attachments with explic
         }
       }
     });
-    const firstTile = makeTile('first', leftBounds, [
-      ...getRoadSeamCellCentre([1, 5]), ...getRoadSeamCellCentre([4, 4])
-    ], true);
+    const firstTile = makeTile(
+      'first',
+      leftBounds,
+      [...getRoadSeamCellCentre([1, 5]), ...getRoadSeamCellCentre([4, 4])],
+      true
+    );
     const secondTile = makeTile('second', rightBounds, [...getRoadSeamCellCentre([6, 5])], false);
     if (explicit) {
       const firstMap = new Uint32Array(66).fill(MISSING_NODE);
@@ -405,7 +528,11 @@ it.each([false, true])('publishes displaced and isolated attachments with explic
     harness.submit();
     const first = await readStitching(harness);
     expect(first).toMatchObject({
-      complete: Number(explicit), inputIncomplete: Number(!explicit), overflow: 0, count: 4, nodeCount: 3
+      complete: Number(explicit),
+      inputIncomplete: Number(!explicit),
+      overflow: 0,
+      count: 4,
+      nodeCount: 3
     });
     expect(first.offsets).toEqual([0, 1, 3, 4]);
     const distances = getDirectedRoadDistances(first);
@@ -424,20 +551,29 @@ it.each([false, true])('publishes displaced and isolated attachments with explic
     harness.write('first-complete', Uint32Array.of(0));
     harness.submit();
     expect(await readStitching(harness)).toMatchObject({
-      complete: 0, inputIncomplete: 1, overflow: 0, count: 4
+      complete: 0,
+      inputIncomplete: 1,
+      overflow: 0,
+      count: 4
     });
 
     harness.write('first-complete', Uint32Array.of(1));
     harness.write('first-overflow', Uint32Array.of(1));
     harness.submit();
     expect(await readStitching(harness)).toMatchObject({
-      complete: 0, inputIncomplete: 1, overflow: 1, count: 4
+      complete: 0,
+      inputIncomplete: 1,
+      overflow: 1,
+      count: 4
     });
 
     harness.write('first-overflow', Uint32Array.of(0));
     harness.submit();
     expect(await readStitching(harness)).toMatchObject({
-      complete: Number(explicit), inputIncomplete: Number(!explicit), overflow: 0, count: 4
+      complete: Number(explicit),
+      inputIncomplete: Number(!explicit),
+      overflow: 0,
+      count: 4
     });
   } finally {
     harness.destroy();

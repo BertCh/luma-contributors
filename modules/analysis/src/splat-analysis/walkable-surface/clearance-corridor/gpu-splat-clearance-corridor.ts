@@ -55,7 +55,14 @@ import {
   type GPUSplatClearanceCorridorSettings
 } from './splat-clearance-corridor-parameters';
 
-const ROW_FIELDS = ['positions', 'radii', 'clearance', 'validity', 'obstacleIds', 'rowStatus'] as const;
+const ROW_FIELDS = [
+  'positions',
+  'radii',
+  'clearance',
+  'validity',
+  'obstacleIds',
+  'rowStatus'
+] as const;
 const STATUS_FIELDS = ['count', 'complete', 'invalidCount', 'unresolvedCount'] as const;
 // Thirteen setup, pair/segmented, classification and publication nodes, plus three global reductions.
 const MAXIMUM_COMMAND_NODES = 13 + 3 * 4;
@@ -63,7 +70,10 @@ const MAXIMUM_COMMAND_NODES = 13 + 3 * 4;
 /** Caller-owned one-row uint32 status words. */
 export type GPUSplatClearanceCorridorStatus = Required<
   Pick<
-    GPUCardinalityPort & GPUCompletenessStatusPort & GPUInvalidStatusPort & GPUUncertaintyStatusPort,
+    GPUCardinalityPort &
+      GPUCompletenessStatusPort &
+      GPUInvalidStatusPort &
+      GPUUncertaintyStatusPort,
     (typeof STATUS_FIELDS)[number]
   >
 >;
@@ -193,7 +203,12 @@ export class GPUSplatClearanceCorridor implements GPUCommandNodeProducer {
     const defaults = getGPUSplatClearanceCorridorParameterValues(fields, id);
     if (parameters !== undefined) {
       validateSinglePackedView(parameters, ['float32'], `${id} parameters`, id);
-      validateViewLength(id, 'parameters', parameters, GPU_SPLAT_CLEARANCE_CORRIDOR_PARAMETER_LENGTH);
+      validateViewLength(
+        id,
+        'parameters',
+        parameters,
+        GPU_SPLAT_CLEARANCE_CORRIDOR_PARAMETER_LENGTH
+      );
     }
 
     validateRequirement(
@@ -216,7 +231,12 @@ export class GPUSplatClearanceCorridor implements GPUCommandNodeProducer {
       ['output.validity', output.validity, 'uint32', sectionCount],
       ['output.obstacleIds', output.obstacleIds, 'uint32', sectionCount],
       ['output.rowStatus', output.rowStatus, 'uint32', sectionCount],
-      ['output.firstBlockedOrUnresolvedSection', output.firstBlockedOrUnresolvedSection, 'uint32', 1],
+      [
+        'output.firstBlockedOrUnresolvedSection',
+        output.firstBlockedOrUnresolvedSection,
+        'uint32',
+        1
+      ],
       ...STATUS_FIELDS.map(name => [`output.status.${name}`, status[name], 'uint32', 1] as const)
     ] as const;
     for (const [name, view, format, length] of layouts) {
@@ -279,7 +299,13 @@ export class GPUSplatClearanceCorridor implements GPUCommandNodeProducer {
     // The candidate binding also bounds the smaller offsets, choices and section flag bindings.
     for (const [name, byteLength] of scratchBindings) {
       if (byteLength > 0) {
-        validateGPUStorageBindingByteLength(graph.device, id, name, byteLength, 'use a smaller batch');
+        validateGPUStorageBindingByteLength(
+          graph.device,
+          id,
+          name,
+          byteLength,
+          'use a smaller batch'
+        );
       }
     }
     return getSplatClearanceCorridorNodes(graph, id, scene, path, this.output, this.parameters);

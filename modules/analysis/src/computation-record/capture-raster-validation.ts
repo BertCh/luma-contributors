@@ -84,11 +84,14 @@ export function getCaptureRasterGeometryIssues(
     issues.push({field: 'coordinateModel', message: 'Expected geographic, projected or unknown'});
   if (unit !== undefined && typeof unit !== 'string')
     issues.push({field: 'unit', message: 'Expected a string'});
-  for (const field of ['frameId', 'crs']) {
+  for (const field of ['frameId', 'crs', 'validityCapture']) {
     const value = raster[field];
     if (value !== undefined && (typeof value !== 'string' || !value))
       issues.push({field, message: 'Expected a nonempty identity string'});
   }
+  const valueUnit = raster['valueUnit'];
+  if (valueUnit !== undefined && (typeof valueUnit !== 'string' || !valueUnit))
+    issues.push({field: 'valueUnit', message: 'Expected a nonempty unit string'});
   return issues;
 }
 

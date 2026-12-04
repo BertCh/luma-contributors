@@ -28,13 +28,19 @@ export function createContinuousSurveyResponseNodes<Parameters>(
 ): readonly GPUCommandNode<Parameters>[] {
   const {output} = props;
   const outputCapacity = output.sourceRows.length;
-  const selectionStatus = createTransientView(graph, `${id}-selection-status`, 'uint32', STATUS_COUNT);
+  const selectionStatus = createTransientView(
+    graph,
+    `${id}-selection-status`,
+    'uint32',
+    STATUS_COUNT
+  );
   return [
     createWGSLKernelNode(graph, {
       id: `${id}-select`,
       operation: OPERATION,
       variant: 'ordered-same-stratum-reserve',
-      workgroupSize: 1,
+      // The dispatch planner requires at least two lanes. The index guard leaves one active.
+      workgroupSize: 2,
       // Reference tier: waves * capacity <= 1024, including the bounded identity scans.
       // contract-allow: single-invocation
       invocationCount: 1,
@@ -44,7 +50,14 @@ export function createContinuousSurveyResponseNodes<Parameters>(
         {name: 'strata', view: props.strata, type: 'u32', access: 'read'},
         {name: 'mask', view: props.mask, type: 'u32', access: 'read'},
         ...(props.frameIds
-          ? [{name: 'frameIds', view: props.frameIds, type: 'u32' as const, access: 'read' as const}]
+          ? [
+              {
+                name: 'frameIds',
+                view: props.frameIds,
+                type: 'u32' as const,
+                access: 'read' as const
+              }
+            ]
           : []),
         {name: 'sourceRows', view: output.sourceRows, type: 'u32', access: 'read_write'},
         {name: 'selectionStatus', view: selectionStatus, type: 'u32', access: 'read_write'}
@@ -57,10 +70,14 @@ const STRATUM_COUNT = ${props.stratumCount}u;
 const MISSING_ROW = 0xffffffffu;
 fn roleOf(row: u32) -> u32 { return provenance[provenanceOffset + 4u * row + 3u]; }
 fn stratumOf(row: u32) -> u32 { return strata[strataOffset + row]; }
-${props.frameIds ? `fn sameUnit(first: u32, second: u32) -> bool {
+${
+  props.frameIds
+    ? `fn sameUnit(first: u32, second: u32) -> bool {
   return stratumOf(first) == stratumOf(second) &&
     frameIds[frameIdsOffset + first] == frameIds[frameIdsOffset + second];
-}` : ''}
+}`
+    : ''
+}
 fn writeStatus(requiredCount: u32, unresolvedCount: u32, inputIncomplete: u32) {
   let count = min(requiredCount, OUTPUT_CAPACITY);
   let overflow = select(0u, 1u, requiredCount > OUTPUT_CAPACITY);
@@ -88,11 +105,15 @@ fn isUsableWave(wave: u32) -> bool {
       return false;
     }
     randomCount++;
-    ${props.frameIds ? `if (wave == 0u) {
+    ${
+      props.frameIds
+        ? `if (wave == 0u) {
       for (var previous = 0u; previous < slot; previous++) {
         if (roleOf(previous) == 0u && sameUnit(previous, row)) { return false; }
       }
-    }` : ''}
+    }`
+        : ''
+    }
   }
   return randomCount == expectedRandomCount;
 }`,
@@ -137,7 +158,9 @@ fn isUsableWave(wave: u32) -> bool {
       }
       let stratum = stratumOf(row);
       if (mask[maskOffset + row] == 0u || filled[stratum] >= quota[stratum]) { continue; }
-      ${props.frameIds ? `if (wave != 0u) {
+      ${
+        props.frameIds
+          ? `if (wave != 0u) {
         var duplicate = false;
         for (var previous = 0u; previous < requiredCount; previous++) {
           let chosen = chosenRows[previous];
@@ -148,7 +171,9 @@ fn isUsableWave(wave: u32) -> bool {
         }
         if (duplicate) { continue; }
       }
-      chosenRows[requiredCount] = row;` : ''}
+      chosenRows[requiredCount] = row;`
+          : ''
+      }
       if (requiredCount < OUTPUT_CAPACITY) {
         sourceRows[sourceRowsOffset + requiredCount] = row;
       }
@@ -204,7 +229,9 @@ fn isUsableWave(wave: u32) -> bool {
   if (row == 0xffffffffu) { return; }
   if (provenance[provenanceOffset + 4u * row + 3u] == 2u) { return; }
   selectedStrata[selectedStrataOffset + index] = strata[strataOffset + row];
-  ${props.inclusionProbabilities ? `
+  ${
+    props.inclusionProbabilities
+      ? `
   let overflow = selectionStatus[selectionStatusOffset + ${SURVEY_RESPONSE_STATUS_FIELDS.indexOf('overflow')}u];
   let unresolvedCount = selectionStatus[selectionStatusOffset + ${SURVEY_RESPONSE_STATUS_FIELDS.indexOf('unresolvedCount')}u];
   let inputIncomplete = selectionStatus[selectionStatusOffset + ${SURVEY_RESPONSE_STATUS_FIELDS.indexOf('inputIncomplete')}u];
@@ -214,7 +241,9 @@ fn isUsableWave(wave: u32) -> bool {
       probability >= ${getWGSLFloatLiteral(MINIMUM_NORMAL_SURVEY_PROBABILITY)} &&
       probability <= 1.0) {
     selectedProbabilities[selectedProbabilitiesOffset + index] = probability;
-  }` : ''}`
+  }`
+      : ''
+  }`
     }),
     createWGSLKernelNode(graph, {
       id: `${id}-publish-status`,
@@ -231,7 +260,8 @@ fn isUsableWave(wave: u32) -> bool {
         }))
       ],
       body: SURVEY_RESPONSE_STATUS_FIELDS.map(
-        (field, word) => `${field}Out[${field}OutOffset] = selectionStatus[selectionStatusOffset + ${word}u];`
+        (field, word) =>
+          `${field}Out[${field}OutOffset] = selectionStatus[selectionStatusOffset + ${word}u];`
       ).join('\n')
     })
   ];

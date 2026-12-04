@@ -8,6 +8,10 @@ export type {
   GPURasterOccupancyFrontiersOutput,
   GPURasterOccupancyFrontiersProps
 } from './gpu-raster-occupancy-frontiers';
+export type {
+  GPURasterFrontierInformationGainOptions,
+  GPURasterFrontierInformationGainOutput
+} from './occupancy-frontier-information-gain-parameters';
 export {
   getGPURasterOccupancyFrontiersParameterValues,
   GPU_RASTER_OCCUPANCY_FREE,

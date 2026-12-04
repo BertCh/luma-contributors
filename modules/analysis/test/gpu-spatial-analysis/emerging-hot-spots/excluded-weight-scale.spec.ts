@@ -116,20 +116,20 @@ for (const exclusion of EXCLUSION_MODES) {
     expect(ordinary).toEqual(removed);
     expect(extreme).toEqual(removed);
     expectNumericArrayClose(
-      new Float32Array(Uint32Array.from(extreme.giZScores).buffer),
+      new Float32Array(Uint32Array.from(extreme['giZScores']).buffer),
       expected.scores,
       {absoluteTolerance: 2e-6, relativeTolerance: 2e-5, label: 'Gi* versus float64'}
     );
     expectNumericArrayClose(
-      new Float32Array(Uint32Array.from(extreme.globalStatistics).buffer),
+      new Float32Array(Uint32Array.from(extreme['globalStatistics']).buffer),
       expected.globalStatistics,
       {absoluteTolerance: 2e-6, label: 'population moments versus float64'}
     );
-    expect(extreme.includedCount).toEqual([expected.includedCount]);
-    expect(extreme.hotSliceCount[0]).toBe(1);
-    expect(extreme.category[0]).toBe(GPU_EMERGING_HOT_SPOTS_CATEGORIES.NEW_HOT);
-    expect(extreme.trendS[0]).toBe(1);
-    expect(extreme.lastValidSlice).toEqual([1, 1, 1, GPU_EMERGING_HOT_SPOTS_NO_SLICE]);
+    expect(extreme['includedCount']).toEqual([expected.includedCount]);
+    expect(extreme['hotSliceCount'][0]).toBe(1);
+    expect(extreme['category'][0]).toBe(GPU_EMERGING_HOT_SPOTS_CATEGORIES.NEW_HOT);
+    expect(extreme['trendS'][0]).toBe(1);
+    expect(extreme['lastValidSlice']).toEqual([1, 1, 1, GPU_EMERGING_HOT_SPOTS_NO_SLICE]);
   });
 }
 
@@ -146,18 +146,18 @@ it('removing an edge used only in the first slice changes the trend and preserve
     [removedFixture, removed]
   ] as const) {
     expectNumericArrayClose(
-      new Float32Array(Uint32Array.from(output.giZScores).buffer),
+      new Float32Array(Uint32Array.from(output['giZScores']).buffer),
       computeGiStarReference(fixture).scores,
       {absoluteTolerance: 2e-6, relativeTolerance: 2e-5, label: 'Gi* versus float64'}
     );
   }
-  expect(retained.giZScores[1]).toBe(removed.giZScores[1]);
-  expect(retained.pValues[1]).toBe(removed.pValues[1]);
+  expect(retained['giZScores'][1]).toBe(removed['giZScores'][1]);
+  expect(retained['pValues'][1]).toBe(removed['pValues'][1]);
   expectNumericArrayClose(
-    new Float32Array(Uint32Array.of(retained.pValues[1]).buffer),
+    new Float32Array(Uint32Array.of(retained['pValues'][1]).buffer),
     [getTwoSidedPValue(2 / Math.sqrt(26))],
     {absoluteTolerance: 2e-6, label: 'final focal raw p-value'}
   );
-  expect(retained.trendS[0] | 0).toBe(-1);
-  expect(removed.trendS[0] | 0).toBe(1);
+  expect(retained['trendS'][0] | 0).toBe(-1);
+  expect(removed['trendS'][0] | 0).toBe(1);
 });

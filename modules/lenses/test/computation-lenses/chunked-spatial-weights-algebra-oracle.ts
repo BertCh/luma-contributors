@@ -9,11 +9,13 @@ export function referenceSubgraph(
   rowStart = 0,
   rowCount = matrix.length
 ) {
-  const rows = matrix.slice(rowStart, rowStart + rowCount).map((weights, localRow) =>
-    weights.flatMap((weight, neighbor) =>
-      mask[rowStart + localRow] && mask[neighbor] && weight !== null ? [{neighbor, weight}] : []
-    )
-  );
+  const rows = matrix
+    .slice(rowStart, rowStart + rowCount)
+    .map((weights, localRow) =>
+      weights.flatMap((weight, neighbor) =>
+        mask[rowStart + localRow] && mask[neighbor] && weight !== null ? [{neighbor, weight}] : []
+      )
+    );
   const edges = rows.flat();
   return {
     offsets: [0, ...rows.map((_, row) => rows.slice(0, row + 1).flat().length)],

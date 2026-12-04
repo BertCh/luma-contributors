@@ -130,7 +130,9 @@ it('publishes exhaustion only after all three changing rounds reach the budget o
       expect(Array.from(memory.readUint32(state.status))).toEqual([0, 0, 11, testCase.converged]);
       expect(Array.from(memory.readUint32(converged))).toEqual([testCase.converged]);
       expect(Array.from(memory.readUint32(iterationCount))).toEqual([11]);
-      expect(Array.from(memory.readUint32(iterationLimitReached))).toEqual([1 - testCase.converged]);
+      expect(Array.from(memory.readUint32(iterationLimitReached))).toEqual([
+        1 - testCase.converged
+      ]);
     }
   } finally {
     device.destroy();

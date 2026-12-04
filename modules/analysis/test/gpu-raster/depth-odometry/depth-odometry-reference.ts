@@ -11,7 +11,18 @@ export const IDENTITY_CAMERA = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 export const TRANSLATED_CAMERA = [1, 0, 0, 0.5, 0, 1, 0, -0.25, 0, 0, 1, 0.5];
 export const ROTATED_CAMERA = [0, -1, 0, 0.5, 1, 0, 0, -0.25, 0, 0, 1, 0.5];
 export const ROLLED_CAMERA = [
-  Math.SQRT1_2, -Math.SQRT1_2, 0, 0, Math.SQRT1_2, Math.SQRT1_2, 0, 0, 0, 0, 1, 0
+  Math.SQRT1_2,
+  -Math.SQRT1_2,
+  0,
+  0,
+  Math.SQRT1_2,
+  Math.SQRT1_2,
+  0,
+  0,
+  0,
+  0,
+  1,
+  0
 ];
 export const ODOMETRY_FIXTURE_WIDTH = 64;
 export const ODOMETRY_FIXTURE_HEIGHT = 60;
@@ -30,7 +41,12 @@ const SECOND_INTRINSICS = {
   principalPointY: 32.25
 };
 
-const TETRAHEDRON: readonly Point[] = [[0, 0, 4], [1, 0, 4], [0, 1, 4], [1, 1, 5]];
+const TETRAHEDRON: readonly Point[] = [
+  [0, 0, 4],
+  [1, 0, 4],
+  [0, 1, 4],
+  [1, 1, 5]
+];
 
 export function transformReferencePoint(pose: Pose, point: Point): Point {
   const transformAxis = (row: number) =>
@@ -47,7 +63,10 @@ export function composeReferencePoses(outer: Pose, inner: Pose): number[] {
   const secondBasis = apply([0, 1, 0]);
   const thirdBasis = apply([0, 0, 1]);
   return origin.flatMap((value, axis) => [
-    firstBasis[axis] - value, secondBasis[axis] - value, thirdBasis[axis] - value, value
+    firstBasis[axis] - value,
+    secondBasis[axis] - value,
+    thirdBasis[axis] - value,
+    value
   ]);
 }
 
@@ -77,7 +96,9 @@ function projectFrame(points: readonly Point[], intrinsics: GPUDepthOdometryIntr
     coordinates[2 * index + 1] = intrinsics.principalPointY + intrinsics.focalLengthY * (y / z);
     const cell = nearestCell(coordinates[2 * index], coordinates[2 * index + 1]);
     if (cell === undefined || (validity[cell] !== 0 && depth[cell] !== Math.fround(z))) {
-      throw new Error(`odometry fixture projects outside the image or overlaps a different depth at row ${index}`);
+      throw new Error(
+        `odometry fixture projects outside the image or overlaps a different depth at row ${index}`
+      );
     }
     depth[cell] = z;
     validity[cell] = 1;
@@ -89,9 +110,12 @@ function nearestCell(column: number, row: number): number | undefined {
   const nearestColumn = Math.round(column);
   const nearestRow = Math.round(row);
   if (
-    !Number.isFinite(nearestColumn) || !Number.isFinite(nearestRow) ||
-    nearestColumn < 0 || nearestColumn >= ODOMETRY_FIXTURE_WIDTH ||
-    nearestRow < 0 || nearestRow >= ODOMETRY_FIXTURE_HEIGHT
+    !Number.isFinite(nearestColumn) ||
+    !Number.isFinite(nearestRow) ||
+    nearestColumn < 0 ||
+    nearestColumn >= ODOMETRY_FIXTURE_WIDTH ||
+    nearestRow < 0 ||
+    nearestRow >= ODOMETRY_FIXTURE_HEIGHT
   ) {
     return undefined;
   }
@@ -171,7 +195,10 @@ export function makeDepthOdometryScene(
 
 export type DepthOdometryScene = ReturnType<typeof makeDepthOdometryScene>;
 
-export function makeShallowDepthOdometryScene(relative: Pose, weakVariance: number): DepthOdometryScene {
+export function makeShallowDepthOdometryScene(
+  relative: Pose,
+  weakVariance: number
+): DepthOdometryScene {
   const points: Point[] = [];
   for (const x of [-1, 1]) {
     for (const y of [-1, 1]) points.push([x, y, 5 + x * y * Math.sqrt(weakVariance)]);
@@ -197,13 +224,14 @@ export function makeNearestDepthBoundaryScene(column: number): DepthOdometryScen
   const row = 16;
   const depth = column < 0.5 ? 4 : 8;
   const point: Point = [
-    (column - FIRST_INTRINSICS.principalPointX) * depth / FIRST_INTRINSICS.focalLengthX,
-    (row - FIRST_INTRINSICS.principalPointY) * depth / FIRST_INTRINSICS.focalLengthY,
+    ((column - FIRST_INTRINSICS.principalPointX) * depth) / FIRST_INTRINSICS.focalLengthX,
+    ((row - FIRST_INTRINSICS.principalPointY) * depth) / FIRST_INTRINSICS.focalLengthY,
     depth
   ];
-  const scene = makeProjectedScene(
-    [...TETRAHEDRON, point], IDENTITY_CAMERA, undefined, {...SECOND_INTRINSICS, focalLengthX: 20}
-  );
+  const scene = makeProjectedScene([...TETRAHEDRON, point], IDENTITY_CAMERA, undefined, {
+    ...SECOND_INTRINSICS,
+    focalLengthX: 20
+  });
   scene.first.coordinates[2 * TETRAHEDRON.length] = column;
   const firstCell = row * ODOMETRY_FIXTURE_WIDTH;
   scene.first.depth.set([4, 8], firstCell);
@@ -219,8 +247,11 @@ function unproject(frame: CpuFrame, keypoint: number): Point | undefined {
   const depth = frame.depth[cell];
   if (!Number.isFinite(depth) || depth <= 0) return undefined;
   const {principalPointX, principalPointY, focalLengthX, focalLengthY} = frame.intrinsics;
-  return [(column - principalPointX) * depth / focalLengthX,
-    (row - principalPointY) * depth / focalLengthY, depth];
+  return [
+    ((column - principalPointX) * depth) / focalLengthX,
+    ((row - principalPointY) * depth) / focalLengthY,
+    depth
+  ];
 }
 
 /** Geometric rank oracle for small exact scenes, using dimensionless signed tetrahedron volumes. */
@@ -234,9 +265,11 @@ function hasNoncoplanarSupport(points: readonly Point[]): boolean {
   return deltas.some(([x, y, z], first) =>
     deltas.slice(first + 1).some(([otherX, otherY, otherZ], offset) => {
       const cross = [y * otherZ - z * otherY, z * otherX - x * otherZ, x * otherY - y * otherX];
-      return deltas.slice(first + offset + 2).some(point =>
-        Math.abs(point[0] * cross[0] + point[1] * cross[1] + point[2] * cross[2]) > 1e-4
-      );
+      return deltas
+        .slice(first + offset + 2)
+        .some(
+          point => Math.abs(point[0] * cross[0] + point[1] * cross[1] + point[2] * cross[2]) > 1e-4
+        );
     })
   );
 }

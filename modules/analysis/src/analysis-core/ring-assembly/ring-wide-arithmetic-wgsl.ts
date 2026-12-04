@@ -12,7 +12,8 @@ import {GET_ORDERED_KEY_WGSL} from '../kernels/wgsl-common';
  * The cutoff also leaves the ordinary path and its rounding intact.
  */
 const RING_WIDE_COORDINATE_BITS = 0x56800000;
-const RING_WIDE_WORD_COUNT = 19;
+/** Number of uint32 words in a full-range shoelace sum. @internal */
+export const RING_WIDE_WORD_COUNT = 19;
 
 export const RING_COUNTER_QUARTER_EXTENT = 6;
 export const RING_COUNTER_WIDE_FRAME = 7;
@@ -192,7 +193,8 @@ fn ringWideMakeMagnitude(sum: ptr<function, RingWideSum>) -> u32 {
   return sign;
 }
 
-// Returns the binary32 area bits and a flag when the exact magnitude exceeds FLOAT32_MAX.
+// Converts sum in place to its unsigned magnitude. Returns the signed binary32 area bits and
+// a flag when the exact magnitude exceeds FLOAT32_MAX.
 fn ringWideArea(sum: ptr<function, RingWideSum>) -> vec2u {
   let sign = ringWideMakeMagnitude(sum);
   var word = RING_WIDE_WORDS;

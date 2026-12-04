@@ -25,7 +25,11 @@ export function getGPUSpatialLagImpactsParameterValues(
   settings: GPUSpatialLagImpactsSettings = {}
 ): Float32Array {
   return Float32Array.of(
-    resolveSpatialLagImpactsBound('getGPUSpatialLagImpactsParameterValues', settings.rhoBound, false)
+    resolveSpatialLagImpactsBound(
+      'getGPUSpatialLagImpactsParameterValues',
+      settings.rhoBound,
+      false
+    )
   );
 }
 

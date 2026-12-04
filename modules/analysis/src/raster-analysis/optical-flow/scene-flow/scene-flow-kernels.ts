@@ -9,10 +9,16 @@ import {
   SCENE_FLOW_MINIMUM_NORMAL,
   SCENE_FLOW_PARAMETER_LAYOUT
 } from './scene-flow-parameters';
+import {GPU_RASTER_SCENE_FLOW_ROW_STATUS} from './scene-flow-visibility';
 
 const layout = SCENE_FLOW_PARAMETER_LAYOUT;
+// A usable metric depth is strictly positive. Zero denotes missing evidence.
+const OUTSIDE_IMAGE_DEPTH = -1;
+const OCCLUDED_DEPTH = -2;
 
-const CAMERA_WORDS_WGSL = /* wgsl */ `
+function getCameraWordsWGSL(readWordBits = false): string {
+  const readWord = 'parameters[parametersOffset + word]';
+  return /* wgsl */ `
 const FIRST_CAMERA = ${layout.firstCamera}u;
 const SECOND_CAMERA = ${layout.secondCamera}u;
 const FOCAL_LENGTH = ${layout.focalLength}u;
@@ -23,7 +29,7 @@ const ORIGIN_DIFFERENCE = ${layout.originDifference}u;
 const MAXIMUM_DEPTH_DIFFERENCE = ${layout.maximumDepthDifference}u;
 
 fn parameterWord(word: u32) -> f32 {
-  return parameters[parametersOffset + word];
+  return ${readWordBits ? `bitcast<f32>(${readWord})` : readWord};
 }
 
 fn parameterPair(word: u32) -> vec2f {
@@ -46,10 +52,12 @@ fn sceneBasis(camera: u32) -> mat3x3f {
   );
 }
 `;
+}
 
-export const SCENE_FLOW_PREPARE_DECLARATIONS = /* wgsl */ `
+export function getSceneFlowPrepareDeclarations(hasVisibility: boolean): string {
+  return /* wgsl */ `
 ${IS_FINITE_VALUE_WGSL}
-${CAMERA_WORDS_WGSL}
+${getCameraWordsWGSL(hasVisibility)}
 
 fn validCamera(camera: u32) -> bool {
   let focal = parameterPair(camera + FOCAL_LENGTH);
@@ -78,24 +86,45 @@ fn validCamera(camera: u32) -> bool {
     all(abs(crossTerms) <= tolerance) && handedness > 0.0;
 }
 `;
+}
 
-export function getSceneFlowPrepareBody(hasInputComplete: boolean): string {
+export function getSceneFlowPrepareBody(hasInputComplete: boolean, hasVisibility: boolean): string {
   return /* wgsl */ `
 let originDifference = parameterTriple(ORIGIN_DIFFERENCE);
 let maximumDifference = parameterWord(MAXIMUM_DEPTH_DIFFERENCE);
+${
+  hasVisibility
+    ? `
+// Read the tolerance as a storage word so the shader can reject subnormals without float math.
+let toleranceWord = parameters[parametersOffset + ${layout.visibilityDepthTolerance}u];
+let validVisibilityTolerance = (toleranceWord & 0x7fffffffu) == 0u ||
+  (toleranceWord >= 0x00800000u && toleranceWord <= 0x7f7fffffu);
+`
+    : ''
+}
 let permitted = ${hasInputComplete ? 'inputComplete[inputCompleteOffset] == 1u' : 'true'} &&
   validCamera(FIRST_CAMERA) && validCamera(SECOND_CAMERA) &&
-  finiteTriple(originDifference) && isFiniteValue(maximumDifference) && maximumDifference >= 0.0;
+  finiteTriple(originDifference) && isFiniteValue(maximumDifference) && maximumDifference >= 0.0${
+    hasVisibility ? ' && validVisibilityTolerance' : ''
+  };
 let accepted = select(0u, 1u, permitted);
 complete[completeOffset] = accepted;
 approximation[approximationOffset] = accepted;
 `;
 }
 
+const VALID_DEPTH_WGSL = /* wgsl */ `
+fn validDepth(depth: f32, camera: u32) -> bool {
+  return isFiniteValue(depth) && depth >= parameterWord(camera + NEAR_DEPTH) &&
+    depth <= parameterWord(camera + FAR_DEPTH);
+}
+`;
+
 function getPixelMathWGSL(width: number, height: number): string {
   return /* wgsl */ `
 ${IS_FINITE_VALUE_WGSL}
-${CAMERA_WORDS_WGSL}
+${getCameraWordsWGSL()}
+${VALID_DEPTH_WGSL}
 const WIDTH = ${width}u;
 const HEIGHT = ${height}u;
 
@@ -103,6 +132,7 @@ struct SceneFlowLocation {
   anchor: vec2u,
   remainder: vec2f,
   usable: bool,
+  outsideImage: bool,
 }
 
 fn sourceLocation(pixel: u32) -> vec2u {
@@ -112,20 +142,15 @@ fn sourceLocation(pixel: u32) -> vec2u {
 fn destinationLocation(pixel: u32, source: vec2u) -> SceneFlowLocation {
   let flow = vec2f(horizontal[horizontalOffset + pixel], vertical[verticalOffset + pixel]);
   if (!isFiniteValue(flow.x) || !isFiniteValue(flow.y)) {
-    return SceneFlowLocation(source, vec2f(0.0), false);
+    return SceneFlowLocation(source, vec2f(0.0), false, false);
   }
   let remaining = vec2u(WIDTH - 1u, HEIGHT - 1u) - source;
   if (any(flow < -vec2f(source)) || any(flow > vec2f(remaining))) {
-    return SceneFlowLocation(source, vec2f(0.0), false);
+    return SceneFlowLocation(source, vec2f(0.0), false, true);
   }
   // Truncation toward zero keeps even a tiny negative remainder separate from the anchor.
   let whole = vec2i(flow);
-  return SceneFlowLocation(vec2u(vec2i(source) + whole), flow - vec2f(whole), true);
-}
-
-fn validDepth(depth: f32, camera: u32) -> bool {
-  return isFiniteValue(depth) && depth >= parameterWord(camera + NEAR_DEPTH) &&
-    depth <= parameterWord(camera + FAR_DEPTH);
+  return SceneFlowLocation(vec2u(vec2i(source) + whole), flow - vec2f(whole), true, false);
 }
 `;
 }
@@ -134,7 +159,8 @@ export function getSceneFlowGatherKernel(
   width: number,
   height: number,
   hasMask: boolean,
-  hasSecondValidity: boolean
+  hasSecondValidity: boolean,
+  hasVisibility: boolean
 ): {declarations: string; body: string} {
   return {
     declarations: /* wgsl */ `
@@ -182,8 +208,57 @@ var depth = 0.0;
 if (complete[completeOffset] == 1u${hasMask ? ' && mask[maskOffset + index] != 0u' : ''}) {
   let location = destinationLocation(index, sourceLocation(index));
   if (location.usable) { depth = gatherDepth(location); }
+  ${hasVisibility ? `else if (location.outsideImage) { depth = ${OUTSIDE_IMAGE_DEPTH}.0; }` : ''}
 }
 matchedDepth[matchedDepthOffset + index] = depth;
+`
+  };
+}
+
+export function getSceneFlowVisibilityKernel(
+  hasFirstValidity: boolean,
+  hasPredictionValidity: boolean
+): {declarations: string; body: string} {
+  return {
+    declarations: /* wgsl */ `
+${IS_FINITE_VALUE_WGSL}
+${getCameraWordsWGSL()}
+${VALID_DEPTH_WGSL}
+
+fn classifyDepth(pixel: u32, observedDepth: f32) -> f32 {
+  // The gather pass has already applied the frame certificate, mask, bounds and tap validity.
+  if (observedDepth <= 0.0) { return observedDepth; }
+  ${hasFirstValidity ? 'if (firstDepthValidity[firstDepthValidityOffset + pixel] == 0u) { return 0.0; }' : ''}
+  ${hasPredictionValidity ? 'if (predictedSecondDepthValidity[predictedSecondDepthValidityOffset + pixel] == 0u) { return 0.0; }' : ''}
+  let sourceDepth = firstDepthValues[firstDepthValuesOffset + pixel];
+  let predictedDepth = predictedSecondDepthValues[predictedSecondDepthValuesOffset + pixel];
+  if (!validDepth(sourceDepth, FIRST_CAMERA) || !validDepth(predictedDepth, SECOND_CAMERA)) {
+    return 0.0;
+  }
+  let tolerance = parameterWord(${layout.visibilityDepthTolerance}u);
+  let predictedWord = bitcast<u32>(predictedDepth);
+  let observedWord = bitcast<u32>(observedDepth);
+  // Positive depth words preserve order. At zero tolerance they also preserve a subnormal gap.
+  var exceedsTolerance = predictedWord != observedWord;
+  if (tolerance > 0.0) {
+    let higherDepth = max(predictedDepth, observedDepth);
+    let lowerDepth = min(predictedDepth, observedDepth);
+    let largerAddend = max(lowerDepth, tolerance);
+    let smallerAddend = min(lowerDepth, tolerance);
+    if (higherDepth <= largerAddend) { return observedDepth; }
+    // Compare higherDepth with lowerDepth + tolerance. Above twice the larger addend it
+    // must exceed the sum. Otherwise subtraction of the larger addend is exact for a
+    // normal residual (Sterbenz's lemma). A subnormal residual is below either addend.
+    exceedsTolerance = higherDepth > 2.0 * largerAddend ||
+      higherDepth - largerAddend > smallerAddend;
+  }
+  if (!exceedsTolerance) { return observedDepth; }
+  return select(0.0, ${OCCLUDED_DEPTH}.0, predictedWord > observedWord);
+}
+`,
+    body: /* wgsl */ `
+let word = matchedDepthOffset + index;
+matchedDepth[word] = classifyDepth(index, matchedDepth[word]);
 `
   };
 }
@@ -191,7 +266,8 @@ matchedDepth[matchedDepthOffset + index] = depth;
 export function getSceneFlowLiftKernel(
   width: number,
   height: number,
-  hasFirstValidity: boolean
+  hasFirstValidity: boolean,
+  hasVisibility: boolean
 ): {declarations: string; body: string} {
   return {
     declarations: /* wgsl */ `
@@ -261,6 +337,21 @@ displacement[word] = result.x;
 displacement[word + 1u] = result.y;
 displacement[word + 2u] = result.z;
 validity[validityOffset + index] = usable;
+${
+  hasVisibility
+    ? /* wgsl */ `
+var classification = ${GPU_RASTER_SCENE_FLOW_ROW_STATUS.unobserved}u;
+if (usable == 1u) {
+  classification = ${GPU_RASTER_SCENE_FLOW_ROW_STATUS.valid}u;
+} else if (destinationDepth == ${OCCLUDED_DEPTH}.0) {
+  classification = ${GPU_RASTER_SCENE_FLOW_ROW_STATUS.occluded}u;
+} else if (destinationDepth == ${OUTSIDE_IMAGE_DEPTH}.0) {
+  classification = ${GPU_RASTER_SCENE_FLOW_ROW_STATUS.outsideImage}u;
+}
+rowStatus[rowStatusOffset + index] = classification;
+`
+    : ''
+}
 `
   };
 }

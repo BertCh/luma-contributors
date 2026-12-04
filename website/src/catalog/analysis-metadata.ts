@@ -181,7 +181,11 @@ export function getCatalogDataTypes(
   const input = projectKinds(kinds.input);
   return {
     input:
-      isSplatFamily && entry.symbol !== 'GPUSplatToMesh' && !input.includes('splats')
+      isSplatFamily &&
+      entry.symbol !== 'GPUSplatToMesh' &&
+      entry.symbol !== 'GPUMeshWeld' &&
+      entry.symbol !== 'GPUMeshExpansion' &&
+      !input.includes('splats')
         ? ['splats', ...input]
         : input,
     output: projectKinds(kinds.output)

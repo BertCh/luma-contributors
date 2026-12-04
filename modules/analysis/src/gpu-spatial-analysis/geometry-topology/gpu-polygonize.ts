@@ -1,6 +1,8 @@
 // luma.gl
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
+
+import {getRingShellScratchPlan} from '../../analysis-core/ring-assembly/ring-assembly-planning';
 import {
   snapshotLineFeatureGeometry,
   getLineFeatureLookupWGSL,
@@ -326,6 +328,13 @@ export function getPolygonizeCommandNodes<Parameters>(
     props.lines.positions.length,
     props.lines.lineOffsets.length - 1,
     props.intersectionCapacity
+  );
+  getRingShellScratchPlan(
+    graph.device,
+    id,
+    output.directedEdges.endpoints.length,
+    output.polygons.ringOffsets.length - 1,
+    output.polygons.positions.length
   );
   const nodes: GPUCommandNode<Parameters>[] = [];
   const uncertaintyOutputs = [

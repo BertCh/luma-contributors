@@ -165,14 +165,14 @@ async function runIterationRoute(
         insideReadAsync = false;
       }
     });
-    const map = vi.spyOn(buffer, 'mapAndReadAsync').mockImplementation(
-      (callback, offset, length) => {
+    const map = vi
+      .spyOn(buffer, 'mapAndReadAsync')
+      .mockImplementation((callback, offset, length) => {
         if (recordingReads && !insideReadAsync) {
           observations.push({buffer, method: 'mapAndReadAsync', offset, length});
         }
         return mappedRead(callback, offset, length);
-      }
-    );
+      });
     restoreReads.push(() => {
       read.mockRestore();
       map.mockRestore();
@@ -241,7 +241,9 @@ async function runIterationRoute(
           exponents,
           packedPredecessors,
           predecessors,
-          liveFrontier: queues.slice(queueBase, queueBase + count).sort((left, right) => left - right),
+          liveFrontier: queues
+            .slice(queueBase, queueBase + count)
+            .sort((left, right) => left - right),
           cycle
         },
         parity
@@ -266,8 +268,9 @@ async function runIterationRoute(
         ...Array.from({length: searchWindows}, () => 'signal'),
         ...dependencyCounts.map(() => (iterationBatch ? 'iteration-active' : 'signal'))
       ];
-      expect(reads.map(({buffer, method, offset, length}) => [buffer.id, method, offset, length]))
-        .toEqual(expectedBuffers.map(name => [`${id}-${name}`, 'readAsync', 0, 4]));
+      expect(
+        reads.map(({buffer, method, offset, length}) => [buffer.id, method, offset, length])
+      ).toEqual(expectedBuffers.map(name => [`${id}-${name}`, 'readAsync', 0, 4]));
       for (const [index, name] of expectedBuffers.entries()) {
         expect(reads[index].buffer).toBe(owned.get(name));
       }
@@ -289,7 +292,9 @@ async function runIterationRoute(
   }
 }
 
-it.each([4, 5, 7] as const)('matches the conditioned route across replays with a %i-round budget', async maximumIterations => {
+it.each([
+  4, 5, 7
+] as const)('matches the conditioned route across replays with a %i-round budget', async maximumIterations => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const conditioned = await runIterationRoute(device, maximumIterations, false);

@@ -112,7 +112,9 @@ export function getInitializeKeyframesBody(
   const maximumFocalLength = getWGSLFloatLiteral(MAXIMUM_FOCAL_LENGTH);
   const maximumPixel = getWGSLFloatLiteral(MAXIMUM_KEYFRAME_PIXEL_COORDINATE);
   const maximumParallax = getWGSLFloatLiteral(MAXIMUM_PARALLAX);
-  const matchCount = hasMatchCount ? 'sourceMatchCount[sourceMatchCountOffset]' : `${matchCapacity}u`;
+  const matchCount = hasMatchCount
+    ? 'sourceMatchCount[sourceMatchCountOffset]'
+    : `${matchCapacity}u`;
   const certificates = [
     hasObservationComplete ? 'observationComplete[observationCompleteOffset] == 1u' : 'false',
     hasMatchComplete ? 'matchComplete[matchCompleteOffset] == 1u' : String(matchCapacity === 0),

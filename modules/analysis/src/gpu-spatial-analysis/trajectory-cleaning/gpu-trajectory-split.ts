@@ -63,9 +63,37 @@ export const GPU_TRAJECTORY_SPLIT_PARAMETER_LENGTH = 4;
 
 /** Per-frame settings of {@link GPUTrajectorySplit}. */
 export type GPUTrajectorySplitSettings = {
-  /** Mode `'gap'`: the shared gap rule; a step strictly longer than this splits. 0 means no limit. */
+  /** Mode `'gap'`: a step strictly longer than this float32 threshold splits. 0 means no limit. */
   maximumGap: number;
 };
+
+/** Compare the unsigned magnitude of a forward Int64-word difference to a float32 threshold. */
+const WORD_GAP_COMPARISON_WGSL = /* wgsl */ `
+fn wordGapExceeds(later: vec2u, earlier: vec2u, maximumGap: f32) -> bool {
+  // The positive difference of two signed Int64 instants can span almost 2^64 ticks.
+  if (timeWordsCompare(later, earlier) <= 0i || maximumGap >= 18446744073709551616.0) {
+    return false;
+  }
+  let difference = timeWordsSubtract(later, earlier);
+  // For an integer difference, exceeding a nonnegative threshold means exceeding its floor.
+  var threshold: vec2u;
+  if (maximumGap < 4294967296.0) {
+    threshold = vec2u(u32(maximumGap), 0u);
+  } else {
+    // At and above 2^32, every finite f32 is an integer. Recover its significand and shift.
+    let bits = bitcast<u32>(maximumGap);
+    let significand = (bits & 0x007fffffu) | 0x00800000u;
+    let shift = (bits >> 23u) - 150u;
+    if (shift < 32u) {
+      threshold = vec2u(significand << shift, significand >> (32u - shift));
+    } else {
+      threshold = vec2u(0u, significand << (shift - 32u));
+    }
+  }
+  return difference.y > threshold.y ||
+    (difference.y == threshold.y && difference.x > threshold.x);
+}
+`;
 
 /**
  * Packs split settings into the float32 layout read by {@link GPUTrajectorySplit}.
@@ -136,7 +164,7 @@ export type GPUTrajectorySplitProps = GPUTrajectoryGeometryFields & {
  * MovingPandas 0.23 (pinned by a committed fixture); `'stop'` is the trackintel tripleg rule:
  *
  * - `'gap'` (`ObservationGapSplitter`): a new segment starts after every step strictly longer than
- *   `maximumGap`.
+ *   `maximumGap`. Int64-word gaps are compared exactly with the packed float32 threshold.
  * - `'stop'`: segments are the maximal runs of rows outside every staypoint, the rule trackintel
  *   uses for triplegs between staypoints. The rows of a staypoint belong to no segment, so a stay
  *   on rows 3 to 8 ends the segment before it at row 2 and starts the next at row 9. This is not
@@ -383,13 +411,18 @@ export class GPUTrajectorySplit implements GPUCommandNodeProducer {
     // Status reuses the row scan's total word to pass the retained row count to the gather.
     const totalRows = createTransientView(graph, `${id}-total-rows`, 'uint32', 1);
     const gatherGeometry = Boolean(output.positions || output.timestamps);
-    // `stepTimeDifference` is declared only in gap mode, so non-gap walks need no time buffer.
+    // Gap mode alone needs the timestamp bindings in the segment walk.
+    const gapComparison =
+      timeMode === 'words'
+        ? 'wordGapExceeds(getTimeWords(row), getTimeWords(row - 1u), parameters[parametersOffset])'
+        : 'timeDifferenceRows(row, row - 1u) > parameters[parametersOffset]';
     const modeSource = `${SCAN_TOTAL_WGSL}
 ${mode === 'gap' ? getTrajectoryTimeSource(timeMode) : ''}
+${mode === 'gap' && timeMode === 'words' ? WORD_GAP_COMPARISON_WGSL : ''}
 fn breakBefore(row: u32) -> bool {
   ${
     mode === 'gap'
-      ? 'return parameters[parametersOffset] > 0.0 && timeDifferenceRows(row, row - 1u) > parameters[parametersOffset];'
+      ? `return parameters[parametersOffset] > 0.0 && ${gapComparison};`
       : mode === 'stop'
         ? `return staypointIds[staypointIdsOffset + row] != ${MOVEMENT_SENTINEL_WGSL};`
         : 'return values[valuesOffset + row] != values[valuesOffset + row - 1u];'

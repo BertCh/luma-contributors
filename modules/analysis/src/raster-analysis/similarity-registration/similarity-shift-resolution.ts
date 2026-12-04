@@ -119,7 +119,10 @@ fn pairedValues(position: vec2<f32>, displacement: vec2<f32>) -> vec2<f32> {
   for (let candidate = 0; candidate < candidateCount; candidate++) {
     const shift =
       seedMultiplier === 1
-        ? getGaussianShiftWGSL(candidate % candidateColumns, Math.floor(candidate / candidateColumns))
+        ? getGaussianShiftWGSL(
+            candidate % candidateColumns,
+            Math.floor(candidate / candidateColumns)
+          )
         : getPeriodicShiftWGSL(candidate, seedMultiplier);
     const rasterBindings = [
       binding('reference', reference),

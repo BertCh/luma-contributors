@@ -8,7 +8,11 @@ import {CURATED_NETWORK_DISRUPTION_BINDING} from './curated-network-disruption-b
 import {CURATED_REGIONAL_RASTER_CHANGE_BINDING} from './curated-regional-raster-change-binding';
 import {CURATED_ZONAL_EXPOSURE_BINDING} from './curated-zonal-exposure-binding';
 import {CURATED_SURFACE_PREPARATION_BINDING} from './curated-surface-preparation-binding';
-import {CURATED_DRAINAGE_NETWORK_BINDING} from './curated-drainage-network-binding';
+import {
+  CURATED_DRAINAGE_NETWORK_BINDING,
+  CURATED_DRAINAGE_TOPOLOGY_BINDING
+} from './curated-drainage-network-binding';
+import {CURATED_DRAINAGE_REACHABILITY_BINDING} from './drainage-reachability/index';
 import {CURATED_LANDSCAPE_METRICS_BINDING} from './curated-landscape-metrics-binding';
 import {CURATED_EMERGING_HOT_SPOTS_BINDING} from './curated-emerging-hot-spots-binding';
 import {CURATED_FLEET_DWELL_BINDING} from './curated-fleet-dwell-binding';
@@ -40,6 +44,8 @@ export const KEPLER_CURATED_BINDINGS: readonly CatalogOperationBinding[] = [
   CURATED_TRACK_QUALITY_BINDING,
   CURATED_LANDSCAPE_METRICS_BINDING,
   CURATED_DRAINAGE_NETWORK_BINDING,
+  CURATED_DRAINAGE_TOPOLOGY_BINDING,
+  CURATED_DRAINAGE_REACHABILITY_BINDING,
   CURATED_SURFACE_PREPARATION_BINDING,
   CURATED_ZONAL_EXPOSURE_BINDING,
   CURATED_REGIONAL_RASTER_CHANGE_BINDING,
@@ -92,10 +98,12 @@ export type {FleetDwellReadback} from './curated-fleet-dwell-binding';
 
 export {
   CURATED_DRAINAGE_NETWORK_BINDING,
+  CURATED_DRAINAGE_TOPOLOGY_BINDING,
   MAXIMUM_DRAINAGE_CELLS,
   prepareCuratedDrainageNetwork,
   publishCuratedDrainageNetwork
 } from './curated-drainage-network-binding';
+export {CURATED_DRAINAGE_REACHABILITY_BINDING} from './drainage-reachability/index';
 export type {CuratedDrainageReadback} from './curated-drainage-network-binding';
 
 export {

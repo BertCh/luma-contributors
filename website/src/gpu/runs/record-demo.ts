@@ -480,25 +480,34 @@ export function layoutRecordLifetimes(
   });
   const columnWidth = (area.x1 - area.x0) / Math.max(1, nodeSlots.size);
   const rowHeight = (area.y1 - area.y0) / Math.max(1, resourceSlots.size);
-  const rows = [...(graph.resources ?? [])].map(resource => {
-    const slot = resourceSlots.get(resource.id);
-    if (slot === undefined) throw new Error(`record-lifetime missing resource slot for ${resource.id}`);
-    const first = order.get(resource.firstNode ?? '') ?? 0;
-    const last = order.get(resource.lastNode ?? '') ?? first;
-    const liveColumns = nodeColumns.slice(first, last + 1).sort((left, right) => left - right);
-    const boxes: Rectangle[] = [];
-    for (const column of liveColumns) {
-      const x0 = area.x0 + column * columnWidth;
-      const x1 = area.x0 + (column + 1) * columnWidth;
-      const previous = boxes.at(-1);
-      if (previous?.x1 === x0) previous.x1 = x1;
-      else boxes.push({x0, x1, y0: area.y1 - (slot + 0.78) * rowHeight, y1: area.y1 - slot * rowHeight});
-    }
-    return {resource, slot, first, last, boxes};
-  }).sort((left, right) => left.slot - right.slot);
-  const markerByNode = new Map(graph.nodes.map((node, index) => [
-    node.id, area.x0 + (nodeColumns[index] + 0.5) * columnWidth
-  ]));
+  const rows = [...(graph.resources ?? [])]
+    .map(resource => {
+      const slot = resourceSlots.get(resource.id);
+      if (slot === undefined)
+        throw new Error(`record-lifetime missing resource slot for ${resource.id}`);
+      const first = order.get(resource.firstNode ?? '') ?? 0;
+      const last = order.get(resource.lastNode ?? '') ?? first;
+      const liveColumns = nodeColumns.slice(first, last + 1).sort((left, right) => left - right);
+      const boxes: Rectangle[] = [];
+      for (const column of liveColumns) {
+        const x0 = area.x0 + column * columnWidth;
+        const x1 = area.x0 + (column + 1) * columnWidth;
+        const previous = boxes.at(-1);
+        if (previous?.x1 === x0) previous.x1 = x1;
+        else
+          boxes.push({
+            x0,
+            x1,
+            y0: area.y1 - (slot + 0.78) * rowHeight,
+            y1: area.y1 - slot * rowHeight
+          });
+      }
+      return {resource, slot, first, last, boxes};
+    })
+    .sort((left, right) => left.slot - right.slot);
+  const markerByNode = new Map(
+    graph.nodes.map((node, index) => [node.id, area.x0 + (nodeColumns[index] + 0.5) * columnWidth])
+  );
   return {order, rows, markerByNode};
 }
 
@@ -511,7 +520,9 @@ export function layoutGraph(
   area: Rectangle,
   placement?: DiagramPlacement
 ): GraphLayout {
-  const boxes = placement ? layoutIterations(graph, area, placement) : layoutGraphBoxes(graph, area);
+  const boxes = placement
+    ? layoutIterations(graph, area, placement)
+    : layoutGraphBoxes(graph, area);
   const byId = new Map(boxes.map(box => [box.node.id, box]));
   const pairs = new Map<string, GraphLayout['edges'][number]>();
   for (const edge of graph.edges) {
@@ -548,7 +559,8 @@ function layoutIterations(
     const nodes = graph.nodes.filter(node => iterationByNode.get(node.id) === iteration);
     if (!nodes.length) continue;
     const edges = graph.edges.filter(
-      edge => iterationByNode.get(edge.from) === iteration && iterationByNode.get(edge.to) === iteration
+      edge =>
+        iterationByNode.get(edge.from) === iteration && iterationByNode.get(edge.to) === iteration
     );
     const boxes = layoutGraphBoxes(
       {nodes, edges},

@@ -41,6 +41,7 @@ import {
   EXTRINSIC_WORDS,
   INTRINSIC_WORDS,
   MAXIMUM_CAMERA_COUNT,
+  MAXIMUM_DLT_SWEEPS,
   MAXIMUM_MATCH_COUNT,
   MAXIMUM_PAIR_COUNT,
   PAIR_STATE_WORDS,
@@ -76,13 +77,16 @@ export type GPUTwoViewTriangulationOutput = {
     /** Original left and right feature IDs. */
     sourceFeatureIds: GraphDataView<'uint32x2'>;
     /**
-     * Complete is one when the pair and parameters are usable and all eligible seeds were
-     * written. A usable pair can have zero seeds. Count, requiredCount and overflow are
-     * written on every submission. Only [0, count) of the three seed columns is defined.
+     * Complete is one for a usable pair and parameters when every DLT solve resolved and all
+     * eligible seeds were written. A usable pair can have zero seeds. Only [0, count) of the
+     * three seed columns is defined. Every supplied status word is written on each submission.
+     * Optional iterationLimitReached is one if any DLT match exhausted its eigensolver budget.
+     * Optional converged is one for a usable DLT pair with no exhausted matches.
      */
     status: Required<
       Pick<GPUBoundedResultStatusPort, 'count' | 'requiredCount' | 'overflow' | 'complete'>
-    >;
+    > &
+      Pick<GPUBoundedResultStatusPort, 'converged' | 'iterationLimitReached'>;
   };
 };
 
@@ -90,6 +94,10 @@ export type GPUTwoViewTriangulationProps = {
   id?: string;
   /** Common local Cartesian world frame for both extrinsics and the output positions. */
   spatialContext?: GPUSpatialContext;
+  /** Point solver. Defaults to 'midpoint'. 'dlt' solves in a rig-centered frame scaled by the baseline. */
+  method?: 'midpoint' | 'dlt';
+  /** DLT eigensolver sweep budget from 0 to 12, default 12. Only used by 'dlt'. */
+  maximumIterations?: number;
   cameraCount: number;
   pairCount: number;
   matchCount: number;
@@ -99,7 +107,10 @@ export type GPUTwoViewTriangulationProps = {
    * [2^-16, 2^24], and skew and principal point magnitudes are at most 2^24.
    */
   intrinsics: GraphDataView<'float32'>;
-  /** Row-major [cameraCount,3,4] rigid world-to-camera matrices. Axial depth increases along +Z. */
+  /**
+   * Row-major [cameraCount,3,4] rigid world-to-camera matrices. Axial depth increases along +Z.
+   * In DLT mode, each translation component has magnitude at most 2^120.
+   */
   extrinsics: GraphDataView<'float32'>;
   /** Rows [leftCameraRow,rightCameraRow,firstMatch,matchCount] in caller priority order. */
   pairs: GraphDataView<'uint32x4'>;
@@ -114,18 +125,25 @@ export type GPUTwoViewTriangulationProps = {
   output: GPUTwoViewTriangulationOutput;
 };
 
-const SEED_STATUS_FIELDS = ['count', 'requiredCount', 'overflow', 'complete'] as const;
-// Eight local passes, plus the published reduction and scan hierarchies and their final passes.
+const SEED_STATUS_FIELDS = [
+  'count',
+  'requiredCount',
+  'overflow',
+  'complete',
+  'converged',
+  'iterationLimitReached'
+] as const;
+// Up to ten local passes, plus the published reduction and scan hierarchies and their final passes.
 const COMMAND_NODE_ALLOWANCE = 32;
 // The upstream portable reduction and scan use 256-lane groups.
 const PRIMITIVE_WORKGROUP_SIZE = 256;
 
 /**
- * Midpoint triangulation for the caller's first accepted calibrated pinhole pair. Each match is
+ * Midpoint or normalized linear DLT for the first accepted calibrated pinhole pair. Each match is
  * solved independently, with positive-Z, parallax and pixel-residual checks for the compact seed.
  * A malformed first accepted pair withholds seeds. Pair acceptance is supplied in priority order.
  *
- * Compile-time: id, spatial context, counts, capacity and packed view topology.
+ * Compile-time: id, spatial context, method, maximumIterations, counts, capacity and view topology.
  * Per-frame: all input view contents, including pair acceptance, cameras and thresholds.
  */
 export class GPUTwoViewTriangulation implements GPUCommandNodeProducer {
@@ -143,7 +161,7 @@ export class GPUTwoViewTriangulation implements GPUCommandNodeProducer {
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, inputPorts, outputPorts, pairCount, matchCount} = this.plan;
-    const ports = {...inputPorts, ...outputPorts};
+    const ports: Record<string, GraphDataView> = {...inputPorts, ...outputPorts};
     validateGraphChunkBindingRanges(graph, id, ports);
     const device = graph.device;
     validateRequirement(id, device.type === 'webgpu', 'graph.device must support WebGPU compute');
@@ -156,15 +174,26 @@ export class GPUTwoViewTriangulation implements GPUCommandNodeProducer {
         `${path} binding offset must be a multiple of ${limits.minStorageBufferOffsetAlignment}`
       );
     }
-    const scratchBytes = Math.max(
-      Math.max(1, matchCount) * DIAGNOSTIC_WORDS,
-      Math.max(1, pairCount),
-      PAIR_STATE_WORDS
-    ) * Uint32Array.BYTES_PER_ELEMENT;
+    const scratchBytes =
+      Math.max(
+        Math.max(1, matchCount) * DIAGNOSTIC_WORDS,
+        Math.max(1, pairCount),
+        PAIR_STATE_WORDS
+      ) * Uint32Array.BYTES_PER_ELEMENT;
     validateGPUStorageBindingByteLength(
-      device, id, 'scratch', scratchBytes, 'reduce matchCount or pairCount'
+      device,
+      id,
+      'scratch',
+      scratchBytes,
+      'reduce matchCount or pairCount'
     );
-    validateMaximumCount(id, 'scratch byteLength', scratchBytes, limits.maxBufferSize, 'maxBufferSize');
+    validateMaximumCount(
+      id,
+      'scratch byteLength',
+      scratchBytes,
+      limits.maxBufferSize,
+      'maxBufferSize'
+    );
     validateMaximumCount(id, 'storage bindings', 8, limits.maxStorageBuffersPerShaderStage);
     validateMaximumCount(id, 'bindings per group', 8, limits.maxBindingsPerBindGroup);
     // The portable upstream reduction has three 256-word workgroup arrays.
@@ -174,9 +203,17 @@ export class GPUTwoViewTriangulation implements GPUCommandNodeProducer {
       3 * PRIMITIVE_WORKGROUP_SIZE * Uint32Array.BYTES_PER_ELEMENT,
       limits.maxComputeWorkgroupStorageSize
     );
-    validateMaximumCount(id, 'workgroupSize.x', PRIMITIVE_WORKGROUP_SIZE, limits.maxComputeWorkgroupSizeX);
     validateMaximumCount(
-      id, 'workgroup invocations', PRIMITIVE_WORKGROUP_SIZE, limits.maxComputeInvocationsPerWorkgroup
+      id,
+      'workgroupSize.x',
+      PRIMITIVE_WORKGROUP_SIZE,
+      limits.maxComputeWorkgroupSizeX
+    );
+    validateMaximumCount(
+      id,
+      'workgroup invocations',
+      PRIMITIVE_WORKGROUP_SIZE,
+      limits.maxComputeInvocationsPerWorkgroup
     );
     validateMaximumCount(
       id,
@@ -192,7 +229,14 @@ export class GPUTwoViewTriangulation implements GPUCommandNodeProducer {
 export function resolveTwoViewTriangulationShape(
   props: Pick<
     GPUTwoViewTriangulationProps,
-    'id' | 'cameraCount' | 'pairCount' | 'matchCount' | 'capacity' | 'spatialContext'
+    | 'id'
+    | 'cameraCount'
+    | 'pairCount'
+    | 'matchCount'
+    | 'capacity'
+    | 'spatialContext'
+    | 'method'
+    | 'maximumIterations'
   >
 ) {
   const {
@@ -201,25 +245,37 @@ export function resolveTwoViewTriangulationShape(
     pairCount,
     matchCount,
     capacity,
-    spatialContext
+    spatialContext,
+    method = 'midpoint',
+    maximumIterations = MAXIMUM_DLT_SWEEPS
   } = captureConstructionFields(props, [
     'id',
     'cameraCount',
     'pairCount',
     'matchCount',
     'capacity',
-    'spatialContext'
+    'spatialContext',
+    'method',
+    'maximumIterations'
   ]);
+  validateRequirement(
+    id,
+    method === 'midpoint' || method === 'dlt',
+    "method must be 'midpoint' or 'dlt'"
+  );
   validateCapacity(id, 'cameraCount', cameraCount, 0, MAXIMUM_CAMERA_COUNT);
   validateCapacity(id, 'pairCount', pairCount, 0, MAXIMUM_PAIR_COUNT);
   validateCapacity(id, 'matchCount', matchCount, 0, MAXIMUM_MATCH_COUNT);
   validateCapacity(id, 'capacity', capacity, 0, MAXIMUM_MATCH_COUNT);
+  validateCapacity(id, 'maximumIterations', maximumIterations, 0, MAXIMUM_DLT_SWEEPS);
   return {
     id,
     cameraCount,
     pairCount,
     matchCount,
     capacity,
+    method,
+    maximumIterations,
     spatialContext: resolveGPUSpatialContext(`${id} spatialContext`, spatialContext, {
       coordinateSpaces: ['planar'],
       metrics: ['native']
@@ -240,21 +296,50 @@ export function captureTwoViewOutput<View>(
       ids: View;
       points: View;
       sourceFeatureIds: View;
-      status: {count: View; requiredCount: View; overflow: View; complete: View};
+      status: {
+        count: View;
+        requiredCount: View;
+        overflow: View;
+        complete: View;
+        converged?: View;
+        iterationLimitReached?: View;
+      };
     };
   },
   destinations: 'views' | 'resource-names'
 ) {
   validateRequirement(id, Boolean(output), 'output must supply diagnostics, cameraPair and seed');
   const fields = captureConstructionFields(output, [
-    'points', 'depths', 'parallax', 'reprojectionResiduals', 'validity', 'cameraPair', 'seed'
+    'points',
+    'depths',
+    'parallax',
+    'reprojectionResiduals',
+    'validity',
+    'cameraPair',
+    'seed'
   ]);
-  validateRequirement(id, Boolean(fields.cameraPair), 'output.cameraPair must supply camera destinations');
-  validateRequirement(id, Boolean(fields.seed), 'output.seed must supply compact seed destinations');
+  validateRequirement(
+    id,
+    Boolean(fields.cameraPair),
+    'output.cameraPair must supply camera destinations'
+  );
+  validateRequirement(
+    id,
+    Boolean(fields.seed),
+    'output.seed must supply compact seed destinations'
+  );
   const cameraPair = captureConstructionFields(fields.cameraPair, [
-    'pairRow', 'cameraRows', 'intrinsics', 'extrinsics'
+    'pairRow',
+    'cameraRows',
+    'intrinsics',
+    'extrinsics'
   ]);
-  const seed = captureConstructionFields(fields.seed, ['ids', 'points', 'sourceFeatureIds', 'status']);
+  const seed = captureConstructionFields(fields.seed, [
+    'ids',
+    'points',
+    'sourceFeatureIds',
+    'status'
+  ]);
   validateRequirement(
     id,
     seed.status !== null && typeof seed.status === 'object',
@@ -278,14 +363,33 @@ function resolveTwoViewTriangulationProps(props: GPUTwoViewTriangulationProps) {
   const shape = resolveTwoViewTriangulationShape(props);
   const {id, cameraCount, pairCount, matchCount, capacity} = shape;
   const {output: suppliedOutput, ...inputs} = captureConstructionFields(props, [
-    'intrinsics', 'extrinsics', 'pairs', 'mask', 'observations', 'featureIds', 'parameters', 'output'
+    'intrinsics',
+    'extrinsics',
+    'pairs',
+    'mask',
+    'observations',
+    'featureIds',
+    'parameters',
+    'output'
   ]);
   const output = captureTwoViewOutput<GraphDataView>(id, suppliedOutput, 'views');
   // The capture utility shares the nested topology with the named operation. Capture the concrete
   // format types here through validation before passing views to any published primitive.
   const inputPorts = {
-    intrinsics: checkView(id, 'intrinsics', inputs.intrinsics, 'float32', cameraCount * INTRINSIC_WORDS),
-    extrinsics: checkView(id, 'extrinsics', inputs.extrinsics, 'float32', cameraCount * EXTRINSIC_WORDS),
+    intrinsics: checkView(
+      id,
+      'intrinsics',
+      inputs.intrinsics,
+      'float32',
+      cameraCount * INTRINSIC_WORDS
+    ),
+    extrinsics: checkView(
+      id,
+      'extrinsics',
+      inputs.extrinsics,
+      'float32',
+      cameraCount * EXTRINSIC_WORDS
+    ),
     pairs: checkView(id, 'pairs', inputs.pairs, 'uint32x4', pairCount),
     mask: checkView(id, 'mask', inputs.mask, 'uint32', pairCount),
     observations: checkView(id, 'observations', inputs.observations, 'float32x4', matchCount),
@@ -300,53 +404,135 @@ function resolveTwoViewTriangulationProps(props: GPUTwoViewTriangulationProps) {
     'output.depths': checkView(id, 'output.depths', output.depths, 'float32x2', matchCount),
     'output.parallax': checkView(id, 'output.parallax', output.parallax, 'float32', matchCount),
     'output.reprojectionResiduals': checkView(
-      id, 'output.reprojectionResiduals', output.reprojectionResiduals, 'float32x2', matchCount
+      id,
+      'output.reprojectionResiduals',
+      output.reprojectionResiduals,
+      'float32x2',
+      matchCount
     ),
     'output.validity': checkView(id, 'output.validity', output.validity, 'uint32', matchCount),
-    'output.cameraPair.pairRow': checkView(id, 'output.cameraPair.pairRow', cameraPair.pairRow, 'uint32', 1),
-    'output.cameraPair.cameraRows': checkView(id, 'output.cameraPair.cameraRows', cameraPair.cameraRows, 'uint32x2', 1),
+    'output.cameraPair.pairRow': checkView(
+      id,
+      'output.cameraPair.pairRow',
+      cameraPair.pairRow,
+      'uint32',
+      1
+    ),
+    'output.cameraPair.cameraRows': checkView(
+      id,
+      'output.cameraPair.cameraRows',
+      cameraPair.cameraRows,
+      'uint32x2',
+      1
+    ),
     'output.cameraPair.intrinsics': checkView(
-      id, 'output.cameraPair.intrinsics', cameraPair.intrinsics, 'float32', 2 * INTRINSIC_WORDS
+      id,
+      'output.cameraPair.intrinsics',
+      cameraPair.intrinsics,
+      'float32',
+      2 * INTRINSIC_WORDS
     ),
     'output.cameraPair.extrinsics': checkView(
-      id, 'output.cameraPair.extrinsics', cameraPair.extrinsics, 'float32', 2 * EXTRINSIC_WORDS
+      id,
+      'output.cameraPair.extrinsics',
+      cameraPair.extrinsics,
+      'float32',
+      2 * EXTRINSIC_WORDS
     ),
     'output.seed.ids': checkView(id, 'output.seed.ids', seed.ids, 'uint32', capacity),
     'output.seed.points': checkView(id, 'output.seed.points', seed.points, 'float32x4', capacity),
     'output.seed.sourceFeatureIds': checkView(
-      id, 'output.seed.sourceFeatureIds', seed.sourceFeatureIds, 'uint32x2', capacity
+      id,
+      'output.seed.sourceFeatureIds',
+      seed.sourceFeatureIds,
+      'uint32x2',
+      capacity
     ),
-    'output.seed.status.count': checkView(id, 'output.seed.status.count', status.count, 'uint32', 1),
+    'output.seed.status.count': checkView(
+      id,
+      'output.seed.status.count',
+      status.count,
+      'uint32',
+      1
+    ),
     'output.seed.status.requiredCount': checkView(
-      id, 'output.seed.status.requiredCount', status.requiredCount, 'uint32', 1
+      id,
+      'output.seed.status.requiredCount',
+      status.requiredCount,
+      'uint32',
+      1
     ),
-    'output.seed.status.overflow': checkView(id, 'output.seed.status.overflow', status.overflow, 'uint32', 1),
-    'output.seed.status.complete': checkView(id, 'output.seed.status.complete', status.complete, 'uint32', 1)
+    'output.seed.status.overflow': checkView(
+      id,
+      'output.seed.status.overflow',
+      status.overflow,
+      'uint32',
+      1
+    ),
+    'output.seed.status.complete': checkView(
+      id,
+      'output.seed.status.complete',
+      status.complete,
+      'uint32',
+      1
+    ),
+    ...(status.converged === undefined
+      ? {}
+      : {
+          'output.seed.status.converged': checkView(
+            id,
+            'output.seed.status.converged',
+            status.converged,
+            'uint32',
+            1
+          )
+        }),
+    ...(status.iterationLimitReached === undefined
+      ? {}
+      : {
+          'output.seed.status.iterationLimitReached': checkView(
+            id,
+            'output.seed.status.iterationLimitReached',
+            status.iterationLimitReached,
+            'uint32',
+            1
+          )
+        })
   };
   validateGraphOutputsDisjointFromInputs(id, outputPorts, inputPorts);
   validateDisjointWritableViews(id, outputPorts, {strictAlignedBindings: true});
   const readOnlyValidity = {'output.validity': outputPorts['output.validity']};
   if (matchCount > 0) {
-    validateWritableBuffersDisjointFromReadOnly(id, {
-      'output.seed.status.count': outputPorts['output.seed.status.count'],
-      'output.seed.status.requiredCount': outputPorts['output.seed.status.requiredCount'],
-      'output.seed.status.overflow': outputPorts['output.seed.status.overflow'],
-      'output.seed.status.complete': outputPorts['output.seed.status.complete']
-    }, readOnlyValidity);
+    validateWritableBuffersDisjointFromReadOnly(
+      id,
+      {
+        'output.seed.status.count': outputPorts['output.seed.status.count'],
+        'output.seed.status.requiredCount': outputPorts['output.seed.status.requiredCount'],
+        'output.seed.status.overflow': outputPorts['output.seed.status.overflow'],
+        'output.seed.status.complete': outputPorts['output.seed.status.complete']
+      },
+      readOnlyValidity
+    );
   }
   if (matchCount > 0 && capacity > 0) {
-    validateWritableBuffersDisjointFromReadOnly(id, {
-      'output.seed.ids': outputPorts['output.seed.ids'],
-      'output.seed.points': outputPorts['output.seed.points'],
-      'output.seed.sourceFeatureIds': outputPorts['output.seed.sourceFeatureIds']
-    }, {...readOnlyValidity, 'output.points': outputPorts['output.points']});
+    validateWritableBuffersDisjointFromReadOnly(
+      id,
+      {
+        'output.seed.ids': outputPorts['output.seed.ids'],
+        'output.seed.points': outputPorts['output.seed.points'],
+        'output.seed.sourceFeatureIds': outputPorts['output.seed.sourceFeatureIds']
+      },
+      {...readOnlyValidity, 'output.points': outputPorts['output.points']}
+    );
   }
   return {...shape, inputPorts, outputPorts};
 }
 
 export type TwoViewTriangulationPlan = ReturnType<typeof resolveTwoViewTriangulationProps>;
 
-function checkView<Format extends 'float32' | 'float32x2' | 'float32x4' | 'uint32' | 'uint32x2' | 'uint32x4'>(
+function checkView<
+  Format extends 'float32' | 'float32x2' | 'float32x4' | 'uint32' | 'uint32x2' | 'uint32x4'
+>(
   id: string,
   path: string,
   view: GraphDataView,

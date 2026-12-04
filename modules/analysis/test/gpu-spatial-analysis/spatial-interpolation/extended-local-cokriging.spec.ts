@@ -51,7 +51,9 @@ function packPredictionInputs({observations, supports}: CokrigingOracleInput) {
     },
     observations: {
       format: 'float32x4' as const,
-      values: Float32Array.from(observations.flatMap(row => [row.value, row.error, row.variable, 1]))
+      values: Float32Array.from(
+        observations.flatMap(row => [row.value, row.error, row.variable, 1])
+      )
     },
     supports: {
       format: 'float32x4' as const,
@@ -71,7 +73,10 @@ function createReplayViews(device: Device, fixture: CokrigingOracleInput) {
     const buffer = createInputBuffer(device, values);
     buffers.push(buffer);
     const components = format === 'float32x4' ? 4 : format === 'float32x2' ? 2 : 1;
-    return {view: importGraphBuffer(graph, name, buffer, format, values.length / components), buffer};
+    return {
+      view: importGraphBuffer(graph, name, buffer, format, values.length / components),
+      buffer
+    };
   };
   const packed = packPredictionInputs(fixture);
   const neighborCount = fixture.observations.length;
@@ -84,12 +89,19 @@ function createReplayViews(device: Device, fixture: CokrigingOracleInput) {
     input,
     ports: {
       positions: input('positions', packed.positions.format, packed.positions.values).view,
-      observations: input('observations', packed.observations.format, packed.observations.values).view,
+      observations: input('observations', packed.observations.format, packed.observations.values)
+        .view,
       supports: input('supports', packed.supports.format, packed.supports.values).view,
       output: {
         values: importGraphBuffer(graph, 'prediction', outputValues, 'float32x4', 1),
         status: importGraphBuffer(graph, 'prediction-status', outputStatus, 'uint32', 1),
-        weights: importGraphBuffer(graph, 'prediction-weights', outputWeights, 'float32', neighborCount)
+        weights: importGraphBuffer(
+          graph,
+          'prediction-weights',
+          outputWeights,
+          'float32',
+          neighborCount
+        )
       }
     },
     async read() {
@@ -184,10 +196,15 @@ it.each([
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = getCokrigingFixture();
-  const result = await runPackedPrediction(device, fixture, {layout: 'extended', coKrigingMean, solver});
+  const result = await runPackedPrediction(device, fixture, {
+    layout: 'extended',
+    coKrigingMean,
+    solver
+  });
   expect(result['predictionStatus']).toEqual(Uint32Array.of(0));
   expectPrediction(result['prediction'], result['predictionStatus'], result['predictionWeights'], {
-    ...fixture, ordinary: coKrigingMean === 'ordinary'
+    ...fixture,
+    ordinary: coKrigingMean === 'ordinary'
   });
   // An omitted eighth structure changes the block variance.
   const smaller = solveCokrigingOnCPU({
@@ -199,20 +216,28 @@ it.each([
   expect(Math.abs(result['prediction'][1] - smaller.variance)).toBeGreaterThan(1e-3);
 });
 
-it.each(['duplicate', 'missing-target'] as const)('publishes the dense oracle singular status for %s', async kind => {
+it.each([
+  'duplicate',
+  'missing-target'
+] as const)('publishes the dense oracle singular status for %s', async kind => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = getCokrigingFixture();
   const last = {...fixture.observations[15], error: 0};
-  const observations = kind === 'duplicate'
-    ? [...fixture.observations.slice(0, -2), last, {...last, value: -3}]
-    : fixture.observations.filter(row => row.variable !== fixture.targetVariable);
+  const observations =
+    kind === 'duplicate'
+      ? [...fixture.observations.slice(0, -2), last, {...last, value: -3}]
+      : fixture.observations.filter(row => row.variable !== fixture.targetVariable);
   const scene = {...fixture, observations};
   const expected = solveCokrigingOnCPU({...scene, ordinary: true});
   expect(expected.status).toBe(2);
-  const result = await runPackedPrediction(device, scene, {layout: 'extended', coKrigingMean: 'ordinary'});
+  const result = await runPackedPrediction(device, scene, {
+    layout: 'extended',
+    coKrigingMean: 'ordinary'
+  });
   expectPrediction(result['prediction'], result['predictionStatus'], result['predictionWeights'], {
-    ...scene, ordinary: true
+    ...scene,
+    ordinary: true
   });
 });
 
@@ -240,7 +265,10 @@ it('keeps all four-by-four prediction and weight words bit-identical with the de
   requireTestDevice(device);
   const fixture = getCokrigingFixture(4, 4);
   const standard = await runPackedPrediction(device, fixture, {coKrigingMean: 'ordinary'});
-  const extended = await runPackedPrediction(device, fixture, {layout: 'extended', coKrigingMean: 'ordinary'});
+  const extended = await runPackedPrediction(device, fixture, {
+    layout: 'extended',
+    coKrigingMean: 'ordinary'
+  });
   expect(standard['predictionStatus']).toEqual(Uint32Array.of(0));
   for (const output of ['prediction', 'predictionWeights']) {
     expect(getOutputWords(standard[output])).toEqual(getOutputWords(extended[output]));
@@ -255,7 +283,9 @@ it('matches the independent default-layout output words at an exact dyadic solut
   const result = await runPackedPrediction(device, fixture, {});
   expect(result['predictionStatus']).toEqual(Uint32Array.of(0));
   expect(getOutputWords(result['prediction'])).toEqual(getOutputWords(fixture.legacyValues));
-  expect(getOutputWords(result['predictionWeights'])).toEqual(getOutputWords(fixture.legacyWeights));
+  expect(getOutputWords(result['predictionWeights'])).toEqual(
+    getOutputWords(fixture.legacyWeights)
+  );
 });
 
 it('rejects a fractional model code, overflowing total sill and infinite range on packed-parameter replay', async () => {
@@ -266,17 +296,19 @@ it('rejects a fractional model code, overflowing total sill and infinite range o
   const {graph, input, ports} = replay;
   try {
     const packed = input('model', 'float32', fixture.legacyParameters);
-    graph.add(new GPULocalKriging({
-      ...ports,
-      layout: 'extended',
-      mode: 'co-kriging',
-      variableCount: 4,
-      covarianceStructureCount: 4,
-      targetVariable: 3,
-      neighborCount: 1,
-      means: fixture.means,
-      parameters: packed.view
-    }));
+    graph.add(
+      new GPULocalKriging({
+        ...ports,
+        layout: 'extended',
+        mode: 'co-kriging',
+        variableCount: 4,
+        covarianceStructureCount: 4,
+        targetVariable: 3,
+        neighborCount: 1,
+        means: fixture.means,
+        parameters: packed.view
+      })
+    );
     const fractionalCode = fixture.legacyParameters.slice();
     fractionalCode[4] = 0.5;
     const overflowingSill = fixture.legacyParameters.slice();
@@ -332,7 +364,9 @@ it('flags a solvable system below the GPU pivot-ratio floor', async () => {
   expect(result['predictionWeights']).toEqual(Float32Array.of(0, 0));
 });
 
-it.each([32, 0])('consumes a live extended fit through named operations with a %i-sweep budget', async maximumIterations => {
+it.each([
+  32, 0
+])('consumes a live extended fit through named operations with a %i-sweep budget', async maximumIterations => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = getCokrigingFitFixture();
@@ -366,7 +400,12 @@ it.each([32, 0])('consumes a live extended fit through named operations with a %
       pairCounts: {format: 'uint32', values: fixture.pairCounts},
       models: {
         format: 'float32',
-        values: getGPUCoregionalizationFitParameterValues(fixture.structures, 1e-5, undefined, 'extended')
+        values: getGPUCoregionalizationFitParameterValues(
+          fixture.structures,
+          1e-5,
+          undefined,
+          'extended'
+        )
       }
     },
     operations: [
@@ -378,15 +417,25 @@ it.each([32, 0])('consumes a live extended fit through named operations with a %
         coregionalizationFit: fit
       })
     ],
-    outputs: ['fitValidity', 'fitConverged', 'fitLimit', 'prediction', 'predictionStatus', 'predictionWeights']
+    outputs: [
+      'fitValidity',
+      'fitConverged',
+      'fitLimit',
+      'prediction',
+      'predictionStatus',
+      'predictionWeights'
+    ]
   });
   expect(result['fitValidity']).toEqual(Uint32Array.of(1));
   expect(result['fitConverged']).toEqual(Uint32Array.of(Number(maximumIterations > 0)));
   expect(result['fitLimit']).toEqual(Uint32Array.of(Number(maximumIterations === 0)));
   if (maximumIterations > 0) {
     expectPrediction(
-      result['prediction'], result['predictionStatus'], result['predictionWeights'],
-      {...fixture, ordinary: true}, 3e-4
+      result['prediction'],
+      result['predictionStatus'],
+      result['predictionWeights'],
+      {...fixture, ordinary: true},
+      3e-4
     );
   } else {
     expect(result['predictionStatus']).toEqual(Uint32Array.of(1));
@@ -419,7 +468,8 @@ it('replays a six-variable, eight-structure fit with a new family and signed cro
   const staleMatrices = solveCokrigingOnCPU({
     ...changed,
     structures: changed.structures.map((structure, index) => ({
-      ...structure, matrix: initial.structures[index].matrix
+      ...structure,
+      matrix: initial.structures[index].matrix
     }))
   });
   const sphericalOnly = solveCokrigingOnCPU({
@@ -461,20 +511,22 @@ it('replays a six-variable, eight-structure fit with a new family and signed cro
       }
     });
     graph.add(fit);
-    graph.add(new GPULocalKriging({
-      ...ports,
-      layout: 'extended',
-      mode: 'co-kriging',
-      targetVariable,
-      means: initial.means,
-      neighborCount: 2,
-      supportCount: 2,
-      solver: 'tiled',
-      // CSR plus weights forces the tiled solver to pack observations and fit parameters together.
-      neighborhoods: input('neighbors', 'uint32', Uint32Array.of(1, 0)).view,
-      neighborhoodOffsets: input('neighbor-offsets', 'uint32', Uint32Array.of(0, 2)).view,
-      coregionalizationFit: fit.props
-    }));
+    graph.add(
+      new GPULocalKriging({
+        ...ports,
+        layout: 'extended',
+        mode: 'co-kriging',
+        targetVariable,
+        means: initial.means,
+        neighborCount: 2,
+        supportCount: 2,
+        solver: 'tiled',
+        // CSR plus weights forces the tiled solver to pack observations and fit parameters together.
+        neighborhoods: input('neighbors', 'uint32', Uint32Array.of(1, 0)).view,
+        neighborhoodOffsets: input('neighbor-offsets', 'uint32', Uint32Array.of(0, 2)).view,
+        coregionalizationFit: fit.props
+      })
+    );
     const compiled = graph.compile();
     try {
       for (const frame of [initial, undefined, changed]) {

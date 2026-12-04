@@ -32,6 +32,7 @@ import {
 } from './pointcloud-chunk-kernel-nodes';
 import type {PointCloudKernelProps} from './pointcloud-kernel-nodes';
 import {validatePointCloudGridParameters} from './pointcloud-grid-parameters';
+import {POINT_CLOUD_RASTER_CELL_WGSL} from './pointcloud-grid-index';
 import {
   getPointCloudCellSource,
   validatePointCloudGrid,
@@ -174,7 +175,8 @@ const GRID_FIELDS = [
   'cellSize',
   'width',
   'height',
-  'rowDirection'
+  'rowDirection',
+  'cellMembership'
 ] as const satisfies readonly (keyof PointCloudRasterGrid)[];
 const INTERPOLATION_FIELDS = [
   'method',
@@ -423,15 +425,9 @@ if(useScaledElevation){
       const minimumSupport = this.props.parameters
         ? 'readParameters(3u)'
         : `${interpolation.minimumSupport ?? 1}u`;
-      sample = `${
-        this.props.gridParameters
-          ? `let radiusSquared = ${radiusSquared};
-if (!(getScaledQuotient(sqrt(radiusSquared), readGridParameters(3u), 1.0, 0) <= ${GPU_POINT_CLOUD_MAXIMUM_IDW_REACH_CELLS}.0)) { writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_UNSUPPORTED_TERRAIN}u); return; }`
-          : ''
-      }
-${HEIGHT_INTERPOLATION_STATE_WGSL}
-let center=vec2i(floor(coordinate));var meanElevation=0.0;var totalWeight=0.0;var minimumSquaredDistance=3.402823e38;var support=0u;var exact=false;
-var lostPositiveWeight = false;
+      const idwSample = (scaled: boolean) => /* wgsl */ `
+${scaled ? `${HEIGHT_INTERPOLATION_STATE_WGSL}\nvar lostPositiveWeight = false;` : ''}
+let center=vec2i(${grid.cellMembership === 'exact' ? 'cell' : 'floor(coordinate)'});var meanElevation=0.0;var totalWeight=0.0;var minimumSquaredDistance=3.402823e38;var support=0u;var exact=false;
 for(var row=max(0,center.y-${reach});row<=min(${grid.height - 1},center.y+${reach});row++){
  for(var column=max(0,center.x-${reach});column<=min(${grid.width - 1},center.x+${reach});column++){
   let sampleIndex=u32(row)*${grid.width}u+u32(column);
@@ -440,33 +436,72 @@ for(var row=max(0,center.y-${reach});row<=min(${grid.height - 1},center.y+${reac
   let difference=(vec2f(f32(column),f32(row))+vec2f(0.5)-coordinate)*${this.props.gridParameters ? 'readGridParameters(3u)' : Math.fround(grid.cellSize)};
   let distanceSquared=dot(difference,difference);if(distanceSquared>${radiusSquared}){continue;}
   support++;if(distanceSquared==0.0){exact=true;elevation=terrainElevation;continue;}
+  ${
+    scaled
+      ? ''
+      : `if (abs(terrainElevation) > HALF_MAXIMUM_TERRAIN_ELEVATION) {
+    needsScaledElevation = true;
+    break;
+  }`
+  }
   // Normalize to the closest sample so near-centre queries cannot overflow inverse powers.
   if(distanceSquared<minimumSquaredDistance){
-   let rescaledWeight=totalWeight*pow(getScaledQuotient(distanceSquared,minimumSquaredDistance,1.0,0),${halfPower});
+   ${
+     scaled
+       ? `let rescaledWeight=totalWeight*pow(getScaledQuotient(distanceSquared,minimumSquaredDistance,1.0,0),${halfPower});
    lostPositiveWeight = lostPositiveWeight || (totalWeight > 0.0 && rescaledWeight == 0.0);
-   totalWeight=rescaledWeight;
+   totalWeight=rescaledWeight;`
+       : `totalWeight*=pow(getScaledQuotient(distanceSquared,minimumSquaredDistance,1.0,0),${halfPower});`
+   }
    minimumSquaredDistance=distanceSquared;
   }
   let weight=pow(getScaledQuotient(minimumSquaredDistance,distanceSquared,1.0,0),${halfPower});
   let combinedWeight=totalWeight+weight;
-  let combinedWeightWord = bitcast<u32>(combinedWeight);
+  ${
+    scaled
+      ? `let combinedWeightWord = bitcast<u32>(combinedWeight);
   let previousWeightWord = bitcast<u32>(totalWeight);
   let newWeightWord = bitcast<u32>(weight);
   lostPositiveWeight = lostPositiveWeight ||
     (newWeightWord != 0u && combinedWeightWord == previousWeightWord) ||
     (previousWeightWord != 0u && combinedWeightWord == newWeightWord);
-  ${getHeightInterpolationSampleSource('meanElevation')}
-  meanElevation=meanElevation*(totalWeight/combinedWeight)+interpolationElevation*(weight/combinedWeight);
+  ${getHeightInterpolationSampleSource('meanElevation')}`
+      : ''
+  }
+  meanElevation=meanElevation*(totalWeight/combinedWeight)+${scaled ? 'interpolationElevation' : 'terrainElevation'}*(weight/combinedWeight);
   totalWeight=combinedWeight;
- }}
+ }
+ ${scaled ? '' : 'if (needsScaledElevation) { break; }'}
+}
+${scaled ? '' : 'if (!needsScaledElevation) {'}
 let valid=exact||(support>=${minimumSupport}&&totalWeight>0.0);
 if(!valid){writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_UNSUPPORTED_TERRAIN}u);return;}
 if(!exact){
- if (useScaledElevation && lostPositiveWeight && minimumTerrainElevation != maximumTerrainElevation) {
+ ${
+   scaled
+     ? `if (useScaledElevation && lostPositiveWeight && minimumTerrainElevation != maximumTerrainElevation) {
    writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_PRECISION_LIMIT}u); return;
+ }`
+     : ''
  }
  elevation=meanElevation;
- if(useScaledElevation){elevation=restoreTerrainElevation(elevation, minimumTerrainElevation, maximumTerrainElevation);}
+ ${scaled ? 'if(useScaledElevation){elevation=restoreTerrainElevation(elevation, minimumTerrainElevation, maximumTerrainElevation);}' : ''}
+}
+${scaled ? '' : '}'}
+`;
+      sample = `${
+        this.props.gridParameters
+          ? `let radiusSquared = ${radiusSquared};
+if (!(getScaledQuotient(sqrt(radiusSquared), readGridParameters(3u), 1.0, 0) <= ${GPU_POINT_CLOUD_MAXIMUM_IDW_REACH_CELLS}.0)) { writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_UNSUPPORTED_TERRAIN}u); return; }`
+          : ''
+      }
+// Keep the ordinary weight calculation independent of the precision diagnostics.
+var needsScaledElevation = false;
+{
+ ${idwSample(false)}
+}
+if (needsScaledElevation) {
+ ${idwSample(true)}
 }`;
     }
     const kernelProps: PointCloudKernelProps = {
@@ -480,7 +515,10 @@ if(!exact){
         ...(this.props.gridParameters ? {gridParameters: this.props.gridParameters} : {})
       },
       outputs: {heights: getGraphViewChunks(heights)[0], status: getGraphViewChunks(status)[0]},
-      declarations: IS_FINITE_VALUE_WGSL + (interpolation ? HEIGHT_INTERPOLATION_WGSL : ''),
+      declarations:
+        IS_FINITE_VALUE_WGSL +
+        (grid.cellMembership === 'exact' ? POINT_CLOUD_RASTER_CELL_WGSL : '') +
+        (interpolation ? HEIGHT_INTERPOLATION_WGSL : ''),
       body: `let position = readPositions(index);
 ${getPointCloudCellSource(grid, 'position', Boolean(this.props.gridParameters))}
 writeHeights(index, 0.0);

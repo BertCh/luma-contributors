@@ -4,6 +4,9 @@
 
 import {SCALED_PLANAR_DISTANCE_WGSL} from '../../analysis-core/kernels/scaled-planar-distance-wgsl';
 
+// Emit both array sizes as literals because wgsl_reflect folds the unsigned product as f32.
+const INTERVAL_DIGITS = 32;
+
 /**
  * Dyadic arithmetic for the uncommon trajectory interval recovery path. Each number is a
  * signed range of base-65536 digits with a separate scale. Keeping 512 bits before projection
@@ -15,8 +18,8 @@ import {SCALED_PLANAR_DISTANCE_WGSL} from '../../analysis-core/kernels/scaled-pl
  */
 export const TRAJECTORY_INTERVAL_ARITHMETIC_WGSL = /* wgsl */ `
 ${SCALED_PLANAR_DISTANCE_WGSL}
-const INTERVAL_DIGITS: u32 = 32u;
-const INTERVAL_SCRATCH_DIGITS: u32 = 2u * INTERVAL_DIGITS;
+const INTERVAL_DIGITS: u32 = ${INTERVAL_DIGITS}u;
+const INTERVAL_SCRATCH_DIGITS: u32 = ${2 * INTERVAL_DIGITS}u;
 alias IntervalDigits = array<u32, INTERVAL_DIGITS>;
 alias IntervalScratchDigits = array<u32, INTERVAL_SCRATCH_DIGITS>;
 struct IntervalNumber {

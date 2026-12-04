@@ -37,10 +37,7 @@ import {
   SEED_STREET_PATHS_DECLARATIONS,
   SEED_STREET_PATHS_WGSL
 } from './street-simplification-kernels';
-import {
-  CYCLE_STATE_WORD_COUNT,
-  PATH_STATE_WORD_COUNT
-} from './street-simplification-parameters';
+import {CYCLE_STATE_WORD_COUNT, PATH_STATE_WORD_COUNT} from './street-simplification-parameters';
 
 export const STREET_SIMPLIFICATION_OPERATION = 'GPUStreetSimplification';
 
@@ -390,7 +387,8 @@ function getJumpNodes<Parameters>(
   ];
   const copyFields = Array.from(
     {length: wordCount},
-    (_, word) => `state[stateOffset + base + ${word}u] = nextState[nextStateOffset + base + ${word}u];`
+    (_, word) =>
+      `state[stateOffset + base + ${word}u] = nextState[nextStateOffset + base + ${word}u];`
   ).join('\n  ');
   for (let iteration = 0; iteration < maximumIterations; iteration++) {
     nodes.push(

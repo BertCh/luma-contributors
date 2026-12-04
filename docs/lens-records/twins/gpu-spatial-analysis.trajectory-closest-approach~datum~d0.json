@@ -6,15 +6,15 @@
   "size": "full",
   "scenarioId": "gpu-spatial-analysis.trajectory-closest-approach",
   "viewId": "datum-receipt",
-  "caption": "Receipt of track pair 0. durations: 51.3089599609375. values read back from the GPU run. result: 6 quantities.",
-  "description": "Receipt of track pair 0. durations: 51.3089599609375. values read back from the GPU run. result: 6 quantities.",
-  "llms": "Receipt of track pair 0\n\n- durations: 51.3089599609375\n- result: 6 quantities\n\nProvenance: values read back from the GPU run.\nAdapter: apple (unknown).",
+  "caption": "Receipt of track pair 0. durations: 51.30900573730469. values read back from the GPU run. result: 6 quantities.",
+  "description": "Receipt of track pair 0. durations: 51.30900573730469. values read back from the GPU run. result: 6 quantities.",
+  "llms": "Receipt of track pair 0\n\n- durations: 51.30900573730469\n- result: 6 quantities\n\nProvenance: values read back from the GPU run.\nAdapter: apple (unknown).",
   "keyNumber": {
     "label": "durations",
-    "value": "51.3089599609375"
+    "value": "51.30900573730469"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-datum-receipt\"><h3>Receipt of track pair 0</h3><table class=\"lens-receipt\"><thead><tr><th scope=\"col\">stage</th><th scope=\"col\">quantity</th><th scope=\"col\">value</th><th scope=\"col\">iteration</th><th scope=\"col\">provenance</th></tr></thead><tbody data-stage=\"result\"><tr><th scope=\"rowgroup\" colspan=\"5\">result</th></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis-trajectory-closest-approach-snapshots-pairTracks-0\" title=\"lower track index of the pair; rows past the pair count are unused\">pairTracks</button></td><td>0</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis-trajectory-closest-approach-snapshots-pairPartners-0\" title=\"higher track index of the pair; rows past the pair count are unused\">pairPartners</button></td><td>5</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis-trajectory-closest-approach-snapshots-minimumDistances-0\" title=\"closest approach in m; rows past the pair count are unused\">minimumDistances</button></td><td>167.1641845703125</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis-trajectory-closest-approach-snapshots-closestTimes-0\" title=\"closest-approach time in s since the lower track&#39;s first fix; rows past the pair count are unused\">closestTimes</button></td><td>90.9726333618164</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis-trajectory-closest-approach-snapshots-firstTimes-0\" title=\"first time within 200 m in s since the lower track&#39;s first fix; rows past the pair count are unused\">firstTimes</button></td><td>69</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis-trajectory-closest-approach-snapshots-durations-0\" title=\"time within 200 m in s; rows past the pair count are unused\">durations</button></td><td>51.3089599609375</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr></tbody></table><p>no neighbourhood declared by the domain pack</p><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-datum-receipt\"><h3>Receipt of track pair 0</h3><table class=\"lens-receipt\"><thead><tr><th scope=\"col\">stage</th><th scope=\"col\">quantity</th><th scope=\"col\">value</th><th scope=\"col\">iteration</th><th scope=\"col\">provenance</th></tr></thead><tbody data-stage=\"result\"><tr><th scope=\"rowgroup\" colspan=\"5\">result</th></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis-trajectory-closest-approach-snapshots-pairTracks-0\" title=\"lower track index of the pair; rows past the pair count are unused\">pairTracks</button></td><td>0</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis-trajectory-closest-approach-snapshots-pairPartners-0\" title=\"higher track index of the pair; rows past the pair count are unused\">pairPartners</button></td><td>5</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis-trajectory-closest-approach-snapshots-minimumDistances-0\" title=\"closest approach in m; rows past the pair count are unused\">minimumDistances</button></td><td>167.16357421875</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis-trajectory-closest-approach-snapshots-closestTimes-0\" title=\"closest-approach time in s since the lower track&#39;s first fix; rows past the pair count are unused\">closestTimes</button></td><td>90.97240447998047</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis-trajectory-closest-approach-snapshots-firstTimes-0\" title=\"first time within 200 m in s since the lower track&#39;s first fix; rows past the pair count are unused\">firstTimes</button></td><td>69</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis-trajectory-closest-approach-snapshots-durations-0\" title=\"time within 200 m in s; rows past the pair count are unused\">durations</button></td><td>51.30900573730469</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr></tbody></table><p>no neighbourhood declared by the domain pack</p><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -44,14 +44,14 @@
       [
         "result",
         "minimumDistances",
-        "167.1641845703125",
+        "167.16357421875",
         "0",
         "readback"
       ],
       [
         "result",
         "closestTimes",
-        "90.9726333618164",
+        "90.97240447998047",
         "0",
         "readback"
       ],
@@ -65,7 +65,7 @@
       [
         "result",
         "durations",
-        "51.3089599609375",
+        "51.30900573730469",
         "0",
         "readback"
       ]
@@ -94,12 +94,12 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-02T09:41:01.423Z",
-    "runId": "run-39239a44",
+    "date": "2026-12-04T05:15:48.795Z",
+    "runId": "run-09ff260e",
     "observerEffects": []
   },
   "state": {
-    "runId": "run-39239a44",
+    "runId": "run-09ff260e",
     "rung": "datum",
     "bindings": {
       "entity": 0

@@ -13,6 +13,9 @@ import {
   addPeriodComparisonRecipe,
   addPointsInPolygonsChoroplethRecipe,
   addRateClusterMapRecipe,
+  addShorelineChangeRecipe,
+  GPU_SHORELINE_CHANGE_MAXIMUM_DATE_COUNT,
+  GPU_SHORELINE_CHANGE_PARAMETER_LENGTH,
   addSpaceTimeHotSpotsRecipe,
   addSpatialRegressionRecipe,
   addStopValueCubeRecipe,
@@ -430,6 +433,57 @@ for (const mode of ['exact', 'jump-flood'] as const) {
 
 /** Kernel-audit cases for recipes. */
 export const RECIPES_CASES: KernelAuditCase[] = [
+  ...[
+    {name: '64 dates with multipart shorelines and all destinations', baselineLeafCapacity: 1},
+    {name: 'baseline BVH leaf capacity is not a power of two', baselineLeafCapacity: 3}
+  ].map(
+    ({name, baselineLeafCapacity}): KernelAuditCase => ({
+      exportName: 'addShorelineChangeRecipe',
+      name,
+      build({graph, view, declare}) {
+        const dateCount = GPU_SHORELINE_CHANGE_MAXIMUM_DATE_COUNT;
+        const partCount = 2 * dateCount;
+        const transectCount = 17;
+        const crossingCount = transectCount * dateCount;
+        declare(addShorelineChangeRecipe, graph, {
+          baseline: {positions: view('float32x2', 2), lineOffsets: view('uint32', 2)},
+          queryPositions: view('float32x2', transectCount),
+          transectIds: view('uint32', transectCount),
+          radius: view('float32', 1),
+          baselineLeafCapacity,
+          baselineCandidateCapacity: 2 * transectCount,
+          shorelines: {
+            positions: view('float32x2', 2 * partCount),
+            lineOffsets: view('uint32', partCount + 1),
+            featureOffsets: view('uint32', dateCount + 1)
+          },
+          dates: view('float32', dateCount),
+          positionalUncertainty: view('float32', dateCount),
+          pairCapacity: transectCount * partCount,
+          temporalContext: {
+            unit: 'second',
+            encoding: 'float32-relative',
+            epoch: 0n,
+            axis: {kind: 'irregular'}
+          },
+          parameters: view('float32', GPU_SHORELINE_CHANGE_PARAMETER_LENGTH),
+          output: {
+            transects: {
+              positions: view('float32x2', 2 * transectCount),
+              lineOffsets: view('uint32', transectCount + 1),
+              validity: view('uint32', transectCount)
+            },
+            distances: view('float32', crossingCount),
+            validity: view('uint32', crossingCount),
+            endpointRate: view('float32x4', transectCount),
+            regressionRate: view('float32x4', transectCount),
+            validCount: view('uint32', transectCount),
+            status: {complete: view('uint32', 1), requiredCandidateCount: view('uint32', 1)}
+          }
+        });
+      }
+    })
+  ),
   {
     exportName: 'addBuildingTessellationReferenceRecipe',
     name: 'named reference route with explicit overlay capacities',

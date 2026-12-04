@@ -5,20 +5,38 @@
 export const MISSING_NEIGHBOR = 0xffffffff;
 export const POINT_PATTERN_WALK_BOUNDS = [0, 0, 8, 4] as const;
 export const POINT_PATTERN_WALK_POSITIONS = Float32Array.of(
-  2, 0, // lower-ID tied neighbor in the next ring
-  0, 0, // higher-ID tied neighbor in the focus cell
-  1, 0, // focus of the tie
-  1, 0, // masked coincident point
-  8, 0, // maximum x, first coincident point
-  8, 4, // maximum x and y
-  9, 0, // outside the window
-  NaN, 0, // nonfinite
-  8, 0 // maximum x, second coincident point
+  2,
+  0, // lower-ID tied neighbor in the next ring
+  0,
+  0, // higher-ID tied neighbor in the focus cell
+  1,
+  0, // focus of the tie
+  1,
+  0, // masked coincident point
+  8,
+  0, // maximum x, first coincident point
+  8,
+  4, // maximum x and y
+  9,
+  0, // outside the window
+  NaN,
+  0, // nonfinite
+  8,
+  0 // maximum x, second coincident point
 );
 export const POINT_PATTERN_WALK_MASK = Uint32Array.of(1, 1, 1, 0, 7, 1, 1, 1, 1);
 export const POINT_PATTERN_OVERFLOW_BOUNDS = [-3e19, 0, 3e19, 1] as const;
 export const POINT_PATTERN_OVERFLOW_POSITIONS = Float32Array.of(
-  0, 0, 1, 0, 2e19, 0, 3e19, 0, -3e19, 0
+  0,
+  0,
+  1,
+  0,
+  2e19,
+  0,
+  3e19,
+  0,
+  -3e19,
+  0
 );
 
 /** Exhaustive reference in input-row order. No cell arithmetic enters the result. */
@@ -34,7 +52,10 @@ export function getPointPatternNeighborsByEnumeration(
     const y = positions[2 * row + 1];
     return (
       (mask === undefined || mask[row] !== 0) &&
-      x >= minimumX && x <= maximumX && y >= minimumY && y <= maximumY
+      x >= minimumX &&
+      x <= maximumX &&
+      y >= minimumY &&
+      y <= maximumY
     );
   });
   const neighborIds = rows.map(() => MISSING_NEIGHBOR);

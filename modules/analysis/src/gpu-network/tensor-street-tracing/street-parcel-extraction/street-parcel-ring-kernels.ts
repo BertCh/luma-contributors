@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {EXACT_GEOMETRY_WGSL, getExactRingWindingWGSL} from '../../../analysis-core/kernels/exact-geometry-wgsl';
+import {
+  EXACT_GEOMETRY_WGSL,
+  getExactRingWindingWGSL
+} from '../../../analysis-core/kernels/exact-geometry-wgsl';
 import {EXACT_ORIENTATION_WGSL} from '../../../analysis-core/kernels/exact-orientation-wgsl';
 
 export const STREET_PARCEL_RING_POSITION_WGSL = /* wgsl */ `

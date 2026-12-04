@@ -135,10 +135,7 @@ export class GPUS2CoveringMinimization implements GPUCommandNodeProducer {
       validateViewLength(id, name, status[field], 1);
     }
     const statusViews = Object.fromEntries(
-      S2_COVERING_MINIMIZATION_STATUS_FIELDS.map(field => [
-        `output.status.${field}`,
-        status[field]
-      ])
+      S2_COVERING_MINIMIZATION_STATUS_FIELDS.map(field => [`output.status.${field}`, status[field]])
     );
     const outputs = {
       'output.cells': maximumCellCount > 0 ? output.cells : undefined,

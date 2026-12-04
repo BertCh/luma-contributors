@@ -45,7 +45,10 @@ function fixture() {
     mask: view('uint32', 8),
     parameters: view('float32', 7),
     observationStatus: {complete: scalar()},
-    matches: {frameRows: view('uint32', 5), status: {count: scalar(), complete: scalar(), overflow: scalar()}},
+    matches: {
+      frameRows: view('uint32', 5),
+      status: {count: scalar(), complete: scalar(), overflow: scalar()}
+    },
     output: {
       ids: view('uint32', 3),
       poses: view('float32', 36),
@@ -75,15 +78,23 @@ it('chooses translation, survival loss and overlap loss and skips stationary or 
   expect(result.frameRows).toEqual([0, 3, 4, 6]);
   expect(result.matchValidity).toEqual([1, 1, 0, 1, 1, 1, 0, 0, 1]);
   expect(result.status).toEqual({
-    count: 4, requiredCount: 4, overflow: 0, invalidCount: 0, iterationCount: 8,
-    iterationLimitReached: 0, complete: 1, approximation: 1
+    count: 4,
+    requiredCount: 4,
+    overflow: 0,
+    invalidCount: 0,
+    iterationCount: 8,
+    iterationLimitReached: 0,
+    complete: 1,
+    approximation: 1
   });
   const disallowParallax = {...PARAMETERS, minimumParallax: 0.4};
   expect(referenceKeyframes(scene, {parameters: disallowParallax}).frameRows).toEqual([0, 4, 6]);
-  expect(referenceKeyframes(scene, {
-    parameters: {...PARAMETERS, minimumTrackSurvival: 0.5, minimumOverlap: 0.5},
-    budget: 5
-  }).frameRows).toEqual([0, 3]);
+  expect(
+    referenceKeyframes(scene, {
+      parameters: {...PARAMETERS, minimumTrackSurvival: 0.5, minimumOverlap: 0.5},
+      budget: 5
+    }).frameRows
+  ).toEqual([0, 3]);
 });
 
 it('keeps the chronological prefix under truncation and publishes zero on an empty budget', () => {
@@ -91,16 +102,28 @@ it('keeps the chronological prefix under truncation and publishes zero on an emp
   const short = referenceKeyframes(scene, {capacity: 2, budget: 7});
   expect(short.frameRows).toEqual([0, 3]);
   expect(short.poses).toEqual([
-    ...scene.poseWords.subarray(0, 12), ...scene.poseWords.subarray(36, 48)
+    ...scene.poseWords.subarray(0, 12),
+    ...scene.poseWords.subarray(36, 48)
   ]);
   expect(short.poses[1]).toBe(0x80000000);
   expect(short.matchValidity).toEqual([0, 0, 0, 1, 1, 0, 0, 0, 1]);
   expect(short.status).toMatchObject({
-    count: 2, requiredCount: 4, overflow: 1, iterationCount: 7, iterationLimitReached: 1, complete: 0
+    count: 2,
+    requiredCount: 4,
+    overflow: 1,
+    iterationCount: 7,
+    iterationLimitReached: 1,
+    complete: 0
   });
   expect(referenceKeyframes(scene, {budget: 0}).status).toEqual({
-    count: 0, requiredCount: 0, overflow: 0, invalidCount: 0, iterationCount: 0,
-    iterationLimitReached: 1, complete: 0, approximation: 0
+    count: 0,
+    requiredCount: 0,
+    overflow: 0,
+    invalidCount: 0,
+    iterationCount: 0,
+    iterationLimitReached: 1,
+    complete: 0,
+    approximation: 0
   });
 });
 
@@ -127,42 +150,64 @@ it('leaves supplied but uncertified matches and observations outside the complet
       status: {...certified.status, complete: 0}
     });
   }
-  expect(referenceKeyframes({...scene, matchFrameRows: new Uint32Array()}, {observationComplete: 1})
-    .status.complete).toBe(1);
+  expect(
+    referenceKeyframes({...scene, matchFrameRows: new Uint32Array()}, {observationComplete: 1})
+      .status.complete
+  ).toBe(1);
 });
 
 it('pins exact count thresholds and the positive quantized angular boundary', () => {
-  const survival = createKeyframeThresholdScene([[0, 1, 2], [0, 1]]);
+  const survival = createKeyframeThresholdScene([
+    [0, 1, 2],
+    [0, 1]
+  ]);
   const threshold = Math.fround(2 / 3);
   expect(threshold).toBe(0.6666666865348816);
-  expect(referenceKeyframes(survival, {
-    parameters: {...THRESHOLD_PARAMETERS, minimumTrackSurvival: threshold}
-  }).frameRows).toEqual([0, 1]);
-  const changedTracks = createKeyframeThresholdScene([[0, 1], [1, 2]]);
-  expect(referenceKeyframes(changedTracks, {
-    parameters: {...THRESHOLD_PARAMETERS, minimumOverlap: 0.5, minimumTrackSurvival: 0.5}
-  }).frameRows).toEqual([0, 1]);
-  expect(referenceKeyframes(changedTracks, {
-    parameters: {...THRESHOLD_PARAMETERS, minimumTrackSurvival: 0.5}
-  }).frameRows).toEqual([0]);
+  expect(
+    referenceKeyframes(survival, {
+      parameters: {...THRESHOLD_PARAMETERS, minimumTrackSurvival: threshold}
+    }).frameRows
+  ).toEqual([0, 1]);
+  const changedTracks = createKeyframeThresholdScene([
+    [0, 1],
+    [1, 2]
+  ]);
+  expect(
+    referenceKeyframes(changedTracks, {
+      parameters: {...THRESHOLD_PARAMETERS, minimumOverlap: 0.5, minimumTrackSurvival: 0.5}
+    }).frameRows
+  ).toEqual([0, 1]);
+  expect(
+    referenceKeyframes(changedTracks, {
+      parameters: {...THRESHOLD_PARAMETERS, minimumTrackSurvival: 0.5}
+    }).frameRows
+  ).toEqual([0]);
   const quarterTurn = createKeyframeThresholdScene([[0], [0]], 'quarter-turn');
-  expect(referenceKeyframes(quarterTurn, {
-    parameters: {...THRESHOLD_PARAMETERS, minimumParallax: QUARTER_TURN_PARALLAX}
-  }).frameRows).toEqual([0, 1]);
-  expect(referenceKeyframes(quarterTurn, {
-    parameters: {...THRESHOLD_PARAMETERS, minimumParallax: QUARTER_TURN_PARALLAX + 2 ** -20}
-  }).frameRows).toEqual([0]);
+  expect(
+    referenceKeyframes(quarterTurn, {
+      parameters: {...THRESHOLD_PARAMETERS, minimumParallax: QUARTER_TURN_PARALLAX}
+    }).frameRows
+  ).toEqual([0, 1]);
+  expect(
+    referenceKeyframes(quarterTurn, {
+      parameters: {...THRESHOLD_PARAMETERS, minimumParallax: QUARTER_TURN_PARALLAX + 2 ** -20}
+    }).frameRows
+  ).toEqual([0]);
 });
 
 it('gives identical rays zero angle and excludes pixels outside the documented range', () => {
   const translation = createKeyframeThresholdScene([[0], [0]], 'along-ray');
-  expect(referenceKeyframes(translation, {parameters: THRESHOLD_PARAMETERS}).frameRows).toEqual([0]);
+  expect(referenceKeyframes(translation, {parameters: THRESHOLD_PARAMETERS}).frameRows).toEqual([
+    0
+  ]);
   const extreme = createKeyframeThresholdScene([[0], [0]]);
   extreme.positions[2] = 1e38;
-  expect(referenceKeyframes(extreme, {
-    ...CERTIFIED_INPUTS,
-    parameters: {...THRESHOLD_PARAMETERS, focalLengthX: 1e-6}
-  }).status).toMatchObject({invalidCount: 1, complete: 0});
+  expect(
+    referenceKeyframes(extreme, {
+      ...CERTIFIED_INPUTS,
+      parameters: {...THRESHOLD_PARAMETERS, focalLengthX: 1e-6}
+    }).status
+  ).toMatchObject({invalidCount: 1, complete: 0});
 });
 
 it.each([
@@ -174,16 +219,25 @@ it.each([
   ['minimumParallax', Math.PI + 0.01],
   ['minimumTrackSurvival', 1.01]
 ] as const)('checks the calibration or threshold bound for %s', (field, value) => {
-  expect(() => getGPUKeyframeSelectionParameterValues({...PARAMETERS, [field]: value}))
-    .toThrow(new RegExp(`^keyframe-selection ${field}.*\\[`));
+  expect(() => getGPUKeyframeSelectionParameterValues({...PARAMETERS, [field]: value})).toThrow(
+    new RegExp(`^keyframe-selection ${field}.*\\[`)
+  );
 });
 
 it('packs intrinsics before the three thresholds', () => {
   expect(Array.from(getGPUKeyframeSelectionParameterValues(PARAMETERS))).toEqual([
-    8, 12, 20, 24, Math.fround(0.45), Math.fround(0.1), 0.75
+    8,
+    12,
+    20,
+    24,
+    Math.fround(0.45),
+    Math.fround(0.1),
+    0.75
   ]);
   const edges = getGPUKeyframeSelectionParameterValues({
-    ...PARAMETERS, focalLengthX: 1e-6, minimumParallax: Math.PI
+    ...PARAMETERS,
+    focalLengthX: 1e-6,
+    minimumParallax: Math.PI
   });
   expect(edges[0]).toBe(Math.fround(1e-6));
   expect(edges[5]).toBe(Math.fround(Math.PI));
@@ -196,12 +250,16 @@ it.each([
   [{maximumIterations: 5}, /maximumIterations.*\[0, 4\]/],
   [{spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'none'}}, /spatialContext/],
   [{spatialContext: {coordinateSpace: 'planar', metric: 'native'}}, /spatialContext/],
-  [{spatialContext: {coordinateSpace: 'planar', metric: 'none', datum: 'EPSG:4326'}}, /spatialContext.*without a frame or datum/],
+  [
+    {spatialContext: {coordinateSpace: 'planar', metric: 'none', datum: 'EPSG:4326'}},
+    /spatialContext.*without a frame or datum/
+  ],
   [{matches: undefined}, /matches and output.matches must be supplied together/]
 ] as const)('refuses unsupported construction options %j', (patch, message) => {
   const {props} = fixture();
-  expect(() => new GPUKeyframeSelection({...props, ...patch}))
-    .toThrow(new RegExp(`^keyframe-node.*${message.source}`));
+  expect(() => new GPUKeyframeSelection({...props, ...patch})).toThrow(
+    new RegExp(`^keyframe-node.*${message.source}`)
+  );
 });
 
 it('checks required formats, lengths, optional scalar ports and storage usage', () => {
@@ -212,19 +270,39 @@ it('checks required formats, lengths, optional scalar ports and storage usage', 
     [{poses: view('uint32', 48) as unknown as GraphDataView<'float32'>}, /poses must be packed/],
     [{positions: view('float32', 15)}, /positions must have 16 rows/],
     [{mask: view('uint32', 7)}, /mask must have 8 rows/],
-    [{observationStatus: {complete: view('uint32', 2)}}, /observationStatus.complete must have 1 rows/],
+    [
+      {observationStatus: {complete: view('uint32', 2)}},
+      /observationStatus.complete must have 1 rows/
+    ],
     [{output: {...props.output, ids: view('uint32', 5)}}, /output.ids length.*\[1, 4\]/],
     [{output: {...props.output, poses: view('float32', 35)}}, /output.poses must have 36 rows/],
-    [{output: {...props.output, matches: {validity: matchValidity}}}, /output.matches.validity must have 5 rows/],
+    [
+      {output: {...props.output, matches: {validity: matchValidity}}},
+      /output.matches.validity must have 5 rows/
+    ],
     [{matches: {frameRows: view('uint32', 262_145)}}, /matches.frameRows length.*262144/],
-    [{matches: {frameRows: view('uint32', 5), status: {count: view('uint32', 3)}}}, /matches.status.count must have 1 rows/],
-    [{mask: graph.createDataView(graph.createTransientBuffer({
-      id: 'no-storage', byteLength: 32, usage: Buffer.COPY_DST
-    }), {format: 'uint32', length: 8})}, /mask buffer usage must include Buffer.STORAGE/]
+    [
+      {matches: {frameRows: view('uint32', 5), status: {count: view('uint32', 3)}}},
+      /matches.status.count must have 1 rows/
+    ],
+    [
+      {
+        mask: graph.createDataView(
+          graph.createTransientBuffer({
+            id: 'no-storage',
+            byteLength: 32,
+            usage: Buffer.COPY_DST
+          }),
+          {format: 'uint32', length: 8}
+        )
+      },
+      /mask buffer usage must include Buffer.STORAGE/
+    ]
   ];
   for (const [patch, message] of cases) {
-    expect(() => new GPUKeyframeSelection({...props, ...patch}))
-      .toThrow(new RegExp(`^keyframe-node.*${message.source}`));
+    expect(() => new GPUKeyframeSelection({...props, ...patch})).toThrow(
+      new RegExp(`^keyframe-node.*${message.source}`)
+    );
   }
 });
 
@@ -232,19 +310,33 @@ it('rejects unsupported status destinations, physical aliases and foreign graphs
   const {props, view} = fixture();
   const {output} = props;
   const status = {...output.status, converged: view('uint32', 1)};
-  expect(() => new GPUKeyframeSelection({...props, output: {...output, status}}))
-    .toThrow(/^keyframe-node.*output.status.converged has no writer/);
-  expect(() => new GPUKeyframeSelection({
-    ...props, output: {...output, status: {...output.status, overflow: output.status.count}}
-  })).toThrow(/^keyframe-node.*output.status.(count|overflow).*overlap/);
-  expect(() => new GPUKeyframeSelection({
-    ...props, output: {...output, status: {...output.status, complete: props.observationStatus!.complete!}}
-  })).toThrow(/^keyframe-node.*outputs must not share buffers with inputs/);
+  expect(() => new GPUKeyframeSelection({...props, output: {...output, status}})).toThrow(
+    /^keyframe-node.*output.status.converged has no writer/
+  );
+  expect(
+    () =>
+      new GPUKeyframeSelection({
+        ...props,
+        output: {...output, status: {...output.status, overflow: output.status.count}}
+      })
+  ).toThrow(/^keyframe-node.*output.status.(count|overflow).*overlap/);
+  expect(
+    () =>
+      new GPUKeyframeSelection({
+        ...props,
+        output: {
+          ...output,
+          status: {...output.status, complete: props.observationStatus!.complete!}
+        }
+      })
+  ).toThrow(/^keyframe-node.*outputs must not share buffers with inputs/);
   const foreign = fixture();
-  expect(() => new GPUKeyframeSelection({...props, poses: foreign.props.poses}))
-    .toThrow(/^keyframe-node.*poses must belong to the parameters graph/);
-  expect(() => new GPUKeyframeSelection(props).getCommandNodes(foreign.graph))
-    .toThrow(/^keyframe-node.*views must belong to the target graph/);
+  expect(() => new GPUKeyframeSelection({...props, poses: foreign.props.poses})).toThrow(
+    /^keyframe-node.*poses must belong to the parameters graph/
+  );
+  expect(() => new GPUKeyframeSelection(props).getCommandNodes(foreign.graph)).toThrow(
+    /^keyframe-node.*views must belong to the target graph/
+  );
 });
 
 it('snapshots the schedule and nested destinations and declares bounded gated kernels', () => {
@@ -257,7 +349,10 @@ it('snapshots the schedule and nested destinations and declares bounded gated ke
   const nodes = producer.getCommandNodes(graph);
   expect(nodes.length).toBeLessThanOrEqual(producer.estimatedCommandNodeCount);
   const decisions = nodes.filter(node => /^keyframe-node-select-/.test(node.id));
-  expect(decisions.map(node => node.id)).toEqual(['keyframe-node-select-0', 'keyframe-node-select-1']);
+  expect(decisions.map(node => node.id)).toEqual([
+    'keyframe-node-select-0',
+    'keyframe-node-select-1'
+  ]);
   const gate = decisions[0]?.condition;
   if (gate?.source !== 'gpu') throw new Error('Missing keyframe round dispatch condition');
   expect(gate).toMatchObject({id: 'keyframe-node-dispatch-0', mode: 'indirect', byteOffset: 0});
@@ -273,21 +368,34 @@ it('snapshots the schedule and nested destinations and declares bounded gated ke
     ]) {
       const node = nodes.find(candidate => candidate.id === id);
       expect(node?.condition).toEqual(gate);
-      expect(node?.resources).toContainEqual(expect.objectContaining({
-        usage: 'indirect',
-        buffer: expect.objectContaining({buffer: gate.buffer})
-      }));
+      expect(node?.resources).toContainEqual(
+        expect.objectContaining({
+          usage: 'indirect',
+          buffer: expect.objectContaining({buffer: gate.buffer})
+        })
+      );
     }
   }
   const bearingGate = nodes.find(node => node.id === 'keyframe-node-prepare-bearings')?.condition;
-  expect(bearingGate).toMatchObject({id: 'keyframe-node-dispatch-1', buffer: gate.buffer, byteOffset: 12});
+  expect(bearingGate).toMatchObject({
+    id: 'keyframe-node-dispatch-1',
+    buffer: gate.buffer,
+    byteOffset: 12
+  });
   const sources = getParsedKernelSources(nodes);
-  expect(sources.constantsById.get('keyframe-node-prepare-bearings')).toMatchObject({BUDGET: 2, FRAME_COUNT: 4});
-  expect(sources.get('keyframe-node-compare-1')).toContain('guardedAtan2(length(cross(first, second))');
+  expect(sources.constantsById.get('keyframe-node-prepare-bearings')).toMatchObject({
+    BUDGET: 2,
+    FRAME_COUNT: 4
+  });
+  expect(sources.get('keyframe-node-compare-1')).toContain(
+    'guardedAtan2(length(cross(first, second))'
+  );
   expect(sources.get('keyframe-node-publish-keyframes')).toContain('= poses[posesOffset + index]');
   const compact: GPUCompactOutput = props.output;
   expect(compact.ids).toBe(props.output.ids);
-  expect(sources.get('keyframe-node-publish-keyframes')).toContain('retainedIds[retainedIdsOffset + rank]');
+  expect(sources.get('keyframe-node-publish-keyframes')).toContain(
+    'retainedIds[retainedIdsOffset + rank]'
+  );
 });
 
 it('preflights device binding limits for caller views and bearing scratch', () => {
@@ -300,11 +408,13 @@ it('preflights device binding limits for caller views and bearing scratch', () =
     mask: view('uint32', 256)
   });
   Object.assign(device.limits, {maxStorageBufferBindingSize: 128});
-  expect(() => ordinary.getCommandNodes(graph))
-    .toThrow(/^keyframe-node.*input and output storage bindings needs 192 bytes.*limit 128/);
+  expect(() => ordinary.getCommandNodes(graph)).toThrow(
+    /^keyframe-node.*input and output storage bindings needs 192 bytes.*limit 128/
+  );
   Object.assign(device.limits, {maxStorageBufferBindingSize: 3000});
-  expect(() => manyTracks.getCommandNodes(graph))
-    .toThrow(/^keyframe-node.*keyframe scratch storage bindings needs 4096 bytes.*limit 3000/);
+  expect(() => manyTracks.getCommandNodes(graph)).toThrow(
+    /^keyframe-node.*keyframe scratch storage bindings needs 4096 bytes.*limit 3000/
+  );
 });
 
 it.each([
@@ -318,8 +428,9 @@ it.each([
   const positiveBudget = new GPUKeyframeSelection(props);
   Object.assign(device.limits, {[limit]: available});
   const before = getAuditResourceCounts(context);
-  expect(() => positiveBudget.getCommandNodes(graph))
-    .toThrow(new RegExp(`^keyframe-node device\\.${limit} must be at least ${required}`));
+  expect(() => positiveBudget.getCommandNodes(graph)).toThrow(
+    new RegExp(`^keyframe-node device\\.${limit} must be at least ${required}`)
+  );
   expect(getAuditResourceCounts(context)).toEqual(before);
 
   const retry = new GPUKeyframeSelection({...props, maximumIterations: 0});

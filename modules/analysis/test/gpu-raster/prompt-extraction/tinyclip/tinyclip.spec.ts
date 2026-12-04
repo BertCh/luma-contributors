@@ -23,24 +23,42 @@ import {getGPUTinyCLIPSelectionParameterValues} from '../../../../src/raster-ana
 import {addTinyCLIPPromptExtractionRecipe} from '../../../../src/raster-analysis/prompt-extraction/tinyclip/tinyclip-prompt-extraction-recipe';
 import {TinyCLIPTokenizer} from '../../../../src/raster-analysis/prompt-extraction/tinyclip/tinyclip-tokenizer';
 import {requireTestDevice} from '../../../../src/testing/require-test-device';
-import {createInputBuffer, createOutputBuffer, readFloat32, readUint32, submitGraph} from '../../../utils/gpu-contributor-test-utils';
+import {
+  createInputBuffer,
+  createOutputBuffer,
+  readFloat32,
+  readUint32,
+  submitGraph
+} from '../../../utils/gpu-contributor-test-utils';
 import {createInstanceRecipeFixture} from '../../instance-segmentation/instance-segmentation-fixture';
 import {
-  makeMinimalTextFixture, makePromptSensitiveMobileSAMWeights, makeTinyCLIPEncoderFixture,
+  makeMinimalTextFixture,
+  makePromptSensitiveMobileSAMWeights,
+  makeTinyCLIPEncoderFixture,
   makeTinyCLIPSelectionOutput
 } from './tinyclip-fixture';
 import {
-  encodeTinyCLIPReference, selectTinyCLIPReference, TINYCLIP_TEST_MERGES,
-  TINYCLIP_TEST_VOCABULARY, TINYCLIP_TEST_EPSILON_PACKED
+  encodeTinyCLIPReference,
+  selectTinyCLIPReference,
+  TINYCLIP_TEST_MERGES,
+  TINYCLIP_TEST_VOCABULARY,
+  TINYCLIP_TEST_EPSILON_PACKED
 } from './tinyclip-oracle';
 
 function makeBuffers(device: Device, graph: GPUCommandGraph) {
   const buffers = new Map<string, Buffer>();
   function add<ValueFormat extends 'float32' | 'float32x4' | 'uint32'>(
-    name: string, format: ValueFormat, length: number, buffer: Buffer, byteOffset = 0
+    name: string,
+    format: ValueFormat,
+    length: number,
+    buffer: Buffer,
+    byteOffset = 0
   ): GraphDataView<ValueFormat> {
     buffers.set(name, buffer);
-    const handle = graph.importBuffer({id: name, byteLength: buffer.byteLength, usage: buffer.usage}, buffer);
+    const handle = graph.importBuffer(
+      {id: name, byteLength: buffer.byteLength, usage: buffer.usage},
+      buffer
+    );
     return graph.createDataView(handle, {format, length, byteOffset});
   }
   return {
@@ -49,12 +67,24 @@ function makeBuffers(device: Device, graph: GPUCommandGraph) {
     integers: (name: string, values: readonly number[]) =>
       add(name, 'uint32', values.length, createInputBuffer(device, Uint32Array.from(values))),
     boxes: (name: string, coordinates: readonly number[]) =>
-      add(name, 'float32x4', coordinates.length / 4,
-        createInputBuffer(device, Float32Array.of(123, ...coordinates)), 4),
+      add(
+        name,
+        'float32x4',
+        coordinates.length / 4,
+        createInputBuffer(device, Float32Array.of(123, ...coordinates)),
+        4
+      ),
     output<ValueFormat extends 'float32' | 'float32x4' | 'uint32'>(
-      name: string, format: ValueFormat, length: number
+      name: string,
+      format: ValueFormat,
+      length: number
     ) {
-      return add(name, format, length, createOutputBuffer(device, length * (format === 'float32x4' ? 4 : 1)));
+      return add(
+        name,
+        format,
+        length,
+        createOutputBuffer(device, length * (format === 'float32x4' ? 4 : 1))
+      );
     },
     writeFloat: (name: string, values: readonly number[], wordOffset = 0) =>
       buffers.get(name)!.write(Float32Array.from(values), wordOffset * 4),
@@ -90,8 +120,13 @@ it('matches independent two-head, two-block text and image references and rewrit
     const text = makeTinyCLIPEncoderFixture('text', 'text', buffers, buffers.output);
     const image = makeTinyCLIPEncoderFixture('image', 'image', buffers, buffers.output);
     const tokenizer = new TinyCLIPTokenizer({
-      contextLength: 4, vocabularySize: 9, startTokenId: 1, endTokenId: 2, paddingTokenId: 0,
-      vocabulary: TINYCLIP_TEST_VOCABULARY, merges: TINYCLIP_TEST_MERGES
+      contextLength: 4,
+      vocabularySize: 9,
+      startTokenId: 1,
+      endTokenId: 2,
+      paddingTokenId: 0,
+      vocabulary: TINYCLIP_TEST_VOCABULARY,
+      merges: TINYCLIP_TEST_MERGES
     });
     const prompt = tokenizer.tokenize('RED');
     buffers.writeUint('text-tokens', Array.from(prompt.tokenIds));
@@ -102,7 +137,8 @@ it('matches independent two-head, two-block text and image references and rewrit
     graph.add(imageEncoder);
     compiled = graph.compile();
     expect(compiled.preflight.nodes.length).toBeLessThanOrEqual(
-      textEncoder.estimatedCommandNodeCount + imageEncoder.estimatedCommandNodeCount);
+      textEncoder.estimatedCommandNodeCount + imageEncoder.estimatedCommandNodeCount
+    );
     submitGraph(device, compiled);
     const expectedText = encodeTinyCLIPReference('text');
     const expectedImage = encodeTinyCLIPReference('image');
@@ -146,21 +182,39 @@ it('scores and compacts stable IDs at an inclusive cutoff while propagating inco
   let compiled: ReturnType<typeof graph.compile> | undefined;
   try {
     const ids = [700, 42, 901, 5];
-    const rows = [[-1, 0], [0, 1], [1, 0], [1, 0]];
+    const rows = [
+      [-1, 0],
+      [0, 1],
+      [1, 0],
+      [1, 0]
+    ];
     const boxes = [1, 2, 3, 4, 10, 20, 30, 40, 15, 25, 35, 45, 99, 100, 131, 151];
     const output = makeTinyCLIPSelectionOutput(buffers.output, ids.length);
-    graph.add(new GPUTinyCLIPDetectionSelection({
-      embeddingWidth: 2, objectIds: buffers.integers('input-ids', ids),
-      imageEmbeddings: buffers.floats('crops', rows.flat()),
-      imageComplete: buffers.integers('crop-complete', [1, 1, 1, 1]),
-      text: {embedding: buffers.floats('query', [1, 0]), status: {complete: buffers.integers('query-complete', [1])}},
-      detections: {boxes: buffers.boxes('input-boxes', boxes),
-        status: {count: buffers.integers('input-count', [3]), requiredCount: buffers.integers('input-required', [3]),
-          candidateOverflow: buffers.integers('input-candidate-overflow', [0]),
-          complete: buffers.integers('input-complete', [1]), overflow: buffers.integers('input-overflow', [0]),
-          invalidCount: buffers.integers('input-invalid-count', [0])}},
-      parameters: buffers.floats('cutoff', [0]), output
-    }));
+    graph.add(
+      new GPUTinyCLIPDetectionSelection({
+        embeddingWidth: 2,
+        objectIds: buffers.integers('input-ids', ids),
+        imageEmbeddings: buffers.floats('crops', rows.flat()),
+        imageComplete: buffers.integers('crop-complete', [1, 1, 1, 1]),
+        text: {
+          embedding: buffers.floats('query', [1, 0]),
+          status: {complete: buffers.integers('query-complete', [1])}
+        },
+        detections: {
+          boxes: buffers.boxes('input-boxes', boxes),
+          status: {
+            count: buffers.integers('input-count', [3]),
+            requiredCount: buffers.integers('input-required', [3]),
+            candidateOverflow: buffers.integers('input-candidate-overflow', [0]),
+            complete: buffers.integers('input-complete', [1]),
+            overflow: buffers.integers('input-overflow', [0]),
+            invalidCount: buffers.integers('input-invalid-count', [0])
+          }
+        },
+        parameters: buffers.floats('cutoff', [0]),
+        output
+      })
+    );
     compiled = graph.compile();
     buffers.writeUint('selected-overflow', [0xdeadbeef]);
     submitGraph(device, compiled);
@@ -228,7 +282,10 @@ it('consumes the detector publication record and replays invalid detector and te
   let compiled: ReturnType<typeof graph.compile> | undefined;
   try {
     const grid = {
-      width: 384, height: 384, affine: [1, 0, 0, 0, 1, 0], pixelInterpretation: 'area'
+      width: 384,
+      height: 384,
+      affine: [1, 0, 0, 0, 1, 0],
+      pixelInterpretation: 'area'
     } as const;
     const detectorOutput: GPUImageObjectDetectionOutput = {
       boxes: buffers.output('detector-boxes', 'float32x4', 1),
@@ -243,29 +300,47 @@ it('consumes the detector publication record and replays invalid detector and te
         invalidCount: buffers.output('detector-invalid', 'uint32', 1)
       }
     };
-    const commands = new ObjectDetectionGraph(graph, 'publish-detector',
-      getImageObjectDetectionWeightLayout({classCount: 1}), []);
+    const commands = new ObjectDetectionGraph(
+      graph,
+      'publish-detector',
+      getImageObjectDetectionWeightLayout({classCount: 1}),
+      []
+    );
     const rawBoxes = buffers.floats('raw-boxes', [0.5, 0.5, 0.5, 0.5, 0.25, 0.25, 0.25, 0.25]);
-    publishObjectDetections(commands, {
-      topology: {inputSize: 384, queryCount: 2},
-      classCount: 1,
-      pointPixels: false,
-      parameters: buffers.floats('detector-parameters', Array.from(getGPUImageObjectDetectionParameterValues(grid, 0.5))),
-      output: detectorOutput
-    }, rawBoxes, buffers.floats('detector-logits', [4, -4]), buffers.integers('frame-invalid', [0]));
+    publishObjectDetections(
+      commands,
+      {
+        topology: {inputSize: 384, queryCount: 2},
+        classCount: 1,
+        pointPixels: false,
+        parameters: buffers.floats(
+          'detector-parameters',
+          Array.from(getGPUImageObjectDetectionParameterValues(grid, 0.5))
+        ),
+        output: detectorOutput
+      },
+      rawBoxes,
+      buffers.floats('detector-logits', [4, -4]),
+      buffers.integers('frame-invalid', [0])
+    );
     graph.add(commands.nodes);
     const output = makeTinyCLIPSelectionOutput(buffers.output, 1);
-    graph.add(new GPUTinyCLIPDetectionSelection({
-      embeddingWidth: 2,
-      text: {embedding: buffers.floats('text-query', [1, 0]), status: {complete: buffers.integers('query-complete', [1])}},
-      imageEmbeddings: buffers.floats('detector-crop', [1, 0]),
-      imageComplete: buffers.integers('crop-complete', [1]),
-      objectIds: detectorOutput.queryIds,
-      // An identity area affine makes the two coordinate representations identical.
-      detections: {...detectorOutput, pixelBoxes: detectorOutput.boxes},
-      parameters: buffers.floats('cutoff', [0.5]),
-      output
-    }));
+    graph.add(
+      new GPUTinyCLIPDetectionSelection({
+        embeddingWidth: 2,
+        text: {
+          embedding: buffers.floats('text-query', [1, 0]),
+          status: {complete: buffers.integers('query-complete', [1])}
+        },
+        imageEmbeddings: buffers.floats('detector-crop', [1, 0]),
+        imageComplete: buffers.integers('crop-complete', [1]),
+        objectIds: detectorOutput.queryIds,
+        // An identity area affine makes the two coordinate representations identical.
+        detections: {...detectorOutput, pixelBoxes: detectorOutput.boxes},
+        parameters: buffers.floats('cutoff', [0.5]),
+        output
+      })
+    );
     compiled = graph.compile();
     submitGraph(device, compiled);
     expect(await buffers.readUint('detector-invalid')).toEqual([0]);
@@ -317,7 +392,7 @@ it('uses an integer certificate for malformed width-one prompts and keeps the ne
     // The epsilon dominates terminal variance. The approximation is tested
     // with a relative tolerance appropriate to the complementary-erf polynomial.
     const density = Math.exp(-72) / Math.sqrt(2 * Math.PI);
-    const pooledMagnitude = density * (144 / 145) / (2 * Math.sqrt(TINYCLIP_TEST_EPSILON_PACKED));
+    const pooledMagnitude = (density * (144 / 145)) / (2 * Math.sqrt(TINYCLIP_TEST_EPSILON_PACKED));
     const [negative, positive] = await buffers.readFloat('tail-pooled');
     expect(Math.abs(negative / -pooledMagnitude - 1)).toBeLessThan(0.07);
     expect(Math.abs(positive / pooledMagnitude - 1)).toBeLessThan(0.07);
@@ -351,8 +426,13 @@ it('decodes tile-pixel boxes on a rotated, translated grid and moves the mask wh
     buffers.writeFloat('grounding-text-position', [0, 0, 0, 0, 1, -1, -1, 1]);
     buffers.writeFloat('grounding-text-projection', [1, 0, 0, 0]);
     const tokenizer = new TinyCLIPTokenizer({
-      contextLength: 4, vocabularySize: 9, startTokenId: 1, endTokenId: 2, paddingTokenId: 0,
-      vocabulary: TINYCLIP_TEST_VOCABULARY, merges: TINYCLIP_TEST_MERGES
+      contextLength: 4,
+      vocabularySize: 9,
+      startTokenId: 1,
+      endTokenId: 2,
+      paddingTokenId: 0,
+      vocabulary: TINYCLIP_TEST_VOCABULARY,
+      merges: TINYCLIP_TEST_MERGES
     });
     const selectText = (value: string) => {
       const prompt = tokenizer.tokenize(value);
@@ -377,7 +457,9 @@ it('decodes tile-pixel boxes on a rotated, translated grid and moves the mask wh
     baseline.setThresholds(0.5, 0.1);
     const groups = Object.entries(makePromptSensitiveMobileSAMWeights());
     const withPromptSensitiveDecoder = (
-      target: typeof fixture, storage: ReturnType<typeof makeBuffers>, detections: GPUTinyCLIPDetections
+      target: typeof fixture,
+      storage: ReturnType<typeof makeBuffers>,
+      detections: GPUTinyCLIPDetections
     ) => {
       const [explicit, detector] = target.props.tiles;
       return {
@@ -385,8 +467,12 @@ it('decodes tile-pixel boxes on a rotated, translated grid and moves the mask wh
         grid,
         localOrigin,
         tiles: [explicit, {...detector, detections}],
-        weights: Object.fromEntries(groups.map(([name, values]) =>
-          [name, storage.floats(`sensitive-${name}`, Array.from(values))]))
+        weights: Object.fromEntries(
+          groups.map(([name, values]) => [
+            name,
+            storage.floats(`sensitive-${name}`, Array.from(values))
+          ])
+        )
       };
     };
     const grounding = {
@@ -395,7 +481,10 @@ it('decodes tile-pixel boxes on a rotated, translated grid and moves the mask wh
       imageEmbeddings: buffers.floats('grounded-crops', [-1, 0, 1, 0]),
       imageComplete: buffers.integers('grounded-crops-complete', [1, 1]),
       objectIds: buffers.integers('object-ids', [91, 434]),
-      parameters: buffers.floats('grounding-cutoff', Array.from(getGPUTinyCLIPSelectionParameterValues(0.5))),
+      parameters: buffers.floats(
+        'grounding-cutoff',
+        Array.from(getGPUTinyCLIPSelectionParameterValues(0.5))
+      ),
       output: makeTinyCLIPSelectionOutput(buffers.output, 2)
     };
     const detectorInvalidCount = buffers.integers('grounded-invalid-count', [0]);
@@ -411,16 +500,24 @@ it('decodes tile-pixel boxes on a rotated, translated grid and moves the mask wh
     expect(result.status.stages[0].stage).toBe('text-selection-1');
     expect(result.outputs.selections[1]?.objectIds).toBe(grounding.output.objectIds);
     expect(result.promptTileOffsets).toEqual([0, 2, 4]);
-    addInstanceSegmentationRecipe(baseline.graph, withPromptSensitiveDecoder(baseline, baselineBuffers, {
-      ...baseline.props.tiles[1].detections, boxes: baselineBoxes
-    }));
+    addInstanceSegmentationRecipe(
+      baseline.graph,
+      withPromptSensitiveDecoder(baseline, baselineBuffers, {
+        ...baseline.props.tiles[1].detections,
+        boxes: baselineBoxes
+      })
+    );
     compiled = graph.compile();
     compiledBaseline = baseline.graph.compile();
     const slot = result.promptTileOffsets[1] + result.callerPromptCounts[1];
     const bottomLeft = 2 * props.grid.width + 2;
     const bottomRight = bottomLeft + 2;
     async function expectBox(
-      row: number, identity: number, coordinates: readonly number[], foreground: number, background: number
+      row: number,
+      identity: number,
+      coordinates: readonly number[],
+      foreground: number,
+      background: number
     ) {
       expect(await buffers.readUint('selected-count')).toEqual([1]);
       expect(await buffers.readUint('selected-rows', 1)).toEqual([row]);
@@ -428,8 +525,16 @@ it('decodes tile-pixel boxes on a rotated, translated grid and moves the mask wh
       expect(await buffers.readFloat('selected-boxes', 4)).toEqual(coordinates);
       expect(await buffers.readUint('selected-complete')).toEqual([1]);
       expect(await fixture.read('complete')).toEqual([1]);
-      for (const name of ['labels', 'lineage.instanceIds', 'lineage.scores', 'lineage.validity',
-        'lineage.ownership', 'polygons.status.count', 'polygons.polygonArea', 'complete']) {
+      for (const name of [
+        'labels',
+        'lineage.instanceIds',
+        'lineage.scores',
+        'lineage.validity',
+        'lineage.ownership',
+        'polygons.status.count',
+        'polygons.polygonArea',
+        'complete'
+      ]) {
         expect(await fixture.read(name)).toEqual(await baseline.read(name));
       }
       const labels = await fixture.read('labels');

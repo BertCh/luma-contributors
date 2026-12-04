@@ -65,7 +65,10 @@ test('Kepler plain-record recognition agrees with analysis for both realms', () 
   expect(isKeplerPlainRecord(Object.create(fakeRoot))).toBe(false);
 });
 
-test.each([false, true])('workflow readers keep their JSON bytes for foreign records (null prototypes: %s)', nullPrototype => {
+test.each([
+  false,
+  true
+])('workflow readers keep their JSON bytes for foreign records (null prototypes: %s)', nullPrototype => {
   const document = makeFixtureDocument();
   const clipboard = {
     schemaVersion: 1,
@@ -89,7 +92,9 @@ test.each([false, true])('workflow readers keep their JSON bytes for foreign rec
     steps: [{id: 'source', operationId: 'fixture-source', parameters: {}}]
   };
   const readDraft = (value: unknown) =>
-    serializeWorkflowDocument(parseWorkflowDraft(value, {registry: makeFixtureRegistry()}).document);
+    serializeWorkflowDocument(
+      parseWorkflowDraft(value, {registry: makeFixtureRegistry()}).document
+    );
   const readTemplate = (value: unknown) =>
     serializeWorkflowAnalysisTemplate(parseWorkflowAnalysisTemplate(value));
   for (const [read, value] of [
@@ -121,10 +126,9 @@ test('cross-realm workflow acceptance retains own data and plain array checks', 
   expect(() =>
     parseWorkflowDraft({title: 'Draft', steps: subclass}, {registry: makeFixtureRegistry()})
   ).toThrow(/arguments\.steps: must contain only own data items/);
-  const inherited = runInNewContext(
-    'Object.assign(Object.create({title: "Inherited"}), fields)',
-    {fields: {schemaVersion: 1, steps: [], inputs: []}}
-  );
+  const inherited = runInNewContext('Object.assign(Object.create({title: "Inherited"}), fields)', {
+    fields: {schemaVersion: 1, steps: [], inputs: []}
+  });
   expect(() => parseWorkflowDocument(inherited)).toThrow(/document\.title: inherited fields/);
   expect(() => parseWorkflowClipboard(inherited)).toThrow(/Clipboard: Expected an object/);
 });
@@ -137,26 +141,31 @@ test('workflow serialization retains the pre-change field order and optional fie
     schemaVersion: 1,
     settings: {autoRun: false, engine: 'cpu'},
     inputs: [],
-    steps: [{
-      id: 'scale',
-      operationId: 'fixture-scale',
-      position: {y: -2, x: 7},
-      label: 'Scale observations',
-      parameters: {factor: {value: 3, from: 'static'}},
-      inputs: {},
-      disabled: false,
-      display: ['data'],
-      onFallback: 'stop',
-      note: 'Keep these exact bytes'
-    }]
+    steps: [
+      {
+        id: 'scale',
+        operationId: 'fixture-scale',
+        position: {y: -2, x: 7},
+        label: 'Scale observations',
+        parameters: {factor: {value: 3, from: 'static'}},
+        inputs: {},
+        disabled: false,
+        display: ['data'],
+        onFallback: 'stop',
+        note: 'Keep these exact bytes'
+      }
+    ]
   };
-  const bytes = '{"schemaVersion":1,"id":"archive","title":"Archived workflow","description":"Nested settings",' +
+  const bytes =
+    '{"schemaVersion":1,"id":"archive","title":"Archived workflow","description":"Nested settings",' +
     '"inputs":[],"steps":[{"id":"scale","operationId":"fixture-scale","label":"Scale observations",' +
     '"inputs":{},"parameters":{"factor":{"from":"static","value":3}},"display":["data"],' +
     '"onFallback":"stop","position":{"x":7,"y":-2},"note":"Keep these exact bytes"}],' +
     '"settings":{"engine":"cpu","autoRun":false}}';
   expect(JSON.stringify(serializeWorkflowDocument(fixture))).toBe(bytes);
-  expect(JSON.stringify(serializeWorkflowDocument(parseWorkflowDocument(copyIntoRealm(fixture))))).toBe(bytes);
+  expect(
+    JSON.stringify(serializeWorkflowDocument(parseWorkflowDocument(copyIntoRealm(fixture))))
+  ).toBe(bytes);
 });
 
 test('a foreign root prototype cannot provide a required Group By, recipe or sandbox field', () => {
@@ -171,7 +180,9 @@ test('a foreign root prototype cannot provide a required Group By, recipe or san
       sandbox: {sources: [], selections: [], analyses: [], nativeConfig: {config: 2}}
     })
   `) as {groupBy: unknown; recipe: unknown; sandbox: unknown};
-  expect(() => parseKeplerGroupBySettings(foreign.groupBy)).toThrow('Group By requires all source rows');
+  expect(() => parseKeplerGroupBySettings(foreign.groupBy)).toThrow(
+    'Group By requires all source rows'
+  );
   expect(() => parseKeplerAnalysisRecipe(foreign.recipe)).toThrow('Unsupported recipe option');
   expect(() => parseKeplerSandboxState(foreign.sandbox)).toThrow('Unsupported sandbox version');
 });
@@ -193,7 +204,9 @@ test('Kepler own-field readers keep the original receiver of same-realm getters'
   const recipe = {
     schemaVersion: 1,
     algorithmVersion: 1,
-    get id() { return labels.get(this); },
+    get id() {
+      return labels.get(this);
+    },
     source: {datasetId: 'fixture', revision: 1},
     population: 'all',
     backendPolicy: 'require-gpu',
@@ -203,7 +216,9 @@ test('Kepler own-field readers keep the original receiver of same-realm getters'
   expect(parseKeplerAnalysisRecipe(recipe).id).toBe('scores');
 
   const config = {
-    get value() { return labels.get(this); }
+    get value() {
+      return labels.get(this);
+    }
   };
   labels.set(config, 'saved');
   const state = {schemaVersion: 1, sources: [], selections: [], analyses: [], nativeConfig: config};

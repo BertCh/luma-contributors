@@ -10,7 +10,11 @@ import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contribu
 import {getGPUImageHeightSurfaceControlParameterValues} from '../../../src/raster-analysis/image-height-surface/image-height-control-parameters';
 import {GPUImageHeightSurface} from '../../../src/raster-analysis/image-height-surface/gpu-image-height-surface';
 import {
-  createInputBuffer, createOutputBuffer, readFloat32, readUint32, submitGraph
+  createInputBuffer,
+  createOutputBuffer,
+  readFloat32,
+  readUint32,
+  submitGraph
 } from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
 import {
@@ -20,7 +24,10 @@ import {
   POOLED_CONTROL_CASE,
   UNEVEN_TILE_CONTROL_CASE
 } from './image-height-control-edge-fixtures';
-import {computePackedHeightControls, MISSING_HEIGHT_CONTROL} from './image-height-control-reference';
+import {
+  computePackedHeightControls,
+  MISSING_HEIGHT_CONTROL
+} from './image-height-control-reference';
 
 type EdgeCase = {
   name: string;
@@ -60,7 +67,7 @@ const cases: EdgeCase[] = [
   {
     name: 'a far-plane hit in the next cell',
     fixture: FAR_PLANE_CONTROL_CASE,
-    anchors: [0, 1, 1, 2, 2, 4],
+    anchors: [0, 1, 1, 2, 2, 4, ...new Array<number>(18).fill(MISSING_HEIGHT_CONTROL), 3, 25],
     unresolvedCount: 0,
     checkHeight: {cell: 1, height: 0},
     // One other anchor would be insufficient to fit if the explicit route rejected [0, 1].
@@ -74,7 +81,13 @@ const cases: EdgeCase[] = [
   }
 ];
 
-it.each(cases)('handles $name', async ({fixture, anchors, unresolvedCount, checkHeight, suppliedAnchors}) => {
+it.each(cases)('handles $name', async ({
+  fixture,
+  anchors,
+  unresolvedCount,
+  checkHeight,
+  suppliedAnchors
+}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const graph = new GPUCommandGraph(device, {id: 'height-control-edges'});
@@ -106,7 +119,10 @@ it.each(cases)('handles $name', async ({fixture, anchors, unresolvedCount, check
     const complete = download(1);
     const approximation = download(1);
     return {
-      heights, validity, complete, approximation,
+      heights,
+      validity,
+      complete,
+      approximation,
       views: {
         heights: importGraphBuffer(graph, `${name}-heights`, heights, 'float32'),
         validity: importGraphBuffer(graph, `${name}-validity`, validity, 'uint32'),
@@ -131,29 +147,45 @@ it.each(cases)('handles $name', async ({fixture, anchors, unresolvedCount, check
     const discovered = makeOutputs('discovered');
     const anchorBuffer = download(anchors.length);
     const unresolvedBuffer = download(1);
-    graph.add(new GPUImageHeightSurface({
-      ...common,
-      id: 'edge-discovery',
-      output: discovered.views,
-      groundControls: {
-        ...tileShape,
-        mask: importGraphBuffer(graph, 'eligibility', upload(inputs.mask), 'uint32'),
-        confidence: importGraphBuffer(graph, 'confidence', upload(inputs.confidence), 'float32'),
-        parameters: importGraphBuffer(graph, 'thresholds', upload(getGPUImageHeightSurfaceControlParameterValues()), 'float32'),
-        output: {
-          anchors: importGraphBuffer(graph, 'discovered-anchors', anchorBuffer, 'uint32x2'),
-          status: {unresolvedCount: importGraphBuffer(graph, 'unresolved', unresolvedBuffer, 'uint32')}
+    graph.add(
+      new GPUImageHeightSurface({
+        ...common,
+        id: 'edge-discovery',
+        output: discovered.views,
+        groundControls: {
+          ...tileShape,
+          mask: importGraphBuffer(graph, 'eligibility', upload(inputs.mask), 'uint32'),
+          confidence: importGraphBuffer(graph, 'confidence', upload(inputs.confidence), 'float32'),
+          parameters: importGraphBuffer(
+            graph,
+            'thresholds',
+            upload(getGPUImageHeightSurfaceControlParameterValues()),
+            'float32'
+          ),
+          output: {
+            anchors: importGraphBuffer(graph, 'discovered-anchors', anchorBuffer, 'uint32x2'),
+            status: {
+              unresolvedCount: importGraphBuffer(graph, 'unresolved', unresolvedBuffer, 'uint32')
+            }
+          }
         }
-      }
-    }));
+      })
+    );
     const supplied = suppliedAnchors ? makeOutputs('supplied') : undefined;
     if (supplied && suppliedAnchors) {
-      graph.add(new GPUImageHeightSurface({
-        ...common,
-        id: 'edge-supplied',
-        output: supplied.views,
-        anchors: importGraphBuffer(graph, 'supplied-anchors', upload(Uint32Array.from(suppliedAnchors)), 'uint32x2')
-      }));
+      graph.add(
+        new GPUImageHeightSurface({
+          ...common,
+          id: 'edge-supplied',
+          output: supplied.views,
+          anchors: importGraphBuffer(
+            graph,
+            'supplied-anchors',
+            upload(Uint32Array.from(suppliedAnchors)),
+            'uint32x2'
+          )
+        })
+      );
     }
     compiled = graph.compile();
     submitGraph(device, compiled);

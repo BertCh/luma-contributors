@@ -13,6 +13,7 @@ import {
 import {addDrainageNetworkRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {getGPUTerrainFlowParameterValues} from '@luma-contributors/analysis/gpu-terrain';
 import type {
+  CatalogGpuContext,
   CatalogOperationBinding,
   CatalogParameterValue,
   CatalogRunOutput
@@ -25,6 +26,12 @@ import {
   type CatalogRasterBand,
   type CatalogRasterInput
 } from '../../analysis/catalog-raster-input';
+import {
+  CURATED_DRAINAGE_TOPOLOGY_ID,
+  DRAINAGE_REACH_TOPOLOGY_TABLE_ID,
+  makeDrainageTopologyTable,
+  type DrainageTopologyEdge
+} from './drainage-reachability/drainage-topology-table';
 
 const BINDING_ID = 'curated-drainage-network';
 /** Bounds the cell polygon publication and its CPU serialization, as well as GPU scratch. */
@@ -80,30 +87,38 @@ export function prepareCuratedDrainageNetwork(
   inputs: Readonly<Record<string, CatalogDataInput>>,
   values: DrainageValues
 ) {
+  return prepareDrainageNetwork(inputs, values, BINDING_ID);
+}
+
+function prepareDrainageNetwork(
+  inputs: Readonly<Record<string, CatalogDataInput>>,
+  values: DrainageValues,
+  bindingId: string
+) {
   const elevation = inputs['elevation'];
-  validateRequirement(BINDING_ID, elevation?.type === 'raster', 'elevation must be a raster');
+  validateRequirement(bindingId, elevation?.type === 'raster', 'elevation must be a raster');
   const raster = elevation as CatalogRasterInput;
-  validateCatalogRasterInput(BINDING_ID, raster, MAXIMUM_DRAINAGE_CELLS);
+  validateCatalogRasterInput(bindingId, raster, MAXIMUM_DRAINAGE_CELLS);
   validateRequirement(
-    BINDING_ID,
+    bindingId,
     raster.crs === 'planar' && raster.cellSizeMode === 'uniform',
     'elevation.crs must be planar with uniform cell sizes and consistent linear units'
   );
   const {affine} = raster.grid;
   validateRequirement(
-    BINDING_ID,
+    bindingId,
     affine[1] === 0 && affine[3] === 0,
     'elevation.grid.affine must be axis aligned for the complete planar D8 domain'
   );
   const cellCount = raster.grid.width * raster.grid.height;
   const streamThreshold = values['streamThreshold'] ?? 3;
   validateRequirement(
-    BINDING_ID,
+    bindingId,
     typeof streamThreshold === 'number',
     'streamThreshold must be a number'
   );
   validateFiniteNumber(
-    BINDING_ID,
+    bindingId,
     'streamThreshold',
     streamThreshold as number,
     1,
@@ -111,13 +126,13 @@ export function prepareCuratedDrainageNetwork(
   );
   const readBound = (name: string, fallback: number, maximum: number, automatic = false) => {
     const value = values[name] ?? fallback;
-    validateRequirement(BINDING_ID, typeof value === 'number', `${name} must be an integer`);
-    validateCapacity(BINDING_ID, name, value as number, automatic ? 0 : 1, maximum);
+    validateRequirement(bindingId, typeof value === 'number', `${name} must be an integer`);
+    validateCapacity(bindingId, name, value as number, automatic ? 0 : 1, maximum);
     return automatic && value === 0 ? fallback : (value as number);
   };
   const readBoolean = (name: string) => {
     const value = values[name] ?? true;
-    validateRequirement(BINDING_ID, typeof value === 'boolean', `${name} must be boolean`);
+    validateRequirement(bindingId, typeof value === 'boolean', `${name} must be boolean`);
     return value as boolean;
   };
   return {
@@ -171,29 +186,38 @@ export type CuratedDrainageReadback = {
   }[];
 };
 
-/** Reject incomplete results before any geometry is published; include the stage status in the error. */
-export function publishCuratedDrainageNetwork(
+/** Both publications require a complete extraction, with named stage evidence on failure. */
+function validateDrainageReadback(
   prepared: ReturnType<typeof prepareCuratedDrainageNetwork>,
-  result: CuratedDrainageReadback
-): CatalogRunOutput {
+  result: Pick<CuratedDrainageReadback, 'stages' | 'reachCount' | 'vertexCount'>,
+  bindingId: string
+): void {
   const {stages} = result;
   const failedStages = stages.filter(
     stage =>
       stage.converged === 0 || (stage.overflow ?? 0) !== 0 || (stage.unresolvedCount ?? 0) !== 0
   );
   validateRequirement(
-    BINDING_ID,
+    bindingId,
     failedStages.length === 0,
     `recipe status must converge without overflow or unresolved paths; ${JSON.stringify(failedStages)}`
   );
-  validateCapacity(BINDING_ID, 'network.reachCount', result.reachCount, 0, prepared.reachCapacity);
+  validateCapacity(bindingId, 'network.reachCount', result.reachCount, 0, prepared.reachCapacity);
   validateCapacity(
-    BINDING_ID,
+    bindingId,
     'network.vertexCount',
     result.vertexCount,
     0,
     prepared.vertexCapacity
   );
+}
+
+export function publishCuratedDrainageNetwork(
+  prepared: ReturnType<typeof prepareCuratedDrainageNetwork>,
+  result: CuratedDrainageReadback
+): CatalogRunOutput {
+  validateDrainageReadback(prepared, result, BINDING_ID);
+  const {stages} = result;
   validateCapacity(BINDING_ID, 'summary.count', result.summaryCount, 0, prepared.cellCount);
   const {raster, cellCount} = prepared;
   const cells = makeCatalogTable(
@@ -478,160 +502,236 @@ export const CURATED_DRAINAGE_NETWORK_BINDING: CatalogOperationBinding = {
   ],
   limitation:
     'No tiled/global watershed stitching. Distances use declared planar units. Catchment polygons are individual cells, not dissolved basin boundaries.',
-  async runDataGpu(context, inputs, values) {
-    const prepared = prepareCuratedDrainageNetwork(inputs, values);
-    return withCatalogGpuSession(context.device, BINDING_ID, async session => {
-      const {raster, grid} = prepared;
-      const validity = session.input('validity', prepared.elevationBand.validity, 'uint32');
-      const uploadElevation = (): GPURasterBufferBand => {
-        const band = prepared.elevationBand;
-        // The original sentinel is already represented in validity. Forwarding a rounded
-        // sentinel would reject distinct valid Float64 samples that share a float32 value.
-        switch (band.format) {
-          case 'sint32':
-            return {
-              id: raster.id,
-              format: 'sint32',
-              validity,
-              storage: {kind: 'buffer', values: session.input('elevation', band.values, 'sint32')}
-            };
-          case 'uint32':
-            return {
-              id: raster.id,
-              format: 'uint32',
-              validity,
-              storage: {kind: 'buffer', values: session.input('elevation', band.values, 'uint32')}
-            };
-          case 'float32':
-            return {
-              id: raster.id,
-              format: 'float32',
-              validity,
-              storage: {kind: 'buffer', values: session.input('elevation', band.values, 'float32')}
-            };
-        }
-      };
-      const recipe = addDrainageNetworkRecipe(session.graph, {
-        flow: {
-          grid,
-          elevation: uploadElevation(),
-          parameters: session.input(
-            'parameters',
-            getGPUTerrainFlowParameterValues({streamThreshold: prepared.streamThreshold}, grid),
-            'float32'
-          ),
-          cellSizeMode: 'uniform',
-          fillDepressions: prepared.fillDepressions,
-          resolveFlats: prepared.resolveFlats,
-          maximumFillIterations: prepared.maximumFillIterations,
-          maximumFlatIterations: prepared.maximumFlatIterations,
-          maximumAccumulationIterations: prepared.maximumAccumulationIterations
-        },
-        maximumSteps: prepared.maximumSteps,
-        reachCapacity: prepared.reachCapacity,
-        vertexCapacity: prepared.vertexCapacity
-      });
-      const readbacks: (() => Promise<void>)[] = [];
-      function capture<Format extends 'uint32' | 'float32' | 'float32x2'>(
-        name: string,
-        source: GraphDataView<Format>
-      ) {
-        const output = session.output(name, source.format, source.length);
-        const components = source.format === 'float32x2' ? 2 : 1;
-        const format = source.format === 'uint32' ? 'uint32' : 'float32';
-        const sourceWords = session.graph.createDataView(source.buffer, {
-          format,
-          byteOffset: source.byteOffset,
-          length: source.length * components
-        });
-        const destinationWords = session.graph.createDataView(output.view.buffer, {
-          format,
-          byteOffset: output.view.byteOffset,
-          length: source.length * components
-        });
-        const type = source.format === 'uint32' ? 'u32' : 'f32';
-        session.graph.add(
-          createWGSLKernelNode(session.graph, {
-            id: `publish-${name}`,
-            operation: BINDING_ID,
-            invocationCount: source.length * components,
-            bindings: [
-              {name: 'source', view: sourceWords, type, access: 'read'},
-              {name: 'destination', view: destinationWords, type, access: 'read_write'}
-            ],
-            body: 'destination[destinationOffset + index] = source[sourceOffset + index];'
-          })
-        );
-        const captured = {values: new Float32Array(0) as Float32Array | Uint32Array};
-        readbacks.push(async () => {
-          captured.values =
-            source.format === 'uint32'
-              ? await session.readUint32(output)
-              : await session.readFloat32(output);
-        });
-        return captured;
-      }
-      const {outputs} = recipe;
-      const captured = {
-        flowDirections: capture('directions', outputs.flowDirections),
-        streams: capture('streams', outputs.streams),
-        accumulation: capture('accumulation', outputs.accumulation),
-        streamOrder: capture('order', outputs.streamOrder),
-        catchments: capture('catchments', outputs.catchments),
-        distance: capture('distance', outputs.distance.distance),
-        validity: capture('distance-validity', outputs.distance.validity),
-        terminalCells: capture('terminals', outputs.distance.terminalCells),
-        sourceCells: capture('sources', outputs.network.sourceCells),
-        targetCells: capture('targets', outputs.network.targetCells),
-        vertexOffsets: capture('offsets', outputs.network.vertexOffsets),
-        positions: capture('positions', outputs.network.positions),
-        lengths: capture('lengths', outputs.network.lengths),
-        reachCount: capture('reach-count', outputs.network.reachCount),
-        vertexCount: capture('vertex-count', outputs.network.vertexCount),
-        catchmentIds: capture('summary-ids', outputs.summary.catchmentIds),
-        cellCounts: capture('summary-counts', outputs.summary.cellCounts),
-        meanDownstreamDistance: capture(
-          'summary-distances',
-          outputs.summary.meanDownstreamDistance
-        ),
-        summaryCount: capture('summary-count', outputs.summary.count)
-      };
-      const stages = recipe.status.stages.map(({stage, status}) => ({
-        stage,
-        flags: Object.entries(status)
-          .filter(([name]) => ['converged', 'overflow', 'unresolvedCount'].includes(name))
-          .map(([name, view]) => ({
-            name,
-            captured: capture(`${stage}-${name}`, view as GraphDataView<'uint32'>)
-          }))
-      }));
-      session.run();
-      await Promise.all(readbacks.map(read => read()));
-      return publishCuratedDrainageNetwork(prepared, {
-        flowDirections: captured.flowDirections.values,
-        streams: captured.streams.values,
-        accumulation: captured.accumulation.values,
-        streamOrder: captured.streamOrder.values,
-        catchments: captured.catchments.values,
-        distance: captured.distance.values,
-        validity: captured.validity.values,
-        terminalCells: captured.terminalCells.values,
-        sourceCells: captured.sourceCells.values,
-        targetCells: captured.targetCells.values,
-        vertexOffsets: captured.vertexOffsets.values,
-        positions: captured.positions.values,
-        lengths: captured.lengths.values,
-        catchmentIds: captured.catchmentIds.values,
-        cellCounts: captured.cellCounts.values,
-        meanDownstreamDistance: captured.meanDownstreamDistance.values,
-        reachCount: captured.reachCount.values[0],
-        vertexCount: captured.vertexCount.values[0],
-        summaryCount: captured.summaryCount.values[0],
-        stages: stages.map(({stage, flags}) => ({
-          stage,
-          ...Object.fromEntries(flags.map(({name, captured: flag}) => [name, flag.values[0]]))
-        }))
-      });
-    });
-  }
+  runDataGpu: runCuratedDrainageNetwork
 };
+
+export const CURATED_DRAINAGE_TOPOLOGY_BINDING: CatalogOperationBinding = {
+  ...CURATED_DRAINAGE_NETWORK_BINDING,
+  id: CURATED_DRAINAGE_TOPOLOGY_ID,
+  title: 'Extract drainage reach topology',
+  summary:
+    'Extract directed stream reaches and identify the complete topology for downstream tracing.',
+  outputs: [
+    {
+      tableId: DRAINAGE_REACH_TOPOLOGY_TABLE_ID,
+      label: 'Reach topology',
+      geometry: 'none',
+      identityColumns: ['source_reach_id'],
+      maximumRows: MAXIMUM_DRAINAGE_CELLS + 1
+    }
+  ],
+  limitation:
+    'One complete planar D8 grid. The topology table includes a header with source and extraction evidence.',
+  runDataGpu: (context, inputs, values) => runCuratedDrainageNetwork(context, inputs, values, true)
+};
+
+async function runCuratedDrainageNetwork(
+  context: CatalogGpuContext,
+  inputs: Readonly<Record<string, CatalogDataInput>>,
+  values: DrainageValues,
+  topologyOnly = false
+): Promise<CatalogRunOutput> {
+  context.signal?.throwIfAborted();
+  const bindingId = topologyOnly ? CURATED_DRAINAGE_TOPOLOGY_ID : BINDING_ID;
+  const prepared = prepareDrainageNetwork(inputs, values, bindingId);
+  return withCatalogGpuSession(context.device, bindingId, async session => {
+    const {raster, grid} = prepared;
+    const validity = session.input('validity', prepared.elevationBand.validity, 'uint32');
+    const uploadElevation = (): GPURasterBufferBand => {
+      const band = prepared.elevationBand;
+      // The original sentinel is already represented in validity. Forwarding a rounded
+      // sentinel would reject distinct valid Float64 samples that share a float32 value.
+      switch (band.format) {
+        case 'sint32':
+          return {
+            id: raster.id,
+            format: 'sint32',
+            validity,
+            storage: {kind: 'buffer', values: session.input('elevation', band.values, 'sint32')}
+          };
+        case 'uint32':
+          return {
+            id: raster.id,
+            format: 'uint32',
+            validity,
+            storage: {kind: 'buffer', values: session.input('elevation', band.values, 'uint32')}
+          };
+        case 'float32':
+          return {
+            id: raster.id,
+            format: 'float32',
+            validity,
+            storage: {kind: 'buffer', values: session.input('elevation', band.values, 'float32')}
+          };
+      }
+    };
+    const recipe = addDrainageNetworkRecipe(session.graph, {
+      flow: {
+        grid,
+        elevation: uploadElevation(),
+        parameters: session.input(
+          'parameters',
+          getGPUTerrainFlowParameterValues({streamThreshold: prepared.streamThreshold}, grid),
+          'float32'
+        ),
+        cellSizeMode: 'uniform',
+        fillDepressions: prepared.fillDepressions,
+        resolveFlats: prepared.resolveFlats,
+        maximumFillIterations: prepared.maximumFillIterations,
+        maximumFlatIterations: prepared.maximumFlatIterations,
+        maximumAccumulationIterations: prepared.maximumAccumulationIterations
+      },
+      maximumSteps: prepared.maximumSteps,
+      reachCapacity: prepared.reachCapacity,
+      vertexCapacity: prepared.vertexCapacity
+    });
+    const readbacks: (() => Promise<void>)[] = [];
+    function capture<Format extends 'uint32' | 'float32' | 'float32x2'>(
+      name: string,
+      source: GraphDataView<Format>
+    ) {
+      const output = session.output(name, source.format, source.length);
+      const components = source.format === 'float32x2' ? 2 : 1;
+      const format = source.format === 'uint32' ? 'uint32' : 'float32';
+      const sourceWords = session.graph.createDataView(source.buffer, {
+        format,
+        byteOffset: source.byteOffset,
+        length: source.length * components
+      });
+      const destinationWords = session.graph.createDataView(output.view.buffer, {
+        format,
+        byteOffset: output.view.byteOffset,
+        length: source.length * components
+      });
+      const type = source.format === 'uint32' ? 'u32' : 'f32';
+      session.graph.add(
+        createWGSLKernelNode(session.graph, {
+          id: `publish-${name}`,
+          operation: bindingId,
+          invocationCount: source.length * components,
+          bindings: [
+            {name: 'source', view: sourceWords, type, access: 'read'},
+            {name: 'destination', view: destinationWords, type, access: 'read_write'}
+          ],
+          body: 'destination[destinationOffset + index] = source[sourceOffset + index];'
+        })
+      );
+      const captured = {values: new Float32Array(0) as Float32Array | Uint32Array};
+      readbacks.push(async () => {
+        captured.values =
+          source.format === 'uint32'
+            ? await session.readUint32(output)
+            : await session.readFloat32(output);
+      });
+      return captured;
+    }
+    const {outputs} = recipe;
+    const reaches = {
+      sourceCells: capture('sources', outputs.network.sourceCells),
+      targetCells: capture('targets', outputs.network.targetCells),
+      lengths: capture('lengths', outputs.network.lengths),
+      reachCount: capture('reach-count', outputs.network.reachCount),
+      vertexCount: capture('vertex-count', outputs.network.vertexCount)
+    };
+    const captured = topologyOnly
+      ? undefined
+      : {
+          flowDirections: capture('directions', outputs.flowDirections),
+          streams: capture('streams', outputs.streams),
+          accumulation: capture('accumulation', outputs.accumulation),
+          streamOrder: capture('order', outputs.streamOrder),
+          catchments: capture('catchments', outputs.catchments),
+          distance: capture('distance', outputs.distance.distance),
+          validity: capture('distance-validity', outputs.distance.validity),
+          terminalCells: capture('terminals', outputs.distance.terminalCells),
+          vertexOffsets: capture('offsets', outputs.network.vertexOffsets),
+          positions: capture('positions', outputs.network.positions),
+          catchmentIds: capture('summary-ids', outputs.summary.catchmentIds),
+          cellCounts: capture('summary-counts', outputs.summary.cellCounts),
+          meanDownstreamDistance: capture(
+            'summary-distances',
+            outputs.summary.meanDownstreamDistance
+          ),
+          summaryCount: capture('summary-count', outputs.summary.count)
+        };
+    const stages = recipe.status.stages.map(({stage, status}) => ({
+      stage,
+      flags: Object.entries(status)
+        .filter(([name]) => ['converged', 'overflow', 'unresolvedCount'].includes(name))
+        .map(([name, view]) => ({
+          name,
+          captured: capture(`${stage}-${name}`, view as GraphDataView<'uint32'>)
+        }))
+    }));
+    session.run(context.signal);
+    const pendingReadbacks = readbacks.map(read => read());
+    try {
+      await Promise.all(pendingReadbacks);
+    } finally {
+      await Promise.allSettled(pendingReadbacks);
+    }
+    context.signal?.throwIfAborted();
+    const networkReadback: Pick<
+      CuratedDrainageReadback,
+      'sourceCells' | 'targetCells' | 'lengths' | 'reachCount' | 'vertexCount' | 'stages'
+    > = {
+      sourceCells: reaches.sourceCells.values,
+      targetCells: reaches.targetCells.values,
+      lengths: reaches.lengths.values,
+      reachCount: reaches.reachCount.values[0],
+      vertexCount: reaches.vertexCount.values[0],
+      stages: stages.map(({stage, flags}) => ({
+        stage,
+        ...Object.fromEntries(flags.map(({name, captured: flag}) => [name, flag.values[0]]))
+      }))
+    };
+    if (!captured) {
+      validateDrainageReadback(prepared, networkReadback, bindingId);
+      const extraction = networkReadback.stages.find(stage => stage.stage === 'stream-network');
+      validateRequirement(
+        bindingId,
+        extraction?.overflow === 0 && extraction.unresolvedCount === 0,
+        'stream-network status must report zero overflow and zero unresolved cells'
+      );
+      const edges = Array.from(
+        {length: networkReadback.reachCount},
+        (_, reach): DrainageTopologyEdge => [
+          networkReadback.sourceCells[reach],
+          networkReadback.targetCells[reach],
+          networkReadback.lengths[reach]
+        ]
+      );
+      const table = makeDrainageTopologyTable(
+        {sourceId: raster.id, bandIndex: raster.band.index, cellCount: prepared.cellCount},
+        edges
+      );
+      return {
+        tables: [table],
+        diagnostics: [],
+        summary: {
+          reachCount: edges.length,
+          complete: 1,
+          recipeStatus: JSON.stringify(networkReadback.stages)
+        },
+        dispatchedContributors: CURATED_DRAINAGE_NETWORK_BINDING.gpuContributorNames
+      };
+    }
+    return publishCuratedDrainageNetwork(prepared, {
+      ...networkReadback,
+      flowDirections: captured.flowDirections.values,
+      streams: captured.streams.values,
+      accumulation: captured.accumulation.values,
+      streamOrder: captured.streamOrder.values,
+      catchments: captured.catchments.values,
+      distance: captured.distance.values,
+      validity: captured.validity.values,
+      terminalCells: captured.terminalCells.values,
+      vertexOffsets: captured.vertexOffsets.values,
+      positions: captured.positions.values,
+      catchmentIds: captured.catchmentIds.values,
+      cellCounts: captured.cellCounts.values,
+      meanDownstreamDistance: captured.meanDownstreamDistance.values,
+      summaryCount: captured.summaryCount.values[0]
+    });
+  });
+}

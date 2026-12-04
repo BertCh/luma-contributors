@@ -34,9 +34,10 @@ export function computeFlowSmoothingOracle(scene: FlowSmoothingScene) {
   const positions = Float32Array.from(scene.positions);
   const locationWeights = scene.locationWeights.map(Math.fround);
   const bandwidthRatio = Math.fround(scene.bandwidthRatio);
-  const sphereRadius = scene.sphereRadius === undefined ? undefined : Math.fround(scene.sphereRadius);
-  const flows = scene.flows.map(([origin, destination, weight]) =>
-    [origin, destination, Math.fround(weight)] as const
+  const sphereRadius =
+    scene.sphereRadius === undefined ? undefined : Math.fround(scene.sphereRadius);
+  const flows = scene.flows.map(
+    ([origin, destination, weight]) => [origin, destination, Math.fround(weight)] as const
   );
   const zoneCount = locationWeights.length;
   const radii = new Float64Array(zoneCount);
@@ -71,7 +72,8 @@ export function computeFlowSmoothingOracle(scene: FlowSmoothingScene) {
     radii[center] = radius;
     for (const {zone, distance} of row) {
       if (distance > radius * 1.000001) continue;
-      const weight = distance === 0 ? 1 : Math.exp(-0.5 * (distance / (radius * bandwidthRatio)) ** 2);
+      const weight =
+        distance === 0 ? 1 : Math.exp(-0.5 * (distance / (radius * bandwidthRatio)) ** 2);
       kernel[center * zoneCount + zone] = weight;
       totals[center] += weight;
     }
@@ -88,7 +90,8 @@ export function computeFlowSmoothingOracle(scene: FlowSmoothingScene) {
           numerator += originWeight * destinationWeight * flow;
         }
       }
-      smoothed[origin * zoneCount + destination] = numerator / (totals[origin] * totals[destination]);
+      smoothed[origin * zoneCount + destination] =
+        numerator / (totals[origin] * totals[destination]);
     }
   }
   return {radii, smoothed};
@@ -101,7 +104,14 @@ export function makeSparseFlowSmoothingScene(): FlowSmoothingScene {
   const positions = Array.from({length: 2 * TILED_FLOW_TEST_ZONE_COUNT}, (_, word) =>
     word % 2 === 0 ? 100 + 5 * word : 0
   );
-  for (const [zone, position] of [[0, 0], [63, 1], [64, -1], [254, -100], [256, -100], [1024, -100]]) {
+  for (const [zone, position] of [
+    [0, 0],
+    [63, 1],
+    [64, -1],
+    [254, -100],
+    [256, -100],
+    [1024, -100]
+  ]) {
     positions[2 * zone] = position;
   }
   const locationWeights = Array<number>(TILED_FLOW_TEST_ZONE_COUNT).fill(2);

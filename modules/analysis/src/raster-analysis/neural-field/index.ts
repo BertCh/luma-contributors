@@ -11,7 +11,8 @@ export type {
   GPURasterNeuralFieldFitProps,
   GPURasterNeuralFieldFittedModel,
   GPURasterNeuralFieldOutput,
-  GPURasterNeuralFieldProps
+  GPURasterNeuralFieldProps,
+  GPURasterNeuralFieldTemporalFitProps
 } from './gpu-raster-neural-field';
 export {
   getGPURasterNeuralFieldGridParameterValues,
@@ -19,6 +20,7 @@ export {
   getGPURasterNeuralFieldSphereGridParameterValues,
   initializeGPURasterNeuralField
 } from './neural-field-parameters';
+export type {GPURasterNeuralFieldFrames} from './neural-field-time-parameters';
 export type {
   GPURasterNeuralFieldCoordinateFrame,
   GPURasterNeuralFieldInitialization,

@@ -154,7 +154,13 @@ export class GPUSplatTrainingProjection implements GPUCommandNodeProducer {
         declarations: SPLAT_TRAINING_PROJECTION_WGSL,
         body: PROJECT_TRAINING_GAUSSIAN_BODY
       }),
-      ...createProjectionPublicationNodes(graph, id, PROJECTION_OPERATION, invalidRows, output.status)
+      ...createProjectionPublicationNodes(
+        graph,
+        id,
+        PROJECTION_OPERATION,
+        invalidRows,
+        output.status
+      )
     ];
   }
 }

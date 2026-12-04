@@ -6,6 +6,7 @@ import type {
   GPUCommandGraphNodePublication,
   GPUCommandGraphNodeWorkloadEstimate
 } from '@luma.gl/graph/gpu-graph';
+import type {GPUComputationByteAccounting} from './byte-ledger/index';
 
 /**
  * Schema of `GPUComputationRecord`: one recorded real execution of a luma computation, drawn by
@@ -616,6 +617,8 @@ export type GPUComputationMetrics = {
   encoding: GPUComputationEncodingFlags;
   /** Per-node measurements keyed by node id. */
   nodes: Readonly<Record<string, GPUComputationNodeMetrics>>;
+  /** Optional declared buffer storage and explicit transfer payload bytes. */
+  byteAccounting?: GPUComputationByteAccounting;
   /** Per-iteration or per-step counter series, such as `residual` by iteration. */
   series?: readonly GPUComputationSeries[];
 };
@@ -721,6 +724,10 @@ export type GPUComputationCaptureGeometry =
       crs?: string;
       /** Width and height in cells; values are row-major. */
       shape: readonly [number, number];
+      /** Same-frame uint32 scalar capture on the same cell keys. Zero means no data. */
+      validityCapture?: string;
+      /** Unit of the captured cell values. */
+      valueUnit?: string;
       coordinateModel?: 'geographic' | 'projected' | 'unknown';
       /** Cell size in coordinate units, when known (drawn as spatial support). */
       cellSize?: number;

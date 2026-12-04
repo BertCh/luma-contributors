@@ -86,8 +86,9 @@ test('resident selection refuses absent inputs, unsupported row counts, scale an
       /^splat-select-sphere scene\.metersPerUnit must be finite and greater than 0/
     );
   }
-  await expect(run({...scene, metersPerUnit: Number.MAX_VALUE}))
-    .rejects.toThrow(/^splat-select-sphere scene\.metersPerUnit must keep.*finite in meters/);
+  await expect(run({...scene, metersPerUnit: Number.MAX_VALUE})).rejects.toThrow(
+    /^splat-select-sphere scene\.metersPerUnit must keep.*finite in meters/
+  );
   await expect(run(scene, {...sphere, center: [0, 1]})).rejects.toThrow(
     /^splat-select-sphere sphere\.center must have exactly 3/
   );
@@ -227,16 +228,17 @@ test('scalar table decoding preserves planar declarations and leaves omitted one
   expect(Object.hasOwn(omitted.table, 'coordinateSystem')).toBe(false);
 });
 
-test.each(['EPSG:3857', 4326, null])(
-  'scalar table decoding refuses coordinateSystem %j',
-  coordinateSystem => {
-    const input = makeSplatFixtureTable();
-    const text = JSON.stringify({...input, table: {...input.table, coordinateSystem}});
-    expect(() => parseCatalogTableInput(text, MAXIMUM_CATALOG_SPLAT_ROWS)).toThrow(
-      "catalog-table-input table.coordinateSystem must be 'planar', 'EPSG:4326', or omitted"
-    );
-  }
-);
+test.each([
+  'EPSG:3857',
+  4326,
+  null
+])('scalar table decoding refuses coordinateSystem %j', coordinateSystem => {
+  const input = makeSplatFixtureTable();
+  const text = JSON.stringify({...input, table: {...input.table, coordinateSystem}});
+  expect(() => parseCatalogTableInput(text, MAXIMUM_CATALOG_SPLAT_ROWS)).toThrow(
+    "catalog-table-input table.coordinateSystem must be 'planar', 'EPSG:4326', or omitted"
+  );
+});
 
 test('zero-radius catalog queries reject a scene with a distinct subnormal centre', async () => {
   const centerOffset = Math.fround(2 ** -140);
@@ -275,9 +277,13 @@ test('table ingress names absent or malformed columns and will neither wrap nor 
   await expect(run({type: 'table', table: {...table, columns, columnTypes}})).rejects.toThrow(
     'splat-select-sphere scene.columns.rotation_w must be a numeric column with scene.rowCount values'
   );
-  await expect(run({type: 'table', table: {...table, columns: {...table.columns, x: [1]}}}))
-    .rejects.toThrow('splat-select-sphere table.columns.x length must equal table.rowCount');
-  for (const [name, value] of [['source_id', 0x100000000], ['mask', 0.5]] as const) {
+  await expect(
+    run({type: 'table', table: {...table, columns: {...table.columns, x: [1]}}})
+  ).rejects.toThrow('splat-select-sphere table.columns.x length must equal table.rowCount');
+  for (const [name, value] of [
+    ['source_id', 0x100000000],
+    ['mask', 0.5]
+  ] as const) {
     const values = [value, ...table.columns[name].slice(1)];
     await expect(
       run({type: 'table', table: {...table, columns: {...table.columns, [name]: values}}})

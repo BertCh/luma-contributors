@@ -6,9 +6,15 @@ import type {Buffer, Device} from '@luma.gl/core';
 import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
-import {GPURasterFireSpread, type GPURasterFireSpreadProps} from '../../../src/raster-analysis/fire-spread/gpu-raster-fire-spread';
 import {
-  createInputBuffer, createOutputBuffer, readUint32, submitGraph
+  GPURasterFireSpread,
+  type GPURasterFireSpreadProps
+} from '../../../src/raster-analysis/fire-spread/gpu-raster-fire-spread';
+import {
+  createInputBuffer,
+  createOutputBuffer,
+  readUint32,
+  submitGraph
 } from '../../utils/gpu-contributor-test-utils';
 
 export type FireWorldBuffers = {
@@ -28,7 +34,10 @@ export type FireWorldBuffers = {
 
 export function declareFireWorld(
   graph: GPUCommandGraph,
-  options: Pick<GPURasterFireSpreadProps, 'grid' | 'stencil' | 'maximumIterations' | 'dispatchMode' | 'frontierCapacity'>,
+  options: Pick<
+    GPURasterFireSpreadProps,
+    'grid' | 'stencil' | 'maximumIterations' | 'dispatchMode' | 'frontierCapacity'
+  >,
   buffers: FireWorldBuffers,
   shared: {headRate: Buffer; headRateValidity: Buffer; barrierMask?: Buffer}
 ) {
@@ -41,19 +50,42 @@ export function declareFireWorld(
     headRate: {
       id: 'rate',
       format: 'float32',
-      storage: {kind: 'buffer', values: importGraphBuffer(graph, 'rate', shared.headRate, 'float32', cellCount)},
-      validity: importGraphBuffer(graph, 'rate-validity', shared.headRateValidity, 'uint32', cellCount)
+      storage: {
+        kind: 'buffer',
+        values: importGraphBuffer(graph, 'rate', shared.headRate, 'float32', cellCount)
+      },
+      validity: importGraphBuffer(
+        graph,
+        'rate-validity',
+        shared.headRateValidity,
+        'uint32',
+        cellCount
+      )
     },
     parameters: importGraphBuffer(graph, 'parameters', buffers.parameters, 'float32', 6),
     ignitionMask: importGraphBuffer(graph, 'ignition', buffers.ignitionMask, 'uint32', cellCount),
-    barrierMask: shared.barrierMask && importGraphBuffer(graph, 'barriers', shared.barrierMask, 'uint32', cellCount),
+    barrierMask:
+      shared.barrierMask &&
+      importGraphBuffer(graph, 'barriers', shared.barrierMask, 'uint32', cellCount),
     output: {
       arrivalTime: importGraphBuffer(graph, 'arrival', output.arrivalTime, 'float32', cellCount),
-      spreadDirection: importGraphBuffer(graph, 'direction', output.spreadDirection, 'float32x2', cellCount),
+      spreadDirection: importGraphBuffer(
+        graph,
+        'direction',
+        output.spreadDirection,
+        'float32x2',
+        cellCount
+      ),
       status: {
         iterationCount: importGraphBuffer(graph, 'iterations', status.iterationCount, 'uint32', 1),
         converged: importGraphBuffer(graph, 'converged', status.converged, 'uint32', 1),
-        iterationLimitReached: importGraphBuffer(graph, 'limit', status.iterationLimitReached, 'uint32', 1),
+        iterationLimitReached: importGraphBuffer(
+          graph,
+          'limit',
+          status.iterationLimitReached,
+          'uint32',
+          1
+        ),
         candidateOverflow: importGraphBuffer(graph, 'loss', status.candidateOverflow, 'uint32', 1)
       }
     }
@@ -93,16 +125,29 @@ export function allocateFireOutput(allocate: (length: number) => Buffer, cellCou
 }
 
 export async function readFireWorld(output: FireWorldBuffers['output']) {
-  const [timeWords, directionWords, [iterationCount], [converged], [iterationLimitReached], [candidateOverflow]] =
-    await Promise.all([
-      readUint32(output.arrivalTime),
-      readUint32(output.spreadDirection),
-      readUint32(output.status.iterationCount),
-      readUint32(output.status.converged),
-      readUint32(output.status.iterationLimitReached),
-      readUint32(output.status.candidateOverflow)
-    ]);
-  return {timeWords, directionWords, iterationCount, converged, iterationLimitReached, candidateOverflow};
+  const [
+    timeWords,
+    directionWords,
+    [iterationCount],
+    [converged],
+    [iterationLimitReached],
+    [candidateOverflow]
+  ] = await Promise.all([
+    readUint32(output.arrivalTime),
+    readUint32(output.spreadDirection),
+    readUint32(output.status.iterationCount),
+    readUint32(output.status.converged),
+    readUint32(output.status.iterationLimitReached),
+    readUint32(output.status.candidateOverflow)
+  ]);
+  return {
+    timeWords,
+    directionWords,
+    iterationCount,
+    converged,
+    iterationLimitReached,
+    candidateOverflow
+  };
 }
 
 export function decodeFireWords(words: readonly number[]): number[] {
@@ -111,7 +156,10 @@ export function decodeFireWords(words: readonly number[]): number[] {
 
 export async function runSeparateFireWorld(
   device: Device,
-  props: Pick<GPURasterFireSpreadProps, 'stencil' | 'maximumIterations' | 'dispatchMode' | 'frontierCapacity'> & {grid: GPURasterMetadata},
+  props: Pick<
+    GPURasterFireSpreadProps,
+    'stencil' | 'maximumIterations' | 'dispatchMode' | 'frontierCapacity'
+  > & {grid: GPURasterMetadata},
   input: Pick<FireWorldBuffers, 'ignitionMask' | 'parameters'>,
   shared: Parameters<typeof declareFireWorld>[3]
 ) {

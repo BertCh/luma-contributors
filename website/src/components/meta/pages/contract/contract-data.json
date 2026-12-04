@@ -12,16 +12,16 @@
   },
   {
    "id": "root-file",
-   "files": 21,
-   "findings": 21
+   "files": 19,
+   "findings": 19
   },
   {
    "id": "single-invocation-data-loop",
-   "files": 47,
-   "findings": 65
+   "files": 41,
+   "findings": 55
   }
  ],
- "totalFindings": 104,
+ "totalFindings": 92,
  "ports": [
   {
    "name": "candidateOverflow",

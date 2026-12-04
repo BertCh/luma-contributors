@@ -1426,6 +1426,12 @@ function makeSqlFrame(
   const vectors: Record<string, GPUVector> = Object.create(null);
   const validity: Record<string, GPUVector<'uint32'>> = Object.create(null);
   const dictionaries: Record<string, readonly unknown[]> = Object.create(null);
+  for (const name of Object.keys(source.timeSpanColumns ?? {})) {
+    excluded.set(
+      name,
+      `Column "${name}" contains Arrow durations or intervals unsupported by GPU SQL`
+    );
+  }
   for (const [name, vector] of Object.entries(source.columns)) {
     if (!vector) continue;
     const columnValidity = getOwnMetadata(source.analytics.validity, name);

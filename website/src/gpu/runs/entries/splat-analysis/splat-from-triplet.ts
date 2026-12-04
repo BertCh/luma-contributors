@@ -104,7 +104,15 @@ export default defineOperationRun<Inputs, Outputs>({
 `
     });
     return {
-      outputs: {triangle, ellipse, displayCentre, segmentCount, normals, unresolvedCount, invalidCount},
+      outputs: {
+        triangle,
+        ellipse,
+        displayCentre,
+        segmentCount,
+        normals,
+        unresolvedCount,
+        invalidCount
+      },
       update(values) {
         const secondX = values['triplets.positions.2.x'];
         const secondY = values['triplets.positions.2.y'];
@@ -117,9 +125,18 @@ export default defineOperationRun<Inputs, Outputs>({
         const endpointY = centreY + scale * secondY;
         triangle.write(
           Float32Array.of(
-            centreX, centreY, firstX, firstY,
-            centreX, centreY, endpointX, endpointY,
-            firstX, firstY, endpointX, endpointY
+            centreX,
+            centreY,
+            firstX,
+            firstY,
+            centreX,
+            centreY,
+            endpointX,
+            endpointY,
+            firstX,
+            firstY,
+            endpointX,
+            endpointY
           )
         );
       }

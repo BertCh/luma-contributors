@@ -86,7 +86,11 @@ export function resolveSpatialSuperResolutionGrid(id: string, grid: GPURasterMet
     'pixelInterpretation',
     'coordinateReferenceSystem'
   ]);
-  validateRequirement(id, Array.isArray(fields.affine), 'grid.affine must contain six finite values');
+  validateRequirement(
+    id,
+    Array.isArray(fields.affine),
+    'grid.affine must contain six finite values'
+  );
   const sourceGrid = snapshotRasterGrid(fields);
   const sourceCellCount = validateRasterGrid(id, sourceGrid);
   validateRequirement(
@@ -117,7 +121,8 @@ export function resolveSpatialSuperResolutionGrid(id: string, grid: GPURasterMet
     originY
   ] as const);
   const determinant = columnX * rowY - rowX * columnY;
-  const refinedDeterminant = refinedAffine[0] * refinedAffine[4] - refinedAffine[1] * refinedAffine[3];
+  const refinedDeterminant =
+    refinedAffine[0] * refinedAffine[4] - refinedAffine[1] * refinedAffine[3];
   validateRequirement(
     id,
     Number.isFinite(determinant) &&

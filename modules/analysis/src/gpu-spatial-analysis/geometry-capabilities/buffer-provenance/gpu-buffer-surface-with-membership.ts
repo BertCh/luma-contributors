@@ -42,7 +42,11 @@ import {
 } from '../../spatial-join/spatial-predicate-capacity-plan';
 import {SPATIAL_RELATE_WORKGROUP_SIZE} from '../../spatial-join/spatial-relate-wgsl';
 import type {GPUPolygonOverlayMembership} from '../gpu-polygon-overlay-with-membership';
-import {captureBufferMembership, getBufferMembershipNodes, preflightBufferMembership} from './buffer-source-membership';
+import {
+  captureBufferMembership,
+  getBufferMembershipNodes,
+  preflightBufferMembership
+} from './buffer-source-membership';
 import {GPUIndependentBufferSurface} from './gpu-independent-buffer-surface';
 import {createBufferFeatureSlice, getBufferFeatureSliceNodes} from './buffer-feature-slice';
 import {
@@ -111,28 +115,50 @@ export class GPUBufferSurfaceWithMembership implements GPUCommandNodeProducer {
 
   constructor(inputProps: GPUBufferSurfaceWithMembershipProps) {
     const captured = captureConstructionFields(inputProps, [
-      'id', 'geometry', 'parameters', 'spatialContext', 'joinStyle', 'capStyle', 'quadSegments',
-      'vertexTolerance', 'capacity', 'output', 'spatialSort', 'leafCapacity', 'distances',
-      'dissolve', 'candidateCapacity'
+      'id',
+      'geometry',
+      'parameters',
+      'spatialContext',
+      'joinStyle',
+      'capStyle',
+      'quadSegments',
+      'vertexTolerance',
+      'capacity',
+      'output',
+      'spatialSort',
+      'leafCapacity',
+      'distances',
+      'dissolve',
+      'candidateCapacity'
     ]);
     const id = captured.id ?? 'buffer-surface-with-membership';
     this.id = id;
-    validateRequirement(id, captured.dissolve === undefined || typeof captured.dissolve === 'boolean',
-      'dissolve must be a boolean');
+    validateRequirement(
+      id,
+      captured.dissolve === undefined || typeof captured.dissolve === 'boolean',
+      'dissolve must be a boolean'
+    );
     this.dissolve = captured.dissolve ?? true;
     const outputFields = captureConstructionFields(captured.output, [
-      'geometry', 'status', 'boundary', 'featureSources', 'membership'
+      'geometry',
+      'status',
+      'boundary',
+      'featureSources',
+      'membership'
     ]);
-    validateRequirement(id,
+    validateRequirement(
+      id,
       (outputFields.geometry as {sourceIds?: unknown}).sourceIds === undefined,
-      'output.geometry.sourceIds is unsupported; use membership or featureSources');
+      'output.geometry.sourceIds is unsupported; use membership or featureSources'
+    );
     this.buffer = new GPUBufferSurface({...captured, id, output: outputFields});
     const props = this.buffer.props;
     const geometry = props.geometry;
     const output = props.output;
-    const sourceFeatureOffsets = geometry.kind === 'lines'
-      ? geometry.featureOffsets ?? geometry.lineOffsets
-      : geometry.featureOffsets;
+    const sourceFeatureOffsets =
+      geometry.kind === 'lines'
+        ? (geometry.featureOffsets ?? geometry.lineOffsets)
+        : geometry.featureOffsets;
     this.featureCount = sourceFeatureOffsets.length - 1;
     validateCapacity(id, 'geometry logical feature count', this.featureCount);
     for (const name of ['intersections', 'nodedSegments'] as const) {
@@ -141,24 +167,45 @@ export class GPUBufferSurfaceWithMembership implements GPUCommandNodeProducer {
     this.distances = captured.distances;
     if (this.distances !== undefined) {
       validateSinglePackedView(this.distances, ['float32'], `${id} distances`);
-      validateCapacity(id, 'distances.length', this.distances.length, this.featureCount, this.featureCount);
+      validateCapacity(
+        id,
+        'distances.length',
+        this.distances.length,
+        this.featureCount,
+        this.featureCount
+      );
     }
 
     validatePolygons(id, 'output.geometry', output.geometry);
     const ringCapacity = output.geometry.ringOffsets.length - 1;
     for (const name of ['featureOffsets', 'polygonOffsets'] as const) {
-      validateCapacity(id, `output.geometry.${name}.length`,
-        output.geometry[name].length, ringCapacity + 1, ringCapacity + 1);
+      validateCapacity(
+        id,
+        `output.geometry.${name}.length`,
+        output.geometry[name].length,
+        ringCapacity + 1,
+        ringCapacity + 1
+      );
     }
-    validateSinglePackedView(output.boundary.endpoints, ['float32x4'], `${id} output.boundary.endpoints`);
+    validateSinglePackedView(
+      output.boundary.endpoints,
+      ['float32x4'],
+      `${id} output.boundary.endpoints`
+    );
     for (const name of ['operandIds', 'sourceFeatureIds'] as const) {
       const view = output.boundary[name];
       validateSinglePackedView(view, ['uint32'], `${id} output.boundary.${name}`);
-      validateCapacity(id, `output.boundary.${name}.length`, view.length,
-        output.boundary.endpoints.length, output.boundary.endpoints.length);
+      validateCapacity(
+        id,
+        `output.boundary.${name}.length`,
+        view.length,
+        output.boundary.endpoints.length,
+        output.boundary.endpoints.length
+      );
     }
     for (const [path, status] of [
-      ['output.status', output.status], ['output.boundary.status', output.boundary.status]
+      ['output.status', output.status],
+      ['output.boundary.status', output.boundary.status]
     ] as const) {
       for (const name of ['count', 'overflow', 'candidateOverflow'] as const) {
         validateRequirement(id, Boolean(status[name]), `${path}.${name} is required`);
@@ -169,8 +216,11 @@ export class GPUBufferSurfaceWithMembership implements GPUCommandNodeProducer {
         validateCapacity(id, `${path}.${field}.length`, view.length, 1, 1);
       }
     }
-    validateRequirement(id, Boolean(output.boundary.status.requiredCount),
-      'output.boundary.status.requiredCount is required');
+    validateRequirement(
+      id,
+      Boolean(output.boundary.status.requiredCount),
+      'output.boundary.status.requiredCount is required'
+    );
 
     const membership = captureBufferMembership(id, outputFields.membership);
     this.output = Object.freeze({...output, membership});
@@ -193,82 +243,164 @@ export class GPUBufferSurfaceWithMembership implements GPUCommandNodeProducer {
       'output.boundary.operandIds': output.boundary.operandIds,
       'output.boundary.sourceFeatureIds': output.boundary.sourceFeatureIds,
       'output.boundary.sourceFeatureRows': output.boundary.sourceFeatureRows,
-      ...Object.fromEntries(Object.entries(output.status).map(([key, view]) => [`output.status.${key}`, view])),
-      ...Object.fromEntries(Object.entries(output.boundary.status).map(([key, view]) => [`output.boundary.status.${key}`, view])),
-      ...Object.fromEntries(Object.entries(output.featureSources ?? {}).map(([key, view]) => [`output.featureSources.${key}`, view]))
+      ...Object.fromEntries(
+        Object.entries(output.status).map(([key, view]) => [`output.status.${key}`, view])
+      ),
+      ...Object.fromEntries(
+        Object.entries(output.boundary.status).map(([key, view]) => [
+          `output.boundary.status.${key}`,
+          view
+        ])
+      ),
+      ...Object.fromEntries(
+        Object.entries(output.featureSources ?? {}).map(([key, view]) => [
+          `output.featureSources.${key}`,
+          view
+        ])
+      )
     };
     const membershipViews = {
       'output.membership.leftRows': membership.leftRows,
       'output.membership.rightRows': membership.rightRows,
-      ...Object.fromEntries(Object.entries(membership.status).map(([key, view]) => [`output.membership.status.${key}`, view]))
+      ...Object.fromEntries(
+        Object.entries(membership.status).map(([key, view]) => [
+          `output.membership.status.${key}`,
+          view
+        ])
+      )
     };
     this.outputViews = Object.freeze({...bufferViews, ...membershipViews});
     validateDisjointWritableViews(id, this.outputViews);
     validateGraphOutputsDisjointFromInputs(id, this.outputViews, this.inputViews);
     validateGraphOutputsDisjointFromInputs(id, membershipViews, bufferViews);
     if (output.boundary.sourceFeatureRows || geometry.sourceIds) {
-      validateWritableBuffersDisjointFromReadOnly(id, {
-        'output.boundary.sourceFeatureIds': output.boundary.sourceFeatureIds
-      }, {'output.boundary.status.count': output.boundary.status.count});
+      validateWritableBuffersDisjointFromReadOnly(
+        id,
+        {
+          'output.boundary.sourceFeatureIds': output.boundary.sourceFeatureIds
+        },
+        {'output.boundary.status.count': output.boundary.status.count}
+      );
     }
-    validateWritableBuffersDisjointFromReadOnly(id, {
-      'output.membership.count': membership.status.count,
-      'output.membership.complete': membership.status.complete,
-      'output.membership.overflow': membership.status.overflow
-    }, {
-      'output.membership.candidateOverflow': membership.status.candidateOverflow,
-      'output.membership.uncertainCount': membership.status.uncertainCount
-    });
-    validateWritableBuffersDisjointFromReadOnly(id, {
-      'output.membership.leftRows': membership.leftRows,
-      'output.membership.rightRows': membership.rightRows
-    }, {'output.membership.count': membership.status.count});
+    validateWritableBuffersDisjointFromReadOnly(
+      id,
+      {
+        'output.membership.count': membership.status.count,
+        'output.membership.complete': membership.status.complete,
+        'output.membership.overflow': membership.status.overflow
+      },
+      {
+        'output.membership.candidateOverflow': membership.status.candidateOverflow,
+        'output.membership.uncertainCount': membership.status.uncertainCount
+      }
+    );
+    validateWritableBuffersDisjointFromReadOnly(
+      id,
+      {
+        'output.membership.leftRows': membership.leftRows,
+        'output.membership.rightRows': membership.rightRows
+      },
+      {'output.membership.count': membership.status.count}
+    );
 
-    this.candidateCapacity = resolveSpatialPredicateCandidateCapacity(id, ringCapacity,
-      this.featureCount, captured.candidateCapacity);
+    this.candidateCapacity = resolveSpatialPredicateCandidateCapacity(
+      id,
+      ringCapacity,
+      this.featureCount,
+      captured.candidateCapacity
+    );
     const membershipPlan = getSpatialPredicateCandidatePagePlan(
-      (geometry.positions.buffer.graph as GPUCommandGraph).device, id, this.candidateCapacity, undefined,
-      false, false, SPATIAL_RELATE_WORKGROUP_SIZE
+      (geometry.positions.buffer.graph as GPUCommandGraph).device,
+      id,
+      this.candidateCapacity,
+      undefined,
+      false,
+      false,
+      SPATIAL_RELATE_WORKGROUP_SIZE
     );
     const independent = Boolean(this.distances) || !this.dissolve;
-    this.estimatedCommandNodeCount = membershipPlan.estimatedCommandNodeCount + PUBLICATION_COMMAND_NODE_ALLOWANCE +
+    this.estimatedCommandNodeCount =
+      membershipPlan.estimatedCommandNodeCount +
+      PUBLICATION_COMMAND_NODE_ALLOWANCE +
       (independent
         ? this.featureCount * BUFFER_COMMAND_NODE_ALLOWANCE +
           (this.dissolve ? OVERLAY_COMMAND_NODE_ALLOWANCE : 0)
         : BUFFER_COMMAND_NODE_ALLOWANCE);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     if (independent && this.dissolve) {
-      validateCapacity(id, 'intermediate ring capacity', ringCapacity * this.featureCount, 1, 0x7ffffffe);
-      validateCapacity(id, 'intermediate vertex capacity',
-        output.geometry.positions.length * this.featureCount, 0, 0x7fffffff);
+      validateCapacity(
+        id,
+        'intermediate ring capacity',
+        ringCapacity * this.featureCount,
+        1,
+        0x7ffffffe
+      );
+      validateCapacity(
+        id,
+        'intermediate vertex capacity',
+        output.geometry.positions.length * this.featureCount,
+        0,
+        0x7fffffff
+      );
     }
   }
 
-  getCommandNodes<Parameters>(graph: GPUCommandGraph<Parameters>): readonly GPUCommandNode<Parameters>[] {
+  getCommandNodes<Parameters>(
+    graph: GPUCommandGraph<Parameters>
+  ): readonly GPUCommandNode<Parameters>[] {
     const {id, output} = this;
     validateGraphViewsBelongToGraph(id, graph, [
-      ...Object.values(this.inputViews), ...Object.values(this.outputViews)
+      ...Object.values(this.inputViews),
+      ...Object.values(this.outputViews)
     ]);
     validateGraphChunkBindingRanges(graph, id, {...this.inputViews, ...this.outputViews});
     const membershipId = `${id}-membership`;
     const {geometry} = this.buffer.props;
     const spatialContext = this.buffer.spatialContext;
-    preflightBufferMembership(graph, membershipId, geometry, spatialContext, output, this.candidateCapacity);
+    preflightBufferMembership(
+      graph,
+      membershipId,
+      geometry,
+      spatialContext,
+      output,
+      this.candidateCapacity
+    );
     // Preflight uses caller pair views. Actual intermediate pairs have one additional lookahead row.
     const lookaheadBytes = (output.membership.leftRows.length + 1) * Uint32Array.BYTES_PER_ELEMENT;
-    validateGPUStorageBindingByteLength(graph.device, id, 'membership lookahead pair bytes', lookaheadBytes,
-      'reduce output.membership pair capacity');
-    validateCapacity(id, 'membership lookahead pair bytes', lookaheadBytes, 4, graph.device.limits.maxBufferSize);
-    const nodes = this.distances || !this.dissolve
-      ? this.getIndependentNodes(graph)
-      : this.buffer.getCommandNodes(graph);
+    validateGPUStorageBindingByteLength(
+      graph.device,
+      id,
+      'membership lookahead pair bytes',
+      lookaheadBytes,
+      'reduce output.membership pair capacity'
+    );
+    validateCapacity(
+      id,
+      'membership lookahead pair bytes',
+      lookaheadBytes,
+      4,
+      graph.device.limits.maxBufferSize
+    );
+    const nodes =
+      this.distances || !this.dissolve
+        ? this.getIndependentNodes(graph)
+        : this.buffer.getCommandNodes(graph);
     return [
       ...nodes,
-      ...getBufferMembershipNodes(graph, membershipId, geometry, spatialContext, output, this.candidateCapacity)
+      ...getBufferMembershipNodes(
+        graph,
+        membershipId,
+        geometry,
+        spatialContext,
+        output,
+        this.candidateCapacity
+      )
     ];
   }
 
-  private getIndependentNodes<Parameters>(graph: GPUCommandGraph<Parameters>): GPUCommandNode<Parameters>[] {
+  private getIndependentNodes<Parameters>(
+    graph: GPUCommandGraph<Parameters>
+  ): GPUCommandNode<Parameters>[] {
     const {id, output, dissolve, featureCount} = this;
     const props = this.buffer.props;
     const ringCapacity = output.geometry.ringOffsets.length - 1;
@@ -279,9 +411,20 @@ export class GPUBufferSurfaceWithMembership implements GPUCommandNodeProducer {
       ['grouped positions', (dissolve ? featureCount : 1) * vertexCapacity * 8],
       ['grouped offsets', ((dissolve ? featureCount : 1) * ringCapacity + 1) * 4]
     ] as const) {
-      validateGPUStorageBindingByteLength(graph.device, id, name, Math.max(4, byteLength),
-        'reduce capacities or split input features');
-      validateCapacity(id, `${name} byteLength`, Math.max(4, byteLength), 4, graph.device.limits.maxBufferSize);
+      validateGPUStorageBindingByteLength(
+        graph.device,
+        id,
+        name,
+        Math.max(4, byteLength),
+        'reduce capacities or split input features'
+      );
+      validateCapacity(
+        id,
+        `${name} byteLength`,
+        Math.max(4, byteLength),
+        4,
+        graph.device.limits.maxBufferSize
+      );
     }
     const overlayPlan = {
       id,
@@ -293,14 +436,21 @@ export class GPUBufferSurfaceWithMembership implements GPUCommandNodeProducer {
     };
     const {geometry} = props;
     const {rowsPerVertex, capStyle, quadSegments} = this.buffer;
-    const partCount = (geometry.kind === 'lines' ? geometry.lineOffsets : geometry.ringOffsets).length - 1;
+    const partCount =
+      (geometry.kind === 'lines' ? geometry.lineOffsets : geometry.ringOffsets).length - 1;
     const capRows = capStyle === 'round' ? 2 * quadSegments - 1 : capStyle === 'square' ? 2 : 0;
     planGPUPolygonOverlay(graph.device, {
       ...overlayPlan,
-      left: geometry.kind === 'lines'
-        ? {vertexCount: 2 * rowsPerVertex * geometry.positions.length + 2 * capRows * partCount,
-          ringCount: partCount}
-        : {vertexCount: (1 + 2 * rowsPerVertex) * geometry.positions.length, ringCount: 3 * partCount},
+      left:
+        geometry.kind === 'lines'
+          ? {
+              vertexCount: 2 * rowsPerVertex * geometry.positions.length + 2 * capRows * partCount,
+              ringCount: partCount
+            }
+          : {
+              vertexCount: (1 + 2 * rowsPerVertex) * geometry.positions.length,
+              ringCount: 3 * partCount
+            },
       output: {ringCapacity, vertexCapacity, boundaryCapacity: edgeCapacity}
     });
     if (dissolve) {
@@ -311,8 +461,13 @@ export class GPUBufferSurfaceWithMembership implements GPUCommandNodeProducer {
       });
     }
     const slice = createBufferFeatureSlice(graph, id, props.geometry);
-    const intermediate = createBufferFeatureOutput(graph, `${id}-independent`, ringCapacity, vertexCapacity,
-      edgeCapacity);
+    const intermediate = createBufferFeatureOutput(
+      graph,
+      `${id}-independent`,
+      ringCapacity,
+      vertexCapacity,
+      edgeCapacity
+    );
     const assembly = createBufferFeatureAssembly(graph, id, output, featureCount, dissolve);
     const nodes = [assembly.reset];
     for (let row = 0; row < featureCount; row++) {
@@ -328,8 +483,16 @@ export class GPUBufferSurfaceWithMembership implements GPUCommandNodeProducer {
       nodes.push(
         ...getBufferFeatureSliceNodes(graph, prefix, row, props, this.distances, slice),
         ...buffer.getCommandNodes(graph),
-        ...getBufferFeatureAppendNodes(graph, prefix, row, props, intermediate, assembly,
-          slice.ranges, dissolve)
+        ...getBufferFeatureAppendNodes(
+          graph,
+          prefix,
+          row,
+          props,
+          intermediate,
+          assembly,
+          slice.ranges,
+          dissolve
+        )
       );
     }
     nodes.push(...getBufferFeatureFinishNodes(graph, id, output, assembly, dissolve));
@@ -348,9 +511,17 @@ export class GPUBufferSurfaceWithMembership implements GPUCommandNodeProducer {
     const sourceRows = boundary.sourceFeatureRows;
     const sourceIds = props.geometry.sourceIds;
     const counts = {
-      nodedSegmentRequiredCount: createTransientView(graph, `${id}-dissolve-noded-required`, 'uint32', 1),
-      ringCount: output.status.ringCount ?? createTransientView(graph, `${id}-dissolve-rings-written`, 'uint32', 1),
-      requiredRingCount: output.status.requiredRingCount ??
+      nodedSegmentRequiredCount: createTransientView(
+        graph,
+        `${id}-dissolve-noded-required`,
+        'uint32',
+        1
+      ),
+      ringCount:
+        output.status.ringCount ??
+        createTransientView(graph, `${id}-dissolve-rings-written`, 'uint32', 1),
+      requiredRingCount:
+        output.status.requiredRingCount ??
         createTransientView(graph, `${id}-dissolve-rings-required`, 'uint32', 1)
     };
     const overlayOutput = {
@@ -371,24 +542,33 @@ export class GPUBufferSurfaceWithMembership implements GPUCommandNodeProducer {
     });
     const nodes = [
       ...overlay.getCommandNodes(graph),
-      ...getBufferFeatureDissolveStatusNodes(graph, id, state, output, counts, props.capacity.nodedSegments)
+      ...getBufferFeatureDissolveStatusNodes(
+        graph,
+        id,
+        state,
+        output,
+        counts,
+        props.capacity.nodedSegments
+      )
     ];
     if (sourceRows) {
-      nodes.push(createWGSLKernelNode(graph, {
-        id: `${id}-dissolved-identities`,
-        operation: OPERATION,
-        invocationCount: boundary.sourceFeatureIds.length,
-        bindings: [
-          getWGSLKernelBinding('rows', sourceRows),
-          getWGSLKernelBinding('count', boundary.status.count),
-          getWGSLKernelBinding('identities', boundary.sourceFeatureIds, 'read_write'),
-          ...(sourceIds ? [getWGSLKernelBinding('sourceIds', sourceIds)] : [])
-        ],
-        body: `identities[identitiesOffset + index] = 0xffffffffu;
+      nodes.push(
+        createWGSLKernelNode(graph, {
+          id: `${id}-dissolved-identities`,
+          operation: OPERATION,
+          invocationCount: boundary.sourceFeatureIds.length,
+          bindings: [
+            getWGSLKernelBinding('rows', sourceRows),
+            getWGSLKernelBinding('count', boundary.status.count),
+            getWGSLKernelBinding('identities', boundary.sourceFeatureIds, 'read_write'),
+            ...(sourceIds ? [getWGSLKernelBinding('sourceIds', sourceIds)] : [])
+          ],
+          body: `identities[identitiesOffset + index] = 0xffffffffu;
   if (index >= count[countOffset]) { return; }
   let row = rows[rowsOffset + index];
   identities[identitiesOffset + index] = ${sourceIds ? 'sourceIds[sourceIdsOffset + row]' : 'row'};`
-      }));
+        })
+      );
     }
     return nodes;
   }

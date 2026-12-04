@@ -52,8 +52,10 @@ export function makeLastScoreTilePanel() {
     period === 0 || period === 63 ? -1 : period === 1 || period === 64 ? 1 : 0
   );
   const lastPairWeights = [0, -2, -1, -1];
-  return makeIdentityWeightPanel(periods, 2, (period, entity) =>
-    periods[period] * (period < 63 ? 1 : lastPairWeights[entity])
+  return makeIdentityWeightPanel(
+    periods,
+    2,
+    (period, entity) => periods[period] * (period < 63 ? 1 : lastPairWeights[entity])
   );
 }
 
@@ -63,7 +65,7 @@ export function makePanelFixture(permutation = [0, 1, 2, 3, 4, 5]) {
       neighbor === (entity + 1) % ENTITY_COUNT
         ? (3 + entity) / 8
         : neighbor === (entity + ENTITY_COUNT - 1) % ENTITY_COUNT
-          ? (2 + entity % 3) / 16
+          ? (2 + (entity % 3)) / 16
           : 0
     )
   );
@@ -87,9 +89,16 @@ export function makePanelFixture(permutation = [0, 1, 2, 3, 4, 5]) {
       const second = ((4 * entity + 7 * period + 2 * entity * period) % 17) - 8;
       const amplitude = ((3 * period) % 7) - 3;
       const spatialPattern = [2, 2, 1, -1, -2, -1][entity];
-      const noise = (((3 * period + 5 * entity) % 11) - 5) * (entity + 2) / 16;
+      const noise = ((((3 * period + 5 * entity) % 11) - 5) * (entity + 2)) / 16;
       predictors.push(first, second);
-      response.push(2 * entity - 0.5 * period + 1.25 * first - 0.75 * second + amplitude * spatialPattern + noise);
+      response.push(
+        2 * entity -
+          0.5 * period +
+          1.25 * first -
+          0.75 * second +
+          amplitude * spatialPattern +
+          noise
+      );
     }
   }
   return {
@@ -161,13 +170,86 @@ export function oracleSandwich(design: number[][], response: number[], labels: n
   const meat = Array.from({length: width}, () => new Array<number>(width).fill(0));
   for (const label of new Set(labels)) {
     const score = transpose(design).map(column =>
-      column.reduce((sum, value, row) => sum + (labels[row] === label ? value * residuals[row] : 0), 0)
+      column.reduce(
+        (sum, value, row) => sum + (labels[row] === label ? value * residuals[row] : 0),
+        0
+      )
     );
     for (let first = 0; first < width; first++)
       for (let second = 0; second < width; second++)
         meat[first][second] += score[first] * score[second];
   }
   return multiply(multiply(bread, meat), transpose(bread));
+}
+
+/** The filtered Gram is representable in float32; its two slope inverse rows overflow. */
+export function makeExtremeScalePanel(innovationScale = 2 ** -10) {
+  const entityCount = 4;
+  const periodCount = 4;
+  const predictorScale = 2 ** -62;
+  const contrastScale = 0.01;
+  const alternating = [1, -1, 1, -1];
+  const contrast = [1, 1, -1, -1];
+  const rowCount = entityCount * periodCount;
+  const predictors = new Float32Array(rowCount * 2);
+  const singularPredictors = new Float32Array(predictors.length);
+  const dependentPredictors = new Float32Array(rowCount * 3);
+  const profileResiduals = new Float32Array(rowCount);
+  for (let period = 0; period < periodCount; period++) {
+    const alternatingSign = alternating[period];
+    const contrastSign = contrast[period];
+    for (let entity = 0; entity < entityCount; entity++) {
+      const row = period * entityCount + entity;
+      const first = predictorScale * alternatingSign;
+      predictors[2 * row] = first;
+      predictors[2 * row + 1] =
+        2 * predictorScale * (alternatingSign + contrastScale * contrastSign);
+      singularPredictors[2 * row] = first;
+      singularPredictors[2 * row + 1] = first;
+      const dependentScale = 2 ** -60;
+      dependentPredictors[3 * row] = dependentScale * alternatingSign;
+      dependentPredictors[3 * row + 1] = dependentScale * contrastSign;
+      dependentPredictors[3 * row + 2] = dependentScale * (alternatingSign + contrastSign);
+      // The added period term sums to zero against both design columns within each entity,
+      // but gives time clusters nonzero scores distinct from the entity scores.
+      profileResiduals[row] =
+        innovationScale * (contrastSign * alternating[entity] + 2 * alternatingSign * contrastSign);
+    }
+  }
+  return {
+    entityCount,
+    periodCount,
+    predictorScale,
+    innovationScale,
+    predictors,
+    ordinaryPredictors: predictors.map(value => value / predictorScale),
+    singularPredictors,
+    dependentPredictors,
+    profileResiduals
+  };
+}
+
+export function oracleExtremeScalePanelCovariance(
+  fixture: ReturnType<typeof makeExtremeScalePanel>,
+  axis: 'entity' | 'time'
+): number[] {
+  const {predictors, profileResiduals, predictorScale, entityCount} = fixture;
+  const predictorCount = predictors.length / profileResiduals.length;
+  // Change slope units by an exact power of two so the oracle's absolute pivot check is
+  // meaningful. The resulting covariance is in normalized slope units until rescaled below.
+  const design = Array.from(profileResiduals, (_, row) => [
+    1,
+    ...Array.from(
+      {length: predictorCount},
+      (_, column) => predictors[row * predictorCount + column] / predictorScale
+    )
+  ]);
+  const labels = Array.from(profileResiduals, (_, row) =>
+    axis === 'entity' ? row % entityCount : Math.floor(row / entityCount)
+  );
+  return oracleSandwich(design, Array.from(profileResiduals), labels)
+    .slice(1)
+    .flatMap(row => row.slice(1).map(value => value / predictorScale ** 2));
 }
 
 function lag(weights: number[][], values: number[]): number[] {
@@ -198,14 +280,22 @@ export function oraclePanelCovariance(
   // the intercept and dummy coefficients but leaves their span and the slope coordinates intact.
   if (effects !== 'time') {
     for (let entity = 0; entity < ENTITY_COUNT; entity++) {
-      const indices = Array.from({length: PERIOD_COUNT}, (_, period) => period * ENTITY_COUNT + entity);
-      const responseMean = indices.reduce((total, row) => total + response[row], 0) / PERIOD_COUNT;
-      const means = design[0].slice(1).map((_, column) =>
-        indices.reduce((total, row) => total + design[row][column + 1], 0) / PERIOD_COUNT
+      const indices = Array.from(
+        {length: PERIOD_COUNT},
+        (_, period) => period * ENTITY_COUNT + entity
       );
+      const responseMean = indices.reduce((total, row) => total + response[row], 0) / PERIOD_COUNT;
+      const means = design[0]
+        .slice(1)
+        .map(
+          (_, column) =>
+            indices.reduce((total, row) => total + design[row][column + 1], 0) / PERIOD_COUNT
+        );
       for (const row of indices) {
         response[row] -= responseMean;
-        means.forEach((mean, column) => { design[row][column + 1] -= mean; });
+        means.forEach((mean, column) => {
+          design[row][column + 1] -= mean;
+        });
       }
     }
   }
@@ -224,7 +314,9 @@ export function oraclePanelCovariance(
     return clusterIds?.[index] ?? index;
   });
   const sandwich = oracleSandwich(
-    transpose(transpose(design).map(filterColumn)), filterColumn(response), labels
+    transpose(transpose(design).map(filterColumn)),
+    filterColumn(response),
+    labels
   );
   return sandwich.slice(1, 1 + PREDICTOR_COUNT).flatMap(row => row.slice(1, 1 + PREDICTOR_COUNT));
 }
@@ -236,14 +328,20 @@ export function oraclePanelDiagnostics(fixture: PanelFixture): number[] {
   const projected = regress(design, laggedFit).residuals;
   const variance = dot(residuals, residuals) / (residuals.length - design[0].length);
   const denseWeights = fixture.spatialWeights;
-  const panelTrace = PERIOD_COUNT * denseWeights.reduce(
-    (total, row, entity) =>
-      total + row.reduce((sum, value, neighbor) =>
-        sum + value ** 2 + value * denseWeights[neighbor][entity], 0),
-    0
-  );
+  const panelTrace =
+    PERIOD_COUNT *
+    denseWeights.reduce(
+      (total, row, entity) =>
+        total +
+        row.reduce(
+          (sum, value, neighbor) => sum + value ** 2 + value * denseWeights[neighbor][entity],
+          0
+        ),
+      0
+    );
   const errorScore = dot(residuals, lag(fixture.spatialWeights, residuals)) / variance;
-  const lagScore = dot(residuals, lag(fixture.spatialWeights, Array.from(fixture.response))) / variance;
+  const lagScore =
+    dot(residuals, lag(fixture.spatialWeights, Array.from(fixture.response))) / variance;
   const totalInformation = dot(projected, projected) / variance + panelTrace;
   return [
     errorScore ** 2 / panelTrace,

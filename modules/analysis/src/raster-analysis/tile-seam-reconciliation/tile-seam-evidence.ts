@@ -37,7 +37,9 @@ export function captureTileSeamEvidence(
   length: number
 ): GPUTileSeamEvidence {
   validateRequirement(
-    id, source != null && typeof source === 'object', `${path} must supply border evidence`
+    id,
+    source != null && typeof source === 'object',
+    `${path} must supply border evidence`
   );
   const evidence = captureConstructionFields(source, ['kind', 'values']);
   validateRequirement(

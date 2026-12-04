@@ -50,8 +50,11 @@ export function computeDijkstra(scene: RoutingScene, source: number) {
       const neighbor = neighbors[slot];
       const weight = weights[slot];
       if (neighbor >= nodeCount || !Number.isFinite(weight) || weight < 0) continue;
-      if (!Number.isFinite(costs[neighbor]) ||
-          Math.fround(costs[parent] + weight) !== costs[neighbor]) continue;
+      if (
+        !Number.isFinite(costs[neighbor]) ||
+        Math.fround(costs[parent] + weight) !== costs[neighbor]
+      )
+        continue;
       const depth = hops[parent] + 1;
       if (hops[neighbor] === NO_PREDECESSOR) {
         hops[neighbor] = depth;

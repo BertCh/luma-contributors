@@ -28,10 +28,12 @@ import {planEfficientTAMFrame} from './efficienttam-frame';
 import {
   captureEfficientTAMConfiguration,
   EFFICIENT_TAM_MAXIMUM_POINTS,
-  EFFICIENT_TAM_MEMORY_STATE_LENGTH,
   getEfficientTAMGrid,
+  getEfficientTAMMemoryStateLength,
   getEfficientTAMOutputSizesForModel,
-  VIDEO_SEGMENT_ANYTHING_ID
+  validateEfficientTAMDirection,
+  VIDEO_SEGMENT_ANYTHING_ID,
+  type EfficientTAMDirection
 } from './efficienttam-parameters';
 import {
   GPUVideoSegmentAnything,
@@ -44,8 +46,10 @@ const nextFrameScope = new WeakMap<GPUCommandGraph, number>();
 
 type FrameOperationProps = Pick<
   GPUVideoSegmentAnythingProps,
-  'id' | 'stage' | 'grid' | 'configuration' | 'spatialContext'
+  'id' | 'stage' | 'direction' | 'grid' | 'configuration' | 'spatialContext'
 > & {
+  /** Name of a packed one-row uint32 input. Required only in reverse. */
+  frameIndex?: string;
   /** Declare both state values with GPUGraph.addState and bind the same storage across frames. */
   memory: string;
   memoryState: string;
@@ -69,20 +73,24 @@ export type GPUVideoSegmentAnythingOperationProps =
   | {
       id?: string;
       stage: 'reset';
-      /** Name of the borrowed three-word uint32 graph state to clear. */
+      /** Selects the state shape to reset. Defaults to 'forward'. */
+      direction?: EfficientTAMDirection;
+      frameIndex?: never;
+      /** Name of the borrowed uint32 graph state to clear. */
       memoryState: string;
     };
 
 /**
  * An EfficientTAM initialize, track or reset stage in a GPU-only GPUGraph. Initialize and track
  * use the same caller-owned state vectors in submission order. A successful initialize replaces
- * the anchor and logically discards old history. Reset writes [0, 0, 0] to memoryState, so
+ * the anchor and logically discards old history. Reset zeros all memoryState words, so
  * tracking requires a new successful initialize. Reset has no frame outputs.
  *
- * Compile-time: stage, logical port names, grid dimensions, configuration, prompt kind and point
- * count. Per-frame: image, prompt, weight and state contents. Frame output targets may be supplied
- * by the caller. Each writable named value requires a separate physical buffer, disjoint from
- * all other named bindings. Bind state by name when sharing vectors across separately compiled stages.
+ * Compile-time: stage, direction, logical port names, grid dimensions, configuration, prompt kind
+ * and point count. Per-frame: image, prompt, frame index, weight and state contents. Frame output
+ * targets may be supplied by the caller. Each writable named value requires a separate physical
+ * buffer, disjoint from all other named bindings. Bind state by name when sharing vectors across
+ * separately compiled stages.
  */
 export class GPUVideoSegmentAnythingOperation extends GPUCommandOperation {
   constructor(props: GPUVideoSegmentAnythingOperationProps) {
@@ -93,19 +101,29 @@ export class GPUVideoSegmentAnythingOperation extends GPUCommandOperation {
 function resolveEfficientTAMOperation(
   props: GPUVideoSegmentAnythingOperationProps
 ): GPUCommandOperationProps {
-  const {id: requestedId, stage, memoryState} = captureConstructionFields(props, [
-    'id',
-    'stage',
-    'memoryState'
-  ]);
+  const {
+    id: requestedId,
+    stage,
+    direction = 'forward',
+    frameIndex,
+    memoryState
+  } = captureConstructionFields(props, ['id', 'stage', 'direction', 'frameIndex', 'memoryState']);
   const id = requestedId ?? `${VIDEO_SEGMENT_ANYTHING_ID}-${stage}`;
   validateRequirement(
     id,
     stage === 'initialize' || stage === 'track' || stage === 'reset',
     "stage must be 'initialize', 'track' or 'reset'"
   );
-  const stateUse = getStateUse(memoryState, EFFICIENT_TAM_MEMORY_STATE_LENGTH);
+  validateEfficientTAMDirection(id, direction);
+  const reverse = direction === 'reverse';
+  const stateLength = getEfficientTAMMemoryStateLength(reverse);
+  const stateUse = getStateUse(memoryState, stateLength);
   if (stage === 'reset') {
+    validateRequirement(
+      id,
+      frameIndex === undefined,
+      'stage reset requires frameIndex to be omitted'
+    );
     validateOperationGraphNames(id, {memoryState}, {});
     return {
       id,
@@ -113,7 +131,7 @@ function resolveEfficientTAMOperation(
       contract: Object.freeze({values: Object.freeze([stateUse])}),
       createNodes: ({graph, resolveVector}) => {
         const view = getOperationView(id, resolveVector, 'memoryState', 'uint32');
-        validateViewLength(id, 'memoryState', view, EFFICIENT_TAM_MEMORY_STATE_LENGTH);
+        validateViewLength(id, 'memoryState', view, stateLength);
         validateRequirement(
           id,
           (view.buffer.usage & Buffer.STORAGE) !== 0,
@@ -129,6 +147,13 @@ function resolveEfficientTAMOperation(
       }
     };
   }
+  validateRequirement(
+    id,
+    reverse ? typeof frameIndex === 'string' && frameIndex.length > 0 : frameIndex === undefined,
+    reverse
+      ? 'frameIndex must name a one-row uint32 graph input for direction reverse'
+      : 'frameIndex must be omitted for direction forward'
+  );
 
   const {
     grid: sourceGrid,
@@ -195,7 +220,8 @@ function resolveEfficientTAMOperation(
   const pointFields =
     points && captureConstructionFields(points, ['count', 'coordinates', 'labels']);
   const pointCount = pointFields?.count ?? 0;
-  if (pointFields) validateCapacity(id, 'points.count', pointCount, 1, EFFICIENT_TAM_MAXIMUM_POINTS);
+  if (pointFields)
+    validateCapacity(id, 'points.count', pointCount, 1, EFFICIENT_TAM_MAXIMUM_POINTS);
 
   validateRequirement(
     id,
@@ -203,6 +229,7 @@ function resolveEfficientTAMOperation(
     'image must contain exactly three planar RGB bands'
   );
   const inputs: Record<string, string> = {};
+  if (frameIndex !== undefined) inputs['frameIndex'] = frameIndex;
   const colors = ['red', 'green', 'blue'] as const;
   const imageValidity = colors.map((color, index) => {
     const band = image[index];
@@ -230,6 +257,7 @@ function resolveEfficientTAMOperation(
   );
   const plan = planEfficientTAMFrame(model, grid, {
     initialize,
+    reverse,
     pointCount,
     hasBox,
     hasMask,
@@ -275,7 +303,7 @@ function resolveEfficientTAMOperation(
   const outputNames = {maskLogits, lowResolutionLogits, iou, objectScoreLogit, complete};
   validateOperationGraphNames(id, inputs, {memory, memoryState, ...outputNames});
 
-  const sizes = getEfficientTAMOutputSizesForModel(grid, model);
+  const sizes = getEfficientTAMOutputSizesForModel(grid, model, reverse);
   const values: GPUOperationValueUse[] = [
     ...Array.from(new Set(Object.values(inputs)), value =>
       Object.freeze({value, access: 'read' as const})
@@ -292,7 +320,6 @@ function resolveEfficientTAMOperation(
     })
   );
   const ports = {...inputs, memory, memoryState, ...outputNames};
-  const portNames = Object.values(ports);
   return {
     id,
     ports,
@@ -309,10 +336,12 @@ function resolveEfficientTAMOperation(
           validity: imageValidity[index] ? getView(`${color}Validity`, 'uint32') : undefined
         };
       };
-      return lowerEfficientTAMFrame(graph, portNames, {
+      return lowerEfficientTAMFrame(graph, {
         id,
         device: graph.device,
         stage,
+        direction,
+        frameIndex: reverse ? getView('frameIndex', 'uint32') : undefined,
         grid,
         configuration: model,
         spatialContext: context,
@@ -345,33 +374,13 @@ function resolveEfficientTAMOperation(
 
 function lowerEfficientTAMFrame(
   graph: GPUCommandGraph,
-  portNames: readonly string[],
   props: GPUVideoSegmentAnythingProps & {id: string}
 ) {
-  // The semantic operation ID is a diagnostic label. Scratch and command IDs must also be
-  // distinct when the same operation lowers twice, including within a graph loop.
-  for (;;) {
-    const sequence = nextFrameScope.get(graph) ?? 0;
-    nextFrameScope.set(graph, sequence + 1);
-    const scope = `${VIDEO_SEGMENT_ANYTHING_ID}-frame-${sequence}:${props.id}`;
-    if (portNames.some(name => name.startsWith(`${scope}-`))) continue;
-
-    const contributor = new GPUVideoSegmentAnything({...props, id: scope});
-    try {
-      return contributor.getCommandNodes(graph);
-    } catch (error) {
-      // The public command graph can also contain resources outside these ports. Retry only a
-      // duplicate in this scope. Lowering returns nodes without adding them, and unused scratch
-      // handles from an abandoned scope have no lifetimes or physical allocations.
-      if (
-        !(error instanceof Error) ||
-        !error.message.startsWith(`GPUCommandGraph resource id "${scope}-`) ||
-        !error.message.endsWith('" is already in use')
-      ) {
-        throw error;
-      }
-    }
-  }
+  // A frame can lower more than once under the same operation ID, including in a graph loop.
+  const sequence = nextFrameScope.get(graph) ?? 0;
+  nextFrameScope.set(graph, sequence + 1);
+  const scope = `${VIDEO_SEGMENT_ANYTHING_ID}-frame-${sequence}:${props.id}`;
+  return new GPUVideoSegmentAnything({...props, id: scope}).getCommandNodes(graph);
 }
 
 function getStateUse(value: string, length: number): GPUOperationValueUse {

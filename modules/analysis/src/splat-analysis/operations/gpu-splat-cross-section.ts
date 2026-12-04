@@ -10,6 +10,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCandidateStatusPort} from '../../analysis-core/contracts/status';
+import {allocateScratchResource} from '../../analysis-core/kernels/allocate-scratch-resource';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {invertCPUScaledMatrix} from '../../analysis-core/kernels/cpu-scaled-inverse';
 import {
@@ -423,11 +424,11 @@ export class GPUSplatCrossSection implements GPUCommandNodeProducer {
     );
 
     // Keep the walk within eight storage bindings, even with all products enabled.
-    const pixelState = createTransientView(
-      graph,
+    // The mixed graph may already use the preferred scratch ID for a caller value.
+    const pixelState = allocateScratchResource(
       `${id}-pixel-state`,
-      'uint32',
-      pixelCount * wordsPerPixel
+      resourceId => createTransientView(graph, resourceId, 'uint32', pixelCount * wordsPerPixel),
+      `${id}-internal-pixel-state`
     );
     const plan = prepareSplatComposite({
       id,
@@ -523,7 +524,7 @@ writeColors(index, vec4f(rgb, select(0.0, opacity, valid)));`
 `
     });
 
-    const nodes = getSplatCompositeNodes(graph, plan);
+    const nodes = getSplatCompositeNodes(graph, plan, `${id}-internal-settings`);
     nodes.push(
       createWGSLKernelNode(graph, {
         id: `${id}-publish`,

@@ -102,13 +102,21 @@ it('validates packed ports, named status, output aliases, datum, and row and res
       complete: createTransientView(graph, 'complete', 'uint32', 1)
     };
     const output = {cells, validity, flags, status};
-    const props: GPUA5PointToCellProps = {id: 'lookup-test', positions, mask, resolution: 29, output};
+    const props: GPUA5PointToCellProps = {
+      id: 'lookup-test',
+      positions,
+      mask,
+      resolution: 29,
+      output
+    };
     const tooMany = createTransientView(graph, 'large', 'float32x2', 1_048_577);
 
     expect(() => new GPUA5PointToCell({...props, output: undefined as never})).toThrow(
       'lookup-test output must contain caller-owned views'
     );
-    expect(() => new GPUA5PointToCell({...props, output: {...output, status: null as never}})).toThrow(
+    expect(
+      () => new GPUA5PointToCell({...props, output: {...output, status: null as never}})
+    ).toThrow(
       'lookup-test output.status must contain invalidCount, unresolvedCount and complete scalar views'
     );
     for (const resolution of [-1, 1.5, 30]) {
@@ -136,35 +144,41 @@ it('validates packed ports, named status, output aliases, datum, and row and res
     expect(() => new GPUA5PointToCell({...props, mask: status.complete})).toThrow(
       'lookup-test mask must have 2 rows'
     );
-    expect(() => new GPUA5PointToCell({...props, output: {...output, cells: validity as never}})).toThrow(
-      'lookup-test output.cells must be packed, uint32-aligned uint32x2 GPU data'
-    );
+    expect(
+      () => new GPUA5PointToCell({...props, output: {...output, cells: validity as never}})
+    ).toThrow('lookup-test output.cells must be packed, uint32-aligned uint32x2 GPU data');
     const shortCells = createTransientView(graph, 'short-cells', 'uint32x2', 1);
     expect(() => new GPUA5PointToCell({...props, output: {...output, cells: shortCells}})).toThrow(
       'lookup-test output.cells must have 2 rows'
     );
     for (const name of ['validity', 'flags'] as const) {
-      expect(() => new GPUA5PointToCell({...props, output: {...output, [name]: cells as never}})).toThrow(
-        `lookup-test output.${name} must be packed, uint32-aligned uint32 GPU data`
-      );
-      expect(() => new GPUA5PointToCell({...props, output: {...output, [name]: status.complete}})).toThrow(
-        `lookup-test output.${name} must have 2 rows`
-      );
+      expect(
+        () => new GPUA5PointToCell({...props, output: {...output, [name]: cells as never}})
+      ).toThrow(`lookup-test output.${name} must be packed, uint32-aligned uint32 GPU data`);
+      expect(
+        () => new GPUA5PointToCell({...props, output: {...output, [name]: status.complete}})
+      ).toThrow(`lookup-test output.${name} must have 2 rows`);
     }
     for (const name of ['invalidCount', 'unresolvedCount', 'complete'] as const) {
-      expect(() => new GPUA5PointToCell({
-        ...props,
-        output: {...output, status: {...status, [name]: validity}}
-      })).toThrow(`lookup-test output.status.${name} must have 1 rows`);
-      expect(() => new GPUA5PointToCell({
-        ...props,
-        output: {...output, status: {...status, [name]: cells as never}}
-      })).toThrow(`lookup-test output.status.${name} must be packed, uint32-aligned uint32 GPU data`);
+      expect(
+        () =>
+          new GPUA5PointToCell({
+            ...props,
+            output: {...output, status: {...status, [name]: validity}}
+          })
+      ).toThrow(`lookup-test output.status.${name} must have 1 rows`);
+      expect(
+        () =>
+          new GPUA5PointToCell({
+            ...props,
+            output: {...output, status: {...status, [name]: cells as never}}
+          })
+      ).toThrow(`lookup-test output.status.${name} must be packed, uint32-aligned uint32 GPU data`);
     }
     const unsupported = {...status, uncertainCount: status.complete};
-    expect(() => new GPUA5PointToCell({...props, output: {...output, status: unsupported}})).toThrow(
-      'lookup-test output.status.uncertainCount has no writer'
-    );
+    expect(
+      () => new GPUA5PointToCell({...props, output: {...output, status: unsupported}})
+    ).toThrow('lookup-test output.status.uncertainCount has no writer');
     expect(() => new GPUA5PointToCell({...props, output: {...output, flags: validity}})).toThrow(
       /^lookup-test .*logical output byte ranges must not overlap/
     );
@@ -217,9 +231,11 @@ it('validates packed ports, named status, output aliases, datum, and row and res
     output.status.complete = output.status.invalidCount;
     const nodes = contributor.getCommandNodes(graph);
     expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
-    const writableResources = nodes.at(-1)?.resources?.filter(
-      resource => 'buffer' in resource && resource.usage === 'storage-read-write'
-    );
+    const writableResources = nodes
+      .at(-1)
+      ?.resources?.filter(
+        resource => 'buffer' in resource && resource.usage === 'storage-read-write'
+      );
     expect(writableResources).toHaveLength(1);
     const completeResource = writableResources?.[0];
     expect(completeResource && 'buffer' in completeResource && completeResource.buffer).toBe(
@@ -278,9 +294,9 @@ it('accepts an empty lookup view that aggregation refuses', () => {
     expect(new GPUA5PointToCell(props).getCommandNodes(graph)).toHaveLength(1);
     const otherGraph = new GPUCommandGraph(device);
     const foreignMask = createTransientView(otherGraph, 'foreign-mask', 'uint32', 0);
-    expect(() => new GPUA5PointToCell({...props, mask: foreignMask}).getCommandNodes(graph)).toThrow(
-      'a5-point-to-cell views must belong to the target graph'
-    );
+    expect(() =>
+      new GPUA5PointToCell({...props, mask: foreignMask}).getCommandNodes(graph)
+    ).toThrow('a5-point-to-cell views must belong to the target graph');
     expect(
       () =>
         new GPUA5CellAggregation({

@@ -12,9 +12,8 @@ export function enumerateTinyWholeAssignments(problem: TinyPMedianProblem): numb
   const facilityCount = capacities.length;
   let minimum = Infinity;
   for (let candidate = 0; candidate < facilityCount ** demand.length; candidate++) {
-    const assignments = demand.map(
-      (amount, row) =>
-        amount > 0 ? Math.floor(candidate / facilityCount ** row) % facilityCount : UNREACHABLE
+    const assignments = demand.map((amount, row) =>
+      amount > 0 ? Math.floor(candidate / facilityCount ** row) % facilityCount : UNREACHABLE
     );
     minimum = Math.min(minimum, scoreTinyWholeAssignment(problem, assignments));
   }

@@ -75,7 +75,7 @@ export function validateSplatTransportDeviceLimits<Parameters>(
   validateMaximumCount(
     id,
     'storage bindings',
-    pairCount > 0 ? MAXIMUM_STORAGE_BINDINGS : (oneSidedMask ? 7 : 6),
+    pairCount > 0 ? MAXIMUM_STORAGE_BINDINGS : oneSidedMask ? 7 : 6,
     limits.maxStorageBuffersPerShaderStage
   );
   validateMaximumCount(id, 'workgroupSize (X)', workgroupSize, limits.maxComputeWorkgroupSizeX);
@@ -91,7 +91,8 @@ export function validateSplatTransportDeviceLimits<Parameters>(
     workgroupSize * Float32Array.BYTES_PER_ELEMENT,
     limits.maxComputeWorkgroupStorageSize
   );
-  const tileCount = Math.ceil(sourceCount / MORPH_PAIR_TILE_SIDE) *
+  const tileCount =
+    Math.ceil(sourceCount / MORPH_PAIR_TILE_SIDE) *
     Math.ceil(destinationCount / MORPH_PAIR_TILE_SIDE);
   // A direct pair dispatch uses at least 32 lanes per group, so under the legacy row caps
   // it never needs more groups than there are marginal rows. Tiles can exceed that bound.
@@ -102,16 +103,17 @@ export function validateSplatTransportDeviceLimits<Parameters>(
     pairCount === 0 ? 1 : Math.max(marginalCount, tiled ? tileCount : 0),
     limits.maxComputeWorkgroupsPerDimension ** 3
   );
-  const tableSizes = pairCount === 0
-    ? [['one-sided rows', marginalCount * MORPH_ROW_WORDS]] as const
-    : [
-        ['sourceRows', sourceCount * MORPH_ROW_WORDS],
-        ['destinationRows', destinationCount * MORPH_ROW_WORDS],
-        ['pairs', pairCount * MORPH_PAIR_WORDS],
-        ['potentials', marginalCount],
-        ['state', MORPH_STATE_WORDS],
-        ['dispatch', 12]
-      ] as const;
+  const tableSizes =
+    pairCount === 0
+      ? ([['one-sided rows', marginalCount * MORPH_ROW_WORDS]] as const)
+      : ([
+          ['sourceRows', sourceCount * MORPH_ROW_WORDS],
+          ['destinationRows', destinationCount * MORPH_ROW_WORDS],
+          ['pairs', pairCount * MORPH_PAIR_WORDS],
+          ['potentials', marginalCount],
+          ['state', MORPH_STATE_WORDS],
+          ['dispatch', 12]
+        ] as const);
   for (const [name, words] of tableSizes) {
     const byteLength = words * Uint32Array.BYTES_PER_ELEMENT;
     validateGPUStorageBindingByteLength(
@@ -222,7 +224,8 @@ export function createSplatTransportSolve<Parameters>(
   const destinationRows = storage('destination-rows', destinationCount * MORPH_ROW_WORDS);
   const pairs = storage('pairs', pairCount * MORPH_PAIR_WORDS);
   const potentials = storage('potentials', marginalCount);
-  const state = block?.state ?? createTransientView(graph, `${id}-state`, 'uint32', MORPH_STATE_WORDS);
+  const state =
+    block?.state ?? createTransientView(graph, `${id}-state`, 'uint32', MORPH_STATE_WORDS);
   const dispatch = createWGSLDispatchGate(graph, {
     id: `${id}-round-dispatch`,
     operation: id,
@@ -310,7 +313,9 @@ export function createSplatTransportSolve<Parameters>(
         ? {...shapeConstants, TILE_COLUMNS: tileColumns}
         : {DESTINATION_COUNT: destinationCount},
       body: /* wgsl */ `
-        ${tiled ? /* wgsl */ `
+        ${
+          tiled
+            ? /* wgsl */ `
           let sourceIndex = (workgroupIndex / TILE_COLUMNS) * ${MORPH_PAIR_TILE_SIDE}u +
             localInvocationIndex / ${MORPH_PAIR_TILE_SIDE}u;
           let destinationIndex = (workgroupIndex % TILE_COLUMNS) * ${MORPH_PAIR_TILE_SIDE}u +
@@ -319,11 +324,13 @@ export function createSplatTransportSolve<Parameters>(
           let sourceBase = sourceRowsOffset + ROW_WORDS * sourceIndex;
           let destinationBase = destinationRowsOffset + ROW_WORDS * destinationIndex;
           let pairBase = pairsOffset + (sourceIndex * DESTINATION_COUNT + destinationIndex) * PAIR_WORDS;
-        ` : /* wgsl */ `
+        `
+            : /* wgsl */ `
           let sourceBase = sourceRowsOffset + ROW_WORDS * (index / DESTINATION_COUNT);
           let destinationBase = destinationRowsOffset + ROW_WORDS * (index % DESTINATION_COUNT);
           let pairBase = pairsOffset + index * PAIR_WORDS;
-        `}
+        `
+        }
         pairs[pairBase] = NO_PAIR;
         if (sourceRows[sourceBase + ROW_ELIGIBILITY] <= 0.0 ||
             destinationRows[destinationBase + ROW_ELIGIBILITY] <= 0.0 ||
@@ -543,12 +550,17 @@ export function createSplatTransportSolve<Parameters>(
     ? `globalPopulation[globalPopulationOffset + ${MORPH_GLOBAL_DESTINATION_COUNT}u]`
     : `state[${stateSlot('destinationCount')}]`;
   const publication = [
-    ...(tiled ? [
-      declare('weight-block-mass', {
-        invocationCount: pairCount,
-        bindings: [stateRead, populationRead, bind('transportMass', output.transportMass, 'read_write')],
-        declarations: MORPH_BLOCK_MASS_WGSL,
-        body: /* wgsl */ `
+    ...(tiled
+      ? [
+          declare('weight-block-mass', {
+            invocationCount: pairCount,
+            bindings: [
+              stateRead,
+              populationRead,
+              bind('transportMass', output.transportMass, 'read_write')
+            ],
+            declarations: MORPH_BLOCK_MASS_WGSL,
+            body: /* wgsl */ `
           let weight = min(
             morphBlockShare(state[${stateSlot('sourceCount')}], ${sourcePopulation}),
             morphBlockShare(state[${stateSlot('destinationCount')}], ${destinationPopulation})
@@ -558,8 +570,9 @@ export function createSplatTransportSolve<Parameters>(
           // Multiplying a normal local probability by the block share can make it subnormal.
           transportMass[massIndex] = select(0.0, weightedMass, bitcast<u32>(weightedMass) >= 0x00800000u);
         `
-      })
-    ] : []),
+          })
+        ]
+      : []),
     declare('publish-shape', {
       invocationCount: pairCount,
       bindings: [
@@ -571,7 +584,9 @@ export function createSplatTransportSolve<Parameters>(
         bind('sourceIndices', output.sourceRows, 'read_write'),
         bind('destinationIndices', output.destinationRows, 'read_write')
       ],
-      declarations: 'override DESTINATION_COUNT: u32;' + MORPH_LAYOUT_WGSL +
+      declarations:
+        'override DESTINATION_COUNT: u32;' +
+        MORPH_LAYOUT_WGSL +
         (tiled ? 'override SOURCE_ROW_BASE: u32; override DESTINATION_ROW_BASE: u32;' : ''),
       constants: tiled
         ? {
@@ -696,9 +711,20 @@ export function createSplatTransportMorphNodes<Parameters>(
   maximumIterations: number,
   output: GPUSplatTransportMorphOutput
 ) {
-  validateSplatTransportDeviceLimits(graph, id, source.positions.length, destination.positions.length);
+  validateSplatTransportDeviceLimits(
+    graph,
+    id,
+    source.positions.length,
+    destination.positions.length
+  );
   const {nodes, publication, state} = createSplatTransportSolve(
-    graph, id, source, destination, parameters, maximumIterations, output
+    graph,
+    id,
+    source,
+    destination,
+    parameters,
+    maximumIterations,
+    output
   );
   nodes.push(...publication);
   const bind = getWGSLKernelBinding;

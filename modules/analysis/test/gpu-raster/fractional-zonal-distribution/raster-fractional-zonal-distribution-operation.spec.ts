@@ -81,12 +81,10 @@ it('F1 distribution operations suppress candidate-only coverage and recover afte
     CPURasterFractionalZonalDistributionOperation,
     GPURasterFractionalZonalDistributionOperation
   ]) {
-    for (const result of await runPreparedCoverageRecovery(
-      device,
-      new Operation(props),
-      inputs,
-      [...Object.values(DISTRIBUTION_PROPS.output), ...Object.values(props.output.zoneStatus)]
-    )) {
+    for (const result of await runPreparedCoverageRecovery(device, new Operation(props), inputs, [
+      ...Object.values(DISTRIBUTION_PROPS.output),
+      ...Object.values(props.output.zoneStatus)
+    ])) {
       expect(result.rows['validity'][0]).toBe(Number(!result.incomplete));
       expect(result.rows['status'][0] & 1).toBe(Number(result.incomplete));
       expect(result.rows['incompleteCoverage']).toEqual(Uint32Array.of(Number(result.incomplete)));
@@ -105,7 +103,10 @@ it('F1 distribution operations suppress candidate-only coverage and recover afte
 it('rewrites every CPU operation diagnostic on the same compiled graph', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  const input = createUnitDistributionInput(Float32Array.of(2, 6, 12, 1, 5, 9), Float32Array.of(0.5));
+  const input = createUnitDistributionInput(
+    Float32Array.of(2, 6, 12, 1, 5, 9),
+    Float32Array.of(0.5)
+  );
   input.coverage.zoneIds = Uint32Array.of(0, 0, 1, 3, 4, 4);
   input.coverage.zoneValidity = Uint32Array.of(0, 1, 1, 1, 1);
   input.coverage.fractions = Float32Array.of(1, 1, 1, 1, -0.5, 0);

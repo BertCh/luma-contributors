@@ -17,6 +17,7 @@ import {
   type CPUTrajectoryRows
 } from '../../analysis-core/operations/cpu-trajectory-rows';
 import {resolveGPUTemporalContext} from '../../analysis-core/contracts/temporal-context';
+import {joinTimeWords} from '../../dataframe-analysis/time-window-filter/time-words';
 import {GPU_MOVEMENT_SENTINEL} from '../trajectory-staypoints/movement-common';
 import {
   GPU_TRAJECTORY_SPLIT_PARAMETER_LENGTH,
@@ -71,8 +72,8 @@ function validateOptions(id: string, options: CPUTrajectorySplitOptions): void {
  * segments as in the GPU contributor.
  *
  * What differs from the GPU contributor:
- * - Time differences use float64; Int64 words are subtracted exactly before conversion. A gap
- *   decision at a float32 rounding boundary can differ.
+ * - Gaps between float32 timestamps are computed in float64, so a decision at a rounding
+ *   boundary can differ. Int64 word gaps are compared exactly to the packed float32 threshold.
  * - Decreasing trackOffsets after the GPU's row-count clamp throw an Error.
  * - Unwritten rowIds and copied geometry capacity rows are zero. The GPU leaves them untouched.
  * - Nonfinite timestamps follow JavaScript comparison rules; GPU behavior is unspecified there.
@@ -115,11 +116,25 @@ export function computeTrajectorySplitOnCPU(
     );
   }
   const [maximumGap = 0] = input.parameters ?? [];
+  const wordTimestamps = input.timestamps instanceof Uint32Array ? input.timestamps : undefined;
+  // An integer gap exceeds a positive finite threshold exactly when it exceeds its floor.
+  const maximumGapTicks =
+    mode === 'gap' && wordTimestamps && maximumGap > 0 && Number.isFinite(maximumGap)
+      ? BigInt(Math.floor(maximumGap))
+      : undefined;
+  const exceedsGap = (row: number) => {
+    if (!wordTimestamps) return maximumGap > 0 && getTimeDifference(row, row - 1) > maximumGap;
+    if (maximumGapTicks === undefined) return false;
+    const wordIndex = row * 2;
+    const later = joinTimeWords(wordTimestamps[wordIndex], wordTimestamps[wordIndex + 1]);
+    const earlier = joinTimeWords(wordTimestamps[wordIndex - 2], wordTimestamps[wordIndex - 1]);
+    return later - earlier > maximumGapTicks;
+  };
   const isExcludedRow = (row: number) =>
     mode === 'stop' && input.staypointIds![row] !== GPU_MOVEMENT_SENTINEL;
   const breaksBefore = (row: number) =>
     mode === 'gap'
-      ? maximumGap > 0 && getTimeDifference(row, row - 1) > maximumGap
+      ? exceedsGap(row)
       : mode === 'stop'
         ? isExcludedRow(row)
         : input.values![row] !== input.values![row - 1];

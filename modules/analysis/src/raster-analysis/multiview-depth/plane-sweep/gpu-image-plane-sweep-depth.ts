@@ -34,7 +34,7 @@ import {
   validateSinglePackedView,
   validateViewLength
 } from '../../../analysis-core/kernels/gpu-contributor-utils';
-import {createPlaneSweepNodes} from './plane-sweep-nodes';
+import {createPlaneSweepNodes, getPlaneSweepScratchLayout} from './plane-sweep-nodes';
 import {
   PLANE_SWEEP_EXTRINSIC_WORDS,
   PLANE_SWEEP_ID,
@@ -42,14 +42,34 @@ import {
   PLANE_SWEEP_MAXIMUM_AXIS_LENGTH,
   PLANE_SWEEP_MAXIMUM_HYPOTHESIS_COUNT,
   PLANE_SWEEP_MAXIMUM_PLANE_COUNT,
+  PLANE_SWEEP_MAXIMUM_SOURCE_PIXEL_COUNT,
   PLANE_SWEEP_MAXIMUM_VIEW_COUNT,
   PLANE_SWEEP_PARAMETER_WORDS,
+  PLANE_SWEEP_POSITION_WORDS,
+  PLANE_SWEEP_SOURCE_PIXEL_ORIGIN_WORDS,
   PLANE_SWEEP_WORD_BYTES
 } from './plane-sweep-parameters';
 
 export type GPUImagePlaneSweepDepthStatus = Required<
   GPUCompletenessStatusPort & GPUApproximationStatusPort
 >;
+
+/** Dense point rows in reference-grid order, with one row for every pixel. */
+export type GPUImagePlaneSweepDepthPointsOutput = {
+  /** Scene-frame XYZ in camera-translation units, or three NaNs when invalid. */
+  positions: GraphDataView<'float32x3'>;
+  /** Original row-major indices, including invalid points. 0xffffffff when the crop is out of bounds. */
+  pixelRows: GraphDataView<'uint32'>;
+  /** One for a selected depth inside the point numeric limits with in-bounds original lineage. */
+  validity: GraphDataView<'uint32'>;
+};
+
+type PlaneSweepReferenceImageWindow<Origin> = {
+  sourceWidth: number;
+  sourceHeight: number;
+  /** The per-frame crop origin [column, row], packed into two uint32 words. */
+  sourcePixelOrigin: Origin;
+};
 
 export type GPUImagePlaneSweepDepthOutput = {
   /** Reference-camera Z in camera-translation units, or NaN for an unresolved pixel. */
@@ -62,6 +82,8 @@ export type GPUImagePlaneSweepDepthOutput = {
   ambiguity: GraphDataView<'float32'>;
   /** One where a plane has enough photometric support, including ambiguous selections. */
   validity: GraphDataView<'uint32'>;
+  /** Optional caller-owned scene points and source-pixel lineage from the same selected depths. */
+  points?: GPUImagePlaneSweepDepthPointsOutput;
   /**
    * complete certifies the discrete sweep, including per-pixel no-data results. It is zero for
    * invalid parameters, indistinct float32 planes, unsupported camera numerics, insufficient
@@ -78,6 +100,12 @@ export type GPUImagePlaneSweepDepthProps = {
   spatialContext?: GPUSpatialContext;
   /** All views share these dimensions, with pixel centers at integer (column, row). */
   grid: Pick<GPURasterMetadata, 'width' | 'height'>;
+  /**
+   * Original reference image and the grid's upper-left pixel in it, for point lineage.
+   * When omitted, the reference grid is the original image. Intrinsics always describe the
+   * supplied views in grid-local pixels. For a crop, subtract the crop origin from each principal point.
+   */
+  referenceImageWindow?: PlaneSweepReferenceImageWindow<GraphDataView<'uint32'>>;
   /** Includes the reference image at view zero. */
   viewCount: number;
   /** Number of uniformly spaced reference-camera Z hypotheses, including both endpoints. */
@@ -106,37 +134,45 @@ export type GPUImagePlaneSweepDepthProps = {
  * support each hypothesis. The lowest-cost agreeing source views determine its score.
  * Source coordinates within four scaled float32 epsilons of a pixel center snap before masking.
  *
- * Compile-time: device, spatialContext, grid, viewCount, planeCount, minimumSupport and view topology.
- * Per-frame: camera matrices, image and prior samples and masks, parameters and input certificate.
+ * The point pass accepts focal lengths in [2^-20, 2^24] pixels. It bounds principal point,
+ * skew, pose translation components and axial depth in magnitude by 2^24. Outside this range
+ * it publishes invalid points and retains available pixel lineage.
+ *
+ * Compile-time: device, spatialContext, grid, original image dimensions, viewCount, planeCount,
+ * minimumSupport and view topology, including whether points are requested.
+ * Per-frame: camera matrices, crop origin, image and prior samples and masks, parameters and input certificate.
  */
 export class GPUImagePlaneSweepDepth implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly estimatedCommandNodeCount = 4;
+  readonly estimatedCommandNodeCount: number;
   private readonly plan: ReturnType<typeof resolvePlaneSweepProps>;
 
   constructor(props: GPUImagePlaneSweepDepthProps) {
     this.plan = resolvePlaneSweepProps(props);
     this.id = this.plan.id;
+    this.estimatedCommandNodeCount = this.plan.points ? 5 : 4;
     validateCommandNodeBudget(this.id, this.estimatedCommandNodeCount);
   }
 
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    return createPlaneSweepNodes(graph, this.plan);
+    const scratchLayout = getPlaneSweepScratchLayout(graph, this.plan);
+    return createPlaneSweepNodes(graph, this.plan, scratchLayout);
   }
 }
 
-export function resolvePlaneSweepShape(
+export function resolvePlaneSweepShape<Origin>(
   props: Pick<
     GPUImagePlaneSweepDepthProps,
     'id' | 'device' | 'grid' | 'viewCount' | 'planeCount' | 'minimumSupport' | 'spatialContext'
-  >
+  > & {referenceImageWindow?: PlaneSweepReferenceImageWindow<Origin>}
 ) {
   const {
     id = PLANE_SWEEP_ID,
     device,
     grid,
+    referenceImageWindow,
     viewCount,
     planeCount,
     spatialContext,
@@ -145,6 +181,7 @@ export function resolvePlaneSweepShape(
     'id',
     'device',
     'grid',
+    'referenceImageWindow',
     'viewCount',
     'planeCount',
     'minimumSupport',
@@ -167,7 +204,16 @@ export function resolvePlaneSweepShape(
     PLANE_SWEEP_MAXIMUM_HYPOTHESIS_COUNT
   );
   return {
-    id, device, width, height, viewCount, planeCount, minimumSupport, pixelCount, hypothesisCount,
+    id,
+    device,
+    width,
+    height,
+    viewCount,
+    planeCount,
+    minimumSupport,
+    pixelCount,
+    hypothesisCount,
+    referenceImageWindow: resolveReferenceImageWindow(id, width, height, referenceImageWindow),
     spatialContext: resolveGPUSpatialContext(`${id} spatialContext`, spatialContext, {
       coordinateSpaces: ['planar'],
       metrics: ['native']
@@ -175,38 +221,104 @@ export function resolvePlaneSweepShape(
   };
 }
 
+function resolveReferenceImageWindow<Origin>(
+  id: string,
+  width: number,
+  height: number,
+  window: PlaneSweepReferenceImageWindow<Origin> | undefined
+) {
+  if (window === undefined) return undefined;
+  validateRequirement(
+    id,
+    window !== null && typeof window === 'object',
+    'referenceImageWindow must be an object with sourceWidth, sourceHeight and sourcePixelOrigin'
+  );
+  const {sourceWidth, sourceHeight, sourcePixelOrigin} = captureConstructionFields(window, [
+    'sourceWidth',
+    'sourceHeight',
+    'sourcePixelOrigin'
+  ]);
+  validateCapacity(id, 'referenceImageWindow.sourceWidth', sourceWidth, width);
+  validateCapacity(id, 'referenceImageWindow.sourceHeight', sourceHeight, height);
+  validateMaximumCount(
+    id,
+    'referenceImageWindow.sourceWidth × sourceHeight',
+    sourceWidth * sourceHeight,
+    PLANE_SWEEP_MAXIMUM_SOURCE_PIXEL_COUNT
+  );
+  return {sourceWidth, sourceHeight, sourcePixelOrigin};
+}
+
 export function capturePlaneSweepOutputStatus<
   Status extends {complete: unknown; approximation: unknown}
 >(id: string, status: Status, destinations: 'views' | 'resource-names' = 'views') {
   validateRequirement(id, Boolean(status), 'output.status must supply complete and approximation');
   return captureWritableStatusFields(
-    id, status, ['complete', 'approximation'], 'output.status', destinations
+    id,
+    status,
+    ['complete', 'approximation'],
+    'output.status',
+    destinations
   );
 }
 
 export function resolvePlaneSweepProps(props: GPUImagePlaneSweepDepthProps) {
   const shape = resolvePlaneSweepShape(props);
-  const {id, device, pixelCount, viewCount} = shape;
+  const {id, device, pixelCount, viewCount, referenceImageWindow} = shape;
   const {image, intrinsics, extrinsics, parameters, prior, inputStatus, output} =
     captureConstructionFields(props, [
-      'image', 'intrinsics', 'extrinsics', 'parameters', 'prior', 'inputStatus', 'output'
+      'image',
+      'intrinsics',
+      'extrinsics',
+      'parameters',
+      'prior',
+      'inputStatus',
+      'output'
     ]);
   const imageBand = validatePlaneSweepBand(id, device, 'image', image, pixelCount * viewCount);
   const priorBand =
-    prior === undefined ? undefined : validatePlaneSweepBand(id, device, 'prior', prior, pixelCount);
-  const inputComplete = inputStatus && captureConstructionFields(inputStatus, ['complete']).complete;
+    prior === undefined
+      ? undefined
+      : validatePlaneSweepBand(id, device, 'prior', prior, pixelCount);
+  const inputComplete =
+    inputStatus && captureConstructionFields(inputStatus, ['complete']).complete;
   const inputs = {
     imageValues: imageBand.values,
     imageMask: imageBand.validity,
     intrinsics: validatePlaneSweepView(
-      id, device, 'intrinsics', intrinsics, 'float32', viewCount * PLANE_SWEEP_INTRINSIC_WORDS
+      id,
+      device,
+      'intrinsics',
+      intrinsics,
+      'float32',
+      viewCount * PLANE_SWEEP_INTRINSIC_WORDS
     ),
     extrinsics: validatePlaneSweepView(
-      id, device, 'extrinsics', extrinsics, 'float32', viewCount * PLANE_SWEEP_EXTRINSIC_WORDS
+      id,
+      device,
+      'extrinsics',
+      extrinsics,
+      'float32',
+      viewCount * PLANE_SWEEP_EXTRINSIC_WORDS
     ),
     parameters: validatePlaneSweepView(
-      id, device, 'parameters', parameters, 'float32', PLANE_SWEEP_PARAMETER_WORDS
+      id,
+      device,
+      'parameters',
+      parameters,
+      'float32',
+      PLANE_SWEEP_PARAMETER_WORDS
     ),
+    sourcePixelOrigin:
+      referenceImageWindow &&
+      validatePlaneSweepView(
+        id,
+        device,
+        'referenceImageWindow.sourcePixelOrigin',
+        referenceImageWindow.sourcePixelOrigin,
+        'uint32',
+        PLANE_SWEEP_SOURCE_PIXEL_ORIGIN_WORDS
+      ),
     priorValues: priorBand?.values,
     priorMask: priorBand?.validity,
     inputComplete:
@@ -215,31 +327,62 @@ export function resolvePlaneSweepProps(props: GPUImagePlaneSweepDepthProps) {
         : validatePlaneSweepView(id, device, 'inputStatus.complete', inputComplete, 'uint32', 1)
   };
   validateRequirement(
-    id, Boolean(output), 'output must supply depth, selectedPlane, support, ambiguity, validity and status'
+    id,
+    Boolean(output),
+    'output must supply depth, selectedPlane, support, ambiguity, validity and status'
   );
-  const {depth, selectedPlane, support, ambiguity, validity, status} = captureConstructionFields(
-    output, ['depth', 'selectedPlane', 'support', 'ambiguity', 'validity', 'status']
-  );
+  const {depth, selectedPlane, support, ambiguity, validity, points, status} =
+    captureConstructionFields(output, [
+      'depth',
+      'selectedPlane',
+      'support',
+      'ambiguity',
+      'validity',
+      'points',
+      'status'
+    ]);
   const {complete, approximation} = capturePlaneSweepOutputStatus(id, status);
   const outputs = {
     depth: validatePlaneSweepView(id, device, 'output.depth', depth, 'float32', pixelCount),
     selectedPlane: validatePlaneSweepView(
-      id, device, 'output.selectedPlane', selectedPlane, 'uint32', pixelCount
+      id,
+      device,
+      'output.selectedPlane',
+      selectedPlane,
+      'uint32',
+      pixelCount
     ),
     support: validatePlaneSweepView(id, device, 'output.support', support, 'uint32', pixelCount),
-    ambiguity: validatePlaneSweepView(id, device, 'output.ambiguity', ambiguity, 'float32', pixelCount),
+    ambiguity: validatePlaneSweepView(
+      id,
+      device,
+      'output.ambiguity',
+      ambiguity,
+      'float32',
+      pixelCount
+    ),
     validity: validatePlaneSweepView(id, device, 'output.validity', validity, 'uint32', pixelCount),
     complete: validatePlaneSweepView(id, device, 'output.status.complete', complete, 'uint32', 1),
     approximation: validatePlaneSweepView(
-      id, device, 'output.status.approximation', approximation, 'uint32', 1
+      id,
+      device,
+      'output.status.approximation',
+      approximation,
+      'uint32',
+      1
     )
   };
+  const pointOutputs =
+    points === undefined ? undefined : validatePlaneSweepPoints(id, device, points, pixelCount);
   const namedOutputs = {
     'output.depth': outputs.depth,
     'output.selectedPlane': outputs.selectedPlane,
     'output.support': outputs.support,
     'output.ambiguity': outputs.ambiguity,
     'output.validity': outputs.validity,
+    'output.points.positions': pointOutputs?.positions,
+    'output.points.pixelRows': pointOutputs?.pixelRows,
+    'output.points.validity': pointOutputs?.validity,
     'output.status.complete': outputs.complete,
     'output.status.approximation': outputs.approximation
   };
@@ -250,11 +393,56 @@ export function resolvePlaneSweepProps(props: GPUImagePlaneSweepDepthProps) {
     intrinsics: inputs.intrinsics,
     extrinsics: inputs.extrinsics,
     parameters: inputs.parameters,
+    'referenceImageWindow.sourcePixelOrigin': inputs.sourcePixelOrigin,
     'prior.storage.values': inputs.priorValues,
     'prior.validity': inputs.priorMask,
     'inputStatus.complete': inputs.inputComplete
   });
-  return {...shape, inputs, outputs};
+  return {...shape, inputs, outputs, points: pointOutputs};
+}
+
+function validatePlaneSweepPoints(
+  id: string,
+  device: Device,
+  points: GPUImagePlaneSweepDepthPointsOutput,
+  length: number
+): GPUImagePlaneSweepDepthPointsOutput {
+  validateRequirement(
+    id,
+    points !== null && typeof points === 'object',
+    'output.points must be an object with positions, pixelRows and validity'
+  );
+  const {positions, pixelRows, validity} = captureConstructionFields(points, [
+    'positions',
+    'pixelRows',
+    'validity'
+  ]);
+  return {
+    positions: validatePlaneSweepView(
+      id,
+      device,
+      'output.points.positions',
+      positions,
+      'float32x3',
+      length
+    ),
+    pixelRows: validatePlaneSweepView(
+      id,
+      device,
+      'output.points.pixelRows',
+      pixelRows,
+      'uint32',
+      length
+    ),
+    validity: validatePlaneSweepView(
+      id,
+      device,
+      'output.points.validity',
+      validity,
+      'uint32',
+      length
+    )
+  };
 }
 
 function validatePlaneSweepBand(
@@ -265,13 +453,24 @@ function validatePlaneSweepBand(
   length: number
 ) {
   validateRequirement(id, Boolean(band), `${name} must be a float32 buffer band`);
-  const {format, storage, scale, offset, noDataValue, validity} = captureConstructionFields(
-    band, ['format', 'storage', 'scale', 'offset', 'noDataValue', 'validity']
+  const {format, storage, scale, offset, noDataValue, validity} = captureConstructionFields(band, [
+    'format',
+    'storage',
+    'scale',
+    'offset',
+    'noDataValue',
+    'validity'
+  ]);
+  validateRequirement(
+    id,
+    format === 'float32' && storage?.kind === 'buffer',
+    `${name} must be a float32 buffer band`
   );
   validateRequirement(
-    id, format === 'float32' && storage?.kind === 'buffer', `${name} must be a float32 buffer band`
+    id,
+    noDataValue === undefined,
+    `${name}.noDataValue must be undefined; use validity`
   );
-  validateRequirement(id, noDataValue === undefined, `${name}.noDataValue must be undefined; use validity`);
   validateRequirement(
     id,
     (scale === undefined || scale === 1) && (offset === undefined || offset === 0),
@@ -279,7 +478,12 @@ function validatePlaneSweepBand(
   );
   return {
     values: validatePlaneSweepView(
-      id, device, `${name}.storage.values`, storage.values, 'float32', length
+      id,
+      device,
+      `${name}.storage.values`,
+      storage.values,
+      'float32',
+      length
     ),
     validity:
       validity === undefined
@@ -288,7 +492,7 @@ function validatePlaneSweepBand(
   };
 }
 
-function validatePlaneSweepView<Format extends 'float32' | 'uint32'>(
+function validatePlaneSweepView<Format extends 'float32' | 'uint32' | 'float32x3'>(
   id: string,
   device: Device,
   name: string,
@@ -299,23 +503,39 @@ function validatePlaneSweepView<Format extends 'float32' | 'uint32'>(
   validateSinglePackedView(view, [format], `${id} ${name}`, id);
   validateViewLength(id, name, view, length);
   validateRequirement(
-    id, (view.buffer.usage & Buffer.STORAGE) !== 0, `${name} buffer usage must include Buffer.STORAGE`
+    id,
+    (view.buffer.usage & Buffer.STORAGE) !== 0,
+    `${name} buffer usage must include Buffer.STORAGE`
   );
-  const lengthBytes = length * PLANE_SWEEP_WORD_BYTES;
+  const wordsPerRow = format === 'float32x3' ? PLANE_SWEEP_POSITION_WORDS : 1;
+  const lengthBytes = length * wordsPerRow * PLANE_SWEEP_WORD_BYTES;
   const prefixBytes = getViewElementOffset(view) * PLANE_SWEEP_WORD_BYTES;
   const alignment = device.limits.minStorageBufferOffsetAlignment;
   validateRequirement(
-    id, (view.byteOffset - prefixBytes) % alignment === 0,
+    id,
+    (view.byteOffset - prefixBytes) % alignment === 0,
     `${name} binding offset must be a multiple of ${alignment}`
   );
   validateMaximumCount(
-    id, `${name} byte range end`, view.byteOffset + lengthBytes, view.buffer.byteLength, 'buffer byteLength'
+    id,
+    `${name} byte range end`,
+    view.byteOffset + lengthBytes,
+    view.buffer.byteLength,
+    'buffer byteLength'
   );
   validateMaximumCount(
-    id, `${name} buffer byteLength`, view.buffer.byteLength, device.limits.maxBufferSize, 'maxBufferSize'
+    id,
+    `${name} buffer byteLength`,
+    view.buffer.byteLength,
+    device.limits.maxBufferSize,
+    'maxBufferSize'
   );
   validateGPUStorageBindingByteLength(
-    device, id, name, prefixBytes + lengthBytes, 'reduce the grid or use a separate aligned buffer'
+    device,
+    id,
+    name,
+    prefixBytes + lengthBytes,
+    'reduce the grid or use a separate aligned buffer'
   );
   return view;
 }

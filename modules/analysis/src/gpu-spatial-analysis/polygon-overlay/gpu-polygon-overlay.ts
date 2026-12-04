@@ -15,6 +15,7 @@ import {createOverlaySourceIdentityNodes} from './overlay-source-identities';
 import {snapshotOverlayStatusFields, getOverlayOutputViews} from './overlay-storage-validation';
 import {clamp} from '@math.gl/core/matrix';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {
   createTransientView,
   GPUScan,
@@ -558,7 +559,10 @@ const RIGHT_POLYGON_COUNT: u32 = ${right ? right.polygonOffsets.length - 1 : 0}u
       name: string,
       format: Format,
       length: number
-    ) => createTransientView(graph, `${id}-${name}`, format, length);
+    ) =>
+      createContributorTransientView(graph, `${id}-internal-${name}`, format, length, {
+        recordedId: `${id}-${name}`
+      });
     const kernel = (
       variant: string,
       bindings: readonly WGSLKernelBinding[],

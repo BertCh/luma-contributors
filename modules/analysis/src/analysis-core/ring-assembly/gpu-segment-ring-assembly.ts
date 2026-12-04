@@ -18,6 +18,7 @@ import {
   type GPUCommandNodeProducer,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
+import {allocateScratchResource} from '../kernels/allocate-scratch-resource';
 import {
   createWGSLDispatchGate,
   createWGSLKernelNode,
@@ -51,7 +52,7 @@ import {
   RING_WIDE_ARITHMETIC_WGSL,
   RING_WIDE_ORDER_WGSL
 } from './ring-wide-arithmetic-wgsl';
-import {RING_WIDE_SHELL_WGSL} from './ring-wide-shell-wgsl';
+import {getRingWideShellAreaWGSL, RING_WIDE_SHELL_WGSL} from './ring-wide-shell-wgsl';
 
 /** Planar coordinates, or longitude-latitude positions that only need a cos(latitude) turn scale. */
 const GPU_RING_ASSEMBLY_SPATIAL_CONTEXT_SUPPORT: GPUSpatialContextSupport = {
@@ -62,27 +63,6 @@ const GPU_RING_ASSEMBLY_SPATIAL_CONTEXT_SUPPORT: GPUSpatialContextSupport = {
 const OPERATION = 'GPUSegmentRingAssembly';
 /** Lanes per workgroup; a workgroup owns this many rings and sums its larger rings cooperatively. */
 const RING_LANES = 64;
-
-/** Allocate newly introduced ring scratch without reserving IDs in the caller's graph. */
-function declareRingScratch<Resource>(
-  label: string,
-  create: (resourceId: string) => Resource
-): Resource {
-  for (let suffix = 0; ; suffix++) {
-    const resourceId = suffix === 0 ? label : `${label}-${suffix}`;
-    try {
-      return create(resourceId);
-    } catch (error) {
-      // Duplicate registration leaves the graph unchanged, so the next name can be tried.
-      if (
-        !(error instanceof Error) ||
-        error.message !== `GPUCommandGraph resource id "${resourceId}" is already in use`
-      ) {
-        throw error;
-      }
-    }
-  }
-}
 
 /** Sentinel for "no ring", "no segment" and "no shell" in uint32 outputs (`0xffffffff`). */
 export const GPU_SEGMENT_RING_ASSEMBLY_NONE = 0xffffffff;
@@ -201,7 +181,11 @@ export class GPUSegmentRingAssembly implements GPUCommandNodeProducer {
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, props} = this;
     const {output} = props;
-    const {segments, ringCapacity, vertexCapacity} = getRingAssemblyPlan(graph, id, props);
+    const {segments, ringCapacity, vertexCapacity, shellScratch} = getRingAssemblyPlan(
+      graph,
+      id,
+      props
+    );
     // Without an explicit tolerance, vertices match within 4 ulps of the frame extent (derived on
     // the GPU from the measured extent, rule 4), so separately rounded copies of one vertex meet.
     const tolerance = props.vertexTolerance ?? 0;
@@ -218,6 +202,33 @@ export class GPUSegmentRingAssembly implements GPUCommandNodeProducer {
       length: number
     ) => createTransientView(graph, `${id}-${name}`, format, length);
     const u32 = (name: string, length: number = segments) => transient(name, 'uint32', length);
+    const shellIndexId = `${id}-shell-index`;
+    // The wide area pass writes only the partition suffixes. The offset and index kernels
+    // write the prefixes. Keep the shell index's archived IDs for the combined views.
+    const areaPartitions = shellScratch?.partitions ?? [];
+    const areaViews = areaPartitions.map(({binding, wordCount}) => {
+      const fallbackId = `${id}-internal-shell-area-${binding}`;
+      const requestedIds = {
+        records: `${shellIndexId}-records`,
+        ringOffsets: fallbackId,
+        leafIds: `${shellIndexId}-leaf-ids`
+      };
+      return {
+        binding,
+        view: allocateScratchResource(
+          requestedIds[binding],
+          resourceId => createTransientView(graph, resourceId, 'uint32', wordCount),
+          fallbackId
+        )
+      };
+    });
+    const areaRecords = areaViews.find(({binding}) => binding === 'records')?.view;
+    const areaOffsets = areaViews.find(({binding}) => binding === 'ringOffsets')?.view;
+    const areaLeaves = areaViews.find(({binding}) => binding === 'leafIds')?.view;
+    const areaKeyWGSL = getRingWideShellAreaWGSL(
+      areaPartitions,
+      shellScratch?.indexByRing ?? false
+    );
 
     const keys = u32('keys');
     const ids = u32('ids');
@@ -380,10 +391,12 @@ fn ringMatchWithin(first: vec2f, second: vec2f) -> bool {
       ringNeedsExactWord(endWords.x) || ringNeedsExactWord(endWords.y)) {
     atomicOr(&counters[countersOffset + ${RING_COUNTER_WIDE_FRAME}u], 1u);
   }
-  ${props.vertexTolerance === undefined
-    ? `let originRow = atomicLoad(&counters[countersOffset + ${RING_COUNTER_ORIGIN_ROW}u]);
+  ${
+    props.vertexTolerance === undefined
+      ? `let originRow = atomicLoad(&counters[countersOffset + ${RING_COUNTER_ORIGIN_ROW}u]);
   if (originRow == ${none}) { return; }`
-    : 'let originRow = 0u;'}
+      : 'let originRow = 0u;'
+  }
   let originWords = ringEndpointWords(4u * originRow);
   if (!ringEndpointFinite(originWords)) { return; }
   let origin = ringEndpointValue(originWords);
@@ -698,11 +711,7 @@ fn findReverse(index: u32) -> u32 {
         let candidateStart = ringStart(candidate);
         let turnEnd = ringEnd(candidate);
         if (!ringMatchWithin(candidateStart, vertex) || ringPointsEqual(turnEnd, candidateStart)) { continue; }
-        ${
-          props.pairedOpposites
-            ? 'if (ringMatchWithin(turnEnd, origin)) { continue; }'
-            : ''
-        }
+        ${props.pairedOpposites ? 'if (ringMatchWithin(turnEnd, origin)) { continue; }' : ''}
         if (${hasGroups ? `groups[groupsOffset + candidate] != group` : 'false'}) { continue; }
         matches++;
         if (first == ${none}) { first = candidate; } else if (second == ${none}) { second = candidate; }
@@ -1127,14 +1136,16 @@ ${RING_EXACT_TURN_WGSL}`
           read('ringScan', ringScan),
           read('vertexScan', vertexScan),
           read('ringCount', ringCount),
-          write('ringOffsets', output.ringOffsets)
+          write('ringOffsets', output.ringOffsets),
+          ...(areaOffsets ? [write('shellOffsets', areaOffsets)] : [])
         ],
         ringCapacity + 1,
         `let total = ringScan[ringScanOffset + ${segments - 1}u];
   let written = min(index, ringCount[ringCountOffset]);
   var offset = vertexScan[vertexScanOffset + ${segments - 1}u];
   if (written < total) { offset = ringStarts[ringStartsOffset + written]; }
-  ringOffsets[ringOffsetsOffset + index] = offset;`
+  ringOffsets[ringOffsetsOffset + index] = offset;
+  ${areaOffsets ? 'shellOffsets[shellOffsetsOffset + index] = offset;' : ''}`
       )
     );
 
@@ -1145,7 +1156,7 @@ ${RING_EXACT_TURN_WGSL}`
     const needsShells = Boolean(output.ringShells ?? output.polygons);
     // Lowest vertex row of every ring (smallest y, then x, then row), for the exact orientation.
     const ringLowestVertices = u32('ring-lowest-vertices', ringCapacity);
-    const wideRings = declareRingScratch(`${id}-internal-wide-rings`, resourceId =>
+    const wideRings = allocateScratchResource(`${id}-internal-wide-rings`, resourceId =>
       createTransientView(graph, resourceId, 'uint32', ringCapacity)
     );
     // Ring bounds let the shell search reject a shell with four comparisons instead of walking it.
@@ -1318,13 +1329,11 @@ fn publishRing(ring: u32, sum: f32, minimum: vec2f, maximum: vec2f, lowest: u32,
     // Cap workgroups before multiplying by the group width to keep linear invocation IDs in u32.
     const wideAreaWorkgroups = Math.min(ringCapacity, Math.floor(0xffffffff / RING_LANES));
     const wideAreaInvocationCount = wideAreaWorkgroups * RING_LANES;
-    const wideAreaGate = declareRingScratch(`${id}-internal-wide-area-dispatch`, resourceId =>
-      createWGSLDispatchGate<Parameters>(graph, {
-        id: resourceId,
-        operation: OPERATION,
-        shapes: [[wideAreaInvocationCount, RING_LANES]]
-      })
-    );
+    const wideAreaGate = createWGSLDispatchGate(graph, {
+      id: `${id}-internal-wide-area-dispatch`,
+      operation: OPERATION,
+      shapes: [[wideAreaInvocationCount, RING_LANES]]
+    });
     nodes.push(
       kernel(
         'arm-wide-area',
@@ -1342,7 +1351,8 @@ fn publishRing(ring: u32, sum: f32, minimum: vec2f, maximum: vec2f, lowest: u32,
           read('positions', output.positions),
           read('wideRings', wideRings),
           write('areas', ringAreas, 'f32'),
-          {name: 'counters', view: counters, type: 'atomic<u32>', access: 'read_write'}
+          {name: 'counters', view: counters, type: 'atomic<u32>', access: 'read_write'},
+          ...areaViews.map(({view}, index) => write(`areaKeys${index}`, view))
         ],
         invocationCount: wideAreaInvocationCount,
         workgroupSize: RING_LANES,
@@ -1350,6 +1360,7 @@ fn publishRing(ring: u32, sum: f32, minimum: vec2f, maximum: vec2f, lowest: u32,
         ...wideAreaGate.getGate(0),
         declarations: `${RING_WIDE_ARITHMETIC_WGSL}
 ${RING_WIDE_AREA_WGSL}
+${areaKeyWGSL.store}
 const RING_LANES: u32 = ${RING_LANES}u;
 const RING_CAPACITY: u32 = ${ringCapacity}u;
 const AREA_WORKGROUPS: u32 = ${wideAreaWorkgroups}u;
@@ -1389,6 +1400,12 @@ fn getVertex(vertex: u32) -> vec2f {
     }
     if (lane == 0u) {
       let area = ringWideArea(&sum);
+      ${
+        areaKeyWGSL.store
+          ? `// Zero sums have no ordering ambiguity and need no key.
+      if (area.x != 0u) { ringWideStoreShellArea(ring, vertexRange.x, &sum); }`
+          : ''
+      }
       areas[areasOffset + ring] = bitcast<f32>(area.x);
       if (area.y != 0u) { atomicOr(&counters[countersOffset + 3u], 1u); }
     }
@@ -1499,14 +1516,23 @@ fn getRingVertex(row: u32) -> vec2f {
     const ringShells =
       output.ringShells ?? (output.polygons ? u32('ring-shells', ringCapacity) : undefined);
     if (ringShells) {
+      const leafIds =
+        areaLeaves && shellScratch
+          ? graph.createDataView(areaLeaves.buffer, {
+              format: 'uint32',
+              length: shellScratch.leafCapacity
+            })
+          : undefined;
       const shellIndex = getRingShellIndexNodes<Parameters>(graph, {
-        id: `${id}-shell-index`,
+        id: shellIndexId,
         operation: OPERATION,
         bounds: ringBounds as GraphDataView<'float32'>,
         areas: ringAreas,
         isHole: wideRings,
         count: ringCount,
-        groups: ringGroups
+        groups: ringGroups,
+        records: areaRecords,
+        leafIds
       });
       const {bvh} = shellIndex;
       nodes.push(
@@ -1514,13 +1540,13 @@ fn getRingVertex(row: u32) -> vec2f {
         kernel(
           'ring-shells',
           [
-            read('ringOffsets', output.ringOffsets),
+            read('ringOffsets', areaOffsets ?? output.ringOffsets),
             read('positions', output.positions),
             read('ringBounds', ringBounds as GraphDataView<'float32'>, 'f32'),
             read('records', shellIndex.records),
             read('nodeMinima', bvh.nodeMinima, 'f32'),
             read('nodeMaxima', bvh.nodeMaxima, 'f32'),
-            read('leafIds', bvh.leafIds),
+            read('leafIds', areaLeaves ?? bvh.leafIds),
             write('shells', ringShells)
           ],
           ringCapacity,
@@ -1573,7 +1599,8 @@ fn getRingVertex(row: u32) -> vec2f {
     if (best != ${none}) {
       // Two shells around one point of a planar boundary are nested, and the inner one has its box
       // inside the other's. Only shells whose boxes are equal or do not nest are ordered by their
-      // published area (smaller first, lowest index on ties). This includes saturation ties.
+      // published area (smaller first). Two wide shells with equal published magnitudes use
+      // their exact area magnitudes before falling back to ring index.
       var insideBest = boundsContain(bestBounds, shellBounds);
       var aroundBest = boundsContain(shellBounds, bestBounds);
       if (wideShell || bestWide) {
@@ -1581,7 +1608,17 @@ fn getRingVertex(row: u32) -> vec2f {
         aroundBest = ringWideBoundsContain(shellBounds, bestBounds);
       }
       if (aroundBest && !insideBest) { continue; }
-      if (insideBest == aroundBest && (area > bestArea || (area == bestArea && shell > best))) { continue; }
+      if (insideBest == aroundBest) {
+        if (area > bestArea) { continue; }
+        ${
+          areaKeyWGSL.compare
+            ? `if (area == bestArea && area != 0.0 && wideShell && bestWide) {
+          let areaOrder = ringWideCompareShellAreas(shell, best);
+          if (areaOrder > 0 || (areaOrder == 0 && shell > best)) { continue; }
+        } else `
+            : ''
+        }if (area == bestArea && shell > best) { continue; }
+      }
     }
     // A probe outside the shell's bounding box (or left of it, where a closed ring crosses the ray
     // an even number of times) cannot be inside: skip the vertex walk.
@@ -1610,6 +1647,7 @@ ${EXACT_ORIENTATION_WGSL}
 ${EXACT_GEOMETRY_WGSL}
 ${RING_WIDE_ARITHMETIC_WGSL}
 ${RING_WIDE_SHELL_WGSL}
+${areaKeyWGSL.compare}
 fn getRingVertex(row: u32) -> vec2f {
   return vec2f(bitcast<f32>(positions[positionsOffset + 2u * row]), bitcast<f32>(positions[positionsOffset + 2u * row + 1u]));
 }

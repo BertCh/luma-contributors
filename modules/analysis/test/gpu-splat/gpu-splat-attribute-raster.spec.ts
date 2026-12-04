@@ -600,7 +600,10 @@ it('accumulates signed attributes in front-to-back order before final normalizat
     // The first two weighted attributes are +2^110 and -2^110. The next three
     // give 1 + 2^25 - 2^25. The third component has an ordinary exact mean of four.
     expect(await normalized.read()).toEqual({...status, values: [mean, -mean, 4, 0]});
-    expect(await sum.read()).toEqual({...status, values: [premultiplied, -premultiplied, 31 / 8, 0]});
+    expect(await sum.read()).toEqual({
+      ...status,
+      values: [premultiplied, -premultiplied, 31 / 8, 0]
+    });
 
     // Replay with ordinary signed data. Compare exact float32 values and all status words.
     const ordinaryInput = Float32Array.from(ordinary.flatMap(value => [value, -value, 0, 8]));
@@ -640,7 +643,10 @@ it('keeps the residual when an extreme blend rounds its primary correction', asy
 
     // While the high word holds 2^111, the primary correction rounds 1 + 2^25 to
     // 2^25. The second correction retains 1 after the two larger terms cancel.
-    for (const [raster, expected] of [[normalized, mean], [sum, premultiplied]] as const) {
+    for (const [raster, expected] of [
+      [normalized, mean],
+      [sum, premultiplied]
+    ] as const) {
       const result = await raster.read();
       expect(result.values).toEqual([expected]);
       expect(result.validity).toEqual([1]);

@@ -99,7 +99,9 @@ it('validates and snapshots requested zone diagnostics at construction', () => {
   );
 });
 
-it.each([8, 65536])('builds all five diagnostic publishers within the node budget for %i tuples', capacity => {
+it.each([
+  8, 65536
+])('builds all five diagnostic publishers within the node budget for %i tuples', capacity => {
   const {graph, props, view} = createProps(capacity);
   const observationWeights = view('float32', props.grid.width * props.grid.height);
   const zoneStatus = {
@@ -120,7 +122,10 @@ it.each([8, 65536])('builds all five diagnostic publishers within the node budge
     const publisher = nodes.find(node => node.id === `${contributor.id}-publish-${field}`);
     expect(publisher?.type).toBe('compute');
     if (publisher?.type !== 'compute') throw new Error(`Expected a publisher for ${field}`);
-    expect(publisher.kernel?.bindings.map(binding => binding.name)).toEqual(['summary', 'zoneFlag']);
+    expect(publisher.kernel?.bindings.map(binding => binding.name)).toEqual([
+      'summary',
+      'zoneFlag'
+    ]);
   }
   expect(contributor.estimatedCommandNodeCount).toBe(baseline.estimatedCommandNodeCount + 5);
   expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
@@ -337,13 +342,15 @@ it('keeps ordinary fractional variance words and recovers the cancelled divisor'
     memory.write(getBinding('centeredValues'), Float32Array.of(0, secondValue));
     executeCommandNodesOnCPU([moments], memory);
     const results = memory.readFloat32(summary);
-    expect(results[8]).toBe(1);
-    expect(results[9]).toBe(0);
+    expect(results[9], `zone status for weight ${secondWeight}`).toBe(0);
+    expect(results[8], `zone validity for weight ${secondWeight}`).toBe(1);
     if (secondWeight === 4) {
       // The old centered mean is 4, M2 is 20, and W and W2 are 5 and 17.
       const oldDenominator = Math.fround(5 - Math.fround(17 / 5));
       expect(memory.readUint32(summary)[2]).toBe(floatWord(20 / oldDenominator));
     } else if (secondWeight === 2 ** -120) {
+      // The mean 2^-138 / (1 + 2^-120) rounds to the subnormal 2^-138.
+      expect(memory.readUint32(summary)[0]).toBe(floatWord(2 ** -138));
       expect(memory.readUint32(summary)[2]).toBe(floatWord(2 ** -37));
       expect(results[1]).toBe(0);
     } else {

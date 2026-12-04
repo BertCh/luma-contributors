@@ -27,10 +27,14 @@ it('enumerates both sides of the split, retains uncut island SSD, and breaks tie
   const values = [[0], [0], [8], [8], [100], [102]];
   const {orderedEdges} = makeForestFixture(6, ISLAND_EDGES);
   expect(enumerateForestCuts(values, ISLAND_EDGES, orderedEdges, 3, 2)).toEqual({
-    cut: 1, labels: [0, 0, 2, 2, 4, 4], objective: 2
+    cut: 1,
+    labels: [0, 0, 2, 2, 4, 4],
+    objective: 2
   });
   expect(enumerateForestCuts(values, ISLAND_EDGES, orderedEdges, 2, 2)).toEqual({
-    cut: -1, labels: [0, 0, 0, 0, 4, 4], objective: 66
+    cut: -1,
+    labels: [0, 0, 0, 0, 4, 4],
+    objective: 66
   });
   const singleton = ISLAND_EDGES.slice(0, -1);
   const singletonOrder = makeForestFixture(6, singleton).orderedEdges;
@@ -39,23 +43,36 @@ it('enumerates both sides of the split, retains uncut island SSD, and breaks tie
 
   const tie = makeForestFixture(4, TIE_EDGES, 3);
   expect(tie).toEqual({
-    rowOrder: [3, 2, 1, 0], parentPositions: [0, 0, 0, 0],
-    subtreeEnds: [4, 2, 3, 4], orderedEdges: [0, 1, 2]
+    rowOrder: [3, 2, 1, 0],
+    parentPositions: [0, 0, 0, 0],
+    subtreeEnds: [4, 2, 3, 4],
+    orderedEdges: [0, 1, 2]
   });
   expect(enumerateForestCuts([[0], [-3], [3], [0]], TIE_EDGES, tie.orderedEdges, 2, 1)).toEqual({
-    cut: 0, labels: [0, 0, 2, 0], objective: 6
+    cut: 0,
+    labels: [0, 0, 2, 0],
+    objective: 6
   });
   const path = makePathEdges(0, 5);
   const pathOrder = makeForestFixture(6, path).orderedEdges;
   const outlier = [[0], [0], [1], [2], [2], [100]];
   expect(enumerateForestCuts(outlier, path, pathOrder, 2, 1)?.cut).toBe(4);
   expect(enumerateForestCuts(outlier, path, pathOrder, 2, 2)).toEqual({
-    cut: 3, labels: [0, 0, 0, 0, 4, 4], objective: 4804.75
+    cut: 3,
+    labels: [0, 0, 0, 0, 4, 4],
+    objective: 4804.75
   });
   const separateIsland = [...makePathEdges(0, 4), [5, 6] as const];
   const separateOrder = makeForestFixture(7, separateIsland).orderedEdges;
-  expect(enumerateForestCuts([[0], [0], [0], [2], [2], [0], [2 ** 29]], separateIsland, separateOrder, 3, 2))
-    .toEqual({cut: 2, labels: [0, 0, 0, 3, 3, 5, 5], objective: 2 ** 57});
+  expect(
+    enumerateForestCuts(
+      [[0], [0], [0], [2], [2], [0], [2 ** 29]],
+      separateIsland,
+      separateOrder,
+      3,
+      2
+    )
+  ).toEqual({cut: 2, labels: [0, 0, 0, 3, 3, 5, 5], objective: 2 ** 57});
 });
 
 it('validates packed forest and status ports, all lengths, aliases and parameter bounds', () => {
@@ -65,19 +82,29 @@ it('validates packed forest and status ports, all lengths, aliases and parameter
   const view = <Format extends 'uint32' | 'float32'>(format: Format, length: number) =>
     createTransientView(graph, `forest-port-${serial++}`, format, length);
   const forest = {
-    rowOrder: view('uint32', 4), parentPositions: view('uint32', 4), subtreeEnds: view('uint32', 4)
+    rowOrder: view('uint32', 4),
+    parentPositions: view('uint32', 4),
+    subtreeEnds: view('uint32', 4)
   };
   const output = {labels: view('uint32', 4)};
   const props: GPURedcapSSDForestCutProps = {
-    forest, values: view('float32', 4), parameters: view('uint32', 2), output
+    forest,
+    values: view('float32', 4),
+    parameters: view('uint32', 2),
+    output
   };
   const scalar = view('uint32', 1);
   const twoRows = view('uint32', 2);
   try {
     const cases: [Partial<GPURedcapSSDForestCutProps>, RegExp][] = [
-      [{forest: {...forest, rowOrder: view('uint32', 0)}}, /forest.rowOrder length must be an integer in \[1, 1048576\]/],
-      [{forest: {...forest, rowOrder: view('uint32', GPU_REDCAP_SSD_FOREST_CUT_MAXIMUM_ROWS + 1)}},
-        /forest.rowOrder length must be an integer in \[1, 1048576\]/],
+      [
+        {forest: {...forest, rowOrder: view('uint32', 0)}},
+        /forest.rowOrder length must be an integer in \[1, 1048576\]/
+      ],
+      [
+        {forest: {...forest, rowOrder: view('uint32', GPU_REDCAP_SSD_FOREST_CUT_MAXIMUM_ROWS + 1)}},
+        /forest.rowOrder length must be an integer in \[1, 1048576\]/
+      ],
       [{columnCount: 33}, /columnCount must be an integer in \[1, 32\]/],
       [{forest: {...forest, parentPositions: scalar}}, /forest.parentPositions must have 4 rows/],
       [{forest: {...forest, subtreeEnds: scalar}}, /forest.subtreeEnds must have 4 rows/],
@@ -87,14 +114,37 @@ it('validates packed forest and status ports, all lengths, aliases and parameter
       [{output: {labels: scalar}}, /output.labels must have 4 rows/],
       [{output: {...output, objective: view('float32', 2)}}, /output.objective must have 1 rows/],
       [{output: {...output, regionCount: twoRows}}, /output.regionCount must have 1 rows/],
-      [{forest: {...forest, status: {complete: twoRows}}}, /forest.status.complete must have 1 rows/],
-      [{output: {...output, status: {invalidCount: twoRows}}}, /output.status.invalidCount must have 1 rows/],
+      [
+        {forest: {...forest, status: {complete: twoRows}}},
+        /forest.status.complete must have 1 rows/
+      ],
+      [
+        {output: {...output, status: {invalidCount: twoRows}}},
+        /output.status.invalidCount must have 1 rows/
+      ],
       [{output: {labels: forest.subtreeEnds}}, /outputs must not share buffers with inputs/],
-      [{output: {...output, regionCount: scalar, status: {complete: scalar}}}, /output.status.complete.*output.regionCount|output.regionCount.*output.status.complete/],
-      [{output: {...output, status: {complete: scalar, iterationCount: scalar} as {complete: typeof scalar}}},
-        /output.status.iterationCount has no writer/],
-      [{forest: {...forest, status: {complete: scalar, iterationCount: scalar} as {complete: typeof scalar}}},
-        /forest.status.iterationCount has no writer/]
+      [
+        {output: {...output, regionCount: scalar, status: {complete: scalar}}},
+        /output.status.complete.*output.regionCount|output.regionCount.*output.status.complete/
+      ],
+      [
+        {
+          output: {
+            ...output,
+            status: {complete: scalar, iterationCount: scalar} as {complete: typeof scalar}
+          }
+        },
+        /output.status.iterationCount has no writer/
+      ],
+      [
+        {
+          forest: {
+            ...forest,
+            status: {complete: scalar, iterationCount: scalar} as {complete: typeof scalar}
+          }
+        },
+        /forest.status.iterationCount has no writer/
+      ]
     ];
     for (const [override, reason] of cases) {
       expect(() => new GPURedcapSSDForestCut({...props, ...override})).toThrow(
@@ -104,16 +154,28 @@ it('validates packed forest and status ports, all lengths, aliases and parameter
     expect(() => getGPURedcapSSDForestCutParameterValues({regionCount: 0})).toThrow(
       /GPURedcapSSDForestCut regionCount must be an integer in \[1, 1048576\]/
     );
-    expect(() => getGPURedcapSSDForestCutParameterValues({regionCount: 1, minimumRegionSize: 2 ** 20 + 1})).toThrow(
-      /GPURedcapSSDForestCut minimumRegionSize must be an integer in \[1, 1048576\]/
+    expect(() =>
+      getGPURedcapSSDForestCutParameterValues({regionCount: 1, minimumRegionSize: 2 ** 20 + 1})
+    ).toThrow(/GPURedcapSSDForestCut minimumRegionSize must be an integer in \[1, 1048576\]/);
+    expect(getGPURedcapSSDForestCutParameterValues({regionCount: 33})).toEqual(
+      Uint32Array.of(33, 1)
     );
-    expect(getGPURedcapSSDForestCutParameterValues({regionCount: 33})).toEqual(Uint32Array.of(33, 1));
-    expect(() => new GPURedcapSSDForestCut({
-      ...props, id: 'redcap-custom', forest: undefined as unknown as GPURedcapSSDForestCutProps['forest']
-    })).toThrow(/^redcap-custom forest must be a port map/);
-    expect(() => new GPURedcapSSDForestCut({
-      ...props, id: 'redcap-custom', output: undefined as unknown as GPURedcapSSDForestCutProps['output']
-    })).toThrow(/^redcap-custom output must be a port map/);
+    expect(
+      () =>
+        new GPURedcapSSDForestCut({
+          ...props,
+          id: 'redcap-custom',
+          forest: undefined as unknown as GPURedcapSSDForestCutProps['forest']
+        })
+    ).toThrow(/^redcap-custom forest must be a port map/);
+    expect(
+      () =>
+        new GPURedcapSSDForestCut({
+          ...props,
+          id: 'redcap-custom',
+          output: undefined as unknown as GPURedcapSSDForestCutProps['output']
+        })
+    ).toThrow(/^redcap-custom output must be a port map/);
   } finally {
     device.destroy();
   }
@@ -186,7 +248,9 @@ it('keeps the exact-mask route through sixteen rows and budgets the direct tiled
         output: {labels: view('uint32', rowCount), objective: view('float32', 1)}
       };
       const contributor = new GPURedcapSSDRegions({
-        ...props, linkage: 'single', constraint: 'first-order'
+        ...props,
+        linkage: 'single',
+        constraint: 'first-order'
       });
       const nodes = contributor.getCommandNodes(graph);
       expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);

@@ -23,6 +23,7 @@ test.each([
     reject = fail;
   });
   const destroy = vi.fn();
+  const destroyEncoder = vi.fn();
   const destroyRing = vi.fn();
   // One staging ticket carries the whole summary; its mapping is the only GPU wait.
   const ticket = {buffer: {}, markEncoded: vi.fn(), read: vi.fn(() => pending), cancel: vi.fn()};
@@ -33,6 +34,7 @@ test.each([
       device: {
         createCommandEncoder: () => ({
           copyBufferToBuffer: vi.fn(),
+          destroy: destroyEncoder,
           finish: () => {
             if (phase === 'finish') throw failure;
           }
@@ -84,6 +86,7 @@ test.each([
   else reject(phase === 'mapping' ? failure : new Error('Cleanup mapping failed'));
   expect(await result).toBe(failure);
   await closing;
+  expect(destroyEncoder).toHaveBeenCalledOnce();
   expect(destroy).toHaveBeenCalledOnce();
   expect(destroyRing).toHaveBeenCalledOnce();
   expect(ticket.cancel).not.toHaveBeenCalled();

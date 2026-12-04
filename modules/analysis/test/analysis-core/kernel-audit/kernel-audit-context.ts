@@ -266,9 +266,11 @@ export type RecordedShaderModule = {
  */
 export function recordShaderModules(
   nodes: unknown[],
-  visitModule: (module: RecordedShaderModule) => void
+  visitModule: (module: RecordedShaderModule) => void,
+  declaringDevice?: Device
 ): void {
-  const device = createCoreDevice();
+  // A nested command graph compiles on the device that declared it.
+  const device = declaringDevice ?? createCoreDevice();
   Object.defineProperty(device, 'props', {
     value: {...device.props, _cacheShaders: false, _cachePipelines: false}
   });
@@ -352,6 +354,6 @@ export function recordShaderModules(
     }
   } finally {
     nodes.length = 0;
-    device.destroy();
+    if (!declaringDevice) device.destroy();
   }
 }

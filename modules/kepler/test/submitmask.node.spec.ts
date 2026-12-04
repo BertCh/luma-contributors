@@ -28,8 +28,8 @@ test('submission-aware construction accepts only a boolean option', () => {
     expect(() => new GPUKeplerScalarSelection({device, filters: [], submissionAware})).toThrow(
       'kepler-scalar-selection submissionAware must be a boolean'
     );
-    expect(() =>
-      new GPUResidentExplorer({device, columns: {}, dimensions: [], submissionAware})
+    expect(
+      () => new GPUResidentExplorer({device, columns: {}, dimensions: [], submissionAware})
     ).toThrow('resident-explorer submissionAware must be a boolean');
   } finally {
     device.destroy();

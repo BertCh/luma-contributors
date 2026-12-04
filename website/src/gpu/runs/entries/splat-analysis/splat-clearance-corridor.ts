@@ -15,7 +15,10 @@ import {parameters} from './splat-clearance-corridor.parameters';
 
 // Adapt the turning-path fixture to a top-down scene with off-path obstacles.
 const WAYPOINTS = [
-  [0, 0], [1.55, 0], [2.9, 0.75], [4.5, 0.75]
+  [0, 0],
+  [1.55, 0],
+  [2.9, 0.75],
+  [4.5, 0.75]
 ] as const;
 const OBSTACLES = [
   [0.775, 1.58, 0.18, 0.24],
@@ -33,7 +36,8 @@ type CorridorReadoutBuffers = {
 
 export default defineOperationRun({
   parameters,
-  caption: 'Blue outlines show certified spheres around a synthetic path. Orange marks obstacle extents.',
+  caption:
+    'Blue outlines show certified spheres around a synthetic path. Orange marks obstacle extents.',
   createInputs({world}) {
     const scale = Math.min(world.width / 7.4, world.height / 5.3);
     const offsetX = world.width / 2 - 2.25 * scale;
@@ -47,20 +51,32 @@ export default defineOperationRun({
   },
   build(builder, inputs) {
     const sectionCount = WAYPOINTS.length - 1;
-    const path = builder.upload('waypoints', 'float32x3', Float32Array.from(
-      WAYPOINTS.flatMap(([x, y]) => [x, y, 0])
-    ));
+    const path = builder.upload(
+      'waypoints',
+      'float32x3',
+      Float32Array.from(WAYPOINTS.flatMap(([x, y]) => [x, y, 0]))
+    );
     const scene = {
-      positions: builder.upload('obstacle-positions', 'float32x3', Float32Array.from(
-        OBSTACLES.flatMap(([x, y]) => [x, y, 0])
-      )).view,
-      scales: builder.upload('obstacle-scales', 'float32x3', Float32Array.from(
-        OBSTACLES.flatMap(([, , scaleX, scaleY]) => [scaleX, scaleY, scaleX])
-      )).view,
-      rotations: builder.upload('obstacle-rotations', 'float32x4', Float32Array.from(
-        OBSTACLES.flatMap(() => [1, 0, 0, 0])
-      )).view,
-      opacities: builder.upload('obstacle-opacities', 'float32', new Float32Array(OBSTACLES.length).fill(1)).view
+      positions: builder.upload(
+        'obstacle-positions',
+        'float32x3',
+        Float32Array.from(OBSTACLES.flatMap(([x, y]) => [x, y, 0]))
+      ).view,
+      scales: builder.upload(
+        'obstacle-scales',
+        'float32x3',
+        Float32Array.from(OBSTACLES.flatMap(([, , scaleX, scaleY]) => [scaleX, scaleY, scaleX]))
+      ).view,
+      rotations: builder.upload(
+        'obstacle-rotations',
+        'float32x4',
+        Float32Array.from(OBSTACLES.flatMap(() => [1, 0, 0, 0]))
+      ).view,
+      opacities: builder.upload(
+        'obstacle-opacities',
+        'float32',
+        new Float32Array(OBSTACLES.length).fill(1)
+      ).view
     };
     const parameterBuffer = builder.allocate(
       'parameters',
@@ -73,26 +89,45 @@ export default defineOperationRun({
     const validity = builder.allocate('validity', 'uint32', sectionCount);
     const rowStatus = builder.allocate('row-status', 'uint32', sectionCount);
     const firstStop = builder.allocate('first-stop', 'uint32', 1);
-    const status = allocateSplatStatus(builder, 'corridor', ['count', 'complete', 'invalidCount', 'unresolvedCount']);
-    builder.graph.add(new GPUSplatClearanceCorridor({
-      search: 'exhaustive',
-      scene,
-      path: path.view,
-      parameters: parameterBuffer.view,
-      output: {
-        positions: positions.view,
-        radii: radii.view,
-        clearance: clearance.view,
-        validity: validity.view,
-        obstacleIds: builder.allocate('obstacle-ids', 'uint32', sectionCount).view,
-        rowStatus: rowStatus.view,
-        firstBlockedOrUnresolvedSection: firstStop.view,
-        status: status.views
-      }
-    }));
-    const pathLines = builder.upload('path-lines', 'float32x4', Float32Array.from(inputs.pathSegments));
-    const obstacleLines = builder.allocate('obstacle-lines', 'float32x4', OBSTACLES.length * OUTLINE_SEGMENTS);
-    const sphereLines = builder.allocate('sphere-lines', 'float32x4', sectionCount * OUTLINE_SEGMENTS);
+    const status = allocateSplatStatus(builder, 'corridor', [
+      'count',
+      'complete',
+      'invalidCount',
+      'unresolvedCount'
+    ]);
+    builder.graph.add(
+      new GPUSplatClearanceCorridor({
+        search: 'exhaustive',
+        scene,
+        path: path.view,
+        parameters: parameterBuffer.view,
+        output: {
+          positions: positions.view,
+          radii: radii.view,
+          clearance: clearance.view,
+          validity: validity.view,
+          obstacleIds: builder.allocate('obstacle-ids', 'uint32', sectionCount).view,
+          rowStatus: rowStatus.view,
+          firstBlockedOrUnresolvedSection: firstStop.view,
+          status: status.views
+        }
+      })
+    );
+    const pathLines = builder.upload(
+      'path-lines',
+      'float32x4',
+      Float32Array.from(inputs.pathSegments)
+    );
+    const obstacleLines = builder.allocate(
+      'obstacle-lines',
+      'float32x4',
+      OBSTACLES.length * OUTLINE_SEGMENTS
+    );
+    const sphereLines = builder.allocate(
+      'sphere-lines',
+      'float32x4',
+      sectionCount * OUTLINE_SEGMENTS
+    );
     addSplatDisplayKernel(builder, {
       id: 'display-corridor-spheres',
       count: sphereLines.length,
@@ -129,19 +164,24 @@ sphereLines[destination + 3u] = endpoints.w;`
     return {
       outputs: {pathLines, obstacleLines, sphereLines, clearance, firstStop, rowStatus},
       update({sigmaLevel, minimumClearance}) {
-        parameterBuffer.write(getGPUSplatClearanceCorridorParameterValues({
-          sigmaLevel, minimumClearance, maximumClearance: MAXIMUM_CLEARANCE
-        }));
+        parameterBuffer.write(
+          getGPUSplatClearanceCorridorParameterValues({
+            sigmaLevel,
+            minimumClearance,
+            maximumClearance: MAXIMUM_CLEARANCE
+          })
+        );
         const segments = OBSTACLES.flatMap(([x, y, scaleX, scaleY]) => {
           const pointAt = (edge: number) => {
-            const angle = edge * (2 * Math.PI / OUTLINE_SEGMENTS);
+            const angle = edge * ((2 * Math.PI) / OUTLINE_SEGMENTS);
             return inputs.project(
               x + sigmaLevel * scaleX * Math.cos(angle),
               y + sigmaLevel * scaleY * Math.sin(angle)
             );
           };
           return Array.from({length: OUTLINE_SEGMENTS}, (_, edge) => [
-            ...pointAt(edge), ...pointAt(edge + 1)
+            ...pointAt(edge),
+            ...pointAt(edge + 1)
           ]).flat();
         });
         obstacleLines.write(Float32Array.from(segments));
@@ -169,7 +209,12 @@ sphereLines[destination + 3u] = endpoints.w;`
   }),
   draw: ({outputs}) => [
     {layer: 'lines', segments: outputs.pathLines, context: true, radius: 1.4},
-    {layer: 'lines', segments: outputs.obstacleLines, context: true, color: [0.94, 0.49, 0.19, 0.9]},
+    {
+      layer: 'lines',
+      segments: outputs.obstacleLines,
+      context: true,
+      color: [0.94, 0.49, 0.19, 0.9]
+    },
     {layer: 'lines', segments: outputs.sphereLines, color: [0.17, 0.61, 0.86, 0.95], radius: 1.6}
   ]
 });

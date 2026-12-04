@@ -28,10 +28,7 @@ function interpolate(start: Fraction, end: Fraction, parameter: Fraction): Fract
 
 function intersect(start: Fraction, end: Fraction, bound: Fraction): Fraction {
   // t = (bound - start) / (end - start), letting the common start denominator cancel.
-  return fraction(
-    compare(bound, start) * end.denominator,
-    compare(end, start) * bound.denominator
-  );
+  return fraction(compare(bound, start) * end.denominator, compare(end, start) * bound.denominator);
 }
 
 /** Interprets every packed coordinate as an integer number of 2^-149 units. */
@@ -41,8 +38,7 @@ function unpack(coordinate: number): Fraction {
   if (exponent === 255) throw new RangeError('Rational clipping requires finite coordinates');
   const significand = (word & 0x7fffff) + (exponent === 0 ? 0 : 0x800000);
   return fraction(
-    (word < 0x80000000 ? 1n : -1n) *
-      (BigInt(significand) << BigInt(Math.max(0, exponent - 1)))
+    (word < 0x80000000 ? 1n : -1n) * (BigInt(significand) << BigInt(Math.max(0, exponent - 1)))
   );
 }
 
@@ -65,7 +61,7 @@ function packWord({numerator, denominator}: Fraction): number {
   const sign = numerator < 0n ? 0x80000000 : 0;
   const magnitude = numerator < 0n ? -numerator : numerator;
   let shift = Math.max(0, magnitude.toString(2).length - denominator.toString(2).length - 23);
-  if (shift > 0 && magnitude < (denominator << BigInt(shift + 23))) shift--;
+  if (shift > 0 && magnitude < denominator << BigInt(shift + 23)) shift--;
   const divisor = denominator << BigInt(shift);
   let significand = magnitude / divisor;
   const twiceRemainder = 2n * (magnitude % divisor);

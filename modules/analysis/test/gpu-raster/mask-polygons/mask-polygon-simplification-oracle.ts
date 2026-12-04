@@ -22,7 +22,10 @@ export const STAIRCASE_MASK = createMaskPolygonScene([
 // The two intermediate points have distances 3 / sqrt(17) and 1 / sqrt(17) from
 // the chord (2, 0)–(3, 4), so 0.8 removes both of them from the common boundary.
 export const STAIRCASE_TOLERANCE = 0.8;
-export const STAIRCASE_REMOVED_POINTS: readonly Position[] = [[2, 1], [3, 1]];
+export const STAIRCASE_REMOVED_POINTS: readonly Position[] = [
+  [2, 1],
+  [3, 1]
+];
 
 export const DONUT_MASK = createMaskPolygonScene([
   [1, 1, 1, 1],
@@ -34,7 +37,10 @@ export const DONUT_MASK = createMaskPolygonScene([
 // Douglas-Peucker keeps the two endpoints of (2, 3)–(3, 1). Both intermediate
 // corners lie 1 / sqrt(5) away, while the two remaining splits exceed 0.5.
 export const DONUT_TOLERANCE = 0.5;
-export const DONUT_REMOVED_POINTS: readonly Position[] = [[2, 2], [3, 2]];
+export const DONUT_REMOVED_POINTS: readonly Position[] = [
+  [2, 2],
+  [3, 2]
+];
 
 export const SMALL_FEATURE_MASK = {
   ...createMaskPolygonScene([
@@ -47,7 +53,10 @@ export const SMALL_FEATURE_MASK = {
 
 // At high tolerance the ring minimum restores the opposite corner, then the first
 // equally distant corner in ring order, leaving the upper-left corner out.
-export const SMALL_FEATURE_REMOVED_POINTS: readonly Position[] = [[0, 2], [3, 2]];
+export const SMALL_FEATURE_REMOVED_POINTS: readonly Position[] = [
+  [0, 2],
+  [3, 2]
+];
 
 export const NODATA_HOLE_MASK = {
   ...createMaskPolygonScene([
@@ -72,16 +81,17 @@ export const DIAGONAL_LOBE_CONTACT: Position = [2, 1];
 
 // The 39 changes of boundary column contribute 78 interior vertices to one shared arc.
 export const LONG_SHARED_ARC_MASK = {
-  ...createMaskPolygonScene(Array.from({length: 40}, (_, row) =>
-    row % 2 === 0 ? [1, 1, 2, 2] : [1, 1, 1, 2]
-  )),
+  ...createMaskPolygonScene(
+    Array.from({length: 40}, (_, row) => (row % 2 === 0 ? [1, 1, 2, 2] : [1, 1, 1, 2]))
+  ),
   noDataValue: 0
 };
 
 export const THIN_CELL_WIDTH = 2 ** -80;
 export const THIN_CELL_HEIGHT = 2 ** -40;
 export const THIN_CELL_MASK = createMaskPolygonScene(
-  [[1]], [THIN_CELL_WIDTH, 0, 0, 0, THIN_CELL_HEIGHT, 0]
+  [[1]],
+  [THIN_CELL_WIDTH, 0, 0, 0, THIN_CELL_HEIGHT, 0]
 );
 
 function samePoint(first: Position, second: Position): boolean {
@@ -95,8 +105,10 @@ export function hasUndirectedRingEdge(
 ): boolean {
   return ring.slice(1).some((end, vertex) => {
     const start = ring[vertex];
-    return (samePoint(start, first) && samePoint(end, second)) ||
-      (samePoint(start, second) && samePoint(end, first));
+    return (
+      (samePoint(start, first) && samePoint(end, second)) ||
+      (samePoint(start, second) && samePoint(end, first))
+    );
   });
 }
 
@@ -106,8 +118,10 @@ export function ringContainsCellCenter(ring: readonly Position[], [x, y]: Positi
   for (let vertex = 1; vertex < ring.length; vertex++) {
     const [startX, startY] = ring[vertex - 1];
     const [endX, endY] = ring[vertex];
-    if ((startY > y) !== (endY > y) &&
-        x < startX + (endX - startX) * (y - startY) / (endY - startY)) {
+    if (
+      startY > y !== endY > y &&
+      x < startX + ((endX - startX) * (y - startY)) / (endY - startY)
+    ) {
       inside = !inside;
     }
   }
@@ -116,7 +130,9 @@ export function ringContainsCellCenter(ring: readonly Position[], [x, y]: Positi
 
 /** Signed areas of the two loops delimited by visits to a single contact, in increasing order. */
 export function getContactLobeSignedAreas(ring: readonly Position[], contact: Position): number[] {
-  const visits = ring.slice(0, -1).flatMap((point, vertex) => samePoint(point, contact) ? [vertex] : []);
+  const visits = ring
+    .slice(0, -1)
+    .flatMap((point, vertex) => (samePoint(point, contact) ? [vertex] : []));
   if (visits.length !== 2) {
     throw new Error(`expected two visits to contact ${contact}, got ${visits.length}`);
   }
@@ -134,7 +150,9 @@ export function reconstructMaskRings(
   count: number
 ): Position[][][] {
   const coordinates = new Float32Array(
-    positionWords.buffer, positionWords.byteOffset, positionWords.length
+    positionWords.buffer,
+    positionWords.byteOffset,
+    positionWords.length
   );
   return Array.from({length: count}, (_, polygon) => {
     const beginRing = polygonOffsets[polygon];
@@ -197,7 +215,9 @@ export function computeMaskSimplificationOnCPU(
   let requiredVertexCount = 0;
   for (const polygon of reference) {
     const rings = polygon.rings.map(({positions}) =>
-      positions.filter(([x, y]) => !removed.some(([removedX, removedY]) => x === removedX && y === removedY))
+      positions.filter(
+        ([x, y]) => !removed.some(([removedX, removedY]) => x === removedX && y === removedY)
+      )
     );
     requiredRingCount += rings.length;
     requiredVertexCount += rings.reduce((sum, ring) => sum + ring.length, 0);

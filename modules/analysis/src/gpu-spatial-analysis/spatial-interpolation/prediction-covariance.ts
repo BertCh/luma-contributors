@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateCapacity, validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  validateCapacity,
+  validateRequirement
+} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateOption} from '../../analysis-core/kernels/analysis-validation-error';
 import {
   isCoregionalizationTotalSillValid,
@@ -476,10 +479,14 @@ fn loadCovarianceParameters() -> bool {
     let base = paramsOffset + 4u + structure * 4u;
     let values = vec4<f32>(params[base], params[base + 1u], params[base + 2u], params[base + 3u]);
     if (!(values.x >= 0.0 && values.x <= ${MAXIMUM_PREDICTION_COVARIANCE_MODEL_CODE}.0) || !(values.y >= 0.0) || !(values.z >= 0.0) || !(values.w > 0.0)) { return false; }
-${options.extended ? `    let totalSill = values.y + values.z;
+${
+  options.extended
+    ? `    let totalSill = values.y + values.z;
     if (floor(values.x) != values.x || !(totalSill > 0.0) || !isFiniteValue(totalSill) ||
         !isFiniteValue(values.w)) { return false; }
-` : ''}    covarianceStructures[structure] = values;
+`
+    : ''
+}    covarianceStructures[structure] = values;
   }
 ${cacheCoefficients ? `  for (var coefficient = 0u; coefficient < ${coefficientCount}u; coefficient++) { crossCoefficients[coefficient] = params[paramsOffset + ${coefficientOffset}u + coefficient]; }` : ''}
   return true;

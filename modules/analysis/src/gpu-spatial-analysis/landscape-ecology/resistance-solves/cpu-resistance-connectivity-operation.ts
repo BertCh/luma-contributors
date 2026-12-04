@@ -63,7 +63,15 @@ function solveConnectivity(
   const system = createFloat64ResistanceSystem(vertexCount, edges, conductances);
   const potentials = new Float32Array(vertexCount).fill(NaN);
   const {reachable, iterationCount, maximumResidual, recursiveResidualNorm} =
-    solveFloat64Resistance(system, source, sink, maximumIterations, tolerance, 'identity', potentials);
+    solveFloat64Resistance(
+      system,
+      source,
+      sink,
+      maximumIterations,
+      tolerance,
+      'identity',
+      potentials
+    );
   const currents = new Float32Array(conductances.length).fill(NaN);
   let energy = NaN;
   const converged = reachable && maximumResidual <= tolerance;
@@ -97,7 +105,12 @@ function solveConnectivity(
       energy,
       recursiveResidualNorm
     ),
-    status: Uint32Array.of(Number(converged), iterationCount, Number(reachable), system.invalidCount)
+    status: Uint32Array.of(
+      Number(converged),
+      iterationCount,
+      Number(reachable),
+      system.invalidCount
+    )
   };
 }
 
@@ -127,6 +140,20 @@ function validateCPUResistanceWork(
 export function computeResistanceConnectivityOnCPU(
   input: CPUResistanceConnectivityInput
 ): CPUResistanceConnectivityResult {
+  const {vertexCount, edges, conductances, source, sink} = input;
+  const {maximumIterations, tolerance} = validateCPUResistanceInput(input);
+  return solveConnectivity(
+    vertexCount,
+    edges,
+    conductances,
+    source,
+    sink,
+    maximumIterations,
+    tolerance
+  );
+}
+
+export function validateCPUResistanceInput(input: CPUResistanceConnectivityInput) {
   const {id = RESISTANCE_CONNECTIVITY_ID, vertexCount, edges, conductances, source, sink} = input;
   const edgeCount = conductances.length;
   validateResistanceTerminals(id, vertexCount, source, sink, CPU_RESISTANCE_MAXIMUM_VERTEX_COUNT);
@@ -139,15 +166,7 @@ export function computeResistanceConnectivityOnCPU(
     CPU_RESISTANCE_MAXIMUM_ITERATION_WORK
   );
   validateCPUResistanceWork(id, vertexCount, edgeCount, maximumIterations);
-  return solveConnectivity(
-    vertexCount,
-    edges,
-    conductances,
-    source,
-    sink,
-    maximumIterations,
-    tolerance
-  );
+  return {maximumIterations, tolerance};
 }
 
 /** Logical vector names and compile-time shape of the mixed-graph resistance recipe. */
@@ -186,7 +205,9 @@ export class CPUResistanceConnectivityOperation extends GPUCPUOperation {
 }
 
 /** @internal The deprecated mixed recipe keeps the original shape and iteration limits. */
-export function createLegacyResistanceConnectivityStage(props: ResistanceConnectivityOperationProps) {
+export function createLegacyResistanceConnectivityStage(
+  props: ResistanceConnectivityOperationProps
+) {
   const {operationProps, result} = getConnectivityOperation(props, 'legacy');
   return {operation: new GPUCPUOperation(operationProps), result};
 }

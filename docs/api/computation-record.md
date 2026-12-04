@@ -529,6 +529,51 @@ offsets 0 and 256, lengths 20 and element prefixes 2. Window offsets must be 256
 window lengths positive, and windows must fit known logical resource byte lengths. Historical records
 may omit the byte-range fields.
 
+### Declared storage and explicit transfers
+
+Import `GPUComputationByteLedger` from `@luma-contributors/analysis/computation-record`.
+Construct it with `new GPUComputationByteLedger({allocations, nodes, declaredTransfers})`.
+Use `compiled.preflight.nodes` for a compiled luma.gl graph, or supply node declarations with
+the same resource shape. For each backing allocation, supply a unique `id`, `byteLength`, and
+`kind` of `'resident'` or `'transient'` (scratch). Use `buffers` to name logical aliases and
+declare their offsets and lengths within the backing. If `buffers` is omitted, the allocation id
+names a logical buffer spanning its full capacity. Declare every buffer referenced by a node or
+transfer. The caller supplies allocation identities and any known scratch reuse.
+
+`ledger.getAccounting()` returns the declared totals before submission. Graph totals count each
+supplied backing once, including transfer-only backings. Per-node `residentBytes` and
+`transientBytes` count each referenced backing once for that node. `viewBytes` is the union of
+the node's declared spans in backing coordinates, summed across its backings. A zero-length view
+adds zero view bytes. A strided view contributes its enclosing span, including gaps. Nodes with
+omitted resource metadata have no byte entry. Resource kinds are `'buffer'`, `'texture'`, and
+`'external-texture'`. Only buffer resources contribute bytes, and each buffer resource requires
+an explicit `byteLength`.
+
+Pass `byteAccounting: {ledger, observedTransfers}` to `createGPUComputationMetrics`. A successful
+readback of twelve payload bytes at offset eight in the logical buffer named `output` would add
+`{direction: 'readback', buffer: 'output', byteOffset: 8, byteLength: 12}` to `observedTransfers`.
+Supply one range per operation. Repeated transfers of the same range each contribute their byte
+length. Device-to-device copies contribute their declared buffer spans to node storage accounting.
+`declaredTransfers` and `observedTransfers` report independent upload and readback totals for
+planned and caller-reported successful host operations. Omit a list for unavailable evidence or
+supply an empty list for a known zero.
+
+Byte counts and offsets are nonnegative safe integers. Logical aliases must fit their backings.
+Node and transfer ranges must fit their logical buffers. Repeated transfers can exceed backing
+capacity in aggregate. Zero declared storage permits only zero transfer bytes.
+`validateGPUComputationSidecars` checks the reported counts and the node ids against the metrics
+sidecar's graph.
+
+The optional `byteAccounting` field uses the existing metrics schema. `toChromeTraceEvents` puts
+per-node counts in `args.byteAccounting` on timed events and the full accounting, including untimed
+nodes, in `metadata.byteAccounting` with the metrics sidecar's graph id. With several measurements,
+this metadata is an array in input order with `null` at positions that lack accounting. The
+metadata field is omitted when all measurements lack accounting.
+
+The ledger covers supplied buffer declarations and explicit host transfer payloads. The caller
+performs any upload or readback. Driver padding, hidden staging allocations, measured device
+high-water marks and inferred graph-wide liveness are outside the ledger.
+
 ## Snapshots
 
 `GPUSnapshotArena` and `GPUSnapshotTap` capture intermediate values without graph hooks.

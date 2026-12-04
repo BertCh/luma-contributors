@@ -152,7 +152,7 @@ export function mountFewShotMapCorrectionLens(
       const suggestionPixel = frame.suggestions.ids[rank];
       context.beginPath();
       context.arc(
-        (suggestionPixel % lens.width + 0.5) * cellWidth,
+        ((suggestionPixel % lens.width) + 0.5) * cellWidth,
         (Math.floor(suggestionPixel / lens.width) + 0.5) * cellHeight,
         3,
         0,
@@ -171,8 +171,9 @@ export function mountFewShotMapCorrectionLens(
     const position = lens.positionForPixel(selected);
     const location = `Cell ${selected} (${position.join(', ')})`;
     if (frame.validity[selected]) {
-      const probabilities = lens.classes.map((name, classIndex) =>
-        `${name} ${frame.probabilities[selected * lens.classes.length + classIndex].toFixed(3)}`
+      const probabilities = lens.classes.map(
+        (name, classIndex) =>
+          `${name} ${frame.probabilities[selected * lens.classes.length + classIndex].toFixed(3)}`
       );
       const className = lens.classes[frame.labels[selected]];
       const margin = frame.margin[selected].toFixed(3);

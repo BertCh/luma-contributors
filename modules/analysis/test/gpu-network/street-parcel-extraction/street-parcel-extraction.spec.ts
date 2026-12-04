@@ -17,7 +17,10 @@ import {
   getGPUTensorStreetBasisValues
 } from '../../../src/gpu-network/tensor-street-tracing/street-tracing-parameters';
 import {getStreetOutputs} from '../../gpu-raster/tensor-street-tracing/street-tracing-fixture';
-import {GRID_SCENE, type ReferenceScene} from '../../gpu-raster/tensor-street-tracing/street-tracing-reference';
+import {
+  GRID_SCENE,
+  type ReferenceScene
+} from '../../gpu-raster/tensor-street-tracing/street-tracing-reference';
 import {
   createOutputBuffer,
   readFloat32,
@@ -72,10 +75,14 @@ function createResources(device: Device) {
   };
   const integers = (name: string) => readUint32(buffers.get(name)!);
   const floats = (name: string) => readFloat32(buffers.get(name)!);
-  const put = (name: string, values: Uint32Array | Float32Array) => buffers.get(name)!.write(values);
-  const status = async () => Object.fromEntries(await Promise.all(
-    Object.keys(COMPLETE_STATUS).map(async name => [name, (await integers(name))[0]])
-  ));
+  const put = (name: string, values: Uint32Array | Float32Array) =>
+    buffers.get(name)!.write(values);
+  const status = async () =>
+    Object.fromEntries(
+      await Promise.all(
+        Object.keys(COMPLETE_STATUS).map(async name => [name, (await integers(name))[0]])
+      )
+    );
   return {graph, buffers, view, destroy, integers, floats, put, status};
 }
 
@@ -97,7 +104,11 @@ function loadNetwork(
   };
   put('piece-positions', packed.positions, NaN, true);
   put('piece-offsets', packed.lineOffsets, packed.positions.length / 2);
-  put('piece-source-rows', scene.streets.map((_, index) => 100 + index), 0xffffffff);
+  put(
+    'piece-source-rows',
+    scene.streets.map((_, index) => 100 + index),
+    0xffffffff
+  );
   put('node-positions', packed.nodePositions, NaN, true);
   put('edge-from', packed.edgeFrom, 0xffffffff);
   put('edge-to', packed.edgeTo, 0xffffffff);
@@ -113,17 +124,28 @@ function loadNetwork(
   put('piece-vertex-required', [packed.positions.length / 2], 0);
   put('node-count', [scene.nodes.length], 0);
   put('node-required', [scene.nodes.length], 0);
-  for (const name of ['piece-overflow', 'piece-candidate-overflow', 'network-overflow', 'network-uncertain']) {
+  for (const name of [
+    'piece-overflow',
+    'piece-candidate-overflow',
+    'network-overflow',
+    'network-uncertain'
+  ]) {
     put(name, [0], 0);
   }
   return keep;
 }
 
-async function readParcels(resources: ReturnType<typeof createResources>, count: number): Promise<Parcel[]> {
+async function readParcels(
+  resources: ReturnType<typeof createResources>,
+  count: number
+): Promise<Parcel[]> {
   const [features, polygons, rings, positions, halfEdges, sourceRows] = await Promise.all([
-    resources.integers('feature-offsets'), resources.integers('polygon-offsets'),
-    resources.integers('ring-offsets'), resources.floats('parcel-positions'),
-    resources.integers('boundary-half-edges'), resources.integers('source-feature-rows')
+    resources.integers('feature-offsets'),
+    resources.integers('polygon-offsets'),
+    resources.integers('ring-offsets'),
+    resources.floats('parcel-positions'),
+    resources.integers('boundary-half-edges'),
+    resources.integers('source-feature-rows')
   ]);
   expect(features).toEqual(features.map((_, index) => Math.min(index, count)));
   expect(polygons.slice(count).every(value => value === polygons[count])).toBe(true);
@@ -146,7 +168,11 @@ async function readParcels(resources: ReturnType<typeof createResources>, count:
       expect(last - first).toBeGreaterThanOrEqual(3);
       return Array.from({length: last - first}, (_, vertex) => {
         const row = first + vertex;
-        return {start: point(row), end: point(row + 1 < last ? row + 1 : first), halfEdge: halfEdges[row]};
+        return {
+          start: point(row),
+          end: point(row + 1 < last ? row + 1 : first),
+          halfEdge: halfEdges[row]
+        };
       });
     });
     const [shell, ...holes] = walks;
@@ -163,53 +189,80 @@ it('matches the CPU planar-face walk across replay and preserves noded geometry 
   const resources = createResources(device);
   try {
     const {graph, view} = resources;
-    graph.add(new GPUStreetParcelExtraction({network: getParcelNetwork(view), output: getParcelOutputs(view)}));
+    graph.add(
+      new GPUStreetParcelExtraction({
+        network: getParcelNetwork(view),
+        output: getParcelOutputs(view)
+      })
+    );
     const compiled = graph.compile();
     const run = () => submitGraph(device, compiled, undefined);
     try {
       for (const scene of [
-        RECTANGULAR_BLOCKS, NESTED_BLOCKS,
+        RECTANGULAR_BLOCKS,
+        NESTED_BLOCKS,
         {...NESTED_BLOCKS, streets: NESTED_BLOCKS.streets.slice(0, 2)},
-        TOUCHING_HOLES, getInsetBlocks(1)
+        TOUCHING_HOLES,
+        getInsetBlocks(1)
       ]) {
         const preserved = loadNetwork(
-          resources, scene,
+          resources,
+          scene,
           scene.nodes === NESTED_BLOCKS.nodes ? {first: [0.125, 0], last: [0, 0.125]} : undefined
         );
         run();
         const expected = walkStreetParcels(scene);
         expect(await resources.status()).toEqual({
-          ...COMPLETE_STATUS, count: expected.length, requiredCount: expected.length
+          ...COMPLETE_STATUS,
+          count: expected.length,
+          requiredCount: expected.length
         });
         const parcels = await readParcels(resources, expected.length);
         const summary = summarizeParcels(parcels);
         expect(summary).toEqual(summarizeParcels(expected));
         if (scene === TOUCHING_HOLES) {
           expect(summary.map(({holes}) => 1 + holes.length)).toEqual([3, 1, 1]);
-          expect(summary[0].holes.map(hole => hole.map(row => row[2]))).toEqual(TOUCHING_HOLE_DIRECTIONS);
+          expect(summary[0].holes.map(hole => hole.map(row => row[2]))).toEqual(
+            TOUCHING_HOLE_DIRECTIONS
+          );
           expect(summary[0].holes.map(hole => hole.length)).toEqual([4, 4]);
         }
-        for (const [name, words] of preserved) expect(await resources.integers(name), name).toEqual(words);
+        for (const [name, words] of preserved)
+          expect(await resources.integers(name), name).toEqual(words);
       }
 
       loadNetwork(resources, SINGLE_BLOCK);
       resources.put('piece-complete', Uint32Array.of(0));
       run();
-      expect(await resources.status()).toEqual({...COMPLETE_STATUS, inputIncomplete: 1, complete: 0});
+      expect(await resources.status()).toEqual({
+        ...COMPLETE_STATUS,
+        inputIncomplete: 1,
+        complete: 0
+      });
       expect(await readParcels(resources, 0)).toEqual([]);
 
       for (const [name, liveCount] of [
-        ['piece-required', 4], ['node-required', 4], ['piece-vertex-required', 8]
+        ['piece-required', 4],
+        ['node-required', 4],
+        ['piece-vertex-required', 8]
       ] as const) {
         loadNetwork(resources, SINGLE_BLOCK);
         resources.put(name, Uint32Array.of(liveCount - 1));
         run();
-        expect(await resources.status(), name).toEqual({...COMPLETE_STATUS, invalidCount: 1, complete: 0});
+        expect(await resources.status(), name).toEqual({
+          ...COMPLETE_STATUS,
+          invalidCount: 1,
+          complete: 0
+        });
         expect(await readParcels(resources, 0)).toEqual([]);
 
         resources.put(name, Uint32Array.of(liveCount + 1));
         run();
-        expect(await resources.status(), name).toEqual({...COMPLETE_STATUS, inputIncomplete: 1, complete: 0});
+        expect(await resources.status(), name).toEqual({
+          ...COMPLETE_STATUS,
+          inputIncomplete: 1,
+          complete: 0
+        });
         expect(await readParcels(resources, 0)).toEqual([]);
       }
 
@@ -224,14 +277,21 @@ it('matches the CPU planar-face walk across replay and preserves noded geometry 
       resources.put('piece-candidate-overflow', Uint32Array.of(1));
       run();
       expect(await resources.status()).toEqual({
-        ...COMPLETE_STATUS, candidateOverflow: 1, inputIncomplete: 1, complete: 0
+        ...COMPLETE_STATUS,
+        candidateOverflow: 1,
+        inputIncomplete: 1,
+        complete: 0
       });
       expect(await readParcels(resources, 0)).toEqual([]);
 
       loadNetwork(resources, RECTANGULAR_BLOCKS);
       resources.put('network-uncertain', Uint32Array.of(1));
       run();
-      expect(await resources.status()).toEqual({...COMPLETE_STATUS, inputIncomplete: 1, complete: 0});
+      expect(await resources.status()).toEqual({
+        ...COMPLETE_STATUS,
+        inputIncomplete: 1,
+        complete: 0
+      });
 
       loadNetwork(resources, RECTANGULAR_BLOCKS);
       resources.put('edge-from', Uint32Array.of(12)); // The view has 16 rows, but only 12 are live.
@@ -267,15 +327,22 @@ it('publishes a complete prefix and never writes a shell without its hole', asyn
   const resources = createResources(device);
   try {
     const {graph, view} = resources;
-    graph.add(new GPUStreetParcelExtraction({
-      network: getParcelNetwork(view), output: getParcelOutputs(view, {parcels: 2, rings: 3, vertices: 8})
-    }));
+    graph.add(
+      new GPUStreetParcelExtraction({
+        network: getParcelNetwork(view),
+        output: getParcelOutputs(view, {parcels: 2, rings: 3, vertices: 8})
+      })
+    );
     loadNetwork(resources, NESTED_BLOCKS);
     const compiled = graph.compile();
     try {
       submitGraph(device, compiled, undefined);
       expect(await resources.status()).toEqual({
-        ...COMPLETE_STATUS, count: 1, requiredCount: 2, overflow: 1, complete: 0
+        ...COMPLETE_STATUS,
+        count: 1,
+        requiredCount: 2,
+        overflow: 1,
+        complete: 0
       });
       expect(summarizeParcels(await readParcels(resources, 1))).toEqual(
         summarizeParcels(walkStreetParcels(NESTED_BLOCKS).slice(0, 1))
@@ -288,12 +355,18 @@ it('publishes a complete prefix and never writes a shell without its hole', asyn
       const outer = NESTED_BLOCKS.streets[0];
       const longer: StreetScene = {
         ...NESTED_BLOCKS,
-        streets: [{...outer, interior: [[4, 0], ...(outer.interior ?? [])]}, ...NESTED_BLOCKS.streets.slice(1)]
+        streets: [
+          {...outer, interior: [[4, 0], ...(outer.interior ?? [])]},
+          ...NESTED_BLOCKS.streets.slice(1)
+        ]
       };
       loadNetwork(resources, longer);
       submitGraph(device, compiled, undefined);
       expect(await resources.status()).toEqual({
-        ...COMPLETE_STATUS, requiredCount: 2, overflow: 1, complete: 0
+        ...COMPLETE_STATUS,
+        requiredCount: 2,
+        overflow: 1,
+        complete: 0
       });
       expect(await readParcels(resources, 0)).toEqual([]);
     } finally {
@@ -313,20 +386,33 @@ const TRACED_BLOCK_SCENE: ReferenceScene = {
   stepsPerDirection: 12
 };
 
-async function readTracedStreetScene(resources: ReturnType<typeof createResources>): Promise<StreetScene> {
+async function readTracedStreetScene(
+  resources: ReturnType<typeof createResources>
+): Promise<StreetScene> {
   const {integers, floats} = resources;
   const [[nodeCount], [pieceCount], nodePositions, positions, offsets, fromRows, toRows] =
     await Promise.all([
-      integers('node-count'), integers('piece-count'), floats('node-positions'),
-      floats('piece-positions'), integers('piece-offsets'), integers('edge-from'), integers('edge-to')
+      integers('node-count'),
+      integers('piece-count'),
+      floats('node-positions'),
+      floats('piece-positions'),
+      integers('piece-offsets'),
+      integers('edge-from'),
+      integers('edge-to')
     ]);
-  const nodes = Array.from({length: nodeCount}, (_, row): Point => [nodePositions[2 * row], nodePositions[2 * row + 1]]);
+  const nodes = Array.from(
+    {length: nodeCount},
+    (_, row): Point => [nodePositions[2 * row], nodePositions[2 * row + 1]]
+  );
   const streets = Array.from({length: pieceCount}, (_, row) => {
     const firstInterior = offsets[row] + 1;
-    const interior = Array.from({length: offsets[row + 1] - firstInterior - 1}, (_, offset): Point => {
-      const address = 2 * (firstInterior + offset);
-      return [positions[address], positions[address + 1]];
-    });
+    const interior = Array.from(
+      {length: offsets[row + 1] - firstInterior - 1},
+      (_, offset): Point => {
+        const address = 2 * (firstInterior + offset);
+        return [positions[address], positions[address + 1]];
+      }
+    );
     return {from: fromRows[row], to: toRows[row], interior};
   });
   return {nodes, streets};
@@ -335,7 +421,11 @@ async function readTracedStreetScene(resources: ReturnType<typeof createResource
 it.each([
   {label: 'a cross with no bounded face', scene: GRID_SCENE, expectedCount: 0, expectedPieces: 4},
   {label: 'a rectangular block', scene: TRACED_BLOCK_SCENE, expectedCount: 1, expectedPieces: 12}
-])('consumes live tracer output for $label in the same graph', async ({scene, expectedCount, expectedPieces}) => {
+])('consumes live tracer output for $label in the same graph', async ({
+  scene,
+  expectedCount,
+  expectedPieces
+}) => {
   const device = await getWebGPUTestDevice('core');
   requireTestDevice(device);
   const resources = createResources(device);
@@ -346,9 +436,17 @@ it.each([
     const basis = getGPUTensorStreetBasisValues(elements!);
     const lineCapacity = 2 * seedColumns * seedRows;
     const positionCapacity = lineCapacity * (2 * stepsPerDirection + 1);
-    const traceOutput = getStreetOutputs(view, grid.width * grid.height, lineCapacity, positionCapacity);
+    const traceOutput = getStreetOutputs(
+      view,
+      grid.width * grid.height,
+      lineCapacity,
+      positionCapacity
+    );
     const trace = new GPUTensorFieldStreetTracing({
-      grid, seedColumns, seedRows, stepsPerDirection,
+      grid,
+      seedColumns,
+      seedRows,
+      stepsPerDirection,
       intersectionCapacity: 128,
       maximumIterations: 8,
       seed: view('trace-seed', 'uint32', 1),
@@ -363,23 +461,35 @@ it.each([
     put('trace-basis', basis);
     graph.add(trace);
     // The tracer fixture also has a 'complete' buffer. Keep both producers' destinations distinct.
-    graph.add(new GPUStreetParcelExtraction({
-      network: traceOutput.network,
-      spatialContext: trace.spatialContext,
-      output: getParcelOutputs((name, format, length) =>
-        view(name in COMPLETE_STATUS ? `parcel-${name}` : name, format, length)
-      )
-    }));
+    graph.add(
+      new GPUStreetParcelExtraction({
+        network: traceOutput.network,
+        spatialContext: trace.spatialContext,
+        output: getParcelOutputs((name, format, length) =>
+          view(name in COMPLETE_STATUS ? `parcel-${name}` : name, format, length)
+        )
+      })
+    );
     const compiled = graph.compile();
     try {
       const run = () => submitGraph(device, compiled, undefined);
-      const readParcelStatus = async () => Object.fromEntries(await Promise.all(
-        Object.keys(COMPLETE_STATUS).map(async name => [name, (await integers(`parcel-${name}`))[0]])
-      ));
+      const readParcelStatus = async () =>
+        Object.fromEntries(
+          await Promise.all(
+            Object.keys(COMPLETE_STATUS).map(async name => [
+              name,
+              (await integers(`parcel-${name}`))[0]
+            ])
+          )
+        );
       run();
       expect((await integers('complete'))[0]).toBe(1);
       expect((await integers('piece-count'))[0]).toBe(expectedPieces);
-      expect(await readParcelStatus()).toEqual({...COMPLETE_STATUS, count: expectedCount, requiredCount: expectedCount});
+      expect(await readParcelStatus()).toEqual({
+        ...COMPLETE_STATUS,
+        count: expectedCount,
+        requiredCount: expectedCount
+      });
       const parcels = await readParcels(resources, expectedCount);
       const traced = await readTracedStreetScene(resources);
       expect(summarizeParcels(parcels)).toEqual(summarizeParcels(walkStreetParcels(traced)));
@@ -392,12 +502,23 @@ it.each([
         expect(directions.size).toBe(4);
         for (const segment of shell) {
           const street = traced.streets[Math.floor(segment.halfEdge / 2)];
-          const path = [traced.nodes[street.from], ...(street.interior ?? []), traced.nodes[street.to]];
+          const path = [
+            traced.nodes[street.from],
+            ...(street.interior ?? []),
+            traced.nodes[street.to]
+          ];
           if ((segment.halfEdge & 1) !== 0) path.reverse();
-          expect(path.slice(1).some((point, index) =>
-            point[0] === segment.end[0] && point[1] === segment.end[1] &&
-            path[index][0] === segment.start[0] && path[index][1] === segment.start[1]
-          )).toBe(true);
+          expect(
+            path
+              .slice(1)
+              .some(
+                (point, index) =>
+                  point[0] === segment.end[0] &&
+                  point[1] === segment.end[1] &&
+                  path[index][0] === segment.start[0] &&
+                  path[index][1] === segment.start[1]
+              )
+          ).toBe(true);
         }
 
         const invalidParameters = parameters.slice();
@@ -405,7 +526,12 @@ it.each([
         put('trace-parameters', invalidParameters);
         run();
         expect((await integers('network-overflow'))[0]).toBe(1);
-        expect(await readParcelStatus()).toMatchObject({count: 0, requiredCount: 0, inputIncomplete: 1, complete: 0});
+        expect(await readParcelStatus()).toMatchObject({
+          count: 0,
+          requiredCount: 0,
+          inputIncomplete: 1,
+          complete: 0
+        });
         expect(await readParcels(resources, 0)).toEqual([]);
 
         put('trace-parameters', parameters);

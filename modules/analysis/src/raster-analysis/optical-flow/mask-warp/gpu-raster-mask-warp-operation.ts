@@ -12,6 +12,11 @@ import {
   captureConstructionFields,
   captureWritableStatusFields
 } from '../../../analysis-core/kernels/construction-snapshot';
+import type {
+  RasterMaskWarpOperationAssociation,
+  RasterMaskWarpOperationAssociationOutput
+} from '../mask-association/index';
+import {captureRasterMaskAssociation} from '../mask-association/raster-mask-association-parameters';
 import {GPURasterMaskWarp, type GPURasterMaskWarpProps} from './gpu-raster-mask-warp';
 import {
   RASTER_MASK_WARP_ID,
@@ -32,11 +37,13 @@ export type RasterMaskWarpOperationProps = Pick<
   visibility: string;
   inputComplete?: string;
   flowComplete?: string;
+  association?: RasterMaskWarpOperationAssociation;
   output: {
     values: string;
     validity: string;
     coverage: string;
     status?: {complete?: string; unresolvedCount?: string};
+    association?: RasterMaskWarpOperationAssociationOutput;
   };
 };
 
@@ -58,6 +65,7 @@ export class GPURasterMaskWarpOperation extends GPUContributorOperation {
       'inputComplete',
       'flowComplete',
       'sampling',
+      'association',
       'output'
     ]);
     const id = fields.id ?? RASTER_MASK_WARP_ID;
@@ -85,21 +93,38 @@ export class GPURasterMaskWarpOperation extends GPUContributorOperation {
       'values',
       'validity',
       'coverage',
-      'status'
+      'status',
+      'association'
     ]);
+    const associationFields = captureRasterMaskAssociation(
+      id,
+      format,
+      fields.association,
+      output.association,
+      'resource-names'
+    );
+    const association = associationFields && {
+      ...associationFields,
+      currentInstances: captureConstructionFields(associationFields.currentInstances, [
+        'values',
+        'validity'
+      ])
+    };
     const rawStatus = output.status;
     validateRequirement(
       id,
       rawStatus === undefined || (rawStatus !== null && typeof rawStatus === 'object'),
       'output.status must map complete and unresolvedCount to graph value names'
     );
-    const status = rawStatus && captureWritableStatusFields(
-      id,
-      rawStatus,
-      RASTER_MASK_WARP_STATUS_FIELDS,
-      'output.status',
-      'resource-names'
-    );
+    const status =
+      rawStatus &&
+      captureWritableStatusFields(
+        id,
+        rawStatus,
+        RASTER_MASK_WARP_STATUS_FIELDS,
+        'output.status',
+        'resource-names'
+      );
     const inputs: Record<string, string> = {
       inputValues: input.values,
       horizontalFlow: flow.u,
@@ -124,6 +149,47 @@ export class GPURasterMaskWarpOperation extends GPUContributorOperation {
       const value = status?.[name];
       if (value !== undefined) outputs[name] = {value, format: 'uint32', length: 1};
     }
+    if (association) {
+      const {currentInstances} = association;
+      inputs['association.previousInstanceIds'] = association.previousInstanceIds;
+      inputs['association.currentInstanceIds'] = association.currentInstanceIds;
+      inputs['association.currentInstances.values'] = currentInstances.values;
+      if (currentInstances.validity !== undefined) {
+        inputs['association.currentInstances.validity'] = currentInstances.validity;
+      }
+      if (association.currentComplete !== undefined) {
+        inputs['association.currentComplete'] = association.currentComplete;
+      }
+      for (const side of ['previous', 'current'] as const) {
+        const length =
+          side === 'previous'
+            ? association.previousInstanceCapacity
+            : association.currentInstanceCapacity;
+        const rows = association.output[side];
+        outputs[`output.association.${side}.matchedInstanceIds`] = {
+          value: rows.matchedInstanceIds,
+          format: 'uint32',
+          length
+        };
+        outputs[`output.association.${side}.intersectionOverUnion`] = {
+          value: rows.intersectionOverUnion,
+          format: 'float32',
+          length
+        };
+        outputs[`output.association.${side}.associationStatus`] = {
+          value: rows.associationStatus,
+          format: 'uint32',
+          length
+        };
+      }
+      for (const name of ['complete', 'invalidCount'] as const) {
+        outputs[`output.association.status.${name}`] = {
+          value: association.output.status[name],
+          format: 'uint32',
+          length: 1
+        };
+      }
+    }
     super({
       id,
       inputs,
@@ -131,6 +197,14 @@ export class GPURasterMaskWarpOperation extends GPUContributorOperation {
       createContributor: getView => {
         const getOptionalInput = (name: keyof typeof optionalInputs) =>
           optionalInputs[name] === undefined ? undefined : getView(name, 'uint32');
+        const getAssociationRows = (side: 'previous' | 'current') => ({
+          matchedInstanceIds: getView(`output.association.${side}.matchedInstanceIds`, 'uint32'),
+          intersectionOverUnion: getView(
+            `output.association.${side}.intersectionOverUnion`,
+            'float32'
+          ),
+          associationStatus: getView(`output.association.${side}.associationStatus`, 'uint32')
+        });
         const metadata = {id: input.values, validity: getOptionalInput('inputValidity')};
         const band: GPURasterBufferBand<RasterMaskWarpFormat> =
           format === 'uint32'
@@ -154,6 +228,28 @@ export class GPURasterMaskWarpOperation extends GPUContributorOperation {
           flowValidity: getOptionalInput('flowValidity'),
           inputComplete: getOptionalInput('inputComplete'),
           flowComplete: getOptionalInput('flowComplete'),
+          association: association && {
+            previousInstanceCapacity: association.previousInstanceCapacity,
+            currentInstanceCapacity: association.currentInstanceCapacity,
+            previousInstanceIds: getView('association.previousInstanceIds', 'uint32'),
+            currentInstanceIds: getView('association.currentInstanceIds', 'uint32'),
+            currentInstances: {
+              id: association.currentInstances.values,
+              format: 'uint32',
+              storage: {
+                kind: 'buffer',
+                values: getView('association.currentInstances.values', 'uint32')
+              },
+              validity:
+                association.currentInstances.validity === undefined
+                  ? undefined
+                  : getView('association.currentInstances.validity', 'uint32')
+            },
+            currentComplete:
+              association.currentComplete === undefined
+                ? undefined
+                : getView('association.currentComplete', 'uint32')
+          },
           output: {
             values: getView('values', format),
             validity: getView('validity', 'uint32'),
@@ -164,6 +260,14 @@ export class GPURasterMaskWarpOperation extends GPUContributorOperation {
                 status?.unresolvedCount === undefined
                   ? undefined
                   : getView('unresolvedCount', 'uint32')
+            },
+            association: association && {
+              previous: getAssociationRows('previous'),
+              current: getAssociationRows('current'),
+              status: {
+                complete: getView('output.association.status.complete', 'uint32'),
+                invalidCount: getView('output.association.status.invalidCount', 'uint32')
+              }
             }
           }
         });

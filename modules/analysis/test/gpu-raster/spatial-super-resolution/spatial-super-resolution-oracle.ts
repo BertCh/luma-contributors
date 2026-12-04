@@ -35,7 +35,11 @@ export function computeSpatialSuperResolutionOracle({
   const outputWidth = point ? 3 * (width - 1) + 1 : 3 * width;
   const outputHeight = point ? 3 * (height - 1) + 1 : 3 * height;
   const sourceValues = values instanceof Float32Array ? values : Float32Array.from(values);
-  const sourceWords = new Uint32Array(sourceValues.buffer, sourceValues.byteOffset, sourceValues.length);
+  const sourceWords = new Uint32Array(
+    sourceValues.buffer,
+    sourceValues.byteOffset,
+    sourceValues.length
+  );
   const outputValues = new Float32Array(outputWidth * outputHeight).fill(NaN);
   const outputWords = new Uint32Array(outputValues.buffer);
   const outputValidity = new Uint32Array(outputValues.length);
@@ -45,14 +49,17 @@ export function computeSpatialSuperResolutionOracle({
   const smallestNormal = 2 ** -126;
   const settingsUsable =
     gains.length === 8 &&
-    gains.every(value => value === 0 || (Math.abs(value) >= smallestNormal && Math.abs(value) <= 1)) &&
+    gains.every(
+      value => value === 0 || (Math.abs(value) >= smallestNormal && Math.abs(value) <= 1)
+    ) &&
     Number.isFinite(residualLimit) &&
     (residualLimit === 0 || residualLimit >= smallestNormal);
   const read = (column: number, row: number) => {
     if (column < 0 || row < 0 || column >= width || row >= height) return NaN;
     const sourceIndex = row * width + column;
     const value = sourceValues[sourceIndex];
-    return Number.isFinite(value) && (validity?.[sourceIndex] ?? 1) !== 0 &&
+    return Number.isFinite(value) &&
+      (validity?.[sourceIndex] ?? 1) !== 0 &&
       (noDataValue === undefined || value !== Math.fround(noDataValue))
       ? value
       : NaN;
@@ -75,8 +82,13 @@ export function computeSpatialSuperResolutionOracle({
       const sourceRow = Math.max(0, Math.min(height - 1, rawRow));
       let base = 0;
       for (let tapRow = Math.floor(sourceRow); tapRow <= Math.ceil(sourceRow); tapRow++) {
-        for (let tapColumn = Math.floor(sourceColumn); tapColumn <= Math.ceil(sourceColumn); tapColumn++) {
-          const weight = (1 - Math.abs(tapColumn - sourceColumn)) * (1 - Math.abs(tapRow - sourceRow));
+        for (
+          let tapColumn = Math.floor(sourceColumn);
+          tapColumn <= Math.ceil(sourceColumn);
+          tapColumn++
+        ) {
+          const weight =
+            (1 - Math.abs(tapColumn - sourceColumn)) * (1 - Math.abs(tapRow - sourceRow));
           base += weight * read(tapColumn, tapRow);
         }
       }
@@ -88,12 +100,21 @@ export function computeSpatialSuperResolutionOracle({
       const secondDifference = (before: number, after: number) =>
         Number.isFinite(before) && Number.isFinite(after) ? before + after - 2 * center : 0;
       const curvature =
-        (secondDifference(read(nearestColumn - 1, nearestRow), read(nearestColumn + 1, nearestRow)) +
-          secondDifference(read(nearestColumn, nearestRow - 1), read(nearestColumn, nearestRow + 1))) /
+        (secondDifference(
+          read(nearestColumn - 1, nearestRow),
+          read(nearestColumn + 1, nearestRow)
+        ) +
+          secondDifference(
+            read(nearestColumn, nearestRow - 1),
+            read(nearestColumn, nearestRow + 1)
+          )) /
         8;
       const residual = Math.max(-residualLimit, Math.min(residualLimit, gain * curvature));
       const maximumFloat32 = 3.4028234663852886e38;
-      outputValues[outputIndex] = Math.max(-maximumFloat32, Math.min(maximumFloat32, base + residual));
+      outputValues[outputIndex] = Math.max(
+        -maximumFloat32,
+        Math.min(maximumFloat32, base + residual)
+      );
       outputValidity[outputIndex] = synthesized[outputIndex] = 1;
     }
   }

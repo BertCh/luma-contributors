@@ -28,7 +28,10 @@ export function getClosedDryFrontStep(reservoirDepth: number, spacing: number, t
   const movedDepth = (timeStep / spacing) * unitDischarge;
   return {
     depth: [reservoirDepth - movedDepth, movedDepth],
-    normalMomentum: [(timeStep * pressure) / (3 * spacing), (2 * timeStep * pressure) / (3 * spacing)],
+    normalMomentum: [
+      (timeStep * pressure) / (3 * spacing),
+      (2 * timeStep * pressure) / (3 * spacing)
+    ],
     unitDischarge
   };
 }
@@ -87,7 +90,8 @@ export function getStokerWave(reservoirDepth: number, downstreamDepth: number) {
   for (let iteration = 0; iteration < 56; iteration++) {
     const candidate = (low + high) / 2;
     const rarefactionVelocity = 2 * (reservoirCelerity - Math.sqrt(GRAVITY * candidate));
-    const shockVelocity = (candidate - downstreamDepth) *
+    const shockVelocity =
+      (candidate - downstreamDepth) *
       Math.sqrt((GRAVITY / 2) * (1 / candidate + 1 / downstreamDepth));
     if (rarefactionVelocity > shockVelocity) low = candidate;
     else high = candidate;

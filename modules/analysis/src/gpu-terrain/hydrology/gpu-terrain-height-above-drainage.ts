@@ -360,7 +360,6 @@ export class GPUTerrainHeightAboveDrainage implements GPUCommandNodeProducer {
     nodes.push(
       ...createTerrainFlowPointerNodes(graph, {
         id,
-        contributorId: id,
         operation: OPERATION,
         width,
         height,

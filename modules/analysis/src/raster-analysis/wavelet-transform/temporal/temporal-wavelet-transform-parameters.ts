@@ -17,7 +17,7 @@ export type GPURasterTemporalWaveletLayout = Readonly<{
   frameStride: number;
   /** Total number of frames, including both coefficient bands in forward output. */
   frameCount: number;
-  /** Number of approximation frames. The first detail frame follows this prefix. */
+  /** Approximation frame count after the first level, even when further levels are selected. */
   lowFrameCount: number;
   /** Total number of signed 32-bit elements in either direction. */
   length: number;
@@ -45,4 +45,21 @@ export function buildRasterTemporalWaveletLayout(
     lowFrameCount: Math.ceil(frameCount / 2),
     length: frameStride * frameCount
   });
+}
+
+/** Records the frame extent and split of each pass, from the original stack inward. @internal */
+export function buildRasterTemporalWaveletLevels(
+  id: string,
+  frameCount: number,
+  levelCount: number
+): readonly Pick<GPURasterTemporalWaveletLayout, 'frameCount' | 'lowFrameCount'>[] {
+  // Stop at the first singleton approximation. Keep the historical singleton identity pass.
+  const maximumLevelCount = Math.max(1, Math.ceil(Math.log2(frameCount)));
+  validateCapacity(id, 'levelCount', levelCount, 1, maximumLevelCount);
+  return Object.freeze(
+    Array.from({length: levelCount}, (_, levelIndex) => {
+      const extent = Math.ceil(frameCount / 2 ** levelIndex);
+      return Object.freeze({frameCount: extent, lowFrameCount: Math.ceil(extent / 2)});
+    })
+  );
 }

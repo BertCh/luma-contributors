@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  type GPUCommandGraph,
+  type GraphDataView
+} from '@luma.gl/graph/gpu-core';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
@@ -84,6 +88,10 @@ export function createLocalKrigingFitParameterNode<Parameters>(
     id: `${id}-fit-parameters`,
     operation: 'GPULocalKriging',
     variant: 'fit-parameters',
+    // The GPULocalKriging constructor matches the fit dimensions to the validated extended layout:
+    // GPU_LOCAL_KRIGING_EXTENDED_MAXIMUM_STRUCTURE_COUNT = 8 and
+    // GPU_LOCAL_KRIGING_EXTENDED_MAXIMUM_VARIABLE_COUNT = 8.
+    // contract-allow: single-invocation Visits at most 8 structures with 64 matrix entries each.
     invocationCount: 1,
     bindings: [
       {name: 'fitParameters', view: fit.parameters, type: 'f32', access: 'read'},

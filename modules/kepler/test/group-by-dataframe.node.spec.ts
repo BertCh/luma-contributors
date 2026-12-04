@@ -67,9 +67,9 @@ test('published Group By validates its allowance and global key window before al
         compileKeplerGroupBy(graph, {...props, keyWindow: {start: 1, capacity}}, 1024)
       ).toThrow('budgeted-group-by keyWindow.capacity must be an integer in [1, 1]');
     }
-    expect(() => compileKeplerGroupBy(graph, {...props, dictionaryCount: 0xffffffff}, 1024)).toThrow(
-      'budgeted-group-by keyWindow.capacity must be an integer in [1, 1048576]'
-    );
+    expect(() =>
+      compileKeplerGroupBy(graph, {...props, dictionaryCount: 0xffffffff}, 1024)
+    ).toThrow('budgeted-group-by keyWindow.capacity must be an integer in [1, 1048576]');
 
     // COUNT(*) alone would exceed the delegated command limit across these tiny batches,
     // even though their buffers fit the allowance. The existing primitive route stays available.
@@ -112,7 +112,10 @@ test('Group By oracle keeps one null group, counts row membership and preserves 
     keys: [0],
     keyValidity: [0],
     firstRows: [0],
-    measures: [{values: [4], validity: [1]}, {values: [5], validity: [1]}],
+    measures: [
+      {values: [4], validity: [1]},
+      {values: [5], validity: [1]}
+    ],
     status: [1, 0, 0, 0]
   });
 });

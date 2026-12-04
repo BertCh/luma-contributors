@@ -137,11 +137,13 @@ it('S2 retains unit-frame points when a finite cell-size hint has an overflowing
     for (const id of ['hint-cell-keys', 'hint-nearest']) {
       const source = kernels.find(entry => entry.id === id)!.source;
       const arithmetic = /let radiusSquared =[^;]+;\s*let cellRadius =[^;]+;/.exec(source)![0];
-      const finite = /fn isFiniteValue\([^]*?\}/.exec(source)![0];
+      const finiteBits = /fn isFiniteValueBits\([^]*?\}/.exec(source)![0];
+      const finiteValue = /fn isFiniteValue\([^]*?\}/.exec(source)![0];
       const result = new Uint32Array(2);
       // Probe the production numeric prerequisites directly: wgsl_reflect cannot read the
       // bool member of a returned Lattice struct. The retained GPU case covers full wiring.
-      const probe = `${finite}
+      const probe = `${finiteBits}
+${finiteValue}
 @group(0) @binding(0) var<storage,read> parameters:array<f32>;
 @group(0) @binding(1) var<storage,read_write> result:array<u32>;
 const CELL_MARGIN:f32=1.0009765625;

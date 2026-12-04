@@ -40,38 +40,80 @@ export function createDepthOdometryNodes<Parameters>(
   plan: DepthOdometryPlan
 ): readonly GPUCommandNode<Parameters>[] {
   const {
-    id, first, second, leftRows, rightRows, matchEvidence, previousPose, knownPose,
-    parameters, levelRows, output
+    id,
+    first,
+    second,
+    leftRows,
+    rightRows,
+    matchEvidence,
+    previousPose,
+    knownPose,
+    parameters,
+    levelRows,
+    output
   } = plan;
   const nodes: GPUCommandNode<Parameters>[] = [];
   function kernel(
     name: string,
     description: Omit<WGSLKernelProps<Parameters>, 'id' | 'operation'>
   ): void {
-    nodes.push(createWGSLKernelNode(graph, {
-      ...description,
-      id: `${id}-${name}`,
-      operation: 'GPUDepthOdometry'
-    }));
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        ...description,
+        id: `${id}-${name}`,
+        operation: 'GPUDepthOdometry'
+      })
+    );
   }
   const matchCapacity = levelRows[0];
   const matchHeader = createTransientView(graph, `${id}-match-header`, 'uint32', 2);
-  const firstLifted = createTransientView(graph, `${id}-first-lifted`, 'float32', matchCapacity * 4);
-  const secondLifted = createTransientView(graph, `${id}-second-lifted`, 'float32', matchCapacity * 4);
+  const firstLifted = createTransientView(
+    graph,
+    `${id}-first-lifted`,
+    'float32',
+    matchCapacity * 4
+  );
+  const secondLifted = createTransientView(
+    graph,
+    `${id}-second-lifted`,
+    'float32',
+    matchCapacity * 4
+  );
   const moments = levelRows.map((rowCount, level) =>
     createTransientView(
-      graph, `${id}-moment-level-${level}`, 'float32', rowCount * DEPTH_ODOMETRY_MOMENT_LENGTH
+      graph,
+      `${id}-moment-level-${level}`,
+      'float32',
+      rowCount * DEPTH_ODOMETRY_MOMENT_LENGTH
     )
   );
   const rootMoment = moments[moments.length - 1];
-  const initialFit = createTransientView(graph, `${id}-initial-fit`, 'float32', DEPTH_ODOMETRY_FIT_LENGTH);
-  const refinedFit = createTransientView(graph, `${id}-refined-fit`, 'float32', DEPTH_ODOMETRY_FIT_LENGTH);
+  const initialFit = createTransientView(
+    graph,
+    `${id}-initial-fit`,
+    'float32',
+    DEPTH_ODOMETRY_FIT_LENGTH
+  );
+  const refinedFit = createTransientView(
+    graph,
+    `${id}-refined-fit`,
+    'float32',
+    DEPTH_ODOMETRY_FIT_LENGTH
+  );
 
   const optionalEvidence = [
-    ['requiredCount', matchEvidence.requiredCount, 'requiredCount[requiredCountOffset] != suppliedCount'],
+    [
+      'requiredCount',
+      matchEvidence.requiredCount,
+      'requiredCount[requiredCountOffset] != suppliedCount'
+    ],
     ['overflow', matchEvidence.overflow, 'overflow[overflowOffset] != 0u'],
     ['complete', matchEvidence.complete, 'complete[completeOffset] == 0u'],
-    ['candidateOverflow', matchEvidence.candidateOverflow, 'candidateOverflow[candidateOverflowOffset] != 0u']
+    [
+      'candidateOverflow',
+      matchEvidence.candidateOverflow,
+      'candidateOverflow[candidateOverflowOffset] != 0u'
+    ]
   ] as const;
   const headerBindings = [binding('matchCount', matchEvidence.count)];
   const loss = [`suppliedCount > ${matchCapacity}u`];
@@ -108,7 +150,11 @@ matchHeader[matchHeaderOffset + 1u] = select(0u, 1u, incomplete);
       invocationCount: matchCapacity,
       declarations: DEPTH_ODOMETRY_LIFT_DECLARATIONS,
       body: getDepthOdometryLiftBody(
-        frame.width, frame.height, frame.pointCount, intrinsicsOffset, Boolean(frame.validity)
+        frame.width,
+        frame.height,
+        frame.pointCount,
+        intrinsicsOffset,
+        Boolean(frame.validity)
       )
     });
   }
@@ -168,10 +214,12 @@ matchHeader[matchHeaderOffset + 1u] = select(0u, 1u, incomplete);
     bindings: [
       binding('relativeTransform', output.relativeTransform),
       binding('relativeValidity', output.validity),
-      ...(previousPose ? [
-        binding('previousTransform', previousPose.transform),
-        binding('previousValidity', previousPose.validity)
-      ] : []),
+      ...(previousPose
+        ? [
+            binding('previousTransform', previousPose.transform),
+            binding('previousValidity', previousPose.validity)
+          ]
+        : []),
       binding('pathTransform', output.path.transform, 'read_write'),
       binding('pathValidity', output.path.validity, 'read_write'),
       ...(output.drift ? [] : [binding('complete', output.status.complete, 'read_write')])

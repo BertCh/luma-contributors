@@ -9,7 +9,11 @@ import {
 } from './volume-isosurface-oracle';
 
 export const TOPOLOGY_UNIT_GRID = {
-  nx: 2, ny: 2, nz: 2, origin: [0, 0, 0], spacing: [1, 1, 1]
+  nx: 2,
+  ny: 2,
+  nz: 2,
+  origin: [0, 0, 0],
+  spacing: [1, 1, 1]
 } as const;
 
 export type VolumeTopologyFixture = ReturnType<typeof sampleVolume>;
@@ -20,8 +24,20 @@ export type TopologyTriangle = [number, number, number];
 const ONE_FIFTH_WORD = 0x3e4ccccd;
 const UNIT_WORD = 0x3f800000;
 export const CLASSIC_PLANE_WORDS = {
-  positions: [ONE_FIFTH_WORD, 0, 0, ONE_FIFTH_WORD, UNIT_WORD, 0,
-    ONE_FIFTH_WORD, 0, UNIT_WORD, ONE_FIFTH_WORD, UNIT_WORD, UNIT_WORD],
+  positions: [
+    ONE_FIFTH_WORD,
+    0,
+    0,
+    ONE_FIFTH_WORD,
+    UNIT_WORD,
+    0,
+    ONE_FIFTH_WORD,
+    0,
+    UNIT_WORD,
+    ONE_FIFTH_WORD,
+    UNIT_WORD,
+    UNIT_WORD
+  ],
   normals: [UNIT_WORD, 0, 0, UNIT_WORD, 0, 0, UNIT_WORD, 0, 0, UNIT_WORD, 0, 0],
   indices: [0, 1, 3, 0, 3, 2]
 } as const;
@@ -35,11 +51,13 @@ export function makeBodyDiagonalVolume(strength: number, padded: boolean, polari
   const first = padded ? 1 : 0;
   return sampleVolume(
     {...TOPOLOGY_UNIT_GRID, nx: length, ny: length, nz: length},
-    (horizontal, vertical, depth) => polarity * (
-      horizontal === vertical && horizontal === depth && (horizontal === first || horizontal === first + 1)
+    (horizontal, vertical, depth) =>
+      polarity *
+      (horizontal === vertical &&
+      horizontal === depth &&
+      (horizontal === first || horizontal === first + 1)
         ? -strength
-        : 1
-    )
+        : 1)
   );
 }
 
@@ -47,7 +65,9 @@ export function getBodyDiagonalTopology(strength: number) {
   // For the regular levels, the plane x+y+z=3/2 attains its minimum at the center,
   // which also maximizes the field along x=y=z. Both extrema equal (3-strength)/4.
   // A positive plane separates the two corners. A negative diagonal joins them.
-  if (strength === 3) { throw new Error('body-diagonal topology requires a regular level'); }
+  if (strength === 3) {
+    throw new Error('body-diagonal topology requires a regular level');
+  }
   return strength > 3
     ? {euler: 0, components: 1, boundaryEdges: 6}
     : {euler: 2, components: 2, boundaryEdges: 6};
@@ -71,17 +91,20 @@ export function surroundCaseThirteenWithFaceNeighbors(volume = makeCaseThirteenT
     if ([horizontal, vertical, depth].some(coordinate => coordinate === 0 || coordinate === 3)) {
       return 4;
     }
-    return volume.values[(horizontal - 1) + 2 * (vertical - 1) + 4 * (depth - 1)];
+    return volume.values[horizontal - 1 + 2 * (vertical - 1) + 4 * (depth - 1)];
   });
   const mask = sampleVolume(grid, (horizontal, vertical, depth) => {
-    const outsideAxes = [horizontal, vertical, depth].filter(coordinate => coordinate === 0 || coordinate === 3);
+    const outsideAxes = [horizontal, vertical, depth].filter(
+      coordinate => coordinate === 0 || coordinate === 3
+    );
     return Number(outsideAxes.length <= 1);
   });
   return {...samples, validity: Uint32Array.from(mask.values)};
 }
 
 export function makeOppositeCheckerboardFaces(
-  joined: boolean, sweepAxis = 2
+  joined: boolean,
+  sweepAxis = 2
 ): VolumeTopologyFixture {
   // The positive diagonal has product 4 throughout. The opposing diagonal has product
   // 2.5 at both ends and 7.5625 halfway in the joined cube. It stays at 1 in the other cube.
@@ -108,7 +131,11 @@ export function traceRefinedTopology(values: Float32Array) {
   return summarizeVolumeTopology(mesh.triangles);
 }
 
-export function validateTopologyReadbackCount(name: 'count' | 'vertexCount', value: number, capacity: number) {
+export function validateTopologyReadbackCount(
+  name: 'count' | 'vertexCount',
+  value: number,
+  capacity: number
+) {
   if (!Number.isInteger(value) || value < 0 || value > capacity) {
     throw new Error(`volume topology test ${name} ${value} must be between 0 and ${capacity}`);
   }
@@ -123,7 +150,9 @@ function countVertexComponents(adjacency: ReadonlyMap<number, ReadonlySet<number
     components++;
     while (pending.length > 0) {
       for (const vertex of adjacency.get(pending.pop()!) ?? []) {
-        if (unseen.delete(vertex)) { pending.push(vertex); }
+        if (unseen.delete(vertex)) {
+          pending.push(vertex);
+        }
       }
     }
   }
@@ -141,14 +170,20 @@ export function summarizeVolumeTopology(triangles: readonly TopologyTriangle[]) 
   const adjacency = new Map<number, Set<number>>();
   const vertexLinks = new Map<number, Map<number, Set<number>>>();
   for (const [first, second, third] of triangles) {
-    for (const [vertex, previous, next] of [[first, third, second], [second, first, third], [third, second, first]]) {
+    for (const [vertex, previous, next] of [
+      [first, third, second],
+      [second, first, third],
+      [third, second, first]
+    ]) {
       const link = vertexLinks.get(vertex) ?? new Map<number, Set<number>>();
       addNeighbor(link, previous, next);
       addNeighbor(link, next, previous);
       vertexLinks.set(vertex, link);
     }
   }
-  for (const {vertices: [first, second]} of edges) {
+  for (const {
+    vertices: [first, second]
+  } of edges) {
     addNeighbor(adjacency, first, second);
     addNeighbor(adjacency, second, first);
   }
@@ -158,19 +193,29 @@ export function summarizeVolumeTopology(triangles: readonly TopologyTriangle[]) 
     boundaryEdges: edges.filter(edge => edge.count === 1).length,
     nonManifoldEdges: edges.filter(edge => edge.count > 2).length,
     inconsistentEdges: edges.filter(edge => edge.count === 2 && edge.direction !== 0).length,
-    nonManifoldVertices: [...vertexLinks.values()].filter(link =>
-      countVertexComponents(link) !== 1 || [...link.values()].some(neighbors => neighbors.size > 2)
+    nonManifoldVertices: [...vertexLinks.values()].filter(
+      link =>
+        countVertexComponents(link) !== 1 ||
+        [...link.values()].some(neighbors => neighbors.size > 2)
     ).length
   };
 }
 
-export function getSignedVolume(positions: readonly number[], triangles: readonly TopologyTriangle[]) {
+export function getSignedVolume(
+  positions: readonly number[],
+  triangles: readonly TopologyTriangle[]
+) {
   let sixTimesVolume = 0;
   for (const triangle of triangles) {
     const [first, second, third] = triangle.map(vertex => vertex * 3);
-    sixTimesVolume += positions[first] * (positions[second + 1] * positions[third + 2] - positions[second + 2] * positions[third + 1]) +
-      positions[first + 1] * (positions[second + 2] * positions[third] - positions[second] * positions[third + 2]) +
-      positions[first + 2] * (positions[second] * positions[third + 1] - positions[second + 1] * positions[third]);
+    sixTimesVolume +=
+      positions[first] *
+        (positions[second + 1] * positions[third + 2] -
+          positions[second + 2] * positions[third + 1]) +
+      positions[first + 1] *
+        (positions[second + 2] * positions[third] - positions[second] * positions[third + 2]) +
+      positions[first + 2] *
+        (positions[second] * positions[third + 1] - positions[second + 1] * positions[third]);
   }
   return sixTimesVolume / 6;
 }

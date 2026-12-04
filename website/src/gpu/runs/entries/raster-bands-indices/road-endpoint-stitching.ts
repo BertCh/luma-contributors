@@ -65,7 +65,9 @@ function addRoadTile(
       getGPURoadExtractionThresholdValues({lowThreshold: 0.4, highThreshold: 0.75})
     ).view,
     parameters: builder.upload(
-      `${prefix}-parameters`, 'float32', getGPURasterSkeletonNetworkParameterValues({grid})
+      `${prefix}-parameters`,
+      'float32',
+      getGPURasterSkeletonNetworkParameterValues({grid})
     ).view,
     closingRadius: 0,
     maximumHysteresisIterations: 2,
@@ -114,7 +116,8 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['maximumIterations'],
   buildCache: 5,
-  caption: 'A synthetic road meets a tile seam at a T-junction. Lines connect the stitched routing nodes.',
+  caption:
+    'A synthetic road meets a tile seam at a T-junction. Lines connect the stitched routing nodes.',
   createInputs({world}) {
     const probabilities = new Float32Array(COLUMNS * ROWS);
     // Adapt the interior T-junction fixture and add a short spur on the right tile.
@@ -197,8 +200,13 @@ export default defineOperationRun({
       positionBytes.buffer,
       positionBytes.byteOffset,
       2 * count
-    ).map((value, index) => value * (index % 2 === 0 ? world.width / COLUMNS : world.height / ROWS));
-    const point = (node: number): [number, number] => [positions[2 * node], positions[2 * node + 1]];
+    ).map(
+      (value, index) => value * (index % 2 === 0 ? world.width / COLUMNS : world.height / ROWS)
+    );
+    const point = (node: number): [number, number] => [
+      positions[2 * node],
+      positions[2 * node + 1]
+    ];
     // Render one chord per pair from the live directed CSR. The probe reads every outgoing arc.
     const coordinates: number[] = [];
     for (let node = 0; node < count; node++) {
@@ -232,7 +240,9 @@ export default defineOperationRun({
     resolveAfterRun: true,
     resolve(pointer, {extra}) {
       if (!extra) return {readout: 'Stitching roads'};
-      const node = extra.index ? chooseSticky(extra.index, pointer.x, pointer.y, extra.selected) : -1;
+      const node = extra.index
+        ? chooseSticky(extra.index, pointer.x, pointer.y, extra.selected)
+        : -1;
       if (node < 0) return {readout: 'No live nodes'};
       extra.selected = node;
       const point = extra.point(node);
@@ -254,7 +264,12 @@ export default defineOperationRun({
     {layer: 'lines', context: true, segments: outputs.seam, color: [...theme.ink, 0.35]},
     ...(extra
       ? [
-          {layer: 'lines' as const, segments: extra.segments, count: extra.segmentCount, radius: 2.1},
+          {
+            layer: 'lines' as const,
+            segments: extra.segments,
+            count: extra.segmentCount,
+            radius: 2.1
+          },
           {layer: 'dots' as const, positions: extra.nodes, count: extra.count, radius: 4}
         ]
       : [])

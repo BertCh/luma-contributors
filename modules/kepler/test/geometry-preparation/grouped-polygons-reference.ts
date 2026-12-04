@@ -52,9 +52,14 @@ type Vertex = {
   position: Position;
 };
 
-export function makeVertexTable(vertices: readonly Vertex[]): arrow.Table {
+export function makeVertexTable(
+  vertices: readonly Vertex[],
+  featureIds: arrow.Vector = arrow.makeVector(
+    BigUint64Array.from(vertices, vertex => vertex.featureId)
+  )
+): arrow.Table {
   return new arrow.Table({
-    parcel: arrow.makeVector(BigUint64Array.from(vertices, vertex => vertex.featureId)),
+    parcel: featureIds,
     component: arrow.makeVector(Int32Array.from(vertices, vertex => vertex.partOrder)),
     boundary: arrow.makeVector(Int32Array.from(vertices, vertex => vertex.ringOrder)),
     sequence: arrow.makeVector(Int32Array.from(vertices, vertex => vertex.vertexOrder)),
@@ -69,8 +74,23 @@ export function makeShuffledVertices(): arrow.Table {
   // A hole vertex appears first and an island vertex before the shell. The neighbor first
   // appears at source row nine, in the second batch.
   const inputOrder = [
-    [1, 2], [2, 3], [0, 3], [1, 4], [0, 0], [2, 1], [1, 0], [2, 0],
-    [0, 2], [3, 1], [1, 3], [3, 0], [0, 1], [2, 2], [3, 2], [1, 1], [3, 3]
+    [1, 2],
+    [2, 3],
+    [0, 3],
+    [1, 4],
+    [0, 0],
+    [2, 1],
+    [1, 0],
+    [2, 0],
+    [0, 2],
+    [3, 1],
+    [1, 3],
+    [3, 0],
+    [0, 1],
+    [2, 2],
+    [3, 2],
+    [1, 1],
+    [3, 3]
   ];
   const vertices = inputOrder.map(([ring, vertex]) => ({
     featureId: BigInt(FEATURE_IDS[ring === 3 ? 1 : 0]),

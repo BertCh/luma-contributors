@@ -23,6 +23,9 @@ export const MAXIMUM_RASTER_SCENE_FLOW_AXIS = 8192;
 export const MAXIMUM_RASTER_SCENE_FLOW_PIXELS = 2 ** 23;
 /** Two 15-word cameras, three words of scene-space translation, and one depth threshold. */
 export const GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH = 34;
+/** The calibration words followed by a metric visibility tolerance. */
+export const GPU_RASTER_SCENE_FLOW_VISIBILITY_PARAMETER_LENGTH =
+  GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH + 1;
 
 // Keep both accepted depth values and their reciprocals normal in float32.
 export const SCENE_FLOW_MINIMUM_NORMAL = 2 ** -126;
@@ -44,7 +47,8 @@ export const SCENE_FLOW_PARAMETER_LAYOUT = {
   near: 13,
   far: 14,
   originDifference: 30,
-  maximumDepthDifference: 33
+  maximumDepthDifference: 33,
+  visibilityDepthTolerance: GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH
 } as const;
 
 type RasterSceneFlowCalibration = {
@@ -65,17 +69,39 @@ export type GPURasterSceneFlowParameters = {
    * Zero requires equal depths. Omission allows any spread.
    */
   maximumDepthDifference?: number;
+  /** Absolute camera-Z tolerance in metres. The packed float32 value must be zero or positive normal. */
+  visibilityDepthTolerance?: number;
 };
 
 /** Packs per-frame calibration for a caller-owned float32 GPUParameterBuffer. */
 export function getGPURasterSceneFlowParameterValues({
   firstCamera,
   secondCamera,
-  maximumDepthDifference = FLOAT32_MAXIMUM
+  maximumDepthDifference = FLOAT32_MAXIMUM,
+  visibilityDepthTolerance
 }: GPURasterSceneFlowParameters): Float32Array {
   const id = RASTER_SCENE_FLOW_ID;
   validateFiniteNumber(id, 'maximumDepthDifference', maximumDepthDifference, 0, FLOAT32_MAXIMUM);
-  const values = new Float32Array(GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH);
+  if (visibilityDepthTolerance !== undefined) {
+    validateFiniteNumber(
+      id,
+      'visibilityDepthTolerance',
+      visibilityDepthTolerance,
+      0,
+      FLOAT32_MAXIMUM
+    );
+    const encodedTolerance = Math.fround(visibilityDepthTolerance);
+    validateRequirement(
+      id,
+      encodedTolerance === 0 || encodedTolerance >= SCENE_FLOW_MINIMUM_NORMAL,
+      `visibilityDepthTolerance must encode as zero or a normal float32 of at least ${SCENE_FLOW_MINIMUM_NORMAL} metres`
+    );
+  }
+  const values = new Float32Array(
+    visibilityDepthTolerance === undefined
+      ? GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH
+      : GPU_RASTER_SCENE_FLOW_VISIBILITY_PARAMETER_LENGTH
+  );
   const firstOrigin = packCamera(values, 'firstCamera', firstCamera);
   const secondOrigin = packCamera(values, 'secondCamera', secondCamera);
   for (let component = 0; component < 3; component++) {
@@ -85,6 +111,9 @@ export function getGPURasterSceneFlowParameterValues({
     values[SCENE_FLOW_PARAMETER_LAYOUT.originDifference + component] = difference;
   }
   values[SCENE_FLOW_PARAMETER_LAYOUT.maximumDepthDifference] = maximumDepthDifference;
+  if (visibilityDepthTolerance !== undefined) {
+    values[SCENE_FLOW_PARAMETER_LAYOUT.visibilityDepthTolerance] = visibilityDepthTolerance;
+  }
   return values;
 }
 

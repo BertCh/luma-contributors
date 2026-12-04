@@ -436,7 +436,8 @@ export class GPULinearNetworkConflation implements GPUCommandNodeProducer {
       ...(props.topology
         ? {
             ...getTopologyScratchBytes(props.topology),
-            'topology candidate station scratch': props.candidateCapacity * TOPOLOGY_STATION_WORDS * 4,
+            'topology candidate station scratch':
+              props.candidateCapacity * TOPOLOGY_STATION_WORDS * 4,
             'topology target-segment truncation scratch': targetVertexCount * 4
           }
         : {})
@@ -540,7 +541,8 @@ function getOutputViews(output: GPULinearNetworkConflationOutput) {
         field => [`output.segmentPairs.${field}`, output.segmentPairs?.[field]] as const
       ),
       ...PAIR_STATUS_FIELDS.map(
-        field => [`output.segmentPairs.status.${field}`, output.segmentPairs?.status[field]] as const
+        field =>
+          [`output.segmentPairs.status.${field}`, output.segmentPairs?.status[field]] as const
       )
     ]),
     ...getConflationPathOutputViews(output.paths)

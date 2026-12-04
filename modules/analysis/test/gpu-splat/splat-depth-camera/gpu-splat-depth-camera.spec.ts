@@ -5,7 +5,10 @@
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
-import {GPUSplatRaycast, GPU_SPLAT_RAYCAST_STATUS} from '../../../src/splat-analysis/operations/gpu-splat-raycast';
+import {
+  GPUSplatRaycast,
+  GPU_SPLAT_RAYCAST_STATUS
+} from '../../../src/splat-analysis/operations/gpu-splat-raycast';
 import {GPUSplatDepthCamera} from '../../../src/splat-analysis/operations/splat-depth-camera/gpu-splat-depth-camera';
 import {GPUSplatDepthCameraOperation} from '../../../src/splat-analysis/operations/splat-depth-camera/gpu-splat-depth-camera-operation';
 import {
@@ -22,6 +25,7 @@ import {
 } from '../gpu-splat-raycast-test-utils';
 import {
   BACK_PLANE,
+  CAMERA_QUANTISATION_BOUNDARY,
   CAMERA_RAYS,
   FRONT_PLANE,
   getCameraBoxMullerRadius,
@@ -34,10 +38,20 @@ import {
 // normalization, dot and cross rounding on these well-conditioned vectors.
 const OBLIQUE_ANGLE_TOLERANCE = 4096 * 2 ** -24 + 2e-6;
 
-function makeCameraOutput(fixture: ReturnType<typeof makeSpatialFixture>, count: number, offset = 0) {
-  const range = fixture.view('float32', Float32Array.from({length: count}, () => -123), offset);
-  const angle = fixture.view('float32', Float32Array.from({length: count}, () => -123), offset);
-  const validity = fixture.view('uint32', new Uint32Array(count).fill(23), offset);
+function makeCameraOutput(
+  fixture: ReturnType<typeof makeSpatialFixture>,
+  count: number,
+  offset = 0
+) {
+  const rangeSentinels = new Float32Array(count).fill(-123);
+  const validitySentinels = new Uint32Array(count).fill(23);
+  const range = fixture.view('float32', rangeSentinels, offset);
+  const angle = fixture.view(
+    'float32',
+    Float32Array.from({length: count}, () => -123),
+    offset
+  );
+  const validity = fixture.view('uint32', validitySentinels, offset);
   const loss = fixture.view('uint32', Uint32Array.of(23), offset);
   const complete = fixture.view('uint32', Uint32Array.of(23), offset);
   return {
@@ -56,6 +70,13 @@ function makeCameraOutput(fixture: ReturnType<typeof makeSpatialFixture>, count:
         readIntegers(complete.buffer, offset)
       ]);
       return {ranges, angles, valid, loss: lossWords[0], complete: completeWords[0]};
+    },
+    readRangeWords() {
+      return readIntegers(range.buffer, offset);
+    },
+    prefillRangeAndValidity() {
+      range.buffer.write(rangeSentinels, offset);
+      validity.buffer.write(validitySentinels, offset);
     }
   };
 }
@@ -71,13 +92,18 @@ function expectMissingCameraRow(values: CameraReadback, row: number) {
 it.each([
   {label: 'one plane', planes: [FRONT_PLANE], cleanRanges: [4, 5, NaN, NaN]},
   {label: 'two occluding planes', planes: [BACK_PLANE, FRONT_PLANE], cleanRanges: [4, 5, 10, NaN]}
-])('measures $label against analytic ranges and independent seeded draws', async ({planes, cleanRanges}) => {
+])('measures $label against analytic ranges and independent seeded draws', async ({
+  planes,
+  cleanRanges
+}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const raycastFixture = makeSpatialFixture(device);
   const sensorFixture = makeSpatialFixture(device);
   try {
-    const positions = planes.flatMap(({height, centers}) => centers.flatMap(([x, y]) => [x, y, height]));
+    const positions = planes.flatMap(({height, centers}) =>
+      centers.flatMap(([x, y]) => [x, y, height])
+    );
     const splatCount = positions.length / 3;
     const scene = {
       positions,
@@ -86,44 +112,52 @@ it.each([
       opacities: new Array<number>(splatCount).fill(0.9)
     };
     const grid = uploadRaycastGrid(
-      raycastFixture, scene, {origin: [-1, -1, -1], cellSize: 1}, [10, 8, 12]
+      raycastFixture,
+      scene,
+      {origin: [-1, -1, -1], cellSize: 1},
+      [10, 8, 12]
     );
     const count = CAMERA_RAYS.length;
     const directions = raycastFixture.view(
-      'float32x3', Float32Array.from(CAMERA_RAYS.flatMap(ray => ray.direction))
+      'float32x3',
+      Float32Array.from(CAMERA_RAYS.flatMap(ray => ray.direction))
     );
     const origins = raycastFixture.view(
-      'float32x3', Float32Array.from(CAMERA_RAYS.flatMap(ray => ray.origin))
+      'float32x3',
+      Float32Array.from(CAMERA_RAYS.flatMap(ray => ray.origin))
     );
     const hitDistances = raycastFixture.view('float32', new Float32Array(count));
     const hitNormals = raycastFixture.view('float32x3', new Float32Array(count * 3));
     const rowStatus = raycastFixture.view('uint32', new Uint32Array(count));
     const raycastLoss = raycastFixture.view('uint32', Uint32Array.of(0));
-    raycastFixture.graph.add(new GPUSplatRaycast({
-      scene: uploadRaycastScene(raycastFixture, grid.scene),
-      rayGrid: grid.port,
-      origins: origins.view,
-      directions: directions.view,
-      tMax: 16,
-      hitMode: 'first-surface',
-      maximumRayCells: 32,
-      maximumCellResponses: 8,
-      maximumCellSplats: 8,
-      output: {
-        hitDistances: hitDistances.view,
-        hitNormals: hitNormals.view,
-        rowStatus: rowStatus.view,
-        status: {candidateOverflow: raycastLoss.view}
-      }
-    }));
+    raycastFixture.graph.add(
+      new GPUSplatRaycast({
+        scene: uploadRaycastScene(raycastFixture, grid.scene),
+        rayGrid: grid.port,
+        origins: origins.view,
+        directions: directions.view,
+        tMax: 16,
+        hitMode: 'first-surface',
+        maximumRayCells: 32,
+        maximumCellResponses: 8,
+        maximumCellSplats: 8,
+        output: {
+          hitDistances: hitDistances.view,
+          hitNormals: hitNormals.view,
+          rowStatus: rowStatus.view,
+          status: {candidateOverflow: raycastLoss.view}
+        }
+      })
+    );
 
     // Capture raycast-only output before declaring any sensor work. Import the same physical
     // buffers into the sensor graph so a sensor replay cannot hide an overwrite by recasting.
-    const readInputWords = () => Promise.all(
-      [directions, hitDistances, hitNormals, rowStatus, raycastLoss].map(({buffer}) =>
-        readIntegers(buffer)
-      )
-    );
+    const readInputWords = () =>
+      Promise.all(
+        [directions, hitDistances, hitNormals, rowStatus, raycastLoss].map(({buffer}) =>
+          readIntegers(buffer)
+        )
+      );
     await raycastFixture.run();
     const cleanWords = await readInputWords();
     const cleanDistances = await readFloats(hitDistances.buffer);
@@ -132,17 +166,39 @@ it.each([
     const graph = sensorFixture.graph;
     const parameters = sensorFixture.view('uint32', getGPUSplatDepthCameraParameterValues());
     const camera = makeCameraOutput(sensorFixture, count);
-    graph.add(new GPUSplatDepthCamera({
-      directions: importGraphBuffer(graph, 'ray-directions', directions.buffer, 'float32x3', count),
-      raycast: {
-        hitDistances: importGraphBuffer(graph, 'clean-distances', hitDistances.buffer, 'float32', count),
-        hitNormals: importGraphBuffer(graph, 'clean-normals', hitNormals.buffer, 'float32x3', count),
-        rowStatus: importGraphBuffer(graph, 'ray-status', rowStatus.buffer, 'uint32', count),
-        status: {candidateOverflow: importGraphBuffer(graph, 'ray-loss', raycastLoss.buffer, 'uint32', 1)}
-      },
-      parameters: parameters.view,
-      output: camera.output
-    }));
+    graph.add(
+      new GPUSplatDepthCamera({
+        directions: importGraphBuffer(
+          graph,
+          'ray-directions',
+          directions.buffer,
+          'float32x3',
+          count
+        ),
+        raycast: {
+          hitDistances: importGraphBuffer(
+            graph,
+            'clean-distances',
+            hitDistances.buffer,
+            'float32',
+            count
+          ),
+          hitNormals: importGraphBuffer(
+            graph,
+            'clean-normals',
+            hitNormals.buffer,
+            'float32x3',
+            count
+          ),
+          rowStatus: importGraphBuffer(graph, 'ray-status', rowStatus.buffer, 'uint32', count),
+          status: {
+            candidateOverflow: importGraphBuffer(graph, 'ray-loss', raycastLoss.buffer, 'uint32', 1)
+          }
+        },
+        parameters: parameters.view,
+        output: camera.output
+      })
+    );
     const analyticHits = CAMERA_RAYS.map(ray => traceCameraPlanes(ray, planes));
     expect(analyticHits.map(hit => hit?.range ?? NaN)).toEqual(cleanRanges);
 
@@ -163,7 +219,9 @@ it.each([
       expect(measuredClean.ranges[pixel]).toBe(cleanDistances[pixel]);
       expect(measuredClean.valid[pixel]).toBe(1);
       expectRaycastNumber(
-        measuredClean.angles[pixel], Math.acos(hit.incidenceCosine), OBLIQUE_ANGLE_TOLERANCE,
+        measuredClean.angles[pixel],
+        Math.acos(hit.incidenceCosine),
+        OBLIQUE_ANGLE_TOLERANCE,
         `angle ${pixel}`
       );
     });
@@ -193,15 +251,21 @@ it.each([
         } else {
           expect(measured.valid[pixel]).toBe(1);
           const radius = getCameraBoxMullerRadius(getCameraRandomWords(pixel, seed)[0]);
-          const sigma = (settings.rangeSigmaIntercept ?? 0) + (settings.rangeSigmaSlope ?? 0) * hit.range;
+          const sigma =
+            (settings.rangeSigmaIntercept ?? 0) + (settings.rangeSigmaSlope ?? 0) * hit.range;
           // The WGSL cosine absolute error is 2^-11. Scale it through Box–Muller and
           // calibration, with a separate allowance for the clean range, log, sqrt and FMA.
           const rangeTolerance = 2e-5 + 2 ** -11 * radius * sigma;
           expectRaycastNumber(
-            measured.ranges[pixel], expected.range, rangeTolerance, `seed ${seed}, pixel ${pixel}`
+            measured.ranges[pixel],
+            expected.range,
+            rangeTolerance,
+            `seed ${seed}, pixel ${pixel}`
           );
           expectRaycastNumber(
-            measured.angles[pixel], expected.incidenceAngle, OBLIQUE_ANGLE_TOLERANCE,
+            measured.angles[pixel],
+            expected.incidenceAngle,
+            OBLIQUE_ANGLE_TOLERANCE,
             `seed ${seed}, angle ${pixel}`
           );
         }
@@ -231,7 +295,23 @@ it('rewrites packed subviews on clipping, dropout, partial loss and malformed se
   const fixture = makeSpatialFixture(device);
   try {
     const offset = 4;
-    const clean = Float32Array.of(1.25, 1.25 - 2 ** -23, 2.75, 0.75, 1, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2.125);
+    const clean = Float32Array.of(
+      1.25,
+      1.25 - 2 ** -23,
+      2.75,
+      0.75,
+      1,
+      3,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2.125
+    );
     const directionRows = Array.from({length: clean.length}, () => [0, 0, 2]);
     directionRows[9] = [0, 0, NaN];
     directionRows[11] = [2 ** -126, 2 ** -127, 0];
@@ -248,24 +328,30 @@ it('rewrites packed subviews on clipping, dropout, partial loss and malformed se
     codes[6] = GPU_SPLAT_RAYCAST_STATUS.TRUNCATED;
     codes[7] = GPU_SPLAT_RAYCAST_STATUS.NO_HIT;
     const settings = {minimumRange: 1, maximumRange: 3, rangeResolution: 0.5};
-    const parameters = fixture.view('uint32', getGPUSplatDepthCameraParameterValues(settings), offset);
+    const parameters = fixture.view(
+      'uint32',
+      getGPUSplatDepthCameraParameterValues(settings),
+      offset
+    );
     const loss = fixture.view('uint32', Uint32Array.of(1), offset);
     const statuses = fixture.view('uint32', codes, offset);
     const hitDistances = fixture.view('float32', clean, offset);
     const directions = fixture.view('float32x3', Float32Array.from(directionRows.flat()), offset);
     const hitNormals = fixture.view('float32x3', Float32Array.from(normalRows.flat()), offset);
     const camera = makeCameraOutput(fixture, clean.length, offset);
-    fixture.graph.add(new GPUSplatDepthCamera({
-      directions: directions.view,
-      raycast: {
-        hitDistances: hitDistances.view,
-        hitNormals: hitNormals.view,
-        rowStatus: statuses.view,
-        status: {candidateOverflow: loss.view}
-      },
-      parameters: parameters.view,
-      output: camera.output
-    }));
+    fixture.graph.add(
+      new GPUSplatDepthCamera({
+        directions: directions.view,
+        raycast: {
+          hitDistances: hitDistances.view,
+          hitNormals: hitNormals.view,
+          rowStatus: statuses.view,
+          status: {candidateOverflow: loss.view}
+        },
+        parameters: parameters.view,
+        output: camera.output
+      })
+    );
 
     await fixture.run();
     const partial = await camera.read();
@@ -275,7 +361,12 @@ it('rewrites packed subviews on clipping, dropout, partial loss and malformed se
     [3, 6, 7, 8, 9].forEach(row => expectMissingCameraRow(partial, row));
     // Scaling row 11's direction gives the ratio 2:1, measured from the Y-axis normal.
     // Its incidence is above one radian, where the atan2 allowance is 4096 * 2^-23.
-    expectRaycastNumber(partial.angles[11], Math.atan(2), 2 ** -11 + 2e-6, 'mixed direction incidence');
+    expectRaycastNumber(
+      partial.angles[11],
+      Math.atan(2),
+      2 ** -11 + 2e-6,
+      'mixed direction incidence'
+    );
     expectRaycastNumber(partial.angles[12], Math.PI / 2, 2e-6, 'mixed normal incidence');
     expectRaycastNumber(partial.angles[13], 0, 2e-6, 'subnormal axial incidence');
     expectRaycastNumber(partial.angles[0], 0, 2e-6, 'head-on incidence');
@@ -309,6 +400,22 @@ it('rewrites packed subviews on clipping, dropout, partial loss and malformed se
     expect(withoutNoise.ranges[14]).toBe(2.125);
     expectRaycastNumber(withoutNoise.angles[14], 0, 2e-6, 'dominant-axis incidence');
 
+    // The pinned stage-3 draw moves ray 0 from 1.25 to about 1.46676 before rounding.
+    parameters.buffer.write(
+      getGPUSplatDepthCameraParameterValues({
+        ...settings,
+        seed: 0xffffabcd,
+        rangeSigmaIntercept: 0.125,
+        rangeSigmaSlope: 0.0625,
+        rangeResolution: 0.25
+      }),
+      offset
+    );
+    await fixture.run();
+    const noisyQuantised = await camera.read();
+    expect(noisyQuantised.valid[0]).toBe(1);
+    expect(noisyQuantised.ranges[0]).toBe(1.5);
+
     // At grazing incidence the dropout probability equals the setting. The exact Philox draw
     // must pass the strict comparison at equality and fail one representable draw step higher.
     const seed = 0xfedcba98;
@@ -339,6 +446,75 @@ it('rewrites packed subviews on clipping, dropout, partial loss and malformed se
     );
     await fixture.run();
     expect((await camera.read()).ranges[0]).toBe(Math.fround(0.4));
+
+    // Five represented 0.2 steps give 1 + 2^-26. Twenty-five represented 0.04
+    // steps give 1 - 6 * 2^-28, whose rounded significand carries into the exponent.
+    // With either resolution the nearest float32 word lies on the inclusive far plane.
+    hitDistances.buffer.write(Float32Array.of(1), offset);
+    for (const rangeResolution of [0.2, 0.04]) {
+      parameters.buffer.write(
+        getGPUSplatDepthCameraParameterValues({
+          minimumRange: 0.5,
+          maximumRange: 1,
+          rangeResolution
+        }),
+        offset
+      );
+      await fixture.run();
+      const atFarPlane = await camera.read();
+      expect(atFarPlane.valid[0]).toBe(1);
+      expect(atFarPlane.ranges[0]).toBe(1);
+    }
+
+    // Three steps give a product halfway between float32 words. One tie
+    // increments the significand to an even word and the other keeps it.
+    hitDistances.buffer.write(Float32Array.of(0.75), offset);
+    for (const [rangeResolution, expectedRange] of [
+      [0.25 + 2 ** -25, 0.75 + 2 * 2 ** -24],
+      [0.25 + 3 * 2 ** -25, 0.75 + 4 * 2 ** -24]
+    ] as const) {
+      parameters.buffer.write(
+        getGPUSplatDepthCameraParameterValues({
+          minimumRange: 0.5,
+          maximumRange: 1,
+          rangeResolution
+        }),
+        offset
+      );
+      await fixture.run();
+      const tie = await camera.read();
+      expect(tie.valid[0]).toBe(1);
+      expect(tie.ranges[0]).toBe(expectedRange);
+    }
+
+    const boundary = CAMERA_QUANTISATION_BOUNDARY;
+    const boundaryRanges = Float32Array.from(boundary.ranges);
+    hitDistances.buffer.write(boundaryRanges, offset);
+    parameters.buffer.write(getGPUSplatDepthCameraParameterValues(boundary.settings), offset);
+    await fixture.run();
+    const quantised = await camera.read();
+    const expected = boundary.ranges.map((range, pixel) =>
+      measureCameraReturn(pixel, {range, incidenceCosine: 1}, boundary.settings)
+    );
+    expect(quantised.ranges.slice(0, boundaryRanges.length)).toEqual(
+      expected.map(row => row.range)
+    );
+    expect(quantised.valid.slice(0, boundaryRanges.length)).toEqual(
+      expected.map(row => row.validity)
+    );
+
+    parameters.buffer.write(
+      getGPUSplatDepthCameraParameterValues({...boundary.settings, rangeResolution: 0}),
+      offset
+    );
+    camera.prefillRangeAndValidity();
+    await fixture.run();
+    const unquantised = await camera.read();
+    expect(unquantised.valid.slice(0, boundaryRanges.length)).toEqual([1, 1, 1]);
+    const cleanRangeWords = new Uint32Array(boundaryRanges.buffer);
+    expect((await camera.readRangeWords()).slice(0, cleanRangeWords.length)).toEqual(
+      Array.from(cleanRangeWords)
+    );
     hitDistances.buffer.write(clean, offset);
 
     const malformed = getGPUSplatDepthCameraParameterValues(settings);
@@ -362,17 +538,19 @@ it('publishes scalar status on an empty batch and clears it on replay', async ()
     const camera = makeCameraOutput(fixture, 0);
     const loss = fixture.view('uint32', Uint32Array.of(1));
     const parameters = fixture.view('uint32', getGPUSplatDepthCameraParameterValues());
-    fixture.graph.add(new GPUSplatDepthCamera({
-      directions: fixture.view('float32x3', new Float32Array()).view,
-      raycast: {
-        hitDistances: fixture.view('float32', new Float32Array()).view,
-        hitNormals: fixture.view('float32x3', new Float32Array()).view,
-        rowStatus: fixture.view('uint32', new Uint32Array()).view,
-        status: {candidateOverflow: loss.view}
-      },
-      parameters: parameters.view,
-      output: camera.output
-    }));
+    fixture.graph.add(
+      new GPUSplatDepthCamera({
+        directions: fixture.view('float32x3', new Float32Array()).view,
+        raycast: {
+          hitDistances: fixture.view('float32', new Float32Array()).view,
+          hitNormals: fixture.view('float32x3', new Float32Array()).view,
+          rowStatus: fixture.view('uint32', new Uint32Array()).view,
+          status: {candidateOverflow: loss.view}
+        },
+        parameters: parameters.view,
+        output: camera.output
+      })
+    );
     await fixture.run();
     const lost = await camera.read();
     expect([lost.complete, lost.loss]).toEqual([0, 1]);
@@ -412,10 +590,16 @@ it('lowers the mixed-graph operation and writes all declared values', async () =
     inputs: {
       directions: {format: 'float32x3', values: Float32Array.of(3, 0, 4, 0, 0, 1, 0, 0, -1)},
       cameraForward: {format: 'float32x3', values: Float32Array.of(0, 0, 2)},
-      parameters: {format: 'uint32', values: getGPUSplatDepthCameraParameterValues({rangeResolution: 0.5})},
+      parameters: {
+        format: 'uint32',
+        values: getGPUSplatDepthCameraParameterValues({rangeResolution: 0.5})
+      },
       cleanDistances: {format: 'float32', values: Float32Array.of(5.25, 8, 2)},
       normals: {format: 'float32x3', values: Float32Array.of(0, 0, -1, 0, 0, -1, 0, 0, 1)},
-      rayStatus: {format: 'uint32', values: Uint32Array.of(0, GPU_SPLAT_RAYCAST_STATUS.TRUNCATED, 0)},
+      rayStatus: {
+        format: 'uint32',
+        values: Uint32Array.of(0, GPU_SPLAT_RAYCAST_STATUS.TRUNCATED, 0)
+      },
       rayLoss: {format: 'uint32', values: Uint32Array.of(1)}
     },
     operations: [operation],
@@ -425,7 +609,12 @@ it('lowers the mixed-graph operation and writes all declared values', async () =
   expect(result['axialDepth'][0]).toBeCloseTo(4.4, 5);
   expect(result['axialDepth'][1]).toBeNaN();
   expect(result['axialDepth'][2]).toBeNaN();
-  expectRaycastNumber(result['angle'][0], Math.atan(3 / 4), OBLIQUE_ANGLE_TOLERANCE, 'mixed-graph angle');
+  expectRaycastNumber(
+    result['angle'][0],
+    Math.atan(3 / 4),
+    OBLIQUE_ANGLE_TOLERANCE,
+    'mixed-graph angle'
+  );
   expect(result['angle'][1]).toBeNaN();
   expect(Array.from(result['validity'])).toEqual([1, 0, 1]);
   expect(Array.from(result['cameraLoss'])).toEqual([1]);

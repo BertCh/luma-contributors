@@ -7,7 +7,7 @@ import {
   getSentinelAsset
 } from '../../../../examples/deck/spatial-analysis-showcase/src/data/remote/sentinel';
 import type {StacItem} from '../../../../examples/deck/spatial-analysis-showcase/src/data/remote/stac';
-import {readRangeGeoTiff} from '../../../build/range-geotiff';
+import {readCogWindow} from '../../../build/range-geotiff';
 import {
   FOCUSED_SENTINEL_BOUNDS,
   FOCUSED_SENTINEL_HEIGHT,
@@ -178,46 +178,41 @@ async function readBandWindow(
   grid: DisplayGrid
 ) {
   const {url, cellSize, west, north, width, height} = source;
-  return readRangeGeoTiff(EARTH_SEARCH.name, url, async archive => {
-    const base = await archive.getImage();
-    if (base.getWidth() !== width || base.getHeight() !== height) {
-      throw new Error('STAC and TIFF dimensions differ');
-    }
-    const overview = Math.min(4, Math.floor(Math.log2(grid.cellSize / cellSize)));
-    const image = await archive.getImage(overview);
-    // The actual IFD dimensions account for overviews rounded up at the archive edges.
-    const sourceWidth = image.getWidth();
-    const sourceHeight = image.getHeight();
-    const scaleX = sourceWidth / (width * cellSize);
-    const scaleY = sourceHeight / (height * cellSize);
-    const left = (grid.bounds[0] - west) * scaleX;
-    const top = (north - grid.bounds[3]) * scaleY;
-    const stepX = grid.cellSize * scaleX;
-    const stepY = grid.cellSize * scaleY;
-    const firstColumn = Math.max(0, Math.floor(left));
-    const firstRow = Math.max(0, Math.floor(top));
-    const lastColumn = Math.min(sourceWidth, Math.ceil(left + grid.width * stepX));
-    const lastRow = Math.min(sourceHeight, Math.ceil(top + grid.height * stepY));
-    const stride = lastColumn - firstColumn;
-    const [samples] = await image.readRasters({
-      window: [firstColumn, firstRow, lastColumn, lastRow],
-      samples: [0],
-      interleave: false
-    });
-    return sampleAlignedWindow(
-      samples,
-      {
-        left: left - firstColumn,
-        top: top - firstRow,
-        stepX,
-        stepY,
-        stride,
-        noData: base.getGDALNoData() ?? 0
-      },
-      grid,
-      categorical
-    );
-  });
+  const left = (grid.bounds[0] - west) / cellSize;
+  const top = (north - grid.bounds[3]) / cellSize;
+  const baseStep = grid.cellSize / cellSize;
+  const overview = Math.min(4, Math.floor(Math.log2(baseStep)));
+  // Enclose fractional destination edges in base pixels. Sample the original edges below.
+  const result = await readCogWindow(
+    url.href,
+    [
+      Math.max(0, Math.floor(left)),
+      Math.max(0, Math.floor(top)),
+      Math.min(width, Math.ceil(left + grid.width * baseStep)),
+      Math.min(height, Math.ceil(top + grid.height * baseStep))
+    ],
+    {provider: EARTH_SEARCH.name, bands: [0], overview}
+  );
+  const {
+    baseSize,
+    scale: [scaleX, scaleY],
+    window: [firstColumn, firstRow]
+  } = result.nativeGrid;
+  if (baseSize[0] !== width || baseSize[1] !== height)
+    throw new Error(`${EARTH_SEARCH.name} ${url}: STAC and TIFF dimensions differ`);
+  return sampleAlignedWindow(
+    result.bands[0],
+    {
+      left: left * scaleX - firstColumn,
+      top: top * scaleY - firstRow,
+      stepX: baseStep * scaleX,
+      stepY: baseStep * scaleY,
+      stride: result.width,
+      noData: result.noData ?? 0
+    },
+    grid,
+    categorical
+  );
 }
 
 export function sampleAlignedWindow(

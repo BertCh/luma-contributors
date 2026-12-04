@@ -56,8 +56,16 @@ export function getFlowParameterInverseNodes<Parameters>(
   contributor: GPUFlowParameterInverse
 ): GPUCommandNode<Parameters>[] {
   const {id, maximumIterations, props} = contributor;
-  const {positions, directions, observedVelocities, mask, fieldValidity, velocities, parameters, output} =
-    props;
+  const {
+    positions,
+    directions,
+    observedVelocities,
+    mask,
+    fieldValidity,
+    velocities,
+    parameters,
+    output
+  } = props;
   const observationCount = positions.length;
   const shapes = [
     [observationCount, getAutomaticWGSLKernelWorkgroupSize(observationCount)],
@@ -78,48 +86,89 @@ export function getFlowParameterInverseNodes<Parameters>(
     ['fit state', FLOW_INVERSE_STATE_WORD_COUNT]
   ] as const) {
     const byteLength = wordCount * Float32Array.BYTES_PER_ELEMENT;
-    validateGPUStorageBindingByteLength(device, id, name, byteLength, 'reduce positions.length or maximumIterations');
+    validateGPUStorageBindingByteLength(
+      device,
+      id,
+      name,
+      byteLength,
+      'reduce positions.length or maximumIterations'
+    );
     validateMaximumCount(id, `${name} byteLength`, byteLength, device.limits.maxBufferSize);
   }
   const maximumWorkgroupSize = Math.max(...shapes.map(([, groupSize]) => groupSize));
-  validateMaximumCount(id, 'workgroup size X', maximumWorkgroupSize, device.limits.maxComputeWorkgroupSizeX);
   validateMaximumCount(
-    id, 'workgroup invocations', maximumWorkgroupSize, device.limits.maxComputeInvocationsPerWorkgroup
+    id,
+    'workgroup size X',
+    maximumWorkgroupSize,
+    device.limits.maxComputeWorkgroupSizeX
   );
   validateMaximumCount(
-    id, 'reduction workgroup storage bytes',
+    id,
+    'workgroup invocations',
+    maximumWorkgroupSize,
+    device.limits.maxComputeInvocationsPerWorkgroup
+  );
+  validateMaximumCount(
+    id,
+    'reduction workgroup storage bytes',
     SEGMENT_WORKGROUP_SIZE * Float32Array.BYTES_PER_ELEMENT,
     device.limits.maxComputeWorkgroupStorageSize
   );
   // The generated controller writes one-dimensional triples. Check that they fit exactly
   // the same shapes the shared gate and kernel builders select.
   validateMaximumCount(
-    id, 'indirect workgroups per dimension', Math.max(...groupCounts), device.limits.maxComputeWorkgroupsPerDimension
+    id,
+    'indirect workgroups per dimension',
+    Math.max(...groupCounts),
+    device.limits.maxComputeWorkgroupsPerDimension
   );
   validateMaximumCount(
-    id, 'storage bindings per kernel', fieldValidity ? 8 : 7, device.limits.maxStorageBuffersPerShaderStage
+    id,
+    'storage bindings per kernel',
+    fieldValidity ? 8 : 7,
+    device.limits.maxStorageBuffersPerShaderStage
   );
 
   const state = createTransientView(graph, `${id}-state`, 'float32', FLOW_INVERSE_STATE_WORD_COUNT);
   const predictions = createTransientView(
-    graph, `${id}-predictions`, 'float32', FLOW_INVERSE_PREDICTION_WORD_COUNT * observationCount
+    graph,
+    `${id}-predictions`,
+    'float32',
+    FLOW_INVERSE_PREDICTION_WORD_COUNT * observationCount
   );
   const acceptedVelocities = createTransientView(
-    graph, `${id}-accepted-velocities`, 'float32x2', observationCount
+    graph,
+    `${id}-accepted-velocities`,
+    'float32x2',
+    observationCount
   );
   const contributions = createTransientView(
-    graph, `${id}-contributions`, 'float32', FLOW_INVERSE_SEGMENT_COUNT * observationCount
+    graph,
+    `${id}-contributions`,
+    'float32',
+    FLOW_INVERSE_SEGMENT_COUNT * observationCount
   );
   const segmentOffsets = createTransientView(
-    graph, `${id}-segment-offsets`, 'uint32', FLOW_INVERSE_SEGMENT_COUNT + 1
+    graph,
+    `${id}-segment-offsets`,
+    'uint32',
+    FLOW_INVERSE_SEGMENT_COUNT + 1
   );
   const sums = createTransientView(graph, `${id}-sums`, 'float32', FLOW_INVERSE_SEGMENT_COUNT);
   // Each round reads its own triple and arms only its successor in the other buffer. Both
   // buffers reset on replay. Unreached rounds never acquire nonzero dispatch arguments.
   const gateShapes = Array.from({length: trialsPerGate}, () => shapes).flat();
   const gates = [
-    createWGSLDispatchGate(graph, {id: `${id}-even-dispatch`, operation: OPERATION, shapes: gateShapes}),
-    createWGSLDispatchGate(graph, {id: `${id}-odd-dispatch`, operation: OPERATION, shapes: gateShapes})
+    createWGSLDispatchGate(graph, {
+      id: `${id}-even-dispatch`,
+      operation: OPERATION,
+      shapes: gateShapes
+    }),
+    createWGSLDispatchGate(graph, {
+      id: `${id}-odd-dispatch`,
+      operation: OPERATION,
+      shapes: gateShapes
+    })
   ];
   const armDispatch = groupCounts
     .map((groups, slot) => {
@@ -170,8 +219,9 @@ export function getFlowParameterInverseNodes<Parameters>(
         FLOW_INVERSE_PARAMETERS_WGSL +
         FLOW_INVERSE_VALIDATE_PARAMETERS_WGSL,
       body: /* wgsl */ `
-  ${Array.from({length: FLOW_INVERSE_STATE_WORD_COUNT}, (_, word) =>
-    `state[stateOffset + ${word}u] = 0.0;`
+  ${Array.from(
+    {length: FLOW_INVERSE_STATE_WORD_COUNT},
+    (_, word) => `state[stateOffset + ${word}u] = 0.0;`
   ).join('\n  ')}
   if (areFitParametersValid()) {
     state[stateOffset + TRIAL_PARAMETER] = parameters[parametersOffset + INITIAL_PARAMETER];
@@ -182,7 +232,11 @@ export function getFlowParameterInverseNodes<Parameters>(
   ];
 
   const samplingDeclarations =
-    getDifferentiableFieldSamplingWGSL(props.fieldWidth, props.fieldHeight, Boolean(fieldValidity)) +
+    getDifferentiableFieldSamplingWGSL(
+      props.fieldWidth,
+      props.fieldHeight,
+      Boolean(fieldValidity)
+    ) +
     FLOW_INVERSE_ENVELOPE_WGSL +
     FLOW_INVERSE_STATE_WGSL +
     FLOW_INVERSE_PARAMETERS_WGSL +
@@ -258,7 +312,8 @@ export function getFlowParameterInverseNodes<Parameters>(
           bindView('lossHistory', output.lossHistory, 'read_write'),
           bindView('nextDispatch', successor.view, 'read_write')
         ],
-        declarations: FLOW_INVERSE_STATE_WGSL + FLOW_INVERSE_PARAMETERS_WGSL + FLOW_INVERSE_SEGMENTS_WGSL,
+        declarations:
+          FLOW_INVERSE_STATE_WGSL + FLOW_INVERSE_PARAMETERS_WGSL + FLOW_INVERSE_SEGMENTS_WGSL,
         body: controlBody
       })
     );

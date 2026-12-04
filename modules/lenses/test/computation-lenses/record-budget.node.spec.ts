@@ -33,6 +33,16 @@ const ALLOWLIST_TOLERANCE = 1.02;
  * honestly. An entry fails once its record is within budget (remove it) or grows past its size.
  */
 const OVER_BUDGET: Readonly<Record<string, {bytes: number; reason: string}>> = {
+  'gpu-spatial-analysis.buffer-surface': {
+    bytes: 550_873,
+    reason:
+      'Shared kernel changes of the 2026-12-03 BL sprint grew the encoded shader text by 28 KB; the recorded graph grew 7 KB.'
+  },
+  'gpu-spatial-analysis.polygon-overlay': {
+    bytes: 526_953,
+    reason:
+      'Shared kernel changes of the 2026-12-03 BL sprint grew the encoded shader text by 28 KB; the recorded graph grew 7 KB.'
+  },
   'gpu-spatial-analysis.max-p-regions': {
     bytes: 685_580,
     reason:

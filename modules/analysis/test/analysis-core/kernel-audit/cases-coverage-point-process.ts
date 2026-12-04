@@ -9,8 +9,8 @@ import {GPUSpatialSampleLocalVariance} from '../../../src/gpu-spatial-analysis/p
 import {GPUContinuousSurveyResponse} from '../../../src/gpu-spatial-analysis/point-process/survey-response/index';
 import {GPUOPTICS} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-optics';
 import {GPUStudyWindowPreparation} from '../../../src/gpu-spatial-analysis/study-window/gpu-study-window-preparation';
-import {GPUNetworkKernelDensity} from '../../../src/gpu-network/gpu-network-kernel-density';
-import {GPUNetworkInhomogeneousK} from '../../../src/gpu-network/gpu-network-inhomogeneous-k';
+import {GPUNetworkKernelDensity} from '../../../src/gpu-network/network-point-process/gpu-network-kernel-density';
+import {GPUNetworkInhomogeneousK} from '../../../src/gpu-network/network-point-process/gpu-network-inhomogeneous-k';
 import type {KernelAuditCase} from './kernel-audit-context';
 
 const cases: KernelAuditCase[] = [];

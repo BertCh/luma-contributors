@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {readdirSync, readFileSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import {expect, test} from 'vitest';
 import {fromRecordedLensFile, toRecordedLensFile} from '../../../src/computation-lenses/registry';
 import {buildLensTwin} from '../../../src/computation-views/twin/static-twin';
@@ -23,6 +23,7 @@ import {
   scanLensDirectives,
   twinKey
 } from '../../computation-docs/lens-directives';
+import {PENDING_LENS_RECORDS} from '../../computation-docs/pending-lens-records';
 
 function makeGeometryRecord(kind: 'lines' | 'single-ring-polygons', features: number[][]) {
   let vertexCount = 0;
@@ -669,19 +670,20 @@ test('each archived line or polygon result has drawable marks or an explicit fal
   expect(checkedOutputs).toBeGreaterThanOrEqual(88);
 });
 
-function getDeclaredResultTwinPaths(): Set<string> {
-  const declared = new Set<string>();
+function getDeclaredResultTwinPaths(): Map<string, string> {
+  const declared = new Map<string, string>();
   for (const file of listDocsMarkdownFiles()) {
     for (const {attributes} of scanLensDirectives(file)) {
       if (attributes['rung'] !== 'result') continue;
       const key = twinKey(attributes);
-      declared.add(`docs/lens-records/twins/${key}.json`);
+      const scenario = attributes['scenario'];
+      declared.set(`docs/lens-records/twins/${key}.json`, scenario);
       if (
         attributes['datum'] === undefined &&
         attributes['iteration'] === undefined &&
         attributes['view'] === undefined
       )
-        declared.add(`docs/lens-records/twins/${key}~thumbnail.json`);
+        declared.set(`docs/lens-records/twins/${key}~thumbnail.json`, scenario);
     }
   }
   return declared;
@@ -690,7 +692,7 @@ function getDeclaredResultTwinPaths(): Set<string> {
 function getOutOfScopeResultTwinChanges(
   before: ReadonlyMap<string, string>,
   after: ReadonlyMap<string, string>,
-  permitted: ReadonlySet<string>
+  permitted: ReadonlyMap<string, string>
 ): string[] {
   return [...new Set([...before.keys(), ...after.keys()])]
     .filter(path => {
@@ -730,9 +732,16 @@ test('R8 result-only refresh rejects changed kernel content outside authored dir
 test('R8 archived result-view twins correspond to declared result directives', () => {
   const root = new URL('../../../../../', import.meta.url);
   const declared = getDeclaredResultTwinPaths();
-  // The committed directives and twins are the inventory; no local refresh log is needed.
-  for (const path of declared) {
-    expect(JSON.parse(readFileSync(new URL(path, root), 'utf8')).rung, path).toBe('result');
+  for (const [path, scenario] of declared) {
+    const twin = new URL(path, root);
+    const record = new URL(`docs/lens-records/${scenario}.json`, root);
+    if (Object.hasOwn(PENDING_LENS_RECORDS, scenario)) {
+      expect(existsSync(record), `${scenario}: remove the pending entry after capture`).toBe(false);
+      expect(existsSync(twin), `${path}: a result twin requires its source record`).toBe(false);
+    } else {
+      expect(existsSync(record), scenario).toBe(true);
+      expect(JSON.parse(readFileSync(twin, 'utf8')).rung, path).toBe('result');
+    }
   }
   const directory = new URL('docs/lens-records/twins/', root);
   const resultPaths: string[] = [];

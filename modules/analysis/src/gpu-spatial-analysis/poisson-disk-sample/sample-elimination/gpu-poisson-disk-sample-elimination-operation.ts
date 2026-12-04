@@ -43,7 +43,9 @@ export type PoissonDiskSampleEliminationOperationProps = Omit<
 };
 
 /** Snapshot graph names and compile-time props before the executor lowers the operation. */
-export function captureSampleEliminationOperation(input: PoissonDiskSampleEliminationOperationProps) {
+export function captureSampleEliminationOperation(
+  input: PoissonDiskSampleEliminationOperationProps
+) {
   const props = captureConstructionFields(input, [
     'id',
     'spatialContext',

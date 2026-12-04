@@ -47,7 +47,12 @@ function makeProps(maximum = false) {
   const intersections = maximum ? 16384 : 256;
   const nodedSegments = maximum ? 16384 : 512;
   const props: GPUMapBufferClosingProps = {
-    geometry: geometry(maximum ? vertices : 8, sourceFeatures, maximum ? rings : 2, maximum ? rings : 2),
+    geometry: geometry(
+      maximum ? vertices : 8,
+      sourceFeatures,
+      maximum ? rings : 2,
+      maximum ? rings : 2
+    ),
     parameters: view('float32', 1),
     vertexTolerance: 2 ** -16,
     capacity: {
@@ -95,7 +100,7 @@ it('finds closed area at the origin between the three tiny source footprints', (
   const reference = referencePlanarClosing(DETACHED_CLOSING_FEATURES, 1);
   expect(reference.contains(0, 0)).toBe(true);
   for (let index = 0; index < 3; index++) {
-    const angle = (2 * index + 1) * Math.PI / 3;
+    const angle = ((2 * index + 1) * Math.PI) / 3;
     expect(reference.contains(0.55 * Math.cos(angle), 0.55 * Math.sin(angle))).toBe(false);
   }
 });
@@ -117,7 +122,10 @@ it('names missing ports, stage capacities and status maps', () => {
     [{geometry: undefined!}, 'geometry must be a packed polygon port'],
     [{capacity: undefined!}, 'capacity must supply expansion and contraction'],
     [{capacity: {...capacity, expansion: undefined!}}, 'capacity.expansion must supply overlay'],
-    [{capacity: {...capacity, contraction: undefined!}}, 'capacity.contraction must supply overlay'],
+    [
+      {capacity: {...capacity, contraction: undefined!}},
+      'capacity.contraction must supply overlay'
+    ],
     [{output: undefined!}, 'output must supply geometry, membership and status'],
     [{output: {...output, geometry: undefined!}}, 'output.geometry must be a packed polygon port'],
     [{output: {...output, status: undefined!}}, 'output.status must supply the supported one-row'],
@@ -135,9 +143,13 @@ it('names missing ports, stage capacities and status maps', () => {
 
 it('refuses incompatible context, parameter layout, and buffer budgets', () => {
   const {props, view} = makeProps();
-  expect(() => new GPUMapBufferClosing({
-    ...props, spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}
-  })).toThrow(/^map-buffer-closing spatialContext does not support longitude-latitude/);
+  expect(
+    () =>
+      new GPUMapBufferClosing({
+        ...props,
+        spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}
+      })
+  ).toThrow(/^map-buffer-closing spatialContext does not support longitude-latitude/);
   expect(() => new GPUMapBufferClosing({...props, quadSegments: 9})).toThrow(
     /^map-buffer-closing quadSegments must be an integer in \[1, 8\]/
   );
@@ -147,9 +159,13 @@ it('refuses incompatible context, parameter layout, and buffer budgets', () => {
   expect(() => new GPUMapBufferClosing({...props, parameters: view('float32', 2)})).toThrow(
     /^map-buffer-closing parameters must have 1 rows/
   );
-  expect(() => new GPUMapBufferClosing({
-    ...props, parameters: view('uint32', 1) as unknown as typeof props.parameters
-  })).toThrow(/^map-buffer-closing parameters must be packed, uint32-aligned float32/);
+  expect(
+    () =>
+      new GPUMapBufferClosing({
+        ...props,
+        parameters: view('uint32', 1) as unknown as typeof props.parameters
+      })
+  ).toThrow(/^map-buffer-closing parameters must be packed, uint32-aligned float32/);
   for (const [stage, field, maximum] of [
     ['expansion', 'intersections', 16384],
     ['contraction', 'intersections', 16384],
@@ -159,10 +175,15 @@ it('refuses incompatible context, parameter layout, and buffer budgets', () => {
     ['expansion', 'rings', 64]
   ] as const) {
     for (const size of [0, maximum + 1]) {
-      expect(() => new GPUMapBufferClosing({
-        ...props,
-        capacity: {...props.capacity, [stage]: {...props.capacity[stage], [field]: size}}
-      })).toThrow(`map-buffer-closing capacity.${stage}.${field} must be an integer in [1, ${maximum}]`);
+      expect(
+        () =>
+          new GPUMapBufferClosing({
+            ...props,
+            capacity: {...props.capacity, [stage]: {...props.capacity[stage], [field]: size}}
+          })
+      ).toThrow(
+        `map-buffer-closing capacity.${stage}.${field} must be an integer in [1, ${maximum}]`
+      );
     }
   }
 });
@@ -171,26 +192,45 @@ it('refuses unsupported geometry and malformed output layouts or aliases', () =>
   const {props, view} = makeProps();
   const {geometry, output} = props;
   const {membership, status} = output;
-  expect(() => new GPUMapBufferClosing({
-    ...props, geometry: {...geometry, kind: 'lines' as typeof geometry.kind}
-  })).toThrow(/^map-buffer-closing geometry.kind must be polygons/);
-  expect(() => new GPUMapBufferClosing({
-    ...props, geometry: {...geometry, positions: view('float32x2', 1025)}
-  })).toThrow(/^map-buffer-closing geometry.positions.length must be an integer in \[3, 1024\]/);
-  expect(() => new GPUMapBufferClosing({
-    ...props, geometry: {...geometry, featureOffsets: view('uint32', 34)}
-  })).toThrow(/^map-buffer-closing geometry.featureOffsets.length must be an integer in \[2, 33\]/);
-  expect(() => new GPUMapBufferClosing({
-    ...props, geometry: {...geometry, ringOffsets: view('uint32', 66)}
-  })).toThrow(/^map-buffer-closing geometry.ringOffsets.length must be an integer in \[2, 65\]/);
+  expect(
+    () =>
+      new GPUMapBufferClosing({
+        ...props,
+        geometry: {...geometry, kind: 'lines' as typeof geometry.kind}
+      })
+  ).toThrow(/^map-buffer-closing geometry.kind must be polygons/);
+  expect(
+    () =>
+      new GPUMapBufferClosing({
+        ...props,
+        geometry: {...geometry, positions: view('float32x2', 1025)}
+      })
+  ).toThrow(/^map-buffer-closing geometry.positions.length must be an integer in \[3, 1024\]/);
+  expect(
+    () =>
+      new GPUMapBufferClosing({
+        ...props,
+        geometry: {...geometry, featureOffsets: view('uint32', 34)}
+      })
+  ).toThrow(/^map-buffer-closing geometry.featureOffsets.length must be an integer in \[2, 33\]/);
+  expect(
+    () =>
+      new GPUMapBufferClosing({
+        ...props,
+        geometry: {...geometry, ringOffsets: view('uint32', 66)}
+      })
+  ).toThrow(/^map-buffer-closing geometry.ringOffsets.length must be an integer in \[2, 65\]/);
   const construct = (patch: Partial<GPUMapBufferClosingOutput>) =>
     new GPUMapBufferClosing({...props, output: {...output, ...patch}});
-  expect(() => construct({geometry: {...output.geometry, polygonOffsets: view('uint32', 3)}}))
-    .toThrow(/^map-buffer-closing output.geometry.polygonOffsets must have 9 rows/);
-  expect(() => construct({membership: {...membership, leftRows: view('uint32', 17)}}))
-    .toThrow(/^map-buffer-closing output.membership.leftRows.length must be an integer in \[1, 16\]/);
-  expect(() => construct({membership: {...membership, rightRows: view('uint32', 1)}}))
-    .toThrow(/^map-buffer-closing output.membership.rightRows must have 16 rows/);
+  expect(() =>
+    construct({geometry: {...output.geometry, polygonOffsets: view('uint32', 3)}})
+  ).toThrow(/^map-buffer-closing output.geometry.polygonOffsets must have 9 rows/);
+  expect(() => construct({membership: {...membership, leftRows: view('uint32', 17)}})).toThrow(
+    /^map-buffer-closing output.membership.leftRows.length must be an integer in \[1, 16\]/
+  );
+  expect(() => construct({membership: {...membership, rightRows: view('uint32', 1)}})).toThrow(
+    /^map-buffer-closing output.membership.rightRows must have 16 rows/
+  );
   const unsupported = {...status, requiredCount: view('uint32', 1)};
   expect(() => construct({status: unsupported})).toThrow(
     /^map-buffer-closing output.status.requiredCount has no writer/
@@ -200,9 +240,10 @@ it('refuses unsupported geometry and malformed output layouts or aliases', () =>
     ['output.membership.status', membership.status]
   ] as const) {
     for (const field of Object.keys(scalars)) {
-      const withStatusMap = (updated: typeof scalars) => path === 'output.status'
-        ? construct({status: updated as typeof status})
-        : construct({membership: {...membership, status: updated as typeof membership.status}});
+      const withStatusMap = (updated: typeof scalars) =>
+        path === 'output.status'
+          ? construct({status: updated as typeof status})
+          : construct({membership: {...membership, status: updated as typeof membership.status}});
       const withStatus = (value: ReturnType<typeof view> | undefined) =>
         withStatusMap({...scalars, [field]: value});
       const omitted = {...scalars};
@@ -210,22 +251,31 @@ it('refuses unsupported geometry and malformed output layouts or aliases', () =>
       expect(() => withStatusMap(omitted)).toThrow(
         `map-buffer-closing ${path}.${field} must be one packed view`
       );
-      expect(() => withStatus(undefined)).toThrow(`map-buffer-closing ${path}.${field} must be one packed view`);
-      expect(() => withStatus(view('uint32', 2))).toThrow(`map-buffer-closing ${path}.${field} must have 1 rows`);
-      expect(() => withStatus(view('float32', 1))).toThrow(`map-buffer-closing ${path}.${field} must be packed, uint32-aligned uint32`);
+      expect(() => withStatus(undefined)).toThrow(
+        `map-buffer-closing ${path}.${field} must be one packed view`
+      );
+      expect(() => withStatus(view('uint32', 2))).toThrow(
+        `map-buffer-closing ${path}.${field} must have 1 rows`
+      );
+      expect(() => withStatus(view('float32', 1))).toThrow(
+        `map-buffer-closing ${path}.${field} must be packed, uint32-aligned uint32`
+      );
     }
   }
-  expect(() => construct({geometry: {...output.geometry, positions: geometry.positions}}))
-    .toThrow(/^map-buffer-closing outputs must not share buffers with inputs: output.geometry.positions conflicts with geometry.positions/);
-  expect(() => construct({status: {...status, complete: status.count}}))
-    .toThrow(/^map-buffer-closing output.status.complete must use a separate buffer from output.status.count/);
+  expect(() => construct({geometry: {...output.geometry, positions: geometry.positions}})).toThrow(
+    /^map-buffer-closing outputs must not share buffers with inputs: output.geometry.positions conflicts with geometry.positions/
+  );
+  expect(() => construct({status: {...status, complete: status.count}})).toThrow(
+    /^map-buffer-closing output.status.complete must use a separate buffer from output.status.count/
+  );
 });
 
 it('preflights both buffer arrangements before allocating any scratch', () => {
   const {graph, props} = makeProps();
   const closing = new GPUMapBufferClosing(props);
-  expect(() => closing.getCommandNodes(makeProps().graph))
-    .toThrow(/^map-buffer-closing views must belong to the target graph/);
+  expect(() => closing.getCommandNodes(makeProps().graph)).toThrow(
+    /^map-buffer-closing views must belong to the target graph/
+  );
   const allocate = vi.spyOn(graph, 'createTransientBuffer');
   Object.assign(graph.device.limits, {maxStorageBufferBindingSize: 128 * 1024});
   try {
@@ -251,8 +301,14 @@ it('declares both overlay stages and the source join within the command estimate
   const ids = nodes.map(node => node.id);
   let previous = -1;
   for (const suffix of [
-    'parameters', 'expansion-repair-publish', 'handoff', 'contraction-repair-publish',
-    'geometry-status', 'membership-finalize', 'membership-coverage', 'membership-status'
+    'parameters',
+    'expansion-repair-publish',
+    'handoff',
+    'contraction-repair-publish',
+    'geometry-status',
+    'membership-finalize',
+    'membership-coverage',
+    'membership-status'
   ]) {
     const index = ids.indexOf(`map-buffer-closing-${suffix}`);
     expect(index).toBeGreaterThan(previous);
@@ -272,7 +328,9 @@ it('declares both overlay stages and the source join within the command estimate
     kernel => kernel.operation === 'GPUMapBufferClosing'
   );
   expect(kernels).toHaveLength(5);
-  expect(kernels[0].source).toContain('contractionParameters[contractionParametersOffset] = -distance;');
+  expect(kernels[0].source).toContain(
+    'contractionParameters[contractionParametersOffset] = -distance;'
+  );
   expect(kernels[1].source).toContain('ringOffsets[ringOffsetsOffset + index] = 0u;');
   expect(kernels[1].source).toContain('polygonOffsets[polygonOffsetsOffset + index] = CAPACITY;');
   for (const {id, source} of kernels) {

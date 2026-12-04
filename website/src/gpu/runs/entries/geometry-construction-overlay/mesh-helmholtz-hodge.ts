@@ -10,9 +10,25 @@ import {parameters, TOLERANCE_CHOICES} from './mesh-helmholtz-hodge.parameters';
 import {addKernelPass, getViewBuffer} from './shared/kernel';
 
 // Unequal-area fan and rotated hat-function gradient from the circulation fixture.
-const VERTICES = [[0, 0], [4, 0], [4, 2], [0, 2], [1, 1]] as const;
-const TRIANGLES = [[0, 1, 4], [1, 2, 4], [3, 2, 4], [3, 0, 4]] as const;
-const CIRCULATION = [[-1, 0], [0, -1 / 3], [1, 0], [0, 1]] as const;
+const VERTICES = [
+  [0, 0],
+  [4, 0],
+  [4, 2],
+  [0, 2],
+  [1, 1]
+] as const;
+const TRIANGLES = [
+  [0, 1, 4],
+  [1, 2, 4],
+  [3, 2, 4],
+  [3, 0, 4]
+] as const;
+const CIRCULATION = [
+  [-1, 0],
+  [0, -1 / 3],
+  [1, 0],
+  [0, 1]
+] as const;
 const DEFAULT_FLOW = [2, -1] as const;
 
 function addFlowArrows(
@@ -120,35 +136,42 @@ export default defineOperationRun({
         }
       })
     );
-    const panels = ([['gradient', gradient], ['residual', residual]] as const).map(
-      ([id, field], panelIndex) => {
-        const projected = VERTICES.map(([east, north]) => [
-          inputs.panelCenters[panelIndex] + (east - 2) * inputs.scale,
-          0.47 + (north - 1) * inputs.scale
-        ]);
-        const centers = TRIANGLES.flatMap(corners => [
-          corners.reduce<number>((sum, vertex) => sum + projected[vertex][0], 0) / 3,
-          corners.reduce<number>((sum, vertex) => sum + projected[vertex][1], 0) / 3
-        ]);
-        return {
-          positions: builder.upload(`${id}-panel`, 'float32x2', new Float32Array(projected.flat())),
-          arrows: addFlowArrows(
-            builder,
-            `${id}-arrows`,
-            field,
-            builder.upload(`${id}-centers`, 'float32x2', new Float32Array(centers)),
-            status.code,
-            0.43 * inputs.scale
-          )
-        };
-      }
-    );
+    const panels = (
+      [
+        ['gradient', gradient],
+        ['residual', residual]
+      ] as const
+    ).map(([id, field], panelIndex) => {
+      const projected = VERTICES.map(([east, north]) => [
+        inputs.panelCenters[panelIndex] + (east - 2) * inputs.scale,
+        0.47 + (north - 1) * inputs.scale
+      ]);
+      const centers = TRIANGLES.flatMap(corners => [
+        corners.reduce<number>((sum, vertex) => sum + projected[vertex][0], 0) / 3,
+        corners.reduce<number>((sum, vertex) => sum + projected[vertex][1], 0) / 3
+      ]);
+      return {
+        positions: builder.upload(`${id}-panel`, 'float32x2', new Float32Array(projected.flat())),
+        arrows: addFlowArrows(
+          builder,
+          `${id}-arrows`,
+          field,
+          builder.upload(`${id}-centers`, 'float32x2', new Float32Array(centers)),
+          status.code,
+          0.43 * inputs.scale
+        )
+      };
+    });
     return {
       outputs: {triangles, panels, status, residualSquared},
       update() {
         faceVectors.write(
           new Float32Array(
-            CIRCULATION.flatMap(([east, north]) => [east + inputs.flow[0], north + inputs.flow[1], 0])
+            CIRCULATION.flatMap(([east, north]) => [
+              east + inputs.flow[0],
+              north + inputs.flow[1],
+              0
+            ])
           )
         );
       }
@@ -168,12 +191,14 @@ export default defineOperationRun({
       const residualSquared = peek(outputs.residualSquared)?.[0];
       const anchor = world.width / 2;
       const flowLabel = `Flow ${east.toFixed(1)}, ${north.toFixed(1)}`;
-      const residualLabel = residualSquared !== undefined && Number.isFinite(residualSquared)
-        ? ` · weak residual² ${residualSquared.toExponential(1)}`
-        : '';
-      const readout = code !== undefined && code !== MESH_HODGE_CODE.SUCCESS
-        ? `Projection failed (${code})`
-        : `${flowLabel}${limited ? ' · budget' : ''}${residualLabel}`;
+      const residualLabel =
+        residualSquared !== undefined && Number.isFinite(residualSquared)
+          ? ` · weak residual² ${residualSquared.toExponential(1)}`
+          : '';
+      const readout =
+        code !== undefined && code !== MESH_HODGE_CODE.SUCCESS
+          ? `Projection failed (${code})`
+          : `${flowLabel}${limited ? ' · budget' : ''}${residualLabel}`;
       return {
         rerun,
         glyphs: [

@@ -28,6 +28,8 @@ export {
   GPURasterOccupancyFrontiers
 } from './frontiers/index';
 export type {
+  GPURasterFrontierInformationGainOptions,
+  GPURasterFrontierInformationGainOutput,
   GPURasterFrontierTable,
   GPURasterOccupancyFrontiersOutput,
   GPURasterOccupancyFrontiersProps

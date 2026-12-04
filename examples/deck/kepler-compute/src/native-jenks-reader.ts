@@ -40,7 +40,8 @@ type JenksReadCursor = {
 
 function checkCurrent({signal, isCurrent}: NativeJenksReadProps): void {
   signal?.throwIfAborted();
-  if (isCurrent && !isCurrent()) throw new DOMException('Jenks mask generation changed', 'AbortError');
+  if (isCurrent && !isCurrent())
+    throw new DOMException('Jenks mask generation changed', 'AbortError');
 }
 
 function getReadByteLength(rowCount: number, byteStride: number): number {
@@ -124,11 +125,7 @@ export async function readNativeJenksThresholds(
     }
     chunkBytes += maximumBytes;
   }
-  const reservation = props.reserveMemory(
-    rowCount * BYTES_PER_ROW + chunkBytes,
-    'cpu',
-    'readback'
-  );
+  const reservation = props.reserveMemory(rowCount * BYTES_PER_ROW + chunkBytes, 'cpu', 'readback');
   try {
     const finiteValues = new Float32Array(rowCount);
     let finiteCount = 0;

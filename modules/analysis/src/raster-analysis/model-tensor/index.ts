@@ -19,6 +19,10 @@ export type {
   GPUModelMaskDecoderParameterOptions,
   GPUModelMaskDecoderProps
 } from './mask-decode/index';
+export type {
+  GPUModelMaskDecoderNearestClassMean,
+  GPUModelMaskDecoderNearestClassMeanProps
+} from './mask-decode/index';
 export {validateGPUModelCapability} from './model-capability';
 export type {
   GPUModelBandNormalization,

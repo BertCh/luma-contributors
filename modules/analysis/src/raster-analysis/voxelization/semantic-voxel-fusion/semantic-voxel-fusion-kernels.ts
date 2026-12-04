@@ -2,12 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  createTransientView,
-  type GPUCommandGraph,
-  type GPUCommandNode,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {createContributorTransientView} from '../../../analysis-core/kernels/contributor-transient-view';
 import {
   FIXED_POINT_WGSL,
   FIXED_POINT_WORD_COUNT,
@@ -35,6 +31,7 @@ import {
   GPU_SEMANTIC_VOXEL_FUSION_MAXIMUM_WEIGHT,
   GPU_SEMANTIC_VOXEL_FUSION_MINIMUM_WEIGHT
 } from './semantic-voxel-fusion-parameters';
+import {getSemanticVoxelPointQueryNodes} from './semantic-voxel-point-query-kernels';
 
 const OPERATION = 'GPUSemanticVoxelFusion';
 // Keep the submission header aligned to the shared fixed-point word count.
@@ -61,10 +58,12 @@ export function getSemanticVoxelFusionScratchLayout(cellCount: number, featureCo
   };
 }
 
-export type SemanticVoxelFusionPlan = Omit<GPUSemanticVoxelFusionProps, 'depth'> & {
+export type SemanticVoxelFusionPlan = Omit<GPUSemanticVoxelFusionProps, 'depth' | 'imageGrid'> & {
   id: string;
   depthValues: GraphDataView<'float32'>;
   depthValidity?: GraphDataView<'uint32'>;
+  width: number;
+  height: number;
   pixelCount: number;
   cellCount: number;
   scratch: ReturnType<typeof getSemanticVoxelFusionScratchLayout>;
@@ -148,13 +147,20 @@ export function getSemanticVoxelFusionNodes<Parameters>(
     occupancyComplete,
     parameters
   } = plan;
-  const scratch = createTransientView(graph, `${id}-scratch`, 'uint32', plan.scratch.wordCount);
-  const preparedValidity = createTransientView(graph, `${id}-prepared-validity`, 'uint32', pixelCount);
-  const positions = createTransientView(graph, `${id}-positions`, 'float32x3', pixelCount);
-  const pointValidity = createTransientView(graph, `${id}-point-validity`, 'uint32', pixelCount);
-  const invalidDepthCount = createTransientView(graph, `${id}-depth-invalid-count`, 'uint32', 1);
+  const internalId = `${id}-internal`;
+  const createScratchWords = (name: string, length: number) =>
+    createContributorTransientView(graph, `${internalId}-${name}`, 'uint32', length);
+  const scratch = createScratchWords('scratch', plan.scratch.wordCount);
+  const preparedValidity = createScratchWords('prepared-validity', pixelCount);
+  const positionWords = createScratchWords('positions', pixelCount * 3);
+  const positions = graph.createDataView(positionWords.buffer, {
+    format: 'float32x3',
+    length: pixelCount
+  });
+  const pointValidity = createScratchWords('point-validity', pixelCount);
+  const invalidDepthCount = createScratchWords('depth-invalid-count', 1);
   const depthUnprojection = new GPUSplatDepthToPointCloud({
-    id: `${id}-depth`,
+    id: `${internalId}-depth`,
     spatialContext: plan.spatialContext,
     cameraKind,
     cameraParameters: splatCameraParameters,
@@ -195,7 +201,9 @@ export function getSemanticVoxelFusionNodes<Parameters>(
         getWGSLKernelBinding('camera', splatCameraParameters),
         ...(parameters ? [getWGSLKernelBinding('settings', parameters)] : []),
         ...(inputComplete ? [getWGSLKernelBinding('inputComplete', inputComplete)] : []),
-        ...(occupancyComplete ? [getWGSLKernelBinding('occupancyComplete', occupancyComplete)] : []),
+        ...(occupancyComplete
+          ? [getWGSLKernelBinding('occupancyComplete', occupancyComplete)]
+          : []),
         getWGSLKernelBinding('scratch', scratch, 'read_write')
       ],
       declarations: `${VOLUME_GRID_WGSL}\n${CAMERA_CHECK_WGSL}`,
@@ -206,10 +214,10 @@ let upstreamLoss = ${inputComplete ? 'inputComplete[inputCompleteOffset] != 1u' 
 let validGrid = isFinitePosition(getOrigin()) && isPositiveNormal(getVoxelSize());
 var nadirBottomWord = ${NO_NADIR_BOTTOM};
 var validCamera = hasValidCamera()${
-  cameraKind === 'perspective'
-    ? ` && isPositiveNormal(camera[cameraOffset + ${SPLAT_CAMERA_LAYOUT.near}u])`
-    : ''
-};
+        cameraKind === 'perspective'
+          ? ` && isPositiveNormal(camera[cameraOffset + ${SPLAT_CAMERA_LAYOUT.near}u])`
+          : ''
+      };
 ${
   cameraKind === 'orthographic'
     ? `let nadirFlag = bitcast<u32>(camera[cameraOffset + ${SPLAT_CAMERA_LAYOUT.hasNadirBottomElevation}u]);
@@ -256,10 +264,10 @@ ${mask ? 'if (mask[maskOffset + index] == 0u) { return; }' : ''}
 ${pixelWeights ? 'if ((bitcast<u32>(pixelWeights[pixelWeightsOffset + index]) & 0x7fffffffu) == 0u) { return; }' : ''}
 let measured = depthValues[depthValuesOffset + index];
 if (!isFiniteValue(measured)${
-  cameraKind === 'perspective'
-    ? ' || bitcast<u32>(measured) == 0u || bitcast<u32>(measured) >= 0x80000000u'
-    : ''
-}) {
+        cameraKind === 'perspective'
+          ? ' || bitcast<u32>(measured) == 0u || bitcast<u32>(measured) >= 0x80000000u'
+          : ''
+      }) {
   atomicAdd(&scratch[scratchOffset + ${INVALID_COUNT_WORD}u], 1u);
   return;
 }
@@ -452,6 +460,7 @@ inputIncomplete[inputIncompleteOffset] = scratch[scratchOffset + ${INPUT_INCOMPL
 approximation[approximationOffset] = lostPrecision;
 complete[completeOffset] = u32(scratch[scratchOffset + ${READY_WORD}u] == 1u &&
   invalid == 0u && lostPrecision == 0u);`
-    })
+    }),
+    ...getSemanticVoxelPointQueryNodes(graph, plan, scratch, READY_WORD)
   ];
 }

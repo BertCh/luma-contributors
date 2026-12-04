@@ -3,12 +3,12 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  createTransientView,
   type GPUCommandGraph,
   type GPUCommandNode,
   type GPUCommandNodeProducer,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
+import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {
   createWGSLKernelNode,
   getWGSLKernelBinding
@@ -45,11 +45,11 @@ export class ObjectDetectionGraph<Parameters> {
   }
 
   floats(name: string, length: number): DetectionFloatView {
-    return createTransientView(this.graph, this.name(name), 'float32', length);
+    return createContributorTransientView(this.graph, this.name(name), 'float32', length);
   }
 
   integers(name: string, length: number): GraphDataView<'uint32'> {
-    return createTransientView(this.graph, this.name(name), 'uint32', length);
+    return createContributorTransientView(this.graph, this.name(name), 'uint32', length);
   }
 
   weight(name: string): DetectionFloatView {

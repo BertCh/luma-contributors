@@ -168,7 +168,11 @@ export class GPUTiledSegmentationTopologyCleanup implements GPUCommandNodeProduc
     let tileCellCount = 0;
     const plannedTiles = tiles.map((tile, tileIndex): PlannedCleanupTile => {
       const path = `tiles[${tileIndex}]`;
-      validateRequirement(id, tile != null && typeof tile === 'object', `${path} must describe a tile core`);
+      validateRequirement(
+        id,
+        tile != null && typeof tile === 'object',
+        `${path} must describe a tile core`
+      );
       const captured = captureConstructionFields(tile, ['pixelBounds', 'cleanup', 'seamEvidence']);
       const pixelBounds = captureTileBounds(id, path, captured.pixelBounds, grid);
       const width = pixelBounds[2] - pixelBounds[0];
@@ -293,7 +297,12 @@ function captureCleanupPorts(
     source != null && typeof source === 'object',
     `${path} must supply classes, instanceIds, validity and status`
   );
-  const output = captureConstructionFields(source, ['classes', 'instanceIds', 'validity', 'status']);
+  const output = captureConstructionFields(source, [
+    'classes',
+    'instanceIds',
+    'validity',
+    'status'
+  ]);
   validateRequirement(
     id,
     output.status != null && typeof output.status === 'object',
@@ -320,6 +329,8 @@ function getCleanupViews(
 ): Record<string, GraphDataView> {
   return Object.fromEntries([
     ...CLEANUP_PLANES.map(field => [`${path}.${field}`, output[field]] as const),
-    ...CLEANUP_STATUS_FIELDS.map(field => [`${path}.status.${field}`, output.status[field]] as const)
+    ...CLEANUP_STATUS_FIELDS.map(
+      field => [`${path}.status.${field}`, output.status[field]] as const
+    )
   ]);
 }

@@ -285,11 +285,11 @@ Parameter-buffer settings packed by `getGPURedcapSSDParameterValues`:
 
 ## `GPURedcapSSDForestCut`
 
-Score zero or one removed edge of a caller-supplied contiguity spanning forest. For first-order
-REDCAP, supply a single-linkage minimum spanning forest. Encode the forest as three equal-length
-packed uint32 views. `forest.rowOrder` maps preorder positions to original rows and must be a
-permutation. `forest.parentPositions` indexes preorder positions, with roots pointing to
-themselves. `forest.subtreeEnds` holds the exclusive end position of each contiguous subtree
+Score zero, one or two removed edges of a caller-supplied contiguity spanning forest. For
+first-order REDCAP, supply a single-linkage minimum spanning forest. Encode the forest as three
+equal-length packed uint32 views. `forest.rowOrder` maps preorder positions to original rows and
+must be a permutation. `forest.parentPositions` indexes preorder positions, with roots pointing
+to themselves. `forest.subtreeEnds` holds the exclusive end position of each contiguous subtree
 interval, including the root. For a path `0–1–2` and island `3`, use `[0, 1, 2, 3]`,
 `[0, 0, 1, 3]` and `[3, 3, 3, 4]`, respectively. The contributor checks the forest shape on
 submission. An optional `forest.status.complete` must be nonzero. Supplied `overflow`,
@@ -298,31 +298,60 @@ submission. An optional `forest.status.complete` must be nonzero. Supplied `over
 Supply 1–32 scoring columns as a packed row-major float32 view in original row order, already
 in the desired scale. The hard row limit is 1,048,576. The entire attribute view and each scratch
 view must fit the device storage binding limit. The two positive uint32 settings are bounded
-by the row count. Request the original component count to leave the forest uncut, or one more
-to remove an edge. Both sides of the split and every uncut component must meet
-`minimumRegionSize`, including isolated rows.
+by the row count. Request the original component count to leave the forest uncut, one more to
+remove one edge, or two more to use the pair search below. Every resulting region must meet
+`minimumRegionSize`, including uncut components and isolated rows.
 
 Centered moments in 16-row tiles supply the sizes and means of the subtree and its remainder.
 The gain is the squared distance between their means times the product of their sizes divided
 by the component size. Maximizing this gain minimizes the within-region sum of squared
 deviations (SSD) over eligible single-edge cuts under the float32 scoring rule. Equal gains
 choose the earliest child in preorder. The optional objective rereads the original attributes
-and computes SSD using final-region origins and a fresh scale. Its rescaled value can overflow,
-and float32 rounding can change the order of near-tied gains.
+and computes SSD for all final regions, including uncut components, using final-region origins
+and a fresh scale. Its rescaled value can overflow, and float32 rounding can change the order
+of near-tied gains.
 
 `output.labels` gives the smallest original row of each region. Optionally publish
 `regionCount`, `objective` and scalar `status` views. `complete = 1` indicates a feasible
 result under the float32 scoring rule. `inputIncomplete = 1` indicates a malformed forest
 or upstream loss, and `invalidCount` counts nonfinite cells. `unresolvedCount` includes
-upstream unresolved work, nonzero normalized deviations below `2^-60`, and eligible
-candidates with a nonzero scaled mean gap below `2^-63` whose square could underflow.
-When the request is unavailable, labels are `0xffffffff`, the count is zero and the objective
-is NaN. Bound view shapes stay fixed while forest, attributes, parameters and input status
-contents can change between submissions.
+upstream unresolved work, nonzero normalized deviations below `2^-60`, and one count per
+eligible candidate with a nonzero scaled mean gap below `2^-63` whose square could underflow.
+When the request is unavailable, labels are `0xffffffff`, the count is zero, the objective
+is NaN and `complete` is zero. Bound view shapes stay fixed while forest, attributes, parameters
+and input status contents can change between submissions.
 
 The implementation uses the analysis list-ranking helper and luma.gl’s published
 `GPUReduction`. The direct CSR route also uses `GPUSpatialWeightsMinimumSpanningTree` and
 luma.gl’s `GPUScan`. [Guo (2008), §§3.2–3.3.3](https://doi.org/10.1080/13658810701674970)
+
+### Two removed edges on a supplied forest
+
+Set `regionCount` to the input component count plus two and supply `maximumPairCount` at
+construction. The budget is an integer from zero through `GPU_REDCAP_SSD_FOREST_CUT_MAXIMUM_PAIRS`
+(1,048,576), with a default of zero. A forest with `edgeCount` non-root rows needs
+`edgeCount * (edgeCount - 1) / 2` pair slots before size filtering. This fits the hard pair
+cap for up to 1,448 non-root rows. Scratch capacity is bounded by the budget and the maximum
+pair count implied by the fixed row count. The two-word score binding is at most 8 MiB.
+The live forest and parameters determine the pair demand on each submission. The scorer uses
+luma.gl’s published `GPUCompaction` to collect non-root positions in preorder.
+
+For nested cuts in the same tree, the regions are the inner subtree, the outer subtree with the
+inner subtree removed, and the complement of the outer subtree. For disjoint cuts in the same tree,
+the third region is the complement of both subtrees. Cuts in different trees split each tree into
+two regions. For each split tree and scoring column, the scorer adds the squared difference in
+means times the product of the region sizes divided by the original tree size, for each pair of
+resulting regions in that tree. It maximizes the leading gain word, then the trailing rounding
+correction. Equal score words select the lexicographically earliest pair of preorder child
+positions. The centered moments, individual contributions and trailing accumulation use float32.
+
+Before checking the budget, the planner rejects an original tree below the row floor or a
+requested count above the sum of `floor(componentSize / minimumRegionSize)` over original trees.
+On an otherwise usable two-cut request that exceeds the pair budget, an optional one-row
+`uint32` `output.status.candidateOverflow` is set to one. Infeasibility established by the floor
+checks or by the exhaustive search leaves that status at zero. A budget exit publishes the
+unavailable result described above. The two packed parameter words also serve zero- and one-cut
+requests, which use the original scoring. Use `GPURedcapSSDForestCut` directly for the two-cut route.
 
 {/* lens:GPURedcapSSDForestCut */}
 
@@ -338,7 +367,7 @@ Parameter-buffer settings packed by `getGPURedcapSSDForestCutParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `regionCount` | `number` | Exact desired region count, equal to the original component count or one greater. |
+| `regionCount` | `number` | Exact desired region count, equal to the original component count plus zero, one or two. |
 | `minimumRegionSize` (optional) | `number` | Minimum row count for every output region. Defaults to 1. |
 
 {/* /parameters */}

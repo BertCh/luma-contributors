@@ -22,10 +22,7 @@ import {
 import {auditWGSLModule} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {measureFrameError, sampleAnalyticVolume} from './volume-splat-fit-sequence-reference';
-import {
-  makeSequenceOutput,
-  type VolumeFitTestFormat
-} from './volume-splat-fit-sequence-test-utils';
+import {makeSequenceOutput, type VolumeFitTestFormat} from './volume-splat-fit-sequence-test-utils';
 
 const IDENTIFIER = 'volume-sequence-test';
 
@@ -57,27 +54,31 @@ function makeFixture() {
 it('refuses malformed, empty, excessive and over-budget sequences with named limits', () => {
   const {device, frame, props} = makeFixture();
   try {
-    expect(() =>
-      new GPUVolumeSplatFitSequence(props({} as GPUVolumeSplatFitSequenceFrame[]))
+    expect(
+      () => new GPUVolumeSplatFitSequence(props({} as GPUVolumeSplatFitSequenceFrame[]))
     ).toThrow(/^volume-sequence-test frames must be an array of frame descriptors/);
     expect(() => new GPUVolumeSplatFitSequence(props([]))).toThrow(
       /^volume-sequence-test frames\.length must be an integer in \[1, 32\]/
     );
-    expect(() =>
-      new GPUVolumeSplatFitSequence(
-        props(
-          new Array<GPUVolumeSplatFitSequenceFrame>(GPU_VOLUME_SPLAT_FIT_SEQUENCE_MAXIMUM_FRAMES + 1)
+    expect(
+      () =>
+        new GPUVolumeSplatFitSequence(
+          props(
+            new Array<GPUVolumeSplatFitSequenceFrame>(
+              GPU_VOLUME_SPLAT_FIT_SEQUENCE_MAXIMUM_FRAMES + 1
+            )
+          )
         )
-      )
     ).toThrow(/^volume-sequence-test frames\.length must be an integer in \[1, 32\]/);
-    expect(() =>
-      new GPUVolumeSplatFitSequence(props(new Array<GPUVolumeSplatFitSequenceFrame>(1)))
+    expect(
+      () => new GPUVolumeSplatFitSequence(props(new Array<GPUVolumeSplatFitSequenceFrame>(1)))
     ).toThrow(/^volume-sequence-test-frame-0 frames entry must be a frame descriptor/);
-    expect(() =>
-      new GPUVolumeSplatFitSequence({
-        ...props(Array.from({length: GPU_VOLUME_SPLAT_FIT_SEQUENCE_MAXIMUM_FRAMES}, frame)),
-        maximumIterations: 128
-      })
+    expect(
+      () =>
+        new GPUVolumeSplatFitSequence({
+          ...props(Array.from({length: GPU_VOLUME_SPLAT_FIT_SEQUENCE_MAXIMUM_FRAMES}, frame)),
+          maximumIterations: 128
+        })
     ).toThrow(/^volume-sequence-test estimated command node count must be at most 32768/);
   } finally {
     device.destroy();
@@ -90,11 +91,12 @@ it('validates every frame and whole-frame metric port before declaring graph res
     const first = frame();
     const second = frame();
     const originalError = second.output.frameError;
-    expect(() =>
-      new GPUVolumeSplatFitSequence({
-        ...props([first]),
-        dimensions: [] as unknown as GPUVolumeSplatFitSequenceProps['dimensions']
-      })
+    expect(
+      () =>
+        new GPUVolumeSplatFitSequence({
+          ...props([first]),
+          dimensions: [] as unknown as GPUVolumeSplatFitSequenceProps['dimensions']
+        })
     ).toThrow(/^volume-sequence-test dimensions must have 3 axes/);
     second.volume.values = view('float32', 4);
     expect(() => new GPUVolumeSplatFitSequence(props([first, second]))).toThrow(
@@ -107,7 +109,10 @@ it('validates every frame and whole-frame metric port before declaring graph res
     );
     second.output.frameError = {
       ...originalError,
-      maximumAbsoluteError: view('uint32', 1) as unknown as typeof originalError.maximumAbsoluteError
+      maximumAbsoluteError: view(
+        'uint32',
+        1
+      ) as unknown as typeof originalError.maximumAbsoluteError
     };
     expect(() => new GPUVolumeSplatFitSequence(props([first, second]))).toThrow(
       /^volume-sequence-test-frame-1 output\.frameError\.maximumAbsoluteError must be packed, uint32-aligned float32/
@@ -252,7 +257,10 @@ it('takes one shared spatial context snapshot before reading two frame descripto
 it('preserves standalone shader bodies, ordered bindings and overrides from the NX fit', () => {
   const {device, graph, frame, props} = makeFixture();
   try {
-    const {frames: [first], ...settings} = props([frame()]);
+    const {
+      frames: [first],
+      ...settings
+    } = props([frame()]);
     const fit = new GPUVolumeSplatFit({...settings, ...first});
     recordWGSLKernelNodes(graph);
     fit.getCommandNodes(graph);
@@ -398,9 +406,7 @@ it('checks the direct CPU error against unequal tile populations and analytic tr
   expect(measureFrameError({dimensions, values}, [first]).rootMeanSquaredError).toBeGreaterThan(
     0.5
   );
-  expect(
-    measureFrameError({dimensions, values: new Float32Array(5).fill(NaN)}, [first])
-  ).toEqual({
+  expect(measureFrameError({dimensions, values: new Float32Array(5).fill(NaN)}, [first])).toEqual({
     maximumAbsoluteError: NaN,
     rootMeanSquaredError: NaN,
     peakSignalToNoiseRatio: NaN,

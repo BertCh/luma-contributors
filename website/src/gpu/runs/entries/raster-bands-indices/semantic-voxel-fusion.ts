@@ -42,12 +42,10 @@ export default defineOperationRun({
     const firstDepth = new Float32Array(PIXEL_COUNT).fill(1.5);
     const secondDepth = firstDepth.slice();
     for (let pixel = 0; pixel < PIXEL_COUNT; pixel++) {
-      const column = pixel % WIDTH + 0.5;
+      const column = (pixel % WIDTH) + 0.5;
       const row = Math.floor(pixel / WIDTH) + 0.5;
-      const firstProbability =
-        Math.abs(column - 15) / 13 + Math.abs(row - 12) / 10 < 1 ? 0.9 : 0.2;
-      const secondProbability =
-        (column - 19) ** 2 / 121 + (row - 12) ** 2 / 81 < 1 ? 0.1 : 0.8;
+      const firstProbability = Math.abs(column - 15) / 13 + Math.abs(row - 12) / 10 < 1 ? 0.9 : 0.2;
+      const secondProbability = (column - 19) ** 2 / 121 + (row - 12) ** 2 / 81 < 1 ? 0.1 : 0.8;
       firstClass[pixel] = firstProbability;
       firstFeatures.set([firstProbability, 1 - firstProbability], pixel * FEATURE_COUNT);
       secondFeatures.set([secondProbability, 1 - secondProbability], pixel * FEATURE_COUNT);

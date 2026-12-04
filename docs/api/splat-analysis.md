@@ -177,6 +177,8 @@ by centre depth. The ray walk clips by peak distance and tests support per respo
 | How far along a supplied path can I certify clearance? | [`GPUSplatClearanceCorridor`](#gpusplatclearancecorridor) |
 | How do several depth views constrain a surface? | [`GPUSplatTSDFFusion`](#gpusplattsdffusion) |
 | Where does a voxel field cross an isovalue? | [`GPUSplatToMesh`](#gpusplattomesh) |
+| How can I share vertices across triangles emitted by splat meshing? | [`GPUMeshWeld`](#gpumeshweld) |
+| How do I gather indexed faces into consecutive triangle corners? | [`GPUMeshExpansion`](#gpumeshexpansion) |
 | How much area does the sampled splat surface cover, and how far away is it? | [`GPUSplatMeasurement`](#gpusplatmeasurement) |
 | Can I merge splats into one Gaussian per voxel? | [`GPUSplatVoxelMerge`](#gpusplatvoxelmerge) |
 | Where does survey change exceed the detection limit? | [`GPUSplatChangeDetection`](#gpusplatchangedetection) |
@@ -1341,16 +1343,79 @@ original float32 features. This compares feature representations and excludes ID
 and transient workspace. The fixture's hand-derived decoded ranking agrees with exhaustive
 CPU cosine on the original eligible features at the top rank for one of two queries (50%).
 The GPU spec compares the scores and ranks to CPU cosine on the decoded vectors. Language
-calibration and ray-query composition remain open.
+calibration remains open.
+
+#### Semantic scores at selected ray hits
+
+Supply `rayHits` and `output.rayHits` together. The query still writes its scene-order
+scores, validity, source IDs and status. The codebook's scene codes and selected hit
+rows must use the same Gaussian scene and row order. For same-graph composition, add
+[`GPUSplatRaycast`](#gpusplatraycast) first and pass its `output.hitRows`, along with
+`output.rowStatus` and `output.status.candidateOverflow` when supplied. Provide the query
+embedding in the codebook basis.
+
+```ts
+import type {
+  GPUSplatCodebookQueryOutput,
+  GPUSplatCodebookRayHits,
+  GPUSplatCodebookRayOutput
+} from '@luma-contributors/analysis/splat-analysis';
+
+declare const selectedHits: GPUSplatCodebookRayHits;
+declare const sceneOutput: GPUSplatCodebookQueryOutput;
+declare const rayOutput: GPUSplatCodebookRayOutput;
+
+// Include these ports in GPUSplatCodebookQueryProps.
+const rayPorts = {rayHits: selectedHits, output: {...sceneOutput, rayHits: rayOutput}};
+```
+
+| View | Format and length |
+| --- | --- |
+| `rayHits.hitRows` | Packed `uint32`, one selected Gaussian row per ray, or `0xffffffff` for a miss. Defines the ray count. |
+| `rayHits.rowStatus` | Optional packed `uint32`, one raycast status word per ray. |
+| `rayHits.status` | Optional one-word packed `uint32` views for `complete`, `inputIncomplete` and `candidateOverflow`. |
+| `output.rayHits.scores`, `validity`, `sourceIds` | Separate packed columns of `float32`, `uint32` and `uint32`, respectively, each with exactly one word per ray. |
+| `output.rayHits.status` | Three one-word packed `uint32` destinations for `complete`, `inputIncomplete` and `approximation`. |
+
+A ray row is the position in each ray column. The input hit row indexes the scene columns.
+The output ID is the caller's opaque ID for that Gaussian. IDs can repeat and can equal
+`0xffffffff`, so use `hitRows` to identify misses. An uncoded hit retains its caller ID and
+gets NaN and zero validity. Misses and out-of-range hit rows get NaN, zero validity and
+`0xffffffff` as the ID.
+
+Ray `complete` is one only when scene `complete` is one, a supplied `rayHits.status.complete`
+equals one, and the batch has no reported or detected loss. The certificate must cover the
+selected hits for the whole scene and batch. The raycaster supplies loss diagnostics. A zero
+overflow flag alone leaves ray `complete` at zero. Ray `inputIncomplete` is one when the
+scene is incomplete, a supplied ray certificate differs from one, either ray loss flag is
+nonzero, any row has the raycast `TRUNCATED` bit, or a hit row is outside the scene and differs
+from the miss sentinel. With no certificate and no observed loss, ray `complete` and
+`inputIncomplete` are both zero. Ordinary misses and absent codes are no-data cases.
+Provisional hits can carry valid scores alongside a batch loss flag. Ray `approximation`
+carries the scene flag.
+
+The optional gather accepts up to 2,097,152 rays alongside the scene query limits of
+4,194,304 Gaussian rows, 256 codewords and 1,024 components, subject to device binding
+limits. Use ray destination buffers separate from the input and scene output buffers.
+Keep writable ray ranges disjoint and the three ray status bindings disjoint after
+alignment. Ray counts, layouts and optional bindings are fixed at construction. The
+contents can change between submissions. The gather adds up to six command nodes and one
+transient `uint32` word. It rewrites status even for empty ray batches.
+
+Published `GPUUint32Gather` copies the scene columns by Gaussian row. The score views
+share storage with `uint32` aliases so each score word is copied exactly and missing
+Gaussian rows receive canonical NaN. All work uses resident GPU buffers and reuses the
+existing cosine evaluation and selected hits.
 
 {/* lens:GPUSplatCodebookQuery */}
 
 ### `GPUSplatSemanticComponents`
 
-Group rows on one Gaussian page using fixed-stride `neighbors` in the same row order as the
-semantic input. A link listed in either direction connects both endpoints. The kernels ignore
-self links and admit isolated rows as singleton components. The scene `mask` and the lifted
-`input.validity` each admit nonzero rows. Excluded rows cannot bridge components.
+Groups Gaussian rows over supplied neighbor links. A single-page call uses fixed-stride
+`neighbors` in the same row order as `input`. A paged call also accepts cross-page pairs.
+A link listed in either direction connects both endpoints. The kernels ignore self links
+and admit isolated rows as singleton components. The scene `mask` and lifted `input.validity`
+each admit nonzero rows. Excluded rows cannot bridge components.
 
 | Mode | Input and rule |
 | --- | --- |
@@ -1384,8 +1449,9 @@ A one-word packed `parameters` view takes precedence and can change the cutoff o
 An invalid runtime cutoff excludes all rows and clears `complete`.
 
 Supply separate buffers for the two scene-sized outputs and each scalar status word.
-At convergence, `componentIds` contains the smallest scene row index in each component and
-`componentSizes` repeats that component's member count. Excluded rows receive `0xffffffff`
+For a single page, `componentIds` contains the smallest scene row index in each component
+at convergence. For paged input, it uses the smallest supplied global row ID.
+`componentSizes` repeats the component's member count. Excluded rows receive `0xffffffff`
 and size zero. When the round budget runs out, the operation flattens the provisional forest
 and publishes its IDs, sizes and count. Provisional IDs can depend on scheduling. With zero
 rounds, every admitted row in a nonempty input is a provisional singleton. An empty input
@@ -1405,13 +1471,88 @@ port, `complete` is required. Approximation remains producer provenance and can 
 complete grouping. Ordinary missing semantic values are exclusions. The consumer rewrites every
 status word on replay.
 
-One call accepts up to 524,288 rows, 1–64 neighbor slots per row and 0–64 relaxation rounds
-(default 32). Filtered adjacency uses 4 bytes per allocated slot, up to 128 MiB, plus row-linear
-scratch. Device storage limits apply. Nonempty inputs require at least 256 invocations per
-workgroup and an X workgroup size limit of at least 256, including with a zero round budget.
-The operation uses the published luma.gl weak-component solver through the scheduler shared with
-raster connected components. IDs are local to the supplied page and row order. Cross-page
-component merging remains open.
+One call accepts up to 524,288 total rows, 1–64 neighbor slots per row and 0–64 relaxation
+rounds (default 32). Single-page filtered adjacency uses four bytes per allocated neighbor
+slot, up to 128 MiB, plus row-linear scratch. Nonempty inputs require at least 256
+invocations per workgroup and an X workgroup size limit of at least 256, including with
+a zero round budget. The operation uses the published luma.gl weak-component solver through
+the scheduler shared with raster connected components.
+
+#### Cross-page semantic components
+
+Supply `pages` and `seams` in place of the top-level `input`, `neighbors` and `mask`. Pass
+`input`, `neighbors`, an optional `mask` and one packed `uint32` `globalRowIds` view per page.
+`globalRowIds` has one entry per semantic row, and neighbor indices are local to their page.
+Keep IDs unique across all pages and stable across page reordering. A repeated ID excludes
+every row carrying it. A row with the reserved ID `0xffffffff` is also excluded. Either
+condition sets `output.status.inputIncomplete`.
+
+```ts
+import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUSplatSemanticComponents,
+  type GPUSplatFeatureLiftingOutput,
+  type GPUSplatNeighborsPort,
+  type GPUSplatSemanticComponentsOutput
+} from '@luma-contributors/analysis/splat-analysis';
+
+declare const graph: GPUCommandGraph;
+declare const firstLift: GPUSplatFeatureLiftingOutput;
+declare const secondLift: GPUSplatFeatureLiftingOutput;
+declare const firstNeighbors: GPUSplatNeighborsPort;
+declare const secondNeighbors: GPUSplatNeighborsPort;
+declare const firstIds: GraphDataView<'uint32'>;
+declare const secondIds: GraphDataView<'uint32'>;
+declare const leftIds: GraphDataView<'uint32'>;
+declare const rightIds: GraphDataView<'uint32'>;
+declare const seamCount: GraphDataView<'uint32'>;
+declare const seamComplete: GraphDataView<'uint32'>;
+declare const output: GPUSplatSemanticComponentsOutput;
+
+graph.add(new GPUSplatSemanticComponents({
+  mode: 'labels',
+  pages: [
+    {input: firstLift, neighbors: firstNeighbors, globalRowIds: firstIds},
+    {input: secondLift, neighbors: secondNeighbors, globalRowIds: secondIds}
+  ],
+  seams: {leftIds, rightIds, status: {count: seamCount, complete: seamComplete}},
+  output
+}));
+```
+
+`seams.leftIds` and `seams.rightIds` are packed `uint32` views of equal capacity. Each live
+pair must resolve to two unique IDs on distinct pages. Pairs with absent, repeated, reserved
+or same-page endpoints are skipped and set `output.status.candidateOverflow`. A valid pair
+uses the same mask, validity and semantic rules as a local link. In score mode both scores
+must meet the inclusive cutoff. Pair orientation and repetition have no effect on a
+converged partition.
+
+`seams.status` accepts packed one-word `uint32` views. With `count`, the live prefix is
+clamped to the allocated capacity. Without `count`, every slot is live. A count above
+capacity, a `requiredCount` unequal to the clamped live count, or a nonzero `overflow` or
+`candidateOverflow` sets `output.status.candidateOverflow`. A supplied `complete` value
+other than one sets `output.status.inputIncomplete`. Either diagnostic clears output
+completeness while the solver still uses admitted links from the live prefix. Without a
+seam certificate, completeness applies to the supplied topology. The caller supplies all
+cross-page pairs.
+
+Allocate both row outputs to the sum of page lengths, in page order and then local row order.
+Component sizes count original rows only. At convergence, matching output rows by their
+global IDs gives the same component IDs and sizes across reorderings of pages and live pairs.
+Construction captures the page list before inspecting the seam port. It reads seam status
+accessors once and rejects changes to effective field declarations or directly stored views
+during capture. Page order, view layout and capacity are fixed at construction. View contents
+can change on each graph submission.
+
+The paged route accepts 1–256 pages, including empty pages, and 0–65,536 seam slots. The
+same total row and iteration limits apply. Combined filtered adjacency uses four bytes
+per allocated local neighbor slot and eight bytes per allocated seam slot. It must fit
+the device's storage binding and buffer limits. Paged inputs also need scratch for sorting
+IDs, offsets and the component forest, with one solver slot per allocated seam. Endpoint
+resolution on nonempty scenes with allocated seam slots uses seven storage bindings, or
+eight when `seams.status.count` is supplied. Other passes have binding requirements that
+depend on the supplied views. The graph checks the largest binding count before allocating
+scratch.
 
 Computation lens coverage is pending (GN-SPL-02).
 
@@ -1593,7 +1734,7 @@ Parameter-buffer settings packed by `getGPUSplatCameraParameterValues(camera, id
 | Field | Type | Description |
 |---|---|---|
 | `viewMatrix` | `readonly number[]` | Column-major 4x4 rigid transform from the scene frame to camera space (x right, y down, z forward). Sixteen numbers. The upper 3x3 block must be a proper rotation within the validation tolerance. Packing corrects excess Gram error before float32 encoding. |
-| `principalPoint` | `readonly [number, number]` | Pixel coordinates `[cx, cy]` of the camera-space origin. |
+| `principalPoint` | `readonly [number, number]` | Pixel coordinates `[cx, cy]` of the camera-space origin, with half-integer pixel centers. |
 | `focalLength` | `readonly [number, number]` | Focal lengths `[fx, fy]` in pixels. |
 | `near` | `number` | Positive near clip plane. Accepted depths are strictly greater. |
 | `far` | `number` | Far clip plane greater than `near`. Accepted depths are strictly smaller. |
@@ -1655,7 +1796,7 @@ Parameter-buffer settings packed by `getGPUSplatCameraParameterValues(camera, id
 | Field | Type | Description |
 |---|---|---|
 | `viewMatrix` | `readonly number[]` | Column-major 4x4 rigid transform from the scene frame to camera space (x right, y down, z forward). Sixteen numbers. The upper 3x3 block must be a proper rotation within the validation tolerance. Packing corrects excess Gram error before float32 encoding. |
-| `principalPoint` | `readonly [number, number]` | Pixel coordinates `[cx, cy]` of the camera-space origin. |
+| `principalPoint` | `readonly [number, number]` | Pixel coordinates `[cx, cy]` of the camera-space origin, with half-integer pixel centers. |
 | `focalLength` | `readonly [number, number]` | Focal lengths `[fx, fy]` in pixels. |
 | `near` | `number` | Positive near clip plane. Accepted depths are strictly greater. |
 | `far` | `number` | Far clip plane greater than `near`. Accepted depths are strictly smaller. |
@@ -2630,6 +2771,101 @@ Parameter-buffer settings packed by `getGPUSplatToMeshParameterValues`:
 
 {/* /parameters */}
 
+### `GPUMeshWeld`
+
+Pass the output of [`GPUSplatToMesh`](#gpusplattomesh) as `input`. Three consecutive packed
+`float32x3` position rows form a triangle, and `input.status.count` gives the live face prefix.
+The input requires `count`, `requiredCount` and `overflow`. Declare the local Cartesian
+`frame` of the stored XYZ coordinates and use one linear scale across the axes. If the frame
+supplies a spatial context, use planar coordinates with metric `native`.
+
+Supply positive normal float32 `weldTolerance` in frame units, or bind `parameters`, a one-word
+`float32` view that takes precedence. Rewrite the parameter word for replay. Each XYZ key
+component is the nearest integer to the exact quotient of the represented float32 coordinate and
+spacing, with exact halves rounded to even. The grid is anchored at stored coordinate zero.
+Positions in one cell can differ by up to one spacing per axis. Close positions can fall in
+different cells. `output.status.approximation = 1` identifies position quantization.
+
+Allocate the packed `output.positions` and `output.triangles` views as `float32x3` and
+`uint32x3`. Vertex IDs follow signed XYZ lexicographic key order. The lowest eligible source
+corner row of each key supplies the original XYZ words and its index in `vertexSourceRows`.
+Faces preserve source order, winding, duplicates and degenerates, including repeated indices.
+`triangleSourceRows` gives the immediate source face row. Both provenance views are packed
+`uint32` and match their corresponding output capacities.
+
+A nonfinite coordinate, a rounded key outside ±8,388,607, or invalid runtime spacing excludes the
+entire live face and increments `invalidCount`. `requiredVertexCount` and `requiredCount`
+count key groups and keyable faces before capacity limits. Vertex capacity retains a prefix in
+key order, and faces that reference omitted vertices are skipped. Triangle capacity retains the
+first remaining faces. `vertexCount` and `count` delimit the written prefixes, and `overflow`
+reports local capacity loss. `complete` is cleared by invalid faces, malformed counts, local
+overflow or supplied upstream loss. Upstream loss includes a nonzero `overflow`,
+`candidateOverflow`, `unresolvedCount` or `precisionCullCount`, or a supplied `complete`
+value other than one. The certificate covers the advertised soup and its reported losses.
+
+Use `weld.mesh` as the input to `GPUMeshExpansion` in the same graph. To feed
+`GPUVolumeVoxelization`, read fresh status values after each completed producer submission and
+pass the mesh and the matching frame to `getGPUIndexedMeshVoxelizationInputs` from
+`@luma-contributors/analysis/gpu-spatial-analysis`. The adapter requires a complete snapshot and
+borrows exact live slices. For a separate graph, import the same buffers into that graph and
+construct the mesh port there before obtaining those views. Use the same
+handoff with `getGPUIndexedMeshSignedDistanceInputs` or
+`getGPUIndexedMeshWindingNumberInputs` for mesh field and containment queries.
+
+Computation lens coverage is pending (RO-MESH-01).
+
+{/* lens:GPUMeshWeld */}
+
+{/* parameters: GPUMeshWeld generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUMeshWeld` parameters
+
+Import from `@luma-contributors/analysis/splat-analysis`: `GPUMeshWeld`.
+
+- Packer: `getGPUMeshWeldParameterValues(weldTolerance)`, writes `GPU_MESH_WELD_PARAMETER_LENGTH` (1) `float32` values.
+  - `weldTolerance` (`number`)
+
+{/* /parameters */}
+
+### `GPUMeshExpansion`
+
+Pass a `GPUIndexedMeshPort` as `input`. The frame is carried through unchanged. The gather
+works with every coordinate space and metric the port accepts, including planar coordinates with
+metric `none`. Optional normals and source rows still belong to the graph and can use
+vertex-only buffers where their layout permits. The gather reads indexed positions and faces.
+
+Allocate caller-owned `output.positions` as packed `float32x3`, three rows per face, and
+`output.triangleSourceRows` as packed `uint32` with one row per output face. Every retained
+face preserves its winding, repeated indices and original position words. Each occurrence of a
+welded vertex uses the chosen representative. The emitted source rows address the immediate
+indexed input in face order.
+
+Live vertex and face counts are clamped to the input capacities. Any face addressing a vertex
+outside the live prefix is skipped whole and increments `invalidCount`. `requiredCount` counts
+the valid live faces. `count` delimits the first valid faces that fit in the output, and
+`overflow` reports local capacity loss. Malformed input counts, invalid indices, local overflow,
+upstream count or completeness loss, and supplied smoothing budget exhaustion clear `complete`.
+
+#### Mesh conversion storage and device limits
+
+Both contributors accept empty inputs and bound each packed view to at most 3,728,270 triangles
+and 11,184,810 position rows, subject to the device allocation, binding and dispatch limits.
+Each status field is one `uint32` row. Read only the live output prefixes. All supplied views
+belong to the declaring graph, including inactive geometry and unused companions. Bound views
+must support storage access. Writable views must be logically disjoint and aligned binding ranges
+must be disjoint within each dispatch. Status words written by separate dispatches can be
+adjacent, including `count` and `overflow`.
+
+A nonempty weld needs eight storage bindings per kernel. An empty weld needs four plus one each
+for supplied upstream `complete`, `candidateOverflow`, `unresolvedCount` and
+`precisionCullCount`. Expansion needs seven, or eight when the input supplies
+`iterationLimitReached`. Workgroup, dispatch and binding-count preflight runs before scratch
+declaration.
+
+Computation lens coverage is pending (RO-MESH-01).
+
+{/* lens:GPUMeshExpansion */}
+
 ### `GPUSplatMeasurement`
 
 The contributor samples the sum of cutoff, opacity-weighted Gaussians at voxel centres, then
@@ -2897,6 +3133,79 @@ For Gaussian field isolines or zonal means, pass `fieldDensity` and `validity` a
 gives field density 1 and coverage alpha sum approximately 0.99, which fall on opposite sides of
 an isoline level of 0.995. Vertical and oblique sections use section coordinates. For a slab
 integral, sum parallel sections weighted by their spacing.
+
+#### `GPUSplatCrossSectionOperation`
+
+Add this named form to a `GPUGraph` to pass section rasters to a downstream profile. Copy the
+local Cartesian slice frame's dimensions, tile size and scene row count. Supply one packed
+chunk per graph input. Bind fresh input data on each invocation as needed. Names, shape, walk cap
+and output selection are fixed when the operation is constructed.
+
+Use the same packed camera parameters and projected records as `GPUSplatCrossSection`. For a
+well-formed frame, the last CSR tile offset equals `frame.status.count` and can be smaller than
+`frame.sceneRows` capacity. Required status names bind uint32 values for `count`, `requiredCount`,
+`overflow` and `precisionCullCount`. Supply `invalidCount` when available. Additional diagnostics can
+be graph names for uint32 vectors or `{value, format}` descriptors for other supported mixed-graph
+numeric vector formats. Class-backed status getters can supply names. The shared reader accepts
+`overflow` and `precisionCullCount` as frame loss evidence and rejects unsupported loss fields,
+including `inputIncomplete` and `complete`, even when a proxy hides them from enumeration.
+
+```ts
+import {GPUSplatCrossSectionOperation} from '@luma-contributors/analysis/splat-analysis';
+import type {GPUGraph} from '@luma.gl/graph/gpu-core';
+
+declare const graph: GPUGraph;
+// Declare these packed inputs through the graph or supply them from preceding stages.
+graph.add(new GPUSplatCrossSectionOperation({
+  frame: {
+    cameraKind: 'slice',
+    width: 3,
+    height: 2,
+    tileSize: 2,
+    rowCount: 2,
+    cameraParameters: 'slice-camera',
+    records: 'projected-splats',
+    tileOffsets: 'tile-offsets',
+    sceneRows: 'tile-scene-rows',
+    status: {
+      count: 'live-pairs',
+      requiredCount: 'required-pairs',
+      overflow: 'pair-overflow',
+      precisionCullCount: 'precision-culls'
+    }
+  },
+  output: {
+    fieldDensity: 'section-density',
+    occupancy: 'section-occupancy',
+    validity: 'section-validity',
+    status: {candidateOverflow: 'section-loss'}
+  }
+}));
+```
+
+The optional scene uses the frame's original scene row order. Supply scene colors for
+`output.colors` and scene semantic IDs for `output.dominantFieldSemanticIds`. Colors accept
+`float32x4` or one `uint32` word of packed RGBA8 per row, with red in the low byte. The adapter
+views the packed bytes as `unorm8x4`.
+
+Each raster has `width * height` rows in row-major image order. `fieldDensity` and `occupancy`
+are float32, `validity` is uint32, optional `colors` is float32x4, and optional
+`dominantFieldRows`, `dominantFieldSemanticIds` and `contributingCount` are uint32. Density sums
+admitted uncapped Gaussian values and can exceed one. Occupancy uses capped alpha. Invalid pixels
+have zero field density, occupancy, validity, color and count, and `0xffffffff` for missing rows
+and class IDs.
+
+Carry `validity` and the one-row uint32 `output.status.candidateOverflow` into the downstream
+operation. Capacity loss, precision culls and a tile exceeding its walk cap set
+`candidateOverflow`. The rasters describe the available prefix in that case.
+
+Bind `parameters` to the two float32 words from
+[`getGPUSplatCrossSectionParameterValues`](#gpusplatcrosssection-parameters) to update both
+thresholds through graph inputs. Otherwise `minimumAlpha` and `minimumOpacity` are fixed at
+construction and each defaults to `1 / 255`. The operation ID defaults to
+`gpu-splat-cross-section`. Image axes allow 1–8192 pixels, tile edges allow 1–64 pixels,
+and `maximumTileSplats` allows 1–65536, defaulting to 4096. The shared command-node and device
+storage-binding limits apply, including scratch of one to three words per pixel.
 
 {/* parameters: GPUSplatCrossSection generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
@@ -3781,6 +4090,45 @@ triangle's covariance indefinite, erase its second variance or prevent certifica
 determinant sign. All three are invalid. Invalid and masked rows have zero geometry. Physics
 simulation and material evaluation remain caller stages.
 
+#### Measure displacement between corresponding triplets
+
+Supply `referenceTriplets` together with `output.motion`. Put each reference triplet at the
+row of its deformed counterpart and use the same local Cartesian frame and endpoint order
+for both. The GPU compares the two `uint32` source IDs at that row. When reusing points from
+`GPUSplatToTriplet`, use its `output.validity` as the reference mask.
+
+| Port | Format and layout |
+| --- | --- |
+| `referenceTriplets.positions` | `float32x3`, 3N rows in centre, first endpoint, second endpoint order. |
+| `referenceTriplets.sourceIds` | `uint32`, N rows in the same source order as `triplets.sourceIds`. |
+| `referenceTriplets.mask` | Optional `uint32`, N rows. A nonzero word includes the row. A supplied mask on either input can exclude the pair. |
+| `output.motion.vectors` | `float32x3`, 3N rows. Rows 3i, 3i + 1 and 3i + 2 contain centre displacement and the first and second axis changes for source row i. |
+| `output.motion.rowStatus` | `uint32`, N rows. Bit 0 certifies centre displacement, bit 1 certifies both axis changes, bit 2 marks a degenerate pair and bit 3 marks an invalid pair. Higher bits are zero. |
+
+Each vector is the deformed value minus the reference value, in the units of the input frame.
+The first axis is the first edge `a = p1 − p0`. The second axis is the perpendicular component
+`b⊥ = b − a(a · b)/(a · a)`, where `b = p2 − p0`. Pure translation gives zero axis changes.
+A positive quarter turn about Z from axes `(2, 0, 0)` and `(0, 3, 0)` gives axis changes
+`(-2, 2, 0)` and `(-3, -3, 0)`.
+
+| Status | Meaning |
+| --- | --- |
+| 0 | At least one input masked the pair. |
+| 3 | All three vectors are available. |
+| 5 | At least one triplet is degenerate and centre displacement is available. |
+| 8 | The unmasked pair has mismatched source IDs, invalid geometry on either input or an out-of-range centre difference. This status takes precedence over degeneracy. |
+
+Unavailable vectors are zero. Motion uses the decoder's published validity and degeneracy for
+the deformed row. The reference uses the edge-component, angle and packed covariance checks
+described above, with an additional finite float32 range check on exact reference edge
+differences. Each exact centre-difference component of the packed coordinates must also fit
+the finite float32 range, even when an out-of-range difference could round to a finite value.
+
+The `GPU_SPLAT_TRIPLET_MAXIMUM_ROWS` limit of 3,728,270 rows and device binding limits apply.
+Give each writable destination its own buffer on the same graph, separate from the inputs.
+For a nonempty batch, motion adds one dispatch with at most eight storage bindings. The scalar
+status counters still describe the deformed rows. Reference data affects only `output.motion`.
+
 {/* lens:GPUSplatFromTriplet */}
 
 ### `GPUSplatSelection`
@@ -3790,6 +4138,17 @@ ranges. All enabled tests must pass. A box checks its centre-relative coordinate
 into the box axes. A sphere checks centre distance. Extent mode tests a circumscribing sphere of
 radius `supportSigma × max(scale)` against each enabled region and may keep splats whose
 ellipsoids miss that region. All tests use float32 coordinates in the local scene frame.
+
+With `regionMode: 'centers'`, a sphere whose radius packs to float32 zero keeps a valid,
+unmasked row only if all three packed centre coordinates match and all other enabled criteria
+pass. Both signs of zero compare equal. Distinct subnormal coordinates remain distinct, even
+one float32 step apart. The same rule applies when a positive input radius rounds to zero.
+
+Positive packed radii use an inclusive centre-distance test. Rounding can keep a centre just
+outside the boundary. For radius 5 at the origin, `(3, 4, 2^-26)` has exact squared distance
+`25 + 2^-52`. The smallest squared term can round away in the sum of the minor-axis squares,
+so the point can compare as a boundary contact. In extent mode the distance test uses the query
+radius plus the splat's circumscribing support radius, including when the query radius is zero.
 
 | Prop | Shape and meaning | Timing |
 | --- | --- | --- |
@@ -5248,6 +5607,10 @@ representation of `0.000001` to `10,000,000` scene units. `rangeSigmaIntercept` 
 `10,000,000`. The same device, seed, pixel order and hit data reproduce the measurement. Noise,
 dropout and quantization default to disabled, so accepted clean ranges pass through bit-for-bit.
 
+Quantization applies after any Gaussian error and uses the represented float32 resolution.
+The camera rounds the exact product of the selected bin index and that resolution to the
+nearest float32 value, with ties to even. The encoded range is subject to inclusive clipping.
+
 The optional `output.axialDepth` stores camera-axis Z, computed by multiplying measured radial
 range by the cosine between each ray and camera +Z. For a world-to-camera extrinsic, the forward
 direction is the third row's rotation vector. Axial depth uses its own buffer and writes NaN for
@@ -5260,6 +5623,8 @@ Validity is zero and range and incidence are NaN for misses, clipped ranges, rej
 truncated rays or simulated dropouts. `status.candidateOverflow` is one when the raycast reports
 any candidate loss. `status.complete` is one when the settings are usable and candidate loss is
 zero. Resolved rays can still yield valid measurements in a batch with candidate loss.
+A subnormal `rangeResolution` written directly to the parameter buffer invalidates every
+return and clears `status.complete`.
 
 Each batch supports 0 through 2,097,152 rays in single packed views. The measurement and status
 passes use eight and four storage bindings, respectively. The optional axial projection adds a

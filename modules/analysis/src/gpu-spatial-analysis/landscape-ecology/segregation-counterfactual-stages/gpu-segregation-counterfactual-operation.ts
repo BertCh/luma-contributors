@@ -30,7 +30,11 @@ export class GPUSegregationCounterfactualOperation extends GPUContributorOperati
     const {id = 'segregation-counterfactual', baseline, final, unitCount, method, output} = props;
     validateCapacity(id, 'unitCount', unitCount, 1, SEGREGATION_COUNTERFACTUAL_MAXIMUM_UNIT_COUNT);
     validateSegregationCounterfactualMethod(id, method);
-    validateRequirement(id, output != null, 'output must contain the population and validity names');
+    validateRequirement(
+      id,
+      output != null,
+      'output must contain the population and validity names'
+    );
     super({
       id,
       inputs: {baseline, final},

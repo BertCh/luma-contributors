@@ -43,9 +43,9 @@ test.each(RASTER_PLACEMENT_FIXTURES)('$name draws its centre values in WebGPU', 
   const {byteLength, bytesPerRow} = texture.computeMemoryLayout(size);
   const readback = device.createBuffer({byteLength, usage: Buffer.COPY_DST | Buffer.MAP_READ});
   const beginRenderPass = device.beginRenderPass.bind(device);
-  const redirect = vi.spyOn(device, 'beginRenderPass').mockImplementation(props =>
-    beginRenderPass({...props, framebuffer})
-  );
+  const redirect = vi
+    .spyOn(device, 'beginRenderPass')
+    .mockImplementation(props => beginRenderPass({...props, framebuffer}));
   try {
     const createScene = createMapScene({
       title: capture.name,

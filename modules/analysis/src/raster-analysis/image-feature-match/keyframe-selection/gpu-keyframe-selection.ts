@@ -157,8 +157,15 @@ function resolveKeyframeSelectionProps(props: GPUKeyframeSelectionProps) {
     'parameters',
     'output'
   ]);
-  const {id = 'keyframe-selection', frameCount, trackCount, poses, positions, mask, parameters} =
-    fields;
+  const {
+    id = 'keyframe-selection',
+    frameCount,
+    trackCount,
+    poses,
+    positions,
+    mask,
+    parameters
+  } = fields;
   const {extrinsicDirection = 'world-to-camera'} = fields;
   validateRequirement(
     id,
@@ -199,7 +206,8 @@ function resolveKeyframeSelectionProps(props: GPUKeyframeSelectionProps) {
     ports[name] = view;
   }
   checkView(inputs, 'parameters', parameters, 'float32', KEYFRAME_PARAMETER_COUNT);
-  const graph = parameters.buffer.graph;
+  // Identity only: every view must share this graph (its owner type is not a public luma.gl export).
+  const graph: object = parameters.buffer.graph;
   checkView(inputs, 'poses', poses, 'float32', frameCount * KEYFRAME_POSE_WORD_COUNT);
   checkView(inputs, 'positions', positions, 'float32', trackCount * frameCount * 2);
   checkView(inputs, 'mask', mask, 'uint32', trackCount * frameCount);
@@ -220,7 +228,13 @@ function resolveKeyframeSelectionProps(props: GPUKeyframeSelectionProps) {
   const capacity = destinations.ids?.length;
   validateCapacity(id, 'output.ids length', capacity, 1, frameCount);
   checkView(outputs, 'output.ids', destinations.ids, 'uint32', capacity);
-  checkView(outputs, 'output.poses', destinations.poses, 'float32', capacity * KEYFRAME_POSE_WORD_COUNT);
+  checkView(
+    outputs,
+    'output.poses',
+    destinations.poses,
+    'float32',
+    capacity * KEYFRAME_POSE_WORD_COUNT
+  );
   validateRequirement(
     id,
     Boolean(destinations.status),

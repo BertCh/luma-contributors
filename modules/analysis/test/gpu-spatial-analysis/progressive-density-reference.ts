@@ -39,10 +39,10 @@ export function computeDensityCensus(rows: readonly DensityRow[], weighted: bool
     const right = left + width;
     const top = bottom + height;
     return rows.reduce((sum, [positionX, positionY, weight]) => {
-      const inColumn = positionX >= left && (positionX < right ||
-        (column === columns - 1 && positionX === right));
-      const inRow = positionY >= bottom && (positionY < top ||
-        (row === rowCount - 1 && positionY === top));
+      const inColumn =
+        positionX >= left && (positionX < right || (column === columns - 1 && positionX === right));
+      const inRow =
+        positionY >= bottom && (positionY < top || (row === rowCount - 1 && positionY === top));
       return inColumn && inRow ? sum + (weighted ? weight : 1) : sum;
     }, 0);
   });

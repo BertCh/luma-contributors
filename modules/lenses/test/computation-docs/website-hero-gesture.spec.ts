@@ -261,7 +261,9 @@ test('a live hero steers a GPU run by mouse, touch or keyboard and restores it a
     await checkPosition(HERO_REFERENCE.steered, HERO_REFERENCE.steered.valueWithOffsetTwelve);
     await restart('light');
     await checkPosition(HERO_REFERENCE.steered, HERO_REFERENCE.steered.valueWithOffsetTwelve);
-    expect(surface.querySelector('.gpu-canvas-hint')?.textContent).toBe(HERO_REFERENCE.steered.readout);
+    expect(surface.querySelector('.gpu-canvas-hint')?.textContent).toBe(
+      HERO_REFERENCE.steered.readout
+    );
     expect(sliders[2].valueAsNumber).toBe(12);
     expect(startupControlEdits).toEqual([false, false, true]);
 
@@ -277,15 +279,15 @@ test('a live hero steers a GPU run by mouse, touch or keyboard and restores it a
     // Defer only the old scene's gesture debounce so the restart happens before it can commit.
     const schedule = window.setTimeout.bind(window);
     const unsettledCanvas = getCanvas();
-    const settlementTimer = vi.spyOn(window, 'setTimeout').mockImplementation(
-      (handler, delay, ...args) => schedule(
-        handler,
-        getCanvas() === unsettledCanvas && delay === 140 ? 30000 : delay,
-        ...args
-      )
-    );
+    const settlementTimer = vi
+      .spyOn<Window, 'setTimeout'>(window, 'setTimeout')
+      .mockImplementation((handler, delay, ...args) =>
+        schedule(handler, getCanvas() === unsettledCanvas && delay === 140 ? 30000 : delay, ...args)
+      );
     dispatchPointer(surface, 'pointermove', 'mouse', HERO_REFERENCE.endStop.position);
-    await expect.poll(() => sliders[0].valueAsNumber, settings).toBe(HERO_REFERENCE.endStop.horizontal);
+    await expect
+      .poll(() => sliders[0].valueAsNumber, settings)
+      .toBe(HERO_REFERENCE.endStop.horizontal);
     expect(settlementTimer).toHaveBeenCalledWith(expect.any(Function), 140);
     expect(sliders[3].valueAsNumber).toBe(6);
     expect(surface.getAttribute('aria-label')).toContain(HERO_REFERENCE.endStop.readout);
@@ -393,9 +395,7 @@ test('a replacement run submits the dragged polygon with the same vertex carried
     live.setPointer?.(pixels(VERTEX_DRAG_REFERENCE.base));
     live.setPointer?.(pixels(VERTEX_DRAG_REFERENCE.target));
     live.render(0);
-    await expect
-      .poll(() => submitted)
-      .toEqual(VERTEX_DRAG_REFERENCE.firstTwoHorizontalPositions);
+    await expect.poll(() => submitted).toEqual(VERTEX_DRAG_REFERENCE.firstTwoHorizontalPositions);
     expect(readout).toBe('carrying vertex 0');
     live.destroy();
     live = undefined;
@@ -478,7 +478,8 @@ test('the demo driver restores a sticky selection and keeps its coordinates afte
 test('a native touch tap follows the card link and a vertical pan scrolls over the hero', async () => {
   const session: PlaywrightSession = cdp();
   const viewport = document.createElement('div');
-  viewport.style.cssText = 'position:fixed;top:16px;left:16px;width:220px;height:160px;overflow:auto';
+  viewport.style.cssText =
+    'position:fixed;top:16px;left:16px;width:220px;height:160px;overflow:auto';
   const hero = document.createElement('div');
   hero.className = 'gpu-canvas';
   hero.dataset['interactive'] = 'true';
@@ -500,11 +501,23 @@ test('a native touch tap follows the card link and a vertical pan scrolls over t
   document.body.append(viewport);
   const originalUrl = location.href;
   const clicks = vi.fn();
+  const cardTouches = vi.fn();
   const touchTargets = vi.fn();
   link.addEventListener('click', clicks);
+  link.addEventListener('pointerdown', cardTouches);
   hero.addEventListener('pointerdown', touchTargets);
-  const heroPointer = bindCanvasPointer(hero, false, () => {}, () => {});
-  const cardPointer = bindCanvasPointer(preview, true, () => {}, () => {});
+  const heroPointer = bindCanvasPointer(
+    hero,
+    false,
+    () => {},
+    () => {}
+  );
+  const cardPointer = bindCanvasPointer(
+    preview,
+    true,
+    () => {},
+    () => {}
+  );
   const makeScene = () => ({
     gesture: {kind: 'place', hint: 'move the point'},
     setPointer: vi.fn(),
@@ -516,27 +529,29 @@ test('a native touch tap follows the card link and a vertical pan scrolls over t
   heroPointer.attach(heroScene, []);
   cardPointer.attach(cardScene, []);
 
-  // The protocol expects top-level CSS pixels, including Vitest's test frame offset.
+  // The protocol uses top-level CSS pixels. Vitest can scale the test iframe to fit the page.
   const inputPoint = (element: HTMLElement, offsetY: number) => {
     const bounds = element.getBoundingClientRect();
     let x = bounds.left + bounds.width / 2;
     let y = bounds.top + offsetY;
     let frameWindow: Window = window;
     while (frameWindow.frameElement) {
-      const frame = frameWindow.frameElement.getBoundingClientRect();
-      x += frame.left + frameWindow.frameElement.clientLeft;
-      y += frame.top + frameWindow.frameElement.clientTop;
+      const element = frameWindow.frameElement as HTMLIFrameElement;
+      const frame = element.getBoundingClientRect();
+      x = frame.left + (x + element.clientLeft) * (frame.width / element.offsetWidth);
+      y = frame.top + (y + element.clientTop) * (frame.height / element.offsetHeight);
       frameWindow = frameWindow.parent;
     }
     return {x, y};
   };
 
   try {
-    await session.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      touchPoints: [inputPoint(link, 15)]
+    await session.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 1});
+    await session.send('Input.synthesizeTapGesture', {
+      ...inputPoint(link, 15),
+      gestureSourceType: 'touch'
     });
-    await session.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+    expect(cardTouches.mock.lastCall?.[0]).toMatchObject({pointerType: 'touch', isTrusted: true});
     await expect.poll(() => location.hash).toBe('#hero-touch-navigation');
     expect(clicks).toHaveBeenCalledOnce();
     expect(clicks.mock.lastCall?.[0].isTrusted).toBe(true);
@@ -557,5 +572,6 @@ test('a native touch tap follows the card link and a vertical pan scrolls over t
     cardPointer.destroy();
     viewport.remove();
     history.replaceState(history.state, '', originalUrl);
+    await session.send('Emulation.setTouchEmulationEnabled', {enabled: false});
   }
 });

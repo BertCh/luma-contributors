@@ -80,7 +80,12 @@ function makePackedCrowdProps(
   destinationCount: number
 ): GPUCrowdSimulationProps {
   const agentCount = GPU_CROWD_SIMULATION_MAXIMUM_AGENT_COUNT;
-  const props = makeCrowdSimulationProps(view, grid, agentCount, GPU_CROWD_SIMULATION_MAXIMUM_STEPS);
+  const props = makeCrowdSimulationProps(
+    view,
+    grid,
+    agentCount,
+    GPU_CROWD_SIMULATION_MAXIMUM_STEPS
+  );
   const navigationCellCount = grid.width * grid.height * destinationCount;
   return {
     ...props,
@@ -127,7 +132,9 @@ export const CROWD_SIMULATION_AUDIT_CASES: readonly KernelAuditCase[] = [
       );
       const nodes = contributor.getCommandNodes(context.graph);
       if (nodes.length > contributor.estimatedCommandNodeCount) {
-        throw new Error('crowd-simulation estimatedCommandNodeCount must cover packed destinations');
+        throw new Error(
+          'crowd-simulation estimatedCommandNodeCount must cover packed destinations'
+        );
       }
       context.graph.add(nodes);
     }

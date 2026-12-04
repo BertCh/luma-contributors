@@ -187,7 +187,10 @@ it.each([
     fixture: {...createWeightedAnalogueCase(), positions: undefined},
     parameters: Float32Array.of(2, 3, 1)
   }
-])('matches direct GPU bytes and the weighted CPU oracle for $name', async ({fixture, parameters}) => {
+])('matches direct GPU bytes and the weighted CPU oracle for $name', async ({
+  fixture,
+  parameters
+}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const {gpu, cpu} = await checkOperations(device, fixture, parameters);
@@ -200,7 +203,9 @@ it.each([
 it.each([
   {backend: 'GPU', Operation: GPUMultimodalAnalogueSearchOperation},
   {backend: 'CPU', Operation: CPUMultimodalAnalogueSearchOperation}
-])('uses updated query IDs and controls on the same compiled $backend graph', async ({Operation}) => {
+])('uses updated query IDs and controls on the same compiled $backend graph', async ({
+  Operation
+}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const {values, blocks} = createMultimodalCase();
@@ -208,7 +213,11 @@ it.each([
   const props = createSearchOperationProps(fixture);
   const {output} = props;
   const outputNames = [
-    output.topIds, output.distances, output.validity, output.counts, output.contributions,
+    output.topIds,
+    output.distances,
+    output.validity,
+    output.counts,
+    output.contributions,
     output.status.complete
   ];
   const activeParameters = Float32Array.of(0, 1, 0, 0);

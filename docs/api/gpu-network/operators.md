@@ -76,6 +76,107 @@ graph.add(new GPUNetworkNeighborhood({topology, startNodes, hops, output: {hopDi
 
 {/* lens:GPUNetworkTraversalAdapter */}
 
+### `GPURiverReaches`
+
+Build downstream weighted CSR from the live reach table of `GPUTerrainStreamNetwork` or
+`addDrainageNetworkRecipe`. On the same command graph, pass the terrain output or the recipe's
+`outputs.network` as `reaches`. [Terrain processing](../gpu-terrain/terrain-processing.md)
+and [drainage network analysis](../gpu-spatial-analysis/expansion-recipes.md#drainage-network-analysis).
+
+Distinct valid endpoint cells become compact nodes in ascending cell ID order.
+Intermediate polyline cells stay in the terrain geometry. Each directed edge keeps the
+stored length in the producer's affine or ground-distance units. `output.reachIds` maps
+each edge to its zero-based row in the input reach table. Parallel reaches within a CSR row
+retain their input order.
+
+#### `GPURiverReaches` parameters
+
+| Prop | Type | Description |
+|---|---|---|
+| `id` | `string` (optional) | Contributor identifier, default `river-reaches`. |
+| `cellCount` | `number` | Raster width times height, including cells outside the stream mask. |
+| `reaches` | `GPURiverReachesInput` | Endpoint and length views, live reach count, unresolved cell count, overflow and optional completeness. |
+| `attributes` | `GPURiverReachesAttributes` (optional) | GPU columns for stream order, slope or contributing area, with their indexing mode. |
+| `output` | `GPURiverReachesOutput` | Caller-owned CSR, cell IDs, reach IDs, matching attribute views and one-row status views. |
+
+The first `reaches.reachCount` rows participate, clamped to `reaches.sourceCells.length`.
+The target and length views may have extra rows. Rows with out-of-grid endpoints or a negative
+or nonfinite stored float32 length are rejected. Both signed zero lengths are valid. Each
+output view uses a distinct buffer, separate from inputs. Allocate `nodeCapacity + 1`
+offsets, `nodeCapacity` cell IDs and `edgeCapacity` rows for each of neighbors, weights,
+reach IDs and any requested attribute columns. Port bindings, capacities, cell count and
+attribute indexing modes are fixed when constructing the contributor. View contents can
+change on each submission.
+
+For each attribute, supply `{values, indexBy}` and its matching output view. Use `'reach'`
+for a reach-capacity column or `'source-cell'` or `'target-cell'` for a full-grid column.
+The recipe's `outputs.streamOrder` can supply an endpoint-indexed column. Stream order
+uses uint32. Slope and contributing area use float32. The copies preserve the caller's
+units and missing-value encodings.
+
+The adapter keeps the lowest cell IDs if node capacity is short, removes reaches incident
+to omitted cells, then keeps the edge prefix that fits in CSR order. A retained node can
+be isolated by either capacity limit. Padding rows have empty ranges. Read cell IDs
+through `nodes.status.count` and all edge columns through `status.count`, which equals
+the terminal CSR offset.
+
+- `nodes.status.requiredCount` counts distinct valid endpoints before node clipping, and
+  `nodes.status.overflow` indicates dropped endpoints.
+- `status.requiredCount` counts reaches with both endpoints retained before edge clipping.
+  `status.overflow` indicates clipping at that step. Earlier input loss can make either
+  required count a lower bound.
+- `status.candidateOverflow` combines producer overflow, an input count beyond reach
+  capacity and node clipping. `status.unresolvedCount` forwards upstream stream **cells**.
+  `status.invalidCount` counts malformed live reach **rows**.
+- `status.complete` certifies the supplied reach graph and its reported loss. When the
+  input provides `reaches.status.complete`, the word must equal `1` on that submission.
+  Consult the other drainage recipe stage statuses for the validity of computed order or
+  accumulation values.
+
+All status views are one-row uint32. The bounds are 1–4,294,967,294 raster cells,
+0–1,073,741,824 input reach slots and output edge slots, and 0–4,294,967,293 node slots.
+Device buffer and binding limits apply. The largest private bindings take two uint32 words
+per input reach or `nodeCapacity + 2` uint32 offsets when building CSR. The declared
+command-node allowance is 232, including the published luma.gl sort, scan, reduction and
+COO-to-CSR primitives.
+
+For downstream searches, allocate costs per physical CSR row and restrict starting nodes
+to the live prefix. Pass through the completeness word and check the search's
+`inputIncomplete` before interpreting costs or paths, even if the search converged.
+Inspect the adapter status for the cause of any loss. Use a reversed topology to trace
+upstream.
+
+```ts
+import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUNetworkReachability,
+  GPURiverReaches,
+  type GPURiverReachesProps
+} from '@luma-contributors/analysis/gpu-network';
+
+declare const graph: GPUCommandGraph;
+declare const river: GPURiverReachesProps;
+declare const startNodes: GraphDataView<'uint32'>;
+declare const costs: GraphDataView<'float32'>;
+declare const inputIncomplete: GraphDataView<'uint32'>;
+
+graph.add(new GPURiverReaches(river));
+const {topology, status} = river.output;
+graph.add(new GPUNetworkReachability({
+  topology: {...topology, status: {complete: status.complete}},
+  startNodes,
+  output: {costs, status: {inputIncomplete}}
+}));
+```
+
+The original 7 × 7 D8 fixture uses 3 × 4 cells and profiles `[9,16,24]`, `[18,24]` and
+`[24,31,38,39]`. The stored NetworkX reference from these profiles has edge lengths
+9, 5 and 11, with downstream distances of 20 and 16 from cells 9 and 18 to the outlet at
+39. The fixture's TypeScript oracle derives profiles directly from the raster directions.
+Independent PySheds extraction remains a follow-up.
+
+{/* lens:GPURiverReaches */}
+
 ### `GPUNetworkReachability`
 
 Compute travel-time costs, bands and predecessors from one start intersection over a directed road network.
@@ -115,6 +216,16 @@ once, including inherited getters. Later props mutation cannot raise the validat
 Each round reads its index from its own 256-byte dispatch slot (`[x, y, z, round]`), never from the
 WGSL text, so every round of a phase shares one pipeline: one reachability compiles one relax and one
 tie-level pipeline at any `maximumIterations`, and so do the label rounds of `GPUNetworkServiceAreas`.
+
+A certified topology such as [`GPUCellWeights.networkTopology`](../gpu-spatial-analysis/operators-weights.md#gpucellweights)
+provides a one-row `topology.status.complete` view. Supply a separate one-row uint32
+`output.status.inputIncomplete` whenever that view is present. Each submission writes one when the
+certificate is zero and zero otherwise. The search and its convergence flag describe the retained
+CSR. Check `inputIncomplete` before using costs, bands or predecessors for the whole network.
+
+For the same certified topology, `addNetworkStopTourLegPathRecipe` exposes
+`leg-reachability.status.complete`. Both forward and reverse leg extraction require a converged
+search and a complete topology.
 
 The optional `output.status.relaxationCount` and `output.status.reachedEdgeCount` (two `uint32` rows each, a 64-bit
 count as low and high words) are an inflation probe. `relaxationCount` is every edge scanned by every relax visit,
@@ -225,6 +336,47 @@ from the same permutation; independently sort reversed records before the transp
 ::lens{scenario=gpu-network.network-reachability rung=kernel}
 
 ::lens{scenario=gpu-network.network-reachability rung=graph}
+
+#### Space–time network wavefront
+
+Set `view="network-wavefront-space-time-view"` on a full-size `iterations` lens,
+or pass the same ID as `viewId` to `mountLadderLens`. For a caller-owned registry,
+use `registry.registerPack(createViewPack())` from the network computation pack.
+The pack entry point `@luma-contributors/lenses/gpu-network/computation-pack/index`
+also exports `NETWORK_WAVEFRONT_SPACE_TIME_VIEW`,
+`buildNetworkWavefrontSpaceTimeModel` and `NetworkWavefrontSpaceTimeModel`.
+
+The network plane uses captured native XY positions. A solid mark's height shows
+the first observed round with a finite value at that node. An open circle on the
+plane marks a node with no finite readback. Height uses elapsed round numbers,
+and dashed segments show gaps between observations. Separate replay panels hatch
+finite replay values. A replay at a missing round leaves that gap intact.
+
+The view requires one context graph readback with a full zero-based node layout
+and valid CSR offsets and targets from the same observation frame or static
+captures. Coordinates must be finite and have magnitude at most 2^52 native
+units. The layout must match any declared node count. Supply at least two distinct,
+nonnegative safe-integer round numbers from one series of full zero-based scalar
+float32 node readbacks. Use `valuesCapture` to identify the series when several
+are present. A tap after zero-based loop iteration `i` records completed round
+`i + 1`. An explicit `<name>-round-<round>` capture ID can identify a round tap
+when producer loop metadata is absent. Finalization and loop-gate captures are
+excluded, and the declared iteration axis size bounds round numbers when present.
+Encoded graphs require structured loop nodes. Matching replay captures are optional.
+
+The full-size view draws up to 512 edges, 256 reached nodes, 96 nodes without a
+finite readback, 40 observation ticks, 40 missing-range marks and three replay
+panels. A datum pin in the `node` key space or a single resolved node selection
+can retain one additional node mark. Projection and replay picks use absolute
+node keys. The model retains the complete geometry, node arrival values,
+observed round numbers, inclusive missing ranges and matching replay captures.
+It uses captures already on the host. Replace the loaded record object when
+updating its captures so the view rechecks the evidence.
+
+The existing frame view and generic fallbacks have default priority, including
+for thumbnails. The checked-in Chicago reachability archive has only an end
+readback and uses the existing iterations fallback. To show this projection in
+an example, use an archive with numbered round taps.
 
 ### `GPUNetworkCentrality`
 
@@ -709,6 +861,12 @@ console.log([...search.converged], [...paths.pathFound], paths.count[0]); // [0]
 
 Assign every road intersection from the nearest facility along the supplied directed CSR, with
 facility-table rows, minimum costs and optional service totals.
+
+With a certified topology, `topologyComplete` exposes the producer's one-row
+`topology.status.complete` view. A supplied one-row uint32 `output.status.inputIncomplete` is
+written on each submission and is one when that certificate is zero. Assignments, costs, totals
+and convergence describe the retained CSR. Check the certificate before using them as whole
+service areas.
 
 With `output.predecessors`, tie levels and costs require one storage binding of `8 * nodeCount`
 bytes. Labels and weights require a separate binding of `4 * (nodeCount + edgeCount)` bytes, so
@@ -1805,6 +1963,34 @@ Without `candidateCapacity` every point scans every edge, which is exact and nee
 
 ::lens{scenario=gpu-network.network-snapping rung=graph}
 
+##### Float64 nearest segment
+
+Import `computeNearestSegmentOnCPU` from `@luma-contributors/analysis/gpu-network`. Call
+`computeNearestSegmentOnCPU(segments, point, maximumDistance, seed?)` with original Float64 XY
+coordinates in one projected frame. Supply one closed segment per adjacent pair of polyline
+vertices. Each segment carries its `edgeIndex`, its ending vertex index `endIndex`, and its
+`start` and `end` positions. An optional seed must belong to the supplied iterable.
+
+A hit returns the caller's original segment, its local fraction from `start`, and its distance
+in frame units. A miss returns `null`. The radius is inclusive and `Infinity` allows an
+unbounded lookup. At zero radius the point must be exactly collinear and inside the closed
+segment bounds. A zero-length segment has fraction zero. Equal distances select the lowest edge
+index, then the lowest ending vertex index. Nonfinite queries and negative or NaN radii produce
+a miss. Nonfinite segments are skipped.
+
+The search checks segment bounds in linear time per query with constant scratch. Overlapping
+error bounds trigger exact squared-distance comparisons on the binary64 coordinates for radius
+and candidate order. Near determinant cancellation the projection also recovers the distance
+from the exact squared distance. Use a frame where coordinate differences, interior projection
+dot products and determinants remain finite. An unrepresentable interior projection or distance
+disqualifies that segment. For example, the interior dot product overflows for a diagonal from
+`(0, 0)` to `(1e308, 1e308)` queried at `(9e307, 9e307)`.
+
+`getCPUNearestSegmentProjection(point, segment)` returns the local fraction and distance for a
+known segment. `getCPUNearestSegmentLowerBound(segment, point)` provides the bounding-box filter
+and returns a nonpositive bound inside the box. This is a standalone host API. The caller owns the
+coordinate frame, source-coordinate interpolation and conversion to whole-edge fractions.
+
 #### `GPUNetworkCostMatrix`
 
 Compute row-major travel costs from snapped facility starts to every road intersection or to selected target nodes.
@@ -1828,6 +2014,9 @@ Rows index start groups; columns index `targetNodes` in supplied order, or verte
 omitted. Set `direction: 'target-to-start'` for reverse-CSR searches whose physical trip is from
 a column to a start; `'start-to-target'` is the default. Transposing storage exchanges axes,
 not the physical trip direction. No buffer ownership transfers.
+
+If requested on the producer, `result.iterationLimitReached` retains the same one-word view
+even when `converged` is omitted.
 
 
 For demand-to-facility trips on a forward CSR, put demand starts on rows and facility targets
@@ -1919,6 +2108,85 @@ score readback rejects. Transposing storage must preserve the original directed 
 
 ::lens{scenario=gpu-network.network-cost-matrix rung=graph}
 
+#### `GPULinkClosureCriticality`
+
+Import `GPULinkClosureCriticality` from `@luma-contributors/analysis/gpu-network`. Supply packed,
+exact-size directed CSR, one uint32 vertex per origin row and destination column, and nonnegative
+float32 demand in origin-major order. Each candidate's `edgeRow` is a one-word uint32 buffer
+containing the CSR slot to close. Each candidate starts from the original weights. Parallel links
+keep their own slots. Roads represented by several directed slots require a multi-edge intervention.
+
+Supply a caller-owned `baseline.costs` matrix with the same inputs and OD order, zero additional
+closures, and an unbounded travel horizon. The baseline must use the same device float32
+arithmetic, rounding after each edge relaxation. A complete `GPUNetworkCostMatrix` run on that
+device provides this baseline. Encode impassable weights as `-1` and normalize signed zero
+to zero for the baseline run. Set the scalar uint32 `baseline.complete` to 1 only for a complete
+baseline. Refresh both buffers when shared routing inputs change. The closure model treats
+negative and nonfinite weights as impassable. A positive finite weight above the supported bound
+is also treated as impassable and invalidates the comparison.
+
+| Per-candidate output | Contents |
+| --- | --- |
+| `costs` | Float32 origin-major route labels. On an exhausted search, finite labels are provisional and positive infinity marks pairs the search has yet to reach. |
+| `reachableDemandDelta` | Float32 scenario reachable demand minus baseline reachable demand. A demand loss is negative. |
+| `finiteCostDelta` | Float32 sum of scenario minus baseline costs over pairs finite in both matrices, including pairs with zero demand. |
+| `newlyDisconnectedPairs` | Uint32 count of baseline-reachable pairs that the closure makes unreachable, including pairs with zero demand. |
+| `status.complete` | Uint32 word. A value of 1 certifies the three aggregate metrics and includes the finite-cost delta in the ensemble fold. |
+| `status.inputIncomplete` | Uint32 word. A value of 1 indicates that `baseline.complete` differs from 1. |
+| `status.converged` | Uint32 word. A value of 1 indicates that scenario routing reached its float32 fixpoint. |
+| `status.iterationLimitReached` | Uint32 word. A value of 1 indicates that the scenario exhausted its round budget before convergence. |
+| `status.invalidCount` | Uint32 count of invalid OD rows, an out-of-range candidate slot and oversized passable weights. |
+
+Check `status.complete` before interpreting the aggregates. An uncertified candidate writes
+NaN deltas and zero to the disconnected-pair counter. Its route labels remain available for
+inspection. For valid converged routing, positive infinity marks unreachable pairs.
+
+Supply 1–128 candidates and positive declared counts. Each of the edge count, the expanded vertex
+count (`originCount * topology.nodeCount`) and the OD pair count (`originCount * targetCount`) is
+limited to 1,048,576. Use 1–1,024 routing rounds (default 64) with 1–64 local iterations (default
+16). Passable costs lie in `[0, 2 ** 80]`. Finite OD costs and demand per pair lie in
+`[0, 2 ** 100]`. The device storage and allocation limits and the 32,768-command budget also apply.
+
+Buffers contain packed prefixes from byte zero. Keep outputs and writable fold storage disjoint
+from inputs and one another under the `GPUScenarioEnsemble` rules. Supply storage and copy-source
+usage on `finiteCostDelta` and `status.complete`, plus a one-word uint32 `seed` for the
+deterministic model. Size the one-cell fold with `getGPUEnsembleFoldStateLengths` and pack
+`fold.parameters` using the same configuration with `maximumIterations: candidates.length`.
+The fold summarizes certified finite-cost deltas only. Use up to 64 histogram bins and 16
+thresholds, and configure histogram and moment coverage for the expected finite deltas.
+
+Use `graph.add(contributor)` or `contributor.submit()`. Counts, budgets, buffer identities,
+candidate membership and fold layout are fixed at construction. Rewrite the edge-slot words to
+reorder closures on replay. Release compiled graphs before destroying the contributor and the
+caller-owned buffers.
+
+The original fixtures include bridge, parallel and irrelevant links, a float32 edge-by-edge
+CPU Dijkstra oracle, and a standalone NetworkX MultiDiGraph checker for the exact-cost cases.
+
+{/* lens:GPULinkClosureCriticality */}
+
+{/* parameters: GPULinkClosureCriticality generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+##### `GPULinkClosureCriticality` parameters
+
+Import from `@luma-contributors/analysis/gpu-network`: `GPULinkClosureCriticality`.
+
+- Packer: `getGPUEnsembleFoldParameterValues(configuration, settings)`, writes the `uint32` parameter view.
+  - Import `getGPUEnsembleFoldParameterValues` from `@luma-contributors/analysis/dataframe-analysis`.
+  - Input port: `fold.parameters`.
+  - `configuration` (`GPUEnsembleFoldConfiguration`)
+
+Parameter-buffer settings packed by `getGPUEnsembleFoldParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `histogramRange` | `readonly [minimum: number, maximum: number]` | Inclusive histogram range, with endpoints rounded to float32. |
+| `momentUnitExponent` | `number` | Moment quantization unit is 2^momentUnitExponent. |
+| `momentOrigin` (optional) | `number` | Float32 center of the moment coverage, default zero. Independent of the histogram. |
+| `thresholds` (optional) | `readonly GPUEnsembleFoldThreshold[]` | Exactly configuration.thresholdCount named predicates, in output order. |
+
+{/* /parameters */}
+
 #### `GPUNetworkAccessibility`
 
 Reduce a facility-by-node cost matrix and opportunity weights into cumulative, gravity or floating-catchment accessibility scores.
@@ -2002,6 +2270,223 @@ Parameter-buffer settings packed by `getGPUNetworkAccessibilityParameterValues(s
 ::lens{scenario=gpu-network.network-accessibility rung=kernel}
 
 ::lens{scenario=gpu-network.network-accessibility rung=graph}
+
+### `GPUNetworkStopTour`
+
+Order the stops of a directed, compact cost matrix with a fixed start and end. Add the
+matrix and then the tour to the same command graph and pass `matrix.result`. The matrix
+must have one start per row, no `startRows` and matching `startNodes` and `targetNodes` in
+stop-row order. Row zero is the start and the final row is the end. Separate application
+stops can share a CSR node. A reverse-CSR matrix marked `'target-to-start'` is read in
+transposed order to preserve the physical direction of each leg.
+
+Negative or nonfinite values mark impassable arcs. A producer cutoff restricts the
+available legs in the supplied matrix. The tour checks the axes and optional seed
+on each submission. Each supplied `matrix.sourceComplete` and `matrix.converged` word
+must be one. A supplied `matrix.iterationLimitReached` must be zero even when it is the
+only certificate view. Unusable input suppresses scoring and clears validity, completeness
+and convergence. Omitted certificates leave the corresponding upstream evidence unspecified.
+
+#### `GPUNetworkStopTour` parameters
+
+Import from `@luma-contributors/analysis/gpu-network`.
+
+| Prop | Contract |
+| --- | --- |
+| `id` | Optional command prefix. Defaults to `network-stop-tour`. |
+| `matrix` | Square `GPUNetworkCostMatrixResult` with aligned stop axes. GPU exact mode accepts 2–12 stops. Explicit 2-opt accepts 2–128. Both modes are subject to device storage limits. |
+| `stopIds` | Optional packed `uint32` application IDs, one per matrix row. If omitted, the published IDs use the CSR node rows. |
+| `method` | Defaults to `'exact'`. Select `'two-opt'` for bounded interior reversal search. |
+| `initialOrder` | 2-opt only. Packed `uint32` permutation of matrix rows with the endpoints held fixed. Defaults to matrix-row order. |
+| `maximumIterations` | 2-opt only. Zero to 16 evaluated passes, with a default of eight. Zero scores only the seed. |
+| `output` | Three packed `uint32` order views with one row per stop, scalar `float32` cost, scalar `uint32` validity, and five scalar `uint32` status destinations. |
+
+`stopRows` indexes the matrix, `stopNodes` indexes the CSR and `sourceStopIds` carries caller
+identity. With no feasible result, validity is zero, cost is positive infinity and every
+order word is `0xffffffff`. Both solvers compare exact sums of the float32 arcs and round
+the published cost once, ties to even. A feasible cost can overflow float32 while validity
+remains one. Keep all output allocations separate from the matrix, cutoff, stop IDs and seed.
+Writable ranges used in the same dispatch must be aligned and disjoint. The contributor,
+named operations and leg recipe reject unsupported writable status destinations at construction.
+The matrix shape, direction, method, pass budget and bound ports are set at construction.
+Their live values can change between submissions.
+
+| Status | Meaning |
+| --- | --- |
+| `complete` | Exact optimum or proven infeasibility of the supplied usable matrix. |
+| `converged` | Exact search completed, or a 2-opt pass found no strict improvement. |
+| `iterationCount` | Evaluated 2-opt passes, including a final unsuccessful pass if run. Zero in exact mode. |
+| `iterationLimitReached` | Usable 2-opt input exhausted the tour's own budget before certifying a local stopping point. |
+| `approximation` | The selected method is 2-opt. |
+
+Exact mode stores the best suffix by current stop and remaining subset. Equal-cost results
+use the lexicographically first order by matrix row. For N stops it uses O(N × 2^(N − 2))
+records and O(N² × 2^(N − 2)) work. 2-opt rescans every full directed route after an interior
+reversal. It accepts strict improvements and breaks move ties by first then last reversed
+position. A single feasible reversal can repair an infeasible seed. A local search can return
+no route, or return its best feasible incumbent on budget exhaustion. It uses O(N²) records
+and up to O(N³) scoring work per pass. The largest GPU record binding is 699,080 bytes.
+
+The five-stop integer fixture has optimum 12. Summing the cheapest outgoing leg from each
+non-ending row gives the lower bound 2 + 4 + 3 + 3. The order 0 → 2 → 1 → 3 → 4 attains it.
+
+For named graph values, use `GPUNetworkStopTourOperation` or its CPU twin,
+`CPUNetworkStopTourOperation`. Both accept `matrixConverged`,
+`matrixIterationLimitReached` and `sourceComplete` as optional inputs. Their required output
+limit flag refers to the tour budget. Prefer `computeNetworkStopTourOnCPU` when the packed
+matrix is already on the host. Its exact mode caps the memoization at 16 stops. CPU 2-opt
+allows 65,535 stops within square array indexing and 4,294,967,295 passes within its uint32
+counter. Choose a practical CPU pass and matrix budget for the workload.
+
+{/* lens:GPUNetworkStopTour */}
+
+### `addNetworkStopTourLegPathRecipe`
+
+Declare the tour before this recipe and call it once per desired zero-based `legIndex`.
+It borrows the two resident stop node rows and forwards validity into bounded reachability
+and path extraction. Pass the matrix producer's search CSR and live weights, computed
+with zero seed costs. Supply `matrix: matrix.result` to preserve search direction and cutoff.
+Forward search is the default when matrix metadata is omitted. Reverse search starts at
+the leg's end, then publishes node IDs and rows in physical travel order before clipping
+to the caller's path capacity. Offsets and required count describe the full extracted path.
+An invalid tour produces no extracted legs. If a topology certificate is supplied, both it
+and a converged search are required before extraction. Keep path destinations physically
+separate from the tour, CSR, cutoff and optional node IDs. The recipe inherits the search
+budgets and the `maximumPathLength` extraction bound (default 1,024, cap 65,536 nodes).
+
+```ts
+import {
+  GPUNetworkStopTour,
+  addNetworkStopTourLegPathRecipe,
+  type GPUNetworkCostMatrix,
+  type GPUNetworkStopTourOutput,
+  type NetworkStopTourLegPathRecipeProps
+} from '@luma-contributors/analysis/gpu-network';
+
+// matrix is a declared GPUNetworkCostMatrix using searchTopology and zero seed costs.
+declare const matrix: GPUNetworkCostMatrix;
+declare const searchTopology: NetworkStopTourLegPathRecipeProps['topology'];
+// tourOutput and pathOutput contain caller-owned destinations.
+declare const tourOutput: GPUNetworkStopTourOutput;
+declare const pathOutput: NetworkStopTourLegPathRecipeProps['output'];
+
+graph.add(new GPUNetworkStopTour({matrix: matrix.result, output: tourOutput}));
+addNetworkStopTourLegPathRecipe(graph, {
+  tour: tourOutput,
+  legIndex: 0,
+  topology: searchTopology,
+  matrix: matrix.result,
+  output: pathOutput
+});
+```
+
+{/* lens:addNetworkStopTourLegPathRecipe */}
+
+### `GPUTerrainEdgeCosts`
+
+`GPUTerrainEdgeCosts` densifies packed XY lines, polygon rings or directed network-edge polylines,
+samples a raster elevation band and publishes profiles and directional walking seconds. Input
+positions and the axis-aligned grid share a planar native metre frame. Calibrate the band to
+elevation metres. A splat-derived height band can use the same input when it meets this contract.
+A declared grid CRS must establish metre units on both horizontal axes. Omitting CRS metadata
+declares the grid is already in the input metre frame. Give positions relative to the sampler's
+`localOrigin` to preserve float32 resolution at large projected coordinates.
+
+Use `lineOffsets` that increase or stay equal from zero through `positions.length`. In open mode,
+each part can be a directed edge. Set `closedLines: true` to measure rings, which close implicitly
+and drop a bit-exact duplicate terminal vertex. Supply `sourceFeatureRows` to associate shells and
+holes with a polygon row. Each ring has a separate summary. Output `sourcePartRows` identifies
+the input part and `sourceFeatureRows` defaults to that row if no map was supplied. Per-vertex
+`sourceEdgeRows` names the original starting vertex of the source segment, or the original final
+vertex at an open part's terminal sample. Edgewise subdivision preserves bends. Opposite
+traversals interpolate in the same endpoint order, so they query the same locations in reverse.
+
+Write the metre spacing into `segmentizeParameters` and the matching affine and interpolation
+settings into `samplingParameters`. The subdivision cap defaults to 1024 and cannot exceed the
+smaller of 2^24 and `floor(0xffffffff / positions.length)`. Each output column and status word
+uses a separate caller-owned buffer, subject to device storage limits. `output.positions.length`
+sets the vertex capacity. Profile columns cover that capacity, `output.lineOffsets` covers the
+part count plus one, summaries cover the part count, and status words each have one `uint32` row.
+
+Each finite adjacent sample pair yields a signed grade for the outgoing leg. Horizontal length
+sums planar leg lengths, and `length3D` sums 3D chords. `ascent` and `descent` sum positive and
+absolute negative elevation changes. Net `grade` is endpoint rise divided by horizontal length,
+with zero for resolved rings and zero runs. Both walking times divide each horizontal leg length
+by the Tobler speed in metres per second and sum the times. The speed is
+`6 * exp(-3.5 * abs(grade + 0.05))` km/h, using the opposite grade for reverse travel. A ring
+includes its closing leg. A valid singleton has zero length and cost.
+
+Read profile vertices below `status.vertexCount`. `status.requiredVertexCount` reports demand
+after the piece limit and before storage clamping. `status.count` and `status.requiredCount`
+both count input parts. On vertex overflow the readable prefix survives, but the part ending at
+the capacity boundary and all later parts lose their summaries. A truncated ring has no artificial
+closing leg. A cap hit or an emitted leg exceeding positive requested spacing by more than
+2^-20 relative sets `status.approximation`. This check uses emitted float32 positions even when
+DEM samples are missing. Approximate parts retain available measures and costs.
+
+The default policy propagates no-data cells that contribute to interpolation. `renormalize` uses
+the sampler's partial-support policy. Missing or nonfinite heights have NaN elevation and zero
+validity. A part with a gap or no vertices has NaN measures and impassable costs. Measured legs
+on either side of a gap remain visible. Extreme walking times use a guarded float32 log-space
+fallback that requires a normal horizontal leg length. In a multi-leg part, each directed leg
+time must fit under `2^127 / nextPowerOfTwo(legCount)` seconds to protect the sum. An unavailable
+direction returns `+Infinity` while the geometry and any representable opposite cost remain
+available. `status.unresolvedCount` counts affected parts once. `status.complete` certifies that
+all parts resolve at the requested spacing, including both walking directions.
+
+For a directed CSR in a different order from the polylines, bind the packed
+`uint32x2` `edgeParts` map and a packed `float32` `output.weights` view, one row
+per directed CSR slot. Each map row contains the source part and direction word
+(0 for forward and 1 for reverse). Invalid map rows receive +Infinity, which closes
+the slot for routing. The existing completeness status covers the source profiles.
+Bind `output.weights` directly as `GPUNetworkTopology.weights`.
+
+For a directed CSR, put edge polylines in slot and traversal order and use `output.forwardCosts`
+as `GPUNetworkTopology.weights`. For an inbound search, permute the original `forwardCosts`
+with the transposed edges. Use `reverseCosts` when materializing a physically traversable
+opposite-direction edge. Pass `GPUNetworkCostMatrix.output.costs` to `GPUNetworkCostWeights`
+and combine matrix convergence, any topology certificate and
+`GPUTerrainEdgeCosts.output.status.complete` into the GPU `costsComplete` word.
+
+#### How it computes
+
+`GPULineSegmentize` determines the subdivision and packed offsets. `GPURasterSampling` queries
+the emitted positions. Public luma.gl segmented and scalar reductions aggregate the per-leg
+measures and status. For regular cumulative stations, see
+[`GPURasterProfile`](../gpu-raster/operations-analysis.md#gpurasterprofile).
+
+{/* lens:GPUTerrainEdgeCosts */}
+
+{/* parameters: GPUTerrainEdgeCosts generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUTerrainEdgeCosts` parameters
+
+Import from `@luma-contributors/analysis/gpu-network`: `GPUTerrainEdgeCosts`.
+
+- Packer: `getGPULineSegmentizeParameterValues(settings)`, writes `GPU_LINE_SEGMENTIZE_PARAMETER_LENGTH` (4) `float32` values.
+  - Import `getGPULineSegmentizeParameterValues` from `@luma-contributors/analysis/gpu-spatial-analysis`.
+  - Input port: `segmentizeParameters`.
+- Packer: `getGPURasterSamplingParameterValues(settings, grid)`, writes `GPU_RASTER_SAMPLING_PARAMETER_LENGTH` (12) `float32` values.
+  - Import `getGPURasterSamplingParameterValues` from `@luma-contributors/analysis/raster-analysis`.
+  - Input port: `samplingParameters`.
+  - `grid` (`GPURasterMetadata`): The frame's grid; its width and height must match the contributor's.
+
+Parameter-buffer settings packed by `getGPULineSegmentizeParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `spatialContext` (optional) | `GPUSpatialContext` | Context of the lengths; a lon/lat context warns when the length is below float32 resolution. |
+| `maximumSegmentLength` | `number` | Largest output segment length, in position units (`'planar'`) or sphere-radius units (`'spherical'`, meters by default). `0` or `Infinity` disables densification. |
+
+Parameter-buffer settings packed by `getGPURasterSamplingParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `method` (optional) | `GPURasterSamplingMethod` | Interpolation method. Defaults to `'bilinear'`. |
+| `noDataPolicy` (optional) | `GPURasterSamplingNoDataPolicy` | Nodata handling for bilinear and bicubic. Defaults to `'propagate'`. |
+| `localOrigin` (optional) | `readonly [number, number]` | Float64 point that query positions (sampling points, profile line vertices) are given relative to, and that profile sample positions are written relative to. Defaults to `[0, 0]` (absolute positions). Pass the raster or tile corner `[minX, minY]` for projected rasters: absolute float32 positions are quantized to 0.5 m at a UTM northing of 4.6e6 m, origin-relative ones to about `1.2e-7` of their distance from the origin (1.2 cm at 100 km). |
+
+{/* /parameters */}
 
 ### `GPUNetworkCostWeights`
 
@@ -2507,6 +2992,101 @@ connect (bridges) cannot be excluded. Capacities are fixed, and `output.status.o
 
 ::lens{scenario=gpu-network.network-noding rung=graph}
 
+### `GPUNetworkAudit`
+
+For a decoded Overture extract, upload the
+[`auditInput`](./overture-transportation-extract.md#audit-the-directed-extract)
+physical-edge columns and direction masks before calling the audit. The extract
+retains the directed CSR slots associated with each audit row.
+
+Audit directed topology and return a GPU-resident issue table keyed to source node or
+physical edge rows. Repair candidates are hints for source review. The audit leaves the
+network intact. Geometric overshoot and undershoot searches require a separate geometry pass.
+
+#### `GPUNetworkAudit` parameters
+
+Import from `@luma-contributors/analysis/gpu-network`.
+
+| Field | Type | Description |
+|---|---|---|
+| `id` (optional) | `string` | Contributor ID. Defaults to `network-audit`. |
+| `network` | `GPUNetworkAuditNetwork` | Supply `{nodeCount, edges: {fromNodes, toNodes, lengths}}` or the full `GPUNetworkNodingOutput`. |
+| `edgeDirections` (optional) | `GraphDataView<'uint32'>` | Bit 0 permits from-to travel and bit 1 permits to-from travel. Defaults to 3. A mask of 0 closes the road. |
+| `edgeGroups` (optional) | `GraphDataView<'uint32'>` | Caller-established geometry and routing-attribute equivalence key per edge. Use `0xffffffff` for unknown equivalence. |
+| `preservedNodes` (optional) | `GraphDataView<'uint32'>` | Nonzero for nodes that should remain, including intentional termini and boundaries where attributes change. |
+| `maximumIterations` (optional) | `number` | Weak-component budget, 0–256. Defaults to 32. Zero skips nontrivial component solving. |
+| `output` | `GPUNetworkAuditOutput` | Caller-owned issue columns and scalar status views. |
+
+The audit uses physical piece rows, while the bidirectional CSR from noding has two route
+slots per piece. Join edge IDs through `pieces.sourceFeatureRows` or `sourceFeatureIds` to
+recover original features. A noding handoff retains live node and piece counts, build loss
+diagnostics, and any supplied completeness certificates. Each packed nonempty count or loss
+view contributes its first word. Completeness certificates and audit status destinations
+each occupy a single packed `uint32` row.
+
+Duplicate candidates share unordered endpoints, normalized directions, and a known
+equivalence key. Use an unknown key for a self-loop unless the equivalence evidence accounts
+for its oriented shape. Matches with insufficient evidence remain unresolved and can coexist
+with parallel or duplicate evidence from other peers. Unresolved representatives contribute
+to the reported degrees.
+
+Each entity gets at most one issue row. `ids` contains the row number in its source table.
+The domain of `issueFlags` identifies that table. Node issues precede edge issues, with each
+group ordered by ascending source row. `relatedRows` holds the lowest equivalent source edge
+for a duplicate, the lowest node in an island component when certified (or the node itself
+when it has no open arcs), or `GPU_NETWORK_AUDIT_NONE` (`0xffffffff`). `degrees` is packed
+`uint32x3` with physical, incoming, and outgoing degree for node rows and zero for edge rows.
+
+| `GPU_NETWORK_AUDIT_ISSUE` bit | Domain | Meaning |
+|---|---|---|
+| `zeroLengthEdge` | Edge | The supplied geometric length is exactly zero. Inspect the source geometry. This can accompany `invalidEdge`. |
+| `duplicateEdge` | Edge | Review the redundant row against its lowest equivalent source edge. |
+| `parallelEdge` | Edge | Matching endpoints with distinct comparable directions or distinct known equivalence keys. Informational. |
+| `invalidEdge` | Edge | An endpoint is out of range, the direction mask is invalid, or the length is negative or nonfinite. |
+| `unresolvedEdgeMatch` | Edge | Endpoint matches lack equivalence or self-loop orientation evidence. Review geometry and routing attributes. |
+| `dangle` | Node | Exactly one physical link. Review the termination in context. |
+| `pseudoNode` | Node | Two distinct neighbors and compatible through directions. Review carried attributes and restrictions before contraction. |
+| `oneWayDeadEnd` | Node | Open arrivals from other nodes with no open departure to another node. |
+| `oneWaySource` | Node | Open departures to other nodes with no open arrival from another node. |
+| `island` | Node | Outside the largest weak routing component or without open incident arcs. |
+| `legalTerminus` | Node | A caller-preserved degree-one node. Informational and suppresses dangle and one-way endpoint hints. |
+
+Physical degree uses valid edges, including closed roads, with one representative per
+confirmed duplicate group. A loop contributes two physical incidences and its permitted arcs
+contribute to directed degree. Arrivals and departures from other nodes exclude loops.
+Weak connectivity uses open representatives, including otherwise valid zero-length links,
+and ignores direction. Ties for the largest component go to the smallest component root.
+When the budget prevents convergence, the audit still includes local diagnostics and islands
+independently established by the absence of open incident arcs.
+
+Read only the first `status.count` rows. `status.requiredCount` counts classified rows before
+truncation and `status.overflow` signals a truncated prefix. `status.converged`,
+`status.iterationCount`, and `status.iterationLimitReached` describe the weak-component stage.
+`status.invalidCount` counts invalid live edges and optional `status.unresolvedCount` counts
+unresolved representative edges before output truncation. `status.inputIncomplete` signals
+inherited loss, a supplied certificate other than one, or the absence of both an outer
+certificate and sufficient outer loss diagnostics. Treat the report as exhaustive only when
+`status.complete` is one. Inherited loss, invalid records, budget exhaustion, unresolved
+matches, and output overflow all clear that certificate.
+
+Capacities are at most 1,048,576 node slots, 1,048,576 physical edge slots, and 2,097,152 output
+rows. Positive edge capacity requires at least one node slot. Device storage-binding limits
+also apply. Capacities, the selected views, and the iteration budget are fixed at construction.
+View contents may change between frames. Provide geometric lengths measured in the caller's
+coordinate system. The audit consumes no positions and applies no geometric tolerances or
+coordinate transformations. Source geometry, provenance, and route views in a full noding
+handoff must use storage separate from the output.
+
+#### How it computes
+
+Stable edge grouping, reductions, and issue compaction use `GPUSort`, `GPUReduction`, and
+`GPUScan`. The weak-component stage uses the shared gated forest helper with
+`addGPUGraphAlgorithmsConnectedComponents`. For the diagnostic concepts, see
+[GRASS `v.clean`](https://grass.osgeo.org/grass85/manuals/v.clean.html) and
+[GRASS `v.net.components`](https://grass.osgeo.org/grass85/manuals/v.net.components.html).
+
+{/* lens:GPUNetworkAudit */}
+
 ### `GPUNetworkLineGraph`
 
 Convert directed road edges into line-graph nodes and legal turns into arcs costed by travel and turn time.
@@ -2597,6 +3177,9 @@ indices. Use `formats.stateVertices` (`uint32`) with `stateCount` rows and `form
 views. Gather transition costs using `originalEdges` and choose the source state using
 `initialStates[sourceVertex]`. See the [restriction-state column layouts](./network-movement-coverage.md#restriction-state-preparation).
 
+For decoded Overture road geometry and static turn rules, see
+[Overture transportation extracts](./overture-transportation-extract.md).
+
 #### Routes with departure windows or timetables
 
 Set `schedule` on `GPUNetworkTimeRouting`, `GPUNetworkTimeRoutingOperation`,
@@ -2644,6 +3227,9 @@ view shapes and optional destinations are fixed at construction.
 Supply prepared service legs and any walking or transfer rules. Pass the same schedule clock
 and cost rows to [`GPUNetworkTravelTimePercentiles`](./network-time-geography.md#prepared-schedules)
 to rank travel times over a regular window of departures.
+
+For directed walking connections to scheduled rides, see
+[walk access and egress for timetable routes](#walk-access-and-egress-for-timetable-routes).
 
 #### Prepare a transit timetable
 
@@ -2693,6 +3279,88 @@ The [Node spec](https://github.com/visgl/luma-contributors/blob/master/modules/a
 and [WebGPU spec](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/test/gpu-network/network-optimization/time-routing-schedule/transit-feed.spec.ts)
 compare the packed input and routing outputs with a hand-expanded timetable and synthetic
 cases for exceptions, overnight trips, overtaking and exact boarding boundaries.
+
+#### Prepare a timetable from local GTFS text
+
+Import `prepareGPUNetworkTransitFeedFromText` and the `NetworkTransitFeedTextProps` type from
+`@luma-contributors/analysis/gpu-network`. Await `prepareGPUNetworkTransitFeedFromText({serviceDays, tables})`
+with table filenames as keys and decoded CSV text as values.
+
+| File | Columns used |
+| --- | --- |
+| `stops.txt` | `stop_id` |
+| `trips.txt` | `trip_id`, `service_id` |
+| `stop_times.txt` | `trip_id`, `stop_id`, `stop_sequence`, `arrival_time`, `departure_time`, optional `pickup_type` and `drop_off_type` |
+| `calendar.txt` (optional) | `service_id`, `start_date`, `end_date`, `monday` through `sunday` |
+| `calendar_dates.txt` (optional) | `service_id`, `date`, `exception_type` |
+| `frequencies.txt` (optional) | `trip_id`, `start_time`, `end_time`, `headway_secs`, `exact_times` set to `1` on every row |
+
+Headers are case-sensitive and can appear in any column order. Extra columns are ignored.
+The loaders.gl reader handles comma-delimited records with quoted fields and supports LF and
+CRLF record endings within the same table. IDs retain their text, including leading zeros.
+An empty stop ID is invalid, including a quoted empty ID. A terminal line ending closes the
+preceding record. Supply well-formed CSV because the synchronous reader exposes only some
+syntax diagnostics.
+
+Supply both arrival and departure times at every stop. Overnight labels such as `25:05:10`
+stay on the service-day clock. Each trip needs at least two stop events and a service defined
+by the weekly calendar or dated exceptions. Header-only optional tables supply zero rows.
+Pickup and drop-off codes accept `0` or `1`, with blank or omitted fields defaulting to `0`.
+Frequency headways must be positive whole seconds. The frequency end is exclusive, including
+when the end falls on the headway grid.
+
+Supply `serviceDays` with the signed 64-bit bigint UTC-second origins required by the structured
+helper. The adapter uses the same packer and returns the same `NetworkTransitFeedResult` for
+equivalent rows, including the stop order, packed transition and cost rows, and schedule clock.
+The packer allows 1–256 stops, at most 4,096 transitions and whole-second labels through
+`2^24`. The caller handles feed acquisition and timezone resolution. Missing-time interpolation,
+request-based service, inexact headways and larger routing graphs are outside the adapter's scope.
+
+#### Walk access and egress for timetable routes
+
+Import `prepareGPUNetworkMultimodalTransfer`, `uploadGPUNetworkMultimodalTransfer` and
+`readGPUNetworkMultimodalJourney` from `@luma-contributors/analysis/gpu-network`. Pass the
+result of `prepareGPUNetworkTransitFeed` as `timetable` to the preparer. Supply `access`
+links from the walking origin to boarding stops and `egress` links from alighting stops to
+the walking destination. Optional `transfers` link `fromStopId` on the alighting side to
+`toStopId` on the boarding side. All links are directed. Each link supplies `walkSeconds`
+and can add `modeChangeSeconds`, which defaults to zero. A same-stop change of vehicle
+requires an explicit link even when it takes zero seconds. A through ride retains one leg
+across intermediate stops. Set `directWalkSeconds` to include a walk-only alternative,
+which wins equal destination arrivals. Other ties keep the first improving predecessor.
+
+The helper accepts one origin, one destination and 1–127 stops, with separate boarding and
+alighting states for each stop. Include at most 4,096 transitions across rides and walking
+links. Times and durations are whole seconds in `[0, 2^24]` on the timetable's irregular
+relative clock. The sum of walking and mode-change seconds on each link must fit that range.
+`maximumIterations` allows 0–65,536 sweeps and defaults to `stateCount`, including the final
+unchanged sweep. The caller supplies static walking costs and permitted transfers.
+
+The returned `stateVertices` and `endpoints` are `uint32`, `transitions` is `uint32x2`, and
+`costs` has two `float32x2` rows per transition. The returned `schedule` uses `'time-windows'`.
+Transit rows use exact departure windows and walking rows have constant duration through
+the last feasible departure on the clock. Keep the packed arrays and `transitionDetails`
+together through routing and readback.
+
+Call `uploadGPUNetworkMultimodalTransfer(device, prepared)` to bind the four caller-owned GPU
+vectors by name in `GPUNetworkTimeRoutingOperation`, or import their chunks as graph views
+for `GPUNetworkTimeRouting`. Empty transition and cost columns retain zero logical rows over
+one eight-byte backing row each. Supply `prepared.schedule` and a one-row `float32` departure
+in seconds on the same clock. Call `destroy()` on the upload after its consumers finish.
+For CPU-resident data, pass the packed arrays and departure directly to
+`computeNetworkTimeRoutingOnCPU`.
+
+Decode `arrivals`, `predecessorTransitions` and `summary` with
+`readGPUNetworkMultimodalJourney(prepared, readback)`. A settled journey returns its legs
+in traversal order with departure, arrival and pre-boarding wait. Transit legs retain their
+input timetable row. The decoder checks the destination summary against its arrival label
+and checks each settled predecessor against transition direction, boarding deadline,
+scheduled arrival or walking duration. A complete unreachable result returns `Infinity`
+and no legs. A valid budget exit reports `iterationLimitReached = 1` and leaves the legs
+empty. A finite arrival in that case is an incumbent. Invalid routing input reports
+`invalidCount = 1`.
+
+Use the same graph to [rank travel times across a regular departure window](./network-time-geography.md#prepared-schedules).
 
 ### `GPUNetworkCostTable`
 

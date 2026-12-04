@@ -37,7 +37,7 @@ export class TerrainBranchingBoundary {
     this.current = new Float32Array(perimeterCount).fill(NaN);
     const interiorWidth =
       Math.floor(grid.width / tileSize) * Math.max(tileSize - 2, 0) +
-      Math.max(grid.width % tileSize - 2, 0);
+      Math.max((grid.width % tileSize) - 2, 0);
     this.fullTileRowPerimeterCount =
       grid.width * tileSize - interiorWidth * Math.max(tileSize - 2, 0);
   }
@@ -136,7 +136,9 @@ export class TerrainBranchingBoundary {
     if (column >= 0 && column < tile.width && row >= 0 && row < tile.height) return undefined;
     const globalColumn = tile.column + column;
     const globalRow = tile.row + row;
-    return this.contains(globalColumn, globalRow) ? this.getSlot(globalColumn, globalRow) : undefined;
+    return this.contains(globalColumn, globalRow)
+      ? this.getSlot(globalColumn, globalRow)
+      : undefined;
   }
 
   /** Count the complete tile rows, complete tiles in this row, then preceding boundary cells. */

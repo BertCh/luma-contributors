@@ -17,6 +17,22 @@ const CACHE = resolve(
   'showcase-display'
 );
 const DATASETS = ['dixie-spectral', 'dixie-fire', 'ndvi-timeseries', 'sentinel-cloud-repair'];
+export const SENTINEL_DISPLAY_EXTERNALS = [
+  '@loaders.gl/core/loader-utils',
+  '@loaders.gl/raster/geotiff/api',
+  '@loaders.gl/raster/geotiff/lib/tiff/geotiff-source-adapter',
+  '@math.gl/core/matrix'
+];
+
+/** Resolve external imports before loading the recipe bundle from a data URL. */
+export function resolveSentinelDisplayImports(source) {
+  return source.replace(
+    /(from |import\()(['"])([^'"]+)\2/g,
+    (statement, prefix, _quote, name) => SENTINEL_DISPLAY_EXTERNALS.includes(name)
+      ? prefix + JSON.stringify(import.meta.resolve(name))
+      : statement
+  );
+}
 
 export async function prepareSentinelDisplay({datasets = DATASETS, onDatasetError} = {}) {
   const deliveries = {};
@@ -33,7 +49,9 @@ export async function prepareSentinelDisplay({datasets = DATASETS, onDatasetErro
   return deliveries;
 }
 
-async function prepareDataset(dataset) {
+/** Compile the same recipe entry used by display preparation, including its resolved peers. */
+export async function loadSentinelDisplayRecipe(dataset) {
+  if (!DATASETS.includes(dataset)) throw new Error(`Unknown showcase display dataset: ${dataset}`);
   const {outputFiles: [bundle]} = await build({
     absWorkingDir: SHOWCASE,
     stdin: {
@@ -52,7 +70,7 @@ async function prepareDataset(dataset) {
     bundle: true,
     platform: 'node',
     format: 'esm',
-    external: ['geotiff', '@math.gl/core/matrix'],
+    external: SENTINEL_DISPLAY_EXTERNALS,
     alias: {
       '@luma-contributors/analysis/analysis-core': fileURLToPath(
         new URL('modules/analysis/src/analysis-core/contracts/earth.ts', ROOT)
@@ -60,16 +78,18 @@ async function prepareDataset(dataset) {
     },
     write: false
   });
-  const source = bundle.text.replace(
-    /(from |import\()(['"])(geotiff|@math\.gl\/core\/matrix)\2/g,
-    (_, prefix, _quote, name) => prefix + JSON.stringify(import.meta.resolve(name))
-  );
+  const source = resolveSentinelDisplayImports(bundle.text);
   const recipes = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+  return {recipes, contents: bundle.contents};
+}
+
+async function prepareDataset(dataset) {
+  const {recipes, contents} = await loadSentinelDisplayRecipe(dataset);
   const manifestJson = await readManifest(dataset);
   const manifest = JSON.parse(manifestJson);
   const canyonJson = dataset === 'dixie-fire' ? await readManifest('grand-canyon-dem') : '';
   const digest = createHash('sha256')
-    .update(bundle.contents)
+    .update(contents)
     .update(await readFile(fileURLToPath(import.meta.url)))
     .update(manifestJson)
     .update(canyonJson)

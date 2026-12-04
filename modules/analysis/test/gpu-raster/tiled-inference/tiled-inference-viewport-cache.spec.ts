@@ -68,23 +68,25 @@ function encodeTile(
   const embedding = createOutputBuffer(device, 2 * packed.length);
   const validity = createOutputBuffer(device, packed.length);
   resources.buffers.push(sourceBuffer, embedding, validity);
-  graph.add(createWGSLKernelNode(graph, {
-    id: 'synthetic-viewport-encoder',
-    operation: 'SyntheticViewportEncoder',
-    invocationCount: packed.length,
-    bindings: [
-      bindWords(graph, 'samples', sourceBuffer),
-      bindWords(graph, 'embeddingWords', embedding, 'read_write'),
-      bindWords(graph, 'validityWords', validity, 'read_write')
-    ],
-    body: /* wgsl */ `
+  graph.add(
+    createWGSLKernelNode(graph, {
+      id: 'synthetic-viewport-encoder',
+      operation: 'SyntheticViewportEncoder',
+      invocationCount: packed.length,
+      bindings: [
+        bindWords(graph, 'samples', sourceBuffer),
+        bindWords(graph, 'embeddingWords', embedding, 'read_write'),
+        bindWords(graph, 'validityWords', validity, 'read_write')
+      ],
+      body: /* wgsl */ `
 let firstSample = f32(samples[samplesOffset]);
 let sourceWord = samples[samplesOffset + index];
 embeddingWords[embeddingWordsOffset + index] = bitcast<u32>(f32(sourceWord) - firstSample);
 embeddingWords[embeddingWordsOffset + INVOCATION_COUNT + index] = bitcast<u32>(firstSample);
 let missing = index == 2u || sourceWord == ${VIEWPORT_INVALID_SAMPLE}u;
 validityWords[validityWordsOffset + index] = select(7u, 0u, missing);`
-  }));
+    })
+  );
   submitStage(graph, resources);
   return {values: embedding, validity, byteLength: embedding.byteLength + validity.byteLength};
 }
@@ -98,25 +100,27 @@ function evaluateHead(
   const graph = new GPUCommandGraph(device);
   const prediction = createOutputBuffer(device, VIEWPORT_TILE_CELL_COUNT);
   resources.buffers.push(prediction);
-  graph.add(createWGSLKernelNode(graph, {
-    id: 'synthetic-viewport-head',
-    operation: 'SyntheticViewportHead',
-    invocationCount: VIEWPORT_TILE_CELL_COUNT,
-    constants: {HEAD_BIAS: headBias},
-    declarations: 'override HEAD_BIAS: u32;',
-    bindings: [
-      bindWords(graph, 'embeddingWords', embedding.values),
-      bindWords(graph, 'validityWords', embedding.validity),
-      bindWords(graph, 'predictionWords', prediction, 'read_write')
-    ],
-    body: /* wgsl */ `
+  graph.add(
+    createWGSLKernelNode(graph, {
+      id: 'synthetic-viewport-head',
+      operation: 'SyntheticViewportHead',
+      invocationCount: VIEWPORT_TILE_CELL_COUNT,
+      constants: {HEAD_BIAS: headBias},
+      declarations: 'override HEAD_BIAS: u32;',
+      bindings: [
+        bindWords(graph, 'embeddingWords', embedding.values),
+        bindWords(graph, 'validityWords', embedding.validity),
+        bindWords(graph, 'predictionWords', prediction, 'read_write')
+      ],
+      body: /* wgsl */ `
 let relativeValue = bitcast<f32>(embeddingWords[embeddingWordsOffset + index]);
 let referenceValue = bitcast<f32>(embeddingWords[embeddingWordsOffset + INVOCATION_COUNT + index]);
 let predictionWord = bitcast<u32>(relativeValue + 2.0 * referenceValue + f32(HEAD_BIAS));
 let signedZeroWord = select(predictionWord, 0x80000000u, index == 1u);
 let available = validityWords[validityWordsOffset + index] != 0u;
 predictionWords[predictionWordsOffset + index] = select(0x7fc00023u, signedZeroWord, available);`
-  }));
+    })
+  );
   submitStage(graph, resources);
   return {
     values: prediction,
@@ -134,8 +138,9 @@ function readTileWords(prediction: Artifact, embedding: Artifact) {
 }
 
 it('reuses resident outputs through pan and edits and runs a new head on a cached embedding', async context => {
-  const device = await getWebGPUTestDevice();
-  requireTestDevice(device, context);
+  const availableDevice = await getWebGPUTestDevice();
+  requireTestDevice(availableDevice, context);
+  const device = availableDevice;
   const cache = new TiledInferenceViewportCache<Buffer, Buffer>({
     levels: VIEWPORT_LEVELS,
     maximumEntryCount: 16,
@@ -155,7 +160,10 @@ it('reuses resident outputs through pan and edits and runs a new head on a cache
   ) {
     const predictions = cache.requestViewport({level, outputBounds, modelId, kind: 'prediction'});
     const embeddings = cache.requestViewport({
-      level, outputBounds, modelId: 'synthetic-encoder', kind: 'embedding'
+      level,
+      outputBounds,
+      modelId: 'synthetic-encoder',
+      kind: 'embedding'
     });
     return predictions.tiles.map((predictionRequest, index) => {
       const embeddingRequest = embeddings.tiles[index];
@@ -209,11 +217,13 @@ it('reuses resident outputs through pan and edits and runs a new head on a cache
         const [editedTile, unaffectedTile] = tiles;
         expect(editedTile.prediction.validity).not.toBe(preEditValidity[0]);
         expect(unaffectedTile.prediction.validity).toBe(preEditValidity[1]);
-        expect(await Promise.all([
-          readUint32(preEditValidity[0], 1),
-          readUint32(editedTile.prediction.validity, 1),
-          readUint32(unaffectedTile.prediction.validity, 1)
-        ])).toEqual([[7], [0], [7]]);
+        expect(
+          await Promise.all([
+            readUint32(preEditValidity[0], 1),
+            readUint32(editedTile.prediction.validity, 1),
+            readUint32(unaffectedTile.prediction.validity, 1)
+          ])
+        ).toEqual([[7], [0], [7]]);
       }
       expect(cached.encoders - previous.encoders).toBe(step.evaluations);
       expect(cached.heads - previous.heads).toBe(step.evaluations);

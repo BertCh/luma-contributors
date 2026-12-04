@@ -31,12 +31,24 @@ export const DUAL_COMPOSITION = {
 // The four interpolated comparison counts per column have sums [26,25] and [18,28].
 export const SHARE = {
   compositionOnly: Float32Array.of(
-    3 * 16 / 26, 8 * 24 / 25, 7.5 * 16 / 26, 8 * 24 / 25,
-    7.5 * 16 / 26, 6 * 24 / 25, 8 * 16 / 26, 3 * 24 / 25
+    (3 * 16) / 26,
+    (8 * 24) / 25,
+    (7.5 * 16) / 26,
+    (8 * 24) / 25,
+    (7.5 * 16) / 26,
+    (6 * 24) / 25,
+    (8 * 16) / 26,
+    (3 * 24) / 25
   ),
   spatialOnly: Float32Array.of(
-    3.5 * 20 / 18, 9.75 * 20 / 28, 4 * 20 / 18, 5 * 20 / 28,
-    5.25 * 20 / 18, 9.75 * 20 / 28, 5.25 * 20 / 18, 3.5 * 20 / 28
+    (3.5 * 20) / 18,
+    (9.75 * 20) / 28,
+    (4 * 20) / 18,
+    (5 * 20) / 28,
+    (5.25 * 20) / 18,
+    (9.75 * 20) / 28,
+    (5.25 * 20) / 18,
+    (3.5 * 20) / 28
   )
 };
 
@@ -62,7 +74,8 @@ export function getDissimilarity(populations: Float32Array): number {
   let dissimilarity = 0;
   for (let offset = 0; offset < populations.length; offset += 2) {
     dissimilarity += Math.max(
-      0, populations[offset] / focalTotal - populations[offset + 1] / complementTotal
+      0,
+      populations[offset] / focalTotal - populations[offset + 1] / complementTotal
     );
   }
   return dissimilarity;

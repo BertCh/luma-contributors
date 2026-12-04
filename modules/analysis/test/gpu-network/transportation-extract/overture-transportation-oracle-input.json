@@ -1,0 +1,54 @@
+{
+  "profile": {"travelModes":["vehicle","motor_vehicle"],"defaultAccess":"allowed","defaultSpeedMetersPerSecond":10},
+  "cases": {
+    "via": {
+      "connectors": [
+        {"id":"Z","geometry":[0.01171875,0]},
+        {"id":"X","geometry":[0.001953125,0]},
+        {"id":"A","geometry":[0,0]},
+        {"id":"D","geometry":[0.005859375,0]},
+        {"id":"C","geometry":[0.0029296875,0]},
+        {"id":"Y","geometry":[0.0048828125,0.001953125]},
+        {"id":"B","geometry":[0.001953125,0]},
+        {"id":"J","geometry":[0.00390625,0]},
+        {"id":"E","geometry":[0.0078125,0]}
+      ],
+      "segments": [
+        {"id":"via","geometry":[[0.001953125,0],[0.0029296875,0],[0.00390625,0]],"connectors":[{"connector_id":"J","at":1},{"connector_id":"B","at":0},{"connector_id":"C"}],"access_restrictions":[{"access_type":"denied","when":{"heading":"backward"}}]},
+        {"id":"blocked","geometry":[[0.001953125,0],[0.01171875,0]],"connectors":[{"connector_id":"B","at":0},{"connector_id":"Z","at":1}],"access_restrictions":[{"access_type":"denied","between":[0.25,0.75]},{"access_type":"designated","between":[0.25,0.5]}]},
+        {"id":"approach","geometry":[[0,0],[0.0009765625,0],[0.001953125,0]],"connectors":[{"connector_id":"A","at":0},{"connector_id":"B","at":1}],"access_restrictions":[{"access_type":"denied","when":{"heading":"backward","mode":["vehicle"]}},{"access_type":"designated","when":{"heading":"backward","mode":["bicycle"]}},{"access_type":"denied","when":{"mode":["bus"],"during":"Mo 07:00-08:00"}}],"speed_limits":[{"max_speed":{"value":36,"unit":"km/h"}},{"max_speed":{"value":18,"unit":"km/h"},"between":[0,0.5],"when":{"heading":"forward"}}],"prohibited_transitions":[{"sequence":[{"connector_id":"B","segment_id":"via"},{"connector_id":"J","segment_id":"exit"}],"final_heading":"forward","when":{"heading":"forward"}},{"sequence":[{"connector_id":"B","segment_id":"detour"}],"final_heading":"forward","between":[0.5,1],"when":{"heading":"forward"}}]},
+        {"id":"exit","geometry":[[0.00390625,0],[0.005859375,0]],"connectors":[{"connector_id":"J","at":0},{"connector_id":"D","at":1}],"access_restrictions":[{"access_type":"denied","when":{"heading":"backward"}}],"speed_limits":[{"max_speed":{"value":10,"unit":"mph"}}]},
+        {"id":"parallel","geometry":[[0,0],[0.001953125,0]],"connectors":[{"connector_id":"A","at":0},{"connector_id":"B","at":1}],"access_restrictions":[{"access_type":"denied","when":{"heading":"backward"}}],"speed_limits":[{"max_speed":{"value":18,"unit":"km/h"}}]},
+        {"id":"detour","geometry":[[0.001953125,0],[0.0078125,0]],"connectors":[{"connector_id":"B","at":0},{"connector_id":"E","at":1}],"access_restrictions":[{"access_type":"denied","when":{"heading":"backward"}}]},
+        {"id":"reverse","geometry":[[0.005859375,0],[0.0078125,0]],"connectors":[{"connector_id":"D","at":0},{"connector_id":"E","at":1}],"access_restrictions":[{"access_type":"denied","when":{"heading":"forward"}}]},
+        {"id":"crossing","geometry":[[0.001953125,0],[0.0048828125,0],[0.0048828125,0.001953125]],"connectors":[{"connector_id":"X","at":0},{"connector_id":"Y","at":1}]},
+        {"id":"rail","geometry":[[0,0],[0.01171875,0]],"connectors":[{"connector_id":"A","at":0},{"connector_id":"Z","at":1}],"subtype":"rail"}
+      ],
+      "queries": [
+        ["A","D"],
+        ["B","D"],
+        ["A","E"],
+        ["D","A"],
+        ["A","X"],
+        ["X","Y"]
+      ]
+    },
+    "interior": {
+      "connectors": [
+        {"id":"A","geometry":[0,0]},
+        {"id":"B","geometry":[0.001953125,0]},
+        {"id":"J","geometry":[0.0009765625,0]},
+        {"id":"K","geometry":[0.0029296875,0]}
+      ],
+      "segments": [
+        {"id":"trunk","geometry":[[0,0],[0.0009765625,0],[0.001953125,0]],"connectors":[{"connector_id":"A","at":0},{"connector_id":"J","at":0.5},{"connector_id":"B","at":1}],"prohibited_transitions":[{"sequence":[{"connector_id":"J","segment_id":"branch"}],"final_heading":"backward","when":{"heading":"backward"}},{"sequence":[{"connector_id":"J","segment_id":"branch"}],"final_heading":"backward","between":[0,0.375],"when":{"heading":"forward"}}]},
+        {"id":"branch","geometry":[[0.0029296875,0],[0.0009765625,0]],"connectors":[{"connector_id":"K","at":0},{"connector_id":"J","at":1}],"access_restrictions":[{"access_type":"denied","when":{"heading":"forward"}}]},
+        {"id":"bypass","geometry":[[0.001953125,0],[0.0029296875,0]],"connectors":[{"connector_id":"B","at":0},{"connector_id":"K","at":1}],"access_restrictions":[{"access_type":"denied","when":{"heading":"backward"}}],"speed_limits":[{"max_speed":{"value":9,"unit":"km/h"}}]}
+      ],
+      "queries": [
+        ["A","K"],
+        ["B","K"]
+      ]
+    }
+  }
+}

@@ -1,0 +1,430 @@
+[
+  {
+    "file": "package.json",
+    "kind": "dependency",
+    "specifier": "parquet-wasm",
+    "section": "devDependencies",
+    "requirement": "0.7.2",
+    "count": 1,
+    "reason": "RO-IO-01 and RO-IO-02 independent Parquet reader for analysis qualification specs",
+    "introduced": "wave-2",
+    "owner": "vecports and vecwriters",
+    "removeWhen": "the GeoArrow and vector export suites use an equivalent independent release oracle without parquet-wasm"
+  },
+  {
+    "file": "package.json",
+    "kind": "dependency",
+    "specifier": "geotiff",
+    "section": "devDependencies",
+    "requirement": "2.1.3",
+    "count": 1,
+    "reason": "CG-IO-01 loaders.gl raster 5.0.3 optional peer for raster-window qualification",
+    "introduced": "wave-2",
+    "owner": "bandwindow",
+    "removeWhen": "raster-window qualification uses a published loaders.gl route that supplies its GeoTIFF decoder"
+  },
+  {
+    "file": "examples/deck/spatial-analysis-showcase/package.json",
+    "kind": "dependency",
+    "specifier": "geotiff",
+    "section": "dependencies",
+    "requirement": "^2.1.0",
+    "count": 1,
+    "reason": "RO-IO-07 changed the existing GeoTIFF dependency to match the loaders.gl raster 5.0.3 optional peer",
+    "introduced": "wave-2",
+    "owner": "cogcall",
+    "removeWhen": "the showcase COG reader uses a published loaders.gl route that supplies its GeoTIFF decoder"
+  },
+  {
+    "file": "modules/analysis/test/geospatial-analysis/geoarrow-ports/geoarrow-ports.node.spec.ts",
+    "kind": "import",
+    "specifier": "parquet-wasm/node",
+    "count": 1,
+    "reason": "RO-IO-01 independent reader for GeoArrow-to-Parquet qualification",
+    "introduced": "wave-2",
+    "owner": "vecports",
+    "removeWhen": "the GeoArrow port suite uses an equivalent independent release oracle without parquet-wasm"
+  },
+  {
+    "file": "modules/analysis/test/geospatial-analysis/geoparquet-file.node.spec.ts",
+    "kind": "import",
+    "specifier": "parquet-wasm/node",
+    "count": 1,
+    "reason": "RO-IO-07 existing independent Parquet fixture reader"
+  },
+  {
+    "file": "modules/analysis/test/geospatial-analysis/geoparquet-file.spec.ts",
+    "kind": "import",
+    "specifier": "parquet-wasm/esm",
+    "count": 1,
+    "reason": "RO-IO-07 existing independent Parquet fixture reader"
+  },
+  {
+    "file": "modules/analysis/test/geospatial-analysis/geoparquet-file.spec.ts",
+    "kind": "import",
+    "specifier": "parquet-wasm/esm/parquet_wasm_bg.wasm?url",
+    "count": 1,
+    "reason": "RO-IO-07 existing independent Parquet fixture reader asset"
+  },
+  {
+    "file": "modules/analysis/test/geospatial-analysis/vector-export/vector-export.node.spec.ts",
+    "kind": "import",
+    "specifier": "parquet-wasm/node",
+    "count": 1,
+    "reason": "RO-IO-02 independent Node vector export fixture reader",
+    "introduced": "wave-2",
+    "owner": "vecwriters",
+    "removeWhen": "the Node export suite uses an equivalent independent release oracle without parquet-wasm"
+  },
+  {
+    "file": "modules/analysis/test/geospatial-analysis/vector-export/vector-export.spec.ts",
+    "kind": "import",
+    "specifier": "parquet-wasm/esm",
+    "count": 1,
+    "reason": "RO-IO-02 independent browser vector export fixture reader",
+    "introduced": "wave-2",
+    "owner": "vecwriters",
+    "removeWhen": "the browser export suite uses an equivalent independent release oracle without parquet-wasm"
+  },
+  {
+    "file": "modules/analysis/test/geospatial-analysis/vector-export/vector-export.spec.ts",
+    "kind": "import",
+    "specifier": "parquet-wasm/esm/parquet_wasm_bg.wasm?url",
+    "count": 1,
+    "reason": "RO-IO-02 WASM asset for the independent browser vector export fixture reader",
+    "introduced": "wave-2",
+    "owner": "vecwriters",
+    "removeWhen": "the browser export suite uses an equivalent independent release oracle without parquet-wasm"
+  },
+  {
+    "file": "examples/deck/kepler-compute/package.json",
+    "kind": "dependency",
+    "specifier": "utif",
+    "section": "devDependencies",
+    "requirement": "3.1.0",
+    "count": 1,
+    "reason": "RO-IO-07 review existing TIFF comparison dependency"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/aggregation-category-filter.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/aggregation-stats.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/arc-line.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/ax-journey-baseline.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/cartogram-analysis.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/effects-shadow-map.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/flow-field-gpu.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/flow-field-style.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/flow-field.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/geojson-rounded-caps.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/geojson-vertical.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/globe-label-collision.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/globe-planar-release.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/globe-split-aggregates.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/globe-tiles.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/globe.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/h3.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/heatmap.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/icon-label-size-offset.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/icons.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/kriging-analysis.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/kriging-analysis.mjs",
+    "kind": "import",
+    "specifier": "utif",
+    "count": 1,
+    "reason": "RO-IO-07 review existing TIFF comparison reader"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/label-streamed.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/label-styles.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/layers.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/native-image-export.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/point-labels.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/published-analysis.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/published-analysis.mjs",
+    "kind": "import",
+    "specifier": "utif",
+    "count": 1,
+    "reason": "RO-IO-07 review existing TIFF comparison reader"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/smoke.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/styles.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/trip-markers.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/trips-grouped.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/trips.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/kepler-compute/scripts/views-overlays.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/spatial-analysis-showcase/scripts/check-datasets.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/spatial-analysis-showcase/scripts/check-missing-mask-browser.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/spatial-analysis-showcase/scripts/check-sampling-render-roles.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/spatial-analysis-showcase/scripts/check-sprint-scenes.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/spatial-analysis-showcase/scripts/check-street-density-polygons-browser.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "examples/deck/spatial-analysis-showcase/scripts/prepare-sentinel-display.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 pre-wave-2 display PNG preparation uses a transitive pngjs install pending a loaders.gl Node PNG path"
+  },
+  {
+    "file": "examples/deck/spatial-analysis-showcase/scripts/terrain-boundaries-reference.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "modules/kepler/test/curated/workflow-intermediate-provenance.node.spec.ts",
+    "kind": "require",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  },
+  {
+    "file": "modules/kepler/test/interpolation-geotiff.node.spec.ts",
+    "kind": "import",
+    "specifier": "utif",
+    "count": 1,
+    "reason": "RO-IO-07 review existing TIFF comparison reader"
+  },
+  {
+    "file": "website/scripts/prepare-display-rasters.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 pre-wave-2 display PNG preparation uses a transitive pngjs install pending a loaders.gl Node PNG path"
+  },
+  {
+    "file": "website/scripts/snapshot-workflow-intermediates.mjs",
+    "kind": "import",
+    "specifier": "pngjs",
+    "count": 1,
+    "reason": "RO-IO-07 review existing PNG screenshot and pixel checks"
+  }
+]

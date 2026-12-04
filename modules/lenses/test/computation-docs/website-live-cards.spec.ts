@@ -99,7 +99,11 @@ function mountFixture() {
   };
 }
 
-function dispatchPointer(surface: Element, type: 'pointerover' | 'pointerout', pointerType: string) {
+function dispatchPointer(
+  surface: Element,
+  type: 'pointerover' | 'pointerout',
+  pointerType: string
+) {
   surface.dispatchEvent(new PointerEvent(type, {bubbles: true, pointerType, isPrimary: true}));
 }
 
@@ -175,7 +179,7 @@ test.each(FIGURE_TOPICS)('%s matches the initial data from its full-size page', 
     }
     fixture.cardRoot.render(createElement(TopicCardFixture, {slug}));
     const getPoster = () => fixture.cardHost.querySelector('.topic-card__thumb-svg svg');
-    await expect.poll(getPoster).not.toBeNull();
+    await expect.poll(getPoster, {timeout: 8000}).not.toBeNull();
     const poster = getPoster()?.outerHTML;
 
     const slot = fixture.cardHost.querySelector('.topic-card-slot')!;
@@ -191,10 +195,11 @@ test.each(FIGURE_TOPICS)('%s matches the initial data from its full-size page', 
     if (slug === 'building-blocks') expectReadableCompactionLabels(live);
     if (polygonPaint) expect(polygonPaint.strokeWidth).toBe('2.5px');
     fixture.fullRoot.render(await getFullSizeFigure(slug));
-    const fullSelector =
-      slug === 'building-blocks' ? FIRST_FRAMES[slug].fullSvg : reference.svg;
+    const fullSelector = slug === 'building-blocks' ? FIRST_FRAMES[slug].fullSvg : reference.svg;
     const getFull = () => fixture.fullHost.querySelector<SVGSVGElement>(fullSelector);
-    await expect.poll(getFull).not.toBeNull();
+    // The full-size figure arrives through a lazy import; a cold module graph can exceed the
+    // default one second poll, as in the sweep that failed at 1.2 s while this run took 2 s.
+    await expect.poll(getFull, {timeout: 8000}).not.toBeNull();
     const full = getFull()!;
     expect(live.getAttribute('aria-label')).toContain(reference.description);
     if (slug === 'building-blocks') {
@@ -294,7 +299,9 @@ test('reduced motion, late completions, and unavailable figures keep the origina
     media.dispatchEvent(new Event('change'));
   };
   const nextPaint = () =>
-    new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    new Promise<void>(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    );
   try {
     fixture.cardRoot.render(createElement(TopicCardFigure, {load, poster: 'Original poster'}));
     await expect.poll(() => fixture.cardHost.textContent).toBe('Original poster');
@@ -317,7 +324,9 @@ test('reduced motion, late completions, and unavailable figures keep the origina
       await nextPaint();
     }
     changeMotion(false);
-    await expect.poll(() => fixture.cardHost.querySelector('.topic-card__figure svg')).not.toBeNull();
+    await expect
+      .poll(() => fixture.cardHost.querySelector('.topic-card__figure svg'))
+      .not.toBeNull();
     changeMotion(true);
     await expect.poll(() => fixture.cardHost.textContent).toBe('Original poster');
   } finally {

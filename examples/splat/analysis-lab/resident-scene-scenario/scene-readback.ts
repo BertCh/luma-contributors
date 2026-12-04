@@ -41,33 +41,35 @@ export function addSceneReadback(
   const buffer = graph.device.createBuffer({id: 'scene-final-report', byteLength, usage});
   try {
     const destination = graph.importBuffer({id: buffer.id, byteLength, usage}, buffer);
-    graph.add(createGPUCopyCommandNode<void>({
-      id: 'scene-pack-final-report',
-      resources: [
-        ...entries.map(([, source]) => ({buffer: source, usage: 'copy-source' as const})),
-        {buffer: destination, usage: 'copy-destination'}
-      ],
-      workload: {
-        operation: 'resident-scene-scenario',
-        commandCount: entries.length,
-        maximumInvocationCount: 0,
-        readByteLength: byteLength,
-        writeByteLength: byteLength
-      },
-      compile: () => ({
-        encode: ({commandEncoder, getBuffer}) => {
-          for (const [index, [, source]] of entries.entries()) {
-            commandEncoder.copyBufferToBuffer({
-              sourceBuffer: getBuffer(source),
-              sourceOffset: source.byteOffset,
-              destinationBuffer: getBuffer(destination),
-              destinationOffset: words[index].byteOffset,
-              size: WORD_BYTE_LENGTH
-            });
+    graph.add(
+      createGPUCopyCommandNode<void>({
+        id: 'scene-pack-final-report',
+        resources: [
+          ...entries.map(([, source]) => ({buffer: source, usage: 'copy-source' as const})),
+          {buffer: destination, usage: 'copy-destination'}
+        ],
+        workload: {
+          operation: 'resident-scene-scenario',
+          commandCount: entries.length,
+          maximumInvocationCount: 0,
+          readByteLength: byteLength,
+          writeByteLength: byteLength
+        },
+        compile: () => ({
+          encode: ({commandEncoder, getBuffer}) => {
+            for (const [index, [, source]] of entries.entries()) {
+              commandEncoder.copyBufferToBuffer({
+                sourceBuffer: getBuffer(source),
+                sourceOffset: source.byteOffset,
+                destinationBuffer: getBuffer(destination),
+                destinationOffset: words[index].byteOffset,
+                size: WORD_BYTE_LENGTH
+              });
+            }
           }
-        }
+        })
       })
-    }));
+    );
   } catch (error) {
     buffer.destroy();
     throw error;
@@ -77,10 +79,14 @@ export function addSceneReadback(
     async read(): Promise<ResidentSceneReadback> {
       const bytes = await buffer.readAsync(0, byteLength);
       const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-      const values = Object.fromEntries(words.map(({name, byteOffset, format}) => [
-        name,
-        format === 'float32' ? view.getFloat32(byteOffset, true) : view.getUint32(byteOffset, true)
-      ]));
+      const values = Object.fromEntries(
+        words.map(({name, byteOffset, format}) => [
+          name,
+          format === 'float32'
+            ? view.getFloat32(byteOffset, true)
+            : view.getUint32(byteOffset, true)
+        ])
+      );
       return {transfer: {phase: 'after-analysis', byteLength, words}, values};
     },
     destroy: () => buffer.destroy()

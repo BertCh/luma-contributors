@@ -103,9 +103,21 @@ it('uses the source centre and ordered sigma endpoints for every shortest axis a
     encodeTripletOnCPU(centre, scales, rotation, mask !== 0)
   );
   expectClose(encoded[0].points.flat(), [3, -2, 5, 4.2, -0.4, 5, 2.2, -1.4, 5]);
-  expect(encoded[1].points).toEqual([[0, 1, 2], [0, 1, 5], [2, 1, 2]]);
-  expect(encoded[2].points).toEqual([[1, 2, 3], [1, 2, 7], [3, 2, 3]]);
-  expect(encoded[3].points).toEqual([[-1, 0, 2], [-1, 1, 2], [-1, 0, 4]]);
+  expect(encoded[1].points).toEqual([
+    [0, 1, 2],
+    [0, 1, 5],
+    [2, 1, 2]
+  ]);
+  expect(encoded[2].points).toEqual([
+    [1, 2, 3],
+    [1, 2, 7],
+    [3, 2, 3]
+  ]);
+  expect(encoded[3].points).toEqual([
+    [-1, 0, 2],
+    [-1, 1, 2],
+    [-1, 0, 4]
+  ]);
   expect(encoded.map(row => row.validity)).toEqual([1, 1, 1, 1, 0, 0, 0, 1]);
   expect(encoded.map(row => row.invalid)).toEqual([0, 0, 0, 0, 0, 1, 1, 0]);
   const restored = reconstructTripletOnCPU(encoded[0].points);
@@ -121,15 +133,15 @@ it('transforms covariance and winding under rigid motion and reflection', () => 
     [0, 0, 0, 2.08, 1.44, 2.92],
     [2.08, -1.44, 0, 2.92, 0, 0]
   ];
-  const expectedCentres = [[1, 9, 0], [-1, -2, 5]];
+  const expectedCentres = [
+    [1, 9, 0],
+    [-1, -2, 5]
+  ];
   for (const [index, {linear, translation, expectedNormal}] of ORTHOGONAL_CASES.entries()) {
     const result = reconstructTripletOnCPU(deformTriplet(points, linear, translation));
     expect(result.validity).toBe(1);
     expectClose(result.covariance, expectedCovariance[index]);
-    expectClose(
-      result.covariance,
-      transformOrthogonalCovarianceOnCPU(SOURCE_COVARIANCE, linear)
-    );
+    expectClose(result.covariance, transformOrthogonalCovarianceOnCPU(SOURCE_COVARIANCE, linear));
     expectClose(result.normal, expectedNormal);
     expect(result.centre).toEqual(expectedCentres[index]);
   }
@@ -147,7 +159,10 @@ it('uses the perpendicular part of the second edge under GASP shear', () => {
   // The tilted case projects (2, 3, -2) to (1, 2, -3), exercising all covariance lanes.
   const tilted = reconstructTripletOnCPU(TILTED_SHEARED_POINTS);
   expect(tilted.covariance).toEqual([2, 3, -2, 5, -5, 10]);
-  expectClose(tilted.normal, [-5, 4, 1].map(component => component / Math.sqrt(42)));
+  expectClose(
+    tilted.normal,
+    [-5, 4, 1].map(component => component / Math.sqrt(42))
+  );
 });
 
 it('withholds packed covariances with negative or lost variances', () => {
@@ -159,8 +174,9 @@ it('withholds packed covariances with negative or lost variances', () => {
   const tiltedCross = 63 / 64;
   expect(tiltedDiagonal * (1 + 2 * offset) - (1 + offset) ** 2).toBeGreaterThan(0);
   expect(tiltedDiagonal ** 2 - tiltedCross ** 2).toBeGreaterThan(0);
-  expect((tiltedDiagonal - tiltedCross) *
-    ((tiltedDiagonal + tiltedCross) * (1 + 2 * offset) - 2 * (1 + offset) ** 2)
+  expect(
+    (tiltedDiagonal - tiltedCross) *
+      ((tiltedDiagonal + tiltedCross) * (1 + 2 * offset) - 2 * (1 + offset) ** 2)
   ).toBe(-(2 ** -30));
   for (const points of [INDEFINITE_XY_POINTS, INDEFINITE_TILTED_POINTS, ROUNDED_RANK_ONE_POINTS]) {
     expect(reconstructTripletOnCPU(points)).toMatchObject({
@@ -194,12 +210,24 @@ it('applies the inclusive upper edge limit to the rounded float32 difference', (
     degenerate: 0,
     covariance: [2 ** 126, 0, 0, 1, 0, 0]
   });
-  const aboveLimit: Triplet = [[0, 0, 0], [2 ** 63 + 2 ** 40, 0, 0], [0, 1, 0]];
-  expect(reconstructTripletOnCPU(aboveLimit)).toMatchObject({validity: 0, invalid: 1, degenerate: 0});
+  const aboveLimit: Triplet = [
+    [0, 0, 0],
+    [2 ** 63 + 2 ** 40, 0, 0],
+    [0, 1, 0]
+  ];
+  expect(reconstructTripletOnCPU(aboveLimit)).toMatchObject({
+    validity: 0,
+    invalid: 1,
+    degenerate: 0
+  });
 });
 
 it('distinguishes collapse and near-collinearity from invalid or skipped rows at different scales', () => {
-  const coincident: Triplet = [[2, 3, 4], [2, 3, 4], [2, 4, 4]];
+  const coincident: Triplet = [
+    [2, 3, 4],
+    [2, 3, 4],
+    [2, 4, 4]
+  ];
   const rows = [
     reconstructTripletOnCPU(COLLAPSED_POINTS),
     reconstructTripletOnCPU(coincident),
@@ -234,13 +262,17 @@ it('refuses malformed encoder ports, counts, context, status and overlapping buf
     const wrongPositionFormat = view('uint32', 2) as unknown as typeof scene.positions;
     expect(
       () => new GPUSplatToTriplet({...props, scene: {...scene, positions: wrongPositionFormat}})
-    ).toThrow(expect.objectContaining({
-      message: expect.stringMatching(/^triplet-encode scene\.positions must be packed.*float32x3/),
-      id: 'triplet-encode',
-      contributor: 'GPUSplatToTriplet',
-      path: 'scene.positions',
-      code: 'VIEW_FORMAT'
-    }));
+    ).toThrow(
+      expect.objectContaining({
+        message: expect.stringMatching(
+          /^triplet-encode scene\.positions must be packed.*float32x3/
+        ),
+        id: 'triplet-encode',
+        contributor: 'GPUSplatToTriplet',
+        path: 'scene.positions',
+        code: 'VIEW_FORMAT'
+      })
+    );
     expect(
       () => new GPUSplatToTriplet(makeEncoderProps(fixture, GPU_SPLAT_TRIPLET_MAXIMUM_ROWS + 1))
     ).toThrow(/^triplet-encode scene\.positions\.length must be an integer in \[0, 3728270\]/);
@@ -251,8 +283,9 @@ it('refuses malformed encoder ports, counts, context, status and overlapping buf
       sourceIds: view('uint32', 1),
       mask: view('uint32', 1)
     })) {
-      expect(() => new GPUSplatToTriplet({...props, scene: {...scene, [field]: replacement}}))
-        .toThrow(new RegExp(`^triplet-encode scene\\.${field} must have 2 rows`));
+      expect(
+        () => new GPUSplatToTriplet({...props, scene: {...scene, [field]: replacement}})
+      ).toThrow(new RegExp(`^triplet-encode scene\\.${field} must have 2 rows`));
     }
     for (const [field, replacement, rows] of [
       ['positions', view('float32x3', 5), 6],
@@ -260,27 +293,41 @@ it('refuses malformed encoder ports, counts, context, status and overlapping buf
       ['sourceIds', view('uint32', 1), 2],
       ['validity', view('uint32', 1), 2]
     ] as const) {
-      expect(() => new GPUSplatToTriplet({...props, output: {...output, [field]: replacement}}))
-        .toThrow(new RegExp(`^triplet-encode output\\.${field} must have ${rows} rows`));
+      expect(
+        () => new GPUSplatToTriplet({...props, output: {...output, [field]: replacement}})
+      ).toThrow(new RegExp(`^triplet-encode output\\.${field} must have ${rows} rows`));
     }
-    expect(() => new GPUSplatToTriplet({...props, output: {...output, status: undefined as never}}))
-      .toThrow(/^triplet-encode output\.status must be given as an object/);
     expect(
-      () => new GPUSplatToTriplet({...props, output: {...output, status: {invalidCount: view('uint32', 2)}}})
+      () => new GPUSplatToTriplet({...props, output: {...output, status: undefined as never}})
+    ).toThrow(/^triplet-encode output\.status must be given as an object/);
+    expect(
+      () =>
+        new GPUSplatToTriplet({
+          ...props,
+          output: {...output, status: {invalidCount: view('uint32', 2)}}
+        })
     ).toThrow(/^triplet-encode output\.status\.invalidCount must have 1 rows/);
     const unsupported = Object.defineProperty({...output.status}, 'complete', {
       value: view('uint32', 1)
     });
-    expect(() => new GPUSplatToTriplet({...props, output: {...output, status: unsupported}}))
-      .toThrow(/^triplet-encode output\.status\.complete is unsupported; accepted fields are invalidCount/);
-    expect(() => new GPUSplatToTriplet({...props, output: {...output, sourceIds: scene.sourceIds}}))
-      .toThrow(/^triplet-encode .*output\.sourceIds conflicts with scene\.sourceIds/);
-    expect(() => new GPUSplatToTriplet({...props, output: {...output, sourceIds: output.materialIds}}))
-      .toThrow(/^triplet-encode .*output\.sourceIds conflicts with output\.materialIds/);
-    expect(() => new GPUSplatToTriplet({
-      ...props,
-      spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}
-    })).toThrow(/^triplet-encode does not support longitude-latitude coordinates/);
+    expect(
+      () => new GPUSplatToTriplet({...props, output: {...output, status: unsupported}})
+    ).toThrow(
+      /^triplet-encode output\.status\.complete is unsupported; accepted fields are invalidCount/
+    );
+    expect(
+      () => new GPUSplatToTriplet({...props, output: {...output, sourceIds: scene.sourceIds}})
+    ).toThrow(/^triplet-encode .*output\.sourceIds conflicts with scene\.sourceIds/);
+    expect(
+      () => new GPUSplatToTriplet({...props, output: {...output, sourceIds: output.materialIds}})
+    ).toThrow(/^triplet-encode .*output\.sourceIds conflicts with output\.materialIds/);
+    expect(
+      () =>
+        new GPUSplatToTriplet({
+          ...props,
+          spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}
+        })
+    ).toThrow(/^triplet-encode does not support longitude-latitude coordinates/);
   } finally {
     fixture.destroy();
   }
@@ -300,14 +347,19 @@ it('refuses malformed decoder ports, counts, context, status and overlapping buf
     );
     const wrongSourceFormat = view('float32', 2) as unknown as typeof triplets.sourceIds;
     expect(
-      () => new GPUSplatFromTriplet({...props, triplets: {...triplets, sourceIds: wrongSourceFormat}})
-    ).toThrow(expect.objectContaining({
-      message: expect.stringMatching(/^triplet-decode triplets\.sourceIds must be packed.*uint32/),
-      id: 'triplet-decode',
-      contributor: 'GPUSplatFromTriplet',
-      path: 'triplets.sourceIds',
-      code: 'VIEW_FORMAT'
-    }));
+      () =>
+        new GPUSplatFromTriplet({...props, triplets: {...triplets, sourceIds: wrongSourceFormat}})
+    ).toThrow(
+      expect.objectContaining({
+        message: expect.stringMatching(
+          /^triplet-decode triplets\.sourceIds must be packed.*uint32/
+        ),
+        id: 'triplet-decode',
+        contributor: 'GPUSplatFromTriplet',
+        path: 'triplets.sourceIds',
+        code: 'VIEW_FORMAT'
+      })
+    );
     expect(
       () => new GPUSplatFromTriplet(makeDecoderProps(fixture, GPU_SPLAT_TRIPLET_MAXIMUM_ROWS + 1))
     ).toThrow(/^triplet-decode triplets\.sourceIds\.length must be an integer in \[0, 3728270\]/);
@@ -316,8 +368,9 @@ it('refuses malformed decoder ports, counts, context, status and overlapping buf
       ['materialIds', view('uint32', 1), 2],
       ['mask', view('uint32', 1), 2]
     ] as const) {
-      expect(() => new GPUSplatFromTriplet({...props, triplets: {...triplets, [field]: replacement}}))
-        .toThrow(new RegExp(`^triplet-decode triplets\\.${field} must have ${rows} rows`));
+      expect(
+        () => new GPUSplatFromTriplet({...props, triplets: {...triplets, [field]: replacement}})
+      ).toThrow(new RegExp(`^triplet-decode triplets\\.${field} must have ${rows} rows`));
     }
     for (const [field, replacement, rows] of [
       ['positions', view('float32x3', 1), 2],
@@ -328,35 +381,46 @@ it('refuses malformed decoder ports, counts, context, status and overlapping buf
       ['validity', view('uint32', 1), 2],
       ['degenerate', view('uint32', 1), 2]
     ] as const) {
-      expect(() => new GPUSplatFromTriplet({...props, output: {...output, [field]: replacement}}))
-        .toThrow(new RegExp(`^triplet-decode output\\.${field} must have ${rows} rows`));
+      expect(
+        () => new GPUSplatFromTriplet({...props, output: {...output, [field]: replacement}})
+      ).toThrow(new RegExp(`^triplet-decode output\\.${field} must have ${rows} rows`));
     }
-    expect(() => new GPUSplatFromTriplet({...props, output: {...output, status: undefined as never}}))
-      .toThrow(/^triplet-decode output\.status must be given as an object/);
+    expect(
+      () => new GPUSplatFromTriplet({...props, output: {...output, status: undefined as never}})
+    ).toThrow(/^triplet-decode output\.status must be given as an object/);
     for (const field of ['invalidCount', 'unresolvedCount'] as const) {
       const status = {...output.status, [field]: view('uint32', 2)};
-      expect(() => new GPUSplatFromTriplet({...props, output: {...output, status}}))
-        .toThrow(new RegExp(`^triplet-decode output\\.status\\.${field} must have 1 rows`));
+      expect(() => new GPUSplatFromTriplet({...props, output: {...output, status}})).toThrow(
+        new RegExp(`^triplet-decode output\\.status\\.${field} must have 1 rows`)
+      );
     }
     const unsupported = {...output.status};
     Object.setPrototypeOf(unsupported, {complete: view('uint32', 1)});
     expect(
       () => new GPUSplatFromTriplet({...props, output: {...output, status: unsupported}})
     ).toThrow(/^triplet-decode output\.status\.complete is unsupported/);
-    expect(() => new GPUSplatFromTriplet({...props, output: {...output, materialIds: triplets.materialIds}}))
-      .toThrow(/^triplet-decode .*output\.materialIds conflicts with triplets\.materialIds/);
-    expect(() => new GPUSplatFromTriplet({...props, output: {...output, degenerate: output.validity}}))
-      .toThrow(/^triplet-decode .*output\.degenerate conflicts with output\.validity/);
-    expect(() => new GPUSplatFromTriplet({
-      ...props,
-      spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}
-    })).toThrow(/^triplet-decode does not support longitude-latitude coordinates/);
+    expect(
+      () =>
+        new GPUSplatFromTriplet({...props, output: {...output, materialIds: triplets.materialIds}})
+    ).toThrow(/^triplet-decode .*output\.materialIds conflicts with triplets\.materialIds/);
+    expect(
+      () => new GPUSplatFromTriplet({...props, output: {...output, degenerate: output.validity}})
+    ).toThrow(/^triplet-decode .*output\.degenerate conflicts with output\.validity/);
+    expect(
+      () =>
+        new GPUSplatFromTriplet({
+          ...props,
+          spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}
+        })
+    ).toThrow(/^triplet-decode does not support longitude-latitude coordinates/);
   } finally {
     fixture.destroy();
   }
 });
 
-it.each([0, 2, 257])('snapshots nested ports and audits the declared kernels for %i rows', rowCount => {
+it.each([
+  0, 2, 257
+])('snapshots nested ports and audits the declared kernels for %i rows', rowCount => {
   const fixture = makeSplatTransformNodeFixture();
   try {
     const encodeProps = makeEncoderProps(fixture, rowCount);

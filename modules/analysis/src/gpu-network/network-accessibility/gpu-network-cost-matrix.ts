@@ -259,6 +259,7 @@ export class GPUNetworkCostMatrix implements GPUCommandNodeProducer {
       targetNodes: props.targetNodes,
       direction: props.direction ?? 'start-to-target',
       converged: props.output.status?.converged,
+      iterationLimitReached: props.output.status?.iterationLimitReached,
       sourceComplete: props.output.status?.sourceComplete,
       costLimit: props.costLimit
     });

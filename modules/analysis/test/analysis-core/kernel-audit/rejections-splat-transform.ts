@@ -25,14 +25,16 @@ export const SPLAT_TRANSFORM_REJECTIONS: readonly KernelAuditRejection[] = [
     name: 'one row above the portable row cap',
     kind: 'binding',
     limit: GPU_SPLAT_TRIPLET_MAXIMUM_ROWS,
-    rejects: /^Error: gpu-splat-to-triplet scene\.positions\.length must be an integer in \[0, 3728270\]$/
+    rejects:
+      /^Error: gpu-splat-to-triplet scene\.positions\.length must be an integer in \[0, 3728270\]$/
   },
   {
     exportName: 'GPUSplatFromTriplet',
     name: 'one row above the portable row cap',
     kind: 'binding',
     limit: GPU_SPLAT_TRIPLET_MAXIMUM_ROWS,
-    rejects: /^Error: gpu-splat-from-triplet triplets\.sourceIds\.length must be an integer in \[0, 3728270\]$/
+    rejects:
+      /^Error: gpu-splat-from-triplet triplets\.sourceIds\.length must be an integer in \[0, 3728270\]$/
   },
   {
     exportName: 'GPUSplatSelection',

@@ -129,8 +129,7 @@ export class GPUNestedEmptySpaceSkipTraversal implements GPUCommandNodeProducer 
     validateRequirement(id, captured.input != null, 'input must supply dimensions and bricks');
     validateRequirement(id, captured.output != null, 'output must supply hits');
     // Structural typing allows a composed producer port to retain loss evidence in its status.
-    const source: GPUNestedEmptySpaceSkipTraversalInput & {status?: unknown} =
-      captured.input;
+    const source: GPUNestedEmptySpaceSkipTraversalInput & {status?: unknown} = captured.input;
     const {status, ...input} = captureConstructionFields(source, [
       'dimensions',
       'bricks',

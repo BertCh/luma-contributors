@@ -6,11 +6,20 @@ import {Buffer} from '@luma.gl/core';
 import {
   addViewshedCoverageMasksRecipe,
   addMeanRadiantTemperatureRecipe,
+  addUrbanSunJourneyRecipe,
+  addUrbanSurfaceRecipe,
   getGPUTerrainSurfaceRunoffFaceCount,
+  GPU_FORCING_SCHEDULE_MAXIMUM_KNOT_COUNT,
+  GPU_FORCING_SCHEDULE_MAXIMUM_VALUE_COUNT,
+  GPU_FORCING_SCHEDULE_PARAMETER_LENGTH,
+  GPU_TERRAIN_RUNOFF_ENSEMBLE_MAXIMUM_WORLD_COUNT,
+  GPUTerrainRunoffEnsemble,
   GPU_MEAN_RADIANT_TEMPERATURE_PARAMETER_LENGTH,
   GPU_SOLAR_IRRADIANCE_PARAMETER_LENGTH,
   GPU_SOLAR_SHADOW_MASK_PARAMETER_LENGTH,
   GPU_TERRAIN_CAST_SHADOW_PARAMETER_LENGTH,
+  GPU_TERRAIN_DEM_DIFFERENCE_MAXIMUM_CELL_COUNT,
+  GPU_TERRAIN_DEM_DIFFERENCE_PARAMETER_LENGTH,
   GPU_RASTER_INFILTRATION_MAXIMUM_CELL_COUNT,
   GPU_RASTER_INFILTRATION_MAXIMUM_ITERATIONS,
   GPU_RASTER_INFILTRATION_PARAMETER_LENGTH,
@@ -48,6 +57,7 @@ import {
   GPU_VIRTUAL_DEPTH_CAMERA_PARAMETER_LENGTH,
   GPU_TERRAIN_ADAPTIVE_MESH_MAXIMUM_GRID_SIZE,
   GPU_TERRAIN_ADAPTIVE_MESH_PARAMETER_LENGTH,
+  GPUForcingSchedule,
   GPUMeanRadiantTemperature,
   GPURasterInfiltration,
   GPURasterInundationRecord,
@@ -60,6 +70,7 @@ import {
   GPUTerrainDepressionHierarchy,
   GPUTerrainCatchmentSummary,
   GPUTerrainDEMCoregistration,
+  GPUTerrainDEMDifference,
   GPUTerrainHydraulicErosion,
   GPUTerrainNoisePropagation,
   GPUTerrainRadioCoverage,
@@ -87,9 +98,20 @@ import {
   makeRunoffLevelFixture,
   type RunoffTestAllocate
 } from '../../gpu-terrain/runoff-scenario-evaluator/runoff-scenario-fixture';
+import {prepareRunoffEnsembleParameters} from '../../../src/gpu-terrain/surface-runoff/scenario-evaluator/scenario-ensemble/runoff-ensemble-kernels';
+import {
+  createRunoffSummary,
+  createRunoffTerrain,
+  createShallowWaterWorld,
+  FIXTURE_GRID,
+  packRunoffWorldSettings,
+  WORLD_FIXTURES,
+  type RunoffEnsembleTestAllocate
+} from '../../gpu-terrain/runoff-scenario-ensemble/runoff-ensemble-fixture';
 import {getRockfallCommandNodes} from '../../../src/gpu-terrain/rockfall-ensemble/terrain-rockfall-ensemble-nodes';
 import {ROCKFALL_PARAMETER_PREFIX} from '../../../src/gpu-terrain/rockfall-ensemble/terrain-rockfall-ensemble-parameters';
 import {makeGPURasterBand, makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid';
+import {GPU_POLYGON_RASTERIZATION_PARAMETER_LENGTH} from '../../../src/raster-analysis/polygon-rasterization/index';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
 import type {GPUMeanRadiantTemperatureRecipeProps} from '../../../src/gpu-terrain/index';
 
@@ -371,6 +393,90 @@ export const COVERAGE_TERRAIN_CASES: KernelAuditCase[] = [
             temperature: view('float32', cellCount),
             validity: view('uint32', cellCount),
             status: {approximation: view('uint32', 1)}
+          }
+        });
+      }
+    })
+  ),
+  {
+    exportName: 'addUrbanSunJourneyRecipe',
+    name: '96 daylight intervals with both surface status inputs',
+    build: ({graph, view}) => {
+      const grid = makeGPURasterMetadata({width: 8, height: 8, cellSize: 1, rowDirection: 'south'});
+      const cellCount = grid.width * grid.height;
+      addUrbanSunJourneyRecipe(graph, {
+        surface: {
+          grid,
+          band: {
+            id: 'urban-exposure-elevation',
+            format: 'float32',
+            storage: {kind: 'buffer', values: view('float32', cellCount)},
+            validity: view('uint32', cellCount)
+          },
+          status: {complete: view('uint32', 1), candidateOverflow: view('uint32', 1)}
+        },
+        steps: Array.from({length: 96}, () => ({
+          azimuthDegrees: 90,
+          altitudeDegrees: 30,
+          durationHours: 0.25,
+          directNormalIrradiance: 500
+        })),
+        output: {
+          firstSunVisibility: view('float32', cellCount),
+          skyViewFactor: view('float32', cellCount),
+          irradianceSkyViewFactor: view('float32', cellCount),
+          sunHours: view('float32', cellCount),
+          shadowHours: view('float32', cellCount),
+          insolation: view('float32', cellCount),
+          validity: view('uint32', cellCount)
+        }
+      });
+    }
+  },
+  ...(['canopy', 'crossings'] as const).map(
+    (limit): KernelAuditCase => ({
+      exportName: 'addUrbanSurfaceRecipe',
+      name:
+        limit === 'canopy'
+          ? 'binding-limited canopy pairs with both raster masks'
+          : 'binding-limited maximum footprint crossings',
+      build: ({graph, view, maximumRows}) => {
+        const withCanopy = limit === 'canopy';
+        const width = withCanopy ? 4096 : 8;
+        const height = withCanopy ? Math.floor(maximumRows(8) / width) : 8;
+        const grid = makeGPURasterMetadata({width, height, cellSize: 1, rowDirection: 'south'});
+        const cellCount = width * height;
+        const elevation = makeGPURasterBand(view('float32', cellCount), grid, {
+          validity: view('uint32', cellCount)
+        });
+        const canopyHeight = withCanopy
+          ? makeGPURasterBand(view('sint32', cellCount), grid, {
+              validity: view('uint32', cellCount),
+              noDataValue: 32767,
+              scale: 0.5
+            })
+          : undefined;
+        addUrbanSurfaceRecipe(graph, {
+          grid,
+          elevation,
+          canopyHeight,
+          footprints: {
+            polygons: {
+              positions: view('float32x2', 5),
+              featureOffsets: view('uint32', 2),
+              polygonOffsets: view('uint32', 2),
+              ringOffsets: view('uint32', 2)
+            },
+            heights: view('float32', 1),
+            mask: view('uint32', 1),
+            heightReference: withCanopy ? 'absolute' : 'ground',
+            parameters: view('float32', GPU_POLYGON_RASTERIZATION_PARAMETER_LENGTH),
+            crossingCapacity: withCanopy ? 64 : maximumRows(4)
+          },
+          output: {
+            values: view('float32', cellCount),
+            validity: view('uint32', cellCount),
+            status: {complete: view('uint32', 1), candidateOverflow: view('uint32', 1)}
           }
         });
       }
@@ -770,6 +876,78 @@ export const COVERAGE_TERRAIN_CASES: KernelAuditCase[] = [
       }
     })
   ),
+  ...(
+    [
+      {
+        name: 'linear gridded stack at both input limits',
+        layout: 'gridded',
+        interpolation: 'linear',
+        knotCount: GPU_FORCING_SCHEDULE_MAXIMUM_KNOT_COUNT,
+        cellCount:
+          GPU_FORCING_SCHEDULE_MAXIMUM_VALUE_COUNT / GPU_FORCING_SCHEDULE_MAXIMUM_KNOT_COUNT
+      },
+      {
+        name: 'single hold knot at the output plane limit',
+        layout: 'scalar',
+        interpolation: 'hold',
+        knotCount: 1,
+        cellCount: GPU_FORCING_SCHEDULE_MAXIMUM_VALUE_COUNT
+      },
+      {
+        name: 'timestamps above the maximum knot count',
+        layout: 'scalar',
+        interpolation: 'hold',
+        knotCount: GPU_FORCING_SCHEDULE_MAXIMUM_KNOT_COUNT + 1,
+        cellCount: 1
+      },
+      {
+        name: 'gridded stack above the maximum value count',
+        layout: 'gridded',
+        interpolation: 'linear',
+        knotCount: 3,
+        cellCount: (GPU_FORCING_SCHEDULE_MAXIMUM_VALUE_COUNT + 1) / 3
+      },
+      {
+        name: 'grid above the maximum output cell count',
+        layout: 'scalar',
+        interpolation: 'hold',
+        knotCount: 1,
+        cellCount: GPU_FORCING_SCHEDULE_MAXIMUM_VALUE_COUNT + 1
+      }
+    ] as const
+  ).map(
+    ({name, layout, interpolation, knotCount, cellCount}): KernelAuditCase => ({
+      exportName: 'GPUForcingSchedule',
+      name,
+      build: ({construct, graph, view}) => {
+        const valueCount = knotCount * (layout === 'scalar' ? 1 : cellCount);
+        graph.add(
+          construct(GPUForcingSchedule, {
+            grid: makeGrid(cellCount),
+            temporalContext: {
+              encoding: 'float32-relative',
+              epoch: 0n,
+              unit: 'second',
+              axis: {kind: 'irregular'}
+            },
+            unit: 'm/s',
+            layout,
+            interpolation,
+            timestamps: view('float32', knotCount),
+            values: view('float32', valueCount),
+            validity: layout === 'gridded' ? view('uint32', valueCount) : undefined,
+            parameters: view('float32', GPU_FORCING_SCHEDULE_PARAMETER_LENGTH),
+            output: {
+              values: view('float32', cellCount),
+              validity: view('uint32', cellCount),
+              elapsedTime: view('float32', 1),
+              status: {complete: view('uint32', 1), invalidCount: view('uint32', 1)}
+            }
+          })
+        );
+      }
+    })
+  ),
   {
     exportName: 'GPURasterInundationRecord',
     name: 'core binding-limited grid with calibrated masked bands and persistent reset',
@@ -920,8 +1098,14 @@ export const COVERAGE_TERRAIN_CASES: KernelAuditCase[] = [
   ...[
     {name: 'maximum thin grid and masked velocity steps', route: 'velocity'},
     {name: 'maximum thin grid and masked discharge steps', route: 'faceDischarge'},
-    {name: 'maximum thin grid with sources before advection', sourceOrder: 'before-advection' as const},
-    {name: 'maximum thin grid with sources after advection', sourceOrder: 'after-advection' as const},
+    {
+      name: 'maximum thin grid with sources before advection',
+      sourceOrder: 'before-advection' as const
+    },
+    {
+      name: 'maximum thin grid with sources after advection',
+      sourceOrder: 'after-advection' as const
+    },
     {name: 'grid above the maximum cell count', extraCells: 1},
     {name: 'step count above the maximum', extraSteps: 1}
   ].map(
@@ -1229,36 +1413,38 @@ export const COVERAGE_TERRAIN_CASES: KernelAuditCase[] = [
       );
     }
   },
-  ...([
-    {
-      name: 'multilevel runoff with maximum pilot and production paths',
-      method: 'multilevel',
-      pilotCount: 8,
-      productionCount: 8,
-      steps: [1]
-    },
-    {
-      name: 'control-variate runoff with maximum observations',
-      method: 'control-variate',
-      pilotCount: 4,
-      productionCount: 2,
-      steps: [1, 2, 3, 4]
-    },
-    {
-      name: 'runoff observations above the maximum',
-      method: 'multilevel',
-      pilotCount: 2,
-      productionCount: 2,
-      steps: [1, 2, 3, 4, 5]
-    },
-    {
-      name: 'runoff production capacity above the maximum',
-      method: 'multilevel',
-      pilotCount: 8,
-      productionCount: 9,
-      steps: [1]
-    }
-  ] as const).map(
+  ...(
+    [
+      {
+        name: 'multilevel runoff with maximum pilot and production paths',
+        method: 'multilevel',
+        pilotCount: 8,
+        productionCount: 8,
+        steps: [1]
+      },
+      {
+        name: 'control-variate runoff with maximum observations',
+        method: 'control-variate',
+        pilotCount: 4,
+        productionCount: 2,
+        steps: [1, 2, 3, 4]
+      },
+      {
+        name: 'runoff observations above the maximum',
+        method: 'multilevel',
+        pilotCount: 2,
+        productionCount: 2,
+        steps: [1, 2, 3, 4, 5]
+      },
+      {
+        name: 'runoff production capacity above the maximum',
+        method: 'multilevel',
+        pilotCount: 8,
+        productionCount: 9,
+        steps: [1]
+      }
+    ] as const
+  ).map(
     ({name, method, pilotCount, productionCount, steps}): KernelAuditCase => ({
       exportName: 'GPUTerrainRunoffMultilevelMonteCarlo',
       name,
@@ -1295,7 +1481,9 @@ export const COVERAGE_TERRAIN_CASES: KernelAuditCase[] = [
         fine
       });
       if (atLimit.estimatedCommandNodeCount !== 32_768) {
-        throw new Error(`Expected the shared command limit, got ${atLimit.estimatedCommandNodeCount}`);
+        throw new Error(
+          `Expected the shared command limit, got ${atLimit.estimatedCommandNodeCount}`
+        );
       }
       context.construct(GPUTerrainRunoffMultilevelMonteCarlo, {
         ...props,
@@ -1310,6 +1498,64 @@ export const COVERAGE_TERRAIN_CASES: KernelAuditCase[] = [
       });
     }
   },
+  ...[false, true].map(
+    (aboveWorldLimit): KernelAuditCase => ({
+      exportName: 'GPUTerrainRunoffEnsemble',
+      name: aboveWorldLimit
+        ? 'runoff worlds above the maximum'
+        : 'adaptive shallow-water worlds with all native and fold outputs',
+      build: context => {
+        const {graph} = context;
+        const allocate: RunoffEnsembleTestAllocate = (name, format, length) =>
+          graph.createDataView(
+            graph.importBuffer({
+              id: name,
+              usage: Buffer.STORAGE,
+              byteLength: length * (format === 'float32x2' ? 8 : 4)
+            }),
+            {format, length}
+          );
+        const worlds = WORLD_FIXTURES.map((fixture, index) =>
+          createShallowWaterWorld(allocate, FIXTURE_GRID, `audit-world-${index}`, fixture)
+        );
+        const ensemble = context.construct(GPUTerrainRunoffEnsemble, {
+          solver: 'shallow-water',
+          grid: FIXTURE_GRID,
+          elevation: createRunoffTerrain(allocate),
+          timeStepping: 'adaptive',
+          stepCount: 1,
+          ...createRunoffSummary(allocate),
+          // World count is checked before the per-world storage identities.
+          worlds: aboveWorldLimit
+            ? Array.from(
+                {length: GPU_TERRAIN_RUNOFF_ENSEMBLE_MAXIMUM_WORLD_COUNT + 1},
+                () => worlds[0]
+              )
+            : worlds
+        });
+        for (const node of ensemble.getCommandNodes(graph)) {
+          // The nested model compiles on the declaring device, outside the shader recorder.
+          // Keep its resource declaration. The native shallow-water cases audit its solver kernels.
+          graph.add(
+            node.type === 'copy' && node.id === 'terrain-runoff-ensemble-forward'
+              ? {...node, compile: () => ({encode: () => undefined})}
+              : node
+          );
+        }
+        // Record the ensemble-specific parameter preparation normally inside the nested model.
+        const packed = packRunoffWorldSettings(WORLD_FIXTURES[0].settings, FIXTURE_GRID);
+        const geometryWords = new Uint32Array(packed.buffer, packed.byteOffset, 4);
+        graph.add(
+          prepareRunoffEnsembleParameters(
+            graph,
+            'audit-ensemble-parameters',
+            worlds[0].parameters,
+            geometryWords
+          ).prepare
+        );
+      }
+    })
+  ),
   ...(
     [
       {boundary: 'open', timeStepping: 'adaptive', stepCount: 2},
@@ -1545,6 +1791,65 @@ export const COVERAGE_TERRAIN_CASES: KernelAuditCase[] = [
           );
         }
       }) satisfies KernelAuditCase
+  ),
+  ...[
+    {name: 'geographic grid at the maximum with both epoch masks', extraCells: 0},
+    {name: 'grid above the maximum cell count', extraCells: 1},
+    {
+      name: 'calibrated uint32 before epoch with native nodata and both masks',
+      extraCells: 0,
+      calibrateBefore: true
+    }
+  ].map(
+    ({name, extraCells, calibrateBefore}): KernelAuditCase => ({
+      exportName: 'GPUTerrainDEMDifference',
+      name,
+      build: ({construct, graph, view}) => {
+        const cellCount = GPU_TERRAIN_DEM_DIFFERENCE_MAXIMUM_CELL_COUNT + extraCells;
+        const width = extraCells === 0 ? 4096 : cellCount;
+        const epoch = (id: string) => ({
+          id,
+          format: 'float32' as const,
+          storage: {kind: 'buffer' as const, values: view('float32', cellCount)},
+          validity: view('uint32', cellCount)
+        });
+        graph.add(
+          construct(GPUTerrainDEMDifference, {
+            grid: {
+              width,
+              height: cellCount / width,
+              affine: [1 / 65536, 0, 0, 0, -1 / 4096, 47],
+              pixelInterpretation: 'point',
+              coordinateReferenceSystem: {authority: 'EPSG:4326'}
+            },
+            cellSizeMode: 'geographic',
+            before: calibrateBefore
+              ? {
+                  id: 'before',
+                  format: 'uint32' as const,
+                  storage: {kind: 'buffer' as const, values: view('uint32', cellCount)},
+                  validity: view('uint32', cellCount),
+                  scale: 0.5,
+                  offset: -100,
+                  noDataValue: 65535
+                }
+              : epoch('before'),
+            after: epoch('after'),
+            coverage: view('float32', cellCount),
+            parameters: view('float32', GPU_TERRAIN_DEM_DIFFERENCE_PARAMETER_LENGTH),
+            output: {
+              volume: view('float32', 3),
+              validity: view('uint32', 1),
+              status: {
+                invalidCount: view('uint32', 1),
+                complete: view('uint32', 1),
+                approximation: view('uint32', 1)
+              }
+            }
+          })
+        );
+      }
+    })
   ),
   ...(['d8', 'branching'] as const).map(
     routing =>

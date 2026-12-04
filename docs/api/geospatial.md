@@ -14,6 +14,12 @@ and [`@luma.gl/graph/gpu-project`](https://luma.gl/docs/api-reference/experiment
 | --- | --- |
 | `GPUDatumGridTransform` | Bilinear horizontal and vertical datum corrections from caller-decoded grids, with optional velocity and paging. |
 | `GPUGeoParquetTable` | GPU decoding of framed GeoParquet pages into packed XY geometry and row-aligned scalar columns. |
+| [`TileFeatureMergePlan`](#tilefeaturemergeplan) and [tile feature merge](./gpu-spatial-analysis/operators-geometry.md#gputilefeaturemerge) | Reconcile decoded vector tile footprints in a common planar frame and retain group-wide attribution. |
+| `prepareGeoArrowGeometryPort`, `uploadGeoArrowGeometryPort`, `materializeGeoArrowGeometryPort`, `materializeGPUGeoArrowGeometryPort` | Round trips between loaders.gl GeoArrow tables and packed point, line and polygon views. |
+| `exportGeoArrowResult` | Write a materialized GeoArrow table as Arrow IPC or GeoParquet with spatial metadata and computation provenance. |
+| `PartitionedTableScan` | Ordered Parquet dataset scans uploaded as resident numeric, validity and file-row chunks. |
+| `MeshArrowIngress` | Upload reusable Mesh Arrow triangle primitives to indexed mesh ports and keep scene placements separately. |
+| `exportGPUIndexedMeshToOBJ` | Write one submitted indexed mesh, optionally with a baked placement, as OBJ. |
 | `GPUPointBuffer` | Inscribed circle vertices around points in geographic or planar coordinates. |
 | `CPUA5PointToCellOperation`, `computeA5PointToCellOnCPU` | Reference A5 0.8 keys and validity from WGS84 longitude and latitude. |
 | `GPUA5PointToCell`, `GPUA5PointToCellOperation` | GPU lookup of A5 0.8 keys with row validity, flags and batch status. |
@@ -32,6 +38,9 @@ back.
 Source implementations live in the `a5-cells`, `datum-grid-transform`, `geoparquet-table`,
 `point-buffer` and
 `viewport-bounds` family folders. The package entry exposes their public exports.
+
+The `partitioned-table` family provides host ingress through `upload(device)`. Import its
+resident vectors into a caller-owned graph for chunked analysis.
 
 ## `GPUDatumGridTransform`
 
@@ -257,7 +266,8 @@ import {
 } from '@luma.gl/graph/gpu-parse';
 import {
   GPUGeoParquetTable,
-  type GPUGeoParquetTableOutput
+  type GPUGeoParquetTableOutput,
+  type GPUGeoParquetTableProps
 } from '@luma-contributors/analysis/geospatial-analysis';
 
 declare const graph: GPUCommandGraph;
@@ -265,11 +275,14 @@ declare const device: Device;
 declare const framedPages: LoadersGLParquetEncodedPageBatch;
 declare const rowCount: number;
 declare const geo: string;
+declare const nativeOffsetIndex: GPUGeoParquetTableProps['nativeOffsetIndex'];
 declare const output: GPUGeoParquetTableOutput; // packed destination views on graph
 
 const pageBatch = planGPUParquetEncodedPageBatch(framedPages, {requireGPU: true});
 const inputBuffer = createGPUParquetEncodedPageBatchInputBuffer(device, pageBatch);
-const table = new GPUGeoParquetTable({pageBatch, inputBuffer, rowCount, geo, output});
+const table = new GPUGeoParquetTable({
+  pageBatch, inputBuffer, rowCount, geo, nativeOffsetIndex, output
+});
 graph.add(table);
 // Add downstream command nodes before compiling and submitting the graph.
 ```
@@ -304,11 +317,11 @@ for each secondary offset array. Destination views have distinct backing storage
 view is a one-word `uint32` buffer.
 
 WKB publishes accepted features and counts rejected rows in `status.invalidCount`.
-The native path suppresses live geometry when it rejects any features and counts distinct
-rejected source features. If native layout damage makes feature ownership indeterminate,
-`status.layoutInvalid` is 1 and `status.invalidCount` is 0. A V2 page starts at a
-feature boundary. Framed V1 pages without an offset index may continue a feature if the preceding
-slot defines the continued ancestor.
+The native path clears `status.complete` and suppresses live geometry for the group when it
+rejects any feature or detects a layout failure. A native Point with two NaN coordinates is
+an empty Point with validity 1 and zero vertices in a complete group. A Point with a NaN on
+only one axis counts as a rejected feature. If native layout damage makes feature ownership
+indeterminate, `status.layoutInvalid` is 1 and `status.invalidCount` is 0.
 
 ### Scalar attributes
 
@@ -329,10 +342,28 @@ Device binding limits also apply.
 
 WKB supports XY Point, LineString and Polygon, including their multi-geometry equivalents,
 with one family per column. A top-level empty Point is valid and has no vertices. Empty
-MultiPoint members are rejected. Native XY uses canonical LIST nesting, required children,
-matching X and Y page types and boundaries, and PLAIN or BYTE_STREAM_SPLIT. Dictionary-encoded
-native coordinates and scalar destinations, optional native children, mixed geometry families,
-geometry collections, Z coordinates, full-file framing and CPU fallback are outside this path.
+MultiPoint members are rejected.
+
+Native XY uses PLAIN or BYTE_STREAM_SPLIT pages. X and Y may have different page types and
+boundaries within a row group. The table pairs leaf slots in row-group order and tracks present
+values separately on each page, including pages containing only null slots. A slot represents
+a row for Point and a definition and repetition level entry for nested geometry. The leaves
+must cover the same slots with matching levels and have equal cumulative physical value counts
+at every shared page end, including the row-group end.
+
+For direct native input, verify the original Parquet schema before constructing the table.
+The `status.complete` certificate assumes canonical LIST nesting where applicable and exactly
+two required DOUBLE coordinate leaves. Only the outer geometry may be optional. Leaf paths and
+maximum levels alone cannot distinguish a null geometry from null coordinates.
+
+On each leaf, V2 and offset-indexed V1 pages must start at feature boundaries. An unindexed
+V1 page may continue a feature if the preceding page is V1 and its final slot defines the
+continued ancestor. If either leaf is indexed, direct callers must pass `nativeOffsetIndex`
+with `x` and `y` booleans indicating which leaves have offset indexes for this row group.
+The page reader is responsible for validating the index contents.
+
+Dictionary-encoded native coordinates and scalar destinations, optional native children, mixed
+geometry families, geometry collections, and Z coordinates are outside this path.
 
 - [GeoParquet 1.1](https://geoparquet.org/releases/v1.1.0/)
 - [GeoArrow memory layouts](https://geoarrow.org/format.html#memory-layouts)
@@ -368,11 +399,11 @@ in file order. For each group, use `pageBatch` to create the immutable input buf
 `outputLengths`, `rowCount`, and `attributes` to allocate the caller-owned buffers. The lengths
 are in elements and include terminal offset slots. Allocate the offset views for the selected
 geometry kind. `attributes` maps each selected scalar name to its packed format. Pass the
-group's `pageBatch`, `geo`, `geometryColumn`, and `rowCount` to `GPUGeoParquetTable` with those
-buffers. Keep the buffers alive through GPU submission and check geometry and scalar status
-before publishing. GPU coordinates keep source axis order and use float32. Add `rowOffset`
-to each group-local source row for file lineage. When concatenating geometry offsets, add
-the preceding groups' live count at the corresponding offset depth.
+group's `pageBatch`, `geo`, `geometryColumn`, `rowCount`, and any `nativeOffsetIndex` to
+`GPUGeoParquetTable` with those buffers. Keep the buffers alive through GPU submission and check
+geometry and scalar status before publishing. GPU coordinates keep source axis order and use
+float32. Add `rowOffset` to each group-local source row for file lineage. When concatenating
+geometry offsets, add the preceding groups' live count at the corresponding offset depth.
 
 The file route checks the footer before reading data pages. It accepts top-level scalar
 columns with bare or explicitly signed INT32 or unannotated FLOAT. It refuses unsigned INT32,
@@ -380,9 +411,12 @@ decimal, dates, and other logical interpretations of those physical types. The e
 framed constructor accepts physical words as described above. File framing accepts PLAIN or
 BYTE_STREAM_SPLIT where the geometry and scalar layouts admit them. WKB can also use supported
 dictionary and DELTA_LENGTH_BYTE_ARRAY pages. The file planner refuses DELTA_BYTE_ARRAY.
-The geometry can have a nullable outer field. Optional native children, independently split
-native X/Y pages, fixed-width dictionary output, mixed geometry families, and Z remain outside
-the GPU file path.
+File framing accepts independently paginated native X and Y leaves and checks cumulative
+physical value counts at shared page ends before upload. It reports `nativeOffsetIndex` per
+native group from the source's normalized column metadata. Custom sources must supply each
+indexed native leaf's column path and index offset or byte length so the table can check row
+boundaries. The geometry can have a nullable outer field. Optional native children, fixed-width
+dictionary output, mixed geometry families, and Z remain outside the GPU file path.
 
 File framing caps the source file and retained binary frame storage separately at 256 MiB
 and accepts at most 1,024 row groups. The retained budget counts each distinct backing buffer
@@ -399,13 +433,411 @@ The caller owns the resources it allocates and can supply a whole-file fallback 
 
 Kepler's local and URL upload paths use this route for eligible declared WKB XY Point geometry
 roles. The GPU route checks geometry and selected scalar status in every group, then reads back
-the scalars for the existing Arrow publisher. Unsupported framing uses the whole-file
-`parquet-wasm` decoder. A failed GPU certificate withholds publication. Both routes retain
-binary64 WKB-derived map coordinates across scalar selections. With an omitted CRS, the map
-uses OGC:CRS84. Recognized OGC:CRS84 and EPSG:4326 declarations use source XY as longitude and
-latitude. EPSG:3857 WKB is converted to longitude and latitude in binary64. The derived map
-field carries OGC:CRS84, and the original WKB and footer preserve the source CRS and epoch.
-Unknown or unsupported CRS keeps the source table and withholds the associated geometry role.
+the scalars for the existing Arrow publisher. Framing refusal uses the whole-file loaders.gl CPU
+decoder. A failed GPU certificate withholds publication. Both routes retain binary64 WKB-derived
+map coordinates across scalar selections. With an omitted CRS, the map uses OGC:CRS84. Recognized
+OGC:CRS84 and EPSG:4326 declarations use source XY as longitude and latitude. EPSG:3857 WKB is
+converted to longitude and latitude in binary64. The derived map field carries OGC:CRS84, and the
+original WKB and footer preserve the source CRS and epoch. Unknown or unsupported CRS keeps the
+source table and withholds the associated geometry role.
+
+### Kepler CSV and GeoParquet import
+
+Full-file CSV previews, resumed CSV records and the demo probe use `CSVLoader` from
+`@loaders.gl/tables/csv/bundled` in array-row mode with text cells. When the caller leaves the
+delimiter unset, the first-line policy tries comma, semicolon, tab and pipe in that tie order.
+The demo probe supplies a comma explicitly. The row helper accepts headerless input. The source
+workspace treats its first record as the header, gives duplicate and unnamed columns unique
+names, and keeps original cell text for role selection. It infers Bool, Int32, Float64 or Utf8.
+Empty and missing cells become null.
+
+Quoted line breaks stay in cell values. On resume, the CSV framer carries partial records across
+network chunks and emits fixed-size row chunks for deduplication on restart. The framer preserves
+whether the last record had a terminator. Its offsets assume valid UTF-8 and include consumed BOM
+bytes and both bytes of CRLF. HTTP Range resume uses a separate raw byte counter. CSV rows are
+held in memory until table construction, and Parquet downloads are buffered before decoding.
+The remote input cap defaults to 128 MiB.
+
+`ParquetLoader` from `@loaders.gl/tables/parquet/bundled` produces Arrow tables with binary values
+retained for both previews and the whole-file CPU fallback. Codec and logical-type coverage
+follow the installed reader. The adapter restores compatible top-level temporal hints that can
+reuse the decoded value buffers. Durations publish in seconds. Ordinary Int64 and Uint64 columns
+publish as exact decimal text while the original values remain in the source table. Compatible
+native GeoArrow hints restore interleaved XY or XYZ coordinates after checking each live tuple's
+width and validity. A conflicting batch leaves the field in its physical Arrow List layout.
+The file's `geo` metadata supplies map roles and coordinate reference information. The example's
+`decodeParquetToArrowTable(bytes, footerGeo?, signal?)` preserves the caller's abort reason when
+the signal aborts during decode.
+
+## GeoArrow geometry ports
+
+Use these hosted adapters with a loaders.gl Apache Arrow table or a compatible geometry result.
+The adapters work on one geometry column and use the published `@luma.gl/graph/arrow` upload.
+They preserve source axes and units. Reproject or validate geometry separately when required by
+the consumer.
+
+### Adapter ownership
+
+Pass decoded inputs from loaders.gl to the analysis adapters. A `prepare…` helper
+or host class describes or packs those inputs without allocating device storage.
+`MeshArrowIngress`, `LASPointCloud`, `COPCPointCloudPages`, `TileFeatureMergePlan`
+and `PartitionedTableScan` follow this host convention. A streaming scan can pack and
+upload one batch at a time to keep memory bounded.
+
+An `upload…` function or method returns a resident owner. Keep that owner alive
+through dependent submissions and call its `destroy()` when the views are no longer
+needed. Graph contributors such as `GPURasterWindow` and `GPURasterExportTiles` take
+caller-owned destinations. `materialize…` reconstructs host geometry or columns from
+available data, and `export…` writes bytes through loaders.gl.
+
+## `TileFeatureMergePlan`
+
+Import `TileFeatureMergePlan` from `@luma-contributors/analysis/geospatial-analysis`.
+Construct it on the CPU with decoded Polygon or MultiPolygon tiles, a common planar
+`spatialContext` and a power-of-two `vertexTolerance`. The plan normalizes coordinates,
+clips to the declared tile cores and groups retained fragments by provider, layer and stable
+feature ID. Fragments without trusted identity remain in separate groups.
+
+Each immutable group carries its normalized geometry, original tile and feature rows, and an
+`approximation` flag for moved vertices or potential snap rounding of oblique edges. Pass the
+plan and a group index to dissolve that group's fragments.
+[GPU tile merge inputs, limits and output geometry](./gpu-spatial-analysis/operators-geometry.md#gputilefeaturemerge)
+
+## `prepareGeoArrowGeometryPort`
+
+The adapter selects `geometryColumn`, the GeoParquet primary column, or the sole declared geometry
+column, in that order. It accepts homogeneous Point, MultiPoint, LineString, MultiLineString,
+Polygon and MultiPolygon with interleaved or separated Float32 or Float64 XY. It checks each
+physical chunk, including sliced batches. Schema-only tables are supported. For WKB or WKT, supply
+a native `encoding`. The loaders.gl conversion must preserve top-level validity and row order.
+Only feature-level nulls and planar or undeclared edges are supported.
+
+`localOrigin` is a finite XY pair in source units. It defaults to the relative origin of the
+supplied `frame`, or `[0, 0]`. A supplied frame must agree with the translation. The adapter
+subtracts the origin in binary64, rounds relative XY to float32, and reports
+`roundedCoordinateCount`, `collapsedPositionCount`, `maximumLocalError` and `maximumAbsoluteError`.
+`precision` defaults to `'allow-loss'`. Use `'reject-loss'` to refuse rounding of relative
+ordinates, or `maximumAbsoluteError` to bound the source ordinate error after restoration.
+Stored and restored coordinates must be finite, apart from the two-NaN empty point representation.
+
+The frame retains source CRS, edge and epoch declarations. Comparable authority identifiers from
+the field, footer and caller frame must agree. An equivalent inline footer PROJJSON definition is
+retained. Opaque definitions use field, footer, then caller precedence when no comparable identifier
+establishes a conflict. An omitted GeoParquet CRS defaults to OGC:CRS84. An explicit null CRS is
+unknown and permits a known declaration from another source to supply it.
+
+`sourceRowOffset` defaults to zero and gives the original row index of the first feature in the
+supplied slice. The adapter emits a `sourceFeatureRows` index for each row and keeps optional
+feature-aligned `sourceIds` separately. `0xffffffff` is reserved for source row indices. Packed
+feature counts and offset terminals are limited to 2,147,483,647 by signed 32-bit Arrow List offsets.
+Host packing and storage grow with the geometry, including a map of distinct positions for the
+collapse diagnostic.
+
+### `uploadGeoArrowGeometryPort`
+
+The upload validates mutable host hierarchy and feature-aligned lengths, snapshots frame and
+precision, and imports the buffers with the requested resource ID prefix. The shared scratch
+allocator suffixes conflicting labels. Each buffer must fit `maxBufferSize` and
+`maxStorageBufferBindingSize`.
+
+The resident geometry uses `float32x2` positions and `uint32` offsets, validity and lineage.
+Offsets are zero-based with a terminal. MultiPoint uses feature-to-point offsets. MultiLineString
+adds feature-to-line offsets before line-to-vertex offsets. Polygon and MultiPolygon use feature,
+polygon, ring and vertex levels. Null features have validity 0. Empty geometries are valid and
+use repeated offsets or two NaNs for an empty Point tuple. A null Point also uses two NaNs and is
+distinguished through validity. Filter or mask empty point tuples for operators requiring finite
+vertices. Keep the upload alive through all graph uses. Finish GPU work and destroy executions
+that refer to the upload before calling `destroy()`.
+
+### `materializeGeoArrowGeometryPort`
+
+The host materializer takes packed arrays, optional status and feature-aligned validity and
+lineage. It builds a table with a nullable native Float64 XY geometry field and the supplied
+`sourceIds`, `sourceFeatureRows`, `sourceFeatureIds` and `sourcePartRows` columns. It widens
+positions and adds the origin in binary64. It rejects distinct resident line or ring edge endpoints
+that collapse during restoration. Ring order is preserved and open rings close once. An empty
+clipped shell becomes an empty Polygon or removes that part from a MultiPolygon. Empty holes are
+omitted. Nonempty rings need at least four coordinates after closing. Closing vertices count
+toward the output's signed 32-bit limit. Source metadata such as CRS is retained, with stale
+extent and geometry-shape annotations removed. Unknown CRS and planar edges omit their keys.
+Set `geometryColumn` to rename the output field from its default `geometry`.
+
+Point and line multiplicity defaults to the presence of feature offsets. Polygon ports default
+to MultiPolygon. Supply a single-geometry `encoding` for a compatible grouped port with at most
+one part per valid feature. Carry the prepared encoding for an unchanged round trip. Empty
+features and Arrow nulls remain distinct within the selected family.
+
+Both materializers expose the live count in `status.count`. Each live offset terminal determines
+the next prefix. Supplied live `ringCount` and `vertexCount` must agree with the hierarchy.
+Incomplete results retain their rows and producer loss evidence. `producerStatus` carries the
+original evidence for an unchanged round trip, including counters for the original layout.
+Supplied evidence is written to `luma-contributors:geometry-status` in the Arrow schema. An
+inferred count alone leaves that metadata key absent. Read and export work and host storage grow
+with the live geometry.
+
+### `materializeGPUGeoArrowGeometryPort`
+
+Pass the packed submitted geometry and resolve each view to the actual stable buffer used by
+that submission, including overrides. Each read needs `COPY_SRC` or `MAP_READ`. The adapter
+captures named status views once, reads `status.count` when supplied, and uses the port's outer
+length otherwise. It reads the live offsets, positions, validity and lineage before calling the
+host materializer. Wait for submission completion and keep the contents stable through readback.
+Direct WebGPU mappings of the same native buffer are serialized.
+For split and clip producers with per-piece line counts and lineage, expose a single-line piece
+layout without grouping offsets, or translate the status and lineage to feature rows first.
+
+This example round trips an upload using the imported buffers as the readback sources. A generated
+result uses its own submitted buffer mapping and feature-aligned status.
+
+```ts
+import type * as arrow from 'apache-arrow';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  materializeGPUGeoArrowGeometryPort,
+  prepareGeoArrowGeometryPort,
+  uploadGeoArrowGeometryPort
+} from '@luma-contributors/analysis/geospatial-analysis';
+
+declare const table: arrow.Table;
+declare const graph: GPUCommandGraph;
+
+const prepared = prepareGeoArrowGeometryPort(table, {geometryColumn: 'geometry'});
+const upload = uploadGeoArrowGeometryPort(graph, prepared, 'source-geometry');
+try {
+  const output = await materializeGPUGeoArrowGeometryPort(upload, {
+    resolveBuffer: handle => upload.buffers.get(handle)
+  });
+  console.log(output.table.numRows, output.status, output.precision);
+} finally {
+  upload.destroy();
+}
+```
+
+The acceptance fixture compares production Arrow IPC with PyArrow, GeoPandas and Shapely
+for sliced multipart polygons, holes, empty geometries, nulls, CRS and lineage. Set
+`LUMA_GEOARROW_ORACLE_PYTHON` to an interpreter with those packages to enable that Node case.
+
+## `exportGeoArrowResult`
+
+Pass the native GeoArrow table from `materializeGeoArrowGeometryPort` or
+`materializeGPUGeoArrowGeometryPort` after the producer completes and its live result is
+available. Keep the table’s buffers stable until export resolves. The function returns the
+complete file in a caller-owned `ArrayBuffer` for writing to disk or downloading.
+
+```ts
+import type {Table} from 'apache-arrow';
+import type {GPUComputationRecord} from '@luma-contributors/analysis/computation-record';
+import {exportGeoArrowResult} from '@luma-contributors/analysis/geospatial-analysis';
+
+declare const materialized: {table: Table};
+declare const record: GPUComputationRecord;
+
+const file = await exportGeoArrowResult(materialized.table, {
+  format: 'geoparquet',
+  sourceDatasetIds: ['synthetic:survey/footprints'],
+  computationRecord: record
+});
+```
+
+### File formats and limits
+
+`format: 'arrow'` writes an Arrow IPC file with the native geometry encoding.
+`format: 'geoparquet'` converts the geometry to WKB and writes GeoParquet 1.1 using the
+published loaders.gl converters and writers. The `geo` footer identifies the primary
+column and its geometry type. The embedded Arrow schema describes the stored WKB layout
+and carries the geometry field’s metadata. Ring hierarchy, feature IDs, nulls and valid
+empty geometries keep their row positions. Both paths buffer the complete file in memory.
+
+The table must have unique, nonempty field names and exactly one top-level native GeoArrow
+XY Point, LineString, Polygon or corresponding multi-geometry column. A retained `geo`
+footer must name that same sole geometry column as its primary column. WKB conversion
+uses signed 32-bit offsets per Arrow batch. GeoParquet export also reserves the field name
+`__proto__`. With loaders.gl 5.0.3, use Arrow IPC for List, LargeList, FixedSizeList, Date,
+Timestamp, TimeSecond, Decimal and Map attributes, including nested attributes and dictionary
+values. The exporter rejects these types before Parquet encoding because the writer can
+lose list values, change temporal units or precision, rescale decimals or change map keys.
+
+### CRS and provenance
+
+The geometry field’s CRS takes precedence. The matching retained `geo` entry fills in
+missing spatial semantics, and IPC reconciles the retained footer’s CRS to the selected
+field CRS. A string field CRS other than `OGC:CRS84` needs equivalent inline PROJJSON
+for GeoParquet. Supply a valid `geoParquetCRS` definition or use the inline definition in the
+retained column metadata. The exporter checks the top-level type and required members of inline
+CRS objects in the field, footer and options. If both declarations have comparable authority
+identifiers, their normalized codes must match. IPC can retain a string on the field without an inline
+definition and writes `null` to the retained footer’s CRS in that case. In the GeoParquet
+footer, omission means `OGC:CRS84` and `null` means unknown. Planar edges omit the GeoArrow
+metadata key and retain an explicit `planar` value in the GeoParquet footer. Coordinates
+stay in their original units and axes.
+
+`VECTOR_EXPORT_PROVENANCE_METADATA_KEY` names a JSON value in the IPC schema or Parquet
+footer. It contains the caller’s ordered `sourceDatasetIds` and the computation record’s
+`id`, `runId` and optional `executionId`, including for zero-row results. Provide at least
+one nonempty source identity and nonempty computation identities. Each export writes the
+provenance for that call. Per-feature IDs stay in their original columns, and any supplied
+`luma-contributors:geometry-status` schema metadata carries the producer’s completeness and
+loss evidence.
+
+The vector-export Node qualification reads both formats with independent libraries. Set
+`LUMA_VECTOR_EXPORT_ORACLE_PYTHON` to an interpreter with PyArrow, GeoPandas, Shapely and
+DuckDB installed. DuckDB must be able to load its `spatial` extension.
+
+[GeoParquet 1.1 specification](https://geoparquet.org/releases/v1.1.0/) ·
+[GeoArrow extension metadata](https://geoarrow.org/extension-types.html#extension-metadata) ·
+[PROJJSON v0.7 schema](https://proj.org/schemas/v0.7/projjson.schema.json)
+
+## `PartitionedTableScan`
+
+{/* lens:PartitionedTableScan */}
+
+`PartitionedTableScan` consumes a loaders.gl Parquet dataset scan in provider order. Each nonempty
+Arrow batch becomes one chunk for the projected values, per-column validity and absolute file rows.
+Empty batches consume no chunk budget. An empty selection returns typed empty vectors. Use Apache
+Arrow 21.2.0 or later and share the Arrow instance between the loader and the uploader.
+
+```ts
+import type {Device} from '@luma.gl/core';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {ParquetDatasetSource, type ParquetDatasetFile} from '@loaders.gl/tables/parquet/bundled';
+import {PartitionedTableScan} from '@luma-contributors/analysis/geospatial-analysis';
+
+declare const files: readonly ParquetDatasetFile[];
+declare const device: Device;
+declare const graph: GPUCommandGraph;
+
+const source = new ParquetDatasetSource(files);
+try {
+  const ingress = new PartitionedTableScan({
+    source,
+    columns: {population: 'float32'},
+    query: {bbox: [-125, 32, -114, 42], partitions: {year: [2024, 2025]}}
+  });
+  const uploaded = await ingress.upload(device);
+  try {
+    const population = graph.importGPUVector('population', uploaded.columns.population);
+    const validity = graph.importGPUVector('population-validity', uploaded.validity.population);
+    // Attach a chunk-capable consumer and await its final submission before destroying the upload.
+  } finally {
+    uploaded.destroy();
+  }
+} finally {
+  await source.close();
+}
+```
+
+### `PartitionedTableScan` parameters
+
+| Prop | Contract |
+| --- | --- |
+| `source` | Caller-owned `ParquetDatasetSource` or compatible ordered scan. Each nonempty batch must carry loaders.gl file and row provenance. The caller closes the source. |
+| `columns` | One to 64 top-level Arrow Float32, Int32 or Uint32 columns, or two- to four-component fixed-size lists of those scalar types. Match scalar types with `float32`, `sint32` or `uint32` and lists with the corresponding vector format. |
+| `query` | Optional `bbox`, `partitions`, `geometryColumn`, `predicate`, `batchSize`, `fileConcurrency` and `signal`. The default batch size is 65,536 rows. |
+| `maximumResidentBytes` | Combined value, validity and source-row buffer payload budget. Defaults to 256 MiB. Loader decode storage and graph scratch have their own limits. |
+| `maximumChunks` | Maximum number of nonempty batches, from 1 to 32,768. Defaults to 32,768. |
+
+The adapter delegates filtering to the source. Missing descriptor bounding boxes or partition
+keys keep a file eligible. Explicit null partition values are compared with the accepted values.
+The source determines how file statistics and row coverings apply, including axis order and
+longitude wrapping. Retained rows may include conservative bounding-box or partition candidates.
+
+`uploaded.chunks` records the file ID, provider index, row-group index, original partition
+values when present, and the dense row offset and count for each chunk in the current scan.
+Each row in `sourceRows` stores an absolute file row as two uint32 words, low word first.
+Reconstruct it as `low + high * 2**32`, exact through `Number.MAX_SAFE_INTEGER`. Pair that
+row with the chunk's `datasetFileId` within the scan. The identity scope is `'scan-local'`.
+Cross-scan joins require unique file IDs backed by stable descriptors or immutable URIs.
+The adapter rejects overlapping or out-of-order file rows and conflicting file IDs.
+
+Upload completion publishes the whole snapshot. Failure or cancellation releases unpublished
+buffers. Keep a successful upload alive through the last submission that borrows its vectors,
+then call `destroy()`. The logical row limit is 4,294,967,294, and each chunk must fit the
+device's per-buffer and storage-binding limits. The loader decodes the Arrow batches before
+upload. The framed GPU page decode path is described under [GPUGeoParquetTable](#gpugeoparquettable).
+
+## `MeshArrowIngress`
+
+{/* lens:MeshArrowIngress */}
+
+Use the loaders.gl 5.0.3 `convertGLTFToMeshArrow(parsedScene)` result to prepare a static glTF
+scene. The host adapter writes to imported views through `upload`, outside `graph.add`.
+`ingress.geometries` lists the reusable source primitives. Each record includes `meshIndex`,
+`primitiveIndex`, `vertexCount`, triangle `count` and `hasNormals`. Each record in
+`ingress.placements` has its own `nodeIndex`, `nodePath` and column-major affine `worldMatrix`.
+Several placements can point to the same `geometryIndex`. Finite zero-scale placements are retained.
+
+### Parameters
+
+| Call | Inputs and ownership |
+| --- | --- |
+| `new MeshArrowIngress(scene, id?)` | Supply the converted Mesh Arrow scene. `id` defaults to `mesh-arrow-ingress`. Construction snapshots each primitive and placement. |
+| `ingress.upload(graph, outputs, resolveBuffer)` | Supply one caller-owned imported mesh port per geometry, in geometry order. The resolver maps its graph handles to live `COPY_DST` buffers. |
+
+Use the primitive-local Cartesian frame for each port. Allocate packed `float32x3` positions and
+`uint32x3` triangle rows. Supply packed `float32x3` normals exactly when `hasNormals` is true.
+Optional `vertexSourceRows` and `triangleSourceRows` receive the zero-based row in that primitive.
+Provide the six one-row `uint32` views `vertexCount`, `requiredVertexCount`, `count`,
+`requiredCount`, `overflow` and `complete`. Upload preflights all destinations for sufficient
+capacity, buffer lifetime, graph and device ownership, and disjoint ranges, including through
+different wrappers of one native allocation. It copies the live prefixes, sets both pairs of live
+and required counts equal, writes `overflow = 0` and `complete = 1`, and returns the borrowed mesh
+descriptors. Keep those buffers alive and order their use and reuse around GPU submissions.
+
+The input topology is `triangle-list`, with mode `4` when present. Position and optional normal
+columns must be non-null, finite `FixedSizeList<Float32, 3>` with no normalized or deferred
+attribute transforms. Indexed input uses a `List<Uint32>` only in row zero, with indices in the
+vertex domain. Unindexed input receives sequential indices. Vertex rows are limited by the
+unsigned 32-bit count, and the scalar index count must be divisible by three and no greater than
+`2,147,483,647`. Device and caller allocation limits also apply. The adapter transfers positions,
+triangles and optional normals. Additional channels, materials and tiled content are outside
+this interface.
+
+{/* Lens coverage deferred to a mesh I/O scenario and record. Upload is a host adapter with no command nodes. */}
+
+## `exportGPUIndexedMeshToOBJ`
+
+Pass the submitted mesh and its graph with `{resolveBuffer}`. Keep the mesh and buffers alive and
+stable until the promise resolves. Positions, triangles, optional normals and status must resolve to
+live imported `COPY_SRC` or `MAP_READ` buffers. Export requires `complete = 1`, `overflow = 0` and
+no reported smoothing iteration exhaustion. Only the live geometry prefixes are read. Vertex and
+normal values must be finite and face indices must address the live vertex prefix. The same signed
+32-bit scalar index-count limit applies. Concurrent calls through this adapter serialize direct
+mappings per physical buffer.
+
+Optionally pass `worldMatrix` to bake one placement. Supply a finite column-major affine matrix
+with last row `[0, 0, 0, 1]`. If `A` is its linear part, `det(A)` must be finite and
+`abs(det(A)) / maxAbsCoefficient^3` must be at least `16 * Number.EPSILON`, with or without vertex
+normals. Positions use float64 arithmetic. Nonzero normals use the normalized inverse transpose.
+A reflection swaps the last two indices of each face to preserve the source front side. With no
+matrix, the writer uses the stored XYZ order. Vertex and face row order are preserved. OBJWriter
+encodes one-based face and normal references. A mesh with zero live faces emits no face records.
+The result is an `ArrayBuffer` containing positions, optional normals and faces. Coordinate
+metadata, source rows, reusable placements and materials remain with the caller.
+
+```ts
+import type {GLTFWithBuffers} from '@loaders.gl/scene/gltf';
+import {convertGLTFToMeshArrow} from '@loaders.gl/scene/gltf/mesh-arrow';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUIndexedMeshPort} from '@luma-contributors/analysis/analysis-core';
+import {
+  MeshArrowIngress,
+  exportGPUIndexedMeshToOBJ,
+  type MeshBufferResolver
+} from '@luma-contributors/analysis/geospatial-analysis';
+
+declare const parsedScene: GLTFWithBuffers;
+declare const graph: GPUCommandGraph;
+declare const resolveBuffer: MeshBufferResolver;
+const ingress = new MeshArrowIngress(convertGLTFToMeshArrow(parsedScene));
+// Allocate outputs using ingress.geometries and import their buffers into graph.
+declare const outputs: readonly GPUIndexedMeshPort[];
+const meshes = ingress.upload(graph, outputs, resolveBuffer);
+const placement = ingress.placements[0];
+const obj = await exportGPUIndexedMeshToOBJ(graph, meshes[placement.geometryIndex], {
+  resolveBuffer,
+  worldMatrix: placement.worldMatrix
+});
+```
 
 ## `GPUPointBuffer`
 

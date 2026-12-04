@@ -60,7 +60,12 @@ const SPLAT_FORMULAS: Record<SplatLensOperator, GPUComputationFormulaRef> = {
     symbols: [
       {id: 'relit', label: 'Relit red', role: 'output', binding: 'capture:relitColors'},
       {id: 'base', label: 'Red albedo', role: 'input', binding: 'resource:albedo'},
-      {id: 'visibility', label: 'Sun transmittance', role: 'input', binding: 'resource:solarExposure'}
+      {
+        id: 'visibility',
+        label: 'Sun transmittance',
+        role: 'input',
+        binding: 'resource:solarExposure'
+      }
     ]
   },
   GPUSplatWalkableSurface: {
@@ -79,7 +84,12 @@ const SPLAT_FORMULAS: Record<SplatLensOperator, GPUComputationFormulaRef> = {
     derivation: 'curated',
     symbols: [
       {id: 'loss', role: 'output', binding: 'capture:loss'},
-      {id: 'renderedRed', label: 'Rendered red', role: 'intermediate', binding: 'resource:renderedColors'},
+      {
+        id: 'renderedRed',
+        label: 'Rendered red',
+        role: 'intermediate',
+        binding: 'resource:renderedColors'
+      },
       {id: 'targetRed', label: 'Target red', role: 'input', binding: 'resource:targetColors'}
     ]
   },

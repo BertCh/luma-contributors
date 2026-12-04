@@ -256,6 +256,13 @@ active count 1 and `windowLength: 1`, write values `[12, 0, 22, 0]` with mask `[
 The active outputs at indices 0 and 2 are 12 and 22: both cells survive the one-sample window.
 Indices 1 and 3 are padding, not samples of the second cell.
 
+For regular windows, `regularAccumulation` defaults to `'float32'`, which sums in ring order.
+Set `regularAccumulation: 'fixed-point'` to sum in signed 96-bit fixed point and round the
+retained mean once to float32. This preserves every input bit when the nonzero exponent span is
+at most 63, using the minimum normal exponent for subnormals. With wider spans each sample can
+round by up to half the accumulator unit. The fixed-point mode adds a scale pass over the window
+and uses integer division. Omit `regularAccumulation` when using `dateAxis`.
+
 With `dateAxis`, `windowLength` is the ring capacity. The mean gives equal weight to observations
 in `(time - windowDuration, time]`. Supply a caller-owned `timeRing` with two `uint32` words per
 entry of `ring`. The low word is at `2 * (cell * windowLength + ringEntry)` and the high word follows.
@@ -927,3 +934,51 @@ Parameter-buffer settings packed by `getGPURasterStreamingAccumulatorParameterVa
 | `momentUnitExponent` | `number` | Base-2 exponent of one fixed-point unit of the sum of squared deviations, in squared input value units. |
 
 {/* /parameters */}
+
+## `addStationStackRecipe`
+
+Import `addStationStackRecipe` from `@luma-contributors/analysis/raster-analysis`.
+
+Build a dense time series from an unordered long station table. Assign each station a zero-based
+ordinal and supply `stationCount`. The ordinal determines station order and reserves a series
+for stations with no observations. Each row has a station ordinal, a float32 observation and
+a signed Int64 timestamp in packed `uint32x2` low/high words. Supply an `int64-words`
+`temporalContext` with the Unix epoch and the unit of the timestamp ticks. A nonzero word
+in the optional uint32 `mask` selects that row.
+
+Declare `periodAxis` as `{kind: 'fixed', origin, width, count}`. The origin is a signed Int64
+bigint and the width is an exact positive integer below 2^63 in the same units. Periods are
+half-open intervals. The final right edge lies outside the stack. Allocate each dense destination
+with `stationCount * periodAxis.count` rows in station-major order
+(`stationId * periodAxis.count + period`).
+
+- `duplicateObservations: 'mean'`, the default, uses the deterministic `GPUValueCube` fixed-point
+  mean. The quantization unit follows the magnitude and count in each bin.
+- `'first'` and `'last'` use `GPUTemporalReduction` to select the earliest or latest exact
+  timestamp. Ties go to the lowest original row in either mode. Every accepted observation
+  in a bin maps to the same slot.
+- Empty bins publish NaN, validity 0 and count 0. Selected rows with an invalid station,
+  out-of-axis time or nonfinite value add one to `output.status.invalidCount`. Masked rows
+  contribute zero. All excluded rows receive `0xffffffff` in `output.rowSlots`.
+
+Use at least one input row, station and period. Each view must fit one device storage binding
+and output byte ranges must be logically disjoint. Ranges bound in the same dispatch must also
+satisfy alignment and storage access restrictions. The mean route requires a single 12-byte-per-slot
+scratch binding. The endpoint route requires separate 8-byte-per-row and 8-byte-per-slot bindings
+plus the temporal reduction's occupancy scan.
+
+To roll immediately, pass `rollingMean` with `windowLength`, a dense float32 `values` destination
+and `rows` containing float32 values and uint32 validity destinations sized to the original row
+count. The recipe resets `GPURasterRollingMean` at every submission and sends the whole period
+axis. This route accepts at most 256 periods and a window of 1–128 periods. Missing periods
+or warmup make the trailing window missing. The recipe selects
+`regularAccumulation: 'fixed-point'`. Its signed 96-bit accumulator preserves every input bit
+when the nonzero exponent span is at most 63 at the maximum window length, using the minimum
+normal exponent for subnormals. With a wider span each observation can round by up to half the
+accumulator unit. The mean of the retained total rounds once to float32.
+
+The period axis, station count, views, duplicate policy and optional rolling branch are fixed
+at graph construction. Update the input buffer contents between submissions. The recipe returns
+the output views, intermediate period indices and the row-mapper status stage.
+
+{/* lens:addStationStackRecipe */}

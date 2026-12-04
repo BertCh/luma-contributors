@@ -101,6 +101,7 @@ export function computeVirtualDepthCameraReference(
     incidenceDropout = 0,
     seed = 0
   } = settings;
+  const representedResolution = Math.fround(depthResolution);
   const [columnX, rowX, originX, columnY, rowY, originY] = grid.affine;
   const shift = grid.pixelInterpretation === 'area' ? 0.5 : 0;
   const vertices = elevation.map((height, index): Vector => {
@@ -167,7 +168,10 @@ export function computeVirtualDepthCameraReference(
       Math.sqrt(-2 * Math.log(getPhiloxOpenUnitFloat(radius))) *
       Math.cos(2 * Math.PI * getPhiloxOpenUnitFloat(azimuth));
     let depth = nearest.depth + (depthSigmaIntercept + depthSigmaSlope * nearest.depth) * gaussian;
-    if (depthResolution > 0) depth = Math.round(depth / depthResolution) * depthResolution;
+    if (representedResolution > 0) {
+      const nearestBin = Math.round(Math.fround(depth) / representedResolution);
+      depth = Math.fround(nearestBin * representedResolution);
+    }
     if (depth < minimumDepth || depth > maximumDepth) return MISSING_PIXEL;
     return {depth, incidenceAngle: Math.acos(cosine), validity: 1};
   });

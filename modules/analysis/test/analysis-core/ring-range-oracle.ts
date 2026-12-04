@@ -60,26 +60,28 @@ export function getExpectedRingArea(twiceArea: bigint): {area: number; overflow:
   const divisor = 2n ** BigInt(shift);
   const quotient = absoluteArea / divisor;
   const remainder = absoluteArea % divisor;
-  const roundUp =
-    2n * remainder > divisor || (2n * remainder === divisor && quotient % 2n === 1n);
-  return {area: sign * Number(quotient + (roundUp ? 1n : 0n)) * 2 ** (shift - 299), overflow: false};
+  const roundUp = 2n * remainder > divisor || (2n * remainder === divisor && quotient % 2n === 1n);
+  return {
+    area: sign * Number(quotient + (roundUp ? 1n : 0n)) * 2 ** (shift - 299),
+    overflow: false
+  };
 }
 
 /** Exact point-in-polygon for fixtures whose hole-edge midpoint lies strictly off shell edges. */
 function containsEdgeMidpoint(shell: readonly RingPoint[], hole: readonly RingPoint[]): boolean {
   const [start, end] = hole.map(getIntegerPoint);
   const midpointDoubled: IntegerPoint = [start[0] + end[0], start[1] + end[1]];
-  const doubled = shell.map(getIntegerPoint).map(
-    ([horizontal, vertical]): IntegerPoint => [2n * horizontal, 2n * vertical]
-  );
+  const doubled = shell
+    .map(getIntegerPoint)
+    .map(([horizontal, vertical]): IntegerPoint => [2n * horizontal, 2n * vertical]);
   let inside = false;
   for (let index = 0; index < doubled.length; index++) {
     const first = doubled[index];
     const second = doubled[(index + 1) % doubled.length];
-    if ((first[1] > midpointDoubled[1]) === (second[1] > midpointDoubled[1])) continue;
+    if (first[1] > midpointDoubled[1] === second[1] > midpointDoubled[1]) continue;
     const edge = subtractPoint(second, first);
     const offset = subtractPoint(midpointDoubled, first);
-    if ((determinant(edge, offset) > 0n) === (edge[1] > 0n)) inside = !inside;
+    if (determinant(edge, offset) > 0n === edge[1] > 0n) inside = !inside;
   }
   return inside;
 }
@@ -93,7 +95,10 @@ export function getRingTopology(rings: readonly (readonly RingPoint[])[], shellS
     let smallest = 0xffffffff;
     for (let shell = 0; shell < rings.length; shell++) {
       if (holes[shell] || !containsEdgeMidpoint(rings[shell], ring)) continue;
-      if (smallest === 0xffffffff || magnitude(twiceAreas[shell]) < magnitude(twiceAreas[smallest])) {
+      if (
+        smallest === 0xffffffff ||
+        magnitude(twiceAreas[shell]) < magnitude(twiceAreas[smallest])
+      ) {
         smallest = shell;
       }
     }

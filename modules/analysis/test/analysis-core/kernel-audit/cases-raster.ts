@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {expect} from 'vitest';
 import {
   GPUMeshSignedDistanceField,
   GPU_MESH_SIGNED_DISTANCE_FIELD_PARAMETER_LENGTH
@@ -51,6 +52,9 @@ import {
   GPU_FLOW_RIBBON_FRAMES_MAXIMUM_VERTEX_COUNT,
   GPU_FLOW_RIBBON_FRAMES_PARAMETER_COUNT,
   GPUPolygonRasterization,
+  GPUPolygonAttributeBurn,
+  GPU_POLYGON_RASTERIZATION_PARAMETER_LENGTH,
+  type GPUPolygonAttributeBurnSource,
   getGPURasterJoinMaximumSummedZoneCount,
   getGPURasterJoinMaximumZoneCount,
   GPURasterJoin,
@@ -69,12 +73,33 @@ import {
   GPUTileSeamReconciliation,
   GPU_TILE_SEAM_PARAMETER_LENGTH,
   type GPUTileSeamReconciliationTile,
+  GPURasterWatershedSeamEvidence,
+  GPURasterWatershedSegmentation,
   GPURasterStructureTensor,
+  GPURasterBackscatter,
+  GPURasterLeeSpeckleFilter,
+  GPUTesseraRadarPack,
+  GPUGalileoRadarNormalize,
   GPU_RASTER_STRUCTURE_TENSOR_PARAMETER_LENGTH,
   MAXIMUM_STRUCTURE_TENSOR_CORNER_SUPPRESSION_RADIUS,
   MAXIMUM_STRUCTURE_TENSOR_INTEGRATION_SIGMA,
+  GPURasterBandCalibration,
   GPURasterMosaic,
   GPU_RASTER_MOSAIC_PARAMETER_LENGTH,
+  GPURasterInterferometricCoherence,
+  INTERFEROMETRIC_COHERENCE_PARAMETER_LENGTH,
+  MAXIMUM_INTERFEROMETRIC_COHERENCE_RADIUS,
+  GPURasterTopographicCorrection,
+  GPU_RASTER_TOPOGRAPHIC_CORRECTION_PARAMETER_LENGTH,
+  type GPURasterTopographicCorrectionProps,
+  GPURasterGaussianExceedance,
+  GPURasterChangeSignificance,
+  GPU_RASTER_GAUSSIAN_EXCEEDANCE_PARAMETER_LENGTH,
+  GPU_VARIANCE_BAND_CALIBRATION_PARAMETER_LENGTH,
+  GPU_VARIANCE_PRODUCTS_MAXIMUM_CELL_COUNT,
+  type GPUVarianceProductInput,
+  GPURPC00BForward,
+  GPU_RPC00B_PARAMETER_LENGTH,
   GPURasterPatchMetrics,
   GPURasterSieve,
   GPURasterBlockCodec,
@@ -88,6 +113,8 @@ import {
   GPURasterSpectralPoisson,
   GPU_RASTER_SPECTRAL_POISSON_PARAMETER_LENGTH,
   MAXIMUM_RASTER_SPECTRAL_POISSON_MIRRORED_DIMENSION,
+  GPURasterTerrainWind,
+  GPU_RASTER_TERRAIN_WIND_PARAMETER_LENGTH,
   GPURasterExtremaPyramid,
   GPURasterSampling,
   getGPURasterProfileMaximumLineCount,
@@ -110,6 +137,7 @@ import {
   GPU_WINDING_NUMBER_MAXIMUM_PRIMITIVE_COUNT,
   GPU_WINDING_NUMBER_MAXIMUM_TILE_BUDGET
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
+import {GPU_SPLAT_CAMERA_PARAMETER_LENGTH} from '@luma-contributors/analysis/splat-analysis';
 import {
   type GPURasterBand,
   type GPURasterMetadata,
@@ -136,6 +164,31 @@ const LARGE_CELLS = LARGE_SIDE * LARGE_SIDE;
 const TEXTURE_SIDE = 2048;
 
 type Context = KernelAuditContext;
+
+function makeRadarAuditBand({view}: Context, cellCount: number, id: string) {
+  return {
+    id,
+    format: 'float32' as const,
+    storage: {kind: 'buffer' as const, values: view('float32', cellCount, `${id}-values`)},
+    validity: view('uint32', cellCount, `${id}-validity`),
+    noDataValue: -999
+  };
+}
+
+function makeRadarAuditProps(context: Context, outsideGridLimit = false) {
+  const {view} = context;
+  const grid = makeGrid(LARGE_SIDE + Number(outsideGridLimit), LARGE_SIDE);
+  return {
+    grid,
+    input: makeRadarAuditBand(context, LARGE_CELLS, 'radar-audit'),
+    inputComplete: view('uint32', 1),
+    output: {
+      values: view('float32', LARGE_CELLS),
+      validity: view('uint32', LARGE_CELLS),
+      status: {complete: view('uint32', 1)}
+    }
+  };
+}
 
 function addSplineTrajectoryFit(
   {construct, graph, view}: Context,
@@ -230,6 +283,39 @@ function makeBufferBand<Format extends GPURasterScalarFormat>(
     scale: 0.5,
     offset: 2
   });
+}
+
+export function createTopographicCorrectionAuditProps(
+  context: Context,
+  sceneWideSun = false,
+  side = 13
+): GPURasterTopographicCorrectionProps {
+  const {view} = context;
+  const grid = makeGrid(side, side);
+  const cellCount = grid.width * grid.height;
+  const solarCount = sceneWideSun ? 1 : cellCount;
+  return {
+    grid,
+    input: sceneWideSun
+      ? makeGPURasterBand(view('float32', cellCount), grid)
+      : makeBufferBand(context, grid, 'uint32', 'reflectance'),
+    terrain: {
+      slope: view('float32', cellCount),
+      aspect: view('float32', cellCount),
+      validity: view('uint32', cellCount)
+    },
+    sun: {
+      azimuth: view('float32', solarCount),
+      altitude: view('float32', solarCount)
+    },
+    parameters: view('float32', GPU_RASTER_TOPOGRAPHIC_CORRECTION_PARAMETER_LENGTH),
+    output: {
+      incidenceCosine: view('float32', cellCount),
+      values: view('float32', cellCount),
+      validity: view('uint32', cellCount),
+      status: view('uint32', cellCount)
+    }
+  };
 }
 
 /** A single-channel float32 texture band with validity, nodata and calibration. */
@@ -649,7 +735,10 @@ const MPPI_CONTROLLER_CASES: KernelAuditCase[] = [
       try {
         contributor.getCommandNodes(foreignGraph);
       } catch (error) {
-        if (!(error instanceof Error) || error.message !== 'mppi-controller views must belong to the target graph') {
+        if (
+          !(error instanceof Error) ||
+          error.message !== 'mppi-controller views must belong to the target graph'
+        ) {
           throw error;
         }
         foreignGraphRefused = true;
@@ -692,7 +781,9 @@ const MPPI_CONTROLLER_CASES: KernelAuditCase[] = [
       const {limits} = context.device;
       const {maxStorageBufferBindingSize} = limits;
       const contributionBytes =
-        Float32Array.BYTES_PER_ELEMENT * MAXIMUM_MPPI_ROLLOUT_COUNT * (2 * MAXIMUM_MPPI_STEP_COUNT + 3);
+        Float32Array.BYTES_PER_ELEMENT *
+        MAXIMUM_MPPI_ROLLOUT_COUNT *
+        (2 * MAXIMUM_MPPI_STEP_COUNT + 3);
       Object.assign(limits, {maxStorageBufferBindingSize: contributionBytes - 1});
       try {
         context.declare(() => contributor.getCommandNodes(context.graph));
@@ -922,10 +1013,7 @@ function addMeshSignedDistanceField(
   {graph, view, construct}: Context,
   dimensions: readonly [number, number, number],
   triangleCount: number,
-  {
-    positionCount = 3,
-    maximumIterations
-  }: {positionCount?: number; maximumIterations?: number} = {}
+  {positionCount = 3, maximumIterations}: {positionCount?: number; maximumIterations?: number} = {}
 ): void {
   const cellCount = dimensions[0] * dimensions[1] * dimensions[2];
   graph.add(
@@ -974,7 +1062,11 @@ const MESH_SIGNED_DISTANCE_FIELD_CASES: KernelAuditCase[] = [
     exportName: 'GPUMeshSignedDistanceField',
     name: 'triangle count above the maximum',
     build: context =>
-      addMeshSignedDistanceField(context, [32, 32, 1], GPU_WINDING_NUMBER_MAXIMUM_PRIMITIVE_COUNT + 1)
+      addMeshSignedDistanceField(
+        context,
+        [32, 32, 1],
+        GPU_WINDING_NUMBER_MAXIMUM_PRIMITIVE_COUNT + 1
+      )
   },
   {
     exportName: 'GPUMeshSignedDistanceField',
@@ -990,7 +1082,6 @@ const MESH_SIGNED_DISTANCE_FIELD_CASES: KernelAuditCase[] = [
     build: context => addMeshSignedDistanceField(context, [256, 256, 1], 257)
   }
 ];
-
 
 /* ------------------------------------------------------------------------------------------ */
 /* GPULineIntegralConvolution, GPUStreamlines                                                 */
@@ -1795,6 +1886,103 @@ const POLYGON_RASTERIZATION_CASES: KernelAuditCase[] = [
   }
 ];
 
+function addPolygonAttributeBurn(
+  {graph, view, construct}: Context,
+  options: {
+    overlapPolicy: 'lowest-feature-row' | 'maximum';
+    masked: boolean;
+    zoneRows?: number;
+    crossingCapacity?: number;
+  }
+): void {
+  const grid = makeGrid(20, 10);
+  const cellCount = grid.width * grid.height;
+  const featureCount = 2;
+  const source: GPUPolygonAttributeBurnSource =
+    options.overlapPolicy === 'maximum'
+      ? {
+          overlapPolicy: options.overlapPolicy,
+          polygons: {
+            positions: view('float32x2', 8),
+            featureOffsets: view('uint32', featureCount + 1),
+            polygonOffsets: view('uint32', featureCount + 1),
+            ringOffsets: view('uint32', featureCount + 1)
+          },
+          parameters: view('float32', GPU_POLYGON_RASTERIZATION_PARAMETER_LENGTH),
+          crossingCapacity: options.crossingCapacity ?? 128
+        }
+      : {
+          overlapPolicy: options.overlapPolicy,
+          rasterization: {
+            zones: view('uint32', options.zoneRows ?? cellCount),
+            status: {overflow: view('uint32', 1), complete: view('uint32', 1)}
+          }
+        };
+  graph.add(
+    construct(GPUPolygonAttributeBurn, {
+      grid,
+      source,
+      attributes: view('float32', featureCount),
+      mask: options.masked ? view('uint32', featureCount) : undefined,
+      output: {
+        values: view('float32', cellCount),
+        validity: view('uint32', cellCount),
+        status: {complete: view('uint32', 1), candidateOverflow: view('uint32', 1)}
+      }
+    })
+  );
+}
+
+const POLYGON_ATTRIBUTE_BURN_CASES: KernelAuditCase[] = [
+  {
+    exportName: 'GPUPolygonAttributeBurn',
+    name: 'maximum route with feature mask',
+    build: context => addPolygonAttributeBurn(context, {overlapPolicy: 'maximum', masked: true})
+  },
+  {
+    exportName: 'GPUPolygonAttributeBurn',
+    name: 'maximum route at the minimum crossing capacity',
+    build: context =>
+      addPolygonAttributeBurn(context, {
+        overlapPolicy: 'maximum',
+        masked: true,
+        crossingCapacity: 2
+      })
+  },
+  {
+    exportName: 'GPUPolygonAttributeBurn',
+    name: 'lowest feature row with feature mask',
+    build: context =>
+      addPolygonAttributeBurn(context, {overlapPolicy: 'lowest-feature-row', masked: true})
+  },
+  {
+    exportName: 'GPUPolygonAttributeBurn',
+    name: 'lowest feature row without feature mask',
+    build: context =>
+      addPolygonAttributeBurn(context, {overlapPolicy: 'lowest-feature-row', masked: false})
+  },
+  {
+    exportName: 'GPUPolygonAttributeBurn',
+    name: 'zone raster shorter than the grid',
+    build: context =>
+      addPolygonAttributeBurn(context, {
+        overlapPolicy: 'lowest-feature-row',
+        masked: false,
+        zoneRows: 199
+      })
+  },
+  {
+    exportName: 'GPUPolygonAttributeBurn',
+    name: 'crossing capacity below the minimum',
+    build: context =>
+      addPolygonAttributeBurn(context, {
+        overlapPolicy: 'maximum',
+        masked: true,
+        crossingCapacity: 1
+      })
+  }
+];
+
 function addRasterJoin(
   {graph, view, construct}: Context,
   options: {
@@ -2296,17 +2484,19 @@ const LOG_ODDS_FRONTIERS_CASE: KernelAuditCase = {
   build: ({graph, view}) => {
     const grid = makeGrid(8, 6);
     const cellCount = grid.width * grid.height;
-    graph.add(new GPURasterOccupancyFrontiers({
-      grid,
-      input: {
-        id: 'log-odds',
-        format: 'sint32',
-        storage: {kind: 'buffer', values: view('sint32', cellCount)},
-        validity: view('uint32', cellCount)
-      },
-      connectivity: 4,
-      output: createFrontierTestOutput(length => view('uint32', length), cellCount, cellCount)
-    }));
+    graph.add(
+      new GPURasterOccupancyFrontiers({
+        grid,
+        input: {
+          id: 'log-odds',
+          format: 'sint32',
+          storage: {kind: 'buffer', values: view('sint32', cellCount)},
+          validity: view('uint32', cellCount)
+        },
+        connectivity: 4,
+        output: createFrontierTestOutput(length => view('uint32', length), cellCount, cellCount)
+      })
+    );
   }
 };
 
@@ -2371,6 +2561,99 @@ const TILE_SEAM_RECONCILIATION_CASE: KernelAuditCase = {
     for (const node of nodes) graph.add(node);
   }
 };
+
+const WATERSHED_SEAM_EVIDENCE_CASE: KernelAuditCase = {
+  exportName: 'GPURasterWatershedSeamEvidence',
+  name: 'two marked tile cores with packed evidence and malformed view companions',
+  build: ({graph, view}) => {
+    const bounds = [
+      [0, 0, 2, 3],
+      [2, 0, 4, 3]
+    ] as const;
+    const cellCount = 6;
+    const tiles = bounds.map((pixelBounds, tileIndex): GPUTileSeamReconciliationTile => {
+      const grid = makeGPURasterMetadata({width: 2, height: 3, origin: [pixelBounds[0], 3]});
+      const labels = view('uint32', cellCount);
+      const converged = view('uint32', 1);
+      graph.add(
+        new GPURasterWatershedSegmentation({
+          id: `marked-watershed-${tileIndex}`,
+          grid,
+          input: {
+            id: 'elevation',
+            format: 'float32',
+            storage: {kind: 'buffer', values: view('float32', cellCount)},
+            validity: view('uint32', cellCount)
+          },
+          markers: view('uint32', cellCount),
+          output: {labels, status: {converged}}
+        })
+      );
+      const props = {
+        id: `marked-evidence-${tileIndex}`,
+        labels,
+        inputComplete: converged,
+        markerLabels: view('uint32', 2),
+        globalMarkerIds: view('uint32', 2),
+        output: {
+          keys: view('uint32', cellCount),
+          validity: view('uint32', cellCount),
+          status: {complete: view('uint32', 1)}
+        }
+      };
+      const shortIds = view('uint32', 1);
+      const shortKeys = view('uint32', cellCount - 1);
+      expect(
+        () => new GPURasterWatershedSeamEvidence({...props, globalMarkerIds: shortIds})
+      ).toThrow(`${props.id} globalMarkerIds must have 2 rows`);
+      expect(
+        () =>
+          new GPURasterWatershedSeamEvidence({
+            ...props,
+            output: {...props.output, keys: shortKeys}
+          })
+      ).toThrow(`${props.id} output.keys must have 6 rows`);
+      graph.add(new GPURasterWatershedSeamEvidence(props));
+      return {
+        pixelBounds,
+        labels: {
+          id: 'labels',
+          format: 'uint32',
+          storage: {kind: 'buffer', values: labels},
+          validity: props.output.validity
+        },
+        classes: {
+          id: 'classes',
+          format: 'uint32',
+          storage: {kind: 'buffer', values: view('uint32', cellCount)}
+        },
+        seamEvidence: {kind: 'watershed-equivalence', values: props.output.keys},
+        inputComplete: props.output.status.complete
+      };
+    });
+    graph.add(
+      new GPUTileSeamReconciliation({
+        grid: makeGrid(4, 3),
+        tiles,
+        maximumIterations: 4,
+        output: {
+          tiles: tiles.map(() => ({
+            labels: view('uint32', cellCount),
+            validity: view('uint32', cellCount)
+          })),
+          status: {
+            iterationCount: view('uint32', 1),
+            iterationLimitReached: view('uint32', 1),
+            converged: view('uint32', 1),
+            complete: view('uint32', 1),
+            inputIncomplete: view('uint32', 1)
+          }
+        }
+      })
+    );
+  }
+};
+
 function patchLabels({view}: Context, width: number, height: number) {
   return {
     grid: makeGrid(width, height),
@@ -3321,6 +3604,114 @@ const BLOCK_COMPRESSED_STATISTICS_CASES: KernelAuditCase[] = [
     })
   )
 ];
+
+function addVarianceProductAuditCase(
+  {construct, graph, view}: KernelAuditContext,
+  operator: 'GPURasterGaussianExceedance' | 'GPURasterChangeSignificance',
+  aboveMaximum = false
+): void {
+  const cellCount = aboveMaximum ? 1 : GPU_VARIANCE_PRODUCTS_MAXIMUM_CELL_COUNT;
+  const grid = aboveMaximum
+    ? makeGrid(GPU_VARIANCE_PRODUCTS_MAXIMUM_CELL_COUNT + 1, 1)
+    : makeGrid(4096, cellCount / 4096);
+  const sampling = {
+    width: grid.width,
+    height: grid.height,
+    depthKind: 'z',
+    cameraKind: 'orthographic',
+    splatDepth: 'center',
+    cameraParameters: view('float32', GPU_SPLAT_CAMERA_PARAMETER_LENGTH, 'camera')
+  } as const;
+  const splatInput = (name: string): GPUVarianceProductInput => ({
+    kind: 'splat-depth',
+    mean: {
+      ...sampling,
+      statistic: 'expected',
+      depth: view('float32', cellCount, `${name}-expected-depth`),
+      validity: view('uint32', cellCount, `${name}-depth-validity`),
+      status: {
+        candidateOverflow: view('uint32', 1, `${name}-depth-overflow`),
+        precisionCullCount: view('uint32', 1, `${name}-precision-cull-count`)
+      }
+    },
+    variance: {
+      ...sampling,
+      variance: view('float32', cellCount, `${name}-depth-variance`),
+      validity: view('uint32', cellCount, `${name}-variance-validity`),
+      status: {
+        candidateOverflow: view('uint32', 1, `${name}-variance-overflow`),
+        ambiguousCount: view('uint32', 1, `${name}-ambiguous-count`)
+      }
+    }
+  });
+  const validityAndStatus = {
+    validity: view('uint32', cellCount, 'validity'),
+    status: {
+      approximation: view('uint32', 1, 'approximation'),
+      inputIncomplete: view('uint32', 1, 'input-incomplete')
+    }
+  };
+  if (operator === 'GPURasterGaussianExceedance') {
+    graph.add(
+      construct(GPURasterGaussianExceedance, {
+        grid,
+        input: splatInput('estimate'),
+        parameters: view('float32', GPU_RASTER_GAUSSIAN_EXCEEDANCE_PARAMETER_LENGTH),
+        output: {
+          probability: view('float32', cellCount, 'probability'),
+          ...validityAndStatus
+        }
+      })
+    );
+    return;
+  }
+  graph.add(
+    construct(GPURasterChangeSignificance, {
+      grid,
+      before: splatInput('before'),
+      after: splatInput('after'),
+      dependence: {
+        kind: 'covariance',
+        covariance: makeGPURasterBand(
+          view('float32', cellCount, 'covariance'),
+          aboveMaximum ? makeGrid(1, 1) : grid,
+          {validity: view('uint32', cellCount, 'covariance-validity')}
+        ),
+        calibration: view('float32', GPU_VARIANCE_BAND_CALIBRATION_PARAMETER_LENGTH)
+      },
+      output: {
+        difference: view('float32', cellCount, 'difference'),
+        variance: view('float32', cellCount, 'difference-variance'),
+        pValue: view('float32', cellCount, 'p-value'),
+        ...validityAndStatus
+      }
+    })
+  );
+}
+
+const VARIANCE_PRODUCT_CASES: KernelAuditCase[] = [
+  {
+    exportName: 'GPURasterGaussianExceedance',
+    name: 'maximum grid with typed splat validity and loss ports',
+    build: context => addVarianceProductAuditCase(context, 'GPURasterGaussianExceedance')
+  },
+  {
+    exportName: 'GPURasterChangeSignificance',
+    name: 'maximum grid with two typed splat epochs and masked, calibrated covariance',
+    build: context => addVarianceProductAuditCase(context, 'GPURasterChangeSignificance')
+  },
+  {
+    exportName: 'GPURasterGaussianExceedance',
+    name: 'grid cell count above the maximum',
+    build: context => addVarianceProductAuditCase(context, 'GPURasterGaussianExceedance', true)
+  },
+  {
+    exportName: 'GPURasterChangeSignificance',
+    name: 'grid cell count above the maximum',
+    build: context => addVarianceProductAuditCase(context, 'GPURasterChangeSignificance', true)
+  }
+];
+
 /** Kernel-audit cases for raster. */
 export const RASTER_CASES: KernelAuditCase[] = [
   ...CHANGE_DETECTION_CASES,
@@ -3330,6 +3721,34 @@ export const RASTER_CASES: KernelAuditCase[] = [
   ...MPPI_CONTROLLER_CASES,
   ...CROWD_SIMULATION_AUDIT_CASES,
   ...DISTANCE_FIELD_CASES,
+  ...[
+    {
+      name: 'packed positions and camera with both output views',
+      parameterWords: GPU_RPC00B_PARAMETER_LENGTH
+    },
+    {
+      name: 'packed camera shorter than the declared shape',
+      parameterWords: GPU_RPC00B_PARAMETER_LENGTH - 1
+    }
+  ].map(
+    ({name, parameterWords}): KernelAuditCase => ({
+      exportName: 'GPURPC00BForward',
+      name,
+      build: ({graph, view, construct}) => {
+        const positionCount = 257;
+        graph.add(
+          construct(GPURPC00BForward, {
+            positions: view('float32x3', positionCount),
+            parameters: view('float32', parameterWords),
+            output: {
+              lineSample: view('float32x2', positionCount),
+              validity: view('uint32', positionCount)
+            }
+          })
+        );
+      }
+    })
+  ),
   ...(['exact', 'jump-flood'] as const).flatMap(mode =>
     (['additive', 'multiplicative', 'power'] as const).map(
       (metric): KernelAuditCase => ({
@@ -3369,10 +3788,12 @@ export const RASTER_CASES: KernelAuditCase[] = [
   ...ISOBANDS_CASES,
   ...ISOBAND_RINGS_CASES,
   ...PARTICLE_ADVECTION_CASES,
-  ...([
-    ['maximum field cells and queries with field validity', 1048576],
-    ['queries above the maximum', 1048577]
-  ] as const).map(
+  ...(
+    [
+      ['maximum field cells and queries with field validity', 1048576],
+      ['queries above the maximum', 1048577]
+    ] as const
+  ).map(
     ([name, positionCount]): KernelAuditCase => ({
       exportName: 'GPUDifferentiableFieldSampling',
       name,
@@ -3395,11 +3816,13 @@ export const RASTER_CASES: KernelAuditCase[] = [
       }
     })
   ),
-  ...([
-    ['maximum field cells, observations and trials with both masks', 16384, 128],
-    ['observations above the maximum', 16385, 128],
-    ['trials above the maximum', 16384, 129]
-  ] as const).map(
+  ...(
+    [
+      ['maximum field cells, observations and trials with both masks', 16384, 128],
+      ['observations above the maximum', 16385, 128],
+      ['trials above the maximum', 16384, 129]
+    ] as const
+  ).map(
     ([name, observationCount, maximumIterations]): KernelAuditCase => ({
       exportName: 'GPUFlowParameterInverse',
       name,
@@ -3518,6 +3941,7 @@ export const RASTER_CASES: KernelAuditCase[] = [
     }
   },
   ...POLYGON_RASTERIZATION_CASES,
+  ...POLYGON_ATTRIBUTE_BURN_CASES,
   ...RASTER_JOIN_CASES,
   ...RECLASSIFY_CASES,
   ...WEIGHTED_OVERLAY_CASES,
@@ -3552,6 +3976,40 @@ export const RASTER_CASES: KernelAuditCase[] = [
             validity: view('uint32', cellCount),
             removedMean: view('float32', 1),
             status: {invalidCount: view('uint32', 1), complete: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPURasterTerrainWind',
+    name: 'anisotropic periodic grid with calibrated masked elevation and all outputs',
+    build: ({graph, view}) => {
+      const width = 4;
+      const height = 2;
+      const cellCount = width * height;
+      const grid = makeGrid(width, height, [2, 3]);
+      graph.add(
+        new GPURasterTerrainWind({
+          grid,
+          elevation: makeGPURasterBand(view('float32', cellCount, 'elevation'), grid, {
+            validity: view('uint32', cellCount, 'elevation-validity'),
+            noDataValue: -999,
+            scale: 2,
+            offset: -1
+          }),
+          velocity: view('float32x2', cellCount, 'ambient-velocity'),
+          parameters: view('float32', GPU_RASTER_TERRAIN_WIND_PARAMETER_LENGTH, 'upper-surface'),
+          output: {
+            depth: view('float32', cellCount, 'depth'),
+            velocity: view('float32x2', cellCount, 'projected-velocity'),
+            faceDischargeX: view('float32', (width + 1) * height, 'column-discharge'),
+            faceDischargeY: view('float32', width * (height + 1), 'row-discharge'),
+            validity: view('uint32', cellCount, 'validity'),
+            status: {
+              complete: view('uint32', 1, 'complete'),
+              invalidCount: view('uint32', 1, 'invalid-count')
+            }
           }
         })
       );
@@ -3605,6 +4063,90 @@ export const RASTER_CASES: KernelAuditCase[] = [
   OCCUPANCY_FRONTIERS_CASE,
   LOG_ODDS_FRONTIERS_CASE,
   TILE_SEAM_RECONCILIATION_CASE,
+  {
+    exportName: 'GPURasterTopographicCorrection',
+    name: 'large calibrated uint32 band with grid-sized sun, both masks and all outputs',
+    build: context => {
+      const props = createTopographicCorrectionAuditProps(context, false, LARGE_SIDE);
+      context.graph.add(context.construct(GPURasterTopographicCorrection, props));
+    }
+  },
+  {
+    exportName: 'GPURasterTopographicCorrection',
+    name: 'direct float32 band with scene-wide sun',
+    build: context => {
+      const props = createTopographicCorrectionAuditProps(context, true);
+      context.graph.add(context.construct(GPURasterTopographicCorrection, props));
+    }
+  },
+  WATERSHED_SEAM_EVIDENCE_CASE,
+  ...[false, true].map(
+    (useTexture): KernelAuditCase => ({
+      exportName: 'GPURasterBandCalibration',
+      name: useTexture
+        ? 'baseline 04.00 texture with validity and status'
+        : 'baseline 04.00 buffer with validity and status',
+      build: ({graph, view, texture}) => {
+        const grid = makeGrid(13, 5);
+        const cellCount = grid.width * grid.height;
+        const validity = view('uint32', cellCount);
+        const input: GPURasterBand = useTexture
+          ? {
+              id: 'sentinel',
+              format: 'uint32',
+              storage: {
+                kind: 'texture',
+                view: graph.createTextureView(texture('r32uint', grid.width, grid.height))
+              },
+              validity,
+              noDataValue: 0
+            }
+          : makeGPURasterBand(view('uint32', cellCount), grid, {
+              id: 'sentinel',
+              validity,
+              noDataValue: 0
+            });
+        graph.add(
+          new GPURasterBandCalibration({
+            grid,
+            input,
+            encoding: {kind: 'sentinel-2-l2a-dn', processingBaseline: '04.00'},
+            output: {
+              values: view('float32', cellCount),
+              validity: view('uint32', cellCount),
+              status: {invalidCount: view('uint32', 1)}
+            }
+          })
+        );
+      }
+    })
+  ),
+  ...(['sint32', 'uint32', 'float32'] as const).map(
+    (format): KernelAuditCase => ({
+      exportName: 'GPURasterBandCalibration',
+      name: `asset calibration with ${format} samples, validity and status`,
+      build: context => {
+        const {graph, view} = context;
+        const grid = makeGrid(13, 5);
+        const cellCount = grid.width * grid.height;
+        graph.add(
+          new GPURasterBandCalibration({
+            grid,
+            input:
+              format === 'float32'
+                ? makeTextureBand(context, grid)
+                : makeBufferBand(context, grid, format),
+            encoding: {kind: 'asset-scale-offset'},
+            output: {
+              values: view('float32', cellCount),
+              validity: view('uint32', cellCount),
+              status: {invalidCount: view('uint32', 1)}
+            }
+          })
+        );
+      }
+    })
+  ),
   ...(['median', 'highest-quality', 'closest-date'] as const).map(kind => ({
     exportName: 'GPURasterMosaic',
     name: `${kind} selector with two calibrated bands, feather inputs and tiled balancing`,
@@ -3660,6 +4202,42 @@ export const RASTER_CASES: KernelAuditCase[] = [
       );
     }
   })),
+  ...[false, true].map(
+    (replayCalibration): KernelAuditCase => ({
+      exportName: 'GPURasterInterferometricCoherence',
+      name: replayCalibration
+        ? 'maximum radius with four masks, phase and separate calibration commands'
+        : 'maximum radius with four masks and phase',
+      build: ({graph, view}) => {
+        const grid = makeGrid(17, 19);
+        const cellCount = grid.width * grid.height;
+        const band = (id: string) =>
+          makeGPURasterBand(view('float32', cellCount, `${id}-values`), grid, {
+            id,
+            validity: view('uint32', cellCount, `${id}-validity`),
+            noDataValue: -9999,
+            ...(replayCalibration ? {} : {scale: 0.5, offset: 2})
+          });
+        graph.add(
+          new GPURasterInterferometricCoherence({
+            grid,
+            radius: MAXIMUM_INTERFEROMETRIC_COHERENCE_RADIUS,
+            reference: {real: band('reference-real'), imaginary: band('reference-imaginary')},
+            secondary: {real: band('secondary-real'), imaginary: band('secondary-imaginary')},
+            parameters: replayCalibration
+              ? view('float32', INTERFEROMETRIC_COHERENCE_PARAMETER_LENGTH)
+              : undefined,
+            output: {
+              magnitude: view('float32', cellCount),
+              validCount: view('uint32', cellCount),
+              validity: view('uint32', cellCount),
+              phase: view('float32', cellCount)
+            }
+          })
+        );
+      }
+    })
+  ),
   ...[true, false].map(
     (hasTexture): KernelAuditCase => ({
       exportName: 'GPURasterStructureTensor',
@@ -3704,12 +4282,90 @@ export const RASTER_CASES: KernelAuditCase[] = [
       }
     })
   ),
+  ...[false, true].flatMap((outsideGridLimit): KernelAuditCase[] => [
+    {
+      exportName: 'GPURasterBackscatter',
+      name: outsideGridLimit
+        ? 'grid above the pixel maximum'
+        : 'masked dB conversion at the pixel maximum',
+      build: context => {
+        const props = makeRadarAuditProps(context, outsideGridLimit);
+        context.graph.add(
+          context.construct(GPURasterBackscatter, {...props, encoding: 'decibels'})
+        );
+      }
+    },
+    {
+      exportName: 'GPUGalileoRadarNormalize',
+      name: outsideGridLimit
+        ? 'grid above the pixel maximum'
+        : 'masked VV normalization at the pixel maximum',
+      build: context => {
+        const props = makeRadarAuditProps(context, outsideGridLimit);
+        context.graph.add(
+          context.construct(GPUGalileoRadarNormalize, {...props, polarization: 'VV'})
+        );
+      }
+    }
+  ]),
+  ...[8, 9].map(
+    (radius): KernelAuditCase => ({
+      exportName: 'GPURasterLeeSpeckleFilter',
+      name: radius === 8 ? 'masked clamp at the maximum radius' : 'radius above the maximum',
+      build: context => {
+        const props = makeRadarAuditProps(context);
+        const parameters = context.view('float32', 1);
+        context.graph.add(
+          context.construct(GPURasterLeeSpeckleFilter, {
+            ...props,
+            radius,
+            borderMode: 'clamp',
+            parameters
+          })
+        );
+      }
+    })
+  ),
+  ...[false, true].map(
+    (shortCalendar): KernelAuditCase => ({
+      exportName: 'GPUTesseraRadarPack',
+      name: shortCalendar
+        ? 'calendar shorter than acquisition count'
+        : 'masked RTC orbit packing with eight bindings',
+      build: context => {
+        const {graph, view} = context;
+        const grid = makeGrid(8, 8);
+        const cellCount = grid.width * grid.height;
+        const acquisitions = Array.from({length: 2}, (_, acquisition) => ({
+          verticalCopolarized: makeRadarAuditBand(context, cellCount, `vv-${acquisition}`),
+          verticalCrossPolarized: makeRadarAuditBand(context, cellCount, `vh-${acquisition}`)
+        }));
+        const dayOfYear = view('uint32', acquisitions.length - Number(shortCalendar));
+        const slotCount = cellCount * acquisitions.length;
+        const output = {
+          observations: view('float32', 3 * slotCount),
+          mask: view('uint32', slotCount),
+          status: {complete: view('uint32', 1)}
+        };
+        graph.add(
+          context.construct(GPUTesseraRadarPack, {
+            grid,
+            encoding: 'linear-rtc',
+            acquisitions,
+            dayOfYear,
+            output
+          })
+        );
+      }
+    })
+  ),
   ...PATCH_METRICS_CASES,
   ...SIEVE_CASES,
   ...EXTREMA_PYRAMID_CASES,
   ...SAMPLING_CASES,
   ...PROFILE_CASES,
   ...STRETCH_CASES,
+  ...VARIANCE_PRODUCT_CASES,
   ...RASTER_CONTRAST_EQUALIZATION_CASES,
   ...ZONAL_DISTRIBUTION_CASES,
   ...ZONAL_STATISTICS_CASES

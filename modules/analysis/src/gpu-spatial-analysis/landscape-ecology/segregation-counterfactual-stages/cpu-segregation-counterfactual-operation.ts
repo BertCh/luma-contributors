@@ -67,10 +67,7 @@ function mapPopulations(
   method: SegregationCounterfactualMethod
 ): Float32Array {
   const count = own.length / 2;
-  const ownSizes = Float64Array.from(
-    {length: count},
-    (_, row) => own[2 * row] + own[2 * row + 1]
-  );
+  const ownSizes = Float64Array.from({length: count}, (_, row) => own[2 * row] + own[2 * row + 1]);
   const comparisonSizes = Float64Array.from(
     {length: count},
     (_, row) => comparison[2 * row] + comparison[2 * row + 1]
@@ -90,9 +87,8 @@ function mapPopulations(
   const focal = getMapped(0);
   const complement = method === 'composition' ? null : getMapped(1);
   const focalCorrection = regionalShares ? focal.reduce((sum, value) => sum + value, 0) : 1;
-  const complementCorrection = regionalShares && complement
-    ? complement.reduce((sum, value) => sum + value, 0)
-    : 1;
+  const complementCorrection =
+    regionalShares && complement ? complement.reduce((sum, value) => sum + value, 0) : 1;
   const populations = new Float32Array(own.length);
   for (let row = 0; row < count; row++) {
     const size = ownSizes[row];
@@ -101,13 +97,14 @@ function mapPopulations(
         ? (focal[row] / focalCorrection) * ownTotals[0]
         : NaN
       : focal[row] * size;
-    const complementCount = complement === null
-      ? size - focalCount
-      : regionalShares
-        ? complementCorrection > 0
-          ? (complement[row] / complementCorrection) * ownTotals[1]
-          : NaN
-        : complement[row] * size;
+    const complementCount =
+      complement === null
+        ? size - focalCount
+        : regionalShares
+          ? complementCorrection > 0
+            ? (complement[row] / complementCorrection) * ownTotals[1]
+            : NaN
+          : complement[row] * size;
     populations[2 * row] = focalCount;
     populations[2 * row + 1] = complementCount;
   }
@@ -159,7 +156,11 @@ export class CPUSegregationCounterfactualOperation extends GPUCPUOperation {
     const {id = 'segregation-counterfactual', baseline, final, unitCount, method, output} = props;
     validateCapacity(id, 'unitCount', unitCount, 1);
     validateSegregationCounterfactualMethod(id, method);
-    validateRequirement(id, output != null, 'output must contain the population and validity names');
+    validateRequirement(
+      id,
+      output != null,
+      'output must contain the population and validity names'
+    );
     const inputs = {baseline, final};
     const {compositionOnly, spatialOnly, validity} = output;
     validateOperationGraphNames(id, inputs, {compositionOnly, spatialOnly, validity});

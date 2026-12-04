@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  type GPUCommandGraph,
+  type GraphDataView
+} from '@luma.gl/graph/gpu-core';
 import {
   createFillNode,
   createWGSLKernelNode,
@@ -226,8 +230,17 @@ if (index == 0u) {
 export function addFrozenSuppliedHeightSurface<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   {
-    imageWidth, gridWidth, gridHeight, parameters, anchors, inputComplete,
-    depth, depthValidity, terrain, terrainValidity, output
+    imageWidth,
+    gridWidth,
+    gridHeight,
+    parameters,
+    anchors,
+    inputComplete,
+    depth,
+    depthValidity,
+    terrain,
+    terrainValidity,
+    output
   }: {
     imageWidth: number;
     gridWidth: number;
@@ -244,8 +257,18 @@ export function addFrozenSuppliedHeightSurface<Parameters>(
 ): void {
   const id = 'pre-discovery-height-surface';
   const operation = 'GPUImageHeightSurface';
-  const state = createTransientView(graph, `${id}-calibration`, 'float32', HEIGHT_SURFACE_CALIBRATION_WORD_COUNT);
-  const maximumKey = createTransientView(graph, `${id}-maximum-key`, 'uint32', gridWidth * gridHeight);
+  const state = createTransientView(
+    graph,
+    `${id}-calibration`,
+    'float32',
+    HEIGHT_SURFACE_CALIBRATION_WORD_COUNT
+  );
+  const maximumKey = createTransientView(
+    graph,
+    `${id}-maximum-key`,
+    'uint32',
+    gridWidth * gridHeight
+  );
   const projection = getHeightSurfaceProjectionWGSL(imageWidth, gridWidth, gridHeight);
   const sources = [
     getWGSLKernelBinding('depth', depth),
@@ -257,7 +280,9 @@ export function addFrozenSuppliedHeightSurface<Parameters>(
   const stateRead = getWGSLKernelBinding('state', state);
   graph.add([
     createWGSLKernelNode(graph, {
-      id: `${id}-prepare`, operation, invocationCount: 1,
+      id: `${id}-prepare`,
+      operation,
+      invocationCount: 1,
       bindings: [
         parameterBinding,
         getWGSLKernelBinding('state', state, 'read_write'),
@@ -268,17 +293,33 @@ export function addFrozenSuppliedHeightSurface<Parameters>(
       declarations: projection + getHeightSurfaceAnchorWGSL(anchors.length, depth.length),
       body: getHeightSurfacePreparationBody(true) + HEIGHT_SURFACE_FIT_BODY
     }),
-    createFillNode(graph, {id: `${id}-clear`, operation, view: maximumKey, type: 'u32', value: '0u'}),
+    createFillNode(graph, {
+      id: `${id}-clear`,
+      operation,
+      view: maximumKey,
+      type: 'u32',
+      value: '0u'
+    }),
     createWGSLKernelNode(graph, {
-      id: `${id}-scatter`, operation, invocationCount: depth.length,
-      bindings: [...sources, parameterBinding, stateRead, getWGSLKernelBinding('maximumKey', maximumKey, 'atomic')],
+      id: `${id}-scatter`,
+      operation,
+      invocationCount: depth.length,
+      bindings: [
+        ...sources,
+        parameterBinding,
+        stateRead,
+        getWGSLKernelBinding('maximumKey', maximumKey, 'atomic')
+      ],
       declarations: projection,
       body: getHeightSurfaceScatterBody(true)
     }),
     createWGSLKernelNode(graph, {
-      id: `${id}-publish`, operation, invocationCount: terrain.length,
+      id: `${id}-publish`,
+      operation,
+      invocationCount: terrain.length,
       bindings: [
-        getWGSLKernelBinding('maximumKey', maximumKey), stateRead,
+        getWGSLKernelBinding('maximumKey', maximumKey),
+        stateRead,
         getWGSLKernelBinding('heights', output.heights, 'read_write'),
         getWGSLKernelBinding('validity', output.validity, 'read_write'),
         getWGSLKernelBinding('outputComplete', output.status.complete, 'read_write'),

@@ -14,8 +14,24 @@ export const EXACT_DENSITY_BOUNDS = [
   DENSITY_FRAME_ORIGIN + 2
 ] as const;
 export const EXACT_DENSITY_POSITIONS = Float32Array.of(
-  0.5, 1.5, 0.5, 1.5, 1, 1.5, 1.5, 0.5, 3.5, 0.5,
-  3.5, 1.5, 5, 0.5, NaN, 0.5, 2.5, 0.5
+  0.5,
+  1.5,
+  0.5,
+  1.5,
+  1,
+  1.5,
+  1.5,
+  0.5,
+  3.5,
+  0.5,
+  3.5,
+  1.5,
+  5,
+  0.5,
+  NaN,
+  0.5,
+  2.5,
+  0.5
 ).map(value => DENSITY_FRAME_ORIGIN + value);
 export const EXACT_DENSITY_WEIGHTS = Float32Array.of(2, 3, 4, 1, 100, 0, 9, 9, -1);
 export const EXACT_DENSITY_MASK = Uint32Array.of(1, 7, 1, 1, 0, 1, 1, 1, 1);
@@ -27,9 +43,12 @@ export function computeExactDensityReference(mask: Uint32Array) {
     const horizontal = EXACT_DENSITY_POSITIONS[2 * row];
     const vertical = EXACT_DENSITY_POSITIONS[2 * row + 1];
     return Number(
-      entry !== 0 && EXACT_DENSITY_WEIGHTS[row] >= 0 &&
-      horizontal >= minimumX && horizontal <= maximumX &&
-      vertical >= minimumY && vertical <= maximumY
+      entry !== 0 &&
+        EXACT_DENSITY_WEIGHTS[row] >= 0 &&
+        horizontal >= minimumX &&
+        horizontal <= maximumX &&
+        vertical >= minimumY &&
+        vertical <= maximumY
     );
   });
   const invalidCount = included.filter(entry => entry === 0).length;
@@ -59,16 +78,26 @@ export const RECTANGULAR_WIDE_BOUNDS = [-(2 ** 126), 0, 2 ** 126, 2] as const;
 export const RECTANGULAR_ORDINARY_BOUNDS = [-2, 0, 2, 2] as const;
 const positiveEdge = new Float32Array(Uint32Array.of(0x7dffffff, 0x7e000000, 0x7e000001).buffer);
 export const RECTANGULAR_WIDE_POSITIONS = Float32Array.of(
-  RECTANGULAR_WIDE_BOUNDS[0], 0,
-  -1, 0.5,
-  0, 0.5,
-  1, 0.5,
-  positiveEdge[0], 1.5,
-  positiveEdge[1], 1.5,
-  positiveEdge[2], 1.5,
-  RECTANGULAR_WIDE_BOUNDS[2], 2,
-  0, 3,
-  NaN, 1.5
+  RECTANGULAR_WIDE_BOUNDS[0],
+  0,
+  -1,
+  0.5,
+  0,
+  0.5,
+  1,
+  0.5,
+  positiveEdge[0],
+  1.5,
+  positiveEdge[1],
+  1.5,
+  positiveEdge[2],
+  1.5,
+  RECTANGULAR_WIDE_BOUNDS[2],
+  2,
+  0,
+  3,
+  NaN,
+  1.5
 );
 export const RECTANGULAR_WIDE_WEIGHTS = Float32Array.of(1, 2, 4, 8, 16, 32, -64, 128, 256, 512);
 
@@ -98,8 +127,15 @@ export function computeRectangularDensityReference(bounds: Bounds) {
   const keys = Array.from(RECTANGULAR_WIDE_WEIGHTS, (weight, row) => {
     const horizontal = RECTANGULAR_WIDE_POSITIONS[2 * row];
     const vertical = RECTANGULAR_WIDE_POSITIONS[2 * row + 1];
-    if (!(horizontal >= minimumX && horizontal <= maximumX &&
-        vertical >= minimumY && vertical <= maximumY)) return 0xffffffff;
+    if (
+      !(
+        horizontal >= minimumX &&
+        horizontal <= maximumX &&
+        vertical >= minimumY &&
+        vertical <= maximumY
+      )
+    )
+      return 0xffffffff;
     const cell =
       getAxisCell(vertical, minimumY, maximumY, rowCount) * columnCount +
       getAxisCell(horizontal, minimumX, maximumX, columnCount);

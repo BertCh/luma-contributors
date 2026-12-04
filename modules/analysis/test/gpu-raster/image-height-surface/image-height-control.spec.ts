@@ -27,7 +27,9 @@ import {
 } from './image-height-control-reference';
 import {addFrozenSuppliedHeightSurface} from './image-height-control-supplied-baseline-wgsl';
 
-it.each([512, 4])('discovers ground controls and recovers canopy heights with a %i-cell ray budget', async maximumSteps => {
+it.each([
+  512, 4
+])('discovers ground controls and recovers canopy heights with a %i-cell ray budget', async maximumSteps => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const graph = new GPUCommandGraph(device, {id: 'image-height-control-test'});
@@ -48,7 +50,10 @@ it.each([512, 4])('discovers ground controls and recovers canopy heights with a 
   const makeBand = (name: string, values: Float32Array, validity: Buffer) => ({
     id: name,
     format: 'float32' as const,
-    storage: {kind: 'buffer' as const, values: importGraphBuffer(graph, name, input(values), 'float32')},
+    storage: {
+      kind: 'buffer' as const,
+      values: importGraphBuffer(graph, name, input(values), 'float32')
+    },
     validity: importGraphBuffer(graph, `${name}-validity`, validity, 'uint32')
   });
   const makeSurfaceOutput = (name: string) => {
@@ -57,7 +62,10 @@ it.each([512, 4])('discovers ground controls and recovers canopy heights with a 
     const complete = destination(1);
     const approximation = destination(1);
     return {
-      heights, validity, complete, approximation,
+      heights,
+      validity,
+      complete,
+      approximation,
       output: {
         heights: importGraphBuffer(graph, `${name}-heights`, heights, 'float32'),
         validity: importGraphBuffer(graph, `${name}-validity`, validity, 'uint32'),
@@ -83,7 +91,12 @@ it.each([512, 4])('discovers ground controls and recovers canopy heights with a 
     const sentinel = 0xdecafbad;
     anchors.write(Uint32Array.of(sentinel), 0);
     anchors.write(Uint32Array.of(sentinel), (2 * cellCount + 1) * Uint32Array.BYTES_PER_ELEMENT);
-    const anchorHandle = importGraphBuffer(graph, 'discovered-anchor-words', anchors, 'uint32').buffer;
+    const anchorHandle = importGraphBuffer(
+      graph,
+      'discovered-anchor-words',
+      anchors,
+      'uint32'
+    ).buffer;
     const anchorView = graph.createDataView(anchorHandle, {
       format: 'uint32x2',
       byteOffset: Uint32Array.BYTES_PER_ELEMENT,
@@ -96,32 +109,53 @@ it.each([512, 4])('discovers ground controls and recovers canopy heights with a 
       imageGrid,
       terrain: makeBand('sloped-dem', terrain, terrainMask),
       depth: makeBand('relative-depth', predictions, input(imageValidity)),
-      parameters: importGraphBuffer(graph, 'camera', input(getGPUImageHeightSurfaceParameterValues(camera, grid)), 'float32'),
+      parameters: importGraphBuffer(
+        graph,
+        'camera',
+        input(getGPUImageHeightSurfaceParameterValues(camera, grid)),
+        'float32'
+      ),
       inputComplete: importGraphBuffer(graph, 'input-complete', certificate, 'uint32')
     };
-    graph.add(new GPUImageHeightSurface({
-      ...oblique,
-      id: 'discovered-surface',
-      output: discovered.output,
-      groundControls: {
-        ...HEIGHT_CONTROL_TILES,
-        maximumSteps,
-        mask: importGraphBuffer(graph, 'ground-eligibility', groundMask, 'uint32'),
-        confidence: importGraphBuffer(graph, 'ground-confidence', input(confidence), 'float32'),
-        parameters: importGraphBuffer(graph, 'control-parameters', controlParameters, 'float32'),
-        output: {
-          anchors: anchorView,
-          status: {unresolvedCount: importGraphBuffer(graph, 'unresolved-rays', unresolvedCount, 'uint32')}
+    graph.add(
+      new GPUImageHeightSurface({
+        ...oblique,
+        id: 'discovered-surface',
+        output: discovered.output,
+        groundControls: {
+          ...HEIGHT_CONTROL_TILES,
+          maximumSteps,
+          mask: importGraphBuffer(graph, 'ground-eligibility', groundMask, 'uint32'),
+          confidence: importGraphBuffer(graph, 'ground-confidence', input(confidence), 'float32'),
+          parameters: importGraphBuffer(graph, 'control-parameters', controlParameters, 'float32'),
+          output: {
+            anchors: anchorView,
+            status: {
+              unresolvedCount: importGraphBuffer(
+                graph,
+                'unresolved-rays',
+                unresolvedCount,
+                'uint32'
+              )
+            }
+          }
         }
-      }
-    }));
-    const suppliedAnchors = importGraphBuffer(graph, 'supplied-anchors', input(EXPECTED_HEIGHT_CONTROL_PAIRS), 'uint32x2');
-    graph.add(new GPUImageHeightSurface({
-      ...oblique,
-      id: 'supplied-surface',
-      output: supplied.output,
-      anchors: suppliedAnchors
-    }));
+      })
+    );
+    const suppliedAnchors = importGraphBuffer(
+      graph,
+      'supplied-anchors',
+      input(EXPECTED_HEIGHT_CONTROL_PAIRS),
+      'uint32x2'
+    );
+    graph.add(
+      new GPUImageHeightSurface({
+        ...oblique,
+        id: 'supplied-surface',
+        output: supplied.output,
+        anchors: suppliedAnchors
+      })
+    );
     addFrozenSuppliedHeightSurface(graph, {
       imageWidth: imageGrid.width,
       gridWidth: grid.width,
@@ -144,8 +178,12 @@ it.each([512, 4])('discovers ground controls and recovers canopy heights with a 
     const verify = async (expected: ReturnType<typeof computeHeightControlReference>) => {
       const [actualAnchors, actualUnresolved, complete, approximation, validity, heights] =
         await Promise.all([
-          readUint32(anchors), readUint32(unresolvedCount), readUint32(discovered.complete),
-          readUint32(discovered.approximation), readUint32(discovered.validity), readFloat32(discovered.heights)
+          readUint32(anchors),
+          readUint32(unresolvedCount),
+          readUint32(discovered.complete),
+          readUint32(discovered.approximation),
+          readUint32(discovered.validity),
+          readFloat32(discovered.heights)
         ]);
       expect(actualAnchors).toEqual([sentinel, ...expected.anchors, sentinel]);
       expect(actualUnresolved).toEqual([expected.unresolvedCount]);
@@ -171,7 +209,9 @@ it.each([512, 4])('discovers ground controls and recovers canopy heights with a 
     expect(await readFloat32(supplied.heights, 15).then(values => values[14])).toBeCloseTo(3.8, 4);
     expect(await readUint32(supplied.complete)).toEqual([1]);
 
-    controlParameters.write(getGPUImageHeightSurfaceControlParameterValues({minimumConfidence: 0.3}));
+    controlParameters.write(
+      getGPUImageHeightSurfaceControlParameterValues({minimumConfidence: 0.3})
+    );
     submitGraph(device, compiled);
     const lowered = computeHeightControlReference({maximumSteps, minimumConfidence: 0.3});
     expect(Array.from(lowered.anchors.slice(28, 30))).toEqual([8, 14]);
@@ -198,10 +238,16 @@ it.each([512, 4])('discovers ground controls and recovers canopy heights with a 
     await verify(incompleteTerrain);
     terrainMask.write(terrainValidity);
 
-    for (const [minimumConfidence, relativeDepthTolerance] of [[0.5, NaN], [NaN, 0.02], [0.5, 0.6]]) {
+    for (const [minimumConfidence, relativeDepthTolerance] of [
+      [0.5, NaN],
+      [NaN, 0.02],
+      [0.5, 0.6]
+    ]) {
       controlParameters.write(Float32Array.of(minimumConfidence, relativeDepthTolerance));
       submitGraph(device, compiled);
-      await verify(computeHeightControlReference({maximumSteps, minimumConfidence, relativeDepthTolerance}));
+      await verify(
+        computeHeightControlReference({maximumSteps, minimumConfidence, relativeDepthTolerance})
+      );
     }
 
     controlParameters.write(parameterValues);

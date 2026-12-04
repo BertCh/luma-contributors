@@ -232,6 +232,18 @@ export class DuckDBRuntime {
       if (this.session.registry.getDataset(dataset.id) !== dataset)
         throw new Error(`DuckDB source ${name} is stale or unavailable`);
     };
+    assertDatasetCurrent();
+    if (dataset.value.resident) {
+      const fields = new Set(dataset.value.source.schema.fields.map(field => field.name));
+      const missingSpans = Object.keys(dataset.value.timeSpanColumns ?? {}).filter(
+        column => !fields.has(column)
+      );
+      if (missingSpans.length) {
+        throw new Error(
+          `DuckDB cannot register lazy relation "${registrationName}": its Arrow schema omits retained time spans ${JSON.stringify(missingSpans)}`
+        );
+      }
+    }
     // Page resident output into its accounted Arrow view before handing over the record batches.
     await materializeResidentRows(dataset.value, undefined, {assertCurrent: assertDatasetCurrent});
     assertDatasetCurrent();

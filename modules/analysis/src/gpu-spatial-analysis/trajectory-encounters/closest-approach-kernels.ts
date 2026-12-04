@@ -9,7 +9,9 @@ import {
   getWGSLFloatLiteral,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {TIME_WORDS_WGSL} from '../../dataframe-analysis/time-window-filter/time-words';
 import {getTimestampSourceWGSL} from '../trajectory-analysis/trajectory-common';
+import {TRAJECTORY_WORD_GAP_WGSL} from '../trajectory-analysis/trajectory-word-gap-wgsl';
 import {TRAJECTORY_CIRCLE_INTERVAL_WGSL} from './trajectory-circle-interval-wgsl';
 import {
   getTrajectoryTimestampOrderWGSL,
@@ -84,7 +86,6 @@ fn getCellExtents(firstCell: vec3<i32>, lastCell: vec3<i32>) -> vec3<u32> {
 }
 `;
 
-/** Time difference `t(a) - t(b)` of two rows in seconds, exact in word mode until the f32 conversion. */
 function getTimestampBinding(
   timestamps: GraphDataView<'float32'> | GraphDataView<'uint32x2'>,
   isWordMode: boolean
@@ -254,7 +255,13 @@ export function createClosestApproachRowSkipNode<Parameters>(
   const bindings: WGSLKernelBinding[] = [
     getTimestampBinding(props.timestamps, shape.isWordMode),
     {name: 'trackOffsets', view: props.trackOffsets, type: 'u32', access: 'read'},
-    {name: 'maximumGap', view: props.maximumGap, type: 'f32', access: 'read'},
+    // Read the float32 view's bytes directly in word mode, including positive subnormals.
+    {
+      name: 'maximumGap',
+      view: props.maximumGap,
+      type: shape.isWordMode ? 'u32' : 'f32',
+      access: 'read'
+    },
     {name: 'rowSkip', view: props.rowSkip, type: 'u32', access: 'read_write'}
   ];
   if (props.trackValid) {
@@ -267,7 +274,11 @@ export function createClosestApproachRowSkipNode<Parameters>(
     bindings,
     invocationCount: shape.rowCount,
     declarations: `${getShapeConstants(shape)}
-${getTimestampSourceWGSL(shape.isWordMode)}
+${
+  shape.isWordMode
+    ? `${TIME_WORDS_WGSL}${getTrajectoryTimestampOrderWGSL(true)}${TRAJECTORY_WORD_GAP_WGSL}`
+    : getTimestampSourceWGSL(false)
+}
 fn findTrack(row: u32) -> u32 {
   if (row < trackOffsets[trackOffsetsOffset] || row >= trackOffsets[trackOffsetsOffset + TRACK_COUNT]) {
     return NONE;
@@ -287,7 +298,11 @@ fn findTrack(row: u32) -> u32 {
   ${props.trackValid ? 'if (trackValid[trackValidOffset + track] == 0u) { return; }' : ''}
   let gapLimit = maximumGap[maximumGapOffset];
   // A segment longer than the limit is a data gap, not linear motion; equal is still a segment.
-  if (gapLimit > 0.0 && rowTimeDifference(index + 1u, index) > gapLimit) { return; }
+  ${
+    shape.isWordMode
+      ? 'if (exceedsTrajectoryWordGap(getIntervalTimestampWords(index), getIntervalTimestampWords(index + 1u), gapLimit)) { return; }'
+      : 'if (gapLimit > 0.0 && rowTimeDifference(index + 1u, index) > gapLimit) { return; }'
+  }
   rowSkip[rowSkipOffset + index] = 0u;`
   });
 }
@@ -343,7 +358,10 @@ export function createClosestApproachEntriesNode<Parameters>(
     declarations: `${getShapeConstants(props.shape)}
 ${CELL_EXTENT_WGSL}`,
     body: `let count = segmentCounts[segmentCountsOffset + index];
-  if (count == 0u) { return; }
+  let start = segmentStarts[segmentStartsOffset + index];
+  if (count == 0u || start >= ENTRY_CAPACITY) { return; }
+  // Bound the number of writes before adding the offset. The scan saturates later starts.
+  let retainedCount = min(count, ENTRY_CAPACITY - start);
   let base = segmentRecordsOffset + index * SEGMENT_WORDS;
   let firstCell = vec3<i32>(
     getCellCoordinate(bitcast<f32>(segmentRecords[base]), CELL_SIZE),
@@ -354,11 +372,8 @@ ${CELL_EXTENT_WGSL}`,
     getCellCoordinate(bitcast<f32>(segmentRecords[base + 4u]), CELL_SIZE),
     getCellCoordinate(bitcast<f32>(segmentRecords[base + 5u]), TIME_CELL_SIZE));
   let extent = getCellExtents(firstCell, lastCell);
-  let start = segmentStarts[segmentStartsOffset + index];
-  for (var cellIndex = 0u; cellIndex < count; cellIndex++) {
+  for (var cellIndex = 0u; cellIndex < retainedCount; cellIndex++) {
     let slot = start + cellIndex;
-    // A wrapped (saturated) prefix or a full scratch stops here; the total reports the overflow.
-    if (slot < start || slot >= ENTRY_CAPACITY) { break; }
     let offset = vec3<u32>(cellIndex % extent.x, (cellIndex / extent.x) % extent.y, cellIndex / (extent.x * extent.y));
     let cell = firstCell + vec3<i32>(offset);
     entryKeys[entryKeysOffset + slot] = getCellHash(cell);

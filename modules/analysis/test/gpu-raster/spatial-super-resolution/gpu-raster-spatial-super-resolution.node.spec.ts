@@ -81,7 +81,11 @@ it('checks the oracle against hand-derived flat, linear, clipped residual and no
   expect(impulse.values[4 * 9 + 3]).toBe(8); // zero gain west of the center.
 
   const validity = [1, 1, 1, 0, 4, 1, 1, 1, 1];
-  const masked = computeSpatialSuperResolutionOracle({...settings, values: CENTER_IMPULSE, validity});
+  const masked = computeSpatialSuperResolutionOracle({
+    ...settings,
+    values: CENTER_IMPULSE,
+    validity
+  });
   expect(masked.values[4 * 9 + 3]).toBeNaN();
   expect(masked.synthesized[4 * 9 + 3]).toBe(0);
   expect(masked.values[4 * 9 + 4]).toBe(12);
@@ -126,7 +130,8 @@ it('preserves raw nodata payloads in the oracle and classifies validity independ
 it('packs eight row-major gains and rejects unusable residual settings', () => {
   const options = {coefficients: PHASE_COEFFICIENTS, maximumAbsoluteResidual: 2};
   expect(Array.from(getGPURasterSpatialSuperResolutionParameterValues(options))).toEqual([
-    ...PHASE_COEFFICIENTS, 2
+    ...PHASE_COEFFICIENTS,
+    2
   ]);
   const pack = getGPURasterSpatialSuperResolutionParameterValues;
   expect(() => pack({...options, coefficients: [1]})).toThrow(
@@ -139,15 +144,19 @@ it('packs eight row-major gains and rejects unusable residual settings', () => {
     /^gpu-raster-spatial-super-resolution coefficients\[0\] must be a finite number/
   );
   for (const sign of [-1, 1]) {
-    expect(() => pack({
-      ...options,
-      coefficients: [sign * 2 ** -127, ...PHASE_COEFFICIENTS.slice(1)]
-    })).toThrow(/^gpu-raster-spatial-super-resolution coefficients\[0\] must encode as zero/);
+    expect(() =>
+      pack({
+        ...options,
+        coefficients: [sign * 2 ** -127, ...PHASE_COEFFICIENTS.slice(1)]
+      })
+    ).toThrow(/^gpu-raster-spatial-super-resolution coefficients\[0\] must encode as zero/);
     const smallestNormal = sign * 2 ** -126;
-    expect(pack({
-      ...options,
-      coefficients: [smallestNormal, ...PHASE_COEFFICIENTS.slice(1)]
-    })[0]).toBe(smallestNormal);
+    expect(
+      pack({
+        ...options,
+        coefficients: [smallestNormal, ...PHASE_COEFFICIENTS.slice(1)]
+      })[0]
+    ).toBe(smallestNormal);
   }
   for (const maximumAbsoluteResidual of [-2, Infinity]) {
     expect(() => pack({...options, maximumAbsoluteResidual})).toThrow(
@@ -192,10 +201,16 @@ it('refuses bad grid, packed ports and overlapping destinations before declaring
       );
     reject({grid: undefined}, /grid must supply raster metadata/);
     reject({grid: {...grid, width: 0}}, /grid dimensions must be positive integers/);
-    reject({grid: {...grid, width: 24000, height: 24000}}, /refined grid cell count must be at most/);
+    reject(
+      {grid: {...grid, width: 24000, height: 24000}},
+      /refined grid cell count must be at most/
+    );
     reject({grid: {...grid, affine: [1, 2, 0, 2, 4, 0]}}, /grid.affine must have finite nonzero/);
     reject({grid: {...grid, affine: [NaN, 0, 0, 0, 1, 0]}}, /grid affine must be six finite/);
-    reject({grid: {...grid, affine: undefined} as unknown as typeof grid}, /grid.affine must contain six/);
+    reject(
+      {grid: {...grid, affine: undefined} as unknown as typeof grid},
+      /grid.affine must contain six/
+    );
     reject(
       {grid: {...grid, pixelInterpretation: 'none'} as unknown as typeof grid},
       /grid.pixelInterpretation must be 'area' or 'point'/
@@ -212,7 +227,10 @@ it('refuses bad grid, packed ports and overlapping destinations before declaring
     reject({source: {...source, id: ''}}, /source.id must be nonempty/);
     reject({source: {...source, scale: 2}}, /source.scale must be 1/);
     reject({source: {...source, offset: 1}}, /source.offset must be 0/);
-    reject({source: {...source, noDataValue: Infinity}}, /source.noDataValue must be a finite number/);
+    reject(
+      {source: {...source, noDataValue: Infinity}},
+      /source.noDataValue must be a finite number/
+    );
     reject({source: {...source, validity: view('uint32', 8)}}, /source.validity must have 9 rows/);
     reject(
       {source: {...source, storage: {kind: 'buffer', values: view('float32', 8)}}},
@@ -220,10 +238,19 @@ it('refuses bad grid, packed ports and overlapping destinations before declaring
     );
     reject({parameters: view('float32', 8)}, /parameters must have 9 rows/);
     reject({output: undefined}, /output must supply/);
-    reject({output: {...output, status: undefined} as unknown as typeof output}, /output.status must supply/);
+    reject(
+      {output: {...output, status: undefined} as unknown as typeof output},
+      /output.status must supply/
+    );
     reject({output: {...output, values: view('float32', 80)}}, /output.values must have 81 rows/);
-    reject({output: {...output, validity: view('uint32', 80)}}, /output.validity must have 81 rows/);
-    reject({output: {...output, synthesized: view('uint32', 82)}}, /output.synthesized must have 81 rows/);
+    reject(
+      {output: {...output, validity: view('uint32', 80)}},
+      /output.validity must have 81 rows/
+    );
+    reject(
+      {output: {...output, synthesized: view('uint32', 82)}},
+      /output.synthesized must have 81 rows/
+    );
     reject(
       {output: {...output, status: {...output.status, complete: view('uint32', 2)}}},
       /output.status.complete must have 1 rows/
@@ -233,12 +260,24 @@ it('refuses bad grid, packed ports and overlapping destinations before declaring
       /output.status.approximation must have 1 rows/
     );
     reject(
-      {output: {...output, status: {...output.status, overflow: view('uint32', 1)} as typeof output.status}},
+      {
+        output: {
+          ...output,
+          status: {...output.status, overflow: view('uint32', 1)} as typeof output.status
+        }
+      },
       /output.status.overflow/
     );
     reject({parameters: view('uint32', 9) as unknown as typeof props.parameters}, /parameters /);
-    reject({parameters: context.graph.createDataView(output.values.buffer, {format: 'float32', length: 9})},
-      /outputs must not share buffers with inputs: output.values conflicts with parameters/);
+    reject(
+      {
+        parameters: context.graph.createDataView(output.values.buffer, {
+          format: 'float32',
+          length: 9
+        })
+      },
+      /outputs must not share buffers with inputs: output.values conflicts with parameters/
+    );
     reject(
       {output: {...output, synthesized: output.validity}},
       /output\.validity chunk 0 and output\.synthesized chunk 0 aligned binding byte ranges must not overlap/
@@ -261,7 +300,10 @@ it('captures mutable construction maps and declares fixed-support integer-anchor
     props.grid.pixelInterpretation = 'point';
     props.source.storage.values = context.view('float32', 1);
     props.output.values = context.view('float32', 1);
-    props.output.status = {complete: context.view('uint32', 2), approximation: status.approximation};
+    props.output.status = {
+      complete: context.view('uint32', 2),
+      approximation: status.approximation
+    };
     expect(contributor.outputGrid.width).toBe(9);
     expect(contributor.outputBand.storage.values).toBe(values);
     const nodes = contributor.getCommandNodes(context.graph);
@@ -281,7 +323,9 @@ it('captures mutable construction maps and declares fixed-support integer-anchor
     expect(publish.source).toContain('values[valuesOffset + index] = word;');
     expect(publish.source).toContain('validity[validityOffset + index] = u32(isSourceWordUsable');
     expect(publish.source).toContain('synthesized[synthesizedOffset + index] = 0u;');
-    expect(publish.source).not.toMatch(/\b(?:(?:for|while|workgroupBarrier|atomic\w*)\s*\(|loop\s*\{)/);
+    expect(publish.source).not.toMatch(
+      /\b(?:(?:for|while|workgroupBarrier|atomic\w*)\s*\(|loop\s*\{)/
+    );
   } finally {
     context.device.destroy();
   }
@@ -309,13 +353,21 @@ it('refuses incomplete reference wiring and a same-shape reference shifted by on
       output: {
         tiles: table(9),
         global: table(1),
-        status: {validity: view('uint32', 1), complete: view('uint32', 1), invalidCount: view('uint32', 1)}
+        status: {
+          validity: view('uint32', 1),
+          complete: view('uint32', 1),
+          invalidCount: view('uint32', 1)
+        }
       }
     };
     const rejectReference = (changes: Partial<typeof reference>, message: RegExp) =>
-      expect(() => new GPURasterSpatialSuperResolution({
-        ...props, reference: {...reference, ...changes}
-      })).toThrow(new RegExp(`^gpu-raster-spatial-super-resolution ${message.source}`));
+      expect(
+        () =>
+          new GPURasterSpatialSuperResolution({
+            ...props,
+            reference: {...reference, ...changes}
+          })
+      ).toThrow(new RegExp(`^gpu-raster-spatial-super-resolution ${message.source}`));
     rejectReference({}, /reference.grid dimensions, pixel interpretation, affine and CRS/);
     rejectReference({grid: undefined}, /reference.grid must supply raster metadata/);
     rejectReference(
@@ -336,10 +388,7 @@ it('refuses incomplete reference wiring and a same-shape reference shifted by on
       {grid, parameters: view('float32', 1)},
       /reference parameters must have 2 rows/
     );
-    rejectReference(
-      {grid, tileSize: 65},
-      /reference tileSize must be an integer in \[1, 64\]/
-    );
+    rejectReference({grid, tileSize: 65}, /reference tileSize must be an integer in \[1, 64\]/);
     const storage = reference.band.storage;
     let storageReads = 0;
     const band = Object.defineProperty({...reference.band}, 'storage', {
@@ -352,7 +401,9 @@ it('refuses incomplete reference wiring and a same-shape reference shifted by on
       ...props,
       reference: {...reference, grid, band}
     });
-    expect(contributor.getCommandNodes(context.graph)).toHaveLength(contributor.estimatedCommandNodeCount);
+    expect(contributor.getCommandNodes(context.graph)).toHaveLength(
+      contributor.estimatedCommandNodeCount
+    );
     expect(storageReads).toBe(1);
   } finally {
     device.destroy();

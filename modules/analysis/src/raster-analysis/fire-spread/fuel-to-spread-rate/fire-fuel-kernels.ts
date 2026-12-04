@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, type GPUCommandGraph, type GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  type GPUCommandGraph,
+  type GPUCommandNode
+} from '@luma.gl/graph/gpu-core';
 import {
   createFillNode,
   createWGSLKernelNode,
@@ -167,9 +171,8 @@ export function getRasterFireFuelNodes<Parameters>(
   const validityBindings = optionalValidity.flatMap(([name, view]) =>
     view ? [getWGSLKernelBinding(name, view)] : []
   );
-  const isIncluded = validityBindings
-    .map(({name}) => `${name}[${name}Offset + index] != 0u`)
-    .join(' && ') || 'true';
+  const isIncluded =
+    validityBindings.map(({name}) => `${name}[${name}Offset + index] != 0u`).join(' && ') || 'true';
   const bedParameters = getWGSLKernelBinding('parameters', parameters);
 
   return [

@@ -80,16 +80,17 @@ function holdConsumerFence(device: Device) {
   const run = CatalogGpuSession.prototype.run;
   const dispose = CatalogGpuSession.prototype.dispose;
   let submittingConsumer = false;
-  const runSpy = vi
-    .spyOn(CatalogGpuSession.prototype, 'run')
-    .mockImplementation(function (this: CatalogGpuSession, signal) {
-      submittingConsumer = this.graph.id === CONSUMER_SESSION;
-      try {
-        return run.call(this, signal);
-      } finally {
-        submittingConsumer = false;
-      }
-    });
+  const runSpy = vi.spyOn(CatalogGpuSession.prototype, 'run').mockImplementation(function (
+    this: CatalogGpuSession,
+    signal
+  ) {
+    submittingConsumer = this.graph.id === CONSUMER_SESSION;
+    try {
+      return run.call(this, signal);
+    } finally {
+      submittingConsumer = false;
+    }
+  });
   const createFence = device.createFence.bind(device);
   const fenceSpy = vi.spyOn(device, 'createFence').mockImplementation(() => {
     const fence = createFence();
@@ -100,12 +101,12 @@ function holdConsumerFence(device: Device) {
       destroy: () => fence.destroy()
     } as ReturnType<Device['createFence']>;
   });
-  const disposeSpy = vi
-    .spyOn(CatalogGpuSession.prototype, 'dispose')
-    .mockImplementation(function (this: CatalogGpuSession) {
-      if (this.graph.id === CONSUMER_SESSION) disposing.open();
-      return dispose.call(this);
-    });
+  const disposeSpy = vi.spyOn(CatalogGpuSession.prototype, 'dispose').mockImplementation(function (
+    this: CatalogGpuSession
+  ) {
+    if (this.graph.id === CONSUMER_SESSION) disposing.open();
+    return dispose.call(this);
+  });
   return {
     completion,
     disposing,
@@ -159,7 +160,7 @@ test('adjacent GPU passes borrow both packed buffers and preserve independent re
       kind: 'dataflow'
     });
     expect(
-      computation.graphs[0].nodes.find(node => node.id === 'second')?.attrs?.materialization
+      computation.graphs[0].nodes.find(node => node.id === 'second')?.attrs?.['materialization']
     ).toContain('GPU-resident raster input, 5 × 2 cells and 80 bytes');
     expect(allocations.retained.size).toBe(2);
     const residentRecipe = recipe.mock.calls.find(([graph]) => graph.id === CONSUMER_SESSION);
@@ -178,7 +179,9 @@ test('adjacent GPU passes borrow both packed buffers and preserve independent re
     expect(backingBuffer(input.storage.values)).toBe(
       allocations.retained.get(PRODUCER_VALUES)?.buffer
     );
-    expect(backingBuffer(input.validity!)).toBe(allocations.retained.get(PRODUCER_VALIDITY)?.buffer);
+    expect(backingBuffer(input.validity!)).toBe(
+      allocations.retained.get(PRODUCER_VALIDITY)?.buffer
+    );
     const producerGraph = recipe.mock.calls.find(([graph]) => graph.id === PRODUCER_SESSION)?.[0];
     expect(producerGraph).toBeDefined();
     const uploadsTo = (graph: object) =>
@@ -232,11 +235,13 @@ test('adjacent GPU passes borrow both packed buffers and preserve independent re
     expect(replay.steps).toEqual(separateRun.steps);
     const replayComputation = makeWorkflowComputationRecord(replay, registry);
     expect(
-      replayComputation.graphs[0].nodes.find(node => node.id === 'second')?.attrs?.materialization
+      replayComputation.graphs[0].nodes.find(node => node.id === 'second')?.attrs?.[
+        'materialization'
+      ]
     ).toContain('CPU tables between steps');
-    expect(makeWorkflowRunReport(replayDocument, registry, resident.getState(), replay)).not.toContain(
-      'resident raster 5 × 2'
-    );
+    expect(
+      makeWorkflowRunReport(replayDocument, registry, resident.getState(), replay)
+    ).not.toContain('resident raster 5 × 2');
   } finally {
     upload.mockRestore();
     importBuffer.mockRestore();
@@ -281,8 +286,24 @@ test('inverse-distance passes share the producer’s terminal rank-filter output
       expect(output).toEqual(independentOutput);
     }
     const producer = resident.getState().steps['first'].result!.outputs['prepared-surface'];
-    expect(producer.table.columns['filled']).toEqual([false, true, false, true, false, true, false]);
-    expect(producer.table.columns['filtered']).toEqual([false, true, true, false, false, false, false]);
+    expect(producer.table.columns['filled']).toEqual([
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      false
+    ]);
+    expect(producer.table.columns['filtered']).toEqual([
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]);
   } finally {
     await resident.destroy();
     await independent.destroy();
@@ -354,76 +375,78 @@ test('cancellation at the consumer boundary prevents submission and releases the
   }
 }, 60000);
 
-test.each(['cancel', 'concurrent destroy', 'readback failure'] as const)(
-  'holds the borrowed buffers behind the consumer fence on %s',
-  async interruption => {
-    const device = await getWebGPUTestDevice();
-    requireTestDevice(device);
-    const {document, host, registry} = makeResidentSurfaceFixture(device);
-    const runner = new WorkflowRunner({host, registry});
-    const allocations = trackHandoffBuffers(device);
-    const fence = holdConsumerFence(device);
-    const read = CatalogGpuSession.prototype.readFloat32;
-    const readSpy = vi
-      .spyOn(CatalogGpuSession.prototype, 'readFloat32')
-      .mockImplementation(function (this: CatalogGpuSession, output, rows) {
-        if (output.buffer.id === CONSUMER_VALUES && interruption === 'readback failure')
-          return Promise.reject(new Error('readback fixture'));
-        return read.call(this, output, rows);
-      });
-    try {
-      runner.setDocument(document);
-      const execution = runner.run();
-      await reachCheckpoint(fence.submitted, execution);
-      let settledDisposals = 0;
-      const disposals: Promise<void>[] = [];
-      if (interruption === 'concurrent destroy') {
-        const first = runner.destroy();
-        const second = runner.destroy();
-        expect(second).toBe(first);
-        disposals.push(
-          first.then(() => {
-            settledDisposals++;
-          }),
-          second.then(() => {
-            settledDisposals++;
-          })
-        );
-      } else if (interruption === 'cancel') {
-        runner.cancel();
-      }
-      await reachCheckpoint(fence.disposing, execution);
-      expect(settledDisposals).toBe(0);
-      expect(allocations.destroyCounts()).toEqual([0, 0]);
-
-      fence.completion.open();
-      const run = await execution;
-      await Promise.all(disposals);
-      expect(settledDisposals).toBe(disposals.length);
-      expect(run.status, JSON.stringify(run.steps)).toBe(
-        interruption === 'readback failure' ? 'error' : 'cancelled'
+test.each([
+  'cancel',
+  'concurrent destroy',
+  'readback failure'
+] as const)('holds the borrowed buffers behind the consumer fence on %s', async interruption => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const {document, host, registry} = makeResidentSurfaceFixture(device);
+  const runner = new WorkflowRunner({host, registry});
+  const allocations = trackHandoffBuffers(device);
+  const fence = holdConsumerFence(device);
+  const read = CatalogGpuSession.prototype.readFloat32;
+  const readSpy = vi.spyOn(CatalogGpuSession.prototype, 'readFloat32').mockImplementation(function (
+    this: CatalogGpuSession,
+    output,
+    rows
+  ) {
+    if (output.buffer.id === CONSUMER_VALUES && interruption === 'readback failure')
+      return Promise.reject(new Error('readback fixture'));
+    return read.call(this, output, rows);
+  });
+  try {
+    runner.setDocument(document);
+    const execution = runner.run();
+    await reachCheckpoint(fence.submitted, execution);
+    let settledDisposals = 0;
+    const disposals: Promise<void>[] = [];
+    if (interruption === 'concurrent destroy') {
+      const first = runner.destroy();
+      const second = runner.destroy();
+      expect(second).toBe(first);
+      disposals.push(
+        first.then(() => {
+          settledDisposals++;
+        }),
+        second.then(() => {
+          settledDisposals++;
+        })
       );
-      expect(run.steps[1].status).toBe('done');
-      expect(run.steps[2].status).toBe(interruption === 'readback failure' ? 'error' : 'cancelled');
-      if (interruption === 'readback failure')
-        expect(run.steps[2].error?.message).toContain('readback fixture');
-      expect(run.steps[2].inputs[0].residentRaster).toEqual({width: 5, height: 2, byteLength: 80});
-      expect(allocations.destroyCounts()).toEqual([1, 1]);
-      if (interruption !== 'concurrent destroy') {
-        expect(runner.getState().steps['second'].result).toBeUndefined();
-        const retry = await runner.run({target: 'second'});
-        expect(retry.status, JSON.stringify(retry.steps)).toBe('done');
-        expect(retry.steps.map(step => step.stepId)).toEqual(['second']);
-        expect(retry.steps[0].inputs[0].residentRaster).toBeUndefined();
-        expect(allocations.destroyCounts()).toEqual([1, 1]);
-      }
-    } finally {
-      fence.completion.open();
-      await runner.destroy();
-      readSpy.mockRestore();
-      fence.restore();
-      allocations.restore();
+    } else if (interruption === 'cancel') {
+      runner.cancel();
     }
-  },
-  60000
-);
+    await reachCheckpoint(fence.disposing, execution);
+    expect(settledDisposals).toBe(0);
+    expect(allocations.destroyCounts()).toEqual([0, 0]);
+
+    fence.completion.open();
+    const run = await execution;
+    await Promise.all(disposals);
+    expect(settledDisposals).toBe(disposals.length);
+    expect(run.status, JSON.stringify(run.steps)).toBe(
+      interruption === 'readback failure' ? 'error' : 'cancelled'
+    );
+    expect(run.steps[1].status).toBe('done');
+    expect(run.steps[2].status).toBe(interruption === 'readback failure' ? 'error' : 'cancelled');
+    if (interruption === 'readback failure')
+      expect(run.steps[2].error?.message).toContain('readback fixture');
+    expect(run.steps[2].inputs[0].residentRaster).toEqual({width: 5, height: 2, byteLength: 80});
+    expect(allocations.destroyCounts()).toEqual([1, 1]);
+    if (interruption !== 'concurrent destroy') {
+      expect(runner.getState().steps['second'].result).toBeUndefined();
+      const retry = await runner.run({target: 'second'});
+      expect(retry.status, JSON.stringify(retry.steps)).toBe('done');
+      expect(retry.steps.map(step => step.stepId)).toEqual(['second']);
+      expect(retry.steps[0].inputs[0].residentRaster).toBeUndefined();
+      expect(allocations.destroyCounts()).toEqual([1, 1]);
+    }
+  } finally {
+    fence.completion.open();
+    await runner.destroy();
+    readSpy.mockRestore();
+    fence.restore();
+    allocations.restore();
+  }
+}, 60000);

@@ -119,20 +119,6 @@
     ]
   },
   "root-file": {
-    "modules/analysis/src/gpu-network/gpu-network-inhomogeneous-k.ts": [
-      {
-        "id": "c3b2a368e2d372df1788a460fdb9b3428927303eafa4c6625a5a962b147beca4:1",
-        "description": "non-index family root file",
-        "reason": "Pre-review legacy departure retained for a separate contributor fix; site identity is now frozen, without claiming scalability."
-      }
-    ],
-    "modules/analysis/src/gpu-network/gpu-network-kernel-density.ts": [
-      {
-        "id": "c3b2a368e2d372df1788a460fdb9b3428927303eafa4c6625a5a962b147beca4:1",
-        "description": "non-index family root file",
-        "reason": "Pre-review legacy departure retained for a separate contributor fix; site identity is now frozen, without claiming scalability."
-      }
-    ],
     "modules/analysis/src/gpu-network/network-spatial-context.ts": [
       {
         "id": "c3b2a368e2d372df1788a460fdb9b3428927303eafa4c6625a5a962b147beca4:1",
@@ -380,13 +366,6 @@
         "reason": "CORE-118 audit: Edge-bundling gate writes dispatch triples per iteration; GPUEdgeBundling constructor validates iteration count <= GPU_EDGE_BUNDLING_MAXIMUM_ITERATIONS = 64."
       }
     ],
-    "modules/analysis/src/gpu-network/gpu-network-inhomogeneous-k.ts": [
-      {
-        "id": "44a0321c2558314e886667a3d60e6514f6989c2dc4737fcd124dac468c99eb95:1",
-        "description": "GPUNetworkInhomogeneousK.getCommandNodes: kernel [\"\\u0000-normalize\"] shader 7ab446afd62c8ad62b7fd79d4f1df9656fc74c2ce749bacd466bb3b1ca75161b",
-        "reason": "CORE-118 audit: Network inhomogeneous-K normalization: serial edge and event intensity sums, bounded by constructor MAXIMUM_EDGE_COUNT = 65536 and MAXIMUM_EVENT_COUNT = 1024. Radius finishing is cooperative and separate."
-      }
-    ],
     "modules/analysis/src/gpu-network/network-centrality/network-centrality-passes.ts": [
       {
         "id": "f8a500fe26e55b760a90db34b11b4c8f26c0ca96d3681a30e71fa4ce2bd7c5d6:1",
@@ -406,6 +385,13 @@
         "id": "764139df85f76b08fd573eddabd6277a0f58337ea0e3850ade8cf0a30c425c1f:1",
         "description": "GPUNetworkRationalAccess.getCommandNodes.nodes: kernel [\"\\u0000\"] shader 0f3c182e604058a4b22e3017ff429a8625a6d617e883fb9d1efee3911faad503",
         "reason": "CORE-118 audit: Rational-access reference initialization visits origin/facility assignments; constructor MAXIMUM_ORIGIN_COUNT = 64 and MAXIMUM_FACILITY_COUNT = 32 bound both axes (2048 pairs)."
+      }
+    ],
+    "modules/analysis/src/gpu-network/network-point-process/gpu-network-inhomogeneous-k.ts": [
+      {
+        "id": "44a0321c2558314e886667a3d60e6514f6989c2dc4737fcd124dac468c99eb95:1",
+        "description": "GPUNetworkInhomogeneousK.getCommandNodes: kernel [\"\\u0000-normalize\"] shader 7ab446afd62c8ad62b7fd79d4f1df9656fc74c2ce749bacd466bb3b1ca75161b",
+        "reason": "CORE-118 audit: Network inhomogeneous-K normalization: serial edge and event intensity sums, bounded by constructor MAXIMUM_EDGE_COUNT = 65536 and MAXIMUM_EVENT_COUNT = 1024. Radius finishing is cooperative and separate."
       }
     ],
     "modules/analysis/src/gpu-network/network-structure/gpu-network-structure.ts": [

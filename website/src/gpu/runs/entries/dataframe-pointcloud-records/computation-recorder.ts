@@ -62,7 +62,8 @@ export default defineOperationRun({
     const recorded = describeGPUCommandGraph(compiled, {recorder: outputs.recorder});
     const placement = {
       iterationByNode: outputs.iterationByNode,
-      maximumIterations: parameters.find(parameter => parameter.id === 'iterations')?.max ?? values.iterations
+      maximumIterations:
+        parameters.find(parameter => parameter.id === 'iterations')?.max ?? values.iterations
     };
     const publishedDiagram = createDiagram(
       upload,

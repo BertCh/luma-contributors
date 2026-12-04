@@ -48,8 +48,15 @@ test('passes selected finite rows through the tiled module worker into a Kepler 
     [],
     [2, 1, 50_000]
   ]);
-  const validity = createVector(device, 'uint32', [[1, 1, 1], [1, 0, 1, 1, 1]]);
-  const mask = createVector(device, 'uint32', [[1, 1], [1, 1, 1, 1], [1, 0]]);
+  const validity = createVector(device, 'uint32', [
+    [1, 1, 1],
+    [1, 0, 1, 1, 1]
+  ]);
+  const mask = createVector(device, 'uint32', [
+    [1, 1],
+    [1, 1, 1, 1],
+    [1, 0]
+  ]);
   const release = vi.fn();
   try {
     expect(enumerateJenksThresholds(selected, 2)).toEqual([2]);

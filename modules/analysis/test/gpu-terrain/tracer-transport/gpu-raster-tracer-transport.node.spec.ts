@@ -124,7 +124,11 @@ it('refuses invalid grid, band and view contracts at construction with named lim
       {grid: {...grid, affine: [1, 0, 0, 0, -1, 91]}, cellSizeMode: 'geographic'},
       'grid.affine geographic row edges .*90'
     );
-    verify({boundary: 'periodic' as never}, 'boundary .*closed or open');
+    verify({boundary: 'reflective' as never}, 'boundary .*closed, open or periodic');
+    verify(
+      {boundary: 'periodic', cellSizeMode: 'geographic'},
+      'cellSizeMode must be uniform for a periodic boundary'
+    );
     verify({scheme: 'centered' as never}, 'scheme .*upwind or muscl');
     verify({carrier: 'unknown' as never}, 'carrier .*fixed-depth or continuity');
     verify({maximumIterations: -1}, 'maximumIterations .*0');
@@ -277,14 +281,16 @@ it('packs non-square, north-increasing raster geometry and refuses invalid scala
 });
 
 it.each([
-  'fixed-depth',
-  'continuity'
-] as const)('snapshots graph shape, audits WGSL and gates both substep stages for %s', carrier => {
+  ['fixed-depth', 'open'],
+  ['continuity', 'open'],
+  ['fixed-depth', 'periodic'],
+  ['continuity', 'periodic']
+] as const)('snapshots graph shape, audits WGSL and gates %s with a %s boundary', (carrier, boundary) => {
   const context = createKernelAuditContext('transport-kernels');
   try {
     const props = createProps(context);
     props.scheme = 'muscl';
-    props.boundary = 'open';
+    props.boundary = boundary;
     props.carrier = carrier;
     const depth = props.depth.storage.values;
     const residual = props.output.status.massBalance.residual;
@@ -315,6 +321,8 @@ it.each([
     expect(sources.get('transport-fixture-predict-0')).toContain('const WIDTH: u32 = 2u;');
     const predictor = sources.get('transport-fixture-predict-0');
     expect(predictor).toContain('getReconstructedConcentration');
+    expect(predictor?.includes('(column + 1u) % WIDTH')).toBe(boundary === 'periodic');
+    expect(predictor?.includes('let inflow = settings')).toBe(boundary === 'open');
     expect(predictor?.includes('current.depth = addRunoffFaceChanges')).toBe(
       carrier === 'continuity'
     );

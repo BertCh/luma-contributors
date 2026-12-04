@@ -43,8 +43,10 @@ import {
   EFFICIENT_TAM_MAXIMUM_POINTS,
   getEfficientTAMGrid,
   getEfficientTAMOutputSizesForModel,
+  validateEfficientTAMDirection,
   VIDEO_SEGMENT_ANYTHING_ID,
-  type EfficientTAMConfiguration
+  type EfficientTAMConfiguration,
+  type EfficientTAMDirection
 } from './efficienttam-parameters';
 import type {EfficientTAMProgram} from './efficienttam-program';
 
@@ -68,6 +70,10 @@ export type GPUVideoSegmentAnythingProps = {
   device: Device;
   /** Initialization takes the single conditioning prompt. Tracking frames are prompt-free. */
   stage: 'initialize' | 'track';
+  /** Defaults to forward submission order. Reverse requires consecutive descending indices. */
+  direction?: EfficientTAMDirection;
+  /** One packed uint32 row giving the current frame index. Required only in reverse. */
+  frameIndex?: GraphDataView<'uint32'>;
   /** Outputs use this raster's existing row order and pixel-to-world affine. */
   grid: Pick<GPURasterMetadata, 'width' | 'height'> & Partial<GPURasterMetadata>;
   /** Planar, calibrated RGB bands in [0, 1]. Invalid samples invalidate the frame. */
@@ -81,7 +87,7 @@ export type GPUVideoSegmentAnythingProps = {
   weights: Readonly<Record<string, GraphDataView<'float32'>>>;
   /** Persistent compact spatial features followed by packed object pointers. */
   memory: GraphDataView<'float32'>;
-  /** Persistent uint32 triple. Initialize successfully before the first tracking frame. */
+  /** Persistent uint32 state with three forward rows or four reverse rows. */
   memoryState: GraphDataView<'uint32'>;
   /** Planar image coordinates, with origin in the upper-left corner of the input frame. */
   spatialContext?: GPUSpatialContext;
@@ -100,13 +106,13 @@ export type GPUVideoSegmentAnythingProps = {
 };
 
 /**
- * One forward EfficientTAM frame for a single object. Bind the same caller-owned memory and
- * memoryState buffers across ordered submissions. The first successful initialize submission
- * supplies the anchor and resets the history. Failed frames publish NaN and leave the bank and
- * its cursor unchanged. Use initialization with a fresh bank to start a separately prompted run.
+ * One EfficientTAM frame for a single object. Bind the same caller-owned memory and memoryState
+ * across ordered submissions. Successful initialization supplies a new anchor and resets history.
+ * Reverse tracking accepts exactly one less than the last accepted frame index, down to zero.
+ * Failed frames publish NaN and leave the bank and its state unchanged.
  *
- * Compile-time: stage, grid dimensions, configuration, view identities, prompt kind and point
- * count. Per-frame: image, prompt, weight and state contents. Submit once per frame.
+ * Compile-time: stage, direction, grid dimensions, configuration, view identities, prompt kind and
+ * point count. Per-frame: image, prompt, frame index, weight and state contents.
  */
 export class GPUVideoSegmentAnything implements GPUCommandNodeProducer {
   readonly id: string;
@@ -120,6 +126,8 @@ export class GPUVideoSegmentAnything implements GPUCommandNodeProducer {
       id = VIDEO_SEGMENT_ANYTHING_ID,
       device,
       stage,
+      direction = 'forward',
+      frameIndex,
       grid: inputGrid,
       image,
       configuration,
@@ -135,6 +143,8 @@ export class GPUVideoSegmentAnything implements GPUCommandNodeProducer {
       'id',
       'device',
       'stage',
+      'direction',
+      'frameIndex',
       'grid',
       'image',
       'configuration',
@@ -153,6 +163,13 @@ export class GPUVideoSegmentAnything implements GPUCommandNodeProducer {
       id,
       stage === 'initialize' || stage === 'track',
       "stage must be 'initialize' or 'track'"
+    );
+    validateEfficientTAMDirection(id, direction);
+    const reverse = direction === 'reverse';
+    validateRequirement(
+      id,
+      reverse || frameIndex === undefined,
+      'frameIndex must be omitted for direction forward'
     );
     validateRequirement(id, Boolean(inputGrid), 'grid must specify width and height');
     const {width, height} = captureConstructionFields(inputGrid, ['width', 'height']);
@@ -177,13 +194,14 @@ export class GPUVideoSegmentAnything implements GPUCommandNodeProducer {
       'stage initialize requires points, box or maskPrompt'
     );
 
-    const sizes = getEfficientTAMOutputSizesForModel(grid, model);
+    const sizes = getEfficientTAMOutputSizesForModel(grid, model, reverse);
     validateRequirement(
       id,
       Array.isArray(image) && image.length === 3,
       'image must contain exactly three planar RGB bands'
     );
     const inputs: MobileSAMBindings = {};
+    if (reverse) inputs['frameIndex'] = checkView(id, 'frameIndex', frameIndex, 'uint32', 1);
     const imageValidity = (['red', 'green', 'blue'] as const).map((name, index) => {
       const band = image[index];
       const path = `image[${index}]`;
@@ -296,6 +314,7 @@ export class GPUVideoSegmentAnything implements GPUCommandNodeProducer {
     };
     const program = planEfficientTAMFrame(model, grid, {
       initialize: stage === 'initialize',
+      reverse,
       pointCount,
       hasBox: box !== undefined,
       hasMask: maskPrompt !== undefined,

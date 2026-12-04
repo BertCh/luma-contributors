@@ -30,6 +30,7 @@ export type {
 export {
   getGPURedcapSSDForestCutParameterValues,
   GPURedcapSSDForestCut,
+  GPU_REDCAP_SSD_FOREST_CUT_MAXIMUM_PAIRS,
   GPU_REDCAP_SSD_FOREST_CUT_MAXIMUM_ROWS,
   GPU_REDCAP_SSD_FOREST_CUT_PARAMETER_LENGTH
 } from './ssd-forest-cut/index';

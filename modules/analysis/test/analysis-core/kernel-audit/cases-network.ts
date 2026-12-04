@@ -22,9 +22,15 @@ import {
   addDriveTimeCatchmentRecipe,
   GPUNetworkAccessibility,
   GPUNetworkAnalyticsColumns,
+  GPUNetworkAudit,
+  GPU_NETWORK_AUDIT_MAXIMUM_EDGE_COUNT,
+  GPU_NETWORK_AUDIT_MAXIMUM_ITERATIONS,
+  GPU_NETWORK_AUDIT_MAXIMUM_NODE_COUNT,
+  type GPUNetworkAuditProps,
   GPUNetworkCoarsening,
   GPUNetworkCostWeights,
   GPUNetworkLineGraph,
+  GPURiverReaches,
   GPUNetworkNearestPOIs,
   GPUNetworkNoding,
   GPUNetworkStatistics,
@@ -52,6 +58,12 @@ import {
   GPU_NETWORK_PATH_MAXIMUM_LENGTH,
   GPUNetworkCentrality,
   GPUNetworkCostMatrix,
+  GPULinkClosureCriticality,
+  GPUNetworkStopTour,
+  addNetworkStopTourLegPathRecipe,
+  GPU_NETWORK_STOP_TOUR_MAXIMUM_EXACT_STOP_COUNT,
+  GPU_NETWORK_STOP_TOUR_MAXIMUM_TWO_OPT_STOP_COUNT,
+  GPU_NETWORK_STOP_TOUR_MAXIMUM_ITERATIONS,
   GPUNetworkCostTable,
   GPUNetworkReachability,
   GPUNetworkSnapping,
@@ -83,6 +95,8 @@ import {
 import type {TextureFormat} from '@luma.gl/core';
 import type {GPUSpatialContext} from '../../../src/analysis-core/contracts/spatial-context';
 import {createCoarseningOutput} from '../../gpu-network/graph-coarsening/graph-coarsening-fixture';
+import {getLinkClosureModelNodes} from '../../../src/gpu-network/link-criticality/link-criticality-kernels';
+import {createLinkClosureFixture} from '../../gpu-network/link-criticality/link-closure-test-utils';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
 
 import {K_SHORTEST_PATHS_AUDIT_CASES} from './cases-k-shortest-paths';
@@ -90,6 +104,166 @@ import {K_SHORTEST_PATHS_AUDIT_CASES} from './cases-k-shortest-paths';
 const NODES = 256;
 const EDGES = 1024;
 const LON_LAT: GPUSpatialContext = {coordinateSpace: 'longitude-latitude', metric: 'great-circle'};
+
+export function createNetworkAuditProps(
+  context: KernelAuditContext,
+  nodeCount = 8,
+  edgeCount = 12,
+  capacity = nodeCount + edgeCount,
+  maximumIterations = 4,
+  noded = false
+): GPUNetworkAuditProps {
+  const {view} = context;
+  const scalar = () => view('uint32', 1);
+  const packedStatus = () => view('uint32', 2);
+  let network: GPUNetworkAuditProps['network'];
+  if (noded) {
+    const handoff = nodingOutput(context, edgeCount);
+    network = {
+      ...handoff,
+      nodes: {
+        ...handoff.nodes,
+        status: {count: packedStatus(), requiredCount: packedStatus(), complete: scalar()}
+      },
+      pieces: {
+        ...handoff.pieces,
+        status: {
+          count: packedStatus(),
+          requiredCount: packedStatus(),
+          complete: scalar(),
+          overflow: packedStatus(),
+          candidateOverflow: packedStatus(),
+          vertexCount: packedStatus(),
+          requiredVertexCount: packedStatus()
+        }
+      },
+      status: {overflow: packedStatus(), uncertainCount: packedStatus(), complete: scalar()}
+    };
+  } else {
+    network = {
+      nodeCount,
+      edges: {
+        fromNodes: view('uint32', edgeCount),
+        toNodes: view('uint32', edgeCount),
+        lengths: view('float32', edgeCount)
+      }
+    };
+  }
+  return {
+    network,
+    edgeDirections: view('uint32', edgeCount),
+    edgeGroups: view('uint32', edgeCount),
+    preservedNodes: view('uint32', nodeCount),
+    maximumIterations,
+    output: {
+      ids: view('uint32', capacity),
+      issueFlags: view('uint32', capacity),
+      relatedRows: view('uint32', capacity),
+      degrees: view('uint32x3', capacity),
+      status: {
+        count: scalar(),
+        requiredCount: scalar(),
+        overflow: scalar(),
+        complete: scalar(),
+        converged: scalar(),
+        iterationCount: scalar(),
+        iterationLimitReached: scalar(),
+        invalidCount: scalar(),
+        inputIncomplete: scalar(),
+        unresolvedCount: scalar()
+      }
+    }
+  };
+}
+
+const NETWORK_AUDIT_CASES: KernelAuditCase[] = [
+  {
+    exportName: 'GPUNetworkAudit',
+    name: 'noding handoff with packed counts, certificates and loss status',
+    build: context => {
+      const props = createNetworkAuditProps(context, 24, 12, 36, 4, true);
+      context.graph.add(context.construct(GPUNetworkAudit, props));
+    }
+  },
+  {
+    exportName: 'GPUNetworkAudit',
+    name: 'maximum node, edge, issue and iteration capacities with every option',
+    build: context => {
+      const nodeCount = GPU_NETWORK_AUDIT_MAXIMUM_NODE_COUNT;
+      const edgeCount = GPU_NETWORK_AUDIT_MAXIMUM_EDGE_COUNT;
+      const props = createNetworkAuditProps(
+        context,
+        nodeCount,
+        edgeCount,
+        nodeCount + edgeCount,
+        GPU_NETWORK_AUDIT_MAXIMUM_ITERATIONS
+      );
+      context.graph.add(context.construct(GPUNetworkAudit, props));
+    }
+  },
+  {
+    exportName: 'GPUNetworkAudit',
+    name: 'node rows above the maximum',
+    build: context => {
+      const props = createNetworkAuditProps(
+        context,
+        GPU_NETWORK_AUDIT_MAXIMUM_NODE_COUNT + 1,
+        12,
+        20
+      );
+      context.graph.add(context.construct(GPUNetworkAudit, props));
+    }
+  },
+  {
+    exportName: 'GPUNetworkAudit',
+    name: 'physical edge rows above the maximum',
+    build: context => {
+      const props = createNetworkAuditProps(
+        context,
+        8,
+        GPU_NETWORK_AUDIT_MAXIMUM_EDGE_COUNT + 1,
+        20
+      );
+      context.graph.add(context.construct(GPUNetworkAudit, props));
+    }
+  },
+  {
+    exportName: 'GPUNetworkAudit',
+    name: 'issue rows above the maximum',
+    build: context => {
+      const props = createNetworkAuditProps(
+        context,
+        8,
+        12,
+        GPU_NETWORK_AUDIT_MAXIMUM_NODE_COUNT + GPU_NETWORK_AUDIT_MAXIMUM_EDGE_COUNT + 1
+      );
+      context.graph.add(context.construct(GPUNetworkAudit, props));
+    }
+  },
+  {
+    exportName: 'GPUNetworkAudit',
+    name: 'component iterations above the maximum',
+    build: context => {
+      const props = createNetworkAuditProps(
+        context,
+        8,
+        12,
+        20,
+        GPU_NETWORK_AUDIT_MAXIMUM_ITERATIONS + 1
+      );
+      context.graph.add(context.construct(GPUNetworkAudit, props));
+    }
+  },
+  {
+    exportName: 'GPUNetworkAudit',
+    name: 'issue flags shorter than the issue table',
+    build: context => {
+      const props = createNetworkAuditProps(context);
+      const output = {...props.output, issueFlags: context.view('uint32', 19)};
+      context.graph.add(context.construct(GPUNetworkAudit, {...props, output}));
+    }
+  }
+];
 
 /** A single-mip texture view of a transient texture. */
 function textureView<Format extends TextureFormat>(
@@ -919,6 +1093,78 @@ const NETWORK_SNAPPING_CASES: KernelAuditCase[] = [
 
 const COST_MATRIX_ROWS = 40;
 
+const LINK_CLOSURE_CRITICALITY_CASES: KernelAuditCase[] = [
+  {
+    exportName: 'GPULinkClosureCriticality',
+    name: 'one directed edge, one OD pair and a one-cell fold',
+    build: ({device, graph, construct}) => {
+      const {props} = createLinkClosureFixture(
+        device,
+        {nodeCount: 2, edges: [[0, 1, 1]], origins: [0], destinations: [1], demand: [1]},
+        [0]
+      );
+      const contributor = construct(GPULinkClosureCriticality, props);
+      const nodes = contributor.getCommandNodes(graph);
+      const forward = nodes.find(node => node.id === 'link-closure-criticality-forward');
+      const forwardCommands = forward?.workload?.commandCount ?? 0;
+      if (
+        forwardCommands === 0 ||
+        forwardCommands + nodes.length > contributor.estimatedCommandNodeCount
+      ) {
+        throw new Error('Link closure command estimate must cover the model and fold');
+      }
+      for (const node of nodes) graph.add(node);
+    }
+  },
+  {
+    exportName: 'GPULinkClosureCriticality',
+    name: 'nested routing and certification kernels across the 256-pair reduction boundary',
+    build: ({graph, view}) => {
+      // Audit the model at the reduction boundary independently of the one-cell fold above.
+      const pairCount = 257;
+      const nodes = getLinkClosureModelNodes(
+        {
+          graph,
+          cellCount: 1,
+          scenariosPerBatch: 1,
+          batch: view('uint32', 2),
+          seed: view('uint32', 1),
+          parameters: view('float32', 1),
+          shared: {
+            offsets: view('uint32', 3),
+            neighbors: view('uint32', 1),
+            weights: view('float32', 1),
+            origins: view('uint32', 1),
+            destinations: view('uint32', pairCount),
+            demand: view('float32', pairCount),
+            baselineCosts: view('float32', pairCount),
+            baselineComplete: view('uint32', 1)
+          },
+          state: {
+            costs: view('float32', pairCount),
+            reachableDemandDelta: view('float32', 1),
+            newlyDisconnectedPairs: view('uint32', 1),
+            inputIncomplete: view('uint32', 1),
+            converged: view('uint32', 1),
+            iterationLimitReached: view('uint32', 1),
+            invalidCount: view('uint32', 1)
+          },
+          output: {values: view('float32', 1), validity: view('uint32', 1)}
+        },
+        {
+          id: 'link-closure-model-audit',
+          nodeCount: 2,
+          edgeCount: 1,
+          originCount: 1,
+          maximumIterations: 8,
+          localIterations: 1
+        }
+      );
+      for (const node of nodes) graph.add(node);
+    }
+  }
+];
+
 const NETWORK_COST_MATRIX_CASES: KernelAuditCase[] = [
   ...[1, 7, COST_MATRIX_ROWS].map(
     (laneCount): KernelAuditCase => ({
@@ -1054,6 +1300,113 @@ const NETWORK_COST_MATRIX_CASES: KernelAuditCase[] = [
 
 const ACCESSIBILITY_ROWS = 32;
 const ACCESSIBILITY_NODES = 300;
+
+const NETWORK_STOP_TOUR_CASES: KernelAuditCase[] = [
+  {
+    name: 'maximum exact stops with matrix evidence and caller IDs',
+    stopCount: GPU_NETWORK_STOP_TOUR_MAXIMUM_EXACT_STOP_COUNT,
+    method: 'exact'
+  },
+  {
+    name: 'maximum 2-opt stops and passes with matrix evidence, IDs and seed',
+    stopCount: GPU_NETWORK_STOP_TOUR_MAXIMUM_TWO_OPT_STOP_COUNT,
+    method: 'two-opt'
+  },
+  {
+    name: 'over the exact stop cap',
+    stopCount: GPU_NETWORK_STOP_TOUR_MAXIMUM_EXACT_STOP_COUNT + 1,
+    method: 'exact'
+  },
+  {
+    name: 'over the 2-opt stop cap',
+    stopCount: GPU_NETWORK_STOP_TOUR_MAXIMUM_TWO_OPT_STOP_COUNT + 1,
+    method: 'two-opt'
+  }
+].map(
+  ({name, stopCount, method}): KernelAuditCase => ({
+    exportName: 'GPUNetworkStopTour',
+    name,
+    build: ({graph, view, construct}) => {
+      graph.add(
+        construct(GPUNetworkStopTour, {
+          matrix: {
+            values: view('float32', stopCount * stopCount),
+            rowCount: stopCount,
+            columnCount: stopCount,
+            startNodes: view('uint32', stopCount),
+            targetNodes: view('uint32', stopCount),
+            startsPerRow: 1,
+            direction: 'target-to-start',
+            converged: view('uint32', 1),
+            iterationLimitReached: view('uint32', 1),
+            sourceComplete: view('uint32', 1),
+            costLimit: view('float32', 1)
+          },
+          stopIds: view('uint32', stopCount),
+          method: method === 'two-opt' ? 'two-opt' : 'exact',
+          ...(method === 'two-opt'
+            ? {
+                maximumIterations: GPU_NETWORK_STOP_TOUR_MAXIMUM_ITERATIONS,
+                initialOrder: view('uint32', stopCount)
+              }
+            : {}),
+          output: {
+            stopRows: view('uint32', stopCount),
+            sourceStopIds: view('uint32', stopCount),
+            stopNodes: view('uint32', stopCount),
+            cost: view('float32', 1),
+            validity: view('uint32', 1),
+            status: {
+              complete: view('uint32', 1),
+              converged: view('uint32', 1),
+              iterationCount: view('uint32', 1),
+              iterationLimitReached: view('uint32', 1),
+              approximation: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  })
+);
+
+const STOP_TOUR_LEG_PATH_CASE: KernelAuditCase = {
+  exportName: 'addNetworkStopTourLegPathRecipe',
+  name: 'reverse search with topology evidence, cutoff and travel-order clipping',
+  build: ({graph, view, declare}) => {
+    const stopCount = 4;
+    const pathCapacity = 16;
+    const props = {
+      tour: {stopNodes: view('uint32', stopCount), validity: view('uint32', 1)},
+      legIndex: 1,
+      topology: {
+        offsets: view('uint32', NODES + 1),
+        neighbors: view('uint32', EDGES),
+        weights: view('float32', EDGES),
+        status: {complete: view('uint32', 1)}
+      },
+      matrix: {direction: 'target-to-start' as const, costLimit: view('float32', 1)},
+      maximumIterations: 8,
+      maximumPathLength: 64,
+      nodeIds: view('uint32', NODES),
+      output: {
+        ids: view('uint32', pathCapacity),
+        nodeRows: view('uint32', pathCapacity),
+        lineOffsets: view('uint32', 2),
+        pathFound: view('uint32', 1),
+        pathCosts: view('float32', 1),
+        status: {
+          count: view('uint32', 1),
+          overflow: view('uint32', 1),
+          requiredCount: view('uint32', 1),
+          candidateOverflow: view('uint32', 1),
+          unrepresentable: view('uint32', 1)
+        }
+      }
+    };
+    declare(() => addNetworkStopTourLegPathRecipe(graph, props));
+  }
+};
 
 const NETWORK_ACCESSIBILITY_CASES: KernelAuditCase[] = [
   ...(['opportunity-rows', 'origin-rows'] as const).map(
@@ -2461,6 +2814,110 @@ const NETWORK_LINE_GRAPH_CASES: KernelAuditCase[] = [
   )
 ];
 
+function addRiverReachesAuditCase(
+  {graph, view, buffer, construct}: KernelAuditContext,
+  reachCapacity: number,
+  nodeCapacity: number,
+  edgeCapacity: number,
+  packed = false
+) {
+  const column = <Format extends 'uint32' | 'float32'>(format: Format, length: number) => {
+    if (!packed) return view(format, length);
+    const byteOffset = 12;
+    return graph.createDataView(buffer(byteOffset + 4 * length), {format, length, byteOffset});
+  };
+  const scalar = () => column('uint32', 1);
+  const cellCount = 512;
+  graph.add(
+    construct(GPURiverReaches, {
+      cellCount,
+      reaches: {
+        sourceCells: column('uint32', reachCapacity),
+        targetCells: column('uint32', reachCapacity + Number(packed)),
+        lengths: column('float32', reachCapacity + Number(packed)),
+        reachCount: scalar(),
+        unresolvedCount: scalar(),
+        status: {overflow: scalar(), complete: scalar()}
+      },
+      ...(packed
+        ? {
+            attributes: {
+              streamOrder: {values: column('uint32', cellCount), indexBy: 'source-cell' as const},
+              slope: {values: column('float32', reachCapacity), indexBy: 'reach' as const},
+              contributingArea: {
+                values: column('float32', cellCount),
+                indexBy: 'target-cell' as const
+              }
+            }
+          }
+        : {}),
+      output: {
+        topology: {
+          offsets: column('uint32', nodeCapacity + 1),
+          neighbors: column('uint32', edgeCapacity),
+          weights: column('float32', edgeCapacity)
+        },
+        nodes: {
+          cellIds: column('uint32', nodeCapacity),
+          status: {count: scalar(), requiredCount: scalar(), overflow: scalar()}
+        },
+        reachIds: column('uint32', edgeCapacity),
+        ...(packed
+          ? {
+              attributes: {
+                streamOrder: column('uint32', edgeCapacity),
+                slope: column('float32', edgeCapacity),
+                contributingArea: column('float32', edgeCapacity)
+              }
+            }
+          : {}),
+        status: {
+          count: scalar(),
+          requiredCount: scalar(),
+          overflow: scalar(),
+          candidateOverflow: scalar(),
+          unresolvedCount: scalar(),
+          invalidCount: scalar(),
+          complete: scalar()
+        }
+      }
+    })
+  );
+}
+
+const RIVER_REACHES_CASES: KernelAuditCase[] = [
+  {
+    exportName: 'GPURiverReaches',
+    name: 'radix sorts, offset views, every attribute and status',
+    build: context => addRiverReachesAuditCase(context, 270, 300, 270, true)
+  },
+  {
+    exportName: 'GPURiverReaches',
+    name: 'zero input reach capacity',
+    build: context => addRiverReachesAuditCase(context, 0, 4, 3)
+  },
+  {
+    exportName: 'GPURiverReaches',
+    name: 'zero output node capacity',
+    build: context => addRiverReachesAuditCase(context, 3, 0, 3)
+  },
+  {
+    exportName: 'GPURiverReaches',
+    name: 'zero output edge capacity',
+    build: context => addRiverReachesAuditCase(context, 3, 4, 0)
+  },
+  {
+    exportName: 'GPURiverReaches',
+    name: 'endpoint scratch above the core storage binding limit',
+    build: context => addRiverReachesAuditCase(context, context.maximumRows(8) + 1, 4, 3)
+  },
+  {
+    exportName: 'GPURiverReaches',
+    name: 'private CSR offsets above the core storage binding limit',
+    build: context => addRiverReachesAuditCase(context, 3, context.maximumRows(4) - 1, 3)
+  }
+];
+
 /** Every output of one noding with `pieces` piece capacity. */
 function nodingOutput({view}: KernelAuditContext, pieces: number) {
   return {
@@ -3377,7 +3834,10 @@ const GRAPH_NEURAL_OPERATOR_CASES: KernelAuditCase[] = [
         messageChannelCount: channelCount,
         outputChannelCount: channelCount,
         input: view('float32', vertexCount * channelCount),
-        ...(withMaskAndCertificate && {mask: view('uint32', vertexCount), activation: 'relu' as const}),
+        ...(withMaskAndCertificate && {
+          mask: view('uint32', vertexCount),
+          activation: 'relu' as const
+        }),
         weights: {
           message: view('float32', channelCount * channelCount),
           update: view('float32', 2 * channelCount * channelCount),
@@ -3483,7 +3943,9 @@ const STREET_SIMPLIFICATION_CASES: KernelAuditCase[] = [
       name: `${edgeCount} physical edges and chain capacity ${chainCapacity}`,
       build: context => {
         context.graph.add(
-          new GPUStreetSimplification(streetSimplificationAuditProps(context, edgeCount, chainCapacity))
+          new GPUStreetSimplification(
+            streetSimplificationAuditProps(context, edgeCount, chainCapacity)
+          )
         );
       }
     })
@@ -3565,6 +4027,9 @@ export const NETWORK_CASES: KernelAuditCase[] = [
   ...MAP_MATCHING_CASES,
   ...NETWORK_SNAPPING_CASES,
   ...NETWORK_COST_MATRIX_CASES,
+  ...LINK_CLOSURE_CRITICALITY_CASES,
+  ...NETWORK_STOP_TOUR_CASES,
+  STOP_TOUR_LEG_PATH_CASE,
   ...NETWORK_COST_TABLE_CASES,
   ...NETWORK_CENTRALITY_CASES,
   ...NETWORK_ACCESSIBILITY_CASES,
@@ -3622,7 +4087,9 @@ export const NETWORK_CASES: KernelAuditCase[] = [
   ...GRAPH_NEURAL_OPERATOR_CASES,
   ...NETWORK_COST_WEIGHTS_CASES,
   ...NETWORK_LINE_GRAPH_CASES,
+  ...RIVER_REACHES_CASES,
   ...NETWORK_NODING_CASES,
+  ...NETWORK_AUDIT_CASES,
   ...NETWORK_STATISTICS_CASES,
   ...STREET_STATISTICS_CASES,
   ...STREET_SIMPLIFICATION_CASES,

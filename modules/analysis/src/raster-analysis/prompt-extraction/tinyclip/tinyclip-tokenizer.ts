@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateCapacity, validateRequirement} from '../../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  validateCapacity,
+  validateRequirement
+} from '../../../analysis-core/kernels/gpu-contributor-utils';
 import {TINYCLIP_LIMITS} from './tinyclip-parameters';
 
 const TOKENIZER_ID = 'tinyclip-tokenizer';
@@ -53,38 +56,74 @@ export class TinyCLIPTokenizer {
   private readonly encoder = new TextEncoder();
 
   constructor(props: TinyCLIPTokenizerProps) {
-    const {contextLength, vocabularySize, startTokenId, endTokenId, paddingTokenId, vocabulary, merges} =
-      props;
+    const {
+      contextLength,
+      vocabularySize,
+      startTokenId,
+      endTokenId,
+      paddingTokenId,
+      vocabulary,
+      merges
+    } = props;
     const id = TOKENIZER_ID;
     validateCapacity(id, 'contextLength', contextLength, 2, TINYCLIP_LIMITS.maximumContextLength);
-    validateCapacity(id, 'vocabularySize', vocabularySize, 3, TINYCLIP_LIMITS.maximumVocabularySize);
+    validateCapacity(
+      id,
+      'vocabularySize',
+      vocabularySize,
+      3,
+      TINYCLIP_LIMITS.maximumVocabularySize
+    );
     validateCapacity(id, 'startTokenId', startTokenId, 0, vocabularySize - 1);
     validateCapacity(id, 'endTokenId', endTokenId, 0, vocabularySize - 1);
     validateCapacity(id, 'paddingTokenId', paddingTokenId, 0, vocabularySize - 1);
-    validateRequirement(id, new Set([startTokenId, endTokenId, paddingTokenId]).size === 3,
-      'startTokenId, endTokenId and paddingTokenId must be distinct');
-    validateRequirement(id, vocabulary && typeof vocabulary === 'object' && !Array.isArray(vocabulary),
-      'vocabulary must be a record of byte pieces and token IDs');
-    validateRequirement(id, Array.isArray(merges), 'merges must be an ordered array of byte-piece pairs');
+    validateRequirement(
+      id,
+      new Set([startTokenId, endTokenId, paddingTokenId]).size === 3,
+      'startTokenId, endTokenId and paddingTokenId must be distinct'
+    );
+    validateRequirement(
+      id,
+      vocabulary && typeof vocabulary === 'object' && !Array.isArray(vocabulary),
+      'vocabulary must be a record of byte pieces and token IDs'
+    );
+    validateRequirement(
+      id,
+      Array.isArray(merges),
+      'merges must be an ordered array of byte-piece pairs'
+    );
     const entries = Object.entries(vocabulary);
     validateCapacity(id, 'vocabulary entry count', entries.length, 0, vocabularySize);
     validateCapacity(id, 'merges.length', merges.length, 0, vocabularySize);
     const knownIds = new Set<number>();
     const tokens = new Map<string, number>();
     for (const [piece, tokenId] of entries) {
-      validateRequirement(id, piece.length > 0 && !piece.includes('\0'),
-        'vocabulary keys must be nonempty byte pieces without NUL');
+      validateRequirement(
+        id,
+        piece.length > 0 && !piece.includes('\0'),
+        'vocabulary keys must be nonempty byte pieces without NUL'
+      );
       validateCapacity(id, `vocabulary[${piece}]`, tokenId, 0, vocabularySize - 1);
-      validateRequirement(id, !knownIds.has(tokenId),
-        `vocabulary[${piece}] must use a unique token ID`);
+      validateRequirement(
+        id,
+        !knownIds.has(tokenId),
+        `vocabulary[${piece}] must use a unique token ID`
+      );
       tokens.set(piece, tokenId);
       knownIds.add(tokenId);
     }
     const ranks = new Map<string, number>();
     for (const [rank, pair] of merges.entries()) {
-      validateRequirement(id, Array.isArray(pair) && pair.length === 2 &&
-        pair.every((piece: unknown) => typeof piece === 'string' && piece.length > 0 && !piece.includes('\0')),
-      `merges[${rank}] must contain two nonempty byte pieces without NUL`);
+      validateRequirement(
+        id,
+        Array.isArray(pair) &&
+          pair.length === 2 &&
+          pair.every(
+            (piece: unknown) =>
+              typeof piece === 'string' && piece.length > 0 && !piece.includes('\0')
+          ),
+        `merges[${rank}] must contain two nonempty byte pieces without NUL`
+      );
       const key = pair.join('\0');
       validateRequirement(id, !ranks.has(key), `merges[${rank}] must be a unique pair`);
       ranks.set(key, rank);
@@ -99,8 +138,7 @@ export class TinyCLIPTokenizer {
   }
 
   tokenize(text: string): TinyCLIPTokenizedPrompt {
-    validateRequirement(TOKENIZER_ID, typeof text === 'string',
-      'text must be a Unicode string');
+    validateRequirement(TOKENIZER_ID, typeof text === 'string', 'text must be a Unicode string');
     validateCapacity(TOKENIZER_ID, 'text.length', text.length, 0, MAXIMUM_PROMPT_LENGTH);
     const tokenIds = new Uint32Array(this.contextLength).fill(this.paddingTokenId);
     tokenIds[0] = this.startTokenId;
@@ -113,9 +151,11 @@ export class TinyCLIPTokenizer {
           break content;
         }
         const tokenId = this.vocabulary.get(piece);
-        validateRequirement(TOKENIZER_ID,
+        validateRequirement(
+          TOKENIZER_ID,
           tokenId !== undefined && tokenId !== this.startTokenId && tokenId !== this.endTokenId,
-          `vocabulary must supply a content token ID for ${JSON.stringify(piece)}`);
+          `vocabulary must supply a content token ID for ${JSON.stringify(piece)}`
+        );
         tokenIds[position++] = tokenId!;
       }
     }

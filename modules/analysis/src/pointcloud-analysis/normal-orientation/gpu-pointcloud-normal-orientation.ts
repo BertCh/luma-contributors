@@ -30,6 +30,7 @@ import {
   validateGPUStorageBindingByteLength,
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
+  validateMaximumCount,
   validateRequirement,
   validateSinglePackedView,
   validateStatusFields,
@@ -39,7 +40,12 @@ import {GPU_POINT_CLOUD_MAXIMUM_NEIGHBOR_CAPACITY} from '../operations/pointclou
 import {getPointCloudNormalOrientationNodes} from './normal-orientation-nodes';
 import {
   getNormalOrientationDepth,
+  getNormalOrientationIndexedCapacity,
+  getNormalOrientationIndexNodeAllowance,
   GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_AUTOMATIC_POINT_COUNT,
+  GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_CANDIDATE_CAPACITY,
+  GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_INDEXED_POINT_COUNT,
+  GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_INDEXED_SLOT_COUNT,
   GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_ITERATIONS,
   GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_POINT_COUNT,
   GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_SLOT_COUNT,
@@ -50,13 +56,13 @@ import {
 export type GPUPointCloudNormalOrientationStatus = {
   /** One if the selected graph's forest converged and no input loss was reported. */
   complete: GraphDataView<'uint32'>;
-  /** One if no eligible edge connects two different output components. */
+  /** One if no known eligible edge crosses components and no indexed window was truncated. */
   converged: GraphDataView<'uint32'>;
   /** Number of Borůvka rounds that merged at least one pair of components. */
   iterationCount: GraphDataView<'uint32'>;
-  /** One if a cross-component edge remains after the budget. */
+  /** One if a known cross-component edge remains after the merge-round budget. */
   iterationLimitReached: GraphDataView<'uint32'>;
-  /** One if any list, input neighborhood status or input feature status reported truncation. */
+  /** One for an unexamined radius window or truncation reported by a supplied list or status. */
   candidateOverflow: GraphDataView<'uint32'>;
   /** One for invalid live edge endpoints, unusable automatic coordinates or radius, nonfinite
    * live normals, or reported incomplete support or failed eigensolves. */
@@ -102,9 +108,13 @@ type SuppliedNormalOrientationSupport = {
 };
 
 type AutomaticNormalOrientationSupport = {
-  /** Cartesian tangent-plane centers, in normal row order, at most 1024 packed float32x3 rows.
-   * Each coordinate must be finite with magnitude at most 2^61. */
+  /** Cartesian tangent-plane centers in normal row order. Up to 1,024 rows exhaustively or
+   * 32,768 with candidateCapacity. Each coordinate must be finite with magnitude at most 2^61. */
   positions: GraphDataView<'float32x3'>;
+  /** Enables the sorted radius index. Refine up to this many later rows per sorted point, 1–1024.
+   * The effective capacity is clamped to max(1, pointCount - 1). The product of point count and
+   * effective capacity must be at most 2^24. An unexamined radius window sets candidateOverflow. */
+  candidateCapacity?: number;
   /** Nonzero keeps the row. Masked positions, normals and feature flags are ignored. */
   mask?: GraphDataView<'uint32'>;
   /** One float32 radius from getGPUPointCloudNormalOrientationParameterValues. Default +Infinity. */
@@ -115,7 +125,7 @@ type AutomaticNormalOrientationSupport = {
 
 /** Orient normals on caller-supplied adjacency using angular edge costs. */
 export type GPUPointCloudNormalOrientationProps = NormalOrientationCommonProps &
-  SuppliedNormalOrientationSupport;
+  SuppliedNormalOrientationSupport & {candidateCapacity?: never};
 
 /** Orient normals on a Euclidean forest built from the supplied centers. */
 export type GPUPointCloudAutomaticNormalOrientationProps = NormalOrientationCommonProps &
@@ -129,8 +139,8 @@ type NormalOrientationConstructionProps = NormalOrientationCommonProps &
 // Keep the instance props typed to the selected route without retaining extra caller fields.
 type CapturedNormalOrientationProps<Props extends NormalOrientationProps> =
   Props extends GPUPointCloudNormalOrientationProps
-    ? GPUPointCloudNormalOrientationProps
-    : GPUPointCloudAutomaticNormalOrientationProps;
+    ? Readonly<GPUPointCloudNormalOrientationProps>
+    : Readonly<GPUPointCloudAutomaticNormalOrientationProps>;
 
 const CONSTRUCTION_FIELDS = [
   'id',
@@ -138,6 +148,7 @@ const CONSTRUCTION_FIELDS = [
   'neighbors',
   'euclideanTreeEdges',
   'positions',
+  'candidateCapacity',
   'mask',
   'parameters',
   'spatialContext',
@@ -165,18 +176,23 @@ const OUTPUT_FIELDS = ['normals', 'validity', 'componentRows', 'status'] as cons
  * With positions and no supplied graph, the bounded automatic mode builds a Euclidean minimum
  * spanning forest over usable rows. It uses exact squared XYZ distances to enforce the inclusive
  * radius and rounds them to nearest-even float32 for edge ordering, then breaks ties by ascending
- * endpoint rows. This mode tests all pairs in parallel for at most 1024 rows.
+ * endpoint rows. With candidateCapacity, rows are sorted on the axis of largest exact span
+ * of the usable positions, breaking ties X, Y, then Z. Exact axis bounds limit the refinement
+ * windows. A capacity exit publishes the forest on the examined subset and clears the
+ * convergence certificate.
+ * Omitting candidateCapacity selects exhaustive search for at most 1,024 rows.
  *
- * Compile-time: view shapes, optional inputs, spatialContext, maximumIterations and neighbor
- * capacity (1–64). Per-frame: all input contents, including the optional radius parameter.
+ * Compile-time: view shapes, optional inputs, spatialContext, maximumIterations, candidateCapacity
+ * and neighbor capacity (1–64). Per-frame: all input contents, including the optional radius.
  * All views are single packed views. Device buffer limits apply.
  */
 export class GPUPointCloudNormalOrientation<
   Props extends NormalOrientationProps = GPUPointCloudNormalOrientationProps
-> implements GPUCommandNodeProducer {
+> implements GPUCommandNodeProducer
+{
   readonly id: string;
   readonly estimatedCommandNodeCount: number;
-  readonly props: Readonly<CapturedNormalOrientationProps<Props>>;
+  readonly props: CapturedNormalOrientationProps<Props>;
   private readonly roundCount: number;
 
   constructor(inputProps: Props) {
@@ -185,6 +201,7 @@ export class GPUPointCloudNormalOrientation<
       neighbors: inputNeighbors,
       euclideanTreeEdges,
       positions,
+      candidateCapacity,
       mask,
       parameters,
       spatialContext,
@@ -227,7 +244,13 @@ export class GPUPointCloudNormalOrientation<
     );
     let support: SuppliedNormalOrientationSupport | AutomaticNormalOrientationSupport;
     if (inputNeighbors) {
-      for (const [name, value] of Object.entries({positions, mask, parameters, spatialContext})) {
+      for (const [name, value] of Object.entries({
+        positions,
+        mask,
+        parameters,
+        spatialContext,
+        candidateCapacity
+      })) {
         validateRequirement(
           id,
           value === undefined,
@@ -258,8 +281,25 @@ export class GPUPointCloudNormalOrientation<
         'positions row count',
         pointCount,
         0,
-        GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_AUTOMATIC_POINT_COUNT
+        candidateCapacity === undefined
+          ? GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_AUTOMATIC_POINT_COUNT
+          : GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_INDEXED_POINT_COUNT
       );
+      if (candidateCapacity !== undefined) {
+        validateCapacity(
+          id,
+          'candidateCapacity',
+          candidateCapacity,
+          1,
+          GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_CANDIDATE_CAPACITY
+        );
+        validateMaximumCount(
+          id,
+          'positions row count times effective candidateCapacity',
+          pointCount * getNormalOrientationIndexedCapacity(pointCount, candidateCapacity),
+          GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_INDEXED_SLOT_COUNT
+        );
+      }
       if (mask !== undefined) {
         validateSinglePackedView(mask, ['uint32'], `${id} mask`, id);
         validateViewLength(id, 'mask', mask, pointCount);
@@ -275,6 +315,7 @@ export class GPUPointCloudNormalOrientation<
       }
       support = {
         positions,
+        ...(candidateCapacity !== undefined ? {candidateCapacity} : {}),
         mask,
         parameters,
         spatialContext: resolveGPUSpatialContext(`${id} spatialContext`, spatialContext, {
@@ -333,10 +374,13 @@ export class GPUPointCloudNormalOrientation<
     this.estimatedCommandNodeCount =
       pointCount === 0
         ? 1
-        : 7 + this.roundCount * (6 + depth) - (this.roundCount * (this.roundCount - 1)) / 2;
+        : 7 +
+          this.roundCount * (6 + depth) -
+          (this.roundCount * (this.roundCount - 1)) / 2 +
+          (candidateCapacity === undefined ? 0 : getNormalOrientationIndexNodeAllowance(depth));
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     // A successful construction selects the same branch as the input type and snapshots its fields.
-    this.props = props as Readonly<CapturedNormalOrientationProps<Props>>;
+    this.props = props as CapturedNormalOrientationProps<Props>;
   }
 
   getCommandNodes<Parameters>(
@@ -351,11 +395,18 @@ export class GPUPointCloudNormalOrientation<
     };
     validateGraphViewsBelongToGraph(id, graph, Object.values(views));
     const pointCount = props.normals.length;
+    const candidateCapacity = 'positions' in props ? props.candidateCapacity : undefined;
+    const indexedCapacity =
+      candidateCapacity === undefined
+        ? undefined
+        : getNormalOrientationIndexedCapacity(pointCount, candidateCapacity);
     const slotCount = props.neighbors
       ? props.neighbors.indices.length + (props.euclideanTreeEdges?.length ?? 0)
-      : pointCount ** 2;
+      : pointCount * (indexedCapacity ?? pointCount);
     if (pointCount > 0) {
       validateGraphChunkBindingRanges(graph, id, views);
+      // This also bounds the smaller index bindings: two words per point for window ends and
+      // inverse ranks, and fewer than two per point for each padded sort or extent scratch view.
       validateGPUStorageBindingByteLength(
         graph.device,
         id,
@@ -370,7 +421,9 @@ export class GPUPointCloudNormalOrientation<
         slotCount * 4,
         props.neighbors
           ? 'reduce normals row count or neighbors.capacity'
-          : 'reduce positions row count'
+          : indexedCapacity === undefined
+            ? 'reduce positions row count'
+            : 'reduce positions row count or candidateCapacity'
       );
     } else {
       validateGraphChunkBindingRanges(graph, id, {
@@ -378,7 +431,14 @@ export class GPUPointCloudNormalOrientation<
         parameters: 'positions' in props ? props.parameters : undefined
       });
     }
-    return getPointCloudNormalOrientationNodes(graph, id, props, this.roundCount, slotCount);
+    return getPointCloudNormalOrientationNodes(
+      graph,
+      id,
+      props,
+      this.roundCount,
+      slotCount,
+      indexedCapacity
+    );
   }
 }
 

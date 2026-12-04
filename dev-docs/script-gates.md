@@ -222,6 +222,34 @@ After deleting an import or upgrading to declarations that remove a tag, run
 any new sites and writes the baseline only if all remaining sites were already allowed and the other
 upstream-first checks pass.
 
+`yarn check-format-parser-imports` runs after `check-upstream-first` in `yarn verify`. The guard
+checks an explicit list of parser packages and their subpaths in JavaScript and TypeScript under
+`modules`, `examples` and `website`. Source diagnostics show the file, line, syntax and specifier.
+The guard covers static imports, re-exports, type imports including JavaScript JSDoc, dynamic
+imports, CommonJS loads and resolution, and calls through a `require` created by a recognized
+Node `createRequire` binding. Runtime module arguments must resolve to literals through syntax
+wrappers or same-file `const` bindings.
+
+In HTML, the guard checks inline module scripts and dynamic imports in executable classic inline
+scripts at their original line numbers. It skips comments, templates, data scripts, scripts with
+`src`, and classic `nomodule` scripts. Runtime-computed specifiers, browser markup recovery,
+import maps, custom resolver aliases and handwritten parsers are outside the scan.
+
+The guard also checks direct `dependencies`, `devDependencies`, `optionalDependencies` and
+`peerDependencies` in package manifests under those roots and in the root manifest. It resolves
+`npm:` aliases using the nearest declaring manifest. Lockfile entries, `resolutions` and
+transitive installs are outside the direct inventory. Loaders.gl imports pass the parser policy,
+including published subpaths such as `@loaders.gl/tables/csv/parser` and
+`@loaders.gl/raster/geotiff/api`.
+
+`scripts/format-parser-import-baseline.json` records migration sites by file, syntax, specifier,
+parser package and occurrence count. Direct declarations also match the dependency section and
+version requirement. Use `packageName` for the target of a source alias. Matching sites are
+reported as `PRE-EXISTING`. The guard fails on `NEW` or `STALE` occurrences and on an unreadable
+or invalid baseline. Prune or reduce the matching entry when a site is removed, and record a
+migration reason for each retained entry. Durable exceptions require an upstream issue and
+maintainer review.
+
 The contributor checker derives public family roots from every entry in
 `modules/analysis/package.json`, including `analysis-core` and nested entries. The exact-entry
 exceptions are the package forwarding barrel, `computation-record` and

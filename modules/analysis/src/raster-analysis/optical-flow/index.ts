@@ -29,6 +29,8 @@ export type {RasterOpticalFlowOperationProps} from './gpu-raster-optical-flow-op
 export {
   getGPURasterSceneFlowParameterValues,
   GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH,
+  GPU_RASTER_SCENE_FLOW_ROW_STATUS,
+  GPU_RASTER_SCENE_FLOW_VISIBILITY_PARAMETER_LENGTH,
   GPURasterSceneFlow,
   GPURasterSceneFlowOperation,
   MAXIMUM_RASTER_SCENE_FLOW_AXIS,
@@ -54,3 +56,14 @@ export type {
   RasterMaskWarpOperationProps,
   RasterMaskWarpSampling
 } from './mask-warp/index';
+export {
+  decodeRasterMaskAssociationStatus,
+  MAXIMUM_RASTER_MASK_ASSOCIATION_INSTANCE_COUNT,
+  RASTER_MASK_ASSOCIATION_STATUS
+} from './mask-association/index';
+export type {
+  GPURasterMaskWarpAssociation,
+  GPURasterMaskWarpAssociationOutput,
+  RasterMaskWarpOperationAssociation,
+  RasterMaskWarpOperationAssociationOutput
+} from './mask-association/index';

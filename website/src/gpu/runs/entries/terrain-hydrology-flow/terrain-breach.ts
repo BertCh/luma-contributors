@@ -7,16 +7,24 @@
 // beyond maximumSteps or needs more than maximumCutDepth.
 
 import {GPUTerrainBreach} from '@luma-contributors/analysis/gpu-terrain';
-import {defineOperationRun} from '../../define-run';
-import {chooseSticky, createPointIndex} from '../../pick';
+import {
+  defineOperationRun,
+  type OperationRunSpec,
+  type RunAfterState,
+  type RunBuffer,
+  type RunLayer
+} from '../../define-run';
+import {chooseSticky, createPointIndex, type PointIndex} from '../../pick';
 import type {RunGlyph} from '../../interaction';
 import {parameters} from './terrain-breach.parameters';
 import {
   createCraterTerrainInputs,
   getCellPolyline,
   getTerrainCellCenter,
-  getTerrainContextLayer
+  getTerrainContextLayer,
+  type TerrainInputs
 } from './shared/terrain';
+import {peekTerrainDisplayView, readTerrainDisplayWords} from './shared/terrain-display-readbacks';
 
 const PIT_LIMIT = 40;
 const NO_CELL = 0xffffffff;
@@ -27,7 +35,50 @@ const STATUS_COLORS = [
   [1, 0.35, 0.3]
 ] as const;
 
-export default defineOperationRun({
+type BreachTerrain = TerrainInputs & {world: {width: number; height: number}};
+type BreachInputs = BreachTerrain & {
+  pitPositions: Float32Array;
+  pitIndex: PointIndex;
+  focus: {pit: number};
+};
+type BreachPaths = {pathCells: RunBuffer<'uint32'>; pathLengths: RunBuffer<'uint32'>};
+type BreachOutputs = BreachPaths & {
+  elevation: RunBuffer<'float32'>;
+  cutDepth: RunBuffer<'float32'>;
+  pits: RunBuffer<'float32x2'>;
+  pitStatus: RunBuffer<'uint32'>;
+};
+type BreachDisplay = {channels: RunBuffer<'float32x4'>; channelCount: number};
+
+/** Reconstruct the channel segments in pit and step order for the submitted run. */
+export async function readBreachChannels({
+  inputs,
+  outputs,
+  values,
+  read
+}: Pick<RunAfterState<BreachTerrain, BreachPaths>, 'inputs' | 'outputs' | 'values' | 'read'>) {
+  const [cells, lengths] = await Promise.all([
+    readTerrainDisplayWords(read, outputs.pathCells),
+    readTerrainDisplayWords(read, outputs.pathLengths)
+  ]);
+  const stride = Math.round(values.maximumSteps) + 1;
+  const segments: number[] = [];
+  const pitCount = Math.min(inputs.pitCells.length, lengths.length);
+  for (let pit = 0; pit < pitCount; pit++) {
+    const start = pit * stride;
+    const end = start + Math.min(lengths[pit], stride);
+    const points = getCellPolyline(inputs, inputs.world, Array.from(cells.subarray(start, end)));
+    for (let point = 0; point + 3 < points.length; point += 2) {
+      segments.push(points[point], points[point + 1], points[point + 2], points[point + 3]);
+    }
+  }
+  return {
+    segments: segments.length > 0 ? Float32Array.from(segments) : new Float32Array(4).fill(NaN),
+    channelCount: segments.length / 4
+  };
+}
+
+export const terrainBreachSpec = {
   parameters,
   caption: 'Cut depth along the channel from each pit (dots) to its outlet.',
   createInputs: async context => {
@@ -84,46 +135,11 @@ export default defineOperationRun({
     const pits = builder.upload('pits', 'float32x2', terrain.pitPositions);
     return {outputs: {elevation, cutDepth, pits, pathCells, pathLengths, pitStatus}};
   },
-  async afterRun({inputs, outputs, values, upload}) {
-    // The channel of every breached pit as line segments between consecutive cells.
-    const [cellBytes, lengthBytes] = await Promise.all([
-      outputs.pathCells.buffer.readAsync(),
-      outputs.pathLengths.buffer.readAsync()
-    ]);
-    const cells = new Uint32Array(
-      cellBytes.buffer,
-      cellBytes.byteOffset,
-      cellBytes.byteLength >> 2
-    );
-    const lengths = new Uint32Array(
-      lengthBytes.buffer,
-      lengthBytes.byteOffset,
-      lengthBytes.byteLength >> 2
-    );
-    const stride = Math.round(values.maximumSteps) + 1;
-    const segments: number[] = [];
-    for (let pit = 0; pit < inputs.pitCells.length; pit++) {
-      const points = getCellPolyline(
-        inputs,
-        inputs.world,
-        Array.from(cells.subarray(pit * stride, pit * stride + lengths[pit]))
-      );
-      for (let point = 0; point + 1 < lengths[pit]; point++) {
-        segments.push(
-          points[point * 2],
-          points[point * 2 + 1],
-          points[point * 2 + 2],
-          points[point * 2 + 3]
-        );
-      }
-    }
+  async afterRun(state) {
+    const {segments, channelCount} = await readBreachChannels(state);
     return {
-      channels: upload(
-        'channels',
-        'float32x4',
-        segments.length > 0 ? Float32Array.from(segments) : new Float32Array(4).fill(Number.NaN)
-      ),
-      channelCount: segments.length / 4
+      channels: state.upload('channels', 'float32x4', segments),
+      channelCount
     };
   },
   // The pointer picks the nearest pit: it is ringed, and the channel cut from it is traced with the
@@ -131,6 +147,7 @@ export default defineOperationRun({
   interaction: {
     kind: 'probe',
     hint: 'hover a pit',
+    resolveOnSubmit: true,
     rest: ({inputs, toUnit}) =>
       toUnit([inputs.pitPositions[0] ?? 0.5, inputs.pitPositions[1] ?? 0.5]),
     resolve(pointer, {inputs, outputs, values, world, peek}) {
@@ -139,10 +156,10 @@ export default defineOperationRun({
       if (pit < 0) return {};
       const at = [inputs.pitPositions[pit * 2], inputs.pitPositions[pit * 2 + 1]] as const;
       const glyphs: RunGlyph[] = [{shape: 'ring', at, radius: inputs.cellSize * 2.5}];
-      const status = peek(outputs.pitStatus) as Uint32Array | null;
-      const lengths = peek(outputs.pathLengths) as Uint32Array | null;
-      const paths = peek(outputs.pathCells) as Uint32Array | null;
-      const cutDepth = peek(outputs.cutDepth);
+      const status = peekTerrainDisplayView(peek, outputs.pitStatus) as Uint32Array | null;
+      const lengths = peekTerrainDisplayView(peek, outputs.pathLengths) as Uint32Array | null;
+      const paths = peekTerrainDisplayView(peek, outputs.pathCells) as Uint32Array | null;
+      const cutDepth = peekTerrainDisplayView(peek, outputs.cutDepth);
       if (!status || !lengths || !paths || !cutDepth) return {glyphs, readout: `pit ${pit + 1}`};
       if (status[pit] !== 1) {
         return {
@@ -166,30 +183,37 @@ export default defineOperationRun({
       };
     }
   },
-  draw: ({inputs, outputs, values, extra}) => [
-    getTerrainContextLayer(inputs, outputs.elevation),
-    {
-      layer: 'raster',
-      values: outputs.cutDepth,
-      columns: inputs.columns,
-      rows: inputs.rows,
-      ramp: 'sequential',
-      range: [0, values.maximumCutDepth],
-      fade: true
-    },
-    {
-      layer: 'lines',
-      segments: extra.channels,
-      count: extra.channelCount,
-      radius: 2.4,
-      color: [1, 0.95, 0.45, 1]
-    },
-    {
+  draw: ({inputs, outputs, values, extra, extraIsCurrent}) => {
+    const layers: RunLayer[] = [
+      getTerrainContextLayer(inputs, outputs.elevation),
+      {
+        layer: 'raster',
+        values: outputs.cutDepth,
+        columns: inputs.columns,
+        rows: inputs.rows,
+        ramp: 'sequential',
+        range: [0, values.maximumCutDepth],
+        fade: true
+      }
+    ];
+    if (extraIsCurrent) {
+      layers.push({
+        layer: 'lines',
+        segments: extra.channels,
+        count: extra.channelCount,
+        radius: 2.4,
+        color: [1, 0.95, 0.45, 1]
+      });
+    }
+    layers.push({
       layer: 'dots',
       positions: outputs.pits,
       values: outputs.pitStatus,
       categories: STATUS_COLORS,
       radius: 4
-    }
-  ]
-});
+    });
+    return layers;
+  }
+} satisfies OperationRunSpec<BreachInputs, BreachOutputs, BreachDisplay>;
+
+export default defineOperationRun(terrainBreachSpec);

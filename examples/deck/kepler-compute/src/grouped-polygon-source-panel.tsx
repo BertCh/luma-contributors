@@ -55,8 +55,8 @@ export function GroupedPolygonSourcePanel({
       <summary>Assemble polygons from vertex rows</summary>
       <p>
         Rows with the same feature ID form one feature. The lowest ring order in each polygon part
-        is its outer boundary. Higher ring orders are holes. Vertex order must be unique within
-        each ring.
+        is its outer boundary. Higher ring orders are holes. Vertex order must be unique within each
+        ring.
       </p>
       {POLYGON_ROLES.map(([role, title, fallback]) => (
         <label key={role}>
@@ -83,10 +83,7 @@ export function GroupedPolygonSourcePanel({
           <SourcePreviewPanel
             source={assembled.table}
             label={label}
-            sourceOnlyColumns={[
-              GROUPED_POLYGON_GEOMETRY_COLUMN,
-              GROUPED_POLYGON_FEATURE_ID_COLUMN
-            ]}
+            sourceOnlyColumns={[GROUPED_POLYGON_GEOMETRY_COLUMN, GROUPED_POLYGON_FEATURE_ID_COLUMN]}
             onPublish={onPublish}
           />
         ))}

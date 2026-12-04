@@ -34,15 +34,27 @@ export function createSplineTrajectoryNodes<Parameters>(
   plan: SplineTrajectoryPlan
 ): readonly GPUCommandNode<Parameters>[] {
   const {
-    id, width, height, sampleCount, samplesPerSpan, maximumIterations, initialControlPoints,
-    clearanceValues, clearanceValidity, clearanceComplete, parameters, output
+    id,
+    width,
+    height,
+    sampleCount,
+    samplesPerSpan,
+    maximumIterations,
+    initialControlPoints,
+    clearanceValues,
+    clearanceValidity,
+    clearanceComplete,
+    parameters,
+    output
   } = plan;
   const controlCount = initialControlPoints.length;
   const intervalCount = sampleCount - 1;
   const nodes: GPUCommandNode<Parameters>[] = [];
   const bind = getWGSLKernelBinding;
   const kernel = (suffix: string, props: Omit<WGSLKernelProps<Parameters>, 'id' | 'operation'>) => {
-    nodes.push(createWGSLKernelNode(graph, {...props, id: `${id}-${suffix}`, operation: OPERATION}));
+    nodes.push(
+      createWGSLKernelNode(graph, {...props, id: `${id}-${suffix}`, operation: OPERATION})
+    );
   };
   const controls = createTransientView(graph, `${id}-controls`, 'float32x2', controlCount);
   const state = createTransientView(graph, `${id}-state`, 'uint32', SPLINE_STATE_WORDS);
@@ -58,11 +70,13 @@ export function createSplineTrajectoryNodes<Parameters>(
     bind('clearance', clearanceValues),
     ...(clearanceValidity ? [bind('clearanceValidity', clearanceValidity)] : [])
   ];
-  const gate = maximumIterations > 0 && createWGSLDispatchGate<Parameters>(graph, {
-    id: `${id}-iteration-dispatch`,
-    operation: OPERATION,
-    shapes: [[sampleCount], [controlCount]]
-  });
+  const gate =
+    maximumIterations > 0 &&
+    createWGSLDispatchGate<Parameters>(graph, {
+      id: `${id}-iteration-dispatch`,
+      operation: OPERATION,
+      shapes: [[sampleCount], [controlCount]]
+    });
   const rasterShape = 'override WIDTH: u32; override HEIGHT: u32;';
   const controlShape = 'override CONTROL_COUNT: u32; const POSITION_WORDS: u32 = 2u;';
   const samplingShape = 'override SAMPLES_PER_SPAN: u32;';
@@ -70,14 +84,23 @@ export function createSplineTrajectoryNodes<Parameters>(
   const resultLayout = 'const RESULT_WORDS: u32 = 8u;';
   const rasterConstants = {WIDTH: width, HEIGHT: height, CONTROL_COUNT: controlCount};
   const sampleConstants = {...rasterConstants, SAMPLES_PER_SPAN: samplesPerSpan};
-  const sampling = rasterShape + controlShape + samplingShape + SPLINE_SETTINGS_WGSL +
-    SPLINE_CONTROL_WGSL + SPLINE_BASIS_WGSL + getSplineClearanceWGSL(Boolean(clearanceValidity));
+  const sampling =
+    rasterShape +
+    controlShape +
+    samplingShape +
+    SPLINE_SETTINGS_WGSL +
+    SPLINE_CONTROL_WGSL +
+    SPLINE_BASIS_WGSL +
+    getSplineClearanceWGSL(Boolean(clearanceValidity));
 
   // contract-allow: single-invocation validates a control polygon of at most 32 points.
   kernel('initialize', {
     invocationCount: 1,
     bindings: [
-      settingsBinding, bind('initial', initialControlPoints), writeControls, writeState,
+      settingsBinding,
+      bind('initial', initialControlPoints),
+      writeControls,
+      writeState,
       ...(clearanceComplete ? [bind('clearanceComplete', clearanceComplete)] : []),
       ...(gate ? [gate.binding] : [])
     ],
@@ -155,8 +178,14 @@ export function createSplineTrajectoryNodes<Parameters>(
         invocationCount: controlCount,
         ...gate.getGate(1),
         bindings: [settingsBinding, writeControls, readTerms, bind('state', state, 'atomic')],
-        declarations: rasterShape + controlShape + samplingShape + SPLINE_SETTINGS_WGSL +
-          SPLINE_CONTROL_WGSL + SPLINE_STATE_WGSL + termsLayout,
+        declarations:
+          rasterShape +
+          controlShape +
+          samplingShape +
+          SPLINE_SETTINGS_WGSL +
+          SPLINE_CONTROL_WGSL +
+          SPLINE_STATE_WGSL +
+          termsLayout,
         constants: sampleConstants,
         body: /* wgsl */ `
           if (index == 0u || index + 1u == CONTROL_COUNT) { return; }
@@ -207,11 +236,15 @@ export function createSplineTrajectoryNodes<Parameters>(
   kernel('assess-clearance', {
     invocationCount: sampleCount,
     bindings: [
-      settingsBinding, readControls, readState, ...clearanceBindings,
-      bind('results', results, 'read_write'), bind('intervalFlags', intervalFlags, 'read_write')
+      settingsBinding,
+      readControls,
+      readState,
+      ...clearanceBindings,
+      bind('results', results, 'read_write'),
+      bind('intervalFlags', intervalFlags, 'read_write')
     ],
-    declarations: sampling + SPLINE_STATE_WGSL + resultLayout +
-      SPLINE_INTERVAL_WGSL + SPLINE_STORE_SAMPLE_WGSL,
+    declarations:
+      sampling + SPLINE_STATE_WGSL + resultLayout + SPLINE_INTERVAL_WGSL + SPLINE_STORE_SAMPLE_WGSL,
     constants: sampleConstants,
     body: /* wgsl */ `
       let hasInterval = index + 1u < INVOCATION_COUNT;
@@ -237,15 +270,20 @@ export function createSplineTrajectoryNodes<Parameters>(
     `
   });
 
-  nodes.push(...new GPUReduction({
-    id: `${id}-count-unresolved`, input: intervalFlags, output: unresolved, operation: 'sum'
-  }).getCommandNodes(graph));
+  nodes.push(
+    ...new GPUReduction({
+      id: `${id}-count-unresolved`,
+      input: intervalFlags,
+      output: unresolved,
+      operation: 'sum'
+    }).getCommandNodes(graph)
+  );
 
   kernel('publish-controls', {
     invocationCount: controlCount,
     bindings: [readControls, readState, bind('controlPoints', output.controlPoints, 'read_write')],
-    declarations: SPLINE_STATE_WGSL + 'const POSITION_WORDS: u32 = 2u;' +
-      SPLINE_CONTROL_WGSL + GET_NAN_WGSL,
+    declarations:
+      SPLINE_STATE_WGSL + 'const POSITION_WORDS: u32 = 2u;' + SPLINE_CONTROL_WGSL + GET_NAN_WGSL,
     body: /* wgsl */ `
       var point = vec2<f32>(getNaN());
       if (state[stateOffset + USABLE] == 1u) { point = loadControl(index); }
@@ -257,7 +295,8 @@ export function createSplineTrajectoryNodes<Parameters>(
   kernel('publish-samples', {
     invocationCount: sampleCount,
     bindings: [
-      bind('results', results), bind('positions', output.positions, 'read_write'),
+      bind('results', results),
+      bind('positions', output.positions, 'read_write'),
       bind('derivatives', output.derivatives, 'read_write'),
       bind('secondDerivatives', output.secondDerivatives, 'read_write'),
       bind('residuals', output.constraintResiduals, 'read_write'),
@@ -281,7 +320,8 @@ export function createSplineTrajectoryNodes<Parameters>(
   kernel('publish-status', {
     invocationCount: 1,
     bindings: [
-      readState, bind('unresolved', unresolved),
+      readState,
+      bind('unresolved', unresolved),
       bind('iterationCountOut', status.iterationCount, 'read_write'),
       bind('convergedOut', status.converged, 'read_write'),
       bind('limitOut', status.iterationLimitReached, 'read_write'),

@@ -32,7 +32,14 @@ export default defineOperationRun({
   createInputs({world}) {
     const polygons = new PolygonBuilder();
     for (const [west, south, east, north] of RECTANGLES) {
-      polygons.addFeature([[[west, south], [east, south], [east, north], [west, north]]]);
+      polygons.addFeature([
+        [
+          [west, south],
+          [east, south],
+          [east, north],
+          [west, north]
+        ]
+      ]);
     }
     const scale = [world.width / 23, world.height / 12] as const;
     const offset = [3.75 * scale[0], 4.75 * scale[1]] as const;
@@ -57,7 +64,11 @@ export default defineOperationRun({
       'float32',
       getGPUOffsetCurveParameterValues({distance: 1})
     );
-    const result = allocateOverlayOutput(builder, 'buffer', {vertices: 128, rings: 8, boundary: 128});
+    const result = allocateOverlayOutput(builder, 'buffer', {
+      vertices: 128,
+      rings: 8,
+      boundary: 128
+    });
     const outputRows = builder.allocate('membership-output-rows', 'uint32', 16);
     const sourceRows = builder.allocate('membership-source-rows', 'uint32', 16);
     const scalar = (name: string) => builder.allocate(`membership-${name}`, 'uint32', 1);
@@ -119,9 +130,10 @@ export default defineOperationRun({
       read(outputs.pairCount),
       read(outputs.complete)
     ]);
-    const [features, polygons, rings, outputRows, sourceRows, pairCount, complete] = wordBuffers.map(
-      bytes => new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4)
-    );
+    const [features, polygons, rings, outputRows, sourceRows, pairCount, complete] =
+      wordBuffers.map(
+        bytes => new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4)
+      );
     if (!complete[0] || !pairCount[0]) return null;
     const coordinates = new Float32Array(
       positionBytes.buffer,
@@ -153,6 +165,8 @@ export default defineOperationRun({
   draw: ({outputs, extra}) => [
     {layer: 'lines', context: true, segments: outputs.outlines, radius: 1.5},
     {layer: 'lines', segments: outputs.drawing.segments, radius: 3, color: OUTPUT_COLOR},
-    ...(extra ? [{layer: 'lines' as const, segments: extra, radius: 1.5, color: HIGHLIGHT_COLOR}] : [])
+    ...(extra
+      ? [{layer: 'lines' as const, segments: extra, radius: 1.5, color: HIGHLIGHT_COLOR}]
+      : [])
   ]
 });

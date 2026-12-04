@@ -151,7 +151,12 @@ export function getKrigingMutualInformationNodes<Parameters>(
 
   const state = createTransientView(graph, `${id}-state`, 'uint32', stateLength);
   const covariances = createTransientView(graph, `${id}-covariances`, 'float32', matrixLength);
-  const targetFactor = createTransientView(graph, `${id}-target-factor`, 'float32', targetCount ** 2);
+  const targetFactor = createTransientView(
+    graph,
+    `${id}-target-factor`,
+    'float32',
+    targetCount ** 2
+  );
   const scores = createTransientView(graph, `${id}-scores`, 'float32', candidateCount);
   const observationPositions = observationCount
     ? props.observationPositions
@@ -198,7 +203,8 @@ const ORDER_TOLERANCE: f32 = ${getWGSLFloatLiteral(MUTUAL_INFORMATION_ORDER_TOLE
   // The shared covariance code already declares MINIMUM_NORMAL. Pivots use it in
   // separate modules, so include their threshold only with the pivot declarations.
   const pivotDeclarations =
-    `const MINIMUM_NORMAL: f32 = ${getWGSLFloatLiteral(MINIMUM_NORMAL_FLOAT32)};\n` + CONDITIONAL_COVARIANCE_WGSL;
+    `const MINIMUM_NORMAL: f32 = ${getWGSLFloatLiteral(MINIMUM_NORMAL_FLOAT32)};\n` +
+    CONDITIONAL_COVARIANCE_WGSL;
   const disarmPreparation = `fn disarmPreparation() { ${preparationGate.disarmWGSL} }\n`;
   const positionBindings = [
     bind('observations', observationPositions, 'f32'),
@@ -242,9 +248,19 @@ const ORDER_TOLERANCE: f32 = ${getWGSLFloatLiteral(MUTUAL_INFORMATION_ORDER_TOLE
       ...options?.dispatch
     });
 
-  const scoreBindings = [...positionBindings, readState, readCovariances, readTargetFactor, writeScores];
+  const scoreBindings = [
+    ...positionBindings,
+    readState,
+    readCovariances,
+    readTargetFactor,
+    writeScores
+  ];
   const scoreDeclarations =
-    SITE_POSITIONS_WGSL + pivotDeclarations + TARGET_FACTOR_WGSL + GET_NAN_WGSL + SCORE_CANDIDATE_WGSL;
+    SITE_POSITIONS_WGSL +
+    pivotDeclarations +
+    TARGET_FACTOR_WGSL +
+    GET_NAN_WGSL +
+    SCORE_CANDIDATE_WGSL;
   const scoreBody = /* wgsl */ `
 let gain = candidateGain(index);
 scores[scoresOffset + index] = gain;`;
@@ -274,15 +290,17 @@ scores[scoresOffset + index] = gain;`;
     return makeNode(
       suffix,
       [...positionBindings, readState, writeCovariances],
-      SITE_POSITIONS_WGSL + pivotDeclarations +
-        `const IS_OBSERVATION: bool = ${isObservation};\n`,
+      SITE_POSITIONS_WGSL + pivotDeclarations + `const IS_OBSERVATION: bool = ${isObservation};\n`,
       CONDITION_COVARIANCE_WGSL,
       matrixLength,
       {dispatch}
     );
   }
 
-  function makeFactorNode(suffix: string, dispatch?: DispatchCondition): GPUCommandNode<Parameters> {
+  function makeFactorNode(
+    suffix: string,
+    dispatch?: DispatchCondition
+  ): GPUCommandNode<Parameters> {
     return makeNode(
       suffix,
       [writeState, readCovariances, writeTargetFactor],
@@ -299,7 +317,9 @@ scores[scoresOffset + index] = gain;`;
       makeNode(
         `prepare-observation-${site}`,
         [...positionBindings, writeState, readCovariances, preparationGate.binding],
-        SITE_POSITIONS_WGSL + pivotDeclarations + disarmPreparation +
+        SITE_POSITIONS_WGSL +
+          pivotDeclarations +
+          disarmPreparation +
           'override CONDITIONING_ROW: u32;\n',
         PREPARE_OBSERVATION_WGSL,
         1,
@@ -326,13 +346,16 @@ scores[scoresOffset + index] = gain;`;
         `initialize-selection-dispatch-${parity}`,
         [gate.binding],
         '',
-        gate.armWGSL + /* wgsl */ `
+        gate.armWGSL +
+          /* wgsl */ `
 for (var slot = ${roundShapes.length}u; slot < ${gateShapes.length}u; slot++) {
   dispatch[dispatchOffset + slot * ${DISPATCH_WORDS}u] = 0u;
 }
-${parity === 0 && maximumIterations > 0
-  ? `dispatch[dispatchOffset + ${roundSlot(0, CHOICE_SLOT) * DISPATCH_WORDS}u] = dispatch[dispatchOffset];`
-  : ''}
+${
+  parity === 0 && maximumIterations > 0
+    ? `dispatch[dispatchOffset + ${roundSlot(0, CHOICE_SLOT) * DISPATCH_WORDS}u] = dispatch[dispatchOffset];`
+    : ''
+}
 `
       )
     );
@@ -346,9 +369,12 @@ ${parity === 0 && maximumIterations > 0
       makeNode(
         `choose-${iteration}`,
         [...positionBindings, writeState, readCovariances, readScores, writeGate.binding],
-        SITE_POSITIONS_WGSL + pivotDeclarations + FIND_CHOICE_WGSL +
+        SITE_POSITIONS_WGSL +
+          pivotDeclarations +
+          FIND_CHOICE_WGSL +
           'override NEXT_DISPATCH_WORD: u32;\n',
-        CHOOSE_CANDIDATE_WGSL + /* wgsl */ `
+        CHOOSE_CANDIDATE_WGSL +
+          /* wgsl */ `
 for (var phase = 0u; phase < ${roundShapes.length}u; phase++) {
   let word = phase * ${DISPATCH_WORDS}u;
   dispatch[dispatchOffset + NEXT_DISPATCH_WORD + word] = dispatch[dispatchOffset + word];
@@ -362,14 +388,10 @@ for (var phase = 0u; phase < ${roundShapes.length}u; phase++) {
       ),
       makeUpdateNode(`update-${iteration}`, false, roundDispatch(nextRound, UPDATE_SLOT)),
       makeFactorNode(`factor-${iteration}`, roundDispatch(nextRound, FACTOR_SLOT)),
-      makeNode(
-        `score-${iteration}`,
-        scoreBindings,
-        scoreDeclarations,
-        scoreBody,
-        candidateCount,
-        {dispatch: roundDispatch(nextRound, SCORE_SLOT), workgroupSize: WORKGROUP_SIZE}
-      )
+      makeNode(`score-${iteration}`, scoreBindings, scoreDeclarations, scoreBody, candidateCount, {
+        dispatch: roundDispatch(nextRound, SCORE_SLOT),
+        workgroupSize: WORKGROUP_SIZE
+      })
     );
   }
 

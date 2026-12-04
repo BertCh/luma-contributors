@@ -71,6 +71,7 @@ const NAME_RULES: readonly NameRule[] = [
   },
   {pattern: /SpaceTimeHotSpots/, questions: ['where-significant', 'what-changed']},
   // What is on the ground, or how a place scores.
+  {pattern: /^RasterSpectralClassification$/, questions: ['what-is-at-each-place']},
   {
     pattern:
       /RasterEmbedding(KNearestClassifier|LinearProbe|Similarity|NearestPixels)|TensorFieldEigen/,

@@ -17,7 +17,10 @@ import {
   GPULocalKrigingOperation,
   type LocalKrigingOperationProps
 } from '../../../src/gpu-spatial-analysis/spatial-interpolation/gpu-local-kriging-operation';
-import {createNullWebGPUDevice, getGPUCommandNodeKernelSources} from '../../utils/gpu-contributor-test-utils';
+import {
+  createNullWebGPUDevice,
+  getGPUCommandNodeKernelSources
+} from '../../utils/gpu-contributor-test-utils';
 import {auditWGSLModule} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
 import {
   getCokrigingFixture,
@@ -77,46 +80,89 @@ it('bounds the layouts, sources and matrix dimensions at construction', () => {
     [{...props, layout: undefined}, "coregionalizationFit requires layout 'extended'"],
     [{...props, parameters: packed}, 'coregionalizationFit must be the only covariance source'],
     [{...props, coregionalizationFit: null as never}, 'coregionalizationFit must be a fit port'],
-    [{...props, coregionalizationFit: {...fit, output: undefined as never}}, 'coregionalizationFit.output must provide matrices and status'],
-    [{...props, coregionalizationFit: {...fit, output: {...fit.output, status: undefined as never}}}, 'coregionalizationFit.output.status must provide validity, converged and iterationLimitReached'],
+    [
+      {...props, coregionalizationFit: {...fit, output: undefined as never}},
+      'coregionalizationFit.output must provide matrices and status'
+    ],
+    [
+      {
+        ...props,
+        coregionalizationFit: {...fit, output: {...fit.output, status: undefined as never}}
+      },
+      'coregionalizationFit.output.status must provide validity, converged and iterationLimitReached'
+    ],
     [{...raw, variableCount: 9}, 'variableCount must be an integer in [2, 8]'],
-    [{...raw, covarianceStructureCount: 9}, 'covarianceStructureCount must be an integer in [1, 8]'],
-    [{...raw, variableCount: 8, covarianceStructureCount: 8, parameters: shortPacked}, 'parameters.length must be at least 548'],
-    [{...raw, layout: undefined, variableCount: 8, targetVariable: 0}, 'variableCount must be an integer in [2, 4]'],
+    [
+      {...raw, covarianceStructureCount: 9},
+      'covarianceStructureCount must be an integer in [1, 8]'
+    ],
+    [
+      {...raw, variableCount: 8, covarianceStructureCount: 8, parameters: shortPacked},
+      'parameters.length must be at least 548'
+    ],
+    [
+      {...raw, layout: undefined, variableCount: 8, targetVariable: 0},
+      'variableCount must be an integer in [2, 4]'
+    ],
     [{...props, variableCount: 7}, 'coregionalizationFit.variableCount must match variableCount'],
-    [{...props, covarianceStructureCount: 7}, 'coregionalizationFit.structureCount must match covarianceStructureCount']
+    [
+      {...props, covarianceStructureCount: 7},
+      'coregionalizationFit.structureCount must match covarianceStructureCount'
+    ]
   ] satisfies readonly (readonly [GPULocalKrigingProps, string])[];
   for (const [options, message] of cases) {
     expect(() => new GPULocalKriging(options)).toThrow(`check-lmc ${message}`);
   }
-  const legacyOverLimit = () => new GPULocalKriging({
-    ...raw, layout: undefined, targetVariable: 0, covarianceStructureCount: 8
-  });
+  const legacyOverLimit = () =>
+    new GPULocalKriging({
+      ...raw,
+      layout: undefined,
+      targetVariable: 0,
+      covarianceStructureCount: 8
+    });
   expect(legacyOverLimit).toThrow(/^check-lmc parameters must be float32/);
   expect(legacyOverLimit).toThrow('covarianceStructureCount must be an integer in [1, 4]');
-  expect(() => new GPULocalKriging({
-    ...props,
-    coregionalizationFit: {...fit, parameters: createTransientView(graph, 'short-models', 'float32', 32)}
-  })).toThrow('check-lmc coregionalizationFit.parameters.length must be at least 33');
-  expect(() => new GPULocalKriging({
-    ...props,
-    coregionalizationFit: {
-      ...fit,
-      output: {
-        ...fit.output,
-        matrices: createTransientView(graph, 'short-matrices', 'float32', 511)
-      }
-    }
-  })).toThrow('check-lmc coregionalizationFit.output.matrices.length must be at least 512');
+  expect(
+    () =>
+      new GPULocalKriging({
+        ...props,
+        coregionalizationFit: {
+          ...fit,
+          parameters: createTransientView(graph, 'short-models', 'float32', 32)
+        }
+      })
+  ).toThrow('check-lmc coregionalizationFit.parameters.length must be at least 33');
+  expect(
+    () =>
+      new GPULocalKriging({
+        ...props,
+        coregionalizationFit: {
+          ...fit,
+          output: {
+            ...fit.output,
+            matrices: createTransientView(graph, 'short-matrices', 'float32', 511)
+          }
+        }
+      })
+  ).toThrow('check-lmc coregionalizationFit.output.matrices.length must be at least 512');
   const wrongValidity = fit.parameters as unknown as GraphDataView<'uint32'>;
-  expect(() => new GPULocalKriging({
-    ...props,
-    coregionalizationFit: {...fit, output: {...fit.output, status: {...fit.output.status, validity: wrongValidity}}}
-  })).toThrow('check-lmc coregionalizationFit.output.status.validity must have format uint32');
-  expect(() => new GPULocalKriging({
-    ...props,
-    output: {...props.output, status: fit.output.status.validity}
-  })).toThrow('check-lmc outputs must not share buffers with inputs');
+  expect(
+    () =>
+      new GPULocalKriging({
+        ...props,
+        coregionalizationFit: {
+          ...fit,
+          output: {...fit.output, status: {...fit.output.status, validity: wrongValidity}}
+        }
+      })
+  ).toThrow('check-lmc coregionalizationFit.output.status.validity must have format uint32');
+  expect(
+    () =>
+      new GPULocalKriging({
+        ...props,
+        output: {...props.output, status: fit.output.status.validity}
+      })
+  ).toThrow('check-lmc outputs must not share buffers with inputs');
 });
 
 it('captures the live fit views and specializes the eight-variable matrix and drift strides', () => {
@@ -179,27 +225,45 @@ it('packs all eight structures after the unchanged header and accepts eight-vari
   expect(getGPULocalKrigingParameterLength(4, 4)).toBe(84);
   expect(length).toBe(548);
   const destination = new Float32Array(length + 1).fill(99);
-  expect(getGPULocalKrigingParameterValues({...options, layout: 'extended'}, destination)).toBe(destination);
+  expect(getGPULocalKrigingParameterValues({...options, layout: 'extended'}, destination)).toBe(
+    destination
+  );
   expect(Array.from(destination.slice(0, 4))).toEqual([2.25, 0, 0, 0]);
   expect(Array.from(destination.slice(32, 36))).toEqual([0, 0.125, 1, 5.5]);
   expect(destination[36 + 7 * 64 + 7]).toBe(-1);
   expect(destination[547]).toBe(2);
   expect(destination[548]).toBe(99);
-  expect(() => getGPULocalKrigingParameterValues(options)).toThrow('coregionalizationModels must contain 1..4 structures');
-  expect(() => getGPULocalKrigingParameterValues({...options, layout: 'extended', variableCount: 9}))
-    .toThrow('getGPULocalKrigingParameterValues variableCount must be an integer in [2, 8]');
-  expect(() => getGPULocalKrigingParameterValues({...options, layout: 'extended', coregionalizationModels: [...structures, structures[0]]}))
-    .toThrow('getGPULocalKrigingParameterValues coregionalizationModels.length must be an integer in [1, 8]');
+  expect(() => getGPULocalKrigingParameterValues(options)).toThrow(
+    'coregionalizationModels must contain 1..4 structures'
+  );
+  expect(() =>
+    getGPULocalKrigingParameterValues({...options, layout: 'extended', variableCount: 9})
+  ).toThrow('getGPULocalKrigingParameterValues variableCount must be an integer in [2, 8]');
+  expect(() =>
+    getGPULocalKrigingParameterValues({
+      ...options,
+      layout: 'extended',
+      coregionalizationModels: [...structures, structures[0]]
+    })
+  ).toThrow(
+    'getGPULocalKrigingParameterValues coregionalizationModels.length must be an integer in [1, 8]'
+  );
   const contributor = new GPULocalKriging({...props, ...options, coregionalizationFit: undefined});
-  expect(() => contributor.setCovariance({...options, layout: 'standard'})).toThrow('check-lmc setCovariance must preserve layout');
+  expect(() => contributor.setCovariance({...options, layout: 'standard'})).toThrow(
+    'check-lmc setCovariance must preserve layout'
+  );
   expect(() => contributor.setCovariance(options)).not.toThrow();
-  expect(getGPUCommandNodeKernelSources(contributor.getCommandNodes(graph))[0].source)
-    .toContain('params[paramsOffset + 36u + structure * 64u + firstVariable * 8u + secondVariable]');
+  expect(getGPUCommandNodeKernelSources(contributor.getCommandNodes(graph))[0].source).toContain(
+    'params[paramsOffset + 36u + structure * 64u + firstVariable * 8u + secondVariable]'
+  );
 });
 
 it('pins every standard four-by-four parameter word to the hand-packed model', () => {
   const {structures, legacyParameters} = getLegacyCokrigingFixture();
-  const packed = getGPULocalKrigingParameterValues({variableCount: 4, coregionalizationModels: structures});
+  const packed = getGPULocalKrigingParameterValues({
+    variableCount: 4,
+    coregionalizationModels: structures
+  });
   expect(new Uint32Array(packed.buffer)).toEqual(new Uint32Array(legacyParameters.buffer));
 });
 
@@ -214,8 +278,9 @@ it('refuses an extended model when the float32 total sill overflows before loadi
     ]
   };
   expect(Number.isFinite(getGPULocalKrigingParameterValues(options)[0])).toBe(true);
-  expect(() => getGPULocalKrigingParameterValues({...options, layout: 'extended'}))
-    .toThrow('getGPULocalKrigingParameterValues coregionalizationModels[0] nugget plus sill must be positive and finite in float32');
+  expect(() => getGPULocalKrigingParameterValues({...options, layout: 'extended'})).toThrow(
+    'getGPULocalKrigingParameterValues coregionalizationModels[0] nugget plus sill must be positive and finite in float32'
+  );
 });
 
 it('checks both update counts from one snapshot even when the packed lengths match', () => {
@@ -231,18 +296,22 @@ it('checks both update counts from one snapshot even when the packed lengths mat
     coregionalizationModels: initial.structures
   });
   let countReads = 0;
-  expect(() => contributor.setCovariance({
-    coregionalizationModels: replacement.structures,
-    get variableCount() {
-      countReads++;
-      return countReads === 1 ? 4 : 6;
-    }
-  })).toThrow('check-lmc setCovariance must preserve covarianceStructureCount and variableCount');
+  expect(() =>
+    contributor.setCovariance({
+      coregionalizationModels: replacement.structures,
+      get variableCount() {
+        countReads++;
+        return countReads === 1 ? 4 : 6;
+      }
+    })
+  ).toThrow('check-lmc setCovariance must preserve covarianceStructureCount and variableCount');
   expect(countReads).toBe(1);
-  expect(() => contributor.setCovariance({
-    variableCount: initial.variableCount,
-    coregionalizationModels: initial.structures
-  })).not.toThrow();
+  expect(() =>
+    contributor.setCovariance({
+      variableCount: initial.variableCount,
+      coregionalizationModels: initial.structures
+    })
+  ).not.toThrow();
 });
 
 it('captures named fit ports and declares exact operation output lengths', () => {
@@ -258,24 +327,42 @@ it('captures named fit ports and declares exact operation output lengths', () =>
       variableCount: 8,
       structureCount: 8,
       parameters: 'models',
-      output: {matrices: 'matrices', status: {validity: 'validity', converged: 'converged', iterationLimitReached: 'limit'}}
+      output: {
+        matrices: 'matrices',
+        status: {validity: 'validity', converged: 'converged', iterationLimitReached: 'limit'}
+      }
     },
     output: {values: 'predictions', status: 'status', weights: 'weights'}
   };
   const operation = new GPULocalKrigingOperation(props);
   props.coregionalizationFit!.output.status.converged = 'mutated';
-  expect(operation.inputs).toMatchObject({fitParameters: 'models', fitMatrices: 'matrices', fitConverged: 'converged'});
+  expect(operation.inputs).toMatchObject({
+    fitParameters: 'models',
+    fitMatrices: 'matrices',
+    fitConverged: 'converged'
+  });
   expect(operation.getOutput('weights')).toEqual({value: 'weights', format: 'float32', length: 32});
-  expect(() => new GPULocalKrigingOperation({...props, queryCount: -1})).toThrow('local-kriging queryCount must be an integer in [0,');
-  expect(() => new GPULocalKrigingOperation({...props, supportCount: 65})).toThrow('local-kriging supportCount must be an integer in [1, 64]');
-  expect(() => new GPULocalKrigingOperation({...props, neighborCount: 33})).toThrow('local-kriging neighborCount must be an integer in [1, 32]');
-  expect(() => new GPULocalKrigingOperation({...props, output: {...props.output, status: 'matrices'}}))
-    .toThrow('local-kriging outputs.status must name a graph value ("matrices") that no other port uses');
+  expect(() => new GPULocalKrigingOperation({...props, queryCount: -1})).toThrow(
+    'local-kriging queryCount must be an integer in [0,'
+  );
+  expect(() => new GPULocalKrigingOperation({...props, supportCount: 65})).toThrow(
+    'local-kriging supportCount must be an integer in [1, 64]'
+  );
+  expect(() => new GPULocalKrigingOperation({...props, neighborCount: 33})).toThrow(
+    'local-kriging neighborCount must be an integer in [1, 32]'
+  );
+  expect(
+    () => new GPULocalKrigingOperation({...props, output: {...props.output, status: 'matrices'}})
+  ).toThrow(
+    'local-kriging outputs.status must name a graph value ("matrices") that no other port uses'
+  );
   const unsupported = {complete: 'candidateComplete', overflow: 'candidateOverflow'};
-  expect(() => new GPULocalKrigingOperation({...props, neighborhoodStatus: unsupported}))
-    .toThrow('local-kriging neighborhoodStatus.complete requires a completeness-aware consumer');
+  expect(() => new GPULocalKrigingOperation({...props, neighborhoodStatus: unsupported})).toThrow(
+    'local-kriging neighborhoodStatus.complete requires a completeness-aware consumer'
+  );
   const withOverflow = new GPULocalKrigingOperation({
-    ...props, neighborhoodStatus: {overflow: 'candidateOverflow'}
+    ...props,
+    neighborhoodStatus: {overflow: 'candidateOverflow'}
   });
   expect(withOverflow.inputs['neighborhoodOverflow']).toBe('candidateOverflow');
 });
@@ -297,7 +384,10 @@ it('solves a hand-computed signed cross and rejects duplicate zero-error observa
   };
   // Spherical correlation 5/16 and total observation variance 5/2 give weight -1/8.
   expect(solveCokrigingOnCPU(input)).toEqual({
-    status: 0, prediction: 6, variance: 3 - 5 / 128, weights: [-1 / 8]
+    status: 0,
+    prediction: 6,
+    variance: 3 - 5 / 128,
+    weights: [-1 / 8]
   });
   const duplicate = {...observation, error: 0};
   expect(solveCokrigingOnCPU({...input, observations: [duplicate, duplicate]}).status).toBe(2);

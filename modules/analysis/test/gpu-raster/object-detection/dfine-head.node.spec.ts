@@ -33,6 +33,7 @@ import {
   getAuditResourceCounts
 } from '../../analysis-core/kernel-audit/kernel-audit-context';
 import {
+  DFINE_COLLAPSED_WORLD_GRID,
   DFINE_TEST_GRID,
   makeDFineHeadInputs,
   makeSaturatedDFineHeadInputs,
@@ -106,6 +107,11 @@ it('checks the sparse reference against hand-derived bin means, box edges, and r
     [299, 0],
     [0, 0]
   ]);
+  const pixelBox = selected.rows[1].pixelBox;
+  expect(pixelBox?.[0]).toBeCloseTo((640 * 121) / 240, 4);
+  expect(pixelBox?.[1]).toBe(0);
+  expect(pixelBox?.[2]).toBeCloseTo(640 * rightEdge, 4);
+  expect(pixelBox?.[3]).toBeCloseTo((640 * 69) / 272, 4);
   expect(selected.status).toEqual({
     count: 2,
     requiredCount: 3,
@@ -122,19 +128,34 @@ it('excludes out-of-domain references and clears every status word on an invalid
     const result = referenceDFineHead(inputs, 128, DFINE_TEST_GRID, 0.5, 2);
     expect(result.rows.map(({queryId}) => queryId)).toEqual([299, 299]);
     expect(result.status).toEqual({
-      count: 2, requiredCount: 2, overflow: 0, invalidCount: 1, complete: 0
+      count: 2,
+      requiredCount: 2,
+      overflow: 0,
+      invalidCount: 1,
+      complete: 0
     });
     expect(referenceDFineHeadQuery(inputs, 128, 0).scores[0]).toBeGreaterThan(0.9);
   }
   inputs.referenceBoxes[0] = 0.5;
   const invalidFrame = {
-    rows: [], status: {count: 0, requiredCount: 0, overflow: 0, invalidCount: 0, complete: 0}
+    rows: [],
+    status: {count: 0, requiredCount: 0, overflow: 0, invalidCount: 0, complete: 0}
   };
   expect(referenceDFineHead(inputs, 128, DFINE_TEST_GRID, Number.NaN, 2)).toEqual(invalidFrame);
   const singularGrid = {...DFINE_TEST_GRID, affine: [1, 1, 0, 1, 1, 0]} as const;
   expect(referenceDFineHead(inputs, 128, singularGrid, 0.9, 2)).toEqual(invalidFrame);
   inputs.scoreBiases[0] = Number.NaN;
   expect(referenceDFineHead(inputs, 128, DFINE_TEST_GRID, 0.9, 2)).toEqual(invalidFrame);
+});
+
+it('counts float32 world collapse without admitting a live pixel row', () => {
+  const inputs = makeDFineHeadInputs(128);
+  // At 6000000 the nearest distinct float32 words are 0.5 away. The whole tile spans
+  // 0.16 horizontally, and one of the 300 decoded boxes lies entirely outside the tile.
+  expect(referenceDFineHead(inputs, 128, DFINE_COLLAPSED_WORLD_GRID, 0.5, 2)).toEqual({
+    rows: [],
+    status: {count: 0, requiredCount: 0, overflow: 0, invalidCount: 299, complete: 0}
+  });
 });
 
 it('ranks equal float32 sigmoid keys by query index at capacity one', () => {
@@ -148,12 +169,23 @@ it('ranks equal float32 sigmoid keys by query index at capacity one', () => {
     [0, 0, 1]
   ]);
   expect(result.status).toEqual({
-    count: 1, requiredCount: 2, overflow: 1, invalidCount: 0, complete: 0
+    count: 1,
+    requiredCount: 2,
+    overflow: 1,
+    invalidCount: 0,
+    complete: 0
   });
 });
 
-it.each(['nano', 'small'] as const)('plans %s tensors and captures views before graph declaration', model => {
-  const {device, graph, props, layout, view, decoderQueries, weightViews} = fixture(model, 256, 350_000);
+it.each([
+  'nano',
+  'small'
+] as const)('plans %s tensors and captures views before graph declaration', model => {
+  const {device, graph, props, layout, view, decoderQueries, weightViews} = fixture(
+    model,
+    256,
+    350_000
+  );
   try {
     const hiddenWidth = model === 'nano' ? 128 : 256;
     expect(layout.tensors['pre_bbox_head.layers.2.weight'].shape).toEqual([hiddenWidth, 4]);
@@ -166,6 +198,8 @@ it.each(['nano', 'small'] as const)('plans %s tensors and captures views before 
 
     const replacement = view('float32', hiddenWidth * 300);
     const originalQuery = decoderQueries[1];
+    const pixelBoxes = view('float32x4', 2);
+    props.output.pixelBoxes = pixelBoxes;
     const before = getAuditResourceCounts({device, graph});
     const producer = new GPUDFineObjectDetectionHead(props);
     expect(getAuditResourceCounts({device, graph})).toEqual(before);
@@ -173,6 +207,7 @@ it.each(['nano', 'small'] as const)('plans %s tensors and captures views before 
     weightViews[0] = replacement;
     props.classCount = 1;
     props.output.status.requiredCount = props.output.status.count;
+    props.output.pixelBoxes = undefined;
     recordWGSLKernelNodes(graph);
     const nodes = producer.getCommandNodes(graph);
     expect(nodes.length).toBeLessThanOrEqual(producer.estimatedCommandNodeCount);
@@ -194,21 +229,31 @@ it.each(['nano', 'small'] as const)('plans %s tensors and captures views before 
       /any\(center == vec2f\(-1\.0\)\)[\s\S]*?any\(nearCorrection == vec2f\(-5\.0\)\)[\s\S]*?boxes\[outputWord \+ 3u\] = 0\.0;\s+return;\s+\}\s+let unit/
     );
     const records = nodes.map(node => getWGSLKernelNodeRecord(graph, node.id));
-    expect(records.some(record => /bitcast<f32>\(0x7fc00000u\)/.test(record?.source ?? ''))).toBe(false);
+    expect(records.some(record => /bitcast<f32>\(0x7fc00000u\)/.test(record?.source ?? ''))).toBe(
+      false
+    );
     const scoreBias = getRecord('check-score-bias')?.bindings[0].view;
     expect(scoreBias).toBeDefined();
-    const scoreAffine = records.find(record =>
-      record?.id.endsWith('-compute') &&
-      record.bindings.some(binding => binding.name === 'bias' && binding.view === scoreBias)
+    const scoreAffine = records.find(
+      record =>
+        record?.id.endsWith('-compute') &&
+        record.bindings.some(binding => binding.name === 'bias' && binding.view === scoreBias)
     );
-    const scoreStatus = records.find(record => record?.id === `${scoreAffine?.operation}-publish-status`)
+    const scoreStatus = records
+      .find(record => record?.id === `${scoreAffine?.operation}-publish-status`)
       ?.bindings.find(binding => binding.name === 'complete')?.view;
     expect(scoreStatus).toBeDefined();
-    expect(records.some(record =>
-      record?.id.includes('-check-neural-status-') &&
-      record.bindings[0].view === scoreStatus
-    )).toBe(true);
+    expect(
+      records.some(
+        record =>
+          record?.id.includes('-check-neural-status-') && record.bindings[0].view === scoreStatus
+      )
+    ).toBe(true);
     expect(getRecord('quality-adjusted-class-logits')?.body).toContain('index / 256u');
+    expect(
+      getRecord('publish-pixel-boxes')?.bindings.find(binding => binding.name === 'pixelBoxes')
+        ?.view
+    ).toBe(pixelBoxes);
   } finally {
     device.destroy();
   }
@@ -228,25 +273,103 @@ it('rejects invalid model, port layouts, aliases, and device limits with named e
     reject({grid: {...props.grid, affine: [1, 2, 0, 2, 4, 0]}}, /grid.affine.*determinant/);
     reject({classCount: 0}, /classCount.*256/);
     reject({decoderQueries: props.decoderQueries.slice(1)}, /decoderQueries.*3 rows/);
-    reject({decoderQueries: [view('float32', 300 * 127), ...props.decoderQueries.slice(1)]}, /decoderQueries\[0\].*38400 rows/);
-    reject({referenceBoxes: view('uint32', 1200) as unknown as GraphDataView<'float32'>}, /referenceBoxes.*packed.*float32/);
+    reject(
+      {decoderQueries: [view('float32', 300 * 127), ...props.decoderQueries.slice(1)]},
+      /decoderQueries\[0\].*38400 rows/
+    );
+    reject(
+      {referenceBoxes: view('uint32', 1200) as unknown as GraphDataView<'float32'>},
+      /referenceBoxes.*packed.*float32/
+    );
     reject({referenceBoxes: view('float32', 1199)}, /referenceBoxes.*1200 rows/);
     reject({parameters: view('float32', 6)}, /parameters.*7 rows/);
-    reject({weights: {...props.weights, maximumBufferBytes: 4_194_305}}, /weights.maximumBufferBytes.*4194304/);
-    reject({weights: {...props.weights, maximumBufferBytes: 32}}, /weights.pre_bbox_head.layers.0.weight bytes.*32/);
+    reject(
+      {weights: {...props.weights, maximumBufferBytes: 4_194_305}},
+      /weights.maximumBufferBytes.*4194304/
+    );
+    reject(
+      {weights: {...props.weights, maximumBufferBytes: 32}},
+      /weights.pre_bbox_head.layers.0.weight bytes.*32/
+    );
     reject({weights: {...props.weights, buffers: []}}, /weights.buffers.*rows/);
-    reject({weights: {...props.weights, buffers: [view('float32', 1), ...props.weights.buffers.slice(1)]}}, /weights.buffers\[0\].*rows/);
+    reject(
+      {
+        weights: {
+          ...props.weights,
+          buffers: [view('float32', 1), ...props.weights.buffers.slice(1)]
+        }
+      },
+      /weights.buffers\[0\].*rows/
+    );
     const shardLength = layout.bufferLengths[0];
-    const misaligned = graph.createDataView(buffer(shardLength * 4 + 4), {format: 'float32', byteOffset: 4, length: shardLength});
-    reject({weights: {...props.weights, buffers: [misaligned, ...props.weights.buffers.slice(1)]}}, /weights.buffers\[0\].byteOffset.*256/);
-    reject({output: {...props.output, boxes: view('float32x4', 301)}}, /output.boxes capacity.*300/);
+    const misaligned = graph.createDataView(buffer(shardLength * 4 + 4), {
+      format: 'float32',
+      byteOffset: 4,
+      length: shardLength
+    });
+    reject(
+      {weights: {...props.weights, buffers: [misaligned, ...props.weights.buffers.slice(1)]}},
+      /weights.buffers\[0\].byteOffset.*256/
+    );
+    reject(
+      {output: {...props.output, boxes: view('float32x4', 301)}},
+      /output.boxes capacity.*300/
+    );
     reject({output: {...props.output, scores: view('float32', 1)}}, /output.scores.*2 rows/);
-    reject({output: {...props.output, status: {...props.output.status, complete: view('uint32', 2)}}}, /output.status.complete.*1 rows/);
+    reject(
+      {output: {...props.output, status: {...props.output.status, complete: view('uint32', 2)}}},
+      /output.status.complete.*1 rows/
+    );
     const unsupported = {...props.output.status, candidateOverflow: view('uint32', 1)};
     reject({output: {...props.output, status: unsupported}}, /output.status.*candidateOverflow/);
-    reject({output: {...props.output, queryIds: props.output.classIds}}, /output.classIds.*output.queryIds.*overlap/);
-    const borrowedScores = graph.createDataView(props.referenceBoxes.buffer, {format: 'float32', length: 2});
+    reject(
+      {output: {...props.output, queryIds: props.output.classIds}},
+      /output.classIds.*output.queryIds.*overlap/
+    );
+    const borrowedScores = graph.createDataView(props.referenceBoxes.buffer, {
+      format: 'float32',
+      length: 2
+    });
     reject({output: {...props.output, scores: borrowedScores}}, /output.scores.*referenceBoxes/);
+    reject(
+      {
+        output: {
+          ...props.output,
+          pixelBoxes: view('float32', 2) as unknown as GraphDataView<'float32x4'>
+        }
+      },
+      /output.pixelBoxes.*packed.*float32x4/
+    );
+    reject(
+      {output: {...props.output, pixelBoxes: view('float32x4', 3)}},
+      /output.pixelBoxes.*2 rows/
+    );
+    reject(
+      {output: {...props.output, pixelBoxes: props.output.boxes}},
+      /output.boxes.*output.pixelBoxes.*overlap/
+    );
+    const sharedBoxBuffer = buffer(32);
+    const adjacentOutput = {
+      ...props.output,
+      boxes: graph.createDataView(sharedBoxBuffer, {format: 'float32x4', length: 1}),
+      pixelBoxes: graph.createDataView(sharedBoxBuffer, {
+        format: 'float32x4',
+        byteOffset: 16,
+        length: 1
+      }),
+      scores: view('float32', 1),
+      classIds: view('uint32', 1),
+      queryIds: view('uint32', 1)
+    };
+    expect(() => new GPUDFineObjectDetectionHead({...props, output: adjacentOutput})).not.toThrow();
+    const borrowedPixels = graph.createDataView(props.referenceBoxes.buffer, {
+      format: 'float32x4',
+      length: 2
+    });
+    reject(
+      {output: {...props.output, pixelBoxes: borrowedPixels}},
+      /output.pixelBoxes.*referenceBoxes/
+    );
 
     const wrongGraph = new GPUCommandGraph(device);
     expect(() => new GPUDFineObjectDetectionHead(props).getCommandNodes(wrongGraph)).toThrow(
@@ -290,20 +413,70 @@ it('checks graph names and declares one output shape per port', () => {
       classCount: props.classCount,
       decoderQueries: ['firstQuery', 'secondQuery', 'thirdQuery'],
       referenceBoxes: 'referenceBoxes',
-      weights: {buffers: layout.bufferLengths.map((_, index) => `shard-${index}`), maximumBufferBytes: props.weights.maximumBufferBytes},
+      weights: {
+        buffers: layout.bufferLengths.map((_, index) => `shard-${index}`),
+        maximumBufferBytes: props.weights.maximumBufferBytes
+      },
       parameters: 'parameters',
       outputCapacity: 2,
       output: {
-        boxes: 'boxes', scores: 'scores', classIds: 'classIds', queryIds: 'queryIds',
-        status: {count: 'count', requiredCount: 'requiredCount', overflow: 'overflow', invalidCount: 'invalidCount', complete: 'complete'}
+        boxes: 'boxes',
+        scores: 'scores',
+        classIds: 'classIds',
+        queryIds: 'queryIds',
+        status: {
+          count: 'count',
+          requiredCount: 'requiredCount',
+          overflow: 'overflow',
+          invalidCount: 'invalidCount',
+          complete: 'complete'
+        }
       }
     };
-    expect(() => new GPUDFineObjectDetectionHeadOperation({...options, outputCapacity: 0})).toThrow(/^dfine-object-detection-head outputCapacity.*300/);
-    expect(() => new GPUDFineObjectDetectionHeadOperation({...options, decoderQueries: ['first', '', 'third']})).toThrow(/^dfine-object-detection-head inputs.decoderQueries\[1\].*graph value name/);
-    expect(() => new GPUDFineObjectDetectionHeadOperation({...options, output: {...options.output, scores: options.output.boxes}})).toThrow(/^dfine-object-detection-head outputs.scores.*no other port uses/);
+    expect(() => new GPUDFineObjectDetectionHeadOperation({...options, outputCapacity: 0})).toThrow(
+      /^dfine-object-detection-head outputCapacity.*300/
+    );
+    expect(
+      () =>
+        new GPUDFineObjectDetectionHeadOperation({
+          ...options,
+          decoderQueries: ['first', '', 'third']
+        })
+    ).toThrow(/^dfine-object-detection-head inputs.decoderQueries\[1\].*graph value name/);
+    expect(
+      () =>
+        new GPUDFineObjectDetectionHeadOperation({
+          ...options,
+          output: {...options.output, scores: options.output.boxes}
+        })
+    ).toThrow(/^dfine-object-detection-head outputs.scores.*no other port uses/);
+    expect(
+      () =>
+        new GPUDFineObjectDetectionHeadOperation({
+          ...options,
+          output: {...options.output, pixelBoxes: ''}
+        })
+    ).toThrow(/^dfine-object-detection-head outputs.pixelBoxes.value.*non-empty graph value name/);
+    expect(
+      () =>
+        new GPUDFineObjectDetectionHeadOperation({
+          ...options,
+          output: {...options.output, pixelBoxes: options.referenceBoxes}
+        })
+    ).toThrow(/^dfine-object-detection-head outputs.pixelBoxes.*no other port uses/);
     const operation = new GPUDFineObjectDetectionHeadOperation(options);
     expect(operation.inputs['decoderQueries[2]']).toBe('thirdQuery');
     expect(operation.outputs['boxes']).toEqual({value: 'boxes', format: 'float32x4', length: 2});
+    expect(operation.outputs['pixelBoxes']).toBeUndefined();
+    const tileOperation = new GPUDFineObjectDetectionHeadOperation({
+      ...options,
+      output: {...options.output, pixelBoxes: 'tile-pixels'}
+    });
+    expect(tileOperation.outputs['pixelBoxes']).toEqual({
+      value: 'tile-pixels',
+      format: 'float32x4',
+      length: 2
+    });
     expect(operation.outputs['requiredCount']).toEqual({
       value: 'requiredCount',
       format: 'uint32',
@@ -371,7 +544,7 @@ it('lowers two default-ID D-FINE heads beside caller buffers named like scratch'
   try {
     const firstReference = 'dfine-object-detection-head-scratch-0-invalid-head-0';
     const secondReference = 'dfine-object-detection-head-invalid-head-0';
-    // This vector is outside either head's port map and occupies the next candidate prefix.
+    // This vector is outside either head's port map and occupies the second head's preferred scratch ID.
     program.vector('dfine-object-detection-head-scratch-1-invalid-head-0', 'uint32', 1);
     addHead('first', firstReference);
     addHead('second', secondReference);

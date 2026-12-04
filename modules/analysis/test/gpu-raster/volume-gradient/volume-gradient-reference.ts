@@ -13,9 +13,11 @@ type VolumeGradientReferenceInput = {
   validity?: Uint32Array;
 };
 
-export function* iterateVolumeCoordinates(
-  [width, height, depth]: GPUVolumeGradientGrid['dimensions']
-): IterableIterator<GridCoordinate> {
+export function* iterateVolumeCoordinates([
+  width,
+  height,
+  depth
+]: GPUVolumeGradientGrid['dimensions']): IterableIterator<GridCoordinate> {
   for (let depthIndex = 0; depthIndex < depth; depthIndex++) {
     for (let row = 0; row < height; row++) {
       for (let column = 0; column < width; column++) {

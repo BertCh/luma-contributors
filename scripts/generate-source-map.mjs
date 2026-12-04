@@ -40,7 +40,7 @@ const SPATIAL_SUBJECTS = [
   ],
   [
     'Geometry, lines and polygons',
-    /^(geometry-.+|line-.+|polygon-.+|linear-referencing|concave-hull|delaunay-tessellation|dorling-cartogram|group-geometry|label-point|map-coloring|minimum-bounds|minimum-clearance|offset-expansion|outline-geometry|rectangle-clip|ring-assembly|segment-intersection|shape-descriptors|vertex-snap)$/
+    /^(geometry-.+|line-.+|polygon-.+|linear-referencing|concave-hull|delaunay-tessellation|dorling-cartogram|group-geometry|label-point|map-coloring|minimum-bounds|minimum-clearance|offset-expansion|outline-geometry|rectangle-clip|ring-assembly|segment-intersection|shape-descriptors|vertex-snap|sections|tile-feature-merge|indexed-mesh-handoffs)$/
   ],
   [
     'Cells and global coordinates',

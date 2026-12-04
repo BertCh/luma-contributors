@@ -15,6 +15,7 @@ import {
   MAXIMUM_CATALOG_SPLAT_ROWS,
   MISSING_SPLAT_SOURCE_ID,
   prepareCatalogSplatSelection,
+  SPLAT_SCENE_COLUMNS,
   SPLAT_SELECTION_ID,
   validateCatalogSplatRowCount
 } from './catalog-splat-selection-input';
@@ -46,7 +47,13 @@ function packUnsignedColumn(table: CatalogOutputTable, name: 'source_id' | 'mask
   return Uint32Array.from(getNumericColumn(table, name), (value, row) => {
     if (name === 'source_id' && value === null) return MISSING_SPLAT_SOURCE_ID;
     const numericValue = typeof value === 'number' ? value : NaN;
-    validateCapacity(SPLAT_SELECTION_ID, `scene.columns.${name}[${row}]`, numericValue, 0, 0xffffffff);
+    validateCapacity(
+      SPLAT_SELECTION_ID,
+      `scene.columns.${name}[${row}]`,
+      numericValue,
+      0,
+      0xffffffff
+    );
     return numericValue;
   });
 }
@@ -147,17 +154,14 @@ export const SPLAT_SELECTION_BINDING: CatalogOperationBinding = {
       values['center'] as readonly number[] | undefined,
       values['radiusMeters'] as number
     );
-    const positions = packFloatColumns(table, ['x', 'y', 'z']);
-    const scales = packFloatColumns(table, ['scale_x', 'scale_y', 'scale_z']);
-    const rotations = packFloatColumns(table, [
-      'rotation_w',
-      'rotation_x',
-      'rotation_y',
-      'rotation_z'
-    ]);
-    const opacities = packFloatColumns(table, ['opacity']);
-    const sourceIds = packUnsignedColumn(table, 'source_id');
-    const mask = Object.hasOwn(table.columns, 'mask') ? packUnsignedColumn(table, 'mask') : undefined;
+    const positions = packFloatColumns(table, SPLAT_SCENE_COLUMNS.positions);
+    const scales = packFloatColumns(table, SPLAT_SCENE_COLUMNS.scales);
+    const rotations = packFloatColumns(table, SPLAT_SCENE_COLUMNS.rotations);
+    const opacities = packFloatColumns(table, SPLAT_SCENE_COLUMNS.opacities);
+    const sourceIds = packUnsignedColumn(table, SPLAT_SCENE_COLUMNS.sourceIds[0]);
+    const mask = Object.hasOwn(table.columns, 'mask')
+      ? packUnsignedColumn(table, 'mask')
+      : undefined;
     return runCatalogSplatSelection(context, settings, rowCount, session => ({
       positions: session.input('positions', positions, 'float32x3'),
       scales: session.input('scales', scales, 'float32x3'),

@@ -3,16 +3,25 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {describe, expect, it} from 'vitest';
-import {dsvFormat} from 'd3-dsv';
 import {CsvChunkParser} from '../../../examples/deck/kepler-compute/src/csv-resume-stream';
 import {ResumeBatchDedupe} from '../../../examples/deck/kepler-compute/src/resume-batch-dedupe';
 import {loadResumableRemoteSource} from '../../../examples/deck/kepler-compute/src/remote-resumable-source';
+import {decodeCsvToArrowTable} from '../../../examples/deck/kepler-compute/src/remote-source-loader';
 import type {Timers} from '../../../examples/deck/kepler-compute/src/automatic-recovery-policy';
+import {getColumnValidityBits, getColumnValueBytes} from './tabmigration-legacy-fixture';
 
 const csvText =
-  'id,name,note\r\n1,Alpha,"line one\nline two, with ""quotes"""\r\n2,Béta 🌍,plain\n3,Gamma,\n\n4,"Delta",x\n5,Eps,tail';
+  'id,name,note\r\n1,Alpha,"line one\r\nline two, with ""quotes"""\r\n2,Béta 🌍,plain\n3,Gamma,\n\n4,"Delta",x\n5,Eps,tail';
 const csvBytes = new TextEncoder().encode(csvText);
-const expectedRows = dsvFormat(',').parseRows(csvText);
+const expectedRows = [
+  ['id', 'name', 'note'],
+  ['1', 'Alpha', 'line one\r\nline two, with "quotes"'],
+  ['2', 'Béta 🌍', 'plain'],
+  ['3', 'Gamma', ''],
+  [''],
+  ['4', 'Delta', 'x'],
+  ['5', 'Eps', 'tail']
+];
 
 function parseSplit(cuts: number[], chunkRowCount = 2) {
   const parser = new CsvChunkParser({chunkRowCount});
@@ -27,7 +36,7 @@ function parseSplit(cuts: number[], chunkRowCount = 2) {
 }
 
 describe('CsvChunkParser', () => {
-  it('matches d3-dsv for every single split point (header once, no lost or duplicated rows)', () => {
+  it('matches pinned legacy rows at every split point (header once, no lost or duplicated rows)', () => {
     for (let cut = 0; cut <= csvBytes.length; cut++) {
       const {header, rows} = parseSplit([cut]);
       expect([header, ...rows], `cut ${cut}`).toEqual(expectedRows);
@@ -52,6 +61,24 @@ describe('CsvChunkParser', () => {
     ];
     expect(parser.header).toEqual(['a', 'b']);
     expect(chunks.flatMap(chunk => chunk.rows)).toEqual([['1', '2']]);
+  });
+
+  it.each([
+    ['h\r\nv\r\n', [6]],
+    ['\uFEFFh\r\nv\r\n', [9]],
+    ['\uFEFFh\r\né\r\nv\rnext', [10, 12, 16]],
+    ['h\rv\r', [4]]
+  ] as const)('reports literal UTF-8 endpoints for %j', (text, expectedOffsets) => {
+    const bytes = new TextEncoder().encode(text);
+    for (const step of [1, bytes.length]) {
+      const parser = new CsvChunkParser({chunkRowCount: 1});
+      const chunks = [];
+      for (let offset = 0; offset < bytes.length; offset += step) {
+        chunks.push(...parser.pushBytes(bytes.subarray(offset, offset + step)));
+      }
+      chunks.push(...parser.finish());
+      expect(chunks.map(chunk => chunk.byteEnd)).toEqual(expectedOffsets);
+    }
   });
 });
 
@@ -134,6 +161,9 @@ function createServer(mode: 'range' | 'norange' | 'changed', failAfter: number) 
 const quotedFieldCut = csvText.indexOf('line two') - 3;
 const lineCut = csvText.indexOf('Béta') + 2;
 const boundaryCut = new TextEncoder().encode(csvText.slice(0, csvText.indexOf('2,B'))).length;
+const thirdRowCut = new TextEncoder().encode(
+  csvText.slice(0, csvText.indexOf('3,Gamma') + 4)
+).length;
 
 async function load(
   server: ReturnType<typeof createServer>,
@@ -164,11 +194,15 @@ describe('loadResumableRemoteSource CSV', () => {
 
   it('matches the uncut whole-buffer table', async () => {
     const cut = await load(createServer('range', quotedFieldCut));
-    const baseline = await load(createServer('range', csvBytes.length));
+    const baseline = await decodeCsvToArrowTable(csvBytes);
     expect(cut.toArray().map(row => row.toJSON())).toEqual(
       baseline.toArray().map(row => row.toJSON())
     );
-    expect(cut.getChild('note')!.get(0)).toBe('line one\nline two, with "quotes"');
+    expect(cut.getChild('note')!.get(0)).toBe('line one\r\nline two, with "quotes"');
+    const expectedBytes = new Uint8Array(new Int32Array([1, 2, 3, 0, 4, 5]).buffer);
+    expect(getColumnValueBytes(cut, 'id', 4)).toEqual(expectedBytes);
+    expect(getColumnValueBytes(baseline, 'id', 4)).toEqual(expectedBytes);
+    expect(getColumnValidityBits(cut, 'id')).toEqual(new Uint8Array([0b110111]));
   });
 
   it('restarts and discards the delivered prefix when the server ignores Range', async () => {
@@ -183,9 +217,30 @@ describe('loadResumableRemoteSource CSV', () => {
   });
 
   it('restarts the whole stream when resume is exhausted and dedupes redelivered chunks', async () => {
-    const server = createServer('range', lineCut);
+    const server = createServer('range', thirdRowCut);
     const table = await load(server, {maximumResumes: 0});
     expect(server.seen).toEqual([null, null]);
-    expect(table.numRows).toBe(expectedRows.length - 1);
+    expect(Array.from(table.getChild('id')!)).toEqual([1, 2, 3, null, 4, 5]);
+    expect(Array.from(table.getChild('note')!)).toEqual([
+      'line one\r\nline two, with "quotes"',
+      'plain',
+      null,
+      null,
+      'x',
+      'tail'
+    ]);
+  });
+
+  it.each([
+    'open',
+    'open\r'
+  ])('preserves the exact unterminated quoted cell %j at EOF', async note => {
+    const bytes = new TextEncoder().encode(`id,note\n1,"${note}`);
+    const fallback = await decodeCsvToArrowTable(bytes);
+    const resumed = await loadResumableRemoteSource('https://example.test/open.csv', {
+      fetchFunction: async () => new Response(bytes)
+    });
+    expect(fallback.getChild('note')!.get(0)).toBe(note);
+    expect(resumed.table.getChild('note')!.get(0)).toBe(note);
   });
 });

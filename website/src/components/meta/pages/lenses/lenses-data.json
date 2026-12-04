@@ -17,8 +17,8 @@
     }
   ],
   "median": {
-    "id": "gpu-network.edge-bundling",
-    "kernels": 30
+    "id": "gpu-spatial-analysis.chunked-spatial-weights-algebra",
+    "kernels": 29
   },
   "bins": [
     {
@@ -35,15 +35,15 @@
     },
     {
       "label": "5-9",
-      "count": 36
+      "count": 38
     },
     {
       "label": "10-19",
-      "count": 48
+      "count": 51
     },
     {
       "label": "20-49",
-      "count": 81
+      "count": 84
     },
     {
       "label": "50-99",
@@ -51,7 +51,7 @@
     },
     {
       "label": "100-299",
-      "count": 62
+      "count": 63
     },
     {
       "label": "300+",

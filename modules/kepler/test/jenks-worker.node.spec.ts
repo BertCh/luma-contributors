@@ -55,7 +55,10 @@ test('enumeration weights repeated rows and resolves ties from the last split', 
   expect(enumerateJenksThresholds(new Float32Array(0), 5)).toEqual([]);
   // The optimum splits five equal groups of four. Pinned native Jenks uses 11 for the third cut.
   expect(
-    enumerateJenksThresholds(Float32Array.from({length: 20}, (_, row) => row), 5)
+    enumerateJenksThresholds(
+      Float32Array.from({length: 20}, (_, row) => row),
+      5
+    )
   ).toEqual([4, 8, 12, 16]);
 });
 
@@ -67,14 +70,13 @@ test('the float64 oracle rounds both costs to one half on the precision fixture'
   ]);
 });
 
-test.each([0, 1.5, 129])(
-  'rejects tiled worker classCount %s before opening a device',
-  async classCount => {
-    await expect(
-      computeTiledJenksBreaks({method: 'tiled-exact', values: new Float32Array(1), classCount})
-    ).rejects.toThrow('tiled-jenks classCount must be an integer in [1, 128]');
-  }
-);
+test.each([
+  0, 1.5, 129
+])('rejects tiled worker classCount %s before opening a device', async classCount => {
+  await expect(
+    computeTiledJenksBreaks({method: 'tiled-exact', values: new Float32Array(1), classCount})
+  ).rejects.toThrow('tiled-jenks classCount must be an integer in [1, 128]');
+});
 
 test('rejects more than 16,384 packed worker rows and accepts a valid empty request', async () => {
   await expect(
@@ -172,11 +174,10 @@ test('cancels in-flight worker ownership and ignores its late reply during a rep
   expect(second.terminate).toHaveBeenCalledOnce();
   const unsubmitted = Float32Array.of(1, 2);
   await expect(
-    computeJenksBreaksInWorker(
-      {values: unsubmitted, classCount: 2},
-      undefined,
-      {signal: controller.signal, transferValues: true}
-    )
+    computeJenksBreaksInWorker({values: unsubmitted, classCount: 2}, undefined, {
+      signal: controller.signal,
+      transferValues: true
+    })
   ).rejects.toMatchObject({name: 'AbortError'});
   expect(unsubmitted.byteLength).toBe(8);
   expect(TestJenksWorker.instances).toHaveLength(2);

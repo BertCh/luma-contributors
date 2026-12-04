@@ -12,8 +12,11 @@ export type ReferenceCamera = {
 
 const dot = (first: readonly number[], second: readonly number[]) =>
   first.reduce((sum, value, index) => sum + value * second[index], 0);
-const subtract = (first: Point, second: Point): Point =>
-  [first[0] - second[0], first[1] - second[1], first[2] - second[2]];
+const subtract = (first: Point, second: Point): Point => [
+  first[0] - second[0],
+  first[1] - second[1],
+  first[2] - second[2]
+];
 const norm = (point: Point) => Math.hypot(...point);
 
 function unit(point: Point): Point {
@@ -24,7 +27,10 @@ function unit(point: Point): Point {
 function projectCameraPoint(camera: ReferenceCamera, cameraPoint: Point): Pixel {
   const matrix = camera.intrinsics;
   const scale = dot(matrix.slice(6, 9), cameraPoint);
-  return [dot(matrix.slice(0, 3), cameraPoint) / scale, dot(matrix.slice(3, 6), cameraPoint) / scale];
+  return [
+    dot(matrix.slice(0, 3), cameraPoint) / scale,
+    dot(matrix.slice(3, 6), cameraPoint) / scale
+  ];
 }
 
 function toCamera(camera: ReferenceCamera, point: Point): Point {
@@ -43,9 +49,10 @@ export function projectWorldPoint(camera: ReferenceCamera, point: Point): Pixel 
 
 /** Pivoted Gauss-Jordan solve for R * worldVector = cameraVector. */
 function solveWorldVector(extrinsics: readonly number[], cameraVector: Point): Point {
-  const augmented = cameraVector.map((value, row) =>
-    [...extrinsics.slice(row * 4, row * 4 + 3), value]
-  );
+  const augmented = cameraVector.map((value, row) => [
+    ...extrinsics.slice(row * 4, row * 4 + 3),
+    value
+  ]);
   for (let column = 0; column < 3; column++) {
     let pivotRow = column;
     for (let row = column + 1; row < 3; row++) {
@@ -76,7 +83,11 @@ function worldLine(camera: ReferenceCamera, pixel: Pixel) {
   };
 }
 
-export function makeHorizontalCamera(center: number, focalLength: number, scale = 1): ReferenceCamera {
+export function makeHorizontalCamera(
+  center: number,
+  focalLength: number,
+  scale = 1
+): ReferenceCamera {
   return {
     intrinsics: [focalLength, 0, 0, 0, focalLength, 0, 0, 0, 1],
     extrinsics: [scale, 0, 0, -center * scale, 0, scale, 0, 0, 0, 0, scale, 0]
@@ -134,8 +145,11 @@ export function triangulateReference(
   const distanceRight = dot(unit(perpendicular), displacement) / sine;
   const distanceLeft = dot(firstBasis, displacement) - diagonal * distanceRight;
   const midpoint = (axis: number) =>
-    (first.origin[axis] + distanceLeft * first.direction[axis] +
-      second.origin[axis] + distanceRight * second.direction[axis]) / 2;
+    (first.origin[axis] +
+      distanceLeft * first.direction[axis] +
+      second.origin[axis] +
+      distanceRight * second.direction[axis]) /
+    2;
   const point: Point = [midpoint(0), midpoint(1), midpoint(2)];
   const leftPosition = toCamera(left, point);
   const rightPosition = toCamera(right, point);
@@ -164,26 +178,35 @@ export function makeTriangulationFixture() {
     }
   ];
   function observe(left: number, right: number, point: Point): number[] {
-    return [...projectWorldPoint(cameras[left], point), ...projectWorldPoint(cameras[right], point)];
+    return [
+      ...projectWorldPoint(cameras[left], point),
+      ...projectWorldPoint(cameras[right], point)
+    ];
   }
   const skewed = observe(1, 0, [0.5, 0.25, 4]);
   skewed[0] += 16;
   const observations = new Float32Array([
     ...observe(0, 1, [0.5, 0.25, 4]),
     ...observe(1, 0, [0.5, 0.25, 4]),
-    11, 9, 17, 13,
+    11,
+    9,
+    17,
+    13,
     ...observe(1, 0, [0.5, 0.25, -4]),
     ...skewed,
     ...observe(1, 0, [0.5, 0.25, 128]),
     ...observe(1, 0, [0.25, -0.5, 2]),
     ...observe(1, 0, [1, 0.5, 3]),
-    NaN, 9, 17, 13,
+    NaN,
+    9,
+    17,
+    13,
     ...observe(2, 0, [1, 0.25, 3]),
     ...observe(2, 0, [0.75, 0.5, 8])
   ]);
   const featureIds = new Uint32Array([
-    11, 33, 0xf1234567, 731, 61, 21, 81, 92, 34, 40, 67, 78,
-    121, 242, 0xffffffff, 581, 18, 19, 18, 1001, 66, 91
+    11, 33, 0xf1234567, 731, 61, 21, 81, 92, 34, 40, 67, 78, 121, 242, 0xffffffff, 581, 18, 19, 18,
+    1001, 66, 91
   ]);
   return {
     cameras,

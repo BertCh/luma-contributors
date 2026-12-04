@@ -1129,19 +1129,18 @@ function defaultTone(annotation: MapAnnotation): AnnotationTone {
 
 /** Fields whose change needs new DOM nodes (everything else updates in place). */
 function structureSignature(annotation: MapAnnotation): string {
-  const fields = annotation as unknown as Record<string, unknown>;
   return JSON.stringify([
     annotation.kind,
     annotation.tone,
-    fields.marker,
-    fields.dashed,
-    fields.size,
-    fields.rank,
-    fields.radiusPixels,
-    fields.widthPixels,
-    fields.offset,
-    Boolean(fields.text),
-    Boolean(fields.detail)
+    'marker' in annotation ? annotation.marker : undefined,
+    'dashed' in annotation ? annotation.dashed : undefined,
+    'size' in annotation ? annotation.size : undefined,
+    'rank' in annotation ? annotation.rank : undefined,
+    'radiusPixels' in annotation ? annotation.radiusPixels : undefined,
+    'widthPixels' in annotation ? annotation.widthPixels : undefined,
+    'offset' in annotation ? annotation.offset : undefined,
+    'text' in annotation && Boolean(annotation.text),
+    'detail' in annotation && Boolean(annotation.detail)
   ]);
 }
 

@@ -105,9 +105,9 @@ it('rejects unsupported grids, source metadata, and traversal budgets at constru
   expect(() => construct({elevation: undefined as unknown as typeof elevation})).toThrow(
     /^incremental-terrain-cast-shadow elevation must supply a float32 buffer band/
   );
-  expect(() => construct({elevation: {...elevation, format: 'uint32' as unknown as 'float32'}})).toThrow(
-    /^incremental-terrain-cast-shadow elevation must be a float32 buffer band/
-  );
+  expect(() =>
+    construct({elevation: {...elevation, format: 'uint32' as unknown as 'float32'}})
+  ).toThrow(/^incremental-terrain-cast-shadow elevation must be a float32 buffer band/);
   expect(() => construct({elevation: {...elevation, id: ''}})).toThrow(
     /^incremental-terrain-cast-shadow elevation.id must be a nonempty band identifier/
   );
@@ -201,7 +201,9 @@ it('rejects wrong view shapes, unsupported statuses, transient caches, and alias
   const transientWord = createTransientView(graph, 'transient-word', 'uint32', 90);
   const badStatus = {...output.status, approximation: output.status.count};
   expect(() =>
-    construct({elevation: {...elevation, storage: {...elevation.storage, values: props.parameters}}})
+    construct({
+      elevation: {...elevation, storage: {...elevation.storage, values: props.parameters}}
+    })
   ).toThrow(/^incremental-terrain-cast-shadow elevation.storage.values must have 90 rows/);
   expect(() => construct({elevation: {...elevation, validity: props.editBounds}})).toThrow(
     /^incremental-terrain-cast-shadow elevation.validity must have 90 rows/
@@ -209,25 +211,27 @@ it('rejects wrong view shapes, unsupported statuses, transient caches, and alias
   expect(() => construct({editBounds: output.status.count})).toThrow(
     /^incremental-terrain-cast-shadow editBounds must have 4 rows/
   );
-  expect(() => construct({parameters: props.editBounds as unknown as typeof props.parameters})).toThrow(
-    /^incremental-terrain-cast-shadow parameters must be packed, uint32-aligned float32/
-  );
+  expect(() =>
+    construct({parameters: props.editBounds as unknown as typeof props.parameters})
+  ).toThrow(/^incremental-terrain-cast-shadow parameters must be packed, uint32-aligned float32/);
   expect(() => construct({parameters: transientFloat})).toThrow(
     /^incremental-terrain-cast-shadow parameters must have 16 rows/
   );
   expect(() => construct({output: undefined as unknown as typeof output})).toThrow(
     /^incremental-terrain-cast-shadow output must supply caches, bounds, mask and status/
   );
-  expect(() => construct({output: {...output, status: undefined as unknown as typeof output.status}})).toThrow(
+  expect(() =>
+    construct({output: {...output, status: undefined as unknown as typeof output.status}})
+  ).toThrow(
     /^incremental-terrain-cast-shadow output.status must supply complete, invalidCount and count/
   );
   expect(() => construct({output: {...output, status: badStatus}})).toThrow(
     /^incremental-terrain-cast-shadow output.status.approximation/
   );
   for (const name of ['count', 'complete', 'invalidCount'] as const) {
-    expect(() => construct({output: {...output, status: {...output.status, [name]: props.editBounds}}})).toThrow(
-      `incremental-terrain-cast-shadow output.status.${name} must have 1 rows`
-    );
+    expect(() =>
+      construct({output: {...output, status: {...output.status, [name]: props.editBounds}}})
+    ).toThrow(`incremental-terrain-cast-shadow output.status.${name} must have 1 rows`);
   }
   expect(() => construct({output: {...output, sunVisibility: props.parameters}})).toThrow(
     /^incremental-terrain-cast-shadow output.sunVisibility must have 90 rows/
@@ -241,8 +245,11 @@ it('rejects wrong view shapes, unsupported statuses, transient caches, and alias
   expect(() => construct({output: {...output, tileMask: output.status.count}})).toThrow(
     /^incremental-terrain-cast-shadow output.tileMask must have 4 rows/
   );
-  expect(() => construct({output: {...output, sunVisibility: transientFloat, validity: transientWord}}))
-    .toThrow(/^incremental-terrain-cast-shadow output.sunVisibility and output.validity must use imported/);
+  expect(() =>
+    construct({output: {...output, sunVisibility: transientFloat, validity: transientWord}})
+  ).toThrow(
+    /^incremental-terrain-cast-shadow output.sunVisibility and output.validity must use imported/
+  );
   expect(() => construct({output: {...output, sunVisibility: elevation.storage.values}})).toThrow(
     /^incremental-terrain-cast-shadow outputs must not share buffers with inputs: output.sunVisibility/
   );
@@ -261,11 +268,12 @@ it('refuses shared cache and planning storage and retries graph declaration afte
   });
   const sunVisibility = graph.createDataView(sharedBuffer, {format: 'float32', length: 90});
   const count = graph.createDataView(sharedBuffer, {format: 'uint32', length: 1, byteOffset: 512});
-  expect(() =>
-    new GPUIncrementalTerrainCastShadow({
-      ...props,
-      output: {...props.output, sunVisibility, status: {...props.output.status, count}}
-    })
+  expect(
+    () =>
+      new GPUIncrementalTerrainCastShadow({
+        ...props,
+        output: {...props.output, sunVisibility, status: {...props.output.status, count}}
+      })
   ).toThrow(
     /^incremental-terrain-cast-shadow outputs must not share buffers with inputs: output.status.count conflicts with output.sunVisibility/
   );
@@ -310,9 +318,13 @@ it('captures topology and emits a bounded footprint followed by dirty indirect d
   expect(recompute).toContain('recomputeDirtyCell(cell.x, cell.y, cell.y * RASTER_WIDTH + cell.x)');
   expect(recompute).toContain('if (rayMajor < 0 || rayMajor >= majorExtent) { break; }');
   expect(recompute).toContain('validityValues[validityValuesOffset + cellIndex] = 0u');
-  expect(recompute).toContain('isTerrainSweepTangentGreater(candidateRise, candidateSteps, bestRise, bestSteps)');
+  expect(recompute).toContain(
+    'isTerrainSweepTangentGreater(candidateRise, candidateSteps, bestRise, bestSteps)'
+  );
   expect(recompute).toContain('return candidateRise * bestSteps > bestRise * candidateSteps;');
-  expect(recompute).toContain('getTerrainSweepHorizonAngle(bestElevation, centerElevation, zFactor,');
+  expect(recompute).toContain(
+    'getTerrainSweepHorizonAngle(bestElevation, centerElevation, zFactor,'
+  );
   expect(nodes.at(-1)?.id).toMatch(/-dirty-region-stage-0-recompute$/);
 });
 

@@ -745,6 +745,154 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
     maturity: 'experimental'
   },
   {
+    id: 'object-agreement',
+    symbol: 'GPUObjectAgreement',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Object agreement',
+    summary: 'Scores supplied object matches at an IoU threshold to report panoptic quality.',
+    explanation:
+      'Score one class from certified one-to-one pairs whose IoU exceeds the threshold. Upstream matching controls pair eligibility, and an empty class has undefined panoptic quality. The scorer handles up to 16,384 objects per side in at most eleven command nodes and sums IoUs in float32.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['measure', 'summarize'],
+    domains: ['remote-sensing', 'urban'],
+    params: [
+      {
+        name: 'reconciliation',
+        type: "GPUObjectAgreementProps['reconciliation']",
+        required: true,
+        description: 'Live match rows, IoUs, validity, global counts and source certificate.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'One float32 word with the exclusive IoU threshold in [0, 1].'
+      },
+      {
+        name: 'output',
+        type: 'GPUObjectAgreementOutput',
+        required: true,
+        description: 'Caller-owned count, metric and certificate views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'counts',
+        type: "GraphDataView<'uint32x3'>",
+        description: 'One row with true positives, false positives and false negatives.'
+      },
+      {
+        name: 'metrics',
+        type: "GraphDataView<'float32x2'>",
+        description: 'One row with summed accepted IoU and panoptic quality.'
+      },
+      {
+        name: 'status',
+        type: "GPUObjectAgreementOutput['status']",
+        description: 'A complete word of 0 withholds scores and publishes NaN metrics.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUObjectAgreement,
+  GPU_OBJECT_AGREEMENT_PARAMETER_LENGTH,
+  getGPUObjectAgreementParameterValues
+} from '${IMPORT_PATH}';
+
+// The graph already contains the reconciliation producer and the output views.
+const parameters = new GPUParameterBuffer(device, {
+  id: 'object-agreement-settings',
+  format: 'float32',
+  length: GPU_OBJECT_AGREEMENT_PARAMETER_LENGTH
+});
+graph.add(new GPUObjectAgreement({
+  reconciliation: reconciliation.output,
+  parameters: parameters.importToGraph(graph),
+  output
+}));
+parameters.write(getGPUObjectAgreementParameterValues({intersectionOverUnionThreshold: 0.5}));`,
+    preview: {
+      kind: 'histogram',
+      caption: 'Panoptic quality and object counts for split, merged and unmatched footprints.'
+    },
+    related: ['prediction-reconciliation', 'binary-extent-agreement'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'experimental'
+  },
+  {
+    id: 'binary-extent-agreement',
+    symbol: 'GPUBinaryExtentAgreement',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Binary extent agreement',
+    summary:
+      'Measures critical success index and frequency bias for an event in a binary confusion table.',
+    explanation:
+      'Select class index 0 or 1 in a certified two-class table with reference rows and prediction columns. One work item scores four finite float32 cells with mass from 0 to 2⁵⁶ each. A zero event denominator or bias outside the float32 range produces NaN for the affected ratio.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['measure', 'summarize'],
+    domains: ['remote-sensing'],
+    params: [
+      {
+        name: 'uint32Parameters',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'One uint32 word giving the live event class index, 0 or 1.'
+      },
+      {
+        name: 'agreement',
+        type: "GPUBinaryExtentAgreementProps['agreement']",
+        required: true,
+        description: 'Four packed confusion cells and a one-row source certificate.'
+      },
+      {
+        name: 'output',
+        type: 'GPUBinaryExtentAgreementOutput',
+        required: true,
+        description: 'Caller-owned metric and certificate views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'metrics',
+        type: "GraphDataView<'float32x2'>",
+        description: 'One row with critical success index and frequency bias.'
+      },
+      {
+        name: 'status',
+        type: "GPUBinaryExtentAgreementOutput['status']",
+        description: 'A complete word of 0 withholds the result and publishes two NaNs.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUBinaryExtentAgreement,
+  GPU_BINARY_EXTENT_AGREEMENT_PARAMETER_LENGTH,
+  getGPUBinaryExtentAgreementParameterValues
+} from '${IMPORT_PATH}';
+
+// The graph already contains a certified two-class table and the output views.
+const parameters = new GPUParameterBuffer(device, {
+  id: 'binary-extent-settings',
+  format: 'uint32',
+  length: GPU_BINARY_EXTENT_AGREEMENT_PARAMETER_LENGTH
+});
+graph.add(new GPUBinaryExtentAgreement({
+  agreement,
+  uint32Parameters: parameters.importToGraph(graph),
+  output
+}));
+parameters.write(getGPUBinaryExtentAgreementParameterValues({positiveClassIndex: 0}));`,
+    preview: {
+      kind: 'histogram',
+      caption: 'Two event scores from a synthetic weighted two-class confusion table.'
+    },
+    related: ['object-agreement'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'experimental'
+  },
+  {
     id: 'feature-conflation',
     symbol: 'GPUFeatureConflation',
     kind: 'class',
@@ -867,6 +1015,112 @@ compiled.encode(device.commandEncoder, {parameters: undefined});
       caption: 'Drag a revised building. Fill color shows the GPU change class.'
     },
     related: ['polygon-overlay', 'geometry-measures', 'spatial-join-candidates'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'experimental'
+  },
+  {
+    id: 'footprint-regularization',
+    symbol: 'GPUFootprintRegularization',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Footprint regularization',
+    summary:
+      'Squares near-orthogonal building footprints within angle, displacement and area tolerances.',
+    explanation:
+      'Use this before comparing extracted buildings with reference footprints. The GPU fits one common orthogonal frame to each shell and its holes. Accepted fits retain ring winding and source IDs.',
+    interpretation: {
+      summary:
+        'Each regularized word identifies a footprint that moved. A rejected fit keeps the original geometry. A certified fallback from mask simplification remains eligible for fitting.',
+      cautions: [
+        {
+          text: 'Planar footprints need closed rings and at most 64 stored vertices including holes and closing rows for fitting. Nonzero coordinate magnitudes must be in [2⁻³², 2³⁰]. Shared walls across buildings are fitted independently.'
+        },
+        {
+          text: 'Zero or invalid packed tolerances, excessive movement, area error and failed topology checks select the original. Inspect complete and inputIncomplete for upstream loss or unusable live ranges.'
+        },
+        {
+          text: 'The packer accepts angle from zero to π/4 radians, displacement from zero to 2³¹ planar units, and relative area error from zero to one, defaulting to 0.001. Float32 error bounds can cause tight fits to pass through.'
+        },
+        {
+          text: 'Views support up to 1,310,720 positions, 262,144 rings and 262,144 polygons within device limits. The graph uses seven storage bindings per shader stage and at most 12 command nodes. The live reconciliation adapter accepts up to 16,384 polygon slots.'
+        }
+      ]
+    },
+    dataTypes: {input: ['polygons', 'table'], output: ['polygons', 'table']},
+    useCases: ['transform'],
+    domains: ['cartography', 'urban', 'data-engineering'],
+    params: [
+      {
+        name: 'input',
+        type: 'GPUFootprintRegularizationInput',
+        required: true,
+        description: 'Live planar shells and holes, topology, provenance and upstream status.'
+      },
+      {
+        name: 'spatialContext',
+        type: 'GPUSpatialContext',
+        description: 'Planar frame and distance units for the input coordinates.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Live angle in radians, planar displacement and relative area tolerance.'
+      },
+      {
+        name: 'output',
+        type: 'GPUFootprintRegularizationOutput',
+        required: true,
+        description: 'Separate positions, polygon change words and writable status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x2'>",
+        description: 'Live ring positions, including pass-through footprints.'
+      },
+      {
+        name: 'regularized',
+        type: "GraphDataView<'uint32'>",
+        description: 'One word per live polygon, set when coordinate words changed.'
+      },
+      {
+        name: 'status',
+        type: 'GPUFootprintRegularizationStatus',
+        description: 'Live counts, completeness, input loss and whether any footprint changed.'
+      }
+    ],
+    example: `import {
+  addGPUPredictionReconciliationPolygonInput,
+  getGPUFootprintRegularizationParameterValues,
+  GPUFootprintRegularization
+} from '${IMPORT_PATH}';
+
+parameterBuffer.write(getGPUFootprintRegularizationParameterValues({
+  angleTolerance: 0.18,
+  maximumDisplacement: 0.35,
+  areaTolerance: 0.001
+}));
+const regularizer = new GPUFootprintRegularization({
+  input: simplifiedPolygons,
+  parameters: parameterBuffer.importToGraph(graph),
+  output
+});
+graph.add(regularizer);
+const prediction = addGPUPredictionReconciliationPolygonInput(
+  graph, 'regularized-prediction', regularizer.polygons.status.count, regularizer.polygons
+);`,
+    preview: {
+      kind: 'polygons',
+      seed: 4141,
+      caption: 'Muted outlines show the synthetic inputs. Solid outlines show the GPU result.'
+    },
+    related: [
+      'raster-mask-polygon-simplification',
+      'prediction-reconciliation',
+      'feature-conflation'
+    ],
     reference: 'api/gpu-spatial-analysis/operators-geometry',
     maturity: 'experimental'
   },
@@ -2216,6 +2470,68 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
     maturity: 'experimental'
   },
   {
+    id: 'mesh-arrow-ingress',
+    symbol: 'MeshArrowIngress',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/geospatial-analysis',
+    title: 'Mesh Arrow ingress and OBJ export',
+    summary:
+      'Upload one indexed mesh per glTF primitive and export an individual placement as OBJ.',
+    explanation:
+      'Upload static Mesh Arrow triangle lists with finite Float32 XYZ and optional normals into caller-owned local mesh ports. Placements share the same geometry. Export reads one submitted live mesh and can bake a single affine placement.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['transform'],
+    domains: ['three-d'],
+    interpretation: {
+      summary:
+        'The preview writes two OBJs from one uploaded quad, with a separate worldMatrix for each copy.',
+      cautions: [
+        {
+          text: 'Vertex rows use uint32 counts and the scalar index list is bounded by the signed 32-bit Arrow offset range.'
+        },
+        {
+          text: 'Export needs complete live geometry, no overflow or smoothing budget exit, and indices in the live vertex domain.'
+        },
+        {
+          text: 'Baking requires a finite determinant with abs(det(A)) / maxAbsCoefficient³ ≥ 16 × Number.EPSILON. Reflections preserve the front side by swapping two indices.'
+        },
+        {
+          text: 'OBJ carries positions, optional normals and faces. Scene materials, coordinate metadata and reusable placements stay with the caller.'
+        }
+      ]
+    },
+    params: [],
+    outputs: [
+      {
+        name: 'geometries',
+        type: 'readonly MeshArrowPrimitive[]',
+        description: 'Local primitive identity, counts and normal presence.'
+      },
+      {
+        name: 'placements',
+        type: 'readonly MeshArrowPlacement[]',
+        description: 'World matrices and node paths keyed by geometryIndex.'
+      },
+      {
+        name: 'upload',
+        type: 'readonly GPUIndexedMesh[]',
+        description: 'Borrowed indexed ports with six scalar geometry status words.'
+      }
+    ],
+    example: `import {convertGLTFToMeshArrow} from '@loaders.gl/scene/gltf/mesh-arrow';
+import {MeshArrowIngress, exportGPUIndexedMeshToOBJ} from '@luma-contributors/analysis/geospatial-analysis';
+
+const ingress = new MeshArrowIngress(convertGLTFToMeshArrow(parsedScene));
+// outputs are imported mesh ports sized from ingress.geometries.
+const meshes = ingress.upload(graph, outputs, resolveBuffer);
+const {geometryIndex, worldMatrix} = ingress.placements[0];
+const obj = await exportGPUIndexedMeshToOBJ(graph, meshes[geometryIndex], {resolveBuffer, worldMatrix});`,
+    preview: {kind: 'tessellation', caption: 'One uploaded triangle mesh, two OBJ placements.'},
+    related: ['mesh-differential-operators', 'terrain-adaptive-mesh'],
+    reference: 'api/geospatial',
+    maturity: 'experimental'
+  },
+  {
     id: 'mesh-helmholtz-hodge',
     symbol: 'GPUMeshHelmholtzHodge',
     kind: 'class',
@@ -2323,6 +2639,326 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
       'constrained-delaunay-triangulation',
       'terrain-adaptive-mesh'
     ],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'experimental'
+  },
+  {
+    id: 'mesh-measures',
+    symbol: 'GPUMeshMeasures',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Indexed mesh measures',
+    summary: 'Measures mesh area, referenced bounds, signed volume and indexed edge incidence.',
+    explanation:
+      'Supply a packed indexed mesh with GPU live counts in a right-handed Cartesian frame with one linear scale. Area, bounds and edge counts cover usable live faces. Volume requires complete input, consistent edge winding, component convergence and usable face terms.',
+    interpretation: {
+      summary:
+        'An inward shell contributes negative volume. Open meshes can have complete area and edge measurements while signed volume is unavailable.',
+      cautions: [
+        {
+          text: 'Capacity is 8,388,608 positions and 1,048,576 triangles, subject to device bindings and packed, aligned views. Scratch and work grow with capacity. The smoothing status path can use eight storage bindings.'
+        },
+        {
+          text: 'Coordinates must be finite within ±2^30. The largest absolute face-normal component must reach 2^-120. Collinear faces and unsupported exact fallback terms are excluded.'
+        },
+        {
+          text: 'Component labeling has 32 GPU-gated rounds. Subnormal factors or product or determinant exponents below -123 can withhold face-volume terms and clear validity.'
+        },
+        {
+          text: 'Float32 precision can fall for wide components or opposing terms. Indexed edge incidence leaves self-intersections, vertex manifoldness, nesting and outwardness to separate checks.'
+        }
+      ]
+    },
+    dataTypes: {input: [], output: ['table']},
+    useCases: ['measure'],
+    domains: ['three-d'],
+    params: [
+      {
+        name: 'mesh',
+        type: 'GPUIndexedMeshPort',
+        required: true,
+        description: 'Packed positions and triangles, Cartesian frame and GPU live-count status.'
+      },
+      {
+        name: 'output',
+        type: 'GPUMeshMeasuresOutput',
+        required: true,
+        description: 'Caller-owned one-row views with disjoint aligned ranges in separate buffers.'
+      }
+    ],
+    outputs: [
+      {name: 'area', type: 'float32', description: 'Usable surface area in squared storage units.'},
+      {
+        name: 'minimum, maximum',
+        type: 'float32x3 each',
+        description: 'Referenced bounds by storage axis. NaNs for an empty usable prefix.'
+      },
+      {
+        name: 'signedVolume',
+        type: 'float32',
+        description: 'Algebraic volume in cubed storage units. NaN when invalid.'
+      },
+      {
+        name: 'boundaryEdgeCount',
+        type: 'uint32',
+        description: 'Unique indexed edges with one usable incident face.'
+      },
+      {
+        name: 'nonManifoldEdgeCount',
+        type: 'uint32',
+        description: 'Unique indexed edges with more than two usable incident faces.'
+      },
+      {
+        name: 'inconsistentWindingEdgeCount',
+        type: 'uint32',
+        description: 'Unique indexed edges with two usable incidents in the same direction.'
+      },
+      {
+        name: 'validity',
+        type: 'uint32',
+        description: 'One when the algebraic volume meets the input and numerical contract.'
+      },
+      {
+        name: 'status',
+        type: 'GPUMeshMeasuresStatus',
+        description: 'Measurement completeness, input loss, excluded faces and volume diagnostics.'
+      }
+    ],
+    example: `import {GPUMeshMeasures} from '${IMPORT_PATH}';
+
+// mesh is the producer's GPUIndexedMeshPort. All output views are one row.
+graph.add(new GPUMeshMeasures({
+  mesh,
+  output: {
+    area, minimum, maximum, signedVolume, validity,
+    boundaryEdgeCount, nonManifoldEdgeCount, inconsistentWindingEdgeCount,
+    status: {complete, inputIncomplete, invalidCount}
+  }
+}));
+const compiled = await graph.compileAsync();
+compiled.encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'tessellation',
+      caption: 'Area, signed volume and boundary edges of a synthetic tetrahedron.'
+    },
+    related: ['mesh-differential-operators', 'mesh-signed-distance-field', 'terrain-adaptive-mesh'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'experimental'
+  },
+  {
+    id: 'mesh-sampling',
+    symbol: 'GPUMeshSampling',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Mesh surface sampling',
+    summary:
+      'Samples live triangles by 3D surface area and writes a point cloud with source face IDs.',
+    explanation:
+      'Use an indexed Cartesian XYZ mesh with one linear scale on all axes. A seeded counter stream draws with replacement and makes each absolute sample ID reproducible across output slices on the same device. Vertex, triangle, sample and output row counts are each limited to 8,388,608, subject to GPU storage limits.',
+    interpretation: {
+      summary:
+        'Use the live prefix for analysis. The source triangle indexes the input mesh, and barycentrics follow that triangle’s vertex order. A well-formed zero-area mesh yields a certified empty result.',
+      cautions: [
+        {
+          text: 'Referenced coordinates must be finite and within ±2^60. The fixed-point CDF and 32-bit area draw can omit extremely small faces.'
+        },
+        {
+          text: 'Invalid or unresolved faces, upstream mesh loss, a smoothing budget exit or a short output clear completeness. Usable faces can still yield samples.'
+        },
+        {text: 'A request that reaches the reserved sample ID 0xffffffff yields no samples.'}
+      ]
+    },
+    dataTypes: {input: [], output: ['point-cloud', 'table']},
+    useCases: ['transform'],
+    domains: ['three-d'],
+    params: [
+      {
+        name: 'mesh',
+        type: 'GPUIndexedMeshPort',
+        required: true,
+        description: 'Cartesian XYZ, packed triangle indices, frame and live status.'
+      },
+      {
+        name: 'sampleCount',
+        type: 'number',
+        required: true,
+        description: 'Requested draws. Fixed at construction.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Replayable seed, scenario and absolute starting sample ID.'
+      },
+      {
+        name: 'output',
+        type: 'GPUMeshSamplingOutput',
+        required: true,
+        description: 'Caller-owned sample columns with matching capacity and status words.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Packed XYZ in the mesh frame.'
+      },
+      {name: 'ids', type: "GraphDataView<'uint32'>", description: 'Absolute sample IDs.'},
+      {
+        name: 'sourceTriangleRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Rows of the sampled faces in the mesh triangle view.'
+      },
+      {
+        name: 'barycentricCoordinates',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Three weights in source triangle index order.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One in the live prefix and zero elsewhere.'
+      },
+      {
+        name: 'status',
+        type: 'GPUMeshSamplingStatus',
+        description: 'One-row counts, completeness and loss diagnostics.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUMeshSampling,
+  getGPUMeshSamplingParameterValues,
+  GPU_MESH_SAMPLING_PARAMETER_LENGTH
+} from '${IMPORT_PATH}';
+
+// mesh and output contain packed views already imported on graph.
+const parameters = new GPUParameterBuffer(device, {
+  id: 'surface-sample-parameters', format: 'uint32', length: GPU_MESH_SAMPLING_PARAMETER_LENGTH
+});
+parameters.write(getGPUMeshSamplingParameterValues(113, 0, 128));
+graph.add(new GPUMeshSampling({
+  mesh, sampleCount: 256, parameters: parameters.importToGraph(graph), output
+}));
+const compiled = await graph.compileAsync();
+compiled.encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'point-cloud',
+      caption: 'Synthetic triangles with a 1:4 surface-area ratio. Color shows the source face.'
+    },
+    related: ['mesh-differential-operators', 'pointcloud-features', 'pointcloud-rasterize'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'experimental'
+  },
+  {
+    id: 'mesh-simplification',
+    symbol: 'GPUMeshSimplification',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Bounded quadric mesh simplification',
+    summary: 'Simplifies an indexed triangle mesh with one round of bounded edge collapses.',
+    explanation:
+      'Apply one round to an oriented Cartesian mesh with up to 131,072 position rows, 262,144 triangle rows and 32 incident faces per vertex. Face-plane quadrics rank candidate placements, with link and orientation checks and a conservative displacement cutoff. Raise the packed maximumError to allow more movement in stored coordinate units.',
+    interpretation: {
+      summary:
+        'The compact mesh retains immediate input source rows and an old-to-new vertex remap. The reported bound covers surface displacement in both directions for this round.',
+      cautions: [
+        {
+          text: 'Use one linear scale across all axes, with zero or normal float32 coordinates within ±2²⁰.'
+        },
+        {
+          text: 'Pack maximumError in [0, 2²⁴]. Destination capacities must cover the input capacities.'
+        },
+        {
+          text: 'Borrowed buffers must be separate from writable views. Use disjoint writable ranges and eight storage bindings per shader stage.'
+        },
+        {
+          text: 'An incomplete upstream mesh, a smoothing budget exit, invalid geometry or excess incidence can withhold output. Invalid vertex links clear complete and preserve affected neighborhoods.'
+        },
+        {
+          text: 'Global self-intersection checks, attribute simplification and multi-round scheduling are outside this operation’s scope.'
+        }
+      ]
+    },
+    dataTypes: {input: [], output: ['table']},
+    useCases: ['transform'],
+    domains: ['three-d', 'cartography'],
+    params: [
+      {
+        name: 'input',
+        type: 'GPUIndexedMeshPort',
+        required: true,
+        description: 'Cartesian mesh with packed positions, indices and live status words.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'One packed maximumError in stored coordinate units.'
+      },
+      {
+        name: 'output',
+        type: 'GPUMeshSimplificationOutput',
+        required: true,
+        description: 'Caller-owned compact geometry, source rows, remap, bound and status.'
+      },
+      {
+        name: 'spatialContext',
+        type: 'GPUSpatialContext',
+        description: 'Optional explicit context compatible with the input frame.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'positions / triangles',
+        type: 'float32x3 / uint32x3',
+        description: 'Compact geometry in source order, exposed together through mesh.'
+      },
+      {
+        name: 'vertexSourceRows / triangleSourceRows',
+        type: 'uint32',
+        description: 'Immediate input source rows for the compact geometry.'
+      },
+      {
+        name: 'remap',
+        type: 'uint32',
+        description: 'Old vertex to compact vertex, with 0xffffffff for missing rows.'
+      },
+      {
+        name: 'maximumDisplacement',
+        type: 'float32',
+        description: 'One outward-rounded displacement bound in stored units.'
+      },
+      {
+        name: 'status',
+        type: 'GPUMeshSimplificationStatus',
+        description: 'Live counts, completion, collapse count, cutoff and refusal flags.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  getGPUMeshSimplificationParameterValues,
+  GPUMeshSimplification,
+  GPU_MESH_SIMPLIFICATION_PARAMETER_LENGTH
+} from '${IMPORT_PATH}';
+
+// input is a mesh port on graph. output contains disjoint caller-owned views.
+const parameters = new GPUParameterBuffer(device, {
+  id: 'mesh-parameters', format: 'float32', length: GPU_MESH_SIMPLIFICATION_PARAMETER_LENGTH
+});
+parameters.write(getGPUMeshSimplificationParameterValues(1.1));
+const simplification = new GPUMeshSimplification({
+  input, output, parameters: parameters.importToGraph(graph)
+});
+graph.add(simplification);
+// Pass simplification.mesh to a downstream mesh-port consumer.
+const compiled = await graph.compileAsync();
+compiled.encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'tessellation',
+      caption: 'One round on planar and folded patches. Faint edges show the input.'
+    },
+    related: ['volume-isosurface', 'mesh-differential-operators', 'splat-to-mesh'],
     reference: 'api/gpu-spatial-analysis/operators-geometry',
     maturity: 'experimental'
   },
@@ -3408,6 +4044,154 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
     lensScenario: 'gpu-spatial-analysis.linear-referencing',
     reference: 'api/gpu-spatial-analysis/operators-lines',
     maturity: 'stable'
+  },
+  {
+    id: 'shoreline-change',
+    symbol: 'addShorelineChangeRecipe',
+    kind: 'recipe',
+    importPath: IMPORT_PATH,
+    title: 'Shoreline transect change rates',
+    summary: 'Casts transects and estimates signed shoreline change from dated crossings.',
+    explanation:
+      'Snap stations to a directed planar baseline and cast toward land and sea. The most seaward crossing wins for each acquisition. Endpoint and ordinary regression rates describe change per Julian year.',
+    interpretation: {
+      summary:
+        'Positive rates indicate seaward movement. Inspect crossing completeness before interpreting rates.',
+      cautions: [
+        {
+          text: 'Use up to 64 dates in rebased float32 seconds and packed geometry in a common planar frame.'
+        },
+        {
+          text: 'The shoreline BVH covers the full shoreline geometry. Baseline candidates, segment pairs and GPU bindings have explicit limits.'
+        },
+        {
+          text: 'Capacity loss or unresolved retained crossings, including ill-conditioned proper-hit coordinates, withhold crossing and rate rows.'
+        },
+        {
+          text: 'Endpoint uncertainty propagates the two positional uncertainties. A Student t slope interval needs at least three usable observations, temporal spread and a finite float32 residual sum of squares.'
+        }
+      ]
+    },
+    dataTypes: {input: ['lines', 'points', 'time-series'], output: ['lines', 'table']},
+    useCases: ['measure', 'detect-change'],
+    domains: ['ecology', 'cartography'],
+    params: [
+      {
+        name: 'baseline',
+        type: 'GPULineGeometryFields',
+        required: true,
+        description: 'Directed planar baseline lines.'
+      },
+      {
+        name: 'queryPositions',
+        type: "GraphDataView<'float32x2'>",
+        required: true,
+        description: 'Station positions to snap to the baseline.'
+      },
+      {
+        name: 'shorelines',
+        type: 'GPULineGeometryFields & {featureOffsets?}',
+        required: true,
+        description: 'One feature per date, with offsets for multipart lines.'
+      },
+      {
+        name: 'dates',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Up to 64 relative-second acquisition dates in feature order.'
+      },
+      {
+        name: 'baselineCandidateCapacity',
+        type: 'number',
+        required: true,
+        description: 'Shared baseline candidate list capacity for all stations.'
+      },
+      {
+        name: 'pairCapacity',
+        type: 'number',
+        required: true,
+        description: 'Maximum retained transect and shoreline segment pairs.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Packed reaches, seaward side and Student t critical values.'
+      },
+      {
+        name: 'output',
+        type: 'GPUShorelineChangeOutput',
+        required: true,
+        description: 'Disjoint caller-owned transect, crossing, rate and status views.'
+      }
+    ],
+    moreRequired: ['transectIds', 'radius', 'positionalUncertainty', 'temporalContext'],
+    outputs: [
+      {
+        name: 'contributors, intermediates',
+        type: "GPUShorelineChangeRecipeResult['contributors' | 'intermediates']",
+        description: 'Ordered contributors and the baseline snap positions, line and segment rows.'
+      },
+      {
+        name: 'outputs.transects',
+        type: 'Packed line geometry',
+        description: 'Land-to-sea transects with station IDs and per-station validity.'
+      },
+      {
+        name: 'outputs.distances, outputs.validity',
+        type: 'float32, uint32',
+        description: 'Signed crossings and flags in transect-major date order.'
+      },
+      {
+        name: 'outputs.endpointRate, outputs.regressionRate',
+        type: 'float32x4',
+        description: 'Per station, estimate, half-width, lower and upper bounds.'
+      },
+      {
+        name: 'outputs.validCount',
+        type: 'uint32',
+        description: 'Number of usable dated crossings per station.'
+      },
+      {
+        name: 'outputs.transectIds, outputs.dates',
+        type: 'uint32, float32',
+        description: 'Original station and acquisition axes.'
+      },
+      {
+        name: 'outputs.status',
+        type: '{complete, requiredCandidateCount}',
+        description: 'Crossing completeness and retry size for baseline candidates.'
+      },
+      {
+        name: 'status',
+        type: 'GPURecipeStatusPort',
+        description: 'Baseline, intersection and crossing selection status.'
+      }
+    ],
+    example: `import {addShorelineChangeRecipe, getGPUShorelineChangeParameterValues} from '${IMPORT_PATH}';
+
+// The input, parameter and output views are already bound to the caller's graph.
+parameterBuffer.write(getGPUShorelineChangeParameterValues({
+  landwardDistance: 40,
+  seawardDistance: 80,
+  seawardSide: 'left'
+}));
+const {outputs, status} = addShorelineChangeRecipe(graph, {
+  baseline, queryPositions, transectIds, radius, shorelines, dates,
+  positionalUncertainty, parameters: parameterBuffer.importToGraph(graph), output,
+  temporalContext: {unit: 'second', encoding: 'float32-relative', epoch: 0n, axis: {kind: 'irregular'}},
+  baselineCandidateCapacity: 4096,
+  pairCapacity: 16384
+});
+// After graph execution, inspect outputs.status.complete and status.stages.`,
+    preview: {
+      kind: 'lines',
+      seed: 4537,
+      caption: 'Synthetic dated shorelines with GPU-selected crossings along each transect.'
+    },
+    related: ['linear-referencing', 'segment-intersection', 'line-locate'],
+    reference: 'api/gpu-spatial-analysis/recipes',
+    maturity: 'experimental'
   },
   {
     id: 'linear-network-conflation',

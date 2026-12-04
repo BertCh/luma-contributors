@@ -57,8 +57,9 @@ test('the chunked algebra constructor rejects incompatible ranges, offsets, mask
             weights: {...props.weights, chunks: [firstSource, {...secondSource, rowStart: 3}]}
           })
       ).toThrow('chunked weights chunk 1 must start at row 2');
-      expect(() => new GPUChunkedSpatialWeightsAlgebra({...props, output: {chunks: [first]}}))
-        .toThrow('chunked output must have one chunk per operand chunk');
+      expect(
+        () => new GPUChunkedSpatialWeightsAlgebra({...props, output: {chunks: [first]}})
+      ).toThrow('chunked output must have one chunk per operand chunk');
       expect(
         () =>
           new GPUChunkedSpatialWeightsAlgebra({
@@ -193,7 +194,11 @@ test('the recorded declaration keeps independent chunk pipelines and binds the s
     }
     expect(captureNames).toEqual(
       expect.arrayContaining([
-        'mask', `${name}Offsets`, `${name}Neighbors`, `${name}Weights`, `${name}RequiredCount`
+        'mask',
+        `${name}Offsets`,
+        `${name}Neighbors`,
+        `${name}Weights`,
+        `${name}RequiredCount`
       ])
     );
   }

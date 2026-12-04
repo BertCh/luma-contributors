@@ -112,7 +112,10 @@ export function getVolumeIsosurfaceNodes<Parameters>(
   const cellCodes = createTransientView(graph, `${id}-cell-codes`, 'uint32', cellCount);
   // Word 0 tracks the first triangle dropped. In MC33, word 1 tracks the first uncertified cube.
   const firstDropped = createTransientView(
-    graph, `${id}-first-dropped`, 'uint32', resolveInterior ? 2 : 1
+    graph,
+    `${id}-first-dropped`,
+    'uint32',
+    resolveInterior ? 2 : 1
   );
   const passes = {
     ...props,
@@ -275,7 +278,9 @@ let loops = getVolumeLoops(code);
 var cursor = 0u;
 var requiredTriangles = 0u;
 var requiredHubs = 0u;
-${resolveInterior ? /* wgsl */ `
+${
+  resolveInterior
+    ? /* wgsl */ `
 if (topologyResolved) {
   let plan = resolveVolumeInterior(samples, isovalue, loops, code);
   code = plan.code;
@@ -285,7 +290,9 @@ if (!topologyResolved) { atomicMin(&firstDropped[firstDroppedOffset + 1u], index
 let tunnel = getVolumeTunnel(loops, code);
 requiredTriangles += tunnel.length + 2u * tunnel.bridgeCount;
 requiredHubs += tunnel.bridgeCount;
-` : ''}
+`
+    : ''
+}
 // contract-allow: single-invocation A cube has at most 4 contour loops.
 for (var loopIndex = 0u; loopIndex < MAXIMUM_VOLUME_LOOPS; loopIndex++) {
   if (loopIndex >= loops.count) { break; }
@@ -314,7 +321,16 @@ function createVolumeVertexNode<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: VolumePassProps
 ): GPUCommandNode<Parameters> {
-  const {id, dimensions, edgeSlotCount, cellCount, cellCodes, vertexPrefix, resolveInterior, output} = props;
+  const {
+    id,
+    dimensions,
+    edgeSlotCount,
+    cellCount,
+    cellCodes,
+    vertexPrefix,
+    resolveInterior,
+    output
+  } = props;
   const [columns, rows, layers] = dimensions;
   return createWGSLKernelNode(graph, {
     id: `${id}-vertices`,
@@ -369,7 +385,9 @@ let code = cellCodes[cellCodesOffset + cellIndex];
 let loops = getVolumeLoops(code);
 var cursor = 0u;
 var outputRow = first;
-${resolveInterior ? /* wgsl */ `
+${
+  resolveInterior
+    ? /* wgsl */ `
 let tunnel = getVolumeTunnel(loops, code);
 if (tunnel.bridgeCount != 0u) {
   var samples: array<f32, 8>;
@@ -387,7 +405,9 @@ if (tunnel.bridgeCount != 0u) {
     }
   }
 }
-` : ''}
+`
+    : ''
+}
 // contract-allow: single-invocation A cube has at most 4 contour loops.
 for (var loopIndex = 0u; loopIndex < MAXIMUM_VOLUME_LOOPS; loopIndex++) {
   if (loopIndex >= loops.count || outputRow >= VERTEX_CAPACITY) { break; }
@@ -476,7 +496,9 @@ let cell = getVolumeCell(index);
 let loops = getVolumeLoops(code);
 var hubRow = getVolumeSlotStart(EDGE_SLOT_COUNT + index);
 var cursor = 0u;
-${resolveInterior ? /* wgsl */ `
+${
+  resolveInterior
+    ? /* wgsl */ `
 let tunnel = getVolumeTunnel(loops, code);
 // contract-allow: single-invocation A cube tunnel has at most 12 strip steps.
 for (var step = 0u; step < VOLUME_EDGE_COUNT; step++) {
@@ -494,17 +516,23 @@ for (var step = 0u; step < VOLUME_EDGE_COUNT; step++) {
     vec2u(afterBoundary, beforeBoundary), hubRow)) { return; }
 }
 hubRow += tunnel.bridgeCount;
-` : ''}
+`
+    : ''
+}
 // contract-allow: single-invocation A cube has at most 4 contour loops.
 for (var loopIndex = 0u; loopIndex < MAXIMUM_VOLUME_LOOPS; loopIndex++) {
   if (loopIndex >= loops.count) { break; }
   let length = loops.lengths[loopIndex];
-  ${resolveInterior ? /* wgsl */ `
+  ${
+    resolveInterior
+      ? /* wgsl */ `
   if (usesVolumeTunnelLoop(tunnel, loopIndex)) {
     cursor += length;
     continue;
   }
-  ` : ''}
+  `
+      : ''
+  }
   let root = getVolumeFanRoot(loops, cursor, length);
   let usesHub = root == NO_VOLUME_EDGE;
   let first = select(root, 0u, usesHub);
@@ -574,7 +602,9 @@ written[writtenOffset] = min(total, VERTEX_CAPACITY);
         getWGSLKernelBinding('settings', parameters),
         getWGSLKernelBinding('vertexPrefix', vertexPrefix),
         getWGSLKernelBinding('trianglePrefix', trianglePrefix),
-        ...(emitsTriangles || resolveInterior ? [getWGSLKernelBinding('firstDropped', firstDropped)] : []),
+        ...(emitsTriangles || resolveInterior
+          ? [getWGSLKernelBinding('firstDropped', firstDropped)]
+          : []),
         getWGSLKernelBinding('written', status.count, 'read_write'),
         getWGSLKernelBinding('required', status.requiredCount, 'read_write'),
         getWGSLKernelBinding('overflow', status.overflow, 'read_write'),

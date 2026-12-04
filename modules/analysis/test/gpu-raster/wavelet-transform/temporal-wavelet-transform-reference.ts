@@ -53,3 +53,35 @@ export function liftTemporalWaveletOnCPU(
   }
   return result;
 }
+
+/** Independent prefix recursion using whole-sample reflection in original frame coordinates. */
+export function liftMultilevelTemporalWaveletOnCPU(
+  values: ArrayLike<number>,
+  frameCount: number,
+  levelCount: number,
+  direction: 'forward' | 'inverse'
+): number[] {
+  if (levelCount === 1) return liftTemporalWaveletOnCPU(values, frameCount, direction);
+
+  const lowFrameCount = Math.ceil(frameCount / 2);
+  const prefixLength = (values.length / frameCount) * lowFrameCount;
+  const words = Array.from(values);
+  if (direction === 'forward') {
+    const split = liftTemporalWaveletOnCPU(words, frameCount, direction);
+    const prefix = liftMultilevelTemporalWaveletOnCPU(
+      split.slice(0, prefixLength),
+      lowFrameCount,
+      levelCount - 1,
+      direction
+    );
+    return [...prefix, ...split.slice(prefixLength)];
+  }
+
+  const prefix = liftMultilevelTemporalWaveletOnCPU(
+    words.slice(0, prefixLength),
+    lowFrameCount,
+    levelCount - 1,
+    direction
+  );
+  return liftTemporalWaveletOnCPU([...prefix, ...words.slice(prefixLength)], frameCount, direction);
+}

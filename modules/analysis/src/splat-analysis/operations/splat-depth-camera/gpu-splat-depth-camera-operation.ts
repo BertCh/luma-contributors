@@ -56,7 +56,15 @@ export class GPUSplatDepthCameraOperation extends GPUContributorOperation {
       'parameters',
       'output'
     ]);
-    const {id = SPLAT_DEPTH_CAMERA_ID, rayCount, directions, cameraForward, raycast, parameters, output} = captured;
+    const {
+      id = SPLAT_DEPTH_CAMERA_ID,
+      rayCount,
+      directions,
+      cameraForward,
+      raycast,
+      parameters,
+      output
+    } = captured;
     validateCapacity(id, 'rayCount', rayCount, 0, GPU_SPLAT_MAXIMUM_RAY_COUNT);
     const spatialContext = snapshotConstructionSpatialContext(
       resolveGPUSpatialContext(`${id} spatialContext`, captured.spatialContext, {
@@ -143,15 +151,17 @@ export class GPUSplatDepthCameraOperation extends GPUContributorOperation {
         candidateOverflow: {value: outgoingStatus.candidateOverflow, format: 'uint32', length: 1},
         complete: {value: outgoingStatus.complete, format: 'uint32', length: 1}
       },
-      emptyOutputPorts: axialDepth === undefined
-        ? ['range', 'incidenceAngle', 'validity']
-        : ['range', 'incidenceAngle', 'validity', 'axialDepth'],
+      emptyOutputPorts:
+        axialDepth === undefined
+          ? ['range', 'incidenceAngle', 'validity']
+          : ['range', 'incidenceAngle', 'validity', 'axialDepth'],
       createContributor: getView =>
         new GPUSplatDepthCamera({
           id,
           spatialContext,
           directions: getView('directions', 'float32x3'),
-          cameraForward: cameraForward === undefined ? undefined : getView('cameraForward', 'float32x3'),
+          cameraForward:
+            cameraForward === undefined ? undefined : getView('cameraForward', 'float32x3'),
           parameters: getView('parameters', 'uint32'),
           raycast: {
             hitDistances: getView('hitDistances', 'float32'),

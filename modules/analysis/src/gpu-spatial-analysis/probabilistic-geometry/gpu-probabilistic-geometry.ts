@@ -13,7 +13,10 @@ import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
-import type {GPUBoundedResultStatusPort} from '../../analysis-core/contracts/status';
+import type {
+  GPUBoundedResultStatusPort,
+  GPUCompletenessStatusPort
+} from '../../analysis-core/contracts/status';
 import {
   captureConstructionFields,
   captureWritableStatusFields
@@ -59,6 +62,8 @@ const STATUS_REDUCTION_COMMAND_ALLOWANCE = 4;
 const POLYGON_OPERAND_COMMAND_ALLOWANCE = 9;
 // Covariance normals, pair metadata, boundary certification and one additional reduction.
 const VERTEX_UNCERTAINTY_COMMAND_ALLOWANCE = 4;
+// Area calculation, row publication, valid-row reduction and batch status.
+const AREA_VARIANCE_COMMAND_ALLOWANCE = 3 + STATUS_REDUCTION_COMMAND_ALLOWANCE;
 
 /** Polygon or multipolygon per point row, in the upstream pairwise point-in-polygon layout. */
 export type GPUProbabilisticGeometryPolygon = {
@@ -70,6 +75,10 @@ export type GPUProbabilisticGeometryPolygon = {
   ringOffsets: GraphDataView<'uint32'>;
   /** Packed polygon vertices in the same planar coordinates as points. */
   positions: GraphDataView<'float32x2'>;
+  /** Compact by default. Resident capacity uses only the reachable prefix at each offsets level. */
+  storage?: 'compact' | 'resident-capacity';
+  /** An optional input completeness certificate. Zero makes the operand unresolved. */
+  status?: GPUCompletenessStatusPort;
 };
 
 /** Gaussian errors for the flattened polygon vertex coordinates. */
@@ -125,6 +134,18 @@ export type GPUProbabilisticGeometryPredicate =
       parameters: GraphDataView<'uint32'>;
     };
 
+/** Caller-owned outputs for the fixed-topology signed-area delta method. */
+export type GPUProbabilisticGeometryAreaVarianceOutput = {
+  /** Shoelace area at the supplied mean vertices, in squared native coordinate units. */
+  signedArea: GraphDataView<'float32'>;
+  /** First-order variance in native coordinate units to the fourth power. */
+  variance: GraphDataView<'float32'>;
+  /** One for a usable area and variance. Invalid rows hold NaN in both float destinations. */
+  validity: GraphDataView<'uint32'>;
+  /** One uint32 row per field. Unresolved count includes every withheld area row. */
+  status: Required<Pick<GPUBoundedResultStatusPort, 'approximation' | 'unresolvedCount'>>;
+};
+
 export type GPUProbabilisticGeometryOutput = {
   /** Probability per pair. NaN when validity is zero. */
   probability: GraphDataView<'float32'>;
@@ -147,6 +168,8 @@ export type GPUProbabilisticGeometryOutput = {
    * unresolved draw withholds the estimate and interval for the pair.
    */
   drawCounts?: GraphDataView<'uint32x3'>;
+  /** Opts into fixed-topology signed area and its variance with predicate.vertexUncertainty. */
+  areaVariance?: GPUProbabilisticGeometryAreaVarianceOutput;
   /** One uint32 row in each destination. */
   status: Required<Pick<GPUBoundedResultStatusPort, 'approximation' | 'unresolvedCount'>>;
 };
@@ -188,9 +211,24 @@ export type GPUProbabilisticGeometryProps = {
  * Certifying a sampled boundary hit requires a fixed query and an exact vertex or
  * axis-aligned ring edge whose contact survives the vertex draw's rounding bound.
  *
+ * Optional `output.areaVariance` evaluates the signed shoelace sum at the supplied means
+ * and propagates vertex errors through its gradient. Rings close implicitly and their
+ * supplied winding determines their sign. Empty geometry has zero area and variance.
+ * The area stage uses native planar units and does not depend on point errors or draw
+ * certification. With the area port present, the spatial resolver checks the frame for
+ * area. The signed shoelace sum is exact before conversion to float32. A nonzero result
+ * below the normal float32 range or a result that rounds to infinity withholds the row.
+ * The approximation assumes fixed topology.
+ *
+ * Compact polygon layouts require exact terminal coverage. Resident-capacity layouts derive
+ * reachable polygon, ring and vertex prefixes from the last pair offset, validating each prefix
+ * on the GPU. Empty pair spans remain valid. A supplied zero completeness certificate withholds
+ * the entire operand, including dependent area and containment results.
+ *
  * Compile-time: id, spatial context, predicate kind, presence of a second polygon,
- * uncertainty kind and factorCount, sampleCount and view layouts. Per-frame: all view
- * contents, including the means, uncertainties, geometry offsets and RNG parameters.
+ * uncertainty kind and factorCount, sampleCount, presence of areaVariance, polygon storage and
+ * view layouts.
+ * Per-frame: all view contents, including the means, uncertainties, offsets and RNG parameters.
  * Outputs beyond the input pair count are untouched.
  */
 export class GPUProbabilisticGeometry implements GPUCommandNodeProducer {
@@ -213,11 +251,6 @@ export class GPUProbabilisticGeometry implements GPUCommandNodeProducer {
     ]);
     const id = fields.id ?? PROBABILISTIC_GEOMETRY_ID;
     const identity = {id, contributor: OPERATION};
-    const spatialContext = resolveGPUSpatialContext(id, fields.spatialContext, {
-      coordinateSpaces: ['planar'],
-      metrics: ['native'],
-      measure: 'distance'
-    });
     const predicate = snapshotPredicate(id, fields.predicate);
     validateRequirement(
       id,
@@ -229,6 +262,7 @@ export class GPUProbabilisticGeometry implements GPUCommandNodeProducer {
       'probabilityInterval',
       'validity',
       'drawCounts',
+      'areaVariance',
       'status'
     ]);
     validateRequirement(
@@ -237,7 +271,46 @@ export class GPUProbabilisticGeometry implements GPUCommandNodeProducer {
       'output.status must provide approximation and unresolvedCount views'
     );
     const status = captureWritableStatusFields(identity, outputFields.status, STATUS_FIELDS);
-    const output = Object.freeze({...outputFields, status});
+    const areaVariance = outputFields.areaVariance;
+    let capturedAreaVariance: Readonly<GPUProbabilisticGeometryAreaVarianceOutput> | undefined;
+    if (areaVariance !== undefined) {
+      validateRequirement(
+        id,
+        predicate.kind === 'polygon' && predicate.vertexUncertainty !== undefined,
+        'output.areaVariance requires predicate.vertexUncertainty on a single polygon operand'
+      );
+      validateRequirement(
+        id,
+        areaVariance != null && typeof areaVariance === 'object',
+        'output.areaVariance must provide signedArea, variance, validity and status views'
+      );
+      const areaFields = captureConstructionFields(areaVariance, [
+        'signedArea',
+        'variance',
+        'validity',
+        'status'
+      ]);
+      validateRequirement(
+        id,
+        areaFields.status != null && typeof areaFields.status === 'object',
+        'output.areaVariance.status must provide approximation and unresolvedCount views'
+      );
+      capturedAreaVariance = Object.freeze({
+        ...areaFields,
+        status: captureWritableStatusFields(
+          identity,
+          areaFields.status,
+          STATUS_FIELDS,
+          'output.areaVariance.status'
+        )
+      });
+    }
+    const output = Object.freeze({...outputFields, areaVariance: capturedAreaVariance, status});
+    const spatialContext = resolveGPUSpatialContext(id, fields.spatialContext, {
+      coordinateSpaces: ['planar'],
+      metrics: ['native'],
+      measure: output.areaVariance ? 'area' : 'distance'
+    });
 
     validateSinglePackedView(fields.points, ['float32x2'], identity, 'points');
     const pairCount = fields.points.length;
@@ -260,6 +333,7 @@ export class GPUProbabilisticGeometry implements GPUCommandNodeProducer {
       polygon: GPUProbabilisticGeometryPolygon,
       sampleCount: number
     ) => {
+      const paddingRows = polygon.storage === 'resident-capacity' ? 1 : 0;
       for (const key of POLYGON_FIELDS) {
         const view = polygon[key];
         const path = `predicate.${name}.${key}`;
@@ -270,6 +344,13 @@ export class GPUProbabilisticGeometry implements GPUCommandNodeProducer {
           path
         );
         inputs[path] = view;
+      }
+      const complete = polygon.status?.complete;
+      if (complete !== undefined) {
+        const path = `predicate.${name}.status.complete`;
+        validateSinglePackedView(complete, ['uint32'], identity, path);
+        validateViewLength(id, path, complete, 1);
+        inputs[path] = complete;
       }
       validateViewLength(
         id,
@@ -283,8 +364,8 @@ export class GPUProbabilisticGeometry implements GPUCommandNodeProducer {
       }
       for (const [key, rowCount] of [
         ['positions', polygon.positions.length],
-        ['polygonOffsets', polygon.polygonOffsets.length - 1],
-        ['ringOffsets', polygon.ringOffsets.length - 1]
+        ['polygonOffsets', polygon.polygonOffsets.length - 1 + paddingRows],
+        ['ringOffsets', polygon.ringOffsets.length - 1 + paddingRows]
       ] as const) {
         validateMaximumCount(
           id,
@@ -407,6 +488,31 @@ export class GPUProbabilisticGeometry implements GPUCommandNodeProducer {
       validateViewLength(id, name, view, 1);
       outputs[name] = view;
     }
+    if (output.areaVariance) {
+      for (const [key, format] of [
+        ['signedArea', 'float32'],
+        ['variance', 'float32'],
+        ['validity', 'uint32']
+      ] as const) {
+        const name = `output.areaVariance.${key}`;
+        const view: GPUProbabilisticGeometryAreaVarianceOutput[typeof key] =
+          output.areaVariance[key];
+        validateSinglePackedView(view, [format], identity, name);
+        validateRequirement(
+          id,
+          view.length >= pairCount,
+          `${name} must have at least ${pairCount} rows`
+        );
+        outputs[name] = view;
+      }
+      for (const key of STATUS_FIELDS) {
+        const name = `output.areaVariance.status.${key}`;
+        const view: GraphDataView<'uint32'> = output.areaVariance.status[key];
+        validateSinglePackedView(view, ['uint32'], identity, name);
+        validateViewLength(id, name, view, 1);
+        outputs[name] = view;
+      }
+    }
 
     validateGraphOutputsDisjointFromInputs(id, outputs, inputs);
     validateDisjointWritableViews(id, outputs, {strictAlignedBindings: true});
@@ -420,16 +526,22 @@ export class GPUProbabilisticGeometry implements GPUCommandNodeProducer {
     }
 
     // Four shared polygon commands create draws, encode votes, reduce them and publish rows.
+    // Resident operands add a pass to discard their sentinel classification rows.
     const predicateCommands =
       predicate.kind === 'polygon'
         ? 4 +
           POLYGON_OPERAND_COMMAND_ALLOWANCE * (predicate.intersection ? 2 : 1) +
+          Number(predicate.polygon.storage === 'resident-capacity') +
+          Number(predicate.intersection?.storage === 'resident-capacity') +
           (predicate.vertexUncertainty ? VERTEX_UNCERTAINTY_COMMAND_ALLOWANCE : 0)
         : predicate.kind === 'distance'
           ? 3
           : 1;
+    const areaCommands = output.areaVariance ? AREA_VARIANCE_COMMAND_ALLOWANCE : 0;
     const estimatedCommandNodeCount =
-      pairCount === 0 ? 1 : predicateCommands + STATUS_REDUCTION_COMMAND_ALLOWANCE + 1;
+      pairCount === 0
+        ? 1
+        : predicateCommands + STATUS_REDUCTION_COMMAND_ALLOWANCE + 1 + areaCommands;
     validateCommandNodeBudget(id, estimatedCommandNodeCount);
 
     this.id = id;
@@ -445,10 +557,15 @@ export class GPUProbabilisticGeometry implements GPUCommandNodeProducer {
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, pairCount, props} = this;
-    const statusViews = {
+    const statusViews: Record<string, GraphDataView> = {
       'output.status.approximation': props.output.status.approximation,
       'output.status.unresolvedCount': props.output.status.unresolvedCount
     };
+    if (props.output.areaVariance && pairCount === 0) {
+      for (const key of STATUS_FIELDS) {
+        statusViews[`output.areaVariance.status.${key}`] = props.output.areaVariance.status[key];
+      }
+    }
     validateGraphViewsBelongToGraph(id, graph, [
       ...Object.values(this.inputs),
       ...Object.values(this.outputs)
@@ -475,20 +592,25 @@ export class GPUProbabilisticGeometry implements GPUCommandNodeProducer {
         props.predicate.sampleCount ?? DEFAULT_PROBABILISTIC_GEOMETRY_SAMPLE_COUNT;
       const drawCount = pairCount * sampleCount;
       const {polygon, intersection} = props.predicate;
-      const scratchBytes = (operand: GPUProbabilisticGeometryPolygon) =>
-        Math.max(
+      const scratchBytes = (operand: GPUProbabilisticGeometryPolygon) => {
+        const paddingRows = operand.storage === 'resident-capacity' ? 1 : 0;
+        return Math.max(
           Math.max(1, operand.positions.length * sampleCount) * 8,
-          ((operand.polygonOffsets.length - 1) * sampleCount + 1) * 4,
-          ((operand.ringOffsets.length - 1) * sampleCount + 1) * 4
+          ((pairCount + paddingRows) * sampleCount + 1) * 4,
+          (pairCount + paddingRows) * sampleCount * 8,
+          ((operand.polygonOffsets.length - 1 + paddingRows) * sampleCount + 1) * 4,
+          ((operand.ringOffsets.length - 1 + paddingRows) * sampleCount + 1) * 4
         );
+      };
       const maximumScratchBytes = Math.max(
         drawCount * 8,
         (drawCount + 1) * 4,
         scratchBytes(polygon),
         intersection ? scratchBytes(intersection) : 0,
+        // The vertex-draw metadata bound also covers the two floats per area result.
         props.predicate.vertexUncertainty ? pairCount * 12 : 0,
         polygon.positions.length > 0 &&
-        props.predicate.vertexUncertainty?.kind === 'covariance-factor'
+          props.predicate.vertexUncertainty?.kind === 'covariance-factor'
           ? sampleCount * props.predicate.vertexUncertainty.factorCount * 4
           : 0
       );
@@ -528,7 +650,21 @@ function snapshotPolygon(
     polygon != null && typeof polygon === 'object',
     `predicate.${name} must provide geometryOffsets, polygonOffsets, ringOffsets and positions`
   );
-  return captureConstructionFields(polygon, POLYGON_FIELDS);
+  const fields = captureConstructionFields(polygon, [...POLYGON_FIELDS, 'storage', 'status']);
+  validateRequirement(
+    id,
+    fields.storage === undefined ||
+      fields.storage === 'compact' ||
+      fields.storage === 'resident-capacity',
+    `predicate.${name}.storage must be compact or resident-capacity`
+  );
+  if (fields.status === undefined) return fields;
+  validateRequirement(
+    id,
+    fields.status !== null && typeof fields.status === 'object',
+    `predicate.${name}.status must be an object with an optional complete view`
+  );
+  return Object.freeze({...fields, status: captureConstructionFields(fields.status, ['complete'])});
 }
 
 function snapshotPredicate(

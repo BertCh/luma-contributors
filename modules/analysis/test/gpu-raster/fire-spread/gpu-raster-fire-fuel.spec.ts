@@ -58,7 +58,12 @@ type FuelInputs = {
   mask?: Uint32Array;
 };
 
-function createFixture(device: Device, grid: GPURasterMetadata, data: FuelInputs, settings = SETTINGS) {
+function createFixture(
+  device: Device,
+  grid: GPURasterMetadata,
+  data: FuelInputs,
+  settings = SETTINGS
+) {
   const graph = new GPUCommandGraph(device);
   const cellCount = grid.width * grid.height;
   const owned: {destroy(): void}[] = [];
@@ -75,7 +80,11 @@ function createFixture(device: Device, grid: GPURasterMetadata, data: FuelInputs
     values: Float32Array | Uint32Array
   ) {
     const buffer = retain(createInputBuffer(device, values));
-    return importGraphBuffer(graph, name, buffer, format,
+    return importGraphBuffer(
+      graph,
+      name,
+      buffer,
+      format,
       values.length / (format === 'float32x2' ? 2 : 1)
     );
   }
@@ -89,12 +98,14 @@ function createFixture(device: Device, grid: GPURasterMetadata, data: FuelInputs
   }
 
   try {
-    const parameters = retain(new GPUParameterBuffer(device, {
-      id: 'fuel-parameters',
-      format: 'float32',
-      length: GPU_RASTER_FIRE_FUEL_PARAMETER_LENGTH,
-      values: getGPURasterFireFuelParameterValues(settings)
-    }));
+    const parameters = retain(
+      new GPUParameterBuffer(device, {
+        id: 'fuel-parameters',
+        format: 'float32',
+        length: GPU_RASTER_FIRE_FUEL_PARAMETER_LENGTH,
+        values: getGPURasterFireFuelParameterValues(settings)
+      })
+    );
     const fuelLoad = makeGPURasterBand(input('load', 'float32', data.load), grid, {
       id: 'fuel-load',
       validity: data.loadValidity && input('load-validity', 'uint32', data.loadValidity)
@@ -108,25 +119,36 @@ function createFixture(device: Device, grid: GPURasterMetadata, data: FuelInputs
     const headDirectionRadians = output('fuel-angle', 'float32');
     const validity = output('fuel-validity', 'uint32');
     const approximation = output('fuel-approximation', 'uint32', 1);
-    graph.add(new GPURasterFireFuel({
-      grid,
-      fuelLoad,
-      fuelMoisture,
-      windVelocity: input('wind', 'float32x2', data.wind),
-      slopeGradient: input('slope', 'float32x2', data.slope),
-      mask: data.mask && input('mask', 'uint32', data.mask),
-      parameters: parameters.importToGraph(graph),
-      output: {
-        headRate: headRate.view,
-        lengthToBreadth: lengthToBreadth.view,
-        headDirectionRadians: headDirectionRadians.view,
-        validity: validity.view,
-        status: {approximation: approximation.view}
-      }
-    }));
+    graph.add(
+      new GPURasterFireFuel({
+        grid,
+        fuelLoad,
+        fuelMoisture,
+        windVelocity: input('wind', 'float32x2', data.wind),
+        slopeGradient: input('slope', 'float32x2', data.slope),
+        mask: data.mask && input('mask', 'uint32', data.mask),
+        parameters: parameters.importToGraph(graph),
+        output: {
+          headRate: headRate.view,
+          lengthToBreadth: lengthToBreadth.view,
+          headDirectionRadians: headDirectionRadians.view,
+          validity: validity.view,
+          status: {approximation: approximation.view}
+        }
+      })
+    );
     return {
-      graph, parameters, headRate, lengthToBreadth, headDirectionRadians, validity, approximation,
-      input, output, retain, destroy
+      graph,
+      parameters,
+      headRate,
+      lengthToBreadth,
+      headDirectionRadians,
+      validity,
+      approximation,
+      input,
+      output,
+      retain,
+      destroy
     };
   } catch (error) {
     destroy();
@@ -160,7 +182,15 @@ it('compares GPU fuel rates and directions with an independent imperial referenc
   slope.set([0, 0.25, -0.25, 0], 6);
   slope.set([0, -Infinity], 28);
 
-  const fixture = createFixture(device, grid, {load, moisture, wind, slope, mask, loadValidity, moistureValidity});
+  const fixture = createFixture(device, grid, {
+    load,
+    moisture,
+    wind,
+    slope,
+    mask,
+    loadValidity,
+    moistureValidity
+  });
   try {
     const compiled = fixture.retain(fixture.graph.compile());
     submitGraph(device, compiled, undefined);
@@ -177,7 +207,10 @@ it('compares GPU fuel rates and directions with an independent imperial referenc
       calculateReferenceFireFuel({windFeetPerMinute: [0, -88]}),
       calculateReferenceFireFuel({windFeetPerMinute: [88, 0], slopeGradient: [0, 0.25]}),
       calculateReferenceFireFuel({slopeGradient: [-0.25, 0]}),
-      calculateReferenceFireFuel({loadPoundsPerSquareFoot: 0.004, windFeetPerMinute: [20 / 0.00508, 0]}),
+      calculateReferenceFireFuel({
+        loadPoundsPerSquareFoot: 0.004,
+        windFeetPerMinute: [20 / 0.00508, 0]
+      }),
       calculateReferenceFireFuel({moisture: 0.125}),
       calculateReferenceFireFuel({moisture: 0.25}),
       calculateReferenceFireFuel({loadPoundsPerSquareFoot: 0})
@@ -203,13 +236,14 @@ it('compares GPU fuel rates and directions with an independent imperial referenc
     fixture.parameters.write(new Float32Array([0]), 0);
     fixture.approximation.buffer.write(new Uint32Array([0]));
     submitGraph(device, compiled, undefined);
-    const [invalidRates, invalidRatios, invalidDirections, invalidValidity, replayStatus] = await Promise.all([
-      readUint32(fixture.headRate.buffer),
-      readFloat32(fixture.lengthToBreadth.buffer),
-      readUint32(fixture.headDirectionRadians.buffer),
-      readUint32(fixture.validity.buffer),
-      readUint32(fixture.approximation.buffer)
-    ]);
+    const [invalidRates, invalidRatios, invalidDirections, invalidValidity, replayStatus] =
+      await Promise.all([
+        readUint32(fixture.headRate.buffer),
+        readFloat32(fixture.lengthToBreadth.buffer),
+        readUint32(fixture.headDirectionRadians.buffer),
+        readUint32(fixture.validity.buffer),
+        readUint32(fixture.approximation.buffer)
+      ]);
     expect(invalidRates).toEqual(new Array<number>(16).fill(0));
     expect(invalidRatios).toEqual(new Array<number>(16).fill(1));
     expect(invalidDirections).toEqual(new Array<number>(16).fill(0));
@@ -268,9 +302,10 @@ it('uses each replayed bed parameter and resolves the rate one float32 step belo
         expect(Number.isFinite(rates[index])).toBe(true);
         // The adjacent-float rate is near zero. An absolute tolerance could accept zero or the
         // 25% loss caused by rounding the moisture quotient before subtraction.
-        expect(Math.abs(rates[index] / expected - 1), JSON.stringify({settings, index})).toBeLessThan(
-          2e-4
-        );
+        expect(
+          Math.abs(rates[index] / expected - 1),
+          JSON.stringify({settings, index})
+        ).toBeLessThan(2e-4);
       }
     }
   } finally {
@@ -282,12 +317,17 @@ it('enforces wind and slope axis limits and reports winds below the float32 norm
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const grid = makeGPURasterMetadata({width: 3, height: 2});
-  const fixture = createFixture(device, grid, {
-    load: new Float32Array(6).fill(3),
-    moisture: new Float32Array(6),
-    wind: new Float32Array([20, 0, 20, 2 ** -10, 0, 0, 0, 0, 0, 1e-24, 0, 2 ** -63]),
-    slope: new Float32Array([0, 0, 0, 0, 1, 0, 1, 2 ** -14, 0, 0, 0, 0])
-  }, {...SETTINGS, fuelBedDepthMeters: 0.1, surfaceAreaToVolumePerMeter: 100});
+  const fixture = createFixture(
+    device,
+    grid,
+    {
+      load: new Float32Array(6).fill(3),
+      moisture: new Float32Array(6),
+      wind: new Float32Array([20, 0, 20, 2 ** -10, 0, 0, 0, 0, 0, 1e-24, 0, 2 ** -63]),
+      slope: new Float32Array([0, 0, 0, 0, 1, 0, 1, 2 ** -14, 0, 0, 0, 0])
+    },
+    {...SETTINGS, fuelBedDepthMeters: 0.1, surfaceAreaToVolumePerMeter: 100}
+  );
   try {
     const compiled = fixture.retain(fixture.graph.compile());
     submitGraph(device, compiled, undefined);
@@ -314,17 +354,28 @@ it('feeds a fire solve alongside direct fields whose input and arrival words sta
   const fixture = createFixture(device, grid, {
     load: new Float32Array([OPTIMUM_LOAD, OPTIMUM_LOAD, 0, OPTIMUM_LOAD]),
     moisture: new Float32Array(4),
-    wind: new Float32Array([0, ONE_MILE_PER_HOUR, 0, ONE_MILE_PER_HOUR, 0, 0, 0, ONE_MILE_PER_HOUR]),
+    wind: new Float32Array([
+      0,
+      ONE_MILE_PER_HOUR,
+      0,
+      ONE_MILE_PER_HOUR,
+      0,
+      0,
+      0,
+      ONE_MILE_PER_HOUR
+    ]),
     slope: new Float32Array(8)
   });
   try {
     const {graph, input, output, retain} = fixture;
-    const parameters = retain(new GPUParameterBuffer(device, {
-      id: 'spread-parameters',
-      format: 'float32',
-      length: GPU_RASTER_FIRE_SPREAD_PARAMETER_LENGTH,
-      values: getGPURasterFireSpreadParameterValues({}, grid)
-    })).importToGraph(graph);
+    const parameters = retain(
+      new GPUParameterBuffer(device, {
+        id: 'spread-parameters',
+        format: 'float32',
+        length: GPU_RASTER_FIRE_SPREAD_PARAMETER_LENGTH,
+        values: getGPURasterFireSpreadParameterValues({}, grid)
+      })
+    ).importToGraph(graph);
     const ignitionMask = input('ignitions', 'uint32', new Uint32Array([1, 0, 0, 0]));
     const directRates = output('direct-rates', 'float32');
     const directRatios = output('direct-ratios', 'float32');
@@ -343,31 +394,45 @@ it('feeds a fire solve alongside direct fields whose input and arrival words sta
       angles: typeof directAngles.view
     ) {
       const arrivalTime = output(`${id}-arrivals`, 'float32');
-      graph.add(new GPURasterFireSpread({
-        id, grid, parameters, ignitionMask,
-        headRate: makeGPURasterBand(rate, grid, {id: `${id}-rate`, validity}),
-        lengthToBreadth: ratios,
-        headDirectionRadians: angles,
-        stencil: 8,
-        maximumIterations: 6,
-        output: {
-          arrivalTime: arrivalTime.view,
-          spreadDirection: output(`${id}-direction`, 'float32x2').view,
-          status: {
-            converged: output(`${id}-converged`, 'uint32', 1).view,
-            iterationCount: output(`${id}-iterations`, 'uint32', 1).view,
-            iterationLimitReached: output(`${id}-limited`, 'uint32', 1).view
+      graph.add(
+        new GPURasterFireSpread({
+          id,
+          grid,
+          parameters,
+          ignitionMask,
+          headRate: makeGPURasterBand(rate, grid, {id: `${id}-rate`, validity}),
+          lengthToBreadth: ratios,
+          headDirectionRadians: angles,
+          stencil: 8,
+          maximumIterations: 6,
+          output: {
+            arrivalTime: arrivalTime.view,
+            spreadDirection: output(`${id}-direction`, 'float32x2').view,
+            status: {
+              converged: output(`${id}-converged`, 'uint32', 1).view,
+              iterationCount: output(`${id}-iterations`, 'uint32', 1).view,
+              iterationLimitReached: output(`${id}-limited`, 'uint32', 1).view
+            }
           }
-        }
-      }));
+        })
+      );
       return arrivalTime.buffer;
     }
 
     const adaptedArrival = addSpread(
-      'adapted', fixture.headRate.view, fixture.validity.view, fixture.lengthToBreadth.view,
+      'adapted',
+      fixture.headRate.view,
+      fixture.validity.view,
+      fixture.lengthToBreadth.view,
       fixture.headDirectionRadians.view
     );
-    const directArrival = addSpread('direct', directRates.view, directValidity.view, directRatios.view, directAngles.view);
+    const directArrival = addSpread(
+      'direct',
+      directRates.view,
+      directValidity.view,
+      directRatios.view,
+      directAngles.view
+    );
     const compiled = retain(graph.compile());
     submitGraph(device, compiled, undefined);
     const adapted = await readFloat32(adaptedArrival);
@@ -382,8 +447,12 @@ it('feeds a fire solve alongside direct fields whose input and arrival words sta
     // eccentricity 3/5, and backing speed 16 × (1 - 3/5) / (1 + 3/5) = 4 m/s.
     // The last edge adds 1/8 + 1/8 s to 7/8 s. A circle or zero heading would publish 33/32 s.
     expect(await readUint32(directArrival)).toEqual([0, 0x3f000000, 0x3f600000, 0x3f900000]);
-    expect(await readUint32(directRates.buffer)).toEqual([0x40000000, 0x40000000, 0x40800000, 0x41800000]);
-    expect(await readUint32(directRatios.buffer)).toEqual([0x40000000, 0x40400000, 0x40800000, 0x3fa00000]);
+    expect(await readUint32(directRates.buffer)).toEqual([
+      0x40000000, 0x40000000, 0x40800000, 0x41800000
+    ]);
+    expect(await readUint32(directRatios.buffer)).toEqual([
+      0x40000000, 0x40400000, 0x40800000, 0x3fa00000
+    ]);
     expect(await readUint32(directAngles.buffer)).toEqual([0, 0x80000000, 0, 0x40490fdb]);
     expect(await readUint32(directValidity.buffer)).toEqual([1, 7, 1, 1]);
   } finally {

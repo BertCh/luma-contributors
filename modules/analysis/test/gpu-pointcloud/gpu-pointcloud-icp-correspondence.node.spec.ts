@@ -109,24 +109,37 @@ function getCorrespondence(
       nodes
         .filter(node => !node.id.startsWith(`${contributor.id}-target-index`))
         .map(node => {
-          if (!useLegacyNorm || !node.id.startsWith(`${contributor.id}-match-`)) return node;
+          if ((!indexed && !useLegacyNorm) || !node.id.startsWith(`${contributor.id}-match-`))
+            return node;
           const record = getWGSLKernelNodeRecord(graph, node.id)!;
+          let declarations = record.declarations!;
+          if (indexed) {
+            // The interpreter only accepts scalar select conditions. Evaluate the same
+            // comparison and choice independently on each axis of the search window.
+            const vectorSelect =
+              'select(vec3f(offset), vec3f(0.0), abs(position) >= vec3f(0x1p+127f))';
+            expect(declarations).toContain(vectorSelect);
+            const scalarSelects = ['x', 'y', 'z'].map(
+              axis => `select(offset, 0.0, abs(position.${axis}) >= 0x1p+127f)`
+            );
+            declarations = declarations.replace(vectorSelect, `vec3f(${scalarSelects.join(', ')})`);
+          }
+          if (useLegacyNorm) {
+            declarations =
+              LEGACY_POINT_CLOUD_NORM_WGSL +
+              declarations
+                .replaceAll('comparePointCloudNorms(point', 'compareLegacyPointCloudNorms(point')
+                .replaceAll(
+                  'pointCloudNormKeysSeparated(distance,',
+                  'legacyPointCloudNormKeysSeparated(distance,'
+                );
+          }
           return createWGSLKernelNode(graph, {
             ...record,
             constants: undefined,
             workgroupSize: record.workgroupSize[0],
-            modules: [POINT_CLOUD_NORM_FP64_MODULE],
-            declarations:
-              LEGACY_POINT_CLOUD_NORM_WGSL +
-              record
-                .declarations!.replaceAll(
-                  'comparePointCloudNorms(point',
-                  'compareLegacyPointCloudNorms(point'
-                )
-                .replaceAll(
-                  'pointCloudNormKeysSeparated(distance,',
-                  'legacyPointCloudNormKeysSeparated(distance,'
-                )
+            ...(useLegacyNorm && {modules: [POINT_CLOUD_NORM_FP64_MODULE]}),
+            declarations
           });
         }),
       memory

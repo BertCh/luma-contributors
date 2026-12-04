@@ -94,8 +94,13 @@ const MAXIMUM_BIN_COUNT = 2 ** 31 - 1;
 /** Retains the existing cell-capacity contract independently of the cube-wide bin/count bound. */
 const MAXIMUM_CELL_COUNT = 2 ** 24 - 1;
 
-/** Four legacy moments plus two exact 16-bit words for the included-bin count. */
-const EMERGING_HOT_SPOTS_MOMENT_WORD_COUNT = 6;
+/** Four legacy moments, two exact 16-bit count words and the population square scale exponent. */
+const EMERGING_HOT_SPOTS_MOMENT_WORD_COUNT = 7;
+const POPULATION_SQUARE_SCALE_WORD = 6;
+const POPULATION_DEVIATION_EXPONENT_WGSL = /* wgsl */ `
+fn getPopulationDeviationExponent(value: f32) -> u32 {
+  return (bitcast<u32>(value) >> 23u) & 255u;
+}`;
 
 /** Caller-owned outputs of {@link GPUEmergingHotSpots}. */
 export type GPUEmergingHotSpotsOutput = SpatialStatisticsPopulationOutput & {
@@ -283,10 +288,14 @@ function snapshotEmergingHotSpotsProps(inputProps: GPUEmergingHotSpotsProps) {
  *    Gi* sums the residual is subtracted once per sum (`sum_j w_j d_j - r sum_j w_j` with `d_j`
  *    the stored deviations), so two windows whose values add up to the same total get bitwise
  *    equal z-scores and count as a tie in step 3.
- *    The population moment reductions require finite float32 intermediates. In particular,
- *    the unnormalized sum of squared centered deviations must fit float32 (maximum about
- *    `3.402823466e38`) before division by the included-bin count. This bound applies even when
- *    the final variance fits float32. Above the bound, Gi* scores and classifications can be wrong.
+ *    If a range bound on the deviations and included count certifies that the unscaled squares
+ *    fit, the original float32 square sums are used. Otherwise a common power of two scales the
+ *    deviations before squaring. The reduction divides by the included count before restoring
+ *    the variance to input units. The raw-value and first-deviation partial sums and their
+ *    merges, the mean and its correction, and the Gi* window intermediates must fit float32.
+ *    The final variance also needs headroom below the float32 maximum: float32 rounding in the
+ *    scaled squares, sums or division can round a finite variance near that limit to positive
+ *    infinity on restoration. Gi* scores are outside the supported numerical range in that case.
  * 2. Space-time Gi* per bin, the focal bin included. Lattice mode uses binary weights:
  *    `z = sum_j (x_j - X) / (S * sqrt((n k - k^2) / (n - 1)))` where `j` covers valid bins of cells
  *    whose lattice offset satisfies `dx^2 + dy^2 <= radius^2` in the current and `temporalWindow`
@@ -709,13 +718,21 @@ export class GPUEmergingHotSpots implements GPUCommandNodeProducer {
       'float32',
       blockCount * (weights ? 2 : 1)
     );
+    const deviationExponentPartials = createTransientView(
+      graph,
+      `${id}-internal-deviation-exponent-partials`,
+      'uint32',
+      blockCount
+    );
     const residualMean = createTransientView(graph, `${id}-residual-mean`, 'float32', 1);
     // Retain both parts through the population residual reduction. An error in that mean can
     // otherwise be amplified when it is multiplied by a dense window's sum of coefficients.
     const deviationSumZero = weights ? 'vec2<f32>(0.0)' : '0.0';
     const deviationReductionWGSL = /* wgsl */ `
 ${weights ? EMERGING_SUM_WGSL : ''}
-var<workgroup> partialSums: array<${weights ? 'vec2<f32>' : 'f32'}, ${MOMENT_WORKGROUP_SIZE}>;`;
+${POPULATION_DEVIATION_EXPONENT_WGSL}
+var<workgroup> partialSums: array<${weights ? 'vec2<f32>' : 'f32'}, ${MOMENT_WORKGROUP_SIZE}>;
+var<workgroup> partialExponents: array<u32, ${MOMENT_WORKGROUP_SIZE}>;`;
     const mergeDeviationLanes = weights
       ? 'partialSums[localInvocationIndex] = mergeEmergingSums(partialSums[localInvocationIndex], partialSums[localInvocationIndex + stride]);'
       : 'partialSums[localInvocationIndex] += partialSums[localInvocationIndex + stride];';
@@ -763,6 +780,12 @@ fn isBinValid(bin: u32, cell: u32) -> bool {
       name: 'centeredValues',
       view: centeredValues,
       type: 'f32',
+      access
+    });
+    const deviationExponentBinding = (access: 'read' | 'read_write'): WGSLKernelBinding => ({
+      name: 'deviationExponentPartials',
+      view: deviationExponentPartials,
+      type: 'u32',
       access
     });
     const valuesBinding: WGSLKernelBinding = {
@@ -1190,6 +1213,7 @@ var<workgroup> partialCounts: array<u32, ${MOMENT_WORKGROUP_SIZE}>;`,
           ...maskBindings,
           statisticsBinding('read'),
           centeredBinding('read_write'),
+          deviationExponentBinding('read_write'),
           {
             name: 'deviationPartials',
             view: deviationPartials,
@@ -1205,6 +1229,7 @@ var<workgroup> partialCounts: array<u32, ${MOMENT_WORKGROUP_SIZE}>;`,
   let isInRange = index < INVOCATION_COUNT;
   let provisionalMean = statistics[statisticsOffset + 1u];
   var sum = ${deviationSumZero};
+  var maximumDeviationExponent = 0u;
   if (isInRange) {
     let begin = blockIndex * BIN_BLOCK;
     let end = min(begin + BIN_BLOCK, BIN_COUNT);
@@ -1214,17 +1239,21 @@ var<workgroup> partialCounts: array<u32, ${MOMENT_WORKGROUP_SIZE}>;`,
       centeredValues[centeredValuesOffset + bin] = select(getQuietNaN(bin), deviation, valid);
       let term = select(0.0, deviation, valid);
       ${weights ? 'sum = addCompensatedValue(sum, term);' : 'sum += term;'}
+      maximumDeviationExponent = max(maximumDeviationExponent, getPopulationDeviationExponent(term));
     }
   }
   partialSums[localInvocationIndex] = sum;
+  partialExponents[localInvocationIndex] = maximumDeviationExponent;
   workgroupBarrier();
   for (var stride = ${MOMENT_WORKGROUP_SIZE / 2}u; stride > 0u; stride = stride / 2u) {
     if (localInvocationIndex < stride) {
       ${mergeDeviationLanes}
+      partialExponents[localInvocationIndex] = max(partialExponents[localInvocationIndex], partialExponents[localInvocationIndex + stride]);
     }
     workgroupBarrier();
   }
   if (isInRange && localInvocationIndex == 0u) {
+    deviationExponentPartials[deviationExponentPartialsOffset + blockIndex] = partialExponents[0];
     ${
       weights
         ? `let destination = deviationPartialsOffset + 2u * blockIndex;
@@ -1239,6 +1268,7 @@ var<workgroup> partialCounts: array<u32, ${MOMENT_WORKGROUP_SIZE}>;`,
         operation: OPERATION,
         variant: 'mean-correction',
         bindings: [
+          deviationExponentBinding('read'),
           {
             name: 'deviationPartials',
             view: deviationPartials,
@@ -1260,6 +1290,7 @@ var<workgroup> partialCounts: array<u32, ${MOMENT_WORKGROUP_SIZE}>;`,
 const BLOCK_COUNT: u32 = ${blockCount}u;
 ${deviationReductionWGSL}`,
         body: `var sum = ${deviationSumZero};
+  var maximumDeviationExponent = 0u;
   for (var blockIndex = localInvocationIndex; blockIndex < BLOCK_COUNT; blockIndex += ${MOMENT_WORKGROUP_SIZE}u) {
     ${
       weights
@@ -1267,12 +1298,15 @@ ${deviationReductionWGSL}`,
     sum = mergeEmergingSums(sum, vec2<f32>(deviationPartials[source], deviationPartials[source + 1u]));`
         : 'sum += deviationPartials[deviationPartialsOffset + blockIndex];'
     }
+    maximumDeviationExponent = max(maximumDeviationExponent, deviationExponentPartials[deviationExponentPartialsOffset + blockIndex]);
   }
   partialSums[localInvocationIndex] = sum;
+  partialExponents[localInvocationIndex] = maximumDeviationExponent;
   workgroupBarrier();
   for (var stride = ${MOMENT_WORKGROUP_SIZE / 2}u; stride > 0u; stride = stride / 2u) {
     if (localInvocationIndex < stride) {
       ${mergeDeviationLanes}
+      partialExponents[localInvocationIndex] = max(partialExponents[localInvocationIndex], partialExponents[localInvocationIndex + stride]);
     }
     workgroupBarrier();
   }
@@ -1283,6 +1317,14 @@ ${deviationReductionWGSL}`,
     let residual = select(0.0, divideBySpatialCount(${weights ? 'getCompensated(partialSums[0])' : 'partialSums[0]'}, count), count > 0u);
     statistics[statisticsOffset + 1u] += residual;
     residualMean[residualMeanOffset] = residual;
+    // For largest operand exponent e, abs(deviation - residual) <= 2^(e+2).
+    // Bound the whole nonnegative sum by 2^127, leaving room below float32 overflow.
+    let maximumExponent = i32(max(partialExponents[0], getPopulationDeviationExponent(residual))) - 127i;
+    let countExponent = i32(32u - countLeadingZeros(max(count, 1u) - 1u));
+    let needsScale = 2i * (maximumExponent + 2i) + countExponent > 127i;
+    // Cap at 126 so the inverse scale stays normal. That bounds each scaled difference by 8
+    // and the full sum of scaled squares by 2^37 for fewer than 2^31 bins.
+    statistics[statisticsOffset + ${POPULATION_SQUARE_SCALE_WORD}u] = f32(select(0i, min(maximumExponent, 126i), needsScale));
   }`
       }),
       // Reduces the squared centered values of every blockIndex: the centered value is the stored
@@ -1295,6 +1337,7 @@ ${deviationReductionWGSL}`,
         bindings: [
           centeredBinding('read'),
           residualMeanBinding,
+          statisticsBinding('read'),
           {
             name: 'squarePartials',
             view: squarePartials,
@@ -1310,14 +1353,21 @@ var<workgroup> partialSums: array<f32, ${MOMENT_WORKGROUP_SIZE}>;`,
         body: `let blockIndex = index / ${MOMENT_WORKGROUP_SIZE}u;
   let isInRange = index < INVOCATION_COUNT;
   let residual = residualMean[residualMeanOffset];
+  let scaleExponent = u32(statistics[statisticsOffset + ${POPULATION_SQUARE_SCALE_WORD}u]);
+  let scale = bitcast<f32>((127u - scaleExponent) << 23u);
   var sum = 0.0;
   if (isInRange) {
     let begin = blockIndex * BIN_BLOCK;
     let end = min(begin + BIN_BLOCK, BIN_COUNT);
     for (var bin = begin + localInvocationIndex; bin < end; bin += ${MOMENT_WORKGROUP_SIZE}u) {
       if (isBinValid(bin, bin / SLICE_COUNT)) {
-        let centered = readDeviation(bin) - residual;
-        sum += centered * centered;
+        if (scaleExponent == 0u) {
+          let centered = readDeviation(bin) - residual;
+          sum += centered * centered;
+        } else {
+          let centered = readDeviation(bin) * scale - residual * scale;
+          sum += centered * centered;
+        }
       }
     }
   }
@@ -1350,6 +1400,7 @@ var<workgroup> partialSums: array<f32, ${MOMENT_WORKGROUP_SIZE}>;`,
         invocationCount: MOMENT_WORKGROUP_SIZE,
         guardIndex: false,
         declarations: `${SPATIAL_STATISTICS_COUNTS_WGSL}
+${POPULATION_DEVIATION_EXPONENT_WGSL}
 const BLOCK_COUNT: u32 = ${blockCount}u;
 var<workgroup> partialSums: array<f32, ${MOMENT_WORKGROUP_SIZE}>;`,
         body: `var sum = 0.0;
@@ -1366,7 +1417,15 @@ var<workgroup> partialSums: array<f32, ${MOMENT_WORKGROUP_SIZE}>;`,
   }
   if (localInvocationIndex == 0u) {
     let count = (u32(statistics[statisticsOffset + 4u]) << 16u) | u32(statistics[statisticsOffset + 5u]);
-    let variance = select(0.0, divideBySpatialCount(partialSums[0], count), count > 0u);
+    var variance = select(0.0, divideBySpatialCount(partialSums[0], count), count > 0u);
+    let scaleExponent = i32(statistics[statisticsOffset + ${POPULATION_SQUARE_SCALE_WORD}u]);
+    if (scaleExponent != 0i) {
+      // Restore the exponent only after division. The square scale itself can exceed float32.
+      let exponent = getPopulationDeviationExponent(variance);
+      let significand = (bitcast<u32>(variance) & 0x7fffffu) | select(0u, 0x800000u, exponent != 0u);
+      variance = roundSpatialCountValue(vec2<u32>(0u, significand),
+        i32(max(exponent, 1u)) - 150i + 2i * scaleExponent, 0u, false);
+    }
     statistics[statisticsOffset + 2u] = variance;
     statistics[statisticsOffset + 3u] = sqrt(variance);
   }`

@@ -11,7 +11,15 @@ import type {
 
 const IMAGE_SIZE = 96;
 const FIRST_FEATURES: readonly PixelPoint[] = [
-  [16, 24], [12, 64], [20, 52], [56, 56], [64, 32], [28, 36], [40, 16], [52, 70], [72, 68]
+  [16, 24],
+  [12, 64],
+  [20, 52],
+  [56, 56],
+  [64, 32],
+  [28, 36],
+  [40, 16],
+  [52, 70],
+  [72, 68]
 ];
 const SECOND_FEATURE_ORDER = [6, 5, 3, 0, 1, 4, 2, 7];
 
@@ -35,7 +43,11 @@ function renderScene(column: number, row: number) {
   return value;
 }
 
-function createFeatures(points: readonly PixelPoint[], descriptorRows: readonly number[], maskedRow = -1): RegistrationFeatures {
+function createFeatures(
+  points: readonly PixelPoint[],
+  descriptorRows: readonly number[],
+  maskedRow = -1
+): RegistrationFeatures {
   const descriptors = new Float32Array(points.length * XFEAT_DESCRIPTOR_DIMENSIONS);
   const validity = new Uint32Array(points.length).fill(1);
   descriptorRows.forEach((descriptor, row) => {
@@ -57,8 +69,8 @@ export function createSyntheticImageRegistration() {
       const shiftedColumn = column - 5;
       const shiftedRow = row - 7;
       second[index] = renderScene(
-        (shiftedColumn - shiftedRow / 4) * 32 / 33,
-        (shiftedColumn / 8 + shiftedRow) * 32 / 33
+        ((shiftedColumn - shiftedRow / 4) * 32) / 33,
+        ((shiftedColumn / 8 + shiftedRow) * 32) / 33
       );
     }
   }
@@ -75,7 +87,12 @@ export function createSyntheticImageRegistration() {
   secondFeatures.descriptors[5 * XFEAT_DESCRIPTOR_DIMENSIONS + 11] = 2;
   // Row 7 has a one-way match. Row 8 → 7 has cosine 0.6, below the cutoff, and inner product 3.
   firstFeatures.descriptors.set([3, 4], 8 * XFEAT_DESCRIPTOR_DIMENSIONS + 8);
-  const controls: PixelPoint[] = [[12, 12], [54, 24], [52, 68], [24, 60]];
+  const controls: PixelPoint[] = [
+    [12, 12],
+    [54, 24],
+    [52, 68],
+    [24, 60]
+  ];
   return {
     first: {width: IMAGE_SIZE, height: IMAGE_SIZE, values: first},
     second: {width: IMAGE_SIZE, height: IMAGE_SIZE, values: second},

@@ -459,6 +459,10 @@ if (index < 2u) {
     const values = createTransientView(graph, `${bandId}-normalized`, 'float32', cellCount);
     // Normalize before smoothing so large calibrated float32 values cannot overflow
     // the Gaussian tap sums. The local fit estimates gain and bias between the bands.
+    // For the final phase pass, move the lower contrast endpoint to zero in both packed
+    // images. Zero padding then extends the lower endpoint across the warped image border,
+    // while rejected pixels stay at the contrast midpoint (1.0) so a validity mask adds no
+    // spectral structure of its own.
     nodes.push(
       ...new GPUReduction({
         id: `${bandId}-reduce-extent`,
@@ -475,14 +479,15 @@ if (index < 2u) {
           binding('inputValues', input),
           binding('extent', extent),
           binding('values', values, 'read_write'),
-          ...(name === 'reference' ? [binding('linearReference', linearReference, 'read_write')] : [])
+          ...(name === 'reference'
+            ? [binding('linearReference', linearReference, 'read_write')]
+            : [])
         ],
-        declarations:
-          RASTER_FINITE_WGSL + NORMALIZE_WGSL + SIMILARITY_CONTRAST_NORMALIZATION_WGSL,
+        declarations: RASTER_FINITE_WGSL + NORMALIZE_WGSL + SIMILARITY_CONTRAST_NORMALIZATION_WGSL,
         body: `
 let value = contrastNormalized(inputValues[inputValuesOffset + index], extent[extentOffset], extent[extentOffset + 1u]);
 values[valuesOffset + index] = value;
-${name === 'reference' ? 'linearReference[linearReferenceOffset + index] = zeroIfMissing(value);' : ''}
+${name === 'reference' ? 'linearReference[linearReferenceOffset + index] = select(1.0, value + 1.0, finite(value));' : ''}
 `
       })
     );

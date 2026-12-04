@@ -708,7 +708,9 @@ describe('workflow intermediate picture provenance', () => {
   it('verifies recorded chain stage/resource identities and exact snapshot bytes for published drainage captures', () => {
     expect(manifest.schemaVersion).toBe(1);
     expect(
-      manifest.runs.every(run => ['drainage-network', 'emerging-hot-spots'].includes(run.templateId))
+      manifest.runs.every(run =>
+        ['drainage-network', 'emerging-hot-spots'].includes(run.templateId)
+      )
     ).toBe(true);
     const drainageRuns = manifest.runs.filter(run => run.templateId === 'drainage-network');
     // No captures have landed yet (WEB-HIW-03); every published capture must still pass below.

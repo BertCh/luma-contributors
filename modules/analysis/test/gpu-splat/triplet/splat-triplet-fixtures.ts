@@ -87,7 +87,11 @@ export const SCENE_ROWS: readonly SceneRow[] = [
 ];
 
 // Σ = 4 (0.6, 0.8, 0)(0.6, 0.8, 0)^T + (-0.8, 0.6, 0)(-0.8, 0.6, 0)^T.
-export const SOURCE_COVARIANCE: Matrix = [[2.08, 1.44, 0], [1.44, 2.92, 0], [0, 0, 0]];
+export const SOURCE_COVARIANCE: Matrix = [
+  [2.08, 1.44, 0],
+  [1.44, 2.92, 0],
+  [0, 0, 0]
+];
 
 export const ORTHOGONAL_CASES: readonly {
   linear: Matrix;
@@ -95,24 +99,76 @@ export const ORTHOGONAL_CASES: readonly {
   expectedNormal: Point;
 }[] = [
   // A rigid rotation moving the XY plane into the YZ plane, with a nonzero yz covariance.
-  {linear: [[0, 0, 1], [1, 0, 0], [0, 1, 0]], translation: [-4, 6, 2], expectedNormal: [1, 0, 0]},
-  {linear: [[-1, 0, 0], [0, 1, 0], [0, 0, 1]], translation: [2, 0, 0], expectedNormal: [0, 0, -1]}
+  {
+    linear: [
+      [0, 0, 1],
+      [1, 0, 0],
+      [0, 1, 0]
+    ],
+    translation: [-4, 6, 2],
+    expectedNormal: [1, 0, 0]
+  },
+  {
+    linear: [
+      [-1, 0, 0],
+      [0, 1, 0],
+      [0, 0, 1]
+    ],
+    translation: [2, 0, 0],
+    expectedNormal: [0, 0, -1]
+  }
 ];
 
-export const SHEARED_POINTS: Triplet = [[0, 0, 0], [1, 0, 0], [1, 1, 0]];
-export const TILTED_SHEARED_POINTS: Triplet = [[0, 0, 0], [1, 1, 1], [2, 3, -2]];
-export const INDEFINITE_XY_POINTS: Triplet = [[0, 0, 0], [1, 1 + 2 ** -13, 0], [0, 2 ** -13, 0]];
-export const ROUNDED_RANK_ONE_POINTS: Triplet = [[0, 0, 0], [1, 1, 0], [0, 2 ** -13, 0]];
+export const SHEARED_POINTS: Triplet = [
+  [0, 0, 0],
+  [1, 0, 0],
+  [1, 1, 0]
+];
+export const TILTED_SHEARED_POINTS: Triplet = [
+  [0, 0, 0],
+  [1, 1, 1],
+  [2, 3, -2]
+];
+export const INDEFINITE_XY_POINTS: Triplet = [
+  [0, 0, 0],
+  [1, 1 + 2 ** -13, 0],
+  [0, 2 ** -13, 0]
+];
+export const ROUNDED_RANK_ONE_POINTS: Triplet = [
+  [0, 0, 0],
+  [1, 1, 0],
+  [0, 2 ** -13, 0]
+];
 export const INDEFINITE_TILTED_POINTS: Triplet = [
   [0, 0, 0],
   [1, 1 + 2 ** -13, 1],
   [1 / 8, 0, -1 / 8]
 ];
-export const COLLAPSED_POINTS: Triplet = [[3, -1, 7], [5, -1, 7], [8, -1, 7]];
-export const ALMOST_COLLINEAR_POINTS: Triplet = [[0, 0, 0], [1, 0, 0], [2, 2 ** -16, 0]];
-export const NONFINITE_POINTS: Triplet = [[1, 2, 3], [NaN, 0, 0], [0, 1, 0]];
-export const OUT_OF_RANGE_POINTS: Triplet = [[0, 0, 0], [2 ** 64, 0, 0], [0, 2, 0]];
-export const SMALL_ORTHOGONAL_POINTS: Triplet = [[0, 0, 0], [2 ** -60, 0, 0], [0, 2 ** -59, 0]];
+export const COLLAPSED_POINTS: Triplet = [
+  [3, -1, 7],
+  [5, -1, 7],
+  [8, -1, 7]
+];
+export const ALMOST_COLLINEAR_POINTS: Triplet = [
+  [0, 0, 0],
+  [1, 0, 0],
+  [2, 2 ** -16, 0]
+];
+export const NONFINITE_POINTS: Triplet = [
+  [1, 2, 3],
+  [NaN, 0, 0],
+  [0, 1, 0]
+];
+export const OUT_OF_RANGE_POINTS: Triplet = [
+  [0, 0, 0],
+  [2 ** 64, 0, 0],
+  [0, 2, 0]
+];
+export const SMALL_ORTHOGONAL_POINTS: Triplet = [
+  [0, 0, 0],
+  [2 ** -60, 0, 0],
+  [0, 2 ** -59, 0]
+];
 export const ROUNDED_MAXIMUM_EDGE_POINTS: Triplet = [
   [-(2 ** 30), 0, 0],
   [2 ** 63, 0, 0],

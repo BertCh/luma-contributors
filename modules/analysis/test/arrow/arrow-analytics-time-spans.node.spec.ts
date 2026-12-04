@@ -51,7 +51,9 @@ it('preserves exact duration ticks and independently signed intervals across nul
   expect(columns['nanoseconds'].nullable).toBe(true);
   expect(columns['nanoseconds'].metadata.get('description')).toBe('elapsed duration');
   expect(columns['nanoseconds'].metadata).not.toBe(source.schema.fields[3].metadata);
-  expect(source.batches.map(batch => batch.getChild('nanoseconds')!.data[0].offset)).toEqual([1, 2]);
+  expect(source.batches.map(batch => batch.getChild('nanoseconds')!.data[0].offset)).toEqual([
+    1, 2
+  ]);
 
   // Check Arrow's logical decoding before using it as the oracle for each physical layout.
   expect(readArrowTimeSpanRows(source.batches[0], 'seconds')).toEqual([7n, 8n, null]);
@@ -146,7 +148,9 @@ it('requires the opt-in and refuses unsupported units and absolute-time declarat
   expect(() => prepareArrowTableForGPUAnalytics(unknownDuration, EXTENDED)).toThrow(
     /^prepareArrowTableForGPUAnalytics column "duration" duration unit received 99; expected second, millisecond, microsecond or nanosecond/
   );
-  expect(() => prepareArrowTableForGPUAnalytics(unsupported, {...EXTENDED, columns: []})).not.toThrow();
+  expect(() =>
+    prepareArrowTableForGPUAnalytics(unsupported, {...EXTENDED, columns: []})
+  ).not.toThrow();
 });
 
 it('checks selected temporal layouts at iterator creation even with zero rows', () => {
@@ -193,7 +197,8 @@ it('refuses a validity bitmap outside Arrow JS signed index bounds', () => {
       })
     })
   );
-  const failure = 'column "duration" batch 0 validity bitmap exclusive end (offset + row count) must be at most 2147483647';
+  const failure =
+    'column "duration" batch 0 validity bitmap exclusive end (offset + row count) must be at most 2147483647';
   expect(() => prepareArrowTableForGPUAnalytics(source, EXTENDED)).toThrow(
     `prepareArrowTableForGPUAnalytics ${failure}`
   );
@@ -255,8 +260,9 @@ it('allows null rows with no backing values and refuses missing words for live r
         })
       })
     );
-  const prepared =
-    prepareArrowTableForGPUAnalytics(source(0b01), EXTENDED).timeSpanColumns!['interval'];
+  const prepared = prepareArrowTableForGPUAnalytics(source(0b01), EXTENDED).timeSpanColumns![
+    'interval'
+  ];
   expect(prepared.chunks[0]).toEqual(Uint32Array.of(0xfffffffe, 3, 0, 0));
   expect(prepared.validity[0]).toEqual(Uint32Array.of(1, 0));
   expect(() => prepareArrowTableForGPUAnalytics(source(0b11), EXTENDED)).toThrow(
@@ -299,7 +305,9 @@ it('keeps existing Date, Timestamp, dictionary and vector bytes with the option 
     expect(physicalBytes(getArrowVectorBufferSource(after))).toEqual(
       physicalBytes(getArrowVectorBufferSource(before))
     );
-    expect(after.data.map(data => data.nullBitmap)).toEqual(before.data.map(data => data.nullBitmap));
+    expect(after.data.map(data => data.nullBitmap)).toEqual(
+      before.data.map(data => data.nullBitmap)
+    );
     expect(after.data.map(data => data.children.map(child => child.nullBitmap))).toEqual(
       before.data.map(data => data.children.map(child => child.nullBitmap))
     );
@@ -325,11 +333,13 @@ it('keeps existing Date, Timestamp, dictionary and vector bytes with the option 
     );
   }
   const date = new arrow.Table({
-    date: arrow.makeVector({
-      type: new arrow.DateDay(),
-      data: Int32Array.of(10, -1, 2),
-      nullBitmap: Uint8Array.of(0b011)
-    }).slice(1)
+    date: arrow
+      .makeVector({
+        type: new arrow.DateDay(),
+        data: Int32Array.of(10, -1, 2),
+        nullBitmap: Uint8Array.of(0b011)
+      })
+      .slice(1)
   });
   const dates = prepareArrowTableForGPUAnalytics(date, EXTENDED).timeColumns;
   expect(dates).toEqual(prepareArrowTableForGPUAnalytics(date).timeColumns);
@@ -359,7 +369,10 @@ it('preflights malformed upload topology and binding budgets before allocating',
       ['nanoseconds', {kind: 'timestamp'}]
     ] as const) {
       expect(() =>
-        makeGPUTimeSpanVectorFromPreparedArrowColumn(device, {...columns[name], ...metadata} as never)
+        makeGPUTimeSpanVectorFromPreparedArrowColumn(device, {
+          ...columns[name],
+          ...metadata
+        } as never)
       ).toThrow(`makeGPUTimeSpanVectorFromPreparedArrowColumn column "${name}" layout received`);
     }
     expect(() =>

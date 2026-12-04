@@ -29,7 +29,8 @@ function getPrimitive(operation: string | undefined): PrimitiveId | undefined {
 
 /** Recognizes the two function declarations emitted by the recorded merge-path helper. */
 function hasLoadBalancedKernel(source: string): boolean {
-  const tokens = /\/\/|\/\*|\*\/|[\r\n]|\bfn[ \t]+(searchLoadBalancedPath|getLoadBalancedRowEnd)[ \t]*\(/g;
+  const tokens =
+    /\/\/|\/\*|\*\/|[\r\n]|\bfn[ \t]+(searchLoadBalancedPath|getLoadBalancedRowEnd)[ \t]*\(/g;
   const declarations = new Set<string>();
   let blockCommentDepth = 0;
   let lineComment = false;

@@ -151,6 +151,20 @@ test('consumer eligibility rejects unencoded, failed registration, invalidated a
   });
   const encodeScopes = vi.spyOn(binding.scopes, 'encode').mockReturnValue(1);
   const encoder = device.createCommandEncoder();
+  const brushMask = new GPUVector({
+    name: 'test-brush',
+    type: 'data',
+    format: 'uint32',
+    ownsData: true,
+    data: [
+      new GPUData({
+        format: 'uint32',
+        length: 2,
+        buffer: device.createBuffer({data: Uint32Array.of(1, 0), usage: Buffer.STORAGE}),
+        ownsBuffer: true
+      })
+    ]
+  });
   try {
     expect(binding.canConsume).toBe(false);
     binding.encode(encoder);
@@ -176,7 +190,12 @@ test('consumer eligibility rejects unencoded, failed registration, invalidated a
     binding.encode(encoder);
     expect(binding.canConsume).toBe(true);
     const encodedRevision = binding.currentRevision;
-    binding.getConsumerMask({id: 'chart'});
+    const chartMask = binding.getConsumerMask({id: 'chart'});
+    expect(chartMask.length).toBe(2);
+    expect(chartMask).not.toBe(binding.nativeFilteredMask);
+    expect(binding.currentRevision).toBe(encodedRevision);
+    expect(binding.canConsume).toBe(true);
+    binding.setBrushMask(brushMask);
     expect(binding.currentRevision).toBeGreaterThan(encodedRevision);
     expect(binding.canConsume).toBe(false);
     binding.encode(encoder);
@@ -188,6 +207,7 @@ test('consumer eligibility rejects unencoded, failed registration, invalidated a
     await binding.destroy(Promise.resolve());
     expect(binding.canConsume).toBe(false);
     await session.destroy(Promise.resolve());
+    brushMask.destroy();
     encoder.destroy();
     device.destroy();
   }

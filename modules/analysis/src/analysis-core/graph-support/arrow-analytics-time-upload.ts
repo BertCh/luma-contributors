@@ -125,7 +125,10 @@ export function makeGPUTimeSpanVectorFromPreparedArrowColumn<
         chunk.length === validityChunk.length * wordsPerRow,
       `column "${name}" chunks[${batchIndex}] and validity[${batchIndex}] must be Uint32Array with ${wordsPerRow} value words per validity row`
     );
-    for (const [part, words] of [['chunks', chunk], ['validity', validityChunk]] as const) {
+    for (const [part, words] of [
+      ['chunks', chunk],
+      ['validity', validityChunk]
+    ] as const) {
       const binding = `column "${name}" ${part}[${batchIndex}]`;
       const byteLength =
         words.byteLength || EMPTY_TIME_UPLOAD_WORD_COUNT * Uint32Array.BYTES_PER_ELEMENT;

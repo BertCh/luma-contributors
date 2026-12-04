@@ -43,7 +43,8 @@ it('displays the same unchanged sky color on either side of the swipe in both th
       values: {},
       interaction: {curtain: 0.5},
       pointer: null,
-      extra: undefined
+      extra: undefined,
+      extraIsCurrent: false
     });
     const [left, right] = layers;
     expect(left).toMatchObject({

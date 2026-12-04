@@ -23,6 +23,7 @@ import MarkdownIt from 'markdown-it';
 import semver from 'semver';
 import typescript from 'typescript';
 import {checkPackedStatusDestinations} from '../modules/analysis/test/analysis-core/status-destination-packed-consumer.mjs';
+import {checkPackedOvertureTransportation} from './packed-consumer.overture.mjs';
 import {checkPackedArchiveFiles} from './packed-file-inventory.mjs';
 import {getIsolatedNodeHeapArguments} from './verification-policy.mjs';
 
@@ -894,6 +895,51 @@ async function checkCrossFormatContracts(manifest) {
   );
 }
 
+async function checkGeoArrowExport(manifest) {
+  const {default: assert} = await import('node:assert/strict');
+  const require = createRequire(import.meta.url);
+  const specifier = `${manifest.name}/geospatial-analysis`;
+  const consumers = [
+    {analysis: await import(specifier), arrow: await import('apache-arrow')},
+    {analysis: require(specifier), arrow: require('apache-arrow')}
+  ];
+  for (const {analysis, arrow} of consumers) {
+    const point = new arrow.FixedSizeList(2, new arrow.Field('xy', new arrow.Float64(), false));
+    const schema = new arrow.Schema([
+      new arrow.Field(
+        'position',
+        point,
+        false,
+        new Map([['ARROW:extension:name', 'geoarrow.point']])
+      )
+    ]);
+    const points = arrow.vectorFromArray([[1, 2]], point);
+    const batch = new arrow.RecordBatch(
+      schema,
+      arrow.makeData({
+        type: new arrow.Struct(schema.fields),
+        length: 1,
+        children: [points.data[0]]
+      })
+    );
+    const table = new arrow.Table(schema, [batch]);
+    const provenance = {
+      sourceDatasetIds: ['packed-point'],
+      computationRecord: {id: 'packed', runId: 'vector-export'}
+    };
+    const ipc = await analysis.exportGeoArrowResult(table, {...provenance, format: 'arrow'});
+    const decoded = arrow.tableFromIPC(ipc);
+    assert.equal(decoded.numRows, 1);
+    assert.deepEqual(Array.from(decoded.getChild('position').get(0)), [1, 2]);
+    const parquet = await analysis.exportGeoArrowResult(table, {
+      ...provenance,
+      format: 'geoparquet'
+    });
+    assert.equal(new TextDecoder().decode(parquet.slice(0, 4)), 'PAR1');
+    assert.equal(new TextDecoder().decode(parquet.slice(-4)), 'PAR1');
+  }
+}
+
 function main() {
   const heapArguments = getIsolatedNodeHeapArguments(
     [
@@ -980,7 +1026,14 @@ function main() {
       try {
         installed = realpathSync(join(dependencyDirectory, name));
         if (!statSync(installed).isDirectory()) throw new Error('not a directory');
-      } catch {
+      } catch (error) {
+        if (
+          installedManifest.peerDependenciesMeta?.[name]?.optional &&
+          !Object.hasOwn(installedManifest.dependencies ?? {}, name) &&
+          error.code === 'ENOENT'
+        ) {
+          continue;
+        }
         throw new Error(`missing installed dependency ${name} in ${dependencyDirectory}`);
       }
       const dependency = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'));
@@ -1012,12 +1065,16 @@ function main() {
       ${runDocumentedComputation.toString()}
       ${checkCrossFormatContracts.toString()}
       ${checkPackedStatusDestinations.toString()}
+      ${checkPackedOvertureTransportation.toString()}
+      ${checkGeoArrowExport.toString()}
       const packageDirectory = process.argv[2];
       const manifest = JSON.parse(readFileSync(join(packageDirectory, 'package.json'), 'utf8'));
       await checkExportEntries(packageDirectory, manifest);
       await runDocumentedComputation(manifest);
       await checkCrossFormatContracts(manifest);
       await checkPackedStatusDestinations(manifest.name);
+      await checkPackedOvertureTransportation(manifest.name);
+      await checkGeoArrowExport(manifest);
     `
     );
     process.stdout.write(

@@ -114,7 +114,7 @@ it('typechecks selected generated catalog examples against public raster exports
   const sources = new Map(
     entries.map(entry => [
       resolve(import.meta.dirname, `raster-api-${entry.symbol}.virtual.ts`),
-      `import type {Device} from '@luma.gl/core';\ndeclare const device: Device;\n` +
+      `declare const device: import('@luma.gl/core').Device;\n` +
         (entry.symbol === 'GPURasterBlockCodec'
           ? `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import type {GPURasterBand} from '@luma.gl/graph/gpu-raster';

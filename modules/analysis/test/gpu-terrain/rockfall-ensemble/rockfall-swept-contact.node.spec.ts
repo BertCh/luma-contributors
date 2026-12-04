@@ -32,38 +32,78 @@ type Refusal = [string, (fixture: Fixture, output: ContactOutput) => void];
 
 describe('rockfall swept contact construction', () => {
   const refusals: readonly Refusal[] = [
-    ['sweptContact must be an options object with maximumIterations in [1, 256]', ({props}) => {
-      props.sweptContact = null as unknown as NonNullable<typeof props.sweptContact>;
-    }],
+    [
+      'sweptContact must be an options object with maximumIterations in [1, 256]',
+      ({props}) => {
+        props.sweptContact = null as unknown as NonNullable<typeof props.sweptContact>;
+      }
+    ],
     ...[0, 257, 2.5, NaN].map<Refusal>(value => [
       'sweptContact.maximumIterations must be an integer in [1, 256]',
-      ({props}: Fixture) => { props.sweptContact = {maximumIterations: value}; }
+      ({props}: Fixture) => {
+        props.sweptContact = {maximumIterations: value};
+      }
     ]),
-    ['output.contact requires sweptContact', ({props}) => { delete props.sweptContact; }],
-    ['output.contact must supply positionAndTime and kineticEnergy for sweptContact', ({props}) => {
-      delete props.output.contact;
-    }],
-    ['output.contact.positionAndTime must have 2 rows', ({graph}, output) => {
-      output.positionAndTime = createTransientView(graph, 'short-contact-position', 'float32x4', 1);
-    }],
-    ['output.contact.positionAndTime.*float32x4', ({graph}, output) => {
-      output.positionAndTime = createTransientView(
-        graph, 'scalar-position', 'float32', 2
-      ) as unknown as ContactOutput['positionAndTime'];
-    }],
-    ['output.contact.kineticEnergy must be a view', (_fixture, output) => {
-      output.kineticEnergy = undefined as unknown as ContactOutput['kineticEnergy'];
-    }],
-    ['output.contact.kineticEnergy.*float32', ({graph}, output) => {
-      output.kineticEnergy = createTransientView(
-        graph, 'integer-energy', 'uint32', 2
-      ) as unknown as ContactOutput['kineticEnergy'];
-    }],
-    ['output.contact.kineticEnergy must use a distinct buffer', ({graph}, output) => {
-      output.kineticEnergy = graph.createDataView(output.positionAndTime.buffer, {
-        format: 'float32', length: 2
-      });
-    }]
+    [
+      'output.contact requires sweptContact',
+      ({props}) => {
+        delete props.sweptContact;
+      }
+    ],
+    [
+      'output.contact must supply positionAndTime and kineticEnergy for sweptContact',
+      ({props}) => {
+        delete props.output.contact;
+      }
+    ],
+    [
+      'output.contact.positionAndTime must have 2 rows',
+      ({graph}, output) => {
+        output.positionAndTime = createTransientView(
+          graph,
+          'short-contact-position',
+          'float32x4',
+          1
+        );
+      }
+    ],
+    [
+      'output.contact.positionAndTime.*float32x4',
+      ({graph}, output) => {
+        output.positionAndTime = createTransientView(
+          graph,
+          'scalar-position',
+          'float32',
+          2
+        ) as unknown as ContactOutput['positionAndTime'];
+      }
+    ],
+    [
+      'output.contact.kineticEnergy must be a view',
+      (_fixture, output) => {
+        output.kineticEnergy = undefined as unknown as ContactOutput['kineticEnergy'];
+      }
+    ],
+    [
+      'output.contact.kineticEnergy.*float32',
+      ({graph}, output) => {
+        output.kineticEnergy = createTransientView(
+          graph,
+          'integer-energy',
+          'uint32',
+          2
+        ) as unknown as ContactOutput['kineticEnergy'];
+      }
+    ],
+    [
+      'output.contact.kineticEnergy must use a distinct buffer',
+      ({graph}, output) => {
+        output.kineticEnergy = graph.createDataView(output.positionAndTime.buffer, {
+          format: 'float32',
+          length: 2
+        });
+      }
+    ]
   ];
 
   it.each(refusals)('refuses %s before preparing the solver', async (reason, alter) => {
@@ -74,9 +114,13 @@ describe('rockfall swept contact construction', () => {
     try {
       alter(fixture, contact.output);
       const expected = reason.includes('.*')
-        ? new RegExp(`^GPUTerrainRockfallEnsemble ${reason.replaceAll('.', '\\.').replace('\\.*', '.*')}`)
+        ? new RegExp(
+            `^GPUTerrainRockfallEnsemble ${reason.replaceAll('.', '\\.').replace('\\.*', '.*')}`
+          )
         : `GPUTerrainRockfallEnsemble ${reason}`;
-      await expect(GPUTerrainRockfallEnsemble.create(fixture.graph, fixture.props)).rejects.toThrow(expected);
+      await expect(GPUTerrainRockfallEnsemble.create(fixture.graph, fixture.props)).rejects.toThrow(
+        expected
+      );
     } finally {
       contact.destroy();
       fixture.destroy();
@@ -87,9 +131,13 @@ describe('rockfall swept contact construction', () => {
     expect(getRockfallStateWordCount(2, false)).toBe(20);
     expect(getRockfallStateWordCount(2, true)).toBe(33);
     expect(getRockfallSampleDeclarations(false)).not.toContain('MAXIMUM_SWEEP_ITERATIONS');
-    expect(getRockfallSampleBody(false)).toContain('walkSegment(segment, index, previousCell, true)');
+    expect(getRockfallSampleBody(false)).toContain(
+      'walkSegment(segment, index, previousCell, true)'
+    );
     expect(getRockfallSampleDeclarations(true)).toContain('interval < MAXIMUM_SWEEP_ITERATIONS');
-    expect(getRockfallSampleBody(true)).toContain('walkSegment(segment, index, previousCell, true, contactTime)');
+    expect(getRockfallSampleBody(true)).toContain(
+      'walkSegment(segment, index, previousCell, true, contactTime)'
+    );
     expect(getRockfallSampleBody(true)).toContain(
       'walkSegment(segment, index, previousCell, true, swept.verifiedTime)'
     );
@@ -113,11 +161,13 @@ describe('rockfall swept contact oracle', () => {
     // It is perpendicular to the segment and its length is exactly 3/16.
     expect(contact?.fraction).toBeCloseTo(0.5, 7);
     expect(contact?.point).toEqual([2, 2, 8]);
-    expect(findRockfallContact({
-      ...GRAZING_CONTACT,
-      first: [1.5625, 2.375, 8.15625],
-      last: [2.5625, 1.875, 8.15625]
-    })).toBeUndefined();
+    expect(
+      findRockfallContact({
+        ...GRAZING_CONTACT,
+        first: [1.5625, 2.375, 8.15625],
+        last: [2.5625, 1.875, 8.15625]
+      })
+    ).toBeUndefined();
   });
 
   it('finds a ridge edge contact in the interior of the edge and honors missing triangles', () => {
@@ -127,10 +177,12 @@ describe('rockfall swept contact oracle', () => {
     expect(contact?.point[0]).toBeCloseTo(2, 8);
     expect(contact?.point[1]).toBeCloseTo(1.25, 8);
     expect(contact?.point[2]).toBeCloseTo(2, 8);
-    expect(findRockfallContact({
-      ...EDGE_CONTACT,
-      mask: Array.from({length: 28}, (_, cell) => Number(cell % 7 !== 2))
-    })).toBeUndefined();
+    expect(
+      findRockfallContact({
+        ...EDGE_CONTACT,
+        mask: Array.from({length: 28}, (_, cell) => Number(cell % 7 !== 2))
+      })
+    ).toBeUndefined();
   });
 
   it('finds a later flat-ground collision beyond the first half-grid interval', () => {

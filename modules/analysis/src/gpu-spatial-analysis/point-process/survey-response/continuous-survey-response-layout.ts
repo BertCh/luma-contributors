@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateCapacity, validateRequirement} from '../../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  validateCapacity,
+  validateRequirement
+} from '../../../analysis-core/kernels/gpu-contributor-utils';
 
 /** Bounds the reference GPU's ordered identity comparisons to about one million. */
 const MAXIMUM_POOL_ROW_COUNT = 1024;

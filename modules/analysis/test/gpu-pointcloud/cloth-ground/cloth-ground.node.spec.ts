@@ -168,20 +168,20 @@ it('uses uploaded float32 positions and rejects unrepresentable horizontal offse
   expect(overflow.groundSurface).toEqual([5, 5, 5]);
 });
 
-it.each(['north', 'south'] as const)(
-  'excludes points below either lower face for %s rows',
-  rowDirection => {
-    // Both negative offsets are normal float32 before division and round to zero afterward.
-    expect(Object.is(Math.fround(-(2 ** -160)), -0)).toBe(true);
-    const result = simulateClothReference({
-      ...LOWER_FACE_CLOTH,
-      grid: {...LOWER_FACE_CLOTH.grid, rowDirection}
-    });
-    expect(result.validity).toEqual([0, 0, 1, 1]);
-    expect(result.groundMask).toEqual([0, 0, 1, 1]);
-    expect(result.groundSurface).toEqual(rowDirection === 'north' ? [6, 6.25] : [6.25, 6]);
-  }
-);
+it.each([
+  'north',
+  'south'
+] as const)('excludes points below either lower face for %s rows', rowDirection => {
+  // Both negative offsets are normal float32 before division and round to zero afterward.
+  expect(Object.is(Math.fround(-(2 ** -160)), -0)).toBe(true);
+  const result = simulateClothReference({
+    ...LOWER_FACE_CLOTH,
+    grid: {...LOWER_FACE_CLOTH.grid, rowDirection}
+  });
+  expect(result.validity).toEqual([0, 0, 1, 1]);
+  expect(result.groundMask).toEqual([0, 0, 1, 1]);
+  expect(result.groundSurface).toEqual(rowDirection === 'north' ? [6, 6.25] : [6.25, 6]);
+});
 
 type MalformedProps = (
   graph: GPUCommandGraph,
@@ -201,63 +201,138 @@ const refusals: [string, string, MalformedProps][] = [
       }
     })
   ],
-  ['empty width', 'grid.width must be an integer in [1,', (_graph, props) => ({
-    grid: {...props.grid, width: 0}
-  })],
-  ['fractional height', 'grid.height must be an integer in [1,', (_graph, props) => ({
-    grid: {...props.grid, height: 2.5}
-  })],
-  ['cell count overflow', 'grid cell count', (_graph, props) => ({
-    grid: {...props.grid, width: 65536, height: 65536}
-  })],
-  ['short grid parameters', 'gridParameters must have 4 rows', graph => ({
-    gridParameters: createTransientView(graph, 'short-grid-settings', 'float32', 3)
-  })],
-  ['wrong grid parameter format', 'gridParameters must be packed, uint32-aligned float32', (_graph, props) => ({
-    gridParameters: props.output.groundMask as unknown as GraphDataView<'float32'>
-  })],
-  ['unknown row direction', "grid.rowDirection must be 'north' or 'south'", (_graph, props) => ({
-    grid: {...props.grid, rowDirection: 'east' as 'north'}
-  })],
-  ['unsupported coordinates', 'does not support longitude-latitude', () => ({
-    spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}
-  })],
-  ['negative budget', 'maximumIterations must be an integer in [0, 256]', () => ({
-    maximumIterations: -1
-  })],
-  ['budget above cap', 'maximumIterations must be an integer in [0, 256]', () => ({
-    maximumIterations: GPU_POINT_CLOUD_CLOTH_GROUND_MAXIMUM_ITERATIONS + 1
-  })],
-  ['wrong point format', 'positions must be packed, uint32-aligned float32x3', (_graph, props) => ({
-    positions: props.output.groundSurface as unknown as GraphDataView<'float32x3'>
-  })],
-  ['point count overflow', 'positions row count must be an integer in [0,', (_graph, props) => ({
-    positions: {...props.positions, length: 2 ** 31}
-  })],
-  ['short mask', 'mask must have 6 rows', graph => ({
-    mask: createTransientView(graph, 'short-mask', 'uint32', 5)
-  })],
-  ['short settings', 'parameters must have 4 rows', graph => ({
-    parameters: createTransientView(graph, 'short-settings', 'float32', 3)
-  })],
-  ['wrong status count', 'output.status.converged must have 1 rows', (graph, props) => ({
-    output: {...props.output, status: {
-      ...props.output.status,
-      converged: createTransientView(graph, 'long-flag', 'uint32', 2)
-    }}
-  })],
-  ['overlapping point results', 'byte ranges must not overlap', (_graph, props) => ({
-    output: {...props.output, validity: props.output.groundMask}
-  })],
-  ['wrong surface count', 'output.groundSurface must have 6 rows', (_graph, props) => ({
-    output: {...props.output, groundSurface: props.parameters}
-  })],
-  ['short label output', 'output.groundMask must have 6 rows', (_graph, props) => ({
-    output: {...props.output, groundMask: props.output.status.complete}
-  })],
-  ['short validity output', 'output.validity must have 6 rows', (_graph, props) => ({
-    output: {...props.output, validity: props.output.status.complete}
-  })]
+  [
+    'empty width',
+    'grid.width must be an integer in [1,',
+    (_graph, props) => ({
+      grid: {...props.grid, width: 0}
+    })
+  ],
+  [
+    'fractional height',
+    'grid.height must be an integer in [1,',
+    (_graph, props) => ({
+      grid: {...props.grid, height: 2.5}
+    })
+  ],
+  [
+    'cell count overflow',
+    'grid cell count',
+    (_graph, props) => ({
+      grid: {...props.grid, width: 65536, height: 65536}
+    })
+  ],
+  [
+    'short grid parameters',
+    'gridParameters must have 4 rows',
+    graph => ({
+      gridParameters: createTransientView(graph, 'short-grid-settings', 'float32', 3)
+    })
+  ],
+  [
+    'wrong grid parameter format',
+    'gridParameters must be packed, uint32-aligned float32',
+    (_graph, props) => ({
+      gridParameters: props.output.groundMask as unknown as GraphDataView<'float32'>
+    })
+  ],
+  [
+    'unknown row direction',
+    "grid.rowDirection must be 'north' or 'south'",
+    (_graph, props) => ({
+      grid: {...props.grid, rowDirection: 'east' as 'north'}
+    })
+  ],
+  [
+    'unsupported coordinates',
+    'does not support longitude-latitude',
+    () => ({
+      spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}
+    })
+  ],
+  [
+    'negative budget',
+    'maximumIterations must be an integer in [0, 256]',
+    () => ({
+      maximumIterations: -1
+    })
+  ],
+  [
+    'budget above cap',
+    'maximumIterations must be an integer in [0, 256]',
+    () => ({
+      maximumIterations: GPU_POINT_CLOUD_CLOTH_GROUND_MAXIMUM_ITERATIONS + 1
+    })
+  ],
+  [
+    'wrong point format',
+    'positions must be packed, uint32-aligned float32x3',
+    (_graph, props) => ({
+      positions: props.output.groundSurface as unknown as GraphDataView<'float32x3'>
+    })
+  ],
+  [
+    'point count overflow',
+    'positions row count must be an integer in [0,',
+    (_graph, props) => ({
+      positions: {...props.positions, length: 2 ** 31}
+    })
+  ],
+  [
+    'short mask',
+    'mask must have 6 rows',
+    graph => ({
+      mask: createTransientView(graph, 'short-mask', 'uint32', 5)
+    })
+  ],
+  [
+    'short settings',
+    'parameters must have 4 rows',
+    graph => ({
+      parameters: createTransientView(graph, 'short-settings', 'float32', 3)
+    })
+  ],
+  [
+    'wrong status count',
+    'output.status.converged must have 1 rows',
+    (graph, props) => ({
+      output: {
+        ...props.output,
+        status: {
+          ...props.output.status,
+          converged: createTransientView(graph, 'long-flag', 'uint32', 2)
+        }
+      }
+    })
+  ],
+  [
+    'overlapping point results',
+    'byte ranges must not overlap',
+    (_graph, props) => ({
+      output: {...props.output, validity: props.output.groundMask}
+    })
+  ],
+  [
+    'wrong surface count',
+    'output.groundSurface must have 6 rows',
+    (_graph, props) => ({
+      output: {...props.output, groundSurface: props.parameters}
+    })
+  ],
+  [
+    'short label output',
+    'output.groundMask must have 6 rows',
+    (_graph, props) => ({
+      output: {...props.output, groundMask: props.output.status.complete}
+    })
+  ],
+  [
+    'short validity output',
+    'output.validity must have 6 rows',
+    (_graph, props) => ({
+      output: {...props.output, validity: props.output.status.complete}
+    })
+  ]
 ];
 
 it.each(refusals)('refuses %s with an ID-prefixed limit', (_caseName, expectedMessage, update) => {
@@ -272,9 +347,9 @@ it.each(refusals)('refuses %s with an ID-prefixed limit', (_caseName, expectedMe
 it('refuses unsupported writable status destinations', () => {
   withClothProps((_graph, props) => {
     const status = {...props.output.status, requiredCount: props.output.status.iterationCount};
-    expect(() => new GPUPointCloudClothGround({...props, output: {...props.output, status}})).toThrow(
-      /^gpu-pointcloud-cloth-ground .*output\.status\.requiredCount/
-    );
+    expect(
+      () => new GPUPointCloudClothGround({...props, output: {...props.output, status}})
+    ).toThrow(/^gpu-pointcloud-cloth-ground .*output\.status\.requiredCount/);
   });
 });
 
@@ -304,7 +379,9 @@ it('accepts end-of-buffer empty rows and still checks their graph membership', (
     const foreignBacking = createTransientView(foreignGraph, 'foreign-positions', 'float32x3', 1);
     const foreignPositions = foreignGraph.createDataView(foreignBacking.buffer, endOfBacking);
     expect(() =>
-      new GPUPointCloudClothGround({...emptyProps, positions: foreignPositions}).getCommandNodes(graph)
+      new GPUPointCloudClothGround({...emptyProps, positions: foreignPositions}).getCommandNodes(
+        graph
+      )
     ).toThrow(/^gpu-pointcloud-cloth-ground views must belong to the target graph/);
   });
 });
@@ -357,7 +434,9 @@ it('snapshots topology and gates sweeps, reduction levels and decisions', () => 
     const firstSweep = getWGSLKernelNodeRecord(graph, `${IDENTIFIER}-round-0-relax`);
     const secondSweep = getWGSLKernelNodeRecord(graph, `${IDENTIFIER}-round-1-relax`);
     const status = getWGSLKernelNodeRecord(graph, `${IDENTIFIER}-publish-status`);
-    expect(scatter?.source).toContain('position.xy - vec2f(readGridParameters(0u),readGridParameters(1u))');
+    expect(scatter?.source).toContain(
+      'position.xy - vec2f(readGridParameters(0u),readGridParameters(1u))'
+    );
     expect(scatter?.bindings.find(binding => binding.name === 'gridParameters')?.view).toBe(
       initialGridParameters
     );
@@ -382,6 +461,8 @@ it('snapshots topology and gates sweeps, reduction levels and decisions', () => 
     const secondSource = secondSweep?.bindings.find(binding => binding.name === 'previousCloth');
     expect(firstDestination?.view).toBeDefined();
     expect(secondSource?.view).toBe(firstDestination?.view);
-    expect(status?.bindings.find(binding => binding.name === 'converged')?.view).toBe(initialConverged);
+    expect(status?.bindings.find(binding => binding.name === 'converged')?.view).toBe(
+      initialConverged
+    );
   });
 });

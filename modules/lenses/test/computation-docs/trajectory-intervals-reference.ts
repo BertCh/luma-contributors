@@ -6,7 +6,10 @@
 export function referenceCrossing() {
   // Track 0 stays away. On the legs of track 1, x(t) is t−14 and 22−t respectively.
   // Track 2 stays at x=0 over [12,24]. Solving |x(t)| <= 2 gives these disjoint intervals.
-  const intervals = [[12, 16], [20, 24]] as const;
+  const intervals = [
+    [12, 16],
+    [20, 24]
+  ] as const;
   const lowerTrackStart = 10;
   const sumLengths = (visits: readonly (readonly [number, number])[]) =>
     visits.reduce((total, [first, last]) => total + (last - first), 0);
@@ -32,10 +35,13 @@ export function referenceOffsetCrossing() {
   // sqrt(1.25² - 0.75²) = 1. The overlap begins at 12, before the first entry at 13.
   return {
     ...referenceCrossing(),
-    intervals: [[13, 15], [21, 23]] as const,
+    intervals: [
+      [13, 15],
+      [21, 23]
+    ] as const,
     minimumDistances: [0.75],
     firstTimes: [13 - 10],
-    durations: [(15 - 13) + (23 - 21)]
+    durations: [15 - 13 + (23 - 21)]
   };
 }
 
@@ -45,14 +51,28 @@ export function referenceRecursions() {
   const summaries = [
     {time: 2, end: 26, visits: [[2, 26]]},
     {time: 26, end: 26, visits: [[2, 26]]},
-    {time: 10, end: 26, visits: [[10, 12], [24, 26]]},
+    {
+      time: 10,
+      end: 26,
+      visits: [
+        [10, 12],
+        [24, 26]
+      ]
+    },
     {time: 18, end: 26, visits: [[16, 20]]},
-    {time: 26, end: 26, visits: [[10, 12], [24, 26]]},
+    {
+      time: 26,
+      end: 26,
+      visits: [
+        [10, 12],
+        [24, 26]
+      ]
+    },
     {time: 12, end: 24, visits: [[12, 24]]},
     {time: 24, end: 24, visits: [[12, 24]]}
   ];
-  const exits = summaries.map(({time, visits}) =>
-    visits.find(([first, last]) => first <= time && time <= last)![1]
+  const exits = summaries.map(
+    ({time, visits}) => visits.find(([first, last]) => first <= time && time <= last)![1]
   );
   return {
     revisits: summaries.map(({visits}) => visits.length - 1),

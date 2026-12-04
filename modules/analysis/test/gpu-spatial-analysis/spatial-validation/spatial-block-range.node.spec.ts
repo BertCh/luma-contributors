@@ -45,8 +45,10 @@ type RangeDesign = Extract<NonNullable<GPUSpatialCrossValidationProps['design']>
 
 function makeViews(graph: GPUCommandGraph) {
   let serial = 0;
-  const view = <Format extends 'uint32' | 'float32' | 'float32x2'>(format: Format, length: number) =>
-    createTransientView(graph, `range-test-${serial++}`, format, length);
+  const view = <Format extends 'uint32' | 'float32' | 'float32x2'>(
+    format: Format,
+    length: number
+  ) => createTransientView(graph, `range-test-${serial++}`, format, length);
   const design = {
     mode: 'knndm',
     candidateMethod: 'continuous-range',
@@ -154,21 +156,27 @@ it('validates range options, packed ports, aliases and status writers during con
         message: 'design.status.complete has no writer'
       },
       {
-        design: {status: {converged: design.status.converged, approximation: design.status.converged}},
+        design: {
+          status: {converged: design.status.converged, approximation: design.status.converged}
+        },
         message:
           'design.status.converged and design.status.approximation logical writable byte ranges must not overlap'
       }
     ];
     for (const refusal of invalid) {
-      expect(() => new GPUSpatialCrossValidation({...props, design: {...design, ...refusal.design}}))
-        .toThrow(`range-test ${refusal.message}`);
+      expect(
+        () => new GPUSpatialCrossValidation({...props, design: {...design, ...refusal.design}})
+      ).toThrow(`range-test ${refusal.message}`);
     }
-    expect(() => new GPUSpatialCrossValidation({...props, positions: view('float32x2', 65)}))
-      .toThrow('range-test design rows must be an integer in [2, 64]');
-    expect(() => new GPUSpatialCrossValidation({...props, foldCount: 5}))
-      .toThrow('range-test foldCount must be an integer in [2, 4]');
-    expect(() => new GPUSpatialCrossValidation({...props, blocks: props.output.folds}))
-      .toThrow('range-test outputs must not share buffers with inputs: folds conflicts with blocks');
+    expect(
+      () => new GPUSpatialCrossValidation({...props, positions: view('float32x2', 65)})
+    ).toThrow('range-test design rows must be an integer in [2, 64]');
+    expect(() => new GPUSpatialCrossValidation({...props, foldCount: 5})).toThrow(
+      'range-test foldCount must be an integer in [2, 4]'
+    );
+    expect(() => new GPUSpatialCrossValidation({...props, blocks: props.output.folds})).toThrow(
+      'range-test outputs must not share buffers with inputs: folds conflicts with blocks'
+    );
   } finally {
     device.destroy();
   }
@@ -203,7 +211,9 @@ it('permits disjoint diagnostics and training slices of one buffer and rejects o
     const shared = view('uint32', 72);
     const diagnostics = graph.createDataView(shared.buffer, {format: 'float32', length: 6});
     const training = graph.createDataView(shared.buffer, {
-      format: 'uint32', length: 8, byteOffset: 256
+      format: 'uint32',
+      length: 8,
+      byteOffset: 256
     });
     const producer = new GPUSpatialCrossValidation({
       ...props,
@@ -212,13 +222,20 @@ it('permits disjoint diagnostics and training slices of one buffer and rejects o
     });
     expect(() => producer.getCommandNodes(graph)).not.toThrow();
     const overlappingTraining = graph.createDataView(shared.buffer, {
-      format: 'uint32', length: 8, byteOffset: 16
+      format: 'uint32',
+      length: 8,
+      byteOffset: 16
     });
-    expect(() => new GPUSpatialCrossValidation({
-      ...props,
-      design: {...design, diagnostics},
-      output: {...props.output, training: overlappingTraining}
-    })).toThrow('range-test training and design.diagnostics logical writable byte ranges must not overlap');
+    expect(
+      () =>
+        new GPUSpatialCrossValidation({
+          ...props,
+          design: {...design, diagnostics},
+          output: {...props.output, training: overlappingTraining}
+        })
+    ).toThrow(
+      'range-test training and design.diagnostics logical writable byte ranges must not overlap'
+    );
   } finally {
     device.destroy();
   }
@@ -269,7 +286,13 @@ it('shares range validation while applying reference-tier shape limits only to t
     foldCount: 2,
     positions: 'positions',
     blocks: 'blocks',
-    output: {folds: 'folds', training: 'training', testing: 'testing', counts: 'counts', status: 'status'},
+    output: {
+      folds: 'folds',
+      training: 'training',
+      testing: 'testing',
+      counts: 'counts',
+      status: 'status'
+    },
     design: {
       mode: 'knndm',
       candidateMethod: 'continuous-range',
@@ -281,17 +304,24 @@ it('shares range validation while applying reference-tier shape limits only to t
   const design = props.design!;
   if (design.mode !== 'knndm') throw new Error('expected kNNDM fixture');
   const manyPredictions = {...props, design: {...design, predictionRowCount: 257}};
-  expect(() => new GPUSpatialCrossValidationOperation(manyPredictions))
-    .toThrow('range-operation design.predictionRowCount must be an integer in [1, 256]');
+  expect(() => new GPUSpatialCrossValidationOperation(manyPredictions)).toThrow(
+    'range-operation design.predictionRowCount must be an integer in [1, 256]'
+  );
   expect(() => new CPUSpatialCrossValidationOperation(manyPredictions)).not.toThrow();
-  expect(() => new GPUSpatialCrossValidationOperation({...props, rowCount: 65}))
-    .toThrow('range-operation design rows must be an integer in [2, 64]');
+  expect(() => new GPUSpatialCrossValidationOperation({...props, rowCount: 65})).toThrow(
+    'range-operation design rows must be an integer in [2, 64]'
+  );
   expect(() => new CPUSpatialCrossValidationOperation({...props, rowCount: 65})).not.toThrow();
-  for (const Operation of [CPUSpatialCrossValidationOperation, GPUSpatialCrossValidationOperation]) {
-    expect(() => new Operation({...props, design: {...design, candidates: 'candidates'}}))
-      .toThrow('range-operation design.candidates and design.candidateCount must be omitted');
-    expect(() => new Operation({...props, design: {...design, rangeSearch: undefined}}))
-      .toThrow('range-operation design.rangeSearch must supply minimumRange and maximumRange');
+  for (const Operation of [
+    CPUSpatialCrossValidationOperation,
+    GPUSpatialCrossValidationOperation
+  ]) {
+    expect(() => new Operation({...props, design: {...design, candidates: 'candidates'}})).toThrow(
+      'range-operation design.candidates and design.candidateCount must be omitted'
+    );
+    expect(() => new Operation({...props, design: {...design, rangeSearch: undefined}})).toThrow(
+      'range-operation design.rangeSearch must supply minimumRange and maximumRange'
+    );
   }
 });
 
@@ -300,12 +330,15 @@ it.each([
   {rowCount: 4, predictionCount: 257, expectedCounts: [2, 2, 0, 2, 2, 0]}
 ])('computes a CPU design with $rowCount sample rows and $predictionCount predictions', fixture => {
   const {rowCount, predictionCount, expectedCounts} = fixture;
-  const positions = Float32Array.from(
-    {length: 2 * rowCount},
-    (_, index) => (index % 2 === 0 ? index / 2 : 0)
+  const positions = Float32Array.from({length: 2 * rowCount}, (_, index) =>
+    index % 2 === 0 ? index / 2 : 0
   );
   const result = computeSpatialCrossValidationOnCPU(
-    {positions, blocks: new Uint32Array(rowCount), predictionPositions: new Float32Array(predictionCount * 2)},
+    {
+      positions,
+      blocks: new Uint32Array(rowCount),
+      predictionPositions: new Float32Array(predictionCount * 2)
+    },
     {
       foldCount: 2,
       design: {mode: 'knndm', candidateMethod: 'continuous-range', rangeSearch: RANGE_SEARCH}
@@ -337,8 +370,9 @@ it.each(RANGE_FIXTURES)('$name', fixture => {
   }
   const diagnostics = result.diagnostics!;
   expect(Array.from(diagnostics)).toEqual(fixture.diagnostics.map(Math.fround));
-  expect(RANGE_SEARCH_STATUS_FIELDS.map(field => result.searchStatus![field][0]))
-    .toEqual(fixture.searchStatus);
+  expect(RANGE_SEARCH_STATUS_FIELDS.map(field => result.searchStatus![field][0])).toEqual(
+    fixture.searchStatus
+  );
   const [statistic, pValue] = getReferenceRangeKS(fixture.positions, fixture.predictions);
   expect(diagnostics[4]).toBe(Math.fround(statistic));
   expect(diagnostics[5]).toBe(Math.fround(pValue));
@@ -350,7 +384,11 @@ it.each(RANGE_FIXTURES)('$name', fixture => {
 });
 
 it('uses the tied one-sided permutation tail to gate deterministic balanced random folds', () => {
-  const input = {positions: RANGE_POSITIONS, blocks: RANGE_BLOCKS, predictionPositions: TIED_PREDICTIONS};
+  const input = {
+    positions: RANGE_POSITIONS,
+    blocks: RANGE_BLOCKS,
+    predictionPositions: TIED_PREDICTIONS
+  };
   const seed = 0xffffffff;
   const options = {
     foldCount: 2,
@@ -368,7 +406,9 @@ it('uses the tied one-sided permutation tail to gate deterministic balanced rand
   expect([statistic, pValue]).toEqual([0.25, 0.5]);
   const objective = getReferenceRangeObjective(RANGE_POSITIONS, TIED_PREDICTIONS, result.folds);
   expect(Array.from(result.diagnostics!)).toEqual([0, 0, objective, NaN, statistic, pValue]);
-  expect(RANGE_SEARCH_STATUS_FIELDS.map(field => result.searchStatus![field][0])).toEqual([0, 1, 0, 0]);
+  expect(RANGE_SEARCH_STATUS_FIELDS.map(field => result.searchStatus![field][0])).toEqual([
+    0, 1, 0, 0
+  ]);
   expect(Array.from(input.blocks)).toEqual([99, 99, 7, MISSING_RANGE_FOLD]);
 });
 

@@ -33,11 +33,19 @@ export const REDCAP_FIRST_ORDER_MAXIMUM_SLOTS = 0x3fffffff;
 /** Covers the MST's bounded Borůvka graph, three GPU scans, the Euler tour and the scorer at their caps. */
 export const REDCAP_FIRST_ORDER_COMMAND_NODE_ALLOWANCE = 1024;
 
-function read(name: string, view: GraphDataView, type: WGSLKernelBinding['type'] = 'u32'): WGSLKernelBinding {
+function read(
+  name: string,
+  view: GraphDataView,
+  type: WGSLKernelBinding['type'] = 'u32'
+): WGSLKernelBinding {
   return {name, view, type, access: 'read'};
 }
 
-function write(name: string, view: GraphDataView, type: WGSLKernelBinding['type'] = 'u32'): WGSLKernelBinding {
+function write(
+  name: string,
+  view: GraphDataView,
+  type: WGSLKernelBinding['type'] = 'u32'
+): WGSLKernelBinding {
   return {name, view, type, access: 'read_write'};
 }
 
@@ -92,13 +100,15 @@ const COLUMNS: u32 = ${columnCount}u;
 const SLOT_CAPACITY: u32 = ${slotCapacity}u;
 ${REGIONALIZATION_NONE_WGSL}`;
   const add = (name: string, kernel: Omit<WGSLKernelProps<Parameters>, 'id' | 'operation'>) => {
-    nodes.push(createWGSLKernelNode(graph, {
-      ...kernel,
-      id: `${id}-${name}`,
-      operation: REDCAP_SSD_ID,
-      variant: name,
-      declarations: `${declared}\n${kernel.declarations ?? ''}`
-    }));
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        ...kernel,
+        id: `${id}-${name}`,
+        operation: REDCAP_SSD_ID,
+        variant: name,
+        declarations: `${declared}\n${kernel.declarations ?? ''}`
+      })
+    );
   };
   const scan = (name: string, input: GraphDataView<'uint32'>, output: GraphDataView<'uint32'>) => {
     nodes.push(...new GPUScan({id: `${id}-${name}`, input, output}).getCommandNodes(graph));
@@ -111,7 +121,8 @@ ${REGIONALIZATION_NONE_WGSL}`;
   add('initialize', {
     invocationCount: 1,
     bindings: [
-      write('incomplete', incomplete), write('unresolved', unresolvedLinks),
+      write('incomplete', incomplete),
+      write('unresolved', unresolvedLinks),
       ...(source.view ? [read('loss', source.view)] : [])
     ],
     body: `incomplete[incompleteOffset] = ${source.view ? 'loss[lossOffset]' : '0u'};
@@ -175,8 +186,12 @@ ${REGIONALIZATION_NONE_WGSL}`;
   add('classify-arcs', {
     invocationCount: slotCapacity + 1,
     bindings: [
-      offsets, neighbors, read('twins', twins), read('treeFlags', treeFlags),
-      read('metric', metric, 'f32'), write('live', live),
+      offsets,
+      neighbors,
+      read('twins', twins),
+      read('treeFlags', treeFlags),
+      read('metric', metric, 'f32'),
+      write('live', live),
       write('unresolved', unresolvedLinks, 'atomic<u32>')
     ],
     declarations: IS_FINITE_VALUE_WGSL,
@@ -214,8 +229,13 @@ ${REGIONALIZATION_NONE_WGSL}`;
   add('record-arcs', {
     invocationCount: slotCapacity,
     bindings: [
-      offsets, neighbors, read('twins', twins), read('live', live), read('prefix', slotPrefix),
-      read('components', components), write('arcs', arcInfo)
+      offsets,
+      neighbors,
+      read('twins', twins),
+      read('live', live),
+      read('prefix', slotPrefix),
+      read('components', components),
+      write('arcs', arcInfo)
     ],
     body: /* wgsl */ `
   if (live[liveOffset + index] == 0u) { return; }
@@ -232,8 +252,11 @@ ${REGIONALIZATION_NONE_WGSL}`;
   add('link-tour', {
     invocationCount: arcCapacity,
     bindings: [
-      offsets, read('arcs', arcInfo), read('prefix', slotPrefix),
-      write('nextArc', pointers[0]), write('distance', distances[0])
+      offsets,
+      read('arcs', arcInfo),
+      read('prefix', slotPrefix),
+      write('nextArc', pointers[0]),
+      write('distance', distances[0])
     ],
     body: /* wgsl */ `
   let address = arcsOffset + 4u * index;
@@ -265,7 +288,10 @@ ${REGIONALIZATION_NONE_WGSL}`;
   add('size-components', {
     invocationCount: rowCount,
     bindings: [
-      offsets, read('prefix', slotPrefix), read('components', components), ranked,
+      offsets,
+      read('prefix', slotPrefix),
+      read('components', components),
+      ranked,
       write('sizes', componentSizes)
     ],
     body: /* wgsl */ `
@@ -285,8 +311,10 @@ ${REGIONALIZATION_NONE_WGSL}`;
   add('record-roots', {
     invocationCount: rowCount,
     bindings: [
-      read('sizes', componentSizes), read('starts', componentStarts),
-      write('records', rowTour), write('flags', eventFlags)
+      read('sizes', componentSizes),
+      read('starts', componentStarts),
+      write('records', rowTour),
+      write('flags', eventFlags)
     ],
     body: /* wgsl */ `
   let size = sizes[sizesOffset + index];
@@ -301,8 +329,12 @@ ${REGIONALIZATION_NONE_WGSL}`;
   add('record-descendants', {
     invocationCount: arcCapacity,
     bindings: [
-      read('arcs', arcInfo), read('components', components), read('starts', componentStarts),
-      ranked, write('records', rowTour), write('flags', eventFlags)
+      read('arcs', arcInfo),
+      read('components', components),
+      read('starts', componentStarts),
+      ranked,
+      write('records', rowTour),
+      write('flags', eventFlags)
     ],
     body: /* wgsl */ `
   let address = arcsOffset + 4u * index;
@@ -326,8 +358,11 @@ ${REGIONALIZATION_NONE_WGSL}`;
   add('publish-preorder', {
     invocationCount: rowCount,
     bindings: [
-      read('records', rowTour), read('prefix', eventPrefix),
-      write('order', rowOrder), write('parents', parentPositions), write('ends', subtreeEnds)
+      read('records', rowTour),
+      read('prefix', eventPrefix),
+      write('order', rowOrder),
+      write('parents', parentPositions),
+      write('ends', subtreeEnds)
     ],
     body: /* wgsl */ `
   let address = recordsOffset + 3u * index;

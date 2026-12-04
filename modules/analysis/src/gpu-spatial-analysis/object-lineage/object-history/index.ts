@@ -8,3 +8,5 @@ export type {
   GPUObjectLineageChangeProps
 } from './gpu-object-lineage-change';
 export {GPU_OBJECT_LINEAGE_OBSERVATION} from './object-history-parameters';
+export {getGPUObjectLineageChangeParameterValues} from './object-history-parameters';
+export type {GPUObjectLineageChangeSettings} from './object-history-parameters';

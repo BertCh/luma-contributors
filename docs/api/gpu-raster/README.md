@@ -83,6 +83,8 @@ values usually belong in a renderer or shader module instead.
 
 - [GPURasterTileReprojection](./tile-reprojection.md)
 
+- [Stream raster and overview tiles](./remote-sensing.md#gpurasterexporttiles)
+
 - [Label surface nets](./label-surface-nets.md)
 
 - [Raster operation recordings](./expansion-lenses.md)
@@ -108,6 +110,8 @@ values usually belong in a renderer or shader module instead.
 - [Embedding raster codecs](./raster-embedding-codecs.md)
 
 - [Embedding rasters](./raster-embeddings.md)
+
+- [Spatially blocked raster training samples](./training-samples.md)
 
 - [Raster neural fields](./neural-field.md)
 
@@ -152,7 +156,11 @@ values usually belong in a renderer or shader module instead.
 
 - [Acoustic wave propagation](./acoustic-wave-field.md)
 
+- [Wave refraction](./wave-refraction.md)
+
 - [Spectral raster Poisson solve](./spectral-poisson.md)
+
+- [Terrain wind projection](./terrain-wind.md)
 
 - [View-factor radiosity](./view-factor-radiosity.md)
 

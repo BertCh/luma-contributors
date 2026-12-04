@@ -60,7 +60,10 @@ function createFrontierGraph(device: Device, scene: FrontierScene, options: Opti
   const write = (destination: GraphDataView<'uint32'>, values: Uint32Array) => {
     if (values.length > 0) buffers.get(destination)!.write(values, destination.byteOffset);
   };
-  const read = async (source: GraphDataView<'uint32'>, length = source.length): Promise<number[]> => {
+  const read = async (
+    source: GraphDataView<'uint32'>,
+    length = source.length
+  ): Promise<number[]> => {
     if (length === 0) return [];
     const start = source.byteOffset / WORD_BYTES;
     const storage = await readUint32(buffers.get(source)!, start + length);
@@ -278,7 +281,12 @@ it('replays masks and source IDs in packed subviews and preserves destination ca
 it('changes and disables native nodata through the same compiled graph', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  const scene: FrontierScene = {width: 2, height: 1, occupancy: Uint32Array.of(0, 9), noDataValue: 9};
+  const scene: FrontierScene = {
+    width: 2,
+    height: 1,
+    occupancy: Uint32Array.of(0, 9),
+    noDataValue: 9
+  };
   const options = {connectivity: 4 as const, capacity: 2, parameterizedNoData: true};
   const fixture = createFrontierGraph(device, scene, options);
   try {

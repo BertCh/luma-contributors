@@ -47,7 +47,7 @@ import {
 
 /**
  * Caller-owned row-major raster bands. Bindings must be disjoint and separate from input buffers.
- * Only the width × height prefix of each band is written.
+ * Only the width × height prefix of each band is written. Optional cellRows uses point row order.
  */
 export type GPUPointCloudRasterizeOutput = {
   /** Exact number of admitted points. Empty cells contain zero. */
@@ -61,6 +61,8 @@ export type GPUPointCloudRasterizeOutput = {
   idw: GraphDataView<'float32'>;
   /** One for cells with support, zero for empty cells. Shared by all six bands. */
   validity: GraphDataView<'uint32'>;
+  /** Bin mode only. One cell row per input point, or 0xffffffff when the point is excluded. */
+  cellRows?: GraphDataView<'uint32'>;
   /** Optional one-row certificate that the packed settings were usable and all admitted rows were processed. */
   status?: Pick<GPUCompletenessStatusPort, 'complete'>;
 };
@@ -164,6 +166,7 @@ export class GPUPointCloudRasterize implements GPUCommandNodeProducer {
       'standardDeviation',
       'idw',
       'validity',
+      'cellRows',
       'status'
     ]);
     validateRequirement(id, outputFields.status !== null, 'output.status must be a record');
@@ -239,6 +242,11 @@ export class GPUPointCloudRasterize implements GPUCommandNodeProducer {
         `output.${name} must have at least ${cellCount} rows`
       );
     }
+    if (output.cellRows !== undefined) {
+      validateRequirement(id, props.mode === 'bin', "output.cellRows requires mode 'bin'");
+      validateSinglePackedView(output.cellRows, ['uint32'], validationIdentity, 'output.cellRows');
+      validateViewLength(id, 'output.cellRows', output.cellRows, props.positions.length);
+    }
     if (output.status?.complete !== undefined) {
       validateSinglePackedView(
         output.status.complete,
@@ -270,7 +278,11 @@ export class GPUPointCloudRasterize implements GPUCommandNodeProducer {
       ...Object.values(inputs),
       ...Object.values(outputs)
     ]);
-    validateGraphChunkBindingRanges(graph, this.id, {...inputs, ...outputs});
+    validateGraphChunkBindingRanges(graph, this.id, {
+      ...inputs,
+      ...outputs,
+      'output.cellRows': positions.length ? output.cellRows : undefined
+    });
     const cellCount = grid.width * grid.height;
     validatePointCloudScratchBindings(graph, this.id, {
       'cell population': cellCount * 4 * POINT_CLOUD_RASTERIZE_POPULATION_WORD_COUNT,
@@ -305,6 +317,7 @@ export class GPUPointCloudRasterize implements GPUCommandNodeProducer {
       'output.standardDeviation': output.standardDeviation,
       'output.idw': output.idw,
       'output.validity': output.validity,
+      'output.cellRows': output.cellRows,
       'output.status.complete': output.status?.complete
     };
   }

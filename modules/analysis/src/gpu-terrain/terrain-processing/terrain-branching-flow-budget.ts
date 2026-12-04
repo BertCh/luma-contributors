@@ -15,7 +15,10 @@ export function getTerrainBranchingFlowCommandNodeCount(
   validity = false
 ): number {
   return (
-    6 + Number(validity) + maximumIterations + Math.ceil(maximumIterations / ITERATION_GATE_INTERVAL)
+    6 +
+    Number(validity) +
+    maximumIterations +
+    Math.ceil(maximumIterations / ITERATION_GATE_INTERVAL)
   );
 }
 

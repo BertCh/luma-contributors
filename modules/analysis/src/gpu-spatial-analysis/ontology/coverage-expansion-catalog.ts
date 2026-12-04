@@ -323,6 +323,7 @@ type CoverageOperatorOverride = Pick<
     >
   > & {
     tests: string;
+    additionalTests?: GPUSpatialAnalysisOperator['evidence']['additionalTests'];
     documentation: string;
     contract: string;
     evidence: 'partial';
@@ -541,8 +542,9 @@ const COVERAGE_STATUS_OVERRIDES: Readonly<Record<string, Partial<CoverageOperato
     readback: 'none',
     status: ['candidateOverflow', 'complete', 'converged', 'iterationLimitReached'],
     summary:
-      'Predicts latent point means from one indexed spherical covariance solve with a supplied mean and a recomputed squared residual.',
-    tests: `${TEST_ROOT}/spatial-interpolation/global-kriging/global-kriging.spec.ts`
+      'Predicts latent point values with indexed spherical covariance and a supplied or fitted constant mean. Ordinary mode audits both solves and the assembled constrained fit.',
+    tests: `${TEST_ROOT}/spatial-interpolation/global-kriging/global-kriging.spec.ts`,
+    additionalTests: [`${TEST_ROOT}/spatial-interpolation/global-kriging/ordinary-kriging.spec.ts`]
   },
   GPUSpatialBalancedSample: {
     summary:
@@ -604,7 +606,7 @@ const COVERAGE_STATUS_OVERRIDES: Readonly<Record<string, Partial<CoverageOperato
       'inputIncomplete'
     ],
     summary:
-      'Attaches original empty CSR rows to the nearest usable representative by planar or great-circle distance. The optional count is the emitted link count. The requiredCount and overflow fields describe final capacity. The candidateOverflow field forwards input loss flags and detects input requiredCount above the terminal CSR offset, even when the count is supplied alone. The uncertainCount field counts grid queries resolved by fallback and is zero on scan. When an input certificate is supplied, outputWeights.status.complete requires a positive certificate and both loss flags clear. Optional output.status.inputIncomplete flags a zero input certificate.'
+      'Attaches original empty CSR rows to the nearest usable representative by planar or great-circle distance. Optional output.addedDistances publishes CSR-aligned lengths for added links and NaN for copied links. The optional count is the emitted link count. The requiredCount and overflow fields describe final capacity. The candidateOverflow field forwards input loss flags and detects input requiredCount above the terminal CSR offset, even when the count is supplied alone. The uncertainCount field counts grid queries resolved by fallback and is zero on scan. When an input certificate is supplied, outputWeights.status.complete requires a positive certificate and both loss flags clear. Optional output.status.inputIncomplete flags a zero input certificate.'
   },
   // Optional one-row destinations under `output.ports.status`.
   GPUOPTICS: {

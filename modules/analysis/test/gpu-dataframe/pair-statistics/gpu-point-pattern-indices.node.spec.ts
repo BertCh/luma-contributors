@@ -173,13 +173,10 @@ it('GPUPointPatternIndices validates its inputs and outputs', () => {
   expectThrows(() => ({quadratGrid: [2, 2]}), /quadratGrid needs/);
   expectThrows(graph => ({parameters: view(graph, 'float32', 4)}), /parameters/);
   expectThrows(graph => ({mask: view(graph, 'uint32', 9)}), /mask length/);
-  expectThrows(
-    graph => {
-      const shared = view(graph, 'float32', 10);
-      return {parameters: shared, output: {nearestNeighborDistances: shared}};
-    },
-    /^point-pattern-indices outputs must not share buffers with inputs: nearestNeighborDistances conflicts with parameters$/
-  );
+  expectThrows(graph => {
+    const shared = view(graph, 'float32', 10);
+    return {parameters: shared, output: {nearestNeighborDistances: shared}};
+  }, /^point-pattern-indices outputs must not share buffers with inputs: nearestNeighborDistances conflicts with parameters$/);
 });
 
 it('GPUPointPatternIndices builds only the nodes of the requested parts', () => {
@@ -637,7 +634,13 @@ it('rectangle WGSL pins the corrected cell hint and exact quadrat comparisons', 
   );
   for (const [id, hash] of Object.entries(expected)) {
     const source = sources.find(kernel => kernel.id === id)!.source;
-    expect(createHash('sha256').update(source).digest('hex'), id).toBe(hash);
+    // The shared finite predicate factors the same exponent mask into a word-taking helper.
+    // Fold those exact declarations back together before comparing to the original pin.
+    const normalized = source.replace(
+      '\nfn isFiniteValueBits(bits: u32) -> bool { return (bits & 0x7f800000u) != 0x7f800000u; }\n\nfn isFiniteValue(value: f32) -> bool { return isFiniteValueBits(bitcast<u32>(value)); }',
+      'fn isFiniteValue(value: f32) -> bool { return (bitcast<u32>(value) & 0x7f800000u) != 0x7f800000u; }'
+    );
+    expect(createHash('sha256').update(normalized).digest('hex'), id).toBe(hash);
   }
   device.destroy();
 });

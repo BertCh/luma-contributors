@@ -337,9 +337,9 @@ fn getValueExponent(cell: u32) -> i32 {
 `;
 
 /** Scatter uses the inverse affine to visit only output cells in a bounded pixel neighbourhood. */
-function getScatterBody(props: RasterizeKernelProps): string {
+function getScatterBody(props: RasterizeKernelProps, publishCellRows = false): string {
   return /* wgsl */ `
-if (!hasRasterizeSettings()) { return; }
+${publishCellRows ? 'cellRows[cellRowsOffset + index] = NO_ROW;\n' : ''}if (!hasRasterizeSettings()) { return; }
 ${props.mask ? 'if (mask[maskOffset + index] == 0u) { return; }' : ''}
 let positionBase = positionsOffset + 3u * index;
 let point = vec2f(positions[positionBase], positions[positionBase + 1u]);
@@ -357,7 +357,13 @@ let corner = pixel + vec2f(0.5 - CENTRE_SHIFT);
 if (any(corner < vec2f(-1.0)) || any(corner >= dimensions + vec2f(1.0))) { return; }
 let location = getRasterBin(point, corner);
 if (any(location < vec2i(0)) || any(vec2u(location) >= vec2u(GRID_WIDTH, GRID_HEIGHT))) { return; }
-addObservation(u32(location.y) * GRID_WIDTH + u32(location.x), index, value, 0.0);`
+${
+  publishCellRows
+    ? `let cellRow = u32(location.y) * GRID_WIDTH + u32(location.x);
+cellRows[cellRowsOffset + index] = cellRow;
+addObservation(cellRow, index, value, 0.0);`
+    : 'addObservation(u32(location.y) * GRID_WIDTH + u32(location.x), index, value, 0.0);'
+}`
     : `let radius = readSetting(0u);
 let reach = getRadiusReach(radius);
 let centred = pixel - vec2f(CENTRE_SHIFT);
@@ -530,7 +536,11 @@ ${mode === 'bin' ? RASTER_BIN_WGSL : RASTER_RADIUS_WGSL}
       createWGSLKernelNode(graph, {
         id: `${id}-population`,
         operation: 'pointcloud-rasterize',
-        bindings: [...pointBindings, binding('population', population, 'atomic')],
+        bindings: [
+          ...pointBindings,
+          binding('population', population, 'atomic'),
+          ...(output.cellRows ? [binding('cellRows', output.cellRows, 'read_write')] : [])
+        ],
         invocationCount: positions.length,
         declarations: /* wgsl */ `
 ${scatterDeclarations}
@@ -547,7 +557,7 @@ fn addObservation(cell: u32, rowIndex: u32, value: f32, distance: f32) {
   }
 }
 `,
-        body: scatterBody
+        body: output.cellRows ? getScatterBody(props, true) : scatterBody
       }),
       createWGSLKernelNode(graph, {
         id: `${id}-sums`,

@@ -79,8 +79,14 @@ function createFixture(
       );
     origins.buffer.write(new Float32Array(next.flatMap(ray => toScene(ray.start))), offset);
     endpoints.buffer.write(new Float32Array(next.flatMap(ray => toScene(ray.endpoint))), offset);
-    hits?.buffer.write(Uint32Array.from(next, ray => (ray.hit === false ? 0 : 7)), offset);
-    mask?.buffer.write(Uint32Array.from(next, ray => ray.mask ?? 5), offset);
+    hits?.buffer.write(
+      Uint32Array.from(next, ray => (ray.hit === false ? 0 : 7)),
+      offset
+    );
+    mask?.buffer.write(
+      Uint32Array.from(next, ray => ray.mask ?? 5),
+      offset
+    );
   }
   writeRays(rays);
   const cellCount = dimensions[0] * dimensions[1] * dimensions[2];
@@ -91,11 +97,17 @@ function createFixture(
   const complete = allocate('complete', 'uint32', 1);
   const frontierColumns = new Map<GraphDataView<'uint32'>, Buffer>();
   let frontierColumnIndex = 0;
-  const frontierOutput = expectedFrontiers && createFrontierTestOutput(length => {
-    const {view, buffer} = allocate(`frontier-${frontierColumnIndex++}`, 'uint32', length);
-    frontierColumns.set(view, buffer);
-    return view;
-  }, cellCount, cellCount);
+  const frontierOutput =
+    expectedFrontiers &&
+    createFrontierTestOutput(
+      length => {
+        const {view, buffer} = allocate(`frontier-${frontierColumnIndex++}`, 'uint32', length);
+        frontierColumns.set(view, buffer);
+        return view;
+      },
+      cellCount,
+      cellCount
+    );
   logOdds.buffer.write(
     initialState
       ? new Int32Array(initialState.logOdds)
@@ -121,8 +133,11 @@ function createFixture(
   let compiled: ReturnType<typeof graph.compile> | undefined;
   async function readWords(buffer: Buffer, signed: boolean): Promise<number[]> {
     const bytes = await buffer.readAsync();
-    const Words = signed ? Int32Array : Uint32Array;
-    const words = new Words(bytes.buffer, bytes.byteOffset + offset, (bytes.byteLength - offset) / 4);
+    const byteOffset = bytes.byteOffset + offset;
+    const length = (bytes.byteLength - offset) / 4;
+    const words = signed
+      ? new Int32Array(bytes.buffer, byteOffset, length)
+      : new Uint32Array(bytes.buffer, byteOffset, length);
     expect(new Uint32Array(bytes.buffer, bytes.byteOffset, 1)[0]).toBe(0xdeadbeef);
     return Array.from(words);
   }
@@ -153,17 +168,19 @@ function createFixture(
           })
         );
         if (frontierOutput) {
-          graph.add(new GPURasterOccupancyFrontiers({
-            grid: frontierGrid(dimensions[0], dimensions[1]),
-            input: {
-              id: 'fused-log-odds',
-              format: 'sint32',
-              storage: {kind: 'buffer', values: logOdds.view},
-              validity: validity.view
-            },
-            connectivity: 4,
-            output: frontierOutput
-          }));
+          graph.add(
+            new GPURasterOccupancyFrontiers({
+              grid: frontierGrid(dimensions[0], dimensions[1]),
+              input: {
+                id: 'fused-log-odds',
+                format: 'sint32',
+                storage: {kind: 'buffer', values: logOdds.view},
+                validity: validity.view
+              },
+              connectivity: 4,
+              output: frontierOutput
+            })
+          );
         }
         compiled = graph.compile();
       }
@@ -176,8 +193,9 @@ function createFixture(
         Number(badParameters === 0 && expected.invalidCount === 0)
       ]);
       if (frontierOutput) {
-        expect(await readWords(frontierColumns.get(frontierOutput.validity)!, false))
-          .toEqual(expectedFrontiers);
+        expect(await readWords(frontierColumns.get(frontierOutput.validity)!, false)).toEqual(
+          expectedFrontiers
+        );
       }
     },
     destroy() {
@@ -195,10 +213,16 @@ it('feeds signed occupancy and validity directly into frontier extraction in the
   const dimensions = [4, 1, 1] as const;
   const rays: LatticeRay[] = [{start: [1, 1, 1], endpoint: [3, 1, 1], hit: false}];
   const initialState = {logOdds: [0, 0, 0, 0], validity: [0, 0, 1, 0], invalidCount: 0};
-  const fixture = createFixture(device, dimensions, rays, {origin: [0, 0, 0], voxelSize: 1}, {
-    initialState,
-    expectedFrontiers: [1, 0, 0, 0]
-  });
+  const fixture = createFixture(
+    device,
+    dimensions,
+    rays,
+    {origin: [0, 0, 0], voxelSize: 1},
+    {
+      initialState,
+      expectedFrontiers: [1, 0, 0, 0]
+    }
+  );
   try {
     await fixture.expectFrame(fuseOccupancyOnLattice(dimensions, rays, initialState));
   } finally {
@@ -277,15 +301,15 @@ it('retains sub-ULP grid planes and exact crossing ties in a translated scene', 
     {start: [0, 0, 2], endpoint: [16, 16, 2]},
     {start: [16, 16, 2], endpoint: [0, 0, 2]}
   ];
-  const fixture = createFixture(
-    device,
-    dimensions,
-    rays,
-    {origin: [16777216, 16777216, 0], voxelSize: 0.5}
-  );
+  const fixture = createFixture(device, dimensions, rays, {
+    origin: [16777216, 16777216, 0],
+    voxelSize: 0.5
+  });
   try {
     const expected = fuseOccupancyOnLattice(dimensions, rays);
-    expect(expected.validity.flatMap((valid, index) => (valid ? [index] : []))).toEqual([0, 5, 10, 15]);
+    expect(expected.validity.flatMap((valid, index) => (valid ? [index] : []))).toEqual([
+      0, 5, 10, 15
+    ]);
     expect(expected.logOdds.filter(Boolean)).toEqual([512, -1024, -1024, -1024]);
     await fixture.expectFrame(expected);
   } finally {
@@ -303,9 +327,15 @@ it('replays accumulation with saturation, opposing evidence, masks, and live set
   const masked = {...miss, start: [NaN, 0, 0], mask: 0} as const;
   const first = [hit, hit, hit, hit];
   const settings = {freeUnits: 512, occupiedUnits: 1024, maximumUnits: 1024};
-  const fixture = createFixture(device, dimensions, first, {origin: [0, 0, 0], voxelSize: 1}, {
-    settings: {maximumLogOdds: 1}
-  });
+  const fixture = createFixture(
+    device,
+    dimensions,
+    first,
+    {origin: [0, 0, 0], voxelSize: 1},
+    {
+      settings: {maximumLogOdds: 1}
+    }
+  );
   try {
     let expected = fuseOccupancyOnLattice(dimensions, first, undefined, settings);
     expect(expected.logOdds).toEqual([-1024, -1024, 1024, 0]);
@@ -333,7 +363,10 @@ it('replays accumulation with saturation, opposing evidence, masks, and live set
       getGPUVolumeOccupancyFusionParameterValues({freeLogOdds: -0.25, maximumLogOdds: 1})
     );
     fixture.writeRays(cancellation);
-    expected = fuseOccupancyOnLattice(dimensions, cancellation, expected, {...settings, freeUnits: 256});
+    expected = fuseOccupancyOnLattice(dimensions, cancellation, expected, {
+      ...settings,
+      freeUnits: 256
+    });
     expect(expected.logOdds).toEqual([-1024, -1024, -256, 0]);
     await fixture.expectFrame(expected);
   } finally {
@@ -347,10 +380,16 @@ it('bounds an imported observed prior before applying free evidence', async () =
   const dimensions = [1, 1, 1] as const;
   const rays = [{start: [1, 1, 1], endpoint: [3, 1, 1], hit: false}] as const;
   const initialState = {logOdds: [33792], validity: [1], invalidCount: 0};
-  const fixture = createFixture(device, dimensions, rays, {origin: [0, 0, 0], voxelSize: 1}, {
-    initialState,
-    settings: {maximumLogOdds: 32}
-  });
+  const fixture = createFixture(
+    device,
+    dimensions,
+    rays,
+    {origin: [0, 0, 0], voxelSize: 1},
+    {
+      initialState,
+      settings: {maximumLogOdds: 32}
+    }
+  );
   try {
     const expected = {logOdds: [32256], validity: [1], invalidCount: 0};
     expect(
@@ -371,10 +410,16 @@ it('reports invalid placement without resetting state and clears an empty valid 
   requireTestDevice(device);
   const dimensions = [2, 1, 1] as const;
   const initialState = {logOdds: [999, 999], validity: [1, 0], invalidCount: 0};
-  const fixture = createFixture(device, dimensions, [], {origin: [0, 0, 0], voxelSize: 1}, {
-    reset: true,
-    initialState
-  });
+  const fixture = createFixture(
+    device,
+    dimensions,
+    [],
+    {origin: [0, 0, 0], voxelSize: 1},
+    {
+      reset: true,
+      initialState
+    }
+  );
   try {
     fixture.gridParameters.write(new Float32Array([0, 0, 0, 0]));
     await fixture.expectFrame(initialState, 1);

@@ -13,7 +13,18 @@ export function getCoreDefaultBuffer(buffer: Buffer | DynamicBuffer): Buffer {
   return 'buffer' in buffer ? buffer.buffer : buffer;
 }
 
-/** Identifies imported storage by its physical buffer and transient storage by its graph handle. */
+/** Identifies a default core wrapper or a graph handle. */
 export function getGraphViewBufferIdentity(view: GraphDataView): Buffer | GraphDataView['buffer'] {
   return view.buffer.defaultBuffer ? getCoreDefaultBuffer(view.buffer.defaultBuffer) : view.buffer;
+}
+
+/** Identifies storage as graph encoding does, including multiple wrappers over a native buffer. @internal */
+export function getGraphViewPhysicalBufferIdentity(view: GraphDataView): object {
+  const {defaultBuffer} = view.buffer;
+  if (!defaultBuffer) return view.buffer;
+  const buffer = getCoreDefaultBuffer(defaultBuffer);
+  const {handle} = buffer;
+  return (typeof handle === 'object' && handle !== null) || typeof handle === 'function'
+    ? handle
+    : buffer;
 }

@@ -34,7 +34,7 @@ export function computeEarthSimulatorReference() {
   const slope = Math.hypot(1 / 8, 1 / 4);
   // Each column and row pair has one interior face and one wall, so halve the face fluxes.
   const unitDischarge = Math.hypot(columnWater, rowWater) / (2 * timeStep);
-  const capacity = 0.5 * unitDischarge * slope / Math.hypot(1, slope);
+  const capacity = (0.5 * unitDischarge * slope) / Math.hypot(1, slope);
   const initialElevation = [3 / 8, 1 / 4, 1 / 8, 0];
   // Both relaxation rates are 1/s. None of these four exchanges hits the 0.01 m cap.
   const elevation = initialElevation.map((bed, index) =>

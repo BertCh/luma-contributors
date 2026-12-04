@@ -16,6 +16,7 @@ export {
   CPUResistanceConnectivityOperation,
   computePairwiseResistanceOnCPU,
   computeResistanceConnectivityOnCPU,
+  computeResistanceCellCurrentsOnCPU,
   PAIRWISE_RESISTANCE_MAXIMUM_FOCAL_COUNT,
   PAIRWISE_RESISTANCE_MAXIMUM_ITERATION_WORK
 } from './resistance-solves/index';

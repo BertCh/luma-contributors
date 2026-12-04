@@ -7,6 +7,14 @@ import type {KernelAuditRejection} from './kernel-audit-rejection-type';
 /** Expected declaration refusals of the line, buffer, clearance and triangulation geometry cases. */
 export const GEOMETRY_LINES_REJECTIONS: readonly KernelAuditRejection[] = [
   {
+    exportName: 'addShorelineChangeRecipe',
+    name: 'baseline BVH leaf capacity is not a power of two',
+    kind: 'binding',
+    limit: 1,
+    rejects:
+      /^Error: shoreline-change baselineLeafCapacity must be a power of two in \[1, 2147483648\]$/
+  },
+  {
     exportName: 'GPULineDensity',
     name: 'grid above the maximum',
     kind: 'dispatch',

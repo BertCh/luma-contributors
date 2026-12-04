@@ -56,11 +56,14 @@ export type KeplerResidentDatasetOptions = {
    * serves native time filters from them. The schema column stays for display and SQL.
    */
   timeColumns?: Readonly<Record<string, PreparedArrowAnalyticsTable['timeColumns'][string]>>;
+  /** Prepared durations and intervals aligned to the scalar batches, with distinct column names. */
+  timeSpanColumns?: PreparedArrowAnalyticsTable['timeSpanColumns'];
   /** Rows per lazy readback page. Defaults to DEFAULT_KEPLER_RESIDENT_PAGE_ROWS. */
   pageRows?: number;
   request: KeplerDatasetRequest;
-  /** Must cover estimateKeplerResidentRowCacheByteLength(); consumed during registration. */
+  /** Covers the lazy row cache and any retained time words. Consumed during registration. */
   cpuReservation: KeplerMemoryReservation;
+  /** Covers the scalar buffers and any timestamp and time span uploads. */
   gpuReservation: KeplerMemoryReservation;
   /** Owns dedicated output buffers, not borrowed source chunks. Called only on dataset disposal. */
   destroy(): void;
@@ -357,7 +360,8 @@ export class KeplerResidentRows {
 export function makeResidentPreparedTable(
   rows: KeplerResidentRows,
   schema: readonly KeplerResidentColumnSchema[],
-  timeColumns: PreparedArrowAnalyticsTable['timeColumns'] = {}
+  timeColumns: PreparedArrowAnalyticsTable['timeColumns'] = {},
+  timeSpanColumns?: PreparedArrowAnalyticsTable['timeSpanColumns']
 ): PreparedArrowAnalyticsTable {
   let offset = 0;
   return {
@@ -369,6 +373,7 @@ export function makeResidentPreparedTable(
       )
     ),
     timeColumns,
+    ...(timeSpanColumns ? {timeSpanColumns} : {}),
     conversions: [],
     sourceBatches: rows.table.batches.map((batch, index) => {
       const identity = {

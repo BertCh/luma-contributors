@@ -83,9 +83,10 @@ export type GPURoadEndpointStitchingCapacity = {
   edgeCapacity: number;
 };
 
-export type RoadStitchingTilePlan = SeamTileLayout & GPURoadEndpointStitchingTile & {
-  edgeOffset: number;
-};
+export type RoadStitchingTilePlan = SeamTileLayout &
+  GPURoadEndpointStitchingTile & {
+    edgeOffset: number;
+  };
 
 type RoadStitchingSeam = SeamSegment & {
   firstTile: RoadStitchingTilePlan;
@@ -160,7 +161,10 @@ export function planRoadEndpointStitching(
     const length = width * height;
 
     const network = captureRoadNetwork(id, path, captured.network);
-    const {skeleton: {nodes, edges}, stitchingMask} = network;
+    const {
+      skeleton: {nodes, edges},
+      stitchingMask
+    } = network;
     for (const [name, view, format, rowCount] of [
       ['network.skeleton.nodes.positions', nodes.positions, 'float32x2', undefined],
       ['network.skeleton.nodes.status.count', nodes.status.count, 'uint32', 1],
@@ -171,10 +175,12 @@ export function planRoadEndpointStitching(
       ['network.skeleton.edges.status.count', edges.status.count, 'uint32', 1],
       ['network.status.complete', network.status.complete, 'uint32', 1],
       ['network.status.overflow', network.status.overflow, 'uint32', 1],
-      ...(stitchingMask ? [['network.stitchingMask.values', stitchingMask.values, 'uint32', length] as const] : []),
-      ...(stitchingMask?.validity === undefined ? [] : [
-        ['network.stitchingMask.validity', stitchingMask.validity, 'uint32', length] as const
-      ]),
+      ...(stitchingMask
+        ? [['network.stitchingMask.values', stitchingMask.values, 'uint32', length] as const]
+        : []),
+      ...(stitchingMask?.validity === undefined
+        ? []
+        : [['network.stitchingMask.validity', stitchingMask.validity, 'uint32', length] as const]),
       ...(attachmentNodes === undefined
         ? []
         : [['attachmentNodes', attachmentNodes, 'uint32', length] as const])
@@ -253,7 +259,10 @@ export function planRoadEndpointStitching(
   let nodeCapacity = 0;
   let edgeCapacity = 0;
   for (const group of new Set(components)) {
-    if (group.length < 2 || !group.every(tile => tile.network.stitchingMask && !tile.attachmentNodes)) {
+    if (
+      group.length < 2 ||
+      !group.every(tile => tile.network.stitchingMask && !tile.attachmentNodes)
+    ) {
       continue;
     }
     const pixelBounds: GPURasterPixelBounds = [
@@ -273,7 +282,14 @@ export function planRoadEndpointStitching(
       1,
       GPU_RASTER_SKELETON_NETWORK_MAXIMUM_CELLS
     );
-    retraceGroups.push({tileIndex, pixelBounds, width, height, tiles: group, edgeOffset: edgeCapacity});
+    retraceGroups.push({
+      tileIndex,
+      pixelBounds,
+      width,
+      height,
+      tiles: group,
+      edgeOffset: edgeCapacity
+    });
     for (const tile of group) retracedTiles.add(tile);
     nodeCapacity += cells;
     edgeCapacity += 4 * cells;
@@ -338,13 +354,31 @@ function captureRoadNetwork(
 ) {
   validateRequirement(id, original != null, `${path}.network must contain skeleton and status`);
   const {skeleton, status, stitchingMask} = captureConstructionFields(original, [
-    'skeleton', 'status', 'stitchingMask'
+    'skeleton',
+    'status',
+    'stitchingMask'
   ]);
-  validateRequirement(id, skeleton != null, `${path}.network.skeleton must contain nodes and edges`);
-  validateRequirement(id, status != null, `${path}.network.status must contain complete and overflow`);
+  validateRequirement(
+    id,
+    skeleton != null,
+    `${path}.network.skeleton must contain nodes and edges`
+  );
+  validateRequirement(
+    id,
+    status != null,
+    `${path}.network.status must contain complete and overflow`
+  );
   const {nodes, edges} = captureConstructionFields(skeleton, ['nodes', 'edges']);
-  validateRequirement(id, nodes != null, `${path}.network.skeleton.nodes must contain positions and status`);
-  validateRequirement(id, edges != null, `${path}.network.skeleton.edges must contain edge views and status`);
+  validateRequirement(
+    id,
+    nodes != null,
+    `${path}.network.skeleton.nodes must contain positions and status`
+  );
+  validateRequirement(
+    id,
+    edges != null,
+    `${path}.network.skeleton.edges must contain edge views and status`
+  );
   const nodeViews = captureConstructionFields(nodes, ['positions', 'status']);
   const edgeViews = captureConstructionFields(edges, [
     'endpoints',
@@ -353,8 +387,16 @@ function captureRoadNetwork(
     'endAttachmentCells',
     'status'
   ]);
-  validateRequirement(id, nodeViews.status != null, `${path}.network.skeleton.nodes.status must contain count`);
-  validateRequirement(id, edgeViews.status != null, `${path}.network.skeleton.edges.status must contain count`);
+  validateRequirement(
+    id,
+    nodeViews.status != null,
+    `${path}.network.skeleton.nodes.status must contain count`
+  );
+  validateRequirement(
+    id,
+    edgeViews.status != null,
+    `${path}.network.skeleton.edges.status must contain count`
+  );
   return {
     skeleton: {
       nodes: {...nodeViews, status: captureConstructionFields(nodeViews.status, ['count'])},

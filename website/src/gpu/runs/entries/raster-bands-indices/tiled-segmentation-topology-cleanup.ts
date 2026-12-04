@@ -31,7 +31,8 @@ const TILES = [
 const TILE_INSTANCE_IDS = [9, 2, 7, 5];
 
 function allocateCleanup(builder: RunBuilder, prefix: string, cellCount: number) {
-  const words = (name: string, length = 1) => builder.allocate(`${prefix}-${name}`, 'uint32', length);
+  const words = (name: string, length = 1) =>
+    builder.allocate(`${prefix}-${name}`, 'uint32', length);
   const instanceIds = words('instances', cellCount);
   return {
     instanceIds,
@@ -51,7 +52,8 @@ function allocateCleanup(builder: RunBuilder, prefix: string, cellCount: number)
 
 export default defineOperationRun({
   parameters,
-  caption: 'Probe the instance IDs across four tile cores and adjust the cuts to reopen the central hole.',
+  caption:
+    'Probe the instance IDs across four tile cores and adjust the cuts to reopen the central hole.',
   createInputs({world}) {
     const rows = SCENE.length;
     const columns = SCENE[0].length;
@@ -69,11 +71,29 @@ export default defineOperationRun({
     });
     const middleX = world.width / 2;
     const middleY = world.height / 2;
-    const seams = Float32Array.of(middleX, 0, middleX, world.height, 0, middleY, world.width, middleY);
+    const seams = Float32Array.of(
+      middleX,
+      0,
+      middleX,
+      world.height,
+      0,
+      middleY,
+      world.width,
+      middleY
+    );
     const centers = symbols.flatMap((_, index) =>
       getCellCenter({columns, rows}, world, index % columns, Math.floor(index / columns))
     );
-    return {columns, rows, symbols, probabilities, grid, seams, centers: createPointIndex(centers), probe: -1};
+    return {
+      columns,
+      rows,
+      symbols,
+      probabilities,
+      grid,
+      seams,
+      centers: createPointIndex(centers),
+      probe: -1
+    };
   },
   build(builder, {columns, symbols, probabilities, grid, seams}) {
     const probability = builder.upload('probability', 'float32', probabilities);
@@ -83,8 +103,9 @@ export default defineOperationRun({
     const tiles = TILES.map((pixelBounds, tileIndex): GPUTiledSegmentationTopologyCleanupTile => {
       const [left, top] = pixelBounds;
       const cellCount = TILE_SIZE * TILE_SIZE;
-      const cells = Array.from({length: cellCount}, (_, index) =>
-        (top + Math.floor(index / TILE_SIZE)) * columns + left + (index % TILE_SIZE)
+      const cells = Array.from(
+        {length: cellCount},
+        (_, index) => (top + Math.floor(index / TILE_SIZE)) * columns + left + (index % TILE_SIZE)
       );
       const tileGrid = makeGPURasterMetadata({width: TILE_SIZE, height: TILE_SIZE});
       const prefix = `tile-${tileIndex}`;

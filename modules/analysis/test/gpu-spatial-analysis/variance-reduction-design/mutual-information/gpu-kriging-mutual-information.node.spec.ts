@@ -5,7 +5,10 @@
 import {expect, it} from 'vitest';
 import type {GraphDataView} from '@luma.gl/graph/gpu-core';
 import {WgslReflect} from 'wgsl_reflect';
-import {getWGSLKernelNodeRecord, recordWGSLKernelNodes} from '../../../../src/analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  getWGSLKernelNodeRecord,
+  recordWGSLKernelNodes
+} from '../../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {
   computeKrigingMutualInformationOnCPU,
   GPUKrigingMutualInformation,
@@ -66,60 +69,170 @@ type Refusal = readonly [
 
 const refusals: Refusal[] = [
   ['output', 'caller-owned views', props => Object.assign(props, {output: undefined})],
-  ['output.status', 'three iteration scalars', props => Object.assign(props.output, {status: undefined})],
-  ['output.status.complete', 'has no writer', props => Object.assign(props.output.status, {complete: props.output.validity})],
-  ['spatialContext.coordinateSpace', 'planar', props => Object.assign(props, {spatialContext: {coordinateSpace: 'geographic'}})],
-  ['observationPositions', 'packed, uint32-aligned float32x2', (props, {view}) => {
-    props.observationPositions = view('float32', 2) as unknown as GraphDataView<'float32x2'>;
-  }],
-  ['candidatePositions', 'packed, uint32-aligned float32x2', (props, {view}) => {
-    props.candidatePositions = view('uint32', 3) as unknown as GraphDataView<'float32x2'>;
-  }],
-  ['targetPositions', 'packed, uint32-aligned float32x2', (props, {view}) => {
-    props.targetPositions = view('float32', 2) as unknown as GraphDataView<'float32x2'>;
-  }],
-  ['parameters', 'packed, uint32-aligned float32', (props, {view}) => {
-    props.parameters = view('uint32', 8) as unknown as GraphDataView<'float32'>;
-  }],
-  ['parameters', '8 rows', (props, {view}) => { props.parameters = view('float32', 7); }],
-  ['observationPositions.length', '32', (props, {view}) => {
-    props.observationPositions = view('float32x2', 33);
-  }],
-  ['candidatePositions.length', '128', (props, {view}) => {
-    props.candidatePositions = view('float32x2', 129);
-  }],
-  ['candidatePositions.length', '1, 128', (props, {view}) => {
-    props.candidatePositions = view('float32x2', 0);
-  }],
-  ['targetPositions.length', '256', (props, {view}) => { props.targetPositions = view('float32x2', 257); }],
-  ['targetPositions.length', '1, 256', (props, {view}) => { props.targetPositions = view('float32x2', 0); }],
-  ['maximumIterations', '0, 3', props => { props.maximumIterations = -1; }],
-  ['maximumIterations', '3', props => { props.maximumIterations = 4; }],
-  ['maximumIterations', '32', (props, {view}) => {
-    props.candidatePositions = view('float32x2', 33);
-    props.maximumIterations = 33;
-  }],
-  ['output.validity', '1 rows', (props, {view}) => { props.output.validity = view('uint32', 2); }],
-  ['output.status.converged', '1 rows', (props, {view}) => { props.output.status.converged = view('uint32', 2); }],
-  ['output.mutualInformation.length', 'at least 3', (props, {view}) => {
-    props.output.mutualInformation = view('float32', 2);
-  }],
-  ['output.selectedCandidateRows.length', 'at least 2', (props, {view}) => {
-    props.output.selectedCandidateRows = view('uint32', 1);
-  }],
-  ['output.selectedMutualInformation.length', 'at least 2', (props, {view}) => {
-    props.output.selectedMutualInformation = view('float32', 1);
-  }],
-  ['output.selectedMutualInformation', 'packed, uint32-aligned float32', props => {
-    props.output.selectedMutualInformation =
-      props.output.selectedCandidateRows as unknown as GraphDataView<'float32'>;
-  }],
-  ['output.mutualInformation', 'parameters', props => {
-    props.output.mutualInformation = props.parameters;
-  }],
-  ['output.mutualInformation', 'output.selectedMutualInformation', props => {
-    props.output.selectedMutualInformation = props.output.mutualInformation;
-  }]
+  [
+    'output.status',
+    'three iteration scalars',
+    props => Object.assign(props.output, {status: undefined})
+  ],
+  [
+    'output.status.complete',
+    'has no writer',
+    props => Object.assign(props.output.status, {complete: props.output.validity})
+  ],
+  [
+    'spatialContext.coordinateSpace',
+    'planar',
+    props => Object.assign(props, {spatialContext: {coordinateSpace: 'geographic'}})
+  ],
+  [
+    'observationPositions',
+    'packed, uint32-aligned float32x2',
+    (props, {view}) => {
+      props.observationPositions = view('float32', 2) as unknown as GraphDataView<'float32x2'>;
+    }
+  ],
+  [
+    'candidatePositions',
+    'packed, uint32-aligned float32x2',
+    (props, {view}) => {
+      props.candidatePositions = view('uint32', 3) as unknown as GraphDataView<'float32x2'>;
+    }
+  ],
+  [
+    'targetPositions',
+    'packed, uint32-aligned float32x2',
+    (props, {view}) => {
+      props.targetPositions = view('float32', 2) as unknown as GraphDataView<'float32x2'>;
+    }
+  ],
+  [
+    'parameters',
+    'packed, uint32-aligned float32',
+    (props, {view}) => {
+      props.parameters = view('uint32', 8) as unknown as GraphDataView<'float32'>;
+    }
+  ],
+  [
+    'parameters',
+    '8 rows',
+    (props, {view}) => {
+      props.parameters = view('float32', 7);
+    }
+  ],
+  [
+    'observationPositions.length',
+    '32',
+    (props, {view}) => {
+      props.observationPositions = view('float32x2', 33);
+    }
+  ],
+  [
+    'candidatePositions.length',
+    '128',
+    (props, {view}) => {
+      props.candidatePositions = view('float32x2', 129);
+    }
+  ],
+  [
+    'candidatePositions.length',
+    '1, 128',
+    (props, {view}) => {
+      props.candidatePositions = view('float32x2', 0);
+    }
+  ],
+  [
+    'targetPositions.length',
+    '256',
+    (props, {view}) => {
+      props.targetPositions = view('float32x2', 257);
+    }
+  ],
+  [
+    'targetPositions.length',
+    '1, 256',
+    (props, {view}) => {
+      props.targetPositions = view('float32x2', 0);
+    }
+  ],
+  [
+    'maximumIterations',
+    '0, 3',
+    props => {
+      props.maximumIterations = -1;
+    }
+  ],
+  [
+    'maximumIterations',
+    '3',
+    props => {
+      props.maximumIterations = 4;
+    }
+  ],
+  [
+    'maximumIterations',
+    '32',
+    (props, {view}) => {
+      props.candidatePositions = view('float32x2', 33);
+      props.maximumIterations = 33;
+    }
+  ],
+  [
+    'output.validity',
+    '1 rows',
+    (props, {view}) => {
+      props.output.validity = view('uint32', 2);
+    }
+  ],
+  [
+    'output.status.converged',
+    '1 rows',
+    (props, {view}) => {
+      props.output.status.converged = view('uint32', 2);
+    }
+  ],
+  [
+    'output.mutualInformation.length',
+    'at least 3',
+    (props, {view}) => {
+      props.output.mutualInformation = view('float32', 2);
+    }
+  ],
+  [
+    'output.selectedCandidateRows.length',
+    'at least 2',
+    (props, {view}) => {
+      props.output.selectedCandidateRows = view('uint32', 1);
+    }
+  ],
+  [
+    'output.selectedMutualInformation.length',
+    'at least 2',
+    (props, {view}) => {
+      props.output.selectedMutualInformation = view('float32', 1);
+    }
+  ],
+  [
+    'output.selectedMutualInformation',
+    'packed, uint32-aligned float32',
+    props => {
+      props.output.selectedMutualInformation = props.output
+        .selectedCandidateRows as unknown as GraphDataView<'float32'>;
+    }
+  ],
+  [
+    'output.mutualInformation',
+    'parameters',
+    props => {
+      props.output.mutualInformation = props.parameters;
+    }
+  ],
+  [
+    'output.mutualInformation',
+    'output.selectedMutualInformation',
+    props => {
+      props.output.selectedMutualInformation = props.output.mutualInformation;
+    }
+  ]
 ];
 
 it.each(refusals)('refuses invalid %s with %s', (path, limit, modify) => {
@@ -129,7 +242,9 @@ it.each(refusals)('refuses invalid %s with %s', (path, limit, modify) => {
     modify(props, context);
     expect(() => new GPUKrigingMutualInformation(props)).toThrow(
       expect.objectContaining({
-        message: expect.stringMatching(new RegExp(`^${CONTRIBUTOR_ID}.*${path}.*${limit}|^${CONTRIBUTOR_ID}.*${limit}.*${path}`))
+        message: expect.stringMatching(
+          new RegExp(`^${CONTRIBUTOR_ID}.*${path}.*${limit}|^${CONTRIBUTOR_ID}.*${limit}.*${path}`)
+        )
       })
     );
   } finally {
@@ -207,19 +322,25 @@ it('captures layouts and emits the exact node budget with only eight storage bin
     expect(nodes).toHaveLength(contributor.estimatedCommandNodeCount);
     const records = nodes.map(node => {
       const record = getWGSLKernelNodeRecord(context.graph, node.id);
-      if (!record) { throw new Error(`Missing kernel record for ${node.id}`); }
+      if (!record) {
+        throw new Error(`Missing kernel record for ${node.id}`);
+      }
       return record;
     });
     expect(records.filter(record => record.id.includes('-prepare-observation-'))).toHaveLength(2);
     expect(records.filter(record => record.id.includes('-choose-'))).toHaveLength(3);
-    expect(records.find(record => record.id.endsWith('-prepare-observation-3'))?.constants).toMatchObject({
+    expect(
+      records.find(record => record.id.endsWith('-prepare-observation-3'))?.constants
+    ).toMatchObject({
       CONDITIONING_ROW: 3
     });
     for (const record of records) {
       expect(record.bindings.length).toBeLessThanOrEqual(8);
       expect(new WgslReflect(record.source).entry.compute).toHaveLength(1);
     }
-    for (const node of nodes.filter(node => /-(?:condition|choose|update|factor|score)-\d+$/.test(node.id))) {
+    for (const node of nodes.filter(node =>
+      /-(?:condition|choose|update|factor|score)-\d+$/.test(node.id)
+    )) {
       expect(node.condition).toMatchObject({source: 'gpu', mode: 'indirect'});
     }
     const choices = nodes.filter(node => /-choose-\d+$/.test(node.id));
@@ -260,8 +381,12 @@ it('audits the WGSL modules at all four reference-tier limits', () => {
     const auditedSources = new Set<string>();
     for (const node of nodes) {
       const kernel = getWGSLKernelNodeRecord(graph, node.id);
-      if (!kernel) { throw new Error(`Missing kernel record for ${node.id}`); }
-      if (auditedSources.has(kernel.source)) { continue; }
+      if (!kernel) {
+        throw new Error(`Missing kernel record for ${node.id}`);
+      }
+      if (auditedSources.has(kernel.source)) {
+        continue;
+      }
       auditedSources.add(kernel.source);
       expect(auditWGSLModule(kernel.source, kernel.constants), kernel.id).toEqual([]);
     }
@@ -333,7 +458,9 @@ it('re-ranks noisy repeats after estimating the first independent region', () =>
 it('gives an exact revelation infinite gain and skips noiseless duplicate sites', () => {
   const result = runCPU(EXACT_REVELATION_DESIGN);
   expect(result.mutualInformation).toEqual(Float32Array.of(Infinity, Infinity, 0, 0));
-  expect(result.selectedCandidateRows).toEqual(Uint32Array.of(0, MISSING_ROW, MISSING_ROW, MISSING_ROW));
+  expect(result.selectedCandidateRows).toEqual(
+    Uint32Array.of(0, MISSING_ROW, MISSING_ROW, MISSING_ROW)
+  );
   expect(result.selectedMutualInformation).toEqual(Float32Array.of(Infinity, NaN, NaN, NaN));
   expect(result.validity[0]).toBe(1);
   expect(result.status.converged[0]).toBe(1);
@@ -363,7 +490,10 @@ it('selects fractional uncertainty reduction even when absolute variance favors 
   expect(varianceDesign.selectedCandidateRows).toEqual(Uint32Array.of(1));
 });
 
-it.each([false, true])('publishes exact zero once the sole target is observed (reverse: %s)', reverse => {
+it.each([
+  false,
+  true
+])('publishes exact zero once the sole target is observed (reverse: %s)', reverse => {
   const result = runCPU(makeKnownTargetDesign(2 ** -15, reverse));
   expect(result.mutualInformation).toEqual(Float32Array.of(0));
   expect(result.selectedCandidateRows).toEqual(Uint32Array.of(MISSING_ROW));

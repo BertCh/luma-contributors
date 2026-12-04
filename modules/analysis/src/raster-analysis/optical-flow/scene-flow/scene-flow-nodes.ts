@@ -2,11 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  createTransientView,
-  type GPUCommandGraph,
-  type GPUCommandNode
-} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import {createContributorTransientView} from '../../../analysis-core/kernels/contributor-transient-view';
 import {validateGraphChunkBindingRanges} from '../../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateGPUStorageBindingByteLength,
@@ -21,12 +18,13 @@ import {
   getSceneFlowGatherKernel,
   getSceneFlowLiftKernel,
   getSceneFlowPrepareBody,
-  SCENE_FLOW_PREPARE_DECLARATIONS
+  getSceneFlowPrepareDeclarations,
+  getSceneFlowVisibilityKernel
 } from './scene-flow-kernels';
 
 const OPERATION = 'GPURasterSceneFlow';
 
-/** Declares the fixed three-pass graph and its one graph-owned scratch plane. @internal */
+/** Declares three or four fixed passes and one graph-owned scratch plane. @internal */
 export function createRasterSceneFlowNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   plan: RasterSceneFlowPlan
@@ -39,6 +37,7 @@ export function createRasterSceneFlowNodes<Parameters>(
     flow,
     firstDepth,
     secondDepth,
+    predictedSecondDepth,
     mask,
     inputComplete,
     parameters,
@@ -61,10 +60,12 @@ export function createRasterSceneFlowNodes<Parameters>(
     graph.device.limits.maxBufferSize,
     'maxBufferSize'
   );
-  // Gather binds six base views plus two optional masks. Lift binds seven plus source validity.
+  const hasVisibility = predictedSecondDepth !== undefined;
+  // Visibility uses at most six bindings and consumes the optional source validity before lift.
+  // Lift binds seven base views plus either source validity or rowStatus.
   const maximumBindingCount = Math.max(
     6 + Number(mask !== undefined) + Number(secondDepth.validity !== undefined),
-    7 + Number(firstDepth.validity !== undefined)
+    7 + Number(hasVisibility || firstDepth.validity !== undefined)
   );
   validateMaximumCount(
     id,
@@ -74,24 +75,33 @@ export function createRasterSceneFlowNodes<Parameters>(
     'maxStorageBuffersPerShaderStage'
   );
 
-  const matchedDepth = createTransientView(graph, `${id}-matched-depth`, 'float32', pixelCount);
+  const matchedDepth = createContributorTransientView(
+    graph,
+    `${id}-internal-matched-depth`,
+    'float32',
+    pixelCount
+  );
   const calibration = getWGSLKernelBinding('parameters', parameters);
   const flowBindings = [
     getWGSLKernelBinding('horizontal', flow.u),
     getWGSLKernelBinding('vertical', flow.v)
   ];
+  const sourceDepthValues = getWGSLKernelBinding('firstDepthValues', firstDepth.values);
+  const sourceValidityBindings = firstDepth.validity
+    ? [getWGSLKernelBinding('firstDepthValidity', firstDepth.validity)]
+    : [];
   const prepare = createWGSLKernelNode(graph, {
     id: `${id}-prepare`,
     operation: OPERATION,
     invocationCount: 1,
     bindings: [
-      calibration,
+      hasVisibility ? {...calibration, type: 'u32'} : calibration,
       ...(inputComplete ? [getWGSLKernelBinding('inputComplete', inputComplete)] : []),
       getWGSLKernelBinding('complete', output.status.complete, 'read_write'),
       getWGSLKernelBinding('approximation', output.status.approximation, 'read_write')
     ],
-    declarations: SCENE_FLOW_PREPARE_DECLARATIONS,
-    body: getSceneFlowPrepareBody(inputComplete !== undefined)
+    declarations: getSceneFlowPrepareDeclarations(hasVisibility),
+    body: getSceneFlowPrepareBody(inputComplete !== undefined, hasVisibility)
   });
   const gather = createWGSLKernelNode(graph, {
     id: `${id}-gather`,
@@ -108,8 +118,35 @@ export function createRasterSceneFlowNodes<Parameters>(
       getWGSLKernelBinding('complete', output.status.complete),
       getWGSLKernelBinding('matchedDepth', matchedDepth, 'read_write')
     ],
-    ...getSceneFlowGatherKernel(width, height, mask !== undefined, secondDepth.validity !== undefined)
+    ...getSceneFlowGatherKernel(
+      width,
+      height,
+      mask !== undefined,
+      secondDepth.validity !== undefined,
+      hasVisibility
+    )
   });
+  const visibility = predictedSecondDepth
+    ? createWGSLKernelNode(graph, {
+        id: `${id}-visibility`,
+        operation: OPERATION,
+        invocationCount: pixelCount,
+        bindings: [
+          calibration,
+          sourceDepthValues,
+          ...sourceValidityBindings,
+          getWGSLKernelBinding('predictedSecondDepthValues', predictedSecondDepth.values),
+          ...(predictedSecondDepth.validity
+            ? [getWGSLKernelBinding('predictedSecondDepthValidity', predictedSecondDepth.validity)]
+            : []),
+          getWGSLKernelBinding('matchedDepth', matchedDepth, 'read_write')
+        ],
+        ...getSceneFlowVisibilityKernel(
+          firstDepth.validity !== undefined,
+          predictedSecondDepth.validity !== undefined
+        )
+      })
+    : undefined;
   const lift = createWGSLKernelNode(graph, {
     id: `${id}-lift`,
     operation: OPERATION,
@@ -117,15 +154,21 @@ export function createRasterSceneFlowNodes<Parameters>(
     bindings: [
       ...flowBindings,
       calibration,
-      getWGSLKernelBinding('firstDepthValues', firstDepth.values),
-      ...(firstDepth.validity
-        ? [getWGSLKernelBinding('firstDepthValidity', firstDepth.validity)]
-        : []),
+      sourceDepthValues,
+      ...(hasVisibility ? [] : sourceValidityBindings),
       getWGSLKernelBinding('matchedDepth', matchedDepth),
       getWGSLKernelBinding('displacement', output.displacement, 'read_write'),
-      getWGSLKernelBinding('validity', output.validity, 'read_write')
+      getWGSLKernelBinding('validity', output.validity, 'read_write'),
+      ...(output.rowStatus
+        ? [getWGSLKernelBinding('rowStatus', output.rowStatus, 'read_write')]
+        : [])
     ],
-    ...getSceneFlowLiftKernel(width, height, firstDepth.validity !== undefined)
+    ...getSceneFlowLiftKernel(
+      width,
+      height,
+      !hasVisibility && firstDepth.validity !== undefined,
+      hasVisibility
+    )
   });
-  return [prepare, gather, lift];
+  return visibility ? [prepare, gather, visibility, lift] : [prepare, gather, lift];
 }

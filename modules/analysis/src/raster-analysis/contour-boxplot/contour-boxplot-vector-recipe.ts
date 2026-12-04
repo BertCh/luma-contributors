@@ -13,7 +13,11 @@ import {
   addPreparedRecipe,
   capturePreparedRecipeStatusFields
 } from '../../analysis-core/graph-support/prepared-recipe';
-import {RecipeBuilder, type GPURecipeResult} from '../../analysis-core/graph-support/recipe-builder';
+import {
+  RecipeBuilder,
+  type GPURecipeResult
+} from '../../analysis-core/graph-support/recipe-builder';
+import {allocateScratchResource} from '../../analysis-core/kernels/allocate-scratch-resource';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
@@ -152,7 +156,11 @@ export function addContourBoxplotVectorRecipe<Parameters>(
     input != null && typeof input === 'object' && 'median' in input,
     'input must be a GPUContourBoxplot or a GPUContourBoxplotOutput with a median mask'
   );
-  return addPreparedRecipe(graph, {...captured, grid: lattice, input}, declareContourBoxplotVectors);
+  return addPreparedRecipe(
+    graph,
+    {...captured, grid: lattice, input},
+    declareContourBoxplotVectors
+  );
 }
 
 function captureBoxplotVectorGrid(id: string, grid: GPURasterMetadata | undefined) {
@@ -192,9 +200,12 @@ function validateBoxplotVectorGrid(
   try {
     validateRasterReprojectionCRS(id, source, supplied, false);
   } catch (error) {
-    throw new Error(`${id} grid.coordinateReferenceSystem must match the source GPUContourBoxplot`, {
-      cause: error
-    });
+    throw new Error(
+      `${id} grid.coordinateReferenceSystem must match the source GPUContourBoxplot`,
+      {
+        cause: error
+      }
+    );
   }
 }
 
@@ -327,13 +338,17 @@ function declareContourBoxplotVectors<Parameters>(
   // Resolve all caller views before reserving private IDs on either graph.
   const inputViews = Object.fromEntries([
     ...Object.entries(rasters).map(([name, view]) => [`input.${name}`, view] as const),
-    ...Object.entries(topologyViews).map(([name, view]) => [`input.topology.${name}`, view] as const),
+    ...Object.entries(topologyViews).map(
+      ([name, view]) => [`input.topology.${name}`, view] as const
+    ),
     ...Object.entries(rasterStatus).map(([name, view]) => [`input.status.${name}`, view] as const),
-    ...Object.entries(sourceInputViews ?? {}).map(([name, view]) => [`source.${name}`, view] as const)
+    ...Object.entries(sourceInputViews ?? {}).map(
+      ([name, view]) => [`source.${name}`, view] as const
+    )
   ]);
   validateGraphViewsBelongToGraph(id, graph, Object.values(inputViews));
   const placementValues = packContourBoxplotPlacement(id, lattice, origin);
-  const placement = allocateContourBoxplotResource(`${id}-polygon-placement`, resourceId =>
+  const placement = allocateScratchResource(`${id}-polygon-placement`, resourceId =>
     createSpatialStatisticsParameterNodes(graph, resourceId, placementValues)
   );
   const builder = new RecipeBuilder(graph);
@@ -372,7 +387,7 @@ function declareContourBoxplotVectors<Parameters>(
   for (const {name, lower, upper} of DIFFERENCE_BANDS) {
     const destination = polygons[name];
     if (destination === undefined) continue;
-    const band = allocateContourBoxplotResource(`${id}-${name}-mask`, resourceId =>
+    const band = allocateScratchResource(`${id}-${name}-mask`, resourceId =>
       createTransientView(graph, resourceId, 'uint32', cellCount)
     );
     builder.add(
@@ -400,26 +415,6 @@ function declareContourBoxplotVectors<Parameters>(
     localOrigin: origin,
     estimatedCommandNodeCount
   };
-}
-
-/** Allocate recipe scratch through the public graph API. A duplicate ID registers no resource. */
-function allocateContourBoxplotResource<Result>(
-  label: string,
-  allocate: (id: string) => Result
-): Result {
-  for (let suffix = 0; ; suffix++) {
-    const id = suffix === 0 ? label : `${label}-${suffix}`;
-    try {
-      return allocate(id);
-    } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        error.message !== `GPUCommandGraph resource id "${id}" is already in use`
-      ) {
-        throw error;
-      }
-    }
-  }
 }
 
 function packContourBoxplotPlacement(

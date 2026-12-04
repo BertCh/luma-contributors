@@ -22,7 +22,8 @@ export type OriginRegionLabels = {
 export function computeFootprintOriginReference(scene: FootprintScene, labels: OriginRegionLabels) {
   const {regionCount, values, validity, noDataValue} = labels;
   const {release} = scene;
-  const particleCount = release.kind === 'cells' ? release.receptorCells.length : release.particleCount;
+  const particleCount =
+    release.kind === 'cells' ? release.receptorCells.length : release.particleCount;
   const transitionCounts = new Array<number>(regionCount ** 2).fill(0);
   const originRegionId = new Array<number>(particleCount).fill(MISSING_ORIGIN_REGION);
   let unknownCount = 0;
@@ -50,7 +51,11 @@ export function computeFootprintOriginReference(scene: FootprintScene, labels: O
   return {
     transitionCounts,
     originRegionId,
-    status: {unknownCount, outOfDomainCount, complete: Number(status.complete === 1 && unknownCount === 0)}
+    status: {
+      unknownCount,
+      outOfDomainCount,
+      complete: Number(status.complete === 1 && unknownCount === 0)
+    }
   };
 }
 

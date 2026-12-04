@@ -63,8 +63,7 @@ export function createVertexDragFixture(): VertexDragState {
       fillOwners: Uint32Array.of(0, 0),
       fillTriangleCount: 2,
       outline: Float32Array.from([
-        0.25, 0.25, 0.5, 0.25, 0.5, 0.25, 0.5, 0.75,
-        0.5, 0.75, 0.25, 0.75, 0.25, 0.75, 0.25, 0.25
+        0.25, 0.25, 0.5, 0.25, 0.5, 0.25, 0.5, 0.75, 0.5, 0.75, 0.25, 0.75, 0.25, 0.75, 0.25, 0.25
       ]),
       outlineCount: 4
     }

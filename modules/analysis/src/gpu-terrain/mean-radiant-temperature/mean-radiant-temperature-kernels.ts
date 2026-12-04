@@ -140,7 +140,9 @@ export function getMeanRadiantTemperatureBody(
   const fields = MEAN_RADIANT_TEMPERATURE_FIELDS.flatMap(([name, minimum, maximum], lane) => {
     const uniformTemperature =
       name === 'groundTemperatureKelvin' || name === 'wallTemperatureKelvin';
-    const unused = hasDirectionalSurfaces ? uniformTemperature : terrainOnly && name.startsWith('wall');
+    const unused = hasDirectionalSurfaces
+      ? uniformTemperature
+      : terrainOnly && name.startsWith('wall');
     return unused ? [] : [{name, minimum, maximum, lane}];
   });
   const readSettings = fields

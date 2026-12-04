@@ -100,7 +100,12 @@ export function assembleKeplerGroupedPolygons(
     ];
     let feature = features.get(featureId);
     if (!feature) {
-      validateMaximumCount(ID, 'feature count', features.size + 1, GPU_VECTOR_MAXIMUM_PICKABLE_ROWS);
+      validateMaximumCount(
+        ID,
+        'feature count',
+        features.size + 1,
+        GPU_VECTOR_MAXIMUM_PICKABLE_ROWS
+      );
       feature = {sourceRow, parts: new Map()};
       features.set(featureId, feature);
     }

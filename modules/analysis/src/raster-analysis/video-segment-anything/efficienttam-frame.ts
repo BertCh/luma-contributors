@@ -17,6 +17,7 @@ import {EfficientTAMProgram} from './efficienttam-program';
 
 type FrameShape = {
   initialize: boolean;
+  reverse?: boolean;
   imageValidity: readonly boolean[];
   pointCount: number;
   hasBox: boolean;
@@ -29,7 +30,7 @@ export function planEfficientTAMFrame(
   shape: FrameShape
 ) {
   const program = new EfficientTAMProgram();
-  const {initialize, imageValidity, pointCount, hasBox, hasMask} = shape;
+  const {initialize, reverse = false, imageValidity, pointCount, hasBox, hasMask} = shape;
   const {vision, invalid: invalidImage} = planEfficientTAMEncoder(
     program,
     model,
@@ -38,7 +39,7 @@ export function planEfficientTAMFrame(
   );
   const memory = hasMask
     ? undefined
-    : planEfficientTAMMemoryAttention(program, model, vision, initialize);
+    : planEfficientTAMMemoryAttention(program, model, vision, initialize, reverse);
   const conditioned = memory?.conditioned ?? vision;
   const {
     lowLogits,
@@ -122,7 +123,7 @@ export function planEfficientTAMFrame(
     complete[completeOffset] = u32(valid);
   `
   );
-  planEfficientTAMMemoryCommit(program, model, initialize, candidate, pointer, complete);
+  planEfficientTAMMemoryCommit(program, model, initialize, reverse, candidate, pointer, complete);
 
   const lowResolutionLogits = mobileSAMPort(
     'output.lowResolutionLogits',

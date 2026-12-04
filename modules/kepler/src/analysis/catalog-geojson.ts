@@ -3,6 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {CatalogRasterInput} from './catalog-raster-input';
+import {JSONLoader} from '@loaders.gl/core';
+import {GeoJSONLoaderWithParser as GeoJSONLoader} from '@loaders.gl/tables/geojson/parser';
 import {toRadians} from '@math.gl/core/matrix';
 import {EARTH_RADIUS_METERS, getGreatCircleDistanceMeters} from './catalog-geodesy';
 
@@ -48,11 +50,23 @@ export {EARTH_RADIUS_METERS};
 
 /** Accepts a FeatureCollection, a single Feature or a bare geometry. */
 export function parseCatalogFeatureCollection(text: string): CatalogFeatureCollection {
-  const value = JSON.parse(text) as {type?: string; features?: CatalogFeature[]};
+  // The synchronous loader returns a root array verbatim in table mode. Enclose the
+  // document as one element so single features and bare geometries survive extraction.
+  const table = GeoJSONLoader.parseTextSync(`[${text}]`, {geojson: {shape: 'geojson-table'}});
+  if (!('features' in table) || table.features.length !== 1) {
+    // GeoJSONLoader returns an empty table for syntax errors. Recover the original
+    // error against the unwrapped text, including for comma-separated roots.
+    JSONLoader.parseTextSync(text);
+    throw new Error('Invalid GeoJSON');
+  }
+  const value = table.features[0] as Partial<CatalogFeature> & {
+    type?: string;
+    features?: CatalogFeature[];
+  };
   if (value.type === 'FeatureCollection' && Array.isArray(value.features))
     return {type: 'FeatureCollection', features: value.features};
-  if (value.type === 'Feature') return {type: 'FeatureCollection', features: [value as never]};
-  // Invalid GeoJSON root; expected FeatureCollection, Feature or geometry.
+  if (value.type === 'Feature')
+    return {type: 'FeatureCollection', features: [value as CatalogFeature]};
   if (typeof value.type !== 'string') throw new Error('Invalid GeoJSON');
   return {
     type: 'FeatureCollection',

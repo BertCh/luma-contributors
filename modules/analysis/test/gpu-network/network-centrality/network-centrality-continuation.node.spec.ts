@@ -118,8 +118,8 @@ function recordContinuationGraphs(
   const allocation = vi.spyOn(device, 'createBuffer').mockImplementation(bufferProps => {
     const buffer = createBuffer(bufferProps);
     if (buffer.id.endsWith('-signal') || buffer.id.endsWith('-iteration-active')) {
-      vi.spyOn(buffer, 'readAsync').mockImplementation(async () =>
-        new Uint8Array(Uint32Array.of(readCount()).buffer)
+      vi.spyOn(buffer, 'readAsync').mockImplementation(
+        async () => new Uint8Array(Uint32Array.of(readCount()).buffer)
       );
     }
     return buffer;
@@ -169,21 +169,29 @@ it.each([
   {nodeCount: 257, laneCount: 1, eligible: false},
   {nodeCount: 128, laneCount: 2, eligible: true},
   {nodeCount: 130, laneCount: 2, eligible: false}
-])('chooses the pilot at $nodeCount nodes and $laneCount lanes', ({nodeCount, laneCount, eligible}) => {
+])('chooses the pilot at $nodeCount nodes and $laneCount lanes', ({
+  nodeCount,
+  laneCount,
+  eligible
+}) => {
   const {graph, props, destroy} = build(7, 3, nodeCount, new Uint32Array(laneCount));
-  const schedule = createCentralityContinuationGraphs(graph, {...props, iterationBatch: true}, true);
+  const schedule = createCentralityContinuationGraphs(
+    graph,
+    {...props, iterationBatch: true},
+    true
+  );
   try {
     expect(Object.keys(schedule.iterationBatches)).toEqual(eligible ? ['sigma', 'delta'] : []);
     const search = getDeclaredNodes({
-      graph: schedule.graphs.search
+      graph: schedule.graphs['search']
     } as KernelAuditContext) as GPUCommandNode[];
     expect(search.find(node => node.id.endsWith('-search-0'))?.condition).toMatchObject({
       source: 'gpu',
       mode: 'indirect',
       buffer: {id: 'network-centrality-continuation-dispatchEven'}
     });
-    expect(Boolean(schedule.graphs.sigma)).toBe(!eligible);
-    expect(Boolean(schedule.graphs.delta)).toBe(!eligible);
+    expect(Boolean(schedule.graphs['sigma'])).toBe(!eligible);
+    expect(Boolean(schedule.graphs['delta'])).toBe(!eligible);
   } finally {
     schedule.destroy();
     destroy();
@@ -192,12 +200,18 @@ it.each([
 
 it('lowers dependency rounds through the published gate and reuses both exact window lengths', async () => {
   const {graph, props, destroy} = build(7, 3, 11);
-  const schedule = createCentralityContinuationGraphs(graph, {...props, iterationBatch: true}, true);
+  const schedule = createCentralityContinuationGraphs(
+    graph,
+    {...props, iterationBatch: true},
+    true
+  );
   const sigma = schedule.iterationBatches.sigma!;
   const acknowledgements = [1, 1, 0, 0, 0];
-  const read = vi.spyOn(sigma.get(3)!.props.active, 'readAsync').mockImplementation(async () =>
-    new Uint8Array(Uint32Array.of(acknowledgements.shift()!).buffer)
-  );
+  const read = vi
+    .spyOn(sigma.get(3)!.props.active, 'readAsync')
+    .mockImplementation(
+      async () => new Uint8Array(Uint32Array.of(acknowledgements.shift()!).buffer)
+    );
   const compilations: {nodes: GPUCommandNode[]; nodeCount: number}[] = [];
   const compile = GPUCommandGraph.prototype.compile;
   const compilation = vi.spyOn(GPUCommandGraph.prototype, 'compile').mockImplementation(function (
@@ -292,7 +306,9 @@ it('counts a distinct zero-distance node in outward closeness', () => {
   });
 });
 
-it.each(continuationRoutes)('reuses the default 11-node graphs on a second $route submission', async ({route, create}) => {
+it.each(
+  continuationRoutes
+)('reuses the default 11-node graphs on a second $route submission', async ({route, create}) => {
   const {graph, device, props, destroy} = build(11, 64, 11);
   const recording = recordContinuationGraphs(device, () => 0);
   let runner: ReturnType<typeof createNetworkCentralityContinuation> | undefined;
@@ -306,10 +322,14 @@ it.each(continuationRoutes)('reuses the default 11-node graphs on a second $rout
     await runner.runBatch();
     const graphIds = recording.compiledGraphIds.splice(0);
     const dependencyIds = graphIds.filter(id => /-(sigma|delta)(-iteration-\d+)?$/.test(id));
+    // Both dependency phases initialize once and run a window. The default budget of 11 rounds
+    // fits in one window, so the pilot compiles that exact length for each phase.
+    const phases = ['sigma', 'delta'];
     const suffix = route === 'pilot' ? '-iteration-11' : '';
-    expect(dependencyIds).toEqual(
-      ['sigma', 'delta'].map(phase => `network-centrality-continuation-${phase}${suffix}`)
-    );
+    expect(dependencyIds).toEqual([
+      ...phases.map(phase => `network-centrality-continuation-initialize-${phase}`),
+      ...phases.map(phase => `network-centrality-continuation-${phase}${suffix}`)
+    ]);
     await runner.runBatch();
     expect(recording.compiledGraphIds).toEqual([]);
   } finally {
@@ -319,7 +339,9 @@ it.each(continuationRoutes)('reuses the default 11-node graphs on a second $rout
   }
 });
 
-it.each(continuationRoutes)('retries a one-shot $route disposal failure after a short window', async ({route, create}) => {
+it.each(
+  continuationRoutes
+)('retries a one-shot $route disposal failure after a short window', async ({route, create}) => {
   const {graph, device, props, destroy} = build(4, 3, 11);
   const failure = new Error('injected sigma graph disposal failure');
   const target = `network-centrality-continuation-sigma${route === 'pilot' ? '-iteration-1' : ''}`;
@@ -354,7 +376,13 @@ it.each(continuationRoutes)('retries a one-shot $route disposal failure after a 
   }
 });
 
-it.each(continuationRoutes)('recovers from an encoding error inside the $route sigma submission', async ({route, create, sigma}) => {
+it.each(
+  continuationRoutes
+)('recovers from an encoding error inside the $route sigma submission', async ({
+  route,
+  create,
+  sigma
+}) => {
   const {graph, device, props, destroy} = build(4, 3, 11);
   const failure = new Error('injected sigma encoding failure');
   const failureCapture: {encoder?: CommandEncoder} = {};

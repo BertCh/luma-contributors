@@ -42,7 +42,13 @@ import {
   TIED_PREDICTIONS
 } from './spatial-block-range-oracle';
 
-const OUTPUT = {folds: 'folds', training: 'training', testing: 'testing', counts: 'counts', status: 'status'};
+const OUTPUT = {
+  folds: 'folds',
+  training: 'training',
+  testing: 'testing',
+  counts: 'counts',
+  status: 'status'
+};
 const SEARCH_STATUS = {
   iterationCount: 'rangeEvaluations',
   converged: 'rangeFinished',
@@ -69,7 +75,10 @@ it.each(RANGE_FIXTURES)('$name on both operation forms', async fixture => {
           settings: {
             format: 'uint32' as const,
             values: getGPUSpatialBlockRangeParameterValues(
-              fixture.rangeSearch, 4, 0, fixture.maximumFoldFraction
+              fixture.rangeSearch,
+              4,
+              0,
+              fixture.maximumFoldFraction
             )
           }
         }
@@ -116,25 +125,25 @@ it.each(RANGE_FIXTURES)('$name on both operation forms', async fixture => {
     expect(Array.from(gpu[field])).toEqual([fixture.searchStatus[index]]);
   }
   for (const [index, expected] of fixture.diagnostics.entries()) {
-    const actual = gpu.diagnostics[index];
+    const actual = gpu['diagnostics'][index];
     if (Number.isNaN(expected)) {
       expect(actual).toBeNaN();
-      expect(cpu.diagnostics[index]).toBeNaN();
+      expect(cpu['diagnostics'][index]).toBeNaN();
     } else if (index === 0 || index === 1 || index === 3) {
       expect(actual).toBe(expected);
-      expect(actual).toBe(cpu.diagnostics[index]);
+      expect(actual).toBe(cpu['diagnostics'][index]);
     } else {
       expectFiniteClose(actual, expected);
-      expectFiniteClose(actual, cpu.diagnostics[index]);
+      expectFiniteClose(actual, cpu['diagnostics'][index]);
     }
   }
   const [statistic, pValue] = getReferenceRangeKS(fixture.positions, fixture.predictions);
-  expectFiniteClose(gpu.diagnostics[4], statistic);
-  expectFiniteClose(gpu.diagnostics[5], pValue);
+  expectFiniteClose(gpu['diagnostics'][4], statistic);
+  expectFiniteClose(gpu['diagnostics'][5], pValue);
   if (fixture.diagnostics[0] === 0) {
     expectFiniteClose(
-      gpu.diagnostics[2],
-      getReferenceRangeObjective(fixture.positions, fixture.predictions, gpu.folds)
+      gpu['diagnostics'][2],
+      getReferenceRangeObjective(fixture.positions, fixture.predictions, gpu['folds'])
     );
   }
 });
@@ -152,9 +161,8 @@ it.each([
   {
     name: 'scores a KS tail whose denominator spans more than one uint32 word',
     positions: Float32Array.from({length: 40}, (_, index) => (index % 2 === 0 ? index / 2 : 0)),
-    predictions: Float32Array.from(
-      {length: 40},
-      (_, index) => (index % 2 === 0 ? 21 + index / 2 : 0)
+    predictions: Float32Array.from({length: 40}, (_, index) =>
+      index % 2 === 0 ? 21 + index / 2 : 0
     ),
     rangeSearch: {minimumRange: 2, maximumRange: 2},
     // Choose the twenty leave-one-out labels from the forty pooled ranks.
@@ -199,23 +207,23 @@ it.each([
   });
   // Only assigning all leave-one-out labels to the first ranks attains D+ = 1.
   // The range-100 case would put every sample in one cell if the gate missed equality.
-  expect(gpu.folds).toEqual(cpu.folds);
+  expect(gpu['folds']).toEqual(cpu['folds']);
   for (const result of [cpu, gpu]) {
     const expectedIterations = fixture.usesFallback ? 0 : 1;
-    expect(Array.from(result.counts)).toEqual(fixture.expectedCounts);
-    expect(Array.from(result.diagnostics.slice(0, 2))).toEqual([0, expectedIterations]);
+    expect(Array.from(result['counts'])).toEqual(fixture.expectedCounts);
+    expect(Array.from(result['diagnostics'].slice(0, 2))).toEqual([0, expectedIterations]);
     if (fixture.usesFallback) {
-      expect(result.diagnostics[3]).toBeNaN();
+      expect(result['diagnostics'][3]).toBeNaN();
     } else {
-      expect(result.diagnostics[3]).toBe(2);
+      expect(result['diagnostics'][3]).toBe(2);
     }
-    expectFiniteClose(result.diagnostics[4], 1);
-    expectFiniteClose(result.diagnostics[5] * fixture.permutationCount, 1);
+    expectFiniteClose(result['diagnostics'][4], 1);
+    expectFiniteClose(result['diagnostics'][5] * fixture.permutationCount, 1);
     expect(Array.from(result[SEARCH_STATUS.iterationCount])).toEqual([expectedIterations]);
     expect(Array.from(result[SEARCH_STATUS.converged])).toEqual([1]);
     expectFiniteClose(
-      result.diagnostics[2],
-      getReferenceRangeObjective(fixture.positions, fixture.predictions, result.folds)
+      result['diagnostics'][2],
+      getReferenceRangeObjective(fixture.positions, fixture.predictions, result['folds'])
     );
   }
 });
@@ -250,8 +258,8 @@ it('keeps the explicit candidate table on its original route when the KS gate wo
       })
     ]
   });
-  expect(Array.from(actual.folds)).toEqual([0, 1, 0, 1]);
-  expect(Array.from(actual.diagnostics)).toEqual([0, 3, 0.25, 1]);
+  expect(Array.from(actual['folds'])).toEqual([0, 1, 0, 1]);
+  expect(Array.from(actual['diagnostics'])).toEqual([0, 3, 0.25, 1]);
 });
 
 it('replays borrowed parameters and rewrites search outputs on invalid data and fallback', async () => {
@@ -267,7 +275,11 @@ it('replays borrowed parameters and rewrites search outputs on invalid data and 
     getGPUSpatialBlockRangeParameterValues(RANGE_SEARCH, 4, 0xffffffff)
   );
   const ownedBuffers = [positions, blocks, predictions, mask, parameters];
-  const output = <Format extends 'uint32' | 'float32'>(name: string, format: Format, length: number) => {
+  const output = <Format extends 'uint32' | 'float32'>(
+    name: string,
+    format: Format,
+    length: number
+  ) => {
     const buffer = createOutputBuffer(device, length);
     ownedBuffers.push(buffer);
     return {buffer, view: importGraphBuffer(graph, name, buffer, format, length)};
@@ -289,36 +301,42 @@ it('replays borrowed parameters and rewrites search outputs on invalid data and 
     const converged = output('converged', 'uint32', 1);
     const iterationLimitReached = output('iteration-limit-reached', 'uint32', 1);
     const approximation = output('approximation', 'uint32', 1);
-    graph.add(new GPUSpatialCrossValidation({
-      positions: importGraphBuffer(graph, 'positions', positions, 'float32x2', 4),
-      blocks: importGraphBuffer(graph, 'blocks', blocks, 'uint32', 4),
-      mask: importGraphBuffer(graph, 'mask', mask, 'uint32', 4),
-      foldCount: 2,
-      seed: 0xffffffff,
-      design: {
-        mode: 'knndm',
-        candidateMethod: 'continuous-range',
-        predictionPositions: importGraphBuffer(graph, 'predictions', predictions, 'float32x2', 4),
-        rangeSearch: {...RANGE_SEARCH, maximumIterations: 2},
-        parameters: importGraphBuffer(
-          graph, 'settings', parameters, 'uint32', GPU_SPATIAL_BLOCK_RANGE_PARAMETER_LENGTH
-        ),
-        diagnostics,
-        status: {
-          iterationCount: iterationCount.view,
-          converged: converged.view,
-          iterationLimitReached: iterationLimitReached.view,
-          approximation: approximation.view
+    graph.add(
+      new GPUSpatialCrossValidation({
+        positions: importGraphBuffer(graph, 'positions', positions, 'float32x2', 4),
+        blocks: importGraphBuffer(graph, 'blocks', blocks, 'uint32', 4),
+        mask: importGraphBuffer(graph, 'mask', mask, 'uint32', 4),
+        foldCount: 2,
+        seed: 0xffffffff,
+        design: {
+          mode: 'knndm',
+          candidateMethod: 'continuous-range',
+          predictionPositions: importGraphBuffer(graph, 'predictions', predictions, 'float32x2', 4),
+          rangeSearch: {...RANGE_SEARCH, maximumIterations: 2},
+          parameters: importGraphBuffer(
+            graph,
+            'settings',
+            parameters,
+            'uint32',
+            GPU_SPATIAL_BLOCK_RANGE_PARAMETER_LENGTH
+          ),
+          diagnostics,
+          status: {
+            iterationCount: iterationCount.view,
+            converged: converged.view,
+            iterationLimitReached: iterationLimitReached.view,
+            approximation: approximation.view
+          }
+        },
+        output: {
+          folds: folds.view,
+          training,
+          testing: testing.view,
+          counts: counts.view,
+          status: status.view
         }
-      },
-      output: {
-        folds: folds.view,
-        training,
-        testing: testing.view,
-        counts: counts.view,
-        status: status.view
-      }
-    }));
+      })
+    );
     const compiled = graph.compile();
     try {
       submitGraph(device, compiled, undefined);
@@ -328,7 +346,9 @@ it('replays borrowed parameters and rewrites search outputs on invalid data and 
       expect(await readUint32(approximation.buffer)).toEqual([1]);
 
       const grouped = getGPUSpatialBlockRangeParameterValues(
-        {minimumRange: 4.75, maximumRange: 4.75}, 4, 0xffffffff
+        {minimumRange: 4.75, maximumRange: 4.75},
+        4,
+        0xffffffff
       );
       parameters.write(grouped);
       submitGraph(device, compiled, undefined);
@@ -373,7 +393,7 @@ it('replays borrowed parameters and rewrites search outputs on invalid data and 
           })
         ]
       });
-      expect(randomFolds).toEqual(Array.from(legacy.folds));
+      expect(randomFolds).toEqual(Array.from(legacy['folds']));
       expect(await readUint32(counts.buffer)).toEqual([2, 2, 0, 2, 2, 0]);
       const published = await readFloat32(shared, 6);
       expect(published.slice(0, 2)).toEqual([0, 0]);
@@ -403,26 +423,35 @@ it('publishes range search status through cross-validated OLS composition', asyn
   const graph = new GPUCommandGraph(device);
   const ownedBuffers: ReturnType<typeof createOutputBuffer>[] = [];
   const input = <Format extends 'uint32' | 'float32' | 'float32x2'>(
-    name: string, format: Format, values: Float32Array | Uint32Array, length: number
+    name: string,
+    format: Format,
+    values: Float32Array | Uint32Array,
+    length: number
   ) => {
     const buffer = createInputBuffer(device, values);
     ownedBuffers.push(buffer);
     return importGraphBuffer(graph, name, buffer, format, length);
   };
-  const output = <Format extends 'uint32' | 'float32'>(name: string, format: Format, length: number) => {
+  const output = <Format extends 'uint32' | 'float32'>(
+    name: string,
+    format: Format,
+    length: number
+  ) => {
     const buffer = createOutputBuffer(device, length);
     ownedBuffers.push(buffer);
     return {buffer, view: importGraphBuffer(graph, name, buffer, format, length)};
   };
   try {
-    const sampleX = Float32Array.of(0, 1, 2, 10, 11, 12);
     const samples = Float32Array.of(0, 0, 1, 0, 2, 0, 10, 0, 11, 0, 12, 0);
     const predictionPositions = Float32Array.of(-8, 0, -9, 0, -10, 0, 20, 0, 21, 0, 22, 0);
     const folds = output('folds', 'uint32', 6);
     const searchStatus = output('range-converged', 'uint32', 1);
     const coefficients = output('coefficients', 'float32', 4);
-    const predictors = input('predictors', 'float32', sampleX, 6);
-    const responses = input('response', 'float32', sampleX.map(value => 1 + 2 * value), 6);
+    // Center predictors within both blocks so this composition check does not amplify
+    // float32 slope roundoff by extrapolating a training block's intercept to zero.
+    const predictors = input('predictors', 'float32', Float32Array.of(-1, 0, 1, -2, 0, 2), 6);
+    // The first block follows y = 1 + 2x and the second follows y = 3 - x.
+    const responses = input('response', 'float32', Float32Array.of(-1, 1, 3, 5, 3, 1), 6);
     const producer = new GPUSpatialCrossValidatedOLS({
       predictors,
       predictorCount: 1,
@@ -457,13 +486,16 @@ it('publishes range search status through cross-validated OLS composition', asyn
     const foldDesign = producer.props.folds.design;
     if (foldDesign?.mode !== 'knndm') throw new Error('expected the composed kNNDM design');
     const aliasedStatus = graph.createDataView(predictors.buffer, {format: 'uint32', length: 1});
-    expect(() => new GPUSpatialCrossValidatedOLS({
-      ...producer.props,
-      folds: {
-        ...producer.props.folds,
-        design: {...foldDesign, status: {converged: aliasedStatus}}
-      }
-    })).toThrow('spatial-cross-validated-ols outputs must not share buffers with inputs');
+    expect(
+      () =>
+        new GPUSpatialCrossValidatedOLS({
+          ...producer.props,
+          folds: {
+            ...producer.props.folds,
+            design: {...foldDesign, status: {converged: aliasedStatus}}
+          }
+        })
+    ).toThrow('spatial-cross-validated-ols outputs must not share buffers with inputs');
     graph.add(producer);
     const compiled = graph.compile();
     try {
@@ -471,7 +503,8 @@ it('publishes range search status through cross-validated OLS composition', asyn
       expect(await readUint32(folds.buffer)).toEqual([0, 0, 0, 1, 1, 1]);
       expect(await readUint32(searchStatus.buffer)).toEqual([1]);
       const fitted = await readFloat32(coefficients.buffer);
-      for (const [index, expected] of [1, 2, 1, 2].entries()) {
+      // Fold 0 trains on block 1 and fold 1 trains on block 0.
+      for (const [index, expected] of [3, -1, 1, 2].entries()) {
         expectFiniteClose(fitted[index], expected);
       }
     } finally {

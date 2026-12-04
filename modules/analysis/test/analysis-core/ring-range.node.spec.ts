@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {createHash} from 'node:crypto';
-import {Buffer} from '@luma.gl/core';
+import {Buffer} from 'node:buffer';
+import {Buffer as GPUBuffer} from '@luma.gl/core';
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {
@@ -12,6 +13,8 @@ import {
   recordWGSLKernelNodes
 } from '../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {GPUSegmentRingAssembly} from '../../src/analysis-core/ring-assembly/gpu-segment-ring-assembly';
+import {GPUPolygonize} from '../../src/gpu-spatial-analysis/geometry-topology/gpu-polygonize';
+import {createReviewPolygonizeProps} from '../gpu-spatial-analysis/geometry-topology/polygonize-review-output-oracles-fixtures';
 import {useCPUExecutorTestHooks} from '../gpu-spatial-analysis/segment-intersection/cpu-executor-test-hooks';
 import {
   createCPUGraphMemory,
@@ -24,11 +27,15 @@ import {
 } from '../utils/gpu-contributor-test-utils';
 import {
   createExtentRing,
+  createEqualAreaShells,
+  createMixedShellAreaTieRings,
   createNestedRings,
   createRingRangeProps,
+  createShellAreaTieRings,
   createTouchingRings,
   EXTREME_RING_COORDINATE,
   getRingSegments,
+  SHELL_AREA_TIE_CASES,
   type RingRangeAllocate
 } from './ring-range-fixtures';
 import {
@@ -54,7 +61,12 @@ it('checks the oracle on the B7 rectangle and exact endpoint orientation at both
     area: -(2 ** 126),
     overflow: false
   });
-  expect(getTwiceRingArea([[-magnitude, 0], [magnitude, 0]])).toBe(0n);
+  expect(
+    getTwiceRingArea([
+      [-magnitude, 0],
+      [magnitude, 0]
+    ])
+  ).toBe(0n);
   expect(getExpectedRingArea(2n ** 427n)).toEqual({
     area: (2 ** 24 - 1) * 2 ** 104,
     overflow: true
@@ -78,11 +90,55 @@ it.each([1, -1] as const)('resolves the nested hole and touching turns in mirror
   ]);
   const [firstRing, secondRing] = createTouchingRings(mirror);
   expect(compareRingTurns(firstRing[2], firstRing[0], firstRing[1], secondRing[1], mirror)).toBe(1);
-  expect(compareRingTurns(secondRing[2], secondRing[0], secondRing[1], firstRing[1], mirror)).toBe(1);
-  expect(getRingTopology([firstRing, secondRing], mirror).areas.map(result => result.area)).toEqual([
-    mirror * 2 ** 26,
-    mirror * 2 ** 27
+  expect(compareRingTurns(secondRing[2], secondRing[0], secondRing[1], firstRing[1], mirror)).toBe(
+    1
+  );
+  expect(getRingTopology([firstRing, secondRing], mirror).areas.map(result => result.area)).toEqual(
+    [mirror * 2 ** 26, mirror * 2 ** 27]
+  );
+});
+
+it.each(
+  SHELL_AREA_TIE_CASES
+)('checks exact shell ranking for 2^$exponent, shift $secondShift, mirror $mirror', ({
+  exponent,
+  secondShift,
+  mirror,
+  owner
+}) => {
+  const rings = createShellAreaTieRings(2 ** exponent, secondShift, mirror);
+  const diamondSum = 2n ** BigInt(2 * exponent + 300);
+  // Each of the four edges contributes magnitude² plus horizontalShift * verticalShift.
+  const shiftSum = 2n ** 300n;
+  const [horizontalShift, verticalShift] = secondShift;
+  expect(getTwiceRingArea(rings[0])).toBe(BigInt(mirror) * (diamondSum + shiftSum));
+  expect(getTwiceRingArea(rings[1])).toBe(
+    BigInt(mirror) * (diamondSum + BigInt(horizontalShift * verticalShift) * shiftSum)
+  );
+  const oracle = getRingTopology(rings, mirror);
+  expect(oracle.areas[0]).toEqual(oracle.areas[1]);
+  expect(oracle.areas[0].overflow).toBe(exponent === 127);
+  expect(oracle.shells).toEqual([0, 1, owner]);
+});
+
+it('confirms the exact equality of the shells with different Morton centers', () => {
+  const rings = createEqualAreaShells();
+  expect(rings[0][0][0] + rings[0][1][0]).toBe(2 ** 46);
+  expect(rings[1][0][0] + rings[1][1][0]).toBe(-(2 ** 46));
+  expect(getTwiceRingArea(rings[0])).toBe(12n * 2n ** 345n);
+  expect(getTwiceRingArea(rings[1])).toBe(getTwiceRingArea(rings[0]));
+  expect(getRingTopology(rings).shells).toEqual([0, 1, 0]);
+});
+
+it('quantifies the documented mixed ordinary and wide selection limit', () => {
+  const rings = createMixedShellAreaTieRings();
+  expect(getTwiceRingArea(rings[0]) - getTwiceRingArea(rings[1])).toBe(2n ** 272n);
+  const oracle = getRingTopology(rings);
+  expect(oracle.areas.slice(0, 2)).toEqual([
+    {area: 4, overflow: false},
+    {area: 4, overflow: false}
   ]);
+  expect(oracle.shells).toEqual([0, 1, 1]);
 });
 
 it('validates the tolerance at construction and declares a gated integer area pass', () => {
@@ -97,16 +153,21 @@ it('validates the tolerance at construction and declares a gated integer area pa
         /ring-range vertexTolerance must be a finite number in \[/
       );
     }
-    const nodes = new GPUSegmentRingAssembly({...props, vertexTolerance: 2 ** -149})
-      .getCommandNodes(graph);
+    const nodes = new GPUSegmentRingAssembly({
+      ...props,
+      vertexTolerance: 2 ** -149
+    }).getCommandNodes(graph);
     const sources = getGPUCommandNodeKernelSources(nodes);
     const find = (suffix: string) => sources.find(({id}) => id === `ring-range-${suffix}`)!.source;
     expect(find('quantize-extent')).toContain('ringQuarterPoint(start) - scaledOrigin');
     expect(find('match')).toContain('ringWideCross');
-    expect(find('ring-stats')).toContain('ringNeedsExactWord(positions[positionsOffset + 2u * vertex])');
+    expect(find('ring-stats')).toContain(
+      'ringNeedsExactWord(positions[positionsOffset + 2u * vertex])'
+    );
     expect(find('ring-stats')).toContain('partialWide[lane] |= partialWide[lane + stride]');
     expect(find('ring-wide-area')).toContain('workgroupUniformLoad(&areaRange)');
     expect(find('ring-wide-area')).toContain('ringWideMerge');
+    expect(find('ring-wide-area')).not.toContain('ringWideStoreShellArea');
     expect(find('ring-shells')).toContain('ringWideContainsProbe');
     expect(find('ring-shells')).toContain('let wideHole = (packedKind & 4u) != 0u;');
     expect(find('ring-shells')).toContain('let wideShell = (shellKind & 4u) != 0u;');
@@ -122,6 +183,117 @@ it('validates the tolerance at construction and declares a gated integer area pa
   }
 });
 
+it.each([
+  {partitioned: false, occupied: 'none'},
+  {partitioned: true, occupied: 'none'},
+  {partitioned: true, occupied: 'records'},
+  {partitioned: true, occupied: 'leaf-ids'}
+] as const)('shares exact-area storage with partitioned=$partitioned, occupied=$occupied', ({
+  partitioned,
+  occupied
+}) => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const allocate: RingRangeAllocate = (name, format, length) =>
+      createTransientView(graph, name, format, length);
+    const rings = createShellAreaTieRings(2 ** 46, [2, -1], 1);
+    const props = createRingRangeProps(
+      allocate,
+      rings.map(ring => getRingSegments(ring)),
+      {reservedRingCapacity: partitioned ? 16 : undefined}
+    );
+    if (partitioned) device.limits.maxStorageBufferBindingSize = 256;
+    if (occupied !== 'none') {
+      createTransientView(graph, `ring-range-shell-index-${occupied}`, 'uint32', 1);
+    }
+    const nodes = new GPUSegmentRingAssembly(props).getCommandNodes(graph);
+    const area = getWGSLKernelNodeRecord(graph, 'ring-range-ring-wide-area')!;
+    const index = getWGSLKernelNodeRecord(graph, 'ring-range-shell-index-records')!;
+    const shells = getWGSLKernelNodeRecord(graph, 'ring-range-ring-shells')!;
+    const records = area.bindings.find(binding => binding.name === 'areaKeys0')!.view;
+    expect(records.length).toBe(partitioned ? 64 : 88);
+    expect(records.buffer.id).toBe(
+      occupied === 'records'
+        ? 'ring-range-internal-shell-area-records'
+        : 'ring-range-shell-index-records'
+    );
+    expect(index.bindings.find(binding => binding.name === 'records')!.view).toBe(records);
+    expect(shells.bindings.find(binding => binding.name === 'records')!.view).toBe(records);
+    expect(shells.bindings).toHaveLength(8);
+    expect(area.bindings).toHaveLength(partitioned ? 8 : 6);
+    if (partitioned) {
+      for (const [index, name] of ['ringOffsets', 'leafIds'].entries()) {
+        const partition = area.bindings.find(
+          binding => binding.name === `areaKeys${index + 1}`
+        )!.view;
+        expect(shells.bindings.find(binding => binding.name === name)!.view).toBe(partition);
+      }
+      const leaves = shells.bindings.find(binding => binding.name === 'leafIds')!.view;
+      expect(leaves.buffer.id).toBe(
+        occupied === 'leaf-ids'
+          ? 'ring-range-internal-shell-area-leafIds'
+          : 'ring-range-shell-index-leaf-ids'
+      );
+    }
+    expect(area.declarations).toContain('ringWideStoreShellAreaWord(base + word, (*sum)[word])');
+    expect(area.body.indexOf('ringWideArea(&sum)')).toBeLessThan(
+      area.body.indexOf('ringWideStoreShellArea(ring,')
+    );
+    expect(shells.body).toContain('if (insideBest == aroundBest)');
+    expect(shells.body).toContain('if (area == bestArea && area != 0.0 && wideShell && bestWide)');
+    expect(shells.body).toContain('areaOrder == 0 && shell > best');
+    expect(shells.declarations).toContain(
+      'remaining = RING_WIDE_WORDS; remaining > 0u; remaining--'
+    );
+    expect(shells.declarations).not.toContain('ringWideArea(');
+    expect(nodes.findIndex(node => node.id === area.id)).toBeLessThan(
+      nodes.findIndex(node => node.id === index.id)
+    );
+    expect(nodes.findIndex(node => node.id === index.id)).toBeLessThan(
+      nodes.findIndex(node => node.id === shells.id)
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
+it.each([
+  'none',
+  'records',
+  'leaf-ids'
+] as const)('preserves archived polygonize shell resource IDs with %s occupied', occupied => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const props = createReviewPolygonizeProps((name, format, length) =>
+      createTransientView(graph, name, format, length)
+    );
+    const indexId = 'polygonize-faces-shell-index';
+    if (occupied !== 'none') {
+      createTransientView(graph, `${indexId}-${occupied}`, 'uint32', 1);
+    }
+    graph.add(new GPUPolygonize(props));
+    const area = getWGSLKernelNodeRecord(graph, 'polygonize-faces-ring-wide-area')!;
+    const shells = getWGSLKernelNodeRecord(graph, 'polygonize-faces-ring-shells')!;
+    const records = shells.bindings.find(binding => binding.name === 'records')!.view;
+    const leaves = shells.bindings.find(binding => binding.name === 'leafIds')!.view;
+    // This fixture has room for exact keys after the records. The leaf view has no key suffix.
+    expect(area.bindings.find(binding => binding.name === 'areaKeys0')!.view).toBe(records);
+    expect(leaves.length).toBe(8);
+    expect(records.buffer.id).toBe(
+      occupied === 'records' ? 'polygonize-faces-internal-shell-area-records' : `${indexId}-records`
+    );
+    expect(leaves.buffer.id).toBe(
+      occupied === 'leaf-ids' ? `${indexId}-internal-leaf-ids` : `${indexId}-leaf-ids`
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
 it('uses private storage and indirect scratch when both ring labels are occupied', () => {
   const device = createNullWebGPUDevice();
   try {
@@ -129,7 +301,13 @@ it('uses private storage and indirect scratch when both ring labels are occupied
     recordWGSLKernelNodes(graph);
     const allocate: RingRangeAllocate = (name, format, length) =>
       createTransientView(graph, name, format, length);
-    const props = createRingRangeProps(allocate, [getRingSegments([[0, 0], [1, 0], [0, 1]])]);
+    const props = createRingRangeProps(allocate, [
+      getRingSegments([
+        [0, 0],
+        [1, 0],
+        [0, 1]
+      ])
+    ]);
     for (const prefix of ['rings', 'rings-internal']) {
       allocate(`${prefix}-wide-rings`, 'uint32', 1);
       allocate(`${prefix}-wide-area-dispatch`, 'uint32', 1);
@@ -141,7 +319,9 @@ it('uses private storage and indirect scratch when both ring labels are occupied
     const dispatch = arm.bindings.find(binding => binding.name === 'dispatch')!.view.buffer;
     expect(wideFlags.id).toBe('rings-internal-wide-rings-1');
     expect(dispatch.id).toBe('rings-internal-wide-area-dispatch-1');
-    expect(dispatch.usage & (Buffer.STORAGE | Buffer.INDIRECT)).toBe(Buffer.STORAGE | Buffer.INDIRECT);
+    expect(dispatch.usage & (GPUBuffer.STORAGE | GPUBuffer.INDIRECT)).toBe(
+      GPUBuffer.STORAGE | GPUBuffer.INDIRECT
+    );
   } finally {
     device.destroy();
   }
@@ -186,13 +366,18 @@ it.each([
     const allocate: RingRangeAllocate = (name, format, length, values) => {
       const view = createTransientView(graph, name, format, length);
       if (values) {
-        memory.write(view, format === 'uint32' ? Uint32Array.from(values) : Float32Array.from(values));
+        memory.write(
+          view,
+          format === 'uint32' ? Uint32Array.from(values) : Float32Array.from(values)
+        );
       }
       return view;
     };
     const props = createRingRangeProps(allocate, createBaselineSegments(geographic), {
       grouped: true,
-      spatialContext: geographic ? {coordinateSpace: 'longitude-latitude', metric: 'none'} : undefined
+      spatialContext: geographic
+        ? {coordinateSpace: 'longitude-latitude', metric: 'none'}
+        : undefined
     });
     const nodes = new GPUSegmentRingAssembly(props).getCommandNodes(graph);
     const stats = getWGSLKernelNodeRecord(graph, 'ring-range-ring-stats')!;
@@ -210,7 +395,10 @@ it.each([
       declarations: stats.declarations?.replaceAll('var<workgroup>', 'var<private>'),
       body: stats.body.slice(0, barrier)
     });
-    executeCommandNodesOnCPU(nodes.map(node => (node.id === stats.id ? smallStats : node)), memory);
+    executeCommandNodesOnCPU(
+      nodes.map(node => (node.id === stats.id ? smallStats : node)),
+      memory
+    );
     expect(memory.workgroupCounts.get('ring-range-ring-wide-area')).toBe(0);
     const {
       status,

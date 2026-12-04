@@ -143,48 +143,45 @@ export class GPUVolumeSplatFitSequence implements GPUCommandNodeProducer {
     ] as const);
     const spatialContext = resolveVolumeSplatFitSpatialContext(id, settings.spatialContext);
     this.spatialContext = spatialContext;
-    this.plans = Array.from(
-      {length: frameCount},
-      (_, frameIndex): VolumeSplatFitSequencePlan => {
-        const inputFrame = frames[frameIndex];
-        const frameId = `${id}-frame-${frameIndex}`;
-        validateRequirement(
-          frameId,
-          inputFrame != null && typeof inputFrame === 'object',
-          'frames entry must be a frame descriptor'
-        );
-        const {volume, output} = captureConstructionFields(inputFrame, ['volume', 'output']);
-        const fit = prepareVolumeSplatFit({
-          ...settings,
-          id: frameId,
-          dimensions,
-          spatialContext,
-          volume,
-          output
-        });
-        const {frameError: inputFrameError} = captureConstructionFields(output, ['frameError']);
-        validateRequirement(
-          frameId,
-          inputFrameError != null && typeof inputFrameError === 'object',
-          'output.frameError must be an object'
-        );
-        const frameError = captureConstructionFields(inputFrameError, FRAME_ERROR_FIELDS);
-        for (const name of FRAME_ERROR_FIELDS) {
-          const path = `output.frameError.${name}`;
-          const format = name === 'validCount' || name === 'precisionLimited' ? 'uint32' : 'float32';
-          validateSinglePackedView(frameError[name], [format], `${frameId} ${path}`, frameId);
-          validateViewLength(frameId, path, frameError[name], 1);
-        }
-        const frameErrorViews = Object.fromEntries(
-          FRAME_ERROR_FIELDS.map(name => [`output.frameError.${name}`, frameError[name]] as const)
-        );
-        validateDisjointWritableViews(frameId, frameErrorViews);
-        validateWritableBuffersDisjointFromReadOnly(frameId, frameErrorViews, {
-          'output.densityScale': fit.props.output.densityScale
-        });
-        return {fit, frameError};
+    this.plans = Array.from({length: frameCount}, (_, frameIndex): VolumeSplatFitSequencePlan => {
+      const inputFrame = frames[frameIndex];
+      const frameId = `${id}-frame-${frameIndex}`;
+      validateRequirement(
+        frameId,
+        inputFrame != null && typeof inputFrame === 'object',
+        'frames entry must be a frame descriptor'
+      );
+      const {volume, output} = captureConstructionFields(inputFrame, ['volume', 'output']);
+      const fit = prepareVolumeSplatFit({
+        ...settings,
+        id: frameId,
+        dimensions,
+        spatialContext,
+        volume,
+        output
+      });
+      const {frameError: inputFrameError} = captureConstructionFields(output, ['frameError']);
+      validateRequirement(
+        frameId,
+        inputFrameError != null && typeof inputFrameError === 'object',
+        'output.frameError must be an object'
+      );
+      const frameError = captureConstructionFields(inputFrameError, FRAME_ERROR_FIELDS);
+      for (const name of FRAME_ERROR_FIELDS) {
+        const path = `output.frameError.${name}`;
+        const format = name === 'validCount' || name === 'precisionLimited' ? 'uint32' : 'float32';
+        validateSinglePackedView(frameError[name], [format], `${frameId} ${path}`, frameId);
+        validateViewLength(frameId, path, frameError[name], 1);
       }
-    );
+      const frameErrorViews = Object.fromEntries(
+        FRAME_ERROR_FIELDS.map(name => [`output.frameError.${name}`, frameError[name]] as const)
+      );
+      validateDisjointWritableViews(frameId, frameErrorViews);
+      validateWritableBuffersDisjointFromReadOnly(frameId, frameErrorViews, {
+        'output.densityScale': fit.props.output.densityScale
+      });
+      return {fit, frameError};
+    });
     const inputs = Object.fromEntries(
       this.plans.flatMap(({fit}, frameIndex) =>
         Object.entries(fit.inputs).map(

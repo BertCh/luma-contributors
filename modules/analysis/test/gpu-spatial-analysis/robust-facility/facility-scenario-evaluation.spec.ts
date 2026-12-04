@@ -168,7 +168,7 @@ async function compareDemandFrames(device: Device, frames: readonly DemandFrame[
     const parameters = allocateInput('alpha', 'float32', Float32Array.of(0));
     const candidatesComplete = allocateInput('candidates-complete', 'uint32', Uint32Array.of(1));
     const costsComplete = allocateInput('travel-costs-complete', 'uint32', Uint32Array.of(1));
-    const demandComplete = allocateInput('demand-complete', 'uint32', Uint32Array.of(1));
+    const demandComplete = allocateInput('upstream-demand-complete', 'uint32', Uint32Array.of(1));
     const costs = allocateOutput('output-costs', 'float32', decisionCount * scenarioCount);
     const inputIncomplete = allocateOutput('input-incomplete', 'uint32', 1);
     const selectionStorage = allocateOutput('selected-identities', 'uint32', 5);
@@ -179,30 +179,32 @@ async function compareDemandFrames(device: Device, frames: readonly DemandFrame[
       byteOffset: 4
     });
     const ranking = resources.makeRankingOutputs('demand', decisionCount, scenarioCount);
-    graph.add(new GPUFacilityScenarioEvaluation({
-      decisionCount,
-      scenarioCount,
-      candidateIds,
-      candidatesComplete: first.certificates ? candidatesComplete.view : undefined,
-      parameters: parameters.view,
-      scenario: {
-        kind: 'demand',
-        facilityCount,
-        selectCount,
-        demandCount,
-        selectedFacilities: selectedFacilities.view,
-        travelCosts: travelCosts.view,
-        demand: demand.view,
-        costsComplete: first.certificates ? costsComplete.view : undefined,
-        demandComplete: first.certificates ? demandComplete.view : undefined
-      },
-      output: {
-        ...ranking.output,
-        costs: costs.view,
-        selectedDecisionIds,
-        status: {...ranking.output.status, inputIncomplete: inputIncomplete.view}
-      }
-    }));
+    graph.add(
+      new GPUFacilityScenarioEvaluation({
+        decisionCount,
+        scenarioCount,
+        candidateIds,
+        candidatesComplete: first.certificates ? candidatesComplete.view : undefined,
+        parameters: parameters.view,
+        scenario: {
+          kind: 'demand',
+          facilityCount,
+          selectCount,
+          demandCount,
+          selectedFacilities: selectedFacilities.view,
+          travelCosts: travelCosts.view,
+          demand: demand.view,
+          costsComplete: first.certificates ? costsComplete.view : undefined,
+          demandComplete: first.certificates ? demandComplete.view : undefined
+        },
+        output: {
+          ...ranking.output,
+          costs: costs.view,
+          selectedDecisionIds,
+          status: {...ranking.output.status, inputIncomplete: inputIncomplete.view}
+        }
+      })
+    );
     compiled = graph.compile();
     for (const frame of frames) {
       const packedFacilities = Uint32Array.from(frame.selectedFacilities.flat());
@@ -271,12 +273,21 @@ describe('GPU facility scenario evaluation', () => {
       alpha: FACILITY_SCENARIO_ALPHA,
       certificates: [1, 1, 1]
     };
-    const zeroDemand = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+    const zeroDemand = [
+      [0, 0, 0, 0],
+      [0, 0, 0, 0],
+      [0, 0, 0, 0],
+      [0, 0, 0, 0]
+    ];
     const largeDemand = zeroDemand.map(row => row.map(() => 2 ** 59));
     const largeCosts = FACILITY_SCENARIO_TRAVEL_COSTS.map(row => row.map(() => 2 ** 59));
     const unreachable = FACILITY_SCENARIO_TRAVEL_COSTS.map(row => row.map(() => Infinity));
     // Decision 0 is cheapest in scenario 0 but infeasible in the other scenarios.
-    const missingFirstSite = [[0, 1, 1, 2], [Infinity, 0, 1, 2], [Infinity, 1, 0, 2]];
+    const missingFirstSite = [
+      [0, 1, 1, 2],
+      [Infinity, 0, 1, 2],
+      [Infinity, 1, 0, 2]
+    ];
     await compareDemandFrames(device, [
       baseline,
       {...baseline, certificates: [0, 1, 1]},
@@ -286,7 +297,15 @@ describe('GPU facility scenario evaluation', () => {
       {...baseline, travelCosts: [[0, 1, 1, 2], [Infinity, 0, 1, NaN], missingFirstSite[2]]},
       {...baseline, demand: [[-1, 6, 7, 1], ...baseline.demand.slice(1)]},
       {...baseline, demand: largeDemand, travelCosts: largeCosts},
-      {...baseline, demand: zeroDemand, selectedFacilities: [[1, 1], [3, 0], [0, 1]]},
+      {
+        ...baseline,
+        demand: zeroDemand,
+        selectedFacilities: [
+          [1, 1],
+          [3, 0],
+          [0, 1]
+        ]
+      },
       {...baseline, demand: zeroDemand, travelCosts: unreachable, candidateIds: [0x80000000, 5, 1]},
       baseline
     ]);
@@ -295,18 +314,21 @@ describe('GPU facility scenario evaluation', () => {
   it('handles a one-row demand segment, facility row 31 and unreachable alternatives', async () => {
     const device = await getWebGPUTestDevice();
     requireTestDevice(device);
-    const travelCosts = Array.from({length: 32}, (_, facility) =>
-      [facility === 0 ? 2 ** 59 : Infinity]
-    );
+    const travelCosts = Array.from({length: 32}, (_, facility) => [
+      facility === 0 ? 2 ** 59 : Infinity
+    ]);
     const frame: DemandFrame = {
-      selectedFacilities: [[31, 0], [30, 31]],
+      selectedFacilities: [
+        [31, 0],
+        [30, 31]
+      ],
       travelCosts,
       demand: [[0], [2 ** 59]],
       candidateIds: [77, 21],
       alpha: 0.5,
       certificates: [1, 1, 1]
     };
-    const recoveredCosts = travelCosts.map((row, facility) => facility === 30 ? [4] : row);
+    const recoveredCosts = travelCosts.map((row, facility) => (facility === 30 ? [4] : row));
     await compareDemandFrames(device, [frame, {...frame, travelCosts: recoveredCosts}]);
   });
 
@@ -322,7 +344,12 @@ describe('GPU facility scenario evaluation', () => {
       certificates: [1, 1, 1]
     };
     await compareDemandFrames(device, [
-      {...frame, pinnedCosts: [[Infinity], [5]], pinnedDecisions: [1, 1, 1], pinnedIds: [42, 42, 42]},
+      {
+        ...frame,
+        pinnedCosts: [[Infinity], [5]],
+        pinnedDecisions: [1, 1, 1],
+        pinnedIds: [42, 42, 42]
+      },
       {...frame, travelCosts: [[Infinity], [Infinity]]},
       {...frame, travelCosts: [[NaN], [5]]},
       {...frame, travelCosts: [[4], [5]], pinnedDecisions: [0, 0, 0], pinnedIds: [17, 17, 17]}
@@ -369,26 +396,30 @@ describe('GPU facility scenario evaluation', () => {
         candidateIds: candidateIds.view,
         parameters: parameters.view
       };
-      graph.add(new GPUFacilityScenarioEvaluation({
-        ...common,
-        id: 'generate-facility-costs',
-        scenario: {
-          kind: 'demand',
-          facilityCount: 2,
-          selectCount: 1,
-          demandCount: 1,
-          selectedFacilities: selectedFacilities.view,
-          travelCosts: travelCosts.view,
-          demand: demand.view
-        },
-        output: generated.output
-      }));
-      graph.add(new GPUFacilityScenarioEvaluation({
-        ...common,
-        id: 'reuse-facility-costs',
-        scenario: {kind: 'costs', costs: generated.costs.view, allowInfeasibleCosts: true},
-        output: reused.output
-      }));
+      graph.add(
+        new GPUFacilityScenarioEvaluation({
+          ...common,
+          id: 'generate-facility-costs',
+          scenario: {
+            kind: 'demand',
+            facilityCount: 2,
+            selectCount: 1,
+            demandCount: 1,
+            selectedFacilities: selectedFacilities.view,
+            travelCosts: travelCosts.view,
+            demand: demand.view
+          },
+          output: generated.output
+        })
+      );
+      graph.add(
+        new GPUFacilityScenarioEvaluation({
+          ...common,
+          id: 'reuse-facility-costs',
+          scenario: {kind: 'costs', costs: generated.costs.view, allowInfeasibleCosts: true},
+          output: reused.output
+        })
+      );
       compiled = graph.compile();
       submitGraph(device, compiled);
 
@@ -419,16 +450,21 @@ describe('GPU facility scenario evaluation', () => {
     requireTestDevice(device);
     const slightlyAboveHalf = 0.5 + 3 * 2 ** -24;
     // Lane 0 adds lane 2 before lane 1. Each addition of slightlyAboveHalf rounds down.
-    await compareDemandFrames(device, [{
-      selectedFacilities: [[0], [1]],
-      travelCosts: [[4, slightlyAboveHalf, slightlyAboveHalf], [4, 0.5, 0.5]],
-      demand: [[1, 1, 1]],
-      candidateIds: [17, 42],
-      alpha: 0.5,
-      pinnedCosts: [[5], [5]],
-      pinnedDecisions: [0, 0, 0],
-      pinnedIds: [17, 17, 17]
-    }]);
+    await compareDemandFrames(device, [
+      {
+        selectedFacilities: [[0], [1]],
+        travelCosts: [
+          [4, slightlyAboveHalf, slightlyAboveHalf],
+          [4, 0.5, 0.5]
+        ],
+        demand: [[1, 1, 1]],
+        candidateIds: [17, 42],
+        alpha: 0.5,
+        pinnedCosts: [[5], [5]],
+        pinnedDecisions: [0, 0, 0],
+        pinnedIds: [17, 17, 17]
+      }
+    ]);
   });
 
   it('ranks one cell without certificates and preserves the smallest normal demand product', async () => {
@@ -462,7 +498,11 @@ describe('GPU facility scenario evaluation', () => {
     const candidateIds = allocateInput('candidate-ids', 'uint32', Uint32Array.of(91, 12, 43));
     const parameters = allocateInput('alpha', 'float32', Float32Array.of(FACILITY_SCENARIO_ALPHA));
     const certificate = allocateInput('costs-complete', 'uint32', Uint32Array.of(1));
-    const demandCertificate = allocateInput('upstream-demand-complete', 'uint32', Uint32Array.of(1));
+    const demandCertificate = allocateInput(
+      'upstream-demand-complete',
+      'uint32',
+      Uint32Array.of(1)
+    );
     const source = allocateInput('supplied-costs', 'float32', new Float32Array(cellCount));
     const costs = allocateOutput('output-costs', 'float32', cellCount);
     const selectedDecisionIds = allocateOutput('selected-identity', 'uint32', 3);
@@ -477,27 +517,31 @@ describe('GPU facility scenario evaluation', () => {
         costsComplete: certificate.view,
         demandComplete: demandCertificate.view
       };
-      graph.add(new GPUFacilityScenarioEvaluation({
-        decisionCount,
-        scenarioCount,
-        candidateIds: candidateIds.view,
-        parameters: parameters.view,
-        scenario,
-        output: {
-          ...evaluation.output,
-          costs: costs.view,
-          selectedDecisionIds: selectedDecisionIds.view,
-          status: {...evaluation.output.status, inputIncomplete: inputIncomplete.view}
-        }
-      }));
-      graph.add(new GPURobustFacilityChoice({
-        decisionCount,
-        scenarioCount,
-        costs: source.view,
-        parameters: parameters.view,
-        costsComplete: certificate.view,
-        output: standalone.output
-      }));
+      graph.add(
+        new GPUFacilityScenarioEvaluation({
+          decisionCount,
+          scenarioCount,
+          candidateIds: candidateIds.view,
+          parameters: parameters.view,
+          scenario,
+          output: {
+            ...evaluation.output,
+            costs: costs.view,
+            selectedDecisionIds: selectedDecisionIds.view,
+            status: {...evaluation.output.status, inputIncomplete: inputIncomplete.view}
+          }
+        })
+      );
+      graph.add(
+        new GPURobustFacilityChoice({
+          decisionCount,
+          scenarioCount,
+          costs: source.view,
+          parameters: parameters.view,
+          costsComplete: certificate.view,
+          output: standalone.output
+        })
+      );
       const generatedCosts = evaluateFacilityScenarioReference(
         FACILITY_SCENARIO_SELECTED_FACILITIES,
         FACILITY_SCENARIO_TRAVEL_COSTS,
@@ -505,7 +549,11 @@ describe('GPU facility scenario evaluation', () => {
         FACILITY_SCENARIO_CANDIDATE_IDS,
         FACILITY_SCENARIO_ALPHA
       ).costs;
-      const signedCosts = [[2 ** 60, 1, -(2 ** 60), -0], [-2, 2, 1, 3], [1, 1, 1, 1]];
+      const signedCosts = [
+        [2 ** 60, 1, -(2 ** 60), -0],
+        [-2, 2, 1, 3],
+        [1, 1, 1, 1]
+      ];
       const subnormalCosts = [[2 ** -149, 1, 2, -0], ...signedCosts.slice(1)];
       const nonfiniteCosts = [[Infinity, 1, 2, 0], ...signedCosts.slice(1)];
       compiled = graph.compile();
@@ -526,7 +574,11 @@ describe('GPU facility scenario evaluation', () => {
         demandCertificate.buffer.write(Uint32Array.of(demandCertified));
         submitGraph(device, compiled);
         expect(await readUint32(costs.buffer)).toEqual(Array.from(new Uint32Array(packed.buffer)));
-        const expected = computeRobustFacilityChoiceReference(matrix, alpha, certified * demandCertified);
+        const expected = computeRobustFacilityChoiceReference(
+          matrix,
+          alpha,
+          certified * demandCertified
+        );
         await expectRanking(evaluation, expected);
         if (demandCertified === 1) {
           for (const name of FLOAT_RANKING_PORTS) {

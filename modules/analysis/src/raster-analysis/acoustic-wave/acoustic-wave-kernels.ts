@@ -182,9 +182,33 @@ fn advancePressure(cell: u32) -> bool {
     if (cell >= WIDTH) { north = trialVelocity[faceWord - 2u * WIDTH + 1u]; }
     let divergence = getWeightedWaveDivergence(east, west, south, north, courant);
     let pressureIncrement = -speedCoefficient[speedCoefficientOffset + cell] * divergence;
-    nextPressure = getDampedUpdate(
-      pressure[pressureOffset + cell], pressureIncrement, getSpongeHalfDrag(getCellCenter(cell), courant)
-    );
+    let current = pressure[pressureOffset + cell];
+    let halfDrag = getSpongeHalfDrag(getCellCenter(cell), courant);
+    nextPressure = getDampedUpdate(current, pressureIncrement, halfDrag);
+    if (halfDrag > 0.0 && all(vec4f(east, west, south, north) == vec4f(0.0))) {
+      let isolated = (!hasNextColumn(cell) || !isOpen(cell + 1u)) &&
+        (cell % WIDTH == 0u || !isOpen(cell - 1u)) &&
+        (!hasNextRow(cell) || !isOpen(cell + WIDTH)) &&
+        (cell < WIDTH || !isOpen(cell - WIDTH));
+      if (isolated) {
+        // With no open face, the sponge is the only change. Recover an exact decrement
+        // if the device's approximate division missed one, without changing rounded quotients.
+        let divisor = 1.0 + halfDrag;
+        let decrement = (2.0 * halfDrag) * current;
+        let quotient = decrement / divisor;
+        let roundingMask = bitcast<u32>(courant.x) & 0x80000000u;
+        let product = roundWaveFlux(quotient * divisor, roundingMask);
+        let error = getMultiplicationRoundingError(quotient, divisor, product);
+        let residual = (decrement - product) - error;
+        let corrected = roundWaveFlux(quotient + residual / divisor, roundingMask);
+        let correctedProduct = roundWaveFlux(corrected * divisor, roundingMask);
+        // Below this bound the product error helper can return zero without certifying exactness.
+        if (abs(decrement) >= 0x1p-79f && correctedProduct == decrement &&
+            getMultiplicationRoundingError(corrected, divisor, correctedProduct) == 0.0) {
+          nextPressure = current - corrected;
+        }
+      }
+    }
   }
   trialPressure[trialPressureOffset + cell] = nextPressure;
   return !isUsableAmplitude(nextPressure);

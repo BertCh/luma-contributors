@@ -11,7 +11,10 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {getBinarySearchWGSL} from '../../../analysis-core/kernels/binary-search-wgsl';
-import {validateCapacity, validateGPUStorageBindingByteLength} from '../../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  validateCapacity,
+  validateGPUStorageBindingByteLength
+} from '../../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createFillNode,
   createWGSLKernelNode,
@@ -53,20 +56,40 @@ export function getStreetParcelNodes<Parameters>(
   // vertex. Bound four float32s per sparse ring and each two-float node of the power-of-two BVH.
   const scratchBytes = 32 * 2 ** Math.ceil(Math.log2(halfEdgeCapacity));
   validateGPUStorageBindingByteLength(
-    graph.device, id, 'face walk scratch', scratchBytes, 'reduce network piece position capacity'
+    graph.device,
+    id,
+    'face walk scratch',
+    scratchBytes,
+    'reduce network piece position capacity'
   );
-  validateCapacity(id, 'face walk scratch byteLength', scratchBytes, 0, graph.device.limits.maxBufferSize);
+  validateCapacity(
+    id,
+    'face walk scratch byteLength',
+    scratchBytes,
+    0,
+    graph.device.limits.maxBufferSize
+  );
 
   const transient = <Format extends 'uint32' | 'float32' | 'float32x2' | 'float32x4'>(
-    name: string, format: Format, length: number
+    name: string,
+    format: Format,
+    length: number
   ) => createTransientView(graph, `${id}-scratch-${name}`, format, length);
   const word = (name: string, length = 1) => transient(name, 'uint32', length);
-  const read = (name: string, view: GraphDataView, type: 'u32' | 'f32' = 'u32'): WGSLKernelBinding =>
-    ({name, view, type, access: 'read'});
+  const read = (
+    name: string,
+    view: GraphDataView,
+    type: 'u32' | 'f32' = 'u32'
+  ): WGSLKernelBinding => ({name, view, type, access: 'read'});
   const write = (
-    name: string, view: GraphDataView, type: 'u32' | 'f32' | 'atomic<u32>' = 'u32'
+    name: string,
+    view: GraphDataView,
+    type: 'u32' | 'f32' | 'atomic<u32>' = 'u32'
   ): WGSLKernelBinding => ({name, view, type, access: 'read_write'});
-  const kernel = (name: string, configuration: Omit<WGSLKernelProps<Parameters>, 'id' | 'operation'>) =>
+  const kernel = (
+    name: string,
+    configuration: Omit<WGSLKernelProps<Parameters>, 'id' | 'operation'>
+  ) =>
     createWGSLKernelNode<Parameters>(graph, {
       id: `${id}-${name}`,
       operation: STREET_PARCEL_OPERATION,
@@ -74,7 +97,13 @@ export function getStreetParcelNodes<Parameters>(
       ...configuration
     });
   const clear = (name: string, view: GraphDataView<'uint32'>, value: string) =>
-    createFillNode(graph, {id: `${id}-${name}`, operation: STREET_PARCEL_OPERATION, view, type: 'u32', value});
+    createFillNode(graph, {
+      id: `${id}-${name}`,
+      operation: STREET_PARCEL_OPERATION,
+      view,
+      type: 'u32',
+      value
+    });
 
   // Source header: piece count, node count, position count, inherited loss, candidate loss,
   // malformed header. Keep raw counts for comparisons with upstream diagnostics.
@@ -95,19 +124,27 @@ export function getStreetParcelNodes<Parameters>(
     {name: 'requiredNodes', view: streetNodes.status.requiredCount, sourceWord: 1},
     {name: 'requiredPositions', view: pieces.status.requiredVertexCount, sourceWord: 2}
   ];
-  const countComparison = (operator: '<' | '>') => requiredCounts
-    .filter(({view}) => view !== undefined)
-    .map(({name, sourceWord}) => `|| ${name}[${name}Offset] ${operator} source[sourceOffset + ${sourceWord}u]`)
-    .join('\n    ');
+  const countComparison = (operator: '<' | '>') =>
+    requiredCounts
+      .filter(({view}) => view !== undefined)
+      .map(
+        ({name, sourceWord}) =>
+          `|| ${name}[${name}Offset] ${operator} source[sourceOffset + ${sourceWord}u]`
+      )
+      .join('\n    ');
 
   const nodes: GPUCommandNode<Parameters>[] = [
     kernel('check-source', {
       invocationCount: 1,
       bindings: [
-        read('pieceCount', pieces.status.count), read('nodeCount', streetNodes.status.count),
-        pieceOffsets, read('pieceLoss', pieces.status.overflow),
-        read('networkLoss', network.status.overflow), read('uncertain', network.status.uncertainCount),
-        write('source', source), write('invalid', invalid)
+        read('pieceCount', pieces.status.count),
+        read('nodeCount', streetNodes.status.count),
+        pieceOffsets,
+        read('pieceLoss', pieces.status.overflow),
+        read('networkLoss', network.status.overflow),
+        read('uncertain', network.status.uncertainCount),
+        write('source', source),
+        write('invalid', invalid)
       ],
       body: /* wgsl */ `
   let count = pieceCount[pieceCountOffset];
@@ -128,10 +165,11 @@ export function getStreetParcelNodes<Parameters>(
       invocationCount: 1,
       bindings: [
         read('candidateLoss', pieces.status.candidateOverflow),
-        ...requiredCounts.flatMap(({name, view}) => view ? [read(name, view)] : []),
+        ...requiredCounts.flatMap(({name, view}) => (view ? [read(name, view)] : [])),
         ...(pieces.status.vertexCount ? [read('writtenPositions', pieces.status.vertexCount)] : []),
         ...(pieces.status.complete ? [read('sourceComplete', pieces.status.complete)] : []),
-        write('source', source), write('invalid', invalid)
+        write('source', source),
+        write('invalid', invalid)
       ],
       body: /* wgsl */ `
   let candidateOverflow = u32(candidateLoss[candidateLossOffset] != 0u);
@@ -151,8 +189,13 @@ export function getStreetParcelNodes<Parameters>(
     kernel('check-piece-layout', {
       invocationCount: edgeCapacity,
       bindings: [
-        sourceBinding, pieceOffsets, fromNodes, toNodes, nodePositions,
-        write('invalid', invalid, 'atomic<u32>'), write('edgeNodes', edgeNodes)
+        sourceBinding,
+        pieceOffsets,
+        fromNodes,
+        toNodes,
+        nodePositions,
+        write('invalid', invalid, 'atomic<u32>'),
+        write('edgeNodes', edgeNodes)
       ],
       declarations: STREET_PARCEL_COORDINATE_WGSL + STREET_PARCEL_NODE_POSITION_WGSL,
       body: /* wgsl */ `
@@ -177,7 +220,11 @@ export function getStreetParcelNodes<Parameters>(
     }),
     kernel('check-piece-positions', {
       invocationCount: positionCapacity,
-      bindings: [sourceBinding, read('positions', pieces.geometry.positions, 'f32'), write('invalid', invalid, 'atomic<u32>')],
+      bindings: [
+        sourceBinding,
+        read('positions', pieces.geometry.positions, 'f32'),
+        write('invalid', invalid, 'atomic<u32>')
+      ],
       declarations: STREET_PARCEL_COORDINATE_WGSL,
       body: /* wgsl */ `
   if (index >= source[sourceOffset + 2u] || source[sourceOffset + 3u] != 0u ||
@@ -196,12 +243,20 @@ export function getStreetParcelNodes<Parameters>(
     kernel('street-half-edges', {
       invocationCount: positionCapacity,
       bindings: [
-        read('halfEdgeCount', halfEdgeCount), sourceBinding, pieceOffsets,
-        read('positions', pieces.geometry.positions, 'f32'), nodePositions,
-        write('endpoints', endpoints, 'f32'), write('edgeRows', edgeRows), read('edgeNodes', edgeNodes)
+        read('halfEdgeCount', halfEdgeCount),
+        sourceBinding,
+        pieceOffsets,
+        read('positions', pieces.geometry.positions, 'f32'),
+        nodePositions,
+        write('endpoints', endpoints, 'f32'),
+        write('edgeRows', edgeRows),
+        read('edgeNodes', edgeNodes)
       ],
-      declarations: STREET_PARCEL_NONE_WGSL + STREET_PARCEL_NODE_POSITION_WGSL +
-        STREET_PARCEL_SEGMENTS_WGSL + getBinarySearchWGSL('pieceOffsets'),
+      declarations:
+        STREET_PARCEL_NONE_WGSL +
+        STREET_PARCEL_NODE_POSITION_WGSL +
+        STREET_PARCEL_SEGMENTS_WGSL +
+        getBinarySearchWGSL('pieceOffsets'),
       body: STREET_PARCEL_BUILD_SEGMENTS_WGSL
     }),
     kernel('group-padding', {
@@ -219,7 +274,11 @@ export function getStreetParcelNodes<Parameters>(
   // Shared planar polygonization machinery. Pruning removes the degree-one fringe, so
   // the paired-opposite walk can always leave a retained vertex without taking the twin.
   const pruned = createPolygonizeDanglePruningNodes(graph, {
-    id: `${id}-prune`, endpoints, groups, count: halfEdgeCount, vertexTolerance: 0
+    id: `${id}-prune`,
+    endpoints,
+    groups,
+    count: halfEdgeCount,
+    vertexTolerance: 0
   });
   const ringOffsets = word('walk-ring-offsets', walkCapacity + 1);
   const ringPositions = transient('walk-ring-positions', 'float32x2', closedPositionCapacity);
@@ -230,23 +289,32 @@ export function getStreetParcelNodes<Parameters>(
   const boundaryRings = word('boundary-rings', halfEdgeCapacity);
   const boundaryVertices = word('boundary-vertices', halfEdgeCapacity);
   const walk = {
-    count: halfEdgeCount, spatialContext, groups,
+    count: halfEdgeCount,
+    spatialContext,
+    groups,
     vertexTolerance: STREET_PARCEL_MATCH_TOLERANCE,
-    pairedOpposites: true, interiorSide: 'left' as const
+    pairedOpposites: true,
+    interiorSide: 'left' as const
   };
   const walkOutput = {
-    ringOffsets, positions: ringPositions, status: {count: ringCount, overflow: ringOverflow}
+    ringOffsets,
+    positions: ringPositions,
+    status: {count: ringCount, overflow: ringOverflow}
   };
   nodes.push(
     ...pruned.nodes,
     ...new GPUSegmentRingAssembly({
-      ...walk, id: `${id}-walk`, endpoints: pruned.endpoints, splitTouchingRings: false,
+      ...walk,
+      id: `${id}-walk`,
+      endpoints: pruned.endpoints,
+      splitTouchingRings: false,
       output: {...walkOutput, segmentRings: walkedRings}
     }).getCommandNodes(graph),
     kernel('remove-bridges', {
       invocationCount: halfEdgeCapacity,
       bindings: [
-        read('endpoints', pruned.endpoints, 'f32'), read('walkedRings', walkedRings),
+        read('endpoints', pruned.endpoints, 'f32'),
+        read('walkedRings', walkedRings),
         write('bridgeFree', bridgeFree, 'f32')
       ],
       declarations: STREET_PARCEL_NONE_WGSL + STREET_PARCEL_READ_HALF_EDGE_WGSL,
@@ -263,9 +331,14 @@ export function getStreetParcelNodes<Parameters>(
   bridgeFree[address + 3u] = end.y;`
     }),
     ...new GPUSegmentRingAssembly({
-      ...walk, id: `${id}-boundaries`, endpoints: bridgeFree, splitTouchingRings: false,
+      ...walk,
+      id: `${id}-boundaries`,
+      endpoints: bridgeFree,
+      splitTouchingRings: false,
       output: {
-        ...walkOutput, segmentRings: boundaryRings, segmentVertices: boundaryVertices
+        ...walkOutput,
+        segmentRings: boundaryRings,
+        segmentVertices: boundaryVertices
       }
     }).getCommandNodes(graph)
   );
@@ -278,9 +351,12 @@ export function getStreetParcelNodes<Parameters>(
     kernel('boundary-provenance', {
       invocationCount: halfEdgeCapacity,
       bindings: [
-        read('halfEdgeCount', halfEdgeCount), read('endpoints', bridgeFree, 'f32'),
-        read('boundaryRings', boundaryRings), read('boundaryVertices', boundaryVertices),
-        read('edgeRows', edgeRows), write('unresolved', unresolved, 'atomic<u32>'),
+        read('halfEdgeCount', halfEdgeCount),
+        read('endpoints', bridgeFree, 'f32'),
+        read('boundaryRings', boundaryRings),
+        read('boundaryVertices', boundaryVertices),
+        read('edgeRows', edgeRows),
+        write('unresolved', unresolved, 'atomic<u32>'),
         write('provenance', vertexProvenance, 'atomic<u32>')
       ],
       declarations: STREET_PARCEL_NONE_WGSL + STREET_PARCEL_READ_HALF_EDGE_WGSL,
@@ -299,8 +375,11 @@ export function getStreetParcelNodes<Parameters>(
   );
 
   const simpleRings = getStreetParcelRingNodes(graph, `${id}-simple`, {
-    count: ringCount, offsets: ringOffsets, positions: ringPositions,
-    provenance: vertexProvenance, unresolved
+    count: ringCount,
+    offsets: ringOffsets,
+    positions: ringPositions,
+    provenance: vertexProvenance,
+    unresolved
   });
   nodes.push(...simpleRings.nodes);
 
@@ -316,8 +395,17 @@ export function getStreetParcelNodes<Parameters>(
   // Publication words hold written parcels, required parcels, written rings and written vertices.
   const publication = word('publication', 4);
   const publicationBinding = read('publication', publication);
-  const scan = (name: string, input: GraphDataView<'uint32'>, destination: GraphDataView<'uint32'>) =>
-    new GPUScan({id: `${id}-${name}`, input, output: destination, mode: 'inclusive'}).getCommandNodes(graph);
+  const scan = (
+    name: string,
+    input: GraphDataView<'uint32'>,
+    destination: GraphDataView<'uint32'>
+  ) =>
+    new GPUScan({
+      id: `${id}-${name}`,
+      input,
+      output: destination,
+      mode: 'inclusive'
+    }).getCommandNodes(graph);
   const sortedKeyBinding = read('sortedKeys', sortedKeys);
   const sortedIdBinding = read('sortedIds', sortedIds);
   const ringSpanBinding = read('ringSpans', simpleRings.ringSpans);
@@ -327,8 +415,11 @@ export function getStreetParcelNodes<Parameters>(
     kernel('parcel-ring-keys', {
       invocationCount: ringCapacity,
       bindings: [
-        read('shells', simpleRings.shells), read('isHole', simpleRings.isHole),
-        write('ringKeys', ringKeys), write('ringIds', ringIds), read('unresolved', unresolved)
+        read('shells', simpleRings.shells),
+        read('isHole', simpleRings.isHole),
+        write('ringKeys', ringKeys),
+        write('ringIds', ringIds),
+        read('unresolved', unresolved)
       ],
       declarations: STREET_PARCEL_NONE_WGSL,
       body: /* wgsl */ `
@@ -343,14 +434,20 @@ export function getStreetParcelNodes<Parameters>(
   ringKeys[ringKeysOffset + index] = key;`
     }),
     ...new GPUSort({
-      id: `${id}-ring-sort`, keys: ringKeys, values: ringIds,
-      outputKeys: sortedKeys, outputValues: sortedIds
+      id: `${id}-ring-sort`,
+      keys: ringKeys,
+      values: ringIds,
+      outputKeys: sortedKeys,
+      outputValues: sortedIds
     }).getCommandNodes(graph),
     kernel('parcel-ring-sizes', {
       invocationCount: ringCapacity,
       bindings: [
-        sortedKeyBinding, sortedIdBinding, ringSpanBinding,
-        write('ringSizes', ringSizes), write('shellFlags', shellFlags)
+        sortedKeyBinding,
+        sortedIdBinding,
+        ringSpanBinding,
+        write('ringSizes', ringSizes),
+        write('shellFlags', shellFlags)
       ],
       declarations: STREET_PARCEL_NONE_WGSL,
       body: /* wgsl */ `
@@ -368,7 +465,11 @@ export function getStreetParcelNodes<Parameters>(
     ...scan('shell-scan', shellFlags, shellScan),
     kernel('parcel-starts', {
       invocationCount: ringCapacity,
-      bindings: [read('shellFlags', shellFlags), read('shellScan', shellScan), write('polygonStarts', polygonStarts)],
+      bindings: [
+        read('shellFlags', shellFlags),
+        read('shellScan', shellScan),
+        write('polygonStarts', polygonStarts)
+      ],
       body: /* wgsl */ `
   if (shellFlags[shellFlagsOffset + index] != 0u) {
     let rank = shellScan[shellScanOffset + index] - 1u;
@@ -378,8 +479,15 @@ export function getStreetParcelNodes<Parameters>(
     kernel('fit-whole-parcels', {
       // contract-allow: single-invocation — two binary searches over bounded monotone offsets.
       invocationCount: 1,
-      bindings: [sortedKeyBinding, read('shellScan', shellScan), polygonStartBinding, vertexScanBinding, write('publication', publication)],
-      declarations: STREET_PARCEL_NONE_WGSL + STREET_PARCEL_FIT_PREFIX_WGSL + getBinarySearchWGSL('sortedKeys'),
+      bindings: [
+        sortedKeyBinding,
+        read('shellScan', shellScan),
+        polygonStartBinding,
+        vertexScanBinding,
+        write('publication', publication)
+      ],
+      declarations:
+        STREET_PARCEL_NONE_WGSL + STREET_PARCEL_FIT_PREFIX_WGSL + getBinarySearchWGSL('sortedKeys'),
       body: /* wgsl */ `
   let requiredCount = shellScan[shellScanOffset + ${ringCapacity - 1}u];
   let validRingCount = lowerBoundSortedKeys(0u, ${ringCapacity}u, NONE);
@@ -401,9 +509,14 @@ export function getStreetParcelNodes<Parameters>(
     kernel('publish-parcel-offsets', {
       invocationCount: parcelCapacity + 1,
       bindings: [
-        publicationBinding, polygonStartBinding, sortedIdBinding, ringSpanBinding,
-        read('provenance', simpleRings.provenance), write('featureOffsets', geometry.featureOffsets),
-        write('polygonOffsets', geometry.polygonOffsets), write('sourceRows', output.sourceFeatureRows)
+        publicationBinding,
+        polygonStartBinding,
+        sortedIdBinding,
+        ringSpanBinding,
+        read('provenance', simpleRings.provenance),
+        write('featureOffsets', geometry.featureOffsets),
+        write('polygonOffsets', geometry.polygonOffsets),
+        write('sourceRows', output.sourceFeatureRows)
       ],
       body: /* wgsl */ `
   let count = publication[publicationOffset];
@@ -419,7 +532,11 @@ export function getStreetParcelNodes<Parameters>(
     }),
     kernel('publish-ring-offsets', {
       invocationCount: geometry.ringOffsets.length,
-      bindings: [publicationBinding, vertexScanBinding, write('outputOffsets', geometry.ringOffsets)],
+      bindings: [
+        publicationBinding,
+        vertexScanBinding,
+        write('outputOffsets', geometry.ringOffsets)
+      ],
       body: /* wgsl */ `
   let row = min(index, publication[publicationOffset + 2u]);
   var offset = 0u;
@@ -429,9 +546,14 @@ export function getStreetParcelNodes<Parameters>(
     kernel('publish-boundary', {
       invocationCount: geometry.positions.length,
       bindings: [
-        publicationBinding, vertexScanBinding, sortedIdBinding, ringSpanBinding,
-        read('positions', simpleRings.positions, 'f32'), read('provenance', simpleRings.provenance),
-        write('outputPositions', geometry.positions, 'f32'), write('outputHalfEdges', output.boundaryHalfEdges)
+        publicationBinding,
+        vertexScanBinding,
+        sortedIdBinding,
+        ringSpanBinding,
+        read('positions', simpleRings.positions, 'f32'),
+        read('provenance', simpleRings.provenance),
+        write('outputPositions', geometry.positions, 'f32'),
+        write('outputHalfEdges', output.boundaryHalfEdges)
       ],
       declarations: getBinarySearchWGSL('vertexScan'),
       body: /* wgsl */ `
@@ -449,9 +571,13 @@ export function getStreetParcelNodes<Parameters>(
     kernel('publish-counts', {
       invocationCount: 1,
       bindings: [
-        publicationBinding, sourceBinding, write('countOut', status.count),
-        write('requiredOut', status.requiredCount), write('overflowOut', status.overflow),
-        write('inputIncompleteOut', status.inputIncomplete), write('candidateOverflowOut', status.candidateOverflow)
+        publicationBinding,
+        sourceBinding,
+        write('countOut', status.count),
+        write('requiredOut', status.requiredCount),
+        write('overflowOut', status.overflow),
+        write('inputIncompleteOut', status.inputIncomplete),
+        write('candidateOverflowOut', status.candidateOverflow)
       ],
       body: /* wgsl */ `
   let count = publication[publicationOffset];
@@ -465,8 +591,12 @@ export function getStreetParcelNodes<Parameters>(
     kernel('publish-completeness', {
       invocationCount: 1,
       bindings: [
-        publicationBinding, sourceBinding, read('invalid', invalid), read('unresolved', unresolved),
-        write('invalidOut', status.invalidCount), write('unresolvedOut', status.unresolvedCount),
+        publicationBinding,
+        sourceBinding,
+        read('invalid', invalid),
+        read('unresolved', unresolved),
+        write('invalidOut', status.invalidCount),
+        write('unresolvedOut', status.unresolvedCount),
         write('completeOut', status.complete)
       ],
       body: /* wgsl */ `

@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  type GPUCommandGraph,
+  type GraphDataView
+} from '@luma.gl/graph/gpu-core';
+import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels/spatial-statistics-parameter-nodes';
 import {
   createWGSLKernelNode,
@@ -22,6 +27,11 @@ import {
   getSpatialBlockRangeDistancesWGSL,
   getSpatialBlockRangeSearchWGSL
 } from './spatial-block-range-wgsl';
+import {createSpatialBlockPolygonNodes} from './spatial-block-polygon-nodes';
+import {
+  getSpatialBlockPolygonScratchLength,
+  type GPUSpatialBlockPolygonOutput
+} from './spatial-block-polygon-parameters';
 
 export function createSpatialBlockRangeNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
@@ -37,6 +47,7 @@ export function createSpatialBlockRangeNodes<Parameters>(
     rangeSearch?: GPUSpatialBlockRangeSearchOptions;
     parameters?: GraphDataView<'uint32'>;
     status?: GPUSpatialBlockRangeSearchStatus;
+    polygons?: GPUSpatialBlockPolygonOutput;
     maximumFoldFraction?: number;
     diagnostics?: GraphDataView<'float32'>;
   },
@@ -44,6 +55,15 @@ export function createSpatialBlockRangeNodes<Parameters>(
 ) {
   const rowCount = props.positions.length;
   const predictionCount = design.predictionPositions.length;
+  // Declare the optional resource first so an ID collision leaves the range graph reusable.
+  const polygonScratch = design.polygons
+    ? createContributorTransientView(
+        graph,
+        `${id}-internal-range-polygon-scratch`,
+        'uint32',
+        getSpatialBlockPolygonScratchLength(rowCount)
+      )
+    : undefined;
   const settings = getSpatialBlockRangeSearchParameters(
     design.rangeSearch!,
     rowCount,
@@ -73,7 +93,12 @@ export function createSpatialBlockRangeNodes<Parameters>(
       invocationCount: distanceCount,
       bindings: [
         positionBinding,
-        {name: 'predictionPositions', view: design.predictionPositions, type: 'f32', access: 'read'},
+        {
+          name: 'predictionPositions',
+          view: design.predictionPositions,
+          type: 'f32',
+          access: 'read'
+        },
         {name: 'distances', view: distances, type: 'f32', access: 'read_write'}
       ],
       ...getSpatialBlockRangeDistancesWGSL(rowCount)
@@ -93,14 +118,25 @@ export function createSpatialBlockRangeNodes<Parameters>(
           ? [{name: 'mask', view: props.mask, type: 'u32' as const, access: 'read' as const}]
           : []),
         {name: 'folds', view: folds, type: 'u32', access: 'read_write'},
-        {name: 'state', view: state, type: 'f32', access: 'read_write'}
+        {name: 'state', view: state, type: 'f32', access: 'read_write'},
+        ...(polygonScratch
+          ? [
+              {
+                name: 'polygonScratch',
+                view: polygonScratch,
+                type: 'u32',
+                access: 'read_write'
+              } as const
+            ]
+          : [])
       ],
       ...getSpatialBlockRangeSearchWGSL(
         rowCount,
         predictionCount,
         props.foldCount,
         settings.maximumIterations,
-        Boolean(props.mask)
+        Boolean(props.mask),
+        Boolean(polygonScratch)
       )
     })
   ];
@@ -137,6 +173,18 @@ export function createSpatialBlockRangeNodes<Parameters>(
         bindings: publishBindings,
         body: writes.join('\n')
       })
+    );
+  }
+  if (design.polygons && polygonScratch) {
+    nodes.push(
+      ...createSpatialBlockPolygonNodes(
+        graph,
+        id,
+        props.positions,
+        state,
+        polygonScratch,
+        design.polygons
+      )
     );
   }
   return {nodes, state};

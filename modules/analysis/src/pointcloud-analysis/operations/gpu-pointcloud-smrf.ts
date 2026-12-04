@@ -11,6 +11,7 @@ import type {
   GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {createTransientView, GPUReduction} from '@luma.gl/graph/gpu-core';
+import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   validateCommandNodeBudget,
   validateGraphPorts,
@@ -28,6 +29,7 @@ import {getPointCloudDiamondMorphologyNodes} from './pointcloud-diamond-morpholo
 import {
   createPointCloudGridIndex,
   getPointCloudRowDirection,
+  POINT_CLOUD_RASTER_CELL_WGSL,
   validatePointCloudGridIndexBindings
 } from './pointcloud-grid-index';
 import {
@@ -207,7 +209,8 @@ export class GPUPointCloudSMRF implements GPUCommandNodeProducer {
         'cellSize',
         'width',
         'height',
-        'rowDirection'
+        'rowDirection',
+        'cellMembership'
       ]);
     const props = Object.freeze({
       ...captured,
@@ -391,6 +394,10 @@ export class GPUPointCloudSMRF implements GPUCommandNodeProducer {
     );
     const cells = grid.width * grid.height;
     const nodes: GPUCommandNode<Parameters>[] = [];
+    const cellDeclarations =
+      grid.cellMembership === 'exact'
+        ? IS_FINITE_VALUE_WGSL + POINT_CLOUD_RASTER_CELL_WGSL
+        : undefined;
     let serial = 0;
     const allocate = <Format extends 'float32' | 'uint32'>(format: Format, name: string) =>
       createTransientView(graph, `${this.id}-${name}-${serial++}`, format, cells);
@@ -400,7 +407,8 @@ export class GPUPointCloudSMRF implements GPUCommandNodeProducer {
       outputs: RasterViews,
       body: string,
       length = cells,
-      runtimeWords?: readonly number[]
+      runtimeWords?: readonly number[],
+      declarations?: string
     ) => {
       nodes.push(
         ...(runtimeWords ? getPointCloudRuntimeKernelNodes : getPointCloudKernelNodes)(graph, {
@@ -409,6 +417,7 @@ export class GPUPointCloudSMRF implements GPUCommandNodeProducer {
           length,
           inputs: {...inputs, ...(parameters ? {parameters} : {})},
           outputs,
+          declarations,
           body
         })
       );
@@ -423,7 +432,9 @@ export class GPUPointCloudSMRF implements GPUCommandNodeProducer {
         cellSize: grid.cellSize
       },
       true,
-      getPointCloudRowDirection(grid)
+      getPointCloudRowDirection(grid),
+      undefined,
+      grid.cellMembership === 'exact'
     );
     nodes.push(...indexed.nodes);
     const minimum = allocate('float32', 'minimum');
@@ -447,7 +458,10 @@ for (var slot=readOffsets(index);slot<readOffsets(index+1u);slot++) {
   ${getPointCloudCellSource(grid)}
   if (inside && cellIndex == index) { elevation = min(elevation,position.z); count++; }
 }
-writeMinimum(index,select(0.0,elevation,count>0u)); writeOccupied(index,u32(count>0u));`
+writeMinimum(index,select(0.0,elevation,count>0u)); writeOccupied(index,u32(count>0u));`,
+      cells,
+      undefined,
+      cellDeclarations
     );
     const fill = (
       name: string,
@@ -626,7 +640,9 @@ writeGroundMask(index,u32(abs(position.z-readTerrain(cellIndex))<=tolerance));
 let margin=${Math.max(2 * this.maximumRadius, 4 * this.cutRadius, 2)}u;
 let edge = cell.x<margin || cell.y<margin || cell.x+margin>=${grid.width}u || cell.y+margin>=${grid.height}u;
 writeStatus(index,select(0u,${GPU_POINT_CLOUD_SMRF_STATUS_INPAINTED}u,edge || readAvailability(cellIndex)==2u));`,
-      positions.length
+      positions.length,
+      undefined,
+      cellDeclarations
     );
     emit(
       'classes',

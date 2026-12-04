@@ -18,6 +18,10 @@ import {
   type RecordedGPUKernelSource
 } from '../../../src/testing/gpu-contributor-test-utils';
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/gpu-raster-grid';
+import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../segment-intersection/wgsl-graph-executor';
 import {makeExtentGrid} from './extent-grid';
 import {computeFocalStatisticsOnCPU} from './spatial-interpolation-oracle';
 
@@ -54,32 +58,31 @@ function runFocalStatistics(
   try {
     const graph = new GPUCommandGraph(device);
     const cellCount = values.length;
+    const raster = createTransientView(graph, 'raster', 'float32', cellCount);
+    const parameters = createTransientView(graph, 'parameters', 'float32', 4);
+    const output = {
+      sum: createTransientView(graph, 'sum', 'float32', cellCount),
+      mean: createTransientView(graph, 'mean', 'float32', cellCount),
+      standardDeviation: createTransientView(graph, 'deviation', 'float32', cellCount),
+      counts: createTransientView(graph, 'count', 'uint32', cellCount)
+    };
     const focal = new GPUFocalStatistics({
       grid: makeGPURasterMetadata({width, height: cellCount / width}),
-      values: createTransientView(graph, 'raster', 'float32', cellCount),
-      parameters: createTransientView(graph, 'parameters', 'float32', 4),
+      values: raster,
+      parameters,
       maximumRadius,
-      output: {
-        sum: createTransientView(graph, 'sum', 'float32', cellCount),
-        mean: createTransientView(graph, 'mean', 'float32', cellCount),
-        standardDeviation: createTransientView(graph, 'deviation', 'float32', cellCount),
-        counts: createTransientView(graph, 'count', 'uint32', cellCount)
-      }
+      output
     });
-    const [kernel] = getGPUCommandNodeKernelSources(focal.getCommandNodes(graph));
-    const sum = new Float32Array(cellCount);
-    const mean = new Float32Array(cellCount);
-    const deviation = new Float32Array(cellCount);
-    const count = new Uint32Array(cellCount);
-    executeKernel(kernel, kernel.source, {
-      raster: values,
-      params: getGPUFocalStatisticsParameterValues(settings),
-      sumOut: sum,
-      meanOut: mean,
-      deviationOut: deviation,
-      countOut: count
-    });
-    return {sum, mean, deviation, count};
+    const memory = createCPUGraphMemory();
+    memory.write(raster, values);
+    memory.write(parameters, getGPUFocalStatisticsParameterValues(settings));
+    executeCommandNodesOnCPU(focal.getCommandNodes(graph), memory);
+    return {
+      sum: memory.readFloat32(output.sum),
+      mean: memory.readFloat32(output.mean),
+      deviation: memory.readFloat32(output.standardDeviation),
+      count: memory.readUint32(output.counts)
+    };
   } finally {
     device.destroy();
   }
@@ -228,6 +231,35 @@ it.each([
   expect(result.count[2]).toBe(5);
   expect.soft(result.sum[2]).toBe(small);
   expect(result.mean[2]).toBe(Math.fround(small / 5));
+});
+
+it('replays focal additions beyond the finite endpoint even when float32 rounds down', () => {
+  const large = 2 ** 127;
+  const maximumFinite = 2 * large - 2 ** 104;
+  const residual = 2 ** 102;
+  expect(Math.fround(maximumFinite + residual)).toBe(maximumFinite);
+  const overflow = runFocalStatistics(
+    Float32Array.of(maximumFinite, residual, -maximumFinite),
+    3,
+    1,
+    {
+      radius: 1
+    }
+  );
+  expect([overflow.count[1], overflow.sum[1], overflow.mean[1]]).toEqual([
+    3,
+    residual,
+    Math.fround(residual / 3)
+  ]);
+
+  // The running sum hits the finite endpoint exactly, so the ordinary fold loses the 1.
+  const endpoint = runFocalStatistics(
+    Float32Array.of(large, 1, large - 2 ** 104, -maximumFinite),
+    4,
+    2,
+    {radius: 2}
+  );
+  expect([endpoint.count[1], endpoint.sum[1], endpoint.mean[1]]).toEqual([4, 0, 0]);
 });
 
 it.each([

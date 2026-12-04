@@ -117,7 +117,8 @@ export const TOPOLOGY_SUMMARY_BODY = /* wgsl */ `
     var unionUpper = upper;
     var contribution = stationSpan(lower, upper);
     if (evidence.hasEvidence) {
-      let backwards = select(sourceRow < evidence.sourceRow, sourceRow > evidence.sourceRow, direction == 1u);
+      let backwards = select(
+        (sourceRow < evidence.sourceRow), (sourceRow > evidence.sourceRow), direction == 1u);
       if (backwards || (sourceRow == evidence.sourceRow && stationLess(lowerProjection, evidence.upperProjection))) {
         evidence.reversedOrder = true;
         orientations[direction] = evidence;
@@ -184,16 +185,20 @@ fn optionBase(targetEdge: u32, option: u32) -> u32 {
 export function getTopologyEdgeDeclarations(hasSourceEdges: boolean, hasTargetEdges: boolean) {
   return /* wgsl */ `
 fn readSourceEdge(edge: u32) -> vec3u {
-  ${hasSourceEdges
-    ? `let base = sourceEdgesOffset + 3u * edge;
+  ${
+    hasSourceEdges
+      ? `let base = sourceEdgesOffset + 3u * edge;
   return vec3u(sourceEdges[base], sourceEdges[base + 1u], sourceEdges[base + 2u]);`
-    : 'return vec3u(NO_MATCH, NO_MATCH, 0u);'}
+      : 'return vec3u(NO_MATCH, NO_MATCH, 0u);'
+  }
 }
 fn readTargetEdge(edge: u32) -> vec3u {
-  ${hasTargetEdges
-    ? `let base = targetEdgesOffset + 3u * edge;
+  ${
+    hasTargetEdges
+      ? `let base = targetEdgesOffset + 3u * edge;
   return vec3u(targetEdges[base], targetEdges[base + 1u], targetEdges[base + 2u]);`
-    : 'return vec3u(NO_MATCH, NO_MATCH, 0u);'}
+      : 'return vec3u(NO_MATCH, NO_MATCH, 0u);'
+  }
 }
 `;
 }
@@ -228,8 +233,12 @@ export function getTopologyEnumerateBody(hasScoring: boolean): string {
   return /* wgsl */ `
   let rowBase = topologyRowsOffset + index * ROW_WORDS;
   let targetEdge = readTargetEdge(index);
-  var loss = ${hasScoring ? `select(0u, SCORING_LOSS, featureUnresolved[featureUnresolvedOffset + index] != 0u) |
-    select(0u, TRUNCATED_CANDIDATES, truncatedFeatures[truncatedFeaturesOffset + index] != 0u)` : '0u'};
+  var loss = ${
+    hasScoring
+      ? `select(0u, SCORING_LOSS, featureUnresolved[featureUnresolvedOffset + index] != 0u) |
+    select(0u, TRUNCATED_CANDIDATES, truncatedFeatures[truncatedFeaturesOffset + index] != 0u)`
+      : '0u'
+  };
   var candidateCount = 0u;
   for (var sourceEdge = 0u; sourceEdge < SOURCE_EDGE_COUNT; sourceEdge++) {
     let summary = summaryBase(index, sourceEdge);
@@ -501,13 +510,17 @@ export function getTopologyPublishBody(hasWinners: boolean): string {
   }
   pathState[pathStateOffset + index] = state;
   edgeCount[edgeCountOffset + index] = length;
-  ${hasWinners ? `
+  ${
+    hasWinners
+      ? `
   if (state == PATH_RESOLVED && length == 1u) {
     winningRow[winningRowOffset + index] = pathOptions[base + OPTION_TAIL_WORD];
   } else if (state == PATH_RESOLVED ||
       (selection[selectionOffset + ANCHOR_MASK_WORD] & rowBit) == 0u) {
     winningRow[winningRowOffset + index] = NO_MATCH;
-  }` : ''}
+  }`
+      : ''
+  }
   for (var station = 0u; station < MAXIMUM_PATH_EDGES; station++) {
     var row = NO_MATCH;
     var direction = NO_MATCH;

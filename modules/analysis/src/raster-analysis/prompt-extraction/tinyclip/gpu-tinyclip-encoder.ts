@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandGraph, GPUCommandNode, GPUCommandNodeProducer, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUCommandGraph,
+  GPUCommandNode,
+  GPUCommandNodeProducer,
+  GraphDataView
+} from '@luma.gl/graph/gpu-core';
 import {
   captureConstructionFields,
   captureWritableStatusFields
@@ -93,11 +98,31 @@ export type TinyCLIPEncoderPlan = ReturnType<typeof captureTinyCLIPEncoder>;
 
 function captureTinyCLIPEncoder(props: GPUTinyCLIPEncoderProps) {
   const {
-    id = TINYCLIP_ENCODER_ID, tower, modelWidth: width, headCount, hiddenWidth, embeddingWidth,
-    parameters, positionEmbedding, blocks, outputNorm, projection, output
+    id = TINYCLIP_ENCODER_ID,
+    tower,
+    modelWidth: width,
+    headCount,
+    hiddenWidth,
+    embeddingWidth,
+    parameters,
+    positionEmbedding,
+    blocks,
+    outputNorm,
+    projection,
+    output
   } = captureConstructionFields(props, [
-    'id', 'tower', 'modelWidth', 'headCount', 'hiddenWidth', 'embeddingWidth', 'parameters',
-    'positionEmbedding', 'blocks', 'outputNorm', 'projection', 'output'
+    'id',
+    'tower',
+    'modelWidth',
+    'headCount',
+    'hiddenWidth',
+    'embeddingWidth',
+    'parameters',
+    'positionEmbedding',
+    'blocks',
+    'outputNorm',
+    'projection',
+    'output'
   ]);
   const limits = TINYCLIP_LIMITS;
   validateCapacity(id, 'modelWidth', width, 1, limits.maximumWidth);
@@ -105,12 +130,19 @@ function captureTinyCLIPEncoder(props: GPUTinyCLIPEncoderProps) {
   validateRequirement(id, width % headCount === 0, 'headCount must divide modelWidth');
   validateCapacity(id, 'hiddenWidth', hiddenWidth, 1, limits.maximumHiddenWidth);
   validateCapacity(id, 'embeddingWidth', embeddingWidth, 1, limits.maximumEmbeddingWidth);
-  validateRequirement(id, Array.isArray(blocks), 'blocks must be an array of transformer block weights');
+  validateRequirement(
+    id,
+    Array.isArray(blocks),
+    'blocks must be an array of transformer block weights'
+  );
   validateCapacity(id, 'blocks.length', blocks.length, 1, limits.maximumLayerCount);
 
   const inputs: Record<string, GraphDataView> = {};
   function read<Format extends 'float32' | 'uint32'>(
-    name: string, view: GraphDataView<Format>, format: Format, length: number
+    name: string,
+    view: GraphDataView<Format>,
+    format: Format,
+    length: number
   ): void {
     validateTinyCLIPView(id, name, view, format, length);
     inputs[name] = view;
@@ -124,7 +156,12 @@ function captureTinyCLIPEncoder(props: GPUTinyCLIPEncoderProps) {
     return captured;
   }
 
-  function captureLinear(weights: TinyCLIPLinearWeights, name: string, inner: number, columns: number) {
+  function captureLinear(
+    weights: TinyCLIPLinearWeights,
+    name: string,
+    inner: number,
+    columns: number
+  ) {
     validateRequirement(id, Boolean(weights), `${name} must supply weights and bias`);
     const captured = captureConstructionFields(weights, ['weights', 'bias']);
     read(`${name}.weights`, captured.weights, 'float32', inner * columns);
@@ -134,42 +171,81 @@ function captureTinyCLIPEncoder(props: GPUTinyCLIPEncoderProps) {
 
   function captureTower(source: typeof tower) {
     const kind = source?.kind;
-    validateRequirement(id, kind === 'text' || kind === 'image', 'tower.kind must be text or image');
+    validateRequirement(
+      id,
+      kind === 'text' || kind === 'image',
+      'tower.kind must be text or image'
+    );
     if (kind === 'text') {
       const {
-        contextLength, vocabularySize, startTokenId, endTokenId, tokenIds, endTokenPosition,
+        contextLength,
+        vocabularySize,
+        startTokenId,
+        endTokenId,
+        tokenIds,
+        endTokenPosition,
         tokenEmbedding
       } = captureConstructionFields(source as TinyCLIPTextTower, [
-        'contextLength', 'vocabularySize', 'startTokenId', 'endTokenId', 'tokenIds',
-        'endTokenPosition', 'tokenEmbedding'
+        'contextLength',
+        'vocabularySize',
+        'startTokenId',
+        'endTokenId',
+        'tokenIds',
+        'endTokenPosition',
+        'tokenEmbedding'
       ]);
       validateCapacity(id, 'tower.contextLength', contextLength, 2, limits.maximumContextLength);
       validateCapacity(id, 'tower.vocabularySize', vocabularySize, 2, limits.maximumVocabularySize);
       validateCapacity(id, 'tower.startTokenId', startTokenId, 0, vocabularySize - 1);
       validateCapacity(id, 'tower.endTokenId', endTokenId, 0, vocabularySize - 1);
-      validateRequirement(id, startTokenId !== endTokenId, 'tower.endTokenId must differ from tower.startTokenId');
+      validateRequirement(
+        id,
+        startTokenId !== endTokenId,
+        'tower.endTokenId must differ from tower.startTokenId'
+      );
       read('tower.tokenIds', tokenIds, 'uint32', contextLength);
       read('tower.endTokenPosition', endTokenPosition, 'uint32', 1);
       read('tower.tokenEmbedding', tokenEmbedding, 'float32', vocabularySize * width);
       return {
-        kind, rowCount: contextLength, vocabularySize, startTokenId, endTokenId, tokenIds,
-        endTokenPosition, tokenEmbedding
+        kind,
+        rowCount: contextLength,
+        vocabularySize,
+        startTokenId,
+        endTokenId,
+        tokenIds,
+        endTokenPosition,
+        tokenEmbedding
       } as const;
     }
     const {imageSize, patchSize, image, patchEmbedding, classEmbedding, inputNorm} =
       captureConstructionFields(source as TinyCLIPImageTower, [
-        'imageSize', 'patchSize', 'image', 'patchEmbedding', 'classEmbedding', 'inputNorm'
+        'imageSize',
+        'patchSize',
+        'image',
+        'patchEmbedding',
+        'classEmbedding',
+        'inputNorm'
       ]);
     validateCapacity(id, 'tower.imageSize', imageSize, 1, limits.maximumImageSize);
     validateCapacity(id, 'tower.patchSize', patchSize, 1, limits.maximumPatchSize);
-    validateRequirement(id, imageSize % patchSize === 0, 'tower.patchSize must divide tower.imageSize');
+    validateRequirement(
+      id,
+      imageSize % patchSize === 0,
+      'tower.patchSize must divide tower.imageSize'
+    );
     const patchCount = (imageSize / patchSize) ** 2;
     validateCapacity(id, 'tower patch count', patchCount, 1, limits.maximumPatchCount);
     read('tower.image', image, 'float32', 3 * imageSize ** 2);
     read('tower.patchEmbedding', patchEmbedding, 'float32', width * 3 * patchSize ** 2);
     read('tower.classEmbedding', classEmbedding, 'float32', width);
     return {
-      kind, rowCount: patchCount + 1, imageSize, patchSize, image, patchEmbedding, classEmbedding,
+      kind,
+      rowCount: patchCount + 1,
+      imageSize,
+      patchSize,
+      image,
+      patchEmbedding,
+      classEmbedding,
       inputNorm: captureNorm(inputNorm, 'tower.inputNorm')
     } as const;
   }
@@ -183,40 +259,93 @@ function captureTinyCLIPEncoder(props: GPUTinyCLIPEncoderProps) {
     const path = `blocks[${index}]`;
     validateRequirement(id, Boolean(block), `${path} must supply transformer block weights`);
     const weights = captureConstructionFields(block, [
-      'attentionNorm', 'query', 'key', 'value', 'attentionOutput', 'feedForwardNorm',
-      'feedForwardExpansion', 'feedForwardOutput'
+      'attentionNorm',
+      'query',
+      'key',
+      'value',
+      'attentionOutput',
+      'feedForwardNorm',
+      'feedForwardExpansion',
+      'feedForwardOutput'
     ]);
     return {
       attentionNorm: captureNorm(weights.attentionNorm, `${path}.attentionNorm`),
       query: captureLinear(weights.query, `${path}.query`, width, width),
       key: captureLinear(weights.key, `${path}.key`, width, width),
       value: captureLinear(weights.value, `${path}.value`, width, width),
-      attentionOutput: captureLinear(weights.attentionOutput, `${path}.attentionOutput`, width, width),
+      attentionOutput: captureLinear(
+        weights.attentionOutput,
+        `${path}.attentionOutput`,
+        width,
+        width
+      ),
       feedForwardNorm: captureNorm(weights.feedForwardNorm, `${path}.feedForwardNorm`),
-      feedForwardExpansion: captureLinear(weights.feedForwardExpansion, `${path}.feedForwardExpansion`, width, hiddenWidth),
-      feedForwardOutput: captureLinear(weights.feedForwardOutput, `${path}.feedForwardOutput`, hiddenWidth, width)
+      feedForwardExpansion: captureLinear(
+        weights.feedForwardExpansion,
+        `${path}.feedForwardExpansion`,
+        width,
+        hiddenWidth
+      ),
+      feedForwardOutput: captureLinear(
+        weights.feedForwardOutput,
+        `${path}.feedForwardOutput`,
+        hiddenWidth,
+        width
+      )
     };
   });
-  validateRequirement(id, Boolean(output), 'output must supply pooledEmbedding, embedding and status');
+  validateRequirement(
+    id,
+    Boolean(output),
+    'output must supply pooledEmbedding, embedding and status'
+  );
   const {pooledEmbedding, embedding, status} = captureConstructionFields(output, [
-    'pooledEmbedding', 'embedding', 'status'
+    'pooledEmbedding',
+    'embedding',
+    'status'
   ]);
-  validateRequirement(id, Boolean(status && typeof status === 'object'),
-    'output.status must supply the complete scalar view');
+  validateRequirement(
+    id,
+    Boolean(status && typeof status === 'object'),
+    'output.status must supply the complete scalar view'
+  );
   const {complete} = captureWritableStatusFields(id, status, ['complete']);
   validateTinyCLIPView(id, 'output.pooledEmbedding', pooledEmbedding, 'float32', embeddingWidth);
   validateTinyCLIPView(id, 'output.embedding', embedding, 'float32', embeddingWidth);
   validateTinyCLIPView(id, 'output.status.complete', complete, 'uint32', 1);
-  const outputs = {'output.pooledEmbedding': pooledEmbedding, 'output.embedding': embedding, 'output.status.complete': complete};
+  const outputs = {
+    'output.pooledEmbedding': pooledEmbedding,
+    'output.embedding': embedding,
+    'output.status.complete': complete
+  };
   validateGraphOutputsDisjointFromInputs(id, outputs, inputs);
-  validateGraphOutputsDisjointFromInputs(id, {'output.pooledEmbedding': pooledEmbedding}, {
-    'output.embedding': embedding, 'output.status.complete': complete
-  });
-  validateGraphOutputsDisjointFromInputs(id, {'output.embedding': embedding}, {'output.status.complete': complete});
+  validateGraphOutputsDisjointFromInputs(
+    id,
+    {'output.pooledEmbedding': pooledEmbedding},
+    {
+      'output.embedding': embedding,
+      'output.status.complete': complete
+    }
+  );
+  validateGraphOutputsDisjointFromInputs(
+    id,
+    {'output.embedding': embedding},
+    {'output.status.complete': complete}
+  );
   return {
-    id, tower: capturedTower, width, headCount, hiddenWidth, embeddingWidth, parameters,
-    positionEmbedding, blocks: capturedBlocks, outputNorm: capturedOutputNorm, projection,
-    output: {pooledEmbedding, embedding, status: {complete}}, views: {...inputs, ...outputs}
+    id,
+    tower: capturedTower,
+    width,
+    headCount,
+    hiddenWidth,
+    embeddingWidth,
+    parameters,
+    positionEmbedding,
+    blocks: capturedBlocks,
+    outputNorm: capturedOutputNorm,
+    projection,
+    output: {pooledEmbedding, embedding, status: {complete}},
+    views: {...inputs, ...outputs}
   };
 }
 
@@ -243,11 +372,17 @@ export class GPUTinyCLIPEncoder implements GPUCommandNodeProducer {
     validateCommandNodeBudget(this.id, this.estimatedCommandNodeCount);
   }
 
-  getCommandNodes<Parameters>(graph: GPUCommandGraph<Parameters>): readonly GPUCommandNode<Parameters>[] {
+  getCommandNodes<Parameters>(
+    graph: GPUCommandGraph<Parameters>
+  ): readonly GPUCommandNode<Parameters>[] {
     const {tower, width, hiddenWidth, views} = this.plan;
     validateGraphChunkBindingRanges(graph, this.id, views);
     const rows = tower.rowCount;
-    const scratchWords = Math.max(rows * width, rows * hiddenWidth, tower.kind === 'text' ? rows ** 2 : 0);
+    const scratchWords = Math.max(
+      rows * width,
+      rows * hiddenWidth,
+      tower.kind === 'text' ? rows ** 2 : 0
+    );
     validateGPUStorageBindingByteLength(
       graph.device,
       this.id,

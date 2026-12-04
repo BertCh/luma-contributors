@@ -213,7 +213,8 @@ function captureWaterSources(
   ]);
   validateRequirement(
     id,
-    fields.sourceOrder === undefined || fields.sourceOrder === 'before-advection' ||
+    fields.sourceOrder === undefined ||
+      fields.sourceOrder === 'before-advection' ||
       fields.sourceOrder === 'after-advection',
     `${path}.sourceOrder must be 'before-advection' or 'after-advection'`
   );
@@ -345,7 +346,9 @@ export class GPUTerrainSedimentTransport implements GPUCommandNodeProducer {
           `${name} must supply exactly one of velocity and faceDischarge`
         );
         const sourced =
-          waterSources === undefined ? undefined : captureWaterSources(id, name, waterSources, timeStep);
+          waterSources === undefined
+            ? undefined
+            : captureWaterSources(id, name, waterSources, timeStep);
         flowSteps.push({depth, faceDischarge, timeStep, waterSources: sourced});
       }
     }
@@ -480,8 +483,12 @@ export class GPUTerrainSedimentTransport implements GPUCommandNodeProducer {
 
     const reductionNodes = getErosionReductionShapes(cellCount).length;
     this.estimatedCommandNodeCount =
-      6 + reductionNodes + flowSteps.length * (6 + reductionNodes) + sourcedStepCount +
-      postAdvectionStepCount + Number(publishesExternalMass);
+      6 +
+      reductionNodes +
+      flowSteps.length * (6 + reductionNodes) +
+      sourcedStepCount +
+      postAdvectionStepCount +
+      Number(publishesExternalMass);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     this.id = id;
     this.cellCount = cellCount;

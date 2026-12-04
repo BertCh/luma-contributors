@@ -119,7 +119,11 @@ export class GPUTwoGroupSegregationChangeOperation extends GPUContributorOperati
       'scales must be an array of CSR ports or null'
     );
     validateCapacity(
-      id, 'scales.length', suppliedScales.length, 1, GPU_SEGREGATION_CHANGE_MAXIMUM_SCALES
+      id,
+      'scales.length',
+      suppliedScales.length,
+      1,
+      GPU_SEGREGATION_CHANGE_MAXIMUM_SCALES
     );
     const outputStatus = output?.status;
     validateRequirement(
@@ -128,48 +132,63 @@ export class GPUTwoGroupSegregationChangeOperation extends GPUContributorOperati
       'output.status must contain complete'
     );
     const {complete} = captureWritableStatusFields(
-      id, outputStatus, ['complete'], 'output.status', 'resource-names'
+      id,
+      outputStatus,
+      ['complete'],
+      'output.status',
+      'resource-names'
     );
 
     const [baseline, compositionOnly, spatialOnly, final] = populations;
     const inputs: Record<string, string> = {baseline, compositionOnly, spatialOnly, final};
     if (parameters !== undefined) inputs['parameters'] = parameters;
-    const scales = Array.from(suppliedScales, (scale: TwoGroupSegregationChangeScale | null, scaleIndex) => {
-      if (scale === null) return null;
-      const prefix = `scales[${scaleIndex}]`;
-      validateRequirement(id, typeof scale === 'object', `${prefix} must be CSR ports or null`);
-      const fields = captureConstructionFields(scale, ['offsets', 'neighbors', 'weights', 'status']);
-      validateRequirement(
-        id,
-        fields.status === undefined ||
-          (fields.status !== null && typeof fields.status === 'object'),
-        `${prefix}.status must contain only overflow and candidateOverflow loss flags`
-      );
-      const status = fields.status && captureWritableStatusFields(
-        id,
-        fields.status,
-        ['overflow', 'candidateOverflow'],
-        `${prefix}.status`,
-        'resource-names'
-      );
-      const overflow = status?.overflow;
-      const candidateOverflow = status?.candidateOverflow;
-      const ports = {
-        offsets: `${prefix}.offsets`,
-        neighbors: `${prefix}.neighbors`,
-        weights: `${prefix}.weights`,
-        overflow: overflow === undefined ? undefined : `${prefix}.status.overflow`,
-        candidateOverflow: candidateOverflow === undefined
-          ? undefined : `${prefix}.status.candidateOverflow`
-      };
-      inputs[ports.offsets] = fields.offsets;
-      inputs[ports.neighbors] = fields.neighbors;
-      inputs[ports.weights] = fields.weights;
-      if (ports.overflow !== undefined && overflow !== undefined) inputs[ports.overflow] = overflow;
-      if (ports.candidateOverflow !== undefined && candidateOverflow !== undefined)
-        inputs[ports.candidateOverflow] = candidateOverflow;
-      return ports;
-    });
+    const scales = Array.from(
+      suppliedScales,
+      (scale: TwoGroupSegregationChangeScale | null, scaleIndex) => {
+        if (scale === null) return null;
+        const prefix = `scales[${scaleIndex}]`;
+        validateRequirement(id, typeof scale === 'object', `${prefix} must be CSR ports or null`);
+        const fields = captureConstructionFields(scale, [
+          'offsets',
+          'neighbors',
+          'weights',
+          'status'
+        ]);
+        validateRequirement(
+          id,
+          fields.status === undefined ||
+            (fields.status !== null && typeof fields.status === 'object'),
+          `${prefix}.status must contain only overflow and candidateOverflow loss flags`
+        );
+        const status =
+          fields.status &&
+          captureWritableStatusFields(
+            id,
+            fields.status,
+            ['overflow', 'candidateOverflow'],
+            `${prefix}.status`,
+            'resource-names'
+          );
+        const overflow = status?.overflow;
+        const candidateOverflow = status?.candidateOverflow;
+        const ports = {
+          offsets: `${prefix}.offsets`,
+          neighbors: `${prefix}.neighbors`,
+          weights: `${prefix}.weights`,
+          overflow: overflow === undefined ? undefined : `${prefix}.status.overflow`,
+          candidateOverflow:
+            candidateOverflow === undefined ? undefined : `${prefix}.status.candidateOverflow`
+        };
+        inputs[ports.offsets] = fields.offsets;
+        inputs[ports.neighbors] = fields.neighbors;
+        inputs[ports.weights] = fields.weights;
+        if (ports.overflow !== undefined && overflow !== undefined)
+          inputs[ports.overflow] = overflow;
+        if (ports.candidateOverflow !== undefined && candidateOverflow !== undefined)
+          inputs[ports.candidateOverflow] = candidateOverflow;
+        return ports;
+      }
+    );
     const valueCount = getGPUSegregationChangeValueCount(scope, unitCount, 2, scales.length);
     super({
       id,
@@ -181,30 +200,38 @@ export class GPUTwoGroupSegregationChangeOperation extends GPUContributorOperati
         complete: {value: complete, format: 'uint32', length: 1}
       },
       createContributor(getView) {
-        const populationViews = (['baseline', 'compositionOnly', 'spatialOnly', 'final'] as const)
-          .map(port => {
-            const view = getView(port, 'float32x2');
-            validateSinglePackedView(view, ['float32x2'], `${id} ${port}`);
-            validateViewLength(id, port, view, unitCount);
-            return view;
-          });
-        const weights = scales.map(ports => ports && ({
-          offsets: getView(ports.offsets, 'uint32'),
-          neighbors: getView(ports.neighbors, 'uint32'),
-          weights: getView(ports.weights, 'float32'),
-          status: {
-            overflow: ports.overflow === undefined ? undefined : getView(ports.overflow, 'uint32'),
-            candidateOverflow: ports.candidateOverflow === undefined
-              ? undefined : getView(ports.candidateOverflow, 'uint32')
-          }
-        }));
+        const populationViews = (
+          ['baseline', 'compositionOnly', 'spatialOnly', 'final'] as const
+        ).map(port => {
+          const view = getView(port, 'float32x2');
+          validateSinglePackedView(view, ['float32x2'], `${id} ${port}`);
+          validateViewLength(id, port, view, unitCount);
+          return view;
+        });
+        const weights = scales.map(
+          ports =>
+            ports && {
+              offsets: getView(ports.offsets, 'uint32'),
+              neighbors: getView(ports.neighbors, 'uint32'),
+              weights: getView(ports.weights, 'float32'),
+              status: {
+                overflow:
+                  ports.overflow === undefined ? undefined : getView(ports.overflow, 'uint32'),
+                candidateOverflow:
+                  ports.candidateOverflow === undefined
+                    ? undefined
+                    : getView(ports.candidateOverflow, 'uint32')
+              }
+            }
+        );
         const changeOutput = {
           indices: getView<'float32'>('indices'),
           validity: getView<'uint32'>('validity'),
           decomposition: getView<'float32x4'>('decomposition'),
           status: {complete: getView<'uint32'>('complete')}
         };
-        const parameterView = parameters === undefined ? undefined : getView('parameters', 'float32');
+        const parameterView =
+          parameters === undefined ? undefined : getView('parameters', 'float32');
         return {
           getCommandNodes<Parameters>(graph: GPUCommandGraph<Parameters>) {
             const asPopulation = (view: GraphDataView<'float32x2'>) =>

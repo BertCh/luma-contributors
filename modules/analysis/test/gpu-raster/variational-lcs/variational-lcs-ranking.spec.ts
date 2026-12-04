@@ -50,14 +50,19 @@ function makeGraph(device: Device) {
   const graph = new GPUCommandGraph<undefined>(device);
   const buffers: Buffer[] = [];
   const input = <Format extends 'float32' | 'float32x2' | 'uint32'>(
-    name: string, format: Format, values: Float32Array | Uint32Array, rows = values.length
+    name: string,
+    format: Format,
+    values: Float32Array | Uint32Array,
+    rows = values.length
   ) => {
     const buffer = createInputBuffer(device, values.length ? values : new Uint32Array(2));
     buffers.push(buffer);
     return {buffer, view: importGraphBuffer(graph, name, buffer, format, rows)};
   };
   const output = <Format extends 'float32' | 'float32x2' | 'float32x4' | 'uint32'>(
-    name: string, format: Format, rows: number
+    name: string,
+    format: Format,
+    rows: number
   ) => {
     const components = format === 'float32x4' ? 4 : format === 'float32x2' ? 2 : 1;
     const words = components * Math.max(1, rows);
@@ -66,28 +71,43 @@ function makeGraph(device: Device) {
     buffer.write(new Uint32Array(words).fill(SENTINEL));
     return {buffer, view: importGraphBuffer(graph, name, buffer, format, rows)};
   };
-  const destroy = () => { for (const buffer of buffers) buffer.destroy(); };
+  const destroy = () => {
+    for (const buffer of buffers) buffer.destroy();
+  };
   return {graph, input, output, destroy};
 }
 
 async function readStatus<Names extends string>(ports: readonly {name: Names; buffer: Buffer}[]) {
-  return Object.fromEntries(await Promise.all(ports.map(async ({name, buffer}) => [
-    name, (await readUint32(buffer, 1))[0]
-  ]))) as Record<Names, number>;
+  return Object.fromEntries(
+    await Promise.all(ports.map(async ({name, buffer}) => [name, (await readUint32(buffer, 1))[0]]))
+  ) as Record<Names, number>;
 }
 
-function makeRun(device: Device, fixture: LCSFixture, options: {
-  distanceTolerance?: number;
-  legacyLineCapacity?: number;
-  lineCapacity?: number;
-  vertexCapacity?: number;
-  ranking?: boolean;
-} = {}) {
+function makeRun(
+  device: Device,
+  fixture: LCSFixture,
+  options: {
+    distanceTolerance?: number;
+    legacyLineCapacity?: number;
+    lineCapacity?: number;
+    vertexCapacity?: number;
+    ranking?: boolean;
+  } = {}
+) {
   const {graph, input, output, destroy} = makeGraph(device);
-  const {distanceTolerance = 0, legacyLineCapacity = 8, lineCapacity = 8, vertexCapacity = 64} = options;
+  const {
+    distanceTolerance = 0,
+    legacyLineCapacity = 8,
+    lineCapacity = 8,
+    vertexCapacity = 64
+  } = options;
   const cellCount = fixture.grid.width * fixture.grid.height;
   try {
-    const rankingParameters = input('ranking-parameters', 'float32', getGPUVariationalLCSRankingParameterValues({distanceTolerance}));
+    const rankingParameters = input(
+      'ranking-parameters',
+      'float32',
+      getGPUVariationalLCSRankingParameterValues({distanceTolerance})
+    );
     const eigenvalues = output('eigenvalues', 'float32x2', cellCount);
     const eigenvectors = output('eigenvectors', 'float32x4', cellCount);
     const conditionMask = output('condition-mask', 'uint32', cellCount);
@@ -95,45 +115,73 @@ function makeRun(device: Device, fixture: LCSFixture, options: {
     const legacyPositions = output('legacy-positions', 'float32x2', 64);
     const legacyOffsets = output('legacy-offsets', 'uint32', legacyLineCapacity + 1);
     const legacyRows = output('legacy-rows', 'uint32', legacyLineCapacity);
-    const legacyStatus = VARIATIONAL_LCS_STATUS_FIELDS.map(name => ({name, ...output(`legacy-${name}`, 'uint32', 1)}));
+    const legacyStatus = VARIATIONAL_LCS_STATUS_FIELDS.map(name => ({
+      name,
+      ...output(`legacy-${name}`, 'uint32', 1)
+    }));
     const rankedPositions = output('ranked-positions', 'float32x2', vertexCapacity);
     const rankedOffsets = output('ranked-offsets', 'uint32', lineCapacity + 1);
     const rankedRows = output('ranked-rows', 'uint32', lineCapacity);
     const rankedScores = output('ranked-scores', 'float32', lineCapacity);
-    const rankedStatus = RANKING_STATUS_FIELDS.map(name => ({name, ...output(`ranked-${name}`, 'uint32', 1)}));
-    const parameters = input('trace-parameters', 'float32', getGPUVariationalHyperbolicLCSParameterValues(fixture.settings, fixture.grid));
-    const seeds = input('seeds', 'float32x2', fixture.seeds, fixture.seeds.length / 2);
-    graph.add(new GPUVariationalHyperbolicLCS({
-      grid: fixture.grid,
-      positions: input('endpoint-map', 'float32x2', fixture.endpoints, cellCount).view,
-      validity: input('map-validity', 'uint32', fixture.validity).view,
-      seeds: seeds.view,
-      maximumIterations: fixture.maximumIterations,
-      parameters: parameters.view,
-      output: {
-        eigenvalues: eigenvalues.view,
-        eigenvectors: eigenvectors.view,
-        conditionMask: conditionMask.view,
-        validity: conditionValidity.view,
-        lines: {positions: legacyPositions.view, offsets: legacyOffsets.view, sourceFeatureRows: legacyRows.view},
-        status: Object.fromEntries(legacyStatus.map(({name, view}) => [name, view])) as GPUVariationalHyperbolicLCSStatus
-      },
-      ...(options.ranking === false ? {} : {ranking: {
-        parameters: rankingParameters.view,
-        output: {
-          positions: rankedPositions.view,
-          offsets: rankedOffsets.view,
-          sourceFeatureRows: rankedRows.view,
-          scores: rankedScores.view,
-          status: Object.fromEntries(rankedStatus.map(({name, view}) => [name, view])) as GPUVariationalLCSRankingStatus
-        }
-      }})
+    const rankedStatus = RANKING_STATUS_FIELDS.map(name => ({
+      name,
+      ...output(`ranked-${name}`, 'uint32', 1)
     }));
+    const parameters = input(
+      'trace-parameters',
+      'float32',
+      getGPUVariationalHyperbolicLCSParameterValues(fixture.settings, fixture.grid)
+    );
+    const seeds = input('seeds', 'float32x2', fixture.seeds, fixture.seeds.length / 2);
+    graph.add(
+      new GPUVariationalHyperbolicLCS({
+        grid: fixture.grid,
+        positions: input('endpoint-map', 'float32x2', fixture.endpoints, cellCount).view,
+        validity: input('map-validity', 'uint32', fixture.validity).view,
+        seeds: seeds.view,
+        maximumIterations: fixture.maximumIterations,
+        parameters: parameters.view,
+        output: {
+          eigenvalues: eigenvalues.view,
+          eigenvectors: eigenvectors.view,
+          conditionMask: conditionMask.view,
+          validity: conditionValidity.view,
+          lines: {
+            positions: legacyPositions.view,
+            offsets: legacyOffsets.view,
+            sourceFeatureRows: legacyRows.view
+          },
+          status: Object.fromEntries(
+            legacyStatus.map(({name, view}) => [name, view])
+          ) as GPUVariationalHyperbolicLCSStatus
+        },
+        ...(options.ranking === false
+          ? {}
+          : {
+              ranking: {
+                parameters: rankingParameters.view,
+                output: {
+                  positions: rankedPositions.view,
+                  offsets: rankedOffsets.view,
+                  sourceFeatureRows: rankedRows.view,
+                  scores: rankedScores.view,
+                  status: Object.fromEntries(
+                    rankedStatus.map(({name, view}) => [name, view])
+                  ) as GPUVariationalLCSRankingStatus
+                }
+              }
+            })
+      })
+    );
     const compiled = graph.compile();
     return {
       submit: () => submitGraph(device, compiled),
-      updateTolerance: (tolerance: number) => rankingParameters.buffer.write(Float32Array.of(tolerance)),
-      resetPositions: () => rankedPositions.buffer.write(new Uint32Array(2 * Math.max(1, vertexCapacity)).fill(SENTINEL)),
+      updateTolerance: (tolerance: number) =>
+        rankingParameters.buffer.write(Float32Array.of(tolerance)),
+      resetPositions: () =>
+        rankedPositions.buffer.write(
+          new Uint32Array(2 * Math.max(1, vertexCapacity)).fill(SENTINEL)
+        ),
       async readRanked() {
         return {
           status: await readStatus(rankedStatus),
@@ -175,7 +223,10 @@ type Readback = Awaited<ReturnType<ReturnType<typeof makeRun>['readRanked']>>;
 async function withLegacyAndRankingRuns(
   device: Device,
   fixture: LCSFixture,
-  compare: (baseline: ReturnType<typeof makeRun>, ranked: ReturnType<typeof makeRun>) => Promise<void>
+  compare: (
+    baseline: ReturnType<typeof makeRun>,
+    ranked: ReturnType<typeof makeRun>
+  ) => Promise<void>
 ): Promise<void> {
   const baseline = makeRun(device, fixture, {ranking: false});
   try {
@@ -190,7 +241,12 @@ async function withLegacyAndRankingRuns(
   }
 }
 
-function expectRanking(result: Readback, fixture: LCSFixture, tolerance: number, retainedCount: number) {
+function expectRanking(
+  result: Readback,
+  fixture: LCSFixture,
+  tolerance: number,
+  retainedCount: number
+) {
   const reference = computeLCSRankingReference(fixture, tolerance);
   const {representatives, unresolvedCount, iterationLimitReached} = reference;
   const retained = representatives.slice(0, retainedCount);
@@ -259,7 +315,9 @@ describe('GPU variational LCS ranking', () => {
       for (let rank = 0; rank < result.status.count; rank++) {
         const legacyRank = legacy.rows.indexOf(result.rows[rank]);
         expect(legacyRank).toBeGreaterThanOrEqual(0);
-        expect(result.positionWords.slice(2 * result.offsets[rank], 2 * result.offsets[rank + 1])).toEqual(
+        expect(
+          result.positionWords.slice(2 * result.offsets[rank], 2 * result.offsets[rank + 1])
+        ).toEqual(
           legacy.positions.slice(2 * legacy.offsets[legacyRank], 2 * legacy.offsets[legacyRank + 1])
         );
       }
@@ -270,7 +328,9 @@ describe('GPU variational LCS ranking', () => {
       run.resetPositions();
       run.submit();
       const invalid = await run.readRanked();
-      expect(Object.values(invalid.status)).toEqual(new Array(RANKING_STATUS_FIELDS.length).fill(0));
+      expect(Object.values(invalid.status)).toEqual(
+        new Array(RANKING_STATUS_FIELDS.length).fill(0)
+      );
       expect(invalid.offsets[0]).toBe(0);
       expect(invalid.positionWords.every(word => word === SENTINEL)).toBe(true);
       run.updateTolerance(0);
@@ -308,9 +368,9 @@ describe('GPU variational LCS ranking', () => {
     });
     try {
       const compare = vi.fn(async () => {});
-      await expect(withLegacyAndRankingRuns(device, makeLCSSaddleRankingFixture(), compare)).rejects.toThrow(
-        'injected LCS ranking allocation failure'
-      );
+      await expect(
+        withLegacyAndRankingRuns(device, makeLCSSaddleRankingFixture(), compare)
+      ).rejects.toThrow('injected LCS ranking allocation failure');
       expect(runCount).toBe(2);
       expect(compare).not.toHaveBeenCalled();
       expect(uploaded.length).toBeGreaterThan(1);
@@ -328,7 +388,11 @@ describe('GPU variational LCS ranking', () => {
     const device = await getWebGPUTestDevice();
     requireTestDevice(device);
     const fixture = makeLCSParallelRankingFixture();
-    const run = makeRun(device, fixture, {distanceTolerance: 0.125, lineCapacity: 2, vertexCapacity: 10});
+    const run = makeRun(device, fixture, {
+      distanceTolerance: 0.125,
+      lineCapacity: 2,
+      vertexCapacity: 10
+    });
     try {
       run.submit();
       const result = await run.readRanked();
@@ -339,7 +403,9 @@ describe('GPU variational LCS ranking', () => {
     }
   });
 
-  it.each([0, 18])('lowers named graph ports with ranked vertex capacity %s', async vertexCapacity => {
+  it.each([
+    0, 18
+  ])('lowers named graph ports with ranked vertex capacity %s', async vertexCapacity => {
     const device = await getWebGPUTestDevice();
     requireTestDevice(device);
     const fixture = makeLCSParallelRankingFixture();
@@ -359,8 +425,11 @@ describe('GPU variational LCS ranking', () => {
       seeds: 'seeds',
       parameters: 'frame',
       output: {
-        eigenvalues: 'eigenvalues', eigenvectors: 'eigenvectors', conditionMask: 'mask',
-        validity: 'condition-validity', status,
+        eigenvalues: 'eigenvalues',
+        eigenvectors: 'eigenvectors',
+        conditionMask: 'mask',
+        validity: 'condition-validity',
+        status,
         lines: {positions: 'positions', offsets: 'offsets', sourceFeatureRows: 'source-rows'}
       },
       ranking: {
@@ -368,8 +437,11 @@ describe('GPU variational LCS ranking', () => {
         lineCapacity: 2,
         vertexCapacity,
         output: {
-          positions: 'ranked-positions', offsets: 'ranked-offsets',
-          sourceFeatureRows: 'ranked-source-rows', scores: 'ranked-scores', status: rankedStatus
+          positions: 'ranked-positions',
+          offsets: 'ranked-offsets',
+          sourceFeatureRows: 'ranked-source-rows',
+          scores: 'ranked-scores',
+          status: rankedStatus
         }
       }
     });
@@ -381,7 +453,10 @@ describe('GPU variational LCS ranking', () => {
           format: 'float32',
           values: getGPUVariationalHyperbolicLCSParameterValues(fixture.settings, fixture.grid)
         },
-        'ranking-tolerance': {format: 'float32', values: getGPUVariationalLCSRankingParameterValues({distanceTolerance: 0.125})}
+        'ranking-tolerance': {
+          format: 'float32',
+          values: getGPUVariationalLCSRankingParameterValues({distanceTolerance: 0.125})
+        }
       },
       operations: [operation],
       outputs: [
@@ -443,7 +518,11 @@ describe('GPU variational LCS ranking', () => {
     const limited = {...makeLCSParallelRankingFixture(), maximumIterations: 4};
     const stalled = makeLCSTinyStepFixture(2 ** 20);
     const empty = {...limited, seeds: new Float32Array(0)};
-    for (const [fixture, retainedCount] of [[limited, 2], [stalled, 0], [empty, 0]] as const) {
+    for (const [fixture, retainedCount] of [
+      [limited, 2],
+      [stalled, 0],
+      [empty, 0]
+    ] as const) {
       const run = makeRun(device, fixture, {distanceTolerance: 0.125});
       try {
         run.submit();
@@ -459,18 +538,57 @@ describe('GPU variational LCS ranking', () => {
     requireTestDevice(device);
     const {graph, input, output, destroy} = makeGraph(device);
     const curves = [
-      [[0, 0], [0.5, 0], [2, 0]],
-      [[2, 0], [0, 0]],
-      [[0, 0], [1, 0.5], [2, 0]],
-      [[0, 0], [2, 0]],
-      [[-1, -1], [0, 2 ** -26], [1, 1]],
-      [[-1, -1], [1, 1]],
-      [[0, 0], [7, 0]],
+      [
+        [0, 0],
+        [0.5, 0],
+        [2, 0]
+      ],
+      [
+        [2, 0],
+        [0, 0]
+      ],
+      [
+        [0, 0],
+        [1, 0.5],
+        [2, 0]
+      ],
+      [
+        [0, 0],
+        [2, 0]
+      ],
+      [
+        [-1, -1],
+        [0, 2 ** -26],
+        [1, 1]
+      ],
+      [
+        [-1, -1],
+        [1, 1]
+      ],
+      [
+        [0, 0],
+        [7, 0]
+      ],
       Array.from({length: 8}, (_, column) => [column, 7] as const),
-      [[0, 0], [1, 0], [0, 0]],
-      [[0, 0], [3, 4], [12, 16]],
-      [[12, 16], [0, 0]],
-      [[0, 0.125], [0.5, 0.125], [2, 0.125]]
+      [
+        [0, 0],
+        [1, 0],
+        [0, 0]
+      ],
+      [
+        [0, 0],
+        [3, 4],
+        [12, 16]
+      ],
+      [
+        [12, 16],
+        [0, 0]
+      ],
+      [
+        [0, 0.125],
+        [0.5, 0.125],
+        [2, 0.125]
+      ]
     ] as const;
     const maximumIterations = 4;
     const pointStride = 2 * maximumIterations + 1;
@@ -485,30 +603,69 @@ describe('GPU variational LCS ranking', () => {
     try {
       const tolerance = input('tolerance', 'float32', Float32Array.of(0));
       const equivalents = output('equivalents', 'uint32', curves.length ** 2);
-      graph.add(createWGSLKernelNode(graph, {
-        id: 'test-lcs-pairs',
-        operation: 'test-lcs-pairs',
-        invocationCount: curves.length ** 2,
-        bindings: [
-          {name: 'rankingParameters', view: tolerance.view, type: 'f32', access: 'read'},
-          {name: 'traceRows', view: input('trace', 'float32', trace).view, type: 'f32', access: 'read'},
-          {name: 'pointCounts', view: input('counts', 'uint32', Uint32Array.from(curves, curve => curve.length)).view, type: 'u32', access: 'read'},
-          {name: 'scoreKeys', view: input('keys', 'uint32', new Uint32Array(curves.length).fill(1)).view, type: 'u32', access: 'read'},
-          {name: 'equivalents', view: equivalents.view, type: 'u32', access: 'read_write'}
-        ],
-        declarations: /* wgsl */ `
+      graph.add(
+        createWGSLKernelNode(graph, {
+          id: 'test-lcs-pairs',
+          operation: 'test-lcs-pairs',
+          invocationCount: curves.length ** 2,
+          bindings: [
+            {name: 'rankingParameters', view: tolerance.view, type: 'f32', access: 'read'},
+            {
+              name: 'traceRows',
+              view: input('trace', 'float32', trace).view,
+              type: 'f32',
+              access: 'read'
+            },
+            {
+              name: 'pointCounts',
+              view: input(
+                'counts',
+                'uint32',
+                Uint32Array.from(curves, curve => curve.length)
+              ).view,
+              type: 'u32',
+              access: 'read'
+            },
+            {
+              name: 'scoreKeys',
+              view: input('keys', 'uint32', new Uint32Array(curves.length).fill(1)).view,
+              type: 'u32',
+              access: 'read'
+            },
+            {name: 'equivalents', view: equivalents.view, type: 'u32', access: 'read_write'}
+          ],
+          declarations: /* wgsl */ `
 const SEED_COUNT = ${curves.length}u;
 const MAXIMUM_ITERATIONS = ${maximumIterations}u;
 const TRACE_POINT_STRIDE = ${pointStride}u;
 const TRACE_WORD_STRIDE = ${wordStride}u;
 ${RANKING_PAIR_WGSL}`,
-        body: RANKING_PAIR_BODY
-      }));
+          body: RANKING_PAIR_BODY
+        })
+      );
       const compiled = graph.compile();
       try {
         const checks = [
-          {value: 0, pairs: [[1, 0, 1], [3, 0, 1], [3, 2, 0], [5, 4, 0], [8, 3, 0], [10, 9, 1]]},
-          {value: 0.125, pairs: [[2, 0, 0], [3, 2, 0], [5, 4, 1], [11, 3, 1]]},
+          {
+            value: 0,
+            pairs: [
+              [1, 0, 1],
+              [3, 0, 1],
+              [3, 2, 0],
+              [5, 4, 0],
+              [8, 3, 0],
+              [10, 9, 1]
+            ]
+          },
+          {
+            value: 0.125,
+            pairs: [
+              [2, 0, 0],
+              [3, 2, 0],
+              [5, 4, 1],
+              [11, 3, 1]
+            ]
+          },
           {value: 7 - 2 ** -21, pairs: [[7, 6, 0]]},
           {value: 7, pairs: [[7, 6, 1]]}
         ];

@@ -53,25 +53,64 @@ it('preflights dimensions, block and context descriptors, names and supported st
     [{blocks: undefined as never}, /^analogue-forms blocks must be an array/],
     [{blocks: []}, /^analogue-forms blocks length.*\[1,/],
     [{blocks: [null] as never}, /^analogue-forms blocks\[0\] must be a block descriptor/],
-    [{blocks: [{columnCount: 0, metric: 'cosine'}]}, /^analogue-forms blocks\[0\]\.columnCount.*\[1,/],
-    [{blocks: [{columnCount: 1, metric: 'unknown'}] as never}, /^analogue-forms blocks\[0\]\.metric.*cosine.*euclidean/],
+    [
+      {blocks: [{columnCount: 0, metric: 'cosine'}]},
+      /^analogue-forms blocks\[0\]\.columnCount.*\[1,/
+    ],
+    [
+      {blocks: [{columnCount: 1, metric: 'unknown'}] as never},
+      /^analogue-forms blocks\[0\]\.metric.*cosine.*euclidean/
+    ],
     [{rowCount: 0}, /^analogue-forms rowCount.*\[1,/],
     [{queryCount: 1.5}, /^analogue-forms queryCount.*\[1,/],
     [{maximumPairCount: 0}, /^analogue-forms maximumPairCount.*\[1,/],
-    [{maximumPairCount: 23}, /^analogue-forms rowCount times queryCount \(maximumPairCount\) must be at most 23/],
+    [
+      {maximumPairCount: 23},
+      /^analogue-forms rowCount times queryCount \(maximumPairCount\) must be at most 23/
+    ],
     [{resultCapacity: 9}, /^analogue-forms resultCapacity.*\[1, 8\]/],
-    [{spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'rhumb'}}, /^analogue-forms spatialContext.*great-circle/],
-    [{spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle', sphereRadius: 1e38}}, /^analogue-forms spatialContext\.sphereRadius must be a finite number/],
+    [
+      {spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'rhumb'}},
+      /^analogue-forms spatialContext.*great-circle/
+    ],
+    [
+      {
+        spatialContext: {
+          coordinateSpace: 'longitude-latitude',
+          metric: 'great-circle',
+          sphereRadius: 1e38
+        }
+      },
+      /^analogue-forms spatialContext\.sphereRadius must be a finite number/
+    ],
     [{positions: ''}, /^analogue-forms inputs\.positions must be a non-empty graph value name/],
     [{values: ''}, /^analogue-forms inputs\.values must be a non-empty graph value name/],
     [{output: undefined as never}, /^analogue-forms output must be a port map/],
-    [{output: {...props.output, status: undefined as never}}, /^analogue-forms output\.status must declare complete/],
-    [{output: {...props.output, status: {complete: ''}}}, /^analogue-forms outputs\.complete\.value must be a non-empty graph value name/],
-    [{output: {...props.output, status: {...props.output.status, overflow: 'overflow'}} as never}, /^analogue-forms output\.status\.overflow has no writer; supported fields: complete/],
-    [{output: {...props.output, topIds: props.queryIds}}, /^analogue-forms outputs\.topIds must name a graph value.*no other port uses/],
-    [{output: {...props.output, validity: props.output.topIds}}, /^analogue-forms outputs\.validity must name a graph value.*no other port uses/]
+    [
+      {output: {...props.output, status: undefined as never}},
+      /^analogue-forms output\.status must declare complete/
+    ],
+    [
+      {output: {...props.output, status: {complete: ''}}},
+      /^analogue-forms outputs\.complete\.value must be a non-empty graph value name/
+    ],
+    [
+      {output: {...props.output, status: {...props.output.status, overflow: 'overflow'}} as never},
+      /^analogue-forms output\.status\.overflow has no writer; supported fields: complete/
+    ],
+    [
+      {output: {...props.output, topIds: props.queryIds}},
+      /^analogue-forms outputs\.topIds must name a graph value.*no other port uses/
+    ],
+    [
+      {output: {...props.output, validity: props.output.topIds}},
+      /^analogue-forms outputs\.validity must name a graph value.*no other port uses/
+    ]
   ];
-  for (const Operation of [GPUMultimodalAnalogueSearchOperation, CPUMultimodalAnalogueSearchOperation]) {
+  for (const Operation of [
+    GPUMultimodalAnalogueSearchOperation,
+    CPUMultimodalAnalogueSearchOperation
+  ]) {
     expect(() => new Operation(props)).not.toThrow();
     for (const [patch, message] of refusals) {
       expect(() => new Operation({...props, ...patch})).toThrow(message);
@@ -93,35 +132,60 @@ it('preflights dimensions, block and context descriptors, names and supported st
 it('enforces the direct GPU work limits and admits CPU shapes outside those limits', () => {
   const props = createSearchOperationProps(createWeightedAnalogueCase());
   const shapes: [Partial<MultimodalAnalogueSearchOperationProps>, RegExp][] = [
-    [{blocks: [{columnCount: 257, metric: 'cosine'}]}, /^analogue-forms blocks\[0\]\.columnCount.*\[1, 256\]/],
-    [{blocks: [{columnCount: 256, metric: 'cosine'}, {columnCount: 1, metric: 'cosine'}]}, /^analogue-forms total blocks columnCount must be at most 256/],
+    [
+      {blocks: [{columnCount: 257, metric: 'cosine'}]},
+      /^analogue-forms blocks\[0\]\.columnCount.*\[1, 256\]/
+    ],
+    [
+      {
+        blocks: [
+          {columnCount: 256, metric: 'cosine'},
+          {columnCount: 1, metric: 'cosine'}
+        ]
+      },
+      /^analogue-forms total blocks columnCount must be at most 256/
+    ],
     [{rowCount: 65537, maximumPairCount: 65537 * 3}, /^analogue-forms rowCount.*\[1, 65536\]/],
     [{queryCount: 4097, maximumPairCount: 4097 * 8}, /^analogue-forms queryCount.*\[1, 4096\]/],
     [{maximumPairCount: 1048577}, /^analogue-forms maximumPairCount.*\[1, 1048576\]/],
-    [{
-      rowCount: 1024,
-      queryCount: 257,
-      maximumPairCount: 1024 * 257,
-      blocks: [{columnCount: 256, metric: 'cosine'}]
-    }, /^analogue-forms rowCount times queryCount times total columnCount must be at most 67108864/],
-    [{rowCount: 257, resultCapacity: 257, maximumPairCount: 257 * 3}, /^analogue-forms resultCapacity.*\[1, 256\]/]
+    [
+      {
+        rowCount: 1024,
+        queryCount: 257,
+        maximumPairCount: 1024 * 257,
+        blocks: [{columnCount: 256, metric: 'cosine'}]
+      },
+      /^analogue-forms rowCount times queryCount times total columnCount must be at most 67108864/
+    ],
+    [
+      {rowCount: 257, resultCapacity: 257, maximumPairCount: 257 * 3},
+      /^analogue-forms resultCapacity.*\[1, 256\]/
+    ]
   ];
   for (const [patch, message] of shapes) {
     expect(() => new GPUMultimodalAnalogueSearchOperation({...props, ...patch})).toThrow(message);
     expect(() => new CPUMultimodalAnalogueSearchOperation({...props, ...patch})).not.toThrow();
   }
-  expect(() => new CPUMultimodalAnalogueSearchOperation({
-    ...props,
-    rowCount: 0xffffffff,
-    maximumPairCount: 0xffffffff * props.queryCount
-  })).toThrow(/^analogue-forms rowCount times total columnCount must be at most 4294967295/);
-  expect(() => new CPUMultimodalAnalogueSearchOperation({
-    ...props,
-    rowCount: 2,
-    queryCount: 0xffffffff,
-    resultCapacity: 1,
-    maximumPairCount: 0xffffffff * 2
-  })).toThrow(/^analogue-forms queryCount times resultCapacity times blocks length must be at most 4294967295/);
+  expect(
+    () =>
+      new CPUMultimodalAnalogueSearchOperation({
+        ...props,
+        rowCount: 0xffffffff,
+        maximumPairCount: 0xffffffff * props.queryCount
+      })
+  ).toThrow(/^analogue-forms rowCount times total columnCount must be at most 4294967295/);
+  expect(
+    () =>
+      new CPUMultimodalAnalogueSearchOperation({
+        ...props,
+        rowCount: 2,
+        queryCount: 0xffffffff,
+        resultCapacity: 1,
+        maximumPairCount: 0xffffffff * 2
+      })
+  ).toThrow(
+    /^analogue-forms queryCount times resultCapacity times blocks length must be at most 4294967295/
+  );
 });
 
 it('scores and explains a ninth block on CPU with ten parameter words', () => {
@@ -162,14 +226,21 @@ it('rejects each mis-sized standalone CPU input, including scalar lanes of posit
   const props = createSearchOperationProps(fixture);
   const input = {...fixture, parameters: Float32Array.of(2, 3, 1)};
   const lengths: [keyof CPUMultimodalAnalogueSearchInput, number][] = [
-    ['values', 32], ['queryIds', 3], ['blockMask', 16], ['mask', 8],
-    ['regionMask', 24], ['positions', 16], ['parameters', 3]
+    ['values', 32],
+    ['queryIds', 3],
+    ['blockMask', 16],
+    ['mask', 8],
+    ['regionMask', 24],
+    ['positions', 16],
+    ['parameters', 3]
   ];
   for (const [name, length] of lengths) {
-    expect(() => computeMultimodalAnalogueSearchOnCPU(
-      {...input, [name]: input[name]!.subarray(0, length - 1)},
-      props
-    )).toThrow(new RegExp(`^analogue-forms ${name} must have ${length} rows`));
+    expect(() =>
+      computeMultimodalAnalogueSearchOnCPU(
+        {...input, [name]: input[name]!.subarray(0, length - 1)},
+        props
+      )
+    ).toThrow(new RegExp(`^analogue-forms ${name} must have ${length} rows`));
   }
 });
 
@@ -205,7 +276,17 @@ it('matches independent enumeration and a hand calculation for masked weighted r
   const input = {...fixture, parameters};
   const result = computeMultimodalAnalogueSearchOnCPU(input, createSearchOperationProps(fixture));
   expectSearchOutputs(toNamedRows(result), getSearchOperationOracle(fixture, parameters), 2e-7);
-  expect([...result.topIds]).toEqual([4, 1, 2, 3, MISSING_ID, MISSING_ID, MISSING_ID, MISSING_ID, MISSING_ID]);
+  expect([...result.topIds]).toEqual([
+    4,
+    1,
+    2,
+    3,
+    MISSING_ID,
+    MISSING_ID,
+    MISSING_ID,
+    MISSING_ID,
+    MISSING_ID
+  ]);
   expect([...result.counts]).toEqual([3, 1, 0]);
   // The seven complete indicator values have sum 16 and sum of squares 56.
   // The standardized difference for rows 1 and 2 is 2 / sqrt(56/7 - (16/7)^2).

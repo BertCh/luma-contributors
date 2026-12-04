@@ -45,10 +45,16 @@ function propagateParticle(
   parameters: GPUParticleFilterLocalizationParameters
 ): ParticlePose {
   const [positionX, positionY, heading] = pose;
-  const drawNormal = (draw: number) => getCounterRandomSample({seed, scenario, cell: particleRow, step, draw}).normal;
-  const motionForward = (parameters.forward ?? 0) + (parameters.forwardStandardDeviation ?? 0) * drawNormal(0);
-  const motionLateral = (parameters.lateral ?? 0) + (parameters.lateralStandardDeviation ?? 0) * drawNormal(1);
-  const updatedHeading = heading + (parameters.headingDelta ?? 0) + (parameters.headingStandardDeviation ?? 0) * drawNormal(2);
+  const drawNormal = (draw: number) =>
+    getCounterRandomSample({seed, scenario, cell: particleRow, step, draw}).normal;
+  const motionForward =
+    (parameters.forward ?? 0) + (parameters.forwardStandardDeviation ?? 0) * drawNormal(0);
+  const motionLateral =
+    (parameters.lateral ?? 0) + (parameters.lateralStandardDeviation ?? 0) * drawNormal(1);
+  const updatedHeading =
+    heading +
+    (parameters.headingDelta ?? 0) +
+    (parameters.headingStandardDeviation ?? 0) * drawNormal(2);
   const rotationCosine = Math.cos(heading);
   const rotationSine = Math.sin(heading);
   return [
@@ -74,11 +80,13 @@ function evaluateLogLikelihood(observation: ParticleOracleObservation, pose: Par
   const address = grid.pixelInterpretation === 'point' ? Math.round : Math.floor;
   const columnIndex = address(column);
   const rowIndex = address(row);
-  if (columnIndex < 0 || columnIndex >= grid.width || rowIndex < 0 || rowIndex >= grid.height) return -Infinity;
+  if (columnIndex < 0 || columnIndex >= grid.width || rowIndex < 0 || rowIndex >= grid.height)
+    return -Infinity;
   const index = rowIndex * grid.width + columnIndex;
   const occupancy = Math.fround(values[index]);
   const packedNoData = noDataValue === undefined ? NaN : Math.fround(noDataValue);
-  if (validity?.[index] === 0 || occupancy === packedNoData || Number.isNaN(occupancy)) return -Infinity;
+  if (validity?.[index] === 0 || occupancy === packedNoData || Number.isNaN(occupancy))
+    return -Infinity;
   return within(occupancy, 0, 1) ? Math.log1p(-occupancy) : NaN;
 }
 
@@ -100,13 +108,14 @@ export function computeParticleLocalizationOracle(input: ParticleOracleInput) {
     within(parameters.headingDelta ?? 0, -HEADING_LIMIT, HEADING_LIMIT) &&
     within(parameters.forwardStandardDeviation ?? 0, 0, LENGTH_LIMIT) &&
     within(parameters.lateralStandardDeviation ?? 0, 0, LENGTH_LIMIT) &&
-    within(parameters.headingStandardDeviation ?? 0, 0, HEADING_LIMIT) && within(threshold, 0, 1);
-  const validObservation = observation.kind === 'occupancy' || (
-    within(observation.landmarkX, -LENGTH_LIMIT, LENGTH_LIMIT) &&
-    within(observation.landmarkY, -LENGTH_LIMIT, LENGTH_LIMIT) &&
-    within(observation.range, 0, LENGTH_LIMIT) &&
-    within(observation.standardDeviation, 2 ** -16, LENGTH_LIMIT)
-  );
+    within(parameters.headingStandardDeviation ?? 0, 0, HEADING_LIMIT) &&
+    within(threshold, 0, 1);
+  const validObservation =
+    observation.kind === 'occupancy' ||
+    (within(observation.landmarkX, -LENGTH_LIMIT, LENGTH_LIMIT) &&
+      within(observation.landmarkY, -LENGTH_LIMIT, LENGTH_LIMIT) &&
+      within(observation.range, 0, LENGTH_LIMIT) &&
+      within(observation.standardDeviation, 2 ** -16, LENGTH_LIMIT));
   const rejected = {pose: MISSING_POSE, logPrior: -Infinity, logLikelihood: -Infinity};
   let invalidCount = Number(!validObservation);
   const candidates = poses.map((pose, particleRow) => {
@@ -115,15 +124,21 @@ export function computeParticleLocalizationOracle(input: ParticleOracleInput) {
     if (Number.isFinite(weight) && weight >= 0 && weight < 2 ** -126) {
       return rejected;
     }
-    const priorValid = Number.isFinite(weight) && weight > 0 &&
-      within(pose[0], -LENGTH_LIMIT, LENGTH_LIMIT) && within(pose[1], -LENGTH_LIMIT, LENGTH_LIMIT) &&
+    const priorValid =
+      Number.isFinite(weight) &&
+      weight > 0 &&
+      within(pose[0], -LENGTH_LIMIT, LENGTH_LIMIT) &&
+      within(pose[1], -LENGTH_LIMIT, LENGTH_LIMIT) &&
       within(pose[2], -HEADING_LIMIT, HEADING_LIMIT);
     if (!priorValid) {
       invalidCount++;
       return rejected;
     }
     const moved = propagateParticle(pose, randomKey, particleRow, parameters);
-    if (!within(moved[0], -LENGTH_LIMIT, LENGTH_LIMIT) || !within(moved[1], -LENGTH_LIMIT, LENGTH_LIMIT)) {
+    if (
+      !within(moved[0], -LENGTH_LIMIT, LENGTH_LIMIT) ||
+      !within(moved[1], -LENGTH_LIMIT, LENGTH_LIMIT)
+    ) {
       invalidCount++;
       return rejected;
     }
@@ -138,36 +153,44 @@ export function computeParticleLocalizationOracle(input: ParticleOracleInput) {
 
   const likelihoodReference = Math.max(...candidates.map(candidate => candidate.logLikelihood));
   const logMasses = candidates.map(({logPrior, logLikelihood}) =>
-    Number.isFinite(likelihoodReference) ? logPrior + (logLikelihood - likelihoodReference) : -Infinity
+    Number.isFinite(likelihoodReference)
+      ? logPrior + (logLikelihood - likelihoodReference)
+      : -Infinity
   );
   const peak = Math.max(...logMasses);
   const hasPosterior = Number.isFinite(peak);
-  const masses = logMasses.map(logMass => hasPosterior ? Math.exp(logMass - peak) : 0);
+  const masses = logMasses.map(logMass => (hasPosterior ? Math.exp(logMass - peak) : 0));
   const total = masses.reduce((sum, mass) => sum + mass, 0);
-  const posteriorWeights = masses.map(mass => hasPosterior ? mass / total : 0);
+  const posteriorWeights = masses.map(mass => (hasPosterior ? mass / total : 0));
   const squaredWeightTotal = posteriorWeights.reduce((sum, weight) => sum + weight ** 2, 0);
   const uniform = hasPosterior && masses.every(mass => mass === masses[0]);
   const effectiveSampleSize = uniform ? particleCount : hasPosterior ? 1 / squaredWeightTotal : 0;
   const resampled = hasPosterior && effectiveSampleSize < threshold * particleCount;
   let estimate: ParticlePose = MISSING_POSE;
   if (hasPosterior) {
-    const weighted = (scalar: (pose: ParticlePose) => number) => candidates.reduce(
-      (sum, candidate, row) => posteriorWeights[row] > 0 ? sum + posteriorWeights[row] * scalar(candidate.pose) : sum, 0
-    );
+    const weighted = (scalar: (pose: ParticlePose) => number) =>
+      candidates.reduce(
+        (sum, candidate, row) =>
+          posteriorWeights[row] > 0 ? sum + posteriorWeights[row] * scalar(candidate.pose) : sum,
+        0
+      );
     const cosine = weighted(pose => Math.cos(pose[2]));
     const sine = weighted(pose => Math.sin(pose[2]));
-    estimate = [weighted(pose => pose[0]), weighted(pose => pose[1]),
-      Math.hypot(cosine, sine) > 1e-6 ? Math.atan2(sine, cosine) : NaN];
+    estimate = [
+      weighted(pose => pose[0]),
+      weighted(pose => pose[1]),
+      Math.hypot(cosine, sine) > 1e-6 ? Math.atan2(sine, cosine) : NaN
+    ];
   }
 
-  let ancestorIds = posteriorWeights.map((weight, row) => weight > 0 ? row : MISSING_ANCESTOR);
+  let ancestorIds = posteriorWeights.map((weight, row) => (weight > 0 ? row : MISSING_ANCESTOR));
   if (resampled) {
     const offset = getCounterRandomSample({seed, scenario, step, cell: 0, draw: 3}).uniform;
     // In unnormalized units, accumulate the double masses once in input order.
     let ancestor = 0;
     let cumulative = masses[0];
     ancestorIds = poses.map((_, row) => {
-      const thresholdMass = total * (row + offset) / particleCount;
+      const thresholdMass = (total * (row + offset)) / particleCount;
       while (cumulative <= thresholdMass && ancestor < particleCount - 1) {
         ancestor++;
         cumulative += masses[ancestor];
@@ -176,7 +199,7 @@ export function computeParticleLocalizationOracle(input: ParticleOracleInput) {
     });
   }
   return {
-    poses: ancestorIds.map(row => row === MISSING_ANCESTOR ? MISSING_POSE : candidates[row].pose),
+    poses: ancestorIds.map(row => (row === MISSING_ANCESTOR ? MISSING_POSE : candidates[row].pose)),
     weights: resampled ? poses.map(() => 1 / particleCount) : posteriorWeights,
     posteriorWeights,
     ancestorIds,

@@ -94,7 +94,8 @@ export default defineOperationRun({
         predecessorEdges,
         routingStatus
       },
-      update: current => delta.write(getGPUNetworkDeltaSteppingRoutingParameterValues(current.delta))
+      update: current =>
+        delta.write(getGPUNetworkDeltaSteppingRoutingParameterValues(current.delta))
     };
   },
   draw: ({outputs, theme}) => [

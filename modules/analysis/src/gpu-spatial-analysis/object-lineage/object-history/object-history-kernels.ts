@@ -30,6 +30,64 @@ const MISSED: u32 = ${GPU_OBJECT_LINEAGE_OBSERVATION.missed}u;
 const OBSERVED: u32 = ${GPU_OBJECT_LINEAGE_OBSERVATION.observed}u;
 `;
 
+export const CHANGE_EPOCH_PARAMETERS_WGSL = /* wgsl */ `
+const ONE_PROBABILITY_WORD: u32 = 0x3f800000u;
+
+// Unsigned words preserve nonnegative float32 order, including subnormals. Canonicalize -0.
+fn getProbabilityWord(word: u32) -> u32 {
+  return select(word, 0u, word == 0x80000000u);
+}
+
+fn getChangeEpochThresholds() -> vec2u {
+  return vec2u(getProbabilityWord(parameters[parametersOffset]),
+    getProbabilityWord(parameters[parametersOffset + 1u]));
+}
+
+fn areChangeEpochThresholdsValid(thresholds: vec2u) -> bool {
+  return thresholds.y < thresholds.x && thresholds.x <= ONE_PROBABILITY_WORD;
+}
+`;
+
+export const CHANGE_EPOCHS_WGSL = /* wgsl */ `
+${OBSERVATION_STATES_WGSL}
+${CHANGE_EPOCH_PARAMETERS_WGSL}
+const NO_EPOCH: u32 = ${GPU_OBJECT_LINEAGE_NO_ROW}u;
+`;
+
+export function getChangeEpochsBody(
+  epochCount: number,
+  writeOnset: boolean,
+  writeReversal: boolean
+): string {
+  return /* wgsl */ `
+  let thresholds = getChangeEpochThresholds();
+  var firstOnset = NO_EPOCH;
+  var firstReversal = NO_EPOCH;
+  if (areChangeEpochThresholdsValid(thresholds)) {
+    let seriesStart = index * ${epochCount}u;
+    for (var epoch = 0u; epoch < ${epochCount}u; epoch += 1u) {
+      let slot = seriesStart + epoch;
+      let state = observationStates[observationStatesOffset + slot];
+      if ((state != OBSERVED && state != MISSED) || validity[validityOffset + slot] == 0u) {
+        continue;
+      }
+      let change = getProbabilityWord(posterior[posteriorOffset + 4u * slot + 3u]);
+      if (firstOnset == NO_EPOCH) {
+        if (change >= thresholds.x) {
+          firstOnset = epoch;
+          ${writeReversal ? '' : 'break;'}
+        }
+      } else if (change <= thresholds.y) {
+        firstReversal = epoch;
+        break;
+      }
+    }
+  }
+  ${writeOnset ? 'onsetEpoch[onsetEpochOffset + index] = firstOnset;' : ''}
+  ${writeReversal ? 'reversalEpoch[reversalEpochOffset + index] = firstReversal;' : ''}
+`;
+}
+
 export const LOOKUP_HISTORY_WGSL = /* wgsl */ `
 ${HISTORY_KEY_WGSL}
 ${OBSERVATION_STATES_WGSL}

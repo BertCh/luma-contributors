@@ -63,8 +63,7 @@ export function planWorkflowResidentSurfaces(
   for (let index = 0; index + 1 < order.length; index++) {
     const producer = order[index];
     const consumer = order[index + 1];
-    if (!isEligible(producer) || !isEligible(consumer) || useCounts.get(producer) !== 1)
-      continue;
+    if (!isEligible(producer) || !isEligible(consumer) || useCounts.get(producer) !== 1) continue;
     const inputs = steps.get(consumer)!.inputs;
     const connection = inputs[RESIDENT_SURFACE_INPUT];
     if (

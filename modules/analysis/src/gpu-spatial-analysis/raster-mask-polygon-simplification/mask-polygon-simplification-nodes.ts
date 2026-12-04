@@ -97,7 +97,12 @@ export function createMaskPolygonSimplificationNodes<Parameters>(
     descriptor: Omit<WGSLKernelProps<Parameters>, 'id' | 'operation' | 'variant'>
   ): void {
     nodes.push(
-      createWGSLKernelNode(graph, {id: `${id}-${variant}`, operation: OPERATION, variant, ...descriptor})
+      createWGSLKernelNode(graph, {
+        id: `${id}-${variant}`,
+        operation: OPERATION,
+        variant,
+        ...descriptor
+      })
     );
   }
 
@@ -110,13 +115,20 @@ export function createMaskPolygonSimplificationNodes<Parameters>(
   const pointSecondWord = words('point-second-word', vertexCapacity);
   const hasPositions = input.positions.length > 0;
   const metricUnsafe = words('metric-unsafe', 1);
-  nodes.push(createFillNode(graph, {
-    id: `${id}-metric-unsafe-clear`, operation: OPERATION, view: metricUnsafe, type: 'u32', value: '0u'
-  }));
+  nodes.push(
+    createFillNode(graph, {
+      id: `${id}-metric-unsafe-clear`,
+      operation: OPERATION,
+      view: metricUnsafe,
+      type: 'u32',
+      value: '0u'
+    })
+  );
   if (hasPositions) {
     kernel('check-metric-range', {
       bindings: [
-        read('vertexCount', input.status.vertexCount), read('sourcePositions', input.positions),
+        read('vertexCount', input.status.vertexCount),
+        read('sourcePositions', input.positions),
         write('metricUnsafe', metricUnsafe, 'atomic<u32>')
       ],
       invocationCount: input.positions.length,
@@ -137,10 +149,14 @@ fn outsideMetricRange(word: u32) -> bool {
   }
   kernel('read-live-counts', {
     bindings: [
-      read('count', input.status.count), read('ringCount', input.status.ringCount),
-      read('vertexCount', input.status.vertexCount), read('complete', input.status.complete),
-      read('overflow', input.status.overflow), read('tolerance', parameters, 'f32'),
-      read('metricUnsafe', metricUnsafe), write('live', live)
+      read('count', input.status.count),
+      read('ringCount', input.status.ringCount),
+      read('vertexCount', input.status.vertexCount),
+      read('complete', input.status.complete),
+      read('overflow', input.status.overflow),
+      read('tolerance', parameters, 'f32'),
+      read('metricUnsafe', metricUnsafe),
+      write('live', live)
     ],
     invocationCount: 1,
     declarations: LIVE_WORDS + IS_FINITE_FLOAT_WGSL,
@@ -157,7 +173,11 @@ fn outsideMetricRange(word: u32) -> bool {
         isFiniteFloat(distanceTolerance) && distanceTolerance > 0.0);`
   });
   kernel('implicit-ring-offsets', {
-    bindings: [read('live', live), read('closedRings', input.ringOffsets), write('implicitRings', implicitRings)],
+    bindings: [
+      read('live', live),
+      read('closedRings', input.ringOffsets),
+      write('implicitRings', implicitRings)
+    ],
     invocationCount: ringOffsetLength,
     declarations: LIVE_WORDS,
     // Terminal padding gives every spare ring an empty interval, without reading its stale offset.
@@ -171,8 +191,10 @@ fn outsideMetricRange(word: u32) -> bool {
   });
   kernel('coverage-feature-offsets', {
     bindings: [
-      read('live', live), read('sourcePolygons', input.polygonOffsets),
-      write('packedPolygons', packedPolygons), write('featureOffsets', featureOffsets)
+      read('live', live),
+      read('sourcePolygons', input.polygonOffsets),
+      write('packedPolygons', packedPolygons),
+      write('featureOffsets', featureOffsets)
     ],
     invocationCount: polygonOffsetLength,
     declarations: LIVE_WORDS,
@@ -188,24 +210,33 @@ fn outsideMetricRange(word: u32) -> bool {
   });
   kernel('implicit-positions', {
     bindings: [
-      ...(hasPositions ? [
-        read('live', live), read('implicitRings', implicitRings), read('closedPositions', input.positions)
-      ] : []),
+      ...(hasPositions
+        ? [
+            read('live', live),
+            read('implicitRings', implicitRings),
+            read('closedPositions', input.positions)
+          ]
+        : []),
       write('implicitPositions', implicitPositions),
-      write('pointFirstWord', pointFirstWord), write('pointSecondWord', pointSecondWord)
+      write('pointFirstWord', pointFirstWord),
+      write('pointSecondWord', pointSecondWord)
     ],
     invocationCount: vertexCapacity,
     declarations: hasPositions ? LIVE_WORDS + getBinarySearchWGSL('implicitRings') : '',
     body: `
   var point = vec2u(0xffffffffu);
-  ${hasPositions ? `
+  ${
+    hasPositions
+      ? `
   let ringCount = live[liveOffset + LIVE_RING_COUNT];
   let liveVertexCount = live[liveOffset + LIVE_VERTEX_COUNT];
   if (live[liveOffset + RUN_SIMPLIFICATION] != 0u && index < liveVertexCount - ringCount) {
     let ring = upperBoundImplicitRings(0u, ringCount + 1u, index) - 1u;
     let sourceWord = closedPositionsOffset + 2u * (index + ring);
     point = vec2u(closedPositions[sourceWord], closedPositions[sourceWord + 1u]);
-  }` : ''}
+  }`
+      : ''
+  }
   implicitPositions[implicitPositionsOffset + index * 2u] = point.x;
   implicitPositions[implicitPositionsOffset + index * 2u + 1u] = point.y;
   pointFirstWord[pointFirstWordOffset + index] = point.x;
@@ -215,7 +246,10 @@ fn outsideMetricRange(word: u32) -> bool {
   const simplifiedRings = words('simplified-rings', ringOffsetLength);
   const simplifiedPositions = positions('simplified-positions');
   const keepMask = words('keep-mask', vertexCapacity);
-  const topologyStatistics = words('topology-statistics', GPU_COVERAGE_SIMPLIFICATION_TOPOLOGY_STATISTICS_LENGTH);
+  const topologyStatistics = words(
+    'topology-statistics',
+    GPU_COVERAGE_SIMPLIFICATION_TOPOLOGY_STATISTICS_LENGTH
+  );
   const coverageConverged = words('coverage-converged', 1);
   const coverageOverflow = words('coverage-overflow', 1);
   nodes.push(
@@ -242,29 +276,45 @@ fn outsideMetricRange(word: u32) -> bool {
   );
 
   const shortcutGuard = words('shortcut-guard', 1);
-  nodes.push(createFillNode(graph, {
-    id: `${id}-shortcut-guard-clear`, operation: OPERATION, view: shortcutGuard, type: 'u32', value: '0u'
-  }));
+  nodes.push(
+    createFillNode(graph, {
+      id: `${id}-shortcut-guard-clear`,
+      operation: OPERATION,
+      view: shortcutGuard,
+      type: 'u32',
+      value: '0u'
+    })
+  );
   if (hasPositions) {
     const pointSort = getKeyPairSortNodes(
-      graph, `${id}-contact`, OPERATION, vertexCapacity, pointFirstWord, pointSecondWord
+      graph,
+      `${id}-contact`,
+      OPERATION,
+      vertexCapacity,
+      pointFirstWord,
+      pointSecondWord
     );
     nodes.push(...pointSort.nodes);
-    nodes.push(...createMaskPolygonShortcutProvenanceNodes(graph, {
-      id,
-      live,
-      liveWords: LIVE_WORDS,
-      points: implicitPositions,
-      implicitRings,
-      simplifiedRings,
-      sortedItems: pointSort.sortedItems,
-      keepMask,
-      shortcutGuard
-    }));
+    nodes.push(
+      ...createMaskPolygonShortcutProvenanceNodes(graph, {
+        id,
+        live,
+        liveWords: LIVE_WORDS,
+        points: implicitPositions,
+        implicitRings,
+        simplifiedRings,
+        sortedItems: pointSort.sortedItems,
+        keepMask,
+        shortcutGuard
+      })
+    );
     kernel('check-point-contacts', {
       bindings: [
-        read('live', live), read('implicitRings', implicitRings), read('points', implicitPositions),
-        read('sortedItems', pointSort.sortedItems), read('keepMask', keepMask),
+        read('live', live),
+        read('implicitRings', implicitRings),
+        read('points', implicitPositions),
+        read('sortedItems', pointSort.sortedItems),
+        read('keepMask', keepMask),
         read('simplifiedRings', simplifiedRings),
         write('shortcutGuard', shortcutGuard, 'atomic<u32>')
       ],
@@ -335,9 +385,13 @@ fn neighbours(vertex: u32, ringCount: u32) -> vec4u {
     });
     kernel('check-ring-winding', {
       bindings: [
-        read('live', live), read('packedPolygons', packedPolygons), read('implicitRings', implicitRings),
-        read('original', implicitPositions), read('simplifiedRings', simplifiedRings),
-        read('simplified', simplifiedPositions), write('shortcutGuard', shortcutGuard, 'atomic<u32>')
+        read('live', live),
+        read('packedPolygons', packedPolygons),
+        read('implicitRings', implicitRings),
+        read('original', implicitPositions),
+        read('simplifiedRings', simplifiedRings),
+        read('simplified', simplifiedPositions),
+        write('shortcutGuard', shortcutGuard, 'atomic<u32>')
       ],
       invocationCount: ringOffsetLength - 1,
       declarations: `
@@ -373,9 +427,12 @@ fn simplifiedPoint(vertex: u32) -> vec2f {
   const choice = words('choice', 3);
   kernel('choose-geometry', {
     bindings: [
-      read('live', live), read('coverageConverged', coverageConverged),
-      read('coverageOverflow', coverageOverflow), read('topologyStatistics', topologyStatistics),
-      read('shortcutGuard', shortcutGuard), write('choice', choice)
+      read('live', live),
+      read('coverageConverged', coverageConverged),
+      read('coverageOverflow', coverageOverflow),
+      read('topologyStatistics', topologyStatistics),
+      read('shortcutGuard', shortcutGuard),
+      write('choice', choice)
     ],
     invocationCount: 1,
     declarations: LIVE_WORDS + CHOICE_WORDS,
@@ -393,8 +450,12 @@ fn simplifiedPoint(vertex: u32) -> vec2f {
   const counts = words('output-counts', MASK_POLYGON_SIMPLIFICATION_STATUS_FIELDS.length);
   kernel('apply-output-capacities', {
     bindings: [
-      read('live', live), read('choice', choice), read('polygonOffsets', input.polygonOffsets),
-      read('closedRings', input.ringOffsets), read('simplifiedRings', simplifiedRings), write('counts', counts)
+      read('live', live),
+      read('choice', choice),
+      read('polygonOffsets', input.polygonOffsets),
+      read('closedRings', input.ringOffsets),
+      read('simplifiedRings', simplifiedRings),
+      write('counts', counts)
     ],
     invocationCount: 1,
     declarations: `
@@ -448,8 +509,11 @@ fn closedVertexOffset(ring: u32, useSimplification: bool) -> u32 {
 
   kernel('publish-ring-offsets', {
     bindings: [
-      read('counts', counts), read('choice', choice), read('closedRings', input.ringOffsets),
-      read('simplifiedRings', simplifiedRings), write('destination', output.ringOffsets)
+      read('counts', counts),
+      read('choice', choice),
+      read('closedRings', input.ringOffsets),
+      read('simplifiedRings', simplifiedRings),
+      write('destination', output.ringOffsets)
     ],
     invocationCount: Math.min(output.ringOffsets.length, input.ringOffsets.length),
     declarations: CHOICE_WORDS + OUTPUT_WORDS,
@@ -464,8 +528,11 @@ fn closedVertexOffset(ring: u32, useSimplification: bool) -> u32 {
   if (copiedVertexCapacity > 0) {
     kernel('publish-closed-positions', {
       bindings: [
-        read('counts', counts), read('choice', choice), read('original', input.positions),
-        read('simplified', simplifiedPositions), read('simplifiedRings', simplifiedRings),
+        read('counts', counts),
+        read('choice', choice),
+        read('original', input.positions),
+        read('simplified', simplifiedPositions),
+        read('simplifiedRings', simplifiedRings),
         write('destination', output.positions)
       ],
       invocationCount: copiedVertexCapacity,
@@ -502,7 +569,11 @@ fn closedVertexOffset(ring: u32, useSimplification: bool) -> u32 {
     ['source-feature-rows', input.sourceFeatureRows, output.sourceFeatureRows, false],
     ['source-polygon-area', input.polygonArea, output.sourcePolygonArea, false]
   ] as const) {
-    const invocationCount = Math.min(source.length, destination.length, polygonCapacity + Number(includesTerminal));
+    const invocationCount = Math.min(
+      source.length,
+      destination.length,
+      polygonCapacity + Number(includesTerminal)
+    );
     if (invocationCount === 0) continue;
     kernel(`publish-${name}`, {
       bindings: [read('counts', counts), read('source', source), write('destination', destination)],

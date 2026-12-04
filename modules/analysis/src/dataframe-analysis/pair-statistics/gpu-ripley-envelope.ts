@@ -13,6 +13,7 @@ import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {PHILOX_PURPOSES, PHILOX_WGSL} from '../../analysis-core/kernels/philox-random';
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
@@ -217,7 +218,36 @@ export class GPURipleyEnvelope implements GPUCommandNodeProducer {
   /** Resolved statistic scale. */
   readonly statistic: GPURipleyEnvelopeStatistic;
 
-  constructor(props: GPURipleyEnvelopeProps) {
+  constructor(suppliedProps: GPURipleyEnvelopeProps) {
+    const captured = captureConstructionFields(suppliedProps, [
+      'id',
+      'spatialContext',
+      'studyWindow',
+      'positions',
+      'parameters',
+      'gridSize',
+      'radiusCount',
+      'simulationCount',
+      'maximumAttempts',
+      'rank',
+      'statistic',
+      'mask',
+      'observedK',
+      'output'
+    ]);
+    const props = Object.freeze({
+      ...captured,
+      gridSize: Object.freeze([captured.gridSize[0], captured.gridSize[1]] as const),
+      output: captureConstructionFields(captured.output, [
+        'lower',
+        'upper',
+        'globalLower',
+        'globalUpper',
+        'theoretical',
+        'statistics',
+        'unplacedCount'
+      ])
+    });
     this.id = props.id ?? 'ripley-envelope';
     this.props = props;
     const id = this.id;
@@ -641,6 +671,9 @@ fn fromL(lValue: f32, radius: f32) -> f32 {
             : []),
           {name: 'summary', view: summary, type: 'f32', access: 'read_write'}
         ],
+        // The constructor validates MAXIMUM_RADIUS_COUNT = 256 for the observed scan.
+        // The nested rank lookup compares at most 199^2 simulation pairs under the validated
+        // contract-allow: single-invocation GPU_RIPLEY_ENVELOPE_MAXIMUM_SIMULATION_COUNT = 199.
         invocationCount: 1,
         declarations: constantsWGSL,
         body: `let nan = getQuietNaN(index);

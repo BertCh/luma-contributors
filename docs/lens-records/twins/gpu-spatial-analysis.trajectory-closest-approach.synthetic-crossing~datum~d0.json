@@ -1,0 +1,114 @@
+{
+  "schema": "luma.lens-twin/1",
+  "scenario": "gpu-spatial-analysis.trajectory-closest-approach.synthetic-crossing",
+  "rung": "datum",
+  "datum": 0,
+  "size": "full",
+  "scenarioId": "gpu-spatial-analysis.trajectory-closest-approach.synthetic-crossing",
+  "viewId": "datum-receipt",
+  "caption": "Receipt of Track pair 0. minimumDistances: 0. values read back from the GPU run. result: 6 quantities.",
+  "description": "Receipt of Track pair 0. minimumDistances: 0. values read back from the GPU run. result: 6 quantities.",
+  "llms": "Receipt of Track pair 0\n\n- minimumDistances: 0\n- result: 6 quantities\n- timestamps disabled compute-pass coalescing, so passes differ from production\n- 1 observation tap inserted\n- lens twin: docs-sized data\n\nProvenance: values read back from the GPU run.\nAdapter: apple (unknown).",
+  "keyNumber": {
+    "label": "minimumDistances",
+    "value": "0"
+  },
+  "figure": {
+    "html": "<section class=\"lens-view lens-datum-receipt\"><h3>Receipt of Track pair 0</h3><table class=\"lens-receipt\"><thead><tr><th scope=\"col\">stage</th><th scope=\"col\">quantity</th><th scope=\"col\">value</th><th scope=\"col\">iteration</th><th scope=\"col\">provenance</th></tr></thead><tbody data-stage=\"result\"><tr><th scope=\"rowgroup\" colspan=\"5\">result</th></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis.trajectory-closest-approach.synthetic-crossing-snapshots-pairTracks-0\" title=\"Lower track row. Rows past pairCount are unused.\">pairTracks</button></td><td>1</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis.trajectory-closest-approach.synthetic-crossing-snapshots-pairPartners-0\" title=\"Higher track row. Rows past pairCount are unused.\">pairPartners</button></td><td>2</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis.trajectory-closest-approach.synthetic-crossing-snapshots-firstTimes-0\" title=\"First time in range, in seconds since the lower track began. Rows past pairCount are unused.\">firstTimes</button></td><td>2</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis.trajectory-closest-approach.synthetic-crossing-snapshots-closestTimes-0\" title=\"Earliest closest time, in seconds since the lower track began. Rows past pairCount are unused.\">closestTimes</button></td><td>4</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis.trajectory-closest-approach.synthetic-crossing-snapshots-durations-0\" title=\"Total seconds in range across all encounters of the pair. Rows past pairCount are unused.\">durations</button></td><td>8</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis.trajectory-closest-approach.synthetic-crossing-snapshots-minimumDistances-0\" title=\"Minimum separation in metres. Rows past pairCount are unused.\">minimumDistances</button></td><td>0</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr></tbody></table><p>no neighbourhood declared by the domain pack</p><p>apple</p></section>",
+    "width": 640,
+    "height": 0
+  },
+  "receipt": {
+    "columns": [
+      "stage",
+      "quantity",
+      "value",
+      "iteration",
+      "provenance"
+    ],
+    "rows": [
+      [
+        "result",
+        "pairTracks",
+        "1",
+        "0",
+        "readback"
+      ],
+      [
+        "result",
+        "pairPartners",
+        "2",
+        "0",
+        "readback"
+      ],
+      [
+        "result",
+        "firstTimes",
+        "2",
+        "0",
+        "readback"
+      ],
+      [
+        "result",
+        "closestTimes",
+        "4",
+        "0",
+        "readback"
+      ],
+      [
+        "result",
+        "durations",
+        "8",
+        "0",
+        "readback"
+      ],
+      [
+        "result",
+        "minimumDistances",
+        "0",
+        "0",
+        "readback"
+      ]
+    ],
+    "provenance": [
+      "readback",
+      "readback",
+      "readback",
+      "readback",
+      "readback",
+      "readback"
+    ]
+  },
+  "verdicts": [
+    {
+      "guardId": "coordinate-model",
+      "label": "Coordinate model",
+      "blocks": [
+        "metric-distance",
+        "metric-buffer",
+        "support-ring"
+      ],
+      "status": "pass",
+      "reason": "projected coordinates"
+    }
+  ],
+  "provenance": {
+    "adapter": "apple (unknown)",
+    "date": "2026-12-04T05:15:49.324Z",
+    "runId": "run-10e0b700",
+    "observerEffects": [
+      "timestamps disabled compute-pass coalescing, so passes differ from production",
+      "1 observation tap inserted",
+      "lens twin: docs-sized data"
+    ]
+  },
+  "state": {
+    "runId": "run-10e0b700",
+    "rung": "datum",
+    "bindings": {
+      "entity": 0
+    },
+    "clauses": [],
+    "params": {}
+  }
+}

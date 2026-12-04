@@ -19,24 +19,31 @@ import type {
   GPUPointCloudNormalOrientationProps
 } from './gpu-pointcloud-normal-orientation';
 import {
-  NORMAL_ORIENTATION_BUILD_EUCLIDEAN_EDGES_BODY,
+  getNormalOrientationBuildEuclideanEdgesBody,
   NORMAL_ORIENTATION_EUCLIDEAN_DECLARATIONS,
   NORMAL_ORIENTATION_EXACT_DISTANCE_WGSL,
   NORMAL_ORIENTATION_POSITION_RANGE_WGSL,
   NORMAL_ORIENTATION_READ_EUCLIDEAN_ENDPOINTS_WGSL,
   NORMAL_ORIENTATION_READ_POSITION_WGSL
 } from './normal-orientation-euclidean-wgsl';
+import {getNormalOrientationIndexNodes} from './normal-orientation-index-nodes';
 import {
+  getNormalOrientationIndexDeclarations,
+  NORMAL_ORIENTATION_GUARD_INDEXED_EDGE_WGSL,
+  NORMAL_ORIENTATION_READ_INDEXED_ENDPOINTS_WGSL,
+  NORMAL_ORIENTATION_READ_INDEXED_SLOT_WGSL
+} from './normal-orientation-index-wgsl';
+import {
+  getNormalOrientationChooseSlotBody,
   getNormalOrientationDeclarations,
   getNormalOrientationInitializeRowsBody,
+  getNormalOrientationLinkBody,
   getNormalOrientationReadEndpointsWGSL,
   NORMAL_ORIENTATION_AXIS_WGSL,
   NORMAL_ORIENTATION_BUILD_EDGES_BODY,
   NORMAL_ORIENTATION_CHOOSE_COST_BODY,
-  NORMAL_ORIENTATION_CHOOSE_SLOT_BODY,
   NORMAL_ORIENTATION_COMMIT_BODY,
   NORMAL_ORIENTATION_JUMP_BODY,
-  NORMAL_ORIENTATION_LINK_BODY,
   NORMAL_ORIENTATION_PUBLISH_ROWS_BODY,
   NORMAL_ORIENTATION_READ_AXIS_WGSL,
   NORMAL_ORIENTATION_READ_CUT_EDGE_WGSL,
@@ -62,7 +69,8 @@ export function getPointCloudNormalOrientationNodes<Parameters>(
   id: string,
   props: GPUPointCloudNormalOrientationProps | GPUPointCloudAutomaticNormalOrientationProps,
   roundCount: number,
-  slotCount: number
+  slotCount: number,
+  indexedCapacity?: number
 ): readonly GPUCommandNode<Parameters>[] {
   const {normals, featureStatus, output} = props;
   const automatic = 'positions' in props ? props : undefined;
@@ -76,7 +84,8 @@ export function getPointCloudNormalOrientationNodes<Parameters>(
     : [];
   const declarations =
     getNormalOrientationDeclarations(pointCount, neighbors?.capacity ?? 0) +
-    (neighbors ? '' : NORMAL_ORIENTATION_EUCLIDEAN_DECLARATIONS);
+    (neighbors ? '' : NORMAL_ORIENTATION_EUCLIDEAN_DECLARATIONS) +
+    (indexedCapacity === undefined ? '' : getNormalOrientationIndexDeclarations(indexedCapacity));
   const statusBindings = NORMAL_ORIENTATION_STATUS_FIELDS.map(field =>
     getWGSLKernelBinding(field, output.status[field], 'read_write')
   );
@@ -132,7 +141,12 @@ inputIncomplete[inputIncompleteOffset] = u32(invalidRadius);`
   });
   const rowGate = dispatch.getGate(ROW_DISPATCH);
   const slotGate = dispatch.getGate(SLOT_DISPATCH);
-  const state = createTransientView(graph, `${id}-state`, 'uint32', neighbors ? 4 : 5);
+  const state = createTransientView(
+    graph,
+    `${id}-state`,
+    'uint32',
+    indexedCapacity === undefined ? (neighbors ? 4 : 5) : 7
+  );
   const axes = createTransientView(graph, `${id}-unit-axes`, 'float32x3', pointCount);
   const components = createTransientView(graph, `${id}-components`, 'uint32', pointCount);
   const anchors = createTransientView(graph, `${id}-anchors`, 'uint32', pointCount);
@@ -144,9 +158,6 @@ inputIncomplete[inputIncompleteOffset] = u32(invalidRadius);`
       ? [getWGSLKernelBinding('euclideanTreeEdges', euclideanTreeEdges)]
       : [])
   ];
-  const readEndpoints = neighbors
-    ? getNormalOrientationReadEndpointsWGSL(Boolean(euclideanTreeEdges?.length))
-    : NORMAL_ORIENTATION_READ_EUCLIDEAN_ENDPOINTS_WGSL;
   const countBindings = neighbors ? [getWGSLKernelBinding('counts', neighbors.counts)] : [];
   const positionBindings = positions
     ? [{...getWGSLKernelBinding('positions', positions), type: 'u32' as const}]
@@ -156,11 +167,6 @@ inputIncomplete[inputIncompleteOffset] = u32(invalidRadius);`
   const writeComponents = getWGSLKernelBinding('components', components, 'read_write');
   const atomicState = getWGSLKernelBinding('state', state, 'atomic');
   const writeState = getWGSLKernelBinding('state', state, 'read_write');
-  const edgeInputs = [
-    ...endpointBindings,
-    readComponents,
-    getWGSLKernelBinding('edgeWords', edgeWords)
-  ];
   const initializeRadius = neighbors
     ? ''
     : /* wgsl */ `let radiusWord = ${parameters ? 'getRadiusWord()' : '0x7f800000u'};
@@ -181,6 +187,7 @@ state[stateOffset + RADIUS_WORD] = radiusWord;
     [writeState, dispatch.binding, ...radiusBindings],
     /* wgsl */ `
 ${initializeRadius}state[stateOffset + PENDING] = 0u;
+${indexedCapacity === undefined ? '' : 'state[stateOffset + INDEX_CANDIDATE_OVERFLOW] = 0u;'}
 state[stateOffset + ITERATION_COUNT] = 0u;
 state[stateOffset + CANDIDATE_OVERFLOW] = 0u;
 state[stateOffset + INPUT_INCOMPLETE] = ${parameters ? 'u32(radiusWord == NONE)' : '0u'};
@@ -218,12 +225,41 @@ ${dispatch.armWGSL}`,
         ].join('\n')
   );
 
+  const index =
+    indexedCapacity !== undefined && positions
+      ? getNormalOrientationIndexNodes(
+          graph,
+          `${id}-internal-index`,
+          OPERATION,
+          declarations,
+          positions,
+          axes,
+          state
+        )
+      : undefined;
+  if (index) {
+    nodes.push(...index.nodes);
+    endpointBindings.push(getWGSLKernelBinding('sortedRows', index.sortedRows));
+  }
+  const indexBindings = index ? [getWGSLKernelBinding('indexRows', index.indexRows)] : [];
+  const readEndpoints = neighbors
+    ? getNormalOrientationReadEndpointsWGSL(Boolean(euclideanTreeEdges?.length))
+    : index
+      ? NORMAL_ORIENTATION_READ_INDEXED_ENDPOINTS_WGSL
+      : NORMAL_ORIENTATION_READ_EUCLIDEAN_ENDPOINTS_WGSL;
+  const edgeInputs = [
+    ...endpointBindings,
+    readComponents,
+    getWGSLKernelBinding('edgeWords', edgeWords)
+  ];
+
   addNode(
     'build-edges',
     'build-edges',
     slotCount,
     [
       ...endpointBindings,
+      ...indexBindings,
       ...countBindings,
       ...positionBindings,
       readAxes,
@@ -231,7 +267,11 @@ ${dispatch.armWGSL}`,
       getWGSLKernelBinding('edgeWords', edgeWords, 'read_write'),
       neighbors ? atomicState : getWGSLKernelBinding('state', state)
     ],
-    neighbors ? NORMAL_ORIENTATION_BUILD_EDGES_BODY : NORMAL_ORIENTATION_BUILD_EUCLIDEAN_EDGES_BODY,
+    neighbors
+      ? NORMAL_ORIENTATION_BUILD_EDGES_BODY
+      : getNormalOrientationBuildEuclideanEdgesBody(
+          index ? NORMAL_ORIENTATION_GUARD_INDEXED_EDGE_WGSL : ''
+        ),
     [
       readEndpoints,
       NORMAL_ORIENTATION_READ_AXIS_WGSL,
@@ -277,7 +317,7 @@ ${dispatch.armWGSL}`,
         'choose-slot',
         slotCount,
         [...edgeInputs, readBestCosts, getWGSLKernelBinding('bestSlots', bestSlots, 'atomic')],
-        NORMAL_ORIENTATION_CHOOSE_SLOT_BODY,
+        getNormalOrientationChooseSlotBody(Boolean(index)),
         readEndpoints,
         slotGate
       );
@@ -287,12 +327,13 @@ ${dispatch.armWGSL}`,
         pointCount,
         [
           ...edgeInputs,
+          ...indexBindings,
           readBestSlots,
           getWGSLKernelBinding('parentOut', parentFirst, 'read_write'),
           atomicState
         ],
-        NORMAL_ORIENTATION_LINK_BODY,
-        readEndpoints,
+        getNormalOrientationLinkBody(Boolean(index)),
+        readEndpoints + (index ? NORMAL_ORIENTATION_READ_INDEXED_SLOT_WGSL : ''),
         rowGate
       );
       // A mutual pair always yields one hook. No hook means no cut edge remains, so neither
@@ -385,10 +426,11 @@ atomicMin(&anchors[anchorsOffset + root], index);`
     [getWGSLKernelBinding('state', state), ...statusBindings],
     /* wgsl */ `
 let pending = state[stateOffset + PENDING];
-let lostCandidates = state[stateOffset + CANDIDATE_OVERFLOW];
+let indexOverflow = ${index ? 'state[stateOffset + INDEX_CANDIDATE_OVERFLOW]' : '0u'};
+let lostCandidates = state[stateOffset + CANDIDATE_OVERFLOW] | indexOverflow;
 let lostSupport = state[stateOffset + INPUT_INCOMPLETE];
 complete[completeOffset] = u32((pending | lostCandidates | lostSupport) == 0u);
-converged[convergedOffset] = u32(pending == 0u);
+converged[convergedOffset] = u32((pending | indexOverflow) == 0u);
 iterationCount[iterationCountOffset] = state[stateOffset + ITERATION_COUNT];
 iterationLimitReached[iterationLimitReachedOffset] = pending;
 candidateOverflow[candidateOverflowOffset] = lostCandidates;

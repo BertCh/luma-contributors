@@ -30,7 +30,18 @@ test('two distance-one passes resolve the remaining centers using the first pass
 
   const second = fillNearestCardinalOnCPU(width, first.values, first.validity, null);
   expect(Array.from(second.values)).toEqual([10, 10, 10, 30, 30, 20, 20, 20, 40, 40]);
-  expect(second.filled).toEqual([false, false, true, false, false, false, false, true, false, false]);
+  expect(second.filled).toEqual([
+    false,
+    false,
+    true,
+    false,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false
+  ]);
   expect(second.unresolvedCount).toBe(0);
 });
 

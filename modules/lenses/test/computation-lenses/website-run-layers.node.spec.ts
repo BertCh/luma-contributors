@@ -31,7 +31,9 @@ import {
 import {getLegacyAbundanceColors, getLegacySelectedCells} from './website-run-layer-reference';
 
 test('shared run layers reject invalid panel bounds, short value columns and invalid selectors', () => {
-  expect(() => validateRunPanel([0.5, 0, 0.5, 1])).toThrow('run-panel panel must have increasing bounds in [0, 1]');
+  expect(() => validateRunPanel([0.5, 0, 0.5, 1])).toThrow(
+    'run-panel panel must have increasing bounds in [0, 1]'
+  );
   expect(() => validateRunPanel([0, 0, 1.1, 1])).toThrow('run-panel panel must');
   expect(() => validateRunPanel([0, NaN, 1, 1])).toThrow('run-panel panel must');
   const scalar = {format: 'float32', length: 2} as RunBuffer<'float32'>;
@@ -42,15 +44,20 @@ test('shared run layers reject invalid panel bounds, short value columns and inv
     'run-edges segmentValues may only be supplied when values is absent'
   );
   expect(() =>
-    validateRunSegmentValues('run-lines', {format: 'sint32', length: 2} as unknown as RunBuffer<'float32'>, 2)
+    validateRunSegmentValues(
+      'run-lines',
+      {format: 'sint32', length: 2} as unknown as RunBuffer<'float32'>,
+      2
+    )
   ).toThrow('run-lines segmentValues must be float32 or uint32');
   const color = [1, 1, 1, 0.55] as const;
   const shortMask = {format: 'uint32', length: 1} as RunBuffer<'uint32'>;
   expect(() => getRunHighlightSource({mask: shortMask, color}, 2)).toThrow(
     'run-highlight mask must be uint32 with at least 2 rows'
   );
-  expect(() => getRunHighlightSource({id: 9, ids: scalar as unknown as RunBuffer<'uint32'>, color}, 2))
-    .toThrow('run-highlight ids must be uint32 with at least 2 rows');
+  expect(() =>
+    getRunHighlightSource({id: 9, ids: scalar as unknown as RunBuffer<'uint32'>, color}, 2)
+  ).toThrow('run-highlight ids must be uint32 with at least 2 rows');
   expect(getRunHighlightSource({id: 0, color}, 1)).toEqual({kind: 'row'});
 });
 
@@ -59,7 +66,11 @@ test('ISRA display refuses a mismatched output shape or storage format before ad
   const abundances = {format: 'float32', length: 4} as RunBuffer<'float32'>;
   const shortOutput = {format: 'float32x4', length: 1} as RunBuffer<'float32x4'>;
   const integerOutput = {format: 'uint32x4', length: 2} as unknown as RunBuffer<'float32x4'>;
-  const alias = {format: 'float32x4', length: 2, buffer: abundances.buffer} as RunBuffer<'float32x4'>;
+  const alias = {
+    format: 'float32x4',
+    length: 2,
+    buffer: abundances.buffer
+  } as RunBuffer<'float32x4'>;
   expect(() => addSpectralIsraDisplayColors(builder, abundances, shortOutput)).toThrow(
     'spectral-isra-display abundances must contain two float32 words per color row'
   );
@@ -82,12 +93,42 @@ test('the raster table panel has the old mesh bounds, vertices and top-first row
   expect(getRunPanelViewport(raster.panel, view, 128, 128)).toEqual([48, 56, 32, 32]);
   expect(raster.findCell(0.8, 0.6)).toEqual({row: 0, column: 0});
   expect(raster.findCell(1.2, 0.2)).toEqual({row: 1, column: 1});
-  expect(mesh.positions).toEqual(Float32Array.of(
-    0.75, 0.375, 1, 0.375, 1, 0.625, 0.75, 0.625,
-    1, 0.375, 1.25, 0.375, 1.25, 0.625, 1, 0.625,
-    0.75, 0.125, 1, 0.125, 1, 0.375, 0.75, 0.375,
-    1, 0.125, 1.25, 0.125, 1.25, 0.375, 1, 0.375
-  ));
+  expect(mesh.positions).toEqual(
+    Float32Array.of(
+      0.75,
+      0.375,
+      1,
+      0.375,
+      1,
+      0.625,
+      0.75,
+      0.625,
+      1,
+      0.375,
+      1.25,
+      0.375,
+      1.25,
+      0.625,
+      1,
+      0.625,
+      0.75,
+      0.125,
+      1,
+      0.125,
+      1,
+      0.375,
+      0.75,
+      0.375,
+      1,
+      0.125,
+      1.25,
+      0.125,
+      1.25,
+      0.375,
+      1,
+      0.375
+    )
+  );
 });
 
 test('display oracles distinguish exact high IDs, a no-data cell, channel order and clipping', () => {
@@ -100,24 +141,40 @@ test('display oracles distinguish exact high IDs, a no-data cell, channel order 
 
 test('relaxation layout reserves panels for later iterations and keeps recorded edges', () => {
   const makeNode = (id: string): GPUComputationNode => ({
-    id, label: id, namespace: '', kind: 'compute', reads: [], writes: [], attrs: {}
+    id,
+    label: id,
+    namespace: '',
+    kind: 'compute',
+    reads: [],
+    writes: [],
+    attrs: {}
   });
   const first = makeNode('lag-1');
   const second = makeNode('residual-1');
   const third = makeNode('lag-2');
   const firstResource: GPUComputationResource = {
-    id: 'state-1', kind: 'buffer', bytes: 4, ownership: 'transient',
-    firstNode: first.id, lastNode: second.id
+    id: 'state-1',
+    kind: 'buffer',
+    bytes: 4,
+    ownership: 'transient',
+    firstNode: first.id,
+    lastNode: second.id
   };
   const graph: GPUComputationGraph = {
-    id: 'demo', form: 'compiled', domain: 'gpu-core',
+    id: 'demo',
+    form: 'compiled',
+    domain: 'gpu-core',
     nodes: [first, second],
     edges: [{from: first.id, to: second.id, kind: 'raw'}],
     resources: [firstResource]
   };
   const area = {x0: 0, y0: 0, x1: 2, y1: 1};
   const placement = {
-    iterationByNode: new Map([[first.id, 1], [second.id, 1], [third.id, 2]]),
+    iterationByNode: new Map([
+      [first.id, 1],
+      [second.id, 1],
+      [third.id, 2]
+    ]),
     maximumIterations: 2
   };
   const more: GPUComputationGraph = {
@@ -135,8 +192,10 @@ test('relaxation layout reserves panels for later iterations and keeps recorded 
   expect((after.boxes[0].x0 + after.boxes[0].x1) / 2).toBeCloseTo(0.25);
   expect((after.boxes[1].x0 + after.boxes[1].x1) / 2).toBeCloseTo(0.75);
   expect((after.boxes[2].x0 + after.boxes[2].x1) / 2).toBeCloseTo(1.5);
-  expect(after.edges.map(edge => [edge.from.node.id, edge.to.node.id, edge.kind]))
-    .toEqual([[first.id, second.id, 'raw'], [second.id, third.id, 'explicit']]);
+  expect(after.edges.map(edge => [edge.from.node.id, edge.to.node.id, edge.kind])).toEqual([
+    [first.id, second.id, 'raw'],
+    [second.id, third.id, 'explicit']
+  ]);
   expect(more.edges).toEqual([
     {from: first.id, to: second.id, kind: 'raw'},
     {from: second.id, to: third.id, kind: 'explicit'}
@@ -145,15 +204,31 @@ test('relaxation layout reserves panels for later iterations and keeps recorded 
 
 test('interleaved relaxation waves keep resource rows and node markers in fixed ID slots', () => {
   const makeNode = (id: string): GPUComputationNode => ({
-    id, label: id, namespace: '', kind: 'compute', reads: [], writes: [], attrs: {}
+    id,
+    label: id,
+    namespace: '',
+    kind: 'compute',
+    reads: [],
+    writes: [],
+    attrs: {}
   });
   const initial = makeNode('lag-1');
   const normal = makeNode('normalize-1');
   const residual = makeNode('residual-1');
   const independent = makeNode('weights-2');
   const secondNormal = makeNode('normalize-2');
-  const makeResource = (id: string, firstNode: string, lastNode = firstNode): GPUComputationResource =>
-    ({id, kind: 'buffer', bytes: 4, ownership: 'transient', firstNode, lastNode});
+  const makeResource = (
+    id: string,
+    firstNode: string,
+    lastNode = firstNode
+  ): GPUComputationResource => ({
+    id,
+    kind: 'buffer',
+    bytes: 4,
+    ownership: 'transient',
+    firstNode,
+    lastNode
+  });
   const weights = makeResource('sum-1', initial.id, normal.id);
   const residualResource = makeResource('residual', residual.id);
   const nextWeights = makeResource('sum-2', independent.id, secondNormal.id);
@@ -165,8 +240,12 @@ test('interleaved relaxation waves keep resource rows and node markers in fixed 
     {id: secondNormal.id, resourceIds: [nextWeights.id]}
   ]);
   const before: GPUComputationGraph = {
-    id: 'demo', form: 'compiled', domain: 'gpu-core',
-    nodes: [initial, normal, residual], edges: [], resources: [weights, residualResource]
+    id: 'demo',
+    form: 'compiled',
+    domain: 'gpu-core',
+    nodes: [initial, normal, residual],
+    edges: [],
+    resources: [weights, residualResource]
   };
   const after: GPUComputationGraph = {
     ...before,
@@ -182,8 +261,14 @@ test('interleaved relaxation waves keep resource rows and node markers in fixed 
   expect(newLayout.rows[1].boxes).toEqual(oldLayout.rows[1].boxes);
   expect(oldLayout.rows[0]).toMatchObject({first: 0, last: 1});
   expect(newLayout.rows[0]).toMatchObject({first: 0, last: 2});
-  expect(newLayout.rows[0].boxes.map(box => [box.x0, box.x1])).toEqual([[0, 4], [6, 8]]);
+  expect(newLayout.rows[0].boxes.map(box => [box.x0, box.x1])).toEqual([
+    [0, 4],
+    [6, 8]
+  ]);
   const actualPosition = newLayout.order.get(independent.id) ?? -1;
-  expect(newLayout.rows.filter(row => row.first <= actualPosition && actualPosition <= row.last)
-    .map(row => row.resource.id)).toEqual([weights.id, nextWeights.id]);
+  expect(
+    newLayout.rows
+      .filter(row => row.first <= actualPosition && actualPosition <= row.last)
+      .map(row => row.resource.id)
+  ).toEqual([weights.id, nextWeights.id]);
 });

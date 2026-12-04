@@ -70,11 +70,19 @@ export function validateCPUPoseLeastSquaresShape(id: string, shape: PoseLeastSqu
   // The largest output has six words per pose and the largest input has three per slot.
   const maximumSlotCount = Math.floor(Number.MAX_SAFE_INTEGER / 3);
   validateCapacity(
-    id, 'batchCount', shape.batchCount, 1, Math.floor(Number.MAX_SAFE_INTEGER / POSE_STEP_COMPONENT_COUNT)
+    id,
+    'batchCount',
+    shape.batchCount,
+    1,
+    Math.floor(Number.MAX_SAFE_INTEGER / POSE_STEP_COMPONENT_COUNT)
   );
   validateCapacity(id, 'observationCount', shape.observationCount, 1, maximumSlotCount);
   validateCapacity(
-    id, 'batchCount * observationCount', shape.batchCount * shape.observationCount, 1, maximumSlotCount
+    id,
+    'batchCount * observationCount',
+    shape.batchCount * shape.observationCount,
+    1,
+    maximumSlotCount
   );
 }
 
@@ -82,8 +90,12 @@ export function validateCPUPoseLeastSquaresShape(id: string, shape: PoseLeastSqu
 export function getGPUPoseLeastSquaresParameterValues(
   parameters: PoseLeastSquaresParameters = {}
 ): Float32Array {
-  const {huberScale = 0, minimumDepth = 1e-6, minimumDamping = 0, maximumDamping = 1e3} =
-    parameters;
+  const {
+    huberScale = 0,
+    minimumDepth = 1e-6,
+    minimumDamping = 0,
+    maximumDamping = 1e3
+  } = parameters;
   const id = POSE_LEAST_SQUARES_ID;
   validateFiniteNumber(id, 'huberScale', huberScale, 0);
   validateRequirement(

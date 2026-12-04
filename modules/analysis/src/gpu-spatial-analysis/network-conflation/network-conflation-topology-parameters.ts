@@ -114,10 +114,12 @@ export function captureConflationTopology(
   paths: GPULinearNetworkConflationPathOutput | undefined,
   sourceCount: number,
   targetCount: number
-): {
-  topology: Required<GPULinearNetworkConflationTopology>;
-  paths: GPULinearNetworkConflationPathOutput;
-} | undefined {
+):
+  | {
+      topology: Required<GPULinearNetworkConflationTopology>;
+      paths: GPULinearNetworkConflationPathOutput;
+    }
+  | undefined {
   validateRequirement(
     id,
     (topology === undefined) === (paths === undefined),
@@ -179,7 +181,13 @@ export function captureConflationTopology(
     1,
     limits.maximumPathEdgeCount
   );
-  validateCapacity(id, 'topology.maximumIterations', maximumIterations, 0, limits.maximumIterations);
+  validateCapacity(
+    id,
+    'topology.maximumIterations',
+    maximumIterations,
+    0,
+    limits.maximumIterations
+  );
   validateTopologyColumn(id, 'topology.sourceEdges', captured.sourceEdges, 'uint32x3', sourceCount);
   validateTopologyColumn(id, 'topology.targetEdges', captured.targetEdges, 'uint32x3', targetCount);
   for (const field of PATH_FIELDS) {
@@ -201,7 +209,9 @@ export function captureConflationTopology(
 export function getConflationPathOutputViews(paths?: GPULinearNetworkConflationPathOutput) {
   return Object.fromEntries([
     ...PATH_FIELDS.map(field => [`output.paths.${field}`, paths?.[field]] as const),
-    ...TOPOLOGY_STATUS_FIELDS.map(field => [`output.paths.status.${field}`, paths?.status[field]] as const)
+    ...TOPOLOGY_STATUS_FIELDS.map(
+      field => [`output.paths.status.${field}`, paths?.status[field]] as const
+    )
   ]);
 }
 

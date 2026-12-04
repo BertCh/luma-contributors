@@ -112,7 +112,11 @@ function createVolumeFixture(device: Device, options: VolumeFixtureOptions) {
     values: packedParameters
   });
   try {
-    const pressure = guarded('pressure', 'float32', options.pressure ?? new Float32Array(cellCount));
+    const pressure = guarded(
+      'pressure',
+      'float32',
+      options.pressure ?? new Float32Array(cellCount)
+    );
     const velocity = guarded(
       'velocity',
       'float32x3',
@@ -161,11 +165,19 @@ function createVolumeFixture(device: Device, options: VolumeFixtureOptions) {
           particleVelocity: velocity.view,
           elapsedStepCount: importGraphBuffer(graph, 'elapsed', elapsed, 'uint32', 1)
         },
-        sources: waveform && options.sourceCells && options.sourceSamples && {
-          locations: locations(options.sourceCells),
-          sampleCount: options.sourceSamples.length / options.sourceCells.length,
-          samples: importGraphBuffer(graph, 'waveform', waveform, 'float32', options.sourceSamples.length)
-        },
+        sources: waveform &&
+          options.sourceCells &&
+          options.sourceSamples && {
+            locations: locations(options.sourceCells),
+            sampleCount: options.sourceSamples.length / options.sourceCells.length,
+            samples: importGraphBuffer(
+              graph,
+              'waveform',
+              waveform,
+              'float32',
+              options.sourceSamples.length
+            )
+          },
         output: {
           pressure: pressure.view,
           peakPressure: importGraphBuffer(graph, 'peak', peak, 'float32', cellCount),
@@ -184,16 +196,23 @@ function createVolumeFixture(device: Device, options: VolumeFixtureOptions) {
         parameters.write(packet);
       },
       read: async () => {
-        const [pressureWords, velocityWords, receiverWords, peakPressure, valid, cursor, ...statusWords] =
-          await Promise.all([
-            readFloat32(pressure.buffer),
-            readFloat32(velocity.buffer),
-            readFloat32(samples.buffer),
-            readFloat32(peak),
-            readUint32(validity),
-            readUint32(elapsed),
-            ...statusBuffers.map(buffer => readUint32(buffer))
-          ]);
+        const [
+          pressureWords,
+          velocityWords,
+          receiverWords,
+          peakPressure,
+          valid,
+          cursor,
+          ...statusWords
+        ] = await Promise.all([
+          readFloat32(pressure.buffer),
+          readFloat32(velocity.buffer),
+          readFloat32(samples.buffer),
+          readFloat32(peak),
+          readUint32(validity),
+          readUint32(elapsed),
+          ...statusBuffers.map(buffer => readUint32(buffer))
+        ]);
         return {
           pressure: pressureWords.slice(1, -1),
           particleVelocity: velocityWords.slice(1, -1),
@@ -201,7 +220,10 @@ function createVolumeFixture(device: Device, options: VolumeFixtureOptions) {
           peakPressure,
           validity: valid,
           elapsedStepCount: cursor[0],
-          guards: [pressureWords, velocityWords, receiverWords].flatMap(words => [words[0], words.at(-1)]),
+          guards: [pressureWords, velocityWords, receiverWords].flatMap(words => [
+            words[0],
+            words.at(-1)
+          ]),
           status: Object.fromEntries(
             STATUS_FIELDS.map((name, index) => [name, statusWords[index][0]])
           ) as Record<(typeof STATUS_FIELDS)[number], number>
@@ -471,64 +493,64 @@ it('matches anisotropic volume fluxes, all sponge faces, rigid layer faces and o
   }
 });
 
-it.each([NaN, 2 * GPU_ACOUSTIC_WAVE_VOLUME_MAXIMUM_AMPLITUDE])(
-  'preserves the committed volume and rewrites status after a trial with source increment %s',
-  async invalidIncrement => {
-    const device = await getWebGPUTestDevice();
-    requireTestDevice(device);
-    const options = {
-      dimensions: [2, 3, 4],
-      spacing: [1, 1, 1],
-      timeStep: 0.5,
-      minimumSoundSpeed: 1,
-      maximumSoundSpeed: 1,
-      maximumFrequency: 1 / 16,
-      spongeWidth: 0,
-      stepCount: 3,
-      sourceCells: [9],
-      sourceSamples: new Float32Array([1, invalidIncrement, 2]),
-      receiverCells: [9, 15]
-    } satisfies VolumeFixtureOptions;
-    const fixture = createVolumeFixture(device, options);
-    try {
-      await fixture.submit();
-      const result = await fixture.read();
-      expectReference(result, advanceAcousticVolumeReference({...options, stepCount: 1}));
-      expect(result.elapsedStepCount).toBe(1);
-      expect(result.receiverSamples.slice(2)).toEqual(new Array(5).fill(GUARD));
-      expect(result.status).toEqual({
-        stepCount: 1,
-        complete: 0,
-        approximation: 1,
-        invalidCount: 0,
-        numericalFailure: 1,
-        propagationLimitReached: 0,
-        cursorLimitReached: 0
-      });
+it.each([
+  NaN,
+  2 * GPU_ACOUSTIC_WAVE_VOLUME_MAXIMUM_AMPLITUDE
+])('preserves the committed volume and rewrites status after a trial with source increment %s', async invalidIncrement => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const options = {
+    dimensions: [2, 3, 4],
+    spacing: [1, 1, 1],
+    timeStep: 0.5,
+    minimumSoundSpeed: 1,
+    maximumSoundSpeed: 1,
+    maximumFrequency: 1 / 16,
+    spongeWidth: 0,
+    stepCount: 3,
+    sourceCells: [9],
+    sourceSamples: new Float32Array([1, invalidIncrement, 2]),
+    receiverCells: [9, 15]
+  } satisfies VolumeFixtureOptions;
+  const fixture = createVolumeFixture(device, options);
+  try {
+    await fixture.submit();
+    const result = await fixture.read();
+    expectReference(result, advanceAcousticVolumeReference({...options, stepCount: 1}));
+    expect(result.elapsedStepCount).toBe(1);
+    expect(result.receiverSamples.slice(2)).toEqual(new Array(5).fill(GUARD));
+    expect(result.status).toEqual({
+      stepCount: 1,
+      complete: 0,
+      approximation: 1,
+      invalidCount: 0,
+      numericalFailure: 1,
+      propagationLimitReached: 0,
+      cursorLimitReached: 0
+    });
 
-      fixture.setLayerCourant(0.75);
-      await fixture.submit();
-      const rejected = await fixture.read();
-      expect(rejected.status).toEqual({
-        stepCount: 0,
-        complete: 0,
-        approximation: 0,
-        invalidCount: 1,
-        numericalFailure: 0,
-        propagationLimitReached: 0,
-        cursorLimitReached: 0
-      });
-      expect(rejected.validity.every(value => value === 0)).toBe(true);
-      expect(rejected.peakPressure.every(Number.isNaN)).toBe(true);
-      expect(rejected.pressure).toEqual(result.pressure);
-      expect(rejected.particleVelocity).toEqual(result.particleVelocity);
-      expect(rejected.elapsedStepCount).toBe(1);
-      expect(rejected.receiverSamples).toEqual(result.receiverSamples);
-    } finally {
-      fixture.destroy();
-    }
+    fixture.setLayerCourant(0.75);
+    await fixture.submit();
+    const rejected = await fixture.read();
+    expect(rejected.status).toEqual({
+      stepCount: 0,
+      complete: 0,
+      approximation: 0,
+      invalidCount: 1,
+      numericalFailure: 0,
+      propagationLimitReached: 0,
+      cursorLimitReached: 0
+    });
+    expect(rejected.validity.every(value => value === 0)).toBe(true);
+    expect(rejected.peakPressure.every(Number.isNaN)).toBe(true);
+    expect(rejected.pressure).toEqual(result.pressure);
+    expect(rejected.particleVelocity).toEqual(result.particleVelocity);
+    expect(rejected.elapsedStepCount).toBe(1);
+    expect(rejected.receiverSamples).toEqual(result.receiverSamples);
+  } finally {
+    fixture.destroy();
   }
-);
+});
 
 it('reduces to the d’Alembert standing wave along layers with zero transverse velocity', async () => {
   const device = await getWebGPUTestDevice();
@@ -574,7 +596,9 @@ it('reduces to the d’Alembert standing wave along layers with zero transverse 
     });
     // Second-order numerical phase differs from d'Alembert by about 0.002 at this duration.
     expectClose(result.receiverSamples.slice(0, analytic.length), analytic, 0.004);
-    expect(result.particleVelocity.every((value, word) => word % 3 === 2 || value === 0)).toBe(true);
+    expect(result.particleVelocity.every((value, word) => word % 3 === 2 || value === 0)).toBe(
+      true
+    );
     expectTypeOf(result.status).toEqualTypeOf<Record<keyof GPUAcousticWaveFieldStatus, number>>();
     expect(result.status.complete).toBe(1);
   } finally {
@@ -619,8 +643,9 @@ it('spreads a centered monopole symmetrically with pressure proportional to inve
     spongeWidth: 0,
     stepCount: 72,
     sourceCells: [getVolumeCell(dimensions, center, center, center)],
-    sourceSamples: Float32Array.from({length: duration / timeStep}, (_, step) =>
-      timeStep * getSphericalSourceRate((step + 0.5) * timeStep, duration)
+    sourceSamples: Float32Array.from(
+      {length: duration / timeStep},
+      (_, step) => timeStep * getSphericalSourceRate((step + 0.5) * timeStep, duration)
     ),
     receiverCells
   } satisfies VolumeFixtureOptions;
@@ -666,9 +691,9 @@ it('spreads a centered monopole symmetrically with pressure proportional to inve
       expect(Math.abs(axialArrival - analyticalArrival) * timeStep).toBeLessThanOrEqual(2);
       // The positive lobe stays inside this window before geometric reflections can return.
       const positivePeak = (trace: readonly number[]) =>
-        Math.max(...trace.filter((_, step) =>
-          Math.abs((step + 1) * timeStep - radius - duration / 3) <= 4
-        ));
+        Math.max(
+          ...trace.filter((_, step) => Math.abs((step + 1) * timeStep - radius - duration / 3) <= 4)
+        );
       const axialPeak = positivePeak(axialTrace);
       const diagonalPeak = positivePeak(diagonalTrace);
       for (const peak of [axialPeak, diagonalPeak]) {

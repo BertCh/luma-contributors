@@ -155,14 +155,21 @@ export class GPUFlowRibbonFrames implements GPUCommandNodeProducer {
       'parameters',
       'output'
     ]);
-    const {positions, mask, parameters, samplesPerTrajectory, inputLayout = 'trajectory-major'} =
-      props;
+    const {
+      positions,
+      mask,
+      parameters,
+      samplesPerTrajectory,
+      inputLayout = 'trajectory-major'
+    } = props;
     const {frame} = resolveGPUSpatialContext(`${OPERATION} spatialContext`, props.spatialContext, {
       coordinateSpaces: ['planar'],
       metrics: ['native']
     });
     if (frame?.crs) {
-      validateSpectralPoissonPlanarCRS(`${OPERATION} spatialContext.frame.crs`, {authority: frame.crs});
+      validateSpectralPoissonPlanarCRS(`${OPERATION} spatialContext.frame.crs`, {
+        authority: frame.crs
+      });
     }
     validateRequirement(
       OPERATION,
@@ -190,7 +197,12 @@ export class GPUFlowRibbonFrames implements GPUCommandNodeProducer {
       'samplesPerTrajectory must divide positions.length exactly'
     );
     if (mask !== undefined) validatePackedLength('mask', mask, 'uint32', vertexCount);
-    validatePackedLength('parameters', parameters, 'float32', GPU_FLOW_RIBBON_FRAMES_PARAMETER_COUNT);
+    validatePackedLength(
+      'parameters',
+      parameters,
+      'float32',
+      GPU_FLOW_RIBBON_FRAMES_PARAMETER_COUNT
+    );
 
     validateRequirement(
       OPERATION,
@@ -231,7 +243,10 @@ export class GPUFlowRibbonFrames implements GPUCommandNodeProducer {
     this.ports = Object.freeze({positions, mask, parameters, output});
     const {uncertainCount, unresolvedCount, approximation} = output.status;
     validateRasterWritableDispatches(OPERATION, getInputViews(this.ports), getOutputViews(output), [
-      {inputs: [positions, parameters], outputs: [output.frames, output.ribbonEdges, output.validity]},
+      {
+        inputs: [positions, parameters],
+        outputs: [output.frames, output.ribbonEdges, output.validity]
+      },
       {inputs: [], outputs: [uncertainCount]},
       {inputs: [], outputs: [unresolvedCount]},
       {inputs: [uncertainCount], outputs: [approximation]}
@@ -270,7 +285,8 @@ export class GPUFlowRibbonFrames implements GPUCommandNodeProducer {
       trajectoryCount,
       this.inputLayout === 'sample-major'
     );
-    const positionReader = layout + getFlowRibbonPositionsWGSL(POSITION_COMPONENTS[positions.format]);
+    const positionReader =
+      layout + getFlowRibbonPositionsWGSL(POSITION_COMPONENTS[positions.format]);
     const selectedPositionReader = positionReader + getFlowRibbonMaskWGSL(mask !== undefined);
     const positionBindings = [
       getWGSLKernelBinding('positions', positions),
@@ -298,117 +314,138 @@ export class GPUFlowRibbonFrames implements GPUCommandNodeProducer {
     const nodes: GPUCommandNode<Parameters>[] = [];
 
     let spans = createTransientView(graph, `${id}-spans-a`, 'uint32x2', invocationCount);
-    nodes.push(createWGSLKernelNode(graph, {
-      id: `${id}-initial-spans`,
-      operation: OPERATION,
-      invocationCount,
-      bindings: [...positionBindings, getWGSLKernelBinding('destinationSpans', spans, 'read_write')],
-      declarations: FLOW_RIBBON_VECTOR_WGSL + selectedPositionReader + FLOW_RIBBON_SPAN_WRITE_WGSL,
-      body: FLOW_RIBBON_INITIAL_SPANS_BODY
-    }));
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        id: `${id}-initial-spans`,
+        operation: OPERATION,
+        invocationCount,
+        bindings: [
+          ...positionBindings,
+          getWGSLKernelBinding('destinationSpans', spans, 'read_write')
+        ],
+        declarations:
+          FLOW_RIBBON_VECTOR_WGSL + selectedPositionReader + FLOW_RIBBON_SPAN_WRITE_WGSL,
+        body: FLOW_RIBBON_INITIAL_SPANS_BODY
+      })
+    );
     if (spanRoundCount > 0) {
       let nextSpans = createTransientView(graph, `${id}-spans-b`, 'uint32x2', invocationCount);
       for (let round = 0; round < spanRoundCount; round++) {
-        nodes.push(createWGSLKernelNode(graph, {
-          id: `${id}-extend-spans-${round}`,
-          operation: OPERATION,
-          invocationCount,
-          bindings: [
-            getWGSLKernelBinding('sourceSpans', spans),
-            getWGSLKernelBinding('destinationSpans', nextSpans, 'read_write')
-          ],
-          declarations: FLOW_RIBBON_SPAN_READ_WGSL + FLOW_RIBBON_SPAN_WRITE_WGSL,
-          body: FLOW_RIBBON_EXTEND_SPANS_BODY
-        }));
+        nodes.push(
+          createWGSLKernelNode(graph, {
+            id: `${id}-extend-spans-${round}`,
+            operation: OPERATION,
+            invocationCount,
+            bindings: [
+              getWGSLKernelBinding('sourceSpans', spans),
+              getWGSLKernelBinding('destinationSpans', nextSpans, 'read_write')
+            ],
+            declarations: FLOW_RIBBON_SPAN_READ_WGSL + FLOW_RIBBON_SPAN_WRITE_WGSL,
+            body: FLOW_RIBBON_EXTEND_SPANS_BODY
+          })
+        );
         [spans, nextSpans] = [nextSpans, spans];
       }
     }
-    nodes.push(createWGSLKernelNode(graph, {
-      id: `${id}-prepare-tangents`,
-      operation: OPERATION,
-      invocationCount,
-      bindings: [
-        ...positionBindings,
-        getWGSLKernelBinding('sourceSpans', spans),
-        getWGSLKernelBinding('tangents', tangents, 'read_write')
-      ],
-      declarations:
-        FLOW_RIBBON_VECTOR_WGSL +
-        selectedPositionReader +
-        FLOW_RIBBON_SPAN_READ_WGSL +
-        FLOW_RIBBON_TANGENTS_WGSL,
-      body: FLOW_RIBBON_TANGENTS_BODY
-    }));
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        id: `${id}-prepare-tangents`,
+        operation: OPERATION,
+        invocationCount,
+        bindings: [
+          ...positionBindings,
+          getWGSLKernelBinding('sourceSpans', spans),
+          getWGSLKernelBinding('tangents', tangents, 'read_write')
+        ],
+        declarations:
+          FLOW_RIBBON_VECTOR_WGSL +
+          selectedPositionReader +
+          FLOW_RIBBON_SPAN_READ_WGSL +
+          FLOW_RIBBON_TANGENTS_WGSL,
+        body: FLOW_RIBBON_TANGENTS_BODY
+      })
+    );
 
     const tangentBinding = getWGSLKernelBinding('tangents', tangents);
     const transportWordCount = invocationCount * FLOW_RIBBON_TRANSPORT_WORD_COUNT;
     let transport = createTransientView(graph, `${id}-transport-a`, 'uint32', transportWordCount);
-    nodes.push(createWGSLKernelNode(graph, {
-      id: `${id}-local-transport`,
-      operation: OPERATION,
-      invocationCount,
-      bindings: [
-        getWGSLKernelBinding('positions', positions),
-        tangentBinding,
-        parameterBinding,
-        getWGSLKernelBinding('destinationTransport', transport, 'read_write'),
-        getWGSLKernelBinding('fallbackFlags', fallbackFlags, 'read_write')
-      ],
-      declarations:
-        positionReader +
-        FLOW_RIBBON_VECTOR_WGSL +
-        FLOW_RIBBON_READ_TANGENT_WGSL +
-        FLOW_RIBBON_READ_PARAMETERS_WGSL +
-        FLOW_RIBBON_TRANSPORT_LAYOUT_WGSL +
-        FLOW_RIBBON_TRANSPORT_WRITE_WGSL +
-        FLOW_RIBBON_INITIAL_TRANSPORT_WGSL,
-      body: FLOW_RIBBON_INITIAL_TRANSPORT_BODY
-    }));
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        id: `${id}-local-transport`,
+        operation: OPERATION,
+        invocationCount,
+        bindings: [
+          getWGSLKernelBinding('positions', positions),
+          tangentBinding,
+          parameterBinding,
+          getWGSLKernelBinding('destinationTransport', transport, 'read_write'),
+          getWGSLKernelBinding('fallbackFlags', fallbackFlags, 'read_write')
+        ],
+        declarations:
+          positionReader +
+          FLOW_RIBBON_VECTOR_WGSL +
+          FLOW_RIBBON_READ_TANGENT_WGSL +
+          FLOW_RIBBON_READ_PARAMETERS_WGSL +
+          FLOW_RIBBON_TRANSPORT_LAYOUT_WGSL +
+          FLOW_RIBBON_TRANSPORT_WRITE_WGSL +
+          FLOW_RIBBON_INITIAL_TRANSPORT_WGSL,
+        body: FLOW_RIBBON_INITIAL_TRANSPORT_BODY
+      })
+    );
     if (transportRoundCount > 0) {
-      let nextTransport = createTransientView(graph, `${id}-transport-b`, 'uint32', transportWordCount);
+      let nextTransport = createTransientView(
+        graph,
+        `${id}-transport-b`,
+        'uint32',
+        transportWordCount
+      );
       for (let round = 0; round < transportRoundCount; round++) {
-        nodes.push(createWGSLKernelNode(graph, {
-          id: `${id}-prefix-transport-${round}`,
-          operation: OPERATION,
-          invocationCount,
-          bindings: [
-            getWGSLKernelBinding('sourceTransport', transport),
-            getWGSLKernelBinding('destinationTransport', nextTransport, 'read_write')
-          ],
-          declarations:
-            layout +
-            FLOW_RIBBON_TRANSPORT_LAYOUT_WGSL +
-            FLOW_RIBBON_TRANSPORT_READ_WGSL +
-            FLOW_RIBBON_TRANSPORT_WRITE_WGSL,
-          body: getFlowRibbonTransportPrefixBody(2 ** round)
-        }));
+        nodes.push(
+          createWGSLKernelNode(graph, {
+            id: `${id}-prefix-transport-${round}`,
+            operation: OPERATION,
+            invocationCount,
+            bindings: [
+              getWGSLKernelBinding('sourceTransport', transport),
+              getWGSLKernelBinding('destinationTransport', nextTransport, 'read_write')
+            ],
+            declarations:
+              layout +
+              FLOW_RIBBON_TRANSPORT_LAYOUT_WGSL +
+              FLOW_RIBBON_TRANSPORT_READ_WGSL +
+              FLOW_RIBBON_TRANSPORT_WRITE_WGSL,
+            body: getFlowRibbonTransportPrefixBody(2 ** round)
+          })
+        );
         [transport, nextTransport] = [nextTransport, transport];
       }
     }
-    nodes.push(createWGSLKernelNode(graph, {
-      id: `${id}-publish-ribbon`,
-      operation: OPERATION,
-      invocationCount,
-      bindings: [
-        getWGSLKernelBinding('positions', positions),
-        tangentBinding,
-        parameterBinding,
-        getWGSLKernelBinding('sourceTransport', transport),
-        getWGSLKernelBinding('frames', output.frames, 'read_write'),
-        getWGSLKernelBinding('ribbonEdges', output.ribbonEdges, 'read_write'),
-        getWGSLKernelBinding('validity', output.validity, 'read_write'),
-        getWGSLKernelBinding('unresolvedFlags', unresolvedFlags, 'read_write')
-      ],
-      declarations:
-        FLOW_RIBBON_VECTOR_WGSL +
-        positionReader +
-        FLOW_RIBBON_READ_TANGENT_WGSL +
-        FLOW_RIBBON_READ_PARAMETERS_WGSL +
-        FLOW_RIBBON_TRANSPORT_LAYOUT_WGSL +
-        FLOW_RIBBON_TRANSPORT_READ_WGSL +
-        FLOW_RIBBON_PUBLICATION_WGSL,
-      body: FLOW_RIBBON_PUBLICATION_BODY
-    }));
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        id: `${id}-publish-ribbon`,
+        operation: OPERATION,
+        invocationCount,
+        bindings: [
+          getWGSLKernelBinding('positions', positions),
+          tangentBinding,
+          parameterBinding,
+          getWGSLKernelBinding('sourceTransport', transport),
+          getWGSLKernelBinding('frames', output.frames, 'read_write'),
+          getWGSLKernelBinding('ribbonEdges', output.ribbonEdges, 'read_write'),
+          getWGSLKernelBinding('validity', output.validity, 'read_write'),
+          getWGSLKernelBinding('unresolvedFlags', unresolvedFlags, 'read_write')
+        ],
+        declarations:
+          FLOW_RIBBON_VECTOR_WGSL +
+          positionReader +
+          FLOW_RIBBON_READ_TANGENT_WGSL +
+          FLOW_RIBBON_READ_PARAMETERS_WGSL +
+          FLOW_RIBBON_TRANSPORT_LAYOUT_WGSL +
+          FLOW_RIBBON_TRANSPORT_READ_WGSL +
+          FLOW_RIBBON_PUBLICATION_WGSL,
+        body: FLOW_RIBBON_PUBLICATION_BODY
+      })
+    );
 
     const {uncertainCount, unresolvedCount, approximation} = output.status;
     nodes.push(

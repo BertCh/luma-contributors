@@ -143,8 +143,12 @@ const STATE_TILE_COUNT: u32 = ${stateTileCount}u;`;
   const incomingTiles = steadyStates
     ? transient('incoming-tiles', 'uint32', stateCount * stateTileCount)
     : undefined;
-  const outgoingTotals = steadyStates ? transient('outgoing-totals', 'uint32', stateCount) : undefined;
-  const sparsityFlags = stateSparsity ? transient('sparsity-flags', 'uint32', stateCount) : undefined;
+  const outgoingTotals = steadyStates
+    ? transient('outgoing-totals', 'uint32', stateCount)
+    : undefined;
+  const sparsityFlags = stateSparsity
+    ? transient('sparsity-flags', 'uint32', stateCount)
+    : undefined;
   // The control words hold the first used state, the failure flag and the current pivot.
   const control = steadyStates ? transient('control', 'uint32', 3) : undefined;
   if (control) {
@@ -370,10 +374,7 @@ ${getPivotReductionWGSL('first + second')}`
   declareNode(
     'tiled-diagnostic-initialize-weights',
     stateCount,
-    [
-      bind('control', control, 'read_write'),
-      bind('logWeights', logWeights, 'read_write')
-    ],
+    [bind('control', control, 'read_write'), bind('logWeights', logWeights, 'read_write')],
     `let root = control[controlOffset];
   logWeights[logWeightsOffset + index] = select(LOG_ZERO, 0.0, index == root);
   if (index == 0u) {

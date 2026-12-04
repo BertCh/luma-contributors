@@ -53,7 +53,10 @@ export function createObjectHistoryEvidence(): ObjectHistoryEvidence {
   appearanceEvidence.set([1 / 2, 1 / 2, 1], 3 * 12);
   appearanceEvidence.set([1, 1 / 2, 1 / 2], 3 * 15);
   semanticLikelihoods.set([2 ** -61, 2 ** -62, 2 ** -62], 3 * 15);
-  const missedLikelihoods = Float32Array.from({length: 15}, (_, index) => [1 / 4, 1, 1 / 2][index % 3]);
+  const missedLikelihoods = Float32Array.from(
+    {length: 15},
+    (_, index) => [1 / 4, 1, 1 / 2][index % 3]
+  );
   missedLikelihoods[3 * 4 + 1] = -0;
   return {
     epochCount,
@@ -123,12 +126,19 @@ export function createHistoryLineageProps(
   output: LineageTestView,
   capacity = 24
 ): GPUObjectLineageProps {
-  const base = createLineageProps(input, (name, format, length) =>
-    output(name, format, name === 'objectIds' || name.startsWith('history-') ? length + 1 : length),
+  const base = createLineageProps(
+    input,
+    (name, format, length) =>
+      output(
+        name,
+        format,
+        name === 'objectIds' || name.startsWith('history-') ? length + 1 : length
+      ),
     capacity
   );
   const lateEpochs = createEpochs(HISTORY_METRICS.slice(4), (name, format, length, values) =>
-    input(`late-${name}`, format, length, values));
+    input(`late-${name}`, format, length, values)
+  );
   return {
     epochs: [...base.epochs, ...lateEpochs],
     transitions: [
@@ -140,7 +150,10 @@ export function createHistoryLineageProps(
   };
 }
 
-export function createObjectHistoryOutput(rowCount: number, view: LineageTestView): GPUObjectLineageChangeOutput {
+export function createObjectHistoryOutput(
+  rowCount: number,
+  view: LineageTestView
+): GPUObjectLineageChangeOutput {
   return {
     observationRows: view('observationRows', 'uint32', rowCount),
     observationStates: view('observationStates', 'uint32', rowCount),
@@ -163,8 +176,10 @@ export function createObjectHistoryProps(
   input: LineageTestInput,
   output: LineageTestView
 ): GPUObjectLineageChangeProps {
-  const unsigned = (name: string, values: Uint32Array) => input(name, 'uint32', values.length, values);
-  const triples = (name: string, values: Float32Array) => input(name, 'float32x3', values.length / 3, values);
+  const unsigned = (name: string, values: Uint32Array) =>
+    input(name, 'uint32', values.length, values);
+  const triples = (name: string, values: Float32Array) =>
+    input(name, 'float32x3', values.length / 3, values);
   return {
     epochCount: data.epochCount,
     lineage,

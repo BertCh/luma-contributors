@@ -150,11 +150,15 @@ ${safePartOffsets ? 'override OFFSET_COUNT: u32;' : ''}`,
       ...(safePartOffsets ? {OFFSET_COUNT: partOffsets.length} : {})
     },
     body: /* wgsl */ `
-  ${safePartOffsets ? /* wgsl */ `
+  ${
+    safePartOffsets
+      ? /* wgsl */ `
   if (index < OFFSET_COUNT) {
     safePartOffsets[safePartOffsetsOffset + index] = select(
       partOffsets[partOffsetsOffset + index], 0u, codecState[codecStateOffset] != 0u);
-  }` : ''}
+  }`
+      : ''
+  }
   if (index < VERTEX_COUNT) {
     let word = 2u * index;
     let point = vec2f(positions[positionsOffset + word], positions[positionsOffset + word + 1u]);
@@ -255,22 +259,35 @@ ${snappedPositions ? DEQUANTIZE_COVERAGE_AXIS_WGSL : ''}`,
     coordinateWord = x | (y << 16u);
   }
   quantized[quantizedOffset + row] = coordinateWord;
-  ${snappedPositions ? /* wgsl */ `
+  ${
+    snappedPositions
+      ? /* wgsl */ `
   snappedPositions[snappedPositionsOffset + row] = dequantizeCoverageAxis(
     i32(coordinateWord & 65535u), minimum.x, maximum.x);
   snappedPositions[snappedPositionsOffset + row + 1u] = dequantizeCoverageAxis(
-    i32(coordinateWord >> 16u), minimum.y, maximum.y);` : /* wgsl */ `
+    i32(coordinateWord >> 16u), minimum.y, maximum.y);`
+      : /* wgsl */ `
   let tolerance = parameters[parametersOffset + TOLERANCE_WORD];
   let priority = importance[importanceOffset + index];
   let keepBit = u32(tolerance == 0.0 || priority > tolerance) << 31u;
-  quantized[quantizedOffset + row + 1u] = bitcast<u32>(priority) | keepBit;`}`
+  quantized[quantizedOffset + row + 1u] = bitcast<u32>(priority) | keepBit;`
+  }`
     });
-    const levelFeatureState = coverage && snappedPositions
-      ? getGeometryCoverageLevelNodes(
-          graph, prefix, props, coverage, levelIndex, state, featureState, quantized,
-          snappedPositions, nodes
-        )
-      : featureState;
+    const levelFeatureState =
+      coverage && snappedPositions
+        ? getGeometryCoverageLevelNodes(
+            graph,
+            prefix,
+            props,
+            coverage,
+            levelIndex,
+            state,
+            featureState,
+            quantized,
+            snappedPositions,
+            nodes
+          )
+        : featureState;
     addKernel(prefix, 'encode-plan', {
       invocationCount: featureCount + 1,
       bindings: [
@@ -302,7 +319,10 @@ ${coverage ? COVERAGE_STREAM_VERSION_WGSL : ''}`,
     localStarts[localStartsOffset + part] = vertexCount;
     let first = partOffsets[partOffsetsOffset + part];
     let end = partOffsets[partOffsetsOffset + part + 1u];
-    ${coverage ? '' : /* wgsl */ `
+    ${
+      coverage
+        ? ''
+        : /* wgsl */ `
     let kind = partKinds[partKindsOffset + part];
     var firstAnchor = end;
     var secondAnchor = end;
@@ -322,7 +342,8 @@ ${coverage ? COVERAGE_STREAM_VERSION_WGSL : ''}`,
         }
       }
     }
-    `}
+    `
+    }
     for (var row = first; row < end; row++) {
       let word = quantizedOffset + 2u * row;
       if (row == first || row + 1u == end ||
@@ -523,8 +544,10 @@ ${coverage ? COVERAGE_STREAM_VERSION_WGSL : ''}`,
       addKernel(prefix, 'coverage-check-report', {
         invocationCount: featureCount,
         bindings: [
-          read('featureState', levelFeatureState), read('errors', level.errors),
-          read('parameters', parameters), getWGSLKernelBinding('summary', coverage.summary, 'atomic')
+          read('featureState', levelFeatureState),
+          read('errors', level.errors),
+          read('parameters', parameters),
+          getWGSLKernelBinding('summary', coverage.summary, 'atomic')
         ],
         declarations: `override TOLERANCE_WORD: u32;\n${IS_FINITE_VALUE_WGSL}`,
         constants: {TOLERANCE_WORD: GEOMETRY_QUANTIZATION_EXTENT_WORDS + levelIndex},
@@ -555,11 +578,14 @@ ${coverage ? COVERAGE_STREAM_VERSION_WGSL : ''}`,
     addKernel(id, 'publish-coverage-status', {
       invocationCount: 1,
       bindings: [
-        read('codecState', state), read('summary', coverage.summary),
-        write('invalidCount', output.status.invalidCount), write('converged', output.status.converged),
+        read('codecState', state),
+        read('summary', coverage.summary),
+        write('invalidCount', output.status.invalidCount),
+        write('converged', output.status.converged),
         write('iterationCount', output.status.iterationCount),
         write('iterationLimitReached', output.status.iterationLimitReached),
-        write('complete', output.status.complete), write('approximation', output.status.approximation)
+        write('complete', output.status.complete),
+        write('approximation', output.status.approximation)
       ],
       declarations: 'override LEVEL_COUNT: u32;',
       constants: {LEVEL_COUNT: output.levels.length},
@@ -581,7 +607,9 @@ ${coverage ? COVERAGE_STREAM_VERSION_WGSL : ''}`,
     invocationCount: 1,
     bindings: [
       read('codecState', state),
-      ...(simplificationConverged ? [read('simplificationConverged', simplificationConverged)] : []),
+      ...(simplificationConverged
+        ? [read('simplificationConverged', simplificationConverged)]
+        : []),
       write('invalidCount', output.status.invalidCount),
       write('converged', output.status.converged),
       write('iterationLimitReached', output.status.iterationLimitReached),

@@ -35,13 +35,7 @@ export function getResistanceIterationOptions(
   tolerance = RESISTANCE_CONNECTIVITY_DEFAULT_TOLERANCE,
   iterationLimit = RESISTANCE_CONNECTIVITY_MAXIMUM_ITERATIONS
 ): {maximumIterations: number; tolerance: number} {
-  validateCapacity(
-    id,
-    'maximumIterations',
-    maximumIterations,
-    1,
-    iterationLimit
-  );
+  validateCapacity(id, 'maximumIterations', maximumIterations, 1, iterationLimit);
   validateRequirement(
     id,
     Number.isFinite(tolerance) && tolerance > 0,

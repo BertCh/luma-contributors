@@ -112,7 +112,10 @@ function getRuntimeHeightViews(
   };
 }
 
-it.each(SAMPLING_CASES)('samples extreme 2×2 terrain using $name', async ({interpolation, runtime}) => {
+it.each(SAMPLING_CASES)('samples extreme 2×2 terrain using $name', async ({
+  interpolation,
+  runtime
+}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = makeSpatialFixture(device);
@@ -213,35 +216,42 @@ const EXACT_REVIEW_RUNS = EXACT_REVIEW_CASES.flatMap(example =>
   [false, true].map(runtime => ({...example, runtime}))
 );
 
-it.each(EXACT_REVIEW_RUNS)(
-  'publishes exact height and status words for $name (runtime settings $runtime)',
-  async ({interpolation, elevations, coverage, queries, status, heightWords, runtime}) => {
-    const device = await getWebGPUTestDevice();
-    requireTestDevice(device);
-    const fixture = makeSpatialFixture(device);
-    try {
-      const heights = fixture.view('float32', new Float32Array(queries.length).fill(NaN));
-      const statusWords = fixture.view('uint32', new Uint32Array(queries.length).fill(0xffffffff));
-      fixture.graph.add(
-        new GPUPointCloudHeight({
-          positions: fixture.view('float32x3', new Float32Array(queries.flat())).view,
-          terrain: fixture.view('float32', Float32Array.from(elevations)).view,
-          coverage: fixture.view('uint32', Uint32Array.from(coverage)).view,
-          coverageBit: HEIGHT_COVERAGE_BIT,
-          grid: HEIGHT_GRID,
-          interpolation,
-          ...getRuntimeHeightViews(fixture, interpolation, runtime),
-          output: {heights: heights.view, status: statusWords.view}
-        })
-      );
-      await fixture.run();
-      expect(await readIntegers(statusWords.buffer)).toEqual(queries.map(() => status));
-      expect(await readIntegers(heights.buffer)).toEqual(heightWords);
-    } finally {
-      fixture.destroy();
-    }
+it.each(
+  EXACT_REVIEW_RUNS
+)('publishes exact height and status words for $name (runtime settings $runtime)', async ({
+  interpolation,
+  elevations,
+  coverage,
+  queries,
+  status,
+  heightWords,
+  runtime
+}) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const heights = fixture.view('float32', new Float32Array(queries.length).fill(NaN));
+    const statusWords = fixture.view('uint32', new Uint32Array(queries.length).fill(0xffffffff));
+    fixture.graph.add(
+      new GPUPointCloudHeight({
+        positions: fixture.view('float32x3', new Float32Array(queries.flat())).view,
+        terrain: fixture.view('float32', Float32Array.from(elevations)).view,
+        coverage: fixture.view('uint32', Uint32Array.from(coverage)).view,
+        coverageBit: HEIGHT_COVERAGE_BIT,
+        grid: HEIGHT_GRID,
+        interpolation,
+        ...getRuntimeHeightViews(fixture, interpolation, runtime),
+        output: {heights: heights.view, status: statusWords.view}
+      })
+    );
+    await fixture.run();
+    expect(await readIntegers(statusWords.buffer)).toEqual(queries.map(() => status));
+    expect(await readIntegers(heights.buffer)).toEqual(heightWords);
+  } finally {
+    fixture.destroy();
   }
-);
+});
 
 it.each(SAMPLING_CASES)('matches the pre-change $name words on ordinary replay', async ({
   interpolation,

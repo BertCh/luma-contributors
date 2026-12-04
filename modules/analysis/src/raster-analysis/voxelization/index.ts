@@ -38,6 +38,8 @@ export {
 } from './semantic-voxel-fusion/index';
 export type {
   GPUSemanticVoxelFusionOutput,
+  GPUSemanticVoxelFusionPointQuery,
+  GPUSemanticVoxelFusionPointQueryOutput,
   GPUSemanticVoxelFusionProps,
   GPUSemanticVoxelFusionSettings,
   GPUSemanticVoxelFusionStatus
@@ -45,12 +47,14 @@ export type {
 
 export {
   getGPUVolumeGradientParameterValues,
+  GPU_VOLUME_GRADIENT_MAXIMUM_BRICK_AXIS,
   GPU_VOLUME_GRADIENT_MAXIMUM_SAMPLES,
   GPU_VOLUME_GRADIENT_PARAMETER_LENGTH,
   GPUVolumeGradient
 } from './volume-gradient/index';
 export type {
   GPUVolumeGradientBoundary,
+  GPUVolumeGradientBrickBoundsOutput,
   GPUVolumeGradientGrid,
   GPUVolumeGradientOutput,
   GPUVolumeGradientProps,

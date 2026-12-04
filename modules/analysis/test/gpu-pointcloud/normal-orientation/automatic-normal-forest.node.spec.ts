@@ -64,7 +64,12 @@ it('sorts 3D edges, resolves an equilateral tie and excludes a bridge row', () =
   const result = orientAutomaticNormalsOnCPU(input);
   // The vertical chain takes 1–2 (1) then 0–1 (4), ahead of 0–2 (9).
   // The equilateral triangle takes 3–4 and 3–5 before 4–5 (all squared distances 2).
-  expect(result.selectedEdges).toEqual([[1, 2], [3, 4], [3, 5], [0, 1]]);
+  expect(result.selectedEdges).toEqual([
+    [1, 2],
+    [3, 4],
+    [3, 5],
+    [0, 1]
+  ]);
   expect(Array.from(result.componentRows)).toEqual([0, 0, 0, 3, 3, 3, 0xffffffff, 7]);
   expect(Array.from(result.validity)).toEqual([1, 1, 1, 1, 1, 1, 0, 1]);
   expect(Array.from(result.normals.subarray(6, 9))).toEqual([-1, 2, -0]);
@@ -84,7 +89,11 @@ it('sorts 3D edges, resolves an equilateral tie and excludes a bridge row', () =
 it('uses the lower endpoint first when equal bridges impose different signs', () => {
   const input = makeEndpointOrderInput();
   const result = orientAutomaticNormalsOnCPU(input);
-  expect(result.selectedEdges).toEqual([[0, 1], [2, 3], [0, 3]]);
+  expect(result.selectedEdges).toEqual([
+    [0, 1],
+    [2, 3],
+    [0, 3]
+  ]);
   expect(result.normals).toEqual(input.normals);
   expect(Array.from(result.componentRows)).toEqual([0, 0, 0, 0]);
 });
@@ -94,7 +103,10 @@ it('ranks rounded distances before the endpoint tie-break and rounds an exact mi
   const expectedNormals = [1, 0, 0, 1, 2, 0, -1, 2, 0];
   // 1–2 wins first. Then 0–1 at 1 + 2^-26 and 0–2 at 1 tie after rounding.
   const tied = orientAutomaticNormalsOnCPU(input);
-  expect(tied.selectedEdges).toEqual([[1, 2], [0, 1]]);
+  expect(tied.selectedEdges).toEqual([
+    [1, 2],
+    [0, 1]
+  ]);
   expect(Array.from(tied.normals)).toEqual(expectedNormals);
   expect(Array.from(tied.componentRows)).toEqual([0, 0, 0]);
 
@@ -102,12 +114,18 @@ it('ranks rounded distances before the endpoint tie-break and rounds an exact mi
   // the midpoint, even though binary64 would lose that last term.
   input.positions[4] = 2 ** -12;
   const midpoint = orientAutomaticNormalsOnCPU(input);
-  expect(midpoint.selectedEdges).toEqual([[1, 2], [0, 1]]);
+  expect(midpoint.selectedEdges).toEqual([
+    [1, 2],
+    [0, 1]
+  ]);
   expect(Array.from(midpoint.normals)).toEqual(expectedNormals);
 
   input.positions[5] = 2 ** -30;
   const aboveMidpoint = orientAutomaticNormalsOnCPU(input);
-  expect(aboveMidpoint.selectedEdges).toEqual([[1, 2], [0, 2]]);
+  expect(aboveMidpoint.selectedEdges).toEqual([
+    [1, 2],
+    [0, 2]
+  ]);
   expect(Array.from(aboveMidpoint.normals)).toEqual([1, 0, 0, -1, -2, -0, 1, -2, -0]);
 });
 
@@ -189,7 +207,9 @@ it('refuses malformed automatic views, mixed support modes and unsupported coord
       expect(
         () =>
           new GPUPointCloudNormalOrientation(
-            invalid as GPUPointCloudNormalOrientationProps | GPUPointCloudAutomaticNormalOrientationProps
+            invalid as
+              | GPUPointCloudNormalOrientationProps
+              | GPUPointCloudAutomaticNormalOrientationProps
           )
       ).toThrow(new RegExp(`^${ID} ${message.source}`));
     }
@@ -236,7 +256,9 @@ it('declares one invocation per slot, checks the undirected cut and gates signed
     expect(build?.source).toContain('addForestSquaredAxis(&squared, first.z, second.z)');
     const chooseSlot = lookup('round-0-choose-slot');
     expect(chooseSlot?.body).toContain('atomicMin(&bestSlots[bestSlotsOffset + firstRoot], index)');
-    expect(chooseSlot?.body).toContain('atomicMin(&bestSlots[bestSlotsOffset + secondRoot], index)');
+    expect(chooseSlot?.body).toContain(
+      'atomicMin(&bestSlots[bestSlotsOffset + secondRoot], index)'
+    );
     expect(chooseSlot?.indirect).toBe(true);
     expect(lookup('check-cut')?.indirect).toBe(true);
   });

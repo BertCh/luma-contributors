@@ -110,8 +110,8 @@ export const FITTING_KERNEL_OPERATORS: readonly GPUAnalysisOperator[] = (
       summary: POSE_LEAST_SQUARES_DETAIL.summary,
       ...GPU_ANALYSIS_OPERATOR_KIND_RECORDS['GPUPoseLeastSquares'],
       coordinateModels: ['local-cartesian'],
-      topology: POSE_LEAST_SQUARES_DETAIL.topology,
-      semantics: POSE_LEAST_SQUARES_DETAIL.semantics,
+      topology: POSE_LEAST_SQUARES_DETAIL.topology ?? 'unspecified',
+      semantics: POSE_LEAST_SQUARES_DETAIL.semantics ?? 'unspecified',
       status: POSE_LEAST_SQUARES_DETAIL.status,
       evidence: {
         status: 'partial',

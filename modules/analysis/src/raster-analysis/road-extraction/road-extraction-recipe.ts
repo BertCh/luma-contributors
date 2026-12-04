@@ -20,8 +20,10 @@ import type {GPULineGeometryPort, GPUPackedGeometryPort} from '../../analysis-co
 import type {
   GPUCardinalityPort,
   GPUCompletenessStatusPort,
-  GPUOverflowStatusPort
+  GPUOverflowStatusPort,
+  GPURecipeStageStatusPort
 } from '../../analysis-core/contracts/status';
+import {validateWritableImportHandles} from '../../analysis-core/counter-random-stream/validate-writable-import-handles';
 import {
   captureConstructionFields,
   captureWritableStatusFields
@@ -59,14 +61,23 @@ import {
   getRoadPublicationNodes,
   getRoadReconstructionInputNode
 } from './road-extraction-kernels';
-import {ROAD_EXTRACTION_ID, ROAD_EXTRACTION_THRESHOLD_COUNT} from './road-extraction-parameters';
+import {
+  DEFAULT_MAXIMUM_HYSTERESIS_ITERATIONS,
+  GPU_ROAD_EXTRACTION_MAXIMUM_CLOSING_RADIUS,
+  GPU_ROAD_EXTRACTION_MAXIMUM_HYSTERESIS_ITERATIONS,
+  ROAD_EXTRACTION_ID,
+  ROAD_EXTRACTION_THRESHOLD_COUNT
+} from './road-extraction-parameters';
+import type {
+  GPURoadTilePreparationMask,
+  GPURoadTilePreparationOutput
+} from './tiled-preparation/gpu-road-tile-preparation';
 
-/** Radius supported by the published raster closing, in source pixels. */
-export const GPU_ROAD_EXTRACTION_MAXIMUM_CLOSING_RADIUS = 8;
-/** Bounds geodesic reconstruction's unrolled GPU command schedule. */
-export const GPU_ROAD_EXTRACTION_MAXIMUM_HYSTERESIS_ITERATIONS = 1024;
+export {
+  GPU_ROAD_EXTRACTION_MAXIMUM_CLOSING_RADIUS,
+  GPU_ROAD_EXTRACTION_MAXIMUM_HYSTERESIS_ITERATIONS
+} from './road-extraction-parameters';
 
-const DEFAULT_MAXIMUM_HYSTERESIS_ITERATIONS = 64;
 const STATUS_FIELDS = ['count', 'complete', 'overflow'] as const;
 const COMPACT_STATUS_FIELDS = ['count', 'requiredCount', 'overflow'] as const;
 const EDGE_STATUS_FIELDS = [
@@ -131,6 +142,21 @@ export type GPURoadExtractionRecipeProps = Pick<
   output: GPURoadExtractionRecipeOutput;
 };
 
+export type GPUPreparedRoadExtractionRecipeProps = Omit<
+  GPURoadExtractionRecipeProps,
+  'input' | 'thresholds' | 'closingRadius' | 'maximumHysteresisIterations'
+> & {
+  /** One tile's masks and the producer's batch status, retained by view identity. */
+  preparation: GPURoadTilePreparationMask & {status: GPURoadTilePreparationOutput['status']};
+};
+
+type RoadPreparationInput =
+  | (Pick<
+      GPURoadExtractionRecipeProps,
+      'input' | 'thresholds' | 'closingRadius' | 'maximumHysteresisIterations'
+    > & {kind: 'probability'})
+  | {kind: 'prepared'; preparation: GPUPreparedRoadExtractionRecipeProps['preparation']};
+
 export type GPURoadExtractionRecipeResult = GPURecipeResult<
   GPURoadExtractionRecipeOutput & {
     /** Exact per-cell evidence for cross-tile retracing, before local thinning or contraction. */
@@ -169,24 +195,44 @@ export function addRoadExtractionRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GPURoadExtractionRecipeProps
 ): GPURoadExtractionRecipeResult {
-  return addPreparedRecipe(graph, props, declareRoadExtractionRecipe);
+  return addPreparedRecipe(graph, props, (target, original) =>
+    declareRoadExtractionRecipe(target, original, {
+      kind: 'probability',
+      ...captureConstructionFields(original, [
+        'input',
+        'thresholds',
+        'closingRadius',
+        'maximumHysteresisIterations'
+      ])
+    })
+  );
+}
+
+/** Traces one already prepared core and forwards the preparation's completeness to the stitcher. */
+export function addPreparedRoadExtractionRecipe<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  props: GPUPreparedRoadExtractionRecipeProps
+): GPURoadExtractionRecipeResult {
+  return addPreparedRecipe(graph, props, (target, original) =>
+    declareRoadExtractionRecipe(target, original, {
+      kind: 'prepared',
+      preparation: original.preparation
+    })
+  );
 }
 
 function declareRoadExtractionRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
-  original: GPURoadExtractionRecipeProps
+  original: GPURoadExtractionRecipeProps | GPUPreparedRoadExtractionRecipeProps,
+  preparation: RoadPreparationInput
 ): GPURoadExtractionRecipeResult {
   const props = captureConstructionFields(original, [
     'id',
     'grid',
-    'input',
-    'thresholds',
     'parameters',
     'cellSizeMode',
     'spatialContext',
     'localOrigin',
-    'closingRadius',
-    'maximumHysteresisIterations',
     'maximumIterations',
     'maximumThinningIterations',
     'output'
@@ -204,72 +250,17 @@ function declareRoadExtractionRecipe<Parameters>(
   validateCapacity(id, 'grid.height', height, 1, maximumCells);
   const cellCount = width * height;
   validateCapacity(id, 'grid cells', cellCount, 1, maximumCells);
-  const closingRadius = props.closingRadius ?? 1;
-  validateCapacity(
-    id,
-    'closingRadius',
-    closingRadius,
-    0,
-    GPU_ROAD_EXTRACTION_MAXIMUM_CLOSING_RADIUS
-  );
-  const maximumHysteresisIterations =
-    props.maximumHysteresisIterations ?? DEFAULT_MAXIMUM_HYSTERESIS_ITERATIONS;
-  validateCapacity(
-    id,
-    'maximumHysteresisIterations',
-    maximumHysteresisIterations,
-    1,
-    GPU_ROAD_EXTRACTION_MAXIMUM_HYSTERESIS_ITERATIONS
-  );
-  const input = snapshotRoadInput(id, props.input, cellCount);
-  const {thresholds, parameters} = props;
-  validateSinglePackedView(
-    thresholds,
-    ['float32'],
-    {id, contributor: ROAD_EXTRACTION_ID},
-    'thresholds'
-  );
-  validateViewLength(id, 'thresholds', thresholds, ROAD_EXTRACTION_THRESHOLD_COUNT);
   const output = snapshotRoadOutput(id, props.output);
   const {skeleton, csrStorage, noding, status} = output;
   validateRoadTopology(id, output, cellCount);
 
   const builder = new RecipeBuilder(graph);
-  const plane = (name: string) => createTransientView(graph, `${id}-${name}`, 'uint32', cellCount);
-  const floatPlane = (name: string) =>
-    createTransientView(graph, `${id}-${name}`, 'float32', cellCount);
-  const word = (name: string) => createTransientView(graph, `${id}-${name}`, 'uint32', 1);
-  const thresholdComplete = word('threshold-complete');
-  const hysteresisStatus = {
-    converged: word('hysteresis-converged'),
-    iterationLimitReached: word('hysteresis-limit'),
-    iterationCount: word('hysteresis-iteration')
-  };
-  const domain = plane('probability-domain');
-  const candidates = plane('weak-candidates');
-  const seeds = plane('strong-seeds');
-  const marker = floatPlane('hysteresis-marker');
-  const mask = floatPlane('hysteresis-constraint');
-  const reconstructed = floatPlane('hysteresis-reconstructed');
-  const reconstruction = new GPURasterReconstruction({
-    id: `${id}-hysteresis`,
-    grid,
-    marker,
-    mask,
-    method: 'dilation',
-    connectivity: 8,
-    maximumIterations: maximumHysteresisIterations,
-    output: {
-      values: reconstructed,
-      validity: plane('reconstruction-validity'),
-      status: hysteresisStatus
-    }
-  });
-  const hysteresis = binaryBand(`${id}-reconstructed-mask`, plane('hysteresis-mask'), domain);
-  const closed =
-    closingRadius === 0
-      ? hysteresis
-      : binaryBand(`${id}-closed-mask`, plane('closed-mask'), plane('closed-validity'));
+  const stage =
+    preparation.kind === 'probability'
+      ? planRoadProbabilityPreparation(graph, builder, id, grid, preparation)
+      : getPreparedRoadMasks(id, cellCount, preparation.preparation);
+  const {hysteresis, closed, inputs, publication, stages} = stage;
+  const {parameters} = props;
   const skeletonNetwork = new GPURasterSkeletonNetwork({
     id: `${id}-skeleton`,
     grid,
@@ -283,18 +274,14 @@ function declareRoadExtractionRecipe<Parameters>(
     output: skeleton
   });
   const estimatedCommandNodeCount =
-    reconstruction.estimatedCommandNodeCount +
+    stage.estimatedCommandNodeCount +
     skeletonNetwork.estimatedCommandNodeCount +
     ADAPTER_COMMAND_NODE_ALLOWANCE;
   validateCommandNodeBudget(id, estimatedCommandNodeCount);
-  const inputs = {
-    'input.storage.values': input.storage.values,
-    'input.validity': input.validity,
-    thresholds,
-    parameters
-  };
   const outputs = getRoadOutputViews(output);
-  validateGraphOutputsDisjointFromInputs(id, outputs, inputs);
+  const borrowed = {...inputs, parameters};
+  validateGraphOutputsDisjointFromInputs(id, outputs, borrowed);
+  validateWritableImportHandles(id, outputs, borrowed);
   validateDisjointWritableViews(id, outputs, {separateDispatches: true});
   const statusWrites = {
     'output.status.count': status.count,
@@ -339,7 +326,7 @@ function declareRoadExtractionRecipe<Parameters>(
       'output.skeleton.nodes.status.overflow': skeleton.nodes.status.overflow
     }
   );
-  const graphViews = [...Object.values(inputs), ...Object.values(outputs)];
+  const graphViews = [...Object.values(inputs), parameters, ...Object.values(outputs)];
   validateGraphViewsBelongToGraph(id, graph, graphViews);
   validateRequirement(id, graph.device.type === 'webgpu', 'graph.device must be WebGPU');
   validateRequirement(
@@ -348,96 +335,21 @@ function declareRoadExtractionRecipe<Parameters>(
     'graph.device maxStorageBuffersPerShaderStage must be at least 8'
   );
   validateRasterStorageBindings(graph, id, graphViews, {
-    'probability preprocessing plane': cellCount * 4,
+    'probability preprocessing plane': preparation.kind === 'probability' ? cellCount * 4 : 0,
     'CSR slot plane': csrStorage.neighbors.length * 4,
     'noding connector scan': noding.lineOffsets.length * 4
   });
 
-  // The published thresholds handle calibrated values and nodata. The recipe adds the probability
-  // domain and uses the two one-word views to classify weak and strong cells separately.
-  const thresholdWord = (index: number) =>
-    graph.createDataView(thresholds.buffer, {
-      format: 'float32',
-      length: 1,
-      byteOffset: thresholds.byteOffset + index * 4
-    });
-  for (const stage of [
-    new GPURasterThreshold({
-      id: `${id}-domain`,
-      width,
-      height,
-      input,
-      operation: 'range',
-      threshold: [0, 1],
-      output: domain
-    }),
-    new GPURasterThreshold({
-      id: `${id}-low-threshold`,
-      width,
-      height,
-      input,
-      threshold: thresholdWord(0),
-      output: candidates
-    }),
-    new GPURasterThreshold({
-      id: `${id}-high-threshold`,
-      width,
-      height,
-      input,
-      threshold: thresholdWord(1),
-      output: seeds
-    })
-  ]) {
-    builder.addAdapter(target => stage.addToGraph(target));
-  }
-  builder.addGlue(
-    'prepare-hysteresis',
-    getRoadReconstructionInputNode(graph, id, {
-      thresholds,
-      domain,
-      candidates,
-      seeds,
-      marker,
-      mask,
-      thresholdComplete
-    })
-  );
-  builder.add(reconstruction);
-  builder.addGlue(
-    'binary-mask',
-    getRoadBinaryMaskNode(graph, id, reconstructed, hysteresis.storage.values)
-  );
-  if (closingRadius > 0) {
-    const closing = new GPURasterClosing({
-      id: `${id}-closing`,
-      width,
-      height,
-      mode: 'binary',
-      input: hysteresis,
-      radius: closingRadius,
-      structuringElement: 'square',
-      borderMode: 'clamp',
-      noDataPolicy: 'ignore',
-      output: closed.storage.values,
-      outputValidity: closed.validity
-    });
-    builder.addAdapter(target => closing.addToGraph(target));
-  }
+  if ('addStages' in stage) stage.addStages();
   builder.add(skeletonNetwork);
   builder.addGlue(
     'directed-csr',
     getRoadCSRNodes(graph, id, skeleton.edges, csrStorage, skeleton.edges.status.count)
   );
-  const uncertainCount = word('routing-uncertain-count');
+  const uncertainCount = createTransientView(graph, `${id}-routing-uncertain-count`, 'uint32', 1);
   builder.addGlue(
     'publish-network',
-    getRoadPublicationNodes(
-      graph,
-      id,
-      output,
-      {thresholdComplete, converged: hysteresisStatus.converged},
-      uncertainCount
-    )
+    getRoadPublicationNodes(graph, id, output, publication, uncertainCount)
   );
   builder.addGlue('noding-geometry', getRoadNodingGeometryNodes(graph, id, output));
   return {
@@ -457,14 +369,225 @@ function declareRoadExtractionRecipe<Parameters>(
     intermediates: {hysteresis, closed},
     status: {
       stages: [
-        {stage: 'thresholds', status: {complete: thresholdComplete}},
-        {stage: 'hysteresis', status: hysteresisStatus},
+        ...stages,
         {stage: 'skeleton', status: skeleton.status},
         {stage: 'skeleton-nodes', status: skeleton.nodes.status},
         {stage: 'skeleton-edges', status: skeleton.edges.status},
         {stage: 'directed-csr', status: {count: status.count}}
       ]
     }
+  };
+}
+
+function planRoadProbabilityPreparation<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  builder: RecipeBuilder<Parameters>,
+  id: string,
+  grid: GPURoadExtractionRecipeProps['grid'],
+  preparation: Extract<RoadPreparationInput, {kind: 'probability'}>
+) {
+  const {width, height} = grid;
+  const cellCount = width * height;
+  const closingRadius = preparation.closingRadius ?? 1;
+  validateCapacity(
+    id,
+    'closingRadius',
+    closingRadius,
+    0,
+    GPU_ROAD_EXTRACTION_MAXIMUM_CLOSING_RADIUS
+  );
+  const maximumHysteresisIterations =
+    preparation.maximumHysteresisIterations ?? DEFAULT_MAXIMUM_HYSTERESIS_ITERATIONS;
+  validateCapacity(
+    id,
+    'maximumHysteresisIterations',
+    maximumHysteresisIterations,
+    1,
+    GPU_ROAD_EXTRACTION_MAXIMUM_HYSTERESIS_ITERATIONS
+  );
+  const input = snapshotRoadInput(id, preparation.input, cellCount);
+  const {thresholds} = preparation;
+  validateSinglePackedView(
+    thresholds,
+    ['float32'],
+    {id, contributor: ROAD_EXTRACTION_ID},
+    'thresholds'
+  );
+  validateViewLength(id, 'thresholds', thresholds, ROAD_EXTRACTION_THRESHOLD_COUNT);
+  const plane = (name: string) => createTransientView(graph, `${id}-${name}`, 'uint32', cellCount);
+  const floatPlane = (name: string) =>
+    createTransientView(graph, `${id}-${name}`, 'float32', cellCount);
+  const word = (name: string) => createTransientView(graph, `${id}-${name}`, 'uint32', 1);
+  const thresholdComplete = word('threshold-complete');
+  const hysteresisStatus = {
+    converged: word('hysteresis-converged'),
+    iterationLimitReached: word('hysteresis-limit'),
+    iterationCount: word('hysteresis-iteration')
+  };
+  const domain = plane('probability-domain');
+  const candidates = plane('weak-candidates');
+  const seeds = plane('strong-seeds');
+  const marker = floatPlane('hysteresis-marker');
+  const mask = floatPlane('hysteresis-constraint');
+  const reconstructed = floatPlane('hysteresis-reconstructed');
+  const reconstruction = new GPURasterReconstruction({
+    id: `${id}-hysteresis`,
+    grid,
+    marker,
+    mask,
+    method: 'dilation',
+    connectivity: 8,
+    maximumIterations: maximumHysteresisIterations,
+    output: {
+      values: reconstructed,
+      validity: plane('reconstruction-validity'),
+      status: hysteresisStatus
+    }
+  });
+  const hysteresis = binaryBand(`${id}-reconstructed-mask`, plane('hysteresis-mask'), domain);
+  const closed =
+    closingRadius === 0
+      ? hysteresis
+      : binaryBand(`${id}-closed-mask`, plane('closed-mask'), plane('closed-validity'));
+  const addStages = () => {
+    // The published thresholds handle calibrated values and nodata. The recipe adds the probability
+    // domain and uses the two one-word views to classify weak and strong cells separately.
+    const thresholdWord = (index: number) =>
+      graph.createDataView(thresholds.buffer, {
+        format: 'float32',
+        length: 1,
+        byteOffset: thresholds.byteOffset + index * 4
+      });
+    for (const stage of [
+      new GPURasterThreshold({
+        id: `${id}-domain`,
+        width,
+        height,
+        input,
+        operation: 'range',
+        threshold: [0, 1],
+        output: domain
+      }),
+      new GPURasterThreshold({
+        id: `${id}-low-threshold`,
+        width,
+        height,
+        input,
+        threshold: thresholdWord(0),
+        output: candidates
+      }),
+      new GPURasterThreshold({
+        id: `${id}-high-threshold`,
+        width,
+        height,
+        input,
+        threshold: thresholdWord(1),
+        output: seeds
+      })
+    ]) {
+      builder.addAdapter(target => stage.addToGraph(target));
+    }
+    builder.addGlue(
+      'prepare-hysteresis',
+      getRoadReconstructionInputNode(graph, id, {
+        thresholds,
+        domain,
+        candidates,
+        seeds,
+        marker,
+        mask,
+        thresholdComplete
+      })
+    );
+    builder.add(reconstruction);
+    builder.addGlue(
+      'binary-mask',
+      getRoadBinaryMaskNode(graph, id, reconstructed, hysteresis.storage.values)
+    );
+    if (closingRadius > 0) {
+      const closing = new GPURasterClosing({
+        id: `${id}-closing`,
+        width,
+        height,
+        mode: 'binary',
+        input: hysteresis,
+        radius: closingRadius,
+        structuringElement: 'square',
+        borderMode: 'clamp',
+        noDataPolicy: 'ignore',
+        output: closed.storage.values,
+        outputValidity: closed.validity
+      });
+      builder.addAdapter(target => closing.addToGraph(target));
+    }
+  };
+  return {
+    estimatedCommandNodeCount: reconstruction.estimatedCommandNodeCount,
+    addStages,
+    hysteresis,
+    closed,
+    inputs: {
+      'input.storage.values': input.storage.values,
+      'input.validity': input.validity,
+      thresholds
+    },
+    publication: {thresholdComplete, converged: hysteresisStatus.converged},
+    stages: [
+      {stage: 'thresholds', status: {complete: thresholdComplete}},
+      {stage: 'hysteresis', status: hysteresisStatus}
+    ] satisfies GPURecipeStageStatusPort[]
+  };
+}
+
+function getPreparedRoadMasks(
+  id: string,
+  cellCount: number,
+  preparation: GPUPreparedRoadExtractionRecipeProps['preparation']
+) {
+  validateRequirement(
+    id,
+    preparation != null,
+    'preparation must contain tile masks and batch status'
+  );
+  const captured = captureConstructionFields(preparation, [
+    'hysteresis',
+    'values',
+    'validity',
+    'status'
+  ]);
+  validateRequirement(
+    id,
+    captured.status != null,
+    'preparation.status must contain five uint32 scalars'
+  );
+  const status = captureConstructionFields(captured.status, [
+    'complete',
+    'validity',
+    'converged',
+    'iterationCount',
+    'iterationLimitReached'
+  ]);
+  const inputs = {
+    'preparation.hysteresis': captured.hysteresis,
+    'preparation.values': captured.values,
+    'preparation.validity': captured.validity,
+    'preparation.status.complete': status.complete,
+    'preparation.status.validity': status.validity,
+    'preparation.status.converged': status.converged,
+    'preparation.status.iterationCount': status.iterationCount,
+    'preparation.status.iterationLimitReached': status.iterationLimitReached
+  };
+  for (const [path, view] of Object.entries(inputs)) {
+    validateSinglePackedView(view, ['uint32'], {id, contributor: ROAD_EXTRACTION_ID}, path);
+    validateViewLength(id, path, view, path.startsWith('preparation.status.') ? 1 : cellCount);
+  }
+  return {
+    estimatedCommandNodeCount: 0,
+    hysteresis: binaryBand(`${id}-hysteresis-mask`, captured.hysteresis, captured.validity),
+    closed: binaryBand(`${id}-closed-mask`, captured.values, captured.validity),
+    inputs,
+    publication: {thresholdComplete: status.complete, converged: status.converged},
+    stages: [{stage: 'preparation', status}] satisfies GPURecipeStageStatusPort[]
   };
 }
 

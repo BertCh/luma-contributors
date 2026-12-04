@@ -21,7 +21,8 @@ const UPPER_PANEL = [0.52, 0.19, 0.97, 0.86] as const;
 export default defineOperationRun({
   parameters,
   rebuildOn: ['remainingRowCount'],
-  caption: 'Observed mass on the left, upper bound on the right. A cluster arrives in the final rows.',
+  caption:
+    'Observed mass on the left, upper bound on the right. A cluster arrives in the final rows.',
   createInputs({random, world}) {
     const positions = new Float32Array(2 * POPULATION_ROW_COUNT);
     const weights = new Float32Array(POPULATION_ROW_COUNT);
@@ -56,35 +57,36 @@ export default defineOperationRun({
         invalidCount: builder.allocate('invalid-count', 'uint32', 1).view
       }
     };
-    const batches = [[0, FIRST_BATCH_ROW_COUNT], [FIRST_BATCH_ROW_COUNT, prefixLength]].map(
-      ([rowOffset, end]) => {
-        const parameterBuffer = builder.allocate(`parameters-${rowOffset}`, 'uint32', 3);
-        const positions = builder.upload(
-          `positions-${rowOffset}`,
-          'float32x2',
-          inputs.positions.subarray(2 * rowOffset, 2 * end)
-        );
-        const weights = builder.upload(
-          `weights-${rowOffset}`,
-          'float32',
-          inputs.weights.subarray(rowOffset, end)
-        );
-        builder.graph.add(
-          new GPUProgressiveDensity({
-            id: `progressive-density-${rowOffset}`,
-            populationRowCount: POPULATION_ROW_COUNT,
-            positions: positions.view,
-            weights: weights.view,
-            parameters: parameterBuffer.view,
-            bounds: [0, 0, 1, 1],
-            gridSize: GRID_SIZE,
-            state: {progress: progress.view, sum: sum.view},
-            output
-          })
-        );
-        return {parameterBuffer, rowOffset, remainingRowCount: POPULATION_ROW_COUNT - end};
-      }
-    );
+    const batches = [
+      [0, FIRST_BATCH_ROW_COUNT],
+      [FIRST_BATCH_ROW_COUNT, prefixLength]
+    ].map(([rowOffset, end]) => {
+      const parameterBuffer = builder.allocate(`parameters-${rowOffset}`, 'uint32', 3);
+      const positions = builder.upload(
+        `positions-${rowOffset}`,
+        'float32x2',
+        inputs.positions.subarray(2 * rowOffset, 2 * end)
+      );
+      const weights = builder.upload(
+        `weights-${rowOffset}`,
+        'float32',
+        inputs.weights.subarray(rowOffset, end)
+      );
+      builder.graph.add(
+        new GPUProgressiveDensity({
+          id: `progressive-density-${rowOffset}`,
+          populationRowCount: POPULATION_ROW_COUNT,
+          positions: positions.view,
+          weights: weights.view,
+          parameters: parameterBuffer.view,
+          bounds: [0, 0, 1, 1],
+          gridSize: GRID_SIZE,
+          state: {progress: progress.view, sum: sum.view},
+          output
+        })
+      );
+      return {parameterBuffer, rowOffset, remainingRowCount: POPULATION_ROW_COUNT - end};
+    });
     // Grid row zero draws at the top, so convert the input scene's grid y to world y.
     const [left, bottom, right, top] = OBSERVED_PANEL;
     const dots = new Float32Array(2 * prefixLength).fill(NaN);
@@ -136,7 +138,12 @@ export default defineOperationRun({
       const rowCount = peek(outputs.rowCount)?.[0];
       const complete = peek(outputs.complete)?.[0];
       let readout = 'Reading cell bounds…';
-      if (lower !== undefined && upper !== undefined && rowCount !== undefined && complete !== undefined) {
+      if (
+        lower !== undefined &&
+        upper !== undefined &&
+        rowCount !== undefined &&
+        complete !== undefined
+      ) {
         readout = complete
           ? `Census · ${lower}`
           : `[${lower}, ${upper}] · ${rowCount}/${POPULATION_ROW_COUNT} rows`;
@@ -157,7 +164,13 @@ export default defineOperationRun({
     }
   },
   draw: ({outputs}) => {
-    const field = {layer: 'raster', columns: COLUMNS, rows: ROWS, logarithmic: true, range: [0, 9]} as const;
+    const field = {
+      layer: 'raster',
+      columns: COLUMNS,
+      rows: ROWS,
+      logarithmic: true,
+      range: [0, 9]
+    } as const;
     return [
       {...field, values: outputs.lower, panel: OBSERVED_PANEL},
       {...field, values: outputs.upper, panel: UPPER_PANEL},

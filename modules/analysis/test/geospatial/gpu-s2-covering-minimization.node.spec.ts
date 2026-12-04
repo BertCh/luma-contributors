@@ -72,7 +72,9 @@ for (const fixture of S2_MINIMIZATION_FIXTURES) {
       } else {
         expect(addedLeaves).toHaveLength(fixture.addedLeafCount ?? 0);
       }
-      expect(input.filter(leaf => !output.includes(leaf))).toHaveLength(fixture.omittedLeafCount ?? 0);
+      expect(input.filter(leaf => !output.includes(leaf))).toHaveLength(
+        fixture.omittedLeafCount ?? 0
+      );
     }
   });
 }
@@ -129,7 +131,9 @@ it('refuses invalid options, layouts, aliases and unsupported status views at co
       ]
     ];
     for (const [change, message] of refusals) {
-      expect(() => new GPUS2CoveringMinimization({...props, ...change})).toThrow(`${ID} ${message}`);
+      expect(() => new GPUS2CoveringMinimization({...props, ...change})).toThrow(
+        `${ID} ${message}`
+      );
     }
     for (const field of Object.keys(output.status) as (keyof typeof output.status)[]) {
       expect(
@@ -248,7 +252,7 @@ it('snapshots view identities, emits an integer scan and budgets even the global
       expect(bound).not.toBeNull();
       expect(Number(bound?.[1])).toBeLessThanOrEqual(0xffffffff);
       expect(kernel.source).toContain('if (index >= INVOCATION_COUNT)');
-      expect(kernel.constants.INVOCATION_COUNT).toBe(1);
+      expect(kernel.constants['INVOCATION_COUNT']).toBe(1);
     }
     expect(minimizeKernel.constants).toMatchObject({
       INPUT_CAPACITY: 4096,
@@ -273,7 +277,8 @@ it('validates graph names and declares a zero-length CellId output with seven sc
     () => new GPUS2CoveringMinimizationOperation({...props, input: {...input, counts: ''}})
   ).toThrow(`${ID} inputs.counts must be a non-empty graph value name`);
   expect(
-    () => new GPUS2CoveringMinimizationOperation({...props, output: {...output, cells: input.cells}})
+    () =>
+      new GPUS2CoveringMinimizationOperation({...props, output: {...output, cells: input.cells}})
   ).toThrow(`${ID} outputs.minimizedCells must name a graph value`);
   expect(
     () =>

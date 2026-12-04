@@ -24,7 +24,10 @@ import {
   validateCommandNodeBudget,
   validateRequirement
 } from '../../../analysis-core/kernels/gpu-contributor-utils';
-import {createFillNode, createWGSLKernelNode} from '../../../analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  createFillNode,
+  createWGSLKernelNode
+} from '../../../analysis-core/kernels/wgsl-kernel-nodes';
 import {getSplatTransformReductionNodeCount} from '../gpu-splat-transform-validity';
 import {validateSplatWritableStatus, type GPUSplatScene} from '../splat-scene';
 import {getSplatToTripletBody, SPLAT_TO_TRIPLET_WGSL} from './splat-triplet-kernels';
@@ -137,7 +140,13 @@ export class GPUSplatToTriplet implements GPUCommandNodeProducer {
       3 * rowCount
     );
     validateSplatTripletView(identity, 'output.validity', output.validity, 'uint32', rowCount);
-    validateSplatTripletView(identity, 'output.materialIds', output.materialIds, 'uint32', rowCount);
+    validateSplatTripletView(
+      identity,
+      'output.materialIds',
+      output.materialIds,
+      'uint32',
+      rowCount
+    );
     validateSplatTripletView(identity, 'output.sourceIds', output.sourceIds, 'uint32', rowCount);
     validateSplatTripletView(
       identity,

@@ -102,9 +102,10 @@ async function readDirect(
     const values = new Map<string, {role: string; values: number[]}>();
     // Read the caller buffers directly, with no observation copy node or record sidecar.
     for (const [name, column] of session.columns) {
-      const bytes = await column.buffer.readAsync();
+      // Copy into an owned ArrayBuffer so either typed-array constructor accepts it.
+      const bytes = (await column.buffer.readAsync()).slice();
       const TypedValues = column.view.format === 'uint32' ? Uint32Array : Float32Array;
-      const data = new TypedValues(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+      const data = new TypedValues(bytes.buffer, 0, bytes.byteLength / 4);
       values.set(name, {role: column.role, values: Array.from(data)});
     }
     return values;
@@ -129,9 +130,9 @@ it.each(CASES)('$id matches direct GPU reads and the independent fixture oracle'
   expect(result.domains).toEqual(['splat-analysis']);
   expect(result.graphs).toHaveLength(1);
   const graph = result.graphs[0];
-  expect(
-    graph.nodes.some(node => (node.op ?? node.workload?.operation) === fixture.operator)
-  ).toBe(true);
+  expect(graph.nodes.some(node => (node.op ?? node.workload?.operation) === fixture.operator)).toBe(
+    true
+  );
   expect(result.captures!.runId).toBe(result.runId);
   expect(result.captures!.executionId).toBe(result.executionId);
   const snapshots = result.captures!.snapshots;
@@ -140,7 +141,9 @@ it.each(CASES)('$id matches direct GPU reads and the independent fixture oracle'
     expect(capture, name).toBeDefined();
     return Array.from(capture!.values);
   };
-  const primary = snapshots.find(capture => capture.id === decoded.presentation?.primaryOutputCaptureId);
+  const primary = snapshots.find(
+    capture => capture.id === decoded.presentation?.primaryOutputCaptureId
+  );
   expect(primary).toMatchObject({name: fixture.primaryCapture, role: 'output'});
   const formulaPrefix = fixture.id.split('.').slice(0, 2).join('.') + '.';
   const formula = result.refs.formulas.find(reference => reference.id.startsWith(formulaPrefix));
@@ -213,7 +216,10 @@ it.each(CASES)('$id matches direct GPU reads and the independent fixture oracle'
   expect(snapshots.map(capture => capture.name).sort()).toEqual([...direct.keys()].sort());
   const oracle = fixture.oracle();
   expect(
-    snapshots.filter(capture => capture.role === 'output').map(capture => capture.name).sort()
+    snapshots
+      .filter(capture => capture.role === 'output')
+      .map(capture => capture.name)
+      .sort()
   ).toEqual(Object.keys(oracle).sort());
   for (const capture of snapshots) {
     const live = direct.get(capture.name)!;

@@ -28,5 +28,10 @@ export function getMGWRCoefficientConfidenceIntervalOnCPU(
     bounds[2 * coefficient + 1] = interpolate(lastRank - tailRank, lastRank - tailRank - 1);
     validity[coefficient] = 1;
   }
-  return {bounds, validity, validCount, status: {iterationLimitReached: Uint32Array.of(Number(iterationLimitReached))}};
+  return {
+    bounds,
+    validity,
+    validCount,
+    status: {iterationLimitReached: Uint32Array.of(Number(iterationLimitReached))}
+  };
 }

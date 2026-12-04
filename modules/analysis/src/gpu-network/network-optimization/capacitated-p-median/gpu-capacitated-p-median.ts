@@ -188,7 +188,9 @@ export class GPUCapacitatedPMedian implements GPUCommandNodeProducer {
     validateRequirement(
       id,
       unsplitSearch === undefined ||
-        (typeof unsplitSearch === 'object' && unsplitSearch !== null && !Array.isArray(unsplitSearch)),
+        (typeof unsplitSearch === 'object' &&
+          unsplitSearch !== null &&
+          !Array.isArray(unsplitSearch)),
       'unsplitSearch must be an options object with optional maximumIterations'
     );
     validateRequirement(id, Boolean(snapshot.output), 'output must supply the result views');

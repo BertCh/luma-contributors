@@ -205,8 +205,8 @@ export function Page({topic, models, code}: TopicPageProps) {
       <Section title="Inspect a recorded command">
         <Prose>
           GPU durations, timestamp endpoints, and shader text depend on what the original run
-          captured. CPU encode time measures command encoding. Runs captured with GPU timestamps
-          can use separate passes for each kernel.
+          captured. CPU encode time measures command encoding. Runs captured with GPU timestamps can
+          use separate passes for each kernel.
         </Prose>
         {topic.scenarios.map(scenarioId => {
           const execution = executions[scenarioId];

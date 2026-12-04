@@ -46,11 +46,7 @@ const BOXES = [
   kind: string;
 }[];
 
-export function ContributorAnatomyDiagram({
-  active = INITIAL_CONTRIBUTOR_PART
-}: {
-  active?: PartId;
-}) {
+export function ContributorAnatomyDiagram({active = INITIAL_CONTRIBUTOR_PART}: {active?: PartId}) {
   return (
     <svg
       className="contract-anatomy__diagram"

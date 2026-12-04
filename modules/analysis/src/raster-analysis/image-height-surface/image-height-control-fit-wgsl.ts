@@ -17,7 +17,7 @@ import {GPU_IMAGE_HEIGHT_SURFACE_MAXIMUM_ANCHOR_COUNT} from './image-height-surf
 /** One pooled least-squares hypothesis and the unordered pairs of the two candidates per tile. */
 export function getHeightControlHypothesisCount(tileCount: number): number {
   const candidateCount = HEIGHT_CONTROL_CANDIDATES_PER_TILE * tileCount;
-  return 1 + candidateCount * (candidateCount - 1) / 2;
+  return 1 + (candidateCount * (candidateCount - 1)) / 2;
 }
 
 function getHeightControlPairWGSL(tileCount: number): string {
@@ -36,11 +36,14 @@ fn getControlPair(candidate: u32) -> vec2f {
 }
 
 export function getHeightControlSeedWGSL(tileCount: number): string {
-  return getHeightControlPairWGSL(tileCount) + /* wgsl */ `
+  return (
+    getHeightControlPairWGSL(tileCount) +
+    /* wgsl */ `
 fn getAnchor(anchorIndex: u32) -> vec2f {
   return getControlPair(anchorIndex);
 }
-`;
+`
+  );
 }
 
 export const HEIGHT_CONTROL_SEED_BODY = /* wgsl */ `
@@ -49,7 +52,9 @@ ${HEIGHT_SURFACE_FIT_BODY}
 `;
 
 export function getHeightControlHypothesisWGSL(tileCount: number): string {
-  return getHeightControlPairWGSL(tileCount) + /* wgsl */ `
+  return (
+    getHeightControlPairWGSL(tileCount) +
+    /* wgsl */ `
 const CANDIDATE_COUNT = ${HEIGHT_CONTROL_CANDIDATES_PER_TILE * tileCount}u;
 // Up to 2016 pairs and one all-primary least-squares hypothesis fit in eleven bits.
 const HYPOTHESIS_INDEX_MASK = 2047u;
@@ -109,7 +114,8 @@ fn getHypothesisInlier(hypothesis: ControlHypothesis, tile: u32, tolerance: f32)
   }
   return vec2f(-1.0);
 }
-`;
+`
+  );
 }
 
 export const HEIGHT_CONTROL_HYPOTHESIS_BODY = /* wgsl */ `

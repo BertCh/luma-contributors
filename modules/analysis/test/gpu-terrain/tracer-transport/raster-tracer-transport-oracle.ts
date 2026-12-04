@@ -30,7 +30,7 @@ export type TracerTransportCase = {
   faceDischargeY: readonly number[];
   settings: GPURasterTracerTransportSettings;
   cellSizeMode?: GPURasterCellSizeMode;
-  boundary?: GPURasterTracerTransportBoundary;
+  boundary?: Exclude<GPURasterTracerTransportBoundary, 'periodic'>;
   carrier?: GPURasterTracerTransportCarrier;
   scheme?: GPURasterTracerTransportScheme;
   maximumIterations: number;

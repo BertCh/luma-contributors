@@ -202,7 +202,6 @@ export function createTerrainFlowPointerNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: {
     id: string;
-    contributorId: string;
     operation: string;
     width: number;
     height: number;
@@ -220,23 +219,10 @@ export function createTerrainFlowPointerNodes<Parameters>(
   }
 ): GPUCommandNode<Parameters>[] {
   const cellCount = props.width * props.height;
-  const state = createIterationState(
-    graph,
-    `${props.id}-pointer`,
-    props.operation,
-    cellCount,
-    props.contributorId
-  );
+  const state = createIterationState(graph, `${props.id}-pointer`, props.operation, cellCount);
   const stopRule = getStopRuleSource(props.stops);
   const previousPointer = props.stableRounds
-    ? createContributorTransientView(
-        graph,
-        props.operation,
-        props.contributorId,
-        `${props.id}-previous-pointer`,
-        'uint32',
-        cellCount
-      )
+    ? createContributorTransientView(graph, `${props.id}-previous-pointer`, 'uint32', cellCount)
     : undefined;
   const tracing = getTerrainFlowTracingWGSL(props.width, props.height, props.directionEncoding);
   const initBindings: WGSLKernelBinding[] = [

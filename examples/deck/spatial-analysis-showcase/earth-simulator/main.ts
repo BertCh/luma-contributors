@@ -60,8 +60,7 @@ function createRaster(
     const offset = 4 * index;
     for (let component = 0; component < 3; component++) {
       picture.data[offset + component] =
-        colors[segment][component] * (1 - fraction) +
-        colors[segment + 1][component] * fraction;
+        colors[segment][component] * (1 - fraction) + colors[segment + 1][component] * fraction;
     }
     picture.data[offset + 3] = 255;
   }
@@ -104,8 +103,7 @@ function createLedger({label, rows}: EarthSimulatorDisplayLedger) {
 
 function displayResult(result: EarthSimulatorResult) {
   const display = getEarthSimulatorDisplay(result);
-  title.textContent =
-    `Accepted step · ${formatNumber(result.timeStep)} s · ${result.width} × ${result.height} cells`;
+  title.textContent = `Accepted step · ${formatNumber(result.timeStep)} s · ${result.width} × ${result.height} cells`;
   maps.replaceChildren(...display.panels.map(panel => createRaster(result, panel)));
   ledgers.replaceChildren(...display.ledgers.map(createLedger));
   results.hidden = false;
@@ -133,9 +131,10 @@ form.addEventListener('submit', async event => {
     );
     const result = await simulation.run(device);
     displayResult(result);
-    status.textContent = result.timeStep < Math.fround(inputs.timeStep)
-      ? 'Runoff shortened the requested step to satisfy its stability bound.'
-      : 'All three stages completed the requested step.';
+    status.textContent =
+      result.timeStep < Math.fround(inputs.timeStep)
+        ? 'Runoff shortened the requested step to satisfy its stability bound.'
+        : 'All three stages completed the requested step.';
   } catch (error) {
     status.textContent = error instanceof Error ? error.message : String(error);
   } finally {

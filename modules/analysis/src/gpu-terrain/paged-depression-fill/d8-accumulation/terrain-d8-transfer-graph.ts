@@ -14,6 +14,7 @@ import {
 } from './terrain-d8-accumulation-page';
 
 type TerrainD8Transfer = {
+  donor: number;
   receiver: number;
   cellCount: number;
   pendingDonorCount: number;
@@ -30,7 +31,10 @@ export class TerrainD8TransferGraph {
   private readonly transfers = new Map<number, TerrainD8Transfer>();
   private readonly exitsByEntry = new Map<number, number>();
 
-  constructor(private readonly id: string, private readonly grid: GPURasterMetadata) {}
+  constructor(
+    private readonly id: string,
+    private readonly grid: GPURasterMetadata
+  ) {}
 
   addTile(tile: TerrainDepressionTile, page: TerrainD8Page): void {
     accumulateTerrainD8Page(page);
@@ -51,7 +55,9 @@ export class TerrainD8TransferGraph {
     }
   }
 
-  solve(): ReadonlyMap<number, number> {
+  solve(
+    visitTransfer?: (donor: number, receiver: number, cellCount: number) => void
+  ): ReadonlyMap<number, number> {
     for (const transfer of this.transfers.values()) {
       const exit = this.exitsByEntry.get(transfer.receiver);
       // D8 edges crossing a page boundary always end at a perimeter position, even diagonally.
@@ -74,6 +80,7 @@ export class TerrainD8TransferGraph {
     }
     for (let head = 0; head < ready.length; head++) {
       const transfer = ready[head];
+      visitTransfer?.(transfer.donor, transfer.receiver, transfer.cellCount);
       incomingCounts.set(
         transfer.receiver,
         (incomingCounts.get(transfer.receiver) ?? 0) + transfer.cellCount
@@ -100,7 +107,12 @@ export class TerrainD8TransferGraph {
     const receiver = page.seamReceivers.get(cell);
     if (receiver === undefined) return GPU_TERRAIN_FLOW_NONE;
     const exit = getTerrainD8GlobalCell(this.grid, tile, cell);
-    this.transfers.set(exit, {receiver, cellCount: page.cellCount[cell], pendingDonorCount: 0});
+    this.transfers.set(exit, {
+      donor: exit,
+      receiver,
+      cellCount: page.cellCount[cell],
+      pendingDonorCount: 0
+    });
     return exit;
   }
 }

@@ -16,7 +16,10 @@ import {
 } from '../../../src/gpu-spatial-analysis/ontology/model-catalog/index';
 import {planFourierNeuralOperator} from '../../../src/raster-analysis/fourier-neural-operator/fourier-neural-operator-parameters';
 import {resolveGalileoShape} from '../../../src/raster-analysis/galileo-encoder/gpu-raster-galileo-encoder';
-import {GPUModelTensorInput, validateGPUModelCapability} from '../../../src/raster-analysis/model-tensor/index';
+import {
+  GPUModelTensorInput,
+  validateGPUModelCapability
+} from '../../../src/raster-analysis/model-tensor/index';
 import {resolveRasterOpticalFlowShape} from '../../../src/raster-analysis/optical-flow/gpu-raster-optical-flow';
 import {createKernelAuditContext} from '../../analysis-core/kernel-audit/kernel-audit-context';
 import {
@@ -42,15 +45,31 @@ it('joins immutable model records to existing operators by exact catalog identit
     `${corePackage}:GPUDenseNetwork`,
     `${rasterPackage}:GPUDFineObjectDetectionHead`,
     ...[
-      'GPUFourierNeuralOperator', 'GPUImageDenseFeatures', 'GPUImageFeatureMatch',
-      'GPUImageGeometryEstimate', 'GPUImageMultiviewDepth', 'GPUImageObjectDetection',
-      'GPUImageSegmentAnything', 'GPUImageSegmentAnything2', 'GPUImageSkySegmentation',
-      'GPUNeuralCellularAutomaton', 'GPURasterCloudMask', 'GPURasterEmbeddingChangeClassifier',
-      'GPURasterEmbeddingHead', 'GPURasterEmbeddingLinearProbe', 'GPURasterGalileoEncoder',
-      'GPURasterMonocularDepth', 'GPURasterNeuralField', 'GPURasterNeuralTileCodec',
-      'GPURasterOpticalFlow', 'GPURasterPrithviEncoder', 'GPUTesseraNanoEncoder',
+      'GPUFourierNeuralOperator',
+      'GPUImageDenseFeatures',
+      'GPUImageFeatureMatch',
+      'GPUImageGeometryEstimate',
+      'GPUImageMultiviewDepth',
+      'GPUImageObjectDetection',
+      'GPUImageSegmentAnything',
+      'GPUImageSegmentAnything2',
+      'GPUImageSkySegmentation',
+      'GPUNeuralCellularAutomaton',
+      'GPURasterCloudMask',
+      'GPURasterEmbeddingChangeClassifier',
+      'GPURasterEmbeddingHead',
+      'GPURasterEmbeddingLinearProbe',
+      'GPURasterGalileoEncoder',
+      'GPURasterMonocularDepth',
+      'GPURasterNeuralField',
+      'GPURasterNeuralTileCodec',
+      'GPURasterOpticalFlow',
+      'GPURasterPrithviEncoder',
+      'GPUTesseraNanoEncoder',
       'GPUTinyCLIPEncoder',
-      'GPUVideoPointTracking', 'GPUVideoSegmentAnything', 'GPUVideoSegmentAnything2'
+      'GPUVideoPointTracking',
+      'GPUVideoSegmentAnything',
+      'GPUVideoSegmentAnything2'
     ].map(exportName => `${rasterPackage}:${exportName}`)
   ];
   const models = getGPUAnalysisModelCapabilityCatalog();
@@ -74,15 +93,21 @@ it('joins immutable model records to existing operators by exact catalog identit
   expect(identities).toEqual(new Set(expected));
   expect(getGPUAnalysisModelCapability('GPUModelTensorInput')).toBeUndefined();
   expect(getGPUAnalysisModelCapability('unknown-model')).toBeUndefined();
-  expect(getGPUAnalysisModelCapability({
-    package: rasterPackage,
-    exportName: 'GPUDenseNetwork'
-  })).toBeUndefined();
+  expect(
+    getGPUAnalysisModelCapability({
+      package: rasterPackage,
+      exportName: 'GPUDenseNetwork'
+    })
+  ).toBeUndefined();
   expect(getGPUAnalysisOperator('GPUDenseNetwork')).toMatchObject({
-    package: corePackage, exportName: 'GPUDenseNetwork', primaryCapability: 'model-fitting-kernels'
+    package: corePackage,
+    exportName: 'GPUDenseNetwork',
+    primaryCapability: 'model-fitting-kernels'
   });
   expect(getGPUAnalysisOperator('GPURasterMonocularDepth')).toMatchObject({
-    package: rasterPackage, exportName: 'GPURasterMonocularDepth', primaryCapability: 'raster-monocular-depth'
+    package: rasterPackage,
+    exportName: 'GPURasterMonocularDepth',
+    primaryCapability: 'raster-monocular-depth'
   });
   const ambiguousName = 'addVisibilityGraphRecipe';
   for (const entryPoint of [
@@ -124,10 +149,12 @@ it('checks recorded dense shape limits against construction and the tile budget 
   );
 
   const gradientOutputs = ['backward.parameterGradients', 'backward.inputGradients'];
-  expect(dense.routes?.['externalAdjoint'].output.filter(port => !port.optional).map(port => port.port))
-    .toEqual(gradientOutputs);
-  expect(dense.routes?.['supervisedLoss'].output.filter(port => !port.optional).map(port => port.port))
-    .toEqual([...gradientOutputs, 'backward.meanLoss']);
+  expect(
+    dense.routes?.['externalAdjoint'].output.filter(port => !port.optional).map(port => port.port)
+  ).toEqual(gradientOutputs);
+  expect(
+    dense.routes?.['supervisedLoss'].output.filter(port => !port.optional).map(port => port.port)
+  ).toEqual([...gradientOutputs, 'backward.meanLoss']);
   expect(dense.output.some(port => port.port.startsWith('backward.'))).toBe(false);
   const externalAdjoint = {
     outputGradients: view('float32', 12),
@@ -152,21 +179,26 @@ it('checks recorded dense shape limits against construction and the tile budget 
     /^model-capability padded tile size\[0\] must be at most 3/
   );
   const source = view('float32', 6);
-  expect(() => new GPUModelTensorInput({
-    device,
-    model,
-    sourceGrid: COMPOSITION_GRID,
-    memoryBudgetBytes: 71,
-    bands: [
-      {id: 'red', format: 'float32', storage: {kind: 'buffer', values: source}},
-      {id: 'nearInfrared', format: 'float32', storage: {kind: 'buffer', values: source}}
-    ],
-    output: {
-      tensor: view('float32', 12),
-      validity: view('uint32', 6),
-      status: {complete: view('uint32', 1)}
-    }
-  })).toThrow(/^model-tensor-input model\.estimateMemory weightsBytes \+ peakActivationBytes must be at most 71/);
+  expect(
+    () =>
+      new GPUModelTensorInput({
+        device,
+        model,
+        sourceGrid: COMPOSITION_GRID,
+        memoryBudgetBytes: 71,
+        bands: [
+          {id: 'red', format: 'float32', storage: {kind: 'buffer', values: source}},
+          {id: 'nearInfrared', format: 'float32', storage: {kind: 'buffer', values: source}}
+        ],
+        output: {
+          tensor: view('float32', 12),
+          validity: view('uint32', 6),
+          status: {complete: view('uint32', 1)}
+        }
+      })
+  ).toThrow(
+    /^model-tensor-input model\.estimateMemory weightsBytes \+ peakActivationBytes must be at most 71/
+  );
 });
 
 it('refuses incompatible resolved port wiring before construction', () => {
@@ -193,7 +225,9 @@ it('refuses incompatible resolved port wiring before construction', () => {
   );
   const missingCertificate = dense.output.filter(port => port.port !== 'status.complete');
   for (const input of [wrongInputPath, wrongInputFormat, wrongInputLayout]) {
-    expect(() => checkCompositionPorts({...dense, input}, model, views)).toThrow(/compatible inputs/);
+    expect(() => checkCompositionPorts({...dense, input}, model, views)).toThrow(
+      /compatible inputs/
+    );
   }
   expect(() => checkCompositionPorts({...dense, output: wrongPrediction}, model, views)).toThrow(
     /compatible predictions/
@@ -207,40 +241,47 @@ it('keeps joint constraints separate from each model axis maximum', () => {
   const flow = requireModel('GPURasterOpticalFlow');
   expect(flow.shapeLimits['grid.width']).toEqual([64, 512]);
   expect(flow.shapeLimits['pixelCount']).toEqual([1, 65_536]);
-  expect(resolveRasterOpticalFlowShape({
-    grid: {width: 512, height: 64},
-    normalization: 'zero-to-one'
-  }).pixelCount).toBe(32_768);
-  expect(() => resolveRasterOpticalFlowShape({
-    grid: {width: 512, height: 136},
-    normalization: 'zero-to-one'
-  })).toThrow(/^raster-optical-flow grid pixel count must be an integer in \[1, 65536\]/);
+  expect(
+    resolveRasterOpticalFlowShape({
+      grid: {width: 512, height: 64},
+      normalization: 'zero-to-one'
+    }).pixelCount
+  ).toBe(32_768);
+  expect(() =>
+    resolveRasterOpticalFlowShape({
+      grid: {width: 512, height: 136},
+      normalization: 'zero-to-one'
+    })
+  ).toThrow(/^raster-optical-flow grid pixel count must be an integer in \[1, 65536\]/);
 
   const galileo = requireModel('GPURasterGalileoEncoder');
   expect(galileo.bands['S2_RGB']).toEqual(['B2', 'B3', 'B4']);
   expect(galileo.shapeLimits['patchSize']).toEqual([1, 8]);
-  expect(() => resolveGalileoShape({
-    model: 'nano',
-    grid: {...COMPOSITION_GRID, width: 8, height: 4},
-    patchSize: 4,
-    timeCount: 1
-  })).toThrow(/^raster-galileo-encoder grid.height must equal grid.width/);
+  expect(() =>
+    resolveGalileoShape({
+      model: 'nano',
+      grid: {...COMPOSITION_GRID, width: 8, height: 4},
+      patchSize: 4,
+      timeCount: 1
+    })
+  ).toThrow(/^raster-galileo-encoder grid.height must equal grid.width/);
 
   const fourier = requireModel('GPUFourierNeuralOperator');
   expect(fourier.input[0].layout).toBe('NHWC');
   expect(fourier.memory.maximumScratchBytes).toBe(268_435_456);
-  expect(() => planFourierNeuralOperator('fourier-neural-operator', {
-    grid: COMPOSITION_GRID,
-    inputChannelCount: 1,
-    hiddenChannelCount: 1,
-    outputChannelCount: 1,
-    layers: [{modeCountX: 1, modeCountY: 1, activation: 'identity'}]
-  })).toThrow(/^fourier-neural-operator grid.width must be a power of two in \[2, 2048\]/);
+  expect(() =>
+    planFourierNeuralOperator('fourier-neural-operator', {
+      grid: COMPOSITION_GRID,
+      inputChannelCount: 1,
+      hiddenChannelCount: 1,
+      outputChannelCount: 1,
+      layers: [{modeCountX: 1, modeCountY: 1, activation: 'identity'}]
+    })
+  ).toThrow(/^fourier-neural-operator grid.width must be a power of two in \[2, 2048\]/);
 });
 
 it('derives two planar bands from hand-checkable feature order and calibration', () => {
   expect(evaluateCompositionOnCPU(COMPOSITION_RED, COMPOSITION_NEAR_INFRARED)).toEqual([
-    7, 0, 14, 7, 12, 23,
-    2.5, 9.5, 9.5, 16.5, 19.5, 20.5
+    7, 0, 14, 7, 12, 23, 2.5, 9.5, 9.5, 16.5, 19.5, 20.5
   ]);
 });

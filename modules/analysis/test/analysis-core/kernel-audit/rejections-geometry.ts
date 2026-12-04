@@ -7,6 +7,14 @@ import type {KernelAuditRejection} from './kernel-audit-rejection-type';
 /** Expected declaration refusals of the geometry cases, one step above each documented maximum. */
 export const GEOMETRY_REJECTIONS: readonly KernelAuditRejection[] = [
   {
+    exportName: 'addLocalFrameRecipe',
+    name: 'inverse rectangle beyond the nearby pole radius',
+    phase: 'declaration',
+    kind: 'binding',
+    limit: 90,
+    rejects: /^Error: local-frame-recipe planarBounds corner radius must be at most .*nearer pole/
+  },
+  {
     exportName: 'GPUAdaptiveS2PredicateFilter',
     name: 'crossing row count above the maximum',
     kind: 'binding',
@@ -64,6 +72,37 @@ export const GEOMETRY_REJECTIONS: readonly KernelAuditRejection[] = [
     rejects: /^Error: feature-displacement maximumIterations must be an integer in \[0, 256\]$/
   },
   {
+    exportName: 'GPUFootprintRegularization',
+    name: 'position capacity above the maximum',
+    kind: 'binding',
+    limit: 1310720,
+    rejects:
+      /^Error: footprint-regularization input\.positions length must be an integer in \[0, 1310720\]$/
+  },
+  {
+    exportName: 'GPUFootprintRegularization',
+    name: 'ring offsets above the maximum',
+    kind: 'binding',
+    limit: 262145,
+    rejects:
+      /^Error: footprint-regularization input\.ringOffsets length must be an integer in \[1, 262145\]$/
+  },
+  {
+    exportName: 'GPUFootprintRegularization',
+    name: 'polygon offsets above the maximum',
+    kind: 'binding',
+    limit: 262145,
+    rejects:
+      /^Error: footprint-regularization input\.polygonOffsets length must be an integer in \[1, 262145\]$/
+  },
+  {
+    exportName: 'GPUFootprintRegularization',
+    name: 'parameter view shorter than three words',
+    kind: 'binding',
+    limit: 3,
+    rejects: /^Error: footprint-regularization parameters must have 3 rows$/
+  },
+  {
     exportName: 'GPUPredictionReconciliation',
     name: 'live prediction count above one row',
     kind: 'binding',
@@ -94,6 +133,28 @@ export const GEOMETRY_REJECTIONS: readonly KernelAuditRejection[] = [
     rejects: /^Error: GPUPredictionReconciliation storage bindings per pass must be at most 7$/
   },
   {
+    exportName: 'GPUObjectAgreement',
+    name: 'prediction capacity above the maximum',
+    kind: 'binding',
+    limit: 16384,
+    rejects:
+      /^Error: object-agreement reconciliation\.prediction\.matchRows\.length must be an integer in \[0, 16384\]$/
+  },
+  {
+    exportName: 'GPUObjectAgreement',
+    name: 'threshold view above one row',
+    kind: 'binding',
+    limit: 1,
+    rejects: /^Error: object-agreement parameters must have 1 rows$/
+  },
+  {
+    exportName: 'GPUBinaryExtentAgreement',
+    name: 'event class index above one',
+    kind: 'binding',
+    limit: 1,
+    rejects: /^Error: binary-extent-agreement positiveClassIndex must be an integer in \[0, 1\]$/
+  },
+  {
     exportName: 'GPUWindingNumber',
     name: 'triangle count above the maximum',
     kind: 'binding',
@@ -113,6 +174,64 @@ export const GEOMETRY_REJECTIONS: readonly KernelAuditRejection[] = [
     kind: 'dispatch',
     limit: 256,
     rejects: /^Error: winding-number maximumIterations must be an integer in \[0, 256\]$/
+  },
+  {
+    exportName: 'GPUMeshSimplification',
+    name: 'input vertex capacity above the maximum',
+    kind: 'binding',
+    limit: 131072,
+    rejects:
+      /^Error: mesh-simplification input\.positions\.length must be an integer in \[0, 131072\]$/
+  },
+  {
+    exportName: 'GPUMeshSampling',
+    name: 'vertex capacity above the maximum',
+    kind: 'binding',
+    limit: 8388608,
+    rejects: /^Error: mesh-sampling mesh\.positions\.length must be an integer in \[0, 8388608\]$/
+  },
+  {
+    exportName: 'GPUMeshSampling',
+    name: 'triangle capacity above the maximum',
+    kind: 'binding',
+    limit: 8388608,
+    rejects: /^Error: mesh-sampling mesh\.triangles\.length must be an integer in \[0, 8388608\]$/
+  },
+  {
+    exportName: 'GPUMeshSampling',
+    name: 'output capacity above the maximum',
+    kind: 'binding',
+    limit: 8388608,
+    rejects: /^Error: mesh-sampling output\.ids\.length must be an integer in \[0, 8388608\]$/
+  },
+  {
+    exportName: 'GPUMeshSampling',
+    name: 'sample count above the maximum',
+    kind: 'dispatch',
+    limit: 8388608,
+    rejects: /^Error: mesh-sampling sampleCount must be an integer in \[0, 8388608\]$/
+  },
+  {
+    exportName: 'GPUMeshSampling',
+    name: 'overlapping aligned count bindings',
+    kind: 'binding',
+    limit: 'aligned binding byte ranges must not overlap',
+    rejects:
+      /^Error: mesh-sampling output\.status\.count chunk 0 and output\.status\.requiredCount chunk 0 aligned binding byte ranges must not overlap$/
+  },
+  {
+    exportName: 'GPUMeshMeasures',
+    name: 'position capacity above the maximum',
+    kind: 'binding',
+    limit: 8388608,
+    rejects: /^Error: mesh-measures mesh\.positions\.length must be an integer in \[0, 8388608\]$/
+  },
+  {
+    exportName: 'GPUMeshMeasures',
+    name: 'triangle capacity above the maximum',
+    kind: 'binding',
+    limit: 1048576,
+    rejects: /^Error: mesh-measures mesh\.triangles\.length must be an integer in \[0, 1048576\]$/
   },
   {
     exportName: 'GPUProbabilisticGeometry',

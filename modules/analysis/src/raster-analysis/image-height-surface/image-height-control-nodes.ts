@@ -52,7 +52,10 @@ const REDUCTION_WORKGROUP_SIZE = 256;
 
 type GroundControlPlan = Required<GPUImageHeightSurfaceGroundControlProps>;
 
-export function estimateHeightControlNodeCount(controls: GroundControlPlan, pixelCount: number): number {
+export function estimateHeightControlNodeCount(
+  controls: GroundControlPlan,
+  pixelCount: number
+): number {
   const tileCount = controls.tileColumns * controls.tileRows;
   // Published packed GPUReduction uses one node per level and one final output copy.
   const reductionNodes = (length: number): number => {
@@ -65,7 +68,11 @@ export function estimateHeightControlNodeCount(controls: GroundControlPlan, pixe
   };
   // Includes preparation, both selection ranks, scoring, seed fit and refit.
   const discoveryNodes = 11;
-  return discoveryNodes + reductionNodes(pixelCount) + reductionNodes(getHeightControlHypothesisCount(tileCount));
+  return (
+    discoveryNodes +
+    reductionNodes(pixelCount) +
+    reductionNodes(getHeightControlHypothesisCount(tileCount))
+  );
 }
 
 export function preflightHeightControlScratch<Parameters>(
@@ -87,7 +94,8 @@ export function preflightHeightControlScratch<Parameters>(
     'ground control pixel records': pixelCount * HEIGHT_CONTROL_PIXEL_WORD_COUNT * wordBytes,
     'ground control unresolved rays': pixelCount * wordBytes,
     'ground control tile selection': tileCount * HEIGHT_CONTROL_CANDIDATES_PER_TILE * 2 * wordBytes,
-    'ground control tile records': tileCount * HEIGHT_CONTROL_CANDIDATES_PER_TILE * HEIGHT_CONTROL_TILE_WORD_COUNT * wordBytes,
+    'ground control tile records':
+      tileCount * HEIGHT_CONTROL_CANDIDATES_PER_TILE * HEIGHT_CONTROL_TILE_WORD_COUNT * wordBytes,
     'ground control hypotheses': getHeightControlHypothesisCount(tileCount) * wordBytes,
     'ground control seed fit': HEIGHT_SURFACE_CALIBRATION_WORD_COUNT * wordBytes
   };
@@ -132,10 +140,25 @@ export function createHeightControlNodes<Parameters>(
   const hypothesisCount = getHeightControlHypothesisCount(tileCount);
   const pixelControls = createTransientView(graph, `${id}-pixel-records`, 'uint32x3', pixelCount);
   const unresolvedRays = createTransientView(graph, `${id}-unresolved-rays`, 'uint32', pixelCount);
-  const tileSelection = createTransientView(graph, `${id}-tile-selection`, 'uint32', candidateCount * 2);
+  const tileSelection = createTransientView(
+    graph,
+    `${id}-tile-selection`,
+    'uint32',
+    candidateCount * 2
+  );
   const tileControls = createTransientView(graph, `${id}-tile-records`, 'uint32x4', candidateCount);
-  const seedFit = createTransientView(graph, `${id}-seed-fit`, 'float32', HEIGHT_SURFACE_CALIBRATION_WORD_COUNT);
-  const winningKeys = createTransientView(graph, `${id}-hypothesis-keys`, 'uint32', hypothesisCount);
+  const seedFit = createTransientView(
+    graph,
+    `${id}-seed-fit`,
+    'float32',
+    HEIGHT_SURFACE_CALIBRATION_WORD_COUNT
+  );
+  const winningKeys = createTransientView(
+    graph,
+    `${id}-hypothesis-keys`,
+    'uint32',
+    hypothesisCount
+  );
   const bestHypothesis = createTransientView(graph, `${id}-best-hypothesis`, 'uint32', 1);
   const tileWGSL = getHeightControlTileWGSL(width, height, tileColumns, tileRows);
   const hypothesisWGSL = getHeightControlHypothesisWGSL(tileCount);

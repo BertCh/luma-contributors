@@ -256,7 +256,10 @@ export type GPUSplatSelectionProps = {
 /**
  * Selects valid Gaussian splats that pass the input mask and every enabled criterion. In box
  * space, centre mode tests abs(Rᵀ(p − c)) ≤ halfSizes componentwise. A sphere tests length(p − c)
- * ≤ radius. Extent mode uses a circumscribing sphere of radius supportSigma × max(scale): test
+ * ≤ radius. In centre mode, a sphere with a packed float32 radius of zero requires exact equality
+ * of all three represented centre coordinates, including subnormals. Both signs of zero compare
+ * equal. Exactness applies after float32 packing. Even adjacent subnormal words are distinct.
+ * Extent mode uses a circumscribing sphere of radius supportSigma × max(scale): test
  * its radius against the nearest point of the box, or add it to the sphere radius for a
  * centre-distance test. The latter mode conservatively keeps some ellipsoids that miss a region.
  * Range endpoints and spatial boundaries are inclusive. Empty class lists exclude no classes
@@ -266,6 +269,10 @@ export type GPUSplatSelectionProps = {
  * presence and class mode/capacity, regionMode, spatialContext, view identities and shapes,
  * and output. No chunked columns, geographic coordinates or footprint polygon test. The
  * calculations use float32 in a local Cartesian scene frame.
+ *
+ * A positive-radius sphere can keep a centre just outside its boundary. For radius 5 about
+ * the origin, (3, 4, 2^-26) can compare equal to the boundary when the smallest squared
+ * displacement rounds away in the sum of minor-axis squares.
  *
  * Invalid and masked rows have zero output mask. status.keptCount counts ones in the full-length
  * output mask. status.invalidCount counts unmasked invalid input rows. Both are rewritten
@@ -401,6 +408,7 @@ export class GPUSplatSelection implements GPUCommandNodeProducer {
       );
     }
     const usesPosition = Boolean(criteria.box || criteria.sphere);
+    const usesExactSphereCenter = Boolean(criteria.sphere && !extent);
     const usesScale = Boolean(criteria.largestScaleRange || (extent && usesPosition));
     const usesParameters = usesPosition || usesScale || criteria.opacityRange || criteria.classes;
     const semanticIds = criteria.classes ? scene.semanticIds : undefined;
@@ -423,6 +431,23 @@ export class GPUSplatSelection implements GPUCommandNodeProducer {
       'reduce scene.positions.length'
     );
     const invalidRows = createTransientView(graph, `${this.id}-invalid-rows`, 'uint32', rowCount);
+    const sphereDistanceTest = `let sphereDelta = getSelectionDisplacement(position, readParameterVector(10u));
+let sphereRadius = readParameter(13u) * sphereDelta.w;
+let sphereSupport = getSelectionSupport(supportSigma, supportScale, sphereDelta.w);
+if (!isWithinSelectionRadius(sphereDelta.xyz, sphereRadius, sphereSupport)) { return; }`;
+    const sphereTest = extent
+      ? sphereDistanceTest
+      : `// Subtraction can flush a nonzero subnormal displacement. Read the stored words.
+if ((parameters[parametersOffset + 13u] & 0x7fffffffu) == 0u) {
+  let sphereCenterWords = vec3u(parameters[parametersOffset + 10u], parameters[parametersOffset + 11u], parameters[parametersOffset + 12u]);
+  let zero = vec3u(0u);
+  let magnitudeMask = vec3u(0x7fffffffu);
+  let canonicalPosition = select(positionWords, zero, (positionWords & magnitudeMask) == zero);
+  let canonicalCenter = select(sphereCenterWords, zero, (sphereCenterWords & magnitudeMask) == zero);
+  if (!all(canonicalPosition == canonicalCenter)) { return; }
+} else {
+${sphereDistanceTest}
+}`;
     return [
       createSplatTransformValidityNode(graph, this.id, operation, scene, invalidRows),
       createWGSLKernelNode(graph, {
@@ -437,7 +462,14 @@ export class GPUSplatSelection implements GPUCommandNodeProducer {
             ? [{name: 'parameters', view: parameters, type: 'u32', access: 'read'} as const]
             : []),
           ...(usesPosition
-            ? [{name: 'positions', view: scene.positions, type: 'f32', access: 'read'} as const]
+            ? [
+                {
+                  name: 'positions',
+                  view: scene.positions,
+                  type: usesExactSphereCenter ? 'u32' : 'f32',
+                  access: 'read'
+                } as const
+              ]
             : []),
           ...(usesScale
             ? [{name: 'scales', view: scene.scales, type: 'f32', access: 'read'} as const]
@@ -526,9 +558,14 @@ if (opacity < readParameter(14u) || opacity > readParameter(15u)) { return; }`
     : ''
 }
 ${
-  usesPosition
+  criteria.box || criteria.sphere
     ? `let positionIndex = positionsOffset + 3u * index;
-let position = vec3f(positions[positionIndex], positions[positionIndex + 1u], positions[positionIndex + 2u]);
+${
+  criteria.sphere && !extent
+    ? `let positionWords = vec3u(positions[positionIndex], positions[positionIndex + 1u], positions[positionIndex + 2u]);
+let position = bitcast<vec3f>(positionWords);`
+    : `let position = vec3f(positions[positionIndex], positions[positionIndex + 1u], positions[positionIndex + 2u]);`
+}
 ${
   extent
     ? `let supportSigma = readParameter(${SUPPORT_SIGMA_OFFSET}u);
@@ -544,14 +581,7 @@ let boxSupport = getSelectionSupport(supportSigma, supportScale, boxDelta.w);
 if (!isWithinSelectionRadius(max(boxExcess, vec3f(0.0)), 0.0, boxSupport)) { return; }`
     : ''
 }
-${
-  criteria.sphere
-    ? `let sphereDelta = getSelectionDisplacement(position, readParameterVector(10u));
-let sphereRadius = readParameter(13u) * sphereDelta.w;
-let sphereSupport = getSelectionSupport(supportSigma, supportScale, sphereDelta.w);
-if (!isWithinSelectionRadius(sphereDelta.xyz, sphereRadius, sphereSupport)) { return; }`
-    : ''
-}
+${criteria.sphere ? sphereTest : ''}
 `
     : ''
 }

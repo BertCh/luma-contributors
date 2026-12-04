@@ -50,7 +50,10 @@ export type GPUVoronoiPolygonOutput = {
    * Each offset table repeats its live terminal through its allocated tail. Unused capacity
    * therefore describes empty ranges when the full views are passed to a geometry consumer.
    */
-  geometry: Pick<GPUPolygonGeometryPort, 'kind' | 'featureOffsets' | 'polygonOffsets' | 'ringOffsets'> & {
+  geometry: Pick<
+    GPUPolygonGeometryPort,
+    'kind' | 'featureOffsets' | 'polygonOffsets' | 'ringOffsets'
+  > & {
     positions: GraphDataView<'float32x2'>;
   };
   /** Input row that owns the cell. Exact duplicates use the lowest input row. Unused slots are 0xffffffff. */
@@ -159,7 +162,11 @@ export function validateVoronoiPolygonOutput(
     0,
     VORONOI_POLYGON_MAXIMUM_OUTPUT_VERTEX_COUNT
   );
-  validateSinglePackedView(sourceFeatureRows, ['uint32'], `${id} output.polygons.sourceFeatureRows`);
+  validateSinglePackedView(
+    sourceFeatureRows,
+    ['uint32'],
+    `${id} output.polygons.sourceFeatureRows`
+  );
   const featureCapacity = sourceFeatureRows.length;
   validateCapacity(id, 'output.polygons.sourceFeatureRows rows', featureCapacity, 0, 0xfffffffe);
   for (const field of ['featureOffsets', 'polygonOffsets', 'ringOffsets'] as const) {
@@ -182,7 +189,9 @@ export function validateVoronoiPolygonOutput(
     validateSinglePackedView(view, ['uint32'], `${id} ${path}`);
     validateRequirement(id, view.length === 1, `${path} must contain one uint32 row`);
   }
-  validateDisjointWritableViews(id, getVoronoiPolygonOutputViews(output), {separateDispatches: true});
+  validateDisjointWritableViews(id, getVoronoiPolygonOutputViews(output), {
+    separateDispatches: true
+  });
   if (siteCount > 0 && featureCapacity > 0 && geometry.positions.length > 0) {
     validateDisjointWritableViews(id, {
       'output.polygons.geometry.positions': geometry.positions,

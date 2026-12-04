@@ -59,8 +59,20 @@ export function makeTransitFeed(): NetworkTransitFeedProps {
       {serviceId: 'sunday-only', date: '20260308', exceptionType: 1}
     ],
     frequencies: [
-      {tripId: 'shuttle', startTime: '01:00:50', endTime: '01:00:51', headwaySeconds: 10, exactTimes: 1},
-      {tripId: 'shuttle', startTime: '01:00:20', endTime: '01:00:39', headwaySeconds: 10, exactTimes: 1}
+      {
+        tripId: 'shuttle',
+        startTime: '01:00:50',
+        endTime: '01:00:51',
+        headwaySeconds: 10,
+        exactTimes: 1
+      },
+      {
+        tripId: 'shuttle',
+        startTime: '01:00:20',
+        endTime: '01:00:39',
+        headwaySeconds: 10,
+        exactTimes: 1
+      }
     ]
   };
 }
@@ -85,13 +97,20 @@ export function makeHandTimetable(): NetworkTransitFeedResult {
     stateVertices: Uint32Array.of(0, 1, 2, 3, 4),
     transitions: Uint32Array.of(0, 1, 0, 1, 0, 1, 1, 2, 2, 3, 2, 3, 2, 3),
     costs: Float32Array.of(
-      86_400, 86_430, // Saturday local at 24:00:00.
-      86_405, 86_410, // Saturday express overtakes it.
-      86_407, 86_410, // A second express arrives at the same time.
-      86_410, 86_420, // Sunday bridge is 82_800 + 3_610 to 82_800 + 3_620.
-      86_420, 86_424, // Sunday shuttle duration is 6:01:04 - 6:01:00 = 4 seconds.
-      86_430, 86_434, // A 10-second headway strictly below the 86_439 window end.
-      86_450, 86_454 // Start of a separate window.
+      86_400,
+      86_430, // Saturday local at 24:00:00.
+      86_405,
+      86_410, // Saturday express overtakes it.
+      86_407,
+      86_410, // A second express arrives at the same time.
+      86_410,
+      86_420, // Sunday bridge is 82_800 + 3_610 to 82_800 + 3_620.
+      86_420,
+      86_424, // Sunday shuttle duration is 6:01:04 - 6:01:00 = 4 seconds.
+      86_430,
+      86_434, // A 10-second headway strictly below the 86_439 window end.
+      86_450,
+      86_454 // Start of a separate window.
     ),
     schedule: {
       kind: 'transit-timetable',

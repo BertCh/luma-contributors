@@ -10,9 +10,8 @@ export const RANGE_BLOCKS = Uint32Array.of(99, 99, 7, MISSING_RANGE_FOLD);
 export const RANGE_PREDICTIONS = Float32Array.of(-7, 0, -8, 0, 16, 0, 17, 0);
 export const TIED_PREDICTIONS = Float32Array.of(2, 0, 7, 0, 10, 0, 11, 0);
 export const RANGE_SEARCH = {minimumRange: 1, maximumRange: 16, rangeTolerance: 4};
-export const KS_BOUNDARY_POSITIONS = Float32Array.from(
-  {length: 38},
-  (_, index) => (index % 2 === 0 ? index / 2 : 0)
+export const KS_BOUNDARY_POSITIONS = Float32Array.from({length: 38}, (_, index) =>
+  index % 2 === 0 ? index / 2 : 0
 );
 export const KS_BOUNDARY_PREDICTIONS = Float32Array.of(20, 0);
 export const KS_BOUNDARY_SEARCH = {minimumRange: 100, maximumRange: 100};
@@ -141,13 +140,21 @@ export function getReferenceRangeObjective(
   predictions: Float32Array,
   folds: ArrayLike<number>
 ): number {
-  const sampleDistances = nearestDistances(positions, positions, (row, other) => folds[row] !== folds[other]);
+  const sampleDistances = nearestDistances(
+    positions,
+    positions,
+    (row, other) => folds[row] !== folds[other]
+  );
   const predictionDistances = nearestDistances(predictions, positions, () => true);
-  const cuts = [...new Set([...sampleDistances, ...predictionDistances])].sort((first, second) => first - second);
+  const cuts = [...new Set([...sampleDistances, ...predictionDistances])].sort(
+    (first, second) => first - second
+  );
   return cuts.slice(1).reduce((objective, upper, index) => {
     const lower = cuts[index];
-    const sampleCDF = sampleDistances.filter(value => value <= lower).length / sampleDistances.length;
-    const predictionCDF = predictionDistances.filter(value => value <= lower).length / predictionDistances.length;
+    const sampleCDF =
+      sampleDistances.filter(value => value <= lower).length / sampleDistances.length;
+    const predictionCDF =
+      predictionDistances.filter(value => value <= lower).length / predictionDistances.length;
     return objective + (upper - lower) * Math.abs(sampleCDF - predictionCDF);
   }, 0);
 }
@@ -161,9 +168,10 @@ export function getReferenceRangeKS(positions: Float32Array, predictions: Float3
   const numerator = (first: number[], second: number[]) =>
     Math.max(
       0,
-      ...cutPoints.map(cut =>
-        first.filter(value => value <= cut).length * second.length -
-        second.filter(value => value <= cut).length * first.length
+      ...cutPoints.map(
+        cut =>
+          first.filter(value => value <= cut).length * second.length -
+          second.filter(value => value <= cut).length * first.length
       )
     );
   const observed = numerator(leaveOneOut, predictionDistances);
@@ -176,7 +184,10 @@ export function getReferenceRangeKS(positions: Float32Array, predictions: Float3
     if (numerator(first, second) >= observed) crossings++;
     labelings++;
   }
-  return [observed / (leaveOneOut.length * predictionDistances.length), crossings / labelings] as const;
+  return [
+    observed / (leaveOneOut.length * predictionDistances.length),
+    crossings / labelings
+  ] as const;
 }
 
 export function getReferenceRangeMasks(
@@ -192,9 +203,11 @@ export function getReferenceRangeMasks(
   const status: number[] = [];
   for (let fold = 0; fold < 2; fold++) {
     const heldOut = rows.filter(row => folds[row] === fold);
-    const retained = rows.filter(row =>
-      folds[row] < 2 && folds[row] !== fold &&
-      heldOut.every(other => distance(positions, row, positions, other) > bufferDistance)
+    const retained = rows.filter(
+      row =>
+        folds[row] < 2 &&
+        folds[row] !== fold &&
+        heldOut.every(other => distance(positions, row, positions, other) > bufferDistance)
     );
     testing.push(...rows.map(row => Number(heldOut.includes(row))));
     training.push(...rows.map(row => Number(retained.includes(row))));

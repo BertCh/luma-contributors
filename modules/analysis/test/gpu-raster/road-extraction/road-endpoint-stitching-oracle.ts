@@ -38,18 +38,39 @@ const risingStep = Math.hypot(1.5, 2.75);
 const fallingStep = Math.hypot(2.5, -3.25);
 
 export const roadSeamScenes = [
-  'crossing', 'junction', 'interior-t-junction', 'elbow', 'overpass', 'coincident-grades'
+  'crossing',
+  'junction',
+  'interior-t-junction',
+  'elbow',
+  'overpass',
+  'coincident-grades'
 ] as const;
 
-export function makeRoadSeamScene(kind: typeof roadSeamScenes[number]) {
-  const horizontal = {grade: 0, cells: Array.from({length: 10}, (_, index): Cell => [index + 1, 5])};
+export function makeRoadSeamScene(kind: (typeof roadSeamScenes)[number]) {
+  const horizontal = {
+    grade: 0,
+    cells: Array.from({length: 10}, (_, index): Cell => [index + 1, 5])
+  };
   const vertical = {grade: 7, cells: Array.from({length: 9}, (_, index): Cell => [6, index + 1])};
   const junction: Layer = {
     grade: 0,
-    cells: [[1, 5], [2, 5], [3, 5], [4, 5], [5, 5], [6, 4], [7, 3], [8, 2], [6, 6], [7, 7], [8, 8]]
+    cells: [
+      [1, 5],
+      [2, 5],
+      [3, 5],
+      [4, 5],
+      [5, 5],
+      [6, 4],
+      [7, 3],
+      [8, 2],
+      [6, 6],
+      [7, 7],
+      [8, 8]
+    ]
   };
   const horizontalTerminals: Terminal[] = [
-    {grade: 0, cell: [1, 5]}, {grade: 0, cell: [10, 5]}
+    {grade: 0, cell: [1, 5]},
+    {grade: 0, cell: [10, 5]}
   ];
   const coincident = [
     {grade: 0, cells: horizontal.cells.slice(0, 9)},
@@ -78,9 +99,13 @@ export function makeRoadSeamScene(kind: typeof roadSeamScenes[number]) {
     'coincident-grades': coincident
   };
   const layers = sceneLayers[kind];
-  const tileBounds = kind === 'overpass'
-    ? [[leftBounds, rightBounds], [topBounds, bottomBounds]]
-    : layers.map(() => [leftBounds, rightBounds]);
+  const tileBounds =
+    kind === 'overpass'
+      ? [
+          [leftBounds, rightBounds],
+          [topBounds, bottomBounds]
+        ]
+      : layers.map(() => [leftBounds, rightBounds]);
   const tiles = layers.flatMap((layer, index) =>
     tileBounds[index].map(bounds => ({layer, bounds}))
   );
@@ -90,10 +115,14 @@ export function makeRoadSeamScene(kind: typeof roadSeamScenes[number]) {
       const north = 3 * risingStep;
       const south = 3 * fallingStep;
       return {
-        grid: stitchingGrid, layers, tiles,
+        grid: stitchingGrid,
+        layers,
+        tiles,
         terminals: [
-          {grade: 0, cell: [1, 5]}, {grade: 0, cell: [5, 5]},
-          {grade: 0, cell: [8, 2]}, {grade: 0, cell: [8, 8]}
+          {grade: 0, cell: [1, 5]},
+          {grade: 0, cell: [5, 5]},
+          {grade: 0, cell: [8, 2]},
+          {grade: 0, cell: [8, 8]}
         ] satisfies Terminal[],
         distances: [
           [0, west, west + north, west + south],
@@ -106,25 +135,47 @@ export function makeRoadSeamScene(kind: typeof roadSeamScenes[number]) {
     }
     case 'interior-t-junction':
       return {
-        grid: unitStitchingGrid, layers, tiles,
+        grid: unitStitchingGrid,
+        layers,
+        tiles,
         terminals: [
-          {grade: 0, cell: [5, 1]}, {grade: 0, cell: [5, 9]}, {grade: 0, cell: [10, 5]}
+          {grade: 0, cell: [5, 1]},
+          {grade: 0, cell: [5, 9]},
+          {grade: 0, cell: [10, 5]}
         ] satisfies Terminal[],
-        distances: [[0, 6, 7], [6, 0, 7], [7, 7, 0]],
+        distances: [
+          [0, 6, 7],
+          [6, 0, 7],
+          [7, 7, 0]
+        ],
         directedCount: 6
       };
     case 'elbow':
       return {
-        grid: unitStitchingGrid, layers, tiles,
-        terminals: [{grade: 0, cell: [1, 4]}, {grade: 0, cell: [6, 8]}] satisfies Terminal[],
-        distances: [[0, 7], [7, 0]],
+        grid: unitStitchingGrid,
+        layers,
+        tiles,
+        terminals: [
+          {grade: 0, cell: [1, 4]},
+          {grade: 0, cell: [6, 8]}
+        ] satisfies Terminal[],
+        distances: [
+          [0, 7],
+          [7, 0]
+        ],
         // Two branches and the self-edge through the outside degree-two corner cell.
         directedCount: 5
       };
     case 'overpass':
       return {
-        grid: stitchingGrid, layers, tiles,
-        terminals: [...horizontalTerminals, {grade: 7, cell: [6, 1]}, {grade: 7, cell: [6, 9]}] satisfies Terminal[],
+        grid: stitchingGrid,
+        layers,
+        tiles,
+        terminals: [
+          ...horizontalTerminals,
+          {grade: 7, cell: [6, 1]},
+          {grade: 7, cell: [6, 9]}
+        ] satisfies Terminal[],
         distances: [
           [0, 9 * horizontalStep, Infinity, Infinity],
           [9 * horizontalStep, 0, Infinity, Infinity],
@@ -135,21 +186,33 @@ export function makeRoadSeamScene(kind: typeof roadSeamScenes[number]) {
       };
     case 'coincident-grades':
       return {
-        grid: unitStitchingGrid, layers, tiles,
+        grid: unitStitchingGrid,
+        layers,
+        tiles,
         terminals: [
-          {grade: 0, cell: [1, 5]}, {grade: 0, cell: [9, 5]},
-          {grade: 7, cell: [2, 5]}, {grade: 7, cell: [10, 5]}
+          {grade: 0, cell: [1, 5]},
+          {grade: 0, cell: [9, 5]},
+          {grade: 7, cell: [2, 5]},
+          {grade: 7, cell: [10, 5]}
         ] satisfies Terminal[],
         distances: [
-          [0, 8, Infinity, Infinity], [8, 0, Infinity, Infinity],
-          [Infinity, Infinity, 0, 8], [Infinity, Infinity, 8, 0]
+          [0, 8, Infinity, Infinity],
+          [8, 0, Infinity, Infinity],
+          [Infinity, Infinity, 0, 8],
+          [Infinity, Infinity, 8, 0]
         ],
         directedCount: 4
       };
     default:
       return {
-        grid: stitchingGrid, layers, tiles, terminals: horizontalTerminals,
-        distances: [[0, 9 * horizontalStep], [9 * horizontalStep, 0]],
+        grid: stitchingGrid,
+        layers,
+        tiles,
+        terminals: horizontalTerminals,
+        distances: [
+          [0, 9 * horizontalStep],
+          [9 * horizontalStep, 0]
+        ],
         directedCount: 2
       };
   }
@@ -158,8 +221,10 @@ export function makeRoadSeamScene(kind: typeof roadSeamScenes[number]) {
 export function getRoadSeamCellCentre([column, row]: Cell, grid = stitchingGrid): Cell {
   const shift = grid.pixelInterpretation === 'area' ? 0.5 : 0;
   const [columnX, rowX, originX, columnY, rowY, originY] = grid.affine;
-  return [originX + columnX * (column + shift) + rowX * (row + shift),
-    originY + columnY * (column + shift) + rowY * (row + shift)];
+  return [
+    originX + columnX * (column + shift) + rowX * (row + shift),
+    originY + columnY * (column + shift) + rowY * (row + shift)
+  ];
 }
 
 export function makeRoadSeamMask(
@@ -172,12 +237,23 @@ export function makeRoadSeamMask(
     ...globalGrid,
     width: maximumColumn - minimumColumn,
     height: maximumRow - minimumRow,
-    affine: [columnX, rowX, originX + columnX * minimumColumn + rowX * minimumRow,
-      columnY, rowY, originY + columnY * minimumColumn + rowY * minimumRow]
+    affine: [
+      columnX,
+      rowX,
+      originX + columnX * minimumColumn + rowX * minimumRow,
+      columnY,
+      rowY,
+      originY + columnY * minimumColumn + rowY * minimumRow
+    ]
   };
   const probabilities = new Float32Array(grid.width * grid.height);
   for (const [column, row] of cells) {
-    if (column >= minimumColumn && column < maximumColumn && row >= minimumRow && row < maximumRow) {
+    if (
+      column >= minimumColumn &&
+      column < maximumColumn &&
+      row >= minimumRow &&
+      row < maximumRow
+    ) {
       probabilities[(row - minimumRow) * grid.width + column - minimumColumn] = 1;
     }
   }
@@ -203,7 +279,7 @@ export function findRoadSeamNode(network: RoadSeamCSR, cell: Cell, grid = stitch
 /** Floyd–Warshall over directed edges, independent of seam enumeration and GPU CSR generation. */
 export function getDirectedRoadDistances({offsets, neighbors, weights, nodeCount}: RoadSeamCSR) {
   const costs = Array.from({length: nodeCount}, (_, row) =>
-    Array.from({length: nodeCount}, (_, column) => row === column ? 0 : Infinity)
+    Array.from({length: nodeCount}, (_, column) => (row === column ? 0 : Infinity))
   );
   for (let row = 0; row < nodeCount; row++) {
     for (let index = offsets[row]; index < offsets[row + 1]; index++) {
@@ -214,7 +290,10 @@ export function getDirectedRoadDistances({offsets, neighbors, weights, nodeCount
   for (let middle = 0; middle < nodeCount; middle++) {
     for (let row = 0; row < nodeCount; row++) {
       for (let column = 0; column < nodeCount; column++) {
-        costs[row][column] = Math.min(costs[row][column], costs[row][middle] + costs[middle][column]);
+        costs[row][column] = Math.min(
+          costs[row][column],
+          costs[row][middle] + costs[middle][column]
+        );
       }
     }
   }
@@ -248,7 +327,9 @@ export function traceMonolithicRoadsOnCPU(
     if (!layer) throw new Error(`Missing monolithic grade ${grade}`);
     return {layer, node: findRoadSeamNode(layer.network, cell, globalGrid)};
   });
-  return endpoints.map(first => endpoints.map(second =>
-    first.layer === second.layer ? first.layer.costs[first.node][second.node] : Infinity
-  ));
+  return endpoints.map(first =>
+    endpoints.map(second =>
+      first.layer === second.layer ? first.layer.costs[first.node][second.node] : Infinity
+    )
+  );
 }

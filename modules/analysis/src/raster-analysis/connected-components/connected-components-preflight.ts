@@ -30,13 +30,18 @@ export function preflightRasterConnectedComponents<Parameters>(
   const cellCount = width * height;
   const wordBytes = Uint32Array.BYTES_PER_ELEMENT;
   validateGraphViewsBelongToGraph(id, graph, views);
-  validateRasterStorageBindings(graph, id, views.filter(view => view && view.length > 0), {
-    'raster cell plane': cellCount * wordBytes,
-    'component adjacency offsets': (cellCount + 1) * wordBytes,
-    'component adjacency neighbors': cellCount * (connectivity === 8 ? 4 : 2) * wordBytes,
-    'iteration dispatch gate': 24,
-    'value segment offsets': valueCapacity > 0 ? (valueCapacity + 1) * wordBytes : 0
-  });
+  validateRasterStorageBindings(
+    graph,
+    id,
+    views.filter(view => view && view.length > 0),
+    {
+      'raster cell plane': cellCount * wordBytes,
+      'component adjacency offsets': (cellCount + 1) * wordBytes,
+      'component adjacency neighbors': cellCount * (connectivity === 8 ? 4 : 2) * wordBytes,
+      'iteration dispatch gate': 24,
+      'value segment offsets': valueCapacity > 0 ? (valueCapacity + 1) * wordBytes : 0
+    }
+  );
 
   const {limits} = graph.device;
   validateRequirement(id, graph.device.type === 'webgpu', 'device must support WebGPU');

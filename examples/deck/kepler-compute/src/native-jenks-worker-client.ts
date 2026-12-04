@@ -64,7 +64,8 @@ export async function computeJenksBreaksInWorker(
             : new Worker(new URL('./native-jenks.worker.ts', import.meta.url), {type: 'module'});
         worker.onmessage = event => resolve(event.data as NativeJenksWorkerResponse);
         worker.onerror = event => reject(new Error(event.message || 'Jenks worker failed'));
-        worker.onmessageerror = () => reject(new Error('Jenks worker response could not be decoded'));
+        worker.onmessageerror = () =>
+          reject(new Error('Jenks worker response could not be decoded'));
         worker.postMessage(workerRequest, [ownedValues.buffer]);
         return;
       }

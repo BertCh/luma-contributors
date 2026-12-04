@@ -185,7 +185,6 @@ function watchDeclarations(graph: GPUCommandGraph) {
     vi.spyOn(graph, 'createTransientBuffer'),
     vi.spyOn(graph, 'createDataView'),
     vi.spyOn(graph, 'importBuffer'),
-    vi.spyOn(graph, 'getUniqueResourceId'),
     vi.spyOn(graph, 'add'),
     vi.spyOn(kernelNodes, 'createWGSLKernelNode')
   ];

@@ -4,6 +4,44 @@ import type {GPUAnalysisFormContract} from '../spatial-analysis-ontology';
 /** Source invocation contracts. Unknown is undisclosed, never proof that options/limits are absent.
  * Expressions are scoped to their source declarations and are not executable admission plans. */
 export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormContract>> = {
+  '@luma-contributors/analysis/gpu-terrain:addUrbanSurfaceRecipe': {
+    signature:
+      'addUrbanSurfaceRecipe<Parameters>(graph: GPUCommandGraph<Parameters>, props: GPUUrbanSurfaceRecipeProps): GPUUrbanSurfaceRecipeResult',
+    supportedInputs: [
+      'One grid and an aligned elevation band with optional aligned above-ground canopy',
+      'Resident GeoArrow polygon geometry, feature heights, optional keep mask and packed grid placement',
+      'Caller-owned float32 elevation, uint32 validity and two uint32 status destinations'
+    ],
+    defaults: ["props.id ?? 'urban-surface'", 'Omitting canopyHeight uses DEM and roofs only.'],
+    limits: [
+      'Axis-aligned grid with positive x step and exact float32 burn placement',
+      'At most 2²³ cells per axis and at most 2³¹ − 1 total cells with canopy, before device limits',
+      'Crossing capacity must fit the inherited polygon burn and device limits',
+      'Integer observations with nonzero float32 scale require rebased deltas within ±2²⁴'
+    ],
+    optionHandling: [
+      'Ground-relative roofs are added to local elevation. Absolute roofs use the elevation datum.',
+      'Missing roof and canopy observations contribute nothing. A valid DEM is required for each cell.',
+      'Geometry, band samples and placement words can be rewritten within the declared view shapes.'
+    ],
+    source: 'modules/analysis/src/gpu-terrain/urban-surface/urban-surface-recipe.ts'
+  },
+  '@luma-contributors/analysis/gpu-terrain:addUrbanSunJourneyRecipe': {
+    signature:
+      'addUrbanSunJourneyRecipe<Parameters>(graph: GPUCommandGraph<Parameters>, props: UrbanSunJourneyGraphProps): UrbanSunJourneyGraphResult',
+    supportedInputs: ['props: UrbanSunJourneyGraphProps'],
+    defaults: ["id = 'urban-sun-journey'", 'diffuseIrradiance = 0'],
+    limits: [
+      '1–96 solar intervals and up to 24 hours per interval.',
+      'Axis-aligned square cells in projected metres with an east-advancing column axis.',
+      'Eight horizon directions per cell, subject to the device storage-binding limit.'
+    ],
+    optionHandling: [
+      'Takes a prepared surface band and caller-owned raster destinations.',
+      'Reads optional upstream completeness and candidate-overflow status.'
+    ],
+    source: 'modules/analysis/src/gpu-terrain/urban-sun-exposure/urban-sun-journey.ts'
+  },
   '@luma-contributors/analysis/geospatial-analysis:CPUA5PointToCellOperation': {
     signature: 'new CPUA5PointToCellOperation(props: CPUA5PointToCellOperationProps)',
     supportedInputs: ['props: CPUA5PointToCellOperationProps'],
@@ -579,6 +617,29 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     source:
       'modules/analysis/src/analysis-core/delaunay-tessellation/cpu-delaunay-tessellation-operation.ts'
   },
+  '@luma-contributors/analysis/gpu-spatial-analysis:addShorelineChangeRecipe': {
+    signature:
+      'export function addShorelineChangeRecipe<Parameters>(graph: GPUCommandGraph<Parameters>, props: GPUShorelineChangeRecipeProps): GPUShorelineChangeRecipeResult',
+    supportedInputs: ['graph: GPUCommandGraph<Parameters>', 'props: GPUShorelineChangeRecipeProps'],
+    defaults: [
+      "id: 'shoreline-change'",
+      'Native planar spatial context',
+      'Baseline BVH leaf capacity: next power of two covering baseline vertex rows',
+      'Packer confidenceLevel: 0.95'
+    ],
+    limits: [
+      'One or more stations and 1–64 float32 relative-second dates.',
+      'One packed shoreline feature per date, with featureOffsets for multipart features.',
+      'Explicit baseline candidate and segment-pair capacities. The shoreline BVH covers the full packed geometry.',
+      'Caller-owned packed outputs use exact row lengths and device-limited bindings.'
+    ],
+    optionHandling: [
+      'Select the most seaward crossing or overlap endpoint for each station and acquisition.',
+      'The optional requiredCandidateCount destination receives the baseline candidate retry size.',
+      'Unresolved proper-hit coordinates or capacity loss clear crossing completeness and withhold crossing and rate rows.'
+    ],
+    source: 'modules/analysis/src/gpu-spatial-analysis/shoreline-change/shoreline-change-recipe.ts'
+  },
   '@luma-contributors/analysis/gpu-spatial-analysis:CPUDelaunayTessellationOperation': {
     signature: 'new CPUDelaunayTessellationOperation(props: DelaunayTessellationOperationProps)',
     supportedInputs: ['props: DelaunayTessellationOperationProps'],
@@ -764,6 +825,33 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     ],
     source:
       'modules/analysis/src/gpu-spatial-analysis/geometry-measures/gpu-local-frame-projection-operation.ts'
+  },
+  '@luma-contributors/analysis/gpu-spatial-analysis:addLocalFrameRecipe': {
+    signature:
+      'addLocalFrameRecipe<Parameters>(graph: GPUCommandGraph<Parameters>, props: GPULocalFrameRecipeProps<Parameters>): GPULocalFrameRecipeResult',
+    supportedInputs: [
+      'Packed WGS84 longitude/latitude float32x2 or raw binary64 uint32x4 positions, with an optional row-aligned uint32 mask.',
+      'Wrapped geographic extent, distance or area objective and inclusive inverse bounds in frame metres.',
+      'Fresh row-preserving planar contributor factory and caller-owned output positions and validity.'
+    ],
+    defaults: [
+      "props.id defaults to 'local-frame-recipe'.",
+      "longitudeConvention defaults to 'canonical'.",
+      'spatialContext defaults to WGS84 longitude/latitude with metric none.',
+      'Omitted projection status destinations use graph-owned one-row views.'
+    ],
+    limits: [
+      'Positive longitude span up to 180 degrees, strictly increasing latitudes inside the poles, midpoint within 89.99 degrees of the equator and maximum central angle of 5 degrees.',
+      'The inverse rectangle fits within 1,000 km and 90% of the nearer projected pole radius. The float32x2 source starts at an 8-byte-aligned offset.',
+      'A nonempty single packed row domain, device storage limits and forward and inverse projection fitting limits apply.'
+    ],
+    optionHandling: [
+      'Selects mean-sphere AEQD for distance and WGS84 LAEA for area.',
+      'Applies the source mask before the planar stage and combines it with forward, optional planar and inverse validity at publication.',
+      'Captures declared views and options. Buffer contents can change on replay.'
+    ],
+    source:
+      'modules/analysis/src/gpu-spatial-analysis/geometry-measures/local-frame-recipe/local-frame-recipe.ts'
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:computeGeodesicPairsOnCPU': {
     signature:
@@ -2103,6 +2191,37 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     source:
       'modules/analysis/src/gpu-spatial-analysis/spatial-interpolation/gpu-local-kriging-operation.ts'
   },
+  '@luma-contributors/analysis/gpu-spatial-analysis:GPUIndicatorKrigingOperation': {
+    signature: 'new GPUIndicatorKrigingOperation(props: IndicatorKrigingOperationProps)',
+    supportedInputs: ['props: IndicatorKrigingOperationProps'],
+    defaults: ["id defaults to 'indicator-kriging'.", 'neighborCount defaults to 16.'],
+    limits: [
+      'Supply 1–15 finite nondecreasing thresholds and one variogram per threshold. Encoded thresholds are zero or normal float32.',
+      'Accepts 1–32 neighbors. Each named input resolves to a single packed view. Device binding limits apply.'
+    ],
+    optionHandling: [
+      'Names positions, observations, queries and an optional nonzero keep mask. queryCount must match the queries length.',
+      'Declares queryCount * thresholds.length words in each output, with raw and corrected float32 probabilities and uint32 validity.'
+    ],
+    source:
+      'modules/analysis/src/gpu-spatial-analysis/spatial-interpolation/indicator-kriging/gpu-indicator-kriging-operation.ts'
+  },
+  '@luma-contributors/analysis/gpu-spatial-analysis:GPUTINGridOperation': {
+    signature: 'new GPUTINGridOperation(props: TinGridOperationProps)',
+    supportedInputs: ['props: TinGridOperationProps'],
+    defaults: ["id defaults to 'tin-grid'. Spatial context defaults to native planar."],
+    limits: [
+      'At most 1,048,576 source point rows, 65,536 triangle slots and 4,194,304 raster cells, subject to device binding limits.',
+      'One ungrouped TIN in the same planar frame as its affine grid.'
+    ],
+    optionHandling: [
+      'Names packed affine, positions, source scalars and live triangle inputs. Requires named count, requiredCount and overflow plus at least one of invalidCount, converged and complete.',
+      'Binds the optional upstream complete certificate as sourceComplete. The output complete port remains distinct.',
+      'Declares one float32 value and one uint32 validity per cell plus four separate uint32 status scalars.'
+    ],
+    source:
+      'modules/analysis/src/gpu-spatial-analysis/spatial-interpolation/tin-grid/gpu-tin-grid-operation.ts'
+  },
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUVecchiaFisherScoringOperation': {
     signature: 'new GPUVecchiaFisherScoringOperation(props: VecchiaFisherScoringOperationProps)',
     supportedInputs: ['props: VecchiaFisherScoringOperationProps'],
@@ -2521,7 +2640,7 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
       ],
       optionHandling: [
         'Optional output.clusteredCovariance selects entity or time slope-only CR0 at fitted lambda. Name a float32 matrix of predictorCount squared words, a one-word uint32 validity output and, optionally, packed uint32 clusterIds with one label per axis member.',
-        'The unscaled slope rows of the inverse filtered Gram must fit in float32. A failed fit, an out-of-range label or a numerical failure yields validity zero and a NaN matrix.',
+        'Near inverse overflow, the GPU uses a scaled solve per cluster. The fallback requires normalized Cholesky pivots of at least 1e-3 and bounds raw score products, scaled scores and slope influences. Filtered inputs, Gram and solve intermediates require usable float32 values. A failed fit, an out-of-range label or a numerical failure yields validity zero and a NaN matrix.',
         'outputs must select the fields they actually write and reject unsupported requests before',
         "/** Fixed effects to absorb; defaults to 'unit'. Time/twoWay require predictorCount + periodCount - 1 <= 15. Random effects are refused because their independent-unit covariance needs a second determinant, unsupported by this trace-series fit. */"
       ],
@@ -5231,7 +5350,8 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
       'modules/analysis/src/gpu-spatial-analysis/landscape-ecology/resistance-solves/cpu-pairwise-resistance-operation.ts'
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:CPUResistanceConnectivityOperation': {
-    signature: 'new CPUResistanceConnectivityOperation(props: ResistanceConnectivityOperationProps)',
+    signature:
+      'new CPUResistanceConnectivityOperation(props: ResistanceConnectivityOperationProps)',
     supportedInputs: ['props: ResistanceConnectivityOperationProps'],
     defaults: ['maximumIterations = 256', 'tolerance = 1e-5'],
     limits: [
@@ -5258,6 +5378,22 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     optionHandling: ['Infers edge count from packed arrays. An empty edge list is disconnected.'],
     source:
       'modules/analysis/src/gpu-spatial-analysis/landscape-ecology/resistance-solves/cpu-resistance-connectivity-operation.ts'
+  },
+  '@luma-contributors/analysis/gpu-spatial-analysis:computeResistanceCellCurrentsOnCPU': {
+    signature: 'function computeResistanceCellCurrentsOnCPU(input: CPUResistanceConnectivityInput)',
+    supportedInputs: ['input: CPUResistanceConnectivityInput'],
+    defaults: ['maximumIterations = 256', 'tolerance = 1e-5'],
+    limits: [
+      '2–1,048,576 vertices and 0–2,097,152 edges',
+      'tolerance is positive and finite',
+      'maximumIterations * (edgeCount + vertexCount) <= 2 ** 26'
+    ],
+    optionHandling: [
+      'Takes packed edge endpoints, conductances and distinct source and sink vertices.',
+      'Publishes NaN current and zero validity for vertices without a certified solution.'
+    ],
+    source:
+      'modules/analysis/src/gpu-spatial-analysis/landscape-ecology/resistance-solves/cpu-resistance-cell-currents.ts'
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUSegregationCounterfactualOperation': {
     signature:
@@ -5511,8 +5647,7 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
       'modules/analysis/src/gpu-spatial-analysis/mesh-differential/gpu-mesh-differential-operators-operation.ts'
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUMeshHelmholtzHodgeOperation': {
-    signature:
-      'new GPUMeshHelmholtzHodgeOperation(props: MeshHelmholtzHodgeOperationProps)',
+    signature: 'new GPUMeshHelmholtzHodgeOperation(props: MeshHelmholtzHodgeOperationProps)',
     supportedInputs: ['props: MeshHelmholtzHodgeOperationProps'],
     defaults: [
       "props.id defaults to 'mesh-helmholtz-hodge'",
@@ -5531,6 +5666,27 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     ],
     source:
       'modules/analysis/src/gpu-spatial-analysis/mesh-differential/helmholtz-hodge/gpu-mesh-helmholtz-hodge-operation.ts'
+  },
+  '@luma-contributors/analysis/gpu-spatial-analysis:GPUMeshSimplificationOperation': {
+    signature: 'new GPUMeshSimplificationOperation(props: MeshSimplificationOperationProps)',
+    supportedInputs: ['props: MeshSimplificationOperationProps'],
+    defaults: [
+      "props.id defaults to 'mesh-simplification'",
+      'spatialContext defaults to the mesh frame context',
+      'Each output capacity defaults to the corresponding input capacity.'
+    ],
+    limits: [
+      'Accepts 0–131,072 position rows, 0–262,144 triangle rows and up to 32 incident faces per vertex.',
+      'Supports coordinates within ±2²⁰ with zero or normal float32 components and a packed maximumError in [0, 2²⁴].',
+      'Output geometry capacities cover the corresponding input capacities within the same limits.'
+    ],
+    optionHandling: [
+      'Declares the Cartesian frame and input capacities. Binds packed positions, triangles, six geometry status words and the one-word float32 parameter by graph value name.',
+      'Optional smoothing status takes all three names together. The frame, bindings and capacities are captured at construction. View contents can change each submission.',
+      'Publishes compact positions and triangles, immediate source rows, an input-capacity uint32 remap, a float32 displacement bound and twelve uint32 status words by graph value name.'
+    ],
+    source:
+      'modules/analysis/src/gpu-spatial-analysis/mesh-simplification/gpu-mesh-simplification-operation.ts'
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUPoissonDiskSampleOperation': {
     signature: 'new GPUPoissonDiskSampleOperation(props: PoissonDiskSampleOperationProps)',
@@ -6705,6 +6861,53 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     source:
       'modules/analysis/src/gpu-network/network-optimization/network-circulation/gpu-network-circulation-operation.ts'
   },
+  '@luma-contributors/analysis/gpu-network:computeTrafficAssignmentOnCPU': {
+    signature:
+      'function computeTrafficAssignmentOnCPU(input: CPUTrafficAssignmentInput, options: CPUTrafficAssignmentOptions = {}): CPUTrafficAssignmentResult',
+    supportedInputs: ['input: CPUTrafficAssignmentInput', 'options?: CPUTrafficAssignmentOptions'],
+    defaults: [
+      'Search uses full-network bounds when round budgets are omitted. localIterations defaults to 32 and maximumPathLength defaults to nodeCount - 1.'
+    ],
+    limits: [
+      'Requires at least one node, a monotone CSR ending at the edge count and matched OD columns. Supplied round and local iteration budgets must be positive integers. A supplied path budget must be a nonnegative integer.'
+    ],
+    optionHandling: [
+      'Groups OD rows by source and keeps one search result live. Uses float64 costs and sums, rounds outputs to float32 and preserves CSR arc slots.'
+    ],
+    source:
+      'modules/analysis/src/gpu-network/traffic-assignment/cpu-traffic-assignment-operation.ts'
+  },
+  '@luma-contributors/analysis/gpu-network:CPUTrafficAssignmentOperation': {
+    signature: 'new CPUTrafficAssignmentOperation(props: TrafficAssignmentOperationProps)',
+    supportedInputs: ['props: TrafficAssignmentOperationProps'],
+    defaults: [
+      'ID defaults to traffic-assignment. Omitted round and path budgets permit a full-network search and simple path. localIterations defaults to 32.'
+    ],
+    limits: [
+      'Accepts nodeCount from 1 through 4294967294. GPU binding and command-node limits do not apply to the CPU solve.'
+    ],
+    optionHandling: [
+      'Supply nodeCount, edgeCount and named inputs and outputs, including all six status scalars. Budget and port names are captured at construction.'
+    ],
+    source:
+      'modules/analysis/src/gpu-network/traffic-assignment/cpu-traffic-assignment-operation.ts'
+  },
+  '@luma-contributors/analysis/gpu-network:GPUTrafficAssignmentOperation': {
+    signature: 'new GPUTrafficAssignmentOperation(props: TrafficAssignmentOperationProps)',
+    supportedInputs: ['props: TrafficAssignmentOperationProps'],
+    defaults: [
+      'ID defaults to traffic-assignment. maximumIterations, maximumTieIterations, localIterations and maximumPathLength default to 64, 4, 32 and 256.'
+    ],
+    limits: [
+      'The maximum for maximumIterations, maximumTieIterations and maximumPathLength is 1024. localIterations is at most 64.',
+      'The combined search and assignment must fit 32,768 command nodes and the device storage binding limits.'
+    ],
+    optionHandling: [
+      'Supply nodeCount, edgeCount and named inputs and outputs, including all six status scalars. Budget and port names are captured at construction.'
+    ],
+    source:
+      'modules/analysis/src/gpu-network/traffic-assignment/gpu-traffic-assignment-operation.ts'
+  },
   '@luma-contributors/analysis/gpu-network:GPUNetworkLouvainOperation': {
     signature: 'new GPUNetworkLouvainOperation(props: NetworkLouvainOperationProps)',
     supportedInputs: ['props: NetworkLouvainOperationProps'],
@@ -6916,6 +7119,55 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     optionHandling: ['with an out-of-range target are ignored.'],
     source: 'modules/analysis/src/gpu-network/map-matching/gpu-map-matching-operation.ts'
   },
+  '@luma-contributors/analysis/gpu-network:computeNearestSegmentOnCPU': {
+    signature:
+      'export function computeNearestSegmentOnCPU<Segment extends CPUNearestSegment>(segments: Iterable<Segment>, point: readonly [number, number], maximumDistance: number, seed?: Segment): CPUNearestSegmentResult<Segment> | null',
+    supportedInputs: [
+      'segments: Iterable<Segment>',
+      'point: readonly [number, number]',
+      'maximumDistance: number',
+      'seed?: Segment'
+    ],
+    defaults: ['Omitting seed starts with the supplied maximumDistance as the pruning bound.'],
+    limits: [
+      'Segments and the query use one planar frame with finite coordinate differences, interior projection dot products and determinants.',
+      'Nonfinite queries and negative or NaN radii return null. Nonfinite segment rows and candidates with unrepresentable interior projections or distances are skipped.'
+    ],
+    optionHandling: [
+      'maximumDistance is inclusive. Infinity allows an unbounded search. Zero requires exact collinearity and closed-segment containment.',
+      'A seed must be a member of segments. It tightens the pruning bound under the same radius and tie rules as any other segment.',
+      'A zero-length segment is a valid point segment with fraction zero.'
+    ],
+    source: 'modules/analysis/src/gpu-network/map-matching/nearest-segment/cpu-nearest-segment.ts'
+  },
+  '@luma-contributors/analysis/gpu-network:getCPUNearestSegmentLowerBound': {
+    signature:
+      "export function getCPUNearestSegmentLowerBound(segment: Pick<CPUNearestSegment, 'start' | 'end'>, point: readonly [number, number]): number",
+    supportedInputs: [
+      "segment: Pick<CPUNearestSegment, 'start' | 'end'>",
+      'point: readonly [number, number]'
+    ],
+    defaults: [],
+    limits: ['Use finite coordinates in one planar frame.'],
+    optionHandling: [
+      'Returns the greatest signed axis gap, which is nonpositive in the closed box.'
+    ],
+    source: 'modules/analysis/src/gpu-network/map-matching/nearest-segment/cpu-nearest-segment.ts'
+  },
+  '@luma-contributors/analysis/gpu-network:getCPUNearestSegmentProjection': {
+    signature:
+      "export function getCPUNearestSegmentProjection(point: readonly [number, number], segment: Pick<CPUNearestSegment, 'start' | 'end'>): {fraction: number; distance: number}",
+    supportedInputs: [
+      'point: readonly [number, number]',
+      "segment: Pick<CPUNearestSegment, 'start' | 'end'>"
+    ],
+    defaults: [],
+    limits: [
+      'Use a planar frame with finite coordinate differences, interior projection dot products and determinants. An unsupported projection may return NaN in both fields.'
+    ],
+    optionHandling: ['Projects onto the closed segment. A zero-length segment has fraction zero.'],
+    source: 'modules/analysis/src/gpu-network/map-matching/nearest-segment/cpu-nearest-segment.ts'
+  },
   '@luma-contributors/analysis/gpu-network:computeNetworkCostMatrixOnCPU': {
     signature:
       'export function computeNetworkCostMatrixOnCPU( input: CPUNetworkCostMatrixInput, options: CPUNetworkCostMatrixOptions ): CPUNetworkCostMatrixResult',
@@ -6985,6 +7237,58 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     ],
     source:
       'modules/analysis/src/gpu-network/network-accessibility/gpu-network-cost-matrix-operation.ts'
+  },
+  '@luma-contributors/analysis/gpu-network:computeNetworkStopTourOnCPU': {
+    signature:
+      'export function computeNetworkStopTourOnCPU( input: CPUNetworkStopTourInput, options: CPUNetworkStopTourOptions = {} ): CPUNetworkStopTourResult',
+    supportedInputs: ['input: CPUNetworkStopTourInput', 'options: CPUNetworkStopTourOptions'],
+    defaults: [
+      "method defaults to 'exact'",
+      "direction defaults to 'start-to-target'",
+      'Eight 2-opt passes.'
+    ],
+    limits: ['2–16 exact stops or 2–65,535 2-opt stops', '0–4,294,967,295 2-opt passes'],
+    optionHandling: [
+      'Accepts one square row-major float32 matrix with aligned uint32 start and target axes. Optional caller IDs follow the matrix rows.',
+      'initialOrder and maximumIterations apply only in 2-opt mode. Supplied matrixConverged and sourceComplete must be one, and matrixIterationLimitReached must be zero.'
+    ],
+    source: 'modules/analysis/src/gpu-network/stop-tour/cpu-network-stop-tour-operation.ts'
+  },
+  '@luma-contributors/analysis/gpu-network:CPUNetworkStopTourOperation': {
+    signature: 'new CPUNetworkStopTourOperation(props: NetworkStopTourOperationProps)',
+    supportedInputs: ['props: NetworkStopTourOperationProps'],
+    defaults: [
+      "props.id ?? 'network-stop-tour'",
+      "method defaults to 'exact'",
+      "direction defaults to 'start-to-target'",
+      'Eight 2-opt passes.'
+    ],
+    limits: ['2–16 exact stops or 2–65,535 2-opt stops', '0–4,294,967,295 2-opt passes'],
+    optionHandling: [
+      'Uses the same named inputs and destinations as GPUNetworkStopTourOperation with host-side bounds.',
+      'Optional matrixIterationLimitReached is separate from the required tour output.status.iterationLimitReached. Any nonzero input limit flag suppresses scoring.'
+    ],
+    source: 'modules/analysis/src/gpu-network/stop-tour/cpu-network-stop-tour-operation.ts'
+  },
+  '@luma-contributors/analysis/gpu-network:GPUNetworkStopTourOperation': {
+    signature: 'new GPUNetworkStopTourOperation(props: NetworkStopTourOperationProps)',
+    supportedInputs: ['props: NetworkStopTourOperationProps'],
+    defaults: [
+      "props.id ?? 'network-stop-tour'",
+      "method defaults to 'exact'",
+      "direction defaults to 'start-to-target'",
+      'Eight 2-opt passes.'
+    ],
+    limits: [
+      '2–12 exact stops or 2–128 2-opt stops',
+      '0–16 2-opt passes',
+      'Device storage binding and graph command limits.'
+    ],
+    optionHandling: [
+      'Names resident matrix costs, matching stop axes, optional stop IDs, seed and certificate views. initialOrder and maximumIterations apply only in 2-opt mode.',
+      'matrixIterationLimitReached gates scoring independently of matrixConverged. All five named output.status destinations are required.'
+    ],
+    source: 'modules/analysis/src/gpu-network/stop-tour/gpu-network-stop-tour-operation.ts'
   },
   '@luma-contributors/analysis/gpu-network:computeNetworkPathExtractionOnCPU': {
     signature:
@@ -8481,10 +8785,12 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     defaults: ["props.id ?? 'dynamic-spatial-panel-regression'"],
     limits: [
       'At least one entity and one period, with at least three periods for a fit.',
-      'At least predictorCount + 2 instrument columns. Array and uint32 representability bounds apply.'
+      'At least predictorCount + 2 instrument columns. Array and uint32 representability bounds apply.',
+      'The optional covariance matrix length must fit in a uint32.'
     ],
     optionHandling: [
-      'Reads named CPU graph inputs and publishes the same named coefficient, equation count and status outputs as the GPU form.'
+      'Reads named CPU graph inputs and publishes the same named coefficient, equation count and status outputs as the GPU form.',
+      'Optional output.clusteredCovariance names a packed float32 matrix of (predictorCount + 2) squared entries and one uint32 validity word for entity-clustered CR0. The CPU computes covariance in float64 and checks that the published float32 entries are finite.'
     ],
     source:
       'modules/analysis/src/gpu-spatial-analysis/spatial-regression/dynamic-panel/cpu-dynamic-spatial-panel-regression-operation.ts'
@@ -8496,32 +8802,87 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     defaults: ["props.id ?? 'dynamic-spatial-panel-regression'"],
     limits: [
       'At most 512 level rows, 16 periods, 2,048 allocated CSR slots, four predictors and eight instruments.',
-      'At least predictorCount + 2 instrument columns and three periods for a fit. Consumed input magnitudes must be at most 65,536.'
+      'At least predictorCount + 2 instrument columns and three periods for a fit. Consumed input magnitudes must be at most 65,536.',
+      'The float32 covariance path screens residual cancellation and limits each absolute entity influence to 2^63 / sqrt(entityCount) in original coefficient units.'
     ],
     optionHandling: [
-      'Resolves named GPU graph inputs and outputs, including required code and validity views and optional CSR completeness evidence.'
+      'Resolves named GPU graph inputs and outputs, including required code and validity views and optional CSR completeness evidence.',
+      'Optional output.clusteredCovariance names the matrix and validity outputs for entity-clustered CR0. Covariance validity is independent of fit validity.',
+      'With covariance requested, a detected INVALID_INPUT takes precedence over a finite range failure within the equation. With covariance omitted, each equation reports its first failing check.'
     ],
     source:
       'modules/analysis/src/gpu-spatial-analysis/spatial-regression/dynamic-panel/gpu-dynamic-spatial-panel-regression-operation.ts'
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:computeDynamicSpatialPanelRegressionOnCPU': {
     signature:
-      "function computeDynamicSpatialPanelRegressionOnCPU(input: CPUDynamicSpatialPanelRegressionInput, options: DynamicPanelOptions, id = 'dynamic-spatial-panel-regression'): CPUDynamicSpatialPanelRegressionResult",
+      "function computeDynamicSpatialPanelRegressionOnCPU(input: CPUDynamicSpatialPanelRegressionInput, options: DynamicPanelOptions & {clusteredCovariance?: boolean}, id = 'dynamic-spatial-panel-regression'): CPUDynamicSpatialPanelRegressionResult",
     supportedInputs: [
       'input: CPUDynamicSpatialPanelRegressionInput',
-      'options: DynamicPanelOptions',
+      'options: DynamicPanelOptions & {clusteredCovariance?: boolean}',
       'id?: string'
     ],
     defaults: ["id = 'dynamic-spatial-panel-regression'"],
     limits: [
-      'At least predictorCount + 2 instrument columns and three periods for a fit. Array and uint32 representability bounds apply.'
+      'At least predictorCount + 2 instrument columns and three periods for a fit. Array and uint32 representability bounds apply.',
+      'The optional covariance matrix length must fit in a uint32.'
     ],
     optionHandling: [
       'Uses float64 projection and publishes float32 coefficients and uint32 equation count, code and validity arrays.',
+      'Set options.clusteredCovariance to true to return a packed row-major float32 covariance matrix in coefficient order and a separate one-word uint32 covarianceValidity array. A failed fit or unusable covariance returns a NaN matrix and covariance validity zero.',
       'Rejects supplied CSR producer status fields outside the supported allowlist, including producer stopping evidence.'
     ],
     source:
       'modules/analysis/src/gpu-spatial-analysis/spatial-regression/dynamic-panel/cpu-dynamic-spatial-panel-regression-operation.ts'
+  },
+  '@luma-contributors/analysis/gpu-spatial-analysis:GPUGlobalPoissonGLMOperation': {
+    signature: 'new GPUGlobalPoissonGLMOperation(props: GlobalPoissonGLMOperationProps)',
+    supportedInputs: ['props: GlobalPoissonGLMOperationProps'],
+    defaults: ["props.id ?? 'global-poisson-glm'", 'props.maximumIterations ?? 64'],
+    limits: [
+      '1–1,048,576 rows, 0–8 predictors and 0–128 coefficient updates, subject to device limits.',
+      'One float32 tolerance in [1e-7, 1e-3]. Nonzero columns require normal float32 weighted diagonals.'
+    ],
+    optionHandling: [
+      'Uses named packed response, row-major predictor, log-offset, mask and tolerance ports.',
+      'Writes row-aligned fitted means, intercept-first coefficients and six status words plus fit validity.'
+    ],
+    source:
+      'modules/analysis/src/gpu-spatial-analysis/spatial-regression/global-glm/gpu-global-poisson-glm-operation.ts'
+  },
+  '@luma-contributors/analysis/gpu-spatial-analysis:CPUGlobalPoissonGLMOperation': {
+    signature: 'new CPUGlobalPoissonGLMOperation(props: GlobalPoissonGLMOperationProps)',
+    supportedInputs: ['props: GlobalPoissonGLMOperationProps'],
+    defaults: ["props.id ?? 'global-poisson-glm'", 'props.maximumIterations ?? 64'],
+    limits: [
+      '0–64 predictors, a positive row count, and packed lengths and iteration counts bounded by uint32.',
+      'The count, predictor, log-offset, log-mean and tolerance bounds of the Poisson model apply.'
+    ],
+    optionHandling: [
+      'Uses the same named ports as the GPU form and reads back GPU-resident inputs.',
+      'Fits in binary64 and checks that published float32 coefficients reproduce the admitted log means within tolerance.'
+    ],
+    source:
+      'modules/analysis/src/gpu-spatial-analysis/spatial-regression/global-glm/cpu-global-poisson-glm-operation.ts'
+  },
+  '@luma-contributors/analysis/gpu-spatial-analysis:computeGlobalPoissonGLMOnCPU': {
+    signature:
+      'function computeGlobalPoissonGLMOnCPU(input: CPUGlobalPoissonGLMInput, options: GlobalPoissonGLMOptions, id?: string): CPUGlobalPoissonGLMResult',
+    supportedInputs: [
+      'input: CPUGlobalPoissonGLMInput',
+      'options: GlobalPoissonGLMOptions',
+      'id?: string'
+    ],
+    defaults: ["id = 'global-poisson-glm'", 'options.maximumIterations ?? 64'],
+    limits: [
+      '0–64 predictors, a positive row count, and packed lengths and iteration counts bounded by uint32.',
+      'The count, predictor, log-offset, log-mean and tolerance bounds of the Poisson model apply.'
+    ],
+    optionHandling: [
+      'Accepts packed float32 inputs and an optional uint32 row mask.',
+      'Returns float32 fitted means and coefficients and one-element uint32 arrays for fit validity and each status field.'
+    ],
+    source:
+      'modules/analysis/src/gpu-spatial-analysis/spatial-regression/global-glm/cpu-global-poisson-glm-operation.ts'
   },
   '@luma-contributors/analysis/dataframe-analysis:GPUCoregionalizationFitOperation': {
     signature: 'new GPUCoregionalizationFitOperation(props: CoregionalizationFitOperationProps)',
@@ -8608,6 +8969,30 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     source:
       'modules/analysis/src/dataframe-analysis/pair-statistics/cpu-coregionalization-fit-operation.ts'
   },
+  '@luma-contributors/analysis/pointcloud-analysis:GPUPointCloudSurfacesOperation': {
+    signature: 'new GPUPointCloudSurfacesOperation(inputProps: PointCloudSurfacesOperationProps)',
+    supportedInputs: ['inputProps: PointCloudSurfacesOperationProps'],
+    defaults: [
+      "props.id ?? 'gpu-pointcloud-surfaces'",
+      'props.groundClass ?? 2',
+      "grid.rowDirection ?? 'south'",
+      "grid.cellMembership ?? 'rounded'"
+    ],
+    limits: [
+      'One packed chunk per named value. Equal point and classification lengths, including zero.',
+      'At most 16,777,216 cells per axis and 4,294,967,294 cells total. Device limits apply.',
+      'Named validity destinations require a fixed grid without gridParameters.',
+      'GPU-only output targets require distinct backing buffers separate from all input buffers.'
+    ],
+    optionHandling: [
+      'The grid dimensions and destination names are fixed at construction. Every output has width times height rows.',
+      'The optional uint32 parameters vector supplies the ground class. The optional four-word float32 gridParameters vector supplies origin and cell size.',
+      'Invalid runtime XY origins or cell sizes clear the raster values and coverage for that run.',
+      'Canopy overflow writes zero canopy and sets coverage mask 4. Terrain and surface remain valid.'
+    ],
+    source:
+      'modules/analysis/src/pointcloud-analysis/operation-forms/gpu-pointcloud-surfaces-operation.ts'
+  },
   '@luma-contributors/analysis/splat-analysis:GPUSplatDepthCamera': {
     signature: 'new GPUSplatDepthCamera(props: GPUSplatDepthCameraProps)',
     supportedInputs: ['props: GPUSplatDepthCameraProps'],
@@ -8631,6 +9016,58 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     ],
     source:
       'modules/analysis/src/splat-analysis/operations/splat-depth-camera/gpu-splat-depth-camera-operation.ts'
+  },
+  '@luma-contributors/analysis/splat-analysis:GPUSplatCrossSectionOperation': {
+    signature: 'new GPUSplatCrossSectionOperation(props: SplatCrossSectionOperationProps)',
+    supportedInputs: [
+      'props: SplatCrossSectionOperationProps',
+      'Named packed camera parameters, projected records, CSR offsets, scene row indices and frame status from a local Cartesian slice frame.',
+      'Optional named scene positions, scales, rotations, opacities, colors, semantic IDs and mask in frame row order.'
+    ],
+    defaults: [
+      "props.id ?? 'gpu-splat-cross-section'",
+      'minimumAlpha and minimumOpacity both default to 1 / 255.',
+      'maximumTileSplats defaults to 4096.'
+    ],
+    limits: [
+      'One packed chunk per input. The final tile offset is the live pair count and must fit in sceneRows capacity.',
+      'Image axes are 1–8192 pixels, tile edges are 1–64 pixels, and the tile walk cap is 1–65536 rows.',
+      'The shared 32768-command-node limit and device storage-binding limits apply, including scratch of one to three words per pixel.'
+    ],
+    optionHandling: [
+      'Frame status requires named uint32 count, requiredCount, overflow and precisionCullCount values. invalidCount is optional. Additional diagnostics may name a uint32 vector or specify a supported numeric vector format.',
+      'overflow and precisionCullCount are the accepted frame loss fields. Unsupported loss fields, including inputIncomplete and complete, are rejected.',
+      'Scene colors accept float32x4 or uint32 words containing RGBA8 bytes with red in the low byte. The colors and dominantFieldSemanticIds outputs require their corresponding scene attributes.',
+      'Two named float32 parameter words from getGPUSplatCrossSectionParameterValues override both literal thresholds.',
+      'The required float32 fieldDensity and occupancy and uint32 validity rasters have width * height rows. Optional float32x4 colors and uint32 dominantFieldRows, dominantFieldSemanticIds and contributingCount use the same shape.',
+      'The one-row uint32 candidateOverflow output marks frame pair loss, projection precision loss or a tile-walk cap. The rasters describe the available prefix.'
+    ],
+    source:
+      'modules/analysis/src/splat-analysis/operation-forms/gpu-splat-cross-section-operation.ts'
+  },
+  '@luma-contributors/analysis/pointcloud-analysis:GPUPointCloudPlaneSegmentationOperation': {
+    signature:
+      'new GPUPointCloudPlaneSegmentationOperation(inputProps: PointCloudPlaneSegmentationOperationProps)',
+    supportedInputs: ['inputProps: PointCloudPlaneSegmentationOperationProps'],
+    defaults: [
+      "id: 'gpu-pointcloud-plane-segmentation'",
+      'maximumIterations: 128',
+      'seed: 0',
+      'distanceThreshold: 0.1',
+      'maximumNormalAngleDegrees: 30'
+    ],
+    limits: [
+      '0–131,072 packed float32x3 input rows and 0–131,072 output row slots',
+      '1–256 plane proposals',
+      'distanceThreshold in [2^-60, 2^24] and maximumNormalAngleDegrees in [0, 90]',
+      'parameters has three uint32 words'
+    ],
+    optionHandling: [
+      'Lowers the named ports to GPUPointCloudPlaneSegmentation on packed graph views.',
+      'The optional normalStatus requires normals. Zero sourceRowCapacity still publishes support and overflow.'
+    ],
+    source:
+      'modules/analysis/src/pointcloud-analysis/plane-segmentation/gpu-pointcloud-plane-segmentation-operation.ts'
   },
   '@luma-contributors/analysis/raster-analysis:computeCostDistancePathOnCPU': {
     signature:
@@ -8827,22 +9264,28 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
       'modules/analysis/src/raster-analysis/signed-distance-field/gpu-signed-distance-field-operation.ts'
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUMeshSignedDistanceFieldOperation': {
-    signature: 'new GPUMeshSignedDistanceFieldOperation(props: MeshSignedDistanceFieldOperationProps)',
+    signature:
+      'new GPUMeshSignedDistanceFieldOperation(props: MeshSignedDistanceFieldOperationProps)',
     supportedInputs: [
       'Packed float32x3 Cartesian positions, uint32x3 triangle indices and seven float32 grid parameters.'
     ],
     defaults: [
       "props.id defaults to 'mesh-signed-distance-field'",
       'maximumIterations defaults to 256',
-      'The parameter packer defaults windingTolerance to 0.125'
+      'The parameter packer defaults windingTolerance to 0.125',
+      'Omitting distanceSearch selects exhaustive distance. Supplying an empty options object budgets for a full BVH walk.',
+      'robustNumerics defaults to false'
     ],
     limits: [
       'Up to 8,192 cells per axis, 65,536 cells, 1,048,576 positions and 16,384 triangles.',
-      'At most 256 tiles of 64 triangles and 16,777,216 cell/processed-triangle pairs per traversal.'
+      'At most 256 tiles of 64 triangles and 16,777,216 cell/processed-triangle pairs per traversal.',
+      'distanceSearch.maximumIterations accepts integers from 0 to 32,767 popped BVH nodes per cell.'
     ],
     optionHandling: [
       'Binds grid.parameters, positions and triangles by graph value name.',
-      'Allocates four grid-sized output planes and five one-row uint32 status values.'
+      'Allocates four grid-sized output planes and five one-row uint32 status values.',
+      'Forwards distanceSearch for unsigned distance over the processed triangle prefix and robustNumerics for cancellation recovery in either route.',
+      'iterationCount counts winding tiles. iterationLimitReached reports exhaustion of either traversal budget.'
     ],
     source:
       'modules/analysis/src/gpu-spatial-analysis/mesh-signed-distance-field/gpu-mesh-signed-distance-field-operation.ts'
@@ -8916,6 +9359,28 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     ],
     source:
       'modules/analysis/src/raster-analysis/structure-tensor/gpu-raster-structure-tensor-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:GPURasterTopographicCorrectionOperation': {
+    signature:
+      'new GPURasterTopographicCorrectionOperation(props: RasterTopographicCorrectionOperationProps)',
+    supportedInputs: [
+      'One packed float32, sint32 or uint32 buffer band with optional validity and calibration.',
+      'Packed float32 slope and aspect in degrees, optional uint32 terrain validity, paired scene-wide or grid-sized solar angles, and two float32 parameter words.'
+    ],
+    defaults: [
+      "props.id defaults to 'raster-topographic-correction'.",
+      'The parameter packer defaults to C = 0 and minimumCosine = 0.0001.'
+    ],
+    limits: [
+      'The grid cell count fits uint32. Each packed binding, backing buffer and dispatch is subject to device limits.',
+      'Minimum cosine is in [1e-6, 1) after float32 rounding. Supply a coefficient that remains finite in float32.'
+    ],
+    optionHandling: [
+      'Binds band values, optional validity views, terrain and sun angles, settings and outputs by graph value name.',
+      'Allocates grid.width * grid.height rows for each of incidenceCosine, values, validity and status.'
+    ],
+    source:
+      'modules/analysis/src/raster-analysis/topographic-correction/gpu-raster-topographic-correction-operation.ts'
   },
   '@luma-contributors/analysis/raster-analysis:GPURasterBlockCodecOperation': {
     signature: 'new GPURasterBlockCodecOperation(props: GPURasterBlockCodecOperationProps)',
@@ -8995,16 +9460,19 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     signature: 'new GPURasterMaskWarpOperation(props: RasterMaskWarpOperationProps)',
     supportedInputs: [
       'Named packed uint32 IDs or float32 probabilities, planar float32 target-to-previous flow and uint32 target visibility.',
-      'Optional named uint32 source and flow validity bands and one-row input and flow completeness certificates.'
+      'Optional named uint32 source and flow validity bands and one-row input and flow completeness certificates.',
+      'For optional association, supply named current target-grid uint32 IDs and sorted, padded previous and current uint32 ID dictionaries. The current validity and one-row completeness certificate are optional.'
     ],
     defaults: ["id defaults to 'raster-mask-warp'."],
     limits: [
       '1–8,388,608 pixels per axis and up to 16,777,216 pixels per band, subject to device storage binding limits.',
-      'Sampling is required. Nearest accepts either format. Bilinear accepts only float32 probabilities.'
+      'Sampling is required. Nearest accepts either format. Bilinear accepts only float32 probabilities.',
+      'Association requires nearest uint32 sampling, 1–256 slots per dictionary and at least seven storage buffer bindings per shader stage. It adds seven command nodes and up to 270,348 bytes of scratch before alignment.'
     ],
     optionHandling: [
       'Resolves the input, flow, visibility, and supplied masks and certificates by graph value name.',
-      'Declares values in the input format and uint32 validity and coverage at the grid size, with optional one-row uint32 complete and unresolvedCount outputs.'
+      'Declares values in the input format and uint32 validity and coverage at the grid size, with optional one-row uint32 complete and unresolvedCount outputs.',
+      'Supply association and output.association together. Declares named match IDs, float32 IoU and association status in dictionary order for both frames, plus separate one-row uint32 association complete and invalidCount outputs.'
     ],
     source:
       'modules/analysis/src/raster-analysis/optical-flow/mask-warp/gpu-raster-mask-warp-operation.ts'
@@ -9012,8 +9480,10 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
   '@luma-contributors/analysis/raster-analysis:GPURasterSceneFlowOperation': {
     signature: 'new GPURasterSceneFlowOperation(props: RasterSceneFlowOperationProps)',
     supportedInputs: [
-      'Named packed float32 forward flow components, two metric camera-Z bands with optional uint32 validity, and 34 float32 calibration words.',
-      'Optional named uint32 source visibility mask and one-word input completeness certificate.'
+      'Named packed float32 forward flow components and first- and second-camera Z bands in metres, with optional uint32 band validity.',
+      'Named float32 calibration view with 34 words for the mask-only route or 35 words with paired-depth visibility.',
+      'Optional named uint32 source visibility mask and one-word input completeness certificate.',
+      'Optional predictedSecondDepth: {values, validity?} for independently predicted second-camera Z indexed by first-image pixel.'
     ],
     defaults: [
       "id defaults to 'raster-scene-flow'.",
@@ -9021,12 +9491,14 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     ],
     limits: [
       '1–8192 pixels per axis, up to 8,388,608 pixels, subject to device storage limits.',
-      'Both cameras use inclusive depths within [2^-126, 2^126]. Unprojection applies a per-pixel 2^124 float32 magnitude envelope.'
+      'Both cameras use inclusive depths within [2^-126, 2^126]. Unprojection applies a per-pixel 2^124 float32 magnitude envelope.',
+      'The appended visibilityDepthTolerance word must encode zero or a positive normal float32 in metres. The row status view is at most 32 MiB.'
     ],
     optionHandling: [
-      'Resolves each depth values view and optional validity view by graph value name.',
-      'Declares a packed float32x3 displacement and uint32 validity per source pixel, plus one uint32 each for complete and approximation.',
-      'Use the source mask for known occlusions. The input completeness certificate must equal one when supplied.'
+      'Resolves each supplied depth values view and optional validity view by graph value name.',
+      'Declares packed float32x3 displacement and uint32 validity per source pixel, plus one uint32 each for complete and approximation.',
+      'Requires predictedSecondDepth and output.rowStatus together. Declares one uint32 row status per source pixel for valid, occluded, outside-image or unobserved motion.',
+      'A zero source mask excludes the row on either route. The input completeness certificate must equal one when supplied.'
     ],
     source:
       'modules/analysis/src/raster-analysis/optical-flow/scene-flow/gpu-raster-scene-flow-operation.ts'
@@ -9104,15 +9576,19 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     ],
     defaults: [
       "The ID defaults to 'two-view-triangulation'.",
+      "The method defaults to 'midpoint'. The DLT sweep budget defaults to 12.",
       'The parameter packer defaults to one degree in radians and two pixels per view.'
     ],
     limits: [
       'At most 65,536 cameras and 65,536 pairs, and at most 1,048,576 match rows and seed rows each. Device limits also apply.',
-      'Undistorted pinhole pixels, skew and principal point magnitudes are at most 2^24 pixels. Focal lengths are in [2^-16, 2^24] pixels.'
+      'Undistorted pinhole pixels, skew and principal point magnitudes are at most 2^24 pixels. Focal lengths are in [2^-16, 2^24] pixels.',
+      'The DLT sweep budget is an integer from 0 to 12. DLT requires translation magnitudes per component at most 2^120, a relative Gram eigengap above 1e-4 and a unit homogeneous |W| above 1e-5 for seed eligibility.'
     ],
     optionHandling: [
       'Uses the first nonzero pair mask word in caller priority order, with no fallback after a malformed descriptor.',
-      'Declares match-aligned diagnostics, selected camera rows and words, and capacity-sized seed columns with count, requiredCount, overflow and complete.'
+      "Selects 'midpoint' or 'dlt' at construction. DLT centers the solve between the cameras and scales it by the Euclidean baseline length.",
+      'Declares match-aligned diagnostics, selected camera rows and words, and capacity-sized seed columns with count, requiredCount, overflow and complete.',
+      'Accepts optional one-word uint32 converged and iterationLimitReached destinations. A DLT solve that exhausts its budget is excluded from the seed and clears complete even without either destination.'
     ],
     source:
       'modules/analysis/src/raster-analysis/multiview-depth/two-view-triangulation/gpu-two-view-triangulation-operation.ts'
@@ -9121,19 +9597,23 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     signature: 'new GPUImagePlaneSweepDepthOperation(props: ImagePlaneSweepDepthOperationProps)',
     supportedInputs: [
       'Named view-major float32 luminance in [0, 1], optional uint32 validity, and packed pinhole intrinsics and world-to-camera extrinsics.',
-      'Named float32 depth range and photometric cutoff, optional reference-grid depth prior and validity, and optional uint32 input completeness.'
+      'Named float32 depth range and photometric cutoff, optional reference-grid depth prior and validity, and optional uint32 input completeness.',
+      'Optional referenceImageWindow supplies the original reference image dimensions and a named two-word uint32 sourcePixelOrigin in column, row order.'
     ],
     defaults: [
       "The ID defaults to 'image-plane-sweep-depth', the spatial context to planar/native and minimumSupport to the smaller of two or the source view count.",
-      'The parameter packer defaults maximumPhotometricError to 0.15.'
+      'The parameter packer defaults maximumPhotometricError to 0.15. Omitting referenceImageWindow uses row-major reference-grid pixel indices for lineage.'
     ],
     limits: [
       '2–8 views including view zero, 2–64 planes, at most 2048 pixels per axis and 2,097,152 pixel-plane hypotheses.',
-      'Requires distinct positive normal float32 depths and finite projected translation divided by the minimum depth. Camera coordinates are local, with positive reference-camera Z in camera translation units.'
+      'Requires distinct positive normal float32 depths and finite projected translation divided by the minimum depth. Camera coordinates are local, with positive reference-camera Z in camera translation units.',
+      'The original reference image must contain at most 4,294,967,295 pixels. An out-of-bounds crop marks all point rows invalid and sets their source indices to 0xffffffff.',
+      'Point unprojection requires focal lengths in [2^-20, 2^24] pixels and absolute skew, principal points, translation components and selected depth at most 2^24. Device buffer and binding limits also apply.'
     ],
     optionHandling: [
-      'Binds calibration, both packed bands, optional masks, sweep parameters and optional input completeness by graph value name.',
-      'Declares five reference-grid output views and two scalar status views, then lowers to GPUImagePlaneSweepDepth. A valid axial depth prior only breaks exact score and support ties. Ambiguity uses the best nonadjacent plane.'
+      'Binds calibration, image and prior bands, optional masks, sweep parameters, optional input completeness and optional crop origin by graph value name.',
+      'Declares five reference-grid output views and two scalar status views, then lowers to GPUImagePlaneSweepDepth. A valid axial depth prior only breaks exact score and support ties. Ambiguity uses the best nonadjacent plane.',
+      'Optional output.points declares packed float32x3 pointPositions, uint32 pointPixelRows and uint32 pointValidity, each with one row per reference pixel.'
     ],
     source:
       'modules/analysis/src/raster-analysis/multiview-depth/plane-sweep/gpu-image-plane-sweep-depth-operation.ts'
@@ -9182,28 +9662,30 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
       'modules/analysis/src/raster-analysis/segment-anything-2/gpu-image-segment-anything-2-operation.ts'
   },
   '@luma-contributors/analysis/raster-analysis:GPUVideoSegmentAnythingOperation': {
-    signature:
-      'new GPUVideoSegmentAnythingOperation(props: GPUVideoSegmentAnythingOperationProps)',
+    signature: 'new GPUVideoSegmentAnythingOperation(props: GPUVideoSegmentAnythingOperationProps)',
     supportedInputs: [
       'Initialize and track take named packed float32 RGB in [0, 1], optional per-band uint32 validity, stage-specific packed float32 weights, and caller-owned read-write float32 memory and uint32 memoryState.',
       'Initialize takes named points and/or a box in input-grid pixels, or an exclusive binary uint32 model-canvas mask. Track takes a frame with no prompt.',
-      'Reset takes only the name of the three-word uint32 memoryState vector.'
+      'Reverse initialize and track require frameIndex to name a packed one-row uint32 graph input. Forward stages omit frameIndex.',
+      'Reset binds only the named uint32 memoryState vector, with three words in forward mode and four words in reverse mode.'
     ],
     defaults: [
       'The operation ID is video-segment-anything-initialize, video-segment-anything-track or video-segment-anything-reset according to the stage.',
-      'Frame configuration defaults to EFFICIENT_TAM_CONFIGURATION (EfficientTAM-Ti 512).'
+      'Frame configuration defaults to EFFICIENT_TAM_CONFIGURATION (EfficientTAM-Ti 512).',
+      'Direction defaults to forward submission order.'
     ],
     limits: [
       '1–1024 pixels per input axis and a square model canvas of 16–512 pixels per axis in multiples of 16. Up to 32 points plus one optional box per initialization.',
-      'One forward-tracked object, one conditioning anchor, six recent spatial slots and fifteen recent pointer slots per stream.',
+      'One object, one conditioning anchor, six recent spatial slots and fifteen recent pointer slots per stream.',
+      'Reverse tracking accepts only the last accepted uint32 frame index minus one, down to zero. The borrowed reverse state must describe history that fits above its last accepted index in the uint32 range.',
       'GPU-only execution with one packed chunk per named value. Each writable state or output binding requires its own physical GPU buffer, disjoint from every other named binding.',
       'The selected model and views must fit device and command-node limits.'
     ],
     optionHandling: [
-      'Binds state by name across ordered stage submissions. A successful initialize replaces the anchor and logically discards prior history.',
+      'Binds state by name across ordered stage submissions. A successful initialize replaces the anchor and logically discards prior history. In reverse mode it records the supplied frame index.',
       'Declares grid and quarter-resolution mask logits, predicted IoU, object-presence logit and one uint32 completeness word. Callers can supply outputTargets.',
       'A rejected frame publishes NaN in all float outputs, clears completeness and preserves the memory bank and state.',
-      'Reset zeros all three memoryState words and declares no frame outputs. Tracking requires a successful initialize after reset.'
+      'Reset zeros all memoryState words for the selected direction and declares no frame outputs. Tracking requires a successful initialize after reset.'
     ],
     source:
       'modules/analysis/src/raster-analysis/video-segment-anything/gpu-video-segment-anything-operation.ts'
@@ -9303,7 +9785,7 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     ],
     optionHandling: [
       'Binds the RGB bands, optional validity masks, weight shards and per-frame parameters by graph value name.',
-      'Declares float32x4 boxes, float32 scores and uint32 classIds and queryIds at outputCapacity, plus five one-word uint32 status outputs. Only rows below count are live.'
+      'Declares float32x4 boxes, optional float32x4 pixelBoxes, float32 scores and uint32 classIds and queryIds at outputCapacity, plus five one-word uint32 status outputs. Set output.pixelBoxes to a distinct graph value name for clipped tile-pixel coordinates. Only rows below count are live.'
     ],
     source:
       'modules/analysis/src/raster-analysis/object-detection/gpu-image-object-detection-operation.ts'
@@ -9324,7 +9806,7 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     ],
     optionHandling: [
       'Binds the decoder outputs in layer order, normalized [centerX, centerY, width, height] references, weight shards and per-frame parameters by graph value name.',
-      'Declares float32x4 boxes, float32 scores and uint32 classIds and queryIds at outputCapacity, plus five one-word uint32 status outputs. Only rows below count are live.',
+      'Declares float32x4 boxes, optional float32x4 pixelBoxes, float32 scores and uint32 classIds and queryIds at outputCapacity, plus five one-word uint32 status outputs. Set output.pixelBoxes to a distinct graph value name for clipped tile-pixel coordinates. Only rows below count are live.',
       'Each lowering uses private scratch names. Heads with the same diagnostic ID can share one graph when their public ports are distinct.'
     ],
     source:
@@ -9762,6 +10244,163 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     source:
       'modules/analysis/src/raster-analysis/instance-segmentation/instance-segmentation-recipe.ts'
   },
+  '@luma-contributors/analysis/gpu-spatial-analysis:addRegressionKrigingRecipe': {
+    signature:
+      'export function addRegressionKrigingRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPURegressionKrigingRecipeProps ): GPURegressionKrigingRecipeResult',
+    supportedInputs: [
+      'graph: GPUCommandGraph<Parameters>',
+      'props: GPURegressionKrigingRecipeProps',
+      'Packed positions, observations, queries and row-major predictor views',
+      'Resident covariance fitting settings and caller-owned output.values, variance and validity'
+    ],
+    defaults: [
+      "props.id ?? 'regression-kriging'",
+      "props.model ?? 'spherical'",
+      "props.weighting ?? 'pairs'",
+      'rangeSteps ?? 200',
+      'maximumIterations ?? 32',
+      'neighborCount ?? 16'
+    ],
+    limits: [
+      '1 <= predictorCount <= 15',
+      'positions.length >= predictorCount + 2',
+      'queries.length >= 1',
+      'positions.length + queries.length < 2 ** 24, subject to device storage limits',
+      '1 <= lagCount <= 512',
+      '3 <= rangeSteps <= 1024',
+      '0 <= maximumIterations <= 64',
+      '1 <= neighborCount <= 32'
+    ],
+    optionHandling: [
+      'The empirical bounds and cutoff select calibration pairs. Query neighborhoods consider all usable residuals.',
+      'The recipe fits one model and uses local simple kriging with residual mean zero.',
+      'Failed handoffs and unusable queries write NaN prediction and variance with validity 0.',
+      'Shapes, spatial context and fitting and neighborhood options are captured at construction. Input view contents remain live.'
+    ],
+    source:
+      'modules/analysis/src/gpu-spatial-analysis/spatial-interpolation/regression-kriging/add-regression-kriging-recipe.ts'
+  },
+  '@luma-contributors/analysis/gpu-terrain:addRoofStatisticsRecipe': {
+    signature:
+      'export function addRoofStatisticsRecipe<Parameters>(graph: GPUCommandGraph<Parameters>, props: GPURoofStatisticsRecipeProps): GPURoofStatisticsRecipeResult',
+    supportedInputs: ['graph: GPUCommandGraph<Parameters>', 'props: GPURoofStatisticsRecipeProps'],
+    defaults: [
+      "props.id ?? 'roof-statistics'",
+      'Infer cellSizeMode from a recognized grid CRS, then use an explicit mode or infer from the footprint context. The fallback is uniform.'
+    ],
+    limits: [
+      'MAXIMUM_GRID_AXIS_LENGTH',
+      'MAXIMUM_ROOF_CELL_COUNT',
+      'MAXIMUM_CROSSING_COUNT',
+      'MAXIMUM_FOOTPRINT_COUNT',
+      'MAXIMUM_PROBABILITY_COUNT',
+      'validateCommandNodeBudget(id, estimatedCommandNodeCount)'
+    ],
+    optionHandling: [
+      'Grids, band metadata, capacities, spatial models, layouts and the presence of percentiles are compile-time.',
+      'Replays may change bands, footprint coordinates and offsets, zFactor, class edges and fractions. Packed placement and spacing must still match the declared affine.'
+    ],
+    source: 'modules/analysis/src/gpu-terrain/roof-statistics/roof-statistics-recipe.ts'
+  },
+  '@luma-contributors/analysis/gpu-terrain:addTerrainStaticInundationRecipe': {
+    signature:
+      'export function addTerrainStaticInundationRecipe<Parameters>(graph: GPUCommandGraph<Parameters>, props: GPUTerrainStaticInundationProps): GPUTerrainStaticInundationResult',
+    supportedInputs: [
+      'graph: GPUCommandGraph<Parameters>',
+      'props: GPUTerrainStaticInundationProps'
+    ],
+    defaults: [
+      "props.id ?? 'terrain-static-inundation'",
+      'Connected-stage connectivity is 4 and maximumIterations is ceil(log2(cellCount)) + 2.',
+      'D8 HAND uses ESRI direction encoding and 32 rounds. Fractional HAND uses 128 sweeps.'
+    ],
+    limits: [
+      'MAXIMUM_CONNECTED_STAGE_ITERATIONS',
+      'MAXIMUM_GATED_ITERATIONS',
+      'MAXIMUM_EXACT_ELEVATION_DELTA',
+      'validateCommandNodeBudget(id, estimatedCommandNodeCount)'
+    ],
+    optionHandling: [
+      'Grid, elevation metadata, mode, connectivity, routing encoding, view layouts and iteration budget are compile-time.',
+      'Replay may change the packed stage, elevation values, masks and routing data in their bound views.'
+    ],
+    source: 'modules/analysis/src/gpu-terrain/static-inundation/static-inundation-recipe.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:addRasterObjectClassificationRecipe': {
+    signature:
+      'export function addRasterObjectClassificationRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPURasterObjectClassificationRecipeProps ): GPURasterObjectClassificationRecipeResult',
+    supportedInputs: [
+      'graph: GPUCommandGraph<Parameters>',
+      'props: GPURasterObjectClassificationRecipeProps'
+    ],
+    defaults: [
+      "props.id ?? 'raster-object-classification'",
+      "watershed.method ?? 'scikit-image'",
+      'Watershed connectivity defaults to four. Polygonization always uses four neighbors.',
+      'Without polygonParameters, placement uses the grid affine and optional fixed localOrigin.'
+    ],
+    limits: [
+      '1 to 16 bands and a classification forest with exactly bands.length + 2 features.',
+      'At most 16,384 cells for FIFO and scikit-image, or 262,144 cells for minimum-spanning-forest, subject to device, aggregation and forest work limits.',
+      'Segment capacity from one to the grid cell count. Band sums must stay finite in float32.',
+      'validateCommandNodeBudget(id, estimatedCommandNodeCount)'
+    ],
+    optionHandling: [
+      'Grid and default origin, band metadata and order, watershed options, model shape, layouts and capacities are compile-time.',
+      'Replay may change elevation, markers, bands and validity, packed forest contents and the optional borrowed polygon placement.'
+    ],
+    source:
+      'modules/analysis/src/raster-analysis/object-classification/object-classification-recipe.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:addContourBoxplotVectorRecipe': {
+    signature:
+      'addContourBoxplotVectorRecipe<Parameters>(graph: GPUCommandGraph<Parameters>, props: GPUContourBoxplotVectorRecipeProps): GPUContourBoxplotVectorRecipeResult',
+    supportedInputs: [
+      'An already-added GPUContourBoxplot or packed GPUContourBoxplotOutput views with their grid metadata',
+      'Five caller-owned boundary polygon destinations and optional region polygon destinations'
+    ],
+    defaults: [
+      "props.id ?? 'contour-boxplot-vectors'",
+      'The local origin defaults to the affine translation.'
+    ],
+    limits: [
+      'MAXIMUM_CONTOUR_BOXPLOT_CELLS',
+      'The mask polygonizer placement and capacity limits apply.'
+    ],
+    optionHandling: [
+      'A supplied grid must match the source producer lattice when a producer is used.',
+      'The optional centralRegion and nonOutlierEnvelope destinations receive the upper mask minus the lower mask.',
+      'Grid, origin, shapes and requested stages are fixed at declaration. Source mask contents can change on replay.'
+    ],
+    source: 'modules/analysis/src/raster-analysis/contour-boxplot/contour-boxplot-vector-recipe.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:addRasterStackAlignmentRecipe': {
+    signature:
+      'export function addRasterStackAlignmentRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPURasterStackAlignmentRecipeProps ): GPURasterStackAlignmentRecipeResult',
+    supportedInputs: [
+      'graph: GPUCommandGraph<Parameters>',
+      'props: GPURasterStackAlignmentRecipeProps'
+    ],
+    defaults: [
+      "props.id ?? 'raster-stack-alignment'",
+      'Continuous defaults to strict bilinear, and categorical defaults to mode.',
+      'An omitted destination band ID uses the source-local ID.'
+    ],
+    limits: [
+      'MAXIMUM_STACK_ALIGNMENT_BAND_COUNT',
+      'MAXIMUM_STACK_ALIGNMENT_AXIS',
+      'MAXIMUM_PROJECTED_AREA_AXIS',
+      'MAXIMUM_OVERVIEW_SCALE',
+      'MAXIMUM_CONSERVATIVE_CANDIDATE_CELLS',
+      'validateCommandNodeBudget(id, estimatedCommandNodeCount)'
+    ],
+    optionHandling: [
+      'Grid metadata, band kinds and methods, calibration metadata and view bindings are fixed at declaration.',
+      'Replay may change source samples, validity, window bounds, zone rows and polygon overflow.',
+      'Measurements use native nodata and validity before calibration. Categorical values retain their native integer format.'
+    ],
+    source: 'modules/analysis/src/raster-analysis/stack-alignment/raster-stack-alignment-recipe.ts'
+  },
   '@luma-contributors/analysis/raster-analysis:addTinyCLIPPromptExtractionRecipe': {
     signature:
       'export function addTinyCLIPPromptExtractionRecipe<Parameters>(graph: GPUCommandGraph<Parameters>, props: GPUTinyCLIPPromptExtractionRecipeProps): GPUTinyCLIPPromptExtractionRecipeResult',
@@ -9787,6 +10426,33 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     ],
     source:
       'modules/analysis/src/raster-analysis/prompt-extraction/tinyclip/tinyclip-prompt-extraction-recipe.ts'
+  },
+  '@luma-contributors/analysis/gpu-terrain:addPointCloudTreeCrownsRecipe': {
+    signature:
+      'export function addPointCloudTreeCrownsRecipe<Parameters>(graph: GPUCommandGraph<Parameters>, props: GPUPointCloudTreeCrownsRecipeProps): GPUPointCloudTreeCrownsRecipeResult',
+    supportedInputs: [
+      'graph: GPUCommandGraph<Parameters>',
+      'props: GPUPointCloudTreeCrownsRecipeProps'
+    ],
+    defaults: [
+      "props.id ?? 'pointcloud-tree-crowns'",
+      "grid.rowDirection ?? 'south'",
+      'props.maximumRadiusPixels ?? 16',
+      'props.maximumSteps ?? grid.width * grid.height',
+      'The parameter packer defaults minimumHeight to 2 m and minimumDrop to 0 m.'
+    ],
+    limits: [
+      'GPU_POINT_CLOUD_TREE_CROWNS_MAXIMUM_CELL_COUNT (16,384 cells)',
+      'grid.cellSize in [2 ** -60, 2 ** 54] metres',
+      'maximumRadiusPixels in [1, 64]',
+      'maximumSteps in [1, grid.width * grid.height]',
+      'Packed positions within getCoreBindingElementLimit(12) and device binding limits'
+    ],
+    optionHandling: [
+      'Grid, row direction, spatial context, bindings, lengths, table capacity and work budgets are compile-time.',
+      'Positions, classifications, ground class and packed minimumHeight, radius and minimumDrop can change on replay.'
+    ],
+    source: 'modules/analysis/src/gpu-terrain/tree-crowns/tree-crowns-recipe.ts'
   },
   '@luma-contributors/analysis/raster-analysis:addRasterRegionGraphTiles': {
     signature:
@@ -9885,6 +10551,45 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     source:
       'modules/analysis/src/raster-analysis/road-extraction/endpoint-stitching/gpu-road-endpoint-stitching.ts'
   },
+  '@luma-contributors/analysis/raster-analysis:GPURoadTilePreparation': {
+    signature: 'new GPURoadTilePreparation(props: GPURoadTilePreparationProps)',
+    supportedInputs: [
+      'Packed float32 probability cores with half-open bounds on a common pixel lattice, caller-supplied grades, and optional validity, no-data and calibration.',
+      'A two-word float32 threshold view, core-sized packed uint32 mask destinations, and five one-word batch status destinations.'
+    ],
+    defaults: [
+      "props.id ?? 'road-tile-preparation'",
+      'grade: 0',
+      'closingRadius: 1',
+      'maximumIterations: 64'
+    ],
+    limits: [
+      '1–64 cores and at most 262,144 cells summed across dense padded windows, including holes and separate grades. The grid cell count fits uint32.',
+      'Closing radius 0–8 pixels and 1–1,024 propagation rounds per window, subject to the aggregate command budget.',
+      'WebGPU with at least seven storage buffers per shader stage and support for 8 × 8 workgroups. Device binding and dispatch limits apply.'
+    ],
+    optionHandling: [
+      'Probability samples, validity and thresholds may change on replay. Layout, grades, calibration, radius and iteration budget are fixed at construction.',
+      'On exhaustion, closing uses the reached mask and complete is cleared. Invalid thresholds clear the binary masks and retain observation validity.'
+    ],
+    source:
+      'modules/analysis/src/raster-analysis/road-extraction/tiled-preparation/gpu-road-tile-preparation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:addPreparedRoadExtractionRecipe': {
+    signature:
+      'addPreparedRoadExtractionRecipe(graph: GPUCommandGraph<Parameters>, props: GPUPreparedRoadExtractionRecipeProps): GPURoadExtractionRecipeResult',
+    supportedInputs: [
+      'One prepared core with its batch status, the core-local affine and trace settings, and caller-owned skeleton, CSR and geometry views.'
+    ],
+    defaults: ["cellSizeMode: 'uniform'", 'maximumIterations: 8', 'maximumThinningIterations: 64'],
+    limits: [
+      'At most 262,144 cells per core, with the existing road recipe trace, capacity, affine and device limits.'
+    ],
+    optionHandling: [
+      'Accepts preparation in place of the probability input, thresholds, closing radius and hysteresis budget. Incomplete preparation clears the routing certificate.'
+    ],
+    source: 'modules/analysis/src/raster-analysis/road-extraction/road-extraction-recipe.ts'
+  },
   '@luma-contributors/analysis/raster-analysis:computeRasterRegionGraphOnCPU': {
     signature:
       'export function computeRasterRegionGraphOnCPU(labels: Uint32Array, values: Float32Array, options: CPURasterRegionGraphOptions | RasterRegionGraphOperationProps): CPURasterRegionGraphResult',
@@ -9924,6 +10629,150 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     optionHandling: 'unknown',
     source:
       'modules/analysis/src/raster-analysis/remote-sensing/gpu-raster-region-graph-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:CPURPCGeographicToPixelOperation': {
+    signature: 'new CPURPCGeographicToPixelOperation(props: CPURPCGeographicToPixelOperationProps)',
+    supportedInputs: ['props: CPURPCGeographicToPixelOperationProps'],
+    defaults: [
+      "id = 'rpc-geographic-to-pixel'",
+      'imageOrigin = [0, 0]',
+      "pixelInterpretation = 'point'",
+      'denominatorTolerance = 1e-6'
+    ],
+    limits: ['0–1,048,576 points', '0 <= denominatorTolerance < 1'],
+    optionHandling: [
+      'Takes one named float32x3 ground vector in longitude, latitude and ellipsoidal height order.',
+      'Produces tile-relative line/sample and uint32 validity. Point uses pixel centers and area uses pixel corners.'
+    ],
+    source:
+      'modules/analysis/src/raster-analysis/rpc-transform/cpu-rpc-geographic-to-pixel-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:CPURPCPixelToGeographicOperation': {
+    signature: 'new CPURPCPixelToGeographicOperation(props: CPURPCPixelToGeographicOperationProps)',
+    supportedInputs: ['props: CPURPCPixelToGeographicOperationProps'],
+    defaults: [
+      "id = 'rpc-pixel-to-geographic'",
+      'imageOrigin = [0, 0]',
+      "pixelInterpretation = 'point'",
+      'denominatorTolerance = 1e-6',
+      'maximumIterations = 20',
+      'maximumReprojectionResidual = 1e-6 pixels'
+    ],
+    limits: [
+      '0–1,048,576 points and 0–64 accepted Newton updates per point',
+      '0 <= denominatorTolerance < 1',
+      'maximumReprojectionResidual is finite and nonnegative'
+    ],
+    optionHandling: [
+      'Requires distinct named vectors for float32x2 lineSample and float32 ellipsoidalHeights. Point uses pixel centers and area uses pixel corners.',
+      'Requires named ground, reprojectionResidual, validity and five row-aligned uint32 diagnostics.',
+      'Certifies convergence only when the host converges, the returned float32 coordinates pass the Jacobian check, and both actual and stored residuals meet tolerance.'
+    ],
+    source:
+      'modules/analysis/src/raster-analysis/rpc-transform/cpu-rpc-pixel-to-geographic-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:computeRPCGeographicToPixelOnCPU': {
+    signature:
+      'function computeRPCGeographicToPixelOnCPU(ground: Float32Array, props: RPC00BTransformProps): CPURPCGeographicToPixelResult',
+    supportedInputs: ['ground: Float32Array', 'props: RPC00BTransformProps'],
+    defaults: [
+      "id = 'rpc-geographic-to-pixel'",
+      'imageOrigin = [0, 0]',
+      "pixelInterpretation = 'point'",
+      'denominatorTolerance = 1e-6',
+      'maximumIterations = 20',
+      'maximumReprojectionResidual = 1e-6 pixels'
+    ],
+    limits: [
+      '0–1,048,576 packed float32x3 ground rows',
+      '0 <= denominatorTolerance < 1',
+      'Camera construction validates maximumIterations in [0, 64] and a finite nonnegative maximumReprojectionResidual.'
+    ],
+    optionHandling: [
+      'Infers pointCount from ground and returns tile-relative line/sample rows and validity.',
+      'Forward projection uses the camera without running inverse iterations.'
+    ],
+    source:
+      'modules/analysis/src/raster-analysis/rpc-transform/cpu-rpc-geographic-to-pixel-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:computeRPCPixelToGeographicOnCPU': {
+    signature:
+      'function computeRPCPixelToGeographicOnCPU(lineSample: Float32Array, height: Float32Array, props: RPC00BTransformProps): CPURPCPixelToGeographicResult',
+    supportedInputs: [
+      'lineSample: Float32Array',
+      'height: Float32Array',
+      'props: RPC00BTransformProps'
+    ],
+    defaults: [
+      "id = 'rpc-pixel-to-geographic'",
+      'imageOrigin = [0, 0]',
+      "pixelInterpretation = 'point'",
+      'denominatorTolerance = 1e-6',
+      'maximumIterations = 20',
+      'maximumReprojectionResidual = 1e-6 pixels'
+    ],
+    limits: [
+      '0–1,048,576 packed float32x2 lineSample rows and the same number of heights',
+      '0–64 accepted Newton updates per point',
+      '0 <= denominatorTolerance < 1',
+      'maximumReprojectionResidual is finite and nonnegative'
+    ],
+    optionHandling: [
+      'Inverts tile-relative line/sample rows on the supplied ellipsoidal heights.',
+      'Returns ground, reprojectionResidual, validity and five point-aligned diagnostics.'
+    ],
+    source:
+      'modules/analysis/src/raster-analysis/rpc-transform/cpu-rpc-pixel-to-geographic-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:computeWaveRefractionOnCPU': {
+    signature:
+      'function computeWaveRefractionOnCPU(input: CPUWaveRefractionInput): CPUWaveRefractionResult',
+    supportedInputs: ['input: CPUWaveRefractionInput'],
+    defaults: ['raysPerCell = 2', 'maximumSteps = 4 * (width + height)', 'rayStride = 8'],
+    limits: [
+      'Axis-aligned square cells and one elevation per grid cell.',
+      'Up to 16 direction bins in settings.'
+    ],
+    optionHandling: [
+      'Accepts optional per-cell elevation validity and a callback for sampled arrival-bin paths.'
+    ],
+    source: 'modules/analysis/src/raster-analysis/wave-refraction/cpu-wave-refraction.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:computeWaveBreakingOnCPU': {
+    signature:
+      'function computeWaveBreakingOnCPU(input: CPUWaveBreakingInput): CPUWaveBreakingResult',
+    supportedInputs: ['input: CPUWaveBreakingInput'],
+    defaults: ['waterLevel = 0', 'minimumDepth = 0.25', 'breakerIndex = 0.42'],
+    limits: ['1–4 wave components, one for each boundary height in settings.'],
+    optionHandling: [
+      'Each component supplies one energy ratio per elevation cell and may supply one packed float32x2 direction per cell.'
+    ],
+    source: 'modules/analysis/src/raster-analysis/wave-refraction/cpu-wave-breaking.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:computeWaveKinematicBathymetryOnCPU': {
+    signature:
+      'function computeWaveKinematicBathymetryOnCPU(input: CPUWaveKinematicBathymetryInput): CPUWaveKinematicBathymetryResult',
+    supportedInputs: ['input: CPUWaveKinematicBathymetryInput'],
+    defaults: ['directionCount = 24', 'wavelengthCount = 24'],
+    limits: [
+      '16–96 pixels per window side, with stride from 1 through the window size.',
+      '3–64 directions and 3–32 wavelengths.'
+    ],
+    optionHandling: [
+      'Two equal-size images share one axis-aligned square-cell grid and can supply separate validity masks.'
+    ],
+    source: 'modules/analysis/src/raster-analysis/wave-refraction/cpu-wave-kinematic-bathymetry.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:computeSurfZoneMetricsOnCPU': {
+    signature:
+      'function computeSurfZoneMetricsOnCPU(input: CPUSurfZoneMetricsInput): CPUSurfZoneMetricsResult',
+    supportedInputs: ['input: CPUSurfZoneMetricsInput'],
+    defaults: ['waterLevel = 0', 'minimumDepth = 0.25', 'breakerIndex = 0.42'],
+    limits: ['Axis-aligned square cells and matching elevation, wave height and direction grids.'],
+    optionHandling: [
+      'Accepts optional elevation validity and takes one packed float32x2 travel direction per cell.'
+    ],
+    source: 'modules/analysis/src/raster-analysis/wave-refraction/cpu-surf-zone-metrics.ts'
   },
   '@luma-contributors/analysis/raster-analysis:computeBoxInstanceDeduplicationOnCPU': {
     signature:

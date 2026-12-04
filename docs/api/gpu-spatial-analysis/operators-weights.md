@@ -205,6 +205,7 @@ disconnected graphs, rather than assuming `rowCount - 1` edges.
 | `GPUNeighborSearch` | k nearest neighbors or distance band between points | `KNN`, `DistanceBand`, `Kernel` |
 | `GPUContiguityWeights` | polygons sharing a vertex (queen) or an edge (rook) | `Queen`, `Rook` |
 | `GPULatticeWeights` | regular grid cells | `lat2W` |
+| `GPUCellWeights` | shared-edge or H3 grid-disk neighbors within supplied rows | `Rook` at radius 1 |
 | `GPUSpatialPredicateJoin` with `weights` | any predicate join (intersects, within, dwithin, ...) | - |
 | `GPUSpatialWeightsAlgebra` | union, intersection, difference, higher order, self weights, subgraph, block | `w_union`, `higher_order`, `w_subset`, `block_weights` |
 
@@ -344,6 +345,70 @@ Parameter-buffer settings packed by `getGPULatticeWeightsParameterValues`:
 | `cellSize` (optional) | `readonly [number, number]` | Positive cell width and height. Defaults to `[1, 1]`. |
 
 {/* /parameters */}
+
+### `GPUCellWeights`
+
+Add `new GPUCellWeights({cells, radius, output})` to a `GPUCommandGraph`. Pass H3 IDs as one packed
+`uint32x2` view in low-word, high-word order. Each source row stays in its original position,
+including islands. The H3 disk can pass through cells outside the input, and only accepted rows
+in the input receive edges. Different H3 resolutions form separate sets. Radius 1 gives edge
+contiguity. Radius 0 gives one diagonal per accepted row when `includeSelf` is enabled.
+
+#### `GPUCellWeights` parameters
+
+Import `GPUCellWeights` from `@luma-contributors/analysis/gpu-spatial-analysis`.
+
+| Field | Type | Description |
+|---|---|---|
+| `id` (optional) | `string` | Node prefix. Defaults to `'cell-weights'`. |
+| `cells` | `GraphDataView<'uint32x2'>` | Packed H3 IDs in low/high word order. |
+| `radius` (optional) | `number` | Inclusive disk radius in grid steps, an integer from 0 through 8. Defaults to 1. |
+| `includeSelf` (optional) | `boolean` | Adds a single diagonal per accepted row. Defaults to `false`. |
+| `normalization` (optional) | `GPUCellWeightsNormalization` | `'binary'` (default) assigns weight 1. `'row'` divides by retained degree, including any diagonal. |
+| `duplicatePolicy` (optional) | `GPUCellWeightsDuplicatePolicy` | `'exclude'` (default) rejects all occurrences of a duplicate. `'first'` accepts its lowest original row. |
+| `output` | `GPUCellWeightsOutput` | Caller-owned offsets, neighbor rows, weights, costs and status. |
+
+The graph can replay with rewritten cell IDs in the same input view. Rebuild to change policies,
+radius or view layouts. The constructor options need no runtime parameter buffer.
+
+#### CSR, capacity and completeness
+
+Supply `cells.length + 1` uint32 offsets, equal capacities of 1 through 33,554,432 for the uint32
+`neighbors` and both float32 slot columns (`weights` and `costs`), and five one-row uint32 status
+views. Each view uses a separate buffer. The positive input row count is limited to
+`floor(16,777,216 / (3 * radius * (radius + 1) + 1))`. The device must support eight storage
+bindings per shader stage. The view bindings and H3 disk scratch must fit device limits.
+
+Each row lists ascending original destination indices. The destination ID is available at
+`cells[neighbors[slot]]`. Invalid and policy-rejected rows are empty and cannot receive edges.
+Capacity truncation retains the prefix in original source and neighbor order. The terminal
+offset equals `status.count`, so consumers read only that many slots even when a view is larger.
+A graph with no edges has a zero terminal offset. `requiredCount` is the exact pre-truncation
+count, `overflow` signals slot truncation, and `invalidCount` counts rejected input rows.
+`complete` is one when all input rows were accepted and all required slots fit.
+
+Pass `outputWeights` to spatial consumers. Nonempty row-standardized rows sum to one within
+float32 rounding after any truncation. Check the statistic's diagonal convention when enabling
+self links. `GPUGlobalSpatialStatistics` uses the packed or chunk-root completeness certificate
+to suppress inference on incomplete input and can publish `output.status.inputIncomplete`.
+
+`networkTopology` shares offsets, neighbor rows and status with `outputWeights`. The distinct
+network cost column stores one per edge, so a shortest-path cost counts hops of the constructed
+graph even at radius greater than one. With a topology certificate, `GPUNetworkReachability`
+requires `output.status.inputIncomplete`. `GPUNetworkServiceAreas` exposes `topologyComplete`
+and can write `output.status.inputIncomplete`. Both searches report convergence for the retained
+CSR. `addNetworkStopTourLegPathRecipe` exposes `leg-reachability.status.complete` for certified
+topologies and requires complete input and a converged search before extracting either direction.
+When passing the CSR to another topology consumer, check `status.complete` before using the result.
+
+See [H3 grid traversal](https://h3geo.org/docs/api/traversal/) and
+[libpysal Rook contiguity](https://pysal.org/libpysal/stable/generated/libpysal.weights.Rook.html).
+
+#### How it computes
+
+{/* lens:GPUCellWeights */}
+
+Computation lens coverage is pending (RO-CELL-01).
 
 ### `GPUSpatialWeightsTransform`
 

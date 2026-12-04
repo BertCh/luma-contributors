@@ -13,10 +13,26 @@ export const EFFICIENT_TAM_PATCH_SIZE = 16;
 export const EFFICIENT_TAM_SPATIAL_HISTORY = 6;
 export const EFFICIENT_TAM_POINTER_HISTORY = 15;
 export const EFFICIENT_TAM_MEMORY_STATE_LENGTH = 3;
+// Reverse history appends the last accepted uint32 frame index to the ring header.
+const EFFICIENT_TAM_REVERSE_MEMORY_STATE_LENGTH = EFFICIENT_TAM_MEMORY_STATE_LENGTH + 1;
 // Sparse prompts share the decoder's bounded token sequence.
 export const EFFICIENT_TAM_MAXIMUM_POINTS = 32;
 // MobileSAM's attention writes one channel per lane.
 const MAXIMUM_CHANNELS_PER_HEAD = 64;
+
+export type EfficientTAMDirection = 'forward' | 'reverse';
+
+export function validateEfficientTAMDirection(id: string, direction: EfficientTAMDirection) {
+  validateRequirement(
+    id,
+    direction === 'forward' || direction === 'reverse',
+    "direction must be 'forward' or 'reverse'"
+  );
+}
+
+export function getEfficientTAMMemoryStateLength(reverse: boolean) {
+  return reverse ? EFFICIENT_TAM_REVERSE_MEMORY_STATE_LENGTH : EFFICIENT_TAM_MEMORY_STATE_LENGTH;
+}
 
 export type EfficientTAMConfiguration = {
   imageSize: number;
@@ -161,25 +177,29 @@ export function getEfficientTAMMemoryLayout(model: EfficientTAMConfiguration) {
 /** Exact lengths for the caller's packed views, in scalar rows. */
 export function getGPUVideoSegmentAnythingOutputSizes(
   grid: {width: number; height: number},
-  configuration?: EfficientTAMConfiguration
+  configuration?: EfficientTAMConfiguration,
+  direction: EfficientTAMDirection = 'forward'
 ) {
   const id = VIDEO_SEGMENT_ANYTHING_ID;
   validateRequirement(id, Boolean(grid), 'grid must specify width and height');
+  validateEfficientTAMDirection(id, direction);
   const model = captureEfficientTAMConfiguration(id, configuration);
   return getEfficientTAMOutputSizesForModel(
     getEfficientTAMGrid(id, grid.width, grid.height),
-    model
+    model,
+    direction === 'reverse'
   );
 }
 
 export function getEfficientTAMOutputSizesForModel(
   {width, height}: {width: number; height: number},
-  model: EfficientTAMConfiguration
+  model: EfficientTAMConfiguration,
+  reverse = false
 ) {
   const {memoryLength} = getEfficientTAMMemoryLayout(model);
   return {
     memory: memoryLength,
-    memoryState: EFFICIENT_TAM_MEMORY_STATE_LENGTH,
+    memoryState: getEfficientTAMMemoryStateLength(reverse),
     maskLogits: width * height,
     lowResolutionLogits: (model.imageSize / 4) ** 2,
     iou: 1,

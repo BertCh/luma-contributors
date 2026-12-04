@@ -33,7 +33,11 @@ import {
   traceTerrainD8Sources
 } from './terrain-paged-d8-accumulation-fixture';
 
-async function readResidentD8Tour(device: Device, grid: GPURasterMetadata, elevation: Float32Array) {
+async function readResidentD8Tour(
+  device: Device,
+  grid: GPURasterMetadata,
+  elevation: Float32Array
+) {
   const resources: {destroy(): void}[] = [];
   function own<Resource extends {destroy(): void}>(resource: Resource): Resource {
     resources.push(resource);
@@ -58,7 +62,11 @@ async function readResidentD8Tour(device: Device, grid: GPURasterMetadata, eleva
     );
     const graph = new GPUCommandGraph(device, {id: 'paged-d8-parity'});
     expect(
-      canUseTerrainFlowTourAccumulation(graph, {width: grid.width, height: grid.height, area: false})
+      canUseTerrainFlowTourAccumulation(graph, {
+        width: grid.width,
+        height: grid.height,
+        area: false
+      })
     ).toBe(true);
     graph.add(
       new GPUTerrainFlow({
@@ -115,7 +123,10 @@ async function readResidentD8Tour(device: Device, grid: GPURasterMetadata, eleva
 it.each([
   {name: 'tile re-entry and seam merging', fixture: makeD8ReentryFixture(), tileSizes: [3, 4]},
   {name: 'an interior pit', fixture: makeD8PitFixture(), tileSizes: [1, 2]}
-])('matches resident Euler-tour words and classifications for $name', async ({fixture, tileSizes}) => {
+])('matches resident Euler-tour words and classifications for $name', async ({
+  fixture,
+  tileSizes
+}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const {grid, elevation, flowDirections, outlets, pits} = fixture;

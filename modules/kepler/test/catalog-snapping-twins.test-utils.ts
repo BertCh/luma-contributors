@@ -27,7 +27,11 @@ export const SNAP_LINES: CatalogFeatureCollection = {
       id: 'z-bend',
       geometry: {
         type: 'LineString',
-        coordinates: [[0, 0], [8, 0], [8, 6]]
+        coordinates: [
+          [0, 0],
+          [8, 0],
+          [8, 6]
+        ]
       },
       properties: {}
     },
@@ -35,7 +39,10 @@ export const SNAP_LINES: CatalogFeatureCollection = {
       id: 'a-parallel',
       geometry: {
         type: 'LineString',
-        coordinates: [[0, 4], [6, 4]]
+        coordinates: [
+          [0, 4],
+          [6, 4]
+        ]
       },
       properties: {}
     }
@@ -64,7 +71,16 @@ export const ANTIMERIDIAN_INPUTS: Record<string, CatalogFeatureCollection> = {
   lines: {
     type: 'FeatureCollection',
     features: [
-      {id: 'date-line', geometry: {type: 'LineString', coordinates: [[179, 0], [-179, 0]]}}
+      {
+        id: 'date-line',
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [179, 0],
+            [-179, 0]
+          ]
+        }
+      }
     ]
   },
   points: {
@@ -75,7 +91,13 @@ export const ANTIMERIDIAN_INPUTS: Record<string, CatalogFeatureCollection> = {
 
 export const LENGTH_49_ROAD: CatalogFeatureCollection['features'][number] = {
   id: 'first-road',
-  geometry: {type: 'LineString', coordinates: [[0, 0], [49, 0]]}
+  geometry: {
+    type: 'LineString',
+    coordinates: [
+      [0, 0],
+      [49, 0]
+    ]
+  }
 };
 
 export const LENGTH_49_FIRST_FIX: CatalogFeatureCollection['features'][number] = {
@@ -90,7 +112,13 @@ export function makeLength49SnapInputs(
   if (includeReverse)
     features.push({
       id: 'reverse-road',
-      geometry: {type: 'LineString', coordinates: [[49, 0], [0, 0]]}
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [49, 0],
+          [0, 0]
+        ]
+      }
     });
   return {
     lines: {type: 'FeatureCollection', features},

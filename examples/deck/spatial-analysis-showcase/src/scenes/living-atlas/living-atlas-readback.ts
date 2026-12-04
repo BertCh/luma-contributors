@@ -21,9 +21,10 @@ export function createLivingAtlasReadback(outputs: LivingAtlasOutputs) {
     const length = buffer.byteLength / 4;
     sources.push({buffer, size: buffer.byteLength});
     byteLength += buffer.byteLength;
-    return (bytes: ArrayBuffer) => format === 'float32'
-      ? new Float32Array(bytes, offset, length)
-      : new Uint32Array(bytes, offset, length);
+    return (bytes: ArrayBuffer) =>
+      format === 'float32'
+        ? new Float32Array(bytes, offset, length)
+        : new Uint32Array(bytes, offset, length);
   }
   const labelBoxes = add(outputs.labels.boxes, 'float32');
   const labelValidity = add(outputs.labels.validity, 'uint32');
@@ -60,7 +61,9 @@ export function createLivingAtlasReadback(outputs: LivingAtlasOutputs) {
           (boxes[box] + boxes[box + 2]) / 2 - frame.anchors[row * 2],
           (boxes[box + 1] + boxes[box + 3]) / 2 - frame.anchors[row * 2 + 1]
         ];
-        return [{id, name, position: getLivingAtlasPosition(anchor), offset, opacity: opacity[row]}];
+        return [
+          {id, name, position: getLivingAtlasPosition(anchor), offset, opacity: opacity[row]}
+        ];
       });
       const count = buildingCount(bytes)[0];
       const sourceRows = buildingRows(bytes);

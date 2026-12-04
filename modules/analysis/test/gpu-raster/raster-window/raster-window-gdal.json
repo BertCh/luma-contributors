@@ -1,0 +1,34 @@
+{
+  "SPDX-License-Identifier": "MIT",
+  "SPDX-FileCopyrightText": "Copyright (c) vis.gl contributors",
+  "authorityCode": "32631",
+  "calibration": {"band": 2, "scale": 0.25, "offset": -12.5},
+  "area": {
+    "registration": "Area",
+    "window": [2, 1, 3, 3],
+    "bands": [2, 1],
+    "values": [[112, 113, 114, 122, 123, 124, 132, 133, -9999], [-9999, -7, -6, 2, 3, 4, 12, 13, 14]],
+    "validity": [[1, 1, 1, 1, 1, 1, 1, 1, 0], [0, 1, 1, 1, 1, 1, 1, 1, 1]],
+    "affine": [2, 0, 500004, 0, -3, 1197],
+    "firstCenter": [500005, 1195.5]
+  },
+  "point": {
+    "registration": "Point",
+    "window": [1, 1, 3, 2],
+    "bands": [2, 1],
+    "values": [[111, 112, 113, 121, 122, 123], [-9, -9999, -7, 1, 2, 3]],
+    "validity": [[1, 1, 1, 1, 1, 1], [1, 0, 1, 1, 1, 1]],
+    "affine": [2, 0, 500002, 0, -3, 1197],
+    "firstCenter": [500003, 1195.5]
+  },
+  "overview": {
+    "level": 1,
+    "band": 2,
+    "size": [3, 2],
+    "values": [100, 102, 104, 120, 122, 124],
+    "validity": [1, 1, 1, 1, 1, 1],
+    "affine": [3.3333333333333335, 0, 500000, 0, -6, 1200],
+    "firstCenter": [500001.6666666667, 1197],
+    "nativeResolution": [3.3333333333333335, 6]
+  }
+}

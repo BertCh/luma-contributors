@@ -228,10 +228,17 @@ export class GPUSplatBlockedTransportMorph implements GPUCommandNodeProducer {
     validateRequirement(id, Array.isArray(inputBlocks), 'blocks must be an array');
     const blockCount = inputBlocks.length;
     validateCapacity(
-      id, 'blocks.length', blockCount, 1, GPU_SPLAT_BLOCKED_TRANSPORT_MORPH_MAXIMUM_BLOCKS
+      id,
+      'blocks.length',
+      blockCount,
+      1,
+      GPU_SPLAT_BLOCKED_TRANSPORT_MORPH_MAXIMUM_BLOCKS
     );
     // Copy the validated number of descriptors before reading any descriptor's counts.
-    const declaredBlocks = Array.from({length: blockCount}, (_, blockIndex) => inputBlocks[blockIndex]);
+    const declaredBlocks = Array.from(
+      {length: blockCount},
+      (_, blockIndex) => inputBlocks[blockIndex]
+    );
     const capturedBlocks = declaredBlocks.map((block, blockIndex) => {
       validateRequirement(
         id,
@@ -247,15 +254,31 @@ export class GPUSplatBlockedTransportMorph implements GPUCommandNodeProducer {
     const blocks: SplatTransportBlockLayout[] = [];
     for (const [blockIndex, {sourceCount, destinationCount}] of capturedBlocks.entries()) {
       const name = `blocks[${blockIndex}]`;
-      for (const [side, count] of [['sourceCount', sourceCount], ['destinationCount', destinationCount]] as const) {
-        validateCapacity(id, `${name}.${side}`, count, 0, GPU_SPLAT_BLOCKED_TRANSPORT_MORPH_MAXIMUM_BLOCK_ROWS);
+      for (const [side, count] of [
+        ['sourceCount', sourceCount],
+        ['destinationCount', destinationCount]
+      ] as const) {
+        validateCapacity(
+          id,
+          `${name}.${side}`,
+          count,
+          0,
+          GPU_SPLAT_BLOCKED_TRANSPORT_MORPH_MAXIMUM_BLOCK_ROWS
+        );
       }
       validateRequirement(
-        id, sourceCount + destinationCount > 0, `${name} must contain at least one scene row`
+        id,
+        sourceCount + destinationCount > 0,
+        `${name} must contain at least one scene row`
       );
       const pairCount = sourceCount * destinationCount;
       blocks.push({
-        sourceCount, destinationCount, sourceRowBase, destinationRowBase, pairRowBase, pairCount
+        sourceCount,
+        destinationCount,
+        sourceRowBase,
+        destinationRowBase,
+        pairRowBase,
+        pairCount
       });
       sourceRowBase += sourceCount;
       destinationRowBase += destinationCount;
@@ -263,20 +286,31 @@ export class GPUSplatBlockedTransportMorph implements GPUCommandNodeProducer {
       twoSidedCount += Number(pairCount > 0);
     }
     validateViewLength(
-      id, 'source.positions (sum of blocks.sourceCount)', source.positions, sourceRowBase
+      id,
+      'source.positions (sum of blocks.sourceCount)',
+      source.positions,
+      sourceRowBase
     );
     validateViewLength(
-      id, 'destination.positions (sum of blocks.destinationCount)', destination.positions, destinationRowBase
+      id,
+      'destination.positions (sum of blocks.destinationCount)',
+      destination.positions,
+      destinationRowBase
     );
     const maximumIterations = fields.maximumIterations ?? 64;
     validateCapacity(
-      id, 'maximumIterations', maximumIterations, 0, GPU_SPLAT_TRANSPORT_MORPH_MAXIMUM_ITERATIONS
+      id,
+      'maximumIterations',
+      maximumIterations,
+      0,
+      GPU_SPLAT_TRANSPORT_MORPH_MAXIMUM_ITERATIONS
     );
     const solveNodeCount = usesDenseSplatTransportBlock(blocks) ? 11 : 12;
     this.estimatedCommandNodeCount =
       twoSidedCount * (solveNodeCount + 5 * maximumIterations) +
       (blocks.length - twoSidedCount) * 2 +
-      1 + DIAGNOSTIC_FIELDS.length;
+      1 +
+      DIAGNOSTIC_FIELDS.length;
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
 
     const parameters = fields.parameters;
@@ -284,7 +318,8 @@ export class GPUSplatBlockedTransportMorph implements GPUCommandNodeProducer {
     validateViewLength(id, 'parameters', parameters, GPU_SPLAT_TRANSPORT_MORPH_PARAMETER_LENGTH);
     validateRequirement(id, fields.output != null, 'output must be given');
     const capturedOutput = captureConstructionFields(fields.output, [
-      ...PAIR_OUTPUT_FIELDS, 'blockDiagnostics'
+      ...PAIR_OUTPUT_FIELDS,
+      'blockDiagnostics'
     ] as const);
     const diagnostics = capturedOutput.blockDiagnostics;
     validateRequirement(
@@ -293,22 +328,31 @@ export class GPUSplatBlockedTransportMorph implements GPUCommandNodeProducer {
       'output.blockDiagnostics must be given as an object'
     );
     const blockDiagnostics = captureWritableStatusFields(
-      id, diagnostics, DIAGNOSTIC_FIELDS, 'output.blockDiagnostics'
+      id,
+      diagnostics,
+      DIAGNOSTIC_FIELDS,
+      'output.blockDiagnostics'
     );
     const output = Object.freeze({...capturedOutput, blockDiagnostics});
     const layouts = [
-      ...PAIR_OUTPUT_FIELDS.map(name => [
-        `output.${name}`,
-        output[name],
-        PAIR_OUTPUT_FORMATS[name],
-        name === 'barycentricPositions' ? sourceRowBase : pairRowBase
-      ] as const),
-      ...DIAGNOSTIC_FIELDS.map(name => [
-        `output.blockDiagnostics.${name}`,
-        blockDiagnostics[name],
-        MORPH_BLOCK_DIAGNOSTIC_FORMATS[name],
-        blocks.length
-      ] as const)
+      ...PAIR_OUTPUT_FIELDS.map(
+        name =>
+          [
+            `output.${name}`,
+            output[name],
+            PAIR_OUTPUT_FORMATS[name],
+            name === 'barycentricPositions' ? sourceRowBase : pairRowBase
+          ] as const
+      ),
+      ...DIAGNOSTIC_FIELDS.map(
+        name =>
+          [
+            `output.blockDiagnostics.${name}`,
+            blockDiagnostics[name],
+            MORPH_BLOCK_DIAGNOSTIC_FORMATS[name],
+            blocks.length
+          ] as const
+      )
     ];
     for (const [name, view, format, length] of layouts) {
       validateSinglePackedView(view, [format], `${id} ${name}`, id);
@@ -353,7 +397,11 @@ export class GPUSplatBlockedTransportMorph implements GPUCommandNodeProducer {
     const unboundViews: GraphDataView[] = [];
     for (const [name, view] of Object.entries({...inputs, ...outputs})) {
       if (!view) continue;
-      if (view.length === 0 || name === 'source.semanticIds' || name === 'destination.semanticIds') {
+      if (
+        view.length === 0 ||
+        name === 'source.semanticIds' ||
+        name === 'destination.semanticIds'
+      ) {
         unboundViews.push(view);
       } else {
         bindingViews[name] = view;
@@ -370,8 +418,14 @@ export class GPUSplatBlockedTransportMorph implements GPUCommandNodeProducer {
     validateGraphViewsBelongToGraph(this.id, graph, this.unboundViews);
     validateGraphChunkBindingRanges(graph, this.id, this.bindingViews);
     return createSplatBlockedTransportMorphNodes(
-      graph, this.id, this.source, this.destination, this.parameters,
-      this.maximumIterations, this.output, this.blocks
+      graph,
+      this.id,
+      this.source,
+      this.destination,
+      this.parameters,
+      this.maximumIterations,
+      this.output,
+      this.blocks
     );
   }
 }

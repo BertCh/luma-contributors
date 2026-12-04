@@ -20,7 +20,11 @@ export type RibbonReference = {
 
 const REVERSAL_TOLERANCE = 1 / 1048576;
 const MINIMUM_NORMAL = 2 ** -126;
-const AXES: readonly RibbonPoint[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+const AXES: readonly RibbonPoint[] = [
+  [1, 0, 0],
+  [0, 1, 0],
+  [0, 0, 1]
+];
 
 function subtract(first: RibbonPoint, second: RibbonPoint): RibbonPoint {
   return [first[0] - second[0], first[1] - second[1], first[2] - second[2]];
@@ -52,8 +56,9 @@ function projectNormal(direction: RibbonPoint, tangent: RibbonPoint): RibbonPoin
 
 function getChordAxis(first: RibbonPoint, second: RibbonPoint): RibbonPoint {
   const halfMaximum = Math.fround(3.4028234663852886e38 / 2);
-  const halve = first.some((component, axis) =>
-    (component < 0) !== (second[axis] < 0) &&
+  const halve = first.some(
+    (component, axis) =>
+      component < 0 !== second[axis] < 0 &&
       Math.fround(Math.abs(component) * 0.5 + Math.abs(second[axis]) * 0.5) >= halfMaximum
   );
   const magnitudeOrder = first.map((component, axis) => {
@@ -77,7 +82,9 @@ function getChordAxis(first: RibbonPoint, second: RibbonPoint): RibbonPoint {
   const axis = magnitudeOrder.reduce((least, next, index) => {
     const current = magnitudeOrder[least];
     return next.magnitude < current.magnitude ||
-      (next.magnitude === current.magnitude && next.residual < current.residual) ? index : least;
+      (next.magnitude === current.magnitude && next.residual < current.residual)
+      ? index
+      : least;
   }, 0);
   return AXES[axis];
 }
@@ -126,13 +133,18 @@ export function computeRibbonFramesReference(
   widthInput: number,
   initialNormal: RibbonPoint = [0, 0, 0]
 ): RibbonReference {
-  const vertexCount = trajectories.reduce((sum, trajectory) => sum + trajectory.positions.length, 0);
+  const vertexCount = trajectories.reduce(
+    (sum, trajectory) => sum + trajectory.positions.length,
+    0
+  );
   const frames = new Float32Array(9 * vertexCount).fill(NaN);
   const ribbonEdges = new Float32Array(6 * vertexCount).fill(NaN);
   const validity = new Uint32Array(vertexCount);
   const width = Math.fround(widthInput);
   const hint = roundPoint(initialNormal);
-  const validParameters = Number.isFinite(width) && width >= 2 * MINIMUM_NORMAL &&
+  const validParameters =
+    Number.isFinite(width) &&
+    width >= 2 * MINIMUM_NORMAL &&
     hint.every(Number.isFinite) &&
     (hint.every(component => component === 0) || Math.max(...hint.map(Math.abs)) >= MINIMUM_NORMAL);
   let uncertainCount = 0;
@@ -152,7 +164,11 @@ export function computeRibbonFramesReference(
         continue;
       }
       const groups: {position: RibbonPoint; rows: number[]}[] = [];
-      while (current < positions.length && trajectory.mask?.[current] !== 0 && positions[current].every(Number.isFinite)) {
+      while (
+        current < positions.length &&
+        trajectory.mask?.[current] !== 0 &&
+        positions[current].every(Number.isFinite)
+      ) {
         const position = positions[current];
         const previous = groups.at(-1);
         if (previous?.position.every((component, axis) => component === position[axis])) {
@@ -178,9 +194,10 @@ export function computeRibbonFramesReference(
         const tangent = unit(chord);
         if (!previousTangent) {
           // A directionless group can restart a run, so select the actual chord's endpoints.
-          const axis = outgoing && following
-            ? getChordAxis(position, following)
-            : getChordAxis(previous ?? position, position);
+          const axis =
+            outgoing && following
+              ? getChordAxis(position, following)
+              : getChordAxis(previous ?? position, position);
           normal = getInitialNormal(tangent, axis, hint);
         } else {
           const axisSine = cross(previousTangent, tangent);
@@ -204,8 +221,11 @@ export function computeRibbonFramesReference(
         }
         const minusEdge = roundPoint(subtract(position, offset));
         const plusEdge = roundPoint(subtract(position, scale(offset, -1)));
-        if (!minusEdge.every(Number.isFinite) || !plusEdge.every(Number.isFinite) ||
-          minusEdge.every((component, axis) => component === plusEdge[axis])) {
+        if (
+          !minusEdge.every(Number.isFinite) ||
+          !plusEdge.every(Number.isFinite) ||
+          minusEdge.every((component, axis) => component === plusEdge[axis])
+        ) {
           unresolvedCount += rows.length;
           continue;
         }
@@ -218,12 +238,24 @@ export function computeRibbonFramesReference(
     }
     base += positions.length;
   }
-  return {frames, ribbonEdges, validity, uncertainCount, unresolvedCount, approximation: Number(uncertainCount > 0)};
+  return {
+    frames,
+    ribbonEdges,
+    validity,
+    uncertainCount,
+    unresolvedCount,
+    approximation: Number(uncertainCount > 0)
+  };
 }
 
 /** Integer-axis quarter turns avoid trig residuals changing a least-aligned axis tie. */
 export function makeQuarterTurnTrajectory(sampleCount: number, rise: number): RibbonTrajectory {
-  const quarterCircle = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
+  const quarterCircle = [
+    [1, 0],
+    [0, 1],
+    [-1, 0],
+    [0, -1]
+  ] as const;
   return {
     positions: Array.from({length: sampleCount}, (_, row): RibbonPoint => {
       const [positionX, positionY] = quarterCircle[row % quarterCircle.length];

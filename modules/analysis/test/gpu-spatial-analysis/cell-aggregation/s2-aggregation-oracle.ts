@@ -34,7 +34,10 @@ export function getS2AggregationParent(key: bigint, resolution: number): bigint 
 }
 
 /** Group test rows whose finite values are exactly representable at S2_SUM_SCALE. */
-export function aggregateS2RowsOnCPU(rows: readonly S2AggregationRow[], resolution: number): S2Group[] {
+export function aggregateS2RowsOnCPU(
+  rows: readonly S2AggregationRow[],
+  resolution: number
+): S2Group[] {
   const groups = new Map<bigint, S2Group>();
   for (const {key, value, mask} of rows) {
     if (mask === 0 || !Number.isFinite(value)) continue;

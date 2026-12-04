@@ -6,8 +6,22 @@ import {computeFireSpread, type FireSpreadOracleInput} from './fire-spread-oracl
 
 // Standard raster order starts at east, with the eight longer moves ordered after D8.
 const STENCIL = [
-  [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1],
-  [2, 1], [1, 2], [-1, 2], [-2, 1], [-2, -1], [-1, -2], [1, -2], [2, -1]
+  [1, 0],
+  [1, 1],
+  [0, 1],
+  [-1, 1],
+  [-1, 0],
+  [-1, -1],
+  [0, -1],
+  [1, -1],
+  [2, 1],
+  [1, 2],
+  [-1, 2],
+  [-2, 1],
+  [-2, -1],
+  [-1, -2],
+  [1, -2],
+  [2, -1]
 ];
 
 /** Small float64 dense oracle with independently clipped segment costs and a round budget. */
@@ -19,13 +33,15 @@ export function computeFireFrontierRounds(input: FireSpreadOracleInput, maximumI
   );
   let directions = new Float64Array(2 * width * height);
   const stencilOrder = (origin: number, destination: number) => {
-    const column = destination % width - origin % width;
+    const column = (destination % width) - (origin % width);
     const row = Math.floor(destination / width) - Math.floor(origin / width);
     return STENCIL.findIndex(([columnStep, rowStep]) => column === columnStep && row === rowStep);
   };
   for (const edges of incoming) {
-    edges.sort((first, second) =>
-      stencilOrder(first.origin, first.destination) - stencilOrder(second.origin, second.destination)
+    edges.sort(
+      (first, second) =>
+        stencilOrder(first.origin, first.destination) -
+        stencilOrder(second.origin, second.destination)
     );
   }
   let previousTimes = times;
@@ -63,13 +79,13 @@ export function foldFireDeadlineOnCPU(
   cellCount: number,
   deadline: number
 ) {
-  const complete = Number.isFinite(deadline) && deadline >= 0
-    ? worlds.filter(world => world.converged !== 0)
-    : [];
+  const complete =
+    Number.isFinite(deadline) && deadline >= 0 ? worlds.filter(world => world.converged !== 0) : [];
   return {
     validCount: Array<number>(cellCount).fill(complete.length),
-    probability: Array.from({length: cellCount}, (_, cell) =>
-      complete.filter(world => world.times[cell] <= deadline).length / complete.length
+    probability: Array.from(
+      {length: cellCount},
+      (_, cell) => complete.filter(world => world.times[cell] <= deadline).length / complete.length
     )
   };
 }

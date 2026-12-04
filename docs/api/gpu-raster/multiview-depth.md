@@ -141,15 +141,16 @@ Numerical parity with the released checkpoint remains to be verified.
 ## `GPUTwoViewTriangulation`
 
 `GPUTwoViewTriangulation` takes calibrated pinhole cameras and matched, undistorted
-pixels. It computes two-view midpoint triangulation and initializes a sparse seed
-from the first pair the caller accepts. Import it from
-`@luma-contributors/analysis/raster-analysis` and add it with
-`graph.add(new GPUTwoViewTriangulation(props))`.
+pixels. It triangulates matches from the first pair the caller accepts and compacts
+eligible points into a sparse seed. Import it from `@luma-contributors/analysis/raster-analysis`
+and add it with `graph.add(new GPUTwoViewTriangulation(props))`.
 
 | Prop | Contract |
 | --- | --- |
 | `cameraCount`, `pairCount` | Zero to 65,536 rows each. |
 | `matchCount`, `capacity` | Zero to 1,048,576 rows each. `capacity` bounds the compact seed. |
+| `method` | Construction-time solver, `'midpoint'` (default) or `'dlt'` (normalized direct linear transformation). |
+| `maximumIterations` | Construction-time integer sweep budget from 0 to 12, default 12. The DLT eigensolver uses this budget. |
 | `intrinsics` | Nine row-major `float32` words per camera, with rows `[fx, skew, cx]`, `[0, fy, cy]` and `[0, 0, 1]`. Focal lengths are in [2^-16, 2^24] pixels. Skew and principal point magnitudes are at most 2^24 pixels. |
 | `extrinsics` | Twelve row-major `float32` words per camera in `[R ∣ t]` order. Camera coordinates are `R * world + t`, with depth increasing along camera +Z. |
 | `pairs` | One `uint32x4` per pair in caller priority order, `[leftCameraRow, rightCameraRow, firstMatch, matchCount]`. Camera rows must be distinct and in bounds. The half-open match range must fit the supplied match rows. |
@@ -168,15 +169,36 @@ descriptor produces two `0xffffffff` camera rows and canonical NaN camera words.
 The camera destinations hold one `uint32` pair row, one `uint32x2` camera row pair,
 18 `float32` intrinsic words and 24 `float32` extrinsic words, in left/right order.
 
-Triangulation takes the midpoint of the shortest segment joining the two calibrated
-supporting lines. Their origins and directions use the inverse of the supplied
-world-to-camera linear transform. Rotations must be right-handed with squared row
-norms and pairwise row dot products within `1e-3` of their ideal values. A coincident
-baseline or invalid calibration makes the pair unusable. The contributor reports the
-acute bearing angle even when its sine is at most `1e-6` and the midpoint is unavailable.
+Both methods use the inverse of the supplied world-to-camera linear transform to
+obtain camera origins and bearings. Rotations must be right-handed with squared row
+norms and pairwise row dot products within `1e-3` of their ideal values. Pair admission
+requires usable calibration and a finite nonzero baseline. Both methods report the acute
+bearing angle when available and leave the point unavailable when its sine is at most `1e-6`.
+
+Midpoint takes the center of the shortest segment joining the two calibrated supporting
+lines. Pair admission and triangulation use the displacement between the computed world
+centers, so the pair is unusable when those centers coincide in float32.
+
+DLT uses inverse intrinsics, including skew correction, and solves in a frame centered
+between the cameras and scaled by their Euclidean baseline length. It subtracts the
+packed translations before applying the common inverse when rotations are equal. For
+differing rotations it subtracts the computed world centers. Each camera translation
+component must have magnitude at most `2^120` in DLT mode. An out-of-range pair with a
+valid descriptor preserves the selected camera rows and original words, yields no seed,
+leaves the match diagnostics unavailable and clears `complete`.
+
+DLT applies one common scale to the four calibrated projection equations and uses the
+smallest eigenvector of their `4 × 4` Gram matrix. The objective measures algebraic error
+in calibrated coordinates. The eigensolver uses tolerance `1e-7`. To publish a point from
+a converged solve, the gap between the two smallest eigenvalues must exceed `1e-4` times
+the largest eigenvalue, with the smallest eigenvalue clamped to zero for the gap calculation. The unit
+homogeneous solution must also have `abs(W) > 1e-5` before division by `W` and reconstruction
+in the supplied world frame. On sweep exhaustion, DLT retains the last estimate if its
+homogeneous scale and reconstructed world point are usable. Such rows have zero seed validity.
+
 A second pass computes signed depths and Euclidean pixel residuals from the stored
-float32 midpoint. Seed eligibility requires positive depth in both cameras, sufficient
-parallax, finite residuals within the limit in both images and two present feature IDs.
+float32 XYZ for both methods. Seed eligibility requires positive depth in both cameras,
+sufficient parallax, finite residuals within the limit in both images and two present feature IDs.
 
 | Diagnostic output | One row per input match |
 | --- | --- |
@@ -196,9 +218,17 @@ original match rows, `seed.points` (`float32x4`) contains their XYZ and padding,
 `seed.sourceFeatureIds` (`uint32x2`) preserves the left and right feature IDs. Only
 `[0, seed.status.count)` is defined. The GPU writes that prefix in increasing source
 match order. The one-word `uint32` status views report `requiredCount` before capacity
-clamping, `count` after clamping, `overflow` when rows were omitted and `complete`
-when a usable pair and thresholds yielded every eligible seed. A usable pair may
-yield a complete empty seed.
+clamping, `count` after clamping and `overflow` when rows were omitted. `complete` is one
+when the pair and thresholds are usable, all eligible seeds fit, and no DLT solve exhausted
+its budget. A usable pair may yield a complete empty seed.
+
+The optional one-word `uint32` views `seed.status.iterationLimitReached` and
+`seed.status.converged` are written on every submission when supplied. In DLT mode,
+`iterationLimitReached` is one if any match exhausts the sweep budget, and `converged`
+is one when the pair and thresholds are usable and no match exhausts the budget. This
+includes usable pairs with empty match ranges. Midpoint writes zero to both optional
+views. DLT tracks exhaustion in one graph-owned scratch word, so exhaustion clears
+`complete` even when both optional views are omitted.
 
 Counts, seed capacity and view topology are fixed at construction. Update cameras,
 descriptors, masks, matches, IDs and thresholds between submissions. The largest
@@ -207,11 +237,11 @@ and dispatch limits apply. Output ranges must be disjoint and aligned. Empty vie
 need a backing row for storage binding. XYZ uses the supplied cameras' translation
 scale and frame. Choose a local origin to improve float32 conditioning.
 
-The headless spec uses an independent Float64 QR oracle for synthetic calibrated
-matches, including good, parallel, behind-camera, low-parallax and noisy rays. The
+The headless spec uses independent Float64 references for synthetic calibrated matches.
+The midpoint reference uses QR. The DLT reference solves the homogeneous least-squares
+system by one-sided SVD and includes nearly parallel bearings in the fixtures. The
 contributor accepts supplied poses and correspondence rows. Relative-pose estimation,
-depth priors, incremental or global registration, and bundle adjustment are separate
-stages.
+depth priors, incremental or global registration, and bundle adjustment are separate stages.
 
 {/* lens:GPUTwoViewTriangulation */}
 
@@ -235,8 +265,8 @@ Parameter-buffer settings packed by `getGPUTwoViewTriangulationParameterValues`:
 ## `GPUTwoViewTriangulationOperation`
 
 Pass `TwoViewTriangulationOperationProps` to use this contributor in a `GPUGraph`.
-Bind the seven packed inputs and each diagnostic, `cameraPair`, `seed` and
-`seed.status` destination by graph value name. The operation declares the exact
-formats and lengths from the same topology and lowers to the contributor. The
-four writable seed status destinations are `count`, `requiredCount`, `overflow`
-and `complete`.
+Set `method` and `maximumIterations` at construction. Bind the seven packed inputs and
+each diagnostic, `cameraPair`, `seed` and `seed.status` destination by graph value name.
+The operation declares the same formats and lengths and lowers to the contributor.
+Bind `count`, `requiredCount`, `overflow` and `complete` for every operation. You can
+also bind `converged` and `iterationLimitReached` as one-word `uint32` destinations.

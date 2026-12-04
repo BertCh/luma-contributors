@@ -15,7 +15,11 @@ type Network = readonly (readonly Edge[])[];
 const BASELINE_NETWORK: Network = [
   [],
   [[3, 1]],
-  [[0, 9], [3, 0.5], [4, 1.5]],
+  [
+    [0, 9],
+    [3, 0.5],
+    [4, 1.5]
+  ],
   [],
   [[3, 1]],
   [[4, 2]]
@@ -189,15 +193,12 @@ export function recomputeInterferenceFit(
     return (first + last) / 2 - (early + late) / 2;
   });
   const cross = (values: number[]) =>
-    [0, 1, 2].map(column =>
-      design.reduce((sum, row, unit) => sum + row[column] * values[unit], 0)
-    );
+    [0, 1, 2].map(column => design.reduce((sum, row, unit) => sum + row[column] * values[unit], 0));
   const gram = [0, 1, 2].map(column => cross(design.map(row => row[column])));
   const coefficients = hasExposureRank(normalizedExposure, treatment, parameters[0])
     ? solveNormalEquation(gram, cross(changes))
     : undefined;
-  const restoreUnits = (values: number[]) =>
-    [values[0], values[1], values[2] / exposureScale];
+  const restoreUnits = (values: number[]) => [values[0], values[1], values[2] / exposureScale];
   const clusters = new Set(clusterIds);
   let standardErrors = missing;
   if (coefficients && clusters.size > 1) {
@@ -207,11 +208,11 @@ export function recomputeInterferenceFit(
     );
     const squares = [0, 0, 0];
     for (const label of clusters) {
-      const score = cross(residuals.map((value, unit) => clusterIds[unit] === label ? value : 0));
+      const score = cross(residuals.map((value, unit) => (clusterIds[unit] === label ? value : 0)));
       const influence = solveNormalEquation(gram, score)!;
       for (let column = 0; column < 3; column++) squares[column] += influence[column] ** 2;
     }
-    const correction = clusters.size / (clusters.size - 1) * (unitCount - 1) / (unitCount - 3);
+    const correction = ((clusters.size / (clusters.size - 1)) * (unitCount - 1)) / (unitCount - 3);
     standardErrors = restoreUnits(squares.map(square => Math.sqrt(correction * square)));
   }
   return {

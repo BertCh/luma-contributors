@@ -170,8 +170,7 @@ export function getNeumannCosineRaster(options: {
   const columnAngle = (Math.PI * columnMode) / width;
   const rowAngle = (Math.PI * rowMode) / height;
   const eigenvalue =
-    (4 * (Math.sin(columnAngle / 2) ** 2 + Math.sin(rowAngle / 2) ** 2)) /
-    cellSize ** 2;
+    (4 * (Math.sin(columnAngle / 2) ** 2 + Math.sin(rowAngle / 2) ** 2)) / cellSize ** 2;
   const attenuatedAmplitude = amplitude / (1 + timeStep * diffusivity * eigenvalue) ** stepCount;
   return Array.from({length: width * height}, (_, index) => {
     const column = index % width;

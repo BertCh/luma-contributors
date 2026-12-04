@@ -71,7 +71,9 @@ function createFourierGraph(
     const signal = createPort('float32', signalValues.length, signalValues);
     const vectors = createPort('float32', basisValues.length, basisValues);
     const certificate =
-      inputComplete === undefined ? undefined : createPort('uint32', 1, Uint32Array.of(inputComplete));
+      inputComplete === undefined
+        ? undefined
+        : createPort('uint32', 1, Uint32Array.of(inputComplete));
     const coefficients = createPort('float32', modeCount);
     const basisNormSquared = createPort('float32', modeCount);
     const validity = createPort(
@@ -384,12 +386,22 @@ it('applies the norm cutoff to the float32 reduction', async () => {
   const graph = createFourierGraph(device, signal, inside);
   try {
     const accepted = await graph.run();
-    expect(accepted).toMatchObject({validity: [1], complete: 1, invalidCount: 0, inputIncomplete: 0});
+    expect(accepted).toMatchObject({
+      validity: [1],
+      complete: 1,
+      invalidCount: 0,
+      inputIncomplete: 0
+    });
     expectValues(accepted.coefficients, [1.01998]);
     // The squared norm of [1, 0.01] rounds to 839 ULPs above one. The first 838 ULPs pass.
     graph.basis.write(Float32Array.of(1, 0.01), PADDING_BYTE_LENGTH);
     const rejected = await graph.run();
-    expect(rejected).toMatchObject({validity: [0], complete: 0, invalidCount: 0, inputIncomplete: 0});
+    expect(rejected).toMatchObject({
+      validity: [0],
+      complete: 0,
+      invalidCount: 0,
+      inputIncomplete: 0
+    });
     expect(rejected.coefficients[0]).toBeNaN();
     expect(rejected.basisNormSquared[0]).toBeNaN();
   } finally {

@@ -181,8 +181,7 @@ export function createRasterJacobiLoopNodes<Parameters>(
     graph,
     `${id}-rounds`,
     operation,
-    props.invocationCount,
-    id
+    props.invocationCount
   );
   const bindings: WGSLKernelBinding[] = [
     {name: 'status', view: state.status, type: 'u32', access: 'read'}

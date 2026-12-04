@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {isRasterSampleValid} from '@loaders.gl/core/loader-utils';
 import type {DatasetManifest, ModuleRemoteRecipe, RasterSpec} from '../../dataset-types';
 import {EARTH_SEARCH} from '../providers';
 import {
@@ -10,6 +11,7 @@ import {
   getProjectedGrid,
   getSentinelGrid,
   getSentinelOverview,
+  getSentinelReflectanceCalibration,
   getSentinelAsset,
   type ProjectedGrid,
   readSentinelTiles,
@@ -125,7 +127,7 @@ async function buildSpectralScene(
     0,
     displayCache
   );
-  const {values, stride, stepX, stepY} = classifications;
+  const {values, raster, stride, stepX, stepY} = classifications;
   for (let row = 0; row < grid.height; row++) {
     for (let column = 0; column < grid.width; column++) {
       const cell = row * grid.width + column;
@@ -135,7 +137,9 @@ async function buildSpectralScene(
           sourceColumn < (column + 1) * stepX;
           sourceColumn++
         ) {
-          const category = values[sourceRow * stride + sourceColumn];
+          const category = isRasterSampleValid(raster, sourceColumn, sourceRow, 0)
+            ? values[sourceRow * stride + sourceColumn]
+            : 0;
           if (category !== 4 && category !== 5) {
             landValidity[cell] = 0;
             if (category !== 6) validity[cell] = 0;
@@ -168,7 +172,7 @@ async function buildSpectralScene(
     if (scale !== 0.0001 || offset !== 0) {
       throw new Error(`${EARTH_SEARCH.name} ${asset.href}: unexpected reflectance calibration`);
     }
-    const {values, stride, stepX, stepY} = await readSentinelWindow(
+    const {values, raster, stride, stepX, stepY} = await readSentinelWindow(
       asset,
       grid,
       signal,
@@ -187,7 +191,8 @@ async function buildSpectralScene(
             sourceColumn++
           ) {
             const value = values[sourceRow * stride + sourceColumn];
-            if (!value) validity[cell] = 0;
+            if (!value || !isRasterSampleValid(raster, sourceColumn, sourceRow, 0))
+              validity[cell] = 0;
             sum += value;
           }
         }
@@ -219,7 +224,7 @@ async function buildRegionalChange(
     for await (const tile of readSentinelTiles(manifest, acquisition, grid, signal)) {
       const [nir, swir, classification] = await Promise.all(
         ['nir', 'swir22', 'scl'].map(band => {
-          const asset = getSentinelAsset(tile.item, band);
+          const asset = tile.getAsset(band);
           return readSentinelWindow(
             asset,
             tile.grid,
@@ -231,6 +236,15 @@ async function buildRegionalChange(
       );
       const nearInfrared = averageSentinelWindow(nir, tile.grid);
       const shortwave = averageSentinelWindow(swir, tile.grid);
+      const nearInfraredCalibration = getSentinelReflectanceCalibration(nir);
+      const shortwaveCalibration = getSentinelReflectanceCalibration(swir);
+      // A common scale cancels without changing the legacy ratio's rounding.
+      const useRawRatio =
+        Number.isFinite(nearInfraredCalibration.scale) &&
+        nearInfraredCalibration.scale !== 0 &&
+        nearInfraredCalibration.scale === shortwaveCalibration.scale &&
+        nearInfraredCalibration.offset === 0 &&
+        shortwaveCalibration.offset === 0;
       const classes = sampleSentinelClasses(classification, tile.grid);
       for (let row = 0; row < tile.grid.height; row++) {
         const start = (tile.row + row) * grid.width + tile.column;
@@ -243,9 +257,17 @@ async function buildRegionalChange(
             nearInfrared[source] &&
             shortwave[source]
           ) {
-            values[destination] =
-              (nearInfrared[source] - shortwave[source]) /
-              (nearInfrared[source] + shortwave[source]);
+            const nearInfraredReflectance = useRawRatio
+              ? nearInfrared[source]
+              : nearInfrared[source] * nearInfraredCalibration.scale +
+                nearInfraredCalibration.offset;
+            const shortwaveReflectance = useRawRatio
+              ? shortwave[source]
+              : shortwave[source] * shortwaveCalibration.scale + shortwaveCalibration.offset;
+            const total = nearInfraredReflectance + shortwaveReflectance;
+            if (Number.isFinite(total) && total !== 0) {
+              values[destination] = (nearInfraredReflectance - shortwaveReflectance) / total;
+            }
           }
         }
       }

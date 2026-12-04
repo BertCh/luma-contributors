@@ -136,6 +136,11 @@ export type GPURasterBFASTMonitorProps<
   harmonicCount?: number;
   /** Include the linear trend column; defaults to true. */
   includeTrend?: boolean;
+  /**
+   * Reject exactly constant fixed intercept-only histories and require finite MOSUM crossings.
+   * Defaults to false, retaining the original fit and crossing behavior.
+   */
+  strictMonitoring?: boolean;
   output: {
     /** Per cell: intercept, slope per year when `includeTrend`, then cosine and sine per harmonic, all relative to the full axis midpoint. NaN unless status is 0. */
     coefficients: RasterTimeSeriesField<'float32', Rows>;
@@ -145,7 +150,8 @@ export type GPURasterBFASTMonitorProps<
     cellSummary: RasterTimeSeriesField<'uint32', Rows>;
     /** Required with `stableHistory`. First valid original slice of the selected suffix, or 0xffffffff if no partition was usable. */
     historyStart?: RasterTimeSeriesField<'uint32', Rows>;
-    /** Optional `cell * (sliceCount - historySliceCount) + monitoringSlice`: MOSUM per monitoring slice, NaN for missing observations. */
+    /** Optional `cell * (sliceCount - historySliceCount) + monitoringSlice`: MOSUM per monitoring
+     * slice, NaN for missing observations. `strictMonitoring` requires finite statistics for a break. */
     process?: RasterTimeSeriesField<'float32', Rows>;
     /**
      * One two-sided, table-interpolated p-value per cell for the maximum over the monitoring
@@ -162,7 +168,9 @@ export type GPURasterBFASTMonitorProps<
 /**
  * BFAST Monitor (Verbesselt, Zeileis and Herold 2012) per cell on an irregular date axis: a
  * harmonic and optionally trend least-squares fit on a stable history, then OLS-MOSUM
- * monitoring of the residuals. With `n` valid history observations, `h = max(1, floor(bandwidth * n))` and
+ * monitoring of the residuals. With `strictMonitoring`, exactly constant fixed intercept-only
+ * history reports status 2 and only finite statistics may establish a break. With `n` valid history
+ * observations, `h = max(1, floor(bandwidth * n))` and
  * residual scale `sigma` on `n - k` degrees of freedom, the process at observation `t` is
  * `sum(residuals over the last h observations) / (sigma * sqrt(n))`, compared with
  * `lambda * sqrt(2 * log+(t / n))` where `log+` is `max(1, log)`. Windows reach back into the
@@ -188,7 +196,7 @@ export type GPURasterBFASTMonitorProps<
  *
  * Per-frame: input view contents, including `parameters` and `mosumCalibration`. Compile-time:
  * `cellCount`, `sliceCount`, `historySliceCount`, `harmonicCount`, `includeTrend`, `stableHistory`,
- * calibration row length, and which optional views exist.
+ * `strictMonitoring`, calibration row length, and which optional views exist.
  */
 export class GPURasterBFASTMonitor<
   Rows extends GraphDataView<'float32'> | GraphVectorView<'float32'> = GraphDataView<'float32'>
@@ -220,14 +228,22 @@ export class GPURasterBFASTMonitor<
       'stableHistory',
       'harmonicCount',
       'includeTrend',
+      'strictMonitoring',
       'output'
     ]);
     const id = fields.id ?? 'raster-bfast-monitor';
     const {stableHistory} = fields;
     validateRequirement(
       id,
+      fields.strictMonitoring === undefined || typeof fields.strictMonitoring === 'boolean',
+      'strictMonitoring must be a boolean when supplied'
+    );
+    validateRequirement(
+      id,
       stableHistory === undefined ||
-        (stableHistory !== null && typeof stableHistory === 'object' && !Array.isArray(stableHistory)),
+        (stableHistory !== null &&
+          typeof stableHistory === 'object' &&
+          !Array.isArray(stableHistory)),
       'stableHistory must be a map with minimumSegmentLength and maximumBreakCount'
     );
     const props = Object.freeze({
@@ -287,7 +303,11 @@ export class GPURasterBFASTMonitor<
         0,
         MAXIMUM_BFAST_BREAKPOINT_HARMONIC_COUNT
       );
-      validateRequirement(id, typeof this.includeTrend === 'boolean', 'includeTrend must be boolean');
+      validateRequirement(
+        id,
+        typeof this.includeTrend === 'boolean',
+        'includeTrend must be boolean'
+      );
       validateCapacity(
         id,
         'historySliceCount with stableHistory',
@@ -456,7 +476,8 @@ export class GPURasterBFASTMonitor<
       mask,
       parameters,
       mosumCalibration,
-      stableHistory
+      stableHistory,
+      strictMonitoring
     } = props;
     const monitoringSlices = slices - history;
     const process =
@@ -479,6 +500,7 @@ export class GPURasterBFASTMonitor<
     const nodes: GPUCommandNode<Parameters>[] = [];
     const fitStableTrend = Boolean(stableHistory && includeTrend);
     const fitStableHarmonics = Boolean(stableHistory && this.harmonicCount);
+    const checkConstantHistory = strictMonitoring && !stableHistory && columns === 1;
     const stableDesign = stableHistory
       ? getBFASTStableDesignWGSL(this.ticksPerYear, fitStableTrend, fitStableHarmonics)
       : '';
@@ -516,6 +538,8 @@ ${selection.declarations}`,
     }
     const observedValue = `values[valuesOffset + index * ${slices}u + slice]`;
     const stableTurns = fitStableHarmonics ? 'turns' : '0.0';
+    const updateBoundary = `largestRatio = max(largestRatio, abs(processValue) / boundary);
+    if (breakAt == ${GPU_RASTER_BFAST_MONITOR_NO_BREAK}u && abs(processValue) > boundary) { breakAt = slicesUsed[position]; }`;
     const monitor = createRasterTimeSeriesKernelNode<Parameters>(graph, {
       id,
       operation: 'GPURasterBFASTMonitor',
@@ -553,57 +577,105 @@ var total = 0u;
 var historyTotal = 0u;
 var design: array<f32, ${history * columns}>;
 var response: array<f32, ${history}>;
-${stableHistory ? `let selectedHistoryStart = cellSummary[cellSummaryOffset + index * 3u];
+${checkConstantHistory ? 'var historyReference = 0.0;\nvar constantHistory = true;\n' : ''}${
+  stableHistory
+    ? `let selectedHistoryStart = cellSummary[cellSummaryOffset + index * 3u];
 var historyOrigin = 0.0;
 var responseLimitExceeded = false;
-` : ''}for (var slice = ${stableHistory ? 'selectedHistoryStart' : '0u'}; slice < ${slices}u; slice++) {
+`
+    : ''
+}for (var slice = ${stableHistory ? 'selectedHistoryStart' : '0u'}; slice < ${slices}u; slice++) {
   let source = index * ${slices}u + slice;
   let value = values[valuesOffset + source];
   if (!finite(value) ${mask ? '|| mask[maskOffset + source] == 0u' : ''}) { continue; }
   slicesUsed[total] = slice;
   total++;
-  ${stableHistory ? `responseLimitExceeded = responseLimitExceeded || abs(value) > ${MAXIMUM_STABLE_HISTORY_ABSOLUTE_VALUE}.0;
-  ` : ''}if (slice < ${history}u) {
-    historyTotal++;
-    ${stableHistory ? `if (historyTotal == 1u) { historyOrigin = value; }
-    response[slice] = value - historyOrigin;` : `response[slice] = value;
-    for (var column = 0u; column < ${columns}u; column++) { design[column * ${history}u + slice] = getHarmonicTrendColumn(slice, column, period); }`}
+  ${
+    stableHistory
+      ? `responseLimitExceeded = responseLimitExceeded || abs(value) > ${MAXIMUM_STABLE_HISTORY_ABSOLUTE_VALUE}.0;
+  `
+      : ''
+  }if (slice < ${history}u) {
+    ${
+      checkConstantHistory
+        ? `if (historyTotal == 0u) { historyReference = value; }
+    constantHistory = constantHistory && value == historyReference;
+    `
+        : ''
+    }historyTotal++;
+    ${
+      stableHistory
+        ? `if (historyTotal == 1u) { historyOrigin = value; }
+    response[slice] = value - historyOrigin;`
+        : `response[slice] = value;
+    for (var column = 0u; column < ${columns}u; column++) { design[column * ${history}u + slice] = getHarmonicTrendColumn(slice, column, period); }`
+    }
   }
 }
 var code = ${stableHistory ? `select(1u, 3u, selectedHistoryStart == ${BFAST_MISSING_SLICE}u)` : '1u'};
 var fit: LeastSquaresResult;
 var scale = 0.0;
 ${fitStableTrend ? 'var historyTrendSpan = 1.0;\n' : ''}${fitStableHarmonics ? 'var phaseOrigin = vec2<u32>(0u);\n' : ''}if (validBandwidth && historyTotal > ${columns}u${stableHistory ? ' && !responseLimitExceeded' : ''}) {
-  ${stableHistory ? `${fitStableHarmonics ? 'phaseOrigin = rasterAxisWords(selectedHistoryStart);\n  ' : ''}${fitStableTrend ? `// Normalize elapsed ticks without translating small positive coordinates toward -0.5.
+  ${
+    stableHistory
+      ? `${fitStableHarmonics ? 'phaseOrigin = rasterAxisWords(selectedHistoryStart);\n  ' : ''}${
+          fitStableTrend
+            ? `// Normalize elapsed ticks without translating small positive coordinates toward -0.5.
   let lastHistorySlice = slicesUsed[historyTotal - 1u];
   historyTrendSpan = bfastElapsedTicks(lastHistorySlice, selectedHistoryStart);
   var exactlyLinear = true;
-  ` : ''}for (var position = 0u; position < historyTotal; position++) {
+  `
+            : ''
+        }for (var position = 0u; position < historyTotal; position++) {
     let slice = slicesUsed[position];
-    ${fitStableHarmonics ? 'let turns = bfastSeasonalTurns(rasterAxisWords(slice), phaseOrigin, period);\n    ' : ''}${fitStableTrend ? `let trend = bfastElapsedTicks(slice, selectedHistoryStart) / historyTrendSpan;
+    ${fitStableHarmonics ? 'let turns = bfastSeasonalTurns(rasterAxisWords(slice), phaseOrigin, period);\n    ' : ''}${
+      fitStableTrend
+        ? `let trend = bfastElapsedTicks(slice, selectedHistoryStart) / historyTrendSpan;
     // The endpoint secant certifies a zero-scale line to the precision of the design.
     exactlyLinear = exactlyLinear && response[slice] == trend * response[lastHistorySlice];
-    ` : ''}for (var column = 0u; column < ${columns}u; column++) {
+    `
+        : ''
+    }for (var column = 0u; column < ${columns}u; column++) {
       design[column * ${history}u + slice] = bfastStableDesignColumn(column, ${fitStableTrend ? 'trend' : '0.0'}, ${stableTurns});
     }
   }
-  ` : ''}${fitStableTrend ? 'if (!exactlyLinear) { fit = leastSquares(design, response); }' : 'fit = leastSquares(design, response);'}
+  `
+      : ''
+  }${
+    fitStableTrend
+      ? 'if (!exactlyLinear) { fit = leastSquares(design, response); }'
+      : checkConstantHistory
+        ? 'if (!constantHistory) { fit = leastSquares(design, response); }'
+        : 'fit = leastSquares(design, response);'
+  }
   scale = sqrt(fit.residual / f32(historyTotal - ${columns}u));
   code = select(2u, 0u, fit.valid && finite(scale) && scale > 0.0);
 }
 ${stableHistory ? 'if (responseLimitExceeded) { code = 5u; }\n' : ''}if (!validBandwidth) { code = 4u; }
-${stableHistory ? `var publishedIntercept = 0.0;
+${
+  stableHistory
+    ? `var publishedIntercept = 0.0;
 ${fitStableTrend ? 'var publishedSlope = 0.0;\n' : ''}${fitStableHarmonics ? 'var midpointTurns = 0.0;\n' : ''}if (code == 0u) {
   publishedIntercept = fit.coefficients[0] + historyOrigin;
-  ${fitStableTrend ? `publishedSlope = fit.coefficients[1] / (historyTrendSpan * RASTER_AXIS_YEARS_PER_TICK);
+  ${
+    fitStableTrend
+      ? `publishedSlope = fit.coefficients[1] / (historyTrendSpan * RASTER_AXIS_YEARS_PER_TICK);
   let midpointTrend = timeWordsDifferenceToF32(rasterAxisMidpoint(), rasterAxisWords(selectedHistoryStart)) / historyTrendSpan;
   publishedIntercept += midpointTrend * fit.coefficients[1];
   if (!finite(publishedSlope)) { code = 2u; }
-  ` : ''}${fitStableHarmonics ? 'midpointTurns = bfastSeasonalTurns(rasterAxisMidpoint(), phaseOrigin, period);\n  ' : ''}if (!finite(publishedIntercept)) { code = 2u; }
+  `
+      : ''
+  }${fitStableHarmonics ? 'midpointTurns = bfastSeasonalTurns(rasterAxisMidpoint(), phaseOrigin, period);\n  ' : ''}if (!finite(publishedIntercept)) { code = 2u; }
 }
-` : ''}for (var column = 0u; column < ${columns}u; column++) {
-  ${stableHistory ? `var coefficient = select(fit.coefficients[column], publishedIntercept, column == 0u);
-  ${fitStableTrend ? 'if (column == 1u) { coefficient = publishedSlope; }\n  ' : ''}${fitStableHarmonics ? `if (column >= ${includeTrend ? 2 : 1}u) {
+`
+    : ''
+}for (var column = 0u; column < ${columns}u; column++) {
+  ${
+    stableHistory
+      ? `var coefficient = select(fit.coefficients[column], publishedIntercept, column == 0u);
+  ${fitStableTrend ? 'if (column == 1u) { coefficient = publishedSlope; }\n  ' : ''}${
+    fitStableHarmonics
+      ? `if (column >= ${includeTrend ? 2 : 1}u) {
     let harmonicColumn = column + ${includeTrend ? 0 : 1}u;
     let first = column - harmonicColumn % 2u;
     let basis = bfastSeasonalBasis(midpointTurns, harmonicColumn / 2u);
@@ -611,7 +683,11 @@ ${fitStableTrend ? 'var publishedSlope = 0.0;\n' : ''}${fitStableHarmonics ? 'va
     let sine = fit.coefficients[first + 1u];
     coefficient = select(sine * basis.x - cosine * basis.y, cosine * basis.x + sine * basis.y, harmonicColumn % 2u == 0u);
   }
-  ` : ''}` : ''}coefficients[coefficientsOffset + index * ${columns}u + column] = select(missing(), ${stableHistory ? 'coefficient' : 'fit.coefficients[column]'}, code == 0u);
+  `
+      : ''
+  }`
+      : ''
+  }coefficients[coefficientsOffset + index * ${columns}u + column] = select(missing(), ${stableHistory ? 'coefficient' : 'fit.coefficients[column]'}, code == 0u);
 }
 ${
   output.process
@@ -628,9 +704,13 @@ if (code == 0u) {
   for (var position = 0u; position < total; position++) {
     let slice = slicesUsed[position];
     var prediction = 0.0;
-    ${stableHistory ? `${fitStableHarmonics ? 'let turns = bfastSeasonalTurns(rasterAxisWords(slice), phaseOrigin, period);\n    ' : ''}${fitStableTrend ? 'let trend = bfastElapsedTicks(slice, selectedHistoryStart) / historyTrendSpan;\n    ' : ''}for (var column = 0u; column < ${columns}u; column++) {
+    ${
+      stableHistory
+        ? `${fitStableHarmonics ? 'let turns = bfastSeasonalTurns(rasterAxisWords(slice), phaseOrigin, period);\n    ' : ''}${fitStableTrend ? 'let trend = bfastElapsedTicks(slice, selectedHistoryStart) / historyTrendSpan;\n    ' : ''}for (var column = 0u; column < ${columns}u; column++) {
       prediction += fit.coefficients[column] * bfastStableDesignColumn(column, ${fitStableTrend ? 'trend' : '0.0'}, ${stableTurns});
-    }` : `for (var column = 0u; column < ${columns}u; column++) { prediction += fit.coefficients[column] * getHarmonicTrendColumn(slice, column, period); }`}
+    }`
+        : `for (var column = 0u; column < ${columns}u; column++) { prediction += fit.coefficients[column] * getHarmonicTrendColumn(slice, column, period); }`
+    }
     residuals[position] = ${stableHistory ? `(${observedValue} - historyOrigin)` : observedValue} - prediction;
     if (position >= historyTotal) { monitored[monitoredTotal] = residuals[position]; monitoredTotal++; }
   }
@@ -642,8 +722,13 @@ if (code == 0u) {
     for (var entry = windowStart; entry <= position; entry++) { windowTotal += residuals[entry]; }
     let processValue = windowTotal / processScale;
     let boundary = criticalValue * sqrt(2.0 * getLogPlus(f32(position + 1u) / f32(historyTotal)));
-    largestRatio = max(largestRatio, abs(processValue) / boundary);
-    if (breakAt == ${GPU_RASTER_BFAST_MONITOR_NO_BREAK}u && abs(processValue) > boundary) { breakAt = slicesUsed[position]; }
+    ${
+      strictMonitoring
+        ? `if (finite(processValue)) {
+      ${updateBoundary}
+    }`
+        : updateBoundary
+    }
     ${output.process ? `process[processOffset + index * ${monitoringSlices}u + slicesUsed[position] - ${history}u] = processValue;` : ''}
   }
   if (monitoredTotal > 0u) { monitoredMedian = getSortedMedian(&monitored, monitoredTotal); }

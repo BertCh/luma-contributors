@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {IS_FINITE_VALUE_WGSL} from '../../../analysis-core/kernels/wgsl-common';
+import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../../analysis-core/kernels/wgsl-common';
 import {
   PLANE_SWEEP_EXTRINSIC_WORDS,
   PLANE_SWEEP_INTRINSIC_WORDS,
+  PLANE_SWEEP_MAXIMUM_POINT_MAGNITUDE,
   PLANE_SWEEP_MAXIMUM_VIEW_COUNT,
   PLANE_SWEEP_MINIMUM_DEPTH,
+  PLANE_SWEEP_MINIMUM_POINT_FOCAL_LENGTH,
+  PLANE_SWEEP_POSITION_WORDS,
   PLANE_SWEEP_RESULT_WORDS,
   PLANE_SWEEP_SCORE_WORDS,
   PLANE_SWEEP_WARP_WORDS
@@ -27,14 +30,7 @@ fn getPlaneDepth(planeIndex: u32) -> f32 {
   return sweepGeometry[sweepGeometryOffset + planeIndex];
 }`;
 
-export const PLANE_SWEEP_CAMERA_WGSL = `${FINITE_VECTOR_WGSL}
-${PLANE_DEPTH_WGSL}
-override VIEW_COUNT: u32;
-override MINIMUM_SUPPORT: u32;
-
-const IDENTITY_MATRIX = mat3x3f(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, 1.0));
-
-struct CameraPose {
+const READ_CAMERA_WGSL = `struct CameraPose {
   rotation: mat3x3f,
   translation: vec3f,
 }
@@ -58,7 +54,27 @@ fn readCalibration(viewIndex: u32) -> mat3x3f {
     vec3f(intrinsics[base + 1u], intrinsics[base + 4u], intrinsics[base + 7u]),
     vec3f(intrinsics[base + 2u], intrinsics[base + 5u], intrinsics[base + 8u])
   );
-}
+}`;
+
+const INVERT_POSE_ROTATION_WGSL = `fn invertPoseRotation(rotation: mat3x3f) -> mat3x3f {
+  // Calibration admits small departures from orthonormality. Construct the inverse
+  // columns as the reciprocal basis of the rows of the supplied rotation.
+  let rows = transpose(rotation);
+  let firstColumn = cross(rows[1], rows[2]);
+  let secondColumn = cross(rows[2], rows[0]);
+  let thirdColumn = cross(rows[0], rows[1]);
+  let determinant = dot(rows[0], firstColumn);
+  return mat3x3f(firstColumn / determinant, secondColumn / determinant, thirdColumn / determinant);
+}`;
+
+export const PLANE_SWEEP_CAMERA_WGSL = `${FINITE_VECTOR_WGSL}
+${PLANE_DEPTH_WGSL}
+override VIEW_COUNT: u32;
+override MINIMUM_SUPPORT: u32;
+
+const IDENTITY_MATRIX = mat3x3f(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, 1.0));
+
+${READ_CAMERA_WGSL}
 
 fn isValidCamera(pose: CameraPose, calibration: mat3x3f) -> bool {
   let first = pose.rotation[0];
@@ -89,16 +105,7 @@ fn invertCalibration(calibration: mat3x3f) -> mat3x3f {
   );
 }
 
-fn invertPoseRotation(rotation: mat3x3f) -> mat3x3f {
-  // Calibration admits small departures from orthonormality. Construct the inverse
-  // columns as the reciprocal basis of the rows of the supplied rotation.
-  let rows = transpose(rotation);
-  let firstColumn = cross(rows[1], rows[2]);
-  let secondColumn = cross(rows[2], rows[0]);
-  let thirdColumn = cross(rows[0], rows[1]);
-  let determinant = dot(rows[0], firstColumn);
-  return mat3x3f(firstColumn / determinant, secondColumn / determinant, thirdColumn / determinant);
-}
+${INVERT_POSE_ROTATION_WGSL}
 
 fn maximumMagnitude(value: vec3f) -> f32 {
   let magnitude = abs(value);
@@ -310,10 +317,14 @@ export const PLANE_SWEEP_SELECT_WGSL = `${IS_FINITE_VALUE_WGSL}${PLANE_DEPTH_LOO
 
 export function getPlaneSweepSelectBody(hasPrior: boolean, hasPriorMask: boolean): string {
   return `
-${hasPrior ? `
+${
+  hasPrior
+    ? `
 let priorDepth = priorValues[priorValuesOffset + index];
 let hasPriorValue = isFiniteValue(priorDepth)${hasPriorMask ? ' && priorMask[priorMaskOffset + index] != 0u' : ''};
-var hasUsablePrior = false;` : ''}
+var hasUsablePrior = false;`
+    : ''
+}
 var selected = 0xffffffffu;
 var bestCost = 2.0;
 var bestSupport = 0u;
@@ -323,11 +334,15 @@ for (var planeIndex = 0u; planeIndex < PLANE_COUNT; planeIndex++) {
   let supportCount = u32(scores[word + 1u]);
   if (supportCount == 0u) { continue; }
   let cost = scores[word];
-  ${hasPrior ? `if (bestSupport == 0u && hasPriorValue) {
+  ${
+    hasPrior
+      ? `if (bestSupport == 0u && hasPriorValue) {
     hasUsablePrior = priorDepth >= getPlaneDepth(0u) && priorDepth <= getPlaneDepth(PLANE_COUNT - 1u);
   }
   var priorDistance = 0.0;
-  if (hasUsablePrior) { priorDistance = abs(getPlaneDepth(planeIndex) - priorDepth); }` : ''}
+  if (hasUsablePrior) { priorDistance = abs(getPlaneDepth(planeIndex) - priorDepth); }`
+      : ''
+  }
   if (cost < bestCost || (cost == bestCost && (supportCount > bestSupport
       ${hasPrior ? '|| (supportCount == bestSupport && priorDistance < bestPriorDistance)' : ''}
     ))) {
@@ -364,3 +379,70 @@ support[supportOffset + index] = results[source + 1u];
 validity[validityOffset + index] = select(0u, 1u, selected != 0xffffffffu);
 depth[depthOffset + index] = bitcast<f32>(results[source + 2u]);
 ambiguity[ambiguityOffset + index] = bitcast<f32>(results[source + 3u]);`;
+
+export function getPlaneSweepPointsWGSL(hasReferenceImageWindow: boolean): string {
+  return `${GET_NAN_WGSL}
+${READ_CAMERA_WGSL}
+${INVERT_POSE_ROTATION_WGSL}
+override WIDTH: u32;
+${
+  hasReferenceImageWindow
+    ? `override HEIGHT: u32;
+override SOURCE_WIDTH: u32;
+override SOURCE_HEIGHT: u32;`
+    : ''
+}
+
+fn canUnproject(depth: f32, calibration: mat3x3f, pose: CameraPose) -> bool {
+  let limit = ${PLANE_SWEEP_MAXIMUM_POINT_MAGNITUDE}.0;
+  let focals = vec2f(calibration[0].x, calibration[1].y);
+  let skewAndCenter = vec3f(calibration[1].x, calibration[2].xy);
+  // With the largest local pixel below 2^11, the bounded focal, skew and center keep
+  // the ray below 2^93 and the centered point below 2^119. Calibration certifies the
+  // near-rigid inverse. The rotation bound keeps the inverse's inputs in range too.
+  return depth <= limit && all(focals >= vec2f(${PLANE_SWEEP_MINIMUM_POINT_FOCAL_LENGTH})) &&
+    all(focals <= vec2f(limit)) && all(abs(skewAndCenter) <= vec3f(limit)) &&
+    all(abs(pose.translation) <= vec3f(limit)) && all(abs(pose.rotation[0]) <= vec3f(2.0)) &&
+    all(abs(pose.rotation[1]) <= vec3f(2.0)) && all(abs(pose.rotation[2]) <= vec3f(2.0));
+}`;
+}
+
+export function getPlaneSweepPointsBody(hasReferenceImageWindow: boolean): string {
+  return `
+let column = index % WIDTH;
+let row = index / WIDTH;
+${
+  hasReferenceImageWindow
+    ? `let sourceColumn = sourcePixelOrigin[sourcePixelOriginOffset];
+let sourceRow = sourcePixelOrigin[sourcePixelOriginOffset + 1u];
+var sourcePixel = 0xffffffffu;
+// Validate the whole crop before any additions or products in the original image.
+if (sourceColumn <= SOURCE_WIDTH - WIDTH && sourceRow <= SOURCE_HEIGHT - HEIGHT) {
+  sourcePixel = (row + sourceRow) * SOURCE_WIDTH + column + sourceColumn;
+}`
+    : 'let sourcePixel = index;'
+}
+pixelRows[pixelRowsOffset + index] = sourcePixel;
+var scenePoint = vec3f(getNaN());
+var pointIsValid = 0u;
+let resultWord = resultsOffset + index * ${PLANE_SWEEP_RESULT_WORDS}u;
+if (sourcePixel != 0xffffffffu && results[resultWord] != 0xffffffffu) {
+  let depth = bitcast<f32>(results[resultWord + 2u]);
+  let calibration = readCalibration(0u);
+  let pose = readPose(0u);
+  if (canUnproject(depth, calibration, pose)) {
+    // Grid-local centers and crop-adjusted principal points give the original ray with Z = 1.
+    let rayY = (f32(row) - calibration[2].y) / calibration[1].y;
+    let rayX = ((f32(column) - calibration[2].x) - calibration[1].x * rayY) / calibration[0].x;
+    let centeredPoint = vec3f(rayX, rayY, 1.0) * depth - pose.translation;
+    scenePoint = invertPoseRotation(pose.rotation) * centeredPoint;
+    pointIsValid = 1u;
+  }
+}
+// The binding is an array of words. A packed float32x3 row takes 12 bytes.
+let positionWord = positionsOffset + index * ${PLANE_SWEEP_POSITION_WORDS}u;
+positions[positionWord] = scenePoint.x;
+positions[positionWord + 1u] = scenePoint.y;
+positions[positionWord + 2u] = scenePoint.z;
+pointValidity[pointValidityOffset + index] = pointIsValid;`;
+}

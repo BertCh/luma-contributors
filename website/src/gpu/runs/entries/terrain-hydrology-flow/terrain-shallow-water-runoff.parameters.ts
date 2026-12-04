@@ -4,7 +4,15 @@
 import type {GpuSceneParameter} from '../../../types';
 
 export const parameters: GpuSceneParameter[] = [
-  {id: 'timeStep', label: 'timeStep', min: 0.025, max: 0.105, step: 0.005, default: 0.075, unit: 's'},
+  {
+    id: 'timeStep',
+    label: 'timeStep',
+    min: 0.025,
+    max: 0.105,
+    step: 0.005,
+    default: 0.075,
+    unit: 's'
+  },
   {
     id: 'manningRoughness',
     label: 'manningRoughness',

@@ -200,11 +200,17 @@ Each query has a nonnegative `quadratureLengths` value representing the arc leng
 
 The supplied `nodeDistances` table contains complete event-to-node shortest-path distances in **arc-length units**; resident `GPUNetworkCostMatrix` results can supply this table. `+Infinity` denotes disconnected nodes. A maximum-radius-truncated routing table is not a complete distance table and must not be used. Routing must be completed before this consumer runs. `intensity` is a positive finite value per event, supplied externally or produced by an upstream intensity stage with an explicit self-contribution policy. No intensity fitting occurs inside the K contributor.
 
+Each submission checks the entire distance table for NaN and negative values, including negative infinity. Each event must also have zero distance to its own node. Malformed entries set status bit 4 even for nodes without events and for a single-event input.
+
 Events are represented by `eventNodeIds`. Interior events must first split their containing edge and become graph nodes; the graph must be noded at intersections, with one positive-length undirected edge per geometric segment. Contract zero-length edges upstream. The implementation sums the provided lengths exactly once for network-length normalization. It counts each vertex at the requested distance once, then finds interior metric-sphere crossings on each edge. This treats branches, cycles and disconnected components directly rather than substituting Euclidean distance or a smoothed shell derivative. Topology/metric tables must refer to the same graph; graph consistency is caller-owned. Values use f32 arithmetic, so poorly conditioned distance ties near wavefront intersections require rescaling or a higher-precision preparation.
 
-Distinct coincident events contribute at radius zero; a row never pairs with itself. Disconnected pairs contribute zero. Radii use inclusive `<=` thresholds. `numerator` preserves the weighted ordered-pair sum, and `normalization` returns `[networkLength, inverseIntensitySum, effectiveDenominator]`. Per-radius status bits are: 1 invalid event ID/intensity, 2 edge topology/length, 4 distance table, 8 undefined geometric shell, 16 invalid radius, and 32 nonfinite arithmetic. Flagged K and numerator outputs are NaN; normalization fields remain diagnostic values. A resident intensity update recomputes all results on the next encoding.
+Distinct coincident events contribute at radius zero; a row never pairs with itself. Disconnected pairs contribute zero. Radii use inclusive `<=` thresholds. `numerator` preserves the weighted ordered-pair sum, and `normalization` returns `[networkLength, inverseIntensitySum, effectiveDenominator]`. Bit 8 marks an undefined geometric shell. The other per-radius status bits are 1 for invalid event ID or intensity, 2 for edge topology or length, 4 for the distance table, 16 for an invalid radius, and 32 for nonfinite arithmetic. Flagged K and numerator outputs are NaN. The normalization fields remain diagnostic values. A resident intensity update recomputes all results on the next encoding.
 
-An explicit `maximumPairCount` budget bounds the quadratic scratch allocation; insufficient budget throws instead of dropping pairs. The initial path allows at most 1024 events and 256 radii. Ang preparation costs O(events² * (nodes + edges)); the radius reduction costs O(events² * radii). Independent fixtures use NetworkX 3.5 shortest paths and enumerate quarter-length network locations whose metric spheres are exact for the selected integral graphs. They cover a three-way junction plus disconnected component, a cycle with a branch, coincident events, both correction modes and all three normalization conventions.
+An explicit `maximumPairCount` budget bounds the quadratic scratch allocation and construction rejects shapes that exceed it. The contributor allows at most 1024 events and 256 radii. For each ordered pair, Ang visits every node and edge and scans earlier edges to deduplicate merge candidates. Worst-case Ang preparation costs O(events² * (nodes + edges²)). The radius reduction costs O(events² * radii).
+
+The uncorrected reciprocal intensity product `1 / (lambda_i * lambda_j)` must fit finite float32 before Ang divides it by the shell count. Overflow at that step sets bit 32 even if the corrected weight would fit.
+
+Independent fixtures use NetworkX 3.5 shortest paths and enumerate quarter-length network locations whose metric spheres are exact for the selected integral graphs. They cover a three-way junction plus disconnected component, a cycle with a branch, coincident events, both correction modes and all three normalization conventions.
 
 ## OPTICS ordering
 
@@ -717,6 +723,6 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUPoissonDiskS
 
 - Packer: `getGPUPoissonDiskSampleEliminationParameterValues(domainArea, seed?)`, writes the `uint32` parameter view.
   - `domainArea` (`number`)
-  - `seed` (`number`)
+  - `seed` (`unknown`)
 
 {/* /parameters */}

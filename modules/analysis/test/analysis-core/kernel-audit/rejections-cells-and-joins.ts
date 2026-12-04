@@ -21,6 +21,43 @@ export const CELLS_AND_JOINS_REJECTIONS: readonly KernelAuditRejection[] = [
     rejects: /^Error: cell-cover positions rows \+ edgeSlabEntryCapacity must be at most 16777216$/
   },
   {
+    exportName: 'GPUCellWeights',
+    name: 'radius-eight rows above the maximum',
+    phase: 'construction',
+    kind: 'binding',
+    limit: 77314,
+    rejects: /^Error: cell-weights cells\.length must be an integer in \[1, 77314\]$/
+  },
+  {
+    exportName: 'GPUCellWeights',
+    name: 'CSR slots above the maximum',
+    phase: 'construction',
+    kind: 'binding',
+    limit: 33554432,
+    rejects: /^Error: cell-weights output\.neighbors\.length must be an integer in \[1, 33554432\]$/
+  },
+  {
+    exportName: 'GPURasterToH3',
+    name: 'candidateCapacity above the maximum',
+    kind: 'binding',
+    limit: 4194304,
+    rejects: /^Error: raster-to-h3 candidateCapacity must be an integer in \[0, 4194304\]$/
+  },
+  {
+    exportName: 'GPURasterToH3',
+    name: 'tupleCapacity above the maximum',
+    kind: 'binding',
+    limit: 65536,
+    rejects: /^Error: raster-to-h3 tupleCapacity must be an integer in \[1, 65536\]$/
+  },
+  {
+    exportName: 'GPUH3ToRaster',
+    name: 'crossingCapacity above the maximum',
+    kind: 'binding',
+    limit: 4194304,
+    rejects: /^Error: h3-to-raster crossingCapacity must be an integer in \[2, 4194304\]$/
+  },
+  {
     exportName: 'GPUNeighborSearch',
     name: 'radius gridSize above the maximum',
     kind: 'binding',
@@ -57,6 +94,20 @@ export const CELLS_AND_JOINS_REJECTIONS: readonly KernelAuditRejection[] = [
     kind: 'binding',
     limit: 33554431,
     rejects: /^Error: trajectory-encounters columns x rows x bucketCount must be at most 33554431$/
+  },
+  {
+    exportName: 'GPUTrajectoryConvoys',
+    name: 'trackCount above the maximum',
+    kind: 'binding',
+    limit: 32,
+    rejects: /^Error: trajectory-convoys trackCount must be an integer in \[2, 32\]$/
+  },
+  {
+    exportName: 'GPUTrajectoryConvoys',
+    name: 'bucketCount above the maximum',
+    kind: 'dispatch',
+    limit: 64,
+    rejects: /^Error: trajectory-convoys bucketCount must be an integer in \[1, 64\]$/
   },
   {
     exportName: 'GPUTrajectoryPlayhead',

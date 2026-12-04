@@ -2,20 +2,31 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GeoArrowBuilder} from '@math.gl/core/arrow';
-import type {GeoArrowColumn, GeoArrowGeometryValue} from '@math.gl/core/arrow';
-import {makeArrowVectorFromGeoArrowColumn} from '@math.gl/core/arrow';
-import {
-  prepareGeometryInput,
-  type CPUSpatialJoinGeometry
-} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
+import {
+  prepareGeoArrowGeometryPort,
+  type GeoArrowHostGeometryPort
+} from '@luma-contributors/analysis/geospatial-analysis';
+import {
+  GeoArrowBuilder,
+  inferGeoArrowCoordinateLayoutFromArrowType,
+  inferGeoArrowDimensionFromArrowType,
+  makeArrowVectorFromGeoArrowColumn,
+  type GeoArrowColumn,
+  type GeoArrowGeometryValue
+} from '@math.gl/core/arrow';
+import {Field, Schema, Table} from 'apache-arrow';
 import type {CatalogPosition} from './catalog-geojson';
+
+type CatalogGeoArrowEncoding =
+  | 'geoarrow.multipoint'
+  | 'geoarrow.multilinestring'
+  | 'geoarrow.multipolygon';
 
 /** Encodes one row family of GeoJSON-like coordinates into a Float32 interleaved XY GeoArrow column. */
 export function makeGeoArrowColumnFromCatalogGeometries(
   geometries: readonly GeoArrowGeometryValue[],
-  encoding: 'geoarrow.multipoint' | 'geoarrow.multilinestring' | 'geoarrow.multipolygon'
+  encoding: CatalogGeoArrowEncoding
 ): GeoArrowColumn {
   return GeoArrowBuilder.build(geometries, {
     encoding,
@@ -26,11 +37,11 @@ export function makeGeoArrowColumnFromCatalogGeometries(
   });
 }
 
-/** Bridges every descriptor chunk to the public Arrow-vector preparation contract, preserving source row order and empty features. */
+/** Bridges legacy descriptor columns to the shared table-to-port adapter. */
 function prepareColumn(
   column: GeoArrowColumn,
-  encoding: 'geoarrow.multipoint' | 'geoarrow.multilinestring' | 'geoarrow.multipolygon'
-): CPUSpatialJoinGeometry {
+  encoding: CatalogGeoArrowEncoding
+): GeoArrowHostGeometryPort {
   const id = `catalog-${encoding}`;
   validateRequirement(
     id,
@@ -60,29 +71,59 @@ function prepareColumn(
     edges !== 'spherical',
     'spherical edges require projection before preparing planar geometry'
   );
-  // An Arrow Vector cannot be constructed without any physical Data chunks. The canonical
-  // zero-row hierarchy has one terminal offset at each level and no coordinate storage.
-  if (!column.chunks.length)
+  // Arrow cannot build a vector without a physical chunk. There are no rows or vertices
+  // to pack in this case, but every offset level still has its terminal zero.
+  if (!column.chunks.length) {
+    const empty = {positions: new Float32Array(0), featureOffsets: Uint32Array.of(0)};
+    if (encoding === 'geoarrow.multipoint') return {kind: 'points', ...empty};
+    if (encoding === 'geoarrow.multilinestring')
+      return {kind: 'lines', ...empty, lineOffsets: Uint32Array.of(0)};
     return {
-      kind:
-        encoding === 'geoarrow.multipoint'
-          ? 'points'
-          : encoding === 'geoarrow.multilinestring'
-            ? 'lines'
-            : 'polygons',
-      positions: new Float32Array(0),
-      featureOffsets: Uint32Array.of(0),
-      ...(encoding === 'geoarrow.multilinestring' ? {lineOffsets: Uint32Array.of(0)} : {}),
-      ...(encoding === 'geoarrow.multipolygon'
-        ? {polygonOffsets: Uint32Array.of(0), ringOffsets: Uint32Array.of(0)}
-        : {})
+      kind: 'polygons',
+      ...empty,
+      polygonOffsets: Uint32Array.of(0),
+      ringOffsets: Uint32Array.of(0)
     };
-  return prepareGeometryInput(makeArrowVectorFromGeoArrowColumn(column), {
-    encoding: column.encoding,
-    dimension: column.dimension,
-    coordinateLayout: column.coordinateLayout,
-    metadata: {...column.metadata, ...(edges === undefined ? {} : {edges})}
-  }).geometry;
+  }
+
+  const vector = makeArrowVectorFromGeoArrowColumn(column);
+  // Arrow derives the vector type from its first chunk. Validate each physical chunk
+  // before the table supplies one field type for all batches.
+  for (const [chunkIndex, chunk] of vector.data.entries()) {
+    let dimension: string | undefined;
+    try {
+      dimension = inferGeoArrowDimensionFromArrowType(chunk.type);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      validateRequirement(
+        id,
+        false,
+        `geometry chunk ${chunkIndex} must use physical XY coordinates: ${reason}`
+      );
+    }
+    validateRequirement(
+      id,
+      dimension === 'xy',
+      `geometry chunk ${chunkIndex} must use physical XY coordinates; received ${dimension}`
+    );
+    validateRequirement(
+      id,
+      column.coordinateLayout === undefined ||
+        column.coordinateLayout === inferGeoArrowCoordinateLayoutFromArrowType(chunk.type),
+      `coordinateLayout must match the Arrow physical type in geometry chunk ${chunkIndex}`
+    );
+  }
+  const schema = new Schema([
+    new Field('geometry', vector.type, true, new Map([['ARROW:extension:name', encoding]]))
+  ]);
+  const table = vector.length ? new Table(schema, {geometry: vector}) : new Table(schema);
+  // The catalog has already resolved context and any projection. These readers use the
+  // supplied XY frame as-is and retain the legacy default of refusing float64 rounding.
+  const {geometry} = prepareGeoArrowGeometryPort(table, {
+    geometryColumn: 'geometry',
+    precision: 'reject-loss'
+  });
+  return geometry;
 }
 
 /** Packed arrays of a `geoarrow.multipolygon` column: feature, polygon and ring offsets. */
@@ -93,12 +134,7 @@ export function readGeoArrowMultiPolygon(column: GeoArrowColumn): {
   ringOffsets: Uint32Array;
 } {
   const geometry = prepareColumn(column, 'geoarrow.multipolygon');
-  if (
-    geometry.kind !== 'polygons' ||
-    !geometry.featureOffsets ||
-    !geometry.polygonOffsets ||
-    !geometry.ringOffsets
-  )
+  if (geometry.kind !== 'polygons')
     throw new Error('MultiPolygon preparation requires feature, polygon and ring offsets');
   return {
     positions: geometry.positions,
@@ -115,7 +151,7 @@ export function readGeoArrowMultiLineString(column: GeoArrowColumn): {
   lineOffsets: Uint32Array;
 } {
   const geometry = prepareColumn(column, 'geoarrow.multilinestring');
-  if (geometry.kind !== 'lines' || !geometry.featureOffsets || !geometry.lineOffsets)
+  if (geometry.kind !== 'lines' || !geometry.featureOffsets)
     throw new Error('MultiLineString preparation requires feature and line offsets');
   return {
     positions: geometry.positions,
@@ -132,7 +168,26 @@ export function readGeoArrowMultiPoint(column: GeoArrowColumn): {
   const geometry = prepareColumn(column, 'geoarrow.multipoint');
   if (geometry.kind !== 'points' || !geometry.featureOffsets)
     throw new Error('MultiPoint preparation requires feature offsets');
-  return {positions: geometry.positions, featureOffsets: geometry.featureOffsets};
+  const {positions, featureOffsets} = geometry;
+  if (!positions.includes(Number.NaN)) return {positions, featureOffsets};
+
+  // GeoArrow ports retain empty point members as NaN pairs for round trips. The catalog
+  // reader has historically omitted those members while keeping the parent feature rows.
+  let vertex = 0;
+  let keptCount = 0;
+  for (let feature = 1; feature < featureOffsets.length; feature++) {
+    const end = featureOffsets[feature];
+    for (; vertex < end; vertex++) {
+      const positionX = positions[vertex * 2];
+      const positionY = positions[vertex * 2 + 1];
+      if (Number.isNaN(positionX) && Number.isNaN(positionY)) continue;
+      positions[keptCount * 2] = positionX;
+      positions[keptCount * 2 + 1] = positionY;
+      keptCount++;
+    }
+    featureOffsets[feature] = keptCount;
+  }
+  return {positions: positions.slice(0, keptCount * 2), featureOffsets};
 }
 
 /** Applies the optional projection and keeps the XY pair of a position. */

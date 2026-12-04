@@ -18,6 +18,7 @@ export function getLegacyAbundanceColors(values: Float32Array): Float32Array {
 
 /** The cells the previous categorical-mask upload would have colored white. */
 export function getLegacySelectedCells(ids: Uint32Array, selectedId: number): number[] {
-  return Array.from(ids, (id, cell) => (id === selectedId && id !== 0xffffffff ? cell : -1))
-    .filter(cell => cell >= 0);
+  return Array.from(ids, (id, cell) => (id === selectedId && id !== 0xffffffff ? cell : -1)).filter(
+    cell => cell >= 0
+  );
 }

@@ -146,18 +146,36 @@ export class GPUMPPIController implements GPUCommandNodeProducer {
 
   constructor(suppliedProps: GPUMPPIControllerProps) {
     const captured = captureConstructionFields(suppliedProps, [
-      'id', 'grid', 'spatialContext', 'field', 'fieldMode', 'stepCount', 'rolloutCount',
-      'controls', 'parameters', 'output'
+      'id',
+      'grid',
+      'spatialContext',
+      'field',
+      'fieldMode',
+      'stepCount',
+      'rolloutCount',
+      'controls',
+      'parameters',
+      'output'
     ]);
     const id = captured.id ?? MPPI_CONTROLLER_ID;
     this.id = id;
     const grid = snapshotRasterGrid(captured.grid);
     const field = captureConstructionFields(captured.field, [
-      'id', 'format', 'storage', 'validity', 'noDataValue', 'scale', 'offset'
+      'id',
+      'format',
+      'storage',
+      'validity',
+      'noDataValue',
+      'scale',
+      'offset'
     ]);
     const storage = captureConstructionFields(field.storage, ['kind', 'values']);
     const output = captureConstructionFields(captured.output, [
-      'controls', 'weights', 'effectiveSupport', 'trajectories', 'status'
+      'controls',
+      'weights',
+      'effectiveSupport',
+      'trajectories',
+      'status'
     ]);
     const status = captureWritableStatusFields(id, output.status, MPPI_STATUS_FIELDS);
     validateReactionDiffusionGridUnits(id, grid.coordinateReferenceSystem, captured.spatialContext);
@@ -173,10 +191,26 @@ export class GPUMPPIController implements GPUCommandNodeProducer {
     validateCapacity(id, 'grid.width', grid.width, 1, MAXIMUM_MPPI_GRID_AXIS);
     validateCapacity(id, 'grid.height', grid.height, 1, MAXIMUM_MPPI_GRID_AXIS);
     validateCapacity(id, 'grid cell count', grid.width * grid.height, 1, 0xffffffff);
-    validateRequirement(id, grid.pixelInterpretation === 'area', "grid.pixelInterpretation must be 'area'");
-    validateRequirement(id, fieldMode === 'cost' || fieldMode === 'distance', "fieldMode must be 'cost' or 'distance'");
-    validateRequirement(id, field.format === 'float32' && storage.kind === 'buffer', 'field must be a float32 buffer band');
-    validateRequirement(id, typeof field.id === 'string' && field.id.length > 0, 'field.id must be a nonempty string');
+    validateRequirement(
+      id,
+      grid.pixelInterpretation === 'area',
+      "grid.pixelInterpretation must be 'area'"
+    );
+    validateRequirement(
+      id,
+      fieldMode === 'cost' || fieldMode === 'distance',
+      "fieldMode must be 'cost' or 'distance'"
+    );
+    validateRequirement(
+      id,
+      field.format === 'float32' && storage.kind === 'buffer',
+      'field must be a float32 buffer band'
+    );
+    validateRequirement(
+      id,
+      typeof field.id === 'string' && field.id.length > 0,
+      'field.id must be a nonempty string'
+    );
     const inverseAxes = getParticleFootprintInverseAxes(id, grid.affine);
     const inverseError = getMPPIAffineError(id, grid.affine, inverseAxes);
     validateFiniteNumber(id, 'grid.affine[2]', grid.affine[2]);
@@ -196,9 +230,15 @@ export class GPUMPPIController implements GPUCommandNodeProducer {
       );
     }
     this.model = Float32Array.of(
-      ...inverseAxes, originX, originY, field.scale ?? 1, field.offset ?? 0, noDataValue ?? NaN,
+      ...inverseAxes,
+      originX,
+      originY,
+      field.scale ?? 1,
+      field.offset ?? 0,
+      noDataValue ?? NaN,
       Math.abs(grid.affine[2] - originX) * (1 + 2 ** -20),
-      Math.abs(grid.affine[5] - originY) * (1 + 2 ** -20), inverseError
+      Math.abs(grid.affine[5] - originY) * (1 + 2 ** -20),
+      inverseError
     );
 
     const cellCount = grid.width * grid.height;
@@ -211,7 +251,14 @@ export class GPUMPPIController implements GPUCommandNodeProducer {
       ['output.weights', output.weights, 'float32', rolloutCount],
       ['output.effectiveSupport', output.effectiveSupport, 'float32', 1],
       ...(output.trajectories
-        ? [['output.trajectories', output.trajectories, 'float32x2', rolloutCount * (stepCount + 1)] as const]
+        ? [
+            [
+              'output.trajectories',
+              output.trajectories,
+              'float32x2',
+              rolloutCount * (stepCount + 1)
+            ] as const
+          ]
         : []),
       ['output.status.complete', status.complete, 'uint32', 1],
       ['output.status.invalidCount', status.invalidCount, 'uint32', 1],
@@ -237,53 +284,100 @@ export class GPUMPPIController implements GPUCommandNodeProducer {
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 
-  getCommandNodes<Parameters>(graph: GPUCommandGraph<Parameters>): readonly GPUCommandNode<Parameters>[] {
+  getCommandNodes<Parameters>(
+    graph: GPUCommandGraph<Parameters>
+  ): readonly GPUCommandNode<Parameters>[] {
     const {id, props} = this;
     const {controls, parameters, field, fieldMode, grid, output, rolloutCount, stepCount} = props;
     const {limits} = graph.device;
-    validateGraphChunkBindingRanges(graph, id, {...getInputViews(props), ...getOutputViews(output)});
-    validateRequirement(id, limits.maxComputeWorkgroupSizeX >= REDUCTION_WORKGROUP_SIZE &&
-      limits.maxComputeInvocationsPerWorkgroup >= REDUCTION_WORKGROUP_SIZE,
-    `rollout reductions require ${REDUCTION_WORKGROUP_SIZE} invocations per workgroup in X`);
-    const storageBindingCount = Math.max(7, 6 + Number(Boolean(field.validity)) + Number(Boolean(output.trajectories)));
-    validateRequirement(id, limits.maxStorageBuffersPerShaderStage >= storageBindingCount,
-      `field and output ports require a device with ${storageBindingCount} storage bindings per stage`);
+    validateGraphChunkBindingRanges(graph, id, {
+      ...getInputViews(props),
+      ...getOutputViews(output)
+    });
+    validateRequirement(
+      id,
+      limits.maxComputeWorkgroupSizeX >= REDUCTION_WORKGROUP_SIZE &&
+        limits.maxComputeInvocationsPerWorkgroup >= REDUCTION_WORKGROUP_SIZE,
+      `rollout reductions require ${REDUCTION_WORKGROUP_SIZE} invocations per workgroup in X`
+    );
+    const storageBindingCount = Math.max(
+      7,
+      6 + Number(Boolean(field.validity)) + Number(Boolean(output.trajectories))
+    );
+    validateRequirement(
+      id,
+      limits.maxStorageBuffersPerShaderStage >= storageBindingCount,
+      `field and output ports require a device with ${storageBindingCount} storage bindings per stage`
+    );
     const segmentCount = MPPI_SUM_PREFIX_LENGTH + 2 * stepCount;
     const contributionCount = segmentCount * rolloutCount;
     // The contribution matrix also bounds the sizes of score parts, proposals and sums.
     validateGPUStorageBindingByteLength(
-      graph.device, id, 'contribution scratch', contributionCount * Float32Array.BYTES_PER_ELEMENT,
+      graph.device,
+      id,
+      'contribution scratch',
+      contributionCount * Float32Array.BYTES_PER_ELEMENT,
       'reduce stepCount or rolloutCount'
     );
     validateGPUStorageBindingByteLength(
-      graph.device, id, 'segment offsets', (segmentCount + 1) * Uint32Array.BYTES_PER_ELEMENT,
+      graph.device,
+      id,
+      'segment offsets',
+      (segmentCount + 1) * Uint32Array.BYTES_PER_ELEMENT,
       'reduce stepCount'
     );
 
     const model = createSpatialStatisticsParameterNodes(graph, `${id}-model`, this.model);
     const segmentOffsets = createSpatialStatisticsParameterNodes(
-      graph, `${id}-segments`, Uint32Array.from({length: segmentCount + 1}, (_, index) => index * rolloutCount)
+      graph,
+      `${id}-segments`,
+      Uint32Array.from({length: segmentCount + 1}, (_, index) => index * rolloutCount)
     );
     const scoreParts = createTransientView(graph, `${id}-score-parts`, 'uint32', 3 * rolloutCount);
-    const costs = graph.createDataView(scoreParts.buffer, {format: 'uint32', length: 2 * rolloutCount});
-    const costOffsets = graph.createDataView(segmentOffsets.parameters.buffer, {format: 'uint32', length: 3});
+    const costs = graph.createDataView(scoreParts.buffer, {
+      format: 'uint32',
+      length: 2 * rolloutCount
+    });
+    const costOffsets = graph.createDataView(segmentOffsets.parameters.buffer, {
+      format: 'uint32',
+      length: 3
+    });
     const costMinima = createTransientView(graph, `${id}-cost-minima`, 'uint32', 2);
     const scores = createTransientView(graph, `${id}-scores`, 'uint32', rolloutCount);
     const minimumScore = createTransientView(graph, `${id}-minimum-score`, 'uint32', 1);
-    const proposals = createTransientView(graph, `${id}-proposals`, 'float32x2', stepCount * rolloutCount);
-    const contributions = createTransientView(graph, `${id}-contributions`, 'float32', contributionCount);
+    const proposals = createTransientView(
+      graph,
+      `${id}-proposals`,
+      'float32x2',
+      stepCount * rolloutCount
+    );
+    const contributions = createTransientView(
+      graph,
+      `${id}-contributions`,
+      'float32',
+      contributionCount
+    );
     const sums = createTransientView(graph, `${id}-sums`, 'float32', segmentCount);
     const rolloutConstants = {ROLLOUT_COUNT: rolloutCount};
     const addCostMinima = new GPUSegmentedReduction({
-      id: `${id}-minimize-cost-components`, input: costs, segmentOffsets: costOffsets,
-      output: costMinima, operation: 'min'
+      id: `${id}-minimize-cost-components`,
+      input: costs,
+      segmentOffsets: costOffsets,
+      output: costMinima,
+      operation: 'min'
     });
     const addMinimum = new GPUReduction({
-      id: `${id}-minimize-score`, input: scores, output: minimumScore, operation: 'min'
+      id: `${id}-minimize-score`,
+      input: scores,
+      output: minimumScore,
+      operation: 'min'
     });
     const addSums = new GPUSegmentedReduction({
-      id: `${id}-sum-contributions`, input: contributions, segmentOffsets: segmentOffsets.parameters,
-      output: sums, operation: 'sum'
+      id: `${id}-sum-contributions`,
+      input: contributions,
+      segmentOffsets: segmentOffsets.parameters,
+      output: sums,
+      operation: 'sum'
     });
 
     return [
@@ -294,7 +388,12 @@ export class GPUMPPIController implements GPUCommandNodeProducer {
         operation: OPERATION,
         variant: 'integrate',
         invocationCount: rolloutCount,
-        constants: {...rolloutConstants, STEP_COUNT: stepCount, GRID_WIDTH: grid.width, GRID_HEIGHT: grid.height},
+        constants: {
+          ...rolloutConstants,
+          STEP_COUNT: stepCount,
+          GRID_WIDTH: grid.width,
+          GRID_HEIGHT: grid.height
+        },
         bindings: [
           getWGSLKernelBinding('settings', parameters),
           getWGSLKernelBinding('model', model.parameters),
@@ -303,7 +402,9 @@ export class GPUMPPIController implements GPUCommandNodeProducer {
           ...(field.validity ? [getWGSLKernelBinding('fieldValidity', field.validity)] : []),
           getWGSLKernelBinding('proposals', proposals, 'read_write'),
           getWGSLKernelBinding('scoreParts', scoreParts, 'read_write'),
-          ...(output.trajectories ? [getWGSLKernelBinding('trajectories', output.trajectories, 'read_write')] : [])
+          ...(output.trajectories
+            ? [getWGSLKernelBinding('trajectories', output.trajectories, 'read_write')]
+            : [])
         ],
         declarations: getMPPIRolloutDeclarations({
           distanceField: fieldMode === 'distance',

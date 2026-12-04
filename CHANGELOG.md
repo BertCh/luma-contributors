@@ -11,6 +11,8 @@ First standalone version, split on 2026-11-07 from the luma.gl `map-contributors
   and any supplied `requiredCount`.
 - Import `GPURasterMaskPolygonSimplification`, `GPUMeshSignedDistanceField` and
   `GPUMeshSignedDistanceFieldOperation` from `@luma-contributors/analysis/gpu-spatial-analysis`.
+- Exported `addContourBoxplotVectorRecipe` from `@luma-contributors/analysis/raster-analysis`.
+  It traces closed polygons around contour boxplot masks and optional regions between bounds.
 - Added `GPUSpatialInterferenceSensitivity`, its graph forms and its host evaluator to the
   `/gpu-spatial-analysis` export inventory. Compare direct and spillover effects and their exposure
   support across caller-supplied mappings.

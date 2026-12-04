@@ -25,6 +25,23 @@ export {GPU_GEODESIC_DEFAULT_ITERATIONS} from './geodesic-kernels';
 export type {GPUGeodesicModel} from './geodesic-kernels';
 export {GPULocalFrameProjection} from './gpu-local-frame-projection';
 export type {GPULocalFrameProjectionProps} from './gpu-local-frame-projection';
+export {
+  addLocalFrameRecipe,
+  GPU_LOCAL_FRAME_RECIPE_MAXIMUM_CAP_DEGREES,
+  selectGPULocalFrame
+} from './local-frame-recipe/index';
+export type {
+  GPULocalFrameExtent,
+  GPULocalFrameObjective,
+  GPULocalFramePlanarPorts,
+  GPULocalFramePlanarStage,
+  GPULocalFrameRecipeOutput,
+  GPULocalFrameRecipeProps,
+  GPULocalFrameRecipeResult,
+  GPULocalFrameScaleBound,
+  GPULocalFrameScaleInterval,
+  GPULocalFrameSelection
+} from './local-frame-recipe/index';
 export {GEODESIC_WGSL} from './geodesic-wgsl';
 
 // GPUGraph operation forms and CPU twins (dev-docs/contributor-contract.md, section 14).

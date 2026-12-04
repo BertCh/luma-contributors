@@ -55,7 +55,12 @@ const COVERAGE_ROUND_NODE_ALLOWANCE = 512; // Includes the segment BVH, sort and
 const LINE_NODES_PER_ITERATION = 5;
 const REQUIRED_STORAGE_BINDINGS = 8;
 
-const GEOMETRY_COLUMNS = ['positions', 'ringOffsets', 'polygonOffsets', 'polygonClassValue'] as const;
+const GEOMETRY_COLUMNS = [
+  'positions',
+  'ringOffsets',
+  'polygonOffsets',
+  'polygonClassValue'
+] as const;
 const INPUT_FIELDS = [...GEOMETRY_COLUMNS, 'polygonArea', 'sourceFeatureRows', 'status'] as const;
 const OUTPUT_FIELDS = [
   ...GEOMETRY_COLUMNS,
@@ -163,7 +168,11 @@ export class GPURasterMaskPolygonSimplification implements GPUCommandNodeProduce
       ...GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
       measure: 'distance'
     });
-    validateRequirement(id, input && typeof input === 'object', 'input must be a mask polygon port');
+    validateRequirement(
+      id,
+      input && typeof input === 'object',
+      'input must be a mask polygon port'
+    );
     validateRequirement(
       id,
       output && typeof output === 'object',
@@ -215,7 +224,12 @@ export class GPURasterMaskPolygonSimplification implements GPUCommandNodeProduce
       `parameters must have at least ${GPU_LINE_SIMPLIFICATION_PARAMETER_LENGTH} float32 rows`
     );
     validateMaskPolygonViews(
-      id, 'input', this.input, this.input.polygonArea, 'polygonArea', MASK_POLYGON_STATUS_FIELDS
+      id,
+      'input',
+      this.input,
+      this.input.polygonArea,
+      'polygonArea',
+      MASK_POLYGON_STATUS_FIELDS
     );
     validateMaskPolygonViews(
       id,
@@ -261,7 +275,11 @@ export class GPURasterMaskPolygonSimplification implements GPUCommandNodeProduce
     );
     const vertexCapacity = Math.max(1, input.positions.length);
     validateSegmentIntersectionScratch(
-      graph, id, vertexCapacity, vertexCapacity, topologyPairCapacity
+      graph,
+      id,
+      vertexCapacity,
+      vertexCapacity,
+      topologyPairCapacity
     );
     validateRasterStorageBindings(
       graph,
@@ -310,7 +328,12 @@ function validateMaskPolygonViews<StatusName extends string>(
   statusNames: readonly StatusName[]
 ): void {
   validateSinglePackedView(port.positions, ['float32x2'], `${id} ${path}.positions`, id);
-  validateMaximumCount(id, `${path}.positions length`, port.positions.length, MAXIMUM_VERTEX_CAPACITY);
+  validateMaximumCount(
+    id,
+    `${path}.positions length`,
+    port.positions.length,
+    MAXIMUM_VERTEX_CAPACITY
+  );
   for (const name of ['ringOffsets', 'polygonOffsets'] as const) {
     const property = `${path}.${name}`;
     validateSinglePackedView(port[name], ['uint32'], `${id} ${property}`, id);

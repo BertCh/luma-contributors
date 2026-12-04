@@ -1,64 +1,88 @@
 {
   "lumaVersion": "10.0.0",
-  "entryPoints": 12,
-  "sourceFileCount": 2184,
-  "contributorClassCount": 533,
-  "importStatementCount": 1875,
+  "entryPoints": 13,
+  "sourceFileCount": 4384,
+  "contributorClassCount": 887,
+  "importStatementCount": 3381,
   "imports": [
     {
       "specifier": "@luma.gl/graph/gpu-core",
-      "count": 1445
+      "count": 2400
     },
     {
       "specifier": "@luma.gl/graph/gpu-raster",
-      "count": 168
+      "count": 519
     },
     {
       "specifier": "@luma.gl/core",
-      "count": 145
-    },
-    {
-      "specifier": "@luma.gl/graph",
-      "count": 35
+      "count": 276
     },
     {
       "specifier": "@luma.gl/shaders",
-      "count": 32
+      "count": 58
+    },
+    {
+      "specifier": "@luma.gl/graph",
+      "count": 36
     },
     {
       "specifier": "@luma.gl/graph/gpu-data",
-      "count": 15
+      "count": 24
     },
     {
       "specifier": "@luma.gl/graph/geospatial",
-      "count": 13
+      "count": 15
     },
     {
       "specifier": "@luma.gl/graph/gpu-project",
-      "count": 10
+      "count": 12
     },
     {
       "specifier": "@luma.gl/graph/arrow",
-      "count": 4
+      "count": 11
     },
     {
       "specifier": "@luma.gl/graph/gpu-vector-search",
-      "count": 3
+      "count": 8
+    },
+    {
+      "specifier": "@luma.gl/graph/gpu-parse",
+      "count": 5
+    },
+    {
+      "specifier": "@luma.gl/graph/gpu-graph-algorithms",
+      "count": 4
     },
     {
       "specifier": "@luma.gl/shaders/wgsl",
-      "count": 2
+      "count": 3
     },
     {
       "specifier": "@luma.gl/core/dynamic",
-      "count": 1
+      "count": 2
+    },
+    {
+      "specifier": "@luma.gl/graph/gpu-physics",
+      "count": 2
+    },
+    {
+      "specifier": "@luma.gl/graph/gpu-pointcloud",
+      "count": 2
     },
     {
       "specifier": "@luma.gl/core/test-utils",
       "count": 1
     },
     {
+      "specifier": "@luma.gl/graph/gpu-dggs",
+      "count": 1
+    },
+    {
       "specifier": "@luma.gl/graph/gpu-graph",
+      "count": 1
+    },
+    {
+      "specifier": "@luma.gl/graph/gpu-tables",
       "count": 1
     }
   ],

@@ -8,25 +8,22 @@ import {createPublicSurfaceCensus, listPublicEntries} from './public-surface-cen
 import {findNonPublicImports} from '../../src/computation-lenses/lens-example';
 import {createPublicSurfaceSnapshot, repositoryRoot} from './public-surface-census.mjs';
 import {resolve} from 'node:path';
+import publicSurface from './public-surface.json';
 import {
   createDefaultViewRegistry,
   getDefaultViewPacks
 } from '../../src/computation-views/registry/default-registry';
 
-const RASTER_PACK_ADDITIONAL_EXPORTS = {
-  values: [
-    'FewShotMapCorrectionLens',
-    'RASTER_RECONSTRUCTION_ERROR_SCENARIO_ID',
-    'mountFewShotMapCorrectionLens'
+const PUBLIC_PACKS = [
+  ['gpu-dataframe', () => import('@luma-contributors/lenses/gpu-dataframe/computation-pack/index')],
+  ['gpu-network', () => import('@luma-contributors/lenses/gpu-network/computation-pack/index')],
+  ['gpu-raster', () => import('@luma-contributors/lenses/gpu-raster/computation-pack/index')],
+  [
+    'gpu-spatial-analysis',
+    () => import('@luma-contributors/lenses/gpu-spatial-analysis/computation-pack/index')
   ],
-  types: [
-    'FewShotMapCorrectionCommit',
-    'FewShotMapCorrectionEdit',
-    'FewShotMapCorrectionFrame',
-    'FewShotMapCorrectionImport',
-    'FewShotMapCorrectionLensProps'
-  ]
-};
+  ['gpu-terrain', () => import('@luma-contributors/lenses/gpu-terrain/computation-pack/index')]
+] as const;
 
 // Public dataset binding/run options were added for caller-owned scenario inputs. Retain the
 // historical snapshot while pinning this reviewed additive contract with explicit type names.
@@ -38,23 +35,10 @@ const RUN_OPTION_TYPES = [
 
 describe('lens public surface', () => {
   test('all five public pack entries expose their registration factory', async () => {
-    const packs = [
-      [
-        'gpu-dataframe',
-        () => import('@luma-contributors/lenses/gpu-dataframe/computation-pack/index')
-      ],
-      ['gpu-network', () => import('@luma-contributors/lenses/gpu-network/computation-pack/index')],
-      ['gpu-raster', () => import('@luma-contributors/lenses/gpu-raster/computation-pack/index')],
-      [
-        'gpu-spatial-analysis',
-        () => import('@luma-contributors/lenses/gpu-spatial-analysis/computation-pack/index')
-      ],
-      ['gpu-terrain', () => import('@luma-contributors/lenses/gpu-terrain/computation-pack/index')]
-    ] as const;
-    for (const [id, load] of packs) {
+    for (const [id, load] of PUBLIC_PACKS) {
       const entry = await load();
-      const additionalExports = id === 'gpu-raster' ? RASTER_PACK_ADDITIONAL_EXPORTS.values : [];
-      expect(Object.keys(entry).sort(), id).toEqual(['createViewPack', ...additionalExports].sort());
+      const packEntry = `./${id}/computation-pack/index` as const;
+      expect(Object.keys(entry).sort(), id).toEqual(publicSurface.entries[packEntry].values);
       const defaultRegistration = getDefaultViewPacks().find(pack => pack.id === id);
       expect(defaultRegistration).toBeDefined();
       const registration = (
@@ -74,18 +58,10 @@ describe('lens public surface', () => {
       ...new Set([...allowed['./computation-lenses'], ...RUN_OPTION_TYPES])
     ].sort();
     // Each public pack exposes its factory and any reviewed family-specific exports.
-    for (const family of [
-      'gpu-dataframe',
-      'gpu-network',
-      'gpu-raster',
-      'gpu-spatial-analysis',
-      'gpu-terrain'
-    ]) {
-      const additionalExports =
-        family === 'gpu-raster'
-          ? [...RASTER_PACK_ADDITIONAL_EXPORTS.values, ...RASTER_PACK_ADDITIONAL_EXPORTS.types]
-          : [];
-      allowed[`./${family}/computation-pack/index`] = ['createViewPack', ...additionalExports].sort();
+    for (const [family] of PUBLIC_PACKS) {
+      const entry = `./${family}/computation-pack/index` as const;
+      const {values, types} = publicSurface.entries[entry];
+      allowed[entry] = [...values, ...types].sort();
     }
     const unsupported = Object.fromEntries(
       Object.entries(createPublicSurfaceCensus())
@@ -173,9 +149,7 @@ describe('lens public surface', () => {
   });
   test('pins sorted value and type names for every concrete entry', () => {
     const actual = createPublicSurfaceSnapshot();
-    const expected = JSON.parse(
-      readFileSync(new URL('./public-surface.json', import.meta.url), 'utf8')
-    );
+    const expected = structuredClone(publicSurface);
     expected.entries['./computation-lenses'].types = [
       ...new Set([...expected.entries['./computation-lenses'].types, ...RUN_OPTION_TYPES])
     ].sort();

@@ -57,6 +57,7 @@ import {
 } from '../../analysis-core/contracts/study-window';
 import {getStudyWindowBinding} from '../../analysis-core/kernels/study-window-wgsl';
 import {FIXED_POINT_WORD_COUNT} from '../../analysis-core/kernels/fixed-point-accumulator';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 import {validateRasterGrid} from '../../raster-analysis/raster-band-utils';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {getRasterGridCorners} from '../spatial-interpolation/spatial-interpolation-parameters';
@@ -150,8 +151,8 @@ const KERNEL_DENSITY_MAXIMUM_INDEX_DIMENSION = 0xffffffff;
 /** Below this exclusive radius bound, the squared support fits float32. */
 const KERNEL_DENSITY_EXACT_RADIUS_LIMIT = 2 ** 64;
 
-/** Round a local support endpoint and its absolute reconstruction outwards. */
-const DENSITY_QUERY_ROUNDING_WGSL = /* wgsl */ `
+/** Round a local support endpoint and its absolute reconstruction outwards. @internal */
+export const DENSITY_QUERY_ROUNDING_WGSL = /* wgsl */ `
 fn roundDensityEndpointOut(value: f32, upward: bool) -> f32 {
   let bits = bitcast<u32>(value);
   let magnitude = bits & 0x7fffffffu;
@@ -763,7 +764,8 @@ export class GPUKernelDensity<
     const exactRadiusTooLarge =
       route === 'exact' &&
       shape.bandwidth !== undefined &&
-      Math.fround(supportFactor * Math.fround(shape.bandwidth)) >= KERNEL_DENSITY_EXACT_RADIUS_LIMIT;
+      Math.fround(supportFactor * Math.fround(shape.bandwidth)) >=
+        KERNEL_DENSITY_EXACT_RADIUS_LIMIT;
     const commandEstimate = getKernelDensityCommandEstimate(
       declared,
       chunked,
@@ -978,7 +980,8 @@ export class GPUKernelDensity<
         ...masks.map(length => length * 4),
         Number(declared === 'auto' && hasVectorInput),
         hasDensityShapeRows(shape.pointCount, chunks) &&
-        (shape.weightChunkLengths === undefined || hasDensityShapeRows(shape.pointCount, weights)) &&
+        (shape.weightChunkLengths === undefined ||
+          hasDensityShapeRows(shape.pointCount, weights)) &&
         (shape.maskChunkLengths === undefined || hasDensityShapeRows(shape.pointCount, masks))
           ? 0
           : 1,
@@ -1710,7 +1713,12 @@ ${studyWindow ? getKernelDensityStudyWindowWGSL(studyWindow, edgeCorrection === 
       );
     }
     if (this.usesChunkedExact) {
-      const accumulated = createTransientView(graph, `${id}-chunk-totals`, 'float32', this.cellCount);
+      const accumulated = createTransientView(
+        graph,
+        `${id}-chunk-totals`,
+        'float32',
+        this.cellCount
+      );
       const clear = createFillNode(graph, {
         id: `${id}-chunk-totals-clear`,
         operation: OPERATION,
@@ -1846,7 +1854,12 @@ ${studyWindow ? getKernelDensityStudyWindowWGSL(studyWindow, edgeCorrection === 
     nodes: GPUCommandNode<Parameters>[]
   ): GraphDataView<'float32'> | GraphVectorView<'float32'> {
     const {id, props} = this;
-    const maskedWeights = createDensityScalarScratch(graph, `${id}-masked-weights`, mask, 'float32');
+    const maskedWeights = createDensityScalarScratch(
+      graph,
+      `${id}-masked-weights`,
+      mask,
+      'float32'
+    );
     const outputChunks = getGraphViewChunks(maskedWeights);
     const inputChunks = props.weights ? getGraphViewChunks(props.weights) : undefined;
     for (const [chunkIndex, maskChunk] of getGraphViewChunks(mask).entries()) {
@@ -1860,9 +1873,21 @@ ${studyWindow ? getKernelDensityStudyWindowWGSL(studyWindow, edgeCorrection === 
           bindings: [
             {name: 'rowMask', view: maskChunk, type: 'u32', access: 'read'},
             ...(inputChunks
-              ? [{name: 'inputWeights', view: inputChunks[chunkIndex], type: 'u32', access: 'read'} as const]
+              ? [
+                  {
+                    name: 'inputWeights',
+                    view: inputChunks[chunkIndex],
+                    type: 'u32',
+                    access: 'read'
+                  } as const
+                ]
               : []),
-            {name: 'maskedWeights', view: outputChunks[chunkIndex], type: 'u32', access: 'read_write'}
+            {
+              name: 'maskedWeights',
+              view: outputChunks[chunkIndex],
+              type: 'u32',
+              access: 'read_write'
+            }
           ],
           body: `let weightBits = ${inputChunks ? 'inputWeights[inputWeightsOffset + index]' : '0x3f800000u'};
   maskedWeights[maskedWeightsOffset + index] = select(0x7fc00000u, weightBits, rowMask[rowMaskOffset + index] != 0u);`
@@ -1922,8 +1947,12 @@ ${studyWindow ? getKernelDensityStudyWindowWGSL(studyWindow, edgeCorrection === 
           continue;
         }
         let position = vec2f(positions[positionsOffset + 2u * sample], positions[positionsOffset + 2u * sample + 1u]);
-        // Distances come from local-origin offsets so large absolute coordinates cancel exactly.
-        let delta = (position - gridStart) - cellOffset;
+        // Keep the local difference before subtracting the cell offset.
+        let localPosition = vec2f(
+          getRoundedDifference(position.x, gridStart.x, runtimeZero),
+          getRoundedDifference(position.y, gridStart.y, runtimeZero)
+        );
+        let delta = localPosition - cellOffset;
         let distanceSquared = dot(delta, delta);
         if (!(distanceSquared < supportSquared)) {
           continue;
@@ -1948,6 +1977,7 @@ const MAXIMUM_SUPPORT_RADIUS: f32 = ${getWGSLFloatLiteral(KERNEL_DENSITY_EXACT_R
 ${domainConstants}
 ${DENSITY_VALUE_WGSL}${DENSITY_RECTANGLE_MEMBERSHIP_WGSL}${GPU_GRID_COORDINATE_WGSL}
 ${DENSITY_QUERY_ROUNDING_WGSL}
+${ROUNDED_DIFFERENCE_WGSL}
 ${getKernelValueWGSL(kernel)}
 ${edgeCorrection === 'none' ? '' : getWindowMassWGSL(kernel)}`,
       body: `let column = index % WIDTH;
@@ -1966,6 +1996,8 @@ ${edgeCorrection === 'none' ? '' : getWindowMassWGSL(kernel)}`,
     all(gridEnd != gridStart);
   var total = 0.0;
   if (valid) {
+    // The index's first exclusive offset is zero. The storage load prevents reassociation.
+    let runtimeZero = cellOffsets[cellOffsetsOffset];
     let supportSquared = radius * radius;
     let expandedRadius = roundDensityEndpointOut(radius, true);
     let queryMin = getDensityQueryEdge(gridStart, cellOffset - vec2f(expandedRadius), false);

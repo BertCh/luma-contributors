@@ -27,3 +27,15 @@ export type {
   GPUStreetParcelExtractionProps,
   GPUStreetParcelExtractionStatus
 } from './street-parcel-extraction/index';
+
+export {
+  getGPUStreetParcelSubdivisionParameterValues,
+  GPUStreetParcelSubdivision,
+  STREET_PARCEL_SUBDIVISION_CODES
+} from './street-parcel-extraction/index';
+export type {
+  GPUStreetParcelSubdivisionOptions,
+  GPUStreetParcelSubdivisionOutput,
+  GPUStreetParcelSubdivisionProps,
+  GPUStreetParcelSubdivisionStatus
+} from './street-parcel-extraction/index';

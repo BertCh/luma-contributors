@@ -2,20 +2,19 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {
-  GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
-} from '@luma.gl/graph/gpu-core';
 import {
-  resolveGPUSpatialContext,
-  type GPUSpatialContext
-} from '../../contracts/spatial-context';
+  getViewElementOffset,
+  type GPUCommandGraph,
+  type GPUCommandNode,
+  type GPUCommandNodeProducer,
+  type GraphDataView
+} from '@luma.gl/graph/gpu-core';
+import {resolveGPUSpatialContext, type GPUSpatialContext} from '../../contracts/spatial-context';
 import {getGraphViewBufferIdentity} from '../../graph-support/buffer-identity';
 import {captureConstructionFields} from '../construction-snapshot';
 import {
   validateCommandNodeBudget,
+  validateGPUStorageBindingByteLength,
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
   validateRequirement,
@@ -160,7 +159,21 @@ export class GPUPoseLeastSquares implements GPUCommandNodeProducer {
       {name: 'diagnostics', view: props.output.diagnostics, type: 'f32', access: 'read_write'},
       {name: 'flags', view: props.output.flags, type: 'u32', access: 'read_write'}
     ] as const;
-    validateGraphViewsBelongToGraph(id, graph, bindings.map(binding => binding.view));
+    validateGraphViewsBelongToGraph(
+      id,
+      graph,
+      bindings.map(binding => binding.view)
+    );
+    for (const {name, view} of bindings) {
+      const prefixBytes = getViewElementOffset(view) * Uint32Array.BYTES_PER_ELEMENT;
+      validateGPUStorageBindingByteLength(
+        graph.device,
+        id,
+        name,
+        prefixBytes + view.length * view.rowByteLength,
+        'reduce batchCount or observationCount, or use a device with a larger binding limit'
+      );
+    }
     return [
       createWGSLKernelNode(graph, {
         id: `${id}-step`,

@@ -30,7 +30,9 @@ import {
   planImageObjectDetectionWeights,
   resolveImageObjectDetectionModel
 } from '../../../src/raster-analysis/object-detection/object-detection-parameters';
+import {getGPUDetectionBoxPrompt} from '../../../src/raster-analysis/object-detection/index';
 import {publishObjectDetections} from '../../../src/raster-analysis/object-detection/object-detection-output';
+import {addTinyCLIPPromptExtractionRecipe} from '../../../src/raster-analysis/prompt-extraction/tinyclip/tinyclip-prompt-extraction-recipe';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {
   createInputBuffer,
@@ -39,8 +41,14 @@ import {
   submitGraph
 } from '../../utils/gpu-contributor-test-utils';
 import {
+  INSTANCE_RECIPE_TEST_SCORE,
+  createInstanceRecipeFixture
+} from '../instance-segmentation/instance-segmentation-fixture';
+import {
   DEFORMABLE_FIXTURE,
+  DETECTOR_GROUNDING_FIXTURE,
   TEST_DETECTION_TOPOLOGY,
+  THIN_POINT_DETECTION_FIXTURE,
   deformableAttentionOnCPU,
   detectObjectsOnCPU,
   getTestDetectionImage,
@@ -283,6 +291,7 @@ it('matches a float64 complete model, clamps count and rewrites the status on re
       resources,
       2
     );
+    const pixelBoxes = resources.output('float32x4', output.boxes.length);
     const props: GPUImageObjectDetectionProps = {
       device,
       grid,
@@ -297,7 +306,7 @@ it('matches a float64 complete model, clamps count and rewrites the status on re
         buffers: weights.map(shard => resources.inputFloat(shard).view),
         maximumBufferBytes: MAXIMUM_SHARD_BYTES
       },
-      output
+      output: {...output, pixelBoxes: pixelBoxes.view}
     };
     const plan = createObjectDetectionPlan(props, topology);
     const nodes = getObjectDetectionNodes(graph, plan);
@@ -322,6 +331,10 @@ it('matches a float64 complete model, clamps count and rewrites the status on re
     selected
       .flatMap(detection => detection.bounds)
       .forEach((expected, index) => expect(actualBounds[index]).toBeCloseTo(expected, 4));
+    const actualPixels = await readFloat32(pixelBoxes.buffer);
+    selected
+      .flatMap(detection => detection.pixelBox)
+      .forEach((expected, index) => expect(actualPixels[index]).toBeCloseTo(expected, 4));
 
     // A threshold-only edit leaves the old output bytes outside the new live prefix.
     parameters.buffer.write(getGPUImageObjectDetectionParameterValues(grid, 1));
@@ -329,6 +342,7 @@ it('matches a float64 complete model, clamps count and rewrites the status on re
     expect(await readStatus()).toEqual([0, 0, 0, 0, 1]);
     expect(await readFloat32(boxes.buffer)).toEqual(actualBounds);
     expect(await readFloat32(scores.buffer)).toEqual(actualScores);
+    expect(await readFloat32(pixelBoxes.buffer)).toEqual(actualPixels);
 
     parameters.buffer.write(getGPUImageObjectDetectionParameterValues(grid, 0.5));
     validity[0] = 0;
@@ -569,6 +583,400 @@ it('clips only the stock top 300 and leaves lower ranks outside the selection', 
     await check(298);
   } finally {
     compiled?.destroy();
+    resources.destroy();
+  }
+});
+
+it.each([
+  'area',
+  'point'
+] as const)('publishes the grounding fixture in compact row order for %s pixels', async pixelInterpretation => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const resources = createTestGraph(device);
+  const {graph} = resources;
+  let compiled: ReturnType<typeof graph.compile> | undefined;
+  try {
+    const {size, affine, rawBoxes, logits, capacity} = DETECTOR_GROUNDING_FIXTURE;
+    const classCount = logits[0].length;
+    const grid = {width: size, height: size, affine, pixelInterpretation};
+    const topology = {inputSize: size, queryCount: rawBoxes.length};
+    const layout = getImageObjectDetectionWeightLayout({classCount});
+    const parameters = resources.inputFloat(getGPUImageObjectDetectionParameterValues(grid, 0.5));
+    const rawBoxInput = resources.inputFloat(rawBoxes.flat());
+    const logitInput = resources.inputFloat(logits.flat());
+    const invalidFrame = resources.inputUint(Uint32Array.of(0));
+    const baseline = createDetectionOutputs(resources, capacity);
+    const expanded = createDetectionOutputs(resources, capacity);
+    const pixels = resources.output('float32x4', capacity + 2);
+    const pixelBoxes = graph.createDataView(pixels.view.buffer, {
+      format: 'float32x4',
+      byteOffset: 16,
+      length: capacity
+    });
+    const outputs = [baseline.output, {...expanded.output, pixelBoxes}];
+    outputs.forEach((output, index) => {
+      const commands = new ObjectDetectionGraph(
+        graph,
+        `grounding-publication-${index}`,
+        layout,
+        []
+      );
+      publishObjectDetections(
+        commands,
+        {
+          topology,
+          classCount,
+          pointPixels: pixelInterpretation === 'point',
+          parameters: parameters.view,
+          output
+        },
+        rawBoxInput.view,
+        logitInput.view,
+        invalidFrame.view
+      );
+      graph.add(commands.nodes);
+    });
+    compiled = graph.compile();
+    const compiledGraph = compiled;
+    const expectFrame = async (
+      threshold: number,
+      expectedStatus: number[],
+      previousPixels = new Array<number>((capacity + 2) * 4).fill(0.5),
+      frameInvalid = false
+    ) => {
+      parameters.buffer.write(getGPUImageObjectDetectionParameterValues(grid, threshold));
+      invalidFrame.buffer.write(Uint32Array.of(Number(frameInvalid)));
+      const {detections} = selectDetectionsOnCPU(
+        rawBoxes,
+        logits,
+        size,
+        affine,
+        pixelInterpretation,
+        threshold
+      );
+      const selected = frameInvalid ? [] : detections.slice(0, capacity);
+      submitGraph(device, compiledGraph, undefined);
+      expect(await expanded.readStatus()).toEqual(expectedStatus);
+      expect(await baseline.readStatus()).toEqual(expectedStatus);
+      for (const column of ['boxes', 'scores', 'classes', 'queries'] as const) {
+        expect(await readUint32(expanded[column].buffer)).toEqual(
+          await readUint32(baseline[column].buffer)
+        );
+      }
+      expect((await readUint32(expanded.queries.buffer)).slice(0, selected.length)).toEqual(
+        selected.map(({queryId}) => queryId)
+      );
+      expect((await readUint32(expanded.classes.buffer)).slice(0, selected.length)).toEqual(
+        selected.map(({classId}) => classId)
+      );
+      expect((await readFloat32(expanded.boxes.buffer)).slice(0, selected.length * 4)).toEqual(
+        selected.flatMap(({bounds}) => bounds)
+      );
+      const expectedPixels = [
+        ...previousPixels.slice(0, 4),
+        ...selected.flatMap(({pixelBox}) => pixelBox),
+        ...previousPixels.slice(4 + selected.length * 4)
+      ];
+      const actualPixels = await readFloat32(pixels.buffer);
+      expect(actualPixels).toEqual(expectedPixels);
+      if (selected.length > 1) {
+        const box = getGPUDetectionBoxPrompt(graph, pixelBoxes, 1, selected.length);
+        expect(box.format).toBe('float32');
+        expect(box.length).toBe(4);
+        expect(box.buffer).toBe(pixels.view.buffer);
+        expect(actualPixels.slice(box.byteOffset / 4, box.byteOffset / 4 + 4)).toEqual(
+          selected[1].pixelBox
+        );
+        expect(() =>
+          getGPUDetectionBoxPrompt(graph, pixelBoxes, selected.length, selected.length)
+        ).toThrow('row must be an integer');
+      }
+      return actualPixels;
+    };
+
+    await expectFrame(0.5, [3, 4, 1, 0, 0]);
+    // Replace all logical output rows so both a missing write and a stale tail write fail.
+    const resetPixels = [
+      ...new Array<number>(4).fill(0.5),
+      ...new Array<number>(capacity * 4).fill(-1),
+      ...new Array<number>(4).fill(0.5)
+    ];
+    pixels.buffer.write(Float32Array.from(resetPixels));
+    const shortPixels = await expectFrame(0.97, [1, 1, 0, 0, 1], resetPixels);
+    await expectFrame(1, [0, 0, 0, 0, 1], shortPixels);
+    await expectFrame(0.5, [0, 0, 0, 0, 0], shortPixels, true);
+  } finally {
+    compiled?.destroy();
+    resources.destroy();
+  }
+});
+
+it('publishes the fixed thin-box words only when the point-grid world envelope is usable', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const resources = createTestGraph(device);
+  const {graph} = resources;
+  let compiled: ReturnType<typeof graph.compile> | undefined;
+  try {
+    const {size, rawBoxes, identityAffine, rotatedAffine, pixelBox, worldBox} =
+      THIN_POINT_DETECTION_FIXTURE;
+    const grid = {
+      width: size,
+      height: size,
+      affine: identityAffine,
+      pixelInterpretation: 'point'
+    } as const;
+    const parameters = resources.inputFloat(getGPUImageObjectDetectionParameterValues(grid, 0.25));
+    const outputColumns = createDetectionOutputs(resources, 1);
+    const sharedBoxes = resources.output('float32x4', 2);
+    const boxes = graph.createDataView(sharedBoxes.view.buffer, {format: 'float32x4', length: 1});
+    const pixelBoxes = graph.createDataView(sharedBoxes.view.buffer, {
+      format: 'float32x4',
+      byteOffset: 16,
+      length: 1
+    });
+    const commands = new ObjectDetectionGraph(
+      graph,
+      'thin-point-publication',
+      getImageObjectDetectionWeightLayout({classCount: 1}),
+      []
+    );
+    publishObjectDetections(
+      commands,
+      {
+        topology: {inputSize: size, queryCount: 1},
+        classCount: 1,
+        pointPixels: true,
+        parameters: parameters.view,
+        output: {...outputColumns.output, boxes, pixelBoxes}
+      },
+      resources.inputFloat(rawBoxes.flat()).view,
+      resources.inputFloat([0]).view,
+      resources.inputUint(Uint32Array.of(0)).view
+    );
+    graph.add(commands.nodes);
+    const compiledGraph = graph.compile();
+    compiled = compiledGraph;
+    outputColumns.scores.buffer.write(Uint32Array.of(0xdeadbeef));
+
+    submitGraph(device, compiledGraph, undefined);
+    expect(await outputColumns.readStatus()).toEqual([0, 0, 0, 1, 0]);
+    expect(await readFloat32(sharedBoxes.buffer)).toEqual(Array<number>(8).fill(0.5));
+    expect(await readUint32(outputColumns.scores.buffer)).toEqual([0xdeadbeef]);
+
+    parameters.buffer.write(
+      getGPUImageObjectDetectionParameterValues({...grid, affine: rotatedAffine}, 0.25)
+    );
+    submitGraph(device, compiledGraph, undefined);
+    expect(await outputColumns.readStatus()).toEqual([1, 1, 0, 0, 1]);
+    expect(await readUint32(outputColumns.classes.buffer)).toEqual([0]);
+    expect(await readUint32(outputColumns.queries.buffer)).toEqual([0]);
+    // A zero logit yields exactly 1/2. The fixture's half-integer world bounds and
+    // power-of-two pixel fractions also have independently fixed float32 words.
+    expect(await readUint32(outputColumns.scores.buffer)).toEqual([0x3f000000]);
+    expect(await readFloat32(sharedBoxes.buffer)).toEqual([...worldBox, ...pixelBox]);
+  } finally {
+    compiled?.destroy();
+    resources.destroy();
+  }
+});
+
+it.each([
+  {caseName: 'eight total slots', capacity: 6, mixed: false, alias: false, refusal: undefined},
+  {
+    caseName: 'too many total slots',
+    capacity: 7,
+    mixed: false,
+    alias: false,
+    refusal: /^instance-test total prompt slots.*\[1, 8\]/
+  },
+  {
+    caseName: 'too many detector rows for the selector',
+    capacity: 9,
+    mixed: false,
+    alias: false,
+    refusal: /^instance-test-grounding-1 detections.boxes.length.*\[1, 8\]/
+  },
+  {
+    caseName: 'grounded and ungrounded detectors',
+    capacity: 5,
+    mixed: true,
+    alias: false,
+    refusal: undefined
+  },
+  {
+    caseName: 'selection writes aliasing an ungrounded pixel-box input',
+    capacity: 5,
+    mixed: true,
+    alias: true,
+    refusal: /grounding\[1\].output.boxes conflicts with instance.inputs.tiles\[0\].detections/
+  }
+])('composes detector outputs with TinyCLIP for $caseName', async ({
+  capacity,
+  mixed,
+  alias,
+  refusal
+}) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const resources = createTestGraph(device);
+  const {graph} = resources;
+  const fixture = createInstanceRecipeFixture(device, 4, graph);
+  let compiled: ReturnType<typeof graph.compile> | undefined;
+  try {
+    const [explicitTile, detectorTile] = fixture.props.tiles;
+    const grid = {
+      width: 4,
+      height: 4,
+      affine: [2, 1, 105, 0.5, -3, 198],
+      pixelInterpretation: 'area'
+    } as const;
+    const parameters = resources.inputFloat(getGPUImageObjectDetectionParameterValues(grid, 0.5));
+    const layout = getImageObjectDetectionWeightLayout({classCount: 1});
+    const publishTile = (
+      id: string,
+      queryCount: number,
+      tileParameters: GraphDataView<'float32'>,
+      pixelBoxes: GraphDataView<'float32x4'>
+    ) => {
+      const detector = createDetectionOutputs(resources, pixelBoxes.length);
+      const detections = {...detector.output, pixelBoxes};
+      const commands = new ObjectDetectionGraph(graph, id, layout, []);
+      const rawBoxes = Array.from({length: queryCount}, () => [0.25, 0.25, 0.5, 0.5]);
+      const logits = Array.from({length: queryCount}, (_, query) => (query === 0 ? 4 : 2));
+      publishObjectDetections(
+        commands,
+        {
+          topology: {inputSize: grid.width, queryCount},
+          classCount: 1,
+          pointPixels: false,
+          parameters: tileParameters,
+          output: detections
+        },
+        resources.inputFloat(rawBoxes.flat()).view,
+        resources.inputFloat(logits).view,
+        resources.inputUint(Uint32Array.of(0)).view
+      );
+      graph.add(commands.nodes);
+      return {...detector, detections};
+    };
+    const detector = publishTile(
+      'grounding-capacity-publication',
+      9,
+      parameters.view,
+      resources.output('float32x4', capacity).view
+    );
+
+    const selectedCount = resources.output('uint32', 1);
+    const selectedComplete = resources.output('uint32', 1);
+    const selectedBoxes = resources.output('float32x4', capacity);
+    const selectedIds = resources.output('uint32', capacity);
+    const ungroundedGrid = {...grid, affine: fixture.props.grid.affine};
+    const ungroundedParameters = resources.inputFloat(
+      getGPUImageObjectDetectionParameterValues(ungroundedGrid, 0.9)
+    );
+    const ungrounded = mixed
+      ? publishTile(
+          'ungrounded-publication',
+          2,
+          ungroundedParameters.view,
+          alias
+            ? graph.createDataView(selectedBoxes.view.buffer, {format: 'float32x4', length: 1})
+            : resources.output('float32x4', 1).view
+        )
+      : undefined;
+    const lineageScores = resources.output('float32', 8);
+    const addRecipe = () =>
+      addTinyCLIPPromptExtractionRecipe(graph, {
+        ...fixture.props,
+        tiles: [
+          ungrounded ? {...explicitTile, detections: ungrounded.detections} : explicitTile,
+          {...detectorTile, detections: detector.detections}
+        ],
+        grounding: [
+          undefined,
+          {
+            embeddingWidth: 2,
+            text: {
+              embedding: resources.inputFloat([1, 0]).view,
+              status: {complete: resources.inputUint(Uint32Array.of(1)).view}
+            },
+            imageEmbeddings: resources.inputFloat(
+              Array.from({length: capacity}, (_, row) => [row === 0 ? 1 : -1, 0]).flat()
+            ).view,
+            imageComplete: resources.inputUint(new Uint32Array(capacity).fill(1)).view,
+            objectIds: detector.detections.queryIds,
+            parameters: resources.inputFloat([0.5]).view,
+            output: {
+              scores: resources.output('float32', capacity).view,
+              boxes: selectedBoxes.view,
+              objectRows: resources.output('uint32', capacity).view,
+              objectIds: selectedIds.view,
+              status: {
+                count: selectedCount.view,
+                requiredCount: resources.output('uint32', 1).view,
+                overflow: resources.output('uint32', 1).view,
+                complete: selectedComplete.view
+              }
+            }
+          }
+        ],
+        output: {
+          ...fixture.props.output,
+          lineage: {
+            instanceIds: resources.output('uint32', 8).view,
+            scores: lineageScores.view,
+            validity: resources.output('uint32', 8).view,
+            ownership: resources.output('uint32', 8).view
+          }
+        }
+      });
+    if (refusal) {
+      expect(addRecipe).toThrow(refusal);
+      return;
+    }
+
+    const result = addRecipe();
+    expect(result.promptTileOffsets).toEqual([0, mixed ? 3 : 2, 8]);
+    expect(result.outputs.selections[0]).toBeUndefined();
+    const compiledGraph = graph.compile();
+    compiled = compiledGraph;
+    const expectSelectedPrompt = async (complete: number) => {
+      expect(await readUint32(selectedCount.buffer)).toEqual([1]);
+      expect(await readUint32(selectedComplete.buffer)).toEqual([complete]);
+      expect(await readUint32(selectedIds.buffer, 1)).toEqual([0]);
+      expect(await readFloat32(selectedBoxes.buffer, 4)).toEqual([0, 0, 2, 2]);
+      expect(await fixture.read('labeling.complete')).toEqual([complete]);
+    };
+
+    submitGraph(device, compiledGraph, undefined);
+    expect(await detector.readStatus()).toEqual([capacity, 9, 1, 0, 0]);
+    await expectSelectedPrompt(0);
+
+    parameters.buffer.write(getGPUImageObjectDetectionParameterValues(grid, 0.97));
+    submitGraph(device, compiledGraph, undefined);
+    expect(await detector.readStatus()).toEqual([1, 1, 0, 0, 1]);
+    await expectSelectedPrompt(1);
+
+    if (ungrounded) {
+      expect(await ungrounded.readStatus()).toEqual([1, 1, 0, 0, 1]);
+      expect(await readFloat32(ungrounded.boxes.buffer)).toEqual([100, 194, 106, 201]);
+      // The ungrounded box occupies the slot after the tile's two explicit prompts.
+      expect((await readFloat32(lineageScores.buffer))[2]).toBe(INSTANCE_RECIPE_TEST_SCORE);
+      expect(await fixture.read('labeling.invalidCount')).toEqual([0]);
+
+      ungroundedParameters.buffer.write(
+        getGPUImageObjectDetectionParameterValues(ungroundedGrid, 0.5)
+      );
+      submitGraph(device, compiledGraph, undefined);
+      expect(await ungrounded.readStatus()).toEqual([1, 2, 1, 0, 0]);
+      expect(await readUint32(selectedComplete.buffer)).toEqual([1]);
+      expect(await fixture.read('labeling.complete')).toEqual([0]);
+    }
+  } finally {
+    compiled?.destroy();
+    fixture.destroy();
     resources.destroy();
   }
 });

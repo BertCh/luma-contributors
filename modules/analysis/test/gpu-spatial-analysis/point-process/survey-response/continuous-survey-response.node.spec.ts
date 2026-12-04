@@ -40,9 +40,7 @@ import {
 
 it('enumerates distinct unit inclusion over all four independent phase pairs', () => {
   const marginal = enumerateSurveyInclusionProbabilities();
-  expect([...marginal]).toEqual([
-    0.5, 0.5, 0, 0.5, 0, 0.5, 0.75, 0.5, 0.5, 0.5, 0.75, 0.5
-  ]);
+  expect([...marginal]).toEqual([0.5, 0.5, 0, 0.5, 0, 0.5, 0.75, 0.5, 0.5, 0.5, 0.75, 0.5]);
   // Over the four draws, the HT total of a constant equals the ten responding units.
   // The two permanent nonrespondents have zero probability and fall outside this estimand.
   let total = 0;
@@ -53,7 +51,9 @@ it('enumerates distinct unit inclusion over all four independent phase pairs', (
       ...draw.sourceRows,
       ...Array.from({length: 6 - draw.units.length}, () => MISSING_ROW)
     ]);
-    expect([...output.strata.subarray(0, draw.units.length)]).toEqual(draw.units.map(getUnitStratum));
+    expect([...output.strata.subarray(0, draw.units.length)]).toEqual(
+      draw.units.map(getUnitStratum)
+    );
     expect([...output.inclusionProbabilities.subarray(0, draw.units.length)]).toEqual(
       draw.units.map(unit => marginal[unit])
     );
@@ -176,9 +176,9 @@ it('requires exactly one packed uint32 parameter row for local variance', () => 
     expect(() => new GPUSpatialSampleLocalVariance({...props, parameters})).toThrow(
       /^certainty parameters must have exactly 1 rows/
     );
-    expect(() => new GPUSpatialSampleLocalVariance({...props, parameters: values as never})).toThrow(
-      /^certainty parameters must be packed.*uint32/
-    );
+    expect(
+      () => new GPUSpatialSampleLocalVariance({...props, parameters: values as never})
+    ).toThrow(/^certainty parameters must be packed.*uint32/);
   } finally {
     device.destroy();
   }
@@ -234,17 +234,21 @@ it.each([
   input.waveStatus.fill(0);
   const malformed: Partial<typeof input> = {...input};
   delete malformed[name];
-  expect(() => computeContinuousSurveyResponseOnCPU(malformed as typeof input, SURVEY_SHAPE)).toThrow(
-    new RegExp(`^continuous-survey-response ${name} must have exactly ${length} elements`)
-  );
+  expect(() =>
+    computeContinuousSurveyResponseOnCPU(malformed as typeof input, SURVEY_SHAPE)
+  ).toThrow(new RegExp(`^continuous-survey-response ${name} must have exactly ${length} elements`));
 });
 
 it('rejects duplicate primary identities and missing random identity rows', () => {
   const input = getSurveyPhaseDraw(PHASE_DRAWS[1].phases);
   input.frameIds[1] = input.frameIds[0];
-  expect(computeContinuousSurveyResponseOnCPU(input, SURVEY_SHAPE).status.inputIncomplete[0]).toBe(1);
+  expect(computeContinuousSurveyResponseOnCPU(input, SURVEY_SHAPE).status.inputIncomplete[0]).toBe(
+    1
+  );
   input.frameIds[1] = MISSING_ROW;
-  expect(computeContinuousSurveyResponseOnCPU(input, SURVEY_SHAPE).status.inputIncomplete[0]).toBe(1);
+  expect(computeContinuousSurveyResponseOnCPU(input, SURVEY_SHAPE).status.inputIncomplete[0]).toBe(
+    1
+  );
 });
 
 it('ignores padded rows and reserve strata with no primary quota', () => {
@@ -253,7 +257,14 @@ it('ignores padded rows and reserve strata with no primary quota', () => {
   input.strata.fill(MISSING_ROW, 2, 6);
   input.mask[1] = 0;
   const result = computeContinuousSurveyResponseOnCPU(input, SURVEY_SHAPE);
-  expect([...result.sourceRows]).toEqual([0, 6, MISSING_ROW, MISSING_ROW, MISSING_ROW, MISSING_ROW]);
+  expect([...result.sourceRows]).toEqual([
+    0,
+    6,
+    MISSING_ROW,
+    MISSING_ROW,
+    MISSING_ROW,
+    MISSING_ROW
+  ]);
   expect(Object.values(result.status).map(word => word[0])).toEqual([2, 2, 0, 1, 0, 0]);
   input.waveStatus.set([0, 0, 0, 0]);
   const empty = computeContinuousSurveyResponseOnCPU(input, SURVEY_SHAPE);
@@ -344,7 +355,8 @@ it('validates construction once and declares ordered selection with fixed field 
       ]
     ] as const) {
       expect(
-        () => new GPUContinuousSurveyResponse({...props, ...change} as GPUContinuousSurveyResponseProps)
+        () =>
+          new GPUContinuousSurveyResponse({...props, ...change} as GPUContinuousSurveyResponseProps)
       ).toThrow(message);
     }
 
@@ -372,30 +384,33 @@ it.each([1, 2])('audits 1024 total slots with %i waves and every optional bindin
   const result = auditKernelCase({
     exportName: 'GPUContinuousSurveyResponse',
     name: `1024 ordered wave slots in ${waves} waves with finite identities and probabilities`,
-    build: ({graph, view}) => graph.add(new GPUContinuousSurveyResponse({
-      waves,
-      capacity,
-      stratumCount: 64,
-      provenance: view('uint32x4', 1024),
-      waveStatus: view('uint32x4', waves),
-      strata: view('uint32', 1024),
-      mask: view('uint32', 1024),
-      frameIds: view('uint32', 1024),
-      inclusionProbabilities: view('float32', 1024),
-      output: {
-        sourceRows: view('uint32', capacity),
-        strata: view('uint32', capacity),
-        inclusionProbabilities: view('float32', capacity),
-        status: {
-          count: view('uint32', 1),
-          requiredCount: view('uint32', 1),
-          overflow: view('uint32', 1),
-          complete: view('uint32', 1),
-          unresolvedCount: view('uint32', 1),
-          inputIncomplete: view('uint32', 1)
-        }
-      }
-    }))
+    build: ({graph, view}) =>
+      graph.add(
+        new GPUContinuousSurveyResponse({
+          waves,
+          capacity,
+          stratumCount: 64,
+          provenance: view('uint32x4', 1024),
+          waveStatus: view('uint32x4', waves),
+          strata: view('uint32', 1024),
+          mask: view('uint32', 1024),
+          frameIds: view('uint32', 1024),
+          inclusionProbabilities: view('float32', 1024),
+          output: {
+            sourceRows: view('uint32', capacity),
+            strata: view('uint32', capacity),
+            inclusionProbabilities: view('float32', capacity),
+            status: {
+              count: view('uint32', 1),
+              requiredCount: view('uint32', 1),
+              overflow: view('uint32', 1),
+              complete: view('uint32', 1),
+              unresolvedCount: view('uint32', 1),
+              inputIncomplete: view('uint32', 1)
+            }
+          }
+        })
+      )
   });
   const failures = getKernelAuditResultFailures(result);
   expect(failures, formatKernelAuditFindings(failures)).toEqual([]);

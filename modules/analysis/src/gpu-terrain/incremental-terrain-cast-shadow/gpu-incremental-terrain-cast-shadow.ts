@@ -52,7 +52,10 @@ import {resolveTerrainNoiseGrid} from '../noise-propagation/terrain-noise-parame
 import {resolveTerrainRowDirection} from '../terrain-curvature/terrain-geomorphometry-utils';
 import {GPU_TERRAIN_CAST_SHADOW_PARAMETER_LENGTH} from '../terrain-illumination/gpu-terrain-cast-shadow';
 import {TERRAIN_SWEEP_MAXIMUM_EXTENT} from '../terrain-illumination/terrain-horizon-sweep';
-import {createShadowFootprintNode, getShadowCellWGSL} from './incremental-terrain-cast-shadow-kernels';
+import {
+  createShadowFootprintNode,
+  getShadowCellWGSL
+} from './incremental-terrain-cast-shadow-kernels';
 import {
   GPU_INCREMENTAL_TERRAIN_CAST_SHADOW_EDIT_LENGTH,
   GPU_INCREMENTAL_TERRAIN_CAST_SHADOW_MAXIMUM_RADIUS,
@@ -212,7 +215,11 @@ export class GPUIncrementalTerrainCastShadow implements GPUCommandNodeProducer {
     );
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
 
-    validateRequirement(id, Boolean(props.elevation), 'elevation must supply a float32 buffer band');
+    validateRequirement(
+      id,
+      Boolean(props.elevation),
+      'elevation must supply a float32 buffer band'
+    );
     const band = captureConstructionFields(props.elevation, [
       'id',
       'format',
@@ -229,7 +236,11 @@ export class GPUIncrementalTerrainCastShadow implements GPUCommandNodeProducer {
       'elevation must be a float32 buffer band'
     );
     const elevation = Object.freeze({...band, storage});
-    validateRequirement(id, Boolean(elevation.id), 'elevation.id must be a nonempty band identifier');
+    validateRequirement(
+      id,
+      Boolean(elevation.id),
+      'elevation.id must be a nonempty band identifier'
+    );
     const {noDataValue, scale = 1, offset = 0} = elevation;
     validateRequirement(
       id,
@@ -243,7 +254,13 @@ export class GPUIncrementalTerrainCastShadow implements GPUCommandNodeProducer {
         Number.isFinite(Math.fround(noDataValue)),
       'elevation.noDataValue must be finite as float32 or NaN'
     );
-    validateShadowView(id, 'elevation.storage.values', elevation.storage.values, 'float32', cellCount);
+    validateShadowView(
+      id,
+      'elevation.storage.values',
+      elevation.storage.values,
+      'float32',
+      cellCount
+    );
     if (elevation.validity !== undefined) {
       validateShadowView(id, 'elevation.validity', elevation.validity, 'uint32', cellCount);
     }
@@ -285,7 +302,8 @@ export class GPUIncrementalTerrainCastShadow implements GPUCommandNodeProducer {
     }
     const output = Object.freeze({...outputFields, status});
     this.tileCount =
-      Math.ceil(width / GPU_DIRTY_REGION_TILE_SIZE) * Math.ceil(height / GPU_DIRTY_REGION_TILE_SIZE);
+      Math.ceil(width / GPU_DIRTY_REGION_TILE_SIZE) *
+      Math.ceil(height / GPU_DIRTY_REGION_TILE_SIZE);
     validateShadowView(id, 'output.sunVisibility', output.sunVisibility, 'float32', cellCount);
     validateShadowView(id, 'output.validity', output.validity, 'uint32', cellCount);
     validateShadowView(id, 'output.pixelBounds', output.pixelBounds, 'uint32', 4);
@@ -319,11 +337,9 @@ export class GPUIncrementalTerrainCastShadow implements GPUCommandNodeProducer {
     validateGraphOutputsDisjointFromInputs(id, {...planning, ...tileMask}, caches);
     validateDisjointWritableViews(id, caches, {strictAlignedBindings: true});
     validateDisjointWritableViews(id, planning, {strictAlignedBindings: true});
-    validateWritableBuffersDisjointFromReadOnly(
-      id,
-      tileMask,
-      {'output.pixelBounds': output.pixelBounds}
-    );
+    validateWritableBuffersDisjointFromReadOnly(id, tileMask, {
+      'output.pixelBounds': output.pixelBounds
+    });
     validateWritableImportHandles(id, outputs, inputs);
 
     this.boundViews = Object.freeze({...inputs, ...outputs});

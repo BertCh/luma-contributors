@@ -60,24 +60,51 @@ function makeProps(graph: GPUCommandGraph) {
 }
 
 it('the independent half-plane oracle pins source ownership, tangent exclusion and area', () => {
-  const strips = clipVoronoiReference([[2, 0], [-2, 0], [0, 0], [-0, 0]], [-3, -1, 3, 1]);
+  const strips = clipVoronoiReference(
+    [
+      [2, 0],
+      [-2, 0],
+      [0, 0],
+      [-0, 0]
+    ],
+    [-3, -1, 3, 1]
+  );
   // Bisectors x = -1 and x = 1 make three equally sized rectangles in input row order.
   expect(Array.from(strips.keys())).toEqual([0, 1, 2]);
   expect(Array.from(strips.values(), getVoronoiReferenceArea)).toEqual([4, 4, 4]);
-  const tangency = clipVoronoiReference([[0, 0], [2, 0], [0, 2]], [1, -1, 2, 0]);
+  const tangency = clipVoronoiReference(
+    [
+      [0, 0],
+      [2, 0],
+      [0, 2]
+    ],
+    [1, -1, 2, 0]
+  );
   expect(Array.from(tangency.keys())).toEqual([1]);
   expect(getVoronoiReferenceArea(tangency.get(1)!)).toBe(1);
 });
 
 it('the affine oracle separates two thin cells despite a unit vertical displacement', () => {
   const width = 2 ** -30;
-  const split = clipVoronoiReference([[0, 0], [width, 0]], [0, 1, width, 2]);
+  const split = clipVoronoiReference(
+    [
+      [0, 0],
+      [width, 0]
+    ],
+    [0, 1, width, 2]
+  );
   expect(Array.from(split.keys())).toEqual([0, 1]);
   expect(Array.from(split.values(), getVoronoiReferenceArea)).toEqual([width / 2, width / 2]);
-  const probes: VoronoiPoint[] = [[width / 4, 1.5], [3 * width / 4, 1.5]];
+  const probes: VoronoiPoint[] = [
+    [width / 4, 1.5],
+    [(3 * width) / 4, 1.5]
+  ];
   for (const [owner, point] of probes.entries()) {
-    expect(Array.from(split).filter(([, ring]) => containsVoronoiReferencePoint(ring, point, -width / 32))
-      .map(([row]) => row)).toEqual([owner]);
+    expect(
+      Array.from(split)
+        .filter(([, ring]) => containsVoronoiReferencePoint(ring, point, -width / 32))
+        .map(([row]) => row)
+    ).toEqual([owner]);
   }
 });
 
@@ -90,11 +117,12 @@ it.each([
     const props = makeProps(new GPUCommandGraph(device));
     const {[field]: missing, ...partial} = props.output.polygons;
     expect(missing).toBeDefined();
-    expect(() =>
-      new GPUVoronoiDiagram({
-        ...props,
-        output: {...props.output, polygons: partial as typeof props.output.polygons}
-      })
+    expect(
+      () =>
+        new GPUVoronoiDiagram({
+          ...props,
+          output: {...props.output, polygons: partial as typeof props.output.polygons}
+        })
     ).toThrow(`bounded-cells ${message}`);
   } finally {
     device.destroy();
@@ -115,15 +143,34 @@ it('validates polygon formats, capacities, status and aliases with named limits'
     expect(() =>
       make({geometry: {...polygons.geometry, kind: 'lines' as unknown as 'polygons'}})
     ).toThrow(/^bounded-cells output\.polygons\.geometry\.kind must be polygons/);
-    expect(() => make({
-      geometry: {...polygons.geometry, positions: createTransientView(graph, 'wrong-format', 'float32', 32) as unknown as typeof polygons.geometry.positions}
-    })).toThrow(/^bounded-cells output\.polygons\.geometry\.positions must be packed.*float32x2/);
-    expect(() => make({
-      geometry: {...polygons.geometry, ringOffsets: createTransientView(graph, 'short', 'uint32', 4)}
-    })).toThrow(/^bounded-cells output\.polygons\.geometry\.ringOffsets must contain sourceFeatureRows\.length \+ 1 rows \(5\)/);
-    expect(() => make({
-      status: {...polygons.status, complete: polygons.geometry.ringOffsets}
-    })).toThrow(/^bounded-cells output\.polygons\.status\.complete must contain one uint32 row/);
+    expect(() =>
+      make({
+        geometry: {
+          ...polygons.geometry,
+          positions: createTransientView(
+            graph,
+            'wrong-format',
+            'float32',
+            32
+          ) as unknown as typeof polygons.geometry.positions
+        }
+      })
+    ).toThrow(/^bounded-cells output\.polygons\.geometry\.positions must be packed.*float32x2/);
+    expect(() =>
+      make({
+        geometry: {
+          ...polygons.geometry,
+          ringOffsets: createTransientView(graph, 'short', 'uint32', 4)
+        }
+      })
+    ).toThrow(
+      /^bounded-cells output\.polygons\.geometry\.ringOffsets must contain sourceFeatureRows\.length \+ 1 rows \(5\)/
+    );
+    expect(() =>
+      make({
+        status: {...polygons.status, complete: polygons.geometry.ringOffsets}
+      })
+    ).toThrow(/^bounded-cells output\.polygons\.status\.complete must contain one uint32 row/);
     const {complete, ...incompleteStatus} = polygons.status;
     expect(() => make({status: incompleteStatus as typeof polygons.status})).toThrow(
       /^bounded-cells output\.polygons\.status\.complete is required/
@@ -132,9 +179,11 @@ it('validates polygon formats, capacities, status and aliases with named limits'
     expect(() => make({status: unsupportedStatus})).toThrow(
       /^bounded-cells output\.polygons\.status\.approximation has no writer; supported fields/
     );
-    expect(() => make({
-      status: {...polygons.status, complete: polygons.status.count}
-    })).toThrow(/^bounded-cells .*logical byte ranges must not overlap/);
+    expect(() =>
+      make({
+        status: {...polygons.status, complete: polygons.status.count}
+      })
+    ).toThrow(/^bounded-cells .*logical byte ranges must not overlap/);
     expect(() => make({status: {...polygons.status, complete: props.output.status.count}})).toThrow(
       /^bounded-cells .*logical byte ranges must not overlap/
     );
@@ -168,39 +217,53 @@ it('names each uint32 address bound for polygon input and output shapes', () => 
     const graph = new GPUCommandGraph(device);
     const props = makeProps(graph);
     const {polygons} = props.output;
-    expect(() =>
-      new GPUVoronoiDiagram({
-        ...props,
-        positions: createTransientView(graph, 'too-many-sites', 'float32x2', 32_000_000)
-      })
-    ).toThrow(/^bounded-cells positions rows with output\.polygons must be an integer in \[0, 31122951\]/);
-    expect(() =>
-      new GPUVoronoiDiagram({
-        ...props,
-        output: {
-          ...props.output,
-          polygons: {
-            ...polygons,
-            geometry: {
-              ...polygons.geometry,
-              positions: createTransientView(graph, 'too-many-vertices', 'float32x2', 0x80000000)
+    expect(
+      () =>
+        new GPUVoronoiDiagram({
+          ...props,
+          positions: createTransientView(graph, 'too-many-sites', 'float32x2', 32_000_000)
+        })
+    ).toThrow(
+      /^bounded-cells positions rows with output\.polygons must be an integer in \[0, 31122951\]/
+    );
+    expect(
+      () =>
+        new GPUVoronoiDiagram({
+          ...props,
+          output: {
+            ...props.output,
+            polygons: {
+              ...polygons,
+              geometry: {
+                ...polygons.geometry,
+                positions: createTransientView(graph, 'too-many-vertices', 'float32x2', 0x80000000)
+              }
             }
           }
-        }
-      })
-    ).toThrow(/^bounded-cells output\.polygons\.geometry\.positions rows must be an integer in \[0, 2147483647\]/);
-    expect(() =>
-      new GPUVoronoiDiagram({
-        ...props,
-        output: {
-          ...props.output,
-          polygons: {
-            ...polygons,
-            sourceFeatureRows: createTransientView(graph, 'too-many-source-rows', 'uint32', 0xffffffff)
+        })
+    ).toThrow(
+      /^bounded-cells output\.polygons\.geometry\.positions rows must be an integer in \[0, 2147483647\]/
+    );
+    expect(
+      () =>
+        new GPUVoronoiDiagram({
+          ...props,
+          output: {
+            ...props.output,
+            polygons: {
+              ...polygons,
+              sourceFeatureRows: createTransientView(
+                graph,
+                'too-many-source-rows',
+                'uint32',
+                0xffffffff
+              )
+            }
           }
-        }
-      })
-    ).toThrow(/^bounded-cells output\.polygons\.sourceFeatureRows rows must be an integer in \[0, 4294967294\]/);
+        })
+    ).toThrow(
+      /^bounded-cells output\.polygons\.sourceFeatureRows rows must be an integer in \[0, 4294967294\]/
+    );
   } finally {
     device.destroy();
   }
@@ -239,8 +302,9 @@ it('captures nested polygon destinations and reuses the existing undirected edge
     props.output.polygons.geometry.positions = props.positions;
     const nodes = contributor.getCommandNodes(graph);
     expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
-    expect(nodes.slice(0, legacy.length).map(node => node.id.replace(/^bounded-cells/, 'edges-only')))
-      .toEqual(legacy.map(node => node.id));
+    expect(
+      nodes.slice(0, legacy.length).map(node => node.id.replace(/^bounded-cells/, 'edges-only'))
+    ).toEqual(legacy.map(node => node.id));
     const link = getWGSLKernelNodeRecord(graph, 'bounded-cells-polygons-link-delaunay-neighbors');
     const classify = getWGSLKernelNodeRecord(graph, 'bounded-cells-classify-edges');
     const polygonEdges = link?.bindings.find(binding => binding.name === 'sortedEdges');
@@ -260,8 +324,8 @@ it('captures nested polygon destinations and reuses the existing undirected edge
     expect(shaders.get('bounded-cells-polygons-select-whole-ring-prefix')).toContain(
       'upperBoundVertexOffsets(0u, 4u, capacity.y)'
     );
-    for (const [name, source] of shaders) {
-      expect(getStorageBindingCount(source), name).toBeLessThanOrEqual(8);
+    for (const {id, source} of shaders.configurations) {
+      expect(getStorageBindingCount(source), id).toBeLessThanOrEqual(8);
     }
   } finally {
     device.destroy();

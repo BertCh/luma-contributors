@@ -88,7 +88,13 @@ export default defineOperationRun({
     resolveAfterRun: true,
     resolve(pointer, {extra, world}) {
       const bounds = [0, 0, world.width, world.height] as const;
-      const {column, row, index} = getRasterCell(GRID.width, GRID.height, bounds, pointer.x, pointer.y);
+      const {column, row, index} = getRasterCell(
+        GRID.width,
+        GRID.height,
+        bounds,
+        pointer.x,
+        pointer.y
+      );
       const at = getRasterCellCenter(GRID.width, GRID.height, bounds, column, row);
       const glyphs = [{shape: 'crosshair' as const, at}];
       if (!extra) return {glyphs, readout: 'Solving tiles'};
@@ -102,7 +108,12 @@ export default defineOperationRun({
   },
   draw: ({extra}) => {
     if (!extra) return [];
-    const raster = {layer: 'raster', columns: GRID.width, rows: GRID.height, range: [0, 31]} as const;
+    const raster = {
+      layer: 'raster',
+      columns: GRID.width,
+      rows: GRID.height,
+      range: [0, 31]
+    } as const;
     return [
       {...raster, context: true, values: extra.injection},
       {...raster, values: extra.accumulation},

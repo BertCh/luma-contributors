@@ -46,6 +46,7 @@ export function catalogPlugin({entriesDirectory}: {entriesDirectory: string}): P
         for (const entry of await loadEntries(filePath)) {
           const summary: Record<string, unknown> = {
             ...attachCatalogAnalysisMetadata(entry as {symbol: string}),
+            authoredDataTypes: entry['dataTypes'],
             group
           };
           for (const field of DETAIL_FIELDS) {

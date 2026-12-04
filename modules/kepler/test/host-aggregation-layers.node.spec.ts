@@ -61,7 +61,10 @@ vi.mock('@kepler.gl/layers', () => {
   class NativeHexagonLayer extends NativeLayer {}
   class NativeClusterLayer extends NativeLayer {
     getColorRange() {
-      return [[0, 0, 0], [255, 255, 255]];
+      return [
+        [0, 0, 0],
+        [255, 255, 255]
+      ];
     }
   }
   return {
@@ -99,7 +102,11 @@ test('native aggregate overrides admit only the resident sentinel and honor spli
     onUnsupported,
     getBounds: () => [-75, 39, -73, 41]
   });
-  for (const [layerIndex, kind] of [[0, 'grid'], [7, 'hexagon'], [12, 'cluster']] as const) {
+  for (const [layerIndex, kind] of [
+    [0, 'grid'],
+    [7, 'hexagon'],
+    [12, 'cluster']
+  ] as const) {
     const Constructor = classes[kind];
     const nativePrototype = LayerClasses[kind].prototype;
     expect(Object.getPrototypeOf(Constructor.prototype)).toBe(nativePrototype);

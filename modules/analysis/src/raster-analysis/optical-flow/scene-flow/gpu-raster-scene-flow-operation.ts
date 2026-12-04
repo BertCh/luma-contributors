@@ -19,6 +19,7 @@ import {
   type GPURasterSceneFlowProps
 } from './gpu-raster-scene-flow';
 import {RASTER_SCENE_FLOW_ID, resolveRasterSceneFlowShape} from './scene-flow-parameters';
+import {validateSceneFlowVisibilityPorts} from './scene-flow-visibility';
 
 type DepthPorts = {values: string; validity?: string};
 
@@ -29,6 +30,7 @@ export type RasterSceneFlowOperationProps = Pick<
 > & {
   firstDepth: DepthPorts;
   secondDepth: DepthPorts;
+  predictedSecondDepth?: DepthPorts;
   flow: {u: string; v: string};
   mask?: string;
   inputComplete?: string;
@@ -36,6 +38,7 @@ export type RasterSceneFlowOperationProps = Pick<
   output: {
     displacement: string;
     validity: string;
+    rowStatus?: string;
     status: {complete: string; approximation: string};
   };
 };
@@ -49,6 +52,7 @@ export class GPURasterSceneFlowOperation extends GPUContributorOperation {
       'spatialContext',
       'firstDepth',
       'secondDepth',
+      'predictedSecondDepth',
       'flow',
       'mask',
       'inputComplete',
@@ -69,8 +73,29 @@ export class GPURasterSceneFlowOperation extends GPUContributorOperation {
     );
     const firstDepth = captureConstructionFields(fields.firstDepth, ['values', 'validity']);
     const secondDepth = captureConstructionFields(fields.secondDepth, ['values', 'validity']);
+    validateRequirement(
+      id,
+      fields.predictedSecondDepth === undefined ||
+        (typeof fields.predictedSecondDepth === 'object' && fields.predictedSecondDepth !== null),
+      'predictedSecondDepth must supply a values name when provided'
+    );
+    const predictedSecondDepth =
+      fields.predictedSecondDepth === undefined
+        ? undefined
+        : captureConstructionFields(fields.predictedSecondDepth, ['values', 'validity']);
     const flow = captureConstructionFields(fields.flow, ['u', 'v']);
-    const output = captureConstructionFields(fields.output, ['displacement', 'validity', 'status']);
+    const output = captureConstructionFields(fields.output, [
+      'displacement',
+      'validity',
+      'rowStatus',
+      'status'
+    ]);
+    const {rowStatus} = output;
+    validateSceneFlowVisibilityPorts(
+      id,
+      predictedSecondDepth !== undefined,
+      rowStatus !== undefined
+    );
     validateRequirement(
       id,
       output.status != null,
@@ -94,12 +119,21 @@ export class GPURasterSceneFlowOperation extends GPUContributorOperation {
         parameters,
         ...(firstDepth.validity === undefined ? {} : {firstDepthValidity: firstDepth.validity}),
         ...(secondDepth.validity === undefined ? {} : {secondDepthValidity: secondDepth.validity}),
+        ...(predictedSecondDepth === undefined
+          ? {}
+          : {predictedSecondDepth: predictedSecondDepth.values}),
+        ...(predictedSecondDepth?.validity === undefined
+          ? {}
+          : {predictedSecondDepthValidity: predictedSecondDepth.validity}),
         ...(mask === undefined ? {} : {mask}),
         ...(inputComplete === undefined ? {} : {inputComplete})
       },
       outputs: {
         displacement: {value: output.displacement, format: 'float32x3', length: pixelCount},
         validity: {value: output.validity, format: 'uint32', length: pixelCount},
+        ...(rowStatus === undefined
+          ? {}
+          : {rowStatus: {value: rowStatus, format: 'uint32', length: pixelCount}}),
         complete: {value: status.complete, format: 'uint32', length: 1},
         approximation: {value: status.approximation, format: 'uint32', length: 1}
       },
@@ -110,13 +144,23 @@ export class GPURasterSceneFlowOperation extends GPUContributorOperation {
           spatialContext,
           firstDepth: bindDepth(getView, 'firstDepth', firstDepth.validity !== undefined),
           secondDepth: bindDepth(getView, 'secondDepth', secondDepth.validity !== undefined),
+          predictedSecondDepth:
+            predictedSecondDepth === undefined
+              ? undefined
+              : bindDepth(
+                  getView,
+                  'predictedSecondDepth',
+                  predictedSecondDepth.validity !== undefined
+                ),
           flow: {u: getView('flowU', 'float32'), v: getView('flowV', 'float32')},
           mask: mask === undefined ? undefined : getView('mask', 'uint32'),
-          inputComplete: inputComplete === undefined ? undefined : getView('inputComplete', 'uint32'),
+          inputComplete:
+            inputComplete === undefined ? undefined : getView('inputComplete', 'uint32'),
           parameters: getView('parameters', 'float32'),
           output: {
             displacement: getView<'float32x3'>('displacement'),
             validity: getView<'uint32'>('validity'),
+            rowStatus: rowStatus === undefined ? undefined : getView<'uint32'>('rowStatus'),
             status: {
               complete: getView<'uint32'>('complete'),
               approximation: getView<'uint32'>('approximation')
@@ -129,7 +173,7 @@ export class GPURasterSceneFlowOperation extends GPUContributorOperation {
 
 function bindDepth(
   getView: GPUContributorOperationViewGetter,
-  port: 'firstDepth' | 'secondDepth',
+  port: 'firstDepth' | 'secondDepth' | 'predictedSecondDepth',
   hasValidity: boolean
 ): GPURasterBufferBand<'float32'> {
   return {

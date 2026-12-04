@@ -56,8 +56,7 @@ export const OPERATOR_ROUTES: Readonly<Record<string, readonly GPUAnalysisRoute[
       scope: 'domain',
       accuracyImplications:
         'Bounds the serial unit walk. Each draw preserves every unit size and group total within its observed period.',
-      source:
-        `${SOURCE_ROOT}gpu-spatial-analysis/segregation-change/person-allocation-parameters.ts`
+      source: `${SOURCE_ROOT}gpu-spatial-analysis/segregation-change/person-allocation-parameters.ts`
     },
     {
       name: 'person-allocation-population',
@@ -70,8 +69,7 @@ export const OPERATOR_ROUTES: Readonly<Record<string, readonly GPUAnalysisRoute[
       scope: 'domain',
       accuracyImplications:
         'Bounds the serial person walk. Invalid count cells or a population above the cap make the endpoint unusable for allocation.',
-      source:
-        `${SOURCE_ROOT}gpu-spatial-analysis/segregation-change/person-allocation-parameters.ts`
+      source: `${SOURCE_ROOT}gpu-spatial-analysis/segregation-change/person-allocation-parameters.ts`
     }
   ],
   [`${SPATIAL}GPUCellPyramid`]: [
@@ -207,6 +205,8 @@ export const OPERATOR_ROUTES: Readonly<Record<string, readonly GPUAnalysisRoute[
       appliesWhen: 'rationalProbabilities is omitted, including when filter outputs are requested',
       scope: 'domain',
       alternative: 'supply rationalProbabilities',
+      accuracyImplications:
+        'Quantile and filter rank products round to float32, which can change the selected rank or the interpolation fraction.',
       source: `${SOURCE_ROOT}dataframe-analysis/column-classification/gpu-column-quantiles.ts`
     },
     {

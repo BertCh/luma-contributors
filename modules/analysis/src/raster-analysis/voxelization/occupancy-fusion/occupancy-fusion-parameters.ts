@@ -36,7 +36,13 @@ export function getGPUVolumeOccupancyFusionParameterValues(
   const id = 'getGPUVolumeOccupancyFusionParameterValues';
   const {freeLogOdds = -0.5, occupiedLogOdds = 1, maximumLogOdds = 4} = settings;
   const minimumMagnitude = 1 / GPU_VOLUME_OCCUPANCY_FUSION_LOG_ODDS_SCALE;
-  validateFiniteNumber(id, 'freeLogOdds', freeLogOdds, -MAXIMUM_OCCUPANCY_EVIDENCE, -minimumMagnitude);
+  validateFiniteNumber(
+    id,
+    'freeLogOdds',
+    freeLogOdds,
+    -MAXIMUM_OCCUPANCY_EVIDENCE,
+    -minimumMagnitude
+  );
   validateFiniteNumber(
     id,
     'occupiedLogOdds',

@@ -61,6 +61,30 @@ export type {
   GPUOrdinaryLeastSquaresReadback,
   GPUOrdinaryLeastSquaresReadbackInput
 } from './ordinary-least-squares-statistics';
+
+export {
+  CPUGlobalPoissonGLMOperation,
+  CPU_GLOBAL_POISSON_GLM_MAXIMUM_PREDICTOR_COUNT,
+  computeGlobalPoissonGLMOnCPU,
+  getGPUGlobalPoissonGLMParameterValues,
+  GLOBAL_POISSON_GLM_STATUS,
+  GPUGlobalPoissonGLM,
+  GPUGlobalPoissonGLMOperation,
+  GPU_GLOBAL_POISSON_GLM_MAXIMUM_ITERATIONS,
+  GPU_GLOBAL_POISSON_GLM_MAXIMUM_PREDICTOR_COUNT,
+  GPU_GLOBAL_POISSON_GLM_MAXIMUM_ROW_COUNT,
+  GPU_GLOBAL_POISSON_GLM_PARAMETER_COUNT
+} from './global-glm/index';
+export type {
+  CPUGlobalPoissonGLMInput,
+  CPUGlobalPoissonGLMResult,
+  GlobalPoissonGLMOperationProps,
+  GlobalPoissonGLMOptions,
+  GlobalPoissonGLMStatusCode,
+  GPUGlobalPoissonGLMOutput,
+  GPUGlobalPoissonGLMProps,
+  GPUGlobalPoissonGLMStatus
+} from './global-glm/index';
 export {
   GPUGeographicallyWeightedRegression,
   type GPUGeographicallyWeightedRegressionOutput,
@@ -245,6 +269,11 @@ export {
   GPU_SPATIAL_LAG_IMPACTS_PARAMETER_LENGTH
 } from './spatial-lag-impacts-parameters';
 export type {GPUSpatialLagImpactsSettings} from './spatial-lag-impacts-parameters';
+export {GPUSpatialDurbinImpacts} from './durbin-impacts/index';
+export type {
+  GPUSpatialDurbinImpactsOutput,
+  GPUSpatialDurbinImpactsProps
+} from './durbin-impacts/index';
 export {
   GPU_SPATIAL_WEIGHTS_TRACES_DEFAULT_PROBE_COUNT,
   GPU_SPATIAL_WEIGHTS_TRACES_GRAM_TRACE_COLUMN_SQUARES,

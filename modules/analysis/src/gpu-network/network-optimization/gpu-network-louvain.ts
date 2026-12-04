@@ -315,6 +315,9 @@ export class GPUNetworkLouvain implements GPUCommandNodeProducer {
         id,
         operation: 'GPUNetworkLouvain',
         variant: 'bounded-coarsened-local-moves',
+        // The constructor caps vertices at MAXIMUM_NODE_COUNT = 32, levels at MAXIMUM_LEVELS = 32,
+        // and sweeps per level at MAXIMUM_ITERATIONS = 64.
+        // contract-allow: single-invocation dense reference loops use those caps and at most 2049 validated trace rows.
         invocationCount: 1,
         workgroupSize: 2,
         bindings: [

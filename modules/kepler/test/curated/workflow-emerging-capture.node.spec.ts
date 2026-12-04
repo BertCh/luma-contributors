@@ -86,7 +86,9 @@ it('refuses invalid capture templates and incompatible snapshot views before dec
     );
     const aliasError =
       'workflow-intermediates outputs must not share buffers with inputs: snapshot conflicts with source';
-    await expect(addWorkflowSnapshotCopy(graph, source, source, recorder)).rejects.toThrow(aliasError);
+    await expect(addWorkflowSnapshotCopy(graph, source, source, recorder)).rejects.toThrow(
+      aliasError
+    );
     const buffer = device.createBuffer({byteLength: 8, usage: Buffer.STORAGE});
     try {
       const importView = (id: string) => {
@@ -153,7 +155,7 @@ it('rejects renamed calendar writers and a color input rewired to a valid trend 
       if (writer) edges.push({from: writer, to: node.id, kind: 'raw', resource});
     }
     for (const resource of node.writes) lastWriter.set(resource, node.id);
-    return {...node, label: node.id, namespace: ''};
+    return {...node, label: node.id, namespace: '', attrs: {}};
   });
   const graph: GPUComputationGraph = {
     id: 'fixture',
@@ -179,8 +181,9 @@ it('rejects renamed calendar writers and a color input rewired to a valid trend 
   const category = `${EMERGING_CAPTURE_ID}-category`;
   const trend = `${EMERGING_CAPTURE_ID}-trend-s`;
   const rewired = structuredClone(graph);
-  const color = rewired.nodes.find(node =>
-    node.id.startsWith(`${EMERGING_CAPTURE_ID}-color-scale`) && node.reads.includes(category)
+  const color = rewired.nodes.find(
+    node =>
+      node.id.startsWith(`${EMERGING_CAPTURE_ID}-color-scale`) && node.reads.includes(category)
   )!;
   color.reads = color.reads.map(resource => (resource === category ? trend : resource));
   const colorEdge = rewired.edges.find(edge => edge.to === color.id && edge.resource === category)!;
@@ -206,7 +209,9 @@ it('replays the captured RGBA words in both themes and detects a substituted pix
   try {
     const graph = new GPUCommandGraph<void>(device);
     const source = identifyWorkflowView(createTransientView(graph, 'color-source', 'uint32', 25));
-    const snapshot = identifyWorkflowView(createTransientView(graph, 'color-snapshot', 'uint32', 25));
+    const snapshot = identifyWorkflowView(
+      createTransientView(graph, 'color-snapshot', 'uint32', 25)
+    );
     const {colors} = computeEmergingCaptureReference();
     const stage = {
       id: 'emerging-hot-spots-color',

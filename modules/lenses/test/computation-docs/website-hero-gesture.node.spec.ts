@@ -54,11 +54,7 @@ class PictureSurface extends EventTarget {
   }
 }
 
-function bindPicture(
-  isCard = false,
-  snapshot?: GpuScenePointerSnapshot,
-  attachNow = true
-) {
+function bindPicture(isCard = false, snapshot?: GpuScenePointerSnapshot, attachNow = true) {
   const picture = new PictureSurface();
   const surface = isCard ? new PictureSurface() : picture;
   if (isCard) picture.card = surface;
@@ -274,7 +270,10 @@ test('a released gesture retains its keyboard origin through restart', () => {
   }
 });
 
-test.each([true, false])('a horizontal touch release completes the drag (attached %s)', attached => {
+test.each([
+  true,
+  false
+])('a horizontal touch release completes the drag (attached %s)', attached => {
   const {surface, frame, binding, attach, setPointer} = bindPicture(false, undefined, attached);
   try {
     pointer(surface, 'pointerdown', 'touch', 60, 60);
@@ -298,7 +297,10 @@ test.each([true, false])('a horizontal touch release completes the drag (attache
   }
 });
 
-test.each([false, true])('startup queues a touch tap only if it completes (canceled %s)', canceled => {
+test.each([
+  false,
+  true
+])('startup queues a touch tap only if it completes (canceled %s)', canceled => {
   const {surface, frame, binding, attach, setPointer} = bindPicture(false, undefined, false);
   try {
     pointer(surface, 'pointerdown', 'touch', 70, 60);
@@ -308,7 +310,10 @@ test.each([false, true])('startup queues a touch tap only if it completes (cance
     attach();
     frame();
     if (canceled) expect(setPointer).not.toHaveBeenCalled();
-    else expect(setPointer).toHaveBeenCalledExactlyOnceWith(HERO_REFERENCE.steered.pixelsAtDoubleDensity);
+    else
+      expect(setPointer).toHaveBeenCalledExactlyOnceWith(
+        HERO_REFERENCE.steered.pixelsAtDoubleDensity
+      );
   } finally {
     binding.destroy();
   }
@@ -320,15 +325,13 @@ test('a restored sticky pick seeds the held row even when another row is slightl
   expect(recorded.result).toBe(0);
   const replacement = createPointIndex([0, 0.5, 1, 0.5]);
   expect(chooseSticky(replacement, 0.51, 0.5, -1)).toBe(1);
-  expect(resolveWithStickyPicks(
-    () => chooseSticky(replacement, 0.51, 0.5, -1),
-    recorded.choices
-  ).result).toBe(0);
+  expect(
+    resolveWithStickyPicks(() => chooseSticky(replacement, 0.51, 0.5, -1), recorded.choices).result
+  ).toBe(0);
   const changed = createPointIndex([0, 0.25, 1, 0.5]);
-  expect(resolveWithStickyPicks(
-    () => chooseSticky(changed, 0.51, 0.5, -1),
-    recorded.choices
-  ).result).toBe(1);
+  expect(
+    resolveWithStickyPicks(() => chooseSticky(changed, 0.51, 0.5, -1), recorded.choices).result
+  ).toBe(1);
 });
 
 test('restoring a polygon drag moves the held vertex even when its neighbor is nearer', () => {

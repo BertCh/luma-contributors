@@ -13,6 +13,7 @@ import {
   GPURasterSpectralUnmixing
 } from '@luma-contributors/analysis/raster-analysis';
 import {GPURasterNDVI, type GPURasterBufferBand} from '@luma.gl/graph/gpu-raster';
+import {addCogWindowToGraph, getCogBufferBand} from '../../data/remote/cog-resident';
 import {SpatialAnalysisPointLayer, SpatialAnalysisSegmentLayer} from '../../engine/layers';
 import {SpatialAnalysisResources} from '../../engine/resources';
 import {GraphSwap} from '../../engine/graph-swap';
@@ -32,6 +33,7 @@ const CROP_SIZE = 64;
 const CELL_SIZE = 60;
 const CELL_COUNT = CROP_SIZE * CROP_SIZE;
 const BAND_NAMES = ['blue', 'green', 'red', 'nir', 'swir16', 'swir22'] as const;
+const NIR_BAND_INDEX = BAND_NAMES.indexOf('nir');
 const INDEX_NAMES = ['ndvi', 'nbr', 'evi', 'savi', 'ndwi-gao', 'ndwi-mcfeeters'] as const;
 const SAVI_LEVELS = ['0', '0.5', '1'] as const;
 const INDEX_OUTPUT_NAMES = [
@@ -152,8 +154,8 @@ export async function createSpectralEvidence(
     }
   }
 
-  const rasterSpec = dataset.rasterSpecs.nir_before;
-  const bounds = rasterSpec?.boundsProjected;
+  const rasterSpec = dataset.rasterSpecs['nir_before'];
+  const bounds = rasterSpec?.['boundsProjected'];
   if (
     !Array.isArray(bounds) ||
     bounds.length !== 4 ||
@@ -175,18 +177,16 @@ export async function createSpectralEvidence(
     height: CROP_SIZE
   });
   const resources = new SpatialAnalysisResources(ctx.device, 'spectral-evidence');
-  const inputBuffers = {} as Record<
-    'before' | 'after',
-    Record<(typeof BAND_NAMES)[number], Buffer>
-  >;
+  const inputBuffers = {} as Record<'before' | 'after', {bands: IndexBuffers[]; complete: Buffer}>;
   const spectraBuffers = {} as Record<'before' | 'after', Buffer>;
   for (const date of ['before', 'after'] as const) {
-    inputBuffers[date] = {} as Record<(typeof BAND_NAMES)[number], Buffer>;
-    for (const bandName of BAND_NAMES)
-      inputBuffers[date][bandName] = resources.createBuffer(
-        `${date}-${bandName}`,
-        cropBands[date][bandName]
-      );
+    inputBuffers[date] = {
+      bands: BAND_NAMES.map(name => ({
+        values: resources.createBuffer(`${date}-${name}`, CELL_COUNT * 4),
+        validity: resources.createBuffer(`${date}-${name}-validity`, CELL_COUNT * 4)
+      })),
+      complete: resources.createBuffer(`${date}-raster-complete`, 4)
+    };
     spectraBuffers[date] = resources.createBuffer(`${date}-packed-spectra`, packedSpectra[date]);
   }
 
@@ -219,21 +219,37 @@ export async function createSpectralEvidence(
   ): Promise<CompiledGPUCommandGraph<void>> => {
     const indexGraph = new GPUCommandGraph<void>(ctx.device, {id: 'spectral-evidence-indices'});
     const indexView = createGraphViewer(indexGraph);
-    const inputBand = (
-      date: 'before' | 'after',
-      name: (typeof BAND_NAMES)[number]
-    ): GPURasterBufferBand<'float32'> => ({
-      id: `${date}-${name}`,
-      format: 'float32',
-      storage: {
-        kind: 'buffer',
-        values: indexView(`${date}-${name}`, inputBuffers[date][name], 'float32', CELL_COUNT)
-      }
-    });
     for (const date of ['before', 'after'] as const) {
+      const resident = addCogWindowToGraph(
+        indexGraph,
+        `${date}-raster`,
+        {
+          data: BAND_NAMES.map(name => cropBands[date][name]),
+          dtype: 'float32',
+          width: CROP_SIZE,
+          height: CROP_SIZE,
+          bandCount: BAND_NAMES.length,
+          transform: [CELL_SIZE, 0, minimumEasting, 0, -CELL_SIZE, maximumNorthing],
+          crs: 'EPSG:32610'
+        },
+        {
+          bands: inputBuffers[date].bands.map(({values, validity}, index) => ({
+            values: indexView(`${date}-${BAND_NAMES[index]}`, values, 'float32', CELL_COUNT),
+            validity: indexView(
+              `${date}-${BAND_NAMES[index]}-validity`,
+              validity,
+              'uint32',
+              CELL_COUNT
+            )
+          })),
+          status: {
+            complete: indexView(`${date}-raster-complete`, inputBuffers[date].complete, 'uint32', 1)
+          }
+        }
+      );
       const bands = Object.fromEntries(
-        BAND_NAMES.map(name => [name, inputBand(date, name)])
-      ) as Record<(typeof BAND_NAMES)[number], GPURasterBufferBand<'float32'>>;
+        BAND_NAMES.map((name, index) => [name, getCogBufferBand(resident, index)])
+      ) as Record<(typeof BAND_NAMES)[number], ReturnType<typeof getCogBufferBand>>;
       const addIndex = (
         name: (typeof INDEX_OUTPUT_NAMES)[number],
         add: (output: IndexBuffers) => void
@@ -555,7 +571,12 @@ export async function createSpectralEvidence(
     format: 'float32',
     storage: {
       kind: 'buffer',
-      values: regionView(`regional-${date}-nir`, inputBuffers[date].nir, 'float32', CELL_COUNT)
+      values: regionView(
+        `regional-${date}-nir`,
+        inputBuffers[date].bands[NIR_BAND_INDEX].values,
+        'float32',
+        CELL_COUNT
+      )
     },
     validity: regionView(
       `regional-${date}-validity`,

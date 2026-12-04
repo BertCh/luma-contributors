@@ -10,7 +10,10 @@ import {
   GPUTerrainRunoffMultilevelMonteCarlo,
   type GPUTerrainRunoffScenarioLevel
 } from '@luma-contributors/analysis/gpu-terrain';
-import {makeGPURasterBand, makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
+import {
+  makeGPURasterBand,
+  makeGPURasterMetadata
+} from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun, type RunBuilder} from '../../define-run';
 import {bindAxes, formatNumber} from '../../interaction';
 import {createChartAxes, createLegend, getChartRectangle} from '../../text';
@@ -208,7 +211,12 @@ export default defineOperationRun({
       {layer: 'text', context: true, ...axes},
       {
         layer: 'text',
-        ...createLegend({entries: [{label: 'Coarse', swatch: 0}, {label: 'Fine', swatch: 1}]})
+        ...createLegend({
+          entries: [
+            {label: 'Coarse', swatch: 0},
+            {label: 'Fine', swatch: 1}
+          ]
+        })
       }
     ];
   }

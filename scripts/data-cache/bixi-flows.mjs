@@ -28,9 +28,12 @@ export async function buildBixiFlowColumns(archive, output) {
   try {
     await run(python, ['-I', BUILDER, archive, output]);
   } catch (error) {
-    throw new Error(`${BIXI_FLOWS_ID}: ${python} builder failed: ${error.stderr || error.message}`, {
-      cause: error
-    });
+    throw new Error(
+      `${BIXI_FLOWS_ID}: ${python} builder failed: ${error.stderr || error.message}`,
+      {
+        cause: error
+      }
+    );
   }
 }
 

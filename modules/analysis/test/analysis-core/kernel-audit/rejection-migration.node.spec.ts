@@ -2,8 +2,17 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
+import {GPUNetworkAudit} from '../../../src/gpu-network/index';
 import {GPUNetworkDeltaSteppingRouting} from '../../../src/gpu-network/network-optimization/index';
+import {GPURasterTopographicCorrection} from '../../../src/raster-analysis/topographic-correction/index';
+import {
+  GPU_TERRAIN_SLOPE_STABILITY_PARAMETER_LENGTH,
+  GPUTerrainSlopeStability
+} from '../../../src/gpu-terrain/index';
 import {createDeltaSteppingRoutingAuditProps} from './cases-coverage-network-movement';
+import {createNetworkAuditProps} from './cases-network';
+import {createTopographicCorrectionAuditProps} from './cases-raster';
+import {createTerrainSlopeStabilityAuditProps} from './cases-terrain';
 import {createKernelAuditContext, getAuditResourceCounts} from './kernel-audit-context';
 import {KERNEL_AUDIT_CASES} from './kernel-audit-cases';
 import {KERNEL_AUDIT_REJECTIONS, type KernelAuditRejection} from './kernel-audit-rejections';
@@ -68,10 +77,20 @@ it('VAL-12/13 has an exact reviewed phase and structured contract for every reje
     'GPURasterEmbeddingChangeClassifier learned total scratch exceeds budget',
     'GPURasterBlockCodec grid cell count above the maximum',
     'GPURasterBlockCodec compressed view shorter than one complete stream',
+    'GPUGalileoRadarNormalize grid above the pixel maximum',
+    'GPURasterLeeSpeckleFilter radius above the maximum',
+    'GPURasterBackscatter grid above the pixel maximum',
+    'GPURasterChangeSignificance grid cell count above the maximum',
+    'GPURasterGaussianExceedance grid cell count above the maximum',
+    'GPUTesseraRadarPack calendar shorter than acquisition count',
+    'GPURasterToPoints positions view longer than ID capacity',
+    'GPURasterToPoints placement view shorter than six words',
     'GPURasterPrithviEncoder acquisition count above the maximum',
     'GPURasterPrithviEncoder grid axis above the maximum',
     'GPURasterSceneFlow grid width above the maximum',
     'GPURasterSceneFlow grid pixel count above the maximum',
+    'GPURasterTrainingFold bin count above the maximum',
+    'GPURasterTrainingSamples patch radius above the maximum',
     'GPUVideoPointTracking model axis is not a multiple of sixteen',
     'GPUVideoPointTracking round budget above the configured schedule',
     'GPUVideoPointTracking backbone activation scratch above the core binding limit',
@@ -82,6 +101,10 @@ it('VAL-12/13 has an exact reviewed phase and structured contract for every reje
     'GPUFlowParameterInverse observations above the maximum',
     'GPUFlowParameterInverse trials above the maximum',
     'GPURasterBlockCompressedStatistics focal radius above the maximum',
+    'GPURPC00BForward packed camera shorter than the declared shape',
+    'GPURasterWindowReduction histogram edges above the maximum',
+    'GPURasterWindowReduction float sum output shorter than the digit layout',
+    'GPURasterWindowReduction integer preparation exceeds available storage bindings',
     'GPURasterBlockCompressedStatistics compressed view shorter than one complete stream',
     'GPUImageFeatureMatch image width above the maximum',
     'GPUImageFeatureMatch affine hypotheses above the maximum',
@@ -89,10 +112,13 @@ it('VAL-12/13 has an exact reviewed phase and structured contract for every reje
     'GPUDepthOdometry match capacity above the maximum',
     'GPUImageHeightSurface relative oblique with ground controls above the maximum',
     'GPUImageSkyline RGB scratch above the core binding limit',
+    'GPURasterOrthorectification destination cell count above the maximum',
+    'GPURasterOrthorectification parameter view one word short',
     'GPUVideoSegmentAnything2 memory capacity above the maximum',
     'addPromptExtractionRecipe grid cell count above the maximum',
     'addPromptExtractionRecipe point count above the maximum',
     'addPromptExtractionRecipe prompt view shorter than the declared shape',
+    'addRasterObjectClassificationRecipe band count above the maximum',
     'GPUTinyCLIPEncoder text context above the maximum',
     'GPUTinyCLIPDetectionSelection detector capacity above the maximum',
     'GPUTinyCLIPDetectionSelection pixel box view shorter than the declared shape',
@@ -109,6 +135,8 @@ it('VAL-12/13 has an exact reviewed phase and structured contract for every reje
     'GPURasterSimilarityRegistration pyramid depth above the short-side maximum',
     'GPURasterSimilarityRegistration tile width is not a power of two',
     'GPURasterSimilarityRegistration tile count above the maximum',
+    'GPURasterGCPWarp image controls lose design rank',
+    'GPURasterGCPWarp ground controls lose transform rank',
     'GPURasterMaskWarp grid width above the maximum',
     'GPURasterMaskWarp grid height above the maximum',
     'GPURasterMaskWarp grid pixel count above the maximum',
@@ -157,6 +185,17 @@ it('VAL-12/13 has an exact reviewed phase and structured contract for every reje
     'GPUFeatureDisplacement iteration budget above the maximum'
   ];
   const reviewedLabels = [
+    'addShorelineChangeRecipe baseline BVH leaf capacity is not a power of two',
+    'GPUMeshSimplification input vertex capacity above the maximum',
+    'GPUColumnPCA sweeps above the maximum',
+    'GPUColumnPCA components above the maximum',
+    'GPUColumnPCA rows above the maximum',
+    'GPUColumnPCA columns above the maximum',
+    'GPUColumnCorrelation rows above the maximum',
+    'GPUColumnCorrelation columns above the maximum',
+    'GPUGlobalPoissonGLM response rows above the maximum',
+    'GPUGlobalPoissonGLM predictor count above the maximum',
+    'GPUGlobalPoissonGLM update budget above the maximum',
     'GPUFacilityScenarioEvaluation demand terms above the maximum',
     'GPUFacilityScenarioEvaluation input completeness status above one row',
     'GPUNetworkNearestPOIs POI rows above the maximum',
@@ -172,6 +211,18 @@ it('VAL-12/13 has an exact reviewed phase and structured contract for every reje
     'GPUNetworkDeltaSteppingRouting bucket count above the maximum',
     'GPUNetworkDeltaSteppingRouting iteration budget above the maximum',
     'GPUNetworkDeltaSteppingRouting label scratch above the core storage binding limit',
+    'GPUNetworkStopTour over the 2-opt stop cap',
+    'GPUNetworkStopTour over the exact stop cap',
+    'GPURiverReaches endpoint scratch above the core storage binding limit',
+    'GPURiverReaches private CSR offsets above the core storage binding limit',
+    'GPUTrafficAssignment path length above the maximum',
+    'GPUVehicleRelocation matrix rows above the maximum',
+    'GPUVehicleRelocation vehicles above the maximum',
+    'GPUNetworkAudit node rows above the maximum',
+    'GPUNetworkAudit physical edge rows above the maximum',
+    'GPUNetworkAudit issue rows above the maximum',
+    'GPUNetworkAudit component iterations above the maximum',
+    'GPUNetworkAudit issue flags shorter than the issue table',
     'GPUKrigingVarianceReduction observation count above the maximum',
     'GPUKrigingVarianceReduction candidate count above the maximum',
     'GPUKrigingVarianceReduction target count above the maximum',
@@ -180,20 +231,36 @@ it('VAL-12/13 has an exact reviewed phase and structured contract for every reje
     'GPUKrigingMutualInformation candidate count above the maximum',
     'GPUKrigingMutualInformation target count above the maximum',
     'GPUKrigingMutualInformation pick budget above the maximum',
+    'GPUIndicatorKriging threshold count above the maximum',
+    'GPUIndicatorKriging neighbor count above the maximum',
     ...reviewedRasterLabels,
     ...reviewedWindingLabels,
+    'GPUMeshMeasures position capacity above the maximum',
+    'GPUMeshMeasures triangle capacity above the maximum',
     'GPUProbabilisticGeometry scalar probability interval destination',
     'GPUPointCloudRasterize projected radius one above the cell limit',
     'GPUPointCloudRasterize affine condition number above the maximum',
     'GPUPointCloudRasterize grid axis one above the maximum',
     'GPUPointCloudRasterize grid cell count one above the maximum',
     'GPUPointCloudRasterize point count one above the maximum',
+    'GPUPointCloudPlotMetrics dense polygon membership one row above the maximum',
+    'GPUPointCloudPlotMetrics group count one above the maximum',
+    'GPUPointCloudPlotMetrics parameter view one row above the maximum',
     'GPUPointCloudSinkhorn one source point above the cloud limit',
     'GPUPointCloudSinkhorn one target point above the cloud limit',
     'GPUPointCloudSinkhorn one sweep above the iteration limit',
     'GPUPointCloudClothGround sweep budget one above the maximum',
     'GPUPointCloudClothGround cloth settings view one row short',
+    'GPUPointCloudRuleClassification plane source-row capacity one above the maximum',
+    'addPointCloudTreeCrownsRecipe FIFO grid cell count one above the maximum',
+    'addPointCloudTreeCrownsRecipe FIFO pop budget one above the cell count',
+    'addPointCloudTreeCrownsRecipe point count one above the packed position limit',
+    'addPointCloudTreeCrownsRecipe settings view one row short',
     ...reviewedDisplacementLabels,
+    'GPUFootprintRegularization position capacity above the maximum',
+    'GPUFootprintRegularization ring offsets above the maximum',
+    'GPUFootprintRegularization polygon offsets above the maximum',
+    'GPUFootprintRegularization parameter view shorter than three words',
     'GPUAccessibilityInverse facilities above the maximum',
     'GPUAccessibilityInverse observations above the maximum',
     'GPUAccessibilityInverse iterations above the maximum',
@@ -201,22 +268,47 @@ it('VAL-12/13 has an exact reviewed phase and structured contract for every reje
     'GPUPredictionReconciliation candidate capacity above the maximum',
     'GPUPredictionReconciliation vertex bound above the maximum',
     'GPUPredictionReconciliation insufficient storage bindings',
+    'GPUObjectAgreement prediction capacity above the maximum',
+    'GPUObjectAgreement threshold view above one row',
+    'GPUBinaryExtentAgreement event class index above one',
+    'GPUMeshSampling vertex capacity above the maximum',
+    'GPUMeshSampling triangle capacity above the maximum',
+    'GPUMeshSampling output capacity above the maximum',
+    'GPUMeshSampling sample count above the maximum',
+    'GPUMeshSampling overlapping aligned count bindings',
     'GPULabelConflictGraph candidate count above the maximum',
     'GPULabelConflictGraph pair capacity above the maximum',
     'GPUEnsembleReliability one cell above the core ensemble binding limit at maximum members',
+    'GPUEmbeddingMixture row count above the maximum',
+    'GPUEmbeddingMixture dimensions above the maximum',
+    'GPUEmbeddingMixture component count above the maximum',
+    'GPUEmbeddingMixture iteration budget above the maximum',
+    'GPUEmbeddingMixture sweep terms above the maximum',
     'GPUCertifiedDecision threshold rows above the maximum',
     'GPUParticleFilterLocalization particle count above the maximum',
     'GPUParticleFilterLocalization occupancy cell count above the maximum',
     'GPUAdaptiveS2PredicateFilter crossing row count above the maximum',
     'GPUAdaptiveS2PredicateFilter aligned fourth binding above the device limit',
+    'GPUTrajectoryConvoys bucketCount above the maximum',
+    'GPUTrajectoryConvoys trackCount above the maximum',
+    'GPURasterToH3 candidateCapacity above the maximum',
+    'GPUCellWeights CSR slots above the maximum',
+    'GPUCellWeights radius-eight rows above the maximum',
+    'GPURasterToH3 tupleCapacity above the maximum',
+    'GPUH3ToRaster crossingCapacity above the maximum',
     'GPURasterTracerTransport grid above the maximum cell count',
     'GPUMeanRadiantTemperature approximation status above one row',
     'GPURasterTracerTransport iteration budget above the maximum',
+    'GPUForcingSchedule timestamps above the maximum knot count',
+    'GPUForcingSchedule gridded stack above the maximum value count',
+    'GPUForcingSchedule grid above the maximum output cell count',
     'GPUTerrainSedimentTransport grid above the maximum cell count',
     'GPUTerrainSedimentTransport step count above the maximum',
+    'GPUTerrainDEMDifference grid above the maximum cell count',
     'GPUTerrainRunoffMultilevelMonteCarlo runoff observations above the maximum',
     'GPUTerrainRunoffMultilevelMonteCarlo runoff production capacity above the maximum',
     'GPUTerrainRunoffMultilevelMonteCarlo runoff paths above the shared command limit',
+    'GPUTerrainRunoffEnsemble runoff worlds above the maximum',
     'GPUTerrainShallowWaterRunoff predicted cell edges above the device binding limit',
     'GPUVegetationStandModel grid above the maximum cell count',
     'GPUVegetationStandModel species count above the maximum',
@@ -231,6 +323,44 @@ it('VAL-12/13 has an exact reviewed phase and structured contract for every reje
 });
 
 const cases = Object.values(KERNEL_AUDIT_CASES).flat();
+
+it('refuses malformed terrain slope stability views before graph registration', () => {
+  const context = createKernelAuditContext('terrain-slope-stability-refusals');
+  try {
+    const {graph, view} = context;
+    const props = createTerrainSlopeStabilityAuditProps(context);
+    const count = props.grid.width * props.grid.height;
+    const {factorOfSafety, validity} = props.output;
+    const aliasedComplete = graph.createDataView(validity.buffer, {format: 'uint32', length: 1});
+    const invalidCases: [Partial<typeof props>, string][] = [
+      [
+        {parameters: view('float32', GPU_TERRAIN_SLOPE_STABILITY_PARAMETER_LENGTH - 1)},
+        'terrain-slope-stability parameters must hold at least 7 rows'
+      ],
+      [
+        {output: {...props.output, status: {complete: aliasedComplete}}},
+        'terrain-slope-stability output.validity chunk 0 and output.status.complete chunk 0 aligned binding byte ranges must not overlap'
+      ],
+      [
+        {
+          scenarioBatch: {cellCount: count - 1, scenariosPerBatch: 1, batch: view('uint32', 2)},
+          output: {factorOfSafety, validity}
+        },
+        `terrain-slope-stability scenarioBatch.cellCount must equal grid.width * grid.height (${count})`
+      ]
+    ];
+    for (const [overrides, message] of invalidCases) {
+      expect(() => context.construct(GPUTerrainSlopeStability, {...props, ...overrides})).toThrow(
+        message
+      );
+      const refusal = context.rejectionObservation!;
+      expect(refusal.phase).toBe('construction');
+      expect(getAuditResourceCounts(context)).toEqual(refusal.before);
+    }
+  } finally {
+    context.device.destroy();
+  }
+});
 it('refuses aliased delta-stepping status destinations before graph registration', () => {
   const context = createKernelAuditContext('delta-stepping-alias');
   try {
@@ -241,7 +371,45 @@ it('refuses aliased delta-stepping status destinations before graph registration
         ...props,
         output: {...props.output, status}
       })
-    ).toThrow(/output.status.complete.*output.status.converged.*logical byte ranges must not overlap/);
+    ).toThrow(
+      /output.status.complete.*output.status.converged.*logical byte ranges must not overlap/
+    );
+    const refusal = context.rejectionObservation!;
+    expect(refusal.phase).toBe('construction');
+    expect(getAuditResourceCounts(context)).toEqual(refusal.before);
+  } finally {
+    context.device.destroy();
+  }
+});
+
+it('refuses overlapping writable topographic correction views at construction', () => {
+  const context = createKernelAuditContext('topographic-correction-alias');
+  try {
+    const props = createTopographicCorrectionAuditProps(context, true);
+    expect(() =>
+      context.construct(GPURasterTopographicCorrection, {
+        ...props,
+        output: {...props.output, values: props.terrain.slope}
+      })
+    ).toThrow(/raster-topographic-correction .*logical byte ranges must not overlap/);
+    const refusal = context.rejectionObservation!;
+    expect(refusal.phase).toBe('construction');
+    expect(getAuditResourceCounts(context)).toEqual(refusal.before);
+  } finally {
+    context.device.destroy();
+  }
+});
+
+it('refuses aliased network audit status destinations before graph registration', () => {
+  const context = createKernelAuditContext('network-audit-alias');
+  try {
+    const props = createNetworkAuditProps(context);
+    const status = {...props.output.status, overflow: props.output.status.count};
+    expect(() =>
+      context.construct(GPUNetworkAudit, {...props, output: {...props.output, status}})
+    ).toThrow(
+      /^network-audit output\.status\.count chunk 0 and output\.status\.overflow chunk 0 aligned binding byte ranges must not overlap$/
+    );
     const refusal = context.rejectionObservation!;
     expect(refusal.phase).toBe('construction');
     expect(getAuditResourceCounts(context)).toEqual(refusal.before);

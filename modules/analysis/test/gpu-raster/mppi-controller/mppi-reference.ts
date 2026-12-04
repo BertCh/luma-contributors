@@ -77,7 +77,11 @@ function getTouchedAxisCells(coordinate: number): readonly number[] {
 
 // Break the path into open intervals between grid-line crossings. Test each interval's midpoint
 // and every crossing itself so a corner touch visits all incident in-bounds cells.
-function getTouchedCells(grid: GPURasterMetadata, start: Position, end: Position): Set<number> | null {
+function getTouchedCells(
+  grid: GPURasterMetadata,
+  start: Position,
+  end: Position
+): Set<number> | null {
   const [firstColumn, firstRow] = getPixelPosition(grid, start);
   const [lastColumn, lastRow] = getPixelPosition(grid, end);
   if (
@@ -88,7 +92,10 @@ function getTouchedCells(grid: GPURasterMetadata, start: Position, end: Position
     return null;
   }
   const crossings = [0, 1];
-  for (const [first, last] of [[firstColumn, lastColumn], [firstRow, lastRow]]) {
+  for (const [first, last] of [
+    [firstColumn, lastColumn],
+    [firstRow, lastRow]
+  ]) {
     for (let line = Math.floor(Math.min(first, last)) + 1; line < Math.max(first, last); line++) {
       crossings.push((line - first) / (last - first));
     }
@@ -115,29 +122,43 @@ function getTouchedCells(grid: GPURasterMetadata, start: Position, end: Position
 
 export function computeMPPIReference(
   input: MPPIReferenceInput,
-  drawNormal: DrawNormal = (rollout, step, component) => getReferenceNormal(input.settings, rollout, step, component)
+  drawNormal: DrawNormal = (rollout, step, component) =>
+    getReferenceNormal(input.settings, rollout, step, component)
 ) {
   const {grid, mode, controls, rolloutCount, settings} = input;
   const {
-    initialPosition, goalPosition, timeStep, maximumVelocity, noiseStandardDeviation, temperature,
-    minimumClearance = 0, preferredClearance = minimumClearance, fieldWeight = 1, goalWeight = 1
+    initialPosition,
+    goalPosition,
+    timeStep,
+    maximumVelocity,
+    noiseStandardDeviation,
+    temperature,
+    minimumClearance = 0,
+    preferredClearance = minimumClearance,
+    fieldWeight = 1,
+    goalWeight = 1
   } = settings;
   const stepCount = controls.length / 2;
   const noDataValue = input.calibration && Math.fround(input.calibration.noDataValue);
   const runningScale = Math.fround(Math.fround(fieldWeight) * Math.fround(timeStep));
   const costs = Float64Array.from(input.values, (raw, index) => {
     const value = raw * (input.calibration?.scale ?? 1) + (input.calibration?.offset ?? 0);
-    return input.validity[index] !== 0 && raw !== noDataValue &&
-      Number.isFinite(raw) && Number.isFinite(value) &&
+    return input.validity[index] !== 0 &&
+      raw !== noDataValue &&
+      Number.isFinite(raw) &&
+      Number.isFinite(value) &&
       (mode === 'distance' ? value > minimumClearance : value >= 0)
-      ? mode === 'distance' ? Math.max(preferredClearance - value, 0) ** 2 : value
+      ? mode === 'distance'
+        ? Math.max(preferredClearance - value, 0) ** 2
+        : value
       : Infinity;
   });
   const clear = (first: Position, second: Position) => {
     const touched = getTouchedCells(grid, first, second);
     return touched !== null && Array.from(touched).every(index => Number.isFinite(costs[index]));
   };
-  const limit = (velocity: number) => Math.min(maximumVelocity, Math.max(-maximumVelocity, velocity));
+  const limit = (velocity: number) =>
+    Math.min(maximumVelocity, Math.max(-maximumVelocity, velocity));
   const trajectories = new Float64Array(2 * (stepCount + 1) * rolloutCount).fill(NaN);
   const proposals = new Float64Array(2 * stepCount * rolloutCount);
   const energies = new Float64Array(rolloutCount).fill(Infinity);
@@ -156,7 +177,10 @@ export function computeMPPIReference(
       const unboundedX = meanX + noiseStandardDeviation * drawNormal(rollout, step, 0);
       const unboundedY = meanY + noiseStandardDeviation * drawNormal(rollout, step, 1);
       const velocity: Position = [limit(unboundedX), limit(unboundedY)];
-      const next: Position = [position[0] + timeStep * velocity[0], position[1] + timeStep * velocity[1]];
+      const next: Position = [
+        position[0] + timeStep * velocity[0],
+        position[1] + timeStep * velocity[1]
+      ];
       if (!clear(position, next)) break;
       if (noiseStandardDeviation > 0) {
         // Full log ratio of the two isotropic Gaussian densities on raw commands.
@@ -173,10 +197,12 @@ export function computeMPPIReference(
       position = next;
     }
     if (step === stepCount) {
-      const terminalDistance = (goalPosition[0] - position[0]) ** 2 + (goalPosition[1] - position[1]) ** 2;
+      const terminalDistance =
+        (goalPosition[0] - position[0]) ** 2 + (goalPosition[1] - position[1]) ** 2;
       if (goalWeight > 0 && !Number.isFinite(Math.fround(goalWeight * terminalDistance))) continue;
-      energies[rollout] = (fieldWeight * timeStep * runningCost + goalWeight * terminalDistance) /
-        temperature + logLikelihoodRatio;
+      energies[rollout] =
+        (fieldWeight * timeStep * runningCost + goalWeight * terminalDistance) / temperature +
+        logLikelihoodRatio;
     }
   }
   const minimumEnergy = Math.min(...energies);
@@ -193,11 +219,18 @@ export function computeMPPIReference(
   for (let rollout = 0; rollout < rolloutCount; rollout++) {
     weights[rollout] /= weightSum;
     for (let component = 0; component < controls.length; component++) {
-      updatedControls[component] += weights[rollout] * proposals[rollout * controls.length + component];
+      updatedControls[component] +=
+        weights[rollout] * proposals[rollout * controls.length + component];
     }
   }
   const effectiveSupport = 1 / weights.reduce((sum, weight) => sum + weight ** 2, 0);
-  return {controls: updatedControls.map(limit), trajectories, weights, invalidCount, effectiveSupport};
+  return {
+    controls: updatedControls.map(limit),
+    trajectories,
+    weights,
+    invalidCount,
+    effectiveSupport
+  };
 }
 
 export function createMPPIObstacleCourse(): MPPIReferenceInput {

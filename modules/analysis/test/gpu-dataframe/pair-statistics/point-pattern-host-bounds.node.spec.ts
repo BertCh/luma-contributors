@@ -37,7 +37,7 @@ it('CORE-118 named host limits preserve gamma and the six-field guard initializa
       );
       expect(guard?.source).toContain('if ((missingDistances[missingDistancesOffset] & 2u) == 0u)');
       const quadrats = kernels.find(kernel => kernel.id === 'bounds-quadrat-statistics')!;
-      // CORE-118 added this bound to the WGSL comment. Keep the pre-change gamma hash.
+      // Exclude the comment added by CORE-118 from the historical comparison.
       const source = quadrats.source.replace(
         '  // LOG_GAMMA_MAXIMUM_SHIFT_COUNT = 9, including eager shape -0.5.\n',
         ''
@@ -46,13 +46,14 @@ it('CORE-118 named host limits preserve gamma and the six-field guard initializa
         .update(source)
         .digest('hex');
     }
-    // Captured before replacing host literals; these protect emitted WGSL, including
-    // the centered gamma calculation, independently of how the host expresses its bounds.
+    // Derived from the pre-sprint shader (ad6721bf9) with two changes: the finite test
+    // delegates to the equivalent exponent-bit helper, and the 256-quadrat summary reads
+    // its sum of squares from a fixed-order reduction. The gamma code and serial sum stay pinned.
     expect(hashes).toEqual({
       '256:bounds-quadrat-statistics':
-        'd28f6e3766ee4eb695abf0e3fe426e7e581b30a21c6bbe4948787de65ad7df3c',
+        '73c1bdace7f62a91db33076de0c8a75bd747b10231c46ecc40298f4a8d054c70',
       '6:bounds-quadrat-statistics':
-        '8a2341c037d55586b754cf5632ef139713fbfff31f5fbfbe261905de0ac4cc95'
+        '8d24fa1dfdde43dd9699d55416036ab3e1f2aa6ed9217169e6e36ba89baa5e1f'
     });
   } finally {
     device.destroy();

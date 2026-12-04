@@ -17,6 +17,7 @@ All outputs are caller-owned. Graph scratch is transient and graph-owned.
 | NW05 | `GPUNetworkFacilityOptimization`, `GPUCapacitatedPMedian` | Exhaustive unsplit assignment, backup coverage and p-dispersion in `GPUNetworkFacilityOptimization`. Fractional transportation with a certified lower bound and opt-in whole-demand search with separate proof status in `GPUCapacitatedPMedian`. | Both accept at most 16 facilities and 64 demand rows. `GPUNetworkFacilityOptimization` has a 2^20 candidate cap. `GPUCapacitatedPMedian` has a 1,024 transportation arc cap and allows up to 16,384 whole-demand search steps. |
 | NW06 | `GPUNetworkTimeRouting`, `prepareGPUNetworkRestrictionStates`, [`prepareGPUNetworkTransitFeed`](./operators.md#prepare-a-transit-timetable) | FIFO costs, first-sample waiting, forbidden-sequence states and original-edge provenance, plus [departure windows and transit timetables](./operators.md#routes-with-departure-windows-or-timetables). The host helper packs caller-supplied trip and stop-time rows, dated service calendars and exceptions, overnight times, and exact frequencies. | GPU: ≤256 states, 4,096 transitions and 65,536 sweeps. FIFO piecewise mode allows 2–256 samples per transition. The feed helper uses whole seconds through 2^24 and permits zero-time same-stop transfers. |
 | NW07 | `GPUNetworkRationalAccess` | Congestion equalization with integral/fractional demand, fractional/absolute shift caps, unserved demand and explicit equilibrium gap | ≤64 origins,32 facilities,4096 cycles; f32 demand total ≤2^24. Integral rounding stalls remain unconverged. Fractional conservation has f32 rounding tolerance. |
+| RO-NW-08 | [`prepareGPUNetworkMultimodalTransfer`, `uploadGPUNetworkMultimodalTransfer`, `readGPUNetworkMultimodalJourney`](./operators.md#walk-access-and-egress-for-timetable-routes) with `GPUNetworkTimeRouting` | Directed walking access and egress, explicit alight-to-board transfers with mode-change duration, timetable rides and an optional direct walk. Settled readback returns leg provenance, boarding waits and unreachable status. | One origin and one destination, 1–127 stops, up to 4,096 combined transitions and 65,536 sweeps. Whole seconds through `2^24`. Static walk costs and allowed transfers are caller-supplied. |
 | MV01 | `GPUTrajectoryKalman`, `prepareGPUTrajectoryObservations` | Isotropic or full correlated 4x4 Kalman/Joseph covariance and RTS smoothing; explicit WGS84 local-plane/bigint epoch preparation | Linear planar constant velocity; sequential per track, parallel across tracks. Local tangent projection is explicit and drops height/curvature, not an automatic CRS choice. |
 | MV02 | `GPUTrajectoryRestriction` | Rectangle/polygon-ring restriction, holes, open/closed/half-open endpoints, compact/merged intervals and analytic pairwise within-distance intervals | Planar linear interpolation; ≤128 polygon vertices, ≤256 slots/segment. Pairwise static query topology, ≤65536 slots/pair. Gaps/invalidity/capacity are explicit; no geodesic interpolation or general temporal SQL algebra. |
 | MV03 | `GPUTrackSimilaritySearch` | Admissible DTW/Fréchet/LCSS bounds, stable GPU survivor compaction, bounded DP scratch and exact threshold top-k with pair provenance | Explicit candidate index/pair batches; no implicit all-pairs/spatial-index construction. Top-k is among supplied threshold-matching pairs, not unseen trajectories. No densification or geographic metric. |
@@ -433,6 +434,68 @@ recipe accepts `'point-centred'` and `'step'` and rejects other mode values at c
 Omitting the mode can change speed flags and per-track counts for callers that relied on the
 previous step default.
 
+### Decoded Arrow tracks
+
+`prepareTrajectoryObservationsFromArrow` packs named columns from a decoded Apache Arrow
+`Table` on the host. Request Arrow output from loaders.gl with `csv.shape: 'arrow'` or
+`parquet.shape: 'arrow'`. If the loader wraps the table, pass its `data` field. For decimal
+nanosecond ticks in CSV, keep the column as text with `csv.dynamicTyping: false` and set
+`timestampUnit: 'nanosecond'`.
+
+```ts
+import type {Table} from 'apache-arrow';
+import {prepareTrajectoryObservationsFromArrow} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+export function packTracks(decodedTable: Table) {
+  return prepareTrajectoryObservationsFromArrow({
+    table: decodedTable,
+    trackIdColumn: 'vehicle',
+    longitudeColumn: 'lon',
+    latitudeColumn: 'lat',
+    timestampColumn: 'fix_time',
+    timestampUnit: 'nanosecond',
+    origin: [120, 0]
+  });
+}
+```
+
+Arrow Timestamp columns supply their own unit, and Arrow Date columns normalize to milliseconds.
+If you supply `timestampUnit` for either, it must agree with that unit. Localize timezone-free
+Arrow timestamps upstream, or set `assumeNaiveTimestampsAreUTC: true` when they already represent
+UTC wall-clock time. Integer columns, safe integer numbers and decimal integer text require an
+explicit `timestampUnit`. Ticks and any explicit `epoch` must fit signed Int64, in seconds,
+milliseconds, microseconds or nanoseconds. A physical Arrow Null timestamp column defaults to
+milliseconds when the unit is omitted. Decode calendar text and file formats upstream.
+
+Track IDs retain their decoded string, number or bigint values, including dictionary labels.
+Numeric IDs stored as numbers must be safe integers. Tracks sort by ascending ID, with Unicode
+code point order for text. Within each track, rows sort by exact signed timestamp, with ties in
+source order. Singletons are retained. Rows with a null or blank required cell are omitted and
+counted in `status.invalidCount`. Malformed dictionary indices and invalid values in otherwise
+retained rows are rejected with their source row and column role.
+`trackOffsets` has one terminal offset equal to the packed row count. An empty output has offsets
+`[0]`. `sourceRows[packedRow]` gives the zero-based source row across all record batches.
+
+Supply finite WGS84 degree coordinates and a local `[longitude, latitude]` origin. Arrow Decimal
+coordinates convert to binary64 before projection. `positions` contains float32 east/north metres
+on the origin's tangent plane at height zero. The table can have at most 2,147,483,647 source rows,
+and each used validity bitmap's exclusive end (chunk offset plus row count) has the same limit.
+The caller owns the upload and must meet the selected consumer's capacity and device limits.
+
+Upload `positions`, `trackOffsets` and `timeWords` as `float32x2`, `uint32` and `uint32x2` views.
+`timeWords` contains absolute Unix ticks as signed Int64 `(low, high)` words. For word-time
+cleaning, bind it as `timestamps` and pass `timeWordsTemporalContext` as `temporalContext`.
+`GPUTrajectorySplit` and its CPU and GPU operation forms compare the integer gap exactly against
+the packed float32 `maximumGap` in source ticks. A positive threshold splits only when the gap
+is strictly greater. Zero disables gap splitting. Use `sourceRows` to translate the cleaning
+result's packed row indices back to the table.
+
+For `GPUMapMatching`, pass `positions`, `trackOffsets` and `spatialContext`, with road nodes in
+the same east/north metre frame and origin. Skip map matching when no observations are retained.
+`times` is approximate float32 elapsed seconds relative to `epoch`, which defaults to the
+earliest retained tick or zero for an empty result. Keep `timesMetadata` to preserve the exact
+origin when it falls within a second.
+
 ## Directed edge-position routing example
 
 {/* lens:GPUNetworkPointRouting */}
@@ -441,6 +504,97 @@ previous step default.
 
 The three queries show same-edge partial travel, a route through two legal turns, and an
 unreachable reverse journey. Inspect the costs alongside completion status and edge predecessors.
+
+## `GPUVehicleRelocation`
+
+Apply at most one capacity-feasible customer relocation between supplied vehicle tours. This
+reference pass considers every inter-vehicle insertion gap, applies the greatest strict decrease
+in directed fleet cost and breaks exact ties by the smallest candidate key. It starts from a
+feasible fleet and preserves all customers and total load. Fleet initialization, larger move
+neighborhoods and fleet-wide optimality are outside this contract.
+
+### `GPUVehicleRelocation` parameters
+
+Import from `@luma-contributors/analysis/gpu-network`. Add a compact `GPUNetworkCostMatrix` and
+feed its `result` to `GPUVehicleRelocation` in the same graph. Pass identical, identically ordered
+start and target axes with `startsPerRow: 1` and no `startRows`. Use zero seed costs for travel-only
+distances. The pass transposes the physical lookup for `target-to-start`. It reads the matrix values
+after any upstream cutoff and treats negative and nonfinite values as impassable. When supplied,
+`matrix.converged` and `matrix.sourceComplete` must each contain one. Supply `converged` when a
+bounded search produces the matrix. If the producer only publishes `iterationLimitReached`,
+check that it contains zero before using the result.
+
+`matrix.rowCount` is 2–64, including the shared depot at row zero. Write each customer row from 1
+through `matrix.rowCount - 1` exactly once into `customerRows`, concatenated in vehicle order.
+`routeOffsets` has `vehicleCapacities.length + 1` rows, begins at zero and ends at the customer
+count. `vehicleCapacities` has 1–16 rows. Each `customerDemands` row is indexed by the matrix row
+minus one. Both quantities are `uint32` in the same units. Each nonempty route includes an
+implicit departure from and return to the depot. Equal adjacent offsets describe an empty tour
+with zero cost.
+
+Use packed caller-owned output views with these lengths. Output byte ranges must be disjoint
+from inputs and other outputs. Outputs written in the same dispatch require disjoint aligned
+binding ranges.
+
+| Output | Type and length | Meaning |
+| --- | --- | --- |
+| `customerRows` | `uint32`, customer count | Updated customer permutation. |
+| `routeOffsets` | `uint32`, vehicle count + 1 | Updated vehicle intervals in `customerRows`. |
+| `routeLoads` | `uint32`, vehicle count | Exact loads after the pass. |
+| `cost` | `float32`, 1 | Directed fleet cost rounded once. |
+| `selectedMove` | `uint32`, 1 | Winning key or `0xffffffff` if no move was applied. |
+| `validity` | `uint32`, 1 | One for a valid output fleet, including a retained seed. |
+| `candidateDelta` | `float32`, customer count × (customer count + vehicle count) | Cost change rounded once. Infeasible slots contain `+Infinity`. |
+| `candidateValidity` | `uint32`, same shape as `candidateDelta` | One for a move to a different vehicle with capacity and passable new arcs. |
+| `status.complete`, `status.code` | `uint32`, 1 each | Completion certificate and named code. |
+
+For each source position in the original concatenation, enumerate gaps in vehicle order, from
+before the first customer through after the last. An empty tour has one gap. Compute the key as
+`sourcePosition * (customerCount + vehicleCount) + routeOffsets[destinationVehicle] + destinationVehicle + gap`,
+where `gap` is local to the destination vehicle and `routeOffsets` holds the input offsets.
+The pass adds the arc reconnecting the source and the two arcs inserting into the destination,
+then subtracts the two broken source arcs and the broken destination arc. An empty tour has no
+depot-to-depot charge.
+
+Nine little-endian words encode exact signed sums of supplied binary32 arcs in units of
+2^-149. A fixed-fan-in reduction chooses the most negative exact delta. Cost and delta publication
+uses the same magnitude-rounding fragment for ties to even and can overflow to infinity while
+validity remains one. The rounded fleet cost can stay the same after a strict improvement. Use
+`selectedMove`, `candidateValidity` and `candidateDelta` to interpret the result. A successful
+pass with `selectedMove = 0xffffffff` and `status.complete = 1` assessed the entire neighborhood
+and retained the seed.
+
+A rejected seed sets `validity` and `status.complete` to zero. It publishes `+Infinity` in
+`cost` and every `candidateDelta`, zero in `candidateValidity`, and `0xffffffff` in `customerRows`,
+`routeOffsets`, `routeLoads` and `selectedMove`. `status.code` gives the first diagnosed failure.
+
+| `GPUVehicleRelocationCode` | Value | Meaning |
+| --- | --- | --- |
+| `Success` | 0 | Completed the pass. |
+| `MatrixIncomplete` | 1 | A supplied matrix certificate differed from one. |
+| `InvalidMatrixAxes` | 2 | The axes disagreed or contained the missing-node sentinel. |
+| `InvalidTours` | 3 | Malformed offsets or a missing, duplicate, depot or out-of-range customer. |
+| `CapacityExceeded` | 4 | A supplied tour exceeded its capacity. |
+| `UnreachableTour` | 5 | A supplied tour used an impassable leg, including its departure or return. |
+
+Construction fixes both counts, the physical matrix orientation and which optional matrix views
+are present. Buffer contents may change between submissions. The maximum shape has 4,977 candidate
+slots, a 212,480-byte record binding, a 924-byte seed binding and ten command nodes. Scoring
+requires eight storage bindings. A second pass can consume the new tours through a second
+contributor with separate destinations.
+
+### Exact small comparison
+
+The binary64 test oracle rebuilds each candidate's full directed tours and independently
+enumerates every customer permutation and labelled partition of the four-customer fixture.
+For capacities `[3, 2]`, the expected cost changes from 30 to 21, equal to the enumerated optimum
+of 21. A seed with both vehicles full at capacities `[2, 2]` has no capacity-feasible inter-vehicle
+relocation. Its expected cost remains 35 against the same optimum of 21, a 66.7% gap.
+Whole-fleet subtraction in binary64 is used only for fixtures whose arithmetic preserves the
+ranking. A separate hand-derived extreme fixture expects a delta of −1 and key 2, although both
+totals round to 2^55 even in binary64.
+
+{/* lens:GPUVehicleRelocation */}
 
 ## `GPUNetworkDeltaSteppingRouting`
 
@@ -673,6 +827,93 @@ and exact cost.
 
 {/* lens:GPUNetworkCirculation */}
 
+## `GPUTrafficAssignment`
+
+Import `GPUTrafficAssignment` from `@luma-contributors/analysis/gpu-network`. Load fitted or
+observed origin–destination demand along one shortest path per row at fixed directed travel costs.
+The caller defines the cost units. The solver uses graph topology and edge costs.
+
+| View | Format | Contents |
+| --- | --- | --- |
+| `topology.offsets` | `uint32` | Monotone CSR offsets from zero through the edge count. |
+| `topology.neighbors`, `topology.weights` | `uint32`, `float32` | One head and cost per arc. Negative and nonfinite costs close an arc. Out-of-range heads are skipped. |
+| `originNodes` | `uint32` | One network node per origin slot. |
+| `origins`, `destinations`, `flows` | `uint32`, `uint32`, `float32` | Origin slot, destination node and finite nonnegative demand per OD row. |
+| `output.edgeVolumes` | `float32` | Demand summed per directed CSR arc, including separate slots for parallel arcs. |
+| `output.totalLoadedDemand`, `output.unreachableDemand`, `output.unresolvedDemand` | `float32` | Three one-row demand totals. |
+
+All views are packed and belong to the target graph. Co-written destinations need disjoint
+aligned storage ranges. Written destinations must use separate physical buffers from all
+nonempty inputs, including unused routing weights on an empty OD table. Binding-range
+checks apply to bound views. An empty OD input or zero-slot edge output can be an empty
+end-of-buffer view. CSR and OD contents may change between submissions. View shapes,
+bindings and budgets are captured at construction. Retain an aligned ID column to map
+CSR volumes to application edge IDs.
+
+Reachability uses float32 costs. A node first prefers the smallest strictly cheaper tight parent.
+On an equal-cost plateau it chooses the smallest tight parent one level closer to a strict-parent
+node or the origin. Among the chosen parent's passable parallel arcs, the lowest cost wins,
+followed by the lowest CSR slot. The contributor certifies the whole predecessor walk before
+adding any volume. Per-edge and per-total 96-bit fixed-point sums have independently scaled
+units and order-independent addition. Very small terms can round at the selected unit, and
+subnormal results may flush.
+
+Demand totals count each trip once. A valid self trip loads demand without touching an edge.
+A zero-demand row with valid endpoints contributes zero. Invalid endpoints or demand increment
+`invalidCount`, including invalid endpoints on zero-demand rows. A converged search with no
+finite float32 path contributes to `unreachableDemand`. An unfinished search or a path beyond
+`maximumPathLength` contributes to `unresolvedDemand`. Other certified trips still load.
+
+Supply all six one-row `uint32` destinations in `output.status`.
+
+| Field | Meaning |
+| --- | --- |
+| `complete` | One when the outputs account for all input demand, including proven unreachable demand, with zero invalid or unresolved rows and no numerical overflow. |
+| `converged` | One when every valid positive-demand row was routed or proved unreachable. |
+| `iterationLimitReached` | One when a needed search or walk exhausts its budget. |
+| `invalidCount`, `unresolvedCount` | OD row counts. |
+| `numericalOverflow` | One when any edge volume or demand total rounds to float32 infinity. |
+
+`GPUSpatialInteraction` fitted predictions and the active `GPUFlowAggregation` rows can supply
+demand. Check each producer's fit or truncation evidence first, then map its zone IDs to
+origin slots and destination network nodes. Assignment composes `GPUNetworkReachability`
+and walks its predecessor edge slots directly. `GPUNetworkPathExtraction` materializes compact
+ordered paths for consumers that need them. `GPUNetworkCirculation` solves aggregate
+constrained flow. User equilibrium and volume-dependent costs are separate analyses.
+
+### `GPUTrafficAssignment` parameters
+
+| Option | Default | GPU range |
+| --- | --- | --- |
+| `maximumIterations` | 64 | 1–1,024 distance relaxation rounds per origin. |
+| `maximumTieIterations` | 4 | 1–1,024 equal-cost predecessor rounds per origin. |
+| `localIterations` | 32 | 1–64 hops chained in a reachability round. |
+| `maximumPathLength` | 256 | 0–1,024 edges in a certified walk, further bounded by the node count minus one. |
+
+When edges and OD rows are present, each origin slot declares
+`10 + maximumIterations + maximumTieIterations` search nodes. Assignment adds at most
+11 nodes. The total must fit 32,768 command nodes. Each packed search column needs
+`4 * originSlots * ceil(nodeCount / 64) * 64` bytes. Path metadata uses 16 bytes per OD
+row and the fixed-point sum buffer uses 12 bytes per edge or demand total.
+These and the reachability scratch buffers must fit device storage bindings. Packed uint32
+indices also cap the layout at 1,073,741,823 OD rows, 1,431,655,762 edge slots and
+4,294,967,295 aligned search rows across origin slots. Device limits can be much smaller.
+
+### Named graph and CPU forms
+
+`GPUTrafficAssignmentOperation` and `CPUTrafficAssignmentOperation` use
+`TrafficAssignmentOperationProps` with explicit `nodeCount`, `edgeCount` and named ports.
+`computeTrafficAssignmentOnCPU` takes the same CSR and OD columns as typed arrays. The CPU
+forms use float64 for costs and sums and follow the same exact-tie rule. Omitted CPU round and
+path budgets permit the full search and simple walk. Explicit round budgets can exhaust at
+different points because GPU frontier scheduling differs. The CPU keeps one search live at a
+time. Demand totals retain OD input order. Edge totals accumulate source groups in first-search
+order and preserve row order within a group, which can affect sums close to float32 rounding
+boundaries. The included original diamond fixture has parallel arcs, an equal-cost plateau and
+an isolated node. Its independent oracle enumerates simple paths.
+
+{/* lens:GPUTrafficAssignment */}
+
 ## `GPUNetworkLouvain`
 
 Supply exactly one of weighted CSR `topology` or row-major dense `weights`. Sparse sorting,
@@ -890,6 +1131,10 @@ float64 arrivals that overflow float32 from disconnected Infinity. See
 For [departure windows and timetables](./operators.md#routes-with-departure-windows-or-timetables),
 the sweep budget is `schedule.maximumIterations` and routing labels use the declared relative clock.
 
+For NW06 transit timetables, the host preparer accepts either [structured trip and stop-time rows](./operators.md#prepare-a-transit-timetable)
+or [local GTFS text via `prepareGPUNetworkTransitFeedFromText`](./operators.md#prepare-a-timetable-from-local-gtfs-text).
+Both input forms use caller-resolved service-day clocks and the same bounded packing path.
+
 ### Overtaking timetable example
 
 ::lens{scenario=gpu-network.network-time-routing.timetable rung=graph}
@@ -1066,7 +1311,14 @@ Import `GPUStreetParcelExtraction` from `@luma-contributors/analysis/gpu-network
 tracer and pass its noded street network to the parcel contributor by view identity.
 
 ```ts
-import {GPUStreetParcelExtraction} from '@luma-contributors/analysis/gpu-network';
+import {
+  GPUStreetParcelExtraction,
+  type GPUStreetParcelExtractionOutput,
+  type GPUTensorFieldStreetTracing
+} from '@luma-contributors/analysis/gpu-network';
+
+declare const tracer: GPUTensorFieldStreetTracing;
+declare const parcels: GPUStreetParcelExtractionOutput;
 
 graph.add(tracer);
 graph.add(new GPUStreetParcelExtraction({
@@ -1102,6 +1354,7 @@ original traced lines.
 | `network` | Tracer network with packed piece polylines, noded endpoints, live counts and source diagnostics. |
 | `spatialContext` | Optional native or local planar context. Use the tracer's context when composing the two contributors. |
 | `output` | Disjoint packed polygon, provenance and scalar status destinations. |
+| `subdivision` | Optional `{parameters, output}` for the [single-line child stage](#gpustreetparcelsubdivision). Provide separate child destinations. |
 | `id` | Optional graph ID. Defaults to `street-parcel-extraction`. |
 
 The embedding must be planar and noded after endpoint substitution, with crossings and partial
@@ -1136,3 +1389,175 @@ Inherited loss, malformed input or unresolved walks suppress parcel publication.
 keeps input and output on the GPU and rewrites the status words on every execution.
 
 {/* lens:GPUStreetParcelExtraction */}
+
+## `GPUSyntheticRoadScene`
+
+Import `GPUSyntheticRoadScene` from `@luma-contributors/analysis/gpu-network`. Use
+`getGPUSyntheticRoadSceneShape(columns, rows, trackCount, stepsPerTrack)` to size the output views.
+Pass one packed `uint32` track ID per track. Write the words from
+`getGPUSyntheticRoadSceneParameterValues` into a caller-owned `uint32` `GPUParameterBuffer` with
+`GPU_SYNTHETIC_ROAD_SCENE_PARAMETER_LENGTH` rows and pass its view as `parameters`.
+Add the contributor with `graph.add(new GPUSyntheticRoadScene(props))`. Graph
+dimensions, steps per track and view layouts are fixed at construction. Write new parameters or
+track IDs in place to replay the graph. Repeated IDs generate identical tracks and contribute
+separately to the counts.
+
+| Destination | Format and exact rows |
+| --- | --- |
+| `topology.offsets` | `uint32`, `nodeCount + 1` |
+| `topology.neighbors`, `topology.weights` | `uint32` and `float32`, `edgeCount` each |
+| `topology.nodePositions` | `float32x2`, `nodeCount` |
+| `positions`, `cleanPositions` | `float32x2`, `pointCount` each |
+| `timestamps` | `float32`, `pointCount` |
+| `trackOffsets` | `uint32`, `trackCount + 1` |
+| `odPairs` | `uint32x2`, `trackCount` |
+| `demand` (optional) | `originNodes`: identity `uint32` over the node domain. `origins`, `destinations`: `uint32` per track. `flows`: `float32` unit demand per track. |
+| `traversedEdges.edges`, `traversedEdges.counts` | `uint32`, `traversedEdgeCount` and `trackCount`, respectively |
+| `edgeVolumes` | `uint32`, `edgeCount` |
+| `status.complete` | `uint32`, one row |
+
+The native planar grid starts at `(0, 0)` and connects every horizontal and vertical neighbor.
+Each block has one seeded diagonal, and every road has an arc in both directions. Nodes are
+numbered with column varying fastest, CSR neighbor rows are sorted, and weights are the planar
+segment lengths. The seed and scenario select the diagonals, while the stable track IDs also
+key the starts, turns and noise. Reordering track IDs reorders the corresponding track rows
+and preserves the graph and total volumes. Each track walks exactly `stepsPerTrack` edges
+and excludes the reverse arc after its first step. Start and turn selection use a uint32
+remainder, with a per-choice probability error below 2⁻³².
+
+The scene emits fixes at fractions 1/4 and 3/4 along each directed edge. Each track starts at
+time zero, and consecutive fixes are `timeStepSeconds` apart, including across edges.
+Segment lengths can vary, so this describes regular sampling at variable speeds. Independent
+uniform noise draws on the two axes displace each observed fix by up to
+`roadSpacing * observationNoiseFraction` per axis. Before float32 rounding, the lower
+displacement bound is inclusive and the upper bound is exclusive for positive noise.
+
+Observation row `point` refers to the directed CSR edge row at
+`traversedEdges.edges[Math.floor(point / 2)]`. Each track's first traversal is at
+`trackOffsets[track] / 2`. The OD pair contains the start and end node rows and can repeat
+the same node for a closed walk. The edge volumes count every traversal and sum to
+`traversedEdgeCount`.
+
+For map matching, use the topology, observed positions and track offsets with search bounds
+that cover the declared noise. Opposing arcs can be observationally ambiguous. Compare
+results with the ground truth using the matcher's direction and sub-track conventions.
+For traffic assignment, the OD pairs support a separate shortest-path oracle. The headless
+fixture uses a closed walk and a detour on a 2 × 2 grid. Its two unit demands have an
+expected assignment of one edge traversal, while the generated routes have six walked
+traversals.
+
+`columns` and `rows` each range from 2 through 256. At least one track is required.
+`stepsPerTrack` ranges from 1 through 128, and the combined traversal count is at most
+1,048,576. Each port uses its own physical buffer, and all views are packed and exactly sized.
+Imported buffer identity uses the native handle when available, then the wrapper for native-less
+imports or the graph handle for transients. Status accessors must preserve the destination
+fields while they are read. The contributor declares up to 15 command nodes, including two for
+optional assignment demand, and requires at least eight storage buffers per shader stage, subject to device binding and
+dispatch limits. Keep caller-owned buffers alive through GPU execution and readback.
+
+The first two parameter words contain `seed` and `scenario` in the full uint32 range.
+`scenario` defaults to zero.
+The last three contain float32 bit patterns. `roadSpacing` and `timeStepSeconds` each range
+from 2⁻¹⁰ through 2¹⁶, inclusive. `observationNoiseFraction` ranges from 0 through 0.25.
+`status.complete` is 1 for a usable scene. Invalid raw float settings clear it and fill every
+float destination with NaN. The integer columns still regenerate from the current seed,
+scenario and track IDs. The raw noise guard accepts either signed zero and rejects negative
+subnormal encodings. Each submission overwrites every output.
+
+{/* lens:GPUSyntheticRoadScene */}
+
+{/* parameters: GPUSyntheticRoadScene generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUSyntheticRoadScene` parameters
+
+Import from `@luma-contributors/analysis/gpu-network`: `GPUSyntheticRoadScene`.
+
+- Packer: `getGPUSyntheticRoadSceneParameterValues(settings)`, writes `GPU_SYNTHETIC_ROAD_SCENE_PARAMETER_LENGTH` (5) `uint32` values.
+
+Parameter-buffer settings packed by `getGPUSyntheticRoadSceneParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `seed` | `number` | - |
+| `scenario` (optional) | `number` | - |
+| `roadSpacing` (optional) | `number` | Street block side length in scene coordinate units. Defaults to 100. |
+| `timeStepSeconds` (optional) | `number` | Seconds between consecutive fixes of a track. Defaults to 1. |
+| `observationNoiseFraction` (optional) | `number` | Per-axis uniform noise amplitude as a fraction of roadSpacing. Defaults to zero. |
+
+{/* /parameters */}
+
+## `GPUStreetParcelSubdivision`
+
+Import `GPUStreetParcelSubdivision`, `getGPUStreetParcelSubdivisionParameterValues` and
+`STREET_PARCEL_SUBDIVISION_CODES` from `@luma-contributors/analysis/gpu-network`. To enable the
+stage during extraction, set `subdivision: {parameters: cutLine, output: children}` on
+`GPUStreetParcelExtraction`. To use an existing result, add
+`new GPUStreetParcelSubdivision({blocks, spatialContext, parameters: cutLine, output: children})`
+after its producer. The optional `spatialContext` must use the same native or local planar frame
+as the blocks. The standalone graph ID defaults to `street-parcel-subdivision`.
+
+Pack `cutLine` as one `float32x4` row `[firstX, firstY, secondX, secondY]`. Its distinct endpoints
+define an infinite directed line. Each endpoint has exactly two coordinates. After float32
+rounding, coordinates must be finite and each nonzero magnitude must be between 2⁻⁴⁰ and
+float32(10¹²), inclusive. Update the line buffer to move the cut on graph replay.
+
+The pass assumes the extraction output's simple rings and coherent offsets. It supports simple
+counterclockwise convex shells, including intermediate collinear vertices, with up to 8,192
+stored parent slots, 8,192 ring slots and 8,192 stored positions independently. Each successful
+cut produces two implicitly closed counterclockwise shells in parent-row order, with the
+left-of-line child first. `sourceFeatureRows` stores the parent block row. Each live vertex's
+`boundaryHalfEdges` word identifies the segment to its cyclic successor. A split street segment
+keeps its directed half-edge word in both children. The new closing segment uses `0xffffffff`.
+
+Axis-aligned cuts preserve the supplied constant coordinate. Both directions of a shared street
+edge use the same endpoint order to compute the rounded hit. The sum of absolute area changes at
+rounded street-edge hits is bounded by 2⁻²⁰ of the parent area. The stage uses a triangle inside
+the convex parent to certify this bound. An oblique hit must also lie within perpendicular
+distance 2⁻²⁰ times the larger axis extent of its source edge from the line. A cut is unresolved
+if an interior hit rounds onto an endpoint or the stage cannot certify the area, distance or
+side bounds. A line through a vertex and the block interior reuses that vertex in both children.
+
+Allocate one `sourceFeatureRows` word per child slot, three offset tables of child capacity plus
+one, one `boundaryHalfEdges` word per vertex slot and one `subdivisionCodes` word per stored
+parent. Child capacity ranges from one to twice the stored parent capacity. Position capacity
+ranges from one to the stored input position capacity plus four per stored parent. The pass
+publishes the largest prefix of whole pairs that fits both budgets. Trailing offset entries repeat
+the terminal offset. Read position and provenance values only within the live ranges.
+
+| Status view | Meaning |
+| --- | --- |
+| `count` | Children written, in whole pairs. |
+| `requiredCount` | Children required by all accepted cuts before capacity truncation. |
+| `overflow` | One or more accepted child pairs exceeded a destination budget. |
+| `inputIncomplete` | The source lacks a valid completeness certificate. This suppresses publication. |
+| `candidateOverflow` | Candidate loss inherited from the source. |
+| `invalidCount` | Malformed parent rows or an invalid line or count header. |
+| `unresolvedCount` | Parents with a hole, an unsupported shell or an uncertifiable cut. |
+| `complete` | One when the input is complete, every parent is resolved and every required pair fits. |
+
+`STREET_PARCEL_SUBDIVISION_CODES` distinguishes `split`, `disjoint`, `tangent`, `unsupportedHole`,
+`unsupportedShell`, `overflow`, `invalid` and `unresolved`. Supporting contact at a vertex or
+along a boundary reports `tangent` and emits no children. `notProcessed` marks unused parent
+slots or rows skipped for a failed input or line header. The attached stage checks graph
+ownership, binding ranges and subdivision scratch before extraction registers scratch. Its
+child destinations are disjoint from parent geometry and routing CSR.
+
+{/* lens:GPUStreetParcelSubdivision */}
+
+For a synthetic scene within the assignment origin-count and work budgets, bind
+`GPUSyntheticRoadScene`'s optional `output.demand` views directly as `originNodes`,
+`origins`, `destinations` and `flows`, together with the scene's `output.topology`.
+Observed `edgeVolumes` count realized traversals and can be compared with the assignment
+results.
+
+{/* parameters: GPUStreetParcelSubdivision generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUStreetParcelSubdivision` parameters
+
+Import from `@luma-contributors/analysis/gpu-network`: `GPUStreetParcelSubdivision`.
+
+- Packer: `getGPUStreetParcelSubdivisionParameterValues(first, second)`, writes the `float32` parameter view.
+  - `first` (`readonly [number, number]`)
+  - `second` (`readonly [number, number]`)
+
+{/* /parameters */}

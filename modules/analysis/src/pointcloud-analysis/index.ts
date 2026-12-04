@@ -4,6 +4,28 @@
 
 export * from './operations/index';
 export * from './voxel-merge/index';
+export {GPUPointCloudSurfacesOperation} from './operation-forms/index';
+export type {PointCloudSurfacesOperationProps} from './operation-forms/index';
+
+export {COPC_MAXIMUM_BATCH_SIZE, COPCPointCloudPages, GPUCOPCPageOctree} from './copc-pages/index';
+export type {
+  COPCPointCloudNode,
+  COPCPointCloudPage,
+  COPCPointCloudPagesProps,
+  COPCUnprojectPosition,
+  GPUCOPCPageOctreeOutput,
+  GPUCOPCPageOctreeProps,
+  GPUCOPCPageOctreeStatus
+} from './copc-pages/index';
+
+export {
+  GPU_POINT_CLOUD_COORDINATE_VIEWS_MAXIMUM_POINT_COUNT,
+  GPUPointCloudCoordinateViews
+} from './coordinate-views/index';
+export type {
+  GPUPointCloudCoordinateViewsOutput,
+  GPUPointCloudCoordinateViewsProps
+} from './coordinate-views/index';
 
 export {
   getGPUPointCloudGeoidParameterValues,
@@ -36,9 +58,31 @@ export type {
 } from './cloth-ground/index';
 
 export {
+  addPointCloudRuleClassificationRecipe,
+  getGPUPointCloudRuleClassificationParameterValues,
+  GPUPointCloudRuleClassification,
+  GPU_POINT_CLOUD_RULE_CLASS,
+  GPU_POINT_CLOUD_RULE_CLASSIFICATION_MAXIMUM_POINT_COUNT,
+  GPU_POINT_CLOUD_RULE_CLASSIFICATION_PARAMETER_LENGTH
+} from './rule-classification/index';
+export type {
+  GPUPointCloudRuleClassificationGround,
+  GPUPointCloudRuleClassificationOutput,
+  GPUPointCloudRuleClassificationPlane,
+  GPUPointCloudRuleClassificationProps,
+  GPUPointCloudRuleClassificationRecipeProps,
+  GPUPointCloudRuleClassificationRecipeResult,
+  GPUPointCloudRuleClassificationSettings,
+  GPUPointCloudRuleClassificationStatus
+} from './rule-classification/index';
+
+export {
   getGPUPointCloudNormalOrientationParameterValues,
   GPUPointCloudNormalOrientation,
   GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_AUTOMATIC_POINT_COUNT,
+  GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_CANDIDATE_CAPACITY,
+  GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_INDEXED_POINT_COUNT,
+  GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_INDEXED_SLOT_COUNT,
   GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_ITERATIONS,
   GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_POINT_COUNT,
   GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_SLOT_COUNT,
@@ -51,6 +95,24 @@ export type {
   GPUPointCloudNormalOrientationSettings,
   GPUPointCloudNormalOrientationStatus
 } from './normal-orientation/index';
+
+export {
+  getGPUPointCloudPlaneSegmentationParameterValues,
+  GPUPointCloudPlaneSegmentation,
+  GPU_POINT_CLOUD_PLANE_SEGMENTATION_MAXIMUM_DISTANCE_THRESHOLD,
+  GPU_POINT_CLOUD_PLANE_SEGMENTATION_MAXIMUM_ITERATIONS,
+  GPU_POINT_CLOUD_PLANE_SEGMENTATION_MAXIMUM_ROWS,
+  GPU_POINT_CLOUD_PLANE_SEGMENTATION_PARAMETER_LENGTH,
+  GPU_POINT_CLOUD_PLANE_SEGMENTATION_STATUS,
+  GPUPointCloudPlaneSegmentationOperation
+} from './plane-segmentation/index';
+export type {
+  GPUPointCloudPlaneSegmentationOutput,
+  GPUPointCloudPlaneSegmentationProps,
+  GPUPointCloudPlaneSegmentationSettings,
+  GPUPointCloudPlaneSegmentationStatus,
+  PointCloudPlaneSegmentationOperationProps
+} from './plane-segmentation/index';
 
 export {
   getGPULidarNoiseParameterValues,
@@ -90,6 +152,22 @@ export type {
 } from './rasterize/index';
 
 export {
+  getGPUPointCloudPlotMetricsParameterValues,
+  GPUPointCloudPlotMetrics,
+  GPU_POINT_CLOUD_PLOT_METRICS_MAXIMUM_GROUP_COUNT,
+  GPU_POINT_CLOUD_PLOT_METRICS_MAXIMUM_MEMBERSHIP_COUNT,
+  GPU_POINT_CLOUD_PLOT_METRICS_MAXIMUM_PERCENTILE_COUNT,
+  GPU_POINT_CLOUD_PLOT_METRICS_RETURN_NUMBER_COUNT
+} from './plot-metrics/index';
+export type {
+  GPUPointCloudPlotMembership,
+  GPUPointCloudPlotMembershipStatus,
+  GPUPointCloudPlotMetricsOutput,
+  GPUPointCloudPlotMetricsProps,
+  GPUPointCloudPlotMetricsSettings
+} from './plot-metrics/index';
+
+export {
   getGPUPointCloudVoxelCentroidsParameterValues,
   GPUPointCloudVoxelCentroids,
   GPU_POINT_CLOUD_VOXEL_CENTROIDS_MAXIMUM_POINT_COUNT,
@@ -110,3 +188,13 @@ export type {
   PointCloudStatisticalFilterPartitionMoments,
   PointCloudStatisticalFilterThreshold
 } from './statistical-filter/index';
+
+export {LASPointCloud} from './las-columns/index';
+export type {
+  LASPointCloudData,
+  LASPointCloudFrame,
+  LASPointCloudOptions,
+  LASPointCloudSource,
+  LASPointCloudSpatialContext,
+  LASPointCloudViews
+} from './las-columns/index';

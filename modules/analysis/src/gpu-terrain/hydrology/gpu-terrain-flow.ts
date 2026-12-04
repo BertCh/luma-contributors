@@ -20,9 +20,7 @@ import {
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {writeRasterGridPrefix} from '../../raster-analysis/cost-distance/raster-grid-utils';
 import {validateIterationBudget} from '../../analysis-core/kernels/iteration-gate/index';
-import {
-  getGPURasterRelaxationContinuationStateLength
-} from '../../raster-analysis/cost-distance/raster-relaxation';
+import {getGPURasterRelaxationContinuationStateLength} from '../../raster-analysis/cost-distance/raster-relaxation';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import {
   validateGraphOutputsDisjointFromInputs,

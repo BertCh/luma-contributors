@@ -2,10 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  getPhilox4x32,
-  PHILOX_PURPOSES
-} from '../../../../src/analysis-core/kernels/philox-random';
+import {getPhilox4x32, PHILOX_PURPOSES} from '../../../../src/analysis-core/kernels/philox-random';
 
 /** Area giving an interaction distance of four for the requested sample size. */
 export function getFourUnitCutoffArea(sampleCount: number): number {
@@ -18,7 +15,20 @@ export const RECALCULATION_CLOUD = Float32Array.of(0, 0, 1, 0, 2.25, 0, 10, 0, 1
 /** A duplicate pair, a three-point cluster, and an isolate. Limiting weights changes the winner. */
 export const WEIGHT_LIMIT_CLOUD = Float32Array.of(0, 0, 0, 0, 10, 0, 10.75, 0, 11.5, 0, 25, 0);
 /** The left three rows are well separated in y. The right-hand center must be removed. */
-export const PLANAR_COORDINATE_CLOUD = Float32Array.of(0, 0, 0, 10, 0, 20, 10, 0, 10.75, 0, 11.5, 0);
+export const PLANAR_COORDINATE_CLOUD = Float32Array.of(
+  0,
+  0,
+  0,
+  10,
+  0,
+  20,
+  10,
+  0,
+  10.75,
+  0,
+  11.5,
+  0
+);
 /** At cutoff 4, both permutations have adjacent weights of (1/8)^8 and a unique middle. */
 export const WEAK_WEIGHT_CASES = [
   {positions: Float32Array.of(0, 0, 3.5, 0, 7, 0), retainedRows: [0, 2]},
@@ -50,7 +60,10 @@ export function orderSampleEliminationOnCPU(
     x: positions[2 * row],
     y: positions[2 * row + 1],
     // 'ELIM' is the stream's fourth counter word; the key is registered for Poisson sampling.
-    priority: getPhilox4x32([row, 0, 0, 0x454c494d], [seed, PHILOX_PURPOSES.poissonDiskSampling.id])[0]
+    priority: getPhilox4x32(
+      [row, 0, 0, 0x454c494d],
+      [seed, PHILOX_PURPOSES.poissonDiskSampling.id]
+    )[0]
   })).filter(candidate => Number.isFinite(candidate.x) && Number.isFinite(candidate.y));
   const removedRows: number[] = [];
   if (sampleCount === 0) return {retainedRows: [] as number[], removedRows};
@@ -76,7 +89,10 @@ export function orderSampleEliminationOnCPU(
     );
     const removedRow = ranked[0].row;
     removedRows.push(removedRow);
-    candidates.splice(candidates.findIndex(candidate => candidate.row === removedRow), 1);
+    candidates.splice(
+      candidates.findIndex(candidate => candidate.row === removedRow),
+      1
+    );
   }
   return {retainedRows: candidates.map(candidate => candidate.row), removedRows};
 }

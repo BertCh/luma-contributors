@@ -73,14 +73,21 @@ it('checks each generalized covariance port, shape and packing at construction',
       const wrongType = createTransientView(graph, `${port}-wrong-type`, 'uint32', 36);
       const short = createTransientView(graph, `${port}-short`, 'float32', 35);
       const storage = createTransientView(graph, `${port}-strided-storage`, 'float32', 72);
-      const strided = graph.createDataView(storage.buffer, {format: 'float32', length: 36, byteStride: 8});
+      const strided = graph.createDataView(storage.buffer, {
+        format: 'float32',
+        length: 36,
+        byteStride: 8
+      });
       expect(() => new GPUPointCloudICP({...props, [port]: undefined})).toThrow(
         `gpu-pointcloud-icp ${port} must be a data graph view of float32`
       );
-      expect(() => new GPUPointCloudICP({
-        ...props,
-        [port]: wrongType as unknown as GraphDataView<'float32'>
-      })).toThrow(`gpu-pointcloud-icp ${port} must have format float32`);
+      expect(
+        () =>
+          new GPUPointCloudICP({
+            ...props,
+            [port]: wrongType as unknown as GraphDataView<'float32'>
+          })
+      ).toThrow(`gpu-pointcloud-icp ${port} must have format float32`);
       expect(() => new GPUPointCloudICP({...props, [port]: short})).toThrow(
         `gpu-pointcloud-icp ${port} must have 36 rows`
       );
@@ -88,8 +95,9 @@ it('checks each generalized covariance port, shape and packing at construction',
         new RegExp(`gpu-pointcloud-icp ${port}.*packed`)
       );
       const alias = graph.createDataView(props[port]!.buffer, {format: 'float32', length: 16});
-      expect(() => new GPUPointCloudICP({...props, output: {...props.output, transform: alias}}))
-        .toThrow(new RegExp(`gpu-pointcloud-icp .*transform.*${port}`));
+      expect(
+        () => new GPUPointCloudICP({...props, output: {...props.output, transform: alias}})
+      ).toThrow(new RegExp(`gpu-pointcloud-icp .*transform.*${port}`));
     }
   } finally {
     device.destroy();
@@ -156,7 +164,9 @@ it('gates every data-dependent round and keeps the pair fit within eight storage
     expect(rangeCheck).toBeGreaterThanOrEqual(0);
     expect(rangeCheck).toBeLessThan(pair.source.indexOf('dot(residual, residual)'));
     expect(pair.bindings).toHaveLength(8);
-    expect(pair.bindings.find(binding => binding.name === 'sourceCovariance')?.view.length).toBe(257 * 6);
+    expect(pair.bindings.find(binding => binding.name === 'sourceCovariance')?.view.length).toBe(
+      257 * 6
+    );
     expect(pair.indirect).toBe(true);
     expect(kernel('generalized-pair-final').indirect).toBe(false);
     const solve = kernel('generalized-solve-0');
@@ -208,7 +218,12 @@ it('the CPU objective rotates the source covariance and retains signed cross ter
   // Adding the target gives [[5,-1,0],[-1,3,0],[0,0,3]]. With d = (1,2,0)
   // the numerator is 3 + 4 + 20 and the determinant of the XY block is 14.
   expect(
-    evaluateSquaredMahalanobis([1, 2, 0], [1, 0, 0, 4, 0, 2], [1, -1, 0, 2, 0, 1], makePose(Math.PI / 2))
+    evaluateSquaredMahalanobis(
+      [1, 2, 0],
+      [1, 0, 0, 4, 0, 2],
+      [1, -1, 0, 2, 0, 1],
+      makePose(Math.PI / 2)
+    )
   ).toBeCloseTo(27 / 14, 12);
 });
 
@@ -217,6 +232,11 @@ it('the CPU objective distinguishes the inverse-covariance optimum from the ordi
   const result = evaluateGeneralizedICP(values, makePose(0, [2 / 35, 0, 0]));
   expect(result.mask).toEqual([1, 1, 1, 1, 1, 1]);
   // Four residuals are (0.1 - 2/35); two are (-0.8 - 2/35) with precision 1/10.
-  expect(result.objective).toBeCloseTo(4 * (0.1 - 2 / 35) ** 2 + (2 / 10) * (-0.8 - 2 / 35) ** 2, 12);
-  expect(result.objective).toBeLessThan(evaluateGeneralizedICP(values, makePose(0, [-0.2, 0, 0])).objective);
+  expect(result.objective).toBeCloseTo(
+    4 * (0.1 - 2 / 35) ** 2 + (2 / 10) * (-0.8 - 2 / 35) ** 2,
+    12
+  );
+  expect(result.objective).toBeLessThan(
+    evaluateGeneralizedICP(values, makePose(0, [-0.2, 0, 0])).objective
+  );
 });

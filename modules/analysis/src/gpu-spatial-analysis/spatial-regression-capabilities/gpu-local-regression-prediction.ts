@@ -332,7 +332,8 @@ export class GPULocalRegressionPrediction implements GPUCommandNodeProducer {
         validateCapacity(
           id,
           'model.maximumNeighborCount',
-          model.maximumNeighborCount ?? GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_NEIGHBOR_COUNT,
+          model.maximumNeighborCount ??
+            GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_NEIGHBOR_COUNT,
           1,
           GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_NEIGHBOR_COUNT
         );
@@ -464,7 +465,12 @@ training[base] = f32(select(4u, code, code == 1u || ((code == 0u || code == 3u) 
           read('queryPredictors', props.queryPredictors),
           ...(isSpatiotemporal
             ? [read('queryTimes', model.queryTimes)]
-            : [read('bandwidths', isMultiscale ? model.selectedBandwidths : model.selectedBandwidth)]),
+            : [
+                read(
+                  'bandwidths',
+                  isMultiscale ? model.selectedBandwidths : model.selectedBandwidth
+                )
+              ]),
           ...(!isMultiscale ? [read('parameters', model.parameters)] : []),
           write('predictions', output.predictions),
           write('validity', output.validity, 'u32')
@@ -478,10 +484,11 @@ training[base] = f32(select(4u, code, code == 1u || ((code == 0u || code == 3u) 
           gaussianCutoff: props.gaussianCutoff ?? null,
           isMultiscale,
           spatiotemporal: isSpatiotemporal ? model : undefined,
-          maximumNeighborCount: model.kind === 'gwr'
-            ? (model.maximumNeighborCount ??
-              GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_NEIGHBOR_COUNT)
-            : 1
+          maximumNeighborCount:
+            model.kind === 'gwr'
+              ? (model.maximumNeighborCount ??
+                GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_NEIGHBOR_COUNT)
+              : 1
         })}\n${isMultiscale ? `const IS_BISQUARE = ${model.kernel === 'bisquare'};` : ''}`,
         body: `let origin = queryPosition(index);
 var prediction = getNaN();

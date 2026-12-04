@@ -112,7 +112,12 @@ export default defineOperationRun({
     convention: 'math'
   }),
   draw: ({outputs, extra}) => {
-    const context = {layer: 'dots' as const, context: true, positions: outputs.positions, radius: 2};
+    const context = {
+      layer: 'dots' as const,
+      context: true,
+      positions: outputs.positions,
+      radius: 2
+    };
     return extra
       ? [
           context,

@@ -35,7 +35,10 @@ import {
   readUint32,
   submitGraph
 } from '../../../utils/gpu-contributor-test-utils';
-import {runOperationGraph, type OperationGraphRows} from '../../../utils/mixed-execution-test-utils';
+import {
+  runOperationGraph,
+  type OperationGraphRows
+} from '../../../utils/mixed-execution-test-utils';
 import {requireTestDevice} from '../../../utils/require-test-device';
 import {estimateSurveyVarianceOnCPU} from '../survey-sample-reference';
 import {
@@ -100,9 +103,9 @@ function expectExactResponse(
   probabilities: readonly number[],
   status: readonly number[]
 ): void {
-  expect([...output.sourceRows]).toEqual(sourceRows);
-  expect([...output.selectedStrata]).toEqual(strata);
-  expect([...output.selectedProbabilities]).toEqual(probabilities);
+  expect([...output['sourceRows']]).toEqual(sourceRows);
+  expect([...output['selectedStrata']]).toEqual(strata);
+  expect([...output['selectedProbabilities']]).toEqual(probabilities);
   expect(Object.values(PORTS.output.status).map(name => output[name][0])).toEqual(status);
 }
 
@@ -133,7 +136,9 @@ it.each(PHASE_DRAWS)('matches the independent finite-phase oracle for $name', as
   }
 });
 
-it.each(RESERVE_TRAVERSAL_CASES)('keeps the ordered selection for $name in both backends', async fixture => {
+it.each(
+  RESERVE_TRAVERSAL_CASES
+)('keeps the ordered selection for $name in both backends', async fixture => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const {input, shape} = getReserveTraversalDraw(fixture);
@@ -256,10 +261,10 @@ it.each([
   });
   const selectedUnits: number[] = [];
   const selectedProbabilities: number[] = [];
-  for (let row = 0; row < selected.count[0]; row++) {
-    if (selected.selectedStrata[row] !== 0) continue;
-    selectedUnits.push(draw.frameIds[selected.sourceRows[row]]);
-    selectedProbabilities.push(selected.selectedProbabilities[row]);
+  for (let row = 0; row < selected['count'][0]; row++) {
+    if (selected['selectedStrata'][row] !== 0) continue;
+    selectedUnits.push(draw.frameIds[selected['sourceRows'][row]]);
+    selectedProbabilities.push(selected['selectedProbabilities'][row]);
   }
   expect(selectedUnits).toEqual(fixture.draw.units.filter(unit => getUnitStratum(unit) === 0));
   const {positions, values} = getVarianceFixture(selectedUnits);
@@ -288,16 +293,20 @@ it.each([
     outputs,
     operations: [new CPUSpatialSampleLocalVarianceOperation(varianceProps)]
   });
-  const expected = estimateSurveyVarianceOnCPU(positions, values, varianceInputs.probabilities.values);
+  const expected = estimateSurveyVarianceOnCPU(
+    positions,
+    values,
+    varianceInputs.probabilities.values
+  );
   for (const output of [gpu, cpu]) {
-    expect(output.validity[0]).toBe(fixture.validity);
-    expect(output.invalidCount[0]).toBe(fixture.invalidCount);
+    expect(output['validity'][0]).toBe(fixture.validity);
+    expect(output['invalidCount'][0]).toBe(fixture.invalidCount);
     if (fixture.validity) {
       expect(expected).toBeGreaterThan(0);
       // Absolute tolerance for float32 neighborhood and dense-solve arithmetic.
-      expect(Math.abs(output.variance[0] - expected)).toBeLessThan(3e-5);
+      expect(Math.abs(output['variance'][0] - expected)).toBeLessThan(3e-5);
     } else {
-      expect(output.variance[0]).toBeNaN();
+      expect(output['variance'][0]).toBeNaN();
     }
   }
 });
@@ -332,12 +341,12 @@ it('certifies the local calculation even when the exact finite design variance d
         operations: [operation],
         outputs: ['variance', 'validity', 'invalidCount']
       });
-      expect(result.validity[0]).toBe(Number(draw.total === 4));
-      expect(result.invalidCount[0]).toBe(0);
+      expect(result['validity'][0]).toBe(Number(draw.total === 4));
+      expect(result['invalidCount'][0]).toBe(0);
       if (draw.total === 4) {
-        expect(result.variance[0]).toBe(0);
+        expect(result['variance'][0]).toBe(0);
       } else {
-        expect(result.variance[0]).toBeNaN();
+        expect(result['variance'][0]).toBeNaN();
       }
     }
   }
@@ -461,7 +470,7 @@ it('reads actual sampler waves and preserves original primary and reserve rows',
         new Uint8Array(expected.buffer, expected.byteOffset, expected.byteLength)
       );
     }
-    expect([...result.waveStatus]).toEqual([4, 4, 4, 0, 4, 4, 4, 0]);
+    expect([...result['waveStatus']]).toEqual([4, 4, 4, 0, 4, 4, 4, 0]);
     expectExactResponse(
       result,
       replace ? [0, 2, 3, 5] : [0, 1, 2, 3],
@@ -469,10 +478,10 @@ it('reads actual sampler waves and preserves original primary and reserve rows',
       [NaN, NaN, NaN, NaN],
       [4, 4, 0, 1, 0, 0]
     );
-    expect([...result.designWeights]).toEqual(new Array(8).fill(1));
-    expect([...result.provenance]).toEqual([
-      0, 42, 0, 0, 0, 42, 1, 0, 0, 42, 2, 0, 0, 42, 3, 0,
-      0, 43, 0, 1, 0, 43, 1, 1, 0, 43, 2, 1, 0, 43, 3, 1
+    expect([...result['designWeights']]).toEqual(new Array(8).fill(1));
+    expect([...result['provenance']]).toEqual([
+      0, 42, 0, 0, 0, 42, 1, 0, 0, 42, 2, 0, 0, 42, 3, 0, 0, 43, 0, 1, 0, 43, 1, 1, 0, 43, 2, 1, 0,
+      43, 3, 1
     ]);
   }
 });

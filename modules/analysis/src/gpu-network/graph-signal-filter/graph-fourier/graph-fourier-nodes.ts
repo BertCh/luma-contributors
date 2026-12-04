@@ -50,7 +50,12 @@ export function getGraphFourierNodes<Parameters>(
     vertexCount
   );
   const squares = createTransientView(graph, `${id}-squares`, 'float32', elementCount);
-  const rawCoefficients = createTransientView(graph, `${id}-raw-coefficients`, 'float32', modeCount);
+  const rawCoefficients = createTransientView(
+    graph,
+    `${id}-raw-coefficients`,
+    'float32',
+    modeCount
+  );
   const squareSums = createTransientView(graph, `${id}-square-sums`, 'float32', modeCount);
   // Keep the scalars transient until status publication. Caller status and validity may share
   // a physical buffer at distinct aligned offsets.

@@ -33,6 +33,29 @@ export type {
 
 export * from './datum-grid-transform/index';
 export {
+  materializeGeoArrowGeometryPort,
+  materializeGPUGeoArrowGeometryPort,
+  prepareGeoArrowGeometryPort,
+  resolveGeoArrowCRS,
+  uploadGeoArrowGeometryPort
+} from './geoarrow-ports/index';
+export type {
+  GeoArrowGeometryReadback,
+  GeoArrowHostGeometryPort,
+  GeoArrowPortEncoding,
+  GeoArrowPortFrame,
+  GeoArrowPortPrecision,
+  GeoArrowPortStatus,
+  GeoArrowResidentGeometryPort,
+  GeoArrowResidentGeometryResult,
+  MaterializeGeoArrowGeometryPortOptions,
+  MaterializeGPUGeoArrowGeometryPortOptions,
+  MaterializedGeoArrowGeometryPort,
+  PrepareGeoArrowGeometryPortOptions,
+  PreparedGeoArrowGeometryPort,
+  UploadedGeoArrowGeometryPort
+} from './geoarrow-ports/index';
+export {
   createGeoParquetPointGeometryView,
   frameGeoParquetFile,
   GPUGeoParquetTable,
@@ -50,8 +73,35 @@ export type {
   GPUGeoParquetTableOutput,
   GPUGeoParquetTableProps
 } from './geoparquet-table/index';
+export {PartitionedTableScan} from './partitioned-table/index';
+export type {
+  GPUParquetDatasetChunk,
+  PartitionedTableScanFormat,
+  PartitionedTableScanOutput,
+  PartitionedTableScanProps
+} from './partitioned-table/index';
+export {MeshArrowIngress, exportGPUIndexedMeshToOBJ} from './mesh-io/index';
+export type {
+  ExportGPUIndexedMeshToOBJOptions,
+  MeshArrowPlacement,
+  MeshArrowPrimitive,
+  MeshBufferResolver
+} from './mesh-io/index';
+export type {GPUIndexedMeshPort} from '../analysis-core/representation-contract/index';
 export * from './point-buffer/index';
+export {TileFeatureMergePlan} from './tile-feature-merge/index';
+export type {
+  DecodedTileFeature,
+  TileFeatureId,
+  TileFeatureIdentity,
+  TileFeatureMergeGroup,
+  TileFeatureMergePlanProps,
+  TileFeatureMergeTile,
+  TileFeatureSource
+} from './tile-feature-merge/index';
 export * from './viewport-bounds/index';
+export {exportGeoArrowResult, VECTOR_EXPORT_PROVENANCE_METADATA_KEY} from './vector-export/index';
+export type {GeoArrowResultExportOptions, VectorExportProvenance} from './vector-export/index';
 export {
   CPUAdaptiveS2PredicateOperation,
   CPUS2CoveringMinimizationOperation,

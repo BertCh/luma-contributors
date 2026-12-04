@@ -15,8 +15,6 @@ import {
 const NORMALIZATION = {extendedTemporalTypes: true};
 // Two rows with two duration words, one month word, two day-time words and one mask per column.
 const RETAINED_TIME_SPAN_BYTES = 2 * (12 + 8 + 12);
-const UNSUPPORTED_COLUMNS =
-  'Kepler resident Arrow datasets cannot publish duration or interval columns ["duration","calendar","dayTime"]';
 
 function makeTimeSpanTable(): arrow.Table {
   return new arrow.Table(
@@ -36,15 +34,15 @@ function makeTimeSpanTable(): arrow.Table {
   );
 }
 
-test('Kepler refuses selected Arrow time spans before allocation and can import the scalar selection', async () => {
+test('Kepler requires opt-in for selected Arrow time spans and can import the scalar selection', async () => {
   const table = makeTimeSpanTable();
   const device = new NullDevice({});
   const session = new KeplerComputeSession({device, memoryBudgetBytes: 1024});
   const createBuffer = vi.spyOn(device, 'createBuffer');
   try {
-    expect(() =>
-      session.importArrowDataset({id: 'spans', table, normalization: NORMALIZATION})
-    ).toThrow(UNSUPPORTED_COLUMNS);
+    expect(() => session.importArrowDataset({id: 'spans', table})).toThrow(
+      /extendedTemporalTypes must be true/
+    );
     expect(createBuffer).not.toHaveBeenCalled();
     expect(session.registry.getDataset('spans')).toBeUndefined();
     expect(session.registry.memoryUsage.totalBytes).toBe(0);
@@ -81,44 +79,39 @@ test('retained Arrow bytes include all time span value and validity buffers once
   ).toBe(sourceBytes + RETAINED_TIME_SPAN_BYTES);
 });
 
-test.each(['memory-budget', 'unsupported-layout'] as const)(
-  'Arrow streaming rejects time spans before publication (%s)',
-  async failure => {
-    const table = makeTimeSpanTable();
-    const sourceBytes = getRetainedArrowArrayBufferBytes(table);
-    // Admit the original Arrow batch while leaving one byte too little for the time span buffers.
-    const memoryBudgetBytes =
-      failure === 'memory-budget' ? sourceBytes + RETAINED_TIME_SPAN_BYTES - 1 : 1024;
-    const device = new NullDevice({});
-    const session = new KeplerComputeSession({device, memoryBudgetBytes});
-    const publisher = new KeplerArrowStreamPublisher({
-      session,
-      id: 'stream',
-      normalization: NORMALIZATION,
-      maximumQueuedBytes: 1024,
-      maximumQueuedBatches: 1,
-      maximumBatchRows: 2,
-      dictionaryEvolution: 'fixed'
+test('Arrow streaming charges retained time span arrays before allocating GPU storage', async () => {
+  const table = makeTimeSpanTable();
+  const sourceBytes = getRetainedArrowArrayBufferBytes(table);
+  // Admit the original Arrow batch while leaving one byte too little for the time span buffers.
+  const memoryBudgetBytes = sourceBytes + RETAINED_TIME_SPAN_BYTES - 1;
+  const device = new NullDevice({});
+  const session = new KeplerComputeSession({device, memoryBudgetBytes});
+  const publisher = new KeplerArrowStreamPublisher({
+    session,
+    id: 'stream',
+    normalization: NORMALIZATION,
+    maximumQueuedBytes: 1024,
+    maximumQueuedBatches: 1,
+    maximumBatchRows: 2,
+    dictionaryEvolution: 'fixed'
+  });
+  const createBuffer = vi.spyOn(device, 'createBuffer');
+  try {
+    const pending = publisher.enqueue(table.batches[0]);
+    expect(session.registry.memoryUsage.totalBytes).toBe(sourceBytes);
+    await expect(pending).rejects.toMatchObject({
+      name: 'KeplerAllocationError',
+      reason: 'memory-budget'
     });
-    const createBuffer = vi.spyOn(device, 'createBuffer');
-    try {
-      const pending = publisher.enqueue(table.batches[0]);
-      expect(session.registry.memoryUsage.totalBytes).toBe(sourceBytes);
-      if (failure === 'memory-budget') {
-        await expect(pending).rejects.toMatchObject({name: 'KeplerAllocationError', reason: failure});
-      } else {
-        await expect(pending).rejects.toThrow(UNSUPPORTED_COLUMNS);
-      }
-      expect(publisher.state).toBe('failed');
-      expect(publisher.snapshot).toBeUndefined();
-      expect(session.registry.getDataset('stream')).toBeUndefined();
-      expect(session.registry.memoryUsage.totalBytes).toBe(0);
-      expect(createBuffer).not.toHaveBeenCalled();
-    } finally {
-      createBuffer.mockRestore();
-      await publisher.dispose(Promise.resolve());
-      await session.destroy(Promise.resolve());
-      device.destroy();
-    }
+    expect(publisher.state).toBe('failed');
+    expect(publisher.snapshot).toBeUndefined();
+    expect(session.registry.getDataset('stream')).toBeUndefined();
+    expect(session.registry.memoryUsage.totalBytes).toBe(0);
+    expect(createBuffer).not.toHaveBeenCalled();
+  } finally {
+    createBuffer.mockRestore();
+    await publisher.dispose(Promise.resolve());
+    await session.destroy(Promise.resolve());
+    device.destroy();
   }
-);
+});

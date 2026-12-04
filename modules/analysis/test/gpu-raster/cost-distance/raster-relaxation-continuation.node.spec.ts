@@ -36,10 +36,10 @@ function createProps(graph: GPUCommandGraph, continued = true, stateLength = STA
     format: Format,
     length: number
   ) =>
-    graph.createDataView(
-      graph.importBuffer({id, byteLength: length * 4, usage: Buffer.STORAGE}),
-      {format, length}
-    );
+    graph.createDataView(graph.importBuffer({id, byteLength: length * 4, usage: Buffer.STORAGE}), {
+      format,
+      length
+    });
   return {
     grid: GRID,
     friction: makeGPURasterBand(createTransientView(graph, 'friction', 'float32', CELLS), GRID, {
@@ -68,9 +68,10 @@ function createProps(graph: GPUCommandGraph, continued = true, stateLength = STA
 
 function buildNodes(overrides: Partial<GPUCostDistanceProps> = {}, continued = true) {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
-  const nodes = new GPUCostDistance({...createProps(graph, continued), ...overrides}).getCommandNodes(
-    graph
-  );
+  const nodes = new GPUCostDistance({
+    ...createProps(graph, continued),
+    ...overrides
+  }).getCommandNodes(graph);
   return {nodes};
 }
 

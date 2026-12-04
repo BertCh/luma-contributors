@@ -20,7 +20,9 @@ function appendRow(table: HTMLTableElement, label: string, ...values: number[]):
   heading.textContent = label;
   row.append(heading);
   for (const value of values) {
-    row.insertCell().textContent = Number.isFinite(value) ? numberFormat.format(value) : 'Unavailable';
+    row.insertCell().textContent = Number.isFinite(value)
+      ? numberFormat.format(value)
+      : 'Unavailable';
   }
 }
 
@@ -30,9 +32,11 @@ async function showScenario(): Promise<void> {
   };
   if (!navigator.gpu) throw new Error('Open this example in a WebGPU-enabled browser.');
   let deviceError: Error | undefined;
-  const device = await luma.createDevice(getLabDeviceOptions(true, error => {
-    deviceError ??= error;
-  }));
+  const device = await luma.createDevice(
+    getLabDeviceOptions(true, error => {
+      deviceError ??= error;
+    })
+  );
   try {
     if (!(device instanceof WebGPUDevice)) throw new Error('A WebGPU device could not be created.');
     device.handle.addEventListener('uncapturederror', event => {
@@ -46,9 +50,16 @@ async function showScenario(): Promise<void> {
     );
     if (deviceError) throw deviceError;
     const {values} = report;
-    for (const [name, label] of [['baseline', 'No rain'], ['rainfall', 'Rainfall']]) {
-      appendRow(summary, label, values[`${name}.runoff.massBalance.stored`],
-        values[`${name}.camera.acceptedValidity`] ? values[`${name}.camera.depth`] : NaN);
+    for (const [name, label] of [
+      ['baseline', 'No rain'],
+      ['rainfall', 'Rainfall']
+    ]) {
+      appendRow(
+        summary,
+        label,
+        values[`${name}.runoff.massBalance.stored`],
+        values[`${name}.camera.acceptedValidity`] ? values[`${name}.camera.depth`] : NaN
+      );
     }
     const transferTable = transfer.querySelector('table')!;
     for (const word of report.transfer.words) {

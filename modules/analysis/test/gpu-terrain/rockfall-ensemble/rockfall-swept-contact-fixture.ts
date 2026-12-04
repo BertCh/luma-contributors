@@ -65,23 +65,41 @@ export const RIDGE_AFTER_GAP: RockfallContactCase = {
   radius: 0.25
 };
 
-export function makeContactOutput(graph: GPUCommandGraph, realizationCount: number, leadingRows = 0) {
+export function makeContactOutput(
+  graph: GPUCommandGraph,
+  realizationCount: number,
+  leadingRows = 0
+) {
   // Poison rows before and after the views to check both publication bounds.
   const bufferRows = leadingRows + realizationCount + 1;
   const positionBuffer = createOutputBuffer(graph.device, bufferRows * 4);
   const energyBuffer = createOutputBuffer(graph.device, bufferRows);
-  const positionHandle = graph.importBuffer({
-    id: 'contact-position-and-time', byteLength: positionBuffer.byteLength, usage: positionBuffer.usage
-  }, positionBuffer);
-  const energyHandle = graph.importBuffer({
-    id: 'contact-kinetic-energy', byteLength: energyBuffer.byteLength, usage: energyBuffer.usage
-  }, energyBuffer);
+  const positionHandle = graph.importBuffer(
+    {
+      id: 'contact-position-and-time',
+      byteLength: positionBuffer.byteLength,
+      usage: positionBuffer.usage
+    },
+    positionBuffer
+  );
+  const energyHandle = graph.importBuffer(
+    {
+      id: 'contact-kinetic-energy',
+      byteLength: energyBuffer.byteLength,
+      usage: energyBuffer.usage
+    },
+    energyBuffer
+  );
   const output = {
     positionAndTime: graph.createDataView(positionHandle, {
-      format: 'float32x4', length: realizationCount, byteOffset: 16 * leadingRows
+      format: 'float32x4',
+      length: realizationCount,
+      byteOffset: 16 * leadingRows
     }),
     kineticEnergy: graph.createDataView(energyHandle, {
-      format: 'float32', length: realizationCount, byteOffset: 4 * leadingRows
+      format: 'float32',
+      length: realizationCount,
+      byteOffset: 4 * leadingRows
     })
   };
   return {

@@ -1,0 +1,44 @@
+{
+  "SPDX-License-Identifier": "MIT",
+  "SPDX-FileCopyrightText": "Copyright (c) vis.gl contributors",
+  "cellSize": 10,
+  "elevation": [
+    [2, 2, 2, 5, 0, 0, 0],
+    [2, 0, 0, 5, 0, 0, -2],
+    [2, 0, 0, 5, 0, 0, 0],
+    [2, 0, 0, 5, 0, 0, 0],
+    [2, 0, 0, 5, 0, 0, 0],
+    [2, 0, 0, 5, 0, 0, 0]
+  ],
+  "rainfallRate": 0.5,
+  "rainColumns": [1, 2],
+  "rainStartRow": 1,
+  "ditchOutletRow": 1,
+  "leveeColumn": 3,
+  "timeStepSeconds": 0.25,
+  "rainStepCount": 3,
+  "drawdownInfiltrationRate": 0.75,
+  "wetDepthThreshold": 0.2,
+  "staticStageMeters": 0.375,
+  "buildings": [
+    {"name": "Channel workshop", "bounds": [14, 21, 18, 26]},
+    {"name": "West bank store", "bounds": [6, 31, 12, 36]},
+    {"name": "Levee-protected house", "bounds": [43, 11, 47, 16]},
+    {"name": "Ditch shed", "bounds": [62, 43, 66, 47]}
+  ],
+  "nodes": [[5, 15], [35, 15], [55, 25], [5, 55], [55, 55], [65, 34], [54, 45]],
+  "roads": [
+    {"name": "Channel crossing", "from": 0, "to": 1, "minutes": 3},
+    {"name": "West approach", "from": 0, "to": 3, "minutes": 4},
+    {"name": "Shelter to clinic", "from": 1, "to": 2, "minutes": 2},
+    {"name": "High bypass", "from": 3, "to": 4, "minutes": 4},
+    {"name": "Clinic approach", "from": 4, "to": 2, "minutes": 3},
+    {"name": "Outpost spur", "from": 6, "to": 5, "minutes": 2}
+  ],
+  "origin": 0,
+  "destinations": [
+    {"name": "Shelter", "node": 1, "demand": 7},
+    {"name": "Clinic", "node": 2, "demand": 11},
+    {"name": "East outpost", "node": 5, "demand": 13}
+  ]
+}

@@ -1866,7 +1866,8 @@ export class StoryView {
                 scene.id === 'site-suitability' ||
                 scene.id === 'vegetation-trends' ||
                 scene.id === 'composite-evidence' ||
-                (scene.id === 'fire-scar-topology' && snapshotAtStart.mapLayer === 'regionalDnbr')
+                (scene.id === 'fire-scar-topology' &&
+                  snapshotAtStart['mapLayer'] === 'regionalDnbr')
             ).catch(() => {
               // The primary data loader reports failures with the provider and URL.
             });

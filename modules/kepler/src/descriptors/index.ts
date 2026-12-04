@@ -127,7 +127,10 @@ export {CURATED_TRACK_QUALITY_DESCRIPTOR} from './descriptors-curated-track-qual
 export {CURATED_LANDSCAPE_METRICS_DESCRIPTOR} from './descriptors-curated-landscape-metrics';
 export {CURATED_FLEET_DWELL_DESCRIPTOR} from './descriptors-curated-fleet-dwell';
 
-export {CURATED_DRAINAGE_NETWORK_DESCRIPTOR} from './descriptors-curated-drainage-network';
+export {
+  CURATED_DRAINAGE_NETWORK_DESCRIPTOR,
+  CURATED_DRAINAGE_TOPOLOGY_DESCRIPTOR
+} from './descriptors-curated-drainage-network';
 export {CURATED_SURFACE_PREPARATION_DESCRIPTOR} from './descriptors-curated-surface-preparation';
 export {CURATED_ZONAL_EXPOSURE_DESCRIPTOR} from './descriptors-curated-zonal-exposure';
 export {CURATED_REGIONAL_RASTER_CHANGE_DESCRIPTOR} from './descriptors-curated-regional-raster-change';

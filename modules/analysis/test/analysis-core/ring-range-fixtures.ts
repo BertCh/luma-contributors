@@ -67,6 +67,93 @@ export function createTouchingRings(mirror: number): RingPoint[][] {
   return mirrorRings(rings, mirror);
 }
 
+/** Same-box diamonds whose horizontal and vertical tip shifts perturb twice their areas. */
+export function createShellAreaTieRings(
+  magnitude: number,
+  secondShift: readonly [number, number],
+  mirror: 1 | -1
+): RingPoint[][] {
+  const diamond = (horizontalShift: number, verticalShift: number): RingPoint[] => [
+    [horizontalShift, -magnitude],
+    [magnitude, verticalShift],
+    [-horizontalShift, magnitude],
+    [-magnitude, -verticalShift]
+  ];
+  return mirrorRings(
+    [
+      diamond(1, 1),
+      diamond(...secondShift),
+      [
+        [0, 0],
+        [0, 1],
+        [1, 1],
+        [1, 0]
+      ]
+    ],
+    mirror
+  );
+}
+
+export const SHELL_AREA_TIE_CASES = [
+  {exponent: 46, secondShift: [2, -1], mirror: 1, owner: 1},
+  {exponent: 127, secondShift: [0, 0], mirror: -1, owner: 1},
+  {exponent: 127, secondShift: [-1, -1], mirror: 1, owner: 0}
+] as const;
+
+/** Both shells enclose the probe, and the later ring has the smaller Morton center. */
+export function createEqualAreaShells(): RingPoint[][] {
+  const magnitude = 2 ** 46;
+  return [
+    [
+      [-magnitude, -2],
+      [2 * magnitude, -2],
+      [2 * magnitude, 2],
+      [-magnitude, 2]
+    ],
+    [
+      [-2 * magnitude, -2],
+      [magnitude, -2],
+      [magnitude, 2],
+      [-2 * magnitude, 2]
+    ],
+    [
+      [0, 0],
+      [0, 1],
+      [1, 1],
+      [1, 0]
+    ]
+  ];
+}
+
+export function createMixedShellAreaTieRings(): RingPoint[][] {
+  const corner = 1 - 2 ** -14;
+  return [
+    [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1]
+    ],
+    [
+      [-corner, -1],
+      [2 ** -140, -1],
+      [corner, -1],
+      [1, -corner],
+      [1, corner],
+      [corner, 1],
+      [-corner, 1],
+      [-1, corner],
+      [-1, -corner]
+    ],
+    [
+      [-1 / 4, -1 / 4],
+      [-1 / 4, 1 / 4],
+      [1 / 4, 1 / 4],
+      [1 / 4, -1 / 4]
+    ]
+  ];
+}
+
 function mirrorRings(rings: RingPoint[][], mirror: number): RingPoint[][] {
   return rings.map(ring =>
     ring.map(([horizontal, vertical]): RingPoint => [mirror * horizontal, vertical])
@@ -100,11 +187,12 @@ export function createRingRangeProps(
     | 'pairedOpposites'
   > & {
     grouped?: boolean;
+    reservedRingCapacity?: number;
   } = {}
 ) {
-  const {grouped, ...props} = options;
+  const {grouped, reservedRingCapacity, ...props} = options;
   const endpoints = rings.flat();
-  const ringCapacity = rings.length + 1;
+  const ringCapacity = reservedRingCapacity ?? rings.length + 1;
   const vertexCapacity = endpoints.length + ringCapacity;
   const scalar = (name: string) => allocate(name, 'uint32', 1);
   const groups = grouped

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {getGPUResourceCounts, requireTestDevice, validateNoGPUResourceLeaks} from '@luma-contributors/analysis/testing';
+import {
+  getGPUResourceCounts,
+  requireTestDevice,
+  validateNoGPUResourceLeaks
+} from '@luma-contributors/analysis/testing';
 import {Buffer, Texture, type Device, type Framebuffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {createElement} from 'react';
@@ -26,7 +30,12 @@ import {loadFontPixels} from '../../../../website/src/gpu/runs/text/font';
 import {createChartAxes, mergeText} from '../../../../website/src/gpu/runs/text/labels';
 import {RunSnapshot} from '../../../../website/src/gpu/runs/text/run-snapshot';
 import {getTextPalette, TextLayer} from '../../../../website/src/gpu/runs/text/text-layer';
-import {getTextScale, INSTANCE_FLOATS, layoutText, type RunLabel} from '../../../../website/src/gpu/runs/text/text-layout';
+import {
+  getTextScale,
+  INSTANCE_FLOATS,
+  layoutText,
+  type RunLabel
+} from '../../../../website/src/gpu/runs/text/text-layout';
 import kernelDensity from '../../../../website/src/lens/generated/gpu-spatial-analysis.kernel-density.json';
 import type {LensViewModel} from '../../../../website/src/lens/types';
 import {
@@ -42,7 +51,12 @@ import {
 } from './plotlabels-reference';
 
 const BYTES_PER_ROW = PICTURE_WIDTH * 4;
-const PICTURE_VIEW = {width: PICTURE_WIDTH, height: PICTURE_HEIGHT, worldWidth: PICTURE_WIDTH, worldHeight: PICTURE_HEIGHT};
+const PICTURE_VIEW = {
+  width: PICTURE_WIDTH,
+  height: PICTURE_HEIGHT,
+  worldWidth: PICTURE_WIDTH,
+  worldHeight: PICTURE_HEIGHT
+};
 const THEME = {...getDemoTheme('dark'), background: [0, 0, 0, 1] as const, ink: [1, 1, 1] as const};
 
 type Resource = {destroy(): void};
@@ -56,20 +70,35 @@ async function readPlotPixels(
     return resource;
   };
   try {
-    const color = own(device.createTexture({
-      width: PICTURE_WIDTH, height: PICTURE_HEIGHT, format: 'rgba8unorm',
-      usage: Texture.RENDER | Texture.COPY_SRC
-    }));
-    const framebuffer = own(device.createFramebuffer({
-      width: PICTURE_WIDTH, height: PICTURE_HEIGHT, colorAttachments: [color], depthStencilAttachment: null
-    }));
-    const readback = own(device.createBuffer({
-      byteLength: PICTURE_HEIGHT * BYTES_PER_ROW, usage: Buffer.COPY_DST | Buffer.MAP_READ
-    }));
+    const color = own(
+      device.createTexture({
+        width: PICTURE_WIDTH,
+        height: PICTURE_HEIGHT,
+        format: 'rgba8unorm',
+        usage: Texture.RENDER | Texture.COPY_SRC
+      })
+    );
+    const framebuffer = own(
+      device.createFramebuffer({
+        width: PICTURE_WIDTH,
+        height: PICTURE_HEIGHT,
+        colorAttachments: [color],
+        depthStencilAttachment: null
+      })
+    );
+    const readback = own(
+      device.createBuffer({
+        byteLength: PICTURE_HEIGHT * BYTES_PER_ROW,
+        usage: Buffer.COPY_DST | Buffer.MAP_READ
+      })
+    );
     draw(framebuffer, own);
     device.commandEncoder.copyTextureToBuffer({
-      sourceTexture: color, destinationBuffer: readback, width: PICTURE_WIDTH,
-      height: PICTURE_HEIGHT, bytesPerRow: BYTES_PER_ROW
+      sourceTexture: color,
+      destinationBuffer: readback,
+      width: PICTURE_WIDTH,
+      height: PICTURE_HEIGHT,
+      bytesPerRow: BYTES_PER_ROW
     });
     device.submit();
     return await readback.readAsync();
@@ -132,7 +161,10 @@ test('a narrowly separated float32 log endpoint and its tick land at the same ed
   const range = [10, 10.00001] as const;
   const pixels = await readPlotPixels(device, (framebuffer, own) => {
     const text = own(new TextLayer(device));
-    text.setText(createChartAxes({rectangle: LOG_RECTANGLE, x: {range, scale: 'log10', ticks: range}}), {displayWidth: 128});
+    text.setText(
+      createChartAxes({rectangle: LOG_RECTANGLE, x: {range, scale: 'log10', ticks: range}}),
+      {displayWidth: 128}
+    );
     text.update(PICTURE_VIEW, THEME);
     const values = own(createStorageBuffer(device, Float32Array.of(0.5)));
     const positions = own(createStorageBuffer(device, Float32Array.of(Math.log10(range[1]))));
@@ -160,9 +192,11 @@ test('the pixel fixture releases its allocations if layer setup throws', async (
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const before = getGPUResourceCounts();
-  await expect(readPlotPixels(device, () => {
-    throw new Error('injected layer setup failure');
-  })).rejects.toThrow('injected layer setup failure');
+  await expect(
+    readPlotPixels(device, () => {
+      throw new Error('injected layer setup failure');
+    })
+  ).rejects.toThrow('injected layer setup failure');
   validateNoGPUResourceLeaks('plot fixture after failed setup', before);
 });
 
@@ -203,28 +237,46 @@ test('phone figures keep SVG labels around 12 CSS pixels and scroll wide diagram
     expect(window.matchMedia('(max-width: 640px)').matches).toBe(true);
     const radix = host.querySelector('.building-blocks-svg--radix')!;
     const radixKey = radix.querySelector<SVGTextElement>('text:has(.building-blocks-text--digit)')!;
-    const radixHistogram = [...radix.querySelectorAll('text')].find(label =>
-      label.classList.contains('building-blocks-text--muted') && label.textContent === 'count'
+    const radixHistogram = [...radix.querySelectorAll('text')].find(
+      label =>
+        label.classList.contains('building-blocks-text--muted') && label.textContent === 'count'
     )!;
-    const histogramCounts = [...radix.querySelectorAll<SVGTextElement>('g.building-blocks-node-group > text')]
-      .filter(label => label.getAttribute('y') === radixHistogram.getAttribute('y'));
+    const histogramCounts = [
+      ...radix.querySelectorAll<SVGTextElement>('g.building-blocks-node-group > text')
+    ].filter(label => label.getAttribute('y') === radixHistogram.getAttribute('y'));
     const labels = [
-      ...host.querySelectorAll<SVGTextElement>([
-        '.building-blocks-compaction text', '.iteration-bars text', '.dotg-map text', '.iteration-gate text',
-        '.building-blocks-svg--strips .building-blocks-text--tiny',
-        '.building-blocks-svg--strips .building-blocks-text--small'
-      ].join(', ')), radixKey, radixHistogram, ...histogramCounts
+      ...host.querySelectorAll<SVGTextElement>(
+        [
+          '.building-blocks-compaction text',
+          '.iteration-bars text',
+          '.dotg-map text',
+          '.iteration-gate text',
+          '.building-blocks-svg--strips .building-blocks-text--tiny',
+          '.building-blocks-svg--strips .building-blocks-text--small'
+        ].join(', ')
+      ),
+      radixKey,
+      radixHistogram,
+      ...histogramCounts
     ];
     expect(radixKey.querySelectorAll('tspan').length).toBeGreaterThan(2);
     expect(radixHistogram.textContent).toBe('count');
     expect(histogramCounts).toHaveLength(8);
-    expect(host.querySelectorAll('.building-blocks-svg--strips .building-blocks-text--tiny').length)
-      .toBeGreaterThan(1);
-    expect(host.querySelectorAll('.building-blocks-svg--strips .building-blocks-text--small').length)
-      .toBeGreaterThan(1);
+    expect(
+      host.querySelectorAll('.building-blocks-svg--strips .building-blocks-text--tiny').length
+    ).toBeGreaterThan(1);
+    expect(
+      host.querySelectorAll('.building-blocks-svg--strips .building-blocks-text--small').length
+    ).toBeGreaterThan(1);
     for (const label of labels) {
       const scale = label.getScreenCTM()?.a;
-      expect(Number.parseFloat(getComputedStyle(label).fontSize) * (scale ?? 0)).toBeGreaterThanOrEqual(12);
+      // The stylesheet sizes iteration-gate__meta (10.5px in a 700 unit viewBox) to exactly 12 CSS
+      // pixels at its 800px phone width. Chromium snaps layout lengths to 1/64 px, so the screen
+      // scale reads 799.98/700 and the product 11.9998. A 0.01 px allowance covers that snap and
+      // still rejects any label that is genuinely smaller than 12 CSS pixels.
+      expect(
+        Number.parseFloat(getComputedStyle(label).fontSize) * (scale ?? 0)
+      ).toBeGreaterThanOrEqual(12 - 0.01);
     }
     const frontierLabel = labels[1];
     expect(frontierLabel.getBoundingClientRect().left).toBeGreaterThanOrEqual(
@@ -251,17 +303,24 @@ test('the live probit run sends half-unit marginal effect labels to the text lay
   const root = createRoot(host);
   const setText = vi.spyOn(TextLayer.prototype, 'setText');
   try {
-    root.render(createElement(GpuCanvas, {
-      scene: () => import('../../../../website/src/gpu/runs/entries/regression-weights/probit-regression'),
-      label: 'Probit marginal effects', fallback: null, aspectRatio: 16 / 10
-    }));
-    await expect.poll(() => host.querySelector('.gpu-canvas')?.getAttribute('data-ready'), {timeout: 12000})
+    root.render(
+      createElement(GpuCanvas, {
+        scene: () =>
+          import('../../../../website/src/gpu/runs/entries/regression-weights/probit-regression'),
+        label: 'Probit marginal effects',
+        fallback: null,
+        aspectRatio: 16 / 10
+      })
+    );
+    await expect
+      .poll(() => host.querySelector('.gpu-canvas')?.getAttribute('data-ready'), {timeout: 12000})
       .toBe('true');
     const marginalLabels = setText.mock.calls
       .map(([text]) => text.labels)
       .find(labels => labels?.some(label => label.text === 'Marginal effects'));
-    expect(marginalLabels?.filter(label => label.group === 'y-ticks').map(label => label.text))
-      .toEqual(['−0.5', '0.0', '0.5']);
+    expect(
+      marginalLabels?.filter(label => label.group === 'y-ticks').map(label => label.text)
+    ).toEqual(['−0.5', '0.0', '0.5']);
   } finally {
     root.unmount();
     host.remove();
@@ -272,27 +331,38 @@ test('the live probit run sends half-unit marginal effect labels to the text lay
 test('the catalog only advertises compact and hero posters that ship', async () => {
   // Public assets are copied by Vite. Enumerate them independently of the component's variant list.
   const publicAssets = new Set(
-    Object.keys(import.meta.glob('../../../../website/public/runs/*.webp'))
-      .map(path => path.slice(path.lastIndexOf('/') + 1))
+    Object.keys(import.meta.glob('../../../../website/public/runs/*.webp')).map(path =>
+      path.slice(path.lastIndexOf('/') + 1)
+    )
   );
   const entries = [
-    'instrumental-variables-covariance', 'inverse-problem-testing', 'probit-regression',
-    'seemingly-unrelated-regression', 'study-window-preparation'
+    'instrumental-variables-covariance',
+    'inverse-problem-testing',
+    'probit-regression',
+    'seemingly-unrelated-regression',
+    'study-window-preparation'
   ];
   const destinations = [
     {width: 111, hero: false, variant: 'compact'},
     {width: 265, hero: false, variant: 'compact'},
     {width: 887, hero: true, variant: 'hero'}
   ] as const;
-  const cases = entries.flatMap(entryId => destinations.map(destination => ({entryId, ...destination})));
+  const cases = entries.flatMap(entryId =>
+    destinations.map(destination => ({entryId, ...destination}))
+  );
   const host = document.createElement('div');
   const root = createRoot(host);
   document.body.append(host);
   try {
-    root.render(cases.map(({entryId, width, hero}) => createElement(
-      'div', {key: `${entryId}-${width}`, style: {position: 'relative', width, height: 100}},
-      createElement(RunSnapshot, {entryId, hero})
-    )));
+    root.render(
+      cases.map(({entryId, width, hero}) =>
+        createElement(
+          'div',
+          {key: `${entryId}-${width}`, style: {position: 'relative', width, height: 100}},
+          createElement(RunSnapshot, {entryId, hero})
+        )
+      )
+    );
     await expect.poll(() => host.querySelectorAll('.run-snapshot').length).toBe(cases.length);
     const snapshots = host.querySelectorAll('.run-snapshot');
     cases.forEach(({entryId, width, variant}, index) => {
@@ -306,9 +376,13 @@ test('the catalog only advertises compact and hero posters that ship', async () 
         } else {
           expect(image, `missing public asset ${baseFilename}`).toBeNull();
         }
-        const overlay = snapshot.querySelector<HTMLElement>(`.run-snapshot-variant.run-snapshot-${theme}`);
+        const overlay = snapshot.querySelector<HTMLElement>(
+          `.run-snapshot-variant.run-snapshot-${theme}`
+        );
         if (publicAssets.has(variantFilename)) {
-          expect(overlay?.style.getPropertyValue('--run-poster-variant')).toContain(`/runs/${variantFilename}`);
+          expect(overlay?.style.getPropertyValue('--run-poster-variant')).toContain(
+            `/runs/${variantFilename}`
+          );
           const background = getComputedStyle(overlay!).backgroundImage;
           if (width === 265) expect(background).toBe('none');
           else expect(background).toContain(`/runs/${variantFilename}`);
@@ -331,46 +405,82 @@ test('the live Taylor plot keeps its 0.01 x tick above the card hint at 111 px',
   const root = createRoot(host);
   const tracked: {target?: {layer: TextLayer; tick: RunLabel}} = {};
   const setText = TextLayer.prototype.setText;
-  const trackText = vi.spyOn(TextLayer.prototype, 'setText').mockImplementation(function (this: TextLayer, text, options) {
+  const trackText = vi.spyOn(TextLayer.prototype, 'setText').mockImplementation(function (
+    this: TextLayer,
+    text,
+    options
+  ) {
     const tick = text.labels?.find(label => label.group === 'x-ticks' && label.text === '0.01');
     if (tick) tracked.target = {layer: this, tick};
     setText.call(this, text, options);
   });
   try {
-    root.render(createElement(GpuCanvas, {
-      scene: () => import('../../../../website/src/gpu/runs/entries/dataframe-pointcloud-records/inverse-problem-testing'),
-      label: 'Taylor gradient check', fallback: null, aspectRatio: 16 / 10,
-      interactive: true, pointerSurface: 'card', hintPlacement: getRunHintPlacement('inverse-problem-testing')
-    }));
+    root.render(
+      createElement(GpuCanvas, {
+        scene: () =>
+          import(
+            '../../../../website/src/gpu/runs/entries/dataframe-pointcloud-records/inverse-problem-testing'
+          ),
+        label: 'Taylor gradient check',
+        fallback: null,
+        aspectRatio: 16 / 10,
+        interactive: true,
+        pointerSurface: 'card',
+        hintPlacement: getRunHintPlacement('inverse-problem-testing')
+      })
+    );
     const settings = {timeout: 12000};
-    await expect.poll(() => host.querySelector('.gpu-canvas')?.getAttribute('data-ready'), settings).toBe('true');
-    await expect.poll(() => host.querySelector('.gpu-canvas-hint')?.textContent, settings).toContain('set sweep endpoints');
+    await expect
+      .poll(() => host.querySelector('.gpu-canvas')?.getAttribute('data-ready'), settings)
+      .toBe('true');
+    await expect
+      .poll(() => host.querySelector('.gpu-canvas-hint')?.textContent, settings)
+      .toContain('set sweep endpoints');
     const canvas = host.querySelector('canvas')!;
     const canvasBox = canvas.getBoundingClientRect();
     expect(canvasBox.width).toBeCloseTo(111, 0);
     expect(canvasBox.height).toBeCloseTo(69, 0);
     const hintBox = host.querySelector('.gpu-canvas-hint')!.getBoundingClientRect();
     const {layer, tick} = tracked.target!;
-    const view = {width: canvas.width, height: canvas.height, worldWidth: canvas.width / canvas.height, worldHeight: 1};
+    const view = {
+      width: canvas.width,
+      height: canvas.height,
+      worldWidth: canvas.width / canvas.height,
+      worldHeight: 1
+    };
     const isolated = layoutText(
-      {labels: [tick]}, {...view, toPixel: (x, y) => getPixelOfWorld(view, x, y)},
-      getTextScale(canvas.width, canvas.width / (window.devicePixelRatio || 1)), getTextPalette(THEME)
+      {labels: [tick]},
+      {...view, toPixel: (x, y) => getPixelOfWorld(view, x, y)},
+      getTextScale(canvas.width, canvas.width / (window.devicePixelRatio || 1)),
+      getTextPalette(THEME)
     );
     const foreground = layer.getLayout()!;
     const firstGlyph = isolated.instances.subarray(0, 12);
-    const isPlaced = Array.from({length: foreground.instanceCount}, (_, index) => index).some(index =>
-      firstGlyph.every((value, component) => value === foreground.instances[index * INSTANCE_FLOATS + component])
+    const isPlaced = Array.from({length: foreground.instanceCount}, (_, index) => index).some(
+      index =>
+        firstGlyph.every(
+          (value, component) => value === foreground.instances[index * INSTANCE_FLOATS + component]
+        )
     );
     expect(isolated.placed).toEqual(['0.01']);
     expect(isPlaced).toBe(true);
-    const glyphLeft = canvasBox.left + (firstGlyph[0] + firstGlyph[4]) * canvasBox.width / canvas.width;
-    const glyphBottom = Math.max(...Array.from({length: isolated.instanceCount / 2}, (_, index) => {
-      const offset = index * INSTANCE_FLOATS;
-      return isolated.instances[offset + 1] + isolated.instances[offset + 5] + isolated.instances[offset + 7];
-    }));
+    const glyphLeft =
+      canvasBox.left + ((firstGlyph[0] + firstGlyph[4]) * canvasBox.width) / canvas.width;
+    const glyphBottom = Math.max(
+      ...Array.from({length: isolated.instanceCount / 2}, (_, index) => {
+        const offset = index * INSTANCE_FLOATS;
+        return (
+          isolated.instances[offset + 1] +
+          isolated.instances[offset + 5] +
+          isolated.instances[offset + 7]
+        );
+      })
+    );
     expect(glyphLeft).toBeGreaterThan(hintBox.left);
     expect(glyphLeft).toBeLessThan(hintBox.right);
-    expect(canvasBox.top + glyphBottom * canvasBox.height / canvas.height).toBeLessThan(hintBox.top);
+    expect(canvasBox.top + (glyphBottom * canvasBox.height) / canvas.height).toBeLessThan(
+      hintBox.top
+    );
   } finally {
     root.unmount();
     host.remove();

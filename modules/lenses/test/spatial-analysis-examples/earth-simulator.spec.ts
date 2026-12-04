@@ -5,16 +5,25 @@ import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {getEarthSimulatorDisplay} from '../../../../examples/deck/spatial-analysis-showcase/earth-simulator/earth-simulator-display-fields';
 import {createEarthSimulatorInputs} from '../../../../examples/deck/spatial-analysis-showcase/earth-simulator/earth-simulator-inputs';
-import {EarthSimulator, type EarthSimulatorResult} from '../../../../examples/deck/spatial-analysis-showcase/earth-simulator/earth-simulator';
+import {
+  EarthSimulator,
+  type EarthSimulatorResult
+} from '../../../../examples/deck/spatial-analysis-showcase/earth-simulator/earth-simulator';
 import {requireTestDevice} from '../../../analysis/src/testing/require-test-device';
 import {runEarthSimulatorDirect} from './earth-simulator-direct';
-import {computeEarthSimulatorReference, makeEarthSimulatorReferenceInput} from './earth-simulator-reference';
+import {
+  computeEarthSimulatorReference,
+  makeEarthSimulatorReferenceInput
+} from './earth-simulator-reference';
 
 function floatWords(values: Float32Array) {
   return new Uint32Array(values.buffer, values.byteOffset, values.length);
 }
 
-function expectLedgerWords<Field extends string>(actual: Record<Field, number>, expected: Record<Field, number>) {
+function expectLedgerWords<Field extends string>(
+  actual: Record<Field, number>,
+  expected: Record<Field, number>
+) {
   expect(Object.keys(actual)).toEqual(Object.keys(expected));
   for (const field of Object.keys(actual) as Field[]) {
     expect(Number.isFinite(actual[field]), field).toBe(true);
@@ -39,17 +48,25 @@ function expectDirectResult(
   expect(floatWords(result.sediment.sediment)).toEqual(floatWords(direct.material.sediment));
   expect(floatWords(result.tracer.mass)).toEqual(floatWords(direct.tracer.mass));
   expect(floatWords(result.tracer.concentration)).toEqual(floatWords(direct.tracer.concentration));
-  expect(display.panels.map(({label, unit, values, validity}) => ({label, unit, values, validity}))).toEqual([
+  expect(
+    display.panels.map(({label, unit, values, validity}) => ({label, unit, values, validity}))
+  ).toEqual([
     {
       label: 'Water depth',
       unit: 'm',
-      values: Float64Array.from(direct.water.depth, (depth, cell) => depth + direct.water.remainder[cell]),
+      values: Float64Array.from(
+        direct.water.depth,
+        (depth, cell) => depth + direct.water.remainder[cell]
+      ),
       validity: direct.water.validity
     },
     {
       label: 'Bed change',
       unit: 'm',
-      values: Float64Array.from(direct.material.elevation, (bed, cell) => bed - input.elevation[cell]),
+      values: Float64Array.from(
+        direct.material.elevation,
+        (bed, cell) => bed - input.elevation[cell]
+      ),
       validity: direct.material.validity
     },
     {
@@ -141,7 +158,8 @@ it('matches independent single-contributor submissions and the four-cell mass or
   expect(result.timeStep).toBeLessThan(input.timeStep);
 
   const reference = computeEarthSimulatorReference();
-  const [waterDepth, bedChange, suspension, tracerConcentration] = getEarthSimulatorDisplay(result).panels;
+  const [waterDepth, bedChange, suspension, tracerConcentration] =
+    getEarthSimulatorDisplay(result).panels;
   expectNear(result.timeStep, reference.timeStep);
   for (let cell = 0; cell < 4; cell++) {
     expect(waterDepth.validity[cell]).toBe(1);
@@ -160,7 +178,11 @@ it('matches independent single-contributor submissions and the four-cell mass or
   expectNear(result.sediment.storedSuspension, reference.storedSuspension);
   expectNear(result.tracer.massBalance.initialMass, reference.initialTracer);
   expectNear(result.tracer.massBalance.totalMass, reference.storedTracer);
-  for (const balance of [result.water.massBalance, result.sediment.massBalance, result.tracer.massBalance]) {
+  for (const balance of [
+    result.water.massBalance,
+    result.sediment.massBalance,
+    result.tracer.massBalance
+  ]) {
     expect(balance.outflow).toBe(0);
     expectNear(balance.residual, 0);
   }
@@ -194,7 +216,8 @@ it('accepts a 0.05-second request and distinguishes an isolated dry cell from a 
   };
   const result = await new EarthSimulator(input).run(device);
   expect(result.timeStep).toBe(Math.fround(0.05));
-  const [waterDepth, bedChange, suspension, tracerConcentration] = getEarthSimulatorDisplay(result).panels;
+  const [waterDepth, bedChange, suspension, tracerConcentration] =
+    getEarthSimulatorDisplay(result).panels;
   const active = Uint32Array.of(1, 1, 0, 1, 1, 1, 0, 0);
   expect(waterDepth.validity).toEqual(active);
   expect(bedChange.validity).toEqual(active);

@@ -16,17 +16,21 @@ import {
   GPUCellRollup,
   GPUCellSetOutline,
   GPUCellTopology,
+  GPUCellWeights,
+  GPUH3ToRaster,
   GPUHilbertKeys,
   GPUNearestFeatureJoin,
   GPUNearestFeatureWeights,
   GPUNeighborSearch,
   GPUPairGather,
   GPUPointInPolygonJoin,
+  GPURasterToH3,
   GPUSpatialJoinCandidates,
   GPUSpatialJoinPrepared,
   GPUSpatialPredicateJoin,
   GPUTrackSimilarity,
   GPUTrajectoryClosestApproach,
+  GPUTrajectoryConvoys,
   GPUTrajectoryEncounters,
   GPUTrajectoryMetrics,
   GPUTrajectoryPlayhead,
@@ -51,6 +55,7 @@ import {
   GPU_HILBERT_MAXIMUM_ORDER,
   GPU_NEIGHBOR_SEARCH_MAXIMUM_K,
   GPU_NEIGHBOR_SEARCH_PARAMETER_LENGTH,
+  GPU_RASTER_CELL_EXCHANGE_PARAMETER_LENGTH,
   GPU_TRACK_SIMILARITY_MAXIMUM_PAIR_COUNT,
   GPU_TRAJECTORY_CLOCK_PARAMETER_LENGTH,
   GPU_TRAJECTORY_METRICS_PARAMETER_LENGTH,
@@ -65,6 +70,35 @@ import type {KernelAuditContext, KernelAuditCase} from './kernel-audit-context';
 /** Neighbors-mode limit of `GPUNearestFeatureJoin`, independent of `GPUNeighborSearch`. */
 const NEAREST_FEATURE_JOIN_MAXIMUM_K = 32;
 const ROWS = 300;
+
+const RASTER_EXCHANGE_ROWS = 65536;
+const RASTER_EXCHANGE_GRID = {
+  width: 256,
+  height: 256,
+  affine: [2, 1, 10, 0, -2, 20],
+  pixelInterpretation: 'point',
+  coordinateReferenceSystem: {authority: 'EPSG:3857'}
+} as const;
+
+function rasterExchangeInputs({view}: KernelAuditContext) {
+  const boundaryStride = 11;
+  return {
+    grid: RASTER_EXCHANGE_GRID,
+    spatialContext: {
+      coordinateSpace: 'planar',
+      metric: 'native',
+      frame: {id: 'EPSG:3857', kind: 'crs', crs: 'EPSG:3857'}
+    } as const,
+    geometry: {
+      cells: view('uint32x2', RASTER_EXCHANGE_ROWS),
+      boundaries: view('float32x2', RASTER_EXCHANGE_ROWS * boundaryStride),
+      boundaryCounts: view('uint32', RASTER_EXCHANGE_ROWS),
+      wordOrder: 'high-low' as const,
+      boundaryStride
+    },
+    parameters: view('float32', GPU_RASTER_CELL_EXCHANGE_PARAMETER_LENGTH)
+  };
+}
 
 /** Most BVH leaves whose node arrays (8 B per node, 2 nodes per leaf) fit one 128 MiB binding. */
 const MAXIMUM_BVH_FEATURES = 1 << 23;
@@ -766,6 +800,91 @@ export const CELLS_AND_JOINS_CASES: KernelAuditCase[] = [
     }
   },
 
+  ...[
+    {name: 'maximum rows, candidates and tuples with all ports', candidateExtra: 0, tupleExtra: 0},
+    {name: 'candidateCapacity above the maximum', candidateExtra: 1, tupleExtra: 0},
+    {name: 'tupleCapacity above the maximum', candidateExtra: 0, tupleExtra: 1}
+  ].map(
+    ({name, candidateExtra, tupleExtra}): KernelAuditCase => ({
+      exportName: 'GPURasterToH3',
+      name,
+      build: context => {
+        const {view} = context;
+        const inputs = rasterExchangeInputs(context);
+        const pixels = inputs.grid.width * inputs.grid.height;
+        context.graph.add(
+          context.construct(GPURasterToH3, {
+            ...inputs,
+            input: {
+              id: 'band',
+              format: 'sint32',
+              storage: {kind: 'buffer', values: view('sint32', pixels)},
+              validity: view('uint32', pixels),
+              noDataValue: -9999,
+              scale: 2,
+              offset: 1
+            },
+            centerSampling: {
+              positions: view('float32x2', RASTER_EXCHANGE_ROWS),
+              mask: view('uint32', RASTER_EXCHANGE_ROWS)
+            },
+            candidateCapacity: 4194304 + candidateExtra,
+            tupleCapacity: 65536 + tupleExtra,
+            output: {
+              mean: view('float32', RASTER_EXCHANGE_ROWS),
+              validity: view('uint32', RASTER_EXCHANGE_ROWS),
+              cellArea: view('float32', RASTER_EXCHANGE_ROWS),
+              coveredArea: view('float32', RASTER_EXCHANGE_ROWS),
+              validArea: view('float32', RASTER_EXCHANGE_ROWS),
+              status: {
+                complete: view('uint32', 1),
+                candidateOverflow: view('uint32', 1),
+                approximation: view('uint32', 1),
+                unresolvedCount: view('uint32', 1)
+              },
+              coverage: {
+                status: {candidateOverflow: view('uint32', 1), overflow: view('uint32', 1)}
+              }
+            }
+          })
+        );
+      }
+    })
+  ),
+  ...[
+    {name: 'maximum rows and crossings with all ports', extra: 0},
+    {name: 'crossingCapacity above the maximum', extra: 1}
+  ].map(
+    ({name, extra}): KernelAuditCase => ({
+      exportName: 'GPUH3ToRaster',
+      name,
+      build: context => {
+        const {view} = context;
+        const inputs = rasterExchangeInputs(context);
+        const pixels = inputs.grid.width * inputs.grid.height;
+        context.graph.add(
+          context.construct(GPUH3ToRaster, {
+            ...inputs,
+            values: view('float32', RASTER_EXCHANGE_ROWS),
+            mask: view('uint32', RASTER_EXCHANGE_ROWS),
+            inputComplete: view('uint32', 1),
+            crossingCapacity: 4194304 + extra,
+            output: {
+              values: view('float32', pixels),
+              validity: view('uint32', pixels),
+              cellRows: view('uint32', pixels),
+              status: {
+                complete: view('uint32', 1),
+                candidateOverflow: view('uint32', 1),
+                unresolvedCount: view('uint32', 1)
+              }
+            }
+          })
+        );
+      }
+    })
+  ),
+
   // ---------------------------------------------------------------- GPUCellSetOutline
   ...(['h3', 'quadbin'] as const).flatMap((family): KernelAuditCase[] => {
     const edges = GPU_CELL_SET_OUTLINE_MAXIMUM_EDGES[family];
@@ -915,6 +1034,45 @@ export const CELLS_AND_JOINS_CASES: KernelAuditCase[] = [
             output: {
               cells: context.view('uint32x2', ROWS * stride),
               counts: context.view('uint32', ROWS)
+            }
+          })
+        );
+      }
+    })
+  ),
+
+  // ---------------------------------------------------------------- GPUCellWeights
+  ...[
+    {name: 'radius-eight rows and slots at the maximum', extraRows: 0, extraSlots: 0},
+    {name: 'radius-eight rows above the maximum', extraRows: 1, extraSlots: 0},
+    {name: 'CSR slots above the maximum', extraRows: 0, extraSlots: 1}
+  ].map(
+    ({name, extraRows, extraSlots}): KernelAuditCase => ({
+      exportName: 'GPUCellWeights',
+      name,
+      build: context => {
+        const {view, maximumRows} = context;
+        const rowCount = maximumRows(8 * 217) + extraRows;
+        const capacity = maximumRows(4) + extraSlots;
+        context.graph.add(
+          context.construct(GPUCellWeights, {
+            cells: view('uint32x2', rowCount),
+            radius: GPU_CELL_TOPOLOGY_MAXIMUM_RADIUS,
+            includeSelf: true,
+            normalization: 'row',
+            duplicatePolicy: 'first',
+            output: {
+              offsets: view('uint32', rowCount + 1),
+              neighbors: view('uint32', capacity),
+              weights: view('float32', capacity),
+              costs: view('float32', capacity),
+              status: {
+                count: view('uint32', 1),
+                requiredCount: view('uint32', 1),
+                overflow: view('uint32', 1),
+                invalidCount: view('uint32', 1),
+                complete: view('uint32', 1)
+              }
             }
           })
         );
@@ -2692,6 +2850,56 @@ export const CELLS_AND_JOINS_CASES: KernelAuditCase[] = [
     }
   },
 
+  // ---------------------------------------------------------------- GPUTrajectoryConvoys
+  ...[
+    {name: 'all ports at the maximum', trackCount: 32, bucketCount: 64},
+    {name: 'trackCount above the maximum', trackCount: 33, bucketCount: 64},
+    {name: 'bucketCount above the maximum', trackCount: 32, bucketCount: 65}
+  ].map(
+    ({name, trackCount, bucketCount}): KernelAuditCase => ({
+      exportName: 'GPUTrajectoryConvoys',
+      name,
+      build: context => {
+        const {view} = context;
+        const edgeCapacity = 1_048_576;
+        const outputCapacity = 131_072;
+        context.graph.add(
+          context.construct(GPUTrajectoryConvoys, {
+            trackCount,
+            bucketCount,
+            maximumIterations: 497,
+            parameters: view('uint32', 2),
+            edges: {
+              leftRows: view('uint32', edgeCapacity),
+              rightRows: view('uint32', edgeCapacity),
+              buckets: view('uint32', edgeCapacity),
+              status: {
+                ...compactStatus(context),
+                candidateOverflow: view('uint32', 1),
+                complete: view('uint32', 1)
+              }
+            },
+            output: {
+              ids: view('uint32', outputCapacity),
+              firstBuckets: view('uint32', outputCapacity),
+              lastBuckets: view('uint32', outputCapacity),
+              memberMasks: view('uint32', outputCapacity),
+              status: {
+                ...compactStatus(context),
+                candidateOverflow: view('uint32', 1),
+                inputIncomplete: view('uint32', 1),
+                invalidCount: view('uint32', 1),
+                iterationCount: view('uint32', 1),
+                converged: view('uint32', 1),
+                iterationLimitReached: view('uint32', 1),
+                complete: view('uint32', 1)
+              }
+            }
+          })
+        );
+      }
+    })
+  ),
   // ---------------------------------------------------------------- GPUTrajectoryPlayhead
   ...[
     {name: 'planar', spatialContext: undefined},

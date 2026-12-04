@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {getExactFloat32ProductWGSL} from '../../analysis-core/kernels/exact-float32-product-wgsl';
 import {UINT64_WGSL} from '../../analysis-core/kernels/uint64-wgsl';
+
+const WINDOW_ACCUMULATOR_WORD_COUNT = 18;
 
 /**
  * Accumulate the exact sum and sum of squares of up to 256 finite binary32 observations.
@@ -14,59 +17,23 @@ import {UINT64_WGSL} from '../../analysis-core/kernels/uint64-wgsl';
  */
 export const STREAMING_WINDOW_FLOAT_ACCUMULATOR_WGSL = /* wgsl */ `
 ${UINT64_WGSL}
+${getExactFloat32ProductWGSL(WINDOW_ACCUMULATOR_WORD_COUNT)}
 
 const FLOAT_SIGN_BIT: u32 = 0x80000000u;
 const FLOAT_INFINITY_BITS: u32 = 0x7f800000u;
-alias WindowAccumulator = array<u32, 18>;
-
-fn addWindowTerm(
-  accumulator: ptr<function, WindowAccumulator>,
-  magnitude: vec2<u32>,
-  bitOffset: u32,
-  subtractTerm: bool
-) {
-  let firstWord = bitOffset / 32u;
-  let shift = bitOffset % 32u;
-  let shifted = shiftLeftUint64(magnitude, shift);
-  var upperWord = 0u;
-  if (shift != 0u) { upperWord = magnitude.x >> (32u - shift); }
-  let term = vec3<u32>(shifted.y, shifted.x, upperWord);
-  var carry = 0u;
-  // contract-allow: single-invocation carry or borrow through at most 18 accumulator words.
-  for (var wordIndex = firstWord; wordIndex < 18u; wordIndex++) {
-    let termIndex = wordIndex - firstWord;
-    var part = 0u;
-    if (termIndex < 3u) {
-      part = term[termIndex];
-    } else if (carry == 0u) {
-      break;
-    }
-    let previous = (*accumulator)[wordIndex];
-    if (subtractTerm) {
-      let difference = previous - part;
-      (*accumulator)[wordIndex] = difference - carry;
-      carry = u32(previous < part || difference < carry);
-    } else {
-      let combined = previous + part;
-      let next = combined + carry;
-      (*accumulator)[wordIndex] = next;
-      carry = u32(combined < previous || next < combined);
-    }
-  }
-}
+alias WindowAccumulator = array<u32, ${WINDOW_ACCUMULATOR_WORD_COUNT}>;
 
 fn accumulateObservation(
   sum: ptr<function, WindowAccumulator>,
   sumOfSquares: ptr<function, WindowAccumulator>,
   bits: u32
 ) {
-  let exponent = (bits >> 23u) & 255u;
-  let significand = (bits & 0x7fffffu) | select(0u, 0x800000u, exponent != 0u);
+  let significand = getExactFloat32Significand(bits);
   if (significand == 0u) { return; }
-  // The absolute observation is significand * 2^(shift - 149).
-  let shift = max(exponent, 1u) - 1u;
-  addWindowTerm(sum, vec2<u32>(0u, significand), shift + 149u, (bits & FLOAT_SIGN_BIT) != 0u);
-  addWindowTerm(sumOfSquares, multiplyUint32Wide(significand, significand), 2u * shift, false);
+  // Promote the observation from units of 2^-149 to the shared accumulator's 2^-298.
+  addExactShiftedMagnitude(sum, vec3u(significand, 0u, 0u),
+    getExactFloat32Shift(bits) + 149u, (bits & FLOAT_SIGN_BIT) != 0u);
+  addExactFloat32Product(sumOfSquares, bits, bits, 1u, false);
 }
 
 // Takes ownership of the local accumulator contents and returns one rounded binary32 bit pattern.

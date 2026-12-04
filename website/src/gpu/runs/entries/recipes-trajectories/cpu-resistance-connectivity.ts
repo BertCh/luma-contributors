@@ -95,13 +95,19 @@ export default defineOperationRun({
       source: values.source,
       sink: values.sink,
       output: {
-        potentials: 'potentials', currents: 'currents', diagnostics: 'diagnostics', status: 'status'
+        potentials: 'potentials',
+        currents: 'currents',
+        diagnostics: 'diagnostics',
+        status: 'status'
       }
     });
     const result = await runResistanceStage(
       device,
       operation,
-      {edges: {format: 'uint32x2', values: edges}, conductances: {format: 'float32', values: conductances}},
+      {
+        edges: {format: 'uint32x2', values: edges},
+        conductances: {format: 'float32', values: conductances}
+      },
       ['potentials', 'status']
     );
     const potentials = Float32Array.from(result['potentials']);
@@ -126,7 +132,11 @@ export default defineOperationRun({
         : `Node ${node} · no voltage`;
       return {
         glyphs: [
-          {shape: 'ring', at: [inputs.positions[2 * node], inputs.positions[2 * node + 1]], radius: 0.04}
+          {
+            shape: 'ring',
+            at: [inputs.positions[2 * node], inputs.positions[2 * node + 1]],
+            radius: 0.04
+          }
         ],
         readout
       };
@@ -135,7 +145,16 @@ export default defineOperationRun({
   draw: ({outputs, extra}) => [
     {layer: 'segments', context: true, nodes: outputs.nodes, edges: outputs.edges},
     {layer: 'dots', context: true, positions: outputs.nodes, radius: 4},
-    ...(extra ? [{layer: 'dots' as const, positions: outputs.nodes, values: extra.voltages,
-      radius: 12, range: [0, 1.5] as const}] : [])
+    ...(extra
+      ? [
+          {
+            layer: 'dots' as const,
+            positions: outputs.nodes,
+            values: extra.voltages,
+            radius: 12,
+            range: [0, 1.5] as const
+          }
+        ]
+      : [])
   ]
 });

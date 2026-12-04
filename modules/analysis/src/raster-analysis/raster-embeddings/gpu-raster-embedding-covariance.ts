@@ -24,7 +24,7 @@ import {
   type RasterScalarView
 } from '../remote-sensing/raster-kernel-utils';
 import {createRasterEmbeddingUsableMask} from './raster-embedding-usable-mask';
-import {RASTER_EMBEDDING_CENTERING_WGSL} from './raster-embedding-centering';
+import {EMBEDDING_CENTERING_WGSL} from '../../analysis-core/kernels/embedding-centering';
 import {
   validateRasterEmbeddingShape,
   validateRasterEmbeddingVectors
@@ -302,7 +302,7 @@ if (index == 0u) { usableCount[usableCountOffset] = count; }`
         id: `${id}-partial-covariance`,
         operation,
         variant: 'partial-covariance',
-        declarations: RASTER_EMBEDDING_CENTERING_WGSL,
+        declarations: EMBEDDING_CENTERING_WGSL,
         invocationCount: rangeCount * dimensions * dimensions,
         workgroupSize: 64,
         bindings: [

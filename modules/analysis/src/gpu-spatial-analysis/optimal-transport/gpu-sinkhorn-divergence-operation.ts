@@ -129,7 +129,9 @@ export class GPUSinkhornDivergenceOperation extends GPUContributorOperation {
             components:
               outputs['components'] !== undefined ? getView<'float32'>('components') : undefined,
             marginalError:
-              outputs['marginalError'] !== undefined ? getView<'float32'>('marginalError') : undefined,
+              outputs['marginalError'] !== undefined
+                ? getView<'float32'>('marginalError')
+                : undefined,
             ...(outputs['epsilon'] !== undefined && {
               crossPlan: {
                 sourceLogMass: getView<'float32'>('sourceLogMass'),

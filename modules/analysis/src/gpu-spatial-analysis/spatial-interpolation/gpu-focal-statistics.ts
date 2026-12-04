@@ -31,6 +31,7 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateRasterGrid} from '../../raster-analysis/raster-band-utils';
 import type {GPURasterHaloStage, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import {FOCAL_OVERFLOW_WGSL} from './focal-overflow-wgsl';
 import {GPU_FOCAL_STATISTICS_PARAMETER_LENGTH} from './spatial-interpolation-parameters';
 import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 
@@ -45,7 +46,7 @@ const MAXIMUM_FOCAL_RADIUS = 64;
 type FocalStatisticsOutputPorts = {
   /** Mean of valid window cells. */
   mean?: GraphDataView<'float32'>;
-  /** Sum of valid window cells, accumulated in fixed row-major window order. */
+  /** Sum of valid window cells, with exact replay when an addition would exceed float32 range. */
   sum?: GraphDataView<'float32'>;
   /** Minimum of valid window cells. */
   min?: GraphDataView<'float32'>;
@@ -111,6 +112,13 @@ export type GPUFocalStatisticsProps = {
  * than `max(minimumCount, 1)` window cells are valid, or when its own value is nodata and
  * `propagateCenterNoData` is set. Standard deviation subtracts the window mean in a second pass
  * over the window instead of using `E[x^2] - E[x]^2`.
+ * Before adding two values whose exact total would exceed the finite float32 range, the kernel
+ * switches to exact integer replay. The sum and mean round independently to float32, so the mean
+ * can remain finite when the sum rounds to infinity. Replay uses scaled population deviations
+ * and preserves subnormal sum and mean words at publication. Subnormal inputs and ordinary
+ * subnormal results are subject to the GPU's float32 handling. On windows without sum replay,
+ * the deviation-only overflow fallback still depends on the GPU's handling of overflowing
+ * float32 operations.
  *
  * Moments (sum, mean, standard deviation, count) and extremes (min, max, range) are separate
  * kernels; each is scheduled only when one of its outputs is requested.
@@ -243,80 +251,59 @@ ${getValidityWGSL(Boolean(props.validity), props.noDataValue)}`;
           variant: 'moments',
           bindings: [
             ...inputs,
-            ...write('sumOut', output.sum),
-            ...write('meanOut', output.mean),
+            // These views still contain float32 words. Publish replay bits without a float
+            // conversion, which could flush subnormal results to zero.
+            ...write('sumOut', output.sum, 'u32'),
+            ...write('meanOut', output.mean, 'u32'),
             ...write('deviationOut', output.standardDeviation),
             ...write('countOut', output.counts, 'u32')
           ],
           invocationCount: cellCount,
           workgroupSize: 64,
           declarations: `${declarations}
+${FOCAL_OVERFLOW_WGSL}
 ${FOCAL_MOMENT_SCALE_WGSL}`,
           body: `${WINDOW_SETUP_WGSL}
   var count = 0u;
   var sum = 0.0;
+  var needsSumReplay = false;
   ${forEachWindowCell(`count += 1u;
-      sum += value;`)}
+      if (!needsSumReplay) {
+        needsSumReplay = exceedsFocalSumRange(sum, value);
+        if (!needsSumReplay) {
+          sum += value;
+        }
+      }`)}
   let isDefined = count >= minimumCount && (!propagateCenterNoData || centerValid);
   let nan = getNaN();
   let divisor = f32(max(count, 1u));
-  var scaledSum = false;
-  if (isDefined && !isFiniteValue(sum)) {
-    sum = 0.0;
-    var smallSum = 0.0;
-    var smallCorrection = 0.0;
-    ${forEachWindowCell(`// Keep terms far below the overflowing sum in original units. Merge
-      // them only after the large terms have had their last chance to cancel.
-      if (abs(value) < FOCAL_MOMENT_UNITS) {
-        let nextSmallSum = smallSum + value;
-        smallCorrection += select(
-          (value - nextSmallSum) + smallSum,
-          (smallSum - nextSmallSum) + value,
-          abs(smallSum) >= abs(value)
-        );
-        smallSum = nextSmallSum;
-        continue;
-      }
-      if (!scaledSum) {
-        let nextSum = sum + value;
-        if (isFiniteValue(nextSum)) {
-          sum = nextSum;
-          continue;
-        }
-        sum = scaleFocalValue(sum);
-        scaledSum = true;
-      }
-      sum += scaleFocalValue(value);
-      // Restore the ordinary accumulation order once the running sum is representable.
-      if (abs(sum) <= FOCAL_SCALED_MAXIMUM) {
-        sum *= FOCAL_MOMENT_UNITS;
-        scaledSum = false;
-      }`)}
-    if (!scaledSum) {
-      sum += smallSum + smallCorrection;
-    }
+  var mean = 0.0;
+  var sumWord = 0u;
+  var meanWord = 0u;
+  if (isDefined && needsSumReplay) {
+    var accumulator: FocalSumWords;
+    ${forEachWindowCell('accumulateFocalValue(&accumulator, value);')}
+    let sign = makeFocalSumMagnitude(&accumulator);
+    sumWord = roundFocalSumBits(&accumulator, sign, 0u, 1u);
+    // Divide the exact sum before rounding the mean. isDefined implies count >= 1.
+    let remainder = divideFocalSumMagnitude(&accumulator, count);
+    meanWord = roundFocalSumBits(&accumulator, sign, remainder, count);
+    mean = bitcast<f32>(meanWord);
+  } else {
+    mean = sum / divisor;
+    sumWord = bitcast<u32>(sum);
+    meanWord = bitcast<u32>(mean);
   }
-  let mean = sum / divisor;
-  ${
-    output.sum
-      ? `var publishedSum = sum;
-  if (scaledSum) { publishedSum *= FOCAL_MOMENT_UNITS; }
-  sumOut[sumOutOffset + index] = select(nan, publishedSum, isDefined);`
-      : ''
-  }
-  ${
-    output.mean
-      ? 'meanOut[meanOutOffset + index] = select(nan, restoreFocalMoment(mean, scaledSum), isDefined);'
-      : ''
-  }
+  ${output.sum ? 'sumOut[sumOutOffset + index] = select(0x7fc00000u, sumWord, isDefined);' : ''}
+  ${output.mean ? 'meanOut[meanOutOffset + index] = select(0x7fc00000u, meanWord, isDefined);' : ''}
   ${output.counts ? 'countOut[countOutOffset + index] = count;' : ''}
   ${
     output.standardDeviation
       ? `var squaredDeviationSum = 0.0;
-  var scaledDownDeviation = scaledSum;
+  var scaledDownDeviation = needsSumReplay;
   var scaledUpDeviation = false;
   if (isDefined) {
-    if (!scaledSum) {
+    if (!scaledDownDeviation) {
       var hasDeviation = false;
       ${forEachWindowCell(`let deviation = value - mean;
       hasDeviation = hasDeviation || (bitcast<u32>(deviation) & 0x7fffffffu) != 0u;
@@ -326,7 +313,7 @@ ${FOCAL_MOMENT_SCALE_WGSL}`,
       scaledUpDeviation = hasDeviation && squaredDeviationSum / divisor < 1.1754943508222875e-38;
     }
     if (scaledDownDeviation) {
-      let scaledMean = select(scaleFocalValue(mean), mean, scaledSum);
+      let scaledMean = scaleFocalValue(mean);
       squaredDeviationSum = 0.0;
       ${forEachWindowCell('let deviation = scaleFocalValue(value) - scaledMean;\n      squaredDeviationSum += deviation * deviation;')}
     } else if (scaledUpDeviation) {
@@ -458,7 +445,7 @@ fn scaleUpFocalDeviation(value: f32) -> f32 {
 
 fn restoreFocalMoment(value: f32, scaled: bool) -> f32 {
   if (scaled) {
-    // The mean and population deviation are bounded by the maximum finite magnitude.
+    // The population deviation is bounded by the maximum finite magnitude.
     // Clamp in scaled units so rounding near that bound cannot overflow on restoration.
     return clamp(value, -FOCAL_SCALED_MAXIMUM, FOCAL_SCALED_MAXIMUM) * FOCAL_MOMENT_UNITS;
   }

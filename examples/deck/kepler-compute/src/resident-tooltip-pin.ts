@@ -99,7 +99,8 @@ export class ResidentTooltipPins {
       // Kepler also retains the native click. Clear it after the current store notification.
       queueMicrotask(() => {
         const staleClick = clickedReference.deref();
-        if (!this.pin && staleClick && this.host.getClicked() === staleClick) this.host.clearClicked();
+        if (!this.pin && staleClick && this.host.getClicked() === staleClick)
+          this.host.clearClicked();
       });
     };
     this.revalidateCurrent = retireIfStale;

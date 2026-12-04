@@ -276,7 +276,13 @@ it('matches dense adjacency and replays masks, weights, and finite-data admissio
     expectSuppressed(await graph.run());
     graph.mask!.write(Uint32Array.from(masked.mask));
 
-    const changed = {...masked, messageWeights: [[-1, 2, 0], [3, 0, 4]]};
+    const changed = {
+      ...masked,
+      messageWeights: [
+        [-1, 2, 0],
+        [3, 0, 4]
+      ]
+    };
     graph.messageWeights.write(Float32Array.from(changed.messageWeights.flat()));
     expectDenseResult(await graph.run(), changed);
 
@@ -358,7 +364,10 @@ it('uses the self update on an edgeless graph and enforces operand limits before
   const fixture: DenseGraphNeuralFixture = {
     adjacency: [[0]],
     features: [[-limit, 0]],
-    messageWeights: [[limit, 0, 0], [0, 0, 0]],
+    messageWeights: [
+      [limit, 0, 0],
+      [0, 0, 0]
+    ],
     updateWeights: [
       [limit, -2, 0, 0],
       [0, 0, 0, 0],
@@ -408,7 +417,7 @@ it('matches the dense oracle on weighted rows using the cooperative CSR route', 
   const fixture: DenseGraphNeuralFixture = {
     ...makeDenseGraphNeuralFixture(),
     adjacency: Array.from({length: 17}, (_, receiver) =>
-      Array.from({length: 17}, (_, source) => 1 + (receiver + 2 * source) % 4)
+      Array.from({length: 17}, (_, source) => 1 + ((receiver + 2 * source) % 4))
     ),
     features: Array.from({length: 17}, (_, vertex) => [vertex % 5, -(vertex % 3)])
   };

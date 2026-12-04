@@ -7,7 +7,10 @@ import {
   GPU_TERRAIN_SURFACE_RUNOFF_PARAMETER_LENGTH,
   GPUTerrainShallowWaterRunoff
 } from '@luma-contributors/analysis/gpu-terrain';
-import {makeGPURasterBand, makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
+import {
+  makeGPURasterBand,
+  makeGPURasterMetadata
+} from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
 import {bindAxes} from '../../interaction';
 import {parameters} from './terrain-shallow-water-runoff.parameters';
@@ -87,7 +90,9 @@ export default defineOperationRun({
     return {
       outputs: {elevation, depth},
       update: ({timeStep, manningRoughness}) => {
-        settings.write(getGPUTerrainSurfaceRunoffParameterValues({timeStep, manningRoughness}, grid));
+        settings.write(
+          getGPUTerrainSurfaceRunoffParameterValues({timeStep, manningRoughness}, grid)
+        );
         depth.write(initialDepth);
         depthRemainder.write(zeroDepth);
         momentum.write(zeroMomentum);

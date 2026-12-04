@@ -64,7 +64,8 @@ function createGraphFixture(device: Device) {
   return {
     graph,
     view,
-    write: (view: GraphDataView, words: Float32Array | Uint32Array) => buffers.get(view)!.write(words),
+    write: (view: GraphDataView, words: Float32Array | Uint32Array) =>
+      buffers.get(view)!.write(words),
     readWords: (view: GraphDataView) => readUint32(buffers.get(view)!),
     readFloats: (view: GraphDataView) => readFloat32(buffers.get(view)!),
     destroy: () => {
@@ -260,7 +261,9 @@ it('round-trips all boxplot bands and preserves every raster word on replay', as
           );
           expect(await vectors.readWords(recipe.outputs.validity)).toEqual(expected.validity);
           expect(await vectors.readWords(recipe.outputs.validCount)).toEqual([expected.validCount]);
-          expect(await vectors.readWords(recipe.outputs.medianMember)).toEqual([expected.medianMember]);
+          expect(await vectors.readWords(recipe.outputs.medianMember)).toEqual([
+            expected.medianMember
+          ]);
           for (const name of VECTOR_BANDS) {
             const result = await readPolygon(vectors, recipe.outputs.polygons[name]!);
             expectExactMembership(grid, recipe.localOrigin, expected[name], result);
@@ -401,7 +404,11 @@ it('guards producer parameters and replays distinct median and central-lower geo
         output: {...output, median: {...output.median, polygonArea: raster.parameters}}
       })
     ).toThrow(/output\.median\.polygonArea conflicts with source\.parameters/);
-    const recipe = addContourBoxplotVectorRecipe(fixture.graph, {grid, input: raster.boxplot, output});
+    const recipe = addContourBoxplotVectorRecipe(fixture.graph, {
+      grid,
+      input: raster.boxplot,
+      output
+    });
     const compiled = fixture.graph.compile();
     try {
       // The parameter buffer was initialized once. Both submissions use exactly those words.

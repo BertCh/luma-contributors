@@ -4,13 +4,13 @@
 
 import {Buffer} from '@luma.gl/core';
 import {
-  createTransientView,
   GPUReduction,
   type GPUCommandGraph,
   type GPUCommandNode,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {
   validateMaximumCount,
   validateRequirement
@@ -45,50 +45,65 @@ type SelectionInputs = Pick<
   id: string;
   candidates: readonly AnalysisAwareCodecCandidatePlan[];
 };
+type SelectionNodeContext<Parameters> = {
+  graph: GPUCommandGraph<Parameters>;
+  id: string;
+  createScratch: <Format extends 'uint32' | 'float32'>(
+    name: string,
+    format: Format,
+    length: number,
+    usage?: number
+  ) => GraphDataView<Format>;
+};
 
 export function getAnalysisAwareCodecNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   {id, grid, band, task, parameters, output, candidates}: SelectionInputs
 ): GPUCommandNode<Parameters>[] {
-  const scores = createTransientView(
+  const scratchPrefix = `${id}-internal`;
+  const context: SelectionNodeContext<Parameters> = {
     graph,
-    `${id}-scores`,
+    id,
+    createScratch: (name, format, length, usage) =>
+      createContributorTransientView(graph, `${scratchPrefix}-${name}`, format, length, {usage})
+  };
+  const {createScratch} = context;
+  const scores = createScratch(
+    'scores',
     'uint32',
     candidates.length * ANALYSIS_AWARE_CODEC_SCORE_WORD_COUNT
   );
-  const {nodes, result: reference} = getTaskNodes(graph, `${id}-reference`, grid, band, task);
+  const {nodes, result: reference} = getTaskNodes(context, 'reference', grid, band, task);
+  const {core} = task;
+  // An empty core writes one neutral comparison row, keeping scratch and reductions nonempty.
+  const comparisonCount = core ? Math.max(1, core.width * core.height) : task.rowCount;
+  const comparisonKernel = getAnalysisAwareCompareWGSL(
+    task.kind,
+    core && {...core, gridWidth: grid.width}
+  );
   for (const [index, candidate] of candidates.entries()) {
     const candidateId = candidate.id;
+    const scope = `candidate-${index}`;
     const codecComplete = candidate.kind === 'uncompressed' ? undefined : candidate.complete;
     let result = reference;
     if (candidate.kind === 'bc4') {
-      const evaluated = getBlockCodecTaskNodes(graph, candidate, grid, band, task);
+      const evaluated = getBlockCodecTaskNodes(context, scope, candidate, grid, band, task);
       nodes.push(...evaluated.nodes);
       result = evaluated.result;
     } else if (candidate.kind === 'decoded') {
-      const decoded = getTaskNodes(graph, `${candidateId}-task`, grid, candidate.band, task);
+      const decoded = getTaskNodes(context, `${scope}-task`, grid, candidate.band, task);
       nodes.push(...decoded.nodes);
       result = decoded.result;
     }
-    const differences = createTransientView(
-      graph,
-      `${candidateId}-differences`,
-      'uint32',
-      task.rowCount
-    );
-    const included = createTransientView(graph, `${candidateId}-included`, 'uint32', task.rowCount);
-    const reducedError = createTransientView(graph, `${candidateId}-reduced-error`, 'uint32', 1);
-    const reducedCount = createTransientView(graph, `${candidateId}-reduced-count`, 'uint32', 1);
+    const differences = createScratch(`${scope}-differences`, 'uint32', comparisonCount);
+    const included = createScratch(`${scope}-included`, 'uint32', comparisonCount);
+    const reducedError = createScratch(`${scope}-reduced-error`, 'uint32', 1);
+    const reducedCount = createScratch(`${scope}-reduced-count`, 'uint32', 1);
     const exactTolerance =
       task.kind === 'statistic'
         ? {
-            rows: createTransientView(
-              graph,
-              `${candidateId}-exceeds-tolerance`,
-              'uint32',
-              task.rowCount
-            ),
-            any: createTransientView(graph, `${candidateId}-any-exceeds-tolerance`, 'uint32', 1)
+            rows: createScratch(`${scope}-exceeds-tolerance`, 'uint32', comparisonCount),
+            any: createScratch(`${scope}-any-exceeds-tolerance`, 'uint32', 1)
           }
         : undefined;
     nodes.push(
@@ -96,7 +111,7 @@ export function getAnalysisAwareCodecNodes<Parameters>(
         id: `${candidateId}-compare`,
         operation: OPERATION,
         variant: `compare-${task.kind}`,
-        invocationCount: task.rowCount,
+        invocationCount: comparisonCount,
         bindings: [
           read('referenceValues', reference.values),
           read('referenceValidity', reference.validity),
@@ -108,23 +123,23 @@ export function getAnalysisAwareCodecNodes<Parameters>(
             ? [read('tolerance', parameters), write('exceedsTolerance', exactTolerance.rows)]
             : [])
         ],
-        ...getAnalysisAwareCompareWGSL(task.kind)
+        ...comparisonKernel
       }),
       ...new GPUReduction({
-        id: `${candidateId}-reduce-error`,
+        id: `${scratchPrefix}-${scope}-reduce-error`,
         input: differences,
         output: reducedError,
         operation: task.kind === 'statistic' ? 'max' : 'sum'
       }).getCommandNodes(graph),
       ...new GPUReduction({
-        id: `${candidateId}-reduce-count`,
+        id: `${scratchPrefix}-${scope}-reduce-count`,
         input: included,
         output: reducedCount,
         operation: 'sum'
       }).getCommandNodes(graph),
       ...(exactTolerance
         ? new GPUReduction({
-            id: `${candidateId}-reduce-exceeds-tolerance`,
+            id: `${scratchPrefix}-${scope}-reduce-exceeds-tolerance`,
             input: exactTolerance.rows,
             output: exactTolerance.any,
             operation: 'max'
@@ -193,29 +208,30 @@ export function getAnalysisAwareCodecNodes<Parameters>(
 }
 
 function getTaskNodes<Parameters>(
-  graph: GPUCommandGraph<Parameters>,
-  id: string,
+  {graph, id: ownerId, createScratch}: SelectionNodeContext<Parameters>,
+  scope: string,
   grid: Readonly<GPURasterMetadata>,
   band: GPURasterBufferBand<'float32'>,
   task: GPUAnalysisAwareCodecTask
 ): {nodes: GPUCommandNode<Parameters>[]; result: GPUAnalysisAwareCodecTaskResult} {
+  const id = `${ownerId}-${scope}`;
   const {rowCount, kind, estimatedCommandNodeCount} = task;
   const usage = Buffer.STORAGE | Buffer.COPY_DST;
-  const validity = createTransientView(graph, `${id}-result-validity`, 'uint32', rowCount, usage);
+  const validity = createScratch(`${scope}-result-validity`, 'uint32', rowCount, usage);
   const status = Object.freeze({
-    complete: createTransientView(graph, `${id}-result-complete`, 'uint32', 1, usage)
+    complete: createScratch(`${scope}-result-complete`, 'uint32', 1, usage)
   });
   const result = Object.freeze(
     kind === 'statistic'
       ? {
           kind,
-          values: createTransientView(graph, `${id}-result-values`, 'float32', rowCount, usage),
+          values: createScratch(`${scope}-result-values`, 'float32', rowCount, usage),
           validity,
           status
         }
       : {
           kind,
-          values: createTransientView(graph, `${id}-result-values`, 'uint32', rowCount, usage),
+          values: createScratch(`${scope}-result-values`, 'uint32', rowCount, usage),
           validity,
           status
         }
@@ -242,25 +258,17 @@ function getTaskNodes<Parameters>(
 }
 
 function getBlockCodecTaskNodes<Parameters>(
-  graph: GPUCommandGraph<Parameters>,
+  context: SelectionNodeContext<Parameters>,
+  scope: string,
   candidate: Extract<AnalysisAwareCodecCandidatePlan, {kind: 'bc4'}>,
   grid: Readonly<GPURasterMetadata>,
   band: GPURasterBufferBand<'float32'>,
   task: GPUAnalysisAwareCodecTask
 ): {nodes: GPUCommandNode<Parameters>[]; result: GPUAnalysisAwareCodecTaskResult} {
+  const {graph, createScratch} = context;
   const {id, layout} = candidate;
-  const compressed = createTransientView(
-    graph,
-    `${id}-compressed`,
-    'uint32',
-    layout.compressedWordCount
-  );
-  const maximumError = createTransientView(
-    graph,
-    `${id}-block-error`,
-    'float32',
-    layout.blockCount
-  );
+  const compressed = createScratch(`${scope}-compressed`, 'uint32', layout.compressedWordCount);
+  const maximumError = createScratch(`${scope}-block-error`, 'float32', layout.blockCount);
   const encoder = new GPURasterBlockCodec({
     id: `${id}-encode`,
     mode: 'encode',
@@ -271,8 +279,8 @@ function getBlockCodecTaskNodes<Parameters>(
   const encodeNodes = encoder.getCommandNodes(graph);
   if (task.compressedFocal !== undefined) {
     const evaluated = getCompressedFocalTaskNodes(
-      graph,
-      `${id}-task`,
+      context,
+      `${scope}-task`,
       grid,
       {compressed, maximumError},
       layout.cellCount,
@@ -281,14 +289,8 @@ function getBlockCodecTaskNodes<Parameters>(
     return {nodes: [...encodeNodes, ...evaluated.nodes], result: evaluated.result};
   }
   const usage = Buffer.STORAGE | (task.copyRaster === true ? Buffer.COPY_SRC : 0);
-  const values = createTransientView(graph, `${id}-decoded`, 'float32', layout.cellCount, usage);
-  const validity = createTransientView(
-    graph,
-    `${id}-decoded-validity`,
-    'uint32',
-    layout.cellCount,
-    usage
-  );
+  const values = createScratch(`${scope}-decoded`, 'float32', layout.cellCount, usage);
+  const validity = createScratch(`${scope}-decoded-validity`, 'uint32', layout.cellCount, usage);
   const decoder = new GPURasterBlockCodec({
     id: `${id}-decode`,
     mode: 'decode',
@@ -298,8 +300,8 @@ function getBlockCodecTaskNodes<Parameters>(
   });
   const decodeNodes = decoder.getCommandNodes(graph);
   const decoded = getTaskNodes(
-    graph,
-    `${id}-task`,
+    context,
+    `${scope}-task`,
     grid,
     {id: band.id, format: 'float32', storage: {kind: 'buffer', values}, validity},
     task
@@ -311,22 +313,23 @@ function getBlockCodecTaskNodes<Parameters>(
 }
 
 function getCompressedFocalTaskNodes<Parameters>(
-  graph: GPUCommandGraph<Parameters>,
-  id: string,
+  {graph, id: ownerId, createScratch}: SelectionNodeContext<Parameters>,
+  scope: string,
   grid: Readonly<GPURasterMetadata>,
   encoded: {compressed: WordView; maximumError: GraphDataView<'float32'>},
   cellCount: number,
   {radius, statistic}: NonNullable<GPUAnalysisAwareCodecTask['compressedFocal']>
 ): {nodes: GPUCommandNode<Parameters>[]; result: GPUAnalysisAwareCodecTaskResult} {
+  const id = `${ownerId}-${scope}`;
   const output = {
-    minimum: createTransientView(graph, `${id}-minimum`, 'float32', cellCount),
-    maximum: createTransientView(graph, `${id}-maximum`, 'float32', cellCount),
-    mean: createTransientView(graph, `${id}-mean`, 'float32', cellCount),
-    maximumError: createTransientView(graph, `${id}-maximum-error`, 'float32', cellCount),
-    validCount: createTransientView(graph, `${id}-valid-count`, 'uint32', cellCount),
-    validity: createTransientView(graph, `${id}-result-validity`, 'uint32', cellCount)
+    minimum: createScratch(`${scope}-minimum`, 'float32', cellCount),
+    maximum: createScratch(`${scope}-maximum`, 'float32', cellCount),
+    mean: createScratch(`${scope}-mean`, 'float32', cellCount),
+    maximumError: createScratch(`${scope}-maximum-error`, 'float32', cellCount),
+    validCount: createScratch(`${scope}-valid-count`, 'uint32', cellCount),
+    validity: createScratch(`${scope}-result-validity`, 'uint32', cellCount)
   };
-  const complete = createTransientView(graph, `${id}-result-complete`, 'uint32', 1);
+  const complete = createScratch(`${scope}-result-complete`, 'uint32', 1);
   const focal = new GPURasterBlockCompressedStatistics({
     id: `${id}-focal`,
     grid,

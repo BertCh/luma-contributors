@@ -32,7 +32,11 @@ const ORIENTATION_CASES: readonly [
   [[EAST, NORTH, WEST], 0, 1, 2],
   // Same geometry at subnormal scale. The leading cofactor is -2^-298 in sorted order.
   [
-    [[LEAST_FLOAT32, 0, 0], [0, LEAST_FLOAT32, 0], [-LEAST_FLOAT32, 0, 0]],
+    [
+      [LEAST_FLOAT32, 0, 0],
+      [0, LEAST_FLOAT32, 0],
+      [-LEAST_FLOAT32, 0, 0]
+    ],
     0,
     1,
     2
@@ -50,7 +54,16 @@ const ORIENTATION_CASES: readonly [
   // For x, y and z axis triples the first nonzero term has two perturbations.
   [[[0.25, 0, 0], [0.5, 0, 0], EAST], 0, 1, 2],
   [[[0, 0.25, 0], [0, 0.5, 0], NORTH], 0, -1, 2],
-  [[[0, 0, -1], [0, 0, -0.5], [0, 0, -0.25]], 0, -1, 2],
+  [
+    [
+      [0, 0, -1],
+      [0, 0, -0.5],
+      [0, 0, -0.25]
+    ],
+    0,
+    -1,
+    2
+  ],
   // With the largest on the positive z axis, the smallest's negative x makes
   // the middle point's y perturbation dominate the two-perturbation term.
   [[WEST, [0, 0, 0.5], POLE], 0, -1, 2],
@@ -104,25 +117,95 @@ const CROSSING_CASES: readonly [
   // Interleaved equatorial arcs. Every triple in sorted y order has positive
   // sign (the z cofactor is the difference between the two larger y values).
   // The signs of ABC, ABD, CDA, CDB are therefore -, +, +, -.
-  [[[1, -1, 0], [1, 0.5, 0], [1, -0.5, 0], [1, 1, 0]], 0, 1, 2],
+  [
+    [
+      [1, -1, 0],
+      [1, 0.5, 0],
+      [1, -0.5, 0],
+      [1, 1, 0]
+    ],
+    0,
+    1,
+    2
+  ],
   // Adjacent disjoint equatorial arcs and nested equatorial arcs.
-  [[[1, -1, 0], [1, -0.5, 0], [1, 0.5, 0], [1, 1, 0]], 0, 0, 2],
-  [[[1, -1, 0], [1, 1, 0], [1, -0.5, 0], [1, 0.5, 0]], 0, 0, 2],
+  [
+    [
+      [1, -1, 0],
+      [1, -0.5, 0],
+      [1, 0.5, 0],
+      [1, 1, 0]
+    ],
+    0,
+    0,
+    2
+  ],
+  [
+    [
+      [1, -1, 0],
+      [1, 1, 0],
+      [1, -0.5, 0],
+      [1, 0.5, 0]
+    ],
+    0,
+    0,
+    2
+  ],
   // The symbolic equatorial sign puts the touching endpoint opposite the elevated endpoint.
   [[[1, -1, 0], [1, 1, 0], EAST, [1, 0, 1]], 0, 1, 2],
   // Raising the touching endpoint puts both endpoints on the same side.
   // The determinant 2^-21 is below the band and must survive refinement.
-  [[[1, -1, 0], [1, 1, 0], [1, 0, 2 ** -22], [1, 0, 1]], 0, 0, 2],
+  [
+    [
+      [1, -1, 0],
+      [1, 1, 0],
+      [1, 0, 2 ** -22],
+      [1, 0, 1]
+    ],
+    0,
+    0,
+    2
+  ],
   // A shared vertex also prevents an interior crossing.
-  [[[1, -1, 0], [1, 1, 0], [1, 1, -0], [1, 0, 1]], 0, 0, 2],
+  [
+    [
+      [1, -1, 0],
+      [1, 1, 0],
+      [1, 1, -0],
+      [1, 0, 1]
+    ],
+    0,
+    0,
+    2
+  ],
   [[EAST, EAST, [1, 0, -1], [1, 0, 1]], 0, 0, 2],
   // Perturbing WEST in +z selects the northern semicircle for WEST–EAST.
   [[WEST, EAST, [0, -1, 1], [0, 1, 1]], 0, 1, 2],
   [[WEST, EAST, [0, -1, -1], [0, 1, -1]], 0, 0, 2],
   // The two great circles intersect at both ±x. These arcs select the same
   // antipode in the first row and different antipodes in the second.
-  [[[1, -1, 0], [1, 1, 0], [1, 0, -1], [1, 0, 1]], 1, 1, 1],
-  [[[1, -1, 0], [1, 1, 0], [-1, 0, -1], [-1, 0, 1]], 0, 0, 0],
+  [
+    [
+      [1, -1, 0],
+      [1, 1, 0],
+      [1, 0, -1],
+      [1, 0, 1]
+    ],
+    1,
+    1,
+    1
+  ],
+  [
+    [
+      [1, -1, 0],
+      [1, 1, 0],
+      [-1, 0, -1],
+      [-1, 0, 1]
+    ],
+    0,
+    0,
+    0
+  ],
   // A certified conflict rules out a crossing even when one side is exactly zero.
   [[EAST, NORTH, [1, 0, 1], [1, 0, 0.5]], 0, 0, 0],
   [[EAST, NORTH, [0, 0, 0], POLE], 0, 0, 3]

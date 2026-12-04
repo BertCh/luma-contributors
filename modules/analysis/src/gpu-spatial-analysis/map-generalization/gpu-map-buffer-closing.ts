@@ -242,9 +242,19 @@ export class GPUMapBufferClosing implements GPUCommandNodeProducer {
     );
     validateCapacity(id, 'capacity.expansion.rings', expansion.rings, 1, MAXIMUM_POLYGON_RINGS);
 
-    validateRequirement(id, Boolean(fields.output), 'output must supply geometry, membership and status');
+    validateRequirement(
+      id,
+      Boolean(fields.output),
+      'output must supply geometry, membership and status'
+    );
     const output = captureConstructionFields(fields.output, ['geometry', 'membership', 'status']);
-    const closed = captureGeometry(id, 'output.geometry', output.geometry, MAXIMUM_POLYGON_RINGS, 1);
+    const closed = captureGeometry(
+      id,
+      'output.geometry',
+      output.geometry,
+      MAXIMUM_POLYGON_RINGS,
+      1
+    );
     const ringCapacity = closed.ringOffsets.length - 1;
     for (const field of ['featureOffsets', 'polygonOffsets'] as const) {
       validateViewLength(id, `output.geometry.${field}`, closed[field], ringCapacity + 1);
@@ -258,7 +268,13 @@ export class GPUMapBufferClosing implements GPUCommandNodeProducer {
     const pairCapacity = ringCapacity * sourceFeatureCount;
     validateSinglePackedView(pairs.leftRows, ['uint32'], identity, 'output.membership.leftRows');
     validateSinglePackedView(pairs.rightRows, ['uint32'], identity, 'output.membership.rightRows');
-    validateCapacity(id, 'output.membership.leftRows.length', pairs.leftRows.length, 1, pairCapacity);
+    validateCapacity(
+      id,
+      'output.membership.leftRows.length',
+      pairs.leftRows.length,
+      1,
+      pairCapacity
+    );
     validateViewLength(id, 'output.membership.rightRows', pairs.rightRows, pairs.leftRows.length);
     validateRequirement(
       id,
@@ -347,7 +363,8 @@ export class GPUMapBufferClosing implements GPUCommandNodeProducer {
       }
     });
     this.estimatedCommandNodeCount =
-      2 * BUFFER_COMMAND_NODE_ALLOWANCE + this.membershipJoin.estimatedCommandNodeCount +
+      2 * BUFFER_COMMAND_NODE_ALLOWANCE +
+      this.membershipJoin.estimatedCommandNodeCount +
       CLOSING_COMMAND_NODE_COUNT;
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }

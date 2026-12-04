@@ -412,6 +412,7 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
         validateCapacity(this.id, `${path}.length`, response.length, rowCount, rowCount);
       }
       const coefficientCount = rowCount * columnCount;
+      const {parameters} = refits;
       for (const [name, view, format, length] of [
         ['output.bounds', refits.output.bounds, 'float32x2', coefficientCount],
         ['output.validity', refits.output.validity, 'uint32', coefficientCount],
@@ -422,12 +423,11 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
           'uint32',
           1
         ],
-        ['parameters', refits.parameters, 'float32', 1]
+        ...(parameters === undefined ? [] : [['parameters', parameters, 'float32', 1] as const])
       ] as const) {
-        if (name === 'parameters' && view === undefined) continue;
         const path = `coefficientConfidenceInterval.${name}`;
         validateSinglePackedView(view, [format], identity, path);
-        validateCapacity(this.id, `${path}.length`, view!.length, length, length);
+        validateCapacity(this.id, `${path}.length`, view.length, length, length);
       }
     }
     // Snapshot/convergence: three per sweep. Each component adds prepare/fit/inference plus
@@ -681,10 +681,16 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
     );
     const workspace: MGWRCoefficientResampleWorkspace = {
       coefficients: createTransientView(
-        graph, `${id}-resample-coefficients`, 'float32', workspaceLength
+        graph,
+        `${id}-resample-coefficients`,
+        'float32',
+        workspaceLength
       ),
       iterationLimits: createTransientView(
-        graph, `${id}-resample-iteration-limits`, 'uint32', refits.responses.length
+        graph,
+        `${id}-resample-iteration-limits`,
+        'uint32',
+        refits.responses.length
       )
     };
     for (const [resampleIndex, response] of refits.responses.entries()) {
@@ -769,9 +775,7 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
           bytes / 4
         ])
       ),
-      ...(publishInference
-        ? {'response smoother': rowCount * rowCount * columnCount}
-        : {}),
+      ...(publishInference ? {'response smoother': rowCount * rowCount * columnCount} : {}),
       ...(useGlobalFit
         ? {
             'global fit': columnCount,
@@ -930,7 +934,14 @@ fn isActive(row: u32) -> bool { return isFiniteBits(pairs[pairsOffset + 2u * row
           },
           ...(stopGate ? [stopGate.binding] : []),
           ...(resample
-            ? [{name: 'missingResponse', view: resample.missingResponse, type: 'u32' as const, access: 'read' as const}]
+            ? [
+                {
+                  name: 'missingResponse',
+                  view: resample.missingResponse,
+                  type: 'u32' as const,
+                  access: 'read' as const
+                }
+              ]
             : []),
           ...(globalFit
             ? [{name: 'globalFit', view: globalFit, type: 'f32' as const, access: 'read' as const}]
@@ -939,13 +950,13 @@ fn isActive(row: u32) -> bool { return isFiniteBits(pairs[pairsOffset + 2u * row
         body: `coefficients[coefficientsOffset + index] = ${globalFit ? `globalFit[globalFitOffset + index % ${columns}u]` : '0.0'};
 if (index < ${columns}u) { componentSearchIterationLimitReached[componentSearchIterationLimitReachedOffset + index] = 0u; }
 if (index == 0u) { state[stateOffset] = 3u; state[stateOffset + 1u] = 0u; ${stopGate?.armWGSL ?? ''}${
-  resample
-    ? `
+          resample
+            ? `
   if (missingResponse[missingResponseOffset] != 0u) {
     state[stateOffset] = ${GPU_MULTISCALE_GEOGRAPHICALLY_WEIGHTED_REGRESSION_STATUS.EXCLUDED}u; ${disarmGate}
   }`
-    : ''
-} }`
+            : ''
+        } }`
       })
     );
     nodes.push(
@@ -1482,9 +1493,10 @@ function getCoefficientIntervalInputColumns(
   return {
     'coefficientConfidenceInterval.parameters': interval.parameters,
     ...Object.fromEntries(
-      interval.responses.map((response, index) => [
-        `coefficientConfidenceInterval.responses[${index}]`, response
-      ] as const)
+      interval.responses.map(
+        (response, index) =>
+          [`coefficientConfidenceInterval.responses[${index}]`, response] as const
+      )
     )
   };
 }

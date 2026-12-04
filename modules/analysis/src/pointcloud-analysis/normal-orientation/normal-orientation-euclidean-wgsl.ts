@@ -72,8 +72,10 @@ fn getRoundedDistanceKey(squared: ptr<function, ForestSquaredDistance>) -> u32 {
 }
 `;
 
-export const NORMAL_ORIENTATION_BUILD_EUCLIDEAN_EDGES_BODY = /* wgsl */ `
+export function getNormalOrientationBuildEuclideanEdgesBody(edgeGuard = ''): string {
+  return /* wgsl */ `
 edgeWords[edgeWordsOffset + index] = NONE;
+${edgeGuard}
 let endpoints = readEdgeEndpoints(index);
 if (endpoints.x >= endpoints.y) { return; }
 let radiusWord = state[stateOffset + RADIUS_WORD];
@@ -88,3 +90,4 @@ if (radiusWord != 0x7f800000u) {
 let distanceKey = getRoundedDistanceKey(&squared);
 let flip = isNormalInputDotNegative(readNormalWords(endpoints.x), readNormalWords(endpoints.y));
 edgeWords[edgeWordsOffset + index] = distanceKey | select(0u, FLIP, flip);`;
+}

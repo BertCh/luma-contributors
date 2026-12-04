@@ -137,7 +137,10 @@ function createMorph(getView: GPUContributorOperationViewGetter) {
 
 function createMorphOperation() {
   const outputs: Record<string, GPUContributorOperationOutput> = Object.fromEntries(
-    Object.entries(MORPH_OUTPUTS).map(([value, [format, length]]) => [value, {value, format, length}])
+    Object.entries(MORPH_OUTPUTS).map(([value, [format, length]]) => [
+      value,
+      {value, format, length}
+    ])
   );
   return new GPUContributorOperation({
     id: 'transport-morph',
@@ -149,8 +152,9 @@ function createMorphOperation() {
 
 async function getNamedFrames(
   device: Device,
-  Operation: typeof GPUSinkhornDivergenceOperation | typeof CPUSinkhornDivergenceOperation =
-    GPUSinkhornDivergenceOperation
+  Operation:
+    | typeof GPUSinkhornDivergenceOperation
+    | typeof CPUSinkhornDivergenceOperation = GPUSinkhornDivergenceOperation
 ): Promise<Rows[]> {
   const graph = new GPUGraph();
   declareInputs(graph, makeFrameInputs(CROSS_PLAN_FRAMES[0], true));
@@ -229,7 +233,8 @@ async function getResidentFrames(
           const legacyWords: Rows = {};
           for (const name of outputNames) {
             const vector = execution.outputs[name];
-            if (!(vector instanceof GPUVector)) throw new Error(`Expected a GPU vector for ${name}`);
+            if (!(vector instanceof GPUVector))
+              throw new Error(`Expected a GPU vector for ${name}`);
             const values = getCPUVectorRows(await makeCPUVectorFromGPUVector(vector));
             rows[name] = Array.from(values);
             if (LEGACY_OUTPUT_NAMES.includes(name)) {

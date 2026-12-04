@@ -23,8 +23,7 @@ export const EDGE_GLYPHS = [
 // Frozen from independent 64-bit integer Philox products and (roundKey - row) mod 4 pairings,
 // then counting the sole close time pair across the spatial edges (0, 1) and (0, 2).
 export const KNOX_SEEDED_COUNTS = [
-  0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0,
-  1, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0
+  0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0
 ] as const;
 
 export function wrapRunBuffer<Format extends RunFormat>(

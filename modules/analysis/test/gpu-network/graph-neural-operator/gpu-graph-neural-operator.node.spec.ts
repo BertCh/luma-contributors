@@ -372,10 +372,7 @@ describe('dense graph neural operator reference', () => {
   it('gathers by receiver, includes self edges once, and updates an isolated row from self', () => {
     const actual = evaluateDenseGraphNeuralOperator(makeDenseGraphNeuralFixture());
     expect(actual.values).toEqual([
-      7.25, 10, 10.75, -7.75,
-      11.5, -15, 0, 8.5,
-      13.5, 15, 12, -17.5,
-      4.5, -11, 4, 11.5
+      7.25, 10, 10.75, -7.75, 11.5, -15, 0, 8.5, 13.5, 15, 12, -17.5, 4.5, -11, 4, 11.5
     ]);
     expect(actual.validity).toEqual([1, 1, 1, 1]);
   });

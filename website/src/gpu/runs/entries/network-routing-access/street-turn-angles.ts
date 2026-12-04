@@ -13,16 +13,29 @@ const PAIR_LABELS = ['1', '2', '3', '4'];
 
 export default defineOperationRun({
   parameters,
-  caption: 'The streets slider changes the northward component of one terminal bearing. Positive turns are counterclockwise.',
+  caption:
+    'The streets slider changes the northward component of one terminal bearing. Positive turns are counterclockwise.',
   createInputs: () => null,
   build(builder) {
     // Like the headless fixture, these chain rows meet at a junction and include an exact U-turn.
-    const chainNodes = builder.upload('chain-nodes', 'uint32x2', Uint32Array.of(0, 1, 1, 2, 1, 3, 1, 4));
-    const chainCosts = builder.upload('chain-costs', 'float32x2', Float32Array.of(2, 3, 7, 5, 6, 8, 4, 9));
+    const chainNodes = builder.upload(
+      'chain-nodes',
+      'uint32x2',
+      Uint32Array.of(0, 1, 1, 2, 1, 3, 1, 4)
+    );
+    const chainCosts = builder.upload(
+      'chain-costs',
+      'float32x2',
+      Float32Array.of(2, 3, 7, 5, 6, 8, 4, 9)
+    );
     const endpointBearings = builder.allocate('endpoint-bearings', 'float32x4', chainNodes.length);
     const turnPairs = builder.allocate('turn-pairs', 'uint32x2', PAIR_LABELS.length);
     const turnOffsets = builder.upload('turn-offsets', 'uint32', Uint32Array.of(0, 2, 4));
-    const pairCenters = builder.upload('pair-centers', 'float32', Float32Array.of(0.5, 1.5, 2.5, 3.5));
+    const pairCenters = builder.upload(
+      'pair-centers',
+      'float32',
+      Float32Array.of(0.5, 1.5, 2.5, 3.5)
+    );
     const groupCount = turnOffsets.length - 1;
     const signedAngles = builder.allocate('signed-angles', 'float32', turnPairs.length);
     const mean = builder.allocate('mean', 'float32', groupCount);

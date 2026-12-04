@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {NEXT_BVH_SUBTREE_WGSL} from '../../analysis-core/graph-support/segment-bvh';
 import {
   EXACT_ORIENTATION_MAGNITUDE_WGSL,
   EXACT_ORIENTATION_WGSL
@@ -86,9 +87,7 @@ export function getGroundSearchWGSL(
 ): string {
   const status = GPU_POINT_CLOUD_GROUND_HEIGHT_STATUS;
   const nearest = method === 'nearest';
-  const advance = nearest
-    ? 'popGroundNode(&deferred, &deferredCount)'
-    : 'nextGroundSubtree(cursor)';
+  const advance = nearest ? 'popGroundNode(&deferred, &deferredCount)' : 'nextBVHSubtree(cursor)';
   return /* wgsl */ `
 ${FINITE_POINT_WGSL}
 ${GROUND_HEIGHT_RANGE_WGSL}
@@ -101,6 +100,7 @@ ${
 ${READ_TRIANGLE_WGSL}
 ${EXACT_ORIENTATION_WGSL}
 ${EXACT_ORIENTATION_MAGNITUDE_WGSL}
+${NEXT_BVH_SUBTREE_WGSL}
 `
 }
 const MISSING_ROW: u32 = 0xffffffffu;
@@ -156,12 +156,6 @@ fn compareGroundDistances(point: vec2f, first: vec2f, second: vec2f) -> i32 {
   return comparePointCloudNorms(vec3f(first, 0.0), query, vec3f(second, 0.0), query);
 }`
     : `
-// One-based heap indices. Pop trailing right-child bits to find the next sibling.
-fn nextGroundSubtree(cursor: u32) -> u32 {
-  let leftAncestor = cursor >> countTrailingZeros(~cursor);
-  return select(leftAncestor + 1u, 0u, leftAncestor == 0u);
-}
-
 fn interpolateGroundTriangle(
   query: vec3f, first: vec3f, second: vec3f, third: vec3f
 ) -> GroundSample {

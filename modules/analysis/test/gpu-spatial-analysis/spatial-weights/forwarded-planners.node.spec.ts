@@ -9,7 +9,7 @@ import {
 } from '../../../src/gpu-spatial-analysis/spatial-weights/gpu-island-attachment';
 import {GPUSpatialWeightsTraces} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-spatial-weights-traces';
 
-it('SCL-12 island planning refuses the same unsupported distances as construction', () => {
+it('SCL-12 forwarded island planning and construction agree on distance capacity', () => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   let serial = 0;
@@ -36,9 +36,20 @@ it('SCL-12 island planning refuses the same unsupported distances as constructio
   try {
     expect(GPU_ISLAND_ATTACHMENT_PLANNER.getExecutionPlan(props).feasible).toBe(true);
     expect(() => new GPUIslandAttachment(props)).not.toThrow();
-    const unsupported = {...props, output: {...props.output, distances: view('float32', 18)}};
-    expect(() => new GPUIslandAttachment(unsupported)).toThrow(/distances/);
-    expect(GPU_ISLAND_ATTACHMENT_PLANNER.getExecutionPlan(unsupported).feasible).toBe(false);
+    const withDistances = {
+      ...props,
+      output: {...props.output, addedDistances: view('float32', 18)}
+    };
+    expect(() => new GPUIslandAttachment(withDistances)).not.toThrow();
+    expect(GPU_ISLAND_ATTACHMENT_PLANNER.getExecutionPlan(withDistances).feasible).toBe(true);
+    const shortDistances = {
+      ...props,
+      output: {...props.output, addedDistances: view('float32', 17)}
+    };
+    expect(() => new GPUIslandAttachment(shortDistances)).toThrow(
+      /output\.addedDistances length must equal output\.neighbors length/
+    );
+    expect(GPU_ISLAND_ATTACHMENT_PLANNER.getExecutionPlan(shortDistances).feasible).toBe(false);
   } finally {
     device.destroy();
   }

@@ -167,13 +167,10 @@ export function createRasterTiledRelaxation<Parameters>(
     graph,
     `${props.id}-relax`,
     props.operation,
-    tileCount * ITERATION_GATE_WORKGROUP_SIZE,
-    props.id
+    tileCount * ITERATION_GATE_WORKGROUP_SIZE
   );
   const tileStamps = createContributorTransientView(
     graph,
-    props.operation,
-    props.id,
     `${props.id}-tile-stamps`,
     'uint32',
     tileCount
@@ -219,7 +216,6 @@ function createContinuedRelaxation<Parameters>(
     `${props.id}-relax`,
     props.operation,
     tileCount * ITERATION_GATE_WORKGROUP_SIZE,
-    props.id,
     {status: stateView, limitWord: CONTINUATION_LIMIT_WORD}
   );
   // A sub-view of the caller's state; the relaxation kernels address it through `status`.

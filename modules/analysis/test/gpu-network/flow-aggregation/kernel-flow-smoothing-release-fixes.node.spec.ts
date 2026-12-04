@@ -269,7 +269,10 @@ it('preserves the reference weighted-mean words at the 1,024-zone route boundary
   // The incumbent first pass produces (8 + 2/2)/1.5 and (-2 + 10/2)/1.5.
   // The next pass makes them (6 + 2/2)/1.5 and 2. Only those two shader lanes need execution.
   const {rowWords, columnWords} = executeWeightedMeans(
-    matrix, kernelWeights, Array<number>(2 * zoneCount).fill(0), 2
+    matrix,
+    kernelWeights,
+    Array<number>(2 * zoneCount).fill(0),
+    2
   );
   expect(rowWords).toEqual([0x40c00000, 0x40000000]);
   expect(columnWords).toEqual([0x40955555, 0x40000000]);

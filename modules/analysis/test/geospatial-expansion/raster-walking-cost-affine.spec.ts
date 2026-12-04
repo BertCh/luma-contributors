@@ -59,54 +59,53 @@ it.each(WALKING_AFFINE_CASES)('matches explicit walking step lengths on $name', 
   }
 });
 
-it.each(WALKING_AFFINE_REPLAY_CASES)(
-  'rejects %s and recovers on the same compiled walking graph',
-  async scene => {
-    const device = await getWebGPUTestDevice();
-    requireTestDevice(device);
-    const {props, input, frames} = createWalkingAffineReplay(scene);
-    const outputs = ['costs', 'validity', 'converged', 'rounds', 'limit', 'invalid'];
-    for (const operation of [
-      new GPURasterWalkingCostOperation(props),
-      new CPURasterWalkingCostOperation(props)
-    ]) {
-      const graph = new GPUGraph({id: 'walking-affine-replay'});
-      const graphInputs = Object.fromEntries(
-        Object.entries(createWalkingGraphInputs(input)).map(([name, {format, values}]) => {
-          const vector = makeCPUVector(format, values);
-          graph.addInput(name, gpuGraph.vector(format, {length: vector.length}));
-          return [name, vector];
-        })
-      );
-      graph.add(operation);
-      const compiled = graph.compile(device, {
-        outputs,
-        outputLocations: Object.fromEntries(outputs.map(name => [name, 'cpu' as const]))
-      });
-      try {
-        for (const frame of frames) {
-          const result = await compiled.run({
-            inputs: {...graphInputs, parameters: makeCPUVector('float32', frame.parameters)}
-          });
-          const getRows = (name: string) => {
-            const value = result[name];
-            if (!(value instanceof CPUVector)) throw new Error(`Expected a CPU vector for ${name}`);
-            return getCPUVectorRows(value);
-          };
-          const costs = getRows('costs');
-          expect(costs[0]).toBe(0);
-          if (frame.invalid) expect(costs[1]).toBe(Infinity);
-          else expect(Math.abs(costs[1] - frame.cost)).toBeLessThanOrEqual(frame.cost * 3e-5);
-          expect(getRows('validity')).toEqual(Uint32Array.of(1, 1));
-          expect(getRows('converged')).toEqual(Uint32Array.of(1));
-          expect(getRows('rounds')).toEqual(Uint32Array.of(frame.rounds));
-          expect(getRows('limit')).toEqual(Uint32Array.of(0));
-          expect(getRows('invalid')).toEqual(Uint32Array.of(frame.invalid));
-        }
-      } finally {
-        compiled.destroy();
-        if (operation instanceof GPURasterWalkingCostOperation) operation.destroy();
+it.each(
+  WALKING_AFFINE_REPLAY_CASES
+)('rejects %s and recovers on the same compiled walking graph', async scene => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const {props, input, frames} = createWalkingAffineReplay(scene);
+  const outputs = ['costs', 'validity', 'converged', 'rounds', 'limit', 'invalid'];
+  for (const operation of [
+    new GPURasterWalkingCostOperation(props),
+    new CPURasterWalkingCostOperation(props)
+  ]) {
+    const graph = new GPUGraph({id: 'walking-affine-replay'});
+    const graphInputs = Object.fromEntries(
+      Object.entries(createWalkingGraphInputs(input)).map(([name, {format, values}]) => {
+        const vector = makeCPUVector(format, values);
+        graph.addInput(name, gpuGraph.vector(format, {length: vector.length}));
+        return [name, vector];
+      })
+    );
+    graph.add(operation);
+    const compiled = graph.compile(device, {
+      outputs,
+      outputLocations: Object.fromEntries(outputs.map(name => [name, 'cpu' as const]))
+    });
+    try {
+      for (const frame of frames) {
+        const result = await compiled.run({
+          inputs: {...graphInputs, parameters: makeCPUVector('float32', frame.parameters)}
+        });
+        const getRows = (name: string) => {
+          const value = result[name];
+          if (!(value instanceof CPUVector)) throw new Error(`Expected a CPU vector for ${name}`);
+          return getCPUVectorRows(value);
+        };
+        const costs = getRows('costs');
+        expect(costs[0]).toBe(0);
+        if (frame.invalid) expect(costs[1]).toBe(Infinity);
+        else expect(Math.abs(costs[1] - frame.cost)).toBeLessThanOrEqual(frame.cost * 3e-5);
+        expect(getRows('validity')).toEqual(Uint32Array.of(1, 1));
+        expect(getRows('converged')).toEqual(Uint32Array.of(1));
+        expect(getRows('rounds')).toEqual(Uint32Array.of(frame.rounds));
+        expect(getRows('limit')).toEqual(Uint32Array.of(0));
+        expect(getRows('invalid')).toEqual(Uint32Array.of(frame.invalid));
       }
+    } finally {
+      compiled.destroy();
+      if (operation instanceof GPURasterWalkingCostOperation) operation.destroy();
     }
   }
-);
+});

@@ -13,7 +13,11 @@ import {
   type WGSLKernelBinding,
   type WGSLKernelProps
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPURasterSuperpixelsProps} from './gpu-raster-superpixels';
+import type {
+  GPURasterSuperpixelRefinement,
+  GPURasterSuperpixelsProps
+} from './gpu-raster-superpixels';
+import {getSuperpixelRefinementNodes} from './superpixel-refinement-nodes';
 import {COMPONENT_STATE_WGSL, getSuperpixelConnectivityNodes} from './superpixels-connectivity';
 import {
   ASSIGN_BODY,
@@ -40,7 +44,10 @@ export function getRasterSuperpixelNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
   operation: string,
-  props: GPURasterSuperpixelsProps & {maximumIterations: number},
+  props: GPURasterSuperpixelsProps & {
+    maximumIterations: number;
+    refinement?: Required<GPURasterSuperpixelRefinement>;
+  },
   cellCount: number,
   seedCount: number
 ): GPUCommandNode<Parameters>[] {
@@ -52,13 +59,22 @@ export function getRasterSuperpixelNodes<Parameters>(
     connectivity,
     maximumConnectivityIterations = DEFAULT_SUPERPIXEL_CONNECTIVITY_ITERATIONS,
     maximumIterations,
+    refinement,
     output
   } = props;
-  const features = createTransientView(graph, `${id}-features`, 'float32', cellCount * bands.length);
+  const features = createTransientView(
+    graph,
+    `${id}-features`,
+    'float32',
+    cellCount * bands.length
+  );
   const featureValidity = createTransientView(graph, `${id}-feature-validity`, 'uint32', cellCount);
   const assignments = createTransientView(graph, `${id}-assignments`, 'uint32', cellCount);
   const centers = createTransientView(
-    graph, `${id}-centers`, 'float32', seedCount * SUPERPIXEL_CENTER_WORDS
+    graph,
+    `${id}-centers`,
+    'float32',
+    seedCount * SUPERPIXEL_CENTER_WORDS
   );
   const state = createTransientView(graph, `${id}-state`, 'uint32', SUPERPIXEL_STATE_WORDS);
   const workgroupSize = SUPERPIXEL_WORKGROUP_SIZE;
@@ -66,7 +82,10 @@ export function getRasterSuperpixelNodes<Parameters>(
   const gate = createWGSLDispatchGate(graph, {
     id: `${id}-gate`,
     operation,
-    shapes: [[cellCount, workgroupSize], [centroidInvocationCount, workgroupSize]]
+    shapes: [
+      [cellCount, workgroupSize],
+      [centroidInvocationCount, workgroupSize]
+    ]
   });
   const gridWGSL = getSuperpixelGridWGSL(grid.width, grid.height, seedSpacing, bands.length);
   const kernel = (
@@ -177,17 +196,18 @@ export function getRasterSuperpixelNodes<Parameters>(
     );
   }
 
-  const component = connectivity === 4
-    ? getSuperpixelConnectivityNodes(
-        graph,
-        `${id}-connectivity`,
-        operation,
-        grid.width,
-        maximumConnectivityIterations,
-        assignments,
-        state
-      )
-    : undefined;
+  const component =
+    connectivity === 4
+      ? getSuperpixelConnectivityNodes(
+          graph,
+          `${id}-connectivity`,
+          operation,
+          grid.width,
+          maximumConnectivityIterations,
+          assignments,
+          state
+        )
+      : undefined;
   if (component) nodes.push(...component.nodes);
   nodes.push(
     kernel('publish-labels', {
@@ -227,6 +247,18 @@ export function getRasterSuperpixelNodes<Parameters>(
   approximation[approximationOffset] = u32(usable);`
     })
   );
+  if (refinement && component && output.refinement) {
+    nodes.push(
+      ...getSuperpixelRefinementNodes(graph, id, operation, {
+        width: grid.width,
+        refinement,
+        output: output.refinement,
+        regions: component.parents,
+        clusteringState: state,
+        componentState: component.state
+      })
+    );
+  }
   return nodes;
 }
 

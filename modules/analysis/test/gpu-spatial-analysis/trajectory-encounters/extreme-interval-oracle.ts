@@ -26,7 +26,8 @@ function getRatio(numerator: bigint, denominator: bigint): number {
   const numeratorShift = Math.max(0, numerator.toString(2).length - 54);
   const denominatorShift = Math.max(0, denominator.toString(2).length - 54);
   return (
-    (Number(numerator >> BigInt(numeratorShift)) / Number(denominator >> BigInt(denominatorShift))) *
+    (Number(numerator >> BigInt(numeratorShift)) /
+      Number(denominator >> BigInt(denominatorShift))) *
     2 ** (numeratorShift - denominatorShift)
   );
 }
@@ -57,10 +58,9 @@ function sqrtInteger(value: bigint): bigint {
 
 function getTrackUnits(track: ClosestApproachTrack, encoding: TimeEncoding) {
   return {
-    positions: track.positions.map(([horizontal, vertical]): Vector => [
-      getFloat32Units(horizontal),
-      getFloat32Units(vertical)
-    ]),
+    positions: track.positions.map(
+      ([horizontal, vertical]): Vector => [getFloat32Units(horizontal), getFloat32Units(vertical)]
+    ),
     times: track.times.map(time =>
       encoding === 'words' ? BigInt(time) * FLOAT32_UNIT : getFloat32Units(time)
     )
@@ -111,7 +111,10 @@ function solveQuadratic(
     exit = minimum(FRACTION_UNIT, last / quadratic);
     const projection = minimum(maximum(-linear, 0n), quadratic);
     closest = (projection * FRACTION_UNIT) / quadratic;
-    nearest = [start[0] * quadratic + step[0] * projection, start[1] * quadratic + step[1] * projection];
+    nearest = [
+      start[0] * quadratic + step[0] * projection,
+      start[1] * quadratic + step[1] * projection
+    ];
     nearestDenominator = quadratic;
   }
   const scale = denominator * FLOAT32_UNIT * nearestDenominator;
@@ -175,7 +178,8 @@ export function getExtremeEncounterOracle(
     }
   }
   if (first === undefined) return null;
-  const publishTime = publication === 'float32' ? roundTimeToFloat32 : (time: bigint) => getRatio(time, TIME_UNIT);
+  const publishTime =
+    publication === 'float32' ? roundTimeToFloat32 : (time: bigint) => getRatio(time, TIME_UNIT);
   return {
     firstTime: publishTime(first),
     closestTime: publishTime(closest),

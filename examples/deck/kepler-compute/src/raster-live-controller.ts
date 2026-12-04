@@ -201,7 +201,8 @@ export class RasterLiveController {
   observeViewportLoads(): void {
     for (const layer of this.options.getLayers()) {
       const onViewportLoad = layer.onViewportLoad;
-      if (layer.type !== 'rasterTile' || !onViewportLoad || this.observedLayers.has(layer)) continue;
+      if (layer.type !== 'rasterTile' || !onViewportLoad || this.observedLayers.has(layer))
+        continue;
       this.observedLayers.add(layer);
       layer.onViewportLoad = tiles => {
         onViewportLoad.call(layer, tiles);

@@ -134,11 +134,13 @@ function eliminateCandidates(
     const weights = new Float64Array(eligibleCount ** 2);
     const scores = Array<bigint>(eligibleCount).fill(0n);
     const weightBits = new DataView(new ArrayBuffer(Float64Array.BYTES_PER_ELEMENT));
-    const priorities = Uint32Array.from(rows, row =>
-      getPhilox4x32(
-        [row, 0, 0, SAMPLE_ELIMINATION_COUNTER],
-        [seed, PHILOX_PURPOSES.poissonDiskSampling.id]
-      )[0]
+    const priorities = Uint32Array.from(
+      rows,
+      row =>
+        getPhilox4x32(
+          [row, 0, 0, SAMPLE_ELIMINATION_COUNTER],
+          [seed, PHILOX_PURPOSES.poissonDiskSampling.id]
+        )[0]
     );
     for (let first = 0; first < eligibleCount; first++) {
       const firstRow = 2 * rows[first];
@@ -229,7 +231,10 @@ export class CPUPoissonDiskSampleEliminationOperation extends GPUCPUOperation {
         [output.ids]: gpuGraph.vector('uint32', {length: props.capacity}),
         [output.positions]: gpuGraph.vector('float32x2', {length: props.capacity}),
         ...Object.fromEntries(
-          POISSON_STATUS_FIELDS.map(field => [status[field], gpuGraph.vector('uint32', {length: 1})])
+          POISSON_STATUS_FIELDS.map(field => [
+            status[field],
+            gpuGraph.vector('uint32', {length: 1})
+          ])
         )
       },
       execute({inputs: rows}) {
@@ -246,7 +251,10 @@ export class CPUPoissonDiskSampleEliminationOperation extends GPUCPUOperation {
           [output.ids]: result.ids,
           [output.positions]: result.positions,
           ...Object.fromEntries(
-            POISSON_STATUS_FIELDS.map(field => [status[field], Uint32Array.of(result.status[field])])
+            POISSON_STATUS_FIELDS.map(field => [
+              status[field],
+              Uint32Array.of(result.status[field])
+            ])
           )
         };
       }

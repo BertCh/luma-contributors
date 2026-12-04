@@ -40,7 +40,13 @@ export function validateGeoParquetFileSchema(
   const elements = schema;
   const topLevel = new Map<string, {start: number; end: number}>();
   const columnCount = elements[0].num_children ?? 0;
-  validateCapacity(contributorId, 'file footer schema root num_children', columnCount, 0, elements.length - 1);
+  validateCapacity(
+    contributorId,
+    'file footer schema root num_children',
+    columnCount,
+    0,
+    elements.length - 1
+  );
   let start = 1;
   for (let column = 0; column < columnCount; column++) {
     let end = start;
@@ -52,41 +58,70 @@ export function validateGeoParquetFileSchema(
         'file footer schema must contain complete top-level fields'
       );
       const childCount = element.num_children ?? 0;
-      validateCapacity(contributorId, 'file footer schema num_children', childCount, 0, elements.length - end - 1);
+      validateCapacity(
+        contributorId,
+        'file footer schema num_children',
+        childCount,
+        0,
+        elements.length - end - 1
+      );
       remaining += childCount - 1;
     }
     const {name} = elements[start];
-    validateRequirement(contributorId, !topLevel.has(name), 'file footer schema must have distinct top-level fields');
+    validateRequirement(
+      contributorId,
+      !topLevel.has(name),
+      'file footer schema must have distinct top-level fields'
+    );
     topLevel.set(name, {start, end});
     start = end;
   }
-  validateRequirement(contributorId, start === elements.length, 'file footer schema must contain complete top-level fields');
+  validateRequirement(
+    contributorId,
+    start === elements.length,
+    'file footer schema must contain complete top-level fields'
+  );
 
   const geometry = topLevel.get(metadata.columnName);
-  validateRequirement(contributorId, geometry !== undefined, 'geometryColumn must name a field in the Parquet footer schema');
+  validateRequirement(
+    contributorId,
+    geometry !== undefined,
+    'geometryColumn must name a field in the Parquet footer schema'
+  );
   if (metadata.encoding !== 'WKB') {
     const rootRepetition = elements[geometry.start].repetition_type;
     validateRequirement(
       contributorId,
       (rootRepetition === REQUIRED || rootRepetition === OPTIONAL) &&
-        elements.slice(geometry.start + 1, geometry.end).every(element =>
-          element.repetition_type === REQUIRED || element.repetition_type === REPEATED
-        ),
+        elements
+          .slice(geometry.start + 1, geometry.end)
+          .every(
+            element => element.repetition_type === REQUIRED || element.repetition_type === REPEATED
+          ),
       'geometryColumn native schema must have a required or optional root and no optional children'
     );
   }
   for (const name of scalarColumns) {
     const field = topLevel.get(name);
-    validateRequirement(contributorId, field !== undefined, `scalarColumns.${name} must name a top-level field in the Parquet footer schema`);
+    validateRequirement(
+      contributorId,
+      field !== undefined,
+      `scalarColumns.${name} must name a top-level field in the Parquet footer schema`
+    );
     const element = elements[field.start];
     const integer = element.logicalType?.INTEGER;
-    const logicalTypeCount = Object.values(element.logicalType ?? {}).filter(value => value != null).length;
+    const logicalTypeCount = Object.values(element.logicalType ?? {}).filter(
+      value => value != null
+    ).length;
     const plainLogicalType = element.logicalType === undefined;
     const signedInteger =
       element.type === INT32 &&
-      (element.converted_type === undefined || element.converted_type === SIGNED_INT32_CONVERTED_TYPE) &&
-      (plainLogicalType || (logicalTypeCount === 1 && integer?.bitWidth === 32 && integer.isSigned));
-    const plainFloat = element.type === FLOAT && element.converted_type === undefined && plainLogicalType;
+      (element.converted_type === undefined ||
+        element.converted_type === SIGNED_INT32_CONVERTED_TYPE) &&
+      (plainLogicalType ||
+        (logicalTypeCount === 1 && integer?.bitWidth === 32 && integer.isSigned));
+    const plainFloat =
+      element.type === FLOAT && element.converted_type === undefined && plainLogicalType;
     validateRequirement(
       contributorId,
       field.end === field.start + 1 &&

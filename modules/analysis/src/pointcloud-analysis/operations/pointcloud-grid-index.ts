@@ -13,6 +13,7 @@ import {
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {FOREST_DYADIC_COORDINATES_WGSL} from '../../analysis-core/kernels/exact-planar-squared-distance-wgsl';
 import {UINT64_WGSL} from '../../analysis-core/kernels/uint64-wgsl';
 import {getPointCloudKernelNodes} from './pointcloud-kernel-nodes';
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
@@ -140,6 +141,102 @@ fn getPointCloudGridWindowCoordinate(position: vec3f, origin: vec3f, cellSize: f
 }
 `;
 
+const POINT_CLOUD_RASTER_GRID_VALIDITY_WGSL = /* wgsl */ `
+fn isUsablePointCloudRasterGrid(origin: vec2f, cellSize: f32) -> bool {
+  let cellSizeWord = bitcast<u32>(cellSize);
+  return isFiniteValue(origin.x) && isFiniteValue(origin.y) &&
+    cellSizeWord != 0u && cellSizeWord < 0x7f800000u;
+}
+`;
+
+/** Exact raster membership for the binning and point lookup kernels. */
+export const POINT_CLOUD_RASTER_CELL_WGSL = /* wgsl */ `
+${UINT64_WGSL}
+${FOREST_DYADIC_COORDINATES_WGSL}
+${POINT_CLOUD_RASTER_GRID_VALIDITY_WGSL}
+const POINT_CLOUD_RASTER_OUTSIDE: u32 = 0xffffffffu;
+
+fn getRasterFaceLimb(significand: vec2u, exponent: u32, limb: u32) -> i32 {
+  let shift = i32(limb * 16u) - i32(exponent);
+  if (shift < -15i || shift >= 64i) { return 0i; }
+  if (shift < 0i) { return i32((significand.y << u32(-shift)) & 0xffffu); }
+  return i32(shiftRightUint64(significand, u32(shift)).y & 0xffffu);
+}
+
+// Compare point - origin - boundary * cellSize to zero as an exact integer in units of 2^-149.
+// The cell multiplier is at most 2^24. The product needs at most 48 significand bits, with a
+// shift of at most 253 bits. Nineteen 16-bit limbs cover even the largest possible face.
+fn isAtOrAboveRasterFace(pointWord: u32, originWord: u32, sizeWord: u32, boundary: u32) -> bool {
+  let pointExponent = getWordExponent(pointWord);
+  let originExponent = getWordExponent(originWord);
+  let sizeExponent = getWordExponent(sizeWord);
+  let pointSignificand = getWordSignificand(pointWord);
+  let originSignificand = getWordSignificand(originWord);
+  let faceProduct = multiplyUint32Wide(getWordSignificand(sizeWord), boundary);
+  let pointSign = select(1i, -1i, (pointWord & 0x80000000u) != 0u);
+  let originSign = select(-1i, 1i, (originWord & 0x80000000u) != 0u);
+  let firstBit = min(sizeExponent, min(
+    select(pointExponent, sizeExponent, pointSignificand == 0u),
+    select(originExponent, sizeExponent, originSignificand == 0u)));
+  let endBit = max(sizeExponent + 48u, max(pointExponent, originExponent) + 24u);
+  var carry = 0i;
+  for (var limb = firstBit / 16u; limb < 19u; limb++) {
+    if (limb * 16u >= endBit) { break; }
+    let sum = carry + pointSign * getRasterFaceLimb(vec2u(0u, pointSignificand), pointExponent, limb)
+      + originSign * getRasterFaceLimb(vec2u(0u, originSignificand), originExponent, limb)
+      - getRasterFaceLimb(faceProduct, sizeExponent, limb);
+    // The low 16 bits are the nonnegative residue. The signed carry is floor(sum / 2^16).
+    carry = sum >> 16u;
+  }
+  return carry >= 0i;
+}
+
+fn getPointCloudRasterAxisCell(point: f32, origin: f32, cellSize: f32, count: u32) -> u32 {
+  let pointWord = bitcast<u32>(point);
+  let originWord = bitcast<u32>(origin);
+  let sizeWord = bitcast<u32>(cellSize);
+  let approximate = getScaledQuotient(point - origin, cellSize, 1.0, 0);
+  let candidate = u32(clamp(select(0.0, approximate, isFiniteValue(approximate)), 0.0, f32(count - 1u)));
+  if (isAtOrAboveRasterFace(pointWord, originWord, sizeWord, candidate)) {
+    if (!isAtOrAboveRasterFace(pointWord, originWord, sizeWord, candidate + 1u)) { return candidate; }
+    if (candidate + 1u == count) { return POINT_CLOUD_RASTER_OUTSIDE; }
+  } else {
+    if (candidate == 0u) { return POINT_CLOUD_RASTER_OUTSIDE; }
+    if (isAtOrAboveRasterFace(pointWord, originWord, sizeWord, candidate - 1u)) { return candidate - 1u; }
+  }
+
+  // The quotient is only a hint. Search the exact faces if it missed by more than a cell.
+  if (!isAtOrAboveRasterFace(pointWord, originWord, sizeWord, 0u) ||
+      isAtOrAboveRasterFace(pointWord, originWord, sizeWord, count)) {
+    return POINT_CLOUD_RASTER_OUTSIDE;
+  }
+  var lower = 0u;
+  var upper = count;
+  for (var step = 0u; step < 24u; step++) {
+    if (lower + 1u == upper) { break; }
+    let middle = lower + (upper - lower) / 2u;
+    if (isAtOrAboveRasterFace(pointWord, originWord, sizeWord, middle)) { lower = middle; }
+    else { upper = middle; }
+  }
+  return lower;
+}
+
+fn getExactPointCloudRasterCell(
+  position: vec2f, origin: vec2f, cellSize: f32, dimensions: vec2u, south: bool
+) -> vec2u {
+  if (!isFiniteValue(position.x) || !isFiniteValue(position.y) ||
+      !isUsablePointCloudRasterGrid(origin, cellSize)) {
+    return vec2u(POINT_CLOUD_RASTER_OUTSIDE);
+  }
+  let column = getPointCloudRasterAxisCell(position.x, origin.x, cellSize, dimensions.x);
+  let northRow = getPointCloudRasterAxisCell(position.y, origin.y, cellSize, dimensions.y);
+  if (column == POINT_CLOUD_RASTER_OUTSIDE || northRow == POINT_CLOUD_RASTER_OUTSIDE) {
+    return vec2u(POINT_CLOUD_RASTER_OUTSIDE);
+  }
+  return vec2u(column, select(northRow, dimensions.y - 1u - northRow, south));
+}
+`;
+
 /**
  * Throws unless a 3-D search grid is usable: origin coordinates finite after float32 conversion,
  * finite cell size, integer axis counts up to
@@ -234,6 +331,7 @@ export function validatePointCloudGridIndexBindings<Parameters>(
  * @internal Exact reusable grid index. Raster mode ignores Z only for the cell key; `rowDirection`
  * `'south'` (raster mode only) counts rows down from the top edge. Full-range 3D callers
  * use the returned coordinate source and declarations for both grid construction and queries.
+ * Full-range raster callers use exact half-open world-space faces in their sorted keys.
  *
  * This stays a local index because the published `GPUGridIndex` (`@luma.gl/graph/gpu-core`) cannot
  * serve the five callers. Missing, to be requested upstream:
@@ -274,11 +372,9 @@ export function createPointCloudGridIndex<Parameters>(
   const sortedIndices = allocate('sorted-indices');
   const offsets = allocate('offsets', cells + 1);
   const south = raster && rowDirection === 'south';
-  // A raster point's coordinate is its offset from the origin in cell units in both directions, so
-  // membership is the same half-open test. Rows of a south raster count down from the top edge:
-  // row height - 1 - floor(y), in integers, the arithmetic of getPointCloudCellSource, so the key
-  // of a point equals its raster cell index (`height - y` in float32 would round up just below a
-  // row boundary).
+  const exactRasterCells = raster && includeFullFiniteRange;
+  // The legacy raster route matches getPointCloudCellSource for callers that read fractional
+  // cell coordinates. Both raster routes reverse the integer north row for southward rows.
   const cellSize = gridParameters ? 'readGridParameters(3u)' : getWGSLFloatLiteral(grid.cellSize);
   const origin2D = gridParameters
     ? 'vec2f(readGridParameters(0u),readGridParameters(1u))'
@@ -294,8 +390,9 @@ export function createPointCloudGridIndex<Parameters>(
       ? `getPointCloudGridMemberCoordinate(position,${origin3D},${cellSize})`
       : `getPointCloudGridWindowCoordinate(position,${origin3D},${cellSize},${offset})`;
   };
+  const rasterGridGuard = raster && gridParameters ? POINT_CLOUD_RASTER_GRID_VALIDITY_WGSL : '';
   const declarations = raster
-    ? IS_FINITE_VALUE_WGSL
+    ? IS_FINITE_VALUE_WGSL + (exactRasterCells ? POINT_CLOUD_RASTER_CELL_WGSL : rasterGridGuard)
     : includeFullFiniteRange
       ? POINT_CLOUD_GRID_COORDINATE_WGSL
       : '';
@@ -310,13 +407,26 @@ export function createPointCloudGridIndex<Parameters>(
     : includeFullFiniteRange
       ? POINT_CLOUD_FINITE_POSITION_TEST
       : 'all(abs(position)<=vec3f(3.402823e38))';
+  const keySource = exactRasterCells
+    ? `let position = readPositions(index);
+writeValues(index, index);
+writeKeys(index, 0xffffffffu);
+if (!isFiniteValue(position.z)) { return; }
+let cell = getExactPointCloudRasterCell(position.xy, ${origin2D}, ${cellSize},
+  vec2u(${grid.dimensions[0]}u, ${grid.dimensions[1]}u), ${south});
+if (cell.x != POINT_CLOUD_RASTER_OUTSIDE) { writeKeys(index, cell.y * ${grid.dimensions[0]}u + cell.x); }`
+    : rasterGridGuard
+      ? `let position=readPositions(index);writeValues(index,index);writeKeys(index,0xffffffffu);
+if (!isUsablePointCloudRasterGrid(${origin2D}, ${cellSize})) { return; }
+let coordinate=${getCoordinate()};if(${finitePosition}&&${inside}){let cell=${cell};writeKeys(index,(cell.z*${grid.dimensions[1]}u+cell.y)*${grid.dimensions[0]}u+cell.x);}`
+      : `let position=readPositions(index);let coordinate=${getCoordinate()};writeValues(index,index);writeKeys(index,0xffffffffu);if(${finitePosition}&&${inside}){let cell=${cell};writeKeys(index,(cell.z*${grid.dimensions[1]}u+cell.y)*${grid.dimensions[0]}u+cell.x);}`;
   const nodes = getPointCloudKernelNodes(graph, {
     id: `${id}-keys`,
     length: positions.length,
     inputs: {positions, ...(gridParameters ? {gridParameters} : {})},
     outputs: {keys, values},
     declarations,
-    body: `let position=readPositions(index);let coordinate=${getCoordinate()};writeValues(index,index);writeKeys(index,0xffffffffu);if(${finitePosition}&&${inside}){let cell=${cell};writeKeys(index,(cell.z*${grid.dimensions[1]}u+cell.y)*${grid.dimensions[0]}u+cell.x);}`
+    body: keySource
   });
   nodes.push(
     ...new GPUSort({

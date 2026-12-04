@@ -10,7 +10,10 @@ import {
   validateOption,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {GPU_WINDING_NUMBER_MAXIMUM_QUERY_COUNT} from '../winding-number/winding-number-parameters';
+import {
+  GPU_WINDING_NUMBER_MAXIMUM_PRIMITIVE_COUNT,
+  GPU_WINDING_NUMBER_MAXIMUM_QUERY_COUNT
+} from '../winding-number/winding-number-parameters';
 import {validateParameterTarget} from '../../raster-analysis/raster-band-utils';
 
 export const GPU_MESH_SIGNED_DISTANCE_FIELD_PARAMETER_LENGTH = 7;
@@ -21,13 +24,46 @@ export const GPU_MESH_SIGNED_DISTANCE_FIELD_MAXIMUM_AXIS_CELLS = 8192;
 /** Caps the dense winding query buffer and all per-cell scratch. */
 export const GPU_MESH_SIGNED_DISTANCE_FIELD_MAXIMUM_CELL_COUNT =
   GPU_WINDING_NUMBER_MAXIMUM_QUERY_COUNT;
-/** Caps the number of grid cell / triangle pairs processed by each of the two traversals. */
+/** Caps the number of grid cell / triangle pairs admitted to winding and distance. */
 export const GPU_MESH_SIGNED_DISTANCE_FIELD_MAXIMUM_PAIR_COUNT = 2 ** 24;
 /** Bounds float32 coordinate differences and metric distance intermediates. Rebase larger scenes. */
 export const GPU_MESH_SIGNED_DISTANCE_FIELD_MAXIMUM_COORDINATE = 2 ** 40;
 
 /** @internal */
 export const MESH_FIELD_MINIMUM_NORMAL_FLOAT32 = 2 ** -126;
+
+/** A complete tree with one leaf per permitted triangle has at most this many nodes. @internal */
+const MESH_FIELD_MAXIMUM_DISTANCE_ITERATIONS = 2 * GPU_WINDING_NUMBER_MAXIMUM_PRIMITIVE_COUNT - 1;
+
+/** Index the processed triangle prefix for unsigned distance. Winding retains its own tile budget. */
+export type GPUMeshSignedDistanceFieldSearchOptions = {
+  /** Maximum BVH node visits per cell in [0, 32767]. By default, budget for every node. */
+  maximumIterations?: number;
+};
+
+/** Snapshots and validates the optional distance budget used by both construction forms. @internal */
+export function getMeshFieldDistanceIterationLimit(
+  id: string,
+  distanceSearch: GPUMeshSignedDistanceFieldSearchOptions | undefined
+): number | undefined {
+  if (distanceSearch === undefined) return undefined;
+  validateRequirement(
+    id,
+    distanceSearch !== null && typeof distanceSearch === 'object' && !Array.isArray(distanceSearch),
+    'distanceSearch must be an options object with optional maximumIterations'
+  );
+  const {maximumIterations} = captureConstructionFields(distanceSearch, ['maximumIterations']);
+  const limit =
+    maximumIterations === undefined ? MESH_FIELD_MAXIMUM_DISTANCE_ITERATIONS : maximumIterations;
+  validateCapacity(
+    id,
+    'distanceSearch.maximumIterations',
+    limit,
+    0,
+    MESH_FIELD_MAXIMUM_DISTANCE_ITERATIONS
+  );
+  return limit;
+}
 
 const MESH_FIELD_SAMPLE_LOCATIONS = ['lattice-point', 'cell-center'] as const;
 

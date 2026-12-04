@@ -3,16 +3,25 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import * as arrow from 'apache-arrow';
-import {prepareKeplerGeoParquetMapRoles, readKeplerGeoParquetColumns} from './geoparquet-map-geometry';
+import {parseCsvRows} from './csv-rows.mjs';
+import {
+  ENCODING_LAYOUTS,
+  isNativeGeoArrowEncoding
+} from './geometry-preparation/geometry-native-geoarrow';
+import {
+  prepareKeplerGeoParquetMapRoles,
+  readKeplerGeoParquetColumns
+} from './geoparquet-map-geometry';
 import type {CoordinateRoles} from './point-position-source';
 import type {SourceCandidate} from './source-workspace-panel';
 import {routeArrowTable} from './source-type-routes';
 
+export {detectDelimiter} from './csv-rows.mjs';
+
 /**
  * Remote and local previews into an Arrow table before explicit GPU upload.
- * Decoders reused from the installed dependency tree: `d3-dsv` (CSV), `parquet-wasm` (Parquet,
- * including GeoParquet WKB geometry through `@loaders.gl/arrow-geometry`) and `apache-arrow`
- * (IPC file and stream). GeoJSON is parsed with `JSON.parse` and flattened here.
+ * loaders.gl decodes CSV and Parquet, and Apache Arrow decodes IPC files and streams.
+ * GeoJSON is parsed with `JSON.parse` and flattened here.
  */
 export type RemoteSourceFormat = 'csv' | 'geojson' | 'parquet' | 'arrow';
 
@@ -32,7 +41,8 @@ export type SourceTypeRoutingOptions = {
 };
 
 export const REMOTE_SOURCE_MAXIMUM_BYTES = 128 * 1024 * 1024;
-export const REMOTE_SOURCE_FILE_ACCEPT = '.arrow,.feather,.ipc,.csv,.tsv,.geojson,.json,.parquet,.geoparquet';
+export const REMOTE_SOURCE_FILE_ACCEPT =
+  '.arrow,.feather,.ipc,.csv,.tsv,.geojson,.json,.parquet,.geoparquet';
 
 export type KeplerParquetSource = Readonly<{
   bytes?: Uint8Array;
@@ -181,28 +191,12 @@ function makeUniqueName(used: Set<string>, base: string): string {
   return name;
 }
 
-export function detectDelimiter(text: string): string {
-  const firstLine = text.slice(0, text.indexOf('\n') >= 0 ? text.indexOf('\n') : 4096);
-  let best = ',';
-  let bestCount = 0;
-  for (const delimiter of [',', ';', '\t', '|']) {
-    const count = firstLine.split(delimiter).length - 1;
-    if (count > bestCount) {
-      best = delimiter;
-      bestCount = count;
-    }
-  }
-  return best;
-}
-
 export async function decodeCsvToArrowTable(bytes: Uint8Array): Promise<arrow.Table> {
-  return makeArrowTableFromCsvRows(await decodeCsvRows(bytes));
+  return makeArrowTableFromCsvRows(decodeCsvRows(bytes));
 }
 
-async function decodeCsvRows(bytes: Uint8Array): Promise<string[][]> {
-  const {dsvFormat} = await import('d3-dsv');
-  const text = new TextDecoder().decode(bytes).replace(/^﻿/, '');
-  return dsvFormat(detectDelimiter(text)).parseRows(text);
+function decodeCsvRows(bytes: Uint8Array): string[][] {
+  return parseCsvRows(new TextDecoder().decode(bytes));
 }
 
 /** Shared by the whole-buffer and the incremental (resumable) CSV paths: header row plus data rows. */
@@ -322,14 +316,170 @@ export function decodeGeoJsonToArrowTable(bytes: Uint8Array): arrow.Table {
 
 export async function decodeParquetToArrowTable(
   bytes: Uint8Array,
-  footerGeo?: string
+  footerGeo?: string,
+  signal?: AbortSignal
 ): Promise<arrow.Table> {
-  const parquet = await import('parquet-wasm/esm');
-  const wasmUrl = (await import('parquet-wasm/esm/parquet_wasm_bg.wasm?url')).default;
-  await parquet.default(wasmUrl);
-  const wasmTable = parquet.readParquet(bytes);
-  const table = arrow.tableFromIPC(wasmTable.intoIPCStream());
-  return footerGeo === undefined ? table : withGeoParquetFooter(table, footerGeo);
+  signal?.throwIfAborted();
+  const {ParquetLoader} = await import('@loaders.gl/tables/parquet/bundled');
+  const buffer =
+    bytes.buffer instanceof ArrayBuffer && bytes.byteLength === bytes.buffer.byteLength
+      ? bytes.buffer
+      : new Uint8Array(bytes).buffer;
+  const table: arrow.Table | {shape: 'object-row-table'} = await ParquetLoader.parse(buffer, {
+    signal,
+    parquet: {shape: 'arrow', preserveBinary: true}
+  }).catch((error: unknown) => {
+    signal?.throwIfAborted();
+    throw error;
+  });
+  signal?.throwIfAborted();
+  if ('shape' in table) throw new Error('ParquetLoader did not return an Arrow table');
+  const restored = restoreParquetArrowTypes(table);
+  return footerGeo === undefined ? restored : withGeoParquetFooter(restored, footerGeo);
+}
+
+/** Restores compatible temporal hints and validated interleaved GeoArrow coordinates. */
+function restoreParquetArrowTypes(table: arrow.Table): arrow.Table {
+  const encodedSchema = table.schema.metadata.get('ARROW:schema');
+  if (!encodedSchema) return table;
+  let embeddedSchema: arrow.Schema;
+  try {
+    const bytes = Uint8Array.from(atob(encodedSchema), character => character.charCodeAt(0));
+    embeddedSchema = arrow.RecordBatchReader.from(bytes).open().schema;
+  } catch {
+    // The embedded type hints are optional. A malformed hint leaves the decoded schema usable.
+    return table;
+  }
+  if (!embeddedSchema) return table;
+
+  const hints = new Map(embeddedSchema.fields.map(field => [field.name, field.type]));
+  const geometryChunks = new Map<number, arrow.Data[]>();
+  const fields = table.schema.fields.map((field, columnIndex) => {
+    const hint = hints.get(field.name);
+    if (!hint) return field;
+    if (isCompatibleParquetTemporalType(field.type, hint)) return field.clone({type: hint});
+    const encoding = field.metadata.get('ARROW:extension:name');
+    if (!isNativeGeoArrowEncoding(encoding) || !Object.hasOwn(ENCODING_LAYOUTS, encoding)) {
+      return field;
+    }
+    const {listDepth} = ENCODING_LAYOUTS[encoding];
+    if (!isCompatibleInterleavedGeometryType(field.type, hint, listDepth)) return field;
+    const chunks: arrow.Data[] = [];
+    for (const batch of table.batches) {
+      const chunk = restoreParquetGeometryChunk(batch.data.children[columnIndex], hint, listDepth);
+      if (!chunk) return field;
+      chunks.push(chunk);
+    }
+    geometryChunks.set(columnIndex, chunks);
+    return field.clone({type: hint});
+  });
+  if (fields.every((field, index) => field === table.schema.fields[index])) return table;
+
+  const schema = new arrow.Schema(
+    fields,
+    table.schema.metadata,
+    table.schema.dictionaries,
+    table.schema.metadataVersion
+  );
+  const struct = new arrow.Struct(fields);
+  const batches = table.batches.map((batch, batchIndex) => {
+    const children = batch.data.children.map(
+      (child, index) =>
+        geometryChunks.get(index)?.[batchIndex] ??
+        (child.type === fields[index].type ? child : child.clone(fields[index].type))
+    );
+    return new arrow.RecordBatch(
+      schema,
+      arrow.makeData({type: struct, length: batch.numRows, children})
+    );
+  });
+  return new arrow.Table(schema, batches);
+}
+
+function isCompatibleInterleavedGeometryType(
+  source: arrow.DataType,
+  hint: arrow.DataType,
+  listDepth: number
+): boolean {
+  if (!arrow.DataType.isList(source)) return false;
+  if (listDepth > 0) {
+    return (
+      arrow.DataType.isList(hint) &&
+      isCompatibleInterleavedGeometryType(source.valueType, hint.valueType, listDepth - 1)
+    );
+  }
+  return (
+    arrow.DataType.isFixedSizeList(hint) &&
+    (hint.listSize === 2 || hint.listSize === 3) &&
+    arrow.DataType.isFloat(hint.valueType) &&
+    (hint.valueType.precision === arrow.Precision.SINGLE ||
+      hint.valueType.precision === arrow.Precision.DOUBLE) &&
+    source.valueType.ArrayType === hint.valueType.ArrayType
+  );
+}
+
+function restoreParquetGeometryChunk(
+  source: arrow.Data,
+  hint: arrow.DataType,
+  listDepth: number
+): arrow.Data | undefined {
+  if (source.offset !== 0 || source.valueOffsets.length < source.length + 1) return undefined;
+  const sourceChild = source.children[0];
+  const validity = {
+    length: source.length,
+    nullCount: source.nullCount,
+    nullBitmap: source.nullBitmap
+  };
+  if (listDepth > 0 && arrow.DataType.isList(hint)) {
+    const child = restoreParquetGeometryChunk(sourceChild, hint.valueType, listDepth - 1);
+    return (
+      child &&
+      arrow.makeData({
+        type: hint,
+        ...validity,
+        valueOffsets: source.valueOffsets,
+        child
+      })
+    );
+  }
+  if (!arrow.DataType.isFixedSizeList(hint) || sourceChild.offset !== 0) return undefined;
+  const {listSize, valueType} = hint;
+  const values = sourceChild.values;
+  if (!(values instanceof Float32Array || values instanceof Float64Array)) return undefined;
+  const packed =
+    values instanceof Float32Array
+      ? new Float32Array(source.length * listSize)
+      : new Float64Array(source.length * listSize);
+  for (let row = 0; row < source.length; row++) {
+    if (!source.getValid(row)) continue;
+    const start = source.valueOffsets[row];
+    const end = source.valueOffsets[row + 1];
+    if (start < 0 || end > sourceChild.length || end - start !== listSize) return undefined;
+    for (let ordinate = start; ordinate < end; ordinate++) {
+      if (!sourceChild.getValid(ordinate)) return undefined;
+      packed[row * listSize + ordinate - start] = values[ordinate];
+    }
+  }
+  return arrow.makeData({
+    type: hint,
+    ...validity,
+    child: arrow.makeData({type: valueType, data: packed})
+  });
+}
+
+function isCompatibleParquetTemporalType(type: arrow.DataType, hint: arrow.DataType): boolean {
+  if (arrow.DataType.isTimestamp(type) && arrow.DataType.isTimestamp(hint)) {
+    return type.unit === hint.unit && Boolean(hint.timezone) && type.timezone !== hint.timezone;
+  }
+  return (
+    arrow.DataType.isInt(type) &&
+    type.isSigned &&
+    type.ArrayType === hint.ArrayType &&
+    (arrow.DataType.isDuration(hint) ||
+      arrow.DataType.isTime(hint) ||
+      arrow.DataType.isTimestamp(hint) ||
+      (arrow.DataType.isDate(hint) && hint.unit === arrow.DateUnit.MILLISECOND))
+  );
 }
 
 function withGeoParquetFooter(table: arrow.Table, geo: string): arrow.Table {
@@ -344,36 +494,6 @@ export async function openKeplerParquetSource(file: Blob) {
   return new ParquetSource(file, {core: {worker: false}, parquet: {preserveBinary: true}});
 }
 
-async function decodeGeoParquetPreview(
-  bytes: Uint8Array,
-  signal?: AbortSignal
-): Promise<{geo?: string; table?: arrow.Table}> {
-  let geo: string | undefined;
-  try {
-    signal?.throwIfAborted();
-    const fileBytes = bytes.buffer instanceof ArrayBuffer
-      ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-      : new Uint8Array(bytes);
-    const source = await openKeplerParquetSource(new Blob([fileBytes]));
-    try {
-      const footer = await source.getMetadata({signal});
-      geo = footer.keyValueMetadata['geo'];
-      if (geo === undefined || !hasGeoParquetPointColumn(geo)) return {geo};
-      const batches: arrow.RecordBatch[] = [];
-      for await (const batch of source.read({signal})) batches.push(batch);
-      const table = new arrow.Table(batches);
-      if (table.numRows !== footer.rowCount || !batches.length) return {geo};
-      return {geo, table: withGeoParquetFooter(table, geo)};
-    } finally {
-      await source.close();
-    }
-  } catch (error) {
-    signal?.throwIfAborted();
-    if (error instanceof Error && error.name === 'AbortError') throw error;
-    return {geo};
-  }
-}
-
 /** GeoParquet "geo" file metadata names the WKB geometry columns. */
 function readGeoParquetColumns(table: arrow.Table): string[] {
   const text = table.schema.metadata.get('geo');
@@ -386,14 +506,6 @@ function readGeoParquetColumns(table: arrow.Table): string[] {
   } catch {
     return [];
   }
-}
-
-function hasGeoParquetPointColumn(geo: string): boolean {
-  return Array.from(readKeplerGeoParquetColumns(geo).values()).some(({metadata}) =>
-    metadata?.encoding === 'WKB' &&
-    metadata.geometryTypes.length === 1 &&
-    metadata.geometryTypes[0] === 'Point'
-  );
 }
 
 function useDerivedWkbRoles(
@@ -415,7 +527,9 @@ function useDerivedWkbRoles(
     changed = true;
     return field.clone({metadata});
   });
-  return changed ? new arrow.Table(new arrow.Schema(fields, table.schema.metadata), table.batches) : table;
+  return changed
+    ? new arrow.Table(new arrow.Schema(fields, table.schema.metadata), table.batches)
+    : table;
 }
 
 export async function decodeRemoteBytesToArrowTable(
@@ -454,11 +568,9 @@ export async function makeSourceCandidateFromBytes(
   options: SourceTypeRoutingOptions = {}
 ): Promise<SourceCandidate> {
   const format = sniffRemoteSourceFormat(label, contentType, bytes);
-  if (format === 'csv') return makeCsvSourceCandidate(await decodeCsvRows(bytes), label);
+  if (format === 'csv') return makeCsvSourceCandidate(decodeCsvRows(bytes), label);
   if (format === 'parquet') {
-    const preview = await decodeGeoParquetPreview(bytes, options.signal);
-    options.signal?.throwIfAborted();
-    const decoded = preview.table ?? await decodeParquetToArrowTable(bytes, preview.geo);
+    const decoded = await decodeParquetToArrowTable(bytes, undefined, options.signal);
     options.signal?.throwIfAborted();
     return makeSourceCandidateFromTable(decoded, label, format, options, bytes);
   }
@@ -487,9 +599,8 @@ export function makeSourceCandidateFromTable(
   const mapColumns = new Set(
     [...wkbColumns].filter(name => format !== 'parquet' || parquetColumns.get(name)?.mapProjection)
   );
-  const routingSource = format === 'parquet'
-    ? useDerivedWkbRoles(decoded, wkbColumns, mapColumns)
-    : decoded;
+  const routingSource =
+    format === 'parquet' ? useDerivedWkbRoles(decoded, wkbColumns, mapColumns) : decoded;
   const routed =
     format === 'arrow' && options.preserveArrowTypes
       ? {table: decoded, routes: []}
@@ -501,9 +612,11 @@ export function makeSourceCandidateFromTable(
   const geometryName =
     format === 'geojson'
       ? table.schema.fields.find(field => field.name === 'geometry')?.name
-      : routed.routes.find(route =>
-          route.kind === 'derived-geometry' && route.isDerived &&
-          !blockedGeometryColumns.has(route.name)
+      : routed.routes.find(
+          route =>
+            route.kind === 'derived-geometry' &&
+            route.isDerived &&
+            !blockedGeometryColumns.has(route.name)
         )?.name;
   const coordinates = geometryName || parquetColumns.size ? undefined : suggestCoordinates(table);
   return {
@@ -512,11 +625,13 @@ export function makeSourceCandidateFromTable(
     label,
     isCurrent: () => true,
     ...(parquetColumns.size
-      ? {parquetSource: {
-          bytes: pointGeometryColumns.size ? parquetBytes : undefined,
-          pointGeometryColumns,
-          blockedGeometryColumns
-        }}
+      ? {
+          parquetSource: {
+            bytes: pointGeometryColumns.size ? parquetBytes : undefined,
+            pointGeometryColumns,
+            blockedGeometryColumns
+          }
+        }
       : {}),
     ...(geometryName ? {suggestedGeometryColumn: geometryName} : {}),
     ...(coordinates ? {suggestedCoordinates: coordinates} : {})
@@ -538,7 +653,9 @@ export async function loadRemoteSource(
   options: RemoteLoadOptions = {}
 ): Promise<SourceCandidate> {
   const {bytes, contentType} = await fetchRemoteBytes(url, options);
-  return makeSourceCandidateFromBytes(bytes, getLabelFromUrl(url), contentType, {signal: options.signal});
+  return makeSourceCandidateFromBytes(bytes, getLabelFromUrl(url), contentType, {
+    signal: options.signal
+  });
 }
 
 /** Local file counterpart used by the file input; same decoders and routing as URLs. */

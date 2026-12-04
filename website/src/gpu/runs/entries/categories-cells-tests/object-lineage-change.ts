@@ -21,8 +21,14 @@ import {parameters} from './object-lineage-change.parameters';
 const AREAS = [[8], [4, 4], [8], [8], [], [8]];
 const PERIMETERS = [[12], [8, 8], [12], [12], [], [12]];
 const PAIRS = [
-  [[0, 0], [0, 1]],
-  [[0, 0], [1, 0]],
+  [
+    [0, 0],
+    [0, 1]
+  ],
+  [
+    [0, 0],
+    [1, 0]
+  ],
   [[0, 0]],
   [],
   []
@@ -72,8 +78,14 @@ function createTransition(builder: RunBuilder, epoch: number): GPUObjectLineageT
       getGPUFeatureConflationParameterValues({minimumGroupIoU: 0.25})
     ).view,
     conflation: {
-      leftRows: unsigned('left-rows', pairs.map(([left]) => left)),
-      rightRows: unsigned('right-rows', pairs.map(([, right]) => right)),
+      leftRows: unsigned(
+        'left-rows',
+        pairs.map(([left]) => left)
+      ),
+      rightRows: unsigned(
+        'right-rows',
+        pairs.map(([, right]) => right)
+      ),
       scores: scores.view,
       left: features('left', leftCount, changeClass ?? CONFLATION_CHANGE.removed),
       right: features('right', rightCount, changeClass ?? CONFLATION_CHANGE.added),
@@ -188,7 +200,8 @@ export default defineOperationRun({
         lineage,
         objectIds: builder.upload('selected-ids', 'uint32', Uint32Array.from(OBJECT_IDS)).view,
         priors: priors.view,
-        missedLikelihoods: builder.upload('missed-likelihoods', 'float32x3', missedLikelihoods).view,
+        missedLikelihoods: builder.upload('missed-likelihoods', 'float32x3', missedLikelihoods)
+          .view,
         mask: mask.view,
         semanticLabels: builder.upload('source-labels', 'uint32', Uint32Array.from(SOURCE_LABELS))
           .view,

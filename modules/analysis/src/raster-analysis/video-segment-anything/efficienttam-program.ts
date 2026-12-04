@@ -4,11 +4,11 @@
 
 import type {Device} from '@luma.gl/core';
 import {
-  createTransientView,
   type GPUCommandGraph,
   type GPUCommandNode,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
+import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {GPUNeuralFlashAttention} from '../../analysis-core/neural-kernels/index';
 import {
   getMobileSAMCommandNodes,
@@ -119,7 +119,7 @@ export class EfficientTAMProgram extends MobileSAMProgram {
   ): readonly GPUCommandNode<Parameters>[] {
     const resident: MobileSAMBindings = {...bindings};
     for (const tensor of this.scratch) {
-      resident[tensor.name] = createTransientView(
+      resident[tensor.name] = createContributorTransientView(
         graph,
         `${id}-${tensor.name}`,
         tensor.format,

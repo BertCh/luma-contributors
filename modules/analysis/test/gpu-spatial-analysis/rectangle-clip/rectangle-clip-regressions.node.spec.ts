@@ -165,7 +165,12 @@ it.each([
   );
   executeCommandNodesOnCPU(contributor.getCommandNodes(graph), memory);
   expect(memory.readUint32(output.status.vertexCount)[0]).toBe(2);
-  expect(Array.from(memory.readUint32(output.positions, 4))).toEqual([expectedWord, 0, 1065353216, 0]);
+  expect(Array.from(memory.readUint32(output.positions, 4))).toEqual([
+    expectedWord,
+    0,
+    1065353216,
+    0
+  ]);
 });
 
 it.each([

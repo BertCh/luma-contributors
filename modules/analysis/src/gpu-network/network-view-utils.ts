@@ -8,7 +8,7 @@ import {
   validateDisjointWritableViews,
   type GraphChunkDispatchViews
 } from '../analysis-core/kernels/graph-chunk-dispatch';
-import {getCoreDefaultBuffer} from '../analysis-core/contracts/network-topology';
+import {getGraphViewPhysicalBufferIdentity} from '../analysis-core/graph-support/buffer-identity';
 import {
   getGraphViewChunks,
   isGraphDataView,
@@ -43,9 +43,10 @@ export function validateNetworkWritableViews(
     separateDispatches: Boolean(dispatches)
   });
   for (const [index, dispatch] of dispatches?.entries() ?? []) {
-    validateNetworkWritableViews(`${id} dispatch ${index}`, dispatch.outputs);
+    const dispatchId = `${id} dispatch ${index}`;
+    validateNetworkWritableViews(dispatchId, dispatch.outputs);
     validateNetworkOutputsDisjointFromInputs(
-      id,
+      dispatchId,
       getNetworkViews(dispatch.outputs),
       getNetworkViews(dispatch.inputs)
     );
@@ -123,7 +124,7 @@ export function getNetworkViews(value: unknown): (GraphDataView | GraphVectorVie
 
 /** Uses the physical allocation identity for imported views, graph identity for scratch. @internal */
 export function getNetworkPhysicalBuffer(view: GraphDataView): unknown {
-  return view.buffer.defaultBuffer ? getCoreDefaultBuffer(view.buffer.defaultBuffer) : view.buffer;
+  return getGraphViewPhysicalBufferIdentity(view);
 }
 
 /** A WebGPU dispatch cannot bind one physical buffer both read-only and writable. @internal */

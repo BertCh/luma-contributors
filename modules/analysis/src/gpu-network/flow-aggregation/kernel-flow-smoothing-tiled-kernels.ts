@@ -98,11 +98,11 @@ export const FLOW_SMOOTHING_RADIUS_SUMMARY_WGSL = /* wgsl */ `
 `;
 
 export const FLOW_SMOOTHING_RADIUS_CANDIDATES_WGSL = /* wgsl */ `
-  let block = index % BLOCK_COUNT;
-  let firstBlock = index - block;
+  let blockIndex = index % BLOCK_COUNT;
+  let firstBlock = index - blockIndex;
   let rowStart = (index / BLOCK_COUNT) * ZONE_COUNT;
   let rowEnd = rowStart + ZONE_COUNT;
-  let firstRank = rowStart + block * BLOCK_WIDTH;
+  let firstRank = rowStart + blockIndex * BLOCK_WIDTH;
   let end = min(firstRank + BLOCK_WIDTH, rowEnd);
   let sizeBits = parameters[parametersOffset];
   var total: ExactSum;
@@ -112,7 +112,7 @@ export const FLOW_SMOOTHING_RADIUS_CANDIDATES_WGSL = /* wgsl */ `
   }
   // Add the exact totals of earlier blocks, including a partial tie crossing this block's start.
   for (var earlier = 0u; earlier < ${FLOW_SMOOTHING_MAXIMUM_BLOCK_COUNT}u; earlier++) {
-    if (earlier >= block) { break; }
+    if (earlier >= blockIndex) { break; }
     let summaryStart = summariesOffset + (firstBlock + earlier) * SUMMARY_WORD_COUNT;
     flags |= summaries[summaryStart + WORD_COUNT];
     var carry = 0u;

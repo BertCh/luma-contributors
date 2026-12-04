@@ -12,13 +12,15 @@ Constructors capture compile-time options, including nested covariance, loading 
 | Contributor | Contract | Explicit capacity |
 | --- | --- | --- |
 | `GPUVariogramModelFit` | Spherical, exponential, Gaussian and Matérn 3/2 and 5/2 empirical-bin fitting, pair/unweighted/Cressie weights | 5 model candidates, 3–1024 ladder points, 0–64 refinement iterations |
+| `addRegressionKrigingRecipe` | OLS trend with a fitted variogram and local simple kriging of the training residuals | 1–15 predictors, 1–512 lag bins and 1–32 neighbors |
 | `GPULocalKriging` | Simple, ordinary, universal/custom drift, external drift and multivariate LMC co-kriging with spherical, exponential, Gaussian or Matérn (smoothness 1/2, 3/2, 5/2) covariance. Extended co-kriging can use a resident fit. | 32 private or 48 tiled neighbors, 8 drift columns and 64 weighted quadrature points. Standard co-kriging supports 2–4 variables and 1–4 PSD structures. Extended co-kriging supports 2–8 variables and 1–8 PSD structures. |
 | `GPUSpaceTimeKriging` | Local simple or ordinary space-time kriging, five covariance families, metric/octant/staged neighbor search, per-frame parameters | 32 retained neighbors, 8 per octant, 64 staged candidates; O(queries · samples) scan |
 | `GPULocalRBF` | Eight SciPy kernels, scalar/per-sample smoothing, resident fixed-width or CSR neighborhoods | 32 nearest observations, polynomial degree −1 through 2 subject to kernel constraints |
 | `GPUGlobalRBF` | One planar radial-basis fit with Gaussian, inverse multiquadric or inverse quadratic kernels and optional smoothing | 1024 allocated observations and 128 PCG iterations |
-| `GPUGlobalKriging` | One known-mean planar spherical covariance fit with separate observation error | 2,048 samples, 4,096 queries, 131,072 directed candidates per relation and 128 PCG iterations |
+| `GPUGlobalKriging` | Indexed planar spherical covariance kriging with separate observation error and a supplied or fitted constant mean | 2,048 samples, 4,096 queries, 131,072 directed candidates per relation and 128 PCG iterations per solve |
 | `GPUConditionalGaussianSimulation` | Exact joint conditional Gaussian realizations with known mean | 4096 observation and query rows combined; dense factor and realization batch must fit device storage bindings |
 | `GPUNaturalNeighbor` | Sibson stolen-Voronoi-area interpolation | 64 local sites and 64 polygon vertices; indexed Delaunay cavities over up to 2²⁴ sites |
+| `GPUTINGrid` | Barycentric gridding over live planar Delaunay triangles with a hull validity mask | 1,048,576 point rows, 65,536 triangle slots and 4,194,304 raster cells, subject to device binding limits |
 
 `GPUVariogramModelFit` is exported from `@luma-contributors/analysis/dataframe-analysis`; the prediction contributors are exported from `@luma-contributors/analysis/gpu-spatial-analysis`. Capacities are explicit and audited against core WebGPU binding and shader-memory limits. Indexed natural-neighbor interpolation consumes resident Delaunay topology and containing-triangle seeds; it does not silently construct a CPU index.
 
@@ -55,6 +57,88 @@ wider than `1e-5`; finite candidates remain available. GPU can stop once the bra
 
 Range candidates execute in parallel. Refinement uses one 64-lane workgroup per model to reduce bin statistics and residuals, with ordered golden-section steps and Cressie rounds. Floating accumulation order differs from the CPU helper and the earlier serial refinement; compare numerical tolerances and statuses rather than bit identity. The refinement adds fixed workgroup storage without increasing the candidate-search buffer or combining input batches.
 
+## `addRegressionKrigingRecipe`
+
+{/* lens:addRegressionKrigingRecipe */}
+
+Import `addRegressionKrigingRecipe` from `@luma-contributors/analysis/gpu-spatial-analysis`. It fits
+ordinary least squares with an intercept, fits a variogram of the training residuals and adds a
+local simple-kriging correction with residual mean zero to each query's trend prediction. The
+reported variance is latent residual point prediction error variance in squared response units.
+It treats the fitted coefficients and covariance as fixed and excludes uncertainty from estimating
+either of them.
+
+The point-kriging contributors use `positions`, `observations`, `queries`, `covariance`
+and `output.values`. Indicator and regression kriging take one float32 observation per
+sample. Global kriging takes two words per sample, the value and its observation-error
+variance. Local kriging uses four observation words with variable and validity fields and
+takes query-major `supports` to cover both individual points and weighted quadrature.
+A TIN uses triangle geometry and evaluates cell centers on an affine grid.
+
+Supply packed `float32x2` `positions` and `queries` in the same distance-compatible planar frame.
+Supply `predictors` and `queryPredictors` as row-major `float32` views in the same column order,
+with no intercept column, and `observations` as one `float32` per sample. A zero in the optional
+`uint32` `mask` or a nonfinite sample position, predictor or response excludes that sample.
+Query rows use the fitted OLS centers and contribute no training observations. Supply 1–15
+predictors, at least `predictorCount + 2` declared samples and at least one query. Combined
+row count must be below 2²⁴, with lower limits possible from device storage bindings and
+the child stages.
+
+### Parameters
+
+Pack the resident `covariance` fitting settings with the
+[`GPUVariogram` parameter packer](../gpu-dataframe-analysis.md#gpuvariogram-parameters).
+Its bounds and cutoff select calibration pairs. The local solve retains the nearest usable
+residuals from all samples, including samples outside the calibration window. Lag distances
+and covariance ranges use the coordinate unit.
+
+| Prop | Values and default |
+| --- | --- |
+| `gridSize` | Required empirical grid capacity as `[columns, rows]`. |
+| `lagCount` | Required 1–512 omnidirectional Matheron bins. |
+| `model` | One of `'spherical'`, `'exponential'`, `'gaussian'`, `'matern-3/2'` or `'matern-5/2'`. Defaults to `'spherical'`. |
+| `weighting` | `'pairs'`, `'none'` or `'cressie'` for the model fit. Defaults to `'pairs'`. |
+| `rangeSteps` | 3–1024 candidate effective ranges. Defaults to 200. |
+| `maximumIterations` | 0–64 refinement iterations per fitting round. Defaults to 32. |
+| `neighborCount` | 1–32 retained samples per query. Defaults to 16. |
+
+### Outputs and diagnostics
+
+On each submission, `output.values` and `output.variance` write one `float32` per query.
+The `uint32` `output.validity` is 1 for finite predictions with finite nonnegative variance
+and 0 on failure, when both floats are NaN. Extra destination rows stay untouched.
+For a usable query at a noiseless sample site with exactly matching packed predictors, the
+recipe can publish the sample response with zero variance. It requires a unique eligible site
+row or a one-neighbor solve, which breaks coincident ties by lowest sample row. A failed model
+handoff or solve still invalidates that query.
+
+The optional `output.fittedVariogram` receives the raw fitter row
+`[nugget, partialSill, effectiveRange, weightedResidual]`. The optional `output.status.code`
+receives `GPU_REGRESSION_KRIGING_STATUS`. Code 0 accepts the covariance or a zero residual process,
+1 indicates OLS failure, 2 indicates empirical overflow and 3 indicates an unusable covariance.
+The handoff accepts raw fit code 3 (boundary or refinement budget) when the result supplies a
+finite model with normal positive float32 total sill and a finite positive range. The raw OLS
+and fit codes, the empirical overflow flag and the residual-model code and approximation flag
+remain available in `result.status.stages`.
+
+After a successful OLS fit and empirical accumulation, exactly zero stored residuals select the
+zero residual process. If the covariance is unusable and there is one predictor, the recipe can
+also certify that all included original predictor and response pairs lie on the exact line
+defined by two distinct predictors. This
+roundoff path requires normal or zero float32 inputs within the integer orientation predicate's
+200-bit exponent span. It sets the residual-model stage's `status.approximation` when it drops
+nonzero stored residuals. With multiple predictors the zero-process path requires exactly zero
+stored residuals. A usable positive covariance takes precedence over the roundoff fallback.
+
+Use graph views disjoint from input buffers. The fitted variogram and handoff code require
+separate physical buffers. The handoff code also needs a separate buffer from each final
+prediction, variance and validity view. Intermediate views and diagnostics without a caller
+destination are graph-owned. Rewrite input view contents between submissions. Shape, spatial
+context and fitting or neighborhood option changes require a new graph.
+
+The Meuse fixture reuses the showcase extract collected by Ruud van Rijn and Mathieu Rikken
+and compiled by Edzer Pebesma.
+
 ## Kriging modes and support
 
 The construction option `solver` defaults to `'private'` for up to 32 neighbors. Use `'tiled'`
@@ -66,9 +150,40 @@ Both solvers use the same symmetric scaling and pivot tests. Tiled elimination a
 swaps and updates to the RHS in workgroup memory, so floating-point results can differ in
 their last digits. Output shapes, candidate ordering and per-query diagnostics apply to both.
 
-Supply sample `positions: float32x2` and `observations: float32x4` rows `[value, measurementErrorVariance, variableIndex, validity]`. Float validity includes an observation exactly when `validity > 0`: zero, negative values and NaN omit it. This is distinct from integer masks used by raster IDW/kriging, where any nonzero integer includes a sample. Nonfinite positions/value/error, negative errors, or missing sample drift are omitted. A query with no usable neighbors is invalid. `supports` stores query-major quadrature points. `float32x2` uses equal weights; `float32x4` stores `[x, y, weight, reserved]`. Nonnegative weights are normalized per query; negative, nonfinite, or zero-total weights invalidate that query. `supportCount` defaults to one and is at most 64. Neighborhoods use distance from the weighted support centroid, breaking equal-distance ties by original row order. The grid and solve use the same centroid calculation: float32 sums of `point * weight` divided by the accumulated weight, with no rescaling. Weighted coordinates or weight totals that leave the normal float32 range (very large or very small weights, or far coordinates) can move or lose the centroid, and a centroid rounded one float32 step from an exact sample can fall outside a very small `searchRadius`.
+Supply sample `positions: float32x2` and `observations: float32x4` rows `[value, measurementErrorVariance, variableIndex, validity]`. Float validity includes an observation exactly when `validity > 0`: zero, negative values and NaN omit it. This is distinct from integer masks used by raster IDW/kriging, where any nonzero integer includes a sample. Nonfinite positions/value/error, negative errors, or missing sample drift are omitted. A query with no usable neighbors is invalid. `supports` stores query-major quadrature points. `float32x2` uses equal weights; `float32x4` stores `[x, y, weight, reserved]`. Nonnegative weights are normalized per query; negative, nonfinite, or zero-total weights invalidate that query. `supportCount` defaults to one and is at most 64.
 
-Candidates come from caller `neighborhoods` (fixed rows or CSR) when supplied. Otherwise `sampleIndex` (compile-time) chooses: `'brute-force'` scans every sample from each query (rejected above `GPU_LOCAL_KRIGING_MAXIMUM_BRUTE_FORCE_WORK`, 2³² sample-query tests); `'grid'` writes the support centroids and a mask of the usable samples, then a `GPUNeighborSearch` kNN grid lists the `neighborCount + max(neighborCount, 8)` nearest usable samples of each centroid by float32 `dx² + dy²`. The kernel ranks the candidates exactly as the scan does, by `distance()` with ties to the lower row; when a query's candidate list is full and its farthest candidate is within 1e-6 (relative) of the retained boundary, a tie may continue past the list and that query rescans every sample, so the grid keeps exactly the scan's neighbors even on float32 near-ties. If the raw sample extent would overflow float32, the solver also scans every sample. Queries run in chunks whose candidate rows, together with a copy of the sample positions, fit one storage binding; the grid kernel therefore binds as many storage buffers as the scan. With the default `'auto'`, the constructor first checks whether there are at most `GPU_LOCAL_KRIGING_BRUTE_FORCE_MAXIMUM_SAMPLE_COUNT` (4,096) samples and at most 2³² sample-query tests. When both conditions hold it scans. Otherwise it selects the grid if there is at least one sample and one query, the sorted targets fit the device’s storage binding limit at 12 bytes per sample, and a separate binding can hold the packed sample positions plus at least one query’s candidate rows. If the grid fails those checks, `'auto'` falls back to a scan and rejects total sample-query work above 2³². An explicit `'grid'` requires at least one sample and one query and checks the grid’s storage bindings when its nodes are built. Every choice retains the same neighbors in the same order, so results do not depend on it. Optional `spatialContext` declares the coordinate space; only native planar coordinates are accepted.
+By default, neighborhoods use distance from the weighted support centroid, breaking equal-distance
+ties by original row order. The grid and solve compute the centroid as float32 sums of
+`point * weight` divided by the accumulated weight, without rescaling. Weighted coordinates
+or weight totals outside the normal float32 range can move or lose the centroid. The
+finite-radius rule below covers coincident support points with a finite centroid.
+
+Candidates come from caller `neighborhoods` (fixed rows or CSR) when supplied. Otherwise `sampleIndex` (compile-time) chooses: `'brute-force'` scans every sample from each query (rejected above `GPU_LOCAL_KRIGING_MAXIMUM_BRUTE_FORCE_WORK`, 2³² sample-query tests); `'grid'` writes the support centroids and a mask of the usable samples, then a `GPUNeighborSearch` kNN grid lists the `neighborCount + max(neighborCount, 8)` nearest usable samples by float32 `dx² + dy²`, ordinarily around each centroid. The kernel ranks the candidates exactly as the scan does, by `distance()` with ties to the lower row; when a query's candidate list is full and its farthest candidate is within 1e-6 (relative) of the retained boundary, a tie may continue past the list and that query rescans every sample, so the grid keeps exactly the scan's neighbors even on float32 near-ties. If the raw sample extent would overflow float32, the solver also scans every sample. Queries run in chunks whose candidate rows, together with a copy of the sample positions, fit one storage binding; the grid kernel therefore binds as many storage buffers as the scan. With the default `'auto'`, the constructor first checks whether there are at most `GPU_LOCAL_KRIGING_BRUTE_FORCE_MAXIMUM_SAMPLE_COUNT` (4,096) samples and at most 2³² sample-query tests. When both conditions hold it scans. Otherwise it selects the grid if there is at least one sample and one query, the sorted targets fit the device’s storage binding limit at 12 bytes per sample, and a separate binding can hold the packed sample positions plus at least one query’s candidate rows. If the grid fails those checks, `'auto'` falls back to a scan and rejects total sample-query work above 2³². An explicit `'grid'` requires at least one sample and one query and checks the grid’s storage bindings when its nodes are built. Every choice retains the same neighbors in the same order, so results do not depend on it. Optional `spatialContext` declares the coordinate space; only native planar coordinates are accepted.
+
+`searchRadius` is measured in native coordinate units. A finite value must round to a positive
+finite float32. For a single positive-weight quadrature point, or several positive-weight points
+at the same represented coordinates, the finite-radius solve compares admission at the weighted
+centroid and at the common position when the centroid is finite and the two centers differ.
+If any usable candidate changes admission, the solve uses the common position for the entire
+query's radius checks, distance ordering and built-in affine drift. If admissions agree, the
+weighted centroid remains the center for ordering and drift. At `Math.fround(0.7)`, a support
+with weight 13 or coincident supports with weights 3 and 4 can retain an exact sample with a
+radius of `1e-8` even when the weighted centroid rounds one float32 step away. The coincidence
+check excludes finite zero-weight rows. Malformed rows still invalidate the query. The covariance
+uses the original quadrature points and normalized weights, and caller-supplied drift still uses
+the supplied values.
+
+For these coincident supports with a finite centroid, a radius below `2^-62` after rounding to
+float32 uses scaled planar distance comparisons for admission and ordering. Exact coordinate
+matches have zero separation. Scaling keeps nonzero subnormal separations distinct from exact
+matches. Float32 weighted-centroid range and covariance limits still apply.
+
+For coincident supports with a finite search radius, the grid finds candidates around the common
+position. When admission has yet to differ and the centers differ, a full list must certify
+clearance beyond the radius plus a bound on the center displacement. Otherwise, an omitted sample
+can change admission even outside the retained neighbors. The solver rescans ambiguous queries
+and full lists at the scaled comparison radii. A wide radius over tightly clustered samples can
+require an exhaustive pass, and a change of center can require a second ranking pass.
 
 | Mode | Mean/design contract |
 | --- | --- |
@@ -173,7 +288,7 @@ layout uses the same offset formulas. At eight variables and eight structures th
 33 parameter words and 512 matrix words. Prediction uses a four-word header, 32 structure words
 and 512 coefficient words.
 
-### GPULocalKrigingOperation
+### `GPULocalKrigingOperation`
 
 Import `GPULocalKrigingOperation` from `@luma-contributors/analysis/gpu-spatial-analysis`.
 Name the packed graph values for `positions` (`float32x2`), `observations` (`float32x4`) and
@@ -254,7 +369,71 @@ their existing layout and status semantics. Explicit `'grid'` requires omitting 
 
 `GPULocalRBF` accepts scalar values, sample positions and query positions. Nonfinite samples are omitted. `epsilon` multiplies radial distance; `smoothing` adds a nonnegative kernel diagonal; optional `sampleSmoothing` supplies one diagonal per sample and replaces the scalar. Kernels are thin-plate-spline, cubic, Gaussian, linear, quintic, multiquadric, inverse-multiquadric and inverse-quadratic. Polynomial degree is −1, 0, 1, 2: thin-plate/cubic require at least 1; quintic requires 2; linear/multiquadric require at least 0. Gaussian and inverse kernels default to −1; set degree 0 to match SciPy's default constant polynomial.
 
-Use `neighborhoodWeights: search.outputWeights` as above to retain search completeness. Optional legacy `neighborhoods: uint32` restricts candidate indices. Fixed rows use `neighborhoodCapacity` slots and `0xffffffff` padding; `neighborhoodOffsets` instead accepts resident CSR directly from `GPUNeighborSearch`. Each row contains distinct sample indices. The kernel reorders candidates by distance and original row index and retains at most 32. The augmented indefinite system uses partial-pivot elimination, with centered/scaled polynomial coordinates. Zero-smoothing duplicate data and rank-deficient polynomial designs fail explicitly. Outside-hull extrapolation is allowed; `searchRadius` and `neighborCount` delimit the local model. `output.values` is `[prediction, pivot ratio, retained count, 0]`; statuses are 0 success, 1 insufficient neighborhood or invalid CSR offsets, 2 singular/numerically unreliable solve, 3 incomplete supplied candidates. CSR offsets must be nondecreasing and within the logical neighbor view for each query. For both operators, reported producer overflow takes precedence and sets status 3. Per-query scratch is bounded and there is no global quadratic matrix.
+Use `neighborhoodWeights: search.outputWeights` to retain search completeness. Optional legacy
+`neighborhoods` restricts candidate indices. Fixed rows use `neighborhoodCapacity` slots and
+`0xffffffff` padding. For CSR, pass `neighborhoodOffsets` with nondecreasing offsets within the
+logical neighbor view. Each row contains distinct sample indices. The kernel orders candidates by
+distance and original row index and retains at most 32. The augmented indefinite system uses
+partial-pivot elimination with centered and scaled polynomial coordinates. Zero-smoothing
+duplicate data and rank-deficient polynomial designs fail explicitly. Outside-hull extrapolation
+is allowed within the local model defined by `searchRadius` and `neighborCount`. Per-query scratch
+is bounded. The solve uses no global quadratic matrix.
+
+`output.values` is `[prediction, pivot ratio, retained count, 0]`. Status 0 indicates success.
+Status 1 covers invalid input, including invalid CSR offsets or parameter words, and insufficient
+neighbors. Status 2 indicates a singular or numerically unreliable solve. Status 3 indicates
+incomplete supplied candidates. Each supplied `overflow` or `candidateOverflow` view must contain
+at least one packed `uint32` row. Only the first row carries the loss flag. A nonzero flag takes
+precedence and publishes status 3 with NaNs in all four value words.
+
+Inverse-multiquadric evaluates the square of `epsilon * distance` in float32. If a scaled separation
+is nonfinite or reaches 2⁶⁴ during matrix assembly or query evaluation, the scalar and replay paths
+both publish status 4 and `[NaN, 0, 0, 0]`. For status 4, `decodeGPULocalRBFStatus` returns
+`radialRangeExceeded: 1` and `singular: 0`. Status 2 retains `singular: 1`.
+
+**Runtime settings.** Allocate a caller-owned `GPUParameterBuffer` from
+`@luma-contributors/analysis/analysis-core` with `format: 'float32'` and
+`length: GPU_LOCAL_RBF_PARAMETER_LENGTH`. Initialize it with
+`parameterBuffer.write(getGPULocalRBFParameterValues({epsilon, smoothing, searchRadius}))` and
+pass `parameterBuffer.importToGraph(graph)` as `parameters`. The packer, length constant and
+`GPULocalRBFSettings` type are exported by `@luma-contributors/analysis/gpu-spatial-analysis`.
+Choose either the packed view or the scalar `epsilon`, `smoothing` and `searchRadius` props at
+construction. Write updated words between submissions to the same compiled graph. Kernel,
+polynomial degree, sample index, capacities and view shapes are chosen at construction. Destroy
+the compiled graph before destroying the parameter buffer.
+
+The view contains exactly three packed float32 rows in `[epsilon, smoothing, searchRadius]` order.
+Epsilon defaults to 1 and smoothing defaults to 0. An omitted or infinite radius packs the same
+finite unbounded-search sentinel as the scalar path. The radius is inclusive in native planar
+units. The packer requires epsilon and any explicit finite radius to lie in the positive float32
+range, from 2⁻¹⁴⁹ through the largest finite float32. It rejects `null` for the radius. Smoothing
+must lie between zero and the largest finite float32. Subnormal settings are accepted at upload
+and can flush to zero during device arithmetic. A `sampleSmoothing` view supplies the diagonal
+per sample. The packed smoothing word still has to be valid. The `parameters` view adds one storage
+binding. Combining it with CSR candidates and `sampleSmoothing` requires nine storage bindings.
+
+Raw invalid words, including zero epsilon or radius and a raw infinite radius, publish status 1
+and `[NaN, 0, 0, 0]` unless candidate loss takes precedence. Clearing the loss flag while the
+settings are invalid restores that invalid-input result on the next submission. A later valid
+upload lets the same graph attempt the solve with the new settings.
+
+{/* parameters: GPULocalRBF generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPULocalRBF` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPULocalRBF`.
+
+- Packer: `getGPULocalRBFParameterValues(settings?)`, writes `GPU_LOCAL_RBF_PARAMETER_LENGTH` (3) `float32` values.
+
+Parameter-buffer settings packed by `getGPULocalRBFParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `epsilon` (optional) | `number` | Positive multiplier of radial distance. Defaults to 1. |
+| `smoothing` (optional) | `number` | Nonnegative diagonal regularizer. Defaults to 0. Per-sample smoothing takes precedence. |
+| `searchRadius` (optional) | `number` | Positive radius in native planar units. Omit it or supply Infinity for an unbounded search. |
+
+{/* /parameters */}
 
 ## GPUGlobalRBF: global radial-basis interpolation
 
@@ -320,69 +499,113 @@ Parameter-buffer settings packed by `getGPUGlobalRBFParameterValues`:
 ## GPUGlobalKriging: indexed global covariance kriging
 
 Use `graph.add(new GPUGlobalKriging(props))` from
-`@luma-contributors/analysis/gpu-spatial-analysis` to solve one known-mean covariance
-system and predict the latent point mean at independent planar queries.
+`@luma-contributors/analysis/gpu-spatial-analysis` to predict latent point values at independent
+planar queries with a supplied or fitted constant mean.
 
-| Port | Packed format and size |
+| Port or setting | Packed format and size |
 | --- | --- |
 | `positions` | `float32x2`, 1–2,048 sample rows |
 | `observations` | `float32x2`, one `[value, independent observation-error variance]` per sample |
 | `mask` | Optional `uint32`, one per sample. Nonzero includes the row if its inputs are finite and its error variance is nonnegative. |
 | `queries` | `float32x2`, 0–4,096 native planar points |
-| `parameters` | Optional `float32` view with exactly eight words from `getGPUGlobalKrigingParameterValues`. Supply this view or supply `covariance` and optional `mean`. |
+| `meanMode` | Optional constructor setting. `'known'` is the default. `'ordinary'` fits an unknown constant mean. |
+| `parameters` | Optional `float32` view with exactly eight words from `getGPUGlobalKrigingParameterValues`. Supply this view alone or supply `covariance` and, in known mode, optional `mean`. |
 | `output.values`, `output.validity` | `float32` and `uint32`. Both cover the query count. The contributor writes the query-length prefix. |
-| `output.residualSquared` | One `float32` with the independently recomputed squared residual, or NaN on failure |
+| `output.residualSquared` | One `float32` with the audited squared residual, or NaN on failure |
+| `output.mean` | Optional one-row `float32` fitted mean in ordinary mode, including usable last iterates. The view receives NaN on failure. |
 | `output.status` | One `uint32` row each for `code`, `complete`, `converged`, `iterationLimitReached` and `candidateOverflow` |
 
-Allocate output buffers separately from input buffers. The status and prediction passes can write
-logically disjoint views that share a buffer. Output views used in the same pass also need disjoint
-aligned binding ranges.
+Allocate output buffers separately from input buffers. Publication passes can write logically
+disjoint views that share a buffer. Output views used in the same pass also need disjoint aligned
+binding ranges. All views belong to the target graph. A zero-query submission can use empty
+query, prediction and validity views at the ends of their backing buffers.
 
 For Euclidean distance `h` and range `r`, the spherical covariance is
 `sill * (1 - h/r)^2 * (1 + h/(2r))` for `h < r` and zero at and beyond `r`.
 The process nugget contributes covariance at coincident coordinates, including between distinct
 observations. Independent observation error contributes only to the corresponding training
-diagonal. The solver centers observations by the supplied mean `m`, solves `A α = y - m`
-with `GPUJacobiPCG` and predicts `m + C(query, samples) α`.
+diagonal.
 
-Two grid radius joins build the training and prediction support. A small float32 radius
-margin keeps borderline candidates eligible for covariance evaluation. Omitted entries have
-zero covariance in the supported model. `samplePairCapacity` and `queryPairCapacity`
-each accept 1–131,072 directed candidates. The training diagonal has separate slots. A
-cutoff candidate can take a slot even when its covariance is zero. Either relation overflowing
-sets `candidateOverflow` and withholds all predictions. Device dispatch and binding limits apply.
+Grid radius joins build the training and prediction support. A small float32 radius margin
+keeps borderline candidates eligible for covariance evaluation. Omitted entries have zero
+covariance in the supported model. `samplePairCapacity` and `queryPairCapacity` each accept
+1–131,072 directed candidates. The training diagonal has separate slots. A cutoff candidate can
+take a slot even when its covariance is zero. Either relation overflowing sets `candidateOverflow`
+and withholds the fit. Device dispatch and binding limits apply.
 
-`maximumIterations` accepts 1–128 and defaults to 64. `toleranceSquared` is an absolute
-squared residual budget and defaults to `1e-12`. The constructor rejects budgets that round
-to float32 values in `[2^63, 1e21)` because the installed PCG encoder emits these values as
-out-of-range WGSL integer literals. Both `complete` and `converged`
-are 1 when the support is complete and both the recursive PCG residual and the independently
-recomputed float32 `||y - m - Aα||²` meet the budget. Prediction validity is per query.
-A finite query with empty support returns `m` after a usable solve. Nonfinite queries and
-nonfinite predictions write NaN and validity 0.
+Included sample coordinates must lie in `[-2^60, 2^60]` per axis. The covariance range lies
+in `[2^-32, 2^60]` in native planar units. Sill and nugget are nonnegative and their float32 sum
+must be normal and finite. Nugget defaults to zero. Use a caller-owned
+`GPUParameterBuffer<'float32'>` to update covariance and, in known mode, the supplied mean
+between submissions. Positions, observations, queries and mask contents can also change.
+The mode, port shapes and presence, spatial context, capacities, iteration count and tolerance
+are fixed at construction.
+
+`maximumIterations` accepts 1–128 per solve and defaults to 64. `toleranceSquared` is an
+absolute squared residual budget and defaults to `1e-12`. The constructor rejects budgets that
+round to float32 values in `[2^63, 1e21)` because the installed PCG encoder emits these values
+as out-of-range WGSL integer literals. After a usable fit, finite queries outside support return
+the route’s constant mean. Nonfinite queries and nonfinite predictions write NaN and validity 0.
+
+### Known mean
+
+The supplied mean `m` defaults to zero. The solver uses `GPUJacobiPCG` to solve `A α = y - m`
+over admitted samples and predicts `m + C(query, samples) α`. With complete support,
+`complete` and `converged` are 1 when the recursive residual and the independently recomputed
+float32 `||y - m - Aα||²` both meet the budget. `output.residualSquared` reports the recomputed
+value for a usable fit. An exhausted recursive solve (code 0) or a failed residual verification
+(code 5) can publish the last iterate.
+
+### Ordinary mean
+
+Set `meanMode: 'ordinary'` and omit the scalar `mean` prop. Supply `covariance` or use the existing
+eight-word packed `parameters` view, whose mean word is ignored in this mode. Supply
+`output.mean` to receive the fitted constant even when `queries.length` is zero.
+
+Let `A` be the indexed training covariance with independent observation errors on its diagonal,
+`y` the admitted observations and `u` the indicator of those same samples. The reference `r`
+is the admitted value with the smallest absolute magnitude, with a preference for the nonnegative
+value on ties. Published `GPUJacobiPCG` solves `A x = y - r u` and `A v = u`. Each solve has its
+own iteration and residual budget. The mean correction is `d = (uᵀ x) / (uᵀ v)`, the fitted mean is
+`m = r + d` and the prediction is `m + C(query, samples) (x - d v)`.
+
+For a usable result, `output.residualSquared` is the maximum of the two independently recomputed
+squared solve residuals and the assembled fit residual. The assembled residual adds the sum of
+squared differences between admitted observations and rounded training predictions to
+`(sum(x - d v) / (uᵀ v))²`, using the actual adjusted coefficients. `complete` and `converged`
+are 1 only when support is complete, both recursive residuals meet the budget and all three
+audits pass. For a usable fit or a denominator refusal, `iterationLimitReached` is 1 when either
+recursive solve exhausts its budget.
+
+### Fit status
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Finite solve with no detected failure. On iteration exhaustion, `iterationLimitReached` is 1 and predictions use the last iterate. |
+| 0 | In ordinary mode both solves and the assembled fit passed. In known mode a finite solve can publish the last iterate after exhaustion, with `iterationLimitReached` set. |
 | 1 | No usable observations. |
 | 2 | Invalid model buffer, included coordinate outside the numeric domain or nonrepresentable centered value or diagonal. |
-| 3 | PCG breakdown or invalid residual. Duplicate noiseless observations can cause breakdown. |
+| 3 | PCG breakdown or invalid residual. Duplicate noiseless observations can cause breakdown. In ordinary mode a nonfinite mean or adjusted coefficient also triggers this code. |
 | 4 | Capacity loss in the indexed support. |
-| 5 | The recursive residual met the budget and the recomputed residual exceeded it. The last iterate is available with both convergence flags and `iterationLimitReached` cleared. |
-| 6 | Float32 centering absorbs a nonzero observation or introduces a detected error larger than `2^-20` times its magnitude. |
-| 7 | Positive observation-error variance rounds away from the float32 training diagonal. This code takes precedence when both precision losses occur. |
+| 5 | Known mode only. The recursive residual met the budget and the recomputed residual exceeded it. The last iterate is available with the convergence and `iterationLimitReached` flags cleared. |
+| 6 | Known mode only. Float32 centering absorbs a nonzero observation or introduces a detected error larger than `2^-20` times its magnitude. |
+| 7 | Positive observation-error variance rounds away from the float32 training diagonal. This code takes precedence over centering loss. |
+| 8 | Ordinary mode only. The mean denominator `uᵀ v` is nonpositive or nonfinite. A large tolerance can leave the indicator solve at its initial zero vector. |
+| 9 | Ordinary mode only. A usable last iterate is published when a recursive residual or an audit exceeds the budget. |
+| 10 | Ordinary mode only. Detected precision loss in centering, the numerator or the assembled fit. |
 
-Codes 1–4, 6 and 7 suppress predictions. The independent candidate overflow flag can
-also report capacity loss when a separate input refusal supplies the fit code.
+Codes 1–4, 6–8 and 10 write NaN for predictions, residual and any fitted mean, with prediction
+validity 0. The independent `candidateOverflow` flag can report capacity loss alongside a separate
+input refusal. The outputs describe latent point predictions. Predictive uncertainty and other
+covariance models remain open.
 
-Included sample coordinates must lie in `[-2^60, 2^60]` per axis. The covariance range
-lies in `[2^-32, 2^60]` in native planar units. Sill and nugget are nonnegative and their
-float32 sum must be normal and finite. Mean and nugget default to zero. Use a caller-owned
-`GPUParameterBuffer<'float32'>` to update covariance and mean between submissions.
-Positions, observations, queries and mask contents can also change. Port shapes and presence,
-spatial context, capacities, iteration count and tolerance are fixed at construction.
-Unknown-mean kriging, other covariance models and predictive uncertainty require separate
-solve or output contracts.
+In ordinary mode, centering reports code 10 for a nonfinite contrast, absorption of either nonzero
+operand, or detected error larger than `2^-20` times the smaller operand’s magnitude. A nonfinite
+numerator or magnitude sum also reports code 10. If the numerator magnitude is at most `2^-20`
+times the sum of absolute observation-solution coefficients and that threshold divided by `uᵀ v`
+exceeds `sqrt(toleranceSquared)`, a GPU-gated signed 96-bit fixed-point sum checks for exact zero.
+The fit uses a zero numerator if the integer sum is zero and every term is exactly representable
+in the selected unit. The constrained audit still applies. Code 10 also reports an over-budget
+assembled residual when both recursive solves met tolerance and both audited solve residuals are zero.
 
 {/* lens:GPUGlobalKriging */}
 
@@ -451,6 +674,83 @@ After node generation, `preparationStatistics` exposes a `uint32x2` view contain
 `GPUNaturalNeighbor` computes actual Sibson coordinates: it builds the inserted query's Voronoi cell, intersects it with each original sample Voronoi cell, and normalizes the stolen areas. A nearest-triangle method does not provide the same interpolation. Without a topology input, the direct path scans a bounded local site set. With `triangles: uint32`, each six-word triangle stores `[a,b,c,neighborAB,neighborBC,neighborCA]`, using `0xffffffff` at hull edges. `queryTriangles` supplies a containing triangle per query, or `0xffffffff` for outside-hull invalidity. The GPU traverses intersected circumcircles and gathers a bounded cavity (`maximumNeighborCount`, default 32, maximum 64; at most 4× that many inspected triangles), then computes the same stolen areas. Input triangles must be a valid Delaunay triangulation with unique sites and reciprocal adjacency. Site count may reach 2²⁴, subject to GPU buffer limits; no global pair scan occurs in indexed mode. Topology construction and seed location remain explicit caller operations.
 
 Successful `output.values` is `[prediction, inserted cell area, weight sum, contributing count]`. Optional query-major `weights` is scalar in original sample order for the direct path. Indexed mode uses `float32x2` rows `[sampleIndex, weight]` in cavity discovery order, with `maximumNeighborCount` slots per query; unused rows are `[-1,0]`. The 2²⁴ site cap preserves exact integer indices in these f32 diagnostic rows. Weights are nonnegative, sum to one and reproduce affine fields within f32 geometry tolerances. Sample hits reproduce the sample; multiple samples exactly at the query average. The direct path reports duplicate sites elsewhere or globally collinear samples as status 2; indexed mode requires duplicate-free Delaunay topology. Hull-edge queries use the limiting interpolation between the closest bracketing edge samples; outside-hull queries return status 1. Exhausted cavity, traversal, or polygon capacity returns status 3 without a successful partial estimate. Geometry uses query-centered coordinates scaled by the maximum sample distance, with explicit f32 tolerances; extremely thin configurations may be rejected rather than assigned unreliable weights.
+
+## GPUTINGrid
+
+Import `GPUTINGrid` and `getGPUTINGridParameterValues` from
+`@luma-contributors/analysis/gpu-spatial-analysis`. Add the `GPUDelaunayTessellation` producer
+before the gridder on the same command graph. Pass its ungrouped `triangulation` output,
+the original packed `positions: float32x2` and one packed `values: float32` scalar per original
+point row. The tessellator's first row owns each coincident site. The gridder reads only the
+live triangle prefix in `triangulation.status.count`. It requires `count`, `requiredCount`,
+`overflow` and at least one of `invalidCount`, `converged` or an equivalent producer's
+`complete` certificate. Any supplied loss fields also participate in source certification.
+
+Keep grid metadata and source positions in the same original planar frame.
+`getGPUTINGridParameterValues(grid)` packs the affine into a caller-owned eight-word
+`float32` parameter view. Area pixels sample at half-cell offsets on both axes. Point pixels
+sample at integer pixel coordinates. The affine controls row direction, rotation and shear.
+Grid dimensions, pixel interpretation, view identities and status port presence are fixed at
+construction. The graph can replay with updated positions, scalars, live topology, status and
+packed affine. If the affine changes, supply matching raster metadata to downstream consumers.
+
+The GPU builds a Morton-ordered BVH over usable counter-clockwise triangles. Adjacent float32
+coordinates enclose inexact affine centers for BVH pruning. At the leaf, edge determinants use
+the exact packed float32 affine terms before positive areas narrow to float32 for barycentric
+weights. Exact zero includes hull and shared-edge cells. Exact vertex hits copy the source value.
+Other cells interpolate from vertices with positive weights. Coordinates and packed affine
+coefficients must be normal float32 or zero. The affine edge accumulator supports a 180-bit
+product exponent span. Unsupported spans, positive areas outside the normal float32 range or
+height normalization that would scale a participating nonzero value below that range can leave
+cells unresolved.
+
+Provide exact-length row-major `output.values: float32` and `output.validity: uint32`, plus four
+distinct scalar uint32 status buffers. Keep these six destinations in separate buffers, disjoint
+from the inputs. An uncovered or unresolved cell has NaN and validity zero. `invalidCount` counts
+unusable live triangles, including out-of-range indices, clockwise or degenerate faces,
+unsupported coordinates or determinants, and nonfinite source scalars. A rejected face can leave
+a hole. `unresolvedCount` counts cells with unresolved classification or interpolation. An
+invalid replay affine marks every cell unresolved. `inputIncomplete`
+reports upstream loss and withholds the dependent samples. A certified empty TIN and ordinary
+hull exterior can have `complete = 1`. Check `complete` before consuming the whole band.
+
+`gridder.band` borrows values and validity as a `GPURasterBufferBand<'float32'>` for contour and
+point-cloud surface workflows. The gridder accepts at most 1,048,576 point rows, 65,536 triangle
+slots and 4,194,304 raster cells. At the cell cap the 16-byte candidate allocation uses 64 MiB.
+A cell can visit at most 131,071 BVH nodes. Device buffer and binding limits still apply.
+Constrained breaklines and large-domain paging remain open.
+
+### `GPUTINGridOperation`
+
+Import `GPUTINGridOperation` from the same entry point. `TinGridOperationProps` names the same
+input and output graph values. The operation binds `triangulation.status.complete` internally as
+`sourceComplete`, leaving the output `complete` port distinct. The operation accepts ungrouped
+descriptors only and uses caller-supplied grid metadata.
+
+The fixtures cover an analytic plane and a piecewise linear crease on an unambiguous TIN, shared
+edges, duplicate sites, hull exterior and unusable triangles. The standalone SciPy oracle uses
+`LinearNDInterpolator` after deduplicating in original row order and checking the topology.
+
+{/* lens:GPUTINGrid */}
+
+{/* parameters: GPUTINGrid generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUTINGrid` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUTINGrid`.
+
+- Packer: `getGPUTINGridParameterValues(grid)`, writes `GPU_TIN_GRID_PARAMETER_LENGTH` (8) `float32` values.
+
+Parameter-buffer settings packed by `getGPUTINGridParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `width` | `number` | Number of pixel columns. |
+| `height` | `number` | Number of pixel rows. |
+| `affine` | `readonly [number, number, number, number, number, number]` | `[a, b, c, d, e, f]` in grid world units; no CRS transformation is implied. |
+| `pixelInterpretation` | `'area' \| 'point'` | Area pixels use corner coordinates; point pixels use center coordinates. |
+
+{/* /parameters */}
 
 ## Vecchia likelihood and Fisher operation forms
 

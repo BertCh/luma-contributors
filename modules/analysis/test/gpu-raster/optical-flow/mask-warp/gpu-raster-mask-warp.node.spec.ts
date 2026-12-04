@@ -63,9 +63,18 @@ it('translates touching instances, distinguishes background and occlusion, and k
   const result = warpRasterMaskReference(translatedMaskFrame());
   const missing = 0xffffffff;
   expect(result.values).toEqual([
-    missing, missing, missing, missing,
-    missing, 0, 0xfe123457, missing,
-    missing, 0, 0xfe123457, 7
+    missing,
+    missing,
+    missing,
+    missing,
+    missing,
+    0,
+    0xfe123457,
+    missing,
+    missing,
+    0,
+    0xfe123457,
+    7
   ]);
   expect(result.coverage).toEqual([0, 0, 0, 0, 0, 1, 1, 2, 0, 1, 1, 1]);
   expect(result.validity).toEqual([0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 1]);
@@ -138,14 +147,26 @@ it('rejects invalid shape, formats, sampling and raster calibration at construct
   reject({sampling: 'bilinear'}, /^mask-warp-test sampling must be 'nearest' for uint32/);
   reject({sampling: 'linear' as RasterMaskWarpSampling}, /^mask-warp-test sampling.*bilinear/);
   reject({input: undefined}, /^mask-warp-test input must be a uint32 or float32 buffer band/);
-  reject({input: {...props.input, format: 'sint32' as 'uint32'}}, /^mask-warp-test input\.format.*uint32.*float32/);
-  reject({input: {...props.input, storage: undefined as never}}, /^mask-warp-test input\.storage must be a buffer/);
+  reject(
+    {input: {...props.input, format: 'sint32' as 'uint32'}},
+    /^mask-warp-test input\.format.*uint32.*float32/
+  );
+  reject(
+    {input: {...props.input, storage: undefined as never}},
+    /^mask-warp-test input\.storage must be a buffer/
+  );
   reject(
     {input: {...props.input, noDataValue: 7}},
     /^mask-warp-test input\.noDataValue must be undefined or 0xffffffff for uint32/
   );
-  reject({input: {...props.input, scale: 2}}, /^mask-warp-test input\.scale and input\.offset must be identity/);
-  reject({input: {...props.input, offset: -1}}, /^mask-warp-test input\.scale and input\.offset must be identity/);
+  reject(
+    {input: {...props.input, scale: 2}},
+    /^mask-warp-test input\.scale and input\.offset must be identity/
+  );
+  reject(
+    {input: {...props.input, offset: -1}},
+    /^mask-warp-test input\.scale and input\.offset must be identity/
+  );
   reject({flow: undefined}, /^mask-warp-test flow must supply u and v/);
   reject({output: undefined}, /^mask-warp-test output must supply values, validity and coverage/);
 });
@@ -153,27 +174,37 @@ it('rejects invalid shape, formats, sampling and raster calibration at construct
 it('accepts the canonical missing-category sentinel only on uint32 input bands', () => {
   const {props, view} = fixture();
   const sentinel = 0xffffffff;
-  expect(() => new GPURasterMaskWarp({
-    ...props,
-    input: {...props.input, noDataValue: sentinel}
-  })).not.toThrow();
-  expect(() => new GPURasterMaskWarp({
-    ...props,
-    input: {
-      ...props.input,
-      format: 'float32',
-      storage: {kind: 'buffer', values: view('float32', 12)},
-      noDataValue: sentinel
-    },
-    output: {...props.output, values: view('float32', 12)}
-  })).toThrow(/^mask-warp-test input\.noDataValue must be undefined or 0xffffffff for uint32/);
+  expect(
+    () =>
+      new GPURasterMaskWarp({
+        ...props,
+        input: {...props.input, noDataValue: sentinel}
+      })
+  ).not.toThrow();
+  expect(
+    () =>
+      new GPURasterMaskWarp({
+        ...props,
+        input: {
+          ...props.input,
+          format: 'float32',
+          storage: {kind: 'buffer', values: view('float32', 12)},
+          noDataValue: sentinel
+        },
+        output: {...props.output, values: view('float32', 12)}
+      })
+  ).toThrow(/^mask-warp-test input\.noDataValue must be undefined or 0xffffffff for uint32/);
 });
 
 it.each([
   ['grid', 'must declare width and height', 'must declare width and height'],
   ['input', 'must be a uint32 or float32 buffer band', 'must supply a format and value name'],
   ['flow', 'must supply u and v views', 'must supply u and v names'],
-  ['output', 'must supply values, validity and coverage', 'must supply values, validity and coverage']
+  [
+    'output',
+    'must supply values, validity and coverage',
+    'must supply values, validity and coverage'
+  ]
 ] as const)('rejects a truthy primitive %s through both constructors', (name, direct, operation) => {
   const {props} = fixture();
   expect(() => new GPURasterMaskWarp({...props, [name]: 1 as never})).toThrow(
@@ -195,7 +226,8 @@ it.each([
 });
 
 it('rejects a primitive props argument through both constructors', () => {
-  const message = /^raster-mask-warp props must supply grid, input, flow, visibility, sampling and output/;
+  const message =
+    /^raster-mask-warp props must supply grid, input, flow, visibility, sampling and output/;
   expect(() => new GPURasterMaskWarp(1 as never)).toThrow(message);
   expect(() => new GPURasterMaskWarpOperation(1 as never)).toThrow(message);
 });
@@ -215,20 +247,46 @@ it('rejects missing, mispacked, mis-sized, mismatched and unbacked ports and sta
     {input: {...props.input, storage: {...props.input.storage, values: short}}},
     /^mask-warp-test input\.storage\.values must have 12 rows/
   );
-  reject({input: {...props.input, validity: short}}, /^mask-warp-test input\.validity must have 12 rows/);
+  reject(
+    {input: {...props.input, validity: short}},
+    /^mask-warp-test input\.validity must have 12 rows/
+  );
   reject({visibility: undefined}, /^mask-warp-test visibility must be one packed view/);
-  reject({visibility: noStorage}, /^mask-warp-test visibility buffer usage must include Buffer\.STORAGE/);
+  reject(
+    {visibility: noStorage},
+    /^mask-warp-test visibility buffer usage must include Buffer\.STORAGE/
+  );
   reject({flow: {...props.flow, u: strided}}, /^mask-warp-test flow\.u.*packed.*float32/);
-  reject({flow: {...props.flow, v: view('float32', 11)}}, /^mask-warp-test flow\.v must have 12 rows/);
+  reject(
+    {flow: {...props.flow, v: view('float32', 11)}},
+    /^mask-warp-test flow\.v must have 12 rows/
+  );
   reject({flowValidity: short}, /^mask-warp-test flowValidity must have 12 rows/);
   reject({inputComplete: short}, /^mask-warp-test inputComplete must have 1 rows/);
   reject({flowComplete: short}, /^mask-warp-test flowComplete must have 1 rows/);
-  reject({output: {...props.output, values: floatView}}, /^mask-warp-test output\.values.*packed.*uint32/);
-  reject({output: {...props.output, validity: short}}, /^mask-warp-test output\.validity must have 12 rows/);
-  reject({output: {...props.output, coverage: short}}, /^mask-warp-test output\.coverage must have 12 rows/);
-  reject({output: {...props.output, status: null as never}}, /^mask-warp-test output\.status must map/);
   reject(
-    {output: {...props.output, status: {...props.output.status, overflow: view('uint32', 1)} as typeof props.output.status}},
+    {output: {...props.output, values: floatView}},
+    /^mask-warp-test output\.values.*packed.*uint32/
+  );
+  reject(
+    {output: {...props.output, validity: short}},
+    /^mask-warp-test output\.validity must have 12 rows/
+  );
+  reject(
+    {output: {...props.output, coverage: short}},
+    /^mask-warp-test output\.coverage must have 12 rows/
+  );
+  reject(
+    {output: {...props.output, status: null as never}},
+    /^mask-warp-test output\.status must map/
+  );
+  reject(
+    {
+      output: {
+        ...props.output,
+        status: {...props.output.status, overflow: view('uint32', 1)} as typeof props.output.status
+      }
+    },
     /^mask-warp-test output\.status\.overflow has no writer.*complete.*unresolvedCount/
   );
   reject(
@@ -236,7 +294,12 @@ it('rejects missing, mispacked, mis-sized, mismatched and unbacked ports and sta
     /^mask-warp-test output\.status\.complete must have 1 rows/
   );
   reject(
-    {output: {...props.output, status: {unresolvedCount: floatView as unknown as GraphDataView<'uint32'>}}},
+    {
+      output: {
+        ...props.output,
+        status: {unresolvedCount: floatView as unknown as GraphDataView<'uint32'>}
+      }
+    },
     /^mask-warp-test output\.status\.unresolvedCount.*packed.*uint32/
   );
   reject(
@@ -290,7 +353,10 @@ it('snapshots its topology and emits bounded kernels with typed gathers on both 
   expect(floatKernels).toHaveLength(2);
   expect(floatKernels[1].source).toMatch(/var<storage, read> inputValues: array<f32>/);
   expect(floatKernels[1].source).toContain('ceil(displacement)');
-  for (const {source} of [...kernels.filter(kernel => kernel.operation === 'GPURasterMaskWarp'), ...floatKernels]) {
+  for (const {source} of [
+    ...kernels.filter(kernel => kernel.operation === 'GPURasterMaskWarp'),
+    ...floatKernels
+  ]) {
     expect(new WgslParser().parse(source).length).toBeGreaterThan(0);
     expect(source.match(/@binding\(/g)?.length).toBeLessThanOrEqual(8);
   }

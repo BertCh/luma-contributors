@@ -130,7 +130,8 @@ export function fitSphereHarmonicStep(grid: GPURasterMetadata, initialWeights: F
   );
   const finalLoss =
     positions.reduce(
-      (sum, position, index) => sum + (evaluateSphereSiren(position, weights) - samples[index]) ** 2,
+      (sum, position, index) =>
+        sum + (evaluateSphereSiren(position, weights) - samples[index]) ** 2,
       0
     ) / positions.length;
   return {weights, history: [initialLoss / positions.length, finalLoss], samples};

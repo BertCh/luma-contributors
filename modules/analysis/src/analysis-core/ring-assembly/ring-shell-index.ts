@@ -10,6 +10,7 @@ import {
   type GPUCommandNode,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
+import {allocateScratchResource} from '../kernels/allocate-scratch-resource';
 import {createWGSLKernelNode} from '../kernels/wgsl-kernel-nodes';
 import {GET_ORDERED_KEY_WGSL, SPREAD_BITS_WGSL} from '../kernels/wgsl-common';
 import {RING_RANGE_WGSL, RING_WIDE_ORDER_WGSL} from './ring-wide-arithmetic-wgsl';
@@ -80,6 +81,10 @@ export function getRingShellIndexNodes<Parameters>(
     isHole: GraphDataView<'uint32'>;
     count: GraphDataView<'uint32'>;
     groups?: GraphDataView<'uint32'>;
+    /** Optional records with a payload suffix reserved by the assembler's wide area pass. */
+    records?: GraphDataView<'uint32'>;
+    /** Optional view of just the leaf IDs when their allocation also stores exact areas. */
+    leafIds?: GraphDataView<'uint32'>;
   }
 ): {
   records: GraphDataView<'uint32'>;
@@ -91,12 +96,14 @@ export function getRingShellIndexNodes<Parameters>(
   const ringCapacity = props.isHole.length;
   const leafCapacity = 2 ** Math.ceil(Math.log2(ringCapacity));
   const nodeCount = 2 * leafCapacity - 1;
-  const records = createTransientView(
-    graph,
-    `${id}-records`,
-    'uint32',
-    ringCapacity * RING_SHELL_RECORD_WORDS
-  );
+  const allocateIndexScratch = (name: 'records' | 'leaf-ids', length: number) =>
+    allocateScratchResource(
+      `${id}-${name}`,
+      resourceId => createTransientView(graph, resourceId, 'uint32', length),
+      `${id}-internal-${name}`
+    );
+  const records =
+    props.records ?? allocateIndexScratch('records', ringCapacity * RING_SHELL_RECORD_WORDS);
   const keys = (name: string) =>
     createTransientView(graph, `${id}-${name}`, 'uint32', ringCapacity);
   const lowKeys = keys('low-keys');
@@ -227,7 +234,7 @@ export function getRingShellIndexNodes<Parameters>(
     nodeMinima: createTransientView(graph, `${id}-node-minima`, 'float32x2', nodeCount),
     nodeMaxima: createTransientView(graph, `${id}-node-maxima`, 'float32x2', nodeCount),
     nodeChildren: createTransientView(graph, `${id}-node-children`, 'uint32x2', nodeCount),
-    leafIds: createTransientView(graph, `${id}-leaf-ids`, 'uint32', leafCapacity),
+    leafIds: props.leafIds ?? allocateIndexScratch('leaf-ids', leafCapacity),
     count: createTransientView(graph, `${id}-count`, 'uint32', 1),
     overflow: createTransientView(graph, `${id}-overflow`, 'uint32', 1)
   });

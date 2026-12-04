@@ -61,13 +61,13 @@ it('excludes masked, zero and non-finite samples and distinguishes rows in the d
   const sampleCount = 1020;
   const mean = 16849 / sampleCount;
   const deviation = Math.sqrt(365273 / sampleCount - mean ** 2);
-  expect(headWeight).toBe(Math.fround(-13 * deviation / (17 - mean)));
+  expect(headWeight).toBe(Math.fround((-13 * deviation) / (17 - mean)));
   const [left, right] = CLOUD_TEST_TILE_ORIGINS.map(origin =>
     evaluateCloudTileOnCPU(scene, origin, headWeight)
   );
   expect(left[CLOUD_SEAM_COLUMN]).toBeCloseTo(-1, 5);
   const perturbedLogit = left[CLOUD_PERTURBED_ROW * TILE_WIDTH + CLOUD_SEAM_COLUMN];
-  expect(perturbedLogit).toBeCloseTo(12 - 13 * (18 - mean) / (17 - mean), 4);
+  expect(perturbedLogit).toBeCloseTo(12 - (13 * (18 - mean)) / (17 - mean), 4);
   expect(perturbedLogit).toBeLessThan(-20);
   const result = assembleCloudTilesOnCPU([left, right]);
   expect(result.labels[CLOUD_SEAM_COLUMN]).toBe(1);

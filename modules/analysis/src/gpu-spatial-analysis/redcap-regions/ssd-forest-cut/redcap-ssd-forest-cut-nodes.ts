@@ -4,11 +4,13 @@
 
 import {
   createTransientView,
+  GPUCompaction,
   GPUReduction,
   type GPUCommandGraph,
   type GPUCommandNode,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
+import {ADDITION_ROUNDING_ERROR_WGSL} from '../../../analysis-core/kernels/addition-rounding-error-wgsl';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding,
@@ -16,6 +18,8 @@ import {
 } from '../../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   GET_NAN_WGSL,
+  GET_ORDERED_KEY_FROM_BITS_WGSL,
+  GET_ZERO_NORMALIZED_ORDERED_KEY_FROM_BITS_WGSL,
   IS_FINITE_VALUE_WGSL
 } from '../../../analysis-core/kernels/wgsl-common';
 import {createListRankingNodes} from '../../line-merge/list-ranking';
@@ -37,6 +41,16 @@ import {
   REDCAP_SSD_TILE_ROWS,
   REDCAP_SSD_VALIDATE_FOREST_WGSL
 } from './redcap-ssd-forest-cut-wgsl';
+import {
+  REDCAP_SSD_PAIR_EDGE_COUNT_WORD,
+  REDCAP_SSD_PAIR_GAIN_WGSL,
+  REDCAP_SSD_PAIR_MOMENTS_WGSL,
+  REDCAP_SSD_PAIR_ORDER_WGSL,
+  REDCAP_SSD_PAIR_PLAN_LENGTH,
+  REDCAP_SSD_PAIR_PLAN_WGSL,
+  REDCAP_SSD_PLAN_PAIRS_WGSL,
+  REDCAP_SSD_SCORE_PAIRS_WGSL
+} from './redcap-ssd-pair-cut-wgsl';
 
 function bind(
   name: string,
@@ -49,6 +63,11 @@ function bind(
 
 const REGION_POSITION_WGSL = /* wgsl */ `
 fn getRegionPosition(position: u32) -> u32 {
+  // The later cut takes precedence when the selected subtrees are nested.
+  let second = selection[selectionOffset + SECOND_CUT];
+  if (second != MISSING && position >= second && position < subtreeEnds[subtreeEndsOffset + second]) {
+    return second;
+  }
   let cut = selection[selectionOffset + 1u];
   if (cut != MISSING && position >= cut && position < subtreeEnds[subtreeEndsOffset + cut]) {
     return cut;
@@ -64,13 +83,17 @@ export function createRedcapSSDForestCutNodes<Parameters>(
   props: GPURedcapSSDForestCutProps,
   rowCount: number,
   columnCount: number,
-  tileLevels: number
+  tileLevels: number,
+  pairCapacity: number
 ): GPUCommandNode<Parameters>[] {
   const {forest, output} = props;
   const tileCount = 2 ** tileLevels;
+  const planPairs = pairCapacity > 0 || Boolean(output.status?.candidateOverflow);
   const nodes: GPUCommandNode<Parameters>[] = [];
   const allocate = <Format extends 'uint32' | 'float32'>(
-    name: string, format: Format, length: number
+    name: string,
+    format: Format,
+    length: number
   ) => createTransientView(graph, `${id}-${name}`, format, length);
   const seen = allocate('seen-rows', 'uint32', rowCount);
   const rootPointers = [
@@ -87,7 +110,9 @@ export function createRedcapSSDForestCutNodes<Parameters>(
   const bestGain = allocate('best-gain', 'uint32', 1);
   const bestPosition = allocate('best-position', 'uint32', 1);
   const minima = allocate('region-minima', 'uint32', rowCount);
-  const objectiveMagnitude = output.objective ? allocate('objective-magnitude', 'uint32', 1) : undefined;
+  const objectiveMagnitude = output.objective
+    ? allocate('objective-magnitude', 'uint32', 1)
+    : undefined;
   const rowOrder = bind('rowOrder', forest.rowOrder);
   const subtreeEnds = bind('subtreeEnds', forest.subtreeEnds);
   const parameters = bind('parameters', props.parameters);
@@ -110,13 +135,15 @@ ${REDCAP_SSD_FOREST_DECLARATIONS}`;
     name: string,
     kernel: Omit<WGSLKernelProps<Parameters>, 'id' | 'operation'>
   ) => {
-    nodes.push(createWGSLKernelNode(graph, {
-      ...kernel,
-      id: `${id}-${name}`,
-      operation: REDCAP_SSD_FOREST_CUT_ID,
-      variant: kernel.variant ?? name,
-      declarations: `${declarations}\n${kernel.declarations ?? ''}`
-    }));
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        ...kernel,
+        id: `${id}-${name}`,
+        operation: REDCAP_SSD_FOREST_CUT_ID,
+        variant: kernel.variant ?? name,
+        declarations: `${declarations}\n${kernel.declarations ?? ''}`
+      })
+    );
   };
   const forestStatus = forest.status;
   const evidence = [
@@ -125,12 +152,11 @@ ${REDCAP_SSD_FOREST_DECLARATIONS}`;
     ['candidateLoss', forestStatus?.candidateOverflow, '!='],
     ['inputLoss', forestStatus?.inputIncomplete, '!=']
   ] as const;
-  const lossBindings = evidence.flatMap(([name, view]) => view ? [bind(name, view)] : []);
-  const isIncomplete = evidence
-    .flatMap(([name, view, operator]) =>
-      view ? [`${name}[${name}Offset] ${operator} 0u`] : []
-    )
-    .join(' || ') || 'false';
+  const lossBindings = evidence.flatMap(([name, view]) => (view ? [bind(name, view)] : []));
+  const isIncomplete =
+    evidence
+      .flatMap(([name, view, operator]) => (view ? [`${name}[${name}Offset] ${operator} 0u`] : []))
+      .join(' || ') || 'false';
 
   addKernel('initialize', {
     invocationCount: Math.max(rowCount, REDCAP_SSD_FOREST_STATE_LENGTH),
@@ -155,7 +181,8 @@ ${REDCAP_SSD_FOREST_DECLARATIONS}`;
     addKernel('import-unresolved', {
       invocationCount: 1,
       bindings: [
-        bind('upstream', forestStatus.unresolvedCount), bind('state', state, 'u32', 'read_write')
+        bind('upstream', forestStatus.unresolvedCount),
+        bind('state', state, 'u32', 'read_write')
       ],
       body: `state[stateOffset + UPSTREAM_UNRESOLVED] = upstream[upstreamOffset];`
     });
@@ -163,11 +190,15 @@ ${REDCAP_SSD_FOREST_DECLARATIONS}`;
   addKernel('validate-forest', {
     invocationCount: rowCount,
     bindings: [
-      rowOrder, subtreeEnds, parameters, stateAtomic,
+      rowOrder,
+      subtreeEnds,
+      parameters,
+      stateAtomic,
       bind('parentPositions', forest.parentPositions),
       bind('seen', seen, 'atomic<u32>', 'read_write'),
       bind('roots', rootPointers[0], 'u32', 'read_write')
     ],
+    declarations: `const PLAN_PAIRS: bool = ${planPairs};`,
     body: REDCAP_SSD_VALIDATE_FOREST_WGSL
   });
   const ranking = createListRankingNodes(graph, {
@@ -189,7 +220,13 @@ ${REDCAP_SSD_FOREST_DECLARATIONS}`;
   });
   addKernel('normalize', {
     invocationCount: rowCount,
-    bindings: [values, stateAtomic, rowOrder, roots, bind('attributes', attributes, 'f32', 'read_write')],
+    bindings: [
+      values,
+      stateAtomic,
+      rowOrder,
+      roots,
+      bind('attributes', attributes, 'f32', 'read_write')
+    ],
     declarations: REDCAP_SSD_NORMALIZE_DECLARATIONS,
     body: REDCAP_SSD_NORMALIZE_WGSL
   });
@@ -219,7 +256,10 @@ ${REDCAP_SSD_FOREST_DECLARATIONS}`;
         declarations: `override LEVEL_START: u32;
 override BLOCK_ROWS: u32;
 ${REDCAP_SSD_MOMENTS_WGSL}${REDCAP_SSD_STORE_MOMENTS_WGSL}`,
-        constants: {LEVEL_START: levelStart, BLOCK_ROWS: REDCAP_SSD_TILE_ROWS * tileCount / levelStart},
+        constants: {
+          LEVEL_START: levelStart,
+          BLOCK_ROWS: (REDCAP_SSD_TILE_ROWS * tileCount) / levelStart
+        },
         body: /* wgsl */ `
   let column = index % COLUMNS;
   let block = index / COLUMNS;
@@ -237,7 +277,13 @@ ${REDCAP_SSD_MOMENTS_WGSL}${REDCAP_SSD_STORE_MOMENTS_WGSL}`,
   addKernel('score-cuts', {
     invocationCount: rowCount,
     bindings: [
-      stateRead, parameters, roots, subtreeEnds, attributesRead, tileRead, candidatesWrite,
+      stateRead,
+      parameters,
+      roots,
+      subtreeEnds,
+      attributesRead,
+      tileRead,
+      candidatesWrite,
       bind('gainDiagnostics', unresolvedGains, 'atomic<u32>', 'read_write')
     ],
     declarations: REDCAP_SSD_REQUEST_WGSL + REDCAP_SSD_RANGE_WGSL + REDCAP_SSD_CUT_WGSL,
@@ -271,9 +317,14 @@ ${REDCAP_SSD_MOMENTS_WGSL}${REDCAP_SSD_STORE_MOMENTS_WGSL}`,
   // Nonnegative finite float bits sort numerically. Key zero is reserved for ineligible cuts.
   candidates[candidatesOffset + index] = bitcast<u32>(squaredDifference * weight) + 1u;`
   });
-  nodes.push(...new GPUReduction({
-    id: `${id}-maximum-gain`, operation: 'max', input: candidates, output: bestGain
-  }).getCommandNodes(graph));
+  nodes.push(
+    ...new GPUReduction({
+      id: `${id}-maximum-gain`,
+      operation: 'max',
+      input: candidates,
+      output: bestGain
+    }).getCommandNodes(graph)
+  );
   addKernel('tie-break', {
     invocationCount: rowCount,
     bindings: [candidatesWrite, bind('gain', bestGain)],
@@ -282,14 +333,22 @@ ${REDCAP_SSD_MOMENTS_WGSL}${REDCAP_SSD_STORE_MOMENTS_WGSL}`,
   candidates[candidatesOffset + index] =
     select(MISSING, index, key != 0u && key == gain[gainOffset]);`
   });
-  nodes.push(...new GPUReduction({
-    id: `${id}-minimum-position`, operation: 'min', input: candidates, output: bestPosition
-  }).getCommandNodes(graph));
+  nodes.push(
+    ...new GPUReduction({
+      id: `${id}-minimum-position`,
+      operation: 'min',
+      input: candidates,
+      output: bestPosition
+    }).getCommandNodes(graph)
+  );
   addKernel('select-cut', {
     invocationCount: 1,
     bindings: [
-      stateRead, parameters, bind('winner', bestPosition),
-      bind('gainDiagnostics', unresolvedGains), bind('selection', selection, 'u32', 'read_write'),
+      stateRead,
+      parameters,
+      bind('winner', bestPosition),
+      bind('gainDiagnostics', unresolvedGains),
+      bind('selection', selection, 'u32', 'read_write'),
       ...(objectiveMagnitude ? [bind('magnitude', objectiveMagnitude, 'u32', 'read_write')] : [])
     ],
     declarations: REDCAP_SSD_REQUEST_WGSL,
@@ -302,8 +361,162 @@ ${REDCAP_SSD_MOMENTS_WGSL}${REDCAP_SSD_STORE_MOMENTS_WGSL}`,
   selection[selectionOffset] = select(0u, 1u, valid);
   selection[selectionOffset + 1u] = select(MISSING, cut, valid);
   selection[selectionOffset + 2u] = select(0u, requested, valid);
+  selection[selectionOffset + SECOND_CUT] = MISSING;
   ${objectiveMagnitude ? 'magnitude[magnitudeOffset] = 0u;' : ''}`
   });
+
+  const pairPlan = planPairs
+    ? allocate('internal-pair-plan', 'uint32', REDCAP_SSD_PAIR_PLAN_LENGTH)
+    : undefined;
+  if (pairPlan) {
+    addKernel('plan-pairs', {
+      invocationCount: 1,
+      bindings: [stateRead, parameters, bind('plan', pairPlan, 'u32', 'read_write')],
+      declarations: `const PAIR_CAPACITY: u32 = ${pairCapacity}u;
+${REDCAP_SSD_PAIR_PLAN_WGSL}${REDCAP_SSD_REQUEST_WGSL}`,
+      body: REDCAP_SSD_PLAN_PAIRS_WGSL
+    });
+  }
+  if (pairPlan && pairCapacity > 0) {
+    const edgeFlags = allocate('internal-pair-edge-flags', 'uint32', rowCount);
+    const preorderPositions = allocate('internal-pair-preorder-positions', 'uint32', rowCount);
+    const edgePositions = allocate('internal-pair-edge-positions', 'uint32', rowCount);
+    const edgeCount = graph.createDataView(pairPlan.buffer, {
+      format: 'uint32',
+      byteOffset: 4 * REDCAP_SSD_PAIR_EDGE_COUNT_WORD,
+      length: 1
+    });
+    // Contiguous leading and trailing planes fit in one shader binding. Each plane
+    // is also a packed reduction input.
+    const pairKeys = allocate('internal-pair-keys', 'uint32', 2 * pairCapacity);
+    const leadingKeys = graph.createDataView(pairKeys.buffer, {
+      format: 'uint32',
+      length: pairCapacity
+    });
+    const trailingKeys = graph.createDataView(pairKeys.buffer, {
+      format: 'uint32',
+      byteOffset: 4 * pairCapacity,
+      length: pairCapacity
+    });
+    const bestTrailingGain = allocate('internal-pair-best-trailing-gain', 'uint32', 1);
+    const bestPair = allocate('internal-pair-best-key', 'uint32', 1);
+    const plan = bind('plan', pairPlan);
+    const edges = bind('edges', edgePositions);
+    const keys = bind('candidates', pairKeys, 'u32', 'read_write');
+    const pairCapacityDeclaration = `const PAIR_CAPACITY: u32 = ${pairCapacity}u;\n`;
+    const pairOrder = /* wgsl */ `
+const PAIR_SEARCH_STEPS: u32 = ${Math.ceil(Math.log2(rowCount))}u;
+${REDCAP_SSD_PAIR_PLAN_WGSL}${REDCAP_SSD_PAIR_ORDER_WGSL}`;
+    addKernel('flag-pair-edges', {
+      invocationCount: rowCount,
+      bindings: [
+        plan,
+        bind('parents', forest.parentPositions),
+        bind('flags', edgeFlags, 'u32', 'read_write'),
+        bind('positions', preorderPositions, 'u32', 'read_write')
+      ],
+      body: `positions[positionsOffset + index] = index;
+  flags[flagsOffset + index] =
+    select(0u, 1u, plan[planOffset] != 0u && parents[parentsOffset + index] != index);`
+    });
+    nodes.push(
+      ...new GPUCompaction({
+        id: `${id}-internal-pair-edge-compaction`,
+        input: preorderPositions,
+        flags: edgeFlags,
+        output: edgePositions,
+        count: edgeCount
+      }).getCommandNodes(graph)
+    );
+    addKernel('score-pairs', {
+      invocationCount: pairCapacity,
+      bindings: [
+        plan,
+        edges,
+        roots,
+        subtreeEnds,
+        attributesRead,
+        tileRead,
+        keys,
+        bind('gainDiagnostics', unresolvedGains, 'atomic<u32>', 'read_write')
+      ],
+      declarations:
+        pairCapacityDeclaration +
+        pairOrder +
+        REDCAP_SSD_RANGE_WGSL +
+        REDCAP_SSD_CUT_WGSL +
+        REDCAP_SSD_PAIR_MOMENTS_WGSL +
+        ADDITION_ROUNDING_ERROR_WGSL +
+        GET_ORDERED_KEY_FROM_BITS_WGSL +
+        GET_ZERO_NORMALIZED_ORDERED_KEY_FROM_BITS_WGSL +
+        REDCAP_SSD_PAIR_GAIN_WGSL,
+      body: REDCAP_SSD_SCORE_PAIRS_WGSL
+    });
+    nodes.push(
+      ...new GPUReduction({
+        id: `${id}-internal-pair-maximum-gain`,
+        operation: 'max',
+        input: leadingKeys,
+        output: bestGain
+      }).getCommandNodes(graph)
+    );
+    addKernel('retain-best-pair-gains', {
+      invocationCount: pairCapacity,
+      bindings: [keys, bind('gain', bestGain)],
+      declarations: pairCapacityDeclaration,
+      body: `if (candidates[candidatesOffset + index] != gain[gainOffset]) {
+    candidates[candidatesOffset + PAIR_CAPACITY + index] = 0u;
+  }`
+    });
+    nodes.push(
+      ...new GPUReduction({
+        id: `${id}-internal-pair-maximum-trailing-gain`,
+        operation: 'max',
+        input: trailingKeys,
+        output: bestTrailingGain
+      }).getCommandNodes(graph)
+    );
+    addKernel('tie-break-pairs', {
+      invocationCount: pairCapacity,
+      bindings: [keys, bind('gain', bestTrailingGain), plan],
+      declarations: pairCapacityDeclaration + pairOrder,
+      body: `let key = candidates[candidatesOffset + PAIR_CAPACITY + index];
+  if (key == 0u || key != gain[gainOffset]) {
+    candidates[candidatesOffset + index] = MISSING;
+    return;
+  }
+  let ordinals = getPairOrdinals(index);
+  // Pack the lexicographic rank in base edgeCount. The accepted pair budget bounds edgeCount^2.
+  candidates[candidatesOffset + index] = ordinals.x * plan[planOffset + PAIR_EDGE_COUNT] + ordinals.y;`
+    });
+    nodes.push(
+      ...new GPUReduction({
+        id: `${id}-internal-pair-minimum-key`,
+        operation: 'min',
+        input: leadingKeys,
+        output: bestPair
+      }).getCommandNodes(graph)
+    );
+    addKernel('select-pair', {
+      invocationCount: 1,
+      bindings: [
+        plan,
+        edges,
+        parameters,
+        bind('winner', bestPair),
+        bind('gainDiagnostics', unresolvedGains),
+        bind('selection', selection, 'u32', 'read_write')
+      ],
+      declarations: REDCAP_SSD_PAIR_PLAN_WGSL,
+      body: `let key = winner[winnerOffset];
+  let edgeCount = plan[planOffset + PAIR_EDGE_COUNT];
+  if (edgeCount == 0u || key == MISSING || gainDiagnostics[gainDiagnosticsOffset] != 0u) { return; }
+  selection[selectionOffset] = 1u;
+  selection[selectionOffset + 1u] = edges[edgesOffset + key / edgeCount];
+  selection[selectionOffset + 2u] = parameters[parametersOffset];
+  selection[selectionOffset + SECOND_CUT] = edges[edgesOffset + key % edgeCount];`
+    });
+  }
 
   const regionBindings = [selectionRead, roots, rowOrder, subtreeEnds];
   addKernel('region-minima', {
@@ -317,7 +530,11 @@ ${REDCAP_SSD_MOMENTS_WGSL}${REDCAP_SSD_STORE_MOMENTS_WGSL}`,
   });
   addKernel('publish-labels', {
     invocationCount: rowCount,
-    bindings: [...regionBindings, bind('minima', minima), bind('labels', output.labels, 'u32', 'read_write')],
+    bindings: [
+      ...regionBindings,
+      bind('minima', minima),
+      bind('labels', output.labels, 'u32', 'read_write')
+    ],
     declarations: REGION_POSITION_WGSL,
     body: /* wgsl */ `
   if (selection[selectionOffset] == 0u) {
@@ -331,7 +548,12 @@ ${REDCAP_SSD_MOMENTS_WGSL}${REDCAP_SSD_STORE_MOMENTS_WGSL}`,
   const scalarOutputs = [
     ['region-count', output.regionCount, selectionRead, 'selection[selectionOffset + 2u]'],
     ['complete', output.status?.complete, selectionRead, 'selection[selectionOffset]'],
-    ['input-incomplete', output.status?.inputIncomplete, stateRead, 'state[stateOffset + INPUT_INCOMPLETE]'],
+    [
+      'input-incomplete',
+      output.status?.inputIncomplete,
+      stateRead,
+      'state[stateOffset + INPUT_INCOMPLETE]'
+    ],
     ['invalid-count', output.status?.invalidCount, stateRead, 'state[stateOffset + INVALID_COUNT]']
   ] as const;
   for (const [name, view, binding, expression] of scalarOutputs) {
@@ -342,11 +564,23 @@ ${REDCAP_SSD_MOMENTS_WGSL}${REDCAP_SSD_STORE_MOMENTS_WGSL}`,
       body: `result[resultOffset] = ${expression};`
     });
   }
+  if (output.status?.candidateOverflow && pairPlan) {
+    addKernel('publish-candidate-overflow', {
+      invocationCount: 1,
+      bindings: [
+        bind('plan', pairPlan),
+        bind('result', output.status.candidateOverflow, 'u32', 'read_write')
+      ],
+      declarations: REDCAP_SSD_PAIR_PLAN_WGSL,
+      body: `result[resultOffset] = plan[planOffset + PAIR_OVERFLOW];`
+    });
+  }
   if (output.status?.unresolvedCount) {
     addKernel('publish-unresolved-count', {
       invocationCount: 1,
       bindings: [
-        stateRead, bind('gainDiagnostics', unresolvedGains),
+        stateRead,
+        bind('gainDiagnostics', unresolvedGains),
         bind('result', output.status.unresolvedCount, 'u32', 'read_write')
       ],
       body: `let inherited = state[stateOffset + UPSTREAM_UNRESOLVED];
@@ -363,7 +597,9 @@ ${REDCAP_SSD_MOMENTS_WGSL}${REDCAP_SSD_STORE_MOMENTS_WGSL}`,
     addKernel('final-region-extent', {
       invocationCount: rowCount,
       bindings: [
-        ...regionBindings, values, bind('magnitude', objectiveMagnitude, 'atomic<u32>', 'read_write')
+        ...regionBindings,
+        values,
+        bind('magnitude', objectiveMagnitude, 'atomic<u32>', 'read_write')
       ],
       declarations: REGION_POSITION_WGSL,
       body: /* wgsl */ `
@@ -383,7 +619,9 @@ ${REDCAP_SSD_MOMENTS_WGSL}${REDCAP_SSD_STORE_MOMENTS_WGSL}`,
     addKernel('center-final-regions', {
       invocationCount: rowCount,
       bindings: [
-        ...regionBindings, bind('magnitude', objectiveMagnitude), values,
+        ...regionBindings,
+        bind('magnitude', objectiveMagnitude),
+        values,
         bind('attributes', attributes, 'f32', 'read_write')
       ],
       declarations: REGION_POSITION_WGSL + REDCAP_SSD_NORMALIZE_DECLARATIONS,
@@ -410,18 +648,31 @@ ${REDCAP_SSD_MOMENTS_WGSL}${REDCAP_SSD_STORE_MOMENTS_WGSL}`,
     addKernel('component-objectives', {
       invocationCount: rowCount,
       bindings: [
-        selectionRead, subtreeEnds, roots, attributesRead, tileRead,
+        selectionRead,
+        subtreeEnds,
+        roots,
+        attributesRead,
+        tileRead,
         bind('objectives', componentObjectives, 'f32', 'read_write')
       ],
-      declarations: REDCAP_SSD_RANGE_WGSL + REDCAP_SSD_CUT_WGSL,
+      declarations: REDCAP_SSD_RANGE_WGSL + REDCAP_SSD_CUT_WGSL + REDCAP_SSD_PAIR_MOMENTS_WGSL,
       body: /* wgsl */ `
   var total = 0.0;
   if (selection[selectionOffset] != 0u && roots[rootsOffset + index] == index) {
     let componentPast = subtreeEnds[subtreeEndsOffset + index];
     let cut = selection[selectionOffset + 1u];
+    let second = selection[selectionOffset + SECOND_CUT];
+    let firstInComponent = cut > index && cut < componentPast;
+    let secondInComponent = second > index && second < componentPast;
     for (var column = 0u; column < COLUMNS; column++) {
-      if (cut != MISSING && cut > index && cut < componentPast) {
-        let split = getCutMoments(index, componentPast, cut, subtreeEnds[subtreeEndsOffset + cut], column);
+      if (firstInComponent && secondInComponent) {
+        let regions = getPairMoments(index, componentPast, cut, subtreeEnds[subtreeEndsOffset + cut],
+          second, subtreeEnds[subtreeEndsOffset + second], column);
+        total += regions.firstRegion.squaredDeviations + regions.secondRegion.squaredDeviations +
+          regions.remainder.squaredDeviations;
+      } else if (firstInComponent || secondInComponent) {
+        let position = select(second, cut, firstInComponent);
+        let split = getCutMoments(index, componentPast, position, subtreeEnds[subtreeEndsOffset + position], column);
         total += split.subtree.squaredDeviations + split.remainder.squaredDeviations;
       } else {
         total += getRangeMoments(index, componentPast, column).squaredDeviations;
@@ -430,13 +681,20 @@ ${REDCAP_SSD_MOMENTS_WGSL}${REDCAP_SSD_STORE_MOMENTS_WGSL}`,
   }
   objectives[objectivesOffset + index] = total;`
     });
-    nodes.push(...new GPUReduction({
-      id: `${id}-sum-objectives`, operation: 'sum', input: componentObjectives, output: totalObjective
-    }).getCommandNodes(graph));
+    nodes.push(
+      ...new GPUReduction({
+        id: `${id}-sum-objectives`,
+        operation: 'sum',
+        input: componentObjectives,
+        output: totalObjective
+      }).getCommandNodes(graph)
+    );
     addKernel('publish-objective', {
       invocationCount: 1,
       bindings: [
-        bind('magnitude', objectiveMagnitude), selectionRead, bind('total', totalObjective, 'f32'),
+        bind('magnitude', objectiveMagnitude),
+        selectionRead,
+        bind('total', totalObjective, 'f32'),
         bind('result', output.objective, 'f32', 'read_write')
       ],
       declarations: GET_NAN_WGSL + REDCAP_SSD_SCALE_WGSL,

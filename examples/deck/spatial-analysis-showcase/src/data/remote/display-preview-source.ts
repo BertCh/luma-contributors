@@ -6,12 +6,7 @@ import type {RgbaImage} from './image';
 import {XYZ_PROVIDERS} from './providers';
 import {decodeTerrariumElevation, processTerrarium} from './terrarium';
 import {fetchXyzMosaic} from './xyz';
-import {
-  getProjectedGrid,
-  getSentinelAsset,
-  readSentinelTiles,
-  readSentinelWindow
-} from './sentinel';
+import {getProjectedGrid, readSentinelTiles, readSentinelWindow} from './sentinel';
 
 /** Build the temporary regional imagery layer from Sentinel-2's 8-bit visual asset. */
 export async function rebuildTrueColourPreview(
@@ -35,7 +30,7 @@ export async function rebuildTrueColourPreview(
   };
   const pixels = new Uint8Array(previewGrid.width * previewGrid.height * 4);
   for await (const tile of readSentinelTiles(manifest, acquisition, previewGrid)) {
-    const visual = getSentinelAsset(tile.item, 'visual');
+    const visual = tile.getAsset('visual');
     const {bands, stride, left, top, stepX, stepY} = await readSentinelWindow(
       visual,
       tile.grid,

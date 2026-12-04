@@ -44,10 +44,16 @@ const LENS_SELECTION_ENTRY_POINT = {
 };
 // Explicit host helpers whose names do not match the factory convention.
 const PUBLIC_HOST_HELPERS = new Set([
-  `${packageName}/analysis-core:validateGPURepresentationDescriptor`
+  `${packageName}/analysis-core:validateGPURepresentationDescriptor`,
+  `${packageName}/analysis-core:validateGPURepresentationFrameCompatibility`,
+  `${packageName}/geospatial-analysis:exportGeoArrowResult`,
+  `${packageName}/gpu-network:prepareOvertureTransportationExtract`,
+  `${packageName}/gpu-network:prepareOvertureTransportationRouting`,
+  `${packageName}/raster-analysis:planRasterWindows`
 ]);
 // These qualified core helpers publish a single product instead of a record of outputs.
 const PUBLIC_CORE_HELPER_PRODUCTS = new Map([
+  [`${packageName}/geospatial-analysis:exportGeoArrowResult`, 'file'],
   [`${packageName}/gpu-terrain:createGPUTerrainRunoffCMAESModel`, 'addModelNodes'],
   [`${packageName}/raster-analysis:makeGPURasterBand`, 'band']
 ]);

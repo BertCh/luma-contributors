@@ -3,7 +3,12 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  addRegressionKrigingRecipe,
   GPULocalKriging,
+  GPUIndicatorKriging,
+  GPU_INDICATOR_KRIGING_MAXIMUM_THRESHOLD_COUNT,
+  GPU_LOCAL_KRIGING_BRUTE_FORCE_MAXIMUM_SAMPLE_COUNT,
+  GPU_LOCAL_KRIGING_MAXIMUM_NEIGHBOR_COUNT,
   GPU_KRIGING_VARIANCE_REDUCTION_MAXIMUM_CANDIDATE_COUNT,
   GPU_KRIGING_VARIANCE_REDUCTION_MAXIMUM_DENSE_MATRIX_SIZE,
   GPU_KRIGING_VARIANCE_REDUCTION_MAXIMUM_ITERATIONS,
@@ -27,16 +32,107 @@ import {
   GPU_LOCAL_RBF_BRUTE_FORCE_MAXIMUM_SAMPLE_COUNT,
   GPU_LOCAL_RBF_MAXIMUM_NEIGHBOR_COUNT,
   GPUNaturalNeighbor,
+  GPUTINGrid,
+  GPU_TIN_GRID_MAXIMUM_CELL_COUNT,
+  GPU_TIN_GRID_MAXIMUM_POINT_COUNT,
+  GPU_TIN_GRID_MAXIMUM_TRIANGLE_COUNT,
+  GPU_TIN_GRID_PARAMETER_LENGTH,
   GPUConditionalGaussianSimulation
 } from '../../../src/gpu-spatial-analysis/index';
 import {GPU_SPACE_TIME_KRIGING_PARAMETER_LENGTH} from '../../../src/gpu-spatial-analysis/spatial-interpolation/prediction-covariance';
 import {GPUSpaceTimeKriging} from '../../../src/gpu-spatial-analysis/spatial-interpolation/gpu-space-time-kriging';
 import {getGPULocalKrigingParameterLength} from '../../../src/gpu-spatial-analysis/spatial-interpolation/prediction-covariance';
 import {GPUVariogramModelFit} from '@luma-contributors/analysis/dataframe-analysis';
+import {GPU_VARIOGRAM_PARAMETER_LENGTH} from '../../../src/dataframe-analysis/pair-statistics/variogram-parameters';
 import {GAUSSIAN_RANDOM_FIELD_KERNEL_CASES} from './cases-gaussian-random-field';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
 
 const COVARIANCE = {model: 'exponential' as const, range: 1, sill: 1};
+
+function makeIndicatorKrigingAuditProps(
+  {view}: KernelAuditContext,
+  {
+    thresholdCount = GPU_INDICATOR_KRIGING_MAXIMUM_THRESHOLD_COUNT,
+    neighborCount = GPU_LOCAL_KRIGING_MAXIMUM_NEIGHBOR_COUNT
+  } = {}
+) {
+  const sampleCount = GPU_LOCAL_KRIGING_BRUTE_FORCE_MAXIMUM_SAMPLE_COUNT + 1;
+  const queryCount = 33;
+  const outputLength = queryCount * thresholdCount;
+  return {
+    positions: view('float32x2', sampleCount),
+    observations: view('float32', sampleCount),
+    mask: view('uint32', sampleCount),
+    queries: view('float32x2', queryCount),
+    thresholds: Array.from({length: thresholdCount}, (_, thresholdIndex) => thresholdIndex),
+    covariance: Array.from({length: thresholdCount}, () => COVARIANCE),
+    neighborCount,
+    output: {
+      rawProbabilities: view('float32', outputLength),
+      values: view('float32', outputLength),
+      validity: view('uint32', outputLength)
+    }
+  };
+}
+
+function addTinGridAuditCase(
+  {graph, view, buffer}: KernelAuditContext,
+  {
+    pointCount,
+    triangleCapacity,
+    width,
+    height,
+    optionalSourceStatus = false
+  }: {
+    pointCount: number;
+    triangleCapacity: number;
+    width: number;
+    height: number;
+    optionalSourceStatus?: boolean;
+  }
+): void {
+  const scalar = () => view('uint32', 1);
+  const triangles = triangleCapacity
+    ? view('uint32x3', triangleCapacity)
+    : graph.createDataView(buffer(12), {format: 'uint32x3', length: 0, byteOffset: 12});
+  graph.add(
+    new GPUTINGrid({
+      grid: {width, height, affine: [1, 0, 0, 0, -1, height], pixelInterpretation: 'area'},
+      parameters: view('float32', GPU_TIN_GRID_PARAMETER_LENGTH),
+      positions: view('float32x2', pointCount),
+      values: view('float32', pointCount),
+      triangulation: {
+        triangles,
+        status: {
+          count: scalar(),
+          requiredCount: scalar(),
+          overflow: scalar(),
+          invalidCount: scalar(),
+          converged: scalar(),
+          iterationLimitReached: scalar(),
+          ...(optionalSourceStatus
+            ? {
+                approximation: scalar(),
+                candidateOverflow: scalar(),
+                unresolvedCount: scalar(),
+                complete: scalar()
+              }
+            : {})
+        }
+      },
+      output: {
+        values: view('float32', width * height),
+        validity: view('uint32', width * height),
+        status: {
+          complete: scalar(),
+          inputIncomplete: scalar(),
+          invalidCount: scalar(),
+          unresolvedCount: scalar()
+        }
+      }
+    })
+  );
+}
 
 function makeKrigingMutualInformationAuditProps(
   {view}: KernelAuditContext,
@@ -98,6 +194,63 @@ function makeKrigingVarianceReductionAuditProps(
 /** Maximal option combinations, including all optional output bindings and bounded private arrays. */
 export const COVERAGE_INTERPOLATION_KERNEL_CASES: KernelAuditCase[] = [
   ...GAUSSIAN_RANDOM_FIELD_KERNEL_CASES,
+  {
+    exportName: 'GPUIndicatorKriging',
+    name: 'maximum thresholds and neighbors on the automatic grid route with mask and all outputs',
+    build(context) {
+      context.graph.add(new GPUIndicatorKriging(makeIndicatorKrigingAuditProps(context)));
+    }
+  },
+  ...(
+    [
+      ['threshold count above the maximum', {thresholdCount: 16}],
+      ['neighbor count above the maximum', {neighborCount: 33}]
+    ] as const
+  ).map(
+    ([name, dimensions]) =>
+      ({
+        exportName: 'GPUIndicatorKriging',
+        name,
+        build(context) {
+          context.construct(
+            GPUIndicatorKriging,
+            makeIndicatorKrigingAuditProps(context, dimensions)
+          );
+        }
+      }) satisfies KernelAuditCase
+  ),
+  {
+    exportName: 'GPUTINGrid',
+    name: 'maximum point, triangle and raster capacities with eight-binding point location',
+    build(context) {
+      addTinGridAuditCase(context, {
+        pointCount: GPU_TIN_GRID_MAXIMUM_POINT_COUNT,
+        triangleCapacity: GPU_TIN_GRID_MAXIMUM_TRIANGLE_COUNT,
+        width: 2048,
+        height: GPU_TIN_GRID_MAXIMUM_CELL_COUNT / 2048
+      });
+    }
+  },
+  {
+    exportName: 'GPUTINGrid',
+    name: 'level-wise triangle BVH with all optional source status views',
+    build(context) {
+      addTinGridAuditCase(context, {
+        pointCount: 5,
+        triangleCapacity: 129,
+        width: 6,
+        height: 6,
+        optionalSourceStatus: true
+      });
+    }
+  },
+  {
+    exportName: 'GPUTINGrid',
+    name: 'zero triangle capacity without a BVH',
+    build(context) {
+      addTinGridAuditCase(context, {pointCount: 5, triangleCapacity: 0, width: 6, height: 6});
+    }
+  },
   {
     exportName: 'GPUKrigingMutualInformation',
     name: 'maximum observation, candidate, target and pick bounds',
@@ -392,6 +545,36 @@ export const COVERAGE_INTERPOLATION_KERNEL_CASES: KernelAuditCase[] = [
 ];
 
 COVERAGE_INTERPOLATION_KERNEL_CASES.push(
+  {
+    exportName: 'addRegressionKrigingRecipe',
+    name: 'masked affine trend and all outputs, with eight-binding lookup and publication',
+    build({graph, view}) {
+      const sampleCount = 40;
+      const queryCount = 8;
+      addRegressionKrigingRecipe(graph, {
+        positions: view('float32x2', sampleCount),
+        queries: view('float32x2', queryCount),
+        predictors: view('float32', sampleCount),
+        queryPredictors: view('float32', queryCount),
+        observations: view('float32', sampleCount),
+        mask: view('uint32', sampleCount),
+        predictorCount: 1,
+        covariance: view('float32', GPU_VARIOGRAM_PARAMETER_LENGTH),
+        gridSize: [8, 8],
+        lagCount: 512,
+        rangeSteps: 1024,
+        maximumIterations: 64,
+        neighborCount: 32,
+        output: {
+          values: view('float32', queryCount),
+          variance: view('float32', queryCount),
+          validity: view('uint32', queryCount),
+          fittedVariogram: view('float32x4', 1),
+          status: {code: view('uint32', 1)}
+        }
+      });
+    }
+  },
   {
     exportName: 'GPUGlobalRBF',
     name: 'maximum dense sample and PCG budgets with all outputs',

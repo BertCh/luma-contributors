@@ -18,6 +18,7 @@ import {
   type GPURasterTextureBand
 } from '@luma.gl/graph/gpu-raster';
 import type {GPUStatusScalar} from '../../analysis-core/contracts/status';
+import {allocateScratchResource} from '../../analysis-core/kernels/allocate-scratch-resource';
 import {
   captureConstructionFields,
   captureWritableStatusFields
@@ -122,7 +123,11 @@ export class GPURasterQualityMask implements GPUCommandNodeProducer {
       'level',
       'levelZeroOrigin'
     ]);
-    validateRequirement(id, Array.isArray(gridFields.affine), 'grid.affine must be six finite values');
+    validateRequirement(
+      id,
+      Array.isArray(gridFields.affine),
+      'grid.affine must be six finite values'
+    );
     const grid = snapshotRasterGrid(gridFields);
     const cellCount = validateRasterGrid(id, grid);
     validateMaximumCount(id, 'grid cell count', cellCount, MAXIMUM_RASTER_QUALITY_MASK_CELL_COUNT);
@@ -336,16 +341,20 @@ export class GPURasterQualityMask implements GPUCommandNodeProducer {
     validateMaximumCount(id, 'texture gather width', storage.view.width, maximumGatherDimension);
     validateMaximumCount(id, 'texture gather height', storage.view.height, maximumGatherDimension);
 
+    const allocateTextureBuffer = (resourceId: string) =>
+      graph.createTransientBuffer({
+        id: resourceId,
+        byteLength: scratchByteLength,
+        usage: Buffer.STORAGE
+      });
     // Retain each handle before another registration or view creation can fail.
-    this.textureWordsBuffer ??= createQualityTextureScratch(
-      graph,
+    this.textureWordsBuffer ??= allocateScratchResource(
       `${id}-texture-words`,
-      scratchByteLength
+      allocateTextureBuffer
     );
-    this.textureValidityBuffer ??= createQualityTextureScratch(
-      graph,
+    this.textureValidityBuffer ??= allocateScratchResource(
       `${id}-texture-validity`,
-      scratchByteLength
+      allocateTextureBuffer
     );
     const values = graph.createDataView(this.textureWordsBuffer, {
       format: input.format,
@@ -393,27 +402,5 @@ export class GPURasterQualityMask implements GPUCommandNodeProducer {
       'output.validity': this.output.validity,
       'output.status.invalidInput': this.output.status?.invalidInput
     };
-  }
-}
-
-/** Registers scratch without claiming a caller's graph resource ID. */
-function createQualityTextureScratch<Parameters>(
-  graph: GPUCommandGraph<Parameters>,
-  label: string,
-  byteLength: number
-): GraphBufferHandle {
-  for (let suffix = 0; ; suffix++) {
-    const id = suffix === 0 ? label : `${label}-${suffix}`;
-    try {
-      return graph.createTransientBuffer({id, byteLength, usage: Buffer.STORAGE});
-    } catch (error) {
-      // The published creation method checks duplicate IDs before registering a resource.
-      if (
-        !(error instanceof Error) ||
-        error.message !== `GPUCommandGraph resource id "${id}" is already in use`
-      ) {
-        throw error;
-      }
-    }
   }
 }

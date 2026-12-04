@@ -23,7 +23,12 @@ export const DYNAMIC_PANEL_GPU_MAXIMUM_INPUT_MAGNITUDE = 65536;
 export const DYNAMIC_PANEL_GPU_MINIMUM_COLUMN_NORM = 2 ** -32;
 
 export const DYNAMIC_PANEL_WEIGHT_STATUS_FIELDS = [
-  'complete', 'overflow', 'candidateOverflow', 'requiredCount', 'count', 'invalidCount'
+  'complete',
+  'overflow',
+  'candidateOverflow',
+  'requiredCount',
+  'count',
+  'invalidCount'
 ] as const;
 
 export const DYNAMIC_PANEL_STATUS = Object.freeze({

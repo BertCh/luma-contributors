@@ -2,16 +2,25 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {BlockedSourceOptions, Pool, RemoteSourceOptions, TypedArray} from 'geotiff';
+import type {
+  NumericRasterData,
+  RasterSourceMetadata,
+  TypedArray
+} from '@loaders.gl/core/loader-utils';
+import type {TiffSourceDecoder} from '@loaders.gl/raster/geotiff/lib/tiff/tiff-source-decoder';
+import {
+  getCogWindowPlan,
+  getNativeTileLevels,
+  readCogTiles,
+  type CogWindowPlan
+} from './cog-native-window';
+import {describeCogPixels, readCogPixels} from './cog-pixel-window';
+import {getCogBands, prepareCogRaster} from './cog-window-raster';
 import {fetchCachedRange} from './fetch-cache';
+import {EARTH_SEARCH, PLANETARY_COMPUTER} from './providers';
 
-// GeoTIFF.js forwards block source options even though fromUrl only declares RemoteSourceOptions.
-const COG_RANGE_OPTIONS: RemoteSourceOptions & BlockedSourceOptions = {blockSize: 65536};
-const DISPLAY_COG_RANGE_OPTIONS: RemoteSourceOptions & BlockedSourceOptions = {
-  ...COG_RANGE_OPTIONS,
-  cacheSize: 256
-};
-let decoderPool: Pool | undefined;
+// Match the loaders.gl region source's default decoded-cell budget.
+const MAXIMUM_COG_WINDOW_CELL_COUNT = 16_000_000;
 
 /** Half-open window in full-resolution source pixels (negative edges may be filled). */
 export type CogWindow = readonly [left: number, top: number, right: number, bottom: number];
@@ -19,7 +28,7 @@ export type CogWindow = readonly [left: number, top: number, right: number, bott
 export type CogWindowOptions = {
   provider: string;
   signal?: AbortSignal;
-  /** Zero-based band indexes in the desired output order. Defaults to all bands. */
+  /** Zero-based band indexes in the desired output order. Omit or pass [] for all bands. */
   bands?: readonly number[];
   /**
    * TIFF image index including 0 for full resolution (the default).
@@ -30,8 +39,10 @@ export type CogWindowOptions = {
   outputSize?: readonly [width: number, height: number];
   resampleMethod?: 'nearest' | 'bilinear';
   fillValue?: number;
-  /** Use the shared browser decoder pool and retain compressed ranges in the Cache API. */
+  /** Retain compressed ranges in the showcase's provider Cache API. */
   displayCache?: boolean;
+  /** Check the selected image's original grid before any clipping, fill or resampling. */
+  validateSource?: (metadata: RasterSourceMetadata) => void;
 };
 
 export type CogWindowResult = {
@@ -40,151 +51,276 @@ export type CogWindowResult = {
   bands: TypedArray[];
   noData: number | null;
   overview: number;
+  /** Placement of the native window before any output resize. */
+  nativeGrid: CogNativeGrid;
+  /** The same samples, with affine, ordered band metadata and validity for resident upload. */
+  raster: NumericRasterData;
 };
 
-/** Reads only the TIFF blocks needed for a window. GeoTIFF.js handles HTTP byte ranges. */
+export type CogNativeGrid = {
+  baseSize: readonly [width: number, height: number];
+  scale: readonly [columnScale: number, rowScale: number];
+  fractionalWindow: CogWindow;
+  window: CogWindow;
+};
+
+/** Reads a native COG window through loaders.gl, then applies showcase fill and resizing. */
 export async function readCogWindow(
-  url: string,
+  input: string | Blob,
   window: CogWindow,
   options: CogWindowOptions
 ): Promise<CogWindowResult> {
-  const {provider, signal, outputSize, overview = 0} = options;
-  const displayUrl = new URL(url);
-  // Keep short-lived SAS credentials out of errors.
-  if (displayUrl.searchParams.has('sig')) displayUrl.search = '';
+  const {
+    provider,
+    signal,
+    displayCache = false,
+    fillValue,
+    resampleMethod,
+    validateSource
+  } = options;
+  const outputSize = options.outputSize && ([...options.outputSize] as const);
+  const overview = options.overview ?? 0;
+  const bands = options.bands && [...options.bands];
+  const requestedWindow = [...window] as const;
+  const url = typeof input === 'string' ? input : undefined;
+  const displayUrl = url === undefined ? undefined : new URL(url);
+  // The original signed URL stays with transport. Diagnostics and Cache API keys omit its token.
+  if (displayUrl?.searchParams.has('sig')) displayUrl.search = '';
   signal?.throwIfAborted();
   try {
     if (
-      !window.every(Number.isSafeInteger) ||
-      window[2] <= window[0] ||
-      window[3] <= window[1] ||
-      (outputSize && !outputSize.every(value => Number.isSafeInteger(value) && value > 0))
+      requestedWindow.length !== 4 ||
+      !requestedWindow.every(Number.isSafeInteger) ||
+      !Number.isSafeInteger(requestedWindow[2] - requestedWindow[0]) ||
+      !Number.isSafeInteger(requestedWindow[3] - requestedWindow[1]) ||
+      requestedWindow[2] <= requestedWindow[0] ||
+      requestedWindow[3] <= requestedWindow[1] ||
+      (outputSize &&
+        (outputSize.length !== 2 ||
+          !outputSize.every(value => Number.isSafeInteger(value) && value > 0)))
     ) {
-      throw new Error(`invalid COG pixel window [${window}] or output size`);
+      throw new Error(`invalid COG pixel window [${requestedWindow}] or output size`);
     }
-    const geotiff = await import('geotiff');
-    const tiff = await geotiff.fromCustomClient(
-      new (class extends geotiff.BaseClient {
-        override async request(request?: RequestInit) {
-          const range = new Headers(request?.headers).get('Range');
-          if (!range) throw new Error('Expected a single COG byte range');
-          const {bytes, headers} = await fetchCachedRange(
-            provider,
-            this.url,
-            range,
-            request?.signal ?? signal,
-            options.displayCache ?? false
-          );
-          return new (class extends geotiff.BaseResponse {
-            override get status() {
-              return 206;
-            }
-            override getHeader(name: string) {
-              return headers.get(name) ?? undefined;
-            }
-            override getData() {
-              return Promise.resolve(bytes);
-            }
-          })();
-        }
-      })(url),
-      options.displayCache ? DISPLAY_COG_RANGE_OPTIONS : COG_RANGE_OPTIONS,
-      signal
-    );
-    try {
-      const baseImage = await tiff.getImage();
-      const baseWidth = baseImage.getWidth();
-      const baseHeight = baseImage.getHeight();
-      let image = baseImage;
-      let imageIndex = 0;
-      if (overview === 'auto' && outputSize) {
-        const imageCount = await tiff.getImageCount();
-        for (let index = 1; index < imageCount; index++) {
-          signal?.throwIfAborted();
-          const candidate = await tiff.getImage(index);
-          const directory = candidate.getFileDirectory();
-          if (
-            directory.getValue('SubfileType') !== 2 &&
-            !((directory.getValue('NewSubfileType') ?? 0) & 1)
-          )
-            continue;
+    if (overview !== 'auto' && (!Number.isSafeInteger(overview) || overview < 0))
+      throw new Error('invalid overview index');
 
-          const [left, top, right, bottom] = scaleCogWindow(
-            window,
-            baseWidth,
-            baseHeight,
-            candidate.getWidth(),
-            candidate.getHeight()
-          );
-          if (
-            [left, top, right, bottom].every(Number.isInteger) &&
-            right - left >= outputSize[0] &&
-            bottom - top >= outputSize[1] &&
-            candidate.getWidth() * candidate.getHeight() < image.getWidth() * image.getHeight()
-          ) {
-            image = candidate;
-            imageIndex = index;
+    const {createGeoTIFFSource} = await import('@loaders.gl/raster/geotiff/api');
+    signal?.throwIfAborted();
+    const credit = [EARTH_SEARCH, PLANETARY_COMPUTER].find(entry => entry.name === provider);
+    const transport =
+      url === undefined ? undefined : createCogRangeTransport(provider, url, displayCache);
+    const source = createGeoTIFFSource(
+      input,
+      transport
+        ? {
+            core: {
+              attributions: credit && [credit.attribution],
+              fetch: async (_requestUrl: string, request?: RequestInit) => {
+                const range = new Headers(request?.headers).get('Range');
+                if (!range) throw new Error('Expected a single COG byte range');
+                const {bytes, headers} = await transport.read(range, request?.signal ?? signal);
+                return new Response(bytes, {status: 206, headers});
+              }
+            }
           }
-        }
-      } else if (typeof overview === 'number' && overview !== 0) {
-        if (!Number.isSafeInteger(overview) || overview < 0)
-          throw new Error('invalid overview index');
-        image = await tiff.getImage(overview);
-        imageIndex = overview;
+        : {}
+    );
+    let decoder: TiffSourceDecoder | undefined;
+    try {
+      let metadata: RasterSourceMetadata | undefined;
+      try {
+        metadata = await source.getMetadata({signal});
+      } catch (error) {
+        signal?.throwIfAborted();
+        // The pixel decoder retains packed sample representations excluded from region metadata.
+        if (
+          !(error instanceof Error) ||
+          !error.message.startsWith('GeoTIFFRasterSource does not support sample format')
+        )
+          throw error;
       }
-      signal?.throwIfAborted();
+      const levels = metadata ? getNativeTileLevels(metadata) : [];
+      const native =
+        metadata &&
+        levels[0]?.index === 0 &&
+        (overview === 'auto'
+          ? !outputSize || levels.length === metadata.overviews?.length
+          : levels.some(level => level.index === overview));
+      if (native && metadata) {
+        return await readWindow(
+          metadata,
+          getCogWindowPlan(levels, requestedWindow, overview, outputSize),
+          (plan, selection) => readCogTiles(source, metadata!, plan, selection, signal)
+        );
+      }
 
-      const [left, top, right, bottom] = scaleCogWindow(
-        window,
-        baseWidth,
-        baseHeight,
-        image.getWidth(),
-        image.getHeight()
+      const {openGeoTIFFSourceDecoder} = await import(
+        '@loaders.gl/raster/geotiff/lib/tiff/geotiff-source-adapter'
       );
-      const noData = baseImage.getGDALNoData();
-      if (options.displayCache && typeof Worker === 'function') decoderPool ??= new geotiff.Pool(2);
-      const result = await image.readRasters({
-        window: [Math.floor(left), Math.floor(top), Math.ceil(right), Math.ceil(bottom)],
-        samples: options.bands && [...options.bands],
-        width: outputSize?.[0],
-        height: outputSize?.[1],
-        resampleMethod: options.resampleMethod,
-        fillValue: options.fillValue ?? noData ?? 0,
-        interleave: false,
-        pool: options.displayCache ? decoderPool : undefined,
+      decoder = await openGeoTIFFSourceDecoder(
+        typeof input === 'string'
+          ? {
+              fetch: (slices, requestSignal) =>
+                Promise.all(
+                  slices.map(async ({offset, length}) => {
+                    const result = await transport!.read(
+                      `bytes=${offset}-${offset + length - 1}`,
+                      requestSignal ?? signal
+                    );
+                    return result.bytes;
+                  })
+                ),
+              get fileSize() {
+                return transport!.fileSize;
+              },
+              close: () => {}
+            }
+          : input,
+        signal
+      );
+      const pixels = await describeCogPixels(decoder, signal, metadata);
+      const plan = getCogWindowPlan(pixels.levels, requestedWindow, overview, outputSize);
+      const levelMetadata = pixels.getMetadata(plan.index);
+      const registration =
+        pixels.images[plan.index].getGeoKeys()?.['GTRasterTypeGeoKey'] ??
+        pixels.images[0].getGeoKeys()?.['GTRasterTypeGeoKey'];
+      const pixelRegistration =
+        registration === 2
+          ? 'point'
+          : registration === 1
+            ? 'area'
+            : levelMetadata.pixelRegistration;
+      return await readWindow({...levelMetadata, pixelRegistration}, plan, (window, selection) =>
+        readCogPixels(pixels.images, levelMetadata, window, selection, signal)
+      );
+    } finally {
+      source.finalize();
+      await decoder?.close();
+    }
+
+    async function readWindow(
+      metadata: RasterSourceMetadata,
+      plan: CogWindowPlan,
+      read: (plan: CogWindowPlan, selection: number[]) => Promise<NumericRasterData>
+    ): Promise<CogWindowResult> {
+      signal?.throwIfAborted();
+      validateSource?.({
+        ...metadata,
+        width: plan.width,
+        height: plan.height,
+        transform: plan.transform
+      });
+      const selectedBands = bands?.length
+        ? bands
+        : Array.from({length: metadata.bandCount}, (_, index) => index);
+      if (
+        selectedBands.some(
+          band => !Number.isSafeInteger(band) || band < 0 || band >= metadata.bandCount
+        )
+      )
+        throw new Error(`bands must contain zero-based indexes below ${metadata.bandCount}`);
+      const width = outputSize?.[0] ?? plan.window[2] - plan.window[0];
+      const height = outputSize?.[1] ?? plan.window[3] - plan.window[1];
+      validateCogSize(plan, width, height);
+      const auxiliary =
+        metadata.bands?.flatMap(band =>
+          band.colorInterpretation === 'alpha' && !selectedBands.includes(band.index)
+            ? [band.index]
+            : []
+        ) ?? [];
+      const native = plan.clippedWindow
+        ? await read(plan, [...selectedBands, ...auxiliary])
+        : undefined;
+      const raster = await prepareCogRaster(metadata, plan, selectedBands, native, width, height, {
+        fillValue,
+        resampleMethod,
         signal
       });
       return {
-        width: result.width,
-        height: result.height,
-        bands: result,
-        noData,
-        overview: imageIndex
+        width,
+        height,
+        bands: getCogBands(raster),
+        noData: metadata.noData ?? null,
+        overview: plan.index,
+        raster,
+        nativeGrid: plan.nativeGrid
       };
-    } finally {
-      await tiff.close();
     }
   } catch (error) {
     signal?.throwIfAborted();
+    const message = error instanceof Error ? error.message : String(error);
+    const safeMessage = url && displayUrl ? message.replaceAll(url, displayUrl.href) : message;
+    throw new Error(`${provider} ${displayUrl ?? 'COG Blob'}: ${safeMessage}`, {
+      cause: error
+    });
+  }
+}
+
+function validateCogSize(plan: CogWindowPlan, width: number, height: number): void {
+  const nativeWidth = plan.window[2] - plan.window[0];
+  const nativeHeight = plan.window[3] - plan.window[1];
+  if (
+    width <= 0 ||
+    height <= 0 ||
+    width * height > MAXIMUM_COG_WINDOW_CELL_COUNT ||
+    nativeWidth <= 0 ||
+    nativeHeight <= 0 ||
+    nativeWidth * nativeHeight > MAXIMUM_COG_WINDOW_CELL_COUNT
+  ) {
     throw new Error(
-      `${provider} ${displayUrl}: ${error instanceof Error ? error.message : String(error)}`,
-      {cause: error}
+      `outputSize and native window must each contain 1 to ${MAXIMUM_COG_WINDOW_CELL_COUNT} cells`
     );
   }
 }
 
-function scaleCogWindow(
-  window: CogWindow,
-  baseWidth: number,
-  baseHeight: number,
-  width: number,
-  height: number
-): CogWindow {
-  const [left, top, right, bottom] = window;
-  return [
-    (left * width) / baseWidth,
-    (top * height) / baseHeight,
-    (right * width) / baseWidth,
-    (bottom * height) / baseHeight
-  ];
+/** Validate a hidden Content-Range at EOF with a one-byte unsatisfiable range. */
+function createCogRangeTransport(provider: string, url: string, useCache: boolean) {
+  let fileSize: number | null = null;
+  return {
+    get fileSize() {
+      return fileSize;
+    },
+    async read(range: string, signal?: AbortSignal) {
+      const interval = /^bytes=(\d+)-(\d+)$/.exec(range);
+      const start = Number(interval?.[1]);
+      const end = Number(interval?.[2]);
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start)
+        throw new Error('Expected a valid single COG byte range');
+      const {bytes, headers} = await fetchCachedRange(provider, url, range, signal, useCache);
+      const contentRange = headers.get('Content-Range');
+      const actualEnd = start + bytes.byteLength - 1;
+      const declaredSize =
+        contentRange && Number(contentRange.slice(contentRange.lastIndexOf('/') + 1));
+      if (declaredSize) {
+        if (fileSize !== null && fileSize !== declaredSize)
+          throw new Error('Remote COG length changed');
+        fileSize = declaredSize;
+      } else if (actualEnd < end && fileSize === null) {
+        const candidateSize = actualEnd + 1;
+        if (Number(headers.get('Content-Length')) !== bytes.byteLength)
+          throw new Error('Short COG response requires Content-Length to verify EOF');
+        const probe = await fetch(url, {
+          headers: {Range: `bytes=${candidateSize}-${candidateSize}`},
+          signal,
+          redirect: 'error'
+        });
+        const unsatisfied = probe.headers.get('Content-Range');
+        await probe.body?.cancel().catch(() => {});
+        signal?.throwIfAborted();
+        if (probe.status !== 416 || (unsatisfied && unsatisfied !== `bytes */${candidateSize}`))
+          throw new Error('Could not verify EOF for a short COG range');
+        if (fileSize !== null && fileSize !== candidateSize)
+          throw new Error('Remote COG length changed');
+        fileSize = candidateSize;
+      }
+      if (fileSize !== null && actualEnd !== Math.min(end, fileSize - 1))
+        throw new Error('Invalid COG range for known file length');
+      if (!contentRange && fileSize !== null) {
+        const exposedHeaders = new Headers(headers);
+        exposedHeaders.set('Content-Range', `bytes ${start}-${actualEnd}/${fileSize}`);
+        return {bytes, headers: exposedHeaders};
+      }
+      return {bytes, headers};
+    }
+  };
 }

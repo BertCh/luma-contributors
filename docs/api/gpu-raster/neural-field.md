@@ -118,6 +118,53 @@ interleaved within each row-major cell. Decode writes `complete` and `approximat
 words. A failed evaluation or a zero `fitComplete` writes NaN predictions and clears `complete`.
 Each writable view uses a separate caller-owned buffer, distinct from the stage's inputs.
 
+### Fit aligned frames and query time
+
+Set `model.temporalLayout` to `'aligned-frames'` and use `GPURasterNeuralFieldTemporalFitProps`
+with `frames.layout: 'frame-major'`. Supply `frames` in place of `bands`. All frames share one
+grid, including its affine, CRS, pixel interpretation, dimensions, and cell order. Pack calibrated
+`float32` values into `frames.values` at `(frame * cellCount + cell) * bandCount + band`. An
+optional packed `uint32` `frames.mask` has one row per frame and cell. A zero mask word or any
+nonfinite band excludes the whole observation.
+
+Supply at least two acquisition times in `frames.observationTimes`, with one packed `uint32x2`
+row per frame. Put the low word first and the high word second. Times are signed Int64 ticks
+in strictly increasing order. Set `frames.temporalContext` to `encoding: 'int64-words'` and
+`axis: {kind: 'irregular'}` and declare the tick unit and epoch. A regularly sampled series can
+use this explicit axis. Use `getInt64TimeWords` from `@luma-contributors/analysis/dataframe-analysis`
+to pack a `BigInt64Array`, or upload the words from a matching Arrow timestamp column.
+
+Allocate `output.timeNormalization` as a distinct writable `uint32x2` view of two rows. Fit
+stores the first and last times as four original words. The descriptor retains this view and
+the temporal context alongside the weights. The appended coordinate is
+`(instant - first) / (last - first)`. The kernels subtract the timestamps in integer words
+before converting the differences to float32 for division. The first and last times evaluate
+at exactly zero and one. Nearby instants on a wide interval can round to the same coordinate.
+Time is the final coordinate for planar and WGS84 SIREN. Each planar temporal Fourier basis
+frequency stores three coefficients in horizontal, vertical, time order. Use
+`getGPURasterNeuralFieldLayout(model)` to size the buffers.
+
+To decode, spread the fitted descriptor into the decode props and supply `queryTime` as a
+one-row `uint32x2` view in the fitted unit and epoch. For planar fields, use the training grid as
+the reference in `getGPURasterNeuralFieldGridParameterValues`. For WGS84 SIREN, pack the
+destination grid with `getGPURasterNeuralFieldSphereGridParameterValues`. Each submission
+evaluates a single band-interleaved destination grid. In a decode-only graph, change the query
+row and submit again while reusing the fitted buffers. The network evaluates between
+acquisitions and can extrapolate outside the interval subject to the encoding's phase limits.
+
+Duplicate or decreasing times prevent optimizer updates and write `complete = 0` and
+`invalidCount = 1`. Decode with an invalid normalization interval or a supplied zero
+`fitComplete` writes NaN predictions and `complete = 0`. Fit and decode reject unsupported
+status destinations, including non-enumerable status views. Archive completed fits with the
+model shape, spatial metadata, weights, controls, any Fourier coefficients, the temporal
+context, and the exact normalization words. Preserve bigint epochs exactly when archiving as
+JSON. For a single-frame model, omit `temporalLayout` and use the spatial fit and decode props.
+
+The aligned stack is limited to 1,048,576 cell observations before masking, counted as the
+number of frames times the cells per frame. A batch may use up to the smaller of 4,096 and
+the observation count. The model, iteration, command, work, and scratch limits below apply.
+The reported model-scalar compression ratio excludes the normalization words and metadata.
+
 ### Limits
 
 Each grid can contain up to 1,048,576 cells and 16 bands. The model supports up to 256 Fourier
@@ -240,6 +287,29 @@ Adam updates per tile. The first requested frame starts from a fixed initializer
 starts from the preceding frame's quantized tile weights with fresh Adam moments. The view plays
 discrete frames and shows source, decoded and absolute-error maps with cell samples across the
 tile seam. [Neural Globe example source](https://github.com/visgl/luma-contributors/blob/master/examples/deck/spatial-analysis-showcase/src/scenes/raster/neural-globe.scene.ts)
+
+The same view supports fractional playback. The showcase option `frameIndex` is zero-based,
+and the controls display positions from 1 to 5. Finite positions clamp to `[0, 4]` and round
+to float32 before slice selection. Nonfinite positions select the first frame. An integer
+position reuses the completed frame's source, decoded values, absolute errors and validity.
+The slider and autoplay use 0.05-frame steps. Paused seeks retain off-step positions at
+float32 precision.
+
+For an interior position, the playback receiver waits for the two adjacent completed slices.
+It checks each packet for exactly six model words and 36 packed validity words before
+uploading either slice, then updates the three float32 time values on a reusable decode graph.
+The codec linearly blends the decoded values and requires both slices to be valid at each cell.
+The source map evaluates the analytic wave at the requested position. The absolute-error map,
+RMSE and maximum error compare the interpolated decode with that source over jointly valid cells.
+The two-slice size readout compares 372 encoded bytes with 9,216 source bytes, counting both
+model and validity payloads and one copy of the shared Fourier basis and dense controls.
+
+The scene keeps the last complete display visible while required slices or a readback are
+pending. It allows one playback decode in flight and publishes its result only if the scene
+is still active and the request still matches the current position. Autoplay waits until
+all five frames are ready and pauses advancement during a decode. Scene replacement or
+abort suppresses updates from the old stream. Playback receiver resources are released
+after active readbacks settle.
 
 `createNeuralGlobeFrames(device, options?)` yields CPU snapshots of the source, decoded values,
 validity, absolute error and packed model and validity words. It defaults to the full sequence

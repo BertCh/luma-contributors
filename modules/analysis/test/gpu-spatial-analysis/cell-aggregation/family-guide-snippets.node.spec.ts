@@ -29,19 +29,17 @@ import {
 } from '../../analysis-core/doc-snippet-diagnostics.test-utils';
 
 it('DOC-110 family guides declare public imports and typed caller inputs', () => {
-  const pages = [
-    'operators-cells',
-    'operators-lines',
-    'movement-semantics',
-    'global-coordinates',
-    'track-similarity-measures'
-  ];
-  // The lines guide includes examples for antimeridian cutting and linear network conflation.
-  const fenceCounts = [8, 18, 1, 2, 1];
-  const snippets = pages.flatMap((name, index) => {
+  const fenceCounts = {
+    'operators-cells': 9, // Includes the cell-table comparison example.
+    'operators-lines': 19, // Includes antimeridian cutting and linear network conflation.
+    'movement-semantics': 1,
+    'global-coordinates': 2,
+    'track-similarity-measures': 1
+  };
+  const snippets = Object.entries(fenceCounts).flatMap(([name, fenceCount]) => {
     const page = `gpu-spatial-analysis/${name}.md`;
     const extracted = extractSnippets(page, readFileSync(join(DOCS_ROOT, page), 'utf8'));
-    expect(extracted.length, name).toBe(fenceCounts[index]);
+    expect(extracted.length, name).toBe(fenceCount);
     return extracted;
   });
   const failures = getSnippetDiagnostics(snippets);

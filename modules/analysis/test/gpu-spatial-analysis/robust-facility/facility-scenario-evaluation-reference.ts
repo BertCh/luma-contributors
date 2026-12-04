@@ -99,7 +99,10 @@ export function rankFacilityScenarioReference(
   }
 
   const scenarioCount = costs[0].length;
-  const ranking = computeRobustFacilityChoiceReference(eligibleRows.map(row => costs[row]), alpha);
+  const ranking = computeRobustFacilityChoiceReference(
+    eligibleRows.map(row => costs[row]),
+    alpha
+  );
   const selectedDecisions = ranking.selectedDecisions.map(winner => eligibleRows[winner]);
   const eligibleIndex = costs.map((_, decision) => eligibleRows.indexOf(decision));
   return {
@@ -111,7 +114,9 @@ export function rankFacilityScenarioReference(
         : ranking.regrets.slice(index * scenarioCount, (index + 1) * scenarioCount)
     ),
     maximumRegret: eligibleIndex.map(index => ranking.maximumRegret[index] ?? NaN),
-    conditionalValueAtRisk: eligibleIndex.map(index => ranking.conditionalValueAtRisk[index] ?? NaN),
+    conditionalValueAtRisk: eligibleIndex.map(
+      index => ranking.conditionalValueAtRisk[index] ?? NaN
+    ),
     expectedCost: eligibleIndex.map(index => ranking.expectedCost[index] ?? NaN),
     selectedDecisions,
     inputIncomplete,

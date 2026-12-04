@@ -179,7 +179,7 @@ export function createTerrainFlowSpillFillNodes<Parameters>(
     name: string,
     format: Format,
     length: number
-  ) => createContributorTransientView(graph, OPERATION, id, `${id}-spill-${name}`, format, length);
+  ) => createContributorTransientView(graph, `${id}-spill-${name}`, format, length);
 
   const mode = create('mode', 'uint32', 1);
   const localFill = create('local-fill', 'float32', cellCount);
@@ -550,7 +550,6 @@ fn loadSpillEdge(slot: u32) {
   const outerState = createSpillLoopState<Parameters>(graph, {
     id: `${id}-spill-boruvka`,
     operation: OPERATION,
-    contributorId: id,
     shapes: [
       [nodeCount, SPILL_WORKGROUP_SIZE],
       [edgeSlotCount, SPILL_WORKGROUP_SIZE]
@@ -584,7 +583,6 @@ fn loadSpillEdge(slot: u32) {
   const innerState = createSpillLoopState<Parameters>(graph, {
     id: `${id}-spill-boruvka-jump`,
     operation: OPERATION,
-    contributorId: id,
     shapes: [[nodeCount, SPILL_WORKGROUP_SIZE]]
   });
 
@@ -783,7 +781,6 @@ fn loadSpillEdge(slot: u32) {
   const tree = createTerrainFlowSpillTreeNodes<Parameters>(graph, {
     id,
     operation: OPERATION,
-    contributorId: id,
     cellCount,
     mstFirst,
     mstSecond,

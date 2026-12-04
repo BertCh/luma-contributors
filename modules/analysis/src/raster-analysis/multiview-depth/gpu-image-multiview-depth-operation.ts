@@ -98,7 +98,7 @@ export class GPUImageMultiviewDepthOperation extends GPUContributorOperation {
     );
     const complete = requireMultiviewDepthComplete(id, status, 'resource-names');
     const inputs: Record<string, string> = {};
-    if (cameraPoseParameters !== undefined) inputs.cameraPoseParameters = cameraPoseParameters;
+    if (cameraPoseParameters !== undefined) inputs['cameraPoseParameters'] = cameraPoseParameters;
     const bands = ['red', 'green', 'blue'].map((name, index) => {
       const band = image[index];
       validateRequirement(id, Boolean(band), `image[${index}] must supply a graph name`);

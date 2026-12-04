@@ -304,6 +304,245 @@ const compiled = await graph.compileAsync();`,
   // Aggregating and comparing cells
   // ---------------------------------------------------------------------------------------------
   {
+    id: 'raster-to-h3',
+    symbol: 'GPURasterToH3',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Raster to H3',
+    summary: 'Summarizes a raster band over supplied projected H3 cells in original row order.',
+    explanation:
+      'Fractional means weight pixels by valid overlapping area. Designated cells can instead sample the pixel containing their projected center. Supply polygon boundaries and a raster affine in the same projected CRS.',
+    interpretation: {
+      summary:
+        'Compare each mean with its full, covered and valid areas in squared projected units.',
+      cautions: [
+        {
+          text: 'Center samples have missing areas. Coverage loss withholds dependent fractional results. Float32 geometry or dispersion failure can leave a mean unresolved.'
+        },
+        {
+          text: 'Reference tier. Up to 65,536 rows, 65,536 positive tuples and 4,194,304 candidates. Grid axes are limited to 2²³ and device limits apply. Each zone invocation can walk its full tuple list several times.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster', 'cells', 'polygons', 'points'], output: ['table']},
+    useCases: ['summarize'],
+    domains: ['remote-sensing', 'data-engineering'],
+    params: [
+      {
+        name: 'grid',
+        type: 'GPURasterMetadata',
+        required: true,
+        description: 'Source raster affine and projected CRS.'
+      },
+      {
+        name: 'spatialContext',
+        type: 'GPUSpatialContext',
+        required: true,
+        description: 'Planar native frame matching the projected raster CRS.'
+      },
+      {
+        name: 'input',
+        type: 'GPURasterBand',
+        required: true,
+        description: 'Scalar source band with optional validity and calibration.'
+      },
+      {
+        name: 'geometry',
+        type: 'GPUH3RasterExchangeCells',
+        required: true,
+        description: 'Original H3 keys and projected boundary slots of 3–11 points.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Packed affine and local origin adjustment.'
+      },
+      {
+        name: 'centerSampling',
+        type: '{positions: GraphDataView<"float32x2">; mask: GraphDataView<"uint32">}',
+        description: 'Optional projected centers and a per-row method mask.'
+      },
+      {
+        name: 'tupleCapacity',
+        type: 'number',
+        required: true,
+        description: 'Positive coverage tuple budget from 1 to 65,536.'
+      },
+      {
+        name: 'candidateCapacity',
+        type: 'number',
+        default: 'min(rows × pixels, 4194304)',
+        description: 'Indexed candidate-pixel budget from 0 to 4,194,304.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'mean',
+        type: 'GraphDataView<"float32">',
+        description: 'Calibrated fractional mean or center sample, with NaN for missing values.'
+      },
+      {name: 'validity', type: 'GraphDataView<"uint32">', description: 'One for a usable value.'},
+      {
+        name: 'cellArea',
+        type: 'GraphDataView<"float32">',
+        description: 'Full supplied projected polygon area.'
+      },
+      {
+        name: 'coveredArea',
+        type: 'GraphDataView<"float32">',
+        description: 'Area inside the raster, including no-data pixels.'
+      },
+      {
+        name: 'validArea',
+        type: 'GraphDataView<"float32">',
+        description: 'Area over usable pixels.'
+      },
+      {
+        name: 'status',
+        type: 'GPURasterToH3Output["status"]',
+        description: 'Completeness, capacity loss, approximation and unresolved row count.'
+      },
+      {
+        name: 'coverage',
+        type: 'GPURasterToH3Output["coverage"]',
+        description: 'Optional distinct candidate and tuple overflow flags.'
+      }
+    ],
+    example: `import {GPURasterToH3, getGPURasterCellExchangeParameterValues} from '${IMPORT_PATH}';
+
+// Source metadata and graph views share a projected CRS and rebased geometry.
+parameterBuffer.write(getGPURasterCellExchangeParameterValues(grid, localOrigin));
+graph.add(new GPURasterToH3({
+  grid, spatialContext, input, geometry, parameters, centerSampling, tupleCapacity,
+  output: {mean, validity, cellArea, coveredArea, validArea, status}
+}));
+const compiled = await graph.compileAsync();`,
+    preview: {
+      kind: 'cells',
+      seed: 9007,
+      caption: 'Fractional means and center samples over a synthetic band.'
+    },
+    related: ['h3-to-raster', 'cell-geometry', 'fractional-zonal-distribution'],
+    reference: 'api/gpu-spatial-analysis/operators-cells',
+    maturity: 'experimental'
+  },
+  {
+    id: 'h3-to-raster',
+    symbol: 'GPUH3ToRaster',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'H3 to raster',
+    summary: 'Burns values from supplied projected H3 cells at the centers of target pixels.',
+    explanation:
+      'The first eligible input row wins overlaps under half-open pixel-center ownership. Each target pixel carries a value, validity and original source row. Supply boundaries in the target raster’s projected CRS.',
+    interpretation: {
+      summary: 'An assigned pixel carries the intensive value of one source cell.',
+      cautions: [
+        {
+          text: 'Small cells can miss every center. Center assignment preserves constant intensive values on assigned pixels. Extensive totals require fractional burn.'
+        },
+        {
+          text: 'Invalid affine, incomplete input, crossing overflow or a lost eligible ring withdraws the entire output. The optional unresolved count identifies pixel-space ring loss.'
+        },
+        {
+          text: 'Reference tier. Up to 65,536 rows and 4,194,304 crossings. Axes are limited to 2²³ and height × (width + 1) fits uint32. A single span can walk the target width. Device limits apply.'
+        }
+      ]
+    },
+    dataTypes: {input: ['cells', 'polygons'], output: ['raster']},
+    useCases: ['transform'],
+    domains: ['cartography', 'remote-sensing'],
+    params: [
+      {
+        name: 'grid',
+        type: 'GPURasterMetadata',
+        required: true,
+        description: 'Target raster affine and projected CRS.'
+      },
+      {
+        name: 'spatialContext',
+        type: 'GPUSpatialContext',
+        required: true,
+        description: 'Planar native frame matching the projected raster CRS.'
+      },
+      {
+        name: 'geometry',
+        type: 'GPUH3RasterExchangeCells',
+        required: true,
+        description: 'Original H3 keys and projected boundary slots of 3–11 points.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Packed target affine and local origin adjustment.'
+      },
+      {
+        name: 'values',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'One intensive value per original H3 row.'
+      },
+      {
+        name: 'mask',
+        type: 'GraphDataView<"uint32">',
+        description: 'Zero disables the corresponding source row.'
+      },
+      {
+        name: 'inputComplete',
+        type: 'GraphDataView<"uint32">',
+        description: 'When supplied, must equal 1 for the burn to publish.'
+      },
+      {
+        name: 'crossingCapacity',
+        type: 'number',
+        required: true,
+        description: 'Scanline crossing budget from 2 to 4,194,304.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'values',
+        type: 'GraphDataView<"float32">',
+        description: 'Target-ordered intensive values, with NaN for unassigned pixels.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One for an assigned pixel.'
+      },
+      {
+        name: 'cellRows',
+        type: 'GraphDataView<"uint32">',
+        description: 'Original winning H3 row or 0xffffffff.'
+      },
+      {
+        name: 'status',
+        type: 'GPUH3ToRasterOutput["status"]',
+        description: 'Completeness, crossing overflow and optional unresolved count.'
+      }
+    ],
+    example: `import {GPUH3ToRaster, getGPURasterCellExchangeParameterValues} from '${IMPORT_PATH}';
+
+// Feed original row values, validity and completeness from GPURasterToH3.
+parameterBuffer.write(getGPURasterCellExchangeParameterValues(grid, localOrigin));
+graph.add(new GPUH3ToRaster({
+  grid, spatialContext, geometry, parameters, crossingCapacity,
+  values: source.mean, mask: source.validity, inputComplete: source.status.complete,
+  output: {values, validity, cellRows, status}
+}));
+const compiled = await graph.compileAsync();`,
+    preview: {
+      kind: 'raster',
+      seed: 9007,
+      caption: 'Cells burn their illustrative values into a target raster.'
+    },
+    related: ['raster-to-h3', 'cell-geometry', 'polygon-rasterization'],
+    reference: 'api/gpu-spatial-analysis/operators-cells',
+    maturity: 'experimental'
+  },
+  {
     id: 'cell-aggregation',
     symbol: 'GPUCellAggregation',
     kind: 'class',
@@ -316,8 +555,12 @@ const compiled = await graph.compileAsync();`,
       summary:
         'Counts Quadbin point rows or pre-keyed Quadbin, H3 and S2 rows. A finer key contributes to its ancestor, while invalid or coarser keys are skipped.',
       cautions: [
-        {text: 'Output keys are ascending unsigned low/high pairs. On overflow the smallest keys are kept.'},
-        {text: 'Aligned input chunks share fixed tile scratch, and packed output must fit device bindings.'}
+        {
+          text: 'Output keys are ascending unsigned low/high pairs. On overflow the smallest keys are kept.'
+        },
+        {
+          text: 'Aligned input chunks share fixed tile scratch, and packed output must fit device bindings.'
+        }
       ]
     },
     dataTypes: {input: ['points', 'cells'], output: ['cells', 'table']},

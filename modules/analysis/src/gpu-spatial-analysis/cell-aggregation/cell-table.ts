@@ -140,11 +140,7 @@ export function snapshotCellTable(
       CELL_TABLE_STATUS_FIELDS,
       `${path}.status`
     );
-    validateRequirement(
-      id,
-      status.complete === undefined,
-      `${path}.status.complete has no writer`
-    );
+    validateRequirement(id, status.complete === undefined, `${path}.status.complete has no writer`);
     return Object.freeze({...fields, status: capturedStatus});
   }
   validateRequirement(
@@ -225,7 +221,11 @@ export function validateCellTable(id: string, name: string, table: GPUCellTable)
     if (view === undefined && column !== 'count' && column !== 'overflow') {
       continue;
     }
-    validateRequirement(id, view !== undefined && view !== null, `${path} must supply one uint32 row`);
+    validateRequirement(
+      id,
+      view !== undefined && view !== null,
+      `${path} must supply one uint32 row`
+    );
     validatePackedUint32View(view, `${id} ${path}`);
     validateRequirement(id, view.length === 1, `${path} must contain exactly one uint32 row`);
   }

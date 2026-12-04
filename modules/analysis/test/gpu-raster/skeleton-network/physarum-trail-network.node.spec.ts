@@ -101,10 +101,7 @@ const refusals: [string, PropChange][] = [
     'grid.affine must contain six finite values',
     props => Object.assign(props.grid, {affine: null})
   ],
-  [
-    'grid.width must be an integer in [1, 262144]',
-    props => Object.assign(props.grid, {width: 0})
-  ],
+  ['grid.width must be an integer in [1, 262144]', props => Object.assign(props.grid, {width: 0})],
   [
     'grid.height must be an integer in [1, 262144]',
     props => Object.assign(props.grid, {height: 0})
@@ -113,7 +110,12 @@ const refusals: [string, PropChange][] = [
     'grid cells must be an integer in [1, 262144]',
     props => Object.assign(props.grid, {width: 513, height: 512})
   ],
-  ['grid.affine must be invertible', props => { props.grid.affine = [1, 1, 0, 1, 1, 0]; }],
+  [
+    'grid.affine must be invertible',
+    props => {
+      props.grid.affine = [1, 1, 0, 1, 1, 0];
+    }
+  ],
   [
     'input must be a buffer-backed float32 raster band',
     props => Object.assign(props.input, {format: 'uint32'})
@@ -232,16 +234,25 @@ const refusals: [string, PropChange][] = [
   [
     'output.edges.sourceFeatureRows must have 16 rows',
     (props, graph) => {
-      props.output.edges.sourceFeatureRows = createTransientView(graph, 'short-start-cells', 'uint32', 15);
+      props.output.edges.sourceFeatureRows = createTransientView(
+        graph,
+        'short-start-cells',
+        'uint32',
+        15
+      );
     }
   ],
   [
     'outputs must not share buffers with inputs: output.status.complete conflicts with inputStatus.invalidCount',
-    props => { props.output.status.complete = props.inputStatus.invalidCount; }
+    props => {
+      props.output.status.complete = props.inputStatus.invalidCount;
+    }
   ],
   [
     'output.status.complete chunk 0 and output.status.converged chunk 0 logical byte ranges must not overlap',
-    props => { props.output.status.converged = props.output.status.complete; }
+    props => {
+      props.output.status.converged = props.output.status.complete;
+    }
   ],
   [
     'outputs must not share buffers with inputs: parameters conflicts with threshold',
@@ -274,7 +285,10 @@ it.each(refusals)('refuses %s before writing affine or declaring stages', (messa
   }
 });
 
-it.each([false, true])('validates packed output statuses with separate handles %s', separateHandles => {
+it.each([
+  false,
+  true
+])('validates packed output statuses with separate handles %s', separateHandles => {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
   const props = makeProps(graph);
   const buffer = graph.device.createBuffer({byteLength: 260, usage: Buffer.STORAGE});
@@ -320,7 +334,10 @@ it.each([false, true])('validates packed output statuses with separate handles %
   }
 });
 
-it.each([true, false])('declares four ordered stages with optional certificate %s', useCertificate => {
+it.each([
+  true,
+  false
+])('declares four ordered stages with optional certificate %s', useCertificate => {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
   const props = makeProps(graph);
   if (!useCertificate) delete props.inputStatus.complete;
@@ -331,11 +348,19 @@ it.each([true, false])('declares four ordered stages with optional certificate %
     expect(result.outputs.status.complete).toBe(props.output.status.complete);
     expect(result.intermediates.thresholded.validity).toBe(props.input.validity);
     expect(result.status.stages.map(({stage}) => stage)).toEqual([
-      'physarum', 'threshold', 'skeleton-network', 'nodes', 'edges', 'trail-network'
+      'physarum',
+      'threshold',
+      'skeleton-network',
+      'nodes',
+      'edges',
+      'trail-network'
     ]);
-    expect(result.status.stages.find(({stage}) => stage === 'physarum')?.status.invalidCount)
-      .toBe(props.inputStatus.invalidCount);
-    const skeletonStatus = result.status.stages.find(({stage}) => stage === 'skeleton-network')?.status;
+    expect(result.status.stages.find(({stage}) => stage === 'physarum')?.status.invalidCount).toBe(
+      props.inputStatus.invalidCount
+    );
+    const skeletonStatus = result.status.stages.find(
+      ({stage}) => stage === 'skeleton-network'
+    )?.status;
     expect(skeletonStatus?.complete).toBeDefined();
     expect(skeletonStatus?.complete).not.toBe(result.outputs.status.complete);
     expect(result.contributors).toHaveLength(4);

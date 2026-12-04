@@ -91,18 +91,21 @@ export class GPUSpatialInterferenceSensitivity implements GPUCommandNodeProducer
   private readonly views: Readonly<Record<string, GraphDataView | undefined>>;
 
   constructor(input: GPUSpatialInterferenceSensitivityProps) {
-    const {id = SPATIAL_INTERFERENCE_SENSITIVITY_ID, configurations, ...panel} =
-      captureConstructionFields(input, [
-        'id',
-        'configurations',
-        'unitCount',
-        'periodCount',
-        'preTreatmentPeriodCount',
-        'outcomes',
-        'parameters',
-        'treatment',
-        'clusterIds'
-      ]);
+    const {
+      id = SPATIAL_INTERFERENCE_SENSITIVITY_ID,
+      configurations,
+      ...panel
+    } = captureConstructionFields(input, [
+      'id',
+      'configurations',
+      'unitCount',
+      'periodCount',
+      'preTreatmentPeriodCount',
+      'outcomes',
+      'parameters',
+      'treatment',
+      'clusterIds'
+    ]);
     const capturedConfigurations = captureInterferenceConfigurations(id, configurations, true);
     this.id = id;
     this.unitCount = panel.unitCount;

@@ -132,7 +132,7 @@ export class FewShotMapCorrectionLens {
     const center = grid.pixelInterpretation === 'area' ? 0.5 : 0;
     return getRasterRegionWorldCentroid(
       grid,
-      pixelId % grid.width + center,
+      (pixelId % grid.width) + center,
       Math.floor(pixelId / grid.width) + center
     );
   }
@@ -247,7 +247,10 @@ export class FewShotMapCorrectionLens {
       }
       return {status: 'applied', frame};
     });
-    this.pending = commit.then(() => undefined, () => undefined);
+    this.pending = commit.then(
+      () => undefined,
+      () => undefined
+    );
     return commit;
   }
 

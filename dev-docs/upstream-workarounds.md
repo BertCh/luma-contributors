@@ -286,6 +286,25 @@ These are Apple/Metal observations on headless Chromium WebGPU; see [the finding
 | Constant-loop integer-table stores lost | Apple Metal can lose constant-loop integer-table stores; no size is safe across shaders. Tint emits correct Metal; fast-math settings do not cure it. Bug reports are drafted, not filed, in [the findings](./findings.md). | Use literal/constant tables, runtime fills or no table: `gpu-network/network-optimization/gpu-network-louvain.ts`: `GPUNetworkLouvain`; `gpu-spatial-analysis/spatial-interpolation/gpu-natural-neighbor.ts`: `GPUNaturalNeighbor`; `raster-analysis/raster-time-series/gpu-raster-phenology-metrics.ts`: `GPURasterPhenologyMetrics`. Safety is shader-specific. | `modules/analysis/test/analysis-core/shader-compiler-table-fill.spec.ts`, `shader-compiler-table-shapes.spec.ts`, `table-audit/*.spec.ts`; `modules/analysis/test/utils/function-scope-table-readback.spec.ts`; `modules/analysis/test/gpu-network/network-optimization/gpu-network-louvain-visit-order.spec.ts` |
 | Float division and loop-sum rounding | WGSL division permits 2.5 ULP error; Metal float loop sums can differ from IEEE serial sums. | Use tolerances for quotients/sums and products/comparisons for bin or cell boundaries. | `modules/analysis/test/gpu-spatial-analysis/spatial-regionalization/gpu-region-partition-evaluation-nonfinite.spec.ts` documents division tolerance; `modules/analysis/test/utils/addition-rounding-error-wgsl.spec.ts` pins loop sums. |
 
+## loaders.gl Parquet in the development workspace
+
+Wave 2 stages [a Yarn patch for `@loaders.gl/tables` 5.0.3](../.yarn/patches/loaders-gl-tables-5.0.3-parquet-paths.patch)
+in the development workspace. The root resolves both the exact integration pin and the package
+`~5.0.3` range to the same patched build. The changes reach the reader and writer, including the
+ESM, CommonJS and worker variants. Consumers installing the published packages resolve upstream
+loaders.gl through its ordinary package ranges. The release contract records the resulting
+qualification gap. [Release package contract](./release-package.md#tested-dependencies-and-accepted-peers)
+
+| Defect to file upstream | Workspace patch | Reproduction to qualify |
+| --- | --- | --- |
+| Flattened Parquet paths can alias a literal field name containing a comma and a distinct nested field. | Key column paths by their complete segment arrays in row groups, schema handling and materialization. | The literal `station,id` fixture and the collision between literal `a,b` and nested `a` → `b`. |
+| The reader assumes a standard three-level LIST wrapper names its inner field `element`. | Accept the single non-repeated element under the repeated wrapper with its declared name, including `xy`. | The nullable interleaved XY fixture with embedded Arrow metadata. |
+
+Both reproductions are in `modules/kepler/test/tabmigration.node.spec.ts`. Upstream issue links
+are pending. Retire the patch once a published loaders.gl release supplies both fixes and passes
+these fixtures through the unpatched public entry points. See [RO-IO-07](./roadmap.md) for the
+separate format I/O exceptions.
+
 ## Retired
 
 - Grid cell-coordinate copies: the five readers include public `GPU_GRID_COORDINATE_WGSL` from `@luma.gl/graph/gpu-core`; the official registry and five standalone pins stay.

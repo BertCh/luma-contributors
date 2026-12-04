@@ -34,7 +34,9 @@ function FewShotMapCorrectionCompanion() {
     const controller = new AbortController();
     const {signal} = controller;
     let dispose: (() => Promise<void>) | undefined;
-    void import('../../gpu/runs/entries/raster-embeddings-flow/raster-embedding-few-shot-classifier')
+    void import(
+      '../../gpu/runs/entries/raster-embeddings-flow/raster-embedding-few-shot-classifier'
+    )
       .then(({mountFewShotCorrectionDemo}) => mountFewShotCorrectionDemo(element, signal))
       .then(stop => {
         if (signal.aborted) return stop();
@@ -199,7 +201,9 @@ export function FunctionPage({
         ) : null}
       </div>
 
-      {entry.id === 'raster-embedding-few-shot-classifier' ? <FewShotMapCorrectionCompanion /> : null}
+      {entry.id === 'raster-embedding-few-shot-classifier' ? (
+        <FewShotMapCorrectionCompanion />
+      ) : null}
 
       <header className="function-header">
         <div className="function-meta">

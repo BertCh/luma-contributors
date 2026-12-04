@@ -27,6 +27,9 @@ import {
   GPURasterSpectralFilter,
   GPURasterRegionGraph,
   GPURasterSpectralUnmixing,
+  GPURasterSpectralClassification,
+  MAXIMUM_RASTER_SPECTRAL_CLASSIFICATION_BANDS,
+  MAXIMUM_RASTER_SPECTRAL_CLASSIFICATION_CLASSES,
   GPU_SPECTRAL_UNMIXING_PARAMETER_LENGTH,
   GPURasterEndmemberDiscovery,
   MAXIMUM_SPECTRAL_DISCOVERY_BAND_COUNT,
@@ -41,6 +44,7 @@ import {
   MAXIMUM_SPECTRAL_NMF_ENDMEMBER_COUNT,
   MAXIMUM_SPECTRAL_NMF_ITERATIONS,
   GPURasterPansharpen,
+  GPURasterDarkObjectCorrection,
   GPU_RASTER_PANSHARPEN_PARAMETER_LENGTH,
   makeGPURasterBand,
   type GPURasterPansharpenMethod,
@@ -653,6 +657,44 @@ export const COVERAGE_RASTER_KERNEL_CASES: KernelAuditCase[] = [
       );
     }
   })),
+  ...(['minimum-distance', 'spectral-angle'] as const).map(method => ({
+    exportName: 'GPURasterSpectralClassification',
+    name: `maximum-bands-and-classes-${method}`,
+    build: ({graph, view}: KernelAuditContext) => {
+      const grid = makeGPURasterMetadata({width: 8, height: 4});
+      const cellCount = grid.width * grid.height;
+      const bandCount = MAXIMUM_RASTER_SPECTRAL_CLASSIFICATION_BANDS;
+      const classCount = MAXIMUM_RASTER_SPECTRAL_CLASSIFICATION_CLASSES;
+      const bands = Array.from({length: bandCount}, (_, bandIndex) =>
+        makeGPURasterBand(view('float32', cellCount), grid, {
+          id: `audit-band-${bandIndex}`,
+          validity: view('uint32', cellCount),
+          scale: 0.5,
+          offset: -1
+        })
+      );
+      graph.add(
+        new GPURasterSpectralClassification({
+          grid,
+          bands,
+          zones: view('uint32', cellCount),
+          classCount,
+          method,
+          output: {
+            labels: view('uint32', cellCount),
+            distance: view('float32', cellCount),
+            validity: view('uint32', cellCount),
+            mean: view('float32', classCount * bandCount),
+            classCounts: view('uint32', classCount),
+            status: {
+              invalidCount: view('uint32', 1),
+              unresolvedCount: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  })),
   ...[false, true].map(
     (reject): KernelAuditCase => ({
       exportName: 'GPURasterEndmemberDiscovery',
@@ -773,6 +815,32 @@ export const COVERAGE_RASTER_KERNEL_CASES: KernelAuditCase[] = [
     build: context => {
       const props = makePansharpenAuditProps(context, 'hpf', 65, 65, 19);
       context.construct(GPURasterPansharpen, props);
+    }
+  },
+  {
+    exportName: 'GPURasterDarkObjectCorrection',
+    name: 'multiple statistics reduction groups with input validity and approximation status',
+    build: ({graph, view}) => {
+      const grid = makeGPURasterMetadata({width: 129, height: 3});
+      const cellCount = grid.width * grid.height;
+      graph.add(
+        new GPURasterDarkObjectCorrection({
+          grid,
+          input: {
+            id: 'toa',
+            format: 'float32',
+            storage: {kind: 'buffer', values: view('float32', cellCount)},
+            validity: view('uint32', cellCount)
+          },
+          mask: view('uint32', cellCount),
+          output: {
+            values: view('float32', cellCount),
+            validity: view('uint32', cellCount),
+            pathReflectance: view('float32', 1),
+            status: {approximation: view('uint32', 1)}
+          }
+        })
+      );
     }
   },
   {

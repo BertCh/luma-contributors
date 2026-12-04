@@ -27,7 +27,7 @@ export default defineOperationRun({
     return CENTRES.map((centre, frameIndex) => {
       // As in the translated Gaussian fixture, seed the first fit at its exact peak.
       const density = Float32Array.from({length: VOXEL_COUNT}, (_, voxel) => {
-        const deltaX = voxel % COLUMNS + 0.5 - centre;
+        const deltaX = (voxel % COLUMNS) + 0.5 - centre;
         const deltaY = (Math.floor(voxel / COLUMNS) % ROWS) + 0.5 - 3.5;
         const deltaZ = Math.floor(voxel / (COLUMNS * ROWS)) - SLICE_LAYER;
         return Math.exp(-(deltaX ** 2 + deltaY ** 2 + deltaZ ** 2) / (2 * 1.5 ** 2));
@@ -37,7 +37,7 @@ export default defineOperationRun({
       else if (frameIndex !== 2) validity.fill(1);
       const slice = Float32Array.from({length: COLUMNS * ROWS}, (_, index) => {
         const row = ROWS - 1 - Math.floor(index / COLUMNS);
-        return density[index % COLUMNS + COLUMNS * (row + ROWS * SLICE_LAYER)];
+        return density[(index % COLUMNS) + COLUMNS * (row + ROWS * SLICE_LAYER)];
       });
       return {density, validity, slice};
     });
@@ -71,11 +71,13 @@ export default defineOperationRun({
         return {
           rootMeanSquaredError,
           views: {
-            maximumAbsoluteError: builder.allocate(`${id}-${name}-max-error`, 'float32', count).view,
+            maximumAbsoluteError: builder.allocate(`${id}-${name}-max-error`, 'float32', count)
+              .view,
             rootMeanSquaredError: rootMeanSquaredError.view,
             peakSignalToNoiseRatio: builder.allocate(`${id}-${name}-psnr`, 'float32', count).view,
             validCount: builder.allocate(`${id}-${name}-valid-count`, 'uint32', count).view,
-            precisionLimited: builder.allocate(`${id}-${name}-precision-limited`, 'uint32', count).view
+            precisionLimited: builder.allocate(`${id}-${name}-precision-limited`, 'uint32', count)
+              .view
           }
         };
       };

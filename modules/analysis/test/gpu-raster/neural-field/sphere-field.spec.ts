@@ -43,8 +43,7 @@ const WGSL_SINE_ABSOLUTE_ERROR = 2 ** -11;
 // The hidden sine error is multiplied by 16. Each horizontal coordinate has two sine factors
 // with errors <= 2^-11 and the vertical coordinate has one. The remaining margin covers
 // the factor error product, f32 arithmetic, and conversion to radians.
-const HARMONIC_DECODE_TOLERANCE =
-  (16 + 2 * (0.5 + 0.25) + 0.75) * WGSL_SINE_ABSOLUTE_ERROR + 1e-4;
+const HARMONIC_DECODE_TOLERANCE = (16 + 2 * (0.5 + 0.25) + 0.75) * WGSL_SINE_ABSOLUTE_ERROR + 1e-4;
 // One optimizer update combines both trigonometric functions with reductions. These tighter
 // thresholds are regression targets for the centrally qualified device and browser.
 const CENTRAL_FIT_TOLERANCE = 3e-6;
@@ -86,8 +85,10 @@ function expectNear(values: ArrayLike<number>, expected: ArrayLike<number>, tole
   expect(values.length).toBe(expected.length);
   for (let index = 0; index < values.length; index++) {
     expect(Number.isFinite(values[index]), `prediction or parameter ${index}`).toBe(true);
-    expect(Math.abs(values[index] - expected[index]), `absolute error at ${index}`)
-      .toBeLessThanOrEqual(tolerance);
+    expect(
+      Math.abs(values[index] - expected[index]),
+      `absolute error at ${index}`
+    ).toBeLessThanOrEqual(tolerance);
   }
 }
 

@@ -142,7 +142,12 @@ ${PARTICLE_DIAGNOSTICS_WGSL}
     occupancy ? 'float32' : 'float32x2',
     particleCount
   );
-  const resampleMasses = createTransientView(graph, `${id}-resample-masses`, 'uint32', particleCount);
+  const resampleMasses = createTransientView(
+    graph,
+    `${id}-resample-masses`,
+    'uint32',
+    particleCount
+  );
   const prefixes = createTransientView(graph, `${id}-prefixes`, 'uint32', particleCount);
   const momentPartials = createTransientView(
     graph,
@@ -270,7 +275,10 @@ ${PARTICLE_DIAGNOSTICS_WGSL}
       mode: 'inclusive'
     }).getCommandNodes(graph),
     createNode('moment-partials', {
-      bindings: [candidateInput, getWGSLKernelBinding('momentPartials', momentPartials, 'read_write')],
+      bindings: [
+        candidateInput,
+        getWGSLKernelBinding('momentPartials', momentPartials, 'read_write')
+      ],
       invocationCount: momentPartialCount * SEGMENT_WORKGROUP_SIZE,
       workgroupSize: SEGMENT_WORKGROUP_SIZE,
       guardIndex: false,

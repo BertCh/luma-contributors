@@ -1,0 +1,114 @@
+{
+  "schema": "luma.lens-twin/1",
+  "scenario": "gpu-spatial-analysis.trajectory-recursions",
+  "rung": "datum",
+  "datum": 2,
+  "size": "full",
+  "scenarioId": "gpu-spatial-analysis.trajectory-recursions",
+  "viewId": "datum-receipt",
+  "caption": "Receipt of Track fix 2. residenceTimes: 4. values read back from the GPU run. result: 6 quantities.",
+  "description": "Receipt of Track fix 2. residenceTimes: 4. values read back from the GPU run. result: 6 quantities.",
+  "llms": "Receipt of Track fix 2\n\n- residenceTimes: 4\n- result: 6 quantities\n- timestamps disabled compute-pass coalescing, so passes differ from production\n- 1 observation tap inserted\n- lens twin: docs-sized data\n\nProvenance: values read back from the GPU run.\nAdapter: apple (unknown).",
+  "keyNumber": {
+    "label": "residenceTimes",
+    "value": "4"
+  },
+  "figure": {
+    "html": "<section class=\"lens-view lens-datum-receipt\"><h3>Receipt of Track fix 2</h3><table class=\"lens-receipt\"><thead><tr><th scope=\"col\">stage</th><th scope=\"col\">quantity</th><th scope=\"col\">value</th><th scope=\"col\">iteration</th><th scope=\"col\">provenance</th></tr></thead><tbody data-stage=\"result\"><tr><th scope=\"rowgroup\" colspan=\"5\">result</th></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis.trajectory-recursions-snapshots-positions-0\" title=\"Planar positions in metres\">positions</button></td><td>-4, 0</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis.trajectory-recursions-snapshots-timestamps-0\" title=\"Int64 Unix seconds in low, high word order\">timestamps</button></td><td>4294967293, 10</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis.trajectory-recursions-snapshots-revisits-0\" title=\"Visit count excluding the visit containing this fix\">revisits</button></td><td>1</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis.trajectory-recursions-snapshots-firstPassageTimes-0\" title=\"Seconds from the fix to the first exit or the track end\">firstPassageTimes</button></td><td>2</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis.trajectory-recursions-snapshots-firstPassageCensored-0\" title=\"One when no forward exit was observed\">firstPassageCensored</button></td><td>0</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis.trajectory-recursions-snapshots-residenceTimes-0\" title=\"Seconds in the disc over the whole track\">residenceTimes</button></td><td>4</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr></tbody></table><p>no neighbourhood declared by the domain pack</p><p>apple</p></section>",
+    "width": 640,
+    "height": 0
+  },
+  "receipt": {
+    "columns": [
+      "stage",
+      "quantity",
+      "value",
+      "iteration",
+      "provenance"
+    ],
+    "rows": [
+      [
+        "result",
+        "positions",
+        "-4, 0",
+        "0",
+        "readback"
+      ],
+      [
+        "result",
+        "timestamps",
+        "4294967293, 10",
+        "0",
+        "readback"
+      ],
+      [
+        "result",
+        "revisits",
+        "1",
+        "0",
+        "readback"
+      ],
+      [
+        "result",
+        "firstPassageTimes",
+        "2",
+        "0",
+        "readback"
+      ],
+      [
+        "result",
+        "firstPassageCensored",
+        "0",
+        "0",
+        "readback"
+      ],
+      [
+        "result",
+        "residenceTimes",
+        "4",
+        "0",
+        "readback"
+      ]
+    ],
+    "provenance": [
+      "readback",
+      "readback",
+      "readback",
+      "readback",
+      "readback",
+      "readback"
+    ]
+  },
+  "verdicts": [
+    {
+      "guardId": "coordinate-model",
+      "label": "Coordinate model",
+      "blocks": [
+        "metric-distance",
+        "metric-buffer",
+        "support-ring"
+      ],
+      "status": "pass",
+      "reason": "projected coordinates"
+    }
+  ],
+  "provenance": {
+    "adapter": "apple (unknown)",
+    "date": "2026-12-04T05:15:49.779Z",
+    "runId": "run-eb1024eb",
+    "observerEffects": [
+      "timestamps disabled compute-pass coalescing, so passes differ from production",
+      "1 observation tap inserted",
+      "lens twin: docs-sized data"
+    ]
+  },
+  "state": {
+    "runId": "run-eb1024eb",
+    "rung": "datum",
+    "bindings": {
+      "entity": 2
+    },
+    "clauses": [],
+    "params": {}
+  }
+}

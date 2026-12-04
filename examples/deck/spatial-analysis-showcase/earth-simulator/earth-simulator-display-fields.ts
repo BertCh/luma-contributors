@@ -49,7 +49,10 @@ export function getEarthSimulatorDisplay(result: EarthSimulatorResult) {
         label: 'Water depth',
         unit: 'm',
         ...waterDepth,
-        colors: [[21, 44, 66], [90, 207, 224]],
+        colors: [
+          [21, 44, 66],
+          [90, 207, 224]
+        ],
         minimum: 0,
         maximum: getScaleLimit(waterDepth, 0.001)
       },
@@ -57,7 +60,11 @@ export function getEarthSimulatorDisplay(result: EarthSimulatorResult) {
         label: 'Bed change',
         unit: 'm',
         ...bedChange,
-        colors: [[224, 142, 65], [30, 45, 40], [150, 207, 162]],
+        colors: [
+          [224, 142, 65],
+          [30, 45, 40],
+          [150, 207, 162]
+        ],
         minimum: -bedScaleLimit,
         maximum: bedScaleLimit
       },
@@ -65,7 +72,10 @@ export function getEarthSimulatorDisplay(result: EarthSimulatorResult) {
         label: 'Suspended thickness',
         unit: 'm',
         ...suspension,
-        colors: [[39, 35, 32], [235, 195, 120]],
+        colors: [
+          [39, 35, 32],
+          [235, 195, 120]
+        ],
         minimum: 0,
         maximum: getScaleLimit(suspension, 1e-5)
       },
@@ -74,7 +84,10 @@ export function getEarthSimulatorDisplay(result: EarthSimulatorResult) {
         unit: 'mass/m³',
         values: tracer.concentration,
         validity: tracer.validity,
-        colors: [[45, 32, 64], [244, 160, 221]],
+        colors: [
+          [45, 32, 64],
+          [244, 160, 221]
+        ],
         minimum: 0,
         maximum: 1
       }

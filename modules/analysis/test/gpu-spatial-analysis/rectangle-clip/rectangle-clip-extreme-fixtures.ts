@@ -57,7 +57,10 @@ export const EXTREME_LINE_FIXTURES = [
     name: '05 separate pieces on either side of an outside fix',
     positions: [HUGE, 0, OUTSIDE, 0, HUGE, 0],
     bounds: [0, -1, HUGE, 1],
-    pieces: [[HUGE, 0, 0, 0], [0, 0, HUGE, 0]]
+    pieces: [
+      [HUGE, 0, 0, 0],
+      [0, 0, HUGE, 0]
+    ]
   },
   {
     name: '07 underflowed crossing parameter with a zero free-coordinate anchor',
@@ -130,7 +133,10 @@ export const EXTREME_LINE_FIXTURES = [
     name: 'nonfinite middle fix between two finite pieces',
     positions: [0, 0, 0.5, 0, Infinity, 0, 0.75, 0, 1, 0],
     bounds: [-1, -1, 1, 1],
-    pieces: [[0, 0, 0.5, 0], [0.75, 0, 1, 0]]
+    pieces: [
+      [0, 0, 0.5, 0],
+      [0.75, 0, 1, 0]
+    ]
   }
 ];
 

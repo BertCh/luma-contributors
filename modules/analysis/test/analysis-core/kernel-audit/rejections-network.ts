@@ -7,6 +7,13 @@ import type {KernelAuditRejection} from './kernel-audit-rejection-type';
 /** Expected declaration refusals of the network cases. */
 export const NETWORK_REJECTIONS: readonly KernelAuditRejection[] = [
   {
+    exportName: 'GPUTrafficAssignment',
+    name: 'path length above the maximum',
+    kind: 'dispatch',
+    limit: 1024,
+    rejects: /^Error: traffic-assignment maximumPathLength must be an integer in \[0, 1024\]$/
+  },
+  {
     exportName: 'GPUNetworkNearestPOIs',
     name: 'POI rows above the maximum',
     kind: 'dispatch',
@@ -104,14 +111,16 @@ export const NETWORK_REJECTIONS: readonly KernelAuditRejection[] = [
     name: 'bucket count above the maximum',
     kind: 'dispatch',
     limit: 16777216,
-    rejects: /^Error: network-delta-stepping-routing bucketCount must be an integer in \[1, 16777216\]$/
+    rejects:
+      /^Error: network-delta-stepping-routing bucketCount must be an integer in \[1, 16777216\]$/
   },
   {
     exportName: 'GPUNetworkDeltaSteppingRouting',
     name: 'iteration budget above the maximum',
     kind: 'dispatch',
     limit: 1024,
-    rejects: /^Error: network-delta-stepping-routing maximumIterations must be an integer in \[0, 1024\]$/
+    rejects:
+      /^Error: network-delta-stepping-routing maximumIterations must be an integer in \[0, 1024\]$/
   },
   {
     exportName: 'GPUNetworkDeltaSteppingRouting',
@@ -122,12 +131,42 @@ export const NETWORK_REJECTIONS: readonly KernelAuditRejection[] = [
       /^Error: network-delta-stepping-routing labels needs 134217744 bytes in one binding \(limit 134217728\); reduce topology size or source batch size$/
   },
   {
+    exportName: 'GPUVehicleRelocation',
+    name: 'matrix rows above the maximum',
+    kind: 'dispatch',
+    limit: 64,
+    rejects: /^Error: vehicle-relocation matrix\.rowCount must be an integer in \[2, 64\]$/
+  },
+  {
+    exportName: 'GPUVehicleRelocation',
+    name: 'vehicles above the maximum',
+    kind: 'dispatch',
+    limit: 16,
+    rejects: /^Error: vehicle-relocation vehicleCapacities\.length must be an integer in \[1, 16\]$/
+  },
+  {
     exportName: 'GPUNetworkTraversalAdapter',
     name: 'weighted dense adjacency above the binding limit',
     kind: 'binding',
     limit: 134217728,
     rejects:
       /^Error: network-traversal-adapter view 0 chunk 0 needs 134235396 bytes in one binding \(limit 134217728\); reduce the chunk row count or output capacity$/
+  },
+  {
+    exportName: 'GPURiverReaches',
+    name: 'endpoint scratch above the core storage binding limit',
+    kind: 'binding',
+    limit: 134217728,
+    rejects:
+      /^Error: river-reaches endpoint scratch \(2 × reaches\.sourceCells\.length\) needs 134217736 bytes in one binding \(limit 134217728\); reduce batch size or output capacity$/
+  },
+  {
+    exportName: 'GPURiverReaches',
+    name: 'private CSR offsets above the core storage binding limit',
+    kind: 'binding',
+    limit: 134217728,
+    rejects:
+      /^Error: river-reaches CSR offset scratch \(output\.nodes\.cellIds\.length \+ 2\) needs 134217732 bytes in one binding \(limit 134217728\); reduce batch size or output capacity$/
   },
   {
     exportName: 'GPUNetworkKFunction',
@@ -175,6 +214,42 @@ export const NETWORK_REJECTIONS: readonly KernelAuditRejection[] = [
     rejects: /^Error: network-noding intersectionCapacity must be an integer in \[1, 1048576\]$/
   },
   {
+    exportName: 'GPUNetworkAudit',
+    name: 'node rows above the maximum',
+    kind: 'binding',
+    limit: 1048576,
+    rejects: /^Error: network-audit network\.nodeCount must be an integer in \[1, 1048576\]$/
+  },
+  {
+    exportName: 'GPUNetworkAudit',
+    name: 'physical edge rows above the maximum',
+    kind: 'binding',
+    limit: 1048576,
+    rejects:
+      /^Error: network-audit network\.edges\.fromNodes rows must be an integer in \[0, 1048576\]$/
+  },
+  {
+    exportName: 'GPUNetworkAudit',
+    name: 'issue rows above the maximum',
+    kind: 'binding',
+    limit: 2097152,
+    rejects: /^Error: network-audit output\.ids rows must be an integer in \[0, 2097152\]$/
+  },
+  {
+    exportName: 'GPUNetworkAudit',
+    name: 'component iterations above the maximum',
+    kind: 'dispatch',
+    limit: 256,
+    rejects: /^Error: network-audit maximumIterations must be an integer in \[0, 256\]$/
+  },
+  {
+    exportName: 'GPUNetworkAudit',
+    name: 'issue flags shorter than the issue table',
+    kind: 'binding',
+    limit: 20,
+    rejects: /^Error: network-audit output\.issueFlags must have 20 rows$/
+  },
+  {
     exportName: 'GPUNetworkKFunction',
     name: 'events at the pair-count limit, one-row blocks, over the command node budget',
     kind: 'dispatch',
@@ -187,6 +262,22 @@ export const NETWORK_REJECTIONS: readonly KernelAuditRejection[] = [
     kind: 'dispatch',
     limit: 32768,
     rejects: /^Error: network-cost-matrix estimated command node count must be at most 32768$/
+  },
+  {
+    exportName: 'GPUNetworkStopTour',
+    name: 'over the exact stop cap',
+    kind: 'binding',
+    limit: 12,
+    rejects:
+      /^Error: network-stop-tour stopCount \(matrix\.rowCount\) must be an integer in \[2, 12\]$/
+  },
+  {
+    exportName: 'GPUNetworkStopTour',
+    name: 'over the 2-opt stop cap',
+    kind: 'dispatch',
+    limit: 128,
+    rejects:
+      /^Error: network-stop-tour stopCount \(matrix\.rowCount\) must be an integer in \[2, 128\]$/
   },
   {
     exportName: 'GPUNetworkCostTable',

@@ -79,12 +79,7 @@ export function PolygonOffsetsDiagram({selected = INITIAL_POLYGON_FEATURE}: {sel
                 </g>
               );
             })}
-            <text
-              x={toMapX(centerX)}
-              y={182}
-              textAnchor="middle"
-              className="dotg-feature__label"
-            >
+            <text x={toMapX(centerX)} y={182} textAnchor="middle" className="dotg-feature__label">
               feature {featureIndex}
             </text>
           </g>

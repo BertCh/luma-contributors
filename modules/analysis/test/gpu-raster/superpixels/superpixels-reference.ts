@@ -40,9 +40,12 @@ export function computeSuperpixels(
   const usable = positions.map((_, index) =>
     bands.every(({values, validity, noDataValue}) => {
       const value = values[index];
-      return Number.isFinite(value) && Math.abs(value) <= 2 ** 50 &&
+      return (
+        Number.isFinite(value) &&
+        Math.abs(value) <= 2 ** 50 &&
         (validity === undefined || validity[index] !== 0) &&
-        value !== (noDataValue === undefined ? undefined : Math.fround(noDataValue));
+        value !== (noDataValue === undefined ? undefined : Math.fround(noDataValue))
+      );
     })
   );
   const centers: Center[] = [];
@@ -57,7 +60,7 @@ export function computeSuperpixels(
         row,
         tileColumn: columnOrigin / seedSpacing,
         tileRow: rowOrigin / seedSpacing,
-        features: bands.map(band => usable[cell] ? band.values[cell] : 0)
+        features: bands.map(band => (usable[cell] ? band.values[cell] : 0))
       });
     }
   }
@@ -70,15 +73,17 @@ export function computeSuperpixels(
     const next = positions.map(() => MISSING);
     for (const [seed, center] of centers.entries()) {
       for (const [cell, {column, row}] of positions.entries()) {
-        if (!usable[cell] ||
-            Math.abs(Math.floor(column / seedSpacing) - center.tileColumn) > 1 ||
-            Math.abs(Math.floor(row / seedSpacing) - center.tileRow) > 1) {
+        if (
+          !usable[cell] ||
+          Math.abs(Math.floor(column / seedSpacing) - center.tileColumn) > 1 ||
+          Math.abs(Math.floor(row / seedSpacing) - center.tileRow) > 1
+        ) {
           continue;
         }
         const columnDelta = column - center.column;
         const rowDelta = row - center.row;
-        const spatial = (columnDelta * columnDelta + rowDelta * rowDelta) *
-          (compactness / seedSpacing) ** 2;
+        const spatial =
+          (columnDelta * columnDelta + rowDelta * rowDelta) * (compactness / seedSpacing) ** 2;
         const distance = bands.reduce(
           (total, band, channel) => total + (band.values[cell] - center.features[channel]) ** 2,
           spatial
@@ -100,10 +105,11 @@ export function computeSuperpixels(
     for (const [seed, members] of groups.entries()) {
       if (members.length === 0) continue;
       const center = centers[seed];
-      center.column = members.reduce((sum, cell) => sum + positions[cell].column, 0) / members.length;
+      center.column =
+        members.reduce((sum, cell) => sum + positions[cell].column, 0) / members.length;
       center.row = members.reduce((sum, cell) => sum + positions[cell].row, 0) / members.length;
-      center.features = bands.map(({values}) =>
-        members.reduce((sum, cell) => sum + values[cell], 0) / members.length
+      center.features = bands.map(
+        ({values}) => members.reduce((sum, cell) => sum + values[cell], 0) / members.length
       );
     }
   }
@@ -128,7 +134,12 @@ export function splitFourConnectedLabels(
     for (const cell of pending) {
       const column = cell % width;
       const row = Math.floor(cell / width);
-      for (const [stepColumn, stepRow] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      for (const [stepColumn, stepRow] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1]
+      ]) {
         const nextColumn = column + stepColumn;
         const nextRow = row + stepRow;
         if (nextColumn < 0 || nextColumn >= width || nextRow < 0 || nextRow >= height) continue;
@@ -149,11 +160,13 @@ export function stripedScene(seedSpacing: 3 | 9): SuperpixelScene {
     width: side,
     height: side,
     seedSpacing,
-    bands: [{
-      values: Float32Array.from({length: side * side}, (_, cell) =>
-        Number(cell % side < seedSpacing / 3)
-      )
-    }]
+    bands: [
+      {
+        values: Float32Array.from({length: side * side}, (_, cell) =>
+          Number(cell % side < seedSpacing / 3)
+        )
+      }
+    ]
   };
 }
 
@@ -163,8 +176,9 @@ export function stripedScene(seedSpacing: 3 | 9): SuperpixelScene {
  */
 export function expectedStripedLabels(seedSpacing: number, boundaryColumn: number): number[] {
   const side = 2 * seedSpacing;
-  return Array.from({length: side * side}, (_, cell) =>
-    2 * Number(cell >= side * seedSpacing) + Number(cell % side >= boundaryColumn)
+  return Array.from(
+    {length: side * side},
+    (_, cell) => 2 * Number(cell >= side * seedSpacing) + Number(cell % side >= boundaryColumn)
   );
 }
 
@@ -173,10 +187,7 @@ export function clippedTileScene(): SuperpixelScene {
     width: 7,
     height: 1,
     seedSpacing: 3,
-    bands: [
-      {values: new Float32Array(7)},
-      {values: Float32Array.of(2, 2, 2, 2, 1, 1, 2)}
-    ]
+    bands: [{values: new Float32Array(7)}, {values: Float32Array.of(2, 2, 2, 2, 1, 1, 2)}]
   };
 }
 
@@ -191,10 +202,12 @@ export function spatialCentroidScene(): SuperpixelScene {
     width: 8,
     height: 1,
     seedSpacing: 4,
-    bands: [{
-      values: new Float32Array(8),
-      validity: Uint32Array.of(1, 1, 0, 0, 1, 1, 1, 1)
-    }]
+    bands: [
+      {
+        values: new Float32Array(8),
+        validity: Uint32Array.of(1, 1, 0, 0, 1, 1, 1, 1)
+      }
+    ]
   };
 }
 
@@ -206,48 +219,60 @@ export function islandsScene(): SuperpixelScene {
     seedSpacing: 6,
     bands: [
       {
-        values: Float32Array.of(
-          2, 2, 2, -99, 2,
-          2, 2, 2, 2, 2,
-          2, 2, 2, 2, 2,
-          2, -99, 2, 2, 2
-        ),
-        validity: Uint32Array.of(
-          1, 2, 0, 1, 1,
-          1, 1, 1, 1, 1,
-          1, 1, 1, 1, 1,
-          0, 1, 1, 1, 1
-        ),
+        values: Float32Array.of(2, 2, 2, -99, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, -99, 2, 2, 2),
+        validity: Uint32Array.of(1, 2, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1),
         noDataValue: -99
       },
       {
         values: Float32Array.of(
-          3, 3, 3, 3, 3,
-          3, NaN, 3, 3, 3,
-          Infinity, 3, 3, -(2 ** 51), 3,
-          3, 3, 3, NaN, 3
+          3,
+          3,
+          3,
+          3,
+          3,
+          3,
+          NaN,
+          3,
+          3,
+          3,
+          Infinity,
+          3,
+          3,
+          -(2 ** 51),
+          3,
+          3,
+          3,
+          3,
+          NaN,
+          3
         ),
-        validity: Uint32Array.of(
-          1, 1, 1, 1, 1,
-          1, 1, 0, 1, 1,
-          1, 1, 1, 1, 1,
-          1, 1, 1, 1, 1
-        )
+        validity: Uint32Array.of(1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
       }
     ]
   };
 }
 
 export const ISLAND_LABELS = [
-  0, 0, MISSING, MISSING, 4,
-  0, MISSING, MISSING, 4, 4,
-  MISSING, 11, 11, MISSING, 4,
-  MISSING, MISSING, 11, MISSING, 4
+  0,
+  0,
+  MISSING,
+  MISSING,
+  4,
+  0,
+  MISSING,
+  MISSING,
+  4,
+  4,
+  MISSING,
+  11,
+  11,
+  MISSING,
+  4,
+  MISSING,
+  MISSING,
+  11,
+  MISSING,
+  4
 ];
 
-export const ISLAND_VALIDITY = [
-  1, 1, 0, 0, 1,
-  1, 0, 0, 1, 1,
-  0, 1, 1, 0, 1,
-  0, 0, 1, 0, 1
-];
+export const ISLAND_VALIDITY = [1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1];

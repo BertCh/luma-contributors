@@ -6,6 +6,10 @@ import {readdirSync, readFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {describe, expect, it} from 'vitest';
+import {Buffer} from '@luma.gl/core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPURasterWindow} from '@luma-contributors/analysis/raster-analysis';
+import {createNullWebGPUDevice} from '../utils/gpu-contributor-test-utils';
 import * as publishedDataframe from '@luma.gl/graph/gpu-dataframe';
 import * as publishedGeospatial from '@luma.gl/graph/geospatial';
 import * as publishedRaster from '@luma.gl/graph/gpu-raster';
@@ -41,6 +45,10 @@ const SKIPPED_CONTRIBUTORS: Readonly<Record<string, string>> = {
   GPUChunkedSpatialWeightsTranspose: CHUNKED_WEIGHTS_AUDIT,
   GPUChunkedSpatialWeightsTransform: CHUNKED_WEIGHTS_AUDIT,
   GPUChunkedSpatialWeightsValidation: CHUNKED_WEIGHTS_AUDIT,
+  GPURasterWindow:
+    'copy-only: the declared graph copy node has no shader module; its maximum copy plan is audited below',
+  LASPointCloud:
+    'upload-only: addToGraph writes prepared columns directly into caller buffers; las-point-cloud.node.spec.ts checks validation before upload and graph reuse',
   // CORE-115: a copy-only producer has no shader module for the audit to check.
   GPUSnapshotTap:
     'copy-only: one copy-source node and no shader module; gpu-snapshot-tap.node.spec.ts checks its fields, dependency and view validation'
@@ -303,6 +311,49 @@ describe('kernel audit sources', () => {
 });
 
 describe('kernel audit coverage', () => {
+  it('audits the raster window copy node at the maximum band count', () => {
+    const device = createNullWebGPUDevice();
+    try {
+      const graph = new GPUCommandGraph(device);
+      const bandCount = 256;
+      const usage = Buffer.STORAGE | Buffer.COPY_DST;
+      const bands = Array.from({length: bandCount}, (_, index) => ({
+        values: createTransientView(graph, `values-${index}`, 'uint32', 1, usage),
+        validity: createTransientView(graph, `validity-${index}`, 'uint32', 1, usage)
+      }));
+      const complete = createTransientView(graph, 'complete', 'uint32', 1, usage);
+      const contributor = new GPURasterWindow({
+        raster: {
+          dtype: 'uint8',
+          interleaved: false,
+          width: 1,
+          height: 1,
+          bandCount,
+          data: new Uint8Array(bandCount),
+          transform: [1, 0, 0, 0, -1, 0]
+        },
+        output: {bands, status: {complete}}
+      });
+      const nodes = contributor.getCommandNodes(graph);
+      expect(nodes.map(node => node.type)).toEqual(['copy']);
+      expect(nodes[0].workload).toEqual({
+        operation: 'GPURasterWindow',
+        commandCount: 513,
+        readByteLength: 2052,
+        writeByteLength: 2052
+      });
+      expect(nodes[0].resources).toEqual([
+        ...bands.flatMap(({values, validity}) => [
+          {buffer: values, usage: 'copy-destination'},
+          {buffer: validity, usage: 'copy-destination'}
+        ]),
+        {buffer: complete, usage: 'copy-destination'}
+      ]);
+    } finally {
+      device.destroy();
+    }
+  });
+
   it('registers every splat case file under its area and covers the public splat contributors', () => {
     const modules = import.meta.glob<Record<string, readonly KernelAuditCase[]>>(
       './kernel-audit/cases-splat-*.ts',
@@ -372,6 +423,8 @@ describe('kernel audit coverage', () => {
     const coreHelpers: Record<string, string> = {
       GPUParameterBuffer: 'owns parameter storage; does not produce command nodes',
       GPUContributorOperation: 'operation lowering adapter; not a command-node contributor',
+      GPUIndexedMesh: 'validates and borrows packed mesh views and their status',
+      GPURepresentationHandoff: 'validates and borrows views in a declared coordinate frame',
       GPUPoseLeastSquaresOperation: 'named graph adapter for the audited GPUPoseLeastSquares',
       GPUEnsembleCMAESBatchOperation: 'named graph adapter for the audited GPUEnsembleCMAESBatch'
     };
@@ -413,8 +466,8 @@ describe('kernel audit coverage', () => {
       'GPUNeuralMatMul',
       'GPUNeuralResidualLayerNorm',
       'GPUNeuralRotaryEmbedding',
-      'GPUPoseLeastSquares',
       'GPUParticleFilterLocalization',
+      'GPUPoseLeastSquares',
       'GPUScenarioEnsemble'
     ]);
   });

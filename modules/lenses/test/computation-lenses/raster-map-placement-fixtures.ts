@@ -60,14 +60,8 @@ export const RASTER_PLACEMENT_FIXTURES: readonly RasterPlacementFixture[] = [
     // and take the containing source pixel, or byte zero outside the quadrilateral.
     positions: [0.25, 0.25, 7 / 12, 0.375, 5 / 12, 0.625, 0.75, 0.75],
     bytes: [
-      0, 0, 0, 0, 0, 0,
-      0, 0, 85, 0, 0, 0,
-      0, 0, 85, 85, 0, 0,
-      0, 170, 0, 85, 0, 0,
-      0, 170, 170, 255, 85, 0,
-      0, 0, 170, 255, 255, 0,
-      0, 0, 0, 170, 255, 0,
-      0, 0, 0, 0, 0, 255
+      0, 0, 0, 0, 0, 0, 0, 0, 85, 0, 0, 0, 0, 0, 85, 85, 0, 0, 0, 170, 0, 85, 0, 0, 0, 170, 170,
+      255, 85, 0, 0, 0, 170, 255, 255, 0, 0, 0, 0, 170, 255, 0, 0, 0, 0, 0, 0, 255
     ],
     aspectRatio: 6 / 8,
     previewShape: [6, 8]
@@ -105,16 +99,18 @@ export function makeRasterFixtureRecord(
       snapshots: [
         ...snapshots,
         ...(centres.length
-          ? [{
-              id: 'pixel-centres',
-              name: 'pixel centres',
-              role: 'input',
-              graph: 'graph',
-              elementType: 'f32',
-              components: 2,
-              values: centres,
-              geometry: {kind: 'points', coordinateModel: 'projected'}
-            }]
+          ? [
+              {
+                id: 'pixel-centres',
+                name: 'pixel centres',
+                role: 'input',
+                graph: 'graph',
+                elementType: 'f32',
+                components: 2,
+                values: centres,
+                geometry: {kind: 'points', coordinateModel: 'projected'}
+              }
+            ]
           : [])
       ]
     }

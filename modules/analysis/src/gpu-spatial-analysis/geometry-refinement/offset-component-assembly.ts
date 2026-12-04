@@ -314,7 +314,6 @@ if(follows(used,index)) {incoming[incomingOffset+index]=incoming[incomingOffset+
       id: `${id}-update-workgroup-traversal`,
       operation: 'GPUOffsetCurveComponents',
       invocationCount: 1,
-      workgroupSize: 1,
       bindings: [binding('control', control), traversalGate.binding],
       body: `if(control[controlOffset+11u]==0u || ${traversalFinished}) {${traversalGate.disarmWGSL}return;}
 ${traversalGate.armWGSL}`

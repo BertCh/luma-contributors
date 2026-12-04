@@ -25,6 +25,14 @@ import {
 import {validateDisjointWritableViews} from '../../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateSinglePackedView} from '../../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPURasterOpticalFlowComponents} from '../gpu-raster-optical-flow';
+import type {
+  GPURasterMaskWarpAssociation,
+  GPURasterMaskWarpAssociationOutput
+} from '../mask-association/index';
+import {
+  captureRasterMaskAssociation,
+  RASTER_MASK_ASSOCIATION_NODE_COUNT
+} from '../mask-association/raster-mask-association-parameters';
 import {
   createRasterMaskWarpNodes,
   getRasterMaskWarpReductionLevelCount
@@ -47,6 +55,8 @@ export type GPURasterMaskWarpOutput<Format extends RasterMaskWarpFormat = Raster
   coverage: GraphDataView<'uint32'>;
   /** `complete` certifies full target coverage. `unresolvedCount` counts invalid target pixels. */
   status?: GPUCompletenessStatusPort & Pick<GPUUncertaintyStatusPort, 'unresolvedCount'>;
+  /** Optional fixed-capacity, bidirectional instance correspondence on jointly observed pixels. */
+  association?: GPURasterMaskWarpAssociationOutput;
 };
 
 export type GPURasterMaskWarpProps<Format extends RasterMaskWarpFormat = RasterMaskWarpFormat> = {
@@ -66,6 +76,8 @@ export type GPURasterMaskWarpProps<Format extends RasterMaskWarpFormat = RasterM
   flowComplete?: GraphDataView<'uint32'>;
   /** Nearest uses half ties toward increasing index. Bilinear needs every positive-weight tap. */
   sampling: RasterMaskWarpSampling;
+  /** Optional current-frame association for uint32 input. Requires `output.association`. */
+  association?: GPURasterMaskWarpAssociation;
   output: GPURasterMaskWarpOutput<Format>;
 };
 
@@ -76,9 +88,11 @@ export type GPURasterMaskWarpProps<Format extends RasterMaskWarpFormat = RasterM
  * Visible destinations without usable samples are uncovered; visibility zero takes precedence and
  * marks occlusion. Probability inputs must be finite and in [0, 1].
  * Devices may treat subnormal float32 flow components as zero.
+ * Optional instance association selects only unique reciprocal maxima of exact intersection over
+ * union on jointly observed target pixels. Observed background contributes to instance areas.
  *
- * Compile-time: grid dimensions, sampling convention, format and view topology.
- * Per-frame: contents of the previous band, flow, visibility, validity and certificates.
+ * Compile-time: grid dimensions, sampling convention, format, instance capacities and view topology.
+ * Per-frame: contents of both bands, ID tables, flow, visibility, validity and certificates.
  */
 export class GPURasterMaskWarp implements GPUCommandNodeProducer {
   readonly id: string;
@@ -116,6 +130,7 @@ function resolveRasterMaskWarpProps(props: GPURasterMaskWarpProps) {
     'inputComplete',
     'flowComplete',
     'sampling',
+    'association',
     'output'
   ]);
   const id = fields.id ?? RASTER_MASK_WARP_ID;
@@ -174,7 +189,8 @@ function resolveRasterMaskWarpProps(props: GPURasterMaskWarpProps) {
     'values',
     'validity',
     'coverage',
-    'status'
+    'status',
+    'association'
   ]);
   const status = outputFields.status;
   validateRequirement(
@@ -183,7 +199,9 @@ function resolveRasterMaskWarpProps(props: GPURasterMaskWarpProps) {
     'output.status must map complete and unresolvedCount to views'
   );
   const output = {
-    ...outputFields,
+    values: outputFields.values,
+    validity: outputFields.validity,
+    coverage: outputFields.coverage,
     status: status && captureWritableStatusFields(id, status, RASTER_MASK_WARP_STATUS_FIELDS)
   };
   checkView(id, 'output.values', output.values, format, pixelCount);
@@ -193,27 +211,45 @@ function resolveRasterMaskWarpProps(props: GPURasterMaskWarpProps) {
     const view = output.status?.[name];
     if (view !== undefined) checkView(id, `output.status.${name}`, view, 'uint32', 1);
   }
+  const association = resolveRasterMaskAssociation(
+    id,
+    format,
+    pixelCount,
+    fields.association,
+    outputFields.association
+  );
   const namedInputs = {
     'input.storage.values': inputValues,
     'flow.u': flow.u,
     'flow.v': flow.v,
     visibility,
-    ...optionalInputs
+    ...optionalInputs,
+    ...association?.namedInputs
   };
-  const namedOutputs = {
+  const namedWarpOutputs = {
     'output.values': output.values,
     'output.validity': output.validity,
     'output.coverage': output.coverage,
     'output.status.complete': output.status?.complete,
     'output.status.unresolvedCount': output.status?.unresolvedCount
   };
-  validateDisjointWritableViews(id, namedOutputs);
+  const namedOutputs = {...namedWarpOutputs, ...association?.namedOutputs};
+  validateDisjointWritableViews(id, namedWarpOutputs);
+  if (association) {
+    // The two association publications and the scalar status each bind different output groups.
+    validateDisjointWritableViews(id, namedOutputs, {separateDispatches: true});
+    for (const group of Object.values(association.writableGroups)) {
+      validateDisjointWritableViews(id, group, {strictAlignedBindings: true});
+    }
+  }
   validateGraphOutputsDisjointFromInputs(id, namedOutputs, namedInputs);
 
   const hasStatus = Boolean(output.status?.complete || output.status?.unresolvedCount);
   // Classify visibility, warp, and optionally sum validity and publish the requested scalars.
   const estimatedCommandNodeCount =
-    2 + (hasStatus ? getRasterMaskWarpReductionLevelCount(pixelCount) + 2 : 0);
+    2 +
+    (hasStatus ? getRasterMaskWarpReductionLevelCount(pixelCount) + 2 : 0) +
+    (association ? RASTER_MASK_ASSOCIATION_NODE_COUNT : 0);
   validateCommandNodeBudget(id, estimatedCommandNodeCount);
   return {
     id,
@@ -230,9 +266,119 @@ function resolveRasterMaskWarpProps(props: GPURasterMaskWarpProps) {
     inputComplete,
     flowComplete,
     output,
+    association,
     namedInputs,
     namedOutputs,
     estimatedCommandNodeCount
+  };
+}
+
+function resolveRasterMaskAssociation(
+  id: string,
+  format: RasterMaskWarpFormat,
+  pixelCount: number,
+  inputs: GPURasterMaskWarpAssociation | undefined,
+  output: GPURasterMaskWarpAssociationOutput | undefined
+) {
+  const association = captureRasterMaskAssociation(id, format, inputs, output, 'views');
+  if (!association) return undefined;
+  const {previousInstanceCapacity, currentInstanceCapacity} = association;
+  const {
+    format: currentFormat,
+    storage,
+    validity,
+    noDataValue,
+    scale,
+    offset
+  } = captureConstructionFields(association.currentInstances, [
+    'format',
+    'storage',
+    'validity',
+    'noDataValue',
+    'scale',
+    'offset'
+  ]);
+  validateRequirement(
+    id,
+    currentFormat === 'uint32' && storage?.kind === 'buffer',
+    'association.currentInstances must use uint32 buffer storage'
+  );
+  validateRequirement(
+    id,
+    noDataValue === undefined || noDataValue === 0xffffffff,
+    'association.currentInstances.noDataValue must be undefined or 0xffffffff'
+  );
+  validateRequirement(
+    id,
+    (scale === undefined || scale === 1) && (offset === undefined || offset === 0),
+    'association.currentInstances.scale and offset must be identity (1 and 0)'
+  );
+  const currentValues = storage.values;
+  const namedInputs = {
+    'association.previousInstanceIds': association.previousInstanceIds,
+    'association.currentInstanceIds': association.currentInstanceIds,
+    'association.currentInstances.storage.values': currentValues,
+    'association.currentInstances.validity': validity,
+    'association.currentComplete': association.currentComplete
+  };
+  checkView(
+    id,
+    'association.previousInstanceIds',
+    association.previousInstanceIds,
+    'uint32',
+    previousInstanceCapacity
+  );
+  checkView(
+    id,
+    'association.currentInstanceIds',
+    association.currentInstanceIds,
+    'uint32',
+    currentInstanceCapacity
+  );
+  checkView(id, 'association.currentInstances.storage.values', currentValues, 'uint32', pixelCount);
+  if (validity !== undefined) {
+    checkView(id, 'association.currentInstances.validity', validity, 'uint32', pixelCount);
+  }
+  if (association.currentComplete !== undefined) {
+    checkView(id, 'association.currentComplete', association.currentComplete, 'uint32', 1);
+  }
+  const writableGroups: Record<'previous' | 'current' | 'status', Record<string, GraphDataView>> = {
+    previous: {},
+    current: {},
+    status: {}
+  };
+  for (const side of ['previous', 'current'] as const) {
+    const length = side === 'previous' ? previousInstanceCapacity : currentInstanceCapacity;
+    const rows = association.output[side];
+    for (const name of [
+      'matchedInstanceIds',
+      'intersectionOverUnion',
+      'associationStatus'
+    ] as const) {
+      const path = `output.association.${side}.${name}`;
+      const view = rows[name];
+      checkView(id, path, view, name === 'intersectionOverUnion' ? 'float32' : 'uint32', length);
+      writableGroups[side][path] = view;
+    }
+  }
+  for (const name of ['complete', 'invalidCount'] as const) {
+    const path = `output.association.status.${name}`;
+    const view = association.output.status[name];
+    checkView(id, path, view, 'uint32', 1);
+    writableGroups.status[path] = view;
+  }
+  return {
+    previousInstanceCapacity,
+    currentInstanceCapacity,
+    previousInstanceIds: association.previousInstanceIds,
+    currentInstanceIds: association.currentInstanceIds,
+    currentValues,
+    currentValidity: validity,
+    currentComplete: association.currentComplete,
+    output: association.output,
+    namedInputs,
+    namedOutputs: {...writableGroups.previous, ...writableGroups.current, ...writableGroups.status},
+    writableGroups
   };
 }
 

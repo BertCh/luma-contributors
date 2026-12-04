@@ -765,7 +765,9 @@ export class WorkflowRunner {
               return (
                 task.selected.has(stepId) &&
                 key !== null &&
-                (Boolean(options.force) || this.invalidatedSteps.has(stepId) || !this.cache.has(key))
+                (Boolean(options.force) ||
+                  this.invalidatedSteps.has(stepId) ||
+                  !this.cache.has(key))
               );
             })
           : undefined;
@@ -854,7 +856,11 @@ export class WorkflowRunner {
               const input = entry.inputs.find(
                 candidate => candidate.port === RESIDENT_SURFACE_INPUT
               )!;
-              context[WORKFLOW_CATALOG_GPU_EXECUTOR] = async (gpuContext, collections, parameters) => {
+              context[WORKFLOW_CATALOG_GPU_EXECUTOR] = async (
+                gpuContext,
+                collections,
+                parameters
+              ) => {
                 try {
                   return await incomingSurface.runConsumer(
                     gpuContext,

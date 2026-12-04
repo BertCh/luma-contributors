@@ -55,12 +55,14 @@ async function checkJoin<Time extends number | bigint>(
   const buffers: Buffer[] = [];
   const leftCount = left.timestamps.length;
   const firstTolerance = frames[0].tolerance;
-  const floatParameters = typeof firstTolerance === 'number'
-    ? new GPUParameterBuffer(device, {id: 'duration', format: 'float32', length: 1})
-    : undefined;
-  const wordParameters = typeof firstTolerance === 'bigint'
-    ? new GPUParameterBuffer(device, {id: 'duration', format: 'uint32', length: 2})
-    : undefined;
+  const floatParameters =
+    typeof firstTolerance === 'number'
+      ? new GPUParameterBuffer(device, {id: 'duration', format: 'float32', length: 1})
+      : undefined;
+  const wordParameters =
+    typeof firstTolerance === 'bigint'
+      ? new GPUParameterBuffer(device, {id: 'duration', format: 'uint32', length: 2})
+      : undefined;
 
   function upload<Format extends 'float32' | 'uint32' | 'uint32x2'>(
     id: string,
@@ -70,14 +72,18 @@ async function checkJoin<Time extends number | bigint>(
   ) {
     const leadingWords = length === 0 ? 1 : 3;
     const paddingWords = length === 0 ? leadingWords : leadingWords + 2;
-    const padded = values instanceof Float32Array
-      ? new Float32Array(values.length + paddingWords)
-      : new Uint32Array(values.length + paddingWords);
+    const padded =
+      values instanceof Float32Array
+        ? new Float32Array(values.length + paddingWords)
+        : new Uint32Array(values.length + paddingWords);
     padded.fill(GUARD);
     padded.set(values, leadingWords);
     const buffer = createInputBuffer(device, padded);
     buffers.push(buffer);
-    const handle = graph.importBuffer({id, byteLength: buffer.byteLength, usage: buffer.usage}, buffer);
+    const handle = graph.importBuffer(
+      {id, byteLength: buffer.byteLength, usage: buffer.usage},
+      buffer
+    );
     return {
       buffer,
       view: graph.createDataView(handle, {
@@ -89,9 +95,10 @@ async function checkJoin<Time extends number | bigint>(
   }
 
   function uploadSide(name: string, side: AsOfJoinSide<Time>) {
-    const times = format === 'float32'
-      ? Float32Array.from(side.timestamps, Number)
-      : getInt64TimeWords(BigInt64Array.from(side.timestamps, value => BigInt(value)));
+    const times =
+      format === 'float32'
+        ? Float32Array.from(side.timestamps, Number)
+        : getInt64TimeWords(BigInt64Array.from(side.timestamps, value => BigInt(value)));
     const length = side.timestamps.length;
     return {
       timestamps: upload(`${name}-times`, times, format, length).view,
@@ -129,34 +136,40 @@ async function checkJoin<Time extends number | bigint>(
     const rightRows = allocateOutput('right-rows', leftCount, 1);
     const validity = allocateOutput('validity', leftCount, 1);
     const leftIds = left.sourceIds ? allocateOutput('left-source-output', leftCount, 1) : undefined;
-    const rightIds = right.sourceIds ? allocateOutput('right-source-output', leftCount, 1) : undefined;
+    const rightIds = right.sourceIds
+      ? allocateOutput('right-source-output', leftCount, 1)
+      : undefined;
     const count = allocateOutput('count', 1, 0);
-    graph.add(new GPUAsOfJoin({
-      leftTimestamps: leftInput.timestamps,
-      rightTimestamps: rightInput.timestamps,
-      leftGroupIds: leftInput.groupIds,
-      rightGroupIds: rightInput.groupIds,
-      leftSourceIds: leftInput.sourceIds,
-      rightSourceIds: rightInput.sourceIds,
-      leftMask: leftInput.mask?.view,
-      rightMask: rightInput.mask?.view,
-      parameters: floatParameters?.importToGraph(graph) ?? wordParameters?.importToGraph(graph),
-      output: {
-        rightRows: rightRows.view,
-        validity: validity.view,
-        leftIds: leftIds?.view,
-        rightIds: rightIds?.view,
-        status: {count: count.view}
-      }
-    }));
+    graph.add(
+      new GPUAsOfJoin({
+        leftTimestamps: leftInput.timestamps,
+        rightTimestamps: rightInput.timestamps,
+        leftGroupIds: leftInput.groupIds,
+        rightGroupIds: rightInput.groupIds,
+        leftSourceIds: leftInput.sourceIds,
+        rightSourceIds: rightInput.sourceIds,
+        leftMask: leftInput.mask?.view,
+        rightMask: rightInput.mask?.view,
+        parameters: floatParameters?.importToGraph(graph) ?? wordParameters?.importToGraph(graph),
+        output: {
+          rightRows: rightRows.view,
+          validity: validity.view,
+          leftIds: leftIds?.view,
+          rightIds: rightIds?.view,
+          status: {count: count.view}
+        }
+      })
+    );
     compiled = graph.compile();
 
     for (const {tolerance, rightMask} of frames) {
       if (typeof tolerance === 'number') {
         // A caller may bypass the packer. A malformed resident tolerance must clear live matches.
-        floatParameters!.write(Number.isNaN(tolerance)
-          ? new Float32Array([NaN])
-          : getGPUAsOfJoinParameterValues(tolerance));
+        floatParameters!.write(
+          Number.isNaN(tolerance)
+            ? new Float32Array([NaN])
+            : getGPUAsOfJoinParameterValues(tolerance)
+        );
       }
       if (typeof tolerance === 'bigint') {
         wordParameters!.write(getGPUAsOfJoinParameterValues(tolerance));
@@ -167,14 +180,34 @@ async function checkJoin<Time extends number | bigint>(
       }
       submitGraph(device, compiled);
       const expected = mergeAsOf(left, {...right, mask: rightMask ?? right.mask}, tolerance);
-      expect(await readUint32(rightRows.buffer)).toEqual([GUARD, ...expected.rightRows, GUARD, GUARD]);
-      expect(await readUint32(validity.buffer)).toEqual([GUARD, ...expected.validity, GUARD, GUARD]);
+      expect(await readUint32(rightRows.buffer)).toEqual([
+        GUARD,
+        ...expected.rightRows,
+        GUARD,
+        GUARD
+      ]);
+      expect(await readUint32(validity.buffer)).toEqual([
+        GUARD,
+        ...expected.validity,
+        GUARD,
+        GUARD
+      ]);
       expect(await readUint32(count.buffer)).toEqual([GUARD, expected.count, GUARD]);
       if (leftIds) {
-        expect(await readUint32(leftIds.buffer)).toEqual([GUARD, ...expected.leftIds!, GUARD, GUARD]);
+        expect(await readUint32(leftIds.buffer)).toEqual([
+          GUARD,
+          ...expected.leftIds!,
+          GUARD,
+          GUARD
+        ]);
       }
       if (rightIds) {
-        expect(await readUint32(rightIds.buffer)).toEqual([GUARD, ...expected.rightIds!, GUARD, GUARD]);
+        expect(await readUint32(rightIds.buffer)).toEqual([
+          GUARD,
+          ...expected.rightIds!,
+          GUARD,
+          GUARD
+        ]);
       }
     }
   } finally {
@@ -219,7 +252,14 @@ it('compares packed scalar tolerances at exact boundaries without rounding the g
     {
       tolerance: MINIMUM_FLOAT_TICK,
       matches: [
-        MISSING_ROW, MISSING_ROW, MISSING_ROW, MISSING_ROW, 5, MISSING_ROW, MISSING_ROW, MISSING_ROW
+        MISSING_ROW,
+        MISSING_ROW,
+        MISSING_ROW,
+        MISSING_ROW,
+        5,
+        MISSING_ROW,
+        MISSING_ROW,
+        MISSING_ROW
       ]
     }
   ];
@@ -290,9 +330,15 @@ it('keeps duplicate ties stable across radix sort workgroups', async () => {
 it('publishes results when either empty input ends at its buffer boundary', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  await checkJoin(device, 'uint32x2', {timestamps: [0n], sourceIds: [98]}, {
-    timestamps: [], sourceIds: []
-  });
+  await checkJoin(
+    device,
+    'uint32x2',
+    {timestamps: [0n], sourceIds: [98]},
+    {
+      timestamps: [],
+      sourceIds: []
+    }
+  );
   await checkJoin(device, 'float32', {timestamps: [12]}, {timestamps: []});
   await checkJoin(device, 'float32', {timestamps: [], sourceIds: []}, {timestamps: [0]});
 });
@@ -312,15 +358,17 @@ it('encodes and writes disjoint output slices of one imported handle', async () 
     expected[0] = 0;
     expected[64] = 1;
     const {buffer: handle} = importGraphBuffer(graph, 'shared-output', shared, 'uint32');
-    graph.add(new GPUAsOfJoin({
-      leftTimestamps: importGraphBuffer(graph, 'left', left, 'float32'),
-      rightTimestamps: importGraphBuffer(graph, 'right', right, 'float32'),
-      output: {
-        rightRows: graph.createDataView(handle, {format: 'uint32', length: 1}),
-        validity: graph.createDataView(handle, {format: 'uint32', length: 1, byteOffset: 256}),
-        status: {count: importGraphBuffer(graph, 'count', count, 'uint32')}
-      }
-    }));
+    graph.add(
+      new GPUAsOfJoin({
+        leftTimestamps: importGraphBuffer(graph, 'left', left, 'float32'),
+        rightTimestamps: importGraphBuffer(graph, 'right', right, 'float32'),
+        output: {
+          rightRows: graph.createDataView(handle, {format: 'uint32', length: 1}),
+          validity: graph.createDataView(handle, {format: 'uint32', length: 1, byteOffset: 256}),
+          status: {count: importGraphBuffer(graph, 'count', count, 'uint32')}
+        }
+      })
+    );
     compiled = graph.compile();
     submitGraph(device, compiled);
     expect(await readUint32(shared)).toEqual(Array.from(expected));

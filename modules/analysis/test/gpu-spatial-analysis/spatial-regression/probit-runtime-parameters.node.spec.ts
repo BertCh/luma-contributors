@@ -27,8 +27,11 @@ import {
 import {constructRegressionOperationContributor} from './regression-operation-test-utils';
 
 function createProps(graph: GPUCommandGraph): GPUProbitRegressionProps {
-  const view = <Format extends 'float32' | 'uint32'>(name: string, format: Format, length: number) =>
-    createTransientView(graph, name, format, length);
+  const view = <Format extends 'float32' | 'uint32'>(
+    name: string,
+    format: Format,
+    length: number
+  ) => createTransientView(graph, name, format, length);
   return {
     predictors: view('predictors', 'float32', 50),
     predictorCount: 1,
@@ -195,7 +198,9 @@ it('captures the named parameter port and requires one float32 row in both opera
     response: vector('float32', response)
   };
   await expect(async () =>
-    cpuOperation.execute({inputs: {...inputs, parameters: vector('float32', Float32Array.of(0, 0))}})
+    cpuOperation.execute({
+      inputs: {...inputs, parameters: vector('float32', Float32Array.of(0, 0))}
+    })
   ).rejects.toThrow('named-probit-runtime parameters must have 1 rows');
   await expect(async () =>
     cpuOperation.execute({inputs: {...inputs, parameters: vector('uint32', Uint32Array.of(0))}})

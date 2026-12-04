@@ -37,9 +37,21 @@ test('the default GPU path agrees with the CPU twin and keeps the invalid middle
   const cpuColumns = cpu.tables[0].columns;
   expect(gpu.tables[0].columnTypes).toEqual(cpu.tables[0].columnTypes);
   expect(gpuColumns['source_id']).toEqual([
-    'multipoint', 'multipoint', 'multipoint', '19', 'corner-tie', 'parallel'
+    'multipoint',
+    'multipoint',
+    'multipoint',
+    '19',
+    'corner-tie',
+    'parallel'
   ]);
-  expect(gpuColumns['edge_source_id']).toEqual(['z-bend', null, 'z-bend', null, 'z-bend', 'a-parallel']);
+  expect(gpuColumns['edge_source_id']).toEqual([
+    'z-bend',
+    null,
+    'z-bend',
+    null,
+    'z-bend',
+    'a-parallel'
+  ]);
   for (const column of [
     'point_index',
     'source_index',
@@ -99,17 +111,23 @@ test('the GPU snap kernel writes the raw missing-edge, fraction and distance wor
     const edges = session.output('edges', 'uint32', 2);
     const fractions = session.output('fractions', 'float32', 2);
     const distances = session.output('distances', 'float32', 2);
-    session.graph.add(new GPUNetworkSnapping({
-      positions: session.input('points', Float32Array.of(3, 2, 3, -3), 'float32x2'),
-      topology: {
-        offsets: session.input('offsets', Uint32Array.of(0, 1, 1), 'uint32'),
-        neighbors: session.input('neighbors', Uint32Array.of(1), 'uint32'),
-        weights: session.input('weights', Float32Array.of(8), 'float32'),
-        nodePositions: session.input('nodes', Float32Array.of(0, 0, 8, 0), 'float32x2')
-      },
-      maximumSnapDistance: session.input('limit', Float32Array.of(2), 'float32'),
-      output: {snappedEdges: edges.view, snapFractions: fractions.view, snapDistances: distances.view}
-    }));
+    session.graph.add(
+      new GPUNetworkSnapping({
+        positions: session.input('points', Float32Array.of(3, 2, 3, -3), 'float32x2'),
+        topology: {
+          offsets: session.input('offsets', Uint32Array.of(0, 1, 1), 'uint32'),
+          neighbors: session.input('neighbors', Uint32Array.of(1), 'uint32'),
+          weights: session.input('weights', Float32Array.of(8), 'float32'),
+          nodePositions: session.input('nodes', Float32Array.of(0, 0, 8, 0), 'float32x2')
+        },
+        maximumSnapDistance: session.input('limit', Float32Array.of(2), 'float32'),
+        output: {
+          snappedEdges: edges.view,
+          snapFractions: fractions.view,
+          snapDistances: distances.view
+        }
+      })
+    );
     session.run();
     return {
       edges: await session.readUint32(edges),
@@ -169,8 +187,26 @@ test('CPU and GPU select the closer road when float32 packing creates an interio
   const lines: CatalogFeatureCollection = {
     type: 'FeatureCollection',
     features: [
-      {id: 'lower-road', geometry: {type: 'LineString', coordinates: [[0, 500000], [100, 500000]]}},
-      {id: 'upper-road', geometry: {type: 'LineString', coordinates: [[0, 500020], [100, 500020]]}}
+      {
+        id: 'lower-road',
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [0, 500000],
+            [100, 500000]
+          ]
+        }
+      },
+      {
+        id: 'upper-road',
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [0, 500020],
+            [100, 500020]
+          ]
+        }
+      }
     ]
   };
   const points: CatalogFeatureCollection = {

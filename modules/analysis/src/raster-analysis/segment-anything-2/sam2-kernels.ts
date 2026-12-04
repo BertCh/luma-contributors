@@ -22,7 +22,7 @@ export function convolveSAM2Image(
   name: string,
   image: MobileSAMImage,
   channels: number,
-  kernelSide: 1 | 2 | 7,
+  kernelSide: 1 | 2 | 4 | 7,
   stride: 1 | 2 | 4 = 1,
   padding: 0 | 3 = 0
 ): MobileSAMImage {

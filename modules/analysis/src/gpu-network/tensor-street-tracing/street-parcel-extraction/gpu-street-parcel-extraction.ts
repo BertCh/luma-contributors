@@ -44,12 +44,25 @@ import {
   STREET_PARCEL_MAXIMUM_POSITION_COUNT,
   STREET_PARCEL_STATUS_FIELDS
 } from './street-parcel-parameters';
+import {
+  getStreetParcelSubdivisionOutputViews,
+  GPUStreetParcelSubdivision,
+  validateStreetParcelSubdivisionGraph,
+  type GPUStreetParcelSubdivisionOptions
+} from './street-parcel-subdivision/gpu-street-parcel-subdivision';
+import {getStreetParcelSubdivisionNodes} from './street-parcel-subdivision/street-parcel-subdivision-nodes';
 
 /** All words are written on every execution. */
 export type GPUStreetParcelExtractionStatus = Required<
   Pick<
     GPUBoundedResultStatusPort,
-    'count' | 'requiredCount' | 'overflow' | 'candidateOverflow' | 'invalidCount' | 'unresolvedCount' | 'complete'
+    | 'count'
+    | 'requiredCount'
+    | 'overflow'
+    | 'candidateOverflow'
+    | 'invalidCount'
+    | 'unresolvedCount'
+    | 'complete'
   >
 > & {
   /** 1 if tracing or noding reported loss. No parcels are certified on that submission. */
@@ -100,6 +113,8 @@ export type GPUStreetParcelExtractionProps = {
   /** The same native or local planar coordinate context used by tracing. */
   spatialContext?: GPUSpatialContext;
   output: GPUStreetParcelExtractionOutput;
+  /** Optional single-line cut stage with separate caller-owned child geometry and status. */
+  subdivision?: GPUStreetParcelSubdivisionOptions;
 };
 
 /**
@@ -111,20 +126,28 @@ export type GPUStreetParcelExtractionProps = {
  * The serial leaf queue and per-face split are bounded by 4,096 stored polyline vertices.
  * Each nonzero coordinate magnitude must be in [2^-40, float32(10^12)].
  *
- * Per-frame: live counts, loss flags, edge endpoints, node positions and polyline geometry.
- * Compile-time: planar context, view shapes and presence of optional network status views.
+ * Per-frame: live counts, loss flags, edge endpoints, node positions, polyline geometry and
+ * the optional subdivision line.
+ * Compile-time: planar context, view shapes and presence of optional network status views or subdivision.
  * A diagnosed malformed or incomplete network or unresolved face walk publishes no parcels.
  */
 export class GPUStreetParcelExtraction implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: Readonly<GPUStreetParcelExtractionProps>;
   readonly spatialContext: GPUSpatialContext;
-  readonly estimatedCommandNodeCount = STREET_PARCEL_COMMAND_NODE_ALLOWANCE;
+  readonly estimatedCommandNodeCount: number;
   private readonly views: Readonly<Record<string, GraphDataView | undefined>>;
   private readonly boundViews: Readonly<Record<string, GraphDataView | undefined>>;
+  private readonly subdivision?: GPUStreetParcelSubdivision;
 
   constructor(input: GPUStreetParcelExtractionProps) {
-    const captured = captureConstructionFields(input, ['id', 'network', 'spatialContext', 'output']);
+    const captured = captureConstructionFields(input, [
+      'id',
+      'network',
+      'spatialContext',
+      'output',
+      'subdivision'
+    ]);
     const id = captured.id ?? STREET_PARCEL_ID;
     this.id = id;
     this.spatialContext = resolveGPUSpatialContext(
@@ -132,7 +155,6 @@ export class GPUStreetParcelExtraction implements GPUCommandNodeProducer {
       captured.spatialContext && snapshotConstructionSpatialContext(captured.spatialContext),
       GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT
     );
-    validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
 
     validateRequirement(id, Boolean(captured.network), 'network is required');
     validateRequirement(id, Boolean(captured.output), 'output is required');
@@ -210,27 +232,66 @@ export class GPUStreetParcelExtraction implements GPUCommandNodeProducer {
     const halfEdgeCapacity = 2 * positionCapacity;
     const parcelCapacity = output.sourceFeatureRows.length;
     validateCapacity(
-      id, 'network.pieces.geometry.positions length', positionCapacity, 1,
+      id,
+      'network.pieces.geometry.positions length',
+      positionCapacity,
+      1,
       STREET_PARCEL_MAXIMUM_POSITION_COUNT
     );
     validateCapacity(
-      id, 'network.edges.fromNodes length', edgeCapacity, 1, STREET_PARCEL_MAXIMUM_POSITION_COUNT
+      id,
+      'network.edges.fromNodes length',
+      edgeCapacity,
+      1,
+      STREET_PARCEL_MAXIMUM_POSITION_COUNT
     );
     validateViewLength(id, 'network.edges.toNodes', network.edges.toNodes, edgeCapacity);
     validateViewLength(
-      id, 'network.pieces.geometry.lineOffsets', network.pieces.geometry.lineOffsets,
+      id,
+      'network.pieces.geometry.lineOffsets',
+      network.pieces.geometry.lineOffsets,
       edgeCapacity + 1
     );
     validateCapacity(
-      id, 'network.nodes.positions length', network.nodes.positions.length, 1,
+      id,
+      'network.nodes.positions length',
+      network.nodes.positions.length,
+      1,
       STREET_PARCEL_MAXIMUM_NODE_COUNT
     );
     validateCapacity(id, 'output.sourceFeatureRows length', parcelCapacity, 1, halfEdgeCapacity);
-    validateViewLength(id, 'output.geometry.featureOffsets', geometry.featureOffsets, parcelCapacity + 1);
-    validateViewLength(id, 'output.geometry.polygonOffsets', geometry.polygonOffsets, parcelCapacity + 1);
-    validateCapacity(id, 'output.geometry.ringOffsets length', geometry.ringOffsets.length, 2, halfEdgeCapacity + 1);
-    validateCapacity(id, 'output.geometry.positions length', geometry.positions.length, 1, halfEdgeCapacity);
-    validateViewLength(id, 'output.boundaryHalfEdges', output.boundaryHalfEdges, geometry.positions.length);
+    validateViewLength(
+      id,
+      'output.geometry.featureOffsets',
+      geometry.featureOffsets,
+      parcelCapacity + 1
+    );
+    validateViewLength(
+      id,
+      'output.geometry.polygonOffsets',
+      geometry.polygonOffsets,
+      parcelCapacity + 1
+    );
+    validateCapacity(
+      id,
+      'output.geometry.ringOffsets length',
+      geometry.ringOffsets.length,
+      2,
+      halfEdgeCapacity + 1
+    );
+    validateCapacity(
+      id,
+      'output.geometry.positions length',
+      geometry.positions.length,
+      1,
+      halfEdgeCapacity
+    );
+    validateViewLength(
+      id,
+      'output.boundaryHalfEdges',
+      output.boundaryHalfEdges,
+      geometry.positions.length
+    );
 
     const boundInputs = {...readViews, ...statusInputs, ...optionalStatusInputs};
     const protectedInputs = {
@@ -251,7 +312,41 @@ export class GPUStreetParcelExtraction implements GPUCommandNodeProducer {
     validateDisjointWritableViews(id, destinations);
     this.views = {...protectedInputs, ...destinations};
     this.boundViews = {...boundInputs, ...destinations};
-    this.props = Object.freeze({...captured, network, spatialContext: this.spatialContext, output});
+    let subdivision: GPUStreetParcelSubdivisionOptions | undefined;
+    if (captured.subdivision !== undefined) {
+      validateRequirement(
+        id,
+        Boolean(captured.subdivision),
+        'subdivision must be a parameter and output port'
+      );
+      const options = captureConstructionFields(captured.subdivision, ['parameters', 'output']);
+      const subdivisionId = `${id}-subdivision`;
+      this.subdivision = new GPUStreetParcelSubdivision({
+        id: subdivisionId,
+        blocks: output,
+        spatialContext: this.spatialContext,
+        ...options
+      });
+      subdivision = captureConstructionFields(this.subdivision.props, ['parameters', 'output']);
+      validateGraphOutputsDisjointFromInputs(
+        subdivisionId,
+        getStreetParcelSubdivisionOutputViews(subdivision.output),
+        protectedInputs
+      );
+      validateGraphOutputsDisjointFromInputs(subdivisionId, destinations, {
+        'subdivision.parameters': subdivision.parameters
+      });
+    }
+    this.estimatedCommandNodeCount =
+      STREET_PARCEL_COMMAND_NODE_ALLOWANCE + (this.subdivision?.estimatedCommandNodeCount ?? 0);
+    validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
+    this.props = Object.freeze({
+      ...captured,
+      network,
+      spatialContext: this.spatialContext,
+      output,
+      ...(subdivision ? {subdivision} : {})
+    });
   }
 
   getCommandNodes<Parameters>(
@@ -259,7 +354,15 @@ export class GPUStreetParcelExtraction implements GPUCommandNodeProducer {
   ): readonly GPUCommandNode<Parameters>[] {
     validateGraphViewsBelongToGraph(this.id, graph, Object.values(this.views));
     validateGraphChunkBindingRanges(graph, this.id, this.boundViews);
-    return getStreetParcelNodes(graph, this.id, this.props);
+    const subdivision = this.subdivision;
+    // The extraction builder checks its own scratch limit before registering its first view.
+    if (subdivision) {
+      validateStreetParcelSubdivisionGraph(graph, subdivision.id, subdivision.props);
+    }
+    const nodes = getStreetParcelNodes(graph, this.id, this.props);
+    return subdivision
+      ? [...nodes, ...getStreetParcelSubdivisionNodes(graph, subdivision.id, subdivision.props)]
+      : nodes;
   }
 }
 
@@ -267,15 +370,29 @@ function captureNetwork(
   id: string,
   input: GPUStreetParcelExtractionProps['network']
 ): GPUStreetParcelExtractionProps['network'] {
-  const network = captureConstructionFields(input, ['pieces', 'nodes', 'edges', 'topology', 'status']);
+  const network = captureConstructionFields(input, [
+    'pieces',
+    'nodes',
+    'edges',
+    'topology',
+    'status'
+  ]);
   for (const [name, port] of [
-    ['pieces', network.pieces], ['nodes', network.nodes], ['edges', network.edges],
-    ['topology', network.topology], ['status', network.status]
+    ['pieces', network.pieces],
+    ['nodes', network.nodes],
+    ['edges', network.edges],
+    ['topology', network.topology],
+    ['status', network.status]
   ] as const) {
     validateRequirement(id, Boolean(port), `network.${name} is required`);
   }
   const pieces = captureConstructionFields(network.pieces, [
-    'geometry', 'sourceFeatureRows', 'sourceFeatureIds', 'sourcePartRows', 'vertexSourceEdges', 'status'
+    'geometry',
+    'sourceFeatureRows',
+    'sourceFeatureIds',
+    'sourcePartRows',
+    'vertexSourceEdges',
+    'status'
   ]);
   const nodes = captureConstructionFields(network.nodes, ['positions', 'status']);
   validateRequirement(id, Boolean(pieces.geometry), 'network.pieces.geometry is required');
@@ -285,10 +402,19 @@ function captureNetwork(
     pieces: Object.freeze({
       ...pieces,
       geometry: captureConstructionFields(pieces.geometry, [
-        'kind', 'positions', 'lineOffsets', 'featureOffsets'
+        'kind',
+        'positions',
+        'lineOffsets',
+        'featureOffsets'
       ]),
       status: captureConstructionFields(pieces.status, [
-        'count', 'requiredCount', 'overflow', 'candidateOverflow', 'vertexCount', 'requiredVertexCount', 'complete'
+        'count',
+        'requiredCount',
+        'overflow',
+        'candidateOverflow',
+        'vertexCount',
+        'requiredVertexCount',
+        'complete'
       ])
     }),
     nodes: Object.freeze({
@@ -296,7 +422,12 @@ function captureNetwork(
       status: captureConstructionFields(nodes.status, ['count', 'requiredCount'])
     }),
     edges: captureConstructionFields(network.edges, ['fromNodes', 'toNodes', 'lengths']),
-    topology: captureConstructionFields(network.topology, ['offsets', 'neighbors', 'weights', 'edgeIds']),
+    topology: captureConstructionFields(network.topology, [
+      'offsets',
+      'neighbors',
+      'weights',
+      'edgeIds'
+    ]),
     status: captureConstructionFields(network.status, ['overflow', 'uncertainCount'])
   });
 }

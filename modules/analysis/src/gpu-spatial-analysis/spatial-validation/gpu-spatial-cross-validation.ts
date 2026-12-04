@@ -109,6 +109,8 @@ export type GPUSpatialCrossValidationProps = {
  * seeded random assignment of rows. Otherwise a bounded, breadth-first interval refinement
  * tests square side lengths within caller-supplied variogram range bounds. Preserves whole
  * generated blocks and scores eligible partitions by pre-buffer Wasserstein-1 distance.
+ * Optional `design.polygons` publishes occupied squares of the selected range with fold and
+ * first-sample lineage. Random fallback has zero polygons; no selection leaves geometry incomplete.
  * Bounds, spacing, seed and maximum fold size are packed parameters. The iteration budget,
  * view shapes and optional destinations are compile-time.
  * With `mode: 'balanced-blocks'`, up to 16 folds and 16 response strata are supported at up

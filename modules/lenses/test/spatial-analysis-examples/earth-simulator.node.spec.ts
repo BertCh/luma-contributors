@@ -6,7 +6,10 @@ import {getEarthSimulatorDevice} from '../../../../examples/deck/spatial-analysi
 import {getEarthSimulatorDisplay} from '../../../../examples/deck/spatial-analysis-showcase/earth-simulator/earth-simulator-display-fields';
 import {EarthSimulator} from '../../../../examples/deck/spatial-analysis-showcase/earth-simulator/earth-simulator';
 import {createEarthSimulatorInputs} from '../../../../examples/deck/spatial-analysis-showcase/earth-simulator/earth-simulator-inputs';
-import {computeEarthSimulatorReference, makeEarthSimulatorReferenceInput} from './earth-simulator-reference';
+import {
+  computeEarthSimulatorReference,
+  makeEarthSimulatorReferenceInput
+} from './earth-simulator-reference';
 
 it('rejects out-of-range geometry and time controls at construction', () => {
   const input = makeEarthSimulatorReferenceInput();
@@ -22,7 +25,12 @@ it('rejects out-of-range geometry and time controls at construction', () => {
   }
 });
 
-it.each(['elevation', 'depth', 'sediment', 'mass'] as const)('requires one float32 %s value per cell', field => {
+it.each([
+  'elevation',
+  'depth',
+  'sediment',
+  'mass'
+] as const)('requires one float32 %s value per cell', field => {
   const input = makeEarthSimulatorReferenceInput();
   const message = `earth-simulator ${field} must contain exactly 4 packed float32 cells`;
   expect(() => new EarthSimulator({...input, [field]: new Float32Array(3)})).toThrow(message);
@@ -42,7 +50,8 @@ it('splits water and tracer into unequal east and south transfers and conserves 
   expect(result.bedChange[1]).toBeGreaterThan(0.002);
   expect(result.sediment[1]).toBeLessThan(15 / 512);
   expect(result.sediment[3]).toBeGreaterThan(1 / 512);
-  const storedMaterial = result.elevation.reduce((sum, bed) => sum + bed, 0) + result.storedSuspension;
+  const storedMaterial =
+    result.elevation.reduce((sum, bed) => sum + bed, 0) + result.storedSuspension;
   expect(storedMaterial).toBe(result.initialMaterial);
 });
 
@@ -73,7 +82,14 @@ it('binds distinct ledger values to the labels used by the renderer', () => {
       depth: zero,
       depthRemainder: zero,
       validity,
-      massBalance: {initialStorage: 11, rainIn: 12, infiltrationLoss: 13, outflow: 14, stored: 15, residual: 16}
+      massBalance: {
+        initialStorage: 11,
+        rainIn: 12,
+        infiltrationLoss: 13,
+        outflow: 14,
+        stored: 15,
+        residual: 16
+      }
     },
     sediment: {
       elevation: zero,
@@ -87,7 +103,14 @@ it('binds distinct ledger values to the labels used by the renderer', () => {
       mass: zero,
       concentration: zero,
       validity,
-      massBalance: {initialMass: 31, inflow: 32, outflow: 33, reactionLoss: 34, totalMass: 35, residual: 36}
+      massBalance: {
+        initialMass: 31,
+        inflow: 32,
+        outflow: 33,
+        reactionLoss: 34,
+        totalMass: 35,
+        residual: 36
+      }
     },
     status: {complete: 1}
   });
@@ -95,19 +118,36 @@ it('binds distinct ledger values to the labels used by the renderer', () => {
   expect(ledgers).toEqual([
     {
       label: 'Water (m³)',
-      rows: [['Initial storage', 11], ['Rain in', 12], ['Infiltration loss', 13],
-        ['Outflow', 14], ['Accepted storage', 15], ['Residual', 16]]
+      rows: [
+        ['Initial storage', 11],
+        ['Rain in', 12],
+        ['Infiltration loss', 13],
+        ['Outflow', 14],
+        ['Accepted storage', 15],
+        ['Residual', 16]
+      ]
     },
     {
       label: 'Material (m³ equivalent bed)',
-      rows: [['Initial suspension', 21], ['Accepted suspension', 22],
-        ['Initial bed + suspension', 23], ['Accepted bed + suspension', 24],
-        ['Outflow', 25], ['Residual', 26]]
+      rows: [
+        ['Initial suspension', 21],
+        ['Accepted suspension', 22],
+        ['Initial bed + suspension', 23],
+        ['Accepted bed + suspension', 24],
+        ['Outflow', 25],
+        ['Residual', 26]
+      ]
     },
     {
       label: 'Passive tracer (mass units)',
-      rows: [['Initial mass', 31], ['Inflow', 32], ['Outflow', 33],
-        ['Reaction loss', 34], ['Accepted mass', 35], ['Residual', 36]]
+      rows: [
+        ['Initial mass', 31],
+        ['Inflow', 32],
+        ['Outflow', 33],
+        ['Reaction loss', 34],
+        ['Accepted mass', 35],
+        ['Residual', 36]
+      ]
     }
   ]);
 });
@@ -115,7 +155,10 @@ it('binds distinct ledger values to the labels used by the renderer', () => {
 it('reuses a healthy device and acquires a replacement after loss', async () => {
   const first = {isLost: false, destroy: vi.fn()};
   const replacement = {isLost: false, destroy: vi.fn()};
-  const createDevice = vi.fn(async () => first).mockResolvedValueOnce(first).mockResolvedValueOnce(replacement);
+  const createDevice = vi
+    .fn(async () => first)
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(replacement);
 
   const device = await getEarthSimulatorDevice(undefined, createDevice);
   expect(device).toBe(first);

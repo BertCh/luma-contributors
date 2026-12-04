@@ -154,10 +154,10 @@ fn segmentPairIsSafe(first: u32, firstEnd: u32, second: u32, secondEnd: u32) -> 
   }
   let signs = exact.signs;
   if (signs.x * signs.y < 0 && signs.z * signs.w < 0) { return false; }
-  return !(signs.x == 0 && inEdgeBox(secondStartPoint, firstStartPoint, firstEndPoint) ||
-    signs.y == 0 && inEdgeBox(secondEndPoint, firstStartPoint, firstEndPoint) ||
-    signs.z == 0 && inEdgeBox(firstStartPoint, secondStartPoint, secondEndPoint) ||
-    signs.w == 0 && inEdgeBox(firstEndPoint, secondStartPoint, secondEndPoint));
+  return !((signs.x == 0 && inEdgeBox(secondStartPoint, firstStartPoint, firstEndPoint)) ||
+    (signs.y == 0 && inEdgeBox(secondEndPoint, firstStartPoint, firstEndPoint)) ||
+    (signs.z == 0 && inEdgeBox(firstStartPoint, secondStartPoint, secondEndPoint)) ||
+    (signs.w == 0 && inEdgeBox(firstEndPoint, secondStartPoint, secondEndPoint)));
 }
 `;
 

@@ -728,12 +728,17 @@ var<workgroup> localLastTimes: array<atomic<u32>, ${slotCount}>;`,
         ],
         invocationCount: slotCount,
         declarations: ORDERED_KEY_WGSL,
+        // Empty slots retain the missing row sentinel, which must never index values.
         body: `let count = counts[countsOffset + index];
-  let isOccupied = count != 0u;
-  occupied[occupiedOffset + index] = select(0u, 1u, isOccupied);
-  let nan = getNaN();
-  firstOut[firstOutOffset + index] = select(nan, values[valuesOffset + firstRows[firstRowsOffset + index]], isOccupied);
-  lastOut[lastOutOffset + index] = select(nan, values[valuesOffset + lastRows[lastRowsOffset + index]], isOccupied);`
+  if (count == 0u) {
+    occupied[occupiedOffset + index] = 0u;
+    firstOut[firstOutOffset + index] = getNaN();
+    lastOut[lastOutOffset + index] = getNaN();
+    return;
+  }
+  occupied[occupiedOffset + index] = 1u;
+  firstOut[firstOutOffset + index] = values[valuesOffset + firstRows[firstRowsOffset + index]];
+  lastOut[lastOutOffset + index] = values[valuesOffset + lastRows[lastRowsOffset + index]];`
       })
     );
 

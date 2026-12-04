@@ -20,7 +20,7 @@ import {
   validateCommandNodeBudget,
   validateGPUStorageBindingByteLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
+import {GET_NAN_WGSL, IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
 
 /**
  * Scaled nearest comparison shared with the reference scan. Halving before subtraction avoids
@@ -34,6 +34,24 @@ fn isCloserDifference(difference: vec2<f32>, bestDifference: vec2<f32>, isFirst:
  var closer = isFirst;
  if (scale > 0.0) { let exponent = clamp(i32((bitcast<u32>(scale) >> 23u) & 255u) - 127, -120, 120); let normalizer = bitcast<f32>(u32(127 - exponent) << 23u); let normalized = difference * normalizer; let bestNormalized = bestDifference * normalizer; closer = closer || dot(normalized, normalized) < dot(bestNormalized, bestNormalized); }
  return closer;
+}`;
+
+/**
+ * Convert the planar ranking displacement to native length without squaring at its input scale.
+ * @internal
+ */
+export const PLANAR_ISLAND_ATTACHMENT_DISTANCE_WGSL = `${GET_NAN_WGSL}
+fn getPlanarIslandDistance(halfDifference: vec2f) -> f32 {
+  let largest = max(abs(halfDifference.x), abs(halfDifference.y));
+  let largestWord = bitcast<u32>(largest) & 0x7fffffffu;
+  if (largestWord == 0u) { return 0.0; }
+  // A half-displacement of at least 2^127 already makes the full length overflow.
+  if (largestWord >= 0x7f000000u) { return getNaN(); }
+  let exponent = clamp(frexp(largest).exp, -120, 120);
+  let scaledDistance = 2.0 * length(ldexp(halfDifference, vec2i(-exponent)));
+  // Compare encoded magnitudes before rescaling. The bound is max(f32) / 2^120.
+  if (exponent == 120 && bitcast<u32>(scaledDistance) > 0x437fffffu) { return getNaN(); }
+  return ldexp(scaledDistance, exponent);
 }`;
 
 /** Portable workgroup size; the cooperative reduction occupies 3 KiB of workgroup memory. */
@@ -69,6 +87,8 @@ export function createIslandAttachmentFallbackNodes<Parameters>(
     positions: GraphDataView<'float32x2'>;
     unresolved: GraphDataView<'uint32'>;
     attachment: GraphDataView<'uint32'>;
+    /** One native distance or central angle per winning island, according to the metric. */
+    winningDistances?: GraphDataView<'float32'>;
     uncertainCount?: GraphDataView<'uint32'>;
     nearestDeclarations: string;
     /** Use the supplied geographic validity and central-angle functions. */
@@ -78,7 +98,8 @@ export function createIslandAttachmentFallbackNodes<Parameters>(
     representativeBatchSize?: number;
   }
 ): GPUCommandNode<Parameters>[] {
-  const {id, positions, unresolved, attachment, nearestDeclarations, geographic} = props;
+  const {id, positions, unresolved, attachment, nearestDeclarations, geographic, winningDistances} =
+    props;
   const rows = positions.length;
   const rowCountWGSL = geographic ? `${rows}u` : '(arrayLength(&positions) - positionsOffset) / 2u';
   const candidateIsUsable = geographic
@@ -200,9 +221,14 @@ cursor[cursorOffset + 4u] = ${queryBatchSize}u;`
           binding('positions', positions, 'read', 'f32'),
           binding('queries', queries),
           binding('cursor', cursor),
-          binding('attachment', attachment, 'read_write')
+          binding('attachment', attachment, 'read_write'),
+          ...(winningDistances
+            ? [binding('winningDistances', winningDistances, 'read_write', 'f32')]
+            : [])
         ],
-        declarations: `${nearestDeclarations}
+        declarations: `${nearestDeclarations}${
+          winningDistances && !geographic ? `\n${PLANAR_ISLAND_ATTACHMENT_DISTANCE_WGSL}` : ''
+        }
 const WORKGROUP_SIZE: u32 = ${ISLAND_ATTACHMENT_WORKGROUP_SIZE}u;
 var<workgroup> nearestRows: array<u32, ${ISLAND_ATTACHMENT_WORKGROUP_SIZE}>;
 var<workgroup> nearestDifferences: array<vec2<f32>, ${ISLAND_ATTACHMENT_WORKGROUP_SIZE}>;`,
@@ -259,9 +285,16 @@ if (inRange && lane == 0u) {
   let candidate = vec2<f32>(positions[positionsOffset + 2u * previous], positions[positionsOffset + 2u * previous + 1u]);
   let difference = ${differenceWGSL};
   if (isCloserDifference(difference, bestDifference, nearest == NO_ATTACHMENT) ||
-      (previous < nearest && !isCloserDifference(bestDifference, difference, false))) { nearest = previous; }
+      (previous < nearest && !isCloserDifference(bestDifference, difference, false))) { nearest = previous;${winningDistances ? ' bestDifference = difference;' : ''} }
  }
- attachment[attachmentOffset + island] = nearest;
+ attachment[attachmentOffset + island] = nearest;${
+   winningDistances
+     ? `
+ if (nearest != NO_ATTACHMENT) {
+  winningDistances[winningDistancesOffset + island] = ${geographic ? 'bestDifference.x' : 'getPlanarIslandDistance(bestDifference)'};
+ }`
+     : ''
+ }
 }`
       }),
       createWGSLKernelNode(graph, {

@@ -28,12 +28,16 @@ export function getImageOnlyBaselinePlan(plan: MultiviewDepthPlan): MultiviewDep
   const steps = plan.steps.map((step, index) => {
     if (step.kind !== 'kernel') return step;
     if (step.name === 'camera-token-injection') {
-      return legacyKernel(step.name, 336, [
-        read('source', 'block-3-output'),
-        write('destination', step.name),
-        read('cameraWeight', `${backbone}.camera_token`),
-        read('referenceView', 'reference-index')
-      ], `
+      return legacyKernel(
+        step.name,
+        336,
+        [
+          read('source', 'block-3-output'),
+          write('destination', step.name),
+          read('cameraWeight', `${backbone}.camera_token`),
+          read('referenceView', 'reference-index')
+        ],
+        `
 let row = index / 16u;
 let channel = index % 16u;
 let viewIndex = row / 7u;
@@ -43,7 +47,8 @@ if (row % 7u == 0u) {
   destination[destinationOffset + index] = cameraWeight[cameraWeightOffset + token * 16u + channel];
 } else {
   destination[destinationOffset + index] = source[sourceOffset + index];
-}`);
+}`
+      );
     }
     const block = /^block-(\d+)-/.exec(step.name);
     if (!block) return step;
@@ -51,12 +56,16 @@ if (row % 7u == 0u) {
     const stage = `block-${layer}`;
     const sequence = layer >= 4 && layer % 2 === 1 ? 21 : 7;
     if (step.name.endsWith('-split-heads')) {
-      return legacyKernel(step.name, 336, [
-        read('source', `${stage}-qkv`),
-        write('query', `${stage}-query`),
-        write('keys', `${stage}-key`),
-        write('values', `${stage}-value`)
-      ], `
+      return legacyKernel(
+        step.name,
+        336,
+        [
+          read('source', `${stage}-qkv`),
+          write('query', `${stage}-query`),
+          write('keys', `${stage}-key`),
+          write('values', `${stage}-value`)
+        ],
+        `
 let channel = index % 8u;
 let token = (index / 8u) % ${sequence}u;
 let head = (index / ${8 * sequence}u) % 2u;
@@ -64,36 +73,48 @@ let batch = index / ${16 * sequence}u;
 let start = sourceOffset + (batch * ${sequence}u + token) * 48u + head * 8u + channel;
 query[queryOffset + index] = source[start];
 keys[keysOffset + index] = source[start + 16u];
-values[valuesOffset + index] = source[start + 32u];`);
+values[valuesOffset + index] = source[start + 32u];`
+      );
     }
     if (step.name.endsWith('-join') || step.name.endsWith('-attended')) {
       const attention = plan.steps[index - 1];
       if (attention.kind !== 'attention') throw new Error('Expected legacy attention before join');
       const first = Number(attention.name.split('-').at(-1));
       const queryCount = sequence === 7 ? 7 : Math.min(9, 21 - first);
-      return legacyKernel(step.name, sequence === 7 ? 336 : 16 * queryCount, [
-        read('source', `${stage}-attention-${first}`),
-        write('destination', `${stage}-attended`)
-      ], `
+      return legacyKernel(
+        step.name,
+        sequence === 7 ? 336 : 16 * queryCount,
+        [read('source', `${stage}-attention-${first}`), write('destination', `${stage}-attended`)],
+        `
 let channel = index % 8u;
 let token = (index / 8u) % ${queryCount}u + ${first}u;
 let head = (index / ${8 * queryCount}u) % 2u;
 let batch = index / ${16 * queryCount}u;
 let row = batch * ${sequence}u + token;
-destination[destinationOffset + row * 16u + head * 8u + channel] = source[sourceOffset + index];`);
+destination[destinationOffset + row * 16u + head * 8u + channel] = source[sourceOffset + index];`
+      );
     }
     if (step.name.endsWith('-attention-residual') || step.name.endsWith('-output')) {
       const attention = step.name.endsWith('-attention-residual');
       const blockInput =
-        layer === 0 ? 'input-tokens' : layer === 4 ? 'camera-token-injection' : `block-${layer - 1}-output`;
-      return legacyKernel(step.name, 336, [
-        read('source', attention ? `${stage}-attention-projection` : `${stage}-mlp-contract`),
-        write('destination', step.name),
-        read('residual', attention ? blockInput : `${stage}-attention-residual`),
-        read('scale', `${backbone}.blocks.${layer}.ls${attention ? 1 : 2}.gamma`)
-      ], `
+        layer === 0
+          ? 'input-tokens'
+          : layer === 4
+            ? 'camera-token-injection'
+            : `block-${layer - 1}-output`;
+      return legacyKernel(
+        step.name,
+        336,
+        [
+          read('source', attention ? `${stage}-attention-projection` : `${stage}-mlp-contract`),
+          write('destination', step.name),
+          read('residual', attention ? blockInput : `${stage}-attention-residual`),
+          read('scale', `${backbone}.blocks.${layer}.ls${attention ? 1 : 2}.gamma`)
+        ],
+        `
 destination[destinationOffset + index] = residual[residualOffset + index] +
-  source[sourceOffset + index] * scale[scaleOffset + index % 16u];`);
+  source[sourceOffset + index] * scale[scaleOffset + index % 16u];`
+      );
     }
     if (step.name.endsWith('-gelu')) {
       return legacyKernel(

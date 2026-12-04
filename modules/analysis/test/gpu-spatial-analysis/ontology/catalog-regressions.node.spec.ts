@@ -208,14 +208,20 @@ it('applies each public annotation to exactly one final identity', () => {
 
 it('records every enforced network inhomogeneous K size bound', () => {
   const limits = getGPUAnalysisOperator('GPUNetworkInhomogeneousK')!.limits!;
-  expect(limits.find(limit => limit.name === 'nodeCount')?.maximum).toBe(65536);
-  expect(limits.find(limit => limit.name === 'edgeCount')?.maximum).toBe(65536);
-  expect(limits.find(limit => limit.name === 'eventCount * nodeCount')?.maximum).toBe(16777216);
-  const source = readFileSync(
-    'modules/analysis/src/gpu-network/gpu-network-inhomogeneous-k.ts',
-    'utf8'
-  );
+  expect(limits).toHaveLength(6);
+  expect(Object.fromEntries(limits.map(limit => [limit.name, limit.maximum]))).toEqual({
+    edgeCount: 65536,
+    eventCount: 1024,
+    'eventCount * nodeCount': 16777216,
+    nodeCount: 65536,
+    pairCount: 1048576,
+    radiusCount: 256
+  });
+  const sourcePath =
+    'modules/analysis/src/gpu-network/network-point-process/gpu-network-inhomogeneous-k.ts';
+  const source = readFileSync(sourcePath, 'utf8');
   for (const limit of limits) {
+    expect(limit.source, limit.name).toBe(sourcePath);
     const constant = limit.reason.match(/^(MAXIMUM_[A-Z_]+):/)?.[1];
     expect(constant, limit.name).toBeTruthy();
     const value = source.match(new RegExp(`const ${constant} = ([0-9_]+);`))?.[1];
@@ -1170,7 +1176,8 @@ it('R1 B6 names the compiled approximate-natural route for the chunk budget exam
   expect(natural.feasible).toBe(false);
   const page = readFileSync('docs/api/gpu-dataframe-analysis.md', 'utf8');
   expect(page).toContain('with 18 classes and compiled approximate natural breaks');
-  expect(page).toContain('Node budget for compiled approximate natural breaks');
+  expect(page).toMatch(/660 estimate 32,771 and reject\s+against the 32,768-node budget/);
+  expect(page).toContain('the same 660 one-row chunks estimate 5,384 nodes and are feasible');
 });
 
 it('R1 B7 rejects nonfinite positive-count empirical bins before fitting', () => {

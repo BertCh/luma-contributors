@@ -94,7 +94,11 @@ export const RASTER_QUALITY_MASK_AUDIT_CASES: readonly KernelAuditCase[] = [
       // Tiny ports are sufficient because the grid limit is checked before layout validation.
       context.construct(GPURasterQualityMask, {
         grid: makeGPURasterMetadata({width: MAXIMUM_RASTER_QUALITY_MASK_CELL_COUNT + 1, height: 1}),
-        input: {id: 'flags', format: 'uint32', storage: {kind: 'buffer', values: view('uint32', 1)}},
+        input: {
+          id: 'flags',
+          format: 'uint32',
+          storage: {kind: 'buffer', values: view('uint32', 1)}
+        },
         parameters: view('uint32', GPU_RASTER_QUALITY_MASK_PARAMETER_LENGTH),
         output: {outputMask: view('uint32', 1), validity: view('uint32', 1)}
       });

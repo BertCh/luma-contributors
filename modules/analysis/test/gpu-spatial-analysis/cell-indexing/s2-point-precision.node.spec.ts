@@ -82,8 +82,12 @@ it('validates the S2 selector and caller-owned status before declaring work', ()
     const cells = createTransientView(graph, 'cells', 'uint32x2', 2);
     const unresolvedCount = createTransientView(graph, 'unresolved-count', 'uint32', 1);
     const props = {
-      id: 's2-fine', family: 's2', resolution: 30, precision: 'double-single',
-      positions, output: {cells, status: {unresolvedCount}}
+      id: 's2-fine',
+      family: 's2',
+      resolution: 30,
+      precision: 'double-single',
+      positions,
+      output: {cells, status: {unresolvedCount}}
     } satisfies GPUPointToCellProps;
 
     for (const resolution of [25, 26.5, 31])
@@ -98,24 +102,30 @@ it('validates the S2 selector and caller-owned status before declaring work', ()
     );
     const wrongFormat = createTransientView(graph, 'wrong-format', 'float32', 1);
     const wrongLength = createTransientView(graph, 'wrong-length', 'uint32', 2);
-    expect(() => new GPUPointToCell({...props, output: {cells, status: {unresolvedCount: wrongFormat as never}}})).toThrow(
-      /^s2-fine output\.status\.unresolvedCount.*packed.*uint32/
-    );
-    expect(() => new GPUPointToCell({...props, output: {cells, status: {unresolvedCount: wrongLength}}})).toThrow(
-      /^s2-fine output\.status\.unresolvedCount length.*\[1, 1\]/
-    );
+    expect(
+      () =>
+        new GPUPointToCell({
+          ...props,
+          output: {cells, status: {unresolvedCount: wrongFormat as never}}
+        })
+    ).toThrow(/^s2-fine output\.status\.unresolvedCount.*packed.*uint32/);
+    expect(
+      () => new GPUPointToCell({...props, output: {cells, status: {unresolvedCount: wrongLength}}})
+    ).toThrow(/^s2-fine output\.status\.unresolvedCount length.*\[1, 1\]/);
     const statusWithUnsupportedField = {unresolvedCount, complete: unresolvedCount};
-    expect(() => new GPUPointToCell({...props, output: {cells, status: statusWithUnsupportedField}})).toThrow(
-      /^s2-fine output\.status\.complete has no writer.*unresolvedCount/
-    );
+    expect(
+      () => new GPUPointToCell({...props, output: {cells, status: statusWithUnsupportedField}})
+    ).toThrow(/^s2-fine output\.status\.complete has no writer.*unresolvedCount/);
     const inputAlias = graph.createDataView(positions.buffer, {format: 'uint32', length: 1});
-    expect(() => new GPUPointToCell({...props, output: {cells, status: {unresolvedCount: inputAlias}}})).toThrow(
+    expect(
+      () => new GPUPointToCell({...props, output: {cells, status: {unresolvedCount: inputAlias}}})
+    ).toThrow(
       /^s2-fine outputs must not share buffers with inputs: output\.status\.unresolvedCount conflicts with positions/
     );
     const outputAlias = graph.createDataView(cells.buffer, {format: 'uint32', length: 1});
-    expect(() => new GPUPointToCell({...props, output: {cells, status: {unresolvedCount: outputAlias}}})).toThrow(
-      /^s2-fine .*output\.status\.unresolvedCount.*logical byte ranges must not overlap/
-    );
+    expect(
+      () => new GPUPointToCell({...props, output: {cells, status: {unresolvedCount: outputAlias}}})
+    ).toThrow(/^s2-fine .*output\.status\.unresolvedCount.*logical byte ranges must not overlap/);
   } finally {
     device.destroy();
   }
@@ -142,9 +152,9 @@ it('accepts adjacent keys and count in one 12-byte output buffer', () => {
     } satisfies GPUPointToCellProps;
     const contributor = new GPUPointToCell(props);
     expect(contributor.getCommandNodes(graph)).toHaveLength(4);
-    expect(() => new GPUPointToCell({...props, output: {cells, validity: unresolvedCount}})).toThrow(
-      /output\.validity.*aligned binding byte ranges must not overlap/
-    );
+    expect(
+      () => new GPUPointToCell({...props, output: {cells, validity: unresolvedCount}})
+    ).toThrow(/output\.validity.*aligned binding byte ranges must not overlap/);
   } finally {
     device.destroy();
   }
@@ -173,7 +183,11 @@ it('budgets singleton chunks using one reduction pass each', () => {
       'cell-chunks',
       'uint32x2',
       Array.from({length: rowCount}, (_, row) =>
-        graph.createDataView(keyBacking.buffer, {format: 'uint32x2', length: 1, byteOffset: row * 8})
+        graph.createDataView(keyBacking.buffer, {
+          format: 'uint32x2',
+          length: 1,
+          byteOffset: row * 8
+        })
       )
     );
     const contributor = new GPUPointToCell({
@@ -197,11 +211,16 @@ it('uses the published integer-backed shader and preserves the default shader se
       const graph = new GPUCommandGraph(device);
       const positions = createTransientView(graph, 'positions', 'float32x2', 2);
       const cells = createTransientView(graph, 'cells', 'uint32x2', 2);
-      const status = precision === 'double-single'
-        ? {unresolvedCount: createTransientView(graph, 'unresolved-count', 'uint32', 1)}
-        : undefined;
+      const status =
+        precision === 'double-single'
+          ? {unresolvedCount: createTransientView(graph, 'unresolved-count', 'uint32', 1)}
+          : undefined;
       const props: GPUPointToCellProps = {
-        family: 's2', resolution: 30, precision, positions, output: {cells, status}
+        family: 's2',
+        resolution: 30,
+        precision,
+        positions,
+        output: {cells, status}
       };
       const contributor = new GPUPointToCell(props);
       props.precision = 'float32';
@@ -209,8 +228,8 @@ it('uses the published integer-backed shader and preserves the default shader se
       if (status) delete props.output.status;
       const nodes = contributor.getCommandNodes(graph);
       expect(nodes).toHaveLength(contributor.estimatedCommandNodeCount);
-      const kernel = getGPUCommandNodeKernelSources(nodes).find(
-        record => record.source.includes('fn cellIndexS2FromLngLat(')
+      const kernel = getGPUCommandNodeKernelSources(nodes).find(record =>
+        record.source.includes('fn cellIndexS2FromLngLat(')
       );
       expect(kernel).toBeDefined();
       return kernel!.source;
@@ -221,12 +240,17 @@ it('uses the published integer-backed shader and preserves the default shader se
     expect(defaultSource).not.toContain('unresolvedOut');
     const source = getSource('double-single');
     expect(source).toContain('const RESOLUTION: u32 = 30u');
-    expect(source).toContain('key = cellIndexS2ExtendedFromLngLat(longitude, latitude, RESOLUTION)');
+    expect(source).toContain(
+      'key = cellIndexS2ExtendedFromLngLat(longitude, latitude, RESOLUTION)'
+    );
     expect(source).toContain('fn fp64_two_sum_integer_bits(');
     expect(source).toContain('fn fp64_sincos(');
     expect(source).not.toContain('fp64arithmetic.SPLIT');
     expect(new WgslReflect(source).storage.map(binding => binding.name)).toEqual([
-      'chunkParameters', 'positions', 'cellsOut', 'unresolvedOut'
+      'chunkParameters',
+      'positions',
+      'cellsOut',
+      'unresolvedOut'
     ]);
   } finally {
     device.destroy();
@@ -235,10 +259,18 @@ it('uses the published integer-backed shader and preserves the default shader se
 
 it('keeps the named scalar port shape, including with zero input rows', () => {
   const props: PointToCellOperationProps = {
-    id: 's2-operation', family: 's2', resolution: 30, precision: 'double-single',
-    rowCount: 0, positions: 'positions', output: {cells: 'cells', status: {unresolvedCount: 'unresolved'}}
+    id: 's2-operation',
+    family: 's2',
+    resolution: 30,
+    precision: 'double-single',
+    rowCount: 0,
+    positions: 'positions',
+    output: {cells: 'cells', status: {unresolvedCount: 'unresolved'}}
   };
-  const outputWithUnknownStatus = {cells: 'cells', status: {unresolvedCount: 'unresolved', complete: 'complete'}};
+  const outputWithUnknownStatus = {
+    cells: 'cells',
+    status: {unresolvedCount: 'unresolved', complete: 'complete'}
+  };
   for (const Operation of [GPUPointToCellOperation, CPUPointToCellOperation]) {
     expect(new Operation(props).contract.outputs).toMatchObject({
       unresolved: {length: 1, format: 'uint32'}
@@ -251,6 +283,8 @@ it('keeps the named scalar port shape, including with zero input rows', () => {
     );
   }
   expect(computePointToCellOnCPU(new Float32Array(), props)).toEqual({
-    cells: new Uint32Array(), validity: new Uint32Array(), status: {unresolvedCount: 0}
+    cells: new Uint32Array(),
+    validity: new Uint32Array(),
+    status: {unresolvedCount: 0}
   });
 });

@@ -87,7 +87,7 @@ function getFractionalMomentUnits(value: number, bytes: DataView): bigint {
   const exponent = (bits >> 52n) & 0x7ffn;
   const significand = (bits & 0xfffffffffffffn) | (exponent === 0n ? 0n : 1n << 52n);
   const magnitude = significand << (exponent === 0n ? 0n : exponent - 1n);
-  return (bits >> 63n) === 0n ? magnitude : -magnitude;
+  return bits >> 63n === 0n ? magnitude : -magnitude;
 }
 
 function getExactFractionalMean(observations: readonly CoverageRecord[]) {
@@ -105,8 +105,8 @@ function getExactFractionalMean(observations: readonly CoverageRecord[]) {
   let leading = numerator.toString(2).length - weightSum.toString(2).length;
   if (
     leading >= 0
-      ? numerator < (weightSum << BigInt(leading))
-      : (numerator << BigInt(-leading)) < weightSum
+      ? numerator < weightSum << BigInt(leading)
+      : numerator << BigInt(-leading) < weightSum
   ) {
     leading--;
   }
@@ -296,21 +296,18 @@ export function computeRasterFractionalZonalDistributionOnCPU(
         const recovered = getExactFractionalMean(observations);
         useRecoveredMean =
           recovered.mean !== mean ||
-          observations.some(({value}) => (value - anchor) + anchor !== value);
+          observations.some(({value}) => value - anchor + anchor !== value);
         mean = recovered.mean;
         float32Mean = recovered.float32Mean;
       }
       // Binary64 keeps the weighted products for float32 inputs in range, even when the GPU
       // must incorporate the divisor before rounding the individual terms to binary32.
-      const secondMoment = observations.reduce(
-        (sum, record) => {
-          const difference = useRecoveredMean
-            ? record.value - mean
-            : record.value - anchor - centeredMean;
-          return sum + record.weight * difference ** 2;
-        },
-        0
-      );
+      const secondMoment = observations.reduce((sum, record) => {
+        const difference = useRecoveredMean
+          ? record.value - mean
+          : record.value - anchor - centeredMean;
+        return sum + record.weight * difference ** 2;
+      }, 0);
       populationVariance = secondMoment / weight;
       effectiveSupport = weight ** 2 / squaredWeight;
       denominator = weight - squaredWeight / weight;

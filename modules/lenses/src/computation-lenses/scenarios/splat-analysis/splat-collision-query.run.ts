@@ -23,7 +23,9 @@ const POSES = {
   indexSpace: '1d'
 } as const;
 
-export function createSplatCollisionFixture(columns: SplatLensSession): GPUSplatCollisionQueryProps {
+export function createSplatCollisionFixture(
+  columns: SplatLensSession
+): GPUSplatCollisionQueryProps {
   const splats = {keySpace: 'splats'};
   const poses = {keySpace: POSES.id};
   const status = {keySpace: 'status'};

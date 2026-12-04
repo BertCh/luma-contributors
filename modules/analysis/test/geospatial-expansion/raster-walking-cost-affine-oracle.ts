@@ -207,7 +207,7 @@ export function createWalkingAffineReplay(scene: (typeof WALKING_AFFINE_REPLAY_C
   } as const;
   const props = createWalkingAffineProps(grid, geographic ? 'geographic' : 'uniform');
   const input = createWalkingAffineInput(props, 0);
-  let invalidParameters = input.parameters.slice();
+  let invalidParameters: CPURasterWalkingCostInput['parameters'] = input.parameters.slice();
   if (geographic) {
     // Perpendicular axes pass the mode-independent packer. The latitude of a horizontal
     // step's midpoint would be 60.5°, so the row-only geographic mode must refuse this block.

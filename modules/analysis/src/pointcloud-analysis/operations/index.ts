@@ -22,6 +22,7 @@ export type {
 } from './gpu-pointcloud-change';
 export {
   GPUPointCloudCoverageValidity,
+  GPU_POINT_CLOUD_COVERAGE_CANOPY_OVERFLOW,
   createGroundSeedCoverageNode
 } from './gpu-pointcloud-coverage-validity';
 export type {

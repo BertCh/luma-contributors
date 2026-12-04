@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import type {GPURasterMetadata, GPURasterPixelBounds} from '@luma.gl/graph/gpu-raster';
 import {captureConstructionFields} from '../kernels/construction-snapshot';
 import {validateMaximumCount, validateRequirement} from '../kernels/gpu-contributor-utils';
 
@@ -72,4 +72,43 @@ export function validateRasterGrid(id: string, grid: GPURasterMetadata): number 
     throw new Error(`${id} grid affine must be six finite values`);
   }
   return width * height;
+}
+
+/** Translates a captured grid by half-open pixel bounds. @internal */
+export function translateRasterGridWindow(
+  grid: Readonly<GPURasterMetadata>,
+  [left, top, right, bottom]: GPURasterPixelBounds
+): Readonly<GPURasterMetadata> {
+  // Overview metadata does not specify the ratio to level zero.
+  let levelZeroOrigin = grid.levelZeroOrigin;
+  if ((grid.level ?? 0) === 0) {
+    const [baseColumn, baseRow] = levelZeroOrigin ?? [0, 0];
+    levelZeroOrigin = Object.freeze([baseColumn + left, baseRow + top] as const);
+  } else if (left !== 0 || top !== 0) {
+    levelZeroOrigin = undefined;
+  }
+  return Object.freeze({
+    ...grid,
+    width: right - left,
+    height: bottom - top,
+    affine: Object.freeze(translateRasterGridAffine(grid.affine, left, top)),
+    levelZeroOrigin
+  });
+}
+
+/** Translates a pixel-to-world affine to a new pixel origin. @internal */
+export function translateRasterGridAffine(
+  affine: GPURasterMetadata['affine'],
+  column: number,
+  row: number
+): GPURasterMetadata['affine'] {
+  const [columnX, rowX, originX, columnY, rowY, originY] = affine;
+  return [
+    columnX,
+    rowX,
+    originX + columnX * column + rowX * row,
+    columnY,
+    rowY,
+    originY + columnY * column + rowY * row
+  ];
 }

@@ -4,7 +4,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 Robert Christie and Rigi contributors
 
 import type {Device} from '@luma.gl/core';
-import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createContributorTransientView} from '../kernels/contributor-transient-view';
 import {
   validateCommandNodeBudget,
   validateGPUStorageBindingByteLength,
@@ -148,11 +149,11 @@ export function getNeuralAttentionNodes<Parameters>(
   const summaryWidth = plan.valueWidth + ATTENTION_SUMMARY_WORDS;
   const first =
     tileCount > 1
-      ? createTransientView(graph, `${id}-summary-even`, 'float32', leadingScratch)
+      ? createContributorTransientView(graph, `${id}-summary-even`, 'float32', leadingScratch)
       : output;
   const second =
     tileCount > 2
-      ? createTransientView(
+      ? createContributorTransientView(
           graph,
           `${id}-summary-odd`,
           'float32',

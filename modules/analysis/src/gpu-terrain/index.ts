@@ -4,6 +4,19 @@
 
 export * from './terrain-processing/index';
 
+export {
+  getGPUTerrainDEMDifferenceParameterValues,
+  GPU_TERRAIN_DEM_DIFFERENCE_MAXIMUM_CELL_COUNT,
+  GPU_TERRAIN_DEM_DIFFERENCE_PARAMETER_LENGTH,
+  GPUTerrainDEMDifference
+} from './dem-difference/index';
+export type {
+  GPUTerrainDEMDifferenceOutput,
+  GPUTerrainDEMDifferenceParameterOptions,
+  GPUTerrainDEMDifferenceProps,
+  GPUTerrainDEMDifferenceStatus
+} from './dem-difference/index';
+
 // Re-export public APIs through their subdirectory barrels.
 
 export {
@@ -54,6 +67,19 @@ export type {
   GPUTerrainCameraRangeImageSettings,
   GPUTerrainCameraRangeImageStatus
 } from './camera-range-image/index';
+export {
+  getGPUForcingScheduleParameterValues,
+  GPU_FORCING_SCHEDULE_MAXIMUM_KNOT_COUNT,
+  GPU_FORCING_SCHEDULE_MAXIMUM_VALUE_COUNT,
+  GPU_FORCING_SCHEDULE_PARAMETER_LENGTH,
+  GPUForcingSchedule
+} from './forcing-schedule/index';
+export type {
+  GPUForcingScheduleOutput,
+  GPUForcingScheduleProps,
+  GPUForcingScheduleSettings,
+  GPUForcingScheduleStatus
+} from './forcing-schedule/index';
 export * from './geomorphons/index';
 export {
   getGPUTerrainHydraulicErosionParameterValues,
@@ -71,6 +97,18 @@ export type {
   GPUTerrainHydraulicErosionStatus
 } from './hydraulic-erosion/index';
 export * from './hydrology/index';
+export {
+  addTerrainStaticInundationRecipe,
+  getGPUTerrainStaticInundationParameterValues,
+  GPU_TERRAIN_STATIC_INUNDATION_PARAMETER_LENGTH
+} from './static-inundation/index';
+export type {
+  GPUTerrainStaticInundationMode,
+  GPUTerrainStaticInundationOutput,
+  GPUTerrainStaticInundationProps,
+  GPUTerrainStaticInundationResult,
+  GPUTerrainStaticInundationStatus
+} from './static-inundation/index';
 export {
   getGPURasterInfiltrationParameterValues,
   GPU_RASTER_INFILTRATION_DEFAULT_INITIAL_ABSTRACTION_RATIO,
@@ -121,6 +159,22 @@ export type {
   GPUMeanRadiantTemperatureSettings,
   GPUMeanRadiantTemperatureSolarSource
 } from './mean-radiant-temperature/index';
+export {
+  addRoofStatisticsRecipe,
+  getGPURoofStatisticsParameterValues
+} from './roof-statistics/index';
+export type {
+  GPURoofStatisticsOutput,
+  GPURoofStatisticsRecipeProps,
+  GPURoofStatisticsRecipeResult
+} from './roof-statistics/index';
+export {addUrbanSurfaceRecipe} from './urban-surface/index';
+export type {
+  GPUUrbanSurfaceFootprints,
+  GPUUrbanSurfaceOutput,
+  GPUUrbanSurfaceRecipeProps,
+  GPUUrbanSurfaceRecipeResult
+} from './urban-surface/index';
 export {
   getGPUTerrainNoisePropagationParameterValues,
   GPU_TERRAIN_NOISE_MAXIMUM_PAIR_COUNT,
@@ -251,6 +305,18 @@ export type {
   GPUSkyVisibilityDilutionTerrain
 } from './sky-visibility/index';
 export {
+  getGPUTerrainSlopeStabilityParameterValues,
+  GPU_TERRAIN_SLOPE_STABILITY_MAXIMUM_PERCENT_RISE,
+  GPU_TERRAIN_SLOPE_STABILITY_PARAMETER_LENGTH,
+  GPUTerrainSlopeStability
+} from './slope-stability/index';
+export type {
+  GPUTerrainSlopeStabilityOutput,
+  GPUTerrainSlopeStabilityProps,
+  GPUTerrainSlopeStabilityScenarioBatch,
+  GPUTerrainSlopeStabilitySettings
+} from './slope-stability/index';
+export {
   getGPUTerrainStreamPowerErosionParameterValues,
   GPU_TERRAIN_STREAM_POWER_EROSION_MAXIMUM_CELL_COUNT,
   GPU_TERRAIN_STREAM_POWER_EROSION_MAXIMUM_ITERATIONS,
@@ -354,3 +420,29 @@ export type {
   GPURasterCellSizeMode,
   GPURasterRowDirection
 } from '../analysis-core/contracts/raster-grid';
+
+export {
+  addPointCloudTreeCrownsRecipe,
+  getGPUPointCloudTreeCrownsParameterValues,
+  GPU_POINT_CLOUD_TREE_CROWNS_MAXIMUM_CELL_COUNT,
+  GPU_POINT_CLOUD_TREE_CROWNS_PARAMETER_LENGTH
+} from './tree-crowns/index';
+export type {
+  GPUPointCloudTreeCrownsOutput,
+  GPUPointCloudTreeCrownsRecipeProps,
+  GPUPointCloudTreeCrownsRecipeResult,
+  GPUPointCloudTreeCrownsSettings
+} from './tree-crowns/index';
+
+export {
+  addUrbanSunJourneyRecipe,
+  createUrbanSunPlan,
+  summarizeTerrainExposureAlongLine
+} from './urban-sun-exposure/index';
+export type {
+  TerrainExposureRaster,
+  UrbanSunJourneyGraphProps,
+  UrbanSunJourneyGraphResult,
+  UrbanSunJourneyRasterOutput,
+  UrbanSunStep
+} from './urban-sun-exposure/index';

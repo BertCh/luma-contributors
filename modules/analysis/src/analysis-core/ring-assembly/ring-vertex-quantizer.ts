@@ -61,9 +61,10 @@ export function getRingQuantizerWGSL(
       ? `atomicLoad(&counters[countersOffset + ${index}u])`
       : `counters[countersOffset + ${index}u]`;
   const defaultTolerance = `ringFrameExtent() * ${GPU_RING_DEFAULT_TOLERANCE_SCALE}`;
-  const resolvedTolerance = quarterExtentIndex === undefined
-    ? defaultTolerance
-    : `max(${defaultTolerance}, bitcast<f32>(${load(quarterExtentIndex)}) * ${4 * GPU_RING_DEFAULT_TOLERANCE_SCALE})`;
+  const resolvedTolerance =
+    quarterExtentIndex === undefined
+      ? defaultTolerance
+      : `max(${defaultTolerance}, bitcast<f32>(${load(quarterExtentIndex)}) * ${4 * GPU_RING_DEFAULT_TOLERANCE_SCALE})`;
   const origin = rawEndpointWords
     ? 'vec2f(bitcast<f32>(endpoints[endpointsOffset]), bitcast<f32>(endpoints[endpointsOffset + 1u]))'
     : 'vec2f(endpoints[endpointsOffset], endpoints[endpointsOffset + 1u])';

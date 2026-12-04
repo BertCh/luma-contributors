@@ -2,9 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, test} from 'vitest';
-import {
-  getGPUComputationRasterSamplePosition
-} from '@luma-contributors/analysis/computation-record';
+import {getGPUComputationRasterSamplePosition} from '@luma-contributors/analysis/computation-record';
 import {extractLensViewModel} from '../../../../website/src/lens/extract-lens-view-model';
 import type {LensRaster} from '../../../../website/src/lens/types';
 import {
@@ -30,10 +28,12 @@ test.each(RASTER_PLACEMENT_FIXTURES)('$name places samples at the captured centr
   const [width, height] = fixture.previewShape ?? [2, 2];
   expect(map?.aspectRatio).toBeCloseTo(fixture.aspectRatio, 12);
   expect(map?.raster).toMatchObject({name: 'result', width, height, min: 12, max: 48});
-  expect(map?.layers).toEqual([{
-    name: 'pixel centres',
-    positions: fixture.positions.map(value => Number(value.toFixed(4)))
-  }]);
+  expect(map?.layers).toEqual([
+    {
+      name: 'pixel centres',
+      positions: fixture.positions.map(value => Number(value.toFixed(4)))
+    }
+  ]);
   expect(readGrid(map?.raster)).toEqual(fixture.bytes);
   expect(Array.from(capture.values)).toEqual([12, 24, 36, 48]);
 });
@@ -46,9 +46,7 @@ test('new axis-aligned previews preserve the ground ratio and legacy previews ke
   expect(wideModel?.layers[0].positions).toEqual([0.25, 0.25, 0.75, 0.75]);
   expect(readGrid(wideModel?.raster)).toEqual([0, 85, 170, 255]);
 
-  const legacy = makeRasterCapture(
-    {kind: 'raster', shape: [4, 1], origin: [10, 2], cellSize: 1}
-  );
+  const legacy = makeRasterCapture({kind: 'raster', shape: [4, 1], origin: [10, 2], cellSize: 1});
   const legacyModel = extractLensViewModel(SCENARIO_ID, makeRasterFixtureRecord([legacy])).map;
   expect(legacyModel?.aspectRatio).toBe(2);
   expect(readGrid(legacyModel?.raster)).toEqual([0, 85, 170, 255]);
@@ -72,20 +70,23 @@ test('legacy and affine placement agree on the northward grid', () => {
 
 test('a legacy interleaved raster preserves the committed DEM preview bytes', () => {
   // Output capture and complete map copied from the pre-change terrain-dem-coregistration JSON.
-  const capture = makeRasterCapture({
-    kind: 'raster',
-    shape: [3, 3],
-    affine: [1, 0, 0, 0, 1, 0],
-    origin: [0, 0],
-    cellSize: 1,
-    rowDirection: 'north',
-    pixelInterpretation: 'area',
-    unit: 'm'
-  }, {
-    name: 'differences',
-    components: 2,
-    values: [0, 1, 0, 1, 0, 1, 98, 1, 3, 1, 0, 1, 0, 1, 0, 1, 0, 1]
-  });
+  const capture = makeRasterCapture(
+    {
+      kind: 'raster',
+      shape: [3, 3],
+      affine: [1, 0, 0, 0, 1, 0],
+      origin: [0, 0],
+      cellSize: 1,
+      rowDirection: 'north',
+      pixelInterpretation: 'area',
+      unit: 'm'
+    },
+    {
+      name: 'differences',
+      components: 2,
+      values: [0, 1, 0, 1, 0, 1, 98, 1, 3, 1, 0, 1, 0, 1, 0, 1, 0, 1]
+    }
+  );
   const map = extractLensViewModel(SCENARIO_ID, makeRasterFixtureRecord([capture])).map;
   const expected = {
     title: 'differences',
@@ -97,7 +98,8 @@ test('a legacy interleaved raster preserves the committed DEM preview bytes', ()
       grid: '/wMIAwADAAMA',
       min: 0,
       max: 98,
-      png: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAYAAABWKLW/' +
+      png:
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAYAAABWKLW/' +
         'AAAAIElEQVR4nGP486znPw+fLoOAgDEjA4jBxasJpuEMEA0ApIgFnvTBCjYAAAAASUVORK5CYII='
     },
     layers: []
@@ -132,9 +134,15 @@ test('recorded scale and a matching 2D key space use the documented local top ed
 });
 
 test('a local grid established by the input places the distinct output values', () => {
-  const input = makeRasterCapture({...MISSING_PLACEMENT, cellSize: 4}, {
-    id: 'input', name: 'input', role: 'input', values: [70, 70, 70, 70]
-  });
+  const input = makeRasterCapture(
+    {...MISSING_PLACEMENT, cellSize: 4},
+    {
+      id: 'input',
+      name: 'input',
+      role: 'input',
+      values: [70, 70, 70, 70]
+    }
+  );
   const output = makeRasterCapture(MISSING_PLACEMENT);
   const centres = [2, 6, 6, 6, 2, 2, 6, 2];
   const localRecord = makeRasterFixtureRecord([input, output], centres);
@@ -166,7 +174,9 @@ test('an explicit origin on a declared grid uses the record unit cell-size defau
   expect(readGrid(map?.raster)).toEqual([0, 85, 170, 255]);
   expect(map?.layers[0].positions).toEqual([0.25, 0.25]);
   const unlinked = makeRasterCapture(geometry, {keySpace: 'undeclared'});
-  expect(extractLensViewModel(SCENARIO_ID, makeRasterFixtureRecord([unlinked])).map).toBeUndefined();
+  expect(
+    extractLensViewModel(SCENARIO_ID, makeRasterFixtureRecord([unlinked])).map
+  ).toBeUndefined();
 });
 
 test('shape alone, incompatible key spaces and ambiguous peers cannot place an output', () => {
@@ -234,10 +244,11 @@ test('a singular affine and a truncated capture are skipped in favour of a place
 });
 
 test('an oblique determinant below the normal Float64 range leaves the capture unplaced', () => {
-  const transposed = (step: number) => makeRasterCapture({
-    ...MISSING_PLACEMENT,
-    affine: [0, step, 0, step, 0, 0]
-  });
+  const transposed = (step: number) =>
+    makeRasterCapture({
+      ...MISSING_PLACEMENT,
+      affine: [0, step, 0, step, 0, 0]
+    });
   const mapOf = (step: number) =>
     extractLensViewModel(SCENARIO_ID, makeRasterFixtureRecord([transposed(step)])).map;
   expect(mapOf(1e-200)).toBeUndefined();
@@ -253,20 +264,28 @@ test('cell-centre overlays use the graph grid, while unrelated units and grids a
     unit: 'm'
   });
   const cell = {
-    id: 'observers', name: 'observers', graph: 'graph', role: 'input', elementType: 'f32',
-    components: 2, values: [1, 0, 0, 1], keySpace: 'observers',
+    id: 'observers',
+    name: 'observers',
+    graph: 'graph',
+    role: 'input',
+    elementType: 'f32',
+    components: 2,
+    values: [1, 0, 0, 1],
+    keySpace: 'observers',
     geometry: {kind: 'points', coordinateModel: 'projected', unit: 'cell'}
   };
   const foreignCell = {...cell, id: 'foreign', name: 'foreign', graph: 'other-graph'};
   const kilometres = {
     ...cell,
-    id: 'kilometres', name: 'kilometres',
+    id: 'kilometres',
+    name: 'kilometres',
     values: [670.3, 4448.66],
     geometry: {...cell.geometry, unit: 'km'}
   };
   const metres = {
     ...cell,
-    id: 'metres', name: 'metres',
+    id: 'metres',
+    name: 'metres',
     values: [670300, 4448660],
     geometry: {...cell.geometry, unit: 'm'}
   };
@@ -275,11 +294,14 @@ test('cell-centre overlays use the graph grid, while unrelated units and grids a
     {name: 'observers', positions: [0.75, 0.25, 0.25, 0.75]},
     {name: 'metres', positions: [0.75, 0.25]}
   ]);
-  const otherGrid = makeRasterCapture({
-    ...MISSING_PLACEMENT,
-    affine: [120, 0, 670240, 0, -120, 4448720],
-    unit: 'm'
-  }, {id: 'other-grid', keySpace: 'other-cells', role: 'input'});
+  const otherGrid = makeRasterCapture(
+    {
+      ...MISSING_PLACEMENT,
+      affine: [120, 0, 670240, 0, -120, 4448720],
+      unit: 'm'
+    },
+    {id: 'other-grid', keySpace: 'other-cells', role: 'input'}
+  );
   const ambiguous = makeRasterFixtureRecord([raster, otherGrid, cell]);
   expect(extractLensViewModel(SCENARIO_ID, ambiguous).map?.layers).toEqual([]);
 });
@@ -302,14 +324,19 @@ test('an overlay naming another declared grid cannot borrow the only placed grid
     geometry: {kind: 'points', coordinateModel: 'projected', unit: 'cell'}
   };
   const otherGridPoint = {
-    ...observer, id: 'grid-b-point', name: 'grid B point', keySpace: 'grid-b'
+    ...observer,
+    id: 'grid-b-point',
+    name: 'grid B point',
+    keySpace: 'grid-b'
   };
   const record = makeRasterFixtureRecord([raster, otherGridPoint, observer]);
-  record.axes = {keySpaces: [
-    ...record.axes!.keySpaces,
-    {id: 'grid-b', indexSpace: '2d', shape: [2, 2], size: 4},
-    {id: 'ridge-observers', indexSpace: '1d', size: 1}
-  ]};
+  record.axes = {
+    keySpaces: [
+      ...record.axes!.keySpaces,
+      {id: 'grid-b', indexSpace: '2d', shape: [2, 2], size: 4},
+      {id: 'ridge-observers', indexSpace: '1d', size: 1}
+    ]
+  };
   expect(extractLensViewModel(SCENARIO_ID, record).map?.layers).toEqual([
     {name: 'observer', positions: [0.75, 0.25]}
   ]);
@@ -321,10 +348,15 @@ test.each([false, true])('odd-width raster aligns the final blocks (legacy=%s)',
     const column = index % 65;
     return column === 64 ? 200 : column === 63 ? 100 : 0;
   });
-  const raster = makeRasterCapture({
-    kind: 'raster', shape, affine: [1, 0, 0, 0, -1, 32],
-    ...(legacy ? {cellSize: 1, origin: [0, 32] as const} : {})
-  }, {values});
+  const raster = makeRasterCapture(
+    {
+      kind: 'raster',
+      shape,
+      affine: [1, 0, 0, 0, -1, 32],
+      ...(legacy ? {cellSize: 1, origin: [0, 32] as const} : {})
+    },
+    {values}
+  );
   const record = makeRasterFixtureRecord([raster], [63.5, 31.5, 64.5, 31.5]);
   const {map} = extractLensViewModel(SCENARIO_ID, record);
   expect(map?.raster).toMatchObject({width: 33, height: 16, max: legacy ? 200 : 150});

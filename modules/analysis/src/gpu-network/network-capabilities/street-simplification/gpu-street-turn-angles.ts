@@ -59,7 +59,13 @@ import {
 
 const OPERATION = 'GPUStreetTurnAngles';
 const STATUS_FIELDS = ['complete', 'invalidCount', 'inputIncomplete'] as const;
-const CHAIN_STATUS_FIELDS = ['count', 'requiredCount', 'overflow', 'invalidCount', 'complete'] as const;
+const CHAIN_STATUS_FIELDS = [
+  'count',
+  'requiredCount',
+  'overflow',
+  'invalidCount',
+  'complete'
+] as const;
 /** Eight fixed nodes, two segmented reductions and three global reduction levels plus finalize. */
 const TURN_COMMAND_NODE_ALLOWANCE = 14;
 
@@ -113,18 +119,31 @@ export class GPUStreetTurnAngles implements GPUCommandNodeProducer {
   private readonly props: GPUStreetTurnAnglesProps;
 
   constructor(props: GPUStreetTurnAnglesProps) {
-    const {id = 'street-turn-angles', turnOffsets, turnPairs, streets, output} =
-      captureConstructionFields(props, ['id', 'turnOffsets', 'turnPairs', 'streets', 'output']);
+    const {
+      id = 'street-turn-angles',
+      turnOffsets,
+      turnPairs,
+      streets,
+      output
+    } = captureConstructionFields(props, ['id', 'turnOffsets', 'turnPairs', 'streets', 'output']);
     this.id = id;
     validateRequirement(id, Boolean(streets), 'streets is required');
     const {status: streetStatus, ...streetColumns} = captureConstructionFields(streets, [
-      'chainNodes', 'chainCosts', 'endpointBearings', 'status'
+      'chainNodes',
+      'chainCosts',
+      'endpointBearings',
+      'status'
     ]);
     validateRequirement(id, Boolean(streetStatus), 'streets.status is required');
     const capturedStreetStatus = captureConstructionFields(streetStatus, CHAIN_STATUS_FIELDS);
     validateRequirement(id, Boolean(output), 'output is required');
     const {status, ...columns} = captureConstructionFields(output, [
-      'signedAngles', 'validCount', 'sum', 'mean', 'validity', 'status'
+      'signedAngles',
+      'validCount',
+      'sum',
+      'mean',
+      'validity',
+      'status'
     ]);
     validateRequirement(id, Boolean(status), 'output.status is required');
     const capturedStatus = captureWritableStatusFields(id, status, STATUS_FIELDS);
@@ -150,7 +169,12 @@ export class GPUStreetTurnAngles implements GPUCommandNodeProducer {
     validateCapacity(id, 'turnPairs rows', turnCount, 0, MAXIMUM_STREET_TURN_COUNT);
     validateCapacity(id, 'streets.chainNodes rows', chainCapacity, 0, MAXIMUM_STREET_EDGE_COUNT);
     validateViewLength(id, 'streets.chainCosts', streetColumns.chainCosts, chainCapacity);
-    validateViewLength(id, 'streets.endpointBearings', streetColumns.endpointBearings, chainCapacity);
+    validateViewLength(
+      id,
+      'streets.endpointBearings',
+      streetColumns.endpointBearings,
+      chainCapacity
+    );
     validateViewLength(id, 'output.signedAngles', columns.signedAngles, turnCount);
     validateViewLength(id, 'output.validCount', columns.validCount, groupCount);
     validateViewLength(id, 'output.sum', columns.sum, groupCount);
@@ -226,14 +250,24 @@ export class GPUStreetTurnAngles implements GPUCommandNodeProducer {
       ...Object.values(status)
     ];
     validateGraphViewsBelongToGraph(id, graph, views);
-    validateNetworkViewBindings(id, graph, views.filter(view => view.length !== 0), {
-      'normalized turn offsets': turnOffsets.length * 4,
-      'prepared turn values': turnCount * 4,
-      'turn group sums': groupCount * 4
-    });
+    validateNetworkViewBindings(
+      id,
+      graph,
+      views.filter(view => view.length !== 0),
+      {
+        'normalized turn offsets': turnOffsets.length * 4,
+        'prepared turn values': turnCount * 4,
+        'turn group sums': groupCount * 4
+      }
+    );
 
     const flags = createTransientView(graph, `${id}-flags`, 'uint32', 1);
-    const safeOffsets = createTransientView(graph, `${id}-safe-offsets`, 'uint32', turnOffsets.length);
+    const safeOffsets = createTransientView(
+      graph,
+      `${id}-safe-offsets`,
+      'uint32',
+      turnOffsets.length
+    );
     const angleSum = createTransientView(graph, `${id}-angle-sum`, 'float32', groupCount);
     const globalValid = createTransientView(graph, `${id}-global-valid`, 'uint32', 1);
     const nodes: GPUCommandNode<Parameters>[] = [
@@ -275,28 +309,43 @@ const SEGMENT_COUNT: u32 = ${turnCount}u;`,
 
     if (turnCount === 0 || chainCapacity === 0) {
       nodes.push(
-        ...([
-          ['valid-count', validCount, 'u32', '0u'],
-          ['angle-sum', angleSum, 'f32', '0.0'],
-          ['global-valid', globalValid, 'u32', '0u']
-        ] as const).map(([name, view, type, value]) => createFillNode(graph, {
-          id: `${id}-empty-${name}`, operation: OPERATION, view, type, value
-        }))
+        ...(
+          [
+            ['valid-count', validCount, 'u32', '0u'],
+            ['angle-sum', angleSum, 'f32', '0.0'],
+            ['global-valid', globalValid, 'u32', '0u']
+          ] as const
+        ).map(([name, view, type, value]) =>
+          createFillNode(graph, {
+            id: `${id}-empty-${name}`,
+            operation: OPERATION,
+            view,
+            type,
+            value
+          })
+        )
       );
       if (turnCount !== 0) {
-        nodes.push(createWGSLKernelNode(graph, {
-          id: `${id}-empty-signed-angles`,
-          operation: OPERATION,
-          variant: 'empty-angles',
-          bindings: [getWGSLKernelBinding('signedAngles', signedAngles, 'read_write')],
-          invocationCount: turnCount,
-          declarations: GET_NAN_WGSL,
-          body: 'signedAngles[signedAnglesOffset + index] = getNaN();'
-        }));
+        nodes.push(
+          createWGSLKernelNode(graph, {
+            id: `${id}-empty-signed-angles`,
+            operation: OPERATION,
+            variant: 'empty-angles',
+            bindings: [getWGSLKernelBinding('signedAngles', signedAngles, 'read_write')],
+            invocationCount: turnCount,
+            declarations: GET_NAN_WGSL,
+            body: 'signedAngles[signedAnglesOffset + index] = getNaN();'
+          })
+        );
       }
     } else {
       const validPairs = createTransientView(graph, `${id}-valid-pairs`, 'uint32', turnCount);
-      const absoluteAngles = createTransientView(graph, `${id}-absolute-angles`, 'float32', turnCount);
+      const absoluteAngles = createTransientView(
+        graph,
+        `${id}-absolute-angles`,
+        'float32',
+        turnCount
+      );
       nodes.push(
         createWGSLKernelNode(graph, {
           id: `${id}-evaluate-turns`,
@@ -343,7 +392,10 @@ const SEGMENT_COUNT: u32 = ${turnCount}u;`,
           output: angleSum
         }).getCommandNodes(graph),
         ...new GPUReduction({
-          id: `${id}-reduce-global-valid`, operation: 'sum', input: validPairs, output: globalValid
+          id: `${id}-reduce-global-valid`,
+          operation: 'sum',
+          input: validPairs,
+          output: globalValid
         }).getCommandNodes(graph)
       );
     }

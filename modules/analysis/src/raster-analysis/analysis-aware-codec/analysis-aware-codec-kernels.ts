@@ -15,11 +15,14 @@ const VALID_TOLERANCE: u32 = 8u;
 `;
 
 /** Nonnegative error words sort by magnitude. Reduce the exact exceedance flags separately. */
-export function getAnalysisAwareCompareWGSL(kind: GPUAnalysisAwareCodecTask['kind']) {
+export function getAnalysisAwareCompareWGSL(
+  kind: GPUAnalysisAwareCodecTask['kind'],
+  core?: NonNullable<GPUAnalysisAwareCodecTask['core']> & {gridWidth: number}
+) {
   const statistic = kind === 'statistic';
-  return {
-    declarations: statistic
-      ? /* wgsl */ `${REPRESENTATION_ERROR_EXACT_WGSL}
+  const valueIndex = core ? 'cellIndex' : 'index';
+  const presenceDeclarations = statistic
+    ? /* wgsl */ `${REPRESENTATION_ERROR_EXACT_WGSL}
 fn isPresent(word: u32) -> bool { return (word & FLOAT32_MAGNITUDE) < FLOAT32_INFINITY_BITS; }
 fn absoluteDifference(referenceWord: u32, decodedWord: u32) -> ExactErrorWords {
   let referenceValue = placeExactSample(decodeFloatSample(referenceWord));
@@ -28,12 +31,39 @@ fn absoluteDifference(referenceWord: u32, decodedWord: u32) -> ExactErrorWords {
   if (exactIsNegative(magnitude)) { magnitude = negateExactWords(magnitude); }
   return magnitude;
 }`
-      : /* wgsl */ `fn isPresent(word: u32) -> bool { return word != 0xffffffffu; }`,
+    : /* wgsl */ `fn isPresent(word: u32) -> bool { return word != 0xffffffffu; }`;
+  const mapCoreIndex = core
+    ? /* wgsl */ `if (CORE_EMPTY != 0u) {
+    included[includedOffset + index] = 0u;
+    differences[differencesOffset + index] = 0u;
+    ${statistic ? 'exceedsTolerance[exceedsToleranceOffset + index] = 0u;' : ''}
+    return;
+  }
+  // The compact comparison row indexes the same full-grid cell in both task results.
+  let cellIndex = CORE_START + (index / CORE_WIDTH) * GRID_WIDTH + index % CORE_WIDTH;
+  `
+    : '';
+  return {
+    declarations: core
+      ? /* wgsl */ `${presenceDeclarations}
+override GRID_WIDTH: u32;
+override CORE_START: u32;
+override CORE_WIDTH: u32;
+override CORE_EMPTY: u32;`
+      : presenceDeclarations,
+    constants: core
+      ? {
+          GRID_WIDTH: core.gridWidth,
+          CORE_START: core.row * core.gridWidth + core.column,
+          CORE_WIDTH: Math.max(1, core.width),
+          CORE_EMPTY: Number(core.width === 0 || core.height === 0)
+        }
+      : undefined,
     body: /* wgsl */ `
-  let referenceWord = referenceValues[referenceValuesOffset + index];
-  let decodedWord = decodedValues[decodedValuesOffset + index];
-  let referencePresent = referenceValidity[referenceValidityOffset + index] != 0u && isPresent(referenceWord);
-  let decodedPresent = decodedValidity[decodedValidityOffset + index] != 0u && isPresent(decodedWord);
+  ${mapCoreIndex}let referenceWord = referenceValues[referenceValuesOffset + ${valueIndex}];
+  let decodedWord = decodedValues[decodedValuesOffset + ${valueIndex}];
+  let referencePresent = referenceValidity[referenceValidityOffset + ${valueIndex}] != 0u && isPresent(referenceWord);
+  let decodedPresent = decodedValidity[decodedValidityOffset + ${valueIndex}] != 0u && isPresent(decodedWord);
   included[includedOffset + index] = u32(referencePresent || decodedPresent);
   var difference = 0u;
   ${statistic ? 'var aboveTolerance = false;' : ''}

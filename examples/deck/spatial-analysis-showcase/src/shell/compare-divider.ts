@@ -108,7 +108,7 @@ export class CompareDivider {
       return;
     }
     const isToggle = spec.mode === 'toggle';
-    this.element.dataset.mode = isToggle ? 'toggle' : 'swipe';
+    this.element.dataset['mode'] = isToggle ? 'toggle' : 'swipe';
     this.labelA.textContent = spec.labels[0];
     this.labelB.textContent = spec.labels[1];
     this.holdButton.textContent = `Hold to compare: ${spec.labels[1]}`;

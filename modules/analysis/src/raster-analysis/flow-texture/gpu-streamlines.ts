@@ -568,7 +568,7 @@ fn getDirection(position: vec2<f32>, fieldExtent: vec4<f32>, directionSign: f32,
     // zeroes it once a round accepted no line (which, since the highest surviving line is always
     // accepted, means no line is undecided), so the remaining rounds cost no GPU work instead of
     // clearing the grid and sweeping every seed for nothing.
-    const iteration = createIterationState(graph, `${id}-rounds`, OPERATION, seedCount, id);
+    const iteration = createIterationState(graph, `${id}-rounds`, OPERATION, seedCount);
     nodes.push(
       createIterationResetNode<Parameters>(graph, {
         id: `${id}-rounds-reset`,
@@ -582,25 +582,18 @@ fn getDirection(position: vec2<f32>, fieldExtent: vec4<f32>, directionSign: f32,
     const gateSlots = createIterationGateSlotTable<Parameters>(graph, {
       id: `${id}-round-gate`,
       operation: OPERATION,
-      contributorId: id,
       groupSize: 1
     });
     nodes.push(gateSlots.writeNode);
     // The gated dispatch has one thread per seed, so the grid clear strides over the grid.
     const clearStride = Math.ceil(seedCount / 256) * 256;
     for (let round = 0; round < maximumIterations; round++) {
-      const claimGate = getIterationCondition<Parameters>(
-        iteration,
-        `${id}-round-${round}-claim`
-      );
+      const claimGate = getIterationCondition<Parameters>(iteration, `${id}-round-${round}-claim`);
       const decideGate = getIterationCondition<Parameters>(
         iteration,
         `${id}-round-${round}-decide`
       );
-      const clearGate = getIterationCondition<Parameters>(
-        iteration,
-        `${id}-round-${round}-clear`
-      );
+      const clearGate = getIterationCondition<Parameters>(iteration, `${id}-round-${round}-clear`);
       nodes.push(
         createWGSLKernelNode<Parameters>(graph, {
           id: `${id}-round-${round}-clear`,

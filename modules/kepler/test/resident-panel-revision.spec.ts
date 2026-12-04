@@ -110,8 +110,12 @@ test('a chart displays the fresh GPU sum after reverse settlement and only its o
     container
       .querySelector(`[aria-label="Chart: ${title}"] [aria-label^="Chart value:"]`)
       ?.getAttribute('aria-label');
-  const render = (original: ReturnType<typeof holdChartResults>, source: typeof original,
-    datasetId: string, title = 'Secondary') =>
+  const render = (
+    original: ReturnType<typeof holdChartResults>,
+    source: typeof original,
+    datasetId: string,
+    title = 'Secondary'
+  ) =>
     root.render([
       createElement(
         ResidentPanelViewContext.Provider,
@@ -151,7 +155,10 @@ test('a chart displays the fresh GPU sum after reverse settlement and only its o
     expect(primaryRequest.readerId).not.toBe(obsoleteSourceRequest.readerId);
     // CPU oracles skip the null, giving 2 - 1 = 1 and 11 - 2 = 9 exactly.
     expect(await primaryRequest.computed).toMatchObject({status: 'ready', result: {value: 1}});
-    expect(await obsoleteSourceRequest.computed).toMatchObject({status: 'ready', result: {value: 1}});
+    expect(await obsoleteSourceRequest.computed).toMatchObject({
+      status: 'ready',
+      result: {value: 1}
+    });
     await act(async () => primaryRequest.release());
     expect(readLabel('Primary')).toBe('Chart value: 1');
 
@@ -192,8 +199,7 @@ test('a chart displays the fresh GPU sum after reverse settlement and only its o
     expect(readLabel('Primary')).toBe('Chart value: 1');
   } finally {
     await act(async () => root.unmount());
-    for (const source of heldSources)
-      for (const request of source.requests) request.release();
+    for (const source of heldSources) for (const request of source.requests) request.release();
     container.remove();
     vi.unstubAllGlobals();
     const fence = device.createFence();
@@ -234,19 +240,28 @@ test('retiring a filtered grouped chart does not hide or reread its sibling', as
     });
     const listeners = new Set<() => void>();
     binding = new ResidentScopeBinding({
-      session, datasetId: dataset.id, fields: {}, plots: {},
+      session,
+      datasetId: dataset.id,
+      fields: {},
+      plots: {},
       onUpdate: () => listeners.forEach(listener => listener()),
-      onUnsupported: reason => { throw new Error(reason); }
+      onUnsupported: reason => {
+        throw new Error(reason);
+      }
     });
     const explorer = session.openExplorer(dataset.id, {
-      dimensions: [binding.externalDimension], maximumReadbackBytes: 4096,
+      dimensions: [binding.externalDimension],
+      maximumReadbackBytes: 4096,
       workingMemoryBudgetBytes: 1024 * 1024
     });
     binding.bind(explorer);
     brush = makeResidentChartTestMask('included', dataset.value.columns['included']);
     binding.setBrushMask(brush, {charts: true});
     provider = new ResidentChartProvider({
-      session, explorer, selection: binding, workingMemoryBudgetBytes: 1024 * 1024,
+      session,
+      explorer,
+      selection: binding,
+      workingMemoryBudgetBytes: 1024 * 1024,
       subscribe: listener => {
         listeners.add(listener);
         return () => listeners.delete(listener);
@@ -255,19 +270,32 @@ test('retiring a filtered grouped chart does not hide or reread its sibling', as
     const chartSource = holdChartResults(provider);
     held = chartSource;
     const chart: NativeChartConfiguration = {
-      id: 'shared-grouped-chart', type: 'barChart', title: 'Grouped', dataId: dataset.id,
-      applyFilters: true, display: {}, chartDisplay: {},
+      id: 'shared-grouped-chart',
+      type: 'barChart',
+      title: 'Grouped',
+      dataId: dataset.id,
+      applyFilters: true,
+      display: {},
+      chartDisplay: {},
       xAxis: {field: {name: 'category', type: 'string'}, aggregation: 'uniqueBin'},
       yAxis: {field: {name: 'value', type: 'real'}, aggregation: 'sum'}
     };
     const renderCard = (title: string, view: ResidentPanelView) =>
-      createElement(ResidentPanelViewContext.Provider, {key: title, value: view},
+      createElement(
+        ResidentPanelViewContext.Provider,
+        {key: title, value: view},
         createElement(ResidentChartCard, {
-          chart: {...chart, title}, provider: chartSource, datasets: {}, readOnly: true, jsonEditor: null
+          chart: {...chart, title},
+          provider: chartSource,
+          datasets: {},
+          readOnly: true,
+          jsonEditor: null
         })
       );
     const revision = binding.currentRevision;
-    await act(async () => root.render([renderCard('Primary', primary), renderCard('Secondary', secondary)]));
+    await act(async () =>
+      root.render([renderCard('Primary', primary), renderCard('Secondary', secondary)])
+    );
     expect(chartSource.requests).toHaveLength(2);
     for (const request of chartSource.requests) {
       const result = await request.computed;
@@ -275,14 +303,20 @@ test('retiring a filtered grouped chart does not hide or reread its sibling', as
       if (result?.status !== 'ready' || !('summaries' in result.result))
         throw new Error('Expected category results');
       const summaries = result.result.summaries;
-      expect(summaries.map(({category, value}) => [category, value])).toEqual(expect.arrayContaining([
-        ['Alpha', 2], ['Beta', 3]
-      ]));
+      expect(summaries.map(({category, value}) => [category, value])).toEqual(
+        expect.arrayContaining([
+          ['Alpha', 2],
+          ['Beta', 3]
+        ])
+      );
     }
-    await act(async () => { for (const request of chartSource.requests) request.release(); });
-    const primaryLabel = () => container.querySelector(
-      '[aria-label="Chart: Primary"] [aria-label="Chart category summary"]'
-    );
+    await act(async () => {
+      for (const request of chartSource.requests) request.release();
+    });
+    const primaryLabel = () =>
+      container.querySelector(
+        '[aria-label="Chart: Primary"] [aria-label="Chart category summary"]'
+      );
     const label = primaryLabel();
     expect(label).not.toBeNull();
     const secondaryRequest = chartSource.requests.find(request => request.title === 'Secondary')!;

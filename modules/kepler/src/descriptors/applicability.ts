@@ -616,6 +616,18 @@ function assignRoles(
   const warnings: string[] = [];
   const mappingReasons: RoleProblem[] = [];
   const hardReasons: RoleProblem[] = [];
+  const missingNumericColumns = inputDescriptor.requiredNumericColumns?.filter(
+    name =>
+      !dataset.columns.some(
+        column => column.name === name && (column.type === 'number' || column.type === 'integer')
+      )
+  );
+  if (missingNumericColumns?.length) {
+    hardReasons.push({
+      what: `"${dataset.label}" needs these numeric columns: ${missingNumericColumns.join(', ')}`,
+      remedy: `Supply numeric columns with those names for "${inputDescriptor.name}"`
+    });
+  }
   const roleCandidates: Record<string, string[]> = {};
   for (const field of inputDescriptor.fields) {
     const chosen = roleColumns[field.role];

@@ -97,7 +97,7 @@ export type GPUDFineObjectDetectionHeadProps = {
  * Checkpoints and inputs must keep the f32 arithmetic intermediates finite.
  *
  * Compile-time: device, model, class count, grid dimensions and pixel interpretation,
- * spatial context, shard layout and all view shapes, including output capacity.
+ * spatial context, shard layout, optional pixel box view and all view shapes, including capacity.
  * Per-frame: query, reference, weight and parameter contents (threshold and affine).
  */
 export class GPUDFineObjectDetectionHead implements GPUCommandNodeProducer {
@@ -128,44 +128,27 @@ export class GPUDFineObjectDetectionHead implements GPUCommandNodeProducer {
       largestScratchBytes,
       'reduce classCount or select nano'
     );
-    // The diagnostic ID can repeat. Reserve a different scratch prefix for each declaration.
-    for (;;) {
-      const scope = nextScratchScope.get(graph) ?? 0;
-      nextScratchScope.set(graph, scope + 1);
-      const namespace = `${DFINE_HEAD_ID}-scratch-${scope}`;
-      if (boundViews.some(view => view.buffer.id.startsWith(`${namespace}-`))) continue;
-      const commands = new ObjectDetectionGraph(
-        graph,
-        id,
-        this.plan.layout,
-        this.plan.weightViews,
-        namespace
-      );
-      try {
-        const {boxes, logits, invalid} = createDFineHeadKernels(
-          commands,
-          this.plan.topology,
-          this.plan.classCount,
-          this.plan.decoderQueries,
-          this.plan.referenceBoxes
-        );
-        publishObjectDetections(commands, this.plan, boxes, logits, invalid);
-      } catch (error) {
-        // Other graph resources may also occupy this prefix. This attempt's nodes have not
-        // been added, so abandoned scratch handles require no physical allocation.
-        if (
-          !(error instanceof Error) ||
-          !error.message.startsWith(`GPUCommandGraph resource id "${namespace}-`) ||
-          !error.message.endsWith('" is already in use')
-        ) {
-          throw error;
-        }
-        continue;
-      }
-      const nodes = Object.freeze(commands.nodes);
-      this.cache.set(graph, nodes);
-      return nodes;
-    }
+    // Repeated diagnostic IDs still need distinct command IDs.
+    const scope = nextScratchScope.get(graph) ?? 0;
+    nextScratchScope.set(graph, scope + 1);
+    const commands = new ObjectDetectionGraph(
+      graph,
+      id,
+      this.plan.layout,
+      this.plan.weightViews,
+      `${DFINE_HEAD_ID}-scratch-${scope}`
+    );
+    const {boxes, logits, invalid} = createDFineHeadKernels(
+      commands,
+      this.plan.topology,
+      this.plan.classCount,
+      this.plan.decoderQueries,
+      this.plan.referenceBoxes
+    );
+    publishObjectDetections(commands, this.plan, boxes, logits, invalid);
+    const nodes = Object.freeze(commands.nodes);
+    this.cache.set(graph, nodes);
+    return nodes;
   }
 }
 
@@ -230,7 +213,12 @@ function createDFineHeadPlan(props: GPUDFineObjectDetectionHeadProps) {
     format: Format,
     length: number
   ) => {
-    validateSinglePackedView(view, [format], {id, contributor: 'GPUDFineObjectDetectionHead'}, name);
+    validateSinglePackedView(
+      view,
+      [format],
+      {id, contributor: 'GPUDFineObjectDetectionHead'},
+      name
+    );
     validateViewLength(id, name, view, length);
     validateRequirement(
       id,
@@ -274,7 +262,12 @@ function createDFineHeadPlan(props: GPUDFineObjectDetectionHeadProps) {
       'float32',
       queryCount * DFINE_HEAD_SIDE_COUNT
     ),
-    parameters: checkView('parameters', parameters, 'float32', IMAGE_OBJECT_DETECTION_PARAMETER_LENGTH)
+    parameters: checkView(
+      'parameters',
+      parameters,
+      'float32',
+      IMAGE_OBJECT_DETECTION_PARAMETER_LENGTH
+    )
   };
   for (const [index, view] of decoderQueries.entries()) {
     const name = `decoderQueries[${index}]`;
@@ -291,13 +284,10 @@ function createDFineHeadPlan(props: GPUDFineObjectDetectionHeadProps) {
   }
 
   validateRequirement(id, Boolean(output), 'output must supply detection columns and status');
-  const {boxes, scores, classIds, queryIds, status} = captureConstructionFields(output, [
-    'boxes',
-    'scores',
-    'classIds',
-    'queryIds',
-    'status'
-  ]);
+  const {boxes, pixelBoxes, scores, classIds, queryIds, status} = captureConstructionFields(
+    output,
+    ['boxes', 'pixelBoxes', 'scores', 'classIds', 'queryIds', 'status']
+  );
   validateRequirement(id, Boolean(boxes), 'output.boxes must be a packed float32x4 view');
   const capacity = boxes.length;
   validateCapacity(id, 'output.boxes capacity', capacity, 1, queryCount);
@@ -318,6 +308,15 @@ function createDFineHeadPlan(props: GPUDFineObjectDetectionHeadProps) {
     );
   }
   validateDisjointWritableViews(id, outputs, {strictAlignedBindings: true});
+  if (pixelBoxes !== undefined) {
+    outputs['output.pixelBoxes'] = checkView(
+      'output.pixelBoxes',
+      pixelBoxes,
+      'float32x4',
+      capacity
+    );
+    validateDisjointWritableViews(id, outputs, {separateDispatches: true});
+  }
   validateGraphOutputsDisjointFromInputs(id, outputs, inputs);
 
   const sortExponent = Math.ceil(Math.log2(queryCount * classCount));
@@ -383,7 +382,10 @@ function createDFineHeadPlan(props: GPUDFineObjectDetectionHeadProps) {
 
   // Bitonic sort adds setup, compare/exchange stages and gather.
   const estimatedCommandNodeCount =
-    NON_SORT_NODE_BUDGET + 3 + (sortExponent * (sortExponent + 1)) / 2;
+    NON_SORT_NODE_BUDGET +
+    3 +
+    (sortExponent * (sortExponent + 1)) / 2 +
+    Number(pixelBoxes !== undefined);
   validateCommandNodeBudget(id, estimatedCommandNodeCount);
   return {
     id,
@@ -398,7 +400,7 @@ function createDFineHeadPlan(props: GPUDFineObjectDetectionHeadProps) {
     referenceBoxes,
     parameters,
     pointPixels: pixelInterpretation === 'point',
-    output: {boxes, scores, classIds, queryIds, status: capturedStatus},
+    output: {boxes, pixelBoxes, scores, classIds, queryIds, status: capturedStatus},
     largestScratchBytes,
     estimatedCommandNodeCount
   };

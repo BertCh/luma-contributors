@@ -202,11 +202,18 @@
       ],
       "when": "always",
       "specs": [
+        "modules/lenses/test/computation-docs/website-geoparquet-entry.node.spec.ts",
         "modules/lenses/test/computation-docs/website-run-settlement.node.spec.ts",
         "modules/lenses/test/computation-docs/website-run-wall-clock-settlement.spec.ts",
         "modules/lenses/test/computation-docs/website-run-watchdog.node.spec.ts"
       ],
       "reason": "Website run inventory and settlement checks"
+    },
+    {
+      "glob": ["website/build/catalog-plugin.ts"],
+      "when": "always",
+      "specs": ["modules/lenses/test/computation-docs/website-geoparquet-entry.node.spec.ts"],
+      "reason": "GeoParquet function route uses the production catalog summary loader"
     },
     {
       "glob": ["docs/api/**/*.md", "docs/lens-records/**/*.json"],
@@ -235,6 +242,16 @@
       "reason": "Script gate coverage"
     },
     {
+      "glob": [
+        "scripts/check-format-parser-imports.mjs",
+        "scripts/format-parser-html-scripts.mjs",
+        "scripts/format-parser-import-baseline.json"
+      ],
+      "when": "always",
+      "specs": ["modules/analysis/test/analysis-core/format-parser-import-guard.node.spec.ts"],
+      "reason": "Direct format-parser guard and migration baseline fixtures"
+    },
+    {
       "glob": ["modules/analysis/test/oracles/**"],
       "when": "always",
       "specsMatching": [
@@ -246,10 +263,44 @@
       "reason": "Oracle sources and provenance fixtures read by computed name"
     },
     {
+      "glob": [
+        "modules/analysis/test/oracles/overture_transportation_oracle.py",
+        "modules/analysis/test/gpu-network/transportation-extract/overture_transportation_oracle.py",
+        "modules/analysis/test/gpu-network/transportation-extract/overture-transportation-oracle-input.json",
+        "modules/analysis/test/gpu-network/transportation-extract/overture-transportation-networkx.json"
+      ],
+      "when": "always",
+      "specs": ["modules/analysis/test/gpu-network/transportation-extract/overture-transportation-extract.node.spec.ts"],
+      "reason": "Overture transportation parity uses the retained NetworkX results and their input fixtures"
+    },
+    {
+      "glob": ["modules/analysis/test/geospatial-analysis/vector-export/vector_export_oracle.py"],
+      "when": "always",
+      "specs": ["modules/analysis/test/geospatial-analysis/vector-export/vector-export.node.spec.ts"],
+      "reason": "Vector export invokes its independent reader oracle by path"
+    },
+    {
       "glob": ["modules/analysis/test/oracles/upstream-golden/**"],
       "when": "always",
       "specs": ["modules/analysis/test/oracles/upstream-golden.node.spec.ts"],
       "reason": "Upstream golden fixtures read by manifest entry"
+    },
+    {
+      "glob": [
+        "package.json",
+        "yarn.lock",
+        "modules/kepler/test/duckdb-wasm.node.spec.ts",
+        "modules/analysis/test/dataframe/partition-windows/partition-window-oracle.ts"
+      ],
+      "when": "always",
+      "specs": ["modules/analysis/test/dataframe/partition-windows/partition-windows-duckdb.node.spec.ts"],
+      "reason": "DuckDB WASM loader and partition-window SQL fixtures"
+    },
+    {
+      "glob": ["modules/analysis/test/geospatial-analysis/geoarrow-ports/geoarrow_port_oracle.py"],
+      "when": "always",
+      "specs": ["modules/analysis/test/geospatial-analysis/geoarrow-ports/geoarrow-ports.node.spec.ts"],
+      "reason": "GeoArrow port acceptance invokes the Python IPC oracle at runtime"
     },
     {
       "glob": ["modules/analysis/test/oracles/fixtures/**"],
@@ -270,6 +321,12 @@
       "reason": "Source datasets hashed by raster parity provenance fixtures"
     },
     {
+      "glob": ["examples/deck/spatial-analysis-showcase/src/scenes/radiant-courtyard/**"],
+      "when": "always",
+      "specs": ["modules/lenses/test/spatial-analysis-examples/radiant-courtyard-browser.spec.ts"],
+      "reason": "The courtyard browser spec opens the standalone HTML entry by URL"
+    },
+    {
       "glob": [
         "examples/deck/spatial-analysis-showcase/public/data/dixie-spectral/manifest.json",
         "scripts/data-cache/data-lock.json",
@@ -278,6 +335,22 @@
       "when": "always",
       "specs": ["modules/lenses/test/computation-lenses/showcase-remote-data.node.spec.ts"],
       "reason": "Frozen spectral manifest, lock, and band read by the showcase fixture routing check"
+    },
+    {
+      "glob": [
+        "examples/deck/spatial-analysis-showcase/package.json",
+        "examples/deck/spatial-analysis-showcase/scripts/prepare-sentinel-display.mjs",
+        "examples/deck/spatial-analysis-showcase/src/data/remote/**",
+        "website/package.json",
+        "website/scripts/prepare-display-rasters.mjs",
+        "website/build/{display-raster-source,range-geotiff}.ts",
+        "website/src/gpu/data/{display-raster-assets,sentinel-display}.ts",
+        "package.json",
+        "yarn.lock"
+      ],
+      "when": "always",
+      "specs": ["modules/lenses/test/spatial-analysis-examples/cog-display-preparation.node.spec.ts"],
+      "reason": "Showcase display recipe bundle and shared loaders.gl import resolution for display preparation"
     },
     {
       "glob": [

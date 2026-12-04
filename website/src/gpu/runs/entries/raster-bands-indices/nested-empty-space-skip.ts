@@ -41,9 +41,16 @@ function createBricks() {
   const dense = new Set<number>();
   for (let row = 8; row < SIDE; row++) occupancy.fill(CELL.unknown, row * SIDE, row * SIDE + 8);
   const blockers = [
-    [11, 1], [11, 2], [10, 3],
-    [13, 4], [13, 5], [13, 6], [13, 7],
-    [10, 10], [11, 11], [12, 12]
+    [11, 1],
+    [11, 2],
+    [10, 3],
+    [13, 4],
+    [13, 5],
+    [13, 6],
+    [13, 7],
+    [10, 10],
+    [11, 11],
+    [12, 12]
   ];
   const occupied = new Set(blockers.map(([column, row]) => column + row * SIDE));
   for (const [record, column, row, side, offset] of [
@@ -110,10 +117,12 @@ export default defineOperationRun({
     const guide = builder.upload(
       'guide',
       'float32x4',
-      Float32Array.from(RAY_STARTS.slice(1).flatMap((cell, index) => [
-        ...inputs.center(cell),
-        ...inputs.center(RAY_ENDS[index + 1])
-      ]))
+      Float32Array.from(
+        RAY_STARTS.slice(1).flatMap((cell, index) => [
+          ...inputs.center(cell),
+          ...inputs.center(RAY_ENDS[index + 1])
+        ])
+      )
     );
     return {
       outputs: {occupancy, guide, hits, submittedEnds},
@@ -167,17 +176,23 @@ export default defineOperationRun({
       values: outputs.occupancy,
       columns: SIDE,
       rows: SIDE,
-      categories: [[...theme.muted, 0.9], [0, 0, 0, 0], [...theme.ink, 0.7]]
+      categories: [
+        [...theme.muted, 0.9],
+        [0, 0, 0, 0],
+        [...theme.ink, 0.7]
+      ]
     },
     {layer: 'lines', context: true, segments: outputs.guide, color: [...theme.ink, 0.45]},
-    ...(extra ? [
-      {
-        layer: 'dots' as const,
-        positions: extra.positions,
-        values: extra.categories,
-        categories: resultColors,
-        radius: 8
-      }
-    ] : [])
+    ...(extra
+      ? [
+          {
+            layer: 'dots' as const,
+            positions: extra.positions,
+            values: extra.categories,
+            categories: resultColors,
+            radius: 8
+          }
+        ]
+      : [])
   ]
 });

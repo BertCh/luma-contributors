@@ -29,7 +29,7 @@ const SOURCE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../src'
 const DOCS_ROOT = resolve(SOURCE_ROOT, '../../../docs/api');
 const INVERSE_PROBLEM_ENTRY = 'testing/inverse-problem';
 const DOCUMENTED_EXPORT =
-  /GPU[A-Z]\w+|add\w+Recipe|AdjointDotProductCheck|FiniteDifferenceGradientCheck|TwinExperiment/;
+  /GPU[A-Z]\w+|add\w+Recipe|AdjointDotProductCheck|FiniteDifferenceGradientCheck|LASPointCloud|TwinExperiment/;
 
 /** Shared layers that every analysis entry may import. They import no analysis entry. */
 const SHARED_LAYERS = ['analysis-core'] as const;
@@ -181,7 +181,8 @@ function getContributorDocIssues(
           section =>
             !/ parameters$/i.test(section.heading) &&
             Boolean(section.body.trim()) &&
-            section.heading.match(/\b(GPU[A-Z]\w+|add\w+Recipe)\b/g)?.includes(name)
+            (section.heading === name ||
+              section.heading.match(/\b(GPU[A-Z]\w+|add\w+Recipe)\b/g)?.includes(name))
         )
     );
     const destination = grouped[identity];

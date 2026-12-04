@@ -133,12 +133,14 @@ export class GPUVariationalHyperbolicLCSOperation extends GPUContributorOperatio
         return value === undefined ? [] : [[name, `status.${name}`, value] as const];
       })
     ];
-    const rankingOptions = captured.ranking && captureConstructionFields(captured.ranking, [
-      'parameters',
-      'lineCapacity',
-      'vertexCapacity',
-      'output'
-    ]);
+    const rankingOptions =
+      captured.ranking &&
+      captureConstructionFields(captured.ranking, [
+        'parameters',
+        'lineCapacity',
+        'vertexCapacity',
+        'output'
+      ]);
     const ranking = rankingOptions && captureVariationalLCSRanking(id, rankingOptions);
     if (rankingOptions) {
       validateVariationalLCSRankingCapacity(
@@ -192,10 +194,12 @@ export class GPUVariationalHyperbolicLCSOperation extends GPUContributorOperatio
                 format: 'float32' as const,
                 length: rankingOptions.lineCapacity
               },
-              ...Object.fromEntries(RANKING_STATUS_FIELDS.map(name => [
-                `ranking.status.${name}`,
-                {value: ranking.output.status[name], format: 'uint32' as const, length: 1}
-              ]))
+              ...Object.fromEntries(
+                RANKING_STATUS_FIELDS.map(name => [
+                  `ranking.status.${name}`,
+                  {value: ranking.output.status[name], format: 'uint32' as const, length: 1}
+                ])
+              )
             }
           : {})
       },
@@ -225,10 +229,12 @@ export class GPUVariationalHyperbolicLCSOperation extends GPUContributorOperatio
                     offsets: getView('rankedOffsets', 'uint32'),
                     sourceFeatureRows: getView('rankedSourceFeatureRows', 'uint32'),
                     scores: getView('rankedScores', 'float32'),
-                    status: Object.fromEntries(RANKING_STATUS_FIELDS.map(name => [
-                      name,
-                      getView(`ranking.status.${name}`, 'uint32')
-                    ])) as GPUVariationalLCSRankingStatus
+                    status: Object.fromEntries(
+                      RANKING_STATUS_FIELDS.map(name => [
+                        name,
+                        getView(`ranking.status.${name}`, 'uint32')
+                      ])
+                    ) as GPUVariationalLCSRankingStatus
                   }
                 }
               }

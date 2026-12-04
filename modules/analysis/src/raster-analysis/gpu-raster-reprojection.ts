@@ -657,7 +657,38 @@ var valid=readAffine(17u)==${GPU_RASTER_REPROJECTION_PARAMETER_VERSION}.0&&isFin
       ? getSignedRasterSamplingBody(signedFilter, props.noDataPolicy, isOutside, getSampleIndex)
       : method === 'nearest'
         ? `let sampleColumn=i32(floor(column))+select(0,1,fract(column)>=0.5);let sampleRow=i32(floor(row))+select(0,1,fract(row)>=0.5);if(${sampleOutside}){valid=false;}else{let sampleIndex=${sampleIndex};valid=valid&&sourceValidity[sourceValidityOffset+sampleIndex]!=0u;${nativeLabels ? 'label=source[sourceOffset+sampleIndex];total=f32(label);' : 'total=source[sourceOffset+sampleIndex];'}weightSum=1.0;}`
-        : `let baseColumn=i32(floor(column));let baseRow=i32(floor(row));let fraction=vec2<f32>(fract(column),fract(row));for(var rowOffset=0;rowOffset<2;rowOffset++){for(var columnOffset=0;columnOffset<2;columnOffset++){let weight=select(1.0-fraction.x,fraction.x,columnOffset==1)*select(1.0-fraction.y,fraction.y,rowOffset==1);if(weight==0.0){continue;}let sampleColumn=baseColumn+columnOffset;let sampleRow=baseRow+rowOffset;var sampleValid=${bilinearInside};if(sampleValid){let sampleIndex=${sampleIndex};sampleValid=sourceValidity[sourceValidityOffset+sampleIndex]!=0u;if(sampleValid){total+=weight*source[sourceOffset+sampleIndex];weightSum+=weight;}}${props.noDataPolicy === 'renormalize' ? '' : 'valid=valid&&sampleValid;'}}}`;
+        : /* wgsl */ `
+if (valid) {
+  let samplePosition = vec2f(column, row);
+  let lowerCoordinate = floor(samplePosition);
+  let upperCoordinate = ceil(samplePosition);
+  let atCenter = samplePosition == lowerCoordinate;
+  // Distances to the opposite lattice neighbors give the axis weights. Just below zero,
+  // deriving the earlier weight from 1.0 minus the rounded later weight loses the tap.
+  let earlierWeight = select(upperCoordinate - samplePosition, vec2f(1.0), atCenter);
+  let laterWeight = samplePosition - lowerCoordinate;
+  for (var rowOffset = 0; rowOffset < 2; rowOffset++) {
+    if (rowOffset == 1 && atCenter.y) { continue; }
+    let rowWeight = select(earlierWeight.y, laterWeight.y, rowOffset == 1);
+    for (var columnOffset = 0; columnOffset < 2; columnOffset++) {
+      if (columnOffset == 1 && atCenter.x) { continue; }
+      // Keep geometric support for strict validity even if the weight product underflows.
+      let weight = rowWeight * select(earlierWeight.x, laterWeight.x, columnOffset == 1);
+      let sampleColumn = i32(lowerCoordinate.x) + columnOffset;
+      let sampleRow = i32(lowerCoordinate.y) + rowOffset;
+      var sampleValid = ${bilinearInside};
+      if (sampleValid) {
+        let sampleIndex = ${sampleIndex};
+        sampleValid = sourceValidity[sourceValidityOffset + sampleIndex] != 0u;
+        if (sampleValid) {
+          total += weight * source[sourceOffset + sampleIndex];
+          weightSum += weight;
+        }
+      }
+      ${props.noDataPolicy === 'renormalize' ? '' : 'valid = valid && sampleValid;'}
+    }
+  }
+}`;
     const samplingCoordinates = window
       ? /* wgsl */ `${READ_REPROJECTION_WINDOW_WGSL}
 let projectedColumn = coordinates[coordinatesOffset + 2u * index];

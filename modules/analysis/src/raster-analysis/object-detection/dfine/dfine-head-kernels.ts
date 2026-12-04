@@ -31,9 +31,7 @@ const PROJECTION_VALUES = Array.from({length: DFINE_HEAD_BIN_COUNT}, (_, binInde
   const magnitude =
     Math.abs(signedStep) === CENTER_BIN
       ? 2 * INNER_PROJECTION_BOUND
-      : Math.expm1(
-          (Math.log1p(INNER_PROJECTION_BOUND) * Math.abs(signedStep)) / (CENTER_BIN - 1)
-        );
+      : Math.expm1((Math.log1p(INNER_PROJECTION_BOUND) * Math.abs(signedStep)) / (CENTER_BIN - 1));
   return getWGSLFloatLiteral(Math.sign(signedStep) * magnitude);
 });
 

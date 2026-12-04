@@ -452,14 +452,15 @@ it('quantises to opposite bins on either side of a represented non-binary midpoi
     pixelInterpretation: 'point'
   };
   const elevation = Array<number>(4).fill(0);
-  const depthResolution = Math.fround(0.1);
+  const depthResolution = 0.1;
+  const representedResolution = Math.fround(depthResolution);
   await withCamera(device, {grid, imageWidth: 1, imageHeight: 1, elevation}, async run => {
     // The second pair also exercises the quotient bits beyond the initial integer division.
     for (const [lowerBin, depths] of [
       [2, [0.25, 0.25 + 2 ** -25]],
       [642, [64.25, 64.25 + 2 ** -17]]
     ] as const) {
-      const midpoint = (lowerBin + 0.5) * depthResolution;
+      const midpoint = (lowerBin + 0.5) * representedResolution;
       expect(depths[0]).toBeLessThan(midpoint);
       expect(depths[1]).toBeGreaterThan(midpoint);
       for (const [index, depth] of depths.entries()) {
@@ -469,9 +470,18 @@ it('quantises to opposite bins on either side of a represented non-binary midpoi
         });
         const frame = await run(settings);
         compareImages(frame, computeVirtualDepthCameraReference(settings, 1, 1, elevation));
-        expect(frame.depth).toEqual([Math.fround((lowerBin + index) * depthResolution)]);
+        expect(frame.depth).toEqual([Math.fround((lowerBin + index) * representedResolution)]);
       }
     }
+    const farPlane = makeVirtualDepthCameraSettings(grid, {
+      cameraPosition: [0.5, 0.5, 0.9375],
+      maximumDepth: 1,
+      depthResolution: 0.2
+    });
+    const atFarPlane = await run(farPlane);
+    expect(atFarPlane.validity).toEqual([1]);
+    expect(atFarPlane.depth).toEqual([1]);
+
     const finerThanFloat32 = makeVirtualDepthCameraSettings(grid, {
       cameraPosition: [0.5, 0.5, 32],
       depthResolution: Math.fround(0.000001)
@@ -561,19 +571,24 @@ it('honors calibrated no-data facets, axial clipping, half-bin quantisation and 
         computeVirtualDepthCameraReference(nearClipped, 2, 1, elevation)
       );
 
-      const invalidParameters = getGPUVirtualDepthCameraParameterValues(settings);
-      invalidParameters[1] = 0x7fc00000;
-      const invalid = await run(invalidParameters);
-      expect(invalid.validity).toEqual([0, 0]);
-      expect(invalid.depth.every(Number.isNaN)).toBe(true);
-      expect(invalid.incidenceAngle.every(Number.isNaN)).toBe(true);
-      expect(invalid.status).toEqual({
-        complete: 0,
-        converged: 0,
-        iterationCount: 0,
-        iterationLimitReached: 0
-      });
-      expect(await run(settings)).toEqual(first);
+      for (const [wordIndex, wordValue] of [
+        [VIRTUAL_DEPTH_CAMERA_PARAMETER_WORD.focalLength, 0x7fc00000],
+        [VIRTUAL_DEPTH_CAMERA_PARAMETER_WORD.depthResolution, 0x00000001]
+      ] as const) {
+        const invalidParameters = getGPUVirtualDepthCameraParameterValues(settings);
+        invalidParameters[wordIndex] = wordValue;
+        const invalid = await run(invalidParameters);
+        expect(invalid.validity).toEqual([0, 0]);
+        expect(invalid.depth.every(Number.isNaN)).toBe(true);
+        expect(invalid.incidenceAngle.every(Number.isNaN)).toBe(true);
+        expect(invalid.status).toEqual({
+          complete: 0,
+          converged: 0,
+          iterationCount: 0,
+          iterationLimitReached: 0
+        });
+        expect(await run(settings)).toEqual(first);
+      }
     }
   );
 });

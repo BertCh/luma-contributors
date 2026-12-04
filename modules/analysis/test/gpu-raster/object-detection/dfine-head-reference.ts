@@ -17,6 +17,11 @@ export const DFINE_TEST_GRID: GPURasterMetadata = {
   affine: [2, 0.5, 100, -0.25, -3, 500]
 };
 
+export const DFINE_COLLAPSED_WORLD_GRID: GPURasterMetadata = {
+  ...DFINE_TEST_GRID,
+  affine: [0.00025, 0, 6000000, 0, 1, 0]
+};
+
 export function makeDFineHeadInputs(hiddenWidth: number) {
   const decoderQueries = Array.from({length: 3}, () => new Float32Array(QUERY_COUNT * hiddenWidth));
   const referenceBoxes = new Float32Array(QUERY_COUNT * 4);
@@ -35,7 +40,11 @@ export function makeDFineHeadInputs(hiddenWidth: number) {
       decoderQueries[layerIndex][queryIndex * hiddenWidth] = signal;
     });
   }
-  for (const [queryIndex, classSignal] of [[0, 2], [1, 3], [299, 2.5]]) {
+  for (const [queryIndex, classSignal] of [
+    [0, 2],
+    [1, 3],
+    [299, 2.5]
+  ]) {
     decoderQueries[2][(queryIndex + 1) * hiddenWidth - 1] = classSignal;
   }
   return {decoderQueries, referenceBoxes, scoreBiases: [-4, -5], qualityGain: 1};
@@ -53,10 +62,10 @@ export function makeSaturatedDFineHeadInputs(hiddenWidth: number) {
 export function makeDFineHeadWeights(
   layout: DFineObjectDetectionHeadWeightLayout,
   hiddenWidth: number,
-  {scoreBiases, qualityGain}: Pick<
-    ReturnType<typeof makeDFineHeadInputs>,
-    'scoreBiases' | 'qualityGain'
-  >
+  {
+    scoreBiases,
+    qualityGain
+  }: Pick<ReturnType<typeof makeDFineHeadInputs>, 'scoreBiases' | 'qualityGain'>
 ): Float32Array[] {
   const weights = layout.bufferLengths.map(length => new Float32Array(length));
   const set = (name: string, word: number, value: number) => {
@@ -82,7 +91,12 @@ export function makeDFineHeadWeights(
   set('dec_bbox_head.0.layers.2.bias', 3 * BIN_COUNT + 31, LOG_TWO);
   setProjection('dec_bbox_head.1', cornerWidth, 0, LOG_TWO);
   setProjection('dec_bbox_head.1', cornerWidth, BIN_COUNT + 32, LOG_TWO);
-  for (const [binIndex, slope] of [[24, 2], [32, 1.5], [16, 1], [1, 0.5]]) {
+  for (const [binIndex, slope] of [
+    [24, 2],
+    [32, 1.5],
+    [16, 1],
+    [1, 0.5]
+  ]) {
     setProjection('dec_bbox_head.2', cornerWidth, 2 * BIN_COUNT + binIndex, slope * LOG_TWO);
   }
   set('dec_score_head.2.weight', (hiddenWidth - 1) * 2, 3);
@@ -151,8 +165,14 @@ export function referenceDFineHeadQuery(
     inputs.qualityGain *
     Math.max(
       0,
-      4 * left.top[0] + 2 * bottom.top[3] + right.meanTopFour + QUALITY_BIAS -
-        0.5 * highest + 0.25 * next + 0.5 * thirdHighest + 0.75 * fourth
+      4 * left.top[0] +
+        2 * bottom.top[3] +
+        right.meanTopFour +
+        QUALITY_BIAS -
+        0.5 * highest +
+        0.25 * next +
+        0.5 * thirdHighest +
+        0.75 * fourth
     );
   const classSignal = inputs.decoderQueries[2][queryWord + hiddenWidth - 1];
   const logits = [
@@ -190,10 +210,11 @@ export function referenceDFineHead(
   threshold: number,
   capacity: number
 ) {
-  const affine = grid.affine.map(Math.fround);
+  const round = Math.fround;
+  const affine = grid.affine.map(round);
   const [columnX, rowX, originX, columnY, rowY, originY] = affine;
-  const determinant = Math.fround(Math.fround(columnX * rowY) - Math.fround(rowX * columnY));
-  const packedThreshold = Math.fround(threshold);
+  const determinant = round(round(columnX * rowY) - round(rowX * columnY));
+  const packedThreshold = round(threshold);
   if (
     !(packedThreshold >= 0 && packedThreshold <= 1) ||
     !affine.every(Number.isFinite) ||
@@ -210,28 +231,45 @@ export function referenceDFineHead(
   const candidates = Array.from({length: QUERY_COUNT}, (_, queryId) => {
     const {edges, scores} = referenceDFineHeadQuery(inputs, hiddenWidth, queryId);
     let box: number[] | undefined;
+    let pixelBox: number[] | undefined;
     if (!edges || !edges.every(Number.isFinite) || edges[0] >= edges[2] || edges[1] >= edges[3]) {
       invalidCount++;
     } else {
-      const [left, top, right, bottom] = edges.map(edge => Math.max(0, Math.min(1, edge)));
+      const [left, top, right, bottom] = edges.map(edge => Math.max(0, Math.min(1, round(edge))));
       if (left < right && top < bottom) {
+        const pixelLeft = round(left * grid.width);
+        const pixelTop = round(top * grid.height);
+        const pixelRight = round(right * grid.width);
+        const pixelBottom = round(bottom * grid.height);
         const pixelShift = grid.pixelInterpretation === 'point' ? 0.5 : 0;
-        const corners = [left, right].flatMap(column =>
-          [top, bottom].map(row => {
-            const pixelColumn = column * grid.width - pixelShift;
-            const pixelRow = row * grid.height - pixelShift;
+        // Enumerate the corners using the float32 precision and addition order of publication.
+        const corners = [pixelLeft, pixelRight].flatMap(column =>
+          [pixelTop, pixelBottom].map(row => {
+            const pixelColumn = round(column - pixelShift);
+            const pixelRow = round(row - pixelShift);
             return [
-              columnX * pixelColumn + rowX * pixelRow + originX,
-              columnY * pixelColumn + rowY * pixelRow + originY
+              round(round(originX + round(columnX * pixelColumn)) + round(rowX * pixelRow)),
+              round(round(originY + round(columnY * pixelColumn)) + round(rowY * pixelRow))
             ];
           })
         );
         const columns = corners.map(corner => corner[0]);
         const rows = corners.map(corner => corner[1]);
-        box = [Math.min(...columns), Math.min(...rows), Math.max(...columns), Math.max(...rows)];
+        const bounds = [
+          Math.min(...columns),
+          Math.min(...rows),
+          Math.max(...columns),
+          Math.max(...rows)
+        ];
+        if (bounds.every(Number.isFinite) && bounds[0] < bounds[2] && bounds[1] < bounds[3]) {
+          box = bounds;
+          pixelBox = [pixelLeft, pixelTop, pixelRight, pixelBottom];
+        } else {
+          invalidCount++;
+        }
       }
     }
-    return scores.map((score, classId) => ({score, classId, queryId, box}));
+    return scores.map((score, classId) => ({score, classId, queryId, box, pixelBox}));
   }).flat();
   candidates.sort(
     (first, second) =>

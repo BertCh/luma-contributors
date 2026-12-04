@@ -135,33 +135,45 @@ export class EarthSimulator {
       const discharge = runoff.allocateFloat('face-discharge', faceCount);
       const waterValidity = runoff.allocateWord('water-validity', cellCount);
       const waterWords = runoff.allocateWordScalars('water-status', [
-        'complete', 'approximation', 'iterationCount', 'validity', 'cflExceeded'
+        'complete',
+        'approximation',
+        'iterationCount',
+        'validity',
+        'cflExceeded'
       ] as const);
-      const waterTimes = runoff.allocateFloatScalars('water-status', ['simulatedTime', 'lastTimeStep'] as const);
+      const waterTimes = runoff.allocateFloatScalars('water-status', [
+        'simulatedTime',
+        'lastTimeStep'
+      ] as const);
       const waterLedger = runoff.allocateFloatScalars('water-ledger', WATER_MASS_FIELDS);
       const runoffValues = getGPUTerrainSurfaceRunoffParameterValues({timeStep}, grid);
       const runoffParameters = resources.createParameterBuffer(
-        'runoff-parameters', 'float32', runoffValues.length, runoffValues
+        'runoff-parameters',
+        'float32',
+        runoffValues.length,
+        runoffValues
       );
-      runoffGraph.add(new GPUTerrainSurfaceRunoff({
-        grid,
-        elevation: makeGPURasterBand(initialBed.view, grid, {id: 'initial-bed'}),
-        parameters: runoffParameters.importToGraph(runoffGraph),
-        boundary: 'closed',
-        timeStepping: 'adaptive',
-        stepCount: 1,
-        state: {
-          depth: acceptedDepth.view,
-          depthRemainder: depthRemainder.view,
-          faceDischarge: discharge.view,
-          maximumDepth: runoff.allocateFloat('maximum-depth', cellCount).view
-        },
-        output: {
-          velocityMagnitude: runoff.allocateFloat('velocity-magnitude', cellCount).view,
-          validity: waterValidity.view,
-          status: {...waterWords.views, ...waterTimes.views, massBalance: waterLedger.views}
-        }
-      }));
+      runoffGraph.add(
+        new GPUTerrainSurfaceRunoff({
+          grid,
+          elevation: makeGPURasterBand(initialBed.view, grid, {id: 'initial-bed'}),
+          parameters: runoffParameters.importToGraph(runoffGraph),
+          boundary: 'closed',
+          timeStepping: 'adaptive',
+          stepCount: 1,
+          state: {
+            depth: acceptedDepth.view,
+            depthRemainder: depthRemainder.view,
+            faceDischarge: discharge.view,
+            maximumDepth: runoff.allocateFloat('maximum-depth', cellCount).view
+          },
+          output: {
+            velocityMagnitude: runoff.allocateFloat('velocity-magnitude', cellCount).view,
+            validity: waterValidity.view,
+            status: {...waterWords.views, ...waterTimes.views, massBalance: waterLedger.views}
+          }
+        })
+      );
       submitGraph(device, resources.track(await runoffGraph.compileAsync()));
 
       // Read acceptance evidence before scheduling either consumer. Only scalar words cross the
@@ -181,7 +193,9 @@ export class EarthSimulator {
         throw new Error(`${EXAMPLE_ID} runoff did not publish one complete accepted step`);
       }
 
-      const transportGraph = new GPUCommandGraph<undefined>(device, {id: `${EXAMPLE_ID}-transport`});
+      const transportGraph = new GPUCommandGraph<undefined>(device, {
+        id: `${EXAMPLE_ID}-transport`
+      });
       const transport = createEarthSimulatorGraphIO(transportGraph, resources);
       const startDepth = makeGPURasterBand(
         transport.allocateFloat('start-depth', depth).view,
@@ -189,7 +203,9 @@ export class EarthSimulator {
         {id: 'start-depth', validity: transport.borrow(waterValidity.buffer, 'uint32', cellCount)}
       );
       const bed = makeGPURasterBand(
-        transport.borrow(initialBed.buffer, 'float32', cellCount), grid, {id: 'initial-bed'}
+        transport.borrow(initialBed.buffer, 'float32', cellCount),
+        grid,
+        {id: 'initial-bed'}
       );
       const faceDischarge = transport.borrow(discharge.buffer, 'float32', faceCount);
       const acceptedDuration = transport.borrow(waterTimes.buffers.lastTimeStep, 'float32', 1);
@@ -197,82 +213,132 @@ export class EarthSimulator {
       const suspension = transport.allocateFloat('suspension', cellCount);
       const sedimentValidity = transport.allocateWord('sediment-validity', cellCount);
       const sedimentWords = transport.allocateWordScalars('sediment-status', [
-        'complete', 'approximation', 'validity', 'stepCount', 'cflExceeded', 'massBalanceExceeded'
+        'complete',
+        'approximation',
+        'validity',
+        'stepCount',
+        'cflExceeded',
+        'massBalanceExceeded'
       ] as const);
-      const sedimentLedger = transport.allocateFloatScalars('sediment-ledger', SEDIMENT_MASS_FIELDS);
+      const sedimentLedger = transport.allocateFloatScalars(
+        'sediment-ledger',
+        SEDIMENT_MASS_FIELDS
+      );
       // The flow-step view supplies the accepted duration when runoff shortens the request.
       const sedimentValues = getGPUTerrainSedimentTransportParameterValues(
-        {timeStep, sedimentCapacity: 0.5}, grid
+        {timeStep, sedimentCapacity: 0.5},
+        grid
       );
       const sedimentParameters = resources.createParameterBuffer(
-        'sediment-parameters', 'float32', sedimentValues.length, sedimentValues
+        'sediment-parameters',
+        'float32',
+        sedimentValues.length,
+        sedimentValues
       );
-      transportGraph.add(new GPUTerrainSedimentTransport({
-        grid,
-        elevation: bed,
-        sediment: transport.allocateFloat('initial-sediment', sediment).view,
-        flowSteps: [{depth: startDepth, faceDischarge, timeStep: acceptedDuration}],
-        parameters: sedimentParameters.importToGraph(transportGraph),
-        output: {
-          elevation: elevationOutput.view,
-          sediment: suspension.view,
-          validity: sedimentValidity.view,
-          status: {...sedimentWords.views, massBalance: sedimentLedger.views}
-        }
-      }));
+      transportGraph.add(
+        new GPUTerrainSedimentTransport({
+          grid,
+          elevation: bed,
+          sediment: transport.allocateFloat('initial-sediment', sediment).view,
+          flowSteps: [{depth: startDepth, faceDischarge, timeStep: acceptedDuration}],
+          parameters: sedimentParameters.importToGraph(transportGraph),
+          output: {
+            elevation: elevationOutput.view,
+            sediment: suspension.view,
+            validity: sedimentValidity.view,
+            status: {...sedimentWords.views, massBalance: sedimentLedger.views}
+          }
+        })
+      );
 
       const columnFaceCount = (width + 1) * height;
       const tracerMass = transport.allocateFloat('tracer-mass', cellCount);
       const concentration = transport.allocateFloat('concentration', cellCount);
       const tracerValidity = transport.allocateWord('tracer-validity', cellCount);
       const tracerWords = transport.allocateWordScalars('tracer-status', [
-        'complete', 'approximation', 'validity', 'iterationCount', 'converged',
-        'iterationLimitReached', 'boundViolationCount'
+        'complete',
+        'approximation',
+        'validity',
+        'iterationCount',
+        'converged',
+        'iterationLimitReached',
+        'boundViolationCount'
       ] as const);
       const tracerTime = transport.allocateFloat('tracer-status-simulatedTime', 1);
       const tracerLedger = transport.allocateFloatScalars('tracer-ledger', TRACER_MASS_FIELDS);
       const tracerValues = getGPURasterTracerTransportParameterValues(
-        {timeStep: lastTimeStep, maximumConcentration: 1}, grid
+        {timeStep: lastTimeStep, maximumConcentration: 1},
+        grid
       );
       const tracerParameters = resources.createParameterBuffer(
-        'tracer-parameters', 'float32', tracerValues.length, tracerValues
+        'tracer-parameters',
+        'float32',
+        tracerValues.length,
+        tracerValues
       );
-      transportGraph.add(new GPURasterTracerTransport({
-        grid,
-        depth: startDepth,
-        mass: transport.allocateFloat('initial-tracer', mass).view,
-        faceDischargeX: transport.borrowFloatSlice(discharge.buffer, 0, columnFaceCount),
-        faceDischargeY: transport.borrowFloatSlice(discharge.buffer, columnFaceCount, faceCount - columnFaceCount),
-        parameters: tracerParameters.importToGraph(transportGraph),
-        boundary: 'closed',
-        carrier: 'continuity',
-        maximumIterations: MAXIMUM_TRACER_ITERATIONS,
-        output: {
-          mass: tracerMass.view,
-          concentration: concentration.view,
-          validity: tracerValidity.view,
-          status: {...tracerWords.views, simulatedTime: tracerTime.view, massBalance: tracerLedger.views}
-        }
-      }));
+      transportGraph.add(
+        new GPURasterTracerTransport({
+          grid,
+          depth: startDepth,
+          mass: transport.allocateFloat('initial-tracer', mass).view,
+          faceDischargeX: transport.borrowFloatSlice(discharge.buffer, 0, columnFaceCount),
+          faceDischargeY: transport.borrowFloatSlice(
+            discharge.buffer,
+            columnFaceCount,
+            faceCount - columnFaceCount
+          ),
+          parameters: tracerParameters.importToGraph(transportGraph),
+          boundary: 'closed',
+          carrier: 'continuity',
+          maximumIterations: MAXIMUM_TRACER_ITERATIONS,
+          output: {
+            mass: tracerMass.view,
+            concentration: concentration.view,
+            validity: tracerValidity.view,
+            status: {
+              ...tracerWords.views,
+              simulatedTime: tracerTime.view,
+              massBalance: tracerLedger.views
+            }
+          }
+        })
+      );
       submitGraph(device, resources.track(await transportGraph.compileAsync()));
 
       const [sedimentStatus, tracerStatus, [tracerDuration]] = await Promise.all([
-        sedimentWords.readSelected(['complete', 'validity', 'stepCount', 'cflExceeded', 'massBalanceExceeded']),
-        tracerWords.readSelected(['complete', 'validity', 'iterationLimitReached', 'boundViolationCount']),
+        sedimentWords.readSelected([
+          'complete',
+          'validity',
+          'stepCount',
+          'cflExceeded',
+          'massBalanceExceeded'
+        ]),
+        tracerWords.readSelected([
+          'complete',
+          'validity',
+          'iterationLimitReached',
+          'boundViolationCount'
+        ]),
         tracerTime.read()
       ]);
       if (
-        sedimentStatus.complete !== 1 || sedimentStatus.validity !== 1 || sedimentStatus.stepCount !== 1
+        sedimentStatus.complete !== 1 ||
+        sedimentStatus.validity !== 1 ||
+        sedimentStatus.stepCount !== 1
       ) {
         throw new Error(
           `${EXAMPLE_ID} sediment step incomplete ` +
-          `(CFL ${sedimentStatus.cflExceeded}, ledger excess ${sedimentStatus.massBalanceExceeded})`
+            `(CFL ${sedimentStatus.cflExceeded}, ledger excess ${sedimentStatus.massBalanceExceeded})`
         );
       }
-      if (tracerStatus.complete !== 1 || tracerStatus.validity !== 1 || tracerDuration !== lastTimeStep) {
+      if (
+        tracerStatus.complete !== 1 ||
+        tracerStatus.validity !== 1 ||
+        tracerDuration !== lastTimeStep
+      ) {
         throw new Error(
           `${EXAMPLE_ID} tracer interval incomplete (iteration limit ${tracerStatus.iterationLimitReached}, ` +
-          `bound violations ${tracerStatus.boundViolationCount})`
+            `bound violations ${tracerStatus.boundViolationCount})`
         );
       }
 
@@ -281,9 +347,24 @@ export class EarthSimulator {
         [finalElevation, finalSuspension, sedimentMask, materialBalance],
         [finalMass, finalConcentration, tracerMask, tracerBalance]
       ] = await Promise.all([
-        Promise.all([acceptedDepth.read(), depthRemainder.read(), waterValidity.read(), waterLedger.read()]),
-        Promise.all([elevationOutput.read(), suspension.read(), sedimentValidity.read(), sedimentLedger.read()]),
-        Promise.all([tracerMass.read(), concentration.read(), tracerValidity.read(), tracerLedger.read()])
+        Promise.all([
+          acceptedDepth.read(),
+          depthRemainder.read(),
+          waterValidity.read(),
+          waterLedger.read()
+        ]),
+        Promise.all([
+          elevationOutput.read(),
+          suspension.read(),
+          sedimentValidity.read(),
+          sedimentLedger.read()
+        ]),
+        Promise.all([
+          tracerMass.read(),
+          concentration.read(),
+          tracerValidity.read(),
+          tracerLedger.read()
+        ])
       ]);
       // Each valid pixel covers one square meter. Report suspension separately from the native
       // bed-plus-suspension ledger, which keeps its own exact accumulation and residual.

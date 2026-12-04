@@ -28,8 +28,14 @@ import {
 
 it('interpolates ordinary edges and includes ties across adjacent percentile ranks', () => {
   expect(Array.from(getLegacyClassBreaksOracle([0, 2, 8, 10], 4))).toEqual([0, 1.5, 5, 8.5, 10]);
-  const runs = [[0, 1], [7, 2], [9, 1]] as const;
-  expect(getFilterRanksOracle(4, [1n, 2n]).map(rank => getRepeatedValue(rank, runs))).toEqual([7, 7]);
+  const runs = [
+    [0, 1],
+    [7, 2],
+    [9, 1]
+  ] as const;
+  expect(getFilterRanksOracle(4, [1n, 2n]).map(rank => getRepeatedValue(rank, runs))).toEqual([
+    7, 7
+  ]);
 });
 
 it('rounds a rank fraction just below a binary32 midpoint without a binary64 intermediate', () => {
@@ -72,7 +78,12 @@ it('pins exact thirds and both half-percentile ranks across the float32 row boun
   ]);
 
   const count = RANK_BOUNDARY_COUNTS[2];
-  const runs = [[0, 8_388_607], [2, 1], [7, 2], [11, count - 8_388_610]] as const;
+  const runs = [
+    [0, 8_388_607],
+    [2, 1],
+    [7, 2],
+    [11, count - 8_388_610]
+  ] as const;
   const legacyUpper = Math.ceil(Math.fround(Math.fround(count) * 0.5)) - 1;
   expect(getRepeatedValue(legacyUpper, runs)).toBe(2);
   expect(getFilterRanksOracle(count, [1n, 2n]).map(rank => getRepeatedValue(rank, runs))).toEqual([
@@ -108,7 +119,9 @@ it('admits only quantile class breaks beyond the float32 limit in both planning 
     const values = createVectorView(
       'large-values',
       'float32',
-      shape.chunkRowCounts.map((rows, chunkIndex) => packed(`values-${chunkIndex}`, 'float32', rows))
+      shape.chunkRowCounts.map((rows, chunkIndex) =>
+        packed(`values-${chunkIndex}`, 'float32', rows)
+      )
     );
     const props = {
       values,
@@ -120,8 +133,15 @@ it('admits only quantile class breaks beyond the float32 limit in both planning 
       /^class-breaks values length must be in \[1, 16777216\] \(2\^24\): moment counts and quantile ranks are held in float32 and are exact only up to 2\^24$/
     );
     expect(
-      () => new GPUClassBreaks({...props, values: packed('too-long-values', 'float32', 2 ** 31), methods})
-    ).toThrow(/^class-breaks quantile-rows values rows received 2147483648; requires \[1, 2147483647\]/);
+      () =>
+        new GPUClassBreaks({
+          ...props,
+          values: packed('too-long-values', 'float32', 2 ** 31),
+          methods
+        })
+    ).toThrow(
+      /^class-breaks quantile-rows values rows received 2147483648; requires \[1, 2147483647\]/
+    );
 
     new GPUClassBreaks({...props, methods}).getCommandNodes(graph);
     expect(getWGSLKernelNodeRecord(graph, 'class-breaks-prepare')?.body).toContain(
@@ -136,7 +156,9 @@ it('admits only quantile class breaks beyond the float32 limit in both planning 
     expect(classFinish?.body).toMatch(
       /if \(validCount > 16777216u\) \{\s*let rank = getClassBreaksIntegerQuantileRank\(validCount, index/
     );
-    expect(classFinish?.body).toContain('interpolateOrderStatistic(first, second, rank.fraction, zero)');
+    expect(classFinish?.body).toContain(
+      'interpolateOrderStatistic(first, second, rank.fraction, zero)'
+    );
     expect(classFinish?.declarations).toContain('bits <= 0x3f800000u || bits == 0x80000000u');
 
     const quantiles = new GPUColumnQuantiles({

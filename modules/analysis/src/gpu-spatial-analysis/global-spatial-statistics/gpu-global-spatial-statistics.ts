@@ -70,7 +70,7 @@ import {
   type GPUChunkedSpatialWeights,
   type GPUSpatialWeightsChunkDispatch,
   getGPUSpatialWeightsChunkDispatches,
-  getGPUSpatialWeightsLossViews,
+  getGPUSpatialWeightsLossAndCompletenessViews,
   validateGPUSpatialWeightsOrChunks,
   wrapGPUSpatialWeightsChunkBody
 } from '../spatial-weights/gpu-chunked-spatial-weights';
@@ -186,10 +186,9 @@ export type GPUGlobalSpatialStatisticsProps = {
    * Square spatial weights: neighbor IDs index the same rows as `offsets`. Chunked weights run the
    * weights-reading kernels once per chunk (and the symmetry lookup per row chunk and target
    * chunk) with per-row partials accumulated in chunk order; a whole CSR is a single dispatch.
-   * Either nonzero status flag (overflow or candidateOverflow) suppresses statistic and
-   * inference blocks with NaN; output.status reports the producer's flags independently.
-   * Chunk-local loss flags are rejected; aggregate them on the outer weights.status port.
-   * Bind overflow flags as one-row uint32 views. Each can select a word in a larger buffer.
+   * Any nonzero overflow or candidateOverflow flag or a zero completeness certificate
+   * suppresses statistic and inference blocks with NaN. Put status for chunked weights on the outer
+   * weights.status port. Bind all status fields as one-row uint32 views.
    * A requiredCount needs the producer's final overflow flag covering those slots. Verify
    * convergence and unresolved work before passing a complete CSR without those status views.
    */
@@ -250,6 +249,8 @@ export type GPUGlobalSpatialStatisticsOutput = {
     GPUCandidateStatusPort & {
       /** Negative analysis rows when G is requested (zero otherwise); G is NaN when nonzero. Overwritten per submission. */
       invalidCount?: GraphDataView<'uint32'>;
+      /** One when the input matrix certificate is zero, otherwise zero. */
+      inputIncomplete?: GraphDataView<'uint32'>;
     };
   /**
    * Every statistic block, at least `GPU_GLOBAL_SPATIAL_STATISTICS_LAYOUT.length` float32 values,
@@ -285,7 +286,12 @@ function snapshotGlobalSpatialStatisticsProps(inputProps: GPUGlobalSpatialStatis
     'counts',
     'status'
   ]);
-  const statusFields = ['overflow', 'candidateOverflow', 'invalidCount'] as const;
+  const statusFields = [
+    'overflow',
+    'candidateOverflow',
+    'invalidCount',
+    'inputIncomplete'
+  ] as const;
   const {status} = output;
   if (status) {
     const supported: readonly PropertyKey[] = statusFields;
@@ -327,13 +333,11 @@ function snapshotGlobalSpatialStatisticsProps(inputProps: GPUGlobalSpatialStatis
  * `n`. The island rule looks at out-links only; for symmetric weights it equals the in-or-out
  * rule. Parity with esda needs `islands: 'keep'`.
  *
- * Incomplete weights: when `weights.status.overflow` or `weights.status.candidateOverflow` is
- * nonzero, every statistic block and the weight sums and moments of the summary are NaN.
+ * Incomplete weights: nonzero overflow, nonzero candidateOverflow, or a zero matrix
+ * completeness certificate makes every statistic block, weight sum and moment NaN.
  * Population, island and black counts stay informative; ordered-pair join counts become zero.
- * Optional output.status preserves both producer flags independently. Both tiled and reference
- * modes consume the flags on the GPU on every submission. A supplied weights.status.complete
- * certificate, at either matrix or child-chunk scope, is rejected at construction; this consumer
- * does not interpret that certificate as either loss cause.
+ * Optional output.status preserves each cause independently. Both modes consume matrix status
+ * on the GPU on every submission.
  *
  * Definitions (PySAL esda), over the `n` analysis rows (mask nonzero, every provided value finite
  * and, for `'exclude'`, not an island; excluded rows are neither foci nor neighbors), with
@@ -406,7 +410,7 @@ export class GPUGlobalSpatialStatistics implements GPUCommandNodeProducer {
     const id = props.id ?? 'global-spatial-statistics';
     this.id = id;
     this.props = props;
-    validateWeightsLossSources(id, [props.weights]);
+    validateWeightsLossSources(id, [props.weights], true);
     validateWeightsOverflowEvidence(id, props.weights);
     this.islands = resolveGPUIslandPolicy(id, props.islands);
     this.analyticAlternative = resolveAnalyticAlternative(id, props.analyticAlternative);
@@ -418,6 +422,11 @@ export class GPUGlobalSpatialStatistics implements GPUCommandNodeProducer {
           id,
           !chunk.weights.status?.overflow && !chunk.weights.status?.candidateOverflow,
           `weights.chunks[${index}].weights.status loss flags must be aggregated on the outer weights.status port`
+        );
+        validateRequirement(
+          id,
+          !chunk.weights.status?.complete,
+          `weights.chunks[${index}].weights.status.complete must be aggregated on the outer weights.status port`
         );
       }
     }
@@ -515,11 +524,12 @@ export class GPUGlobalSpatialStatistics implements GPUCommandNodeProducer {
         counts: output.counts,
         overflow: output.status?.overflow,
         invalidCount: output.status?.invalidCount,
+        inputIncomplete: output.status?.inputIncomplete,
         candidateOverflow: output.status?.candidateOverflow
       },
       [
         ['summary', 'joinCounts'],
-        ['overflow', 'candidateOverflow']
+        ['overflow', 'candidateOverflow', 'inputIncomplete']
       ]
     );
     validateGraphOutputsDisjointFromInputs(
@@ -529,6 +539,7 @@ export class GPUGlobalSpatialStatistics implements GPUCommandNodeProducer {
         ...getWeightsViews(props.weights),
         props.weights.status?.overflow,
         props.weights.status?.candidateOverflow,
+        props.weights.status?.complete,
         props.values,
         props.secondValues,
         props.mask
@@ -569,7 +580,9 @@ fn writeBlock(offset: u32, statisticBlock: array<f32, 8>, enabled: bool) {
 }`;
       const body = getFinalizeBody(
         props,
-        Boolean(weights.status?.overflow || weights.status?.candidateOverflow),
+        Boolean(
+          weights.status?.overflow || weights.status?.candidateOverflow || weights.status?.complete
+        ),
         {
           correctedMean: 'readControlFloat(13u) + readControlFloat(14u)',
           blackProportion: 'divideSpatialCounts(counters[countersOffset + 10u], count)',
@@ -605,6 +618,7 @@ fn writeBlock(offset: u32, statisticBlock: array<f32, 8>, enabled: bool) {
       ...getWeightsViews(weights),
       weights.status?.overflow,
       weights.status?.candidateOverflow,
+      weights.status?.complete,
       props.values,
       props.secondValues,
       mask,
@@ -1754,7 +1768,7 @@ function getWeightsViews(
       chunk.weights.neighbors,
       chunk.weights.weights
     ]),
-    ...getGPUSpatialWeightsLossViews(weights)
+    ...getGPUSpatialWeightsLossAndCompletenessViews(weights).loss
   ];
 }
 

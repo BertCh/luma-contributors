@@ -58,44 +58,50 @@ it('captures every emerging chain stage with the exact words of its direct GPU o
     const year = direct.output('year', 'sint32', eventCount);
     const month = direct.output('month', 'uint32', eventCount);
     const calendarParameters = getGPUCalendarBucketsParameterValues(0);
-    direct.graph.add(new GPUCalendarBuckets({
-      timestamps: direct.input('timestamps', observations.timestamps, 'uint32x2', eventCount),
-      parameters: direct.input(
-        'calendar-parameters',
-        calendarParameters,
-        'sint32',
-        calendarParameters.length
-      ),
-      output: {year: year.view, month: month.view}
-    }));
+    direct.graph.add(
+      new GPUCalendarBuckets({
+        timestamps: direct.input('timestamps', observations.timestamps, 'uint32x2', eventCount),
+        parameters: direct.input(
+          'calendar-parameters',
+          calendarParameters,
+          'sint32',
+          calendarParameters.length
+        ),
+        output: {year: year.view, month: month.view}
+      })
+    );
     const periods = direct.output('periods', 'uint32', eventCount);
-    direct.graph.add(new GPUPeriodIndex({
-      temporalContext: {
-        unit: 'millisecond',
-        epoch: 'unix',
-        encoding: 'int64-words',
-        axis: {kind: 'irregular'}
-      },
-      columns: {
-        year: direct.input('oracle-year', reference.year, 'sint32', eventCount),
-        month: direct.input('oracle-month', reference.month, 'uint32', eventCount)
-      },
-      periods: {
-        kind: 'calendar',
-        step: {calendarUnit: 'month'},
-        origin: {year: 2023, month: 1},
-        count: 6
-      },
-      output: {periods: periods.view}
-    }));
+    direct.graph.add(
+      new GPUPeriodIndex({
+        temporalContext: {
+          unit: 'millisecond',
+          epoch: 'unix',
+          encoding: 'int64-words',
+          axis: {kind: 'irregular'}
+        },
+        columns: {
+          year: direct.input('oracle-year', reference.year, 'sint32', eventCount),
+          month: direct.input('oracle-month', reference.month, 'uint32', eventCount)
+        },
+        periods: {
+          kind: 'calendar',
+          step: {calendarUnit: 'month'},
+          origin: {year: 2023, month: 1},
+          count: 6
+        },
+        output: {periods: periods.view}
+      })
+    );
     // The recipe's dense count kernel is private. Use the public histogram on the independent
     // flattened keys. The inclusive domain gives each integer key its own bin and rejects NO_KEY.
     const cube = direct.output('cube', 'uint32', bins);
-    direct.graph.add(new GPUHistogram({
-      input: direct.input('oracle-bin-keys', reference.binKeys, 'uint32', eventCount),
-      domain: [0, bins - 1],
-      output: cube.view
-    }));
+    direct.graph.add(
+      new GPUHistogram({
+        input: direct.input('oracle-bin-keys', reference.binKeys, 'uint32', eventCount),
+        domain: [0, bins - 1],
+        output: cube.view
+      })
+    );
     const category = direct.output('category', 'uint32', cellCount);
     const giZScores = direct.output('gi-z', 'float32', bins);
     const trendZ = direct.output('trend-z', 'float32', cellCount);
@@ -107,29 +113,31 @@ it('captures every emerging chain stage with the exact words of its direct GPU o
       ...EMERGING_CAPTURE_PARAMETERS.settings,
       multipleTesting: 'benjamini-hochberg'
     });
-    direct.graph.add(new GPUEmergingHotSpots({
-      values: direct.input('oracle-cube', reference.cube, 'uint32', bins),
-      gridWidth: 5,
-      gridHeight: 5,
-      sliceCount: 6,
-      maximumRadius: 0,
-      multipleTesting: 'benjamini-hochberg',
-      parameters: direct.input(
-        'emerging-parameters',
-        settingsWords,
-        'float32',
-        settingsWords.length
-      ),
-      output: {
-        category: category.view,
-        giZScores: giZScores.view,
-        trendZ: trendZ.view,
-        trendP: trendP.view,
-        trendS: trendS.view,
-        hotSliceCount: hot.view,
-        coldSliceCount: cold.view
-      }
-    }));
+    direct.graph.add(
+      new GPUEmergingHotSpots({
+        values: direct.input('oracle-cube', reference.cube, 'uint32', bins),
+        gridWidth: 5,
+        gridHeight: 5,
+        sliceCount: 6,
+        maximumRadius: 0,
+        multipleTesting: 'benjamini-hochberg',
+        parameters: direct.input(
+          'emerging-parameters',
+          settingsWords,
+          'float32',
+          settingsWords.length
+        ),
+        output: {
+          category: category.view,
+          giZScores: giZScores.view,
+          trendZ: trendZ.view,
+          trendP: trendP.view,
+          trendS: trendS.view,
+          hotSliceCount: hot.view,
+          coldSliceCount: cold.view
+        }
+      })
+    );
     const palette = Uint32Array.from(EMERGING_CAPTURE_PALETTE, ([red, green, blue]) =>
       packGPUColor(red, green, blue)
     );
@@ -139,20 +147,22 @@ it('captures every emerging chain stage with the exact words of its direct GPU o
       domainCount: 2
     });
     const colors = direct.output('colors', 'uint32', cellCount);
-    direct.graph.add(new GPUColorScale({
-      values: direct.input('oracle-category', reference.category, 'uint32', cellCount),
-      domain: direct.input('ordinal-domain', new Float32Array(2), 'float32', 2),
-      palette: direct.input('palette', palette, 'uint32', palette.length),
-      parameters: direct.input(
-        'color-parameters',
-        colorParameters,
-        'float32',
-        colorParameters.length
-      ),
-      maximumDomainCount: 2,
-      maximumPaletteCount: palette.length,
-      output: {colors: colors.view}
-    }));
+    direct.graph.add(
+      new GPUColorScale({
+        values: direct.input('oracle-category', reference.category, 'uint32', cellCount),
+        domain: direct.input('ordinal-domain', new Float32Array(2), 'float32', 2),
+        palette: direct.input('palette', palette, 'uint32', palette.length),
+        parameters: direct.input(
+          'color-parameters',
+          colorParameters,
+          'float32',
+          colorParameters.length
+        ),
+        maximumDomainCount: 2,
+        maximumPaletteCount: palette.length,
+        output: {colors: colors.view}
+      })
+    );
     direct.run();
     const stages = [
       [year, month],

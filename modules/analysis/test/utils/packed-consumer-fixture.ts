@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+export const PACKED_CONSUMER_FIXTURE_DEPENDENCIES = [
+  '@luma.gl/core',
+  '@luma.gl/graph',
+  'apache-arrow'
+] as const;
+
 export const PACKED_TRANSITION_DIAGNOSTICS_FIXTURE = `class GPUTransitionDiagnostics {
   constructor(props) {
     if (props.output.status.complete) {
@@ -36,11 +42,28 @@ export function createPackedConsumerContractFixture(mode = 'unchanged') {
     'validateGraphViewsBelongToGraph',
     'createWGSLKernelNode',
     'getWGSLKernelNodeRecord',
-    'GPUContributorOperation'
+    'GPUContributorOperation',
+    'prepareOvertureTransportationExtract',
+    'OVERTURE_TRANSPORTATION_SCHEMA_VERSION',
+    'exportGeoArrowResult'
   ];
   // Upstream graphs, GPUVector/GPUData objects, buffers and dispatch validation are real.
   // The fixture symbol emulates analysis's cross-format kernel recording protocol.
   const source = `
+    const OVERTURE_TRANSPORTATION_SCHEMA_VERSION = 'packed-fixture';
+    function prepareOvertureTransportationExtract({segments, connectors}) {
+      if (segments.numRows !== 1 || connectors.numRows !== 2) throw new Error('wrong fixture rows');
+      return {
+        nodeIds: ['end', 'start'], edges: [{heading: 'backward'}, {heading: 'forward'}],
+        topology: {neighbors: Uint32Array.of(1, 0), weights: [11.131949]}, status: {complete: 1}
+      };
+    }
+    function exportGeoArrowResult(table, {format}) {
+      if (!(table instanceof arrow.Table)) throw new Error('wrong fixture Arrow table identity');
+      return format === 'arrow'
+        ? Uint8Array.from(arrow.tableToIPC(table, 'file')).buffer
+        : new TextEncoder().encode('PAR1fixturePAR1').buffer;
+    }
     const kernelRecordsKey = Symbol.for('packed-fixture/kernel-records');
     ${PACKED_TRANSITION_DIAGNOSTICS_FIXTURE}
     class GPUZonalStatistics {
@@ -161,8 +184,10 @@ export function createPackedConsumerContractFixture(mode = 'unchanged') {
     exportNames,
     declarationSource,
     esmSource: `import {getBoundedDispatchLayout, GPUCommandOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+      import * as arrow from 'apache-arrow';
       const moduleFormat = 'import';\n${source}`,
     commonjsSource: `const {getBoundedDispatchLayout, GPUCommandOperation, gpuGraph} = require('@luma.gl/graph/gpu-core');
+      const arrow = require('apache-arrow');
       const moduleFormat = 'require';\n${source}`
   };
 }

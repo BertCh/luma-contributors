@@ -64,12 +64,9 @@ export function createSplatRelightFixture(columns: SplatLensSession): GPUSplatRe
       meaning: 'Linear RGB from the mast palette, with alpha supplied from scene opacity'
     }),
     roughness: columns.input('roughness', 'float32', new Float32Array(ROW_COUNT).fill(1), splat),
-    parameters: columns.input(
-      'lighting',
-      'float32',
-      getGPUSplatRelightParameterValues(LIGHTING),
-      {keySpace: 'light-words'}
-    ),
+    parameters: columns.input('lighting', 'float32', getGPUSplatRelightParameterValues(LIGHTING), {
+      keySpace: 'light-words'
+    }),
     solarExposure: {
       exposures: columns.input('solarExposure', 'float32', Float32Array.of(1, 0.5, 0, 1), {
         ...splat,
@@ -132,7 +129,12 @@ export async function run(device: Device, options?: LensScenarioRunOptions) {
         datum: SPLATS,
         choices: [
           {stage: 'operator', name: 'mode', value: 'material', sweepable: false},
-          {stage: 'operator', name: 'sunIrradiance', value: LIGHTING.sunIrradiance, sweepable: true},
+          {
+            stage: 'operator',
+            name: 'sunIrradiance',
+            value: LIGHTING.sunIrradiance,
+            sweepable: true
+          },
           {stage: 'operator', name: 'skyRadiance', value: LIGHTING.skyRadiance, sweepable: true}
         ]
       };

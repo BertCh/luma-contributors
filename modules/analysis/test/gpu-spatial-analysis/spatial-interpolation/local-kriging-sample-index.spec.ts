@@ -22,6 +22,16 @@ import {
   submitGraph
 } from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
+import {
+  COINCIDENT_AFFINE_SCENE,
+  COINCIDENT_GRID_BOUNDARY_SCENE,
+  COINCIDENT_OMITTED_ADMISSION_SCENE,
+  COINCIDENT_RANKING_SCENE,
+  COINCIDENT_SUPPORT_CASES,
+  COINCIDENT_TINY_RADIUS_SCENES,
+  predictCoincidentSupportOnCPU,
+  TIGHT_KRIGING_SEARCH_RADIUS
+} from './local-kriging-coincident-support-reference';
 
 type Scenario = {
   name: string;
@@ -646,10 +656,96 @@ it.each([
   }
 });
 
-// The base centroid arithmetic for equal weights near 2^125 (supports x [1, 4, -5], radius
-// 1e-8) is pinned on the emitted WGSL in local-kriging-rbf-release.node.spec.ts. Native GPUs may
-// round the weighted centroid differently and drop the sample, as the base code also did; that
-// extreme case is a post-alpha roadmap row (FIX-KRIG-TIGHT-RADIUS), not a headless pin.
+it.each(
+  COINCIDENT_SUPPORT_CASES
+)('matches the tight-radius oracle for $name on both searches', async scene => {
+  const expected = predictCoincidentSupportOnCPU(scene);
+  for (const sampleIndex of ['brute-force', 'grid'] as const) {
+    const result = await runLocalKriging(
+      {
+        ...exactHit,
+        ...scene,
+        supportCount: scene.supports.length / 4,
+        props: {...exactHit.props, searchRadius: TIGHT_KRIGING_SEARCH_RADIUS}
+      },
+      sampleIndex
+    );
+    expect(result.status, sampleIndex).toEqual([expected.status]);
+    expect(result.values.slice(2), sampleIndex).toEqual(expected.values.slice(2));
+    // Absolute tolerance allows device rounding in normalized quadrature and the solve.
+    expect(result.values[0], sampleIndex).toBeCloseTo(expected.values[0], 5);
+    expect(result.values[1], sampleIndex).toBeCloseTo(expected.values[1], 5);
+    expect(result.weights[0], sampleIndex).toBeCloseTo(expected.weights[0], 5);
+  }
+});
+
+it.each([
+  COINCIDENT_RANKING_SCENE,
+  COINCIDENT_AFFINE_SCENE
+])('uses one prediction center after admission recovery in $mode kriging', async scene => {
+  const {mode, neighborCount, searchRadius} = scene;
+  for (const sampleIndex of ['brute-force', 'grid'] as const) {
+    const result = await runLocalKriging(
+      {...exactHit, ...scene, props: {mode, neighborCount, searchRadius}},
+      sampleIndex
+    );
+    // The nearest ordinary sample is the exact one. For the affine field, [1, 0, 0]
+    // is the unique feasible weight vector and predicts 0 at the first sample.
+    expect(result.status, sampleIndex).toEqual([0]);
+    expect(result.values[0], sampleIndex).toBeCloseTo(mode === 'ordinary' ? 7 : 0, 5);
+    expect(result.values[1], sampleIndex).toBeCloseTo(0, 5);
+    expect(result.values[3], sampleIndex).toBe(neighborCount);
+    expect(result.weights[0], sampleIndex).toBeCloseTo(1, 5);
+    for (const weight of result.weights.slice(1)) {
+      expect(weight, sampleIndex).toBeCloseTo(0, 5);
+    }
+  }
+});
+
+it.each([
+  ['legacy nearest row', COINCIDENT_GRID_BOUNDARY_SCENE],
+  ['admission change beyond the radius', COINCIDENT_OMITTED_ADMISSION_SCENE]
+] as const)('checks a full native grid list for %s', async (name, scene) => {
+  const scenario = {
+    ...exactHit,
+    ...scene,
+    props: {...exactHit.props, searchRadius: scene.searchRadius}
+  };
+  const scanned = await runLocalKriging(scenario, 'brute-force');
+  const indexed = await runLocalKriging(scenario, 'grid');
+  expect(scanned.status, name).toEqual([0]);
+  expect(scanned.values[3], name).toBe(1);
+  // With native rounding, the weighted center may land exactly on the support. Compare against
+  // the exhaustive result on this device instead of assuming the rounded center moved down.
+  expect(indexed.status, name).toEqual(scanned.status);
+  expect(indexed.values.slice(2), name).toEqual(scanned.values.slice(2));
+  expect(indexed.values[0], name).toBeCloseTo(scanned.values[0], 5);
+  expect(indexed.values[1], name).toBeCloseTo(scanned.values[1], 5);
+  expect(indexed.weights[0], name).toBeCloseTo(scanned.weights[0], 5);
+});
+
+it.each(COINCIDENT_TINY_RADIUS_SCENES)('retains the in-radius sample for $name', async scene => {
+  for (const sampleIndex of ['brute-force', 'grid'] as const) {
+    const result = await runLocalKriging(
+      {
+        ...exactHit,
+        ...scene,
+        props: {mode: 'ordinary', neighborCount: 1, searchRadius: scene.searchRadius}
+      },
+      sampleIndex
+    );
+    expect(result.status, sampleIndex).toEqual([0]);
+    expect(result.values[0], sampleIndex).toBeCloseTo(7, 5);
+    expect(result.values[1], sampleIndex).toBeCloseTo(0, 5);
+    expect(Number.isFinite(result.values[2]) && result.values[2] > 0, sampleIndex).toBe(true);
+    expect(result.values[3], sampleIndex).toBe(1);
+    expect(result.weights[0], sampleIndex).toBeCloseTo(1, 5);
+  }
+});
+
+// The equal-weight cancellation fixture (x = [1, 4, -5], weights 2^125) is pinned on the
+// emitted WGSL in local-kriging-rbf-release.node.spec.ts. Native GPUs can round that distinct
+// support centroid differently and drop the sample, as the base code did.
 
 it.each([
   'brute-force',

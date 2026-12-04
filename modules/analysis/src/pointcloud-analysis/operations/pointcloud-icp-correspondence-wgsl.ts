@@ -3,10 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {POINT_CLOUD_NORM_COMPARISON_WGSL} from './pointcloud-norm-comparison-wgsl';
-import {
-  POINT_CLOUD_FINITE_POSITION_TEST,
-  type PointCloudGrid
-} from './pointcloud-grid-index';
+import {POINT_CLOUD_FINITE_POSITION_TEST, type PointCloudGrid} from './pointcloud-grid-index';
 
 /** Exact cutoff, nearest pair and target row tie rules shared by local and coarse ICP. */
 export const POINT_CLOUD_ICP_CORRESPONDENCE_WGSL =

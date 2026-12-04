@@ -129,9 +129,27 @@ async function preparePrescribedContact(
     }),
     parameters: parameters.importToGraph(graph),
     motion: {
-      positions: importGraphBuffer(graph, 'prescribed-sweep-positions', motion.positions, 'float32x4', 4),
-      velocities: importGraphBuffer(graph, 'prescribed-sweep-velocities', motion.velocities, 'float32x4', 4),
-      angularVelocities: importGraphBuffer(graph, 'prescribed-sweep-spin', motion.angularVelocities, 'float32x4', 4),
+      positions: importGraphBuffer(
+        graph,
+        'prescribed-sweep-positions',
+        motion.positions,
+        'float32x4',
+        4
+      ),
+      velocities: importGraphBuffer(
+        graph,
+        'prescribed-sweep-velocities',
+        motion.velocities,
+        'float32x4',
+        4
+      ),
+      angularVelocities: importGraphBuffer(
+        graph,
+        'prescribed-sweep-spin',
+        motion.angularVelocities,
+        'float32x4',
+        4
+      ),
       sleepStates: importGraphBuffer(graph, 'prescribed-sweep-sleep', sleepStates, 'float32x4', 4)
     },
     physicsStep: {
@@ -183,9 +201,7 @@ function expectContact(
   const expected = findRockfallContact(scenario);
   if (!expected) throw new Error('The contact oracle missed the fixture collision');
   const {fraction, point} = expected;
-  for (const [component, value] of [
-    ...point, (stepOffset + fraction) * STEP_SECONDS
-  ].entries()) {
+  for (const [component, value] of [...point, (stepOffset + fraction) * STEP_SECONDS].entries()) {
     expect(Number.isFinite(actual.positionAndTime[component])).toBe(true);
     expect(Math.abs(actual.positionAndTime[component] - value)).toBeLessThan(tolerance);
   }
@@ -207,8 +223,13 @@ it('reports the metric contact on a sheared slope and clips raster energy to its
   expect(actual.maximumKineticEnergy[11]).toBe(0);
   expect(actual.stoppingCounts[10]).toBe(0);
   expect(actual.status).toEqual({
-    complete: 0, converged: 0, iterationCount: 1, iterationLimitReached: 0,
-    unresolvedCount: 1, invalidCount: 0, approximation: 1
+    complete: 0,
+    converged: 0,
+    iterationCount: 1,
+    iterationLimitReached: 0,
+    unresolvedCount: 1,
+    invalidCount: 0,
+    approximation: 1
   });
 }, 60_000);
 
@@ -219,19 +240,33 @@ it('reports attempted-slot time after a repeated pose and clears the witness on 
   // The stationary publication consumes an attempt slot. The observer has no acceptance
   // signal for that sample, so its timestamp is (one slot + half a slot) × 0.25 seconds.
   expect(grazing.positionAndTime[3]).toBeCloseTo(0.375, 3);
-  expect(grazing.status).toMatchObject({iterationCount: 2, iterationLimitReached: 0, unresolvedCount: 1});
+  expect(grazing.status).toMatchObject({
+    iterationCount: 2,
+    iterationLimitReached: 0,
+    unresolvedCount: 1
+  });
   const nearMiss = await run([1.5625, 2.375, 8.15625], [2.5625, 1.875, 8.15625]);
   expect(nearMiss.positionAndTime.slice(0, 8)).toEqual(new Array<number>(8).fill(NaN));
   expect(nearMiss.kineticEnergy.slice(0, 2)).toEqual([NaN, NaN]);
-  expect(nearMiss.status).toMatchObject({iterationCount: 2, iterationLimitReached: 1, unresolvedCount: 1});
+  expect(nearMiss.status).toMatchObject({
+    iterationCount: 2,
+    iterationLimitReached: 1,
+    unresolvedCount: 1
+  });
 
-  const runDiscrete = await preparePrescribedContact(GRAZING_CONTACT, undefined, {repeatFirstPose: true});
+  const runDiscrete = await preparePrescribedContact(GRAZING_CONTACT, undefined, {
+    repeatFirstPose: true
+  });
   const discrete = await runDiscrete();
   // All centers are above the whole DEM. The legacy route records the endpoint cell
   // after the tangent time and retains its entire energy.
   expect(discrete.maximumKineticEnergy[17]).toBeCloseTo(LAST_ENERGY, 5);
   expect(grazing.maximumKineticEnergy[17]).toBe(0);
-  expect(discrete.status).toMatchObject({iterationCount: 2, iterationLimitReached: 1, unresolvedCount: 1});
+  expect(discrete.status).toMatchObject({
+    iterationCount: 2,
+    iterationLimitReached: 1,
+    unresolvedCount: 1
+  });
 }, 60_000);
 
 it('reports a ridge-edge witness between vertices', async () => {
@@ -325,19 +360,21 @@ it('distinguishes exact endpoint contact from a positive final clearance', async
 }, 60_000);
 
 it('publishes distinct contacts for two realizations into offset views', async () => {
-  const run = await preparePrescribedContact({
-    ...OUTWARD_CONTACT,
-    first: [1.25, 1.25, 0.75],
-    last: [1.25, 1.25, -0.25]
-  }, 256, {
-    leadingRows: 1,
-    peer: {first: [4.25, 2.25, 1], last: [4.25, 2.25, 0]}
-  });
+  const run = await preparePrescribedContact(
+    {
+      ...OUTWARD_CONTACT,
+      first: [1.25, 1.25, 0.75],
+      last: [1.25, 1.25, -0.25]
+    },
+    256,
+    {
+      leadingRows: 1,
+      peer: {first: [4.25, 2.25, 1], last: [4.25, 2.25, 0]}
+    }
+  );
   const actual = await run();
   expect(actual.positionAndTime).toEqual([
-    1.25, 1.25, 0, 0.125,
-    4.25, 2.25, 0, 0.1875,
-    99, 99, 99, 99
+    1.25, 1.25, 0, 0.125, 4.25, 2.25, 0, 0.1875, 99, 99, 99, 99
   ]);
   expect(actual.kineticEnergy).toEqual([19.5, 14.25, 99]);
   expect(actual.leadingPositionAndTime).toEqual([99, 99, 99, 99]);
@@ -369,8 +406,13 @@ it('matches independently fixed raw discrete words across three cells', async ()
   expect(actual.stoppingCounts).toEqual(new Array<number>(28).fill(0));
   expect(actual.validity).toEqual(new Array<number>(28).fill(1));
   expect(actual.status).toEqual({
-    complete: 0, converged: 0, iterationCount: 1, iterationLimitReached: 1,
-    unresolvedCount: 1, invalidCount: 0, approximation: 1
+    complete: 0,
+    converged: 0,
+    iterationCount: 1,
+    iterationLimitReached: 1,
+    unresolvedCount: 1,
+    invalidCount: 0,
+    approximation: 1
   });
 }, 60_000);
 
@@ -386,8 +428,13 @@ it('publishes first contact from the native ensemble and preserves unused contac
   fixture.mask.write(new Array<number>(28).fill(1));
   props.releaseZones = [{cells: [8], realizationCount: 1}];
   props.settings = {
-    mass: 2, radius: 0.125, releaseHeight: 0.125, initialVelocity: [0, 0, -4],
-    gravity: 8, timeStep: 0.125, damping: 0
+    mass: 2,
+    radius: 0.125,
+    releaseHeight: 0.125,
+    initialVelocity: [0, 0, -4],
+    gravity: 8,
+    timeStep: 0.125,
+    damping: 0
   };
   const sweep: NonNullable<typeof props.sweptContact> = {};
   props.sweptContact = sweep;
@@ -412,5 +459,9 @@ it('publishes first contact from the native ensemble and preserves unused contac
   expect(raster.maximumKineticEnergy[8]).toBeCloseTo(actual.kineticEnergy[0], 5);
   expect(actual.positionAndTime.slice(4)).toEqual([99, 99, 99, 99]);
   expect(actual.kineticEnergy[1]).toBe(99);
-  expect(raster.status).toMatchObject({iterationCount: 1, iterationLimitReached: 0, unresolvedCount: 1});
+  expect(raster.status).toMatchObject({
+    iterationCount: 1,
+    iterationLimitReached: 0,
+    unresolvedCount: 1
+  });
 }, 60_000);

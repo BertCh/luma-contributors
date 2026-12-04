@@ -116,7 +116,9 @@ it('selects the reference nodes through 1,024 zones and bounds the tiled pass at
   const reference = makeProps(1024);
   const tiled = makeProps(TILED_FLOW_TEST_ZONE_COUNT);
   try {
-    const referenceNodes = new GPUKernelFlowSmoothing(reference.props).getCommandNodes(reference.graph);
+    const referenceNodes = new GPUKernelFlowSmoothing(reference.props).getCommandNodes(
+      reference.graph
+    );
     const prefix = 'kernel-flow-smoothing';
     expect(referenceNodes.map(node => node.id)).toEqual(
       ['radii', 'kernel', 'rows', 'columns'].map(suffix => `${prefix}-${suffix}`)
@@ -178,7 +180,9 @@ it.each([
   try {
     auditCase.build(context);
     const expectedIds = new Set(kernelSuffixes.map(suffix => `kernel-flow-smoothing-${suffix}`));
-    const nodes = (getDeclaredNodes(context) as {id: string}[]).filter(node => expectedIds.has(node.id));
+    const nodes = (getDeclaredNodes(context) as {id: string}[]).filter(node =>
+      expectedIds.has(node.id)
+    );
     const recordedIds = new Set<string>();
     recordShaderModules(nodes, ({nodeId, stage}) => {
       if (stage === 'compute') recordedIds.add(nodeId);
@@ -195,7 +199,10 @@ it('matches hand sums for asymmetric flows, including zeros in the denominator',
     locationWeights: [1, 1, 1],
     neighborhoodSize: 2,
     bandwidthRatio: 0.5,
-    flows: [[0, 2, 12], [2, 1, 3]] as const
+    flows: [
+      [0, 2, 12],
+      [2, 1, 3]
+    ] as const
   };
   const {radii, smoothed} = computeFlowSmoothingOracle(scene);
   expect(Array.from(radii)).toEqual([1, 1, 3]);
@@ -232,11 +239,15 @@ it('smooths across distinct zones when a negative center weight fails a zero thr
   const {radii, smoothed} = computeFlowSmoothingOracle(scene);
   expect(Array.from(radii)).toEqual([1, 0, 0]);
   const boundaryWeight = Math.exp(-2);
-  expect(smoothed[2]).toBeCloseTo(9 * boundaryWeight / (1 + boundaryWeight), 12);
+  expect(smoothed[2]).toBeCloseTo((9 * boundaryWeight) / (1 + boundaryWeight), 12);
   // The full total is below p, but a smaller complete shell already qualifies.
-  expect(computeFlowSmoothingOracle({
-    ...scene, locationWeights: [1, -3, 1], neighborhoodSize: 1
-  }).radii[0]).toBe(0);
+  expect(
+    computeFlowSmoothingOracle({
+      ...scene,
+      locationWeights: [1, -3, 1],
+      neighborhoodSize: 1
+    }).radii[0]
+  ).toBe(0);
 });
 
 it('rounds coordinates, thresholds and flow values to their float32 storage words', () => {
@@ -250,8 +261,9 @@ it('rounds coordinates, thresholds and flow values to their float32 storage word
   const {radii, smoothed} = computeFlowSmoothingOracle(scene);
   expect(Array.from(radii)).toEqual([0, 0]);
   expect(Array.from(smoothed)).toEqual([1, 1, 1, 1]);
-  expect(Array.from(computeFlowSmoothingOracle({...scene, positions: [0, 0, 1, 0]}).radii))
-    .toEqual([0, 0]);
+  expect(Array.from(computeFlowSmoothingOracle({...scene, positions: [0, 0, 1, 0]}).radii)).toEqual(
+    [0, 0]
+  );
 });
 
 it('evaluates nonfinite location weights before comparing a complete shell', () => {
@@ -263,7 +275,10 @@ it('evaluates nonfinite location weights before comparing a complete shell', () 
     flows: []
   };
   expect(Array.from(computeFlowSmoothingOracle(scene).radii)).toEqual([5, 0, 0]);
-  expect(computeFlowSmoothingOracle({...scene, locationWeights: [Infinity, 1, 1]}).radii[0]).toBe(0);
-  expect(computeFlowSmoothingOracle({...scene, locationWeights: [-Infinity, Infinity, 1]}).radii[0])
-    .toBe(5);
+  expect(computeFlowSmoothingOracle({...scene, locationWeights: [Infinity, 1, 1]}).radii[0]).toBe(
+    0
+  );
+  expect(
+    computeFlowSmoothingOracle({...scene, locationWeights: [-Infinity, Infinity, 1]}).radii[0]
+  ).toBe(5);
 });

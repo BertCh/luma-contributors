@@ -28,6 +28,8 @@ export const CROSSING_RECURSION_SCENARIO = createLensScenarioDescriptor({
   dataset: CROSSING_DATASET,
   example: {path: `${EXAMPLE_DIRECTORY}/crossing-recursions.example.ts`},
   rungs: FORMULA_LENS_RUNGS,
-  presentation: {primaryOutputCaptureId: `${CROSSING_RECURSION_SCENARIO_ID}-snapshots-residenceTimes-0`},
+  presentation: {
+    primaryOutputCaptureId: `${CROSSING_RECURSION_SCENARIO_ID}-snapshots-residenceTimes-0`
+  },
   load: async () => (await import('./trajectory-intervals.run')).crossingRecursions
 });

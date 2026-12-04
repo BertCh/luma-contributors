@@ -70,8 +70,9 @@ export function enumerateForestCuts(
     let objective = 0;
     for (const [column] of values[0].entries()) {
       const origin = values[region[0]][column];
-      const mean = region.reduce((sum, row) => sum + (values[row][column] - origin), 0) / region.length;
-      for (const row of region) objective += ((values[row][column] - origin) - mean) ** 2;
+      const mean =
+        region.reduce((sum, row) => sum + (values[row][column] - origin), 0) / region.length;
+      for (const row of region) objective += (values[row][column] - origin - mean) ** 2;
     }
     return objective;
   }
@@ -87,14 +88,18 @@ export function enumerateForestCuts(
   }
   if (original.regions.length + 1 !== regionCount) return undefined;
 
-  const originalResiduals = new Map(original.regions.map(region => [region[0], residualSum(region)]));
-  let best: {
-    cut: number;
-    component: number;
-    improvement: number;
-    localObjective: number;
-    partition: ReturnType<typeof traverse>;
-  } | undefined;
+  const originalResiduals = new Map(
+    original.regions.map(region => [region[0], residualSum(region)])
+  );
+  let best:
+    | {
+        cut: number;
+        component: number;
+        improvement: number;
+        localObjective: number;
+        partition: ReturnType<typeof traverse>;
+      }
+    | undefined;
   for (const cut of orderedEdges) {
     const partition = traverse(cut);
     if (partition.regions.some(region => region.length < minimumRegionSize)) continue;
@@ -126,16 +131,24 @@ export function enumerateForestCuts(
 }
 
 export function makePathEdges(first: number, last: number): Edge[] {
-  return Array.from({length: last - first}, (_, offset): Edge => [
-    first + offset, first + offset + 1
-  ]);
+  return Array.from(
+    {length: last - first},
+    (_, offset): Edge => [first + offset, first + offset + 1]
+  );
 }
 
-export const TIE_EDGES = [[3, 2], [3, 1], [3, 0]] as const;
+export const TIE_EDGES = [
+  [3, 2],
+  [3, 1],
+  [3, 0]
+] as const;
 export const ISLAND_EDGES = [...makePathEdges(0, 3), [4, 5] as const];
 export const BRANCHED_EDGES = [
-  [0, 1] as const, ...makePathEdges(1, 18),
-  [0, 19] as const, ...makePathEdges(19, 64),
-  [0, 65] as const, ...makePathEdges(65, 66),
+  [0, 1] as const,
+  ...makePathEdges(1, 18),
+  [0, 19] as const,
+  ...makePathEdges(19, 64),
+  [0, 65] as const,
+  ...makePathEdges(65, 66),
   [67, 68] as const
 ];

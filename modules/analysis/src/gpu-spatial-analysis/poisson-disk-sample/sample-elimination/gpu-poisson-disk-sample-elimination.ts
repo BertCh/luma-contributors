@@ -134,7 +134,12 @@ export class GPUPoissonDiskSampleElimination implements GPUCommandNodeProducer {
     const identity = {id, contributor: 'GPUPoissonDiskSampleElimination'};
     this.candidatePositions = captured.candidatePositions;
     this.parameters = captured.parameters;
-    validateSinglePackedView(this.candidatePositions, ['float32x2'], identity, 'candidatePositions');
+    validateSinglePackedView(
+      this.candidatePositions,
+      ['float32x2'],
+      identity,
+      'candidatePositions'
+    );
     validateCapacity(id, 'candidatePositions rows', this.candidatePositions.length, 0, maximum);
     if (this.parameters !== undefined) {
       validateSinglePackedView(this.parameters, ['uint32'], identity, 'parameters');
@@ -218,7 +223,9 @@ export class GPUPoissonDiskSampleElimination implements GPUCommandNodeProducer {
         graph.device,
         id,
         'candidatePositions elimination scores',
-        candidatePositions.length * SAMPLE_ELIMINATION_SCORE_WORD_COUNT * Uint32Array.BYTES_PER_ELEMENT,
+        candidatePositions.length *
+          SAMPLE_ELIMINATION_SCORE_WORD_COUNT *
+          Uint32Array.BYTES_PER_ELEMENT,
         'reduce candidatePositions rows'
       );
     }

@@ -94,8 +94,17 @@ export function createShadowFootprintNode<Parameters>(
     rayPlan: GraphDataView<'uint32'>;
   }
 ) {
-  const {id, width, height, maximumRadius, rowDirection, cellSize, editBounds, parameters, rayPlan} =
-    options;
+  const {
+    id,
+    width,
+    height,
+    maximumRadius,
+    rowDirection,
+    cellSize,
+    editBounds,
+    parameters,
+    rayPlan
+  } = options;
   return createWGSLKernelNode(graph, {
     id: `${id}-footprint`,
     operation: INCREMENTAL_TERRAIN_CAST_SHADOW_OPERATION,
@@ -208,7 +217,11 @@ ${SHADOW_PLAN_WGSL}`,
   rayPlan[rayPlanOffset + ${SHADOW_PLAN_WORDS.slopeFixed}u] = bitcast<u32>(slopeFixed);
   rayPlan[rayPlanOffset + ${SHADOW_PLAN_WORDS.travelSign}u] = bitcast<u32>(travelSign);
   rayPlan[rayPlanOffset + ${SHADOW_PLAN_WORDS.maximumMajorSteps}u] = maximumMajorSteps;
-  rayPlan[rayPlanOffset + ${SHADOW_PLAN_WORDS.groundStep}u] = bitcast<u32>(groundStep);`
+  rayPlan[rayPlanOffset + ${SHADOW_PLAN_WORDS.groundStep}u] = bitcast<u32>(groundStep);
+  // Round the shared ranking coefficient before the cell shader multiplies it by step².
+  // Keeping it in the plan prevents fast math from regrouping the product as a metric distance.
+  rayPlan[rayPlanOffset + ${SHADOW_PLAN_WORDS.referenceCurvature}u] =
+    bitcast<u32>(getTerrainSweepReferenceCurvature(curvature, groundStep));`
   });
 }
 
@@ -261,7 +274,7 @@ fn recomputeDirtyCell(column: u32, row: u32, cellIndex: u32) {
   let line = centerMinor - getShadowLineOffset(slopeFixed, centerMajor);
   let zFactor = solarParameters[solarParametersOffset + 2u];
   let curvature = solarParameters[solarParametersOffset + 3u];
-  let referenceCurvature = getTerrainSweepReferenceCurvature(curvature, groundStep);
+  let referenceCurvature = bitcast<f32>(rayPlan[rayPlanOffset + ${SHADOW_PLAN_WORDS.referenceCurvature}u]);
   var bestSteps = 0.0;
   var bestRise = 0.0;
   var bestElevation = 0.0;

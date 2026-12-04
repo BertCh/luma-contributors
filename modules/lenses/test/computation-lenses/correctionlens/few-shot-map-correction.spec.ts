@@ -77,7 +77,11 @@ function createDirectReplay(
         }
         storage.write(
           'parameters',
-          getGPUEmbeddingFewShotClassifierParameterValues({temperature: 1, editCount: edits.length, reset})
+          getGPUEmbeddingFewShotClassifierParameterValues({
+            temperature: 1,
+            editCount: edits.length,
+            reset
+          })
         );
         submitGraph(device, compiled);
       },
@@ -141,7 +145,9 @@ async function expectFrame(
   expect(Array.from(frame.classCounts)).toEqual(expected.classCounts);
   expectFloatValues(frame.probabilities, expected.probabilities);
   expectFloatValues(frame.margin, expected.margin);
-  expect({...frame.suggestions, ids: Array.from(frame.suggestions.ids)}).toEqual(expected.suggestions);
+  expect({...frame.suggestions, ids: Array.from(frame.suggestions.ids)}).toEqual(
+    expected.suggestions
+  );
   expect(frame.status).toEqual(expected.status);
   await expectDirectWords(frame, direct);
 }
@@ -210,10 +216,16 @@ for (const method of ['prototype', 'knn'] as const) {
       const original = correction.frame!;
       await expectFrame(original, direct, 'add');
       expect(correction.getSuggestion(0)).toEqual({
-        rank: 0, pixelId: 2, position: [11, 13], margin: 0
+        rank: 0,
+        pixelId: 2,
+        position: [11, 13],
+        margin: 0
       });
       expect(correction.getSuggestion(1)).toEqual({
-        rank: 1, pixelId: 3, position: [13, 20], margin: 0
+        rank: 1,
+        pixelId: 3,
+        position: [13, 20],
+        margin: 0
       });
       expect(correction.getSuggestion(2)).toBeUndefined();
       expect(correction.selectPixel(3, 1, 'keyboard')).toBe(true);
@@ -245,7 +257,8 @@ for (const method of ['prototype', 'knn'] as const) {
       const editWords = await storage.read('edits');
       const positionWords = await storage.read('positions');
       expect(await correction.applyEdits(1, [{kind: 'erase', slot: 0}])).toEqual({
-        status: 'stale', revision: 2
+        status: 'stale',
+        revision: 2
       });
       expect(await storage.read('parameters')).toEqual(parameterWords);
       expect(await storage.read('edits')).toEqual(editWords);
@@ -260,9 +273,11 @@ for (const method of ['prototype', 'knn'] as const) {
       await expect(correction.applyEdits(2, [{kind: 'erase', slot: -1}])).rejects.toThrow(
         /edits\[0\].slot must be an integer in \[0, 4294967295\]/
       );
-      await expect(correction.applyEdits(2, [
-        {kind: 'set', slot: 0, classIndex: MISSING, position: PIXEL_CENTERS[0]}
-      ])).rejects.toThrow(/edits\[0\].classIndex must be an integer in \[0, 4294967294\]/);
+      await expect(
+        correction.applyEdits(2, [
+          {kind: 'set', slot: 0, classIndex: MISSING, position: PIXEL_CENTERS[0]}
+        ])
+      ).rejects.toThrow(/edits\[0\].classIndex must be an integer in \[0, 4294967294\]/);
 
       const remaining: readonly [Stage, CoordinateEdit][] = [
         ['erase-first', {kind: 'erase', slot: 0}],
@@ -283,7 +298,9 @@ for (const method of ['prototype', 'knn'] as const) {
       );
       expect(await storage.read('vectors')).toEqual(vectors);
       expect(await storage.read('mask')).toEqual(mask);
-      expect(coordinator.getActionLog().filter(action => action.label === 'Apply map corrections')).toHaveLength(5);
+      expect(
+        coordinator.getActionLog().filter(action => action.label === 'Apply map corrections')
+      ).toHaveLength(5);
     } finally {
       try {
         await lens?.destroy();
@@ -557,9 +574,10 @@ it('refuses an unsafe pixel-selected edit with a visible explanation and preserv
     const correction = new FewShotMapCorrectionLens(device, {classes: CLASSES, bind: storage.bind});
     lens = correction;
     storage.seed();
-    expect((await correction.applyEdits(0, [
-      {kind: 'set-pixel', slot: 0, classIndex: 0, pixelId: 0}
-    ])).status).toBe('applied');
+    expect(
+      (await correction.applyEdits(0, [{kind: 'set-pixel', slot: 0, classIndex: 0, pixelId: 0}]))
+        .status
+    ).toBe('applied');
     unmount = mountFewShotMapCorrectionLens(target, correction);
     correction.selectPixel(1, 1, 'pointer');
     expect(target.querySelector('output')?.textContent).toContain('Cell 1 (5000000.375, 0.5)');
@@ -568,15 +586,16 @@ it('refuses an unsafe pixel-selected edit with a visible explanation and preserv
     classPicker.value = '1';
     const oldWords = await storage.read('edits');
     set.click();
-    await expect.poll(() => target.querySelector('[role="alert"]')?.textContent).toContain(
-      'pixelId 1 cannot be addressed reliably at float32 map precision'
-    );
+    await expect
+      .poll(() => target.querySelector('[role="alert"]')?.textContent)
+      .toContain('pixelId 1 cannot be addressed reliably at float32 map precision');
     expect(correction.revision).toBe(1);
     expect(correction.frame?.classCounts).toEqual(Uint32Array.of(1, 0, 0));
     expect(await storage.read('edits')).toEqual(oldWords);
-    expect((await correction.applyEdits(1, [
-      {kind: 'set-pixel', slot: 0, classIndex: 1, pixelId: 2}
-    ])).status).toBe('applied');
+    expect(
+      (await correction.applyEdits(1, [{kind: 'set-pixel', slot: 0, classIndex: 1, pixelId: 2}]))
+        .status
+    ).toBe('applied');
     expect(correction.frame?.classCounts).toEqual(Uint32Array.of(0, 1, 0));
   } finally {
     unmount?.();
@@ -618,10 +637,12 @@ it('picks the same downsampled raster cell that the clicked preview pixel repres
     expect(bounds.width).toBeGreaterThan(0);
     const inspector = target.querySelector('output')!;
     expect(inspector.textContent).toContain('Cell 0 (0.5, 0.5) · Unclassified');
-    canvas.dispatchEvent(new MouseEvent('click', {
-      clientX: bounds.left,
-      clientY: bounds.top
-    }));
+    canvas.dispatchEvent(
+      new MouseEvent('click', {
+        clientX: bounds.left,
+        clientY: bounds.top
+      })
+    );
     expect(inspector.textContent).toContain('Cell 1 (1.5, 0.5) · Forest');
   } finally {
     unmount?.();

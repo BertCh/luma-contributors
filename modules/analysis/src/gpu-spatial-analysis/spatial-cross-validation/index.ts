@@ -11,3 +11,9 @@ export type {
   GPUSpatialBlockRangeSearchOptions,
   GPUSpatialBlockRangeSearchStatus
 } from './spatial-block-range-parameters';
+export type {
+  GPUSpatialBlockPolygonOutput,
+  GPUSpatialBlockPolygonStatus,
+  SpatialBlockPolygonOperationOutput
+} from './spatial-block-polygon-parameters';
+export type {CPUSpatialBlockPolygonResult} from './spatial-block-polygon-cpu';

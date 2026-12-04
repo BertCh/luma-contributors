@@ -1,0 +1,79 @@
+{
+  "schema": "luma.lens-twin/1",
+  "scenario": "gpu-spatial-analysis.chunked-spatial-weights-algebra",
+  "rung": "formula",
+  "size": "full",
+  "scenarioId": "gpu-spatial-analysis.chunked-spatial-weights-algebra",
+  "viewId": "formula-card",
+  "caption": "Formula Keep a stored weight w_ij unchanged when both global mask entries m_i and m_j are nonzero. Otherwise omit the slot. Each chunk publishes offsets starting at zero for its original row range, including empty rows. Neighbor IDs stay global. bou…",
+  "description": "Formula Keep a stored weight w_ij unchanged when both global mask entries m_i and m_j are nonzero. Otherwise omit the slot. Each chunk publishes offsets starting at zero for its original row range, including empty rows. Neighbor IDs stay global. bou…",
+  "llms": "Formula Keep a stored weight w_ij unchanged when both global mask entries m_i and m_j are nonzero. Otherwise omit the slot. Each chunk publishes offsets starting at zero for its original row range, including empty rows. Neighbor IDs stay global.\n\n- bound symbols: 3/3\n- timestamps disabled compute-pass coalescing, so passes differ from production\n- 1 observation tap inserted\n- lens twin: docs-sized data\n\nProvenance: structure metadata only.\nAdapter: apple (unknown).",
+  "keyNumber": {
+    "label": "bound symbols",
+    "value": "3/3"
+  },
+  "figure": {
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>chunked-spatial-weights-algebra-subgraph</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{output}{w&#39;_{ij}}=\\begin{cases}\\term{input}{w_{ij}}&amp;\\term{mask}{m_i}\\ne 0,\\ m_j\\ne 0\\ \\text{and }(i,j)\\text{ is stored}\\\\\\text{no slot}&amp;\\text{otherwise}\\end{cases}</pre><p class=\"lens-ascii\">Keep a stored weight w_ij unchanged when both global mask entries m_i and m_j are nonzero. Otherwise omit the slot. Each chunk publishes offsets starting at zero for its original row range, including empty rows. Neighbor IDs stay global.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.chunked-spatial-weights-algebra-compiled:chunked-chunk0-emit-weights\" data-value=\"gpu-spatial-analysis.chunked-spatial-weights-algebra-compiled:chunked-chunk0-emit-weights\" data-symbol-id=\"output\">Retained weight · output · sourceWeights</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.chunked-spatial-weights-algebra-compiled:chunked-chunk0-emit-weights\" data-value=\"gpu-spatial-analysis.chunked-spatial-weights-algebra-compiled:chunked-chunk0-emit-weights\" data-symbol-id=\"input\">input · input · sourceWeights</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.chunked-spatial-weights-algebra-compiled:chunked-chunk0-counts\" data-value=\"gpu-spatial-analysis.chunked-spatial-weights-algebra-compiled:chunked-chunk0-counts\" data-symbol-id=\"mask\">Source row mask · input · mask</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "width": 640,
+    "height": 0
+  },
+  "receipt": {
+    "columns": [
+      "symbol",
+      "role",
+      "binding",
+      "value",
+      "provenance"
+    ],
+    "rows": [
+      [
+        "Retained weight",
+        "output",
+        "sourceWeights",
+        "—",
+        "metadata"
+      ],
+      [
+        "input",
+        "input",
+        "sourceWeights",
+        "—",
+        "metadata"
+      ],
+      [
+        "Source row mask",
+        "input",
+        "mask",
+        "—",
+        "metadata"
+      ]
+    ],
+    "provenance": [
+      "metadata",
+      "metadata",
+      "metadata"
+    ]
+  },
+  "formula": {
+    "tex": "\\term{output}{w'_{ij}}=\\begin{cases}\\term{input}{w_{ij}}&\\term{mask}{m_i}\\ne 0,\\ m_j\\ne 0\\ \\text{and }(i,j)\\text{ is stored}\\\\\\text{no slot}&\\text{otherwise}\\end{cases}",
+    "ascii": "Keep a stored weight w_ij unchanged when both global mask entries m_i and m_j are nonzero. Otherwise omit the slot. Each chunk publishes offsets starting at zero for its original row range, including empty rows. Neighbor IDs stay global.",
+    "derivation": "curated"
+  },
+  "provenance": {
+    "adapter": "apple (unknown)",
+    "date": "2026-12-04T05:15:42.621Z",
+    "runId": "run-e4fff3b6",
+    "observerEffects": [
+      "timestamps disabled compute-pass coalescing, so passes differ from production",
+      "1 observation tap inserted",
+      "lens twin: docs-sized data"
+    ]
+  },
+  "state": {
+    "runId": "run-e4fff3b6",
+    "rung": "formula",
+    "bindings": {},
+    "clauses": [],
+    "params": {}
+  }
+}

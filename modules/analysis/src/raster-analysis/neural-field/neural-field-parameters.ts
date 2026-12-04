@@ -47,6 +47,8 @@ export const NEURAL_FIELD_LONGITUDE_ROUNDING_TOLERANCE = 2 ** -11;
 export const NEURAL_FIELD_LATITUDE_ROUNDING_TOLERANCE = 2 ** -14;
 /** Keeps whole-grid views within a 4 MiB scalar binding. */
 export const NEURAL_FIELD_MAXIMUM_CELL_COUNT = 2 ** 20;
+/** Retains the single-frame compaction, sorting and scratch envelope across all frames. */
+export const NEURAL_FIELD_MAXIMUM_OBSERVATION_COUNT = NEURAL_FIELD_MAXIMUM_CELL_COUNT;
 /** Keeps each batch at most sixteen dense gradient tiles. */
 export const NEURAL_FIELD_MAXIMUM_BATCH_SIZE = 4096;
 /** Bounds graph compilation and command encoding costs for unrolled training. */
@@ -62,6 +64,8 @@ export type GPURasterNeuralFieldModel = Readonly<{
   hiddenWidths: readonly number[];
   /** Defaults to planar. Unit-sphere SIREN takes WGS84 longitude/latitude in degrees. */
   coordinateFrame?: GPURasterNeuralFieldCoordinateFrame;
+  /** Appends a continuous time coordinate to the spatial coordinates. Omit for spatial fields. */
+  temporalLayout?: 'aligned-frames';
 }>;
 
 export type GPURasterNeuralFieldLayout = Readonly<{
@@ -86,12 +90,14 @@ export function getGPURasterNeuralFieldLayout(
 export function planRasterNeuralField(
   id: string,
   model: GPURasterNeuralFieldModel,
-  supportsUnitSphere = false
+  supportsExtendedCoordinates = false
 ) {
   const bandCount = model?.bandCount;
   const encoding = model?.encoding;
   const hiddenWidths = model?.hiddenWidths;
   const declaredFrame = model?.coordinateFrame;
+  const temporalLayout = model?.temporalLayout;
+  const temporal = temporalLayout === 'aligned-frames';
   const coordinateFrame = declaredFrame === undefined ? 'planar' : declaredFrame;
   validateCapacity(id, 'model.bandCount', bandCount, 1, MAXIMUM_BAND_COUNT);
   const kind = encoding?.kind;
@@ -102,8 +108,9 @@ export function planRasterNeuralField(
   );
   validateRequirement(
     id,
-    coordinateFrame === 'planar' || (supportsUnitSphere && coordinateFrame === 'unit-sphere'),
-    supportsUnitSphere
+    coordinateFrame === 'planar' ||
+      (supportsExtendedCoordinates && coordinateFrame === 'unit-sphere'),
+    supportsExtendedCoordinates
       ? 'model.coordinateFrame must be planar or unit-sphere'
       : 'model.coordinateFrame must be planar'
   );
@@ -111,6 +118,13 @@ export function planRasterNeuralField(
     id,
     coordinateFrame !== 'unit-sphere' || kind === 'siren',
     'model.encoding.kind must be siren for a unit-sphere coordinateFrame'
+  );
+  validateRequirement(
+    id,
+    temporalLayout === undefined || (supportsExtendedCoordinates && temporal),
+    supportsExtendedCoordinates
+      ? 'model.temporalLayout must be aligned-frames or omitted'
+      : 'model.temporalLayout must be omitted'
   );
   validateRequirement(id, Array.isArray(hiddenWidths), 'model.hiddenWidths must be an array');
   validateCapacity(
@@ -139,10 +153,10 @@ export function planRasterNeuralField(
     }),
     Object.freeze({width: bandCount, activation: 'identity' as const})
   ]);
-  const coordinateWidth = coordinateFrame === 'unit-sphere' ? 3 : 2;
+  const coordinateWidth = (coordinateFrame === 'unit-sphere' ? 3 : 2) + Number(temporal);
   const featureCount = frequencyCount ? 2 * frequencyCount : coordinateWidth;
   const denseLayout = planDenseNetworkLayout(id, featureCount, layers);
-  const frequencyValueCount = 2 * frequencyCount;
+  const frequencyValueCount = coordinateWidth * frequencyCount;
   const storedParameterCount = denseLayout.parameterCount + frequencyValueCount;
   validateMaximumCount(
     id,
@@ -161,7 +175,8 @@ export function planRasterNeuralField(
     bandCount,
     hiddenWidths: Object.freeze(layers.slice(0, -1).map(layer => layer.width)),
     encoding: Object.freeze(kind === 'fourier' ? {kind, frequencyCount} : {kind: 'siren'}),
-    ...(declaredFrame === undefined ? {} : {coordinateFrame})
+    ...(declaredFrame === undefined ? {} : {coordinateFrame}),
+    ...(temporal ? {temporalLayout} : {})
   });
   return Object.freeze({
     layout,
@@ -171,6 +186,7 @@ export function planRasterNeuralField(
     frequencyCount,
     coordinateFrame,
     coordinateWidth,
+    temporal,
     model: snapshot
   });
 }
@@ -194,7 +210,11 @@ export function initializeGPURasterNeuralField(
   minibatchParameters: Uint32Array;
 } {
   const id = RASTER_NEURAL_FIELD_ID;
-  const {denseLayout, frequencyCount} = planRasterNeuralField(id, model, true);
+  const {denseLayout, frequencyCount, coordinateWidth, temporal} = planRasterNeuralField(
+    id,
+    model,
+    true
+  );
   const {seed = [0, 0], frequencyScale, sineFrequency} = settings;
   validateCapacity(id, 'seed[0]', seed[0], 0, 0xffffffff);
   validateCapacity(id, 'seed[1]', seed[1], 0, 0xffffffff);
@@ -228,17 +248,24 @@ export function initializeGPURasterNeuralField(
   const denseControls = getGPUDenseNetworkControlValues(denseLayout, {sineFrequencies});
   const minibatchParameters = getGPUFittingMinibatchOrderParameterValues(seed, 0);
   if (!frequencyCount) return {initialWeights, denseControls, minibatchParameters};
-  const frequencies = new Float32Array(2 * frequencyCount);
+  const frequencies = new Float32Array(coordinateWidth * frequencyCount);
   for (let index = 0; index < frequencyCount; index++) {
     // Counter word 2 is 0 for fitting row order, 1 for dense initialization and 2 for this basis.
-    const [radiusWord, angleWord] = getPhilox4x32(
+    const [radiusWord, angleWord, temporalRadiusWord, temporalAngleWord] = getPhilox4x32(
       [index, 0, 2, PHILOX_PURPOSES.fittingMinibatchOrder.id],
       seed
     );
     const radius = scale * Math.sqrt(-2 * Math.log(getPhiloxOpenUnitFloat(radiusWord)));
     const angle = 2 * Math.PI * getPhiloxOpenUnitFloat(angleWord);
-    frequencies[2 * index] = radius * Math.cos(angle);
-    frequencies[2 * index + 1] = radius * Math.sin(angle);
+    const offset = coordinateWidth * index;
+    frequencies[offset] = radius * Math.cos(angle);
+    frequencies[offset + 1] = radius * Math.sin(angle);
+    if (temporal) {
+      const temporalRadius =
+        scale * Math.sqrt(-2 * Math.log(getPhiloxOpenUnitFloat(temporalRadiusWord)));
+      const temporalAngle = 2 * Math.PI * getPhiloxOpenUnitFloat(temporalAngleWord);
+      frequencies[offset + 2] = temporalRadius * Math.cos(temporalAngle);
+    }
   }
   return {initialWeights, denseControls, minibatchParameters, frequencies};
 }
@@ -393,7 +420,11 @@ export function getGPURasterNeuralFieldSphereGridParameterValues(
   grid: GPURasterMetadata
 ): Float32Array {
   const id = RASTER_NEURAL_FIELD_ID;
-  validateRequirement(id, Array.isArray(grid?.affine), 'grid.affine must contain six finite values');
+  validateRequirement(
+    id,
+    Array.isArray(grid?.affine),
+    'grid.affine must contain six finite values'
+  );
   validateNeuralFieldGrid(id, grid);
   return packNeuralFieldSphereGrid(id, grid);
 }

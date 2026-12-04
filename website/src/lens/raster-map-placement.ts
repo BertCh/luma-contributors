@@ -99,7 +99,11 @@ export function extractPlacedRaster<Capture extends RasterMapCapture>(
     const keepLegacyPreview = legacyAffine?.every((value, index) => value === affine[index]);
     const raster = packRasterSamples(capture, columns, rows, affine, bounds, !!keepLegacyPreview);
     const projectOverlay = makeOverlayProjector(
-      capture, placement, placements, keySpaces, raster.frame
+      capture,
+      placement,
+      placements,
+      keySpaces,
+      raster.frame
     );
     return {capture, projectOverlay, ...raster};
   }
@@ -113,8 +117,13 @@ function hasCompleteRaster(capture: RasterMapCapture): boolean {
   const components = capture.components ?? 1;
   const valueCount = width * height * components;
   return (
-    Number.isSafeInteger(width) && width > 0 && Number.isSafeInteger(height) && height > 0 &&
-    Number.isSafeInteger(components) && components > 0 && Number.isSafeInteger(valueCount) &&
+    Number.isSafeInteger(width) &&
+    width > 0 &&
+    Number.isSafeInteger(height) &&
+    height > 0 &&
+    Number.isSafeInteger(components) &&
+    components > 0 &&
+    Number.isSafeInteger(valueCount) &&
     valueCount === capture.values.length
   );
 }
@@ -159,8 +168,11 @@ function getIndependentPlacement(
   let affine = readRasterTransform(geometry);
   // A matching grid permits legacy defaults when the record supplies at least an origin or scale.
   if (!affine && geometry.affine === undefined && hasDeclaredGrid(capture, keySpaces)) {
-    const localScale = geometry.cellSize !== undefined && geometry.frameId === undefined &&
-      geometry.crs === undefined && geometry.coordinateModel !== 'geographic';
+    const localScale =
+      geometry.cellSize !== undefined &&
+      geometry.frameId === undefined &&
+      geometry.crs === undefined &&
+      geometry.coordinateModel !== 'geographic';
     if (geometry.origin !== undefined || localScale) {
       const cellSize = geometry.cellSize ?? 1;
       affine = readRasterTransform({
@@ -178,9 +190,14 @@ function getIndependentPlacement(
 function hasDeclaredGrid(capture: RasterMapCapture, keySpaces: readonly MapKeySpace[]): boolean {
   const shape = capture.geometry?.shape;
   const grid = keySpaces.find(space => space.id === capture.keySpace);
-  return !!shape && grid?.indexSpace === '2d' && grid.shape?.length === 2 &&
-    grid.shape[0] === shape[0] && grid.shape[1] === shape[1] &&
-    (grid.size === undefined || grid.size === shape[0] * shape[1]);
+  return (
+    !!shape &&
+    grid?.indexSpace === '2d' &&
+    grid.shape?.length === 2 &&
+    grid.shape[0] === shape[0] &&
+    grid.shape[1] === shape[1] &&
+    (grid.size === undefined || grid.size === shape[0] * shape[1])
+  );
 }
 
 function resolveRasterPlacement(
@@ -189,8 +206,13 @@ function resolveRasterPlacement(
 ): RasterPlacement | undefined {
   const geometry = capture.geometry;
   const own = placements.get(capture);
-  if (!geometry?.shape || !capture.keySpace || geometry.affine !== undefined ||
-      (geometry.origin !== undefined && (own || geometry.cellSize !== undefined))) return own;
+  if (
+    !geometry?.shape ||
+    !capture.keySpace ||
+    geometry.affine !== undefined ||
+    (geometry.origin !== undefined && (own || geometry.cellSize !== undefined))
+  )
+    return own;
   const [width, height] = geometry.shape;
   let inherited = own;
   let foundAnchor = false;
@@ -198,8 +220,10 @@ function resolveRasterPlacement(
   for (const [peer, placement] of placements) {
     const {geometry: peerGeometry, affine} = placement;
     if (
-      peer === capture || peer.keySpace !== capture.keySpace ||
-      peerGeometry.shape?.[0] !== width || peerGeometry.shape?.[1] !== height ||
+      peer === capture ||
+      peer.keySpace !== capture.keySpace ||
+      peerGeometry.shape?.[0] !== width ||
+      peerGeometry.shape?.[1] !== height ||
       !matchesRasterMetadata(geometry, peerGeometry, affine)
     )
       continue;
@@ -218,10 +242,12 @@ function resolveRasterPlacement(
 }
 
 function sameRasterPlacement(first: RasterPlacement, second: RasterPlacement): boolean {
-  return first.affine.every((coefficient, index) => coefficient === second.affine[index]) &&
+  return (
+    first.affine.every((coefficient, index) => coefficient === second.affine[index]) &&
     first.geometry.shape?.[0] === second.geometry.shape?.[0] &&
     first.geometry.shape?.[1] === second.geometry.shape?.[1] &&
-    RASTER_FRAME_FIELDS.every(field => first.geometry[field] === second.geometry[field]);
+    RASTER_FRAME_FIELDS.every(field => first.geometry[field] === second.geometry[field])
+  );
 }
 
 function matchesRasterMetadata(
@@ -229,9 +255,11 @@ function matchesRasterMetadata(
   peer: RasterMapGeometry,
   affine: RasterAffine
 ): boolean {
-  if (RASTER_FRAME_FIELDS.some(
-    field => geometry[field] !== undefined && peer[field] !== geometry[field]
-  ))
+  if (
+    RASTER_FRAME_FIELDS.some(
+      field => geometry[field] !== undefined && peer[field] !== geometry[field]
+    )
+  )
     return false;
   if (
     geometry.pixelInterpretation !== undefined &&
@@ -282,8 +310,10 @@ function getRasterBounds(
   const maximumY = Math.max(originY, columnEndY, rowEndY, farEndY);
   const frame = createAxisAlignedMapFrame(minimumX, maximumX, minimumY, maximumY);
   if (
-    !Number.isFinite(frame.width) || frame.width <= 0 ||
-    !Number.isFinite(frame.height) || frame.height <= 0
+    !Number.isFinite(frame.width) ||
+    frame.width <= 0 ||
+    !Number.isFinite(frame.height) ||
+    frame.height <= 0
   )
     return undefined;
   if (rowX === 0 && columnY === 0) return {frame, minimumX, maximumY};
@@ -303,10 +333,14 @@ function makeOverlayProjector(
   const {geometry: grid, affine} = placement;
   const [columnX, rowX, originX, columnY, rowY, originY] = affine;
   const declaredGrid = hasDeclaredGrid(raster, keySpaces);
-  const graphHasOneGrid = raster.graph !== undefined && [...placements].every(([peer, other]) =>
-    peer === raster || peer.graph !== raster.graph ||
-    (peer.keySpace === raster.keySpace && sameRasterPlacement(placement, other))
-  );
+  const graphHasOneGrid =
+    raster.graph !== undefined &&
+    [...placements].every(
+      ([peer, other]) =>
+        peer === raster ||
+        peer.graph !== raster.graph ||
+        (peer.keySpace === raster.keySpace && sameRasterPlacement(placement, other))
+    );
   return (overlay: RasterMapCapture): LensMapFrame['project'] | undefined => {
     const geometry = overlay.geometry;
     if (!geometry) return undefined;
@@ -325,16 +359,21 @@ function makeOverlayProjector(
         if (namesOtherGrid || !sameGraph || !graphHasOneGrid) return undefined;
       }
       // Cell coordinates are centre-relative in the record, including fractional contour points.
-      return (column, row) => frame.project(
-        originX + columnX * (column + 0.5) + rowX * (row + 0.5),
-        originY + columnY * (column + 0.5) + rowY * (row + 0.5)
-      );
+      return (column, row) =>
+        frame.project(
+          originX + columnX * (column + 0.5) + rowX * (row + 0.5),
+          originY + columnY * (column + 0.5) + rowY * (row + 0.5)
+        );
     }
-    const sameFrame = (geometry.frameId !== undefined && geometry.frameId === grid.frameId) ||
+    const sameFrame =
+      (geometry.frameId !== undefined && geometry.frameId === grid.frameId) ||
       (geometry.crs !== undefined && geometry.crs === grid.crs);
-    if ((sameFrame || sameGraph) && geometry.unit === grid.unit &&
-        geometry.coordinateModel === grid.coordinateModel &&
-        (geometry.coordinateModel === 'projected' || geometry.coordinateModel === 'geographic'))
+    if (
+      (sameFrame || sameGraph) &&
+      geometry.unit === grid.unit &&
+      geometry.coordinateModel === grid.coordinateModel &&
+      (geometry.coordinateModel === 'projected' || geometry.coordinateModel === 'geographic')
+    )
       return frame.project;
     return undefined;
   };
@@ -389,7 +428,14 @@ function packRasterSamples(
   const {frame} = bounds;
   if (bounds.determinant !== undefined) {
     const resampled = resampleObliqueRaster(
-      bytes, outputWidth, outputHeight, width, height, affine, bounds, bounds.determinant
+      bytes,
+      outputWidth,
+      outputHeight,
+      width,
+      height,
+      affine,
+      bounds,
+      bounds.determinant
     );
     return {
       ...resampled,
@@ -399,18 +445,19 @@ function packRasterSamples(
       worldAspectRatio: frame.width / frame.height
     };
   }
-  const displayFrame = keepLegacyPreview && (width % factor !== 0 || height % factor !== 0)
-    ? {
-        ...frame,
-        project: (x: number, y: number): [number, number] => {
-          const [column, row] = frame.project(x, y);
-          return [
-            projectLegacyBlock(column, width, factor, outputWidth),
-            projectLegacyBlock(row, height, factor, outputHeight)
-          ];
+  const displayFrame =
+    keepLegacyPreview && (width % factor !== 0 || height % factor !== 0)
+      ? {
+          ...frame,
+          project: (x: number, y: number): [number, number] => {
+            const [column, row] = frame.project(x, y);
+            return [
+              projectLegacyBlock(column, width, factor, outputWidth),
+              projectLegacyBlock(row, height, factor, outputHeight)
+            ];
+          }
         }
-      }
-    : frame;
+      : frame;
   return {
     width: outputWidth,
     height: outputHeight,
@@ -424,7 +471,10 @@ function packRasterSamples(
 
 /** Map old block edges to the equal-width display cells without changing the encoded raster. */
 function projectLegacyBlock(
-  position: number, size: number, factor: number, blocks: number
+  position: number,
+  size: number,
+  factor: number,
+  blocks: number
 ): number {
   if (size % factor === 0) return position;
   const cell = position * size;
@@ -446,31 +496,39 @@ function resampleObliqueRaster(
 ) {
   const [columnX, rowX, originX, columnY, rowY, originY] = affine;
   const {frame, minimumX, maximumY} = bounds;
-  const cellStep = Math.min(Math.max(Math.abs(columnX), Math.abs(columnY)),
-    Math.max(Math.abs(rowX), Math.abs(rowY))) / 2;
+  const cellStep =
+    Math.min(
+      Math.max(Math.abs(columnX), Math.abs(columnY)),
+      Math.max(Math.abs(rowX), Math.abs(rowY))
+    ) / 2;
   const step = Math.max(
-    cellStep, frame.width / MAXIMUM_RASTER_CELLS, frame.height / MAXIMUM_RASTER_CELLS
+    cellStep,
+    frame.width / MAXIMUM_RASTER_CELLS,
+    frame.height / MAXIMUM_RASTER_CELLS
   );
   const desiredWidth = Math.ceil(frame.width / step);
   const desiredHeight = Math.ceil(frame.height / step);
   const factor = Math.max(
-    1, Math.ceil(Math.sqrt((desiredWidth * desiredHeight) / MAXIMUM_RASTER_CELLS))
+    1,
+    Math.ceil(Math.sqrt((desiredWidth * desiredHeight) / MAXIMUM_RASTER_CELLS))
   );
   const width = Math.ceil(desiredWidth / factor);
   const height = Math.ceil(desiredHeight / factor);
   const bytes = new Uint8Array(width * height);
   for (let row = 0; row < height; row++) {
-    const offsetY = (maximumY - originY) - ((row + 0.5) / height) * frame.height;
+    const offsetY = maximumY - originY - ((row + 0.5) / height) * frame.height;
     for (let column = 0; column < width; column++) {
-      const offsetX = (minimumX - originX) + ((column + 0.5) / width) * frame.width;
+      const offsetX = minimumX - originX + ((column + 0.5) / width) * frame.width;
       const sourceColumn = (rowY * offsetX - rowX * offsetY) / determinant;
       const sourceRow = (columnX * offsetY - columnY * offsetX) / determinant;
       if (sourceColumn >= 0 && sourceColumn < columns && sourceRow >= 0 && sourceRow < rows) {
         const sourcePreviewRow = Math.min(
-          sourceHeight - 1, Math.floor((sourceRow / rows) * sourceHeight)
+          sourceHeight - 1,
+          Math.floor((sourceRow / rows) * sourceHeight)
         );
         const sourcePreviewColumn = Math.min(
-          sourceWidth - 1, Math.floor((sourceColumn / columns) * sourceWidth)
+          sourceWidth - 1,
+          Math.floor((sourceColumn / columns) * sourceWidth)
         );
         bytes[row * width + column] = source[sourcePreviewRow * sourceWidth + sourcePreviewColumn];
       }

@@ -5,7 +5,9 @@
 import type {Device} from '@luma.gl/core';
 
 /** Reuse the current device while usable and reacquire one on the next run after loss. */
-export async function getEarthSimulatorDevice<SimulationDevice extends Pick<Device, 'isLost' | 'destroy'>>(
+export async function getEarthSimulatorDevice<
+  SimulationDevice extends Pick<Device, 'isLost' | 'destroy'>
+>(
   current: SimulationDevice | undefined,
   createDevice: () => Promise<SimulationDevice>
 ): Promise<SimulationDevice> {

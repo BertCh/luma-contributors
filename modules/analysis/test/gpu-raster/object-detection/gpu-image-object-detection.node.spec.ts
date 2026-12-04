@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {Buffer} from '@luma.gl/core';
 import type {GPUGraphVectorFormat, GraphDataView, GraphVectorView} from '@luma.gl/graph/gpu-core';
 import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {expect, it} from 'vitest';
@@ -24,6 +25,8 @@ import {
 import {getGPUCommandNodeKernelSources} from '../../utils/gpu-contributor-test-utils';
 import {
   DEFORMABLE_FIXTURE,
+  DETECTOR_GROUNDING_FIXTURE,
+  THIN_POINT_DETECTION_FIXTURE,
   deformableAttentionOnCPU,
   selectDetectionsOnCPU
 } from './object-detection-reference';
@@ -112,13 +115,14 @@ it.each([
     expect(nodes.length).toBeGreaterThan(250);
     expect(nodes.length).toBeLessThanOrEqual(producer.estimatedCommandNodeCount);
     expect(producer.getCommandNodes(graph)).toBe(nodes);
+    expect(nodes.some(node => node.id.includes('-publish-pixel-boxes-'))).toBe(false);
   } finally {
     device.destroy();
   }
 });
 
 it('checks packed formats, exact lengths, shape, licences, parameter limits and aliasing', () => {
-  const {device, graph, view, props} = fixture();
+  const {device, graph, view, buffer, props} = fixture();
   const refusal = (changes: Partial<GPUImageObjectDetectionProps>, message: RegExp) =>
     expect(() => new GPUImageObjectDetection({...props, ...changes})).toThrow(
       new RegExp(`^rf-test.*${message.source}`)
@@ -197,6 +201,63 @@ it('checks packed formats, exact lengths, shape, licences, parameter limits and 
     const sharedScores = props.image[0].storage.values;
     const scores = graph.createDataView(sharedScores.buffer, {format: 'float32', length: 300});
     refusal({output: {...props.output, scores}}, /output.scores.*red/);
+    const strided = graph.createDataView(buffer(300 * 32), {
+      format: 'float32x4',
+      length: 300,
+      byteStride: 32
+    });
+    const copyOnly = graph.createDataView(
+      graph.createTransientBuffer({
+        id: 'pixel-copy-only',
+        byteLength: 300 * 16,
+        usage: Buffer.COPY_DST
+      }),
+      {format: 'float32x4', length: 300}
+    );
+    const borrowedPixels = graph.createDataView(sharedScores.buffer, {
+      format: 'float32x4',
+      length: 300
+    });
+    const pixelCases: [GraphDataView<'float32x4'>, RegExp][] = [
+      [
+        view('float32', 300) as unknown as GraphDataView<'float32x4'>,
+        /output.pixelBoxes.*packed.*float32x4/
+      ],
+      [strided, /output.pixelBoxes.*packed/],
+      [view('float32x4', 299), /output.pixelBoxes.*300 rows/],
+      [copyOnly, /output.pixelBoxes.*Buffer.STORAGE/],
+      [props.output.boxes, /output.boxes.*output.pixelBoxes.*overlap/],
+      [borrowedPixels, /output.pixelBoxes.*red/]
+    ];
+    for (const [pixelBoxes, message] of pixelCases) {
+      refusal({output: {...props.output, pixelBoxes}}, message);
+    }
+    const sharedBoxBuffer = buffer(32);
+    const adjacentBoxes = {
+      boxes: graph.createDataView(sharedBoxBuffer, {format: 'float32x4', length: 1}),
+      pixelBoxes: graph.createDataView(sharedBoxBuffer, {
+        format: 'float32x4',
+        byteOffset: 16,
+        length: 1
+      })
+    };
+    const adjacentOutput = {
+      ...props.output,
+      ...adjacentBoxes,
+      scores: view('float32', 1),
+      classIds: view('uint32', 1),
+      queryIds: view('uint32', 1)
+    };
+    expect(() => new GPUImageObjectDetection({...props, output: adjacentOutput})).not.toThrow();
+    const coBoundScores = graph.createDataView(sharedBoxBuffer, {
+      format: 'float32',
+      byteOffset: 16,
+      length: 1
+    });
+    refusal(
+      {output: {...adjacentOutput, pixelBoxes: undefined, scores: coBoundScores}},
+      /output.boxes.*output.scores.*aligned binding byte ranges must not overlap/
+    );
     expect(() => getGPUImageObjectDetectionParameterValues(props.grid, NaN)).toThrow(
       /^image-object-detection.*scoreThreshold.*\[0, 1\]/
     );
@@ -222,13 +283,26 @@ it('preflights tiled decoder attention before graph resources are registered', (
 it('snapshots bindings and emits box-relative, half-pixel deformable sampling', () => {
   const {device, graph, props, view} = fixture();
   try {
+    const capturedPixels = view('float32x4', 300);
+    props.output.pixelBoxes = capturedPixels;
     const producer = new GPUImageObjectDetection(props);
     const capturedParameters = props.parameters;
     const capturedBoxes = props.output.boxes;
     props.parameters = view('float32', 2);
     props.output.boxes = view('float32x4', 1);
+    props.output.pixelBoxes = view('float32x4', 1);
     props.grid.width = 1;
+    recordWGSLKernelNodes(graph);
     const nodes = producer.getCommandNodes(graph);
+    expect(nodes.length).toBeLessThanOrEqual(producer.estimatedCommandNodeCount);
+    const pixelNode = nodes.find(node => node.id.includes('-publish-pixel-boxes-'));
+    expect(pixelNode).toBeDefined();
+    const pixelRecord = getWGSLKernelNodeRecord(graph, pixelNode!.id);
+    expect(pixelRecord?.bindings.find(binding => binding.name === 'pixelBoxes')?.view).toBe(
+      capturedPixels
+    );
+    expect(pixelRecord?.body).toContain('boxesOffset + query * 4u');
+    expect(pixelRecord?.body).toContain('let lower = first * 384.0;');
     const selectedNodes = nodes.filter(node =>
       /deformable-sampling|prepare-affine-boxes|publish-detections/.test(node.id)
     );
@@ -269,6 +343,7 @@ it('validates the operation and forwards distinct RGB and validity views through
       outputCapacity: 300,
       output: {
         boxes: 'boxes',
+        pixelBoxes: 'tile-pixels',
         scores: 'scores',
         classIds: 'classIds',
         queryIds: 'queryIds',
@@ -301,8 +376,29 @@ it('validates the operation and forwards distinct RGB and validity views through
     expect(() => new GPUImageObjectDetectionOperation({...options, outputCapacity: 0})).toThrow(
       /^image-object-detection.*outputCapacity.*300/
     );
+    expect(
+      () =>
+        new GPUImageObjectDetectionOperation({
+          ...options,
+          output: {...options.output, pixelBoxes: ''}
+        })
+    ).toThrow(/^image-object-detection output.pixelBoxes.*non-empty graph value name/);
+    expect(
+      () =>
+        new GPUImageObjectDetectionOperation({
+          ...options,
+          output: {...options.output, pixelBoxes: options.output.boxes}
+        })
+    ).toThrow(/^image-object-detection outputs.pixelBoxes.*no other port uses/);
 
     const operation = new GPUImageObjectDetectionOperation(options);
+    expect(operation.outputs['pixelBoxes']).toEqual({
+      value: 'tile-pixels',
+      format: 'float32x4',
+      length: 300
+    });
+    options.output.pixelBoxes = 'replacement';
+    const pixelBoxes = view('float32x4', 300);
     const redMask = view('uint32', props.grid.width * props.grid.height);
     const [red, green, blue] = props.image.map(band => band.storage.values);
     const bindings: Record<string, GraphDataView> = {
@@ -315,6 +411,7 @@ it('validates the operation and forwards distinct RGB and validity views through
         props.weights.buffers.map((weight, index) => [`shard-${index}`, weight])
       ),
       boxes: props.output.boxes,
+      'tile-pixels': pixelBoxes,
       scores: props.output.scores,
       classIds: props.output.classIds,
       queryIds: props.output.queryIds,
@@ -336,7 +433,8 @@ it('validates the operation and forwards distinct RGB and validity views through
     expect(lowered).toBeInstanceOf(GPUImageObjectDetection);
     if (!(lowered instanceof GPUImageObjectDetection)) throw new Error('Expected image detection');
     recordWGSLKernelNodes(graph);
-    const patch = lowered.getCommandNodes(graph).find(node => node.id.includes('-patch-input-'));
+    const nodes = lowered.getCommandNodes(graph);
+    const patch = nodes.find(node => node.id.includes('-patch-input-'));
     expect(patch).toBeDefined();
     const record = getWGSLKernelNodeRecord(graph, patch!.id);
     expect(record?.bindings.map(binding => [binding.name, binding.view]).slice(0, 4)).toEqual([
@@ -345,10 +443,46 @@ it('validates the operation and forwards distinct RGB and validity views through
       ['blue', blue],
       ['redMask', redMask]
     ]);
+    const publication = nodes.find(node => node.id.includes('-publish-pixel-boxes-'));
+    expect(publication).toBeDefined();
+    expect(
+      getWGSLKernelNodeRecord(graph, publication!.id)?.bindings.find(
+        binding => binding.name === 'pixelBoxes'
+      )?.view
+    ).toBe(pixelBoxes);
     operation.destroy();
   } finally {
     device.destroy();
   }
+});
+
+it.each([
+  'area',
+  'point'
+] as const)('matches the translated grounding fixture on %s pixels', pixelInterpretation => {
+  const {rawBoxes, logits, size, affine, leftBox, rightBox, leftWorld, rightWorld} =
+    DETECTOR_GROUNDING_FIXTURE;
+  const {detections, invalidCount} = selectDetectionsOnCPU(
+    rawBoxes,
+    logits,
+    size,
+    affine,
+    pixelInterpretation,
+    0.5
+  );
+  expect(invalidCount).toBe(0);
+  expect(detections.map(({queryId, classId}) => [queryId, classId])).toEqual([
+    [2, 0],
+    [0, 1],
+    [2, 1],
+    [3, 0]
+  ]);
+  const retained = detections.slice(0, 3);
+  expect(retained.map(({pixelBox}) => pixelBox)).toEqual([leftBox, rightBox, leftBox]);
+  // Moving the coordinate origin by half a pixel on both axes shifts X by -1.5 and Y by +1.
+  const shift = (box: number[]) =>
+    pixelInterpretation === 'area' ? box : [box[0] - 1.5, box[1] + 1, box[2] - 1.5, box[3] + 1];
+  expect(retained.map(({bounds}) => bounds)).toEqual([leftWorld, rightWorld, leftWorld].map(shift));
 });
 
 it('checks the oracle against independent weighted half-pixel, zero-padding and affine calculations', () => {
@@ -376,6 +510,19 @@ it('checks the oracle against independent weighted half-pixel, zero-padding and 
     [0, 0, [9.5, 14.5, 13.5, 19.5]],
     [1, 0, [9.5, 14.5, 13.5, 19.5]]
   ]);
+});
+
+it('tests point-grid intersection before the half-pixel shift rounds away a thin side', () => {
+  const {rawBoxes, size, identityAffine, rotatedAffine, pixelBox, worldBox} =
+    THIN_POINT_DETECTION_FIXTURE;
+  expect(selectDetectionsOnCPU(rawBoxes, [[0]], size, identityAffine, 'point', 0.25)).toEqual({
+    detections: [],
+    invalidCount: 1
+  });
+  expect(selectDetectionsOnCPU(rawBoxes, [[0]], size, rotatedAffine, 'point', 0.25)).toEqual({
+    detections: [{queryId: 0, classId: 0, score: 0.5, bounds: worldBox, pixelBox}],
+    invalidCount: 0
+  });
 });
 
 it('models saturated float32 scores, whole-query rejection and counts at the publication boundary', () => {

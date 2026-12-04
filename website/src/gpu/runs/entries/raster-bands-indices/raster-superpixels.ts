@@ -65,7 +65,8 @@ export default defineOperationRun({
     );
     return {
       outputs: {features, labels},
-      update: ({compactness}) => settings.write(getGPURasterSuperpixelsParameterValues({compactness}))
+      update: ({compactness}) =>
+        settings.write(getGPURasterSuperpixelsParameterValues({compactness}))
     };
   },
   interaction: bindAxes(parameters, {

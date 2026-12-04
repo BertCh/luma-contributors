@@ -125,6 +125,14 @@ defaults to the number of states. The routing kernel needs eight storage binding
 omitted, any invalid or unconverged departure fills all travel-time rows with NaN and clears
 the reached counts. The standalone CPU helper always returns the certificates and incumbents.
 
+To rank walk–transit–walk travel times, pass `stateVertices`, `transitions`, `costs`,
+`stateCount`, `transitionCount` and `schedule` from
+[`prepareGPUNetworkMultimodalTransfer`](./operators.md#walk-access-and-egress-for-timetable-routes).
+Bind `endpoints[0]` as the one-row `uint32` `initialState`, use `stateCount` for `vertexCount`,
+and read the vertex-major row for `endpoints[1]`. Use whole seconds for the regular departures.
+The combined graph has one origin, one destination and up to 127 stops. The scheduled
+GPU percentile limits above apply to its departure window and output levels.
+
 {/* lens:GPUNetworkTravelTimePercentiles */}
 
 ## Clock units and rebasing

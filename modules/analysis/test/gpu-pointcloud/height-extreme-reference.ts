@@ -129,7 +129,10 @@ export function computeHeightReference(
     return supported(cell) ? finish(terrain[cell]) : unsupported;
   }
 
-  if (interpolation.method === 'bilinear' && (east < 0.5 || east > 1.5 || north < 0.5 || north > 1.5)) {
+  if (
+    interpolation.method === 'bilinear' &&
+    (east < 0.5 || east > 1.5 || north < 0.5 || north > 1.5)
+  ) {
     return unsupported;
   }
 

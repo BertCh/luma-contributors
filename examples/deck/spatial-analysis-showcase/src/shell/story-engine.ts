@@ -96,7 +96,7 @@ const STAT_LABELS = [
  * owns that style); `hoodReadouts` is the list of `hood: true` readouts, when the scene has any.
  */
 export function createUnderTheHood(options: {
-  getHost: () => DeckHost;
+  getHost: () => Pick<DeckHost, 'gpuDevice' | 'activeInstance' | 'pollRebuilds' | 'stats'>;
   onMeasure: () => void;
   hoodReadouts: HTMLElement | null;
   wrap: (content: HTMLElement) => HTMLElement;

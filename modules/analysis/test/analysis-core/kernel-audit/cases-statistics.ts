@@ -5,6 +5,7 @@
 import type {GPUGridIndexView} from '@luma.gl/graph/gpu-core';
 import {
   GPUAssuncaoReisStandardization,
+  GPUBYM2ConditionalMode,
   GPUCellTableCompare,
   GPUClassAssignment,
   GPUClassificationFit,
@@ -30,6 +31,7 @@ import {
   GPUPickRegionMask,
   GPURegionMask,
   GPURegionStatistics,
+  GPUSpatialDurbinImpacts,
   GPUSpatialEmpiricalBayesRates,
   GPUSpatialErrorGM,
   GPUSpatialErrorMaximumLikelihood,
@@ -55,6 +57,9 @@ import {
   GPUTransitionMatrix,
   GPUZonalStatistics,
   getGPUGeographicallyWeightedRegressionParameterLength,
+  GPU_BYM2_MAXIMUM_ITERATIONS,
+  GPU_BYM2_MAXIMUM_ROW_COUNT,
+  GPU_BYM2_MAXIMUM_SLOT_COUNT,
   GPU_CLASSIFICATION_FIT_SUMMARY_LENGTH,
   GPU_EMERGING_HOT_SPOTS_MAXIMUM_RADIUS,
   GPU_EMERGING_HOT_SPOTS_MAXIMUM_SLICE_COUNT,
@@ -987,6 +992,46 @@ const GLOBAL_PERMUTATION_CASES = GLOBAL_PERMUTATION_STATISTICS.flatMap(
 // ---------------------------------------------------------------------------------------------
 
 const RATE_SMOOTHING_CASES: KernelAuditCase[] = [
+  {
+    exportName: 'GPUBYM2ConditionalMode',
+    name: 'maximum areas, allocated CSR slots and Newton updates with all status ports',
+    build: ({graph, view}) => {
+      const rows = GPU_BYM2_MAXIMUM_ROW_COUNT;
+      const slots = GPU_BYM2_MAXIMUM_SLOT_COUNT;
+      graph.add(
+        new GPUBYM2ConditionalMode({
+          counts: view('uint32', rows),
+          expectedCounts: view('float32', rows),
+          weights: {
+            offsets: view('uint32', rows + 1),
+            neighbors: view('uint32', slots),
+            weights: view('float32', slots),
+            status: {
+              complete: view('uint32', 1),
+              overflow: view('uint32', 1),
+              candidateOverflow: view('uint32', 1),
+              inputIncomplete: view('uint32', 1)
+            }
+          },
+          parameters: view('float32', 3),
+          maximumIterations: GPU_BYM2_MAXIMUM_ITERATIONS,
+          output: {
+            structuredEffects: view('float32', rows),
+            unstructuredEffects: view('float32', rows),
+            logRelativeRisks: view('float32', rows),
+            fittedCounts: view('float32', rows),
+            validity: view('uint32', 1),
+            status: {
+              iterationCount: view('uint32', 1),
+              converged: view('uint32', 1),
+              iterationLimitReached: view('uint32', 1),
+              inputIncomplete: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
   ...[false, true].map(
     (clampPriorVariance): KernelAuditCase => ({
       exportName: 'GPUEmpiricalBayesRates',
@@ -2078,6 +2123,32 @@ const REGRESSION_CASES: KernelAuditCase[] = [
           status: view('uint32', 1),
           rhoBound: 0.99,
           output: {impacts: view('float32', k * 3)}
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPUSpatialDurbinImpacts',
+    name: 'maximal augmented design and power with approximation status',
+    build: ({graph, view}) => {
+      const predictorCount = GPU_SPATIAL_LAG_MAXIMUM_LIKELIHOOD_MAXIMUM_PREDICTOR_COUNT - 1;
+      graph.add(
+        new GPUSpatialDurbinImpacts({
+          fit: {
+            table: view('float32', (predictorCount + 3) * 4),
+            status: {code: view('uint32', 1), converged: view('uint32', 1)},
+            powerTraces: view('float32', POWER),
+            powerSums: view('float32', POWER),
+            infinityNorm: view('float32', 1)
+          },
+          predictorCount,
+          laggedPredictorColumns: [predictorCount - 1],
+          rowCount: ROWS,
+          maximumPower: POWER,
+          output: {
+            impacts: view('float32', predictorCount * 3),
+            status: {approximation: view('uint32', 1)}
+          }
         })
       );
     }

@@ -166,7 +166,8 @@ export type GPUStreamingWindowAggregationProps<
  */
 export class GPUStreamingWindowAggregation<
   ValueFormat extends StreamingWindowValueFormat = 'sint32'
-> implements GPUCommandNodeProducer {
+> implements GPUCommandNodeProducer
+{
   readonly id: string;
   readonly props: Readonly<GPUStreamingWindowAggregationProps<ValueFormat>>;
   private readonly views: Readonly<Record<string, GraphDataView>>;

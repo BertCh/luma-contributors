@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {CAMERA_RANGE_QUANTISATION_WGSL} from '../../analysis-core/kernels/camera-range-quantisation-wgsl';
 import {PHILOX_PURPOSES, PHILOX_WGSL} from '../../analysis-core/kernels/philox-random';
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
@@ -80,7 +81,6 @@ const MINIMUM_FOCAL_LENGTH: f32 = ${getWGSLFloatLiteral(MINIMUM_FOCAL_LENGTH)};
 const MINIMUM_DEPTH_RESOLUTION: f32 = ${getWGSLFloatLiteral(MINIMUM_DEPTH_RESOLUTION)};
 const INVERSE_DETERMINANT_RELATIVE_FLOOR: f32 = ${getWGSLFloatLiteral(INVERSE_DETERMINANT_RELATIVE_FLOOR)};
 const MINIMUM_NORMAL_FLOAT32: f32 = ${getWGSLFloatLiteral(MINIMUM_NORMAL_FLOAT32)};
-const MAXIMUM_QUANTISATION_SHIFT: u32 = 25u;
 const INVALID_PARAMETERS: u32 = 0x80000000u;
 const ITERATION_LIMIT_REACHED: u32 = 0x40000000u;
 
@@ -154,6 +154,8 @@ fn isCameraUsable(camera: Camera) -> bool {
   let crossProduct = camera.inverseColumn.y * camera.inverseRow.x;
   let inverseDeterminant = abs(mainProduct - crossProduct);
   let productMagnitude = abs(mainProduct) + abs(crossProduct);
+  // Only zero encodings disable quantisation, including on devices that flush subnormals.
+  let resolutionMagnitude = parameters[parametersOffset + ${word.depthResolution}u] & 0x7fffffffu;
   return all(camera.focalLength >= vec2f(MINIMUM_FOCAL_LENGTH)) &&
     all(camera.focalLength <= vec2f(MAXIMUM_INTRINSIC)) &&
     all(abs(camera.principalPoint) <= vec2f(MAXIMUM_INTRINSIC)) &&
@@ -168,7 +170,7 @@ fn isCameraUsable(camera: Camera) -> bool {
     camera.maximumDepth > camera.minimumDepth &&
     camera.depthSigmaIntercept >= 0.0 && camera.depthSigmaIntercept <= MAXIMUM_DEPTH &&
     camera.depthSigmaSlope >= 0.0 && camera.depthSigmaSlope <= 1.0 &&
-    (camera.depthResolution == 0.0 || camera.depthResolution >= MINIMUM_DEPTH_RESOLUTION) &&
+    (resolutionMagnitude == 0u || camera.depthResolution >= MINIMUM_DEPTH_RESOLUTION) &&
     camera.depthResolution <= MAXIMUM_DEPTH &&
     camera.incidenceDropout >= 0.0 && camera.incidenceDropout <= 1.0;
 }
@@ -363,34 +365,7 @@ fn traceRay(camera: Camera, direction: vec3f) -> RayTrace {
   return RayTrace(SurfaceHit(), MAXIMUM_ITERATIONS | ITERATION_LIMIT_REACHED);
 }
 
-fn quantiseSensorDepth(depth: f32, resolution: f32) -> f32 {
-  if (depth < 0.5 * resolution) { return 0.0; }
-  // When the bin spacing is below the smaller adjacent float32 spacing, rounding
-  // the nearest bin back to float32 returns this same depth.
-  if (resolution < depth * (1.0 / 16777216.0)) { return depth; }
-
-  // Both inputs are positive and normal. Compute floor(2 * depth / resolution)
-  // with their represented significands, so float32 division cannot invent a tie.
-  let depthBits = bitcast<u32>(depth);
-  let resolutionBits = bitcast<u32>(resolution);
-  let shift = ((depthBits >> 23u) + 1u) - (resolutionBits >> 23u);
-  let depthSignificand = (depthBits & 0x7fffffu) | 0x800000u;
-  let resolutionSignificand = (resolutionBits & 0x7fffffu) | 0x800000u;
-  let initialShift = min(shift, 8u);
-  let numerator = depthSignificand << initialShift;
-  var doubledBins = numerator / resolutionSignificand;
-  var remainder = numerator % resolutionSignificand;
-  // The ratio is at most 2^24. The maximum shift is 25, leaving at most 17 bits.
-  for (var bitIndex = initialShift; bitIndex < MAXIMUM_QUANTISATION_SHIFT; bitIndex++) {
-    if (bitIndex >= shift) { break; }
-    remainder <<= 1u;
-    let carries = remainder >= resolutionSignificand;
-    doubledBins = (doubledBins << 1u) | u32(carries);
-    remainder -= select(0u, resolutionSignificand, carries);
-  }
-  let nearestBin = (doubledBins + 1u) >> 1u;
-  return f32(nearestBin) * resolution;
-}
+${CAMERA_RANGE_QUANTISATION_WGSL}
 
 fn sampleSensorDepth(pixel: u32, camera: Camera, cleanDepth: f32, incidenceCosine: f32) -> f32 {
   let sigma = camera.depthSigmaIntercept + camera.depthSigmaSlope * cleanDepth;

@@ -25,9 +25,12 @@ export {
   GPU_FACILITY_SCENARIO_MAXIMUM_TERM_COUNT
 } from './scenario-evaluation/index';
 export type {
+  GPUFacilityScenarioCandidateOutput,
   GPUFacilityScenarioCostSource,
   GPUFacilityScenarioDemandSource,
   GPUFacilityScenarioEvaluationOutput,
   GPUFacilityScenarioEvaluationProps,
-  GPUFacilityScenarioEvaluationStatus
+  GPUFacilityScenarioEvaluationStatus,
+  GPUFacilityScenarioGeneratedDemandSource,
+  GPUGeneratedFacilityScenarioEvaluationProps
 } from './scenario-evaluation/index';

@@ -5,13 +5,21 @@ import {useEffect, useState} from 'react';
 import {createFileRoute} from '@tanstack/react-router';
 // Include the application's route registration when this file is typechecked on its own.
 import type {} from '../../router';
-import {catalog, filterEntries, getFacetCounts, type FacetKind} from '../../catalog/index';
+import {
+  buildCatalogConversionMatrix,
+  catalog,
+  filterEntries,
+  getFacetCounts,
+  type FacetKind
+} from '../../catalog/index';
+import {CatalogConversionMatrixView} from '../../catalog/conversion-matrix/conversion-matrix-view';
 import {EntryGrid} from '../../components/catalog/entry-grid';
 import {FacetPicker} from '../../components/catalog/facet-picker';
 import '../../components/catalog/catalog.css';
 import {SITE_NAME} from '../__root';
 
 const PAGE_SIZE = 36;
+const conversionMatrix = buildCatalogConversionMatrix(catalog);
 
 export type ExploreSearch = {
   q?: string;
@@ -99,6 +107,10 @@ function ExplorePage() {
           )
         }
       />
+      <details>
+        <summary>Compare inputs and outputs</summary>
+        <CatalogConversionMatrixView matrix={conversionMatrix} />
+      </details>
       <p className="explore-count" aria-live="polite">
         {allEntries.length} {allEntries.length === 1 ? 'function' : 'functions'}
         {isFiltered ? (

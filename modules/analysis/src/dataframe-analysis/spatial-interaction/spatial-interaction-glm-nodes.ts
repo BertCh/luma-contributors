@@ -13,10 +13,11 @@ import {
   validateMaximumCount
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
-  getSegmentTreeSumWGSL,
-  SEGMENT_PARTIAL_SUMS_WGSL,
-  SEGMENT_WORKGROUP_SIZE
-} from '../../analysis-core/kernels/sorted-segment-sums';
+  getGLMFieldReductionDispatchShape,
+  getGLMFieldReductionLevelSizes,
+  getGLMFieldReductionNodes
+} from '../../analysis-core/kernels/glm-field-reduction';
+import {SEGMENT_WORKGROUP_SIZE} from '../../analysis-core/kernels/sorted-segment-sums';
 import {
   createWGSLDispatchGate,
   createWGSLKernelNode,
@@ -46,13 +47,7 @@ const MAXIMUM_STORAGE_BINDING_COUNT = 7;
 
 /** Fixed tree levels over rows, then over per-workgroup partials. */
 export function getSpatialInteractionGLMReductionSizes(pairCount: number): number[] {
-  const sizes: number[] = [];
-  let inputSize = pairCount;
-  do {
-    inputSize = Math.ceil(inputSize / SEGMENT_WORKGROUP_SIZE);
-    sizes.push(inputSize);
-  } while (inputSize > 1);
-  return sizes;
+  return getGLMFieldReductionLevelSizes(pairCount);
 }
 
 /** Packed, gated trees for the coupled score, information and step bounds. */
@@ -69,12 +64,8 @@ export function getSpatialInteractionGLMNodes<Parameters>(
   const stateLength = getFitStateLayout(coefficientCount).length;
   const rowLength = pairCount * ROW_STATISTIC_COUNT;
   const offsetFieldCount = props.offset ? OFFSET_EXTENT_FIELD_COUNT : 0;
-  const getReductionInvocationCount = (size: number, fieldCount: number) =>
-    size * fieldCount * SEGMENT_WORKGROUP_SIZE;
   const getShapes = (fieldCount: number) =>
-    sizes.map(
-      size => [getReductionInvocationCount(size, fieldCount), SEGMENT_WORKGROUP_SIZE] as const
-    );
+    sizes.map(size => getGLMFieldReductionDispatchShape(size, fieldCount));
   const informationGateStart = 2;
   const stepGateStart = informationGateStart + sizes.length;
   const gateShapes = [
@@ -196,38 +187,21 @@ export function getSpatialInteractionGLMNodes<Parameters>(
     gateStart?: number,
     neutralValue = '0.0'
   ) => {
-    for (const [level, size] of sizes.entries()) {
-      const leaf = level === 0;
-      const inputSize = leaf ? pairCount : sizes[level - 1];
-      const bindings = leaf ? [...leafBindings] : [bind('previous', partials[level - 1], 'read')];
-      bindings.push(bind('nextPartials', partials[level], 'read_write'));
-      nodes.push(
-        createWGSLKernelNode(graph, {
-          id: `${id}-${name}-${level}`,
-          operation: OPERATION,
-          bindings,
-          declarations: SEGMENT_PARTIAL_SUMS_WGSL + (leaf ? leafDeclarations : ''),
-          body: /* wgsl */ `
-  if (workgroupIndex >= INVOCATION_COUNT / ${SEGMENT_WORKGROUP_SIZE}u) { return; }
-  let field = workgroupIndex % ${fieldCount}u;
-  let tile = workgroupIndex / ${fieldCount}u;
-  let row = tile * ${SEGMENT_WORKGROUP_SIZE}u + localInvocationIndex;
-  var partialSum = ${neutralValue};
-  if (row < ${inputSize}u) {
-    partialSum = ${leaf ? `${leafFunction}(row, field)` : `previous[previousOffset + row * ${fieldCount}u + field]`};
-  }
-  ${getSegmentTreeSumWGSL(operation)}
-  if (localInvocationIndex == 0u) {
-    nextPartials[nextPartialsOffset + workgroupIndex] = partialSums[0];
-  }
-`,
-          invocationCount: getReductionInvocationCount(size, fieldCount),
-          workgroupSize: SEGMENT_WORKGROUP_SIZE,
-          guardIndex: false,
-          ...(gateStart === undefined ? {} : gate.getGate(gateStart + level))
-        })
-      );
-    }
+    nodes.push(
+      ...getGLMFieldReductionNodes(graph, {
+        id: `${id}-${name}`,
+        operation: OPERATION,
+        rowCount: pairCount,
+        fieldCount,
+        partials,
+        leafBindings,
+        leafDeclarations,
+        leafExpression: `${leafFunction}(row, field)`,
+        reduction: operation,
+        neutralValue,
+        ...(gateStart === undefined ? {} : {gate: {dispatch: gate, firstSlot: gateStart}})
+      })
+    );
   };
 
   appendReduction(

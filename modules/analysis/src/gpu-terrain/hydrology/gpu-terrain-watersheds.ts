@@ -239,10 +239,15 @@ export class GPUTerrainWatersheds implements GPUCommandNodeProducer {
     const cellCount = width * height;
     // A supplied empty view selects marker labeling but has no storage binding.
     const markerInput = pourPoints?.length ? pourPoints : undefined;
-    validateTerrainBindings(graph, id, {...props, pourPoints: markerInput}, {
-      'pointer scratch': 4 * cellCount,
-      'gate table': getTerrainGateScratchByteLength(props.maximumIterations ?? 32)
-    });
+    validateTerrainBindings(
+      graph,
+      id,
+      {...props, pourPoints: markerInput},
+      {
+        'pointer scratch': 4 * cellCount,
+        'gate table': getTerrainGateScratchByteLength(props.maximumIterations ?? 32)
+      }
+    );
     validateGraphViewsBelongToGraph(id, graph, [
       props.flowDirections,
       pourPoints,
@@ -251,25 +256,11 @@ export class GPUTerrainWatersheds implements GPUCommandNodeProducer {
       output.status?.iterationLimitReached,
       output.status?.iterationCount
     ]);
-    const pointer = createContributorTransientView(
-      graph,
-      'GPUTerrainWatersheds',
-      id,
-      `${id}-pointer`,
-      'uint32',
-      cellCount
-    );
+    const pointer = createContributorTransientView(graph, `${id}-pointer`, 'uint32', cellCount);
     const nodes: GPUCommandNode<Parameters>[] = [];
     let markers: GraphDataView<'uint32'> | undefined;
     if (pourPoints) {
-      markers = createContributorTransientView(
-        graph,
-        'GPUTerrainWatersheds',
-        id,
-        `${id}-markers`,
-        'uint32',
-        cellCount
-      );
+      markers = createContributorTransientView(graph, `${id}-markers`, 'uint32', cellCount);
       nodes.push(
         createFillNode<Parameters>(graph, {
           id: `${id}-markers-init`,
@@ -303,7 +294,6 @@ export class GPUTerrainWatersheds implements GPUCommandNodeProducer {
     nodes.push(
       ...createTerrainFlowPointerNodes(graph, {
         id,
-        contributorId: id,
         operation: OPERATION,
         width,
         height,

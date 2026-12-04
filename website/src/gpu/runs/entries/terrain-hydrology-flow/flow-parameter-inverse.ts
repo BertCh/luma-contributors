@@ -26,7 +26,9 @@ export default defineOperationRun({
   }),
   build(builder, inputs) {
     const settings = builder.allocate(
-      'parameters', 'float32', GPU_FLOW_PARAMETER_INVERSE_PARAMETER_LENGTH
+      'parameters',
+      'float32',
+      GPU_FLOW_PARAMETER_INVERSE_PARAMETER_LENGTH
     );
     const fittedParameter = builder.allocate('fitted-parameter', 'float32', 1);
     const residual = builder.allocate('residual', 'float32', 1);

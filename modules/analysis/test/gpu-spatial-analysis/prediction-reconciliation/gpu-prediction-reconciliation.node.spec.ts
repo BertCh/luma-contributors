@@ -59,11 +59,26 @@ describe('GPUPredictionReconciliation', () => {
       [1, 2, 1]
     ]);
     expect(frames.map(frame => frame.zones.map(zone => zone.counts))).toEqual([
-      [[1, 1, 0], [0, 1, 0]],
-      [[2, 0, 0], [0, 1, 1]],
-      [[0, 2, 0], [0, 1, 1]],
-      [[0, 2, 0], [0, 1, 0]],
-      [[1, 1, 0], [0, 1, 1]]
+      [
+        [1, 1, 0],
+        [0, 1, 0]
+      ],
+      [
+        [2, 0, 0],
+        [0, 1, 1]
+      ],
+      [
+        [0, 2, 0],
+        [0, 1, 1]
+      ],
+      [
+        [0, 2, 0],
+        [0, 1, 0]
+      ],
+      [
+        [1, 1, 0],
+        [0, 1, 1]
+      ]
     ]);
     expect(frames[1].prediction.map(row => row.matchRow)).toEqual([0, 1, NO_ROW]);
     expect(frames[2].prediction[0].flags).toBe(2);
@@ -86,8 +101,9 @@ describe('GPUPredictionReconciliation', () => {
           /GPUPredictionReconciliation predictionCount must have 1 rows/
         );
       }
-      expect(() =>
-        new GPUPredictionReconciliation({...props, predictionCount: props.output.status.complete})
+      expect(
+        () =>
+          new GPUPredictionReconciliation({...props, predictionCount: props.output.status.complete})
       ).toThrow(/GPUPredictionReconciliation outputs must not share buffers with inputs/);
     } finally {
       device.destroy();
@@ -135,7 +151,12 @@ describe('GPUPredictionReconciliation', () => {
         1
       );
       expect(() =>
-        addGPUPredictionReconciliationPolygonInput(graph, 'foreign-count', foreignCount, polygonizer)
+        addGPUPredictionReconciliationPolygonInput(
+          graph,
+          'foreign-count',
+          foreignCount,
+          polygonizer
+        )
       ).toThrow(/GPUPredictionReconciliation views must belong to the target graph/);
       expect(() =>
         new GPUPredictionReconciliation({...props, predictionCount: foreignCount}).getCommandNodes(
@@ -215,7 +236,9 @@ describe('GPUPredictionReconciliation', () => {
       };
       expect(() =>
         addGPUPredictionReconciliationPolygonInput(graph, 'live', count, oversized)
-      ).toThrow(/GPUPredictionReconciliation polygons\.polygonOffsets feature capacity.*\[0, 16384\]/);
+      ).toThrow(
+        /GPUPredictionReconciliation polygons\.polygonOffsets feature capacity.*\[0, 16384\]/
+      );
       expect(() =>
         addGPUPredictionReconciliationPolygonInput(graph, 'fixed', 16385, oversized)
       ).toThrow(/GPUPredictionReconciliation polygonCount.*\[0, 16384\]/);

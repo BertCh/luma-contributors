@@ -31,6 +31,7 @@ type RecipeContext = {
   writes: (() => void)[];
   contributors: Set<{destroy(): void}>;
   finalizers: (() => void)[];
+  committedRollbacks: (() => void)[];
 };
 const recipeContexts = new WeakMap<object, RecipeContext>();
 export type RecipeDataDescriptors = 'effective' | 'declared';
@@ -56,6 +57,7 @@ export type RecipeResourceAdapter = {
  *
  * Owned preparation contributors are destroyed even when a later stage throws. Parameter writes
  * are validated without uploading and committed only after the full declaration succeeds.
+ * Opt-in committed rollbacks cover failures in deferred stages, including nested recipes.
  * Luma resources/devices in auxiliary metadata are opaque references, never reflected over.
  * Consumed configuration fields (including inherited getters and Proxy reads) are captured once.
  * Views, parameter buffers and prepared handles retain their original committed identities;
@@ -145,7 +147,8 @@ export function addPreparedRecipe<Parameters, Props extends object, Result>(
     preparation: true,
     writes: [],
     contributors: new Set(),
-    finalizers: []
+    finalizers: [],
+    committedRollbacks: []
   };
   recipeContexts.set(preparation, context);
   try {
@@ -160,7 +163,8 @@ export function addPreparedRecipe<Parameters, Props extends object, Result>(
     preparation: false,
     writes: [],
     contributors: new Set(),
-    finalizers: []
+    finalizers: [],
+    committedRollbacks: []
   };
   recipeContexts.set(graph, committed);
   try {
@@ -168,9 +172,33 @@ export function addPreparedRecipe<Parameters, Props extends object, Result>(
     for (const finalize of committed.finalizers) finalize();
     for (const write of committed.writes) write();
     return result;
+  } catch (error) {
+    const cleanupErrors: unknown[] = [];
+    for (const rollback of committed.committedRollbacks.reverse()) {
+      try {
+        rollback();
+      } catch (cleanupError) {
+        cleanupErrors.push(cleanupError);
+      }
+    }
+    if (cleanupErrors.length) {
+      throw new AggregateError([error, ...cleanupErrors], 'Recipe declaration and cleanup failed', {
+        cause: error
+      });
+    }
+    throw error;
   } finally {
     recipeContexts.delete(graph);
   }
+}
+
+/**
+ * Registers opt-in rollback of resources owned by the result on success. The outermost
+ * declaration performs rollback if any committed stage or parameter write fails. @internal
+ */
+export function registerCommittedRecipeRollback(graph: object, rollback: () => void): void {
+  const context = recipeContexts.get(graph);
+  if (context && !context.preparation) context.committedRollbacks.push(rollback);
 }
 
 /** Builders defer expansion until the entire enclosing recipe has constructed. @internal */
@@ -183,6 +211,15 @@ export function scheduleRecipeStage(graph: object, declare: () => void): void {
   const context = recipeContexts.get(graph);
   if (context) context.finalizers.push(declare);
   else declare();
+}
+
+/** Preflight an application-defined analysis recipe before declaring it on the caller's graph. */
+export function declarePreparedAnalysisStages<Parameters, Props extends object, Result>(
+  graph: GPUCommandGraph<Parameters>,
+  props: Props,
+  declare: (target: GPUCommandGraph<Parameters>, captured: Props) => Result
+): Result {
+  return addPreparedRecipe(graph, props, declare);
 }
 
 type RecipeResource =

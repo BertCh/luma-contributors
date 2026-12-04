@@ -264,11 +264,11 @@ export function resolveFeatureViews(
 }
 
 function resolveEncoder(id: string, props: GPUImageSegmentAnything2EncodeProps, grid: SAM2Grid) {
-  const {image, output, embeddingMode = 'image'} = captureConstructionFields(props, [
-    'image',
-    'output',
-    'embeddingMode'
-  ]);
+  const {
+    image,
+    output,
+    embeddingMode = 'image'
+  } = captureConstructionFields(props, ['image', 'output', 'embeddingMode']);
   validateRequirement(
     id,
     embeddingMode === 'image' || embeddingMode === 'video',
@@ -359,7 +359,11 @@ function resolveDecoder(id: string, props: GPUImageSegmentAnything2DecodeProps, 
 
 export function resolveSAM2PromptViews(
   id: string,
-  {points, box, maskPrompt}: Pick<GPUImageSegmentAnything2DecodeProps, 'points' | 'box' | 'maskPrompt'>,
+  {
+    points,
+    box,
+    maskPrompt
+  }: Pick<GPUImageSegmentAnything2DecodeProps, 'points' | 'box' | 'maskPrompt'>,
   inputs: MobileSAMBindings
 ) {
   let pointCount = 0;

@@ -7,13 +7,21 @@ import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {requireTestDevice, submitGraph} from '@luma-contributors/analysis/testing';
 import {expect, test} from 'vitest';
 import {
-  createStorageBuffer, getDemoTheme, importBufferView, RasterLayer, type LookOptions
+  createStorageBuffer,
+  getDemoTheme,
+  importBufferView,
+  RasterLayer,
+  type LookOptions
 } from '../../../../website/src/gpu/demos/kit';
 import type {RunBuffer, RunBuilder} from '../../../../website/src/gpu/runs/define-run';
 import {createGridPanel} from '../../../../website/src/gpu/runs/entries/categories-cells-tests/_lib/grid-panel';
 import {addSpectralIsraDisplayColors} from '../../../../website/src/gpu/runs/entries/raster-bands-indices/raster-spectral-isra';
 import {
-  EdgeLayer, ImageLayer, MeshLayer, RasterHighlightLayer, ValuedLineLayer
+  EdgeLayer,
+  ImageLayer,
+  MeshLayer,
+  RasterHighlightLayer,
+  ValuedLineLayer
 } from '../../../../website/src/gpu/runs/layers';
 import {getRunPanelViewport} from '../../../../website/src/gpu/runs/run-panel';
 import {RunReadbacks} from '../../../../website/src/gpu/runs/run-readbacks';
@@ -31,7 +39,11 @@ function makeFramebuffer(device: Device) {
     format: 'rgba8unorm',
     usage: Texture.RENDER_ATTACHMENT | Texture.COPY_SRC
   });
-  const framebuffer = device.createFramebuffer({width: SIZE, height: SIZE, colorAttachments: [texture]});
+  const framebuffer = device.createFramebuffer({
+    width: SIZE,
+    height: SIZE,
+    colorAttachments: [texture]
+  });
   const layout = texture.computeMemoryLayout({});
   const pixels = device.createBuffer({
     byteLength: layout.byteLength,
@@ -85,7 +97,14 @@ test('a positioned pair-count raster matches the previous logarithmic quad mesh'
       pass.setParameters({viewport: getRunPanelViewport(grid.panel, view, SIZE, SIZE)});
       raster.draw(pass);
     });
-    const points = [[28, 32], [36, 32], [28, 40], [36, 40], [23, 40], [40, 40]] as const;
+    const points = [
+      [28, 32],
+      [36, 32],
+      [28, 40],
+      [36, 40],
+      [23, 40],
+      [40, 40]
+    ] as const;
     expect(points.map(([x, y]) => resident(x, y))).toEqual(points.map(([x, y]) => legacy(x, y)));
     expect(resident(36, 32)[0]).toBeCloseTo(85, 0);
     expect(resident(28, 40)[0]).toBeCloseTo(170, 0);
@@ -103,23 +122,44 @@ test('resident edge values equal the former doubled endpoint values and packed l
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const frame = makeFramebuffer(device);
-  const nodes = createStorageBuffer(device, Float32Array.of(0.82, 0.75, 0.82, 0.25, 0.2, 0.75, 0.2, 0.25));
+  const nodes = createStorageBuffer(
+    device,
+    Float32Array.of(0.82, 0.75, 0.82, 0.25, 0.2, 0.75, 0.2, 0.25)
+  );
   const edges = createStorageBuffer(device, Uint32Array.of(2, 0, 3, 1));
   const oldValues = createStorageBuffer(device, Uint32Array.of(1, 2, 1, 2));
   const values = createStorageBuffer(device, Uint32Array.of(1, 2));
-  const segments = createStorageBuffer(device, Float32Array.of(0.2, 0.75, 0.82, 0.75, 0.2, 0.25, 0.82, 0.25));
+  const segments = createStorageBuffer(
+    device,
+    Float32Array.of(0.2, 0.75, 0.82, 0.75, 0.2, 0.25, 0.82, 0.25)
+  );
   const counts = createStorageBuffer(device, Uint32Array.of(1));
   const old = new EdgeLayer(device, nodes, edges, oldValues, 2, 'uint32');
   const current = new EdgeLayer(device, nodes, edges, values, 2, 'uint32', true);
   const packed = new ValuedLineLayer(device, segments, counts, 2, values, 'uint32');
-  const lookup: LookOptions = {mode: 2, radius: 3, categories: [[0, 0, 0], [1, 0, 0], [0, 1, 0]]};
+  const lookup: LookOptions = {
+    mode: 2,
+    radius: 3,
+    categories: [
+      [0, 0, 0],
+      [1, 0, 0],
+      [0, 1, 0]
+    ]
+  };
   try {
     for (const layer of [old, current, packed]) layer.update(VIEW, THEME, lookup);
     const legacy = await frame.render(pass => old.draw(pass));
     const resident = await frame.render(pass => current.draw(pass));
     const prefix = await frame.render(pass => packed.draw(pass));
-    const positions = [[8, 16], [32, 16], [55, 16], [32, 48]] as const;
-    expect(positions.map(([x, y]) => resident(x, y))).toEqual(positions.map(([x, y]) => legacy(x, y)));
+    const positions = [
+      [8, 16],
+      [32, 16],
+      [55, 16],
+      [32, 48]
+    ] as const;
+    expect(positions.map(([x, y]) => resident(x, y))).toEqual(
+      positions.map(([x, y]) => legacy(x, y))
+    );
     expect(resident(8, 16)).toEqual(BLACK);
     expect(resident(32, 16)).toEqual([255, 0, 0, 255]);
     expect(resident(55, 16)).toEqual(BLACK);
@@ -144,8 +184,14 @@ test('resident raster selectors match a CPU mask and a panel preserves image ori
   const selectedId = 0x01000001;
   const selected = getLegacySelectedCells(labels, selectedId);
   const ids = createStorageBuffer(device, labels);
-  const mask = createStorageBuffer(device, Uint32Array.from(labels, (_, cell) => selected.includes(cell) ? 9 : 0));
-  const oldMask = createStorageBuffer(device, Uint32Array.from(labels, (_, cell) => Number(selected.includes(cell))));
+  const mask = createStorageBuffer(
+    device,
+    Uint32Array.from(labels, (_, cell) => (selected.includes(cell) ? 9 : 0))
+  );
+  const oldMask = createStorageBuffer(
+    device,
+    Uint32Array.from(labels, (_, cell) => Number(selected.includes(cell)))
+  );
   const colors = createStorageBuffer(device, Float32Array.of(1, 0, 0, 1, 0, 0, 1, 1));
   const old = new RasterLayer(device, oldMask, 2, 2, 'uint32');
   const idLayer = new RasterHighlightLayer(device, 2, 2, {kind: 'ids', buffer: ids});
@@ -162,10 +208,15 @@ test('resident raster selectors match a CPU mask and a panel preserves image ori
     const legacy = await frame.render(pass => old.draw(pass));
     const byId = await frame.render(pass => idLayer.draw(pass));
     const byMask = await frame.render(pass => maskLayer.draw(pass));
-    const cells = [[16, 16], [48, 16], [16, 48], [48, 48]] as const;
+    const cells = [
+      [16, 16],
+      [48, 16],
+      [16, 48],
+      [48, 48]
+    ] as const;
     expect(cells.map(([x, y]) => byId(x, y))).toEqual(cells.map(([x, y]) => legacy(x, y)));
     expect(cells.map(([x, y]) => byMask(x, y))).toEqual(cells.map(([x, y]) => legacy(x, y)));
-    expect(cells.flatMap(([x, y], index) => byId(x, y)[0] > 0 ? [index] : [])).toEqual(selected);
+    expect(cells.flatMap(([x, y], index) => (byId(x, y)[0] > 0 ? [index] : []))).toEqual(selected);
     idLayer.setHighlight(0xffffffff, highlight);
     const missing = await frame.render(pass => idLayer.draw(pass));
     expect(missing(16, 48)).toEqual(BLACK);
@@ -176,7 +227,9 @@ test('resident raster selectors match a CPU mask and a panel preserves image ori
     expect(moved(48, 16)).toEqual(BLACK);
 
     const inPanel = await frame.render(pass => {
-      pass.setParameters({viewport: getRunPanelViewport([0.25, 0.25, 0.75, 0.75], VIEW, SIZE, SIZE)});
+      pass.setParameters({
+        viewport: getRunPanelViewport([0.25, 0.25, 0.75, 0.75], VIEW, SIZE, SIZE)
+      });
       image.draw(pass);
     });
     expect(inPanel(15, 24)).toEqual(BLACK);
@@ -197,11 +250,20 @@ test('resident ISRA color mapping and batched output slices preserve the origina
   const abundanceWords = Float32Array.of(1, 0.25, 1.5, 0.125, NaN, 0.5, -0.125, 0.5);
   const expected = getLegacyAbundanceColors(abundanceWords);
   const wrap = <Format extends 'float32' | 'float32x4'>(
-    id: string, format: Format, data: Float32Array, length: number
+    id: string,
+    format: Format,
+    data: Float32Array,
+    length: number
   ): RunBuffer<Format> => {
     const buffer = createStorageBuffer(device, data);
-    return {id, format, buffer, length, view: importBufferView(graph, id, buffer, format, length),
-      write: next => buffer.write(next)};
+    return {
+      id,
+      format,
+      buffer,
+      length,
+      view: importBufferView(graph, id, buffer, format, length),
+      write: next => buffer.write(next)
+    };
   };
   const abundances = wrap('abundances', 'float32', abundanceWords, 8);
   const colors = wrap('colors', 'float32x4', new Float32Array(16).fill(0.75), 4);
@@ -209,9 +271,15 @@ test('resident ISRA color mapping and batched output slices preserve the origina
   const frame = makeFramebuffer(device);
   const legacyImage = new ImageLayer(device, legacyColors, 4, 1, 4, 'premultiplied');
   const residentImage = new ImageLayer(device, colors.buffer, 4, 1, 4, 'premultiplied');
-  const unexpectedAllocation = () => { throw new Error('The display adapter receives its output'); };
+  const unexpectedAllocation = () => {
+    throw new Error('The display adapter receives its output');
+  };
   const builder: RunBuilder = {
-    device, graph, allocate: unexpectedAllocation, upload: unexpectedAllocation, own: unexpectedAllocation
+    device,
+    graph,
+    allocate: unexpectedAllocation,
+    upload: unexpectedAllocation,
+    own: unexpectedAllocation
   };
   const readbacks = new RunReadbacks(device);
   let executable: ReturnType<typeof graph.compile> | undefined;
@@ -221,7 +289,11 @@ test('resident ISRA color mapping and batched output slices preserve the origina
     submitGraph(device, executable);
     readbacks.settle();
     const read = readbacks.capture();
-    const [first, second, third] = await Promise.all([read(colors, 16, 32), read(abundances), read(colors)]);
+    const [first, second, third] = await Promise.all([
+      read(colors, 16, 32),
+      read(abundances),
+      read(colors)
+    ]);
     expect(first).toEqual(await colors.buffer.readAsync(16, 32));
     expect(second).toEqual(new Uint8Array(abundanceWords.buffer));
     expect(third).toEqual(await colors.buffer.readAsync());
@@ -237,8 +309,9 @@ test('resident ISRA color mapping and batched output slices preserve the origina
     const legacyPixels = await frame.render(pass => legacyImage.draw(pass));
     const residentPixels = await frame.render(pass => residentImage.draw(pass));
     const columns = [8, 24, 40, 56];
-    expect(columns.map(column => residentPixels(column, 32)))
-      .toEqual(columns.map(column => legacyPixels(column, 32)));
+    expect(columns.map(column => residentPixels(column, 32))).toEqual(
+      columns.map(column => legacyPixels(column, 32))
+    );
     expect(residentPixels(40, 32)).toEqual(BLACK);
   } finally {
     legacyImage.destroy();

@@ -164,8 +164,6 @@ export function createTerrainValidityMask<Parameters>(
   }
   const masked = createContributorTransientView(
     graph,
-    props.operation,
-    props.id,
     `${props.id}-masked`,
     'float32',
     props.values.length

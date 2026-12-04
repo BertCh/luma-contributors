@@ -19,6 +19,7 @@ import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {TERRAIN_INCIDENCE_WGSL} from '../../analysis-core/kernels/terrain-incidence-wgsl';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -701,7 +702,8 @@ ${getTerrainSolarVisibilityWGSL(this.horizonFormat, 'horizon', directionCount)}`
           declarations: `const CHUNK_START: u32 = ${chunkStart}u;
 const CHUNK_END: u32 = ${chunkEnd}u;
 const TABLE_STRIDE: u32 = ${GPU_SOLAR_IRRADIANCE_SUN_TABLE_STRIDE}u;
-${visibilityDeclarations}`,
+${visibilityDeclarations}
+${TERRAIN_INCIDENCE_WGSL}`,
           body: `${validityWGSL}
   let radiusDegrees = settings[settingsOffset + 1u];
   let diffuseIrradiance = settings[settingsOffset + 2u];
@@ -736,8 +738,9 @@ ${visibilityDeclarations}`,
       ${
         hasGeometry
           ? `if (aspectDegrees >= 0.0) {
-        cosIncidence = cosSlope * sin(altitude) +
-          sinSlope * cos(altitude) * cos(azimuthDegrees * DEGREES_TO_RADIANS - aspectDegrees * DEGREES_TO_RADIANS);
+        cosIncidence = getTerrainIncidenceCosine(
+          vec2f(sinSlope, cosSlope), vec2f(sin(altitude), cos(altitude)),
+          cos(azimuthDegrees * DEGREES_TO_RADIANS - aspectDegrees * DEGREES_TO_RADIANS));
       }`
           : ''
       }

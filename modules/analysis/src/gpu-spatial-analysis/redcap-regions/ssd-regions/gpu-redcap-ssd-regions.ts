@@ -172,17 +172,23 @@ export class GPURedcapSSDRegions implements GPUCommandNodeProducer {
     validateWeightsOverflowEvidence(id, props.weights);
     this.useScalableFirstOrder =
       this.rowCount > GPU_REDCAP_SSD_MAXIMUM_ROWS &&
-      props.linkage === 'single' && props.constraint === 'first-order';
+      props.linkage === 'single' &&
+      props.constraint === 'first-order';
     validateCapacity(
       id,
       'weights row count',
       this.rowCount,
       1,
-      this.useScalableFirstOrder ? GPU_REDCAP_SSD_FOREST_CUT_MAXIMUM_ROWS : GPU_REDCAP_SSD_MAXIMUM_ROWS
+      this.useScalableFirstOrder
+        ? GPU_REDCAP_SSD_FOREST_CUT_MAXIMUM_ROWS
+        : GPU_REDCAP_SSD_MAXIMUM_ROWS
     );
     if (this.useScalableFirstOrder) {
       validateCapacity(
-        id, 'weights.neighbors length', props.weights.neighbors.length, 1,
+        id,
+        'weights.neighbors length',
+        props.weights.neighbors.length,
+        1,
         REDCAP_FIRST_ORDER_MAXIMUM_SLOTS
       );
     }

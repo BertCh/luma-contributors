@@ -62,42 +62,58 @@ export async function runImageRegistration(device: Device, props: ImageRegistrat
       firstOutput = firstFeatures;
       secondOutput = secondFeatures;
       addProvidedFeatureRegistration(
-        graph, firstFeatures, secondFeatures, parameterView, maximumIterations, matches, affine
+        graph,
+        firstFeatures,
+        secondFeatures,
+        parameterView,
+        maximumIterations,
+        matches,
+        affine
       );
     } else {
       const firstFeatures = createXFeatOutput('first', matchCapacity);
       const secondFeatures = createXFeatOutput('second', matchCapacity);
       firstOutput = firstFeatures;
       secondOutput = secondFeatures;
-      graph.add(new GPUImageFeatureMatch({
-        id: IMAGE_REGISTRATION_ID,
-        first: importImage('first', first),
-        second: importImage('second', second),
-        weights: {
-          layout: input.layout,
-          shards: input.shards.map((shard, index) => uploadFloat(`weight-${index}`, shard))
-        },
-        channels: input.channels,
-        keypointCount: matchCapacity,
-        maximumIterations,
-        parameters: parameterView,
-        output: {first: firstFeatures, second: secondFeatures, matches, affine}
-      }));
+      graph.add(
+        new GPUImageFeatureMatch({
+          id: IMAGE_REGISTRATION_ID,
+          first: importImage('first', first),
+          second: importImage('second', second),
+          weights: {
+            layout: input.layout,
+            shards: input.shards.map((shard, index) => uploadFloat(`weight-${index}`, shard))
+          },
+          channels: input.channels,
+          keypointCount: matchCapacity,
+          maximumIterations,
+          parameters: parameterView,
+          output: {first: firstFeatures, second: secondFeatures, matches, affine}
+        })
+      );
     }
 
     const compiled = resources.track(await graph.compileAsync());
     submitGraph(device, compiled);
-    const [firstResult, secondResult, matchStatus, complete, leftRows, rightRows, scores, affineResult] =
-      await Promise.all([
-        readFeatures(firstOutput),
-        readFeatures(secondOutput),
-        readCountStatus(matches.status),
-        readWord(matches.status.complete),
-        readWords(matches.leftRows),
-        readWords(matches.rightRows),
-        readFloats(matches.scores),
-        readAffine(affine)
-      ]);
+    const [
+      firstResult,
+      secondResult,
+      matchStatus,
+      complete,
+      leftRows,
+      rightRows,
+      scores,
+      affineResult
+    ] = await Promise.all([
+      readFeatures(firstOutput),
+      readFeatures(secondOutput),
+      readCountStatus(matches.status),
+      readWord(matches.status.complete),
+      readWords(matches.leftRows),
+      readWords(matches.rightRows),
+      readFloats(matches.scores),
+      readAffine(affine)
+    ]);
     const {count} = matchStatus;
     return {
       first: firstResult,
@@ -123,7 +139,11 @@ export async function runImageRegistration(device: Device, props: ImageRegistrat
     return view;
   }
 
-  function createOutput<Format extends 'float32' | 'uint32'>(name: string, format: Format, length: number) {
+  function createOutput<Format extends 'float32' | 'uint32'>(
+    name: string,
+    format: Format,
+    length: number
+  ) {
     const buffer = resources.createBuffer(name, 4 * length);
     const view = importGraphBuffer(graph, buffer.id, buffer, format, length);
     outputBuffers.set(view, buffer);
@@ -171,7 +191,13 @@ export async function runImageRegistration(device: Device, props: ImageRegistrat
   function importImage(name: string, image: RegistrationImage): GPUImageFeatureMatchImage {
     return {
       grid: {width: image.width, height: image.height},
-      bands: [{id: name, format: 'float32', storage: {kind: 'buffer', values: uploadFloat(`${name}-pixels`, image.values)}}]
+      bands: [
+        {
+          id: name,
+          format: 'float32',
+          storage: {kind: 'buffer', values: uploadFloat(`${name}-pixels`, image.values)}
+        }
+      ]
     };
   }
 
@@ -191,7 +217,9 @@ export async function runImageRegistration(device: Device, props: ImageRegistrat
 
   async function readCountStatus(status: GPUImageFeatureMatchCountStatus) {
     const [count, requiredCount, overflow] = await Promise.all([
-      readWord(status.count), readWord(status.requiredCount), readWord(status.overflow)
+      readWord(status.count),
+      readWord(status.requiredCount),
+      readWord(status.overflow)
     ]);
     return {count, requiredCount, overflow};
   }
@@ -214,7 +242,15 @@ export async function runImageRegistration(device: Device, props: ImageRegistrat
   }
 
   async function readAffine(output: GPUImageFeatureMatchAffine) {
-    const [coefficients, inlierCount, validity, iterationCount, converged, iterationLimitReached, approximation] = await Promise.all([
+    const [
+      coefficients,
+      inlierCount,
+      validity,
+      iterationCount,
+      converged,
+      iterationLimitReached,
+      approximation
+    ] = await Promise.all([
       readFloats(output.coefficients),
       readWord(output.inlierCount),
       readWord(output.validity),
@@ -223,7 +259,12 @@ export async function runImageRegistration(device: Device, props: ImageRegistrat
       readWord(output.status.iterationLimitReached),
       readWord(output.status.approximation)
     ]);
-    return {coefficients, inlierCount, validity, status: {iterationCount, converged, iterationLimitReached, approximation}};
+    return {
+      coefficients,
+      inlierCount,
+      validity,
+      status: {iterationCount, converged, iterationLimitReached, approximation}
+    };
   }
 }
 

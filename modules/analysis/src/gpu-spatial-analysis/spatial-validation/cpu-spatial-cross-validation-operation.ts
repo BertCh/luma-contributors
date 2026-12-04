@@ -41,6 +41,12 @@ import {
   validateKNNDMBlockCandidateMethod
 } from '../spatial-cross-validation/spatial-block-design-parameters';
 import {getSpatialBlockRangeFoldsOnCPU} from '../spatial-cross-validation/spatial-block-range-cpu';
+import type {CPUSpatialBlockPolygonResult} from '../spatial-cross-validation/spatial-block-polygon-cpu';
+import {
+  BLOCK_POLYGON_OFFSET_FIELDS,
+  BLOCK_POLYGON_STATUS_FIELDS,
+  validateSpatialBlockPolygonCapacity
+} from '../spatial-cross-validation/spatial-block-polygon-parameters';
 import {
   decodeSpatialBlockRangeParameters,
   getSpatialBlockRangeSearchParameters,
@@ -67,7 +73,9 @@ type NumericDesign<Design = NonNullable<SpatialCrossValidationOperationProps['de
         | 'status'
         | 'parameters'
         | 'response'
-      >
+        | 'polygons'
+      > &
+        (Design extends {mode: 'knndm'} ? {polygons?: {capacity: number}} : {})
     : never;
 
 /** Packed rows for block folds or any explicit fold design. */
@@ -98,6 +106,8 @@ export type CPUSpatialCrossValidationResult = {
   diagnostics?: Float32Array;
   /** Named one-word range-search results, present only for continuous-range. */
   searchStatus?: Record<(typeof RANGE_SEARCH_STATUS_FIELDS)[number], Uint32Array>;
+  /** Occupied square rings when the continuous-range design requests a polygon capacity. */
+  polygons?: CPUSpatialBlockPolygonResult;
 };
 
 function validateOptions(
@@ -322,6 +332,8 @@ function clusterFeatures(
  *   projections can order differently on GPU. CPU scoring accepts separations below the
  *   GPU's 2^-63 distance floor. GPU-only row, fold and response-stratum caps do not apply on CPU.
  *   The balanced-blocks objective is exact through the GPU limits and rounded to float32 at output.
+ * - Square rings use the CPU winner's float64 cell census and round their boundaries to float32.
+ *   Borderline cells or collapsed output boundaries can differ from the GPU's float32 arithmetic.
  *
  * @throws If positions, blocks, mask, features, response, predictionPositions or candidates are inconsistent.
  */
@@ -330,8 +342,16 @@ export function computeSpatialCrossValidationOnCPU(
   options: CPUSpatialCrossValidationOptions
 ): CPUSpatialCrossValidationResult {
   options = snapshotSpatialCrossValidationProps(options);
-  const {positions, blocks, mask, features, response, predictionPositions, candidates, rangeParameters} =
-    input;
+  const {
+    positions,
+    blocks,
+    mask,
+    features,
+    response,
+    predictionPositions,
+    candidates,
+    rangeParameters
+  } = input;
   const rowCount = blocks.length;
   if (positions.length !== rowCount * 2)
     throw new Error('positions length must equal blocks length * 2');
@@ -339,6 +359,9 @@ export function computeSpatialCrossValidationOnCPU(
   validateOptions(options, rowCount, candidates !== undefined);
   const {foldCount, design} = options;
   const id = options.id ?? 'spatial-cross-validation';
+  if (design?.mode === 'knndm' && design.polygons) {
+    validateSpatialBlockPolygonCapacity(id, design.polygons.capacity, rowCount);
+  }
   if (design?.mode === 'balanced-blocks') {
     const format = design.responseKind === 'classes' ? 'uint32' : 'float32';
     validateRequirement(
@@ -474,9 +497,11 @@ export function computeSpatialCrossValidationOnCPU(
       foldCount,
       rangeParameters
         ? decodeSpatialBlockRangeParameters(rangeParameters, rowCount, defaults.maximumIterations)
-        : defaults
+        : defaults,
+      design.polygons?.capacity
     );
     result.folds.set(range.folds);
+    if (range.polygons) result.polygons = range.polygons;
     diagnostics.set(range.state.subarray(0, diagnosticLength));
     result.searchStatus = {
       iterationCount: Uint32Array.of(range.state[RANGE_STATE_WORD.iterationCount]),
@@ -762,8 +787,28 @@ export class CPUSpatialCrossValidationOperation extends GPUCPUOperation {
           },
           props
         );
-        const {searchStatus, ...foldOutputs} = result;
-        const values = {...foldOutputs, ...searchStatus};
+        const {searchStatus, polygons, ...foldOutputs} = result;
+        const values = {
+          ...foldOutputs,
+          ...searchStatus,
+          ...(polygons
+            ? {
+                polygonPositions: polygons.geometry.positions,
+                polygonSourceFeatureRows: polygons.sourceFeatureRows,
+                polygonFoldIds: polygons.foldIds,
+                ...Object.fromEntries(
+                  BLOCK_POLYGON_OFFSET_FIELDS.map(
+                    field => [`polygonGeometry.${field}`, polygons.geometry[field]] as const
+                  )
+                ),
+                ...Object.fromEntries(
+                  BLOCK_POLYGON_STATUS_FIELDS.map(
+                    field => [`polygonStatus.${field}`, polygons.status[field]] as const
+                  )
+                )
+              }
+            : {})
+        };
         return Object.fromEntries(
           Object.entries(ports.outputs).map(([port, output]) => [
             output.value,

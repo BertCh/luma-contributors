@@ -595,11 +595,13 @@ export class GPUParticleFootprint implements GPUCommandNodeProducer {
       'mask compaction view': props.release.kind === 'mask' ? cellCount * 4 : 0,
       'particle counters':
         4 *
-        (PARTICLE_FOOTPRINT_COMPOSITION_FALLBACK_COUNTER + Number(Boolean(props.output.composition))),
+        (PARTICLE_FOOTPRINT_COMPOSITION_FALLBACK_COUNTER +
+          Number(Boolean(props.output.composition))),
       ...(props.output.composition
         ? {
             'short maps and composition diagnostics':
-              8 * getParticleFootprintCompositionRowCount(particleCount, cellCount * props.maximumSteps)
+              8 *
+              getParticleFootprintCompositionRowCount(particleCount, cellCount * props.maximumSteps)
           }
         : {}),
       ...(props.originAttribution

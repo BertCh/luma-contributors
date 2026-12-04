@@ -223,8 +223,12 @@ async function expectWatershedHandoff(
     const snapped = await fixture.read();
     expectOracle(snapped, enumeratePourPointSnaps(input));
     expect(snapped.pourPoints).toEqual(expectedCells);
-    expect(await fixture.readWords(directLabels.buffer, directions.length)).toEqual(expectedDirectLabels);
-    expect(await fixture.readWords(snappedLabels.buffer, directions.length)).toEqual(expectedSnappedLabels);
+    expect(await fixture.readWords(directLabels.buffer, directions.length)).toEqual(
+      expectedDirectLabels
+    );
+    expect(await fixture.readWords(snappedLabels.buffer, directions.length)).toEqual(
+      expectedSnappedLabels
+    );
   });
 }
 
@@ -328,22 +332,24 @@ it('feeds an empty end-of-buffer snap output to watersheds as a supplied outlet 
   });
 });
 
-it.each(POUR_POINT_SNAP_BOUNDARY_CASES)(
-  '$name',
-  async ({input, winner, distance, unresolvedCount}) => {
-    const device = await getWebGPUTestDevice();
-    requireTestDevice(device);
-    await withSnapGraph(device, input, async (fixture, compile) => {
-      submitGraph(device, compile(), undefined);
-      const result = await fixture.read();
-      expectOracle(result, enumeratePourPointSnaps(input));
-      expect(result.pourPoints).toEqual([winner]);
-      expect(result.distance).toEqual([distance]);
-      expect(result.unresolvedCount).toBe(unresolvedCount);
-      expect(result.validity).toEqual([unresolvedCount === 0 ? 1 : 0]);
-    });
-  }
-);
+it.each(POUR_POINT_SNAP_BOUNDARY_CASES)('$name', async ({
+  input,
+  winner,
+  distance,
+  unresolvedCount
+}) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  await withSnapGraph(device, input, async (fixture, compile) => {
+    submitGraph(device, compile(), undefined);
+    const result = await fixture.read();
+    expectOracle(result, enumeratePourPointSnaps(input));
+    expect(result.pourPoints).toEqual([winner]);
+    expect(result.distance).toEqual([distance]);
+    expect(result.unresolvedCount).toBe(unresolvedCount);
+    expect(result.validity).toEqual([unresolvedCount === 0 ? 1 : 0]);
+  });
+});
 
 it('includes the radius edge, excludes the next cell, and counts a second reduction level', async () => {
   const device = await getWebGPUTestDevice();

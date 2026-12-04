@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {Device} from '@luma.gl/core';
+import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import {
+  validateMaximumCount,
+  validateRequirement
+} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   getViewBindingRange,
   type GPUCommandGraph,
@@ -58,10 +64,60 @@ export function validateRasterStorageBindings<Parameters>(
   }
 }
 
+// Published radius-zero neighborhood and texture-to-buffer workgroups are 8 × 8.
+const BAND_CONVERSION_WORKGROUP_DIMENSION = 8;
+
+/** Checks the device budget of a canonical radius-zero band conversion. @internal */
+export function validateRasterBandConversionDispatch(
+  id: string,
+  name: string,
+  limits: Device['limits'],
+  band: GPURasterBand,
+  grid: GPURasterMetadata
+) {
+  const dimension = BAND_CONVERSION_WORKGROUP_DIMENSION;
+  const invocationCount = dimension * dimension;
+  validateRequirement(
+    id,
+    dimension <= limits.maxComputeWorkgroupSizeX &&
+      dimension <= limits.maxComputeWorkgroupSizeY &&
+      invocationCount <= limits.maxComputeInvocationsPerWorkgroup,
+    `${name} conversion requires an ${dimension} × ${dimension} device workgroup`
+  );
+  validateMaximumCount(
+    id,
+    `${name} conversion horizontal workgroup count`,
+    Math.ceil(grid.width / dimension),
+    limits.maxComputeWorkgroupsPerDimension
+  );
+  validateMaximumCount(
+    id,
+    `${name} conversion vertical workgroup count`,
+    Math.ceil(grid.height / dimension),
+    limits.maxComputeWorkgroupsPerDimension
+  );
+  if (band.storage.kind === 'buffer') {
+    validateMaximumCount(
+      id,
+      `${name} conversion workgroup storage bytes`,
+      2 * invocationCount * Float32Array.BYTES_PER_ELEMENT,
+      limits.maxComputeWorkgroupStorageSize
+    );
+  } else {
+    validateMaximumCount(
+      id,
+      `${name} conversion sampled texture count`,
+      1,
+      limits.maxSampledTexturesPerShaderStage
+    );
+  }
+}
+
 /** Actual full binding/allocation of the shared Jacobi gate table, including aligned slots. @internal */
 export function getRasterIterationSlotByteLength(roundCount: number): number {
   return (
-    (Math.min(ITERATION_GATE_INTERVAL, ITERATION_GATE_MAXIMUM_GROUP_SIZE, Math.max(roundCount, 1)) + 1) *
+    (Math.min(ITERATION_GATE_INTERVAL, ITERATION_GATE_MAXIMUM_GROUP_SIZE, Math.max(roundCount, 1)) +
+      1) *
     RASTER_ITERATION_SLOT_BYTE_LENGTH
   );
 }

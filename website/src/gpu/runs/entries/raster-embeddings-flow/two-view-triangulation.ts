@@ -52,8 +52,30 @@ export default defineOperationRun({
       featureIds: Uint32Array.from({length: matchCount * 2}, (_, index) => 100 + index),
       intrinsics: Float32Array.of(...intrinsics, ...intrinsics),
       extrinsics: Float32Array.of(
-        1, 0, 0, HALF_BASELINE, 0, 1, 0, 0, 0, 0, 1, 0,
-        1, 0, 0, -HALF_BASELINE, 0, 1, 0, 0, 0, 0, 1, 0
+        1,
+        0,
+        0,
+        HALF_BASELINE,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1,
+        0,
+        0,
+        -HALF_BASELINE,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0
       )
     };
   },

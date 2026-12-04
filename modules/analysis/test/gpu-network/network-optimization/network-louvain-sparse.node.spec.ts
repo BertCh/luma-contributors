@@ -985,7 +985,6 @@ it('checks aligned input/output ranges and bounded dispatch scratch without chan
       vi.spyOn(graph, 'createTransientBuffer'),
       vi.spyOn(graph, 'createDataView'),
       vi.spyOn(graph, 'importBuffer'),
-      vi.spyOn(graph, 'getUniqueResourceId'),
       vi.spyOn(graph, 'add')
     ];
     try {

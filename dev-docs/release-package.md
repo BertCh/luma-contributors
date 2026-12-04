@@ -8,9 +8,9 @@ licensing is unresolved in [THIRD-PARTY-DATA.md](../THIRD-PARTY-DATA.md).
 ## Tested dependencies and accepted peers
 
 The integration target is published luma.gl `10.0.0`. Analysis, lenses and kepler declare
-`~10.0.0` for `@luma.gl/core`, `@luma.gl/shaders` and `@luma.gl/graph`, and `>=17.0.0`
+`~10.0.0` for `@luma.gl/core`, `@luma.gl/shaders` and `@luma.gl/graph`, and `>=21.2.0`
 for `apache-arrow`. The three packages declare `^5.0.5` for their math.gl dependencies.
-The workspace targets loaders.gl `5.0.3` and installs Apache Arrow `17.0.0`. Exact root dev
+The workspace targets loaders.gl `5.0.3` and Apache Arrow `21.2.0`. Exact root dev
 dependencies and resolutions align the installed luma.gl packages with the integration target.
 
 "Tested with" identifies checks actually run against an exact version. Pins and accepted ranges
@@ -22,9 +22,28 @@ in `.yarnrc.yml`, and the manifests for the website, the kepler-compute, spatial
 and spatial-analysis-showcase examples, and the splat analysis lab. Review the three package
 peer ranges and regenerate the lockfile with the coordinated manifest changes.
 
-`apache-arrow` is a **required peer**, with range `>=17.0.0`. Native imports of `analysis-core`,
-`gpu-spatial-analysis`, `gpu-network` and `dataframe-analysis` reach Arrow eagerly, so install the
-peer even when requesting only a validation helper or network contributor.
+`apache-arrow` is a **required peer**, with range `>=21.2.0`. Partitioned Parquet scans need
+Arrow batch metadata and a shared Arrow instance across the loader and uploader. Native imports
+of `analysis-core`, `gpu-spatial-analysis`, `gpu-network` and `dataframe-analysis` reach Arrow
+eagerly, so install the peer even when requesting only a validation helper or network contributor.
+Wave 2 raises the floor from `>=17.0.0`. The workspace resolves DuckDB-Wasm's Arrow `^17` dependency
+to 21.2.0 for local integration. External installs resolve DuckDB's own declared range. Verify
+Arrow data exchange with DuckDB in an isolated consumer before claiming that combination works.
+
+Analysis declares `@loaders.gl/core`, `@loaders.gl/scene` and `@loaders.gl/tables` as runtime
+dependencies at `~5.0.3`. Kepler declares core and tables at the same range. Analysis exposes
+the public LAS and COPC declaration types through optional `@loaders.gl/pointclouds` and
+`@loaders.gl/tiles-3d` peers at `~5.0.3`. Install them when using those adapters' types.
+GTFS text preparation and Arrow IPC, GeoParquet and OBJ export load the relevant parser or
+writer when called. The synchronous Overture adapter receives decoded Arrow tables and uses
+the shared GeoArrow conversion helpers.
+
+Published consumers get ordinary upstream loaders.gl. The root Yarn resolution stages a local
+5.0.3 tables patch for Parquet columns with comma path-key collisions and LIST wrappers with
+named elements such as `xy`. Qualify the Kepler fixtures against the unpatched release before
+claiming support for those inputs. Wave 2's GeoParquet exporter still requires Arrow IPC for
+attributes that the published Parquet writer can alter, including list, map, decimal and affected
+temporal values. [Parquet workaround register](./upstream-workarounds.md#loadersgl-parquet-in-the-development-workspace)
 
 Analysis declares no direct `probe.gl` dependency: its runtime uses the public `@luma.gl/core`
 logging API. A manifest change and its regenerated lockfile entry land in the same change, because
@@ -96,6 +115,8 @@ From that consumer it imports every explicit export in ESM and CommonJS, compare
 names, checks that each declaration target is a file inside the tarball, verifies README links,
 and runs the synthetic CPU variogram fit from
 [the first computation walkthrough](../docs/api/operation-forms-and-cpu-twins.md).
+It also runs Overture ingress with a CommonJS Arrow table and exercises the lazy Arrow IPC and
+GeoParquet writers through both package formats.
 The exponential row must have status 0 and parameters within 1e-4 of `[0.2, 1.5, 2.2, 0]`;
 nonfinite values fail. A native `.mts` consumer is also compiled with NodeNext and no workspace
 path aliases. It reads the line-density schema's numeric `wordLength` and uses `@ts-expect-error`

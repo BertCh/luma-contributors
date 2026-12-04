@@ -58,10 +58,7 @@ export function orientAutomaticNormalsOnCPU({
     if ((featureFlags & 12) !== 0) inputIncomplete = 1;
     const position = readRow(positions, row);
     const normal = readRow(normals, row);
-    if (
-      !position.every(value => Math.abs(value) <= 2 ** 61) ||
-      !normal.every(Number.isFinite)
-    ) {
+    if (!position.every(value => Math.abs(value) <= 2 ** 61) || !normal.every(Number.isFinite)) {
       inputIncomplete = 1;
       return null;
     }
@@ -160,14 +157,56 @@ export function makeRoundedDistanceTieInput() {
 export function makeAutomaticForestInput() {
   return {
     positions: Float32Array.of(
-      0, 0, 0, 0, 0, 2, 0, 0, 3,
-      6, 0, 0, 7, 1, 0, 7, 0, 1,
-      3, 0, 0, 20, 0, 0
+      0,
+      0,
+      0,
+      0,
+      0,
+      2,
+      0,
+      0,
+      3,
+      6,
+      0,
+      0,
+      7,
+      1,
+      0,
+      7,
+      0,
+      1,
+      3,
+      0,
+      0,
+      20,
+      0,
+      0
     ),
     normals: Float32Array.of(
-      1, -0, 0, 1, 2, -0, 1, -2, 0,
-      1, -0, 0, 1, 2, 0, 1, -2, -0,
-      1, 0, 0, -1, -0, 0
+      1,
+      -0,
+      0,
+      1,
+      2,
+      -0,
+      1,
+      -2,
+      0,
+      1,
+      -0,
+      0,
+      1,
+      2,
+      0,
+      1,
+      -2,
+      -0,
+      1,
+      0,
+      0,
+      -1,
+      -0,
+      0
     ),
     mask: Uint32Array.of(1, 1, 1, 1, 1, 1, 0, 5),
     radius: 3

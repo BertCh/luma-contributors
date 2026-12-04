@@ -296,11 +296,11 @@ export class GPUGraphNeuralOperator implements GPUCommandNodeProducer {
       ['admission status scratch', 1],
       ['dense status scratch', 1],
       ...(edgeCount
-        ? [
+        ? ([
             ['safe offsets scratch', plan.vertexCount + 1],
             ['normalized weights scratch', edgeCount],
             ['degree and channel vector scratch', plan.vertexCount]
-          ] as const
+          ] as const)
         : [])
     ] as const) {
       const byteLength = wordCount * 4;

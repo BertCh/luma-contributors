@@ -2,17 +2,18 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  createTransientView,
-  type GPUCommandGraph,
-  type GPUCommandNode,
-  type GPUCommandNodeProducer,
-  type GraphDataView
+import type {
+  GPUCommandGraph,
+  GPUCommandNode,
+  GPUCommandNodeProducer,
+  GraphDataView
 } from '@luma.gl/graph/gpu-core';
+import type {GPUCompactOutput} from '../../../analysis-core/contracts/ports';
 import {
   captureConstructionFields,
   captureWritableStatusFields
 } from '../../../analysis-core/kernels/construction-snapshot';
+import {createContributorTransientView} from '../../../analysis-core/kernels/contributor-transient-view';
 import {
   validateDisjointWritableViews,
   validateGraphChunkBindingRanges
@@ -42,6 +43,10 @@ import {
   GPU_ROBUST_FACILITY_CHOICE_MAXIMUM_DECISION_COUNT,
   GPU_ROBUST_FACILITY_CHOICE_MAXIMUM_SCENARIO_COUNT
 } from '../robust-facility-parameters';
+import {
+  buildFacilityScenarioCandidateNode,
+  type FacilityScenarioCandidateGeneration
+} from './facility-scenario-candidate-kernels';
 import {
   buildFacilityScenarioCosts,
   buildFacilityScenarioIdentityNode,
@@ -84,18 +89,49 @@ export type GPUFacilityScenarioDemandSource = {
   readonly demandComplete?: GraphDataView<'uint32'>;
 };
 
+/** Enumerates sets of selectCount facilities with a nonzero mask, in lexicographic row order. */
+export type GPUFacilityScenarioGeneratedDemandSource = Omit<
+  GPUFacilityScenarioDemandSource,
+  'kind' | 'selectedFacilities'
+> & {
+  readonly kind: 'generated-demand';
+  /** One uint32 per facility row, with nonzero meaning eligible. Omit to include every row. */
+  readonly mask?: GraphDataView<'uint32'>;
+  readonly selectedFacilities?: never;
+};
+
+/** Caller-owned fixed-capacity candidate list. */
+export type GPUFacilityScenarioCandidateOutput = Readonly<Pick<GPUCompactOutput, 'ids'>> & {
+  /** Packed facility row indices at decision * selectCount + slot, ascending within each set. */
+  readonly selectedFacilities: GraphDataView<'uint32'>;
+  readonly status: {
+    /** The number of live rows, clamped to decisionCount. */
+    readonly count: GraphDataView<'uint32'>;
+    /** The exact number of sets for the supplied mask, before the decisionCount cap. */
+    readonly requiredCount: GraphDataView<'uint32'>;
+    /** One when decisionCount was too small to retain every set. */
+    readonly overflow: GraphDataView<'uint32'>;
+    /** One when the entire pool fits and the optional eligibility certificate equals one. */
+    readonly complete: GraphDataView<'uint32'>;
+  };
+};
+
 /** Scalar uint32 results, overwritten on each submission. */
 export type GPUFacilityScenarioEvaluationStatus = GPURobustFacilityChoiceStatus & {
-  /** One if any supplied upstream certificate differs from 1. */
+  /** One if any supplied upstream certificate differs from 1 or the generated pool overflows. */
   readonly inputIncomplete: GraphDataView<'uint32'>;
 };
 
-export type GPUFacilityScenarioEvaluationOutput = Omit<GPURobustFacilityChoiceOutput, 'status'> & {
+type GPUFacilityScenarioRankingOutput = Omit<GPURobustFacilityChoiceOutput, 'status'> & {
   /** The decision-major matrix passed to the selector. Available for diagnostics on incomplete runs. */
   readonly costs: GraphDataView<'float32'>;
-  /** Three candidateIds in selector objective order, or 0xffffffff on incomplete runs. */
+  /** Three supplied or generated candidate IDs in objective order, or 0xffffffff if incomplete. */
   readonly selectedDecisionIds: GraphDataView<'uint32'>;
   readonly status: GPUFacilityScenarioEvaluationStatus;
+};
+
+export type GPUFacilityScenarioEvaluationOutput = GPUFacilityScenarioRankingOutput & {
+  readonly candidates?: never;
 };
 
 export type GPUFacilityScenarioEvaluationProps = {
@@ -112,6 +148,26 @@ export type GPUFacilityScenarioEvaluationProps = {
   readonly output: GPUFacilityScenarioEvaluationOutput;
 };
 
+/** Generates a prefix of the eligible facility sets and scores that prefix over demand scenarios. */
+export type GPUGeneratedFacilityScenarioEvaluationProps = Omit<
+  GPUFacilityScenarioEvaluationProps,
+  'candidateIds' | 'scenario' | 'output'
+> & {
+  /** Capacity of the fixed decision axis, including the diagnostic and ranking matrices. */
+  readonly decisionCount: number;
+  readonly candidateIds?: never;
+  /** Optional one-word eligibility certificate. When supplied, only one certifies the pool. */
+  readonly candidatesComplete?: GraphDataView<'uint32'>;
+  readonly scenario: GPUFacilityScenarioGeneratedDemandSource;
+  readonly output: GPUFacilityScenarioRankingOutput & {
+    /**
+     * IDs use bit r for facility row r, stable across eligibility or capacity changes.
+     * Candidate IDs and facility slots after status.count are 0xffffffff.
+     */
+    readonly candidates: GPUFacilityScenarioCandidateOutput;
+  };
+};
+
 type NamedViews = Record<string, GraphDataView | undefined>;
 type NamedViewShape = readonly [
   name: string,
@@ -121,16 +177,30 @@ type NamedViewShape = readonly [
 ];
 
 const STATUS_FIELDS = ['complete', 'invalidCount', 'inputIncomplete'] as const;
+const CONTRIBUTOR = 'GPUFacilityScenarioEvaluation';
+const CANDIDATE_STATUS_FIELDS = ['count', 'requiredCount', 'overflow', 'complete'] as const;
+const DEMAND_FIELDS = [
+  'facilityCount',
+  'selectCount',
+  'demandCount',
+  'travelCosts',
+  'demand',
+  'costsComplete',
+  'demandComplete'
+] as const;
 
 /**
  * Ranks candidate facility sets by expected cost, minimax regret and empirical upper-tail CVaR.
  * Each generated cost sums demand times the cheapest reachable selected facility's travel cost.
  * The nearest-site scan is bounded by selectCount, and a published segmented reduction sums demand
- * contributions in a fixed float32 tree. Both routes use GPURobustFacilityChoice for ranking.
+ * contributions in a fixed float32 tree. All modes use GPURobustFacilityChoice for ranking.
  *
- * Compile-time: source kind, counts, packed view shapes, presence of certificates and the
+ * Compile-time: source kind, counts, packed view shapes, presence of the mask and certificates and the
  * supplied-cost infeasibility policy.
- * Per-frame: facility rows, candidate IDs, costs, demand, alpha and certificate contents.
+ * Per-frame: supplied facility rows and IDs, eligibility mask, costs, demand, alpha and certificates.
+ * Generated-demand mode retains up to decisionCount tuples from the eligible facilities, ordered
+ * lexicographically by ascending facility row. It excludes unused rows as infeasible and clears
+ * ranking completeness if any tuple was dropped.
  * Demand and travel costs accept zero or positive normal float32 values up to 2^59. Positive
  * infinity denotes unreachable travel. Unreachable positive demand publishes an infinite cell
  * and excludes its decision from all objectives. Malformed used inputs, invalid facility rows
@@ -144,10 +214,13 @@ export class GPUFacilityScenarioEvaluation implements GPUCommandNodeProducer {
   readonly estimatedCommandNodeCount: number;
   private readonly props: GPUFacilityScenarioEvaluationProps;
   private readonly allowInfeasibleCosts: boolean;
+  private readonly generation?: FacilityScenarioCandidateGeneration;
   private readonly inputViews: NamedViews;
   private readonly outputViews: NamedViews;
 
-  constructor(props: GPUFacilityScenarioEvaluationProps) {
+  constructor(
+    props: GPUFacilityScenarioEvaluationProps | GPUGeneratedFacilityScenarioEvaluationProps
+  ) {
     const input = captureConstructionFields(props, [
       'id',
       'decisionCount',
@@ -160,14 +233,13 @@ export class GPUFacilityScenarioEvaluation implements GPUCommandNodeProducer {
     ]);
     const id = input.id ?? FACILITY_SCENARIO_EVALUATION_ID;
     this.id = id;
-    const scenario = captureScenarioSource(id, input.scenario);
-    this.allowInfeasibleCosts = scenario.kind === 'demand' || scenario.allowInfeasibleCosts === true;
+    const source = captureScenarioSource(id, input.scenario);
     validateRequirement(
       id,
       typeof input.output === 'object' && input.output !== null,
       'output must contain the caller-owned views'
     );
-    const output = captureConstructionFields(input.output, [
+    const {candidates: candidateOutput, ...output} = captureConstructionFields(input.output, [
       'costs',
       'scenarioMinimum',
       'regrets',
@@ -176,6 +248,7 @@ export class GPUFacilityScenarioEvaluation implements GPUCommandNodeProducer {
       'expectedCost',
       'selectedDecisions',
       'selectedDecisionIds',
+      'candidates',
       'status'
     ]);
     validateRequirement(
@@ -184,7 +257,39 @@ export class GPUFacilityScenarioEvaluation implements GPUCommandNodeProducer {
       'output.status must contain complete, invalidCount and inputIncomplete'
     );
     const status = captureWritableStatusFields(id, output.status, STATUS_FIELDS);
-    this.props = {...input, scenario, output: {...output, status}};
+
+    let scenario: GPUFacilityScenarioEvaluationProps['scenario'];
+    let candidateIds = input.candidateIds;
+    let candidatesComplete = input.candidatesComplete;
+    if (source.kind === 'generated-demand') {
+      validateRequirement(
+        id,
+        candidateIds === undefined,
+        'candidateIds must be omitted for scenario.kind generated-demand (use output.candidates.ids)'
+      );
+      const candidates = captureCandidateOutput(id, candidateOutput);
+      this.generation = {
+        mask: source.mask,
+        eligibilityComplete: candidatesComplete,
+        output: candidates
+      };
+      candidateIds = candidates.ids;
+      candidatesComplete = candidates.status.complete;
+      scenario = {
+        kind: 'demand',
+        ...captureConstructionFields(source, DEMAND_FIELDS),
+        selectedFacilities: candidates.selectedFacilities
+      };
+    } else {
+      validateRequirement(
+        id,
+        candidateOutput === undefined,
+        'output.candidates must be omitted for supplied facility rows or costs'
+      );
+      scenario = source;
+    }
+    this.allowInfeasibleCosts =
+      scenario.kind === 'demand' || scenario.allowInfeasibleCosts === true;
 
     const {decisionCount, scenarioCount} = input;
     validateCapacity(
@@ -202,7 +307,8 @@ export class GPUFacilityScenarioEvaluation implements GPUCommandNodeProducer {
       GPU_ROBUST_FACILITY_CHOICE_MAXIMUM_SCENARIO_COUNT
     );
     const cellCount = decisionCount * scenarioCount;
-    const sourceShapes: NamedViewShape[] = [];
+    const sourceShapes: NamedViewShape[] = [['parameters', input.parameters, 'float32', 1]];
+    const candidateOutputShapes: NamedViewShape[] = [];
     if (scenario.kind === 'costs') {
       sourceShapes.push(['scenario.costs', scenario.costs, 'float32', cellCount]);
     } else {
@@ -235,15 +341,38 @@ export class GPUFacilityScenarioEvaluation implements GPUCommandNodeProducer {
         GPU_FACILITY_SCENARIO_MAXIMUM_TERM_COUNT
       );
       sourceShapes.push(
-        [
+        ['scenario.travelCosts', scenario.travelCosts, 'float32', facilityCount * demandCount],
+        ['scenario.demand', scenario.demand, 'float32', scenarioCount * demandCount]
+      );
+      if (this.generation) {
+        const {mask, output: candidates} = this.generation;
+        if (mask !== undefined) {
+          sourceShapes.push(['scenario.mask', mask, 'uint32', facilityCount]);
+        }
+        candidateOutputShapes.push(
+          [
+            'output.candidates.selectedFacilities',
+            candidates.selectedFacilities,
+            'uint32',
+            decisionCount * selectCount
+          ],
+          ...CANDIDATE_STATUS_FIELDS.map(
+            (field): NamedViewShape => [
+              `output.candidates.status.${field}`,
+              candidates.status[field],
+              'uint32',
+              1
+            ]
+          )
+        );
+      } else {
+        sourceShapes.push([
           'scenario.selectedFacilities',
           scenario.selectedFacilities,
           'uint32',
           decisionCount * selectCount
-        ],
-        ['scenario.travelCosts', scenario.travelCosts, 'float32', facilityCount * demandCount],
-        ['scenario.demand', scenario.demand, 'float32', scenarioCount * demandCount]
-      );
+        ]);
+      }
     }
     if (scenario.demandComplete !== undefined) {
       sourceShapes.push(['scenario.demandComplete', scenario.demandComplete, 'uint32', 1]);
@@ -255,11 +384,26 @@ export class GPUFacilityScenarioEvaluation implements GPUCommandNodeProducer {
       sourceShapes.push(['scenario.costsComplete', scenario.costsComplete, 'uint32', 1]);
     }
 
-    this.inputViews = validateNamedViews(id, [
-      ['candidateIds', input.candidateIds, 'uint32', decisionCount],
-      ['parameters', input.parameters, 'float32', 1],
-      ...sourceShapes
-    ]);
+    const candidateIdsPath = this.generation ? 'output.candidates.ids' : 'candidateIds';
+    const validatedCandidateIds = validateNamedView(
+      id,
+      candidateIdsPath,
+      candidateIds,
+      'uint32',
+      decisionCount
+    );
+    const candidateIdViews = {[candidateIdsPath]: validatedCandidateIds};
+    this.props = {
+      ...input,
+      candidateIds: validatedCandidateIds,
+      candidatesComplete,
+      scenario,
+      output: {...output, status}
+    };
+    this.inputViews = {
+      ...(this.generation ? {} : candidateIdViews),
+      ...validateNamedViews(id, sourceShapes)
+    };
     const choiceViews = validateNamedViews(id, [
       ['output.scenarioMinimum', output.scenarioMinimum, 'float32', scenarioCount],
       ['output.regrets', output.regrets, 'float32', cellCount],
@@ -272,10 +416,12 @@ export class GPUFacilityScenarioEvaluation implements GPUCommandNodeProducer {
     ]);
     this.outputViews = {
       ...choiceViews,
+      ...(this.generation ? candidateIdViews : {}),
       ...validateNamedViews(id, [
         ['output.costs', output.costs, 'float32', cellCount],
         ['output.selectedDecisionIds', output.selectedDecisionIds, 'uint32', 3],
-        ['output.status.inputIncomplete', status.inputIncomplete, 'uint32', 1]
+        ['output.status.inputIncomplete', status.inputIncomplete, 'uint32', 1],
+        ...candidateOutputShapes
       ])
     };
     validateDisjointWritableViews(id, this.outputViews);
@@ -284,13 +430,24 @@ export class GPUFacilityScenarioEvaluation implements GPUCommandNodeProducer {
     validateWritableBuffersDisjointFromReadOnly(
       id,
       {'output.selectedDecisionIds': output.selectedDecisionIds},
-      {'output.selectedDecisions': output.selectedDecisions}
+      {
+        'output.selectedDecisions': output.selectedDecisions,
+        'output.candidates.ids': this.generation?.output.ids
+      }
     );
+    if (this.generation) {
+      validateWritableBuffersDisjointFromReadOnly(
+        id,
+        {'output.costs': output.costs, 'output.status.inputIncomplete': status.inputIncomplete},
+        {'output.candidates.status.complete': this.generation.output.status.complete}
+      );
+    }
 
     this.estimatedCommandNodeCount =
       ROBUST_FACILITY_CHOICE_NODE_COUNT +
       2 +
       (scenario.kind === 'demand' ? 3 : 0) +
+      (this.generation ? 1 : 0) +
       (this.allowInfeasibleCosts ? ROBUST_FACILITY_CHOICE_INFEASIBILITY_NODE_COUNT : 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
@@ -298,7 +455,7 @@ export class GPUFacilityScenarioEvaluation implements GPUCommandNodeProducer {
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    const {id, props} = this;
+    const {id, props, generation} = this;
     const {decisionCount, scenarioCount, scenario, parameters, output} = props;
     validateGraphChunkBindingRanges(graph, id, {...this.inputViews, ...this.outputViews});
     if (scenario.kind === 'demand') {
@@ -321,8 +478,29 @@ export class GPUFacilityScenarioEvaluation implements GPUCommandNodeProducer {
     }
 
     const selectorId = `${id}-choice`;
-    validateRobustFacilityChoiceDeviceLimits(graph.device, selectorId, decisionCount, scenarioCount);
-    const costsComplete = createTransientView(graph, `${id}-costs-complete`, 'uint32', 1);
+    validateRobustFacilityChoiceDeviceLimits(
+      graph.device,
+      selectorId,
+      decisionCount,
+      scenarioCount
+    );
+    const costsComplete = createContributorTransientView(
+      graph,
+      `${id}-internal-costs-complete`,
+      'uint32',
+      1
+    );
+    const source =
+      scenario.kind === 'costs'
+        ? {costs: scenario.costs, nodes: [], cellStatus: undefined}
+        : buildFacilityScenarioCosts(
+            graph,
+            id,
+            scenario,
+            decisionCount,
+            scenarioCount,
+            generation !== undefined
+          );
     const {complete, invalidCount} = output.status;
     const selector = new GPURobustFacilityChoice({
       id: selectorId,
@@ -335,12 +513,20 @@ export class GPUFacilityScenarioEvaluation implements GPUCommandNodeProducer {
       output: {...output, status: {complete, invalidCount}}
     });
     const choiceNodes = selector.getCommandNodes(graph);
-    const source =
-      scenario.kind === 'costs'
-        ? {costs: scenario.costs, nodes: [], cellStatus: undefined}
-        : buildFacilityScenarioCosts(graph, id, scenario, decisionCount, scenarioCount);
 
     return [
+      ...(generation && scenario.kind === 'demand'
+        ? [
+            buildFacilityScenarioCandidateNode(
+              graph,
+              id,
+              decisionCount,
+              scenario.facilityCount,
+              scenario.selectCount,
+              generation
+            )
+          ]
+        : []),
       ...source.nodes,
       buildFacilityScenarioPublicationNode(
         graph,
@@ -358,18 +544,18 @@ export class GPUFacilityScenarioEvaluation implements GPUCommandNodeProducer {
 
 function captureScenarioSource(
   id: string,
-  source: GPUFacilityScenarioEvaluationProps['scenario']
-): GPUFacilityScenarioEvaluationProps['scenario'] {
+  source: GPUFacilityScenarioEvaluationProps['scenario'] | GPUFacilityScenarioGeneratedDemandSource
+): GPUFacilityScenarioEvaluationProps['scenario'] | GPUFacilityScenarioGeneratedDemandSource {
   validateRequirement(
     id,
     typeof source === 'object' && source !== null,
-    'scenario must supply the costs or demand source'
+    'scenario must supply the costs or demand source, including generated-demand'
   );
   const kind = source.kind;
   validateRequirement(
     id,
-    kind === 'costs' || kind === 'demand',
-    'scenario.kind must be costs or demand'
+    kind === 'costs' || kind === 'demand' || kind === 'generated-demand',
+    'scenario.kind must be costs or demand or generated-demand'
   );
   if (kind === 'costs') {
     const supplied = captureConstructionFields(source, [
@@ -380,32 +566,69 @@ function captureScenarioSource(
     ]);
     validateRequirement(
       id,
-      supplied.allowInfeasibleCosts === undefined || typeof supplied.allowInfeasibleCosts === 'boolean',
+      supplied.allowInfeasibleCosts === undefined ||
+        typeof supplied.allowInfeasibleCosts === 'boolean',
       'scenario.allowInfeasibleCosts must be a boolean'
     );
     return {kind, ...supplied};
   }
+  if (kind === 'generated-demand') {
+    validateRequirement(
+      id,
+      source.selectedFacilities === undefined,
+      'scenario.selectedFacilities must be omitted for scenario.kind generated-demand ' +
+        '(use output.candidates.selectedFacilities)'
+    );
+    return {kind, ...captureConstructionFields(source, [...DEMAND_FIELDS, 'mask'] as const)};
+  }
   return {
     kind,
-    ...captureConstructionFields(source, [
-      'facilityCount',
-      'selectCount',
-      'demandCount',
-      'selectedFacilities',
-      'travelCosts',
-      'demand',
-      'costsComplete',
-      'demandComplete'
-    ])
+    ...captureConstructionFields(source, [...DEMAND_FIELDS, 'selectedFacilities'] as const)
   };
+}
+
+function captureCandidateOutput(
+  id: string,
+  source: GPUFacilityScenarioCandidateOutput | undefined
+): GPUFacilityScenarioCandidateOutput {
+  validateRequirement(
+    id,
+    typeof source === 'object' && source !== null,
+    'output.candidates must contain caller-owned ids, selectedFacilities and status for generated-demand'
+  );
+  const output = captureConstructionFields(source, ['ids', 'selectedFacilities', 'status']);
+  validateRequirement(
+    id,
+    typeof output.status === 'object' && output.status !== null,
+    'output.candidates.status must contain count, requiredCount, overflow and complete'
+  );
+  const status = captureWritableStatusFields(
+    id,
+    output.status,
+    CANDIDATE_STATUS_FIELDS,
+    'output.candidates.status'
+  );
+  return {...output, status};
 }
 
 function validateNamedViews(id: string, shapes: readonly NamedViewShape[]): NamedViews {
   const views: NamedViews = {};
   for (const [name, view, format, length] of shapes) {
-    validateSinglePackedView(view, [format], {id, contributor: 'GPUFacilityScenarioEvaluation'}, name);
-    validateViewLength(id, name, view, length);
-    views[name] = view;
+    views[name] = validateNamedView(id, name, view, format, length);
   }
   return views;
+}
+
+function validateNamedView<Format extends 'float32' | 'uint32'>(
+  id: string,
+  name: string,
+  view: GraphDataView | undefined,
+  format: Format,
+  length: number
+): GraphDataView<Format> {
+  // The shared validator diagnoses missing values at runtime. Its input type assumes a view.
+  const packedView = view as GraphDataView;
+  validateSinglePackedView<Format>(packedView, [format], {id, contributor: CONTRIBUTOR}, name);
+  validateViewLength(id, name, packedView, length);
+  return packedView;
 }

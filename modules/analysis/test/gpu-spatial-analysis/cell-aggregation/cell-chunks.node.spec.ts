@@ -541,7 +541,7 @@ it('aligned extra-count bindings are checked before any aggregation declaration'
 it('a pyramid checks late output bindings before level slots and missing columns are declared', () => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
-  const rows = createRows(graph);
+  const rows = createRows(graph, [1, 1, 1]);
   const first = createTable(graph);
   const {
     fixedPointSum: _sums,
@@ -550,13 +550,15 @@ it('a pyramid checks late output bindings before level slots and missing columns
     sum: _sumValues,
     ...withoutIntermediateColumns
   } = first;
-  const last = createTable(graph);
-  const backing = createTransientView(graph, 'oversized-late-count-backing', 'uint32', 33_554_433);
-  last.status.count = graph.createDataView(backing.buffer, {
-    format: 'uint32',
-    length: 33_554_432,
-    byteOffset: 4
+  const capacity = 128;
+  const last = createTable(graph, capacity);
+  const backing = createTransientView(graph, 'oversized-late-cells', 'uint32x2', capacity + 1);
+  last.cells = graph.createDataView(backing.buffer, {
+    format: 'uint32x2',
+    length: capacity,
+    byteOffset: 8
   });
+  Object.defineProperty(device.limits, 'maxStorageBufferBindingSize', {value: 1024});
   const pyramid = new GPUCellPyramid({
     ...rows,
     family: 'quadbin',
@@ -569,7 +571,7 @@ it('a pyramid checks late output bindings before level slots and missing columns
   expectUnchangedGraphOnFailure(
     graph,
     () => pyramid.getCommandNodes(graph),
-    /cell-pyramid input\/output field.*chunk.*limit/
+    /cell-pyramid input\/output field.*chunk.*1032.*limit 1024/
   );
   device.destroy();
 });
@@ -595,12 +597,13 @@ it('pyramid and rollup preflight global scratch and foreign later levels without
     output: {levels: [createTable(graph), createTable(other)]}
   });
   expectUnchangedGraphOnFailure(graph, () => foreign.getCommandNodes(graph), /target graph/);
-  const source = createTable(graph);
-  const backing = createTransientView(graph, 'oversized-rollup-overflow', 'uint32', 33_554_433);
-  source.status.overflow = graph.createDataView(backing.buffer, {
-    format: 'uint32',
-    length: 33_554_432,
-    byteOffset: 4
+  const capacity = 128;
+  const source = createTable(graph, capacity);
+  const backing = createTransientView(graph, 'oversized-rollup-cells', 'uint32x2', capacity + 1);
+  source.cells = graph.createDataView(backing.buffer, {
+    format: 'uint32x2',
+    length: capacity,
+    byteOffset: 8
   });
   const rollup = new GPUCellRollup({
     family: 'quadbin',
@@ -609,10 +612,11 @@ it('pyramid and rollup preflight global scratch and foreign later levels without
     source,
     output: createTable(graph)
   });
+  Object.defineProperty(device.limits, 'maxStorageBufferBindingSize', {value: 1024});
   expectUnchangedGraphOnFailure(
     graph,
     () => rollup.getCommandNodes(graph),
-    /input\/output field.*chunk.*limit/
+    /cell-rollup input\/output field.*chunk.*1032.*limit 1024/
   );
   device.destroy();
 });

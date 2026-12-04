@@ -66,7 +66,8 @@ export type GPUDepthOdometryMatches = {
     count: GPUStatusScalar;
     requiredCount?: GPUStatusScalar;
     overflow?: GPUStatusScalar;
-  } & GPUCompletenessStatusPort & GPUCandidateStatusPort;
+  } & GPUCompletenessStatusPort &
+    GPUCandidateStatusPort;
 };
 
 export type GPUDepthOdometryPose = {
@@ -160,9 +161,18 @@ export class GPUDepthOdometry implements GPUCommandNodeProducer {
 }
 
 const MATCH_STATUS_FIELDS = [
-  'count', 'requiredCount', 'overflow', 'complete', 'candidateOverflow'
+  'count',
+  'requiredCount',
+  'overflow',
+  'complete',
+  'candidateOverflow'
 ] as const;
-const OUTPUT_STATUS_FIELDS = ['complete', 'invalidCount', 'inputIncomplete', 'approximation'] as const;
+const OUTPUT_STATUS_FIELDS = [
+  'complete',
+  'invalidCount',
+  'inputIncomplete',
+  'approximation'
+] as const;
 
 function checkDepthOdometryView<Format extends 'float32' | 'uint32'>(
   id: string,
@@ -179,7 +189,9 @@ function checkDepthOdometryView<Format extends 'float32' | 'uint32'>(
 function captureDepthOdometryFrame(id: string, name: string, frame: GPUDepthOdometryFrame) {
   validateRequirement(id, Boolean(frame), `${name} must supply grid, coordinates and depth`);
   const {grid, coordinates, depth} = captureConstructionFields(frame, [
-    'grid', 'coordinates', 'depth'
+    'grid',
+    'coordinates',
+    'depth'
   ]);
   validateRequirement(id, Boolean(grid), `${name}.grid must supply width and height`);
   const {width, height} = captureConstructionFields(grid, ['width', 'height']);
@@ -195,9 +207,14 @@ function captureDepthOdometryFrame(id: string, name: string, frame: GPUDepthOdom
   );
   checkDepthOdometryView(id, `${name}.coordinates`, coordinates, 'float32', pointCount * 2);
   validateRequirement(id, Boolean(depth), `${name}.depth must be a float32 buffer band`);
-  const {format, storage, validity, scale, offset, noDataValue} = captureConstructionFields(
-    depth, ['format', 'storage', 'validity', 'scale', 'offset', 'noDataValue']
-  );
+  const {format, storage, validity, scale, offset, noDataValue} = captureConstructionFields(depth, [
+    'format',
+    'storage',
+    'validity',
+    'scale',
+    'offset',
+    'noDataValue'
+  ]);
   validateRequirement(
     id,
     format === 'float32' && storage?.kind === 'buffer',
@@ -214,7 +231,11 @@ function captureDepthOdometryFrame(id: string, name: string, frame: GPUDepthOdom
     `${name}.depth.noDataValue must be undefined and missing depth must use validity`
   );
   const values = checkDepthOdometryView(
-    id, `${name}.depth.storage.values`, storage.values, 'float32', width * height
+    id,
+    `${name}.depth.storage.values`,
+    storage.values,
+    'float32',
+    width * height
   );
   if (validity !== undefined) {
     checkDepthOdometryView(id, `${name}.depth.validity`, validity, 'uint32', width * height);
@@ -225,32 +246,68 @@ function captureDepthOdometryFrame(id: string, name: string, frame: GPUDepthOdom
 function captureDepthOdometryPose(id: string, name: string, pose: GPUDepthOdometryPose) {
   validateRequirement(id, Boolean(pose), `${name} must supply transform and validity`);
   const {transform, validity} = captureConstructionFields(pose, ['transform', 'validity']);
-  checkDepthOdometryView(id, `${name}.transform`, transform, 'float32', DEPTH_ODOMETRY_TRANSFORM_LENGTH);
+  checkDepthOdometryView(
+    id,
+    `${name}.transform`,
+    transform,
+    'float32',
+    DEPTH_ODOMETRY_TRANSFORM_LENGTH
+  );
   checkDepthOdometryView(id, `${name}.validity`, validity, 'uint32', 1);
   return {transform, validity};
 }
 
 function resolveDepthOdometryProps(props: GPUDepthOdometryProps) {
   const {
-    id = DEPTH_ODOMETRY_ID, first, second, matches, parameters, previousPose, knownPose, spatialContext, output
+    id = DEPTH_ODOMETRY_ID,
+    first,
+    second,
+    matches,
+    parameters,
+    previousPose,
+    knownPose,
+    spatialContext,
+    output
   } = captureConstructionFields(props, [
-    'id', 'first', 'second', 'matches', 'parameters', 'previousPose', 'knownPose', 'spatialContext', 'output'
+    'id',
+    'first',
+    'second',
+    'matches',
+    'parameters',
+    'previousPose',
+    'knownPose',
+    'spatialContext',
+    'output'
   ]);
   const context = resolveGPUSpatialContext(`${id} spatialContext`, spatialContext, {
-    coordinateSpaces: ['planar'], metrics: ['native']
+    coordinateSpaces: ['planar'],
+    metrics: ['native']
   });
   validateRequirement(
-    id, !context.frame && !context.datum,
+    id,
+    !context.frame && !context.datum,
     'spatialContext must describe a local camera with no projected frame or datum'
   );
   const firstFrame = captureDepthOdometryFrame(id, 'first', first);
   const secondFrame = captureDepthOdometryFrame(id, 'second', second);
-  validateRequirement(id, Boolean(matches), 'matches must supply leftRows, rightRows and status.count');
-  const {leftRows, rightRows, status: matchStatus} = captureConstructionFields(matches, [
-    'leftRows', 'rightRows', 'status'
-  ]);
+  validateRequirement(
+    id,
+    Boolean(matches),
+    'matches must supply leftRows, rightRows and status.count'
+  );
+  const {
+    leftRows,
+    rightRows,
+    status: matchStatus
+  } = captureConstructionFields(matches, ['leftRows', 'rightRows', 'status']);
   const matchCapacity = leftRows?.length ?? 0;
-  validateCapacity(id, 'matches.leftRows length', matchCapacity, 1, MAXIMUM_DEPTH_ODOMETRY_MATCH_COUNT);
+  validateCapacity(
+    id,
+    'matches.leftRows length',
+    matchCapacity,
+    1,
+    MAXIMUM_DEPTH_ODOMETRY_MATCH_COUNT
+  );
   checkDepthOdometryView(id, 'matches.leftRows', leftRows, 'uint32', matchCapacity);
   checkDepthOdometryView(id, 'matches.rightRows', rightRows, 'uint32', matchCapacity);
   validateRequirement(id, Boolean(matchStatus), 'matches.status must supply count');
@@ -258,21 +315,30 @@ function resolveDepthOdometryProps(props: GPUDepthOdometryProps) {
   checkDepthOdometryView(id, 'matches.status.count', matchEvidence.count, 'uint32', 1);
   for (const field of MATCH_STATUS_FIELDS.slice(1)) {
     const view = matchEvidence[field];
-    if (view !== undefined) checkDepthOdometryView(id, `matches.status.${field}`, view, 'uint32', 1);
+    if (view !== undefined)
+      checkDepthOdometryView(id, `matches.status.${field}`, view, 'uint32', 1);
   }
   checkDepthOdometryView(id, 'parameters', parameters, 'float32', DEPTH_ODOMETRY_PARAMETER_COUNT);
-  const previous = previousPose === undefined
-    ? undefined
-    : captureDepthOdometryPose(id, 'previousPose', previousPose);
+  const previous =
+    previousPose === undefined
+      ? undefined
+      : captureDepthOdometryPose(id, 'previousPose', previousPose);
 
   validateRequirement(
-    id, Boolean(output), 'output must supply relativeTransform, validity, inlierCount, path and status'
+    id,
+    Boolean(output),
+    'output must supply relativeTransform, validity, inlierCount, path and status'
   );
   const {relativeTransform, validity, inlierCount, path, drift, status} = captureConstructionFields(
-    output, ['relativeTransform', 'validity', 'inlierCount', 'path', 'drift', 'status']
+    output,
+    ['relativeTransform', 'validity', 'inlierCount', 'path', 'drift', 'status']
   );
   checkDepthOdometryView(
-    id, 'output.relativeTransform', relativeTransform, 'float32', DEPTH_ODOMETRY_TRANSFORM_LENGTH
+    id,
+    'output.relativeTransform',
+    relativeTransform,
+    'float32',
+    DEPTH_ODOMETRY_TRANSFORM_LENGTH
   );
   checkDepthOdometryView(id, 'output.validity', validity, 'uint32', 1);
   checkDepthOdometryView(id, 'output.inlierCount', inlierCount, 'uint32', 1);
@@ -337,7 +403,10 @@ function resolveDepthOdometryProps(props: GPUDepthOdometryProps) {
     'output.relativeTransform': relativeTransform,
     'output.validity': validity,
     'output.inlierCount': inlierCount,
-    ...pathOutputs, ...driftOutputs, ...diagnosticOutputs, ...completeOutput
+    ...pathOutputs,
+    ...driftOutputs,
+    ...diagnosticOutputs,
+    ...completeOutput
   };
   validateGraphOutputsDisjointFromInputs(id, outputs, inputs);
   validateDisjointWritableViews(id, outputs, {separateDispatches: true});
@@ -350,7 +419,8 @@ function resolveDepthOdometryProps(props: GPUDepthOdometryProps) {
   const pathWrites = outputDrift ? pathOutputs : {...pathOutputs, ...completeOutput};
   validateDisjointWritableViews(id, pathWrites);
   validateWritableBuffersDisjointFromReadOnly(id, pathWrites, {
-    'output.relativeTransform': relativeTransform, 'output.validity': validity
+    'output.relativeTransform': relativeTransform,
+    'output.validity': validity
   });
   if (outputDrift) {
     const driftWrites = {...driftOutputs, ...completeOutput};
@@ -367,9 +437,27 @@ function resolveDepthOdometryProps(props: GPUDepthOdometryProps) {
   const estimatedCommandNodeCount = 8 + 3 * levelRows.length + Number(Boolean(outputDrift));
   validateCommandNodeBudget(id, estimatedCommandNodeCount);
   return {
-    id, first: firstFrame, second: secondFrame, leftRows, rightRows, matchEvidence, parameters,
-    previousPose: previous, knownPose, inputs, outputs, levelRows, estimatedCommandNodeCount,
-    output: {relativeTransform, validity, inlierCount, path: outputPath, drift: outputDrift, status: outputStatus}
+    id,
+    first: firstFrame,
+    second: secondFrame,
+    leftRows,
+    rightRows,
+    matchEvidence,
+    parameters,
+    previousPose: previous,
+    knownPose,
+    inputs,
+    outputs,
+    levelRows,
+    estimatedCommandNodeCount,
+    output: {
+      relativeTransform,
+      validity,
+      inlierCount,
+      path: outputPath,
+      drift: outputDrift,
+      status: outputStatus
+    }
   };
 }
 

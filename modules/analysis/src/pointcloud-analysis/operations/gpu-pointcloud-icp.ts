@@ -91,8 +91,9 @@ const POINT_CLOUD_ICP_MAXIMUM_TRIMMED_SOURCE_COUNT = 0x1000000;
 // Generalized ICP also publishes an exact float32 history count.
 const POINT_CLOUD_ICP_MAXIMUM_GENERALIZED_SOURCE_COUNT = 0x1000000;
 // Reserve the maximum 63-word prefix of a 256-byte-aligned covariance binding.
-const POINT_CLOUD_ICP_MAXIMUM_GENERALIZED_TARGET_COUNT =
-  Math.floor((0x100000000 - 63) / GENERALIZED_ICP_COVARIANCE_WORDS);
+const POINT_CLOUD_ICP_MAXIMUM_GENERALIZED_TARGET_COUNT = Math.floor(
+  (0x100000000 - 63) / GENERALIZED_ICP_COVARIANCE_WORDS
+);
 
 /** Six scalar settings followed by the local column-major 4x4 initial transform. */
 export const GPU_POINT_CLOUD_ICP_PARAMETER_LENGTH = 22;
@@ -400,7 +401,7 @@ type GPUPointCloudICPSnapshot = Readonly<
 
 /**
  * Bounded GPU iterative closest point registration with point-to-point, point-to-plane and
- * generalized metrics and Euclidean correspondence rejection.
+ * covariance-weighted generalized metrics and Euclidean distance rejection.
  * Per-frame: input contents and parameters (maximumDistance, robust scale, convergence tolerances
  * and initialTransform). Compile-time: maximumIterations, metric, robust
  * method, targetGrid, overlapRatio, globalAlignment, origin and view shapes.

@@ -41,17 +41,20 @@ import {
 } from './network-topology-conflation-test-utils';
 
 const PATH_STATE = NETWORK_CONFLATION_PATH_STATE;
-const FEATURE_COLUMNS = ['matched', 'length', 'fraction', 'interval', 'deviation', 'validity', 'attribute'];
+const FEATURE_COLUMNS = [
+  'matched',
+  'length',
+  'fraction',
+  'interval',
+  'deviation',
+  'validity',
+  'attribute'
+];
 
 function createFixture(
   device: Device,
   scene: TopologyScene,
-  {
-    topology = true,
-    maximumPathEdgeCount = 2,
-    maximumIterations = 64,
-    candidateCapacity = 32
-  } = {}
+  {topology = true, maximumPathEdgeCount = 2, maximumIterations = 64, candidateCapacity = 32} = {}
 ) {
   const graph = new GPUCommandGraph(device, {id: 'road-topology-test'});
   const buffers = new Map<string, Buffer>();
@@ -68,7 +71,11 @@ function createFixture(
     parameters: getGPULinearNetworkConflationParameterValues(scene.parameters)
   };
   const getBuffer = (name: string) => buffers.get(name)!;
-  const view = <Format extends TopologyTestFormat>(name: string, format: Format, length: number) => {
+  const view = <Format extends TopologyTestFormat>(
+    name: string,
+    format: Format,
+    length: number
+  ) => {
     const wordsPerRow = format === 'uint32x3' ? 3 : format === 'float32x2' ? 2 : 1;
     const data = inputWords[name];
     const buffer = data
@@ -89,9 +96,13 @@ function createFixture(
       maximumIterations,
       candidateCapacity
     });
-    graph.add(new GPULinearNetworkConflation(topology
-      ? props
-      : {...props, topology: undefined, output: {...props.output, paths: undefined}}));
+    graph.add(
+      new GPULinearNetworkConflation(
+        topology
+          ? props
+          : {...props, topology: undefined, output: {...props.output, paths: undefined}}
+      )
+    );
     const compiled = graph.compile();
     const read = (name: string, count?: number) =>
       count === 0 ? Promise.resolve([]) : readUint32(getBuffer(name), count);
@@ -110,8 +121,17 @@ function createFixture(
         const legacy = {matched, values, validity, complete, candidateOverflow};
         if (!topology) return {legacy, paths: undefined};
         const [
-          counts, states, rows, directions, [pathsComplete], [unresolved], [invalid],
-          [pathOverflow], [iterationCount], [iterationLimitReached], [converged]
+          counts,
+          states,
+          rows,
+          directions,
+          [pathsComplete],
+          [unresolved],
+          [invalid],
+          [pathOverflow],
+          [iterationCount],
+          [iterationLimitReached],
+          [converged]
         ] = await Promise.all([
           read('path-edge-count', targetCount),
           read('path-state', targetCount),
@@ -126,13 +146,23 @@ function createFixture(
           read('path-converged')
         ]);
         const rowSlices = (words: number[]) =>
-          counts.map((_, index) => words.slice(index * maximumPathEdgeCount, (index + 1) * maximumPathEdgeCount));
+          counts.map((_, index) =>
+            words.slice(index * maximumPathEdgeCount, (index + 1) * maximumPathEdgeCount)
+          );
         return {
           legacy,
           paths: {
-            counts, states, rows: rowSlices(rows), directions: rowSlices(directions),
-            complete: pathsComplete, unresolved, invalid, candidateOverflow: pathOverflow,
-            iterationCount, iterationLimitReached, converged
+            counts,
+            states,
+            rows: rowSlices(rows),
+            directions: rowSlices(directions),
+            complete: pathsComplete,
+            unresolved,
+            invalid,
+            candidateOverflow: pathOverflow,
+            iterationCount,
+            iterationLimitReached,
+            converged
           }
         };
       },
@@ -162,8 +192,18 @@ it.each([
   {name: 'parallel one-way roads', scene: PARALLEL, expected: [[0], [1]], legacyRows: [0, 1]},
   {name: 'a two-edge road', scene: SPLIT, expected: [[1, 0]], legacyRows: [NO_MATCH]},
   {name: 'overlapping envelopes', scene: OVERLAPPING, expected: [[0]], legacyRows: [0]},
-  {name: 'an independent closed road', scene: CLOSED_TARGET, expected: [[], [1]], legacyRows: [0, 1]},
-  {name: 'coverage beside a long anchor', scene: COVERAGE_SCALE, expected: [[1], [2]], legacyRows: [1, 2]}
+  {
+    name: 'an independent closed road',
+    scene: CLOSED_TARGET,
+    expected: [[], [1]],
+    legacyRows: [0, 1]
+  },
+  {
+    name: 'coverage beside a long anchor',
+    scene: COVERAGE_SCALE,
+    expected: [[1], [2]],
+    legacyRows: [1, 2]
+  }
 ])('matches the exhaustive assignment for $name', async ({scene, expected, legacyRows}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
@@ -175,7 +215,7 @@ it.each([
     const pad = (words: number[]) => [...words, ...Array(2 - words.length).fill(NO_MATCH)];
     expect(paths).toMatchObject({
       counts: oracle.map(path => path.rows.length),
-      states: expected.map(rows => rows.length > 0 ? PATH_STATE.resolved : PATH_STATE.unmatched),
+      states: expected.map(rows => (rows.length > 0 ? PATH_STATE.resolved : PATH_STATE.unmatched)),
       rows: oracle.map(path => pad(path.rows)),
       directions: oracle.map(path => pad(path.directions)),
       complete: 1,
@@ -188,7 +228,7 @@ it.each([
     expect(paths?.iterationCount).toBeGreaterThan(0);
     expect(legacy).toMatchObject({
       matched: legacyRows,
-      values: legacyRows.map(row => row === NO_MATCH ? NO_MATCH : 100 + row),
+      values: legacyRows.map(row => (row === NO_MATCH ? NO_MATCH : 100 + row)),
       validity: legacyRows.map(row => Number(row !== NO_MATCH)),
       complete: 1,
       candidateOverflow: 0
@@ -198,10 +238,9 @@ it.each([
       // Corridor coverage is in planar units and the independent oracle sums in float64.
       expect(Number.isFinite(lengths[row])).toBe(true);
       // The closed target has a preserved, unique legacy owner despite having no legal path.
-      const publishedLength = scene === CLOSED_TARGET && row === 0 ? 10 :
-        path.rows.length === 1 ? path.coverage : 0;
-      expect(Math.abs(lengths[row] - publishedLength))
-        .toBeLessThan(2e-5);
+      const publishedLength =
+        scene === CLOSED_TARGET && row === 0 ? 10 : path.rows.length === 1 ? path.coverage : 0;
+      expect(Math.abs(lengths[row] - publishedLength)).toBeLessThan(2e-5);
     }
   } finally {
     fixture.destroy();
@@ -209,9 +248,27 @@ it.each([
 });
 
 it.each([
-  {name: 'opposite arms within one buffer', scene: MIXED_ORIENTATIONS, row: 0, attribute: 100, length: 21},
-  {name: 'same-sign pieces in reverse order', scene: REVERSED_PIECES, row: 1, attribute: 101, length: 7},
-  {name: 'backtracking within one source segment', scene: REVERSED_PROJECTIONS, row: 1, attribute: 101, length: 7}
+  {
+    name: 'opposite arms within one buffer',
+    scene: MIXED_ORIENTATIONS,
+    row: 0,
+    attribute: 100,
+    length: 21
+  },
+  {
+    name: 'same-sign pieces in reverse order',
+    scene: REVERSED_PIECES,
+    row: 1,
+    attribute: 101,
+    length: 7
+  },
+  {
+    name: 'backtracking within one source segment',
+    scene: REVERSED_PROJECTIONS,
+    row: 1,
+    attribute: 101,
+    length: 7
+  }
 ])('matches the traversable corridor for $name', async ({scene, row, attribute, length}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
@@ -221,8 +278,12 @@ it.each([
     expect(reference[0]).toMatchObject({rows: [row], directions: [0], coverage: length});
     const result = await fixture.run();
     expect(result.paths).toMatchObject({
-      counts: [1], states: [PATH_STATE.resolved], rows: [[row, NO_MATCH]],
-      directions: [[0, NO_MATCH]], complete: 1, unresolved: 0
+      counts: [1],
+      states: [PATH_STATE.resolved],
+      rows: [[row, NO_MATCH]],
+      directions: [[0, NO_MATCH]],
+      complete: 1,
+      unresolved: 0
     });
     expect(result.legacy).toMatchObject({matched: [row], values: [attribute], complete: 1});
     const [coverage] = await fixture.readLengths();
@@ -234,9 +295,23 @@ it.each([
 });
 
 it.each([
-  {name: 'opposite traversals of a single centre road', scene: LOOP_WITHOUT_CYCLE, rows: [], directions: []},
-  {name: 'a genuine cycle with a reverse-digitized edge', scene: LOOP_WITH_CYCLE, rows: [0, 1, 2, 3], directions: [0, 1, 0, 0]}
-])('requires distinct source edges for a target loop with $name', async ({scene, rows, directions}) => {
+  {
+    name: 'opposite traversals of a single centre road',
+    scene: LOOP_WITHOUT_CYCLE,
+    rows: [],
+    directions: []
+  },
+  {
+    name: 'a genuine cycle with a reverse-digitized edge',
+    scene: LOOP_WITH_CYCLE,
+    rows: [0, 1, 2, 3],
+    directions: [0, 1, 0, 0]
+  }
+])('requires distinct source edges for a target loop with $name', async ({
+  scene,
+  rows,
+  directions
+}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = createFixture(device, scene, {maximumPathEdgeCount: 4});
@@ -264,22 +339,46 @@ it('replays changed one-way permissions and clears every retained slot when topo
   requireTestDevice(device);
   const fixture = createFixture(device, PARALLEL);
   try {
-    expect((await fixture.run()).paths?.rows).toEqual([[0, NO_MATCH], [1, NO_MATCH]]);
-    const changed = {...PARALLEL, sourceEdges: [[10, 11, 2], [21, 20, 2]] as const};
+    expect((await fixture.run()).paths?.rows).toEqual([
+      [0, NO_MATCH],
+      [1, NO_MATCH]
+    ]);
+    const changed = {
+      ...PARALLEL,
+      sourceEdges: [
+        [10, 11, 2],
+        [21, 20, 2]
+      ] as const
+    };
     fixture.writeSourceEdges(changed.sourceEdges);
     const reference = matchRoadsExhaustively(changed, 2)!;
     expect(reference.map(path => path.rows)).toEqual([[1], [0]]);
     const replay = await fixture.run();
-    expect(replay.paths?.rows).toEqual([[1, NO_MATCH], [0, NO_MATCH]]);
-    expect(replay.paths?.directions).toEqual([[1, NO_MATCH], [0, NO_MATCH]]);
+    expect(replay.paths?.rows).toEqual([
+      [1, NO_MATCH],
+      [0, NO_MATCH]
+    ]);
+    expect(replay.paths?.directions).toEqual([
+      [1, NO_MATCH],
+      [0, NO_MATCH]
+    ]);
     expect(replay.legacy.values).toEqual([101, 100]);
 
-    fixture.writeSourceEdges([[10, 11, 2], [NO_MATCH, 20, 4]]);
+    fixture.writeSourceEdges([
+      [10, 11, 2],
+      [NO_MATCH, 20, 4]
+    ]);
     const invalid = await fixture.run();
     expect(invalid.paths).toMatchObject({
       counts: [0, 0],
-      rows: [[NO_MATCH, NO_MATCH], [NO_MATCH, NO_MATCH]],
-      directions: [[NO_MATCH, NO_MATCH], [NO_MATCH, NO_MATCH]],
+      rows: [
+        [NO_MATCH, NO_MATCH],
+        [NO_MATCH, NO_MATCH]
+      ],
+      directions: [
+        [NO_MATCH, NO_MATCH],
+        [NO_MATCH, NO_MATCH]
+      ],
       states: [PATH_STATE.unresolved, PATH_STATE.unresolved],
       complete: 0,
       invalid: 1,
@@ -301,12 +400,23 @@ it('clears previously written second-edge row and direction words on invalid rep
   const fixture = createFixture(device, SPLIT);
   try {
     expect((await fixture.run()).paths).toMatchObject({
-      counts: [2], rows: [[1, 0]], directions: [[0, 1]], states: [PATH_STATE.resolved]
+      counts: [2],
+      rows: [[1, 0]],
+      directions: [[0, 1]],
+      states: [PATH_STATE.resolved]
     });
-    fixture.writeSourceEdges([[NO_MATCH, 2, 1], [1, 2, 2], [4, 5, 2]]);
+    fixture.writeSourceEdges([
+      [NO_MATCH, 2, 1],
+      [1, 2, 2],
+      [4, 5, 2]
+    ]);
     expect((await fixture.run()).paths).toMatchObject({
-      counts: [0], rows: [[NO_MATCH, NO_MATCH]], directions: [[NO_MATCH, NO_MATCH]],
-      states: [PATH_STATE.unresolved], invalid: 1, complete: 0
+      counts: [0],
+      rows: [[NO_MATCH, NO_MATCH]],
+      directions: [[NO_MATCH, NO_MATCH]],
+      states: [PATH_STATE.unresolved],
+      invalid: 1,
+      complete: 0
     });
   } finally {
     fixture.destroy();
@@ -321,14 +431,22 @@ it('preserves a fully observed legacy road when the candidate prefix drops a lat
     const refined = createFixture(device, DISCONNECTED, {candidateCapacity: 1});
     try {
       expect((await legacy.run()).legacy).toMatchObject({
-        matched: [0, NO_MATCH], values: [100, NO_MATCH], candidateOverflow: 1, complete: 0
+        matched: [0, NO_MATCH],
+        values: [100, NO_MATCH],
+        candidateOverflow: 1,
+        complete: 0
       });
       const result = await refined.run();
       expect(result.legacy).toMatchObject({
-        matched: [0, NO_MATCH], values: [100, NO_MATCH], candidateOverflow: 1, complete: 0
+        matched: [0, NO_MATCH],
+        values: [100, NO_MATCH],
+        candidateOverflow: 1,
+        complete: 0
       });
       expect(result.paths).toMatchObject({
-        counts: [0, 0], states: [PATH_STATE.unresolved, PATH_STATE.unresolved], complete: 0
+        counts: [0, 0],
+        states: [PATH_STATE.unresolved, PATH_STATE.unresolved],
+        complete: 0
       });
       expect(await refined.readFeatureBits(0)).toEqual(await legacy.readFeatureBits(0));
     } finally {
@@ -353,7 +471,11 @@ it('publishes a provisional incumbent on budget exhaustion and preserves unique 
     const noBudget = await zero.run();
     expect(provisional.paths).toMatchObject({
       counts: [1, 1, 1],
-      rows: [[1, NO_MATCH], [2, NO_MATCH], [3, NO_MATCH]],
+      rows: [
+        [1, NO_MATCH],
+        [2, NO_MATCH],
+        [3, NO_MATCH]
+      ],
       states: [PATH_STATE.unresolved, PATH_STATE.unresolved, PATH_STATE.unresolved],
       complete: 0,
       unresolved: 3,
@@ -414,15 +536,26 @@ it('distinguishes path capacity, geometric candidate loss and an exhaustive part
     const candidateLoss = await limitedCandidates.run();
     expect(candidateLoss.legacy).toMatchObject({candidateOverflow: 1, complete: 0});
     expect(candidateLoss.paths).toMatchObject({
-      counts: [0, 0, 0], unresolved: 3, complete: 0, candidateOverflow: 0, iterationLimitReached: 0
+      counts: [0, 0, 0],
+      unresolved: 3,
+      complete: 0,
+      candidateOverflow: 0,
+      iterationLimitReached: 0
     });
     expect(matchRoadsExhaustively(brokenFork, 2).map(path => path.rows)).toEqual([[1], [2], []]);
     const partialResult = await partial.run();
     expect(partialResult.paths).toMatchObject({
       counts: [1, 1, 0],
       states: [PATH_STATE.resolved, PATH_STATE.resolved, PATH_STATE.unmatched],
-      rows: [[1, NO_MATCH], [2, NO_MATCH], [NO_MATCH, NO_MATCH]],
-      unresolved: 0, complete: 1, converged: 1, iterationLimitReached: 0
+      rows: [
+        [1, NO_MATCH],
+        [2, NO_MATCH],
+        [NO_MATCH, NO_MATCH]
+      ],
+      unresolved: 0,
+      complete: 1,
+      converged: 1,
+      iterationLimitReached: 0
     });
     expect(partialResult.legacy.matched).toEqual([1, 2, 3]);
   } finally {
@@ -440,9 +573,17 @@ it('distinguishes path enumeration work exhaustion from storage loss', async () 
   const layered: TopologyScene = {
     source: Array.from({length: 32}, (_, index) => {
       const station = Math.floor(index / 8);
-      return [[station, 0], [station + 1, 0]] as const;
+      return [
+        [station, 0],
+        [station + 1, 0]
+      ] as const;
     }),
-    target: [[[0, 0], [4, 0]]],
+    target: [
+      [
+        [0, 0],
+        [4, 0]
+      ]
+    ],
     sourceEdges: Array.from({length: 32}, (_, index) => {
       const station = Math.floor(index / 8);
       return [station, station + 1, 1] as const;
@@ -454,8 +595,13 @@ it('distinguishes path enumeration work exhaustion from storage loss', async () 
   const fixture = createFixture(device, layered, {maximumPathEdgeCount: 4});
   try {
     expect((await fixture.run()).paths).toMatchObject({
-      states: [PATH_STATE.unresolved], counts: [0], candidateOverflow: 0,
-      iterationLimitReached: 1, iterationCount: 0, converged: 0, complete: 0
+      states: [PATH_STATE.unresolved],
+      counts: [0],
+      candidateOverflow: 0,
+      iterationLimitReached: 1,
+      iterationCount: 0,
+      converged: 0,
+      complete: 0
     });
   } finally {
     fixture.destroy();
@@ -466,9 +612,23 @@ it('retains a provisional route when a different orientation summary exceeds its
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const denseEvidence: TopologyScene = {
-    source: [Array.from({length: 258}, (_, index) => [index, 0] as const), [[0, 0], [1, 0]]],
-    target: [[[0, 0], [257, 0]]],
-    sourceEdges: [[1, 2, 1], [3, 4, 1]],
+    source: [
+      Array.from({length: 258}, (_, index) => [index, 0] as const),
+      [
+        [0, 0],
+        [1, 0]
+      ]
+    ],
+    target: [
+      [
+        [0, 0],
+        [257, 0]
+      ]
+    ],
+    sourceEdges: [
+      [1, 2, 1],
+      [3, 4, 1]
+    ],
     targetEdges: [[31, 32, 1]],
     parameters: {bufferDistance: 0},
     corridors: [[]]
@@ -476,9 +636,14 @@ it('retains a provisional route when a different orientation summary exceeds its
   const fixture = createFixture(device, denseEvidence, {candidateCapacity: 512});
   try {
     expect((await fixture.run()).paths).toMatchObject({
-      states: [PATH_STATE.unresolved], counts: [1], rows: [[1, NO_MATCH]],
-      directions: [[0, NO_MATCH]], candidateOverflow: 0,
-      iterationLimitReached: 1, converged: 0, complete: 0
+      states: [PATH_STATE.unresolved],
+      counts: [1],
+      rows: [[1, NO_MATCH]],
+      directions: [[0, NO_MATCH]],
+      candidateOverflow: 0,
+      iterationLimitReached: 1,
+      converged: 0,
+      complete: 0
     });
   } finally {
     fixture.destroy();
@@ -489,22 +654,40 @@ it('writes complete unmatched and empty results without a candidate pipeline', a
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const noSource: TopologyScene = {
-    ...SPLIT, source: [], sourceEdges: [], corridors: [[]]
+    ...SPLIT,
+    source: [],
+    sourceEdges: [],
+    corridors: [[]]
   };
   const noTarget: TopologyScene = {
-    ...SPLIT, target: [], targetEdges: [], corridors: []
+    ...SPLIT,
+    target: [],
+    targetEdges: [],
+    corridors: []
   };
   const unmatched = createFixture(device, noSource, {maximumIterations: 0});
   try {
     expect((await unmatched.run()).paths).toMatchObject({
-      counts: [0], states: [PATH_STATE.unmatched], rows: [[NO_MATCH, NO_MATCH]],
-      complete: 1, converged: 1, unresolved: 0, iterationCount: 0, iterationLimitReached: 0
+      counts: [0],
+      states: [PATH_STATE.unmatched],
+      rows: [[NO_MATCH, NO_MATCH]],
+      complete: 1,
+      converged: 1,
+      unresolved: 0,
+      iterationCount: 0,
+      iterationLimitReached: 0
     });
     const empty = createFixture(device, noTarget, {maximumIterations: 0});
     try {
       expect((await empty.run()).paths).toMatchObject({
-        counts: [], states: [], rows: [],
-        complete: 1, converged: 1, unresolved: 0, iterationCount: 0, iterationLimitReached: 0
+        counts: [],
+        states: [],
+        rows: [],
+        complete: 1,
+        converged: 1,
+        unresolved: 0,
+        iterationCount: 0,
+        iterationLimitReached: 0
       });
     } finally {
       empty.destroy();

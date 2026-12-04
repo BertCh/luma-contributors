@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {HORN_MATRIX_WGSL, HORN_ROTATION_WGSL} from '../../../analysis-core/kernels/horn-rotation-wgsl';
+import {
+  HORN_MATRIX_WGSL,
+  HORN_ROTATION_WGSL
+} from '../../../analysis-core/kernels/horn-rotation-wgsl';
 import {getSymmetricEigenWGSL} from '../../../analysis-core/kernels/symmetric-eigen-wgsl';
 import {
   GET_NAN_WGSL,
@@ -22,7 +25,9 @@ import {
 // Translation ceiling for the composed path and the known pose. It keeps drift norms finite.
 const MAXIMUM_PATH_TRANSLATION = 1e12;
 
-const FINITE_VECTOR = IS_FINITE_VALUE_WGSL + /* wgsl */ `
+const FINITE_VECTOR =
+  IS_FINITE_VALUE_WGSL +
+  /* wgsl */ `
 fn finiteVector(value: vec3f) -> bool {
   return isFiniteValue(value.x) && isFiniteValue(value.y) && isFiniteValue(value.z);
 }
@@ -39,7 +44,9 @@ struct MatchMoment {
 
 // Storage uses flat words without the padding of a WGSL storage struct.
 export function getDepthOdometryMomentReadSource(binding: string): string {
-  return MOMENT + /* wgsl */ `
+  return (
+    MOMENT +
+    /* wgsl */ `
 fn readMoment(row: u32) -> MatchMoment {
   let base = ${binding}Offset + row * ${DEPTH_ODOMETRY_MOMENT_LENGTH}u;
   return MatchMoment(
@@ -53,7 +60,8 @@ fn readMoment(row: u32) -> MatchMoment {
     )
   );
 }
-`;
+`
+  );
 }
 
 export const DEPTH_ODOMETRY_MOMENT_WRITE = /* wgsl */ `
@@ -180,9 +188,11 @@ fn ${name}(pose: CameraPose, usable: bool) {
 }
 
 export function getDepthOdometryLeafDeclarations(hasFit: boolean): string {
-  return MOMENT + DEPTH_ODOMETRY_MOMENT_WRITE + (hasFit
-    ? POSE + FINITE_VECTOR + getPoseReadSource('readFit', 'fit')
-    : '');
+  return (
+    MOMENT +
+    DEPTH_ODOMETRY_MOMENT_WRITE +
+    (hasFit ? POSE + FINITE_VECTOR + getPoseReadSource('readFit', 'fit') : '')
+  );
 }
 
 export function getDepthOdometryLeafBody(hasFit: boolean): string {
@@ -193,7 +203,9 @@ let secondBase = secondLiftedOffset + 4u * index;
 if (firstLifted[firstBase + 3u] == 1.0 && secondLifted[secondBase + 3u] == 1.0) {
   let firstPoint = vec3f(firstLifted[firstBase], firstLifted[firstBase + 1u], firstLifted[firstBase + 2u]);
   let secondPoint = vec3f(secondLifted[secondBase], secondLifted[secondBase + 1u], secondLifted[secondBase + 2u]);
-  ${hasFit ? /* wgsl */ `
+  ${
+    hasFit
+      ? /* wgsl */ `
   var accepted = false;
   let radius = parameters[parametersOffset + 8u];
   if (fit[fitOffset + 12u] == 1.0 && isFiniteValue(radius) &&
@@ -202,7 +214,9 @@ if (firstLifted[firstBase + 3u] == 1.0 && secondLifted[secondBase + 3u] == 1.0) 
     let residual = pose.rotation * firstPoint + pose.translation - secondPoint;
     accepted = dot(residual, residual) <= radius * radius;
   }
-  ` : 'let accepted = true;'}
+  `
+      : 'let accepted = true;'
+  }
   if (accepted) {
     moment.count = 1.0;
     moment.firstMean = firstPoint;
@@ -261,8 +275,14 @@ fn hasVolume(covariance: mat3x3f) -> bool {
 `;
 
 export const DEPTH_ODOMETRY_FIT_DECLARATIONS =
-  FINITE_VECTOR + GET_NAN_WGSL + POSE + RIGID_POSE + FULL_RANK + getSymmetricEigenWGSL(4) +
-  getDepthOdometryMomentReadSource('momentInput') + getPoseWriteSource('writeFit', 'fit');
+  FINITE_VECTOR +
+  GET_NAN_WGSL +
+  POSE +
+  RIGID_POSE +
+  FULL_RANK +
+  getSymmetricEigenWGSL(4) +
+  getDepthOdometryMomentReadSource('momentInput') +
+  getPoseWriteSource('writeFit', 'fit');
 
 export const DEPTH_ODOMETRY_FIT_BODY = /* wgsl */ `
 let moment = readMoment(0u);
@@ -284,8 +304,13 @@ fit[fitOffset + 12u] = 1.0;
 `;
 
 export const DEPTH_ODOMETRY_RELATIVE_DECLARATIONS =
-  FINITE_VECTOR + GET_NAN_WGSL + POSE + FULL_RANK + getDepthOdometryMomentReadSource('momentInput') +
-  getPoseReadSource('readFit', 'fit') + getPoseWriteSource('writeRelative', 'relativeTransform');
+  FINITE_VECTOR +
+  GET_NAN_WGSL +
+  POSE +
+  FULL_RANK +
+  getDepthOdometryMomentReadSource('momentInput') +
+  getPoseReadSource('readFit', 'fit') +
+  getPoseWriteSource('writeRelative', 'relativeTransform');
 
 export const DEPTH_ODOMETRY_RELATIVE_BODY = /* wgsl */ `
 let moment = readMoment(0u);
@@ -299,9 +324,16 @@ inlierCount[inlierCountOffset] = select(0u, u32(moment.count), usable);
 `;
 
 export function getDepthOdometryPathDeclarations(hasPrevious: boolean): string {
-  return FINITE_VECTOR + GET_NAN_WGSL + POSE + RIGID_POSE + PROJECT_ROTATION +
-    getPoseReadSource('readRelative', 'relativeTransform') + getPoseWriteSource('writePath', 'pathTransform') +
-    (hasPrevious ? getPoseReadSource('readPrevious', 'previousTransform') : '');
+  return (
+    FINITE_VECTOR +
+    GET_NAN_WGSL +
+    POSE +
+    RIGID_POSE +
+    PROJECT_ROTATION +
+    getPoseReadSource('readRelative', 'relativeTransform') +
+    getPoseWriteSource('writePath', 'pathTransform') +
+    (hasPrevious ? getPoseReadSource('readPrevious', 'previousTransform') : '')
+  );
 }
 
 export function getDepthOdometryPathBody(hasPrevious: boolean, hasDrift: boolean): string {
@@ -310,7 +342,9 @@ var usable = relativeValidity[relativeValidityOffset] != 0u;
 var result: CameraPose;
 if (usable) {
   let relative = readRelative();
-  ${hasPrevious ? /* wgsl */ `
+  ${
+    hasPrevious
+      ? /* wgsl */ `
   usable = previousValidity[previousValidityOffset] != 0u;
   if (usable) {
     let previous = readPrevious();
@@ -323,7 +357,9 @@ if (usable) {
       );
     }
   }
-  ` : 'result = relative;'}
+  `
+      : 'result = relative;'
+  }
   if (usable) {
     result.rotation = projectRotation(result.rotation);
     usable = isRigid(result);
@@ -336,8 +372,14 @@ ${hasDrift ? '' : 'complete[completeOffset] = u32(usable);'}
 }
 
 export const DEPTH_ODOMETRY_DRIFT_DECLARATIONS =
-  FINITE_VECTOR + GET_NAN_WGSL + POSE + RIGID_POSE + PROJECT_ROTATION + GUARDED_ATAN2_WGSL +
-  getPoseReadSource('readPath', 'pathTransform') + getPoseReadSource('readKnown', 'knownTransform');
+  FINITE_VECTOR +
+  GET_NAN_WGSL +
+  POSE +
+  RIGID_POSE +
+  PROJECT_ROTATION +
+  GUARDED_ATAN2_WGSL +
+  getPoseReadSource('readPath', 'pathTransform') +
+  getPoseReadSource('readKnown', 'knownTransform');
 
 export const DEPTH_ODOMETRY_DRIFT_BODY = /* wgsl */ `
 var usable = pathValidity[pathValidityOffset] != 0u;

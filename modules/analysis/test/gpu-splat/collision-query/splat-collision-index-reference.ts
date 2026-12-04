@@ -46,7 +46,10 @@ export function referenceIndexedCollision(
         continue;
       }
       const [first, second, third] = scene.radii;
-      const score = getPairScore(query, {...scene, radii: [first * sigma, second * sigma, third * sigma]});
+      const score = getPairScore(query, {
+        ...scene,
+        radii: [first * sigma, second * sigma, third * sigma]
+      });
       // Match the documented underflow tie policy while comparing the unshifted scores.
       const rankedScore = score < MINIMUM_NORMAL_FLOAT32 ? 0 : score;
       if (rankedScore < best) {

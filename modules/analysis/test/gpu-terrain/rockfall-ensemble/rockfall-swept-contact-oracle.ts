@@ -43,7 +43,11 @@ function closestPoint(center: ContactVector, triangle: Triangle): ContactVector 
     return addScaled(addScaled(first, firstEdge, firstWeight), otherEdge, otherWeight);
   }
   let closest = first;
-  for (const [edgeStart, edgeEnd] of [[first, second], [second, third], [third, first]] as const) {
+  for (const [edgeStart, edgeEnd] of [
+    [first, second],
+    [second, third],
+    [third, first]
+  ] as const) {
     const edge = subtract(edgeEnd, edgeStart);
     const parameter = dot(subtract(center, edgeStart), edge) / dot(edge, edge);
     const point = addScaled(edgeStart, edge, Math.max(0, Math.min(1, parameter)));
@@ -91,7 +95,8 @@ export function findRockfallContact(
       const diagonal = origin + width + 1;
       for (const middle of [origin + 1, origin + width]) {
         const indices = [origin, middle, diagonal] as const;
-        if (indices.some(index => mask?.[index] === 0 || !Number.isFinite(heights[index]))) continue;
+        if (indices.some(index => mask?.[index] === 0 || !Number.isFinite(heights[index])))
+          continue;
         const triangle = [vertex(origin), vertex(middle), vertex(diagonal)] as const;
         const distanceAt = (fraction: number) => {
           const center = centerAt(fraction);
@@ -109,9 +114,8 @@ export function findRockfallContact(
           }
           // Include the closed right endpoint explicitly for an isolated touch there.
           const interiorMinimum = (lower + upper) / 2;
-          const minimum = distanceAt(endFraction) <= distanceAt(interiorMinimum)
-            ? endFraction
-            : interiorMinimum;
+          const minimum =
+            distanceAt(endFraction) <= distanceAt(interiorMinimum) ? endFraction : interiorMinimum;
           const minimumDistance = distanceAt(minimum);
           if (minimumDistance > radiusSquared + 1e-13) continue;
           fraction = minimum;

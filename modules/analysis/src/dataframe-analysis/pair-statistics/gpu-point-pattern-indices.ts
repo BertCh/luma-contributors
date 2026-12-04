@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  GPUReduction,
   createTransientView,
   validatePackedUint32View,
   type GPUCommandGraph,
@@ -11,9 +12,13 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {POINT_NEIGHBOR_RING_BOUND_WGSL} from '../../analysis-core/kernels/point-neighbor-ring-bound-wgsl';
-import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  createWGSLKernelNode,
+  getWGSLKernelBinding
+} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {ERFC_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {QUADRAT_INDEX_WGSL} from './quadrat-index-wgsl';
 import {
@@ -60,6 +65,8 @@ import {
 
 const OPERATION = 'GPUPointPatternIndices';
 
+/** Keep the established small-df shader and addition order for grids up to this size. */
+const MAXIMUM_SERIAL_QUADRAT_COUNT = 101;
 /** The legacy lower-tail series and upper-tail continued fraction retain their exact budgets. */
 const GAMMA_MAXIMUM_ITERATIONS = 500;
 /** Large-degree-of-freedom lower-tail series uses the centered gamma prefactor. */
@@ -147,7 +154,7 @@ function getChiSquarePValueWGSL(quadratCount: number): string {
   // The small-df kernel still carries a Wilson-Hilferty branch for more than 100 degrees of
   // freedom. It cannot run: that kernel is compiled only for at most 101 quadrats, so the degrees
   // of freedom are at most 100. It stays so that the shader text of that kernel does not change.
-  const useStableGamma = quadratCount > 101;
+  const useStableGamma = quadratCount > MAXIMUM_SERIAL_QUADRAT_COUNT;
   return /* wgsl */ `
 fn getLogGamma(value: f32) -> f32 {
   var x = value;
@@ -360,9 +367,10 @@ export type GPUPointPatternIndicesProps = {
  *   the maximum edge to the last one). With `m` quadrats and counts `c_q` (sum `n`): `mean = n / m`,
  *   sample `variance = sum (c_q - mean)^2 / (m - 1)`, `varianceToMeanRatio = variance / mean`
  *   (above 1 clustered), `chiSquare = (m - 1) * varianceToMeanRatio`, `degreesOfFreedom = m - 1`.
- *   Undefined values are NaN. The summary is one serial fixed-order loop over the counts, so it is
- *   bitwise reproducible. `pValue` is the chi-square p-value with `m - 1` degrees of freedom for
- *   the per-frame `analyticAlternative`: `'two-sided'` (default) is `min(1, 2 min(P(X <= x), P(X >= x)))`,
+ *   Undefined values are NaN. Grids of at most 101 quadrats retain the original serial addition
+ *   order. Larger grids sum quadrat terms in a fixed-order tree. The chi-square `pValue` uses
+ *   `m - 1` degrees of freedom and the per-frame `analyticAlternative`.
+ *   `'two-sided'` (default) is `min(1, 2 min(P(X <= x), P(X >= x)))`,
  *   `'greater'` the upper tail (clustered, spatstat `quadrat.test` alternative `"clustered"`),
  *   `'lesser'` the lower tail (regular). It uses the regularized incomplete gamma function at
  *   every degree of freedom (series or Lentz continued fraction in float32; above 101 quadrats
@@ -535,11 +543,11 @@ export class GPUPointPatternIndices implements GPUCommandNodeProducer {
         );
       }
     }
-    validateGraphOutputsDisjointFromInputs(
-      id,
-      output,
-      {positions: props.positions, parameters: props.parameters, mask: props.mask}
-    );
+    validateGraphOutputsDisjointFromInputs(id, output, {
+      positions: props.positions,
+      parameters: props.parameters,
+      mask: props.mask
+    });
     validateDisjointWritableViews(
       id,
       {
@@ -678,24 +686,33 @@ ${getStudyWindowWGSL(getStudyWindowWGSLOptions(studyWindow))}`
     let lastRow = i32(lattice.rows) - 1;
     var bestSquared = MAXIMUM_SQUARED_DISTANCE;
     var bestId = 0xffffffffu;
-    let ringCount = ${this.legacyIndex
-      ? 'max(lattice.columns, lattice.rows)'
-      : 'u32(max(max(queryColumn, lastColumn - queryColumn), max(queryRow, lastRow - queryRow))) + 1u'};
-${this.legacyIndex ? `    // Absolute slack covering f32 rounding of the cell assignment (as in the kNN search).
+    let ringCount = ${
+      this.legacyIndex
+        ? 'max(lattice.columns, lattice.rows)'
+        : 'u32(max(max(queryColumn, lastColumn - queryColumn), max(queryRow, lastRow - queryRow))) + 1u'
+    };
+${
+  this.legacyIndex
+    ? `    // Absolute slack covering f32 rounding of the cell assignment (as in the kNN search).
     let slack = (lattice.cellWidth + lattice.cellHeight) * 0.0009765625 +
       (abs(lattice.minimumX) + abs(lattice.maximumX) + abs(lattice.minimumY) + abs(lattice.maximumY)) * 0.00000095367431640625;
-` : `    // On unusually large axes the initial squared-distance ceiling can prune cells even
+`
+    : `    // On unusually large axes the initial squared-distance ceiling can prune cells even
     // before finding a neighbor. Ordinary windows need the bound only after finding one.
     let canPruneAtDistanceCeiling =
       lattice.maximumX - lattice.minimumX > POINT_NEIGHBOR_MAXIMUM_CLEARANCE ||
       lattice.maximumY - lattice.minimumY > POINT_NEIGHBOR_MAXIMUM_CLEARANCE;
-`}    for (var ringIndex = 0u; ringIndex < ringCount; ringIndex++) {
+`
+}    for (var ringIndex = 0u; ringIndex < ringCount; ringIndex++) {
       let ring = i32(ringIndex);
       let firstColumn = max(queryColumn - ring, 0);
       let endColumn = min(queryColumn + ring, lastColumn);
       let firstRow = max(queryRow - ring, 0);
       let endRow = min(queryRow + ring, lastRow);
-${this.legacyIndex ? `      for (var cellRow = firstRow; cellRow <= endRow; cellRow++) {` : `      var firstSearchRow = firstRow;
+${
+  this.legacyIndex
+    ? `      for (var cellRow = firstRow; cellRow <= endRow; cellRow++) {`
+    : `      var firstSearchRow = firstRow;
       var lastSearchRow = endRow;
       var rowStep = 1;
       if (queryColumn - ring < 0 && queryColumn + ring > lastColumn) {
@@ -707,7 +724,8 @@ ${this.legacyIndex ? `      for (var cellRow = firstRow; cellRow <= endRow; cell
         lastSearchRow = select(upperRow, lowerRow, lowerRow <= lastRow);
         rowStep = 2 * ring;
       }
-      for (var cellRow = firstSearchRow; cellRow <= lastSearchRow; cellRow += rowStep) {`}
+      for (var cellRow = firstSearchRow; cellRow <= lastSearchRow; cellRow += rowStep) {`
+}
         let rowBase = u32(cellRow) * lattice.columns;
         // The top and bottom rows of the ring are full (one contiguous slot range, as cells are
         // row major); the others only hold its two end cells.
@@ -754,7 +772,9 @@ ${this.legacyIndex ? `      for (var cellRow = firstRow; cellRow <= endRow; cell
           cellColumn += step;
         }
       }
-${this.legacyIndex ? `      // Clearance of the visited box on each side; a side at the lattice edge has nothing beyond
+${
+  this.legacyIndex
+    ? `      // Clearance of the visited box on each side; a side at the lattice edge has nothing beyond
       // it. Every unvisited point is at least that far away, so stop once the best is strictly
       // closer (ties at the best distance therefore always resolve to the lowest ID).
       var clearance = 3.0e38;
@@ -782,7 +802,8 @@ ${this.legacyIndex ? `      // Clearance of the visited box on each side; a side
       if (bestId != 0xffffffffu && bestSquared < safeClearance * safeClearance) {
         break;
       }
-` : `      // When all cells qualify, visit every ring through the furthest cell, including the
+`
+    : `      // When all cells qualify, visit every ring through the furthest cell, including the
       // single-cell case. A strict bound keeps equal-distance rows eligible for the ID tie-break.
       if ((bestId != 0xffffffffu || canPruneAtDistanceCeiling) && ringIndex + 1u < ringCount) {
         let columnClearance = getPointNeighborAxisClearance(
@@ -794,7 +815,8 @@ ${this.legacyIndex ? `      // Clearance of the visited box on each side; a side
           break;
         }
       }
-`}    }
+`
+}    }
     if (bestId != 0xffffffffu) {
       nearestDistance = sqrt(bestSquared);
       nearestId = bestId;
@@ -1055,6 +1077,18 @@ ${QUADRAT_INDEX_WGSL}`,
         : undefined;
       if (studyWindow && areaSamples && areaTotals) {
         const quadratSamples = props.quadratSamples ?? 16;
+        const activeQuadrats = createContributorTransientView(
+          graph,
+          `${id}-internal-active-quadrats`,
+          'uint32',
+          quadratCount
+        );
+        const areaExtent = createContributorTransientView(
+          graph,
+          `${id}-internal-quadrat-area-extent`,
+          'uint32',
+          2
+        );
         nodes.push(
           createWGSLKernelNode<Parameters>(graph, {
             id: `${id}-quadrat-area-samples`,
@@ -1062,7 +1096,8 @@ ${QUADRAT_INDEX_WGSL}`,
             variant: 'quadrat-area-samples',
             bindings: [
               getStudyWindowBinding(studyWindow),
-              {name: 'areaSamples', view: areaSamples, type: 'u32', access: 'read_write'}
+              {name: 'areaSamples', view: areaSamples, type: 'u32', access: 'read_write'},
+              {name: 'activeQuadrats', view: activeQuadrats, type: 'u32', access: 'read_write'}
             ],
             invocationCount: quadratCount,
             declarations: windowWGSL,
@@ -1075,29 +1110,46 @@ ${QUADRAT_INDEX_WGSL}`,
     let point = minimum + (cell + fraction) * size;
     if (isInsideStudyWindow(point)) { count++; }
   }
-  areaSamples[areaSamplesOffset + index] = count;`
+  areaSamples[areaSamplesOffset + index] = count;
+  activeQuadrats[activeQuadratsOffset + index] = u32(count > 0u);`
           }),
+          ...new GPUReduction({
+            id: `${id}-internal-quadrat-area-sample-sum`,
+            input: areaSamples,
+            output: graph.createDataView(areaTotals.buffer, {
+              format: 'uint32',
+              length: 1,
+              byteOffset: areaTotals.byteOffset
+            }),
+            operation: 'sum'
+          }).getCommandNodes(graph),
+          ...new GPUReduction({
+            id: `${id}-internal-active-quadrat-sum`,
+            input: activeQuadrats,
+            output: graph.createDataView(areaTotals.buffer, {
+              format: 'uint32',
+              length: 1,
+              byteOffset: areaTotals.byteOffset + Uint32Array.BYTES_PER_ELEMENT
+            }),
+            operation: 'sum'
+          }).getCommandNodes(graph),
+          ...new GPUReduction({
+            id: `${id}-internal-quadrat-area-extent-reduction`,
+            input: areaSamples,
+            output: areaExtent,
+            operation: 'extent'
+          }).getCommandNodes(graph),
           createWGSLKernelNode<Parameters>(graph, {
             id: `${id}-quadrat-area-totals`,
             operation: OPERATION,
             variant: 'quadrat-area-totals',
             bindings: [
-              {name: 'areaSamples', view: areaSamples, type: 'u32', access: 'read'},
+              {name: 'areaExtent', view: areaExtent, type: 'u32', access: 'read'},
               {name: 'areaTotals', view: areaTotals, type: 'u32', access: 'read_write'}
             ],
             invocationCount: 1,
-            body: `var total = 0u;
-  var count = 0u;
-  var equal = true;
-  for (var quadrat = 0u; quadrat < ${quadratCount}u; quadrat++) {
-    let samples = areaSamples[areaSamplesOffset + quadrat];
-    total += samples;
-    count += select(0u, 1u, samples > 0u);
-    equal = equal && samples == areaSamples[areaSamplesOffset];
-  }
-  areaTotals[areaTotalsOffset] = total;
-  areaTotals[areaTotalsOffset + 1u] = count;
-  areaTotals[areaTotalsOffset + 2u] = select(0u, 1u, equal);`
+            body: `areaTotals[areaTotalsOffset + 2u] =
+    u32(areaExtent[areaExtentOffset] == areaExtent[areaExtentOffset + 1u]);`
           })
         );
       }
@@ -1144,6 +1196,17 @@ ${QUADRAT_INDEX_WGSL}`,
         );
       }
       if (output.quadratStatistics) {
+        const moments =
+          quadratCount > MAXIMUM_SERIAL_QUADRAT_COUNT
+            ? createParallelQuadratMoments(graph, {
+                id,
+                counts,
+                cellOffsets: inputs.cellOffsets,
+                cellCount,
+                window: areaSamples && areaTotals ? {areaSamples, areaTotals} : undefined
+              })
+            : undefined;
+        if (moments) nodes.push(...moments.nodes);
         nodes.push(
           createWGSLKernelNode<Parameters>(graph, {
             id: `${id}-quadrat-statistics`,
@@ -1169,6 +1232,10 @@ ${QUADRAT_INDEX_WGSL}`,
                 : []),
               {name: 'parameters', view: parameters, type: 'f32', access: 'read'},
               {name: 'cellOffsets', view: inputs.cellOffsets, type: 'u32', access: 'read'},
+              ...(moments ? [getWGSLKernelBinding('squareSum', moments.squareSum)] : []),
+              ...(moments?.chiSquareSum
+                ? [getWGSLKernelBinding('chiSquareSum', moments.chiSquareSum)]
+                : []),
               {
                 name: 'quadratStatistics',
                 view: output.quadratStatistics,
@@ -1176,6 +1243,11 @@ ${QUADRAT_INDEX_WGSL}`,
                 access: 'read_write'
               }
             ],
+            // The branch above dispatches parallel sums for larger grids.
+            // The p-value uses bounded gamma series, continued fraction, polynomial and shift loops.
+            // Their bounds are GAMMA_MAXIMUM_ITERATIONS = 500, GAMMA_CENTERED_SERIES_MAXIMUM_ITERATIONS = 2048,
+            // GAMMA_CENTERED_LOG_MAXIMUM_ORDER = 20 and LOG_GAMMA_MAXIMUM_SHIFT_COUNT = 9.
+            // contract-allow: single-invocation Serial summation up to MAXIMUM_SERIAL_QUADRAT_COUNT = 101.
             invocationCount: 1,
             declarations: `${PAIR_STATISTICS_FLOAT_WGSL}
 ${ERFC_VALUE_WGSL}
@@ -1190,7 +1262,11 @@ const QUADRAT_COUNT: u32 = ${quadratCount}u;`,
   let equalAreas = areaTotals[areaTotalsOffset + 2u] != 0u;
   let n = f32(cellOffsets[cellOffsetsOffset + CELL_COUNT]);
   let mean = select(nan, n / m, m > 0.0);
-  var squares = 0.0;
+  ${
+    moments
+      ? `let squares = squareSum[squareSumOffset];
+  var chiSquare = chiSquareSum[chiSquareSumOffset];`
+      : `var squares = 0.0;
   var chiSquare = 0.0;
   for (var quadrat = 0u; quadrat < QUADRAT_COUNT; quadrat++) {
     let samples = areaSamples[areaSamplesOffset + quadrat];
@@ -1200,6 +1276,7 @@ const QUADRAT_COUNT: u32 = ${quadratCount}u;`,
       squares += centered * centered;
       chiSquare += centered * centered / expected;
     }
+  }`
   }
   let variance = select(nan, squares / (m - 1.0), m > 1.0);
   var ratio = select(nan, chiSquare / (m - 1.0), m > 1.0 && n > 0.0);
@@ -1222,11 +1299,15 @@ const QUADRAT_COUNT: u32 = ${quadratCount}u;`,
   let m = f32(QUADRAT_COUNT);
   let n = f32(cellOffsets[cellOffsetsOffset + CELL_COUNT]);
   let mean = n / m;
-  // One serial fixed-order loop: bitwise reproducible.
+  ${
+    moments
+      ? 'let squares = squareSum[squareSumOffset];'
+      : `// One serial fixed-order loop: bitwise reproducible.
   var squares = 0.0;
   for (var quadrat = 0u; quadrat < QUADRAT_COUNT; quadrat++) {
     let centered = f32(quadratCounts[quadratCountsOffset + quadrat]) - mean;
     squares += centered * centered;
+  }`
   }
   let hasVariance = QUADRAT_COUNT > 1u;
   let variance = select(nan, squares / (m - 1.0), hasVariance);
@@ -1308,4 +1389,84 @@ const QUADRAT_COUNT: u32 = ${quadratCount}u;`,
     }
     return nodes;
   }
+}
+
+/** Map one residual per quadrat and sum the terms with the pair-statistics reduction tree. */
+function createParallelQuadratMoments<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  props: {
+    id: string;
+    counts: GraphDataView<'uint32'>;
+    cellOffsets: GraphDataView<'uint32'>;
+    cellCount: number;
+    window?: {
+      areaSamples: GraphDataView<'uint32'>;
+      areaTotals: GraphDataView<'uint32'>;
+    };
+  }
+) {
+  const {id, counts, cellOffsets, cellCount, window} = props;
+  const quadratCount = counts.length;
+  const scratch = (name: string, length: number) =>
+    createContributorTransientView(graph, `${id}-internal-${name}`, 'float32', length);
+  const squareTerms = scratch('quadrat-square-terms', quadratCount);
+  const squareSum = scratch('quadrat-square-sum', 1);
+  const chiSquareTerms = window ? scratch('quadrat-chi-square-terms', quadratCount) : undefined;
+  const chiSquareSum = window ? scratch('quadrat-chi-square-sum', 1) : undefined;
+  const nodes = [
+    createWGSLKernelNode<Parameters>(graph, {
+      id: `${id}-quadrat-moment-terms`,
+      operation: OPERATION,
+      variant: 'quadrat-moment-terms',
+      invocationCount: quadratCount,
+      bindings: [
+        getWGSLKernelBinding('quadratCounts', counts),
+        getWGSLKernelBinding('cellOffsets', cellOffsets),
+        getWGSLKernelBinding('squareTerms', squareTerms, 'read_write'),
+        ...(window && chiSquareTerms
+          ? [
+              getWGSLKernelBinding('areaSamples', window.areaSamples),
+              getWGSLKernelBinding('areaTotals', window.areaTotals),
+              getWGSLKernelBinding('chiSquareTerms', chiSquareTerms, 'read_write')
+            ]
+          : [])
+      ],
+      body: `let n = f32(cellOffsets[cellOffsetsOffset + ${cellCount}u]);
+  ${
+    window
+      ? `let samples = areaSamples[areaSamplesOffset + index];
+  if (samples == 0u) {
+    squareTerms[squareTermsOffset + index] = 0.0;
+    chiSquareTerms[chiSquareTermsOffset + index] = 0.0;
+    return;
+  }
+  let m = f32(areaTotals[areaTotalsOffset + 1u]);
+  let total = f32(areaTotals[areaTotalsOffset]);
+  let equalAreas = areaTotals[areaTotalsOffset + 2u] != 0u;
+  let expected = select(n * f32(samples) / total, n / m, equalAreas);`
+      : `let expected = n / ${quadratCount}.0;`
+  }
+  let centered = f32(quadratCounts[quadratCountsOffset + index]) - expected;
+  let square = centered * centered;
+  squareTerms[squareTermsOffset + index] = square;
+  ${window ? 'chiSquareTerms[chiSquareTermsOffset + index] = square / expected;' : ''}`
+    }),
+    ...getPairStatisticsTotalSumNodes(graph, {
+      id: `${id}-internal-quadrat-squares`,
+      operation: OPERATION,
+      input: squareTerms,
+      output: squareSum
+    })
+  ];
+  if (chiSquareTerms && chiSquareSum) {
+    nodes.push(
+      ...getPairStatisticsTotalSumNodes(graph, {
+        id: `${id}-internal-quadrat-chi-squares`,
+        operation: OPERATION,
+        input: chiSquareTerms,
+        output: chiSquareSum
+      })
+    );
+  }
+  return {nodes, squareSum, chiSquareSum};
 }

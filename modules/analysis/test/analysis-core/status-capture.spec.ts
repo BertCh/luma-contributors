@@ -35,7 +35,8 @@ it('writes bounded group status into the original accessor and Proxy views', asy
     const spare = fixture.output('spare', 'uint32', 1);
     spare.buffer.write(Uint32Array.of(41));
     const readCount = vi.fn().mockReturnValueOnce(count.view).mockReturnValue(spare.view);
-    const readRequired = vi.fn()
+    const readRequired = vi
+      .fn()
       .mockReturnValueOnce(requiredCount.view)
       .mockReturnValue(spare.view);
     const status = new Proxy<{

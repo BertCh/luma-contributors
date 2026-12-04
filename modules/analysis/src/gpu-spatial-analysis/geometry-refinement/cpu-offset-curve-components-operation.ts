@@ -393,7 +393,10 @@ export function computeOffsetCurveComponentsOnCPU(
   };
   let consumed = 0;
   let iterationLimitReached = 0;
-  const maximumIterations = Math.min(options.maximumIterations ?? fragments.length, fragments.length);
+  const maximumIterations = Math.min(
+    options.maximumIterations ?? fragments.length,
+    fragments.length
+  );
   for (
     let componentRound = 0;
     componentRound < fragments.length && consumed < maximumIterations;

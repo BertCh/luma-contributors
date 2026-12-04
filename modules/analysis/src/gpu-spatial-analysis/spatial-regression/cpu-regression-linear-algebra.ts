@@ -146,11 +146,13 @@ export function fitCPURegressionWithQR(
   if (scales.some(scale => !(scale > 0) || !Number.isFinite(scale))) return undefined;
   const working = design.map(row => row.map((value, column) => value / scales[column]));
   const transformed = Array.from(response);
+  // Long Householder dot products can leave a rounding residual above a fixed pivot floor.
+  const rankTolerance = Math.max(64, rowCount) * Number.EPSILON;
   for (let column = 0; column < columnCount; column++) {
     const reflector = working.slice(column).map(row => row[column]);
     let norm = 0;
     for (const value of reflector) norm = Math.hypot(norm, value);
-    if (!(norm > 64 * Number.EPSILON)) return undefined;
+    if (!(norm > rankTolerance)) return undefined;
     reflector[0] += reflector[0] >= 0 ? norm : -norm;
     let reflectorNorm = 0;
     for (const value of reflector) reflectorNorm = Math.hypot(reflectorNorm, value);

@@ -51,7 +51,7 @@ function createGraphFixture(device: Device) {
   const buffers: Buffer[] = [];
   const guardWord = 0xa3a4a5a6;
   function column<Format extends ColumnFormat>(name: string, format: Format, length: number) {
-    const componentCount = length * getGPUVectorFormatInfo(format).byteLength / 4;
+    const componentCount = (length * getGPUVectorFormatInfo(format).byteLength) / 4;
     const buffer = createOutputBuffer(device, componentCount + 2);
     buffer.write(new Uint32Array(componentCount + 2).fill(guardWord));
     buffers.push(buffer);
@@ -69,7 +69,10 @@ function createGraphFixture(device: Device) {
       write(values: readonly number[]) {
         expect(values).toHaveLength(componentCount);
         if (values.length > 0) {
-          buffer.write(format.startsWith('uint32') ? Uint32Array.from(values) : Float32Array.from(values), 4);
+          buffer.write(
+            format.startsWith('uint32') ? Uint32Array.from(values) : Float32Array.from(values),
+            4
+          );
         }
       },
       readWords,
@@ -115,15 +118,22 @@ function addExistingStreetStatistics(fixture: ReturnType<typeof createGraphFixtu
   const circuity = column('existing-circuity', 'float32', 2);
   const validity = column('existing-validity', 'uint32', 2);
   const complete = column('existing-complete', 'uint32', 1);
-  graph.add(new GPUStreetStatistics({
-    streetOffsets: offsets.view,
-    segmentLengths: lengths.view,
-    segmentEndpointDistances: distances.view,
-    output: {
-      segmentCount: segmentCount.view, validCount: validCount.view, sum: sum.view, mean: mean.view,
-      circuity: circuity.view, validity: validity.view, status: {complete: complete.view}
-    }
-  }));
+  graph.add(
+    new GPUStreetStatistics({
+      streetOffsets: offsets.view,
+      segmentLengths: lengths.view,
+      segmentEndpointDistances: distances.view,
+      output: {
+        segmentCount: segmentCount.view,
+        validCount: validCount.view,
+        sum: sum.view,
+        mean: mean.view,
+        circuity: circuity.view,
+        validity: validity.view,
+        status: {complete: complete.view}
+      }
+    })
+  );
   return async () => {
     expect(await segmentCount.read()).toEqual([2, 1]);
     expect(await validCount.read()).toEqual([2, 1]);
@@ -205,23 +215,25 @@ async function checkStreetFrames(
       output: chainOutput
     });
     graph.add(simplification);
-    graph.add(new GPUStreetTurnAngles({
-      streets: chainOutput,
-      turnOffsets: turnOffsets.view,
-      turnPairs: turnPairs.view,
-      output: {
-        signedAngles: signedAngles.view,
-        validCount: validCount.view,
-        sum: sum.view,
-        mean: mean.view,
-        validity: validity.view,
-        status: {
-          complete: anglesComplete.view,
-          invalidCount: invalidTurns.view,
-          inputIncomplete: inputIncomplete.view
+    graph.add(
+      new GPUStreetTurnAngles({
+        streets: chainOutput,
+        turnOffsets: turnOffsets.view,
+        turnPairs: turnPairs.view,
+        output: {
+          signedAngles: signedAngles.view,
+          validCount: validCount.view,
+          sum: sum.view,
+          mean: mean.view,
+          validity: validity.view,
+          status: {
+            complete: anglesComplete.view,
+            invalidCount: invalidTurns.view,
+            inputIncomplete: inputIncomplete.view
+          }
         }
-      }
-    }));
+      })
+    );
     const checkExisting = withExistingStatistics ? addExistingStreetStatistics(fixture) : undefined;
 
     const compiled = graph.compile();
@@ -233,7 +245,9 @@ async function checkStreetFrames(
         edgeNodes.write(scene.edges.flatMap(([start, end]) => [start, end]));
         edgeIds.write(scene.edges.map(([, , edgeId]) => edgeId));
         weights.write(scene.edges.flatMap(([, , , forward, reverse]) => [forward, reverse]));
-        preservedNodes?.write(scene.positions.map((_, row) => Number(scene.preservedNodes?.includes(row))));
+        preservedNodes?.write(
+          scene.positions.map((_, row) => Number(scene.preservedNodes?.includes(row)))
+        );
         turnOffsets.write(offsets);
         turnPairs.write(pairs.flat());
         submitGraph(device, compiled, undefined);
@@ -250,24 +264,28 @@ async function checkStreetFrames(
           expect(actualInvalidEdges).toEqual([frame.expected.invalidEdges]);
         }
         expect(await chainsComplete.read()).toEqual([expected.status.complete]);
-        expect((await ids.read()).slice(0, chainCount)).toEqual(expected.chains.map(chain => chain.id));
+        expect((await ids.read()).slice(0, chainCount)).toEqual(
+          expected.chains.map(chain => chain.id)
+        );
         const actualNodes = (await chainNodes.read()).slice(0, chainCount * 2);
         const actualCosts = (await chainCosts.read()).slice(0, chainCount * 2);
         expect(actualNodes).toEqual(expected.chains.flatMap(chain => chain.nodes));
-        expectStreetNumbers(actualCosts, expected.chains.flatMap(chain => chain.costs));
+        expectStreetNumbers(
+          actualCosts,
+          expected.chains.flatMap(chain => chain.costs)
+        );
         expectStreetNumbers(
           (await endpointBearings.read()).slice(0, chainCount * 4),
           expected.chains.flatMap(chain => chain.bearings.flat())
         );
         const actualOffsets = (await chainOffsets.read()).slice(0, chainCount + 1);
         expect(actualOffsets).toEqual(expected.offsets);
-        if (frame.expected?.chainOffsets) expect(actualOffsets).toEqual(frame.expected.chainOffsets);
+        if (frame.expected?.chainOffsets)
+          expect(actualOffsets).toEqual(frame.expected.chainOffsets);
         const sourceCount = expected.offsets[chainCount];
         const expectedSources = expected.chains.flatMap(chain => chain.sources);
         const actualSourceIds = (await sourceEdgeIds.read()).slice(0, sourceCount);
-        expect(actualSourceIds).toEqual(
-          expectedSources.map(([edgeId]) => edgeId)
-        );
+        expect(actualSourceIds).toEqual(expectedSources.map(([edgeId]) => edgeId));
         const actualSourceRows = (await sourceEdgeRows.read()).slice(0, sourceCount);
         expect(actualSourceRows).toEqual(
           expectedSources.map(([, orientedRow]) => Math.floor(orientedRow / 2))
@@ -285,13 +303,16 @@ async function checkStreetFrames(
             expect(actualNodes.slice(2 * row, 2 * row + 2)).toEqual(competingRoutes.endpoints);
             const start = actualOffsets[row];
             // Compare the scalar shortcut with the same route using one rounding per source edge.
-            const orderedCost = actualSourceRows.slice(start, end).reduce(
-              (distance, sourceRow, position) =>
-                Math.fround(
-                  distance + originalCosts[2 * sourceRow + actualSourceDirections[start + position]]
-                ),
-              0
-            );
+            const orderedCost = actualSourceRows
+              .slice(start, end)
+              .reduce(
+                (distance, sourceRow, position) =>
+                  Math.fround(
+                    distance +
+                      originalCosts[2 * sourceRow + actualSourceDirections[start + position]]
+                  ),
+                0
+              );
             return {
               orderedCost,
               shortcutCost: actualCosts[2 * row],
@@ -311,8 +332,11 @@ async function checkStreetFrames(
         }
         if (expected.status.complete && nodeCount <= 25) {
           const contracted: StreetEdge[] = expected.chains.map((chain, row) => [
-            actualNodes[row * 2], actualNodes[row * 2 + 1], chain.id,
-            actualCosts[row * 2], actualCosts[row * 2 + 1]
+            actualNodes[row * 2],
+            actualNodes[row * 2 + 1],
+            chain.id,
+            actualCosts[row * 2],
+            actualCosts[row * 2 + 1]
           ]);
           const inputDistances = getStreetPathCosts(nodeCount, scene.edges);
           const outputDistances = getStreetPathCosts(nodeCount, contracted);
@@ -329,9 +353,17 @@ async function checkStreetFrames(
         if (frame.expected?.signedAngles) {
           expectStreetNumbers(actualAngles, frame.expected.signedAngles);
         }
-        expectStreetNumbers(await sum.read(), expectedTurns.groups.map(group => group.sum));
-        expectStreetNumbers(await mean.read(), expectedTurns.groups.map(group => group.mean));
-        expect(await validCount.read()).toEqual(expectedTurns.groups.map(group => group.validCount));
+        expectStreetNumbers(
+          await sum.read(),
+          expectedTurns.groups.map(group => group.sum)
+        );
+        expectStreetNumbers(
+          await mean.read(),
+          expectedTurns.groups.map(group => group.mean)
+        );
+        expect(await validCount.read()).toEqual(
+          expectedTurns.groups.map(group => group.validCount)
+        );
         expect(await validity.read()).toEqual(expectedTurns.groups.map(group => group.validity));
         expect(await anglesComplete.read()).toEqual([expectedTurns.status.complete]);
         expect(await invalidTurns.read()).toEqual([expectedTurns.status.invalidCount]);
@@ -351,7 +383,9 @@ it('contracts directed chains and cycles with endpoint turns beside the existing
   requireTestDevice(device);
   const initial = {scene: STREET_SCENE, pairs: TURN_PAIRS, offsets: TURN_OFFSETS};
   const changed: StreetScene = {
-    positions: STREET_SCENE.positions.map((position, row) => row === 1 ? [1, -1] as const : position),
+    positions: STREET_SCENE.positions.map((position, row) =>
+      row === 1 ? ([1, -1] as const) : position
+    ),
     edges: STREET_SCENE.edges.map((edge, row): StreetEdge => {
       if (row === 5) return [3, 99, 95, 7, 17];
       if (row === 14) return [18, 17, 104, NaN, Infinity];
@@ -359,19 +393,27 @@ it('contracts directed chains and cycles with endpoint turns beside the existing
     }),
     preservedNodes: []
   };
-  await checkStreetFrames(device, [
-    initial,
-    {...initial, scene: changed},
-    {...initial, offsets: [0, 4, 3, 8, 11]},
-    {
-      ...initial,
-      scene: {
-        ...STREET_SCENE,
-        positions: STREET_SCENE.positions.map(([east, north]) => [east + 5_000_000, north - 5_000_000])
-      },
-      pairs: TURN_PAIRS.map((pair, row) => row < 5 ? pair : [0, 2] as const)
-    }
-  ], STREET_SCENE.edges.length, true);
+  await checkStreetFrames(
+    device,
+    [
+      initial,
+      {...initial, scene: changed},
+      {...initial, offsets: [0, 4, 3, 8, 11]},
+      {
+        ...initial,
+        scene: {
+          ...STREET_SCENE,
+          positions: STREET_SCENE.positions.map(([east, north]) => [
+            east + 5_000_000,
+            north - 5_000_000
+          ])
+        },
+        pairs: TURN_PAIRS.map((pair, row) => (row < 5 ? pair : ([0, 2] as const)))
+      }
+    ],
+    STREET_SCENE.edges.length,
+    true
+  );
 });
 
 it('publishes a whole-chain prefix, zero-capacity status and empty results', async () => {
@@ -380,7 +422,11 @@ it('publishes a whole-chain prefix, zero-capacity status and empty results', asy
   const partial = {scene: STREET_SCENE, pairs: [[0, 2]], offsets: [0, 1]} as const;
   await checkStreetFrames(device, [partial], 2);
   await checkStreetFrames(device, [partial], 0);
-  await checkStreetFrames(device, [{scene: {edges: [], positions: []}, pairs: [], offsets: [0, 0]}], 0);
+  await checkStreetFrames(
+    device,
+    [{scene: {edges: [], positions: []}, pairs: [], offsets: [0, 0]}],
+    0
+  );
 });
 
 it('retains the original costs and winning provenance when scalar shortcuts change the f32 route', async () => {
@@ -390,28 +436,35 @@ it('retains the original costs and winning provenance when scalar shortcuts chan
   const directCost = 1.6000001430511475;
   const directId = 200;
   const chainIds = Array.from({length: chainEdgeCount}, (_, row) => 100 + row);
-  const chainEdges = chainIds.map((id, row): StreetEdge =>
-    row % 2 === 0 ? [row, row + 1, id, 0.1, Infinity] : [row + 1, row, id, Infinity, 0.1]
+  const chainEdges = chainIds.map(
+    (id, row): StreetEdge =>
+      row % 2 === 0 ? [row, row + 1, id, 0.1, Infinity] : [row + 1, row, id, Infinity, 0.1]
   );
-  await checkStreetFrames(device, [{
-    scene: {
-      positions: Array.from({length: chainEdgeCount + 1}, (_, row) => [row, 0] as const),
-      edges: [...chainEdges, [0, chainEdgeCount, directId, directCost, Infinity]],
-      preservedNodes: [0, chainEdgeCount]
-    },
-    pairs: [],
-    offsets: [0, 0],
-    expected: {
-      chainOffsets: [0, chainEdgeCount, chainEdgeCount + 1],
-      competingRoutes: {
-        endpoints: [0, chainEdgeCount],
-        orderedCosts: [1.600000262260437, directCost],
-        shortcutCosts: [1.600000023841858, directCost],
-        orderedWinner: [directId],
-        shortcutWinner: chainIds
+  await checkStreetFrames(
+    device,
+    [
+      {
+        scene: {
+          positions: Array.from({length: chainEdgeCount + 1}, (_, row) => [row, 0] as const),
+          edges: [...chainEdges, [0, chainEdgeCount, directId, directCost, Infinity]],
+          preservedNodes: [0, chainEdgeCount]
+        },
+        pairs: [],
+        offsets: [0, 0],
+        expected: {
+          chainOffsets: [0, chainEdgeCount, chainEdgeCount + 1],
+          competingRoutes: {
+            endpoints: [0, chainEdgeCount],
+            orderedCosts: [1.600000262260437, directCost],
+            shortcutCosts: [1.600000023841858, directCost],
+            orderedWinner: [directId],
+            shortcutWinner: chainIds
+          }
+        }
       }
-    }
-  }], 2);
+    ],
+    2
+  );
 });
 
 it('carries the provenance prefix into a second scan block on a fixed 257-edge street', async () => {
@@ -422,31 +475,82 @@ it('carries the provenance prefix into a second scan block on a fixed 257-edge s
     edges: Array.from({length: 257}, (_, row) => [row, row + 1, 500 - row, 1, 2] as const),
     preservedNodes: [128]
   };
-  await checkStreetFrames(device, [{
-    scene,
-    pairs: [],
-    offsets: [0, 0],
-    expected: {chainOffsets: [0, 128, 257], sourceRows: Array.from({length: 257}, (_, row) => row)}
-  }], 2);
+  await checkStreetFrames(
+    device,
+    [
+      {
+        scene,
+        pairs: [],
+        offsets: [0, 0],
+        expected: {
+          chainOffsets: [0, 128, 257],
+          sourceRows: Array.from({length: 257}, (_, row) => row)
+        }
+      }
+    ],
+    2
+  );
 });
 
 it('preserves the signed branch of near-reversals from the uploaded terminal displacements', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  const edges: StreetEdge[] = [[0, 1, 1, 1, 1], [1, 2, 2, 1, 1]];
+  const edges: StreetEdge[] = [
+    [0, 1, 1, 1, 1],
+    [1, 2, 2, 1, 1]
+  ];
   const nearReversal = (positions: StreetScene['positions'], angle: number): TurnFrame => ({
     scene: {positions, edges, preservedNodes: [1]},
     pairs: [[0, 2]],
     offsets: [0, 1],
     expected: {signedAngles: [angle]}
   });
-  await checkStreetFrames(device, [
-    nearReversal([[-8192, -8191], [0, 0], [-8193, -8192]], -Math.PI),
-    nearReversal([[-1, 0], [0, 0], [-1, -(2 ** -40)]], -Math.PI),
-    nearReversal([[-1, 0], [0, 0], [-1, 2 ** -40]], Math.PI),
-    nearReversal([[-1, 0], [0, 0], [-1, 0]], Math.PI),
-    nearReversal([[1, 0], [1 + 2 ** -25, 0], [2, 0]], NaN)
-  ], 2);
+  await checkStreetFrames(
+    device,
+    [
+      nearReversal(
+        [
+          [-8192, -8191],
+          [0, 0],
+          [-8193, -8192]
+        ],
+        -Math.PI
+      ),
+      nearReversal(
+        [
+          [-1, 0],
+          [0, 0],
+          [-1, -(2 ** -40)]
+        ],
+        -Math.PI
+      ),
+      nearReversal(
+        [
+          [-1, 0],
+          [0, 0],
+          [-1, 2 ** -40]
+        ],
+        Math.PI
+      ),
+      nearReversal(
+        [
+          [-1, 0],
+          [0, 0],
+          [-1, 0]
+        ],
+        Math.PI
+      ),
+      nearReversal(
+        [
+          [1, 0],
+          [1 + 2 ** -25, 0],
+          [2, 0]
+        ],
+        NaN
+      )
+    ],
+    2
+  );
 });
 
 it('reports a link below the coordinate floor before producing a flush-dependent bearing', async () => {
@@ -455,17 +559,33 @@ it('reports a link below the coordinate floor before producing a flush-dependent
   const minimumNormal = 2 ** -126;
   const frame: TurnFrame = {
     scene: {
-      positions: [[2 * minimumNormal, minimumNormal], [3 * minimumNormal, 1.5 * minimumNormal]],
+      positions: [
+        [2 * minimumNormal, minimumNormal],
+        [3 * minimumNormal, 1.5 * minimumNormal]
+      ],
       edges: [[0, 1, 1, 1, 1]]
     },
     pairs: [[0, 1]],
     offsets: [0, 1],
     expected: {invalidEdges: 1, chainOffsets: [0], signedAngles: [NaN]}
   };
-  await checkStreetFrames(device, [
-    frame,
-    {...frame, scene: {...frame.scene, positions: [[0, 0], [1, 2 ** -149]]}}
-  ], 1);
+  await checkStreetFrames(
+    device,
+    [
+      frame,
+      {
+        ...frame,
+        scene: {
+          ...frame.scene,
+          positions: [
+            [0, 0],
+            [1, 2 ** -149]
+          ]
+        }
+      }
+    ],
+    1
+  );
 });
 
 it('keeps a turn usable when only the upstream completeness certificate changes on replay', async () => {
@@ -492,31 +612,36 @@ it('keeps a turn usable when only the upstream completeness certificate changes 
     const complete = column('complete', 'uint32', 1);
     const inputIncomplete = column('input-incomplete', 'uint32', 1);
     const invalidCount = column('invalid-count', 'uint32', 1);
-    graph.add(new GPUStreetTurnAngles({
-      streets: {
-        chainNodes: input('chain-nodes', 'uint32x2', 1, [0, 0]).view,
-        chainCosts: input('chain-costs', 'float32x2', 1, [1, 1]).view,
-        endpointBearings: input('endpoint-bearings', 'float32x4', 1, [1, 0, 0, -1]).view,
-        status: {
-          count: input('chain-count', 'uint32', 1, [1]).view,
-          requiredCount: input('required-count', 'uint32', 1, [1]).view,
-          overflow: input('chain-overflow', 'uint32', 1, [0]).view,
-          invalidCount: input('invalid-edges', 'uint32', 1, [0]).view,
-          complete: upstreamComplete.view
+    graph.add(
+      new GPUStreetTurnAngles({
+        streets: {
+          chainNodes: input('chain-nodes', 'uint32x2', 1, [0, 0]).view,
+          chainCosts: input('chain-costs', 'float32x2', 1, [1, 1]).view,
+          endpointBearings: input('endpoint-bearings', 'float32x4', 1, [1, 0, 0, -1]).view,
+          status: {
+            count: input('chain-count', 'uint32', 1, [1]).view,
+            requiredCount: input('required-count', 'uint32', 1, [1]).view,
+            overflow: input('chain-overflow', 'uint32', 1, [0]).view,
+            invalidCount: input('invalid-edges', 'uint32', 1, [0]).view,
+            complete: upstreamComplete.view
+          }
+        },
+        turnPairs: input('turn-pairs', 'uint32x2', 1, [0, 0]).view,
+        turnOffsets: input('turn-offsets', 'uint32', 2, [0, 1]).view,
+        output: {
+          signedAngles: signedAngles.view,
+          sum: sum.view,
+          mean: mean.view,
+          validity: validity.view,
+          validCount: validCount.view,
+          status: {
+            complete: complete.view,
+            inputIncomplete: inputIncomplete.view,
+            invalidCount: invalidCount.view
+          }
         }
-      },
-      turnPairs: input('turn-pairs', 'uint32x2', 1, [0, 0]).view,
-      turnOffsets: input('turn-offsets', 'uint32', 2, [0, 1]).view,
-      output: {
-        signedAngles: signedAngles.view, sum: sum.view, mean: mean.view, validity: validity.view,
-        validCount: validCount.view,
-        status: {
-          complete: complete.view,
-          inputIncomplete: inputIncomplete.view,
-          invalidCount: invalidCount.view
-        }
-      }
-    }));
+      })
+    );
     const compiled = graph.compile();
     try {
       for (const certificate of [1, 0]) {

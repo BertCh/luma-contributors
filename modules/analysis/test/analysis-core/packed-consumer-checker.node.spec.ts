@@ -20,6 +20,7 @@ import {afterEach, describe, expect, it} from 'vitest';
 import {assertPackedFileList} from '../../../../scripts/packed-file-inventory.mjs';
 import {
   createPackedConsumerContractFixture,
+  PACKED_CONSUMER_FIXTURE_DEPENDENCIES,
   PACKED_TRANSITION_DIAGNOSTICS_FIXTURE
 } from '../utils/packed-consumer-fixture';
 
@@ -80,7 +81,7 @@ function createFixture(): string {
       dependencies: {
         'fixture-dependency': '1.0.0',
         ...Object.fromEntries(
-          ['@luma.gl/core', '@luma.gl/graph'].map(name => [
+          PACKED_CONSUMER_FIXTURE_DEPENDENCIES.map(name => [
             name,
             JSON.parse(readFileSync(join(ROOT, 'node_modules', name, 'package.json'), 'utf8'))
               .version
@@ -140,7 +141,7 @@ function createFixture(): string {
     files[`node_modules/${name}/index.cjs`] = 'module.exports = 1;';
   }
   for (const [path, text] of Object.entries(files)) writeFixtureFile(directory, path, text);
-  for (const name of ['@luma.gl/core', '@luma.gl/graph']) {
+  for (const name of PACKED_CONSUMER_FIXTURE_DEPENDENCIES) {
     mkdirSync(dirname(join(directory, 'node_modules', name)), {recursive: true});
     symlinkSync(join(ROOT, 'node_modules', name), join(directory, 'node_modules', name), 'dir');
   }
@@ -188,6 +189,7 @@ type FixtureManifest = {
   exports: Record<string, {types: string; import: string; require: string}>;
   dependencies: Record<string, string>;
   peerDependencies: Record<string, string>;
+  peerDependenciesMeta?: Record<string, {optional: boolean}>;
 };
 
 function editManifest(directory: string, edit: (manifest: FixtureManifest) => void): void {
@@ -600,6 +602,10 @@ describe('packed consumer checker', () => {
   });
   it('packs offline, links only declared dependencies and peers, and checks both native formats', () => {
     const directory = createFixture();
+    editManifest(directory, manifest => {
+      manifest.peerDependencies['optional-fixture-peer'] = '^1.0.0';
+      manifest.peerDependenciesMeta = {'optional-fixture-peer': {optional: true}};
+    });
     const result = runChecker(directory);
     expect(result.exitCode, result.output).toBe(0);
     expect(result.output).toContain('verified 13 packed entry points');
@@ -762,7 +768,7 @@ describe('packed consumer checker', () => {
     expect(result.output).toContain('unsupported export');
   });
 
-  it('requires every declared peer to be installed in the dependency directory', () => {
+  it('requires every non-optional peer to be installed in the dependency directory', () => {
     const directory = createFixture();
     rmSync(join(directory, 'node_modules/fixture-peer'), {recursive: true});
     const result = runChecker(directory);

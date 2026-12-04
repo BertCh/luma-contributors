@@ -33,7 +33,12 @@ import type {GPUBufferSurfaceProps} from '../../polygon-buffer/gpu-buffer-surfac
 
 const OPERATION = 'GPUBufferSurfaceWithMembership';
 const STATUS_FIELDS = [
-  'count', 'requiredCount', 'overflow', 'candidateOverflow', 'uncertainCount', 'complete'
+  'count',
+  'requiredCount',
+  'overflow',
+  'candidateOverflow',
+  'uncertainCount',
+  'complete'
 ] as const;
 
 // Keep one lookahead pair below the predicate join's signed-addressable range.
@@ -42,22 +47,36 @@ const MAXIMUM_MEMBERSHIP_CAPACITY = 0x7ffffffd;
 export function captureBufferMembership(id: string, input: GPUPolygonOverlayMembership) {
   const path = 'output.membership';
   validateRequirement(id, Boolean(input), `${path} is required`);
-  const {leftRows, rightRows, status: statusInput} = captureConstructionFields(input, [
-    'leftRows', 'rightRows', 'status'
-  ]);
+  const {
+    leftRows,
+    rightRows,
+    status: statusInput
+  } = captureConstructionFields(input, ['leftRows', 'rightRows', 'status']);
   validateRequirement(id, Boolean(statusInput), `${path}.status is required`);
   const status = captureWritableStatusFields(id, statusInput, STATUS_FIELDS, `${path}.status`);
   for (const [name, view] of [
-    ['leftRows', leftRows], ['rightRows', rightRows],
+    ['leftRows', leftRows],
+    ['rightRows', rightRows],
     ...STATUS_FIELDS.map(key => [`status.${key}`, status[key]] as const)
   ] as const) {
     const port = `${path}.${name}`;
     validateRequirement(id, Boolean(view), `${port} is required`);
     validateSinglePackedView(view, ['uint32'], `${id} ${port}`);
-    validateCapacity(id, `${port}.length`, view.length, 1,
-      name.startsWith('status.') ? 1 : MAXIMUM_MEMBERSHIP_CAPACITY);
+    validateCapacity(
+      id,
+      `${port}.length`,
+      view.length,
+      1,
+      name.startsWith('status.') ? 1 : MAXIMUM_MEMBERSHIP_CAPACITY
+    );
   }
-  validateCapacity(id, `${path}.rightRows.length`, rightRows.length, leftRows.length, leftRows.length);
+  validateCapacity(
+    id,
+    `${path}.rightRows.length`,
+    rightRows.length,
+    leftRows.length,
+    leftRows.length
+  );
   return Object.freeze({leftRows, rightRows, status});
 }
 
@@ -76,15 +95,33 @@ export function getBufferMembershipNodes<Parameters>(
   const count = createTransientView(graph, `${id}-pair-count`, 'uint32', 1);
   const overflow = createTransientView(graph, `${id}-pair-overflow`, 'uint32', 1);
   const leftCount = output.geometry.featureOffsets.length - 1;
-  const candidateTruncated = createTransientView(graph, `${id}-candidate-truncated`, 'uint32', leftCount);
+  const candidateTruncated = createTransientView(
+    graph,
+    `${id}-candidate-truncated`,
+    'uint32',
+    leftCount
+  );
   const truncatedRows = createTransientView(graph, `${id}-truncated-rows`, 'uint32', leftCount);
   const firstTruncated = createTransientView(graph, `${id}-first-truncated`, 'uint32', 1);
   const status = membership.status;
-  const join = createBufferMembershipJoin(id, geometry, spatialContext, output, candidateCapacity, {
-    leftRows,
-    rightRows,
-    status: {count, overflow, requiredCount: status.requiredCount, candidateOverflow: status.candidateOverflow}
-  }, candidateTruncated);
+  const join = createBufferMembershipJoin(
+    id,
+    geometry,
+    spatialContext,
+    output,
+    candidateCapacity,
+    {
+      leftRows,
+      rightRows,
+      status: {
+        count,
+        overflow,
+        requiredCount: status.requiredCount,
+        candidateOverflow: status.candidateOverflow
+      }
+    },
+    candidateTruncated
+  );
   return [
     ...join.getCommandNodes(graph),
     createWGSLKernelNode(graph, {
@@ -107,6 +144,8 @@ export function getBufferMembershipNodes<Parameters>(
     createWGSLKernelNode(graph, {
       id: `${id}-whole-feature-prefix`,
       operation: OPERATION,
+      // captureBufferMembership validates pair capacity against MAXIMUM_MEMBERSHIP_CAPACITY = 0x7ffffffd.
+      // contract-allow: single-invocation binary search of that bounded prefix takes at most 31 bisections.
       invocationCount: 1,
       bindings: [
         getWGSLKernelBinding('leftRows', leftRows),
@@ -118,7 +157,6 @@ export function getBufferMembershipNodes<Parameters>(
         getWGSLKernelBinding('overflow', status.overflow, 'read_write'),
         getWGSLKernelBinding('complete', status.complete, 'read_write')
       ],
-      // contract-allow: single-invocation — binary search takes at most 31 uint32 bisections.
       body: `let matched = matchedCount[matchedCountOffset];
   let overCapacity = matched > ${capacity}u;
   var omittedFeature = firstTruncated[firstTruncatedOffset];
@@ -172,7 +210,9 @@ export function preflightBufferMembership<Parameters>(
   const {leftRows, rightRows, status} = output.membership;
   const {count, requiredCount, overflow, candidateOverflow} = status;
   const join = createBufferMembershipJoin(id, geometry, spatialContext, output, candidateCapacity, {
-    leftRows, rightRows, status: {count, requiredCount, overflow, candidateOverflow}
+    leftRows,
+    rightRows,
+    status: {count, requiredCount, overflow, candidateOverflow}
   });
   preflightGPUSpatialPredicateJoin(join, graph);
 }
@@ -190,12 +230,19 @@ function createBufferMembershipJoin(
     id,
     left: output.geometry,
     leftFeatureCount: output.status.count,
-    leftStatus: {overflow: output.status.overflow, candidateOverflow: output.status.candidateOverflow},
+    leftStatus: {
+      overflow: output.status.overflow,
+      candidateOverflow: output.status.candidateOverflow
+    },
     right: geometry,
     spatialContext,
     predicate: 'relate',
     pattern: geometry.kind === 'polygons' ? '2********' : '1********',
     candidateCapacity,
-    output: {pairs, candidateTruncated, status: {uncertainCount: output.membership.status.uncertainCount}}
+    output: {
+      pairs,
+      candidateTruncated,
+      status: {uncertainCount: output.membership.status.uncertainCount}
+    }
   });
 }

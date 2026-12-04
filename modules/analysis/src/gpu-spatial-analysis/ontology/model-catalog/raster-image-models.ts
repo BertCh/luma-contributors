@@ -48,8 +48,16 @@ const RGB_BANDS = ['red', 'green', 'blue'] as const;
 
 function compactStatus(output: string, rows: string): ModelPort[] {
   return [
-    {port: `${output}.count`, dtype: 'uint32', shape: `One live ${rows} count, clamped to capacity`},
-    {port: `${output}.requiredCount`, dtype: 'uint32', shape: `One ${rows} count before truncation`},
+    {
+      port: `${output}.count`,
+      dtype: 'uint32',
+      shape: `One live ${rows} count, clamped to capacity`
+    },
+    {
+      port: `${output}.requiredCount`,
+      dtype: 'uint32',
+      shape: `One ${rows} count before truncation`
+    },
     {port: `${output}.overflow`, dtype: 'uint32', shape: `One flag for ${rows} exceeding capacity`}
   ];
 }
@@ -112,14 +120,12 @@ export const RASTER_IMAGE_MODELS = {
     ],
     weights: {
       binding: 'float32-shards',
-      layout:
-        'Ordered float32 shards using the same maximumBufferBytes as the model weight layout.'
+      layout: 'Ordered float32 shards using the same maximumBufferBytes as the model weight layout.'
     },
     shapeLimits: {
       maximumInputSize: [MONOCULAR_DEPTH_PATCH_SIZE, Math.floor(Math.sqrt(MAXIMUM_DEPTH_INDEX))]
     },
-    shapeRequirements:
-      `maximumInputSize defaults to ${MONOCULAR_DEPTH_MAXIMUM_INPUT_SIZE} and must be a multiple of 14. Source axes are 1 through maximumInputSize and resample to the nearest multiple of 14, with a minimum of 14.`,
+    shapeRequirements: `maximumInputSize defaults to ${MONOCULAR_DEPTH_MAXIMUM_INPUT_SIZE} and must be a multiple of 14. Source axes are 1 through maximumInputSize and resample to the nearest multiple of 14, with a minimum of 14.`,
     memory: {
       defaultWeightShardBytes: MONOCULAR_DEPTH_DEFAULT_WEIGHT_BUFFER_BYTES,
       checks:
@@ -158,8 +164,7 @@ export const RASTER_IMAGE_MODELS = {
       layout: 'Model-specific float32 buffers and exact ImageDenseFeaturesWeightLayout.'
     },
     shapeLimits: {maximumInputSize: [1, Math.floor(Math.sqrt(MAXIMUM_IMAGE_DENSE_FEATURES_INDEX))]},
-    shapeRequirements:
-      `maximumInputSize defaults to ${IMAGE_DENSE_FEATURES_MAXIMUM_INPUT_SIZE} and must be at least model.patchSize. Each source axis must be a multiple of the selected patch size and fit the configured cap. The constructor checks packed token and element indexing separately.`,
+    shapeRequirements: `maximumInputSize defaults to ${IMAGE_DENSE_FEATURES_MAXIMUM_INPUT_SIZE} and must be at least model.patchSize. Each source axis must be a multiple of the selected patch size and fit the configured cap. The constructor checks packed token and element indexing separately.`,
     memory: {
       defaultWeightShardBytes: IMAGE_DENSE_FEATURES_DEFAULT_WEIGHT_BUFFER_BYTES,
       checks:
@@ -172,27 +177,67 @@ export const RASTER_IMAGE_MODELS = {
     coordinateFrame:
       'Source pixel grid per view. Conditioning cameras are expressed in the caller’s input frame. In both routes the camera decoder predicts OpenCV world-to-camera extrinsics in the model’s relative frame. Depth and predicted translation share the model’s relative scale. Align the predictions to surveyed or otherwise metric geometry before metric use.',
     bands: {image: RGB_BANDS},
-    input: [{port: 'image', dtype: 'float32', sampleRange: [0, 1], shape: 'Three planar bands over [view, row, column]'}],
+    input: [
+      {
+        port: 'image',
+        dtype: 'float32',
+        sampleRange: [0, 1],
+        shape: 'Three planar bands over [view, row, column]'
+      }
+    ],
     output: [
       {port: 'depth', dtype: 'float32', shape: '[view, row, column], relative camera-space Z'},
       {port: 'confidence', dtype: 'float32', shape: '[view, row, column]'},
       {port: 'validity', dtype: 'uint32', shape: '[view, row, column]', optional: true},
-      {port: 'extrinsics', dtype: 'float32', shape: '[view, 3, 4] predicted world-to-camera matrices in the model’s relative frame'},
-      {port: 'intrinsics', dtype: 'float32', shape: '[view, 3, 3] camera matrices in source pixels'},
+      {
+        port: 'extrinsics',
+        dtype: 'float32',
+        shape: '[view, 3, 4] predicted world-to-camera matrices in the model’s relative frame'
+      },
+      {
+        port: 'intrinsics',
+        dtype: 'float32',
+        shape: '[view, 3, 3] camera matrices in source pixels'
+      },
       {port: 'status.complete', dtype: 'uint32', shape: 'One whole-scene certificate'}
     ],
     routes: {
       conditioned: {
-        selector: 'Supply cameraConditioning with zero-skew pinhole intrinsics, rigid OpenCV extrinsics and extrinsicDirection (world-to-camera or camera-to-world). A masked camera uses a learned token and its image still participates.',
+        selector:
+          'Supply cameraConditioning with zero-skew pinhole intrinsics, rigid OpenCV extrinsics and extrinsicDirection (world-to-camera or camera-to-world). A masked camera uses a learned token and its image still participates.',
         input: [
-          {port: 'cameraConditioning.intrinsics', dtype: 'float32', shape: 'CPU [view, 3, 3] matrices on the processed grid'},
-          {port: 'cameraConditioning.extrinsics', dtype: 'float32', shape: 'CPU [view, 3, 4] matrices in the supplied model frame'},
-          {port: 'cameraConditioning.mask', dtype: 'uint32', shape: 'CPU [view], nonzero supplies a camera', optional: true},
+          {
+            port: 'cameraConditioning.intrinsics',
+            dtype: 'float32',
+            shape: 'CPU [view, 3, 3] matrices on the processed grid'
+          },
+          {
+            port: 'cameraConditioning.extrinsics',
+            dtype: 'float32',
+            shape: 'CPU [view, 3, 4] matrices in the supplied model frame'
+          },
+          {
+            port: 'cameraConditioning.mask',
+            dtype: 'uint32',
+            shape: 'CPU [view], nonzero supplies a camera',
+            optional: true
+          },
           {
             port: 'cameraPoseParameters',
             dtype: 'float32',
-            shape: '[enabled view, 9] from packMultiviewDepthCameraPoses in input order. Mutable and allowed only when at least one view is enabled.',
-            wordOrder: ['centerX', 'centerY', 'centerZ', 'quaternionX', 'quaternionY', 'quaternionZ', 'quaternionW', 'verticalFovRadians', 'horizontalFovRadians'],
+            shape:
+              '[enabled view, 9] from packMultiviewDepthCameraPoses in input order. Mutable and allowed only when at least one view is enabled.',
+            wordOrder: [
+              'centerX',
+              'centerY',
+              'centerZ',
+              'quaternionX',
+              'quaternionY',
+              'quaternionZ',
+              'quaternionW',
+              'verticalFovRadians',
+              'horizontalFovRadians'
+            ],
             optional: true
           }
         ],
@@ -210,9 +255,12 @@ export const RASTER_IMAGE_MODELS = {
       'grid.height': [MULTIVIEW_DEPTH_PATCH_SIZE, MULTIVIEW_DEPTH_MAXIMUM_AXIS],
       viewCount: [1, MULTIVIEW_DEPTH_MAXIMUM_VIEWS]
     },
-    shapeRequirements:
-      'Both axes must be multiples of 14 and all views share those dimensions.',
-    memory: {defaultWeightShardBytes: MULTIVIEW_DEPTH_WEIGHT_SHARD_BYTES, checks: 'Construction checks the actual aligned weight bindings and planned allocations against device limits.'}
+    shapeRequirements: 'Both axes must be multiples of 14 and all views share those dimensions.',
+    memory: {
+      defaultWeightShardBytes: MULTIVIEW_DEPTH_WEIGHT_SHARD_BYTES,
+      checks:
+        'Construction checks the actual aligned weight bindings and planned allocations against device limits.'
+    }
   },
   GPUImageGeometryEstimate: {
     task: 'Monocular metric geometry',
@@ -282,8 +330,18 @@ export const RASTER_IMAGE_MODELS = {
       {port: 'second.validity', dtype: 'uint32', shape: '[keypoint]'},
       ...compactStatus('first.status', 'first-image keypoint'),
       ...compactStatus('second.status', 'second-image keypoint'),
-      {port: 'first.status.invalidCount', dtype: 'uint32', shape: 'One invalid detection input count for the first image', optional: true},
-      {port: 'second.status.invalidCount', dtype: 'uint32', shape: 'One invalid detection input count for the second image', optional: true},
+      {
+        port: 'first.status.invalidCount',
+        dtype: 'uint32',
+        shape: 'One invalid detection input count for the first image',
+        optional: true
+      },
+      {
+        port: 'second.status.invalidCount',
+        dtype: 'uint32',
+        shape: 'One invalid detection input count for the second image',
+        optional: true
+      },
       {port: 'matches.leftRows', dtype: 'uint32', shape: 'First-image keypoint row per match'},
       {
         port: 'matches.rightRows',
@@ -292,24 +350,59 @@ export const RASTER_IMAGE_MODELS = {
       },
       {port: 'matches.scores', dtype: 'float32', shape: 'One score per match'},
       ...compactStatus('matches.status', 'thresholded selected-feature mutual pair'),
-      {port: 'matches.status.complete', dtype: 'uint32', shape: 'One certificate for the matched pairs among selected features, with usable controls and images and no pair overflow', optional: true}
+      {
+        port: 'matches.status.complete',
+        dtype: 'uint32',
+        shape:
+          'One certificate for the matched pairs among selected features, with usable controls and images and no pair overflow',
+        optional: true
+      }
     ],
     routes: {
       affine: {
-        selector: 'Supply maximumIterations together with output.affine to fit the first-to-second transform.',
+        selector:
+          'Supply maximumIterations together with output.affine to fit the first-to-second transform.',
         input: [],
         output: [
-          {port: 'affine.coefficients', dtype: 'float32', shape: 'Six row-major affine coefficients'},
-          {port: 'affine.inlierCount', dtype: 'uint32', shape: 'One winning hypothesis inlier count'},
-          {port: 'affine.validity', dtype: 'uint32', shape: 'One flag for a finite fit with at least three inliers'},
-          {port: 'affine.status.iterationCount', dtype: 'uint32', shape: 'One count of evaluated hypotheses'},
+          {
+            port: 'affine.coefficients',
+            dtype: 'float32',
+            shape: 'Six row-major affine coefficients'
+          },
+          {
+            port: 'affine.inlierCount',
+            dtype: 'uint32',
+            shape: 'One winning hypothesis inlier count'
+          },
+          {
+            port: 'affine.validity',
+            dtype: 'uint32',
+            shape: 'One flag for a finite fit with at least three inliers'
+          },
+          {
+            port: 'affine.status.iterationCount',
+            dtype: 'uint32',
+            shape: 'One count of evaluated hypotheses'
+          },
           {port: 'affine.status.converged', dtype: 'uint32', shape: 'One fit convergence flag'},
-          {port: 'affine.status.iterationLimitReached', dtype: 'uint32', shape: 'One hypothesis budget flag'},
-          {port: 'affine.status.approximation', dtype: 'uint32', shape: 'One sampled affine estimate flag'}
+          {
+            port: 'affine.status.iterationLimitReached',
+            dtype: 'uint32',
+            shape: 'One hypothesis budget flag'
+          },
+          {
+            port: 'affine.status.approximation',
+            dtype: 'uint32',
+            shape: 'One sampled affine estimate flag'
+          }
         ]
       }
     },
-    livePrefix: {first: 'first.status.count', second: 'second.status.count', matches: 'matches.status.count'},
+    livePrefix: {
+      first: 'first.status.count',
+      second: 'second.status.count',
+      matches: 'matches.status.count'
+    },
     weights: {
       binding: 'float32-shards',
       layout: 'Caller XFeat checkpoint shards and matching XFeatWeightLayout.'
@@ -340,7 +433,8 @@ export const RASTER_IMAGE_MODELS = {
       {
         port: 'parameters',
         dtype: 'float32',
-        shape: 'Exactly seven floats from getGPUImageObjectDetectionParameterValues. Threshold and affine may change on each submission.',
+        shape:
+          'Exactly seven floats from getGPUImageObjectDetectionParameterValues. Threshold and affine may change on each submission.',
         wordOrder: ['threshold', 'a', 'b', 'c', 'd', 'e', 'f']
       }
     ],
@@ -351,6 +445,12 @@ export const RASTER_IMAGE_MODELS = {
         shape: '[minimumX, minimumY, maximumX, maximumY] per detection'
       },
       {
+        port: 'pixelBoxes',
+        dtype: 'float32x4',
+        shape: 'Clipped [left, top, right, bottom] in original tile pixels, aligned with boxes',
+        optional: true
+      },
+      {
         port: 'scores',
         dtype: 'float32',
         shape: 'Descending sigmoid probability per detection'
@@ -358,8 +458,16 @@ export const RASTER_IMAGE_MODELS = {
       {port: 'classIds', dtype: 'uint32', shape: 'Checkpoint class column per detection'},
       {port: 'queryIds', dtype: 'uint32', shape: 'Zero-based decoder query per detection'},
       ...compactStatus('status', 'post-filter detection'),
-      {port: 'status.complete', dtype: 'uint32', shape: 'One certificate for a usable frame with no overflow or invalid detections'},
-      {port: 'status.invalidCount', dtype: 'uint32', shape: 'One count of invalid detection rows rejected during publication'}
+      {
+        port: 'status.complete',
+        dtype: 'uint32',
+        shape: 'One certificate for a usable frame with no overflow or invalid detections'
+      },
+      {
+        port: 'status.invalidCount',
+        dtype: 'uint32',
+        shape: 'One count of invalid detection rows rejected during publication'
+      }
     ],
     livePrefix: {detections: 'status.count'},
     weights: {
@@ -367,10 +475,17 @@ export const RASTER_IMAGE_MODELS = {
       layout:
         'Model- and class-count-specific ordered float32 shards. Use the same maximumBufferBytes as the packer.'
     },
-    shapeLimits: {classCount: [1, IMAGE_OBJECT_DETECTION_MAXIMUM_CLASS_COUNT], 'output.boxes capacity': [1, 300]},
+    shapeLimits: {
+      classCount: [1, IMAGE_OBJECT_DETECTION_MAXIMUM_CLASS_COUNT],
+      'output.boxes capacity': [1, 300]
+    },
     shapeRequirements:
       'One square tile, exactly 384 for Nano or 512 for Small. Selects the 300 best query/class pairs before filtering. All detection columns share boxes.length and are readable on [0, status.count).',
-    memory: {defaultWeightShardBytes: IMAGE_OBJECT_DETECTION_DEFAULT_SHARD_BYTES, checks: 'Construction checks device storage binding and buffer limits for caller views and planned scratch.'}
+    memory: {
+      defaultWeightShardBytes: IMAGE_OBJECT_DETECTION_DEFAULT_SHARD_BYTES,
+      checks:
+        'Construction checks device storage binding and buffer limits for caller views and planned scratch.'
+    }
   },
   GPUDFineObjectDetectionHead: {
     task: 'Object detection',
@@ -402,6 +517,12 @@ export const RASTER_IMAGE_MODELS = {
     ],
     output: [
       {port: 'boxes', dtype: 'float32x4', shape: '[minimumX, minimumY, maximumX, maximumY]'},
+      {
+        port: 'pixelBoxes',
+        dtype: 'float32x4',
+        shape: 'Clipped [left, top, right, bottom] in original tile pixels, aligned with boxes',
+        optional: true
+      },
       {port: 'scores', dtype: 'float32', shape: 'Descending sigmoid score per detection'},
       {port: 'classIds', dtype: 'uint32', shape: 'Zero-based class column per detection'},
       {port: 'queryIds', dtype: 'uint32', shape: 'Zero-based decoder query per detection'},

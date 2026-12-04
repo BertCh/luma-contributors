@@ -16,7 +16,10 @@ export function validateRunPanel(panel: RunPanelRectangle): void {
   );
 }
 
-export function getRunPanelWorldBounds(panel: RunPanelRectangle, view: DemoView): RunPanelRectangle {
+export function getRunPanelWorldBounds(
+  panel: RunPanelRectangle,
+  view: DemoView
+): RunPanelRectangle {
   const [left, bottom, right, top] = panel;
   const [originX, originY] = view.origin ?? [0, 0];
   return [

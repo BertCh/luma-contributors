@@ -75,12 +75,16 @@ fn getFieldFootprint(centre: vec2f, indexDirection: vec2f) -> FieldFootprint {
   let upperSecond = readFieldVelocity(second.x, second.y);
   var valid = isUsableFieldCorner(lowerFirst) && isUsableFieldCorner(lowerSecond) &&
     isUsableFieldCorner(upperFirst) && isUsableFieldCorner(upperSecond);
-  ${hasFieldValidity ? `
+  ${
+    hasFieldValidity
+      ? `
   let firstRow = fieldValidityOffset + first.y * FIELD_WIDTH;
   let secondRow = fieldValidityOffset + second.y * FIELD_WIDTH;
   valid = valid && fieldValidity[firstRow + first.x] != 0u &&
     fieldValidity[firstRow + second.x] != 0u && fieldValidity[secondRow + first.x] != 0u &&
-    fieldValidity[secondRow + second.x] != 0u;` : ''}
+    fieldValidity[secondRow + second.x] != 0u;`
+      : ''
+  }
   return FieldFootprint(lowerFirst, lowerSecond, upperFirst, upperSecond, fraction, interpolates, valid);
 }
 

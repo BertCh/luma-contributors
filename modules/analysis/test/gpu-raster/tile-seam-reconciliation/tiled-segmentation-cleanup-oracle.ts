@@ -46,9 +46,13 @@ export function computeTiledSegmentationOracle(
       for (let column = left; column < right; column++, local++) {
         const cell = row * width + column;
         if (
-          !settingsValid || !tile.validity[local] || input.validity?.[cell] === 0 ||
-          !isProbability(samples[cell]) || samples[cell] === noData
-        ) continue;
+          !settingsValid ||
+          !tile.validity[local] ||
+          input.validity?.[cell] === 0 ||
+          !isProbability(samples[cell]) ||
+          samples[cell] === noData
+        )
+          continue;
         classes[cell] = tile.classes[local];
         localInstances[cell] = tile.instanceIds[local];
         owners[cell] = tileIndex;
@@ -59,21 +63,25 @@ export function computeTiledSegmentationOracle(
   }
   const edges = Array.from({length: cellCount}, () => [] as number[]);
   const isForeground = (cell: number) =>
-    classes[cell] !== 0 && classes[cell] !== MISSING &&
-    localInstances[cell] !== 0 && localInstances[cell] !== MISSING;
+    classes[cell] !== 0 &&
+    classes[cell] !== MISSING &&
+    localInstances[cell] !== 0 &&
+    localInstances[cell] !== MISSING;
   for (let cell = 0; cell < cellCount; cell++) {
     if (!isForeground(cell)) continue;
     const neighbors = [
-      [cell % width + 1 < width ? cell + 1 : cellCount, 1],
+      [(cell % width) + 1 < width ? cell + 1 : cellCount, 1],
       [cell + width, 2]
     ];
     for (const [neighbor, directionBit] of neighbors) {
       if (neighbor >= cellCount || !isForeground(neighbor)) continue;
-      const linked = owners[cell] === owners[neighbor]
-        ? localInstances[cell] === localInstances[neighbor]
-        : classes[cell] === classes[neighbor] && (evidenceKind === 'neighbor-mask'
-          ? (evidence[cell] & directionBit) !== 0
-          : evidence[cell] !== MISSING && evidence[cell] === evidence[neighbor]);
+      const linked =
+        owners[cell] === owners[neighbor]
+          ? localInstances[cell] === localInstances[neighbor]
+          : classes[cell] === classes[neighbor] &&
+            (evidenceKind === 'neighbor-mask'
+              ? (evidence[cell] & directionBit) !== 0
+              : evidence[cell] !== MISSING && evidence[cell] === evidence[neighbor]);
       if (linked) {
         edges[cell].push(neighbor);
         edges[neighbor].push(cell);
@@ -105,8 +113,13 @@ export function computeTiledSegmentationOracle(
   return {
     reconciled: instances,
     ...computeTopologyCleanupOracle({
-      ...input, probabilities, classes, instances, instanceCount: cellCount,
-      probabilityThreshold: cut, noDataValue: undefined
+      ...input,
+      probabilities,
+      classes,
+      instances,
+      instanceCount: cellCount,
+      probabilityThreshold: cut,
+      noDataValue: undefined
     })
   };
 }
@@ -115,7 +128,10 @@ export function makeFourTileScene(evidenceKind: EvidenceKind, openBlockedEdge = 
   const width = 6;
   const height = 6;
   const bounds: GPURasterPixelBounds[] = [
-    [3, 3, 6, 6], [0, 0, 3, 3], [0, 3, 3, 6], [3, 0, 6, 3]
+    [3, 3, 6, 6],
+    [0, 0, 3, 3],
+    [0, 3, 3, 6],
+    [3, 0, 6, 3]
   ];
   const ring = [7, 8, 9, 10, 13, 16, 19, 22, 25, 26, 27, 28];
   const hole = [14, 15, 20, 21];
@@ -153,12 +169,19 @@ export function makeFourTileScene(evidenceKind: EvidenceKind, openBlockedEdge = 
     evidence[3] = openBlockedEdge ? 90 : 91;
   }
   const monolithic: CleanupOracleInput = {
-    width, height, classes, instances, probabilities, instanceCount: 8, persistenceThreshold: 0.375
+    width,
+    height,
+    classes,
+    instances,
+    probabilities,
+    instanceCount: 8,
+    persistenceThreshold: 0.375
   };
   const local = bounds.map((pixelBounds, tileIndex) => {
     const [left, top, right, bottom] = pixelBounds;
-    const cells = Array.from({length: 9}, (_, index) =>
-      (top + Math.floor(index / 3)) * width + left + index % 3
+    const cells = Array.from(
+      {length: 9},
+      (_, index) => (top + Math.floor(index / 3)) * width + left + (index % 3)
     );
     const input: CleanupOracleInput = {
       ...monolithic,
@@ -167,7 +190,9 @@ export function makeFourTileScene(evidenceKind: EvidenceKind, openBlockedEdge = 
       instanceCount: 9,
       classes: cells.map(cell => classes[cell]),
       probabilities: cells.map(cell => probabilities[cell]),
-      instances: cells.map(cell => ring.includes(cell) ? [9, 2, 7, 5][tileIndex] : Number(cell === 2 || cell === 3))
+      instances: cells.map(cell =>
+        ring.includes(cell) ? [9, 2, 7, 5][tileIndex] : Number(cell === 2 || cell === 3)
+      )
     };
     return {pixelBounds, input, evidence: cells.map(cell => evidence[cell])};
   });
@@ -185,7 +210,11 @@ export function makeBlockedBridgeScene() {
     instanceCount: 6,
     rules: [{name: 'class boundary', firstClass: 4, secondClass: 9}]
   };
-  const bounds: GPURasterPixelBounds[] = [[0, 0, 5, 1], [0, 1, 3, 2], [3, 1, 5, 2]];
+  const bounds: GPURasterPixelBounds[] = [
+    [0, 0, 5, 1],
+    [0, 1, 3, 2],
+    [3, 1, 5, 2]
+  ];
   const local = bounds.map((pixelBounds, tileIndex) => {
     const [left, top, right] = pixelBounds;
     const start = top * monolithic.width + left;
@@ -218,7 +247,10 @@ export function makeMissingObservationScene(leftWidth: 2 | 3) {
     validity: leftWidth === 2 ? [1, 0, 1, 1] : [1, 0, 1, 1, 1],
     instanceCount: 1
   };
-  const bounds: GPURasterPixelBounds[] = [[0, 0, leftWidth, 1], [leftWidth, 0, width, 1]];
+  const bounds: GPURasterPixelBounds[] = [
+    [0, 0, leftWidth, 1],
+    [leftWidth, 0, width, 1]
+  ];
   const local = bounds.map(pixelBounds => {
     const [start, , end] = pixelBounds;
     const tileInput: CleanupOracleInput = {
@@ -246,7 +278,10 @@ export function makeMixedClassScene() {
     probabilities: [0.75, 0.75, 0.75, 0],
     instanceCount: 1
   };
-  const bounds: GPURasterPixelBounds[] = [[0, 0, 3, 1], [3, 0, 4, 1]];
+  const bounds: GPURasterPixelBounds[] = [
+    [0, 0, 3, 1],
+    [3, 0, 4, 1]
+  ];
   const local = bounds.map(pixelBounds => {
     const [start, , end] = pixelBounds;
     const tileInput: CleanupOracleInput = {

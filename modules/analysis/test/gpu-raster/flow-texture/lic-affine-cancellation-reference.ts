@@ -6,10 +6,7 @@ import type {GPULineIntegralConvolutionSettings} from '../../../src/raster-analy
 import {getLICBinary32Units} from '../../oracles/line-integral-convolution-cpu';
 
 const VELOCITY_INCREMENT = 2 ** -23;
-export const NEAR_PARALLEL_VELOCITY = [
-  1 + 2 * VELOCITY_INCREMENT,
-  1 + VELOCITY_INCREMENT
-] as const;
+export const NEAR_PARALLEL_VELOCITY = [1 + 2 * VELOCITY_INCREMENT, 1 + VELOCITY_INCREMENT] as const;
 export const CANCELLATION_SETTINGS = {
   // The single field cell covers all centres, midpoints and landings without interpolation.
   fieldPlacement: {origin: [-8, -8], cellSize: [16, 16]},
@@ -54,6 +51,14 @@ export const ROW_ALIGNED_CANCELLATION_CASE = {
   forwardLanding: 7
 } satisfies CancellationCase;
 
+export const NEGATIVE_CANCELLATION_CASE = {
+  name: 'two negative cancelling products',
+  grid: createGrid(2 ** -100),
+  velocity: [-NEAR_PARALLEL_VELOCITY[0], -NEAR_PARALLEL_VELOCITY[1]],
+  scaledInverse: 1,
+  forwardLanding: 5
+} as const satisfies CancellationCase;
+
 export const CANCELLATION_CASES: CancellationCase[] = [
   {name: 'scaled inverse', grid: createGrid(2 ** -100), scaledInverse: 1, forwardLanding: 3},
   {name: 'reflected inverse', grid: createGrid(-(2 ** -100)), scaledInverse: 1, forwardLanding: 5},
@@ -78,13 +83,7 @@ export const CANCELLATION_CASES: CancellationCase[] = [
     scaledInverse: 1,
     forwardLanding: 5
   },
-  {
-    name: 'two negative cancelling products',
-    grid: createGrid(2 ** -100),
-    velocity: [-NEAR_PARALLEL_VELOCITY[0], -NEAR_PARALLEL_VELOCITY[1]],
-    scaledInverse: 1,
-    forwardLanding: 5
-  },
+  NEGATIVE_CANCELLATION_CASE,
   {
     name: 'comparable recovered and ordinary components',
     grid: createGrid(2 ** -46),
@@ -130,20 +129,23 @@ export function getExactPixelNumerators(
   };
 }
 
-/** Closed form for the one-step animated fixture with a spatially constant field. */
+/** Closed form for one step in each direction on a spatially constant field. */
 export function getCancellationLICReference(
   grid: GPURasterMetadata,
   velocity: readonly [number, number],
   noise: Float32Array,
-  stepLength: number
+  settings: Pick<GPULineIntegralConvolutionSettings, 'stepLength' | 'phase' | 'period'>
 ) {
+  const stepLength = Math.fround(settings.stepLength ?? 0.5);
+  const phase = Math.fround(settings.phase ?? 0);
+  const period = Math.fround(settings.period ?? 0);
   const {column, row, orientation} = getExactPixelNumerators(grid, velocity);
   const length = Math.hypot(Number(column), Number(row));
   const stepX = (stepLength * orientation * Number(column)) / length;
   const stepY = (stepLength * orientation * Number(row)) / length;
-  const forwardLandings = Int32Array.from(noise, (_, index) => {
-    const landingColumn = Math.floor(index % grid.width + 0.5 + stepX);
-    const landingRow = Math.floor(Math.floor(index / grid.width) + 0.5 + stepY);
+  const getLanding = (index: number, direction: number) => {
+    const landingColumn = Math.floor((index % grid.width) + 0.5 + direction * stepX);
+    const landingRow = Math.floor(Math.floor(index / grid.width) + 0.5 + direction * stepY);
     if (
       landingColumn < 0 ||
       landingColumn >= grid.width ||
@@ -153,11 +155,27 @@ export function getCancellationLICReference(
       return -1;
     }
     return landingRow * grid.width + landingColumn;
-  });
-  // The phase offset from 1/4 changes the nominal weights (1/2, 1/2, 0) by less than 10^-10.
+  };
+  const forwardLandings = Int32Array.from(noise, (_, index) => getLanding(index, 1));
+  const backwardLandings = Int32Array.from(noise, (_, index) => getLanding(index, -1));
+  const getRipple = (step: number) =>
+    period > 0 ? (1 + Math.cos(2 * Math.PI * (step / period - phase))) / 2 : 1;
+  // For one step, the Hann factors at the centre and either landing are 1 and 1/2.
+  const centreWeight = getRipple(0);
+  const forwardWeight = getRipple(1) / 2;
+  const backwardWeight = getRipple(-1) / 2;
   const values = noise.map((centreNoise, index) => {
-    const landing = forwardLandings[index];
-    return landing < 0 ? centreNoise : (centreNoise + noise[landing]) / 2;
+    let sum = centreWeight * centreNoise;
+    let weightSum = centreWeight;
+    if (forwardLandings[index] >= 0) {
+      sum += forwardWeight * noise[forwardLandings[index]];
+      weightSum += forwardWeight;
+    }
+    if (backwardLandings[index] >= 0) {
+      sum += backwardWeight * noise[backwardLandings[index]];
+      weightSum += backwardWeight;
+    }
+    return weightSum > 0 ? sum / weightSum : centreNoise;
   });
-  return {values, forwardLandings};
+  return {values, forwardLandings, backwardLandings};
 }

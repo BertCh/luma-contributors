@@ -33,16 +33,18 @@ function createIllustrativeTower(builder: RunBuilder, kind: 'text' | 'image') {
     hiddenWidth: 1,
     embeddingWidth: 2,
     parameters: epsilon.view,
-    blocks: [{
-      attentionNorm: norm,
-      query: zeroLinear,
-      key: zeroLinear,
-      value: identity,
-      attentionOutput: kind === 'image' ? identity : zeroLinear,
-      feedForwardNorm: norm,
-      feedForwardExpansion: {weights: shift, bias: floats('hidden-bias', 0).view},
-      feedForwardOutput: {weights: shift, bias: shift}
-    }],
+    blocks: [
+      {
+        attentionNorm: norm,
+        query: zeroLinear,
+        key: zeroLinear,
+        value: identity,
+        attentionOutput: kind === 'image' ? identity : zeroLinear,
+        feedForwardNorm: norm,
+        feedForwardExpansion: {weights: shift, bias: floats('hidden-bias', 0).view},
+        feedForwardOutput: {weights: shift, bias: shift}
+      }
+    ],
     outputNorm: norm,
     output: {
       pooledEmbedding: output.pooledEmbedding.view,
@@ -62,27 +64,36 @@ export function addIllustrativeTinyCLIPText(builder: RunBuilder) {
     endTokenId: 2,
     paddingTokenId: 0,
     vocabulary: {r: 3, e: 4, 'red</w>': 5},
-    merges: [['r', 'e'], ['re', 'd</w>']]
+    merges: [
+      ['r', 'e'],
+      ['re', 'd</w>']
+    ]
   });
   const prompts = TINYCLIP_DEMO_PROMPTS.map(prompt => tokenizer.tokenize(prompt));
   const tokenIds = builder.upload('tinyclip-token-ids', 'uint32', prompts[0].tokenIds);
-  const endTokenPosition = builder.upload('tinyclip-end-position', 'uint32', prompts[0].endTokenPosition);
+  const endTokenPosition = builder.upload(
+    'tinyclip-end-position',
+    'uint32',
+    prompts[0].endTokenPosition
+  );
   // As in the grounding fixture, the two prompts place EOT on opposite position rows.
-  builder.graph.add(new GPUTinyCLIPEncoder({
-    ...props,
-    tower: {
-      kind: 'text',
-      contextLength: tokenizer.contextLength,
-      vocabularySize: tokenizer.vocabularySize,
-      startTokenId: tokenizer.startTokenId,
-      endTokenId: tokenizer.endTokenId,
-      tokenIds: tokenIds.view,
-      endTokenPosition: endTokenPosition.view,
-      tokenEmbedding: floats('tokens', ...new Float32Array(12)).view
-    },
-    positionEmbedding: floats('positions', 0, 0, 0, 0, 1, -1, -1, 1).view,
-    projection: floats('projection', 1, 0, 0, 0).view
-  }));
+  builder.graph.add(
+    new GPUTinyCLIPEncoder({
+      ...props,
+      tower: {
+        kind: 'text',
+        contextLength: tokenizer.contextLength,
+        vocabularySize: tokenizer.vocabularySize,
+        startTokenId: tokenizer.startTokenId,
+        endTokenId: tokenizer.endTokenId,
+        tokenIds: tokenIds.view,
+        endTokenPosition: endTokenPosition.view,
+        tokenEmbedding: floats('tokens', ...new Float32Array(12)).view
+      },
+      positionEmbedding: floats('positions', 0, 0, 0, 0, 1, -1, -1, 1).view,
+      projection: floats('projection', 1, 0, 0, 0).view
+    })
+  );
   return {
     ...output,
     text: {embedding: output.embedding.view, status: {complete: output.complete.view}},
@@ -100,27 +111,35 @@ export default defineOperationRun({
   createInputs: ({world}) => ({
     rgb: Float32Array.of(0.8, 0.5, 0.7, 0.9, 0.1, 0.5, 0.3, 0.2, 0.2, 0.1, 0.2, 0.1),
     axis: Float32Array.of(
-      0.04 * world.width, 0.525, 0.46 * world.width, 0.525,
-      0.54 * world.width, 0.525, 0.96 * world.width, 0.525
+      0.04 * world.width,
+      0.525,
+      0.46 * world.width,
+      0.525,
+      0.54 * world.width,
+      0.525,
+      0.96 * world.width,
+      0.525
     )
   }),
   build(builder, {rgb, axis}) {
     const text = addIllustrativeTinyCLIPText(builder);
     const image = createIllustrativeTower(builder, 'image');
-    builder.graph.add(new GPUTinyCLIPEncoder({
-      ...image.props,
-      tower: {
-        kind: 'image',
-        imageSize: 2,
-        patchSize: 1,
-        image: image.floats('rgb', ...rgb).view,
-        patchEmbedding: image.floats('patch', 1, -1, 0, -1, 1, 0).view,
-        classEmbedding: image.floats('class', 0.1, 0).view,
-        inputNorm: image.props.outputNorm
-      },
-      positionEmbedding: image.floats('positions', 0, 0, 0.1, 0, 0.1, 0, 0.1, 0, 0.1, 0).view,
-      projection: image.floats('projection', 1, 0, 0, 1).view
-    }));
+    builder.graph.add(
+      new GPUTinyCLIPEncoder({
+        ...image.props,
+        tower: {
+          kind: 'image',
+          imageSize: 2,
+          patchSize: 1,
+          image: image.floats('rgb', ...rgb).view,
+          patchEmbedding: image.floats('patch', 1, -1, 0, -1, 1, 0).view,
+          classEmbedding: image.floats('class', 0.1, 0).view,
+          inputNorm: image.props.outputNorm
+        },
+        positionEmbedding: image.floats('positions', 0, 0, 0.1, 0, 0.1, 0, 0.1, 0, 0.1, 0).view,
+        projection: image.floats('projection', 1, 0, 0, 1).view
+      })
+    );
     return {
       outputs: {
         text: text.pooledEmbedding,
@@ -145,12 +164,20 @@ export default defineOperationRun({
   }),
   draw: ({outputs, theme}) => [
     {
-      layer: 'chart', kind: 'bars', values: outputs.text, range: [-1, 1],
-      rectangle: [0.04, 0.15, 0.46, 0.9], color: [...theme.categories[0], 1] as const
+      layer: 'chart',
+      kind: 'bars',
+      values: outputs.text,
+      range: [-1, 1],
+      rectangle: [0.04, 0.15, 0.46, 0.9],
+      color: [...theme.categories[0], 1] as const
     },
     {
-      layer: 'chart', kind: 'bars', values: outputs.image, range: [-1, 1],
-      rectangle: [0.54, 0.15, 0.96, 0.9], color: [...theme.categories[1], 1] as const
+      layer: 'chart',
+      kind: 'bars',
+      values: outputs.image,
+      range: [-1, 1],
+      rectangle: [0.54, 0.15, 0.96, 0.9],
+      color: [...theme.categories[1], 1] as const
     },
     {layer: 'lines', context: true, segments: outputs.axis, color: [...theme.ink, 0.5] as const}
   ]

@@ -57,7 +57,11 @@ function checkFrame(frame: NeuralGlobeFrame) {
       expect(displayed?.center).toEqual([longitude, latitude]);
       const expected = decodeNeuralGlobeReference(frame.encoded, longitude, latitude);
       expectNear(displayed?.decoded, expected, tolerance);
-      expectNear(displayed?.absoluteError, Math.abs(expected - (displayed?.source ?? NaN)), tolerance);
+      expectNear(
+        displayed?.absoluteError,
+        Math.abs(expected - (displayed?.source ?? NaN)),
+        tolerance
+      );
     }
   }
 }
@@ -104,8 +108,16 @@ it('streams complete, deterministic codec frames and decodes their display cells
   }
   expect(coldIndices).toEqual([1]);
 
-  const fromPrevious = await encodeNeuralGlobeReference(device, frames[2].source, frames[1].encoded.models);
-  const fromStale = await encodeNeuralGlobeReference(device, frames[2].source, frames[0].encoded.models);
+  const fromPrevious = await encodeNeuralGlobeReference(
+    device,
+    frames[2].source,
+    frames[1].encoded.models
+  );
+  const fromStale = await encodeNeuralGlobeReference(
+    device,
+    frames[2].source,
+    frames[0].encoded.models
+  );
   expect(fromPrevious).not.toEqual(fromStale);
   expect(frames[2].encoded.models).toEqual(fromPrevious);
 }, 150_000);
@@ -126,9 +138,9 @@ it('closes a suspended frame iterator on abort without another next call', async
     );
     expect(owned).toHaveLength(1);
     const bufferDestruction = vi.spyOn(owned[0], 'destroy');
-    const compiled = await Promise.all(compilations.mock.results.flatMap(result =>
-      result.type === 'return' ? [result.value] : []
-    ));
+    const compiled = await Promise.all(
+      compilations.mock.results.flatMap(result => (result.type === 'return' ? [result.value] : []))
+    );
     expect(compiled.map(graph => graph.id)).toEqual(['neural-globe-decode', 'neural-globe-cold']);
     const graphDestructions = compiled.map(graph => vi.spyOn(graph, 'destroy'));
     controller.abort();

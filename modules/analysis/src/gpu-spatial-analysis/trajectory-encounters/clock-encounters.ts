@@ -22,6 +22,7 @@ import {getTrajectoryBindingViews} from '../trajectory-analysis/trajectory-bindi
 import {snapshotTrajectoryTemporalContext} from '../trajectory-analysis/trajectory-common';
 import {GPUTrajectoryResample} from '../trajectory-interpolation/gpu-trajectory-resample';
 import {createClockBucketTimesNode} from './encounter-kernels';
+import {captureTrajectoryEncounterHits} from './convoys/encounter-hit-output';
 import {
   GPUTrajectoryEncounters,
   type GPUTrajectoryEncounterOutput,
@@ -53,7 +54,8 @@ export type AddClockEncountersProps = GPUTrajectoryGeometryFields &
     /**
      * Optional per-frame gap limit (one float32 row, timestamps' unit) forwarded to the clock
      * resample: a bucket strictly inside a track interval longer than the limit reads the track as
-     * absent. Omitted or 0 means no limit.
+     * absent. With Int64 timestamps the duration is compared exactly against the stored limit.
+     * Omitted or 0 means no limit.
      */
     maximumGap?: GraphDataView<'float32'>;
     /** Number of clock buckets, the dense table width. Bucket `k` is `start + k * step`. */
@@ -95,7 +97,7 @@ export type ClockEncounters = {
  * `start + k * step`, NaN outside its own time range) and a `GPUTrajectoryEncounters` that reads
  * the result directly, so callers do not wire the dense table by hand. Changing the clock start
  * or step, or `distance`, only rewrites parameter buffers. The nodes are added to `graph` in
- * order; read pairs from `props.output.pairs`.
+ * order. The recipe forwards `props.output.pairs` and optional per-bucket `props.output.hits`.
  *
  * Because absent samples are NaN, a pair only encounters while both tracks exist; `maximumGap`
  * extends "absent" to the interior of over-long data gaps. The same
@@ -140,6 +142,7 @@ function declareClockEncounters<Parameters>(
     samples: outputSamples,
     bucketTimes: outputBucketTimes,
     pairs: outputPairs,
+    hits: outputHits,
     status: outputStatus
   } = output;
   const pairs = {
@@ -158,9 +161,11 @@ function declareClockEncounters<Parameters>(
       'output.pairs.status'
     )
   };
+  const hits =
+    outputHits === undefined ? undefined : captureTrajectoryEncounterHits(id, outputHits);
   const status = captureWritableStatusFields(id, outputStatus ?? {}, ['candidateOverflow']);
   const destinations = getTrajectoryBindingViews({
-    output: {samples: outputSamples, bucketTimes: outputBucketTimes, pairs, status}
+    output: {samples: outputSamples, bucketTimes: outputBucketTimes, pairs, hits, status}
   });
   const inputs = {positions, timestamps, trackOffsets, clock, maximumGap, distance};
   // Inputs can share storage with each other. Only compare an input to the recipe's destinations.
@@ -217,7 +222,7 @@ function declareClockEncounters<Parameters>(
     trackCount,
     bucketCount,
     bucketTimes,
-    output: {pairs, status}
+    output: {pairs, hits, status}
   });
   scheduleRecipeStage(graph, () => {
     graph.add(resample);

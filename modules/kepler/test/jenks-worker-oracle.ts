@@ -4,7 +4,9 @@
 
 /** Enumerates all legal partitions of a small fixture using direct float64 pairwise costs. */
 export function enumerateJenksThresholds(values: Float32Array, classCount: number): number[] {
-  const sorted = Array.from(values).filter(Number.isFinite).sort((first, second) => first - second);
+  const sorted = Array.from(values)
+    .filter(Number.isFinite)
+    .sort((first, second) => first - second);
   const splits = sorted.flatMap((value, row) =>
     row > 0 && value !== sorted[row - 1] ? [row] : []
   );

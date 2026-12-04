@@ -129,13 +129,7 @@ export class GPURasterSkeleton implements GPUCommandNodeProducer {
     const first = createTransientView(graph, `${id}-first`, 'uint32', count);
     const second = createTransientView(graph, `${id}-second`, 'uint32', count);
     const operation = 'GPURasterSkeleton';
-    const state = createIterationState<Parameters>(
-      graph,
-      `${id}-rounds`,
-      operation,
-      count,
-      id
-    );
+    const state = createIterationState<Parameters>(graph, `${id}-rounds`, operation, count);
     const declarations = `const WIDTH: u32 = ${grid.width}u;
 const HEIGHT: u32 = ${grid.height}u;
 

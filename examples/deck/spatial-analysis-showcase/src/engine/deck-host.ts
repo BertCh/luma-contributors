@@ -15,7 +15,6 @@ import type {Device} from '@luma.gl/core';
 import type {CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import {ArrowDeck} from '../../../arrow-deck';
 import {getDeckExampleProps} from '../../../deck-example-device';
 import {getBasemapGround, resolveBasemap} from '../cartography/grounds';
 import type {
@@ -29,6 +28,7 @@ import {getMetersPerPixel} from '../cartography/zoom';
 import type {TooltipContent} from '../scenes/scene';
 import {SpatialAnalysisDeckEffect, type SpatialAnalysisEffectStats} from './analysis-effect';
 import {AnnotationOverlay} from './annotation-overlay';
+import {ArrowDeck} from './arrow-deck';
 import {
   BASEMAP_STYLE_URLS,
   EMPTY_STYLE,
@@ -334,7 +334,7 @@ export class DeckHost {
       },
       onViewStateChange: ({viewState}) => {
         // Drop transition props so an interpolated state never restarts a transition.
-        this.viewState = toHostViewState(viewState as ViewState);
+        this.viewState = toHostViewState(viewState);
         this.deck.setProps({viewState: this.viewState});
         this.synchronizeBasemap();
         this.handleViewChange();
@@ -1100,9 +1100,7 @@ export class DeckHost {
    * ahead of the data during flights.
    */
   private handleViewChange(): void {
-    const viewport = this.deck?.getViewports()[0] as
-      | (Viewport & {longitude?: number; latitude?: number; pitch?: number; bearing?: number})
-      | undefined;
+    const viewport: (Viewport & Partial<ViewState>) | undefined = this.deck?.getViewports()[0];
     if (!viewport) return;
     const view: ViewState = {
       longitude: viewport.longitude ?? this.viewState.longitude,

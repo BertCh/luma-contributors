@@ -29,3 +29,18 @@ export type {
   GPURoadEndpointStitchingProps,
   GPURoadEndpointStitchingTile
 } from './endpoint-stitching/index';
+
+export {
+  addPreparedRoadExtractionRecipe,
+  GPURoadTilePreparation,
+  GPU_ROAD_TILE_PREPARATION_MAXIMUM_ITERATIONS,
+  GPU_ROAD_TILE_PREPARATION_MAXIMUM_TILES,
+  GPU_ROAD_TILE_PREPARATION_MAXIMUM_WINDOW_CELLS
+} from './tiled-preparation/index';
+export type {
+  GPUPreparedRoadExtractionRecipeProps,
+  GPURoadTilePreparationMask,
+  GPURoadTilePreparationOutput,
+  GPURoadTilePreparationProps,
+  GPURoadTilePreparationTile
+} from './tiled-preparation/index';

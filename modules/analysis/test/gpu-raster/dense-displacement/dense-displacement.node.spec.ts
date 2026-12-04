@@ -567,8 +567,14 @@ it('retains an analytically determined one-pixel shift for nearly parallel gradi
       const bindings = Object.fromEntries(
         declaredBindings!.map(({location, name}) => [location, buffers[name]])
       );
-      // The CPU interpreter lacks phony assignments and ldexp. These samples use exponent zero.
+      // The interpreter ignores swizzles on call results, so bind that result first. It
+      // also lacks phony assignments and ldexp. These samples use exponent zero.
       const executable = source
+        .replace(
+          'let gradient = getRegistrationGradient(stencil, scale).yx;',
+          'let registrationGradient = getRegistrationGradient(stencil, scale);\n' +
+            'let gradient = registrationGradient.yx;'
+        )
         .replace(/^\s*_\s*=[^;]*;/gm, '')
         .replace(/@workgroup_size\((\d+)\)/g, '@workgroup_size($1, 1, 1)')
         .replace(

@@ -73,11 +73,21 @@ export type GPUAnalysisAwareCodecTask = {
   /** Set when the adapter issues buffer copies from raster values or validity. */
   copyRaster?: boolean;
   /**
+   * Optional half-open scoring rectangle in grid-local cell coordinates. The adapter must
+   * still write one result per full-grid cell in row-major order. A column equal to grid.width
+   * or row equal to grid.height requires zero extent on that axis. A zero width or height gives
+   * an empty comparison.
+   * The full rectangle identifies a fixed set of task rows for the lifetime of the graph.
+   * Changing its origin, even at the same extent, requires graph redeclaration.
+   */
+  core?: Readonly<{column: number; row: number; width: number; height: number}>;
+  /**
    * Evaluate BC4 candidates by reading compressed blocks directly. The adapter must evaluate
    * the same statistic over clipped square windows with radius 0–8 pixels. Windows skip invalid
    * and nonfinite cells and are missing only when empty, including at missing centers. Supply one
-   * statistic row per grid cell in row-major order. Every supplied center is scored, including
-   * halo centers. The dense adapter must preserve binary32 extrema, including subnormal values.
+   * statistic row per grid cell in row-major order. Windows read the full grid, including halo
+   * cells, even when scoring only core centers. The dense adapter must preserve binary32 extrema,
+   * including subnormal values.
    * It still evaluates the source and caller-supplied decoded bands. Each BC4 candidate must
    * supply its own status.complete. Omit this option to decode BC4 before calling the adapter.
    */
@@ -130,7 +140,7 @@ export type GPUAnalysisAwareCodecSelectionOutput = {
     encodedByteLength: WordView;
     /** Largest absolute statistic difference or classification disagreement fraction. NaN when unscorable. */
     error: FloatView;
-    /** Rows present in at least one task result. Zero when a required completion certificate fails. */
+    /** Scored rows present in at least one task result. Zero when a required completion certificate fails. */
     count: WordView;
     /** One when both task results are complete, any candidate certificate passes and the union is nonempty. */
     validity: WordView;
@@ -177,9 +187,13 @@ const TABLE_FIELDS = [
  * approximation is one when the selected setting is a lossy codec.
  *
  * Error feasibility uses exact differences and counts. The reported error is rounded to float32.
- * Compile-time: candidate order and payload sizes, grid, task (including the optional
+ * An optional task core restricts which result rows are scored. Task evaluation and candidate
+ * payload accounting retain the full raster footprint.
+ * Compile-time: candidate order and payload sizes, grid, task (including the optional core,
  * compressed focal radius and statistic), and view layouts.
  * Per-frame: tolerance, band, candidate data and certificates, and adapter input contents.
+ * Exception to the per-frame parameter rule: the core origin is part of the captured task row
+ * mapping shared with the adapter. A tile graph captures one core origin at construction.
  */
 export class GPUAnalysisAwareCodecSelection implements GPUCommandNodeProducer {
   readonly id: string;
@@ -275,6 +289,7 @@ export class GPUAnalysisAwareCodecSelection implements GPUCommandNodeProducer {
       'estimatedCommandNodeCount',
       'inputs',
       'copyRaster',
+      'core',
       'compressedFocal',
       'getCommandNodes'
     ]);
@@ -301,6 +316,24 @@ export class GPUAnalysisAwareCodecSelection implements GPUCommandNodeProducer {
       task.copyRaster === undefined || typeof task.copyRaster === 'boolean',
       'task.copyRaster must be boolean when supplied'
     );
+    let core: GPUAnalysisAwareCodecTask['core'];
+    if (task.core !== undefined) {
+      validateRequirement(
+        id,
+        task.core !== null && typeof task.core === 'object' && !Array.isArray(task.core),
+        'task.core must supply column, row, width and height within the grid'
+      );
+      core = captureConstructionFields(task.core, ['column', 'row', 'width', 'height']);
+      validateCapacity(id, 'task.core.column', core.column, 0, grid.width);
+      validateCapacity(id, 'task.core.row', core.row, 0, grid.height);
+      validateCapacity(id, 'task.core.width', core.width, 0, grid.width - core.column);
+      validateCapacity(id, 'task.core.height', core.height, 0, grid.height - core.row);
+      validateRequirement(
+        id,
+        task.rowCount === layout.cellCount,
+        `task.rowCount must be ${layout.cellCount} for task.core (one row per grid cell)`
+      );
+    }
     const focalOptions = task.compressedFocal;
     let compressedFocal: GPUAnalysisAwareCodecTask['compressedFocal'];
     if (focalOptions !== undefined) {
@@ -356,6 +389,7 @@ export class GPUAnalysisAwareCodecSelection implements GPUCommandNodeProducer {
     this.task = Object.freeze({
       ...task,
       inputs: taskInputs,
+      ...(core === undefined ? {} : {core}),
       ...(compressedFocal === undefined ? {} : {compressedFocal})
     });
 

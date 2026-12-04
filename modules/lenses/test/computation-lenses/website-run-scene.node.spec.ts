@@ -13,27 +13,38 @@ import {
   type RunInstance,
   type RunSceneContext
 } from '../../../../website/src/gpu/runs/define-run';
-import type {RunInteraction, RunInteractionState} from '../../../../website/src/gpu/runs/interaction';
+import type {
+  RunInteraction,
+  RunInteractionState
+} from '../../../../website/src/gpu/runs/interaction';
 
 const testState = vi.hoisted(() => ({
   ranges: new Map<Buffer, readonly [number, number] | undefined>()
 }));
 
 vi.mock('../../../../website/src/gpu/runs/pointer-overlay', async importOriginal => ({
-  ...await importOriginal<typeof import('../../../../website/src/gpu/runs/pointer-overlay')>(),
+  ...(await importOriginal<typeof import('../../../../website/src/gpu/runs/pointer-overlay')>()),
   PointerOverlay: class {
     set() {}
     setSpotlightOn() {}
-    fadeSpotlight() { return false; }
-    getLayers() { return []; }
+    fadeSpotlight() {
+      return false;
+    }
+    getLayers() {
+      return [];
+    }
     destroy() {}
   }
 }));
 
 vi.mock('../../../../website/src/gpu/runs/layers', async importOriginal => ({
-  ...await importOriginal<typeof import('../../../../website/src/gpu/runs/layers')>(),
+  ...(await importOriginal<typeof import('../../../../website/src/gpu/runs/layers')>()),
   ValuedLineLayer: class {
-    constructor(_device: Device, _segments: Buffer, private readonly count: Buffer) {}
+    constructor(
+      _device: Device,
+      _segments: Buffer,
+      private readonly count: Buffer
+    ) {}
     update(_view: unknown, _theme: unknown, look: LookOptions) {
       testState.ranges.set(this.count, look.range);
     }
@@ -47,7 +58,12 @@ class MemoryBuffer {
   readonly byteLength: number;
   readonly data: Uint8Array;
 
-  constructor(readonly device: Device, readonly usage: number, byteLength: number, init?: Uint8Array) {
+  constructor(
+    readonly device: Device,
+    readonly usage: number,
+    byteLength: number,
+    init?: Uint8Array
+  ) {
     this.byteLength = byteLength;
     this.data = new Uint8Array(byteLength);
     if (init) this.data.set(init);
@@ -85,7 +101,11 @@ function createSceneFixture() {
     },
     createCommandEncoder: () => {
       const copies: MemoryCopy[] = [];
-      return {copyBufferToBuffer: (copy: MemoryCopy) => copies.push(copy), finish: () => copies, destroy() {}};
+      return {
+        copyBufferToBuffer: (copy: MemoryCopy) => copies.push(copy),
+        finish: () => copies,
+        destroy() {}
+      };
     },
     submit: (copies: MemoryCopy[] = []) => {
       for (const copy of copies) {
@@ -97,19 +117,34 @@ function createSceneFixture() {
     }
   } as unknown as Device;
   const context: RunSceneContext = {
-    canvas: {} as HTMLCanvasElement, device, width: 64, height: 64,
-    theme: 'dark', reducedMotion: true, seed: 1, parameters: {}
+    canvas: {} as HTMLCanvasElement,
+    device,
+    width: 64,
+    height: 64,
+    theme: 'dark',
+    reducedMotion: true,
+    seed: 1,
+    parameters: {}
   };
   const makeBuffer = <Format extends RunFormat>(
-    format: Format, values: Float32Array | Uint32Array, length = values.length
+    format: Format,
+    values: Float32Array | Uint32Array,
+    length = values.length
   ): RunBuffer<Format> => {
     const memory = new MemoryBuffer(
-      device, Buffer.COPY_SRC, values.byteLength, new Uint8Array(values.buffer)
+      device,
+      Buffer.COPY_SRC,
+      values.byteLength,
+      new Uint8Array(values.buffer)
     );
     return {
-      id: format, format, length, buffer: memory as unknown as Buffer,
+      id: format,
+      format,
+      length,
+      buffer: memory as unknown as Buffer,
       view: {} as RunBuffer<Format>['view'],
-      write: words => memory.data.set(new Uint8Array(words.buffer, words.byteOffset, words.byteLength))
+      write: words =>
+        memory.data.set(new Uint8Array(words.buffer, words.byteOffset, words.byteLength))
     };
   };
   return {context, makeBuffer, state};
@@ -138,12 +173,15 @@ test('interaction defaults accept two-argument states and explicit extras stay t
   type DefaultInteraction = NonNullable<OperationRunSpec<unknown, unknown>['interaction']>;
   type DefaultState = RunInteractionState<unknown, unknown>;
   type RecordExtra = {count: number};
-  type RecordInteraction = NonNullable<OperationRunSpec<unknown, unknown, RecordExtra>['interaction']>;
+  type RecordInteraction = NonNullable<
+    OperationRunSpec<unknown, unknown, RecordExtra>['interaction']
+  >;
   expectTypeOf<Parameters<DefaultInteraction['resolve']>[1]>().toEqualTypeOf<DefaultState>();
   expectTypeOf<DefaultState['extra']>().toEqualTypeOf<undefined>();
   expectTypeOf<RunInteraction<unknown, unknown>>().toEqualTypeOf<DefaultInteraction>();
-  expectTypeOf<Parameters<RecordInteraction['resolve']>[1]['extra']>()
-    .toEqualTypeOf<RecordExtra | undefined>();
+  expectTypeOf<Parameters<RecordInteraction['resolve']>[1]['extra']>().toEqualTypeOf<
+    RecordExtra | undefined
+  >();
 });
 
 test('a failed batched read leaves the last picture visible and prevents settlement', async () => {
@@ -166,9 +204,12 @@ test('a failed batched read leaves the last picture visible and prevents settlem
       const requested = await Promise.all([read(outputs.first), read(outputs.second)]);
       return requested.map(bytes => new Uint32Array(bytes.buffer, bytes.byteOffset, 1)[0]);
     },
-    draw: ({extra}) => { drawn.push(extra); return []; }
+    draw: ({extra}) => {
+      drawn.push(extra);
+      return [];
+    }
   });
-  const instance = await scene(fixture.context) as RunInstance;
+  const instance = (await scene(fixture.context)) as RunInstance;
   try {
     expect(drawn.at(-1)).toEqual([1, 101]);
     fixture.state.rejectMap = true;
@@ -208,7 +249,7 @@ test('startup refreshes existing peek subscriptions after a readback-driven exec
     },
     draw: []
   });
-  const instance = await scene(fixture.context) as RunInstance;
+  const instance = (await scene(fixture.context)) as RunInstance;
   try {
     expect(instance.debug.getRunCount()).toBe(2);
     expect(instance.debug.getReadout()).toBe('count 2');
@@ -240,7 +281,7 @@ test('auto line ramps use each drawn prefix of a shared resident values buffer',
       {layer: 'lines', segments, segmentValues, count: fullCount}
     ]
   });
-  const instance = await scene(fixture.context) as RunInstance;
+  const instance = (await scene(fixture.context)) as RunInstance;
   try {
     await expect(instance.debug.settle(1000)).resolves.toEqual({status: 'settled'});
     expect(testState.ranges.get(shortCount.buffer)).toEqual([1, 2]);
@@ -271,7 +312,7 @@ test('sequential uint32 line ranges ignore missing words and reset an all-missin
     }),
     draw: [{layer: 'lines', segments, segmentValues, count, ramp: 'sequential'}]
   });
-  const instance = await scene(fixture.context) as RunInstance;
+  const instance = (await scene(fixture.context)) as RunInstance;
   try {
     await expect(instance.debug.settle(1000)).resolves.toEqual({status: 'settled'});
     expect(testState.ranges.get(count.buffer)).toEqual([1, 2]);

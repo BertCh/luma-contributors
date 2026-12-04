@@ -526,7 +526,13 @@ export class GPUSegregationChange implements GPUCommandNodeProducer {
     }
     if (personAllocation) {
       validateChangeView(id, `${allocationPath}.seed`, personAllocation.seed, 'uint32', 1);
-      validateChangeView(id, `${allocationPath}.drawCount`, personAllocation.drawCount, 'uint32', 1);
+      validateChangeView(
+        id,
+        `${allocationPath}.drawCount`,
+        personAllocation.drawCount,
+        'uint32',
+        1
+      );
       validateChangeView(
         id,
         `${allocationPath}.marginIssues`,
@@ -668,7 +674,8 @@ export class GPUSegregationChange implements GPUCommandNodeProducer {
       ...(props.randomization?.model === 'person-allocation'
         ? {
             'person-allocation margin scratch':
-              getPersonAllocationScratchLength(unitCount, groupCount) * Uint32Array.BYTES_PER_ELEMENT
+              getPersonAllocationScratchLength(unitCount, groupCount) *
+              Uint32Array.BYTES_PER_ELEMENT
           }
         : {})
     });

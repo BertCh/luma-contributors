@@ -84,8 +84,6 @@ export function createTerrainFlowFlatNodes<Parameters>(
   const makeView = (suffix: string) =>
     createContributorTransientView<'float32', Parameters>(
       graph,
-      OPERATION,
-      props.id,
       `${props.id}-flats-${suffix}`,
       'float32',
       cellCount

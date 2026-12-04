@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-FileCopyrightText: Copyright (c) vis.gl contributors -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Mean radiant temperature | Courtyard</title>
+    <link rel="stylesheet" href="./courtyard.css" />
+  </head>
+  <body>
+    <main>
+      <header class="page-header">
+        <h1>Mean radiant temperature</h1>
+        <p>A west wall shades one receiver in a synthetic courtyard. Compare the radiation a standing person receives at each location.</p>
+      </header>
+
+      <section class="scenario" aria-label="Courtyard setting">
+        <figure>
+          <div class="plan-labels"><span>Sun from west →</span><span>North ↑</span></div>
+          <div
+            class="courtyard-plan"
+            id="courtyard-plan"
+            role="img"
+            aria-label="Courtyard plan. A wall on the west edge shades the western receiver. The eastern receiver is in direct sun."
+          ></div>
+          <figcaption id="courtyard-caption"></figcaption>
+        </figure>
+        <section class="weather" aria-labelledby="weather-heading">
+          <h2 id="weather-heading">Weather and materials</h2>
+          <dl id="weather-inputs"></dl>
+        </section>
+      </section>
+
+      <section aria-labelledby="receivers-heading">
+        <h2 id="receivers-heading">Compare the receivers</h2>
+        <p class="panel-note">Both receivers see the same courtyard skyline. Fractions are projected onto each full panel. Ground fills the down panel and the lower half of each cardinal panel.</p>
+        <p id="compute-status" class="compute-status" role="status">Calculating with WebGPU…</p>
+        <div class="receivers" id="receivers"></div>
+      </section>
+      <footer><code>GPUMeanRadiantTemperature</code> estimates shortwave and longwave exchange for one instant. It assumes isotropic sky diffuse irradiance and uses open-sky longwave irradiance for wall reflection.</footer>
+    </main>
+    <script type="module" src="./browser.ts"></script>
+  </body>
+</html>

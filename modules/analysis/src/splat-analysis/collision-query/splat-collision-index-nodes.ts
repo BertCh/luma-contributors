@@ -43,10 +43,18 @@ export function createIndexedCollisionNodes<Parameters>(
 ): GPUCommandNode<Parameters>[] {
   const {leafCapacity, subtreeCount} = getSplatCollisionIndexLayout(sceneCount);
   const centreBounds = createCollisionBoundsTree(
-    graph, `${id}-centre-bvh`, 'float32x3', sceneCount, leafCapacity
+    graph,
+    `${id}-centre-bvh`,
+    'float32x3',
+    sceneCount,
+    leafCapacity
   );
   const radiusBounds = createCollisionBoundsTree(
-    graph, `${id}-radius-bvh`, 'float32x2', sceneCount, leafCapacity
+    graph,
+    `${id}-radius-bvh`,
+    'float32x2',
+    sceneCount,
+    leafCapacity
   );
   const nodes: GPUCommandNode<Parameters>[] = [
     createWGSLKernelNode(graph, {

@@ -20,4 +20,7 @@ export {
   POSE_LEAST_SQUARES_MAXIMUM_BATCH_COUNT,
   POSE_LEAST_SQUARES_MAXIMUM_OBSERVATIONS
 } from './pose-least-squares-parameters';
-export type {PoseLeastSquaresParameters, PoseLeastSquaresShape} from './pose-least-squares-parameters';
+export type {
+  PoseLeastSquaresParameters,
+  PoseLeastSquaresShape
+} from './pose-least-squares-parameters';

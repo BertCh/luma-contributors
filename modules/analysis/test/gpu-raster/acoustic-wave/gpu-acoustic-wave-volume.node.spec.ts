@@ -101,8 +101,14 @@ it('admits the three-axis envelope and names volume shape, CFL and wavelength re
     'volume must supply depth and layerSpacing'
   );
   refuse({volume: {...props.volume, depth: 0}}, `volume.depth must be an integer in [1, ${cap}]`);
-  refuse({volume: {...props.volume, depth: cap}}, `volume cell count must be an integer in [1, ${cap}]`);
-  refuse({volume: {...props.volume, layerSpacing: 0}}, 'volume.layerSpacing must be a finite number');
+  refuse(
+    {volume: {...props.volume, depth: cap}},
+    `volume cell count must be an integer in [1, ${cap}]`
+  );
+  refuse(
+    {volume: {...props.volume, layerSpacing: 0}},
+    'volume.layerSpacing must be a finite number'
+  );
   // 0.6 would pass the 2D limit where both spacings equal one.
   refuse({timeStep: 0.6}, CFL_LIMIT_MESSAGE);
   // The exact norm is just below one. Rounding the two 0.6 coefficients up makes the packet unstable.
@@ -171,9 +177,14 @@ it('packs active layer spacing and validates the width against all three dimensi
     `${ID} maximumFrequency, minimumSoundSpeed and volume.layerSpacing must allow at least 16 cells`
   );
   expect(() =>
-    getGPUAcousticWaveVolumeParameterValues(props, props.grid, {...volume, depth: 1}, {
-      spongeWidth: 1
-    })
+    getGPUAcousticWaveVolumeParameterValues(
+      props,
+      props.grid,
+      {...volume, depth: 1},
+      {
+        spongeWidth: 1
+      }
+    )
   ).toThrow(`${ID} spongeWidth must be an integer in [0, 0]`);
 });
 
@@ -212,7 +223,10 @@ it('validates packed three-face state, full voxel counts and sparse layer coordi
     {sources: {...sources, locations: [sources.locations[0], sources.locations[0]]}},
     'sources.locations must use distinct cells'
   );
-  const receivers = {...output.receivers, locations: [{...output.receivers.locations[0], layer: 4}]};
+  const receivers = {
+    ...output.receivers,
+    locations: [{...output.receivers.locations[0], layer: 4}]
+  };
   refuse(
     {output: {...output, receivers}},
     'output.receivers.locations[0].layer must be an integer in [0, 3]'
@@ -231,7 +245,11 @@ it('captures depth, spacing and layer indices and declares guarded staggered ker
   expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
   const parsed = getParsedKernelSources(nodes);
   for (const pass of ['prepare-cells', 'velocity-2', 'pressure-2']) {
-    expect(parsed.constantsById.get(`${ID}-${pass}`)).toMatchObject({WIDTH: 3, HEIGHT: 2, DEPTH: 4});
+    expect(parsed.constantsById.get(`${ID}-${pass}`)).toMatchObject({
+      WIDTH: 3,
+      HEIGHT: 2,
+      DEPTH: 4
+    });
   }
   expect(parsed.constantsById.get(`${ID}-initialize`)).toMatchObject({MAXIMUM_LAYER_COURANT: 0.5});
   expect(parsed.get(`${ID}-velocity-0`)).toContain('vec3<u32>(1u, WIDTH, WIDTH * HEIGHT)');
@@ -241,7 +259,9 @@ it('captures depth, spacing and layer indices and declares guarded staggered ker
   for (const pass of ['prepare-cells', 'velocity-0', 'pressure-0', 'inject-sources-0']) {
     expect(parsed.get(`${ID}-${pass}`)).toContain('0x1p40f');
   }
-  expect(parsed.get(`${ID}-commit-0`)).toContain('trialVelocity[trialVelocityOffset + faceWord + 2u]');
+  expect(parsed.get(`${ID}-commit-0`)).toContain(
+    'trialVelocity[trialVelocityOffset + faceWord + 2u]'
+  );
   expect(parsed.get(`${ID}-inject-sources-2`)).toContain('array<u32, 2>(16u, 22u)');
   expect(parsed.get(`${ID}-receivers-2`)).toContain('array<u32, 1>(23u)');
   for (const {source} of parsed.configurations) {

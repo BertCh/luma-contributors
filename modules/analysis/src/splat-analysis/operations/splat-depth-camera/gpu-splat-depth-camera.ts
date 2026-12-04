@@ -126,16 +126,23 @@ export class GPUSplatDepthCamera implements GPUCommandNodeProducer {
   private readonly views: Readonly<Record<string, GraphDataView>>;
 
   constructor(props: GPUSplatDepthCameraProps) {
-    const {id = SPLAT_DEPTH_CAMERA_ID, spatialContext, directions, cameraForward, raycast, parameters, output} =
-      captureConstructionFields(props, [
-        'id',
-        'spatialContext',
-        'directions',
-        'cameraForward',
-        'raycast',
-        'parameters',
-        'output'
-      ]);
+    const {
+      id = SPLAT_DEPTH_CAMERA_ID,
+      spatialContext,
+      directions,
+      cameraForward,
+      raycast,
+      parameters,
+      output
+    } = captureConstructionFields(props, [
+      'id',
+      'spatialContext',
+      'directions',
+      'cameraForward',
+      'raycast',
+      'parameters',
+      'output'
+    ]);
     this.id = id;
     this.spatialContext = snapshotConstructionSpatialContext(
       resolveGPUSpatialContext(`${id} spatialContext`, spatialContext, {
@@ -297,9 +304,16 @@ export class GPUSplatDepthCamera implements GPUCommandNodeProducer {
     if (plan.directions.length > 0) {
       nodes.push(createSplatDepthCameraSampleNode(graph, id, plan));
       if (plan.cameraForward && plan.output.axialDepth) {
-        nodes.push(createSplatDepthCameraAxialNode(
-          graph, id, plan.directions, plan.cameraForward, plan.output.range, plan.output.axialDepth
-        ));
+        nodes.push(
+          createSplatDepthCameraAxialNode(
+            graph,
+            id,
+            plan.directions,
+            plan.cameraForward,
+            plan.output.range,
+            plan.output.axialDepth
+          )
+        );
       }
     }
     nodes.push(createSplatDepthCameraStatusNode(graph, id, plan));

@@ -4,6 +4,11 @@
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
+import {getInt64TimeWords} from '../../../src/dataframe-analysis/time-window-filter/time-words';
+import {
+  CLOSEST_APPROACH_SEGMENT_WORDS,
+  createClosestApproachRowSkipNode
+} from '../../../src/gpu-spatial-analysis/trajectory-encounters/closest-approach-kernels';
 import {
   GPUTrajectoryClosestApproach,
   type GPUTrajectoryClosestApproachProps
@@ -26,6 +31,7 @@ import {
   createCPUGraphMemory,
   executeCommandNodesOnCPU
 } from '../segment-intersection/wgsl-graph-executor';
+import {isClosestApproachInt64Gap} from './closest-approach-gap-oracle';
 
 it('subtracts timestamp ticks without converting milliseconds into seconds', () => {
   const device = createNullWebGPUDevice();
@@ -261,7 +267,7 @@ it('GPUTrajectoryClosestApproach declares parseable kernels within the core limi
   const order = [
     'trajectory-closest-approach-clear',
     'trajectory-closest-approach-segments',
-    'trajectory-closest-approach-segment-scan',
+    'trajectory-closest-approach-entry-saturate',
     'trajectory-closest-approach-entries',
     'trajectory-closest-approach-entry-sort',
     'trajectory-closest-approach-pairs',
@@ -390,15 +396,182 @@ it('GPUTrajectoryClosestApproach validates its distance frame', () => {
   device.destroy();
 });
 
-it('rejects maximumGap with no logical rows over a valid backing word', () => {
+it('rejects maximumGap with an empty view or a non-float32 format', () => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   try {
     const backing = createTransientView(graph, 'gap-word', 'float32', 1);
     const maximumGap = graph.createDataView(backing.buffer, {format: 'float32', length: 0});
     expect(() => new GPUTrajectoryClosestApproach(createProps(graph, 2, {maximumGap}))).toThrow(
-      /maximumGap must contain at least one row/
+      /^trajectory-closest-approach maximumGap must contain at least one row/
     );
+    const integerGap = createTransientView(graph, 'integer-gap', 'uint32', 1);
+    expect(
+      () =>
+        new GPUTrajectoryClosestApproach(
+          createProps(graph, 2, {maximumGap: integerGap as unknown as typeof maximumGap})
+        )
+    ).toThrow(
+      /^trajectory-closest-approach maximumGap must be packed, uint32-aligned float32 GPU data/
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
+it('distinguishes equality from one tick over even when both durations round to the limit', () => {
+  const limit = 2 ** 25;
+  expect(Math.fround(limit + 1)).toBe(limit);
+  expect(isClosestApproachInt64Gap(0n, BigInt(limit), limit)).toBe(false);
+  expect(isClosestApproachInt64Gap(0n, BigInt(limit) + 1n, limit)).toBe(true);
+  expect(isClosestApproachInt64Gap(0n, 1n, 1.75)).toBe(false);
+  expect(isClosestApproachInt64Gap(0n, 2n, 1.75)).toBe(true);
+});
+
+it('checks Int64 row-skip results against a BigInt duration oracle', () => {
+  const minimumTimestamp = -(2n ** 63n);
+  const maximumTimestamp = 2n ** 63n - 1n;
+  const borrowedStart = -(2n ** 60n) - 16n;
+  const intervals = [
+    [borrowedStart, borrowedStart + 2n ** 25n],
+    [borrowedStart, borrowedStart + 2n ** 25n + 1n],
+    [borrowedStart, borrowedStart + 2n ** 32n + 512n],
+    [borrowedStart, borrowedStart + 2n ** 32n + 513n],
+    [0n, 2n ** 55n + 1n],
+    [minimumTimestamp, 0n],
+    [minimumTimestamp, 1n],
+    [minimumTimestamp, maximumTimestamp],
+    [minimumTimestamp, minimumTimestamp + 1n],
+    [maximumTimestamp, minimumTimestamp],
+    [0n, 0n],
+    [0n, 2n],
+    [0n, 1n] // Masked independently of its duration.
+  ] as const;
+  const trackCount = intervals.length;
+  const rowCount = 2 * trackCount;
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    const timestampBacking = createTransientView(graph, 'gap-times', 'uint32x2', rowCount + 1);
+    const timestamps = graph.createDataView(timestampBacking.buffer, {
+      format: 'uint32x2',
+      length: rowCount,
+      byteOffset: 8
+    });
+    const trackOffsets = createTransientView(graph, 'gap-offsets', 'uint32', trackCount + 1);
+    const trackValid = createTransientView(graph, 'gap-mask', 'uint32', trackCount);
+    const gapBacking = createTransientView(graph, 'gap-limits', 'float32', 2);
+    const maximumGap = graph.createDataView(gapBacking.buffer, {
+      format: 'float32',
+      length: 1,
+      byteOffset: 4
+    });
+    const rowSkip = createTransientView(graph, 'gap-skips', 'uint32', rowCount);
+    const node = createClosestApproachRowSkipNode(graph, {
+      id: 'gap-row-skip',
+      shape: {
+        rowCount,
+        trackCount,
+        cellSize: 1,
+        timeCellSize: 1,
+        entryCapacity: 64,
+        hitCapacity: 16,
+        pairCapacity: 1,
+        isWordMode: true
+      },
+      timestamps,
+      trackOffsets,
+      trackValid,
+      maximumGap,
+      rowSkip
+    });
+    const memory = createCPUGraphMemory();
+    memory.write(timestamps, getInt64TimeWords(BigInt64Array.from(intervals.flat())));
+    memory.write(
+      trackOffsets,
+      Uint32Array.from({length: trackCount + 1}, (_, track) => 2 * track)
+    );
+    const mask = new Uint32Array(trackCount).fill(1);
+    mask[trackCount - 1] = 0;
+    memory.write(trackValid, mask);
+
+    // Also cover the branches for fractional limits, shifts across the word boundary,
+    // durations with the high sign bit set, and limits that admit the entire Int64 span.
+    const limits = [
+      2 ** 25,
+      0,
+      -0,
+      -1,
+      NaN,
+      Infinity,
+      -Infinity,
+      2 ** -149,
+      1.75,
+      2 ** 32 + 512,
+      2 ** 55,
+      2 ** 63,
+      2 ** 64 - 2 ** 40,
+      2 ** 64
+    ];
+    for (const limit of limits) {
+      memory.write(maximumGap, Float32Array.of(limit));
+      executeCommandNodesOnCPU([node], memory);
+      const expected = intervals.flatMap(([start, end], track) => [
+        Number(mask[track] === 0 || isClosestApproachInt64Gap(start, end, limit)),
+        1 // The last row of every track cannot start a segment.
+      ]);
+      expect(Array.from(memory.readUint32(rowSkip)), `maximumGap ${limit}`).toEqual(expected);
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+it('keeps the first grid entry and reports overflow when a later prefix crosses 2^32', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    recordWGSLKernelNodes(graph);
+    const props = createProps(graph, 2, {
+      id: 'entry-prefix',
+      positions: createTransientView(graph, 'prefix-positions', 'float32x2', 3),
+      timestamps: createTransientView(graph, 'prefix-times', 'float32', 3),
+      cellSize: 1,
+      timeCellSize: 1,
+      entryCapacity: 1
+    });
+    const nodes = new GPUTrajectoryClosestApproach(props).getCommandNodes(graph);
+    const saturation = getWGSLKernelNodeRecord(graph, 'entry-prefix-entry-saturate')!;
+    const entries = getWGSLKernelNodeRecord(graph, 'entry-prefix-entries')!;
+    const binding = (record: typeof entries, name: string) =>
+      record.bindings.find(candidate => candidate.name === name)!.view;
+    const offsets = binding(saturation, 'offsets');
+    expect(binding(entries, 'segmentStarts')).toBe(offsets);
+
+    const memory = createCPUGraphMemory();
+    // Collapse the middle run into one synthetic count. The wide inclusive prefixes are
+    // 2, 2^32 and 2^32 + 1, so the last row would get offset zero from a wrapped scan.
+    memory.write(binding(entries, 'segmentCounts'), Uint32Array.of(2, 0xfffffffe, 1));
+    memory.write(binding(saturation, 'low'), Uint32Array.of(2, 0, 1));
+    memory.write(binding(saturation, 'high'), Uint32Array.of(0, 1, 1));
+    const boxes = new Float32Array(3 * CLOSEST_APPROACH_SEGMENT_WORDS);
+    boxes.set([0.5, 0.5, 0.5, 1.5, 0.5, 0.5]);
+    boxes.set([4.5, 0.5, 0.5, 4.5, 0.5, 0.5], 2 * CLOSEST_APPROACH_SEGMENT_WORDS);
+    memory.write(binding(entries, 'segmentRecords'), boxes);
+    const keys = binding(entries, 'entryKeys');
+    const records = binding(entries, 'entryRecords');
+    memory.write(keys, Uint32Array.of(0xffffffff));
+    memory.write(records, new Uint32Array(4).fill(0xffffffff));
+    executeCommandNodesOnCPU(
+      nodes.filter(node => [saturation.id, entries.id, 'entry-prefix-status'].includes(node.id)),
+      memory
+    );
+    expect(Array.from(memory.readUint32(offsets))).toEqual([0, 2, 0xffffffff]);
+    expect(Array.from(memory.readUint32(binding(saturation, 'total')))).toEqual([0, 0xffffffff, 0]);
+    expect(Array.from(memory.readUint32(keys))).toEqual([0]);
+    expect(Array.from(memory.readUint32(records))).toEqual([0, 0, 0, 0]);
+    expect(memory.readUint32(props.output.status.entryOverflow)[0]).toBe(1);
+    expect(memory.readUint32(props.output.status.hitOverflow)[0]).toBe(0);
   } finally {
     device.destroy();
   }

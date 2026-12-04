@@ -4,14 +4,18 @@
 
 import {
   getGPUAdamStepParameterValues,
-  validateCapacity
+  validateCapacity,
+  validateRequirement,
+  validateViewLength
 } from '@luma-contributors/analysis/analysis-core';
 import {
   getGPURasterNeuralTileCodecLayout,
+  getGPURasterNeuralTileCodecTimeParameterValues,
   getGPURepresentationErrorReportParameterValues,
   GPURasterNeuralTileCodec,
   initializeGPURasterNeuralField,
-  type GPURasterNeuralFieldModel
+  type GPURasterNeuralFieldModel,
+  type GPURasterNeuralTileCodecLayout
 } from '@luma-contributors/analysis/raster-analysis';
 import type {Buffer, Device} from '@luma.gl/core';
 import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
@@ -27,6 +31,7 @@ import {
 } from './neural-globe-field';
 
 const STREAM_ID = 'neural-globe';
+const PLAYBACK_ID = 'neural-globe-playback';
 // Full batches cover a clipped tile and its halo. A fixed fit budget keeps playback preparation bounded.
 const BATCH_SIZE = (NEURAL_GLOBE_TILE_SIZE + NEURAL_GLOBE_HALO_SIZE) * NEURAL_GLOBE_GRID.height;
 const MAXIMUM_ITERATIONS = 16;
@@ -35,26 +40,31 @@ const MODEL: GPURasterNeuralFieldModel = {
   hiddenWidths: [],
   encoding: {kind: 'fourier', frequencyCount: 3}
 };
+const MODEL_SEED = [41, 9] as const;
 
 // Tile-normalized x and y span two units per core. The half-cycles per unit give a
 // longitudinal, latitudinal and diagonal wave. Each model fits both phases of each wave.
 const FREQUENCIES = Float32Array.of(0.5, 0, 0, 0.5, 0.5, 0.5);
 
-export type NeuralGlobeFrame = {
+export type NeuralGlobeRasterSnapshot = {
   frameIndex: number;
   source: Float32Array;
   decoded: Float32Array;
   validity: Uint32Array;
   absoluteError: Float32Array;
-  /** The model and validity words, copied to the receiver as opaque bytes. */
-  encoded: {models: Uint32Array; validity: Uint32Array};
-  /** Layout accounting includes the shared controls and basis for one standalone slice. */
+  /** Payload plus one copy of the shared controls and basis. */
   encodedByteLength: number;
+  /** Uncompressed bytes for the same slice or pair of slices. */
   sourceByteLength: number;
   /** Wall time from decode submission through readback, including preceding GPU queue delay. */
   decodeMilliseconds: number;
   rootMeanSquareError: number;
   maximumAbsoluteError: number;
+};
+
+export type NeuralGlobeFrame = NeuralGlobeRasterSnapshot & {
+  /** The model and validity words, copied to the receiver as opaque bytes. */
+  encoded: {models: Uint32Array; validity: Uint32Array};
   iterationCount: number;
   iterationLimitReached: boolean;
 };
@@ -76,8 +86,11 @@ export function createNeuralGlobeFrames(
   device: Device,
   options: NeuralGlobeStreamOptions = {}
 ): NeuralGlobeFrameStream {
-  const {startFrameIndex = 0, frameCount = NEURAL_GLOBE_FRAME_COUNT - startFrameIndex, signal} =
-    options;
+  const {
+    startFrameIndex = 0,
+    frameCount = NEURAL_GLOBE_FRAME_COUNT - startFrameIndex,
+    signal
+  } = options;
   validateCapacity(STREAM_ID, 'startFrameIndex', startFrameIndex, 0, NEURAL_GLOBE_FRAME_COUNT - 1);
   validateCapacity(
     STREAM_ID,
@@ -116,6 +129,188 @@ async function finishReadbacks<Reads extends readonly unknown[]>(reads: Reads) {
   }
 }
 
+type PlaybackSlice = Pick<NeuralGlobeFrame, 'frameIndex' | 'encoded'>;
+
+/** A scene-owned receiver. Calls are sequential and use two completed slices from the same stream. */
+export function createNeuralGlobePlaybackDecoder(device: Device) {
+  const layout = getGPURasterNeuralTileCodecLayout(
+    NEURAL_GLOBE_GRID,
+    MODEL,
+    NEURAL_GLOBE_TILE_SIZE,
+    NEURAL_GLOBE_HALO_SIZE
+  );
+  let receiver: Awaited<ReturnType<typeof compilePlaybackReceiver>> | undefined;
+  let decoding = false;
+  let closed = false;
+  const destroy = () => {
+    closed = true;
+    if (!decoding) {
+      receiver?.resources.destroy();
+      receiver = undefined;
+    }
+  };
+  return {
+    getCompiledGraphs: () => (!closed && receiver ? [receiver.graph] : []),
+    async decode(
+      lower: PlaybackSlice,
+      upper: PlaybackSlice,
+      position: number
+    ): Promise<NeuralGlobeRasterSnapshot | undefined> {
+      if (closed) return undefined;
+      validateRequirement(PLAYBACK_ID, !decoding, 'decode allows at most one request in flight');
+      const time = getGPURasterNeuralTileCodecTimeParameterValues(
+        lower.frameIndex,
+        upper.frameIndex,
+        position
+      );
+      const effectivePosition = time[2];
+      const packets = [
+        ['lower', {...lower.encoded}],
+        ['upper', {...upper.encoded}]
+      ] as const;
+      for (const [name, packet] of packets) {
+        validateViewLength(
+          PLAYBACK_ID,
+          `${name}.encoded.models`,
+          packet.models,
+          layout.modelWordCount
+        );
+        validateViewLength(
+          PLAYBACK_ID,
+          `${name}.encoded.validity`,
+          packet.validity,
+          layout.validityWordCount
+        );
+      }
+      decoding = true;
+      try {
+        receiver ??= await compilePlaybackReceiver(device, layout, time);
+        if (closed) return undefined;
+        const {
+          graph,
+          timeParameters,
+          slices,
+          values,
+          validity: validityBuffer,
+          complete
+        } = receiver;
+        for (const [name, packet] of packets) {
+          const buffers = slices[name];
+          buffers.models.write(packet.models);
+          buffers.validity.write(packet.validity);
+        }
+        timeParameters.write(time);
+        const decodeStart = performance.now();
+        submitGraph(device, graph);
+        const [decoded, validity, status] = await finishReadbacks([
+          readFloats(values),
+          readWords(validityBuffer),
+          readWords(complete)
+        ] as const);
+        const decodeMilliseconds = performance.now() - decodeStart;
+        if (closed) return undefined;
+        if (status[0] !== 1) throw new Error(`${PLAYBACK_ID} decode incomplete`);
+
+        const source = createNeuralGlobeSource(effectivePosition);
+        let validCount = 0;
+        let squaredError = 0;
+        let maximumAbsoluteError = 0;
+        const absoluteError = decoded.map((value, cell) => {
+          if (!validity[cell]) return NaN;
+          const error = Math.abs(value - source[cell]);
+          validCount++;
+          squaredError += error * error;
+          maximumAbsoluteError = Math.max(maximumAbsoluteError, error);
+          return error;
+        });
+        return {
+          frameIndex: effectivePosition,
+          source,
+          decoded,
+          validity,
+          absoluteError,
+          encodedByteLength:
+            layout.encodedByteLength + 4 * (layout.modelWordCount + layout.validityWordCount),
+          sourceByteLength: 2 * layout.sourceByteLength,
+          decodeMilliseconds,
+          rootMeanSquareError: validCount ? Math.sqrt(squaredError / validCount) : NaN,
+          maximumAbsoluteError: validCount ? maximumAbsoluteError : NaN
+        };
+      } finally {
+        decoding = false;
+        if (closed) destroy();
+      }
+    },
+    destroy
+  };
+}
+
+async function compilePlaybackReceiver(
+  device: Device,
+  layout: GPURasterNeuralTileCodecLayout,
+  time: Float32Array
+) {
+  const resources = new SpatialAnalysisResources(device, PLAYBACK_ID);
+  try {
+    const initialized = initializeGPURasterNeuralField(MODEL, {seed: MODEL_SEED});
+    const commandGraph = new GPUCommandGraph<undefined>(device, {id: `${PLAYBACK_ID}-decode`});
+    const view = createGraphBufferImporter(commandGraph);
+    const createSlice = (name: string) => ({
+      models: resources.createBuffer(`${name}-models`, 4 * layout.modelWordCount),
+      validity: resources.createBuffer(`${name}-validity`, 4 * layout.validityWordCount)
+    });
+    const slices = {lower: createSlice('lower'), upper: createSlice('upper')};
+    const bindSlice = (buffers: typeof slices.lower) => ({
+      models: view(buffers.models, 'uint32'),
+      validity: view(buffers.validity, 'uint32')
+    });
+    const timeParameters = resources.createBuffer('time', time);
+    const values = resources.createBuffer('values', layout.sourceByteLength);
+    const validity = resources.createBuffer('validity', 4 * NEURAL_GLOBE_CELL_COUNT);
+    const complete = resources.createBuffer('complete', 4);
+    commandGraph.add(
+      new GPURasterNeuralTileCodec({
+        id: PLAYBACK_ID,
+        mode: 'decode',
+        grid: NEURAL_GLOBE_GRID,
+        model: MODEL,
+        tileSize: NEURAL_GLOBE_TILE_SIZE,
+        haloSize: NEURAL_GLOBE_HALO_SIZE,
+        denseControls: view(
+          resources.createBuffer('dense-controls', initialized.denseControls),
+          'float32'
+        ),
+        frequencies: view(resources.createBuffer('frequencies', FREQUENCIES), 'float32'),
+        encoded: bindSlice(slices.lower),
+        temporal: {
+          upper: bindSlice(slices.upper),
+          parameters: view(timeParameters, 'float32'),
+          // The synthetic clock advances one relative second per source frame.
+          temporalContext: {
+            encoding: 'float32-relative',
+            epoch: 0n,
+            unit: 'second',
+            axis: {kind: 'irregular'}
+          }
+        },
+        output: {
+          values: view(values, 'float32'),
+          validity: view(validity, 'uint32'),
+          status: {
+            complete: view(complete, 'uint32'),
+            approximation: view(resources.createBuffer('approximation', 4), 'uint32')
+          }
+        }
+      })
+    );
+    const graph = resources.track(await commandGraph.compileAsync());
+    return {graph, resources, timeParameters, slices, values, validity, complete};
+  } catch (error) {
+    resources.destroy();
+    throw error;
+  }
+}
+
 async function* streamFrames(
   device: Device,
   startFrameIndex: number,
@@ -134,7 +329,7 @@ async function* streamFrames(
       NEURAL_GLOBE_TILE_SIZE,
       NEURAL_GLOBE_HALO_SIZE
     );
-    const initialized = initializeGPURasterNeuralField(MODEL, {seed: [41, 9]});
+    const initialized = initializeGPURasterNeuralField(MODEL, {seed: MODEL_SEED});
     const sourceBuffer = resources.createBuffer('source', layout.sourceByteLength);
     const sourceValidity = resources.createBuffer(
       'source-validity',
@@ -143,7 +338,10 @@ async function* streamFrames(
     const denseControls = resources.createBuffer('dense-controls', initialized.denseControls);
     const frequencies = resources.createBuffer('frequencies', FREQUENCIES);
     const initialWeights = resources.createBuffer('initial-weights', initialized.initialWeights);
-    const minibatchParameters = resources.createBuffer('minibatch', initialized.minibatchParameters);
+    const minibatchParameters = resources.createBuffer(
+      'minibatch',
+      initialized.minibatchParameters
+    );
     const adamParameters = resources.createBuffer(
       'adam',
       getGPUAdamStepParameterValues({learningRate: 0.055})
@@ -212,62 +410,69 @@ async function* streamFrames(
           'float32x4'
         ),
         counts: view(resources.createBuffer(`${name}-${label}-counts`, 16 * rowCount), 'uint32x4'),
-        diagnostics: view(resources.createBuffer(`${name}-${label}-diagnostics`, 16 * rowCount), 'uint32x4')
+        diagnostics: view(
+          resources.createBuffer(`${name}-${label}-diagnostics`, 16 * rowCount),
+          'uint32x4'
+        )
       });
-      encoder.add(new GPURasterNeuralTileCodec({
-        ...common,
-        mode: 'encode',
-        band: {
-          id: 'synthetic-field',
-          format: 'float32',
-          storage: {kind: 'buffer', values: view(sourceBuffer, 'float32')},
-          validity: view(sourceValidity, 'uint32')
-        },
-        initialWeights: view(initialWeights, 'float32'),
-        minibatchParameters: view(minibatchParameters, 'uint32'),
-        adamParameters: view(adamParameters, 'float32'),
-        errorParameters: view(errorParameters, 'float32'),
-        batchSize: BATCH_SIZE,
-        maximumIterations: MAXIMUM_ITERATIONS,
-        warmStart: warm ? {kind: 'previous', models: view(received.models, 'uint32')} : undefined,
-        output: {
-          encoded: slice(encoded),
-          reconstruction: raster(reconstruction),
-          error: {
-            tiles: table('tiles', layout.tileCount),
-            global: table('global', 1, globalMetrics),
-            status: {
-              complete: word('report-complete'),
-              validity: word('report-validity'),
-              invalidCount: word('report-invalid-count')
-            }
+      encoder.add(
+        new GPURasterNeuralTileCodec({
+          ...common,
+          mode: 'encode',
+          band: {
+            id: 'synthetic-field',
+            format: 'float32',
+            storage: {kind: 'buffer', values: view(sourceBuffer, 'float32')},
+            validity: view(sourceValidity, 'uint32')
           },
-          status: {
-            complete: view(encodeComplete, 'uint32'),
-            approximation: word('approximation'),
-            iterationCount: view(iterationCount, 'uint32'),
-            iterationLimitReached: view(iterationLimitReached, 'uint32'),
-            converged: word('converged'),
-            invalidCount: word('invalid-count')
+          initialWeights: view(initialWeights, 'float32'),
+          minibatchParameters: view(minibatchParameters, 'uint32'),
+          adamParameters: view(adamParameters, 'float32'),
+          errorParameters: view(errorParameters, 'float32'),
+          batchSize: BATCH_SIZE,
+          maximumIterations: MAXIMUM_ITERATIONS,
+          warmStart: warm ? {kind: 'previous', models: view(received.models, 'uint32')} : undefined,
+          output: {
+            encoded: slice(encoded),
+            reconstruction: raster(reconstruction),
+            error: {
+              tiles: table('tiles', layout.tileCount),
+              global: table('global', 1, globalMetrics),
+              status: {
+                complete: word('report-complete'),
+                validity: word('report-validity'),
+                invalidCount: word('report-invalid-count')
+              }
+            },
+            status: {
+              complete: view(encodeComplete, 'uint32'),
+              approximation: word('approximation'),
+              iterationCount: view(iterationCount, 'uint32'),
+              iterationLimitReached: view(iterationLimitReached, 'uint32'),
+              converged: word('converged'),
+              invalidCount: word('invalid-count')
+            }
           }
-        }
-      }));
+        })
+      );
       return encoder;
     };
     const decoder = createGraph('decode');
     const {view, common, slice, raster} = codecBindings(decoder);
-    decoder.add(new GPURasterNeuralTileCodec({
-      ...common,
-      mode: 'decode',
-      encoded: slice(received),
-      output: {
-        ...raster(decoded),
-        status: {
-          complete: view(decodeComplete, 'uint32'),
-          approximation: view(resources.createBuffer('decode-approximation', 4), 'uint32')
+    decoder.add(
+      new GPURasterNeuralTileCodec({
+        ...common,
+        mode: 'decode',
+        encoded: slice(received),
+        output: {
+          ...raster(decoded),
+          status: {
+            complete: view(decodeComplete, 'uint32'),
+            approximation: view(resources.createBuffer('decode-approximation', 4), 'uint32')
+          }
         }
-      }
-    }));
+      })
+    );
     const compiledDecoder = await compileGraph(decoder);
     signal?.throwIfAborted();
     let encoder = await compileGraph(declareEncoder('cold', false));
@@ -284,14 +489,15 @@ async function* streamFrames(
       const source = createNeuralGlobeSource(frameIndex);
       sourceBuffer.write(source);
       submitGraph(device, encoder);
-      const [models, packedValidity, metrics, encodeStatus, iterations, limited] = await finishReadbacks([
-        readWords(encoded.models),
-        readWords(encoded.validity),
-        readFloats(globalMetrics),
-        readWords(encodeComplete),
-        readWords(iterationCount),
-        readWords(iterationLimitReached)
-      ] as const);
+      const [models, packedValidity, metrics, encodeStatus, iterations, limited] =
+        await finishReadbacks([
+          readWords(encoded.models),
+          readWords(encoded.validity),
+          readFloats(globalMetrics),
+          readWords(encodeComplete),
+          readWords(iterationCount),
+          readWords(iterationLimitReached)
+        ] as const);
       signal?.throwIfAborted();
       if (encodeStatus[0] !== 1) {
         throw new Error(`${STREAM_ID} frame ${frameIndex + 1} encode incomplete`);

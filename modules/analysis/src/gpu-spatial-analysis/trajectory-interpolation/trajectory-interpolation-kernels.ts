@@ -12,6 +12,7 @@ import {
 import {TIME_WORDS_WGSL} from '../../dataframe-analysis/time-window-filter/time-words';
 import {GEODESIC_WGSL} from '../geometry-measures/geodesic-wgsl';
 import {ADDITION_ROUNDING_ERROR_WGSL} from '../line-segmentize/line-segmentize-kernels';
+import {TRAJECTORY_WORD_GAP_WGSL} from '../trajectory-analysis/trajectory-word-gap-wgsl';
 import {GPU_TRAJECTORY_PLAYHEAD_STATUS} from './trajectory-playhead-parameters';
 
 const PLAYHEAD_OPERATION = 'GPUTrajectoryPlayhead';
@@ -670,7 +671,12 @@ export function createTrajectoryResampleNode<Parameters>(
     });
   }
   if (props.maximumGap) {
-    bindings.push({name: 'maximumGap', view: props.maximumGap, type: 'f32', access: 'read'});
+    bindings.push({
+      name: 'maximumGap',
+      view: props.maximumGap,
+      type: isWordMode ? 'u32' : 'f32',
+      access: 'read'
+    });
   }
   if (props.cumulativeLengths) {
     bindings.push({
@@ -728,6 +734,9 @@ export function createTrajectoryResampleNode<Parameters>(
     let endTime = getRowTimeDifference(row1, trackStart);
     time = select(startTime + (endTime - startTime) * fraction, endTime, fraction >= 1.0);`
         : 'time = targetProgress;';
+  const exceedsGap = isWordMode
+    ? 'exceedsTrajectoryWordGap(getTimeWords(row0), getTimeWords(row1), gapLimit)'
+    : 'gapLimit > 0.0 && getRowTimeDifference(row1, row0) > gapLimit';
   return createWGSLKernelNode<Parameters>(graph, {
     id: props.id,
     operation: RESAMPLE_OPERATION,
@@ -743,6 +752,7 @@ export function createTrajectoryResampleNode<Parameters>(
     declarations: `const ROW_COUNT: u32 = ${props.rowCount}u;
 const SAMPLE_COUNT: u32 = ${props.sampleCount}u;
 ${timestamps ? getRowTimeSource(isWordMode) : ''}
+${isWordMode && props.maximumGap ? TRAJECTORY_WORD_GAP_WGSL : ''}
 ${isClock ? getClockSource(isWordMode) : ''}
 ${getSegmentGeometrySource(props.geodesicRadius)}
 ${progressSource}
@@ -804,7 +814,7 @@ fn getPosition(row: u32) -> vec2<f32> {
         props.maximumGap
           ? `// Strictly inside a bracketing interval longer than the limit: absent (the fixes are kept).
       let gapLimit = maximumGap[maximumGapOffset];
-      if (gapLimit > 0.0 && getRowTimeDifference(row1, row0) > gapLimit && targetProgress > startProgress) {
+      if (${exceedsGap} && targetProgress > startProgress) {
         isAbsent = true;
       }`
           : ''

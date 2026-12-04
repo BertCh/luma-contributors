@@ -58,9 +58,11 @@ contributor with `graph.add(new GPUImagePlaneSweepDepth(props))`. Grid, view
 count, plane count, minimum support and optional-port presence are fixed.
 Camera matrices, image and prior contents, masks, parameters and input status
 can be refreshed before each submission. Both status words are rewritten on
-replay. The contributor uses four commands, at most seven storage bindings
-per command, and up to 16 MiB of score and support scratch. The graph performs
-no internal readback.
+replay. The depth sweep uses four commands and at most seven storage bindings per
+command. Geometry, scores and selection results use aligned ranges in a graph-owned
+buffer. Score and support scratch occupies at most 16 MiB. Each range must fit the
+device's storage binding limit, and the whole buffer must fit `maxBufferSize`. The
+graph performs no internal readback.
 
 Coarse depth spacing and the fixed fronto-parallel patch can reduce accuracy
 on highly tilted surfaces and at depth boundaries. Weak or repeated texture
@@ -68,6 +70,44 @@ and changes to the photometric scale can reduce matching reliability. The GPU
 spec includes synthetic cases for fronto-parallel and tilted planes with an
 occluded view, using independent CPU reprojection and exhaustive scoring as
 the oracle. Real-image comparison against COLMAP or OpenMVS remains open.
+
+### Scene points and original pixels
+
+Supply `output.points` with caller-owned `positions`, `pixelRows` and `validity`
+views. Each packed view holds exactly `grid.width × grid.height` rows in
+reference-grid order.
+
+| View | Format | Row meaning |
+| --- | --- | --- |
+| `output.points.positions` | `float32x3` | Scene-frame XYZ in camera translation units, or three NaNs when invalid. Each row takes 12 bytes. |
+| `output.points.pixelRows` | `uint32` | Zero-based `originalRow × sourceWidth + originalColumn`, including for masked and unresolved pixels. A crop outside the original image yields `0xffffffff` for every row. |
+| `output.points.validity` | `uint32` | One for a selected depth with in-bounds lineage and inputs within the point numeric limits. Zero otherwise. |
+
+Without a crop, lineage uses the reference grid's row-major indices. For a crop,
+set `referenceImageWindow` to `{sourceWidth, sourceHeight, sourcePixelOrigin}`.
+The original reference image must fit at most 4,294,967,295 pixels and enclose
+the entire crop. Use a caller-owned packed `uint32` view of exactly two rows for
+the origin. `getGPUImagePlaneSweepDepthSourcePixelOriginValues([column, row])`
+packs the words for upload, including through a `GPUParameterBuffer`. The sweep
+parameters still occupy three `float32` words. Subtract each view's own crop
+origin from its principal point and retain its focal lengths and skew.
+
+For each grid-local integer pixel center, the point pass solves the pinhole
+equations for a ray with camera Z equal to one. For selected axial depth `z` and
+the world-to-camera transform `R × point + t`, the scene point is
+`inverse(R) × (z × ray − t)`. The inverse handles the same near-rigid rotations
+accepted by the sweep. Point unprojection requires focal lengths in `[2^-20, 2^24]`
+pixels and absolute skew, principal points, translation components and selected
+depth at most `2^24`. Check point validity even when the depth is valid. A local
+scene origin helps preserve float32 resolution.
+
+The point pass uses the selected depth word and rewrites all three point views
+on every submission. It adds one command with one invocation per pixel and six
+storage bindings, or seven when the crop origin is bound. The views and original
+image dimensions are fixed at construction. To replay a same-sized crop, update
+the origin words, grid-local intrinsics and image contents together with any pose
+or prior updates. An out-of-bounds origin invalidates point rows while leaving the
+sweep outputs and status available.
 
 {/* lens:GPUImagePlaneSweepDepth */}
 
@@ -96,5 +136,11 @@ bounds. Pass `image` and any `prior` as `{values: name, validity?: name}`,
 and provide names for calibration, parameters, optional input completeness and
 all seven destinations. The operation declares the exact row counts and formats
 above and lowers to the same GPU contributor.
+
+For point output, pass graph value names in `output.points.positions`,
+`output.points.pixelRows` and `output.points.validity`. The operation declares
+these as `pointPositions`, `pointPixelRows` and `pointValidity`. If a crop is
+supplied, pass the name of the packed origin view as
+`referenceImageWindow.sourcePixelOrigin`, declared as the input `sourcePixelOrigin`.
 
 For plane-sweep background, see [Collins, *A Space-Sweep Approach to True Multi-Image Matching*, CVPR 1996](https://publications.ri.cmu.edu/a-space-sweep-approach-to-true-multi-image-matching).

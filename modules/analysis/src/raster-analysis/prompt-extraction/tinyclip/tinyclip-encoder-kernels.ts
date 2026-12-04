@@ -74,7 +74,11 @@ destination[destinationOffset + index] = component + positionEmbedding[positionE
 `;
 }
 
-export function getTinyCLIPAttentionLayoutShader(width: number, headWidth: number, rows: number): string {
+export function getTinyCLIPAttentionLayoutShader(
+  width: number,
+  headWidth: number,
+  rows: number
+): string {
   return /* wgsl */ `
 let row = index / ${width}u;
 let channel = index % ${width}u;

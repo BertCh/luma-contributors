@@ -230,7 +230,7 @@ export class GPUCostDistancePath implements GPUCommandNodeProducer {
       iterationLimitReached
     ]);
     const cellCount = width * height;
-    const total = createContributorTransientView(graph, OPERATION, id, `${id}-total`, 'uint32', 1);
+    const total = createContributorTransientView(graph, `${id}-total`, 'uint32', 1);
     if (cellCount > MAXIMUM_COST_DISTANCE_PATH_REFERENCE_CELLS) {
       return this.getParallelNodes(graph, total);
     }
@@ -319,7 +319,7 @@ fn getNeighbor(cell: u32, direction: u32) -> u32 {
     const cellCount = props.grid.width * props.grid.height;
     const roundCount = Math.ceil(Math.log2(cellCount));
     const createPlane = (name: string) =>
-      createContributorTransientView(graph, OPERATION, id, `${id}-${name}`, 'uint32', cellCount);
+      createContributorTransientView(graph, `${id}-${name}`, 'uint32', cellCount);
     let successors = createPlane('successors-first');
     let lengths = createPlane('lengths-first');
     let states = createPlane('states-first');

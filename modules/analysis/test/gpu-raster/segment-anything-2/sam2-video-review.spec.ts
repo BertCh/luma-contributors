@@ -8,6 +8,7 @@ import {
   createTransientView,
   GPUCommandGraph,
   GraphDataView,
+  type CompiledGPUCommandGraph,
   type GPUCommandNode,
   type GPUGraphVectorFormat
 } from '@luma.gl/graph/gpu-core';
@@ -25,8 +26,14 @@ import {
 import {planSAM2Decoder} from '../../../src/raster-analysis/segment-anything-2/sam2-decoder';
 import {findSAM2InvalidWords} from '../../../src/raster-analysis/segment-anything-2/sam2-kernels';
 import {getSAM2OutputSizes} from '../../../src/raster-analysis/segment-anything-2/sam2-parameters';
-import {getSAM2CommandNodes, SAM2Program} from '../../../src/raster-analysis/segment-anything-2/sam2-program';
-import {planSAM2ClickedMemoryLogits, planSAM2VideoCommit} from '../../../src/raster-analysis/segment-anything-2/sam2-video-frame';
+import {
+  getSAM2CommandNodes,
+  SAM2Program
+} from '../../../src/raster-analysis/segment-anything-2/sam2-program';
+import {
+  planSAM2ClickedMemoryLogits,
+  planSAM2VideoCommit
+} from '../../../src/raster-analysis/segment-anything-2/sam2-video-frame';
 import {getSAM2VideoFrameParameterValues} from '../../../src/raster-analysis/segment-anything-2/sam2-video-parameters';
 import {getSAM2WeightLayout} from '../../../src/raster-analysis/segment-anything-2/sam2-weights';
 import {mobileSAMPort} from '../../../src/raster-analysis/segment-anything/mobile-sam-program';
@@ -40,10 +47,18 @@ import {
   submitGraph
 } from '../../utils/gpu-contributor-test-utils';
 import {createRasterTimeSeriesHarness} from '../raster-time-series/raster-time-series-test-utils';
-import {getPromptedMaskFixtureWeights, packFixtureGroups, TEST_GRID, TEST_MODEL} from './sam2-fixture';
+import {
+  getPromptedMaskFixtureWeights,
+  packFixtureGroups,
+  TEST_GRID,
+  TEST_MODEL
+} from './sam2-fixture';
 
 function importView<Format extends 'float32' | 'uint32'>(
-  graph: GPUCommandGraph, id: string, buffer: Buffer, format: Format
+  graph: GPUCommandGraph,
+  id: string,
+  buffer: Buffer,
+  format: Format
 ) {
   return graph.createDataView(
     graph.importBuffer({id, byteLength: buffer.byteLength, usage: buffer.usage}, buffer),
@@ -73,49 +88,77 @@ it('shares the SAM video position convention across grid planes and leaves point
     const pointers = [7, -4, 1, 2, -3, 2, 8, 1, -5, 8, 2, 1, 4, -3, 1, 9];
     const source = [...Array.from({length: 8}, () => sourceRow).flat(), ...pointers];
     const rotated = rotateSAMVideoSpatialRows(
-      program, 'rotate-position-fixture', mobileSAMPort('source', source.length, 'float32'),
-      side, width, 8
+      program,
+      'rotate-position-fixture',
+      mobileSAMPort('source', source.length, 'float32'),
+      side,
+      width,
+      8
     );
     const result = mobileSAMPort('result', source.length, 'float32');
-    program.kernel('observe-rotation', {rotated}, {result}, source.length, /* wgsl */ `
+    program.kernel(
+      'observe-rotation',
+      {rotated},
+      {result},
+      source.length,
+      /* wgsl */ `
       result[resultOffset + index] = rotated[rotatedOffset + index];
-    `);
+    `
+    );
     const positions = mobileSAMPort('positions', 2 * width, 'float32');
-    program.kernel('observe-spatial-position', {}, {positions}, positions.length, /* wgsl */ `
+    program.kernel(
+      'observe-spatial-position',
+      {},
+      {positions},
+      positions.length,
+      /* wgsl */ `
       positions[positionsOffset + index] = sinePosition(1u + index / 8u, index % 8u);
-    `, {declarations: getSAMVideoSpatialPosition(side, width)});
+    `,
+      {declarations: getSAMVideoSpatialPosition(side, width)}
+    );
     const bindings = {
       source: harness.floats(source),
       result: harness.output('rotated', 'float32', source.length),
       positions: harness.output('positions', 'float32', positions.length)
     };
-    const actual = await harness.run({getCommandNodes: graph =>
-      getSAM2CommandNodes(graph, 'sam-video-position-fixture', device, program, bindings)
+    const actual = await harness.run({
+      getCommandNodes: graph =>
+        getSAM2CommandNodes(graph, 'sam-video-position-fixture', device, program, bindings)
     });
 
     const rotate = (real: number, imaginary: number, angle: number) => [
       real * Math.cos(angle) - imaginary * Math.sin(angle),
       real * Math.sin(angle) + imaginary * Math.cos(angle)
     ];
-    const plane = [[0, 0], [1, 0], [0, 1], [1, 1]].flatMap(([column, row]) => [
-      ...rotate(2, 1, column), ...rotate(4, 0, column / 100),
-      ...rotate(3, -1, row), ...rotate(5, 0, row / 100)
+    const plane = [
+      [0, 0],
+      [1, 0],
+      [0, 1],
+      [1, 1]
+    ].flatMap(([column, row]) => [
+      ...rotate(2, 1, column),
+      ...rotate(4, 0, column / 100),
+      ...rotate(3, -1, row),
+      ...rotate(5, 0, row / 100)
     ]);
-    expect(actual.rotated).toHaveLength(source.length);
+    expect(actual['rotated']).toHaveLength(source.length);
     for (const [index, value] of [...plane, ...plane].entries()) {
-      expect(actual.rotated[index]).toBeCloseTo(value, 5);
+      expect(actual['rotated'][index]).toBeCloseTo(value, 5);
     }
-    expect(actual.rotated.slice(2 * plane.length)).toEqual(pointers);
+    expect(actual['rotated'].slice(2 * plane.length)).toEqual(pointers);
 
-    const first = 2 * Math.PI / 2.000001;
+    const first = (2 * Math.PI) / 2.000001;
     const second = 2 * first;
     const encodeAxis = (phase: number) => [
-      Math.sin(phase), Math.cos(phase), Math.sin(phase / 100), Math.cos(phase / 100)
+      Math.sin(phase),
+      Math.cos(phase),
+      Math.sin(phase / 100),
+      Math.cos(phase / 100)
     ];
     const expectedPositions = [first, second, second, first].flatMap(encodeAxis);
-    expect(actual.positions).toHaveLength(expectedPositions.length);
+    expect(actual['positions']).toHaveLength(expectedPositions.length);
     for (const [index, value] of expectedPositions.entries()) {
-      expect(actual.positions[index]).toBeCloseTo(value, 5);
+      expect(actual['positions'][index]).toBeCloseTo(value, 5);
     }
   } finally {
     harness.destroy();
@@ -128,7 +171,10 @@ it('executes the public encode operation’s embedding kernel with a nonzero no-
   const sizes = getSAM2OutputSizes(TEST_GRID, false);
   for (const embeddingMode of [undefined, 'video'] as const) {
     const graph = new GPUCommandGraph(device);
-    const noMemory = createInputBuffer(device, Float32Array.from({length: 256}, () => 0.25));
+    const noMemory = createInputBuffer(
+      device,
+      Float32Array.from({length: 256}, () => 0.25)
+    );
     const output = createOutputBuffer(device, sizes.embedding);
     try {
       const groups = getSAM2WeightLayout('encode').groupLengths;
@@ -146,20 +192,23 @@ it('executes the public encode operation’s embedding kernel with a nonzero no-
           status: {complete: 'feature-complete'}
         }
       };
-      expect(() => new GPUImageSegmentAnything2Operation({...props, embeddingMode: 'raw' as never}))
-        .toThrow("operation-mode-test embeddingMode must be 'image' or 'video'");
+      expect(
+        () => new GPUImageSegmentAnything2Operation({...props, embeddingMode: 'raw' as never})
+      ).toThrow("operation-mode-test embeddingMode must be 'image' or 'video'");
       const operation = new GPUImageSegmentAnything2Operation(props);
-      let compiled: ReturnType<typeof graph.compile> | undefined;
+      let compiled: CompiledGPUCommandGraph | undefined;
       // Lower the actual operation, but execute just the embedding and its publication.
       // The preceding FPN levels are filled with exact constants to keep this fixture small.
       try {
         const views: Record<string, GraphDataView> = {
-          ...Object.fromEntries(Object.entries(groups).map(([name, length]) => [
-            `weights.${name}`,
-            name === 'no_mem_embed'
-              ? importView(graph, 'no-memory-vector', noMemory, 'float32')
-              : createTransientView(graph, `weight-${name}`, 'float32', length)
-          ])),
+          ...Object.fromEntries(
+            Object.entries(groups).map(([name, length]) => [
+              `weights.${name}`,
+              name === 'no_mem_embed'
+                ? importView(graph, 'no-memory-vector', noMemory, 'float32')
+                : createTransientView(graph, `weight-${name}`, 'float32', length)
+            ])
+          ),
           red: createTransientView(graph, 'red', 'float32', 6),
           green: createTransientView(graph, 'green', 'float32', 6),
           blue: createTransientView(graph, 'blue', 'float32', 6),
@@ -171,28 +220,42 @@ it('executes the public encode operation’s embedding kernel with a nonzero no-
         // A later edit to the caller's descriptor must not change the captured route.
         props.embeddingMode = embeddingMode === 'video' ? 'image' : 'video';
         const contributor = operation.createContributor(
-          <Format extends GPUGraphVectorFormat>(name: string) => views[name] as GraphDataView<Format>
+          <Format extends GPUGraphVectorFormat>(name: string) =>
+            views[name] as GraphDataView<Format>
         );
         if (!(contributor instanceof GPUImageSegmentAnything2)) throw new Error('Expected encoder');
         const nodes = contributor.getCommandNodes(graph);
         const embedding = nodes.find(node => node.id.endsWith('-encode-initial-image-embedding'))!;
         const publish = nodes.find(node => node.id.endsWith('-publish-initial-image-embedding'))!;
-        for (const [name, value] of [['lateral', '1.0'], ['coarse', '0.0']] as const) {
-          graph.add(createFillNode(graph, {
-            id: `fixture-${name}`, operation: 'sam2-embedding-fixture',
-            view: getKernelView(embedding, name), type: 'f32', value
-          }));
+        for (const [name, value] of [
+          ['lateral', '1.0'],
+          ['coarse', '0.0']
+        ] as const) {
+          graph.add(
+            createFillNode(graph, {
+              id: `fixture-${name}`,
+              operation: 'sam2-embedding-fixture',
+              view: getKernelView(embedding, name),
+              type: 'f32',
+              value
+            })
+          );
         }
-        graph.add(createFillNode(graph, {
-          id: 'fixture-certificate', operation: 'sam2-embedding-fixture',
-          view: getKernelView(publish, 'complete'), type: 'u32', value: '1u'
-        }));
+        graph.add(
+          createFillNode(graph, {
+            id: 'fixture-certificate',
+            operation: 'sam2-embedding-fixture',
+            view: getKernelView(publish, 'complete'),
+            type: 'u32',
+            value: '1u'
+          })
+        );
         graph.add([embedding, publish]);
         compiled = graph.compile();
         submitGraph(device, compiled);
-        expect(await readUint32(output, 4)).toEqual(Array(4).fill(
-          embeddingMode === 'video' ? 0x3f800000 : 0x3fa00000
-        ));
+        expect(await readUint32(output, 4)).toEqual(
+          Array(4).fill(embeddingMode === 'video' ? 0x3f800000 : 0x3fa00000)
+        );
       } finally {
         try {
           compiled?.destroy();
@@ -218,34 +281,48 @@ it('binarizes resized click logits at zero while leaving soft memory encoding av
     const features = harness.floats(new Float32Array(16));
     const producers = ['clicked', 'soft'].map(mode => {
       const program = new SAM2Program();
-      const clicked = mode === 'clicked'
-        ? planSAM2ClickedMemoryLogits(program, lowLogits, 4, 16)
-        : undefined;
+      const clicked =
+        mode === 'clicked' ? planSAM2ClickedMemoryLogits(program, lowLogits, 4, 16) : undefined;
       planEfficientTAMMemoryEncoder(
         program,
         {...EFFICIENT_TAM_CONFIGURATION, imageSize: 16, embeddingChannels: 16, memoryChannels: 4},
-        vision, lowLogits, clicked
+        vision,
+        lowLogits,
+        clicked
       );
       const canvas = program.scratch.find(tensor => tensor.name === 'memory-mask-canvas')!;
       const observed = mobileSAMPort('observed', 256, 'float32');
-      program.kernel('observe-memory-mask-input', {canvas}, {observed}, 256, /* wgsl */ `
+      program.kernel(
+        'observe-memory-mask-input',
+        {canvas},
+        {observed},
+        256,
+        /* wgsl */ `
         observed[observedOffset + index] = canvas[canvasOffset + index];
-      `);
+      `
+      );
       const bindings = {
-        ...Object.fromEntries(Object.entries(packFixtureGroups(program, {})).map(
-          ([name, values]) => [name, harness.floats(values)]
-        )),
+        ...Object.fromEntries(
+          Object.entries(packFixtureGroups(program, {})).map(([name, values]) => [
+            name,
+            harness.floats(values)
+          ])
+        ),
         vision: features,
         lowLogits: logits,
         observed: harness.output(mode, 'float32', 256)
       };
-      return {getCommandNodes: (graph: GPUCommandGraph) =>
-        getSAM2CommandNodes(graph, mode, device, program, bindings)};
+      return {
+        getCommandNodes: (graph: GPUCommandGraph) =>
+          getSAM2CommandNodes(graph, mode, device, program, bindings)
+      };
     });
     const result = await harness.run(producers);
-    expect([result.clicked[0], result.clicked[2], result.clicked[8]]).toEqual([-10, 10, -10]);
-    expect(result.soft[0]).toBe(0);
-    expect(result.soft[2]).toBeCloseTo(20 / (1 + Math.exp(-0.125)) - 10, 5);
+    expect([result['clicked'][0], result['clicked'][2], result['clicked'][8]]).toEqual([
+      -10, 10, -10
+    ]);
+    expect(result['soft'][0]).toBe(0);
+    expect(result['soft'][2]).toBeCloseTo(20 / (1 + Math.exp(-0.125)) - 10, 5);
   } finally {
     harness.destroy();
   }
@@ -257,9 +334,14 @@ it('rejects a nonfinite candidate with a valid admission, decoder result and wei
   const graph = new GPUCommandGraph(device);
   const buffers: Buffer[] = [];
   const bind = <Format extends 'float32' | 'uint32'>(
-    name: string, format: Format, values: Float32Array | Uint32Array, readable = false
+    name: string,
+    format: Format,
+    values: Float32Array | Uint32Array,
+    readable = false
   ) => {
-    const buffer = readable ? createOutputBuffer(device, values.length) : createInputBuffer(device, values);
+    const buffer = readable
+      ? createOutputBuffer(device, values.length)
+      : createInputBuffer(device, values);
     if (readable) buffer.write(values);
     buffers.push(buffer);
     return {buffer, view: importView(graph, name, buffer, format)};
@@ -279,23 +361,50 @@ it('rejects a nonfinite candidate with a valid admission, decoder result and wei
     const spatialCandidate = bind('candidate', 'float32', Float32Array.of(1, Infinity));
     const pointer = bind('pointer', 'float32', Float32Array.of(3, 4));
     const program = new SAM2Program();
-    planSAM2VideoCommit(program, {
-      memory: mobileSAMPort('memory', 8, 'float32'),
-      memoryState: mobileSAMPort('state', 3, 'uint32'),
-      admission: mobileSAMPort('admission', 1, 'uint32'),
-      parameters: mobileSAMPort('parameters', 3, 'uint32'),
-      candidate: mobileSAMPort('candidate', 2, 'float32'),
-      pointer: mobileSAMPort('pointer', 2, 'float32')
-    }, [
-      {value: mobileSAMPort('admitted', 1, 'uint32'), expected: 1},
-      {value: findSAM2InvalidWords(program, 'valid-decoder', mobileSAMPort('decoder', 2, 'float32')), expected: 0},
-      {value: findSAM2InvalidWords(program, 'finite-weights', mobileSAMPort('weights', 2, 'float32')), expected: 0}
-    ]);
-    graph.add(getSAM2CommandNodes(graph, 'isolated-video-commit', device, program, {
-      memory: memory.view, state: state.view, admitted: admitted.view, admission: admission.view,
-      parameters: parameters.view, decoder: decoder.view, weights: weights.view,
-      candidate: spatialCandidate.view, pointer: pointer.view, 'output.status.complete': certificate.view
-    }));
+    planSAM2VideoCommit(
+      program,
+      {
+        memory: mobileSAMPort('memory', 8, 'float32'),
+        memoryState: mobileSAMPort('state', 3, 'uint32'),
+        admission: mobileSAMPort('admission', 1, 'uint32'),
+        parameters: mobileSAMPort('parameters', 3, 'uint32'),
+        candidate: mobileSAMPort('candidate', 2, 'float32'),
+        pointer: mobileSAMPort('pointer', 2, 'float32')
+      },
+      [
+        {value: mobileSAMPort('admitted', 1, 'uint32'), expected: 1},
+        {
+          value: findSAM2InvalidWords(
+            program,
+            'valid-decoder',
+            mobileSAMPort('decoder', 2, 'float32')
+          ),
+          expected: 0
+        },
+        {
+          value: findSAM2InvalidWords(
+            program,
+            'finite-weights',
+            mobileSAMPort('weights', 2, 'float32')
+          ),
+          expected: 0
+        }
+      ]
+    );
+    graph.add(
+      getSAM2CommandNodes(graph, 'isolated-video-commit', device, program, {
+        memory: memory.view,
+        state: state.view,
+        admitted: admitted.view,
+        admission: admission.view,
+        parameters: parameters.view,
+        decoder: decoder.view,
+        weights: weights.view,
+        candidate: spatialCandidate.view,
+        pointer: pointer.view,
+        'output.status.complete': certificate.view
+      })
+    );
     compiled = graph.compile();
     submitGraph(device, compiled);
     expect(await readUint32(certificate.buffer)).toEqual([0]);
@@ -306,7 +415,11 @@ it('rejects a nonfinite candidate with a valid admission, decoder result and wei
     expect(await readUint32(certificate.buffer)).toEqual([1]);
     expect(await readUint32(state.buffer)).toEqual([2, 11, 17]);
     expect(await readUint32(memory.buffer)).toEqual([
-      ...original.slice(0, 4), 0x3f800000, 0x40000000, 0x40400000, 0x40800000
+      ...original.slice(0, 4),
+      0x3f800000,
+      0x40000000,
+      0x40400000,
+      0x40800000
     ]);
   } finally {
     compiled?.destroy();
@@ -322,7 +435,11 @@ it('matches the exact pre-video single-image decode words for a point prompt', a
     const grid = {width: 8, height: 8};
     const model = {...TEST_MODEL, decoderDepth: 1};
     const program = planSAM2Decoder(model, grid, {
-      pointCount: 1, hasBox: false, hasMask: false, multimask: false, dynamicMultimask: true
+      pointCount: 1,
+      hasBox: false,
+      hasMask: false,
+      multimask: false,
+      dynamicMultimask: true
     });
     // In the pre-video decoder this synthetic token's second channel is between 2 and 3
     // for the left click and between 4 and 5 for the right click. Two ReLU ramps with
@@ -341,14 +458,19 @@ it('matches the exact pre-video single-image decode words for a point prompt', a
       'mask_decoder.pred_obj_score_head.layers.2.bias': [-2]
     });
     const inputs = {
-      ...Object.fromEntries(Object.entries(weights).map(([name, values]) => [name, harness.floats(values)])),
+      ...Object.fromEntries(
+        Object.entries(weights).map(([name, values]) => [name, harness.floats(values)])
+      ),
       'features.embedding': harness.floats([1, ...Array(63).fill(0)]),
       'features.highResolutionFeatures[0]': harness.floats(new Float32Array(128)),
       'features.highResolutionFeatures[1]': harness.floats(new Float32Array(64)),
       'features.status.complete': harness.integers([1]),
       'points.labels': harness.integers([1])
     };
-    const cases = [['left', 0, 0x41800000], ['right', 6, 0x42000000]] as const;
+    const cases = [
+      ['left', 0, 0x41800000],
+      ['right', 6, 0x42000000]
+    ] as const;
     const producers = cases.map(([name, column]) => {
       const bindings = {
         ...inputs,
@@ -359,8 +481,10 @@ it('matches the exact pre-video single-image decode words for a point prompt', a
         'output.objectScoreLogit': harness.output(`${name}-object`, 'float32', 1),
         'output.status.complete': harness.output(`${name}-complete`, 'uint32', 1)
       };
-      return {getCommandNodes: (graph: GPUCommandGraph) =>
-        getSAM2CommandNodes(graph, name, device, program, bindings)};
+      return {
+        getCommandNodes: (graph: GPUCommandGraph) =>
+          getSAM2CommandNodes(graph, name, device, program, bindings)
+      };
     });
     const result = await harness.run(producers);
     const bits = (values: number[]) => [...new Uint32Array(Float32Array.from(values).buffer)];

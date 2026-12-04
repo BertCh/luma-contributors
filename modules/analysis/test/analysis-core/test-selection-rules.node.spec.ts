@@ -543,19 +543,43 @@ it('escalates runner configuration and shared test harness changes', () => {
   expect(plan(harness!).tier).toBe('affected');
 });
 
+// The sprint added a raster audit importer, Kepler workflow consumers and a source inventory rule.
+const distanceFieldAddedNodeSpecs = [
+  `${administration}/kernel-audit/rejection-migration.node.spec.ts`,
+  'modules/kepler/test/curated/workflow-emerging-capture.node.spec.ts',
+  `${lensesTests}/computation-lenses/website-generated-metadata.node.spec.ts`,
+  // Imports every family barrel to review qualified operator contracts (BL landing).
+  `${ontology}/qualified-operator-contracts-review.node.spec.ts`
+];
+const distanceFieldAddedHeadlessSpecs = [
+  `${analysisTests}/gpu-raster/spline-trajectory/gpu-spline-trajectory-fit.spec.ts`,
+  'modules/kepler/test/curated/workflow-emerging-capture.spec.ts',
+  'modules/kepler/test/workflows/workflow-resident-surface.spec.ts'
+];
+// With unknown old export names, the structural plan also follows the lens-directive source watch.
+const distanceFieldAddedStructuralSpecs = [
+  `${lensesTests}/computation-lenses/reconstruction-error/reconstruction-error-integration.node.spec.ts`,
+  `${lensesTests}/computation-lenses/reconstruction-error/reconstruction-error.node.spec.ts`,
+  `${lensesTests}/computation-lenses/splatpack/splat-pack-directives.node.spec.ts`
+];
+const distanceFieldAddedSpecCount =
+  distanceFieldAddedNodeSpecs.length + distanceFieldAddedHeadlessSpecs.length;
+
 it('keeps the distance-field content edit focused on its importers', () => {
   const path = 'modules/analysis/src/raster-analysis/distance-field/index.ts';
   const result = plan(path, 'focused', false);
   expect(result.tier).toBe('focused');
   // 72 after the release pass of 2026-12-01 added importers (explorer contour seed, recipe stages);
   // 73 after GN tranche 2 of 2026-12-03.
-  expect(result.node.length).toBeLessThanOrEqual(73);
+  expect(result.node.length).toBeLessThanOrEqual(73 + distanceFieldAddedNodeSpecs.length);
+  expect(result.node).toEqual(expect.arrayContaining(distanceFieldAddedNodeSpecs));
   expect(result.node).toContain(`${ontology}/catalog-status-source.node.spec.ts`);
   expect(result.headless).toEqual(
     expect.arrayContaining([
       'modules/lenses/test/computation-lenses/forest-field-raster-lenses.spec.ts',
       'modules/lenses/test/computation-lenses/scalar-field-ridges.spec.ts',
-      'modules/lenses/test/computation-lenses/showcase-join-readouts.spec.ts'
+      'modules/lenses/test/computation-lenses/showcase-join-readouts.spec.ts',
+      ...distanceFieldAddedHeadlessSpecs
     ])
   );
   const directSpecs = [
@@ -575,8 +599,11 @@ it('keeps the distance-field content edit focused on its importers', () => {
     `${analysisTests}/gpu-network/network-isochrones/isochrones-showcase-summary.node.spec.ts`
   ];
   expect([...result.node, ...result.headless]).toEqual(expect.arrayContaining(directSpecs));
-  expect(result.headless.length).toBeLessThanOrEqual(11);
-  expect(result.typecheckRoots.length).toBeLessThanOrEqual(92);
+  expect(result.headless.length).toBeLessThanOrEqual(11 + distanceFieldAddedHeadlessSpecs.length);
+  expect(result.typecheckRoots).toEqual(
+    expect.arrayContaining([...distanceFieldAddedNodeSpecs, ...distanceFieldAddedHeadlessSpecs])
+  );
+  expect(result.typecheckRoots.length).toBeLessThanOrEqual(92 + distanceFieldAddedSpecCount);
   expect(result.checks).toEqual([]);
   expect(result.typecheckRoots.some(root => /^(scripts|website)\//.test(root))).toBe(false);
   expect(
@@ -844,8 +871,22 @@ it('bounds the focused structural distance-field edit with unknown old names', (
   const content = plan(path, 'focused', false);
   const structural = plan(path, 'focused');
   // The website settlement spec follows the run registry into the raster family.
-  expect(structural.node.length + structural.headless.length).toBeLessThanOrEqual(167);
-  expect(structural.typecheckRoots.length).toBeLessThanOrEqual(2 * content.typecheckRoots.length);
+  expect(structural.node).toEqual(
+    expect.arrayContaining([...distanceFieldAddedNodeSpecs, ...distanceFieldAddedStructuralSpecs])
+  );
+  expect(structural.headless).toEqual(expect.arrayContaining(distanceFieldAddedHeadlessSpecs));
+  const addedSpecs = distanceFieldAddedSpecCount + distanceFieldAddedStructuralSpecs.length;
+  expect(structural.node.length + structural.headless.length).toBeLessThanOrEqual(167 + addedSpecs);
+  expect(structural.typecheckRoots).toEqual(
+    expect.arrayContaining([
+      ...distanceFieldAddedNodeSpecs,
+      ...distanceFieldAddedHeadlessSpecs,
+      ...distanceFieldAddedStructuralSpecs
+    ])
+  );
+  expect(structural.typecheckRoots.length - addedSpecs).toBeLessThanOrEqual(
+    2 * (content.typecheckRoots.length - distanceFieldAddedSpecCount)
+  );
 });
 
 it('walks the terrain-illumination barrel inline type reference at affected', () => {

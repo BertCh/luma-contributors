@@ -331,7 +331,12 @@ termY[termYOffset + ROW_START + index] = weight * relative.y;`
           runtimeConstants: {ROW_START: splitPointScratch ? 0 : start},
           bindings: [
             {name: 'weights', view: termChunks[0][scratchIndex], type: 'f32', access: 'read'},
-            {name: 'crossTerms', view: termChunks[1][scratchIndex], type: 'f32', access: 'read_write'},
+            {
+              name: 'crossTerms',
+              view: termChunks[1][scratchIndex],
+              type: 'f32',
+              access: 'read_write'
+            },
             {name: 'sumWeight', view: sumWeight, type: 'f32', access: 'read'},
             {name: 'maximumWeight', view: maximumWeight, type: 'f32', access: 'read'}
           ],
@@ -347,7 +352,12 @@ crossTerms[crossTermsOffset + row] = select(0.0, weight * ((total - weight) + la
     // The squared weights have already been consumed. Keep the same scratch topology
     // and reduce the cross terms independently from the original squared moment.
     nodes.push(
-      ...createDensityWeightSumNodes(graph, `${id}-bandwidth-cross-total`, termWeightSquare, sumCrossWeight)
+      ...createDensityWeightSumNodes(
+        graph,
+        `${id}-bandwidth-cross-total`,
+        termWeightSquare,
+        sumCrossWeight
+      )
     );
   }
   rowStart = 0;
@@ -439,13 +449,17 @@ var effective = total * total / totalSquare;
 let correction = 1.0 - totalSquare / (total * total);
 var denominator = total * correction;
 var usableCorrection = effective > 1.0 && correction > 0.0;
-${sumCrossWeight ? `// A correction below 2^-10 has lost at least ten leading bits to cancellation.
+${
+  sumCrossWeight
+    ? `// A correction below 2^-10 has lost at least ten leading bits to cancellation.
 if (correction < 0.0009765625) {
   let crossWeight = sumCrossWeight[sumCrossWeightOffset];
   effective = 1.0 + crossWeight / totalSquare;
   denominator = crossWeight / total;
   usableCorrection = crossWeight > 0.0;
-}` : ''}
+}`
+    : ''
+}
 let variance = 0.5 * (sumSpreadX[sumSpreadXOffset] + sumSpreadY[sumSpreadYOffset]) / denominator;
 let bandwidth = ${getGPUKernelDensityCanonicalBandwidthScale(kernel)} * pow(effective, -1.0 / 6.0) * sqrt(variance);
 let valid = total > 0.0 && totalSquare > 0.0 && usableCorrection &&

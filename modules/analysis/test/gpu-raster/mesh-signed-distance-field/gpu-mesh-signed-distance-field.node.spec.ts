@@ -10,31 +10,45 @@ import {
   GPUMeshSignedDistanceField,
   GPUMeshSignedDistanceFieldOperation,
   type GPUMeshSignedDistanceFieldProps
-} from '../../../src/gpu-spatial-analysis/index';
+} from '../../../src/gpu-spatial-analysis/mesh-signed-distance-field/index';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources,
   getStorageBindingCount
 } from '../../utils/gpu-contributor-test-utils';
-import {combineCubes, makeCube} from '../../gpu-spatial-analysis/winding-number/winding-number-oracle';
+import {
+  combineCubes,
+  makeCube
+} from '../../gpu-spatial-analysis/winding-number/winding-number-oracle';
 import {
   BOX_GRID,
   CANCELLING_FACE,
   CANCELLING_FACE_GRID,
   CANCELLING_PLACEMENT_GRID,
   CAVITY_GRID,
+  DISTANCE_SEARCH_LOOSE_BOX,
+  DISTANCE_SEARCH_POINT_GRID,
+  FACE_PROJECTION_GRID,
+  FACE_PROJECTION_MESH,
   FLIPPED_BOX_GRID,
+  LOWER_WINDING_BAND_GRID,
+  LOWER_WINDING_BAND_MESH,
+  LOWER_WINDING_BAND_TOLERANCE,
   OPEN_BOX_GRID,
+  SEGMENT_RESIDUAL_GRID,
+  SEGMENT_RESIDUAL_MESH,
   SPHERE_GRID,
   THIN_FACE,
   THIN_FACE_GRID,
   UNIT_SPHERE_MINIMUM_FACET_RADIUS,
   X_PLANE_FACE,
   getBoxDistance,
+  getDistanceSearchPointMagnitudes,
   getLidWinding,
   getMeshFieldQueries,
   getMeshFieldReference,
   getTriangleDistance,
+  makeDistanceSearchPointMesh,
   makeFlippedBox,
   makeLateNearestMesh,
   makeSphereMesh
@@ -77,6 +91,57 @@ it('checks the independent simplex oracle on face, edge, vertex and degenerate m
   expect(getTriangleDistance([1, 2, 2], first, first, first)).toBe(3);
 });
 
+it('checks the indexed-search fixtures against analytic point distances and winding', () => {
+  for (const [otherPoint, expected] of [
+    [32, [0, 16]],
+    [8, [0, 8]],
+    [0, [0, 16]]
+  ] as const) {
+    const mesh = makeDistanceSearchPointMesh(otherPoint);
+    const reference = getMeshFieldReference(mesh, DISTANCE_SEARCH_POINT_GRID);
+    expect(getDistanceSearchPointMagnitudes(otherPoint)).toEqual(expected);
+    expect(reference.unsignedDistances).toEqual(expected);
+    expect(reference.distances).toEqual(expected);
+    expect(reference.windingNumber).toEqual([0, 0]);
+  }
+  const grid = {...DISTANCE_SEARCH_POINT_GRID, dimensions: [1, 1, 1] as const};
+  const looseTriangle = {...DISTANCE_SEARCH_LOOSE_BOX, triangles: Uint32Array.of(0, 1, 2)};
+  expect(getMeshFieldReference(looseTriangle, grid).unsignedDistances[0]).toBeCloseTo(
+    Math.SQRT2,
+    14
+  );
+  expect(getMeshFieldReference(DISTANCE_SEARCH_LOOSE_BOX, grid).unsignedDistances).toEqual([1]);
+});
+
+it('derives the outside-face, cancelled-residual and winding-band results independently', () => {
+  expect(
+    getMeshFieldReference(FACE_PROJECTION_MESH, FACE_PROJECTION_GRID).unsignedDistances
+  ).toEqual([1 / 128]);
+  const segment = getMeshFieldReference(SEGMENT_RESIDUAL_MESH, SEGMENT_RESIDUAL_GRID);
+  expect(segment.unsignedDistances[0] / (2 ** -25 / Math.sqrt(10))).toBeCloseTo(1, 14);
+  const field = getMeshFieldReference(LOWER_WINDING_BAND_MESH, LOWER_WINDING_BAND_GRID, {
+    windingTolerance: LOWER_WINDING_BAND_TOLERANCE
+  });
+  const height = 4096;
+  const denominator = (height + Math.hypot(height, 3)) ** 2;
+  const winding = Math.atan2(9, denominator) / (2 * Math.PI);
+  expect(field.windingNumber[0] / winding).toBeCloseTo(1, 14);
+  expect(field.windingNumber[0]).toBeLessThan(2 ** -25);
+  expect(field.distances).toEqual([4096]);
+  expect(field.validity).toEqual([1]);
+  expect(field.unresolvedCount).toBe(0);
+});
+
+it('keeps the oracle off a segment when subtraction at the far endpoint loses both residuals', () => {
+  const offset = 2 ** -60;
+  const start = [-1, -1, 0] as const;
+  const end = [0, 0, 0] as const;
+  const endpoint = getTriangleDistance([offset, -offset, 0], start, end, end);
+  const interior = getTriangleDistance([offset, -2 * offset, 0], start, end, end);
+  expect(endpoint / (Math.SQRT2 * offset)).toBeCloseTo(1, 14);
+  expect(interior / ((3 * offset) / Math.SQRT2)).toBeCloseTo(1, 14);
+});
+
 it('keeps an exact thin-face zero and distinguishes it from two rounded-zero cases', () => {
   const thin = getMeshFieldReference(THIN_FACE, THIN_FACE_GRID);
   expect(thin.unsignedDistances).toEqual([0]);
@@ -95,7 +160,9 @@ it('keeps an exact thin-face zero and distinguishes it from two rounded-zero cas
     origin: [CANCELLING_PLACEMENT_GRID.origin[0] + 2 ** -30, 0, 0] as const
   };
   expect(Array.from(getMeshFieldQueries(unroundedGrid, parameters)).slice(-3)).toEqual([
-    -(2 ** -23), 0, 0
+    -(2 ** -23),
+    0,
+    0
   ]);
   expect(Array.from(getMeshFieldQueries(unroundedGrid)).slice(-3)).toEqual([-(2 ** -23), 0, 0]);
   const placement = getMeshFieldReference(X_PLANE_FACE, CANCELLING_PLACEMENT_GRID);
@@ -195,7 +262,9 @@ it('packs the seven parameter words and names invalid placement ranges', () => {
     getGPUMeshSignedDistanceFieldParameterValues({...BOX_GRID, spacing: [1, 0, 1]})
   ).toThrow(/^mesh-signed-distance-field spacing must pack to positive normal float32/);
   for (const windingTolerance of [-0.25, 0.5, NaN, 2 ** -140]) {
-    expect(() => getGPUMeshSignedDistanceFieldParameterValues({...BOX_GRID, windingTolerance})).toThrow(
+    expect(() =>
+      getGPUMeshSignedDistanceFieldParameterValues({...BOX_GRID, windingTolerance})
+    ).toThrow(
       /^mesh-signed-distance-field windingTolerance must be zero or pack to a positive normal float32 below 0.5/
     );
   }
@@ -320,22 +389,35 @@ it('requires resolved linear units or linear frame metadata for explicit CRS ide
   const props = createProps(graph);
   const spatialContext = {coordinateSpace: 'planar', metric: 'native'} as const;
   for (const unit of [undefined, {name: 'meters', metersPerUnit: 1}]) {
-    expect(() => new GPUMeshSignedDistanceField({
-      ...props,
-      spatialContext: {...spatialContext, frame: {kind: 'crs', id: 'NAD27', crs: 'EPSG:4267', unit}}
-    })).toThrow(/^mesh-test spatialContext.frame.crs must identify Cartesian coordinates/);
+    expect(
+      () =>
+        new GPUMeshSignedDistanceField({
+          ...props,
+          spatialContext: {
+            ...spatialContext,
+            frame: {kind: 'crs', id: 'NAD27', crs: 'EPSG:4267', unit}
+          }
+        })
+    ).toThrow(/^mesh-test spatialContext.frame.crs must identify Cartesian coordinates/);
   }
   const localFrame = {kind: 'crs', id: 'local', crs: 'SITE:local'} as const;
-  expect(() => new GPUMeshSignedDistanceField({
-    ...props, spatialContext: {...spatialContext, frame: localFrame}
-  })).toThrow(/^mesh-test spatialContext.frame.crs must resolve to linear units/);
-  expect(() => new GPUMeshSignedDistanceField({
-    ...props,
-    spatialContext: {
-      ...spatialContext,
-      frame: {...localFrame, unit: {name: 'meters', metersPerUnit: 1}}
-    }
-  })).not.toThrow();
+  expect(
+    () =>
+      new GPUMeshSignedDistanceField({
+        ...props,
+        spatialContext: {...spatialContext, frame: localFrame}
+      })
+  ).toThrow(/^mesh-test spatialContext.frame.crs must resolve to linear units/);
+  expect(
+    () =>
+      new GPUMeshSignedDistanceField({
+        ...props,
+        spatialContext: {
+          ...spatialContext,
+          frame: {...localFrame, unit: {name: 'meters', metersPerUnit: 1}}
+        }
+      })
+  ).not.toThrow();
 });
 
 it('rejects distinct imported wrappers that share a native buffer', () => {
@@ -357,12 +439,25 @@ it('rejects distinct imported wrappers that share a native buffer', () => {
       graph.importBuffer({...descriptor, id: 'imported-alias'}, second),
       {format: 'float32', length: 7}
     );
-    expect(() => new GPUMeshSignedDistanceField({
-      ...props, output: {...props.output, distances, unsignedDistances: aliased}
-    })).toThrow(/^mesh-test output.unsignedDistances must use a buffer distinct from output.distances/);
-    expect(() => new GPUMeshSignedDistanceField({
-      ...props, grid: {...props.grid, parameters: aliased}, output: {...props.output, distances}
-    })).toThrow(/^mesh-test outputs must not share buffers with inputs: output.distances conflicts with grid.parameters/);
+    expect(
+      () =>
+        new GPUMeshSignedDistanceField({
+          ...props,
+          output: {...props.output, distances, unsignedDistances: aliased}
+        })
+    ).toThrow(
+      /^mesh-test output.unsignedDistances must use a buffer distinct from output.distances/
+    );
+    expect(
+      () =>
+        new GPUMeshSignedDistanceField({
+          ...props,
+          grid: {...props.grid, parameters: aliased},
+          output: {...props.output, distances}
+        })
+    ).toThrow(
+      /^mesh-test outputs must not share buffers with inputs: output.distances conflicts with grid.parameters/
+    );
   } finally {
     first.destroy();
     second.destroy();
@@ -399,8 +494,121 @@ it('snapshots grid and outputs, emits both bounded traversals and stays within t
       kernel.constants['FIRST_TRIANGLE'],
       kernel.constants['TILE_TRIANGLE_COUNT']
     ])
-  ).toEqual([[0, 64], [64, 1]]);
+  ).toEqual([
+    [0, 64],
+    [64, 1]
+  ]);
   for (const {source} of kernels) expect(getStorageBindingCount(source)).toBeLessThanOrEqual(8);
+});
+
+it('validates the indexed distance options and snapshots the budget at construction', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const props = createProps(graph);
+    for (const distanceSearch of [null, [], 'bvh']) {
+      expect(
+        () =>
+          new GPUMeshSignedDistanceField({
+            ...props,
+            distanceSearch:
+              distanceSearch as unknown as GPUMeshSignedDistanceFieldProps['distanceSearch']
+          })
+      ).toThrow(
+        /^mesh-test distanceSearch must be an options object with optional maximumIterations/
+      );
+    }
+    for (const maximumIterations of [-1, 32768, 1.5, NaN, Infinity]) {
+      expect(
+        () => new GPUMeshSignedDistanceField({...props, distanceSearch: {maximumIterations}})
+      ).toThrow(/^mesh-test distanceSearch.maximumIterations must be an integer in \[0, 32767\]/);
+    }
+    expect(
+      () =>
+        new GPUMeshSignedDistanceField({
+          ...props,
+          distanceSearch: {maximumIterations: 32767}
+        })
+    ).not.toThrow();
+
+    const distanceSearch = {maximumIterations: 5};
+    const contributor = new GPUMeshSignedDistanceField({...props, distanceSearch});
+    distanceSearch.maximumIterations = 0;
+    const nodes = contributor.getCommandNodes(graph);
+    expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
+    expect(
+      nodes.filter(node => node.id.startsWith('mesh-test-internal-distance-bvh-'))
+    ).toHaveLength(8);
+    const kernels = getGPUCommandNodeKernelSources(nodes);
+    expect(kernels.filter(kernel => kernel.operation === 'GPUWindingNumber')).toHaveLength(5);
+    expect(nodes.some(node => node.id.startsWith('mesh-test-distance-tile-'))).toBe(false);
+    const query = kernels.find(kernel => kernel.constants['INTERNAL_NODE_COUNT'] === 127);
+    expect(query?.constants).toMatchObject({MAXIMUM_ITERATIONS: 5, CELL_COUNT: 7});
+    expect(query?.source).toContain('node.lowerBound > upperBound');
+    expect(query?.source).toContain('array<MeshDistanceNode, 8>');
+    expect(query?.source).toContain('metricTriangleDistance(point, first, second, third)');
+    for (const {source} of kernels) expect(getStorageBindingCount(source)).toBeLessThanOrEqual(8);
+  } finally {
+    device.destroy();
+  }
+});
+
+it.each([false, true])('snapshots robustNumerics=%s for both traversal shaders', robustNumerics => {
+  const device = createNullWebGPUDevice();
+  try {
+    for (const distanceSearch of [undefined, {}]) {
+      const graph = new GPUCommandGraph(device);
+      const props = {...createProps(graph), distanceSearch, robustNumerics};
+      expect(
+        () =>
+          new GPUMeshSignedDistanceField({
+            ...props,
+            robustNumerics: 1 as unknown as boolean
+          })
+      ).toThrow(/^mesh-test robustNumerics must be true or false/);
+      const contributor = new GPUMeshSignedDistanceField(props);
+      props.robustNumerics = !robustNumerics;
+      const nodes = contributor.getCommandNodes(graph);
+      const distanceNode = distanceSearch
+        ? 'mesh-test-distance-query'
+        : 'mesh-test-distance-tile-0';
+      const [distance] = getGPUCommandNodeKernelSources(
+        nodes.filter(node => node.id === distanceNode)
+      );
+      const [publication] = getGPUCommandNodeKernelSources(
+        nodes.filter(node => node.id === 'mesh-test-publish-field')
+      );
+      expect(distance.source.includes('fn meshProjectedSideIsInside')).toBe(robustNumerics);
+      expect(distance.source.includes('fn meshMetricSegmentDistance')).toBe(robustNumerics);
+      expect(distance.source.includes('fn metricSegmentDistance')).toBe(!robustNumerics);
+      expect(publication.source.includes('windingValue < WINDING_THRESHOLD - tolerance')).toBe(
+        robustNumerics
+      );
+      expect(publication.source.includes('if (abs(difference) > tolerance)')).toBe(!robustNumerics);
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+it('preflights the widest indexed refit level before allocating scratch', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    Object.assign(device.limits, {maxComputeWorkgroupsPerDimension: 1});
+    const graph = new GPUCommandGraph(device);
+    const props = createProps(graph, 1);
+    const contributor = new GPUMeshSignedDistanceField({
+      ...props,
+      triangles: createTransientView(graph, 'wide-triangles', 'uint32x3', 513),
+      distanceSearch: {}
+    });
+    expect(() => contributor.getCommandNodes(graph)).toThrow(
+      /^mesh-test distanceSearch BVH refit requires maxComputeWorkgroupsPerDimension of at least 2/
+    );
+    expect(() => createTransientView(graph, 'mesh-test-queries', 'float32x3', 1)).not.toThrow();
+  } finally {
+    device.destroy();
+  }
 });
 
 it.each([
@@ -417,14 +625,20 @@ it.each([
   {
     limits: {maxComputeWorkgroupSizeX: 128},
     cellCount: 7,
-    message: /^mesh-test unresolved count requires maxComputeWorkgroupSizeX and maxComputeInvocationsPerWorkgroup of at least 256/
+    message:
+      /^mesh-test unresolved count requires maxComputeWorkgroupSizeX and maxComputeInvocationsPerWorkgroup of at least 256/
   },
   {
     limits: {maxComputeWorkgroupStorageSize: 3071},
     cellCount: 7,
-    message: /^mesh-test unresolved count requires maxComputeWorkgroupStorageSize of at least 3072 bytes/
+    message:
+      /^mesh-test unresolved count requires maxComputeWorkgroupStorageSize of at least 3072 bytes/
   }
-])('refuses device limits $limits without reserving scratch IDs', ({limits, cellCount, message}) => {
+])('refuses device limits $limits without reserving scratch IDs', ({
+  limits,
+  cellCount,
+  message
+}) => {
   const device = createNullWebGPUDevice();
   try {
     Object.assign(device.limits, limits);
@@ -470,7 +684,25 @@ it('preflights the operation graph value names and output lengths', () => {
   const operation = new GPUMeshSignedDistanceFieldOperation(props);
   expect(operation.outputs['distances']).toMatchObject({format: 'float32', length: 36});
   expect(operation.outputs['unresolvedCount']).toMatchObject({format: 'uint32', length: 1});
-  expect(() => new GPUMeshSignedDistanceFieldOperation({
-    ...props, output: {...props.output, distances: props.positions}
-  })).toThrow(/^mesh-operation outputs.distances must name a graph value/);
+  expect(
+    () =>
+      new GPUMeshSignedDistanceFieldOperation({
+        ...props,
+        output: {...props.output, distances: props.positions}
+      })
+  ).toThrow(/^mesh-operation outputs.distances must name a graph value/);
+  expect(
+    () =>
+      new GPUMeshSignedDistanceFieldOperation({
+        ...props,
+        distanceSearch: {maximumIterations: -1}
+      })
+  ).toThrow(/^mesh-operation distanceSearch.maximumIterations must be an integer in \[0, 32767\]/);
+  expect(
+    () =>
+      new GPUMeshSignedDistanceFieldOperation({
+        ...props,
+        robustNumerics: null as unknown as boolean
+      })
+  ).toThrow(/^mesh-operation robustNumerics must be true or false/);
 });

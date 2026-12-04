@@ -70,7 +70,6 @@ export function createSpillLoopState<Parameters>(
   props: {
     id: string;
     operation: string;
-    contributorId: string;
     shapes: readonly SpillGateShape[];
     statusLength?: number;
   }
@@ -83,8 +82,6 @@ export function createSpillLoopState<Parameters>(
   return {
     status: createContributorTransientView(
       graph,
-      props.operation,
-      props.contributorId,
       `${props.id}-status`,
       'uint32',
       props.statusLength ?? 4

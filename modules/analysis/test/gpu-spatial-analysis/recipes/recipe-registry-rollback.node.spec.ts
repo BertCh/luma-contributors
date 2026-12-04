@@ -23,7 +23,17 @@ import {RecipeBuilder} from '../../../src/gpu-spatial-analysis/recipes/recipe-ut
 import * as preparation from '../../../src/gpu-spatial-analysis/recipes/prepared-recipe';
 import * as graphPreparation from '../../../src/analysis-core/graph-support/prepared-recipe';
 import {GPUParameterBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
+import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
+import {makeTinyCLIPPromptAuditProps} from '../../analysis-core/kernel-audit/cases-expansion-recipes';
+import {contourGrid, contourOutput} from '../../gpu-raster/contour-boxplot/contour-boxplot-oracle';
+import {createPolygonDestination} from '../../gpu-raster/contour-boxplot/contour-boxplot-vector-oracle';
 import {createInstanceRecipeFixture} from '../../gpu-raster/instance-segmentation/instance-segmentation-fixture';
+import {
+  CELL_COUNT as OBJECT_CLASSIFICATION_CELL_COUNT,
+  GRID as OBJECT_CLASSIFICATION_GRID,
+  SKLEARN_FOREST as OBJECT_CLASSIFICATION_FOREST,
+  makeObjectClassificationOutput
+} from '../../gpu-raster/object-classification/object-classification-reference';
 import {createPromptExtractionRecipeProps} from '../../gpu-raster/prompt-extraction/prompt-extraction-fixture';
 import {makeRoadOutput} from '../../gpu-raster/road-extraction/road-extraction-test-ports';
 import {createMeanRadiantTemperatureRecipeProps} from '../../gpu-terrain/mean-radiant-temperature/mean-radiant-temperature-fixture';
@@ -47,7 +57,15 @@ vi.mock('../../../src/gpu-spatial-analysis/recipes/prepared-recipe', async impor
   };
 });
 
-type Format = 'float32' | 'uint32' | 'sint32' | 'float32x2' | 'float32x4' | 'uint32x2' | 'uint32x4';
+type Format =
+  | 'float32'
+  | 'uint32'
+  | 'sint32'
+  | 'float32x2'
+  | 'float32x3'
+  | 'float32x4'
+  | 'uint32x2'
+  | 'uint32x4';
 function createContext() {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
@@ -391,6 +409,152 @@ function createTessellationFixture({input}: Context) {
 }
 
 const domainFixtures = {
+  addContourBoxplotVectorRecipe: ({
+    view
+  }: Context): publicRasterRecipes.GPUContourBoxplotVectorRecipeProps => {
+    const polygon = () => createPolygonDestination(view, 4, 4, 20);
+    return {
+      grid: contourGrid(2, 2),
+      input: contourOutput(view, 3, 4),
+      output: {
+        median: polygon(),
+        centralLower: polygon(),
+        centralUpper: polygon(),
+        nonOutlierLower: polygon(),
+        nonOutlierUpper: polygon(),
+        centralRegion: polygon(),
+        nonOutlierEnvelope: polygon()
+      }
+    };
+  },
+  addLocalFrameRecipe: ({view}: Context): publicSpatialRecipes.GPULocalFrameRecipeProps => {
+    const rowCount = 3;
+    return {
+      objective: 'distance',
+      extent: [-1, -1, 1, 1],
+      planarBounds: [-1000, -1000, 1000, 1000],
+      positions: view('float32x2', rowCount),
+      output: {positions: view('float32x4', rowCount), validity: view('uint32', rowCount)},
+      createPlanarStage: ({id, positions, output}) => ({
+        contributor: {
+          getCommandNodes: graph => [
+            createWGSLKernelNode(graph, {
+              id,
+              operation: 'LocalFrameRecipeAudit',
+              invocationCount: 2 * rowCount,
+              bindings: [
+                {name: 'source', view: positions, type: 'f32', access: 'read'},
+                {name: 'destination', view: output.positions, type: 'f32', access: 'read_write'}
+              ],
+              body: 'destination[destinationOffset + index] = source[sourceOffset + index];'
+            })
+          ]
+        }
+      })
+    };
+  },
+  addPhysarumTrailNetworkRecipe: ({
+    band,
+    device,
+    grid,
+    parameters,
+    view
+  }: Context): publicRasterRecipes.GPUPhysarumTrailNetworkRecipeProps => {
+    const parameterBuffer = new GPUParameterBuffer(device, {
+      id: 'trail-network-parameters',
+      format: 'float32',
+      length: publicRasterRecipes.getGPURasterSkeletonNetworkParameterValues({grid}).length
+    });
+    parameters.push(parameterBuffer);
+    return {
+      grid,
+      input: {...band(), validity: view('uint32', 4)},
+      inputStatus: {
+        iterationCount: view('uint32', 1),
+        iterationLimitReached: view('uint32', 1),
+        invalidCount: view('uint32', 1),
+        complete: view('uint32', 1)
+      },
+      threshold: view('float32', 1),
+      parameters: parameterBuffer,
+      maximumThinningIterations: 4,
+      maximumIterations: 4,
+      output: makeRoadOutput((_name, format, length) => view(format, length), {
+        nodeCapacity: 4,
+        edgeCapacity: 16,
+        vertexCapacity: 32
+      }).skeleton
+    };
+  },
+  addTinyCLIPPromptExtractionRecipe: ({device, parameters, view}: Context) => {
+    const polygonParameters = new GPUParameterBuffer(device, {
+      id: 'tinyclip-polygon-parameters',
+      format: 'float32',
+      length: publicRasterRecipes.GPU_RASTER_MASK_POLYGONS_PARAMETER_LENGTH
+    });
+    parameters.push(polygonParameters);
+    return makeTinyCLIPPromptAuditProps(view, polygonParameters, 0);
+  },
+  addUrbanSunJourneyRecipe: ({
+    band,
+    view
+  }: Context): publicTerrainRecipes.UrbanSunJourneyGraphProps => ({
+    surface: {
+      grid: publicRasterRecipes.makeGPURasterMetadata({
+        width: 2,
+        height: 2,
+        cellSize: 1,
+        rowDirection: 'south'
+      }),
+      band: {...band(), validity: view('uint32', 4)},
+      status: {complete: view('uint32', 1), candidateOverflow: view('uint32', 1)}
+    },
+    steps: [
+      {azimuthDegrees: 90, altitudeDegrees: 30, durationHours: 0.25, directNormalIrradiance: 500}
+    ],
+    output: {
+      firstSunVisibility: view('float32', 4),
+      skyViewFactor: view('float32', 4),
+      irradianceSkyViewFactor: view('float32', 4),
+      sunHours: view('float32', 4),
+      shadowHours: view('float32', 4),
+      insolation: view('float32', 4),
+      validity: view('uint32', 4)
+    }
+  }),
+  addShorelineChangeRecipe: ({
+    view
+  }: Context): publicSpatialRecipes.GPUShorelineChangeRecipeProps => ({
+    baseline: {positions: view('float32x2', 2), lineOffsets: view('uint32', 2)},
+    queryPositions: view('float32x2', 1),
+    transectIds: view('uint32', 1),
+    radius: view('float32', 1),
+    baselineCandidateCapacity: 2,
+    shorelines: {positions: view('float32x2', 6), lineOffsets: view('uint32', 4)},
+    dates: view('float32', 3),
+    positionalUncertainty: view('float32', 3),
+    pairCapacity: 8,
+    temporalContext: {
+      unit: 'second',
+      encoding: 'float32-relative',
+      epoch: 0n,
+      axis: {kind: 'irregular'}
+    },
+    parameters: view('float32', publicSpatialRecipes.GPU_SHORELINE_CHANGE_PARAMETER_LENGTH),
+    output: {
+      transects: {
+        positions: view('float32x2', 2),
+        lineOffsets: view('uint32', 2),
+        validity: view('uint32', 1)
+      },
+      distances: view('float32', 3),
+      validity: view('uint32', 3),
+      endpointRate: view('float32x4', 1),
+      regressionRate: view('float32x4', 1),
+      validCount: view('uint32', 1),
+      status: {complete: view('uint32', 1)}
+    }
+  }),
   addBuildingTessellationReferenceRecipe: (context: Context) => createTessellationFixture(context),
   addInstanceSegmentationRecipe: ({device, graph, ownedFixtures}: Context) => {
     const fixture = createInstanceRecipeFixture(device, undefined, graph);
@@ -403,10 +567,51 @@ const domainFixtures = {
   }),
   addMeanRadiantTemperatureRecipe: ({graph}: Context) =>
     createMeanRadiantTemperatureRecipeProps(graph),
+  addNetworkStopTourLegPathRecipe: ({
+    view
+  }: Context): publicNetworkRecipes.NetworkStopTourLegPathRecipeProps => ({
+    tour: {stopNodes: view('uint32', 2), validity: view('uint32', 1)},
+    legIndex: 0,
+    topology: {
+      offsets: view('uint32', 3),
+      neighbors: view('uint32', 1),
+      weights: view('float32', 1)
+    },
+    maximumIterations: 2,
+    maximumPathLength: 2,
+    output: {
+      ids: view('uint32', 2),
+      lineOffsets: view('uint32', 2),
+      pathFound: view('uint32', 1),
+      pathCosts: view('float32', 1),
+      status: {count: view('uint32', 1), overflow: view('uint32', 1)}
+    }
+  }),
   addPromptExtractionImageRecipe: ({graph}: Context) =>
     createPromptExtractionRecipeProps(graph).imageProps,
   addPromptExtractionRecipe: ({graph}: Context) =>
     createPromptExtractionRecipeProps(graph).recipeProps,
+  addRasterObjectClassificationRecipe: ({view}: Context) => {
+    const grid = OBJECT_CLASSIFICATION_GRID;
+    const cellCount = OBJECT_CLASSIFICATION_CELL_COUNT;
+    const band = (id: string) =>
+      publicRasterRecipes.makeGPURasterBand(view('float32', cellCount), grid, {id});
+    const model = publicDataframeRecipes.readScikitLearnForestModel(OBJECT_CLASSIFICATION_FOREST);
+    return {
+      grid,
+      input: band('elevation'),
+      markers: view('uint32', cellCount),
+      bands: [band('first'), band('second')],
+      forest: {
+        model,
+        nodes: view('uint32', model.nodes.length),
+        trees: view('uint32', model.trees.length),
+        leafValues: view('float32', model.leafValues.length),
+        parameters: view('float32', model.parameters.length)
+      },
+      output: makeObjectClassificationOutput((_name, length, format) => view(format, length))
+    } satisfies publicRasterRecipes.GPURasterObjectClassificationRecipeProps;
+  },
   addRoadExtractionRecipe: ({grid, band, view}: Context) =>
     ({
       grid,
@@ -422,6 +627,113 @@ const domainFixtures = {
         vertexCapacity: 24
       })
     }) satisfies publicRasterRecipes.GPURoadExtractionRecipeProps,
+  addRegressionKrigingRecipe: ({view}: Context) =>
+    ({
+      positions: view('float32x2', 4),
+      queries: view('float32x2', 2),
+      predictors: view('float32', 4),
+      queryPredictors: view('float32', 2),
+      observations: view('float32', 4),
+      predictorCount: 1,
+      covariance: view('float32', publicDataframeRecipes.GPU_VARIOGRAM_PARAMETER_LENGTH),
+      gridSize: [2, 2],
+      lagCount: 3,
+      neighborCount: 1,
+      output: {
+        values: view('float32', 2),
+        variance: view('float32', 2),
+        validity: view('uint32', 2)
+      }
+    }) satisfies publicSpatialRecipes.GPURegressionKrigingRecipeProps,
+  addRoofStatisticsRecipe: ({view}: Context): publicTerrainRecipes.GPURoofStatisticsRecipeProps => {
+    const grid = publicRasterRecipes.makeGPURasterMetadata({width: 3, height: 3});
+    const cellCount = grid.width * grid.height;
+    const parameters = publicTerrainRecipes.getGPURoofStatisticsParameterValues(grid);
+    const band = (id: string) =>
+      publicRasterRecipes.makeGPURasterBand(view('float32', cellCount), grid, {id});
+    const summary = () => ({validCount: view('uint32', 1), validity: view('uint32', 1)});
+    return {
+      surfaceGrid: grid,
+      terrainGrid: grid,
+      surface: band('surface'),
+      terrain: band('terrain'),
+      footprints: {
+        positions: view('float32x2', 4),
+        featureOffsets: view('uint32', 2),
+        polygonOffsets: view('uint32', 2),
+        ringOffsets: view('uint32', 2),
+        crossingCapacity: 16
+      },
+      rasterizationParameters: view('float32', parameters.rasterization.length),
+      derivativeParameters: view('float32', parameters.derivatives.length),
+      slopeClassEdges: view('float32', 2),
+      output: {
+        height: {...summary(), median: view('float32', 1)},
+        ground: {...summary(), median: view('float32', 1)},
+        slope: {...summary(), classCounts: view('uint32', 1)},
+        status: {
+          candidateOverflow: view('uint32', 1),
+          invalidInput: view('uint32', 1),
+          complete: view('uint32', 1)
+        }
+      }
+    };
+  },
+  addTerrainStaticInundationRecipe: ({
+    grid,
+    band,
+    view
+  }: Context): publicTerrainRecipes.GPUTerrainStaticInundationProps => {
+    const cellCount = grid.width * grid.height;
+    return {
+      mode: 'connected-stage',
+      grid,
+      elevation: band(),
+      parameters: view(
+        'float32',
+        publicTerrainRecipes.GPU_TERRAIN_STATIC_INUNDATION_PARAMETER_LENGTH
+      ),
+      sourceMask: view('uint32', cellCount),
+      output: {
+        wetExtent: view('uint32', cellCount),
+        depth: view('float32', cellCount),
+        validity: view('uint32', cellCount),
+        status: {
+          complete: view('uint32', 1),
+          converged: view('uint32', 1),
+          iterationCount: view('uint32', 1),
+          iterationLimitReached: view('uint32', 1)
+        }
+      }
+    };
+  },
+  addPreparedRoadExtractionRecipe: ({grid, view}: Context) => {
+    const cells = grid.width * grid.height;
+    const scalar = () => view('uint32', 1);
+    return {
+      grid,
+      preparation: {
+        hysteresis: view('uint32', cells),
+        values: view('uint32', cells),
+        validity: view('uint32', cells),
+        status: {
+          complete: scalar(),
+          validity: scalar(),
+          converged: scalar(),
+          iterationCount: scalar(),
+          iterationLimitReached: scalar()
+        }
+      },
+      parameters: view('float32', 10),
+      maximumThinningIterations: 2,
+      maximumIterations: 2,
+      output: makeRoadOutput((_name, format, length) => view(format, length), {
+        nodeCapacity: cells,
+        edgeCapacity: 6,
+        vertexCapacity: 24
+      })
+    } satisfies publicRasterRecipes.GPUPreparedRoadExtractionRecipeProps;
+  },
   addLandscapeMetricsRecipe: ({view}: Context) => ({
     patches: view('uint32', 4),
     patchClasses: view('uint32', 2),
@@ -458,6 +770,153 @@ const domainFixtures = {
     maximumIterations: 2,
     connectivityIterations: 2
   }),
+  addRasterStackAlignmentRecipe: ({grid, band, view}: Context) =>
+    ({
+      destinationGrid: grid,
+      bands: [{kind: 'continuous', sourceGrid: grid, input: band()}],
+      output: {
+        bands: [
+          {
+            values: view('float32', grid.width * grid.height),
+            validity: view('uint32', grid.width * grid.height),
+            status: {invalidCount: view('uint32', 1)}
+          }
+        ]
+      }
+    }) satisfies publicRasterRecipes.GPURasterStackAlignmentRecipeProps,
+  addPointCloudRuleClassificationRecipe: ({view}: Context) => {
+    const word = () => view('uint32', 1);
+    const pointCount = 4;
+    return {
+      classification: {
+        returnNumber: view('uint32', pointCount),
+        parameters: view(
+          'float32',
+          publicPointcloudRecipes.GPU_POINT_CLOUD_RULE_CLASSIFICATION_PARAMETER_LENGTH
+        ),
+        features: {shapes: view('float32x3', pointCount), status: view('uint32', pointCount)},
+        height: {heights: view('float32', pointCount), status: view('uint32', pointCount)},
+        ground: {
+          kind: 'cloth',
+          groundMask: view('uint32', pointCount),
+          validity: view('uint32', pointCount),
+          status: {complete: word()}
+        },
+        plane: {
+          sourceRows: view('uint32', pointCount),
+          validity: word(),
+          status: {
+            count: word(),
+            requiredCount: word(),
+            overflow: word(),
+            code: word(),
+            iterationCount: word(),
+            converged: word(),
+            iterationLimitReached: word(),
+            approximation: word()
+          }
+        },
+        output: {
+          classifications: view('uint32', pointCount),
+          validity: view('uint32', pointCount),
+          status: {complete: word(), invalidCount: word(), inputIncomplete: word()}
+        }
+      },
+      referenceLabels: {values: view('uint32', pointCount)},
+      agreement: {
+        confusionMatrix: view('float32', 16),
+        support: view('float32', 4),
+        precision: view('float32', 4),
+        recall: view('float32', 4),
+        f1: view('float32', 4),
+        intersectionOverUnion: view('float32', 4),
+        validity: view('uint32', 4),
+        overallAccuracy: view('float32', 1),
+        kappa: view('float32', 1),
+        status: {validCount: word(), invalidCount: word(), code: word(), complete: word()}
+      }
+    } satisfies publicPointcloudRecipes.GPUPointCloudRuleClassificationRecipeProps;
+  },
+  addPointCloudTreeCrownsRecipe: ({view}: Context) => {
+    const word = () => view('uint32', 1);
+    return {
+      positions: view('float32x3', 4),
+      classifications: view('uint32', 4),
+      groundClass: word(),
+      parameters: view(
+        'float32',
+        publicTerrainRecipes.GPU_POINT_CLOUD_TREE_CROWNS_PARAMETER_LENGTH
+      ),
+      grid: {origin: [0, 0], width: 2, height: 2, cellSize: 1},
+      output: {
+        crowns: {labels: view('uint32', 4), validity: view('uint32', 4)},
+        points: {labels: view('uint32', 4), validity: view('uint32', 4)},
+        trees: {
+          ids: view('uint32', 2),
+          positions: view('float32x3', 2),
+          cellCount: view('uint32', 2),
+          pointCount: view('uint32', 2),
+          maximum: view('float32', 2),
+          status: {count: word(), requiredCount: word(), overflow: word()}
+        },
+        status: {
+          code: word(),
+          radiusClamped: word(),
+          converged: word(),
+          iterationLimitReached: word(),
+          complete: word()
+        }
+      }
+    } satisfies publicTerrainRecipes.GPUPointCloudTreeCrownsRecipeProps;
+  },
+  addStationStackRecipe: ({view}: Context) =>
+    ({
+      stationCount: 2,
+      stationIds: view('uint32', 4),
+      timestamps: view('uint32x2', 4),
+      values: view('float32', 4),
+      temporalContext: {
+        encoding: 'int64-words',
+        unit: 'millisecond',
+        epoch: 'unix',
+        axis: {kind: 'irregular'}
+      },
+      periodAxis: {kind: 'fixed', count: 2, origin: 0n, width: 1n},
+      output: {
+        values: view('float32', 4),
+        validity: view('uint32', 4),
+        validCount: view('uint32', 4),
+        rowSlots: view('uint32', 4),
+        status: {invalidCount: view('uint32', 1)}
+      },
+      rollingMean: {
+        windowLength: 2,
+        values: view('float32', 4),
+        rows: {values: view('float32', 4), validity: view('uint32', 4)}
+      }
+    }) satisfies publicRasterRecipes.GPUStationStackProps,
+  addUrbanSurfaceRecipe: ({grid, band, view}: Context) =>
+    ({
+      grid: {...grid, affine: [1, 0, 0, 0, -1, 2]},
+      elevation: band(),
+      footprints: {
+        polygons: {
+          positions: view('float32x2', 5),
+          featureOffsets: view('uint32', 2),
+          polygonOffsets: view('uint32', 2),
+          ringOffsets: view('uint32', 2)
+        },
+        heights: view('float32', 1),
+        heightReference: 'ground',
+        parameters: view('float32', publicRasterRecipes.GPU_POLYGON_RASTERIZATION_PARAMETER_LENGTH),
+        crossingCapacity: 8
+      },
+      output: {
+        values: view('float32', 4),
+        validity: view('uint32', 4),
+        status: {complete: view('uint32', 1), candidateOverflow: view('uint32', 1)}
+      }
+    }) satisfies publicTerrainRecipes.GPUUrbanSurfaceRecipeProps,
   addRasterResistanceConnectivityRecipe: ({view, grid, band}: Context) => ({
     grid,
     resistance: band(),
@@ -572,11 +1031,28 @@ const resultAuditFixtures = {
 };
 
 const recipesUsingGraphPreparation = new Set([
+  'addContourBoxplotVectorRecipe',
+  'addLocalFrameRecipe',
+  'addPhysarumTrailNetworkRecipe',
+  'addTinyCLIPPromptExtractionRecipe',
+  'addUrbanSunJourneyRecipe',
+  'addRegressionKrigingRecipe',
+  'addShorelineChangeRecipe',
   'addInstanceSegmentationRecipe',
   'addMeanRadiantTemperatureRecipe',
+  'addNetworkStopTourLegPathRecipe',
+  'addPointCloudRuleClassificationRecipe',
+  'addPointCloudTreeCrownsRecipe',
+  'addPreparedRoadExtractionRecipe',
   'addPromptExtractionImageRecipe',
   'addPromptExtractionRecipe',
+  'addRasterObjectClassificationRecipe',
+  'addRasterStackAlignmentRecipe',
   'addRoadExtractionRecipe',
+  'addRoofStatisticsRecipe',
+  'addStationStackRecipe',
+  'addTerrainStaticInundationRecipe',
+  'addUrbanSurfaceRecipe',
   'addViewshedCoverageMasksRecipe'
 ]);
 
@@ -601,7 +1077,15 @@ it.each(
       : name === 'network:addVisibilityGraphRecipe'
         ? publicNetworkRecipes.addVisibilityGraphRecipe
         : Reflect.get(
-            {...publicSpatialRecipes, ...publicTerrainRecipes, ...publicRasterRecipes, ...recipes},
+            {
+              ...publicSpatialRecipes,
+              ...publicNetworkRecipes,
+              ...publicTerrainRecipes,
+              ...publicRasterRecipes,
+              ...publicDataframeRecipes,
+              ...publicPointcloudRecipes,
+              ...recipes
+            },
             name
           )
   ) as (graph: GPUCommandGraph, props: object) => object;
@@ -612,9 +1096,9 @@ it.each(
       const recipePreparation = recipesUsingGraphPreparation.has(name)
         ? graphPreparation
         : preparation;
-      vi.spyOn(recipePreparation, 'addPreparedRecipe').mockImplementation((graph, props, declare) =>
-        declare(graph, props)
-      );
+      const declareDirectly: typeof graphPreparation.addPreparedRecipe = (graph, props, declare) =>
+        declare(graph, props);
+      vi.spyOn(recipePreparation, 'addPreparedRecipe').mockImplementation(declareDirectly);
     }
     try {
       return auditRecipeResult(context.graph, () => addRecipe(context.graph, props));
@@ -711,22 +1195,39 @@ it('X3 inventories add-recipe exports from the public family entry points', () =
     'addBuildingAdjacencyRecipe',
     'addBuildingTessellationRecipe',
     'addBuildingTessellationReferenceRecipe',
+    'addContourBoxplotVectorRecipe',
     'addInstanceSegmentationRecipe',
     'addIsovistsRecipe',
     'addLandscapeMetricsRecipe',
     'addLocalBuildingTessellationRecipe',
+    'addLocalFrameRecipe',
     'addMeanRadiantTemperatureRecipe',
+    'addNetworkStopTourLegPathRecipe',
     'addPatchProximityRecipe',
+    'addPhysarumTrailNetworkRecipe',
+    'addPointCloudRuleClassificationRecipe',
+    'addPointCloudTreeCrownsRecipe',
+    'addPreparedRoadExtractionRecipe',
     'addPopulationSupportAlignmentRecipe',
     'addPromptExtractionImageRecipe',
     'addPromptExtractionRecipe',
+    'addRasterObjectClassificationRecipe',
     'addRasterResistanceConnectivityRecipe',
+    'addRegressionKrigingRecipe',
+    'addRasterStackAlignmentRecipe',
     'addResistanceConnectivityRecipe',
     'addRoadExtractionRecipe',
+    'addRoofStatisticsRecipe',
     'addSegregationCounterfactualRecipe',
     'addSegregationDecompositionRecipe',
+    'addShorelineChangeRecipe',
     'addSparseResistanceConnectivityRecipe',
+    'addStationStackRecipe',
     'addStreetProfilesRecipe',
+    'addTerrainStaticInundationRecipe',
+    'addTinyCLIPPromptExtractionRecipe',
+    'addUrbanSunJourneyRecipe',
+    'addUrbanSurfaceRecipe',
     'addVisibilityGraphRecipe',
     'addViewshedCoverageMasksRecipe'
   ];
@@ -807,7 +1308,7 @@ it.each([
   expect(captureWrites(true)).toStrictEqual(captureWrites(false));
 });
 
-it('audits every operation factory: one contributor or the prepared choropleth recipe adapter', () => {
+it('audits every operation factory for single-contributor lowering or a prepared recipe', () => {
   const root = fileURLToPath(new URL('../../../src/', import.meta.url));
   let factoryCount = 0;
   for (const path of readdirSync(root, {recursive: true})
@@ -823,7 +1324,7 @@ it('audits every operation factory: one contributor or the prepared choropleth r
       if (ts.isPropertyAssignment(node) && node.name.getText(source) === 'createContributor') {
         factoryCount++;
         const constructions: string[] = [];
-        const declarations: string[] = [];
+        const declarations: ts.CallExpression[] = [];
         const recipes: string[] = [];
         const visit = (child: ts.Node): void => {
           if (ts.isNewExpression(child)) constructions.push(child.expression.getText(source));
@@ -835,7 +1336,7 @@ it('audits every operation factory: one contributor or the prepared choropleth r
               child.expression.getText(source)
             )
           )
-            declarations.push(child.expression.getText(source));
+            declarations.push(child);
           ts.forEachChild(child, visit);
         };
         visit(node.initializer);
@@ -851,6 +1352,26 @@ it('audits every operation factory: one contributor or the prepared choropleth r
         } else {
           expect(constructions, path).toHaveLength(1);
           expect(recipes, path).toEqual([]);
+        }
+        // The slice adapter reinterprets packed RGBA8 in the lowering graph. Its only
+        // graph declaration call must delegate directly to the single contributor.
+        if (
+          path === join('splat-analysis', 'operation-forms', 'gpu-splat-cross-section-operation.ts')
+        ) {
+          expect(constructions, path).toEqual(['GPUSplatCrossSection']);
+          expect(declarations, path).toHaveLength(1);
+          const [call] = declarations;
+          const {expression} = call;
+          expect(ts.isPropertyAccessExpression(expression), path).toBe(true);
+          if (ts.isPropertyAccessExpression(expression)) {
+            expect(expression.name.text, path).toBe('getCommandNodes');
+            expect(ts.isNewExpression(expression.expression), path).toBe(true);
+          }
+          expect(
+            call.arguments.map(argument => argument.getText(source)),
+            path
+          ).toEqual(['graph']);
+          declarations.pop();
         }
         expect(declarations, path).toEqual([]);
       }

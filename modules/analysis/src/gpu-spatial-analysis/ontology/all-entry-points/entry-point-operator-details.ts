@@ -319,7 +319,8 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     package: `${PACKAGE}/analysis-core`,
     summary:
       'Updates a planar pose ensemble from odometry and one occupancy or landmark-range observation.',
-    tests: 'modules/analysis/test/analysis-core/particle-localization/gpu-particle-filter-localization.spec.ts',
+    tests:
+      'modules/analysis/test/analysis-core/particle-localization/gpu-particle-filter-localization.spec.ts',
     additionalTests: [
       'modules/analysis/test/analysis-core/particle-localization/gpu-particle-filter-localization.node.spec.ts'
     ],
@@ -399,6 +400,40 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     tests: 'modules/analysis/test/gpu-dataframe/forest-inference/gpu-forest-inference.spec.ts',
     documentation: 'docs/api/forest-inference.md'
   },
+  GPUClassificationAgreement: {
+    package: `${PACKAGE}/dataframe-analysis`,
+    summary: 'Reports a class-ordered confusion matrix and ordinary or sample-weighted scores.',
+    tests:
+      'modules/analysis/test/dataframe/classification-agreement/gpu-classification-agreement.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/dataframe/classification-agreement/gpu-classification-agreement.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-dataframe-analysis.md',
+    contract: 'GPUClassificationAgreementProps',
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['validity', 'validCount', 'invalidCount', 'complete'],
+    readback: 'none'
+  },
+  GPUForestTraining: {
+    package: `${PACKAGE}/dataframe-analysis`,
+    summary:
+      'Fits classification trees with weighted Gini split search and emits a resident inference model for bin codes or raw features.',
+    tests: 'modules/analysis/test/dataframe/forest-training/gpu-forest-training.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/dataframe/forest-training/gpu-forest-training.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-dataframe-analysis.md',
+    contract: 'GPUForestTrainingProps',
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'stochastic',
+    deterministic: true,
+    status: ['complete', 'invalidCount'],
+    readback: 'none'
+  },
   GPUPermutationImportance: {
     package: `${PACKAGE}/dataframe-analysis`,
     summary:
@@ -467,6 +502,31 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
       'modules/analysis/test/gpu-network/network-line-graph/gpu-network-line-graph.node.spec.ts',
     documentation: 'docs/api/gpu-network/operators.md',
     dimensionality: 'topology'
+  },
+  GPURiverReaches: {
+    package: `${PACKAGE}/gpu-network`,
+    summary:
+      'Builds a downstream network from the raster cell IDs at the endpoints of live directed reaches.',
+    tests: 'modules/analysis/test/gpu-network/river-reaches/river-reaches.spec.ts',
+    additionalTests: ['modules/analysis/test/gpu-network/river-reaches/river-reaches.node.spec.ts'],
+    documentation: 'docs/api/gpu-network/operators.md',
+    dimensionality: 'topology',
+    contract: 'GPURiverReachesProps',
+    coordinateModels: ['topological'],
+    cardinality: 'capacity-bounded',
+    topology: 'fixed',
+    semantics: 'exact',
+    deterministic: true,
+    status: [
+      'count',
+      'requiredCount',
+      'overflow',
+      'candidateOverflow',
+      'unresolvedCount',
+      'invalidCount',
+      'complete'
+    ],
+    readback: 'none'
   },
   GPUNetworkSubgraphFilter: {
     package: `${PACKAGE}/gpu-network`,
@@ -598,6 +658,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
       'Computes single- or multi-source shortest-path costs over a directed CSR road network, with isochrone bands, shortest-path predecessors, and a GPU convergence flag.',
     tests:
       'modules/analysis/test/gpu-network/network-reachability/gpu-network-reachability.spec.ts',
+    status: ['converged', 'iterationCount', 'iterationLimitReached', 'inputIncomplete'],
     documentation: 'docs/api/gpu-network/operators.md',
     dimensionality: 'topology'
   },
@@ -671,10 +732,85 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
       'modules/analysis/test/gpu-network/network-optimization/network-movement-advanced.spec.ts',
     additionalTests: [
       'modules/analysis/test/gpu-network/network-optimization/time-routing-schedule/time-routing-schedule.spec.ts',
+      // Walk access and egress use prepareGPUNetworkMultimodalTransfer,
+      // uploadGPUNetworkMultimodalTransfer and readGPUNetworkMultimodalJourney.
+      'modules/analysis/test/gpu-network/multimodal-transfer/multimodal-transfer.node.spec.ts',
+      'modules/analysis/test/gpu-network/multimodal-transfer/multimodal-transfer.spec.ts',
       'modules/analysis/test/gpu-network/network-optimization/time-routing-schedule/time-routing-schedule.node.spec.ts'
     ],
     documentation: 'docs/api/gpu-network/network-movement-coverage.md',
     dimensionality: '2d+time'
+  },
+  GPULinkClosureCriticality: {
+    package: `${PACKAGE}/gpu-network`,
+    summary:
+      'Compares independent directed edge-slot closures with a retained origin–destination baseline and reports demand change, cost change and new disconnections.',
+    tests:
+      'modules/analysis/test/gpu-network/link-criticality/gpu-link-closure-criticality.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-network/link-criticality/gpu-link-closure-criticality.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-network/operators.md',
+    contract: 'GPULinkClosureCriticalityProps',
+    dimensionality: 'topology',
+    coordinateModels: ['topological'],
+    cardinality: 'mixed',
+    topology: 'dynamic-parameters',
+    semantics: 'model-based',
+    deterministic: true,
+    status: ['complete', 'inputIncomplete', 'converged', 'iterationLimitReached', 'invalidCount'],
+    readback: 'none'
+  },
+  GPUNetworkStopTour: {
+    package: `${PACKAGE}/gpu-network`,
+    summary: 'Reference-tier fixed-end stop ordering over a resident directed cost matrix.',
+    tests: 'modules/analysis/test/gpu-network/stop-tour/gpu-network-stop-tour.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-network/stop-tour/gpu-network-stop-tour.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-network/operators.md',
+    contract: 'GPUNetworkStopTourProps',
+    dimensionality: 'topology',
+    coordinateModels: ['none'],
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    deterministic: true,
+    status: ['complete', 'converged', 'iterationCount', 'iterationLimitReached', 'approximation'],
+    readback: 'none'
+  },
+  addNetworkStopTourLegPathRecipe: {
+    package: `${PACKAGE}/gpu-network`,
+    summary:
+      "Recomputes one chosen leg's predecessor tree with existing reachability and extracts the directed node path.",
+    tests: 'modules/analysis/test/gpu-network/stop-tour/gpu-network-stop-tour.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-network/stop-tour/gpu-network-stop-tour.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-network/operators.md',
+    contract: 'NetworkStopTourLegPathRecipeProps',
+    dimensionality: 'topology',
+    coordinateModels: ['topological'],
+    cardinality: 'capacity-bounded',
+    readback: 'none'
+  },
+  GPUVehicleRelocation: {
+    package: `${PACKAGE}/gpu-network`,
+    summary:
+      'Scores one exhaustive pass of capacity-feasible directed relocations and applies the best strictly improving move between vehicles.',
+    tests: 'modules/analysis/test/gpu-network/vehicle-relocation/gpu-vehicle-relocation.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-network/vehicle-relocation/gpu-vehicle-relocation.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-network/network-movement-coverage.md',
+    contract: 'GPUVehicleRelocationProps',
+    dimensionality: 'topology',
+    coordinateModels: ['none'],
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'exact',
+    deterministic: true,
+    status: ['complete', 'validity'],
+    readback: 'none'
   },
   addNetworkDisruptionRecipe: {
     package: `${PACKAGE}/gpu-network`,
@@ -721,12 +857,39 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     documentation: 'docs/api/gpu-network/operators.md',
     dimensionality: 'topology'
   },
+  GPUTerrainEdgeCosts: {
+    package: `${PACKAGE}/gpu-network`,
+    summary:
+      'Samples terrain along network geometry, summarizes walking costs and optionally writes them in directed CSR order.',
+    tests: 'modules/analysis/test/gpu-network/terrain-edge-costs/terrain-edge-costs.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-network/terrain-edge-costs/terrain-edge-costs.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-network/operators.md',
+    contract: 'GPUTerrainEdgeCostsProps',
+    dimensionality: '3d',
+    coordinateModels: ['planar', 'grid'],
+    cardinality: 'capacity-bounded',
+    deterministic: true,
+    status: [
+      'count',
+      'requiredCount',
+      'vertexCount',
+      'requiredVertexCount',
+      'overflow',
+      'approximation',
+      'unresolvedCount',
+      'complete'
+    ],
+    readback: 'none'
+  },
   GPUNetworkServiceAreas: {
     package: `${PACKAGE}/gpu-network`,
     summary:
       'Assigns every node of a directed CSR road network to its nearest facility ("Voronoi on the network", the evaluation step of location-allocation).',
     tests:
       'modules/analysis/test/gpu-network/network-analysis/gpu-network-service-areas.node.spec.ts',
+    status: ['converged', 'iterationLimitReached', 'inputIncomplete'],
     documentation: 'docs/api/gpu-network/operators.md',
     dimensionality: 'topology'
   },
@@ -789,6 +952,36 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     documentation: 'docs/api/gpu-network/expansion.md',
     dimensionality: 'topology'
   },
+  GPUNetworkAudit: {
+    package: `${PACKAGE}/gpu-network`,
+    summary:
+      'Reports source-indexed node and physical edge issues in directed networks with bounded weak-component classification.',
+    tests: 'modules/analysis/test/gpu-network/network-audit/gpu-network-audit.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-network/network-audit/gpu-network-audit.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-network/operators.md',
+    contract: 'GPUNetworkAuditProps',
+    dimensionality: 'topology',
+    coordinateModels: ['topological'],
+    cardinality: 'capacity-bounded',
+    topology: 'fixed',
+    semantics: 'exact',
+    deterministic: true,
+    status: [
+      'count',
+      'requiredCount',
+      'overflow',
+      'complete',
+      'converged',
+      'iterationCount',
+      'iterationLimitReached',
+      'invalidCount',
+      'inputIncomplete',
+      'unresolvedCount'
+    ],
+    readback: 'none'
+  },
   GPUNetworkStatistics: {
     package: `${PACKAGE}/gpu-network`,
     summary:
@@ -816,8 +1009,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     package: `${PACKAGE}/gpu-network`,
     summary:
       'Contracts eligible degree-two street nodes into directed chains with source-edge provenance and terminal bearings.',
-    tests:
-      'modules/analysis/test/gpu-network/network-capabilities/street-simplification.spec.ts',
+    tests: 'modules/analysis/test/gpu-network/network-capabilities/street-simplification.spec.ts',
     additionalTests: [
       'modules/analysis/test/gpu-network/network-capabilities/street-simplification.node.spec.ts'
     ],
@@ -832,9 +1024,9 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   },
   GPUStreetTurnAngles: {
     package: `${PACKAGE}/gpu-network`,
-    summary: 'Summarizes caller-grouped directed turns from the endpoint bearings of simplified chains.',
-    tests:
-      'modules/analysis/test/gpu-network/network-capabilities/street-simplification.spec.ts',
+    summary:
+      'Summarizes caller-grouped directed turns from the endpoint bearings of simplified chains.',
+    tests: 'modules/analysis/test/gpu-network/network-capabilities/street-simplification.spec.ts',
     additionalTests: [
       'modules/analysis/test/gpu-network/network-capabilities/street-simplification.node.spec.ts'
     ],
@@ -918,6 +1110,31 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     cardinality: 'fixed-sized',
     deterministic: true,
     status: ['complete', 'converged', 'invalidCount', 'iterationCount', 'iterationLimitReached'],
+    readback: 'none'
+  },
+  GPUTrafficAssignment: {
+    package: `${PACKAGE}/gpu-network`,
+    summary:
+      'Loads sparse origin–destination demand onto one shortest path per trip at fixed directed CSR edge costs.',
+    tests: 'modules/analysis/test/gpu-network/traffic-assignment/gpu-traffic-assignment.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-network/traffic-assignment/gpu-traffic-assignment.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-network/network-movement-coverage.md',
+    contract: 'GPUTrafficAssignmentProps',
+    dimensionality: 'topology',
+    coordinateModels: ['topological'],
+    topology: 'fixed',
+    cardinality: 'fixed-sized',
+    deterministic: true,
+    status: [
+      'complete',
+      'converged',
+      'iterationLimitReached',
+      'invalidCount',
+      'unresolvedCount',
+      'numericalOverflow'
+    ],
     readback: 'none'
   },
   GPUNetworkFacilityOptimization: {
@@ -1008,6 +1225,25 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     documentation: 'docs/api/gpu-network/map-matched-edge-volumes.md',
     dimensionality: '2d+time'
   },
+  GPUSyntheticRoadScene: {
+    package: `${PACKAGE}/gpu-network`,
+    summary:
+      'Generates seeded roads, tracks, observed edge volumes and optional traffic assignment demand columns.',
+    tests: 'modules/analysis/test/gpu-network/synthetic-scenes/synthetic-road-scene.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-network/synthetic-scenes/synthetic-road-scene.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-network/network-movement-coverage.md',
+    contract: 'GPUSyntheticRoadSceneProps',
+    dimensionality: '2d+time',
+    coordinateModels: ['planar'],
+    topology: 'dynamic-parameters',
+    cardinality: 'fixed-sized',
+    semantics: 'stochastic',
+    deterministic: true,
+    status: ['complete'],
+    readback: 'none'
+  },
   GPUNetworkPotentialPathArea: {
     package: `${PACKAGE}/gpu-network`,
     summary:
@@ -1025,6 +1261,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
       'modules/analysis/test/gpu-network/network-time-geography/gpu-network-time-geography.spec.ts',
     additionalTests: [
       'modules/analysis/test/gpu-network/network-time-geography/scheduled-travel-time-percentiles.node.spec.ts',
+      'modules/analysis/test/gpu-network/multimodal-transfer/multimodal-transfer.spec.ts',
       'modules/analysis/test/gpu-network/network-time-geography/scheduled-travel-time-percentiles.spec.ts'
     ],
     documentation: 'docs/api/gpu-network/network-time-geography.md',
@@ -1084,6 +1321,36 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     status: [],
     readback: 'none'
   },
+  GPUTrajectoryConvoys: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary: 'Finds maximal density-connected groups across consecutive encounter buckets.',
+    tests:
+      'modules/analysis/test/gpu-spatial-analysis/trajectory-encounters/convoys/gpu-trajectory-convoys.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-spatial-analysis/trajectory-encounters/convoys/gpu-trajectory-convoys.node.spec.ts',
+      'modules/analysis/test/gpu-spatial-analysis/trajectory-encounters/convoys/encounter-convoy-handoff.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/operators-lines.md',
+    contract: 'GPUTrajectoryConvoysProps',
+    dimensionality: '2d+time',
+    topology: 'fixed',
+    cardinality: 'capacity-bounded',
+    semantics: 'exact',
+    deterministic: true,
+    status: [
+      'count',
+      'requiredCount',
+      'overflow',
+      'candidateOverflow',
+      'inputIncomplete',
+      'invalidCount',
+      'iterationCount',
+      'converged',
+      'iterationLimitReached',
+      'complete'
+    ],
+    readback: 'none'
+  },
   GPUAdjacencyMatrix: {
     package: `${PACKAGE}/gpu-network`,
     summary:
@@ -1115,6 +1382,24 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     documentation: 'docs/api/gpu-terrain/operators.md',
     dimensionality: '2d'
   },
+  GPUForcingSchedule: {
+    package: `${PACKAGE}/gpu-terrain`,
+    summary:
+      'Samples scalar or gridded forcing in elapsed seconds and publishes a validity-tagged band on the supplied affine grid.',
+    tests: 'modules/analysis/test/gpu-terrain/forcing-schedule/gpu-forcing-schedule.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-terrain/forcing-schedule/gpu-forcing-schedule.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-terrain/terrain-processing.md',
+    contract: 'GPUForcingScheduleProps',
+    dimensionality: '2d',
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete', 'invalidCount'],
+    readback: 'none'
+  },
   GPUTerrainSurfaceRunoff: {
     package: `${PACKAGE}/gpu-terrain`,
     summary:
@@ -1132,7 +1417,8 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   createGPUTerrainRunoffCMAESModel: {
     package: `${PACKAGE}/gpu-terrain`,
     summary: 'Creates a CMA-ES batch evaluator for mean squared error in observed runoff storage.',
-    tests: 'modules/analysis/test/gpu-terrain/runoff-scenario-evaluator/runoff-scenario-evaluator.spec.ts',
+    tests:
+      'modules/analysis/test/gpu-terrain/runoff-scenario-evaluator/runoff-scenario-evaluator.spec.ts',
     additionalTests: [
       'modules/analysis/test/gpu-terrain/runoff-scenario-evaluator/runoff-scenario-evaluator.node.spec.ts'
     ],
@@ -1148,8 +1434,10 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   },
   GPUTerrainRunoffMultilevelMonteCarlo: {
     package: `${PACKAGE}/gpu-terrain`,
-    summary: 'Estimates the finest-grid mean storage with common-rainfall coarse and fine runoff paths.',
-    tests: 'modules/analysis/test/gpu-terrain/runoff-scenario-evaluator/runoff-scenario-evaluator.spec.ts',
+    summary:
+      'Estimates the finest-grid mean storage with common-rainfall coarse and fine runoff paths.',
+    tests:
+      'modules/analysis/test/gpu-terrain/runoff-scenario-evaluator/runoff-scenario-evaluator.spec.ts',
     additionalTests: [
       'modules/analysis/test/gpu-terrain/runoff-scenario-evaluator/runoff-scenario-evaluator.node.spec.ts'
     ],
@@ -1161,6 +1449,25 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     semantics: 'stochastic',
     deterministic: true,
     status: ['validity', 'invalidCount', 'approximation'],
+    readback: 'none'
+  },
+  GPUTerrainRunoffEnsemble: {
+    package: `${PACKAGE}/gpu-terrain`,
+    summary:
+      'Advances native runoff worlds on a shared DEM and folds strict depth exceedance over complete worlds.',
+    tests:
+      'modules/analysis/test/gpu-terrain/runoff-scenario-ensemble/gpu-terrain-runoff-ensemble.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-terrain/runoff-scenario-ensemble/gpu-terrain-runoff-ensemble.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-terrain/terrain-processing.md',
+    contract: 'GPUTerrainRunoffEnsembleProps',
+    dimensionality: '2d',
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    semantics: 'model-based',
+    deterministic: true,
+    status: ['complete', 'invalidCount'],
     readback: 'none'
   },
   GPUTerrainShallowWaterRunoff: {
@@ -1321,6 +1628,24 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     ],
     readback: 'explicit-adapter'
   },
+  GPUTerrainSlopeStability: {
+    package: `${PACKAGE}/gpu-terrain`,
+    summary:
+      'Computes a dimensionless infinite-slope factor of safety and validity from a packed slope band and one or more soil scenarios.',
+    tests: 'modules/analysis/test/gpu-terrain/slope-stability/gpu-terrain-slope-stability.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-terrain/slope-stability/gpu-terrain-slope-stability.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-terrain/terrain-processing.md',
+    contract: 'GPUTerrainSlopeStabilityProps',
+    dimensionality: '2d',
+    cardinality: 'mixed',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete', 'validity'],
+    readback: 'none'
+  },
   GPUVegetationStandModel: {
     package: `${PACKAGE}/gpu-terrain`,
     summary:
@@ -1397,11 +1722,13 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   TerrainPagedD8Accumulation: {
     package: `${PACKAGE}/gpu-terrain`,
     summary:
-      'Counts contributing cells in an acyclic, pre-routed D8 raster by resolving cross-tile transfers on the host.',
+      'Counts contributing cells across tiles of an acyclic, pre-routed D8 raster on the host and publishes Euler-tour or pull-order float32 words.',
     tests:
       'modules/analysis/test/gpu-terrain/paged-d8-accumulation/terrain-paged-d8-accumulation.spec.ts',
     additionalTests: [
-      'modules/analysis/test/gpu-terrain/paged-d8-accumulation/terrain-paged-d8-accumulation.node.spec.ts'
+      'modules/analysis/test/gpu-terrain/paged-d8-accumulation/terrain-paged-d8-accumulation.node.spec.ts',
+      'modules/analysis/test/gpu-terrain/paged-d8-accumulation/terrain-d8-pull.spec.ts',
+      'modules/analysis/test/gpu-terrain/paged-d8-accumulation/terrain-d8-pull.node.spec.ts'
     ],
     documentation: 'docs/api/gpu-terrain/terrain-processing.md',
     contract: 'TerrainPagedD8AccumulationProps',
@@ -1448,8 +1775,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     package: `${PACKAGE}/gpu-terrain`,
     summary:
       'Selects the highest eligible flow-accumulation cell within an affine ground distance for each supplied outlet.',
-    tests:
-      'modules/analysis/test/gpu-terrain/pour-point-snap/gpu-terrain-pour-point-snap.spec.ts',
+    tests: 'modules/analysis/test/gpu-terrain/pour-point-snap/gpu-terrain-pour-point-snap.spec.ts',
     additionalTests: [
       'modules/analysis/test/gpu-terrain/pour-point-snap/gpu-terrain-pour-point-snap.node.spec.ts'
     ],
@@ -1489,6 +1815,23 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     tests: 'modules/analysis/test/gpu-terrain/hydrology/terrain-dinf-hand.spec.ts',
     documentation: 'docs/api/gpu-terrain/height-above-drainage.md',
     dimensionality: '2d'
+  },
+  addTerrainStaticInundationRecipe: {
+    package: `${PACKAGE}/gpu-terrain`,
+    summary: 'Computes source-connected or HAND wet extent, depth and validity on one DEM grid.',
+    tests:
+      'modules/analysis/test/gpu-terrain/static-inundation/gpu-terrain-static-inundation.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-terrain/static-inundation/gpu-terrain-static-inundation.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-terrain/terrain-processing.md',
+    contract: 'GPUTerrainStaticInundationProps',
+    dimensionality: '2d',
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    status: ['complete', 'converged', 'iterationCount', 'iterationLimitReached', 'validity'],
+    readback: 'none'
   },
   GPUTerrainHydrologicIndices: {
     package: `${PACKAGE}/gpu-terrain`,
@@ -1557,6 +1900,21 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
       'complete',
       'approximation'
     ],
+    readback: 'none'
+  },
+  GPUTerrainDEMDifference: {
+    package: `${PACKAGE}/gpu-terrain`,
+    summary:
+      'Integrates thresholded elevation change between aligned DEMs into fill, cut magnitude and signed net volume over one fractional footprint and resolves each band’s calibration.',
+    tests: 'modules/analysis/test/gpu-terrain/dem-difference/terrain-dem-difference.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-terrain/dem-difference/terrain-dem-difference.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-terrain/terrain-processing.md',
+    contract: 'GPUTerrainDEMDifferenceProps',
+    dimensionality: '2d',
+    cardinality: 'fixed-sized',
+    status: ['validity', 'invalidCount', 'complete', 'approximation'],
     readback: 'none'
   },
   GPUTerrainDerivatives: {
@@ -1823,16 +2181,18 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUTerrainNoisePropagation: {
     package: `${PACKAGE}/gpu-terrain`,
     summary:
-      'Estimates A-weighted sound pressure levels from outdoor point sources with atmospheric absorption, ground attenuation and single-edge screening over terrain and optional barrier heights. Source and receiver altitudes are referenced to the DEM.',
+      'Estimates A-weighted sound pressure levels from outdoor point sources or area quadrature with atmospheric absorption, ground attenuation and single-edge screening over terrain and optional barrier heights. Source and receiver altitudes use the DEM. Area mode weights received energies and reports the exact unresolved receiver/element pair count.',
     tests:
       'modules/analysis/test/gpu-terrain/noise-propagation/gpu-terrain-noise-propagation.spec.ts',
     additionalTests: [
-      'modules/analysis/test/gpu-terrain/noise-propagation/gpu-terrain-noise-propagation.node.spec.ts'
+      'modules/analysis/test/gpu-terrain/noise-propagation/gpu-terrain-noise-propagation.node.spec.ts',
+      'modules/analysis/test/gpu-terrain/noise-propagation/gpu-terrain-area-noise-propagation.node.spec.ts',
+      'modules/analysis/test/gpu-terrain/noise-propagation/gpu-terrain-area-noise-propagation.spec.ts'
     ],
     documentation: 'docs/api/gpu-terrain/operators.md',
     dimensionality: '2d',
     cardinality: 'fixed-sized',
-    status: ['approximation', 'complete'],
+    status: ['approximation', 'complete', 'unresolvedCount'],
     readback: 'none'
   },
   GPUTerrainRadioCoverage: {
@@ -1963,6 +2323,60 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     status: ['approximation'],
     readback: 'none'
   },
+  addRoofStatisticsRecipe: {
+    package: `${PACKAGE}/gpu-terrain`,
+    summary: 'Computes dense per-footprint height, ground elevation and roof pitch summaries.',
+    tests: 'modules/analysis/test/gpu-terrain/roof-statistics/roof-statistics.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-terrain/roof-statistics/roof-statistics.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-terrain/operators.md',
+    contract: 'GPURoofStatisticsRecipeProps',
+    dimensionality: '2d',
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['candidateOverflow', 'invalidInput', 'unresolvedCount', 'complete'],
+    readback: 'none'
+  },
+  addUrbanSurfaceRecipe: {
+    package: `${PACKAGE}/gpu-terrain`,
+    summary:
+      'Rasterizes footprint heights by cell-center coverage and combines them with a DEM and optional canopy to produce an absolute DSM.',
+    tests: 'modules/analysis/test/gpu-terrain/urban-surface/urban-surface.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-terrain/urban-surface/urban-surface.node.spec.ts',
+      'modules/analysis/test/gpu-terrain/urban-surface/urban-surface-integer-calibration.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-terrain/operators.md',
+    contract: 'GPUUrbanSurfaceRecipeProps',
+    dimensionality: '2d',
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['candidateOverflow', 'complete'],
+    readback: 'none'
+  },
+  addUrbanSunJourneyRecipe: {
+    package: `${PACKAGE}/gpu-terrain`,
+    summary:
+      'Accumulates sun and shadow hours and irradiance on a resident surface over weighted daylight intervals.',
+    tests: 'modules/lenses/test/spatial-analysis-examples/urban-sun-journey.spec.ts',
+    additionalTests: [
+      'modules/lenses/test/spatial-analysis-examples/urban-sun-journey.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-terrain/operators.md',
+    contract: 'UrbanSunJourneyGraphProps',
+    dimensionality: '2d',
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['approximation', 'validity'],
+    readback: 'none'
+  },
   GPUSimpleLocalRelief: {
     package: `${PACKAGE}/gpu-terrain`,
     summary:
@@ -2078,6 +2492,21 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     documentation: 'docs/api/gpu-raster/spectral-poisson.md',
     dimensionality: '2d',
     cardinality: 'source-sized',
+    status: ['complete', 'invalidCount'],
+    readback: 'none'
+  },
+  GPURasterTerrainWind: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Projects depth-integrated wind flux on a periodic metric DEM and publishes layer depth, cell-centered velocity and staggered face discharges.',
+    tests: 'modules/analysis/test/gpu-raster/terrain-wind/gpu-raster-terrain-wind.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/terrain-wind/gpu-raster-terrain-wind.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/terrain-wind.md',
+    contract: 'GPURasterTerrainWindProps',
+    dimensionality: '2d',
+    cardinality: 'mixed',
     status: ['complete', 'invalidCount'],
     readback: 'none'
   },
@@ -2263,13 +2692,42 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   },
   GPUStreetParcelExtraction: {
     package: `${PACKAGE}/gpu-network`,
-    summary: 'Extracts bounded parcels with directed street-edge provenance from a planar noded network.',
-    tests: 'modules/analysis/test/gpu-network/street-parcel-extraction/street-parcel-extraction.spec.ts',
+    summary:
+      'Extracts bounded parcels with directed street-edge provenance from a planar noded network.',
+    tests:
+      'modules/analysis/test/gpu-network/street-parcel-extraction/street-parcel-extraction.spec.ts',
     additionalTests: [
       'modules/analysis/test/gpu-network/street-parcel-extraction/street-parcel-extraction.node.spec.ts'
     ],
     documentation: 'docs/api/gpu-network/network-movement-coverage.md',
     contract: 'GPUStreetParcelExtractionProps',
+    dimensionality: '2d',
+    coordinateModels: ['planar'],
+    cardinality: 'capacity-bounded',
+    deterministic: true,
+    status: [
+      'count',
+      'requiredCount',
+      'overflow',
+      'inputIncomplete',
+      'candidateOverflow',
+      'invalidCount',
+      'unresolvedCount',
+      'complete'
+    ],
+    readback: 'none'
+  },
+  GPUStreetParcelSubdivision: {
+    package: `${PACKAGE}/gpu-network`,
+    summary:
+      'Cuts simple convex street blocks into child pairs with parent and directed street-edge provenance.',
+    tests:
+      'modules/analysis/test/gpu-network/street-parcel-extraction/street-parcel-subdivision.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-network/street-parcel-extraction/street-parcel-subdivision.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-network/network-movement-coverage.md',
+    contract: 'GPUStreetParcelSubdivisionProps',
     dimensionality: '2d',
     coordinateModels: ['planar'],
     cardinality: 'capacity-bounded',
@@ -2383,7 +2841,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPURasterTemporalWaveletTransform: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
-      'Decomposes a frame-major sint32 raster stack into approximation and detail frames and reconstructs the original frame order from the full stack.',
+      'Decomposes a frame-major sint32 raster stack with multilevel integer CDF 5/3 lifting, packing the coarsest approximation before detail bands from coarse to fine, and reconstructs the original frame order from the full stack.',
     tests:
       'modules/analysis/test/gpu-raster/wavelet-transform/gpu-raster-temporal-wavelet-transform.spec.ts',
     additionalTests: [
@@ -2402,7 +2860,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUAnalysisAwareCodecSelection: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
-      'Compares downstream statistic or classification results across codec round trips and chooses the smallest payload within tolerance, breaking ties by candidate order.',
+      'Compares downstream statistic or classification results across codec round trips and chooses the smallest payload within tolerance, breaking ties by candidate order. An optional tile core restricts scoring while task evaluation retains the full raster, including its halo.',
     tests: 'modules/analysis/test/gpu-raster/analysis-aware-codec/analysis-aware-codec.spec.ts',
     additionalTests: [
       'modules/analysis/test/gpu-raster/analysis-aware-codec/analysis-aware-codec.node.spec.ts'
@@ -2419,16 +2877,18 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPURasterNeuralField: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
-      'Fits a compact network to jointly valid multiband raster samples or evaluates fitted weights on a destination grid. The fit records its planar or WGS84 unit-sphere coordinate frame with the weights. The unit-sphere frame requires SIREN.',
+      'Fits a compact network to jointly valid multiband samples from one raster or aligned frames. The fit records the planar or WGS84 unit-sphere coordinate frame with the weights and, for aligned frames, retains the Int64 time normalization and context for querying one time on a destination grid. The unit-sphere frame requires SIREN.',
     tests: 'modules/analysis/test/gpu-raster/neural-field/gpu-raster-neural-field.spec.ts',
     additionalTests: [
       'modules/analysis/test/gpu-raster/neural-field/gpu-raster-neural-field.node.spec.ts',
       'modules/analysis/test/gpu-raster/neural-field/sphere-field.node.spec.ts',
-      'modules/analysis/test/gpu-raster/neural-field/sphere-field.spec.ts'
+      'modules/analysis/test/gpu-raster/neural-field/sphere-field.spec.ts',
+      'modules/analysis/test/gpu-raster/neural-field/space-field.node.spec.ts',
+      'modules/analysis/test/gpu-raster/neural-field/space-field.spec.ts'
     ],
     documentation: 'docs/api/gpu-raster/neural-field.md',
     contract: 'GPURasterNeuralFieldOutput',
-    dimensionality: '2d',
+    dimensionality: '2d+time',
     cardinality: 'fixed-sized',
     topology: 'fixed',
     semantics: 'approximate',
@@ -2506,6 +2966,42 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     status: ['validity', 'validCount', 'converged', 'iterationCount', 'iterationLimitReached'],
     readback: 'none'
   },
+  GPURasterGaussianExceedance: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Publishes strict per-cell Gaussian exceedance probabilities from aligned mean and variance estimates and a live threshold.',
+    tests: 'modules/analysis/test/gpu-raster/variance-products/variance-products.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/variance-products/variance-products.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/operations-analysis.md',
+    contract: 'GPURasterGaussianExceedanceOutput',
+    dimensionality: '2d',
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['validity', 'approximation', 'inputIncomplete'],
+    readback: 'none'
+  },
+  GPURasterChangeSignificance: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Publishes signed change, difference variance and unadjusted two-sided Gaussian p-values for aligned epochs.',
+    tests: 'modules/analysis/test/gpu-raster/variance-products/variance-products.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/variance-products/variance-products.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/operations-analysis.md',
+    contract: 'GPURasterChangeSignificanceOutput',
+    dimensionality: '2d',
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['validity', 'approximation', 'inputIncomplete'],
+    readback: 'none'
+  },
   GPURasterContrastEqualization: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
@@ -2577,6 +3073,25 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     tests: 'modules/analysis/test/gpu-raster/remote-sensing/remote-sensing.node.spec.ts',
     documentation: 'docs/api/gpu-raster/remote-sensing.md',
     dimensionality: '2d'
+  },
+  GPURasterSpectralClassification: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Fits a mean spectrum per labelled class and classifies complete spectra, including training cells.',
+    tests:
+      'modules/analysis/test/gpu-raster/spectral-classification/gpu-raster-spectral-classification.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/spectral-classification/gpu-raster-spectral-classification.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/remote-sensing.md',
+    contract: 'GPURasterSpectralClassificationProps',
+    dimensionality: '2d',
+    cardinality: 'mixed',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['invalidCount', 'unresolvedCount'],
+    readback: 'none'
   },
   GPURasterEndmemberDiscovery: {
     package: `${PACKAGE}/raster-analysis`,
@@ -2654,6 +3169,26 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     status: ['validCount'],
     readback: 'none'
   },
+  GPURasterDarkObjectCorrection: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Subtracts a nonnegative path estimate from a calibrated L1C band using the minimum of caller-selected dark pixels.',
+    tests:
+      'modules/analysis/test/gpu-raster/dark-object-correction/gpu-raster-dark-object-correction.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/dark-object-correction/gpu-raster-dark-object-correction.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/remote-sensing.md',
+    contract: 'GPURasterDarkObjectCorrectionProps',
+    dimensionality: '2d',
+    coordinateModels: ['grid'],
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['validity', 'approximation'],
+    readback: 'none'
+  },
   GPURasterFocalPairs: {
     package: `${PACKAGE}/raster-analysis`,
     summary: 'Unweighted focal covariance, Pearson correlation and simple OLS with an intercept.',
@@ -2689,6 +3224,78 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     coordinateModels: ['grid', 'planar'],
     cardinality: 'mixed',
     status: ['count', 'overflow', 'requiredCount'],
+    readback: 'none'
+  },
+  GPURasterBackscatter: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary: 'Converts a declared calibrated radar band to linear power on its source grid.',
+    tests: 'modules/analysis/test/gpu-raster/radar-backscatter/radar-backscatter.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/radar-backscatter/radar-backscatter.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/remote-sensing.md',
+    contract: 'GPURasterBackscatterProps',
+    dimensionality: '2d',
+    coordinateModels: ['grid'],
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete', 'validity'],
+    readback: 'none'
+  },
+  GPURasterLeeSpeckleFilter: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary: 'Applies a masked local Lee filter with caller-supplied relative noise variance.',
+    tests: 'modules/analysis/test/gpu-raster/radar-backscatter/radar-backscatter.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/radar-backscatter/radar-backscatter.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/remote-sensing.md',
+    contract: 'GPURasterLeeSpeckleFilterProps',
+    dimensionality: '2d',
+    coordinateModels: ['grid'],
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete', 'validity'],
+    readback: 'none'
+  },
+  GPUTesseraRadarPack: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary: 'Packs co-registered VV, VH and ordinal day into one TESSERA Nano observation stream.',
+    tests: 'modules/analysis/test/gpu-raster/radar-backscatter/radar-backscatter.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/radar-backscatter/radar-backscatter.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/remote-sensing.md',
+    contract: 'GPUTesseraRadarPackProps',
+    dimensionality: '2d+time',
+    coordinateModels: ['grid'],
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete'],
+    readback: 'none'
+  },
+  GPUGalileoRadarNormalize: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary: 'Normalizes one calibrated linear-power band with Galileo Sentinel-1 statistics.',
+    tests: 'modules/analysis/test/gpu-raster/radar-backscatter/radar-backscatter.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/radar-backscatter/radar-backscatter.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/remote-sensing.md',
+    contract: 'GPUGalileoRadarNormalizeProps',
+    dimensionality: '2d',
+    coordinateModels: ['grid'],
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete', 'validity'],
     readback: 'none'
   },
   GPURasterFillNoData: {
@@ -2745,6 +3352,37 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     ],
     documentation: 'docs/api/gpu-raster/expansion-lenses.md',
     contract: 'GPURoadExtractionRecipeProps',
+    dimensionality: '2d',
+    cardinality: 'capacity-bounded',
+    status: ['complete', 'count', 'overflow'],
+    readback: 'none'
+  },
+  GPURoadTilePreparation: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Reconstructs strong-connected road masks across same-grade tile seams and closes with a two-pass halo.',
+    tests: 'modules/analysis/test/gpu-raster/road-extraction/road-tile-preparation.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/road-extraction/road-tile-preparation.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/expansion-lenses.md',
+    contract: 'GPURoadTilePreparationProps',
+    dimensionality: '2d',
+    coordinateModels: ['grid'],
+    cardinality: 'source-sized',
+    status: ['complete', 'converged', 'iterationCount', 'iterationLimitReached', 'validity'],
+    readback: 'none'
+  },
+  addPreparedRoadExtractionRecipe: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Traces a prepared road tile into geometry and length-weighted routing CSR, carrying its preparation status.',
+    tests: 'modules/analysis/test/gpu-raster/road-extraction/road-tile-preparation.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/road-extraction/road-tile-preparation.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/expansion-lenses.md',
+    contract: 'GPUPreparedRoadExtractionRecipeProps',
     dimensionality: '2d',
     cardinality: 'capacity-bounded',
     status: ['complete', 'count', 'overflow'],
@@ -2862,17 +3500,57 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     documentation: 'docs/api/gpu-raster/expansion-lenses.md',
     dimensionality: '2d'
   },
+  addRasterObjectClassificationRecipe: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Runs a marker watershed, measures each retained segment, applies a caller-supplied forest, and polygonizes contiguous equal-class cells.',
+    tests: 'modules/analysis/test/gpu-raster/object-classification/object-classification.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/object-classification/object-classification.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/remote-sensing.md',
+    contract: 'GPURasterObjectClassificationRecipeProps',
+    dimensionality: '2d',
+    cardinality: 'capacity-bounded',
+    topology: 'fixed',
+    status: [
+      'complete',
+      'converged',
+      'iterationLimitReached',
+      'count',
+      'requiredCount',
+      'invalidCount',
+      'ringCount',
+      'requiredRingCount',
+      'vertexCount',
+      'requiredVertexCount',
+      'overflow'
+    ],
+    readback: 'none'
+  },
   GPURasterSuperpixels: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
-      'Clusters aligned image features and pixel coordinates with bounded SLIC and optional four-connected splitting.',
+      'Clusters aligned image features and pixel coordinates with bounded SLIC and optional four-connected splitting. With four-connectivity it can also propagate clamped seed classes across caller-weighted region boundaries and report unresolved regions, invalid inputs and exhaustion.',
     tests: 'modules/analysis/test/gpu-raster/superpixels/superpixels.spec.ts',
-    additionalTests: ['modules/analysis/test/gpu-raster/superpixels/superpixels.node.spec.ts'],
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/superpixels/superpixels.node.spec.ts',
+      'modules/analysis/test/gpu-raster/superpixels/superpixel-refinement.node.spec.ts',
+      'modules/analysis/test/gpu-raster/superpixels/superpixel-refinement.spec.ts'
+    ],
     documentation: 'docs/api/gpu-raster/expansion.md',
     dimensionality: '2d',
     cardinality: 'source-sized',
     topology: 'fixed',
-    status: ['approximation', 'complete', 'converged', 'iterationCount', 'iterationLimitReached'],
+    status: [
+      'approximation',
+      'complete',
+      'converged',
+      'invalidCount',
+      'iterationCount',
+      'iterationLimitReached',
+      'unresolvedCount'
+    ],
     readback: 'none'
   },
   GPURasterRegionGraph: {
@@ -2960,10 +3638,12 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPURasterOccupancyFrontiers: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
-      'Labels connected regions of observed free cells that touch unknown space in categorical or signed log-odds rasters.',
+      'Labels connected regions of observed free cells that touch unknown space in categorical or signed log-odds rasters and optionally scores their retained representatives by counting distinct unknown cells visible along bounded rays.',
     tests: 'modules/analysis/test/gpu-raster/new-frontiers/gpu-raster-occupancy-frontiers.spec.ts',
     additionalTests: [
       'modules/analysis/test/gpu-raster/new-frontiers/gpu-raster-occupancy-frontiers.node.spec.ts',
+      'modules/analysis/test/gpu-raster/new-frontiers/gpu-raster-frontier-information-gain.node.spec.ts',
+      'modules/analysis/test/gpu-raster/new-frontiers/gpu-raster-frontier-information-gain.spec.ts',
       'modules/analysis/test/gpu-raster/occupancy-fusion/occupancy-fusion.spec.ts'
     ],
     documentation: 'docs/api/gpu-raster/raster-patches.md',
@@ -2975,6 +3655,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
       'complete',
       'converged',
       'count',
+      'invalidCount',
       'iterationCount',
       'iterationLimitReached',
       'overflow',
@@ -2995,6 +3676,25 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     dimensionality: '2d',
     cardinality: 'source-sized',
     status: ['complete', 'converged', 'inputIncomplete', 'iterationCount', 'iterationLimitReached'],
+    readback: 'none'
+  },
+  GPURasterWatershedSeamEvidence: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Converts resolved tile-local watershed labels to caller-supplied global marker identities and forwards a tile completeness certificate.',
+    tests:
+      'modules/analysis/test/gpu-raster/tile-seam-reconciliation/watershed-seam-evidence.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/tile-seam-reconciliation/watershed-seam-evidence.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/raster-patches.md',
+    contract: 'GPURasterWatershedSeamEvidenceProps',
+    dimensionality: '2d',
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    semantics: 'exact',
+    deterministic: true,
+    status: ['complete'],
     readback: 'none'
   },
   GPURasterPatchMetrics: {
@@ -3077,7 +3777,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUMeshSignedDistanceField: {
     package: `${PACKAGE}/gpu-spatial-analysis`,
     summary:
-      'Samples signed and unsigned Euclidean distances and winding on a dense metric grid. Samples with ambiguous sign or exhausted tile budgets retain the unsigned magnitude when available.',
+      'Samples signed and unsigned Euclidean distances and winding on a dense metric grid. An optional BVH bounds the unsigned-distance search, and a separate option enables cancellation recovery. Ambiguous signs or exhausted budgets can leave only the available unsigned magnitude.',
     tests:
       'modules/analysis/test/gpu-raster/mesh-signed-distance-field/gpu-mesh-signed-distance-field.spec.ts',
     additionalTests: [
@@ -3113,8 +3813,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     package: `${PACKAGE}/raster-analysis`,
     summary:
       'Fits one bounded planar cubic B-spline with fixed endpoints and reports unresolved clearance intervals.',
-    tests:
-      'modules/analysis/test/gpu-raster/spline-trajectory/gpu-spline-trajectory-fit.spec.ts',
+    tests: 'modules/analysis/test/gpu-raster/spline-trajectory/gpu-spline-trajectory-fit.spec.ts',
     additionalTests: [
       'modules/analysis/test/gpu-raster/spline-trajectory/gpu-spline-trajectory-fit.node.spec.ts'
     ],
@@ -3148,6 +3847,59 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     dimensionality: '2d',
     cardinality: 'source-sized',
     status: ['converged', 'iterationLimitReached', 'iterationCount'],
+    readback: 'none'
+  },
+  GPUWaveRefraction: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Refracts and shoals one wave train over a bed elevation raster by forward ray tracing with a conservative flux deposit.',
+    tests: 'modules/analysis/test/gpu-raster/wave-refraction/wave-refraction.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/wave-refraction/wave-refraction.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/wave-refraction.md',
+    dimensionality: '2d',
+    cardinality: 'source-sized',
+    status: ['iterationLimitReached'],
+    readback: 'none'
+  },
+  GPUWaveBreaking: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Adds the energies of refracted wave trains and applies depth-limited saturation with a breaking fraction.',
+    tests: 'modules/analysis/test/gpu-raster/wave-refraction/wave-refraction.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/wave-refraction/wave-refraction.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/wave-refraction.md',
+    dimensionality: '2d',
+    cardinality: 'source-sized',
+    readback: 'none'
+  },
+  GPUWaveKinematicBathymetry: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Estimates water depth, wavelength, celerity and direction of the dominant wave per window from two images taken a moment apart.',
+    tests: 'modules/analysis/test/gpu-raster/wave-refraction/wave-kinematic-bathymetry.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/wave-refraction/wave-kinematic-bathymetry.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/wave-refraction.md',
+    dimensionality: '2d',
+    cardinality: 'fixed-sized',
+    readback: 'none'
+  },
+  GPUSurfZoneMetrics: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Derives surf-zone saturation, the Iribarren number and the peel angle from unbroken wave height, direction and bed elevation.',
+    tests: 'modules/analysis/test/gpu-raster/wave-refraction/surf-zone-metrics.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/wave-refraction/surf-zone-metrics.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/wave-refraction.md',
+    dimensionality: '2d',
+    cardinality: 'source-sized',
     readback: 'none'
   },
   GPUCrowdSimulation: {
@@ -3267,6 +4019,46 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     documentation: 'docs/api/gpu-raster/expansion-lenses.md',
     dimensionality: '2d'
   },
+  GPURasterToH3: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary:
+      'Publishes fractional projected means or designated containing-pixel samples in original H3 row order, with full, covered and valid area for fractional rows.',
+    tests:
+      'modules/analysis/test/gpu-spatial-analysis/raster-cell-exchange/raster-cell-exchange.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-spatial-analysis/raster-cell-exchange/raster-cell-exchange.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/operators-cells.md',
+    contract: 'GPURasterToH3Props',
+    dimensionality: '2d',
+    coordinateModels: ['planar', 'grid'],
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete', 'candidateOverflow', 'approximation', 'unresolvedCount', 'overflow'],
+    readback: 'none'
+  },
+  GPUH3ToRaster: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary:
+      'Burns intensive values from supplied projected H3 polygons into a target affine raster and reports the original winning row at each pixel center.',
+    tests:
+      'modules/analysis/test/gpu-spatial-analysis/raster-cell-exchange/raster-cell-exchange.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-spatial-analysis/raster-cell-exchange/raster-cell-exchange.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/operators-cells.md',
+    contract: 'GPUH3ToRasterProps',
+    dimensionality: '2d',
+    coordinateModels: ['planar', 'grid'],
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete', 'candidateOverflow', 'unresolvedCount'],
+    readback: 'none'
+  },
   GPUPolygonRasterization: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
@@ -3275,6 +4067,24 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
       'modules/analysis/test/gpu-raster/polygon-rasterization/polygon-rasterization.node.spec.ts',
     documentation: 'docs/api/gpu-raster/operations-analysis.md',
     dimensionality: '2d'
+  },
+  GPUPolygonAttributeBurn: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Burns one polygon attribute per cell from dense zone winners or the maximum over covering polygons, with per-cell validity and whole-band completion.',
+    tests: 'modules/analysis/test/gpu-raster/polygon-rasterization/polygon-attribute-burn.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/polygon-rasterization/polygon-attribute-burn.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/operations-analysis.md',
+    contract: 'GPUPolygonAttributeBurnProps',
+    dimensionality: '2d',
+    coordinateModels: ['grid', 'planar'],
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    deterministic: true,
+    status: ['complete', 'candidateOverflow'],
+    readback: 'none'
   },
   GPURasterJoin: {
     package: `${PACKAGE}/raster-analysis`,
@@ -3310,6 +4120,38 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     topology: 'fixed',
     status: ['complete', 'overflow', 'invalidInput', 'inputIncomplete'],
     readback: 'none'
+  },
+  GPURasterWindowReduction: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary: 'Summarizes raw scalar values on one owned raster core.',
+    tests: 'modules/analysis/test/gpu-raster/windowed-execution/windowed-execution.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/windowed-execution/raster-window-reduction.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/operations-analysis.md',
+    contract: 'GPURasterWindowReductionProps',
+    dimensionality: '2d',
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'exact',
+    deterministic: true,
+    status: ['complete'],
+    readback: 'none'
+  },
+  RasterWindowExecution: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary: 'Runs a budgeted raster plan using caller-provided I/O and execution.',
+    tests: 'modules/analysis/test/gpu-raster/windowed-execution/windowed-execution.node.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/windowed-execution/windowed-execution.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/operations-analysis.md',
+    contract: 'RasterWindowExecutionProps',
+    dimensionality: '2d',
+    cardinality: 'fixed-sized',
+    deterministic: true,
+    status: ['complete'],
+    readback: 'explicit-adapter'
   },
   GPURasterFractionalCoverage: {
     package: `${PACKAGE}/raster-analysis`,
@@ -3395,6 +4237,38 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     status: ['complete', 'converged', 'iterationCount', 'iterationLimitReached', 'validCount'],
     readback: 'none'
   },
+  addContourBoxplotVectorRecipe: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Traces closed polygons around observed contour boxplot regions and optional difference masks.',
+    tests: 'modules/analysis/test/gpu-raster/contour-boxplot/contour-boxplot-vectors.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/contour-boxplot/contour-boxplot-vectors.node.spec.ts',
+      'modules/analysis/test/gpu-raster/contour-boxplot/contour-boxplot-vector-entry-formats.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/operations-analysis.md',
+    contract: 'GPUContourBoxplotVectorRecipeProps',
+    dimensionality: '2d',
+    coordinateModels: ['grid', 'planar'],
+    cardinality: 'capacity-bounded',
+    topology: 'fixed',
+    semantics: 'exact',
+    deterministic: true,
+    status: [
+      'complete',
+      'converged',
+      'iterationCount',
+      'iterationLimitReached',
+      'count',
+      'requiredCount',
+      'ringCount',
+      'requiredRingCount',
+      'vertexCount',
+      'requiredVertexCount',
+      'overflow'
+    ],
+    readback: 'none'
+  },
   GPURasterMaskPolygons: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
@@ -3421,6 +4295,24 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
       'ringCount',
       'vertexCount'
     ],
+    readback: 'none'
+  },
+  GPURasterToPoints: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Compacts valid raster cells into an ascending prefix of source cell rows, native-affine XY and calibrated float32 values.',
+    tests: 'modules/analysis/test/gpu-raster/raster-to-points/raster-to-points.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/raster-to-points/raster-to-points.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/operations-analysis.md',
+    contract: 'GPURasterToPointsOutput',
+    dimensionality: '2d',
+    cardinality: 'capacity-bounded',
+    topology: 'fixed',
+    semantics: 'exact',
+    deterministic: true,
+    status: ['count', 'requiredCount', 'overflow'],
     readback: 'none'
   },
   GPURasterMaskPolygonSimplification: {
@@ -3482,10 +4374,12 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUVolumeGradient: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
-      'Computes a dense metric gradient and stencil validity with one-sided or periodic boundaries on regular Cartesian volumes.',
+      'Computes a dense metric gradient and stencil validity with one-sided or periodic boundaries on regular Cartesian volumes, with optional finite source-sample extrema and validity per brick.',
     tests: 'modules/analysis/test/gpu-raster/volume-gradient/gpu-volume-gradient.spec.ts',
     additionalTests: [
-      'modules/analysis/test/gpu-raster/volume-gradient/gpu-volume-gradient.node.spec.ts'
+      'modules/analysis/test/gpu-raster/volume-gradient/gpu-volume-gradient.node.spec.ts',
+      'modules/analysis/test/gpu-raster/volume-gradient/gpu-volume-brick-bounds.spec.ts',
+      'modules/analysis/test/gpu-raster/volume-gradient/gpu-volume-brick-bounds.node.spec.ts'
     ],
     documentation: 'docs/api/gpu-raster/operations-analysis.md',
     contract: 'GPUVolumeGradientOutput',
@@ -3514,15 +4408,17 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUSemanticVoxelFusion: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
-      'Fuses first-visible axial depth from splat camera records into dense, half-open cubic voxels. Each voxel holds a weighted mean of aligned class probabilities or feature components.',
+      'Fuses first-visible axial depth and aligned class probabilities or features into dense, half-open cubic voxels. Optionally copies supported voxel means onto supplied point rows with source IDs and validity after integration.',
     tests: 'modules/analysis/test/gpu-raster/semantic-voxel-fusion/semantic-voxel-fusion.spec.ts',
     additionalTests: [
-      'modules/analysis/test/gpu-raster/semantic-voxel-fusion/semantic-voxel-fusion.node.spec.ts'
+      'modules/analysis/test/gpu-raster/semantic-voxel-fusion/semantic-voxel-fusion.node.spec.ts',
+      'modules/analysis/test/gpu-raster/semantic-voxel-fusion/semantic-voxel-point-query.spec.ts',
+      'modules/analysis/test/gpu-raster/semantic-voxel-fusion/semantic-voxel-point-query.node.spec.ts'
     ],
     documentation: 'docs/api/gpu-raster/operations-analysis.md',
-    contract: 'GPUSemanticVoxelFusionOutput',
+    contract: 'GPUSemanticVoxelFusionProps',
     dimensionality: '3d',
-    cardinality: 'fixed-sized',
+    cardinality: 'mixed',
     topology: 'fixed',
     semantics: 'approximate',
     deterministic: true,
@@ -3564,7 +4460,8 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     package: `${PACKAGE}/raster-analysis`,
     summary:
       'Finds the first occupied cell along quantized segments through caller-supplied voxel bricks.',
-    tests: 'modules/analysis/test/gpu-raster/empty-space-skip/gpu-nested-empty-space-skip-traversal.spec.ts',
+    tests:
+      'modules/analysis/test/gpu-raster/empty-space-skip/gpu-nested-empty-space-skip-traversal.spec.ts',
     additionalTests: [
       'modules/analysis/test/gpu-raster/empty-space-skip/gpu-nested-empty-space-skip-traversal.node.spec.ts'
     ],
@@ -3869,6 +4766,21 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     documentation: 'docs/api/gpu-raster/operations-analysis.md',
     dimensionality: '2d'
   },
+  GPURasterWindow: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Publishes decoded raster samples, per-band validity and clipped grid geometry in the requested band order.',
+    tests: 'modules/analysis/test/gpu-raster/raster-window/raster-window.spec.ts',
+    additionalTests: ['modules/analysis/test/gpu-raster/raster-window/raster-window.node.spec.ts'],
+    documentation: 'docs/api/gpu-raster/remote-sensing.md',
+    contract: 'GPURasterWindowProps',
+    dimensionality: '2d',
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    deterministic: true,
+    status: ['complete'],
+    readback: 'none'
+  },
   GPURasterReprojection: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
@@ -3883,6 +4795,21 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     documentation: 'docs/api/gpu-raster/expansion-lenses.md',
     dimensionality: '2d'
   },
+  GPURasterGCPWarp: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Fits an order-one image-to-ground affine from paired control points and resamples one resident band onto a destination grid.',
+    tests: 'modules/analysis/test/gpu-raster/gcp-warp/gcp-warp.spec.ts',
+    additionalTests: ['modules/analysis/test/gpu-raster/gcp-warp/gcp-warp.node.spec.ts'],
+    documentation: 'docs/api/gpu-raster/expansion.md',
+    contract: 'GPURasterGCPWarpProps',
+    dimensionality: '2d',
+    coordinateModels: ['grid'],
+    cardinality: 'mixed',
+    topology: 'fixed',
+    status: ['validity'],
+    readback: 'none'
+  },
   GPURasterTileReprojection: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
@@ -3896,6 +4823,119 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     dimensionality: '2d',
     status: ['candidateOverflow']
   },
+  GPURPC00BForward: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Evaluates one RPC00B camera per submission and publishes caller-owned tile-local image coordinates and validity.',
+    tests: 'modules/analysis/test/gpu-raster/rpc-model/rpc-model.spec.ts',
+    additionalTests: ['modules/analysis/test/gpu-raster/rpc-model/rpc-model.node.spec.ts'],
+    documentation: 'docs/api/gpu-raster/expansion.md',
+    contract: 'GPURPC00BForwardProps',
+    dimensionality: '3d',
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['validity'],
+    readback: 'none'
+  },
+  GPURasterOrthorectification: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Resamples one sensor band onto a WGS84 grid using an RPC00B camera, a bilinear DEM and an optional signed geoid correction.',
+    tests: 'modules/analysis/test/gpu-raster/orthorectification/orthorectification.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/orthorectification/orthorectification.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/remote-sensing.md',
+    contract: 'GPURasterOrthorectificationProps',
+    dimensionality: '2d',
+    cardinality: 'capacity-bounded',
+    topology: 'fixed',
+    semantics: 'model-based',
+    deterministic: true,
+    status: ['validity'],
+    readback: 'none'
+  },
+  RPC00BTransform: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Uses one immutable RPC00B camera for binary64 geographic and pixel-center point transformations.',
+    tests: 'modules/analysis/test/gpu-raster/rpc-transform/rpc-transform.node.spec.ts',
+    documentation: 'docs/api/gpu-raster/remote-sensing.md',
+    contract: 'RPC00BTransformProps',
+    dimensionality: 'mixed',
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'model-based',
+    deterministic: true,
+    status: ['validity', 'iterationCount', 'converged', 'iterationLimitReached'],
+    readback: 'none'
+  },
+  CPURPCGeographicToPixelOperation: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary: 'Projects named geographic point rows to tile-relative pixel centers on CPU.',
+    tests: 'modules/analysis/test/gpu-raster/rpc-transform/rpc-transform.spec.ts',
+    additionalTests: ['modules/analysis/test/gpu-raster/rpc-transform/rpc-transform.node.spec.ts'],
+    documentation: 'docs/api/gpu-raster/remote-sensing.md',
+    contract: 'CPURPCGeographicToPixelOperationProps',
+    dimensionality: 'mixed',
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    semantics: 'model-based',
+    deterministic: true,
+    status: ['validity'],
+    readback: 'none'
+  },
+  CPURPCPixelToGeographicOperation: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Inverts named pixel-center observations on CPU at one ellipsoidal height per row and reports reprojection residuals and stop reasons.',
+    tests: 'modules/analysis/test/gpu-raster/rpc-transform/rpc-transform.spec.ts',
+    additionalTests: ['modules/analysis/test/gpu-raster/rpc-transform/rpc-transform.node.spec.ts'],
+    documentation: 'docs/api/gpu-raster/remote-sensing.md',
+    contract: 'CPURPCPixelToGeographicOperationProps',
+    dimensionality: 'mixed',
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    semantics: 'model-based',
+    deterministic: true,
+    status: ['validity', 'iterationCount', 'converged', 'iterationLimitReached'],
+    readback: 'none'
+  },
+  GPURasterBandCalibration: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Materializes reflectance and canonical validity from one declared native band for direct use by spectral indices or mosaics.',
+    tests: 'modules/analysis/test/gpu-raster/band-calibration/gpu-raster-band-calibration.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/band-calibration/gpu-raster-band-calibration.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/remote-sensing.md',
+    contract: 'GPURasterBandCalibrationProps',
+    dimensionality: '2d',
+    coordinateModels: ['grid'],
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    status: ['validity', 'invalidCount'],
+    readback: 'none'
+  },
+  addRasterStackAlignmentRecipe: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Aligns calibrated measurement bands and exact integer labels on one destination grid before compositing.',
+    tests: 'modules/analysis/test/gpu-raster/stack-alignment/stack-alignment.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/stack-alignment/stack-alignment.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/remote-sensing.md',
+    contract: 'GPURasterStackAlignmentRecipeProps',
+    dimensionality: '2d',
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    status: ['invalidCount', 'overflow'],
+    readback: 'none'
+  },
   GPURasterMosaic: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
@@ -3907,6 +4947,41 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     cardinality: 'mixed',
     status: ['validity'],
     readback: 'none'
+  },
+  GPURasterTopographicCorrection: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Corrects one reflectance band from local solar incidence and emits signed incidence, corrected reflectance, validity and per-pixel diagnostics.',
+    tests:
+      'modules/analysis/test/gpu-raster/topographic-correction/gpu-raster-topographic-correction.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/topographic-correction/topographic-correction.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/remote-sensing.md',
+    contract: 'GPURasterTopographicCorrectionProps',
+    dimensionality: '2d',
+    coordinateModels: ['grid'],
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    status: ['validity', 'invalidParameters'],
+    readback: 'none'
+  },
+  GPURasterExportTiles: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Yields one row-major CPU tile with values, validity, bounds and affine at a time, in pyramid level order.',
+    tests: 'modules/analysis/test/gpu-raster/raster-export/gpu-raster-export-tiles.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/raster-export/gpu-raster-export-tiles.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/remote-sensing.md',
+    contract: 'GPURasterExportTilesProps',
+    dimensionality: '2d',
+    cardinality: 'capacity-bounded',
+    topology: 'fixed',
+    status: ['validity'],
+    readback: 'explicit-adapter'
   },
   GPURasterConservativeRemapping: {
     package: `${PACKAGE}/raster-analysis`,
@@ -3984,6 +5059,24 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     status: ['approximation', 'unresolvedCount', 'converged', 'iterationLimitReached'],
     readback: 'none'
   },
+  GPURasterInterferometricCoherence: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Measures clipped-window complex coherence, paired support and optional wrapped phase on a co-registered raster pair.',
+    tests:
+      'modules/analysis/test/gpu-raster/interferometric-coherence/gpu-raster-interferometric-coherence.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/interferometric-coherence/gpu-raster-interferometric-coherence.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/remote-sensing.md',
+    contract: 'GPURasterInterferometricCoherenceProps',
+    dimensionality: '2d',
+    coordinateModels: ['grid'],
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    status: ['validCount', 'validity'],
+    readback: 'none'
+  },
   GPURasterOpticalFlow: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
@@ -4003,10 +5096,12 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPURasterMaskWarp: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
-      'Gathers previous-frame instance IDs or probabilities at target centers and distinguishes covered background, uncovered pixels and caller-marked occlusion.',
+      'Gathers previous-frame instance IDs or probabilities with supplied inverse flow and visibility. It optionally associates warped and current IDs by reciprocal intersection over union on jointly observed pixels.',
     tests: 'modules/analysis/test/gpu-raster/optical-flow/mask-warp/gpu-raster-mask-warp.spec.ts',
     additionalTests: [
-      'modules/analysis/test/gpu-raster/optical-flow/mask-warp/gpu-raster-mask-warp.node.spec.ts'
+      'modules/analysis/test/gpu-raster/optical-flow/mask-warp/gpu-raster-mask-warp.node.spec.ts',
+      'modules/analysis/test/gpu-raster/optical-flow/mask-association/gpu-raster-mask-association.node.spec.ts',
+      'modules/analysis/test/gpu-raster/optical-flow/mask-association/gpu-raster-mask-association.spec.ts'
     ],
     documentation: 'docs/api/gpu-raster/optical-flow.md',
     contract: 'GPURasterMaskWarpOutput',
@@ -4014,13 +5109,13 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     coordinateModels: ['grid'],
     cardinality: 'fixed-sized',
     topology: 'fixed',
-    status: ['complete', 'unresolvedCount'],
+    status: ['complete', 'invalidCount', 'unresolvedCount'],
     readback: 'none'
   },
   GPURasterSceneFlow: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
-      'Lifts supplied forward flow and calibrated camera-axis depths to metric XYZ displacement on the source grid.',
+      'Lifts supplied forward flow and calibrated camera-axis depths to metric XYZ displacement on the source grid. An optional paired-depth check distinguishes occluded, outside-image and unobserved rows from valid motion.',
     tests: 'modules/analysis/test/gpu-raster/scene-flow/gpu-raster-scene-flow.spec.ts',
     additionalTests: [
       'modules/analysis/test/gpu-raster/scene-flow/gpu-raster-scene-flow.node.spec.ts'
@@ -4085,7 +5180,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUTwoViewTriangulation: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
-      'Computes two-view midpoints, signed depths, parallax and pixel residuals for the first caller-accepted calibrated pair, then compacts eligible sparse seed points.',
+      'Triangulates matches from the first caller-accepted calibrated pair by midpoint or normalized linear DLT, reports signed depths, parallax and pixel residuals, and compacts eligible sparse seed points.',
     tests:
       'modules/analysis/test/gpu-raster/two-view-triangulation/gpu-two-view-triangulation.spec.ts',
     additionalTests: [
@@ -4096,20 +5191,29 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     dimensionality: 'mixed',
     cardinality: 'mixed',
     topology: 'fixed',
-    status: ['count', 'requiredCount', 'overflow', 'complete'],
+    status: [
+      'count',
+      'requiredCount',
+      'overflow',
+      'complete',
+      'converged',
+      'iterationLimitReached'
+    ],
     readback: 'none'
   },
   GPUImagePlaneSweepDepth: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
-      'Scores calibrated axial depth planes and reports the winning depth, support and ambiguity against nonadjacent planes.',
+      'Scores calibrated axial depth planes and reports the winning depth, support and ambiguity against nonadjacent planes. Optionally unprojects selected depths to scene XYZ with original reference-pixel lineage and point validity.',
     tests: 'modules/analysis/test/gpu-raster/plane-sweep/gpu-image-plane-sweep-depth.spec.ts',
     additionalTests: [
-      'modules/analysis/test/gpu-raster/plane-sweep/gpu-image-plane-sweep-depth.node.spec.ts'
+      'modules/analysis/test/gpu-raster/plane-sweep/gpu-image-plane-sweep-depth.node.spec.ts',
+      'modules/analysis/test/gpu-raster/plane-sweep/gpu-image-plane-sweep-points.spec.ts',
+      'modules/analysis/test/gpu-raster/plane-sweep/gpu-image-plane-sweep-points.node.spec.ts'
     ],
     documentation: 'docs/api/gpu-raster/plane-sweep-depth.md',
     contract: 'GPUImagePlaneSweepDepthOutput',
-    dimensionality: '2d',
+    dimensionality: 'mixed',
     cardinality: 'fixed-sized',
     topology: 'fixed',
     status: ['complete', 'approximation'],
@@ -4152,12 +5256,14 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUVideoSegmentAnything2: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
-      'Decodes and propagates one object mask from raw SAM 2.1 Hiera-Tiny features and caller weights. Successful frames update an imported spatial memory and pointer bank.',
+      'Initializes one object mask with a decoder prompt or a supplied binary mask and propagates it from raw SAM 2.1 Hiera-Tiny features and caller weights. Successful frames update an imported spatial memory and pointer bank.',
     tests:
       'modules/analysis/test/gpu-raster/segment-anything-2/gpu-video-segment-anything-2.spec.ts',
     additionalTests: [
       'modules/analysis/test/gpu-raster/segment-anything-2/gpu-video-segment-anything-2.node.spec.ts',
-      'modules/analysis/test/gpu-raster/segment-anything-2/sam2-video-review.spec.ts'
+      'modules/analysis/test/gpu-raster/segment-anything-2/sam2-video-review.spec.ts',
+      'modules/analysis/test/gpu-raster/segment-anything-2/gpu-video-segment-anything-2-binary-mask.spec.ts',
+      'modules/analysis/test/gpu-raster/segment-anything-2/gpu-video-segment-anything-2-binary-mask.node.spec.ts'
     ],
     documentation: 'docs/api/gpu-raster/segment-anything-2.md',
     contract: 'GPUVideoSegmentAnything2Output',
@@ -4171,13 +5277,16 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUVideoSegmentAnything: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
-      'Predicts one object mask per RGB frame using caller-supplied EfficientTAM weights and a persistent spatial memory and object pointer bank.',
+      'Predicts one object mask per RGB frame using caller-supplied EfficientTAM weights and a persistent spatial memory and object pointer bank. Reverse mode starts at a supplied frame index and tracks at consecutive descending indices.',
     tests:
       'modules/analysis/test/gpu-raster/video-segment-anything/gpu-video-segment-anything.spec.ts',
     additionalTests: [
       'modules/analysis/test/gpu-raster/video-segment-anything/gpu-video-segment-anything.node.spec.ts',
       'modules/analysis/test/gpu-raster/video-segment-anything/gpu-video-segment-anything-operation.node.spec.ts',
-      'modules/analysis/test/gpu-raster/video-segment-anything/gpu-video-segment-anything-operation.spec.ts'
+      'modules/analysis/test/gpu-raster/video-segment-anything/gpu-video-segment-anything-operation.spec.ts',
+      'modules/analysis/test/gpu-raster/video-segment-anything/gpu-video-segment-anything-reverse.node.spec.ts',
+      'modules/analysis/test/gpu-raster/video-segment-anything/gpu-video-segment-anything-reverse.spec.ts',
+      'modules/analysis/test/gpu-raster/video-segment-anything/efficienttam-reverse-gather.spec.ts'
     ],
     documentation: 'docs/api/gpu-raster/segment-anything.md',
     contract: 'GPUVideoSegmentAnythingOutput',
@@ -4257,6 +5366,25 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
       'requiredVertexCount',
       'overflow'
     ],
+    readback: 'none'
+  },
+  addRegressionKrigingRecipe: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary:
+      'Fits an OLS trend and a variogram of its sample residuals, then adds local simple kriging of those residuals at each query.',
+    tests:
+      'modules/analysis/test/gpu-spatial-analysis/spatial-interpolation/regression-kriging/regression-kriging.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-spatial-analysis/spatial-interpolation/regression-kriging/regression-kriging.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/interpolation-expansion.md',
+    contract: 'GPURegressionKrigingRecipeProps',
+    dimensionality: '2d',
+    cardinality: 'mixed',
+    topology: 'fixed',
+    semantics: 'model-based',
+    deterministic: true,
+    status: ['overflow', 'approximation'],
     readback: 'none'
   },
   GPUTinyCLIPEncoder: {
@@ -4448,6 +5576,20 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     status: ['complete', 'approximation', 'unresolvedCount'],
     readback: 'none'
   },
+  getGPUImageHeightSurfaceControlParameterValues: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary: 'Packs the confidence and inverse-depth thresholds for ground-control discovery.',
+    tests:
+      'modules/analysis/test/gpu-raster/image-height-surface/image-height-control.node.spec.ts',
+    documentation: 'docs/api/gpu-raster/image-geometry.md',
+    contract: 'Float32Array',
+    coordinateModels: ['none'],
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    deterministic: true,
+    status: [],
+    readback: 'none'
+  },
   GPURasterSpatialSuperResolution: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
@@ -4484,7 +5626,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUImageObjectDetection: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
-      'Runs RF-DETR Nano or Small with caller-supplied weights and publishes a bounded prefix of clipped, scored planar detection boxes.',
+      'Runs RF-DETR Nano or Small with caller-supplied weights and publishes a bounded prefix of scored planar boxes with optional row-aligned tile-pixel boxes.',
     tests: 'modules/analysis/test/gpu-raster/object-detection/gpu-image-object-detection.spec.ts',
     additionalTests: [
       'modules/analysis/test/gpu-raster/object-detection/gpu-image-object-detection.node.spec.ts'
@@ -4501,7 +5643,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUDFineObjectDetectionHead: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
-      'Runs the D-FINE Nano or Small head on caller-supplied decoder tensors, references and weights and publishes a bounded prefix of clipped, scored planar boxes.',
+      'Runs the D-FINE Nano or Small head on caller-supplied decoder tensors, references and weights and publishes a bounded prefix of scored planar boxes with optional row-aligned tile-pixel boxes.',
     tests: 'modules/analysis/test/gpu-raster/object-detection/dfine-head.spec.ts',
     additionalTests: ['modules/analysis/test/gpu-raster/object-detection/dfine-head.node.spec.ts'],
     documentation: 'docs/api/gpu-raster/image-dense-features.md',
@@ -4547,6 +5689,8 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
       'Maps dense logits to their georeferenced source raster and publishes ranked classes, probabilities and confidence-thresholded labels.',
     tests: 'modules/analysis/test/gpu-raster/mask-decode/gpu-model-mask-decoder.spec.ts',
     additionalTests: [
+      'modules/analysis/test/gpu-raster/mask-decode/gpu-model-mask-means.spec.ts',
+      'modules/analysis/test/gpu-raster/mask-decode/gpu-model-mask-means.node.spec.ts',
       'modules/analysis/test/gpu-raster/mask-decode/gpu-model-mask-decoder.node.spec.ts'
     ],
     documentation: 'docs/api/gpu-raster/model-tensor.md',
@@ -4905,6 +6049,39 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     status: ['complete', 'converged', 'invalidCount', 'iterationCount', 'iterationLimitReached'],
     readback: 'none'
   },
+  GPURasterTrainingSamples: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Extracts a reproducible, capped stratified sample without replacement in each spatial fold.',
+    tests: 'modules/analysis/test/gpu-raster/training-samples/gpu-raster-training-samples.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/training-samples/gpu-raster-training-samples.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/training-samples.md',
+    contract: 'GPURasterTrainingSamplesProps',
+    dimensionality: '2d',
+    cardinality: 'mixed',
+    topology: 'fixed',
+    semantics: 'stochastic',
+    deterministic: true,
+    status: ['count', 'requiredCount', 'overflow', 'complete'],
+    readback: 'none'
+  },
+  GPURasterTrainingFold: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary: 'Projects the supplied block training mask onto sampled rows.',
+    tests: 'modules/analysis/test/gpu-raster/training-samples/gpu-raster-training-samples.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/training-samples/gpu-raster-training-samples.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/training-samples.md',
+    contract: 'GPURasterTrainingFoldProps',
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    semantics: 'exact',
+    deterministic: true,
+    readback: 'none'
+  },
   GPURasterEmbeddingCovariance: {
     package: `${PACKAGE}/raster-analysis`,
     summary: 'Mean vector and sample covariance of an embedding raster, the GPU half of PCA.',
@@ -5202,6 +6379,24 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     tests: 'modules/analysis/test/gpu-dataframe/group-statistics/gpu-group-statistics.spec.ts',
     documentation: 'docs/api/gpu-dataframe-analysis.md'
   },
+  GPUMinimumCountSuppression: {
+    package: `${PACKAGE}/dataframe-analysis`,
+    summary:
+      'Publishes aligned aggregate values only when the distinct contributing-person count meets the requested minimum.',
+    tests:
+      'modules/analysis/test/dataframe/disclosure-control/gpu-minimum-count-suppression.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/dataframe/disclosure-control/gpu-minimum-count-suppression.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-dataframe-analysis.md',
+    contract: 'GPUMinimumCountSuppressionProps',
+    cardinality: 'mixed',
+    topology: 'fixed',
+    semantics: 'exact',
+    deterministic: true,
+    status: ['complete', 'invalidCount', 'overflow'],
+    readback: 'none'
+  },
   GPUProgressiveAggregation: {
     package: `${PACKAGE}/dataframe-analysis`,
     summary:
@@ -5293,6 +6488,52 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     status: ['converged'],
     readback: 'none'
   },
+  GPUGlobalPoissonGLM: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary:
+      'Fits one log-link Poisson count model with an implicit intercept and optional log-exposure offsets.',
+    tests:
+      'modules/analysis/test/gpu-spatial-analysis/spatial-regression/global-glm/global-poisson-glm.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-spatial-analysis/spatial-regression/global-glm/global-poisson-glm.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/operators-regression.md',
+    contract: 'GPUGlobalPoissonGLMProps',
+    coordinateModels: ['none'],
+    cardinality: 'mixed',
+    topology: 'fixed',
+    semantics: 'model-based',
+    deterministic: true,
+    status: [
+      'validCount',
+      'invalidCount',
+      'iterationCount',
+      'converged',
+      'iterationLimitReached',
+      'validity'
+    ],
+    readback: 'none'
+  },
+  GPUSpatialDurbinImpacts: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary:
+      'Computes average direct, indirect and total effects per original predictor from a spatial Durbin fit and its weights moments.',
+    tests:
+      'modules/analysis/test/gpu-spatial-analysis/spatial-regression/spatial-durbin-impacts.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-spatial-analysis/spatial-regression/spatial-durbin-impacts.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/operators-regression.md',
+    contract: 'GPUSpatialDurbinImpactsProps',
+    dimensionality: 'topology',
+    coordinateModels: ['topological'],
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['approximation'],
+    readback: 'none'
+  },
   GPUEnsembleReliability: {
     package: `${PACKAGE}/dataframe-analysis`,
     summary:
@@ -5335,9 +6576,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     summary:
       'Finds the last eligible right row at or before each left time. Eligible right rows must be sorted within each group. Float32 relative ticks and signed Int64 words use exact encoded-time tolerance comparisons.',
     tests: 'modules/analysis/test/gpu-dataframe/asof-join/gpu-asof-join.spec.ts',
-    additionalTests: [
-      'modules/analysis/test/gpu-dataframe/asof-join/gpu-asof-join.node.spec.ts'
-    ],
+    additionalTests: ['modules/analysis/test/gpu-dataframe/asof-join/gpu-asof-join.node.spec.ts'],
     documentation: 'docs/api/gpu-dataframe-analysis.md',
     contract: 'GPUAsOfJoinProps',
     coordinateModels: ['none'],
@@ -5346,6 +6585,76 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     semantics: 'exact',
     deterministic: true,
     status: ['count'],
+    readback: 'none'
+  },
+  GPUIntervalOverlapJoin: {
+    package: `${PACKAGE}/dataframe-analysis`,
+    summary:
+      'Joins half-open signed Int64 intervals from two unsorted tables and writes a bounded, deterministic prefix of original row pairs.',
+    tests: 'modules/analysis/test/dataframe/interval-overlap/gpu-interval-overlap-join.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/dataframe/interval-overlap/gpu-interval-overlap-join.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-dataframe-analysis.md',
+    contract: 'GPUIntervalOverlapJoinProps',
+    coordinateModels: ['none'],
+    topology: 'fixed',
+    cardinality: 'capacity-bounded',
+    semantics: 'exact',
+    deterministic: true,
+    status: [
+      'complete',
+      'count',
+      'emptyCount',
+      'invalidCount',
+      'maskedCount',
+      'overflow',
+      'requiredCount'
+    ],
+    readback: 'none'
+  },
+  GPUPartitionWindows: {
+    package: `${PACKAGE}/dataframe-analysis`,
+    summary:
+      'Adds rank with gaps, lag, lead and a once-rounded inclusive ROWS total over an unsorted partitioned table, returning each result in original row order.',
+    tests: 'modules/analysis/test/dataframe/partition-windows/gpu-partition-windows.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/dataframe/partition-windows/gpu-partition-windows.node.spec.ts',
+      'modules/analysis/test/dataframe/partition-windows/partition-windows-duckdb.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-dataframe-analysis.md',
+    contract: 'GPUPartitionWindowsProps',
+    coordinateModels: ['none'],
+    topology: 'fixed',
+    cardinality: 'source-sized',
+    semantics: 'exact',
+    deterministic: true,
+    status: ['count'],
+    readback: 'none'
+  },
+  GPUEmbeddingMixture: {
+    package: `${PACKAGE}/dataframe-analysis`,
+    summary:
+      'Fits a diagonal Gaussian mixture to packed embedding rows with float32 expectation–maximization with a scalar output.validity.',
+    tests: 'modules/analysis/test/dataframe/embedding-mixture/embedding-mixture.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/dataframe/embedding-mixture/embedding-mixture.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-dataframe-analysis.md',
+    contract: 'GPUEmbeddingMixtureProps',
+    coordinateModels: ['none'],
+    topology: 'fixed',
+    cardinality: 'fixed-sized',
+    semantics: 'model-based',
+    deterministic: true,
+    status: [
+      'validity',
+      'invalidCount',
+      'emptyComponentCount',
+      'iterationCount',
+      'converged',
+      'iterationLimitReached'
+    ],
     readback: 'none'
   },
   GPUColumnProfile: {
@@ -5362,6 +6671,48 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     tests:
       'modules/analysis/test/gpu-dataframe/composite-indicators/gpu-composite-score.node.spec.ts',
     documentation: 'docs/api/gpu-dataframe-analysis.md'
+  },
+  GPUColumnCorrelation: {
+    package: `${PACKAGE}/dataframe-analysis`,
+    summary: 'Computes Pearson correlations and valid observation counts on each column pair.',
+    tests: 'modules/analysis/test/dataframe/column-components/column-components.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/dataframe/column-components/column-components.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-dataframe-analysis.md',
+    contract: 'GPUColumnCorrelationProps',
+    coordinateModels: ['none'],
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: [],
+    readback: 'none'
+  },
+  GPUColumnPCA: {
+    package: `${PACKAGE}/dataframe-analysis`,
+    summary:
+      'Fits principal components on complete-case sample covariance and publishes row-aligned scores.',
+    tests: 'modules/analysis/test/dataframe/column-components/column-components.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/dataframe/column-components/column-components.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-dataframe-analysis.md',
+    contract: 'GPUColumnPCAProps',
+    coordinateModels: ['none'],
+    cardinality: 'mixed',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: [
+      'validCount',
+      'validity',
+      'complete',
+      'converged',
+      'iterationLimitReached',
+      'iterationCount'
+    ],
+    readback: 'none'
   },
   GPUParetoRanking: {
     package: `${PACKAGE}/dataframe-analysis`,
@@ -5385,11 +6736,30 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     ],
     readback: 'none'
   },
+  GPUAreaAdjustedAccuracy: {
+    package: `${PACKAGE}/dataframe-analysis`,
+    summary:
+      'Estimates joint area proportions, reference class areas and overall accuracy for independent simple random samples within strata.',
+    tests:
+      'modules/analysis/test/dataframe/area-adjusted-accuracy/gpu-area-adjusted-accuracy.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/dataframe/area-adjusted-accuracy/gpu-area-adjusted-accuracy.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-dataframe-analysis.md',
+    contract: 'GPUAreaAdjustedAccuracyProps',
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['validity', 'complete', 'invalidCount', 'inputIncomplete', 'approximation'],
+    readback: 'none'
+  },
   CPUPairwiseResistanceOperation: {
     package: `${PACKAGE}/gpu-spatial-analysis`,
     summary:
       'Computes effective resistance for the strict upper triangle of focal rows using a binary64 grounded-Laplacian solve on CPU.',
-    tests: 'modules/analysis/test/gpu-spatial-analysis/urban-ecology/pairwise-resistance.node.spec.ts',
+    tests:
+      'modules/analysis/test/gpu-spatial-analysis/urban-ecology/pairwise-resistance.node.spec.ts',
     additionalTests: [
       'modules/analysis/test/gpu-spatial-analysis/urban-ecology/pairwise-resistance.spec.ts'
     ],
@@ -5405,7 +6775,8 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     package: `${PACKAGE}/gpu-spatial-analysis`,
     summary:
       'Solves one grounded conductance-network pair on CPU and publishes voltages, signed currents and legacy packed diagnostics.',
-    tests: 'modules/analysis/test/gpu-spatial-analysis/urban-ecology/pairwise-resistance.node.spec.ts',
+    tests:
+      'modules/analysis/test/gpu-spatial-analysis/urban-ecology/pairwise-resistance.node.spec.ts',
     additionalTests: [
       'modules/analysis/test/gpu-spatial-analysis/urban-ecology/pairwise-resistance.spec.ts'
     ],
@@ -5453,6 +6824,23 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     status: ['validity'],
     readback: 'none'
   },
+  GPUSparseRankMarkov: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary: 'Counts observed adjacent-period rank transitions as exact integers in CSR order.',
+    tests:
+      'modules/analysis/test/gpu-spatial-analysis/distribution-dynamics/sparse-rank-markov.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-spatial-analysis/distribution-dynamics/sparse-rank-markov.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/coverage-statistics.md',
+    contract: 'GPUSparseRankMarkovProps',
+    cardinality: 'mixed',
+    topology: 'fixed',
+    semantics: 'exact',
+    deterministic: true,
+    status: ['count', 'requiredCount', 'overflow'],
+    readback: 'none'
+  },
   GPUSensitivityIndices: {
     package: `${PACKAGE}/dataframe-analysis`,
     summary:
@@ -5491,6 +6879,58 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     tests: 'modules/analysis/test/gpu-dataframe/temporal-reduction/gpu-temporal-reduction.spec.ts',
     documentation: 'docs/api/gpu-dataframe-analysis.md',
     dimensionality: '2d+time'
+  },
+  addStationStackRecipe: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Pivots unordered station observations onto a declared fixed period axis, with optional trailing rolling means in dense and source-row order.',
+    tests: 'modules/analysis/test/dataframe/station-stack/gpu-station-stack.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/dataframe/station-stack/gpu-station-stack.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/raster-time-series.md',
+    contract: 'GPUStationStackProps',
+    dimensionality: '2d+time',
+    topology: 'fixed',
+    cardinality: 'mixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['invalidCount', 'validity'],
+    readback: 'none'
+  },
+  GPUStationStackLagDifference: {
+    package: `${PACKAGE}/dataframe-analysis`,
+    summary: 'Computes period lag and signed difference within each station of a dense stack.',
+    tests: 'modules/analysis/test/dataframe/station-stack/gpu-station-stack.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/dataframe/station-stack/gpu-station-stack.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-dataframe-analysis.md',
+    contract: 'GPUStationStackLagDifferenceProps',
+    dimensionality: '2d+time',
+    topology: 'fixed',
+    cardinality: 'source-sized',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['validity'],
+    readback: 'none'
+  },
+  GPUStationStackToRows: {
+    package: `${PACKAGE}/dataframe-analysis`,
+    summary: 'Gathers an aligned dense station-stack result onto the original table rows.',
+    tests: 'modules/analysis/test/dataframe/station-stack/gpu-station-stack.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/dataframe/station-stack/gpu-station-stack.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-dataframe-analysis.md',
+    contract: 'GPUStationStackToRowsProps',
+    dimensionality: '2d+time',
+    topology: 'fixed',
+    cardinality: 'source-sized',
+    semantics: 'exact',
+    deterministic: true,
+    status: ['validity'],
+    readback: 'none'
   },
   GPUTimeWindowFilter: {
     package: `${PACKAGE}/dataframe-analysis`,
@@ -5590,7 +7030,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUDynamicSpatialPanelRegression: {
     package: `${PACKAGE}/gpu-spatial-analysis`,
     summary:
-      'Fits temporal and spatial response lags in a balanced panel by first-difference 2SLS with explicit instruments.',
+      'Fits temporal and spatial response lags in a balanced panel by first-difference 2SLS with explicit instruments and optional entity-clustered CR0 covariance.',
     tests: 'modules/analysis/test/dataframe/spatial-panel-error/dynamic-panel.spec.ts',
     additionalTests: [
       'modules/analysis/test/dataframe/spatial-panel-error/dynamic-panel.node.spec.ts'
@@ -5752,6 +7192,20 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     documentation: 'docs/api/gpu-spatial-analysis/space-time-density-and-k-function.md',
     dimensionality: '2d+time'
   },
+  LASPointCloud: {
+    package: `${PACKAGE}/pointcloud-analysis`,
+    summary:
+      'Prepares one contiguous batch of decoded LAS rows for Cartesian point-cloud analysis.',
+    tests: 'modules/analysis/test/gpu-pointcloud/las-columns/las-point-cloud.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-pointcloud/las-columns/las-point-cloud.node.spec.ts'
+    ],
+    documentation: 'docs/api/pointcloud-analysis.md',
+    contract: 'LASPointCloudOptions',
+    dimensionality: '3d',
+    cardinality: 'source-sized',
+    readback: 'none'
+  },
   GPUPointCloudNeighborhoods: {
     package: `${PACKAGE}/pointcloud-analysis`,
     summary:
@@ -5779,6 +7233,8 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     tests: 'modules/analysis/test/gpu-pointcloud/normal-orientation/normal-orientation.spec.ts',
     additionalTests: [
       'modules/analysis/test/gpu-pointcloud/normal-orientation/normal-orientation.node.spec.ts',
+      'modules/analysis/test/gpu-pointcloud/normal-orientation/indexed-normal-orientation.spec.ts',
+      'modules/analysis/test/gpu-pointcloud/normal-orientation/indexed-normal-orientation.node.spec.ts',
       'modules/analysis/test/gpu-pointcloud/normal-orientation/automatic-normal-forest.spec.ts',
       'modules/analysis/test/gpu-pointcloud/normal-orientation/automatic-normal-forest.node.spec.ts'
     ],
@@ -5794,6 +7250,34 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
       'iterationLimitReached',
       'candidateOverflow',
       'inputIncomplete'
+    ],
+    readback: 'none'
+  },
+  GPUPointCloudPlaneSegmentation: {
+    package: `${PACKAGE}/pointcloud-analysis`,
+    summary:
+      'Ranks seeded three-point plane proposals by support and residual and emits capacity-bounded inlier rows and one plane.',
+    tests:
+      'modules/analysis/test/gpu-pointcloud/plane-segmentation/gpu-pointcloud-plane-segmentation.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-pointcloud/plane-segmentation/gpu-pointcloud-plane-segmentation.node.spec.ts'
+    ],
+    documentation: 'docs/api/pointcloud-analysis.md',
+    contract: 'GPUPointCloudPlaneSegmentationProps',
+    dimensionality: '3d',
+    topology: 'fixed',
+    cardinality: 'mixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: [
+      'validity',
+      'count',
+      'requiredCount',
+      'overflow',
+      'iterationCount',
+      'converged',
+      'iterationLimitReached',
+      'approximation'
     ],
     readback: 'none'
   },
@@ -5841,18 +7325,93 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     status: ['complete', 'converged', 'iterationCount', 'iterationLimitReached', 'approximation'],
     readback: 'none'
   },
+  GPUPointCloudRuleClassification: {
+    package: `${PACKAGE}/pointcloud-analysis`,
+    summary:
+      'Applies inclusive building and vegetation rules to source-aligned lidar evidence and distinguishes valid unknowns from withheld labels.',
+    tests:
+      'modules/analysis/test/gpu-pointcloud/rule-classification/gpu-pointcloud-rule-classification.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-pointcloud/rule-classification/gpu-pointcloud-rule-classification.node.spec.ts'
+    ],
+    documentation: 'docs/api/pointcloud-analysis.md',
+    contract: 'GPUPointCloudRuleClassificationProps',
+    dimensionality: '3d',
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    semantics: 'exact',
+    deterministic: true,
+    status: ['complete', 'invalidCount', 'inputIncomplete'],
+    readback: 'none'
+  },
+  addPointCloudRuleClassificationRecipe: {
+    package: `${PACKAGE}/pointcloud-analysis`,
+    summary:
+      'Compares rule predictions with source-aligned references, combining LAS vegetation codes in a separate evaluation column and retaining stage diagnostics.',
+    tests:
+      'modules/analysis/test/gpu-pointcloud/rule-classification/gpu-pointcloud-rule-classification.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-pointcloud/rule-classification/gpu-pointcloud-rule-classification.node.spec.ts'
+    ],
+    documentation: 'docs/api/pointcloud-analysis.md',
+    contract: 'GPUPointCloudRuleClassificationRecipeProps',
+    dimensionality: '3d',
+    cardinality: 'mixed',
+    topology: 'fixed',
+    status: [
+      'complete',
+      'invalidCount',
+      'inputIncomplete',
+      'count',
+      'requiredCount',
+      'overflow',
+      'iterationCount',
+      'converged',
+      'iterationLimitReached',
+      'approximation'
+    ],
+    readback: 'none'
+  },
   GPUPointCloudSurfaces: {
     package: `${PACKAGE}/pointcloud-analysis`,
     summary:
-      'Explicit cell-min DTM and cell-max DSM, with no interpolation or implicit datum conversion.',
+      'Sorts and reduces classified points to per-cell terrain minima and surface maxima, then publishes canopy and coverage without interpolation or datum conversion.',
     tests: 'modules/analysis/test/gpu-pointcloud/gpu-pointcloud-advanced.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-pointcloud/operation-forms/pointcloud-surfaces-operation.node.spec.ts',
+      'modules/analysis/test/gpu-pointcloud/operation-forms/pointcloud-surfaces-operation.spec.ts'
+    ],
     documentation: 'docs/api/pointcloud-analysis.md',
-    dimensionality: '3d'
+    dimensionality: '3d',
+    cardinality: 'fixed-sized',
+    readback: 'none'
+  },
+  addPointCloudTreeCrownsRecipe: {
+    package: `${PACKAGE}/gpu-terrain`,
+    summary:
+      'Builds a masked canopy from classified point returns, floods four-connected crowns from local summits, and publishes raster labels, source-order labels and a compact tree table.',
+    tests: 'modules/analysis/test/gpu-pointcloud/tree-crowns/tree-crowns.spec.ts',
+    additionalTests: ['modules/analysis/test/gpu-pointcloud/tree-crowns/tree-crowns.node.spec.ts'],
+    documentation: 'docs/api/gpu-terrain/terrain-processing.md',
+    contract: 'GPUPointCloudTreeCrownsRecipeProps',
+    dimensionality: '3d',
+    cardinality: 'mixed',
+    topology: 'fixed',
+    deterministic: true,
+    status: [
+      'complete',
+      'converged',
+      'iterationLimitReached',
+      'count',
+      'requiredCount',
+      'overflow'
+    ],
+    readback: 'none'
   },
   GPUPointCloudCoverageValidity: {
     package: `${PACKAGE}/pointcloud-analysis`,
     summary:
-      'Converts point-cloud coverage bits to surface, terrain and canopy raster validity in the same 2D coverage-cell row domain: surface uses bit 1; terrain and canopy use bit 2, preserving valid zero ground elevations.',
+      'Converts point-cloud coverage to aligned 2D validity masks. Surface uses mask 1 and terrain uses mask 2. Canopy requires ground with overflow mask 4 clear.',
     tests: 'modules/analysis/test/gpu-pointcloud/pointcloud-coverage-validity-w3.spec.ts',
     documentation: 'docs/api/pointcloud-analysis.md',
     dimensionality: '2d'
@@ -5884,6 +7443,25 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     deterministic: true,
     readback: 'none'
   },
+  GPUPointCloudCoordinateViews: {
+    package: `${PACKAGE}/pointcloud-analysis`,
+    summary:
+      'Splits packed XYZ into row-aligned packed XY, local elevations, independent validity and source rows in the original frame.',
+    tests:
+      'modules/analysis/test/gpu-pointcloud/coordinate-views/gpu-pointcloud-coordinate-views.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-pointcloud/coordinate-views/gpu-pointcloud-coordinate-views.node.spec.ts'
+    ],
+    documentation: 'docs/api/pointcloud-analysis.md',
+    contract: 'GPUPointCloudCoordinateViewsProps',
+    dimensionality: '3d',
+    topology: 'fixed',
+    cardinality: 'source-sized',
+    semantics: 'exact',
+    deterministic: true,
+    status: ['complete'],
+    readback: 'none'
+  },
   GPUPointCloudRasterize: {
     package: `${PACKAGE}/pointcloud-analysis`,
     summary:
@@ -5898,6 +7476,69 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     cardinality: 'fixed-sized',
     deterministic: true,
     status: ['complete'],
+    readback: 'none'
+  },
+  COPCPointCloudPages: {
+    package: `${PACKAGE}/pointcloud-analysis`,
+    summary:
+      'Pages caller-selected COPC nodes into bounded LAS columns with stable node ordinals and a common XYZ origin.',
+    tests: 'modules/analysis/test/gpu-pointcloud/copc-pages/copc-pages.node.spec.ts',
+    documentation: 'docs/api/pointcloud-analysis.md',
+    contract: 'COPCPointCloudPagesProps',
+    dimensionality: '3d',
+    cardinality: 'capacity-bounded',
+    semantics: 'approximate',
+    deterministic: true,
+    readback: 'none'
+  },
+  GPUCOPCPageOctree: {
+    package: `${PACKAGE}/pointcloud-analysis`,
+    summary: 'Builds an independent additive luma.gl octree from one immutable COPC page.',
+    tests: 'modules/analysis/test/gpu-pointcloud/copc-pages/copc-pages.spec.ts',
+    additionalTests: ['modules/analysis/test/gpu-pointcloud/copc-pages/copc-pages.node.spec.ts'],
+    documentation: 'docs/api/pointcloud-analysis.md',
+    contract: 'GPUCOPCPageOctreeProps',
+    dimensionality: '3d',
+    topology: 'fixed',
+    cardinality: 'capacity-bounded',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['count', 'requiredCount', 'overflow', 'invalidCount', 'complete', 'approximation'],
+    readback: 'none'
+  },
+  GPUPointCloudPlotMetrics: {
+    package: `${PACKAGE}/pointcloud-analysis`,
+    summary:
+      'Reduces prepared cell bins or overlapping polygon memberships to dense height, cover, density and return metrics.',
+    tests: 'modules/analysis/test/gpu-pointcloud/plot-metrics/gpu-pointcloud-plot-metrics.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-pointcloud/plot-metrics/gpu-pointcloud-plot-metrics.node.spec.ts'
+    ],
+    documentation: 'docs/api/pointcloud-analysis.md',
+    contract: 'GPUPointCloudPlotMetricsProps',
+    coordinateModels: ['none'],
+    topology: 'fixed',
+    cardinality: 'fixed-sized',
+    deterministic: true,
+    status: ['complete'],
+    readback: 'none'
+  },
+  GPUPointCloudSection: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary:
+      'Extracts an elevation profile within the inclusive horizontal distance of a finite polyline and publishes scalar output.validity.',
+    tests: 'modules/analysis/test/gpu-pointcloud/sections/gpu-pointcloud-section.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-pointcloud/sections/gpu-pointcloud-section.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/operators-geometry.md',
+    contract: 'GPUPointCloudSectionProps',
+    dimensionality: '3d',
+    cardinality: 'capacity-bounded',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['count', 'requiredCount', 'overflow', 'candidateOverflow', 'complete', 'validity'],
     readback: 'none'
   },
   GPUAbsolutePoseConsensus: {
@@ -6072,9 +7713,13 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUSplatCodebookQuery: {
     package: SPLAT_PACKAGE,
     summary:
-      'Scores one embedded query against a resident codebook by float32 cosine and gathers scores, validity and original IDs by Gaussian row.',
+      'Scores one embedded query against a resident codebook by float32 cosine and gathers scores, validity and original IDs by Gaussian row, with an optional second gather in selected ray-hit order.',
     tests: `${SPLAT_TEST_DIRECTORY}/feature-lifting/splat-codebook-query.spec.ts`,
-    additionalTests: [`${SPLAT_TEST_DIRECTORY}/feature-lifting/splat-codebook-query.node.spec.ts`],
+    additionalTests: [
+      `${SPLAT_TEST_DIRECTORY}/feature-lifting/splat-codebook-query.node.spec.ts`,
+      `${SPLAT_TEST_DIRECTORY}/feature-lifting/splat-ray-codebook.spec.ts`,
+      `${SPLAT_TEST_DIRECTORY}/feature-lifting/splat-ray-codebook.node.spec.ts`
+    ],
     documentation: SPLAT_DOCUMENTATION,
     contract: 'GPUSplatCodebookQueryProps',
     dimensionality: '3d',
@@ -6142,6 +7787,10 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     summary:
       'Samples uncapped Gaussian field density, capped occupancy and optional color and dominant field contributors on a slice plane.',
     tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-cross-section.spec.ts`,
+    additionalTests: [
+      `${SPLAT_TEST_DIRECTORY}/operation-forms/gpu-splat-cross-section-operation.node.spec.ts`,
+      `${SPLAT_TEST_DIRECTORY}/operation-forms/gpu-splat-cross-section-operation.spec.ts`
+    ],
     documentation: SPLAT_DOCUMENTATION,
     dimensionality: '3d',
     status: ['candidateOverflow'],
@@ -6262,14 +7911,54 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   },
   GPUSplatFromTriplet: {
     package: SPLAT_PACKAGE,
-    summary: 'Reconstructs the center, flat covariance and winding normal of each ordered point triplet.',
+    summary:
+      'Reconstructs the center, flat covariance and winding normal of each ordered point triplet and optionally measures same-frame center displacement and in-plane axis changes.',
     tests: `${SPLAT_TEST_DIRECTORY}/triplet/gpu-splat-triplet.spec.ts`,
-    additionalTests: [`${SPLAT_TEST_DIRECTORY}/triplet/gpu-splat-triplet.node.spec.ts`],
+    additionalTests: [
+      `${SPLAT_TEST_DIRECTORY}/triplet/gpu-splat-triplet.node.spec.ts`,
+      `${SPLAT_TEST_DIRECTORY}/triplet/gpu-splat-triplet-motion.spec.ts`,
+      `${SPLAT_TEST_DIRECTORY}/triplet/gpu-splat-triplet-motion.node.spec.ts`
+    ],
     documentation: SPLAT_DOCUMENTATION,
     contract: 'GPUSplatFromTripletProps',
     dimensionality: '3d',
     cardinality: 'fixed-sized',
     status: ['invalidCount', 'unresolvedCount'],
+    readback: 'none'
+  },
+  GPUMeshExpansion: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Gathers indexed live triangles into consecutive positions and retains immediate source face rows.',
+    tests: `${SPLAT_TEST_DIRECTORY}/mesh-weld/mesh-weld.spec.ts`,
+    additionalTests: [`${SPLAT_TEST_DIRECTORY}/mesh-weld/mesh-weld.node.spec.ts`],
+    documentation: SPLAT_DOCUMENTATION,
+    contract: 'GPUMeshExpansionProps',
+    dimensionality: '3d',
+    cardinality: 'capacity-bounded',
+    status: ['complete', 'count', 'invalidCount', 'overflow', 'requiredCount'],
+    readback: 'none'
+  },
+  GPUMeshWeld: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Indexes packed live triangle soup by quantized XYZ position and copies the first eligible corner per key.',
+    tests: `${SPLAT_TEST_DIRECTORY}/mesh-weld/mesh-weld.spec.ts`,
+    additionalTests: [`${SPLAT_TEST_DIRECTORY}/mesh-weld/mesh-weld.node.spec.ts`],
+    documentation: SPLAT_DOCUMENTATION,
+    contract: 'GPUMeshWeldProps',
+    dimensionality: '3d',
+    cardinality: 'capacity-bounded',
+    status: [
+      'approximation',
+      'complete',
+      'count',
+      'invalidCount',
+      'overflow',
+      'requiredCount',
+      'requiredVertexCount',
+      'vertexCount'
+    ],
     readback: 'none'
   },
   GPUSplatMeasurement: {
@@ -6397,10 +8086,12 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUSplatSemanticComponents: {
     package: SPLAT_PACKAGE,
     summary:
-      'Groups Gaussian rows over supplied neighbor links using equal lifted labels or an inclusive score cutoff.',
+      'Groups Gaussian rows over supplied page-local neighbors and cross-page pairs by equal lifted labels or an inclusive score cutoff. At convergence IDs use minimum local row indices or minimum supplied global row IDs for paged input.',
     tests: `${SPLAT_TEST_DIRECTORY}/feature-lifting/gpu-splat-semantic-components.spec.ts`,
     additionalTests: [
-      `${SPLAT_TEST_DIRECTORY}/feature-lifting/gpu-splat-semantic-components.node.spec.ts`
+      `${SPLAT_TEST_DIRECTORY}/feature-lifting/gpu-splat-semantic-components.node.spec.ts`,
+      `${SPLAT_TEST_DIRECTORY}/feature-lifting/gpu-splat-semantic-seams.spec.ts`,
+      `${SPLAT_TEST_DIRECTORY}/feature-lifting/gpu-splat-semantic-seams.node.spec.ts`
     ],
     documentation: SPLAT_DOCUMENTATION,
     contract: 'GPUSplatSemanticComponentsProps',
@@ -6530,7 +8221,8 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   },
   GPUSplatToTriplet: {
     package: SPLAT_PACKAGE,
-    summary: 'Encodes a Gaussian as its center and two oriented one-sigma endpoints, with IDs preserved.',
+    summary:
+      'Encodes a Gaussian as its center and two oriented one-sigma endpoints, with IDs preserved.',
     tests: `${SPLAT_TEST_DIRECTORY}/triplet/gpu-splat-triplet.spec.ts`,
     additionalTests: [`${SPLAT_TEST_DIRECTORY}/triplet/gpu-splat-triplet.node.spec.ts`],
     documentation: SPLAT_DOCUMENTATION,
@@ -6764,10 +8456,12 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUGeoParquetTable: {
     package: `${PACKAGE}/geospatial-analysis`,
     summary:
-      'Decodes one framed GeoParquet row group and materializes one selected geometry column in source XY order.',
+      'Decodes one framed GeoParquet row group and materializes one selected geometry column in source XY order, including independently paginated native X and Y leaves.',
     tests: 'modules/analysis/test/geospatial/geoparquet-table/geoparquet-table.spec.ts',
     additionalTests: [
-      'modules/analysis/test/geospatial/geoparquet-table/geoparquet-table.node.spec.ts'
+      'modules/analysis/test/geospatial/geoparquet-table/geoparquet-table.node.spec.ts',
+      'modules/analysis/test/geospatial-analysis/geoparquet-native-pagination.node.spec.ts',
+      'modules/analysis/test/geospatial-analysis/geoparquet-native-pagination.spec.ts'
     ],
     documentation: 'docs/api/geospatial.md',
     contract: 'GPUGeoParquetTableProps',
@@ -6784,6 +8478,123 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
       'vertexCount'
     ],
     readback: 'none'
+  },
+  GPUTileFeatureMerge: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary:
+      'Dissolves one prepared tile-fragment identity group on a caller-declared planar grid.',
+    tests:
+      'modules/analysis/test/geospatial-analysis/tile-feature-merge/tile-feature-merge.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/geospatial-analysis/tile-feature-merge/tile-feature-merge.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/operators-geometry.md',
+    contract: 'GPUTileFeatureMergeProps',
+    dimensionality: '2d',
+    cardinality: 'capacity-bounded',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['count', 'overflow', 'candidateOverflow', 'ringCount', 'requiredRingCount'],
+    readback: 'explicit-adapter'
+  },
+  PartitionedTableScan: {
+    package: `${PACKAGE}/geospatial-analysis`,
+    summary:
+      'Uploads a projected Parquet dataset scan in provider order as aligned resident GPU vectors.',
+    tests: 'modules/analysis/test/gpu-dataframe/partitioned-table/partitioned-table.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-dataframe/partitioned-table/partitioned-table.node.spec.ts'
+    ],
+    documentation: 'docs/api/geospatial.md',
+    contract: 'PartitionedTableScanProps',
+    cardinality: 'capacity-bounded',
+    deterministic: true,
+    readback: 'none'
+  },
+  MeshArrowIngress: {
+    package: `${PACKAGE}/geospatial-analysis`,
+    summary:
+      'Uploads one indexed mesh per static Mesh Arrow primitive and retains its world placements separately.',
+    tests: 'modules/analysis/test/geospatial-analysis/mesh-io/mesh-io.spec.ts',
+    additionalTests: ['modules/analysis/test/geospatial-analysis/mesh-io/mesh-io.node.spec.ts'],
+    documentation: 'docs/api/geospatial.md',
+    contract: 'GPUIndexedMeshPort',
+    dimensionality: '3d',
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    deterministic: true,
+    status: [
+      'vertexCount',
+      'requiredVertexCount',
+      'count',
+      'requiredCount',
+      'overflow',
+      'complete'
+    ],
+    readback: 'none'
+  },
+  exportGPUIndexedMeshToOBJ: {
+    package: `${PACKAGE}/geospatial-analysis`,
+    summary: 'Reads one submitted live indexed mesh and encodes it with the loaders.gl OBJWriter.',
+    tests: 'modules/analysis/test/geospatial-analysis/mesh-io/mesh-io.spec.ts',
+    additionalTests: ['modules/analysis/test/geospatial-analysis/mesh-io/mesh-io.node.spec.ts'],
+    documentation: 'docs/api/geospatial.md',
+    contract: 'ExportGPUIndexedMeshToOBJOptions',
+    dimensionality: '3d',
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    deterministic: true,
+    status: [],
+    readback: 'explicit-adapter'
+  },
+  prepareGeoArrowGeometryPort: {
+    package: `${PACKAGE}/geospatial-analysis`,
+    summary:
+      'Packs one GeoArrow XY column with source rows, validity, a local frame and precision diagnostics.',
+    tests: 'modules/analysis/test/geospatial-analysis/geoarrow-ports/geoarrow-ports.node.spec.ts',
+    documentation: 'docs/api/geospatial.md',
+    contract: 'PrepareGeoArrowGeometryPortOptions',
+    dimensionality: '2d',
+    cardinality: 'source-sized',
+    semantics: 'approximate',
+    deterministic: true,
+    readback: 'none'
+  },
+  uploadGeoArrowGeometryPort: {
+    package: `${PACKAGE}/geospatial-analysis`,
+    summary: 'Uploads prepared geometry and lineage as caller-owned packed graph views.',
+    tests: 'modules/analysis/test/geospatial-analysis/geoarrow-ports/geoarrow-ports.spec.ts',
+    documentation: 'docs/api/geospatial.md',
+    contract: 'PreparedGeoArrowGeometryPort',
+    dimensionality: '2d',
+    cardinality: 'source-sized',
+    deterministic: true,
+    readback: 'none'
+  },
+  materializeGeoArrowGeometryPort: {
+    package: `${PACKAGE}/geospatial-analysis`,
+    summary:
+      'Writes the live host geometry hierarchy and feature lineage as a native GeoArrow XY table.',
+    tests: 'modules/analysis/test/geospatial-analysis/geoarrow-ports/geoarrow-ports.node.spec.ts',
+    documentation: 'docs/api/geospatial.md',
+    contract: 'MaterializeGeoArrowGeometryPortOptions',
+    dimensionality: '2d',
+    cardinality: 'source-sized',
+    deterministic: true,
+    readback: 'none'
+  },
+  materializeGPUGeoArrowGeometryPort: {
+    package: `${PACKAGE}/geospatial-analysis`,
+    summary:
+      'Reads submitted status and live packed geometry prefixes and materializes a native GeoArrow XY table.',
+    tests: 'modules/analysis/test/geospatial-analysis/geoarrow-ports/geoarrow-ports.spec.ts',
+    documentation: 'docs/api/geospatial.md',
+    contract: 'MaterializeGPUGeoArrowGeometryPortOptions',
+    dimensionality: '2d',
+    cardinality: 'source-sized',
+    deterministic: true,
+    readback: 'explicit-adapter'
   },
   GPUPointBuffer: {
     package: `${PACKAGE}/geospatial-analysis`,
@@ -6836,6 +8647,25 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     dimensionality: '2d',
     cardinality: 'capacity-bounded',
     topology: 'fixed',
+    deterministic: true,
+    status: ['count', 'requiredCount', 'overflow', 'invalidCount', 'complete'],
+    readback: 'none'
+  },
+  GPUCellWeights: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary:
+      'Builds induced H3 disk adjacency as shared CSR for spatial weights and unit-hop routing.',
+    tests: 'modules/analysis/test/gpu-spatial-analysis/cell-weights/gpu-cell-weights.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-spatial-analysis/cell-weights/gpu-cell-weights.node.spec.ts',
+      'modules/analysis/test/gpu-spatial-analysis/cell-weights/cell-weights-routing-handoffs.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/operators-weights.md',
+    contract: 'GPUCellWeightsProps',
+    dimensionality: 'topology',
+    topology: 'fixed',
+    cardinality: 'capacity-bounded',
+    semantics: 'exact',
     deterministic: true,
     status: ['count', 'requiredCount', 'overflow', 'invalidCount', 'complete'],
     readback: 'none'
@@ -6944,11 +8774,14 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   },
   GPURedcapSSDForestCut: {
     package: `${PACKAGE}/gpu-spatial-analysis`,
-    summary: 'Scores zero or one first-order REDCAP SSD cut on a caller-supplied forest.',
+    summary:
+      'Scores zero, one or two first-order REDCAP SSD cuts on a caller-supplied forest, with an explicit pair budget for two cuts.',
     tests:
       'modules/analysis/test/gpu-spatial-analysis/redcap-ssd-forest-cut/redcap-ssd-forest-cut.spec.ts',
     additionalTests: [
-      'modules/analysis/test/gpu-spatial-analysis/redcap-ssd-forest-cut/redcap-ssd-forest-cut.node.spec.ts'
+      'modules/analysis/test/gpu-spatial-analysis/redcap-ssd-forest-cut/redcap-ssd-forest-cut.node.spec.ts',
+      'modules/analysis/test/gpu-spatial-analysis/redcap-ssd-forest-cut/redcap-ssd-pair-cut.spec.ts',
+      'modules/analysis/test/gpu-spatial-analysis/redcap-ssd-forest-cut/redcap-ssd-pair-cut.node.spec.ts'
     ],
     documentation: 'docs/api/gpu-spatial-analysis/geographical-detector-redcap-entropy.md',
     contract: 'GPURedcapSSDForestCutProps',
@@ -6956,7 +8789,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     topology: 'fixed',
     semantics: 'approximate',
     deterministic: true,
-    status: ['complete', 'inputIncomplete', 'invalidCount', 'unresolvedCount'],
+    status: ['complete', 'candidateOverflow', 'inputIncomplete', 'invalidCount', 'unresolvedCount'],
     readback: 'none'
   },
   GPUColocationQuotientInference: {
@@ -7016,19 +8849,21 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUFacilityScenarioEvaluation: {
     package: `${PACKAGE}/gpu-spatial-analysis`,
     summary:
-      'Evaluates fixed facility plans against equally probable demand or supplied cost scenarios and preserves candidate identities when ranking them.',
+      'Ranks supplied facility plans, supplied decision costs or generated fixed-cardinality facility sets across equally probable scenarios and publishes winning candidate IDs.',
     tests:
       'modules/analysis/test/gpu-spatial-analysis/robust-facility/facility-scenario-evaluation.spec.ts',
     additionalTests: [
-      'modules/analysis/test/gpu-spatial-analysis/robust-facility/facility-scenario-evaluation.node.spec.ts'
+      'modules/analysis/test/gpu-spatial-analysis/robust-facility/facility-scenario-evaluation.node.spec.ts',
+      'modules/analysis/test/gpu-spatial-analysis/robust-facility/generated-facility-scenario.spec.ts',
+      'modules/analysis/test/gpu-spatial-analysis/robust-facility/generated-facility-scenario.node.spec.ts'
     ],
     documentation: 'docs/api/gpu-spatial-analysis/operators-statistics.md',
-    contract: 'GPUFacilityScenarioEvaluationProps',
+    contract: 'GPUFacilityScenarioEvaluationProps | GPUGeneratedFacilityScenarioEvaluationProps',
     cardinality: 'mixed',
     topology: 'fixed',
     semantics: 'approximate',
     deterministic: true,
-    status: ['complete', 'invalidCount', 'inputIncomplete'],
+    status: ['complete', 'invalidCount', 'inputIncomplete', 'count', 'requiredCount', 'overflow'],
     readback: 'none'
   },
   GPUAccessibilityInverse: {
@@ -7245,6 +9080,61 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     ],
     readback: 'none'
   },
+  addShorelineChangeRecipe: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary:
+      'Casts land-to-sea transects from baseline stations and fits signed endpoint and ordinary regression rates from dated crossings.',
+    tests: 'modules/analysis/test/gpu-spatial-analysis/shoreline-change/shoreline-change.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-spatial-analysis/shoreline-change/shoreline-change.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/recipes.md',
+    contract: 'GPUShorelineChangeRecipeProps',
+    dimensionality: '2d+time',
+    cardinality: 'mixed',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    status: [
+      'candidateOverflow',
+      'count',
+      'requiredCount',
+      'overflow',
+      'unresolvedCount',
+      'complete'
+    ],
+    readback: 'none'
+  },
+  GPUFootprintRegularization: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary:
+      'Fits shell and hole edges to a common orthogonal frame and keeps the original footprint when any angle, displacement, area or topology check fails.',
+    tests:
+      'modules/analysis/test/gpu-spatial-analysis/footprint-regularization/footprint-regularization.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-spatial-analysis/footprint-regularization/footprint-regularization.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/operators-geometry.md',
+    contract: 'GPURegularizedFootprintPort',
+    dimensionality: '2d',
+    coordinateModels: ['planar'],
+    cardinality: 'capacity-bounded',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: [
+      'approximation',
+      'complete',
+      'count',
+      'inputIncomplete',
+      'overflow',
+      'requiredCount',
+      'requiredRingCount',
+      'requiredVertexCount',
+      'ringCount',
+      'vertexCount'
+    ],
+    readback: 'none'
+  },
   GPUGeometryQuantization: {
     package: `${PACKAGE}/gpu-spatial-analysis`,
     summary:
@@ -7271,6 +9161,24 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
       'iterationCount',
       'iterationLimitReached'
     ],
+    readback: 'none'
+  },
+  addLocalFrameRecipe: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary:
+      'Selects a local azimuthal frame from a wrapped extent, runs a row-preserving planar contributor and inverse-projects its output.',
+    tests:
+      'modules/analysis/test/gpu-spatial-analysis/geometry-measures/local-frame-recipe.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-spatial-analysis/geometry-measures/local-frame-recipe.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/operators-lines.md',
+    contract: 'GPULocalFrameRecipeProps',
+    dimensionality: '2d',
+    cardinality: 'source-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    status: ['validity', 'invalidCount', 'approximation'],
     readback: 'none'
   },
   GPUObjectLineage: {
@@ -7611,6 +9519,44 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     ],
     readback: 'none'
   },
+  GPUObjectAgreement: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary:
+      'Publishes exact object counts, summed accepted IoU and panoptic quality for a class of supplied one-to-one matches.',
+    tests:
+      'modules/analysis/test/gpu-spatial-analysis/object-agreement/gpu-object-agreement.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-spatial-analysis/object-agreement/gpu-object-agreement.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/operators-geometry.md',
+    contract: 'GPUObjectAgreementOutput',
+    dimensionality: 'unspecified',
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete'],
+    readback: 'none'
+  },
+  GPUBinaryExtentAgreement: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary:
+      'Publishes critical success index and frequency bias for the selected event class in a certified binary confusion table.',
+    tests:
+      'modules/analysis/test/gpu-spatial-analysis/object-agreement/gpu-object-agreement.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-spatial-analysis/object-agreement/gpu-object-agreement.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/operators-geometry.md',
+    contract: 'GPUBinaryExtentAgreementOutput',
+    dimensionality: 'unspecified',
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete'],
+    readback: 'none'
+  },
   GPUWindingNumber: {
     package: `${PACKAGE}/gpu-spatial-analysis`,
     summary:
@@ -7663,16 +9609,56 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     status: ['converged', 'iterationCount', 'iterationLimitReached', 'validity'],
     readback: 'none'
   },
+  GPUIndicatorKriging: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary:
+      'Estimates raw and bounded isotonic cumulative probabilities by ordinary indicator kriging, with validity per query and threshold.',
+    tests:
+      'modules/analysis/test/gpu-spatial-analysis/spatial-interpolation/indicator-kriging/indicator-kriging.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-spatial-analysis/spatial-interpolation/indicator-kriging/indicator-kriging.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/operators-density.md',
+    contract: 'GPUIndicatorKrigingProps',
+    dimensionality: '2d',
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'model-based',
+    deterministic: true,
+    status: [],
+    readback: 'none'
+  },
+  GPUTINGrid: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary:
+      'Interpolates original source-row scalars over live counter-clockwise Delaunay triangles and publishes a row-major masked raster band.',
+    tests:
+      'modules/analysis/test/gpu-spatial-analysis/spatial-interpolation/tin-grid/gpu-tin-grid.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-spatial-analysis/spatial-interpolation/tin-grid/gpu-tin-grid.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/interpolation-expansion.md',
+    contract: 'GPUTINGridProps',
+    dimensionality: '2d',
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'model-based',
+    deterministic: true,
+    status: ['validity', 'complete', 'inputIncomplete', 'invalidCount', 'unresolvedCount'],
+    readback: 'none'
+  },
   GPUProbabilisticGeometry: {
     package: `${PACKAGE}/gpu-spatial-analysis`,
     summary:
-      'Publishes probability, interval and validity per aligned planar pair under isotropic Gaussian point error. Single-operand polygon containment supports independent or jointly Gaussian vertex errors and reports invalid draws, unresolved draws and certified component-ring contacts.',
+      'Publishes probability, interval and validity per aligned planar pair under isotropic Gaussian point error. Single-operand polygon containment supports independent or jointly Gaussian vertex errors and reports invalid draws, unresolved draws and certified component-ring contacts. Optional signed area and first-order variance use the same vertex error model on a fixed ring topology. Polygon inputs can use a resident-capacity hierarchy with a producer completeness view.',
     tests:
       'modules/analysis/test/gpu-spatial-analysis/probabilistic-geometry/gpu-probabilistic-geometry.spec.ts',
     additionalTests: [
       'modules/analysis/test/gpu-spatial-analysis/probabilistic-geometry/gpu-probabilistic-geometry.node.spec.ts',
       'modules/analysis/test/gpu-spatial-analysis/probabilistic-geometry/uncertain-polygon.spec.ts',
-      'modules/analysis/test/gpu-spatial-analysis/probabilistic-geometry/uncertain-polygon.node.spec.ts'
+      'modules/analysis/test/gpu-spatial-analysis/probabilistic-geometry/uncertain-polygon.node.spec.ts',
+      'modules/analysis/test/gpu-spatial-analysis/probabilistic-geometry/area-variance.spec.ts',
+      'modules/analysis/test/gpu-spatial-analysis/probabilistic-geometry/area-variance.node.spec.ts'
     ],
     documentation: 'docs/api/gpu-spatial-analysis/operators-geometry.md',
     contract: 'GPUProbabilisticGeometryProps',
@@ -7703,10 +9689,29 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     status: ['approximation', 'complete', 'invalidCount', 'validity'],
     readback: 'none'
   },
+  GPUBYM2ConditionalMode: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary:
+      'Fits the conditional Poisson BYM2 mode at fixed mixing and precision, publishing the sum-constrained spatial effect, independent effect, total log-relative risk and fitted count per area with a scalar output.validity.',
+    tests:
+      'modules/analysis/test/gpu-spatial-analysis/rate-smoothing/bym2/gpu-bym2-conditional-mode.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-spatial-analysis/rate-smoothing/bym2/gpu-bym2-conditional-mode.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/operators-statistics.md',
+    contract: 'GPUBYM2ConditionalModeProps',
+    dimensionality: 'topology',
+    cardinality: 'mixed',
+    topology: 'fixed',
+    semantics: 'model-based',
+    deterministic: true,
+    status: ['validity', 'iterationCount', 'converged', 'iterationLimitReached', 'inputIncomplete'],
+    readback: 'none'
+  },
   GPUObjectLineageChange: {
     package: `${PACKAGE}/gpu-spatial-analysis`,
     summary:
-      'Joins selected persistent IDs to live lineage history, gathers semantic and appearance observations, and updates change probabilities for detections and surveyed misses while carrying evidence through coverage gaps.',
+      'Joins selected persistent IDs to live lineage evidence, carries Bayesian change probabilities through coverage gaps, and can report the first threshold-qualified onset and subsequent reversal per series.',
     tests:
       'modules/analysis/test/gpu-spatial-analysis/object-lineage/gpu-object-lineage-change.spec.ts',
     additionalTests: [
@@ -7779,6 +9784,91 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     semantics: 'approximate',
     deterministic: true,
     status: ['complete', 'converged', 'iterationLimitReached'],
+    readback: 'none'
+  },
+  GPUMeshMeasures: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary:
+      'Measures indexed mesh area, referenced bounds and edge incidence, and reports whether the supplied winding has an interpretable algebraic volume.',
+    tests: 'modules/analysis/test/gpu-spatial-analysis/mesh-measures/gpu-mesh-measures.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-spatial-analysis/mesh-measures/gpu-mesh-measures.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/operators-geometry.md',
+    contract: 'GPUMeshMeasuresProps',
+    dimensionality: '3d',
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: [
+      'complete',
+      'converged',
+      'inputIncomplete',
+      'invalidCount',
+      'iterationLimitReached',
+      'unresolvedCount',
+      'validity'
+    ],
+    readback: 'none'
+  },
+  GPUMeshSampling: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary:
+      'Draws area-weighted samples from a live indexed mesh and publishes packed XYZ, sample IDs, source triangle rows and barycentric coordinates.',
+    tests: 'modules/analysis/test/gpu-spatial-analysis/mesh-sampling/gpu-mesh-sampling.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-spatial-analysis/mesh-sampling/gpu-mesh-sampling.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/operators-geometry.md',
+    contract: 'GPUMeshSamplingProps',
+    dimensionality: '3d',
+    cardinality: 'capacity-bounded',
+    topology: 'fixed',
+    semantics: 'stochastic',
+    deterministic: true,
+    status: [
+      'approximation',
+      'complete',
+      'count',
+      'inputIncomplete',
+      'invalidCount',
+      'overflow',
+      'requiredCount',
+      'unresolvedCount'
+    ],
+    readback: 'none'
+  },
+  GPUMeshSimplification: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary:
+      'Compacts a Cartesian indexed triangle mesh after one independent-set round of quadric-cost edge collapses, with provenance, a vertex remap and a conservative displacement bound.',
+    tests:
+      'modules/analysis/test/gpu-spatial-analysis/mesh-simplification/gpu-mesh-simplification.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-spatial-analysis/mesh-simplification/gpu-mesh-simplification.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/operators-geometry.md',
+    contract: 'GPUMeshSimplificationProps',
+    dimensionality: '3d',
+    cardinality: 'capacity-bounded',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: [
+      'approximation',
+      'candidateOverflow',
+      'collapseCount',
+      'complete',
+      'count',
+      'errorLimitReached',
+      'inputIncomplete',
+      'invalidCount',
+      'overflow',
+      'requiredCount',
+      'requiredVertexCount',
+      'vertexCount'
+    ],
     readback: 'none'
   },
   GPUPoissonDiskSample: {

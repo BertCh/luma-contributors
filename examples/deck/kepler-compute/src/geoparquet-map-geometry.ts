@@ -106,7 +106,8 @@ export function prepareKeplerGeoParquetMapRoles(
     }
     if (!derivedColumn) continue;
     if (
-      !mapProjection || metadata?.encoding !== 'WKB' ||
+      !mapProjection ||
+      metadata?.encoding !== 'WKB' ||
       routesByName.get(derivedColumn)?.conversion !== 'wkb-geojson'
     ) {
       blockedGeometryColumns.add(derivedColumn);
@@ -133,11 +134,14 @@ export function prepareKeplerGeoParquetMapRoles(
         ? arrow.vectorFromArray(Array.from(values, projectRow), new arrow.Utf8()).data[0]
         : values.data[0];
     });
-    return new arrow.RecordBatch(schema, arrow.makeData({
-      type: new arrow.Struct(fields),
-      length: batch.numRows,
-      children
-    }));
+    return new arrow.RecordBatch(
+      schema,
+      arrow.makeData({
+        type: new arrow.Struct(fields),
+        length: batch.numRows,
+        children
+      })
+    );
   });
   return {table: new arrow.Table(schema, batches), pointGeometryColumns, blockedGeometryColumns};
 }

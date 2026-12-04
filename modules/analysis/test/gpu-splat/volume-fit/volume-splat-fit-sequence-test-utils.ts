@@ -8,7 +8,10 @@ import type {GPUVolumeSplatFitSequenceOutput} from '../../../src/splat-analysis/
 export type VolumeFitTestFormat = 'float32' | 'float32x3' | 'float32x4' | 'uint32';
 
 export function makeSequenceOutput(
-  view: <Format extends VolumeFitTestFormat>(format: Format, length: number) => GraphDataView<Format>,
+  view: <Format extends VolumeFitTestFormat>(
+    format: Format,
+    length: number
+  ) => GraphDataView<Format>,
   splatCount: number,
   tileCount: number
 ): GPUVolumeSplatFitSequenceOutput {

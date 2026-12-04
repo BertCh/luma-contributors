@@ -143,7 +143,8 @@ export function computeLocalRegressionPredictionOnCPU(
     ? GPU_GTWR_MAXIMUM_NEIGHBOR_COUNT
     : isMultiscale
       ? 0
-      : (model.maximumNeighborCount ?? GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_NEIGHBOR_COUNT);
+      : (model.maximumNeighborCount ??
+        GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_NEIGHBOR_COUNT);
   if (isMultiscale) {
     validateRequirement(
       id,
@@ -185,9 +186,10 @@ export function computeLocalRegressionPredictionOnCPU(
     }
   }
   const kernel = model.kind === 'gwr' ? model.parameters[0] : Number(model.kernel === 'bisquare');
-  const mode = model.kind === 'gwr'
-    ? model.parameters[1]
-    : Number(model.kind === 'gtwr' && model.adaptive === true);
+  const mode =
+    model.kind === 'gwr'
+      ? model.parameters[1]
+      : Number(model.kind === 'gtwr' && model.adaptive === true);
   const timeScale = isSpatiotemporal ? model.parameters[1] : 0;
   const result = {
     predictions: new Float32Array(queryRowCount).fill(NaN),
@@ -242,7 +244,10 @@ export function computeLocalRegressionPredictionOnCPU(
         radius
       );
       return isSpatiotemporal
-        ? Math.hypot(spatialDistance, timeMetricScale * (model.queryTimes[query] - model.times[row]))
+        ? Math.hypot(
+            spatialDistance,
+            timeMetricScale * (model.queryTimes[query] - model.times[row])
+          )
         : spatialDistance;
     });
     const minimum = distances.reduce((nearest, distance) => Math.min(nearest, distance), Infinity);
@@ -325,8 +330,7 @@ export function computeLocalRegressionPredictionOnCPU(
         ) / weightSum;
       const design = neighborhood.map(({row, weight: spatialWeight}) =>
         predictorMeans.map(
-          (mean, column) =>
-            Math.sqrt(spatialWeight) * (trainingPredictor(row, column) - mean)
+          (mean, column) => Math.sqrt(spatialWeight) * (trainingPredictor(row, column) - mean)
         )
       );
       const response = neighborhood.map(
@@ -338,11 +342,11 @@ export function computeLocalRegressionPredictionOnCPU(
       const queryOffset = query * predictorCount;
       prediction = fit.estimate.reduce(
         (value, slope, column) =>
-          value + slope * (
-            input.queryPredictors[queryOffset + column] -
-            predictorOrigin(column) -
-            predictorMeans[column]
-          ),
+          value +
+          slope *
+            (input.queryPredictors[queryOffset + column] -
+              predictorOrigin(column) -
+              predictorMeans[column]),
         responseMean
       );
     }

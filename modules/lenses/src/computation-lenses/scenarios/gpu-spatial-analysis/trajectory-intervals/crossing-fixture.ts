@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUSpatialContext, GPUTemporalContext} from '@luma-contributors/analysis/analysis-core';
+import type {
+  GPUSpatialContext,
+  GPUTemporalContext
+} from '@luma-contributors/analysis/analysis-core';
 
 export const CROSSING_DATASET = {
   id: 'synthetic-trajectory-crossing/1',

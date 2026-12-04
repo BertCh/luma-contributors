@@ -11,15 +11,20 @@ test('browser settlement allows more than 400 frames within the verifier budget'
   let frames = 0;
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => frames * 10);
   try {
-    const getPendingWork = () => frames < 450 ? ['build' as const] : [];
-    const advanceFrame = async () => { frames++; };
+    const getPendingWork = () => (frames < 450 ? ['build' as const] : []);
+    const advanceFrame = async () => {
+      frames++;
+    };
     await expect(waitForRunSettlement(getPendingWork, advanceFrame)).resolves.toEqual({
-      status: 'pending', pendingWork: ['build']
+      status: 'pending',
+      pendingWork: ['build']
     });
     expect(frames).toBe(RUN_SETTLEMENT_FRAME_LIMIT);
 
     frames = 0;
-    await expect(waitForRunSettlement(getPendingWork, advanceFrame, 5000)).resolves.toEqual({status: 'settled'});
+    await expect(waitForRunSettlement(getPendingWork, advanceFrame, 5000)).resolves.toEqual({
+      status: 'settled'
+    });
     expect(frames).toBe(450);
   } finally {
     clock.mockRestore();
@@ -31,11 +36,15 @@ test('browser settlement reports pending work after a long frame consumes the bu
   let frames = 0;
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => time);
   try {
-    const settle = (finishesOnFrame: boolean) => waitForRunSettlement(
-      () => finishesOnFrame && frames > 0 ? [] : ['afterRun'],
-      async () => { frames++; time += 60; },
-      50
-    );
+    const settle = (finishesOnFrame: boolean) =>
+      waitForRunSettlement(
+        () => (finishesOnFrame && frames > 0 ? [] : ['afterRun']),
+        async () => {
+          frames++;
+          time += 60;
+        },
+        50
+      );
     await expect(settle(false)).resolves.toEqual({status: 'pending', pendingWork: ['afterRun']});
     expect(frames).toBe(1);
     frames = 0;
@@ -53,7 +62,8 @@ test('the timed settlement wakes and reports pending work with no animation fram
     return new Promise<void>(() => {});
   };
   await expect(waitForRunSettlement(() => ['afterRun'], advanceFrame, 25)).resolves.toEqual({
-    status: 'pending', pendingWork: ['afterRun']
+    status: 'pending',
+    pendingWork: ['afterRun']
   });
   expect(observation.signal?.aborted).toBe(true);
 });

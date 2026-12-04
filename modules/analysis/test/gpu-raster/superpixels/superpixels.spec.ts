@@ -16,11 +16,7 @@ import {
   GPURasterSuperpixels,
   type GPURasterSuperpixelsProps
 } from '../../../src/raster-analysis/superpixels/index';
-import {
-  createOutputBuffer,
-  readUint32,
-  submitGraph
-} from '../../utils/gpu-contributor-test-utils';
+import {createOutputBuffer, readUint32, submitGraph} from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
 import {
   clippedTileScene,
@@ -77,10 +73,18 @@ async function withGraph(
     length: GPU_RASTER_SUPERPIXELS_PARAMETER_LENGTH
   });
   const packedView = <Format extends 'float32' | 'uint32'>(
-    format: Format, length: number, values?: Float32Array | Uint32Array
+    format: Format,
+    length: number,
+    values?: Float32Array | Uint32Array
   ): GraphDataView<Format> => {
     const buffer = createOutputBuffer(device, length);
-    const view = importGraphBuffer(graph, `superpixel-test-view-${buffers.size}`, buffer, format, length);
+    const view = importGraphBuffer(
+      graph,
+      `superpixel-test-view-${buffers.size}`,
+      buffer,
+      format,
+      length
+    );
     buffers.set(view, buffer);
     if (values) buffer.write(values);
     return view;
@@ -93,25 +97,36 @@ async function withGraph(
       validity: band.validity && packedView('uint32', cellCount, band.validity)
     }));
     const output = makeOutput(length => packedView('uint32', length), cellCount);
-    graph.add(new GPURasterSuperpixels({
-      grid: makeGrid(width, height),
-      seedSpacing,
-      bands,
-      parameters: parameters.importToGraph(graph),
-      output,
-      ...options
-    }));
+    graph.add(
+      new GPURasterSuperpixels({
+        grid: makeGrid(width, height),
+        seedSpacing,
+        bands,
+        parameters: parameters.importToGraph(graph),
+        output,
+        ...options
+      })
+    );
     const compiled = graph.compile();
     try {
       const read = (view: GraphDataView<'uint32'>) => readUint32(buffers.get(view)!, view.length);
       await check(async (compactness, noDataValues = scene.bands.map(band => band.noDataValue)) => {
         // Invalid raw writes exercise GPU-side rejection independently of the host packer.
-        parameters.write(typeof compactness === 'number'
-          ? getGPURasterSuperpixelsParameterValues({compactness, noDataValues})
-          : compactness);
+        parameters.write(
+          typeof compactness === 'number'
+            ? getGPURasterSuperpixelsParameterValues({compactness, noDataValues})
+            : compactness
+        );
         submitGraph(device, compiled);
-        const [labels, validity, [iterationCount], [converged], [iterationLimitReached],
-          [complete], [approximation]] = await Promise.all([
+        const [
+          labels,
+          validity,
+          [iterationCount],
+          [converged],
+          [iterationLimitReached],
+          [complete],
+          [approximation]
+        ] = await Promise.all([
           read(output.labels),
           read(output.validity),
           read(output.status.iterationCount),
@@ -120,9 +135,17 @@ async function withGraph(
           read(output.status.complete),
           read(output.status.approximation)
         ]);
-        return {labels, validity, status: {
-          iterationCount, converged, iterationLimitReached, complete, approximation
-        }};
+        return {
+          labels,
+          validity,
+          status: {
+            iterationCount,
+            converged,
+            iterationLimitReached,
+            complete,
+            approximation
+          }
+        };
       });
     } finally {
       compiled.destroy();
@@ -133,10 +156,7 @@ async function withGraph(
   }
 }
 
-function expectRawResult(
-  result: Output,
-  reference: ReturnType<typeof computeSuperpixels>
-): void {
+function expectRawResult(result: Output, reference: ReturnType<typeof computeSuperpixels>): void {
   expect(result.labels).toEqual(reference.labels);
   expect(result.validity).toEqual(reference.validity);
   expect(result.status).toEqual({
@@ -168,18 +188,33 @@ it('skips both iteration stages on invalid settings and rearms default connectiv
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const scene: SuperpixelScene = {
-    width: 2, height: 1, seedSpacing: 2, bands: [{values: new Float32Array(2)}]
+    width: 2,
+    height: 1,
+    seedSpacing: 2,
+    bands: [{values: new Float32Array(2)}]
   };
   await withGraph(device, scene, {}, async run => {
     const invalid = {
       labels: [MISSING, MISSING],
       validity: [0, 0],
-      status: {iterationCount: 0, converged: 0, iterationLimitReached: 0, complete: 0, approximation: 0}
+      status: {
+        iterationCount: 0,
+        converged: 0,
+        iterationLimitReached: 0,
+        complete: 0,
+        approximation: 0
+      }
     };
     const valid = {
       labels: [0, 0],
       validity: [1, 1],
-      status: {iterationCount: 4, converged: 1, iterationLimitReached: 0, complete: 1, approximation: 1}
+      status: {
+        iterationCount: 4,
+        converged: 1,
+        iterationLimitReached: 0,
+        complete: 1,
+        approximation: 1
+      }
     };
     expect(await run(rawCompactness(NaN))).toEqual(invalid);
     expect(await run(1)).toEqual(valid);
@@ -194,7 +229,10 @@ it('keeps a large constant band equivalent to a zero band after centroid updates
   const labels = [0, 0, 0, 1, 1, 1, 2];
   for (const value of [0, 6_000_001]) {
     const scene: SuperpixelScene = {
-      width: 7, height: 1, seedSpacing: 3, bands: [{values: new Float32Array(7).fill(value)}]
+      width: 7,
+      height: 1,
+      seedSpacing: 3,
+      bands: [{values: new Float32Array(7).fill(value)}]
     };
     await withGraph(device, scene, {connectivity: 'none'}, async run => {
       const result = await run(0.25);
@@ -238,7 +276,10 @@ it('changes the raw nodata sentinel without changing the feature or output views
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const scene: SuperpixelScene = {
-    width: 3, height: 1, seedSpacing: 3, bands: [{values: Float32Array.of(-99, -999, 4)}]
+    width: 3,
+    height: 1,
+    seedSpacing: 3,
+    bands: [{values: Float32Array.of(-99, -999, 4)}]
   };
   await withGraph(device, scene, {connectivity: 'none'}, async run => {
     for (const [sentinel, labels, validity] of [
@@ -257,7 +298,10 @@ it('preserves spatial separation at the smallest supported positive compactness'
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const scene: SuperpixelScene = {
-    width: 2, height: 1, seedSpacing: 1, bands: [{values: new Float32Array(2)}]
+    width: 2,
+    height: 1,
+    seedSpacing: 1,
+    bands: [{values: new Float32Array(2)}]
   };
   await withGraph(device, scene, {connectivity: 'none', maximumIterations: 1}, async run => {
     expect((await run(0)).labels).toEqual([0, 0]);
@@ -322,7 +366,9 @@ it('splits equal labels across nodata and diagonal contacts and keeps seed zero 
   });
   await withGraph(device, scene, {maximumConnectivityIterations: 1}, async run => {
     const result = await run(1);
-    expect(result.labels).toEqual(splitFourConnectedLabels(result.labels, scene.width, scene.height));
+    expect(result.labels).toEqual(
+      splitFourConnectedLabels(result.labels, scene.width, scene.height)
+    );
     expect(result.labels.slice(4, 10)).toEqual([4, 0, MISSING, MISSING, 8, 4]);
     expect(result.labels[19]).toBe(4);
     expect(result.validity).toEqual(ISLAND_VALIDITY);
@@ -337,7 +383,9 @@ it('splits equal labels across nodata and diagonal contacts and keeps seed zero 
   await withGraph(device, scene, {maximumConnectivityIterations: 2}, async run => {
     const result = await run(1);
     expect(result.labels).toEqual(ISLAND_LABELS);
-    expect(result.labels).toEqual(splitFourConnectedLabels(result.labels, scene.width, scene.height));
+    expect(result.labels).toEqual(
+      splitFourConnectedLabels(result.labels, scene.width, scene.height)
+    );
     expect(result.status.iterationCount).toBe(4);
     expect(result.status.converged).toBe(0);
     expect(result.status.iterationLimitReached).toBe(1);
@@ -348,13 +396,22 @@ it('publishes the join completed before the one-round connectivity budget expire
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const scene: SuperpixelScene = {
-    width: 2, height: 1, seedSpacing: 2, bands: [{values: new Float32Array(2)}]
+    width: 2,
+    height: 1,
+    seedSpacing: 2,
+    bands: [{values: new Float32Array(2)}]
   };
   await withGraph(device, scene, {maximumConnectivityIterations: 1}, async run => {
     expect(await run(1)).toEqual({
       labels: [0, 0],
       validity: [1, 1],
-      status: {iterationCount: 3, converged: 0, iterationLimitReached: 1, complete: 0, approximation: 1}
+      status: {
+        iterationCount: 3,
+        converged: 0,
+        iterationLimitReached: 1,
+        complete: 0,
+        approximation: 1
+      }
     });
   });
 });

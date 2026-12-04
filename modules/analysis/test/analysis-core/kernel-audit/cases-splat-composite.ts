@@ -286,9 +286,10 @@ export const SPLAT_COMPOSITE_CASES: KernelAuditCase[] = [
   {
     exportName: 'GPUSplatTrainingProjection',
     name: 'splat count one above 256',
-    build: context => buildTrainingProjection(context, {
-      splatCount: GPU_SPLAT_TRAINING_PROJECTION_MAXIMUM_SPLATS + 1
-    })
+    build: context =>
+      buildTrainingProjection(context, {
+        splatCount: GPU_SPLAT_TRAINING_PROJECTION_MAXIMUM_SPLATS + 1
+      })
   },
   {
     exportName: 'GPUSplatTrainingProjection',
@@ -308,9 +309,10 @@ export const SPLAT_COMPOSITE_CASES: KernelAuditCase[] = [
   {
     exportName: 'GPUSplatTrainingProjectionAdjoint',
     name: 'splat count one above 256',
-    build: context => buildTrainingProjectionAdjoint(context, {
-      splatCount: GPU_SPLAT_TRAINING_PROJECTION_MAXIMUM_SPLATS + 1
-    })
+    build: context =>
+      buildTrainingProjectionAdjoint(context, {
+        splatCount: GPU_SPLAT_TRAINING_PROJECTION_MAXIMUM_SPLATS + 1
+      })
   },
   {
     exportName: 'GPUSplatTrainingProjectionAdjoint',

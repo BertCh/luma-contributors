@@ -30,8 +30,9 @@ export function makeArrowTimeSpansFixture(): arrow.Table {
   const yearMonth = new arrow.IntervalYearMonth();
   const dayTime = new arrow.IntervalDayTime();
   const schema = new arrow.Schema([
-    ...DURATIONS.map(([name, type]) =>
-      new arrow.Field(name, type, true, new Map([['description', 'elapsed duration']]))
+    ...DURATIONS.map(
+      ([name, type]) =>
+        new arrow.Field(name, type, true, new Map([['description', 'elapsed duration']]))
     ),
     new arrow.Field('calendar', yearMonth, true),
     new arrow.Field('dayTime', dayTime, true)
@@ -81,7 +82,10 @@ export function makeArrowTimeSpansFixture(): arrow.Table {
             )
           })
         ),
-        arrow.makeData({type: yearMonth, data: Int32Array.of(81, 82, 25, 0, -2147483648, 2147483647)}),
+        arrow.makeData({
+          type: yearMonth,
+          data: Int32Array.of(81, 82, 25, 0, -2147483648, 2147483647)
+        }),
         arrow.makeData({
           type: dayTime,
           data: Int32Array.of(4, 5, 6, 7, -8, 9, 0, 0, 19, -45, 2147483647, -16777217),
@@ -99,7 +103,10 @@ export function readArrowTimeSpanRows(batch: arrow.RecordBatch, name: string) {
   return Array.from({length: vector.length}, (_, rowIndex) => {
     const value: bigint | Int32Array | null = vector.get(rowIndex);
     if (value === null || typeof value === 'bigint') return value;
-    if (arrow.DataType.isInterval(vector.type) && vector.type.unit === arrow.IntervalUnit.YEAR_MONTH) {
+    if (
+      arrow.DataType.isInterval(vector.type) &&
+      vector.type.unit === arrow.IntervalUnit.YEAR_MONTH
+    ) {
       const [years, months] = value;
       return years * 12 + months;
     }

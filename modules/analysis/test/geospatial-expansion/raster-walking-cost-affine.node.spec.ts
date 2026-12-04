@@ -120,22 +120,22 @@ it.each([
   expect(new Uint32Array(destination.buffer)).toEqual(before);
 });
 
-it.each(['geographic', 'web-mercator'] as const)(
-  'requires an axis-aligned grid in %s mode even for perpendicular axes',
-  cellSizeMode => {
-    const props = createWalkingAffineProps(ROTATED_WALKING_GRID, cellSizeMode);
-    const input = createWalkingAffineInput(createWalkingAffineProps(ROTATED_WALKING_GRID));
-    const gpuMessage = `walking ${cellSizeMode} cell sizes need an axis-aligned grid`;
-    expect(() => createWalkingContributor(props)).toThrow(gpuMessage);
-    expect(() => new GPURasterWalkingCostOperation(props)).toThrow(gpuMessage);
-    expect(() => new CPURasterWalkingCostOperation(props)).toThrow(
-      'walking cellSizeMode requires an axis-aligned grid'
-    );
-    expect(() => computeRasterWalkingCostOnCPU(input, props)).toThrow(
-      'computeRasterWalkingCostOnCPU cellSizeMode requires an axis-aligned grid'
-    );
-  }
-);
+it.each([
+  'geographic',
+  'web-mercator'
+] as const)('requires an axis-aligned grid in %s mode even for perpendicular axes', cellSizeMode => {
+  const props = createWalkingAffineProps(ROTATED_WALKING_GRID, cellSizeMode);
+  const input = createWalkingAffineInput(createWalkingAffineProps(ROTATED_WALKING_GRID));
+  const gpuMessage = `walking ${cellSizeMode} cell sizes need an axis-aligned grid`;
+  expect(() => createWalkingContributor(props)).toThrow(gpuMessage);
+  expect(() => new GPURasterWalkingCostOperation(props)).toThrow(gpuMessage);
+  expect(() => new CPURasterWalkingCostOperation(props)).toThrow(
+    'walking cellSizeMode requires an axis-aligned grid'
+  );
+  expect(() => computeRasterWalkingCostOnCPU(input, props)).toThrow(
+    'computeRasterWalkingCostOnCPU cellSizeMode requires an axis-aligned grid'
+  );
+});
 
 it('reports an unsupported cellSizeMode at GPU operation construction', () => {
   const props = {
@@ -198,28 +198,30 @@ it.each(WALKING_AFFINE_CASES)('accepts $name and matches explicit CPU step lengt
   expect(result.invalidCount).toEqual(Uint32Array.of(0));
 });
 
-it.each([false, true])(
-  'declares walking kernels on a seven-binding device (report invalid: %s)',
-  reportInvalid => {
-    const device = createNullWebGPUDevice();
-    Object.defineProperty(device.limits, 'maxStorageBuffersPerShaderStage', {value: 7});
-    const graph = new GPUCommandGraph(device);
-    try {
-      const props = createWalkingAffineProps({...ORDINARY_WALKING_GRID, width: 2, height: 1});
-      if (!reportInvalid) delete props.output.status.invalidCount;
-      const contributor = createWalkingContributor(props, graph);
-      const nodes = contributor.getCommandNodes(graph);
-      expect(nodes).toHaveLength(contributor.estimatedCommandNodeCount);
-      const sources = getParsedKernelSources(nodes);
-      expect(getStorageBindingCount(sources.get('walking-prepare')!)).toBe(7);
-      expect(getStorageBindingCount(sources.get('walking-check-parameters')!)).toBe(
-        reportInvalid ? 3 : 2
-      );
-    } finally {
-      device.destroy();
+it.each([
+  false,
+  true
+])('declares walking kernels on a seven-binding device (report invalid: %s)', reportInvalid => {
+  const device = createNullWebGPUDevice();
+  Object.defineProperty(device.limits, 'maxStorageBuffersPerShaderStage', {value: 7});
+  const graph = new GPUCommandGraph(device);
+  try {
+    const props = createWalkingAffineProps({...ORDINARY_WALKING_GRID, width: 2, height: 1});
+    if (!reportInvalid) delete props.output.status.invalidCount;
+    const contributor = createWalkingContributor(props, graph);
+    const nodes = contributor.getCommandNodes(graph);
+    expect(nodes).toHaveLength(contributor.estimatedCommandNodeCount);
+    const sources = getParsedKernelSources(nodes);
+    for (const {source} of sources.getConfigurations('walking-prepare')) {
+      expect(getStorageBindingCount(source)).toBe(7);
     }
+    for (const {source} of sources.getConfigurations('walking-check-parameters')) {
+      expect(getStorageBindingCount(source)).toBe(reportInvalid ? 3 : 2);
+    }
+  } finally {
+    device.destroy();
   }
-);
+});
 
 it.each(WALKING_AFFINE_REPLAY_CASES)('reports and recovers from %s on the CPU', scene => {
   const {props, input, frames} = createWalkingAffineReplay(scene);

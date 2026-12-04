@@ -168,7 +168,13 @@ export async function publishVerifiedShowcaseDataset({
   return verification;
 }
 
-async function installVerifiedShowcaseDataset({cacheRoot, datasetId, directory, staged, verification}) {
+async function installVerifiedShowcaseDataset({
+  cacheRoot,
+  datasetId,
+  directory,
+  staged,
+  verification
+}) {
   const backup = await mkdtemp(join(cacheRoot, 'showcase', `.${datasetId}-previous-`));
   const previous = join(backup, datasetId);
   const backedUp = await rename(directory, previous).then(
@@ -214,7 +220,11 @@ async function seedPublishedBixiFlows(cacheRoot, directory, published, expectedF
     const verification = await checkFiles(cacheRoot, staged, expectedFiles);
     if (!verification || verification.differences.length) return false;
     await installVerifiedShowcaseDataset({
-      cacheRoot, datasetId: BIXI_FLOWS_ID, directory, staged, verification
+      cacheRoot,
+      datasetId: BIXI_FLOWS_ID,
+      directory,
+      staged,
+      verification
     });
     return true;
   } finally {
@@ -242,12 +252,14 @@ export async function prepareShowcaseBixiFlows({
       ]);
     }
     const cached = await checkFiles(cacheRoot, directory, expectedFiles);
-    const seeded = !cached && await seedPublishedBixiFlows(
-      cacheRoot, directory, publishedDirectory, expectedFiles
-    );
+    const seeded =
+      !cached &&
+      (await seedPublishedBixiFlows(cacheRoot, directory, publishedDirectory, expectedFiles));
     if (!seeded && (!cached || cached.differences.length)) {
       if (!allowProvider) {
-        throw new Error(`${BIXI_FLOWS_ID}: no verified local data. Run yarn fetch-data --refresh bixi-flows.`);
+        throw new Error(
+          `${BIXI_FLOWS_ID}: no verified local data. Run yarn fetch-data --refresh bixi-flows.`
+        );
       }
       await refreshDataset(cacheRoot, BIXI_FLOWS_ID, directory);
     }
@@ -324,16 +336,10 @@ async function main() {
   for (const datasetId of datasets) {
     const directory = join(showcaseDirectory, datasetId);
     try {
-      const verification = await withShowcaseDatasetLock(
-        showcaseDirectory,
-        datasetId,
-        async () => {
-          const rebuilt = refresh
-            ? await refreshDataset(cacheRoot, datasetId, directory)
-            : undefined;
-          return update ? await updateFixture(cacheRoot, datasetId, directory) : rebuilt;
-        }
-      );
+      const verification = await withShowcaseDatasetLock(showcaseDirectory, datasetId, async () => {
+        const rebuilt = refresh ? await refreshDataset(cacheRoot, datasetId, directory) : undefined;
+        return update ? await updateFixture(cacheRoot, datasetId, directory) : rebuilt;
+      });
       console.log(
         `${datasetId}: ${update ? 'updated' : 'verified'} ${Object.keys(LOCK[datasetId]).length} files`
       );

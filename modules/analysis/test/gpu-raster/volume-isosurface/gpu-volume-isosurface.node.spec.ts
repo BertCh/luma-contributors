@@ -20,6 +20,7 @@ import {
   GPU_VOLUME_ISOSURFACE_MAXIMUM_SAMPLES
 } from '../../../src/raster-analysis/volume-isosurface/volume-isosurface-parameters';
 import {auditWGSLModule} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
+import {installInterpreterFixes} from '../../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
 import {
   createNullWebGPUDevice,
   getParsedKernelSources
@@ -457,10 +458,18 @@ it('rounds the executed WGSL edge quotient using its exact remainder', () => {
   `;
   // Adapt hexadecimal floats, unsigned shifts and missing builtins in the Node WGSL interpreter.
   const executable = source
+    // Dereference initializers alias storage in wgsl_reflect. Force a value read so the
+    // carry/borrow comparison still sees the previous limb after updating the accumulator.
+    .replace('let previous = (*accumulator)[word];', 'let previous = (*accumulator)[word] + 0u;')
     .replace(/\bfrexp\(/g, 'testFrexp(')
     .replace(/\bldexp\(/g, 'testLdexp(')
     .replace(/\bextractBits\((lowerWord|aligned),/g, 'testExtractBits($1,')
     .replace(/\b(\w+) >> 16u/g, '(($1 >> 16u) & 0xffffu)')
+    // The interpreter also sign-extends vector right shifts. Keep only the shifted spill bits.
+    .replace(
+      'vec4u(0u, magnitude) >> vec4u(32u - bit)',
+      '(vec4u(0u, magnitude) >> vec4u(32u - bit)) & vec4u((1u << bit) - 1u)'
+    )
     .replace(/0x([0-9a-f]+)(?:\.([0-9a-f]+))?p(-?\d+)f/g, (_, whole, fraction = '', exponent) => {
       const magnitude =
         Number.parseInt(whole + fraction, 16) * 2 ** (exponent - 4 * fraction.length);
@@ -485,13 +494,20 @@ it('rounds the executed WGSL edge quotient using its exact remainder', () => {
   );
   const unit = 2 ** -23;
   const cases = [
-    {inputs: [3, 1, -(2 ** -60), 0.1, 0], expected: 3},
-    {inputs: [1, unit, -1, 1, 0], expected: 1},
-    {inputs: [1 + unit, unit, -1, 1, 0], expected: 1 + 2 * unit},
-    {inputs: [-(1 + unit), unit, 1, -1, 0], expected: -1}
+    {inputs: [3, 1, -(2 ** -60), 0.1, 0], expectedWord: 0x40400000},
+    {inputs: [1, unit, -1, 1, 0], expectedWord: 0x3f800000},
+    {inputs: [1 + unit, unit, -1, 1, 0], expectedWord: 0x3f800002},
+    {inputs: [-(1 + unit), unit, 1, -1, 0], expectedWord: 0xbf800000},
+    // The rounded numerator and span seed 1. The exact crossing is above 1 + unit / 2.
+    {inputs: [1, unit, -1, 1 - unit / 2, 0], expectedWord: 0x3f800001}
   ];
   const inputs = Float32Array.from(cases.flatMap(test => test.inputs));
   const positions = new Float32Array(cases.length);
-  program.dispatchWorkgroups('main', [positions.length, 1, 1], {0: {0: inputs, 1: positions}});
-  expect([...positions]).toEqual(cases.map(test => test.expected));
+  const restoreInterpreter = installInterpreterFixes();
+  try {
+    program.dispatchWorkgroups('main', [positions.length, 1, 1], {0: {0: inputs, 1: positions}});
+  } finally {
+    restoreInterpreter();
+  }
+  expect([...new Uint32Array(positions.buffer)]).toEqual(cases.map(test => test.expectedWord));
 });

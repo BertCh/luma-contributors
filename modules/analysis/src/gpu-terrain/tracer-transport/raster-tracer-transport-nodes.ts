@@ -26,6 +26,7 @@ import {
 } from '../surface-runoff/terrain-surface-runoff-kernels';
 import type {GPURasterTracerTransportProps} from './gpu-raster-tracer-transport';
 import {
+  getPeriodicTracerGridWGSL,
   getTracerFaceBody,
   getTracerInitializeBody,
   getTracerPlanBody,
@@ -150,9 +151,12 @@ export function getTracerTransportNodes<Parameters>(
   const terms = scratch('stable-durations', cellCount);
   const minimumDuration = scratch('minimum-duration', 1);
   const open = props.boundary === 'open';
+  const periodic = props.boundary === 'periodic';
   const muscl = props.scheme === 'muscl';
   const continuity = props.carrier === 'continuity';
-  const layout = getRunoffGridWGSL(width, height);
+  const layout = periodic
+    ? getPeriodicTracerGridWGSL(width, height)
+    : getRunoffGridWGSL(width, height);
   const geometry = layout + getRunoffGeometryWGSL(props.cellSizeMode ?? 'uniform');
   const settings = read('settings', props.parameters);
 
@@ -180,7 +184,7 @@ export function getTracerTransportNodes<Parameters>(
     ],
     declarations:
       TRACER_NUMERICS_WGSL + TRACER_SCALED_ARITHMETIC_WGSL + geometry + TRACER_CELL_INFO_WGSL,
-    body: getTracerFaceBody(open, continuity)
+    body: getTracerFaceBody(open, continuity, periodic)
   });
   append('measure-safe-duration', {
     invocationCount: cellCount,

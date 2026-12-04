@@ -63,23 +63,35 @@ for (var row = 0u; row < DEMAND_COUNT; row++) {
   if (demand[demandOffset + row] == 0u) { continue; }
   liveRows[liveCount] = row;
   liveCount++;
-  ${hasSeed ? /* wgsl */ `
+  ${
+    hasSeed
+      ? /* wgsl */ `
   if (bestObjective != MISSING) {
     searchResult[searchResultOffset + SEARCH_ASSIGNMENTS + row] =
       unsplitAssignments[unsplitAssignmentsOffset + row];
   }
-  ` : ''}
+  `
+      : ''
+  }
 }
 
 let lowerBound = state[stateOffset + BEST_LOWER_BOUND];
-let preferredMask = ${fixed ? 'state[stateOffset + CURRENT_MASK]' : /* wgsl */ `
+let preferredMask = ${
+    fixed
+      ? 'state[stateOffset + CURRENT_MASK]'
+      : /* wgsl */ `
   select(state[stateOffset + CURRENT_MASK], state[stateOffset + BEST_MASK],
-    state[stateOffset + BEST_OBJECTIVE] != MISSING)`};
+    state[stateOffset + BEST_OBJECTIVE] != MISSING)`
+  };
 var mask = preferredMask;
-${fixed ? '' : /* wgsl */ `
+${
+  fixed
+    ? ''
+    : /* wgsl */ `
 var nextMask = (1u << SELECT_COUNT) - 1u;
 let maskLimit = 1u << FACILITY_COUNT;
-`}
+`
+}
 var loads: array<u32, FACILITY_COUNT>;
 var remainingFacilities: array<u32, DEMAND_COUNT>;
 var pathFacilities: array<u32, DEMAND_COUNT>;
@@ -105,10 +117,13 @@ while (iterations < MAXIMUM_UNSPLIT_ITERATIONS && !proved) {
       loads[pathFacilities[depth]] -= demand[demandOffset + liveRows[depth]];
       continue;
     }
-    ${fixed ? /* wgsl */ `
+    ${
+      fixed
+        ? /* wgsl */ `
     proved = true;
     break;
-    ` : /* wgsl */ `
+    `
+        : /* wgsl */ `
     if (nextMask == preferredMask) { nextMask = nextFacilityMask(nextMask); }
     if (nextMask >= maskLimit) {
       proved = true;
@@ -118,7 +133,8 @@ while (iterations < MAXIMUM_UNSPLIT_ITERATIONS && !proved) {
     nextMask = nextFacilityMask(nextMask);
     remainingFacilities[0] = mask;
     continue;
-    `}
+    `
+    }
   }
 
   let facility = firstTrailingBit(remaining);

@@ -25,11 +25,7 @@ import {
 
 const STATIONARY_RELATIVE_TOLERANCE = 2e-6;
 
-function expectSteadyStates(
-  actual: ArrayLike<number>,
-  expected: number[],
-  exact: boolean = false
-) {
+function expectSteadyStates(actual: ArrayLike<number>, expected: number[], exact: boolean = false) {
   expect(actual.length).toBe(expected.length);
   for (const [state, probability] of expected.entries()) {
     if (Number.isNaN(probability)) {
@@ -220,7 +216,13 @@ it('rewrites diagnostics on replay with offset destinations and preserves unused
     const ranks = rig.output('uint32', firstPanel.values.length);
     rig.graph.add(
       new GPURankMarkov({
-        values: importGraphBuffer(rig.graph, 'replay-values', valuesBuffer, 'float32', ranks.length),
+        values: importGraphBuffer(
+          rig.graph,
+          'replay-values',
+          valuesBuffer,
+          'float32',
+          ranks.length
+        ),
         periodCount: firstPanel.periodCount,
         output: {ranks, counts, steadyStates, stateSparsity, status: {converged}}
       })

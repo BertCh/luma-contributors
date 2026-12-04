@@ -1,0 +1,229 @@
+/* SPDX-License-Identifier: MIT */
+/* SPDX-FileCopyrightText: Copyright (c) vis.gl contributors */
+
+:root {
+  background: #f6f4ed;
+  color: #252820;
+  font-family: 'Avenir Next', system-ui, sans-serif;
+  line-height: 1.5;
+  --rule: #d9d4c6;
+  --muted: #565b50;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  margin: 0 auto;
+  max-width: 74rem;
+  padding: clamp(1rem, 4vw, 3rem);
+}
+
+h1,
+h2,
+h3,
+p,
+figure,
+dl {
+  margin: 0;
+}
+
+h1 {
+  font: 500 clamp(2.4rem, 6vw, 4.7rem) / 1.03 Georgia, serif;
+  letter-spacing: -0.04em;
+}
+
+h2 {
+  font-size: 1.25rem;
+}
+
+h3 {
+  font-size: 1.05rem;
+}
+
+.page-header p {
+  color: var(--muted);
+  margin-top: 0.8rem;
+  max-width: 56ch;
+}
+
+.scenario,
+.receivers {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.scenario {
+  margin: 2rem 0;
+}
+
+.plan-labels {
+  color: var(--muted);
+  display: flex;
+  font-size: 0.85rem;
+  justify-content: space-between;
+  margin-bottom: 0.4rem;
+}
+
+.courtyard-plan {
+  aspect-ratio: 8 / 6;
+  background-color: #f4dfa0;
+  border: 1px solid #8c7641;
+  border-block: 3px solid #747650;
+  border-right: 3px solid #303b38;
+  position: relative;
+}
+
+.courtyard-plan::before {
+  background: repeating-linear-gradient(135deg, #c6d1d1 0 7px, #bac8c8 7px 9px);
+  content: '';
+  height: 100%;
+  inset: 0 auto 0 0;
+  position: absolute;
+  width: var(--shadow-width, 0%);
+}
+
+.courtyard-plan::after {
+  background: #303b38;
+  content: '';
+  inset: 0 auto 0 0;
+  position: absolute;
+  width: 0.35rem;
+}
+
+.marker {
+  display: grid;
+  font-size: 0.85rem;
+  font-weight: 700;
+  justify-items: center;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -0.4rem);
+}
+
+.marker::before {
+  background: currentColor;
+  border: 2px solid #fffdf6;
+  border-radius: 50%;
+  content: '';
+  height: 0.8rem;
+  width: 0.8rem;
+}
+
+.shaded {
+  --receiver-color: #244851;
+}
+
+.sunlit {
+  --receiver-color: #773a14;
+}
+
+.marker,
+.receiver-temperature {
+  color: var(--receiver-color);
+}
+
+figcaption,
+.panel-note,
+.visibility,
+.compute-status,
+footer {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+figcaption {
+  margin-top: 0.5rem;
+}
+
+.weather,
+.receiver {
+  background: #fffdf6;
+  border: 1px solid var(--rule);
+  padding: clamp(0.7rem, 2.5vw, 1.25rem);
+}
+
+.weather {
+  align-self: start;
+}
+
+.weather dl {
+  display: grid;
+  gap: 0.55rem 0.6rem;
+  grid-template-columns: minmax(0, 1fr) auto;
+  margin-top: 0.9rem;
+}
+
+.weather dd {
+  font-variant-numeric: tabular-nums;
+  margin: 0;
+  text-align: right;
+}
+
+.panel-note {
+  margin-top: 0.45rem;
+  max-width: 77ch;
+}
+
+.compute-status {
+  margin: 0.6rem 0 0.8rem;
+}
+
+.receiver {
+  border-top: 3px solid var(--receiver-color);
+}
+
+.receiver-temperature {
+  font-size: clamp(1.55rem, 3.5vw, 2.7rem);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  margin: 0.5rem 0 1rem;
+}
+
+table {
+  border-collapse: collapse;
+  font-size: clamp(0.72rem, 2.6vw, 0.92rem);
+  font-variant-numeric: tabular-nums;
+  width: 100%;
+}
+
+caption {
+  font-weight: 700;
+  margin-bottom: 0.3rem;
+  text-align: left;
+}
+
+th,
+td {
+  border-bottom: 1px solid var(--rule);
+  padding: 0.35rem 0.1rem;
+  text-align: right;
+  vertical-align: top;
+}
+
+th:first-child {
+  text-align: left;
+}
+
+.surface-temperature {
+  color: var(--muted);
+  display: block;
+  font-size: 0.9em;
+}
+
+footer {
+  margin-top: 1.4rem;
+}
+
+@media (max-width: 47rem) {
+  .scenario,
+  .receivers {
+    grid-template-columns: 1fr;
+  }
+}

@@ -87,6 +87,103 @@ graph.add(new GPUNetworkNeighborhood({topology, startNodes, hops, output: {hopDi
     maturity: 'experimental'
   },
   {
+    id: 'river-reaches',
+    symbol: 'GPURiverReaches',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'River reaches to CSR',
+    summary:
+      'Converts live terrain reaches to a directed network with their original cell IDs, reach IDs and lengths.',
+    explanation:
+      'Join reaches by raster endpoint identity before a downstream search. Optional stream order, slope and contributing area follow the retained edges. Pass the CSR completeness status to reachability.',
+    interpretation: {
+      summary:
+        'Bright links show the retained CSR edges. Hover a compact node for its raster cell ID and outgoing reach.',
+      cautions: [
+        {
+          text: 'Node clipping keeps the lowest cell IDs. Edge clipping keeps the resulting CSR prefix. Check completeness before using paths.'
+        },
+        {
+          text: 'The raster allows 1–4,294,967,294 cells. Input reaches and output edges each allow 0–1,073,741,824 slots. Output nodes allow 0–4,294,967,293 slots.'
+        },
+        {
+          text: 'Device buffer and binding limits lower those capacities. Private bindings use two uint32 words per input reach or node capacity plus two uint32 offsets. The command-node allowance is 232.'
+        }
+      ]
+    },
+    dataTypes: {input: ['network', 'table'], output: ['network', 'table']},
+    useCases: ['transform', 'route'],
+    domains: ['hydrology'],
+    params: [
+      {
+        name: 'cellCount',
+        type: 'number',
+        required: true,
+        description: 'Width times height of the source raster.'
+      },
+      {
+        name: 'reaches',
+        type: 'GPURiverReachesInput',
+        required: true,
+        description: 'Terrain reach endpoints, lengths, live count and loss status.'
+      },
+      {
+        name: 'attributes',
+        type: 'GPURiverReachesAttributes',
+        description: 'Optional order, slope and area by reach row, source cell or target cell.'
+      },
+      {
+        name: 'output',
+        type: 'GPURiverReachesOutput',
+        required: true,
+        description: 'Caller-owned CSR, original IDs, optional attributes and status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'topology',
+        type: "Pick<GPUNetworkTopology, 'offsets' | 'neighbors' | 'weights'>",
+        description: 'Downstream CSR. Edge weights retain the terrain length units.'
+      },
+      {
+        name: 'nodes',
+        type: "GPURiverReachesOutput['nodes']",
+        description: 'Ascending original raster cell IDs, plus node counts and overflow.'
+      },
+      {
+        name: 'reachIds',
+        type: "GraphDataView<'uint32'>",
+        description: 'Original zero-based reach row for each live edge.'
+      },
+      {
+        name: 'attributes',
+        type: "GPURiverReachesOutput['attributes']",
+        description: 'Requested attributes copied to their live CSR slots.'
+      },
+      {
+        name: 'status',
+        type: 'GPURiverReachesStatus',
+        description: 'Live edge count, required count, completeness and loss diagnostics.'
+      }
+    ],
+    example: `import {GPUNetworkReachability, GPURiverReaches} from '@luma-contributors/analysis/gpu-network';
+
+// Use the same graph as the terrain reach producer.
+graph.add(new GPURiverReaches({cellCount, reaches, attributes, output}));
+graph.add(new GPUNetworkReachability({
+  topology: {...output.topology, status: {complete: output.status.complete}},
+  startNodes,
+  output: {costs, status: {inputIncomplete}}
+}));`,
+    preview: {
+      kind: 'network',
+      caption: 'Two tributaries join at one raster cell, then flow to the outlet.'
+    },
+    related: ['terrain-stream-network', 'drainage-network-recipe', 'network-reachability'],
+    reference: 'api/gpu-network/operators',
+    maturity: 'experimental'
+  },
+  {
     id: 'network-reachability',
     symbol: 'GPUNetworkReachability',
     kind: 'class',
@@ -167,6 +264,11 @@ graph.add(new GPUNetworkNeighborhood({topology, startNodes, hops, output: {hopDi
         name: 'bandCounts',
         type: "GraphDataView<'uint32'>",
         description: 'Nodes per band (optional).'
+      },
+      {
+        name: 'status.inputIncomplete',
+        type: "GraphDataView<'uint32'>",
+        description: 'Required with a topology certificate. One when that certificate is zero.'
       },
       {
         name: 'status.converged',
@@ -277,6 +379,11 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
         name: 'facilityCostSums',
         type: "GraphDataView<'float32'>",
         description: 'Summed cost per facility (optional).'
+      },
+      {
+        name: 'status.inputIncomplete',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional flag. The topologyComplete property exposes the input certificate.'
       },
       {
         name: 'status.converged',
@@ -626,6 +733,105 @@ graph.add(new GPUNetworkCostMatrix({
     maturity: 'stable'
   },
   {
+    id: 'network-stop-tour',
+    symbol: 'GPUNetworkStopTour',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Fixed-end stop ordering',
+    summary: 'Orders stops on a directed cost matrix with the first and last stops held fixed.',
+    explanation:
+      'Use a compact square matrix with matching stop axes. Exact subset search supports 2–12 GPU stops. Explicit 2-opt supports 2–128 stops and 0–16 passes, with a default of eight.',
+    interpretation: {
+      summary: 'Reconstruct a selected leg with addNetworkStopTourLegPathRecipe.',
+      cautions: [
+        {
+          text: '2-opt rescans each directed reversal and can stop at a local optimum. Both modes are subject to device storage limits.'
+        },
+        {
+          text: 'The matrix supplies direction and optional search evidence. Supplied matrix convergence and source completeness must be one, and a supplied matrix iteration-limit flag must be zero.'
+        },
+        {
+          text: 'For host-resident costs, use computeNetworkStopTourOnCPU, which caps exact mode at 16 stops and 2-opt at 65,535 stops and 4,294,967,295 passes.'
+        }
+      ]
+    },
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['route'],
+    domains: ['transport'],
+    params: [
+      {
+        name: 'matrix',
+        type: 'GPUNetworkCostMatrixResult',
+        required: true,
+        description: 'One start per row, matching start and target axes, no startRows map.'
+      },
+      {
+        name: 'stopIds',
+        type: 'GraphDataView<"uint32">',
+        description: 'Optional application IDs, one per matrix row. Defaults to CSR node rows.'
+      },
+      {
+        name: 'method',
+        type: 'GPUNetworkStopTourMethod',
+        default: "'exact'",
+        description: 'Exact subset search or bounded directed 2-opt.'
+      },
+      {
+        name: 'initialOrder',
+        type: 'GraphDataView<"uint32">',
+        description: '2-opt only. Fixed-end permutation of stop rows, defaulting to matrix order.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '8 in 2-opt',
+        description: '2-opt only. Zero to 16 reversal passes, counting a final unsuccessful pass.'
+      },
+      {
+        name: 'output',
+        type: 'GPUNetworkStopTourOutput',
+        required: true,
+        description: 'Separate views for order, cost, validity and five status words.'
+      }
+    ],
+    outputs: [
+      {name: 'stopRows', type: "GraphDataView<'uint32'>", description: 'Ordered matrix rows.'},
+      {name: 'stopNodes', type: "GraphDataView<'uint32'>", description: 'Ordered CSR node rows.'},
+      {
+        name: 'sourceStopIds',
+        type: "GraphDataView<'uint32'>",
+        description: 'Ordered caller IDs or CSR node rows.'
+      },
+      {
+        name: 'cost',
+        type: "GraphDataView<'float32'>",
+        description: 'Total directed cost rounded once to float32.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for a feasible tour. An absent tour fills order columns with 0xffffffff.'
+      },
+      {
+        name: 'status',
+        type: 'GPUNetworkStopTourStatus',
+        description: 'Completeness, convergence, iterations, budget exhaustion and approximation.'
+      }
+    ],
+    example: `import {GPUNetworkStopTour} from '@luma-contributors/analysis/gpu-network';
+
+// matrix was added to graph with the same ordered stop nodes on both axes.
+graph.add(new GPUNetworkStopTour({matrix: matrix.result, output: tourOutput}));`,
+    preview: {
+      kind: 'network',
+      caption: 'Five stops with asymmetric costs. Probe a stop to see its next directed leg.',
+      seed: 4361
+    },
+    related: ['network-cost-matrix', 'network-reachability', 'network-point-routing'],
+    reference: 'api/gpu-network/operators',
+    maturity: 'experimental'
+  },
+  {
     id: 'network-cost-table',
     symbol: 'GPUNetworkCostTable',
     kind: 'class',
@@ -787,6 +993,147 @@ graph.add(new GPUNetworkCostWeights({
     lensScenario: 'gpu-network.network-cost-weights',
     reference: 'api/gpu-network/operators',
     maturity: 'stable'
+  },
+  {
+    id: 'terrain-edge-costs',
+    symbol: 'GPUTerrainEdgeCosts',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Terrain edge costs',
+    summary:
+      'Drapes lines, rings and network edges on a height raster and measures two-way walking times.',
+    explanation:
+      'Use an axis-aligned band of calibrated metre heights in the same planar metre frame as the lines. Choose one closure mode per call. Pair `edgeParts` with `output.weights` to publish walking costs in directed CSR order.',
+    interpretation: {
+      summary: 'Read the densified profile and use `lineValidity` to identify resolved geometry.',
+      cautions: [
+        {
+          text: 'Float32 spacing, the cap of 1,024 pieces per segment by default and separate device-bounded output buffers limit resolution.'
+        },
+        {
+          text: 'Missing samples and truncated parts leave summaries unresolved. Extreme walking times can block either direction independently.'
+        }
+      ]
+    },
+    dataTypes: {input: ['lines', 'terrain'], output: ['lines', 'table']},
+    useCases: ['measure', 'route'],
+    domains: ['transport'],
+    params: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x2'>",
+        required: true,
+        description: 'Packed planar metre XY relative to the sampling origin.'
+      },
+      {
+        name: 'lineOffsets',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Packed part offsets from zero through the input vertex count.'
+      },
+      {
+        name: 'edgeParts',
+        type: "GraphDataView<'uint32x2'>",
+        description: 'Optional CSR rows of [part, direction], paired with output.weights.'
+      },
+      {
+        name: 'sourceFeatureRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional feature row per part, shared by rings of a polygon.'
+      },
+      {
+        name: 'grid',
+        type: 'GPURasterMetadata',
+        required: true,
+        description: 'Axis-aligned grid with declared horizontal metre units if it has a CRS.'
+      },
+      {
+        name: 'elevation',
+        type: 'GPURasterBand',
+        required: true,
+        description: 'Raster band with calibrated heights in metres and optional validity.'
+      },
+      {
+        name: 'closedLines',
+        type: 'boolean',
+        default: 'false',
+        description: 'Close every part implicitly to measure polygon ring boundaries.'
+      },
+      {
+        name: 'segmentizeParameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Packed maximumSegmentLength in metres.'
+      }
+    ],
+    moreRequired: ['samplingParameters', 'output'],
+    outputs: [
+      {
+        name: 'positions, lineOffsets',
+        type: "GPUTerrainEdgeCostsOutput['positions' | 'lineOffsets']",
+        description: 'Densified XY below status.vertexCount and clamped part offsets.'
+      },
+      {
+        name: 'elevations, validity',
+        type: "GPUTerrainEdgeCostsOutput['elevations' | 'validity']",
+        description: 'Calibrated heights in metres and a mask of finite samples. Gaps are NaN.'
+      },
+      {
+        name: 'segmentGrades',
+        type: "GraphDataView<'float32'>",
+        description: 'Signed grade of the outgoing sampled leg, or NaN when unresolved.'
+      },
+      {
+        name: 'sourceEdgeRows, sourcePartRows, sourceFeatureRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Source vertex per sample, and original part and feature rows per summary.'
+      },
+      {
+        name: 'horizontalLength, length3D',
+        type: "GraphDataView<'float32'>",
+        description: 'Planar leg and 3D chord sums in metres per part, or NaN when unresolved.'
+      },
+      {
+        name: 'ascent, descent, grade, lineValidity',
+        type: "GPUTerrainEdgeCostsOutput['ascent' | 'descent' | 'grade' | 'lineValidity']",
+        description: 'Metres gained and lost, net rise over run and a mask of resolved geometry.'
+      },
+      {
+        name: 'forwardCosts, reverseCosts, weights',
+        type: "GPUTerrainEdgeCostsOutput['forwardCosts' | 'reverseCosts' | 'weights']",
+        description: 'Two-way Tobler seconds and optional CSR weights. Infinity closes a direction.'
+      },
+      {
+        name: 'status',
+        type: 'GPUTerrainEdgeCostsStatus',
+        description: 'Part and vertex counts, overflow, approximation and completeness.'
+      }
+    ],
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUNetworkTopology} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUTerrainEdgeCosts,
+  type GPUTerrainEdgeCostsProps
+} from '@luma-contributors/analysis/gpu-network';
+
+declare const graph: GPUCommandGraph;
+declare const props: GPUTerrainEdgeCostsProps;
+declare const csr: Omit<GPUNetworkTopology, 'weights'>;
+
+// Supply directed polylines in the same order as the CSR edge slots.
+graph.add(new GPUTerrainEdgeCosts(props));
+const weightedTopology: GPUNetworkTopology = {
+  ...csr,
+  weights: props.output.forwardCosts
+};
+// Carry props.output.status.complete into the downstream routing certificate.`,
+    preview: {
+      kind: 'terrain',
+      caption: 'Drag a line endpoint to compare walking times on an original synthetic ramp.'
+    },
+    related: ['line-segmentize', 'raster-sampling', 'network-cost-matrix'],
+    reference: 'api/gpu-network/operators',
+    maturity: 'experimental'
   },
   {
     id: 'network-accessibility',
@@ -2276,6 +2623,123 @@ const recipe = addNetworkDisruptionRecipe(graph, {
     maturity: 'stable'
   },
   {
+    id: 'link-closure-criticality',
+    symbol: 'GPULinkClosureCriticality',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Link closure criticality',
+    summary:
+      'Measures lost reachable demand, finite cost change and new OD disconnections after a link closure.',
+    explanation:
+      'Screen 1–128 independent directed CSR-slot closures against a certified OD baseline under the 32,768-command and device storage limits. Edge, expanded routing and OD rows each cap at 1,048,576, with up to 1,024 rounds of 64 local iterations and caps of 2^80 for passable costs and 2^100 for finite OD costs and demand. Search exhaustion leaves provisional route labels and withholds aggregate certification.',
+    dataTypes: {input: ['network', 'table'], output: ['table']},
+    useCases: ['route', 'detect-change'],
+    domains: ['transport'],
+    params: [
+      {
+        name: 'topology',
+        type: 'GPULinkClosureCriticalityProps["topology"]',
+        required: true,
+        description: 'Exact directed CSR. Parallel links occupy separate edge slots.'
+      },
+      {
+        name: 'demand',
+        type: 'Buffer',
+        required: true,
+        description: 'Nonnegative origin-major float32 demand, one word per OD pair.'
+      },
+      {
+        name: 'baseline',
+        type: 'GPULinkClosureCriticalityProps["baseline"]',
+        required: true,
+        description: 'Unbounded same-device float32 OD matrix and its completeness certificate.'
+      },
+      {
+        name: 'candidates',
+        type: 'readonly GPULinkClosureCandidate[]',
+        required: true,
+        description: 'One uint32 edge slot, full OD matrix and metric/status buffers per case.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '64',
+        description: 'Routing round budget, from 1 to 1,024 per case.'
+      },
+      {
+        name: 'localIterations',
+        type: 'number',
+        default: '16',
+        description: 'Local iterations per round, from 1 to 64.'
+      },
+      {
+        name: 'fold',
+        type: 'GPUScenarioEnsembleFold',
+        required: true,
+        description: 'Settings and scratch for one-cell finite-cost delta summaries.'
+      },
+      {
+        name: 'summary',
+        type: 'GPUScenarioEnsembleSummary',
+        required: true,
+        description: 'Caller-owned ensemble destinations for certified finite-cost deltas.'
+      }
+    ],
+    moreRequired: ['device', 'seed', 'originCount', 'targetCount', 'origins', 'destinations'],
+    outputs: [
+      {
+        name: 'candidates[].output.costs',
+        type: 'Buffer',
+        description: 'Origin-major float32 route labels. Provisional on routing exhaustion.'
+      },
+      {
+        name: 'candidates[].output.reachableDemandDelta',
+        type: 'Buffer',
+        description: 'Scenario minus baseline reachable demand. Losses are negative.'
+      },
+      {
+        name: 'candidates[].output.finiteCostDelta',
+        type: 'Buffer',
+        description: 'Unweighted sum of cost changes for pairs finite in both matrices.'
+      },
+      {
+        name: 'candidates[].output.newlyDisconnectedPairs',
+        type: 'Buffer',
+        description: 'Count of newly unreachable OD pairs, including zero-demand pairs.'
+      },
+      {
+        name: 'candidates[].output.status',
+        type: 'GPULinkClosureCriticalityStatus',
+        description: 'Check complete before reading the deltas or disconnected-pair count.'
+      },
+      {
+        name: 'summary',
+        type: 'GPUScenarioEnsembleSummary',
+        description: 'Fold of certified finite-cost deltas only.'
+      }
+    ],
+    example: `import {
+  GPULinkClosureCriticality,
+  type GPULinkClosureCriticalityProps
+} from '@luma-contributors/analysis/gpu-network';
+
+function submitClosures(props: GPULinkClosureCriticalityProps) {
+  // Supply an unbounded, complete baseline for the same CSR and OD order.
+  const closures = new GPULinkClosureCriticality(props);
+  closures.submit();
+  // Check each candidate's output.status.complete before reading its aggregates.
+  return closures;
+}`,
+    preview: {
+      kind: 'network',
+      caption: 'Close a link in a synthetic network and compare OD costs.',
+      seed: 4351
+    },
+    related: ['network-disruption', 'network-cost-matrix', 'scenario-ensemble'],
+    reference: 'api/gpu-network/operators',
+    maturity: 'experimental'
+  },
+  {
     id: 'drive-time-catchment',
     symbol: 'addDriveTimeCatchmentRecipe',
     kind: 'recipe',
@@ -2950,7 +3414,8 @@ graph.add(new GPUNetworkPointRouting({
     kind: 'class',
     importPath: '@luma-contributors/analysis/gpu-network',
     title: 'Batched delta-stepping routing',
-    summary: 'Finds one-to-all least-cost paths independently for each source in a directed network.',
+    summary:
+      'Finds one-to-all least-cost paths independently for each source in a directed network.',
     explanation:
       'Light edges drain the lowest pending bucket before heavy edges are relaxed. Read the per-source status before using costs or paths.',
     interpretation: {
@@ -3054,6 +3519,138 @@ graph.add(new GPUNetworkDeltaSteppingRouting({
       seed: 4321
     },
     related: ['network-point-routing', 'network-reachability', 'network-traversal-adapter'],
+    reference: 'api/gpu-network/network-movement-coverage',
+    maturity: 'experimental'
+  },
+  {
+    id: 'vehicle-relocation',
+    symbol: 'GPUVehicleRelocation',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Capacity-feasible vehicle relocation',
+    summary:
+      'Finds and applies the best single improving customer move between capacitated vehicle tours.',
+    explanation:
+      'Supply feasible tours from a common depot and a directed cost matrix. The pass scores every inter-vehicle insertion gap, keeps the smallest key on exact ties and applies at most one move.',
+    interpretation: {
+      summary:
+        'Inspect the candidate cost changes and read the winning key to locate the applied move.',
+      cautions: [
+        {
+          text: 'Supports 2–64 matrix rows including the depot, 1–16 vehicles and 4,977 candidate slots at most. Scoring uses eight storage bindings. The maximum record and seed bindings are 212,480 and 924 bytes, and the pass declares up to ten command nodes.'
+        },
+        {
+          text: 'Each nonempty tour includes depot departure and return. Negative and nonfinite legs are impassable. Check the matrix certificates and the result status before using a fleet.'
+        },
+        {
+          text: 'Ranking is exact over the supplied float32 arcs. Rounded costs and deltas can overflow or conceal an improvement in the published total. Use candidate validity and the selected key.'
+        },
+        {
+          text: 'Completion covers one neighborhood from the supplied seed. Fleet initialization, larger moves and whole-fleet optimality are outside the pass.'
+        }
+      ]
+    },
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['route'],
+    domains: ['transport'],
+    params: [
+      {
+        name: 'matrix',
+        type: 'GPUNetworkCostMatrixResult',
+        required: true,
+        description: 'Square directed matrix with matching axes and depot at row zero.'
+      },
+      {
+        name: 'customerRows',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'All non-depot matrix rows in concatenated vehicle order.'
+      },
+      {
+        name: 'routeOffsets',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'One offset per vehicle plus the terminal customer count.'
+      },
+      {
+        name: 'vehicleCapacities',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Capacity for each vehicle, including empty vehicles.'
+      },
+      {
+        name: 'customerDemands',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Demand per customer indexed by matrix row minus one.'
+      },
+      {
+        name: 'output',
+        type: 'GPUVehicleRelocationOutput',
+        required: true,
+        description: 'Packed destinations for the fleet, candidate grid and status.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'customerRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Updated customer rows in vehicle order.'
+      },
+      {
+        name: 'routeOffsets',
+        type: "GraphDataView<'uint32'>",
+        description: 'Updated vehicle intervals in customerRows.'
+      },
+      {
+        name: 'routeLoads',
+        type: "GraphDataView<'uint32'>",
+        description: 'Exact load of each returned tour.'
+      },
+      {
+        name: 'cost',
+        type: "GraphDataView<'float32'>",
+        description: 'Rounded cost of the returned fleet, including depot returns.'
+      },
+      {
+        name: 'selectedMove',
+        type: "GraphDataView<'uint32'>",
+        description: 'Winning candidate key or 0xffffffff when no move was applied.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for a feasible output fleet, including a retained seed.'
+      },
+      {
+        name: 'candidateDelta, candidateValidity',
+        type: "GPUVehicleRelocationOutput['candidateDelta' | 'candidateValidity']",
+        description: 'New minus old cost rounded once and a one-or-zero feasibility mask.'
+      },
+      {
+        name: 'status',
+        type: 'GPUVehicleRelocationStatus',
+        description: 'One-row completion certificate and result code.'
+      }
+    ],
+    example: `import {
+  GPUVehicleRelocation,
+  type GPUNetworkCostMatrix,
+  type GPUVehicleRelocationProps
+} from '@luma-contributors/analysis/gpu-network';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+declare const graph: GPUCommandGraph;
+declare const matrix: GPUNetworkCostMatrix;
+declare const fleet: Omit<GPUVehicleRelocationProps, 'matrix'>;
+graph.add(matrix);
+graph.add(new GPUVehicleRelocation({...fleet, matrix: matrix.result}));`,
+    preview: {
+      kind: 'raster',
+      caption: 'Probe the directed cost change for each stop and insertion gap.',
+      seed: 4321
+    },
+    related: ['network-cost-matrix', 'network-delta-stepping-routing', 'capacitated-p-median'],
     reference: 'api/gpu-network/network-movement-coverage',
     maturity: 'experimental'
   },
@@ -3339,6 +3936,241 @@ graph.add(new GPUNetworkNoding({
     maturity: 'stable'
   },
   {
+    id: 'overture-transportation-extract',
+    symbol: 'prepareOvertureTransportationExtract',
+    kind: 'function',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Overture road graph preparation',
+    summary:
+      'Prepares directed road edges, travel times and turn restrictions from decoded Overture tables.',
+    explanation:
+      'Uses published connector IDs and static access and speed rules from Overture transportation v1.18.0. ' +
+      'Accepts WGS84 XY road inputs, with at most 1,000,000 features per table and 2,000,000 directed edges. ' +
+      'Inspect the diagnostics for unsupported conditions, variable speeds and unresolved turn references.',
+    interpretation: {
+      summary: 'Each directed edge belongs to one road segment and connector interval.',
+      cautions: [
+        {text: 'The baseline omits unresolved rules. Retain completeness with every route.'},
+        {text: 'Plain CSR routing uses edge access and direction. Expand states to enforce turns.'},
+        {
+          text: 'Each road supports 4,096 connectors, 256 entries per rule column and 64 pairs per prohibition.'
+        },
+        {
+          text: 'Stored prohibitions share a budget of 1,000,000 edge indices. GPU consumers have separate limits.'
+        }
+      ]
+    },
+    dataTypes: {input: ['lines', 'points', 'table'], output: ['network', 'table']},
+    useCases: ['transform', 'route'],
+    domains: ['transport', 'data-engineering'],
+    params: [
+      {
+        name: 'schemaVersion',
+        type: "'v1.18.0'",
+        required: true,
+        description: 'Pinned Overture transportation schema.'
+      },
+      {
+        name: 'segments',
+        type: 'Table',
+        required: true,
+        description: 'Decoded Arrow segment rows with geometry and routing rule children.'
+      },
+      {
+        name: 'connectors',
+        type: 'Table',
+        required: true,
+        description: 'Decoded Arrow connector rows including every referenced road junction.'
+      },
+      {
+        name: 'travelModes',
+        type: 'readonly string[]',
+        required: true,
+        description: '1–11 distinct schema modes, including applicable ancestors.'
+      },
+      {
+        name: 'defaultAccess',
+        type: "'allowed' | 'denied'",
+        required: true,
+        description: 'Access policy wherever no static access rule matches.'
+      },
+      {
+        name: 'defaultSpeedMetersPerSecond',
+        type: 'number',
+        required: true,
+        description: 'Positive finite fallback speed where a static maximum is absent.'
+      },
+      {
+        name: 'localOrigin',
+        type: 'readonly [number, number]',
+        default: '[0, 0]',
+        description: 'Longitude and latitude subtracted before float32 position packing.'
+      },
+      {
+        name: 'maximumAbsoluteError',
+        type: 'number',
+        description: 'Optional nonnegative bound on absolute coordinate error, in degrees.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'schemaVersion',
+        type: "'v1.18.0'",
+        description: 'Schema tag retained on the extract.'
+      },
+      {
+        name: 'nodeIds, connectorSourceFeatureRows',
+        type: "OvertureTransportationExtract['nodeIds' | 'connectorSourceFeatureRows']",
+        description: 'Lexically ordered connector IDs with their aligned input rows.'
+      },
+      {
+        name: 'topology',
+        type: "OvertureTransportationExtract['topology']",
+        description: 'Host CSR offsets, neighbors, durations in seconds and relative positions.'
+      },
+      {
+        name: 'auditInput',
+        type: "OvertureTransportationExtract['auditInput']",
+        description: 'Physical links, direction masks and CSR slot pairs for auditing.'
+      },
+      {
+        name: 'nodePositionFrame, precision',
+        type: "OvertureTransportationExtract['nodePositionFrame' | 'precision']",
+        description: 'Connector XY frame and origin, plus segment and connector precision.'
+      },
+      {
+        name: 'edges',
+        type: 'readonly OvertureTransportationEdge[]',
+        description: 'Direction and stable segment provenance for each CSR edge slot.'
+      },
+      {
+        name: 'restrictions',
+        type: 'readonly (readonly number[])[]',
+        description: 'Forbidden sequences of directed CSR edge slots.'
+      },
+      {
+        name: 'diagnostics, status',
+        type: "OvertureTransportationExtract['diagnostics' | 'status']",
+        description: 'Unresolved rule details, completeness and display rounding status.'
+      }
+    ],
+    example: `import {
+  OVERTURE_TRANSPORTATION_SCHEMA_VERSION,
+  prepareOvertureTransportationExtract
+} from '@luma-contributors/analysis/gpu-network';
+
+const extract = prepareOvertureTransportationExtract({
+  schemaVersion: OVERTURE_TRANSPORTATION_SCHEMA_VERSION,
+  segments: segmentTable,
+  connectors: connectorTable,
+  travelModes: ['motor_vehicle', 'vehicle'],
+  defaultAccess: 'allowed',
+  defaultSpeedMetersPerSecond: 10
+});`,
+    preview: {
+      kind: 'network',
+      caption: 'Illustration of a road graph with shared connector junctions.'
+    },
+    related: ['overture-transportation-routing', 'network-noding', 'network-reachability'],
+    reference: 'api/gpu-network/overture-transportation-extract',
+    maturity: 'experimental'
+  },
+  {
+    id: 'overture-transportation-routing',
+    symbol: 'prepareOvertureTransportationRouting',
+    kind: 'function',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Overture turn-state preparation',
+    summary: 'Prepares bounded routing states that enforce static Overture turn prohibitions.',
+    explanation:
+      'Expands the extracted graph to at most 256 states and 4,096 transitions with constant travel times. ' +
+      'The prefix budget is 256 minus the connector count, including unreachable prefixes. ' +
+      'Use the packed state graph with time-dependent routing and carry the original extract status.',
+    dataTypes: {input: ['network', 'table'], output: ['network', 'table']},
+    useCases: ['route', 'transform'],
+    domains: ['transport'],
+    params: [
+      {
+        name: 'nodeIds',
+        type: 'readonly string[]',
+        required: true,
+        description: 'The extract supplies 1–256 physical connector IDs.'
+      },
+      {
+        name: 'topology',
+        type: "OvertureTransportationExtract['topology']",
+        required: true,
+        description: 'The extract supplies complete CSR and positive finite edge durations.'
+      },
+      {
+        name: 'edges',
+        type: 'readonly OvertureTransportationEdge[]',
+        required: true,
+        description: 'The extract has provenance at every CSR edge slot.'
+      },
+      {
+        name: 'restrictions',
+        type: 'readonly (readonly number[])[]',
+        required: true,
+        description: 'The extract supplies forbidden CSR edge sequences.'
+      },
+      {
+        name: 'diagnostics',
+        type: 'readonly OvertureTransportationDiagnostic[]',
+        required: true,
+        description: 'The extract diagnostics are retained by identity.'
+      },
+      {
+        name: 'status',
+        type: "OvertureTransportationExtract['status']",
+        required: true,
+        description: 'The extract status is retained by identity.'
+      }
+    ],
+    moreRequired: ['schemaVersion', 'connectorSourceFeatureRows', 'nodePositionFrame', 'precision'],
+    outputs: [
+      {
+        name: 'nodeCount, stateCount, transitionCount',
+        type: 'number',
+        description: 'Row counts for the physical graph and the expanded topology.'
+      },
+      {
+        name: 'formats',
+        type: "ReturnType<typeof prepareOvertureTransportationRouting>['formats']",
+        description: 'GPU formats for packed arrays.'
+      },
+      {
+        name: 'stateVertices, transitions',
+        type: 'Uint32Array',
+        description: 'Physical vertex per state and packed directed transition endpoints.'
+      },
+      {
+        name: 'originalEdges, initialStates',
+        type: 'Uint32Array',
+        description: 'Original CSR slot per transition and empty-history state per connector.'
+      },
+      {
+        name: 'costs',
+        type: 'Float32Array',
+        description: 'Packed affine duration pairs of seconds and zero slope.'
+      },
+      {
+        name: 'diagnostics, status',
+        type: "OvertureTransportationExtract['diagnostics' | 'status']",
+        description: 'The original extract diagnostics and status.'
+      }
+    ],
+    example: `import {prepareOvertureTransportationRouting} from '@luma-contributors/analysis/gpu-network';
+
+const routing = prepareOvertureTransportationRouting(extract);
+const endpoints = Uint32Array.of(routing.initialStates[sourceNode], destinationNode);
+// Upload stateVertices, transitions, costs and endpoints for GPUNetworkTimeRouting.`,
+    preview: {kind: 'shortest-path', caption: 'Illustration of a route through a network.'},
+    related: ['overture-transportation-extract', 'network-time-routing', 'network-line-graph'],
+    reference: 'api/gpu-network/overture-transportation-extract',
+    maturity: 'experimental'
+  },
+  {
     id: 'network-centrality',
     symbol: 'GPUNetworkCentrality',
     kind: 'class',
@@ -3511,6 +4343,118 @@ graph.add(new GPUNetworkStructure({
     lensScenario: 'gpu-network.network-structure',
     reference: 'api/gpu-network/expansion',
     maturity: 'stable'
+  },
+  {
+    id: 'network-audit',
+    symbol: 'GPUNetworkAudit',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Directed network topology audit',
+    summary:
+      'Reports source-indexed road topology issues, from duplicate edges to one-way dead ends and weak islands.',
+    explanation:
+      'Supply physical road endpoints and lengths or a full network-noding result. Caller metadata distinguishes intentional termini and known parallel links from candidates for review. The report preserves the source network.',
+    interpretation: {
+      summary:
+        'Probe a source issue, reduce the component budget to see local diagnostics, or reduce output capacity to see the stable node-first prefix.',
+      cautions: [
+        {
+          text: 'Limits are 1,048,576 node slots, 1,048,576 physical edge slots, and 2,097,152 issue rows. Positive edge capacity requires a node slot. Device storage limits also apply.'
+        },
+        {
+          text: 'The component budget is 0–256 rounds, default 32. Budget exhaustion, input loss, invalid rows, unresolved matches, and output overflow clear completeness.'
+        },
+        {
+          text: 'Lengths and equivalence keys come from the caller. Geometric overshoot and undershoot searches require a separate pass.'
+        },
+        {
+          text: 'Packed noding counts and loss views use their first word. Completeness certificates use one row.'
+        }
+      ]
+    },
+    dataTypes: {input: ['network', 'table'], output: ['table']},
+    useCases: ['find-patterns', 'measure'],
+    domains: ['transport', 'data-engineering'],
+    params: [
+      {
+        name: 'network',
+        type: 'GPUNetworkAuditNetwork',
+        required: true,
+        description: 'Physical endpoints and lengths in source order, or a full noding result.'
+      },
+      {
+        name: 'edgeDirections',
+        type: "GraphDataView<'uint32'>",
+        default: '3 (both directions)',
+        description: '1 permits forward travel, 2 reverse, 3 both, and 0 closes the road.'
+      },
+      {
+        name: 'edgeGroups',
+        type: "GraphDataView<'uint32'>",
+        description: 'Geometry and routing equivalence keys. Use 0xffffffff for unknown evidence.'
+      },
+      {
+        name: 'preservedNodes',
+        type: "GraphDataView<'uint32'>",
+        description: 'Nonzero for nodes to preserve, including intentional termini.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '32',
+        description: 'Weak-component rounds, 0–256. Zero skips nontrivial component solving.'
+      },
+      {
+        name: 'output',
+        type: 'GPUNetworkAuditOutput',
+        required: true,
+        description: 'Caller-owned packed issue columns and one-row status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'ids',
+        type: "GraphDataView<'uint32'>",
+        description: 'Source node or physical edge row.'
+      },
+      {
+        name: 'issueFlags',
+        type: "GraphDataView<'uint32'>",
+        description: 'Issue bits identify the source domain and all findings for the row.'
+      },
+      {
+        name: 'relatedRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Lowest equivalent edge row, island root, or 0xffffffff.'
+      },
+      {
+        name: 'degrees',
+        type: "GraphDataView<'uint32x3'>",
+        description: 'Physical, incoming, and outgoing degrees for node rows. Zero for edge rows.'
+      },
+      {
+        name: 'status',
+        type: "GPUNetworkAuditOutput['status']",
+        description: 'Issue counts, input loss, overflow, convergence and completeness.'
+      }
+    ],
+    example: `import {GPUNetworkAudit} from '@luma-contributors/analysis/gpu-network';
+
+graph.add(new GPUNetworkAudit({
+  network: {nodeCount, edges: {fromNodes, toNodes, lengths}},
+  edgeDirections,
+  edgeGroups,
+  preservedNodes,
+  output: {ids, issueFlags, relatedRows, degrees, status}
+}));`,
+    preview: {
+      kind: 'network',
+      caption: 'Probe published node and edge issues on a synthetic road network.',
+      seed: 4326
+    },
+    related: ['network-structure', 'network-noding', 'street-simplification'],
+    reference: 'api/gpu-network/operators',
+    maturity: 'experimental'
   },
   {
     id: 'network-statistics',
@@ -3689,14 +4633,20 @@ graph.add(new GPUStreetStatistics({
     kind: 'class',
     importPath: '@luma-contributors/analysis/gpu-network',
     title: 'Street simplification',
-    summary: 'Contracts eligible degree-two street chains and retains source-edge order, directions and terminal bearings.',
+    summary:
+      'Contracts eligible degree-two street chains and retains source-edge order, directions and terminal bearings.',
     explanation:
       'Supply physical links with planar XY and mark routing endpoints to preserve. Edge and chain capacities are at most 2^20, nodes at most 2^22, and each of two doubling stages uses at most ceil(log2(max(1, edge count))) rounds, subject to device bindings. Nonzero coordinate magnitudes span 2^-103 through 2^120, and costs are zero, normal positive float32 through 2^95, or infinity for one closed direction.',
     interpretation: {
-      summary: 'Each output chain retains ordered provenance. Its directional costs are float32 tree sums.',
+      summary:
+        'Each output chain retains ordered provenance. Its directional costs are float32 tree sums.',
       cautions: [
-        {text: 'Route on the original ordered graph and costs when per-edge rounding or ties matter. routingSource retains the original physical edge views and node count.'},
-        {text: 'Read only the published prefixes. Check complete before treating the chains as the full input network.'}
+        {
+          text: 'Route on the original ordered graph and costs when per-edge rounding or ties matter. routingSource retains the original physical edge views and node count.'
+        },
+        {
+          text: 'Read only the published prefixes. Check complete before treating the chains as the full input network.'
+        }
       ]
     },
     dataTypes: {input: ['network', 'points', 'table'], output: ['network', 'table']},
@@ -3746,6 +4696,11 @@ graph.add(new GPUStreetStatistics({
     ],
     outputs: [
       {
+        name: 'ids',
+        type: 'GraphDataView<"uint32">',
+        description: 'Canonical outward half-edge, twice the source row plus one if reversed.'
+      },
+      {
         name: 'chainNodes',
         type: 'GraphDataView<"uint32x2">',
         description: 'Original endpoints per published chain.'
@@ -3766,14 +4721,9 @@ graph.add(new GPUStreetStatistics({
         description: 'Provenance offsets ending at chainOffsets[status.count].'
       },
       {
-        name: 'sourceEdgeIds',
+        name: 'sourceEdgeIds, sourceEdgeRows',
         type: 'GraphDataView<"uint32">',
-        description: 'Application edge IDs in chain traversal order.'
-      },
-      {
-        name: 'sourceEdgeRows',
-        type: 'GraphDataView<"uint32">',
-        description: 'Original physical edge rows in chain traversal order.'
+        description: 'Application IDs and original physical edge rows in chain traversal order.'
       },
       {
         name: 'sourceEdgeDirections',
@@ -3818,9 +4768,12 @@ const routingSource = simplification.routingSource;
     explanation:
       'Measure each requested angle in planar radians from the terminal segments rather than the endpoint chords. Pairs and groups are capped at 2^22 each and chain capacity at 2^20, subject to device bindings. Unusable pairs, including near reversals outside the exact orientation exponent span, produce NaN.',
     interpretation: {
-      summary: 'Positive angles turn counterclockwise in XY. Exact U-turns give +π, and group means use absolute angles.',
+      summary:
+        'Positive angles turn counterclockwise in XY. Exact U-turns give +π, and group means use absolute angles.',
       cautions: [
-        {text: 'The partition must span every requested pair. Valid pairs inside a partial chain prefix may contribute while inputIncomplete is set.'}
+        {
+          text: 'The partition must span every requested pair. Valid pairs inside a partial chain prefix may contribute while inputIncomplete is set.'
+        }
       ]
     },
     dataTypes: {input: ['network', 'table'], output: ['table']},
@@ -3920,7 +4873,8 @@ graph.add(new GPUStreetTurnAngles({
     kind: 'class',
     importPath: '@luma-contributors/analysis/gpu-network',
     title: 'Street parcel extraction',
-    summary: 'Extracts bounded blocks as polygons with directed boundary edges from a noded street network.',
+    summary:
+      'Extracts bounded blocks as polygons with directed boundary edges from a noded street network.',
     explanation:
       'The network must remain planar and noded after replacing piece endpoints with snapped nodes. The reference route caps stored edge rows and positions at 4,096 each, node rows at 8,192 and the serial peel at 8,192 directed slots. Coordinates must be finite, with nonzero magnitudes from 2⁻⁴⁰ to float32(10¹²), inclusive, for exact vertex matching.',
     dataTypes: {input: ['network'], output: ['polygons', 'table']},
@@ -3937,6 +4891,11 @@ graph.add(new GPUStreetTurnAngles({
         name: 'spatialContext',
         type: 'GPUSpatialContext',
         description: 'Native or local planar context. Use the tracer’s frame.'
+      },
+      {
+        name: 'subdivision',
+        type: 'GPUStreetParcelSubdivisionOptions',
+        description: 'Optional packed cut line and separate child parcel destinations.'
       },
       {
         name: 'output',
@@ -3988,7 +4947,251 @@ graph.add(new GPUStreetParcelExtraction({
       kind: 'polygons',
       caption: 'Probe a boundary for its source street edge, or reduce the output slots.'
     },
-    related: ['tensor-street-tracing', 'network-noding', 'street-statistics'],
+    related: [
+      'tensor-street-tracing',
+      'street-parcel-subdivision',
+      'network-noding',
+      'street-statistics'
+    ],
+    reference: 'api/gpu-network/network-movement-coverage',
+    maturity: 'experimental'
+  },
+  {
+    id: 'synthetic-road-scene',
+    symbol: 'GPUSyntheticRoadScene',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Seeded road networks and trajectories',
+    summary:
+      'Generates seeded planar roads and timestamped walks with ground-truth routes and directed edge volumes.',
+    explanation:
+      'Use the graph and fixes for map matching and bind the optional demand columns directly to traffic assignment. The native planar grid has 2–256 nodes per axis, up to 128 traversals per track and up to 1,048,576 traversals in total. The graph uses up to 15 command nodes, with exactly sized packed views in distinct buffers and at least eight storage buffers per shader stage.',
+    interpretation: {
+      summary: 'Each edge volume counts passages along the generated walks in one direction.',
+      cautions: [
+        {text: 'A shortest-path assignment can take a different route between the same OD nodes.'},
+        {text: 'Noisy fixes can leave opposing directions ambiguous.'}
+      ]
+    },
+    dataTypes: {input: ['table'], output: ['network', 'trajectories', 'table']},
+    useCases: ['simulate'],
+    domains: ['transport'],
+    params: [
+      {
+        name: 'columns',
+        type: 'number',
+        required: true,
+        description: 'Nodes along x, from 2 through 256.'
+      },
+      {
+        name: 'rows',
+        type: 'number',
+        required: true,
+        description: 'Nodes along y, from 2 through 256.'
+      },
+      {
+        name: 'stepsPerTrack',
+        type: 'number',
+        required: true,
+        description: 'Directed traversals per track, from 1 through 128.'
+      },
+      {
+        name: 'trackIds',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Stable IDs. Repeated IDs generate identical tracks and each counts.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Five words. Spacing and time use 2⁻¹⁰–2¹⁶, and noise uses 0–0.25.'
+      },
+      {
+        name: 'spatialContext',
+        type: 'GPUSpatialContext',
+        default: 'Unitless native planar',
+        description: 'Native planar distance from a grid origin of (0, 0).'
+      },
+      {
+        name: 'output',
+        type: 'GPUSyntheticRoadSceneOutput',
+        required: true,
+        description: 'Packed views sized by getGPUSyntheticRoadSceneShape.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'topology',
+        type: 'Required<GPUNetworkTopology>',
+        description: 'Directed CSR, planar lengths and row-major node positions.'
+      },
+      {
+        name: 'positions / cleanPositions',
+        type: "GraphDataView<'float32x2'>",
+        description: 'Observed and clean fixes at two samples per traversal, in track order.'
+      },
+      {
+        name: 'timestamps',
+        type: "GraphDataView<'float32'>",
+        description: 'Seconds from synthetic time zero, restarting for each track.'
+      },
+      {
+        name: 'trackOffsets',
+        type: "GraphDataView<'uint32'>",
+        description: 'Track start rows and the terminal observation offset.'
+      },
+      {
+        name: 'odPairs',
+        type: "GraphDataView<'uint32x2'>",
+        description: 'Start and end node rows, one pair per track.'
+      },
+      {
+        name: 'traversedEdges',
+        type: "GPUSyntheticRoadSceneOutput['traversedEdges']",
+        description: 'Ground-truth directed CSR edge rows and traversal counts per track.'
+      },
+      {
+        name: 'edgeVolumes',
+        type: "GraphDataView<'uint32'>",
+        description: 'Exact walked counts per directed edge, including repeated passages.'
+      },
+      {
+        name: 'status.complete',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for a usable scene. Zero when raw float settings are invalid.'
+      }
+    ],
+    example: `import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUSyntheticRoadScene,
+  getGPUSyntheticRoadSceneParameterValues,
+  type GPUSyntheticRoadSceneOutput
+} from '@luma-contributors/analysis/gpu-network';
+
+declare const graph: GPUCommandGraph;
+declare const trackIds: GraphDataView<'uint32'>;
+declare const output: GPUSyntheticRoadSceneOutput;
+declare const uploadWords: (words: Uint32Array) => GraphDataView<'uint32'>;
+
+graph.add(new GPUSyntheticRoadScene({
+  columns: 9, rows: 7, stepsPerTrack: 23, trackIds, output,
+  parameters: uploadWords(getGPUSyntheticRoadSceneParameterValues({
+    seed: 0xdeadbeef, scenario: 71, roadSpacing: 8.3, timeStepSeconds: 0.7,
+    observationNoiseFraction: 0.15
+  }))
+}));`,
+    preview: {
+      kind: 'trajectories',
+      caption: 'Seeded roads with blue clean fixes and orange noisy observations.',
+      seed: 0xdeadbeef
+    },
+    related: ['map-matching', 'map-matched-edge-volumes', 'tensor-street-tracing'],
+    reference: 'api/gpu-network/network-movement-coverage',
+    maturity: 'experimental'
+  },
+  {
+    id: 'street-parcel-subdivision',
+    symbol: 'GPUStreetParcelSubdivision',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Street parcel subdivision',
+    summary:
+      'Cuts simple convex street blocks into child pairs with parent and street-edge provenance.',
+    explanation:
+      'One directed line cuts each simple counterclockwise convex shell once. Tangencies emit no children, holes are unsupported and exhausted destinations drop whole pairs. The pass supports up to 8,192 stored parents, rings and positions independently.',
+    interpretation: {
+      summary: 'Children are ordered by parent row, with the left-of-line child first.',
+      cautions: [
+        {
+          text: 'Use the extraction frame with finite coordinates and nonzero float32 magnitudes from 2⁻⁴⁰ through float32(10¹²).'
+        },
+        {
+          text: 'The stage must certify total area change from rounded hits within 2⁻²⁰ of parent area and each oblique hit’s line distance within 2⁻²⁰ times its source edge’s larger axis extent.'
+        },
+        {
+          text: 'Child capacity is at most twice the stored parent capacity. Position capacity is at most the stored input positions plus four per stored parent.'
+        }
+      ]
+    },
+    dataTypes: {input: ['polygons'], output: ['polygons', 'table']},
+    useCases: ['transform'],
+    domains: ['urban', 'cartography'],
+    params: [
+      {
+        name: 'blocks',
+        type: 'GPUStreetParcelExtractionOutput',
+        required: true,
+        description: 'Certified planar block geometry and directed street provenance.'
+      },
+      {
+        name: 'spatialContext',
+        type: 'GPUSpatialContext',
+        description: 'Native or local planar context in the extraction frame.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32x4'>",
+        required: true,
+        description: 'One replayable row [firstX, firstY, secondX, secondY] for an infinite line.'
+      },
+      {
+        name: 'output',
+        type: 'GPUStreetParcelSubdivisionOutput',
+        required: true,
+        description: 'Separate child geometry, provenance, parent codes and scalar status.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'geometry',
+        type: "GPUStreetParcelSubdivisionOutput['geometry']",
+        description: 'One implicitly closed counterclockwise ring per published child.'
+      },
+      {
+        name: 'sourceFeatureRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Source block row for each live child.'
+      },
+      {
+        name: 'boundaryHalfEdges',
+        type: "GraphDataView<'uint32'>",
+        description: 'Inherited directed street half-edge per vertex, with 0xffffffff at cuts.'
+      },
+      {
+        name: 'subdivisionCodes',
+        type: "GraphDataView<'uint32'>",
+        description: 'One STREET_PARCEL_SUBDIVISION_CODES value per stored parent.'
+      },
+      {
+        name: 'status',
+        type: 'GPUStreetParcelSubdivisionStatus',
+        description: 'Pair-aligned child counts, overflow, source loss and completeness.'
+      }
+    ],
+    example: `import type {Buffer} from '@luma.gl/core';
+import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUStreetParcelSubdivision,
+  getGPUStreetParcelSubdivisionParameterValues,
+  type GPUStreetParcelExtractionOutput,
+  type GPUStreetParcelSubdivisionOutput
+} from '@luma-contributors/analysis/gpu-network';
+
+declare const graph: GPUCommandGraph;
+declare const blocks: GPUStreetParcelExtractionOutput;
+declare const children: GPUStreetParcelSubdivisionOutput;
+declare const cutLineBuffer: Buffer;
+// The packed graph view of cutLineBuffer.
+declare const cutLine: GraphDataView<'float32x4'>;
+
+cutLineBuffer.write(getGPUStreetParcelSubdivisionParameterValues([2, 0], [6, 8]));
+graph.add(new GPUStreetParcelSubdivision({blocks, parameters: cutLine, output: children}));`,
+    preview: {
+      kind: 'polygons',
+      caption: 'Steer a directed line across convex blocks to see the child parcels.'
+    },
+    related: ['street-parcel-extraction', 'tensor-street-tracing', 'street-turn-angles'],
     reference: 'api/gpu-network/network-movement-coverage',
     maturity: 'experimental'
   },
@@ -4549,9 +5752,15 @@ graph.add(new GPUGraphFourier({
         {text: 'Receivers use sorted unique source indices and edge weights from 2^-40 to 2^40.'},
         {text: 'Supports 1–1,048,576 vertices, up to 8,388,608 slots and 256 slots per row.'},
         {text: 'Device limits and the 32,768-command budget can reduce the supported shape.'},
-        {text: 'Retained features, model matrices and bias must be finite with magnitude at most 2^32.'},
-        {text: 'Invalid CSR, an incomplete topology certificate or rejected operands suppress inference.'},
-        {text: 'Float32 operations can round or underflow. Training and checkpoint evaluation remain open.'}
+        {
+          text: 'Retained features, model matrices and bias must be finite with magnitude at most 2^32.'
+        },
+        {
+          text: 'Invalid CSR, an incomplete topology certificate or rejected operands suppress inference.'
+        },
+        {
+          text: 'Float32 operations can round or underflow. Training and checkpoint evaluation remain open.'
+        }
       ]
     },
     dataTypes: {input: ['network', 'table'], output: ['table']},
@@ -5342,6 +6551,127 @@ graph.add(new GPUNetworkCirculation({
       seed: 4339
     },
     related: ['network-flow'],
+    reference: 'api/gpu-network/network-movement-coverage',
+    maturity: 'experimental'
+  },
+  {
+    id: 'traffic-assignment',
+    symbol: 'GPUTrafficAssignment',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'All-or-nothing traffic assignment',
+    summary: 'Loads origin–destination demand along shortest paths at fixed travel costs.',
+    explanation:
+      'Equal-cost parallel arcs from the chosen parent favor the lowest CSR slot. Unfinished searches or walks report unresolved demand separately from unreachable demand. For nonempty networks and OD tables, one search per origin slot uses up to 1,024 tie rounds and 64 local iterations per round within device storage limits and a 32,768-node command budget.',
+    dataTypes: {input: ['network', 'table'], output: ['table']},
+    useCases: ['route', 'model'],
+    domains: ['transport'],
+    params: [
+      {
+        name: 'topology',
+        type: 'GPUNetworkTopology',
+        required: true,
+        description: 'Directed CSR with float32 costs. Negative and nonfinite costs close arcs.'
+      },
+      {
+        name: 'originNodes',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'A network node per origin slot.'
+      },
+      {
+        name: 'origins',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Origin slot per OD row, indexing originNodes.'
+      },
+      {
+        name: 'destinations',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Destination network node per OD row.'
+      },
+      {
+        name: 'flows',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Finite nonnegative demand per OD row.'
+      },
+      {
+        name: 'output',
+        type: 'GPUTrafficAssignmentOutput',
+        required: true,
+        description: 'Destination views disjoint from nonempty input buffers.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '64',
+        description: 'Distance rounds per origin, from 1 to 1,024.'
+      },
+      {
+        name: 'maximumPathLength',
+        type: 'number',
+        default: '256',
+        description: 'Maximum edges in a certified walk, from 0 to 1,024.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'edgeVolumes',
+        type: "GraphDataView<'float32'>",
+        description: 'Loaded volume per directed CSR arc.'
+      },
+      {
+        name: 'totalLoadedDemand',
+        type: "GraphDataView<'float32'>",
+        description: 'Loaded demand counted once per trip, including self trips.'
+      },
+      {
+        name: 'unreachableDemand',
+        type: "GraphDataView<'float32'>",
+        description: 'Demand with no finite path after convergence.'
+      },
+      {
+        name: 'unresolvedDemand',
+        type: "GraphDataView<'float32'>",
+        description: 'Demand withheld when the search or path budget is exhausted.'
+      },
+      {
+        name: 'status',
+        type: 'GPUTrafficAssignmentStatus',
+        description: 'Completeness, convergence, budget, row counts and numerical overflow.'
+      }
+    ],
+    example: `import {GPUTrafficAssignment} from '@luma-contributors/analysis/gpu-network';
+
+graph.add(new GPUTrafficAssignment({
+  topology,
+  originNodes,
+  origins,
+  destinations,
+  flows,
+  maximumIterations: 6,
+  maximumTieIterations: 6,
+  localIterations: 1,
+  maximumPathLength: 2,
+  output: {
+    edgeVolumes,
+    totalLoadedDemand,
+    unreachableDemand,
+    unresolvedDemand,
+    status: {
+      complete, converged, iterationLimitReached,
+      invalidCount, unresolvedCount, numericalOverflow
+    }
+  }
+}));`,
+    preview: {
+      kind: 'flows',
+      caption: 'A directed diamond with parallel arcs and demand to an isolated node.',
+      seed: 4340
+    },
+    related: ['flow-aggregation', 'network-path-extraction', 'spatial-interaction'],
     reference: 'api/gpu-network/network-movement-coverage',
     maturity: 'experimental'
   },

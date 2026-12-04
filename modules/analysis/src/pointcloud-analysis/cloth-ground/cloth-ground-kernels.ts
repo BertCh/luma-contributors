@@ -33,6 +33,7 @@ export const CLOTH_CONTROL_WGSL = /* wgsl */ `
 const PHASE_WORD: u32 = 0u;
 const ITERATION_WORD: u32 = 1u;
 const ELEVATION_ORIGIN_WORD: u32 = 2u;
+const OPAQUE_ZERO_WORD: u32 = 3u;
 const INVALID_SETTINGS: u32 = 0u;
 const EMPTY_CLOTH: u32 = 1u;
 const RUNNING_CLOTH: u32 = 2u;
@@ -41,9 +42,17 @@ const CONVERGED_CLOTH: u32 = 3u;
 fn getClothElevationOrigin() -> f32 {
   return bitcast<f32>(control[controlOffset + ELEVATION_ORIGIN_WORD]);
 }
+
+// XOR with the always-zero control word: the compiler cannot fold it, so fast math cannot
+// reassociate a rounded difference into a different grouping of its three operands.
+fn pinCloth(value: f32) -> f32 {
+  return bitcast<f32>(bitcast<u32>(value) ^ control[controlOffset + OPAQUE_ZERO_WORD]);
+}
 `;
 
-const CLOTH_GRID_CHECK_WGSL = IS_FINITE_VALUE_WGSL + /* wgsl */ `
+const CLOTH_GRID_CHECK_WGSL =
+  IS_FINITE_VALUE_WGSL +
+  /* wgsl */ `
 fn gridIsUsable() -> bool {
   let cellSize = gridParameters[gridParametersOffset + 3u];
   return isFiniteValue(gridParameters[gridParametersOffset]) &&
@@ -52,7 +61,9 @@ fn gridIsUsable() -> bool {
 }
 `;
 
-const CLOTH_SETTINGS_CHECK_WGSL = CLOTH_GRID_CHECK_WGSL + /* wgsl */ `
+const CLOTH_SETTINGS_CHECK_WGSL =
+  CLOTH_GRID_CHECK_WGSL +
+  /* wgsl */ `
 fn settingsAreUsable() -> bool {
   let gravityStep = settings[settingsOffset + ${CLOTH_SETTINGS.gravityStep}u];
   let stiffness = settings[settingsOffset + ${CLOTH_SETTINGS.stiffness}u];
@@ -67,7 +78,10 @@ fn settingsAreUsable() -> bool {
 }
 `;
 
-export const CLOTH_SCATTER_WGSL = GET_ORDERED_KEY_WGSL + CLOTH_GRID_CHECK_WGSL + /* wgsl */ `
+export const CLOTH_SCATTER_WGSL =
+  GET_ORDERED_KEY_WGSL +
+  CLOTH_GRID_CHECK_WGSL +
+  /* wgsl */ `
 fn offsetFitsFloat32(value: f32, origin: f32) -> bool {
   if ((value < 0.0) == (origin < 0.0)) { return true; }
   return abs(value) * 0.5 + abs(origin) * 0.5 <= ${HALF_MAXIMUM_FLOAT32};
@@ -110,6 +124,7 @@ export function getClothInitializeControlBody(arm: string, disarm: string): stri
   control[controlOffset + PHASE_WORD] = phase;
   control[controlOffset + ITERATION_WORD] = 0u;
   control[controlOffset + ELEVATION_ORIGIN_WORD] = 0u;
+  control[controlOffset + OPAQUE_ZERO_WORD] = 0u;
   if (phase == RUNNING_CLOTH) {
     control[controlOffset + ELEVATION_ORIGIN_WORD] = bitcast<u32>(decodeOrderedKey(extent[extentOffset]));
     ${arm}
@@ -118,7 +133,9 @@ export function getClothInitializeControlBody(arm: string, disarm: string): stri
   }`;
 }
 
-export const CLOTH_RELAX_WGSL = DECODE_ORDERED_KEY_WGSL + /* wgsl */ `
+export const CLOTH_RELAX_WGSL =
+  DECODE_ORDERED_KEY_WGSL +
+  /* wgsl */ `
 override GRID_WIDTH: u32;
 override GRID_HEIGHT: u32;
 override DECISION_SLOT: u32;
@@ -193,7 +210,9 @@ export const CLOTH_CLASSIFY_BODY = /* wgsl */ `
   groundMask[groundMaskOffset + index] = 0u;
   validity[validityOffset + index] = 0u;
   if (cellIndex == ${CLOTH_MISSING} || phase < RUNNING_CLOTH) { return; }
-  let elevation = getClothElevationOrigin() - positions[positionsOffset + 3u * index + 2u];
+  // Pin the rounded local elevation so (origin - z) - surface keeps its grouping: with a large
+  // datum, regrouping as (origin - surface) - z rounds the surface and loses sub-ulp distances.
+  let elevation = pinCloth(getClothElevationOrigin() - positions[positionsOffset + 3u * index + 2u]);
   let distance = abs(elevation - localSurface[localSurfaceOffset + cellIndex]);
   let threshold = settings[settingsOffset + ${CLOTH_SETTINGS.threshold}u];
   groundMask[groundMaskOffset + index] = u32(distance <= threshold);

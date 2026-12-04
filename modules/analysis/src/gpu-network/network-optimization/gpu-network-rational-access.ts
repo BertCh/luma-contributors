@@ -225,6 +225,9 @@ export class GPUNetworkRationalAccess implements GPUCommandNodeProducer {
         id,
         operation: 'GPUNetworkRationalAccess',
         variant: 'initialize',
+        // The constructor validates demand against MAXIMUM_ORIGIN_COUNT = 64 and supply against
+        // MAXIMUM_FACILITY_COUNT = 32, for a matrix of at most 2048 assignments.
+        // contract-allow: single-invocation ordered initialization uses those axes and 4 summary words.
         invocationCount: 1,
         workgroupSize: 2,
         bindings: [

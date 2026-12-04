@@ -18,7 +18,7 @@ import {
   getDeclaredNodes
 } from '../analysis-core/kernel-audit/kernel-audit-context';
 import {createNullWebGPUDevice} from '../utils/gpu-contributor-test-utils';
-import {GPUNetworkKernelDensity} from '../../src/gpu-network/gpu-network-kernel-density';
+import {GPUNetworkKernelDensity} from '../../src/gpu-network/network-point-process/gpu-network-kernel-density';
 
 it('KDE rejects overlapping output fields at construction and missing STORAGE before scratch', () => {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());

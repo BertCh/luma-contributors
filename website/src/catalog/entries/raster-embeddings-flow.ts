@@ -1209,6 +1209,163 @@ graph.add(new GPURasterPrithviEncoder({
     maturity: 'experimental'
   },
   {
+    id: 'raster-training-samples',
+    symbol: 'GPURasterTrainingSamples',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Spatially blocked training samples',
+    summary:
+      'Samples labelled raster cells or block-contained patches with per-fold and per-class quotas.',
+    explanation:
+      'Supply aligned packed labels and features plus a dense block-to-fold lookup. Each patch stays within one block, and scarce groups may fall below quota. Limits are 1,048,576 cells, radius 7, 32 bands, 256 classes, 64 folds, 65,536 blocks and 16,777,216 output feature words, with seven storage bindings and a 256-thread workgroup of X size 256 required.',
+    dataTypes: {input: ['raster', 'table'], output: ['table']},
+    useCases: ['classify', 'model'],
+    domains: ['remote-sensing', 'ecology'],
+    params: [
+      makeParam(
+        'grid',
+        'GPURasterMetadata',
+        'Shared grid for labels, block IDs and every feature band.',
+        {required: true}
+      ),
+      makeParam(
+        'labelBand',
+        'GPURasterBufferBand<"uint32">',
+        'Dense center class IDs with optional validity.',
+        {required: true}
+      ),
+      makeParam(
+        'featureBands',
+        'readonly GPURasterBufferBand<"float32">[]',
+        'One to 32 packed feature bands with optional validity.',
+        {required: true}
+      ),
+      makeParam('blockIds', UINT, 'Dense block lookup index per raster cell.', {required: true}),
+      makeParam('blockFolds', UINT, 'One test fold per block, in block lookup order.', {
+        required: true
+      }),
+      makeParam('patchRadius', 'number', 'Square radius in cells, from 0 to 7.', {default: '0'}),
+      makeParam('parameters', UINT, 'Packed seed, scenario and samplesPerClass.', {required: true}),
+      makeParam(
+        'output',
+        'GPURasterTrainingSamplesOutput',
+        'Caller-owned table, eligibility counts and capacity status.',
+        {required: true}
+      )
+    ],
+    moreRequired: ['classCount', 'foldCount'],
+    outputs: [
+      makeOutput('ids', UINT, 'Original row-major raster cell IDs.'),
+      makeOutput('labels', UINT, 'Zero-based class of the center cell.'),
+      makeOutput('blockIds', UINT, 'Block lookup index per selected row.'),
+      makeOutput('foldIds', UINT, 'Test fold per selected row.'),
+      makeOutput('validity', UINT, 'One for selected rows and zero for padding.'),
+      makeOutput('features', FLOAT, 'Packed sample rows with patch bands fastest.'),
+      makeOutput(
+        'classCounts',
+        UINT,
+        'Eligible centers per fold and class before quota and capacity.'
+      ),
+      makeOutput(
+        'status',
+        'GPURasterTrainingSamplesOutput["status"]',
+        'Selected count, required count, overflow and completeness.'
+      )
+    ],
+    example: [
+      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
+      `import {GPURasterTrainingSamples, getGPURasterTrainingSamplesParameterValues, type GPURasterTrainingSamplesProps} from '${IMPORT_PATH}';`,
+      '',
+      'declare const graph: GPUCommandGraph;',
+      'declare const inputs: Omit<GPURasterTrainingSamplesProps, "blockFolds" | "parameters">;',
+      'declare const blockFolds: GraphDataView<"uint32">; // one test fold per block',
+      'const words = getGPURasterTrainingSamplesParameterValues({seed: 17, scenario: 0, samplesPerClass: 5});',
+      "const settings = new GPUParameterBuffer(graph.device, {id: 'sampling', format: 'uint32', length: words.length});",
+      'graph.add(new GPURasterTrainingSamples({...inputs, blockFolds, parameters: settings.importToGraph(graph)}));',
+      'settings.write(words);'
+    ].join('\n'),
+    preview: {
+      kind: 'classification',
+      seed: 17,
+      caption: 'GPU-selected centers on a synthetic three-block label raster.'
+    },
+    related: ['raster-training-fold', 'spatial-cross-validation', 'raster-embedding-head'],
+    reference: 'api/gpu-raster/training-samples',
+    maturity: 'experimental'
+  },
+  {
+    id: 'raster-training-fold',
+    symbol: 'GPURasterTrainingFold',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Raster training-fold preparation',
+    summary:
+      'Applies a block training mask to sampled rows and optionally writes feature-major forest bins.',
+    explanation:
+      'Supply the cross-validation training mask to preserve buffer exclusions. The adapter accepts up to 1,048,576 rows, 64 folds and 65,536 blocks, subject to device limits. Optional binning uses caller-fitted boundaries and supports 32 features, 2–32 numeric bins, 16,777,216 feature words and 67,108,864 boundary comparisons.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['classify', 'model'],
+    domains: ['remote-sensing', 'ecology'],
+    params: [
+      makeParam(
+        'samples',
+        'GPURasterTrainingFoldProps["samples"]',
+        'Row-aligned sample validity, block IDs and classes.',
+        {required: true}
+      ),
+      makeParam('blockTraining', UINT, 'Training mask in holdout-fold and block lookup order.', {
+        required: true
+      }),
+      makeParam('foldCount', 'number', 'Number of mask rows, from 2 to 64.', {required: true}),
+      makeParam(
+        'heldOutFold',
+        UINT,
+        'One replayable holdout index. Out of range excludes all rows.',
+        {required: true}
+      ),
+      makeParam(
+        'binning',
+        'GPURasterTrainingFoldProps["binning"]',
+        'Optional sample features, fold-fitted boundaries and bin count.'
+      ),
+      makeParam(
+        'output',
+        'GPURasterTrainingFoldOutput',
+        'Row-aligned labels and validity, plus bins when requested.',
+        {required: true}
+      )
+    ],
+    outputs: [
+      makeOutput('validity', UINT, 'One for an admitted row and zero otherwise.'),
+      makeOutput('labels', UINT, 'Admitted class ID, or `0xffffffff` for an excluded row.'),
+      makeOutput(
+        'featureBins',
+        UINT,
+        'Optional feature-major numeric bin codes with a missing code.'
+      )
+    ],
+    example: [
+      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      `import {GPURasterTrainingFold, type GPURasterTrainingSamplesOutput, type GPURasterTrainingFoldOutput} from '${IMPORT_PATH}';`,
+      '',
+      'declare const graph: GPUCommandGraph;',
+      'declare const samples: GPURasterTrainingSamplesOutput;',
+      'declare const blockTraining: GraphDataView<"uint32">; // design.output.training',
+      'declare const heldOutFold: GraphDataView<"uint32">;',
+      'declare const output: GPURasterTrainingFoldOutput;',
+      'graph.add(new GPURasterTrainingFold({samples, blockTraining, heldOutFold, foldCount: 3, output}));'
+    ].join('\n'),
+    preview: {
+      kind: 'classification',
+      seed: 17,
+      caption: 'Admitted training rows under a supplied buffered holdout mask.'
+    },
+    related: ['raster-training-samples', 'spatial-cross-validation', 'raster-embedding-head'],
+    reference: 'api/gpu-raster/training-samples',
+    maturity: 'experimental'
+  },
+  {
     id: 'raster-embedding-covariance',
     symbol: 'GPURasterEmbeddingCovariance',
     kind: 'class',
@@ -1686,39 +1843,80 @@ function addDepth(
     kind: 'class',
     importPath: IMPORT_PATH,
     title: 'Two-view triangulation',
-    summary: 'Reconstructs sparse 3D points from calibrated matches in the first caller-accepted pair.',
+    summary:
+      'Reconstructs sparse 3D points from calibrated matches in the first caller-accepted pair.',
     explanation:
       'Supply calibrated pinhole cameras in a common local frame, with focal lengths in [2^-16, 2^24] pixels and undistorted coordinates, skew and principal points bounded in magnitude by 2^24 pixels. Signed depths, parallax and per-view pixel residuals qualify seeds that preserve source feature IDs and camera words. The largest scratch binding is 36 MiB, subject to device storage and dispatch limits.',
     dataTypes: {input: ['points', 'table'], output: ['points', 'table']},
     useCases: ['measure'],
     domains: ['remote-sensing'],
     params: [
-      makeParam('cameraCount', 'number', 'At most 65,536 calibrated pinhole cameras.', {required: true}),
-      makeParam('pairCount', 'number', 'At most 65,536 pairs in caller priority order.', {required: true}),
+      makeParam('cameraCount', 'number', 'At most 65,536 calibrated pinhole cameras.', {
+        required: true
+      }),
+      makeParam('pairCount', 'number', 'At most 65,536 pairs in caller priority order.', {
+        required: true
+      }),
       makeParam('matchCount', 'number', 'At most 1,048,576 match rows.', {required: true}),
       makeParam('capacity', 'number', 'At most 1,048,576 compact seed rows.', {required: true}),
-      makeParam('pairs', 'GraphDataView<"uint32x4">', 'Camera rows, first match row and match count.', {
-        required: true
-      }),
-      makeParam('observations', 'GraphDataView<"float32x4">', 'Undistorted left/right pixel coordinates, magnitude ≤ 2^24 px.', {
-        required: true
-      }),
-      makeParam('parameters', FLOAT, 'Two float32 words for minimum parallax and maximum per-view residual.', {
-        required: true
-      }),
-      makeParam('output', 'GPUTwoViewTriangulationOutput', 'Diagnostics, selected camera pair, compact seed and status.', {
-        required: true
-      })
+      makeParam(
+        'pairs',
+        'GraphDataView<"uint32x4">',
+        'Camera rows, first match row and match count.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'observations',
+        'GraphDataView<"float32x4">',
+        'Undistorted left/right pixel coordinates, magnitude ≤ 2^24 px.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'parameters',
+        FLOAT,
+        'Two float32 words for minimum parallax and maximum per-view residual.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'output',
+        'GPUTwoViewTriangulationOutput',
+        'Diagnostics, selected camera pair, compact seed and status.',
+        {
+          required: true
+        }
+      )
     ],
     moreRequired: ['intrinsics', 'extrinsics', 'mask', 'featureIds'],
     outputs: [
-      makeOutput('points', 'GraphDataView<"float32x4">', 'Match-aligned XYZ midpoints with a zero padding word.'),
+      makeOutput(
+        'points',
+        'GraphDataView<"float32x4">',
+        'Match-aligned XYZ midpoints with a zero padding word.'
+      ),
       makeOutput('depths', POINTS, 'Signed left and right camera-space depths.'),
       makeOutput('parallax', FLOAT, 'Acute angle between the supporting lines, in radians.'),
-      makeOutput('reprojectionResiduals', POINTS, 'Euclidean pixel residuals per view, from the stored float32 point.'),
+      makeOutput(
+        'reprojectionResiduals',
+        POINTS,
+        'Euclidean pixel residuals per view, from the stored float32 point.'
+      ),
       makeOutput('validity', UINT, 'Seed eligibility before capacity clamping.'),
-      makeOutput('cameraPair', 'GPUTwoViewTriangulationOutput["cameraPair"]', 'Source pair and camera rows, plus original intrinsics and extrinsics.'),
-      makeOutput('seed', 'GPUTwoViewTriangulationOutput["seed"]', 'Compact match rows, XYZ, feature IDs and bounded status.')
+      makeOutput(
+        'cameraPair',
+        'GPUTwoViewTriangulationOutput["cameraPair"]',
+        'Source pair and camera rows, plus original intrinsics and extrinsics.'
+      ),
+      makeOutput(
+        'seed',
+        'GPUTwoViewTriangulationOutput["seed"]',
+        'Compact match rows, XYZ, feature IDs and bounded status.'
+      )
     ],
     example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
@@ -1808,11 +2006,23 @@ function addTriangulation(
     moreRequired: ['device', 'intrinsics', 'extrinsics'],
     outputs: [
       makeOutput('depth', FLOAT, 'Positive reference-camera Z per pixel, or NaN.'),
-      makeOutput('selectedPlane', UINT, 'Zero-based plane index, or 0xffffffff for unresolved pixels.'),
+      makeOutput(
+        'selectedPlane',
+        UINT,
+        'Zero-based plane index, or 0xffffffff for unresolved pixels.'
+      ),
       makeOutput('support', UINT, 'Number of source views supporting the selected plane.'),
-      makeOutput('ambiguity', FLOAT, 'One minus the cost gap to the best eligible plane more than one index away.'),
+      makeOutput(
+        'ambiguity',
+        FLOAT,
+        'One minus the cost gap to the best eligible plane more than one index away.'
+      ),
       makeOutput('validity', UINT, 'One where a plane has sufficient support.'),
-      makeOutput('status', 'GPUImagePlaneSweepDepthStatus', 'Scalar completeness and discretization flags.')
+      makeOutput(
+        'status',
+        'GPUImagePlaneSweepDepthStatus',
+        'Scalar completeness and discretization flags.'
+      )
     ],
     example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
@@ -2046,7 +2256,8 @@ function addPlaneSweep(
     explanation:
       'Start with points, a box or prior mask logits. Later frames use the same one-object GPU bank, which holds one to seven committed frames without eviction. The fixed 1024 × 1024 Hiera-Tiny model uses caller weights.',
     interpretation: {
-      summary: 'Check frame completeness before using the logits. A refused frame preserves the bank.',
+      summary:
+        'Check frame completeness before using the logits. A refused frame preserves the bank.',
       cautions: [
         {
           text: 'Prompt with up to 64 source-pixel points, a box in source-pixel edges or a prior 256 × 256 logit plane.'
@@ -2093,12 +2304,22 @@ function addPlaneSweep(
       makeParam('memory', FLOAT, 'Imported persistent spatial memory and object pointers.', {
         required: true
       }),
-      makeParam('memoryState', 'GraphDataView<"uint32">', 'Imported count, last frame index and object ID.', {
-        required: true
-      }),
-      makeParam('memoryCapacity', 'number', 'One to seven committed frames, including the prompt.', {
-        default: '7'
-      })
+      makeParam(
+        'memoryState',
+        'GraphDataView<"uint32">',
+        'Imported count, last frame index and object ID.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'memoryCapacity',
+        'number',
+        'One to seven committed frames, including the prompt.',
+        {
+          default: '7'
+        }
+      )
     ],
     moreRequired: ['device'],
     outputs: [
@@ -2116,7 +2337,7 @@ function addPlaneSweep(
       "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
       `import {GPUVideoSegmentAnything2, type GPUVideoSegmentAnything2Props} from '${IMPORT_PATH}';`,
       '',
-      'type Frame = Omit<GPUVideoSegmentAnything2Props, "device" | "stage" | "points" | "box" | "maskPrompt">;',
+      'type Frame = Omit<GPUVideoSegmentAnything2Props, "device" | "stage" | "points" | "box" | "maskPrompt" | "inputMode" | "binaryMask">;',
       '',
       'export function addInitialization(graph: GPUCommandGraph, frame: Frame, maskPrompt: NonNullable<GPUVideoSegmentAnything2Props["maskPrompt"]>) {',
       "  graph.add(new GPUVideoSegmentAnything2({...frame, device: graph.device, stage: 'initialize', maskPrompt}));",
@@ -2466,35 +2687,66 @@ function addPlaneSweep(
     explanation:
       'Run one bounded ViT-family tower with caller-supplied float32 weights. The text route pools the end token and the image route pools its class token. The preview shows the two projected rows with illustrative weights.',
     interpretation: {
-      summary: 'The left bars show the projected text row and the right bars show the projected image row.',
+      summary:
+        'The left bars show the projected text row and the right bars show the projected image row.',
       cautions: [
-        {text: 'Text fits 77 positions and 49,408 vocabulary rows. Images fit 224 pixels per side and 196 patches of up to 32 pixels per side.'},
-        {text: 'The tower supports up to 512 channels, 16 heads, 2,048 hidden channels, 12 blocks and 512 output components.'},
-        {text: 'LayerNorm operands including residual sums stay within half the finite float32 maximum. Crop preparation, trained checkpoint parity and performance remain open.'}
+        {
+          text: 'Text fits 77 positions and 49,408 vocabulary rows. Images fit 224 pixels per side and 196 patches of up to 32 pixels per side.'
+        },
+        {
+          text: 'The tower supports up to 512 channels, 16 heads, 2,048 hidden channels, 12 blocks and 512 output components.'
+        },
+        {
+          text: 'LayerNorm operands including residual sums stay within half the finite float32 maximum. Crop preparation, trained checkpoint parity and performance remain open.'
+        }
       ]
     },
     dataTypes: {input: ['raster', 'terrain', 'table'], output: ['table']},
     useCases: ['model', 'transform'],
     domains: ['remote-sensing'],
     params: [
-      makeParam('tower', 'TinyCLIPTextTower | TinyCLIPImageTower', 'Text tokens and end position, or model-ready planar RGB pixels.', {required: true}),
+      makeParam(
+        'tower',
+        'TinyCLIPTextTower | TinyCLIPImageTower',
+        'Text tokens and end position, or model-ready planar RGB pixels.',
+        {required: true}
+      ),
       makeParam('modelWidth', 'number', 'Model channels, 1–512.', {required: true}),
-      makeParam('headCount', 'number', 'Attention heads, 1–16. Must divide modelWidth.', {required: true}),
-      makeParam('hiddenWidth', 'number', 'Hidden feed-forward channels, 1–2,048.', {required: true}),
+      makeParam('headCount', 'number', 'Attention heads, 1–16. Must divide modelWidth.', {
+        required: true
+      }),
+      makeParam('hiddenWidth', 'number', 'Hidden feed-forward channels, 1–2,048.', {
+        required: true
+      }),
       makeParam('embeddingWidth', 'number', 'Common-space width, 1–512.', {required: true}),
-      makeParam('parameters', FLOAT, 'One positive, replayable LayerNorm epsilon.', {required: true}),
-      makeParam('blocks', 'readonly TinyCLIPBlockWeights[]', 'One to 12 transformer blocks.', {required: true}),
-      makeParam('projection', FLOAT, 'Bias-free final matrix in modelWidth by embeddingWidth order.', {required: true})
+      makeParam('parameters', FLOAT, 'One positive, replayable LayerNorm epsilon.', {
+        required: true
+      }),
+      makeParam('blocks', 'readonly TinyCLIPBlockWeights[]', 'One to 12 transformer blocks.', {
+        required: true
+      }),
+      makeParam(
+        'projection',
+        FLOAT,
+        'Bias-free final matrix in modelWidth by embeddingWidth order.',
+        {required: true}
+      )
     ],
     moreRequired: ['positionEmbedding', 'outputNorm', 'output'],
     outputs: [
-      makeOutput('pooledEmbedding', FLOAT, 'Projected pooled row. Diagnostic if execution is incomplete.'),
+      makeOutput(
+        'pooledEmbedding',
+        FLOAT,
+        'Projected pooled row. Diagnostic if execution is incomplete.'
+      ),
       makeOutput('embedding', FLOAT, 'L2-normalized common-space row, or zeros on failure.'),
       makeOutput('status.complete', UINT, 'Certifies a finite, nonzero normalized embedding.')
     ],
     example: [
       "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
-      "import {GPUTinyCLIPEncoder, type GPUTinyCLIPEncoderProps, type TinyCLIPTextTower, type TinyCLIPTokenizer} from '" + IMPORT_PATH + "';",
+      "import {GPUTinyCLIPEncoder, type GPUTinyCLIPEncoderProps, type TinyCLIPTextTower, type TinyCLIPTokenizer} from '" +
+        IMPORT_PATH +
+        "';",
       '',
       'function addTextTower(',
       '  graph: GPUCommandGraph, tokenizer: TinyCLIPTokenizer, query: string,',
@@ -2523,40 +2775,89 @@ function addPlaneSweep(
     kind: 'class',
     importPath: IMPORT_PATH,
     title: 'TinyCLIP detector selection',
-    summary: 'Scores detector crop embeddings against text and retains matching boxes and object IDs.',
+    summary:
+      'Scores detector crop embeddings against text and retains matching boxes and object IDs.',
     explanation:
       'Compare one text embedding with up to eight unit crop embeddings. Retain boxes in source row order using an inclusive cutoff on the rounded float32 scores. Supply original pixel boxes when detector query IDs are present.',
     interpretation: {
       summary: 'The outlined boxes are the compact prefix that passed the text similarity cutoff.',
       cautions: [
-        {text: 'The selector supports widths of 1–512, a cutoff in [-1, 1] and zero to eight live rows.'},
-        {text: 'An incomplete detector or invalid crop, query, cutoff or ID can leave partial results. Available matches remain usable, including when detector invalidCount is nonzero.'},
-        {text: 'RF-DETR and D-FINE need the original row-aligned tile-pixel boxes before the affine envelope.'}
+        {
+          text: 'The selector supports widths of 1–512, a cutoff in [-1, 1] and zero to eight live rows.'
+        },
+        {
+          text: 'An incomplete detector or invalid crop, query, cutoff or ID can leave partial results. Available matches remain usable, including when detector invalidCount is nonzero.'
+        },
+        {
+          text: 'RF-DETR and D-FINE need the original row-aligned tile-pixel boxes before the affine envelope.'
+        }
       ]
     },
     dataTypes: {input: ['table'], output: ['table']},
     useCases: ['index', 'model'],
     domains: ['remote-sensing'],
     params: [
-      makeParam('embeddingWidth', 'number', 'Number of components in each unit vector, 1–512.', {required: true}),
-      makeParam('text', 'Pick<GPUTinyCLIPEncoderOutput, "embedding" | "status">', 'One text embedding with its completeness certificate.', {required: true}),
-      makeParam('imageEmbeddings', FLOAT, 'One packed crop vector per allocated detector row.', {required: true}),
-      makeParam('imageComplete', UINT, 'One uint32 encoder certificate per crop.', {required: true}),
-      makeParam('detections', 'GPUTinyCLIPDetections', 'One to eight reserved detector boxes and optional live status.', {required: true}),
-      makeParam('objectIds', UINT, 'One caller identity per detector row. 0xffffffff means missing.', {required: true}),
-      makeParam('parameters', FLOAT, 'One replayable similarity cutoff in [-1, 1].', {required: true}),
-      makeParam('output', 'GPUTinyCLIPDetectionSelectionOutput', 'Dense scores and compact box, row, identity and status destinations.', {required: true})
+      makeParam('embeddingWidth', 'number', 'Number of components in each unit vector, 1–512.', {
+        required: true
+      }),
+      makeParam(
+        'text',
+        'Pick<GPUTinyCLIPEncoderOutput, "embedding" | "status">',
+        'One text embedding with its completeness certificate.',
+        {required: true}
+      ),
+      makeParam('imageEmbeddings', FLOAT, 'One packed crop vector per allocated detector row.', {
+        required: true
+      }),
+      makeParam('imageComplete', UINT, 'One uint32 encoder certificate per crop.', {
+        required: true
+      }),
+      makeParam(
+        'detections',
+        'GPUTinyCLIPDetections',
+        'One to eight reserved detector boxes and optional live status.',
+        {required: true}
+      ),
+      makeParam(
+        'objectIds',
+        UINT,
+        'One caller identity per detector row. 0xffffffff means missing.',
+        {required: true}
+      ),
+      makeParam('parameters', FLOAT, 'One replayable similarity cutoff in [-1, 1].', {
+        required: true
+      }),
+      makeParam(
+        'output',
+        'GPUTinyCLIPDetectionSelectionOutput',
+        'Dense scores and compact box, row, identity and status destinations.',
+        {required: true}
+      )
     ],
     outputs: [
-      makeOutput('scores', FLOAT, 'Dense rounded similarity by detector row. Inactive or invalid rows are NaN.'),
-      makeOutput('boxes', 'GraphDataView<"float32x4">', 'Selected tile-pixel boxes, in ascending source row order.'),
+      makeOutput(
+        'scores',
+        FLOAT,
+        'Dense rounded similarity by detector row. Inactive or invalid rows are NaN.'
+      ),
+      makeOutput(
+        'boxes',
+        'GraphDataView<"float32x4">',
+        'Selected tile-pixel boxes, in ascending source row order.'
+      ),
       makeOutput('objectRows', UINT, 'Original detector row for each selected box.'),
       makeOutput('objectIds', UINT, 'Caller identity for each selected box.'),
-      makeOutput('status', 'GPUTinyCLIPDetectionSelectionOutput["status"]', 'Count, required count, overflow and completeness.')
+      makeOutput(
+        'status',
+        'GPUTinyCLIPDetectionSelectionOutput["status"]',
+        'Count, required count, overflow and completeness.'
+      )
     ],
     example: [
       "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
-      "import {GPUTinyCLIPDetectionSelection, getGPUTinyCLIPSelectionParameterValues, type GPUTinyCLIPDetectionSelectionProps} from '" + IMPORT_PATH + "';",
+      "import {GPUTinyCLIPDetectionSelection, getGPUTinyCLIPSelectionParameterValues, type GPUTinyCLIPDetectionSelectionProps} from '" +
+        IMPORT_PATH +
+        "';",
       '',
       'function addTextBoxSelection(',
       '  graph: GPUCommandGraph, props: Omit<GPUTinyCLIPDetectionSelectionProps, "parameters">,',
@@ -2568,7 +2869,10 @@ function addPlaneSweep(
       '  return selection.output;',
       '}'
     ].join('\n'),
-    preview: {kind: 'classification', caption: 'Outlined boxes meet the cutoff for the supplied text vector.'},
+    preview: {
+      kind: 'classification',
+      caption: 'Outlined boxes meet the cutoff for the supplied text vector.'
+    },
     related: ['tinyclip-encoder', 'tinyclip-prompt-extraction', 'image-object-detection'],
     reference: 'api/gpu-raster/segment-anything',
     maturity: 'experimental'
@@ -2583,33 +2887,104 @@ function addPlaneSweep(
     explanation:
       'Supply detector boxes and aligned text and crop embeddings on an area-pixel grid. The recipe retains the original object identities and passes the selected pixel boxes to MobileSAM. Tiles can still use explicit prompts.',
     interpretation: {
-      summary: 'The colored tiles show the masks produced for text-selected boxes in a synthetic scene.',
+      summary:
+        'The colored tiles show the masks produced for text-selected boxes in a synthetic scene.',
       cautions: [
-        {text: 'Up to four tiles, eight total explicit prompt and detector slots, 262,144 grid cells and 64 deduplication rounds.'},
-        {text: 'The recipe needs original tile-pixel boxes and caller-supplied weights. Released-model accuracy and open-vocabulary detection remain open.'}
+        {
+          text: 'Up to four tiles, eight total explicit prompt and detector slots, 262,144 grid cells and 64 deduplication rounds.'
+        },
+        {
+          text: 'The recipe needs original tile-pixel boxes and caller-supplied weights. Released-model accuracy and open-vocabulary detection remain open.'
+        }
       ]
     },
-    dataTypes: {input: ['raster', 'terrain', 'points', 'table'], output: ['raster', 'terrain', 'polygons', 'table']},
+    dataTypes: {
+      input: ['raster', 'terrain', 'points', 'table'],
+      output: ['raster', 'terrain', 'polygons', 'table']
+    },
     useCases: ['model', 'transform'],
     domains: ['remote-sensing'],
     params: [
-      makeParam('grid', 'GPURasterMetadata', 'Common area-pixel grid and its native XY affine.', {required: true}),
-      makeParam('tiles', 'GPUTinyCLIPPromptExtractionRecipeProps["tiles"]', 'Up to four RGB tiles with explicit prompts and detector boxes.', {required: true}),
-      makeParam('grounding', 'GPUTinyCLIPPromptExtractionRecipeProps["grounding"]', 'One selection binding or undefined for each tile.', {required: true}),
-      makeParam('weights', 'MobileSAMWeights', 'Caller-supplied packed MobileSAM groups.', {required: true}),
-      makeParam('parameters', FLOAT, 'Packed mask logit and overlap IoU thresholds.', {required: true}),
-      makeParam('polygonParameters', "GPUParameterBuffer<'float32'>", 'Separate buffer for affine placement parameters.', {required: true}),
-      makeParam('maximumIterations', 'number', 'GPU-gated deduplication rounds, 1–64.', {default: '16'}),
-      makeParam('output', 'GPUInstanceSegmentationOutput', 'Caller-owned labels, polygons, prompt lineage and status.', {required: true})
+      makeParam('grid', 'GPURasterMetadata', 'Common area-pixel grid and its native XY affine.', {
+        required: true
+      }),
+      makeParam(
+        'tiles',
+        'GPUTinyCLIPPromptExtractionRecipeProps["tiles"]',
+        'Up to four RGB tiles with explicit prompts and detector boxes.',
+        {required: true}
+      ),
+      makeParam(
+        'grounding',
+        'GPUTinyCLIPPromptExtractionRecipeProps["grounding"]',
+        'One selection binding or undefined for each tile.',
+        {required: true}
+      ),
+      makeParam('weights', 'MobileSAMWeights', 'Caller-supplied packed MobileSAM groups.', {
+        required: true
+      }),
+      makeParam('parameters', FLOAT, 'Packed mask logit and overlap IoU thresholds.', {
+        required: true
+      }),
+      makeParam(
+        'polygonParameters',
+        "GPUParameterBuffer<'float32'>",
+        'Separate buffer for affine placement parameters.',
+        {required: true}
+      ),
+      makeParam('maximumIterations', 'number', 'GPU-gated deduplication rounds, 1–64.', {
+        default: '16'
+      }),
+      makeParam(
+        'output',
+        'GPUInstanceSegmentationOutput',
+        'Caller-owned labels, polygons, prompt lineage and status.',
+        {required: true}
+      )
     ],
     outputs: [
-      makeOutput('outputs', 'GPUTinyCLIPPromptExtractionRecipeResult["outputs"]', 'Labels, polygons, prompt lineage and per-tile selected object rows and IDs.'),
-      makeOutput('promptTileOffsets / callerPromptCounts', 'readonly number[]', 'Tile offsets and explicit prompt counts for joining the selected rows.'),
-      makeOutput('status', 'GPURecipeStatusPort', 'Grounding and segmentation stage certificates.')
+      makeOutput(
+        'outputs',
+        'GPUTinyCLIPPromptExtractionRecipeResult["outputs"]',
+        'Labels, polygons, prompt lineage and per-tile selected object rows and IDs.'
+      ),
+      makeOutput(
+        'promptTileOffsets / callerPromptCounts',
+        'readonly number[]',
+        'Tile offsets and explicit prompt counts for joining the selected rows.'
+      ),
+      makeOutput('status', 'GPURecipeStatusPort', 'Grounding and segmentation stage certificates.'),
+      makeOutput(
+        'grid',
+        'Readonly<GPURasterMetadata>',
+        'Common area-pixel grid and native XY affine.'
+      ),
+      makeOutput(
+        'localOrigin',
+        'readonly [number, number]',
+        'Add this native XY origin to the stored polygon coordinates.'
+      ),
+      makeOutput(
+        'contributors',
+        'GPUTinyCLIPPromptExtractionRecipeResult["contributors"]',
+        'Selection and segmentation contributors in declaration order.'
+      ),
+      makeOutput(
+        'intermediates',
+        'GPUTinyCLIPPromptExtractionRecipeResult["intermediates"]',
+        'Graph-owned tile labels and deduplication evidence.'
+      ),
+      makeOutput(
+        'estimatedCommandNodeCount',
+        'number',
+        'Upper bound on command nodes for selection and segmentation.'
+      )
     ],
     example: [
       "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
-      "import {addTinyCLIPPromptExtractionRecipe, type GPUTinyCLIPPromptExtractionRecipeProps} from '" + IMPORT_PATH + "';",
+      "import {addTinyCLIPPromptExtractionRecipe, type GPUTinyCLIPPromptExtractionRecipeProps} from '" +
+        IMPORT_PATH +
+        "';",
       '',
       'function addGroundedInstances(graph: GPUCommandGraph, props: GPUTinyCLIPPromptExtractionRecipeProps) {',
       '  // Declare the TinyCLIP encoders before this recipe or import their results.',
@@ -2617,7 +2992,10 @@ function addPlaneSweep(
       '  return {selections: result.outputs.selections, lineage: result.outputs.lineage, status: result.status};',
       '}'
     ].join('\n'),
-    preview: {kind: 'raster', caption: 'Text-selected masks with illustrative TinyCLIP and MobileSAM weights.'},
+    preview: {
+      kind: 'raster',
+      caption: 'Text-selected masks with illustrative TinyCLIP and MobileSAM weights.'
+    },
     related: ['tinyclip-encoder', 'tinyclip-detection-selection', 'instance-segmentation'],
     reference: 'api/gpu-raster/segment-anything',
     maturity: 'experimental'
@@ -2859,26 +3237,65 @@ function addPlaneSweep(
       makeParam('second', 'GPUDepthOdometryFrame', 'Second grid, pixel coordinates and axial Z.', {
         required: true
       }),
-      makeParam('matches', 'GPUDepthOdometryMatches', 'Pair row IDs, live count and optional loss evidence.', {
-        required: true
-      }),
-      makeParam('parameters', FLOAT, 'Nine words for both cameras’ intrinsics and the 3D inlier radius.', {
-        required: true
-      }),
-      makeParam('previousPose', 'GPUDepthOdometryPose', 'Path origin to first camera, with a validity flag.'),
-      makeParam('knownPose', FLOAT, 'Known path origin to second camera. Supply with drift output.'),
-      makeParam('spatialContext', 'GPUSpatialContext', 'Local Euclidean camera coordinates with optional linear units.'),
-      makeParam('output', 'GPUDepthOdometryOutput', 'Caller-owned pose, validity, inlier, drift and status views.', {
-        required: true
-      })
+      makeParam(
+        'matches',
+        'GPUDepthOdometryMatches',
+        'Pair row IDs, live count and optional loss evidence.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'parameters',
+        FLOAT,
+        'Nine words for both cameras’ intrinsics and the 3D inlier radius.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'previousPose',
+        'GPUDepthOdometryPose',
+        'Path origin to first camera, with a validity flag.'
+      ),
+      makeParam(
+        'knownPose',
+        FLOAT,
+        'Known path origin to second camera. Supply with drift output.'
+      ),
+      makeParam(
+        'spatialContext',
+        'GPUSpatialContext',
+        'Local Euclidean camera coordinates with optional linear units.'
+      ),
+      makeParam(
+        'output',
+        'GPUDepthOdometryOutput',
+        'Caller-owned pose, validity, inlier, drift and status views.',
+        {
+          required: true
+        }
+      )
     ],
     outputs: [
-      makeOutput('relativeTransform', FLOAT, 'Row-major 3 × 4 transform mapping first-camera points into the second.'),
+      makeOutput(
+        'relativeTransform',
+        FLOAT,
+        'Row-major 3 × 4 transform mapping first-camera points into the second.'
+      ),
       makeOutput('validity', UINT, 'One when the relative fit is usable.'),
       makeOutput('inlierCount', UINT, 'Final inlier count against the published relative fit.'),
       makeOutput('path', 'GPUDepthOdometryPose', 'Path origin to second camera, with validity.'),
-      makeOutput('drift', 'GPUDepthOdometryOutput["drift"]', 'Optional position and orientation errors in depth units and radians.'),
-      makeOutput('status', 'GPUDepthOdometryOutput["status"]', 'Completeness, invalid count, input loss and approximation.')
+      makeOutput(
+        'drift',
+        'GPUDepthOdometryOutput["drift"]',
+        'Optional position and orientation errors in depth units and radians.'
+      ),
+      makeOutput(
+        'status',
+        'GPUDepthOdometryOutput["status"]',
+        'Completeness, invalid count, input loss and approximation.'
+      )
     ],
     example: [
       "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
@@ -2917,43 +3334,80 @@ function addPlaneSweep(
     explanation:
       'Compare usable frames with the last keyframe by overlap, track survival and rotation-compensated angular parallax. Each clip uses fixed intrinsics and supports 1–64 frames, 1–256 tracks and up to 262,144 match rows. Quantized parallax can change decisions near the threshold.',
     interpretation: {
-      summary: 'Use the published frame IDs to index the original clip and the flags to read matches in source order.',
+      summary:
+        'Use the published frame IDs to index the original clip and the flags to read matches in source order.',
       cautions: [
-        {text: 'Completeness requires a usable full clip, sufficient capacity and explicit upstream certificates.'}
+        {
+          text: 'Completeness requires a usable full clip, sufficient capacity and explicit upstream certificates.'
+        }
       ]
     },
     dataTypes: {input: ['trajectories', 'table'], output: ['trajectories', 'table']},
     useCases: ['detect-change', 'measure'],
     domains: ['remote-sensing'],
     params: [
-      makeParam('frameCount', 'number', 'Number of source frames, from 1 to 64.', {required: true}),
-      makeParam('trackCount', 'number', 'Number of stable track rows, from 1 to 256.', {required: true}),
+      makeParam(
+        'frameCount',
+        'number',
+        '1–64 frames. maximumIterations is 0–frameCount and defaults to the full clip.',
+        {required: true}
+      ),
+      makeParam('trackCount', 'number', 'Number of stable track rows, from 1 to 256.', {
+        required: true
+      }),
       makeParam('poses', FLOAT, 'Twelve row-major float32 words per rigid camera pose.', {
         required: true
       }),
-      makeParam('extrinsicDirection', '"world-to-camera" | "camera-to-world"', 'Direction of the pose matrices.', {
-        default: 'world-to-camera'
-      }),
-      makeParam('positions', FLOAT, 'Track-major undistorted x, y observations in integer-centered pixels.', {
-        required: true
-      }),
+      makeParam(
+        'extrinsicDirection',
+        '"world-to-camera" | "camera-to-world"',
+        'Direction of the pose matrices.',
+        {
+          default: 'world-to-camera'
+        }
+      ),
+      makeParam(
+        'positions',
+        FLOAT,
+        'Track-major undistorted x, y observations in integer-centered pixels.',
+        {
+          required: true
+        }
+      ),
       makeParam('mask', UINT, 'One usable-observation flag per track and frame.', {required: true}),
       makeParam('parameters', FLOAT, 'Seven float32 calibration and selection settings.', {
         required: true
       }),
-      makeParam('maximumIterations', 'number', 'Chronological frame budget, from 0 to frameCount.', {
-        default: 'frameCount'
-      }),
-      makeParam('matches', 'GPUKeyframeSelectionMatches', 'Owning frame per source match row, with optional upstream status.')
+      makeParam(
+        'matches',
+        'GPUKeyframeSelectionMatches',
+        'Owning frame per source match row, with optional upstream status.'
+      )
     ],
     outputs: [
-      makeOutput('ids', UINT, 'Chronological source frame rows. Capacity ranges from 1 to frameCount.'),
+      makeOutput(
+        'ids',
+        UINT,
+        'Chronological source frame rows. Capacity ranges from 1 to frameCount.'
+      ),
       makeOutput('poses', FLOAT, 'The twelve original float32 pose words per published keyframe.'),
-      makeOutput('matches.validity', UINT, 'One flag per source match row, set when its owning frame is published.'),
-      makeOutput('status', 'GPUKeyframeSelectionStatus', 'Counts, budget, completeness and angular approximation.')
+      makeOutput(
+        'matches.validity',
+        UINT,
+        'One flag per source match row, set when its owning frame is published.'
+      ),
+      makeOutput(
+        'status',
+        'GPUKeyframeSelectionStatus',
+        'Counts, budget, completeness and angular approximation.'
+      )
     ],
     example: makeExample({
-      symbols: ['getGPUKeyframeSelectionParameterValues', 'GPUKeyframeSelection', 'KEYFRAME_POSE_WORD_COUNT'],
+      symbols: [
+        'getGPUKeyframeSelectionParameterValues',
+        'GPUKeyframeSelection',
+        'KEYFRAME_POSE_WORD_COUNT'
+      ],
       setup: [
         'const frameCount = 8, trackCount = 5, capacity = 8;',
         'const scalar = (id: string) => view(id, "uint32", 1);',
@@ -3190,7 +3644,11 @@ function addPlaneSweep(
         'At most 4,294,967,232 fine cells before device limits. Anchor words are exact.'
       ),
       makeOutput('validity', UINT, 'One for each usable fine cell.'),
-      makeOutput('synthesized', UINT, 'One for usable inserted cells, including bilinear-only values.'),
+      makeOutput(
+        'synthesized',
+        UINT,
+        'One for usable inserted cells, including bilinear-only values.'
+      ),
       makeOutput(
         'status',
         'GPURasterSpatialSuperResolutionOutput["status"]',
@@ -3416,11 +3874,16 @@ function addPlaneSweep(
     explanation:
       'Supply three decoder outputs, normalized encoder references and float32 head weights for one 640 × 640 tile. Choose Nano (128 channels) or Small (256 channels) for 300 queries and 33 bins per side. The preview uses synthetic tensors and illustrative weights.',
     interpretation: {
-      summary: 'Hover over a colored detection box to read its class and score. Muted outlines show the input references.',
+      summary:
+        'Hover over a colored detection box to read its class and score. Muted outlines show the input references.',
       cautions: [
         {text: 'The head selects the top 300 query and class pairs before clipping and filtering.'},
-        {text: 'Use 1–256 classes (default 80) and 1–300 output rows. Check count, requiredCount and complete.'},
-        {text: 'Each weight shard is capped at 4 MiB with 256-byte tensor starts. The largest scratch binding is at most 512 KiB. WebGPU device limits apply.'},
+        {
+          text: 'Use 1–256 classes (default 80) and 1–300 output rows. Check count, requiredCount and complete.'
+        },
+        {
+          text: 'Each weight shard is capped at 4 MiB with 256-byte tensor starts. The largest scratch binding is at most 512 KiB. WebGPU device limits apply.'
+        },
         {text: 'Released-checkpoint comparisons and performance measurements remain open.'}
       ]
     },
@@ -3441,9 +3904,14 @@ function addPlaneSweep(
         'Three packed decoder outputs in layer order.',
         {required: true}
       ),
-      makeParam('referenceBoxes', FLOAT, 'Packed 300 × 4 normalized encoder references in query order.', {
-        required: true
-      }),
+      makeParam(
+        'referenceBoxes',
+        FLOAT,
+        'Packed 300 × 4 normalized encoder references in query order.',
+        {
+          required: true
+        }
+      ),
       makeParam(
         'weights',
         'GPUDFineObjectDetectionHeadProps["weights"]',
@@ -3453,9 +3921,14 @@ function addPlaneSweep(
       makeParam('parameters', FLOAT, 'Packed scoreThreshold and pixel affine for the frame.', {
         required: true
       }),
-      makeParam('output', 'GPUDFineObjectDetectionHeadOutput', 'Detection views with 1–300 rows and status.', {
-        required: true
-      })
+      makeParam(
+        'output',
+        'GPUDFineObjectDetectionHeadOutput',
+        'Detection views with 1–300 rows and status.',
+        {
+          required: true
+        }
+      )
     ],
     outputs: [
       makeOutput(
@@ -3622,7 +4095,8 @@ function addPlaneSweep(
     explanation:
       'Resample logits before softmax, then read the top classes and probabilities on the source grid. Equal logits rank by class order. The confidence cutoff withholds the winning label while keeping the ranks available.',
     interpretation: {
-      summary: 'Slide across the mask to change the confidence cutoff and inspect the winning probability.',
+      summary:
+        'Slide across the mask to change the confidence cutoff and inspect the winning probability.',
       cautions: [
         {text: 'The preview uses synthetic logits. Muted pixels are unknown.'},
         {
@@ -3679,10 +4153,22 @@ function addPlaneSweep(
     ],
     outputs: [
       makeOutput('classIds', UINT, 'Winning class per source pixel or 0xffffffff for unknown.'),
-      makeOutput('validity', UINT, 'One where a valid prediction meets the cutoff, zero otherwise.'),
+      makeOutput(
+        'validity',
+        UINT,
+        'One where a valid prediction meets the cutoff, zero otherwise.'
+      ),
       makeOutput('topClassIds', UINT, 'Rank-major class indices, retained below the cutoff.'),
-      makeOutput('topProbabilities', FLOAT, 'Rank-major probabilities normalized over all classes.'),
-      makeOutput('status', 'Required<GPUCompletenessStatusPort>', 'One uint32 complete certificate.')
+      makeOutput(
+        'topProbabilities',
+        FLOAT,
+        'Rank-major probabilities normalized over all classes.'
+      ),
+      makeOutput(
+        'status',
+        'Required<GPUCompletenessStatusPort>',
+        'One uint32 complete certificate.'
+      )
     ],
     example: [
       "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
@@ -4170,16 +4656,20 @@ function addHazeFit(graph: GPUCommandGraph, source: Source) {
     kind: 'class',
     importPath: IMPORT_PATH,
     title: 'Depth-backed scene flow',
-    summary: 'Lifts forward optical flow and calibrated depth pairs to scene-frame XYZ displacement in metres.',
+    summary:
+      'Lifts forward optical flow and calibrated depth pairs to scene-frame XYZ displacement in metres.',
     explanation:
-      'Supply axial depths with integer-centered intrinsics and world-to-camera extrinsics, plus a source mask for known occlusions. The limit is 8192 pixels per axis and 8,388,608 total, subject to device limits. Inverse-depth sampling accepts depths within [2⁻¹²⁶, 2¹²⁶] and marks unusable correspondences or rays outside the 2¹²⁴ float32 envelope as unknown.',
+      'Supply axial depths, integer-centered intrinsics and world-to-camera extrinsics, with a source mask for known occlusions. Optional paired-depth visibility compares predicted and observed second-camera depths and reports per-pixel status. Inverse-depth sampling uses depths in [2⁻¹²⁶, 2¹²⁶] and marks unusable correspondences or rays outside the 2¹²⁴ float32 envelope as unknown.',
     dataTypes: {input: ['raster'], output: ['raster', 'table']},
     useCases: ['detect-change', 'measure'],
     domains: ['remote-sensing'],
     params: [
-      makeParam('grid', 'Pick<GPURasterMetadata, "width" | "height">', 'Shared image dimensions.', {
-        required: true
-      }),
+      makeParam(
+        'grid',
+        'Pick<GPURasterMetadata, "width" | "height">',
+        'Up to 8192 pixels per axis and 8,388,608 total, subject to device limits.',
+        {required: true}
+      ),
       makeParam(
         'flow',
         'GPURasterOpticalFlowComponents',
@@ -4189,16 +4679,30 @@ function addHazeFit(graph: GPUCommandGraph, source: Source) {
       makeParam('firstDepth', 'GPURasterBufferBand<"float32">', 'First camera-axis Z in metres.', {
         required: true
       }),
-      makeParam('secondDepth', 'GPURasterBufferBand<"float32">', 'Second camera-axis Z in metres.', {
-        required: true
-      }),
+      makeParam(
+        'secondDepth',
+        'GPURasterBufferBand<"float32">',
+        'Second camera-axis Z in metres.',
+        {
+          required: true
+        }
+      ),
       makeParam('mask', UINT, 'Source visibility and usable-flow mask. Zero excludes a pixel.'),
-      makeParam('inputComplete', 'GPUStatusScalar', 'Optional one-word certificate. Must equal one.'),
-      makeParam('parameters', FLOAT, '34 packed camera and depth-threshold words.', {required: true}),
+      makeParam(
+        'inputComplete',
+        'GPUStatusScalar',
+        'Optional one-word certificate. Must equal one.'
+      ),
+      makeParam(
+        'parameters',
+        FLOAT,
+        '34 words for mask-only flow or 35 for paired-depth visibility.',
+        {required: true}
+      ),
       makeParam(
         'output',
         'GPURasterSceneFlowOutput',
-        'Disjoint packed displacement, validity and status.',
+        'Disjoint displacement, validity, frame status and optional rowStatus.',
         {required: true}
       )
     ],
@@ -4223,11 +4727,11 @@ import {
   type GPURasterSceneFlowParameters, type GPURasterSceneFlowProps
 } from '@luma-contributors/analysis/raster-analysis';
 export function addSceneFlow(
-  device: Device, graph: GPUCommandGraph, settings: GPURasterSceneFlowParameters,
-  inputs: Omit<GPURasterSceneFlowProps, 'parameters' | 'output'>
+  device: Device, graph: GPUCommandGraph, settings: Omit<GPURasterSceneFlowParameters, 'visibilityDepthTolerance'>,
+  inputs: Omit<GPURasterSceneFlowProps, 'parameters' | 'output' | 'predictedSecondDepth'>
 ) {
   const count = inputs.grid.width * inputs.grid.height;
-  const values = getGPURasterSceneFlowParameterValues(settings);
+  const values = getGPURasterSceneFlowParameterValues({...settings, visibilityDepthTolerance: undefined});
   const parameters = new GPUParameterBuffer(device, {id: 'calibration', format: 'float32', length: values.length, values});
   const output = {
     displacement: createTransientView(graph, 'displacement', 'float32x3', count),

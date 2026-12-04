@@ -6,7 +6,10 @@ import type {Buffer} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it, vi} from 'vitest';
-import {GPUParameterBuffer, importGraphBuffer} from '../../../../src/analysis-core/kernels/gpu-contributor-utils';
+import {
+  GPUParameterBuffer,
+  importGraphBuffer
+} from '../../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {GPUNetworkTraversalAdapter} from '../../../../src/gpu-network/graph-traversal-adapter/gpu-network-traversal-adapter';
 import {GPUNetworkDeltaSteppingRouting} from '../../../../src/gpu-network/network-optimization/delta-stepping-routing/gpu-network-delta-stepping-routing';
 import {getGPUNetworkDeltaSteppingRoutingParameterValues} from '../../../../src/gpu-network/network-optimization/delta-stepping-routing/delta-stepping-routing-parameters';
@@ -47,7 +50,10 @@ async function runRouting(
     format: Format,
     length: number
   ) => {
-    const handle = graph.importBuffer({id, byteLength: buffer.byteLength, usage: buffer.usage}, buffer);
+    const handle = graph.importBuffer(
+      {id, byteLength: buffer.byteLength, usage: buffer.usage},
+      buffer
+    );
     return graph.createDataView(handle, {
       format,
       length,
@@ -70,7 +76,12 @@ async function runRouting(
   const batchCount = initial.sources.length;
   const rowCount = nodeCount * batchCount;
   const names = [
-    'complete', 'converged', 'iterationCount', 'iterationLimitReached', 'candidateOverflow', 'invalidCount'
+    'complete',
+    'converged',
+    'iterationCount',
+    'iterationLimitReached',
+    'candidateOverflow',
+    'invalidCount'
   ] as const;
   try {
     const parameterValues = getGPUNetworkDeltaSteppingRoutingParameterValues(initial.delta);
@@ -79,7 +90,10 @@ async function runRouting(
     const weights = addInput(initial.scene.weights);
     const sources = addInput(initial.sources);
     const parameters = new GPUParameterBuffer(device, {
-      id: 'delta-parameters', format: 'float32', length: 1, values: parameterValues
+      id: 'delta-parameters',
+      format: 'float32',
+      length: 1,
+      values: parameterValues
     });
     ownedResources.push(parameters);
     const costs = addOutput(rowCount);
@@ -92,38 +106,61 @@ async function runRouting(
       kind: 'csr',
       topology: {
         offsets: importGraphBuffer(graph, 'input-offsets', offsets, 'uint32'),
-        neighbors: importGraphBuffer(graph, 'input-neighbors', neighbors, 'uint32', initial.scene.neighbors.length),
-        weights: importGraphBuffer(graph, 'input-weights', weights, 'float32', initial.scene.weights.length)
+        neighbors: importGraphBuffer(
+          graph,
+          'input-neighbors',
+          neighbors,
+          'uint32',
+          initial.scene.neighbors.length
+        ),
+        weights: importGraphBuffer(
+          graph,
+          'input-weights',
+          weights,
+          'float32',
+          initial.scene.weights.length
+        )
       }
     });
     graph.add(topology);
     const routingStatusView = importBatchView('output-status', routingStatus, 'uint32', batchCount);
-    const diagnostics = Object.fromEntries(names.map((name, index) => [
-      name,
-      packRoutingStatus && name === 'complete'
-        ? graph.createDataView(routingStatusView.buffer, {
-            format: 'uint32', length: 1, byteOffset: batchCount * 4
-          })
-        : importGraphBuffer(graph, name, diagnosticBuffers[index], 'uint32')
-    ]));
-    graph.add(new GPUNetworkDeltaSteppingRouting({
-      topology,
-      sources: importBatchView('input-sources', sources, 'uint32', batchCount),
-      parameters: parameters.importToGraph(graph),
-      bucketCount,
-      maximumIterations,
-      output: {
-        costs: importBatchView('output-costs', costs, 'float32', rowCount),
-        predecessorEdges: importBatchView('output-predecessors', predecessors, 'uint32', rowCount),
-        routingStatus: routingStatusView,
-        status: {
-          ...diagnostics,
-          complete: diagnostics.complete,
-          iterationLimitReached: diagnostics.iterationLimitReached,
-          candidateOverflow: diagnostics.candidateOverflow
+    const diagnostics = Object.fromEntries(
+      names.map((name, index) => [
+        name,
+        packRoutingStatus && name === 'complete'
+          ? graph.createDataView(routingStatusView.buffer, {
+              format: 'uint32',
+              length: 1,
+              byteOffset: batchCount * 4
+            })
+          : importGraphBuffer(graph, name, diagnosticBuffers[index], 'uint32')
+      ])
+    );
+    graph.add(
+      new GPUNetworkDeltaSteppingRouting({
+        topology,
+        sources: importBatchView('input-sources', sources, 'uint32', batchCount),
+        parameters: parameters.importToGraph(graph),
+        bucketCount,
+        maximumIterations,
+        output: {
+          costs: importBatchView('output-costs', costs, 'float32', rowCount),
+          predecessorEdges: importBatchView(
+            'output-predecessors',
+            predecessors,
+            'uint32',
+            rowCount
+          ),
+          routingStatus: routingStatusView,
+          status: {
+            ...diagnostics,
+            complete: diagnostics['complete'],
+            iterationLimitReached: diagnostics['iterationLimitReached'],
+            candidateOverflow: diagnostics['candidateOverflow']
+          }
         }
-      }
-    }));
+      })
+    );
     const compiled = await graph.compileAsync();
     try {
       const results = [];
@@ -136,7 +173,10 @@ async function runRouting(
           parameters.write(Float32Array.of(frame.delta));
         }
         submitGraph(device, compiled);
-        const statusWords = await readUint32(routingStatus, Math.max(1, batchCount + Number(packRoutingStatus)));
+        const statusWords = await readUint32(
+          routingStatus,
+          Math.max(1, batchCount + Number(packRoutingStatus))
+        );
         results.push({
           costs: rowCount ? await readFloat32(costs, rowCount) : [],
           predecessorEdges: rowCount ? await readUint32(predecessors, rowCount) : [],
@@ -148,12 +188,16 @@ async function runRouting(
               routingStatus: statusWords[0]
             }
           }),
-          status: Object.fromEntries(await Promise.all(names.map(async (name, index) => [
-            name,
-            packRoutingStatus && name === 'complete'
-              ? statusWords[batchCount]
-              : (await readUint32(diagnosticBuffers[index], 1))[0]
-          ])))
+          status: Object.fromEntries(
+            await Promise.all(
+              names.map(async (name, index) => [
+                name,
+                packRoutingStatus && name === 'complete'
+                  ? statusWords[batchCount]
+                  : (await readUint32(diagnosticBuffers[index], 1))[0]
+              ])
+            )
+          )
         });
       }
       return results;
@@ -171,7 +215,11 @@ it('matches per-source Dijkstra costs and original CSR predecessor paths through
   const nodeCount = TIED_ROUTES.offsets.length - 1;
   expect(result.routingStatus).toEqual([0, 0, 0, 0]);
   expect(result.status).toMatchObject({
-    complete: 1, converged: 1, invalidCount: 0, iterationLimitReached: 0, candidateOverflow: 0
+    complete: 1,
+    converged: 1,
+    invalidCount: 0,
+    iterationLimitReached: 0,
+    candidateOverflow: 0
   });
   for (const [batchRow, source] of sources.entries()) {
     const expected = computeDijkstra(TIED_ROUTES, source);
@@ -184,13 +232,19 @@ it('matches per-source Dijkstra costs and original CSR predecessor paths through
       if (!Number.isFinite(distance)) continue;
       const path = reconstructRoute(TIED_ROUTES, predecessors, source, node);
       expect(path).toEqual(reconstructRoute(TIED_ROUTES, expected.predecessorEdges, source, node));
-      expect(path.reduce((cost, edgeSlot) => cost + TIED_ROUTES.weights[edgeSlot], 0)).toBe(distance);
+      expect(path.reduce((cost, edgeSlot) => cost + TIED_ROUTES.weights[edgeSlot], 0)).toBe(
+        distance
+      );
     }
   }
 });
 
 it('reopens decreased light labels and uses their final values on heavy edges', async () => {
-  const [result] = await runRouting({scene: REOPEN_LIGHT_BUCKET, sources: Uint32Array.of(0), delta: 2});
+  const [result] = await runRouting({
+    scene: REOPEN_LIGHT_BUCKET,
+    sources: Uint32Array.of(0),
+    delta: 2
+  });
   expect(result).toMatchObject({
     ...computeDijkstra(REOPEN_LIGHT_BUCKET, 0),
     routingStatus: [0],
@@ -219,12 +273,30 @@ it('publishes per-source bucket overflow and tentative paths independently of a 
     {bucketCount: 3}
   );
   expect(result.routingStatus).toEqual([3, 0]);
-  expect(result.costs).toEqual([0, 1, 0.5, 6, Infinity, 1, Infinity, Infinity, Infinity, Infinity, Infinity, 0]);
-  expect(reconstructRoute(REOPEN_LIGHT_BUCKET, result.predecessorEdges.slice(0, 6), 0, 3))
-    .toEqual([1, 4, 2]);
+  expect(result.costs).toEqual([
+    0,
+    1,
+    0.5,
+    6,
+    Infinity,
+    1,
+    Infinity,
+    Infinity,
+    Infinity,
+    Infinity,
+    Infinity,
+    0
+  ]);
+  expect(reconstructRoute(REOPEN_LIGHT_BUCKET, result.predecessorEdges.slice(0, 6), 0, 3)).toEqual([
+    1, 4, 2
+  ]);
   expect(result.predecessorEdges[4]).toBe(NO_PREDECESSOR);
   expect(result.status).toMatchObject({
-    complete: 0, converged: 0, iterationLimitReached: 0, candidateOverflow: 1, invalidCount: 0
+    complete: 0,
+    converged: 0,
+    iterationLimitReached: 0,
+    candidateOverflow: 1,
+    invalidCount: 0
   });
 });
 
@@ -236,13 +308,25 @@ it('publishes the seed and the available partial routes at zero and one iteratio
     costs: [0, Infinity, Infinity, Infinity, Infinity, Infinity],
     predecessorEdges: Array(6).fill(NO_PREDECESSOR),
     routingStatus: [2],
-    status: {complete: 0, converged: 0, iterationLimitReached: 1, candidateOverflow: 0, iterationCount: 0}
+    status: {
+      complete: 0,
+      converged: 0,
+      iterationLimitReached: 1,
+      candidateOverflow: 0,
+      iterationCount: 0
+    }
   });
   expect(one).toMatchObject({
     costs: [0, 1.5, 0.5, Infinity, Infinity, Infinity],
     predecessorEdges: [NO_PREDECESSOR, 0, 1, NO_PREDECESSOR, NO_PREDECESSOR, NO_PREDECESSOR],
     routingStatus: [2],
-    status: {complete: 0, converged: 0, iterationLimitReached: 1, candidateOverflow: 0, iterationCount: 2}
+    status: {
+      complete: 0,
+      converged: 0,
+      iterationLimitReached: 1,
+      candidateOverflow: 0,
+      iterationCount: 2
+    }
   });
 });
 
@@ -280,13 +364,21 @@ it('uses exact binary32 bucket boundaries and clears overflow on a successful re
   expect(above.routingStatus).toEqual([3]);
   expect(above.costs).toEqual([0, 6 + 2 ** -20, Infinity]);
   expect(above.status).toEqual({
-    complete: 0, converged: 0, invalidCount: 0, iterationCount: 4,
-    iterationLimitReached: 0, candidateOverflow: 1
+    complete: 0,
+    converged: 0,
+    invalidCount: 0,
+    iterationCount: 4,
+    iterationLimitReached: 0,
+    candidateOverflow: 1
   });
   expect(restored).toEqual(below);
   expect(restored.status).toEqual({
-    complete: 1, converged: 1, invalidCount: 0, iterationCount: 8,
-    iterationLimitReached: 0, candidateOverflow: 0
+    complete: 1,
+    converged: 1,
+    invalidCount: 0,
+    iterationCount: 8,
+    iterationLimitReached: 0,
+    candidateOverflow: 0
   });
 });
 
@@ -304,16 +396,31 @@ it('reports arithmetic overflow as code 1 with no bucket loss and resets it on r
   ]);
   expect(overflow.routingStatus).toEqual([1, 0]);
   expect(overflow.costs).toEqual([0, largeCost, Infinity, Infinity, Infinity, 0]);
-  expect(overflow.predecessorEdges).toEqual([NO_PREDECESSOR, 0, NO_PREDECESSOR, NO_PREDECESSOR, NO_PREDECESSOR, NO_PREDECESSOR]);
+  expect(overflow.predecessorEdges).toEqual([
+    NO_PREDECESSOR,
+    0,
+    NO_PREDECESSOR,
+    NO_PREDECESSOR,
+    NO_PREDECESSOR,
+    NO_PREDECESSOR
+  ]);
   expect(overflow.status).toEqual({
-    complete: 0, converged: 0, invalidCount: 1, iterationCount: 6,
-    iterationLimitReached: 0, candidateOverflow: 0
+    complete: 0,
+    converged: 0,
+    invalidCount: 1,
+    iterationCount: 6,
+    iterationLimitReached: 0,
+    candidateOverflow: 0
   });
   expect(heavyOverflow).toEqual(overflow);
   expect(success.routingStatus).toEqual([0, 0]);
   expect(success.status).toEqual({
-    complete: 1, converged: 1, invalidCount: 0, iterationCount: 8,
-    iterationLimitReached: 0, candidateOverflow: 0
+    complete: 1,
+    converged: 1,
+    invalidCount: 0,
+    iterationCount: 8,
+    iterationLimitReached: 0,
+    candidateOverflow: 0
   });
 });
 
@@ -327,7 +434,14 @@ it('preserves subnormal costs and rounds halfway route sums to even', async () =
   };
   const [result] = await runRouting({scene, sources: Uint32Array.of(0), delta: normal});
   expect(result.routingStatus).toEqual([0]);
-  expect(result.costs).toEqual([0, unit, 2 * unit, normal + 2 * unit, normal + 4 * unit, normal + 4 * unit]);
+  expect(result.costs).toEqual([
+    0,
+    unit,
+    2 * unit,
+    normal + 2 * unit,
+    normal + 4 * unit,
+    normal + 4 * unit
+  ]);
   expect(result.predecessorEdges).toEqual([NO_PREDECESSOR, 0, 1, 2, 3, 4]);
   expect(result).toMatchObject(computeDijkstra(scene, 0));
 });
@@ -351,8 +465,12 @@ it('rewrites results after invalid sources, bad CSR and invalid delta', async ()
     expect(result.costs).toEqual(Array(12).fill(Infinity));
     expect(result.predecessorEdges).toEqual(Array(12).fill(NO_PREDECESSOR));
     expect(result.status).toEqual({
-      complete: 0, converged: 0, invalidCount: 2, iterationCount: 0,
-      iterationLimitReached: 0, candidateOverflow: 0
+      complete: 0,
+      converged: 0,
+      invalidCount: 2,
+      iterationCount: 0,
+      iterationLimitReached: 0,
+      candidateOverflow: 0
     });
   }
   expect(restored).toEqual(first);
@@ -365,15 +483,28 @@ it('skips closed edges on reachable and disconnected rows without invalidating e
   expect(result.routingStatus).toEqual([0, 0]);
   expect(result.costs).toEqual([0, 1, Infinity, Infinity, Infinity, 0]);
   expect(result.costs).toEqual(expected.flatMap(reference => reference.costs));
-  expect(result.predecessorEdges).toEqual(expected.flatMap(reference => reference.predecessorEdges));
+  expect(result.predecessorEdges).toEqual(
+    expected.flatMap(reference => reference.predecessorEdges)
+  );
   expect(result.status).toMatchObject({
-    complete: 1, converged: 1, invalidCount: 0, iterationLimitReached: 0, candidateOverflow: 0
+    complete: 1,
+    converged: 1,
+    invalidCount: 0,
+    iterationLimitReached: 0,
+    candidateOverflow: 0
   });
 });
 
 it('handles skipped slots, isolated vertices and a wide CSR row with deterministic parallel ties', async () => {
   const parallelCount = 257;
-  const offsets = Uint32Array.of(0, 0, parallelCount, parallelCount, parallelCount, parallelCount + 1);
+  const offsets = Uint32Array.of(
+    0,
+    0,
+    parallelCount,
+    parallelCount,
+    parallelCount,
+    parallelCount + 1
+  );
   const neighbors = new Uint32Array(parallelCount + 2).fill(4);
   const weights = new Float32Array(parallelCount + 2).fill(1);
   neighbors[0] = NO_PREDECESSOR;
@@ -384,9 +515,17 @@ it('handles skipped slots, isolated vertices and a wide CSR row with determinist
   const scene = {offsets, neighbors, weights};
   const [result] = await runRouting({scene, sources: Uint32Array.of(1), delta: 1});
   expect(result).toMatchObject({
-    ...computeDijkstra(scene, 1), routingStatus: [0], status: {complete: 1, invalidCount: 0}
+    ...computeDijkstra(scene, 1),
+    routingStatus: [0],
+    status: {complete: 1, invalidCount: 0}
   });
-  expect(result.predecessorEdges).toEqual([NO_PREDECESSOR, NO_PREDECESSOR, parallelCount, NO_PREDECESSOR, 1]);
+  expect(result.predecessorEdges).toEqual([
+    NO_PREDECESSOR,
+    NO_PREDECESSOR,
+    parallelCount,
+    NO_PREDECESSOR,
+    1
+  ]);
 });
 
 it('selects pending vertices beyond the first reduction lane tile for each source', async () => {
@@ -404,15 +543,24 @@ it('selects pending vertices beyond the first reduction lane tile for each sourc
   const references = Array.from(sources, source => computeDijkstra(scene, source));
   expect(result.routingStatus).toEqual([0, 0]);
   expect(result.costs).toEqual(references.flatMap(reference => reference.costs));
-  expect(result.predecessorEdges).toEqual(references.flatMap(reference => reference.predecessorEdges));
+  expect(result.predecessorEdges).toEqual(
+    references.flatMap(reference => reference.predecessorEdges)
+  );
   expect(result.costs[2]).toBe(7);
   expect(result.costs[nodeCount + 2]).toBe(4);
 });
 
 it('certifies empty batches with end-of-buffer slices and valid edgeless searches', async () => {
-  const scene = {offsets: Uint32Array.of(0, 0, 0), neighbors: new Uint32Array(), weights: new Float32Array()};
+  const scene = {
+    offsets: Uint32Array.of(0, 0, 0),
+    neighbors: new Uint32Array(),
+    weights: new Float32Array()
+  };
   const [empty] = await runRouting({scene, sources: new Uint32Array(), delta: 1});
-  const [edgeless] = await runRouting({scene, sources: Uint32Array.of(1), delta: 1}, {maximumIterations: 0});
+  const [edgeless] = await runRouting(
+    {scene, sources: Uint32Array.of(1), delta: 1},
+    {maximumIterations: 0}
+  );
   expect(empty).toEqual({
     costs: [],
     predecessorEdges: [],
@@ -423,13 +571,19 @@ it('certifies empty batches with end-of-buffer slices and valid edgeless searche
       routingStatus: UNTOUCHED_WORD
     },
     status: {
-      complete: 1, converged: 1, invalidCount: 0, iterationCount: 0,
-      iterationLimitReached: 0, candidateOverflow: 0
+      complete: 1,
+      converged: 1,
+      invalidCount: 0,
+      iterationCount: 0,
+      iterationLimitReached: 0,
+      candidateOverflow: 0
     }
   });
   expect(edgeless).toMatchObject({
-    costs: [Infinity, 0], predecessorEdges: [NO_PREDECESSOR, NO_PREDECESSOR],
-    routingStatus: [0], status: {complete: 1, iterationCount: 0}
+    costs: [Infinity, 0],
+    predecessorEdges: [NO_PREDECESSOR, NO_PREDECESSOR],
+    routingStatus: [0],
+    status: {complete: 1, iterationCount: 0}
   });
 });
 
@@ -440,19 +594,19 @@ it('clears exhaustion when replay leaves only spare slots or closed edges', asyn
     weights: Float32Array.of(1)
   };
   const frame = {scene, sources: Uint32Array.of(0), delta: 1};
-  const [exhausted, spare, closed, restored] = await runRouting(
-    frame,
-    {maximumIterations: 0},
-    [
-      {...frame, scene: {...scene, offsets: Uint32Array.of(0, 0, 0)}},
-      {...frame, scene: {...scene, weights: Float32Array.of(NaN)}},
-      frame
-    ]
-  );
+  const [exhausted, spare, closed, restored] = await runRouting(frame, {maximumIterations: 0}, [
+    {...frame, scene: {...scene, offsets: Uint32Array.of(0, 0, 0)}},
+    {...frame, scene: {...scene, weights: Float32Array.of(NaN)}},
+    frame
+  ]);
   expect(exhausted.routingStatus).toEqual([2]);
   expect(exhausted.status).toEqual({
-    complete: 0, converged: 0, invalidCount: 0, iterationCount: 0,
-    iterationLimitReached: 1, candidateOverflow: 0
+    complete: 0,
+    converged: 0,
+    invalidCount: 0,
+    iterationCount: 0,
+    iterationLimitReached: 1,
+    candidateOverflow: 0
   });
   for (const result of [spare, closed]) {
     expect(result).toEqual({
@@ -460,8 +614,12 @@ it('clears exhaustion when replay leaves only spare slots or closed edges', asyn
       predecessorEdges: [NO_PREDECESSOR, NO_PREDECESSOR],
       routingStatus: [0],
       status: {
-        complete: 1, converged: 1, invalidCount: 0, iterationCount: 0,
-        iterationLimitReached: 0, candidateOverflow: 0
+        complete: 1,
+        converged: 1,
+        invalidCount: 0,
+        iterationCount: 0,
+        iterationLimitReached: 0,
+        candidateOverflow: 0
       }
     });
   }

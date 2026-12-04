@@ -2,9 +2,6 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-// Scoped host builds also need the app's declaration for its transitive CSV reader dependency.
-/// <reference path="../remote-source-modules.d.ts" />
-
 import {
   WorkflowError,
   encodeKeplerResultPresentation,

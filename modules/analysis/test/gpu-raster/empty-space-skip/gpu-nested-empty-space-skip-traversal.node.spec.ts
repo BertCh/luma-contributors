@@ -68,23 +68,27 @@ it('checks dense-grid first hits and simultaneous face events against hand-count
   partial[5] = [MISSING, 9, 0, 0];
   partial[9] = [MISSING, 10, 0, 0];
   partial[16] = [MISSING, 16, 0, 0];
-  expect(rays.map(ray => traceNestedSkipDenseReference(occupied, partialKnown, ray))).toEqual(partial);
+  expect(rays.map(ray => traceNestedSkipDenseReference(occupied, partialKnown, ray))).toEqual(
+    partial
+  );
 });
 
-it.each(['complete', 'candidateOverflow', 'overflow', 'unresolvedCount'] as const)(
-  'refuses a composed input carrying only producer status.%s',
-  statusField => {
-    const graph = new GPUCommandGraph(createNullWebGPUDevice());
-    const props = propsWithTags(graph);
-    const input = {
-      ...props.input,
-      status: {[statusField]: createTransientView(graph, 'producer-status', 'uint32', 1)}
-    };
-    expect(() => new GPUNestedEmptySpaceSkipTraversal({...props, input})).toThrow(
-      /^nested-empty-space-skip-traversal input\.status must be omitted/
-    );
-  }
-);
+it.each([
+  'complete',
+  'candidateOverflow',
+  'overflow',
+  'unresolvedCount'
+] as const)('refuses a composed input carrying only producer status.%s', statusField => {
+  const graph = new GPUCommandGraph(createNullWebGPUDevice());
+  const props = propsWithTags(graph);
+  const input = {
+    ...props.input,
+    status: {[statusField]: createTransientView(graph, 'producer-status', 'uint32', 1)}
+  };
+  expect(() => new GPUNestedEmptySpaceSkipTraversal({...props, input})).toThrow(
+    /^nested-empty-space-skip-traversal input\.status must be omitted/
+  );
+});
 
 it('rejects longitude and latitude and accepts a declared Cartesian lattice', () => {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());

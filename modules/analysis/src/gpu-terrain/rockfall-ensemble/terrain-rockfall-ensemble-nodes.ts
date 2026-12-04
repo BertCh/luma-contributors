@@ -208,7 +208,11 @@ export function getRockfallCommandNodes<Parameters>(
         invocationCount: realizationCount,
         bindings: [
           getWGSLKernelBinding('state', state),
-          getWGSLKernelBinding('positionAndTime', sweptContact.output.positionAndTime, 'read_write'),
+          getWGSLKernelBinding(
+            'positionAndTime',
+            sweptContact.output.positionAndTime,
+            'read_write'
+          ),
           getWGSLKernelBinding('kineticEnergy', sweptContact.output.kineticEnergy, 'read_write')
         ],
         declarations: ROCKFALL_CONTACT_PUBLISH_DECLARATIONS,

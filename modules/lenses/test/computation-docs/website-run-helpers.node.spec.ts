@@ -91,14 +91,19 @@ test('both chart paths put an exact edge in the upper bin and emit the same guid
       'shuffled count',
       'observed 5 · p 0.750'
     ]);
-    expect(text.labels?.slice(-2).map(label => label.at)).toEqual([[1, 1], [3, 1.06]]);
+    expect(text.labels?.slice(-2).map(label => label.at)).toEqual([
+      [1, 1],
+      [3, 1.06]
+    ]);
     expect(createReferenceHistogramText({...textOptions, histogram: eventHistogram})).toEqual({});
     for (const invalid of [
       {samples: null, observed: 5},
       {samples: [NaN, Infinity], observed: 5},
       {samples: EDGE_SAMPLES, observed: NaN}
     ]) {
-      expect(drawStatisticsHistogram({...options, histogram: statisticsHistogram, ...invalid})).toEqual({
+      expect(
+        drawStatisticsHistogram({...options, histogram: statisticsHistogram, ...invalid})
+      ).toEqual({
         glyphs: [],
         summary: null
       });
@@ -222,7 +227,10 @@ test('chart backing matches both category panel margins and omits inputs-only vi
         'panel-positions',
         wrapRunBuffer('panel-positions', fixture.output('panel-positions', 'float32x2', 4))
       ],
-      ['panel-indices', wrapRunBuffer('panel-indices', fixture.output('panel-indices', 'uint32', 6))],
+      [
+        'panel-indices',
+        wrapRunBuffer('panel-indices', fixture.output('panel-indices', 'uint32', 6))
+      ],
       ['panel-owners', wrapRunBuffer('panel-owners', fixture.output('panel-owners', 'uint32', 2))],
       ['panel-values', wrapRunBuffer('panel-values', fixture.output('panel-values', 'float32', 1))]
     ]);

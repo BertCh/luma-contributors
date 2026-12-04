@@ -2,10 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  ISLAND_ATTACHMENT_NONE,
-  type IslandAttachmentScene
-} from './island-attachment-test-utils';
+import {ISLAND_ATTACHMENT_NONE, type IslandAttachmentScene} from './island-attachment-test-utils';
 
 type UnitVector = readonly [number, number, number];
 
@@ -89,11 +86,46 @@ export function createEmptyIslandScene(
 
 export function createGeographicIslandScene(): IslandAttachmentScene & {weights: Float32Array} {
   const positions = new Float32Array([
-    179.75, 0, -179.75, 0, 177, 0, -177, 0, // 0 and 1 are closer across the seam.
-    0, 89, 30, 89, 0, 87.5, // 4 is closer to 5 along the high latitude than to 6.
-    0, -30, -10, -30, 10, -30, // 8 and 9 tie. In a four-column grid, 9 is in 7's own cell.
-    NaN, 0, 179.75, 90.5, 180.125, 0, 0, Infinity, // 10–12 unusable, 13 has an original edge.
-    0, -90, 110, -65, -110, -65, 120, -75, -120, -75, 140, -80
+    179.75,
+    0,
+    -179.75,
+    0,
+    177,
+    0,
+    -177,
+    0, // 0 and 1 are closer across the seam.
+    0,
+    89,
+    30,
+    89,
+    0,
+    87.5, // 4 is closer to 5 along the high latitude than to 6.
+    0,
+    -30,
+    -10,
+    -30,
+    10,
+    -30, // 8 and 9 tie. In a four-column grid, 9 is in 7's own cell.
+    NaN,
+    0,
+    179.75,
+    90.5,
+    180.125,
+    0,
+    0,
+    Infinity, // 10–12 unusable, 13 has an original edge.
+    0,
+    -90,
+    110,
+    -65,
+    -110,
+    -65,
+    120,
+    -75,
+    -120,
+    -75,
+    140,
+    -80
   ]);
   const rowCount = positions.length / 2;
   const islands = new Set([0, 1, 4, 7, 10, 11, 12]);

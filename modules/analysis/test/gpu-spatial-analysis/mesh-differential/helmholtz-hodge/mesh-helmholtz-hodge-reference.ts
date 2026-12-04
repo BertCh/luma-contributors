@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {assembleMeshReference, type TriangleMesh, type Triple} from '../mesh-differential-reference';
+import {
+  assembleMeshReference,
+  type TriangleMesh,
+  type Triple
+} from '../mesh-differential-reference';
 
 export function measureMeshHodgeResidual(mesh: TriangleMesh, vectors: readonly Triple[]) {
   const {faces} = assembleMeshReference(mesh);
@@ -80,10 +84,10 @@ export function computeMeshHodgeReference(mesh: TriangleMesh, vectors: readonly 
     matrix[vertexCount + constraint][root] = 1;
   }
   const {adjoint} = measureMeshHodgeResidual(mesh, vectors);
-  const potential = solveDenseWithConstraints(matrix, [
-    ...adjoint,
-    ...roots.map(() => 0)
-  ]).slice(0, vertexCount);
+  const potential = solveDenseWithConstraints(matrix, [...adjoint, ...roots.map(() => 0)]).slice(
+    0,
+    vertexCount
+  );
   const gradient = faces.map((face): Triple => {
     if (!face) throw new Error('Oracle requires valid triangles');
     const [first, second, third] = face.vertices;
@@ -94,35 +98,74 @@ export function computeMeshHodgeReference(mesh: TriangleMesh, vectors: readonly 
       thirdBasis[axis] * potential[third];
     return [component(0), component(1), component(2)];
   });
-  const residual = vectors.map(([first, second, third], index): Triple => [
-    first - gradient[index][0],
-    second - gradient[index][1],
-    third - gradient[index][2]
-  ]);
-  return {potential, gradient, residual, residualSquared: measureMeshHodgeResidual(mesh, residual).squaredNorm};
+  const residual = vectors.map(
+    ([first, second, third], index): Triple => [
+      first - gradient[index][0],
+      second - gradient[index][1],
+      third - gradient[index][2]
+    ]
+  );
+  return {
+    potential,
+    gradient,
+    residual,
+    residualSquared: measureMeshHodgeResidual(mesh, residual).squaredNorm
+  };
 }
 
 export const DISCONNECTED_GRADIENT_MESH: TriangleMesh = {
   positions: [
-    [0, 0, 0], [4, 0, 0], [2, 0, 0], [4, 0, 2], [0, 1, 0], [5, 0, 0], [9, 0, 0]
+    [0, 0, 0],
+    [4, 0, 0],
+    [2, 0, 0],
+    [4, 0, 2],
+    [0, 1, 0],
+    [5, 0, 0],
+    [9, 0, 0]
   ],
-  triangles: [[2, 0, 4], [3, 5, 1]]
+  triangles: [
+    [2, 0, 4],
+    [3, 5, 1]
+  ]
 };
-export const DISCONNECTED_GRADIENT_FIELD: Triple[] = [[2, -3, 0], [-1, 0, 4]];
+export const DISCONNECTED_GRADIENT_FIELD: Triple[] = [
+  [2, -3, 0],
+  [-1, 0, 4]
+];
 
 export const CIRCULATION_MESH: TriangleMesh = {
-  positions: [[0, 0, 0], [4, 0, 0], [4, 2, 0], [0, 2, 0], [1, 1, 0]],
-  triangles: [[0, 1, 4], [1, 2, 4], [3, 2, 4], [3, 0, 4]]
+  positions: [
+    [0, 0, 0],
+    [4, 0, 0],
+    [4, 2, 0],
+    [0, 2, 0],
+    [1, 1, 0]
+  ],
+  triangles: [
+    [0, 1, 4],
+    [1, 2, 4],
+    [3, 2, 4],
+    [3, 0, 4]
+  ]
 };
 // Rotated gradient of the piecewise-linear hat at (1, 1), with areas 2, 3, 2, 1.
 // The stream function is constant on the boundary. Its rotated gradient has zero weak adjoint.
-export const CIRCULATION_FIELD: Triple[] = [[-1, 0, 0], [0, -1 / 3, 0], [1, 0, 0], [0, 1, 0]];
-export const MIXED_FIELD = CIRCULATION_FIELD.map(([first, second], index): Triple => [
-  first + 2, second - 1, index - 2
-]);
+export const CIRCULATION_FIELD: Triple[] = [
+  [-1, 0, 0],
+  [0, -1 / 3, 0],
+  [1, 0, 0],
+  [0, 1, 0]
+];
+export const MIXED_FIELD = CIRCULATION_FIELD.map(
+  ([first, second], index): Triple => [first + 2, second - 1, index - 2]
+);
 
 export const LIMITED_MESH: TriangleMesh = {
-  positions: [[1, 0, 0], [0, 0, 0], [0, 1, 0]],
+  positions: [
+    [1, 0, 0],
+    [0, 0, 0],
+    [0, 1, 0]
+  ],
   triangles: [[0, 1, 2]]
 };
 export const LIMITED_FIELD: Triple[] = [[2, -3, 0]];

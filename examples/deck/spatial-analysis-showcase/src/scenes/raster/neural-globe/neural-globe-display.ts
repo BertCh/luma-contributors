@@ -8,16 +8,22 @@ import {createPlaybackClock} from '../../../engine/playback';
 import {SpatialAnalysisResources} from '../../../engine/resources';
 import type {SceneContext, SceneInstance} from '../../scene';
 import {
+  formatNeuralGlobePosition,
   getNeuralGlobeSample,
   NEURAL_GLOBE_BOUNDS,
   NEURAL_GLOBE_ERROR_RANGE,
   NEURAL_GLOBE_FIELD_RANGE,
   NEURAL_GLOBE_FRAME_COUNT,
   NEURAL_GLOBE_GRID,
-  normalizeNeuralGlobeFrameIndex,
+  NEURAL_GLOBE_PLAYBACK_STEP,
+  normalizeNeuralGlobePosition,
   type NeuralGlobeOptions
 } from './neural-globe-field';
-import {createNeuralGlobeFrames} from './neural-globe-stream';
+import {
+  createNeuralGlobeFrames,
+  createNeuralGlobePlaybackDecoder,
+  type NeuralGlobeRasterSnapshot
+} from './neural-globe-stream';
 
 export async function createNeuralGlobeScene(
   context: SceneContext<NeuralGlobeOptions>
@@ -29,12 +35,17 @@ export async function createNeuralGlobeScene(
   if (firstFrame.done) throw new Error('neural-globe source sequence is empty');
 
   const resources = new SpatialAnalysisResources(device, 'neural-globe-display');
+  const playback = createNeuralGlobePlaybackDecoder(device);
   try {
     signal.throwIfAborted();
+    signal.addEventListener('abort', playback.destroy, {once: true});
     const frames = [firstFrame.value];
-    let displayed = firstFrame.value;
+    let displayed: NeuralGlobeRasterSnapshot = firstFrame.value;
     let destroyed = false;
-    let failure: string | undefined;
+    let decoding = false;
+    let streamFailure: string | undefined;
+    const isActive = () => !destroyed && !signal.aborted;
+    const getPosition = () => normalizeNeuralGlobePosition(context.options.frameIndex);
     const buffers = {
       source: resources.createBuffer('source', displayed.source),
       decoded: resources.createBuffer('decoded', displayed.decoded),
@@ -43,69 +54,146 @@ export async function createNeuralGlobeScene(
     const clock = createPlaybackClock(
       context,
       {time: 'frameIndex', play: 'play'},
-      {range: [0, NEURAL_GLOBE_FRAME_COUNT - 1], rate: 0.8, step: 1, notify: true}
+      {
+        range: [0, NEURAL_GLOBE_FRAME_COUNT - 1],
+        rate: 0.8,
+        step: NEURAL_GLOBE_PLAYBACK_STEP,
+        notify: true
+      }
     );
 
-    const showFrame = () => {
-      const requested = normalizeNeuralGlobeFrameIndex(context.options.frameIndex);
-      if (requested !== context.options.frameIndex) context.setOptions({frameIndex: requested});
-      const next = frames[requested];
-      if (next && displayed !== next) {
+    const publishFrame = (next: NeuralGlobeRasterSnapshot) => {
+      if (displayed !== next) {
         displayed = next;
         buffers.source.write(next.source);
         buffers.decoded.write(next.decoded);
         buffers.absoluteError.write(next.absoluteError);
       }
-      context.setStatus(
-        failure ??
-          (next
-            ? `${frames.length} of ${NEURAL_GLOBE_FRAME_COUNT} frames ready`
-            : `Preparing frame ${requested + 1}. Showing frame ${displayed.frameIndex + 1}.`)
+      const formatError = (value: number) =>
+        Number.isFinite(value) ? value.toFixed(4) : 'No data';
+      const fittedFrame = Number.isInteger(next.frameIndex) ? frames[next.frameIndex] : undefined;
+      context.setReadout(
+        'frame',
+        `${formatNeuralGlobePosition(next.frameIndex)} / ${NEURAL_GLOBE_FRAME_COUNT}`
       );
-      context.setReadout('frame', `${displayed.frameIndex + 1} / ${NEURAL_GLOBE_FRAME_COUNT}`);
-      context.setReadout('rmse', displayed.rootMeanSquareError.toFixed(4));
-      context.setReadout('maximumError', displayed.maximumAbsoluteError.toFixed(4));
+      context.setReadout('rmse', formatError(displayed.rootMeanSquareError));
+      context.setReadout('maximumError', formatError(displayed.maximumAbsoluteError));
       context.setReadout('decodeTime', `${displayed.decodeMilliseconds.toFixed(1)} ms`);
       context.setReadout(
         'size',
         `${displayed.encodedByteLength} B / ${displayed.sourceByteLength.toLocaleString()} B` +
-          ` (${(displayed.sourceByteLength / displayed.encodedByteLength).toFixed(1)}×)`
+          ` (${(displayed.sourceByteLength / displayed.encodedByteLength).toFixed(1)}×)` +
+          (fittedFrame ? '' : ' · 2 slices')
       );
       context.setReadout(
         'fit',
-        `${displayed.frameIndex === 0 ? 'Cold start' : 'Previous frame'} · ` +
-          `${displayed.iterationCount} updates${displayed.iterationLimitReached ? ' · budget reached' : ''}`
+        fittedFrame
+          ? `${fittedFrame.frameIndex === 0 ? 'Cold start' : 'Previous frame'} · ` +
+              `${fittedFrame.iterationCount} updates${fittedFrame.iterationLimitReached ? ' · budget reached' : ''}`
+          : `Interpolated frames ${Math.floor(next.frameIndex) + 1} and ${Math.ceil(next.frameIndex) + 1}`
       );
       context.requestLayers();
       context.refreshTooltip();
     };
 
+    const showReady = () => {
+      context.setStatus(
+        streamFailure ?? `${frames.length} of ${NEURAL_GLOBE_FRAME_COUNT} frames ready`
+      );
+    };
+
+    const showFrame = () => {
+      if (!isActive()) return;
+      const requested = getPosition();
+      // Reflect clamping and integer endpoints in the control. Keep fractional clock writes
+      // intact so the clock recognizes its own last write and preserves the elapsed time.
+      if (Number.isInteger(requested) && requested !== context.options.frameIndex) {
+        context.setOptions({frameIndex: requested});
+      }
+      if (requested === displayed.frameIndex) {
+        showReady();
+        return;
+      }
+
+      const lowerIndex = Math.floor(requested);
+      const upperIndex = Math.ceil(requested);
+      const lower = frames[lowerIndex];
+      const upper = frames[upperIndex];
+      if (!lower || !upper) {
+        context.setStatus(
+          streamFailure ??
+            `Preparing frame ${upperIndex + 1}. Showing ${formatNeuralGlobePosition(displayed.frameIndex)}.`
+        );
+        return;
+      }
+      if (lowerIndex === upperIndex) {
+        publishFrame(lower);
+        showReady();
+        return;
+      }
+
+      context.setStatus(
+        streamFailure ?? `Decoding frame position ${formatNeuralGlobePosition(requested)}…`
+      );
+      if (decoding) return;
+      decoding = true;
+      void playback
+        .decode(lower, upper, requested)
+        .then(next => {
+          // The option may have changed before setOption's microtask had a chance to run.
+          if (next && isActive() && getPosition() === requested) {
+            publishFrame(next);
+            showReady();
+          }
+        })
+        .catch(error => {
+          if (isActive() && getPosition() === requested) {
+            context.setStatus(error instanceof Error ? error.message : String(error));
+          }
+        })
+        .finally(() => {
+          decoding = false;
+          if (isActive() && getPosition() !== requested) showFrame();
+        });
+    };
+
     const receiveRemainingFrames = async () => {
       try {
+        if (!isActive()) return;
         for await (const next of stream) {
-          if (destroyed || signal.aborted) break;
+          if (!isActive()) break;
           frames.push(next);
           showFrame();
+          // The host also uses layer notifications to observe the live fitting graphs.
+          context.requestLayers();
         }
       } catch (error) {
-        if (destroyed || signal.aborted) return;
-        failure = error instanceof Error ? error.message : String(error);
-        context.setStatus(failure);
+        if (!isActive()) return;
+        streamFailure = error instanceof Error ? error.message : String(error);
+        context.setStatus(streamFailure);
       }
     };
 
     const {width, height} = NEURAL_GLOBE_GRID;
+    publishFrame(displayed);
     showFrame();
     // Let the host register the cold graph before the remaining frames replace it.
     const receiveTimer = setTimeout(() => void receiveRemainingFrames(), 0);
 
     return {
-      getCompiledGraphs: stream.getCompiledGraphs,
+      getCompiledGraphs: () => [...stream.getCompiledGraphs(), ...playback.getCompiledGraphs()],
       getTimingGraphs: () => [],
       encode(_commandEncoder, frame) {
-        // The finite stream submits independently of Deck's render loop. Playback only presents
-        // completed frame snapshots, leaving the render encoder to Deck.
-        if (frames.length === NEURAL_GLOBE_FRAME_COUNT) clock.advance(frame);
+        // Keep the playhead from continually superseding its own pending decode on a slow GPU.
+        // Only autoplay uses the clock's step grid. Paused seeks use the supplied position.
+        if (
+          isActive() &&
+          context.options.play &&
+          !decoding &&
+          frames.length === NEURAL_GLOBE_FRAME_COUNT
+        ) {
+          clock.advance(frame);
+        }
       },
       getLayers() {
         const {display} = context.options;
@@ -126,11 +214,10 @@ export async function createNeuralGlobeScene(
         ];
       },
       setOption(option) {
+        if (!isActive()) return;
         if (option === 'frameIndex') {
           // Playback writes the option from the Deck effect. Update the layer outside that draw.
-          queueMicrotask(() => {
-            if (!destroyed && !signal.aborted) showFrame();
-          });
+          queueMicrotask(showFrame);
         }
         if (option === 'display') {
           context.requestLayers();
@@ -141,7 +228,7 @@ export async function createNeuralGlobeScene(
         const sample = coordinate && getNeuralGlobeSample(displayed, coordinate);
         if (!sample) return null;
         return {
-          title: `Frame ${displayed.frameIndex + 1}`,
+          title: `Frame ${formatNeuralGlobePosition(displayed.frameIndex)}`,
           subtitle: `${sample.center[0].toFixed(1)}° lon, ${sample.center[1].toFixed(1)}° lat`,
           rows: [
             {
@@ -165,12 +252,16 @@ export async function createNeuralGlobeScene(
       destroy() {
         destroyed = true;
         clearTimeout(receiveTimer);
+        signal.removeEventListener('abort', playback.destroy);
+        playback.destroy();
         // Queues closure behind any in-flight readback, including when the timer never started.
         void stream.return(undefined).catch(() => {});
         resources.destroy();
       }
     };
   } catch (error) {
+    signal.removeEventListener('abort', playback.destroy);
+    playback.destroy();
     resources.destroy();
     await stream.return(undefined);
     throw error;

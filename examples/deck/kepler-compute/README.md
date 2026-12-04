@@ -254,6 +254,43 @@ The runner names the limit when it refuses an oversized input. Eleven operations
 GPU device. Share links and a standalone viewer remain open. To use hot spots, kriging or OLS
 on resident columns, display a step output and open the analysis panel on the published dataset.
 
+### Trace downstream stream reaches
+
+Use a decoded elevation band as the `elevation` input to **Extract drainage reach topology**
+(`curated-drainage-topology`). Connect its `reach-topology` output directly to the `reaches`
+input of **Trace downstream stream reaches** (`curated-drainage-reachability`). Set
+`startCell` to the zero-based raster index `row * width + column` of a reach endpoint.
+A headwater, junction or outlet can be a start. A cell in the middle of a reach is absent
+from the endpoint table.
+
+The extraction uses one complete, axis-aligned planar D8 grid with uniform cell spacing,
+consistent linear units and at most 65,536 cells. It publishes one header and at most
+65,536 directed reach rows after the recipe reports a complete extraction. Keep the whole
+table, including the header. The trace checks the original reach count and IDs and
+recomputes the content hash in reach ID order. The hash checks consistency using the supplied
+float64 lengths before the GPU upload rounds them to float32. The workflow connection
+records the upstream step and output.
+
+`nodeCapacity` and `edgeCapacity` accept integers from 0 to 65,536. Zero uses the automatic
+capacity. Node capacity is capped at the lesser of the grid cell count and twice the reach
+count. Edge capacity is capped at the reach count. Planar reach lengths must be finite and
+between 0 and 2^110 in grid units. `maximumIterations` accepts 1 through 1,024 and defaults
+to 64.
+
+`reachable-reaches` lists each directed edge leaving a reachable node in CSR order, with
+`source_reach_id`, `source_cell`, `target_cell` and `length`. `reachability-status` contains
+one row with a readable message, completion flags and CSR counts. `node_required_count`
+counts endpoints before node clipping. `edge_required_count` counts edges eligible after
+endpoint selection and before edge clipping. An unverified topology table or CSR capacity
+loss yields `incomplete-topology`. A missing endpoint yields `start-not-found`, including
+when a complete extraction has zero reaches. An unfinished search yields
+`iteration-limit-reached`. These statuses leave the reach table empty and
+`reachable_count` null. A complete trace from an outlet can have a count of zero.
+
+Both operations require a GPU device. The workflow passes a plain table between the steps.
+The trace builds the CSR, looks up the starting endpoint and runs reachability in one GPU
+command graph. Each step's session owns its buffers through submission and pending readbacks.
+
 ## Compatibility boundary
 
 - `vite.config.ts` resolves one copy of the published luma.gl 10 packages and one deck.gl 10.0.0-alpha.3 family (deduped), with the patched `@deck.gl/core` described above; Kepler's own nested deck.gl 9 packages stay on their pinned version.

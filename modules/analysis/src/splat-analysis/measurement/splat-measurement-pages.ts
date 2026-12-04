@@ -157,12 +157,14 @@ export function addSplatMeasurementPageNodes<Parameters>(
     const {scene, ownershipMask} = firstPage;
     if (!scene.mask) return {...scene, mask: ownershipMask};
     const mask = createTransientView(graph, `${id}-mask`, 'uint32', plan.rowCount);
-    nodes.push(...new GPUMask({
-      id: `${id}-intersect`,
-      inputs: [ownershipMask, scene.mask],
-      output: mask,
-      operation: 'and'
-    }).getCommandNodes(graph));
+    nodes.push(
+      ...new GPUMask({
+        id: `${id}-intersect`,
+        inputs: [ownershipMask, scene.mask],
+        output: mask,
+        operation: 'and'
+      }).getCommandNodes(graph)
+    );
     return {...scene, mask};
   }
 

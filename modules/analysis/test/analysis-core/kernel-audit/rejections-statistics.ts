@@ -22,7 +22,8 @@ export const STATISTICS_REJECTIONS: readonly KernelAuditRejection[] = [
     name: 'input completeness status above one row',
     kind: 'binding',
     limit: 1,
-    rejects: /^Error: facility-scenario-evaluation output\.status\.inputIncomplete must have 1 rows$/
+    rejects:
+      /^Error: facility-scenario-evaluation output\.status\.inputIncomplete must have 1 rows$/
   },
   {
     exportName: 'GPUKrigingVarianceReduction',
@@ -93,6 +94,20 @@ export const STATISTICS_REJECTIONS: readonly KernelAuditRejection[] = [
     kind: 'dispatch',
     limit: 32,
     rejects: /^Error: kriging-mutual-information maximumIterations must be an integer in \[0, 32\]$/
+  },
+  {
+    exportName: 'GPUIndicatorKriging',
+    name: 'threshold count above the maximum',
+    kind: 'dispatch',
+    limit: 15,
+    rejects: /^Error: indicator-kriging thresholds\.length must be an integer in \[1, 15\]$/
+  },
+  {
+    exportName: 'GPUIndicatorKriging',
+    name: 'neighbor count above the maximum',
+    kind: 'dispatch',
+    limit: 32,
+    rejects: /^Error: indicator-kriging neighborCount must be an integer in \[1, 32\]$/
   },
   ...[false, true].flatMap(includeGramTraces => [
     {

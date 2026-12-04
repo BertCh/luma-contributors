@@ -11,11 +11,13 @@ import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contri
 import {
   captureMeshFieldStatus,
   GPUMeshSignedDistanceField,
+  resolveMeshFieldRobustNumerics,
   type GPUMeshSignedDistanceFieldProps,
   type GPUMeshSignedDistanceFieldStatus
 } from './gpu-mesh-signed-distance-field';
 import {
   captureMeshFieldGrid,
+  getMeshFieldDistanceIterationLimit,
   type GPUMeshSignedDistanceFieldGrid
 } from './mesh-signed-distance-field-parameters';
 
@@ -39,16 +41,30 @@ export type MeshSignedDistanceFieldOperationProps = Omit<
 export class GPUMeshSignedDistanceFieldOperation extends GPUContributorOperation {
   constructor(props: MeshSignedDistanceFieldOperationProps) {
     const captured = captureConstructionFields(props, [
-      'id', 'spatialContext', 'grid', 'positions', 'triangles', 'maximumIterations', 'output'
+      'id',
+      'spatialContext',
+      'grid',
+      'positions',
+      'triangles',
+      'maximumIterations',
+      'distanceSearch',
+      'robustNumerics',
+      'output'
     ]);
     const id = captured.id ?? 'mesh-signed-distance-field';
+    const distanceIterationLimit = getMeshFieldDistanceIterationLimit(id, captured.distanceSearch);
+    const robustNumerics = resolveMeshFieldRobustNumerics(id, captured.robustNumerics);
     const {dimensions, sampleLocation, cellCount} = captureMeshFieldGrid(id, captured.grid);
     const {parameters} = captureConstructionFields(captured.grid, ['parameters']);
     const spatialContext =
       captured.spatialContext && snapshotConstructionSpatialContext(captured.spatialContext);
     validateRequirement(id, captured.output != null, 'output must supply graph value names');
     const output = captureConstructionFields(captured.output, [
-      'distances', 'unsignedDistances', 'windingNumber', 'validity', 'status'
+      'distances',
+      'unsignedDistances',
+      'windingNumber',
+      'validity',
+      'status'
     ]);
     const status = captureMeshFieldStatus(id, output.status);
     super({
@@ -70,6 +86,11 @@ export class GPUMeshSignedDistanceFieldOperation extends GPUContributorOperation
           id,
           spatialContext,
           maximumIterations: captured.maximumIterations,
+          robustNumerics,
+          distanceSearch:
+            distanceIterationLimit === undefined
+              ? undefined
+              : {maximumIterations: distanceIterationLimit},
           grid: {dimensions, sampleLocation, parameters: getView('parameters', 'float32')},
           positions: getView('positions', 'float32x3'),
           triangles: getView('triangles', 'uint32x3'),

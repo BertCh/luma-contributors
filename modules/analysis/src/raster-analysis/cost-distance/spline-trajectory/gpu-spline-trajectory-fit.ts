@@ -57,9 +57,9 @@ const REDUCTION_COMMAND_ALLOWANCE = 3;
 
 export type GPUSplineTrajectoryFitStatus = Required<
   GPUIterationStatusPort &
-  Pick<GPUUncertaintyStatusPort, 'unresolvedCount'> &
-  GPUCompletenessStatusPort &
-  GPUApproximationStatusPort
+    Pick<GPUUncertaintyStatusPort, 'unresolvedCount'> &
+    GPUCompletenessStatusPort &
+    GPUApproximationStatusPort
 >;
 
 export type GPUSplineTrajectoryFitOutput = {
@@ -149,8 +149,18 @@ export class GPUSplineTrajectoryFit implements GPUCommandNodeProducer {
       'props must be a record of spline trajectory fit inputs and outputs'
     );
     const captured = captureConstructionFields(props, [
-      'id', 'spatialContext', 'grid', 'cellSizeMode', 'localOrigin', 'clearance', 'clearanceStatus',
-      'initialControlPoints', 'parameters', 'samplesPerSpan', 'maximumIterations', 'output'
+      'id',
+      'spatialContext',
+      'grid',
+      'cellSizeMode',
+      'localOrigin',
+      'clearance',
+      'clearanceStatus',
+      'initialControlPoints',
+      'parameters',
+      'samplesPerSpan',
+      'maximumIterations',
+      'output'
     ]);
     const id = captured.id ?? DEFAULT_ID;
     this.id = id;
@@ -165,18 +175,49 @@ export class GPUSplineTrajectoryFit implements GPUCommandNodeProducer {
       captured.grid !== null && typeof captured.grid === 'object' && !Array.isArray(captured.grid),
       'grid must be a raster metadata record with width, height, affine and pixelInterpretation'
     );
-    const grid = captureConstructionFields(captured.grid, ['width', 'height', 'affine', 'pixelInterpretation']);
-    getSplineTrajectoryGrid(id, grid, {cellSizeMode: captured.cellSizeMode, localOrigin: captured.localOrigin});
+    const grid = captureConstructionFields(captured.grid, [
+      'width',
+      'height',
+      'affine',
+      'pixelInterpretation'
+    ]);
+    getSplineTrajectoryGrid(id, grid, {
+      cellSizeMode: captured.cellSizeMode,
+      localOrigin: captured.localOrigin
+    });
     const {width, height} = grid;
     const {initialControlPoints, parameters} = captured;
     validateSinglePackedView(initialControlPoints, ['float32x2'], `${id} initialControlPoints`, id);
-    validateCapacity(id, 'initialControlPoints.length', initialControlPoints.length, 4, GPU_SPLINE_TRAJECTORY_MAXIMUM_CONTROL_COUNT);
+    validateCapacity(
+      id,
+      'initialControlPoints.length',
+      initialControlPoints.length,
+      4,
+      GPU_SPLINE_TRAJECTORY_MAXIMUM_CONTROL_COUNT
+    );
     validateSinglePackedView(parameters, ['float32'], `${id} parameters`, id);
-    validateCapacity(id, 'parameters.length', parameters.length, GPU_SPLINE_TRAJECTORY_PARAMETER_LENGTH);
+    validateCapacity(
+      id,
+      'parameters.length',
+      parameters.length,
+      GPU_SPLINE_TRAJECTORY_PARAMETER_LENGTH
+    );
     const samplesPerSpan = captured.samplesPerSpan ?? 8;
     const maximumIterations = captured.maximumIterations ?? 64;
-    validateCapacity(id, 'samplesPerSpan', samplesPerSpan, 1, GPU_SPLINE_TRAJECTORY_MAXIMUM_SAMPLES_PER_SPAN);
-    validateCapacity(id, 'maximumIterations', maximumIterations, 0, GPU_SPLINE_TRAJECTORY_MAXIMUM_ITERATIONS);
+    validateCapacity(
+      id,
+      'samplesPerSpan',
+      samplesPerSpan,
+      1,
+      GPU_SPLINE_TRAJECTORY_MAXIMUM_SAMPLES_PER_SPAN
+    );
+    validateCapacity(
+      id,
+      'maximumIterations',
+      maximumIterations,
+      0,
+      GPU_SPLINE_TRAJECTORY_MAXIMUM_ITERATIONS
+    );
     validateRequirement(
       id,
       initialControlPoints.length > 4 || samplesPerSpan >= 2 || maximumIterations === 0,
@@ -189,18 +230,34 @@ export class GPUSplineTrajectoryFit implements GPUCommandNodeProducer {
 
     validateRequirement(
       id,
-      captured.clearance !== null && typeof captured.clearance === 'object' && !Array.isArray(captured.clearance),
+      captured.clearance !== null &&
+        typeof captured.clearance === 'object' &&
+        !Array.isArray(captured.clearance),
       'clearance must be a float32 buffer band'
     );
     const clearance = captureConstructionFields(captured.clearance, [
-      'format', 'storage', 'validity', 'scale', 'offset', 'noDataValue'
+      'format',
+      'storage',
+      'validity',
+      'scale',
+      'offset',
+      'noDataValue'
     ]);
-    validateRequirement(id, clearance.format === 'float32' && clearance.storage?.kind === 'buffer',
-      'clearance must be a float32 buffer band');
-    validateRequirement(id, (clearance.scale ?? 1) === 1 && (clearance.offset ?? 0) === 0,
-      'clearance scale and offset must be 1 and 0');
-    validateRequirement(id, clearance.noDataValue === undefined,
-      'clearance.noDataValue must be omitted; use clearance.validity or nonfinite values for no-data');
+    validateRequirement(
+      id,
+      clearance.format === 'float32' && clearance.storage?.kind === 'buffer',
+      'clearance must be a float32 buffer band'
+    );
+    validateRequirement(
+      id,
+      (clearance.scale ?? 1) === 1 && (clearance.offset ?? 0) === 0,
+      'clearance scale and offset must be 1 and 0'
+    );
+    validateRequirement(
+      id,
+      clearance.noDataValue === undefined,
+      'clearance.noDataValue must be omitted; use clearance.validity or nonfinite values for no-data'
+    );
     const clearanceValues = clearance.storage.values;
     const clearanceValidity = clearance.validity;
     validateSinglePackedView(clearanceValues, ['float32'], `${id} clearance.storage.values`, id);
@@ -211,9 +268,17 @@ export class GPUSplineTrajectoryFit implements GPUCommandNodeProducer {
     }
     let clearanceComplete: GraphDataView<'uint32'> | undefined;
     if (captured.clearanceStatus !== undefined) {
-      validateRequirement(id, captured.clearanceStatus !== null && typeof captured.clearanceStatus === 'object',
-        'clearanceStatus must contain only complete');
-      validateStatusFields(id, captured.clearanceStatus, ['complete'], () => 'clearanceStatus must contain only complete');
+      validateRequirement(
+        id,
+        captured.clearanceStatus !== null && typeof captured.clearanceStatus === 'object',
+        'clearanceStatus must contain only complete'
+      );
+      validateStatusFields(
+        id,
+        captured.clearanceStatus,
+        ['complete'],
+        () => 'clearanceStatus must contain only complete'
+      );
       clearanceComplete = captured.clearanceStatus.complete;
       validateSinglePackedView(clearanceComplete, ['uint32'], `${id} clearanceStatus.complete`, id);
       validateViewLength(id, 'clearanceStatus.complete', clearanceComplete, 1);
@@ -221,17 +286,32 @@ export class GPUSplineTrajectoryFit implements GPUCommandNodeProducer {
 
     validateRequirement(
       id,
-      captured.output !== null && typeof captured.output === 'object' && !Array.isArray(captured.output),
+      captured.output !== null &&
+        typeof captured.output === 'object' &&
+        !Array.isArray(captured.output),
       'output must be a record of caller-owned control, sample and status views'
     );
     const requestedOutput = captureConstructionFields(captured.output, [
-      'controlPoints', 'positions', 'derivatives', 'secondDerivatives', 'constraintResiduals',
-      'validity', 'status'
+      'controlPoints',
+      'positions',
+      'derivatives',
+      'secondDerivatives',
+      'constraintResiduals',
+      'validity',
+      'status'
     ]);
-    validateRequirement(id, requestedOutput.status !== null && typeof requestedOutput.status === 'object',
-      'output.status must contain iterationCount, converged, iterationLimitReached, unresolvedCount, complete and approximation');
-    validateStatusFields(id, requestedOutput.status, STATUS_FIELDS, () =>
-      'output.status supports only iterationCount, converged, iterationLimitReached, unresolvedCount, complete and approximation');
+    validateRequirement(
+      id,
+      requestedOutput.status !== null && typeof requestedOutput.status === 'object',
+      'output.status must contain iterationCount, converged, iterationLimitReached, unresolvedCount, complete and approximation'
+    );
+    validateStatusFields(
+      id,
+      requestedOutput.status,
+      STATUS_FIELDS,
+      () =>
+        'output.status supports only iterationCount, converged, iterationLimitReached, unresolvedCount, complete and approximation'
+    );
     const status = captureConstructionFields(requestedOutput.status, STATUS_FIELDS);
     const output = Object.freeze({...requestedOutput, status});
     const outputViews = {
@@ -255,14 +335,31 @@ export class GPUSplineTrajectoryFit implements GPUCommandNodeProducer {
       validateSinglePackedView(view, [format], `${id} ${name}`, id);
       validateViewLength(id, name, view, length);
     }
-    const inputs = {initialControlPoints, parameters, clearanceValues, clearanceValidity, clearanceComplete};
+    const inputs = {
+      initialControlPoints,
+      parameters,
+      clearanceValues,
+      clearanceValidity,
+      clearanceComplete
+    };
     validateGraphOutputsDisjointFromInputs(id, outputViews, inputs);
     validateDisjointWritableViews(id, outputViews);
     this.views = [...Object.values(inputs), ...Object.values(outputViews)];
-    this.plan = {id, width, height, samplesPerSpan, sampleCount, maximumIterations, ...inputs, output};
+    this.plan = {
+      id,
+      width,
+      height,
+      samplesPerSpan,
+      sampleCount,
+      maximumIterations,
+      ...inputs,
+      output
+    };
   }
 
-  getCommandNodes<Parameters>(graph: GPUCommandGraph<Parameters>): readonly GPUCommandNode<Parameters>[] {
+  getCommandNodes<Parameters>(
+    graph: GPUCommandGraph<Parameters>
+  ): readonly GPUCommandNode<Parameters>[] {
     const {id, views, plan} = this;
     validateGraphViewsBelongToGraph(id, graph, views);
     validateRasterStorageBindings(graph, id, views, {

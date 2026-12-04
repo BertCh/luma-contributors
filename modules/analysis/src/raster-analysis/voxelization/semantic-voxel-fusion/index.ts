@@ -5,6 +5,8 @@
 export {GPUSemanticVoxelFusion} from './gpu-semantic-voxel-fusion';
 export type {
   GPUSemanticVoxelFusionOutput,
+  GPUSemanticVoxelFusionPointQuery,
+  GPUSemanticVoxelFusionPointQueryOutput,
   GPUSemanticVoxelFusionProps,
   GPUSemanticVoxelFusionStatus
 } from './gpu-semantic-voxel-fusion';

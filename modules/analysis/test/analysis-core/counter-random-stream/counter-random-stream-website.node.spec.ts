@@ -38,6 +38,7 @@ it('keeps the normal scatter axis fixed and places tail draws inside the plot', 
       theme: getDemoTheme('light'),
       world: {width: 16 / 9, height: 1},
       extra: undefined,
+      extraIsCurrent: false,
       interaction: {},
       pointer: null
     });

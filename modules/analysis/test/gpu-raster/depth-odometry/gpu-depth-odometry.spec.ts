@@ -52,11 +52,19 @@ function makeOdometryRig(device: Device) {
     // Copy bits, including the NaN payload in the input depth image.
     words.set(new Uint32Array(values.buffer, values.byteOffset, values.length), 1);
     const buffer = device.createBuffer({
-      data: words, usage: Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST
+      data: words,
+      usage: Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST
     });
     buffers.set(name, {buffer, format, expectedWords: words});
-    const handle = graph.importBuffer({id: name, byteLength: buffer.byteLength, usage: buffer.usage}, buffer);
-    return graph.createDataView(handle, {format, length: values.length, byteOffset: BYTES_PER_WORD});
+    const handle = graph.importBuffer(
+      {id: name, byteLength: buffer.byteLength, usage: buffer.usage},
+      buffer
+    );
+    return graph.createDataView(handle, {
+      format,
+      length: values.length,
+      byteOffset: BYTES_PER_WORD
+    });
   }
 
   function getBuffer(name: string) {
@@ -108,7 +116,9 @@ function addOdometry(
   pathOptions: {previousPose?: GPUDepthOdometryPose; knownPose?: readonly number[]} = {}
 ): GPUDepthOdometryOutput {
   const upload = <ViewFormat extends Format>(
-    name: string, format: ViewFormat, values: Float32Array | Uint32Array
+    name: string,
+    format: ViewFormat,
+    values: Float32Array | Uint32Array
   ) => rig.upload(`${id}-${name}`, format, values);
   const frame = (side: 'first' | 'second'): GPUDepthOdometryFrame => ({
     grid: {width: ODOMETRY_FIXTURE_WIDTH, height: ODOMETRY_FIXTURE_HEIGHT},
@@ -121,7 +131,8 @@ function addOdometry(
     }
   });
   const scalar = (name: string, value = 33) => upload(name, 'uint32', Uint32Array.of(value));
-  const floats = (name: string, length: number) => upload(name, 'float32', new Float32Array(length));
+  const floats = (name: string, length: number) =>
+    upload(name, 'float32', new Float32Array(length));
   const output: GPUDepthOdometryOutput = {
     relativeTransform: floats('relative', 12),
     validity: scalar('validity'),
@@ -137,30 +148,38 @@ function addOdometry(
       approximation: scalar('approximation')
     }
   };
-  rig.graph.add(new GPUDepthOdometry({
-    id,
-    first: frame('first'),
-    second: frame('second'),
-    matches: {
-      leftRows: upload('left-rows', 'uint32', scene.leftRows),
-      rightRows: upload('right-rows', 'uint32', scene.rightRows),
-      status: {
-        count: scalar('match-count', scene.count),
-        requiredCount: scalar('required-count', scene.count),
-        overflow: scalar('match-overflow', 0),
-        candidateOverflow: scalar('candidate-overflow', 0),
-        complete: scalar('matches-complete', 1)
-      }
-    },
-    parameters: upload('parameters', 'float32', getGPUDepthOdometryParameterValues({
-      first: scene.first.intrinsics, second: scene.second.intrinsics, inlierRadius: FIXTURE_INLIER_RADIUS
-    })),
-    previousPose: pathOptions.previousPose,
-    knownPose: pathOptions.knownPose
-      ? upload('known', 'float32', Float32Array.from(pathOptions.knownPose))
-      : undefined,
-    output
-  }));
+  rig.graph.add(
+    new GPUDepthOdometry({
+      id,
+      first: frame('first'),
+      second: frame('second'),
+      matches: {
+        leftRows: upload('left-rows', 'uint32', scene.leftRows),
+        rightRows: upload('right-rows', 'uint32', scene.rightRows),
+        status: {
+          count: scalar('match-count', scene.count),
+          requiredCount: scalar('required-count', scene.count),
+          overflow: scalar('match-overflow', 0),
+          candidateOverflow: scalar('candidate-overflow', 0),
+          complete: scalar('matches-complete', 1)
+        }
+      },
+      parameters: upload(
+        'parameters',
+        'float32',
+        getGPUDepthOdometryParameterValues({
+          first: scene.first.intrinsics,
+          second: scene.second.intrinsics,
+          inlierRadius: FIXTURE_INLIER_RADIUS
+        })
+      ),
+      previousPose: pathOptions.previousPose,
+      knownPose: pathOptions.knownPose
+        ? upload('known', 'float32', Float32Array.from(pathOptions.knownPose))
+        : undefined,
+      output
+    })
+  );
   return output;
 }
 
@@ -204,10 +223,22 @@ it('fits translated and rotated cameras and measures drift after composition on 
     expectClose(await rig.read('translated-path'), firstPath);
     expectClose(await rig.read('rotated-path'), expectedPath);
     expectClose(await rig.read('rotated-drift'), [1.25, Math.PI / 2]);
-    for (const name of ['translated-complete', 'rotated-path-validity', 'rotated-drift-validity', 'rotated-complete']) {
+    for (const name of [
+      'translated-complete',
+      'rotated-path-validity',
+      'rotated-drift-validity',
+      'rotated-complete'
+    ]) {
       expect(await rig.read(name), name).toEqual([1]);
     }
-    for (const name of ['left-rows', 'right-rows', 'first-depth', 'second-depth', 'first-depth-validity', 'second-depth-validity']) {
+    for (const name of [
+      'left-rows',
+      'right-rows',
+      'first-depth',
+      'second-depth',
+      'first-depth-validity',
+      'second-depth-validity'
+    ]) {
       await rig.expectUnchanged(`rotated-${name}`);
     }
     await rig.expectGuardWords('rotated-relative');
@@ -220,7 +251,15 @@ it('fits translated and rotated cameras and measures drift after composition on 
     async function expectMatchLoss() {
       rig.submit();
       expect(await rig.read('rotated-input-incomplete')).toEqual([1]);
-      for (const field of ['validity', 'inliers', 'invalid-count', 'path-validity', 'drift-validity', 'complete', 'approximation']) {
+      for (const field of [
+        'validity',
+        'inliers',
+        'invalid-count',
+        'path-validity',
+        'drift-validity',
+        'complete',
+        'approximation'
+      ]) {
         expect(await rig.read(`rotated-${field}`), field).toEqual([0]);
       }
       expectClose(await rig.read('rotated-relative'), new Array<number>(12).fill(NaN));
@@ -330,9 +369,11 @@ it('projects an accepted near-rigid prior before composing a rolled camera path'
   try {
     // The symmetric positive definite prior has identity as its polar rotation.
     const previousPose = {
-      transform: rig.upload('prior-transform', 'float32', Float32Array.of(
-        1.0004, 0.0004, 0, 0, 0.0004, 1.0004, 0, 0, 0, 0, 1, 0
-      )),
+      transform: rig.upload(
+        'prior-transform',
+        'float32',
+        Float32Array.of(1.0004, 0.0004, 0, 0, 0.0004, 1.0004, 0, 0, 0, 0, 1, 0)
+      ),
       validity: rig.upload('prior-validity', 'uint32', Uint32Array.of(1))
     };
     addOdometry(rig, 'projected', scene, {previousPose, knownPose: expectedPath});

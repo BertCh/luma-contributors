@@ -9,6 +9,11 @@ export {
   GPU_RANK_MARKOV_PLANNER
 } from './gpu-rank-markov';
 export type {GPURankMarkovProps} from './gpu-rank-markov';
+export {GPUSparseRankMarkov} from './sparse-rank-markov/index';
+export type {
+  GPUSparseRankMarkovOutput,
+  GPUSparseRankMarkovProps
+} from './sparse-rank-markov/index';
 
 export {GPUClassAssignment, GPU_CLASS_ASSIGNMENT_NO_CLASS} from './gpu-class-assignment';
 export type {GPUClassAssignmentProps, GPUClassIntervalClosure} from './gpu-class-assignment';

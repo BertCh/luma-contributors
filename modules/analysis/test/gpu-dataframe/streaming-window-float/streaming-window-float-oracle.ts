@@ -27,17 +27,19 @@ function roundToFloatBits(units: bigint): number {
   if (units === 0n) return 0;
   const negative = units < 0n;
   const magnitude = negative ? -units : units;
-  const valueOf = (bits: number): bigint =>
-    BigInt((bits === INFINITY_BITS ? 2 ** 128 : getFloatFromBits(bits)) * SQUARE_QUANTUM_RECIPROCAL);
+  const getUnitsAtBits = (bits: number): bigint =>
+    BigInt(
+      (bits === INFINITY_BITS ? 2 ** 128 : getFloatFromBits(bits)) * SQUARE_QUANTUM_RECIPROCAL
+    );
   let lower = 0;
   let upper = INFINITY_BITS;
   while (upper - lower > 1) {
     const middle = Math.floor((lower + upper) / 2);
-    if (valueOf(middle) <= magnitude) lower = middle;
+    if (getUnitsAtBits(middle) <= magnitude) lower = middle;
     else upper = middle;
   }
-  const distanceBelow = magnitude - valueOf(lower);
-  const distanceAbove = valueOf(upper) - magnitude;
+  const distanceBelow = magnitude - getUnitsAtBits(lower);
+  const distanceAbove = getUnitsAtBits(upper) - magnitude;
   const nearest =
     distanceAbove < distanceBelow || (distanceAbove === distanceBelow && lower % 2 === 1)
       ? upper
@@ -45,7 +47,11 @@ function roundToFloatBits(units: bigint): number {
   return nearest + (negative ? 0x80000000 : 0);
 }
 
-function recomputeGroups(history: readonly (readonly FloatWindowRow[])[], start: bigint, end: bigint) {
+function recomputeGroups(
+  history: readonly (readonly FloatWindowRow[])[],
+  start: bigint,
+  end: bigint
+) {
   return history.map(rows => {
     const retained = rows.filter(([time]) => time >= start && time <= end);
     // Float64 represents binary32 exactly. Scaling to the smallest binary32 quantum is an
@@ -111,7 +117,10 @@ export function replayFloatWindows(
         if (groups[index].length > batchRowCapacity) continue;
         if (group.count > residentRowCapacity) {
           candidateOverflow = true;
-        } else if (group.sum % 0x80000000 === INFINITY_BITS || group.sumOfSquares === INFINITY_BITS) {
+        } else if (
+          group.sum % 0x80000000 === INFINITY_BITS ||
+          group.sumOfSquares === INFINITY_BITS
+        ) {
           sumOverflow = true;
         }
       }

@@ -48,8 +48,10 @@ import {
   validateRequirement,
   validateSinglePackedView,
   validateGraphOutputsDisjointFromInputs,
-  validateGraphViewsBelongToGraph
+  validateGraphViewsBelongToGraph,
+  validateWritableBuffersDisjointFromReadOnly
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import type {GPUUncertaintyStatusPort} from '../../analysis-core/contracts/status';
 import {
   GPUNeighborSearch,
@@ -57,11 +59,13 @@ import {
 } from '../neighbor-search/gpu-neighbor-search';
 import {createNeighborSearchDerivedParameterNodes} from '../neighbor-search/neighbor-search-derived-parameters';
 import {
+  getGPUSphereRadius,
   resolveGPUSpatialContext,
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
 import {
   ISLAND_ATTACHMENT_NEAREST_DECLARATIONS,
+  PLANAR_ISLAND_ATTACHMENT_DISTANCE_WGSL,
   createIslandAttachmentFallbackNodes,
   getIslandAttachmentFallbackBatchCount
 } from './island-attachment-fallback';
@@ -85,6 +89,7 @@ import {
 } from './spatial-weights';
 
 import {validateSpatialStatisticsBindings} from './spatial-statistics-bindings';
+import {validateWeightsLogicalAliases} from './spatial-weights-aliases';
 import {
   createWeightsCompleteNodes,
   createWeightsInputIncompleteNodes,
@@ -137,6 +142,21 @@ const ISLAND_ATTACHMENT_PRIMITIVE_NODE_ALLOWANCE = 4096;
  */
 const ISLAND_ATTACHMENT_PROOF_MARGIN = 1.00001;
 
+/** Normal float32 radii survive devices that flush subnormal operands. */
+const ISLAND_ATTACHMENT_MINIMUM_RADIUS = 2 ** -126;
+const ISLAND_ATTACHMENT_RADIUS_REQUIREMENT =
+  'output.addedDistances requires spatialContext.sphereRadius to round to a positive normal float32 whose product with pi fits float32';
+const ISLAND_ATTACHMENT_DISTANCE_OUTPUT_REQUIREMENT =
+  'output.distances is unsupported; use output.addedDistances for added-link provenance';
+
+function canPublishIslandArcLengths(spatialContext: GPUSpatialContext): boolean {
+  const radius = Math.fround(getGPUSphereRadius(spatialContext));
+  return (
+    radius >= ISLAND_ATTACHMENT_MINIMUM_RADIUS &&
+    Number.isFinite(Math.fround(radius * Math.fround(Math.PI)))
+  );
+}
+
 export type GPUIslandAttachmentProps = {
   id?: string;
   weights: GPUSpatialWeights;
@@ -158,7 +178,7 @@ export type GPUIslandAttachmentProps = {
    * the grid above. The explicit scan retains its reference limit of 65,535 rows.
    */
   nearestSearch?: GPUIslandAttachmentNearestSearch;
-  output: GPUSpatialWeightsOutput & {
+  output: Omit<GPUSpatialWeightsOutput, 'distances'> & {
     /**
      * `uncertainCount` is the number of grid queries resolved by the bounded cooperative fallback.
      * Both scan routes write zero. `inputIncomplete` is one when a supplied input certificate is zero.
@@ -168,6 +188,16 @@ export type GPUIslandAttachmentProps = {
     attachment: GraphDataView<'uint32'>;
     /** Per written edge: 1 added by this operation, 0 copied. */
     added: GraphDataView<'uint32'>;
+    /**
+     * Optional float32 evidence aligned with the written CSR slots. The enclosing CSR row
+     * is the source ID and `neighbors[slot]` is the destination ID. Added edges carry native
+     * Euclidean lengths or spherical arc lengths (central angle times the spatial context
+     * radius, in its units, default meters). Copied edges and unrepresentable planar lengths
+     * carry NaN. Planar lengths can lose components whose half-displacement is subnormal,
+     * including rounding a nonzero distance to zero. Unused capacity is unspecified.
+     * This provenance column is separate from the generic `outputWeights` port.
+     */
+    addedDistances?: GraphDataView<'float32'>;
   };
 };
 
@@ -217,6 +247,9 @@ export type GPUIslandAttachmentProps = {
  * The output rows then merge the original row, its attachment and the islands attached to it
  * (grouped by a stable sort), so rows that are not islands cost their own degree rather than a
  * scan of all rows.
+ * Providing `output.addedDistances` adds one float32 winner value per input row and one CSR emit
+ * pass. Reciprocal links use the attaching island's winning value in both directions. With
+ * reciprocal insertion and mutual attachments, both directions use the lower row's value.
  * Input overflow and candidateOverflow become output candidateOverflow, as does an input
  * requiredCount above the terminal CSR offset. When a certificate is supplied,
  * outputWeights.status.complete qualifies the full CSR against input and output loss.
@@ -302,15 +335,35 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
     this.inputLossSources = getWeightsLossSources([props.weights], this.id, true);
     const inputLossViews = validateWeightsLossSources(this.id, [props.weights], true);
     validateCapacity(this.id, 'rows', rows, 1, ISLAND_ATTACHMENT_MAXIMUM_ROW_COUNT);
+    const {addedDistances} = props.output;
+    validateRequirement(
+      this.id,
+      !('distances' in props.output) || props.output.distances === undefined,
+      ISLAND_ATTACHMENT_DISTANCE_OUTPUT_REQUIREMENT
+    );
+    if (addedDistances !== undefined) {
+      validateSinglePackedView(addedDistances, ['float32'], `${this.id} output.addedDistances`);
+      validateRequirement(
+        this.id,
+        addedDistances.length === props.output.neighbors.length,
+        'output.addedDistances length must equal output.neighbors length'
+      );
+      if (geographic)
+        validateRequirement(
+          this.id,
+          canPublishIslandArcLengths(spatialContext),
+          ISLAND_ATTACHMENT_RADIUS_REQUIREMENT
+        );
+    }
     if (nearestSearch === 'scan' && rows > GPU_ISLAND_ATTACHMENT_SCAN_MAXIMUM_ROWS) {
-      const alternative = planIslandAttachment({...props, nearestSearch: 'grid'}, geographic);
+      const alternative = planIslandAttachment({...props, nearestSearch: 'grid'}, spatialContext);
       validateRequirement(
         this.id,
         false,
         `rows for nearestSearch scan must be at most ${GPU_ISLAND_ATTACHMENT_SCAN_MAXIMUM_ROWS}; received ${rows}${alternative.feasible ? "; use nearestSearch: 'grid' subject to device bindings" : '; grid candidate product or command schedule also exceeds its limit'}`
       );
     }
-    const routePlan = planIslandAttachment(props, geographic);
+    const routePlan = planIslandAttachment(props, spatialContext);
     if (!geographic && routePlan.route === 'grid') {
       validateMaximumCount(
         this.id,
@@ -339,7 +392,6 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
       props.output.added.length !== props.output.neighbors.length
     )
       throw new Error(`${this.id}: shape mismatch`);
-    if (props.output.distances) throw new Error(`${this.id}: distances output is not supported`);
     validateSinglePackedView(props.positions, ['float32x2'], `${this.id} positions`);
     validateSinglePackedView(props.output.attachment, ['uint32'], `${this.id} output.attachment`);
     validateSinglePackedView(props.output.added, ['uint32'], `${this.id} output.added`);
@@ -370,6 +422,43 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
         props.positions
       ]
     );
+    if (addedDistances) {
+      // Only the CSR topology and selected attachments share the distance dispatch.
+      validateWritableBuffersDisjointFromReadOnly(
+        this.id,
+        {'output.addedDistances': addedDistances},
+        {
+          'weights.offsets': props.weights.offsets,
+          'weights.neighbors': props.weights.neighbors,
+          'output.offsets': props.output.offsets,
+          'output.attachment': props.output.attachment
+        }
+      );
+      if (addedDistances.length > 0) {
+        validateWeightsLogicalAliases(
+          this.id,
+          {'output.addedDistances': addedDistances},
+          {
+            positions: props.positions,
+            'weights.weights': props.weights.weights,
+            'weights.distances': props.weights.distances,
+            'output.neighbors': props.output.neighbors,
+            'output.weights': props.output.weights,
+            'output.added': props.output.added,
+            ...Object.fromEntries(
+              Object.entries(props.weights.status ?? {}).map(
+                ([name, view]) => [`weights.status.${name}`, view] as const
+              )
+            ),
+            ...Object.fromEntries(
+              Object.entries(props.output.status).map(
+                ([name, view]) => [`output.status.${name}`, view] as const
+              )
+            )
+          }
+        );
+      }
+    }
     const outputs = [
       ...getGPUSpatialWeightsViews(props.output),
       ...getGPUSpatialWeightsStatusViews(props.output),
@@ -482,8 +571,10 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
       Boolean(inputRequiredCount) ||
       this.inputLossSources.overflow.length > 0 ||
       this.inputLossSources.candidateOverflow.length > 0;
+    // Copied slots carry no distance provenance. Consumers of this port require a full column.
+    const {addedDistances: _distanceEvidence, ...outputWeights} = props.output;
     this.outputWeights = describeGPUSpatialWeights(
-      {...props.output, status: outputStatus},
+      {...outputWeights, status: outputStatus},
       {
         spatialContext,
         information: {
@@ -523,7 +614,7 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
     const {props, id} = this;
     const {spatialContext} = props;
     const geographic = spatialContext?.coordinateSpace === 'longitude-latitude';
-    const plan = planIslandAttachment(props, geographic, graph.device.limits);
+    const plan = planIslandAttachment(props, spatialContext, graph.device.limits);
     validateStatisticsExecutionPlan(id, plan);
     validateSpatialStatisticsBindings(graph, id, props);
     const inherited = this.inputLossSources;
@@ -546,7 +637,7 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
       ['output.offsets', props.output.offsets],
       ['output.neighbors', props.output.neighbors],
       ['output.weights', props.output.weights],
-      ['output.distances', props.output.distances],
+      ['output.addedDistances', props.output.addedDistances],
       ['output.attachment', props.output.attachment],
       ['output.added', props.output.added],
       ['output.status.overflow', props.output.status.overflow],
@@ -572,6 +663,7 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
       ['CSR counts and starts', rows * 4],
       ['CSR scan total', 4]
     ] as [string, number][];
+    if (props.output.addedDistances) scratch.push(['winning distances', rows * 4]);
     if (props.reciprocal !== false) {
       scratch.push(['inverse offsets', (rows + 1) * 4], ['inverse sort rows', rows * 4]);
       if (rows > 256) scratch.push(['inverse radix histograms', Math.ceil(rows / 256) * 16 * 4]);
@@ -632,15 +724,31 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
       ...getGPUSpatialWeightsStatusViews(props.output),
       props.output.attachment,
       props.output.added,
+      props.output.addedDistances,
       props.output.status.inputIncomplete,
       props.output.status.uncertainCount,
       props.output.status.count
     ]);
     const reciprocal = props.reciprocal !== false;
+    const winningDistances = props.output.addedDistances
+      ? createTransientView(graph, `${id}-internal-winning-distances`, 'float32', rows)
+      : undefined;
+    const planarDistanceBindings = winningDistances
+      ? [binding('winningDistances', winningDistances, 'read_write', 'f32')]
+      : [];
+    const writePlanarDistance = winningDistances
+      ? `
+if (nearest != NO_ATTACHMENT) {
+  winningDistances[winningDistancesOffset + index] = getPlanarIslandDistance(bestDifference);
+}`
+      : '';
     // Halving before subtraction prevents overflow for opposite finite coordinates. Compare both
     // distances at their shared scale so squared norms neither overflow nor collapse to zero.
     // Keep the scale multiplier normal even on devices that flush subnormal factors.
     const nearestDeclarations = ISLAND_ATTACHMENT_NEAREST_DECLARATIONS;
+    const planarNearestDeclarations = winningDistances
+      ? `${nearestDeclarations}\n${PLANAR_ISLAND_ATTACHMENT_DISTANCE_WGSL}`
+      : nearestDeclarations;
     const scanWGSL = `for (var other = 0u; other < ${rows}u; other++) { let candidate = vec2<f32>(positions[positionsOffset + 2u * other], positions[positionsOffset + 2u * other + 1u]);
  if (other != index && isFiniteBits(candidate.x) && isFiniteBits(candidate.y)) {
  let difference = position * 0.5 - candidate * 0.5;
@@ -670,6 +778,7 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
           positions: props.positions,
           offsets: props.weights.offsets,
           attachment: props.output.attachment,
+          winningDistances,
           uncertainCount,
           gridColumns: useGrid ? columns : undefined
         })
@@ -683,15 +792,16 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
           [
             binding('positions', props.positions, 'read', 'f32'),
             binding('offsets', props.weights.offsets),
-            binding('attachment', props.output.attachment, 'read_write')
+            binding('attachment', props.output.attachment, 'read_write'),
+            ...planarDistanceBindings
           ],
           `var nearest = NO_ATTACHMENT; var bestDifference = vec2<f32>(0.0);
 let position = vec2<f32>(positions[positionsOffset + 2u * index], positions[positionsOffset + 2u * index + 1u]);
 if (offsets[offsetsOffset + index] == offsets[offsetsOffset + index + 1u] && isFiniteBits(position.x) && isFiniteBits(position.y)) {
 ${scanWGSL}
 }
-attachment[attachmentOffset + index] = nearest;`,
-          nearestDeclarations
+attachment[attachmentOffset + index] = nearest;${writePlanarDistance}`,
+          planarNearestDeclarations
         )
       );
     } else {
@@ -766,7 +876,8 @@ attachment[attachmentOffset + index] = nearest;`,
             binding('candidateNeighbors', candidateNeighbors),
             binding('candidateDistances', candidateDistances, 'read', 'f32'),
             binding('unresolved', unresolved, 'read_write'),
-            binding('attachment', props.output.attachment, 'read_write')
+            binding('attachment', props.output.attachment, 'read_write'),
+            ...planarDistanceBindings
           ],
           `unresolved[unresolvedOffset + index] = 0u;
 var nearest = NO_ATTACHMENT; var bestDifference = vec2<f32>(0.0);
@@ -797,14 +908,15 @@ if (offsets[offsetsOffset + index] == offsets[offsetsOffset + index + 1u] && isF
   nearest = NO_ATTACHMENT;
  }
 }
-attachment[attachmentOffset + index] = nearest;`,
-          nearestDeclarations
+attachment[attachmentOffset + index] = nearest;${writePlanarDistance}`,
+          planarNearestDeclarations
         ),
         ...createIslandAttachmentFallbackNodes(graph, {
           id,
           positions: props.positions,
           unresolved,
           attachment: props.output.attachment,
+          winningDistances,
           uncertainCount,
           nearestDeclarations
         })
@@ -908,7 +1020,19 @@ ${reciprocal ? ' if (inverseId == other) { inverseNext++; }\n' : ''} if (other <
             output: props.output.added,
             type: 'u32',
             value: 'select(0u, 1u, originalSlot == NO_SLOT)'
-          }
+          },
+          ...(props.output.addedDistances && winningDistances
+            ? [
+                {
+                  name: 'added-distances',
+                  output: props.output.addedDistances,
+                  type: 'f32' as const,
+                  value: 'getIslandEdgeDistance(index, other, originalSlot)',
+                  bindings: [binding('winningDistances', winningDistances, 'read', 'f32')],
+                  declarations: getIslandEdgeDistanceWGSL(reciprocal, spatialContext)
+                }
+              ]
+            : [])
         ]
       })
     );
@@ -975,6 +1099,34 @@ ${reciprocal ? ' if (inverseId == other) { inverseNext++; }\n' : ''} if (other <
   }
 }
 
+function getIslandEdgeDistanceWGSL(
+  reciprocal: boolean,
+  spatialContext: GPUSpatialContext | undefined
+): string {
+  const distanceExpression =
+    spatialContext?.coordinateSpace === 'longitude-latitude'
+      ? `min(winningDistance, ${Math.fround(Math.PI).toPrecision(17)}) * ${Math.fround(
+          getGPUSphereRadius(spatialContext)
+        ).toPrecision(17)}`
+      : 'winningDistance';
+  return `${GET_NAN_WGSL}
+fn getIslandEdgeDistance(sourceRow: u32, neighborRow: u32, originalSlot: u32) -> f32 {
+  if (originalSlot != NO_SLOT) { return getNaN(); }
+  var island = sourceRow;${
+    reciprocal
+      ? `
+  // Inverse-only edges use the originating island. A mutual pair uses its lower row both ways.
+  if (attachment[attachmentOffset + sourceRow] != neighborRow ||
+      (neighborRow < sourceRow && attachment[attachmentOffset + neighborRow] == sourceRow)) {
+    island = neighborRow;
+  }`
+      : ''
+  }
+  let winningDistance = winningDistances[winningDistancesOffset + island];
+  return ${distanceExpression};
+}`;
+}
+
 /** Numeric island route constraints; products and command limits apply over the whole domain. */
 
 /** No resources are created. Device binding limits are certified only when supplied. */
@@ -987,14 +1139,15 @@ export function getGPUIslandAttachmentExecutionPlan(
     props.spatialContext,
     GPU_NEIGHBOR_SEARCH_GREAT_CIRCLE_SUPPORT
   );
-  return planIslandAttachment(props, context.coordinateSpace === 'longitude-latitude', deviceLimits);
+  return planIslandAttachment(props, context, deviceLimits);
 }
 
 function planIslandAttachment(
   props: GPUIslandAttachmentProps,
-  geographic: boolean,
+  spatialContext: GPUSpatialContext | undefined,
   deviceLimits?: GPUStatisticsPlanDeviceLimits
 ) {
+  const geographic = spatialContext?.coordinateSpace === 'longitude-latitude';
   const rows = props.weights.offsets.length - 1;
   const requested = props.nearestSearch ?? 'auto';
   validateRequirement(
@@ -1035,7 +1188,19 @@ function planIslandAttachment(
     )
   ];
   for (const [name, satisfied] of [
-    ['output.distances is not supported', props.output.distances === undefined],
+    [
+      ISLAND_ATTACHMENT_DISTANCE_OUTPUT_REQUIREMENT,
+      !('distances' in props.output) || props.output.distances === undefined
+    ],
+    [
+      'output.addedDistances length must equal output edge capacity',
+      props.output.addedDistances === undefined ||
+        props.output.addedDistances?.length === props.output.neighbors.length
+    ],
+    [
+      ISLAND_ATTACHMENT_RADIUS_REQUIREMENT,
+      !props.output.addedDistances || !geographic || canPublishIslandArcLengths(spatialContext)
+    ],
     ['positions row count must equal input CSR rows', props.positions.length === rows],
     ['output CSR row count must equal input CSR rows', props.output.offsets.length === rows + 1],
     [
@@ -1089,7 +1254,10 @@ function planIslandAttachment(
   const extraNodes = 3 * batchCount + gridTiles;
   const hasInputRequiredCount = Boolean(props.weights.status?.requiredCount);
   const estimated =
-    ISLAND_ATTACHMENT_PRIMITIVE_NODE_ALLOWANCE + extraNodes + Number(hasInputRequiredCount);
+    ISLAND_ATTACHMENT_PRIMITIVE_NODE_ALLOWANCE +
+    extraNodes +
+    Number(hasInputRequiredCount) +
+    Number(Boolean(props.output.addedDistances));
   const namedViews = {
     'input.offsets': props.weights.offsets,
     'input.neighbors': props.weights.neighbors,
@@ -1098,7 +1266,7 @@ function planIslandAttachment(
     'output.offsets': props.output.offsets,
     'output.neighbors': props.output.neighbors,
     'output.weights': props.output.weights,
-    'output.distances': props.output.distances,
+    'output.addedDistances': props.output.addedDistances,
     positions: props.positions,
     'output.attachment': props.output.attachment,
     'output.added': props.output.added,
@@ -1138,6 +1306,7 @@ function planIslandAttachment(
       'CSR offsets: (rows + 1) * 4': (rows + 1) * 4,
       'input edges': props.weights.neighbors.length * 4,
       'output edges': props.output.neighbors.length * 4,
+      ...(props.output.addedDistances ? {'winning distances': rows * 4} : {}),
       ...(hasInputRequiredCount ? {'input required count loss': 4} : {}),
       ...indexBindings
     },

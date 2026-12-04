@@ -156,14 +156,21 @@ export class GPUFlowParameterInverse implements GPUCommandNodeProducer {
     const identity = {id, contributor: FLOW_PARAMETER_INVERSE_OPERATION};
     const maximumIterations = snapshot.maximumIterations ?? 32;
     validateCapacity(id, 'maximumIterations', maximumIterations, 0, MAXIMUM_ITERATIONS);
-    validateFlowSamplingInput(id, snapshot, MAXIMUM_OBSERVATION_COUNT, GPU_FLOW_PARAMETER_INVERSE_PARAMETER_LENGTH);
+    validateFlowSamplingInput(
+      id,
+      snapshot,
+      MAXIMUM_OBSERVATION_COUNT,
+      GPU_FLOW_PARAMETER_INVERSE_PARAMETER_LENGTH
+    );
     const spatialContext = resolveGPUSpatialContext(id, snapshot.spatialContext, {
       coordinateSpaces: ['planar'],
       metrics: ['native']
     });
     validateRequirement(
       id,
-      snapshot.output !== null && typeof snapshot.output === 'object' && !Array.isArray(snapshot.output),
+      snapshot.output !== null &&
+        typeof snapshot.output === 'object' &&
+        !Array.isArray(snapshot.output),
       'output must be a map of caller-owned graph views'
     );
     const capturedOutput = captureConstructionFields(snapshot.output, [
@@ -182,7 +189,11 @@ export class GPUFlowParameterInverse implements GPUCommandNodeProducer {
         !Array.isArray(capturedOutput.status),
       'output.status must be a map of named scalar views'
     );
-    const status = captureWritableStatusFields(id, capturedOutput.status, FLOW_INVERSE_STATUS_FIELDS);
+    const status = captureWritableStatusFields(
+      id,
+      capturedOutput.status,
+      FLOW_INVERSE_STATUS_FIELDS
+    );
     const output = Object.freeze({...capturedOutput, status});
     const {positions, directions, observedVelocities, mask} = snapshot;
     for (const [name, view] of Object.entries({directions, observedVelocities})) {
@@ -193,10 +204,21 @@ export class GPUFlowParameterInverse implements GPUCommandNodeProducer {
       validateSinglePackedView(mask, ['uint32'], identity, 'mask');
       validateViewLength(id, 'mask', mask, positions.length);
     }
-    for (const name of ['fittedParameter', 'gradient', 'residual', 'sensitivity', 'lossHistory'] as const) {
+    for (const name of [
+      'fittedParameter',
+      'gradient',
+      'residual',
+      'sensitivity',
+      'lossHistory'
+    ] as const) {
       const path = `output.${name}`;
       validateSinglePackedView(output[name], ['float32'], identity, path);
-      validateViewLength(id, path, output[name], name === 'lossHistory' ? maximumIterations + 1 : 1);
+      validateViewLength(
+        id,
+        path,
+        output[name],
+        name === 'lossHistory' ? maximumIterations + 1 : 1
+      );
     }
     validateSinglePackedView(output.validity, ['uint32'], identity, 'output.validity');
     validateViewLength(id, 'output.validity', output.validity, 1);

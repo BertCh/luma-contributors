@@ -83,7 +83,8 @@ export function fuseOccupancyOnLattice(
       const ownsHit =
         ray.hit !== false &&
         coordinates.every(
-          (coordinate, axis) => coordinate === Math.floor(ray.endpoint[axis] / LATTICE_UNITS_PER_CELL)
+          (coordinate, axis) =>
+            coordinate === Math.floor(ray.endpoint[axis] / LATTICE_UNITS_PER_CELL)
         );
       if (ownsHit) {
         change += settings.occupiedUnits;

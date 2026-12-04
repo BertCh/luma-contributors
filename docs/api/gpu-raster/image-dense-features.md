@@ -125,7 +125,7 @@ Apache-2.0 Nano or Small checkpoint. Those are the two supported models.
 | `classCount` | 1–256 checkpoint logit columns, including reserved columns. Defaults to 91. |
 | `weights` | Ordered, caller-owned float32 weight shards. The layout ceiling defaults to 32 MiB per shard. |
 | `parameters` | Seven float32 words packed by `getGPUImageObjectDetectionParameterValues(grid, scoreThreshold)`. The numeric threshold is in `[0, 1]`, defaults to 0.5 and precedes the six affine coefficients. |
-| `output` | Four caller-owned detection buffers of equal capacity, 1–300 rows, and five one-word status views. |
+| `output` | Caller-owned `boxes`, `scores`, `classIds` and `queryIds` views, optional `pixelBoxes`, and five one-word status views. All supplied detection columns have the same capacity of 1–300 rows. |
 
 Resize or resample upstream and supply the affine of the actual inference tile. Replay can
 change RGB, validity, packed weights, threshold and affine contents. The constructor fixes
@@ -145,9 +145,10 @@ all four corners through the affine and encloses them in a planar axis-aligned b
 | Output | Packed layout |
 | --- | --- |
 | `boxes` | `float32x4` rows in minimum X, minimum Y, maximum X, maximum Y order. |
+| `pixelBoxes` (optional) | Packed `float32x4` `[left, top, right, bottom]` in original inference-tile pixels, aligned row for row with `boxes`. |
 | `scores` | Float32 sigmoid scores in descending order. |
 | `classIds`, `queryIds` | Uint32 checkpoint class columns and zero-based decoder query IDs. |
-| `status.count` | Live row count shared by all four output columns. |
+| `status.count` | Live row count shared by all supplied detection columns. |
 | `status.requiredCount` | Number of survivors after clipping and score filtering, before caller capacity. |
 | `status.overflow` | One when caller capacity drops one or more surviving rows. |
 | `status.invalidCount` | Number of final query rows with unusable numerics during publication. |
@@ -160,6 +161,41 @@ overlap with [`GPUInstanceDeduplication`](./raster-patches.md#gpuinstancededupli
 resolve the count, check completeness and create exact-length box, score and class subviews
 within its coordinate and area bounds. A device-only handoff requires a consumer that
 accepts the live count and completeness views.
+
+### Tile-pixel boxes and grounding
+
+Both RF-DETR and D-FINE accept `output.pixelBoxes` as a caller-owned packed `float32x4`
+view with exactly `output.boxes.length` rows. The pixel view can share backing storage
+with other destinations when their logical byte ranges are disjoint. Keep output buffers
+separate from detector inputs.
+
+Each pixel row is clipped to the original inference tile. Edges span zero to the tile
+size on both area and point grids. The half-pixel shift for point grids applies when
+forming the world envelope. Read the same `[0, status.count)` prefix in every column.
+A query retained for multiple classes repeats its pixel box on those rows.
+
+Publication requires finite float32 world bounds with positive extent on both axes.
+An intersecting query whose affine envelope collapses at float32 precision contributes
+one to `status.invalidCount`, clears `status.complete` and contributes no row to either
+box column. Choose an affine frame and units that resolve the smallest world boxes of
+interest. Requesting `pixelBoxes` adds one dispatch with four storage bindings and keeps
+the decoded box view live through compaction.
+
+For a selected detection, call `getGPUDetectionBoxPrompt(graph, pixelBoxes, row, count)`
+from `@luma-contributors/analysis/raster-analysis`. Pass the resulting four-scalar view as
+the `box` prompt to SAM or SAM 2 on the same inference tile. Supply the live count from
+the same detection submission and check the detector status before using the selected row.
+The helper borrows the box buffer and excludes the unused capacity after `count`.
+
+For grounded and ungrounded tiles, pass `boxes`, `pixelBoxes`, `queryIds` and the full `status` as
+`detections` to the [TinyCLIP recipe](./segment-anything.md#addtinyclippromptextractionrecipe).
+On ungrounded tiles the recipe forwards the tile-local boxes and supported detector status
+views directly to instance segmentation.
+Reserve at most eight slots across all tiles, counting detector capacities and explicit
+prompts. Two explicit prompts leave six detector slots. When more rows qualify than
+capacity, `requiredCount` exceeds `count`, `overflow` is one and `complete` is zero.
+TinyCLIP can select from the available prefix and carries that loss into selection
+and labeling completeness.
 
 ### Weight layout and qualification
 
@@ -206,7 +242,7 @@ Parameter-buffer settings packed by `getGPUImageObjectDetectionParameterValues`:
 | `affine` | `readonly [number, number, number, number, number, number]` | Pixel-to-world matrix: x = a * column + b * row + c, y = d * column + e * row + f. |
 | `width` | `number` | - |
 | `height` | `number` | - |
-| `pixelInterpretation` | `'point' \| 'area'` | Area pixels are addressed at their centers; point pixels already identify their centers. |
+| `pixelInterpretation` | `'area' \| 'point'` | Area pixels are addressed at their centers; point pixels already identify their centers. |
 | `coordinateReferenceSystem` (optional) | `GPURasterCoordinateReferenceSystem` | - |
 
 {/* /parameters */}
@@ -215,7 +251,9 @@ Parameter-buffer settings packed by `getGPUImageObjectDetectionParameterValues`:
 
 Use `GPUImageObjectDetectionOperation` in a published `GPUGraph`. Supply graph value names
 for each RGB band, any validity view, each weight shard, the seven packed parameter words and
-the detection and status outputs. Its `outputCapacity` sets all four detection lengths.
+the detection and status outputs. Supply `output.pixelBoxes` as a distinct graph value
+name to declare the optional `float32x4` output. All supplied detection columns have
+length `outputCapacity`.
 The model, grid, class count and status semantics are the same as for the command contributor.
 
 ## `GPUDFineObjectDetectionHead`
@@ -251,12 +289,14 @@ Ties use query-major, class-minor order. It keeps eligible boxes that intersect 
 clips the boxes in tile space, subtracts half a pixel for point pixels, then applies the affine
 and takes the planar envelope in native axis units.
 
-All four detection columns have the same capacity of 1–300 rows. Read only the first
-`status.count` rows.
+All supplied detection columns have the same capacity of 1–300 rows. Read only the
+first `status.count` rows. See [tile-pixel boxes and grounding](#tile-pixel-boxes-and-grounding)
+for the optional view and the shared publication rules.
 
 | Output | Meaning |
 |---|---|
 | `boxes` | `float32x4` planar envelopes in `[minimumX, minimumY, maximumX, maximumY]` order. |
+| `pixelBoxes` (optional) | Packed `float32x4` `[left, top, right, bottom]` in original inference-tile pixels, aligned row for row with `boxes`. |
 | `scores` | `float32` sigmoid scores in descending order. |
 | `classIds`, `queryIds` | `uint32` zero-based class columns and decoder query IDs. |
 | `status.count` | Live rows written, bounded by capacity. |
@@ -298,7 +338,7 @@ Parameter-buffer settings packed by `getGPUImageObjectDetectionParameterValues`:
 | `affine` | `readonly [number, number, number, number, number, number]` | Pixel-to-world matrix: x = a * column + b * row + c, y = d * column + e * row + f. |
 | `width` | `number` | - |
 | `height` | `number` | - |
-| `pixelInterpretation` | `'point' \| 'area'` | Area pixels are addressed at their centers; point pixels already identify their centers. |
+| `pixelInterpretation` | `'area' \| 'point'` | Area pixels are addressed at their centers; point pixels already identify their centers. |
 | `coordinateReferenceSystem` (optional) | `GPURasterCoordinateReferenceSystem` | - |
 
 {/* /parameters */}
@@ -307,6 +347,7 @@ Parameter-buffer settings packed by `getGPUImageObjectDetectionParameterValues`:
 
 Use `GPUDFineObjectDetectionHeadOperation` in a published `GPUGraph`. Supply graph value
 names for the three decoder views, encoder references, ordered weight shards, the seven frame
-parameter words, and the detection and status outputs. The required `outputCapacity` sets all
-four detection column lengths. Heads with distinct ports can share the same diagnostic ID in
-one graph because each lowering uses private scratch names.
+parameter words, and the detection and status outputs. Supply `output.pixelBoxes` as a
+distinct graph value name to declare the optional `float32x4` output. All supplied
+detection columns have length `outputCapacity`. Heads with distinct ports can share
+the same diagnostic ID in one graph because each lowering uses private scratch names.

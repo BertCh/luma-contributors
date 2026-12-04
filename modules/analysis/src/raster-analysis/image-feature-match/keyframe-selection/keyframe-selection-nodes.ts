@@ -141,14 +141,21 @@ export function createKeyframeSelectionNodes<Parameters>(
   });
   // Transport the exact IEEE encodings, including signed zero, across the compact gather.
   const poses = graph.createDataView(poseView.buffer, {
-    format: 'uint32', length: poseView.length, byteOffset: poseView.byteOffset
+    format: 'uint32',
+    length: poseView.length,
+    byteOffset: poseView.byteOffset
   });
   const retainedPoses = graph.createDataView(output.poses.buffer, {
-    format: 'uint32', length: output.poses.length, byteOffset: output.poses.byteOffset
+    format: 'uint32',
+    length: output.poses.length,
+    byteOffset: output.poses.byteOffset
   });
   const cameraToWorld = Number(extrinsicDirection === 'camera-to-world');
   const nodes: GPUCommandNode<Parameters>[] = [];
-  function kernel(name: string, props: Omit<WGSLKernelProps<Parameters>, 'id' | 'operation'>): void {
+  function kernel(
+    name: string,
+    props: Omit<WGSLKernelProps<Parameters>, 'id' | 'operation'>
+  ): void {
     nodes.push(createWGSLKernelNode(graph, {id: `${id}-${name}`, operation: OPERATION, ...props}));
   }
   const transient = <Format extends 'float32' | 'uint32'>(
@@ -187,8 +194,7 @@ export function createKeyframeSelectionNodes<Parameters>(
         Boolean(matchComplete),
         Boolean(matchOverflow),
         matchCapacity
-      ) +
-      (dispatch ? `${dispatch.armWGSL}\nif (!parametersValid) { ${dispatch.disarmWGSL} }` : '')
+      ) + (dispatch ? `${dispatch.armWGSL}\nif (!parametersValid) { ${dispatch.disarmWGSL} }` : '')
   });
   kernel('initialize-frames', {
     invocationCount: frameCount,
@@ -220,7 +226,11 @@ export function createKeyframeSelectionNodes<Parameters>(
         binding('parameters', parameters),
         binding('bearings', bearings, 'read_write')
       ],
-      constants: {FRAME_COUNT: frameCount, BUDGET: maximumIterations, CAMERA_TO_WORLD: cameraToWorld},
+      constants: {
+        FRAME_COUNT: frameCount,
+        BUDGET: maximumIterations,
+        CAMERA_TO_WORLD: cameraToWorld
+      },
       declarations: PREPARE_KEYFRAME_BEARINGS_DECLARATIONS,
       body: PREPARE_KEYFRAME_BEARINGS_BODY,
       ...dispatch.getGate(1)
@@ -256,7 +266,11 @@ export function createKeyframeSelectionNodes<Parameters>(
         }).getCommandNodes(graph)
       ];
       for (const node of reductions) {
-        validateRequirement(id, node.type === 'compute', 'track reductions must declare compute nodes');
+        validateRequirement(
+          id,
+          node.type === 'compute',
+          'track reductions must declare compute nodes'
+        );
         nodes.push({
           ...node,
           condition: roundDispatch.condition,

@@ -71,7 +71,8 @@ function buildCollisionQuery(
   usePackedParameters: boolean,
   search: 'exhaustive' | 'indexed' = 'exhaustive'
 ) {
-  const poseCount = search === 'indexed' ? 128 : GPU_SPLAT_COLLISION_QUERY_MAXIMUM_PAIRS / sceneCount;
+  const poseCount =
+    search === 'indexed' ? 128 : GPU_SPLAT_COLLISION_QUERY_MAXIMUM_PAIRS / sceneCount;
   graph.add(
     new GPUSplatCollisionQuery({
       search,

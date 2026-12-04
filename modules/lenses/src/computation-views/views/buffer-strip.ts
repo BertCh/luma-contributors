@@ -104,8 +104,8 @@ export function buildBufferStripModel(context: ViewContext): BufferStripModel {
     return interpreter;
   };
   const interpreter = interpreterFor(capture);
-  const interpretedValues = Array.from(capture.values, value =>
-    interpreter.interpret(Number(value))
+  const interpretedValues = Array.from(capture.values, (value, index) =>
+    interpreter.interpret(Number(value), firstKey + Math.floor(index / components))
   );
   const keySpace = context.record.axes.keySpaces.find(
     candidate => candidate.id === capture.keySpace
@@ -120,7 +120,8 @@ export function buildBufferStripModel(context: ViewContext): BufferStripModel {
   };
   for (let index = 0; index < capture.values.length; index++) {
     const value = Number(capture.values[index]);
-    if (interpreter.isUnknown(value)) stats.unknownCount++;
+    if (interpreter.isUnknown(value, firstKey + Math.floor(index / components)))
+      stats.unknownCount++;
     else if (Number.isNaN(value)) stats.nanCount++;
     else if (!Number.isFinite(value)) stats.infCount++;
     else {
@@ -172,7 +173,8 @@ export function buildBufferStripModel(context: ViewContext): BufferStripModel {
         const index = key * components + component;
         const value = interpretedValues[index];
         const prior = interpreterFor(previous).interpret(
-          Number(previous.values[previousRow * (previous.components ?? 1) + component])
+          Number(previous.values[previousRow * (previous.components ?? 1) + component]),
+          firstKey + key
         );
         if (!Number.isFinite(value) || !Number.isFinite(prior)) continue;
         comparable = true;
@@ -197,7 +199,9 @@ export function buildBufferStripModel(context: ViewContext): BufferStripModel {
       const values = iterations
         .map(candidate => {
           const value = getCaptureValue(candidate, firstKey + key);
-          return value === undefined ? undefined : interpreterFor(candidate).interpret(value);
+          return value === undefined
+            ? undefined
+            : interpreterFor(candidate).interpret(value, firstKey + key);
         })
         .filter((value): value is number => value !== undefined && Number.isFinite(value));
       envelope.min.push(values.length ? Math.min(...values) : NaN);
@@ -215,16 +219,18 @@ export function buildBufferStripModel(context: ViewContext): BufferStripModel {
       Number(capture.values[(key - firstKey) * components + component])
     );
     const prior = previous && getCaptureValue(previous, key);
-    const missing = values.some(value => interpreter.isUnknown(value));
+    const missing = values.some(value => interpreter.isUnknown(value, key));
     return {
       key,
       value: missing
-        ? values.map(value => (interpreter.isUnknown(value) ? 'unknown' : value)).join(', ')
+        ? values.map(value => (interpreter.isUnknown(value, key) ? 'unknown' : value)).join(', ')
         : components === 1
           ? values[0]
           : values.join(', '),
       delta:
-        prior === undefined || missing || (previous && interpreterFor(previous).isUnknown(prior))
+        prior === undefined ||
+        missing ||
+        (previous && interpreterFor(previous).isUnknown(prior, key))
           ? undefined
           : values[0] - prior
     };
@@ -260,13 +266,15 @@ function renderIndexSpace(
   context: ViewContext
 ): ViewElementNode {
   const scale = resolveValueScale(context, model.name, capture)?.scale;
+  const firstKey = getCaptureFirstKey(capture);
+  const components = capture.components ?? 1;
+  const {interpret} = createCaptureValueInterpreter(context.record, capture);
   const interpreted =
     model.interpretedValues ??
-    Array.from(capture.values, createCaptureValueInterpreter(context.record, capture).interpret);
-  const values = Array.from(
-    {length: model.count},
-    (_, index) => interpreted[index * (capture.components ?? 1)]
-  );
+    Array.from(capture.values, (value, index) =>
+      interpret(value, firstKey + Math.floor(index / components))
+    );
+  const values = Array.from({length: model.count}, (_, index) => interpreted[index * components]);
   const provisional =
     capture.iteration !== undefined &&
     getFinalStateCapture(context.record, model.name)?.id !== capture.id

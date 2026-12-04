@@ -16,7 +16,10 @@ import {
   makeGPURasterMetadata
 } from '../../../src/raster-analysis/raster-grid/index';
 import {createKernelAuditContext} from '../../analysis-core/kernel-audit/kernel-audit-context';
-import {getParsedKernelSources, getStorageBindingCount} from '../../utils/gpu-contributor-test-utils';
+import {
+  getParsedKernelSources,
+  getStorageBindingCount
+} from '../../utils/gpu-contributor-test-utils';
 import {
   CLEAN_RAIN,
   FULL_INFILTRATION,
@@ -84,33 +87,72 @@ it('refuses incomplete sourced handoffs and invalid forcing or ledger views at c
       );
     };
     check(
-      {depth: flow.depth, velocity: context.view('float32x2', 2), waterSources} as unknown as GPUTerrainSedimentTransportFlow,
+      {
+        depth: flow.depth,
+        velocity: context.view('float32x2', 2),
+        waterSources
+      } as unknown as GPUTerrainSedimentTransportFlow,
       'waterSources requires faceDischarge forcing'
     );
-    check({...flow, waterSources: null as unknown as typeof waterSources}, 'waterSources must supply runoff inputs');
-    check({...flow, waterSources: {status: waterSources.status}}, 'waterSources must supply rainfall or infiltration');
-    check({
-      ...flow,
-      waterSources: {...waterSources, sourceOrder: 'unsupported' as 'after-advection'}
-    }, "waterSources.sourceOrder must be 'before-advection' or 'after-advection'");
-    check({...flow, waterSources: {...waterSources, rainfall: undefined}}, 'waterSources.rainfallConcentration requires rainfall');
+    check(
+      {...flow, waterSources: null as unknown as typeof waterSources},
+      'waterSources must supply runoff inputs'
+    );
+    check(
+      {...flow, waterSources: {status: waterSources.status}},
+      'waterSources must supply rainfall or infiltration'
+    );
+    check(
+      {
+        ...flow,
+        waterSources: {...waterSources, sourceOrder: 'unsupported' as 'after-advection'}
+      },
+      "waterSources.sourceOrder must be 'before-advection' or 'after-advection'"
+    );
+    check(
+      {...flow, waterSources: {...waterSources, rainfall: undefined}},
+      'waterSources.rainfallConcentration requires rainfall'
+    );
     check({...flow, timeStep: undefined}, 'timeStep is required with waterSources');
     check(
-      {...flow, waterSources: {...waterSources, status: null as unknown as typeof waterSources.status}},
+      {
+        ...flow,
+        waterSources: {...waterSources, status: null as unknown as typeof waterSources.status}
+      },
       'waterSources.status must supply runoff complete and iterationCount views'
     );
-    for (const name of ['rainfall', 'infiltration', 'rainfallConcentration', 'depthRemainder'] as const) {
-      check({...flow, waterSources: {...waterSources, [name]: context.view('float32', 1)}}, `waterSources.${name} must have 2 rows`);
+    for (const name of [
+      'rainfall',
+      'infiltration',
+      'rainfallConcentration',
+      'depthRemainder'
+    ] as const) {
+      check(
+        {...flow, waterSources: {...waterSources, [name]: context.view('float32', 1)}},
+        `waterSources.${name} must have 2 rows`
+      );
     }
-    check({
-      ...flow,
-      waterSources: {...waterSources, rainfall: context.view('uint32', 2) as unknown as GraphDataView<'float32'>}
-    }, 'waterSources.rainfall must be packed');
-    for (const name of ['complete', 'iterationCount'] as const) {
-      check({
+    check(
+      {
         ...flow,
-        waterSources: {...waterSources, status: {...waterSources.status, [name]: context.view('uint32', 2)}}
-      }, `waterSources.status.${name} must have 1 rows`);
+        waterSources: {
+          ...waterSources,
+          rainfall: context.view('uint32', 2) as unknown as GraphDataView<'float32'>
+        }
+      },
+      'waterSources.rainfall must be packed'
+    );
+    for (const name of ['complete', 'iterationCount'] as const) {
+      check(
+        {
+          ...flow,
+          waterSources: {
+            ...waterSources,
+            status: {...waterSources.status, [name]: context.view('uint32', 2)}
+          }
+        },
+        `waterSources.status.${name} must have 1 rows`
+      );
     }
     const withMass = (mass: GPUTerrainSedimentTransportProps['output']['status']['massBalance']) =>
       new GPUTerrainSedimentTransport({
@@ -154,10 +196,16 @@ it('captures the selected source order and declares the Tier B transport, source
     expect(positions).toEqual([...positions].sort((left, right) => left - right));
     expect(nodes).toHaveLength(contributor.estimatedCommandNodeCount);
     const kernels = getParsedKernelSources(nodes);
-    expect(kernels.get(name('prepare-flow'))).toContain('depthRemainder[depthRemainderOffset + index]');
-    expect(kernels.get(name('advect'))).toContain('addRunoffFaceChanges(localFlow.xz, -movedDepths)');
+    expect(kernels.get(name('prepare-flow'))).toContain(
+      'depthRemainder[depthRemainderOffset + index]'
+    );
+    expect(kernels.get(name('advect'))).toContain(
+      'addRunoffFaceChanges(localFlow.xz, -movedDepths)'
+    );
     expect(kernels.get(name('apply-water-sources'))).toContain('let start = current.xz;');
-    expect(kernels.get(name('commit'))).toContain('transportedFlow[transportedFlowOffset + 4u * index + 1u]');
+    expect(kernels.get(name('commit'))).toContain(
+      'transportedFlow[transportedFlowOffset + 4u * index + 1u]'
+    );
     for (const {id, source} of kernels.configurations) {
       expect(getStorageBindingCount(source), id).toBeLessThanOrEqual(8);
     }
@@ -183,28 +231,43 @@ it('snapshots source and status views and gates external mass booking on commit'
       nodes.findIndex(node => node.id === name('step-0-face-flux'))
     );
     const resources = (suffix: string) => nodes.find(node => node.id === name(suffix))?.resources;
-    expect(resources('step-0-apply-water-sources')).toEqual(expect.arrayContaining([expect.objectContaining({buffer: rainfall})]));
-    expect(resources('step-0-accept')).toEqual(expect.arrayContaining([expect.objectContaining({buffer: upstreamComplete})]));
-    expect(resources('publish-external-material')).toEqual(expect.arrayContaining([expect.objectContaining({buffer: sink})]));
+    expect(resources('step-0-apply-water-sources')).toEqual(
+      expect.arrayContaining([expect.objectContaining({buffer: rainfall})])
+    );
+    expect(resources('step-0-accept')).toEqual(
+      expect.arrayContaining([expect.objectContaining({buffer: upstreamComplete})])
+    );
+    expect(resources('publish-external-material')).toEqual(
+      expect.arrayContaining([expect.objectContaining({buffer: sink})])
+    );
     expect(nodes).toHaveLength(contributor.estimatedCommandNodeCount);
     const sources = getParsedKernelSources(nodes);
     const sourceKernel = sources.get(name('step-0-apply-water-sources'));
     expect(sourceKernel).toContain('let supplied = addRunoffChange');
     expect(sourceKernel).toContain('fraction < MINIMUM_SOURCED_WATER_FRACTION');
     expect(sources.get(name('step-0-face-flux'))).toContain('duration * abs(discharge) / area');
-    expect(sources.get(name('step-0-face-flux'))).toContain('fraction < MINIMUM_SOURCED_WATER_FRACTION');
-    expect(sources.get(name('step-0-trial'))).toContain('addRunoffFaceChanges(localFlow.xz, -outgoingDepths)');
+    expect(sources.get(name('step-0-face-flux'))).toContain(
+      'fraction < MINIMUM_SOURCED_WATER_FRACTION'
+    );
+    expect(sources.get(name('step-0-trial'))).toContain(
+      'addRunoffFaceChanges(localFlow.xz, -outgoingDepths)'
+    );
     expect(sources.get(name('step-0-accept'))).toContain('runoffSteps[runoffStepsOffset] == 1u');
-    expect(sources.get(name('step-0-accept'))).toContain('runoffComplete[runoffCompleteOffset] == 1u');
+    expect(sources.get(name('step-0-accept'))).toContain(
+      'runoffComplete[runoffCompleteOffset] == 1u'
+    );
     const commitKernel = sources.get(name('step-0-commit')) ?? '';
     expect(commitKernel).toContain('accumulateMaterialProduct(4u, startingSuspension, area)');
     expect(commitKernel).toContain('accumulateMaterialProduct(4u, rain, area)');
     expect(commitKernel.indexOf('let startingSuspension')).toBeLessThan(
       commitKernel.indexOf('let destination = stateOffset')
     );
-    expect(sources.get(name('publish-material'))).toContain('combineMaterial(delta, readMaterial(3u), true)');
+    expect(sources.get(name('publish-material'))).toContain(
+      'combineMaterial(delta, readMaterial(3u), true)'
+    );
     expect(nodes.find(node => node.id === name('step-0-commit'))).toMatchObject({
-      type: 'compute', condition: {source: 'gpu', mode: 'indirect'}
+      type: 'compute',
+      condition: {source: 'gpu', mode: 'indirect'}
     });
     for (const {id, source} of sources.configurations) {
       expect(getStorageBindingCount(source), id).toBeLessThanOrEqual(8);
@@ -216,27 +279,58 @@ it('snapshots source and status views and gates external mass booking on commit'
 
 it('matches hand budgets for clean rain, incoming material, and limited infiltration', () => {
   expect(computeSedimentWaterSourceReference(CLEAN_RAIN)).toMatchObject({
-    depth: [1.5], sediment: [1], initialMaterial: 16, storedMaterial: 16, rainIn: 0, residual: 0
+    depth: [1.5],
+    sediment: [1],
+    initialMaterial: 16,
+    storedMaterial: 16,
+    rainIn: 0,
+    residual: 0
   });
   expect(computeSedimentWaterSourceReference(RAIN_AND_DEPOSITION)).toMatchObject({
-    depth: [0.5], elevation: [3.125], sediment: [0.125], initialMaterial: 12, storedMaterial: 13,
-    rainIn: 1, infiltrationLoss: 0, bedExchange: -0.5, residual: 0
+    depth: [0.5],
+    elevation: [3.125],
+    sediment: [0.125],
+    initialMaterial: 12,
+    storedMaterial: 13,
+    rainIn: 1,
+    infiltrationLoss: 0,
+    bedExchange: -0.5,
+    residual: 0
   });
   expect(computeSedimentWaterSourceReference(INFILTRATION)).toMatchObject({
-    depth: [0.75], sediment: [0.75], initialMaterial: 16, storedMaterial: 15, infiltrationLoss: 1, residual: 0
+    depth: [0.75],
+    sediment: [0.75],
+    initialMaterial: 16,
+    storedMaterial: 15,
+    infiltrationLoss: 1,
+    residual: 0
   });
   expect(computeSedimentWaterSourceReference(FULL_INFILTRATION)).toMatchObject({
-    depth: [0], sediment: [0], initialMaterial: 14, storedMaterial: 12, rainIn: 6, infiltrationLoss: 8, residual: 0
+    depth: [0],
+    sediment: [0],
+    initialMaterial: 14,
+    storedMaterial: 12,
+    rainIn: 6,
+    infiltrationLoss: 8,
+    residual: 0
   });
 });
 
 it('uses the donor concentration after mixing and moves one material volume in opposite directions', () => {
   expect(computeSedimentWaterSourceReference(TWO_CELL_WATER_TRANSFER)).toMatchObject({
-    depth: [1.25, 1.25], sediment: [0.625, 0.375], initialMaterial: 29, storedMaterial: 28,
-    infiltrationLoss: 1, residual: 0
+    depth: [1.25, 1.25],
+    sediment: [0.625, 0.375],
+    initialMaterial: 29,
+    storedMaterial: 28,
+    infiltrationLoss: 1,
+    residual: 0
   });
   expect(computeSedimentWaterSourceReference(LIMITED_REVERSE_TRANSFER)).toMatchObject({
-    depth: [1.25, 0], sediment: [0.25, 0], initialMaterial: 28, storedMaterial: 25,
-    infiltrationLoss: 3, residual: 0
+    depth: [1.25, 0],
+    sediment: [0.25, 0],
+    initialMaterial: 28,
+    storedMaterial: 25,
+    infiltrationLoss: 3,
+    residual: 0
   });
 });

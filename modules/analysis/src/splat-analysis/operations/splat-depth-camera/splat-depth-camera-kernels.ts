@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {CAMERA_RANGE_QUANTISATION_WGSL} from '../../../analysis-core/kernels/camera-range-quantisation-wgsl';
 import {PHILOX_PURPOSES, PHILOX_WGSL} from '../../../analysis-core/kernels/philox-random';
 import {
   GET_NAN_WGSL,
@@ -100,42 +101,13 @@ ${IS_FINITE_VALUE_WGSL}
 ${PHILOX_WGSL}
 ${NORMALIZE_DIRECTION_WGSL}
 
-const MAXIMUM_QUANTIZATION_SHIFT: u32 = 25u;
-
 struct CameraReturn {
   range: f32,
   angle: f32,
   validity: u32,
 }
 
-// Same half-up rule as GPUVirtualDepthCamera's quantiseSensorDepth. Dividing the represented
-// significands keeps a rounded floating-point quotient from creating a false half tie.
-fn quantizeCameraRange(value: f32, resolution: f32) -> f32 {
-  if (value < 0.5 * resolution) {
-    return 0.0;
-  }
-  if (resolution < value * (1.0 / 16777216.0)) {
-    return value;
-  }
-  let valueBits = bitcast<u32>(value);
-  let resolutionBits = bitcast<u32>(resolution);
-  let shift = ((valueBits >> 23u) + 1u) - (resolutionBits >> 23u);
-  let valueSignificand = (valueBits & 0x7fffffu) | 0x800000u;
-  let resolutionSignificand = (resolutionBits & 0x7fffffu) | 0x800000u;
-  let initialShift = min(shift, 8u);
-  let numerator = valueSignificand << initialShift;
-  var doubledBins = numerator / resolutionSignificand;
-  var remainder = numerator % resolutionSignificand;
-  // value / resolution is at most 2^24 here. At most 17 more bits are needed.
-  for (var bitIndex = initialShift; bitIndex < MAXIMUM_QUANTIZATION_SHIFT; bitIndex++) {
-    if (bitIndex >= shift) { break; }
-    remainder <<= 1u;
-    let carries = remainder >= resolutionSignificand;
-    doubledBins = (doubledBins << 1u) | u32(carries);
-    remainder -= select(0u, resolutionSignificand, carries);
-  }
-  return f32((doubledBins + 1u) >> 1u) * resolution;
-}
+${CAMERA_RANGE_QUANTISATION_WGSL}
 
 fn getMeasuredCameraRange(pixel: u32, camera: CameraSettings, cleanRange: f32, incidenceCosine: f32) -> f32 {
   var measured = cleanRange;
@@ -155,7 +127,7 @@ fn getMeasuredCameraRange(pixel: u32, camera: CameraSettings, cleanRange: f32, i
     }
   }
   if (camera.resolution > 0.0 && isFiniteValue(measured)) {
-    measured = quantizeCameraRange(measured, camera.resolution);
+    measured = quantiseSensorDepth(measured, camera.resolution);
   }
   return measured;
 }
@@ -235,7 +207,12 @@ export function createSplatDepthCameraStatusNode<Parameters>(
     bindings: [
       {name: 'parameters', view: parameters, type: 'u32', access: 'read'},
       {name: 'incomingLoss', view: raycast.status.candidateOverflow, type: 'u32', access: 'read'},
-      {name: 'candidateOverflow', view: output.status.candidateOverflow, type: 'u32', access: 'read_write'},
+      {
+        name: 'candidateOverflow',
+        view: output.status.candidateOverflow,
+        type: 'u32',
+        access: 'read_write'
+      },
       {name: 'complete', view: output.status.complete, type: 'u32', access: 'read_write'}
     ],
     declarations: CAMERA_SETTINGS_WGSL,

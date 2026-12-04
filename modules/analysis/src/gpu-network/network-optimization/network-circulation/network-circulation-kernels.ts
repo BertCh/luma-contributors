@@ -7,6 +7,7 @@ import {
   type GPUCommandGraph,
   type GPUCommandNode
 } from '@luma.gl/graph/gpu-core';
+import {allocateScratchResource} from '../../../analysis-core/kernels/allocate-scratch-resource';
 import {
   validateGPUStorageBindingByteLength,
   validateMaximumCount
@@ -147,16 +148,14 @@ ${statusBindings
       bindings
     });
   }
-  const state = createCirculationScratch(`${id}-state`, resourceId =>
+  const state = allocateScratchResource(`${id}-state`, resourceId =>
     createTransientView(graph, resourceId, 'uint32', stateWordCount)
   );
-  const gate = createCirculationScratch(`${id}-dispatch`, resourceId =>
-    createWGSLDispatchGate(graph, {
-      id: resourceId,
-      operation: OPERATION,
-      shapes: [[1, WORKGROUP_SIZE]]
-    })
-  );
+  const gate = createWGSLDispatchGate(graph, {
+    id: `${id}-dispatch`,
+    operation: OPERATION,
+    shapes: [[1, WORKGROUP_SIZE]]
+  });
   stateWrite.view = state;
   stateRead.view = state;
   dispatchBinding.view = gate.view;
@@ -308,26 +307,6 @@ ${UINT64_WGSL}`,
     })
   );
   return nodes;
-}
-
-function createCirculationScratch<Resource>(
-  label: string,
-  create: (id: string) => Resource
-): Resource {
-  for (let suffix = 0; ; suffix++) {
-    const id = suffix === 0 ? label : `${label}-${suffix}`;
-    try {
-      return create(id);
-    } catch (error) {
-      // The public graph creation methods reject a duplicate ID before registering a resource.
-      if (
-        !(error instanceof Error) ||
-        error.message !== `GPUCommandGraph resource id "${id}" is already in use`
-      ) {
-        throw error;
-      }
-    }
-  }
 }
 
 const SEARCH_DECLARATIONS = /* wgsl */ `

@@ -9,6 +9,10 @@ import {gzipSync} from 'node:zlib';
 import {build} from 'esbuild';
 import {PNG} from 'pngjs';
 import {
+  resolveSentinelDisplayImports,
+  SENTINEL_DISPLAY_EXTERNALS
+} from '../../examples/deck/spatial-analysis-showcase/scripts/prepare-sentinel-display.mjs';
+import {
   DISPLAY_RASTER_PATH,
   DISPLAY_RASTERS,
   getDisplayRasterRecord,
@@ -44,6 +48,7 @@ export async function prepareDisplayRasters(sources = Object.keys(DISPLAY_RASTER
       bundle: true,
       platform: 'node',
       format: 'esm',
+      external: SENTINEL_DISPLAY_EXTERNALS,
       write: false
     });
     const wind = source === 'wind' ? await readFile(path.join(PUBLIC, WIND_PATH)) : Buffer.alloc(0);
@@ -58,7 +63,8 @@ export async function prepareDisplayRasters(sources = Object.keys(DISPLAY_RASTER
     const stage = await mkdtemp(path.join(publicDirectory, '../.gridlight-raster-'));
     const assets = {};
     try {
-      const producer = await import('data:text/javascript;base64,' + Buffer.from(module.contents).toString('base64'));
+      const sourceModule = resolveSentinelDisplayImports(module.text);
+      const producer = await import('data:text/javascript;base64,' + Buffer.from(sourceModule).toString('base64'));
       for (const [file, bytes] of Object.entries(await prepareSource(source, producer, wind))) {
         assets[file] = {bytes: bytes.length, sha256: hash(bytes)};
         await writeFile(path.join(stage, file), bytes);

@@ -112,7 +112,7 @@ it('warps instances and clears stale results on replay while preserving inputs',
     length: number
   ) {
     // Guard the words on both sides of each deliberately unaligned subview.
-    const buffer = createOutputBuffer(device, length + 2);
+    const buffer = createOutputBuffer(graph.device, length + 2);
     buffers.push(buffer);
     buffer.write(new Uint32Array(length + 2).fill(sentinel));
     const handle = graph.importBuffer(
@@ -136,27 +136,29 @@ it('warps instances and clears stale results on replay while preserving inputs',
     const coverage = makePort('coverage', 'uint32', pixelCount);
     const complete = makePort('complete', 'uint32', 1);
     const unresolvedCount = makePort('unresolved-count', 'uint32', 1);
-    graph.add(new GPURasterMaskWarp({
-      grid: frame.grid,
-      input: {
-        id: 'instances',
-        format: 'uint32',
-        storage: {kind: 'buffer', values: source.view},
-        validity: sourceValidity.view
-      },
-      flow: {u: horizontal.view, v: vertical.view},
-      flowValidity: flowValidity.view,
-      visibility: visibility.view,
-      inputComplete: inputComplete.view,
-      flowComplete: flowComplete.view,
-      sampling: 'nearest',
-      output: {
-        values: values.view,
-        validity: validity.view,
-        coverage: coverage.view,
-        status: {complete: complete.view, unresolvedCount: unresolvedCount.view}
-      }
-    }));
+    graph.add(
+      new GPURasterMaskWarp({
+        grid: frame.grid,
+        input: {
+          id: 'instances',
+          format: 'uint32',
+          storage: {kind: 'buffer', values: source.view},
+          validity: sourceValidity.view
+        },
+        flow: {u: horizontal.view, v: vertical.view},
+        flowValidity: flowValidity.view,
+        visibility: visibility.view,
+        inputComplete: inputComplete.view,
+        flowComplete: flowComplete.view,
+        sampling: 'nearest',
+        output: {
+          values: values.view,
+          validity: validity.view,
+          coverage: coverage.view,
+          status: {complete: complete.view, unresolvedCount: unresolvedCount.view}
+        }
+      })
+    );
     const compiledGraph = graph.compile();
     compiled = compiledGraph;
     const allVisible = new Uint32Array(pixelCount).fill(1);
@@ -221,7 +223,10 @@ it('warps instances and clears stale results on replay while preserving inputs',
   }
 });
 
-it.each(maskWarpSamplingChecks())('matches the literal result for $name on the GPU', async ({frame, expected}) => {
+it.each(maskWarpSamplingChecks())('matches the literal result for $name on the GPU', async ({
+  frame,
+  expected
+}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const format = frame.source instanceof Uint32Array ? 'uint32' : 'float32';
@@ -232,19 +237,21 @@ it.each(maskWarpSamplingChecks())('matches the literal result for $name on the G
       vertical: {format: 'float32', values: frame.vertical},
       visible: {format: 'uint32', values: frame.visibility}
     },
-    operations: [new GPURasterMaskWarpOperation({
-      grid: frame.grid,
-      input: {format, values: 'source'},
-      flow: {u: 'horizontal', v: 'vertical'},
-      visibility: 'visible',
-      sampling: frame.sampling,
-      output: {
-        values: 'warped',
-        validity: 'validity',
-        coverage: 'coverage',
-        status: {complete: 'complete', unresolvedCount: 'unresolved'}
-      }
-    })],
+    operations: [
+      new GPURasterMaskWarpOperation({
+        grid: frame.grid,
+        input: {format, values: 'source'},
+        flow: {u: 'horizontal', v: 'vertical'},
+        visibility: 'visible',
+        sampling: frame.sampling,
+        output: {
+          values: 'warped',
+          validity: 'validity',
+          coverage: 'coverage',
+          status: {complete: 'complete', unresolvedCount: 'unresolved'}
+        }
+      })
+    ],
     outputs: ['warped', 'validity', 'coverage', 'complete', 'unresolved']
   });
   expect(Array.from(result['warped'])).toEqual(expected.values);
@@ -260,22 +267,24 @@ it('matches the nearest reference for half-pixel boundaries on a one-row raster'
   const harness = createRasterTimeSeriesHarness(device);
   const frame = nearestBoundaryFrame();
   const pixelCount = frame.source.length;
-  const result = await harness.run(new GPURasterMaskWarp({
-    grid: frame.grid,
-    input: {
-      id: 'instances',
-      format: 'uint32',
-      storage: {kind: 'buffer', values: harness.integers(frame.source)}
-    },
-    flow: {u: harness.floats(frame.horizontal), v: harness.floats(frame.vertical)},
-    visibility: harness.integers(frame.visibility),
-    sampling: frame.sampling,
-    output: {
-      values: harness.output('values', 'uint32', pixelCount),
-      validity: harness.output('validity', 'uint32', pixelCount),
-      coverage: harness.output('coverage', 'uint32', pixelCount)
-    }
-  }));
+  const result = await harness.run(
+    new GPURasterMaskWarp({
+      grid: frame.grid,
+      input: {
+        id: 'instances',
+        format: 'uint32',
+        storage: {kind: 'buffer', values: harness.integers(frame.source)}
+      },
+      flow: {u: harness.floats(frame.horizontal), v: harness.floats(frame.vertical)},
+      visibility: harness.integers(frame.visibility),
+      sampling: frame.sampling,
+      output: {
+        values: harness.output('values', 'uint32', pixelCount),
+        validity: harness.output('validity', 'uint32', pixelCount),
+        coverage: harness.output('coverage', 'uint32', pixelCount)
+      }
+    })
+  );
   const expected = warpRasterMaskReference(frame);
   expect(result).toEqual({
     values: expected.values,
@@ -284,7 +293,10 @@ it('matches the nearest reference for half-pixel boundaries on a one-row raster'
   });
 });
 
-it.each(['bilinear', 'nearest'] as const)('lowers and runs the %s probability warp', async sampling => {
+it.each([
+  'bilinear',
+  'nearest'
+] as const)('lowers and runs the %s probability warp', async sampling => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const frame = fractionalProbabilityFrame();
@@ -296,17 +308,21 @@ it.each(['bilinear', 'nearest'] as const)('lowers and runs the %s probability wa
       vertical: {format: 'float32', values: frame.vertical},
       visible: {format: 'uint32', values: frame.visibility}
     },
-    operations: [new GPURasterMaskWarpOperation({
-      grid: frame.grid,
-      input: {format: 'float32', values: 'probabilities', validity: 'previousValidity'},
-      flow: {u: 'horizontal', v: 'vertical'},
-      visibility: 'visible',
-      sampling,
-      output: {
-        values: 'warped', validity: 'validity', coverage: 'coverage',
-        status: {unresolvedCount: 'unresolved'}
-      }
-    })],
+    operations: [
+      new GPURasterMaskWarpOperation({
+        grid: frame.grid,
+        input: {format: 'float32', values: 'probabilities', validity: 'previousValidity'},
+        flow: {u: 'horizontal', v: 'vertical'},
+        visibility: 'visible',
+        sampling,
+        output: {
+          values: 'warped',
+          validity: 'validity',
+          coverage: 'coverage',
+          status: {unresolvedCount: 'unresolved'}
+        }
+      })
+    ],
     outputs: ['warped', 'validity', 'coverage', 'unresolved']
   });
   const expected = warpRasterMaskReference({...frame, sampling});
@@ -337,21 +353,32 @@ it('counts unavailable probabilities across the 256-row reduction boundary', asy
   visibility[288] = 0;
   const displacement = new Float32Array(pixelCount);
   const harness = createRasterTimeSeriesHarness(device);
-  const result = await harness.run(new GPURasterMaskWarp({
-    grid,
-    input: {id: 'probabilities', format: 'float32', storage: {kind: 'buffer', values: harness.floats(source)}},
-    flow: {u: harness.floats(displacement), v: harness.floats(displacement)},
-    visibility: harness.integers(visibility),
-    sampling: 'bilinear',
-    output: {
-      values: harness.output('values', 'float32', pixelCount),
-      validity: harness.output('validity', 'uint32', pixelCount),
-      coverage: harness.output('coverage', 'uint32', pixelCount),
-      status: {unresolvedCount: harness.output('unresolvedCount', 'uint32', 1)}
-    }
-  }));
+  const result = await harness.run(
+    new GPURasterMaskWarp({
+      grid,
+      input: {
+        id: 'probabilities',
+        format: 'float32',
+        storage: {kind: 'buffer', values: harness.floats(source)}
+      },
+      flow: {u: harness.floats(displacement), v: harness.floats(displacement)},
+      visibility: harness.integers(visibility),
+      sampling: 'bilinear',
+      output: {
+        values: harness.output('values', 'float32', pixelCount),
+        validity: harness.output('validity', 'uint32', pixelCount),
+        coverage: harness.output('coverage', 'uint32', pixelCount),
+        status: {unresolvedCount: harness.output('unresolvedCount', 'uint32', 1)}
+      }
+    })
+  );
   const expected = warpRasterMaskReference({
-    grid, source, visibility, horizontal: displacement, vertical: displacement, sampling: 'bilinear'
+    grid,
+    source,
+    visibility,
+    horizontal: displacement,
+    vertical: displacement,
+    sampling: 'bilinear'
   });
   expect(expected.unresolvedCount).toBe(3);
   expect(result).toEqual({

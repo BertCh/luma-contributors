@@ -7,7 +7,7 @@ import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../src/analysis-core/kernels/gpu-contributor-utils';
-import {GPUNetworkKernelDensity} from '../../src/gpu-network/gpu-network-kernel-density';
+import {GPUNetworkKernelDensity} from '../../src/gpu-network/network-point-process/gpu-network-kernel-density';
 import {
   createInputBuffer,
   createOutputBuffer,

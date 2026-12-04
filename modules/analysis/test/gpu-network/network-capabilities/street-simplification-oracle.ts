@@ -4,7 +4,11 @@
 
 type Position = readonly [number, number];
 export type StreetEdge = readonly [
-  start: number, end: number, id: number, forwardCost: number, reverseCost: number
+  start: number,
+  end: number,
+  id: number,
+  forwardCost: number,
+  reverseCost: number
 ];
 export type StreetScene = {
   positions: readonly Position[];
@@ -16,18 +20,48 @@ export type StreetScene = {
 export function getFloat32StreetScene(scene: StreetScene): StreetScene {
   return {
     ...scene,
-    positions: scene.positions.map(([east, north]): Position => [Math.fround(east), Math.fround(north)]),
-    edges: scene.edges.map(([start, end, id, forward, reverse]): StreetEdge => [
-      start, end, id, Math.fround(forward), Math.fround(reverse)
-    ])
+    positions: scene.positions.map(
+      ([east, north]): Position => [Math.fround(east), Math.fround(north)]
+    ),
+    edges: scene.edges.map(
+      ([start, end, id, forward, reverse]): StreetEdge => [
+        start,
+        end,
+        id,
+        Math.fround(forward),
+        Math.fround(reverse)
+      ]
+    )
   };
 }
 
 export const STREET_SCENE: StreetScene = {
   positions: [
-    [0, 0], [1, 0], [1, 1], [1, 1], [2, 1], [33, 33], [0, 1], [1, 2],
-    [4, 0], [5, 0], [10, 0], [11, 0], [11, 1], [13, 0], [13, 0], [15, 0],
-    [16, 0], [17, 0], [18, 0], [19, 0], [20, 0], [21, 0], [22, 0], [23, 0], [24, 0]
+    [0, 0],
+    [1, 0],
+    [1, 1],
+    [1, 1],
+    [2, 1],
+    [33, 33],
+    [0, 1],
+    [1, 2],
+    [4, 0],
+    [5, 0],
+    [10, 0],
+    [11, 0],
+    [11, 1],
+    [13, 0],
+    [13, 0],
+    [15, 0],
+    [16, 0],
+    [17, 0],
+    [18, 0],
+    [19, 0],
+    [20, 0],
+    [21, 0],
+    [22, 0],
+    [23, 0],
+    [24, 0]
   ],
   edges: [
     [0, 1, 91, 2, 13],
@@ -54,8 +88,17 @@ export const STREET_SCENE: StreetScene = {
 };
 
 export const TURN_PAIRS: readonly (readonly [number, number])[] = [
-  [0, 2], [0, 4], [0, 6], [0, 1], [5, 2], [3, 1], [0, 8], [14, 15],
-  [13, 13], [12, 13], [0, 0xffffffff]
+  [0, 2],
+  [0, 4],
+  [0, 6],
+  [0, 1],
+  [5, 2],
+  [3, 1],
+  [0, 8],
+  [14, 15],
+  [13, 13],
+  [12, 13],
+  [0, 0xffffffff]
 ];
 export const TURN_OFFSETS = [0, 4, 4, 8, 11];
 
@@ -101,11 +144,14 @@ export function walkStreetChains(scene: StreetScene, capacity = scene.edges.leng
   const accepted: StreetEdge[] = [];
   for (const [row, edge] of scene.edges.entries()) {
     const [start, end, id, cost, reverseCost] = edge;
-    if (!scene.positions[start]?.every(acceptedCoordinate) ||
-        !scene.positions[end]?.every(acceptedCoordinate) ||
-        id === 0xffffffff ||
-        !acceptedCost(cost) || !acceptedCost(reverseCost) ||
-        (cost === Infinity && reverseCost === Infinity)) {
+    if (
+      !scene.positions[start]?.every(acceptedCoordinate) ||
+      !scene.positions[end]?.every(acceptedCoordinate) ||
+      id === 0xffffffff ||
+      !acceptedCost(cost) ||
+      !acceptedCost(reverseCost) ||
+      (cost === Infinity && reverseCost === Infinity)
+    ) {
       continue;
     }
     accepted.push(edge);
@@ -117,9 +163,13 @@ export function walkStreetChains(scene: StreetScene, capacity = scene.edges.leng
   const anchors = incidences.map((neighbors, node) => {
     if (neighbors.length !== 2 || scene.preservedNodes?.includes(node)) return true;
     const [first, second] = neighbors;
-    return first.end === second.end || first.end === node || second.end === node ||
+    return (
+      first.end === second.end ||
+      first.end === node ||
+      second.end === node ||
       Number.isFinite(first.cost) !== Number.isFinite(second.reverseCost) ||
-      Number.isFinite(second.cost) !== Number.isFinite(first.reverseCost);
+      Number.isFinite(second.cost) !== Number.isFinite(first.reverseCost)
+    );
   });
   const visited = new Set<number>();
   const chains: ReferenceChain[] = [];
@@ -183,7 +233,7 @@ export function walkStreetChains(scene: StreetScene, capacity = scene.edges.leng
     chains: published,
     offsets,
     accepted,
-    anchors: anchors.flatMap((keep, node) => keep ? [node] : []),
+    anchors: anchors.flatMap((keep, node) => (keep ? [node] : [])),
     status: {
       count: published.length,
       requiredCount: chains.length,
@@ -200,7 +250,9 @@ export function summarizeStreetTurns(
   pairs: readonly (readonly [number, number])[],
   offsets: readonly number[]
 ) {
-  const layoutValid = offsets[0] === 0 && offsets[offsets.length - 1] === pairs.length &&
+  const layoutValid =
+    offsets[0] === 0 &&
+    offsets[offsets.length - 1] === pairs.length &&
     offsets.every((offset, row) => row === 0 || offset >= offsets[row - 1]);
   const signedAngles = pairs.map(([incoming, outgoing]) => {
     if (!layoutValid) return NaN;
@@ -208,9 +260,14 @@ export function summarizeStreetTurns(
     const second = streets.chains[Math.floor(outgoing / 2)];
     const arrivalSide = 1 - (incoming % 2);
     const departureSide = outgoing % 2;
-    if (!first || !second || first.nodes[arrivalSide] !== second.nodes[departureSide] ||
-        !Number.isFinite(first.costs[incoming % 2]) ||
-        !Number.isFinite(second.costs[outgoing % 2])) return NaN;
+    if (
+      !first ||
+      !second ||
+      first.nodes[arrivalSide] !== second.nodes[departureSide] ||
+      !Number.isFinite(first.costs[incoming % 2]) ||
+      !Number.isFinite(second.costs[outgoing % 2])
+    )
+      return NaN;
     const arrival = first.bearings[arrivalSide];
     const departure = second.bearings[departureSide];
     if (Math.hypot(...arrival) === 0 || Math.hypot(...departure) === 0) return NaN;
@@ -220,9 +277,16 @@ export function summarizeStreetTurns(
     return Math.atan2(determinant, dotProduct);
   });
   const groups = offsets.slice(1).map((end, group) => {
-    const angles = layoutValid ? signedAngles.slice(offsets[group], end).filter(Number.isFinite) : [];
+    const angles = layoutValid
+      ? signedAngles.slice(offsets[group], end).filter(Number.isFinite)
+      : [];
     const sum = layoutValid ? angles.reduce((total, angle) => total + Math.abs(angle), 0) : NaN;
-    return {validCount: angles.length, sum, mean: sum / angles.length, validity: Number(angles.length > 0)};
+    return {
+      validCount: angles.length,
+      sum,
+      mean: sum / angles.length,
+      validity: Number(angles.length > 0)
+    };
   });
   const invalidCount = layoutValid ? signedAngles.filter(Number.isNaN).length : 0;
   return {
@@ -239,7 +303,7 @@ export function summarizeStreetTurns(
 /** Floyd–Warshall over one physical edge row per cost pair, independent of the chain walk. */
 export function getStreetPathCosts(nodeCount: number, edges: readonly StreetEdge[]): number[][] {
   const costs = Array.from({length: nodeCount}, (_, first) =>
-    Array.from({length: nodeCount}, (_, second) => first === second ? 0 : Infinity)
+    Array.from({length: nodeCount}, (_, second) => (first === second ? 0 : Infinity))
   );
   for (const [start, end, , forward, reverse] of edges) {
     costs[start][end] = Math.min(costs[start][end], forward);
@@ -248,7 +312,10 @@ export function getStreetPathCosts(nodeCount: number, edges: readonly StreetEdge
   for (let through = 0; through < nodeCount; through++) {
     for (let start = 0; start < nodeCount; start++) {
       for (let end = 0; end < nodeCount; end++) {
-        costs[start][end] = Math.min(costs[start][end], costs[start][through] + costs[through][end]);
+        costs[start][end] = Math.min(
+          costs[start][end],
+          costs[start][through] + costs[through][end]
+        );
       }
     }
   }

@@ -63,8 +63,30 @@ export default defineOperationRun({
   createInputs({world}) {
     // The coupled headless fixture spans several depths and moves one observation off target.
     const cameraPositions = Float32Array.of(
-      -1, -0.5, 2, 0.5, -1, 2.25, 1, 0.5, 2.75, -0.75, 1, 3,
-      -0.5, -0.5, 4, 0.75, -0.25, 4.5, 0.25, 1, 3.5, -1, 0.25, 4.25
+      -1,
+      -0.5,
+      2,
+      0.5,
+      -1,
+      2.25,
+      1,
+      0.5,
+      2.75,
+      -0.75,
+      1,
+      3,
+      -0.5,
+      -0.5,
+      4,
+      0.75,
+      -0.25,
+      4.5,
+      0.25,
+      1,
+      3.5,
+      -1,
+      0.25,
+      4.25
     );
     const observations = projectPose(cameraPositions, [0.03, -0.025, 0.04, 0.12, -0.08, 0.16]);
     observations[0] += 0.24;

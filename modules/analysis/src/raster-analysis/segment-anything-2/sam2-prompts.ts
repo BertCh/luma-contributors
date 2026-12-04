@@ -42,9 +42,15 @@ function registerMaskPromptWeights(program: SAM2Program, channels: number, hidde
   return prefix;
 }
 
-function planMaskPrompt(program: SAM2Program, model: SAM2ModelShape, side: number, prefix: string) {
+function planMaskPrompt(
+  program: SAM2Program,
+  model: SAM2ModelShape,
+  side: number,
+  prefix: string,
+  maskInput?: MobileSAMTensor
+) {
   const maskSide = side * 4;
-  const data = mobileSAMPort('maskPrompt', maskSide ** 2, 'float32');
+  const data = maskInput ?? mobileSAMPort('maskPrompt', maskSide ** 2, 'float32');
   const invalid = findSAM2InvalidWords(program, 'mask-prompt', data);
   const first = convolveSAM2Image(
     program,
@@ -81,7 +87,8 @@ export function planSAM2Prompts(
   model: SAM2ModelShape,
   grid: SAM2Grid,
   options: SAM2PromptShape,
-  videoImage?: MobileSAMTensor
+  videoImage?: MobileSAMTensor,
+  maskInput?: MobileSAMTensor
 ) {
   const {pointCount, hasBox, hasMask} = options;
   const {channels, imageSize} = model;
@@ -105,7 +112,8 @@ export function planSAM2Prompts(
   const emptyMask = program.weight(`${positionalPrefix}.no_mask_embed.weight`, [1, channels]);
   const maskPrefix = registerMaskPromptWeights(program, channels, model.maskInputChannels);
   const positional = program.weightTensor(gaussian);
-  const dense = hasMask ? planMaskPrompt(program, model, side, maskPrefix) : undefined;
+  const dense =
+    hasMask || maskInput ? planMaskPrompt(program, model, side, maskPrefix, maskInput) : undefined;
   const objectToken = program.weight('mask_decoder.obj_score_token.weight', [1, channels]);
   const iouToken = program.weight('mask_decoder.iou_token.weight', [1, channels]);
   const maskTokens = program.weight('mask_decoder.mask_tokens.weight', [SAM2_MASK_COUNT, channels]);

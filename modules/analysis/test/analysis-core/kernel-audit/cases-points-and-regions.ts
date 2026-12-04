@@ -1432,7 +1432,10 @@ export const POINTS_AND_REGIONS_CASES: KernelAuditCase[] = [
   ),
   // Progressive density
   ...[
-    {name: 'weighted batch at the row and grid limits with exponent bounds', batchRowCount: 2 ** 24},
+    {
+      name: 'weighted batch at the row and grid limits with exponent bounds',
+      batchRowCount: 2 ** 24
+    },
     {name: 'empty batch publishes the retained grid', batchRowCount: 0},
     {name: 'grid cells above the maximum', batchRowCount: 0, columns: 4097},
     {name: 'parameter view shorter than three words', batchRowCount: 0, parameterLength: 2}

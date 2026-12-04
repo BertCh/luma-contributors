@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {getXFeatWeightLayout, XFEAT_DESCRIPTOR_DIMENSIONS} from '@luma-contributors/analysis/raster-analysis';
+import {
+  getXFeatWeightLayout,
+  XFEAT_DESCRIPTOR_DIMENSIONS
+} from '@luma-contributors/analysis/raster-analysis';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {runImageRegistration} from '../../../../examples/deck/spatial-analysis-showcase/image-registration/registration-graph';
@@ -32,14 +35,23 @@ it('matches permuted supplied features and recovers all held-out controls despit
   }
   expect(result.affine.validity).toBe(1);
   expect(result.affine.inlierCount).toBe(REGISTRATION_ORACLE.inlierCount);
-  expect(result.affine.status).toEqual({iterationCount: 64, converged: 0, iterationLimitReached: 1, approximation: 1});
+  expect(result.affine.status).toEqual({
+    iterationCount: 64,
+    converged: 0,
+    iterationLimitReached: 1,
+    approximation: 1
+  });
   for (const [index, coefficient] of result.affine.coefficients.entries()) {
     expect(Math.abs(coefficient - REGISTRATION_ORACLE.coefficients[index])).toBeLessThan(1e-4);
   }
 
   const diagnostics = getRegistrationResiduals(result, example.controlPoints);
-  expect(diagnostics.pairs.map(pair => pair.classification)).toEqual(REGISTRATION_ORACLE.classifications);
-  expect(diagnostics.unmatched.map(feature => [feature.image, feature.row, feature.classification])).toEqual(REGISTRATION_ORACLE.unmatched);
+  expect(diagnostics.pairs.map(pair => pair.classification)).toEqual(
+    REGISTRATION_ORACLE.classifications
+  );
+  expect(
+    diagnostics.unmatched.map(feature => [feature.image, feature.row, feature.classification])
+  ).toEqual(REGISTRATION_ORACLE.unmatched);
   expect(diagnostics.controls).toHaveLength(4);
   for (const [index, [knownColumn, knownRow]] of REGISTRATION_ORACLE.controls.entries()) {
     const control = diagnostics.controls[index];
@@ -51,7 +63,9 @@ it('matches permuted supplied features and recovers all held-out controls despit
     expect(control.residual!.distance).toBeLessThan(1e-3);
   }
   const outlier = diagnostics.pairs.find(pair => pair.leftRow === 5);
-  expect(Math.abs(outlier!.residual!.distance - REGISTRATION_ORACLE.outlierResidual)).toBeLessThan(1e-3);
+  expect(Math.abs(outlier!.residual!.distance - REGISTRATION_ORACLE.outlierResidual)).toBeLessThan(
+    1e-3
+  );
 }, 120_000);
 
 it('keeps three identical six-component pairs at cutoff one and rejects subnormal-only descriptors', async () => {
@@ -104,10 +118,21 @@ it('fits with caller XFeat weights and loses that fit after one source pixel bec
       shards: randomWeights(layout)
     },
     maximumIterations: 64,
-    parameters: {detectionThreshold: 0.014, cosineThreshold: 0.9999, inlierRadius: 0.75, seed: 0x6fedc}
+    parameters: {
+      detectionThreshold: 0.014,
+      cosineThreshold: 0.9999,
+      inlierRadius: 0.75,
+      seed: 0x6fedc
+    }
   };
-  const controlPoints = ([[3, 5], [23, 5], [5, 27], [28, 28]] as const)
-    .map(point => ({first: point, second: point}));
+  const controlPoints = (
+    [
+      [3, 5],
+      [23, 5],
+      [5, 27],
+      [28, 28]
+    ] as const
+  ).map(point => ({first: point, second: point}));
   const valid = await runImageRegistration(device, props);
   expect(valid.first.status).toEqual({count: 12, requiredCount: 46, overflow: 1, invalidCount: 0});
   expect(valid.second.status).toEqual(valid.first.status);
@@ -116,7 +141,12 @@ it('fits with caller XFeat weights and loses that fit after one source pixel bec
   expect(Array.from(valid.matches.rightRows)).toEqual(Array.from(valid.matches.leftRows));
   expect(valid.affine.validity).toBe(1);
   expect(valid.affine.inlierCount).toBe(12);
-  expect(valid.affine.status).toEqual({iterationCount: 64, converged: 0, iterationLimitReached: 1, approximation: 1});
+  expect(valid.affine.status).toEqual({
+    iterationCount: 64,
+    converged: 0,
+    iterationLimitReached: 1,
+    approximation: 1
+  });
   const validControls = getRegistrationResiduals(valid, controlPoints).controls;
   expect(validControls).toHaveLength(4);
   for (const [index, point] of controlPoints.entries()) {
@@ -140,7 +170,12 @@ it('fits with caller XFeat weights and loses that fit after one source pixel bec
   expect(result.affine.inlierCount).toBe(0);
   expect(result.affine.coefficients).toHaveLength(6);
   expect(result.affine.coefficients.every(Number.isNaN)).toBe(true);
-  expect(result.affine.status).toEqual({iterationCount: 0, converged: 0, iterationLimitReached: 0, approximation: 0});
+  expect(result.affine.status).toEqual({
+    iterationCount: 0,
+    converged: 0,
+    iterationLimitReached: 0,
+    approximation: 0
+  });
   const diagnostics = getRegistrationResiduals(result, controlPoints);
   expect(diagnostics.controls).toHaveLength(4);
   for (const [index, point] of controlPoints.entries()) {

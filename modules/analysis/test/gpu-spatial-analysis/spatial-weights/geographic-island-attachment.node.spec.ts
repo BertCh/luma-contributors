@@ -118,12 +118,18 @@ describe('geographic island attachment', () => {
         {coordinateSpace: 'topology-only', metric: 'none'},
         'does not support topology-only coordinates'
       ],
-      [{coordinateSpace: 'longitude-latitude', metric: 'rhumb'}, 'need the great-circle metric'],
+      [
+        {coordinateSpace: 'longitude-latitude', metric: 'rhumb'},
+        'longitude-latitude positions need the great-circle metric'
+      ],
       [
         {coordinateSpace: 'longitude-latitude', metric: 'ellipsoidal'},
-        'need the great-circle metric'
+        'longitude-latitude positions need the great-circle metric'
       ],
-      [{coordinateSpace: 'longitude-latitude', metric: 'none'}, 'need the great-circle metric'],
+      [
+        {coordinateSpace: 'longitude-latitude', metric: 'none'},
+        'longitude-latitude positions need the great-circle metric'
+      ],
       [{coordinateSpace: 'planar', metric: 'none'}, 'planar positions need the native metric'],
       [
         {coordinateSpace: 'longitude-latitude', metric: 'great-circle', units: 'native'},
@@ -157,14 +163,15 @@ describe('geographic island attachment', () => {
       expect(plan.route).toBe('grid');
       expect(plan.feasible).toBe(true);
       expect(plan.estimatedCommandNodeCount).toBe(4096 + 3 * 512 * 8 + 32);
-      expect(() =>
-        new GPUIslandAttachment({...small.props, positions: small.view('float32x2', 19)})
+      expect(
+        () => new GPUIslandAttachment({...small.props, positions: small.view('float32x2', 19)})
       ).toThrow(/^test-islands positions row count must equal input CSR rows/);
-      expect(() =>
-        new GPUIslandAttachment({
-          ...small.props,
-          positions: small.view('float32', 20) as unknown as GPUIslandAttachmentProps['positions']
-        })
+      expect(
+        () =>
+          new GPUIslandAttachment({
+            ...small.props,
+            positions: small.view('float32', 20) as unknown as GPUIslandAttachmentProps['positions']
+          })
       ).toThrow(/^test-islands positions .*float32x2/);
     } finally {
       small.device.destroy();
@@ -185,11 +192,12 @@ describe('geographic island attachment', () => {
       expect(contributor.outputWeights.status?.complete).toBeDefined();
       expect(contributor.outputWeights.status?.complete).not.toBe(complete);
       expect(contributor.props.output.status.inputIncomplete).toBe(inputIncomplete);
-      expect(() =>
-        new GPUIslandAttachment({
-          ...props,
-          weights: {...props.weights, status: {unresolvedCount: view('uint32', 1)}}
-        })
+      expect(
+        () =>
+          new GPUIslandAttachment({
+            ...props,
+            weights: {...props.weights, status: {unresolvedCount: view('uint32', 1)}}
+          })
       ).toThrow(/^test-islands weights.status.unresolvedCount cannot be qualified/);
     } finally {
       device.destroy();
@@ -252,9 +260,7 @@ describe('geographic island attachment', () => {
         value: insufficientLimits.maxStorageBufferBindingSize,
         configurable: true
       });
-      expect(() => contributor.getCommandNodes(graph)).toThrow(
-        /^test-islands .* needs 160 bytes/
-      );
+      expect(() => contributor.getCommandNodes(graph)).toThrow(/^test-islands .* needs 160 bytes/);
       expect(getWGSLKernelNodeRecord(graph, 'test-islands-geographic-keys')).toBeUndefined();
       Object.defineProperty(device.limits, 'maxStorageBufferBindingSize', {value: originalLimit});
       const nodes = contributor.getCommandNodes(graph);

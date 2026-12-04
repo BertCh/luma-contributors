@@ -79,7 +79,11 @@ export function resolveSplatTransportSpatialContext(
     resolved
   );
   if (destinationSpatialContext !== undefined) {
-    resolveGPUSpatialContext(`${id} destinationSpatialContext`, destinationContext, DISTANCE_SUPPORT);
+    resolveGPUSpatialContext(
+      `${id} destinationSpatialContext`,
+      destinationContext,
+      DISTANCE_SUPPORT
+    );
   }
   return resolved;
 }

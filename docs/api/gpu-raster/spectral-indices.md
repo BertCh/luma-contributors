@@ -265,9 +265,15 @@ mask to NDWI and compares the retained spectral values bit for bit with unscreen
 
 Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterQualityMask`.
 
-- Packer: `getGPURasterQualityMaskParameterValues({requiredBits = 0, rejectedBits = 0}?)`, writes `GPU_RASTER_QUALITY_MASK_PARAMETER_LENGTH` (2) `uint32` values.
+- Packer: `getGPURasterQualityMaskParameterValues({
+  requiredBits = 0,
+  rejectedBits = 0
+}?)`, writes `GPU_RASTER_QUALITY_MASK_PARAMETER_LENGTH` (2) `uint32` values.
 
-Parameter-buffer settings packed by `getGPURasterQualityMaskParameterValues`:
+Parameter-buffer settings packed by `getGPURasterQualityMaskParameterValues({
+  requiredBits = 0,
+  rejectedBits = 0
+}?)`:
 
 | Field | Type | Description |
 |---|---|---|

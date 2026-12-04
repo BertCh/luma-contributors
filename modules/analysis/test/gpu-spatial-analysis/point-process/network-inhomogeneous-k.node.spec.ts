@@ -5,7 +5,7 @@
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
-import {GPUNetworkInhomogeneousK} from '../../../src/gpu-network/gpu-network-inhomogeneous-k';
+import {GPUNetworkInhomogeneousK} from '../../../src/gpu-network/network-point-process/gpu-network-inhomogeneous-k';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources
@@ -39,7 +39,7 @@ it('inhomogeneous network K validates the pair budget and stays within eight sto
     const source = getGPUCommandNodeKernelSources(
       new GPUNetworkInhomogeneousK({...props, id: correction, correction}).getCommandNodes(graph)
     );
-    expect(source.length).toBe(3);
+    expect(source.length).toBe(4);
     for (const kernel of source) {
       expect(new WgslReflect(kernel.source).storage.length).toBeLessThanOrEqual(8);
     }

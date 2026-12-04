@@ -39,7 +39,11 @@ import {
   type SemanticVoxelTestGrid
 } from './semantic-voxel-fusion-oracle';
 
-function createFixture(device: Device, volume: SemanticVoxelTestGrid, first: SemanticVoxelTestFrame) {
+function createFixture(
+  device: Device,
+  volume: SemanticVoxelTestGrid,
+  first: SemanticVoxelTestFrame
+) {
   const graph = new GPUCommandGraph(device);
   const buffers: Buffer[] = [];
   const allocate = <Format extends 'float32' | 'uint32'>(
@@ -75,37 +79,39 @@ function createFixture(device: Device, volume: SemanticVoxelTestGrid, first: Sem
   const approximation = allocate('approximation', 'uint32', 1);
   const complete = allocate('complete', 'uint32', 1);
 
-  graph.add(new GPUSemanticVoxelFusion({
-    grid: {dimensions: volume.dimensions, parameters: gridParameters.view},
-    imageGrid: {width: first.width, height: first.height},
-    cameraKind: first.camera.kind,
-    splatCameraParameters: camera.view,
-    depth: {
-      id: 'camera-z',
-      format: 'float32',
-      storage: {kind: 'buffer', values: depthValues.view},
-      validity: depthValidity.view
-    },
-    featureCount: volume.featureCount,
-    values: values.view,
-    mask: mask.view,
-    pixelWeights: pixelWeights.view,
-    occupancy: occupancy.view,
-    occupancyComplete: occupancyComplete.view,
-    inputComplete: inputComplete.view,
-    parameters: settings.view,
-    output: {
-      mean: mean.view,
-      weightSum: weightSum.view,
-      validity: validity.view,
-      status: {
-        invalidCount: invalidCount.view,
-        inputIncomplete: inputIncomplete.view,
-        approximation: approximation.view,
-        complete: complete.view
+  graph.add(
+    new GPUSemanticVoxelFusion({
+      grid: {dimensions: volume.dimensions, parameters: gridParameters.view},
+      imageGrid: {width: first.width, height: first.height},
+      cameraKind: first.camera.kind,
+      splatCameraParameters: camera.view,
+      depth: {
+        id: 'camera-z',
+        format: 'float32',
+        storage: {kind: 'buffer', values: depthValues.view},
+        validity: depthValidity.view
+      },
+      featureCount: volume.featureCount,
+      values: values.view,
+      mask: mask.view,
+      pixelWeights: pixelWeights.view,
+      occupancy: occupancy.view,
+      occupancyComplete: occupancyComplete.view,
+      inputComplete: inputComplete.view,
+      parameters: settings.view,
+      output: {
+        mean: mean.view,
+        weightSum: weightSum.view,
+        validity: validity.view,
+        status: {
+          invalidCount: invalidCount.view,
+          inputIncomplete: inputIncomplete.view,
+          approximation: approximation.view,
+          complete: complete.view
+        }
       }
-    }
-  }));
+    })
+  );
   const compiled = graph.compile();
 
   return {
@@ -130,9 +136,14 @@ function createFixture(device: Device, volume: SemanticVoxelTestGrid, first: Sem
     async read() {
       const [means, weights, flags, occupancyBits, invalid, upstreamLoss, approximate, completed] =
         await Promise.all([
-          readFloat32(mean.buffer), readFloat32(weightSum.buffer), readUint32(validity.buffer),
-          readUint32(occupancy.buffer), readUint32(invalidCount.buffer),
-          readUint32(inputIncomplete.buffer), readUint32(approximation.buffer), readUint32(complete.buffer)
+          readFloat32(mean.buffer),
+          readFloat32(weightSum.buffer),
+          readUint32(validity.buffer),
+          readUint32(occupancy.buffer),
+          readUint32(invalidCount.buffer),
+          readUint32(inputIncomplete.buffer),
+          readUint32(approximation.buffer),
+          readUint32(complete.buffer)
         ]);
       return {
         mean: means,
@@ -149,7 +160,11 @@ function createFixture(device: Device, volume: SemanticVoxelTestGrid, first: Sem
     },
     readMeanBits: () => readUint32(mean.buffer),
     readStateBits: () =>
-      Promise.all([readUint32(mean.buffer), readUint32(weightSum.buffer), readUint32(validity.buffer)]),
+      Promise.all([
+        readUint32(mean.buffer),
+        readUint32(weightSum.buffer),
+        readUint32(validity.buffer)
+      ]),
     destroy() {
       compiled.destroy();
       for (const buffer of buffers) buffer.destroy();
@@ -226,9 +241,16 @@ it('merges colliding signed embeddings, copies singleton words, and suppresses i
       expect(await fixture.readStateBits()).toEqual(savedBits);
     }
 
-    fixture.submit(different, camera => { camera[3] = 1; });
+    fixture.submit(different, camera => {
+      camera[3] = 1;
+    });
     const invalidPose = await fixture.read();
-    expect(invalidPose.status).toEqual({invalidCount: 0, inputIncomplete: 0, approximation: 0, complete: 0});
+    expect(invalidPose.status).toEqual({
+      invalidCount: 0,
+      inputIncomplete: 0,
+      approximation: 0,
+      complete: 0
+    });
     expect(await fixture.readStateBits()).toEqual(savedBits);
 
     const continued = {...different, reset: false, mask: Uint32Array.of(1, 0, 0, 0, 0, 0, 0, 0)};
@@ -265,12 +287,22 @@ it('reports discarded tiny products only in multiple-hit voxels and clears statu
   try {
     fixture.submit(frame);
     const result = await fixture.read();
-    expect(result.status).toEqual({invalidCount: 0, inputIncomplete: 0, approximation: 1, complete: 0});
+    expect(result.status).toEqual({
+      invalidCount: 0,
+      inputIncomplete: 0,
+      approximation: 1,
+      complete: 0
+    });
     expect(result.mean.slice(0, 3)).toEqual([0, 2, -0.5]);
     expect(result.weightSum).toEqual([4, 0]);
     fixture.submit({...frame, mask: new Uint32Array(8)});
     const empty = await fixture.read();
-    expect(empty.status).toEqual({invalidCount: 0, inputIncomplete: 0, approximation: 0, complete: 1});
+    expect(empty.status).toEqual({
+      invalidCount: 0,
+      inputIncomplete: 0,
+      approximation: 0,
+      complete: 1
+    });
     expect(empty.weightSum).toEqual([0, 0]);
     expect(empty.validity).toEqual([0, 0]);
     expect(empty.mean.every(Number.isNaN)).toBe(true);
@@ -284,7 +316,12 @@ it('reports discarded tiny products only in multiple-hit voxels and clears statu
       pixelWeights: new Float32Array([1, Infinity, 1, 0, 0, 0, 0, 0])
     });
     const singleton = await fixture.read();
-    expect(singleton.status).toEqual({invalidCount: 2, inputIncomplete: 0, approximation: 0, complete: 0});
+    expect(singleton.status).toEqual({
+      invalidCount: 2,
+      inputIncomplete: 0,
+      approximation: 0,
+      complete: 0
+    });
     expect(singleton.weightSum).toEqual([1, 0]);
     expect(singleton.mean.slice(0, 3)).toEqual([2 ** -100, -4, 1]);
   } finally {
@@ -328,7 +365,10 @@ it('flags each replay whose positive weight disappears at float32 precision', as
       oracle.submit(frame);
       const result = await fixture.read();
       expect(result.status).toEqual({
-        invalidCount: 0, inputIncomplete: 0, approximation: 1, complete: 0
+        invalidCount: 0,
+        inputIncomplete: 0,
+        approximation: 1,
+        complete: 0
       });
       expect(result.weightSum[1]).toBe(256);
       expect(result.mean[1]).toBeCloseTo(1, 6);
@@ -350,7 +390,10 @@ it('treats either signed zero weight as exclusion before validating camera-z', a
       fixture.submit({...frame, pixelWeights: Float32Array.of(zero)});
       const result = await fixture.read();
       expect(result.status).toEqual({
-        invalidCount: 0, inputIncomplete: 0, approximation: 0, complete: 1
+        invalidCount: 0,
+        inputIncomplete: 0,
+        approximation: 0,
+        complete: 1
       });
       expect(result.validity).toEqual([0, 0, 0, 0]);
       expect(result.weightSum).toEqual([0, 0, 0, 0]);

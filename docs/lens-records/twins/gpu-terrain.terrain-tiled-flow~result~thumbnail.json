@@ -19,7 +19,7 @@
   },
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-02T09:41:05.748Z",
+    "date": "2026-12-04T05:14:14.316Z",
     "runId": "run-f7180702",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",

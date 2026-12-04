@@ -64,7 +64,10 @@ for (const fixture of S2_MINIMIZATION_FIXTURES) {
     if (fixture.coverageLevel !== undefined && residentWords instanceof Uint32Array) {
       const count = outputs[resident.status.count][0];
       const residentKeys = unpackCoveringMinimizationKeys(residentWords, count);
-      const residentLeaves = enumerateCoveringMinimizationLeaves(residentKeys, fixture.coverageLevel);
+      const residentLeaves = enumerateCoveringMinimizationLeaves(
+        residentKeys,
+        fixture.coverageLevel
+      );
       expect(residentLeaves).toEqual(
         enumerateCoveringMinimizationLeaves(fixture.outputKeys, fixture.coverageLevel)
       );

@@ -32,7 +32,7 @@ type OrientationInputs =
   | Omit<GPUPointCloudAutomaticNormalOrientationProps, 'output'>
   | Omit<GPUPointCloudNormalOrientationProps, 'output'>;
 type ExpectedRows = Pick<
-  ReturnType<typeof orientAutomaticNormalsOnCPU>,
+  ReturnType<typeof orientNormalsOnCPU>,
   'normals' | 'componentRows' | 'validity' | 'inputIncomplete' | 'candidateOverflow'
 >;
 
@@ -58,11 +58,7 @@ function addOrientation(fixture: ReturnType<typeof makeSpatialFixture>, inputs: 
       }
     })
   );
-  return async (
-    expected: ExpectedRows,
-    iterationCount: number,
-    converged = 1
-  ) => {
+  return async (expected: ExpectedRows, iterationCount: number, converged = 1) => {
     const {candidateOverflow, inputIncomplete} = expected;
     const expectedStatus = {
       complete: Number(Boolean(converged) && !inputIncomplete && !candidateOverflow),

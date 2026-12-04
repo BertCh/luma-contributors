@@ -8,9 +8,7 @@ import {
   GPUMPPIController,
   type GPUMPPIControllerProps
 } from '../../../src/raster-analysis/cost-distance/mppi-controller/gpu-mppi-controller';
-import {
-  GPUMPPIControllerOperation
-} from '../../../src/raster-analysis/cost-distance/mppi-controller/gpu-mppi-controller-operation';
+import {GPUMPPIControllerOperation} from '../../../src/raster-analysis/cost-distance/mppi-controller/gpu-mppi-controller-operation';
 import {
   getGPUMPPIControllerParameterValues,
   GPU_MPPI_CONTROLLER_PARAMETER_LENGTH,
@@ -42,7 +40,12 @@ function makeProps(graph: GPUCommandGraph): GPUMPPIControllerProps {
     stepCount: 2,
     rolloutCount: 257,
     controls: createTransientView(graph, 'controls', 'float32x2', 2),
-    parameters: createTransientView(graph, 'settings', 'uint32', GPU_MPPI_CONTROLLER_PARAMETER_LENGTH),
+    parameters: createTransientView(
+      graph,
+      'settings',
+      'uint32',
+      GPU_MPPI_CONTROLLER_PARAMETER_LENGTH
+    ),
     output: {
       controls: createTransientView(graph, 'next-controls', 'float32x2', 2),
       weights: createTransientView(graph, 'weights', 'float32', 257),
@@ -88,53 +91,193 @@ it.each<[Partial<GPUMPPIControllerSettings>, string]>([
   [{seed: 2 ** 32}, 'seed'],
   [{scenario: 0.5}, 'scenario']
 ])('rejects an invalid parameter setting %j (%s)', (change, name) => {
-  expect(() => getGPUMPPIControllerParameterValues({...createMPPIObstacleCourse().settings, ...change}))
-    .toThrow(`mppi-controller ${name} must`);
+  expect(() =>
+    getGPUMPPIControllerParameterValues({...createMPPIObstacleCourse().settings, ...change})
+  ).toThrow(`mppi-controller ${name} must`);
 });
 
 type ConstructionChange = (props: GPUMPPIControllerProps, graph: GPUCommandGraph) => void;
 it.each<[string, ConstructionChange, RegExp]>([
-  ['step budget', props => { props.stepCount = 129; }, /^validation stepCount.*128/],
-  ['rollout budget', props => { props.rolloutCount = 8193; }, /^validation rolloutCount.*8192/],
-  ['grid width', props => { props.grid.width = 0; }, /^validation grid.width.*1048576/],
-  ['grid height', props => { props.grid.height = 1048577; }, /^validation grid.height.*1048576/],
-  ['cell count', props => { props.grid.width = 65536; props.grid.height = 65536; }, /^validation grid cell count.*4294967295/],
-  ['point pixels', props => { props.grid.pixelInterpretation = 'point'; }, /^validation grid.pixelInterpretation.*area/],
-  ['geographic coordinates', props => { props.spatialContext = {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}; },
-    /^validation does not support longitude-latitude coordinates/],
-  ['geographic grid', props => { props.grid.coordinateReferenceSystem = {authority: 'EPSG:4326'}; },
-    /^validation grid.coordinateReferenceSystem.*planar linear/],
-  ['contradictory projected frame', props => {
-    props.grid.coordinateReferenceSystem = {authority: 'EPSG:3857'};
-    props.spatialContext = {
-      coordinateSpace: 'planar', metric: 'native', units: 'meters',
-      frame: {id: 'utm', kind: 'crs', crs: 'EPSG:32633'}
-    };
-  }, /^validation grid.coordinateReferenceSystem authority must match spatialContext.frame.crs/],
-  ['singular affine', props => { props.grid.affine = [1, 1, 0, 1, 1, 0]; }, /^validation grid.affine.*nonsingular/],
-  ['overflowed origin', props => { props.grid.affine = [1, 0, 1e45, 0, 1, 0]; }, /^validation grid.affine\[2\].*finite number/],
-  ['field mode', props => { props.fieldMode = 'other' as 'cost'; }, /^validation fieldMode.*cost.*distance/],
-  ['field format', props => { props.field.format = 'uint32' as 'float32'; }, /^validation field must be a float32 buffer band/],
-  ['field identifier', props => { props.field.id = ''; }, /^validation field.id must be a nonempty string/],
-  ['calibration scale', props => { props.field.scale = Infinity; }, /^validation field.scale.*finite number/],
-  ['calibration offset', props => { props.field.offset = Infinity; }, /^validation field.offset.*finite number/],
-  ['raw no-data', props => { props.field.noDataValue = 1e45; }, /^validation field.noDataValue.*float32/],
-  ['runtime format', (props, graph) => {
-    props.parameters = createTransientView(graph, 'wrong-format', 'float32', 14) as unknown as GraphDataView<'uint32'>;
-  }, /^validation parameters.*uint32 GPU data/],
-  ['control size', (props, graph) => { props.controls = createTransientView(graph, 'short', 'float32x2', 1); },
-    /^validation controls must have 2 rows/],
-  ['trajectory size', (props, graph) => { props.output.trajectories = createTransientView(graph, 'short', 'float32x2', 5); },
-    /^validation output.trajectories must have 771 rows/],
-  ['status size', (props, graph) => { props.output.status.complete = createTransientView(graph, 'long', 'uint32', 2); },
-    /^validation output.status.complete must have 1 rows/],
-  ['unsupported status', props => {
-    Object.assign(props.output.status, {converged: props.output.status.complete});
-  }, /^validation output.status.converged.*complete.*invalidCount.*approximation/],
-  ['output shares input', props => { props.output.controls = props.controls; },
-    /^validation.*output.controls.*controls/],
-  ['overlapping outputs', props => { props.output.status.approximation = props.output.status.complete; },
-    /^validation.*output.status.(?:approximation|complete).*overlap/]
+  [
+    'step budget',
+    props => {
+      props.stepCount = 129;
+    },
+    /^validation stepCount.*128/
+  ],
+  [
+    'rollout budget',
+    props => {
+      props.rolloutCount = 8193;
+    },
+    /^validation rolloutCount.*8192/
+  ],
+  [
+    'grid width',
+    props => {
+      props.grid.width = 0;
+    },
+    /^validation grid.width.*1048576/
+  ],
+  [
+    'grid height',
+    props => {
+      props.grid.height = 1048577;
+    },
+    /^validation grid.height.*1048576/
+  ],
+  [
+    'cell count',
+    props => {
+      props.grid.width = 65536;
+      props.grid.height = 65536;
+    },
+    /^validation grid cell count.*4294967295/
+  ],
+  [
+    'point pixels',
+    props => {
+      props.grid.pixelInterpretation = 'point';
+    },
+    /^validation grid.pixelInterpretation.*area/
+  ],
+  [
+    'geographic coordinates',
+    props => {
+      props.spatialContext = {coordinateSpace: 'longitude-latitude', metric: 'great-circle'};
+    },
+    /^validation does not support longitude-latitude coordinates/
+  ],
+  [
+    'geographic grid',
+    props => {
+      props.grid.coordinateReferenceSystem = {authority: 'EPSG:4326'};
+    },
+    /^validation grid.coordinateReferenceSystem.*planar linear/
+  ],
+  [
+    'contradictory projected frame',
+    props => {
+      props.grid.coordinateReferenceSystem = {authority: 'EPSG:3857'};
+      props.spatialContext = {
+        coordinateSpace: 'planar',
+        metric: 'native',
+        units: 'meters',
+        frame: {id: 'utm', kind: 'crs', crs: 'EPSG:32633'}
+      };
+    },
+    /^validation grid.coordinateReferenceSystem authority must match spatialContext.frame.crs/
+  ],
+  [
+    'singular affine',
+    props => {
+      props.grid.affine = [1, 1, 0, 1, 1, 0];
+    },
+    /^validation grid.affine.*nonsingular/
+  ],
+  [
+    'overflowed origin',
+    props => {
+      props.grid.affine = [1, 0, 1e45, 0, 1, 0];
+    },
+    /^validation grid.affine\[2\].*finite number/
+  ],
+  [
+    'field mode',
+    props => {
+      props.fieldMode = 'other' as 'cost';
+    },
+    /^validation fieldMode.*cost.*distance/
+  ],
+  [
+    'field format',
+    props => {
+      props.field.format = 'uint32' as 'float32';
+    },
+    /^validation field must be a float32 buffer band/
+  ],
+  [
+    'field identifier',
+    props => {
+      props.field.id = '';
+    },
+    /^validation field.id must be a nonempty string/
+  ],
+  [
+    'calibration scale',
+    props => {
+      props.field.scale = Infinity;
+    },
+    /^validation field.scale.*finite number/
+  ],
+  [
+    'calibration offset',
+    props => {
+      props.field.offset = Infinity;
+    },
+    /^validation field.offset.*finite number/
+  ],
+  [
+    'raw no-data',
+    props => {
+      props.field.noDataValue = 1e45;
+    },
+    /^validation field.noDataValue.*float32/
+  ],
+  [
+    'runtime format',
+    (props, graph) => {
+      props.parameters = createTransientView(
+        graph,
+        'wrong-format',
+        'float32',
+        14
+      ) as unknown as GraphDataView<'uint32'>;
+    },
+    /^validation parameters.*uint32 GPU data/
+  ],
+  [
+    'control size',
+    (props, graph) => {
+      props.controls = createTransientView(graph, 'short', 'float32x2', 1);
+    },
+    /^validation controls must have 2 rows/
+  ],
+  [
+    'trajectory size',
+    (props, graph) => {
+      props.output.trajectories = createTransientView(graph, 'short', 'float32x2', 5);
+    },
+    /^validation output.trajectories must have 771 rows/
+  ],
+  [
+    'status size',
+    (props, graph) => {
+      props.output.status.complete = createTransientView(graph, 'long', 'uint32', 2);
+    },
+    /^validation output.status.complete must have 1 rows/
+  ],
+  [
+    'unsupported status',
+    props => {
+      Object.assign(props.output.status, {converged: props.output.status.complete});
+    },
+    /^validation output.status.converged.*complete.*invalidCount.*approximation/
+  ],
+  [
+    'output shares input',
+    props => {
+      props.output.controls = props.controls;
+    },
+    /^validation.*output.controls.*controls/
+  ],
+  [
+    'overlapping outputs',
+    props => {
+      props.output.status.approximation = props.output.status.complete;
+    },
+    /^validation.*output.status.(?:approximation|complete).*overlap/
+  ]
 ])('refuses %s during construction', (_, change, message) => {
   const device = createNullWebGPUDevice();
   try {
@@ -168,9 +311,15 @@ it('snapshots nested graph ports and bounds each recording to its declared comma
     expect(rollout.source).toContain('isSweepPassable(anchor, pixel, nextPixel, minimumClearance)');
     expect(rollout.source).toContain('proposals[controlIndex] = proposed.x');
     expect(rollout.source).toContain('trajectories[positionIndex + 1u] = missing');
-    expect(rollout.source).toContain('counterRandomNormal(CounterRandomKey(seed, scenario, index, step, VELOCITY_Y_DRAW))');
-    const contributions = kernels.find(kernel => kernel.id.includes('validation-weight-contributions'))!;
-    expect(contributions.source).toContain('decodeOrderedKey(minimumScore[minimumScoreOffset]) - decodeOrderedKey(scoreKey)');
+    expect(rollout.source).toContain(
+      'counterRandomNormal(CounterRandomKey(seed, scenario, index, step, VELOCITY_Y_DRAW))'
+    );
+    const contributions = kernels.find(kernel =>
+      kernel.id.includes('validation-weight-contributions')
+    )!;
+    expect(contributions.source).toContain(
+      'decodeOrderedKey(minimumScore[minimumScoreOffset]) - decodeOrderedKey(scoreKey)'
+    );
   } finally {
     device.destroy();
   }
@@ -182,31 +331,52 @@ it('declares the operation output shapes and rejects an output named like its in
     id: 'operation',
     grid: input.grid,
     fieldMode: input.mode,
-    field: {id: 'field', format: 'float32' as const, storage: {kind: 'buffer' as const, values: 'map'}},
+    field: {
+      id: 'field',
+      format: 'float32' as const,
+      storage: {kind: 'buffer' as const, values: 'map'}
+    },
     controls: 'nominal',
     parameters: 'settings',
     stepCount: 5,
     rolloutCount: 257,
     output: {
-      controls: 'updated', weights: 'weights', effectiveSupport: 'support', trajectories: 'paths',
+      controls: 'updated',
+      weights: 'weights',
+      effectiveSupport: 'support',
+      trajectories: 'paths',
       status: {complete: 'complete', invalidCount: 'invalid', approximation: 'approximation'}
     }
   };
   const operation = new GPUMPPIControllerOperation(props);
   expect(operation.id).toBe('operation');
-  expect(operation.outputs['updatedControls']).toEqual({value: 'updated', format: 'float32x2', length: 5});
-  expect(operation.outputs['trajectories']).toEqual({value: 'paths', format: 'float32x2', length: 1542});
-  expect(() => new GPUMPPIControllerOperation({...props, output: {...props.output, controls: 'nominal'}}))
-    .toThrow(/^operation outputs.updatedControls.*nominal/);
-  expect(() => new GPUMPPIControllerOperation({...props, stepCount: 129, rolloutCount: 1}))
-    .toThrow(/^operation stepCount.*128/);
-  expect(() => new GPUMPPIControllerOperation({...props, rolloutCount: 8193}))
-    .toThrow(/^operation rolloutCount.*8192/);
+  expect(operation.outputs['updatedControls']).toEqual({
+    value: 'updated',
+    format: 'float32x2',
+    length: 5
+  });
+  expect(operation.outputs['trajectories']).toEqual({
+    value: 'paths',
+    format: 'float32x2',
+    length: 1542
+  });
+  expect(
+    () => new GPUMPPIControllerOperation({...props, output: {...props.output, controls: 'nominal'}})
+  ).toThrow(/^operation outputs.updatedControls.*nominal/);
+  expect(() => new GPUMPPIControllerOperation({...props, stepCount: 129, rolloutCount: 1})).toThrow(
+    /^operation stepCount.*128/
+  );
+  expect(() => new GPUMPPIControllerOperation({...props, rolloutCount: 8193})).toThrow(
+    /^operation rolloutCount.*8192/
+  );
 });
 
 it('reproduces the Philox4x32-10 zero-counter known-answer vector', () => {
   expect(getReferencePhiloxWords([0n, 0n, 0n, 0n], [0n, 0n])).toEqual([
-    0x6627e8d5n, 0xe169c58dn, 0xbc57ac4cn, 0x9b00dbd8n
+    0x6627e8d5n,
+    0xe169c58dn,
+    0xbc57ac4cn,
+    0x9b00dbd8n
   ]);
 });
 
@@ -216,8 +386,16 @@ it('combines the proposal correction and running cost independently of the softm
   input.values.fill(0);
   input.values[7] = 1;
   input.rolloutCount = 2;
-  input.settings = {...input.settings, timeStep: 1, noiseStandardDeviation: 1, temperature: 1, goalWeight: 0};
-  const result = computeMPPIReference(input, (rollout, _step, component) => component === 0 ? rollout : 0);
+  input.settings = {
+    ...input.settings,
+    timeStep: 1,
+    noiseStandardDeviation: 1,
+    temperature: 1,
+    goalWeight: 0
+  };
+  const result = computeMPPIReference(input, (rollout, _step, component) =>
+    component === 0 ? rollout : 0
+  );
   const favored = 1 / (1 + Math.exp(-2));
   expect(result.weights[0]).toBeCloseTo(favored, 12);
   expect(result.weights[1]).toBeCloseTo(1 - favored, 12);
@@ -230,8 +408,13 @@ it('clips the mean of raw proposals after weighting and clips each command for d
   input.controls = Float32Array.of(0, 0);
   input.rolloutCount = 2;
   input.settings = {
-    ...input.settings, initialPosition: [1.5, 1.5], timeStep: 1, maximumVelocity: 1,
-    noiseStandardDeviation: 1, goalWeight: 0, fieldWeight: 0
+    ...input.settings,
+    initialPosition: [1.5, 1.5],
+    timeStep: 1,
+    maximumVelocity: 1,
+    noiseStandardDeviation: 1,
+    goalWeight: 0,
+    fieldWeight: 0
   };
   const result = computeMPPIReference(input, (rollout, _step, component) =>
     rollout === 0 && component === 0 ? 2 : 0

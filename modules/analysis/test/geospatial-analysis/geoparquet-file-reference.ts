@@ -63,8 +63,14 @@ export async function makeGeoParquetTestFile({
 } = {}): Promise<Uint8Array<ArrayBuffer>> {
   const rows = new arrow.Table({
     shape: arrow.vectorFromArray(
-      [writePoint(...firstPoint), null, writePoint(1 / 3, 26.125, false),
-        writePoint(NaN, NaN), writePoint(invalidLastPoint ? Infinity : -4.5, 13.75), null],
+      [
+        writePoint(...firstPoint),
+        null,
+        writePoint(1 / 3, 26.125, false),
+        writePoint(NaN, NaN),
+        writePoint(invalidLastPoint ? Infinity : -4.5, 13.75),
+        null
+      ],
       new arrow.Binary()
     ),
     population: unsignedPopulation
@@ -74,20 +80,22 @@ export async function makeGeoParquetTestFile({
     label: arrow.vectorFromArray(['north', 'east', 'south', 'west', 'up', 'down'], new arrow.Utf8())
   });
   const fileSchema = new arrow.Schema(rows.schema.fields, new Map([['geo', geo]]));
-  return new Uint8Array(await ParquetWriter.encode(new arrow.Table(fileSchema, rows.batches), {
-    parquet: {
-      rowGroupSize: 3,
-      pageSize: 3,
-      useDataPageV2,
-      dictionary: false,
-      columnEncodings: {
-        shape: geometryEncoding,
-        population: 'PLAIN',
-        measurement: 'BYTE_STREAM_SPLIT',
-        label: 'DELTA_BYTE_ARRAY'
+  return new Uint8Array(
+    await ParquetWriter.encode(new arrow.Table(fileSchema, rows.batches), {
+      parquet: {
+        rowGroupSize: 3,
+        pageSize: 3,
+        useDataPageV2,
+        dictionary: false,
+        columnEncodings: {
+          shape: geometryEncoding,
+          population: 'PLAIN',
+          measurement: 'BYTE_STREAM_SPLIT',
+          label: 'DELTA_BYTE_ARRAY'
+        }
       }
-    }
-  }));
+    })
+  );
 }
 
 /** A fixed legacy framed input with the same output as the complete file. */
@@ -117,20 +125,36 @@ export function makeLegacyGeoParquetFrame(rowGroupIndex: number): LoadersGLParqu
     data.set([3, mask]);
     data.set(values, 2);
     return {
-      path: [name], physicalType, maxRepetitionLevel: 0, maxDefinitionLevel: 1,
-      compression: 'UNCOMPRESSED', valueCount: 3,
-      pages: [{
-        type: 'data-v2' as const, pageOrdinal: 0, valueCount: 3, nonNullValueCount: 2,
-        encoding: 'PLAIN', compression: 'UNCOMPRESSED', compressionState: 'decompressed' as const,
-        data, compressedByteLength: data.length, uncompressedByteLength: data.length,
-        definitionLevelEncoding: 'RLE', definitionLevels: {byteOffset: 0, byteLength: 2},
-        values: {byteOffset: 2, byteLength: values.byteLength}
-      }]
+      path: [name],
+      physicalType,
+      maxRepetitionLevel: 0,
+      maxDefinitionLevel: 1,
+      compression: 'UNCOMPRESSED',
+      valueCount: 3,
+      pages: [
+        {
+          type: 'data-v2' as const,
+          pageOrdinal: 0,
+          valueCount: 3,
+          nonNullValueCount: 2,
+          encoding: 'PLAIN',
+          compression: 'UNCOMPRESSED',
+          compressionState: 'decompressed' as const,
+          data,
+          compressedByteLength: data.length,
+          uncompressedByteLength: data.length,
+          definitionLevelEncoding: 'RLE',
+          definitionLevels: {byteOffset: 0, byteLength: 2},
+          values: {byteOffset: 2, byteLength: values.byteLength}
+        }
+      ]
     };
   };
 
   return {
-    shape: 'parquet-encoded-pages', rowGroup: {}, filterColumns: [],
+    shape: 'parquet-encoded-pages',
+    rowGroup: {},
+    filterColumns: [],
     projectedColumns: ['shape', 'population', 'measurement'],
     columns: [
       column('shape', 'BYTE_ARRAY', secondGroup ? 0b011 : 0b101, wkb),

@@ -17,7 +17,10 @@ import {
 } from '../../../src/gpu-network/network-time-geography/cpu-network-travel-time-percentiles-operation';
 import {GPUNetworkTravelTimePercentilesOperation} from '../../../src/gpu-network/network-time-geography/gpu-network-travel-time-percentiles-operation';
 import {computeNetworkTimeRoutingOnCPU} from '../../../src/gpu-network/network-optimization/cpu-network-time-routing-operation';
-import {createNullWebGPUDevice, getParsedKernelSources} from '../../utils/gpu-contributor-test-utils';
+import {
+  createNullWebGPUDevice,
+  getParsedKernelSources
+} from '../../utils/gpu-contributor-test-utils';
 import {
   getPercentileOperationProps,
   getScheduledDepartureInput,
@@ -40,7 +43,12 @@ function createConstructionFixture() {
     id: CONTRIBUTOR_ID,
     schedule: {...input.schedule, temporalContext: {...input.schedule.temporalContext}},
     stateVertices: createTransientView(graph, 'vertices', 'uint32', input.stateVertices.length),
-    transitions: createTransientView(graph, 'transitions', 'uint32x2', input.transitions.length / 2),
+    transitions: createTransientView(
+      graph,
+      'transitions',
+      'uint32x2',
+      input.transitions.length / 2
+    ),
     costs: createTransientView(graph, 'costs', 'float32x2', input.costs.length / 2),
     initialState: createTransientView(graph, 'initial', 'uint32', 1),
     window: createTransientView(graph, 'window', 'float32', 2),
@@ -60,12 +68,30 @@ it('independently ranks each timetable departure over multiple states and unreac
   const input = makeTimetablePercentileInput();
   const expected = rankScheduledDepartures(input);
   expect(Array.from(expected.travelTimes)).toEqual([
-    0, 0, 0, 0,
-    4, 6, 8, Infinity,
-    10, 12, 12, Infinity,
-    11, 13, 15, Infinity,
-    Infinity, Infinity, Infinity, Infinity,
-    Infinity, Infinity, Infinity, Infinity
+    0,
+    0,
+    0,
+    0,
+    4,
+    6,
+    8,
+    Infinity,
+    10,
+    12,
+    12,
+    Infinity,
+    11,
+    13,
+    15,
+    Infinity,
+    Infinity,
+    Infinity,
+    Infinity,
+    Infinity,
+    Infinity,
+    Infinity,
+    Infinity,
+    Infinity
   ]);
   expect(expected.reachedCounts).toEqual(Uint32Array.of(4, 3, 3, 3, 0, 0));
   const actual = computeNetworkTravelTimePercentilesOnCPU(input);
@@ -164,7 +190,9 @@ it('validates the CPU schedule once and uses the operation ID for layout errors'
       operation.execute({
         inputs: {...inputs, costs: vector('float32x2', Float32Array.of(0, 1))}
       })
-    ).rejects.toThrow('rush-hour costs must hold 2 rows per transition for schedule.kind time-windows');
+    ).rejects.toThrow(
+      'rush-hour costs must hold 2 rows per transition for schedule.kind time-windows'
+    );
     expect(await operation.execute({inputs})).toEqual(initial);
     expect(resolveContext).toHaveBeenCalledTimes(1);
   } finally {
@@ -227,10 +255,7 @@ it('refuses invalid schedule settings and layouts at construction', () => {
         {costs: shortCosts},
         'costs must hold 1 row per transition for schedule.kind transit-timetable'
       ],
-      [
-        {costs: wrongFormat as never},
-        'costs must be packed, uint32-aligned float32x2 GPU data'
-      ],
+      [{costs: wrongFormat as never}, 'costs must be packed, uint32-aligned float32x2 GPU data'],
       [{window: shortWindow}, 'window must have 2 rows'],
       [{output: {...output, status: shortStatus}}, 'output.status must have 8 rows']
     ];
@@ -346,17 +371,18 @@ it('declares one cooperative schedule solve per departure and one finite-label c
     expect(departureWindow).toContain('var<storage, read_write> departures: array<u32>');
     expect(departureWindow).toContain('getScheduledDepartureWord(window[windowOffset]');
     for (let departure = 0; departure < props.departureCount; departure++) {
-      const solve = sources.get(`${CONTRIBUTOR_ID}-routing-${departure}-scheduled`);
-      expect(solve?.match(/@binding\(/g)).toHaveLength(8);
-      expect(solve).toContain('@workgroup_size(64)');
-      expect(solve).toContain('labels[source] <= scheduleClosingTime(edge)');
-      expect(solve).toContain('candidate < labels[targetState]');
-      expect(solve).toContain('round < 6u');
+      for (const {source: solve} of sources.getConfigurations(
+        `${CONTRIBUTOR_ID}-routing-${departure}-scheduled`
+      )) {
+        expect(solve.match(/@binding\(/g)).toHaveLength(8);
+        expect(solve).toContain('@workgroup_size(64)');
+        expect(solve).toContain('labels[source] <= scheduleClosingTime(edge)');
+        expect(solve).toContain('candidate < labels[targetState]');
+        expect(solve).toContain('round < 6u');
+      }
     }
     const publication = sources.get(`${CONTRIBUTOR_ID}-percentiles`);
-    expect(publication).toContain(
-      'if (isFiniteValue(best)) { best = max(0.0, best - departures['
-    );
+    expect(publication).toContain('if (isFiniteValue(best)) { best = max(0.0, best - departures[');
     expect(publication).toContain('departure * 64u');
   } finally {
     device.destroy();

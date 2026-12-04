@@ -174,6 +174,7 @@
             "label": "Route and measure access",
             "items": [
               "api/gpu-network/alternative-routes",
+              "api/gpu-network/overture-transportation-extract",
               "api/gpu-network/k-shortest-paths",
               "api/gpu-network/network-time-geography"
             ]
@@ -283,6 +284,7 @@
               "api/gpu-raster/spectral-indices",
               "api/gpu-raster/raster-embedding-codecs",
               "api/gpu-raster/raster-embeddings",
+              "api/gpu-raster/training-samples",
               "api/gpu-raster/neural-field",
               "api/gpu-raster/representation-error",
               "api/gpu-raster/remote-sensing",
@@ -310,7 +312,9 @@
               "api/gpu-raster/raster-eof-analysis",
               "api/gpu-raster/raster-diffusion",
               "api/gpu-raster/acoustic-wave-field",
+              "api/gpu-raster/wave-refraction",
               "api/gpu-raster/spectral-poisson",
+              "api/gpu-raster/terrain-wind",
               "api/gpu-raster/view-factor-radiosity",
               "api/gpu-raster/physarum-network",
               "api/gpu-raster/optical-flow",

@@ -75,7 +75,12 @@ export function refineSimilarityPyramidLevel<Parameters>(
       getSegmentSumDispatchShape(SIMILARITY_MOMENT_COUNT)
     ]
   });
-  const state = createTransientView(graph, `${id}-state`, 'float32', SIMILARITY_REFINEMENT_STATE_COUNT);
+  const state = createTransientView(
+    graph,
+    `${id}-state`,
+    'float32',
+    SIMILARITY_REFINEMENT_STATE_COUNT
+  );
   const warped = createTransientView(graph, `${id}-warped`, 'float32', cellCount);
   const linearization = createTransientView(
     graph,
@@ -90,7 +95,12 @@ export function refineSimilarityPyramidLevel<Parameters>(
     partialCount * SIMILARITY_MOMENT_COUNT
   );
   const totals = createTransientView(graph, `${id}-totals`, 'float32', SIMILARITY_MOMENT_COUNT);
-  const offsets = createTransientView(graph, `${id}-offsets`, 'uint32', SIMILARITY_MOMENT_COUNT + 1);
+  const offsets = createTransientView(
+    graph,
+    `${id}-offsets`,
+    'uint32',
+    SIMILARITY_MOMENT_COUNT + 1
+  );
   nodes.push(
     createWGSLKernelNode(graph, {
       id: `${id}-initialize`,
@@ -103,7 +113,8 @@ export function refineSimilarityPyramidLevel<Parameters>(
         binding('state', state, 'read_write'),
         gate.binding
       ],
-      declarations: RASTER_FINITE_WGSL + VALIDATE_PARAMETERS_WGSL + '\noverride SEED_MULTIPLIER: f32;',
+      declarations:
+        RASTER_FINITE_WGSL + VALIDATE_PARAMETERS_WGSL + '\noverride SEED_MULTIPLIER: f32;',
       constants: {SEED_MULTIPLIER: spacing},
       body: `
 var scale = seed[seedOffset];
@@ -111,7 +122,9 @@ var rotation = seed[seedOffset + 1u];
 var columnShift = seed[seedOffset + 2u] * SEED_MULTIPLIER;
 var rowShift = seed[seedOffset + 3u] * SEED_MULTIPLIER;
 var previousLimit = 0.0;
-${priorFit ? `
+${
+  priorFit
+    ? `
 if (finite(priorFit[priorFitOffset])) {
   scale = priorFit[priorFitOffset];
   rotation = priorFit[priorFitOffset + 1u];
@@ -119,7 +132,9 @@ if (finite(priorFit[priorFitOffset])) {
   rowShift = priorFit[priorFitOffset + 3u];
   previousLimit = priorFit[priorFitOffset + 7u];
 }
-` : ''}
+`
+    : ''
+}
 let valid = validParameters() && finite(scale) && finite(rotation) &&
   finite(columnShift) && finite(rowShift);
 state[stateOffset] = select(missing(), scale, valid);
@@ -228,7 +243,6 @@ else { ${gate.disarmWGSL} }
   }
   return state;
 }
-
 
 /** Publish refinement evidence only for a usable global result. */
 export function createSimilarityRefinementStatusNode<Parameters>(

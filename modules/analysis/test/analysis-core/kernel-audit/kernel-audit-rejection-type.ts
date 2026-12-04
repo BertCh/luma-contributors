@@ -5,7 +5,7 @@
 import type {RejectionPhase} from './kernel-audit-context';
 import type {AnalysisValidationCode} from '../../../src/analysis-core/kernels/analysis-validation-error';
 
-/** A case above a contributor's documented maximum that must be refused while it is declared. */
+/** A case outside a contributor's documented bounds that must be refused while it is declared. */
 export type KernelAuditRejection = {
   /** Required operation boundary; fixture allocations are excluded. */
   phase?: RejectionPhase;
@@ -23,15 +23,15 @@ export type KernelAuditRejection = {
   /** Case name. */
   name: string;
   /**
-   * `'binding'`: a prop whose largest binding would exceed the core `maxStorageBufferBindingSize`
-   * (128 MiB). `'dispatch'`: `capacity x lanes` or a 1-D dispatch above its limit.
+   * `'binding'`: an invalid binding size or range. `'dispatch'`: `capacity x lanes` or a 1-D
+   * dispatch above its limit.
    */
   kind: 'binding' | 'dispatch';
   /**
-   * The documented maximum the refusal names. The error message must contain it, and the
-   * contributor's companion case at exactly this value must pass.
+   * The documented maximum or binding constraint named by the refusal. For a numeric maximum,
+   * the contributor's companion case at exactly this value must pass.
    */
-  limit?: number;
+  limit?: number | string;
   /**
    * Error the declaration must throw: the contributor's own `${id}`-prefixed prop check, never a
    * generic graph or kernel guard (see `GENERIC_REFUSAL_PATTERNS`).

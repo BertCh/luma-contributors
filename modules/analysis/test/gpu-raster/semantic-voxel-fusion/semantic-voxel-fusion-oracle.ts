@@ -58,7 +58,10 @@ export function createSemanticVoxelOracle(grid: SemanticVoxelTestGrid) {
   const weights = new Float64Array(cellCount);
 
   function read(): SemanticVoxelState {
-    const mean = Float32Array.from(sums, (sum, index) => sum / weights[Math.floor(index / featureCount)]);
+    const mean = Float32Array.from(
+      sums,
+      (sum, index) => sum / weights[Math.floor(index / featureCount)]
+    );
     const weightSum = Float32Array.from(weights);
     const validity = Uint32Array.from(weights, weight => Number(weight > 0));
     return {mean, weightSum, validity};
@@ -67,7 +70,7 @@ export function createSemanticVoxelOracle(grid: SemanticVoxelTestGrid) {
   function submit(frame: SemanticVoxelTestFrame) {
     const inputIncomplete = Number(
       (frame.inputComplete !== undefined && frame.inputComplete !== 1) ||
-      (frame.occupancyComplete !== undefined && frame.occupancyComplete !== 1)
+        (frame.occupancyComplete !== undefined && frame.occupancyComplete !== 1)
     );
     let invalidCount = 0;
     if (inputIncomplete) return {invalidCount, inputIncomplete, complete: 0};
@@ -97,26 +100,35 @@ export function createSemanticVoxelOracle(grid: SemanticVoxelTestGrid) {
       const vertical = Math.floor(pixel / frame.width) + 0.5 - principalRow;
       const depthScale = camera.kind === 'perspective' ? depth : 1;
       const shifted = [
-        horizontal * depthScale / scaleColumn - packed[12],
-        vertical * depthScale / scaleRow - packed[13],
+        (horizontal * depthScale) / scaleColumn - packed[12],
+        (vertical * depthScale) / scaleRow - packed[13],
         depth - packed[14]
       ];
       const position = origin.map((_, axis) =>
-        shifted.reduce((sum, coordinate, cameraAxis) => sum + coordinate * packed[4 * axis + cameraAxis], 0)
+        shifted.reduce(
+          (sum, coordinate, cameraAxis) => sum + coordinate * packed[4 * axis + cameraAxis],
+          0
+        )
       );
       if (
         packed[SPLAT_CAMERA_LAYOUT.hasNadirBottomElevation] === 1 &&
         position[2] < packed[SPLAT_CAMERA_LAYOUT.nadirBottomElevation]
-      ) continue;
+      )
+        continue;
       const [column, row, layer] = position.map((coordinate, axis) =>
         Math.floor((coordinate - origin[axis]) / voxelSize)
       );
-      if (column < 0 || column >= columns || row < 0 || row >= rows || layer < 0 || layer >= layers) continue;
+      if (column < 0 || column >= columns || row < 0 || row >= rows || layer < 0 || layer >= layers)
+        continue;
       const voxel = column + columns * (row + rows * layer);
       if (frame.occupancy && (frame.occupancy[voxel >>> 5] & (1 << (voxel & 31))) === 0) continue;
       const valueRow = frame.values.subarray(pixel * featureCount, (pixel + 1) * featureCount);
-      if (!Number.isFinite(weight) || weight < 1 / 65536 || weight > 65536 ||
-          valueRow.some(value => !Number.isFinite(value) || Math.abs(value) > 65536)) {
+      if (
+        !Number.isFinite(weight) ||
+        weight < 1 / 65536 ||
+        weight > 65536 ||
+        valueRow.some(value => !Number.isFinite(value) || Math.abs(value) > 65536)
+      ) {
         invalidCount++;
         continue;
       }

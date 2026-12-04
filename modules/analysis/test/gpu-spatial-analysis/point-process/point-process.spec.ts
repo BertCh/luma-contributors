@@ -14,7 +14,7 @@ import {expect, it} from 'vitest';
 import {GPUOPTICS} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-optics';
 import {GPUPointPatternEnvelope} from '../../../src/gpu-spatial-analysis/point-process/gpu-point-pattern-envelope';
 import {GPUSpatialBalancedSample} from '../../../src/gpu-spatial-analysis/point-process/gpu-spatial-balanced-sample';
-import {GPUNetworkKernelDensity} from '../../../src/gpu-network/gpu-network-kernel-density';
+import {GPUNetworkKernelDensity} from '../../../src/gpu-network/network-point-process/gpu-network-kernel-density';
 import {GPUInhomogeneousPointPattern} from '../../../src/gpu-spatial-analysis/point-process/gpu-inhomogeneous-point-pattern';
 import {GPUStudyWindowPreparation} from '../../../src/gpu-spatial-analysis/study-window/gpu-study-window-preparation';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';

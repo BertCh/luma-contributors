@@ -54,12 +54,16 @@ describe('GPUGraphFourier construction', () => {
   const refusals: [string, (context: Context) => void, RegExp][] = [
     [
       'empty signal',
-      ({props, view}) => { props.signal = view('float32', 0); },
+      ({props, view}) => {
+        props.signal = view('float32', 0);
+      },
       /signal\.length.*\[1, 16384\]/
     ],
     [
       'vertex cap',
-      ({props, view}) => { props.signal = view('float32', 16_385); },
+      ({props, view}) => {
+        props.signal = view('float32', 16_385);
+      },
       /signal\.length.*\[1, 16384\]/
     ],
     [
@@ -69,11 +73,7 @@ describe('GPUGraphFourier construction', () => {
       },
       /signal must be packed.*float32/
     ],
-    [
-      'missing basis',
-      ({props}) => Reflect.deleteProperty(props, 'basis'),
-      /basis must supply/
-    ],
+    ['missing basis', ({props}) => Reflect.deleteProperty(props, 'basis'), /basis must supply/],
     [
       'basis format',
       ({props, view}) => {
@@ -83,22 +83,30 @@ describe('GPUGraphFourier construction', () => {
     ],
     [
       'basis binding cap',
-      ({props, view}) => { props.basis.vectors = view('float32', 4_194_305); },
+      ({props, view}) => {
+        props.basis.vectors = view('float32', 4_194_305);
+      },
       /basis\.vectors\.length must be at most 4194304/
     ],
     [
       'zero modes',
-      ({props, view}) => { props.basis.vectors = view('float32', 0); },
+      ({props, view}) => {
+        props.basis.vectors = view('float32', 0);
+      },
       invalidModeCount
     ],
     [
       'partial mode',
-      ({props, view}) => { props.basis.vectors = view('float32', 7); },
+      ({props, view}) => {
+        props.basis.vectors = view('float32', 7);
+      },
       invalidModeCount
     ],
     [
       'too many modes',
-      ({props, view}) => { props.basis.vectors = view('float32', 20); },
+      ({props, view}) => {
+        props.basis.vectors = view('float32', 20);
+      },
       invalidModeCount
     ],
     [
@@ -120,7 +128,9 @@ describe('GPUGraphFourier construction', () => {
     ],
     [
       'certificate length',
-      ({props, view}) => { props.basis.status!.complete = view('uint32', 2); },
+      ({props, view}) => {
+        props.basis.status!.complete = view('uint32', 2);
+      },
       /basis\.status\.complete must have 1 rows/
     ],
     [
@@ -155,27 +165,37 @@ describe('GPUGraphFourier construction', () => {
     ],
     [
       'coefficient length',
-      ({props, view}) => { props.output.coefficients = view('float32', 1); },
+      ({props, view}) => {
+        props.output.coefficients = view('float32', 1);
+      },
       /output\.coefficients must have 2 rows/
     ],
     [
       'norm length',
-      ({props, view}) => { props.output.basisNormSquared = view('float32', 3); },
+      ({props, view}) => {
+        props.output.basisNormSquared = view('float32', 3);
+      },
       /output\.basisNormSquared must have 2 rows/
     ],
     [
       'validity length',
-      ({props, view}) => { props.output.validity = view('uint32', 1); },
+      ({props, view}) => {
+        props.output.validity = view('uint32', 1);
+      },
       /output\.validity must have 2 rows/
     ],
     [
       'status length',
-      ({props, view}) => { props.output.status.complete = view('uint32', 2); },
+      ({props, view}) => {
+        props.output.status.complete = view('uint32', 2);
+      },
       /output\.status\.complete must have 1 rows/
     ],
     [
       'overlapping outputs',
-      ({props}) => { props.output.basisNormSquared = props.output.coefficients; },
+      ({props}) => {
+        props.output.basisNormSquared = props.output.coefficients;
+      },
       /.*aligned binding byte ranges must not overlap/
     ],
     [
@@ -268,23 +288,28 @@ describe('GPUGraphFourier construction', () => {
       ).toHaveLength(1);
       const projections = nodes.filter(node => node.workload?.operation === 'GPUMatVec');
       expect(projections).toHaveLength(1);
-      expect(projections[0].resources).toEqual(expect.arrayContaining([
-        {buffer: vectors, usage: 'storage-read'},
-        {buffer: signal, usage: 'storage-read'}
-      ]));
+      expect(projections[0].resources).toEqual(
+        expect.arrayContaining([
+          {buffer: vectors, usage: 'storage-read'},
+          {buffer: signal, usage: 'storage-read'}
+        ])
+      );
       const offsets = getWGSLKernelNodeRecord(graph, 'fourier-test-write-mode-offsets');
-      expect(offsets?.constants.INVOCATION_COUNT).toBe(modeCount + 1);
+      expect(offsets?.constants['INVOCATION_COUNT']).toBe(modeCount + 1);
       expect(offsets?.body).toContain('index * VERTEX_COUNT');
-      expect(offsets?.constants.VERTEX_COUNT).toBe(vertexCount);
+      expect(offsets?.constants['VERTEX_COUNT']).toBe(vertexCount);
       const squares = getWGSLKernelNodeRecord(graph, 'fourier-test-write-squares');
-      expect(squares?.constants.INVOCATION_COUNT).toBe(4_194_304);
-      expect(squares?.bindings.find(binding => binding.name === 'basisVectors')?.view).toBe(vectors);
+      expect(squares?.constants['INVOCATION_COUNT']).toBe(4_194_304);
+      expect(squares?.bindings.find(binding => binding.name === 'basisVectors')?.view).toBe(
+        vectors
+      );
       const publish = getWGSLKernelNodeRecord(graph, 'fourier-test-publish-modes');
       expect(publish?.bindings.find(binding => binding.name === 'basisComplete')?.view).toBe(
         certificate
       );
-      expect(publish?.bindings.find(binding => binding.name === 'invalidVertexCount')?.view.buffer)
-        .not.toBe(invalidCount.buffer);
+      expect(
+        publish?.bindings.find(binding => binding.name === 'invalidVertexCount')?.view.buffer
+      ).not.toBe(invalidCount.buffer);
       const status = getWGSLKernelNodeRecord(graph, 'fourier-test-publish-status');
       expect(status?.bindings.find(binding => binding.name === 'invalidCount')?.view).toBe(
         invalidCount

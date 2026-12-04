@@ -59,7 +59,9 @@ const EMBEDDING_HEAD_INFERENCE_INPUT = [
 ] as const satisfies readonly ModelPort[];
 
 const EMBEDDING_HEAD_INFERENCE_VALIDITY = {
-  port: 'validity', dtype: 'uint32', shape: '[row, column]'
+  port: 'validity',
+  dtype: 'uint32',
+  shape: '[row, column]'
 } as const satisfies ModelPort;
 
 const EMBEDDING_HEAD_FIT_INPUT = [
@@ -134,8 +136,7 @@ export const RASTER_EMBEDDING_MODELS = {
       'stream.observationCount': [1, TESSERA_NANO_MAXIMUM_OBSERVATIONS],
       'ascending plus descending observationCount': [0, TESSERA_NANO_MAXIMUM_OBSERVATIONS]
     },
-    shapeRequirements:
-      `Optical and combined radar histories are each reduced to at most ${TESSERA_NANO_MAXIMUM_SEQUENCE_LENGTH} slots internally. Each supplied stream can carry a [pixel, acquisition] mask.`,
+    shapeRequirements: `Optical and combined radar histories are each reduced to at most ${TESSERA_NANO_MAXIMUM_SEQUENCE_LENGTH} slots internally. Each supplied stream can carry a [pixel, acquisition] mask.`,
     memory: {
       checks:
         'Graph preflight checks the packed weight binding, input and output allocations and shape-dependent scratch on the device.'
@@ -154,7 +155,10 @@ export const RASTER_EMBEDDING_MODELS = {
         const {spatial, temporal} = getGalileoGroup(group);
         return [
           group,
-          [...(spatial ? (['row', 'column'] as const) : []), ...(temporal ? (['time'] as const) : [])]
+          [
+            ...(spatial ? (['row', 'column'] as const) : []),
+            ...(temporal ? (['time'] as const) : [])
+          ]
         ] as const;
       })
     ),
@@ -188,8 +192,7 @@ export const RASTER_EMBEDDING_MODELS = {
     weights: {
       binding: 'packed-float32',
       checkpointFormat: 'safetensors',
-      layout:
-        'Packed result of loadGalileoEncoderSafetensors for the exact model and patchSize.'
+      layout: 'Packed result of loadGalileoEncoderSafetensors for the exact model and patchSize.'
     },
     shapeLimits: {
       'grid.width': [1, GALILEO_MAXIMUM_GRID_SIZE],
@@ -282,20 +285,30 @@ export const RASTER_EMBEDDING_MODELS = {
         dtype: 'uint32',
         shape: 'One certificate for the full tracking schedule'
       },
-      {port: 'status.iterationCount', dtype: 'uint32', shape: 'One count of executed refinement rounds'},
-      {port: 'status.iterationLimitReached', dtype: 'uint32', shape: 'One flag for a truncated refinement schedule'}
+      {
+        port: 'status.iterationCount',
+        dtype: 'uint32',
+        shape: 'One count of executed refinement rounds'
+      },
+      {
+        port: 'status.iterationLimitReached',
+        dtype: 'uint32',
+        shape: 'One flag for a truncated refinement schedule'
+      }
     ],
     weights: {
       binding: 'named-float32-views',
-      layout:
-        'Caller supplies the exact ordered state-dict tensors from getBootsTapirWeightLayout.'
+      layout: 'Caller supplies the exact ordered state-dict tensors from getBootsTapirWeightLayout.'
     },
     shapeLimits: {
       'grid.width': [1, MAXIMUM_BOOTS_TAPIR_VIDEO_AXIS],
       'grid.height': [1, MAXIMUM_BOOTS_TAPIR_VIDEO_AXIS],
       frameCount: [1, MAXIMUM_BOOTS_TAPIR_FRAME_COUNT],
       queryCount: [1, MAXIMUM_BOOTS_TAPIR_QUERY_COUNT],
-      'initialGrid or refinement grid axis': [BOOTS_TAPIR_GRID_MULTIPLE, MAXIMUM_BOOTS_TAPIR_MODEL_AXIS],
+      'initialGrid or refinement grid axis': [
+        BOOTS_TAPIR_GRID_MULTIPLE,
+        MAXIMUM_BOOTS_TAPIR_MODEL_AXIS
+      ],
       'refinementGrids.length': [1, MAXIMUM_BOOTS_TAPIR_REFINEMENT_GRIDS],
       maximumIterations: [0, BOOTS_TAPIR_ITERATIONS_PER_GRID * MAXIMUM_BOOTS_TAPIR_REFINEMENT_GRIDS]
     },
@@ -314,9 +327,7 @@ export const RASTER_EMBEDDING_MODELS = {
     coordinateFrame:
       'Packed token positions or planar RGB crop pixels. The common embedding has no coordinate interpretation.',
     bands: {rgb: ['red', 'green', 'blue']},
-    input: [
-      {port: 'parameters', dtype: 'float32', shape: 'One positive LayerNorm epsilon.'}
-    ],
+    input: [{port: 'parameters', dtype: 'float32', shape: 'One positive LayerNorm epsilon.'}],
     output: [
       {port: 'pooledEmbedding', dtype: 'float32', shape: '[embeddingWidth], projected pooled row.'},
       {
@@ -390,14 +401,22 @@ export const RASTER_EMBEDDING_MODELS = {
       {port: 'validity', dtype: 'uint32', shape: '[row, column]', optional: true}
     ],
     output: [
-      {port: 'status.complete', dtype: 'uint32', shape: 'One certificate for usable inference or a fitted iterate with finite objective'}
+      {
+        port: 'status.complete',
+        dtype: 'uint32',
+        shape: 'One certificate for usable inference or a fitted iterate with finite objective'
+      }
     ],
     routes: {
       classificationInference: {
         selector: "Set mode to 'inference' and model.kind to 'classification'.",
         input: EMBEDDING_HEAD_INFERENCE_INPUT,
         output: [
-          {port: 'probabilities', dtype: 'float32', shape: 'One view per class over the source grid'},
+          {
+            port: 'probabilities',
+            dtype: 'float32',
+            shape: 'One view per class over the source grid'
+          },
           {port: 'labels', dtype: 'uint32', shape: 'One winning class per cell'},
           EMBEDDING_HEAD_INFERENCE_VALIDITY
         ]
@@ -406,18 +425,28 @@ export const RASTER_EMBEDDING_MODELS = {
         selector: "Set mode to 'inference' and model.kind to 'regression'.",
         input: EMBEDDING_HEAD_INFERENCE_INPUT,
         output: [
-          {port: 'values', dtype: 'float32', shape: 'One view per regression band over the source grid'},
+          {
+            port: 'values',
+            dtype: 'float32',
+            shape: 'One view per regression band over the source grid'
+          },
           EMBEDDING_HEAD_INFERENCE_VALIDITY
         ]
       },
       classificationFit: {
         selector: "Set mode to 'fit' and model.kind to 'classification'. Supply maximumIterations.",
-        input: [...EMBEDDING_HEAD_FIT_INPUT, {port: 'targets', dtype: 'uint32', shape: 'One class index per label row'}],
+        input: [
+          ...EMBEDDING_HEAD_FIT_INPUT,
+          {port: 'targets', dtype: 'uint32', shape: 'One class index per label row'}
+        ],
         output: EMBEDDING_HEAD_FIT_OUTPUT
       },
       regressionFit: {
         selector: "Set mode to 'fit' and model.kind to 'regression'. Supply maximumIterations.",
-        input: [...EMBEDDING_HEAD_FIT_INPUT, {port: 'targets', dtype: 'float32', shape: '[label row, output band]'}],
+        input: [
+          ...EMBEDDING_HEAD_FIT_INPUT,
+          {port: 'targets', dtype: 'float32', shape: '[label row, output band]'}
+        ],
         output: EMBEDDING_HEAD_FIT_OUTPUT
       }
     },
@@ -479,7 +508,11 @@ export const RASTER_EMBEDDING_MODELS = {
   },
   GPURasterEmbeddingChangeClassifier: {
     task: 'Raster embedding change classification',
-    variants: ['Caller-weighted linear or one-hidden-layer head', 'Fitted nearest centroid', 'Cosine Otsu baseline'],
+    variants: [
+      'Caller-weighted linear or one-hidden-layer head',
+      'Fitted nearest centroid',
+      'Cosine Otsu baseline'
+    ],
     coordinateFrame:
       'Co-registered before and after embedding arrays in the same pixel order. Zone and training rows use those same pixel indices.',
     bands: {},
@@ -498,15 +531,31 @@ export const RASTER_EMBEDDING_MODELS = {
       },
       {port: 'labels', dtype: 'uint32', shape: '[pixel]'},
       {port: 'validity', dtype: 'uint32', shape: '[pixel]'},
-      {port: 'status.complete', dtype: 'uint32', shape: 'One certificate for the classification and requested summaries'},
+      {
+        port: 'status.complete',
+        dtype: 'uint32',
+        shape: 'One certificate for the classification and requested summaries'
+      },
       {port: 'status.approximation', dtype: 'uint32', shape: 'One model approximation flag'},
-      {port: 'zones.mean', dtype: 'float32', shape: 'One mean change score per zone when zones are supplied', optional: true},
-      {port: 'zones.validCount', dtype: 'uint32', shape: 'One valid pixel count per zone when zones are supplied', optional: true}
+      {
+        port: 'zones.mean',
+        dtype: 'float32',
+        shape: 'One mean change score per zone when zones are supplied',
+        optional: true
+      },
+      {
+        port: 'zones.validCount',
+        dtype: 'uint32',
+        shape: 'One valid pixel count per zone when zones are supplied',
+        optional: true
+      }
     ],
     routes: {
       weights: {
         selector: "Set model.kind to 'weights' and supply classNames.",
-        input: [{port: 'model.parameters', dtype: 'float32', shape: 'Packed learned weights and biases'}],
+        input: [
+          {port: 'model.parameters', dtype: 'float32', shape: 'Packed learned weights and biases'}
+        ],
         output: []
       },
       fit: {
@@ -515,7 +564,9 @@ export const RASTER_EMBEDDING_MODELS = {
           {port: 'model.pixelRows', dtype: 'uint32', shape: '[training row]'},
           {port: 'model.labels', dtype: 'uint32', shape: '[training row]'}
         ],
-        output: [{port: 'fittedParameters', dtype: 'float32', shape: 'Packed learned head', optional: true}]
+        output: [
+          {port: 'fittedParameters', dtype: 'float32', shape: 'Packed learned head', optional: true}
+        ]
       },
       cosineOtsu: {
         selector: "Set model.kind to 'cosine-otsu'.",

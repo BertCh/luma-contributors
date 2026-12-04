@@ -84,11 +84,12 @@ export function createInterpolationNeighborhoodLossNodes<Parameters>(
   );
 }
 
-/** @internal Decode the shared prediction codes without accepting missing status words. */
+/** @internal Decode the shared flags and admit an extended code range for a caller that maps it. */
 export function decodeInterpolationPredictionStatus(
   id: string,
   input: Uint32Array | Uint8Array | ArrayBuffer,
-  row: number = 0
+  row: number = 0,
+  maximumStatusCode: number = 3
 ) {
   const typedArrayName = ArrayBuffer.isView(input)
     ? Object.getOwnPropertyDescriptor(
@@ -130,7 +131,7 @@ export function decodeInterpolationPredictionStatus(
         4
       );
   const code = getPackedUint32Values(bytes, 1)[0];
-  validateCapacity(id, 'status code', code, 0, 3);
+  validateCapacity(id, 'status code', code, 0, maximumStatusCode);
   return {
     code,
     complete: Number(code === 0),

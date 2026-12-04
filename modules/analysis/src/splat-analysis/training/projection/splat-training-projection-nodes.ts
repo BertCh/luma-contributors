@@ -53,7 +53,10 @@ export function validateProjectionView(
   validateViewLength(id, name, view, length);
 }
 
-export function validateSplatTrainingProjectionInput(id: string, input: SplatTrainingProjectionInput) {
+export function validateSplatTrainingProjectionInput(
+  id: string,
+  input: SplatTrainingProjectionInput
+) {
   const {positions, covariances, camera} = input;
   validateSinglePackedView(positions, ['float32x3'], `${id} positions`, id);
   const splatCount = positions.length;
@@ -66,7 +69,10 @@ export function validateSplatTrainingProjectionInput(id: string, input: SplatTra
     'GPU_SPLAT_TRAINING_PROJECTION_MAXIMUM_SPLATS'
   );
   validateProjectionView(
-    id, 'covariances', covariances, 'float32',
+    id,
+    'covariances',
+    covariances,
+    'float32',
     splatCount * GPU_SPLAT_TRAINING_PROJECTION_COVARIANCE_LENGTH
   );
   validateProjectionView(id, 'camera', camera, 'float32', GPU_SPLAT_CAMERA_PARAMETER_LENGTH);
@@ -78,8 +84,11 @@ export function validateSplatTrainingProjectionInput(id: string, input: SplatTra
 }
 
 export function captureProjectionStatus(id: string, inputStatus: GPUSplatTrainingProjectionStatus) {
-  validateRequirement(id, inputStatus != null && typeof inputStatus === 'object',
-    'output.status must be an object');
+  validateRequirement(
+    id,
+    inputStatus != null && typeof inputStatus === 'object',
+    'output.status must be an object'
+  );
   const status = captureWritableStatusFields(id, inputStatus, STATUS_FIELDS);
   for (const field of STATUS_FIELDS) {
     validateProjectionView(id, `output.status.${field}`, status[field], 'uint32', 1);
@@ -119,16 +128,32 @@ export function preflightProjection<Parameters>(
   cameraGradient: boolean
 ): void {
   validateGraphChunkBindingRanges(graph, id, bindings);
-  validateMaximumCount(id, 'storage bindings per projection kernel', storageCount,
-    graph.device.limits.maxStorageBuffersPerShaderStage, 'maxStorageBuffersPerShaderStage');
+  validateMaximumCount(
+    id,
+    'storage bindings per projection kernel',
+    storageCount,
+    graph.device.limits.maxStorageBuffersPerShaderStage,
+    'maxStorageBuffersPerShaderStage'
+  );
   const scratchWords = cameraGradient
     ? splatCount * (GPU_SPLAT_TRAINING_PROJECTION_CAMERA_GRADIENT_LENGTH + 1)
     : splatCount;
   // The adjoint packs one rejection word after each camera-gradient row.
   const byteLength = scratchWords * Uint32Array.BYTES_PER_ELEMENT;
-  validateGPUStorageBindingByteLength(graph.device, id, 'projection scratch', byteLength,
-    'reduce positions.length');
-  validateCapacity(id, 'projection scratch byteLength', byteLength, 0, graph.device.limits.maxBufferSize);
+  validateGPUStorageBindingByteLength(
+    graph.device,
+    id,
+    'projection scratch',
+    byteLength,
+    'reduce positions.length'
+  );
+  validateCapacity(
+    id,
+    'projection scratch byteLength',
+    byteLength,
+    0,
+    graph.device.limits.maxBufferSize
+  );
 }
 
 export function createProjectionPublicationNodes<Parameters>(
@@ -141,8 +166,12 @@ export function createProjectionPublicationNodes<Parameters>(
   const invalidCount = createTransientView(graph, `${id}-invalid-count`, 'uint32', 1);
   const binding = getWGSLKernelBinding;
   return [
-    ...new GPUReduction({id: `${id}-reduce-invalid`, input: invalidRows,
-      output: invalidCount, operation: 'sum'}).getCommandNodes(graph),
+    ...new GPUReduction({
+      id: `${id}-reduce-invalid`,
+      input: invalidRows,
+      output: invalidCount,
+      operation: 'sum'
+    }).getCommandNodes(graph),
     createWGSLKernelNode(graph, {
       id: `${id}-publish`,
       operation,

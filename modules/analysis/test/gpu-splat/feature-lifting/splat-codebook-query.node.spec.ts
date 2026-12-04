@@ -157,16 +157,20 @@ it('names bad source sizes, packed inputs, output views, and certificate destina
       'output.status.overflow has no writer'
     ]
   ] as const) {
-    expect(() => new GPUSplatCodebookEncode({...encode, ...fields} as GPUSplatCodebookEncodeProps))
-      .toThrow(`gpu-splat-codebook-encode ${message}`);
+    expect(
+      () => new GPUSplatCodebookEncode({...encode, ...fields} as GPUSplatCodebookEncodeProps)
+    ).toThrow(`gpu-splat-codebook-encode ${message}`);
   }
-  expect(() => new GPUSplatCodebookEncode({
-    ...encode,
-    id: 'bounded-encoder',
-    rowCount: 4194304,
-    featureCount: 1024,
-    codebook: floats('wide-codebook', 2048)
-  })).toThrow('bounded-encoder features word count (rowCount * featureCount) must be at most');
+  expect(
+    () =>
+      new GPUSplatCodebookEncode({
+        ...encode,
+        id: 'bounded-encoder',
+        rowCount: 4194304,
+        featureCount: 1024,
+        codebook: floats('wide-codebook', 2048)
+      })
+  ).toThrow('bounded-encoder features word count (rowCount * featureCount) must be at most');
 });
 
 it('validates query shape, exact scalar lengths, and physical output separation', () => {
@@ -218,12 +222,14 @@ it('validates query shape, exact scalar lengths, and physical output separation'
       'output.validity chunk 0 and output.sourceIds chunk 0 logical byte ranges must not overlap'
     ]
   ] as const) {
-    expect(() => new GPUSplatCodebookQuery({...query, ...fields} as GPUSplatCodebookQueryProps))
-      .toThrow(`gpu-splat-codebook-query ${message}`);
+    expect(
+      () => new GPUSplatCodebookQuery({...query, ...fields} as GPUSplatCodebookQueryProps)
+    ).toThrow(`gpu-splat-codebook-query ${message}`);
   }
   const foreignGraph = new GPUCommandGraph(createNullWebGPUDevice());
-  expect(() => new GPUSplatCodebookQuery(query).getCommandNodes(foreignGraph))
-    .toThrow('gpu-splat-codebook-query views must belong to the target graph');
+  expect(() => new GPUSplatCodebookQuery(query).getCommandNodes(foreignGraph)).toThrow(
+    'gpu-splat-codebook-query views must belong to the target graph'
+  );
   const smallDevice = createNullWebGPUDevice();
   Object.defineProperty(smallDevice, 'limits', {
     value: {...smallDevice.limits, maxStorageBufferBindingSize: 256}
@@ -362,10 +368,12 @@ it('accepts cross-realm status records and validates their user-defined prototyp
   const encoder = new GPUSplatCodebookEncode({...encode, inputStatus: status});
   const retrieval = new GPUSplatCodebookQuery({...query, inputStatus: status});
   for (const contributor of [encoder, retrieval]) {
-    const initializer = contributor.getCommandNodes(graph).find(
-      node => node.id === `${contributor.id}-initialize-status`
+    const initializer = contributor
+      .getCommandNodes(graph)
+      .find(node => node.id === `${contributor.id}-initialize-status`);
+    const buffers = initializer?.resources?.map(
+      resource => 'buffer' in resource && resource.buffer
     );
-    const buffers = initializer?.resources?.map(resource => 'buffer' in resource && resource.buffer);
     expect(buffers).toContain(complete);
     expect(buffers).toContain(inputIncomplete);
   }

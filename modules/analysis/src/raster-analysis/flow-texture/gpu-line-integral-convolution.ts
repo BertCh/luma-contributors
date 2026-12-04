@@ -112,9 +112,12 @@ export type GPULineIntegralConvolutionProps = {
  * Near-cancelling adjugate products are subtracted as integer significands when their
  * rounding could erase a pixel-axis component.
  *
- * Velocity magnitudes must yield a finite, normal float32 squared norm for portable
- * tracing. Extremely small velocities can have a squared norm that underflows to zero
- * even with `minimumSpeed: 0`. Their traces then stop and the reported centre speed is zero.
+ * When squaring the sampled velocity risks underflow or overflow, LIC scales the velocity
+ * by a power of two for the speed calculation and uses the scaled affine inverse for the
+ * pixel step. The speed threshold and optional centre speeds use world units. Near the
+ * float32 overflow rounding boundary, rounding of the scaled norm can affect whether the
+ * speed is finite or positive infinity. Bilinear interpolation precedes the speed guard.
+ * Its subnormal weighted terms may flush, even when a constant field stores normal values.
  *
  * Source field samples have signed cell sizes and an outer-corner origin. A north-up field can be
  * uploaded with a top-edge origin and negative cellHeight. Velocity components are in world units;
@@ -291,7 +294,8 @@ const WIDTH: u32 = ${width}u;`,
       bindings.push({
         name: 'speeds',
         view: output.speeds,
-        type: 'f32',
+        // Store the float32 words directly, including the infinity and no-data encodings.
+        type: 'u32',
         access: 'read_write'
       });
     }
@@ -325,18 +329,6 @@ fn sampleOutputPixel(position: vec2<f32>, fieldExtent: vec4<f32>) -> vec3<f32> {
   let worldOffset = pixel * diagonal + pixel.yx * offDiagonal;
   return sampleField(worldOffset, vec4<f32>(fieldExtent.xy - origin, fieldExtent.zw));
 }
-// Signed world velocity and its positive speed, or (0, 0, 0) where the trace must stop.
-fn getDirection(position: vec2<f32>, fieldExtent: vec4<f32>, directionSign: f32, minimumSpeed: f32) -> vec3<f32> {
-  let fieldSample = sampleOutputPixel(position, fieldExtent);
-  if (fieldSample.z == 0.0) {
-    return vec3<f32>(0.0);
-  }
-  let speed = length(fieldSample.xy);
-  if (!(speed > 0.0) || speed < minimumSpeed) {
-    return vec3<f32>(0.0);
-  }
-  return vec3<f32>(directionSign * fieldSample.xy, speed);
-}
 struct DirectionComponent {
   fraction: f32,
   exponent: i32,
@@ -354,6 +346,75 @@ fn getDirectionComponent(value: f32, exponent: i32) -> DirectionComponent {
   }
   let parts = frexp(value);
   return DirectionComponent(parts.fract, exponent + parts.exp);
+}
+const LIC_POSITIVE_INFINITY_BITS: u32 = 0x7f800000u;
+// 2^-63 squares to the smallest normal float32. The upper bound is the greatest float32
+// below sqrt(maxFloat32 / 2), leaving room to add both squares.
+const LIC_MINIMUM_UNSCALED_COMPONENT_BITS: u32 = 0x20000000u;
+const LIC_MAXIMUM_UNSCALED_COMPONENT_BITS: u32 = 0x5f3504f2u;
+const LIC_UNSCALED_SQUARE_OVERFLOW_BITS: u32 = 0x5f800000u; // 2^64
+const LIC_UNDERFLOW_EXPONENT_GAP_BITS: u32 = 13u << 23u;
+fn needsScaledLICSpeed(velocity: vec2<f32>) -> bool {
+  let magnitudeX = bitcast<u32>(velocity.x) & 0x7fffffffu;
+  let magnitudeY = bitcast<u32>(velocity.y) & 0x7fffffffu;
+  let largest = max(magnitudeX, magnitudeY);
+  if (largest == 0u || largest >= LIC_POSITIVE_INFINITY_BITS) { return false; }
+  if (largest < LIC_MINIMUM_UNSCALED_COMPONENT_BITS) { return true; }
+  let smallest = min(magnitudeX, magnitudeY);
+  // A smaller square can still matter below 2^-126. Beyond a factor of 2^13 its
+  // contribution is below 2^-26 of the larger square.
+  if (smallest != 0u && smallest < LIC_MINIMUM_UNSCALED_COMPONENT_BITS &&
+      largest - smallest <= LIC_UNDERFLOW_EXPONENT_GAP_BITS) { return true; }
+  if (largest <= LIC_MAXIMUM_UNSCALED_COMPONENT_BITS) { return false; }
+  if (largest >= LIC_UNSCALED_SQUARE_OVERFLOW_BITS) { return true; }
+  // Near the upper boundary both components matter. Test the squared sum in units of
+  // 2^128, leaving four float32 steps below 1 for rounding in the guard and ordinary dot.
+  // Shift the input exponents before squaring. Components below 2^-63 are immaterial here.
+  let exponentShift = 64u << 23u;
+  let boundedVelocity = vec2<f32>(
+    bitcast<f32>(max(magnitudeX, exponentShift) - exponentShift),
+    bitcast<f32>(max(magnitudeY, exponentShift) - exponentShift)
+  );
+  return dot(boundedVelocity, boundedVelocity) > (1.0 - 1.0 / 4194304.0);
+}
+fn getLICSpeedBits(velocity: vec2<f32>) -> u32 {
+  if (!needsScaledLICSpeed(velocity)) { return bitcast<u32>(length(velocity)); }
+  let worldX = getDirectionComponent(velocity.x, 0i);
+  let worldY = getDirectionComponent(velocity.y, 0i);
+  // On an axis, the absolute component is the exact norm, including at threshold equality.
+  if (worldX.fraction == 0.0) { return bitcast<u32>(velocity.y) & 0x7fffffffu; }
+  if (worldY.fraction == 0.0) { return bitcast<u32>(velocity.x) & 0x7fffffffu; }
+  // A common power of two puts the largest component in [0.5, 1).
+  let commonExponent = max(worldX.exponent, worldY.exponent);
+  let scaledSpeed = length(vec2<f32>(
+    ldexp(worldX.fraction, worldX.exponent - commonExponent),
+    ldexp(worldY.fraction, worldY.exponent - commonExponent)
+  ));
+  let speed = getDirectionComponent(scaledSpeed, commonExponent);
+  if (speed.exponent > 128i) { return LIC_POSITIVE_INFINITY_BITS; }
+  if (speed.exponent >= -125i) {
+    // Restore the normal result by replacing the fraction's exponent bits. The fraction
+    // is in [0.5, 1), so its implicit leading bit represents 2^(speed.exponent - 1).
+    return (bitcast<u32>(speed.fraction) & 0x007fffffu) | (u32(speed.exponent + 126i) << 23u);
+  }
+  return bitcast<u32>(ldexp(speed.fraction, speed.exponent));
+}
+// Signed world velocity and its positive speed, or (0, 0, 0) where the trace must stop.
+// An overflowing speed uses a positive marker on the scaled step path, which needs only xy.
+fn getDirection(position: vec2<f32>, fieldExtent: vec4<f32>, directionSign: f32, minimumSpeed: f32) -> vec3<f32> {
+  let fieldSample = sampleOutputPixel(position, fieldExtent);
+  if (fieldSample.z == 0.0) {
+    return vec3<f32>(0.0);
+  }
+  let speedBits = getLICSpeedBits(fieldSample.xy);
+  if (speedBits == LIC_POSITIVE_INFINITY_BITS && needsScaledLICSpeed(fieldSample.xy)) {
+    return vec3<f32>(directionSign * fieldSample.xy, 1.0);
+  }
+  let speed = bitcast<f32>(speedBits);
+  if (!(speed > 0.0) || speed < minimumSpeed) {
+    return vec3<f32>(0.0);
+  }
+  return vec3<f32>(directionSign * fieldSample.xy, speed);
 }
 fn divideDirectionComponent(flow: DirectionComponent, axis: DirectionComponent) -> DirectionComponent {
   return getDirectionComponent(flow.fraction / axis.fraction, flow.exponent - axis.exponent);
@@ -446,7 +507,18 @@ fn getScaledStepVector(
   let adjugate = getPixelAdjugate(direction, diagonal, offDiagonal);
   return normalizeScaledStep(adjugate.column, adjugate.row, determinantSign, stepLength);
 }
-// Apply the inverse linear affine, then normalize in the output pixel axes.
+// Keep the ordinary inverse and normalization in their original evaluation order.
+fn getOrdinaryStepVector(direction: vec2<f32>, stepLength: f32) -> vec2<f32> {
+  let diagonal = vec2<f32>(readParameter(6u), readParameter(7u));
+  let offDiagonal = vec2<f32>(readParameter(12u), readParameter(13u));
+  var pixelDirection: vec2<f32>;
+  if (offDiagonal.x == 0.0 && offDiagonal.y == 0.0) {
+    pixelDirection = direction / diagonal;
+  } else {
+    pixelDirection = (direction * diagonal.yx - direction.yx * offDiagonal) / readParameter(14u);
+  }
+  return pixelDirection * (stepLength / length(pixelDirection));
+}
 fn getStepVector(flow: vec3<f32>, stepLength: f32) -> vec2<f32> {
   let diagonal = vec2<f32>(readParameter(6u), readParameter(7u));
   let offDiagonal = vec2<f32>(readParameter(12u), readParameter(13u));
@@ -454,30 +526,34 @@ fn getStepVector(flow: vec3<f32>, stepLength: f32) -> vec2<f32> {
   if (readParameter(15u) != 0.0) {
     return getScaledStepVector(flow.xy, diagonal, offDiagonal, determinant, stepLength);
   }
-  let direction = flow.xy / flow.z;
-  var pixelDirection: vec2<f32>;
-  if (offDiagonal.x == 0.0 && offDiagonal.y == 0.0) {
-    pixelDirection = direction / diagonal;
-  } else {
-    let first = direction * diagonal.yx;
-    let second = direction.yx * offDiagonal;
-    let numerator = first - second;
+  if (needsScaledLICSpeed(flow.xy)) {
+    // Keep both original components until the inverse affine has been applied. A common
+    // velocity scale could erase the smaller component on an anisotropic grid.
+    return getScaledStepVector(flow.xy, diagonal, offDiagonal, sign(determinant), stepLength);
+  }
+  // Normalize by the length of the sampled velocity, as before the speed guard: a speed
+  // carried through the vec3 changes how the adapter rounds this division by one ulp.
+  let ordinaryStep = getOrdinaryStepVector(flow.xy / length(flow.xy), stepLength);
+  if (offDiagonal.x != 0.0 || offDiagonal.y != 0.0) {
+    // Probe the world products in a common binary scale. Reusing the ordinary products
+    // in the guard can change how the compiler contracts the frozen affine expression.
+    let probe = flow.xy / flow.z;
+    let first = probe * diagonal.yx;
+    let second = probe.yx * offDiagonal;
     // A small component can still cross a pixel boundary over a long step.
     let columnSuspect = hasDirectionCancellation(first.x, second.x);
     let rowSuspect = hasDirectionCancellation(first.y, second.y);
     if (columnSuspect || rowSuspect) {
-      // Use world velocity before the speed division rounds the components separately.
       let adjugate = getPixelAdjugate(flow.xy, diagonal, offDiagonal);
       // Keep the ordinary normalization when both computations give zero on each suspect axis.
-      let correctColumn = columnSuspect && (numerator.x != 0.0 || adjugate.column.fraction != 0.0);
-      let correctRow = rowSuspect && (numerator.y != 0.0 || adjugate.row.fraction != 0.0);
+      let correctColumn = columnSuspect && (ordinaryStep.x != 0.0 || adjugate.column.fraction != 0.0);
+      let correctRow = rowSuspect && (ordinaryStep.y != 0.0 || adjugate.row.fraction != 0.0);
       if (correctColumn || correctRow) {
         return normalizeScaledStep(adjugate.column, adjugate.row, sign(determinant), stepLength);
       }
     }
-    pixelDirection = numerator / determinant;
   }
-  return pixelDirection * (stepLength / length(pixelDirection));
+  return ordinaryStep;
 }`,
         body: /* wgsl */ `
   let fieldExtent = vec4<f32>(readParameter(0u), readParameter(1u), readParameter(2u), readParameter(3u));
@@ -493,10 +569,10 @@ fn getStepVector(flow: vec3<f32>, stepLength: f32) -> vec2<f32> {
   if (centreSample.z == 0.0) {
     var nanBits = 0x7fc00000u;
     values[valuesOffset + index] = bitcast<f32>(nanBits);
-    ${output.speeds ? 'speeds[speedsOffset + index] = bitcast<f32>(nanBits);' : ''}
+    ${output.speeds ? 'speeds[speedsOffset + index] = nanBits;' : ''}
     return;
   }
-  ${output.speeds ? 'speeds[speedsOffset + index] = length(centreSample.xy);' : ''}
+  ${output.speeds ? 'speeds[speedsOffset + index] = getLICSpeedBits(centreSample.xy);' : ''}
   var weightSum = getWeight(0.0, phase, period);
   var sum = weightSum * noise[noiseOffset + index];
   for (var direction = 0u; direction < 2u; direction = direction + 1u) {

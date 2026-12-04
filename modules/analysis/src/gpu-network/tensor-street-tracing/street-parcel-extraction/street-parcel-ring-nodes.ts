@@ -44,21 +44,38 @@ export function getStreetParcelRingNodes<Parameters>(
 ) {
   const capacity = walks.positions.length;
   const transient = <Format extends 'uint32' | 'float32' | 'float32x2'>(
-    name: string, format: Format, length: number
+    name: string,
+    format: Format,
+    length: number
   ) => createTransientView(graph, `${id}-scratch-${name}`, format, length);
   const word = (name: string, length = capacity) => transient(name, 'uint32', length);
-  const read = (name: string, view: GraphDataView, type: 'u32' | 'f32' = 'u32'): WGSLKernelBinding =>
-    ({name, view, type, access: 'read'});
+  const read = (
+    name: string,
+    view: GraphDataView,
+    type: 'u32' | 'f32' = 'u32'
+  ): WGSLKernelBinding => ({name, view, type, access: 'read'});
   const write = (
-    name: string, view: GraphDataView, type: 'u32' | 'f32' | 'atomic<u32>' = 'u32'
+    name: string,
+    view: GraphDataView,
+    type: 'u32' | 'f32' | 'atomic<u32>' = 'u32'
   ): WGSLKernelBinding => ({name, view, type, access: 'read_write'});
-  const kernel = (name: string, configuration: Omit<WGSLKernelProps<Parameters>, 'id' | 'operation'>) =>
+  const kernel = (
+    name: string,
+    configuration: Omit<WGSLKernelProps<Parameters>, 'id' | 'operation'>
+  ) =>
     createWGSLKernelNode<Parameters>(graph, {
-      id: `${id}-${name}`, operation: STREET_PARCEL_OPERATION, variant: name, ...configuration
+      id: `${id}-${name}`,
+      operation: STREET_PARCEL_OPERATION,
+      variant: name,
+      ...configuration
     });
   const fillWords = (name: string, view: GraphDataView<'uint32'>, value: string) =>
     createFillNode<Parameters>(graph, {
-      id: `${id}-${name}`, operation: STREET_PARCEL_OPERATION, view, type: 'u32', value
+      id: `${id}-${name}`,
+      operation: STREET_PARCEL_OPERATION,
+      view,
+      type: 'u32',
+      value
     });
 
   const ringKeys = word('walk-keys');
@@ -89,23 +106,36 @@ export function getStreetParcelRingNodes<Parameters>(
   const positionInput = read('positions', positions, 'f32');
   const unresolvedOutput = write('unresolved', walks.unresolved, 'atomic<u32>');
   const ordered = createStableLexicographicIndexSortNodes<Parameters>(graph, {
-    id: `${id}-sort-vertices`, operation: STREET_PARCEL_OPERATION,
-    indices, indicesAreIdentity: true,
+    id: `${id}-sort-vertices`,
+    operation: STREET_PARCEL_OPERATION,
+    indices,
+    indicesAreIdentity: true,
     keys: [{view: ringKeys}, {view: xKeys}, {view: yKeys}]
   });
   const shellIndex = getRingShellIndexNodes<Parameters>(graph, {
-    id: `${id}-shell-index`, operation: STREET_PARCEL_OPERATION,
-    bounds, areas: areaPlaceholder, isHole, count: sparseRingCount
+    id: `${id}-shell-index`,
+    operation: STREET_PARCEL_OPERATION,
+    bounds,
+    areas: areaPlaceholder,
+    isHole,
+    count: sparseRingCount
   });
   const sorted = read('ordered', ordered.sortedIndices);
   const nodes: GPUCommandNode<Parameters>[] = [
     kernel('vertex-keys', {
       invocationCount: capacity,
       bindings: [
-        walkCount, walkOffsets, rawPositions, write('ringKeys', ringKeys),
-        write('xKeys', xKeys), write('yKeys', yKeys), write('indices', indices)
+        walkCount,
+        walkOffsets,
+        rawPositions,
+        write('ringKeys', ringKeys),
+        write('xKeys', xKeys),
+        write('yKeys', yKeys),
+        write('indices', indices)
       ],
-      declarations: STREET_PARCEL_NONE_WGSL + STREET_PARCEL_RING_POSITION_WGSL +
+      declarations:
+        STREET_PARCEL_NONE_WGSL +
+        STREET_PARCEL_RING_POSITION_WGSL +
         getBinarySearchWGSL('walkOffsets'),
       body: /* wgsl */ `
   let liveCount = walkCount[walkCountOffset];
@@ -124,8 +154,11 @@ export function getStreetParcelRingNodes<Parameters>(
     kernel('vertex-group-starts', {
       invocationCount: capacity,
       bindings: [
-        read('ringKeys', ringKeys), read('xKeys', xKeys), read('yKeys', yKeys),
-        sorted, write('groupStarts', groupStarts)
+        read('ringKeys', ringKeys),
+        read('xKeys', xKeys),
+        read('yKeys', yKeys),
+        sorted,
+        write('groupStarts', groupStarts)
       ],
       body: /* wgsl */ `
   var isStart = true;
@@ -139,7 +172,10 @@ export function getStreetParcelRingNodes<Parameters>(
   groupStarts[groupStartsOffset + index] = u32(isStart);`
     }),
     ...new GPUScan({
-      id: `${id}-vertex-ranks`, input: groupStarts, output: vertexRanks, mode: 'inclusive'
+      id: `${id}-vertex-ranks`,
+      input: groupStarts,
+      output: vertexRanks,
+      mode: 'inclusive'
     }).getCommandNodes(graph),
     kernel('index-vertices', {
       invocationCount: capacity,
@@ -152,9 +188,14 @@ export function getStreetParcelRingNodes<Parameters>(
     kernel('split-walks', {
       invocationCount: walks.offsets.length - 1,
       bindings: [
-        walkCount, walkOffsets, read('vertexIds', vertexIds), write('stack', stack),
-        write('stackSlots', stackSlots), write('orderedRows', orderedRows),
-        write('ringSpans', ringSpans), unresolvedOutput
+        walkCount,
+        walkOffsets,
+        read('vertexIds', vertexIds),
+        write('stack', stack),
+        write('stackSlots', stackSlots),
+        write('orderedRows', orderedRows),
+        write('ringSpans', ringSpans),
+        unresolvedOutput
       ],
       declarations: STREET_PARCEL_NONE_WGSL,
       body: STREET_PARCEL_SPLIT_WALKS_WGSL
@@ -162,8 +203,11 @@ export function getStreetParcelRingNodes<Parameters>(
     kernel('gather-ring-positions', {
       invocationCount: capacity,
       bindings: [
-        read('orderedRows', orderedRows), rawPositions, read('rawProvenance', walks.provenance),
-        write('positionsOut', positions, 'f32'), write('provenance', provenance)
+        read('orderedRows', orderedRows),
+        rawPositions,
+        read('rawProvenance', walks.provenance),
+        write('positionsOut', positions, 'f32'),
+        write('provenance', provenance)
       ],
       declarations: STREET_PARCEL_NONE_WGSL + STREET_PARCEL_RING_POSITION_WGSL,
       body: /* wgsl */ `
@@ -177,25 +221,35 @@ export function getStreetParcelRingNodes<Parameters>(
     kernel('classify-rings', {
       invocationCount: capacity,
       bindings: [
-        spanInput, positionInput, write('bounds', bounds, 'f32'),
-        write('isHole', isHole), unresolvedOutput
+        spanInput,
+        positionInput,
+        write('bounds', bounds, 'f32'),
+        write('isHole', isHole),
+        unresolvedOutput
       ],
       declarations: EXACT_ORIENTATION_WGSL + STREET_PARCEL_RING_POSITION_WGSL,
       body: STREET_PARCEL_CLASSIFY_RING_WGSL
     }),
     fillWords('set-sparse-ring-count', sparseRingCount, `${capacity}u`),
     createFillNode<Parameters>(graph, {
-      id: `${id}-initialize-index-areas`, operation: STREET_PARCEL_OPERATION,
-      view: areaPlaceholder, type: 'f32', value: '0.0'
+      id: `${id}-initialize-index-areas`,
+      operation: STREET_PARCEL_OPERATION,
+      view: areaPlaceholder,
+      type: 'f32',
+      value: '0.0'
     }),
     ...shellIndex.nodes,
     kernel('assign-holes', {
       invocationCount: capacity,
       bindings: [
-        spanInput, positionInput, read('bounds', bounds, 'f32'),
+        spanInput,
+        positionInput,
+        read('bounds', bounds, 'f32'),
         read('nodeMinima', shellIndex.bvh.nodeMinima, 'f32'),
         read('nodeMaxima', shellIndex.bvh.nodeMaxima, 'f32'),
-        read('leafIds', shellIndex.bvh.leafIds), read('isHole', isHole), write('shells', shells)
+        read('leafIds', shellIndex.bvh.leafIds),
+        read('isHole', isHole),
+        write('shells', shells)
       ],
       declarations:
         SHELL_SENTINELS + shellIndex.candidateTraversalWGSL + STREET_PARCEL_SHELL_DECLARATIONS,

@@ -22,10 +22,16 @@ shared typecheck ownership and oracle execution requirements.
 - A recipe is an `add<Name>Recipe` function that composes contributors through `RecipeBuilder`, takes caller-owned outputs and returns a `GPURecipeResult` with per-stage status. A function made of raw kernels is a contributor and is written as a class.
 - Package roots hold only `index.ts`. Helpers shared inside a family live in that family's directory; helpers shared across families live in `analysis-core`.
 - Use distinct contributor IDs within a graph and derive new scratch resource IDs under
-  `<contributor-id>-internal-`. When luma.gl rejects a scratch ID already in use, report the
-  contributor and the conflicting resource. For a matching archived lens declaration with kernel
-  recording enabled, the allocator may try its recorded ID first and fall back to the regular ID
-  on collision. An occupied regular ID fails graph construction.
+  `<contributor-id>-internal-`. Use `createContributorTransientView` for analysis-owned views and
+  `allocateScratchResource` for other analysis-owned scratch. The allocator tries the preferred ID,
+  a distinct fallback base when supplied, and then the first free numbered suffix of that base
+  (`-1`, `-2`, and so on). Matching archived lens declarations still request their recorded ID
+  first, with the ordinary private ID as the fallback base.
+- Allocate one resource per callback through a published graph factory. A duplicate must be
+  detected before the callback registers anything else. The allocator retries only the graph's
+  duplicate-resource error for the current candidate and propagates other errors unchanged.
+  Use the returned handle or view for subsequent bindings and indirect dispatch. Keep delegated
+  primitive IDs distinct as well, since published primitives may allocate their own scratch.
 
 See [script gates](./script-gates.md#architecture-and-contributor-departures) for entry resolution,
 root-file coverage and infrastructure exceptions.
@@ -68,6 +74,10 @@ allowances and citations of enforced bounds.
 Mesh heat geodesics and `GPUMeshHelmholtzHodge` (including its named graph operation) capture
 `toleranceSquared` at construction. Published luma.gl 10.0.0 `GPUJacobiPCG` takes a host scalar
 tolerance. Revisit both exceptions when published PCG accepts a GPU scalar tolerance.
+
+`GPUAnalysisAwareCodecSelection` captures `task.core` as a fixed grid-local row mapping shared with
+the task adapter. Changing its origin or extent requires graph redeclaration, even when the new
+origin uses the same extent. Tolerance remains a per-frame parameter.
 
 ## 6. Declared context
 

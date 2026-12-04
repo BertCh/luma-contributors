@@ -133,9 +133,9 @@ function getClusteredSlopeCovariance(
       score[column] += filtered[row][column] * innovations[row];
   }
   // QR supplies an inverse root of the filtered Gram inverse.
-  const bread = inverseRoot.slice(1, predictorCount + 1).map(first =>
-    inverseRoot.map(second => getCPUErrorDot(first, second))
-  );
+  const bread = inverseRoot
+    .slice(1, predictorCount + 1)
+    .map(first => inverseRoot.map(second => getCPUErrorDot(first, second)));
   const covariance = new Float64Array(predictorCount ** 2);
   for (const score of scores.values()) {
     const influence = bread.map(row =>

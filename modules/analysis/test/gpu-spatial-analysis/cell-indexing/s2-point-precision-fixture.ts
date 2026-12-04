@@ -10,28 +10,44 @@ export const S2_POINT_PRECISION_LEVELS = [26, 27, 28, 29, 30] as const;
 export function getS2PointPrecisionFixture(level: number) {
   const size = 2 ** level;
   const degreesPerRadian = 180 / Math.PI;
-  const latitude = 2 * degreesPerRadian / size;
-  const longitudeForCellOffset = (offset: number) => (4 / 3) * offset * degreesPerRadian / size;
+  const latitude = (2 * degreesPerRadian) / size;
+  const longitudeForCellOffset = (offset: number) => ((4 / 3) * offset * degreesPerRadian) / size;
   const faceEdgeStep = 2 ** -18;
   // This offset survives float32 rounding on either side of a complete longitude turn.
   const canonicalLongitude = 45 + 2 ** -14;
   const positions = Float32Array.of(
-    longitudeForCellOffset(-1.25), latitude,
-    longitudeForCellOffset(-0.75), latitude,
-    longitudeForCellOffset(0.75), latitude,
-    longitudeForCellOffset(1.25), latitude,
-    45 - faceEdgeStep, latitude,
-    45 + faceEdgeStep, latitude,
-    45, latitude, // Exactly between faces 0 and 1.
-    0, latitude, // Exactly on the central column edge.
-    degreesPerRadian * 2 ** -40, latitude, // Inside the guard, off the edge.
-    longitudeForCellOffset(0.75), 0, // Exactly on the central row edge.
-    0, 100, // Clamps to a pole, where both projected axes touch edges.
-    45, latitude, // The same face tie, excluded by the mask.
-    NaN, latitude,
-    45, Infinity,
-    canonicalLongitude, latitude,
-    canonicalLongitude + 360, latitude
+    longitudeForCellOffset(-1.25),
+    latitude,
+    longitudeForCellOffset(-0.75),
+    latitude,
+    longitudeForCellOffset(0.75),
+    latitude,
+    longitudeForCellOffset(1.25),
+    latitude,
+    45 - faceEdgeStep,
+    latitude,
+    45 + faceEdgeStep,
+    latitude,
+    45,
+    latitude, // Exactly between faces 0 and 1.
+    0,
+    latitude, // Exactly on the central column edge.
+    degreesPerRadian * 2 ** -40,
+    latitude, // Inside the guard, off the edge.
+    longitudeForCellOffset(0.75),
+    0, // Exactly on the central row edge.
+    0,
+    100, // Clamps to a pole, where both projected axes touch edges.
+    45,
+    latitude, // The same face tie, excluded by the mask.
+    NaN,
+    latitude,
+    45,
+    Infinity,
+    canonicalLongitude,
+    latitude,
+    canonicalLongitude + 360,
+    latitude
   );
   const mask = new Uint32Array(positions.length / 2).fill(3);
   mask[11] = 0;
@@ -55,9 +71,18 @@ export function getS2PointPrecisionCutoffFixture() {
   // Use literal Hilbert keys so clipping or a changed cutoff cannot agree with its own oracle.
   return {
     positions: Float32Array.of(
-      inside, latitude, outside, latitude, -inside, latitude, -outside, latitude
+      inside,
+      latitude,
+      outside,
+      latitude,
+      -inside,
+      latitude,
+      -outside,
+      latitude
     ),
-    cells: Uint32Array.from([0n, 0x1000_0000_0000_0003n, 0n, 0x0fff_ffff_ffff_fffdn].flatMap(splitKey)),
+    cells: Uint32Array.from(
+      [0n, 0x1000_0000_0000_0003n, 0n, 0x0fff_ffff_ffff_fffdn].flatMap(splitKey)
+    ),
     validity: Uint32Array.of(0, 1, 0, 1),
     unresolvedCount: 2
   };
@@ -81,7 +106,9 @@ export function getS2PointPrecisionFaceFixture() {
   ] as const;
   const keys = rows.map(([, , token]) => s2TokenToCell(token));
   return {
-    positions: Float32Array.from(rows.flatMap(([longitude, latitudeDegrees]) => [longitude, latitudeDegrees])),
+    positions: Float32Array.from(
+      rows.flatMap(([longitude, latitudeDegrees]) => [longitude, latitudeDegrees])
+    ),
     cells: Uint32Array.from(keys.flatMap(splitKey)),
     validity: Uint32Array.from(keys, key => Number(key !== 0n)),
     unresolvedCount: 1

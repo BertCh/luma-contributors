@@ -15,7 +15,8 @@ export type RecordedExecutionInput = Pick<
 export type RecordedExecutionTiming = Pick<
   GPUComputationNodeMetrics,
   'cpuEncodeMs' | 'gpuTimeMs' | 'gpuBegin' | 'gpuEnd' | 'outcome'
-> & Pick<GPUComputationMetrics, 'timebase'>;
+> &
+  Pick<GPUComputationMetrics, 'timebase'>;
 
 export type RecordedExecutionNode = {
   id: string;

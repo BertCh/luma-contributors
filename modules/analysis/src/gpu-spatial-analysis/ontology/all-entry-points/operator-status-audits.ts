@@ -8,12 +8,16 @@
  * This closed list is evidence, not a rule for newly encountered declarations.
  */
 export const AUDITED_EMPTY_OPERATOR_STATUSES: Readonly<Record<string, string>> = Object.freeze({
+  '@luma-contributors/analysis/raster-analysis:getGPUImageHeightSurfaceControlParameterValues':
+    'raster-analysis/image-height-surface/image-height-control-parameters.ts: returns only packed threshold values',
   '@luma-contributors/analysis/splat-analysis:GPUSplatBlockedTransportMorph':
     'splat-analysis/transport-morph/blocked/splat-blocked-transport-morph-nodes.ts: publishes each named diagnostic as a column with one row per compatibility block, with no scene-wide scalar status port',
   '@luma-contributors/analysis/raster-analysis:GPUDifferentiableFieldSampling':
     'raster-analysis/flow-texture/differentiable-field-sampling/gpu-differentiable-field-sampling.ts: publishes velocity, Jacobian and validity per query row',
   '@luma-contributors/analysis/geospatial-analysis:GPUAdaptiveS2PredicateFilter':
     'One signed relation, uncertainty or invalid code per row in output. Scalar counts belong to the mixed and CPU forms.',
+  '@luma-contributors/analysis/geospatial-analysis:exportGPUIndexedMeshToOBJ':
+    'geospatial-analysis/mesh-io/export-gpu-indexed-mesh-to-obj.ts: reads the input mesh status and returns OBJ bytes or rejects, with no output status port',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUFiniteSizeLyapunovExponent':
     'one terminal status code per seed row (GPU_FINITE_SIZE_LYAPUNOV_STATUS)',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUSegmentSnap':
@@ -50,6 +54,8 @@ export const AUDITED_EMPTY_OPERATOR_STATUSES: Readonly<Record<string, string>> =
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUSphericalPolygonContains':
     'status code per query row',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPULocalKriging': 'status code per query row',
+  '@luma-contributors/analysis/gpu-spatial-analysis:GPUIndicatorKriging':
+    'validity is a packed flag per query and threshold',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPULocalRBF': 'status code per query row',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUNaturalNeighbor':
     'status code per query row',
@@ -192,6 +198,8 @@ export const AUDITED_EMPTY_OPERATOR_STATUSES: Readonly<Record<string, string>> =
     'GPUEdgeAssociationOutput holds only `statistic` (props reach it through an intersection)',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPURoseStatistic':
     'gpu-spatial-analysis/geographic-distribution/gpu-rose-statistic.ts: publishes packed float summary and histogram bins per group',
+  '@luma-contributors/analysis/dataframe-analysis:GPUColumnCorrelation':
+    'dataframe-analysis/column-components/gpu-column-correlation.ts: publishes correlation, observation count and validity matrices per column pair',
   '@luma-contributors/analysis/dataframe-analysis:GPUWideNumericScan':
     'dataframe-analysis/column-profile/gpu-wide-numeric-scan.ts: caller phase bodies write packed result words to output; no separately named scalar status ports',
   '@luma-contributors/analysis/dataframe-analysis:aggregateInteger64OnGpu':

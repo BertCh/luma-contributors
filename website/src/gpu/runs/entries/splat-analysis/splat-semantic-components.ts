@@ -25,18 +25,59 @@ export default defineOperationRun({
     const mask = Uint32Array.of(1, 1, 1, 1, 0, 1, 1, 1, 1);
     const counts = Uint32Array.of(0, 1, 2, 2, 2, 1, 0, 0, 1);
     const indices = Uint32Array.of(
-      MISSING, MISSING, 0, MISSING, 1, 3, 4, 6, 1, 3,
-      3, MISSING, MISSING, MISSING, MISSING, MISSING, 7, MISSING
+      MISSING,
+      MISSING,
+      0,
+      MISSING,
+      1,
+      3,
+      4,
+      6,
+      1,
+      3,
+      3,
+      MISSING,
+      MISSING,
+      MISSING,
+      MISSING,
+      MISSING,
+      7,
+      MISSING
     );
     const positions = Float32Array.of(
-      0.13, 0.49, 0.29, 0.59, 0.47, 0.52, 0.65, 0.58, 0.46, 0.80,
-      0.79, 0.72, 0.60, 0.26, 0.86, 0.34, 0.90, 0.16
+      0.13,
+      0.49,
+      0.29,
+      0.59,
+      0.47,
+      0.52,
+      0.65,
+      0.58,
+      0.46,
+      0.8,
+      0.79,
+      0.72,
+      0.6,
+      0.26,
+      0.86,
+      0.34,
+      0.9,
+      0.16
     );
     for (let coordinate = 0; coordinate < positions.length; coordinate += 2) {
       positions[coordinate] *= aspect;
     }
     const edges = Uint32Array.of(1, 0, 2, 1, 2, 3, 3, 4, 3, 6, 4, 1, 5, 3, 8, 7);
-    return {scores, mask, counts, indices, positions, edges, index: createPointIndex(positions), row: -1};
+    return {
+      scores,
+      mask,
+      counts,
+      indices,
+      positions,
+      edges,
+      index: createPointIndex(positions),
+      row: -1
+    };
   },
   build(builder, inputs, values) {
     const rowCount = inputs.scores.length;
@@ -94,13 +135,16 @@ export default defineOperationRun({
       const componentId = peek(outputs.componentIds)?.[row];
       const size = peek(outputs.componentSizes)?.[row];
       const complete = peek(outputs.complete)?.[0];
-      const readout = componentId === undefined || size === undefined || complete === undefined
-        ? 'Reading component…'
-        : componentId === MISSING
-          ? `Row ${row} · ${inputs.mask[row] ? 'excluded' : 'masked'}`
-          : `${complete ? 'ID' : 'Provisional ID'} ${componentId} · ${size} splats`;
+      const readout =
+        componentId === undefined || size === undefined || complete === undefined
+          ? 'Reading component…'
+          : componentId === MISSING
+            ? `Row ${row} · ${inputs.mask[row] ? 'excluded' : 'masked'}`
+            : `${complete ? 'ID' : 'Provisional ID'} ${componentId} · ${size} splats`;
       return {
-        glyphs: [{shape: 'crosshair', at: [inputs.positions[row * 2], inputs.positions[row * 2 + 1]]}],
+        glyphs: [
+          {shape: 'crosshair', at: [inputs.positions[row * 2], inputs.positions[row * 2 + 1]]}
+        ],
         readout
       };
     }

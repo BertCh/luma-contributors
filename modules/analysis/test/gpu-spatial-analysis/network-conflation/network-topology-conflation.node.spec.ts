@@ -81,13 +81,24 @@ it('validates every topology shape and status port at construction with named li
     [topologyProps({maximumIterations: 0.5}), /topology.maximumIterations.*integer/],
     [topologyProps({sourceEdges: undefined!}), /topology.sourceEdges.*uint32x3 view with 4 rows/],
     [
-      topologyProps({sourceEdges: view('wrong-format', 'uint32', 4) as unknown as GraphDataView<'uint32x3'>}),
+      topologyProps({
+        sourceEdges: view('wrong-format', 'uint32', 4) as unknown as GraphDataView<'uint32x3'>
+      }),
       /topology.sourceEdges.*packed.*uint32x3/
     ],
-    [topologyProps({targetEdges: view('short-topology', 'uint32x3', 2)}), /topology.targetEdges.*3 rows/],
+    [
+      topologyProps({targetEdges: view('short-topology', 'uint32x3', 2)}),
+      /topology.targetEdges.*3 rows/
+    ],
     [pathProps({edgeCount: view('edge-count', 'uint32', 4)}), /output.paths.edgeCount.*3 rows/],
-    [pathProps({pathState: view('path-state-missing-row', 'uint32', 2)}), /output.paths.pathState.*3 rows/],
-    [pathProps({sourceEdgeRows: view('short-rows', 'uint32', 5)}), /output.paths.sourceEdgeRows.*6 rows/],
+    [
+      pathProps({pathState: view('path-state-missing-row', 'uint32', 2)}),
+      /output.paths.pathState.*3 rows/
+    ],
+    [
+      pathProps({sourceEdgeRows: view('short-rows', 'uint32', 5)}),
+      /output.paths.sourceEdgeRows.*6 rows/
+    ],
     [
       pathProps({sourceEdgeDirections: view('short-directions', 'uint32', 5)}),
       /output.paths.sourceEdgeDirections.*6 rows/
@@ -101,7 +112,9 @@ it('validates every topology shape and status port at construction with named li
       /output.paths.status.converged.*1 rows/
     ],
     [
-      pathProps({status: Object.assign({}, paths.status, {approximation: view('extra-status', 'uint32', 1)})}),
+      pathProps({
+        status: Object.assign({}, paths.status, {approximation: view('extra-status', 'uint32', 1)})
+      }),
       /output.paths.status.approximation.*no writer/
     ],
     [pathProps({edgeCount: output.matchedSourceRows}), /output.paths.edgeCount.*overlap/]
@@ -122,21 +135,31 @@ it('validates every topology shape and status port at construction with named li
 it('refuses path outputs aliasing inputs and status buffers read during final publication', () => {
   const {graph, props, view} = setup(3, 3);
   const {output, sourceAttribute} = props;
-  expect(() => new GPULinearNetworkConflation({
-    ...props,
-    output: {...output, paths: {...output.paths, edgeCount: sourceAttribute}}
-  })).toThrow(/road-correspondence.*output.paths.edgeCount.*sourceAttribute/);
+  expect(
+    () =>
+      new GPULinearNetworkConflation({
+        ...props,
+        output: {...output, paths: {...output.paths, edgeCount: sourceAttribute}}
+      })
+  ).toThrow(/road-correspondence.*output.paths.edgeCount.*sourceAttribute/);
   const storage = view('shared-complete-buffer', 'uint32', 128).buffer;
   const complete = graph.createDataView(storage, {format: 'uint32', length: 1, byteOffset: 0});
-  const pathsComplete = graph.createDataView(storage, {format: 'uint32', length: 1, byteOffset: 256});
-  expect(() => new GPULinearNetworkConflation({
-    ...props,
-    output: {
-      ...output,
-      status: {...output.status, complete},
-      paths: {...output.paths, status: {...output.paths.status, complete: pathsComplete}}
-    }
-  })).toThrow(/road-correspondence.*output.status.complete.*output.paths.status.complete/);
+  const pathsComplete = graph.createDataView(storage, {
+    format: 'uint32',
+    length: 1,
+    byteOffset: 256
+  });
+  expect(
+    () =>
+      new GPULinearNetworkConflation({
+        ...props,
+        output: {
+          ...output,
+          status: {...output.status, complete},
+          paths: {...output.paths, status: {...output.paths.status, complete: pathsComplete}}
+        }
+      })
+  ).toThrow(/road-correspondence.*output.status.complete.*output.paths.status.complete/);
 });
 
 it('captures the budget and nested topology maps and keeps the legacy scoring shader', () => {
@@ -159,12 +182,19 @@ it('captures the budget and nested topology maps and keeps the legacy scoring sh
   expect(solve?.source).toContain('const MAXIMUM_PATH_EDGES: u32 = 2u');
   expect(solve?.source).toContain('iteration < MAXIMUM_ITERATIONS');
   expect(solve?.source).toContain('compatiblePaths');
-  expect(pipelines.find(pipeline => pipeline.id.endsWith('-publish-path-status'))?.source)
-    .toContain('iterationLimitReached[iterationLimitReachedOffset]');
-  expect(getWGSLKernelNodeRecord(graph, 'road-correspondence-solve-paths')?.bindings
-    .find(binding => binding.name === 'sourceEdges')?.view).toBe(sourceEdges);
-  expect(getWGSLKernelNodeRecord(graph, 'road-correspondence-publish-path-status')?.bindings
-    .find(binding => binding.name === 'complete')?.view).toBe(complete);
+  expect(
+    pipelines.find(pipeline => pipeline.id.endsWith('-publish-path-status'))?.source
+  ).toContain('iterationLimitReached[iterationLimitReachedOffset]');
+  expect(
+    getWGSLKernelNodeRecord(graph, 'road-correspondence-solve-paths')?.bindings.find(
+      binding => binding.name === 'sourceEdges'
+    )?.view
+  ).toBe(sourceEdges);
+  expect(
+    getWGSLKernelNodeRecord(graph, 'road-correspondence-publish-path-status')?.bindings.find(
+      binding => binding.name === 'complete'
+    )?.view
+  ).toBe(complete);
 
   const legacy = setup();
   const legacyNodes = new GPULinearNetworkConflation({
@@ -178,27 +208,31 @@ it('captures the budget and nested topology maps and keeps the legacy scoring sh
   expect(score(pipelines)).toBe(score(recordComputePipelines(legacyNodes)));
 });
 
-it.each([FORK, PARALLEL, SPLIT, OVERLAPPING, COVERAGE_SCALE])(
-  'checks the hand-derived corridor lengths and direction signs against the planar oracle',
-  scene => {
-    const parameterWords = getGPULinearNetworkConflationParameterValues(scene.parameters);
-    for (const [targetRow, line] of scene.target.entries()) {
-      for (const [sourceRow, sourceLine] of scene.source.entries()) {
-        const expected = scene.corridors[targetRow].find(corridor => corridor.row === sourceRow);
-        const result = conflateOnCPU(packNetwork([sourceLine]), packNetwork([line]), parameterWords);
-        expect(result.features[0].matchedLength).toBeCloseTo(expected?.coverage ?? 0, 12);
-        if (expected) {
-          expect(result.pairs.length).toBeGreaterThan(0);
-          expect(result.pairs.every(pair => (pair.directionAgreement < 0) === expected.reverse)).toBe(true);
-        }
+it.each([
+  FORK,
+  PARALLEL,
+  SPLIT,
+  OVERLAPPING,
+  COVERAGE_SCALE
+])('checks the hand-derived corridor lengths and direction signs against the planar oracle', scene => {
+  const parameterWords = getGPULinearNetworkConflationParameterValues(scene.parameters);
+  for (const [targetRow, line] of scene.target.entries()) {
+    for (const [sourceRow, sourceLine] of scene.source.entries()) {
+      const expected = scene.corridors[targetRow].find(corridor => corridor.row === sourceRow);
+      const result = conflateOnCPU(packNetwork([sourceLine]), packNetwork([line]), parameterWords);
+      expect(result.features[0].matchedLength).toBeCloseTo(expected?.coverage ?? 0, 12);
+      if (expected) {
+        expect(result.pairs.length).toBeGreaterThan(0);
+        expect(result.pairs.every(pair => pair.directionAgreement < 0 === expected.reverse)).toBe(
+          true
+        );
       }
     }
   }
-);
+});
 
 it('finds the weaker fork trunk, distinct parallel roads, and ordered split edges by exhaustive matching', () => {
-  const rows = (scene: typeof FORK) =>
-    matchRoadsExhaustively(scene, 2).map(path => path.rows);
+  const rows = (scene: typeof FORK) => matchRoadsExhaustively(scene, 2).map(path => path.rows);
   expect(rows(FORK)).toEqual([[1], [2], [3]]);
   expect(rows(PARALLEL)).toEqual([[0], [1]]);
   expect(rows(SPLIT)).toEqual([[1, 0]]);
@@ -210,21 +244,28 @@ it('finds the weaker fork trunk, distinct parallel roads, and ordered split edge
 });
 
 it('separates signed bend evidence and rejects retrograde pieces when ranking paths', () => {
-  const ordinary = (scene: typeof FORK) => conflateOnCPU(
-    packNetwork(scene.source),
-    packNetwork(scene.target),
-    getGPULinearNetworkConflationParameterValues(scene.parameters)
-  );
+  const ordinary = (scene: typeof FORK) =>
+    conflateOnCPU(
+      packNetwork(scene.source),
+      packNetwork(scene.target),
+      getGPULinearNetworkConflationParameterValues(scene.parameters)
+    );
   const bend = ordinary(MIXED_ORIENTATIONS);
   expect(bend.features[0]).toMatchObject({sourceRow: 0, matchedLength: 21});
-  expect(bend.pairs.some(pair => pair.sourceSegmentRow < 4 && pair.directionAgreement < 0)).toBe(true);
+  expect(bend.pairs.some(pair => pair.sourceSegmentRow < 4 && pair.directionAgreement < 0)).toBe(
+    true
+  );
   expect(matchRoadsExhaustively(MIXED_ORIENTATIONS, 2)[0]).toMatchObject({
-    rows: [0], directions: [0], coverage: 21
+    rows: [0],
+    directions: [0],
+    coverage: 21
   });
   for (const scene of [REVERSED_PIECES, REVERSED_PROJECTIONS]) {
     expect(ordinary(scene).features[0]).toMatchObject({sourceRow: 0, matchedLength: 8});
     expect(matchRoadsExhaustively(scene, 2)[0]).toMatchObject({
-      rows: [1], directions: [0], coverage: 7
+      rows: [1],
+      directions: [0],
+      coverage: 7
     });
   }
 });
@@ -236,11 +277,19 @@ it('requires distinct source edges to close the target loop', () => {
     packNetwork(scene.target),
     getGPULinearNetworkConflationParameterValues(scene.parameters)
   );
-  expect(corridor.pairs.filter(pair => pair.sourceSegmentRow === 0)
-    .map(pair => [pair.overlapLength, pair.directionAgreement])).toEqual([[10, 1], [10, -1]]);
+  expect(
+    corridor.pairs
+      .filter(pair => pair.sourceSegmentRow === 0)
+      .map(pair => [pair.overlapLength, pair.directionAgreement])
+  ).toEqual([
+    [10, 1],
+    [10, -1]
+  ]);
   expect(corridor.pairs.some(pair => pair.sourceSegmentRow === 2)).toBe(true);
   expect(matchRoadsExhaustively(scene, 4)[0]).toMatchObject({rows: [], directions: []});
   expect(matchRoadsExhaustively(LOOP_WITH_CYCLE, 4)[0]).toMatchObject({
-    rows: [0, 1, 2, 3], directions: [0, 1, 0, 0], coverage: 24
+    rows: [0, 1, 2, 3],
+    directions: [0, 1, 0, 0],
+    coverage: 24
   });
 });

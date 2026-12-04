@@ -54,7 +54,8 @@ import type {
 const MAXIMUM_PAGES_AND_COLUMNS = 32;
 const MAXIMUM_ROWS_OR_SLOTS = 1_048_576;
 const MAXIMUM_BATCH_BYTES = 64 * 1024 * 1024;
-// Allows page decoding, four nested offset/flag scans and page-local scan hierarchies.
+// Allows page decoding and page-local scans, four nested offset/flag scans, and fewer than
+// two interval kernels per coordinate page on average (one pair per overlap).
 const COMMAND_NODES_PER_PAGE_OR_COLUMN = 192;
 const FIXED_COMMAND_NODES = 48;
 
@@ -100,7 +101,9 @@ export function createGeoParquetPointGeometryView<Parameters>(
  *
  * All props are compile-time, including the page upload and footer metadata. The graph publishes
  * positions rounded to float32 in source XY axis order. Downstream contributors select a spatial
- * context compatible with the recorded CRS and edge model.
+ * context compatible with the recorded CRS and edge model. Native required XY children can have
+ * independent page boundaries within the row group. Direct native callers must verify the original
+ * schema and report indexed leaves as described by the pageBatch and nativeOffsetIndex props.
  */
 export class GPUGeoParquetTable implements GPUCommandNodeProducer {
   readonly id: string;
@@ -110,6 +113,7 @@ export class GPUGeoParquetTable implements GPUCommandNodeProducer {
   private readonly rowCount: number;
   private readonly pageBatch: GPUGeoParquetTableProps['pageBatch'];
   private readonly inputBuffer: Buffer;
+  private readonly nativeOffsetIndex: NonNullable<GPUGeoParquetTableProps['nativeOffsetIndex']>;
   private readonly columnLayout: ColumnLayout;
   private readonly scalarColumns: readonly {
     columnIndex: number;
@@ -126,6 +130,7 @@ export class GPUGeoParquetTable implements GPUCommandNodeProducer {
       'geo',
       'geometryColumn',
       'rowCount',
+      'nativeOffsetIndex',
       'output'
     ]);
     this.id = captured.id ?? 'GPUGeoParquetTable';
@@ -147,6 +152,15 @@ export class GPUGeoParquetTable implements GPUCommandNodeProducer {
     );
     const pages = getValidatedGeoParquetPages(id, pageBatch);
     this.columnLayout = getColumnLayout(id, this.metadata, pageBatch, pages, this.rowCount);
+    const nativeOffsetIndex = captured.nativeOffsetIndex;
+    const xIndexed = nativeOffsetIndex === undefined ? false : nativeOffsetIndex?.x;
+    const yIndexed = nativeOffsetIndex === undefined ? false : nativeOffsetIndex?.y;
+    validateRequirement(
+      id,
+      typeof xIndexed === 'boolean' && typeof yIndexed === 'boolean',
+      'nativeOffsetIndex.x and nativeOffsetIndex.y must both be boolean when supplied'
+    );
+    this.nativeOffsetIndex = {x: xIndexed, y: yIndexed};
 
     this.output = snapshotOutput(id, captured.output);
     validateGeoParquetGeometryKind(id, this.metadata, this.output.geometry.kind);
@@ -249,8 +263,14 @@ export class GPUGeoParquetTable implements GPUCommandNodeProducer {
           addGeoParquetNativeNodes(
             graph,
             id,
-            selectFixedPages(columnLayout.xColumn),
-            selectFixedPages(columnLayout.yColumn),
+            {
+              pages: selectFixedPages(columnLayout.xColumn),
+              hasOffsetIndex: this.nativeOffsetIndex.x
+            },
+            {
+              pages: selectFixedPages(columnLayout.yColumn),
+              hasOffsetIndex: this.nativeOffsetIndex.y
+            },
             columnLayout.encoding,
             columnLayout.rootDefinition,
             rowCount,
@@ -284,13 +304,22 @@ export class GPUGeoParquetTable implements GPUCommandNodeProducer {
   }
 }
 
-function validateGeoParquetPageBatchSize(id: string, pageBatch: GPUGeoParquetTableProps['pageBatch']) {
+function validateGeoParquetPageBatchSize(
+  id: string,
+  pageBatch: GPUGeoParquetTableProps['pageBatch']
+) {
   validateRequirement(
     id,
     pageBatch?.shape === 'gpu-parquet-page-batch-plan',
     'pageBatch must be produced by planGPUParquetEncodedPageBatch'
   );
-  validateCapacity(id, 'pageBatch.pages.length', pageBatch.pages.length, 0, MAXIMUM_PAGES_AND_COLUMNS);
+  validateCapacity(
+    id,
+    'pageBatch.pages.length',
+    pageBatch.pages.length,
+    0,
+    MAXIMUM_PAGES_AND_COLUMNS
+  );
   validateCapacity(
     id,
     'pageBatch.source.columns.length',
@@ -369,7 +398,13 @@ export function prepareGeoParquetTableInput(
     0,
     MAXIMUM_PAGES_AND_COLUMNS
   );
-  preflightGeoParquetPlanning(id, batch, MAXIMUM_ROWS_OR_SLOTS, MAXIMUM_BATCH_BYTES, remainingFrameBytes);
+  preflightGeoParquetPlanning(
+    id,
+    batch,
+    MAXIMUM_ROWS_OR_SLOTS,
+    MAXIMUM_BATCH_BYTES,
+    remainingFrameBytes
+  );
   const pageBatch = planGPUParquetEncodedPageBatch(batch);
   validateGeoParquetPageBatchSize(id, pageBatch);
   const pages = getValidatedGeoParquetPages(id, pageBatch);
@@ -536,18 +571,12 @@ function getColumnLayout(
   );
   const xPlans = getCheckedColumnPages(id, xEntry.index, plan, pages);
   const yPlans = getCheckedColumnPages(id, yEntry.index, plan, pages);
+  const slotCount = xEntry.column.valueCount;
   validateRequirement(
     id,
-    xPlans.length === yPlans.length &&
-      xPlans.every(
-        (page, index) =>
-          page.valueCount === yPlans[index].valueCount &&
-          page.physicalValueCount === yPlans[index].physicalValueCount &&
-          page.pageType === yPlans[index].pageType
-      ),
-    'pageBatch native x and y pages must have matching page types, slot counts and physical value counts'
+    yEntry.column.valueCount === slotCount,
+    'pageBatch native x and y column slot counts must match within the row group'
   );
-  const slotCount = xEntry.column.valueCount;
   validateCapacity(id, 'geometryColumn native slot count', slotCount, 0, MAXIMUM_ROWS_OR_SLOTS);
   validateRequirement(
     id,
@@ -564,13 +593,41 @@ function getColumnLayout(
       'pageBatch native coordinate pages must expose packed DOUBLE words with PLAIN or BYTE_STREAM_SPLIT encoding'
     );
   }
+  const physicalCount = xPlans.reduce((sum, page) => sum + page.physicalValueCount, 0);
+  validateRequirement(
+    id,
+    yPlans.reduce((sum, page) => sum + page.physicalValueCount, 0) === physicalCount,
+    'pageBatch native x and y physical value counts must match within the row group'
+  );
+  // At a shared end slot the required siblings have consumed the same logical prefix.
+  // This preserves framing refusal for aligned pages with differing physical counts.
+  const xPhysicalByEndSlot = new Map<number, number>();
+  let xEndSlot = 0;
+  let xPhysicalPrefix = 0;
+  for (const page of xPlans) {
+    xEndSlot += page.valueCount;
+    xPhysicalPrefix += page.physicalValueCount;
+    xPhysicalByEndSlot.set(xEndSlot, xPhysicalPrefix);
+  }
+  let yEndSlot = 0;
+  let yPhysicalPrefix = 0;
+  for (const page of yPlans) {
+    yEndSlot += page.valueCount;
+    yPhysicalPrefix += page.physicalValueCount;
+    const xCount = xPhysicalByEndSlot.get(yEndSlot);
+    validateRequirement(
+      id,
+      xCount === undefined || xCount === yPhysicalPrefix,
+      `pageBatch native x and y cumulative physical value counts must match at shared slot boundary ${yEndSlot}`
+    );
+  }
   return {
     encoding: metadata.encoding,
     xColumn: xEntry.index,
     yColumn: yEntry.index,
     rootDefinition,
     slotCount,
-    physicalCount: xPlans.reduce((sum, page) => sum + page.physicalValueCount, 0)
+    physicalCount
   };
 }
 
@@ -721,13 +778,7 @@ function validateOutput(
       false
     );
   } else {
-    check(
-      'geometry.positions',
-      geometry.positions,
-      'float32x2',
-      outputLengths.positions,
-      false
-    );
+    check('geometry.positions', geometry.positions, 'float32x2', outputLengths.positions, false);
   }
   check('geometry.featureOffsets', geometry.featureOffsets, 'uint32', rowCount + 1);
   check('sourceFeatureRows', output.sourceFeatureRows, 'uint32', rowCount);
@@ -741,7 +792,13 @@ function validateOutput(
     check(`attributes.${name}.complete`, attribute.complete, 'uint32', 1);
   }
   if (geometry.kind === 'polygons') {
-    check('geometry.polygonOffsets', geometry.polygonOffsets, 'uint32', outputLengths.polygonOffsets, false);
+    check(
+      'geometry.polygonOffsets',
+      geometry.polygonOffsets,
+      'uint32',
+      outputLengths.polygonOffsets,
+      false
+    );
     check('geometry.ringOffsets', geometry.ringOffsets, 'uint32', outputLengths.ringOffsets, false);
   }
   for (const [name, view] of Object.entries(status)) check(`status.${name}`, view, 'uint32', 1);

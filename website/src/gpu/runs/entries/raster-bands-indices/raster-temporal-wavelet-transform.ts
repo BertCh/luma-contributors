@@ -27,7 +27,12 @@ function allocateResult(builder: RunBuilder, id: string, length: number) {
 }
 
 // Reorder frame-major words into a strip and cast them for the raster layer.
-function addFilmstrip(builder: RunBuilder, id: string, words: RunBuffer<'sint32'>, columns: number) {
+function addFilmstrip(
+  builder: RunBuilder,
+  id: string,
+  words: RunBuffer<'sint32'>,
+  columns: number
+) {
   const strip = builder.allocate(id, 'float32', columns * HEIGHT);
   builder.graph.add({
     getCommandNodes: graph => [
@@ -69,7 +74,9 @@ export default defineOperationRun({
       const column = index % WIDTH;
       const row = Math.floor((index % FRAME_STRIDE) / WIDTH);
       const distance = Math.hypot(column - 3 - frame * 2.5, (row - 4) * 1.4);
-      return Math.round(58 * Math.exp(-(distance * distance) / 10) - 26 + 9 * Math.cos(row + frame));
+      return Math.round(
+        58 * Math.exp(-(distance * distance) / 10) - 26 + 9 * Math.cos(row + frame)
+      );
     });
     return {grid, samples};
   },
@@ -151,7 +158,11 @@ export default defineOperationRun({
   },
   draw: ({outputs}) => {
     const raster = {
-      layer: 'raster', columns: outputs.columns, rows: HEIGHT, ramp: 'diverging', range: [-64, 64]
+      layer: 'raster',
+      columns: outputs.columns,
+      rows: HEIGHT,
+      ramp: 'diverging',
+      range: [-64, 64]
     } as const;
     return [
       {...raster, values: outputs.sourceStrip, panel: SOURCE_PANEL, context: true},

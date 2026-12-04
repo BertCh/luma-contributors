@@ -62,7 +62,7 @@ const rebuild: RemoteRecipeModule = async ({
   if (display) {
     const values = new Uint16Array(grid.width * grid.height);
     for await (const tile of readSentinelTiles(manifest, scene, grid, signal)) {
-      const asset = getSentinelAsset(tile.item, SENTINEL_BANDS[bandName]);
+      const asset = tile.getAsset(SENTINEL_BANDS[bandName]);
       const source = await readSentinelWindow(
         asset,
         tile.grid,

@@ -26,6 +26,7 @@ import {
   getStorageBindingElementLimit,
   validateCapacity,
   validateMaximumCount,
+  validateRequirement,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {createWGSLKernelNode, createFillNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
@@ -100,9 +101,10 @@ export type GPUNetworkReachabilityProps = {
    * Directed network. `offsets` has `nodeCount + 1` rows as in `GPUGraphTraversal.offsets`;
    * `neighbors` indices `>= nodeCount` are ignored; negative or NaN `weights` are impassable.
    * A `GPUNetworkTraversalAdapter` also provides this topology. Add the adapter before this
-   * traversal when converting dense adjacency or filling a unit-weight column.
+   * traversal when converting dense adjacency or filling a unit-weight column. A supplied
+   * status must contain a whole-topology certificate and requires output.status.inputIncomplete.
    */
-  topology: GPUNetworkTopology;
+  topology: GPUNetworkTopology & {status?: {complete: GraphDataView<'uint32'>}};
   /** Start node indices. Capacity is the length; out-of-range indices are ignored. */
   startNodes: GraphDataView<'uint32'>;
   /** Optional initial cost per start row. Defaults to 0. */
@@ -193,6 +195,12 @@ export type GPUNetworkReachabilityOutput = {
   unresolvedCount?: GraphDataView<'uint32'>;
   /** Optional GPU-written status words. */
   status?: {
+    /**
+     * One when the supplied topology certificate is zero, otherwise zero. Inspect this flag
+     * before interpreting costs, bands or paths. Convergence only describes the search of the
+     * supplied CSR. Required when topology.status is supplied.
+     */
+    inputIncomplete?: GraphDataView<'uint32'>;
     /**
      * Optional one-row flag: 1 when relaxation reached a fixpoint and, when `predecessors` is given,
      * the tie-level phase finished; 0 when a round limit stopped either.
@@ -365,7 +373,19 @@ export class GPUNetworkReachability implements GPUCommandNodeProducer {
     const {nodeCount: networkNodeCount} = validateGPUNetworkTopology(id, props.topology, {
       weights: true
     });
+    const topologyStatus = props.topology.status;
+    validateRequirement(
+      id,
+      !topologyStatus || Boolean(topologyStatus.complete),
+      'topology.status.complete is required when topology.status is supplied'
+    );
+    validateRequirement(
+      id,
+      !topologyStatus || Boolean(output.status?.inputIncomplete),
+      'output.status.inputIncomplete is required when topology.status.complete is supplied'
+    );
     for (const [name, view] of [
+      ['topology.status.complete', topologyStatus?.complete],
       ['startNodes', props.startNodes],
       ['activeIterations', props.activeIterations],
       ['output.predecessors', output.predecessors],
@@ -376,6 +396,7 @@ export class GPUNetworkReachability implements GPUCommandNodeProducer {
       ['output.unresolvedCount', output.unresolvedCount],
       ['output.status.iterationCount', output.status?.iterationCount],
       ['output.status.iterationLimitReached', output.status?.iterationLimitReached],
+      ['output.status.inputIncomplete', output.status?.inputIncomplete],
       ['output.status.relaxationCount', output.status?.relaxationCount],
       ['output.status.reachedEdgeCount', output.status?.reachedEdgeCount]
     ] as const) {
@@ -419,13 +440,15 @@ export class GPUNetworkReachability implements GPUCommandNodeProducer {
       validateCapacity(id, 'startCount', props.startCount, 0, props.startNodes.length);
     }
     for (const [name, view] of [
+      ['topology.status.complete', topologyStatus?.complete],
       ['startCount', typeof props.startCount === 'object' ? props.startCount : undefined],
       ['activeIterations', props.activeIterations],
       ['costLimit', props.costLimit],
       ['output.status.converged', output.status?.converged],
       ['output.unresolvedCount', output.unresolvedCount],
       ['output.status.iterationCount', output.status?.iterationCount],
-      ['output.status.iterationLimitReached', output.status?.iterationLimitReached]
+      ['output.status.iterationLimitReached', output.status?.iterationLimitReached],
+      ['output.status.inputIncomplete', output.status?.inputIncomplete]
     ] as const) {
       if (view && view.length !== 1) {
         throw new Error(`${id} ${name} must contain exactly one row`);
@@ -488,6 +511,7 @@ export class GPUNetworkReachability implements GPUCommandNodeProducer {
     }
     validateNetworkOutputsDisjointFromInputs(id, getNetworkOutputViews(output), [
       ...getGPUNetworkTopologyViews(props.topology),
+      topologyStatus?.complete,
       props.startNodes,
       props.startCosts,
       typeof props.startCount === 'object' ? props.startCount : undefined,
@@ -510,6 +534,8 @@ export class GPUNetworkReachability implements GPUCommandNodeProducer {
     const {id, props, maximumIterations, localIterations} = this;
     const {output} = props;
     const {offsets, neighbors, weights} = props.topology;
+    const inputComplete = props.topology.status?.complete;
+    const inputIncomplete = output.status?.inputIncomplete;
     validateNetworkViewBindings(id, graph, getViews(props));
     const nodeCount = output.costs.length;
     validateMaximumCount(
@@ -791,6 +817,31 @@ export class GPUNetworkReachability implements GPUCommandNodeProducer {
         );
       }
     }
+    if (inputIncomplete) {
+      nodes.push(
+        createWGSLKernelNode<Parameters>(graph, {
+          id: `${id}-input-incomplete`,
+          operation: OPERATION,
+          invocationCount: 1,
+          bindings: [
+            ...(inputComplete
+              ? [
+                  {
+                    name: 'inputComplete',
+                    view: inputComplete,
+                    type: 'u32' as const,
+                    access: 'read' as const
+                  }
+                ]
+              : []),
+            {name: 'inputIncomplete', view: inputIncomplete, type: 'u32', access: 'read_write'}
+          ],
+          body: inputComplete
+            ? 'inputIncomplete[inputIncompleteOffset] = u32(inputComplete[inputCompleteOffset] == 0u);'
+            : 'inputIncomplete[inputIncompleteOffset] = 0u;'
+        })
+      );
+    }
     return nodes;
   }
 }
@@ -800,6 +851,7 @@ function getViews(props: GPUNetworkReachabilityProps): (GraphDataView | undefine
   const {output} = props;
   return [
     ...getGPUNetworkTopologyViews(props.topology),
+    props.topology.status?.complete,
     props.startNodes,
     props.startCosts,
     typeof props.startCount === 'object' ? props.startCount : undefined,
@@ -824,6 +876,7 @@ function getNetworkOutputViews(
     output.unresolvedCount,
     output.status?.iterationCount,
     output.status?.iterationLimitReached,
+    output.status?.inputIncomplete,
     output.status?.relaxationCount,
     output.status?.reachedEdgeCount
   ];

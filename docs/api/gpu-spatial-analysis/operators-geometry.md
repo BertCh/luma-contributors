@@ -1763,6 +1763,244 @@ heat geodesics, the published luma.gl 10.0.0 PCG requires a host scalar toleranc
 either solver parameter rebuilds the graph. Positions, indices and vectors can all change
 between submissions on the same graph.
 
+### `GPUMeshMeasures`
+
+Import `GPUMeshMeasures` from `@luma-contributors/analysis/gpu-spatial-analysis` and add
+`graph.add(new GPUMeshMeasures({mesh, output}))` after the mesh producer. The contributor reads
+the GPU-reported live position and triangle prefixes. Use the producer's Cartesian storage
+frame with one linear scale across all three axes. Recognized XYZ and compass labels must be
+right-handed in storage order. For custom labels the caller must supply right-handed order.
+Bounds use stored coordinates and exclude vertices unreferenced by usable faces. The frame
+origin is metadata. Area and volume use squared and cubed storage units, respectively.
+
+#### `GPUMeshMeasures` parameters
+
+| Field | Type | Description |
+|---|---|---|
+| `id` (optional) | `string` | Graph contributor ID. Default `mesh-measures`. |
+| `mesh` | `GPUIndexedMeshPort` | Packed `float32x3` positions, `uint32x3` triangles, frame and six required one-row `uint32` status views. Supply all three smoothing status views together when present. Normals and source rows are unused. |
+| `output` | `GPUMeshMeasuresOutput` | Caller-owned, one-row packed destinations with disjoint aligned binding ranges. Use buffers separate from all mesh views, including companions, and one graph import handle per writable buffer. |
+
+| Destination | Format | Meaning |
+|---|---|---|
+| `area` | `float32` | Area of usable faces. Zero for an empty usable prefix. |
+| `minimum`, `maximum` | `float32x3` | Referenced bounds in storage-axis order. Each component is NaN when no face is usable. |
+| `signedVolume` | `float32` | Algebraic volume in the supplied winding. NaN when `validity = 0`. |
+| `boundaryEdgeCount`, `nonManifoldEdgeCount`, `inconsistentWindingEdgeCount` | `uint32` | Counts of distinct indexed edges with one incident face, more than two, or exactly two with the same direction, respectively. |
+| `validity` | `uint32` | One when signed volume meets the input, topology and numerical conditions below. |
+| `status.complete`, `status.inputIncomplete`, `status.invalidCount` | `uint32` | Completeness of area, bounds and incidence, upstream loss flag, and number of excluded faces. |
+| `status.converged`, `status.iterationLimitReached`, `status.unresolvedCount` (optional) | `uint32` | Component-labeling diagnostics and count of withheld face-volume terms. Both iteration flags are zero when labeling is skipped. |
+
+The mesh has capacity for at most 8,388,608 positions and 1,048,576 triangles, subject to the
+device's packed storage and scratch limits. The status-capture kernel can use eight storage
+bindings when smoothing status is supplied. Work scales with the supplied capacities. Live
+counts are clamped to capacity. Missing producer completeness, overflow, mismatched required
+counts or a smoothing budget exit sets `status.inputIncomplete`. Faces with bad indices,
+repeated corners, nonfinite coordinates, coordinate magnitude above `2 ** 30`, or a degenerate
+or unsupported normal are excluded. The largest absolute normal component must be at least
+`2 ** -120`. Area and edge counts are zero with no usable faces. Complete open and empty inputs
+can give `status.complete = 1` while volume is unavailable. Every output is rewritten on replay.
+
+#### How it computes
+
+Face normals use filtered projected determinants and share mesh sampling's exact fallback on the
+original coordinates for cancellation-prone projections. The fallback rounds the determinant
+toward zero to float32. Exactly collinear faces contribute no area or edges. Faces whose exact
+fallback is unsupported are included in `status.invalidCount`. The same stored normal is used for
+area and volume. Two stable luma.gl sorts group canonical pairs of vertex indices. Coincident
+positions with different indices remain distinct. Weld a triangle soup before measuring shared edges.
+
+`validity = 1` requires complete input, at least one usable face, two oppositely directed incidents
+per edge, component convergence within 32 GPU-gated rounds and usable signed terms. The volume
+sum anchors each component at its lowest-indexed vertex. A face term is withheld if a nonzero
+factor is subnormal, if any nonzero displacement-normal product has a sum of factor exponents
+below `-123`, or if the nonzero computed determinant has an exponent below `-123`. This
+conservative screen keeps terms away from subnormal float32 after division by six. Any withheld
+term clears volume validity. Wide components and opposing large terms can lose precision in float32.
+
+Inward shells contribute negatively and separate components can cancel. Self-intersections,
+duplicate sheets, non-manifold vertices, nesting and physical solid volume require separate
+checks. A consistently inward shell may have a valid negative volume and still needs reorientation
+for the outward-positive mesh signed-distance classifier. Mesh differential assembly accepts open
+surfaces and either winding under its own contract.
+
+The synthetic comparison fixtures use referenced bounds, indexed edge multiplicities and the
+projected-flux volume integral used by trimesh's mass-properties convention. The expected
+tetrahedron volumes are `+4` and `-4` for the two windings, including the outward case with padded
+capacity. The open sheet has four boundary edges. Three faces sharing one edge have six boundary
+edges and one non-manifold edge. Trimesh's `is_volume` requires positive volume. This contributor's
+validity flag also accepts an interpretable negative volume and publishes NaN on open surfaces.
+
+{/* lens:GPUMeshMeasures */}
+
+### `GPUMeshSampling`
+
+Add `new GPUMeshSampling({mesh, parameters, sampleCount, output})` to a
+`GPUCommandGraph`. Pass the complete `GPUIndexedMeshPort` with packed `float32x3` vertices,
+packed `uint32x3` triangles, the frame of the stored positions and the producer's live status
+views. The stored XYZ axes must be Cartesian and use one linear scale. The contributor exposes
+the captured mesh frame as `frame`. Construction fixes the frame, view identities and layouts,
+and `sampleCount`. Pack the seed, scenario and starting sample ID into a caller-owned `uint32`
+`GPUParameterBuffer`. Positions, triangles, live mesh status and the three parameter words can
+change on replay.
+
+The sampler measures the live triangles in stored 3D coordinates with a scaled cross-product
+norm. Ambiguous projected determinants use the shared exact orientation arithmetic. Published
+GPU reductions and a split-word scan build an inclusive fixed-point area CDF in original
+triangle order. The counter stream uses the absolute sample ID as its cell, with step and draw
+both zero. One word selects a face by area. The high 24 bits of each of the next two words
+place a point in a unit square, which is folded into the unit triangle to produce barycentric
+weights. Every draw is with replacement. On the same device,
+keep the live mesh, its order, seed and scenario fixed to reproduce each sample across packed
+output slices. Set `sampleIdOffset` to the first absolute ID of each slice. Use separate seeds or
+scenarios for independent uses of the counter stream.
+
+| Output | Format | Meaning |
+| --- | --- | --- |
+| `positions` | `float32x3` | Sample positions in the captured mesh frame. Edge-relative interpolation preserves constant axes. |
+| `ids` | `uint32` | Absolute sample IDs. |
+| `sourceTriangleRows` | `uint32` | Rows in the supplied triangle view. |
+| `barycentricCoordinates` | `float32x3` | Three weights in source triangle index order. |
+| `validity` | `uint32` | One in the live prefix and zero throughout spare capacity. |
+| Each `status` field | `uint32` | One caller-owned row. |
+
+Every sample column has the capacity of `output.ids`. After `status.count`, float lanes are
+NaN and both ID columns contain `0xffffffff`. Use `positions` and `validity` as the positions
+and mask of `GPUPointCloudRasterize` in a compatible frame. For `GPUPointCloudFeatures`,
+build the neighborhood index and queries over the live position prefix.
+
+| Status | Meaning |
+| --- | --- |
+| `requiredCount` | Requested draws when positive-weight support exists and the ID range is valid. Otherwise zero. |
+| `count` | The required count clamped to output capacity. |
+| `overflow` | One when output capacity drops requested rows. |
+| `inputIncomplete` | Upstream loss, inconsistent live extents, a smoothing budget exit (`iterationLimitReached`) or a reserved sample-ID range. Surface nets with default disabled smoothing remain eligible for certification. |
+| `invalidCount` | Live triangles rejected for indices outside the live vertex prefix or nonfinite or out-of-range coordinates. |
+| `unresolvedCount` | Live triangles skipped because of subnormal coordinates or an ambiguous determinant outside the exact helper's normal float32 output range or 200-bit exponent span. |
+| `complete` | One when the input is certified, no live faces are rejected or unresolved, the ID range is valid and capacity suffices. This includes a well-formed zero-area or empty mesh. |
+| `approximation` | One when any sample was emitted. |
+
+Finite collinear faces contribute zero weight. Positive area below the normal range can produce
+an unresolved face. Relative area quantization and the finite 32-bit area draw can make
+extremely small intervals unreachable. Usable faces can still yield samples after upstream
+loss, provided the ID range is valid. A zero-vertex-capacity mesh is valid with zero live faces.
+
+Vertex capacity, triangle capacity, output capacity and requested count each have a maximum of
+8,388,608. Referenced coordinates must be finite with absolute value at most `2 ** 60`.
+Seed and scenario are uint32 words. The largest sample ID is `0xfffffffe`. The packer refuses a
+reserved first ID, and the GPU suppresses a request whose range would reach `0xffffffff`.
+Views and CDF scratch must fit the device's storage limits. Output views may share a backing
+buffer when their logical ranges are disjoint. Views written in the same pass also need separate
+aligned bindings. Only used, nonempty mesh and output columns are bound. Execution does no
+readback.
+
+{/* lens:GPUMeshSampling */}
+
+{/* parameters: GPUMeshSampling generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUMeshSampling` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUMeshSampling`.
+
+- Packer: `getGPUMeshSamplingParameterValues(seed, scenario?, sampleIdOffset?)`, writes `GPU_MESH_SAMPLING_PARAMETER_LENGTH` (3) `uint32` values.
+  - `seed` (`number`)
+  - `scenario` (`unknown`)
+  - `sampleIdOffset` (`unknown`)
+
+{/* /parameters */}
+
+### `GPUMeshSimplification`
+
+For mesh field or containment queries, import the mesh views into the consumer
+graph and use `getGPUIndexedMeshSignedDistanceInputs` or
+`getGPUIndexedMeshWindingNumberInputs` with the simplifier's latest status.
+
+Add `GPUMeshSimplification` to a command graph with `graph.add`. It takes an oriented
+`GPUIndexedMeshPort` with packed `float32x3` positions, `uint32x3` triangle indices and six live
+geometry status words. The three axes must use the same Cartesian linear scale. An explicit
+`spatialContext` must resolve to the same frame. A producer such as `GPUVolumeIsosurface` can
+supply the input via `getGPUVolumeIsosurfaceMesh`. Use `GPUMeshSimplificationOperation` in named
+graphs and declare the frame, capacities and value names. The named form also accepts all three
+smoothing status names together.
+
+The mesh admits up to 131,072 position rows, 262,144 triangle rows and 32 incident faces per vertex.
+Position components must be zero or normal float32 values within ±2²⁰. The device must fit the
+packed views and scratch bindings and support eight storage buffers per shader stage.
+Each output geometry capacity covers its corresponding input capacity within the same limits.
+Supply one source row per output geometry slot and one remap row per input position slot. All
+views belong to the command graph. Writable logical ranges must be distinct and their aligned
+ranges must be disjoint within each dispatch. Borrowed inputs, including optional normals and
+provenance, require backing buffers separate from all writable views.
+
+The round sums incident face-plane quadrics in input face order. Each edge scores its rounded
+midpoint and both endpoints. A mixed boundary/interior edge is pinned to its boundary endpoint,
+and an interior chord between boundary vertices is refused. Candidates must satisfy the link
+intersection check and preserve the orientation of surviving faces. The normalized normal dot
+product must exceed 0.05. Input and moved faces require a scaled cross-product norm of at least
+0.0001 and a largest absolute edge component of at least 2⁻³⁰. A winding-preserving cyclic order
+starting at the lexicographically first position makes the conditioning rule independent of the
+submitted starting corner.
+
+An edge wins only if it ranks first across the union of both closed vertex stars. For an edge,
+ties prefer lower displacement, then midpoint, first endpoint and second endpoint. Across edges,
+the source face row and cyclic edge corner break equal scores. The selected stars are disjoint.
+The survivor uses the lower original vertex row. Compaction preserves source order, and provenance
+refers to the immediate input. Isolated vertices are kept. For nearly equal quadric costs,
+float32 backend arithmetic can affect the rank.
+
+The packed `maximumError` is a per-submission limit in stored units in [0, 2²⁴]. The packer rounds
+downward. An edge's displacement bound is the larger endpoint movement, rounded conservatively
+outward. The mapping of a triangle moves each point by a convex combination of the vertex
+displacements. A removed face maps to an edge in a surviving triangle and each new triangle is
+the image of a surviving input triangle. The reported maximum bounds both directed surface
+deviations for this round. At ordinary scales the endpoint norm is inflated by 1.00001. A unit
+midpoint movement is refused at a limit of 1 and admitted at 1.00002 when otherwise legal. The
+limit applies even to zero quadric cost. Global self-intersection checks, attribute simplification
+and multi-round scheduling are outside this operation's scope. Later rounds can encounter a
+vertex that exceeds the input incidence cap.
+
+| Output | Format | Rows or meaning |
+| --- | --- | --- |
+| `positions`, `triangles` | `float32x3`, `uint32x3` | Compact mesh prefixes at the published counts |
+| `vertexSourceRows`, `triangleSourceRows` | `uint32` | Representative input vertex and surviving input triangle, respectively |
+| `remap` | `uint32` | Old vertex to compact output vertex, with `0xffffffff` for inactive or withheld rows |
+| `maximumDisplacement` | `float32` | One conservative bound in stored units, zero when unchanged and NaN when withheld |
+| `status` | one `uint32` per field | Counts, completion and diagnostics below |
+
+`vertexCount` and `count` give the live prefixes. `requiredVertexCount` and `requiredCount` match
+them and `overflow` is zero because destinations cover the input capacities. `complete` certifies a
+finished round with valid vertex links. A valid round can finish unchanged. `errorLimitReached`
+reports that at least one edge had legal placements and the bound blocked all of them.
+`collapseCount` counts applied edges and `approximation` is one if any edge collapsed.
+
+An invalid vertex link clears `complete` and blocks affected candidate neighborhoods. Independent
+legal collapses may still publish compact geometry, remap and displacement. `invalidCount`
+counts positions, triangles or links in the first failing validation phase. A bad position or
+triangle, invalid parameter, incidence overflow (`candidateOverflow`) or refused upstream
+certificate, live counts or smoothing budget (`inputIncomplete`) withholds all rows, clears the
+live counts, writes an all-missing remap and publishes NaN displacement. Geometry and provenance
+tails remain untouched.
+
+The contributor exposes `mesh` with the input axes and units and the compact geometry and source
+views. Regenerate normals from the emitted topology when needed. For a static consumer, read a
+coherent status snapshot for the same submission and pass it to `mesh.getLiveViews(graph, statusValues)`
+to obtain exact-length views and the accompanying status. Check `complete` before handing the
+prefixes to a consumer that requires a certified result. Parameter values can be rewritten
+between submissions of the same compiled graph.
+
+{/* lens:GPUMeshSimplification */}
+
+{/* parameters: GPUMeshSimplification generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUMeshSimplification` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUMeshSimplification`.
+
+- Packer: `getGPUMeshSimplificationParameterValues(maximumError)`, writes `GPU_MESH_SIMPLIFICATION_PARAMETER_LENGTH` (1) `float32` values.
+  - `maximumError` (`number`)
+
+{/* /parameters */}
+
 ### `GPULabelPoint`
 
 featureCount is at most 67,108,863 and gridSize at most 65,535; the output and squared grid address
@@ -2219,6 +2457,21 @@ For a variable count on the same graph, pass the producer’s `status.count` vie
 `@luma-contributors/analysis/gpu-spatial-analysis`.
 
 ```ts
+import {
+  GPURasterMaskPolygons,
+  type GPURasterMaskPolygonsProps
+} from '@luma-contributors/analysis/raster-analysis';
+import {
+  GPUPredictionReconciliation,
+  addGPUPredictionReconciliationPolygonInput,
+  type GPUPredictionReconciliationProps
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+declare const polygonizerProps: GPURasterMaskPolygonsProps;
+declare const reconciliationProps: Omit<
+  GPUPredictionReconciliationProps, 'prediction' | 'predictionCount' | 'predictionStatus'
+>;
+
 graph.add(new GPURasterMaskPolygons(polygonizerProps));
 const polygons = polygonizerProps.output;
 const predictionInput = addGPUPredictionReconciliationPolygonInput(
@@ -2332,6 +2585,115 @@ Parameter-buffer settings packed by `getGPUPredictionReconciliationRasterParamet
 
 {/* /parameters */}
 
+
+### `GPUObjectAgreement`
+
+Use `GPUObjectAgreement` from `@luma-contributors/analysis/gpu-spatial-analysis` to score
+one class from certified one-to-one matches. Add `GPUPredictionReconciliation` and the scorer
+to the same graph. Pass the producer's `output` as `reconciliation`. The scorer borrows
+`prediction.matchRows`, `prediction.metrics`, `prediction.validity`, `summary.counts` and
+`status.complete`. It scores the live prediction rows using their validity words and reads
+IoU from the third word of each prediction metric row. The global summary holds the counts
+of matched, missing and extra objects before scoring.
+
+Upload `getGPUObjectAgreementParameterValues({intersectionOverUnionThreshold})` to
+`parameters`, a packed one-row float32 view. A pair qualifies when its stored IoU is strictly
+greater than the threshold in [0, 1]. Use 0.5 for the standard strictly-greater-than-half
+criterion. Standard panoptic quality requires the supplied same-class matches to retain
+all eligible pairs. Reconciliation uses its own mutual-best score and candidate settings.
+Each supplied pair rejected at the scoring threshold adds one false positive and one false
+negative. PQ divides the sum of accepted IoUs by `TP + (FP + FN) / 2`.
+
+| Output view | Packed layout |
+| --- | --- |
+| `counts` | One uint32x3 row in (TP, FP, FN) order |
+| `metrics` | One float32x2 row in (summed accepted IoU, PQ) order |
+| `status.complete` | One uint32 row, with 1 for a certified score and 0 for withheld results |
+
+The scorer allows up to 16,384 objects per side, emits up to eleven command nodes and
+uses float32 for the IoU reduction. Capacity and packed view layouts are fixed at
+construction. The contents of the views, including the threshold, can change on replay.
+At zero prediction capacity, the empty prediction views must belong to the graph and
+can start at the end of their buffers. The publisher reads the summary and threshold
+without binding the empty views. Supply caller-owned output buffers separate from the inputs
+and keep the aligned output binding ranges disjoint.
+
+A certified empty class has zero counts, zero summed IoU and NaN PQ. When either side
+contains objects and no pair qualifies, PQ is zero. An upstream certificate other than
+1, an invalid threshold, out-of-range summary counts or a mismatch between the summary's
+match count and the number of readable matches with finite IoU in [0, 1] clears
+`complete`, zeroes the counts and writes NaN to both metric words.
+
+{/* lens:GPUObjectAgreement */}
+
+{/* parameters: GPUObjectAgreement generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUObjectAgreement` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUObjectAgreement`.
+
+- Packer: `getGPUObjectAgreementParameterValues({
+  intersectionOverUnionThreshold
+})`, writes `GPU_OBJECT_AGREEMENT_PARAMETER_LENGTH` (1) `float32` values.
+
+Parameter-buffer settings packed by `getGPUObjectAgreementParameterValues({
+  intersectionOverUnionThreshold
+})`:
+
+| Field | Type | Description |
+|---|---|---|
+| `intersectionOverUnionThreshold` | `number` | A supplied match qualifies when its stored IoU is strictly greater than this threshold. |
+
+{/* /parameters */}
+
+### `GPUBinaryExtentAgreement`
+
+Use `GPUBinaryExtentAgreement` from `@luma-contributors/analysis/gpu-spatial-analysis`
+to compute critical success index (CSI) and frequency bias for one event class.
+Pass `GPUClassificationAgreement`'s two-class output as `agreement`. The scorer reads a
+packed `confusionMatrix` of four float32 cells and the one-row uint32 `status.complete`.
+Use `getGPUBinaryExtentAgreementParameterValues({positiveClassIndex})` to write the
+event class's zero-based index in the producer's `classOrder` to `uint32Parameters`, one
+packed uint32 row. Update the word to switch the event class on replay.
+
+The matrix has reference rows and prediction columns. The event diagonal is a hit,
+the off-diagonal in its row is a miss, and the off-diagonal in its column is a false
+alarm. CSI is `hits / (hits + misses + false alarms)`. Frequency bias is
+`(hits + false alarms) / (hits + misses)`.
+
+Supply a caller-owned float32x2 `output.metrics` row in (CSI, frequency bias) order and
+a uint32 `output.status.complete` row. All four cells must be finite and in
+[0, 2⁵⁶], including both endpoints. This covers the classification producer's supported
+weighted sample mass and keeps the float32 sums finite. A certified table with zero
+union has NaN CSI. Zero observed event mass or a bias outside the float32 range yields
+NaN bias. An upstream certificate other than 1, an index above 1 or an invalid cell
+clears the output certificate and writes two NaNs.
+
+Layouts are fixed at construction. The class index, cells and upstream certificate
+are per-frame views. The scorer uses one work item and no scratch. Supply output
+buffers separate from the inputs and keep the aligned output binding ranges disjoint.
+
+{/* lens:GPUBinaryExtentAgreement */}
+
+{/* parameters: GPUBinaryExtentAgreement generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUBinaryExtentAgreement` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUBinaryExtentAgreement`.
+
+- Packer: `getGPUBinaryExtentAgreementParameterValues({
+  positiveClassIndex
+})`, writes `GPU_BINARY_EXTENT_AGREEMENT_PARAMETER_LENGTH` (1) `uint32` values.
+
+Parameter-buffer settings packed by `getGPUBinaryExtentAgreementParameterValues({
+  positiveClassIndex
+})`:
+
+| Field | Type | Description |
+|---|---|---|
+| `positiveClassIndex` | `number` | The index (0 or 1) of the event class in agreement's classOrder. |
+
+{/* /parameters */}
 
 ### `GPUMapGeneralization`
 
@@ -3548,6 +3910,68 @@ errors are outside the interval. Usable rows with zero point and vertex uncertai
 point interval. The scalar `status.approximation` flags a nonempty polygon batch. Each
 submission writes the active rows and preserves destination capacity beyond them.
 
+#### Signed polygon area and delta-method variance
+
+Set `output.areaVariance` alongside `output.drawCounts` on the single-operand polygon route with
+`predicate.vertexUncertainty`. Supply a `GPUProbabilisticGeometryAreaVarianceOutput` with packed
+`float32` views `signedArea` and `variance` and a packed `uint32` view `validity`, each with at least
+one row per aligned pair. Supply exactly one packed `uint32` row in each of
+`output.areaVariance.status.approximation` and `output.areaVariance.status.unresolvedCount`.
+Choose the port at construction. Updated vertices, hierarchy offsets and uncertainty values take
+effect on the next submission. For local projected frames, use `local-lambert-equal-area` with
+this port and `local-azimuthal-equidistant` for the route with the port omitted.
+
+The signed shoelace sum closes each ring implicitly and evaluates area at the mean vertices.
+Counterclockwise rings contribute positive area, and clockwise rings contribute negative area.
+Use opposite winding for holes that should subtract. Overlapping rings and component polygons
+contribute algebraically. The kernel accumulates exact products of the stored float32 coordinates
+across rings and polygons before converting the final signed area to float32. `signedArea` uses
+squared native coordinate units, and `variance` uses native coordinate units to the fourth power.
+
+For vertex `i`, the gradient uses the preceding and following vertices in the same ring.
+It is `gᵢ = ((y_next − y_prev) / 2, (x_prev − x_next) / 2)`. With independent axis errors,
+the kernel sums `(gᵢₓ σᵢₓ)² + (gᵢᵧ σᵢᵧ)²` over vertices in float32. With a covariance factor
+`L`, the variance is `‖Lᵀg‖²`. Each varying column sums exact signed products across all rings
+and polygons. The projection is rounded to float32 before squaring, with subnormal projections
+contributing zero. Identical loadings at every vertex represent a rigid translation and contribute
+exactly zero. The computation uses the supplied factor directly.
+
+Area validity is independent of point error and containment diagnostics. A valid empty polygon
+span publishes zero area, zero variance and validity one. Malformed hierarchy offsets or a failed
+producer completeness check withhold the whole area batch. A component polygon without rings, a
+ring with fewer than three vertices, an invalid vertex or uncertainty value, or a per-pair limit
+violation withholds its area row. Publication requires finite float32 area and variance. A nonzero
+signed area with magnitude below `2^-126` before rounding also withholds the row. Each withheld
+row writes two NaNs and validity zero. `approximation` is one for a submission with any pairs, and
+`unresolvedCount` counts the withheld area rows. Both status words are zero for an empty batch.
+The area pass writes only active output rows and uses the existing seeded containment route and
+draw-count rules.
+
+The existing polygon, draw and numeric input limits apply. Each pair can contain up to 8 polygons,
+16 rings and 256 vertices. The vertex-error factor has 1–16 columns. The area pass uses two
+transient float32 values per pair plus the valid-row reduction scratch. The area kernel for
+nonempty vertex buffers uses 32 lanes per workgroup and seven storage bindings, with up to
+3,904 bytes of workgroup memory at 16 factor columns. Device limits still apply.
+
+The delta method reports first-order variance for a fixed ring topology. Higher-order variance,
+shifts in expected area, topology-change probabilities and geodesic area are outside its scope.
+
+#### Resident-capacity polygon inputs
+
+The `GPUProbabilisticGeometryPolygon.storage` default is `'compact'`, which requires the terminal
+offsets to cover the supplied child allocations exactly. Use `'resident-capacity'` for
+fixed-capacity producer views. The terminal pair offset gives the live polygon count, its polygon
+offset gives the live ring count, and that ring offset gives the live vertex count. Each reachable
+offset prefix starts at zero, is nondecreasing and stays within the allocation. The reachable
+prefixes determine the geometry. If the operand supplies `status.complete`, use a packed one-row
+`uint32` view. The operand is usable only when that word is one.
+
+For block polygons from `GPUSpatialCrossValidation`, pass `geometry.featureOffsets` as
+`geometryOffsets` and use the producer's other polygon views and `status.complete` directly.
+Align point rows with feature slots and size the uncertainty views to the allocated vertex count.
+Live counts can change between submissions. Resident capacity reserves one point, polygon and ring
+slot per draw for classification. The copied polygon and ring row limits include those slots.
+
 {/* parameters: GPUProbabilisticGeometry generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
 #### `GPUProbabilisticGeometry` parameters
@@ -3562,6 +3986,13 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUProbabilisti
 
 
 ## `GPUMeshSignedDistanceField`
+
+For a welded or simplified mesh, spread
+`getGPUIndexedMeshSignedDistanceInputs(graph, mesh, status, frame)` into the
+contributor props. Import the resident mesh views into the consumer graph and
+pass the resulting mesh port with the field's frame. The helper checks compatible
+Cartesian frames, refuses lossy producer status and borrows the live vertex and
+triangle prefixes from a fresh producer status snapshot.
 
 `GPUMeshSignedDistanceField` from `@luma-contributors/analysis/gpu-spatial-analysis` samples Euclidean
 distance to indexed triangles on a dense Cartesian grid. Add it with
@@ -3601,13 +4032,13 @@ diagnostic is NaN on a detected surface or winding failure. Invalid placement or
 processed triangle invalidates the affected magnitudes. Empty geometry publishes NaN distances,
 zero winding on valid samples and zero signed validity.
 
-The five `uint32` status views each have one row. `iterationCount` counts processed tiles,
-`converged` records traversal of all triangles, and `iterationLimitReached` indicates an
-unprocessed suffix. A short budget withholds all signed samples and retains available
-prefix magnitudes and winding. In exact arithmetic, a prefix magnitude is an upper bound on
-the full-mesh distance. `unresolvedCount` counts missing signed samples, excluding valid
-placements on an empty mesh. `complete` is 1 when every signed sample is usable or the grid is
-valid and the mesh is empty.
+The five `uint32` status views each have one row. `iterationCount` counts winding tiles.
+`converged` requires full winding traversal and no indexed distance query that exhausted its
+node budget. `iterationLimitReached` reports exhaustion of either budget. A short tile budget
+withholds all signed samples and retains available prefix magnitudes and winding. In exact
+arithmetic, a prefix magnitude is an upper bound on the full-mesh distance. `unresolvedCount`
+counts missing signed samples, excluding valid placements on an empty mesh. `complete` is 1
+when every signed sample is usable or the grid is valid and the mesh is empty.
 
 The limits are 8,192 samples per axis, 65,536 samples total, 1,048,576 positions and 16,384
 triangles. Coordinates are bounded by 2⁴⁰ per component. The `maximumIterations` budget
@@ -3623,6 +4054,43 @@ and 3,072 bytes of workgroup storage before reserving scratch IDs.
 Bind `grid.parameters`, `positions` and `triangles` by graph value name. The logical form lowers to
 `GPUMeshSignedDistanceField` with the same settings and publishes four grid-sized planes and
 five scalar status outputs. Give each output its own graph value.
+
+### Indexed mesh distance
+
+Set `distanceSearch: {}` at construction on `GPUMeshSignedDistanceField` or
+`GPUMeshSignedDistanceFieldOperation` to index the unsigned distance search. Omitting the option
+selects exhaustive triangle distance. The options type is `GPUMeshSignedDistanceFieldSearchOptions`.
+Each encoding builds triangle bounding boxes and refits a complete binary `GPUBVH` over the prefix
+selected by the top-level `maximumIterations` tile budget. Winding visits that prefix separately.
+
+The distance traversal visits the child with the smaller lower bound first. A nonempty subtree is
+pruned only when its downward-rounded box bound strictly exceeds an upward-rounded upper bound
+from a tested triangle's vertex or the zero bound from a certified surface hit. Equal bounds remain
+eligible. Surviving triangles use the same selected distance and exact surface predicates as the
+exhaustive route, including for degenerate segments and points. Leaves follow input triangle order.
+Spatial grouping can improve pruning. Overlapping boxes and loose vertex bounds can require a full
+walk. The device must also accommodate the BVH scratch views and refit dispatch.
+
+`distanceSearch.maximumIterations` is a construction-time integer in `[0, 32767]`. It counts nodes
+popped per sample, including pruned nodes, and defaults to a full tree budget. A sample that
+exhausts this budget keeps its best available unsigned magnitude and publishes NaN signed distance
+with `validity = 0`. A zero node budget with a nonempty triangle prefix yields no distance. Samples
+whose distance walk finishes can still publish signed results if winding covers the full mesh and
+the sign resolves or the sample is a certified surface point.
+
+### Numerical compatibility and cancellation recovery
+
+The default `robustNumerics: false` preserves the original exhaustive triangle, segment and
+winding-band formulas. Indexed search uses those formulas on the triangles it visits. In this mode,
+face-side cancellation can produce a triangle distance below its geometric box bound, so pruning
+can change the result.
+
+Set `robustNumerics: true` at construction on either form to certify near-edge projected membership
+using exact signs on the original packed coordinates and to recover cancellation-prone segment
+residuals using the original-coordinate cross product. For packed `windingTolerance` values of 0.25
+or greater, the lower side of the inclusive ambiguity band compares winding directly with the exact
+float32 endpoint `0.5 - windingTolerance`. Both choices use the same winding accumulator and
+diagnostic output. The numerical option applies with either distance route.
 
 {/* parameters: GPUMeshSignedDistanceField generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
@@ -3712,3 +4180,288 @@ Parameter-buffer settings packed by `getGPULineSimplificationParameterValues`:
 | `tolerance` | `number` | Finite, non-negative Douglas–Peucker distance in the units of the packed planar positions. Zero preserves the original live rings subject to output capacity. |
 
 {/* /parameters */}
+
+## `GPUFootprintRegularization`
+
+Add the regularizer after `GPURasterMaskPolygonSimplification` in the same graph. Use the
+simplifier's whole output as `input`. Pass separate writable views for positions, per-polygon
+change words and scalar status. Coordinates and distances use one planar frame. Each polygon
+has one explicitly closed shell followed by its explicitly closed holes. Live offsets start at
+zero, increase strictly within the live prefix and end at its ring or vertex count. The regularizer
+borrows the ring and polygon offsets, class values, source rows, optional source IDs and
+optional source area attribute by identity. The source area attribute is carried through
+independently of the geometric area checks.
+
+```ts
+import {
+  addGPUPredictionReconciliationPolygonInput,
+  GPUFootprintRegularization,
+  type GPUFootprintRegularizationProps
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+declare const simplifiedPolygons: GPUFootprintRegularizationProps['input'];
+declare const parameters: GPUFootprintRegularizationProps['parameters'];
+declare const output: GPUFootprintRegularizationProps['output'];
+
+const regularizer = new GPUFootprintRegularization({
+  input: simplifiedPolygons,
+  parameters,
+  output
+});
+graph.add(regularizer);
+const prediction = addGPUPredictionReconciliationPolygonInput(
+  graph,
+  'regularized-prediction',
+  regularizer.polygons.status.count,
+  regularizer.polygons
+);
+```
+
+For the live reconciliation handoff, size the simplifier and regularizer for at most 16,384
+polygon slots. The adapter checks `polygonOffsets.length - 1` during graph construction. The
+regularizer alone accepts up to 1,310,720 position rows and 262,144 ring and polygon rows, with
+one terminal entry per offset view. It requires seven storage bindings per shader stage and
+declares at most 12 command nodes. Device storage-binding and allocation limits apply.
+Shapes, view identities and spatial context are set at construction. The live prefix, coordinates,
+upstream status and tolerances can change on each submission.
+
+The length-weighted fourth moment of the shell's edge directions sets a common orthogonal
+frame for the shell and holes. The operation fits lines through the weighted midpoints of
+consecutive edges on each axis and intersects those lines to form corners. It scales each
+ring around its candidate vertex mean to recover the original signed area. It checks the
+rounded float32 result against directed edge angle, vertex displacement, unchanged winding,
+per-ring and net footprint area, and simple boundaries with strictly contained, disjoint
+holes. The angle check uses a conservative sine bound. The area check includes float32
+error bounds for the ring fan sums and their combination. Small tolerances can leave too
+little room for the rounding bound and select the original.
+
+The operation keeps the original coordinate words for the entire footprint when a check
+fails, including self-intersections, collapsed holes and excessive vertex movement. It
+also keeps footprints that already share an orthogonal frame within float32 comparison
+precision, those with an ambiguous dominant orientation, and those with more than 64
+stored vertices including holes and closure rows. Fitting requires nonzero coordinate
+magnitudes in [2⁻³², 2³⁰] and rounded edge directions within approximately 0.001 radians
+of their fitted axis. A zero tolerance or invalid packed settings selects the original.
+Each building is fitted independently. Shared walls between buildings can move independently.
+
+The position view has the same capacity as the input. Position and `regularized` writes
+cover only the live prefix. A `regularized` word is one when the footprint's coordinate
+words changed. Writable buffers must be separate from all supplied input buffers, including
+the simplifier's required counts and approximation word.
+
+Each writable status field occupies one `uint32` row. `complete` certifies a usable live
+layout with upstream `complete = 1`, `overflow = 0` and zero `inputIncomplete` when supplied.
+A simplifier fallback carrying that final certificate remains eligible for fitting.
+Candidate overflow and iteration diagnostics describe the simplification attempt. An incomplete
+upstream result with usable ranges passes its live prefix through and sets `inputIncomplete`.
+Malformed live counts or offsets withhold the entire prefix and publish zero live counts.
+The resident `polygons.status` port aliases `requiredCount`, `requiredRingCount` and
+`requiredVertexCount` to the corresponding published counts. This stage performs no capacity
+truncation and writes zero `overflow`. `approximation` reports whether any footprint changed.
+
+{/* lens:GPUFootprintRegularization */}
+
+{/* parameters: GPUFootprintRegularization generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUFootprintRegularization` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUFootprintRegularization`.
+
+- Packer: `getGPUFootprintRegularizationParameterValues({
+  angleTolerance,
+  maximumDisplacement,
+  areaTolerance = 0.001
+})`, writes `GPU_FOOTPRINT_REGULARIZATION_PARAMETER_LENGTH` (3) `float32` values.
+
+Parameter-buffer settings packed by `getGPUFootprintRegularizationParameterValues({
+  angleTolerance,
+  maximumDisplacement,
+  areaTolerance = 0.001
+})`:
+
+| Field | Type | Description |
+|---|---|---|
+| `angleTolerance` | `number` | Maximum change in a directed edge's angle in radians, in [0, pi/4]. |
+| `maximumDisplacement` | `number` | Maximum vertex movement in planar coordinate units, in [0, 2^31]. |
+| `areaTolerance` (optional) | `number` | Relative area change in [0, 1] for every ring and the filled footprint. Defaults to 0.001. |
+
+{/* /parameters */}
+
+## GPUPointCloudSection
+
+Import `GPUPointCloudSection` from `@luma-contributors/analysis/gpu-spatial-analysis` and add it to a caller-owned command graph with `graph.add(producer)`.
+Supply packed `float32x3` point positions and the packed `float32x2` vertices of one
+polyline in the same local planar frame. The optional aligned `uint32` mask admits nonzero
+rows. Write `[halfWidth]` with `getGPUPointCloudSectionParameterValues` into a caller-owned
+float32 `GPUParameterBuffer` and pass its graph view as `parameters`. Input contents can
+change on replay. View identities and lengths, mask presence, output and candidate capacities,
+and spatial context are fixed at construction.
+
+Each point is tested in XY against the nearest finite segment. For a segment from A to B,
+the foot is `A + t × (B − A)`, where `t = clamp(dot(P − A, B − A) / dot(B − A, B − A), 0, 1)`.
+The slab admits distances up to and including `halfWidth`, with round end caps and rounded
+outer bends. Chainage adds `t` times the leg length to the cumulative length at A. Equal
+distances prefer the earliest segment. Close candidates use exact squared-distance fractions
+from the original XY coordinates to resolve their order.
+
+A repeated vertex forms a zero-length segment with its start as the foot and zero signed
+offset. For a nonzero leg, offset magnitude is the horizontal distance to the clamped foot.
+The directed segment determines its sign from the original XY coordinates. Left is positive,
+right is negative, and collinear extensions have zero signed offset. Chainage and offset use
+native Euclidean units and are rounded to float32. Elevation is copied from Z in its original
+units and datum.
+
+Allocate the four output columns at the same capacity, with separate one-row `uint32` views
+for `output.validity` and each status field. Use distinct destination buffers disjoint from the inputs. The live
+prefix `[0, status.count)` is in ascending input row order, with zero-based source rows in
+`output.ids`. `requiredCount` is the number of rows found before output truncation.
+`overflow` flags output truncation. With `candidateOverflow = 1`, `requiredCount` is only a
+lower bound and a returned row may have a second-best foot. Increase `candidateCapacity` for
+candidate loss and the output column capacity for output truncation. `complete = 1` certifies
+a valid frame with no candidate or output loss. An unusable alignment or half-width sets
+`output.validity = 0` and produces an empty section. Masked rows, nonfinite XYZ and point XY outside
+the supported range are excluded.
+
+Limits are 0–1,048,576 points and output rows, 2–4096 alignment vertices, and 1–8,388,608
+bounding-box candidates. XY must be within ±2^40 and `halfWidth` must be in [0, 2^62].
+A nonzero alignment leg needs at least one component step of at least 2^-63 for a normal
+squared leg length in the chainage prefix. Use a local origin and a scale where meaningful
+lengths resolve in float32. Device storage-binding and allocation limits also apply.
+
+The bent-alignment fixture uses hand-derived PDAL crop rows and a host projection. It treats
+the section's inclusive circular boundary separately because the PDAL circle predicate is
+strict. Independent PDAL capture and computation lens coverage are pending.
+
+{/* lens:GPUPointCloudSection */}
+
+{/* parameters: GPUPointCloudSection generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUPointCloudSection` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUPointCloudSection`.
+
+- Packer: `getGPUPointCloudSectionParameterValues(settings)`, writes `GPU_POINT_CLOUD_SECTION_PARAMETER_LENGTH` (1) `float32` values.
+
+Parameter-buffer settings packed by `getGPUPointCloudSectionParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `halfWidth` | `number` | Inclusive horizontal distance from the finite alignment, in native position units. |
+
+{/* /parameters */}
+
+## `GPUTileFeatureMerge`
+
+{/* lens:GPUTileFeatureMerge */}
+
+Use `TileFeatureMergePlan` to normalize decoded Polygon and MultiPolygon features and their
+declared tile cores into one planar frame. The plan removes tile-buffer geometry by clipping to
+the normalized cores and groups retained fragments by stable provider, layer and feature ID.
+`GPUTileFeatureMerge` dissolves one group with the planar overlay's even-odd fill rule. The caller
+selects and loads the tiles, handles missing tile responses, and supplies valid XY polygon rings
+and compatible core bounds.
+
+### Decoded tiles and identity
+
+Pass a decoded feature array or GeoJSON table as `tiles[].data`. For loader-local output from
+`MVTSource` or `PMTilesSource`, supply the full MVT options bag
+`{mvt: {shape: 'geojson-table', coordinates: 'local', layerProperty: 'layerName'}}` in
+`core.loadOptions`. Use `coordinates: 'planar'` on the plan tile, its actual local core bounds,
+and an axis-aligned scale and translation into the common planar frame. A negative scale can
+convert downward tile Y. For decoded longitude/latitude, use `coordinates: 'wgs84'` and degree
+core bounds at most 360 degrees wide, with latitudes strictly between −90 and 90 degrees.
+Longitudes must be consistently unwrapped across the batch. Supply each tile's correct
+`tileIndex` when overriding the loader options for a WGS84 decode. The plan projects to Web
+Mercator metres before planar clipping. The optional transform maps projected features and
+cores to the common frame, for example relative to a nearby origin. Declare that normalized
+frame in `spatialContext`.
+
+Scope a provider key to one comparable dataset and revision. The layer property defaults to
+`layerName`. Set a tile's `featureIdIsStable: true` only if its provider guarantees top-level ID
+stability across tiles in the layer. Alternatively, select a guaranteed stable property with
+`featureIdProperty` on the plan. That property takes precedence over the top-level ID. Supported
+IDs are nonblank strings and safe integers. Pass exact decimal strings for uint64 IDs beyond
+JavaScript's safe integer range. Missing layers or IDs and untrusted top-level IDs give each
+admitted fragment its own group with null identity. The group records the original feature row
+within each tile, including admitted coincident duplicates. Non-area features and features
+without a retained clipped shell are omitted.
+
+### Construction and materialization
+
+Supply the plan, a zero-based `groupIndex`, the overlay's intersection and noded-segment
+`capacity`, and caller-owned `output` views. The output contains packed float32 XY polygon
+geometry, selected boundary segments and scalar overlay status. The polygon offset views
+share one ring capacity and each status view is exactly one uint32 row. Optional
+`featureSources` reports representative overlay boundary ownership. Use the plan and
+materialized `features` sidecar for group-wide lineage.
+
+```ts
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  GPUTileFeatureMerge,
+  materializeTileFeatureMerge,
+  type GPUTileFeatureMergeProps,
+  type MaterializeTileFeatureMergeOptions
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+import {
+  prepareGeoArrowGeometryPort,
+  TileFeatureMergePlan,
+  type TileFeatureMergePlanProps
+} from '@luma-contributors/analysis/geospatial-analysis';
+
+declare const graph: GPUCommandGraph;
+declare const tiles: TileFeatureMergePlanProps['tiles'];
+declare const spatialContext: TileFeatureMergePlanProps['spatialContext'];
+declare const allocateOverlayOutput: (
+  groupIndex: number
+) => Pick<GPUTileFeatureMergeProps, 'capacity' | 'output'>;
+declare const submit: (graph: GPUCommandGraph) => Promise<void>;
+declare const resolveBuffer: MaterializeTileFeatureMergeOptions['resolveBuffer'];
+
+const plan = new TileFeatureMergePlan({tiles, spatialContext, vertexTolerance: 1 / 16});
+const merges = plan.groups.map((_, groupIndex) => {
+  const merge = new GPUTileFeatureMerge(graph, {
+    plan, groupIndex, ...allocateOverlayOutput(groupIndex)
+  });
+  graph.add(merge);
+  return merge;
+});
+await submit(graph);
+const merged = await materializeTileFeatureMerge(plan, {merges, resolveBuffer});
+if (merged.status.complete === 1) {
+  const sourceIds = Uint32Array.from(merged.features, feature => feature.groupIndex);
+  const reference = prepareGeoArrowGeometryPort(merged.table, {sourceIds});
+  // Use merged.spatialContext for the reference and keep merged.features for lineage.
+}
+```
+
+Pass one submitted producer per planned group. Resolve every output destination to its
+actual physical buffer for that submission, and keep all output ranges disjoint and live
+through the read. The caller retires compiled graphs before destroying merge instances
+and output buffers. The producer owns its immutable input uploads.
+
+Raw overlay counts are polygon counts within each group. Explicit materialization assembles
+all parts and holes into one native GeoArrow MultiPolygon row per nonempty group with complete
+overlay geometry, in first-admitted identity order. The row-aligned `features` sidecar includes
+the group index, identity and source rows. `status.count` counts emitted rows. Either overlay
+overflow flag withholds the group's geometry while retaining its flags. The plan remains
+available for lineage on withheld groups. `status.unresolvedCount` includes each admitted
+unkeyed fragment, even if its group collapses on the snap grid or is withheld.
+
+### Limits and completeness
+
+- One plan accepts up to 4,096 tiles, 16,384 decoded features, 262,144 decoded ring positions
+  and 262,144 positions after clipping. Each group inherits the overlay's noding, device and
+  caller-owned destination limits. Its command-node estimate counts face-labelling and
+  ring-assembly pointer jumps and reserves 8,192 nodes for other overlay stages. Schedule many
+  groups in bounded graph batches.
+- `vertexTolerance` is a power-of-two snap cell between 2⁻¹⁰⁰ and 2⁷⁰ in normalized units.
+  Clipped normalized coordinates must be within 2²¹ cells of zero on each axis. Buffered
+  normalized coordinates and core bounds must be within 2²⁴ cells of zero.
+- Clipped coordinates round half-up in binary64 before float32 upload. The grid can move
+  vertices or collapse narrow features. Overlay snap rounding can reroute an oblique edge
+  through an off-segment hot pixel, including an uncut ring with on-grid vertices. The plan
+  flags snap movement or any unverified oblique edge as `approximation`.
+- `status.complete` is zero when `overflow`, `candidateOverflow`, `approximation` or
+  `unresolvedCount` is nonzero. A complete result covers the supplied cores under the declared
+  grid policy. Exact oblique seam reconstruction and general identity inference remain open.

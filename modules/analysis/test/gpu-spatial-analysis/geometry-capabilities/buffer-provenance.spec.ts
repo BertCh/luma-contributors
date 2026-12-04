@@ -7,7 +7,10 @@ import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {GPUCommandGraph, type GraphBufferHandle} from '@luma.gl/graph/gpu-core';
 import {expect, it, vi} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
-import {createWGSLKernelNode, getWGSLKernelBinding} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  createWGSLKernelNode,
+  getWGSLKernelBinding
+} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {
   GPUBufferSurfaceWithMembership,
   type GPUBufferSurfaceWithMembershipProps
@@ -38,22 +41,41 @@ import {
 type Position = readonly [number, number];
 type Format = 'uint32' | 'float32' | 'float32x2' | 'float32x4';
 
-function makeFixture(device: Device, resources: {destroy(): void}[], pairCapacity = 16, boundaryCapacity = 128) {
+function makeFixture(
+  device: Device,
+  resources: {destroy(): void}[],
+  pairCapacity = 16,
+  boundaryCapacity = 128
+) {
   const graph = new GPUCommandGraph(device);
   const buffers = new Map<string, Buffer>();
-  const components = (format: Format) => format === 'float32x2' ? 2 : format === 'float32x4' ? 4 : 1;
+  const components = (format: Format) =>
+    format === 'float32x2' ? 2 : format === 'float32x4' ? 4 : 1;
   const register = (name: string, buffer: Buffer) => {
     resources.push(buffer);
     buffers.set(name, buffer);
     return buffer;
   };
   const allocate: AllocateView = (name, format, length) =>
-    importGraphBuffer(graph, name, register(name, createOutputBuffer(device, length * components(format))),
-      format, length);
+    importGraphBuffer(
+      graph,
+      name,
+      register(name, createOutputBuffer(device, length * components(format))),
+      format,
+      length
+    );
   const input = <ViewFormat extends Format>(
-    name: string, format: ViewFormat, data: Float32Array | Uint32Array
-  ) => importGraphBuffer(graph, name, register(name, createInputBuffer(device, data)),
-    format, data.length / components(format));
+    name: string,
+    format: ViewFormat,
+    data: Float32Array | Uint32Array
+  ) =>
+    importGraphBuffer(
+      graph,
+      name,
+      register(name, createInputBuffer(device, data)),
+      format,
+      data.length / components(format)
+    );
   const buffer = (name: string) => buffers.get(name)!;
   const words = (name: string, count: number) =>
     count > 0 ? readUint32(buffer(name), count) : Promise.resolve([]);
@@ -107,16 +129,21 @@ function declarePaddedBufferCapture(fixture: Fixture, contributor: GPUBufferSurf
     patch.mockRestore();
   }
   if (!rawOffsets) throw new Error('Missing raw ring offset allocation for the first source');
-  graph.add(createWGSLKernelNode(graph, {
-    id: 'copy-buffer-raw-offsets',
-    operation: 'BufferProvenanceTest',
-    invocationCount: offsetCount,
-    bindings: [
-      getWGSLKernelBinding('offsets', graph.createDataView(rawOffsets, {format: 'uint32', length: offsetCount})),
-      getWGSLKernelBinding('captured', captured, 'read_write')
-    ],
-    body: 'captured[capturedOffset + index] = offsets[offsetsOffset + index];'
-  }));
+  graph.add(
+    createWGSLKernelNode(graph, {
+      id: 'copy-buffer-raw-offsets',
+      operation: 'BufferProvenanceTest',
+      invocationCount: offsetCount,
+      bindings: [
+        getWGSLKernelBinding(
+          'offsets',
+          graph.createDataView(rawOffsets, {format: 'uint32', length: offsetCount})
+        ),
+        getWGSLKernelBinding('captured', captured, 'read_write')
+      ],
+      body: 'captured[capturedOffset + index] = offsets[offsetsOffset + index];'
+    })
+  );
 }
 
 async function readRings({buffer, scalar, words}: Fixture): Promise<Position[][][]> {
@@ -126,10 +153,18 @@ async function readRings({buffer, scalar, words}: Fixture): Promise<Position[][]
   const polygons = await words('overlay-polygons', features[count] + 1);
   const rings = await words('overlay-rings', polygons[features[count]] + 1);
   const positions = await readFloat32(buffer('overlay-positions'), 2 * rings.at(-1)!);
-  return features.slice(0, count).map((polygon, feature) =>
-    rings.slice(polygons[polygon], polygons[features[feature + 1]]).map((begin, ring) =>
-      Array.from({length: rings[polygons[polygon] + ring + 1] - begin}, (_, row): Position =>
-        [positions[2 * (begin + row)], positions[2 * (begin + row) + 1]])));
+  return features
+    .slice(0, count)
+    .map((polygon, feature) =>
+      rings
+        .slice(polygons[polygon], polygons[features[feature + 1]])
+        .map((begin, ring) =>
+          Array.from(
+            {length: rings[polygons[polygon] + ring + 1] - begin},
+            (_, row): Position => [positions[2 * (begin + row)], positions[2 * (begin + row) + 1]]
+          )
+        )
+    );
 }
 
 function getBounds(ring: readonly Position[]): Rectangle {
@@ -152,15 +187,22 @@ function contains(ring: readonly Position[], [horizontal, vertical]: Position): 
   let inside = false;
   for (const [index, first] of ring.entries()) {
     const second = ring[(index + 1) % ring.length];
-    if ((first[1] > vertical) !== (second[1] > vertical) &&
-        horizontal < first[0] + (vertical - first[1]) * (second[0] - first[0]) / (second[1] - first[1])) {
+    if (
+      first[1] > vertical !== second[1] > vertical &&
+      horizontal <
+        first[0] + ((vertical - first[1]) * (second[0] - first[0])) / (second[1] - first[1])
+    ) {
       inside = !inside;
     }
   }
   return inside;
 }
 
-async function verifyGeometry(fixture: Fixture, expected: readonly BufferComponent[], ordered: boolean) {
+async function verifyGeometry(
+  fixture: Fixture,
+  expected: readonly BufferComponent[],
+  ordered: boolean
+) {
   const actual = await readRings(fixture);
   expect(actual).toHaveLength(expected.length);
   const observed = actual.map((rings, row) => {
@@ -168,15 +210,18 @@ async function verifyGeometry(fixture: Fixture, expected: readonly BufferCompone
     const ring = rings[0];
     expect(ring.length).toBeGreaterThanOrEqual(4);
     const bounds = getBounds(ring);
-    const match = ordered ? expected[row] : expected.find(component =>
-      component.bounds.every((value, axis) => value === bounds[axis]));
+    const match = ordered
+      ? expected[row]
+      : expected.find(component => component.bounds.every((value, axis) => value === bounds[axis]));
     expect(match).toBeDefined();
     expect(bounds).toEqual(match!.bounds);
     expect(Math.abs(getSignedArea(ring))).toBeCloseTo(match!.area, 5);
     for (const cell of expected.flatMap(component => component.cells)) {
       const probe: Position = [(cell[0] + cell[2]) / 2, (cell[1] + cell[3]) / 2];
-      const covered = match!.cells.some(([west, south, east, north]) =>
-        west < probe[0] && probe[0] < east && south < probe[1] && probe[1] < north);
+      const covered = match!.cells.some(
+        ([west, south, east, north]) =>
+          west < probe[0] && probe[0] < east && south < probe[1] && probe[1] < north
+      );
       expect(contains(ring, probe)).toBe(covered);
     }
     return match!;
@@ -186,7 +231,9 @@ async function verifyGeometry(fixture: Fixture, expected: readonly BufferCompone
 }
 
 async function verifyMembership(
-  fixture: Fixture, observed: readonly BufferComponent[], capacity: number
+  fixture: Fixture,
+  observed: readonly BufferComponent[],
+  capacity: number
 ) {
   const {scalar, words} = fixture;
   const count = await scalar('membership-left-count');
@@ -212,7 +259,8 @@ it.each([
   {dissolve: true, pairCapacity: 16},
   {dissolve: true, pairCapacity: 2}
 ])('buffers signed feature distances with dissolve=$dissolve and pair capacity $pairCapacity', async ({
-  dissolve, pairCapacity
+  dissolve,
+  pairCapacity
 }) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
@@ -221,7 +269,9 @@ it.each([
     const fixture = makeFixture(device, resources, pairCapacity);
     const {graph, input, props, scalar, buffer, words} = fixture;
     const contributor = new GPUBufferSurfaceWithMembership({
-      ...props, dissolve, distances: input('distances', 'float32', Float32Array.from(BUFFER_DISTANCES))
+      ...props,
+      dissolve,
+      distances: input('distances', 'float32', Float32Array.from(BUFFER_DISTANCES))
     });
     if (!dissolve) declarePaddedBufferCapture(fixture, contributor);
     else graph.add(contributor);
@@ -230,7 +280,11 @@ it.each([
     submitGraph(device, compiled);
     expect(await scalar('overlay-overflow')).toBe(0);
     expect(await scalar('overlay-candidate-overflow')).toBe(0);
-    const observed = await verifyGeometry(fixture, bufferRectanglesOnCPU(BUFFER_SOURCES, BUFFER_DISTANCES, dissolve), !dissolve);
+    const observed = await verifyGeometry(
+      fixture,
+      bufferRectanglesOnCPU(BUFFER_SOURCES, BUFFER_DISTANCES, dissolve),
+      !dissolve
+    );
     await verifyMembership(fixture, observed, pairCapacity);
     const edgeCount = await scalar('boundary-count');
     expect(edgeCount).toBeGreaterThanOrEqual(dissolve ? 12 : 16);
@@ -247,15 +301,21 @@ it.each([
     }
     expect(totalLength).toBe(dissolve ? 42 : 60);
     expect(await words('boundary-source-rows', edgeCount)).toEqual(expectedOwners);
-    expect(await words('boundary-sources', edgeCount)).toEqual(expectedOwners.map(row => BUFFER_IDENTITIES[row]));
+    expect(await words('boundary-sources', edgeCount)).toEqual(
+      expectedOwners.map(row => BUFFER_IDENTITIES[row])
+    );
     if (!dissolve) {
       // Four original vertices, then 12 rows for each offset side. Spare rings repeat 28.
       expect(await words('raw-offsets-capture', 13)).toEqual([0, 4, 16, ...Array(10).fill(28)]);
       expect(await words('representative-source', 4)).toEqual([0, 1, 2, 3]);
       expect(await words('representative-mixed', 4)).toEqual([0, 0, 0, 0]);
     } else {
-      expect(await words('representative-source', 2)).toEqual(observed.map(component => component.bounds[0] < 0 ? 0 : 2));
-      expect(await words('representative-mixed', 2)).toEqual(observed.map(component => component.bounds[0] < 0 ? 1 : 0));
+      expect(await words('representative-source', 2)).toEqual(
+        observed.map(component => (component.bounds[0] < 0 ? 0 : 2))
+      );
+      expect(await words('representative-mixed', 2)).toEqual(
+        observed.map(component => (component.bounds[0] < 0 ? 1 : 0))
+      );
     }
     if (dissolve && pairCapacity === 16) {
       buffer('distances').write(Float32Array.of(1, 2, NaN, 0));
@@ -279,13 +339,21 @@ it('keeps complete feature buffers when the undissolved boundary capacity runs o
   await withTestResourceCleanup(resources, async () => {
     const fixture = makeFixture(device, resources, 16, 5);
     const {graph, input, props, scalar} = fixture;
-    graph.add(new GPUBufferSurfaceWithMembership({
-      ...props, dissolve: false, distances: input('distances', 'float32', Float32Array.from(BUFFER_DISTANCES))
-    }));
+    graph.add(
+      new GPUBufferSurfaceWithMembership({
+        ...props,
+        dissolve: false,
+        distances: input('distances', 'float32', Float32Array.from(BUFFER_DISTANCES))
+      })
+    );
     const compiled = graph.compile();
     resources.push(compiled);
     submitGraph(device, compiled);
-    await verifyGeometry(fixture, bufferRectanglesOnCPU(BUFFER_SOURCES, BUFFER_DISTANCES, false).slice(0, 1), true);
+    await verifyGeometry(
+      fixture,
+      bufferRectanglesOnCPU(BUFFER_SOURCES, BUFFER_DISTANCES, false).slice(0, 1),
+      true
+    );
     expect(await scalar('boundary-count')).toBe(4);
     expect(await scalar('boundary-required')).toBe(16);
     expect(await scalar('boundary-overflow')).toBe(1);
@@ -311,16 +379,26 @@ it('preserves live scalar geometry, row order and representative IDs word for wo
       expect(await fixture.scalar('overlay-candidate-overflow')).toBe(0);
     }
     const features = await previous.scalar('overlay-count');
-    const rings = await previous.words('overlay-rings', previous.props.output.geometry.ringOffsets.length);
+    const rings = await previous.words(
+      'overlay-rings',
+      previous.props.output.geometry.ringOffsets.length
+    );
     const edges = await previous.scalar('boundary-count');
     expect(features).toBeGreaterThan(0);
     expect(await current.scalar('overlay-count')).toBe(features);
     expect(await current.scalar('boundary-count')).toBe(edges);
     for (const [name, length] of [
-      ['overlay-features', rings.length], ['overlay-polygons', rings.length], ['overlay-rings', rings.length],
-      ['overlay-positions', 2 * rings.at(-1)!], ['boundary-endpoints', 4 * edges],
-      ['boundary-sources', edges], ['boundary-source-rows', edges], ['boundary-operands', edges],
-      ['representative-source', features], ['representative-operand', features], ['representative-mixed', features]
+      ['overlay-features', rings.length],
+      ['overlay-polygons', rings.length],
+      ['overlay-rings', rings.length],
+      ['overlay-positions', 2 * rings.at(-1)!],
+      ['boundary-endpoints', 4 * edges],
+      ['boundary-sources', edges],
+      ['boundary-source-rows', edges],
+      ['boundary-operands', edges],
+      ['representative-source', features],
+      ['representative-operand', features],
+      ['representative-mixed', features]
     ] as const) {
       expect(await current.words(name, length)).toEqual(await previous.words(name, length));
     }
@@ -335,17 +413,25 @@ it('uses logical multiline feature distances for offsets and square caps', async
   await withTestResourceCleanup(resources, async () => {
     const fixture = makeFixture(device, resources);
     const {graph, input, props, scalar, words, buffer} = fixture;
-    graph.add(new GPUBufferSurfaceWithMembership({
-      ...props, dissolve: false, capStyle: 'square',
-      distances: input('distances', 'float32', Float32Array.of(1, 2)),
-      geometry: {
-        kind: 'lines',
-        positions: input('line-positions', 'float32x2', Float32Array.of(0, 0, 4, 0, 0, 8, 4, 8, 0, 16, 4, 16)),
-        featureOffsets: input('line-features', 'uint32', Uint32Array.of(0, 2, 3)),
-        lineOffsets: input('line-offsets', 'uint32', Uint32Array.of(0, 2, 4, 6)),
-        sourceIds: input('line-identities', 'uint32', Uint32Array.of(99, 17))
-      }
-    }));
+    graph.add(
+      new GPUBufferSurfaceWithMembership({
+        ...props,
+        dissolve: false,
+        capStyle: 'square',
+        distances: input('distances', 'float32', Float32Array.of(1, 2)),
+        geometry: {
+          kind: 'lines',
+          positions: input(
+            'line-positions',
+            'float32x2',
+            Float32Array.of(0, 0, 4, 0, 0, 8, 4, 8, 0, 16, 4, 16)
+          ),
+          featureOffsets: input('line-features', 'uint32', Uint32Array.of(0, 2, 3)),
+          lineOffsets: input('line-offsets', 'uint32', Uint32Array.of(0, 2, 4, 6)),
+          sourceIds: input('line-identities', 'uint32', Uint32Array.of(99, 17))
+        }
+      })
+    );
     const compiled = graph.compile();
     resources.push(compiled);
     submitGraph(device, compiled);
@@ -353,10 +439,16 @@ it('uses logical multiline feature distances for offsets and square caps', async
     expect(await scalar('overlay-candidate-overflow')).toBe(0);
     const actual = await readRings(fixture);
     // The horizontal segment sweep is [start - radius, end + radius] x [y - radius, y + radius].
-    expect(actual.map(([ring]) => getBounds(ring)).sort((first, second) => first[1] - second[1])).toEqual([
-      [-1, -1, 5, 1], [-1, 7, 5, 9], [-2, 14, 6, 18]
+    expect(
+      actual.map(([ring]) => getBounds(ring)).sort((first, second) => first[1] - second[1])
+    ).toEqual([
+      [-1, -1, 5, 1],
+      [-1, 7, 5, 9],
+      [-2, 14, 6, 18]
     ]);
-    expect(actual.map(([ring]) => Math.abs(getSignedArea(ring))).sort((first, second) => first - second)).toEqual([12, 12, 32]);
+    expect(
+      actual.map(([ring]) => Math.abs(getSignedArea(ring))).sort((first, second) => first - second)
+    ).toEqual([12, 12, 32]);
     expect(await scalar('membership-left-count')).toBe(3);
     expect(await words('membership-left-source-rows', 3)).toEqual([0, 0, 1]);
     expect(await scalar('membership-left-complete')).toBe(1);
@@ -384,19 +476,26 @@ it('withholds inverted triangular insets that pass the envelope test', async () 
   await withTestResourceCleanup(resources, async () => {
     const fixture = makeFixture(device, resources);
     const {graph, input, props, scalar, buffer} = fixture;
-    const triangle: readonly [Position, Position, Position] = [[0, 0], [6, 0], [0, 8]];
+    const triangle: readonly [Position, Position, Position] = [
+      [0, 0],
+      [6, 0],
+      [0, 8]
+    ];
     const inradius = triangleInradiusOnCPU(...triangle);
-    graph.add(new GPUBufferSurfaceWithMembership({
-      ...props, dissolve: false,
-      distances: input('distances', 'float32', Float32Array.of(-inradius - 0.25)),
-      geometry: {
-        kind: 'polygons',
-        positions: input('triangle-positions', 'float32x2', Float32Array.from(triangle.flat())),
-        featureOffsets: input('triangle-features', 'uint32', Uint32Array.of(0, 1)),
-        polygonOffsets: input('triangle-polygons', 'uint32', Uint32Array.of(0, 1)),
-        ringOffsets: input('triangle-rings', 'uint32', Uint32Array.of(0, 3))
-      }
-    }));
+    graph.add(
+      new GPUBufferSurfaceWithMembership({
+        ...props,
+        dissolve: false,
+        distances: input('distances', 'float32', Float32Array.of(-inradius - 0.25)),
+        geometry: {
+          kind: 'polygons',
+          positions: input('triangle-positions', 'float32x2', Float32Array.from(triangle.flat())),
+          featureOffsets: input('triangle-features', 'uint32', Uint32Array.of(0, 1)),
+          polygonOffsets: input('triangle-polygons', 'uint32', Uint32Array.of(0, 1)),
+          ringOffsets: input('triangle-rings', 'uint32', Uint32Array.of(0, 3))
+        }
+      })
+    );
     const compiled = graph.compile();
     resources.push(compiled);
     submitGraph(device, compiled);
@@ -423,10 +522,13 @@ it('withholds the whole source group when candidate capacity cuts through it', a
   await withTestResourceCleanup(resources, async () => {
     const {graph, input, props, scalar} = makeFixture(device, resources);
     const rectangle: Rectangle = [0, 0, 4, 4];
-    graph.add(new GPUBufferSurfaceWithMembership({
-      ...props, candidateCapacity: 1,
-      geometry: makeRectangleGeometry(input, [rectangle, rectangle])
-    }));
+    graph.add(
+      new GPUBufferSurfaceWithMembership({
+        ...props,
+        candidateCapacity: 1,
+        geometry: makeRectangleGeometry(input, [rectangle, rectangle])
+      })
+    );
     const compiled = graph.compile();
     resources.push(compiled);
     submitGraph(device, compiled);
@@ -440,18 +542,24 @@ it('withholds the whole source group when candidate capacity cuts through it', a
   });
 });
 
-it.each([false, true])('publishes intermediate noding loss and demand with dissolve=%s', async dissolve => {
+it.each([
+  false,
+  true
+])('publishes intermediate noding loss and demand with dissolve=%s', async dissolve => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const resources: {destroy(): void}[] = [];
   await withTestResourceCleanup(resources, async () => {
     const {graph, input, props, scalar} = makeFixture(device, resources);
-    graph.add(new GPUBufferSurfaceWithMembership({
-      ...props, dissolve,
-      distances: input('distances', 'float32', Float32Array.of(1)),
-      geometry: makeRectangleGeometry(input, [[0, 0, 4, 4]]),
-      capacity: {...props.capacity, nodedSegments: 1}
-    }));
+    graph.add(
+      new GPUBufferSurfaceWithMembership({
+        ...props,
+        dissolve,
+        distances: input('distances', 'float32', Float32Array.of(1)),
+        geometry: makeRectangleGeometry(input, [[0, 0, 4, 4]]),
+        capacity: {...props.capacity, nodedSegments: 1}
+      })
+    );
     const compiled = graph.compile();
     resources.push(compiled);
     submitGraph(device, compiled);
@@ -468,27 +576,33 @@ it.each([false, true])('publishes intermediate noding loss and demand with disso
   });
 });
 
-it.each(['boundary', 'rings', 'vertices'] as const)(
-  'retains final %s capacity loss when final noding also exhausts its scratch',
-  async limitingDestination => {
-    const device = await getWebGPUTestDevice();
-    requireTestDevice(device);
-    const resources: {destroy(): void}[] = [];
-    await withTestResourceCleanup(resources, async () => {
-      const boundaryCapacity = limitingDestination === 'boundary' ? 1 : 128;
-      const {graph, input, props, scalar} = makeFixture(device, resources, 16, boundaryCapacity);
-      const allocation = props.output.geometry;
-      const ringCapacity = limitingDestination === 'rings' ? 1 : allocation.ringOffsets.length - 1;
-      const vertexCapacity = limitingDestination === 'vertices' ? 5 : allocation.positions.length;
-      const limit = <ViewFormat extends 'uint32' | 'float32x2'>(
-        view: {buffer: GraphBufferHandle; format: ViewFormat},
-        length: number
-      ) => graph.createDataView(view.buffer, {format: view.format, length});
-      graph.add(new GPUBufferSurfaceWithMembership({
+it.each([
+  'boundary',
+  'rings',
+  'vertices'
+] as const)('retains final %s capacity loss when final noding also exhausts its scratch', async limitingDestination => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const resources: {destroy(): void}[] = [];
+  await withTestResourceCleanup(resources, async () => {
+    const boundaryCapacity = limitingDestination === 'boundary' ? 1 : 128;
+    const {graph, input, props, scalar} = makeFixture(device, resources, 16, boundaryCapacity);
+    const allocation = props.output.geometry;
+    const ringCapacity = limitingDestination === 'rings' ? 1 : allocation.ringOffsets.length - 1;
+    const vertexCapacity = limitingDestination === 'vertices' ? 5 : allocation.positions.length;
+    const limit = <ViewFormat extends 'uint32' | 'float32x2'>(
+      view: {buffer: GraphBufferHandle; format: ViewFormat},
+      length: number
+    ) => graph.createDataView(view.buffer, {format: view.format, length});
+    graph.add(
+      new GPUBufferSurfaceWithMembership({
         ...props,
         distances: input('distances', 'float32', Float32Array.of(1, 1, 1, 1)),
         geometry: makeRectangleGeometry(input, [
-          [0, 0, 4, 4], [10, 0, 14, 4], [20, 0, 24, 4], [30, 0, 34, 4]
+          [0, 0, 4, 4],
+          [10, 0, 14, 4],
+          [20, 0, 24, 4],
+          [30, 0, 34, 4]
         ]),
         // Each source needs 12 noded edges. Their four dissolved boundaries need 16.
         capacity: {...props.capacity, nodedSegments: 12},
@@ -503,31 +617,31 @@ it.each(['boundary', 'rings', 'vertices'] as const)(
             ringOffsets: limit(allocation.ringOffsets, ringCapacity + 1)
           }
         }
-      }));
-      const compiled = graph.compile();
-      resources.push(compiled);
-      submitGraph(device, compiled);
-      expect(await scalar('output-noded-required')).toBe(16);
-      expect(await scalar('overlay-candidate-overflow')).toBe(1);
-      expect(await scalar('boundary-candidate-overflow')).toBe(1);
-      expect(await scalar('overlay-overflow')).toBe(1);
-      const boundaryCount = await scalar('boundary-count');
-      const boundaryRequired = await scalar('boundary-required');
-      if (limitingDestination === 'boundary') {
-        expect(boundaryCount).toBe(1);
-        expect(boundaryRequired).toBeGreaterThan(boundaryCount);
-        expect(await scalar('boundary-overflow')).toBe(1);
-      } else {
-        expect(boundaryCount).toBe(boundaryRequired);
-        expect(await scalar('boundary-overflow')).toBe(0);
-        const ringCount = await scalar('output-ring-count');
-        expect(ringCount).toBe(1);
-        expect(await scalar('output-required-ring-count')).toBeGreaterThan(ringCount);
-      }
-      expect(await scalar('membership-left-complete')).toBe(0);
-    });
-  }
-);
+      })
+    );
+    const compiled = graph.compile();
+    resources.push(compiled);
+    submitGraph(device, compiled);
+    expect(await scalar('output-noded-required')).toBe(16);
+    expect(await scalar('overlay-candidate-overflow')).toBe(1);
+    expect(await scalar('boundary-candidate-overflow')).toBe(1);
+    expect(await scalar('overlay-overflow')).toBe(1);
+    const boundaryCount = await scalar('boundary-count');
+    const boundaryRequired = await scalar('boundary-required');
+    if (limitingDestination === 'boundary') {
+      expect(boundaryCount).toBe(1);
+      expect(boundaryRequired).toBeGreaterThan(boundaryCount);
+      expect(await scalar('boundary-overflow')).toBe(1);
+    } else {
+      expect(boundaryCount).toBe(boundaryRequired);
+      expect(await scalar('boundary-overflow')).toBe(0);
+      const ringCount = await scalar('output-ring-count');
+      expect(ringCount).toBe(1);
+      expect(await scalar('output-required-ring-count')).toBeGreaterThan(ringCount);
+    }
+    expect(await scalar('membership-left-complete')).toBe(0);
+  });
+});
 
 it('carries uncertainty from a withheld source through final dissolve and saturates on replay', async () => {
   const device = await getWebGPUTestDevice();
@@ -539,7 +653,10 @@ it('carries uncertainty from a withheld source through final dissolve and satura
     const contributor = new GPUBufferSurfaceWithMembership({
       ...props,
       distances: input('distances', 'float32', Float32Array.of(1, 1)),
-      geometry: makeRectangleGeometry(input, [[0, 0, 4, 4], [10, 0, 14, 4]])
+      geometry: makeRectangleGeometry(input, [
+        [0, 0, 4, 4],
+        [10, 0, 14, 4]
+      ])
     });
     const create = graph.createTransientBuffer.bind(graph);
     const handles = new Map<string, GraphBufferHandle>();
@@ -591,10 +708,12 @@ it('carries uncertainty from a withheld source through final dissolve and satura
       [`${contributor.id}-feature-0-record-noding-status`, sourceEvidence],
       [`${contributor.id}-source-buffer-loss`, dissolveEvidence]
     ]);
-    graph.add(nodes.flatMap(node => {
-      const before = evidence.get(node.id);
-      return before ? [before, node] : [node];
-    }));
+    graph.add(
+      nodes.flatMap(node => {
+        const before = evidence.get(node.id);
+        return before ? [before, node] : [node];
+      })
+    );
     const compiled = graph.compile();
     resources.push(compiled);
     submitGraph(device, compiled);

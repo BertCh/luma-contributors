@@ -17,6 +17,8 @@ ${ROUNDED_DIFFERENCE_WGSL}
 ${UINT64_WGSL}
 const IMPACT_EPSILON: f32 = 0x1p-23;
 const IMPACT_TOLERANCE: f32 = ${SPATIAL_LAG_INDIRECT_RELATIVE_TOLERANCE};
+// Even the largest binary32 significand is finite at this frexp exponent.
+const IMPACT_MAXIMUM_FINITE_EXPONENT: i32 = 128;
 const INDIRECT_IMPACT_SERIES: u32 = 0u;
 const TOTAL_IMPACT_SERIES: u32 = 1u;
 const DIRECT_IMPACT_SERIES: u32 = 2u;
@@ -68,19 +70,25 @@ fn isImpactBoundSatisfied(rho: f32, norm: f32, boundBits: u32) -> bool {
   return isLessUint64(product, limit);
 }
 
-fn carryImpactExponent(fraction: f32, exponent: i32) -> f32 {
-  let parts = frexp(fraction);
-  let resultExponent = exponent + parts.exp;
-  let sign = bitcast<u32>(fraction) & 0x80000000u;
-  if (fraction == 0.0 || resultExponent < -149) {
+fn publishImpact(parts: ImpactFloatParts) -> f32 {
+  let sign = bitcast<u32>(parts.fraction) & 0x80000000u;
+  if (parts.fraction == 0.0 || parts.exponent < -149) {
     return bitcast<f32>(sign);
   }
-  if (resultExponent > 128) {
+  if (parts.exponent > IMPACT_MAXIMUM_FINITE_EXPONENT) {
     return bitcast<f32>(sign | 0x7f800000u);
   }
   // Keep the first scale normal and finite even at the ends of the float32 range.
-  let firstExponent = clamp(resultExponent, -125, 126);
-  return ldexp(ldexp(parts.fract, firstExponent), resultExponent - firstExponent);
+  let firstExponent = clamp(parts.exponent, -125, 126);
+  return ldexp(ldexp(parts.fraction, firstExponent), parts.exponent - firstExponent);
+}
+
+fn carryImpactExponent(fraction: f32, exponent: i32) -> f32 {
+  if (fraction == 0.0) {
+    return bitcast<f32>(bitcast<u32>(fraction) & 0x80000000u);
+  }
+  let parts = frexp(fraction);
+  return publishImpact(ImpactFloatParts(parts.fract, exponent + parts.exp));
 }
 
 fn impactProductMayOverflow(coefficient: f32, multiplier: f32) -> bool {
@@ -92,17 +100,39 @@ fn impactProductMayOverflow(coefficient: f32, multiplier: f32) -> bool {
     max(coefficientExponent, multiplierExponent) < 255u;
 }
 
-fn averageWideImpact(coefficient: f32, multiplier: f32) -> f32 {
-  if (multiplier == ROWS) { return coefficient; }
+fn getAverageWideImpactParts(coefficient: f32, multiplier: f32) -> ImpactFloatParts {
   let coefficientParts = getImpactFloatParts(coefficient);
   let multiplierParts = getImpactFloatParts(multiplier);
-  return carryImpactExponent(coefficientParts.fraction * multiplierParts.fraction / ROWS,
-    coefficientParts.exponent + multiplierParts.exponent);
+  let parts = frexp(coefficientParts.fraction * multiplierParts.fraction / ROWS);
+  return ImpactFloatParts(parts.fract,
+    coefficientParts.exponent + multiplierParts.exponent + parts.exp);
+}
+
+fn averageWideImpact(coefficient: f32, multiplier: f32) -> f32 {
+  if (multiplier == ROWS) { return coefficient; }
+  return publishImpact(getAverageWideImpactParts(coefficient, multiplier));
+}
+
+fn subtractWideImpacts(total: ImpactFloatParts, direct: ImpactFloatParts, roundingMask: u32) -> f32 {
+  // Align to the larger exponent so neither significand has to scale up.
+  let commonExponent = max(total.exponent, direct.exponent);
+  let alignedTotal = ldexp(total.fraction, total.exponent - commonExponent);
+  let alignedDirect = ldexp(direct.fraction, direct.exponent - commonExponent);
+  let difference = getRoundedDifference(alignedTotal, alignedDirect, roundingMask);
+  if (difference == 0.0) { return 0.0; }
+  return carryImpactExponent(difference, commonExponent);
 }
 
 struct ImpactEstimate {
-  value: f32,
+  parts: ImpactFloatParts,
   relativeError: f32
+}
+
+fn canCertifyExactImpactOperand(value: f32) -> bool {
+  let magnitude = bitcast<u32>(value) & 0x7fffffffu;
+  // Nonzero operands of magnitude at least 2^-39 keep the rounding residuals
+  // in the range covered by the shared addition and multiplication helpers.
+  return magnitude == 0u || (magnitude >= 0x2c000000u && magnitude < 0x7f800000u);
 }
 
 fn estimateImpact(rhoParts: ImpactFloatParts, normParts: ImpactFloatParts,
@@ -124,12 +154,14 @@ fn estimateImpact(rhoParts: ImpactFloatParts, normParts: ImpactFloatParts,
   let relativeError = (accumulatorError / abs(accumulator) + rhoError / abs(scaledRho) +
     scaledError / abs(scaledAccumulator) + productError / abs(numerator) +
     divisionError / abs(backProduct)) * (1.0 + 32.0 * IMPACT_EPSILON);
-  return ImpactEstimate(carryImpactExponent(quotient,
-    rhoParts.exponent + normParts.exponent + coefficient.exponent + accumulatorParts.exponent),
-    relativeError);
+  let parts = frexp(quotient);
+  let exponent = rhoParts.exponent + normParts.exponent + coefficient.exponent +
+    accumulatorParts.exponent + parts.exp;
+  return ImpactEstimate(ImpactFloatParts(parts.fract, exponent), relativeError);
 }
 
-fn refineLagImpact(rho: f32, norm: f32, coefficient: f32, original: f32, series: u32) -> f32 {
+fn refineLagImpact(rho: f32, norm: f32, coefficient: f32, original: f32, series: u32,
+    allowExceptionalResults: bool) -> f32 {
   // The infinity norm from the traces has a clear sign bit. Use that runtime bit
   // as an integer barrier so each high word is rounded before its residual is read.
   let roundingMask = bitcast<u32>(norm) & 0x80000000u;
@@ -139,8 +171,8 @@ fn refineLagImpact(rho: f32, norm: f32, coefficient: f32, original: f32, series:
   let rhoFraction = rhoParts.fraction * normParts.fraction;
   let rhoExponent = rhoParts.exponent + normParts.exponent;
   let scaledRho = carryImpactExponent(rhoFraction, rhoExponent);
-  let rhoResidual = carryImpactExponent(
-    getMultiplicationRoundingError(rhoParts.fraction, normParts.fraction, rhoFraction), rhoExponent);
+  let rhoFractionError = getMultiplicationRoundingError(rhoParts.fraction, normParts.fraction, rhoFraction);
+  let rhoResidual = carryImpactExponent(rhoFractionError, rhoExponent);
   let ratio = abs(scaledRho) + abs(rhoResidual);
   // Error propagation also applies above unit magnitude for a finite polynomial.
   if (!isFiniteValue(ratio)) {
@@ -149,6 +181,8 @@ fn refineLagImpact(rho: f32, norm: f32, coefficient: f32, original: f32, series:
   var leading = 0.0;
   var correction = 0.0;
   var errorBound = 0.0;
+  var exactSeries = allowExceptionalResults && rhoFractionError == 0.0 && scaledRho != 0.0 &&
+    canCertifyExactImpactOperand(scaledRho);
   for (var step = ${maximumPower + 1}u; step > 0u; step--) {
     let power = step - 1u;
     var traceValue = 0.0;
@@ -171,6 +205,14 @@ fn refineLagImpact(rho: f32, norm: f32, coefficient: f32, original: f32, series:
     let differenceError = getAdditionRoundingError(sumValue, -traceValue, difference);
     let productError = getMultiplicationRoundingError(leading, scaledRho, product);
     let sumError = getAdditionRoundingError(product, difference, next);
+    if (exactSeries) {
+      // The previous step already certified leading. Restrict the other operands and
+      // results so that a zero residual cannot be an underflow or nonfinite sentinel.
+      exactSeries = canCertifyExactImpactOperand(sumValue) && canCertifyExactImpactOperand(traceValue) &&
+        canCertifyExactImpactOperand(product) && canCertifyExactImpactOperand(difference) &&
+        canCertifyExactImpactOperand(next) && differenceError == 0.0 && productError == 0.0 &&
+        sumError == 0.0;
+    }
     let propagated = correction * scaledRho;
     let rhoError = leading * rhoResidual;
     let correctionMagnitude = abs(propagated) + abs(rhoError) + abs(differenceError) +
@@ -184,6 +226,9 @@ fn refineLagImpact(rho: f32, norm: f32, coefficient: f32, original: f32, series:
     correction = propagated + rhoError + differenceError + productError + sumError;
     leading = next;
   }
+  if (exactSeries && leading == 0.0) {
+    return 0.0;
+  }
   let accumulator = getRoundedDifference(leading, -correction, roundingMask);
   if (!isFiniteValue(accumulator) || accumulator == 0.0 || !isFiniteValue(errorBound)) {
     return original;
@@ -196,8 +241,23 @@ fn refineLagImpact(rho: f32, norm: f32, coefficient: f32, original: f32, series:
   } else {
     estimate = estimateImpact(unit, unit, coefficientParts, accumulator, accumulatorError, roundingMask);
   }
-  if (!isFiniteValue(estimate.value) || abs(estimate.value) < 0x1p-126 ||
-      !(estimate.relativeError <= IMPACT_TOLERANCE / (1.0 + IMPACT_TOLERANCE))) {
+  if (!(estimate.relativeError <= IMPACT_TOLERANCE / (1.0 + IMPACT_TOLERANCE))) {
+    return original;
+  }
+  if (allowExceptionalResults && estimate.parts.exponent > IMPACT_MAXIMUM_FINITE_EXPONENT) {
+    // Certify overflow only when the lower magnitude bound is at least 2^128.
+    // With the admitted relative error, exponent 130 or larger always clears that
+    // bound. At 129, 2^128 corresponds to a significand of .5. Allow for rounding
+    // when forming the lower bound as well.
+    let minimumFraction = abs(estimate.parts.fraction) *
+      (1.0 - estimate.relativeError - 4.0 * IMPACT_EPSILON);
+    if (estimate.parts.exponent > IMPACT_MAXIMUM_FINITE_EXPONENT + 1 || minimumFraction >= 0.5) {
+      return publishImpact(estimate.parts);
+    }
+    return original;
+  }
+  let estimatedValue = publishImpact(estimate.parts);
+  if (!isFiniteValue(estimatedValue) || abs(estimatedValue) < 0x1p-126) {
     return original;
   }
   // Replace a finite legacy word only when even the nearest end of the
@@ -205,8 +265,8 @@ fn refineLagImpact(rho: f32, norm: f32, coefficient: f32, original: f32, series:
   let relativeLimit = (IMPACT_TOLERANCE + (1.0 + IMPACT_TOLERANCE) * estimate.relativeError) *
     (1.0 + 8.0 * IMPACT_EPSILON);
   if (!isFiniteValue(original) ||
-      abs(original - estimate.value) > relativeLimit * abs(estimate.value)) {
-    return estimate.value;
+      abs(original - estimatedValue) > relativeLimit * abs(estimatedValue)) {
+    return estimatedValue;
   }
   return original;
 }

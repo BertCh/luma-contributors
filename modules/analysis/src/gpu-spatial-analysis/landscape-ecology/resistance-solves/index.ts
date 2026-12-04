@@ -23,3 +23,5 @@ export type {
   CPUResistanceConnectivityResult,
   ResistanceConnectivityOperationProps
 } from './cpu-resistance-connectivity-operation';
+
+export {computeResistanceCellCurrentsOnCPU} from './cpu-resistance-cell-currents';

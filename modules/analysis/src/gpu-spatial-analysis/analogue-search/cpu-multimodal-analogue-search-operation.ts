@@ -173,7 +173,9 @@ function searchPreparedShape(
         queryRow === row ||
         mask?.[row] === 0 ||
         regionMask?.[query * rowCount + row] === 0 ||
-        (radius > 0 && positions && !isOutsideRadius(positions, queryRow, row, sphereRadius, radius))
+        (radius > 0 &&
+          positions &&
+          !isOutsideRadius(positions, queryRow, row, sphereRadius, radius))
       ) {
         continue;
       }

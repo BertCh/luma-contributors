@@ -60,7 +60,8 @@ export default defineOperationRun({
     );
     return {
       outputs: {eastward: builder.upload('eastward', 'float32', eastward), sampled, jacobians},
-      update: values => positions.write(Float32Array.of(values['positions.x'], values['positions.y']))
+      update: values =>
+        positions.write(Float32Array.of(values['positions.x'], values['positions.y']))
     };
   },
   async afterRun({inputs, outputs, values, upload}) {

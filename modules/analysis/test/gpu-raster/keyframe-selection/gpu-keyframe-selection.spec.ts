@@ -44,7 +44,9 @@ function createHarness(
   const buffers: Buffer[] = [];
   let compiled: ReturnType<typeof graph.compile> | undefined;
   function bind<Format extends 'uint32' | 'float32'>(
-    name: string, format: Format, values: Uint32Array | Float32Array
+    name: string,
+    format: Format,
+    values: Uint32Array | Float32Array
   ) {
     const padded = new Uint32Array(values.length + 2 * PREFIX).fill(CANARY);
     padded.set(new Uint32Array(values.buffer, values.byteOffset, values.length), PREFIX);
@@ -53,7 +55,10 @@ function createHarness(
       usage: Buffer.STORAGE | Buffer.COPY_DST | Buffer.COPY_SRC
     });
     buffers.push(buffer);
-    const handle = graph.importBuffer({id: name, byteLength: buffer.byteLength, usage: buffer.usage}, buffer);
+    const handle = graph.importBuffer(
+      {id: name, byteLength: buffer.byteLength, usage: buffer.usage},
+      buffer
+    );
     return {
       buffer,
       view: graph.createDataView(handle, {format, byteOffset: PREFIX * 4, length: values.length})
@@ -65,14 +70,22 @@ function createHarness(
   const poses = bind('poses', 'float32', scene.poseWords);
   const positions = bind('positions', 'float32', scene.positions);
   const mask = bind('mask', 'uint32', scene.mask);
-  const parameters = bind('parameters', 'float32', getGPUKeyframeSelectionParameterValues(PARAMETERS));
+  const parameters = bind(
+    'parameters',
+    'float32',
+    getGPUKeyframeSelectionParameterValues(PARAMETERS)
+  );
   const matchFrameRows = bind('match-frame-rows', 'uint32', scene.matchFrameRows);
   const matchCount = scalar('match-count', scene.matchFrameRows.length);
   const matchComplete = scalar('match-complete', 1);
   const matchOverflow = scalar('match-overflow', 0);
   const observationComplete = scalar('observation-complete', 1);
   const frameRows = destination('keyframe-rows', capacity);
-  const keyframePoses = bind('keyframe-poses', 'float32', new Uint32Array(capacity * 12).fill(CANARY));
+  const keyframePoses = bind(
+    'keyframe-poses',
+    'float32',
+    new Uint32Array(capacity * 12).fill(CANARY)
+  );
   const matchValidity = destination('match-validity', scene.matchFrameRows.length);
   const status = {
     count: scalar('count'),
@@ -142,11 +155,13 @@ function createHarness(
     async submit() {
       compiled ??= graph.compile();
       submitGraph(device, compiled);
-      const entries = await Promise.all(Object.entries(status).map(async ([name, {buffer}]) => {
-        const words = await readUint32(buffer);
-        expect([words[0], words.at(-1)]).toEqual([CANARY, CANARY]);
-        return [name, words[PREFIX]];
-      }));
+      const entries = await Promise.all(
+        Object.entries(status).map(async ([name, {buffer}]) => {
+          const words = await readUint32(buffer);
+          expect([words[0], words.at(-1)]).toEqual([CANARY, CANARY]);
+          return [name, words[PREFIX]];
+        })
+      );
       return {
         status: Object.fromEntries(entries),
         frameRows: await readUint32(frameRows.buffer),
@@ -189,26 +204,41 @@ function expectReadback(
   oracle: ReturnType<typeof referenceKeyframes>
 ): void {
   expect(actual.status).toEqual(oracle.status);
-  expect(actual.frameRows.slice(PREFIX, PREFIX + oracle.frameRows.length)).toEqual(oracle.frameRows);
+  expect(actual.frameRows.slice(PREFIX, PREFIX + oracle.frameRows.length)).toEqual(
+    oracle.frameRows
+  );
   expect(actual.poses.slice(PREFIX, PREFIX + oracle.poses.length)).toEqual(oracle.poses);
   expect(actual.matchValidity).toEqual([CANARY, ...oracle.matchValidity, CANARY]);
-  expect([actual.frameRows[0], actual.frameRows.at(-1), actual.poses[0], actual.poses.at(-1)])
-    .toEqual([CANARY, CANARY, CANARY, CANARY]);
+  expect([
+    actual.frameRows[0],
+    actual.frameRows.at(-1),
+    actual.poses[0],
+    actual.poses.at(-1)
+  ]).toEqual([CANARY, CANARY, CANARY, CANARY]);
 }
 
 it('accepts default world-to-camera extrinsics and compacts their original float32 words', async () => {
   const scene = createKeyframeScene();
   const expected = referenceKeyframes(scene, {...CERTIFIED_INPUTS, capacity: 6});
   const cameraToWorld = new Float32Array(scene.poseWords.buffer);
-  const worldToCamera = Float32Array.from(Array.from({length: scene.frameCount}, (_, frame) =>
-    invertReferencePose(Array.from(cameraToWorld.subarray(frame * 12, (frame + 1) * 12)))
-  ).flat());
+  const worldToCamera = Float32Array.from(
+    Array.from({length: scene.frameCount}, (_, frame) =>
+      invertReferencePose(Array.from(cameraToWorld.subarray(frame * 12, (frame + 1) * 12)))
+    ).flat()
+  );
   const poseWords = new Uint32Array(worldToCamera.buffer);
   const expectedWords = expected.frameRows.flatMap(frame =>
-    Array.from(poseWords.subarray(frame * 12, (frame + 1) * 12)));
-  await withKeyframes({...scene, poseWords}, 6, undefined, async harness => {
-    expectReadback(await harness.submit(), {...expected, poses: expectedWords});
-  }, {useWorldToCamera: true});
+    Array.from(poseWords.subarray(frame * 12, (frame + 1) * 12))
+  );
+  await withKeyframes(
+    {...scene, poseWords},
+    6,
+    undefined,
+    async harness => {
+      expectReadback(await harness.submit(), {...expected, poses: expectedWords});
+    },
+    {useWorldToCamera: true}
+  );
 });
 
 it('matches the CPU sequence and exactly preserves pose words, match order and guard words', async () => {
@@ -221,7 +251,11 @@ it('matches the CPU sequence and exactly preserves pose words, match order and g
     expect(first.frameRows).toEqual([CANARY, 0, 3, 4, 6, CANARY, CANARY, CANARY]);
     expect(first.poses.slice(PREFIX + expected.poses.length)).toEqual(new Array(25).fill(CANARY));
     expect(await readUint32(harness.poses.buffer)).toEqual([CANARY, ...scene.poseWords, CANARY]);
-    expect(await readUint32(harness.matchFrameRows.buffer)).toEqual([CANARY, ...scene.matchFrameRows, CANARY]);
+    expect(await readUint32(harness.matchFrameRows.buffer)).toEqual([
+      CANARY,
+      ...scene.matchFrameRows,
+      CANARY
+    ]);
 
     // The camera translates one unit and rotates by a quarter-turn. Translation alone gives
     // less than 0.25 rad at depth four. Uncompensated image-ray motion exceeds the new cutoff.
@@ -229,18 +263,32 @@ it('matches the CPU sequence and exactly preserves pose words, match order and g
     harness.write(harness.parameters.buffer, getGPUKeyframeSelectionParameterValues(parameters));
     harness.write(harness.matchCount.buffer, Uint32Array.of(5));
     const second = await harness.submit();
-    const updated = referenceKeyframes(scene, {...CERTIFIED_INPUTS, parameters, capacity: 6, matchCount: 5});
+    const updated = referenceKeyframes(scene, {
+      ...CERTIFIED_INPUTS,
+      parameters,
+      capacity: 6,
+      matchCount: 5
+    });
     expect(updated.frameRows).toEqual([0, 4, 6]);
     expectReadback(second, updated);
     expect(second.frameRows[4]).toBe(first.frameRows[4]);
 
     const inclusiveMotion = {
-      ...PARAMETERS, minimumParallax: 0, minimumOverlap: 0.5, minimumTrackSurvival: 0.5
+      ...PARAMETERS,
+      minimumParallax: 0,
+      minimumOverlap: 0.5,
+      minimumTrackSurvival: 0.5
     };
-    harness.write(harness.parameters.buffer, getGPUKeyframeSelectionParameterValues(inclusiveMotion));
+    harness.write(
+      harness.parameters.buffer,
+      getGPUKeyframeSelectionParameterValues(inclusiveMotion)
+    );
     const equality = await harness.submit();
     const boundary = referenceKeyframes(scene, {
-      ...CERTIFIED_INPUTS, parameters: inclusiveMotion, capacity: 6, matchCount: 5
+      ...CERTIFIED_INPUTS,
+      parameters: inclusiveMotion,
+      capacity: 6,
+      matchCount: 5
     });
     expect(boundary.frameRows).toEqual([0, 3]);
     expectReadback(equality, boundary);
@@ -249,10 +297,20 @@ it('matches the CPU sequence and exactly preserves pose words, match order and g
     harness.write(harness.parameters.buffer, Float32Array.of(NaN));
     const failed = await harness.submit();
     expect(failed.status).toEqual({
-      count: 0, requiredCount: 0, overflow: 0, invalidCount: 0, iterationCount: 0,
-      iterationLimitReached: 0, complete: 0, approximation: 0
+      count: 0,
+      requiredCount: 0,
+      overflow: 0,
+      invalidCount: 0,
+      iterationCount: 0,
+      iterationLimitReached: 0,
+      complete: 0,
+      approximation: 0
     });
-    expect(failed.matchValidity).toEqual([CANARY, ...new Array(scene.matchFrameRows.length).fill(0), CANARY]);
+    expect(failed.matchValidity).toEqual([
+      CANARY,
+      ...new Array(scene.matchFrameRows.length).fill(0),
+      CANARY
+    ]);
     expect(failed.frameRows).toEqual(equality.frameRows);
     expect(failed.poses).toEqual(equality.poses);
   });
@@ -261,11 +319,17 @@ it('matches the CPU sequence and exactly preserves pose words, match order and g
 it('clamps output and tests full selections past publication capacity and the frame budget', async () => {
   const scene = createKeyframeScene();
   await withKeyframes(scene, 2, 7, async harness => {
-    expectReadback(await harness.submit(), referenceKeyframes(scene, {...CERTIFIED_INPUTS, capacity: 2, budget: 7}));
+    expectReadback(
+      await harness.submit(),
+      referenceKeyframes(scene, {...CERTIFIED_INPUTS, capacity: 2, budget: 7})
+    );
   });
   await withKeyframes(scene, 2, 0, async harness => {
     const actual = await harness.submit();
-    expectReadback(actual, referenceKeyframes(scene, {...CERTIFIED_INPUTS, capacity: 2, budget: 0}));
+    expectReadback(
+      actual,
+      referenceKeyframes(scene, {...CERTIFIED_INPUTS, capacity: 2, budget: 0})
+    );
     expect(actual.frameRows).toEqual(new Array(4).fill(CANARY));
   });
 });
@@ -276,20 +340,36 @@ it('propagates source loss and updates the seed after unusable poses or observat
     const options = {...CERTIFIED_INPUTS, capacity: 6};
     expectReadback(await harness.submit(), referenceKeyframes(scene, options));
     harness.write(harness.observationComplete.buffer, Uint32Array.of(0));
-    expectReadback(await harness.submit(), referenceKeyframes(scene, {...options, observationComplete: 0}));
+    expectReadback(
+      await harness.submit(),
+      referenceKeyframes(scene, {...options, observationComplete: 0})
+    );
     harness.write(harness.observationComplete.buffer, Uint32Array.of(1));
     harness.write(harness.matchComplete.buffer, Uint32Array.of(0));
-    expectReadback(await harness.submit(), referenceKeyframes(scene, {...options, matchComplete: 0}));
+    expectReadback(
+      await harness.submit(),
+      referenceKeyframes(scene, {...options, matchComplete: 0})
+    );
     harness.write(harness.matchComplete.buffer, Uint32Array.of(1));
     harness.write(harness.matchOverflow.buffer, Uint32Array.of(1));
-    expectReadback(await harness.submit(), referenceKeyframes(scene, {...options, matchOverflow: 1}));
+    expectReadback(
+      await harness.submit(),
+      referenceKeyframes(scene, {...options, matchOverflow: 1})
+    );
     harness.write(harness.matchOverflow.buffer, Uint32Array.of(0));
     harness.write(harness.matchCount.buffer, Uint32Array.of(100));
-    expectReadback(await harness.submit(), referenceKeyframes(scene, {...options, matchCount: 100}));
+    expectReadback(
+      await harness.submit(),
+      referenceKeyframes(scene, {...options, matchCount: 100})
+    );
     harness.write(harness.matchCount.buffer, Uint32Array.of(scene.matchFrameRows.length));
 
-    const invalid = { ...scene, poseWords: scene.poseWords.slice(), mask: scene.mask.slice(),
-      positions: scene.positions.slice() };
+    const invalid = {
+      ...scene,
+      poseWords: scene.poseWords.slice(),
+      mask: scene.mask.slice(),
+      positions: scene.positions.slice()
+    };
     invalid.poseWords[0] = 0xbf800000;
     for (let trackRow = 0; trackRow < scene.trackCount; trackRow++) {
       invalid.mask[trackRow * scene.frameCount + 1] = 0;
@@ -319,22 +399,34 @@ it('replays identical input without an upstream certificate by recompiling the p
   ] as const) {
     const expected = referenceKeyframes(scene, {...options, [certificate]: undefined});
     expect(expected).toEqual({...certified, status: {...certified.status, complete: 0}});
-    await withKeyframes(scene, 1, undefined, async harness => {
-      expectReadback(await harness.submit(), expected);
-    }, topology);
+    await withKeyframes(
+      scene,
+      1,
+      undefined,
+      async harness => {
+        expectReadback(await harness.submit(), expected);
+      },
+      topology
+    );
   }
 });
 
 it.each([
   {
     name: 'encoded threshold just above two-thirds survival',
-    scene: createKeyframeThresholdScene([[0, 1, 2], [0, 1]]),
+    scene: createKeyframeThresholdScene([
+      [0, 1, 2],
+      [0, 1]
+    ]),
     parameters: {...THRESHOLD_PARAMETERS, minimumTrackSurvival: Math.fround(2 / 3)},
     selected: [0, 1]
   },
   {
     name: 'encoded threshold just above two-thirds overlap',
-    scene: createKeyframeThresholdScene([[0, 1, 2], [0, 1]]),
+    scene: createKeyframeThresholdScene([
+      [0, 1, 2],
+      [0, 1]
+    ]),
     parameters: {...THRESHOLD_PARAMETERS, minimumOverlap: Math.fround(2 / 3)},
     selected: [0, 1]
   },
@@ -346,13 +438,19 @@ it.each([
   },
   {
     name: 'one of two stable IDs replaced, so overlap is one-third',
-    scene: createKeyframeThresholdScene([[0, 1], [1, 2]]),
+    scene: createKeyframeThresholdScene([
+      [0, 1],
+      [1, 2]
+    ]),
     parameters: {...THRESHOLD_PARAMETERS, minimumOverlap: 0.5, minimumTrackSurvival: 0.5},
     selected: [0, 1]
   },
   {
     name: 'one of two stable IDs replaced, so survival is one-half',
-    scene: createKeyframeThresholdScene([[0, 1], [1, 2]]),
+    scene: createKeyframeThresholdScene([
+      [0, 1],
+      [1, 2]
+    ]),
     parameters: {...THRESHOLD_PARAMETERS, minimumTrackSurvival: 0.75},
     selected: [0, 1]
   },

@@ -8,10 +8,7 @@ import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {vi} from 'vitest';
 import {importGraphBuffer} from '../../src/analysis-core/kernels/gpu-contributor-utils';
 import type {GPURasterReprojectionProps} from '../../src/raster-analysis/gpu-raster-reprojection';
-import {
-  createInputBuffer,
-  createOutputBuffer
-} from '../../src/testing/gpu-contributor-test-utils';
+import {createInputBuffer, createOutputBuffer} from '../../src/testing/gpu-contributor-test-utils';
 import {getGPUResourceCounts, type GPUResourceCounts} from '../../src/testing/gpu-resource-counts';
 
 const REPROJECTION_ID = 'resource-count-reprojection';

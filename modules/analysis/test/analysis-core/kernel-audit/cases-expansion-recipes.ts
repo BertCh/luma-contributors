@@ -4,13 +4,18 @@
 
 import * as spatial from '../../../src/gpu-spatial-analysis/index';
 import * as network from '../../../src/gpu-network/index';
+import {contourGrid, contourOutput} from '../../gpu-raster/contour-boxplot/contour-boxplot-oracle';
+import {createPolygonDestination} from '../../gpu-raster/contour-boxplot/contour-boxplot-vector-oracle';
 import {makeRoadOutput} from '../../gpu-raster/road-extraction/road-extraction-test-ports';
 import * as raster from '../../../src/raster-analysis/index';
+import {readScikitLearnForestModel} from '../../../src/dataframe-analysis/index';
+import {SKLEARN_FOREST} from '../../gpu-raster/object-classification/object-classification-reference';
 import {GPUParameterBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {
   getSyntheticMobileSAMWeights,
   SYNTHETIC_MOBILE_SAM_CONFIGURATION
 } from '../../gpu-raster/segment-anything/mobile-sam-test-data';
+import type {GraphDataView} from '@luma.gl/graph/gpu-core';
 import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
 
@@ -36,6 +41,25 @@ const cases: KernelAuditCase[] = [];
 function add(exportName: string, name: string, build: KernelAuditCase['build']) {
   cases.push({exportName, name, build});
 }
+add('addContourBoxplotVectorRecipe', 'maximum grid with both optional region stages', context => {
+  const grid = contourGrid(256, 256);
+  const cellCount = grid.width * grid.height;
+  const polygonDestination = () =>
+    createPolygonDestination(context.view, cellCount, cellCount, 5 * cellCount);
+  context.declare(raster.addContourBoxplotVectorRecipe, context.graph, {
+    grid,
+    input: contourOutput(context.view, 3, cellCount),
+    output: {
+      median: polygonDestination(),
+      centralLower: polygonDestination(),
+      centralUpper: polygonDestination(),
+      nonOutlierLower: polygonDestination(),
+      nonOutlierUpper: polygonDestination(),
+      centralRegion: polygonDestination(),
+      nonOutlierEnvelope: polygonDestination()
+    }
+  });
+});
 for (const probabilities of [false, true])
   add(
     'addZonalDistributionRecipe',
@@ -416,6 +440,178 @@ add(
     });
   }
 );
+
+function declareObjectClassificationAudit(
+  context: KernelAuditContext,
+  axis: number,
+  bandCount: number,
+  watershed: NonNullable<raster.GPURasterObjectClassificationRecipeProps['watershed']>
+): void {
+  const {graph, view} = context;
+  const grid = raster.makeGPURasterMetadata({width: axis, height: axis});
+  const cellCount = grid.width * grid.height;
+  const segmentCapacity = cellCount;
+  const word = () => view('uint32', 1);
+  const band = (id: string) =>
+    raster.makeGPURasterBand(view('float32', cellCount), grid, {
+      id,
+      validity: view('uint32', cellCount),
+      scale: 2,
+      offset: 1
+    });
+  const model = readScikitLearnForestModel({...SKLEARN_FOREST, n_features_in: bandCount + 2});
+  context.declare(raster.addRasterObjectClassificationRecipe, graph, {
+    grid,
+    input: band('elevation'),
+    markers: view('uint32', cellCount),
+    watershed,
+    bands: Array.from({length: bandCount}, (_, index) => band(`feature-${index}`)),
+    forest: {
+      model,
+      nodes: view('uint32', model.nodes.length),
+      trees: view('uint32', model.trees.length),
+      leafValues: view('float32', model.leafValues.length),
+      parameters: view('float32', model.parameters.length)
+    },
+    polygonParameters: view('float32', raster.GPU_RASTER_MASK_POLYGONS_PARAMETER_LENGTH),
+    output: {
+      segmentLabels: view('uint32', cellCount),
+      segmentIds: view('uint32', segmentCapacity),
+      features: view('float32', segmentCapacity * (bandCount + 2)),
+      segmentPredictions: view('float32', segmentCapacity),
+      segmentValidity: view('uint32', segmentCapacity),
+      classIds: view('uint32', cellCount),
+      validity: view('uint32', cellCount),
+      polygons: {
+        positions: view('float32x2', 5 * cellCount),
+        polygonOffsets: view('uint32', cellCount + 1),
+        ringOffsets: view('uint32', cellCount + 1),
+        polygonClassValue: view('uint32', cellCount),
+        polygonArea: view('float32', cellCount),
+        sourceFeatureRows: view('uint32', cellCount),
+        status: {
+          count: word(),
+          requiredCount: word(),
+          ringCount: word(),
+          requiredRingCount: word(),
+          vertexCount: word(),
+          requiredVertexCount: word(),
+          overflow: word(),
+          complete: word()
+        }
+      },
+      status: {
+        watershed: {converged: word(), iterationLimitReached: word()},
+        segments: {count: word(), requiredCount: word(), overflow: word()},
+        features: {invalidCount: word()},
+        classification: {invalidCount: word()},
+        complete: word()
+      }
+    }
+  });
+}
+
+add('addRasterObjectClassificationRecipe', 'maximum reference flood and all ports', context => {
+  declareObjectClassificationAudit(context, 128, 16, {method: 'scikit-image', connectivity: 8});
+});
+add(
+  'addRasterObjectClassificationRecipe',
+  'maximum spanning forest grid and all ports',
+  context => {
+    const axis = Math.sqrt(raster.GPU_RASTER_MASK_POLYGONS_MAXIMUM_CELL_COUNT);
+    declareObjectClassificationAudit(context, axis, 16, {
+      method: 'minimum-spanning-forest',
+      connectivity: 8,
+      maximumIterations: 32
+    });
+  }
+);
+add('addRasterObjectClassificationRecipe', 'band count above the maximum', context => {
+  declareObjectClassificationAudit(context, 2, 17, {});
+});
+
+add(
+  'addRasterStackAlignmentRecipe',
+  '128 bands, all resampling routes and publication ports',
+  context => {
+    const {graph, view} = context;
+    const destinationGrid: GPURasterMetadata = {
+      ...GRID,
+      width: 16,
+      height: 16,
+      affine: [2, 0, -2, 0, -2, 32]
+    };
+    const sourceGrid: GPURasterMetadata = {
+      ...GRID,
+      width: 32,
+      height: 32,
+      affine: [1, 0, 0, 0, -1, 32]
+    };
+    const shiftedGrid: GPURasterMetadata = {...sourceGrid, affine: [1, 0, 0.25, 0, -1, 32]};
+    const sourceCount = sourceGrid.width * sourceGrid.height;
+    const destinationCount = destinationGrid.width * destinationGrid.height;
+    const bands = Array.from({length: 128}, (_, index): raster.GPURasterStackAlignmentBand => {
+      const route = index % 6;
+      const labels = route === 0 || route === 1;
+      const input: GPURasterBufferBand<'sint32'> = {
+        id: `source-${index}`,
+        format: 'sint32',
+        storage: {kind: 'buffer', values: view('sint32', sourceCount)},
+        validity: view('uint32', sourceCount),
+        noDataValue: -9999,
+        scale: labels ? 1 : 2,
+        offset: labels ? 0 : 1
+      };
+      switch (route) {
+        case 0:
+          return {kind: 'categorical', sourceGrid, input};
+        case 1:
+          return {kind: 'categorical', method: 'nearest', sourceGrid: shiftedGrid, input};
+        case 2:
+          return {kind: 'continuous', sourceGrid: shiftedGrid, input};
+        case 3:
+          return {
+            kind: 'continuous',
+            method: 'average',
+            cellSizeMode: 'uniform',
+            sourceGrid,
+            input
+          };
+        case 4:
+          return {
+            kind: 'continuous',
+            method: 'average',
+            cellSizeMode: 'uniform',
+            sourceGrid: shiftedGrid,
+            input
+          };
+        default:
+          return {kind: 'total', cellSizeMode: 'uniform', sourceGrid: shiftedGrid, input};
+      }
+    });
+    context.declare(raster.addRasterStackAlignmentRecipe, graph, {
+      destinationGrid,
+      bands,
+      pixelBounds: view('uint32', 4),
+      clip: {
+        zones: view('uint32', destinationCount),
+        status: {overflow: view('uint32', 1)}
+      },
+      output: {
+        bands: bands.map(({kind}, index) => ({
+          id: `aligned-${index}`,
+          values:
+            kind === 'categorical'
+              ? view('sint32', destinationCount)
+              : view('float32', destinationCount),
+          validity: view('uint32', destinationCount),
+          status: {invalidCount: view('uint32', 1)}
+        }))
+      }
+    });
+  }
+);
+
 function declareRoadExtraction(context: KernelAuditContext, sideLength: number, maximum: boolean) {
   const {graph, view} = context;
   const grid = {...GRID, width: sideLength, height: sideLength};
@@ -461,9 +657,64 @@ add(
   }
 );
 
+add(
+  'addPreparedRoadExtractionRecipe',
+  'prepared masks and batch certificate through trace',
+  context => {
+    const {graph, view} = context;
+    const grid = {...GRID, width: 4, height: 4};
+    const cellCount = grid.width * grid.height;
+    const scalar = () => view('uint32', 1);
+    const mask = {
+      hysteresis: view('uint32', cellCount),
+      values: view('uint32', cellCount),
+      validity: view('uint32', cellCount)
+    };
+    const status = {
+      complete: scalar(),
+      validity: scalar(),
+      converged: scalar(),
+      iterationCount: scalar(),
+      iterationLimitReached: scalar()
+    };
+    graph.add(
+      new raster.GPURoadTilePreparation({
+        grid,
+        tiles: [
+          {
+            pixelBounds: [0, 0, grid.width, grid.height],
+            input: raster.makeGPURasterBand(view('float32', cellCount), grid, {
+              id: 'road-probability'
+            })
+          }
+        ],
+        thresholds: view('float32', 2),
+        maximumIterations: 2,
+        output: {tiles: [mask], status}
+      })
+    );
+    raster.addPreparedRoadExtractionRecipe(graph, {
+      grid,
+      preparation: {...mask, status},
+      parameters: view('float32', raster.getGPURasterSkeletonNetworkParameterValues({grid}).length),
+      maximumThinningIterations: 4,
+      maximumIterations: 4,
+      output: makeRoadOutput((name, format, length) => view(format, length, name), {
+        nodeCapacity: cellCount,
+        edgeCapacity: 4 * cellCount,
+        vertexCapacity: 8 * cellCount
+      })
+    });
+  }
+);
+
 /** Shared fixture for maximum-slot audit and the conditional selector witness. */
 export function makeTinyCLIPPromptAuditProps(
-  view: KernelAuditContext['view'],
+  view: <Format extends 'uint32' | 'float32' | 'float32x2' | 'float32x4'>(
+    format: Format,
+    length: number,
+    name?: string
+  ) => GraphDataView<Format>,
   polygonParameters: GPUParameterBuffer<'float32'>,
   extraDetectorRows: number
 ): raster.GPUTinyCLIPPromptExtractionRecipeProps {
@@ -481,7 +732,8 @@ export function makeTinyCLIPPromptAuditProps(
   });
   const weights = Object.fromEntries(
     Object.entries(getSyntheticMobileSAMWeights().groups).map(([name, data]) => [
-      name, view('float32', data.length, name)
+      name,
+      view('float32', data.length, name)
     ])
   );
   const tiles = Array.from({length: tileCount}, (_, index) => {
@@ -492,20 +744,24 @@ export function makeTinyCLIPPromptAuditProps(
       width: side,
       height: side,
       image: [imageBand('red'), imageBand('green'), imageBand('blue')] as const,
-      prompts: [{
-        box: view('float32', 4),
-        points: {
-          count: raster.MOBILE_SAM_MAXIMUM_POINTS,
-          coordinates: view('float32', 2 * raster.MOBILE_SAM_MAXIMUM_POINTS),
-          labels: view('uint32', raster.MOBILE_SAM_MAXIMUM_POINTS)
+      prompts: [
+        {
+          box: view('float32', 4),
+          points: {
+            count: raster.MOBILE_SAM_MAXIMUM_POINTS,
+            coordinates: view('float32', 2 * raster.MOBILE_SAM_MAXIMUM_POINTS),
+            labels: view('uint32', raster.MOBILE_SAM_MAXIMUM_POINTS)
+          }
         }
-      }],
+      ],
       detections: {
         boxes: view('float32x4', capacity),
-        ...(index === 0 ? {} : {
-          pixelBoxes: view('float32x4', capacity),
-          queryIds: view('uint32', capacity)
-        }),
+        ...(index === 0
+          ? {}
+          : {
+              pixelBoxes: view('float32x4', capacity),
+              queryIds: view('uint32', capacity)
+            }),
         status: {
           count: scalar(),
           requiredCount: scalar(),

@@ -2,14 +2,35 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {CPUDynamicSpatialPanelRegressionInput, DynamicPanelOptions} from '../../../src/gpu-spatial-analysis/spatial-regression/dynamic-panel/index';
+import type {
+  CPUDynamicSpatialPanelRegressionInput,
+  DynamicPanelOptions
+} from '../../../src/gpu-spatial-analysis/spatial-regression/dynamic-panel/index';
 
-const RESPONSE_BY_PERIOD = [[10, 20, 30], [12, 19, 33], [15, 23, 32], [14, 25, 37]];
-const PREDICTOR_BY_PERIOD = [[NaN, NaN, NaN], [5, 8, -2], [5, 9, 0], [7, 6, 1]];
-const DENSE_WEIGHTS = [[0, 2, 0], [0, 0, 0.5], [0, 0, 0]];
+const RESPONSE_BY_PERIOD = [
+  [10, 20, 30],
+  [12, 19, 33],
+  [15, 23, 32],
+  [14, 25, 37]
+];
+const PREDICTOR_BY_PERIOD = [
+  [NaN, NaN, NaN],
+  [5, 8, -2],
+  [5, 9, 0],
+  [7, 6, 1]
+];
+const DENSE_WEIGHTS = [
+  [0, 2, 0],
+  [0, 0, 0.5],
+  [0, 0, 0]
+];
 const INSTRUMENTS_BY_EQUATION = [
-  [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0],
-  [0, 0, 0, 1], [0, 0, 0, 0], [0, 0, 0, 1]
+  [1, 0, 0, 0],
+  [0, 1, 0, 0],
+  [0, 0, 1, 0],
+  [0, 0, 0, 1],
+  [0, 0, 0, 0],
+  [0, 0, 0, 1]
 ];
 
 export function createDynamicPanelFixture(periodCount = 4): {
@@ -24,8 +45,9 @@ export function createDynamicPanelFixture(periodCount = 4): {
       predictors: Float32Array.from(PREDICTOR_BY_PERIOD.slice(0, periodCount).flat()),
       instruments: Float32Array.from([
         ...new Array<number>(Math.min(periodCount, 2) * 3 * instrumentCount).fill(NaN),
-        ...INSTRUMENTS_BY_EQUATION.slice(0, Math.max(0, periodCount - 2) * 3)
-          .flatMap(row => row.slice(0, instrumentCount))
+        ...INSTRUMENTS_BY_EQUATION.slice(0, Math.max(0, periodCount - 2) * 3).flatMap(row =>
+          row.slice(0, instrumentCount)
+        )
       ]),
       weights: {
         // The spare slot is poisoned and should be ignored. The third entity is an island.
@@ -43,9 +65,11 @@ function dot(left: number[], right: number[]) {
 
 function determinant(matrix: number[][]) {
   const [first, second, third] = matrix;
-  return first[0] * (second[1] * third[2] - second[2] * third[1]) -
+  return (
+    first[0] * (second[1] * third[2] - second[2] * third[1]) -
     first[1] * (second[0] * third[2] - second[2] * third[0]) +
-    first[2] * (second[0] * third[1] - second[1] * third[0]);
+    first[2] * (second[0] * third[1] - second[1] * third[0])
+  );
 }
 
 /** Independent fixture oracle. Uses a dense W, an explicit instrument basis and Cramer's rule. */
@@ -76,17 +100,28 @@ export function computeDynamicPanelFixtureOracle(periodCount: 3 | 4) {
     return values.map(value => value / scale);
   });
   const projectedDesign = [0, 1, 2].map(column =>
-    basis.map(instrument => dot(instrument, design.map(row => row[column])))
+    basis.map(instrument =>
+      dot(
+        instrument,
+        design.map(row => row[column])
+      )
+    )
   );
   const projectedResponse = basis.map(instrument => dot(instrument, dependent));
   const normal = projectedDesign.map(left => projectedDesign.map(right => dot(left, right)));
   const right = projectedDesign.map(column => dot(column, projectedResponse));
   return {
-    design, dependent, normal, right,
-    coefficients: right.map((_, column) =>
-      determinant(normal.map((row, index) => row.map((value, entry) =>
-        entry === column ? right[index] : value
-      ))) / determinant(normal)
+    design,
+    dependent,
+    normal,
+    right,
+    coefficients: right.map(
+      (_, column) =>
+        determinant(
+          normal.map((row, index) =>
+            row.map((value, entry) => (entry === column ? right[index] : value))
+          )
+        ) / determinant(normal)
     )
   };
 }
@@ -101,12 +136,30 @@ export function makeUnidentifiedDynamicPanelInstruments() {
   // Four independent columns, all orthogonal to WΔy = [8, -0.5, 0, 4, 2.5, 0].
   return Float32Array.of(
     ...new Array<number>(24).fill(NaN),
-    0, 0, 1, 0,
-    0, 0, 0, 5,
-    1, 0, 0, 0,
-    0, 0, -2, 0,
-    0, 0, 0, 1,
-    0, 1, 0, 0
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    5,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    -2,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    1,
+    0,
+    0
   );
 }
 
@@ -151,6 +204,15 @@ export const DYNAMIC_PANEL_OPERATION_NAMES = {
   response: 'response',
   predictors: 'predictors',
   instruments: 'instruments',
-  weights: {offsets: 'offsets', neighbors: 'neighbors', weights: 'weights', status: {complete: 'complete'}},
-  output: {coefficients: 'coefficients', rowCount: 'rowCount', status: {code: 'code', validity: 'validity'}}
+  weights: {
+    offsets: 'offsets',
+    neighbors: 'neighbors',
+    weights: 'weights',
+    status: {complete: 'complete'}
+  },
+  output: {
+    coefficients: 'coefficients',
+    rowCount: 'rowCount',
+    status: {code: 'code', validity: 'validity'}
+  }
 };

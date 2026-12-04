@@ -12,7 +12,12 @@ import {
   type NetworkOptimizationKind
 } from '../../src/computation-lenses/scenarios/gpu-network/optimization-coverage.lens';
 import {COVERAGE_NETWORK_MOVEMENT_CASES} from '@luma-contributors/analysis/test/analysis-core/kernel-audit/cases-coverage-network-movement';
-import {auditKernelCase} from '@luma-contributors/analysis/test/analysis-core/kernel-audit/kernel-audit-runner';
+import {
+  auditKernelCase,
+  formatKernelAuditFindings,
+  getExpectedRejection,
+  getKernelAuditResultFailures
+} from '@luma-contributors/analysis/test/analysis-core/kernel-audit/kernel-audit-runner';
 import {GPUNetworkPointRouting} from '@luma-contributors/analysis/gpu-network';
 
 // The maximal 65536 serial relaxations belong to the bounded reference mode. The default
@@ -45,10 +50,18 @@ const coverageCases = COVERAGE_NETWORK_MOVEMENT_CASES.map(auditCase =>
 );
 
 for (const auditCase of coverageCases) {
-  it(`bounded coverage maximal shader audit: ${auditCase.exportName} ${auditCase.name}`, () => {
-    const result = auditKernelCase(auditCase);
-    expect(result.findings, JSON.stringify(result.findings)).toEqual([]);
-    expect(result.nodeCount).toBeGreaterThan(0);
+  const rejection = getExpectedRejection(auditCase);
+  it(`bounded coverage audit: ${auditCase.exportName} ${auditCase.name}`, () => {
+    const result = auditKernelCase(auditCase, rejection);
+    const failures = getKernelAuditResultFailures(result);
+    expect(failures, formatKernelAuditFindings(failures)).toEqual([]);
+    expect(result.rejected).toBe(Boolean(rejection));
+    if (rejection) {
+      expect(result.nodeCount).toBe(0);
+      expect(result.moduleCount).toBe(0);
+    } else {
+      expect(result.nodeCount).toBeGreaterThan(0);
+    }
   });
 }
 for (const kind of [

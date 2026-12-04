@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import {createTransientView, type GraphDataView} from '@luma.gl/graph/gpu-core';
 import {afterEach, expect, it} from 'vitest';
 import {
   GPURasterSceneFlow,
@@ -14,7 +14,8 @@ import {
 } from '../../../src/raster-analysis/optical-flow/scene-flow/gpu-raster-scene-flow-operation';
 import {
   getGPURasterSceneFlowParameterValues,
-  GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH
+  GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH,
+  GPU_RASTER_SCENE_FLOW_VISIBILITY_PARAMETER_LENGTH
 } from '../../../src/raster-analysis/optical-flow/scene-flow/scene-flow-parameters';
 import {
   getGPUSplatPerspectiveCameraCalibration,
@@ -27,15 +28,21 @@ import {
 import {getGPUCommandNodeKernelSources} from '../../utils/gpu-contributor-test-utils';
 import {
   computeSceneFlowReference,
+  computeSceneFlowVisibilityReference,
+  createAdjacentNormalDepths,
   createCorrectedCommonCentre,
   createDepthEdges,
   createFourTapDepth,
   createMovingForeground,
   createNonfiniteFlows,
   createOffCentreSubpixelFlows,
+  createPairedDepthScene,
   createRotatingCamera,
   createSmallSubpixelFlows,
+  createStationaryDepth49,
+  createTinyRightEdgeCrossing,
   createTranslatingPlane,
+  createVisibilityToleranceBoundary,
   encodeSceneFlowCamera
 } from './scene-flow-reference';
 
@@ -110,9 +117,7 @@ it('rejects tiny boundary crossings, missing positive-weight taps and isolated n
   const small = computeSceneFlowReference(createSmallSubpixelFlows());
   expect(small.validity[0]).toBe(0);
   expect(small.validity.slice(4090)).toEqual([0, 1, 1, 0, 0, 0]);
-  expect(small.displacement.slice(3 * 4091, 3 * 4093)).toEqual([
-    -(2 ** -13), 0, 0, 2 ** -13, 0, 0
-  ]);
+  expect(small.displacement.slice(3 * 4091, 3 * 4093)).toEqual([-(2 ** -13), 0, 0, 2 ** -13, 0, 0]);
   const nonfinite = computeSceneFlowReference(createNonfiniteFlows());
   expect(nonfinite.validity).toEqual([0, 0, 0, 1]);
   expect(nonfinite.displacement.slice(0, 9).every(Number.isNaN)).toBe(true);
@@ -158,14 +163,21 @@ it('uses the same integer-centered pinhole for row-major and splat camera record
   const intrinsics = [8, 0, 1.25, 0, 12, 2.75, 0, 0, 1];
   const extrinsics = [0, -1, 0, 2, 1, 0, 0, -3, 0, 0, 1, 4];
   const depthRange = {near: 0.5, far: 16};
-  const splatCamera = getGPUSplatPerspectiveCameraFromCalibration(intrinsics, extrinsics, depthRange);
+  const splatCamera = getGPUSplatPerspectiveCameraFromCalibration(
+    intrinsics,
+    extrinsics,
+    depthRange
+  );
   expect(splatCamera.principalPoint).toEqual([1.75, 3.25]);
   expect(splatCamera.viewMatrix).toEqual([0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 2, -3, 4, 1]);
   const calibration = getGPUSplatPerspectiveCameraCalibration(splatCamera);
   expect(Array.from(calibration.intrinsics)).toEqual(intrinsics);
   expect(Array.from(calibration.extrinsics)).toEqual(extrinsics);
   const rasterCamera = {...calibration, ...depthRange};
-  const packed = getGPURasterSceneFlowParameterValues({firstCamera: rasterCamera, secondCamera: splatCamera});
+  const packed = getGPURasterSceneFlowParameterValues({
+    firstCamera: rasterCamera,
+    secondCamera: splatCamera
+  });
   expect(Array.from(packed.slice(0, 4))).toEqual([8, 12, 1.25, 2.75]);
   expect(packed.slice(0, 15)).toEqual(packed.slice(15, 30));
   expect(Array.from(packed.slice(30, 33))).toEqual([0, 0, 0]);
@@ -175,7 +187,11 @@ it('packs relative origins before float32 and rejects invalid live-calibration i
   const plane = createTranslatingPlane();
   const firstCamera = encodeSceneFlowCamera(plane.firstCamera);
   const secondCamera = encodeSceneFlowCamera(plane.secondCamera);
-  const values = getGPURasterSceneFlowParameterValues({firstCamera, secondCamera, maximumDepthDifference: 2});
+  const values = getGPURasterSceneFlowParameterValues({
+    firstCamera,
+    secondCamera,
+    maximumDepthDifference: 2
+  });
   expect(values).toHaveLength(GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH);
   expect(Array.from(values.slice(30))).toEqual([0.25, -0.5, 0, 2]);
   const packFirst = (change: Partial<typeof firstCamera>) =>
@@ -227,7 +243,13 @@ it('refuses invalid image dimensions, coordinate context and view layouts', () =
   refusal({grid: {width: 8193, height: 1}}, /^scene-flow-test grid.width.*1.*8192/);
   refusal({grid: {width: 4096, height: 2049}}, /^scene-flow-test grid pixel count.*8388608/);
   refusal(
-    {spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle', units: 'meters'}},
+    {
+      spatialContext: {
+        coordinateSpace: 'longitude-latitude',
+        metric: 'great-circle',
+        units: 'meters'
+      }
+    },
     /^scene-flow-test spatialContext does not support longitude-latitude/
   );
   refusal(
@@ -240,7 +262,10 @@ it('refuses invalid image dimensions, coordinate context and view layouts', () =
     /^scene-flow-test flow.u must be packed, uint32-aligned float32/
   );
   const strided = graph.createDataView(buffer(48), {format: 'float32', length: 6, byteStride: 8});
-  refusal({flow: {...props.flow, v: strided}}, /^scene-flow-test flow.v must be packed, uint32-aligned float32/);
+  refusal(
+    {flow: {...props.flow, v: strided}},
+    /^scene-flow-test flow.v must be packed, uint32-aligned float32/
+  );
   refusal({mask: view('uint32', 5)}, /^scene-flow-test mask must have 6 rows/);
   refusal({inputComplete: view('uint32', 2)}, /^scene-flow-test inputComplete must have 1 rows/);
   refusal({parameters: view('float32', 33)}, /^scene-flow-test parameters must have 34 rows/);
@@ -251,7 +276,10 @@ it('refuses uncalibrated depth bands and unwritable or overlapping output layout
   const {firstDepth, secondDepth, output} = props;
   const refusal = (change: Partial<GPURasterSceneFlowProps>, message: RegExp) =>
     expect(() => new GPURasterSceneFlow({...props, ...change})).toThrow(message);
-  refusal({firstDepth: undefined}, /^scene-flow-test firstDepth must be a packed float32 buffer band/);
+  refusal(
+    {firstDepth: undefined},
+    /^scene-flow-test firstDepth must be a packed float32 buffer band/
+  );
   refusal(
     {secondDepth: {...secondDepth, format: 'uint32' as 'float32'}},
     /^scene-flow-test secondDepth must be a packed float32 buffer band/
@@ -272,7 +300,10 @@ it('refuses uncalibrated depth bands and unwritable or overlapping output layout
     {secondDepth: {...secondDepth, validity: view('uint32', 1)}},
     /^scene-flow-test secondDepth.validity must have 6 rows/
   );
-  refusal({output: undefined}, /^scene-flow-test output must supply displacement, validity and status/);
+  refusal(
+    {output: undefined},
+    /^scene-flow-test output must supply displacement, validity and status/
+  );
   refusal(
     {output: {...output, status: undefined as unknown as typeof output.status}},
     /^scene-flow-test output.status must supply complete and approximation/
@@ -294,7 +325,12 @@ it('refuses uncalibrated depth bands and unwritable or overlapping output layout
     /^scene-flow-test output.status.approximation must have 1 rows/
   );
   refusal(
-    {output: {...output, status: {...output.status, overflow: view('uint32', 1)} as typeof output.status}},
+    {
+      output: {
+        ...output,
+        status: {...output.status, overflow: view('uint32', 1)} as typeof output.status
+      }
+    },
     /^scene-flow-test output.status.overflow/
   );
   refusal(
@@ -340,8 +376,12 @@ it('snapshots masks, dimensions and status bindings and uses at most eight bindi
   expect(uses(gatherNode, originalDepth, 'storage-read')).toBe(true);
   expect(uses(gatherNode, originalFlow, 'storage-read')).toBe(true);
   expect(uses(liftNode, originalFlow, 'storage-read')).toBe(true);
-  const [prepare, gather, lift] = getGPUCommandNodeKernelSources(nodes).map(kernel => kernel.source);
-  expect([prepare, gather, lift].map(source => source.match(/@binding\(/g)?.length)).toEqual([4, 8, 8]);
+  const [prepare, gather, lift] = getGPUCommandNodeKernelSources(nodes).map(
+    kernel => kernel.source
+  );
+  expect([prepare, gather, lift].map(source => source.match(/@binding\(/g)?.length)).toEqual([
+    4, 8, 8
+  ]);
   expect(prepare).toContain('inputComplete[inputCompleteOffset] == 1u');
   expect(gather).toContain('const WIDTH = 3u;');
   expect(gather).toContain('var<storage, read> secondDepthValues');
@@ -382,12 +422,332 @@ it('declares packed operation outputs and rejects aliased or missing graph value
     }
   };
   const operation = new GPURasterSceneFlowOperation(props);
-  expect(operation.outputs['displacement']).toEqual({value: 'motion', format: 'float32x3', length: 6});
-  expect(operation.outputs['complete']).toEqual({value: 'complete-word', format: 'uint32', length: 1});
-  expect(() =>
-    new GPURasterSceneFlowOperation({...props, output: {...props.output, displacement: 'horizontal'}})
+  expect(operation.outputs['displacement']).toEqual({
+    value: 'motion',
+    format: 'float32x3',
+    length: 6
+  });
+  expect(operation.outputs['complete']).toEqual({
+    value: 'complete-word',
+    format: 'uint32',
+    length: 1
+  });
+  expect(
+    () =>
+      new GPURasterSceneFlowOperation({
+        ...props,
+        output: {...props.output, displacement: 'horizontal'}
+      })
   ).toThrow(/^raster-scene-flow outputs.displacement must name a graph value/);
   expect(() => new GPURasterSceneFlowOperation({...props, flow: {...props.flow, v: ''}})).toThrow(
     /^raster-scene-flow inputs.flowV must be a non-empty graph value name/
   );
+});
+
+it('resolves depth order, missing observations, boundaries and zero motion on two layers', () => {
+  const scene = createPairedDepthScene();
+  const result = computeSceneFlowVisibilityReference(scene);
+  // Valid moving foreground, occluded background, moving background, stationary background,
+  // predicted foreground with no observation, missing observed depth, missing prediction, outside.
+  // Second row: mask wins even outside, NaN flow, harmonic depth, two inclusive ties, invalid
+  // prediction, invalid source and out-of-range prediction.
+  expect(result.rowStatus).toEqual([1, 2, 1, 1, 0, 0, 0, 3, 0, 0, 1, 1, 1, 0, 0, 0]);
+  expect(result.validity).toEqual([1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0]);
+  expect(result.displacement.slice(0, 12)).toEqual([2, 0, 0, NaN, NaN, NaN, 4, 0, 0, 0, 0, 0]);
+  // Two equally weighted centre taps at 2 and 8 m give depth 3.2 m, rather than 5 m.
+  expect(result.displacement[30]).toBeCloseTo(-1.6);
+  expect(result.displacement[31]).toBeCloseTo(-1.2);
+  expect(result.displacement[32]).toBeCloseTo(-4.8);
+  expect(result.displacement.slice(33, 39)).toEqual([0, 0, 0, 0, 0, 0]);
+  const strict = computeSceneFlowVisibilityReference({
+    ...scene,
+    visibility: {...scene.visibility, tolerance: 0}
+  });
+  expect(strict.rowStatus.slice(10, 13)).toEqual([2, 2, 0]);
+  const edge = computeSceneFlowVisibilityReference({...scene, maximumDepthDifference: 2});
+  expect(edge.rowStatus[10]).toBe(0);
+});
+
+it('rejects both gaps just over tolerance and accepts an exact tie at the packed tolerance', () => {
+  const scene = createVisibilityToleranceBoundary();
+  for (const tolerance of [2, 2 - 2 ** -26]) {
+    const result = computeSceneFlowVisibilityReference({
+      ...scene,
+      visibility: {...scene.visibility, tolerance}
+    });
+    expect(result.rowStatus).toEqual([2, 0, 1]);
+    expect(result.validity).toEqual([0, 0, 1]);
+    expect(result.displacement).toEqual([NaN, NaN, NaN, NaN, NaN, NaN, 0, 0, 0]);
+  }
+});
+
+it('preserves exact-centre and constant-footprint observations at zero tolerance', () => {
+  const scene = createStationaryDepth49();
+  const stationary = computeSceneFlowVisibilityReference(scene);
+  expect(stationary.rowStatus).toEqual([1]);
+  expect(stationary.validity).toEqual([1]);
+  expect(stationary.displacement).toEqual([0, 0, 0]);
+
+  const constantFootprint = computeSceneFlowVisibilityReference({
+    ...scene,
+    grid: {width: 2, height: 1},
+    firstDepth: Float32Array.of(49, 49),
+    secondDepth: Float32Array.of(49, 49),
+    horizontal: Float32Array.of(0.5, 0),
+    vertical: new Float32Array(2),
+    visibility: {...scene.visibility, predictedSecondDepth: Float32Array.of(49, 49)}
+  });
+  expect(constantFootprint.rowStatus).toEqual([1, 1]);
+  expect(constantFootprint.displacement).toEqual([12.25, 0, 0, 0, 0, 0]);
+});
+
+it('recognizes a right-edge crossing even when the absolute destination rounds to the last column', () => {
+  const scene = createTinyRightEdgeCrossing();
+  const result = computeSceneFlowVisibilityReference(scene);
+  expect(1 + scene.horizontal[1]).toBe(1);
+  expect(result.rowStatus).toEqual([1, 3]);
+  expect(result.validity).toEqual([1, 0]);
+  expect(result.displacement).toEqual([0, 0, 0, NaN, NaN, NaN]);
+  expect(computeSceneFlowReference(scene).validity).toEqual([1, 0]);
+});
+
+it('distinguishes adjacent normal depths at zero tolerance', () => {
+  const result = computeSceneFlowVisibilityReference(createAdjacentNormalDepths());
+  expect(result.rowStatus).toEqual([2, 0, 1]);
+  expect(result.validity).toEqual([0, 0, 1]);
+  expect(result.displacement).toEqual([NaN, NaN, NaN, NaN, NaN, NaN, 0, 0, 0]);
+});
+
+it('appends a finite nonnegative visibility tolerance without changing legacy calibration words', () => {
+  const scene = createPairedDepthScene();
+  const cameras = {
+    firstCamera: encodeSceneFlowCamera(scene.firstCamera),
+    secondCamera: encodeSceneFlowCamera(scene.secondCamera)
+  };
+  const legacy = getGPURasterSceneFlowParameterValues(cameras);
+  expect(legacy).toHaveLength(GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH);
+  for (const tolerance of [0, 2 ** -126, scene.visibility.tolerance]) {
+    const values = getGPURasterSceneFlowParameterValues({
+      ...cameras,
+      visibilityDepthTolerance: tolerance
+    });
+    expect(values).toHaveLength(GPU_RASTER_SCENE_FLOW_VISIBILITY_PARAMETER_LENGTH);
+    expect(Array.from(new Uint32Array(values.buffer).slice(0, legacy.length))).toEqual(
+      Array.from(new Uint32Array(legacy.buffer))
+    );
+    expect(values[legacy.length]).toBe(tolerance);
+  }
+  for (const tolerance of [-1, NaN, Infinity, 2 ** 128]) {
+    expect(() =>
+      getGPURasterSceneFlowParameterValues({...cameras, visibilityDepthTolerance: tolerance})
+    ).toThrow(/^raster-scene-flow visibilityDepthTolerance must be a finite number in \[0,/);
+  }
+  expect(() =>
+    getGPURasterSceneFlowParameterValues({...cameras, visibilityDepthTolerance: 2 ** -149})
+  ).toThrow(/^raster-scene-flow visibilityDepthTolerance must encode as zero or a normal float32/);
+});
+
+function createVisibilityFixture() {
+  const {props, ...context} = createFixture();
+  const {view} = context;
+  const predictedSecondDepth = {
+    ...props.firstDepth,
+    id: 'predicted',
+    storage: {kind: 'buffer' as const, values: view('float32', 6)},
+    validity: view('uint32', 6)
+  };
+  return {
+    ...context,
+    props: {
+      ...props,
+      predictedSecondDepth,
+      parameters: view('float32', GPU_RASTER_SCENE_FLOW_VISIBILITY_PARAMETER_LENGTH),
+      output: {...props.output, rowStatus: view('uint32', 6)}
+    }
+  };
+}
+
+it('refuses invalid paired-depth topology, band metadata, layouts and aliases', () => {
+  const {props, view} = createVisibilityFixture();
+  const {predictedSecondDepth, output} = props;
+  const refusal = (change: Partial<GPURasterSceneFlowProps>, message: RegExp) =>
+    expect(() => new GPURasterSceneFlow({...props, ...change})).toThrow(message);
+  refusal(
+    {parameters: view('float32', GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH)},
+    /^scene-flow-test parameters must have 35 rows/
+  );
+  refusal(
+    {output: {...output, rowStatus: undefined}},
+    /^scene-flow-test output.rowStatus is required with predictedSecondDepth/
+  );
+  refusal(
+    {
+      predictedSecondDepth: undefined,
+      parameters: view('float32', GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH)
+    },
+    /^scene-flow-test predictedSecondDepth is required with output.rowStatus/
+  );
+  refusal(
+    {predictedSecondDepth: {...predictedSecondDepth, format: 'uint32' as 'float32'}},
+    /^scene-flow-test predictedSecondDepth must be a packed float32 buffer band/
+  );
+  refusal(
+    {predictedSecondDepth: false as unknown as GPURasterSceneFlowProps['predictedSecondDepth']},
+    /^scene-flow-test predictedSecondDepth must be a packed float32 buffer band/
+  );
+  refusal(
+    {predictedSecondDepth: {...predictedSecondDepth, offset: 1}},
+    /^scene-flow-test predictedSecondDepth.scale and offset must be identity/
+  );
+  refusal(
+    {predictedSecondDepth: {...predictedSecondDepth, noDataValue: -1}},
+    /^scene-flow-test predictedSecondDepth.noDataValue must be NaN or omitted/
+  );
+  refusal(
+    {
+      predictedSecondDepth: {
+        ...predictedSecondDepth,
+        storage: {kind: 'buffer', values: view('float32', 5)}
+      }
+    },
+    /^scene-flow-test predictedSecondDepth.storage.values must have 6 rows/
+  );
+  refusal(
+    {predictedSecondDepth: {...predictedSecondDepth, validity: view('uint32', 5)}},
+    /^scene-flow-test predictedSecondDepth.validity must have 6 rows/
+  );
+  refusal(
+    {output: {...output, rowStatus: view('uint32', 5)}},
+    /^scene-flow-test output.rowStatus must have 6 rows/
+  );
+  refusal(
+    {output: {...output, rowStatus: view('float32', 6) as unknown as GraphDataView<'uint32'>}},
+    /^scene-flow-test output.rowStatus must be packed, uint32-aligned uint32/
+  );
+  refusal(
+    {output: {...output, rowStatus: output.validity}},
+    /^scene-flow-test output.validity.*output.rowStatus.*must not overlap/
+  );
+  refusal(
+    {output: {...output, rowStatus: predictedSecondDepth.validity}},
+    /^scene-flow-test.*output.rowStatus conflicts with predictedSecondDepth.validity/
+  );
+});
+
+it('captures the paired-depth view bindings and uses one scratch plane and at most eight bindings', () => {
+  const {props, graph, device, view} = createVisibilityFixture();
+  const prediction = props.predictedSecondDepth.storage.values;
+  const rowStatus = props.output.rowStatus;
+  const contributor = new GPURasterSceneFlow(props);
+  props.predictedSecondDepth.storage.values = view('float32', 6);
+  props.output.rowStatus = view('uint32', 6);
+  const before = getAuditResourceCounts({graph, device});
+  const nodes = contributor.getCommandNodes(graph);
+  expect(getAuditResourceCounts({graph, device}).buffers - before.buffers).toBe(1);
+  expect(nodes.map(node => node.id)).toEqual([
+    'scene-flow-test-prepare',
+    'scene-flow-test-gather',
+    'scene-flow-test-visibility',
+    'scene-flow-test-lift'
+  ]);
+  expect(
+    nodes[2].resources?.some(
+      resource =>
+        'buffer' in resource && resource.buffer === prediction && resource.usage === 'storage-read'
+    )
+  ).toBe(true);
+  expect(
+    nodes[3].resources?.some(
+      resource =>
+        'buffer' in resource &&
+        resource.buffer === rowStatus &&
+        resource.usage === 'storage-read-write'
+    )
+  ).toBe(true);
+  const [prepare, gather, visibility, lift] = getGPUCommandNodeKernelSources(nodes).map(
+    kernel => kernel.source
+  );
+  expect(
+    [prepare, gather, visibility, lift].map(source => source.match(/@binding\(/g)?.length)
+  ).toEqual([4, 8, 6, 8]);
+  expect(prepare).toContain('var<storage, read> parameters: array<u32>');
+  expect(prepare).toContain('toleranceWord = parameters[parametersOffset + 34u]');
+  expect(gather).toContain('else if (location.outsideImage)');
+  expect(visibility).toContain(
+    'predictedSecondDepthValues[predictedSecondDepthValuesOffset + pixel]'
+  );
+  expect(visibility).toContain('return observedDepth;');
+  expect(lift).toContain('rowStatus[rowStatusOffset + index] = classification;');
+});
+
+it.each([
+  false,
+  true
+])('allows a caller resource with the former scratch ID (paired depth %s)', paired => {
+  const {props, graph} = paired ? createVisibilityFixture() : createFixture();
+  createTransientView(graph, 'raster-scene-flow-matched-depth', 'float32', 6);
+  const nodes = new GPURasterSceneFlow({...props, id: undefined}).getCommandNodes(graph);
+  expect(nodes).toHaveLength(paired ? 4 : 3);
+});
+
+it('uses numbered scratch for an occupied matched-depth buffer', () => {
+  const {props, graph} = createFixture();
+  const resourceId = 'raster-scene-flow-internal-matched-depth';
+  createTransientView(graph, resourceId, 'float32', 6);
+  new GPURasterSceneFlow({...props, id: undefined}).getCommandNodes(graph);
+  expect(() => createTransientView(graph, `${resourceId}-1`, 'float32', 6)).toThrow(
+    'already in use'
+  );
+});
+
+it('checks paired-depth graph operation port names and declares the status output', () => {
+  const props: RasterSceneFlowOperationProps = {
+    grid: {width: 3, height: 2},
+    firstDepth: {values: 'first-depth'},
+    secondDepth: {values: 'second-depth'},
+    predictedSecondDepth: {values: 'predicted', validity: 'prediction-validity'},
+    flow: {u: 'horizontal', v: 'vertical'},
+    parameters: 'camera-words',
+    output: {
+      displacement: 'motion',
+      validity: 'valid',
+      rowStatus: 'row-status',
+      status: {complete: 'complete-word', approximation: 'approximation-word'}
+    }
+  };
+  const operation = new GPURasterSceneFlowOperation(props);
+  expect(operation.inputs['predictedSecondDepth']).toBe('predicted');
+  expect(operation.inputs['predictedSecondDepthValidity']).toBe('prediction-validity');
+  expect(operation.outputs['rowStatus']).toEqual({
+    value: 'row-status',
+    format: 'uint32',
+    length: 6
+  });
+  expect(
+    () =>
+      new GPURasterSceneFlowOperation({...props, output: {...props.output, rowStatus: undefined}})
+  ).toThrow(/^raster-scene-flow output.rowStatus is required with predictedSecondDepth/);
+  expect(
+    () => new GPURasterSceneFlowOperation({...props, predictedSecondDepth: undefined})
+  ).toThrow(/^raster-scene-flow predictedSecondDepth is required with output.rowStatus/);
+  expect(
+    () => new GPURasterSceneFlowOperation({...props, predictedSecondDepth: {values: ''}})
+  ).toThrow(/^raster-scene-flow inputs.predictedSecondDepth must be a non-empty graph value name/);
+  for (const invalidPrediction of [null, false]) {
+    expect(
+      () =>
+        new GPURasterSceneFlowOperation({
+          ...props,
+          predictedSecondDepth:
+            invalidPrediction as unknown as RasterSceneFlowOperationProps['predictedSecondDepth']
+        })
+    ).toThrow(/^raster-scene-flow predictedSecondDepth must supply a values name when provided/);
+  }
+  expect(
+    () =>
+      new GPURasterSceneFlowOperation({
+        ...props,
+        output: {...props.output, rowStatus: 'prediction-validity'}
+      })
+  ).toThrow(/^raster-scene-flow outputs.rowStatus must name a graph value/);
 });

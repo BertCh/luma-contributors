@@ -41,6 +41,8 @@ const UNAUDITED_STATUS_RECORDS: readonly string[] = [];
  * against each class's output type (catalog CAT-101).
  */
 const CODED_STATUS_RECORDS: Readonly<Record<string, string>> = {
+  CPUResistanceConnectivityOperation:
+    'packed uint32x4 row [converged, iteration count, reachable, invalid edge count]',
   GPUSegmentSnap: 'candidateOverflow is per-line; counts is a packed uint32x4 row per line',
   GPUSplatBlockedTransportMorph:
     'blockDiagnostics publishes one row per block; the output omits the inherited dense scalar status',
@@ -104,6 +106,8 @@ const UNINSPECTABLE_STATUS_RECORDS: Readonly<Record<string, string>> = {
   'dataframe-analysis:diagnoseFloat32Narrowing':
     'CPU report; overflowCount is Float32 range overflow, not capacity',
   'dataframe-analysis:scanWideNumericColumnOnGpu': 'host result after readback; no GPU status view',
+  'geospatial-analysis:exportGPUIndexedMeshToOBJ':
+    'host OBJ bytes after readback; no output status view',
   'gpu-spatial-analysis:GPUGammaStatistic':
     'GPUEdgeAssociationOutput holds only `statistic` (props reach it through an intersection)',
   'gpu-spatial-analysis:GPURegionStatisticsReadback': 'readback adapter; host results',
@@ -124,7 +128,9 @@ const UNINSPECTABLE_STATUS_RECORDS: Readonly<Record<string, string>> = {
   'gpu-spatial-analysis:addStreetProfilesRecipe': 'result has no status',
   'gpu-spatial-analysis:computePolygonContiguityOnCPU': 'CPU function; host diagnostics',
   'gpu-spatial-analysis:getHealpixCellBoundary': 'CPU function; no status',
-  'gpu-spatial-analysis:preparePolygonContiguityTopology': 'CPU function; host diagnostics'
+  'gpu-spatial-analysis:preparePolygonContiguityTopology': 'CPU function; host diagnostics',
+  'raster-analysis:getGPUImageHeightSurfaceControlParameterValues':
+    'parameter packing; no output status'
 };
 
 function listSourceFiles(directory: string): string[] {

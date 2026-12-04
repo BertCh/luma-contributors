@@ -76,7 +76,8 @@ export function getRoadEndpointStitchingNodes<Parameters>(
 ): GPUCommandNode<Parameters>[] {
   const {tiles, seams, cellCount, edgeCapacity, nodeCapacity, sourceTileCount} = layout;
   const {cellSizeMode} = options;
-  const words = (name: string, length: number) => createTransientView(graph, `${id}-${name}`, 'uint32', length);
+  const words = (name: string, length: number) =>
+    createTransientView(graph, `${id}-${name}`, 'uint32', length);
   const {topology, nodes, pieces, status} = output;
   const scratch = {
     nodeCounts: words('tile-node-counts', sourceTileCount + 1),
@@ -86,7 +87,9 @@ export function getRoadEndpointStitchingNodes<Parameters>(
     lengths: createTransientView(graph, `${id}-lengths`, 'float32', edgeCapacity)
   };
   const attachments = seams.length ? words('cell-attachments', cellCount) : undefined;
-  const tilesWithSeams = new Set(seams.flatMap(({firstTile, secondTile}) => [firstTile, secondTile]));
+  const tilesWithSeams = new Set(
+    seams.flatMap(({firstTile, secondTile}) => [firstTile, secondTile])
+  );
   const edgeFlags = words('edge-flags', edgeCapacity);
   const retraced = layout.retraceGroups.map(group =>
     getRoadRetraceNodes(graph, id, group, grid, options, parameters)
@@ -100,22 +103,36 @@ export function getRoadEndpointStitchingNodes<Parameters>(
       value: `${layout.inputAttachmentCoverageIncomplete ? ATTACHMENT_COVERAGE_INCOMPLETE : 0}u`
     }),
     createFillNode(graph, {
-      id: `${id}-clear-node-counts`, operation: OPERATION, view: scratch.nodeCounts, type: 'u32', value: '0u'
+      id: `${id}-clear-node-counts`,
+      operation: OPERATION,
+      view: scratch.nodeCounts,
+      type: 'u32',
+      value: '0u'
     }),
-    ...layout.retraceGroups.flatMap(group => group.tiles.map(tile =>
-      getRoadSourceLossNode(graph, id, tile, scratch.loss)
-    )),
+    ...layout.retraceGroups.flatMap(group =>
+      group.tiles.map(tile => getRoadSourceLossNode(graph, id, tile, scratch.loss))
+    ),
     ...retraced.flatMap(result => result.nodes),
     ...tiles.map(tile => getRoadTileCountNode(graph, id, tile, scratch)),
-    ...retraced.map(result => getRoadTileCountNode(graph, id, result.tile, scratch, result.iterationLimitReached)),
+    ...retraced.map(result =>
+      getRoadTileCountNode(graph, id, result.tile, scratch, result.iterationLimitReached)
+    ),
     ...new GPUScan({
-      id: `${id}-scan-tile-counts`, input: scratch.nodeCounts, output: scratch.nodeOffsets
+      id: `${id}-scan-tile-counts`,
+      input: scratch.nodeCounts,
+      output: scratch.nodeOffsets
     }).getCommandNodes(graph)
   ];
   if (attachments) {
-    commands.push(createFillNode(graph, {
-      id: `${id}-clear-attachments`, operation: OPERATION, view: attachments, type: 'u32', value: '0xffffffffu'
-    }));
+    commands.push(
+      createFillNode(graph, {
+        id: `${id}-clear-attachments`,
+        operation: OPERATION,
+        view: attachments,
+        type: 'u32',
+        value: '0xffffffffu'
+      })
+    );
   }
   for (const tile of [...tiles, ...retraced.map(result => result.tile)]) {
     commands.push(
@@ -129,33 +146,36 @@ export function getRoadEndpointStitchingNodes<Parameters>(
   if (attachments) {
     for (const [seamIndex, seam] of seams.entries()) {
       const {firstTile} = seam;
-      commands.push(createWGSLKernelNode(graph, {
-        id: `${id}-seam-${seamIndex}`,
-        operation: OPERATION,
-        invocationCount: seam.length,
-        constants: {
-          WIDTH: grid.width,
-          ...(cellSizeMode === 'uniform' ? {} : {PIXEL_SHIFT: grid.pixelInterpretation === 'area' ? 0.5 : 0}),
-          FIRST_CELL: seam.firstCell,
-          SECOND_CELL: seam.secondCell,
-          FIRST_STRIDE: seam.firstStride,
-          SECOND_STRIDE: seam.secondStride,
-          FIRST_TILE_CELL_OFFSET: firstTile.cellOffset,
-          FIRST_TILE_WIDTH: firstTile.width,
-          FIRST_TILE_COLUMN: firstTile.pixelBounds[0],
-          FIRST_TILE_ROW: firstTile.pixelBounds[1],
-          EDGE_OFFSET: seam.pairOffset,
-          SIDE: seam.side,
-          NODE_CAPACITY: nodeCapacity
-        },
-        bindings: [
-          getWGSLKernelBinding('attachments', attachments),
-          getWGSLKernelBinding('parameters', parameters),
-          getWGSLKernelBinding('outputEndpoints', scratch.endpoints, 'read_write'),
-          getWGSLKernelBinding('outputLengths', scratch.lengths, 'read_write'),
-          getWGSLKernelBinding('loss', scratch.loss, 'atomic')
-        ],
-        declarations: `override WIDTH: u32;
+      commands.push(
+        createWGSLKernelNode(graph, {
+          id: `${id}-seam-${seamIndex}`,
+          operation: OPERATION,
+          invocationCount: seam.length,
+          constants: {
+            WIDTH: grid.width,
+            ...(cellSizeMode === 'uniform'
+              ? {}
+              : {PIXEL_SHIFT: grid.pixelInterpretation === 'area' ? 0.5 : 0}),
+            FIRST_CELL: seam.firstCell,
+            SECOND_CELL: seam.secondCell,
+            FIRST_STRIDE: seam.firstStride,
+            SECOND_STRIDE: seam.secondStride,
+            FIRST_TILE_CELL_OFFSET: firstTile.cellOffset,
+            FIRST_TILE_WIDTH: firstTile.width,
+            FIRST_TILE_COLUMN: firstTile.pixelBounds[0],
+            FIRST_TILE_ROW: firstTile.pixelBounds[1],
+            EDGE_OFFSET: seam.pairOffset,
+            SIDE: seam.side,
+            NODE_CAPACITY: nodeCapacity
+          },
+          bindings: [
+            getWGSLKernelBinding('attachments', attachments),
+            getWGSLKernelBinding('parameters', parameters),
+            getWGSLKernelBinding('outputEndpoints', scratch.endpoints, 'read_write'),
+            getWGSLKernelBinding('outputLengths', scratch.lengths, 'read_write'),
+            getWGSLKernelBinding('loss', scratch.loss, 'atomic')
+          ],
+          declarations: `override WIDTH: u32;
   ${cellSizeMode === 'uniform' ? '' : 'override PIXEL_SHIFT: f32;'}
   override FIRST_CELL: u32;
   override SECOND_CELL: u32;
@@ -172,7 +192,7 @@ export function getRoadEndpointStitchingNodes<Parameters>(
   ${getSkeletonStepLengthWGSL(cellSizeMode)}
   ${IS_FINITE_VALUE_WGSL}
   ${LOSS_CONSTANTS}`,
-        body: `let firstCell = FIRST_CELL + index * FIRST_STRIDE;
+          body: `let firstCell = FIRST_CELL + index * FIRST_STRIDE;
   let secondCell = SECOND_CELL + index * SECOND_STRIDE;
   let firstNode = attachments[attachmentsOffset + firstCell];
   let secondNode = attachments[attachmentsOffset + secondCell];
@@ -193,7 +213,8 @@ export function getRoadEndpointStitchingNodes<Parameters>(
   outputEndpoints[outputEndpointsOffset + 2u * edge] = nodes.x;
   outputEndpoints[outputEndpointsOffset + 2u * edge + 1u] = nodes.y;
   outputLengths[outputLengthsOffset + edge] = distance;`
-      }));
+        })
+      );
     }
   }
   commands.push(
@@ -211,7 +232,10 @@ export function getRoadEndpointStitchingNodes<Parameters>(
       body: 'edgeFlags[edgeFlagsOffset + index] = u32(endpoints[endpointsOffset + 2u * index] < NODE_CAPACITY);'
     }),
     ...new GPUReduction({
-      id: `${id}-count-edges`, input: edgeFlags, output: pieces.status.count, operation: 'sum'
+      id: `${id}-count-edges`,
+      input: edgeFlags,
+      output: pieces.status.count,
+      operation: 'sum'
     }).getCommandNodes(graph),
     createWGSLKernelNode(graph, {
       id: `${id}-publish-node-count`,
@@ -295,7 +319,10 @@ function getRoadTileCountNode<Parameters>(
   scratch: StitchingScratch,
   retraceLimit?: Word
 ) {
-  const {skeleton: {nodes, edges}, status} = tile.network;
+  const {
+    skeleton: {nodes, edges},
+    status
+  } = tile.network;
   return createWGSLKernelNode(graph, {
     id: `${id}-tile-${tile.tileIndex}-read-count`,
     operation: OPERATION,
@@ -423,15 +450,17 @@ function getRoadAttachmentNode<Parameters>(
     bindings: [
       getWGSLKernelBinding('attachments', attachments, 'atomic'),
       getWGSLKernelBinding('loss', scratch.loss, 'atomic'),
-      ...(attachmentNodes ? [
-        getWGSLKernelBinding('explicitNodes', attachmentNodes),
-        getWGSLKernelBinding('nodeCounts', scratch.nodeCounts),
-        getWGSLKernelBinding('nodeOffsets', scratch.nodeOffsets)
-      ] : [
-        getWGSLKernelBinding('endpoints', scratch.endpoints),
-        getWGSLKernelBinding('startCells', edges.sourceFeatureRows),
-        getWGSLKernelBinding('endCells', edges.endAttachmentCells)
-      ])
+      ...(attachmentNodes
+        ? [
+            getWGSLKernelBinding('explicitNodes', attachmentNodes),
+            getWGSLKernelBinding('nodeCounts', scratch.nodeCounts),
+            getWGSLKernelBinding('nodeOffsets', scratch.nodeOffsets)
+          ]
+        : [
+            getWGSLKernelBinding('endpoints', scratch.endpoints),
+            getWGSLKernelBinding('startCells', edges.sourceFeatureRows),
+            getWGSLKernelBinding('endCells', edges.endAttachmentCells)
+          ])
     ],
     body: hasExplicitAttachments
       ? `if (!isBorder(index)) { return; }

@@ -8,10 +8,15 @@ import type {GPUSplatTransportMorphOutput} from '../../../src/splat-analysis/tra
 
 export type TransportTestFormat = 'float32' | 'float32x3' | 'float32x4' | 'uint32' | 'unorm8x4';
 type TransportTestView = <Format extends TransportTestFormat>(
-  format: Format, length: number
+  format: Format,
+  length: number
 ) => GraphDataView<Format>;
 
-export function makeTransportPairOutput(view: TransportTestView, pairCount: number, sourceCount: number) {
+export function makeTransportPairOutput(
+  view: TransportTestView,
+  pairCount: number,
+  sourceCount: number
+) {
   return {
     positions: view('float32x3', pairCount),
     scales: view('float32x3', pairCount),
@@ -26,7 +31,10 @@ export function makeTransportPairOutput(view: TransportTestView, pairCount: numb
   };
 }
 
-export function makeTransportDiagnostics(view: TransportTestView, blockCount: number): GPUSplatTransportBlockDiagnostics {
+export function makeTransportDiagnostics(
+  view: TransportTestView,
+  blockCount: number
+): GPUSplatTransportBlockDiagnostics {
   return {
     sourceMass: view('float32', blockCount),
     destinationMass: view('float32', blockCount),
@@ -45,7 +53,9 @@ export function makeTransportDiagnostics(view: TransportTestView, blockCount: nu
 }
 
 export function makeDenseTransportOutput(
-  view: TransportTestView, sourceCount: number, destinationCount: number
+  view: TransportTestView,
+  sourceCount: number,
+  destinationCount: number
 ): GPUSplatTransportMorphOutput {
   return {
     ...makeTransportPairOutput(view, sourceCount * destinationCount, sourceCount),

@@ -13,7 +13,10 @@ import {
   type GPUCostDistanceProps
 } from '../../../src/raster-analysis/cost-distance/gpu-cost-distance';
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/gpu-raster-grid';
-import {createNullWebGPUDevice, getParsedKernelSources} from '../../utils/gpu-contributor-test-utils';
+import {
+  createNullWebGPUDevice,
+  getParsedKernelSources
+} from '../../utils/gpu-contributor-test-utils';
 import {
   createLegacyPredecessorFixtures,
   createRepairFixtures,
@@ -29,7 +32,10 @@ function createProps(graph: GPUCommandGraph) {
     friction: {
       id: 'friction',
       format: 'float32',
-      storage: {kind: 'buffer', values: createTransientView(graph, 'friction', 'float32', CELL_COUNT)}
+      storage: {
+        kind: 'buffer',
+        values: createTransientView(graph, 'friction', 'float32', CELL_COUNT)
+      }
     },
     parameters: createTransientView(graph, 'settings', 'float32', 8),
     sources: createTransientView(graph, 'sources', 'uint32', 1),
@@ -103,8 +109,19 @@ it('captures declared getters and rejects a writable status without a writer', (
     const props = createProps(graph);
     const {costs, backLinks, status} = props.output;
     const inheritedOutput: GPUCostDistanceOutput = Object.assign(
-      Object.create({get backLinks() { return backLinks; }}),
-      {costs, status: Object.create({get converged() { return status.converged; }})}
+      Object.create({
+        get backLinks() {
+          return backLinks;
+        }
+      }),
+      {
+        costs,
+        status: Object.create({
+          get converged() {
+            return status.converged;
+          }
+        })
+      }
     );
     const ordinary = new GPUCostDistance(
       Object.assign(Object.create(props), {repair: undefined, output: inheritedOutput})
@@ -112,12 +129,15 @@ it('captures declared getters and rejects a writable status without a writer', (
     expect(ordinary.props.sources).toBe(props.sources);
     expect(ordinary.props.output.backLinks).toBe(backLinks);
     expect(ordinary.props.output.status?.converged).toBe(status.converged);
-    expect(ordinary.getCommandNodes(graph).map(node => node.id)).toContain('repair-test-back-links');
+    expect(ordinary.getCommandNodes(graph).map(node => node.id)).toContain(
+      'repair-test-back-links'
+    );
 
     const unsupportedStatus = {complete: status.converged, converged: status.converged};
     for (const repair of [undefined, props.repair]) {
-      expect(() => new GPUCostDistance({...props, repair, output: {costs, status: unsupportedStatus}}))
-        .toThrow(/^repair-test output\.status\.complete has no writer.*converged/);
+      expect(
+        () => new GPUCostDistance({...props, repair, output: {costs, status: unsupportedStatus}})
+      ).toThrow(/^repair-test output\.status\.complete has no writer.*converged/);
     }
   } finally {
     device.destroy();

@@ -50,7 +50,8 @@ export default defineOperationRun({
     const solar = builder.allocate('solar', 'float32', GPU_TERRAIN_CAST_SHADOW_PARAMETER_LENGTH);
     const sunVisibility = builder.allocate('sun-visibility', 'float32', cellCount);
     const tileCount =
-      Math.ceil(WIDTH / GPU_DIRTY_REGION_TILE_SIZE) * Math.ceil(HEIGHT / GPU_DIRTY_REGION_TILE_SIZE);
+      Math.ceil(WIDTH / GPU_DIRTY_REGION_TILE_SIZE) *
+      Math.ceil(HEIGHT / GPU_DIRTY_REGION_TILE_SIZE);
     const pixelBounds = builder.allocate(
       'affected-bounds',
       'uint32',
@@ -141,8 +142,14 @@ export default defineOperationRun({
         glyphs: [
           {
             shape: 'box',
-            minimum: [(column / WIDTH) * world.width, (1 - (row + WALL_ROWS) / HEIGHT) * world.height],
-            maximum: [((column + WALL_COLUMNS) / WIDTH) * world.width, (1 - row / HEIGHT) * world.height]
+            minimum: [
+              (column / WIDTH) * world.width,
+              (1 - (row + WALL_ROWS) / HEIGHT) * world.height
+            ],
+            maximum: [
+              ((column + WALL_COLUMNS) / WIDTH) * world.width,
+              (1 - row / HEIGHT) * world.height
+            ]
           }
         ],
         readout: `wall at cell ${column}, ${row}`

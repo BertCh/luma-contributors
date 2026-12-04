@@ -16,7 +16,8 @@ import {
   type GPUApproximationStatusPort,
   type GPUCompletenessStatusPort,
   type GPURasterCellSizeMode,
-  type GPUSpatialContext
+  type GPUSpatialContext,
+  type GPUUncertaintyStatusPort
 } from '@luma-contributors/analysis/analysis-core';
 import type {
   GPUCommandGraph,
@@ -32,9 +33,9 @@ import {
   snapshotRasterBand,
   validateRasterBand,
   validateRasterBandBelongsToGraph,
-  validateRasterBuffersDistinct,
   validateRasterTextureBand
 } from '../../raster-analysis/raster-band-utils';
+import {validateRasterWritableDispatches} from '../../raster-analysis/raster-grid/raster-view-validation';
 import {validateTerrainBindings} from '../terrain-processing/terrain-binding-preflight';
 import {createTerrainNoiseNodes, type TerrainNoiseKernelProps} from './terrain-noise-kernels';
 import {
@@ -48,10 +49,13 @@ import {
 } from './terrain-noise-parameters';
 
 const STATUS_FIELDS = ['complete', 'approximation'] as const;
+const AREA_STATUS_FIELDS = [...STATUS_FIELDS, 'unresolvedCount'] as const;
 /** Six acoustic passes, two possible raster conversions and allowance for the final reduction. */
 const MAXIMUM_TERRAIN_NOISE_COMMAND_NODES = 16;
 /** One barrier raster conversion and one pass to pack optional profile inputs. */
 const TERRAIN_NOISE_BARRIER_COMMAND_NODES = 2;
+/** One weighting pass plus up to three uint32 reduction levels and one publication pass. */
+const TERRAIN_NOISE_AREA_COMMAND_NODES = 5;
 /** Two DEM bindings, a packed raster, positions, spectra, settings and pair levels. */
 const TERRAIN_NOISE_BARRIER_PROFILE_BINDINGS = 7;
 /** Both upstream band canonicalization routes dispatch fixed 8×8 workgroups. */
@@ -95,8 +99,12 @@ export type GPUTerrainNoisePropagationOutput = {
    * than 1,000 metres in 3D. Unresolved receivers and silence have flag 0.
    */
   outOfRange?: GraphDataView<'uint32'>;
-  /** One uint32 word per field. Complete certifies coverage of the requested approximate model. */
-  status: Required<GPUCompletenessStatusPort & GPUApproximationStatusPort>;
+  /**
+   * One uint32 word per field. Complete certifies coverage of the requested approximate model.
+   * Area mode also requires unresolvedCount, the number of unresolved receiver/element pairs.
+   */
+  status: Required<GPUCompletenessStatusPort & GPUApproximationStatusPort> &
+    Pick<GPUUncertaintyStatusPort, 'unresolvedCount'>;
 };
 
 export type GPUTerrainNoisePropagationProps = {
@@ -124,33 +132,48 @@ export type GPUTerrainNoisePropagationProps = {
   /** Optional calibrated ground factor G in [0, 1], on the same grid as elevation. */
   groundFactor?: GPURasterBand;
   /**
-   * One packed float32x3 row per source: [column, row, height above DEM in metres].
+   * One packed float32x3 row per point source or area element: [column, row, height above DEM in metres].
    * Integer column/row coordinates refer to pixel centers. Fractional positions within the
    * range of pixel centers are allowed.
    */
   sourcePositions: GraphDataView<'float32x3'>;
-  /** Source-major packed float32 spectra, with 8 dB re 1 pW values per source. -Infinity is silent. */
+  /**
+   * Source-major packed float32 spectra, eight bands per position. Point mode uses dB re 1 pW.
+   * Area mode uses dB re 1 pW/m² at each quadrature point. -Infinity is silent.
+   */
   sourceSoundPowerLevels: GraphDataView<'float32'>;
+  /**
+   * Optional area-source mode. Supply one packed float32 area in m² per quadrature point.
+   * Weights are integrated as supplied. Each weight must be positive, finite and at least 2^-126.
+   * An invalid weight leaves its path unresolved at every receiver. Requires
+   * output.status.unresolvedCount, one uint32 counting all unresolved receiver/element pairs.
+   */
+  sourceAreaWeights?: GraphDataView<'float32'>;
   /** Packed float32 settings with cellSizeMode matching this contributor, as returned by the packer. */
   parameters: GraphDataView<'float32'>;
-  /** Maximum distinct interior sample positions per ray, 0–256. Defaults to 128. Zero disables interior sampling. */
+  /**
+   * Maximum distinct interior sample positions per ray, 0–256. Defaults to 128.
+   * Screened rays with a barrier band revisit those positions once. Zero disables interior sampling.
+   */
   maximumProfileSamples?: number;
   output: GPUTerrainNoisePropagationOutput;
 };
 
 /**
- * Estimated outdoor point-source levels using simplified ISO 9613-2:1996 ground and single-edge
- * diffraction terms. Uses one path-averaged G for the three ground regions, a single vertical
- * diffraction path over the sample with greatest resolvable positive clearance above the direct
- * ray, with clearance ties resolved by greatest diffracted path excess. A screened ray with a
- * barrier band revisits its profile positions to resolve ties against the final maximum. The
- * model uses Kmet = 1, isotropic sources, straight rays and no reflection paths. A coarse profile
- * budget can miss narrow obstructions. These are screening estimates, without ISO conformance claims.
+ * Estimated outdoor point- and area-source levels using simplified ISO 9613-2:1996 ground and
+ * single-edge diffraction terms. Uses one path-averaged G for the three ground regions and a
+ * single vertical diffraction path. Terrain-only screening walks the profile once, comparing
+ * clearance with the running maximum and keeping the greatest path excess among ties as it goes.
+ * With a barrier band, screened rays revisit their profile to resolve ties against the final
+ * maximum. The model uses Kmet = 1, isotropic sources, straight rays and no reflection paths.
+ * A coarse profile budget can miss narrow obstructions. Area mode applies the same attenuation
+ * to caller-supplied quadrature points, weighting their received energies by area. One unresolved
+ * path invalidates its receiver. These are screening estimates, without ISO conformance claims.
  *
  * Compile-time: grid dimensions, pixel interpretation, cellSizeMode, spatialContext, profile
- * budget, view layouts and presence of optional barrier and ground-factor rasters. Per-frame:
+ * budget, view layouts, area mode and presence of optional barrier and ground-factor rasters. Per-frame:
  * affine-derived cell sizes and row edges, receiver height, scalar G, absorption, source
- * positions/heights and spectra, and raster values and validity.
+ * positions/heights, spectra, area weights, and raster values and validity.
  */
 export class GPUTerrainNoisePropagation implements GPUCommandNodeProducer {
   readonly id: string;
@@ -168,6 +191,7 @@ export class GPUTerrainNoisePropagation implements GPUCommandNodeProducer {
       'groundFactor',
       'sourcePositions',
       'sourceSoundPowerLevels',
+      'sourceAreaWeights',
       'parameters',
       'maximumProfileSamples',
       'output'
@@ -199,19 +223,26 @@ export class GPUTerrainNoisePropagation implements GPUCommandNodeProducer {
       'outOfRange',
       'status'
     ]);
+    const areaMode = captured.sourceAreaWeights !== undefined;
+    const statusFieldNames = areaMode
+      ? 'complete, approximation and unresolvedCount'
+      : 'complete and approximation';
     validateRequirement(
       id,
       outputFields.status != null && typeof outputFields.status === 'object',
-      'output.status must provide complete and approximation views'
+      `output.status must provide ${statusFieldNames} views`
     );
     validateStatusFields(
       id,
       outputFields.status,
-      STATUS_FIELDS,
+      areaMode ? AREA_STATUS_FIELDS : STATUS_FIELDS,
       key =>
-        `output.status must contain only complete and approximation views (${String(key)} is unsupported)`
+        `output.status must contain only ${statusFieldNames} views (${String(key)} is unsupported)`
     );
-    const status = captureConstructionFields(outputFields.status, STATUS_FIELDS);
+    const status = Object.freeze({
+      ...captureConstructionFields(outputFields.status, STATUS_FIELDS),
+      ...(areaMode ? captureConstructionFields(outputFields.status, ['unresolvedCount']) : {})
+    });
     const output = Object.freeze({...outputFields, status});
 
     const maximumProfileSamples = captured.maximumProfileSamples ?? 128;
@@ -283,6 +314,24 @@ export class GPUTerrainNoisePropagation implements GPUCommandNodeProducer {
       1,
       GPU_TERRAIN_NOISE_MAXIMUM_PAIR_COUNT
     );
+    if (areaMode) {
+      const {sourceAreaWeights} = captured;
+      const {unresolvedCount} = status;
+      validateRequirement(
+        id,
+        isGraphDataView(sourceAreaWeights),
+        'sourceAreaWeights must be a packed float32 view with one row per source position'
+      );
+      validateViewLength(id, 'sourceAreaWeights', sourceAreaWeights, sourceCount);
+      validateSinglePackedView(sourceAreaWeights, ['float32'], `${id} sourceAreaWeights`);
+      validateRequirement(
+        id,
+        isGraphDataView(unresolvedCount),
+        'output.status.unresolvedCount must be a packed uint32 view with 1 row in area mode'
+      );
+      validateViewLength(id, 'output.status.unresolvedCount', unresolvedCount, 1);
+      validateSinglePackedView(unresolvedCount, ['uint32'], `${id} output.status.unresolvedCount`);
+    }
     for (const [name, view, format, length] of [
       [
         'sourceSoundPowerLevels',
@@ -338,26 +387,37 @@ export class GPUTerrainNoisePropagation implements GPUCommandNodeProducer {
       if (band.scale !== undefined) validateFiniteNumber(id, `${name}.scale`, band.scale);
       if (band.offset !== undefined) validateFiniteNumber(id, `${name}.offset`, band.offset);
     }
-    validateRasterBuffersDistinct(
+    const receiverOutputs = [
+      output.soundPressureLevel,
+      output.validity,
+      status.approximation,
+      ...(output.outOfRange ? [output.outOfRange] : [])
+    ];
+    const countOutputs = status.unresolvedCount ? [status.unresolvedCount] : [];
+    validateRasterWritableDispatches(
       id,
-      [
-        output.soundPressureLevel,
-        output.validity,
-        status.complete,
-        status.approximation,
-        ...(output.outOfRange ? [output.outOfRange] : [])
-      ],
       [
         captured.sourcePositions,
         captured.sourceSoundPowerLevels,
+        ...(captured.sourceAreaWeights ? [captured.sourceAreaWeights] : []),
         captured.parameters,
         ...getRasterBandViews(elevation),
         ...(groundFactor ? getRasterBandViews(groundFactor) : []),
         ...(barrierHeight ? getRasterBandViews(barrierHeight) : [])
+      ],
+      [...receiverOutputs, status.complete, ...countOutputs],
+      [
+        {inputs: [], outputs: receiverOutputs},
+        // The public reduction requires distinct input and output buffers across its passes.
+        {inputs: [output.validity], outputs: [status.complete]},
+        // Count publication reads transient reduction partials. Weights are read in a separate pass.
+        {inputs: [], outputs: countOutputs}
       ]
     );
     this.estimatedCommandNodeCount =
-      MAXIMUM_TERRAIN_NOISE_COMMAND_NODES + (barrierHeight ? TERRAIN_NOISE_BARRIER_COMMAND_NODES : 0);
+      MAXIMUM_TERRAIN_NOISE_COMMAND_NODES +
+      (barrierHeight ? TERRAIN_NOISE_BARRIER_COMMAND_NODES : 0) +
+      (areaMode ? TERRAIN_NOISE_AREA_COMMAND_NODES : 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     this.props = Object.freeze({
       ...captured,
@@ -409,7 +469,10 @@ export class GPUTerrainNoisePropagation implements GPUCommandNodeProducer {
         : 0,
       'receiver segment offsets': 4 * (cellCount + 1),
       'receiver/source pairs':
-        (props.output.outOfRange ? 8 : 4) * cellCount * props.sourcePositions.length
+        (props.output.outOfRange ? 8 : 4) * cellCount * props.sourcePositions.length,
+      'unresolved receiver/element flags': props.sourceAreaWeights
+        ? 4 * cellCount * props.sourcePositions.length
+        : 0
     });
     validateRasterBandBelongsToGraph(id, graph, props.elevation, []);
     if (props.groundFactor) validateRasterBandBelongsToGraph(id, graph, props.groundFactor, []);
@@ -424,11 +487,13 @@ export class GPUTerrainNoisePropagation implements GPUCommandNodeProducer {
     validateGraphViewsBelongToGraph(id, graph, [
       props.sourcePositions,
       props.sourceSoundPowerLevels,
+      ...(props.sourceAreaWeights ? [props.sourceAreaWeights] : []),
       props.parameters,
       props.output.soundPressureLevel,
       props.output.validity,
       props.output.status.complete,
       props.output.status.approximation,
+      ...(props.output.status.unresolvedCount ? [props.output.status.unresolvedCount] : []),
       ...(props.output.outOfRange ? [props.output.outOfRange] : [])
     ]);
     return createTerrainNoiseNodes(graph, id, props);

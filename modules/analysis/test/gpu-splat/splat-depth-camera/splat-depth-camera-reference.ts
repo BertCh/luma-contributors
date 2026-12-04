@@ -17,8 +17,28 @@ export const CAMERA_RAYS: readonly SplatReferenceRay[] = [
   {origin: [0, 4, 0], direction: [3, 0, 4], tMax: 16}
 ];
 
-export const FRONT_PLANE: Plane = {height: 4, centers: [[0, 0], [3, 0]]};
-export const BACK_PLANE: Plane = {height: 8, centers: [[0, 0], [6, 0], [6, 2]]};
+export const FRONT_PLANE: Plane = {
+  height: 4,
+  centers: [
+    [0, 0],
+    [3, 0]
+  ]
+};
+export const BACK_PLANE: Plane = {
+  height: 8,
+  centers: [
+    [0, 0],
+    [6, 0],
+    [6, 2]
+  ]
+};
+
+// At 2^23 the spacing below is 0.5 and the spacing above is 1. The resolution
+// 61/64 has exponent -1, so the doubled quotient at 2^23 requires the full shift of 25.
+export const CAMERA_QUANTISATION_BOUNDARY = {
+  ranges: [2 ** 23 - 0.5, 2 ** 23, 2 ** 23 + 1],
+  settings: {minimumRange: 2 ** 23 - 0.5, maximumRange: 2 ** 23 + 1, rangeResolution: 61 / 64}
+} as const;
 
 /** Exact ray-plane intersections within the sampled patches. Test rays go through patch centers. */
 export function traceCameraPlanes(

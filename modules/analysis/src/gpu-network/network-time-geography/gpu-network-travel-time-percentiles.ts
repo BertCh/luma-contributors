@@ -63,12 +63,7 @@ const ROUTING_SUMMARY_LENGTH = 4;
  */
 export type GPUNetworkTravelTimePercentilesProps = Pick<
   GPUNetworkTimeRoutingProps,
-  | 'stateVertices'
-  | 'transitions'
-  | 'costModel'
-  | 'samplesPerTransition'
-  | 'waitingPolicy'
-  | 'costs'
+  'stateVertices' | 'transitions' | 'costModel' | 'samplesPerTransition' | 'waitingPolicy' | 'costs'
 > & {
   /** Prefix for generated node and transient IDs. Defaults to `'network-travel-time-percentiles'`. */
   id?: string;

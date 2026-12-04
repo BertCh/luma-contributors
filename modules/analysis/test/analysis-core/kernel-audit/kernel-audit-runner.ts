@@ -251,17 +251,24 @@ export function auditKernelCase(
     let moduleCount = 0;
     const moduleFindings = new Map<string, WGSLFinding[]>();
     try {
-      recordShaderModules(nodes, module => {
-        moduleCount++;
-        for (const finding of getModuleFindings(
-          module.source,
-          module.constants,
-          module.declaredBindings,
-          moduleFindings
-        )) {
-          findings.push({...finding, location: `${module.nodeId} ${module.id} (${module.stage})`});
-        }
-      });
+      recordShaderModules(
+        nodes,
+        module => {
+          moduleCount++;
+          for (const finding of getModuleFindings(
+            module.source,
+            module.constants,
+            module.declaredBindings,
+            moduleFindings
+          )) {
+            findings.push({
+              ...finding,
+              location: `${module.nodeId} ${module.id} (${module.stage})`
+            });
+          }
+        },
+        context.device
+      );
     } catch (error) {
       findings.push({location: 'compile', check: 'compile throws', detail: String(error)});
     }

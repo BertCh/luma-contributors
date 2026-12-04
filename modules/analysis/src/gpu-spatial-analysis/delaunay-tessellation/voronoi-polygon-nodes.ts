@@ -265,8 +265,16 @@ linkNeighbors(index, sortedSites[sortedSitesOffset + previousOwner], sortedSites
         bindings: [read('vertexCounts', vertexCounts), write('ringFlags', ringFlags)],
         body: 'ringFlags[ringFlagsOffset + index] = select(0u, 1u, vertexCounts[vertexCountsOffset + index] != 0u);'
       }),
-      ...new GPUScan({id: `${id}-vertex-scan`, input: vertexCounts, output: vertexOffsets}).getCommandNodes(graph),
-      ...new GPUScan({id: `${id}-feature-scan`, input: ringFlags, output: featureIndices}).getCommandNodes(graph)
+      ...new GPUScan({
+        id: `${id}-vertex-scan`,
+        input: vertexCounts,
+        output: vertexOffsets
+      }).getCommandNodes(graph),
+      ...new GPUScan({
+        id: `${id}-feature-scan`,
+        input: ringFlags,
+        output: featureIndices
+      }).getCommandNodes(graph)
     );
   }
 
@@ -297,14 +305,18 @@ linkNeighbors(index, sortedSites[sortedSitesOffset + previousOwner], sortedSites
         write('publication', publication)
       ],
       declarations: `${VORONOI_POLYGON_STATE_WGSL}
-${siteCount > 0 ? `${getBinarySearchWGSL('featureIndices')}${getBinarySearchWGSL('vertexOffsets')}
+${
+  siteCount > 0
+    ? `${getBinarySearchWGSL('featureIndices')}${getBinarySearchWGSL('vertexOffsets')}
 fn inclusiveCounts(row: u32) -> vec2u {
   let vertexCount = vertexCounts[vertexCountsOffset + row];
   return vec2u(
     featureIndices[featureIndicesOffset + row] + select(0u, 1u, vertexCount != 0u),
     vertexOffsets[vertexOffsetsOffset + row] + vertexCount
   );
-}` : ''}`,
+}`
+    : ''
+}`,
       body: `let invalidCount = state[stateOffset + INVALID_COUNT];
 let candidateOverflow = state[stateOffset + CANDIDATE_OVERFLOW];
 let unresolvedCount = state[stateOffset + UNRESOLVED_COUNT];
@@ -312,7 +324,9 @@ let ready = state[stateOffset + READY] != 0u && invalidCount == 0u &&
   state[stateOffset + TOPOLOGY_FAILURE] == 0u;
 var required = vec2u(0u);
 var written = vec2u(0u);
-${siteCount > 0 ? `if (ready) {
+${
+  siteCount > 0
+    ? `if (ready) {
   required = inclusiveCounts(${siteCount - 1}u);
   let capacity = vec2u(${featureCapacity}u, ${vertexCapacity}u);
   if (all(required <= capacity)) {
@@ -333,7 +347,9 @@ ${siteCount > 0 ? `if (ready) {
       vertexOffsets[vertexOffsetsOffset + firstDropped]
     );
   }
-}` : ''}
+}`
+    : ''
+}
 let overflow = any(written < required);
 let complete = ready && !overflow && candidateOverflow == 0u && unresolvedCount == 0u;
 publication[publicationOffset] = written.x;

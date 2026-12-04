@@ -129,7 +129,12 @@ fn readRegionLabel(cell: u32) -> u32 {
         {name: 'footprintComplete', view: footprintComplete, type: 'u32', access: 'read'},
         {name: 'transitionCounts', view: transitionCounts, type: 'u32', access: 'read_write'},
         {name: 'unknownCount', view: status.unknownCount, type: 'u32', access: 'read_write'},
-        {name: 'outOfDomainCount', view: status.outOfDomainCount, type: 'u32', access: 'read_write'},
+        {
+          name: 'outOfDomainCount',
+          view: status.outOfDomainCount,
+          type: 'u32',
+          access: 'read_write'
+        },
         {name: 'complete', view: status.complete, type: 'u32', access: 'read_write'}
       ],
       declarations: 'override MATRIX_LENGTH: u32;',

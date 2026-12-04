@@ -178,7 +178,7 @@ export function createPatchUnresolvedNodes<Parameters>(
     return [];
   }
   const longest = Math.max(...outputs.map(output => output.view.length));
-  const unresolvedState = createIterationState(graph, `${id}-unresolved`, operation, longest, id);
+  const unresolvedState = createIterationState(graph, `${id}-unresolved`, operation, longest);
   const armBindings: WGSLKernelBinding[] = [];
   const unfinished: string[] = [];
   if (input.status?.converged) {

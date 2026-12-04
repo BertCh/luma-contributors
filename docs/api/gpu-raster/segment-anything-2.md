@@ -87,7 +87,7 @@ prompt one object and propagate its mask through consecutive frames. Encode each
 frame with `GPUImageSegmentAnything2({stage: 'encode', embeddingMode: 'video', ...props})`
 and bind its entire output as `features`. The raw 64 × 64 × 256 embedding travels with
 the 256 × 256 × 32 and 128 × 128 × 64 decoder skip maps and the encoder certificate.
-The `initialize` stage adds the learned no-memory vector before decoding.
+Decoder initialization adds the learned no-memory vector before decoding.
 
 Use `getSAM2VideoMemorySizes(memoryCapacity)` to allocate the imported, caller-owned
 `memory` and `memoryState` buffers. Keep them together and serialize submissions that
@@ -98,14 +98,20 @@ grid, checkpoint, bank capacity and declared clip length throughout a sequence. 
 distinct contributor IDs if declaring multiple producers in one graph.
 
 Pack `parameters` as the three `uint32` words `[frameIndex, objectId, totalVideoFrames]`.
+SAM 2 tracks forward only. [EfficientTAM](./segment-anything.md#reverse-propagation)
+supports reverse propagation. Reserve `direction` for a future SAM 2 propagation
+option. SAM 2's `inputMode: 'binary-mask'` initializes memory directly from a supplied
+mask.
+
 Frame indices range from 0 to `0xffffffff` and cannot wrap. Object IDs range from 0 to
 `0xfffffffe`. Zero `totalVideoFrames` denotes an unknown length.
 
-- `stage: 'initialize'` requires points, a box or a dense `maskPrompt` containing 256 × 256
-  prior logits. Points and boxes use the image API's zero-based source-pixel coordinates.
-  Successful initialization writes slot zero and starts a sequence at any frame and object ID.
-  Only the committed prefix participates in attention. Older bytes may remain beyond
-  that prefix.
+- `stage: 'initialize'` with `inputMode: 'decoder'` (the default) requires points, a box
+  or a dense `maskPrompt` containing 256 × 256 prior logits. Points and boxes use the
+  image API's zero-based source-pixel coordinates. To initialize from a supplied binary
+  mask, choose `inputMode: 'binary-mask'` and bind `binaryMask`. Either route writes slot
+  zero on success and starts a sequence at any frame and object ID. Only the committed
+  prefix participates in attention. Older bytes may remain beyond that prefix.
 - `stage: 'track'` takes the next consecutive frame index of the committed object.
   Omit all prompt inputs. A positive `totalVideoFrames` limits the number of commits
   including the initial frame, regardless of its index. A clip length of one permits
@@ -121,8 +127,8 @@ Allocate the four floating outputs with `getSAM2OutputSizes(grid, false)`.
 | --- | --- |
 | `lowResolutionLogits` | One unclamped 256 × 256 native plane. |
 | `maskLogits` | One unclamped source-grid plane, bilinearly resized from the native logits. |
-| `iou` | One predicted mask IoU after sigmoid. |
-| `objectScoreLogit` | One raw score. A nonpositive value denotes occlusion and produces a mask of −1024 logits. |
+| `iou` | One predicted mask IoU after sigmoid in decoder mode, or the constant placeholder `1` in binary-mask mode. |
+| `objectScoreLogit` | In decoder mode, a nonpositive score denotes occlusion and produces −1024 mask logits. In binary-mask mode, a nonempty mask gives +10 and an empty mask gives −10. |
 | `status.complete` | One `uint32` word. One certifies the finite outputs and one committed frame. |
 | `status.overflow` | One `uint32` flag for a consecutive frame of the committed object when the bank is full, including when the clip length is also exhausted. |
 | `status.inputIncomplete` | One `uint32` flag when the encoder certificate differs from one. |
@@ -132,7 +138,7 @@ preserves every byte of the bank and header. This includes a refused prompt over
 existing sequence and a frame that would exceed the clip length. Retry the same frame
 after correcting the cause.
 
-With a box or multiple points, mask zero is used when its stability at thresholds
+In decoder mode, a box or multiple points use mask zero when its stability at thresholds
 ±0.05 is at least 0.98. Otherwise the highest-IoU token among 1–3 supplies the mask and
 its IoU, with token zero retained for the pointer. With zero or one point and no box,
 both use the highest-IoU token among 1–3. Ties go to the earliest token. An occlusion
@@ -155,14 +161,58 @@ Use `prepareSAM2Weights(checkpoint, 'encode')` for encoder weights.
 Each original grid axis supports 1–4,096 pixels subject to device binding and allocation
 limits. The model canvas is fixed at 1024 × 1024, and a sparse prompt can supply up to
 64 points. Construction checks storage bindings, weighted attention summaries, workgroup
-storage and the command-node budget. Mask cleanup, binary-mask bypass, reverse
-propagation and training are outside the API. Trained-checkpoint parity and
-native-resolution memory and timing remain open.
+storage and the command-node budget. Predictor mask cleanup, bfloat16 bank storage,
+reverse propagation, trained-checkpoint parity and native-resolution memory and timing
+remain open. The API covers inference.
 
 Model references include the [SAM 2 paper](https://arxiv.org/abs/2408.00714), the
 [Hiera-Tiny configuration](https://raw.githubusercontent.com/facebookresearch/sam2/main/sam2/configs/sam2.1/sam2.1_hiera_t.yaml),
 the [memory attention](https://raw.githubusercontent.com/facebookresearch/sam2/main/sam2/modeling/memory_attention.py)
 and [memory encoder](https://raw.githubusercontent.com/facebookresearch/sam2/main/sam2/modeling/memory_encoder.py).
+
+### Initialize a video bank with a binary mask
+
+Construct `GPUVideoSegmentAnything2` with `stage: 'initialize'` and
+`inputMode: 'binary-mask'`. Bind `binaryMask` as a packed `GraphDataView<'uint32'>`
+with `STORAGE` usage and exactly 1,048,576 words. Supply one row-major 1024 × 1024
+plane of zero and one. Place it on the model canvas using the same square stretch
+as the frame encoder. Omit `points`, `box` and `maskPrompt`. Supply the same raw
+video embedding, decoder skip maps and encoder certificate as in decoder mode.
+
+Use `getSAM2VideoWeightLayout('initialize', 'binary-mask')` and
+`prepareSAM2VideoWeights(checkpoint, 'initialize', 'binary-mask')` for this route.
+The layout includes the 17-word `mask_downsample` group with tensors
+`mask_downsample.weight` of shape `[1, 1, 4, 4]` and `mask_downsample.bias` of shape
+`[1]`. The pointer decoder uses the raw embedding, so the binary initializer layout
+omits `no_mem_embed`. Pass `undefined` for the packer's stage to pack the binary
+initializer and ordinary tracking together. The caller owns the weights and storage views.
+
+The bypass maps foreground to +10 and background to −10 on the model canvas, then
+publishes one 256 × 256 native plane using half-pixel antialiased bilinear reduction
+by four. `maskLogits` resizes that native plane to the source grid by half-pixel
+bilinear interpolation. `iou` is a placeholder equal to one. Any supplied foreground
+pixel sets `objectScoreLogit` to +10. An empty mask sets it to −10 and adds the learned
+spatial no-object embedding on commit.
+
+For spatial memory, the initializer bilinearly reconstructs the published native
+logits on the model canvas. The memory encoder takes +10 where those logits are
+strictly positive and −10 elsewhere, together with the raw image embedding. An
+isolated foreground pixel can vanish during reconstruction while still reporting
+object presence. [Predictor preflight](https://github.com/facebookresearch/sam2/blob/main/sam2/sam2_video_predictor.py#L467-L488) · [Predictor defaults](https://github.com/facebookresearch/sam2/blob/main/sam2/build_sam.py#L112-L123)
+
+The pointer path applies the learned stride-four `mask_downsample` convolution to
+the zero and one samples. It uses that dense prompt and the raw frame features in
+the decoder, then projects mask token zero. The learned no-object pointer is used if
+the decoder's object score is nonpositive or if the supplied mask is empty. The
+binary certificate checks the decoder's pointer path. The conditions for a commit
+also include finite values in all bound weight groups. The next `track` submission
+uses the committed spatial memory and pointer through forward memory attention.
+Omit the binary initialization fields on `track`. [SAM 2 mask and pointer semantics](https://github.com/facebookresearch/sam2/blob/main/sam2/modeling/sam2_base.py#L390-L430)
+
+The GPU checks the supplied mask on each submission. Any word above one refuses the
+frame, sets `complete` to zero, publishes NaN to all four floating outputs and leaves
+every bank and header word intact. Initialization writes zero to `overflow`.
+`inputIncomplete` reports whether the encoder certificate differs from one.
 
 {/* lens:GPUVideoSegmentAnything2 */}
 
@@ -176,6 +226,6 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPUVideoSegmentAnyth
   - Input port: `parameters`.
   - `frameIndex` (`number`)
   - `objectId` (`number`)
-  - `totalVideoFrames` (`number`)
+  - `totalVideoFrames` (`unknown`)
 
 {/* /parameters */}

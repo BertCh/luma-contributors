@@ -13,14 +13,14 @@ import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-node
 import {createLoadBalancedSegmentSumNodes} from '../../analysis-core/kernels/load-balanced-for-each';
 import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {getBinarySearchWGSL} from '../../analysis-core/kernels/binary-search-wgsl';
-import type {GPURankMarkovProps} from './gpu-rank-markov';
+import type {RankMarkovRankingProps} from './rank-markov-ranking';
 import {getRankMarkovStateCount} from './rank-markov-routes';
 
 /** Stable value sort followed by a stable period sort; no shader varies by period. @internal */
 export function createSortedRankNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  props: GPURankMarkovProps,
+  props: RankMarkovRankingProps,
   values: GraphDataView<'float32'>,
   valid: GraphDataView<'uint32'>
 ): GPUCommandNode<Parameters>[] {
@@ -130,10 +130,10 @@ ranks[ranksOffset + original] = select(0xffffffffu, index % ${rows}u, valid[vali
 }
 
 /** Adjacent-period displacement and population sums use fixed workgroup trees. @internal */
-export function createRankMobilityNodes<Parameters>(
+export function createRankMobilityNodes<Parameters, Props extends RankMarkovRankingProps>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  props: GPURankMarkovProps
+  props: Props
 ): GPUCommandNode<Parameters>[] {
   if (!props.output.mobility) return [];
   const rows = props.values.length / props.periodCount;

@@ -43,7 +43,7 @@ import {
   validateTracerTransportGrid
 } from './raster-tracer-transport-parameters';
 
-export type GPURasterTracerTransportBoundary = 'closed' | 'open';
+export type GPURasterTracerTransportBoundary = 'closed' | 'open' | 'periodic';
 export type GPURasterTracerTransportScheme = 'upwind' | 'muscl';
 export type GPURasterTracerTransportCarrier = 'fixed-depth' | 'continuity';
 
@@ -94,7 +94,11 @@ export type GPURasterTracerTransportProps = {
   faceDischargeY: GraphDataView<'float32'>;
   /** Packed floats from getGPURasterTracerTransportParameterValues. */
   parameters: GraphDataView<'float32'>;
-  /** Defaults to closed. Open faces permit advection and have zero diffusive flux. */
+  /**
+   * Defaults to closed. Open faces permit advection with zero diffusive flux. Periodic wraps
+   * advection and diffusion on both axes and requires uniform cell sizes. The first face on
+   * each axis supplies the seam discharge. Its duplicate at the far edge is unused.
+   */
   boundary?: GPURasterTracerTransportBoundary;
   /** Defaults to upwind. MUSCL uses minmod reconstruction and SSP RK2. */
   scheme?: GPURasterTracerTransportScheme;
@@ -187,8 +191,13 @@ export class GPURasterTracerTransport implements GPUCommandNodeProducer {
     );
     validateRequirement(
       id,
-      boundary === 'closed' || boundary === 'open',
-      'boundary must be closed or open'
+      boundary === 'closed' || boundary === 'open' || boundary === 'periodic',
+      'boundary must be closed, open or periodic'
+    );
+    validateRequirement(
+      id,
+      boundary !== 'periodic' || cellSizeMode === 'uniform',
+      'cellSizeMode must be uniform for a periodic boundary'
     );
     validateRequirement(
       id,

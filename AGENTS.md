@@ -12,6 +12,7 @@
 - Run the sequential local gate: `yarn verify` (see resource limits below)
 - Lint and formatting: `yarn lint`, fix with `yarn lint-fix`
 - Upstream-first rules: `yarn check-upstream-first` (fails on a luma.gl import that is not a published public entry point and on source outside the permitted analysis source paths)
+- Format I/O boundary: `yarn check-format-parser-imports` (fails on new direct parser imports or declarations and on stale exceptions. Wave 2 exceptions have an owner and removal condition.)
 - Contributor contract departures: `yarn check-contributor-contract` (fails on findings not in `scripts/contributor-contract-baseline.json`; `--all` lists everything, `--update-baseline` rewrites it)
 - Tests: `yarn test-node`, `yarn test-headless`, or `yarn test` for both.
   Node and headless projects reject focused `.only` tests by default. For one local focused run,
@@ -68,7 +69,7 @@ refuses such receipts. Design and decisions: `dev-docs/findings.md#testing-gates
   escape it. A passing tier is evidence for iteration, not a replacement for review or the full gate.
 
 ## Local verification and resource limits
-- `yarn verify` runs lint, upstream-first, contributor-contract, source typecheck, test typecheck,
+- `yarn verify` runs lint, upstream-first, format-parser imports, contributor-contract, source typecheck, test typecheck,
   build, export verification, packed-consumer verification, Node tests, then headless tests. It
   stops at the first failure and prints timings and sampled peak RSS per command. Only a full run
   qualifies the complete gate; resumed and single-step summaries are labelled partial.
@@ -102,7 +103,7 @@ refuses such receipts. Design and decisions: `dev-docs/findings.md#testing-gates
 - Node tests default to **one worker** in `vitest.config.ts`. Verify runs Node in seven area
   chunks from a data table (memory resets between chunks; two workers only where a measured
   single-worker peak allows) and checks that the union equals the Node inventory.
-  Headless tests run sequentially in packed chunks (at most 24 files and about 120 s predicted;
+  Headless tests run sequentially in packed chunks (at most 16 files and about 120 s predicted;
   slow-manifest files alone) with a fresh browser command per chunk; `--chunking directory`
   restores one chunk per directory, and a failing packed chunk names its directories for a rerun.
   `yarn verify --plan` prints the Node and headless chunk plans (labels and counts) without running

@@ -132,9 +132,8 @@ function getTooltipExplorer(datasetId: string) {
 function getTooltipRevision(datasetId: string): string {
   const runtime = appState.runtime;
   const explorer = getTooltipExplorer(datasetId);
-  const selection = datasetId === DATASET_ID
-    ? runtime?.tableBinding
-    : runtime?.publications.get(datasetId)?.scopes;
+  const selection =
+    datasetId === DATASET_ID ? runtime?.tableBinding : runtime?.publications.get(datasetId)?.scopes;
   return JSON.stringify([
     appState.deviceGeneration,
     explorer?.dataset.revision,
@@ -167,9 +166,10 @@ const residentTooltipPins = new ResidentTooltipPins({
     return {
       source: explorer,
       revision: getTooltipRevision(target.datasetId),
-      clusterGeneration: target.layerType === 'cluster'
-        ? getNativeTooltipClusterGeneration(target.datasetId, target.layerId)
-        : undefined
+      clusterGeneration:
+        target.layerType === 'cluster'
+          ? getNativeTooltipClusterGeneration(target.datasetId, target.layerId)
+          : undefined
     };
   },
   subscribe: subscribeToTooltipHost
@@ -188,8 +188,14 @@ function captureResidentTooltipPin(view: ResidentPanelView, pick: NativeTooltipP
   const datasetId = layer?.config.dataId;
   const explorer = datasetId ? getTooltipExplorer(datasetId) : undefined;
   if (
-    !pick?.picked || !visState || !layer || !layerType || !datasetId ||
-    !visState.datasets[datasetId] || !explorer?.isCurrent || index === undefined
+    !pick?.picked ||
+    !visState ||
+    !layer ||
+    !layerType ||
+    !datasetId ||
+    !visState.datasets[datasetId] ||
+    !explorer?.isCurrent ||
+    index === undefined
   )
     return;
   const layerId = layer.id;
@@ -207,14 +213,19 @@ function captureResidentTooltipPin(view: ResidentPanelView, pick: NativeTooltipP
     return;
   }
   if (!(picked instanceof ResidentHoverIdentity)) return;
-  residentTooltipPins.capture({
-    datasetId,
-    datasetRevision: explorer.dataset.revision,
-    layerId,
-    layerIndex: index,
-    layerType,
-    sourceRowIndex: picked.sourceRowIndex
-  }, view, pick, deckLayer?.props?.getPosition);
+  residentTooltipPins.capture(
+    {
+      datasetId,
+      datasetRevision: explorer.dataset.revision,
+      layerId,
+      layerIndex: index,
+      layerType,
+      sourceRowIndex: picked.sourceRowIndex
+    },
+    view,
+    pick,
+    deckLayer?.props?.getPosition
+  );
 }
 
 /**
@@ -318,7 +329,8 @@ function ComputeMapContainerFactory(...dependencies: Parameters<typeof MapContai
               panelView.bindDevice(device);
               appState.secondaryDeck = deck;
               const canvas = deck.getCanvas();
-              if (canvas) Object.assign(canvas.style, {visibility: 'hidden', pointerEvents: 'none'});
+              if (canvas)
+                Object.assign(canvas.style, {visibility: 'hidden', pointerEvents: 'none'});
             }}
             deckRenderCallbacks={{
               onDeckRender: properties => {

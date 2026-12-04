@@ -291,7 +291,7 @@ it('refuses parameter and cache wrappers of the same native storage', () => {
           stages: [{...stage, bindings: [{...stage.bindings[0], view: cache}]}, nextStage]
         })
     ).toThrow(
-      /^dirty-region-invalidation parameters and stages\[0\]\.bindings\[0\] must use one graph handle for the same writable physical buffer/
+      /^dirty-region-invalidation outputs must not share buffers with inputs: stages\[0\]\.bindings\[0\] conflicts with parameters$/
     );
   } finally {
     cacheBuffer.destroy();

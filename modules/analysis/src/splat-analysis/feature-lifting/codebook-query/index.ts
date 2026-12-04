@@ -14,6 +14,10 @@ export type {
   GPUSplatCodebookQueryOutput,
   GPUSplatCodebookQueryProps
 } from './gpu-splat-codebook-query';
+export type {
+  GPUSplatCodebookRayHits,
+  GPUSplatCodebookRayOutput
+} from './splat-ray-codebook-parameters';
 export {
   GPU_SPLAT_CODEBOOK_MAXIMUM_CODEBOOK_COUNT,
   GPU_SPLAT_CODEBOOK_MISSING_INDEX

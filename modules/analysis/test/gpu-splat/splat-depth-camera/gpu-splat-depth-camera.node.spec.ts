@@ -4,6 +4,8 @@
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
+import {CAMERA_RANGE_QUANTISATION_WGSL} from '../../../src/analysis-core/kernels/camera-range-quantisation-wgsl';
+import {getVirtualDepthCameraTraceDeclarations} from '../../../src/gpu-terrain/virtual-depth-camera/virtual-depth-camera-kernels';
 import {
   GPUSplatDepthCamera,
   type GPUSplatDepthCameraProps
@@ -24,6 +26,7 @@ import {
 } from '../../utils/gpu-contributor-test-utils';
 import {
   BACK_PLANE,
+  CAMERA_QUANTISATION_BOUNDARY,
   CAMERA_RAYS,
   FRONT_PLANE,
   getCameraRandomWords,
@@ -71,7 +74,10 @@ it('refuses unsupported context, shape, status and aliases at construction', () 
       {spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}},
       'spatialContext does not support longitude-latitude coordinates'
     ],
-    [{directions: wrongFormat as never}, 'directions must be packed, uint32-aligned float32x3 GPU data'],
+    [
+      {directions: wrongFormat as never},
+      'directions must be packed, uint32-aligned float32x3 GPU data'
+    ],
     [
       {directions: view('oversized-ray-count', 'float32x3', 2 ** 21 + 1)},
       'directions rows must be an integer in [0, 2097152]'
@@ -92,7 +98,12 @@ it('refuses unsupported context, shape, status and aliases at construction', () 
       'raycast.status must contain a one-row uint32 candidateOverflow view'
     ],
     [
-      {raycast: {...raycast, status: {...raycast.status, complete: output.status.complete} as never}},
+      {
+        raycast: {
+          ...raycast,
+          status: {...raycast.status, complete: output.status.complete} as never
+        }
+      },
       'raycast.status.complete must be candidateOverflow'
     ],
     [
@@ -149,7 +160,9 @@ it('packs seven words and refuses calibration outside the represented range', ()
   });
   expect(words).toHaveLength(7);
   expect(words[0]).toBe(0xffffabcd);
-  expect(Array.from(new Float32Array(words.buffer).slice(1))).toEqual([1, 32, 0.125, 0.25, 0.5, 0.75]);
+  expect(Array.from(new Float32Array(words.buffer).slice(1))).toEqual([
+    1, 32, 0.125, 0.25, 0.5, 0.75
+  ]);
 
   const refusals: [GPUSplatDepthCameraSettings, string][] = [
     [{seed: 2 ** 32}, 'seed must be an integer in [0, 4294967295]'],
@@ -204,6 +217,13 @@ it('uses the captured views, a bounded pixel kernel and scalar publication for a
   expect(measure).toContain('hitNormalsOffset + pixel * 3u');
   expect(measure).toContain('vec4u(pixel, 0u, 3u, 0u)');
   expect(measure).toContain('guardedAtan2');
+  expect(measure).toContain(CAMERA_RANGE_QUANTISATION_WGSL);
+  expect(measure).toContain('quantiseSensorDepth(measured, camera.resolution)');
+  expect(measure).toContain('multiplyUint32Wide(nearestBin, resolutionSignificand)');
+  expect(measure).toContain('return bitcast<f32>((exponent << 23u) + (significand - 0x800000u))');
+  const terrainTrace = getVirtualDepthCameraTraceDeclarations(2, 2, 1, 1);
+  expect(terrainTrace).toContain(CAMERA_RANGE_QUANTISATION_WGSL);
+  expect(terrainTrace).toContain('quantiseSensorDepth(depth, camera.depthResolution)');
   expect(getStorageBindingCount(sources.get('splat-depth-camera-status') ?? '')).toBe(4);
 
   const empty = makeViews(0);
@@ -233,14 +253,19 @@ it('declares the operation ports with fixed formats and rejects conflicting valu
     }
   };
   const operation = new GPUSplatDepthCameraOperation(props);
-  expect(operation.outputs['range']).toEqual({format: 'float32', length: 2, value: 'measuredRanges'});
+  expect(operation.outputs['range']).toEqual({
+    format: 'float32',
+    length: 2,
+    value: 'measuredRanges'
+  });
   expect(operation.outputs['complete']).toEqual({format: 'uint32', length: 1, value: 'complete'});
   expect(new GPUSplatDepthCameraOperation({...props, rayCount: 0}).outputs['range'].length).toBe(0);
   expect(() => new GPUSplatDepthCameraOperation({...props, rayCount: -1})).toThrow(
     'splat-depth-camera rayCount must be an integer in [0, 2097152]'
   );
   expect(
-    () => new GPUSplatDepthCameraOperation({...props, output: {...props.output, range: 'cleanRanges'}})
+    () =>
+      new GPUSplatDepthCameraOperation({...props, output: {...props.output, range: 'cleanRanges'}})
   ).toThrow(
     'splat-depth-camera outputs.range must name a graph value ("cleanRanges") that no other port uses'
   );
@@ -252,7 +277,11 @@ it('distinguishes optical depth, ray range, occlusion and an uncovered pixel in 
   expect(front.map(hit => hit?.range)).toEqual([4, 5, undefined, undefined]);
   expect(combined.map(hit => hit?.range)).toEqual([4, 5, 10, undefined]);
   expect(measureCameraReturn(1, combined[1]).incidenceAngle).toBeCloseTo(Math.atan(3 / 4), 12);
-  expect(measureCameraReturn(3, combined[3])).toEqual({validity: 0, range: NaN, incidenceAngle: NaN});
+  expect(measureCameraReturn(3, combined[3])).toEqual({
+    validity: 0,
+    range: NaN,
+    incidenceAngle: NaN
+  });
 });
 
 it('distinguishes half-up ties, clean clipping, grazing dropout and full-seed replay in the oracle', () => {
@@ -261,8 +290,12 @@ it('distinguishes half-up ties, clean clipping, grazing dropout and full-seed re
   expect(measureCameraReturn(0, normalHit, settings).range).toBe(1.5);
   expect(measureCameraReturn(0, {...normalHit, range: 1.25 - 2 ** -23}, settings).range).toBe(1);
   expect(measureCameraReturn(0, {...normalHit, range: 0.75}, settings).validity).toBe(0);
-  expect(measureCameraReturn(0, {...normalHit, range: 3}, {...settings, rangeResolution: 2}).validity).toBe(0);
-  expect(measureCameraReturn(0, {...normalHit, incidenceCosine: 0}, {incidenceDropout: 1}).validity).toBe(0);
+  expect(
+    measureCameraReturn(0, {...normalHit, range: 3}, {...settings, rangeResolution: 2}).validity
+  ).toBe(0);
+  expect(
+    measureCameraReturn(0, {...normalHit, incidenceCosine: 0}, {incidenceDropout: 1}).validity
+  ).toBe(0);
   expect(measureCameraReturn(0, normalHit, {incidenceDropout: 1}).validity).toBe(1);
   const seed = 0xffffabcd;
   const noise = {seed, rangeSigmaIntercept: 0.125, rangeSigmaSlope: 0.0625};
@@ -272,9 +305,22 @@ it('distinguishes half-up ties, clean clipping, grazing dropout and full-seed re
   // the represented float32 range is 1.4667636156082153.
   expect(getCameraRandomWords(0, seed)).toEqual([0x6fa6a77f, 0x183a0ef8, 0xc5999351, 0x51ea18a1]);
   expect(seeded).toEqual({range: 1.4667636156082153, incidenceAngle: 0, validity: 1});
+  expect(measureCameraReturn(0, normalHit, {...noise, rangeResolution: 0.25}).range).toBe(1.5);
   expect(seeded).toEqual(measureCameraReturn(0, normalHit, noise));
   expect(getCameraRandomWords(0, seed)).not.toEqual(getCameraRandomWords(0, seed & 0xffff));
   expect(getCameraRandomWords(0, seed)).not.toEqual(getCameraRandomWords(1, seed));
+});
+
+it('rounds the boundary ranges against the represented bin spacing in the oracle', () => {
+  const {ranges, settings} = CAMERA_QUANTISATION_BOUNDARY;
+  // In units of 1/64, the three ranges are 536870880, 536870912 and 536870976.
+  // The first two select 536870882; the last selects 536871004. Rounding those
+  // products back to float32 gives 2^23 - 0.5 and 2^23 + 1 respectively.
+  const returns = ranges.map((range, pixel) =>
+    measureCameraReturn(pixel, {range, incidenceCosine: 1}, settings)
+  );
+  expect(returns.map(result => result.range)).toEqual([2 ** 23 - 0.5, 2 ** 23 - 0.5, 2 ** 23 + 1]);
+  expect(returns.map(result => result.validity)).toEqual([1, 1, 1]);
 });
 
 it('returns literal missing rows for nonfinite ranges, invalid cosines and nonfinite measurements', () => {

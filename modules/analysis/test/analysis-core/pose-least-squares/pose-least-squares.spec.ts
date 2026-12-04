@@ -37,7 +37,11 @@ import {
   projectPose
 } from './pose-least-squares-oracle';
 
-function expectCloseRows(actual: ArrayLike<number>, expected: ArrayLike<number>, tolerance: number) {
+function expectCloseRows(
+  actual: ArrayLike<number>,
+  expected: ArrayLike<number>,
+  tolerance: number
+) {
   expect(actual.length).toBe(expected.length);
   for (let index = 0; index < actual.length; index++) {
     if (Number.isNaN(expected[index])) {
@@ -52,7 +56,9 @@ function expectCloseRows(actual: ArrayLike<number>, expected: ArrayLike<number>,
 }
 
 function runPoseOperations(
-  device: Device, input: CPUPoseLeastSquaresInput, shape: PoseLeastSquaresShape
+  device: Device,
+  input: CPUPoseLeastSquaresInput,
+  shape: PoseLeastSquaresShape
 ) {
   const ports = {
     ...shape,
@@ -72,11 +78,13 @@ function runPoseOperations(
     },
     operations: [
       new GPUPoseLeastSquaresOperation({
-        ...ports, id: 'pose-gpu',
+        ...ports,
+        id: 'pose-gpu',
         output: {step: 'gpuStep', diagnostics: 'gpuDiagnostics', flags: 'gpuFlags'}
       }),
       new CPUPoseLeastSquaresOperation({
-        ...ports, id: 'pose-cpu',
+        ...ports,
+        id: 'pose-cpu',
         output: {step: 'cpuStep', diagnostics: 'cpuDiagnostics', flags: 'cpuFlags'}
       })
     ],
@@ -91,18 +99,32 @@ it('matches an independent float64 QR step from central differences on a coupled
   const mask = new Uint32Array(8).fill(1);
   const parameters = getGPUPoseLeastSquaresParameterValues({huberScale: 0.06});
   const damping = Float32Array.of(0.01);
-  const result = await runPoseOperations(device, {...scene, mask, parameters, damping}, {
-    batchCount: 1, observationCount: 8
-  });
-  const expected = getDensePoseReference(scene.cameraPositions, scene.observations, parameters[0], damping[0]);
+  const result = await runPoseOperations(
+    device,
+    {...scene, mask, parameters, damping},
+    {
+      batchCount: 1,
+      observationCount: 8
+    }
+  );
+  const expected = getDensePoseReference(
+    scene.cameraPositions,
+    scene.observations,
+    parameters[0],
+    damping[0]
+  );
   expect(expected).toBeDefined();
   expectCloseRows(result['gpuStep'], expected!, 6e-5);
   expectCloseRows(result['cpuStep'], expected!, 2e-6);
   const before = getReprojectionObjective(
-    projectPose(scene.cameraPositions, new Float64Array(6)), scene.observations, parameters[0]
+    projectPose(scene.cameraPositions, new Float64Array(6)),
+    scene.observations,
+    parameters[0]
   );
   const after = getReprojectionObjective(
-    projectPose(scene.cameraPositions, expected!), scene.observations, parameters[0]
+    projectPose(scene.cameraPositions, expected!),
+    scene.observations,
+    parameters[0]
   );
   expect(after).toBeLessThan(before);
   expectCloseRows(result['gpuDiagnostics'], [before, after, after, damping[0] / 2], 3e-6);
@@ -116,14 +138,22 @@ it('keeps small improvements with either ordering, including when the published 
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const changes = [2 ** -12, 2 ** -12, 2 ** -15, 2 ** -15];
-  const scenes = changes.map((change, index) => createSmallImprovementScene(change, index % 2 === 0));
-  const result = await runPoseOperations(device, {
-    cameraPositions: Float32Array.from(scenes.flatMap(scene => Array.from(scene.cameraPositions))),
-    observations: Float32Array.from(scenes.flatMap(scene => Array.from(scene.observations))),
-    mask: new Uint32Array(4 * 58).fill(1),
-    damping: new Float32Array(4),
-    parameters: getGPUPoseLeastSquaresParameterValues()
-  }, {batchCount: 4, observationCount: 58});
+  const scenes = changes.map((change, index) =>
+    createSmallImprovementScene(change, index % 2 === 0)
+  );
+  const result = await runPoseOperations(
+    device,
+    {
+      cameraPositions: Float32Array.from(
+        scenes.flatMap(scene => Array.from(scene.cameraPositions))
+      ),
+      observations: Float32Array.from(scenes.flatMap(scene => Array.from(scene.observations))),
+      mask: new Uint32Array(4 * 58).fill(1),
+      damping: new Float32Array(4),
+      parameters: getGPUPoseLeastSquaresParameterValues()
+    },
+    {batchCount: 4, observationCount: 58}
+  );
   const {VALID, ACCEPTED_STEP} = POSE_LEAST_SQUARES_FLAGS;
   for (const [steps, diagnostics, flags] of [
     [result['gpuStep'], result['gpuDiagnostics'], result['gpuFlags']],
@@ -147,18 +177,31 @@ it('reports the same rank classifications with wide and normalized camera units'
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const scenes = [
-    createRankThresholdScene(768, 1), createRankThresholdScene(768, 8192),
-    createRankThresholdScene(512, 1), createRankThresholdScene(512, 8192)
+    createRankThresholdScene(768, 1),
+    createRankThresholdScene(768, 8192),
+    createRankThresholdScene(512, 1),
+    createRankThresholdScene(512, 8192)
   ];
-  const result = await runPoseOperations(device, {
-    cameraPositions: Float32Array.from(scenes.flatMap(scene => Array.from(scene.cameraPositions))),
-    observations: Float32Array.from(scenes.flatMap(scene => Array.from(scene.observations))),
-    mask: new Uint32Array(16).fill(1),
-    damping: new Float32Array(4).fill(0.25),
-    parameters: getGPUPoseLeastSquaresParameterValues()
-  }, {batchCount: 4, observationCount: 4});
+  const result = await runPoseOperations(
+    device,
+    {
+      cameraPositions: Float32Array.from(
+        scenes.flatMap(scene => Array.from(scene.cameraPositions))
+      ),
+      observations: Float32Array.from(scenes.flatMap(scene => Array.from(scene.observations))),
+      mask: new Uint32Array(16).fill(1),
+      damping: new Float32Array(4).fill(0.25),
+      parameters: getGPUPoseLeastSquaresParameterValues()
+    },
+    {batchCount: 4, observationCount: 4}
+  );
   const {VALID, STATIONARY, RANK_DEFICIENT} = POSE_LEAST_SQUARES_FLAGS;
-  const expectedFlags = Uint32Array.of(VALID | STATIONARY, VALID | STATIONARY, RANK_DEFICIENT, RANK_DEFICIENT);
+  const expectedFlags = Uint32Array.of(
+    VALID | STATIONARY,
+    VALID | STATIONARY,
+    RANK_DEFICIENT,
+    RANK_DEFICIENT
+  );
   expect(result['gpuFlags']).toEqual(expectedFlags);
   expect(result['cpuFlags']).toEqual(expectedFlags);
   expect(result['gpuStep']).toEqual(new Float32Array(24));
@@ -176,15 +219,19 @@ it('rejects the whole trial when only the ninth correspondence crosses the camer
   const projected = projectPose(scene.cameraPositions, reference!);
   expect(projected[16]).toBeNaN();
   expect(projected[17]).toBeNaN();
-  expect(getReprojectionObjective(
-    projected.subarray(0, 16), scene.observations.subarray(0, 16), 0
-  )).toBeLessThan(5 / 128);
-  const result = await runPoseOperations(device, {
-    ...scene,
-    mask: new Uint32Array(9).fill(1),
-    damping: Float32Array.of(0.25),
-    parameters: getGPUPoseLeastSquaresParameterValues()
-  }, {batchCount: 1, observationCount: 9});
+  expect(
+    getReprojectionObjective(projected.subarray(0, 16), scene.observations.subarray(0, 16), 0)
+  ).toBeLessThan(5 / 128);
+  const result = await runPoseOperations(
+    device,
+    {
+      ...scene,
+      mask: new Uint32Array(9).fill(1),
+      damping: Float32Array.of(0.25),
+      parameters: getGPUPoseLeastSquaresParameterValues()
+    },
+    {batchCount: 1, observationCount: 9}
+  );
   const {VALID, TRIAL_INVALID} = POSE_LEAST_SQUARES_FLAGS;
   for (const [steps, diagnostics, flags] of [
     [result['gpuStep'], result['gpuDiagnostics'], result['gpuFlags']],
@@ -204,13 +251,16 @@ it('isolates batch rows and overwrites stale results on replay with nonzero view
   const buffers: Buffer[] = [];
   const guard = 777;
   const bind = <Format extends 'float32' | 'float32x2' | 'float32x3' | 'float32x4' | 'uint32'>(
-    values: Float32Array | Uint32Array, format: Format, components: number
+    values: Float32Array | Uint32Array,
+    format: Format,
+    components: number
   ) => {
     const buffer = createOutputBuffer(device, values.length + 2);
     buffers.push(buffer);
-    const guardedValues = format === 'uint32'
-      ? new Uint32Array(values.length + 2)
-      : new Float32Array(values.length + 2);
+    const guardedValues =
+      format === 'uint32'
+        ? new Uint32Array(values.length + 2)
+        : new Float32Array(values.length + 2);
     guardedValues.fill(guard);
     guardedValues.set(values, 1);
     buffer.write(guardedValues);
@@ -218,7 +268,11 @@ it('isolates batch rows and overwrites stale results on replay with nonzero view
       {id: `pose-buffer-${buffers.length}`, byteLength: buffer.byteLength, usage: buffer.usage},
       buffer
     );
-    const view = graph.createDataView(handle, {format, length: values.length / components, byteOffset: 4});
+    const view = graph.createDataView(handle, {
+      format,
+      length: values.length / components,
+      byteOffset: 4
+    });
     return {buffer, view};
   };
   try {
@@ -230,16 +284,18 @@ it('isolates batch rows and overwrites stale results on replay with nonzero view
     const steps = bind(new Float32Array(input.batchCount * 6).fill(guard), 'float32', 1);
     const diagnostics = bind(new Float32Array(input.batchCount * 4).fill(guard), 'float32x4', 4);
     const flags = bind(new Uint32Array(input.batchCount).fill(guard), 'uint32', 1);
-    graph.add(new GPUPoseLeastSquares({
-      batchCount: input.batchCount,
-      observationCount: input.observationCount,
-      cameraPositions: camera.view,
-      observations: observations.view,
-      mask: mask.view,
-      damping: damping.view,
-      parameters: parameters.view,
-      output: {step: steps.view, diagnostics: diagnostics.view, flags: flags.view}
-    }));
+    graph.add(
+      new GPUPoseLeastSquares({
+        batchCount: input.batchCount,
+        observationCount: input.observationCount,
+        cameraPositions: camera.view,
+        observations: observations.view,
+        mask: mask.view,
+        damping: damping.view,
+        parameters: parameters.view,
+        output: {step: steps.view, diagnostics: diagnostics.view, flags: flags.view}
+      })
+    );
     const compiled = graph.compile();
     try {
       // Replay checks a changed floor, an invalid range and a raw subnormal Huber word.
@@ -255,7 +311,9 @@ it('isolates batch rows and overwrites stale results on replay with nonzero view
         submitGraph(device, compiled, undefined);
         const expected = computePoseLeastSquaresOnCPU({...input, parameters: current}, input);
         const [actualSteps, actualDiagnostics, actualFlags] = await Promise.all([
-          readFloat32(steps.buffer), readFloat32(diagnostics.buffer), readUint32(flags.buffer)
+          readFloat32(steps.buffer),
+          readFloat32(diagnostics.buffer),
+          readUint32(flags.buffer)
         ]);
         expectCloseRows(actualSteps, [guard, ...expected.step, guard], 6e-5);
         expectCloseRows(actualDiagnostics, [guard, ...expected.diagnostics, guard], 3e-5);
@@ -266,11 +324,19 @@ it('isolates batch rows and overwrites stale results on replay with nonzero view
           );
         }
         if (current === input.parameters) {
-          const {VALID, ACCEPTED_STEP, TRIAL_INVALID, DAMPING_LIMIT_REACHED, RANK_DEFICIENT,
-            NUMERICAL_FAILURE} =
-            POSE_LEAST_SQUARES_FLAGS;
+          const {
+            VALID,
+            ACCEPTED_STEP,
+            TRIAL_INVALID,
+            DAMPING_LIMIT_REACHED,
+            RANK_DEFICIENT,
+            NUMERICAL_FAILURE
+          } = POSE_LEAST_SQUARES_FLAGS;
           expect(actualFlags.slice(1, 5)).toEqual([
-            VALID | ACCEPTED_STEP, VALID, VALID | TRIAL_INVALID | DAMPING_LIMIT_REACHED, RANK_DEFICIENT
+            VALID | ACCEPTED_STEP,
+            VALID,
+            VALID | TRIAL_INVALID | DAMPING_LIMIT_REACHED,
+            RANK_DEFICIENT
           ]);
           expect(actualSteps[6]).toBeCloseTo(-0.2, 5);
           expect(actualDiagnostics[1]).toBeCloseTo(5 / 128, 6);

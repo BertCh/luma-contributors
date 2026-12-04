@@ -16,7 +16,10 @@ import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {afterEach, expect, it} from 'vitest';
-import {createPackedConsumerContractFixture} from './packed-consumer-fixture';
+import {
+  createPackedConsumerContractFixture,
+  PACKED_CONSUMER_FIXTURE_DEPENDENCIES
+} from './packed-consumer-fixture';
 
 const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 const directories: string[] = [];
@@ -82,7 +85,7 @@ it.each([
         dependencies: {
           'fixture-dependency': '1.0.0',
           ...Object.fromEntries(
-            ['@luma.gl/core', '@luma.gl/graph'].map(name => [
+            PACKED_CONSUMER_FIXTURE_DEPENDENCIES.map(name => [
               name,
               JSON.parse(readFileSync(join(ROOT, 'node_modules', name, 'package.json'), 'utf8'))
                 .version
@@ -172,7 +175,7 @@ it.each([
       'node_modules/fixture-dependency/package.json',
       '{"name":"fixture-dependency","version":"1.0.0","main":"index.cjs"}'
     );
-    for (const name of ['@luma.gl/core', '@luma.gl/graph']) {
+    for (const name of PACKED_CONSUMER_FIXTURE_DEPENDENCIES) {
       mkdirSync(dirname(join(directory, 'node_modules', name)), {recursive: true});
       symlinkSync(join(ROOT, 'node_modules', name), join(directory, 'node_modules', name), 'dir');
     }

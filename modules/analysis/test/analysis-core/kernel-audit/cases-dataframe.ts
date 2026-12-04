@@ -11,6 +11,12 @@ import {
   GPU_SPATIAL_MAXIMUM_LIKELIHOOD_TABLE_STRIDE,
   GPULocalRegressionPrediction,
   GPUSpatialLaggedRegression,
+  GPUGlobalPoissonGLM,
+  GPU_GLOBAL_POISSON_GLM_MAXIMUM_ITERATIONS,
+  GPU_GLOBAL_POISSON_GLM_MAXIMUM_PREDICTOR_COUNT,
+  GPU_GLOBAL_POISSON_GLM_MAXIMUM_ROW_COUNT,
+  GPU_GLOBAL_POISSON_GLM_PARAMETER_COUNT,
+  type GPUGlobalPoissonGLMProps,
   GPU_LOCAL_REGRESSION_PREDICTION_MAXIMUM_PAIR_COUNT,
   GPU_LOCAL_REGRESSION_PREDICTION_MAXIMUM_TRAINING_ROW_COUNT,
   GPUSegregationChange,
@@ -31,25 +37,43 @@ import {
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {
   ENSEMBLE_RELIABILITY_PARAMETER_WORD_COUNT,
+  GPU_STATION_STACK_LAG_PARAMETER_LENGTH,
+  GPUStationStackLagDifference,
+  GPUStationStackToRows,
   getGPUClassBreaksParameterLength,
   getGPUColumnQuantilesParameterLength,
   getGPUColumnProfileParameterLength,
   getGPUEnsembleFoldParameterValues,
   getGPUEnsembleFoldPercentileValues,
   getGPUEnsembleFoldStateLengths,
+  GPUAreaAdjustedAccuracy,
+  GPU_AREA_ADJUSTED_ACCURACY_MAXIMUM_STRATUM_COUNT,
   GPUAsOfJoin,
   GPUBivariateClassification,
   GPUCalendarBuckets,
   GPUClassBreaks,
+  GPUClassificationAgreement,
   GPUColorScale,
+  GPUColumnCorrelation,
+  GPUColumnPCA,
   GPUColumnProfile,
   GPUColumnQuantiles,
   GPUCompositeScore,
+  GPUEmbeddingMixture,
+  GPU_EMBEDDING_MIXTURE_MAXIMUM_COMPONENT_COUNT,
+  GPU_EMBEDDING_MIXTURE_MAXIMUM_DIMENSIONS,
+  GPU_EMBEDDING_MIXTURE_MAXIMUM_ITERATIONS,
+  GPU_EMBEDDING_MIXTURE_MAXIMUM_ROW_COUNT,
+  type GPUEmbeddingMixtureProps,
   GPUEnsembleFold,
   GPUEnsembleReliability,
+  GPUForestTraining,
   GPUGroupStatistics,
   GPUInequality,
+  GPUIntervalOverlapJoin,
   GPUKeyLookup,
+  GPUMinimumCountSuppression,
+  GPUPartitionWindows,
   GPUPermutationImportance,
   GPUParetoRanking,
   GPU_PARETO_RANKING_MAXIMUM_OBJECTIVE_COUNT,
@@ -78,6 +102,8 @@ import {
   GPU_CALENDAR_BUCKETS_PARAMETER_LENGTH,
   GPU_CLARK_EVANS_LENGTH,
   GPU_CLASS_BREAKS_METHODS,
+  GPU_CLASSIFICATION_AGREEMENT_MAXIMUM_CLASS_COUNT,
+  GPU_CLASSIFICATION_AGREEMENT_MAXIMUM_ROW_COUNT,
   GPU_COLOR_SCALE_PARAMETER_LENGTH,
   getGPUColumnProfileMaximumCategoryTotal,
   GPU_COLUMN_PROFILE_MAXIMUM_COLUMN_COUNT,
@@ -103,6 +129,9 @@ import {
   GPU_SPATIAL_CORRELOGRAM_PARAMETER_LENGTH,
   GPU_SPATIAL_CORRELOGRAM_STATISTICS_LENGTH,
   GPU_TEMPORAL_REDUCTION_PARAMETER_LENGTH,
+  MAXIMUM_COLUMN_COMPONENTS_COLUMN_COUNT,
+  MAXIMUM_COLUMN_COMPONENTS_ROW_COUNT,
+  MAXIMUM_COLUMN_PCA_ITERATIONS,
   GPU_TEMPORAL_REDUCTION_WORD_PARAMETER_LENGTH,
   GPU_TIME_WINDOW_FILTER_PARAMETER_LENGTH,
   GPU_TIME_WINDOW_FILTER_WORD_PARAMETER_LENGTH,
@@ -114,9 +143,81 @@ import {
   type GPUClassBreaksMethod,
   type GPUGroupStatistic
 } from '@luma-contributors/analysis/dataframe-analysis';
+import {addStationStackRecipe} from '@luma-contributors/analysis/raster-analysis';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
+import {
+  INTERVAL_OVERLAP_JOIN_MAXIMUM_PAIR_CAPACITY,
+  INTERVAL_OVERLAP_JOIN_MAXIMUM_ROW_COUNT
+} from '../../../src/dataframe-analysis/interval-overlap/interval-overlap-parameters';
 import {createEnsembleReliabilityOutputViews} from '../../dataframe/ensemble-reliability/ensemble-reliability-test-utils';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
+
+function createEmbeddingMixtureAuditProps(
+  view: KernelAuditContext['view'],
+  rowCount: number,
+  dimensions: number,
+  componentCount: number
+): GPUEmbeddingMixtureProps {
+  const coefficientCount = dimensions * componentCount;
+  return {
+    rowCount,
+    dimensions,
+    componentCount,
+    maximumIterations: GPU_EMBEDDING_MIXTURE_MAXIMUM_ITERATIONS,
+    vectors: view('float32', rowCount * dimensions),
+    mask: view('uint32', rowCount),
+    initialWeights: view('float32', componentCount),
+    initialMeans: view('float32', coefficientCount),
+    initialVariance: view('float32', coefficientCount),
+    parameters: view('float32', 2),
+    output: {
+      labels: view('uint32', rowCount),
+      responsibilities: view('float32', rowCount * componentCount),
+      weights: view('float32', componentCount),
+      means: view('float32', coefficientCount),
+      variance: view('float32', coefficientCount),
+      logLikelihood: view('float32', 1),
+      validity: view('uint32', 1),
+      status: {
+        invalidCount: view('uint32', 1),
+        emptyComponentCount: view('uint32', 1),
+        iterationCount: view('uint32', 1),
+        converged: view('uint32', 1),
+        iterationLimitReached: view('uint32', 1)
+      }
+    }
+  };
+}
+
+export function createGlobalPoissonGLMAuditProps(
+  {view}: Pick<KernelAuditContext, 'view'>,
+  rowCount = GPU_GLOBAL_POISSON_GLM_MAXIMUM_ROW_COUNT
+): GPUGlobalPoissonGLMProps {
+  const predictorCount = GPU_GLOBAL_POISSON_GLM_MAXIMUM_PREDICTOR_COUNT;
+  const status = () => view('uint32', 1);
+  return {
+    response: view('float32', rowCount),
+    predictors: view('float32', rowCount * predictorCount),
+    predictorCount,
+    offset: view('float32', rowCount),
+    mask: view('uint32', rowCount),
+    parameters: view('float32', GPU_GLOBAL_POISSON_GLM_PARAMETER_COUNT),
+    maximumIterations: GPU_GLOBAL_POISSON_GLM_MAXIMUM_ITERATIONS,
+    output: {
+      fittedMeans: view('float32', rowCount),
+      coefficients: view('float32', predictorCount + 1),
+      validity: status(),
+      status: {
+        validCount: status(),
+        invalidCount: status(),
+        iterationCount: status(),
+        converged: status(),
+        iterationLimitReached: status(),
+        code: status()
+      }
+    }
+  };
+}
 
 const ROWS = 300;
 /** Point count the pair cases build with, set by {@link withPairRowCount} around each build. */
@@ -152,6 +253,114 @@ const MAXIMUM_GRID: [number, number] = [4095, 4095];
 const COLUMN_MAXIMUM_ROWS = 2 ** 24;
 
 type View = KernelAuditContext['view'];
+
+function createColumnCorrelationCase(
+  name: string,
+  rowCount: number,
+  columnCount: number
+): KernelAuditCase {
+  return {
+    exportName: 'GPUColumnCorrelation',
+    name,
+    build: ({graph, view, construct}) => {
+      const cellCount = rowCount * columnCount;
+      const square = columnCount ** 2;
+      graph.add(
+        construct(GPUColumnCorrelation, {
+          columnCount,
+          values: view('float32', cellCount),
+          mask: view('uint32', cellCount),
+          output: {
+            correlation: view('float32', square),
+            pairCounts: view('uint32', square),
+            validity: view('uint32', square)
+          }
+        })
+      );
+    }
+  };
+}
+
+function createColumnPCACase(
+  name: string,
+  rowCount: number,
+  columnCount: number,
+  componentCount: number,
+  maximumIterations: number
+): KernelAuditCase {
+  return {
+    exportName: 'GPUColumnPCA',
+    name,
+    build: ({graph, view, construct}) => {
+      const cellCount = rowCount * columnCount;
+      const status = () => view('uint32', 1);
+      graph.add(
+        construct(GPUColumnPCA, {
+          columnCount,
+          componentCount,
+          maximumIterations,
+          values: view('float32', cellCount),
+          mask: view('uint32', cellCount),
+          output: {
+            covariance: view('float32', columnCount ** 2),
+            mean: view('float32', columnCount),
+            eigenvalues: view('float32', componentCount),
+            loadings: view('float32', componentCount * columnCount),
+            explainedVarianceRatio: view('float32', componentCount),
+            scores: view('float32', rowCount * componentCount),
+            validity: view('uint32', rowCount),
+            sourceRows: view('uint32', rowCount),
+            validCount: status(),
+            status: {
+              validity: status(),
+              complete: status(),
+              converged: status(),
+              iterationLimitReached: status(),
+              iterationCount: status()
+            }
+          }
+        })
+      );
+    }
+  };
+}
+
+const COLUMN_COMPONENT_CASES: KernelAuditCase[] = [
+  createColumnCorrelationCase(
+    'maximum rows and columns with a cell mask',
+    MAXIMUM_COLUMN_COMPONENTS_ROW_COUNT,
+    MAXIMUM_COLUMN_COMPONENTS_COLUMN_COUNT
+  ),
+  createColumnCorrelationCase(
+    'columns above the maximum',
+    1,
+    MAXIMUM_COLUMN_COMPONENTS_COLUMN_COUNT + 1
+  ),
+  createColumnCorrelationCase('rows above the maximum', MAXIMUM_COLUMN_COMPONENTS_ROW_COUNT + 1, 1),
+  createColumnPCACase(
+    'maximum rows, columns, components and sweeps with a cell mask',
+    MAXIMUM_COLUMN_COMPONENTS_ROW_COUNT,
+    MAXIMUM_COLUMN_COMPONENTS_COLUMN_COUNT,
+    MAXIMUM_COLUMN_COMPONENTS_COLUMN_COUNT,
+    MAXIMUM_COLUMN_PCA_ITERATIONS
+  ),
+  createColumnPCACase(
+    'columns above the maximum',
+    1,
+    MAXIMUM_COLUMN_COMPONENTS_COLUMN_COUNT + 1,
+    1,
+    0
+  ),
+  createColumnPCACase('rows above the maximum', MAXIMUM_COLUMN_COMPONENTS_ROW_COUNT + 1, 1, 1, 0),
+  createColumnPCACase(
+    'components above the maximum',
+    1,
+    MAXIMUM_COLUMN_COMPONENTS_COLUMN_COUNT,
+    MAXIMUM_COLUMN_COMPONENTS_COLUMN_COUNT + 1,
+    0
+  ),
+  createColumnPCACase('sweeps above the maximum', 1, 1, 1, MAXIMUM_COLUMN_PCA_ITERATIONS + 1)
+];
 
 /** Caller-owned compact output of `capacity` ids with every status scalar. */
 function compactOutput(view: View, capacity: number) {
@@ -2336,6 +2545,161 @@ const ENSEMBLE_RELIABILITY_CASES: readonly KernelAuditCase[] = [
 }));
 
 export const DATAFRAME_CASES: KernelAuditCase[] = [
+  ...(['mean', 'first', 'last'] as const).map(
+    (duplicateObservations): KernelAuditCase => ({
+      exportName: 'addStationStackRecipe',
+      name: `masked fixed-period stack with ${duplicateObservations} and rolling projection`,
+      build: ({graph, view}) => {
+        const stationCount = 2;
+        const periodCount = 256;
+        const rowCount = 9;
+        const slotCount = stationCount * periodCount;
+        addStationStackRecipe(graph, {
+          stationCount,
+          stationIds: view('uint32', rowCount),
+          timestamps: view('uint32x2', rowCount),
+          values: view('float32', rowCount),
+          mask: view('uint32', rowCount),
+          temporalContext: {
+            encoding: 'int64-words',
+            epoch: 'unix',
+            unit: 'nanosecond',
+            axis: {kind: 'irregular'}
+          },
+          periodAxis: {kind: 'fixed', origin: (1n << 55n) - 8n, width: 8n, count: periodCount},
+          duplicateObservations,
+          output: {
+            values: view('float32', slotCount),
+            validity: view('uint32', slotCount),
+            validCount: view('uint32', slotCount),
+            rowSlots: view('uint32', rowCount),
+            status: {invalidCount: view('uint32', 1)}
+          },
+          rollingMean: {
+            windowLength: 128,
+            values: view('float32', slotCount),
+            rows: {values: view('float32', rowCount), validity: view('uint32', rowCount)}
+          }
+        });
+      }
+    })
+  ),
+  ...[false, true].flatMap((masked): KernelAuditCase[] => [
+    {
+      exportName: 'GPUStationStackLagDifference',
+      name: masked ? 'dense lag and difference with mask' : 'dense lag and difference without mask',
+      build: ({graph, view}) => {
+        const stationCount = 2;
+        const periodCount = 5;
+        const slotCount = stationCount * periodCount;
+        graph.add(
+          new GPUStationStackLagDifference({
+            stationCount,
+            periodCount,
+            parameters: view('uint32', GPU_STATION_STACK_LAG_PARAMETER_LENGTH),
+            values: view('float32', slotCount),
+            ...(masked ? {mask: view('uint32', slotCount)} : {}),
+            output: {
+              lag: view('float32', slotCount),
+              difference: view('float32', slotCount),
+              validity: view('uint32', slotCount)
+            }
+          })
+        );
+      }
+    },
+    {
+      exportName: 'GPUStationStackToRows',
+      name: masked ? 'source-row projection with mask' : 'source-row projection without mask',
+      build: ({graph, view}) => {
+        const slotCount = 10;
+        const rowCount = 11;
+        graph.add(
+          new GPUStationStackToRows({
+            values: view('float32', slotCount),
+            rowSlots: view('uint32', rowCount),
+            ...(masked ? {mask: view('uint32', slotCount)} : {}),
+            output: {values: view('float32', rowCount), validity: view('uint32', rowCount)}
+          })
+        );
+      }
+    }
+  ]),
+  {
+    exportName: 'GPUGlobalPoissonGLM',
+    name: 'maximum rows, predictors and updates with all ports',
+    build(context) {
+      context.graph.add(new GPUGlobalPoissonGLM(createGlobalPoissonGLMAuditProps(context)));
+    }
+  },
+  {
+    exportName: 'GPUGlobalPoissonGLM',
+    name: 'response rows above the maximum',
+    build(context) {
+      context.construct(
+        GPUGlobalPoissonGLM,
+        createGlobalPoissonGLMAuditProps(context, GPU_GLOBAL_POISSON_GLM_MAXIMUM_ROW_COUNT + 1)
+      );
+    }
+  },
+  {
+    exportName: 'GPUGlobalPoissonGLM',
+    name: 'predictor count above the maximum',
+    build(context) {
+      context.construct(GPUGlobalPoissonGLM, {
+        ...createGlobalPoissonGLMAuditProps(context, 16),
+        predictorCount: GPU_GLOBAL_POISSON_GLM_MAXIMUM_PREDICTOR_COUNT + 1
+      });
+    }
+  },
+  {
+    exportName: 'GPUGlobalPoissonGLM',
+    name: 'update budget above the maximum',
+    build(context) {
+      context.construct(GPUGlobalPoissonGLM, {
+        ...createGlobalPoissonGLMAuditProps(context, 16),
+        maximumIterations: GPU_GLOBAL_POISSON_GLM_MAXIMUM_ITERATIONS + 1
+      });
+    }
+  },
+  {
+    exportName: 'GPUAreaAdjustedAccuracy',
+    name: 'maximum classes and strata with both count formats and agreement evidence',
+    build: ({graph, view}) => {
+      const classCount = 64;
+      const stratumCount = GPU_AREA_ADJUSTED_ACCURACY_MAXIMUM_STRATUM_COUNT;
+      const classOrder = Array.from({length: classCount}, (_, classIndex) => classIndex);
+      graph.add(
+        new GPUAreaAdjustedAccuracy({
+          strata: Array.from({length: stratumCount}, (_, stratumIndex) => ({
+            classOrder,
+            confusionMatrix: view(stratumIndex % 2 === 0 ? 'float32' : 'uint32', classCount ** 2),
+            ...(stratumIndex < 2 && {
+              status: {
+                complete: view('uint32', 1),
+                invalidCount: view('uint32', 1),
+                validCount: view('uint32', 1)
+              }
+            })
+          })),
+          mappedAreas: view('float32', stratumCount),
+          output: {
+            areaProportions: view('float32', classCount ** 2),
+            classProportions: view('float32x4', classCount),
+            classAreas: view('float32x4', classCount),
+            overallAccuracy: view('float32x4', 1),
+            validity: view('uint32', 1),
+            status: {
+              complete: view('uint32', 1),
+              invalidCount: view('uint32', 1),
+              inputIncomplete: view('uint32', 1),
+              approximation: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
   ...(['gwr', 'mgwr'] as const).map(
     (kind): KernelAuditCase => ({
       exportName: 'GPULocalRegressionPrediction',
@@ -2442,6 +2806,7 @@ export const DATAFRAME_CASES: KernelAuditCase[] = [
   ...SCALAR_SCALE_CASES,
   ...COLUMN_PROFILE_CASES,
   ...COMPOSITE_CASES,
+  ...COLUMN_COMPONENT_CASES,
   {
     exportName: 'GPUSpatialPanelErrorRandomEffectsMaximumLikelihood',
     name: 'maximum panel and search with time-clustered covariance and CSR loss words',
@@ -2849,6 +3214,44 @@ export const DATAFRAME_CASES: KernelAuditCase[] = [
     }
   })),
   {
+    exportName: 'GPUMinimumCountSuppression',
+    name: 'maximum-binding float publication with every evidence port',
+    build: ({graph, view, construct}) => {
+      const contributionCount = 520;
+      const groupCount = 8;
+      graph.add(
+        construct(GPUMinimumCountSuppression, {
+          values: view('float32', groupCount),
+          groupRows: view('uint32', contributionCount),
+          personIds: view('uint32', contributionCount),
+          mask: view('uint32', contributionCount),
+          aggregateValidity: view('uint32', groupCount),
+          geometryMask: view('uint32', groupCount),
+          parameters: view('uint32', 1),
+          sourceStatus: {
+            count: view('uint32', 1),
+            complete: view('uint32', 1),
+            overflow: view('uint32', 1),
+            candidateOverflow: view('uint32', 1),
+            pairOverflow: view('uint32', 1),
+            sumOverflow: view('uint32', 1)
+          },
+          sourceOverflowPolicy: 'retain-exact-rows',
+          output: {
+            values: view('float32', groupCount),
+            validity: view('uint32', groupCount),
+            rowStatus: view('uint32', groupCount),
+            status: {
+              complete: view('uint32', 1),
+              invalidCount: view('uint32', 1),
+              overflow: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
+  {
     exportName: 'GPUPermutationImportance',
     name: 'blocked radix permutations with a linear predictor and repeated MSE',
     build: ({graph, view}) => {
@@ -2879,6 +3282,139 @@ export const DATAFRAME_CASES: KernelAuditCase[] = [
       );
     }
   },
+  ...(['explicit', 'seeded'] as const).map(
+    (route): KernelAuditCase => ({
+      exportName: 'GPUForestTraining',
+      name: `${route} bootstrap with nonterminal and terminal 32-class histograms`,
+      build: ({graph, view}) => {
+        const rowCount = 131072;
+        const featureCount = 32;
+        const binCount = 32;
+        const outputCount = 32;
+        const treeCount = 32;
+        const maximumDepth = 2;
+        const bootstrapRowCount = 2048;
+        const nodeCount = treeCount * (2 ** (maximumDepth + 1) - 1);
+        const bootstrap =
+          route === 'explicit'
+            ? {bootstrapRows: view('uint32', treeCount * bootstrapRowCount)}
+            : {parameters: view('uint32', 2)};
+        graph.add(
+          new GPUForestTraining({
+            rowCount,
+            featureCount,
+            binCount,
+            outputCount,
+            treeCount,
+            maximumDepth,
+            bootstrapRowCount,
+            featureBins: view('uint32', rowCount * featureCount),
+            binEdges:
+              route === 'explicit' ? view('float32', featureCount * (binCount - 1)) : undefined,
+            labels: view('uint32', rowCount),
+            ...bootstrap,
+            output: {
+              nodes: view('uint32', nodeCount * 6),
+              trees: view('uint32', treeCount * 4),
+              leafValues: view('float32', nodeCount * outputCount),
+              parameters: view('float32', outputCount + 1),
+              status: {complete: view('uint32', 1), invalidCount: view('uint32', 1)}
+            }
+          })
+        );
+      }
+    })
+  ),
+  ...(
+    [
+      {
+        name: 'weighted raster bitonic with both validity views, common mask and maximum classes',
+        route: 'raster',
+        rowCount: 16,
+        classCount: GPU_CLASSIFICATION_AGREEMENT_MAXIMUM_CLASS_COUNT
+      },
+      {
+        name: 'weighted radix with 16 classes',
+        route: 'weighted-columns',
+        rowCount: 519,
+        classCount: 16
+      },
+      {
+        name: 'unweighted histogram at the row and class caps',
+        route: 'columns',
+        rowCount: GPU_CLASSIFICATION_AGREEMENT_MAXIMUM_ROW_COUNT,
+        classCount: GPU_CLASSIFICATION_AGREEMENT_MAXIMUM_CLASS_COUNT
+      },
+      {name: 'empty columns', route: 'columns', rowCount: 0, classCount: 3}
+    ] as const
+  ).map(
+    ({name, route, rowCount, classCount}): KernelAuditCase => ({
+      exportName: 'GPUClassificationAgreement',
+      name,
+      build: ({graph, view}) => {
+        const reference = view('uint32', rowCount);
+        const prediction = view('float32', rowCount);
+        const classOrder = Array.from({length: classCount}, (_, label) => label);
+        const output = {
+          confusionMatrix: view('float32', classCount ** 2),
+          support: view('float32', classCount),
+          precision: view('float32', classCount),
+          recall: view('float32', classCount),
+          f1: view('float32', classCount),
+          intersectionOverUnion: view('float32', classCount),
+          validity: view('uint32', classCount),
+          overallAccuracy: view('float32', 1),
+          kappa: view('float32', 1),
+          status: {
+            validCount: view('uint32', 1),
+            invalidCount: view('uint32', 1),
+            complete: view('uint32', 1),
+            code: view('uint32', 1)
+          }
+        };
+        graph.add(
+          new GPUClassificationAgreement({
+            classOrder,
+            output,
+            ...(route === 'raster'
+              ? {
+                  rasterPair: {
+                    grid: {
+                      width: 4,
+                      height: 4,
+                      affine: [30, 3, 500, 4, -25, 1000],
+                      pixelInterpretation: 'area'
+                    },
+                    referenceBand: {
+                      id: 'reference',
+                      format: 'uint32',
+                      storage: {kind: 'buffer', values: reference},
+                      validity: view('uint32', rowCount),
+                      noDataValue: 0xffffffff
+                    },
+                    predictedBand: {
+                      id: 'prediction',
+                      format: 'float32',
+                      storage: {kind: 'buffer', values: prediction},
+                      validity: view('uint32', rowCount),
+                      noDataValue: -999
+                    }
+                  },
+                  mask: view('uint32', rowCount),
+                  weights: view('float32', rowCount)
+                }
+              : {
+                  columns: {
+                    referenceLabels: {values: reference},
+                    predictedLabels: {values: prediction}
+                  },
+                  weights: route === 'weighted-columns' ? view('float32', rowCount) : undefined
+                })
+          })
+        );
+      }
+    })
+  ),
   {
     exportName: 'GPUEnsembleFold',
     name: 'reset, masked fold and finalize with maximum bins, thresholds and percentiles',
@@ -3031,6 +3567,155 @@ export const DATAFRAME_CASES: KernelAuditCase[] = [
       );
     }
   },
+  {
+    exportName: 'GPUIntervalOverlapJoin',
+    name: 'two Int64 tables, both masks and identity routes at their binding limits',
+    build: ({device, graph, view, maximumRows}) => {
+      const rowCount = Math.min(
+        INTERVAL_OVERLAP_JOIN_MAXIMUM_ROW_COUNT,
+        maximumRows(8),
+        Math.floor(device.limits.maxBufferSize / 8)
+      );
+      const pairCapacity = Math.min(
+        INTERVAL_OVERLAP_JOIN_MAXIMUM_PAIR_CAPACITY,
+        maximumRows(4),
+        Math.floor(device.limits.maxBufferSize / 4)
+      );
+      graph.add(
+        new GPUIntervalOverlapJoin({
+          leftStarts: view('uint32x2', rowCount),
+          leftEnds: view('uint32x2', rowCount),
+          rightStarts: view('uint32x2', rowCount),
+          rightEnds: view('uint32x2', rowCount),
+          temporalContext: {
+            encoding: 'int64-words',
+            epoch: 'unix',
+            unit: 'nanosecond',
+            axis: {kind: 'irregular'}
+          },
+          leftMask: view('uint32', rowCount),
+          rightMask: view('uint32', rowCount),
+          leftSourceIds: view('uint32', rowCount),
+          rightSourceIds: view('uint32', rowCount),
+          output: {
+            leftRows: view('uint32', pairCapacity),
+            rightRows: view('uint32', pairCapacity),
+            leftIds: view('uint32', pairCapacity),
+            rightIds: view('uint32', pairCapacity),
+            status: {
+              count: view('uint32', 1),
+              requiredCount: view('uint32', 1),
+              overflow: view('uint32', 1),
+              complete: view('uint32', 1),
+              maskedCount: view('uint32', 1),
+              emptyCount: view('uint32', 1),
+              invalidCount: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPUPartitionWindows',
+    name: '300 signed Int64 rows with both validity inputs and all outputs',
+    build: ({graph, view}) => {
+      const rowCount = 300;
+      graph.add(
+        new GPUPartitionWindows({
+          partitionIds: view('uint32', rowCount),
+          timestamps: view('uint32x2', rowCount),
+          timestampValidity: view('uint32', rowCount),
+          values: view('float32', rowCount),
+          observationValidity: view('uint32', rowCount),
+          temporalContext: {
+            encoding: 'int64-words',
+            epoch: 'unix',
+            unit: 'second',
+            axis: {kind: 'irregular'}
+          },
+          parameters: view('uint32', 2),
+          output: {
+            rank: view('uint32', rowCount),
+            lag: view('float32', rowCount),
+            lead: view('float32', rowCount),
+            sum: view('float32', rowCount),
+            validity: view('uint32x3', rowCount),
+            status: {count: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPUEmbeddingMixture',
+    name: 'maximum row tree and iteration budget at the sweep limit',
+    build: ({graph, view}) => {
+      graph.add(
+        new GPUEmbeddingMixture(
+          createEmbeddingMixtureAuditProps(
+            view,
+            GPU_EMBEDDING_MIXTURE_MAXIMUM_ROW_COUNT,
+            GPU_EMBEDDING_MIXTURE_MAXIMUM_DIMENSIONS,
+            2
+          )
+        )
+      );
+    }
+  },
+  {
+    exportName: 'GPUEmbeddingMixture',
+    name: 'maximum private component array at the sweep limit',
+    build: ({graph, view}) => {
+      graph.add(
+        new GPUEmbeddingMixture(
+          createEmbeddingMixtureAuditProps(
+            view,
+            8192,
+            GPU_EMBEDDING_MIXTURE_MAXIMUM_DIMENSIONS,
+            GPU_EMBEDDING_MIXTURE_MAXIMUM_COMPONENT_COUNT
+          )
+        )
+      );
+    }
+  },
+  ...[
+    {
+      name: 'row count above the maximum',
+      shape: {rowCount: GPU_EMBEDDING_MIXTURE_MAXIMUM_ROW_COUNT + 1}
+    },
+    {
+      name: 'dimensions above the maximum',
+      shape: {dimensions: GPU_EMBEDDING_MIXTURE_MAXIMUM_DIMENSIONS + 1}
+    },
+    {
+      name: 'component count above the maximum',
+      shape: {componentCount: GPU_EMBEDDING_MIXTURE_MAXIMUM_COMPONENT_COUNT + 1}
+    },
+    {
+      name: 'iteration budget above the maximum',
+      shape: {maximumIterations: GPU_EMBEDDING_MIXTURE_MAXIMUM_ITERATIONS + 1}
+    },
+    {
+      name: 'sweep terms above the maximum',
+      shape: {
+        rowCount: 8193,
+        dimensions: GPU_EMBEDDING_MIXTURE_MAXIMUM_DIMENSIONS,
+        componentCount: GPU_EMBEDDING_MIXTURE_MAXIMUM_COMPONENT_COUNT
+      }
+    }
+  ].map(
+    ({name, shape}): KernelAuditCase => ({
+      exportName: 'GPUEmbeddingMixture',
+      name,
+      build: ({construct, view}) => {
+        construct(GPUEmbeddingMixture, {
+          ...createEmbeddingMixtureAuditProps(view, 1, 1, 1),
+          ...shape
+        });
+      }
+    })
+  ),
   ...withPairRowCount(VARIOGRAM_CASES, 0),
   ...withPairRowCount(CORRELOGRAM_CASES, 0),
   ...withPairRowCount(RIPLEY_CASES, 0),

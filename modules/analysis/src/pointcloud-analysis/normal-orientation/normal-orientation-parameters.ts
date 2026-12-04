@@ -16,6 +16,15 @@ export const GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_ITERATIONS = 30;
 /** Cap the automatic pair grid at 1,048,576 edge words (4 MiB of edge scratch). */
 export const GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_AUTOMATIC_POINT_COUNT = 1024;
 
+/** Bounds the sorted index, inverse ranks and endpoint keys (pointCount squared fits in uint32). */
+export const GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_INDEXED_POINT_COUNT = 32_768;
+
+/** Bounds the number of sorted successors refined for any point. */
+export const GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_CANDIDATE_CAPACITY = 1024;
+
+/** Bounds the indexed edge-word binding to 64 MiB before applying device limits. */
+export const GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_INDEXED_SLOT_COUNT = 2 ** 24;
+
 /** Bounds the exact sum of three squared differences below 2^126. */
 export const NORMAL_ORIENTATION_MAXIMUM_ABSOLUTE_COORDINATE = 2 ** 61;
 const MINIMUM_NONZERO_RADIUS = 2 ** -62;
@@ -69,4 +78,14 @@ export const NORMAL_ORIENTATION_STATUS_FIELDS = [
 /** Number of pointer doublings needed before the first round can commit its signed links. */
 export function getNormalOrientationDepth(pointCount: number): number {
   return Math.ceil(Math.log2(Math.max(1, pointCount)));
+}
+
+/** Avoid allocating slots for successors that cannot exist at this shape. */
+export function getNormalOrientationIndexedCapacity(pointCount: number, capacity: number): number {
+  return Math.min(capacity, Math.max(1, pointCount - 1));
+}
+
+/** Four local passes, up to three passes per extent, and the padded bitonic network and I/O. */
+export function getNormalOrientationIndexNodeAllowance(depth: number): number {
+  return 4 + 3 * 3 + 2 + (depth * (depth + 1)) / 2;
 }

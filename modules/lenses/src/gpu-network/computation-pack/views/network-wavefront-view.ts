@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {assert} from '@luma.gl/core';
+import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
 import type {GPUComputationCapture} from '@luma-contributors/analysis/computation-record';
 import type {
   ViewContext,
@@ -31,6 +31,24 @@ import {
   provenanceMarkAttributes,
   provenancePatternDefs
 } from '../../../computation-views/encoding/provenance';
+import {
+  buildNetworkWavefrontSpaceTime,
+  getWavefrontNodeFocus,
+  renderNetworkWavefrontSpaceTime,
+  sampleEvenly,
+  type NetworkWavefrontSpaceTimeModel
+} from './network-wavefront-space-time';
+import {getNetworkWavefrontEvidence} from './network-wavefront-evidence';
+
+const WAVEFRONT_VIEW_ID = 'network-wavefront-view';
+const SPACE_TIME_VIEW_ID = 'network-wavefront-space-time-view';
+const WAVEFRONT_VIEW_METADATA = {
+  rung: 'iterations',
+  recordType: 'loop',
+  descriptor: {audience: 'analyst', task: 'explore', interaction: 'medium'},
+  level: 'realized',
+  grain: 'contributor'
+} satisfies Pick<ViewRegistration, 'rung' | 'recordType' | 'descriptor' | 'level' | 'grain'>;
 
 function getEvidence(context: ViewContext) {
   const captures = getAllCaptures(context.record);
@@ -67,15 +85,6 @@ function getEvidence(context: ViewContext) {
   return {layout, offsets, targets, snapshots, replays, geometry};
 }
 
-function sampleEvenly<Value>(values: Value[], limit: number): Value[] {
-  return values.length <= limit
-    ? values
-    : Array.from(
-        {length: limit},
-        (_, index) => values[Math.round((index * (values.length - 1)) / (limit - 1))]
-      );
-}
-
 /** Recorded wavefronts in native network coordinates, with first-finite round colouring. */
 export type NetworkWavefrontModel = {
   points: [number, number][];
@@ -92,9 +101,34 @@ export type NetworkWavefrontModel = {
 
 /** Builds geometry and arrival rounds only from captured buffers; never simulates the search. */
 export function buildNetworkWavefrontModel(context: ViewContext): NetworkWavefrontModel {
-  const {layout, offsets, targets, snapshots, replays, geometry} = getEvidence(context);
-  // satisfies requires the layout, CSR and at least two iteration snapshots.
-  assert(layout && offsets && targets && snapshots.length >= 2);
+  return buildWavefrontModel(context, getEvidence(context));
+}
+
+function buildWavefrontModel(
+  context: ViewContext,
+  {layout, offsets, targets, snapshots, replays, geometry}: ReturnType<typeof getEvidence>,
+  graph = getGraphByForm(context.record)
+): NetworkWavefrontModel {
+  validateRequirement(
+    WAVEFRONT_VIEW_ID,
+    layout !== undefined,
+    'layout must be a captured node layout'
+  );
+  validateRequirement(
+    WAVEFRONT_VIEW_ID,
+    offsets !== undefined,
+    'offsets must be a captured CSR offsets vector'
+  );
+  validateRequirement(
+    WAVEFRONT_VIEW_ID,
+    targets !== undefined,
+    'targets must be a captured CSR targets vector'
+  );
+  validateRequirement(
+    WAVEFRONT_VIEW_ID,
+    snapshots.length >= 2,
+    'snapshots must contain at least two captures'
+  );
   const points: [number, number][] = Array.from({length: layout.values.length / 2}, (_, index) => [
     layout.values[2 * index],
     layout.values[2 * index + 1]
@@ -114,7 +148,6 @@ export function buildNetworkWavefrontModel(context: ViewContext): NetworkWavefro
     (_, node) =>
       snapshots.find(capture => Number.isFinite(capture.values[node]))?.iteration ?? Infinity
   );
-  const graph = getGraphByForm(context.record);
   const frontier = graph
     ? Array.from(
         getMetricsForGraph(context.record, graph.id)?.series?.find(
@@ -148,10 +181,11 @@ export function buildNetworkWavefrontModel(context: ViewContext): NetworkWavefro
 function renderFrame(
   model: NetworkWavefrontModel,
   capture: GPUComputationCapture,
-  context: ViewContext
+  context: ViewContext,
+  spaceTimeReplay = false
 ): ViewElementNode {
   if (model.points.length + model.edges.length > 32) {
-    return renderRasterFrame(model, capture, context);
+    return renderRasterFrame(model, capture, context, spaceTimeReplay);
   }
   return h(
     'g',
@@ -177,21 +211,32 @@ function renderFrame(
         reached
           ? {
               palette: 'time',
-              classIndex: Math.min(4, Math.floor((arrival / Math.max(1, model.maximumRound)) * 5))
+              classIndex: spaceTimeReplay
+                ? 0
+                : Math.min(4, Math.floor((arrival / Math.max(1, model.maximumRound)) * 5))
             }
           : {}
       );
       const [horizontal, vertical] = model.projection.project(...point);
       const circle = h('circle', {
         ...attributes,
-        ...provenanceMarkAttributes(
-          getCaptureProvenance(capture),
-          attributes['fill'],
-          context.idPrefix
-        ),
+        ...(spaceTimeReplay && !reached
+          ? {'data-provenance': 'replay'}
+          : provenanceMarkAttributes(
+              getCaptureProvenance(capture),
+              attributes['fill'],
+              context.idPrefix
+            )),
         cx: horizontal,
         cy: vertical,
-        ...(reached ? {'data-action': 'pick', 'data-axis': 'entity', 'data-key': node} : {})
+        ...(reached
+          ? {
+              'data-action': 'pick',
+              'data-axis': 'entity',
+              ...(spaceTimeReplay ? {'data-key-space': 'node'} : {}),
+              'data-key': node
+            }
+          : {})
       });
       // Overlay the hatch without value classes, which would override its pattern fill in CSS.
       return capture.provenance === 'gpu-replay' && reached
@@ -227,7 +272,8 @@ function getSamplingNote(model: NetworkWavefrontModel, context: ViewContext): st
 function renderRasterFrame(
   model: NetworkWavefrontModel,
   capture: GPUComputationCapture,
-  context: ViewContext
+  context: ViewContext,
+  spaceTimeReplay: boolean
 ): ViewElementNode {
   const width = context.options?.['size'] === 'thumbnail' ? 96 : 160;
   const height = (width * 9) / 16;
@@ -267,7 +313,10 @@ function renderRasterFrame(
     points.forEach(([horizontal, vertical], node) => {
       if (Number.isFinite(capture.values[node]) !== reached) return;
       const color = reached
-        ? 3 + Math.min(4, Math.floor((model.arrivals[node] / Math.max(1, model.maximumRound)) * 5))
+        ? 3 +
+          (spaceTimeReplay
+            ? 0
+            : Math.min(4, Math.floor((model.arrivals[node] / Math.max(1, model.maximumRound)) * 5)))
         : 2;
       for (let offsetY = -1; offsetY <= 1; offsetY++) {
         for (let offsetX = -1; offsetX <= 1; offsetX++) {
@@ -286,8 +335,10 @@ function renderRasterFrame(
       8
     )
   );
-  const pinned = context.bindings['entity'];
-  if (typeof pinned === 'number' && model.points[pinned]) pickKeys.add(pinned);
+  const retained = spaceTimeReplay
+    ? getWavefrontNodeFocus(context).retained
+    : context.bindings['entity'];
+  if (typeof retained === 'number' && model.points[retained]) pickKeys.add(retained);
   return h(
     'g',
     null,
@@ -313,6 +364,7 @@ function renderRasterFrame(
           'data-provenance': getCaptureProvenance(capture),
           'data-action': 'pick',
           'data-axis': 'entity',
+          ...(spaceTimeReplay ? {'data-key-space': 'node'} : {}),
           'data-key': node
         });
       })
@@ -437,19 +489,15 @@ export function renderNetworkWavefront(
 
 /** Domain-specific iterations view; generic RealizedView remains the fallback for end-only runs. */
 export const NETWORK_WAVEFRONT_VIEW: ViewRegistration<NetworkWavefrontModel> = {
-  id: 'network-wavefront-view',
+  id: WAVEFRONT_VIEW_ID,
   label: 'Network wavefront',
-  rung: 'iterations',
-  recordType: 'loop',
+  ...WAVEFRONT_VIEW_METADATA,
   order: 10,
   signature: {
     binds: [],
     free: ['entity', 'iteration'],
     layout: {entity: 'position', iteration: 'animate'}
   },
-  descriptor: {audience: 'analyst', task: 'explore', interaction: 'medium'},
-  level: 'realized',
-  grain: 'contributor',
   satisfies: context => {
     const evidence = getEvidence(context);
     if (!evidence.layout)
@@ -482,6 +530,63 @@ export const NETWORK_WAVEFRONT_VIEW: ViewRegistration<NetworkWavefrontModel> = {
       ...(model.replays.length
         ? ['Hatched replay re-runs the graph with activeIterations limited']
         : [])
+    ],
+    adapterLabel: getAdapterLabel(context.record)
+  })
+};
+
+/** Builds the space–time model from numbered, full-width node readbacks. */
+export function buildNetworkWavefrontSpaceTimeModel(
+  context: ViewContext
+): NetworkWavefrontSpaceTimeModel {
+  const result = getNetworkWavefrontEvidence(context.record);
+  validateRequirement(
+    SPACE_TIME_VIEW_ID,
+    !('reason' in result),
+    'reason' in result ? result.reason : 'snapshots must contain observed wavefront evidence'
+  );
+  return buildNetworkWavefrontSpaceTime(
+    buildWavefrontModel(context, result, result.graph),
+    result.snapshots
+  );
+}
+
+/** Explicit alternative on the iterations rung. Thumbnails resolve to the usual wavefront. */
+export const NETWORK_WAVEFRONT_SPACE_TIME_VIEW: ViewRegistration<NetworkWavefrontSpaceTimeModel> = {
+  id: SPACE_TIME_VIEW_ID,
+  label: 'Network wavefront in space and time',
+  ...WAVEFRONT_VIEW_METADATA,
+  // Existing realized and skeleton fallbacks take priority without a preferred view ID.
+  order: 70,
+  signature: {
+    binds: [],
+    free: ['entity', 'iteration'],
+    layout: {entity: 'position', iteration: 'position'}
+  },
+  satisfies: context => {
+    if (context.options?.['size'] === 'thumbnail')
+      return {ok: false, reason: 'space–time projection is available at full size'};
+    const result = getNetworkWavefrontEvidence(context.record);
+    return 'reason' in result ? {ok: false, reason: result.reason} : {ok: true};
+  },
+  build: buildNetworkWavefrontSpaceTimeModel,
+  render: (model, context) =>
+    renderNetworkWavefrontSpaceTime(model, context, (capture, frameContext) =>
+      renderFrame(model.wavefront, capture, frameContext, true)
+    ),
+  describe: (model, context) => ({
+    subject: 'Network wavefront in space and time',
+    keyNumber: {label: 'nodes with a finite readback', value: model.reachedNodeCount},
+    facts: [
+      `${model.observedRounds.length} observed rounds`,
+      `${model.missingRoundCount} missing rounds between observations`,
+      `${model.wavefront.points.length - model.reachedNodeCount} nodes without a finite readback`,
+      `${model.wavefront.replays.length} separately captured replay frames`
+    ],
+    provenance: 'readback',
+    caveats: [
+      model.wavefront.caption,
+      'Height encodes the first recorded round with a finite value.'
     ],
     adapterLabel: getAdapterLabel(context.record)
   })

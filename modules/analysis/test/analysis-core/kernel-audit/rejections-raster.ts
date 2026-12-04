@@ -10,6 +10,70 @@ import type {KernelAuditRejection} from './kernel-audit-rejection-type';
 /** Expected declaration refusals of the raster cases. */
 export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
   {
+    exportName: 'GPURasterBackscatter',
+    name: 'grid above the pixel maximum',
+    kind: 'dispatch',
+    phase: 'construction',
+    limit: 16777216,
+    rejects: /^Error: raster-backscatter grid pixel count must be an integer in \[1, 16777216\]$/
+  },
+  {
+    exportName: 'GPUGalileoRadarNormalize',
+    name: 'grid above the pixel maximum',
+    kind: 'dispatch',
+    phase: 'construction',
+    limit: 16777216,
+    rejects:
+      /^Error: galileo-radar-normalize grid pixel count must be an integer in \[1, 16777216\]$/
+  },
+  {
+    exportName: 'GPURasterLeeSpeckleFilter',
+    name: 'radius above the maximum',
+    kind: 'dispatch',
+    phase: 'construction',
+    limit: 8,
+    rejects: /^Error: lee-speckle-filter radius must be an integer in \[0, 8\]$/
+  },
+  {
+    exportName: 'GPUTesseraRadarPack',
+    name: 'calendar shorter than acquisition count',
+    kind: 'binding',
+    phase: 'construction',
+    limit: 2,
+    rejects: /^Error: tessera-radar-pack dayOfYear must have 2 rows$/
+  },
+  {
+    exportName: 'GPUPolygonAttributeBurn',
+    name: 'zone raster shorter than the grid',
+    kind: 'binding',
+    limit: 200,
+    rejects: /^Error: polygon-attribute-burn source\.rasterization\.zones must have 200 rows$/
+  },
+  {
+    exportName: 'GPUPolygonAttributeBurn',
+    name: 'crossing capacity below the minimum',
+    kind: 'binding',
+    limit: 2,
+    rejects:
+      /^Error: polygon-attribute-burn source\.crossingCapacity must be an integer in \[2, 2147483648\]$/
+  },
+  {
+    exportName: 'GPURPC00BForward',
+    name: 'packed camera shorter than the declared shape',
+    kind: 'binding',
+    phase: 'construction',
+    limit: 121,
+    rejects: /^Error: rpc00b-forward parameters must have 121 rows$/,
+    validation: {
+      code: 'VIEW_LENGTH',
+      path: 'parameters',
+      received: 120,
+      expected: {rows: 121},
+      id: 'rpc00b-forward',
+      contributor: 'GPURPC00BForward'
+    }
+  },
+  {
     exportName: 'GPURoadEndpointStitching',
     name: 'retracing window above the maximum',
     kind: 'binding',
@@ -70,6 +134,36 @@ export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
       /^Error: raster-block-codec-decode compressed length must be an integer in \[16, 4294967295\]$/
   },
   {
+    exportName: 'GPURasterGaussianExceedance',
+    name: 'grid cell count above the maximum',
+    phase: 'construction',
+    kind: 'dispatch',
+    limit: 8388608,
+    rejects: /^Error: gpu-raster-gaussian-exceedance grid cellCount must be at most 8388608$/
+  },
+  {
+    exportName: 'GPURasterChangeSignificance',
+    name: 'grid cell count above the maximum',
+    phase: 'construction',
+    kind: 'dispatch',
+    limit: 8388608,
+    rejects: /^Error: gpu-raster-change-significance grid cellCount must be at most 8388608$/
+  },
+  {
+    exportName: 'GPURasterToPoints',
+    name: 'positions view longer than ID capacity',
+    kind: 'binding',
+    limit: 4,
+    rejects: /^Error: raster-to-points output\.positions must have 4 rows$/
+  },
+  {
+    exportName: 'GPURasterToPoints',
+    name: 'placement view shorter than six words',
+    kind: 'binding',
+    limit: 6,
+    rejects: /^Error: raster-to-points parameters must have 6 rows$/
+  },
+  {
     exportName: 'GPURasterPrithviEncoder',
     name: 'acquisition count above the maximum',
     kind: 'dispatch',
@@ -98,6 +192,32 @@ export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
     limit: 16,
     rejects:
       /^Error: raster-block-compressed-statistics compressed length must be an integer in \[16, 4294967295\]$/
+  },
+  {
+    exportName: 'GPURasterWindowReduction',
+    name: 'histogram edges above the maximum',
+    kind: 'binding',
+    phase: 'construction',
+    limit: 257,
+    rejects:
+      /^Error: raster-window-reduction histogramEdges length must be an integer in \[2, 257\]$/
+  },
+  {
+    exportName: 'GPURasterWindowReduction',
+    name: 'float sum output shorter than the digit layout',
+    kind: 'binding',
+    phase: 'construction',
+    limit: 40,
+    rejects: /^Error: raster-window-reduction output\.sum must have 40 rows$/
+  },
+  {
+    exportName: 'GPURasterWindowReduction',
+    name: 'integer preparation exceeds available storage bindings',
+    kind: 'binding',
+    phase: 'declaration',
+    limit: 7,
+    rejects:
+      /^Error: raster-window-reduction device\.limits\.maxStorageBuffersPerShaderStage must be at least 7$/
   },
   {
     exportName: 'GPURepresentationErrorReport',
@@ -157,6 +277,21 @@ export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
       /^Error: image-skyline grid RGB scratch needs 134217984 bytes in one binding \(limit 134217728\); reduce grid dimensions$/
   },
   {
+    exportName: 'GPURasterOrthorectification',
+    name: 'destination cell count above the maximum',
+    kind: 'binding',
+    limit: 11184789,
+    rejects:
+      /^Error: raster-orthorectification destinationGrid cell count must be at most 11184789$/
+  },
+  {
+    exportName: 'GPURasterOrthorectification',
+    name: 'parameter view one word short',
+    kind: 'binding',
+    limit: 149,
+    rejects: /^Error: raster-orthorectification parameters must have 149 rows$/
+  },
+  {
     exportName: 'GPUVideoSegmentAnything2',
     name: 'memory capacity above the maximum',
     kind: 'binding',
@@ -185,6 +320,13 @@ export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
     rejects: /^Error: prompt-extraction parameters must have 102 rows$/
   },
   {
+    exportName: 'addRasterObjectClassificationRecipe',
+    name: 'band count above the maximum',
+    kind: 'binding',
+    limit: 16,
+    rejects: /^Error: raster-object-classification bands\.length must be an integer in \[1, 16\]$/
+  },
+  {
     exportName: 'GPUTinyCLIPEncoder',
     name: 'text context above the maximum',
     phase: 'construction',
@@ -198,7 +340,8 @@ export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
     phase: 'construction',
     kind: 'binding',
     limit: 8,
-    rejects: /^Error: tinyclip-detection-selection detections\.boxes\.length must be an integer in \[1, 8\]$/
+    rejects:
+      /^Error: tinyclip-detection-selection detections\.boxes\.length must be an integer in \[1, 8\]$/
   },
   {
     exportName: 'GPUTinyCLIPDetectionSelection',
@@ -282,6 +425,22 @@ export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
     kind: 'binding',
     limit: 8388608,
     rejects: /^Error: raster-scene-flow grid pixel count must be an integer in \[1, 8388608\]$/
+  },
+  {
+    exportName: 'GPURasterTrainingSamples',
+    name: 'patch radius above the maximum',
+    kind: 'dispatch',
+    limit: 7,
+    phase: 'construction',
+    rejects: /^Error: raster-training-samples patchRadius must be an integer in \[0, 7\]$/
+  },
+  {
+    exportName: 'GPURasterTrainingFold',
+    name: 'bin count above the maximum',
+    kind: 'dispatch',
+    limit: 32,
+    phase: 'construction',
+    rejects: /^Error: raster-training-fold binning\.binCount must be an integer in \[2, 32\]$/
   },
   {
     exportName: 'GPUVideoPointTracking',
@@ -476,6 +635,20 @@ export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
       /^Error: GPURasterSimilarityRegistration tiles\.length must be an integer in \[1, 16\]$/
   },
   {
+    exportName: 'GPURasterGCPWarp',
+    name: 'image controls lose design rank',
+    kind: 'dispatch',
+    limit: 3,
+    rejects: /^Error: raster-gcp-warp controlPoints\.image must have design rank 3/
+  },
+  {
+    exportName: 'GPURasterGCPWarp',
+    name: 'ground controls lose transform rank',
+    kind: 'dispatch',
+    limit: 2,
+    rejects: /^Error: raster-gcp-warp controlPoints\.ground must yield a transform of rank 2/
+  },
+  {
     exportName: 'GPURasterMaskWarp',
     name: 'grid width above the maximum',
     kind: 'dispatch',
@@ -515,7 +688,8 @@ export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
     name: 'hypothesis count above the maximum',
     kind: 'binding',
     limit: 2_097_152,
-    rejects: /^Error: image-plane-sweep-depth grid\.width × grid\.height × planeCount must be at most 2097152$/
+    rejects:
+      /^Error: image-plane-sweep-depth grid\.width × grid\.height × planeCount must be at most 2097152$/
   },
   {
     exportName: 'GPUImagePlaneSweepDepth',
@@ -604,7 +778,8 @@ export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
     name: 'controls above the maximum',
     kind: 'binding',
     limit: 32,
-    rejects: /^Error: spline-trajectory-fit initialControlPoints\.length must be an integer in \[4, 32\]$/
+    rejects:
+      /^Error: spline-trajectory-fit initialControlPoints\.length must be an integer in \[4, 32\]$/
   },
   {
     exportName: 'GPUSplineTrajectoryFit',

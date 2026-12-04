@@ -36,10 +36,22 @@ import {
   type PlaneSweepScene
 } from './plane-sweep-depth-reference';
 
-const UNRESOLVED_PIXEL = {depth: NaN, selectedPlane: 0xffffffff, support: 0, ambiguity: NaN, validity: 0};
+const UNRESOLVED_PIXEL = {
+  depth: NaN,
+  selectedPlane: 0xffffffff,
+  support: 0,
+  ambiguity: NaN,
+  validity: 0
+};
 
 function expectPixel(
-  actual: {depth: number; selectedPlane: number; support: number; ambiguity: number; validity: number},
+  actual: {
+    depth: number;
+    selectedPlane: number;
+    support: number;
+    ambiguity: number;
+    validity: number;
+  },
   expected: ReturnType<typeof scorePlaneSweepPixel>,
   label: string
 ) {
@@ -50,7 +62,10 @@ function expectPixel(
     expect(Number.isFinite(actual.depth), `${label} finite depth`).toBe(true);
     expect(Number.isFinite(actual.ambiguity), `${label} finite ambiguity`).toBe(true);
     expect(Math.abs(actual.depth - expected.depth), `${label} depth`).toBeLessThanOrEqual(2e-6);
-    expect(Math.abs(actual.ambiguity - expected.ambiguity), `${label} ambiguity`).toBeLessThanOrEqual(2e-5);
+    expect(
+      Math.abs(actual.ambiguity - expected.ambiguity),
+      `${label} ambiguity`
+    ).toBeLessThanOrEqual(2e-5);
   } else {
     expect(actual.depth, `${label} missing depth`).toBeNaN();
     expect(actual.ambiguity, `${label} missing ambiguity`).toBeNaN();
@@ -100,7 +115,15 @@ async function runPlaneSweepOperation(scene: PlaneSweepScene) {
       parameters: {format: 'float32', values: getParameters(scene)}
     },
     operations: [operation],
-    outputs: ['depth', 'selectedPlane', 'support', 'ambiguity', 'validity', 'complete', 'approximation']
+    outputs: [
+      'depth',
+      'selectedPlane',
+      'support',
+      'ambiguity',
+      'validity',
+      'complete',
+      'approximation'
+    ]
   });
   return {
     status: [rows['complete'][0], rows['approximation'][0]],
@@ -136,21 +159,25 @@ it('matches calibrated world-space reprojection on fronto-parallel and tilted pl
       {id: `plane-sweep-buffer-${serial++}`, byteLength: buffer.byteLength, usage: buffer.usage},
       buffer
     );
-    return {buffer, view: graph.createDataView(handle, {format, length: buffer.byteLength / 4 - 2, byteOffset: 4})};
+    return {
+      buffer,
+      view: graph.createDataView(handle, {format, length: buffer.byteLength / 4 - 2, byteOffset: 4})
+    };
   }
   function uploadFloat(values: Float32Array) {
     const padded = new Float32Array(values.length + 2).fill(outerSentinel);
     padded.set(values, 1);
-    return importBuffer(createInputBuffer(device, padded), 'float32');
+    return importBuffer(createInputBuffer(graph.device, padded), 'float32');
   }
   function uploadUnsigned(values: Uint32Array) {
     const padded = new Uint32Array(values.length + 2).fill(outerSentinel);
     padded.set(values, 1);
-    return importBuffer(createInputBuffer(device, padded), 'uint32');
+    return importBuffer(createInputBuffer(graph.device, padded), 'uint32');
   }
   function output<Format extends 'float32' | 'uint32'>(format: Format, length: number) {
-    const destination = importBuffer(createOutputBuffer(device, length + 2), format);
-    const initial = format === 'float32' ? new Float32Array(length + 2) : new Uint32Array(length + 2);
+    const destination = importBuffer(createOutputBuffer(graph.device, length + 2), format);
+    const initial =
+      format === 'float32' ? new Float32Array(length + 2) : new Uint32Array(length + 2);
     destination.buffer.write(initial.fill(outerSentinel));
     return destination;
   }
@@ -183,30 +210,56 @@ it('matches calibrated world-space reprojection on fronto-parallel and tilted pl
     const complete = output('uint32', 1);
     const approximation = output('uint32', 1);
     const props: GPUImagePlaneSweepDepthProps = {
-      device, grid: {width, height}, viewCount: front.cameras.length, planeCount: front.depths.length,
-      minimumSupport: front.minimumSupport, image: asBand('luminance', luminance.view, mask.view),
-      prior: asBand('prior', prior.view, priorMask.view), intrinsics: intrinsics.view, extrinsics: extrinsics.view,
-      parameters: parameters.view, inputStatus: {complete: inputComplete.view},
+      device,
+      grid: {width, height},
+      viewCount: front.cameras.length,
+      planeCount: front.depths.length,
+      minimumSupport: front.minimumSupport,
+      image: asBand('luminance', luminance.view, mask.view),
+      prior: asBand('prior', prior.view, priorMask.view),
+      intrinsics: intrinsics.view,
+      extrinsics: extrinsics.view,
+      parameters: parameters.view,
+      inputStatus: {complete: inputComplete.view},
       output: {
-        depth: depth.view, selectedPlane: selectedPlane.view, support: support.view,
-        ambiguity: ambiguity.view, validity: validity.view,
+        depth: depth.view,
+        selectedPlane: selectedPlane.view,
+        support: support.view,
+        ambiguity: ambiguity.view,
+        validity: validity.view,
         status: {complete: complete.view, approximation: approximation.view}
       }
     };
     graph.add(new GPUImagePlaneSweepDepth(props));
     compiled = graph.compile();
     async function readResult() {
-      const [depthRows, planeRows, supportRows, ambiguityRows, validityRows, completeRows, approximationRows] =
-        await Promise.all([
-          readWindow(depth.buffer, 'float32'), readWindow(selectedPlane.buffer, 'uint32'),
-          readWindow(support.buffer, 'uint32'), readWindow(ambiguity.buffer, 'float32'),
-          readWindow(validity.buffer, 'uint32'), readWindow(complete.buffer, 'uint32'),
-          readWindow(approximation.buffer, 'uint32')
-        ]);
+      const [
+        depthRows,
+        planeRows,
+        supportRows,
+        ambiguityRows,
+        validityRows,
+        completeRows,
+        approximationRows
+      ] = await Promise.all([
+        readWindow(depth.buffer, 'float32'),
+        readWindow(selectedPlane.buffer, 'uint32'),
+        readWindow(support.buffer, 'uint32'),
+        readWindow(ambiguity.buffer, 'float32'),
+        readWindow(validity.buffer, 'uint32'),
+        readWindow(complete.buffer, 'uint32'),
+        readWindow(approximation.buffer, 'uint32')
+      ]);
       return {
-        complete: completeRows[0], approximation: approximationRows[0],
-        pixel: (index: number) => ({depth: depthRows[index], selectedPlane: planeRows[index],
-          support: supportRows[index], ambiguity: ambiguityRows[index], validity: validityRows[index]})
+        complete: completeRows[0],
+        approximation: approximationRows[0],
+        pixel: (index: number) => ({
+          depth: depthRows[index],
+          selectedPlane: planeRows[index],
+          support: supportRows[index],
+          ambiguity: ambiguityRows[index],
+          validity: validityRows[index]
+        })
       };
     }
 
@@ -217,11 +270,18 @@ it('matches calibrated world-space reprojection on fronto-parallel and tilted pl
       expect([result.complete, result.approximation]).toEqual([1, 1]);
       for (const row of [7, 8, 9]) {
         for (const column of [5, 8, 11]) {
-          expectPixel(result.pixel(row * width + column), scorePlaneSweepPixel(scene, column, row),
-            `pixel ${column},${row}`);
+          expectPixel(
+            result.pixel(row * width + column),
+            scorePlaneSweepPixel(scene, column, row),
+            `pixel ${column},${row}`
+          );
         }
       }
-      expectPixel(result.pixel(4 * width + 8), scorePlaneSweepPixel(scene, 8, 4), 'masked reference');
+      expectPixel(
+        result.pixel(4 * width + 8),
+        scorePlaneSweepPixel(scene, 8, 4),
+        'masked reference'
+      );
       const centerDepths = [5, 8, 11].map(column => result.pixel(8 * width + column).depth);
       expect(centerDepths).toEqual(scene === front ? [4, 4, 4] : [5, 4, 3]);
       expect(result.pixel(8 * width + 8).support).toBe(2);
@@ -231,11 +291,23 @@ it('matches calibrated world-space reprojection on fronto-parallel and tilted pl
     submitGraph(device, compiled);
     const tied = await readResult();
     const center = 8 * width + 8;
-    expect(tied.pixel(center)).toEqual({depth: 6, selectedPlane: 4, support: 3, ambiguity: 1, validity: 1});
+    expect(tied.pixel(center)).toEqual({
+      depth: 6,
+      selectedPlane: 4,
+      support: 3,
+      ambiguity: 1,
+      validity: 1
+    });
     priorMask.buffer.write(Uint32Array.of(0), 4 + center * 4);
     submitGraph(device, compiled);
     const maskedPrior = await readResult();
-    expect(maskedPrior.pixel(center)).toEqual({depth: 2, selectedPlane: 0, support: 3, ambiguity: 1, validity: 1});
+    expect(maskedPrior.pixel(center)).toEqual({
+      depth: 2,
+      selectedPlane: 0,
+      support: 3,
+      ambiguity: 1,
+      validity: 1
+    });
 
     // A source translated behind every swept plane supplies no support.
     luminance.buffer.write(tilted.image, 4);
@@ -245,8 +317,11 @@ it('matches calibrated world-space reprojection on fronto-parallel and tilted pl
     submitGraph(device, compiled);
     const behind = await readResult();
     expect([behind.complete, behind.approximation]).toEqual([1, 1]);
-    expectPixel(behind.pixel(center), {depth: NaN, selectedPlane: 0xffffffff, support: 0,
-      ambiguity: NaN, validity: 0}, 'behind a source camera');
+    expectPixel(
+      behind.pixel(center),
+      {depth: NaN, selectedPlane: 0xffffffff, support: 0, ambiguity: NaN, validity: 0},
+      'behind a source camera'
+    );
     extrinsics.buffer.write(calibration.extrinsics, 4);
 
     luminance.buffer.write(front.image, 4);
@@ -254,23 +329,46 @@ it('matches calibrated world-space reprojection on fronto-parallel and tilted pl
     parameters.buffer.write(getParameters(shiftedRange), 4);
     submitGraph(device, compiled);
     const shifted = await readResult();
-    expectPixel(shifted.pixel(center), scorePlaneSweepPixel(shiftedRange, 8, 8), 'shifted depth range');
+    expectPixel(
+      shifted.pixel(center),
+      scorePlaneSweepPixel(shiftedRange, 8, 8),
+      'shifted depth range'
+    );
     expect(shifted.pixel(center).selectedPlane).toBe(1);
     parameters.buffer.write(getParameters(front), 4);
 
     const invalidReplays = [
-      {label: 'non-increasing range', invalidate: () => parameters.buffer.write(Float32Array.of(6, 2, 0.1), 4),
-        restore: () => parameters.buffer.write(getParameters(front), 4)},
-      {label: 'repeated float32 planes', invalidate: () => parameters.buffer.write(Float32Array.of(1, 1 + 2 ** -23, 0.1), 4),
-        restore: () => parameters.buffer.write(getParameters(front), 4)},
-      {label: 'missing input certificate', invalidate: () => inputComplete.buffer.write(Uint32Array.of(0), 4),
-        restore: () => inputComplete.buffer.write(Uint32Array.of(1), 4)},
-      {label: 'invalid source calibration', invalidate: () => intrinsics.buffer.write(Float32Array.of(0), 4 + 9 * 4),
-        restore: () => intrinsics.buffer.write(calibration.intrinsics, 4)},
-      {label: 'zero baselines', invalidate: () => {
-        const coincident = front.cameras.map(camera => ({...camera, translation: [0, 0, 0] as const}));
-        extrinsics.buffer.write(packPlaneSweepCameras(coincident).extrinsics, 4);
-      }, restore: () => extrinsics.buffer.write(calibration.extrinsics, 4)}
+      {
+        label: 'non-increasing range',
+        invalidate: () => parameters.buffer.write(Float32Array.of(6, 2, 0.1), 4),
+        restore: () => parameters.buffer.write(getParameters(front), 4)
+      },
+      {
+        label: 'repeated float32 planes',
+        invalidate: () => parameters.buffer.write(Float32Array.of(1, 1 + 2 ** -23, 0.1), 4),
+        restore: () => parameters.buffer.write(getParameters(front), 4)
+      },
+      {
+        label: 'missing input certificate',
+        invalidate: () => inputComplete.buffer.write(Uint32Array.of(0), 4),
+        restore: () => inputComplete.buffer.write(Uint32Array.of(1), 4)
+      },
+      {
+        label: 'invalid source calibration',
+        invalidate: () => intrinsics.buffer.write(Float32Array.of(0), 4 + 9 * 4),
+        restore: () => intrinsics.buffer.write(calibration.intrinsics, 4)
+      },
+      {
+        label: 'zero baselines',
+        invalidate: () => {
+          const coincident = front.cameras.map(camera => ({
+            ...camera,
+            translation: [0, 0, 0] as const
+          }));
+          extrinsics.buffer.write(packPlaneSweepCameras(coincident).extrinsics, 4);
+        },
+        restore: () => extrinsics.buffer.write(calibration.extrinsics, 4)
+      }
     ];
     for (const {label, invalidate, restore} of invalidReplays) {
       submitGraph(device, compiled);
@@ -280,8 +378,11 @@ it('matches calibrated world-space reprojection on fronto-parallel and tilted pl
       const rejected = await readResult();
       expect([rejected.complete, rejected.approximation], label).toEqual([0, 0]);
       for (let index = 0; index < pixelCount; index++) {
-        expectPixel(rejected.pixel(index), {depth: NaN, selectedPlane: 0xffffffff, support: 0,
-          ambiguity: NaN, validity: 0}, `${label} sample ${index}`);
+        expectPixel(
+          rejected.pixel(index),
+          {depth: NaN, selectedPlane: 0xffffffff, support: 0, ambiguity: NaN, validity: 0},
+          `${label} sample ${index}`
+        );
       }
       restore();
     }
@@ -291,36 +392,60 @@ it('matches calibrated world-space reprojection on fronto-parallel and tilted pl
   }
 });
 
-it.each(['masked interpolation boundary', 'admissible first source occluder'] as const)(
-  'matches exhaustive strip scoring through the named operation (%s)',
-  async scenario => {
-    const masked = scenario === 'masked interpolation boundary';
-    const scene = masked ? makePlaneSweepStrip() : makePlaneSweepStripWithEarlyOccluder();
-    if (masked) scene.mask![scene.width + 3] = 0;
-    scene.prior = undefined;
-    const result = await runPlaneSweepOperation(scene);
-    expect(result.status).toEqual([1, 1]);
-    for (let column = 0; column < scene.width; column++) {
-      expectPixel(
-        result.pixel(column, 0),
-        scorePlaneSweepPixel(scene, column, 0),
-        `strip column ${column}`
-      );
-    }
-    const center = result.pixel(2, 0);
-    expect(center.depth).toBe(2);
-    expect(center.support).toBe(masked ? 2 : 3);
-    // Averaging the first two admitted views would halve the gap to the distant plane.
-    expect(center.ambiguity).toBeCloseTo(masked ? 0 : 15 / 16, 6);
+it.each([
+  'masked interpolation boundary',
+  'admissible first source occluder'
+] as const)('matches exhaustive strip scoring through the named operation (%s)', async scenario => {
+  const masked = scenario === 'masked interpolation boundary';
+  const scene = masked ? makePlaneSweepStrip() : makePlaneSweepStripWithEarlyOccluder();
+  if (masked) scene.mask![scene.width + 3] = 0;
+  scene.prior = undefined;
+  const result = await runPlaneSweepOperation(scene);
+  expect(result.status).toEqual([1, 1]);
+  for (let column = 0; column < scene.width; column++) {
+    expectPixel(
+      result.pixel(column, 0),
+      scorePlaneSweepPixel(scene, column, 0),
+      `strip column ${column}`
+    );
   }
-);
+  const center = result.pixel(2, 0);
+  expect(center.depth).toBe(2);
+  expect(center.support).toBe(masked ? 2 : 3);
+  // Averaging the first two admitted views would halve the gap to the distant plane.
+  expect(center.ambiguity).toBeCloseTo(masked ? 0 : 15 / 16, 6);
+});
 
 it.each([
   {label: 'identical focal calibration', translation: 0, principalRow: 0, column: 1, validity: 1},
-  {label: 'different vertical calibration', translation: 0, principalRow: 1, column: 1, validity: 1},
-  {label: 'roundoff outside the image', translation: -(2 ** -28), principalRow: 0, column: 0, validity: 1},
-  {label: 'genuinely fractional footprint', translation: -(2 ** -14), principalRow: 1, column: 1, validity: 0}
-])('uses the right masked taps at a pixel boundary ($label)', async ({label, translation, principalRow, column, validity}) => {
+  {
+    label: 'different vertical calibration',
+    translation: 0,
+    principalRow: 1,
+    column: 1,
+    validity: 1
+  },
+  {
+    label: 'roundoff outside the image',
+    translation: -(2 ** -28),
+    principalRow: 0,
+    column: 0,
+    validity: 1
+  },
+  {
+    label: 'genuinely fractional footprint',
+    translation: -(2 ** -14),
+    principalRow: 1,
+    column: 1,
+    validity: 0
+  }
+])('uses the right masked taps at a pixel boundary ($label)', async ({
+  label,
+  translation,
+  principalRow,
+  column,
+  validity
+}) => {
   const scene = makePlaneSweepPixelBoundary(translation, principalRow, column);
   const result = await runPlaneSweepOperation(scene);
   expect(result.status).toEqual([1, 1]);
@@ -339,7 +464,10 @@ it('uses a positive nonunit source denominator and inverts the reference skew', 
   expect(pixel).toEqual({depth: 2, selectedPlane: 1, support: 1, ambiguity: 0, validity: 1});
 });
 
-it.each([0, 2 ** -23])('withholds depth from rotated translated poses with translation difference %s', async difference => {
+it.each([
+  0,
+  2 ** -23
+])('withholds depth from rotated translated poses with translation difference %s', async difference => {
   const scene = makeCoincidentPlaneSweepPair(difference);
   const result = await runPlaneSweepOperation(scene);
   expect(result.status).toEqual([0, 0]);
@@ -378,5 +506,9 @@ it('withholds a sweep when projected translation divided by minimum depth exceed
   expect(scorePlaneSweepPixel(scene, 0, 0).validity).toBe(1);
   const result = await runPlaneSweepOperation(scene);
   expect(result.status).toEqual([0, 0]);
-  expectPixel(result.pixel(0, 0), UNRESOLVED_PIXEL, 'translation projection outside numerical range');
+  expectPixel(
+    result.pixel(0, 0),
+    UNRESOLVED_PIXEL,
+    'translation projection outside numerical range'
+  );
 });

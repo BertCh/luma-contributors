@@ -3,6 +3,56 @@
 import type {GPUAnalysisOperator} from '../spatial-analysis-ontology';
 /** Qualified analysis stages declared on caller graphs, with conditions and contract notes. */
 export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator['forms']>> = {
+  '@luma-contributors/analysis/gpu-spatial-analysis:addLocalFrameRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/gpu-spatial-analysis',
+        exportName: 'GPULocalFrameProjection',
+        appliesWhen: 'always'
+      }
+    ],
+    recipeImplementation:
+      'Selects a local frame, declares one forward projection or two for a canonical wrapped extent, merges source and projection validity, runs the caller stage and uses the published GPUProjection for the inverse.',
+    contractNotes: [
+      'Planar contributor identity is supplied by createPlanarStage. It receives a frame-metre context and a read-only mask and must preserve row order.',
+      'Publishes absolute double-single degrees on the continuous midpoint longitude branch, per-row validity, both invalid counts and a shared approximation flag.'
+    ]
+  },
+  '@luma-contributors/analysis/raster-analysis:addStationStackRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/dataframe-analysis',
+        exportName: 'GPUPeriodIndex',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/dataframe-analysis',
+        exportName: 'GPUValueCube',
+        appliesWhen: "duplicates === 'mean'"
+      },
+      {
+        package: '@luma-contributors/analysis/dataframe-analysis',
+        exportName: 'GPUTemporalReduction',
+        appliesWhen: "!(duplicates === 'mean')"
+      },
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPURasterRollingMean',
+        appliesWhen: 'rolling'
+      },
+      {
+        package: '@luma-contributors/analysis/dataframe-analysis',
+        exportName: 'GPUStationStackToRows',
+        appliesWhen: 'rolling'
+      }
+    ],
+    recipeImplementation:
+      'Analysis contributor stages reachable through first-party function calls. Conditions preserve the source expressions in their declaring functions.',
+    contractNotes: [
+      'export function addStationStackRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPUStationStackProps ): GPUStationStackResult',
+      'GPUPeriodIndex bins exact Int64 timestamps. GPUValueCube supplies per-bin means or GPUTemporalReduction supplies exact-time endpoints. Optional GPURasterRollingMean uses regular fixed-point accumulation, and GPUStationStackToRows projects the aligned result onto the original rows.'
+    ]
+  },
   '@luma-contributors/analysis/gpu-spatial-analysis:addHotSpotAnalysisRecipe': {
     recipeStages: [
       {
@@ -416,6 +466,36 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
       '/** Ordinary kriging and leave-one-out diagnostics, with no hidden fitting or readback. */'
     ]
   },
+  '@luma-contributors/analysis/gpu-spatial-analysis:addRegressionKrigingRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/gpu-spatial-analysis',
+        exportName: 'GPUOrdinaryLeastSquares',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/dataframe-analysis',
+        exportName: 'GPUVariogram',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/dataframe-analysis',
+        exportName: 'GPUVariogramModelFit',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/gpu-spatial-analysis',
+        exportName: 'GPULocalKriging',
+        appliesWhen: 'always'
+      }
+    ],
+    recipeImplementation:
+      'OLS trains on eligible samples and evaluates the query trend. The empirical variogram and fitter calibrate one residual covariance for local simple kriging. Inline glue adapts the model, handles zero residuals and exact observations, and publishes the summed prediction. The reduction and sort are upstream primitives.',
+    contractNotes: [
+      'export function addRegressionKrigingRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPURegressionKrigingRecipeProps ): GPURegressionKrigingRecipeResult',
+      'Point variance is conditional on the fitted trend and covariance. The result retains both fit status and the residual-model handoff code.'
+    ]
+  },
   '@luma-contributors/analysis/gpu-spatial-analysis:addRasterZonalDistributionRecipe': {
     recipeStages: [
       {
@@ -650,6 +730,26 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
       '/** Side-aware first-building profiles; missing sides remain range-censored and never become observed walls. */'
     ]
   },
+  '@luma-contributors/analysis/gpu-spatial-analysis:addShorelineChangeRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/gpu-spatial-analysis',
+        exportName: 'GPULinearReferencing',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/gpu-spatial-analysis',
+        exportName: 'GPUSegmentIntersection',
+        appliesWhen: 'always'
+      }
+    ],
+    recipeImplementation:
+      'Snaps baseline stations, casts transects, intersects shoreline features, selects the most seaward crossing per acquisition, and computes signed rates on the GPU.',
+    contractNotes: [
+      'Crossing completeness covers the baseline candidate search, retained intersection pairs and float32 coordinate reconstruction.',
+      'Endpoint uncertainty propagates the two positional uncertainties. Two-sided Student t intervals apply to ordinary regression.'
+    ]
+  },
   '@luma-contributors/analysis/gpu-spatial-analysis:addBuildingAdjacencyRecipe': {
     recipeStages: [
       {
@@ -879,6 +979,27 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
       '/** Compare directed routing scenarios without compaction or Infinity - Infinity arithmetic. */'
     ]
   },
+  '@luma-contributors/analysis/gpu-network:addNetworkStopTourLegPathRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/gpu-network',
+        exportName: 'GPUNetworkReachability',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/gpu-network',
+        exportName: 'GPUNetworkPathExtraction',
+        appliesWhen: 'always'
+      }
+    ],
+    recipeImplementation:
+      'Declares the search and extraction for one selected leg. Tour validity gates their live counts. Reverse search uses inline publication to put the extracted nodes in physical travel order.',
+    contractNotes: [
+      'export function addNetworkStopTourLegPathRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: NetworkStopTourLegPathRecipeProps ): NetworkStopTourLegPathRecipeResult',
+      'Use the same search CSR, live weights and cutoff as the matrix with zero seed costs. Supply matrix.result to retain its direction and cutoff.',
+      'legIndex is zero-based and must be between zero and the stop count minus two. The path and search are bounded by the caller’s capacities and search budgets.'
+    ]
+  },
   '@luma-contributors/analysis/gpu-network:addFacilityScenarioRecipe': {
     recipeStages: [
       {
@@ -975,6 +1096,20 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
       'export function addRoadExtractionRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPURoadExtractionRecipeProps ): GPURoadExtractionRecipeResult'
     ]
   },
+  '@luma-contributors/analysis/raster-analysis:addPreparedRoadExtractionRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPURasterSkeletonNetwork',
+        appliesWhen: 'always'
+      }
+    ],
+    recipeImplementation:
+      'The caller supplies the prepared masks and batch status. Skeleton tracing feeds the shared GPU assembly of routing CSR and noding geometry, with completeness carried through to the routing and stitching outputs.',
+    contractNotes: [
+      'export function addPreparedRoadExtractionRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPUPreparedRoadExtractionRecipeProps ): GPURoadExtractionRecipeResult'
+    ]
+  },
   '@luma-contributors/analysis/gpu-network:addRoadExtractionCostMatrix': {
     recipeStages: [
       {
@@ -1028,6 +1163,77 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
       'Encodes each tile once and decodes one mask per declared slot. Mask-mode deduplication precedes polygonization of the common-grid label mosaic. Detector packing, mosaic painting and lineage publication are inline glue.'
     ]
   },
+  '@luma-contributors/analysis/raster-analysis:addRasterObjectClassificationRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPURasterWatershedSegmentation',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPURasterZonalStatistics',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPURasterPatchMetrics',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/dataframe-analysis',
+        exportName: 'GPUForestInference',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPURasterMaskPolygons',
+        appliesWhen: 'always'
+      }
+    ],
+    recipeImplementation:
+      'Declares one watershed, one zonal mean per band, patch metrics, forest inference and mask polygonization. Inline GPU passes compact sparse segment IDs, assemble feature columns, gather class IDs and combine stage status.',
+    contractNotes: [
+      'export function addRasterObjectClassificationRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPURasterObjectClassificationRecipeProps ): GPURasterObjectClassificationRecipeResult',
+      'The same ascending segment-row mapping feeds all feature bands and the class gather. Polygonization joins four-connected equal-class cells across segment boundaries.'
+    ]
+  },
+  '@luma-contributors/analysis/raster-analysis:addContourBoxplotVectorRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPURasterMaskPolygons',
+        appliesWhen:
+          'always for each boundary mask and when an optional region destination is supplied'
+      }
+    ],
+    recipeImplementation:
+      'Declares one polygonizer per boundary mask and uses the published GPUMask difference operation before each optional region polygonizer.',
+    contractNotes: [
+      'The boxplot is supplied by the caller. Polygon stages report their own completeness and borrow the boxplot status separately.',
+      'Polygon positions are relative to the published local origin. Source rows identify the first occupied cell of each polygon.'
+    ]
+  },
+  '@luma-contributors/analysis/raster-analysis:addRasterStackAlignmentRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPURasterConservativeRemapping',
+        appliesWhen: "plan.route === 'remap'"
+      },
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPURasterReprojection',
+        appliesWhen: "plan.route === 'bilinear' || plan.route === 'nearest'"
+      }
+    ],
+    recipeImplementation:
+      'The recipe uses published luma.gl overviews for aligned average and mode, and published reduction for the final invalid count. Inline publication combines the resampled result, pixel bounds and zone rows.',
+    contractNotes: [
+      'export function addRasterStackAlignmentRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPURasterStackAlignmentRecipeProps ): GPURasterStackAlignmentRecipeResult',
+      'One declared resampling route and one caller-owned destination are required per source band. The graph rereads the window and polygon-zone views on each submission.'
+    ]
+  },
   '@luma-contributors/analysis/raster-analysis:addTinyCLIPPromptExtractionRecipe': {
     recipeStages: [
       {
@@ -1069,6 +1275,31 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
     recipeImplementation:
       'Encodes the image with MobileSAM and writes the reusable embedding and completeness word to persistent caller views.',
     contractNotes: ['Runs the encode stage once per image to populate the persistent cache.']
+  },
+  '@luma-contributors/analysis/gpu-terrain:addPointCloudTreeCrownsRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/pointcloud-analysis',
+        exportName: 'GPUPointCloudSurfaces',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/gpu-terrain',
+        exportName: 'GPUTerrainSummits',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPURasterWatershedSegmentation',
+        appliesWhen: 'always'
+      }
+    ],
+    recipeImplementation:
+      'Builds per-cell canopy, smooths eligible cells with the published luma.gl raster convolution, and floods the inverted smoothed canopy from metric-disc summits. GPU passes gather labels in source order and reduce the compact tree table.',
+    contractNotes: [
+      'Labels use the summit cell index plus one, including when the tree table is truncated.',
+      'An exhausted FIFO pop budget retains marker assignments and their partial summaries.'
+    ]
   },
   '@luma-contributors/analysis/raster-analysis:addPromptExtractionRecipe': {
     recipeStages: [
@@ -1120,6 +1351,87 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
     recipeImplementation:
       'Computes horizon support and one solar route, then combines the resident fields into mean radiant temperature.'
   },
+  '@luma-contributors/analysis/gpu-terrain:addRoofStatisticsRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPUPolygonRasterization',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/gpu-terrain',
+        exportName: 'GPUTerrainDerivatives',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPURasterZonalDistribution',
+        appliesWhen: 'always'
+      }
+    ],
+    recipeImplementation:
+      'Rasterizes footprints in both directions of feature order, subtracts calibrated DSM and DTM elevations with published raster band math, and computes DSM Horn slope. Zonal distributions publish the footprint summaries.',
+    contractNotes: [
+      'An optional percentile command reads the height median stage’s sorted values and segment offsets.',
+      'A multiply claimed cell center clears completeness and withholds all footprint summaries.'
+    ]
+  },
+  '@luma-contributors/analysis/gpu-terrain:addTerrainStaticInundationRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/gpu-terrain',
+        exportName: 'GPUTerrainWatersheds',
+        appliesWhen: "mode === 'hand' && flowDirections !== undefined"
+      },
+      {
+        package: '@luma-contributors/analysis/gpu-terrain',
+        exportName: 'GPUTerrainHeightAboveDrainage',
+        appliesWhen: "mode === 'hand' && flowFractions !== undefined"
+      }
+    ],
+    recipeImplementation:
+      'Prepares one DEM. Connected-stage labels below-stage components with the published luma.gl GPURasterConnectedComponents and retains components with eligible seeds. HAND traces a drainage reference and screens against the relative stage.',
+    contractNotes: [
+      'In D8 HAND, an invalid-cell direction takes precedence over a stream flag. An observed stream with unresolved outgoing direction can still terminate a path.',
+      'HAND barriers mask the output. Supply barrier-conditioned routing when barriers change the drainage reference.'
+    ]
+  },
+  '@luma-contributors/analysis/gpu-terrain:addUrbanSurfaceRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'GPUPolygonAttributeBurn',
+        appliesWhen: 'always'
+      }
+    ],
+    recipeImplementation:
+      'Applies maximum cell-center footprint burn, calibrates any integer DEM or canopy observations, and publishes the DSM with the internal urban surface stage.',
+    contractNotes: [
+      'Integer calibration stages expose their own completeness words when present.',
+      'The terminal surface stage compares resident burn placement with the declared affine before publishing a tile.'
+    ]
+  },
+  '@luma-contributors/analysis/gpu-terrain:addUrbanSunJourneyRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/gpu-terrain',
+        exportName: 'GPUTerrainCastShadow',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/gpu-terrain',
+        exportName: 'GPUTerrainHorizon',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/gpu-terrain',
+        exportName: 'GPUSolarIrradiance',
+        appliesWhen: 'always'
+      }
+    ],
+    recipeImplementation:
+      'Computes first-interval visibility, eight-direction horizons and interval-weighted irradiance. An inline pass publishes shadow hours and combines validity with the upstream surface status.'
+  },
   '@luma-contributors/analysis/gpu-terrain:addViewshedCoverageMasksRecipe': {
     recipeStages: [
       {
@@ -1132,6 +1444,25 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
       'Declares a terrain viewshed per candidate, then packs the visible targets into candidate-major uint32 masks.',
     contractNotes: [
       'Candidate viewsheds share an ordered scratch view. Each packing pass writes only its own candidate row.'
+    ]
+  },
+  '@luma-contributors/analysis/pointcloud-analysis:addPointCloudRuleClassificationRecipe': {
+    recipeStages: [
+      {
+        package: '@luma-contributors/analysis/pointcloud-analysis',
+        exportName: 'GPUPointCloudRuleClassification',
+        appliesWhen: 'always'
+      },
+      {
+        package: '@luma-contributors/analysis/dataframe-analysis',
+        exportName: 'GPUClassificationAgreement',
+        appliesWhen: 'always'
+      }
+    ],
+    recipeImplementation:
+      'Classifies supplied source-row evidence, groups reference vegetation labels with a GPU pass for nonempty inputs, and evaluates the valid prediction-reference pairs.',
+    contractNotes: [
+      'The source feature, ground, height and plane stages are scheduled by the caller. The recipe reports the supplied plane status alongside its classifier and agreement status.'
     ]
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:addStopValueCubeRecipe': {

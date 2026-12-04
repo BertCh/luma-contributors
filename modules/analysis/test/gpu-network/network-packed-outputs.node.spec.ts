@@ -4,7 +4,7 @@
 
 import {expect, it} from 'vitest';
 import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {GPUNetworkInhomogeneousK} from '../../src/gpu-network/gpu-network-inhomogeneous-k';
+import {GPUNetworkInhomogeneousK} from '../../src/gpu-network/network-point-process/gpu-network-inhomogeneous-k';
 import {GPUAdjacencyMatrix} from '../../src/gpu-network/adjacency-matrix/gpu-adjacency-matrix';
 import {GPUNetworkCostWeights} from '../../src/gpu-network/network-cost-weights/gpu-network-cost-weights';
 import {GPUNetworkSubgraphFilter} from '../../src/gpu-network/network-subgraph-filter/gpu-network-subgraph-filter';

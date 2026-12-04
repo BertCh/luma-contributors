@@ -23,10 +23,7 @@ import {
   type ReferenceVolume
 } from './volume-splat-fit-reference';
 import {measureFrameError, sampleAnalyticVolume} from './volume-splat-fit-sequence-reference';
-import {
-  makeSequenceOutput,
-  type VolumeFitTestFormat
-} from './volume-splat-fit-sequence-test-utils';
+import {makeSequenceOutput, type VolumeFitTestFormat} from './volume-splat-fit-sequence-test-utils';
 
 const BYTE_OFFSET = 12;
 const GUARD_WORD = 0x12345678;
@@ -61,7 +58,12 @@ function makeFixture(device: Device) {
     expect(words.pop()).toBe(guard);
     return words;
   }
-  async function snapshotSingleFrame({splats, densityScale, error, status}: GPUVolumeSplatFitOutput) {
+  async function snapshotSingleFrame({
+    splats,
+    densityScale,
+    error,
+    status
+  }: GPUVolumeSplatFitOutput) {
     const views = [
       ...Object.values(splats),
       densityScale,
@@ -260,7 +262,7 @@ it('retains optimized geometry across a failure and matches standalone words aft
     // The factor of two from squared error cancels the two-voxel mean.
     const gradient = Math.exp(-1);
     const epsilon = 1e-8;
-    const step = learningRate * gradient / (gradient + epsilon);
+    const step = (learningRate * gradient) / (gradient + epsilon);
     const optimizedCentre = 1.5 - step;
     const optimizedScale = Math.exp(-step);
     const [optimized] = await fixture.readGaussians(trained);
@@ -287,7 +289,7 @@ it('retains optimized geometry across a failure and matches standalone words aft
     expect(await readGeometryWords(resumed)).toEqual(trainedWords);
     expectFiniteNear(
       recovered.amplitude,
-      learningRate * gradientMagnitude / (gradientMagnitude + epsilon),
+      (learningRate * gradientMagnitude) / (gradientMagnitude + epsilon),
       2e-6
     );
   } finally {

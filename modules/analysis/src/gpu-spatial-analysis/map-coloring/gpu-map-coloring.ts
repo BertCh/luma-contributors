@@ -321,7 +321,7 @@ export class GPUMapColoring implements GPUCommandNodeProducer {
       ...getOutputs(output)
     ]);
     const rows = colors.length;
-    const state = createIterationState(graph, `${id}-rounds`, OPERATION, rows, id);
+    const state = createIterationState(graph, `${id}-rounds`, OPERATION, rows);
     const colorCount =
       output.colorCount ?? createTransientView(graph, `${id}-color-count`, 'uint32', 1);
     // The seed is read per frame from `parameters`, so the source is the same for every seed.

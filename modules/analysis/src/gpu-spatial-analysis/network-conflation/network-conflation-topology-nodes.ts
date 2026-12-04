@@ -69,7 +69,8 @@ function getTopologyScratchLengths(topology: GPULinearNetworkConflationTopology)
     summaries: Math.max(1, sourceEdges.length * targetCount * TOPOLOGY_SUMMARY_WORDS),
     pathOptions: Math.max(
       1,
-      targetCount * NETWORK_CONFLATION_TOPOLOGY_LIMITS.maximumPathOptionCount *
+      targetCount *
+        NETWORK_CONFLATION_TOPOLOGY_LIMITS.maximumPathOptionCount *
         (TOPOLOGY_OPTION_HEADER_WORDS + maximumPathEdgeCount)
     ),
     rows: Math.max(1, targetCount * TOPOLOGY_ROW_WORDS),
@@ -97,7 +98,12 @@ export function getConflationTopologyNodes<Parameters>(
   const {sourceEdges, targetEdges, maximumPathEdgeCount} = topology;
   const lengths = getTopologyScratchLengths(topology);
   const summaries = createTransientView(graph, `${id}-path-summaries`, 'uint32', lengths.summaries);
-  const pathOptions = createTransientView(graph, `${id}-path-options`, 'uint32', lengths.pathOptions);
+  const pathOptions = createTransientView(
+    graph,
+    `${id}-path-options`,
+    'uint32',
+    lengths.pathOptions
+  );
   const topologyRows = createTransientView(graph, `${id}-path-rows`, 'uint32', lengths.rows);
   const selection = createTransientView(graph, `${id}-path-selection`, 'uint32', lengths.selection);
   const truncatedFeatures = groups
@@ -108,7 +114,10 @@ export function getConflationTopologyNodes<Parameters>(
     targetEdges.length,
     maximumPathEdgeCount
   );
-  const edgeDeclarations = getTopologyEdgeDeclarations(sourceEdges.length > 0, targetEdges.length > 0);
+  const edgeDeclarations = getTopologyEdgeDeclarations(
+    sourceEdges.length > 0,
+    targetEdges.length > 0
+  );
   const edgeBindings = [
     ...(sourceEdges.length > 0 ? [getWGSLKernelBinding('sourceEdges', sourceEdges)] : []),
     ...(targetEdges.length > 0 ? [getWGSLKernelBinding('targetEdges', targetEdges)] : [])

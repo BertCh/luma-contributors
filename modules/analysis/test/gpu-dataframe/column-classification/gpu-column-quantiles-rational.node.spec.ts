@@ -155,7 +155,8 @@ it.each([
   'outputMask',
   'filterBounds'
 ] as const)('ROAD-113 %s separately pins the rational filter boundary', port => {
-  const overrides = (rowCount: number): Parameters<typeof createProps>[2] =>
+  const overrides =
+    (rowCount: number): Parameters<typeof createProps>[2] =>
     view => ({
       rationalProbabilities: view('uint32', 6),
       output: {

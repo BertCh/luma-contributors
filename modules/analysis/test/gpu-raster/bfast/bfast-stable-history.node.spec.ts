@@ -52,7 +52,12 @@ function createFixture() {
     parameters: view('parameters', 'float32', 3),
     dateAxis: {
       acquisitionTimes: view('times', 'uint32x2', 20),
-      temporalContext: {encoding: 'int64-words', unit: 'second', epoch: 0n, axis: {kind: 'irregular'}}
+      temporalContext: {
+        encoding: 'int64-words',
+        unit: 'second',
+        epoch: 0n,
+        axis: {kind: 'irregular'}
+      }
     } as const,
     output: {
       coefficients: view('coefficients', 'float32', 2),
@@ -170,11 +175,14 @@ it('reports a selected start and an explicit response-limit status for extreme v
 it('validates encoded bandwidth before packing and rejects a zero-bandwidth oracle window', () => {
   const target = Float32Array.of(9, 8, 7);
   for (const bandwidth of [0, -1, 2, NaN, Infinity, 1e-60]) {
-    expect(() => getGPURasterBFASTMonitorParameterValues({bandwidth, criticalValue: 1}, target))
-      .toThrow(/^getGPURasterBFASTMonitorParameterValues bandwidth must encode float32 in \(0, 1\]/);
+    expect(() =>
+      getGPURasterBFASTMonitorParameterValues({bandwidth, criticalValue: 1}, target)
+    ).toThrow(/^getGPURasterBFASTMonitorParameterValues bandwidth must encode float32 in \(0, 1\]/);
     expect(target).toEqual(Float32Array.of(9, 8, 7));
   }
-  expect(getGPURasterBFASTMonitorParameterValues({bandwidth: 1, criticalValue: 1}, target)).toBe(target);
+  expect(getGPURasterBFASTMonitorParameterValues({bandwidth: 1, criticalValue: 1}, target)).toBe(
+    target
+  );
   expect(target).toEqual(Float32Array.of(1, 1, 1));
   const {cases, ticks, options} = getInterceptStableHistoryFixtures();
   const {values, mask} = cases[1];
@@ -188,14 +196,20 @@ it('refuses unsupported history options and unusable historyStart output with na
   const {props, view} = createFixture();
   const cases: [Partial<GPURasterBFASTMonitorProps>, RegExp][] = [
     [{stableHistory: 1 as never}, /stableHistory must be a map/],
-    [{stableHistory: undefined}, /stableHistory and output\.historyStart must be supplied together/],
+    [
+      {stableHistory: undefined},
+      /stableHistory and output\.historyStart must be supplied together/
+    ],
     [
       {output: {...props.output, historyStart: undefined}},
       /stableHistory and output\.historyStart must be supplied together/
     ],
     [{harmonicCount: 4}, /harmonicCount must be an integer in \[0, 3\]/],
     [{includeTrend: 1 as never}, /includeTrend must be boolean/],
-    [{historySliceCount: 1}, /historySliceCount with stableHistory must be an integer in \[2, 19\]/],
+    [
+      {historySliceCount: 1},
+      /historySliceCount with stableHistory must be an integer in \[2, 19\]/
+    ],
     [
       {sliceCount: 34, historySliceCount: 33},
       /historySliceCount with stableHistory must be an integer in \[2, 32\]/
@@ -260,7 +274,9 @@ it('captures options and packs the selection-to-fit handoff into the existing su
   expect(selection.source).toContain('divideUint64ByUint32(whole, significand).remainder');
   expect(fit.source).toContain('var slice = selectedHistoryStart;');
   expect(fit.source).toContain('midpointTurns = bfastSeasonalTurns(rasterAxisMidpoint()');
-  expect(fit.source).toContain('exactlyLinear && response[slice] == trend * response[lastHistorySlice]');
+  expect(fit.source).toContain(
+    'exactlyLinear && response[slice] == trend * response[lastHistorySlice]'
+  );
   expect(fit.source).toContain('position = historyTotal;');
   expect(getStorageBindingCount(fit.source)).toBe(8);
   for (const configuration of configurations) {

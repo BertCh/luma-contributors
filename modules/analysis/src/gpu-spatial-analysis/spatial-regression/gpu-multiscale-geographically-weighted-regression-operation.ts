@@ -128,7 +128,10 @@ export class GPUMultiscaleGeographicallyWeightedRegressionOperation extends GPUC
         bandwidthConfidenceInterval
       ),
       coefficientConfidenceInterval: captureMGWRCoefficientConfidenceInterval(
-        id, coefficientConfidenceInterval, Boolean(fitProps.bandwidthCandidates), 'resource-names'
+        id,
+        coefficientConfidenceInterval,
+        Boolean(fitProps.bandwidthCandidates),
+        'resource-names'
       ),
       output: captureMGWRFitOperationOutput(props.output),
       inference: props.inference
@@ -158,9 +161,13 @@ export class GPUMultiscaleGeographicallyWeightedRegressionOperation extends GPUC
           ? {bandwidthConfidenceParameters: interval.parameters}
           : {}),
         ...(refits
-          ? Object.fromEntries(refits.responses.map((value, index) => [getMGWRCoefficientResamplePort(index), value]))
+          ? Object.fromEntries(
+              refits.responses.map((value, index) => [getMGWRCoefficientResamplePort(index), value])
+            )
           : {}),
-        ...(refits?.parameters !== undefined ? {coefficientConfidenceParameters: refits.parameters} : {}),
+        ...(refits?.parameters !== undefined
+          ? {coefficientConfidenceParameters: refits.parameters}
+          : {}),
         ...(props.noiseVariance ? {noiseVariance: props.noiseVariance} : {})
       },
       outputs: {
@@ -300,15 +307,18 @@ export class GPUMultiscaleGeographicallyWeightedRegressionOperation extends GPUC
                 responses: refits.responses.map((_, index) =>
                   getView(getMGWRCoefficientResamplePort(index), 'float32')
                 ),
-                parameters: refits.parameters !== undefined
-                  ? getView('coefficientConfidenceParameters', 'float32')
-                  : undefined,
+                parameters:
+                  refits.parameters !== undefined
+                    ? getView('coefficientConfidenceParameters', 'float32')
+                    : undefined,
                 output: {
                   bounds: getView<'float32x2'>('coefficientConfidenceBounds'),
                   validity: getView<'uint32'>('coefficientConfidenceValidity'),
                   validCount: getView<'uint32'>('coefficientConfidenceValidCount'),
                   status: {
-                    iterationLimitReached: getView<'uint32'>('coefficientConfidenceIterationLimitReached')
+                    iterationLimitReached: getView<'uint32'>(
+                      'coefficientConfidenceIterationLimitReached'
+                    )
                   }
                 }
               }

@@ -112,7 +112,10 @@ export async function buildChunkedSpatialWeightsAlgebraLens(
       size: range.rowCount + 1,
       indexSpace: '1d'
     });
-    for (const [role, weights] of [['input', source], ['output', output]] as const) {
+    for (const [role, weights] of [
+      ['input', source],
+      ['output', output]
+    ] as const) {
       const prefix = role === 'input' ? `${name}Source` : name;
       const slotSpace = `${prefix}-slot`;
       keySpaces.push({id: slotSpace, label: `Stored edge slots in ${prefix}`, indexSpace: '1d'});

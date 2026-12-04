@@ -171,16 +171,23 @@ export class GPURoadEndpointStitching implements GPUCommandNodeProducer {
       spatialContext:
         captured.spatialContext && snapshotConstructionSpatialContext(captured.spatialContext),
       localOrigin:
-        captured.localOrigin && (Object.freeze([...captured.localOrigin]) as readonly [number, number]),
+        captured.localOrigin &&
+        (Object.freeze([...captured.localOrigin]) as readonly [number, number]),
       maximumIterations: captured.maximumIterations ?? 8,
       maximumThinningIterations: captured.maximumThinningIterations ?? 64
     };
     validateCapacity(
-      id, 'maximumIterations', options.maximumIterations, 0,
+      id,
+      'maximumIterations',
+      options.maximumIterations,
+      0,
       GPU_RASTER_SKELETON_NETWORK_MAXIMUM_ITERATIONS
     );
     validateCapacity(
-      id, 'maximumThinningIterations', options.maximumThinningIterations, 1,
+      id,
+      'maximumThinningIterations',
+      options.maximumThinningIterations,
+      1,
       GPU_RASTER_SKELETON_NETWORK_MAXIMUM_THINNING_ITERATIONS
     );
     const layout = planRoadEndpointStitching(id, grid, captured.tiles);
@@ -230,9 +237,13 @@ export class GPURoadEndpointStitching implements GPUCommandNodeProducer {
     });
 
     this.estimatedCommandNodeCount =
-      7 + 4 * (layout.tiles.length + layout.retraceGroups.length) + layout.seams.length +
-      FIXED_COMMAND_NODE_ALLOWANCE + layout.retraceGroups.reduce(
-        (count, group) => count + getRoadRetraceCommandNodeEstimate(group, options), 0
+      7 +
+      4 * (layout.tiles.length + layout.retraceGroups.length) +
+      layout.seams.length +
+      FIXED_COMMAND_NODE_ALLOWANCE +
+      layout.retraceGroups.reduce(
+        (count, group) => count + getRoadRetraceCommandNodeEstimate(group, options),
+        0
       );
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     this.layout = layout;
@@ -263,7 +274,8 @@ export class GPURoadEndpointStitching implements GPUCommandNodeProducer {
       'graph.device maxStorageBuffersPerShaderStage must be at least 8'
     );
     const largestRetrace = Math.max(
-      0, ...this.layout.retraceGroups.map(group => group.width * group.height)
+      0,
+      ...this.layout.retraceGroups.map(group => group.width * group.height)
     );
     validateRasterStorageBindings(graph, id, this.views, {
       'tile attachment table': this.layout.seams.length ? 4 * this.layout.cellCount : 0,
@@ -283,7 +295,11 @@ export class GPURoadEndpointStitching implements GPUCommandNodeProducer {
 }
 
 function captureRoadStitchingOutput(id: string, original: GPURoadEndpointStitchingOutput) {
-  validateRequirement(id, original != null, 'output must contain topology, nodes, pieces and status');
+  validateRequirement(
+    id,
+    original != null,
+    'output must contain topology, nodes, pieces and status'
+  );
   const {topology, nodes, pieces, status} = captureConstructionFields(original, [
     'topology',
     'nodes',
@@ -312,7 +328,9 @@ function captureRoadStitchingOutput(id: string, original: GPURoadEndpointStitchi
     nodes: Object.freeze({
       status: captureWritableStatusFields(id, nodeFields.status, ['count'], 'output.nodes.status')
     }),
-    pieces: {status: captureWritableStatusFields(id, pieceFields.status, ['count'], 'output.pieces.status')},
+    pieces: {
+      status: captureWritableStatusFields(id, pieceFields.status, ['count'], 'output.pieces.status')
+    },
     status: captureWritableStatusFields(id, status, STATUS_FIELDS)
   };
 }

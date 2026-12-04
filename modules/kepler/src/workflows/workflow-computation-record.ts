@@ -28,7 +28,9 @@ export function makeWorkflowComputationRecord(
       .filter(stepId => !recordedIds.has(stepId))
   );
   const edges: GPUComputationEdge[] = [];
-  const usedResidentHandoff = run.steps.some(step => step.inputs.some(input => input.residentRaster));
+  const usedResidentHandoff = run.steps.some(step =>
+    step.inputs.some(input => input.residentRaster)
+  );
   const nodes: GPUComputationNode[] = [...externalIds].sort().map(stepId => ({
     id: stepId,
     label: stepId,

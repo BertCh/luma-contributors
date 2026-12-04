@@ -138,13 +138,17 @@ export function getSedimentPrepareFlowBody(
     return;
   }
   flow[address] = waterDepth;
-  flow[address + 3u] = 1.0;${sourced ? '\n  flow[address + 1u] = loadCellState(index).y;' : ''}${readsDepthRemainder ? /* wgsl */ `
+  flow[address + 3u] = 1.0;${sourced ? '\n  flow[address + 1u] = loadCellState(index).y;' : ''}${
+    readsDepthRemainder
+      ? /* wgsl */ `
   let correction = depthRemainder[depthRemainderOffset + index];
   if (!inRange(waterDepth + correction, 0.0, ${literal(SEDIMENT_MAXIMUM_DEPTH)})) {
     flow[address + 3u] = 2.0;
     return;
   }
-  flow[address + 2u] = correction;` : ''}
+  flow[address + 2u] = correction;`
+      : ''
+  }
   ${
     velocityInput
       ? /* wgsl */ `
@@ -250,7 +254,9 @@ export function getSedimentFaceBody(velocityInput: boolean): string {
 }
 
 export function getSedimentTrialWGSL(arithmeticWGSL = ADDITION_ROUNDING_ERROR_WGSL): string {
-  return arithmeticWGSL + /* wgsl */ `
+  return (
+    arithmeticWGSL +
+    /* wgsl */ `
 fn loadFace(face: u32) -> vec3f {
   let address = facesOffset + ${SEDIMENT_FACE_WORDS}u * face;
   return vec3f(faces[address], faces[address + 1u], faces[address + 2u]);
@@ -305,7 +311,8 @@ fn exceedsDonorBudget(outward: vec4f) -> bool {
   return getAdditionRoundingError(difference, totalError, excess) >
     -getAdditionRoundingError(columnError, rowError, axisError);
 }
-`;
+`
+  );
 }
 
 const SEDIMENT_INITIAL_TRIAL_CELL_BODY = /* wgsl */ `
@@ -330,9 +337,13 @@ export function getSedimentTrialBody(
 ): string {
   return /* wgsl */ `${sourcesAfterAdvection ? '' : SEDIMENT_INITIAL_TRIAL_CELL_BODY}
   flags[flagsOffset + index] = 0u;
-  let localFlow = loadFlow(index);${sourcesAfterAdvection ? /* wgsl */ `
+  let localFlow = loadFlow(index);${
+    sourcesAfterAdvection
+      ? /* wgsl */ `
   let flowAddress = flowOffset + ${SEDIMENT_FLOW_WORDS}u * index;
-  flow[flowAddress + 3u] = 0.0;` : ''}${sourced ? '' : '\n  if (localFlow.w == 0.0) { return; }'}
+  flow[flowAddress + 3u] = 0.0;`
+      : ''
+  }${sourced ? '' : '\n  if (localFlow.w == 0.0) { return; }'}
   if (localFlow.w == 2.0) {
     flags[flagsOffset + index] = 1u;
     return;
@@ -354,7 +365,9 @@ export function getSedimentTrialBody(
   let sent = dot(max(outwardVolumes, vec4f(0.0)), vec4f(1.0)) / area;
   let received = dot(max(-outwardVolumes, vec4f(0.0)), vec4f(1.0)) / area;
   // An accepted Courant number precludes a negative remainder in exact arithmetic.
-  ${sourced ? /* wgsl */ `var retained = max(0.0, localFlow.y - sent);
+  ${
+    sourced
+      ? /* wgsl */ `var retained = max(0.0, localFlow.y - sent);
   if (sent > 0.0 && sent >= 0.5 * localFlow.y) {
     let outgoingDepths = getSedimentOutgoingDepths(index, area, duration);
     let remainingWater = addRunoffFaceChanges(localFlow.xz, -outgoingDepths);
@@ -367,8 +380,12 @@ export function getSedimentTrialBody(
     // Near drawdown, apply the concentration to the residual water before rounding suspension.
     retained = localFlow.y * retainedFraction;
   }
-  let advected = retained + received;` : 'let advected = max(0.0, suspended - sent) + received;'}${
-    sourcesAfterAdvection ? SEDIMENT_WRITE_TRANSPORTED_FLOW_BODY : getSedimentBedProposalBody(velocityInput)
+  let advected = retained + received;`
+      : 'let advected = max(0.0, suspended - sent) + received;'
+  }${
+    sourcesAfterAdvection
+      ? SEDIMENT_WRITE_TRANSPORTED_FLOW_BODY
+      : getSedimentBedProposalBody(velocityInput)
   }`;
 }
 

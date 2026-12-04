@@ -378,9 +378,7 @@ export class GPUSplatAttributeRaster implements GPUCommandNodeProducer {
       initialize: [
         blend
           ? `${componentIndices
-              .map(
-                component => `var attributeSum${component} = createSplatWeightedAccumulator();`
-              )
+              .map(component => `var attributeSum${component} = createSplatWeightedAccumulator();`)
               .join('\n')}
 var attributeWeights = vec2f(0.0);
 var skippedAttribute = false;`

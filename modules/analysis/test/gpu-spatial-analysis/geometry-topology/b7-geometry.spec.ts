@@ -50,7 +50,10 @@ async function runFixture(createFixture: CreateGeometryFixture) {
       submitGraph(device, compiled, undefined);
       const parameters: Record<string, number[]> = {};
       const directParameters: Record<string, number[]> = {};
-      for (const [path, values] of Object.entries({...fixture.expected, ...fixture.headlessExpected})) {
+      for (const [path, values] of Object.entries({
+        ...fixture.expected,
+        ...fixture.headlessExpected
+      })) {
         const view = getOracleView(fixture.output, path);
         expect((view.length * view.rowByteLength) / 4, path).toBe(values.length);
         const buffer = buffers.get(view)!;

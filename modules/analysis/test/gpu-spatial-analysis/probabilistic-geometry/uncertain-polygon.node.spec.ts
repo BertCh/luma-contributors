@@ -93,9 +93,7 @@ it('distinguishes independent endpoints, correlated endpoints and the exact rect
     uncertainty: COVARIANCE_ERRORS
   });
   const offMidpointScale = Math.hypot(0.5, 0.25);
-  expect(
-    Math.abs(offMidpoint - normalMass(0.5 / offMidpointScale, Infinity))
-  ).toBeLessThan(0.04);
+  expect(Math.abs(offMidpoint - normalMass(0.5 / offMidpointScale, Infinity))).toBeLessThan(0.04);
   expect(offMidpoint - correlated).toBeGreaterThan(0.1);
 
   const fixed = {
@@ -103,7 +101,12 @@ it('distinguishes independent endpoints, correlated endpoints and the exact rect
     sampleCount: 3,
     uncertainty: {
       kind: 'independent',
-      standardDeviation: [[0, 0], [0, 0], [0, 0], [0, 0]]
+      standardDeviation: [
+        [0, 0],
+        [0, 0],
+        [0, 0],
+        [0, 0]
+      ]
     } as const
   };
   expect(sampleUncertainPolygon(fixed)).toBe(0);
@@ -114,14 +117,15 @@ it('distinguishes independent endpoints, correlated endpoints and the exact rect
 it('requires an explicit vertex error model and aligned packed input views', () => {
   const {view, props, predicate, independent, covariance} = createFixture();
   const reject = (vertexUncertainty: unknown, reason: string) =>
-    expect(() =>
-      new GPUProbabilisticGeometry({
-        ...props,
-        predicate: {
-          ...predicate,
-          vertexUncertainty: vertexUncertainty as GPUProbabilisticGeometryVertexUncertainty
-        }
-      })
+    expect(
+      () =>
+        new GPUProbabilisticGeometry({
+          ...props,
+          predicate: {
+            ...predicate,
+            vertexUncertainty: vertexUncertainty as GPUProbabilisticGeometryVertexUncertainty
+          }
+        })
     ).toThrow(`probabilistic-geometry predicate.vertexUncertainty${reason}`);
 
   reject(null, ' must be an independent or covariance-factor object');
@@ -147,11 +151,12 @@ it('requires an explicit vertex error model and aligned packed input views', () 
     {...covariance, covarianceFactor: view('float32x2', 7)},
     '.covarianceFactor must have 8 rows'
   );
-  expect(() =>
-    new GPUProbabilisticGeometry({
-      ...props,
-      predicate: {...predicate, intersection: predicate.polygon}
-    })
+  expect(
+    () =>
+      new GPUProbabilisticGeometry({
+        ...props,
+        predicate: {...predicate, intersection: predicate.polygon}
+      })
   ).toThrow(
     'probabilistic-geometry predicate.intersection must be omitted with predicate.vertexUncertainty'
   );
@@ -160,11 +165,12 @@ it('requires an explicit vertex error model and aligned packed input views', () 
 it('validates the diagnostic rows and their caller-owned storage', () => {
   const {graph, view, props, predicate, output} = createFixture();
   const reject = (drawCounts: unknown, message: string) =>
-    expect(() =>
-      new GPUProbabilisticGeometry({
-        ...props,
-        output: {...output, drawCounts: drawCounts as GraphDataView<'uint32x3'>}
-      })
+    expect(
+      () =>
+        new GPUProbabilisticGeometry({
+          ...props,
+          output: {...output, drawCounts: drawCounts as GraphDataView<'uint32x3'>}
+        })
     ).toThrow(`probabilistic-geometry ${message}`);
 
   reject(undefined, 'output.drawCounts is required with predicate.vertexUncertainty');
@@ -183,11 +189,12 @@ it('validates the diagnostic rows and their caller-owned storage', () => {
     graph.createDataView(predicate.polygon.positions.buffer, {format: 'uint32x3', length: 2}),
     'outputs must not share buffers with inputs: output.drawCounts conflicts with predicate.polygon.positions'
   );
-  expect(() =>
-    new GPUProbabilisticGeometry({
-      ...props,
-      predicate: {...predicate, vertexUncertainty: undefined}
-    })
+  expect(
+    () =>
+      new GPUProbabilisticGeometry({
+        ...props,
+        predicate: {...predicate, vertexUncertainty: undefined}
+      })
   ).toThrow('probabilistic-geometry output.drawCounts requires predicate.vertexUncertainty');
 });
 

@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import {translateRasterGridWindow} from '../../analysis-core/graph-support/raster-grid-metadata';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
@@ -170,32 +171,13 @@ export function planGPUTiledInference(
   validateCapacity(id, 'grid tile count', tileCount, 1, Number.MAX_SAFE_INTEGER);
 
   function getWindowGrid(bounds: GPUTiledInferenceBounds): Readonly<GPURasterMetadata> {
-    const [left, top, right, bottom] = bounds;
-    const [columnX, rowX, originX, columnY, rowY, originY] = grid.affine;
-    const translatedX = originX + columnX * left + rowX * top;
-    const translatedY = originY + columnY * left + rowY * top;
+    const window = translateRasterGridWindow(grid, bounds);
     validateRequirement(
       id,
-      Number.isFinite(translatedX) && Number.isFinite(translatedY),
+      Number.isFinite(window.affine[2]) && Number.isFinite(window.affine[5]),
       'grid.affine must give finite tile and window origins'
     );
-    return Object.freeze({
-      ...grid,
-      width: right - left,
-      height: bottom - top,
-      affine: Object.freeze([columnX, rowX, translatedX, columnY, rowY, translatedY] as const),
-      // An overview level number does not encode its downsample ratio. The affine is sufficient
-      // to locate a translated overview window, so omit levelZeroOrigin when it cannot be derived.
-      levelZeroOrigin:
-        left === 0 && top === 0
-          ? grid.levelZeroOrigin
-          : grid.levelZeroOrigin && (grid.level ?? 0) === 0
-            ? Object.freeze([
-                grid.levelZeroOrigin[0] + left,
-                grid.levelZeroOrigin[1] + top
-              ] as const)
-            : undefined
-    });
+    return window;
   }
 
   return Object.freeze({

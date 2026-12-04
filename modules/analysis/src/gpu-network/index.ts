@@ -86,7 +86,30 @@ export type {
   GPUGraphCoarseningStatus
 } from './graph-coarsening/index';
 export * from './map-matching/index';
+export {
+  prepareGPUNetworkMultimodalTransfer,
+  readGPUNetworkMultimodalJourney,
+  uploadGPUNetworkMultimodalTransfer
+} from './multimodal-transfer/index';
+export type {
+  GPUNetworkMultimodalTransferUpload,
+  NetworkMultimodalJourney,
+  NetworkMultimodalJourneyLeg,
+  NetworkMultimodalRoutingReadback,
+  NetworkMultimodalStopLink,
+  NetworkMultimodalTransferLink,
+  NetworkMultimodalTransferProps,
+  NetworkMultimodalTransferResult,
+  NetworkMultimodalTransition
+} from './multimodal-transfer/index';
 export * from './network-accessibility/index';
+export {GPULinkClosureCriticality} from './link-criticality/index';
+export type {
+  GPULinkClosureCandidate,
+  GPULinkClosureCriticalityOutput,
+  GPULinkClosureCriticalityProps,
+  GPULinkClosureCriticalityStatus
+} from './link-criticality/index';
 export * from './network-analysis/index';
 export {GPUNetworkNearestPOIs, GPUStreetStatistics} from './network-capabilities/index';
 export type {
@@ -103,6 +126,20 @@ export type {
   GPUStreetTurnAnglesProps
 } from './network-capabilities/index';
 export * from './network-centrality/index';
+export {
+  GPUNetworkAudit,
+  GPU_NETWORK_AUDIT_DEFAULT_ITERATIONS,
+  GPU_NETWORK_AUDIT_ISSUE,
+  GPU_NETWORK_AUDIT_MAXIMUM_EDGE_COUNT,
+  GPU_NETWORK_AUDIT_MAXIMUM_ITERATIONS,
+  GPU_NETWORK_AUDIT_MAXIMUM_NODE_COUNT,
+  GPU_NETWORK_AUDIT_NONE
+} from './network-audit/index';
+export type {
+  GPUNetworkAuditNetwork,
+  GPUNetworkAuditOutput,
+  GPUNetworkAuditProps
+} from './network-audit/index';
 export * from './network-coarsening/index';
 export * from './network-cost-table/index';
 export * from './network-cost-weights/index';
@@ -111,10 +148,65 @@ export * from './network-k-function/index';
 export * from './network-line-graph/index';
 export * from './network-noding/index';
 export * from './network-reachability/index';
+export {
+  GPURiverReaches,
+  GPU_RIVER_REACHES_MAXIMUM_CELL_COUNT,
+  GPU_RIVER_REACHES_MAXIMUM_NODE_CAPACITY,
+  GPU_RIVER_REACHES_MAXIMUM_REACH_CAPACITY
+} from './river-reaches/index';
+export type {
+  GPURiverReachAttribute,
+  GPURiverReachesAttributes,
+  GPURiverReachesInput,
+  GPURiverReachesNodeStatus,
+  GPURiverReachesOutput,
+  GPURiverReachesProps,
+  GPURiverReachesStatus
+} from './river-reaches/index';
 export * from './network-statistics/index';
 export * from './network-structure/index';
 export * from './network-subgraph-filter/index';
 export * from './network-time-geography/index';
+export {
+  GPUNetworkStopTour,
+  GPUNetworkStopTourOperation,
+  CPUNetworkStopTourOperation,
+  computeNetworkStopTourOnCPU,
+  addNetworkStopTourLegPathRecipe,
+  GPU_NETWORK_STOP_TOUR_MAXIMUM_EXACT_STOP_COUNT,
+  GPU_NETWORK_STOP_TOUR_MAXIMUM_TWO_OPT_STOP_COUNT,
+  GPU_NETWORK_STOP_TOUR_MAXIMUM_ITERATIONS
+} from './stop-tour/index';
+export type {
+  GPUNetworkStopTourProps,
+  GPUNetworkStopTourOutput,
+  GPUNetworkStopTourStatus,
+  GPUNetworkStopTourMethod,
+  NetworkStopTourOperationProps,
+  CPUNetworkStopTourInput,
+  CPUNetworkStopTourOptions,
+  CPUNetworkStopTourResult,
+  NetworkStopTourLegPathRecipeProps,
+  NetworkStopTourLegPathRecipeResult
+} from './stop-tour/index';
+export {GPUTerrainEdgeCosts} from './terrain-edge-costs/index';
+export type {
+  GPUTerrainEdgeCostsOutput,
+  GPUTerrainEdgeCostsProps,
+  GPUTerrainEdgeCostsStatus
+} from './terrain-edge-costs/index';
+export {
+  OVERTURE_TRANSPORTATION_SCHEMA_VERSION,
+  prepareOvertureTransportationExtract,
+  prepareOvertureTransportationRouting
+} from './transportation-extract/index';
+export type {
+  OvertureHeading,
+  OvertureTransportationDiagnostic,
+  OvertureTransportationEdge,
+  OvertureTransportationExtract,
+  OvertureTransportationExtractProps
+} from './transportation-extract/index';
 export * from './recipes/index';
 
 export * from './network-point-process/index';
@@ -142,4 +234,54 @@ export type {
   GPUStreetParcelExtractionProps,
   GPUStreetParcelExtractionStatus
 } from './tensor-street-tracing/index';
+export {
+  getGPUStreetParcelSubdivisionParameterValues,
+  GPUStreetParcelSubdivision,
+  STREET_PARCEL_SUBDIVISION_CODES
+} from './tensor-street-tracing/index';
+export type {
+  GPUStreetParcelSubdivisionOptions,
+  GPUStreetParcelSubdivisionOutput,
+  GPUStreetParcelSubdivisionProps,
+  GPUStreetParcelSubdivisionStatus
+} from './tensor-street-tracing/index';
 export * from './road-extraction/index';
+export {
+  GPUSyntheticRoadScene,
+  getGPUSyntheticRoadSceneParameterValues,
+  getGPUSyntheticRoadSceneShape,
+  GPU_SYNTHETIC_ROAD_SCENE_LIMITS,
+  GPU_SYNTHETIC_ROAD_SCENE_PARAMETER_LENGTH
+} from './synthetic-scenes/index';
+export type {
+  GPUSyntheticRoadSceneOutput,
+  GPUSyntheticRoadSceneParameters,
+  GPUSyntheticRoadSceneProps,
+  GPUSyntheticRoadSceneShape
+} from './synthetic-scenes/index';
+export {
+  GPUTrafficAssignment,
+  GPUTrafficAssignmentOperation,
+  CPUTrafficAssignmentOperation,
+  computeTrafficAssignmentOnCPU
+} from './traffic-assignment/index';
+export type {
+  GPUTrafficAssignmentProps,
+  GPUTrafficAssignmentOutput,
+  GPUTrafficAssignmentStatus,
+  TrafficAssignmentOperationProps,
+  CPUTrafficAssignmentInput,
+  CPUTrafficAssignmentOptions,
+  CPUTrafficAssignmentResult
+} from './traffic-assignment/index';
+export {
+  GPUVehicleRelocation,
+  GPUVehicleRelocationCode,
+  GPU_VEHICLE_RELOCATION_MAXIMUM_STOP_COUNT,
+  GPU_VEHICLE_RELOCATION_MAXIMUM_VEHICLE_COUNT
+} from './vehicle-relocation/index';
+export type {
+  GPUVehicleRelocationOutput,
+  GPUVehicleRelocationProps,
+  GPUVehicleRelocationStatus
+} from './vehicle-relocation/index';

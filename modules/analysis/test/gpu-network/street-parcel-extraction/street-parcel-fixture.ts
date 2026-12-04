@@ -12,8 +12,16 @@ import type {Point, StreetScene} from './street-parcel-reference';
 export type FixtureFormat = 'uint32' | 'float32' | 'float32x2' | 'float32x4';
 
 export function getParcelOutputs(
-  view: <Format extends FixtureFormat>(name: string, format: Format, length: number) => GraphDataView<Format>,
-  {parcels = 6, rings = 10, vertices = 40}: {parcels?: number; rings?: number; vertices?: number} = {}
+  view: <Format extends FixtureFormat>(
+    name: string,
+    format: Format,
+    length: number
+  ) => GraphDataView<Format>,
+  {
+    parcels = 6,
+    rings = 10,
+    vertices = 40
+  }: {parcels?: number; rings?: number; vertices?: number} = {}
 ): GPUStreetParcelExtractionOutput {
   const scalar = (name: string) => view(name, 'uint32', 1);
   return {
@@ -39,10 +47,7 @@ export function getParcelOutputs(
   };
 }
 
-export function packStreetScene(
-  scene: StreetScene,
-  rawEndpoints?: {first: Point; last: Point}
-) {
+export function packStreetScene(scene: StreetScene, rawEndpoints?: {first: Point; last: Point}) {
   const positions: number[] = [];
   const lineOffsets = [0];
   const edgeLengths: number[] = [];
@@ -53,9 +58,15 @@ export function packStreetScene(
     const points = [first, ...(street.interior ?? []), last];
     positions.push(...points.flat());
     lineOffsets.push(positions.length / 2);
-    edgeLengths.push(points.slice(1).reduce(
-      (sum, point, index) => sum + Math.hypot(point[0] - points[index][0], point[1] - points[index][1]), 0
-    ));
+    edgeLengths.push(
+      points
+        .slice(1)
+        .reduce(
+          (sum, point, index) =>
+            sum + Math.hypot(point[0] - points[index][0], point[1] - points[index][1]),
+          0
+        )
+    );
     adjacency[street.from].push({neighbor: street.to, edge});
     if (street.from !== street.to) adjacency[street.to].push({neighbor: street.from, edge});
   }
@@ -75,14 +86,26 @@ export function packStreetScene(
     csrOffsets.push(neighbors.length);
   }
   return {
-    positions, lineOffsets, edgeLengths, edgeFrom, edgeTo, nodePositions,
-    csrOffsets, neighbors, edgeIds, weights
+    positions,
+    lineOffsets,
+    edgeLengths,
+    edgeFrom,
+    edgeTo,
+    nodePositions,
+    csrOffsets,
+    neighbors,
+    edgeIds,
+    weights
   };
 }
 
 /** Fixed noding output shapes with spare rows for replay and ignored-tail tests. */
 export function getParcelNetwork(
-  view: <Format extends FixtureFormat>(name: string, format: Format, length: number) => GraphDataView<Format>
+  view: <Format extends FixtureFormat>(
+    name: string,
+    format: Format,
+    length: number
+  ) => GraphDataView<Format>
 ): GPUStreetParcelExtractionProps['network'] {
   const word = (name: string) => view(name, 'uint32', 1);
   return {

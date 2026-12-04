@@ -39,11 +39,19 @@ export function getGPUSplatClearanceCorridorParameterValues(
   const {sigmaLevel = GPU_SPLAT_DEFAULT_SUPPORT_SIGMA, minimumClearance = 0.25} = settings;
   validateFiniteNumber(id, 'sigmaLevel', sigmaLevel, MINIMUM_SUPPORT_SIGMA, MAXIMUM_SUPPORT_SIGMA);
   validateFiniteNumber(
-    id, 'minimumClearance', minimumClearance, MINIMUM_RADIUS_METERS, MAXIMUM_LOCAL_METERS
+    id,
+    'minimumClearance',
+    minimumClearance,
+    MINIMUM_RADIUS_METERS,
+    MAXIMUM_LOCAL_METERS
   );
   const maximumClearance = settings.maximumClearance ?? Math.max(1, minimumClearance);
   validateFiniteNumber(
-    id, 'maximumClearance', maximumClearance, Math.fround(minimumClearance), MAXIMUM_LOCAL_METERS
+    id,
+    'maximumClearance',
+    maximumClearance,
+    Math.fround(minimumClearance),
+    MAXIMUM_LOCAL_METERS
   );
   return new Float32Array([sigmaLevel, minimumClearance, maximumClearance]);
 }

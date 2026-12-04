@@ -2961,6 +2961,386 @@ graph.add(new GPUMeanRadiantTemperature({
     reference: REFERENCE,
     maturity: 'experimental'
   },
+  {
+    id: 'roof-statistics',
+    symbol: 'addRoofStatisticsRecipe',
+    kind: 'recipe',
+    importPath: IMPORT_PATH,
+    title: 'Per-footprint roof statistics',
+    summary:
+      'Measures relative roof heights, ground elevations and roof pitch classes by footprint.',
+    explanation:
+      'Combine aligned DSM and DTM bands with axis-aligned, exactly representable float32 placement and no more than a quarter cell of float32 position spacing. Cell-center membership excludes courtyards and withholds summaries on overlapping claims or crossing overflow. DSM pitch uses a valid 3×3 stencil within one footprint.',
+    interpretation: {
+      summary:
+        'Compare height and pitch in feature order. Check completeness and each summary’s validity.',
+      cautions: [
+        {
+          text: 'Limits before device checks are 8,388,608 pixels per axis, 16,777,216 cells and 33,554,431 footprint rows. Each rasterization takes 2 to 33,554,432 crossing slots. Histogram and percentile tables each hold up to 33,554,432 entries. Supply 1 to 32 optional probabilities.'
+        },
+        {
+          text: 'Pitch spacing follows recognized CRS settings. Sub-pixel reconstruction and automatic roof-type identification remain open.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster', 'terrain', 'polygons'], output: ['table']},
+    useCases: ['measure', 'summarize'],
+    domains: ['urban', 'remote-sensing'],
+    params: [
+      {
+        name: 'surface',
+        type: 'GPURasterBand & GPUVerticalDatumMetadata',
+        required: true,
+        description: 'Absolute DSM elevation with validity and calibration.'
+      },
+      {
+        name: 'terrain',
+        type: 'GPURasterBand & GPUVerticalDatumMetadata',
+        required: true,
+        description: 'DTM elevation with matching vertical units and datum.'
+      },
+      {
+        name: 'surfaceGrid',
+        type: 'GPURasterMetadata',
+        required: true,
+        description: 'Axis-aligned grid shared with terrain, in the footprints’ coordinate space.'
+      },
+      {
+        name: 'footprints',
+        type: 'GPURoofStatisticsRecipeProps["footprints"]',
+        required: true,
+        description: 'GeoArrow polygon views and crossing capacity per rasterization.'
+      },
+      {
+        name: 'derivativeParameters',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Packed spacing, including positive vertical scale zFactor.'
+      },
+      {
+        name: 'slopeClassEdges',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Increasing degree edges, with the final right edge included.'
+      },
+      {
+        name: 'heightProbabilities',
+        type: 'GraphDataView<"float32"> | undefined',
+        description: 'Optional fractions in [0, 1] for linear relative height percentiles.'
+      },
+      {
+        name: 'output',
+        type: 'GPURoofStatisticsOutput',
+        required: true,
+        description: 'Caller-owned height, ground, slope and one-word status views.'
+      }
+    ],
+    moreRequired: ['terrainGrid', 'rasterizationParameters'],
+    outputs: [
+      {
+        name: 'outputs.height',
+        type: 'GPURoofStatisticsOutput["height"]',
+        description:
+          'Signed relative height median, valid count, validity and optional percentiles.'
+      },
+      {
+        name: 'outputs.ground',
+        type: 'GPURoofStatisticsOutput["ground"]',
+        description: 'Ground median, valid count and validity, independent of DSM coverage.'
+      },
+      {
+        name: 'outputs.slope',
+        type: 'GPURoofStatisticsOutput["slope"]',
+        description: 'Footprint-major pitch class counts, valid count and validity.'
+      },
+      {
+        name: 'outputs.status',
+        type: 'GPURoofStatisticsOutput["status"]',
+        description: 'Crossing overflow, invalid input, completeness and optional overlap count.'
+      },
+      {
+        name: 'intermediates',
+        type: 'GPURoofStatisticsRecipeResult["intermediates"]',
+        description: 'Qualified zones, signed relative height and height validity on the grid.'
+      },
+      {
+        name: 'status',
+        type: 'GPURoofStatisticsRecipeResult["status"]',
+        description: 'GPU-resident status views grouped by stage.'
+      },
+      {
+        name: 'estimatedCommandNodeCount',
+        type: 'number',
+        description: 'Upper bound on the number of graph command nodes.'
+      },
+      {
+        name: 'contributors',
+        type: 'GPURoofStatisticsRecipeResult["contributors"]',
+        description: 'Recipe contributors in declaration order.'
+      }
+    ],
+    example: `import {
+  addRoofStatisticsRecipe,
+  getGPURoofStatisticsParameterValues
+} from '${IMPORT_PATH}';
+
+// Import all buffers on the same graph. Use one feature row per footprint.
+const packed = getGPURoofStatisticsParameterValues(grid, 1);
+placementBuffer.write(packed.rasterization);
+derivativeBuffer.write(packed.derivatives);
+const {outputs} = addRoofStatisticsRecipe(graph, {
+  surface, terrain, surfaceGrid: grid, terrainGrid: grid, footprints,
+  rasterizationParameters: placementView, derivativeParameters: derivativeView,
+  slopeClassEdges, heightProbabilities, output
+});
+// Read outputs.status.complete before using the summaries.`,
+    preview: {
+      kind: 'polygons',
+      caption: 'Roof height percentiles and pitch counts around a synthetic courtyard.',
+      seed: 16304
+    },
+    related: ['slope-aspect-hillshade', 'raster-zonal-distribution'],
+    reference: REFERENCE,
+    maturity: 'experimental'
+  },
+  {
+    id: 'urban-sun-exposure',
+    symbol: 'addUrbanSunJourneyRecipe',
+    kind: 'recipe',
+    importPath: IMPORT_PATH,
+    title: 'Urban sun and shadow exposure',
+    summary:
+      'Accumulates sun hours, shadow hours and irradiation over a weighted daylight schedule.',
+    explanation:
+      'Use a resident surface on an east-advancing square metre grid and supply up to 96 intervals in eight azimuth sectors. The recipe records first-interval visibility and shares the terrain horizon between sky-view and exposure stages.',
+    dataTypes: {input: ['raster', 'terrain'], output: ['raster']},
+    useCases: ['measure'],
+    domains: ['urban'],
+    params: [
+      {
+        name: 'surface',
+        type: 'UrbanSunJourneyGraphProps["surface"]',
+        required: true,
+        description: 'Grid, packed float32 surface band and optional surface status views.'
+      },
+      {
+        name: 'steps',
+        type: 'readonly UrbanSunStep[]',
+        required: true,
+        description: '1–96 intervals with azimuth, altitude, duration and direct irradiance.'
+      },
+      {
+        name: 'diffuseIrradiance',
+        type: 'number',
+        default: '0',
+        description: 'Diffuse horizontal irradiance in W/m².'
+      },
+      {
+        name: 'output',
+        type: 'UrbanSunJourneyRasterOutput',
+        required: true,
+        description: 'Caller-owned packed destinations with one row per cell.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'outputs.firstSunVisibility',
+        type: 'GraphDataView<"float32">',
+        description: 'Per-cell direct sun visibility for the first interval.'
+      },
+      {
+        name: 'outputs.skyViewFactor / outputs.irradianceSkyViewFactor',
+        type: 'GraphDataView<"float32">',
+        description: 'Visible sky fraction and its projected factor for diffuse irradiance.'
+      },
+      {
+        name: 'outputs.sunHours / outputs.shadowHours / outputs.insolation',
+        type: 'GraphDataView<"float32">',
+        description: 'Direct sun hours, shadow hours and horizontal irradiation in Wh/m².'
+      },
+      {
+        name: 'outputs.validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'Zero for an invalid cell, incomplete surface or crossing overflow.'
+      },
+      {
+        name: 'intermediates.horizon',
+        type: 'GraphDataView<"float32">',
+        description: 'Graph-owned horizon angles for eight azimuth sectors per cell.'
+      },
+      {
+        name: 'status',
+        type: 'UrbanSunJourneyGraphResult["status"]',
+        description: 'Exposure approximation flag and any supplied surface status views.'
+      },
+      {
+        name: 'daylightHours',
+        type: 'number',
+        description: 'Total scheduled hours with positive solar altitude.'
+      },
+      {
+        name: 'contributors',
+        type: 'UrbanSunJourneyGraphResult["contributors"]',
+        description: 'Recipe contributors in graph declaration order.'
+      }
+    ],
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  addUrbanSunJourneyRecipe,
+  type UrbanSunJourneyGraphProps,
+  type UrbanSunJourneyRasterOutput
+} from '${IMPORT_PATH}';
+
+// Use a resident surface and seven packed destination views on the same graph.
+declare const graph: GPUCommandGraph;
+declare const surface: UrbanSunJourneyGraphProps['surface'];
+declare const output: UrbanSunJourneyRasterOutput;
+
+const journey = addUrbanSunJourneyRecipe(graph, {
+  surface, output,
+  steps: [
+    {azimuthDegrees: 90, altitudeDegrees: 20, durationHours: 2, directNormalIrradiance: 500},
+    {azimuthDegrees: 180, altitudeDegrees: 55, durationHours: 3, directNormalIrradiance: 750}
+  ],
+  diffuseIrradiance: 100
+});
+// After graph execution, check journey.outputs.validity before using exposure values.`,
+    preview: {
+      kind: 'raster',
+      caption: 'Illustrative sun hours around buildings over a daylight schedule.',
+      seed: 432
+    },
+    related: ['urban-surface', 'roof-statistics'],
+    reference: REFERENCE,
+    maturity: 'experimental'
+  },
+  {
+    id: 'urban-surface',
+    symbol: 'addUrbanSurfaceRecipe',
+    kind: 'recipe',
+    importPath: IMPORT_PATH,
+    title: 'Urban surface model',
+    summary:
+      'Builds an absolute surface raster from a bare-earth DEM, footprints and optional canopy height.',
+    explanation:
+      'The largest eligible roof height at each cell center competes with canopy over a valid DEM. Supply aligned inputs on an axis-aligned grid with exact float32 placement. The result carries a validity mask and status words for publication and crossing overflow.',
+    interpretation: {
+      summary:
+        'Surface elevations share the DEM datum and can drive shadow, horizon and solar stages.',
+      cautions: [
+        {text: 'Use above-ground or absolute roof heights consistently within a feature column.'},
+        {
+          text: 'The cell-center burn preserves holes and includes the left edge of an exact horizontal span tie.'
+        },
+        {
+          text: 'A placement mismatch, malformed coordinates or offsets, or exhausted crossings withholds the tile.'
+        },
+        {
+          text: 'The canopy route uses two scratch float32 words per cell, capped at 2,147,483,647 cells before device limits.'
+        },
+        {
+          text: 'The burn caps both axes at 2²³ cells and crossing capacity at 2³¹ before device limits.'
+        },
+        {
+          text: 'Integer calibration with nonzero float32 scale needs rebased deltas within ±2²⁴. Out-of-range or nonfinite results are missing and clear the band certificate.'
+        },
+        {
+          text: 'A missing DEM or overflow above the finite float32 ceiling invalidates the cell. Missing roofs and canopy add nothing.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster', 'terrain', 'polygons', 'table'], output: ['raster', 'terrain']},
+    useCases: ['transform'],
+    domains: ['urban', 'cartography'],
+    params: [
+      {
+        name: 'grid',
+        type: 'GPURasterMetadata',
+        required: true,
+        description: 'Shared axis-aligned grid with positive x step and exact float32 placement.'
+      },
+      {
+        name: 'elevation',
+        type: 'GPUUrbanSurfaceRecipeProps["elevation"]',
+        required: true,
+        description: 'Bare-earth buffer or texture band with validity and optional datum.'
+      },
+      {
+        name: 'canopyHeight',
+        type: 'GPURasterBand | undefined',
+        description: 'Optional canopy height above ground on the same grid.'
+      },
+      {
+        name: 'footprints',
+        type: 'GPUUrbanSurfaceFootprints',
+        required: true,
+        description: 'GeoArrow polygons, heights, reference, placement, mask and crossing cap.'
+      },
+      {
+        name: 'output',
+        type: 'GPUUrbanSurfaceOutput',
+        required: true,
+        description: 'Packed elevation and validity plus one-row complete and overflow views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'outputs.band',
+        type: 'GPUUrbanSurfaceRecipeResult["outputs"]["band"]',
+        description: 'Borrowed float32 DSM and validity views for downstream terrain stages.'
+      },
+      {
+        name: 'outputs.status',
+        type: 'GPUUrbanSurfaceOutput["status"]',
+        description: 'One word each for surface completeness and footprint crossing overflow.'
+      },
+      {
+        name: 'grid',
+        type: 'GPURasterMetadata',
+        description: 'The shared grid for the DSM and its downstream consumers.'
+      },
+      {
+        name: 'intermediates.footprintHeights',
+        type: 'GPURasterBufferBand<"float32">',
+        description: 'Maximum footprint heights and their cell validity.'
+      },
+      {
+        name: 'status',
+        type: 'GPUUrbanSurfaceRecipeResult["status"]',
+        description: 'Named burn, applicable integer calibration and surface certificates.'
+      },
+      {
+        name: 'contributors',
+        type: 'GPUUrbanSurfaceRecipeResult["contributors"]',
+        description: 'Contributor stages in graph declaration order.'
+      }
+    ],
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {getGPUPolygonRasterizationParameterValues} from '@luma-contributors/analysis/raster-analysis';
+import {addUrbanSurfaceRecipe, type GPUUrbanSurfaceRecipeProps} from '${IMPORT_PATH}';
+
+declare const graph: GPUCommandGraph;
+declare const props: GPUUrbanSurfaceRecipeProps;
+const placement = getGPUPolygonRasterizationParameterValues(props.grid);
+const parameters = new GPUParameterBuffer(graph.device, {
+  id: 'footprint-placement', format: 'float32', length: placement.length
+});
+parameters.write(placement);
+const surface = addUrbanSurfaceRecipe(graph, {
+  ...props,
+  footprints: {...props.footprints, parameters: parameters.importToGraph(graph)}
+});
+// Use surface.grid and surface.outputs.band in a terrain stage on this graph.`,
+    preview: {
+      kind: 'raster',
+      caption: 'Surface elevation in metres around a courtyard and overlapping roofs.',
+      seed: 425
+    },
+    related: ['terrain-cast-shadow', 'horizon-angles', 'solar-irradiance'],
+    reference: REFERENCE,
+    maturity: 'experimental'
+  },
   // ---------------------------------------------------------------- relief shading
   {
     id: 'relief-shading',

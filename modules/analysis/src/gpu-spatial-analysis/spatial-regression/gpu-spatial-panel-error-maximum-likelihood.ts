@@ -139,8 +139,10 @@ export type GPUSpatialPanelErrorMaximumLikelihoodProps = Omit<
  * The absorbed intercept row and information criteria are NaN. Optional clustered CR0 uses scores
  * from the spatially filtered within design, including its nuisance columns. The matrix covers
  * slopes conditional on lambda, with one chosen cluster axis and no small-sample correction.
- * GPU covariance requires the unscaled slope rows of the inverse filtered Gram to fit in
- * float32. It publishes validity = 0 and NaN when this intermediate overflows.
+ * Near GPU inverse overflow, covariance uses a scaled solve per cluster. This route requires
+ * normalized Cholesky pivots of at least 1e-3, checks the range of raw score products and scaled
+ * scores, and bounds slope influences to protect their reduction. Range or numerical failures
+ * publish validity = 0 and a NaN matrix.
  * Labels may pool complete entities or periods into clusters of different sizes. The axis and
  * presence of each view are compile-time options; view contents (including labels) are per-frame.
  * Optional pooled-panel LM error and robust LM lag/error diagnostics use the untransformed complete panel.
@@ -183,7 +185,14 @@ export class GPUSpatialPanelErrorMaximumLikelihood implements GPUCommandNodeProd
         'diagnostics',
         'output'
       ],
-      ['table', 'summary', 'residuals', 'status', 'powerTraceStandardErrors', 'clusteredCovariance'],
+      [
+        'table',
+        'summary',
+        'residuals',
+        'status',
+        'powerTraceStandardErrors',
+        'clusteredCovariance'
+      ],
       'spatial-panel-error-maximum-likelihood'
     );
     const cluster = props.output.clusteredCovariance
@@ -416,7 +425,8 @@ export class GPUSpatialPanelErrorMaximumLikelihood implements GPUCommandNodeProd
       weights: props.weights.weights,
       ...Object.fromEntries(
         getRegressionCompletenessViews(props.weights).map((view, index) => [
-          `weights completeness ${index}`, view
+          `weights completeness ${index}`,
+          view
         ])
       ),
       'output.clusteredCovariance.clusterIds': cluster?.clusterIds

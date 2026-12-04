@@ -98,7 +98,13 @@ export function captureAcousticWaveVolume(
 ): GPUAcousticWaveVolume {
   validateRequirement(id, volume != null, 'volume must supply depth and layerSpacing');
   const captured = captureConstructionFields(volume, ['depth', 'layerSpacing']);
-  validateCapacity(id, 'volume.depth', captured.depth, 1, GPU_ACOUSTIC_WAVE_VOLUME_MAXIMUM_CELL_COUNT);
+  validateCapacity(
+    id,
+    'volume.depth',
+    captured.depth,
+    1,
+    GPU_ACOUSTIC_WAVE_VOLUME_MAXIMUM_CELL_COUNT
+  );
   validateCapacity(
     id,
     'volume cell count',
@@ -185,13 +191,10 @@ export function getGPUAcousticWaveVolumeParameterValues(
   const activeGrid =
     affine === undefined ? referenceGrid : captureAcousticWaveGrid(id, {...referenceGrid, affine});
   if (affine !== undefined) validateRasterGrid(id, activeGrid);
-  const active = getAcousticWaveMetrics(
-    id,
-    activeGrid,
-    plan.speedTimeStep,
-    plan.maximumSpacing,
-    {layerSpacing, hostSpeedTimeStep: plan.hostSpeedTimeStep}
-  );
+  const active = getAcousticWaveMetrics(id, activeGrid, plan.speedTimeStep, plan.maximumSpacing, {
+    layerSpacing,
+    hostSpeedTimeStep: plan.hostSpeedTimeStep
+  });
   validateRequirement(
     id,
     active.columnSpacing >= plan.columnSpacing && active.rowSpacing >= plan.rowSpacing,
@@ -254,13 +257,14 @@ export function getAcousticWavePlan(
   const hostSpeedTimeStep = requestedMaximumSoundSpeed * timeStep;
   const maximumSpacing =
     minimumSoundSpeed / (maximumFrequency * GPU_ACOUSTIC_WAVE_MINIMUM_CELLS_PER_WAVELENGTH);
-  const {columnSpacing, rowSpacing, columnCourant, rowCourant, layerCourant} = getAcousticWaveMetrics(
-    id,
-    grid,
-    speedTimeStep,
-    maximumSpacing,
-    volume && {layerSpacing: volume.layerSpacing, hostSpeedTimeStep}
-  );
+  const {columnSpacing, rowSpacing, columnCourant, rowCourant, layerCourant} =
+    getAcousticWaveMetrics(
+      id,
+      grid,
+      speedTimeStep,
+      maximumSpacing,
+      volume && {layerSpacing: volume.layerSpacing, hostSpeedTimeStep}
+    );
 
   // In a volume, use fastest travel and the shortest wavelength. Bound the speed ratio
   // conservatively across both the caller's bounds and their float32 encodings.
@@ -294,7 +298,9 @@ export function getAcousticWavePlan(
     maximumColumnCourant: columnCourant,
     maximumRowCourant: rowCourant,
     maximumLayerCourant: layerCourant,
-    maximumSpongeWidth: Math.floor(Math.min(grid.width, grid.height, volume?.depth ?? Infinity) / 2),
+    maximumSpongeWidth: Math.floor(
+      Math.min(grid.width, grid.height, volume?.depth ?? Infinity) / 2
+    ),
     maximumElapsedSteps,
     propagationLimitsRun: wavelengthStepLimit === maximumElapsedSteps,
     cursorLimitsRun: GPU_ACOUSTIC_WAVE_MAXIMUM_ELAPSED_STEPS === maximumElapsedSteps
@@ -334,8 +340,7 @@ function getAcousticWaveMetrics(
         hostSpeedTimeStep / columnSpacing,
         hostSpeedTimeStep / rowSpacing,
         hostSpeedTimeStep / layerSpacing
-      ) <= 1 &&
-        Math.hypot(packedColumnCourant, packedRowCourant, packedLayerCourant) <= 1,
+      ) <= 1 && Math.hypot(packedColumnCourant, packedRowCourant, packedLayerCourant) <= 1,
       'timeStep, maximumSoundSpeed, grid.affine and volume.layerSpacing must satisfy the 3D CFL limit c · dt · hypot(1/columnSpacing, 1/rowSpacing, 1/layerSpacing) <= 1'
     );
     validateFiniteNumber(

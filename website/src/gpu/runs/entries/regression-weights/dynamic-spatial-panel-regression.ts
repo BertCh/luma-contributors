@@ -117,8 +117,7 @@ export default defineOperationRun({
         rerun,
         glyphs: [{shape: 'crosshair', at: [pointer.x, pointer.y]}],
         readout:
-          STATUS_LABELS[code ?? -1] ??
-          `Instrument ${entry.toFixed(2)} · ${rows ?? '…'} equations`
+          STATUS_LABELS[code ?? -1] ?? `Instrument ${entry.toFixed(2)} · ${rows ?? '…'} equations`
       };
     }
   },

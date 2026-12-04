@@ -26,7 +26,10 @@ import {
   type KrigingReferencePoint
 } from './dense-kriging-reference';
 
-function createOutput(fixture: ReturnType<typeof createPaddedQueryFixture>, queryCount: number): GPUGlobalKrigingOutput {
+function createOutput(
+  fixture: ReturnType<typeof createPaddedQueryFixture>,
+  queryCount: number
+): GPUGlobalKrigingOutput {
   const {output} = fixture;
   return {
     values: output('predictions', 'float32', queryCount + 1),
@@ -42,7 +45,10 @@ function createOutput(fixture: ReturnType<typeof createPaddedQueryFixture>, quer
   };
 }
 
-async function readOutput(fixture: ReturnType<typeof createPaddedQueryFixture>, output: GPUGlobalKrigingOutput) {
+async function readOutput(
+  fixture: ReturnType<typeof createPaddedQueryFixture>,
+  output: GPUGlobalKrigingOutput
+) {
   return {
     predictions: await fixture.read(output.values),
     validity: await fixture.read(output.validity),
@@ -68,15 +74,38 @@ it('matches a full float64 covariance solve on a sparse chain and noisy coincide
   // The far end of the chain at x=2.25 has no covariance with x=0 or the query at x=-1.5.
   // Its influence on that prediction must travel through the training equation at x=1.
   const positions: KrigingReferencePoint[] = [
-    [2.25, 0], [10, 0], [0, 0], [1, 0], [10, 0], [0, 0], [0.75, 0], [NaN, 0],
-    [25.5, 0], [27, 0]
+    [2.25, 0],
+    [10, 0],
+    [0, 0],
+    [1, 0],
+    [10, 0],
+    [0, 0],
+    [0.75, 0],
+    [NaN, 0],
+    [25.5, 0],
+    [27, 0]
   ];
   const observations: KrigingReferenceObservation[] = [
-    [11, 0.75], [5, 0.5], [7, 0.5], [3, 0], [1, 2], [999, 0], [999, -1], [999, 0],
-    [9, 0.125], [0, 0]
+    [11, 0.75],
+    [5, 0.5],
+    [7, 0.5],
+    [3, 0],
+    [1, 2],
+    [999, 0],
+    [999, -1],
+    [999, 0],
+    [9, 0.125],
+    [0, 0]
   ];
   const queries: KrigingReferencePoint[] = [
-    [-1.5, 0], [0, 0.5], [1, 0], [10, 0], [12, 0], [200, 0], [26.25, 0], [NaN, 0]
+    [-1.5, 0],
+    [0, 0.5],
+    [1, 0],
+    [10, 0],
+    [12, 0],
+    [200, 0],
+    [26.25, 0],
+    [NaN, 0]
   ];
   const mask = [1, 2, 1, 1, 1, 0, 1, 1, 1, 1];
   // With 26 declared sample rows the grid has four columns over [0, 105]. The correlated
@@ -92,14 +121,21 @@ it('matches a full float64 covariance solve on a sparse chain and noisy coincide
   try {
     const output = createOutput(fixture, queries.length);
     const tail = (await fixture.read(output.values))[queries.length];
-    graph.add(new GPUGlobalKriging({
-      positions: input('positions', 'float32x2', new Float32Array(positions.flat())),
-      observations: input('observations', 'float32x2', new Float32Array(observations.flat())),
-      mask: input('mask', 'uint32', new Uint32Array(mask)),
-      queries: input('queries', 'float32x2', new Float32Array(queries.flat())),
-      covariance, mean, samplePairCapacity: 8, queryPairCapacity: 12,
-      maximumIterations: 12, toleranceSquared: 1e-8, output
-    }));
+    graph.add(
+      new GPUGlobalKriging({
+        positions: input('positions', 'float32x2', new Float32Array(positions.flat())),
+        observations: input('observations', 'float32x2', new Float32Array(observations.flat())),
+        mask: input('mask', 'uint32', new Uint32Array(mask)),
+        queries: input('queries', 'float32x2', new Float32Array(queries.flat())),
+        covariance,
+        mean,
+        samplePairCapacity: 8,
+        queryPairCapacity: 12,
+        maximumIterations: 12,
+        toleranceSquared: 1e-8,
+        output
+      })
+    );
     compiled = graph.compile();
     const result = await fixture.submitTwice(compiled, () => readOutput(fixture, output));
     expect(result.status).toEqual([GPU_GLOBAL_KRIGING_STATUS.success, 1, 1, 0, 0]);
@@ -108,12 +144,24 @@ it('matches a full float64 covariance solve on a sparse chain and noisy coincide
     expect(result.residualSquared).toBeLessThanOrEqual(Math.fround(1e-8));
     expect(result.validity).toEqual([1, 1, 1, 1, 1, 1, 1, 0, 0xa5a5a5a5]);
     expect(result.predictions[queries.length]).toBe(tail);
-    const reference = predictDenseSphericalKriging({positions, observations, queries, mask, ...covariance, mean});
+    const reference = predictDenseSphericalKriging({
+      positions,
+      observations,
+      queries,
+      mask,
+      ...covariance,
+      mean
+    });
     const localOnly = predictDenseSphericalKriging({
-      positions: [[0, 0]], observations: [[7, 0.5]], queries: [queries[0]], ...covariance, mean
+      positions: [[0, 0]],
+      observations: [[7, 0.5]],
+      queries: [queries[0]],
+      ...covariance,
+      mean
     });
     expect(Math.abs(reference[0] - localOnly[0])).toBeGreaterThan(0.005);
-    for (const [row, expected] of reference.entries()) expectPrediction(result.predictions[row], expected);
+    for (const [row, expected] of reference.entries())
+      expectPrediction(result.predictions[row], expected);
     expect(result.predictions[4]).toBe(mean);
     expect(result.predictions[5]).toBe(mean);
   } finally {
@@ -175,8 +223,12 @@ it.each([
       observations: input('observations', 'float32x2', new Float32Array([7, 0.5, 3, 0])),
       queries: input('queries', 'float32x2', new Float32Array([0, 0, 0, -1])),
       covariance: {model: 'spherical', sill: 2, nugget: 0.5, range: 2},
-      mean: 3, samplePairCapacity: 2, queryPairCapacity: 4,
-      maximumIterations: testCase.maximumIterations, toleranceSquared: testCase.toleranceSquared, output
+      mean: 3,
+      samplePairCapacity: 2,
+      queryPairCapacity: 4,
+      maximumIterations: testCase.maximumIterations,
+      toleranceSquared: testCase.toleranceSquared,
+      output
     });
     if (testCase.forceRecursiveConvergence) {
       // Force a recursive residual of zero after the real PCG step. Leave the actual Aα,
@@ -193,9 +245,11 @@ it.each([
         bindings: [{name: 'diagnostics', view: diagnostics, type: 'u32', access: 'read_write'}],
         body: 'diagnostics[diagnosticsOffset] = 0u;'
       });
-      graph.add(nodes.flatMap(node =>
-        node.id === `${contributor.id}-classify` ? [recursiveOverride, node] : [node]
-      ));
+      graph.add(
+        nodes.flatMap(node =>
+          node.id === `${contributor.id}-classify` ? [recursiveOverride, node] : [node]
+        )
+      );
     } else {
       graph.add(contributor);
     }
@@ -221,21 +275,44 @@ it('refreshes range, means, statuses and outputs across overflow, invalid data a
   requireTestDevice(device);
   const fixture = createPaddedQueryFixture(device);
   const {graph, input} = fixture;
-  const positions = [[0, 0], [1, 0], [2, 0]] as const;
-  const observations = [[6, 0.25], [3, 0], [-2, 0.5]] as const;
+  const positions = [
+    [0, 0],
+    [1, 0],
+    [2, 0]
+  ] as const;
+  const observations = [
+    [6, 0.25],
+    [3, 0],
+    [-2, 0.5]
+  ] as const;
   const queries = [[-1.5, 0]] as const;
   const output = createOutput(fixture, queries.length);
-  const parameters = new GPUParameterBuffer(device, {id: 'kriging-model', format: 'float32', length: GPU_GLOBAL_KRIGING_PARAMETER_LENGTH});
-  const mask = new GPUParameterBuffer(device, {id: 'kriging-mask', format: 'uint32', length: positions.length});
+  const parameters = new GPUParameterBuffer(device, {
+    id: 'kriging-model',
+    format: 'float32',
+    length: GPU_GLOBAL_KRIGING_PARAMETER_LENGTH
+  });
+  const mask = new GPUParameterBuffer(device, {
+    id: 'kriging-mask',
+    format: 'uint32',
+    length: positions.length
+  });
   let compiled: ReturnType<typeof graph.compile> | undefined;
   try {
-    graph.add(new GPUGlobalKriging({
-      positions: input('positions', 'float32x2', new Float32Array(positions.flat())),
-      observations: input('observations', 'float32x2', new Float32Array(observations.flat())),
-      queries: input('queries', 'float32x2', new Float32Array(queries.flat())),
-      parameters: parameters.importToGraph(graph), mask: mask.importToGraph(graph),
-      samplePairCapacity: 4, queryPairCapacity: 1, maximumIterations: 8, toleranceSquared: 1e-8, output
-    }));
+    graph.add(
+      new GPUGlobalKriging({
+        positions: input('positions', 'float32x2', new Float32Array(positions.flat())),
+        observations: input('observations', 'float32x2', new Float32Array(observations.flat())),
+        queries: input('queries', 'float32x2', new Float32Array(queries.flat())),
+        parameters: parameters.importToGraph(graph),
+        mask: mask.importToGraph(graph),
+        samplePairCapacity: 4,
+        queryPairCapacity: 1,
+        maximumIterations: 8,
+        toleranceSquared: 1e-8,
+        output
+      })
+    );
     compiled = graph.compile();
     const frames = [
       // Four training edges and one query edge fit exactly.
@@ -259,10 +336,23 @@ it('refreshes range, means, statuses and outputs across overflow, invalid data a
       submitGraph(device, compiled, undefined);
       const result = await readOutput(fixture, output);
       const success = Number(code === GPU_GLOBAL_KRIGING_STATUS.success);
-      expect(result.status).toEqual([code, success, success, 0, Number(code === GPU_GLOBAL_KRIGING_STATUS.candidateOverflow)]);
+      expect(result.status).toEqual([
+        code,
+        success,
+        success,
+        0,
+        Number(code === GPU_GLOBAL_KRIGING_STATUS.candidateOverflow)
+      ]);
       expect(result.validity[0]).toBe(success);
       if (success) {
-        const [expected] = predictDenseSphericalKriging({positions, observations, queries, mask: selected, ...covariance, mean});
+        const [expected] = predictDenseSphericalKriging({
+          positions,
+          observations,
+          queries,
+          mask: selected,
+          ...covariance,
+          mean
+        });
         expectPrediction(result.predictions[0], expected);
         expect(Number.isFinite(result.residualSquared)).toBe(true);
         expect(result.residualSquared).toBeLessThanOrEqual(Math.fround(1e-8));
@@ -284,7 +374,11 @@ it.each([
   {observed: 2 ** -25, mean: 1, code: GPU_GLOBAL_KRIGING_STATUS.centeringPrecisionLoss},
   {observed: 3, mean: 2 ** 25, code: GPU_GLOBAL_KRIGING_STATUS.centeringPrecisionLoss},
   {observed: 1, mean: 2, code: GPU_GLOBAL_KRIGING_STATUS.success}
-])('checks exact noiseless prediction $observed with known mean $mean', async ({observed, mean, code}) => {
+])('checks exact noiseless prediction $observed with known mean $mean', async ({
+  observed,
+  mean,
+  code
+}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = createPaddedQueryFixture(device);
@@ -293,17 +387,28 @@ it.each([
   try {
     const output = createOutput(fixture, 1);
     const [exact] = predictDenseSphericalKriging({
-      positions: [[0, 0]], observations: [[observed, 0]], queries: [[0, 0]],
-      sill: 1, range: 2, nugget: 0, mean
+      positions: [[0, 0]],
+      observations: [[observed, 0]],
+      queries: [[0, 0]],
+      sill: 1,
+      range: 2,
+      nugget: 0,
+      mean
     });
     expect(exact).toBe(observed);
-    graph.add(new GPUGlobalKriging({
-      positions: input('positions', 'float32x2', new Float32Array([0, 0])),
-      observations: input('observations', 'float32x2', new Float32Array([observed, 0])),
-      queries: input('queries', 'float32x2', new Float32Array([0, 0])),
-      covariance: {model: 'spherical', sill: 1, range: 2}, mean,
-      samplePairCapacity: 1, queryPairCapacity: 1, maximumIterations: 2, output
-    }));
+    graph.add(
+      new GPUGlobalKriging({
+        positions: input('positions', 'float32x2', new Float32Array([0, 0])),
+        observations: input('observations', 'float32x2', new Float32Array([observed, 0])),
+        queries: input('queries', 'float32x2', new Float32Array([0, 0])),
+        covariance: {model: 'spherical', sill: 1, range: 2},
+        mean,
+        samplePairCapacity: 1,
+        queryPairCapacity: 1,
+        maximumIterations: 2,
+        output
+      })
+    );
     compiled = graph.compile();
     const result = await fixture.submitTwice(compiled, () => readOutput(fixture, output));
     const success = Number(code === GPU_GLOBAL_KRIGING_STATUS.success);
@@ -326,7 +431,10 @@ it.each([
   {observationError: 0, code: GPU_GLOBAL_KRIGING_STATUS.breakdown},
   {observationError: 2 ** -25, code: GPU_GLOBAL_KRIGING_STATUS.observationErrorPrecisionLoss},
   {observationError: 1, code: GPU_GLOBAL_KRIGING_STATUS.success}
-])('distinguishes coincident observations with independent error variance $observationError', async ({observationError, code}) => {
+])('distinguishes coincident observations with independent error variance $observationError', async ({
+  observationError,
+  code
+}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = createPaddedQueryFixture(device);
@@ -338,19 +446,38 @@ it.each([
     // at the coincident site applies equal covariances to the two opposite coefficients.
     if (observationError > 0) {
       const [expected] = predictDenseSphericalKriging({
-        positions: [[0, 0], [0, 0]],
-        observations: [[1, observationError], [-1, observationError]],
-        queries: [[0, 0]], sill: 1, range: 2, nugget: 0, mean: 0
+        positions: [
+          [0, 0],
+          [0, 0]
+        ],
+        observations: [
+          [1, observationError],
+          [-1, observationError]
+        ],
+        queries: [[0, 0]],
+        sill: 1,
+        range: 2,
+        nugget: 0,
+        mean: 0
       });
       expectPrediction(expected, 0, 1e-6);
     }
-    graph.add(new GPUGlobalKriging({
-      positions: input('positions', 'float32x2', new Float32Array([0, 0, 0, 0])),
-      observations: input('observations', 'float32x2', new Float32Array([1, observationError, -1, observationError])),
-      queries: input('queries', 'float32x2', new Float32Array([0, 0])),
-      covariance: {model: 'spherical', sill: 1, range: 2},
-      samplePairCapacity: 2, queryPairCapacity: 2, maximumIterations: 2, output
-    }));
+    graph.add(
+      new GPUGlobalKriging({
+        positions: input('positions', 'float32x2', new Float32Array([0, 0, 0, 0])),
+        observations: input(
+          'observations',
+          'float32x2',
+          new Float32Array([1, observationError, -1, observationError])
+        ),
+        queries: input('queries', 'float32x2', new Float32Array([0, 0])),
+        covariance: {model: 'spherical', sill: 1, range: 2},
+        samplePairCapacity: 2,
+        queryPairCapacity: 2,
+        maximumIterations: 2,
+        output
+      })
+    );
     compiled = graph.compile();
     const result = await fixture.submitTwice(compiled, () => readOutput(fixture, output));
     const success = Number(code === GPU_GLOBAL_KRIGING_STATUS.success);

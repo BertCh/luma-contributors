@@ -91,9 +91,21 @@ export function makeTranslatedMaskScene() {
   // Centers -2, 0, 2, 4, 6. Crop the first; retain the last but mark one of its classes NaN.
   // Columns 1 and 3 interpolate equal winners from different pairs of centers.
   const predictions = new Float32Array([
-    NaN, 1000, 1004, 1000, 1000,
-    1000, 1004, 1000, 1000, NaN,
-    1000, 1000, 1000, 1004, 1004
+    NaN,
+    1000,
+    1004,
+    1000,
+    1000,
+    1000,
+    1004,
+    1000,
+    1000,
+    NaN,
+    1000,
+    1000,
+    1000,
+    1004,
+    1004
   ]);
   const inputValidity = new Uint32Array(8 * 4);
   inputValidity.set([1, 5, 1, 1, 1, 1, 1]);

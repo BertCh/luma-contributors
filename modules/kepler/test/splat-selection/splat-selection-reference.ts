@@ -14,7 +14,11 @@ type Gaussian = {
   mask: number;
 };
 
-function gaussian(position: Position, sourceId: number, overrides: Partial<Gaussian> = {}): Gaussian {
+function gaussian(
+  position: Position,
+  sourceId: number,
+  overrides: Partial<Gaussian> = {}
+): Gaussian {
   return {
     position,
     scales: [1, 2, 3],

@@ -392,7 +392,7 @@ export const SPATIAL_ANALYSIS_OPERATOR_SUMMARIES: Readonly<Record<string, string
   GPUTrackSimilaritySearch:
     'Batched planar threshold search composing the existing tiled dynamic programs.',
   GPUTrajectoryClosestApproach:
-    'Encounters between trajectories in float32, the MobilityDB `tdwithin` / `nearestApproachDistance` question on the raw samples: tracks move linearly between their samples, and two tracks are an encounter while their positions at the same instant are at most `distance` apart.',
+    'Finds continuous-time encounters between linearly moving planar tracks with float32 or signed Int64 timestamps, using exact Int64 duration comparisons against the stored float32 gap limit.',
   GPUTrajectoryEncounters:
     'Finds pairs of tracks that come within a distance of each other in the same time bucket, the MobilityDB `tdwithin` question for resampled trajectories.',
   GPUTrajectoryKalman:

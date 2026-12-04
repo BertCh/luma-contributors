@@ -309,7 +309,10 @@ export async function executeResidentGroupBy(props: {
       compiled = groupBy.compiled;
       const ownedBytes = passBuffers.reduce((bytes, buffer) => bytes + buffer.byteLength, 0);
       const baseBytes = compiled.stats.physicalTransientResourceBytes + ownedBytes;
-      if (baseBytes > estimate.totalByteLength || groupBy.dataFrameByteLength > maximumDataFrameBytes)
+      if (
+        baseBytes > estimate.totalByteLength ||
+        groupBy.dataFrameByteLength > maximumDataFrameBytes
+      )
         throw new Error('Group By exceeds admitted GPU working memory');
       const plannedBytes = baseBytes + groupBy.dataFrameByteLength;
       if (!multiPass) gpuReservation.resize(plannedBytes);

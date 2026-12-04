@@ -208,15 +208,18 @@ test.each([
         byteOffset: 4
       })
     });
-    addPass({graph}, {
-      id: 'copy-signed-rows',
-      invocationCount: rowCount,
-      bindings: [
-        {name: 'source', buffer: source, access: 'read'},
-        {name: 'destination', buffer: destination, access: 'read_write'}
-      ],
-      body: 'destination[destinationOffset + index] = f32(source[sourceOffset + index]);'
-    });
+    addPass(
+      {graph},
+      {
+        id: 'copy-signed-rows',
+        invocationCount: rowCount,
+        bindings: [
+          {name: 'source', buffer: source, access: 'read'},
+          {name: 'destination', buffer: destination, access: 'read_write'}
+        ],
+        body: 'destination[destinationOffset + index] = f32(source[sourceOffset + index]);'
+      }
+    );
     fixture.run();
     const rows = await fixture.readFloat32(output, bufferLength);
     // Copy through the last lane of workgroup 0 and the first lane of workgroup 1.

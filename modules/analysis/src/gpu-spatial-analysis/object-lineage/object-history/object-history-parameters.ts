@@ -2,7 +2,41 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  validateFiniteNumber,
+  validateRequirement
+} from '../../../analysis-core/kernels/gpu-contributor-utils';
+
 export const OBJECT_LINEAGE_CHANGE_ID = 'GPUObjectLineageChange';
+
+// One float32 word per combined-change threshold.
+export const CHANGE_EPOCH_PARAMETER_LENGTH = 2;
+
+export type GPUObjectLineageChangeSettings = {
+  /** First eligible epoch at or above this combined-change probability. */
+  onsetThreshold: number;
+  /** First later eligible epoch at or below this combined-change probability. */
+  reversalThreshold: number;
+};
+
+/**
+ * Packs [onsetThreshold, reversalThreshold] for a float32 GPUParameterBuffer.
+ * The encoded values must satisfy 0 <= reversalThreshold < onsetThreshold <= 1.
+ */
+export function getGPUObjectLineageChangeParameterValues(
+  settings: GPUObjectLineageChangeSettings
+): Float32Array {
+  const {onsetThreshold, reversalThreshold} = settings;
+  validateFiniteNumber(OBJECT_LINEAGE_CHANGE_ID, 'onsetThreshold', onsetThreshold, 0, 1);
+  validateFiniteNumber(OBJECT_LINEAGE_CHANGE_ID, 'reversalThreshold', reversalThreshold, 0, 1);
+  const values = Float32Array.of(onsetThreshold, reversalThreshold);
+  validateRequirement(
+    OBJECT_LINEAGE_CHANGE_ID,
+    values[1] < values[0],
+    'reversalThreshold must be less than onsetThreshold after float32 rounding'
+  );
+  return values;
+}
 
 /** Per-slot observation state, independent of whether the posterior is defined. */
 export const GPU_OBJECT_LINEAGE_OBSERVATION = Object.freeze({

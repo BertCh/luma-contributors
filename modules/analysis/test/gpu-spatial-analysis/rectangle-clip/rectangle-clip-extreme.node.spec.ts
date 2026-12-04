@@ -11,7 +11,11 @@ import {
   EXTREME_POLYGON_FIXTURES,
   reverseClipCoordinates
 } from './rectangle-clip-extreme-fixtures';
-import {clipLineRational, clipRingRational, getFloat32Words} from './rectangle-clip-rational-reference';
+import {
+  clipLineRational,
+  clipRingRational,
+  getFloat32Words
+} from './rectangle-clip-rational-reference';
 
 it.each(EXTREME_LINE_FIXTURES)('agrees with the hand-derived line result for $name', fixture => {
   expect(clipLineRational(fixture.positions, fixture.bounds)).toEqual(
@@ -23,7 +27,9 @@ it.each(EXTREME_LINE_FIXTURES)('agrees with the hand-derived line result for $na
 });
 
 it.each(EXTREME_POLYGON_FIXTURES)('agrees with the hand-derived ring result for $name', fixture => {
-  expect(clipRingRational(fixture.positions, fixture.bounds)).toEqual(getFloat32Words(fixture.forward));
+  expect(clipRingRational(fixture.positions, fixture.bounds)).toEqual(
+    getFloat32Words(fixture.forward)
+  );
   expect(clipRingRational(reverseClipCoordinates(fixture.positions), fixture.bounds)).toEqual(
     getFloat32Words(fixture.reverse)
   );

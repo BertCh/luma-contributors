@@ -268,7 +268,10 @@ describe('GPUFacilityScenarioEvaluation construction', () => {
     expect(publishSource).toContain('demandComplete[demandCompleteOffset] == 1u');
 
     const supplied = createProps('costs');
-    const scenario = {...supplied.costsSource, demandComplete: supplied.demandSource.demandComplete};
+    const scenario = {
+      ...supplied.costsSource,
+      demandComplete: supplied.demandSource.demandComplete
+    };
     const suppliedChoice = new GPUFacilityScenarioEvaluation({...supplied.props, scenario});
     const suppliedNodes = suppliedChoice.getCommandNodes(supplied.graph);
     expect(suppliedNodes).toHaveLength(suppliedChoice.estimatedCommandNodeCount);
@@ -323,7 +326,8 @@ describe('GPUFacilityScenarioEvaluation construction', () => {
     const {graph, props, costsSource} = createProps('costs');
     const invalid = {...props, scenario: {...costsSource, allowInfeasibleCosts: 1}};
     expect(
-      () => new GPUFacilityScenarioEvaluation(invalid as unknown as GPUFacilityScenarioEvaluationProps)
+      () =>
+        new GPUFacilityScenarioEvaluation(invalid as unknown as GPUFacilityScenarioEvaluationProps)
     ).toThrow(`${CONTRIBUTOR_ID} scenario.allowInfeasibleCosts must be a boolean`);
 
     const scenario = {...costsSource, allowInfeasibleCosts: true};
@@ -364,7 +368,11 @@ describe('Facility scenario exhaustive reference', () => {
     );
     // The common fourth demand contributes twice its weight. A site omitted by the decision
     // contributes its own weight at unit distance, while the two included sites cost zero.
-    expect(result.costs).toEqual([[2, 12, 24, 20], [8, 8, 21, 17], [9, 11, 20, 16]]);
+    expect(result.costs).toEqual([
+      [2, 12, 24, 20],
+      [8, 8, 21, 17],
+      [9, 11, 20, 16]
+    ]);
     expect(result.scenarioMinimum).toEqual([2, 8, 20, 16]);
     expect(result.maximumRegret).toEqual([4, 6, 7]);
     expect(result.expectedCost).toEqual([14.5, 13.5, 14]);
@@ -396,13 +404,22 @@ describe('Facility scenario exhaustive reference', () => {
   it('counts malformed cells independently of infeasibility and input loss', () => {
     const result = evaluateFacilityScenarioReference(
       [[0], [1]],
-      [[Infinity, 2], [4, NaN]],
-      [[0, 1], [1, 2]],
+      [
+        [Infinity, 2],
+        [4, NaN]
+      ],
+      [
+        [0, 1],
+        [1, 2]
+      ],
       [28, 77],
       0.5,
       [0]
     );
-    expect(result.costs).toEqual([[2, Infinity], [NaN, NaN]]);
+    expect(result.costs).toEqual([
+      [2, Infinity],
+      [NaN, NaN]
+    ]);
     expect(result.invalidCount).toBe(2);
     expect(result.inputIncomplete).toBe(1);
     expect(result.complete).toBe(0);

@@ -84,6 +84,101 @@ the current submission.
   the raster has along each axis. Check alignment before extracting bands for a joint calculation.
   [Raster alignment](./gpu-raster/README.md#check-alignment-before-extracting-bands)
 
+## Connect producer and consumer views
+
+### `GPUIndexedMesh`
+
+From `@luma-contributors/analysis/analysis-core`, `new GPUIndexedMesh(id, port)` validates the
+layout of a caller-owned indexed triangle mesh. Its `descriptor` has `kind: 'mesh'` and describes
+packed `float32x3` positions and packed `uint32x3` triangles. Each live triangle contains three
+zero-based indices into the live position prefix. `normals` is an optional packed `float32x3`
+view with the position capacity and axis order. Optional `vertexSourceRows` and
+`triangleSourceRows` are packed `uint32` views with the corresponding vertex or triangle
+capacity. Source rows belong to the producer's source domain, with `0xffffffff` for an unknown
+row. The port takes one packed view per field, and each capacity fits in `uint32`.
+
+Supply six one-row `uint32` status views. `vertexCount` and `count` delimit the readable vertex
+and triangle prefixes. `requiredVertexCount` and `requiredCount` give the sizes needed before
+capacity limits. `overflow` reports dropped rows, and `complete` carries the producer's
+certificate at its documented scope. Check any geometry assumptions of the downstream
+algorithm, including winding, watertightness and numerical limits, separately. The caller owns
+the views and buffers and controls submission and readback.
+
+Supply `iterationCount`, `converged` and `iterationLimitReached` together when the producer
+reports smoothing status. They give the sweeps executed, whether smoothing converged and whether
+the budget was exhausted with provisional positions. Label surface nets supplies all three
+words, with zeroes when smoothing is disabled. Its `complete` word certifies extraction
+coverage.
+
+Import these mesh mappings from `@luma-contributors/analysis/gpu-spatial-analysis`.
+Each producer mapping takes `(id, output, frame)` and borrows the existing views.
+
+| Producer mapping | Stored frame and companions |
+| --- | --- |
+| `getGPUVolumeIsosurfaceMesh` | XYZ after applying lattice origin and spacing, with gradient normals and extraction cube rows in `triangleSourceRows`. The face-decider and MC33 routes share the layout. |
+| `getGPULabelSurfaceNetsMesh` | Local unit sample-index XYZ, with owning cell rows in `triangleSourceRows` and smoothing status. Interface label pairs stay on the producer output. |
+| `getGPUTerrainAdaptiveMesh` | Affine XY and elevation Z, with `vertices` mapped to `positions` and DEM sample rows in `vertexSourceRows`. Terrain validity, approximation and hierarchy iteration diagnostics stay on the producer output. |
+
+Declare the frame of the stored positions, in storage axis order. `frame.origin` describes the
+world location of stored zero. Isosurface positions already include the lattice origin, and
+terrain positions already include the raster affine translation.
+
+`mesh.getLiveViews(graph, statusValues)` borrows exact-length geometry and companion views for
+one submission. It preserves their buffer handles and byte offsets, and returns the status
+snapshot, including any loss evidence. All supplied view handles must belong to `graph`. For a
+separate consumer graph, import the same caller-owned GPU buffers there and construct the mesh
+port with that graph's handles.
+
+Read fresh status words after every producer submission, including empty meshes and unchanged
+counts. Pass that snapshot to the consumer mapping before encoding. Reuse a compiled consumer
+when the mapping accepts the new snapshot and the live lengths match. Rebuild for changed
+accepted lengths and skip encoding on refusal. Keep the snapshot and its geometry coherent
+through consumer submission by scheduling subsequent producer writes after the consumer on the
+queue.
+
+`getGPUIndexedMeshDifferentialInputs(graph, mesh, statusValues, expectedFrame, options?)`
+returns `positions`, `triangles` and `spatialContext` for
+[`GPUMeshDifferentialOperators`](./gpu-spatial-analysis/operators-geometry.md#gpumeshdifferentialoperators).
+It requires 3–65,535 live vertices and 1–131,072 live triangles. Size consumer arrays from the
+returned lengths.
+
+`getGPUIndexedMeshVoxelizationInputs(graph, mesh, statusValues, expectedFrame, options)` returns
+`input` and `spatialContext` for
+[`GPUVolumeVoxelization`](./gpu-raster/operations-analysis.md#gpuvolumevoxelization).
+Supply `mode` (`surface` or `solid`) and `candidateCapacity` in `options`. The live triangle
+view becomes `input.indices`. A complete empty mesh clears occupancy and density when the
+voxelizer runs. The voxel grid must use the same stored coordinates and scale as the mesh.
+Both handoffs require `complete = 1` and `overflow = 0`. Set
+`allowBudgetLimitedSmoothing: true` in the handoff options to accept an exhausted smoothing
+budget. Each consumer's geometry, storage and work limits still apply.
+
+Both mappings check frame compatibility and require planar Cartesian coordinates with one
+linear scale across the three axes. Differential assembly requires the `native` metric, and
+voxelization accepts `native` or `none`. A local mesh can declare all three units as `native`
+or `sample-index`. WKT and PROJJSON can supply linear factors for native axes. Declared stored
+axis and WKT component units must agree with the frame labels and spatial context. Engineering
+CRSs and compound CRSs with a two-dimensional Cartesian horizontal component and a vertical
+component can supply a shared scale. Projected base-CRS and conversion units describe the CRS
+definition. The adapters refuse geographic storage axes, angular storage units and incompatible
+linear scales. An authority-only CRS requires a recognized linear scale for that authority or a
+positive linear `spatialContext.frame.unit.metersPerUnit`.
+
+The packed live position and triangle views also match the layout of
+[`GPUMeshSignedDistanceField`](./gpu-spatial-analysis/operators-geometry.md#gpumeshsigneddistancefield).
+Check its frame and sign assumptions before using the views. Published luma.gl `GPUMeshNormals`
+takes a flat packed scalar `uint32` triangle list, and `GPUMeshSmoothing` takes CSR adjacency.
+Those inputs require their own adaptation.
+
+### `GPURepresentationHandoff`
+
+Import `GPURepresentationHandoff` from `@luma-contributors/analysis/analysis-core`. Construct
+`new GPURepresentationHandoff(id, descriptor, views, expectedFrame, scope?)` before connecting
+producer views to a consumer. Every descriptor field must have one bound view, and every view key
+must name a descriptor field. The constructor performs frame and layout validation and exposes a
+frozen shallow copy of the view map as `handoff.views`. The views retain their identity and the
+caller owns their buffers. Pass the validated views to the consumer and keep their buffers alive
+through graph execution.
+
 ## Reuse a compiled graph
 
 Per-frame inputs include new contents in the same bound views, such as coordinates or a parameter

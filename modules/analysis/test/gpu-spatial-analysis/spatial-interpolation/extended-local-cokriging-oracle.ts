@@ -41,24 +41,42 @@ export function solveCokrigingOnCPU(input: CokrigingOracleInput) {
     structures.reduce((sum, structure) => {
       const distance = Math.hypot(left[0] - right[0], left[1] - right[1]);
       const scaled = distance / structure.range;
-      const correlation = structure.model === 'exponential'
-        ? Math.exp(-3 * scaled)
-        : scaled >= 1 ? 0 : 1 - 1.5 * scaled + 0.5 * scaled ** 3;
-      return sum + structure.matrix[leftVariable * variableCount + rightVariable] *
-        (correlation * structure.sill + (distance === 0 ? structure.nugget : 0));
+      const correlation =
+        structure.model === 'exponential'
+          ? Math.exp(-3 * scaled)
+          : scaled >= 1
+            ? 0
+            : 1 - 1.5 * scaled + 0.5 * scaled ** 3;
+      return (
+        sum +
+        structure.matrix[leftVariable * variableCount + rightVariable] *
+          (correlation * structure.sill + (distance === 0 ? structure.nugget : 0))
+      );
     }, 0);
   const weightSum = supports.reduce((sum, support) => sum + support.weight, 0);
-  const cross = observations.map(observation =>
-    supports.reduce((sum, support) =>
-      sum + support.weight * covariance(observation.position, support.position, observation.variable, targetVariable), 0
-    ) / weightSum
+  const cross = observations.map(
+    observation =>
+      supports.reduce(
+        (sum, support) =>
+          sum +
+          support.weight *
+            covariance(
+              observation.position,
+              support.position,
+              observation.variable,
+              targetVariable
+            ),
+        0
+      ) / weightSum
   );
   const constraint = variables.map(variable => Number(variable === targetVariable));
   const rightSide = [...cross, ...constraint];
   const system = [
     ...observations.map((left, row) => [
-      ...observations.map((right, column) =>
-        covariance(left.position, right.position, left.variable, right.variable) + (row === column ? left.error : 0)
+      ...observations.map(
+        (right, column) =>
+          covariance(left.position, right.position, left.variable, right.variable) +
+          (row === column ? left.error : 0)
       ),
       ...variables.map(variable => Number(variable === left.variable)),
       rightSide[row]
@@ -88,16 +106,31 @@ export function solveCokrigingOnCPU(input: CokrigingOracleInput) {
   }
   const solution = system.map(row => row[size]);
   const weights = solution.slice(0, observations.length);
-  const mean = (variable: number) => input.ordinary ? 0 : (input.means?.[variable] ?? 0);
+  const mean = (variable: number) => (input.ordinary ? 0 : (input.means?.[variable] ?? 0));
   const prediction = weights.reduce(
-    (sum, weight, row) => sum + weight * (observations[row].value - mean(observations[row].variable)),
+    (sum, weight, row) =>
+      sum + weight * (observations[row].value - mean(observations[row].variable)),
     mean(targetVariable)
   );
-  const prior = supports.reduce((sum, left) => sum + supports.reduce(
-    (subtotal, right) => subtotal + left.weight * right.weight *
-      covariance(left.position, right.position, targetVariable, targetVariable), 0
-  ), 0) / weightSum ** 2;
-  const variance = solution.reduce((remaining, value, index) => remaining - value * rightSide[index], prior);
+  const prior =
+    supports.reduce(
+      (sum, left) =>
+        sum +
+        supports.reduce(
+          (subtotal, right) =>
+            subtotal +
+            left.weight *
+              right.weight *
+              covariance(left.position, right.position, targetVariable, targetVariable),
+          0
+        ),
+      0
+    ) /
+    weightSum ** 2;
+  const variance = solution.reduce(
+    (remaining, value, index) => remaining - value * rightSide[index],
+    prior
+  );
   return {status: 0, prediction, variance: Math.max(0, variance), weights};
 }
 
@@ -120,7 +153,12 @@ export function getCokrigingFixture(variableCount = 8, structureCount = 8) {
   const means = Array.from({length: variableCount}, (_, variable) => variable / 2);
   const structures = Array.from({length: structureCount}, (_, structure) => {
     const coupling = -(structure + 1) / 8;
-    const covariance = {model: 'spherical' as const, range: 2 + structure / 2, sill: (structure + 1) / 8, nugget: (structure % 2) / 8};
+    const covariance = {
+      model: 'spherical' as const,
+      range: 2 + structure / 2,
+      sill: (structure + 1) / 8,
+      nugget: (structure % 2) / 8
+    };
     const matrix = Array.from({length: variableCount ** 2}, (_, index) => {
       const left = Math.floor(index / variableCount);
       const right = index % variableCount;
@@ -130,7 +168,9 @@ export function getCokrigingFixture(variableCount = 8, structureCount = 8) {
         : 0;
     });
     const loadings = Array.from({length: variableCount ** 2}, (_, index) =>
-      index === targetVariable * variableCount ? coupling : Number(index % (variableCount + 1) === 0)
+      index === targetVariable * variableCount
+        ? coupling
+        : Number(index % (variableCount + 1) === 0)
     );
     return {...covariance, covariance, matrix, loadings};
   });
@@ -153,7 +193,10 @@ export function getLegacyCokrigingFixture() {
   ];
   const structures = matrices.map((matrix, structure) => {
     const covariance = {
-      model: 'spherical' as const, range: structure + 1, sill: 0, nugget: structure === 0 ? 2 : 1
+      model: 'spherical' as const,
+      range: structure + 1,
+      sill: 0,
+      nugget: structure === 0 ? 2 : 1
     };
     const loadings = Array.from({length: 16}, (_, index) =>
       structure === 3 ? Number(index === 0) - Number(index === 12) : Number(index === 5 * structure)
@@ -161,12 +204,35 @@ export function getLegacyCokrigingFixture() {
     return {...covariance, covariance, loadings, matrix};
   });
   const legacyParameters = Float32Array.of(
-    2, 0, 0, 0,
-    0, 2, 0, 1, 0, 1, 0, 2, 0, 1, 0, 3, 0, 1, 0, 4,
+    2,
+    0,
+    0,
+    0,
+    0,
+    2,
+    0,
+    1,
+    0,
+    1,
+    0,
+    2,
+    0,
+    1,
+    0,
+    3,
+    0,
+    1,
+    0,
+    4,
     ...matrices.flat()
   );
   return {
-    variableCount, targetVariable, observations, supports, structures, legacyParameters,
+    variableCount,
+    targetVariable,
+    observations,
+    supports,
+    structures,
+    legacyParameters,
     means: [0, 0, 0, 2],
     // C = 1 and K = 2. The unrelated first structure sets scale 2, making the solve diagonal 1.
     // w = 1/2, prediction = 2 + w * (6 - 2), variance = 1 - w.
@@ -182,7 +248,10 @@ export function getIllConditionedCokrigingFixture() {
 }
 
 /** Correlated smooth component in slot eight and seven equal nugget shapes. */
-export function getCokrigingFitFixture(variableCount = 8, smoothModel: 'spherical' | 'exponential' = 'spherical') {
+export function getCokrigingFitFixture(
+  variableCount = 8,
+  smoothModel: 'spherical' | 'exponential' = 'spherical'
+) {
   const fixture = getCokrigingFixture(variableCount);
   const {targetVariable} = fixture;
   const nugget = fixture.structures.map((_, structure) => ({
@@ -190,9 +259,8 @@ export function getCokrigingFitFixture(variableCount = 8, smoothModel: 'spherica
     sill: 0,
     nugget: 1,
     range: 1,
-    matrix: Array.from(
-      {length: variableCount ** 2},
-      (_, index) => structure === 0 && index % (variableCount + 1) === 0 ? 0.5 : 0
+    matrix: Array.from({length: variableCount ** 2}, (_, index) =>
+      structure === 0 && index % (variableCount + 1) === 0 ? 0.5 : 0
     )
   }));
   const smooth = {
@@ -203,7 +271,9 @@ export function getCokrigingFitFixture(variableCount = 8, smoothModel: 'spherica
     matrix: Array.from({length: variableCount ** 2}, (_, index) => {
       if (index % (variableCount + 1) === 0) return 1;
       return index === targetVariable || index === targetVariable * variableCount
-        ? (smoothModel === 'spherical' ? -0.375 : 0.5)
+        ? smoothModel === 'spherical'
+          ? -0.375
+          : 0.5
         : 0;
     })
   };
@@ -211,9 +281,10 @@ export function getCokrigingFitFixture(variableCount = 8, smoothModel: 'spherica
   const distances = Float32Array.of(0.125, 2);
   const pairCounts = Uint32Array.of(4, 1);
   // At h = 0.125, h/range = 1/16 and the spherical semivariogram is 767/8192.
-  const shapes = smoothModel === 'spherical'
-    ? [767 / 8192, 1]
-    : Array.from(distances, distance => -Math.expm1(-3 * distance / smooth.range));
+  const shapes =
+    smoothModel === 'spherical'
+      ? [767 / 8192, 1]
+      : Array.from(distances, distance => -Math.expm1((-3 * distance) / smooth.range));
   const semivariances = Float32Array.from(
     shapes.flatMap(shape =>
       Array.from({length: variableCount}, (_, row) =>
@@ -233,11 +304,12 @@ export function orderCokrigingObservations(
   supports: readonly CokrigingSupport[]
 ): CokrigingObservation[] {
   const weightSum = supports.reduce((sum, support) => sum + support.weight, 0);
-  const center = [0, 1].map(axis => supports.reduce((sum, support) =>
-    sum + support.position[axis] * support.weight, 0) / weightSum);
-  const distance = (row: CokrigingObservation) => Math.hypot(
-    row.position[0] - center[0],
-    row.position[1] - center[1]
+  const center = [0, 1].map(
+    axis =>
+      supports.reduce((sum, support) => sum + support.position[axis] * support.weight, 0) /
+      weightSum
   );
+  const distance = (row: CokrigingObservation) =>
+    Math.hypot(row.position[0] - center[0], row.position[1] - center[1]);
   return [...observations].sort((left, right) => distance(left) - distance(right));
 }

@@ -208,9 +208,14 @@ export const entries: CatalogEntry[] = [
     params: [
       param('batchCount', 'number', 'Independent camera poses, 1 to 4096.', {required: true}),
       param('observationCount', 'number', 'Packed slots per pose, 1 to 64.', {required: true}),
-      param('cameraPositions', "GraphDataView<'float32x3'>", 'Camera-space points with positive depth.', {
-        required: true
-      }),
+      param(
+        'cameraPositions',
+        "GraphDataView<'float32x3'>",
+        'Camera-space points with positive depth.',
+        {
+          required: true
+        }
+      ),
       param('observations', "GraphDataView<'float32x2'>", 'Normalized pinhole image positions.', {
         required: true
       }),
@@ -219,13 +224,22 @@ export const entries: CatalogEntry[] = [
       param('parameters', F32, 'Four words from getGPUPoseLeastSquaresParameterValues.', {
         required: true
       }),
-      param('output', 'GPUPoseLeastSquaresOutput', 'Distinct writable step, diagnostics and flags views.', {
-        required: true
-      })
+      param(
+        'output',
+        'GPUPoseLeastSquaresOutput',
+        'Distinct writable step, diagnostics and flags views.',
+        {
+          required: true
+        }
+      )
     ],
     outputs: [
       output('step', F32, 'Rotation vector in radians and translation, or six zero words.'),
-      output('diagnostics', "GraphDataView<'float32x4'>", 'Current, trial and retained objectives, then next damping.'),
+      output(
+        'diagnostics',
+        "GraphDataView<'float32x4'>",
+        'Current, trial and retained objectives, then next damping.'
+      ),
       output('flags', U32, 'One bitset per pose for validity, rank, acceptance and failure.')
     ],
     example: [

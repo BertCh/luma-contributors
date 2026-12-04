@@ -381,9 +381,7 @@ export class GPURasterFractionalZonalDistribution implements GPUCommandNodeProdu
     validateGraphChunkBindingRanges(
       graph,
       id,
-      Object.fromEntries(
-        boundViews.map((view, index) => [`view.${index}`, view])
-      )
+      Object.fromEntries(boundViews.map((view, index) => [`view.${index}`, view]))
     );
     // Slot 6 of the coverage georeference is the affine determinant; read per frame when supplied.
     const cellArea = props.parameters
@@ -828,15 +826,20 @@ fn divideScaledMoment(moment: MomentScale, divisor: f32) -> f32 {
   let anchorCancellation = anchor != 0.0 && abs(mean) <= abs(anchor) * cancellationBound;
   if ((status & 3u) == 0u && isFiniteValue(weight) && weight > 0.0 && isFiniteValue(mean) &&
       (firstMomentUnderflow || anchorCancellation)) {
-    recoveredCenteredMean = firstMomentUnderflow && !anchorCancellation && anchor != 0.0;
-    let recovered = reduceExactFirstMoment(start, end, select(0.0, anchor, recoveredCenteredMean));
+    let recoverCentered = firstMomentUnderflow && !anchorCancellation && anchor != 0.0;
+    let recovered = reduceExactFirstMoment(start, end, select(0.0, anchor, recoverCentered));
+    let exactMean = bitcast<f32>(recovered.meanWord);
+    // A flushed weighted product can hide anchor cancellation in the ordinary estimate.
+    // In that case subtract the recovered mean in the original coordinates so a rounded
+    // centered mean cannot erase the dominant observation's residual.
+    recoveredCenteredMean = recoverCentered && abs(exactMean) > abs(anchor) * cancellationBound;
     if (recoveredCenteredMean) {
       centeredMean = recovered.centeredMean;
     } else {
       useRecoveredMean = firstMomentUnderflow || centeringLostPrecision || recovered.meanWord != meanWord;
     }
     meanWord = recovered.meanWord;
-    mean = bitcast<f32>(meanWord);
+    mean = exactMean;
   }
   var denominator = 0.0;
   if (weight > 0.0) { denominator = weight - squaredWeight / weight; }

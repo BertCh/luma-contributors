@@ -47,9 +47,13 @@ fn sampleField(position: ParticlePosition) -> vec3<f32> {
       }
       entryQuanta = exitQuanta;`;
   const chordWrites =
-    mode === 'map' ? '' : mode === 'composition' ? /* wgsl */ `      if (deposit) {
+    mode === 'map'
+      ? ''
+      : mode === 'composition'
+        ? /* wgsl */ `      if (deposit) {
 ${dwellWrites.replace(/^/gm, '  ')}
-      }` : dwellWrites;
+      }`
+        : dwellWrites;
   return /* wgsl */ `
 ${mode === 'map' ? '' : 'override MAXIMUM_STEPS: u32;\n'}override SLICE_COUNT: u32;
 ${mode === 'map' ? '' : 'override HAS_FIRST_ARRIVAL: bool;\n'}const TIME_QUANTA: u32 = ${PARTICLE_FOOTPRINT_TIME_QUANTA}u;
@@ -225,7 +229,9 @@ fn displace(position: ParticlePosition, offset: vec2<f32>) -> ParticlePosition {
     vec2<f32>(column.fraction, row.fraction));
 }
 
-${mode !== 'map' ? /* wgsl */ `fn binsAt(cell: vec2<i32>) -> u32 {
+${
+  mode !== 'map'
+    ? /* wgsl */ `fn binsAt(cell: vec2<i32>) -> u32 {
   return accumulatorsOffset + (u32(cell.y) * FIELD_WIDTH + u32(cell.x)) *
     select(3u, 4u, HAS_FIRST_ARRIVAL);
 }
@@ -236,7 +242,9 @@ fn recordVisit(cell: vec2<i32>, arrivalStep: u32) {
   if (HAS_FIRST_ARRIVAL) {
     atomicMin(&accumulators[bin + 3u], arrivalStep * TIME_QUANTA);
   }
-}` : ''}
+}`
+    : ''
+}
 
 fn faceTime(distance: f32, displacement: f32) -> f32 {
   let magnitude = abs(displacement);
@@ -246,7 +254,9 @@ fn faceTime(distance: f32, displacement: f32) -> f32 {
   return distance / magnitude;
 }
 
-${mode !== 'map' ? /* wgsl */ `fn addDwell(bin: u32, quanta: u32) {
+${
+  mode !== 'map'
+    ? /* wgsl */ `fn addDwell(bin: u32, quanta: u32) {
   if (quanta != 0u) {
     // uint32 visit budget times TIME_QUANTA needs at most 48 bits. Each wrapped low-word
     // addition identifies its own carry. The two atomic words are read only after this pass.
@@ -255,7 +265,9 @@ ${mode !== 'map' ? /* wgsl */ `fn addDwell(bin: u32, quanta: u32) {
       atomicAdd(&accumulators[bin + 2u], 1u);
     }
   }
-}` : ''}
+}`
+    : ''
+}
 
 fn accumulateChord(
   position: ParticlePosition, movement: ParticleDisplacement, step: u32,
@@ -328,14 +340,18 @@ ${chordWrites}
   return UNRESOLVED;
 }
 
-${mode !== 'map' ? /* wgsl */ `fn publishChordResult(result: u32, exitsGrid: bool) {
+${
+  mode !== 'map'
+    ? /* wgsl */ `fn publishChordResult(result: u32, exitsGrid: bool) {
   if (exitsGrid && result != INVALID) {
     atomicAdd(&counters[countersOffset + ESCAPED], 1u);
   }
   if (result != CHORD_RESOLVED) {
     atomicAdd(&counters[countersOffset + result], 1u);
   }
-}` : ''}
+}`
+    : ''
+}
 `;
 }
 
@@ -378,18 +394,28 @@ ${hasComposition ? '  initializeFootprintComposition(index);\n' : ''}  if (!para
 
   var steps = 0u;
   recordVisit(position.cell, 0u);
-  ${hasOriginAttribution ? /* wgsl */ `
+  ${
+    hasOriginAttribution
+      ? /* wgsl */ `
   if (MAXIMUM_STEPS == 0u) {
     endpoints[endpointsOffset + index] = receptorCell;
-  }` : ''}
-  ${hasComposition ? /* wgsl */ `
+  }`
+      : ''
+  }
+  ${
+    hasComposition
+      ? /* wgsl */ `
   var composition = composeFootprint(position, startTime, duration, sliceSpacing);
-  var fallbackResolved = !composition.valid && MAXIMUM_STEPS == 0u;` : ''}
+  var fallbackResolved = !composition.valid && MAXIMUM_STEPS == 0u;`
+      : ''
+  }
   // contract-allow: single-invocation MAXIMUM_STEPS is limited by GPU_PARTICLE_FOOTPRINT_MAXIMUM_STEPS.
   for (var step = 0u; step < MAXIMUM_STEPS; step += 1u) {
     steps = step + 1u;
     let stepTime = startTime - f32(step) * duration;
-${hasComposition ? /* wgsl */ `    if (composition.valid) {
+${
+  hasComposition
+    ? /* wgsl */ `    if (composition.valid) {
       let mapStep = sampleFootprintShortMap(position, step);
       let movement = ParticleDisplacement(mapStep.offset, 1.0);
       let landing = displace(position, movement.offset);
@@ -401,21 +427,31 @@ ${hasComposition ? /* wgsl */ `    if (composition.valid) {
       }
       recordVisit(landing.cell, steps);
       position = landing;
-      ${hasOriginAttribution ? /* wgsl */ `
+      ${
+        hasOriginAttribution
+          ? /* wgsl */ `
       if (steps == MAXIMUM_STEPS) {
         endpoints[endpointsOffset + index] = u32(landing.cell.y) * FIELD_WIDTH + u32(landing.cell.x);
-      }` : ''}
+      }`
+          : ''
+      }
       continue;
     }
-` : ''}    let predictor = getDisplacement(velocity.xy, 0.5 * duration);
+`
+    : ''
+}    let predictor = getDisplacement(velocity.xy, 0.5 * duration);
     let midpoint = displace(position, predictor.offset);
     if (!inside(midpoint.cell)) {
       let result = accumulateChord(position, predictor, step, 0.5, duration, stepTime, sliceSpacing${hasComposition ? ', true' : ''});
       publishChordResult(result, true);
-${hasComposition ? '      fallbackResolved = result == CHORD_RESOLVED;\n' : ''}      ${hasOriginAttribution ? /* wgsl */ `
+${hasComposition ? '      fallbackResolved = result == CHORD_RESOLVED;\n' : ''}      ${
+    hasOriginAttribution
+      ? /* wgsl */ `
       if (result == CHORD_RESOLVED) {
         endpoints[endpointsOffset + index] = ENDPOINT_OUTSIDE;
-      }` : ''}
+      }`
+      : ''
+  }
       break;
     }
     let middleTime = max(0.0, startTime - (f32(step) + 0.5) * duration);
@@ -430,10 +466,14 @@ ${hasComposition ? '      fallbackResolved = result == CHORD_RESOLVED;\n' : ''} 
     let result = accumulateChord(position, movement, step, 1.0, duration, stepTime, sliceSpacing${hasComposition ? ', true' : ''});
     publishChordResult(result, exitsGrid);
     if (exitsGrid || result != CHORD_RESOLVED) {
-${hasComposition ? '      fallbackResolved = exitsGrid && result == CHORD_RESOLVED;\n' : ''}      ${hasOriginAttribution ? /* wgsl */ `
+${hasComposition ? '      fallbackResolved = exitsGrid && result == CHORD_RESOLVED;\n' : ''}      ${
+    hasOriginAttribution
+      ? /* wgsl */ `
       if (exitsGrid && result == CHORD_RESOLVED) {
         endpoints[endpointsOffset + index] = ENDPOINT_OUTSIDE;
-      }` : ''}
+      }`
+      : ''
+  }
       break;
     }
     let landingTime = max(0.0, startTime - f32(steps) * duration);
@@ -444,15 +484,23 @@ ${hasComposition ? '      fallbackResolved = exitsGrid && result == CHORD_RESOLV
     }
     recordVisit(landing.cell, steps);
     position = landing;
-${hasComposition ? '    fallbackResolved = steps == MAXIMUM_STEPS;\n' : ''}    ${hasOriginAttribution ? /* wgsl */ `
+${hasComposition ? '    fallbackResolved = steps == MAXIMUM_STEPS;\n' : ''}    ${
+    hasOriginAttribution
+      ? /* wgsl */ `
     if (steps == MAXIMUM_STEPS) {
       endpoints[endpointsOffset + index] = u32(landing.cell.y) * FIELD_WIDTH + u32(landing.cell.x);
-    }` : ''}
+    }`
+      : ''
+  }
   }
   atomicMax(&counters[countersOffset + STEPS], steps);
-${hasComposition ? /* wgsl */ `  if (fallbackResolved) {
+${
+  hasComposition
+    ? /* wgsl */ `  if (fallbackResolved) {
     atomicAdd(&counters[countersOffset + COMPOSITION_FALLBACK], 1u);
   }
   storeFootprintComposition(index, composition);
-` : ''}`;
+`
+    : ''
+}`;
 }

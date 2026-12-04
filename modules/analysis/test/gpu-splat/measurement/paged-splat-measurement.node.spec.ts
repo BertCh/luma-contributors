@@ -68,8 +68,9 @@ it('requires halo density at both grid exits and counts each unit-width strip on
   expect(local + halo).toBeGreaterThan(PAGED_ISOVALUE);
   const farOuter = [3.5, 0.5, 0.5] as const;
   expect(pagedGaussianDensity(farOuter, rows[1])).toBeLessThan(PAGED_ISOVALUE);
-  expect(pagedGaussianDensity(farOuter, rows[0]) + pagedGaussianDensity(farOuter, rows[1]))
-    .toBeGreaterThan(PAGED_ISOVALUE);
+  expect(
+    pagedGaussianDensity(farOuter, rows[0]) + pagedGaussianDensity(farOuter, rows[1])
+  ).toBeGreaterThan(PAGED_ISOVALUE);
 
   const strip = referencePagedStrip(rows);
   const outerElevation =
@@ -80,13 +81,16 @@ it('requires halo density at both grid exits and counts each unit-width strip on
     0.5 + (farDensity - PAGED_ISOVALUE) / (farDensity * (1 - Math.exp(-2))),
     6
   );
-  const length = Math.hypot(1, strip[1][1] - strip[0][1]) +
-    Math.hypot(1, strip[2][1] - strip[1][1]) + Math.hypot(1, strip[3][1] - strip[2][1]);
+  const length =
+    Math.hypot(1, strip[1][1] - strip[0][1]) +
+    Math.hypot(1, strip[2][1] - strip[1][1]) +
+    Math.hypot(1, strip[3][1] - strip[2][1]);
   expect(referencePagedArea(strip)).toBeCloseTo(length, 14);
   const peak = strip[1][1] >= strip[2][1] ? strip[1] : strip[2];
   expect(referencePagedPointDistance([peak[0], 1, 2], strip)).toBeCloseTo(2 - peak[1], 14);
-  expect(referencePagedComparison(strip, referencePagedStrip(makePagedReferenceRows(0.42))))
-    .toBeGreaterThan(0.02);
+  expect(
+    referencePagedComparison(strip, referencePagedStrip(makePagedReferenceRows(0.42)))
+  ).toBeGreaterThan(0.02);
   const field = referencePagedSignedField(strip);
   expect(field).toHaveLength(16);
   expect(field.slice(0, 8).every(value => value < 0)).toBe(true);
@@ -100,8 +104,7 @@ it('rejects invalid page topology, malformed ownership masks and output aliasing
     const single = page('single', 1);
     const construct = (scene: GPUSplatMeasurementPagedProps['scene']) =>
       new GPUSplatMeasurement({...props, scene});
-    const malformedPages = (pages: unknown) =>
-      ({pages}) as GPUSplatMeasurementPagedProps['scene'];
+    const malformedPages = (pages: unknown) => ({pages}) as GPUSplatMeasurementPagedProps['scene'];
     expect(() => construct(malformedPages(null))).toThrow(
       /^gpu-splat-measurement scene\.pages must be an array/
     );
@@ -134,15 +137,26 @@ it('rejects invalid page topology, malformed ownership masks and output aliasing
     expect(() => construct({pages: [large, large]})).toThrow(
       /^gpu-splat-measurement scene\.pages total row count must be at most 8388608/
     );
-    expect(() => construct({
-      pages: [{...single, ownershipMask: props.output.status.complete}]
-    })).toThrow(/^gpu-splat-measurement .*complete.*ownershipMask/);
-    expect(() => construct({
-      pages: [{...single, scene: {...single.scene, semanticIds: props.output.status.complete}}]
-    })).toThrow(/^gpu-splat-measurement .*complete.*semanticIds/);
-    expect(() => new GPUSplatMeasurement({
-      ...props, scene: single.scene, comparisonScene: {pages: []}
-    })).toThrow(/^gpu-splat-measurement comparisonScene\.pages count must be an integer in \[1, 256\]/);
+    expect(() =>
+      construct({
+        pages: [{...single, ownershipMask: props.output.status.complete}]
+      })
+    ).toThrow(/^gpu-splat-measurement .*complete.*ownershipMask/);
+    expect(() =>
+      construct({
+        pages: [{...single, scene: {...single.scene, semanticIds: props.output.status.complete}}]
+      })
+    ).toThrow(/^gpu-splat-measurement .*complete.*semanticIds/);
+    expect(
+      () =>
+        new GPUSplatMeasurement({
+          ...props,
+          scene: single.scene,
+          comparisonScene: {pages: []}
+        })
+    ).toThrow(
+      /^gpu-splat-measurement comparisonScene\.pages count must be an integer in \[1, 256\]/
+    );
   } finally {
     device.destroy();
   }
@@ -157,7 +171,9 @@ it('uses the validated indexed page extent before invoking nested getters', () =
       value: () => [][Symbol.iterator]()
     });
     const fromIndex = new GPUSplatMeasurement({...props, id: 'indexed', scene: {pages: indexed}});
-    expect(fromIndex.getCommandNodes(graph).some(node => node.id.endsWith('-voxel-scatter'))).toBe(true);
+    expect(fromIndex.getCommandNodes(graph).some(node => node.id.endsWith('-voxel-scatter'))).toBe(
+      true
+    );
 
     const empty = page('empty', 0);
     const grown = Array<GPUSplatMeasurementPage>(256).fill(empty);
@@ -186,7 +202,9 @@ it('uses the declared row capacity for the isovalue floor even when a row can be
     const padded = page('padded', 2);
     const paged = {pages: [first, padding]};
     const isovalue = 2 ** -92;
-    expect(new GPUSplatMeasurement({...props, scene: first.scene, isovalue}).minimumIsovalue).toBe(2 ** -93);
+    expect(new GPUSplatMeasurement({...props, scene: first.scene, isovalue}).minimumIsovalue).toBe(
+      2 ** -93
+    );
     expect(new GPUSplatMeasurement({...props, scene: paged}).minimumIsovalue).toBe(2 ** -91);
     for (const scene of [paged, {...padded.scene, mask: padded.ownershipMask}]) {
       expect(() => new GPUSplatMeasurement({...props, scene, isovalue})).toThrow(
@@ -199,14 +217,28 @@ it('uses the declared row capacity for the isovalue floor even when a row can be
 });
 
 it.each([
-  {firstPageLength: 2, tripleOffset: 6, rotationOffset: 8, scalarOffset: 2,
-    writeBytes: [80, 16, 120, 24]},
+  {
+    firstPageLength: 2,
+    tripleOffset: 6,
+    rotationOffset: 8,
+    scalarOffset: 2,
+    writeBytes: [80, 16, 120, 24]
+  },
   // The last page starts at bytes 288, 384 and 96 for triples, quaternions and scalars.
   // The vector bindings start at byte 256 while the scalar bindings still start at zero.
-  {firstPageLength: 24, tripleOffset: 8, rotationOffset: 32, scalarOffset: 24,
-    writeBytes: [960, 192, 120, 24]}
+  {
+    firstPageLength: 24,
+    tripleOffset: 8,
+    rotationOffset: 32,
+    scalarOffset: 24,
+    writeBytes: [960, 192, 120, 24]
+  }
 ])('snapshots and stages page slices before localization with $firstPageLength first-page rows', ({
-  firstPageLength, tripleOffset, rotationOffset, scalarOffset, writeBytes
+  firstPageLength,
+  tripleOffset,
+  rotationOffset,
+  scalarOffset,
+  writeBytes
 }) => {
   const {device, graph, page, word, props} = makeFixture();
   try {
@@ -224,7 +256,10 @@ it.each([
     const {configurations} = getParsedKernelSources(nodes);
     const staging = configurations.filter(kernel => kernel.id.includes('-primary-pages-'));
     expect(staging.map(({id}) => id.split('-').slice(-2).join('-'))).toEqual([
-      '0-geometry', '0-eligibility', '2-geometry', '2-eligibility'
+      '0-geometry',
+      '0-eligibility',
+      '2-geometry',
+      '2-eligibility'
     ]);
     for (const {source, constants} of staging) {
       expect(auditWGSLModule(source, constants)).toEqual([]);
@@ -239,9 +274,11 @@ it.each([
     const stagingNodes = nodes.filter(node => node.id.includes('-primary-pages-'));
     expect(stagingNodes.map(node => node.workload?.writeByteLength)).toEqual(writeBytes);
     const eligibility = nodes.find(node => node.id.endsWith('-0-eligibility'));
-    expect(eligibility?.resources?.some(
-      resource => 'buffer' in resource && resource.buffer === firstOwnership
-    )).toBe(true);
+    expect(
+      eligibility?.resources?.some(
+        resource => 'buffer' in resource && resource.buffer === firstOwnership
+      )
+    ).toBe(true);
     expect(nodes.filter(node => node.id.endsWith('-voxel-scatter'))).toHaveLength(1);
     const firstConsumer = nodes.findIndex(node => node.id.endsWith('-primary-localize'));
     const lastStaging = nodes.lastIndexOf(stagingNodes[stagingNodes.length - 1]);
@@ -258,17 +295,27 @@ it('borrows the geometry of a single populated page and skips staging for zero r
     const empty = page('empty', 0);
     const populated = page('populated', 2);
     const single = new GPUSplatMeasurement({
-      ...props, id: 'single', scene: {pages: [empty, populated, empty]}
+      ...props,
+      id: 'single',
+      scene: {pages: [empty, populated, empty]}
     });
     const singleNodes = single.getCommandNodes(graph);
     expect(singleNodes.length).toBeLessThanOrEqual(single.estimatedCommandNodeCount);
     expect(singleNodes.filter(node => node.id.includes('-pages-'))).toEqual([]);
-    expect(singleNodes.find(node => node.id.endsWith('-localize'))?.resources?.some(
-      resource => 'buffer' in resource && resource.buffer === populated.ownershipMask
-    )).toBe(true);
-    expect(singleNodes.find(node => node.id.endsWith('-voxel-scatter'))?.resources?.some(
-      resource => 'buffer' in resource && resource.buffer === populated.scene.positions
-    )).toBe(true);
+    expect(
+      singleNodes
+        .find(node => node.id.endsWith('-localize'))
+        ?.resources?.some(
+          resource => 'buffer' in resource && resource.buffer === populated.ownershipMask
+        )
+    ).toBe(true);
+    expect(
+      singleNodes
+        .find(node => node.id.endsWith('-voxel-scatter'))
+        ?.resources?.some(
+          resource => 'buffer' in resource && resource.buffer === populated.scene.positions
+        )
+    ).toBe(true);
 
     const both = new GPUSplatMeasurement({
       ...props,
@@ -282,9 +329,15 @@ it('borrows the geometry of a single populated page and skips staging for zero r
       'both-primary-pages-intersect'
     ]);
 
-    const vacant = new GPUSplatMeasurement({...props, id: 'vacant', scene: {pages: [empty, empty]}});
+    const vacant = new GPUSplatMeasurement({
+      ...props,
+      id: 'vacant',
+      scene: {pages: [empty, empty]}
+    });
     const vacantNodes = vacant.getCommandNodes(graph);
-    expect(vacantNodes.some(node => node.id.includes('-pages-') || node.id.endsWith('-voxel-scatter'))).toBe(false);
+    expect(
+      vacantNodes.some(node => node.id.includes('-pages-') || node.id.endsWith('-voxel-scatter'))
+    ).toBe(false);
   } finally {
     device.destroy();
   }
@@ -295,7 +348,8 @@ it('preflights the combined column when each page fits the storage binding limit
   try {
     Object.assign(device.limits, {maxStorageBufferBindingSize: 1024});
     const contributor = new GPUSplatMeasurement({
-      ...props, scene: {pages: [page('left', 40), page('right', 40)]}
+      ...props,
+      scene: {pages: [page('left', 40), page('right', 40)]}
     });
     expect(() => contributor.getCommandNodes(graph)).toThrow(
       /^gpu-splat-measurement scene\.pages staging needs 1280 bytes in one binding \(limit 1024\)/

@@ -16,7 +16,7 @@ function getPackedWorldOffset(position: number, origin: number): number {
   // Match the classifier's split origin and correctly rounded subtraction into one float32.
   const high = Math.fround(origin);
   const low = Math.fround(origin - high);
-  const difference = (position - high) - low;
+  const difference = position - high - low;
   const offset = Math.fround(difference);
   return [position, high, low, difference, offset].every(isNormalOrZero) ? offset : NaN;
 }

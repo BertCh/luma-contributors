@@ -118,9 +118,9 @@ it('checks fixed-history and retrospective outputs against an optional pre-chang
       0.091000523846366,
       5
     );
-    const baseline = import.meta.env.VITE_BFAST_FIXED_HISTORY_BASELINE;
+    const baseline = import.meta.env['VITE_BFAST_FIXED_HISTORY_BASELINE'];
     if (baseline) expect(words).toEqual(JSON.parse(baseline));
-    if (import.meta.env.VITE_BFAST_CAPTURE_FIXED_HISTORY === '1') {
+    if (import.meta.env['VITE_BFAST_CAPTURE_FIXED_HISTORY'] === '1') {
       console.log(`BFAST_FIXED_HISTORY_WORDS ${JSON.stringify(words)}`);
     }
   } finally {

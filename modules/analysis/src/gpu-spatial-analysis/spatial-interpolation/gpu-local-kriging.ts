@@ -35,6 +35,7 @@ import {
   type WGSLKernelProps
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
+import {SCALED_PLANAR_DISTANCE_WGSL} from '../../analysis-core/kernels/scaled-planar-distance-wgsl';
 import {
   validateCapacity,
   validateFiniteNumber,
@@ -141,6 +142,60 @@ const LOCAL_KRIGING_INDEX_MINIMUM_CANDIDATE_MARGIN = 8;
 
 /** Local dense systems retain the packed route's 32-thread workgroup size. */
 const LOCAL_KRIGING_QUERY_WORKGROUP_SIZE = 32;
+
+/** Below this radius, squared separations can lose their order in the float32 subnormal range. */
+const LOCAL_KRIGING_SCALED_RADIUS_THRESHOLD_EXPONENT = -62;
+const LOCAL_KRIGING_SCALED_RADIUS_THRESHOLD = 2 ** LOCAL_KRIGING_SCALED_RADIUS_THRESHOLD_EXPONENT;
+/** Scaling by this power keeps even the smallest nonzero float32 separation normal. */
+const LOCAL_KRIGING_RADIUS_SCALE_EXPONENT = 96;
+const LOCAL_KRIGING_RADIUS_SCALE = 2 ** LOCAL_KRIGING_RADIUS_SCALE_EXPONENT;
+
+// Compare represented coordinates even on devices that flush subnormal arithmetic. Both zeros
+// denote the same position.
+const SAME_SUPPORT_COORDINATE_WGSL = `fn sameSupportCoordinate(first: f32, second: f32) -> bool {
+  let firstBits = bitcast<u32>(first);
+  let secondBits = bitcast<u32>(second);
+  return firstBits == secondBits || ((firstBits | secondBits) & 0x7fffffffu) == 0u;
+}`;
+
+const SCALED_KRIGING_SEARCH_DISTANCE_WGSL = `${SCALED_PLANAR_DISTANCE_WGSL}
+fn getKrigingDistanceCoordinate(value: f32) -> PlanarDistanceValue {
+  let bits = bitcast<u32>(value);
+  let magnitude = bits & 0x7fffffffu;
+  if (magnitude < 0x00800000u) {
+    // Decode the subnormal before performing any float arithmetic on it.
+    let mantissa = f32(magnitude);
+    return getPlanarDistanceValue(select(mantissa, -mantissa, (bits & 0x80000000u) != 0u), -149i);
+  }
+  return getPlanarDistanceValue(value, 0i);
+}
+fn getKrigingDistanceDifference(first: f32, second: f32) -> PlanarDistanceValue {
+  return addPlanarDistanceValues(getKrigingDistanceCoordinate(first),
+    negatePlanarDistanceValue(getKrigingDistanceCoordinate(second)));
+}
+fn getKrigingSearchDistance(first: vec2<f32>, second: vec2<f32>, scaled: bool) -> f32 {
+  if (!scaled) { return distance(first, second); }
+  if (sameSupportCoordinate(first.x, second.x) && sameSupportCoordinate(first.y, second.y)) { return 0.0; }
+  let displacement = PlanarDistanceVector(getKrigingDistanceDifference(first.x, second.x),
+    getKrigingDistanceDifference(first.y, second.y));
+  let separation = getPlanarDistanceVectorLength(displacement);
+  // Saturate distant candidates above every radius that uses this comparison.
+  if (separation.exponent > ${LOCAL_KRIGING_SCALED_RADIUS_THRESHOLD_EXPONENT}i) { return ${getWGSLFloatLiteral(LOCAL_KRIGING_SCALED_RADIUS_THRESHOLD * LOCAL_KRIGING_RADIUS_SCALE)}; }
+  return ldexp(separation.significand, separation.exponent + ${LOCAL_KRIGING_RADIUS_SCALE_EXPONENT}i);
+}`;
+
+const COINCIDENT_SUPPORT_LOCALS_WGSL = `var hasPositiveSupport = false;
+var supportsCoincide = true;
+var coincidentPosition = vec2<f32>(0.0);`;
+
+// Each support has already passed the finite position and weight checks when this runs.
+const TRACK_COINCIDENT_SUPPORT_WGSL = `let weightBits = bitcast<u32>(weight);
+if (weightBits > 0u && weightBits < 0x80000000u) {
+  if (!hasPositiveSupport) { coincidentPosition = point; }
+  supportsCoincide = supportsCoincide && sameSupportCoordinate(point.x, coincidentPosition.x) &&
+    sameSupportCoordinate(point.y, coincidentPosition.y);
+  hasPositiveSupport = true;
+}`;
 
 /** Candidates per query that the grid index lists. */
 function getSampleIndexCandidateCount(neighborCount: number): number {
@@ -288,6 +343,11 @@ export type GPULocalKrigingProps<
    * binding) and splits the queries into chunks whose candidate rows fit one binding.
    */
   sampleIndex?: GPULocalKrigingSampleIndex;
+  /**
+   * Finite admission radius. Coincident positive-weight supports use their common position for
+   * the whole query when centroid rounding changes any sample's admission. For these supports,
+   * radii below 2^-62 in native coordinate units use scaled distance comparisons.
+   */
   searchRadius?: number;
   /**
    * What a query with no usable sample in its neighbourhood reports. Compile-time.
@@ -868,7 +928,11 @@ export class GPULocalKriging<
     validateInterpolationOutputsDisjointFromInputs(this.id, Object.values(props.output), [
       ...Object.values(sharedInputs),
       ...(fitSource
-        ? [fitSource.parameters, fitSource.output.matrices, ...Object.values(fitSource.output.status)]
+        ? [
+            fitSource.parameters,
+            fitSource.output.matrices,
+            ...Object.values(fitSource.output.status)
+          ]
         : []),
       props.supports,
       props.queryDrift
@@ -1031,7 +1095,7 @@ export class GPULocalKriging<
     const observationLength = props.observations.length * 4;
     const parameterLength = fit
       ? getGPULocalKrigingParameterLength(this.covarianceStructureCount, this.variableCount)
-      : props.parameters?.length ?? this.covarianceParameters!.values.length;
+      : (props.parameters?.length ?? this.covarianceParameters!.values.length);
     const packedLength = observationLength + parameterLength;
     validateGPUStorageBindingByteLength(
       graph.device,
@@ -1101,7 +1165,9 @@ export class GPULocalKriging<
       : undefined;
     const fitted = fit ? createLocalKrigingFitParameterNode(graph, id, fit) : undefined;
     const parameters = props.parameters ?? fitted?.parameters ?? uploaded!.parameters;
-    const nodes: GPUCommandNode<Parameters>[] = fitted ? [fitted.node] : [...(uploaded?.nodes ?? [])];
+    const nodes: GPUCommandNode<Parameters>[] = fitted
+      ? [fitted.node]
+      : [...(uploaded?.nodes ?? [])];
     let packedObservations: GraphDataView<'float32'> | undefined;
     if (shouldPackObservations) {
       packedObservations = createTransientView(
@@ -1336,15 +1402,37 @@ for (var variable = 0u; variable < DRIFT_COUNT; variable++) {
     )
       .replace(/\bparamsOffset\b/g, parameterOffset)
       .replace(/\bparams\b/g, parameterBinding);
+    const hasFiniteSearchRadius = Number.isFinite(props.searchRadius);
+    const needsScaledRadius =
+      hasFiniteSearchRadius &&
+      Math.fround(props.searchRadius!) < LOCAL_KRIGING_SCALED_RADIUS_THRESHOLD;
     const searchRadius = getWGSLFloatLiteral(
-      Number.isFinite(props.searchRadius) ? props.searchRadius! : 3.402823e38
+      hasFiniteSearchRadius ? props.searchRadius! : 3.402823e38
     );
+    const admissionRadius = needsScaledRadius ? 'admissionRadius' : 'SEARCH_RADIUS';
+    const searchDistance = (queryPosition: string) =>
+      needsScaledRadius
+        ? `getKrigingSearchDistance(position, ${queryPosition}, useScaledRadius)`
+        : `distance(position, ${queryPosition})`;
     // Retain by (distance(), original sample row), independent of grid visit order.
-    const retainSample = `if (sampleIndex < SAMPLE_COUNT && isUsableSample(sampleIndex)) {
+    const retainSample = (inspectRadius: boolean, measureGridBoundary = false) =>
+      `if (sampleIndex < SAMPLE_COUNT && isUsableSample(sampleIndex)) {
   let position = read_positions(sampleIndex);
-  let separation = distance(position, center);
-  ${grid ? 'farthestCandidate = max(farthestCandidate, separation);' : ''}
-  if (separation <= SEARCH_RADIUS) {
+  let separation = ${searchDistance('center')};
+  ${inspectRadius && measureGridBoundary ? 'var indexSeparation = separation;' : ''}
+  ${
+    inspectRadius
+      ? `if (checkRadiusAdmission) {
+    let coincidentSeparation = ${searchDistance('coincidentPosition')};
+    ${measureGridBoundary ? 'indexSeparation = coincidentSeparation;' : ''}
+    if ((separation <= ${admissionRadius}) != (coincidentSeparation <= ${admissionRadius})) {
+      radiusAdmissionChanged = true;
+    }
+  }`
+      : ''
+  }
+  ${measureGridBoundary ? `farthestCandidate = max(farthestCandidate, ${inspectRadius ? 'indexSeparation' : 'separation'});` : ''}
+  if (separation <= ${admissionRadius}) {
     var insertion = retained;
     for (var neighbor = 0u; neighbor < retained; neighbor++) { if (separation < distances[neighbor] || (separation == distances[neighbor] && sampleIndex < neighbors[neighbor])) { insertion = neighbor; break; } }
     if (insertion < NEIGHBOR_COUNT) {
@@ -1390,29 +1478,80 @@ for (var support = 0u; support < SUPPORT_COUNT; support++) {
     // NEIGHBOR_COUNT-th distance, or the search radius when fewer are retained), a tie or near-tie
     // may continue past the list: that query rescans every sample, giving exactly the scan's
     // neighbors. Lattice ties rarely reach past the extra candidates, so rescans are rare.
+    // For coincident supports and a finite radius, the grid ranks from the common position so
+    // both shaders use the same index center even if their weighted arithmetic rounds differently.
+    // An omitted row can change admission even when it cannot enter the retained list. Certify
+    // against the whole radius plus the center shift (bounded by its absolute component sum).
+    // Once a change is known, the common position is the only center, so the radius suffices.
+    // Tiny-radius queries cannot certify a full list from the index's unscaled squares.
+    const scanGrid = (
+      sample: string,
+      countListed = false
+    ) => `for (var candidate = 0u; candidate < CANDIDATE_COUNT; candidate++) {
+  let sampleIndex = neighborhoods[candidateBase + candidate];
+  ${countListed ? 'if (sampleIndex < SAMPLE_COUNT) { listed++; }' : ''}
+  ${sample}
+}`;
+    const scanAll = (
+      sample: string
+    ) => `for (var sampleIndex = 0u; sampleIndex < SAMPLE_COUNT; sampleIndex++) {
+  ${sample}
+}`;
+    const scanNeighborhood = (
+      sample: string
+    ) => `for (var candidate = ${candidateOffsets ? 'candidateBegin' : '0u'}; candidate < ${candidateOffsets ? 'candidateEnd' : candidateNeighbors ? `${candidateCapacity}u` : 'SAMPLE_COUNT'}; candidate++) {
+  let sampleIndex = ${candidateNeighbors ? `neighborhoods[neighborhoodsOffset + ${candidateOffsets ? '' : `queryIndex * ${candidateCapacity}u + `}candidate]` : 'candidate'};
+  ${sample}
+}`;
+    const switchCenter = `center = coincidentPosition;
+retained = 0u;`;
     const selection = grid
       ? `var farthestCandidate = -1.0;
 var listed = 0u;
 let candidateBase = neighborhoodsOffset + index * CANDIDATE_COUNT;
 let uncertified = neighborhoods[candidateBase] == GRID_RESCAN;
 if (!uncertified) {
-  for (var candidate = 0u; candidate < CANDIDATE_COUNT; candidate++) {
-    let sampleIndex = neighborhoods[candidateBase + candidate];
-    if (sampleIndex < SAMPLE_COUNT) { listed++; }
-    ${retainSample}
-  }
+  ${scanGrid(retainSample(hasFiniteSearchRadius, true), true)}
 }
-let boundary = select(SEARCH_RADIUS, distances[NEIGHBOR_COUNT - 1u], retained == NEIGHBOR_COUNT);
-if (uncertified || (listed == CANDIDATE_COUNT && farthestCandidate <= boundary * ${getWGSLFloatLiteral(1 + INTERPOLATION_GRID_TIE_TOLERANCE)})) {
+${hasFiniteSearchRadius ? 'var' : 'let'} boundary = select(${admissionRadius}, distances[NEIGHBOR_COUNT - 1u], retained == NEIGHBOR_COUNT);
+${
+  hasFiniteSearchRadius
+    ? `var gridDistanceOverflow = false;
+if (checkRadiusAdmission${needsScaledRadius ? ' && !useScaledRadius' : ''}) {
+  let centerShift = abs(coincidentPosition - center);
+  boundary = SEARCH_RADIUS;
+  if (!radiusAdmissionChanged) { boundary += centerShift.x + centerShift.y; }
+  gridDistanceOverflow = !isFiniteValue(farthestCandidate);
+}`
+    : ''
+}
+let rescanSamples = uncertified || (listed == CANDIDATE_COUNT &&
+    (${needsScaledRadius ? 'useScaledRadius || ' : ''}${hasFiniteSearchRadius ? 'gridDistanceOverflow || ' : ''}farthestCandidate <= boundary * ${getWGSLFloatLiteral(1 + INTERPOLATION_GRID_TIE_TOLERANCE)}));
+if (rescanSamples${hasFiniteSearchRadius ? ' && !radiusAdmissionChanged' : ''}) {
   retained = 0u;
-  for (var sampleIndex = 0u; sampleIndex < SAMPLE_COUNT; sampleIndex++) {
-    ${retainSample}
+  ${scanAll(retainSample(hasFiniteSearchRadius))}
+}
+${
+  hasFiniteSearchRadius
+    ? `if (radiusAdmissionChanged) {
+  ${switchCenter}
+  if (rescanSamples) {
+    ${scanAll(retainSample(false))}
+  } else {
+    ${scanGrid(retainSample(false))}
   }
 }`
+    : ''
+}`
       : `${candidateOffsets ? `let candidateBegin = neighborhoodOffsets[neighborhoodOffsetsOffset + queryIndex];\nlet candidateEnd = neighborhoodOffsets[neighborhoodOffsetsOffset + queryIndex + 1u];\nif (candidateBegin > candidateEnd || candidateEnd > ${tiled ? 'KRIGING_CANDIDATE_LENGTH' : `getChunkParameter(${GRAPH_CHUNK_GROUP_EXTRA_PARAMETER_OFFSET}u)`}) { return; }` : ''}
-for (var candidate = ${candidateOffsets ? 'candidateBegin' : '0u'}; candidate < ${candidateOffsets ? 'candidateEnd' : candidateNeighbors ? `${candidateCapacity}u` : 'SAMPLE_COUNT'}; candidate++) {
-  let sampleIndex = ${candidateNeighbors ? `neighborhoods[neighborhoodsOffset + ${candidateOffsets ? '' : `queryIndex * ${candidateCapacity}u + `}candidate]` : 'candidate'};
-  ${retainSample}
+${scanNeighborhood(retainSample(hasFiniteSearchRadius))}
+${
+  hasFiniteSearchRadius
+    ? `if (radiusAdmissionChanged) {
+  ${switchCenter}
+  ${scanNeighborhood(retainSample(false))}
+}`
+    : ''
 }`;
     const supportAccessors = getPackedPredictionAccessors(
       {
@@ -1435,6 +1574,8 @@ fn read_positions(row: u32) -> vec2<f32> { return vec2<f32>(bitcast<f32>(neighbo
       invocationCount: queryCount,
       workgroupSize: LOCAL_KRIGING_QUERY_WORKGROUP_SIZE,
       declarations: `${supportAccessors}\n${gridDeclarations}\nconst SEARCH_RADIUS: f32 = ${searchRadius};\n${GET_NAN_WGSL}\n${IS_FINITE_VALUE_WGSL}\n${usableSampleWGSL}
+${hasFiniteSearchRadius ? SAME_SUPPORT_COORDINATE_WGSL : ''}
+${needsScaledRadius ? SCALED_KRIGING_SEARCH_DISTANCE_WGSL : ''}
 ${tiled ? getTiledEquilibratedSolveWGSL(neighborCount + driftCount) : getEquilibratedSolveWGSL(neighborCount + driftCount)}\n${covarianceWGSL}
 const NEIGHBOR_COUNT: u32 = ${neighborCount}u;
 const DRIFT_COUNT: u32 = ${driftCount}u;
@@ -1453,6 +1594,7 @@ let covarianceScale = ${parameterBinding}[${parameterOffset}];
 var center = vec2<f32>(0.0);
 var supportWeightSum = 0.0;
 var supportWeights: array<f32, ${supportCount}>;
+${hasFiniteSearchRadius ? COINCIDENT_SUPPORT_LOCALS_WGSL : ''}
 for (var support = 0u; support < SUPPORT_COUNT; support++) {
   let supportValue = read_supports(index * SUPPORT_COUNT + support);
   let point = supportValue.xy;
@@ -1461,9 +1603,25 @@ for (var support = 0u; support < SUPPORT_COUNT; support++) {
   supportWeights[support] = weight; supportWeightSum += weight;
   if (!isFiniteValue(point.x) || !isFiniteValue(point.y)) { return; }
   center += point * weight;
+  ${hasFiniteSearchRadius ? TRACK_COINCIDENT_SUPPORT_WGSL : ''}
 }
 if (!(supportWeightSum > 0.0) || !isFiniteValue(supportWeightSum)) { return; }
 center /= supportWeightSum;
+${
+  hasFiniteSearchRadius
+    ? `let hasCoincidentSupport = hasPositiveSupport && supportsCoincide;
+let hasFiniteCenter = isFiniteValue(center.x) && isFiniteValue(center.y);
+let checkRadiusAdmission = hasCoincidentSupport && hasFiniteCenter &&
+  !(sameSupportCoordinate(center.x, coincidentPosition.x) && sameSupportCoordinate(center.y, coincidentPosition.y));
+var radiusAdmissionChanged = false;`
+    : ''
+}
+${
+  needsScaledRadius
+    ? `let useScaledRadius = hasCoincidentSupport && hasFiniteCenter;
+let admissionRadius = select(SEARCH_RADIUS, ${getWGSLFloatLiteral(Math.fround(props.searchRadius!) * LOCAL_KRIGING_RADIUS_SCALE)}, useScaledRadius);`
+    : ''
+}
 for (var support = 0u; support < SUPPORT_COUNT; support++) { supportWeights[support] /= supportWeightSum; }
 var neighbors: array<u32, ${neighborCount}>;
 var distances: array<f32, ${neighborCount}>;
@@ -1489,7 +1647,12 @@ ${
     : ''
 }
 if (retained == 0u || retained < driftColumnCount) { return; }
-let coordinateScale = max(distances[retained - 1u], 1e-20);
+${
+  needsScaledRadius
+    ? `let retainedDistance = select(distances[retained - 1u], distances[retained - 1u] * ${getWGSLFloatLiteral(1 / LOCAL_KRIGING_RADIUS_SCALE)}, useScaledRadius);
+let coordinateScale = max(retainedDistance, 1e-20);`
+    : 'let coordinateScale = max(distances[retained - 1u], 1e-20);'
+}
 var crossValues: array<f32, ${neighborCount}>;
 var queryDesign: array<f32, ${Math.max(driftCount, 1)}>;
 for (var row = 0u; row < retained; row++) {
@@ -1647,6 +1810,7 @@ if (localInvocationIndex == 0u) {
   ): GPUCommandNode<Parameters> {
     const candidateCount = getSampleIndexCandidateCount(this.neighborCount);
     const latticeWGSL = getNeighborSearchLatticeWGSL('knn', grid.gridSize);
+    const hasFiniteSearchRadius = Number.isFinite(props.searchRadius);
     return createGraphChunkGroupKernelNode(graph, {
       id,
       pipelineId: `${this.id}-index-candidates`,
@@ -1661,17 +1825,26 @@ if (localInvocationIndex == 0u) {
         {name: 'sortedTargets', view: grid.sortedTargets, type: 'u32', access: 'read'},
         {name: 'candidates', view: grid.candidates, type: 'u32', access: 'read_write'}
       ],
-      declarations: `${getPackedPredictionAccessors({supports: props.supports.format === 'float32x4' ? 4 : 2})}\n${latticeWGSL}\n${IS_FINITE_VALUE_WGSL}\n${INTERPOLATION_GRID_LATTICE_WGSL}\n${INTERPOLATION_GRID_RESCAN_WGSL}\n${getInsertNeighborWGSL(candidateCount)}`,
+      declarations: `${getPackedPredictionAccessors({supports: props.supports.format === 'float32x4' ? 4 : 2})}\n${latticeWGSL}\n${IS_FINITE_VALUE_WGSL}\n${INTERPOLATION_GRID_LATTICE_WGSL}\n${INTERPOLATION_GRID_RESCAN_WGSL}\n${getInsertNeighborWGSL(candidateCount)}
+${hasFiniteSearchRadius ? SAME_SUPPORT_COORDINATE_WGSL : ''}`,
       body: `for (var slot = 0u; slot < K; slot++) { candidates[candidatesOffset + index * K + slot] = 0xffffffffu; }
 var center = vec2<f32>(0.0); var weightSum = 0.0;
+${hasFiniteSearchRadius ? COINCIDENT_SUPPORT_LOCALS_WGSL : ''}
 for (var support = 0u; support < ${this.supportCount}u; support++) {
   let value = read_supports(index * ${this.supportCount}u + support);
   let weight = ${props.supports.format === 'float32x4' ? 'value.z' : '1.0'};
   if (!isFiniteValue(value.x) || !isFiniteValue(value.y) || !isFiniteValue(weight) || weight < 0.0) { return; }
   center += value.xy * weight; weightSum += weight;
+  ${
+    hasFiniteSearchRadius
+      ? `let point = value.xy;
+  ${TRACK_COINCIDENT_SUPPORT_WGSL}`
+      : ''
+  }
 }
 if (!(weightSum > 0.0) || !isFiniteValue(weightSum)) { return; }
 center /= weightSum;
+${hasFiniteSearchRadius ? 'if (hasPositiveSupport && supportsCoincide) { center = coincidentPosition; }' : ''}
 let x = center.x; let y = center.y;
 let lattice = readKrigingGridLattice();
 if (!lattice.valid) {

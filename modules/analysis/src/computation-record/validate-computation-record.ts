@@ -439,7 +439,68 @@ export function validateGPUComputationRecord(record: unknown): GPUComputationVal
   return validator.report();
 }
 
-/** Checks sidecar schemas, run identity, graph references, timestamps and capture dimensions. */
+function validateByteAccounting(
+  value: unknown,
+  path: string,
+  nodeIds: ReadonlySet<string>,
+  {issue, object}: ReturnType<typeof createValidator>
+): void {
+  const getByteCount = (counts: DataObject, field: string, countsPath: string) => {
+    const count = counts[field];
+    if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) return count;
+    issue(`${countsPath}.${field}`, 'Expected a nonnegative safe integer byte count');
+    return undefined;
+  };
+  const storageFields = ['residentBytes', 'transientBytes'] as const;
+  const accounting = object(value, path);
+  const storagePath = `${path}.declaredStorage`;
+  const storage = object(accounting['declaredStorage'], storagePath);
+  const storageTotals = storageFields.map(field => getByteCount(storage, field, storagePath));
+  const [residentTotal, transientTotal] = storageTotals;
+  if (
+    residentTotal !== undefined &&
+    transientTotal !== undefined &&
+    !Number.isSafeInteger(residentTotal + transientTotal)
+  )
+    issue(storagePath, 'Combined storage must be a safe integer byte count');
+  for (const [id, node] of Object.entries(object(accounting['nodes'], `${path}.nodes`))) {
+    const nodePath = `${path}.nodes[${JSON.stringify(id)}]`;
+    if (!nodeIds.has(id)) issue(nodePath, 'Unknown node');
+    const counts = object(node, nodePath);
+    const [residentBytes, transientBytes] = storageFields.map((field, index) => {
+      const count = getByteCount(counts, field, nodePath);
+      const total = storageTotals[index];
+      if (count !== undefined && total !== undefined && count > total)
+        issue(`${nodePath}.${field}`, 'Node storage exceeds declared storage');
+      return count;
+    });
+    const viewBytes = getByteCount(counts, 'viewBytes', nodePath);
+    if (
+      viewBytes !== undefined &&
+      residentBytes !== undefined &&
+      transientBytes !== undefined &&
+      viewBytes > residentBytes + transientBytes
+    )
+      issue(`${nodePath}.viewBytes`, 'Declared view bytes exceed node backing capacity');
+  }
+  const hasNoStorage = residentTotal === 0 && transientTotal === 0;
+  for (const category of ['declaredTransfers', 'observedTransfers'] as const) {
+    const value = accounting[category];
+    if (value === undefined) continue;
+    const transferPath = `${path}.${category}`;
+    const counts = object(value, transferPath);
+    for (const field of ['uploadBytes', 'readbackBytes'] as const) {
+      const count = getByteCount(counts, field, transferPath);
+      if (hasNoStorage && count !== undefined && count > 0)
+        issue(
+          `${transferPath}.${field}`,
+          'Expected zero transfer bytes with zero declared storage'
+        );
+    }
+  }
+}
+
+/** Checks sidecar schemas, run identity, graph references, timestamps, bytes and capture dimensions. */
 export function validateGPUComputationSidecars(
   record: GPUComputationRecord,
   sidecars: {
@@ -462,6 +523,9 @@ export function validateGPUComputationSidecars(
     const graph = record.graphs.find(candidate => candidate.id === metrics.graph);
     if (!graph) issue(`${path}.graph`, 'Unknown graph');
     const nodeIds = new Set(graph?.nodes.map(node => node.id));
+    const {byteAccounting} = metrics;
+    if (byteAccounting !== undefined)
+      validateByteAccounting(byteAccounting, `${path}.byteAccounting`, nodeIds, validator);
     for (const [id, node] of Object.entries(metrics.nodes)) {
       const nodePath = `${path}.nodes[${JSON.stringify(id)}]`;
       if (!nodeIds.has(id)) issue(nodePath, 'Unknown node');

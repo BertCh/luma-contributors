@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {computeMapMatchingOnCPU} from '@luma-contributors/analysis/gpu-network';
-import {expect, test, vi} from 'vitest';
+import * as networkAnalysis from '@luma-contributors/analysis/gpu-network';
+import {beforeEach, expect, test, vi, type MockInstance} from 'vitest';
 import {createNullWebGPUDevice} from '../../analysis/test/utils/gpu-contributor-test-utils';
 import {
   getCatalogBinding,
@@ -27,9 +27,13 @@ import {
   SNAP_POINTS
 } from './catalog-snapping-twins.test-utils';
 
-vi.mock('@luma-contributors/analysis/gpu-network', async importOriginal => {
-  const actual = await importOriginal<typeof import('@luma-contributors/analysis/gpu-network')>();
-  return {...actual, computeMapMatchingOnCPU: vi.fn(actual.computeMapMatchingOnCPU)};
+let twin: MockInstance<typeof networkAnalysis.computeMapMatchingOnCPU>;
+beforeEach(() => {
+  // Observe the live export even when a previous spec has already loaded the catalog bindings.
+  twin = vi.spyOn(networkAnalysis, 'computeMapMatchingOnCPU');
+  return () => {
+    twin.mockRestore();
+  };
 });
 
 test('CPU snapping decodes the same winners as the direct twin and the Kepler reference', async () => {
@@ -57,12 +61,27 @@ test('the CPU path keeps the inclusive host radius and float64 inputs around rou
     {edge: 0, fraction: 0, distance: Math.SQRT2, position: [0, 0]}
   ]);
   expect(snapCatalogPointsOnCpu(graph, [[-1, -1]], Math.SQRT2 - Number.EPSILON)).toEqual([null]);
-  expect(snapCatalogPointsOnCpu(graph, [[4, 0], [4, 2 ** -149]], 0)).toEqual([
-    {edge: 0, fraction: 4 / 14, distance: 0, position: [4, 0]},
-    null
-  ]);
+  expect(
+    snapCatalogPointsOnCpu(
+      graph,
+      [
+        [4, 0],
+        [4, 2 ** -149]
+      ],
+      0
+    )
+  ).toEqual([{edge: 0, fraction: 4 / 14, distance: 0, position: [4, 0]}, null]);
   // Rounding the second query to float32 would make it a tie and pick the bend.
-  expect(snapCatalogPointsOnCpu(graph, [[3, 2], [3, 2 + 2 ** -30]], SNAP_DISTANCE)).toEqual([
+  expect(
+    snapCatalogPointsOnCpu(
+      graph,
+      [
+        [3, 2],
+        [3, 2 + 2 ** -30]
+      ],
+      SNAP_DISTANCE
+    )
+  ).toEqual([
     EXPECTED_SNAPS[0],
     {edge: 1, fraction: 1 / 2, distance: 2 - 2 ** -30, position: [3, 4]}
   ]);
@@ -73,7 +92,16 @@ test('the CPU path keeps the inclusive host radius and float64 inputs around rou
       ...SNAP_LINES,
       features: [
         SNAP_LINES.features[0],
-        {id: 'closer', geometry: {type: 'LineString', coordinates: [[0, height], [6, height]]}}
+        {
+          id: 'closer',
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [0, height],
+              [6, height]
+            ]
+          }
+        }
       ]
     },
     SNAP_NETWORK_PARAMETERS,
@@ -88,8 +116,6 @@ test('the catalog CPU binding preserves multipart rows, caller identities and mi
   const binding = getCatalogBinding('network-snap-points')!;
   const inputs = makeSnapInputs(true);
   const parameters = {coordinateSystem: 'planar', maximumSnapDistance: SNAP_DISTANCE};
-  const twin = vi.mocked(computeMapMatchingOnCPU);
-  twin.mockClear();
   const direct = runCatalogOperation(binding, parameters, inputs);
   expect(twin).toHaveBeenCalledTimes(1);
   expect(twin.mock.calls[0][0].positions).toEqual(Float32Array.of(3, 2, 10, 3, 3, -3, 6, 2, 4, 4));
@@ -111,9 +137,14 @@ test('the catalog CPU binding preserves multipart rows, caller identities and mi
     edge_source_id: ['z-bend', null, 'z-bend', null, 'z-bend', 'a-parallel'],
     fraction: [3 / 14, null, 11 / 14, null, 6 / 14, 4 / 6],
     distance: [2, null, 2, null, 2, 0],
-    geometry: [[3, 0], [null, 2], [8, 3], [3, -3], [6, 0], [4, 4]].map(coordinates =>
-      JSON.stringify({type: 'Point', coordinates})
-    )
+    geometry: [
+      [3, 0],
+      [null, 2],
+      [8, 3],
+      [3, -3],
+      [6, 0],
+      [4, 4]
+    ].map(coordinates => JSON.stringify({type: 'Point', coordinates}))
   });
   expect(direct.summary).toEqual({pointCount: 6, snappedCount: 4, edgeCount: 2});
   expect(
@@ -126,8 +157,6 @@ test('a GPU failure at the public binding uses the twin and preserves caller row
   const failure = vi
     .spyOn(gpuSessions, 'withCatalogGpuSession')
     .mockRejectedValueOnce(new Error('simulated snapping failure'));
-  const twin = vi.mocked(computeMapMatchingOnCPU);
-  twin.mockClear();
   try {
     const result = await runCatalogOperationAsync(
       getCatalogBinding('network-snap-points')!,
@@ -150,9 +179,21 @@ test('a GPU failure at the public binding uses the twin and preserves caller row
     const {columns} = result.tables[0];
     expect(columns['point_index']).toEqual([0, 1, 2, 3, 4, 5]);
     expect(columns['source_id']).toEqual([
-      'multipoint', 'multipoint', 'multipoint', '19', 'corner-tie', 'parallel'
+      'multipoint',
+      'multipoint',
+      'multipoint',
+      '19',
+      'corner-tie',
+      'parallel'
     ]);
-    expect(columns['edge_source_id']).toEqual(['z-bend', null, 'z-bend', null, 'z-bend', 'a-parallel']);
+    expect(columns['edge_source_id']).toEqual([
+      'z-bend',
+      null,
+      'z-bend',
+      null,
+      'z-bend',
+      'a-parallel'
+    ]);
   } finally {
     failure.mockRestore();
     device.destroy();
@@ -162,81 +203,100 @@ test('a GPU failure at the public binding uses the twin and preserves caller row
 test.each([
   {maximumSnapDistance: 0, includeReverse: false},
   {maximumSnapDistance: 0.5, includeReverse: true}
-])(
-  'a point on a length-49 road selects the first road at radius $maximumSnapDistance',
-  ({maximumSnapDistance, includeReverse}) => {
-    const result = runCatalogOperation(
-      getCatalogBinding('network-snap-points')!,
-      {coordinateSystem: 'planar', maximumSnapDistance},
-      makeLength49SnapInputs(includeReverse)
-    );
-    const {columns} = result.tables[0];
-    expect(columns['edge_id']).toEqual(['0:0:0']);
-    expect(columns['edge_source_id']).toEqual(['first-road']);
-    expect(columns['distance']).toEqual([0]);
-    expect(columns['geometry']).toEqual(['{"type":"Point","coordinates":[1,0]}']);
-  }
-);
+])('a point on a length-49 road selects the first road at radius $maximumSnapDistance', ({
+  maximumSnapDistance,
+  includeReverse
+}) => {
+  const result = runCatalogOperation(
+    getCatalogBinding('network-snap-points')!,
+    {coordinateSystem: 'planar', maximumSnapDistance},
+    makeLength49SnapInputs(includeReverse)
+  );
+  const {columns} = result.tables[0];
+  expect(columns['edge_id']).toEqual(['0:0:0']);
+  expect(columns['edge_source_id']).toEqual(['first-road']);
+  expect(columns['distance']).toEqual([0]);
+  expect(columns['geometry']).toEqual(['{"type":"Point","coordinates":[1,0]}']);
+});
 
 test('zero-radius snapping distinguishes a diagonal from a point one float64 step away', () => {
   const graph = catalogNetwork.buildNetworkGraph(
     {
       type: 'FeatureCollection',
-      features: [{geometry: {type: 'LineString', coordinates: [[0, 0], [1, 1]]}}]
+      features: [
+        {
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [0, 0],
+              [1, 1]
+            ]
+          }
+        }
+      ]
     },
     SNAP_NETWORK_PARAMETERS,
     1
   );
-  expect(snapCatalogPointsOnCpu(graph, [[0.5, 0.5], [0.5, 0.5 + 2 ** -53]], 0)).toEqual([
-    {edge: 0, fraction: 0.5, distance: 0, position: [0.5, 0.5]},
-    null
-  ]);
+  expect(
+    snapCatalogPointsOnCpu(
+      graph,
+      [
+        [0.5, 0.5],
+        [0.5, 0.5 + 2 ** -53]
+      ],
+      0
+    )
+  ).toEqual([{edge: 0, fraction: 0.5, distance: 0, position: [0.5, 0.5]}, null]);
 });
 
 test.each([
   {name: 'antimeridian', start: [179, 0], end: [-179, 0], midpoint: [180, 0], radius: 1},
   {name: 'latitude 60', start: [-5, 60], end: [5, 60], midpoint: [0, 60], radius: 20_000}
-])(
-  'the published snap matches the start of a route at $name',
-  ({start, end, midpoint, radius}) => {
-    const lines: CatalogFeatureCollection = {
-      type: 'FeatureCollection',
-      features: [{id: 'road', geometry: {type: 'LineString', coordinates: [start, end]}}]
-    };
-    const origin: CatalogFeatureCollection = {
-      type: 'FeatureCollection',
-      features: [{id: 'midpoint', geometry: {type: 'Point', coordinates: midpoint}}]
-    };
-    const destinations: CatalogFeatureCollection = {
-      type: 'FeatureCollection',
-      features: [{id: 'end', geometry: {type: 'Point', coordinates: end}}]
-    };
-    const parameters = {coordinateSystem: 'EPSG:4326', snapTolerance: 0, maximumSnapDistance: radius};
-    const snap = runCatalogOperation(getCatalogBinding('network-snap-points')!, parameters, {
-      lines,
-      points: origin
-    });
-    const route = runCatalogOperation(getCatalogBinding('network-shortest-path')!, parameters, {
-      lines,
-      origin,
-      destinations
-    });
-    const snapColumns = snap.tables[0].columns;
-    const routeColumns = route.tables[0].columns;
-    expect(snapColumns['edge_source_id']).toEqual(['road']);
-    expect(snapColumns['fraction'][0]).toBeCloseTo(0.5, 8);
-    if (name === 'antimeridian') expect(snapColumns['distance'][0]).toBeCloseTo(0, 5);
-    else expect(snapColumns['distance'][0]).toBeGreaterThan(0);
-    expect(routeColumns['status']).toEqual(['ok']);
-    const snappedPosition = JSON.parse(String(snapColumns['geometry'][0])).coordinates;
-    const routePositions = JSON.parse(String(routeColumns['geometry'][0])).coordinates;
-    expect(routePositions[0]).toEqual(snappedPosition);
-    expect(routePositions[routePositions.length - 1]).toEqual(end);
-    // A source midpoint has linear latitude, and a longitude of ±180 at the dateline.
-    expect(Math.abs(snappedPosition[0])).toBeCloseTo(midpoint[0], 6);
-    expect(snappedPosition[1]).toBeCloseTo(midpoint[1], 6);
-  }
-);
+])('the published snap matches the start of a route at $name', ({
+  name,
+  start,
+  end,
+  midpoint,
+  radius
+}) => {
+  const lines: CatalogFeatureCollection = {
+    type: 'FeatureCollection',
+    features: [{id: 'road', geometry: {type: 'LineString', coordinates: [start, end]}}]
+  };
+  const origin: CatalogFeatureCollection = {
+    type: 'FeatureCollection',
+    features: [{id: 'midpoint', geometry: {type: 'Point', coordinates: midpoint}}]
+  };
+  const destinations: CatalogFeatureCollection = {
+    type: 'FeatureCollection',
+    features: [{id: 'end', geometry: {type: 'Point', coordinates: end}}]
+  };
+  const parameters = {coordinateSystem: 'EPSG:4326', snapTolerance: 0, maximumSnapDistance: radius};
+  const snap = runCatalogOperation(getCatalogBinding('network-snap-points')!, parameters, {
+    lines,
+    points: origin
+  });
+  const route = runCatalogOperation(getCatalogBinding('network-shortest-path')!, parameters, {
+    lines,
+    origin,
+    destinations
+  });
+  const snapColumns = snap.tables[0].columns;
+  const routeColumns = route.tables[0].columns;
+  expect(snapColumns['edge_source_id']).toEqual(['road']);
+  expect(snapColumns['fraction'][0]).toBeCloseTo(0.5, 8);
+  if (name === 'antimeridian') expect(snapColumns['distance'][0]).toBeCloseTo(0, 5);
+  else expect(snapColumns['distance'][0]).toBeGreaterThan(0);
+  expect(routeColumns['status']).toEqual(['ok']);
+  const snappedPosition = JSON.parse(String(snapColumns['geometry'][0])).coordinates;
+  const routePositions = JSON.parse(String(routeColumns['geometry'][0])).coordinates;
+  expect(routePositions[0]).toEqual(snappedPosition);
+  expect(routePositions[routePositions.length - 1]).toEqual(end);
+  // A source midpoint has linear latitude, and a longitude of ±180 at the dateline.
+  expect(Math.abs(snappedPosition[0])).toBeCloseTo(midpoint[0], 6);
+  expect(snappedPosition[1]).toBeCloseTo(midpoint[1], 6);
+});
 
 test('an empty network reports no GPU contributor or search', async () => {
   const device = createNullWebGPUDevice();
@@ -248,7 +308,17 @@ test('an empty network reports no GPU contributor or search', async () => {
       {
         lines: {
           type: 'FeatureCollection',
-          features: [{geometry: {type: 'LineString', coordinates: [[0, 0], [0, 0]]}}]
+          features: [
+            {
+              geometry: {
+                type: 'LineString',
+                coordinates: [
+                  [0, 0],
+                  [0, 0]
+                ]
+              }
+            }
+          ]
         },
         points: {type: 'FeatureCollection', features: [LENGTH_49_FIRST_FIX]}
       },
@@ -265,7 +335,6 @@ test('an empty network reports no GPU contributor or search', async () => {
 });
 
 test('flow and cost bindings batch valid snaps with stable caller row mapping', () => {
-  const twin = vi.mocked(computeMapMatchingOnCPU);
   const lines: CatalogFeatureCollection = {type: 'FeatureCollection', features: [LENGTH_49_ROAD]};
   const origins: CatalogFeatureCollection = {
     type: 'FeatureCollection',
@@ -285,7 +354,6 @@ test('flow and cost bindings batch valid snaps with stable caller row mapping', 
   };
   const parameters = {coordinateSystem: 'planar', maximumSnapDistance: 0};
 
-  twin.mockClear();
   const flow = runCatalogOperation(getCatalogBinding('network-flow-aggregation')!, parameters, {
     lines,
     origins,
@@ -313,10 +381,20 @@ test('flow and cost bindings batch valid snaps with stable caller row mapping', 
   const costPairs = costs.tables[0].columns;
   expect(costPairs['pair_id']).toEqual(['0:0', '0:1', '0:2', '1:0', '1:1', '1:2']);
   expect(costPairs['origin_source_id']).toEqual([
-    'first-fix', 'first-fix', 'first-fix', 'last-fix', 'last-fix', 'last-fix'
+    'first-fix',
+    'first-fix',
+    'first-fix',
+    'last-fix',
+    'last-fix',
+    'last-fix'
   ]);
   expect(costPairs['destination_source_id']).toEqual([
-    'first-end', 'middle-end', 'last-end', 'first-end', 'middle-end', 'last-end'
+    'first-end',
+    'middle-end',
+    'last-end',
+    'first-end',
+    'middle-end',
+    'last-end'
   ]);
   expect(costPairs['status']).toEqual(Array(6).fill('ok'));
   [14, 34, 24, 10, 30, 20].forEach((cost, row) => {

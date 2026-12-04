@@ -48,7 +48,12 @@ export function getSuperpixelConnectivityNodes<Parameters>(
   const parents = createTransientView(graph, `${id}-parents`, 'uint32', cellCount);
   const snapshot = createTransientView(graph, `${id}-snapshot`, 'uint32', cellCount);
   const proposals = createTransientView(graph, `${id}-proposals`, 'uint32', cellCount);
-  const state = createTransientView(graph, `${id}-state`, 'uint32', SUPERPIXEL_COMPONENT_STATE_WORDS);
+  const state = createTransientView(
+    graph,
+    `${id}-state`,
+    'uint32',
+    SUPERPIXEL_COMPONENT_STATE_WORDS
+  );
   const workgroupSize = SUPERPIXEL_WORKGROUP_SIZE;
   const gate = createWGSLDispatchGate(graph, {
     id: `${id}-gate`,
@@ -117,7 +122,9 @@ export function getSuperpixelConnectivityNodes<Parameters>(
           bindings('proposals', proposals, 'atomic'),
           bindings('componentState', state, 'atomic')
         ],
-        declarations: COMPONENT_STATE_WGSL + `
+        declarations:
+          COMPONENT_STATE_WGSL +
+          `
 const WIDTH: u32 = ${width}u;
 
 fn offerJoin(firstParent: u32, neighbor: u32, assigned: u32) {

@@ -180,7 +180,11 @@ test('resident and catalog selection publish direct GPU identities, counts, vali
     const expectedUnmasked = selectSplatFixtureOnCpu(SPHERE_CENTER, SPHERE_RADIUS_METERS, false);
     expect(unmasked.tables[0].columns['source_row']).toEqual(expectedUnmasked.rows);
     expect(unmasked.tables[0].columns['source_id']).toEqual([4294967294, 0, null, 63]);
-    expectPublishedStatus(unmasked.tables[1], expectedUnmasked.count, expectedUnmasked.invalidCount);
+    expectPublishedStatus(
+      unmasked.tables[1],
+      expectedUnmasked.count,
+      expectedUnmasked.invalidCount
+    );
   });
 });
 
@@ -195,10 +199,10 @@ test('cancellation waits for the submitted fence before destroying run buffers',
     const createFence = device.createFence.bind(device);
     const fence = vi.spyOn(device, 'createFence').mockImplementationOnce(() => {
       const actual = createFence();
-      return {
-        signaled: Promise.all([actual.signaled, completion.promise]).then(() => undefined),
-        destroy: () => actual.destroy()
-      } as ReturnType<Device['createFence']>;
+      Object.defineProperty(actual, 'signaled', {
+        value: Promise.all([actual.signaled, completion.promise]).then(() => undefined)
+      });
+      return actual;
     });
     const outputs = vi.spyOn(CatalogGpuSession.prototype, 'output');
     const intercept = vi

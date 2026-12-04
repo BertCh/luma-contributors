@@ -40,8 +40,13 @@ export type DenseSplineSettings = {
 };
 
 export function getCorridorField(values = CORRIDOR_CLEARANCE): DenseClearanceField {
-  return {width: CORRIDOR_GRID.width, height: CORRIDOR_GRID.height,
-    firstCenter: [0.5, 6.5], step: [1, -1], values};
+  return {
+    width: CORRIDOR_GRID.width,
+    height: CORRIDOR_GRID.height,
+    firstCenter: [0.5, 6.5],
+    step: [1, -1],
+    values
+  };
 }
 
 /** Dense, float64 Cox–de Boor table across all knots, with a left limit at the last knot. */
@@ -49,15 +54,19 @@ function getDenseWeights(knots: number[], degree: number, coordinate: number): n
   const atEnd = coordinate === knots[knots.length - 1];
   let weights = knots.slice(1).map((last, index) => {
     const first = knots[index];
-    return Number(atEnd ? first < coordinate && last === coordinate : first <= coordinate && coordinate < last);
+    return Number(
+      atEnd ? first < coordinate && last === coordinate : first <= coordinate && coordinate < last
+    );
   });
   for (let order = 1; order <= degree; order++) {
     const previous = weights;
     weights = previous.slice(1).map((next, index) => {
       const left = knots[index + order] - knots[index];
       const right = knots[index + order + 1] - knots[index + 1];
-      return (left === 0 ? 0 : (coordinate - knots[index]) * previous[index] / left) +
-        (right === 0 ? 0 : (knots[index + order + 1] - coordinate) * next / right);
+      return (
+        (left === 0 ? 0 : ((coordinate - knots[index]) * previous[index]) / left) +
+        (right === 0 ? 0 : ((knots[index + order + 1] - coordinate) * next) / right)
+      );
     });
   }
   return weights;
@@ -69,15 +78,19 @@ function dot(weights: number[], controls: number[]): number {
 
 /** Forms the next derivative spline's control polygon, on the knot vector trimmed at both ends. */
 function differentiate(knots: number[], degree: number, controls: number[]): number[] {
-  return controls.slice(1).map((next, index) =>
-    degree * (next - controls[index]) / (knots[index + degree + 1] - knots[index + 1])
-  );
+  return controls
+    .slice(1)
+    .map(
+      (next, index) =>
+        (degree * (next - controls[index])) / (knots[index + degree + 1] - knots[index + 1])
+    );
 }
 
 function getDenseBasis(controlCount: number, parameter: number): DenseBasis {
   const spanCount = controlCount - 3;
-  const knots = Array.from({length: controlCount + 4}, (_, index) =>
-    Math.max(0, Math.min(index - 3, spanCount)) / spanCount
+  const knots = Array.from(
+    {length: controlCount + 4},
+    (_, index) => Math.max(0, Math.min(index - 3, spanCount)) / spanCount
   );
   const firstKnots = knots.slice(1, -1);
   const position = getDenseWeights(knots, 3, parameter);
@@ -95,11 +108,14 @@ function getDenseBasis(controlCount: number, parameter: number): DenseBasis {
 }
 
 function evaluate(weights: number[], controls: ArrayLike<number>): PlanarPoint {
-  return weights.reduce<[number, number]>((sum, weight, index) => {
-    sum[0] += weight * controls[2 * index];
-    sum[1] += weight * controls[2 * index + 1];
-    return sum;
-  }, [0, 0]);
+  return weights.reduce<[number, number]>(
+    (sum, weight, index) => {
+      sum[0] += weight * controls[2 * index];
+      sum[1] += weight * controls[2 * index + 1];
+      return sum;
+    },
+    [0, 0]
+  );
 }
 
 export function evaluateDenseSpline(controls: ArrayLike<number>, parameter: number) {
@@ -112,14 +128,23 @@ export function evaluateDenseSpline(controls: ArrayLike<number>, parameter: numb
 }
 
 function isUsableCorner(field: DenseClearanceField, index: number): boolean {
-  return Number.isFinite(field.values[index]) && Math.abs(field.values[index]) <= 65536 &&
-    (field.validity === undefined || field.validity[index] !== 0);
+  return (
+    Number.isFinite(field.values[index]) &&
+    Math.abs(field.values[index]) <= 65536 &&
+    (field.validity === undefined || field.validity[index] !== 0)
+  );
 }
 
 /** Interpolates a cell as the polynomial a + b*x + c*y + d*x*y. */
 function evaluateClearance(field: DenseClearanceField, point: PlanarPoint) {
-  const column = Math.max(0, Math.min(field.width - 1, (point[0] - field.firstCenter[0]) / field.step[0]));
-  const row = Math.max(0, Math.min(field.height - 1, (point[1] - field.firstCenter[1]) / field.step[1]));
+  const column = Math.max(
+    0,
+    Math.min(field.width - 1, (point[0] - field.firstCenter[0]) / field.step[0])
+  );
+  const row = Math.max(
+    0,
+    Math.min(field.height - 1, (point[1] - field.firstCenter[1]) / field.step[1])
+  );
   const left = Math.min(Math.floor(column), field.width - 2);
   const top = Math.min(Math.floor(row), field.height - 2);
   const first = top * field.width + left;
@@ -135,7 +160,10 @@ function evaluateClearance(field: DenseClearanceField, point: PlanarPoint) {
   const interaction = bottomRight - bottomLeft - columnSlope;
   return {
     distance: topLeft + columnSlope * x + rowSlope * y + interaction * x * y,
-    gradient: [(columnSlope + interaction * y) / field.step[0], (rowSlope + interaction * x) / field.step[1]] as const
+    gradient: [
+      (columnSlope + interaction * y) / field.step[0],
+      (rowSlope + interaction * x) / field.step[1]
+    ] as const
   };
 }
 
@@ -145,12 +173,18 @@ export function getDenseSplineResidual(
   field: DenseClearanceField,
   minimumClearance: number
 ): number {
-  return Math.max(0, minimumClearance - evaluateClearance(field, evaluateDenseSpline(controls, parameter).position).distance);
+  return Math.max(
+    0,
+    minimumClearance -
+      evaluateClearance(field, evaluateDenseSpline(controls, parameter).position).distance
+  );
 }
 
 function getSampleBasis(controlCount: number, samplesPerSpan: number): DenseBasis[] {
   const intervalCount = (controlCount - 3) * samplesPerSpan;
-  return Array.from({length: intervalCount + 1}, (_, index) => getDenseBasis(controlCount, index / intervalCount));
+  return Array.from({length: intervalCount + 1}, (_, index) =>
+    getDenseBasis(controlCount, index / intervalCount)
+  );
 }
 
 function evaluateObjective(
@@ -164,17 +198,23 @@ function evaluateObjective(
   let objective = 0;
   for (const basis of sampleBasis) {
     const position = evaluate(basis.position, controls);
-    const acceleration = evaluate(basis.secondDerivative, controls).map(value => value / (spanCount * spanCount));
+    const acceleration = evaluate(basis.secondDerivative, controls).map(
+      value => value / (spanCount * spanCount)
+    );
     const clearance = evaluateClearance(field, position);
     const deficit = Number.isFinite(clearance.distance)
       ? Math.max(0, settings.minimumClearance - clearance.distance)
       : 0;
-    objective += (deficit ** 2 + settings.smoothnessWeight * (acceleration[0] ** 2 + acceleration[1] ** 2)) / 2;
+    objective +=
+      (deficit ** 2 + settings.smoothnessWeight * (acceleration[0] ** 2 + acceleration[1] ** 2)) /
+      2;
     for (let coordinate = 2; coordinate < controls.length - 2; coordinate++) {
       const control = Math.floor(coordinate / 2);
       const axis = coordinate % 2;
-      gradient[coordinate] += -deficit * clearance.gradient[axis] * basis.position[control] +
-        settings.smoothnessWeight * acceleration[axis] * basis.secondDerivative[control] / (spanCount * spanCount);
+      gradient[coordinate] +=
+        -deficit * clearance.gradient[axis] * basis.position[control] +
+        (settings.smoothnessWeight * acceleration[axis] * basis.secondDerivative[control]) /
+          (spanCount * spanCount);
     }
   }
   return {
@@ -190,7 +230,10 @@ export function getDenseSplineObjective(
   samplesPerSpan: number
 ): number {
   return evaluateObjective(
-    controls, field, settings, getSampleBasis(controls.length / 2, samplesPerSpan)
+    controls,
+    field,
+    settings,
+    getSampleBasis(controls.length / 2, samplesPerSpan)
   ).objective;
 }
 
@@ -221,7 +264,10 @@ export function fitDenseSpline(
     for (let word = 2; word < controls.length - 2; word += 2) {
       const nextX = project(controls[word] - settings.stepSize * gradient[word], 0);
       const nextY = project(controls[word + 1] - settings.stepSize * gradient[word + 1], 1);
-      largestMove = Math.max(largestMove, Math.hypot(nextX - controls[word], nextY - controls[word + 1]));
+      largestMove = Math.max(
+        largestMove,
+        Math.hypot(nextX - controls[word], nextY - controls[word + 1])
+      );
       controls[word] = nextX;
       controls[word + 1] = nextY;
     }
@@ -234,7 +280,10 @@ export function fitDenseSpline(
       position,
       derivative: evaluate(basis.derivative, controls),
       secondDerivative: evaluate(basis.secondDerivative, controls),
-      residual: Math.max(0, settings.minimumClearance - evaluateClearance(field, position).distance),
+      residual: Math.max(
+        0,
+        settings.minimumClearance - evaluateClearance(field, position).distance
+      ),
       parameter: index / (sampleBasis.length - 1)
     };
   });

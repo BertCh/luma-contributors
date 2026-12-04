@@ -486,7 +486,10 @@ export class GPUSinkhornDivergence implements GPUCommandNodeProducer {
       'output.components': output.components,
       'output.marginalError': output.marginalError,
       ...Object.fromEntries(
-        SINKHORN_CROSS_PLAN_FIELDS.map(name => [`output.crossPlan.${name}`, output.crossPlan?.[name]])
+        SINKHORN_CROSS_PLAN_FIELDS.map(name => [
+          `output.crossPlan.${name}`,
+          output.crossPlan?.[name]
+        ])
       ),
       ...Object.fromEntries(
         Object.entries(output.status ?? {}).map(([name, view]) => [`output.status.${name}`, view])

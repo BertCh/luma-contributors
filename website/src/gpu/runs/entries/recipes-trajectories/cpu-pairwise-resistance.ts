@@ -97,7 +97,16 @@ export default defineOperationRun({
   draw: ({outputs, extra}) => [
     {layer: 'segments', context: true, nodes: outputs.nodes, edges: outputs.edges},
     {layer: 'dots', context: true, positions: outputs.nodes, radius: 5},
-    ...(extra ? [{layer: 'chart' as const, kind: 'bars' as const, values: extra.bars,
-      rectangle: CHART, range: [0, 1.5] as const}] : [])
+    ...(extra
+      ? [
+          {
+            layer: 'chart' as const,
+            kind: 'bars' as const,
+            values: extra.bars,
+            rectangle: CHART,
+            range: [0, 1.5] as const
+          }
+        ]
+      : [])
   ]
 });

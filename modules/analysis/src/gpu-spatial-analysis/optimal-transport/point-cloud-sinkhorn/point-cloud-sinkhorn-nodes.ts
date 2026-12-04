@@ -61,19 +61,11 @@ export const POINT_CLOUD_SINKHORN_FIXED_NODE_BOUND =
 // Four tile/merge pairs, the shared two-node diagnostic reduction, and the gate update.
 export const POINT_CLOUD_SINKHORN_ITERATION_NODE_COUNT = 11;
 
-function read(
-  name: string,
-  view: GraphDataView,
-  type: 'f32' | 'u32' = 'f32'
-): WGSLKernelBinding {
+function read(name: string, view: GraphDataView, type: 'f32' | 'u32' = 'f32'): WGSLKernelBinding {
   return {name, view, type, access: 'read'};
 }
 
-function write(
-  name: string,
-  view: GraphDataView,
-  type: 'f32' | 'u32' = 'f32'
-): WGSLKernelBinding {
+function write(name: string, view: GraphDataView, type: 'f32' | 'u32' = 'f32'): WGSLKernelBinding {
   return {name, view, type, access: 'read_write'};
 }
 
@@ -120,8 +112,10 @@ export function getPointCloudSinkhornNodes<Parameters>(
   const diagnosticRows = Math.max(sourceCount, targetCount);
   const reductionLayout = getRegressionTileLayout(diagnosticRows);
   const diagnosticPartialLength = reductionLayout.tileCount * diagnosticCount;
-  const [diagnosticTileShape, diagnosticMergeShape] =
-    getRowTileSumDispatchShapes(reductionLayout, diagnosticCount);
+  const [diagnosticTileShape, diagnosticMergeShape] = getRowTileSumDispatchShapes(
+    reductionLayout,
+    diagnosticCount
+  );
   const dispatchShapes = [
     [sourceTileInvocations, POINT_CLOUD_SINKHORN_TILE_SIZE],
     [sourceCount],
@@ -393,10 +387,22 @@ export function getPointCloudSinkhornNodes<Parameters>(
     addPairPass(`${prefix}-rows`, sourceCloud, targetCloud, sourceLayout, 0, 1, 'update');
     addPairPass(`${prefix}-columns`, targetCloud, sourceCloud, targetLayout, 2, 3, 'update');
     addPairPass(
-      `${prefix}-measure-source`, sourceCloud, targetCloud, sourceLayout, 0, 1, 'measure-source'
+      `${prefix}-measure-source`,
+      sourceCloud,
+      targetCloud,
+      sourceLayout,
+      0,
+      1,
+      'measure-source'
     );
     addPairPass(
-      `${prefix}-measure-target`, targetCloud, sourceCloud, targetLayout, 2, 3, 'measure-target'
+      `${prefix}-measure-target`,
+      targetCloud,
+      sourceCloud,
+      targetLayout,
+      2,
+      3,
+      'measure-target'
     );
     nodes.push(
       ...getRowTileSumNodes(graph, {

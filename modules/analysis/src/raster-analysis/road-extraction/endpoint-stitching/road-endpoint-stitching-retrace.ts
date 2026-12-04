@@ -38,9 +38,13 @@ export type RoadRetraceOptions = Required<
     GPURoadEndpointStitchingProps,
     'cellSizeMode' | 'maximumIterations' | 'maximumThinningIterations'
   >
-> & Pick<GPURoadEndpointStitchingProps, 'localOrigin' | 'spatialContext'>;
+> &
+  Pick<GPURoadEndpointStitchingProps, 'localOrigin' | 'spatialContext'>;
 
-export function getRoadRetraceGrid(grid: GPURasterMetadata, group: RoadRetraceGroup): GPURasterMetadata {
+export function getRoadRetraceGrid(
+  grid: GPURasterMetadata,
+  group: RoadRetraceGroup
+): GPURasterMetadata {
   const [column, row] = group.pixelBounds;
   const [columnX, rowX, originX, columnY, rowY, originY] = grid.affine;
   return {
@@ -48,18 +52,30 @@ export function getRoadRetraceGrid(grid: GPURasterMetadata, group: RoadRetraceGr
     width: group.width,
     height: group.height,
     affine: [
-      columnX, rowX, originX + column * columnX + row * rowX,
-      columnY, rowY, originY + column * columnY + row * rowY
+      columnX,
+      rowX,
+      originX + column * columnX + row * rowX,
+      columnY,
+      rowY,
+      originY + column * columnY + row * rowY
     ]
   };
 }
 
 /** Same unrolled bounds as GPURasterSkeletonNetwork plus mask, parameter and status glue. */
-export function getRoadRetraceCommandNodeEstimate(group: RoadRetraceGroup, options: RoadRetraceOptions): number {
-  return 40 + 2 * (4 * SKELETON_NETWORK_COMPONENT_ROUNDS + 4) +
-    3 * SKELETON_NETWORK_SCAN_NODE_ALLOWANCE + 3 * (options.maximumThinningIterations + 1) +
-    4 * options.maximumIterations + Math.ceil(Math.log2(group.width * group.height)) +
-    2 * group.tiles.length;
+export function getRoadRetraceCommandNodeEstimate(
+  group: RoadRetraceGroup,
+  options: RoadRetraceOptions
+): number {
+  return (
+    40 +
+    2 * (4 * SKELETON_NETWORK_COMPONENT_ROUNDS + 4) +
+    3 * SKELETON_NETWORK_SCAN_NODE_ALLOWANCE +
+    3 * (options.maximumThinningIterations + 1) +
+    4 * options.maximumIterations +
+    Math.ceil(Math.log2(group.width * group.height)) +
+    2 * group.tiles.length
+  );
 }
 
 export function getRoadRetraceNodes<Parameters>(
@@ -77,7 +93,8 @@ export function getRoadRetraceNodes<Parameters>(
   const groupId = `${id}-retrace-${group.tileIndex}`;
   const cellCount = group.width * group.height;
   const edgeCapacity = 4 * cellCount;
-  const words = (name: string, length: number) => createTransientView(graph, `${groupId}-${name}`, 'uint32', length);
+  const words = (name: string, length: number) =>
+    createTransientView(graph, `${groupId}-${name}`, 'uint32', length);
   const word = (name: string) => words(name, 1);
   const compactStatus = (name: string) => ({
     count: word(`${name}-count`),
@@ -112,7 +129,10 @@ export function getRoadRetraceNodes<Parameters>(
   };
   const raster = words('joined-cells', cellCount);
   const groupParameters = createTransientView(
-    graph, `${groupId}-window-affine`, 'float32', SKELETON_NETWORK_PARAMETER_LENGTH
+    graph,
+    `${groupId}-window-affine`,
+    'float32',
+    SKELETON_NETWORK_PARAMETER_LENGTH
   );
   const overflow = word('overflow');
   const [startColumn, startRow] = group.pixelBounds;
@@ -126,7 +146,13 @@ export function getRoadRetraceNodes<Parameters>(
   });
 
   const nodes = [
-    createFillNode(graph, {id: `${groupId}-clear`, operation: OPERATION, view: raster, type: 'u32', value: '0u'}),
+    createFillNode(graph, {
+      id: `${groupId}-clear`,
+      operation: OPERATION,
+      view: raster,
+      type: 'u32',
+      value: '0u'
+    }),
     ...group.tiles.map(tile => {
       const mask = tile.network.stitchingMask!;
       return createWGSLKernelNode(graph, {

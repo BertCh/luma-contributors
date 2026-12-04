@@ -9,7 +9,11 @@ class MemoryBuffer {
   destroyed = false;
   readonly bytes: Uint8Array;
 
-  constructor(readonly device: Device, readonly byteLength: number, readonly usage: number) {
+  constructor(
+    readonly device: Device,
+    readonly byteLength: number,
+    readonly usage: number
+  ) {
     this.bytes = new Uint8Array(byteLength);
   }
 
@@ -84,12 +88,22 @@ test('run readback packs distinct requests in arrival order and isolates cached 
     await expect(readbacks.capture()(first)).rejects.toThrow('current settled execution');
     readbacks.settle();
     const read = readbacks.capture();
-    const pending = Promise.all([read(first, 4, 4), read(second), read(first, 4, 4), read(first, 0, 4)]);
+    const pending = Promise.all([
+      read(first, 4, 4),
+      read(second),
+      read(first, 4, 4),
+      read(first, 0, 4)
+    ]);
     await Promise.resolve();
     expect(submissions).toHaveLength(1);
     expect(maps).toHaveLength(1);
-    expect(submissions[0].map(copy => [copy.sourceOffset, copy.destinationOffset, copy.size]))
-      .toEqual([[4, 0, 4], [0, 4, 8], [0, 12, 4]]);
+    expect(
+      submissions[0].map(copy => [copy.sourceOffset, copy.destinationOffset, copy.size])
+    ).toEqual([
+      [4, 0, 4],
+      [0, 4, 8],
+      [0, 12, 4]
+    ]);
     maps[0].resolve();
     const results = await pending;
     expect(results).toEqual([
@@ -102,7 +116,9 @@ test('run readback packs distinct requests in arrival order and isolates cached 
     expect(results[2][0]).toBe(11);
     expect((await read(first, 4, 4))[0]).toBe(11);
     expect(submissions).toHaveLength(1);
-    await expect(read(first, 2, 4)).rejects.toThrow('byteOffset and byteLength must be word-aligned');
+    await expect(read(first, 2, 4)).rejects.toThrow(
+      'byteOffset and byteLength must be word-aligned'
+    );
     await expect(read(first, 8, 8)).rejects.toThrow('within the buffer');
     expect(await read(first, 12, 0)).toEqual(new Uint8Array(0));
   } finally {
@@ -183,7 +199,10 @@ test('run readback splits oversized batches and leaves individual reads availabl
     const individual = source(device, [13, 14, 15, 16], Buffer.MAP_READ);
     const pending = Promise.all([read(first), read(second), read(individual)]);
     await Promise.resolve();
-    expect(submissions.map(copies => copies.map(copy => copy.destinationOffset))).toEqual([[0], [0]]);
+    expect(submissions.map(copies => copies.map(copy => copy.destinationOffset))).toEqual([
+      [0],
+      [0]
+    ]);
     maps.forEach(map => map.resolve());
     expect(await pending).toEqual([first, second, individual].map(input => input.memory.bytes));
   } finally {
@@ -249,7 +268,10 @@ test('disjoint ranges of one mappable source share one native map', async () => 
     expect(nativeMaps).toEqual([[0, 12]]);
     mapping.finish?.();
     await checked;
-    expect(nativeMaps).toEqual([[0, 12], [12, 4]]);
+    expect(nativeMaps).toEqual([
+      [0, 12],
+      [12, 4]
+    ]);
     mapping.finish?.();
     expect(await subsequent).toEqual(Uint8Array.of(31, 32, 33, 34));
     expect(submissions).toHaveLength(0);

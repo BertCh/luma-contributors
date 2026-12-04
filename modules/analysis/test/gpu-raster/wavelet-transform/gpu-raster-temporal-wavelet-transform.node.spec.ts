@@ -16,7 +16,10 @@ import {
 } from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
 import {getGPUCommandNodeKernelSources} from '../../utils/gpu-contributor-test-utils';
 import {createRasterContributorFixture} from '../raster-grid/raster-contributor-test-fixture';
-import {liftTemporalWaveletOnCPU} from './temporal-wavelet-transform-reference';
+import {
+  liftMultilevelTemporalWaveletOnCPU,
+  liftTemporalWaveletOnCPU
+} from './temporal-wavelet-transform-reference';
 
 function createFixture(width = 3, height = 2, frameCount = 5) {
   const {graph, grid, view} = createRasterContributorFixture(width, height);
@@ -249,12 +252,17 @@ it('snapshots spatial metadata and ports and declares one bounded time pass', ()
       'raster-temporal-wavelet-transform-lift-time',
       'raster-temporal-wavelet-transform-publish-status'
     ]);
+    expect(nodes.map(node => node.workload?.operation)).toEqual(
+      Array(nodes.length).fill('GPURasterTemporalWaveletTransform')
+    );
     expect(nodes[1].workload).toMatchObject({
       operation: 'GPURasterTemporalWaveletTransform',
       maximumInvocationCount: 18
     });
     expect(
-      nodes[2].resources?.some(resource => 'buffer' in resource && resource.buffer === outputComplete)
+      nodes[2].resources?.some(
+        resource => 'buffer' in resource && resource.buffer === outputComplete
+      )
     ).toBe(true);
     const kernels = getGPUCommandNodeKernelSources(nodes);
     for (const {id, source} of kernels) {
@@ -333,6 +341,241 @@ it('preflights an impossible dispatch and retries with a power of two below a 19
       maximumWorkgroupCount: 4
     });
     expect(allocate).toHaveBeenCalledTimes(1);
+  } finally {
+    graph.device.destroy();
+  }
+});
+
+it('checks multilevel reference bands and inverses against hand-derived signed words', () => {
+  // First cell: [3, -1, 2, -4, 5] -> [2, 0, 2 | -3, -7] -> [1, 1 | -2 | -3, -7].
+  // Second cell: [8, 5, 2, -1, -4] -> [8, 2, -4 | 0, 0] -> [8, -4 | 0 | 0, 0].
+  const odd = [3, 8, -1, 5, 2, 2, -4, -1, 5, -4];
+  const twoLevels = [1, 8, 1, -4, -2, 0, -3, 0, -7, 0];
+  const threeLevels = [1, 2, 0, -12, -2, 0, -3, 0, -7, 0];
+  expect(liftMultilevelTemporalWaveletOnCPU(odd, 5, 2, 'forward')).toEqual(twoLevels);
+  expect(liftMultilevelTemporalWaveletOnCPU(twoLevels, 5, 2, 'inverse')).toEqual(odd);
+  expect(liftMultilevelTemporalWaveletOnCPU(odd, 5, 3, 'forward')).toEqual(threeLevels);
+  expect(liftMultilevelTemporalWaveletOnCPU(threeLevels, 5, 3, 'inverse')).toEqual(odd);
+
+  // The reflected last odd sample produces detail 3 in the outermost band. The next low-pass
+  // prefix is [-7, 6]; detail 13 and update 7 then produce the final DC word 0.
+  const even = [-7, -4, -1, 2, 5, 8];
+  const evenBands = [0, 13, 0, 0, 0, 3];
+  expect(liftMultilevelTemporalWaveletOnCPU(even, 6, 3, 'forward')).toEqual(evenBands);
+  expect(liftMultilevelTemporalWaveletOnCPU(evenBands, 6, 3, 'inverse')).toEqual(even);
+
+  const singleton = [-2147483648, -7];
+  expect(liftMultilevelTemporalWaveletOnCPU(singleton, 1, 1, 'forward')).toEqual(singleton);
+  expect(liftMultilevelTemporalWaveletOnCPU(singleton, 1, 1, 'inverse')).toEqual(singleton);
+});
+
+it('refuses noninteger depths and depths beyond the first singleton', () => {
+  const {graph, props} = createFixture();
+  const singleton = createFixture(2, 1, 1);
+  try {
+    for (const levelCount of [null, -1, 0, 1.5, NaN, Infinity, 4]) {
+      const settings = {
+        ...props,
+        id: 'bounded-time',
+        levelCount
+      } as GPURasterTemporalWaveletTransformProps;
+      expect(() => new GPURasterTemporalWaveletTransform(settings)).toThrow(
+        /^bounded-time levelCount must be an integer in \[1, 3\]/
+      );
+    }
+    expect(
+      () => new GPURasterTemporalWaveletTransform({...singleton.props, levelCount: 2})
+    ).toThrow(/^raster-temporal-wavelet-transform levelCount must be an integer in \[1, 1\]/);
+    expect(new GPURasterTemporalWaveletTransform(singleton.props).levels).toEqual([
+      {frameCount: 1, lowFrameCount: 1}
+    ]);
+  } finally {
+    graph.device.destroy();
+    singleton.graph.device.destroy();
+  }
+});
+
+it.each([
+  {direction: 'forward', extents: [7, 4, 2], copySizes: [24, 12], scratchLength: 24, nodeCount: 7},
+  {
+    direction: 'inverse',
+    extents: [2, 4, 7],
+    copySizes: [42, 12, 24],
+    scratchLength: 42,
+    nodeCount: 8
+  }
+] as const)('snapshots the depth and declares bounded $direction passes over the recorded prefixes', ({
+  direction,
+  extents,
+  copySizes,
+  scratchLength,
+  nodeCount
+}) => {
+  const {graph, props} = createFixture(3, 2, 7);
+  try {
+    const settings = {...props, direction, levelCount: 3};
+    const contributor = new GPURasterTemporalWaveletTransform(settings);
+    settings.levelCount = 1;
+    expect(contributor.levels).toEqual([
+      {frameCount: 7, lowFrameCount: 4},
+      {frameCount: 4, lowFrameCount: 2},
+      {frameCount: 2, lowFrameCount: 1}
+    ]);
+    expect(Object.isFrozen(contributor.levels)).toBe(true);
+    expect(contributor.levels.every(Object.isFrozen)).toBe(true);
+    expect(contributor.estimatedCommandNodeCount).toBe(nodeCount);
+
+    const allocate = vi.spyOn(graph, 'createTransientBuffer');
+    const nodes = contributor.getCommandNodes(graph);
+    expect(nodes).toHaveLength(nodeCount);
+    expect(nodes[0].id).toBe('raster-temporal-wavelet-transform-clear-overflow');
+    expect(nodes.at(-1)?.id).toBe('raster-temporal-wavelet-transform-publish-status');
+    expect(nodes.map(node => node.workload?.operation)).toEqual(
+      Array(nodeCount).fill('GPURasterTemporalWaveletTransform')
+    );
+    const overflowId = 'raster-temporal-wavelet-transform-arithmetic-overflow';
+    const scratchId = 'raster-temporal-wavelet-transform-internal-temporal-scratch';
+    expect(allocate.mock.calls.map(([descriptor]) => descriptor)).toMatchObject([
+      {id: overflowId, byteLength: Uint32Array.BYTES_PER_ELEMENT},
+      {id: scratchId, byteLength: scratchLength * Int32Array.BYTES_PER_ELEMENT}
+    ]);
+    const lifts = nodes.filter(node => node.id.includes('-lift-time'));
+    expect(lifts).toHaveLength(extents.length);
+    for (const [index, node] of lifts.entries()) {
+      const bindings = (node.resources ?? []).flatMap(resource =>
+        'buffer' in resource && 'buffer' in resource.buffer
+          ? [{handle: resource.buffer.buffer, usage: resource.usage}]
+          : []
+      );
+      expect(bindings.map(binding => binding.usage)).toEqual([
+        'storage-read',
+        'storage-read-write',
+        'storage-read-write'
+      ]);
+      const [source, destination, overflow] = bindings.map(binding => binding.handle);
+      expect(new Set([source, destination, overflow]).size).toBe(3);
+      expect(overflow.id).toBe(overflowId);
+      if (direction === 'inverse') {
+        expect(source.id).toBe(scratchId);
+      } else if (index > 0) {
+        expect(destination.id).toBe(scratchId);
+      }
+    }
+    for (const node of nodes) graph.add(node);
+    const kernels = getGPUCommandNodeKernelSources(nodes);
+    expect(
+      kernels.filter(kernel => kernel.id.includes('-lift-time')).map(kernel => kernel.constants)
+    ).toEqual(
+      extents.map(extent =>
+        expect.objectContaining({
+          AXIS_LENGTH: extent,
+          PAIR_GRID_WIDTH: 6,
+          ROW_STRIDE: 6,
+          VERTICAL: 1
+        })
+      )
+    );
+    expect(
+      nodes
+        .filter(node => node.id.includes('-copy-time-level-') || node.id.endsWith('-stage-atlas'))
+        .map(node => node.workload?.maximumInvocationCount)
+    ).toEqual(copySizes);
+  } finally {
+    graph.device.destroy();
+  }
+});
+
+it('checks the full inverse staging dispatch before allocating transient storage', () => {
+  const {graph, props} = createFixture(17, 1, 5);
+  try {
+    const contributor = new GPURasterTemporalWaveletTransform({
+      ...props,
+      direction: 'inverse',
+      levelCount: 2
+    });
+    const allocate = vi.spyOn(graph, 'createTransientBuffer');
+    Object.defineProperty(graph.device, 'limits', {
+      configurable: true,
+      value: {
+        ...graph.device.limits,
+        maxComputeInvocationsPerWorkgroup: 64,
+        maxComputeWorkgroupSizeX: 64,
+        maxComputeWorkgroupsPerDimension: 1
+      }
+    });
+    // The 51 pair invocations fit. The full 85-word staging copy needs two workgroups.
+    expect(() => contributor.getCommandNodes(graph)).toThrow(
+      /^raster-temporal-wavelet-transform requires 2 workgroups, exceeding the 3D dispatch limit of 1/
+    );
+    expect(allocate).not.toHaveBeenCalled();
+  } finally {
+    graph.device.destroy();
+  }
+});
+
+it('checks scratch capacity before reserving either buffer', () => {
+  const {graph, props} = createFixture(1, 1, 5);
+  try {
+    const contributor = new GPURasterTemporalWaveletTransform({
+      ...props,
+      direction: 'inverse',
+      levelCount: 2
+    });
+    const allocate = vi.spyOn(graph, 'createTransientBuffer');
+    Object.defineProperty(graph.device, 'limits', {
+      configurable: true,
+      value: {...graph.device.limits, maxBufferSize: 16}
+    });
+    expect(() => contributor.getCommandNodes(graph)).toThrow(
+      'raster-temporal-wavelet-transform temporal scratch byteLength must be an integer in [4, 16]'
+    );
+    expect(allocate).not.toHaveBeenCalled();
+  } finally {
+    graph.device.destroy();
+  }
+});
+
+it('retries occupied arithmetic overflow and temporal scratch IDs', () => {
+  const {graph, props, values} = createFixture();
+  try {
+    values('bounded-time-arithmetic-overflow', 1);
+    values('bounded-time-internal-temporal-scratch', 1);
+    const allocate = vi.spyOn(graph, 'createTransientBuffer');
+    const contributor = new GPURasterTemporalWaveletTransform({
+      ...props,
+      id: 'bounded-time',
+      direction: 'inverse',
+      levelCount: 2
+    });
+    graph.add(contributor);
+    expect(allocate.mock.calls.map(([descriptor]) => descriptor.id)).toEqual([
+      'bounded-time-arithmetic-overflow',
+      'bounded-time-arithmetic-overflow-1',
+      'bounded-time-internal-temporal-scratch',
+      'bounded-time-internal-temporal-scratch-1'
+    ]);
+  } finally {
+    graph.device.destroy();
+  }
+});
+
+it('uses an available internal scratch ID after reserving the arithmetic overflow buffer', () => {
+  const {graph, props, values} = createFixture();
+  try {
+    values('bounded-time-internal-temporal-scratch', 1);
+    const allocate = vi.spyOn(graph, 'createTransientBuffer');
+    const contributor = new GPURasterTemporalWaveletTransform({
+      ...props,
+      id: 'bounded-time',
+      direction: 'inverse',
+      levelCount: 2
+    });
+    graph.add(contributor);
+    expect(allocate.mock.calls.map(([descriptor]) => descriptor.id)).toEqual([
+      'bounded-time-arithmetic-overflow',
+      'bounded-time-internal-temporal-scratch',
+      'bounded-time-internal-temporal-scratch-1'
+    ]);
   } finally {
     graph.device.destroy();
   }

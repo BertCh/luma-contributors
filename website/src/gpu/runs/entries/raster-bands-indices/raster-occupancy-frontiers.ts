@@ -81,14 +81,21 @@ export default defineOperationRun({
       : builder.allocate('parameters', 'uint32', GPU_RASTER_OCCUPANCY_FRONTIERS_PARAMETER_LENGTH);
     const input = validity
       ? makeGPURasterBand(
-          builder.upload('log-odds', 'sint32', Int32Array.from(inputs.occupancy, word =>
-            word === GPU_RASTER_OCCUPANCY_FREE ? -512 : 0
-          )).view,
+          builder.upload(
+            'log-odds',
+            'sint32',
+            Int32Array.from(inputs.occupancy, word =>
+              word === GPU_RASTER_OCCUPANCY_FREE ? -512 : 0
+            )
+          ).view,
           inputs.grid,
           {id: 'log-odds', validity: validity.view}
         )
-      : makeGPURasterBand(builder.upload('occupancy', 'uint32', inputs.occupancy).view,
-          inputs.grid, {id: 'occupancy'});
+      : makeGPURasterBand(
+          builder.upload('occupancy', 'uint32', inputs.occupancy).view,
+          inputs.grid,
+          {id: 'occupancy'}
+        );
     const column = (name: string) => builder.allocate(name, 'uint32', cellCount);
     const scalar = (name: string) => builder.allocate(name, 'uint32', 1);
     const labels = column('labels');
@@ -127,8 +134,11 @@ export default defineOperationRun({
       update(current) {
         const noDataValue = current.noDataValue === 0 ? NATIVE_NODATA : undefined;
         settings?.write(getGPURasterOccupancyFrontiersParameterValues(noDataValue));
-        validity?.write(Uint32Array.from(inputs.occupancy, word =>
-          Number(word !== GPU_RASTER_OCCUPANCY_UNKNOWN && word !== noDataValue)));
+        validity?.write(
+          Uint32Array.from(inputs.occupancy, word =>
+            Number(word !== GPU_RASTER_OCCUPANCY_UNKNOWN && word !== noDataValue)
+          )
+        );
         context.write(
           Float32Array.from(inputs.occupancy, word => {
             if (word === GPU_RASTER_OCCUPANCY_UNKNOWN || word === noDataValue) return 0;

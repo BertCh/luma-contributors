@@ -21,7 +21,9 @@ import {createLivingAtlasReadback, type LivingAtlasDisplay} from './living-atlas
 export type LivingAtlasOptions = {showStraightRoutes: boolean};
 
 const ANCHORS = LIVING_ATLAS_LABELS.map(({id, name, anchor}) => ({
-  id, name, position: getLivingAtlasPosition(anchor)
+  id,
+  name,
+  position: getLivingAtlasPosition(anchor)
 }));
 const STRAIGHT_ROUTES = LIVING_ATLAS_ROUTES.map(({id, source, destination}) => ({
   id,
@@ -37,7 +39,10 @@ export async function createLivingAtlas(
   const resources = new SpatialAnalysisResources(context.device, 'living-atlas');
   try {
     context.signal.throwIfAborted();
-    const history = resources.createBuffer('history', new Uint32Array(LIVING_ATLAS_LABELS.length * 4));
+    const history = resources.createBuffer(
+      'history',
+      new Uint32Array(LIVING_ATLAS_LABELS.length * 4)
+    );
     const atlas = await createLivingAtlasGraph(resources, history);
     context.signal.throwIfAborted();
     const timingResources = resources.track(
@@ -63,8 +68,10 @@ export async function createLivingAtlas(
       context.setReadout('labelCount', display.labels.length);
       context.setReadout('buildingCount', display.buildings.length);
       context.setReadout('changes', `+${display.appearanceCount} / −${display.disappearanceCount}`);
-      context.setReadout('complete', display.labelsComplete && display.buildingsComplete
-        ? 'Complete' : 'Incomplete');
+      context.setReadout(
+        'complete',
+        display.labelsComplete && display.buildingsComplete ? 'Complete' : 'Incomplete'
+      );
       context.requestLayers();
     });
 
@@ -155,9 +162,10 @@ export async function createLivingAtlas(
             characterSet: 'auto',
             background: true,
             backgroundPadding: [4, 2],
-            getColor: label => dark
-              ? [230, 243, 250, Math.round(255 * label.opacity)]
-              : [22, 38, 58, Math.round(255 * label.opacity)],
+            getColor: label =>
+              dark
+                ? [230, 243, 250, Math.round(255 * label.opacity)]
+                : [22, 38, 58, Math.round(255 * label.opacity)],
             getBackgroundColor: dark ? [19, 31, 46, 240] : [252, 251, 242, 240],
             updateTriggers: {getColor: dark},
             parameters: {depthCompare: 'always', depthWriteEnabled: false}

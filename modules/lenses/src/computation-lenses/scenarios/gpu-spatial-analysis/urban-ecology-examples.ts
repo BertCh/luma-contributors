@@ -166,6 +166,8 @@ export async function buildUrbanEcologyScenario(
     case 'addBuildingTessellationReferenceRecipe':
       return finish(
         await runBuildingTessellation(graph, {
+          // The scenario already names the recipe. Keep its prefix short in recorded node and resource IDs.
+          id: 'tessellation',
           segments: input(
             'building-boundaries',
             'float32x4',

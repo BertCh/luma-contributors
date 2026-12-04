@@ -69,7 +69,12 @@ import {
   validateRunPanel,
   type RunPanelRectangle
 } from './run-panel';
-import {refreshRunPeekEntries, RunReadbacks, type RunPeekEntry, type RunRead} from './run-readbacks';
+import {
+  refreshRunPeekEntries,
+  RunReadbacks,
+  type RunPeekEntry,
+  type RunRead
+} from './run-readbacks';
 import type {TextRunLayer} from './text';
 import {loadFontPixels} from './text/font';
 import {TextLayer} from './text/text-layer';
@@ -412,8 +417,10 @@ export type RunDrawState<Inputs, Outputs, Extra = undefined> = {
   values: ParameterValues;
   theme: DemoTheme;
   world: {width: number; height: number};
-  /** What `afterRun` returned for the latest run; `undefined` for runs without `afterRun`. */
+  /** The latest committed `afterRun` result. */
   extra: Extra;
+  /** Whether `extra` was produced by the execution whose outputs are being drawn. */
+  extraIsCurrent: boolean;
   /** What `interaction.resolve` returned for the current pointer (empty without an interaction). */
   interaction: RunInteractionResult;
   /** The pointer the interaction last resolved, or null without an interaction. */
@@ -456,7 +463,8 @@ export type OperationRunSpec<Inputs, Outputs, Extra = undefined> = {
    * finish meanwhile get one follow-up call for the latest run when it returns, so under a moving
    * pointer it is called less often than the graph runs, and every run that ends a burst gets
    * its call. A rebuild drops the result of a call on the old build, and `draw` keeps the
-   * previous `extra` until the new one is ready. Runs without `afterRun` behave exactly as before.
+   * previous `extra` until the new one is ready. Use `extraIsCurrent` for layers that pair
+   * `extra` with resident outputs from the same submission.
    */
   afterRun?: (state: RunAfterState<Inputs, Outputs>) => Promise<Extra> | Extra;
   /** Layers to draw, in order: input context first, then the operation's output. */
@@ -491,7 +499,12 @@ export type RunScene = GpuScene & {
 
 export type RunSceneContext = GpuSceneContext;
 
-type RunPendingWork = RunStartupStage | 'rebuild' | 'run' | 'pointer settlement' | 'presentation frame';
+type RunPendingWork =
+  | RunStartupStage
+  | 'rebuild'
+  | 'run'
+  | 'pointer settlement'
+  | 'presentation frame';
 
 export type RunSettlement =
   | {status: 'settled'}
@@ -542,10 +555,13 @@ export async function waitForRunSettlement(
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<RunSettlement>(resolve => {
-    timer = setTimeout(() => {
-      resolve(result());
-      controller.abort();
-    }, Math.max(0, deadline - performance.now()));
+    timer = setTimeout(
+      () => {
+        resolve(result());
+        controller.abort();
+      },
+      Math.max(0, deadline - performance.now())
+    );
   });
   try {
     const settle = async () => {
@@ -629,9 +645,10 @@ function readRange(bytes: Uint8Array, format: ValueFormat, count: number): RunVa
   let minimum = Infinity;
   let maximum = -Infinity;
   for (const value of values) {
-    const isValid = format === 'uint32'
-      ? value !== MISSING_UINT32_VALUE
-      : Number.isFinite(value) && Math.abs(value) < INVALID_FLOAT_VALUE_LIMIT;
+    const isValid =
+      format === 'uint32'
+        ? value !== MISSING_UINT32_VALUE
+        : Number.isFinite(value) && Math.abs(value) < INVALID_FLOAT_VALUE_LIMIT;
     if (!isValid) continue;
     if (value < minimum) minimum = value;
     if (value > maximum) maximum = value;
@@ -836,18 +853,27 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
     const pointerParameterIds = new Set<string>();
 
     // CPU copies of buffers the interaction asked to `peek`, refreshed after each run.
-    const peeks = new Map<Buffer, RunPeekEntry>();
+    type PeekRange = RunPeekEntry & {buffer: Buffer; byteOffset: number; byteLength: number};
+    const peeks = new Map<Buffer, Map<string, PeekRange>>();
     /** Bumped on every rebuild: a readback of the previous build's buffers is discarded. */
     let peekEpoch = 0;
     let pendingPeek: Promise<void> | null = null;
     let isPeekQueued = false;
     let hasNewPeek = false;
-    const peek: RunPeek = wanted => {
+    const peek: RunPeek = (wanted, range) => {
       const buffer = wanted.buffer as Buffer;
-      let entry = peeks.get(buffer);
+      const byteOffset = range?.byteOffset ?? 0;
+      const byteLength = range?.byteLength ?? buffer.byteLength;
+      const key = `${byteOffset}:${byteLength}:${wanted.format}`;
+      let ranges = peeks.get(buffer);
+      if (!ranges) {
+        ranges = new Map();
+        peeks.set(buffer, ranges);
+      }
+      let entry = ranges.get(key);
       if (!entry) {
-        entry = {format: wanted.format as RunFormat, data: null, revision: -1};
-        peeks.set(buffer, entry);
+        entry = {buffer, byteOffset, byteLength, format: wanted.format, data: null, revision: -1};
+        ranges.set(key, entry);
         hasNewPeek = true;
       }
       return entry.revision === runCount ? entry.data : null;
@@ -867,9 +893,12 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
             const epoch = peekEpoch;
             const revision = runCount;
             const read = readbacks.capture();
+            const entries = [...peeks.values()].flatMap(ranges =>
+              Array.from(ranges.values(), entry => [entry, entry] as const)
+            );
             const committed = await refreshRunPeekEntries(
-              peeks,
-              buffer => read({buffer}),
+              entries,
+              entry => read(entry, entry.byteOffset, entry.byteLength),
               revision,
               () => !isDestroyed && epoch === peekEpoch && revision === runCount
             );
@@ -955,7 +984,7 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
         applyValues?: boolean;
         isPeekRefresh?: boolean;
         isAfterRebuild?: boolean;
-        isAfterRefresh?: boolean;
+        isSubmissionRefresh?: boolean;
       } = {}
     ) => {
       if (!interaction || isDestroyed) return;
@@ -1003,7 +1032,7 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
         }
       }
       // A peek refresh re-resolves against new output; it must not start another run by itself.
-      if (result.rerun && !options.isPeekRefresh && !options.isAfterRefresh) {
+      if (result.rerun && !options.isPeekRefresh && !options.isSubmissionRefresh) {
         needsRun = true;
       }
       // When a slider owns the values and has moved one away from what this pointer position
@@ -1080,8 +1109,13 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
       const capacity = prefix?.capacity ?? Math.floor(buffer.byteLength / 4);
       const count = prefix?.count;
       let request = previousRanges.get(index);
-      if (!request || request.buffer !== buffer || request.format !== format ||
-          request.capacity !== capacity || request.count !== count) {
+      if (
+        !request ||
+        request.buffer !== buffer ||
+        request.format !== format ||
+        request.capacity !== capacity ||
+        request.count !== count
+      ) {
         request = {index, buffer, format, capacity, count, range: null};
         needsExtraRanges = true;
       }
@@ -1245,17 +1279,18 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
           const count = getCountBuffer(layer.count, capacity);
           try {
             return {
-              layer: values || highlight
-                ? new ValuedLineLayer(
-                    device,
-                    layer.segments.buffer,
-                    count.buffer,
-                    capacity,
-                    values?.buffer,
-                    values ? getValueFormat(values) : 'float32',
-                    highlight
-                  )
-                : new SegmentListLayer(device, layer.segments.buffer, count.buffer, capacity),
+              layer:
+                values || highlight
+                  ? new ValuedLineLayer(
+                      device,
+                      layer.segments.buffer,
+                      count.buffer,
+                      capacity,
+                      values?.buffer,
+                      values ? getValueFormat(values) : 'float32',
+                      highlight
+                    )
+                  : new SegmentListLayer(device, layer.segments.buffer, count.buffer, capacity),
               owned: count.owned
             };
           } catch (error) {
@@ -1369,8 +1404,13 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
           return {
             layer: layerObject,
             look: {
-              ...getLook(index, layer, layer.segmentValues ?? layer.values, undefined,
-                layer.segmentValues ? {capacity: layer.edges.length} : undefined),
+              ...getLook(
+                index,
+                layer,
+                layer.segmentValues ?? layer.values,
+                undefined,
+                layer.segmentValues ? {capacity: layer.edges.length} : undefined
+              ),
               radius: layer.radius ?? 1.4
             }
           };
@@ -1378,12 +1418,13 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
         case 'paths':
         case 'triangles': {
           const segmentValues = layer.layer === 'lines' ? layer.segmentValues : undefined;
-          const prefix = layer.layer === 'lines' && segmentValues
-            ? {
-                capacity: layer.segments.length,
-                count: typeof layer.count === 'number' ? layer.count >>> 0 : layer.count?.buffer
-              }
-            : undefined;
+          const prefix =
+            layer.layer === 'lines' && segmentValues
+              ? {
+                  capacity: layer.segments.length,
+                  count: typeof layer.count === 'number' ? layer.count >>> 0 : layer.count?.buffer
+                }
+              : undefined;
           const look = getLook(index, layer, segmentValues, undefined, prefix);
           return {
             layer: layerObject,
@@ -1392,10 +1433,10 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
               radius: layer.radius ?? 1.2,
               solid: segmentValues
                 ? look.solid
-                : layer.color ?? [
+                : (layer.color ?? [
                     ...(layer.context ? theme.muted : theme.ink),
                     layer.context ? 0.6 : 0.9
-                  ]
+                  ])
             }
           };
         }
@@ -1452,24 +1493,30 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
         byCount.set(count, pending);
         return pending;
       };
-      return Promise.all([...wantedRanges.values()].map(async request => {
-        const {buffer, capacity, count, format} = request;
-        const size = typeof count === 'number' ? Math.min(capacity, count) : capacity;
-        try {
-          // Take the count and the values in the same batch. A second submission could see a
-          // different execution or a new pointer-written count.
-          const [bytes, countBytes] = await Promise.all([
-            readWords(buffer, size),
-            typeof count === 'object' ? readWords(count, 1) : undefined
-          ]);
-          const liveCount = countBytes
-            ? new DataView(countBytes.buffer, countBytes.byteOffset, countBytes.byteLength).getUint32(0, true)
-            : size;
-          return {request, range: readRange(bytes, format, liveCount)};
-        } catch {
-          return null;
-        }
-      }));
+      return Promise.all(
+        [...wantedRanges.values()].map(async request => {
+          const {buffer, capacity, count, format} = request;
+          const size = typeof count === 'number' ? Math.min(capacity, count) : capacity;
+          try {
+            // Take the count and the values in the same batch. A second submission could see a
+            // different execution or a new pointer-written count.
+            const [bytes, countBytes] = await Promise.all([
+              readWords(buffer, size),
+              typeof count === 'object' ? readWords(count, 1) : undefined
+            ]);
+            const liveCount = countBytes
+              ? new DataView(
+                  countBytes.buffer,
+                  countBytes.byteOffset,
+                  countBytes.byteLength
+                ).getUint32(0, true)
+              : size;
+            return {request, range: readRange(bytes, format, liveCount)};
+          } catch {
+            return null;
+          }
+        })
+      );
     };
     /** The range read in flight, including the follow-up it owes to requests made meanwhile. */
     let pendingRanges: Promise<void> | null = null;
@@ -1519,6 +1566,7 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
 
     // Post-run results (`afterRun`): the latest committed value, its buffers, and the run in flight.
     let extra: Extra | undefined;
+    let extraRevision: number | undefined;
     let extraBuffers: RunBufferSet | null = null;
     let afterGeneration = 0;
     let pendingAfter: Promise<void> | null = null;
@@ -1533,6 +1581,7 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
             theme,
             world,
             extra: extra as Extra,
+            extraIsCurrent: extraRevision === runCount,
             interaction: pointerState.result,
             pointer: pointerState.pointer
           })
@@ -1615,6 +1664,9 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
       afterFailure = undefined;
       executionValues = {...values};
       readbacks.settle();
+      if (interaction?.resolveOnSubmit && pointerState.pointer) {
+        applyPointer({applyValues: false, isSubmissionRefresh: true});
+      }
     };
 
     /**
@@ -1657,8 +1709,9 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
       extraBuffers?.destroy();
       extraBuffers = staged;
       extra = result;
+      extraRevision = revision;
       if (interaction?.resolveAfterRun && pointerState.pointer) {
-        applyPointer({applyValues: false, isAfterRefresh: true});
+        applyPointer({applyValues: false, isSubmissionRefresh: true});
       }
       needsExtraRanges = true;
       framesToDraw = 3;
@@ -2001,7 +2054,11 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
             },
             timeoutMilliseconds
           );
-          if (timeoutMilliseconds === undefined && !isDestroyed && settlement.status === 'settled') {
+          if (
+            timeoutMilliseconds === undefined &&
+            !isDestroyed &&
+            settlement.status === 'settled'
+          ) {
             await nextAnimationFrame();
           }
           if (isDestroyed) return {status: 'destroyed'};
@@ -2034,7 +2091,13 @@ function collectBuffers(layer: RunLayer): unknown[] {
         ...highlightSignature(layer.highlight)
       ];
     case 'image':
-      return [layer.colors, layer.columns, layer.rows, layer.encoding, ...panelSignature(layer.panel)];
+      return [
+        layer.colors,
+        layer.columns,
+        layer.rows,
+        layer.encoding,
+        ...panelSignature(layer.panel)
+      ];
     case 'dots':
       return [layer.positions, layer.values, layer.count];
     case 'segments':
@@ -2047,7 +2110,10 @@ function collectBuffers(layer: RunLayer): unknown[] {
       ];
     case 'lines':
       return [
-        layer.segments, layer.count, layer.segmentValues, ...highlightSignature(layer.highlight)
+        layer.segments,
+        layer.count,
+        layer.segmentValues,
+        ...highlightSignature(layer.highlight)
       ];
     case 'paths':
       return [layer.nodes, layer.ids, layer.count];

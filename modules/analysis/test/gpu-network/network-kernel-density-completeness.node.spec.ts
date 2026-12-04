@@ -8,15 +8,15 @@ import {
   getWGSLKernelNodeRecord,
   recordWGSLKernelNodes
 } from '../../src/analysis-core/kernels/wgsl-kernel-nodes';
-import {GPUNetworkInhomogeneousK} from '../../src/gpu-network/gpu-network-inhomogeneous-k';
-import {GPUNetworkKernelDensity} from '../../src/gpu-network/gpu-network-kernel-density';
+import {GPUNetworkInhomogeneousK} from '../../src/gpu-network/network-point-process/gpu-network-inhomogeneous-k';
+import {GPUNetworkKernelDensity} from '../../src/gpu-network/network-point-process/gpu-network-kernel-density';
 import {createNullWebGPUDevice} from '../utils/gpu-contributor-test-utils';
 import {
   createCPUGraphMemory,
   executeCommandNodesOnCPU
 } from '../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
 
-it('Decision 26 requires a named KDE status map', () => {
+it('requires a named KDE status map and refuses destinations without writers', () => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   const view = <Format extends 'float32' | 'uint32'>(name: string, format: Format) =>
@@ -45,6 +45,13 @@ it('Decision 26 requires a named KDE status map', () => {
           }
         })
     ).toThrow(/^density-migration .*use output\.validity/);
+    const status = {
+      invalidCount: view('invalid-count', 'uint32'),
+      overflow: view('overflow', 'uint32')
+    };
+    expect(() => new GPUNetworkKernelDensity({...props, output: {...output, status}})).toThrow(
+      /^density-migration .*output\.status\.overflow has no writer; supported fields: invalidCount, complete/
+    );
   } finally {
     device.destroy();
   }
@@ -362,7 +369,7 @@ it('B1 captures inherited density evidence and nested destinations once before v
   }
 });
 
-it('B1 captures inherited inhomogeneous K intensity once and executes the validated snapshot', () => {
+it('B1 captures inherited inhomogeneous K intensity once before declaring nodes', () => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   let serial = 0;

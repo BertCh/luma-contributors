@@ -9,6 +9,10 @@ import type {
   GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {captureConstructionFields} from '../../../analysis-core/kernels/construction-snapshot';
+import {
+  validateCommandNodeBudget,
+  validateRequirement
+} from '../../../analysis-core/kernels/gpu-contributor-utils';
 import {getSplatCodebookQueryNodes} from './splat-codebook-kernels';
 import {
   SPLAT_CODEBOOK_QUERY_ID,
@@ -23,6 +27,14 @@ import {
   type GPUSplatCodebookShape,
   type GPUSplatCodebookStatus
 } from './splat-codebook-parameters';
+import {getSplatRayCodebookNodes} from './splat-ray-codebook-kernels';
+import {
+  getSplatCodebookRayInputs,
+  snapshotSplatCodebookRayHits,
+  snapshotSplatCodebookRayOutput,
+  type GPUSplatCodebookRayHits,
+  type GPUSplatCodebookRayOutput
+} from './splat-ray-codebook-parameters';
 
 const INPUT_STATUS_FIELDS = ['complete', 'inputIncomplete', 'approximation'] as const;
 
@@ -43,6 +55,8 @@ export type GPUSplatCodebookQueryOutput = {
    * and no inherited loss. Approximation carries the encoder flag and defaults to one.
    */
   status: GPUSplatCodebookStatus;
+  /** Optional results indexed by ray row. Supply together with the `rayHits` input. */
+  rayHits?: GPUSplatCodebookRayOutput;
 };
 
 export type GPUSplatCodebookQueryProps = GPUSplatCodebookShape & {
@@ -55,6 +69,8 @@ export type GPUSplatCodebookQueryProps = GPUSplatCodebookShape & {
   sourceIds: GraphDataView<'uint32'>;
   /** Optional upstream code completeness, inherited loss and approximation. */
   inputStatus?: GPUSplatCodebookQueryInputStatus;
+  /** Optional selected raycast hits. Their Gaussian rows must use the codebook's scene order. */
+  rayHits?: GPUSplatCodebookRayHits;
   output: GPUSplatCodebookQueryOutput;
 };
 
@@ -64,14 +80,17 @@ export type GPUSplatCodebookQueryProps = GPUSplatCodebookShape & {
  * finite vector with at least one normal component. Missing codes give ordinary no-data.
  * Out-of-range codes and unusable codewords clear completeness and give no-data to affected rows.
  * The codebook must use the same row-to-code mapping as the encoder.
+ * Optionally gathers those same scene scores by the row selected by each ray. The gathered
+ * validity only describes score availability. A partial raycast may still supply a usable score
+ * for its provisional hit, with the loss reported in the ray result's separate scalar status.
  *
- * Compile-time: id, rowCount, featureCount, codebookCount, all view layouts and optional ports.
- * Per-frame: the contents of the code, codebook, source ID, query and status views.
+ * Compile-time: id, rowCount, featureCount, codebookCount, ray count, view layouts and optional ports.
+ * Per-frame: the contents of the code, codebook, source ID, query, selected hit and status views.
  */
 export class GPUSplatCodebookQuery implements GPUCommandNodeProducer {
   readonly id: string;
-  /** One bounded search with three upstream commands, plus five analysis commands. */
-  readonly estimatedCommandNodeCount = 8;
+  /** At most eight commands for the scene query and six for the optional ray gather. */
+  readonly estimatedCommandNodeCount: number;
   private readonly plan: GPUSplatCodebookQueryProps & {id: string};
   private readonly graphViews: Readonly<Record<string, GraphDataView | undefined>>;
 
@@ -86,6 +105,7 @@ export class GPUSplatCodebookQuery implements GPUCommandNodeProducer {
       'query',
       'sourceIds',
       'inputStatus',
+      'rayHits',
       'output'
     ]);
     const id = props.id ?? SPLAT_CODEBOOK_QUERY_ID;
@@ -97,7 +117,11 @@ export class GPUSplatCodebookQuery implements GPUCommandNodeProducer {
     validateSplatCodebookView(id, 'sourceIds', sourceIds, 'uint32', rowCount);
 
     const inputs: Record<string, GraphDataView | undefined> = {codebook, codes, query, sourceIds};
-    const inputStatus = snapshotSplatCodebookInputStatus(id, props.inputStatus, INPUT_STATUS_FIELDS);
+    const inputStatus = snapshotSplatCodebookInputStatus(
+      id,
+      props.inputStatus,
+      INPUT_STATUS_FIELDS
+    );
     for (const name of INPUT_STATUS_FIELDS) {
       inputs[`inputStatus.${name}`] = inputStatus?.[name];
     }
@@ -106,15 +130,23 @@ export class GPUSplatCodebookQuery implements GPUCommandNodeProducer {
       'scores',
       'validity',
       'sourceIds',
-      'status'
+      'status',
+      'rayHits'
     ]);
     const status = snapshotSplatCodebookStatus(id, outputFields.status);
     validateSplatCodebookView(id, 'output.scores', outputFields.scores, 'float32', rowCount);
     validateSplatCodebookView(id, 'output.validity', outputFields.validity, 'uint32', rowCount);
     validateSplatCodebookView(id, 'output.sourceIds', outputFields.sourceIds, 'uint32', rowCount);
-    this.graphViews = validateSplatCodebookPorts(
+    validateRequirement(
       id,
-      inputs,
+      (props.rayHits === undefined) === (outputFields.rayHits === undefined),
+      'rayHits and output.rayHits must be supplied together'
+    );
+    const rayHits =
+      props.rayHits === undefined ? undefined : snapshotSplatCodebookRayHits(id, props.rayHits);
+    const sceneViews = validateSplatCodebookPorts(
+      id,
+      rayHits ? {...inputs, ...getSplatCodebookRayInputs(rayHits)} : inputs,
       {
         'output.scores': outputFields.scores,
         'output.validity': outputFields.validity,
@@ -122,13 +154,36 @@ export class GPUSplatCodebookQuery implements GPUCommandNodeProducer {
       },
       status
     );
-    this.plan = {...props, id, inputStatus, output: {...outputFields, status}};
+    const rayOutput =
+      rayHits && outputFields.rayHits !== undefined
+        ? snapshotSplatCodebookRayOutput(
+            id,
+            outputFields.rayHits,
+            rayHits.hitRows.length,
+            sceneViews
+          )
+        : undefined;
+    this.graphViews = rayOutput ? {...sceneViews, ...rayOutput.views} : sceneViews;
+    this.plan = {
+      ...props,
+      id,
+      inputStatus,
+      rayHits,
+      output: {...outputFields, status, rayHits: rayOutput?.output}
+    };
+    this.estimatedCommandNodeCount = 8 + (rayHits ? (rayHits.hitRows.length > 0 ? 6 : 2) : 0);
+    validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     preflightSplatCodebook(graph, this.id, this.graphViews, this.plan.codebookCount);
-    return getSplatCodebookQueryNodes(graph, this.plan);
+    const {rayHits, output} = this.plan;
+    const sceneNodes = getSplatCodebookQueryNodes(graph, this.plan);
+    if (rayHits && output.rayHits) {
+      sceneNodes.push(...getSplatRayCodebookNodes(graph, this.id, output, rayHits, output.rayHits));
+    }
+    return sceneNodes;
   }
 }

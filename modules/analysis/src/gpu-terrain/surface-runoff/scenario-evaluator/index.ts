@@ -18,3 +18,15 @@ export type {
 } from './terrain-runoff-scenario-level';
 export {getGPUTerrainRunoffForcingParameterValues} from './terrain-runoff-scenario-parameters';
 export type {GPUTerrainRunoffForcingOptions} from './terrain-runoff-scenario-parameters';
+
+export {
+  getGPUTerrainRunoffEnsembleParameterValues,
+  GPUTerrainRunoffEnsemble,
+  GPU_TERRAIN_RUNOFF_ENSEMBLE_MAXIMUM_WORLD_COUNT
+} from './scenario-ensemble/index';
+export type {
+  GPUTerrainRunoffEnsembleOutput,
+  GPUTerrainRunoffEnsembleProps,
+  GPUTerrainRunoffEnsembleWorld,
+  GPUTerrainShallowWaterRunoffEnsembleWorld
+} from './scenario-ensemble/index';

@@ -2,6 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  getPoissonGLMDesignWGSL,
+  getPoissonGLMInformationTermsWGSL,
+  getPoissonGLMLinearCombinationWGSL,
+  getPoissonGLMLogOffsetWGSL,
+  POISSON_GLM_INITIAL_TERMS_WGSL
+} from '../../analysis-core/kernels/poisson-glm-wgsl';
 import {getDenseCholeskyWGSL} from '../../analysis-core/kernels/dense-solve-wgsl';
 import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
@@ -76,25 +83,12 @@ fn getPairState(row: u32) -> u32 {
   return ${props.pairState ? 'pairStates[pairStatesOffset + row]' : '1u'};
 }
 `;
-  const design = /* wgsl */ `
-fn getLogOffset(row: u32) -> f32 {
-  return ${props.offset ? 'offsets[offsetsOffset + row]' : '0.0'};
-}
-fn getDesignValue(row: u32, column: u32) -> f32 {
-  if (column == 0u) { return 1.0; }
-  return covariates[covariatesOffset + row * COVARIATE_COUNT + column - 1u];
-}
-`;
-  const linearPredictor = /* wgsl */ `
-fn getLinearCombination(row: u32, start: u32) -> f32 {
-  var result = 0.0;
-  for (var column = 0u; column < COEFFICIENT_COUNT; column++) {
-    result = result + getDesignValue(row, column) * fitState[fitStateOffset + start + column];
-  }
-  return result;
-}
-`;
+  const design =
+    getPoissonGLMDesignWGSL('covariates[covariatesOffset + row * COVARIATE_COUNT + column - 1u]') +
+    getPoissonGLMLogOffsetWGSL(props.offset ? 'offsets[offsetsOffset + row]' : '0.0');
+  const linearPredictor = getPoissonGLMLinearCombinationWGSL('fitState');
   const initialContribution = /* wgsl */ `
+${POISSON_GLM_INITIAL_TERMS_WGSL}
 fn getInitialContribution(row: u32, field: u32) -> f32 {
   let rowState = getPairState(row);
   if (rowState == 2u) { return 0.0; }
@@ -111,12 +105,7 @@ fn getInitialContribution(row: u32, field: u32) -> f32 {
     valid = valid && isFiniteValue(value) && abs(value) <= MAXIMUM_ABSOLUTE_COVARIATE;
   }
   if (!valid) { return select(0.0, 1.0, field == 3u); }
-  switch field {
-    case 0u: { return flow; }
-    case 1u: { return exp(logOffset); }
-    case 2u: { return 1.0; }
-    default: { return 0.0; }
-  }
+  return getPoissonInitialTerm(field, flow, logOffset);
 }
 `;
   const offsetExtentContribution = /* wgsl */ `
@@ -211,6 +200,7 @@ fn getOffsetExtentContribution(row: u32, field: u32) -> f32 {
   }
 `;
   const informationContribution = /* wgsl */ `
+${getPoissonGLMInformationTermsWGSL(true)}
 fn getInformationContribution(row: u32, field: u32) -> f32 {
   let start = rowStatisticsOffset + row * ROW_STATISTIC_COUNT;
   if (field == ${invalidLogMeanField}u) {
@@ -219,19 +209,7 @@ fn getInformationContribution(row: u32, field: u32) -> f32 {
   // Excluded rows may carry nonfinite covariates, so avoid even a zero-weight product.
   let weight = rowStatistics[start + 1u];
   if (weight <= 0.0) { return 0.0; }
-  if (field < COEFFICIENT_COUNT) {
-    return rowStatistics[start] * getDesignValue(row, field);
-  }
-  var entry = field - COEFFICIENT_COUNT;
-  for (var lowerRow = 0u; lowerRow < COEFFICIENT_COUNT; lowerRow++) {
-    let rowWidth = lowerRow + 1u;
-    if (entry < rowWidth) {
-      let scale = sqrt(weight);
-      return (scale * getDesignValue(row, lowerRow)) * (scale * getDesignValue(row, entry));
-    }
-    entry = entry - rowWidth;
-  }
-  return 0.0;
+  return getPoissonInformationTerm(row, field, rowStatistics[start], weight);
 }
 `;
   const stepContribution = /* wgsl */ `

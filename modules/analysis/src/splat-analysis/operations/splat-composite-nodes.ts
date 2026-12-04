@@ -93,6 +93,7 @@
 
 import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
+import {allocateScratchResource} from '../../analysis-core/kernels/allocate-scratch-resource';
 import {COMPENSATED_SUM_WGSL} from '../../analysis-core/kernels/compensated-sum-wgsl';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -749,15 +750,17 @@ ${props.finish}`
 /** Declares status publication and the compositing dispatch from a validated plan. @internal */
 export function getSplatCompositeNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
-  plan: SplatCompositePlan
+  plan: SplatCompositePlan,
+  settingsFallbackId?: string
 ): GPUCommandNode<Parameters>[] {
-  return declareSplatCompositeNodes(graph, plan).nodes;
+  return declareSplatCompositeNodes(graph, plan, settingsFallbackId).nodes;
 }
 
 /** Declares a composite and returns its optional graph-owned settings view for downstream passes. @internal */
 export function declareSplatCompositeNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
-  plan: SplatCompositePlan
+  plan: SplatCompositePlan,
+  settingsFallbackId?: string
 ): {nodes: GPUCommandNode<Parameters>[]; initialParameters?: GraphDataView<'float32'>} {
   const {initialParameterBindingIndex, initialParameterWords, imageOverflow} = plan;
   const {reset} = plan;
@@ -782,11 +785,11 @@ export function declareSplatCompositeNodes<Parameters>(
       initialParameterWords.length * Float32Array.BYTES_PER_ELEMENT,
       'reduce the initial parameter count'
     );
-    const uploaded = createSpatialStatisticsParameterNodes(
-      graph,
-      `${plan.id}-settings`,
-      new Float32Array(Uint32Array.from(initialParameterWords).buffer)
-    );
+    const parameterValues = new Float32Array(Uint32Array.from(initialParameterWords).buffer);
+    const settingsId = `${plan.id}-settings`;
+    const createSettings = (resourceId: string) =>
+      createSpatialStatisticsParameterNodes(graph, resourceId, parameterValues);
+    const uploaded = allocateScratchResource(settingsId, createSettings, settingsFallbackId);
     initialParameters = uploaded.parameters;
     parameterNodes = uploaded.nodes;
     const bindings = [...walk.bindings];

@@ -151,13 +151,18 @@ it('budgets the complete S2 pyramid even when its aggregation fits on its own', 
       totalUpperBound: 47_112
     });
     expect(plan.feasible).toBe(false);
-    expect(plan.constraints.find(constraint => constraint.name === 'pyramid commands')).toMatchObject({
+    expect(
+      plan.constraints.find(constraint => constraint.name === 'pyramid commands')
+    ).toMatchObject({
       maximum: 32_768,
       received: 47_112,
       satisfied: false
     });
-    const view = <Format extends 'uint32' | 'uint32x2'>(name: string, format: Format, length: number) =>
-      createTransientView(graph, name, format, length);
+    const view = <Format extends 'uint32' | 'uint32x2'>(
+      name: string,
+      format: Format,
+      length: number
+    ) => createTransientView(graph, name, format, length);
     const levels = resolutions.map(resolution => ({
       cells: view(`cells-${resolution}`, 'uint32x2', 4),
       rowCount: view(`rows-${resolution}`, 'uint32', 4),

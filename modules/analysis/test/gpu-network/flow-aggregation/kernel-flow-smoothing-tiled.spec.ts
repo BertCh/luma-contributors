@@ -17,7 +17,11 @@ import {
   TILED_FLOW_TEST_ZONE_COUNT
 } from './kernel-flow-smoothing-tiled-oracle';
 
-function expectFloatRows(actual: ArrayLike<number>, expected: ArrayLike<number>, tolerance: number) {
+function expectFloatRows(
+  actual: ArrayLike<number>,
+  expected: ArrayLike<number>,
+  tolerance: number
+) {
   expect(actual.length).toBe(expected.length);
   for (let row = 0; row < expected.length; row++) {
     const value = actual[row];
@@ -43,13 +47,25 @@ it('matches sparse OD sums above 1,024 zones and clears the graph on empty repla
   const expected = computeFlowSmoothingOracle(scene);
   try {
     const originZoneIds = input('origins', 'uint32', [
-      ...scene.flows.map(flow => flow[0]), zoneCount, 0, 0, 0
+      ...scene.flows.map(flow => flow[0]),
+      zoneCount,
+      0,
+      0,
+      0
     ]);
     const destinationZoneIds = input('destinations', 'uint32', [
-      ...scene.flows.map(flow => flow[1]), 0, 0, 10, 64
+      ...scene.flows.map(flow => flow[1]),
+      0,
+      0,
+      10,
+      64
     ]);
     const weights = input('weights', 'float32', [
-      ...scene.flows.map(flow => flow[2]), 99, Infinity, 99, 99
+      ...scene.flows.map(flow => flow[2]),
+      99,
+      Infinity,
+      99,
+      99
     ]);
     // Only the live prefix requires distinct pairs. The tail includes a repeated coordinate.
     const count = input('count', 'uint32', [scene.flows.length + 2]);
@@ -67,7 +83,9 @@ it('matches sparse OD sums above 1,024 zones and clears the graph on empty repla
         positions: input('positions', 'float32x2', Array.from(scene.positions)),
         locationWeights: input('location-weights', 'float32', Array.from(scene.locationWeights)),
         parameters: input(
-          'parameters', 'float32', Array.from(getGPUKernelFlowSmoothingParameterValues(scene))
+          'parameters',
+          'float32',
+          Array.from(getGPUKernelFlowSmoothingParameterValues(scene))
         ),
         flows: {
           kind: 'pairs',
@@ -125,11 +143,15 @@ it('checks a signed shell across sort blocks and skips distant NaN flows in a de
     }
     const denseBacking = input('matrix-with-leading-word', 'float32', dense);
     const matrix = graph.createDataView(denseBacking.buffer, {
-      format: 'float32', length: matrixLength, byteOffset: 4
+      format: 'float32',
+      length: matrixLength,
+      byteOffset: 4
     });
     const smoothedBacking = output('smoothed-with-padding', 'float32', matrixLength + 2);
     const smoothed = graph.createDataView(smoothedBacking.buffer, {
-      format: 'float32', length: matrixLength, byteOffset: 4
+      format: 'float32',
+      length: matrixLength,
+      byteOffset: 4
     });
     const radii = output('radii', 'float32', zoneCount);
     graph.add(
@@ -137,7 +159,9 @@ it('checks a signed shell across sort blocks and skips distant NaN flows in a de
         positions: input('positions', 'float32x2', Array.from(scene.positions)),
         locationWeights: input('location-weights', 'float32', Array.from(scene.locationWeights)),
         parameters: input(
-          'parameters', 'float32', Array.from(getGPUKernelFlowSmoothingParameterValues(scene))
+          'parameters',
+          'float32',
+          Array.from(getGPUKernelFlowSmoothingParameterValues(scene))
         ),
         flows: {kind: 'matrix', matrix},
         output: {smoothed, radii}
@@ -174,13 +198,15 @@ it('keeps the net of opposite large flows and 1,022 unit flows on either axis', 
       matrix[isolated * zoneCount + zone] = value;
     }
     const smoothed = output('smoothed', 'float32', zoneCount ** 2);
-    graph.add(new GPUKernelFlowSmoothing({
-      positions: input('positions', 'float32x2', positions),
-      locationWeights: input('location-weights', 'float32', Array<number>(zoneCount).fill(1)),
-      parameters: input('parameters', 'float32', [1, 0.5, 0, 0]),
-      flows: {kind: 'matrix', matrix: input('matrix', 'float32', matrix)},
-      output: {smoothed}
-    }));
+    graph.add(
+      new GPUKernelFlowSmoothing({
+        positions: input('positions', 'float32x2', positions),
+        locationWeights: input('location-weights', 'float32', Array<number>(zoneCount).fill(1)),
+        parameters: input('parameters', 'float32', [1, 0.5, 0, 0]),
+        flows: {kind: 'matrix', matrix: input('matrix', 'float32', matrix)},
+        output: {smoothed}
+      })
+    );
     context.run();
     const actual = await read(smoothed);
     // All 1,024 coincident zones have weight one and the isolated endpoint has only itself.
@@ -212,16 +238,18 @@ it('selects a qualifying shell in the eighth block at the documented planar rang
     locationWeights[0] = -1800;
     locationWeights[lastZone] = -3000;
     const radii = output('radii', 'float32', zoneCount);
-    graph.add(new GPUKernelFlowSmoothing({
-      positions: input('positions', 'float32x2', positions),
-      locationWeights: input('location-weights', 'float32', locationWeights),
-      parameters: input('parameters', 'float32', [1, 1e-6, 0, 0]),
-      flows: {
-        kind: 'matrix',
-        matrix: input('matrix', 'float32', Array<number>(zoneCount ** 2).fill(0))
-      },
-      output: {smoothed: output('smoothed', 'float32', zoneCount ** 2), radii}
-    }));
+    graph.add(
+      new GPUKernelFlowSmoothing({
+        positions: input('positions', 'float32x2', positions),
+        locationWeights: input('location-weights', 'float32', locationWeights),
+        parameters: input('parameters', 'float32', [1, 1e-6, 0, 0]),
+        flows: {
+          kind: 'matrix',
+          matrix: input('matrix', 'float32', Array<number>(zoneCount ** 2).fill(0))
+        },
+        output: {smoothed: output('smoothed', 'float32', zoneCount ** 2), radii}
+      })
+    );
     context.run();
     const actual = await read(radii);
     // Rank 1,800 totals zero and rank 1,801 first reaches one. The negative last

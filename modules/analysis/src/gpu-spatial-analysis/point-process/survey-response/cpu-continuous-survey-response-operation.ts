@@ -114,7 +114,12 @@ export function computeContinuousSurveyResponseOnCPU(
       statusWord,
       statusWord + 4
     );
-    if (flags !== 0 || written !== required || written > capacity || expectedRandomCount > written) {
+    if (
+      flags !== 0 ||
+      written !== required ||
+      written > capacity ||
+      expectedRandomCount > written
+    ) {
       return false;
     }
     let randomCount = 0;

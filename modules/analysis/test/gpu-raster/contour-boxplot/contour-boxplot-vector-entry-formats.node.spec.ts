@@ -21,7 +21,10 @@ export {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
 export {contourGrid, contourOutput} from './modules/analysis/test/gpu-raster/contour-boxplot/contour-boxplot-oracle.ts';
 export {createPolygonDestination} from './modules/analysis/test/gpu-raster/contour-boxplot/contour-boxplot-vector-oracle.ts';
 `;
-    for (const [format, filename] of [['esm', 'boxplot.mjs'], ['cjs', 'boxplot.cjs']] as const) {
+    for (const [format, filename] of [
+      ['esm', 'boxplot.mjs'],
+      ['cjs', 'boxplot.cjs']
+    ] as const) {
       buildSync({
         stdin: {contents, resolveDir: workspace, loader: 'ts'},
         bundle: true,
@@ -33,7 +36,9 @@ export {createPolygonDestination} from './modules/analysis/test/gpu-raster/conto
     }
 
     const probe = resolve(directory, 'contour-entry-probe.mjs');
-    writeFileSync(probe, String.raw`
+    writeFileSync(
+      probe,
+      String.raw`
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import * as esm from './boxplot.mjs';
@@ -102,7 +107,8 @@ for (const [producerEntry, recipeEntry] of [[esm, cjs], [cjs, esm]]) {
   }
 }
 console.log('Both contour entry directions composed');
-`);
+`
+    );
     expect(execFileSync(process.execPath, [probe], {encoding: 'utf8'})).toContain(
       'Both contour entry directions composed'
     );

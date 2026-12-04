@@ -292,8 +292,8 @@ export function enumerateCoveringMinimizationLeaves(
       oddPrefix /= 4n;
       scale *= 4n;
     }
-    const first = (oddPrefix - 1n) * scale / leafStride;
-    const end = (oddPrefix + 1n) * scale / leafStride;
+    const first = ((oddPrefix - 1n) * scale) / leafStride;
+    const end = ((oddPrefix + 1n) * scale) / leafStride;
     for (let leaf = first; leaf < end; leaf++) leaves.add(leaf);
   }
   return [...leaves].sort((first, second) => (first < second ? -1 : first > second ? 1 : 0));

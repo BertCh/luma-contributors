@@ -155,10 +155,12 @@ async function executeGroupBy(
         keyValidity: keyValidity.view,
         firstSourceRows: firstRows.view,
         status: status.view,
-        measures: Object.fromEntries(measures.map(({name, values, validity}) => [
-          name,
-          {values: values.view, validity: validity.view}
-        ]))
+        measures: Object.fromEntries(
+          measures.map(({name, values, validity}) => [
+            name,
+            {values: values.view, validity: validity.view}
+          ])
+        )
       }
     };
     let dataFrameByteLength = 0;
@@ -191,10 +193,12 @@ async function executeGroupBy(
         keyValidity: await keyValidity.read(),
         firstRows: await firstRows.read(),
         status: await status.read(),
-        measures: await Promise.all(measures.map(async ({values, validity}) => ({
-          values: await values.read(),
-          validity: await validity.read()
-        })))
+        measures: await Promise.all(
+          measures.map(async ({values, validity}) => ({
+            values: await values.read(),
+            validity: await validity.read()
+          }))
+        )
       }
     };
   } finally {
@@ -212,7 +216,9 @@ test('published Group By matches the direct primitive and CPU reference word for
     const direct = await executeGroupBy(device, fixture, reducers);
     const published = await executeGroupBy(device, fixture, reducers, DATAFRAME_ALLOWANCE);
     expect(published.words).toEqual(direct.words);
-    expect(published.nodeIds.includes('kepler-group-by-dataframe-aggregate')).toBe(name !== 'empty');
+    expect(published.nodeIds.includes('kepler-group-by-dataframe-aggregate')).toBe(
+      name !== 'empty'
+    );
     if (name === 'empty') expect(published.dataFrameByteLength).toBe(0);
     else expect(published.dataFrameByteLength).toBeGreaterThan(0);
     if (name !== 'empty' && name !== 'signedZeros') {

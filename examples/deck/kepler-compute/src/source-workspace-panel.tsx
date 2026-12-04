@@ -16,7 +16,11 @@ import {AnalysisSuggestionsPanel} from './analysis-suggestions-panel';
 import type {AnalysisSuggestionLaunch} from './analysis-suggestion-model';
 import type {CatalogResidentDataset} from './analysis-catalog-resident-input';
 import {RemoteSourceControl} from './remote-source-control';
-import {loadLocalSource, REMOTE_SOURCE_FILE_ACCEPT, type KeplerParquetSource} from './remote-source-loader';
+import {
+  loadLocalSource,
+  REMOTE_SOURCE_FILE_ACCEPT,
+  type KeplerParquetSource
+} from './remote-source-loader';
 import {restoreArrowSourceRoleColumns} from './source-type-routes';
 import {
   prepareSandboxTrips,
@@ -182,9 +186,14 @@ export function SourceWorkspacePanel({
   const sourceReadGeneration = useRef(0);
   const selectSource = (source: SourceCandidate | null) => {
     const generation = sourceReadGeneration.current;
-    setSelected(source?.parquetSource
-      ? {...source, isCurrent: () => generation === sourceReadGeneration.current && source.isCurrent()}
-      : source);
+    setSelected(
+      source?.parquetSource
+        ? {
+            ...source,
+            isCurrent: () => generation === sourceReadGeneration.current && source.isCurrent()
+          }
+        : source
+    );
     setLongitude(source?.suggestedH3Column ? '' : (source?.suggestedCoordinates?.longitude ?? ''));
     setLatitude(source?.suggestedH3Column ? '' : (source?.suggestedCoordinates?.latitude ?? ''));
     setAltitude(source?.suggestedH3Column ? '' : (source?.suggestedCoordinates?.altitude ?? ''));
@@ -340,7 +349,11 @@ export function SourceWorkspacePanel({
               label={`${selected.label} polygons`}
               onPublish={(table, normalization) =>
                 onPublish(
-                  {table, label: `${selected.label} polygons`, isCurrent: () => selected.isCurrent()},
+                  {
+                    table,
+                    label: `${selected.label} polygons`,
+                    isCurrent: () => selected.isCurrent()
+                  },
                   normalization,
                   undefined,
                   GROUPED_POLYGON_GEOMETRY_COLUMN

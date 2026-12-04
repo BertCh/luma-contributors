@@ -21,12 +21,8 @@ const MIDPOINT_LENGTH = Math.hypot(FACE_EDGE, 1);
 // WGS84 geodetic-to-authalic coefficients, in sin(2n * latitude) order.
 // https://github.com/felixpalmer/a5/blob/v0.8.0/modules/projections/authalic.ts
 const AUTHALIC_COEFFICIENTS = [
-  -0.0022392098386786394,
-  0.0000021308606513250217,
-  -2.559257686421274e-9,
-  3.3701965267802837e-12,
-  -4.667545312611249e-15,
-  6.67492870384816e-18
+  -0.0022392098386786394, 0.0000021308606513250217, -2.559257686421274e-9, 3.3701965267802837e-12,
+  -4.667545312611249e-15, 6.67492870384816e-18
 ];
 
 function splitLiteral(value: number): string {
@@ -44,8 +40,18 @@ function getFaceFrames(): readonly number[] {
   const ringHeight = Math.sqrt(0.2);
   const azimuths = [0, 0, 1, 3, 2, 4, 6, 7, 5, 0, 9, 8];
   const heights = [
-    1, ringHeight, -ringHeight, -ringHeight, ringHeight, ringHeight,
-    ringHeight, -ringHeight, -ringHeight, -1, -ringHeight, ringHeight
+    1,
+    ringHeight,
+    -ringHeight,
+    -ringHeight,
+    ringHeight,
+    ringHeight,
+    ringHeight,
+    -ringHeight,
+    -ringHeight,
+    -1,
+    -ringHeight,
+    ringHeight
   ];
   return heights.flatMap((height, face) => {
     const azimuth = azimuths[face] * HALF_SECTOR_ANGLE;
@@ -68,7 +74,9 @@ function getFaceFrames(): readonly number[] {
     const basisCosine = Math.cos(cornerRotation);
     const basisSine = Math.sin(cornerRotation);
     return [
-      radius * cosine, radius * sine, height,
+      radius * cosine,
+      radius * sine,
+      height,
       ...tangentX.map((value, axis) => value * basisCosine + tangentY[axis] * basisSine),
       ...tangentY.map((value, axis) => value * basisCosine - tangentX[axis] * basisSine)
     ];
@@ -77,8 +85,14 @@ function getFaceFrames(): readonly number[] {
 
 const LOOKUP_CONSTANTS = [
   splitArray('A5_FACE_FRAMES', getFaceFrames()),
-  splitArray('A5_QUINTANT_COSINES', Array.from({length: 5}, (_, i) => Math.cos(i * SECTOR_ANGLE))),
-  splitArray('A5_QUINTANT_SINES', Array.from({length: 5}, (_, i) => Math.sin(i * SECTOR_ANGLE))),
+  splitArray(
+    'A5_QUINTANT_COSINES',
+    Array.from({length: 5}, (_, i) => Math.cos(i * SECTOR_ANGLE))
+  ),
+  splitArray(
+    'A5_QUINTANT_SINES',
+    Array.from({length: 5}, (_, i) => Math.sin(i * SECTOR_ANGLE))
+  ),
   splitArray('A5_AUTHALIC_COEFFICIENTS', AUTHALIC_COEFFICIENTS),
   // atan(t) = t · (1 - t²/3 + t⁴/5 - …); here t is bounded by tan(pi / 60).
   splitArray('A5_AREA_COEFFICIENTS', [1, -1 / 3, 1 / 5, -1 / 7, 1 / 9, -1 / 11]),

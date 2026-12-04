@@ -179,7 +179,14 @@ it('lowers an imported bank named like scratch and two trackers with the same de
     else graph.addInput(name, descriptor);
     const buffer = device.createBuffer({byteLength: 4 * length, usage: Buffer.STORAGE});
     buffers.push(buffer);
-    bindings[name] = new GPUVector({type: 'buffer', name, buffer, format, length, ownsBuffer: false});
+    bindings[name] = new GPUVector({
+      type: 'buffer',
+      name,
+      buffer,
+      format,
+      length,
+      ownsBuffer: false
+    });
   };
 
   try {
@@ -195,19 +202,21 @@ it('lowers an imported bank named like scratch and two trackers with the same de
       const memoryState = `${memory}-state`;
       bind(memory, 'float32', 240, true);
       bind(memoryState, 'uint32', 3, true);
-      graph.add(new GPUVideoSegmentAnythingOperation({
-        ...props,
-        id,
-        memory,
-        memoryState,
-        output: {
-          maskLogits: `${memory}-mask`,
-          lowResolutionLogits: `${memory}-low-mask`,
-          iou: `${memory}-iou`,
-          objectScoreLogit: `${memory}-score`,
-          status: {complete: `${memory}-complete`}
-        }
-      }));
+      graph.add(
+        new GPUVideoSegmentAnythingOperation({
+          ...props,
+          id,
+          memory,
+          memoryState,
+          output: {
+            maskLogits: `${memory}-mask`,
+            lowResolutionLogits: `${memory}-low-mask`,
+            iou: `${memory}-iou`,
+            objectScoreLogit: `${memory}-score`,
+            status: {complete: `${memory}-complete`}
+          }
+        })
+      );
     };
     // An unrelated resource also occupies the first automatically chosen scratch ID.
     graph.vector('video-segment-anything-frame-0:frame-invalid-neural-attention', 'uint32', 1);
@@ -221,7 +230,9 @@ it('lowers an imported bank named like scratch and two trackers with the same de
     );
     const publishers = lowering.nodes.filter(node => node.nodeId.endsWith('-publish-grid-mask'));
     expect(publishers.map(node => node.operationPath)).toEqual([
-      ['frame'], ['video-segment-anything-track'], ['video-segment-anything-track']
+      ['frame'],
+      ['video-segment-anything-track'],
+      ['video-segment-anything-track']
     ]);
     expect(new Set(publishers.map(node => node.nodeId)).size).toBe(3);
   } finally {
@@ -261,7 +272,9 @@ it('lowers reset to one zero fill of the bound uint32 state and validates its vi
     context.view('uint32', 1),
     context.view('uint32', 2)
   ]);
-  expect(() => lower(split)).toThrow('video-segment-anything-reset memoryState must be exactly one packed chunk');
+  expect(() => lower(split)).toThrow(
+    'video-segment-anything-reset memoryState must be exactly one packed chunk'
+  );
   expect(() => lower(createVectorView('history', 'float32', [context.view('float32', 3)]))).toThrow(
     'video-segment-anything-reset memoryState must have format uint32'
   );
@@ -295,9 +308,9 @@ it('models independent spatial and pointer wraps, an anchor replacement, and an 
   expect([0, 16, 32, 48, 64, 80, 96].map(offset => bank[offset])).toEqual([
     100, 31, 26, 27, 28, 29, 30
   ]);
-  expect(Array.from({length: 16}, (_, slot) => bank[112 + slot * 8])).toEqual(
-    [100, 31, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
-  );
+  expect(Array.from({length: 16}, (_, slot) => bank[112 + slot * 8])).toEqual([
+    100, 31, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30
+  ]);
   expect(history.apply('initialize')).toBe(false);
   expect(history.apply('track')).toBe(false);
   expect(history.state).toEqual([1, 15, 1]);
@@ -305,7 +318,9 @@ it('models independent spatial and pointer wraps, an anchor replacement, and an 
   expect(history.apply('initialize', frame(200))).toBe(true);
   expect(history.history).toEqual([frame(200)]);
   expect(history.state).toEqual([1, 0, 0]);
-  expect([history.bank[0], history.bank[16], history.bank[112], history.bank[120]]).toEqual([200, 31, 200, 31]);
+  expect([history.bank[0], history.bank[16], history.bank[112], history.bank[120]]).toEqual([
+    200, 31, 200, 31
+  ]);
   const beforeReset = history.bank;
   expect(history.apply('reset')).toBe(true);
   expect(history.apply('track', frame(32))).toBe(false);

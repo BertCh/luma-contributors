@@ -34,24 +34,32 @@ export type RunPeekEntry = {
 
 /** Refresh each subscription independently and publish only if its execution is current. */
 export async function refreshRunPeekEntries<Source>(
-  peeks: ReadonlyMap<Source, RunPeekEntry>,
+  peeks: Iterable<readonly [Source, RunPeekEntry]>,
   read: (source: Source) => Promise<Uint8Array>,
   revision: number,
   isCurrent: () => boolean
 ): Promise<boolean> {
   const wanted = [...peeks];
-  const results = await Promise.all(wanted.map(async ([source, entry]) => {
-    try {
-      const bytes = await read(source);
-      const length = bytes.byteLength / 4;
-      const ArrayType = entry.format.startsWith('uint32')
-        ? Uint32Array
-        : entry.format.startsWith('sint32') ? Int32Array : Float32Array;
-      return new ArrayType(bytes.buffer, bytes.byteOffset, length);
-    } catch {
-      return null;
-    }
-  }));
+  const results = await Promise.all(
+    wanted.map(async ([source, entry]) => {
+      try {
+        const bytes = await read(source);
+        const length = bytes.byteLength / 4;
+        const ArrayType: new (
+          buffer: ArrayBufferLike,
+          byteOffset: number,
+          length: number
+        ) => NonNullable<RunPeekEntry['data']> = entry.format.startsWith('uint32')
+          ? Uint32Array
+          : entry.format.startsWith('sint32')
+            ? Int32Array
+            : Float32Array;
+        return new ArrayType(bytes.buffer, bytes.byteOffset, length);
+      } catch {
+        return null;
+      }
+    })
+  );
   if (!isCurrent()) return false;
   wanted.forEach(([, entry], index) => {
     entry.data = results[index];
@@ -124,9 +132,11 @@ export class RunReadbacks {
         }
         const key = `${sourceOffset}:${byteLength}`;
         const ranges = byRange;
-        pending = ranges.get(key) ?? this.enqueue(revision, buffer, sourceOffset, byteLength, () => {
-          ranges.delete(key);
-        });
+        pending =
+          ranges.get(key) ??
+          this.enqueue(revision, buffer, sourceOffset, byteLength, () => {
+            ranges.delete(key);
+          });
         ranges.set(key, pending);
       } else {
         pending = this.enqueue(revision, buffer, sourceOffset, byteLength);
@@ -260,7 +270,11 @@ export class RunReadbacks {
       if (!this.ring || this.ring.byteLength < byteLength) {
         this.ring?.destroy();
         this.ring = undefined;
-        this.ring = new GPUReadbackRing(this.device, {id: 'run-readbacks', byteLength, slotCount: 2});
+        this.ring = new GPUReadbackRing(this.device, {
+          id: 'run-readbacks',
+          byteLength,
+          slotCount: 2
+        });
       }
       const ticket = this.ring.tryAcquire();
       // Submit the snapshot now. A wait for a slot could cross into another execution.

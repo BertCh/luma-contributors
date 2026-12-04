@@ -25,6 +25,12 @@ import type {CatalogEntry} from '../../../../../../website/src/catalog/schema';
 import {DATA_TYPES, QUESTIONS} from '../../../../../../website/src/catalog/taxonomy';
 import inventory from '../../../../../../website/src/catalog/generated/inventory.json';
 
+type InventoryOverload = {
+  propsType: string;
+  outputs: readonly {name: string}[];
+  mode?: {values: readonly string[]; optional: boolean};
+};
+
 const entryGroups = import.meta.glob<{entries: CatalogEntry[]}>(
   '../../../../../../website/src/catalog/entries/*.ts',
   {eager: true}
@@ -104,9 +110,11 @@ describe('shared website analysis metadata', () => {
           : 'api/gpu-spatial-analysis/urban-morphology'
       );
       expect(recipe.lensScenarios).toEqual([`${entryPoint}.visibility-graph-recipe`]);
+      // Some inventory overloads have no mode; annotate so the JSON union exposes it as optional.
+      const overloads: readonly InventoryOverload[] | undefined = recipe.overloads;
       // The declared union overload is callable. The separate implementation with a body is excluded.
       expect(
-        recipe.overloads?.map(
+        overloads?.map(
           overload =>
             overload.mode && {
               ...overload.mode,
@@ -118,7 +126,7 @@ describe('shared website analysis metadata', () => {
         {values: ['reference'], optional: true},
         {values: ['csr', 'reference'], optional: true}
       ]);
-      const csr = recipe.overloads?.find(
+      const csr = overloads?.find(
         overload => overload.mode?.values.length === 1 && overload.mode.values.includes('csr')
       );
       expect(csr?.propsType).toBe(

@@ -290,8 +290,7 @@ export function getMakeValidCommandNodes<Parameters>(
 ): readonly GPUCommandNode<Parameters>[] {
   const {id, props} = contributor;
   const {polygons} = props;
-  const parityLeafCapacity =
-    2 ** Math.ceil(Math.log2(props.output.nodedSegments.endpoints.length));
+  const parityLeafCapacity = 2 ** Math.ceil(Math.log2(props.output.nodedSegments.endpoints.length));
   validateGPUStorageBindingByteLength(
     graph.device,
     id,
@@ -474,12 +473,7 @@ const VERTEX_COUNT: u32 = ${vertexCount}u;`,
       'uint32',
       ringCapacity + 1
     ),
-    ringOffsets: createTransientView(
-      graph,
-      `${id}-face-ring-offsets`,
-      'uint32',
-      ringCapacity + 1
-    ),
+    ringOffsets: createTransientView(graph, `${id}-face-ring-offsets`, 'uint32', ringCapacity + 1),
     sourceIds: createTransientView(graph, `${id}-face-source-ids`, 'uint32', ringCapacity)
   };
   const polygonizeProps: GPUPolygonizeProps = {

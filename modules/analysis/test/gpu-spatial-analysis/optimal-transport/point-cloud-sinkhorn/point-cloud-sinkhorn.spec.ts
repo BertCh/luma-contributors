@@ -68,7 +68,9 @@ function createHarness(
     const buffer = input(Float32Array.of(10000, -10000, ...points.flat()));
     const view = importGraphBuffer(graph, name, buffer, 'float32x2', points.length + 1);
     return graph.createDataView(view.buffer, {
-      format: 'float32x2', length: points.length, byteOffset: 8
+      format: 'float32x2',
+      length: points.length,
+      byteOffset: 8
     });
   }
 
@@ -77,31 +79,33 @@ function createHarness(
     const targetCount = problem.targetPositions.length;
     const sourceMass = input(Float32Array.from(problem.sourceMass));
     const targetMass = input(Float32Array.from(problem.targetMass));
-    graph.add(new GPUPointCloudSinkhorn({
-      sourcePositions: positions('source-positions', problem.sourcePositions),
-      targetPositions: positions('target-positions', problem.targetPositions),
-      sourceMass: importGraphBuffer(graph, 'source-mass', sourceMass, 'float32'),
-      targetMass: importGraphBuffer(graph, 'target-mass', targetMass, 'float32'),
-      parameters: parameterBuffer.importToGraph(graph),
-      maximumIterations,
-      output: {
-        sourceLogMass: output('sourceLogMass', 'float32', sourceCount),
-        sourcePotential: output('sourcePotential', 'float32', sourceCount),
-        sourceMarginal: output('sourceMarginal', 'float32', sourceCount),
-        targetLogMass: output('targetLogMass', 'float32', targetCount),
-        targetPotential: output('targetPotential', 'float32', targetCount),
-        targetMarginal: output('targetMarginal', 'float32', targetCount),
-        transportCost: output('transportCost', 'float32'),
-        marginalError: output('marginalError', 'float32'),
-        validity: output('validity', 'uint32'),
-        status: {
-          converged: output('converged', 'uint32'),
-          iterationCount: output('iterationCount', 'uint32'),
-          iterationLimitReached: output('iterationLimitReached', 'uint32'),
-          invalidCount: output('invalidCount', 'uint32')
+    graph.add(
+      new GPUPointCloudSinkhorn({
+        sourcePositions: positions('source-positions', problem.sourcePositions),
+        targetPositions: positions('target-positions', problem.targetPositions),
+        sourceMass: importGraphBuffer(graph, 'source-mass', sourceMass, 'float32'),
+        targetMass: importGraphBuffer(graph, 'target-mass', targetMass, 'float32'),
+        parameters: parameterBuffer.importToGraph(graph),
+        maximumIterations,
+        output: {
+          sourceLogMass: output('sourceLogMass', 'float32', sourceCount),
+          sourcePotential: output('sourcePotential', 'float32', sourceCount),
+          sourceMarginal: output('sourceMarginal', 'float32', sourceCount),
+          targetLogMass: output('targetLogMass', 'float32', targetCount),
+          targetPotential: output('targetPotential', 'float32', targetCount),
+          targetMarginal: output('targetMarginal', 'float32', targetCount),
+          transportCost: output('transportCost', 'float32'),
+          marginalError: output('marginalError', 'float32'),
+          validity: output('validity', 'uint32'),
+          status: {
+            converged: output('converged', 'uint32'),
+            iterationCount: output('iterationCount', 'uint32'),
+            iterationLimitReached: output('iterationLimitReached', 'uint32'),
+            invalidCount: output('invalidCount', 'uint32')
+          }
         }
-      }
-    }));
+      })
+    );
     const compiled = graph.compile();
     return {
       sourceMass,
@@ -109,28 +113,51 @@ function createHarness(
       parameterBuffer,
       async submit() {
         submitGraph(device, compiled);
-        const [sourceLogMass, sourcePotential, sourceMarginal, targetLogMass, targetPotential, targetMarginal] =
-          await Promise.all([
-            readFloat32(outputs.sourceLogMass),
-            readFloat32(outputs.sourcePotential),
-            readFloat32(outputs.sourceMarginal),
-            readFloat32(outputs.targetLogMass),
-            readFloat32(outputs.targetPotential),
-            readFloat32(outputs.targetMarginal)
-          ]);
-        const [[transportCost], [marginalError], [validity], [converged], [iterationCount],
-          [iterationLimitReached], [invalidCount]] = await Promise.all([
-          readFloat32(outputs.transportCost),
-          readFloat32(outputs.marginalError),
-          readUint32(outputs.validity),
-          readUint32(outputs.converged),
-          readUint32(outputs.iterationCount),
-          readUint32(outputs.iterationLimitReached),
-          readUint32(outputs.invalidCount)
+        const [
+          sourceLogMass,
+          sourcePotential,
+          sourceMarginal,
+          targetLogMass,
+          targetPotential,
+          targetMarginal
+        ] = await Promise.all([
+          readFloat32(outputs['sourceLogMass']),
+          readFloat32(outputs['sourcePotential']),
+          readFloat32(outputs['sourceMarginal']),
+          readFloat32(outputs['targetLogMass']),
+          readFloat32(outputs['targetPotential']),
+          readFloat32(outputs['targetMarginal'])
+        ]);
+        const [
+          [transportCost],
+          [marginalError],
+          [validity],
+          [converged],
+          [iterationCount],
+          [iterationLimitReached],
+          [invalidCount]
+        ] = await Promise.all([
+          readFloat32(outputs['transportCost']),
+          readFloat32(outputs['marginalError']),
+          readUint32(outputs['validity']),
+          readUint32(outputs['converged']),
+          readUint32(outputs['iterationCount']),
+          readUint32(outputs['iterationLimitReached']),
+          readUint32(outputs['invalidCount'])
         ]);
         return {
-          sourceLogMass, sourcePotential, sourceMarginal, targetLogMass, targetPotential, targetMarginal,
-          transportCost, marginalError, validity, converged, iterationCount, iterationLimitReached,
+          sourceLogMass,
+          sourcePotential,
+          sourceMarginal,
+          targetLogMass,
+          targetPotential,
+          targetMarginal,
+          transportCost,
+          marginalError,
+          validity,
+          converged,
+          iterationCount,
+          iterationLimitReached,
           invalidCount
         };
       },
@@ -156,11 +183,20 @@ function expectNear(observed: number, expected: number, absoluteTolerance: numbe
 
 function expectInvalid(result: GPUResult, invalidCount: number, iterationCount: number): void {
   expect(result).toMatchObject({
-    validity: 0, converged: 0, iterationLimitReached: 0, iterationCount, invalidCount
+    validity: 0,
+    converged: 0,
+    iterationLimitReached: 0,
+    iterationCount,
+    invalidCount
   });
   for (const values of [
-    result.sourceLogMass, result.targetLogMass, result.sourcePotential, result.targetPotential,
-    result.sourceMarginal, result.targetMarginal, [result.transportCost, result.marginalError]
+    result.sourceLogMass,
+    result.targetLogMass,
+    result.sourcePotential,
+    result.targetPotential,
+    result.sourceMarginal,
+    result.targetMarginal,
+    [result.transportCost, result.marginalError]
   ]) {
     expect(values.every(Number.isNaN)).toBe(true);
   }
@@ -175,8 +211,10 @@ function reconstructRoundedEntry(
 ): number {
   const sourceLogMass = result.sourceLogMass[row];
   const targetLogMass = result.targetLogMass[column];
-  if (sourceLogMass === GPU_POINT_CLOUD_SINKHORN_MASKED_LOG_MASS ||
-      targetLogMass === GPU_POINT_CLOUD_SINKHORN_MASKED_LOG_MASS) {
+  if (
+    sourceLogMass === GPU_POINT_CLOUD_SINKHORN_MASKED_LOG_MASS ||
+    targetLogMass === GPU_POINT_CLOUD_SINKHORN_MASKED_LOG_MASS
+  ) {
     return 0;
   }
   const round = Math.fround;
@@ -189,9 +227,10 @@ function reconstructRoundedEntry(
   const scaledCost = product >= 2 ** -126 ? product : 0;
   const high = Math.max(result.sourcePotential[row], result.targetPotential[column]);
   const low = Math.min(result.sourcePotential[row], result.targetPotential[column]);
-  const shift = -low > scaledCost
-    ? round(round(high + low) - scaledCost)
-    : round(round(high - scaledCost) + low);
+  const shift =
+    -low > scaledCost
+      ? round(round(high + low) - scaledCost)
+      : round(round(high - scaledCost) + low);
   return Math.exp(round(round(sourceLogMass + targetLogMass) + shift));
 }
 
@@ -236,7 +275,11 @@ function compareToOracle(
       expect(result.targetMarginal[column]).toBe(0);
       expect(result.targetPotential[column]).toBe(0);
     } else {
-      expectNear(Math.exp(result.targetLogMass[column]), reference.targetMass[column], massTolerance);
+      expectNear(
+        Math.exp(result.targetLogMass[column]),
+        reference.targetMass[column],
+        massTolerance
+      );
       expectNear(result.targetMarginal[column], reference.targetMarginal[column], massTolerance);
       expectNear(result.targetMarginal[column], reconstructedTargets[column], massTolerance);
     }
@@ -266,8 +309,9 @@ it('stops on the first complete sweep that meets the tolerance', async () => {
   requireTestDevice(device);
   const problem = ANALYTIC_LINE_CLOUDS;
   const tolerance = 0.045;
-  const references = Array.from({length: 5}, (_, index) =>
-    computeDensePointCloudTransport(problem, index + 1).marginalError
+  const references = Array.from(
+    {length: 5},
+    (_, index) => computeDensePointCloudTransport(problem, index + 1).marginalError
   );
   // Steps 4 and 5 have residuals about 0.057 and 0.033, well clear of float32 roundoff.
   expect(references.slice(0, 4).every(error => error > 0.05)).toBe(true);
@@ -296,7 +340,10 @@ it('retains log masses when the own potential cancels a large equal pair cost', 
   requireTestDevice(device);
   const problem: PointCloudProblem = {
     sourcePositions: [[0, 0]],
-    targetPositions: [[100, 0], [100, 0]],
+    targetPositions: [
+      [100, 0],
+      [100, 0]
+    ],
     sourceMass: [1],
     targetMass: [1, 1],
     epsilon: 1
@@ -305,7 +352,10 @@ it('retains log masses when the own potential cancels a large equal pair cost', 
   try {
     const result = await harness.submit();
     expect(result).toMatchObject({
-      validity: 1, converged: 1, iterationCount: 1, iterationLimitReached: 0
+      validity: 1,
+      converged: 1,
+      iterationCount: 1,
+      iterationLimitReached: 0
     });
     expectNear(result.sourceMarginal[0], 1, 1e-5);
     expectNear(result.targetMarginal[0], 0.5, 1e-5);
@@ -332,7 +382,10 @@ it('certifies the reconstructed coupling at tolerance for a nonrepresentable sca
   try {
     const result = await harness.submit();
     expect(result).toMatchObject({
-      validity: 1, converged: 1, iterationCount: 1, iterationLimitReached: 0
+      validity: 1,
+      converged: 1,
+      iterationCount: 1,
+      iterationLimitReached: 0
     });
     const mass = reconstructRoundedEntry(problem, result, 0, 0);
     const reconstructedResidual = Math.abs(mass - 1);
@@ -342,8 +395,11 @@ it('certifies the reconstructed coupling at tolerance for a nonrepresentable sca
     expectNear(result.marginalError, reconstructedResidual, 1e-6);
     expectNear(result.transportCost, 10000, 0.05);
     const exactGeometryMass = Math.exp(
-      result.sourceLogMass[0] + result.targetLogMass[0] +
-      result.sourcePotential[0] + result.targetPotential[0] - 40000 / 3
+      result.sourceLogMass[0] +
+        result.targetLogMass[0] +
+        result.sourcePotential[0] +
+        result.targetPotential[0] -
+        40000 / 3
     );
     expect(Math.abs(exactGeometryMass - 1)).toBeGreaterThan(tolerance);
   } finally {
@@ -355,8 +411,14 @@ it('keeps the cost of separated clouds with negligible off-diagonal weights', as
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const problem: PointCloudProblem = {
-    sourcePositions: [[0, 0], [11, 0]],
-    targetPositions: [[1, 0], [12, 0]],
+    sourcePositions: [
+      [0, 0],
+      [11, 0]
+    ],
+    targetPositions: [
+      [1, 0],
+      [12, 0]
+    ],
     sourceMass: [1, 1],
     targetMass: [1, 1],
     epsilon: 1
@@ -382,14 +444,17 @@ it('keeps normal ground cost from a pair whose mass is below float32 range', asy
   requireTestDevice(device);
   const problem: PointCloudProblem = {
     sourcePositions: [[0, 0]],
-    targetPositions: [[0, 0], [2 ** 48, 0]],
+    targetPositions: [
+      [0, 0],
+      [2 ** 48, 0]
+    ],
     sourceMass: [1],
     targetMass: [2 ** 100, 2 ** -100],
     epsilon: 2 ** 96
   };
   // The unique coupling puts about 2^-200 on the second target, and its cost is 2^96.
   const reference = computeDensePointCloudTransport(problem, 1);
-  expectNear(reference.transportCost / (2 ** -104), 1, 1e-12);
+  expectNear(reference.transportCost / 2 ** -104, 1, 1e-12);
   const harness = createHarness(device, problem, 3, 1e-4);
   try {
     const result = await harness.submit();
@@ -404,8 +469,16 @@ it('checks cost range after summing rows whose individual costs are subnormal', 
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const problem: PointCloudProblem = {
-    sourcePositions: [[0, 0], [0, 0], [0, 0], [0, 0]],
-    targetPositions: [[0, 0], [2 ** 16, 0]],
+    sourcePositions: [
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [0, 0]
+    ],
+    targetPositions: [
+      [0, 0],
+      [2 ** 16, 0]
+    ],
     sourceMass: [1, 1, 1, 1],
     targetMass: [2 ** 100, 2 ** -57],
     epsilon: 2 ** 32
@@ -413,7 +486,7 @@ it('checks cost range after summing rows whose individual costs are subnormal', 
   // Equal source rows split the distant target's 2^-157 mass four ways. Multiplying
   // by its 2^32 cost gives 2^-127 per row, with a normal 2^-125 total.
   const reference = computeDensePointCloudTransport(problem, 1);
-  expectNear(reference.transportCost / (2 ** -125), 1, 1e-12);
+  expectNear(reference.transportCost / 2 ** -125, 1, 1e-12);
   const harness = createHarness(device, problem, 3, 1e-4);
   try {
     const result = await harness.submit();
@@ -451,7 +524,10 @@ it('publishes zero when all supported pair distances are zero', async () => {
 it('invalidates a nonzero displacement whose square could flush to zero', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  const points = [[0, 0], [2 ** -64, 0]] as const;
+  const points = [
+    [0, 0],
+    [2 ** -64, 0]
+  ] as const;
   const problem: PointCloudProblem = {
     sourcePositions: points,
     targetPositions: points,
@@ -507,7 +583,10 @@ it('solves an underflowing Gibbs row with subnormal input masses and stops after
   const smallestMass = 2 ** -149;
   const problem: PointCloudProblem = {
     sourcePositions: [[0, 0]],
-    targetPositions: [[30, 0], [31, 0]],
+    targetPositions: [
+      [30, 0],
+      [31, 0]
+    ],
     sourceMass: [smallestMass],
     targetMass: [2 * smallestMass, 6 * smallestMass],
     epsilon: 1
@@ -530,7 +609,12 @@ it('replays changed masses and parameters, publishing budget exits and invalid r
   const harness = createHarness(device, problem, 1, 2);
   try {
     const first = await harness.submit();
-    expect(first).toMatchObject({validity: 1, converged: 1, iterationCount: 1, iterationLimitReached: 0});
+    expect(first).toMatchObject({
+      validity: 1,
+      converged: 1,
+      iterationCount: 1,
+      iterationLimitReached: 0
+    });
 
     harness.sourceMass.write(Float32Array.of(-1, Infinity));
     expectInvalid(await harness.submit(), 2, 0);
@@ -552,12 +636,19 @@ it('replays changed masses and parameters, publishing budget exits and invalid r
     harness.parameterBuffer.write(getGPUPointCloudSinkhornParameterValues({epsilon: 2 ** -20}));
     expectInvalid(await harness.submit(), 0, 1);
 
-    harness.parameterBuffer.write(getGPUPointCloudSinkhornParameterValues({
-      epsilon: problem.epsilon, tolerance: 1e-6
-    }));
+    harness.parameterBuffer.write(
+      getGPUPointCloudSinkhornParameterValues({
+        epsilon: problem.epsilon,
+        tolerance: 1e-6
+      })
+    );
     const stopped = await harness.submit();
     expect(stopped).toMatchObject({
-      validity: 1, converged: 0, iterationCount: 1, iterationLimitReached: 1, invalidCount: 0
+      validity: 1,
+      converged: 0,
+      iterationCount: 1,
+      iterationLimitReached: 1,
+      invalidCount: 0
     });
     expect(stopped.marginalError).toBeGreaterThan(0.01);
     compareToOracle({...problem, sourceMass}, stopped, 3e-6, 3e-5);

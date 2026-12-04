@@ -64,7 +64,14 @@ export default defineOperationRun({
     const classes = Uint32Array.from(MASK.join(''), value =>
       value === '.' ? 0xffffffff : Number(value)
     );
-    return {grid, classes, columns, rows, xScale: world.width / columns, yScale: world.height / rows};
+    return {
+      grid,
+      classes,
+      columns,
+      rows,
+      xScale: world.width / columns,
+      yScale: world.height / rows
+    };
   },
   build(builder, {grid, classes}, values) {
     const classBuffer = builder.upload('classes', 'uint32', classes);
@@ -76,7 +83,7 @@ export default defineOperationRun({
       'simplification-parameters',
       'float32',
       GPU_LINE_SIMPLIFICATION_PARAMETER_LENGTH,
-  GPURasterMaskPolygonSimplification
+      GPURasterMaskPolygonSimplification
     );
     const input = {
       ...polygonizer.columns,
@@ -149,13 +156,15 @@ export default defineOperationRun({
     hint: 'change boundary tolerance',
     x: 'tolerance',
     decorate(values, pointer, {world}) {
-      const halfLength = values.tolerance * world.width / MASK[0].length;
+      const halfLength = (values.tolerance * world.width) / MASK[0].length;
       return {
-        glyphs: [{
-          shape: 'line',
-          from: [pointer.x - halfLength, pointer.y],
-          to: [pointer.x + halfLength, pointer.y]
-        }]
+        glyphs: [
+          {
+            shape: 'line',
+            from: [pointer.x - halfLength, pointer.y],
+            to: [pointer.x + halfLength, pointer.y]
+          }
+        ]
       };
     }
   }),

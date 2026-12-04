@@ -11,7 +11,16 @@ export const RECORDED_SHADER =
   '\r\n// café & <literal>\r\n@compute @workgroup_size(1) fn main() { }  \r\n';
 
 function command(id: string, facts: Partial<GPUComputationNode> = {}): GPUComputationNode {
-  return {id, label: id, kind: 'compute', namespace: '', reads: [], writes: [], attrs: {}, ...facts};
+  return {
+    id,
+    label: id,
+    kind: 'compute',
+    namespace: '',
+    reads: [],
+    writes: [],
+    attrs: {},
+    ...facts
+  };
 }
 
 export function makeRecordedExecutionOracle(): RecordedExecutionInput {

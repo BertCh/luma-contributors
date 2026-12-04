@@ -91,7 +91,14 @@ function createS2Fixture(device: Device, id: string) {
     return {table, storage, capacity};
   };
   const rowViews = (rows: readonly S2AggregationRow[], highLow = false) => ({
-    cells: input('input-cells', packS2Words(rows.map(row => row.key), highLow), 'uint32x2'),
+    cells: input(
+      'input-cells',
+      packS2Words(
+        rows.map(row => row.key),
+        highLow
+      ),
+      'uint32x2'
+    ),
     values: input('input-values', Float32Array.from(rows.map(row => row.value)), 'float32'),
     mask: input('input-mask', Uint32Array.from(rows.map(row => row.mask ?? 1)), 'uint32')
   });
@@ -190,7 +197,13 @@ it('matches CPU S2 parent IDs and totals across every pyramid level and face', a
         sumScale: S2_SUM_SCALE,
         output: {
           levels: tables.map(({table}) => table),
-          levelCounts: importGraphBuffer(graph, 'level-counts', levelCounts, 'uint32', resolutions.length)
+          levelCounts: importGraphBuffer(
+            graph,
+            'level-counts',
+            levelCounts,
+            'uint32',
+            resolutions.length
+          )
         }
       })
     );
@@ -283,7 +296,9 @@ it('aggregates mixed-level high/low S2 chunks through tiled scratch', async () =
       {key: getS2AggregationParent(rows[7].key, 17)!, value: -6}
     );
     const views = fixture.rowViews(rows, true);
-    const split = <Format extends 'uint32x2' | 'uint32' | 'float32'>(view: GraphDataView<Format>) => {
+    const split = <Format extends 'uint32x2' | 'uint32' | 'float32'>(
+      view: GraphDataView<Format>
+    ) => {
       const firstLength = 11;
       return createVectorView(`${view.buffer.id}-chunks`, view.format, [
         graph.createDataView(view.buffer, {format: view.format, length: firstLength}),

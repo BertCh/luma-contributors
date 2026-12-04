@@ -31,7 +31,8 @@ Family contracts describe the named inputs, outputs and CPU/GPU differences for
 [arc overlay](./gpu-spatial-analysis/global-coordinates.md#operation-forms-s2-covers-and-intrinsic-arc-overlay),
 [trajectory cleaning](./gpu-spatial-analysis/movement-semantics.md#operation-forms-cleaning),
 [stays, segments and locations](./gpu-spatial-analysis/movement-semantics.md#operation-forms-stays-triplegs-and-locations),
-and [track similarity](./gpu-spatial-analysis/track-similarity-measures.md#operation-forms).
+[track similarity](./gpu-spatial-analysis/track-similarity-measures.md#operation-forms),
+and [classified point-cloud surfaces](./pointcloud-analysis.md#gpupointcloudsurfacesoperation).
 
 | What you hold | Who owns the resources | Who submits | What you can reuse |
 | --- | --- | --- | --- |

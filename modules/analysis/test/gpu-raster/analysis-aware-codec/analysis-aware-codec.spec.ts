@@ -18,7 +18,7 @@ import {
   type GPUAnalysisAwareCodecTask
 } from '../../../src/raster-analysis/analysis-aware-codec/index';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
-import {makeSpatialFixture, readFloats, readIntegers} from '../../spatial-test-utils';
+import {makeSpatialFixture, readIntegers} from '../../spatial-test-utils';
 import {decodeBlockCodecOracle, encodeBlockCodecOracle} from '../block-codec/block-codec-oracle';
 import {
   classifyTaskResult,
@@ -26,6 +26,7 @@ import {
   getMaximumTaskResult
 } from './analysis-aware-codec-reference';
 import {getFocalTaskResult, makeQuantizedFocalFixture} from './compressed-focal-reference';
+import {getCoreFocalResults, makeCoreFocalFixture} from './core-window-reference';
 
 const VIEW_OFFSET = 16;
 const CANARY = 77;
@@ -134,10 +135,7 @@ function makeReport(fixture: Fixture, candidateCount: number) {
       selectedCandidateIndex: selected.view,
       status: {complete: complete.view, validity: validity.view, approximation: approximation.view}
     },
-    async expectReport(
-      expected: ReturnType<typeof evaluateCodecChoices>,
-      absoluteErrorTolerance = 0
-    ) {
+    async expectReport(expected: ReturnType<typeof evaluateCodecChoices>) {
       for (const [field, port] of [
         ['encodedByteLength', bytes],
         ['count', count],
@@ -149,17 +147,11 @@ function makeReport(fixture: Fixture, candidateCount: number) {
           CANARY
         ]);
       }
-      const errors = await readFloats(error.buffer, VIEW_OFFSET);
-      expect(errors).toHaveLength(candidateCount + 1);
-      expect(errors[candidateCount]).toBe(CANARY);
-      for (const [index, row] of expected.table.entries()) {
-        if (!Number.isFinite(row.error) || absoluteErrorTolerance === 0)
-          expect(errors[index]).toBe(row.error);
-        else {
-          expect(Number.isFinite(errors[index])).toBe(true);
-          expect(Math.abs(errors[index] - row.error)).toBeLessThanOrEqual(absoluteErrorTolerance);
-        }
-      }
+      const errorWords = expected.table.map(({error: value}) =>
+        Number.isNaN(value) ? 0x7fc00000 : new Uint32Array(Float32Array.of(value).buffer)[0]
+      );
+      const canaryWord = new Uint32Array(Float32Array.of(CANARY).buffer)[0];
+      expect(await readIntegers(error.buffer, VIEW_OFFSET)).toEqual([...errorWords, canaryWord]);
       for (const [field, port] of [
         ['selectedCandidateIndex', selected],
         ['complete', complete],
@@ -230,7 +222,9 @@ override RADIUS: i32;`,
   values[valuesOffset + index] = select(0x7fc00000u, extreme, found);
   validity[validityOffset + index] = u32(found);
   if (index == 0u) {
-    ${limitThrees ? /* wgsl */ `
+    ${
+      limitThrees
+        ? /* wgsl */ `
     // Model one scratch slot for the valid values equal to 3 in this fixed fixture.
     var matchingCount = 0u;
     for (var cell = 0u; cell < WIDTH * HEIGHT; cell += 1u) {
@@ -239,7 +233,9 @@ override RADIUS: i32;`,
         matchingCount += 1u;
       }
     }
-    complete[completeOffset] = u32(matchingCount <= 1u);` : 'complete[completeOffset] = 1u;'}
+    complete[completeOffset] = u32(matchingCount <= 1u);`
+        : 'complete[completeOffset] = 1u;'
+    }
   }`
         })
       ];
@@ -254,7 +250,11 @@ function makeFocalComparison(
   mask: Uint32Array,
   options: NonNullable<GPUAnalysisAwareCodecTask['compressedFocal']>,
   tolerance: number,
-  {certificate = 1, limitThrees = false}: {certificate?: 0 | 1; limitThrees?: boolean} = {}
+  {
+    certificate = 1,
+    limitThrees = false,
+    core
+  }: {certificate?: 0 | 1; limitThrees?: boolean; core?: GPUAnalysisAwareCodecTask['core']} = {}
 ) {
   const sourceMask = fixture.view('uint32', mask, VIEW_OFFSET);
   const parameters = fixture.view('float32', Float32Array.of(tolerance), VIEW_OFFSET);
@@ -265,27 +265,34 @@ function makeFocalComparison(
     storage: {kind: 'buffer', values: fixture.view('float32', source, VIEW_OFFSET).view},
     validity: sourceMask.view
   } as const;
-  const denseTask = makeFocalTask(grid, options, limitThrees);
+  const denseTask = {
+    ...makeFocalTask(grid, options, limitThrees),
+    ...(core === undefined ? {} : {core})
+  };
   const denseReport = makeReport(fixture, 2);
   const compressedReport = makeReport(fixture, 2);
-  fixture.graph.add(new GPUAnalysisAwareCodecSelection({
-    id: 'dense-focal',
-    grid,
-    band,
-    task: denseTask,
-    candidates: [{kind: 'uncompressed'}, {kind: 'bc4'}],
-    parameters: parameters.view,
-    output: denseReport.output
-  }));
-  fixture.graph.add(new GPUAnalysisAwareCodecSelection({
-    id: 'compressed-focal',
-    grid,
-    band,
-    task: {...denseTask, compressedFocal: options},
-    candidates: [{kind: 'uncompressed'}, {kind: 'bc4', status: {complete: complete.view}}],
-    parameters: parameters.view,
-    output: compressedReport.output
-  }));
+  fixture.graph.add(
+    new GPUAnalysisAwareCodecSelection({
+      id: 'dense-focal',
+      grid,
+      band,
+      task: denseTask,
+      candidates: [{kind: 'uncompressed'}, {kind: 'bc4'}],
+      parameters: parameters.view,
+      output: denseReport.output
+    })
+  );
+  fixture.graph.add(
+    new GPUAnalysisAwareCodecSelection({
+      id: 'compressed-focal',
+      grid,
+      band,
+      task: {...denseTask, compressedFocal: options},
+      candidates: [{kind: 'uncompressed'}, {kind: 'bc4', status: {complete: complete.view}}],
+      parameters: parameters.view,
+      output: compressedReport.output
+    })
+  );
   return {
     sourceMask,
     parameters,
@@ -301,95 +308,363 @@ it.each([
   {radius: 1, statistic: 'minimum', sign: 1, expectedCount: 18},
   {radius: 1, statistic: 'maximum', sign: 1, expectedCount: 18},
   {radius: 1, statistic: 'maximum', sign: -1, expectedCount: 18}
-] as const)(
-  'matches decode-then-evaluate for focal $statistic at radius $radius with sign $sign',
-  async ({radius, statistic, sign, expectedCount}) => {
-    const device = await getWebGPUTestDevice();
-    requireTestDevice(device);
-    const fixture = makeSpatialFixture(device);
-    try {
-      const {grid, source: positiveSource, mask} = makeQuantizedFocalFixture();
-      const source = Float32Array.from(positiveSource, value => sign * value);
-      // The positive radius-one maxima hide quantization. Reversing the sign exposes it.
-      const hidesQuantization = radius === 1 && statistic === 'maximum' && sign === 1;
-      const expectedError = hidesQuantization ? 0 : positiveSource[14] - 3;
-      const initialParameters = Float32Array.of(expectedError);
-      const parameterWords = new Uint32Array(initialParameters.buffer);
-      parameterWords[0] = Math.max(0, parameterWords[0] - 1);
-      const initialTolerance = initialParameters[0];
-      const {sourceMask, parameters, expectReports} = makeFocalComparison(
-        fixture,
+] as const)('matches decode-then-evaluate for focal $statistic at radius $radius with sign $sign', async ({
+  radius,
+  statistic,
+  sign,
+  expectedCount
+}) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const {grid, source: positiveSource, mask} = makeQuantizedFocalFixture();
+    const source = Float32Array.from(positiveSource, value => sign * value);
+    // The positive radius-one maxima hide quantization. Reversing the sign exposes it.
+    const hidesQuantization = radius === 1 && statistic === 'maximum' && sign === 1;
+    const expectedError = hidesQuantization ? 0 : positiveSource[14] - 3;
+    const initialParameters = Float32Array.of(expectedError);
+    const parameterWords = new Uint32Array(initialParameters.buffer);
+    parameterWords[0] = Math.max(0, parameterWords[0] - 1);
+    const initialTolerance = initialParameters[0];
+    const {sourceMask, parameters, expectReports} = makeFocalComparison(
+      fixture,
+      grid,
+      source,
+      mask,
+      {radius, statistic},
+      initialTolerance
+    );
+
+    const encoded = encodeBlockCodecOracle({...grid, values: source, validity: mask});
+    const decoded = decodeBlockCodecOracle(encoded.words, grid.width, grid.height);
+    expect(decoded.values[14]).toBe(sign * 3);
+    expect(decoded.values[15]).toBe(sign * 4);
+    const reference = getFocalTaskResult(grid, source, mask, radius, statistic);
+    const decodedTask = getFocalTaskResult(
+      grid,
+      decoded.values,
+      decoded.validity,
+      radius,
+      statistic
+    );
+    if (radius === 1 && sign === 1) {
+      // The masked center sees column 3 across a block boundary, while column 6 has no support.
+      expect(reference.rows.slice(11, 14)).toEqual(
+        statistic === 'minimum' ? [3, 20, undefined] : [22, 22, undefined]
+      );
+    }
+    if (sign === -1) {
+      expect(reference.rows[14]).toBe(source[14]);
+      expect(decodedTask.rows[14]).toBe(-3);
+    }
+    const emptyTask = {rows: new Array<undefined>(source.length).fill(undefined), complete: true};
+    const expected = (tolerance: number, empty = false) => {
+      const baseline = empty ? emptyTask : reference;
+      return evaluateCodecChoices('statistic', tolerance, baseline, [
+        {result: baseline, encodedByteLength: source.length * 8, approximate: false},
+        {result: empty ? emptyTask : decodedTask, encodedByteLength: 32, approximate: true}
+      ]);
+    };
+    await fixture.run();
+    const initial = expected(initialTolerance);
+    const initialPass = Number(expectedError === 0);
+    expect(initial.table[1]).toMatchObject({
+      count: expectedCount,
+      error: expectedError,
+      withinTolerance: initialPass
+    });
+    expect(initial).toMatchObject({
+      selectedCandidateIndex: initialPass,
+      complete: 1,
+      approximation: initialPass
+    });
+    await expectReports(initial);
+
+    if (expectedError !== 0) {
+      parameters.buffer.write(Float32Array.of(expectedError), VIEW_OFFSET);
+      await fixture.run();
+      const inclusive = expected(expectedError);
+      expect(inclusive.table[1].withinTolerance).toBe(1);
+      expect(inclusive).toMatchObject({selectedCandidateIndex: 1, complete: 1, approximation: 1});
+      await expectReports(inclusive);
+    }
+
+    sourceMask.buffer.write(new Uint32Array(mask.length), VIEW_OFFSET);
+    await fixture.run();
+    const empty = expected(expectedError, true);
+    expect(empty).toMatchObject({selectedCandidateIndex: 0xffffffff, complete: 0, validity: 0});
+    await expectReports(empty);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it.each([
+  {window: 'interior', statistic: 'minimum', sign: 1, count: 9, hasError: false},
+  {window: 'interior', statistic: 'maximum', sign: -1, count: 9, hasError: false},
+  {window: 'singleCenter', statistic: 'minimum', sign: 1, count: 1, hasError: true},
+  {window: 'emptyWidth', statistic: 'minimum', sign: 1, count: 0, hasError: false},
+  {window: 'emptyHeight', statistic: 'maximum', sign: -1, count: 0, hasError: false},
+  {window: 'full', statistic: 'minimum', sign: 1, count: 17, hasError: true},
+  {window: 'omitted', statistic: 'minimum', sign: 1, count: 17, hasError: true}
+] as const)('matches dense focal $statistic and a CPU result crop for the $window window', async ({
+  window,
+  statistic,
+  sign,
+  count,
+  hasError
+}) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const {grid, source, mask, core: interior} = makeCoreFocalFixture(sign);
+    const core = {
+      interior,
+      singleCenter: {column: 0, row: 2, width: 1, height: 1},
+      emptyWidth: {...interior, column: grid.width, width: 0},
+      emptyHeight: {...interior, row: grid.height, height: 0},
+      full: {column: 0, row: 0, width: grid.width, height: grid.height},
+      omitted: undefined
+    }[window];
+    const options = {radius: 1, statistic};
+    const comparison = makeFocalComparison(fixture, grid, source, mask, options, 0, {core});
+    const getExpected = (tolerance: number) => {
+      const {reference, result, encodedByteLength} = getCoreFocalResults(
         grid,
         source,
         mask,
-        {radius, statistic},
-        initialTolerance
+        options,
+        core
       );
+      return evaluateCodecChoices('statistic', tolerance, reference, [
+        {result: reference, encodedByteLength: source.length * 8, approximate: false},
+        {result, encodedByteLength, approximate: true}
+      ]);
+    };
+    const expected = getExpected(0);
+    const error = hasError ? source[14] - 3 : 0;
+    expect(expected.table[1]).toMatchObject({
+      count,
+      error: count === 0 ? NaN : error,
+      withinTolerance: Number(count > 0 && !hasError)
+    });
+    expect(expected).toMatchObject({
+      selectedCandidateIndex: count === 0 ? 0xffffffff : Number(!hasError),
+      complete: Number(count > 0),
+      validity: Number(count > 0),
+      approximation: Number(count > 0 && !hasError)
+    });
+    await fixture.run();
+    await comparison.expectReports(expected);
 
-      const encoded = encodeBlockCodecOracle({...grid, values: source, validity: mask});
-      const decoded = decodeBlockCodecOracle(encoded.words, grid.width, grid.height);
-      expect(decoded.values[14]).toBe(sign * 3);
-      expect(decoded.values[15]).toBe(sign * 4);
-      const reference = getFocalTaskResult(grid, source, mask, radius, statistic);
-      const decodedTask = getFocalTaskResult(
-        grid,
-        decoded.values,
-        decoded.validity,
-        radius,
-        statistic
-      );
-      if (radius === 1 && sign === 1) {
-        // The masked center sees column 3 across a block boundary, while column 6 has no support.
-        expect(reference.rows.slice(11, 14)).toEqual(
-          statistic === 'minimum' ? [3, 20, undefined] : [22, 22, undefined]
-        );
-      }
-      if (sign === -1) {
-        expect(reference.rows[14]).toBe(source[14]);
-        expect(decodedTask.rows[14]).toBe(-3);
-      }
-      const emptyTask = {rows: new Array<undefined>(source.length).fill(undefined), complete: true};
-      const expected = (tolerance: number, empty = false) => {
-        const baseline = empty ? emptyTask : reference;
-        return evaluateCodecChoices('statistic', tolerance, baseline, [
-          {result: baseline, encodedByteLength: source.length * 8, approximate: false},
-          {result: empty ? emptyTask : decodedTask, encodedByteLength: 32, approximate: true}
-        ]);
-      };
+    if (window === 'singleCenter') {
+      const tolerance = Float32Array.of(error);
+      const words = new Uint32Array(tolerance.buffer);
+      words[0]--;
+      comparison.parameters.buffer.write(tolerance, VIEW_OFFSET);
       await fixture.run();
-      const initial = expected(initialTolerance);
-      const initialPass = Number(expectedError === 0);
-      expect(initial.table[1]).toMatchObject({
-        count: expectedCount,
-        error: expectedError,
-        withinTolerance: initialPass
-      });
-      expect(initial).toMatchObject({
-        selectedCandidateIndex: initialPass,
-        complete: 1,
-        approximation: initialPass
-      });
-      await expectReports(initial);
+      const below = getExpected(tolerance[0]);
+      expect(below.selectedCandidateIndex).toBe(0);
+      await comparison.expectReports(below);
 
-      if (expectedError !== 0) {
-        parameters.buffer.write(Float32Array.of(expectedError), VIEW_OFFSET);
-        await fixture.run();
-        const inclusive = expected(expectedError);
-        expect(inclusive.table[1].withinTolerance).toBe(1);
-        expect(inclusive).toMatchObject({selectedCandidateIndex: 1, complete: 1, approximation: 1});
-        await expectReports(inclusive);
-      }
-
-      sourceMask.buffer.write(new Uint32Array(mask.length), VIEW_OFFSET);
+      comparison.parameters.buffer.write(Float32Array.of(error), VIEW_OFFSET);
       await fixture.run();
-      const empty = expected(expectedError, true);
-      expect(empty).toMatchObject({selectedCandidateIndex: 0xffffffff, complete: 0, validity: 0});
-      await expectReports(empty);
-    } finally {
-      fixture.destroy();
+      const inclusive = getExpected(error);
+      expect(inclusive.selectedCandidateIndex).toBe(1);
+      await comparison.expectReports(inclusive);
     }
+  } finally {
+    fixture.destroy();
   }
-);
+});
+
+it('scores a core surrounded by halo using the compact core width and full-grid row stride', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const grid: GPURasterMetadata = {
+      width: 5,
+      height: 4,
+      affine: [1, 0, 0, 0, -1, 0],
+      pixelInterpretation: 'area'
+    };
+    // The 0..7 block's untrimmed palette has error 1/8 at cell 11. Either trimmed palette
+    // moves an endpoint by 7/32. The other block is constant, including its halo centers.
+    const source = Float32Array.of(
+      0,
+      1,
+      2,
+      3,
+      20,
+      4,
+      5,
+      6,
+      7,
+      20,
+      3,
+      3.125,
+      0,
+      7,
+      20,
+      4,
+      5,
+      6,
+      7,
+      20
+    );
+    const mask = new Uint32Array(source.length).fill(1);
+    const core = {column: 1, row: 1, width: 2, height: 2};
+    const options = {radius: 0, statistic: 'minimum'} as const;
+    const comparison = makeFocalComparison(fixture, grid, source, mask, options, 0, {core});
+    const whole = getCoreFocalResults(grid, source, mask, options);
+    expect(
+      whole.reference.rows.flatMap((value, cell) =>
+        value === whole.result.rows[cell] ? [] : [cell]
+      )
+    ).toEqual([11]);
+    const {reference, result, encodedByteLength} = getCoreFocalResults(
+      grid,
+      source,
+      mask,
+      options,
+      core
+    );
+    expect(reference.rows).toEqual([5, 6, 3.125, 0]);
+    expect(result.rows).toEqual([5, 6, 3, 0]);
+    const expected = evaluateCodecChoices('statistic', 0, reference, [
+      {result: reference, encodedByteLength: source.length * 8, approximate: false},
+      {result, encodedByteLength, approximate: true}
+    ]);
+    expect(expected.table[1]).toMatchObject({count: 4, error: 0.125, withinTolerance: 0});
+    expect(expected.selectedCandidateIndex).toBe(0);
+    await fixture.run();
+    await comparison.expectReports(expected);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('uses exact error and explicit task validity for a caller-decoded core center', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const grid: GPURasterMetadata = {
+      width: 3,
+      height: 3,
+      affine: [1, 0, 0, 0, -1, 0],
+      pixelInterpretation: 'area'
+    };
+    const core = {column: 1, row: 1, width: 1, height: 1};
+    const center = 4;
+    const source = new Float32Array(9).fill(1);
+    const sourceMask = new Uint32Array(source.length).fill(1);
+    const decoded = source.slice();
+    decoded[center] = -(2 ** -25);
+    const decodedMask = fixture.view('uint32', sourceMask, VIEW_OFFSET);
+    const decodedValues = fixture.view('float32', decoded, VIEW_OFFSET);
+    const band = {
+      id: 'source',
+      format: 'float32',
+      storage: {kind: 'buffer', values: fixture.view('float32', source, VIEW_OFFSET).view},
+      validity: fixture.view('uint32', sourceMask, VIEW_OFFSET).view
+    } as const;
+    const complete = fixture.view('uint32', Uint32Array.of(1), VIEW_OFFSET).view;
+    const parameters = fixture.view('float32', Float32Array.of(1), VIEW_OFFSET);
+    const report = makeReport(fixture, 2);
+    fixture.graph.add(
+      new GPUAnalysisAwareCodecSelection({
+        grid,
+        band,
+        task: {
+          kind: 'statistic',
+          rowCount: source.length,
+          core,
+          estimatedCommandNodeCount: 1,
+          getCommandNodes(graph, {id, band, result}) {
+            if (!band.validity) throw new Error('Core validity fixture requires an explicit mask');
+            return [
+              createWGSLKernelNode(graph, {
+                id,
+                operation: 'AnalysisAwareCodecFixtureTask',
+                variant: 'copy-payload-and-validity',
+                invocationCount: this.rowCount,
+                bindings: [
+                  {name: 'sourceValues', view: band.storage.values, type: 'u32', access: 'read'},
+                  {name: 'sourceValidity', view: band.validity, type: 'u32', access: 'read'},
+                  {name: 'values', view: result.values, type: 'u32', access: 'read_write'},
+                  {name: 'validity', view: result.validity, type: 'u32', access: 'read_write'},
+                  {
+                    name: 'complete',
+                    view: result.status.complete,
+                    type: 'u32',
+                    access: 'read_write'
+                  }
+                ],
+                body: /* wgsl */ `
+  values[valuesOffset + index] = sourceValues[sourceValuesOffset + index];
+  validity[validityOffset + index] = sourceValidity[sourceValidityOffset + index];
+  if (index == 0u) { complete[completeOffset] = 1u; }`
+              })
+            ];
+          }
+        },
+        candidates: [
+          {
+            kind: 'decoded',
+            band: {
+              ...band,
+              storage: {kind: 'buffer', values: decodedValues.view},
+              validity: decodedMask.view
+            },
+            encodedByteLength: 8,
+            status: {complete}
+          },
+          {kind: 'uncompressed'}
+        ],
+        parameters: parameters.view,
+        output: report.output
+      })
+    );
+    const reference = {rows: [source[center]], complete: true};
+    const getExpected = (tolerance: number, candidateValue: number | undefined) =>
+      evaluateCodecChoices('statistic', tolerance, reference, [
+        {result: {rows: [candidateValue], complete: true}, encodedByteLength: 8, approximate: true},
+        {result: reference, encodedByteLength: source.length * 8, approximate: false}
+      ]);
+
+    // The exact error is 1 + 2^-25. Its report word is 0x3f800000.
+    const roundedDown = getExpected(1, decoded[center]);
+    expect(roundedDown.table[0]).toMatchObject({count: 1, error: 1, withinTolerance: 0});
+    expect(roundedDown.selectedCandidateIndex).toBe(1);
+    await fixture.run();
+    await report.expectReport(roundedDown);
+
+    const nextTolerance = 1 + 2 ** -23;
+    parameters.buffer.write(Float32Array.of(nextTolerance), VIEW_OFFSET);
+    const accepted = getExpected(nextTolerance, decoded[center]);
+    expect(accepted.selectedCandidateIndex).toBe(0);
+    await fixture.run();
+    await report.expectReport(accepted);
+
+    // The payloads at the core center are now both 1, and only the source is valid.
+    decodedValues.buffer.write(source, VIEW_OFFSET);
+    decodedMask.buffer.write(
+      Uint32Array.of(0),
+      VIEW_OFFSET + center * Uint32Array.BYTES_PER_ELEMENT
+    );
+    const missing = getExpected(nextTolerance, undefined);
+    expect(missing.table[0]).toMatchObject({count: 1, error: Infinity, withinTolerance: 0});
+    expect(missing.selectedCandidateIndex).toBe(1);
+    await fixture.run();
+    await report.expectReport(missing);
+  } finally {
+    fixture.destroy();
+  }
+});
 
 it('rejects an incomplete BC4 task even when the dense source task completed', async () => {
   const device = await getWebGPUTestDevice();
@@ -426,7 +701,12 @@ it('rejects an incomplete BC4 task even when the dense source task completed', a
     ]);
     expect(expected).toMatchObject({selectedCandidateIndex: 0, complete: 0, validity: 1});
     expect(expected.table[0]).toMatchObject({count: 14, error: 0, validity: 1, withinTolerance: 1});
-    expect(expected.table[1]).toMatchObject({count: 0, error: NaN, validity: 0, withinTolerance: 0});
+    expect(expected.table[1]).toMatchObject({
+      count: 0,
+      error: NaN,
+      validity: 0,
+      withinTolerance: 0
+    });
     await fixture.run();
     await comparison.expectReports(expected);
   } finally {
@@ -547,6 +827,7 @@ it('uses downstream error, accepts a packed 1/9 tolerance that rounds up and rew
     const classParameters = fixture.view('float32', zeroTolerance, VIEW_OFFSET);
     const statisticParameters = fixture.view('float32', zeroTolerance, VIEW_OFFSET);
     const classReport = makeReport(fixture, candidates.length);
+    const classCoreReport = makeReport(fixture, candidates.length);
     const statisticReport = makeReport(fixture, candidates.length);
     const bc4OnlyReport = makeReport(fixture, 1);
     const threshold = Math.fround(3.2);
@@ -559,6 +840,20 @@ it('uses downstream error, accepts a packed 1/9 tolerance that rounds up and rew
         task: makeTask(fixture, grid, 'classification', threshold, true),
         parameters: classParameters.view,
         output: classReport.output
+      })
+    );
+    fixture.graph.add(
+      new GPUAnalysisAwareCodecSelection({
+        id: 'core-classes',
+        grid,
+        band,
+        candidates,
+        task: {
+          ...makeTask(fixture, grid, 'classification', threshold, true),
+          core: {column: 1, row: 0, width: 4, height: 3}
+        },
+        parameters: classParameters.view,
+        output: classCoreReport.output
       })
     );
     fixture.graph.add(
@@ -608,6 +903,19 @@ it('uses downstream error, accepts a packed 1/9 tolerance that rounds up and rew
     expect(initialClasses.table[1]).toMatchObject({count: 9, error: Math.fround(1 / 9)});
     expect(initialClasses.selectedCandidateIndex).toBe(0);
     await classReport.expectReport(initialClasses);
+    const cropClasses = (task: typeof referenceClasses) => ({
+      ...task,
+      rows: task.rows.filter((_, index) => index % grid.width !== 0)
+    });
+    const coreClasses = compare(
+      'classification',
+      0,
+      cropClasses(referenceClasses),
+      cropClasses(decodedClasses)
+    );
+    expect(coreClasses.table[1]).toMatchObject({count: 7, error: 0, withinTolerance: 1});
+    expect(coreClasses.selectedCandidateIndex).toBe(1);
+    await classCoreReport.expectReport(coreClasses);
     const noMatch = evaluateCodecChoices(
       'classification',
       0,

@@ -23,7 +23,10 @@ import {parameters} from './tinyclip-prompt-extraction.parameters';
 const RASTER = {columns: 24, rows: 14};
 const TILE_WIDTH = 9;
 const TILE_HEIGHT = 8;
-const TILE_OFFSETS = [[2, 3], [13, 3]] as const;
+const TILE_OFFSETS = [
+  [2, 3],
+  [13, 3]
+] as const;
 const CELL_COUNT = RASTER.columns * RASTER.rows;
 const CONFIGURATION: MobileSAMConfiguration = {
   imageSize: 32,
@@ -53,7 +56,8 @@ function createIllustrativeMaskWeights() {
 
 export default defineOperationRun({
   parameters,
-  caption: 'Text selects between two supplied crop vectors. Illustrative TinyCLIP and MobileSAM weights.',
+  caption:
+    'Text selects between two supplied crop vectors. Illustrative TinyCLIP and MobileSAM weights.',
   createInputs({world}) {
     const grid: GPURasterMetadata = {
       width: RASTER.columns,
@@ -63,24 +67,34 @@ export default defineOperationRun({
     };
     const colors = new Float32Array(4 * CELL_COUNT);
     const channels = TILE_OFFSETS.map(([offsetX, offsetY], tile) =>
-      [0, 1, 2].map(channel => Float32Array.from({length: TILE_WIDTH * TILE_HEIGHT}, (_, cell) => {
-        const column = offsetX + cell % TILE_WIDTH;
-        const row = offsetY + Math.floor(cell / TILE_WIDTH);
-        const pixel = row * RASTER.columns + column;
-        const base = tile === channel ? 150 : 40;
-        const sample = base + (13 * column + 17 * row + 3 * cell) % 64;
-        colors[4 * pixel + channel] = (sample / 255) ** 2.2;
-        colors[4 * pixel + 3] = 1;
-        return sample;
-      }))
+      [0, 1, 2].map(channel =>
+        Float32Array.from({length: TILE_WIDTH * TILE_HEIGHT}, (_, cell) => {
+          const column = offsetX + (cell % TILE_WIDTH);
+          const row = offsetY + Math.floor(cell / TILE_WIDTH);
+          const pixel = row * RASTER.columns + column;
+          const base = tile === channel ? 150 : 40;
+          const sample = base + ((13 * column + 17 * row + 3 * cell) % 64);
+          colors[4 * pixel + channel] = (sample / 255) ** 2.2;
+          colors[4 * pixel + 3] = 1;
+          return sample;
+        })
+      )
     );
     return {grid, colors, channels};
   },
   build(builder, inputs) {
     const text = addIllustrativeTinyCLIPText(builder);
     const cutoff = builder.allocate('similarity-cutoff', 'float32', 1);
-    const thresholds = builder.allocate('mask-thresholds', 'float32', INSTANCE_SEGMENTATION_PARAMETER_LENGTH);
-    const box = builder.upload('tile-box', 'float32x4', Float32Array.of(0, 0, TILE_WIDTH, TILE_HEIGHT));
+    const thresholds = builder.allocate(
+      'mask-thresholds',
+      'float32',
+      INSTANCE_SEGMENTATION_PARAMETER_LENGTH
+    );
+    const box = builder.upload(
+      'tile-box',
+      'float32x4',
+      Float32Array.of(0, 0, TILE_WIDTH, TILE_HEIGHT)
+    );
     const cropComplete = builder.upload('crop-complete', 'uint32', Uint32Array.of(1));
     const tiles: GPUTinyCLIPPromptExtractionRecipeProps['tiles'] = TILE_OFFSETS.map(
       ([columnOffset, rowOffset], tile) => {
@@ -89,30 +103,49 @@ export default defineOperationRun({
           const {view: values} = builder.upload(id, 'float32', inputs.channels[tile][channel]);
           return {id, format: 'float32', storage: {kind: 'buffer', values}} as const;
         };
-        return {columnOffset, rowOffset, width: TILE_WIDTH, height: TILE_HEIGHT,
-          image: [band(0), band(1), band(2)], detections: {boxes: box.view}};
+        return {
+          columnOffset,
+          rowOffset,
+          width: TILE_WIDTH,
+          height: TILE_HEIGHT,
+          image: [band(0), band(1), band(2)],
+          detections: {boxes: box.view}
+        };
       }
     );
-    const selections = TILE_OFFSETS.map((_, tile) => allocateTinyCLIPSelection(builder, `selected-${tile}`, 1));
+    const selections = TILE_OFFSETS.map((_, tile) =>
+      allocateTinyCLIPSelection(builder, `selected-${tile}`, 1)
+    );
     const grounding = selections.map(({output}, tile) => ({
       embeddingWidth: 2,
       text: text.text,
       imageEmbeddings: builder.upload(
-        `crop-${tile}`, 'float32', tile === 0 ? Float32Array.of(0.8, 0.6) : Float32Array.of(-0.6, 0.8)
+        `crop-${tile}`,
+        'float32',
+        tile === 0 ? Float32Array.of(0.8, 0.6) : Float32Array.of(-0.6, 0.8)
       ).view,
       imageComplete: cropComplete.view,
-      objectIds: builder.upload(`detector-id-${tile}`, 'uint32', Uint32Array.of(tile === 0 ? 91 : 434)).view,
+      objectIds: builder.upload(
+        `detector-id-${tile}`,
+        'uint32',
+        Uint32Array.of(tile === 0 ? 91 : 434)
+      ).view,
       parameters: cutoff.view,
       output
     }));
-    const weights = Object.fromEntries(Object.entries(createIllustrativeMaskWeights()).map(
-      ([name, data]) => [name, builder.upload(name, 'float32', data).view]
-    ));
-    const polygonParameters = builder.own(new GPUParameterBuffer(builder.device, {
-      id: 'polygon-parameters',
-      format: 'float32',
-      length: GPU_RASTER_MASK_POLYGONS_PARAMETER_LENGTH
-    }));
+    const weights = Object.fromEntries(
+      Object.entries(createIllustrativeMaskWeights()).map(([name, data]) => [
+        name,
+        builder.upload(name, 'float32', data).view
+      ])
+    );
+    const polygonParameters = builder.own(
+      new GPUParameterBuffer(builder.device, {
+        id: 'polygon-parameters',
+        format: 'float32',
+        length: GPU_RASTER_MASK_POLYGONS_PARAMETER_LENGTH
+      })
+    );
     const scalar = (name: string) => builder.allocate(name, 'uint32', 1).view;
     const labels = builder.allocate('labels', 'uint32', CELL_COUNT);
     const polygonCapacity = 4;
@@ -171,10 +204,12 @@ export default defineOperationRun({
       update(values) {
         text.update(values.tokenIds, 0.01);
         cutoff.write(getGPUTinyCLIPSelectionParameterValues(values.minimumSimilarity));
-        thresholds.write(getGPUInstanceSegmentationParameterValues({
-          maskLogitThreshold: values.maskLogitThreshold,
-          intersectionOverUnionThreshold: 0.5
-        }));
+        thresholds.write(
+          getGPUInstanceSegmentationParameterValues({
+            maskLogitThreshold: values.maskLogitThreshold,
+            intersectionOverUnionThreshold: 0.5
+          })
+        );
       }
     };
   },

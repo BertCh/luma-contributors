@@ -166,6 +166,7 @@ export class GPUProgressiveDensity implements GPUCommandNodeProducer {
       'output'
     ]);
     const id = input.id ?? 'progressive-density';
+    const identity = {id, contributor: 'GPUProgressiveDensity'};
     this.id = id;
     this.spatialContext = resolveGPUSpatialContext(id, input.spatialContext);
     validateRequirement(
@@ -177,7 +178,8 @@ export class GPUProgressiveDensity implements GPUCommandNodeProducer {
     validateRequirement(
       id,
       bounds.every(value => typeof value === 'number' && Number.isFinite(Math.fround(value))) &&
-        bounds[0] <= bounds[2] && bounds[1] <= bounds[3],
+        bounds[0] <= bounds[2] &&
+        bounds[1] <= bounds[3],
       'bounds must be ordered finite float32 endpoints'
     );
     validateRequirement(
@@ -234,10 +236,10 @@ export class GPUProgressiveDensity implements GPUCommandNodeProducer {
       output: {...output, status: captureWritableStatusFields(id, output.status, STATUS_FIELDS)}
     };
     const {positions, weights, parameters} = this.props;
-    validateSinglePackedView(positions, ['float32x2'], {id}, 'positions');
+    validateSinglePackedView(positions, ['float32x2'], identity, 'positions');
     validateCapacity(id, 'positions.length', positions.length, 0, input.populationRowCount);
     if (weights !== undefined) {
-      validateSinglePackedView(weights, ['float32'], {id}, 'weights');
+      validateSinglePackedView(weights, ['float32'], identity, 'weights');
       validateViewLength(id, 'weights', weights, positions.length);
     }
     const layouts = [
@@ -248,12 +250,12 @@ export class GPUProgressiveDensity implements GPUCommandNodeProducer {
       ['output.upperBound', output.upperBound, 'float32', this.cellCount],
       ['output.rowCount', output.rowCount, 'uint32', 1],
       ['output.coverage', output.coverage, 'float32', 1],
-      ...STATUS_FIELDS.map(field =>
-        [`output.status.${field}`, this.props.output.status[field], 'uint32', 1] as const
+      ...STATUS_FIELDS.map(
+        field => [`output.status.${field}`, this.props.output.status[field], 'uint32', 1] as const
       )
     ] as const;
     for (const [name, view, format, length] of layouts) {
-      validateSinglePackedView(view, [format], {id}, name);
+      validateSinglePackedView(view, [format], identity, name);
       validateViewLength(id, name, view, length);
     }
     for (const field of STATE_FIELDS) {
@@ -274,9 +276,10 @@ export class GPUProgressiveDensity implements GPUCommandNodeProducer {
     validateGraphOutputsDisjointFromInputs(id, {'state.sum': sum}, {'state.progress': progress});
     validateDisjointWritableViews(id, writable, {strictAlignedBindings: true});
     // Three stream nodes plus position sanitization, the density graph and optional weight validation.
-    const batchNodes = positions.length > 0
-      ? 1 + MAXIMUM_BATCH_DENSITY_NODES + (weights ? 1 + WEIGHTED_SUM_NODES : 0)
-      : 0;
+    const batchNodes =
+      positions.length > 0
+        ? 1 + MAXIMUM_BATCH_DENSITY_NODES + (weights ? 1 + WEIGHTED_SUM_NODES : 0)
+        : 0;
     this.estimatedCommandNodeCount = 3 + batchNodes;
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
@@ -303,11 +306,15 @@ export class GPUProgressiveDensity implements GPUCommandNodeProducer {
     );
     const scratch = [
       ['batch decision scratch', 4],
-      ...(positions.length > 0 ? [
-        ['batch position scratch', positions.length * 2 * Float32Array.BYTES_PER_ELEMENT],
-        ['batch grid scratch', this.cellCount * Uint32Array.BYTES_PER_ELEMENT]
-      ] as const : []),
-      ...(weights && weights.length > 0 ? [['batch weight scratch', weights.length * 4]] as const : [])
+      ...(positions.length > 0
+        ? ([
+            ['batch position scratch', positions.length * 2 * Float32Array.BYTES_PER_ELEMENT],
+            ['batch grid scratch', this.cellCount * Uint32Array.BYTES_PER_ELEMENT]
+          ] as const)
+        : []),
+      ...(weights && weights.length > 0
+        ? ([['batch weight scratch', weights.length * 4]] as const)
+        : [])
     ] as const;
     for (const [name, byteLength] of scratch) {
       validateGPUStorageBindingByteLength(
@@ -317,9 +324,7 @@ export class GPUProgressiveDensity implements GPUCommandNodeProducer {
         byteLength,
         'reduce batch or grid size'
       );
-      validateMaximumCount(
-        id, `${name} byteLength`, byteLength, graph.device.limits.maxBufferSize
-      );
+      validateMaximumCount(id, `${name} byteLength`, byteLength, graph.device.limits.maxBufferSize);
     }
     return createProgressiveDensityNodes(graph, id, props);
   }

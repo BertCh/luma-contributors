@@ -61,8 +61,9 @@ export function advanceAcousticVolumeReference(options: AcousticVolumeReferenceO
   const cellDrag = new Float64Array(cellCount);
   const faceDrag = new Float64Array(3 * cellCount);
   const faceNeighbor = new Int32Array(3 * cellCount).fill(-1);
-  const speedCoefficient = Float64Array.from(pressure, (_, cell) =>
-    ((soundSpeed?.[cell] ?? maximumSoundSpeed) / maximumSoundSpeed) ** 2
+  const speedCoefficient = Float64Array.from(
+    pressure,
+    (_, cell) => ((soundSpeed?.[cell] ?? maximumSoundSpeed) / maximumSoundSpeed) ** 2
   );
   const dragAt = (column: number, row: number, layer: number) => {
     if (spongeWidth === 0) return 0;
@@ -106,7 +107,8 @@ export function advanceAcousticVolumeReference(options: AcousticVolumeReferenceO
         }
         const drag = faceDrag[word];
         particleVelocity[word] =
-          ((1 - drag) * particleVelocity[word] + courant[axis] * (pressure[cell] - pressure[neighbor])) /
+          ((1 - drag) * particleVelocity[word] +
+            courant[axis] * (pressure[cell] - pressure[neighbor])) /
           (1 + drag);
         const flux = courant[axis] * particleVelocity[word];
         netFlux[cell] += flux;
@@ -123,10 +125,13 @@ export function advanceAcousticVolumeReference(options: AcousticVolumeReferenceO
       pressure[cell] += sourceSamples?.[step * sourceCells.length + source] ?? 0;
     });
     for (let cell = 0; cell < cellCount; cell++) {
-      if (validity[cell]) peakPressure[cell] = Math.max(peakPressure[cell], Math.abs(pressure[cell]));
+      if (validity[cell])
+        peakPressure[cell] = Math.max(peakPressure[cell], Math.abs(pressure[cell]));
     }
     receiverCells.forEach((cell, receiver) => {
-      receiverSamples[step * receiverCells.length + receiver] = validity[cell] ? pressure[cell] : NaN;
+      receiverSamples[step * receiverCells.length + receiver] = validity[cell]
+        ? pressure[cell]
+        : NaN;
     });
   }
   return {pressure, particleVelocity, peakPressure, validity, receiverSamples};

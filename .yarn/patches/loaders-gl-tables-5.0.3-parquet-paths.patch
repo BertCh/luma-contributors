@@ -1,0 +1,2217 @@
+diff --git a/dist/parquet/bundled-entry.cjs b/dist/parquet/bundled-entry.cjs
+--- a/dist/parquet/bundled-entry.cjs
++++ b/dist/parquet/bundled-entry.cjs
+@@ -9755,8 +9755,8 @@
+   return value instanceof ArrayBuffer || ArrayBuffer.isView(value);
+ }
+ function materializeColumnAsRows(schema, columnData, key, rows) {
+-  const field = schema.findField(key);
+-  const branch = schema.findFieldBranch(key);
++  const field = schema.findField(JSON.parse(key));
++  const branch = schema.findFieldBranch(JSON.parse(key));
+   if (branch.length === 1 && field.repetitionType !== "REPEATED") {
+     materializeFlatColumnAsRows(field, columnData, rows);
+     return;
+@@ -9846,7 +9846,7 @@
+   for (const key in rowGroup.columnData) {
+     const column = materializeColumn(schema, rowGroup, key);
+     if (column) {
+-      const columnName = schema.findFieldBranch(key)[0].name;
++      const columnName = schema.findFieldBranch(JSON.parse(key))[0].name;
+       columns[columnName] = columns[columnName] ? mergeMaterializedColumn(columns[columnName], column) : column;
+     }
+   }
+@@ -9887,14 +9887,14 @@
+   }
+   const columns = {};
+   materializeColumnAsColumnarArray(schema, columnData, rowGroup.rowCount, key, columns);
+-  return columns[schema.findFieldBranch(key)[0].name];
++  return columns[schema.findFieldBranch(JSON.parse(key))[0].name];
+ }
+ function materializeColumnAsColumnarArray(schema, columnData, rowCount, key, columns) {
+   if (columnData.count <= 0) {
+     return;
+   }
+-  const field = schema.findField(key);
+-  const branch = schema.findFieldBranch(key);
++  const field = schema.findField(JSON.parse(key));
++  const branch = schema.findFieldBranch(JSON.parse(key));
+   const columnName = branch[0].name;
+   if (branch.length === 1 && field.repetitionType !== "REPEATED") {
+     columns[columnName] = materializeFlatColumn(field, columnData, rowCount);
+@@ -10065,7 +10065,7 @@
+       fieldList[name] = {
+         name,
+         path: cpath2,
+-        key: cpath2.join(),
++        key: JSON.stringify(cpath2),
+         logicalType: opts.logicalType,
+         fieldId: opts.fieldId,
+         repetitionType,
+@@ -10104,7 +10104,7 @@
+       logicalType: opts.logicalType,
+       fieldId: opts.fieldId,
+       path: cpath,
+-      key: cpath.join(),
++      key: JSON.stringify(cpath),
+       repetitionType,
+       encoding: opts.encoding,
+       compression: opts.compression,
+@@ -17656,7 +17656,7 @@
+           return {
+             rowCount: Number(rowGroup.num_rows),
+             columnData: Object.fromEntries(selectedColumnChunks.map(({ columnChunk, metadata }) => [
+-              metadata.path_in_schema.join(),
++              JSON.stringify(metadata.path_in_schema),
+               this.readUncompressedColumnChunkFromMemory(schema, columnChunk, metadata)
+             ]))
+           };
+@@ -17665,7 +17665,7 @@
+         for (let batchStart = 0; batchStart < selectedColumnChunks.length; batchStart += MAXIMUM_CONCURRENT_COLUMN_READS) {
+           const columnBatch = selectedColumnChunks.slice(batchStart, batchStart + MAXIMUM_CONCURRENT_COLUMN_READS);
+           columnEntries.push(...await Promise.all(columnBatch.map(({ columnChunk, metadata, columnOrdinal }) => {
+-            const columnKey = metadata.path_in_schema.join();
++            const columnKey = JSON.stringify(metadata.path_in_schema);
+             if (this.file.handle instanceof ArrayBuffer && (columnChunk.file_path === void 0 || columnChunk.file_path === null) && !columnChunk.crypto_metadata && getThriftEnum(CompressionCodec, metadata.codec) === "UNCOMPRESSED") {
+               return [
+                 columnKey,
+@@ -17730,7 +17730,7 @@
+           }
+         }
+         const columnEntries = await Promise.all(selectedColumnChunks.map(async ({ columnChunk, metadata, columnOrdinal }) => {
+-          const columnKey = metadata.path_in_schema.join();
++          const columnKey = JSON.stringify(metadata.path_in_schema);
+           const pages = pageLocations[JSON.stringify(metadata.path_in_schema)];
+           if (!pages) {
+             throw new Error(`Parquet offset index missing for ${columnKey}`);
+@@ -18079,7 +18079,7 @@
+ function hasStandardNestedCollection(field, arrowType) {
+   var _a, _b, _c, _d, _e, _f, _g, _h;
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow5.List) {
+-    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element);
++    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+   }
+   if (((_e = field.logicalType) == null ? void 0 : _e.type) === "MAP" && arrowType instanceof arrow5.Map_) {
+     return Boolean(((_h = (_g = (_f = field.fields) == null ? void 0 : _f.key_value) == null ? void 0 : _g.fields) == null ? void 0 : _h.key) && field.fields.key_value.fields.value);
+@@ -18104,15 +18104,17 @@
+   }
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow5.List) {
+     const listField = field.fields.list;
+-    const elementField = (_b = listField == null ? void 0 : listField.fields) == null ? void 0 : _b.element;
+-    if (!listField || !elementField) {
++    const elementNames = Object.keys(listField?.fields ?? {});
++    const elementName = ((_b = listField == null ? void 0 : listField.fields) == null ? void 0 : _b.element) ? "element" : elementNames.length === 1 ? elementNames[0] : undefined;
++    const elementField = elementName === undefined ? undefined : listField?.fields?.[elementName];
++    if (elementName === undefined || !elementField) {
+       return value;
+     }
+     const listValue = value && typeof value === "object" ? Reflect.get(value, "list") : void 0;
+     if (!Array.isArray(listValue)) {
+       return [];
+     }
+-    return listValue.map((element) => normalizeNestedParquetValue(element && typeof element === "object" ? Reflect.get(element, "element") : element, elementField, arrowType.children[0].type));
++    return listValue.map((element) => normalizeNestedParquetValue(element && typeof element === "object" ? Reflect.get(element, elementName) : element, elementField, arrowType.children[0].type));
+   }
+   if (((_c = field.logicalType) == null ? void 0 : _c.type) === "MAP" && arrowType instanceof arrow5.Map_) {
+     const entryField = field.fields.key_value;
+@@ -18173,7 +18175,8 @@
+   let valueField = parquetField;
+   while (valueType instanceof arrow6.List) {
+     const repeated = (_a = valueField.fields) == null ? void 0 : _a.list;
+-    const element = (_b = repeated == null ? void 0 : repeated.fields) == null ? void 0 : _b.element;
++    const listFields = Object.values(repeated?.fields ?? {});
++    const element = ((_b = repeated == null ? void 0 : repeated.fields) == null ? void 0 : _b.element) || (listFields.length === 1 ? listFields[0] : undefined);
+     if (((_c = valueField.logicalType) == null ? void 0 : _c.type) !== "LIST" || (repeated == null ? void 0 : repeated.repetitionType) !== "REPEATED" || !element || element.repetitionType === "REPEATED") {
+       return void 0;
+     }
+@@ -18727,7 +18730,8 @@
+     return getFieldType(field, options);
+   }
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST") {
+-    const element = ((_c = (_b = field.fields.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element) || field.fields.element;
++    const listFields = Object.values(field.fields.list?.fields ?? {});
++    const element = (((_c = (_b = field.fields.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element)) || (listFields.length === 1 ? listFields[0] : field.fields.element);
+     if (!element) {
+       return { type: "struct", children: getFields(field.fields, options) };
+     }
+@@ -18778,7 +18782,7 @@
+ }
+ function isStandardListDefinition(field) {
+   var _a, _b, _c;
+-  return Boolean((_c = (_b = (_a = field.fields) == null ? void 0 : _a.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element);
++  return Boolean((_c = (_b = (_a = field.fields) == null ? void 0 : _a.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+ }
+ function isStandardMapDefinition(field) {
+   var _a, _b, _c;
+@@ -19483,8 +19487,8 @@
+   const vectors = {};
+   let materializedRows;
+   for (const field of arrowSchema.fields) {
+-    const parquetField = parquetSchema.findField(field.name);
+-    const columnData = rowGroup.columnData[field.name];
++    const parquetField = parquetSchema.findField([field.name]);
++    const columnData = rowGroup.columnData[parquetField.key];
+     const nestedVector = createNestedArrowVector(field.type, parquetField, rowGroup, start, end);
+     if (nestedVector) {
+       vectors[field.name] = nestedVector;
+@@ -19505,7 +19509,7 @@
+       vectors[field.name] = byteVector;
+       continue;
+     }
+-    let fullColumn = materializeColumn(parquetSchema, rowGroup, field.name);
++    let fullColumn = materializeColumn(parquetSchema, rowGroup, parquetField.key);
+     if (parquetField.fields && hasStandardNestedCollection(parquetField, field.type)) {
+       materializedRows ||= materializeRows(parquetSchema, rowGroup);
+       const normalizedValues = materializedRows.slice(start, end).map((row) => normalizeNestedParquetValue(row[field.name], parquetField, field.type));
+@@ -20455,13 +20459,13 @@
+   const collectionColumns = {};
+   const otherColumns = {};
+   for (const [key, column] of Object.entries(rowGroup.columnData)) {
+-    const columns2 = collectionNames.has(parquetSchema.findFieldBranch(key)[0].name) ? collectionColumns : otherColumns;
++    const columns2 = collectionNames.has(parquetSchema.findFieldBranch(JSON.parse(key))[0].name) ? collectionColumns : otherColumns;
+     columns2[key] = column;
+   }
+   const columns = parquetSchema.materializeColumns({ ...rowGroup, columnData: otherColumns });
+   const rows = parquetSchema.materializeRows({ ...rowGroup, columnData: collectionColumns });
+   for (const field of collectionFields) {
+-    const parquetField = parquetSchema.findField(field.name);
++    const parquetField = parquetSchema.findField([field.name]);
+     columns[field.name] = rows.map((row) => normalizeLegacyArrowValue(normalizeNestedParquetValue(row[field.name], parquetField, field.type), field));
+   }
+   return columns;
+@@ -23925,7 +23929,7 @@
+ }
+ async function encodeColumnChunk(column, buffer, offset, opts, rowGroupOrdinal, columnOrdinal) {
+   var _a, _b, _c, _d;
+-  const data = buffer.columnData[column.path.join()];
++  const data = buffer.columnData[JSON.stringify(column.path)];
+   const baseOffset = (opts.baseOffset || 0) + offset;
+   const pageRecords = [];
+   const pageLocations = [];
+diff --git a/dist/delta-bundled.cjs b/dist/delta-bundled.cjs
+--- a/dist/delta-bundled.cjs
++++ b/dist/delta-bundled.cjs
+@@ -8866,8 +8866,8 @@
+   return value instanceof ArrayBuffer || ArrayBuffer.isView(value);
+ }
+ function materializeColumnAsRows(schema, columnData, key, rows) {
+-  const field = schema.findField(key);
+-  const branch = schema.findFieldBranch(key);
++  const field = schema.findField(JSON.parse(key));
++  const branch = schema.findFieldBranch(JSON.parse(key));
+   if (branch.length === 1 && field.repetitionType !== "REPEATED") {
+     materializeFlatColumnAsRows(field, columnData, rows);
+     return;
+@@ -8957,7 +8957,7 @@
+   for (const key in rowGroup.columnData) {
+     const column = materializeColumn(schema, rowGroup, key);
+     if (column) {
+-      const columnName = schema.findFieldBranch(key)[0].name;
++      const columnName = schema.findFieldBranch(JSON.parse(key))[0].name;
+       columns[columnName] = columns[columnName] ? mergeMaterializedColumn(columns[columnName], column) : column;
+     }
+   }
+@@ -8998,14 +8998,14 @@
+   }
+   const columns = {};
+   materializeColumnAsColumnarArray(schema, columnData, rowGroup.rowCount, key, columns);
+-  return columns[schema.findFieldBranch(key)[0].name];
++  return columns[schema.findFieldBranch(JSON.parse(key))[0].name];
+ }
+ function materializeColumnAsColumnarArray(schema, columnData, rowCount, key, columns) {
+   if (columnData.count <= 0) {
+     return;
+   }
+-  const field = schema.findField(key);
+-  const branch = schema.findFieldBranch(key);
++  const field = schema.findField(JSON.parse(key));
++  const branch = schema.findFieldBranch(JSON.parse(key));
+   const columnName = branch[0].name;
+   if (branch.length === 1 && field.repetitionType !== "REPEATED") {
+     columns[columnName] = materializeFlatColumn(field, columnData, rowCount);
+@@ -9211,7 +9211,7 @@
+       fieldList[name] = {
+         name,
+         path: cpath2,
+-        key: cpath2.join(),
++        key: JSON.stringify(cpath2),
+         logicalType: opts.logicalType,
+         fieldId: opts.fieldId,
+         repetitionType,
+@@ -9250,7 +9250,7 @@
+       logicalType: opts.logicalType,
+       fieldId: opts.fieldId,
+       path: cpath,
+-      key: cpath.join(),
++      key: JSON.stringify(cpath),
+       repetitionType,
+       encoding: opts.encoding,
+       compression: opts.compression,
+@@ -16014,7 +16014,7 @@
+       return {
+         rowCount: Number(rowGroup.num_rows),
+         columnData: Object.fromEntries(selectedColumnChunks.map(({ columnChunk, metadata }) => [
+-          metadata.path_in_schema.join(),
++          JSON.stringify(metadata.path_in_schema),
+           this.readUncompressedColumnChunkFromMemory(schema, columnChunk, metadata)
+         ]))
+       };
+@@ -16023,7 +16023,7 @@
+     for (let batchStart = 0; batchStart < selectedColumnChunks.length; batchStart += MAXIMUM_CONCURRENT_COLUMN_READS) {
+       const columnBatch = selectedColumnChunks.slice(batchStart, batchStart + MAXIMUM_CONCURRENT_COLUMN_READS);
+       columnEntries.push(...await Promise.all(columnBatch.map(({ columnChunk, metadata, columnOrdinal }) => {
+-        const columnKey = metadata.path_in_schema.join();
++        const columnKey = JSON.stringify(metadata.path_in_schema);
+         if (this.file.handle instanceof ArrayBuffer && (columnChunk.file_path === void 0 || columnChunk.file_path === null) && !columnChunk.crypto_metadata && getThriftEnum(CompressionCodec, metadata.codec) === "UNCOMPRESSED") {
+           return [
+             columnKey,
+@@ -16088,7 +16088,7 @@
+       }
+     }
+     const columnEntries = await Promise.all(selectedColumnChunks.map(async ({ columnChunk, metadata, columnOrdinal }) => {
+-      const columnKey = metadata.path_in_schema.join();
++      const columnKey = JSON.stringify(metadata.path_in_schema);
+       const pages = pageLocations[JSON.stringify(metadata.path_in_schema)];
+       if (!pages) {
+         throw new Error(`Parquet offset index missing for ${columnKey}`);
+@@ -16509,7 +16509,7 @@
+ function hasStandardNestedCollection(field, arrowType) {
+   var _a, _b, _c, _d, _e, _f, _g, _h;
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow4.List) {
+-    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element);
++    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+   }
+   if (((_e = field.logicalType) == null ? void 0 : _e.type) === "MAP" && arrowType instanceof arrow4.Map_) {
+     return Boolean(((_h = (_g = (_f = field.fields) == null ? void 0 : _f.key_value) == null ? void 0 : _g.fields) == null ? void 0 : _h.key) && field.fields.key_value.fields.value);
+@@ -16534,15 +16534,17 @@
+   }
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow4.List) {
+     const listField = field.fields.list;
+-    const elementField = (_b = listField == null ? void 0 : listField.fields) == null ? void 0 : _b.element;
+-    if (!listField || !elementField) {
++    const elementNames = Object.keys(listField?.fields ?? {});
++    const elementName = ((_b = listField == null ? void 0 : listField.fields) == null ? void 0 : _b.element) ? "element" : elementNames.length === 1 ? elementNames[0] : undefined;
++    const elementField = elementName === undefined ? undefined : listField?.fields?.[elementName];
++    if (elementName === undefined || !elementField) {
+       return value;
+     }
+     const listValue = value && typeof value === "object" ? Reflect.get(value, "list") : void 0;
+     if (!Array.isArray(listValue)) {
+       return [];
+     }
+-    return listValue.map((element) => normalizeNestedParquetValue(element && typeof element === "object" ? Reflect.get(element, "element") : element, elementField, arrowType.children[0].type));
++    return listValue.map((element) => normalizeNestedParquetValue(element && typeof element === "object" ? Reflect.get(element, elementName) : element, elementField, arrowType.children[0].type));
+   }
+   if (((_c = field.logicalType) == null ? void 0 : _c.type) === "MAP" && arrowType instanceof arrow4.Map_) {
+     const entryField = field.fields.key_value;
+@@ -16598,7 +16600,8 @@
+   let valueField = parquetField;
+   while (valueType instanceof arrow5.List) {
+     const repeated = (_a = valueField.fields) == null ? void 0 : _a.list;
+-    const element = (_b = repeated == null ? void 0 : repeated.fields) == null ? void 0 : _b.element;
++    const listFields = Object.values(repeated?.fields ?? {});
++    const element = ((_b = repeated == null ? void 0 : repeated.fields) == null ? void 0 : _b.element) || (listFields.length === 1 ? listFields[0] : undefined);
+     if (((_c = valueField.logicalType) == null ? void 0 : _c.type) !== "LIST" || (repeated == null ? void 0 : repeated.repetitionType) !== "REPEATED" || !element || element.repetitionType === "REPEATED") {
+       return void 0;
+     }
+@@ -17188,7 +17191,8 @@
+     return getFieldType(field, options);
+   }
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST") {
+-    const element = ((_c = (_b = field.fields.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element) || field.fields.element;
++    const listFields = Object.values(field.fields.list?.fields ?? {});
++    const element = (((_c = (_b = field.fields.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element)) || (listFields.length === 1 ? listFields[0] : field.fields.element);
+     if (!element) {
+       return { type: "struct", children: getFields(field.fields, options) };
+     }
+@@ -17239,7 +17243,7 @@
+ }
+ function isStandardListDefinition(field) {
+   var _a, _b, _c;
+-  return Boolean((_c = (_b = (_a = field.fields) == null ? void 0 : _a.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element);
++  return Boolean((_c = (_b = (_a = field.fields) == null ? void 0 : _a.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+ }
+ function isStandardMapDefinition(field) {
+   var _a, _b, _c;
+@@ -17489,8 +17493,8 @@
+   const vectors = {};
+   let materializedRows;
+   for (const field of arrowSchema.fields) {
+-    const parquetField = parquetSchema.findField(field.name);
+-    const columnData = rowGroup.columnData[field.name];
++    const parquetField = parquetSchema.findField([field.name]);
++    const columnData = rowGroup.columnData[parquetField.key];
+     const nestedVector = createNestedArrowVector(field.type, parquetField, rowGroup, start, end);
+     if (nestedVector) {
+       vectors[field.name] = nestedVector;
+@@ -17511,7 +17515,7 @@
+       vectors[field.name] = byteVector;
+       continue;
+     }
+-    let fullColumn = materializeColumn(parquetSchema, rowGroup, field.name);
++    let fullColumn = materializeColumn(parquetSchema, rowGroup, parquetField.key);
+     if (parquetField.fields && hasStandardNestedCollection(parquetField, field.type)) {
+       materializedRows ||= materializeRows(parquetSchema, rowGroup);
+       const normalizedValues = materializedRows.slice(start, end).map((row) => normalizeNestedParquetValue(row[field.name], parquetField, field.type));
+@@ -17998,13 +18002,13 @@
+   const collectionColumns = {};
+   const otherColumns = {};
+   for (const [key, column] of Object.entries(rowGroup.columnData)) {
+-    const columns2 = collectionNames.has(parquetSchema.findFieldBranch(key)[0].name) ? collectionColumns : otherColumns;
++    const columns2 = collectionNames.has(parquetSchema.findFieldBranch(JSON.parse(key))[0].name) ? collectionColumns : otherColumns;
+     columns2[key] = column;
+   }
+   const columns = parquetSchema.materializeColumns({ ...rowGroup, columnData: otherColumns });
+   const rows = parquetSchema.materializeRows({ ...rowGroup, columnData: collectionColumns });
+   for (const field of collectionFields) {
+-    const parquetField = parquetSchema.findField(field.name);
++    const parquetField = parquetSchema.findField([field.name]);
+     columns[field.name] = rows.map((row) => normalizeLegacyArrowValue(normalizeNestedParquetValue(row[field.name], parquetField, field.type), field));
+   }
+   return columns;
+diff --git a/dist/parquet/delta-loader.cjs b/dist/parquet/delta-loader.cjs
+--- a/dist/parquet/delta-loader.cjs
++++ b/dist/parquet/delta-loader.cjs
+@@ -8862,8 +8862,8 @@
+   return value instanceof ArrayBuffer || ArrayBuffer.isView(value);
+ }
+ function materializeColumnAsRows(schema, columnData, key, rows) {
+-  const field = schema.findField(key);
+-  const branch = schema.findFieldBranch(key);
++  const field = schema.findField(JSON.parse(key));
++  const branch = schema.findFieldBranch(JSON.parse(key));
+   if (branch.length === 1 && field.repetitionType !== "REPEATED") {
+     materializeFlatColumnAsRows(field, columnData, rows);
+     return;
+@@ -8953,7 +8953,7 @@
+   for (const key in rowGroup.columnData) {
+     const column = materializeColumn(schema, rowGroup, key);
+     if (column) {
+-      const columnName = schema.findFieldBranch(key)[0].name;
++      const columnName = schema.findFieldBranch(JSON.parse(key))[0].name;
+       columns[columnName] = columns[columnName] ? mergeMaterializedColumn(columns[columnName], column) : column;
+     }
+   }
+@@ -8994,14 +8994,14 @@
+   }
+   const columns = {};
+   materializeColumnAsColumnarArray(schema, columnData, rowGroup.rowCount, key, columns);
+-  return columns[schema.findFieldBranch(key)[0].name];
++  return columns[schema.findFieldBranch(JSON.parse(key))[0].name];
+ }
+ function materializeColumnAsColumnarArray(schema, columnData, rowCount, key, columns) {
+   if (columnData.count <= 0) {
+     return;
+   }
+-  const field = schema.findField(key);
+-  const branch = schema.findFieldBranch(key);
++  const field = schema.findField(JSON.parse(key));
++  const branch = schema.findFieldBranch(JSON.parse(key));
+   const columnName = branch[0].name;
+   if (branch.length === 1 && field.repetitionType !== "REPEATED") {
+     columns[columnName] = materializeFlatColumn(field, columnData, rowCount);
+@@ -9207,7 +9207,7 @@
+       fieldList[name] = {
+         name,
+         path: cpath2,
+-        key: cpath2.join(),
++        key: JSON.stringify(cpath2),
+         logicalType: opts.logicalType,
+         fieldId: opts.fieldId,
+         repetitionType,
+@@ -9246,7 +9246,7 @@
+       logicalType: opts.logicalType,
+       fieldId: opts.fieldId,
+       path: cpath,
+-      key: cpath.join(),
++      key: JSON.stringify(cpath),
+       repetitionType,
+       encoding: opts.encoding,
+       compression: opts.compression,
+@@ -16010,7 +16010,7 @@
+       return {
+         rowCount: Number(rowGroup.num_rows),
+         columnData: Object.fromEntries(selectedColumnChunks.map(({ columnChunk, metadata }) => [
+-          metadata.path_in_schema.join(),
++          JSON.stringify(metadata.path_in_schema),
+           this.readUncompressedColumnChunkFromMemory(schema, columnChunk, metadata)
+         ]))
+       };
+@@ -16019,7 +16019,7 @@
+     for (let batchStart = 0; batchStart < selectedColumnChunks.length; batchStart += MAXIMUM_CONCURRENT_COLUMN_READS) {
+       const columnBatch = selectedColumnChunks.slice(batchStart, batchStart + MAXIMUM_CONCURRENT_COLUMN_READS);
+       columnEntries.push(...await Promise.all(columnBatch.map(({ columnChunk, metadata, columnOrdinal }) => {
+-        const columnKey = metadata.path_in_schema.join();
++        const columnKey = JSON.stringify(metadata.path_in_schema);
+         if (this.file.handle instanceof ArrayBuffer && (columnChunk.file_path === void 0 || columnChunk.file_path === null) && !columnChunk.crypto_metadata && getThriftEnum(CompressionCodec, metadata.codec) === "UNCOMPRESSED") {
+           return [
+             columnKey,
+@@ -16084,7 +16084,7 @@
+       }
+     }
+     const columnEntries = await Promise.all(selectedColumnChunks.map(async ({ columnChunk, metadata, columnOrdinal }) => {
+-      const columnKey = metadata.path_in_schema.join();
++      const columnKey = JSON.stringify(metadata.path_in_schema);
+       const pages = pageLocations[JSON.stringify(metadata.path_in_schema)];
+       if (!pages) {
+         throw new Error(`Parquet offset index missing for ${columnKey}`);
+@@ -16505,7 +16505,7 @@
+ function hasStandardNestedCollection(field, arrowType) {
+   var _a, _b, _c, _d, _e, _f, _g, _h;
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow4.List) {
+-    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element);
++    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+   }
+   if (((_e = field.logicalType) == null ? void 0 : _e.type) === "MAP" && arrowType instanceof arrow4.Map_) {
+     return Boolean(((_h = (_g = (_f = field.fields) == null ? void 0 : _f.key_value) == null ? void 0 : _g.fields) == null ? void 0 : _h.key) && field.fields.key_value.fields.value);
+@@ -16530,15 +16530,17 @@
+   }
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow4.List) {
+     const listField = field.fields.list;
+-    const elementField = (_b = listField == null ? void 0 : listField.fields) == null ? void 0 : _b.element;
+-    if (!listField || !elementField) {
++    const elementNames = Object.keys(listField?.fields ?? {});
++    const elementName = ((_b = listField == null ? void 0 : listField.fields) == null ? void 0 : _b.element) ? "element" : elementNames.length === 1 ? elementNames[0] : undefined;
++    const elementField = elementName === undefined ? undefined : listField?.fields?.[elementName];
++    if (elementName === undefined || !elementField) {
+       return value;
+     }
+     const listValue = value && typeof value === "object" ? Reflect.get(value, "list") : void 0;
+     if (!Array.isArray(listValue)) {
+       return [];
+     }
+-    return listValue.map((element) => normalizeNestedParquetValue(element && typeof element === "object" ? Reflect.get(element, "element") : element, elementField, arrowType.children[0].type));
++    return listValue.map((element) => normalizeNestedParquetValue(element && typeof element === "object" ? Reflect.get(element, elementName) : element, elementField, arrowType.children[0].type));
+   }
+   if (((_c = field.logicalType) == null ? void 0 : _c.type) === "MAP" && arrowType instanceof arrow4.Map_) {
+     const entryField = field.fields.key_value;
+@@ -16594,7 +16596,8 @@
+   let valueField = parquetField;
+   while (valueType instanceof arrow5.List) {
+     const repeated = (_a = valueField.fields) == null ? void 0 : _a.list;
+-    const element = (_b = repeated == null ? void 0 : repeated.fields) == null ? void 0 : _b.element;
++    const listFields = Object.values(repeated?.fields ?? {});
++    const element = ((_b = repeated == null ? void 0 : repeated.fields) == null ? void 0 : _b.element) || (listFields.length === 1 ? listFields[0] : undefined);
+     if (((_c = valueField.logicalType) == null ? void 0 : _c.type) !== "LIST" || (repeated == null ? void 0 : repeated.repetitionType) !== "REPEATED" || !element || element.repetitionType === "REPEATED") {
+       return void 0;
+     }
+@@ -17184,7 +17187,8 @@
+     return getFieldType(field, options);
+   }
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST") {
+-    const element = ((_c = (_b = field.fields.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element) || field.fields.element;
++    const listFields = Object.values(field.fields.list?.fields ?? {});
++    const element = (((_c = (_b = field.fields.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element)) || (listFields.length === 1 ? listFields[0] : field.fields.element);
+     if (!element) {
+       return { type: "struct", children: getFields(field.fields, options) };
+     }
+@@ -17235,7 +17239,7 @@
+ }
+ function isStandardListDefinition(field) {
+   var _a, _b, _c;
+-  return Boolean((_c = (_b = (_a = field.fields) == null ? void 0 : _a.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element);
++  return Boolean((_c = (_b = (_a = field.fields) == null ? void 0 : _a.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+ }
+ function isStandardMapDefinition(field) {
+   var _a, _b, _c;
+@@ -17485,8 +17489,8 @@
+   const vectors = {};
+   let materializedRows;
+   for (const field of arrowSchema.fields) {
+-    const parquetField = parquetSchema.findField(field.name);
+-    const columnData = rowGroup.columnData[field.name];
++    const parquetField = parquetSchema.findField([field.name]);
++    const columnData = rowGroup.columnData[parquetField.key];
+     const nestedVector = createNestedArrowVector(field.type, parquetField, rowGroup, start, end);
+     if (nestedVector) {
+       vectors[field.name] = nestedVector;
+@@ -17507,7 +17511,7 @@
+       vectors[field.name] = byteVector;
+       continue;
+     }
+-    let fullColumn = materializeColumn(parquetSchema, rowGroup, field.name);
++    let fullColumn = materializeColumn(parquetSchema, rowGroup, parquetField.key);
+     if (parquetField.fields && hasStandardNestedCollection(parquetField, field.type)) {
+       materializedRows ||= materializeRows(parquetSchema, rowGroup);
+       const normalizedValues = materializedRows.slice(start, end).map((row) => normalizeNestedParquetValue(row[field.name], parquetField, field.type));
+@@ -17994,13 +17998,13 @@
+   const collectionColumns = {};
+   const otherColumns = {};
+   for (const [key, column] of Object.entries(rowGroup.columnData)) {
+-    const columns2 = collectionNames.has(parquetSchema.findFieldBranch(key)[0].name) ? collectionColumns : otherColumns;
++    const columns2 = collectionNames.has(parquetSchema.findFieldBranch(JSON.parse(key))[0].name) ? collectionColumns : otherColumns;
+     columns2[key] = column;
+   }
+   const columns = parquetSchema.materializeColumns({ ...rowGroup, columnData: otherColumns });
+   const rows = parquetSchema.materializeRows({ ...rowGroup, columnData: collectionColumns });
+   for (const field of collectionFields) {
+-    const parquetField = parquetSchema.findField(field.name);
++    const parquetField = parquetSchema.findField([field.name]);
+     columns[field.name] = rows.map((row) => normalizeLegacyArrowValue(normalizeNestedParquetValue(row[field.name], parquetField, field.type), field));
+   }
+   return columns;
+diff --git a/dist/hudi/index.cjs b/dist/hudi/index.cjs
+--- a/dist/hudi/index.cjs
++++ b/dist/hudi/index.cjs
+@@ -8863,8 +8863,8 @@
+   return value instanceof ArrayBuffer || ArrayBuffer.isView(value);
+ }
+ function materializeColumnAsRows(schema, columnData, key, rows) {
+-  const field = schema.findField(key);
+-  const branch = schema.findFieldBranch(key);
++  const field = schema.findField(JSON.parse(key));
++  const branch = schema.findFieldBranch(JSON.parse(key));
+   if (branch.length === 1 && field.repetitionType !== "REPEATED") {
+     materializeFlatColumnAsRows(field, columnData, rows);
+     return;
+@@ -8954,7 +8954,7 @@
+   for (const key in rowGroup.columnData) {
+     const column = materializeColumn(schema, rowGroup, key);
+     if (column) {
+-      const columnName = schema.findFieldBranch(key)[0].name;
++      const columnName = schema.findFieldBranch(JSON.parse(key))[0].name;
+       columns[columnName] = columns[columnName] ? mergeMaterializedColumn(columns[columnName], column) : column;
+     }
+   }
+@@ -8995,14 +8995,14 @@
+   }
+   const columns = {};
+   materializeColumnAsColumnarArray(schema, columnData, rowGroup.rowCount, key, columns);
+-  return columns[schema.findFieldBranch(key)[0].name];
++  return columns[schema.findFieldBranch(JSON.parse(key))[0].name];
+ }
+ function materializeColumnAsColumnarArray(schema, columnData, rowCount, key, columns) {
+   if (columnData.count <= 0) {
+     return;
+   }
+-  const field = schema.findField(key);
+-  const branch = schema.findFieldBranch(key);
++  const field = schema.findField(JSON.parse(key));
++  const branch = schema.findFieldBranch(JSON.parse(key));
+   const columnName = branch[0].name;
+   if (branch.length === 1 && field.repetitionType !== "REPEATED") {
+     columns[columnName] = materializeFlatColumn(field, columnData, rowCount);
+@@ -9208,7 +9208,7 @@
+       fieldList[name] = {
+         name,
+         path: cpath2,
+-        key: cpath2.join(),
++        key: JSON.stringify(cpath2),
+         logicalType: opts.logicalType,
+         fieldId: opts.fieldId,
+         repetitionType,
+@@ -9247,7 +9247,7 @@
+       logicalType: opts.logicalType,
+       fieldId: opts.fieldId,
+       path: cpath,
+-      key: cpath.join(),
++      key: JSON.stringify(cpath),
+       repetitionType,
+       encoding: opts.encoding,
+       compression: opts.compression,
+@@ -16011,7 +16011,7 @@
+       return {
+         rowCount: Number(rowGroup.num_rows),
+         columnData: Object.fromEntries(selectedColumnChunks.map(({ columnChunk, metadata }) => [
+-          metadata.path_in_schema.join(),
++          JSON.stringify(metadata.path_in_schema),
+           this.readUncompressedColumnChunkFromMemory(schema, columnChunk, metadata)
+         ]))
+       };
+@@ -16020,7 +16020,7 @@
+     for (let batchStart = 0; batchStart < selectedColumnChunks.length; batchStart += MAXIMUM_CONCURRENT_COLUMN_READS) {
+       const columnBatch = selectedColumnChunks.slice(batchStart, batchStart + MAXIMUM_CONCURRENT_COLUMN_READS);
+       columnEntries.push(...await Promise.all(columnBatch.map(({ columnChunk, metadata, columnOrdinal }) => {
+-        const columnKey = metadata.path_in_schema.join();
++        const columnKey = JSON.stringify(metadata.path_in_schema);
+         if (this.file.handle instanceof ArrayBuffer && (columnChunk.file_path === void 0 || columnChunk.file_path === null) && !columnChunk.crypto_metadata && getThriftEnum(CompressionCodec, metadata.codec) === "UNCOMPRESSED") {
+           return [
+             columnKey,
+@@ -16085,7 +16085,7 @@
+       }
+     }
+     const columnEntries = await Promise.all(selectedColumnChunks.map(async ({ columnChunk, metadata, columnOrdinal }) => {
+-      const columnKey = metadata.path_in_schema.join();
++      const columnKey = JSON.stringify(metadata.path_in_schema);
+       const pages = pageLocations[JSON.stringify(metadata.path_in_schema)];
+       if (!pages) {
+         throw new Error(`Parquet offset index missing for ${columnKey}`);
+@@ -16506,7 +16506,7 @@
+ function hasStandardNestedCollection(field, arrowType) {
+   var _a, _b, _c, _d, _e, _f, _g, _h;
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow4.List) {
+-    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element);
++    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+   }
+   if (((_e = field.logicalType) == null ? void 0 : _e.type) === "MAP" && arrowType instanceof arrow4.Map_) {
+     return Boolean(((_h = (_g = (_f = field.fields) == null ? void 0 : _f.key_value) == null ? void 0 : _g.fields) == null ? void 0 : _h.key) && field.fields.key_value.fields.value);
+@@ -16531,15 +16531,17 @@
+   }
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow4.List) {
+     const listField = field.fields.list;
+-    const elementField = (_b = listField == null ? void 0 : listField.fields) == null ? void 0 : _b.element;
+-    if (!listField || !elementField) {
++    const elementNames = Object.keys(listField?.fields ?? {});
++    const elementName = ((_b = listField == null ? void 0 : listField.fields) == null ? void 0 : _b.element) ? "element" : elementNames.length === 1 ? elementNames[0] : undefined;
++    const elementField = elementName === undefined ? undefined : listField?.fields?.[elementName];
++    if (elementName === undefined || !elementField) {
+       return value;
+     }
+     const listValue = value && typeof value === "object" ? Reflect.get(value, "list") : void 0;
+     if (!Array.isArray(listValue)) {
+       return [];
+     }
+-    return listValue.map((element) => normalizeNestedParquetValue(element && typeof element === "object" ? Reflect.get(element, "element") : element, elementField, arrowType.children[0].type));
++    return listValue.map((element) => normalizeNestedParquetValue(element && typeof element === "object" ? Reflect.get(element, elementName) : element, elementField, arrowType.children[0].type));
+   }
+   if (((_c = field.logicalType) == null ? void 0 : _c.type) === "MAP" && arrowType instanceof arrow4.Map_) {
+     const entryField = field.fields.key_value;
+@@ -16595,7 +16597,8 @@
+   let valueField = parquetField;
+   while (valueType instanceof arrow5.List) {
+     const repeated = (_a = valueField.fields) == null ? void 0 : _a.list;
+-    const element = (_b = repeated == null ? void 0 : repeated.fields) == null ? void 0 : _b.element;
++    const listFields = Object.values(repeated?.fields ?? {});
++    const element = ((_b = repeated == null ? void 0 : repeated.fields) == null ? void 0 : _b.element) || (listFields.length === 1 ? listFields[0] : undefined);
+     if (((_c = valueField.logicalType) == null ? void 0 : _c.type) !== "LIST" || (repeated == null ? void 0 : repeated.repetitionType) !== "REPEATED" || !element || element.repetitionType === "REPEATED") {
+       return void 0;
+     }
+@@ -17185,7 +17188,8 @@
+     return getFieldType(field, options);
+   }
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST") {
+-    const element = ((_c = (_b = field.fields.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element) || field.fields.element;
++    const listFields = Object.values(field.fields.list?.fields ?? {});
++    const element = (((_c = (_b = field.fields.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element)) || (listFields.length === 1 ? listFields[0] : field.fields.element);
+     if (!element) {
+       return { type: "struct", children: getFields(field.fields, options) };
+     }
+@@ -17236,7 +17240,7 @@
+ }
+ function isStandardListDefinition(field) {
+   var _a, _b, _c;
+-  return Boolean((_c = (_b = (_a = field.fields) == null ? void 0 : _a.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element);
++  return Boolean((_c = (_b = (_a = field.fields) == null ? void 0 : _a.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+ }
+ function isStandardMapDefinition(field) {
+   var _a, _b, _c;
+@@ -17486,8 +17490,8 @@
+   const vectors = {};
+   let materializedRows;
+   for (const field of arrowSchema.fields) {
+-    const parquetField = parquetSchema.findField(field.name);
+-    const columnData = rowGroup.columnData[field.name];
++    const parquetField = parquetSchema.findField([field.name]);
++    const columnData = rowGroup.columnData[parquetField.key];
+     const nestedVector = createNestedArrowVector(field.type, parquetField, rowGroup, start, end);
+     if (nestedVector) {
+       vectors[field.name] = nestedVector;
+@@ -17508,7 +17512,7 @@
+       vectors[field.name] = byteVector;
+       continue;
+     }
+-    let fullColumn = materializeColumn(parquetSchema, rowGroup, field.name);
++    let fullColumn = materializeColumn(parquetSchema, rowGroup, parquetField.key);
+     if (parquetField.fields && hasStandardNestedCollection(parquetField, field.type)) {
+       materializedRows ||= materializeRows(parquetSchema, rowGroup);
+       const normalizedValues = materializedRows.slice(start, end).map((row) => normalizeNestedParquetValue(row[field.name], parquetField, field.type));
+@@ -17995,13 +17999,13 @@
+   const collectionColumns = {};
+   const otherColumns = {};
+   for (const [key, column] of Object.entries(rowGroup.columnData)) {
+-    const columns2 = collectionNames.has(parquetSchema.findFieldBranch(key)[0].name) ? collectionColumns : otherColumns;
++    const columns2 = collectionNames.has(parquetSchema.findFieldBranch(JSON.parse(key))[0].name) ? collectionColumns : otherColumns;
+     columns2[key] = column;
+   }
+   const columns = parquetSchema.materializeColumns({ ...rowGroup, columnData: otherColumns });
+   const rows = parquetSchema.materializeRows({ ...rowGroup, columnData: collectionColumns });
+   for (const field of collectionFields) {
+-    const parquetField = parquetSchema.findField(field.name);
++    const parquetField = parquetSchema.findField([field.name]);
+     columns[field.name] = rows.map((row) => normalizeLegacyArrowValue(normalizeNestedParquetValue(row[field.name], parquetField, field.type), field));
+   }
+   return columns;
+diff --git a/dist/iceberg/index.cjs b/dist/iceberg/index.cjs
+--- a/dist/iceberg/index.cjs
++++ b/dist/iceberg/index.cjs
+@@ -9856,8 +9856,8 @@
+   return value instanceof ArrayBuffer || ArrayBuffer.isView(value);
+ }
+ function materializeColumnAsRows(schema, columnData, key, rows) {
+-  const field = schema.findField(key);
+-  const branch = schema.findFieldBranch(key);
++  const field = schema.findField(JSON.parse(key));
++  const branch = schema.findFieldBranch(JSON.parse(key));
+   if (branch.length === 1 && field.repetitionType !== "REPEATED") {
+     materializeFlatColumnAsRows(field, columnData, rows);
+     return;
+@@ -9947,7 +9947,7 @@
+   for (const key in rowGroup.columnData) {
+     const column = materializeColumn(schema, rowGroup, key);
+     if (column) {
+-      const columnName = schema.findFieldBranch(key)[0].name;
++      const columnName = schema.findFieldBranch(JSON.parse(key))[0].name;
+       columns[columnName] = columns[columnName] ? mergeMaterializedColumn(columns[columnName], column) : column;
+     }
+   }
+@@ -9988,14 +9988,14 @@
+   }
+   const columns = {};
+   materializeColumnAsColumnarArray(schema, columnData, rowGroup.rowCount, key, columns);
+-  return columns[schema.findFieldBranch(key)[0].name];
++  return columns[schema.findFieldBranch(JSON.parse(key))[0].name];
+ }
+ function materializeColumnAsColumnarArray(schema, columnData, rowCount, key, columns) {
+   if (columnData.count <= 0) {
+     return;
+   }
+-  const field = schema.findField(key);
+-  const branch = schema.findFieldBranch(key);
++  const field = schema.findField(JSON.parse(key));
++  const branch = schema.findFieldBranch(JSON.parse(key));
+   const columnName = branch[0].name;
+   if (branch.length === 1 && field.repetitionType !== "REPEATED") {
+     columns[columnName] = materializeFlatColumn(field, columnData, rowCount);
+@@ -10201,7 +10201,7 @@
+       fieldList[name] = {
+         name,
+         path: cpath2,
+-        key: cpath2.join(),
++        key: JSON.stringify(cpath2),
+         logicalType: opts.logicalType,
+         fieldId: opts.fieldId,
+         repetitionType,
+@@ -10240,7 +10240,7 @@
+       logicalType: opts.logicalType,
+       fieldId: opts.fieldId,
+       path: cpath,
+-      key: cpath.join(),
++      key: JSON.stringify(cpath),
+       repetitionType,
+       encoding: opts.encoding,
+       compression: opts.compression,
+@@ -17004,7 +17004,7 @@
+       return {
+         rowCount: Number(rowGroup.num_rows),
+         columnData: Object.fromEntries(selectedColumnChunks.map(({ columnChunk, metadata }) => [
+-          metadata.path_in_schema.join(),
++          JSON.stringify(metadata.path_in_schema),
+           this.readUncompressedColumnChunkFromMemory(schema, columnChunk, metadata)
+         ]))
+       };
+@@ -17013,7 +17013,7 @@
+     for (let batchStart = 0; batchStart < selectedColumnChunks.length; batchStart += MAXIMUM_CONCURRENT_COLUMN_READS) {
+       const columnBatch = selectedColumnChunks.slice(batchStart, batchStart + MAXIMUM_CONCURRENT_COLUMN_READS);
+       columnEntries.push(...await Promise.all(columnBatch.map(({ columnChunk, metadata, columnOrdinal }) => {
+-        const columnKey = metadata.path_in_schema.join();
++        const columnKey = JSON.stringify(metadata.path_in_schema);
+         if (this.file.handle instanceof ArrayBuffer && (columnChunk.file_path === void 0 || columnChunk.file_path === null) && !columnChunk.crypto_metadata && getThriftEnum(CompressionCodec, metadata.codec) === "UNCOMPRESSED") {
+           return [
+             columnKey,
+@@ -17078,7 +17078,7 @@
+       }
+     }
+     const columnEntries = await Promise.all(selectedColumnChunks.map(async ({ columnChunk, metadata, columnOrdinal }) => {
+-      const columnKey = metadata.path_in_schema.join();
++      const columnKey = JSON.stringify(metadata.path_in_schema);
+       const pages = pageLocations[JSON.stringify(metadata.path_in_schema)];
+       if (!pages) {
+         throw new Error(`Parquet offset index missing for ${columnKey}`);
+@@ -17499,7 +17499,7 @@
+ function hasStandardNestedCollection(field, arrowType) {
+   var _a, _b, _c, _d, _e, _f, _g, _h;
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow5.List) {
+-    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element);
++    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+   }
+   if (((_e = field.logicalType) == null ? void 0 : _e.type) === "MAP" && arrowType instanceof arrow5.Map_) {
+     return Boolean(((_h = (_g = (_f = field.fields) == null ? void 0 : _f.key_value) == null ? void 0 : _g.fields) == null ? void 0 : _h.key) && field.fields.key_value.fields.value);
+@@ -17524,15 +17524,17 @@
+   }
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow5.List) {
+     const listField = field.fields.list;
+-    const elementField = (_b = listField == null ? void 0 : listField.fields) == null ? void 0 : _b.element;
+-    if (!listField || !elementField) {
++    const elementNames = Object.keys(listField?.fields ?? {});
++    const elementName = ((_b = listField == null ? void 0 : listField.fields) == null ? void 0 : _b.element) ? "element" : elementNames.length === 1 ? elementNames[0] : undefined;
++    const elementField = elementName === undefined ? undefined : listField?.fields?.[elementName];
++    if (elementName === undefined || !elementField) {
+       return value;
+     }
+     const listValue = value && typeof value === "object" ? Reflect.get(value, "list") : void 0;
+     if (!Array.isArray(listValue)) {
+       return [];
+     }
+-    return listValue.map((element) => normalizeNestedParquetValue(element && typeof element === "object" ? Reflect.get(element, "element") : element, elementField, arrowType.children[0].type));
++    return listValue.map((element) => normalizeNestedParquetValue(element && typeof element === "object" ? Reflect.get(element, elementName) : element, elementField, arrowType.children[0].type));
+   }
+   if (((_c = field.logicalType) == null ? void 0 : _c.type) === "MAP" && arrowType instanceof arrow5.Map_) {
+     const entryField = field.fields.key_value;
+@@ -17588,7 +17590,8 @@
+   let valueField = parquetField;
+   while (valueType instanceof arrow6.List) {
+     const repeated = (_a = valueField.fields) == null ? void 0 : _a.list;
+-    const element = (_b = repeated == null ? void 0 : repeated.fields) == null ? void 0 : _b.element;
++    const listFields = Object.values(repeated?.fields ?? {});
++    const element = ((_b = repeated == null ? void 0 : repeated.fields) == null ? void 0 : _b.element) || (listFields.length === 1 ? listFields[0] : undefined);
+     if (((_c = valueField.logicalType) == null ? void 0 : _c.type) !== "LIST" || (repeated == null ? void 0 : repeated.repetitionType) !== "REPEATED" || !element || element.repetitionType === "REPEATED") {
+       return void 0;
+     }
+@@ -18178,7 +18181,8 @@
+     return getFieldType(field, options);
+   }
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST") {
+-    const element = ((_c = (_b = field.fields.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element) || field.fields.element;
++    const listFields = Object.values(field.fields.list?.fields ?? {});
++    const element = (((_c = (_b = field.fields.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element)) || (listFields.length === 1 ? listFields[0] : field.fields.element);
+     if (!element) {
+       return { type: "struct", children: getFields(field.fields, options) };
+     }
+@@ -18229,7 +18233,7 @@
+ }
+ function isStandardListDefinition(field) {
+   var _a, _b, _c;
+-  return Boolean((_c = (_b = (_a = field.fields) == null ? void 0 : _a.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element);
++  return Boolean((_c = (_b = (_a = field.fields) == null ? void 0 : _a.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+ }
+ function isStandardMapDefinition(field) {
+   var _a, _b, _c;
+@@ -18479,8 +18483,8 @@
+   const vectors = {};
+   let materializedRows;
+   for (const field of arrowSchema.fields) {
+-    const parquetField = parquetSchema.findField(field.name);
+-    const columnData = rowGroup.columnData[field.name];
++    const parquetField = parquetSchema.findField([field.name]);
++    const columnData = rowGroup.columnData[parquetField.key];
+     const nestedVector = createNestedArrowVector(field.type, parquetField, rowGroup, start, end);
+     if (nestedVector) {
+       vectors[field.name] = nestedVector;
+@@ -18501,7 +18505,7 @@
+       vectors[field.name] = byteVector;
+       continue;
+     }
+-    let fullColumn = materializeColumn(parquetSchema, rowGroup, field.name);
++    let fullColumn = materializeColumn(parquetSchema, rowGroup, parquetField.key);
+     if (parquetField.fields && hasStandardNestedCollection(parquetField, field.type)) {
+       materializedRows ||= materializeRows(parquetSchema, rowGroup);
+       const normalizedValues = materializedRows.slice(start, end).map((row) => normalizeNestedParquetValue(row[field.name], parquetField, field.type));
+@@ -18988,13 +18992,13 @@
+   const collectionColumns = {};
+   const otherColumns = {};
+   for (const [key, column] of Object.entries(rowGroup.columnData)) {
+-    const columns2 = collectionNames.has(parquetSchema.findFieldBranch(key)[0].name) ? collectionColumns : otherColumns;
++    const columns2 = collectionNames.has(parquetSchema.findFieldBranch(JSON.parse(key))[0].name) ? collectionColumns : otherColumns;
+     columns2[key] = column;
+   }
+   const columns = parquetSchema.materializeColumns({ ...rowGroup, columnData: otherColumns });
+   const rows = parquetSchema.materializeRows({ ...rowGroup, columnData: collectionColumns });
+   for (const field of collectionFields) {
+-    const parquetField = parquetSchema.findField(field.name);
++    const parquetField = parquetSchema.findField([field.name]);
+     columns[field.name] = rows.map((row) => normalizeLegacyArrowValue(normalizeNestedParquetValue(row[field.name], parquetField, field.type), field));
+   }
+   return columns;
+diff --git a/dist/parquet/index.cjs b/dist/parquet/index.cjs
+--- a/dist/parquet/index.cjs
++++ b/dist/parquet/index.cjs
+@@ -10099,8 +10099,8 @@
+   return value instanceof ArrayBuffer || ArrayBuffer.isView(value);
+ }
+ function materializeColumnAsRows(schema, columnData, key, rows) {
+-  const field = schema.findField(key);
+-  const branch = schema.findFieldBranch(key);
++  const field = schema.findField(JSON.parse(key));
++  const branch = schema.findFieldBranch(JSON.parse(key));
+   if (branch.length === 1 && field.repetitionType !== "REPEATED") {
+     materializeFlatColumnAsRows(field, columnData, rows);
+     return;
+@@ -10190,7 +10190,7 @@
+   for (const key in rowGroup.columnData) {
+     const column = materializeColumn(schema, rowGroup, key);
+     if (column) {
+-      const columnName = schema.findFieldBranch(key)[0].name;
++      const columnName = schema.findFieldBranch(JSON.parse(key))[0].name;
+       columns[columnName] = columns[columnName] ? mergeMaterializedColumn(columns[columnName], column) : column;
+     }
+   }
+@@ -10231,14 +10231,14 @@
+   }
+   const columns = {};
+   materializeColumnAsColumnarArray(schema, columnData, rowGroup.rowCount, key, columns);
+-  return columns[schema.findFieldBranch(key)[0].name];
++  return columns[schema.findFieldBranch(JSON.parse(key))[0].name];
+ }
+ function materializeColumnAsColumnarArray(schema, columnData, rowCount, key, columns) {
+   if (columnData.count <= 0) {
+     return;
+   }
+-  const field = schema.findField(key);
+-  const branch = schema.findFieldBranch(key);
++  const field = schema.findField(JSON.parse(key));
++  const branch = schema.findFieldBranch(JSON.parse(key));
+   const columnName = branch[0].name;
+   if (branch.length === 1 && field.repetitionType !== "REPEATED") {
+     columns[columnName] = materializeFlatColumn(field, columnData, rowCount);
+@@ -16976,7 +16976,7 @@
+ }
+ async function encodeColumnChunk(column, buffer, offset, opts, rowGroupOrdinal, columnOrdinal) {
+   var _a, _b, _c, _d;
+-  const data = buffer.columnData[column.path.join()];
++  const data = buffer.columnData[JSON.stringify(column.path)];
+   const baseOffset = (opts.baseOffset || 0) + offset;
+   const pageRecords = [];
+   const pageLocations = [];
+@@ -17966,7 +17966,7 @@
+       fieldList[name] = {
+         name,
+         path: cpath2,
+-        key: cpath2.join(),
++        key: JSON.stringify(cpath2),
+         logicalType: opts.logicalType,
+         fieldId: opts.fieldId,
+         repetitionType,
+@@ -18005,7 +18005,7 @@
+       logicalType: opts.logicalType,
+       fieldId: opts.fieldId,
+       path: cpath,
+-      key: cpath.join(),
++      key: JSON.stringify(cpath),
+       repetitionType,
+       encoding: opts.encoding,
+       compression: opts.compression,
+@@ -20072,7 +20072,7 @@
+           return {
+             rowCount: Number(rowGroup.num_rows),
+             columnData: Object.fromEntries(selectedColumnChunks.map(({ columnChunk, metadata }) => [
+-              metadata.path_in_schema.join(),
++              JSON.stringify(metadata.path_in_schema),
+               this.readUncompressedColumnChunkFromMemory(schema, columnChunk, metadata)
+             ]))
+           };
+@@ -20081,7 +20081,7 @@
+         for (let batchStart = 0; batchStart < selectedColumnChunks.length; batchStart += MAXIMUM_CONCURRENT_COLUMN_READS) {
+           const columnBatch = selectedColumnChunks.slice(batchStart, batchStart + MAXIMUM_CONCURRENT_COLUMN_READS);
+           columnEntries.push(...await Promise.all(columnBatch.map(({ columnChunk, metadata, columnOrdinal }) => {
+-            const columnKey = metadata.path_in_schema.join();
++            const columnKey = JSON.stringify(metadata.path_in_schema);
+             if (this.file.handle instanceof ArrayBuffer && (columnChunk.file_path === void 0 || columnChunk.file_path === null) && !columnChunk.crypto_metadata && getThriftEnum(CompressionCodec, metadata.codec) === "UNCOMPRESSED") {
+               return [
+                 columnKey,
+@@ -20146,7 +20146,7 @@
+           }
+         }
+         const columnEntries = await Promise.all(selectedColumnChunks.map(async ({ columnChunk, metadata, columnOrdinal }) => {
+-          const columnKey = metadata.path_in_schema.join();
++          const columnKey = JSON.stringify(metadata.path_in_schema);
+           const pages = pageLocations[JSON.stringify(metadata.path_in_schema)];
+           if (!pages) {
+             throw new Error(`Parquet offset index missing for ${columnKey}`);
+@@ -20495,7 +20495,7 @@
+ function hasStandardNestedCollection(field, arrowType) {
+   var _a, _b, _c, _d, _e, _f, _g, _h;
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow6.List) {
+-    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element);
++    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+   }
+   if (((_e = field.logicalType) == null ? void 0 : _e.type) === "MAP" && arrowType instanceof arrow6.Map_) {
+     return Boolean(((_h = (_g = (_f = field.fields) == null ? void 0 : _f.key_value) == null ? void 0 : _g.fields) == null ? void 0 : _h.key) && field.fields.key_value.fields.value);
+@@ -20520,15 +20520,17 @@
+   }
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow6.List) {
+     const listField = field.fields.list;
+-    const elementField = (_b = listField == null ? void 0 : listField.fields) == null ? void 0 : _b.element;
+-    if (!listField || !elementField) {
++    const elementNames = Object.keys(listField?.fields ?? {});
++    const elementName = ((_b = listField == null ? void 0 : listField.fields) == null ? void 0 : _b.element) ? "element" : elementNames.length === 1 ? elementNames[0] : undefined;
++    const elementField = elementName === undefined ? undefined : listField?.fields?.[elementName];
++    if (elementName === undefined || !elementField) {
+       return value;
+     }
+     const listValue = value && typeof value === "object" ? Reflect.get(value, "list") : void 0;
+     if (!Array.isArray(listValue)) {
+       return [];
+     }
+-    return listValue.map((element) => normalizeNestedParquetValue(element && typeof element === "object" ? Reflect.get(element, "element") : element, elementField, arrowType.children[0].type));
++    return listValue.map((element) => normalizeNestedParquetValue(element && typeof element === "object" ? Reflect.get(element, elementName) : element, elementField, arrowType.children[0].type));
+   }
+   if (((_c = field.logicalType) == null ? void 0 : _c.type) === "MAP" && arrowType instanceof arrow6.Map_) {
+     const entryField = field.fields.key_value;
+@@ -20589,7 +20591,8 @@
+   let valueField = parquetField;
+   while (valueType instanceof arrow7.List) {
+     const repeated = (_a = valueField.fields) == null ? void 0 : _a.list;
+-    const element = (_b = repeated == null ? void 0 : repeated.fields) == null ? void 0 : _b.element;
++    const listFields = Object.values(repeated?.fields ?? {});
++    const element = ((_b = repeated == null ? void 0 : repeated.fields) == null ? void 0 : _b.element) || (listFields.length === 1 ? listFields[0] : undefined);
+     if (((_c = valueField.logicalType) == null ? void 0 : _c.type) !== "LIST" || (repeated == null ? void 0 : repeated.repetitionType) !== "REPEATED" || !element || element.repetitionType === "REPEATED") {
+       return void 0;
+     }
+@@ -21143,7 +21146,8 @@
+     return getFieldType(field, options);
+   }
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST") {
+-    const element = ((_c = (_b = field.fields.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element) || field.fields.element;
++    const listFields = Object.values(field.fields.list?.fields ?? {});
++    const element = (((_c = (_b = field.fields.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element)) || (listFields.length === 1 ? listFields[0] : field.fields.element);
+     if (!element) {
+       return { type: "struct", children: getFields(field.fields, options) };
+     }
+@@ -21194,7 +21198,7 @@
+ }
+ function isStandardListDefinition(field) {
+   var _a, _b, _c;
+-  return Boolean((_c = (_b = (_a = field.fields) == null ? void 0 : _a.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element);
++  return Boolean((_c = (_b = (_a = field.fields) == null ? void 0 : _a.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+ }
+ function isStandardMapDefinition(field) {
+   var _a, _b, _c;
+@@ -21484,8 +21488,8 @@
+   const vectors = {};
+   let materializedRows;
+   for (const field of arrowSchema.fields) {
+-    const parquetField = parquetSchema.findField(field.name);
+-    const columnData = rowGroup.columnData[field.name];
++    const parquetField = parquetSchema.findField([field.name]);
++    const columnData = rowGroup.columnData[parquetField.key];
+     const nestedVector = createNestedArrowVector(field.type, parquetField, rowGroup, start, end);
+     if (nestedVector) {
+       vectors[field.name] = nestedVector;
+@@ -21506,7 +21510,7 @@
+       vectors[field.name] = byteVector;
+       continue;
+     }
+-    let fullColumn = materializeColumn(parquetSchema, rowGroup, field.name);
++    let fullColumn = materializeColumn(parquetSchema, rowGroup, parquetField.key);
+     if (parquetField.fields && hasStandardNestedCollection(parquetField, field.type)) {
+       materializedRows ||= materializeRows(parquetSchema, rowGroup);
+       const normalizedValues = materializedRows.slice(start, end).map((row) => normalizeNestedParquetValue(row[field.name], parquetField, field.type));
+@@ -22309,13 +22313,13 @@
+   const collectionColumns = {};
+   const otherColumns = {};
+   for (const [key, column] of Object.entries(rowGroup.columnData)) {
+-    const columns2 = collectionNames.has(parquetSchema.findFieldBranch(key)[0].name) ? collectionColumns : otherColumns;
++    const columns2 = collectionNames.has(parquetSchema.findFieldBranch(JSON.parse(key))[0].name) ? collectionColumns : otherColumns;
+     columns2[key] = column;
+   }
+   const columns = parquetSchema.materializeColumns({ ...rowGroup, columnData: otherColumns });
+   const rows = parquetSchema.materializeRows({ ...rowGroup, columnData: collectionColumns });
+   for (const field of collectionFields) {
+-    const parquetField = parquetSchema.findField(field.name);
++    const parquetField = parquetSchema.findField([field.name]);
+     columns[field.name] = rows.map((row) => normalizeLegacyArrowValue(normalizeNestedParquetValue(row[field.name], parquetField, field.type), field));
+   }
+   return columns;
+diff --git a/dist/delta/metadata-entry.cjs b/dist/delta/metadata-entry.cjs
+--- a/dist/delta/metadata-entry.cjs
++++ b/dist/delta/metadata-entry.cjs
+@@ -9310,8 +9310,8 @@
+   return value instanceof ArrayBuffer || ArrayBuffer.isView(value);
+ }
+ function materializeColumnAsRows(schema, columnData, key, rows) {
+-  const field = schema.findField(key);
+-  const branch = schema.findFieldBranch(key);
++  const field = schema.findField(JSON.parse(key));
++  const branch = schema.findFieldBranch(JSON.parse(key));
+   if (branch.length === 1 && field.repetitionType !== "REPEATED") {
+     materializeFlatColumnAsRows(field, columnData, rows);
+     return;
+@@ -9406,7 +9406,7 @@
+   for (const key in rowGroup.columnData) {
+     const column = materializeColumn(schema, rowGroup, key);
+     if (column) {
+-      const columnName = schema.findFieldBranch(key)[0].name;
++      const columnName = schema.findFieldBranch(JSON.parse(key))[0].name;
+       columns[columnName] = columns[columnName] ? mergeMaterializedColumn(columns[columnName], column) : column;
+     }
+   }
+@@ -9450,14 +9450,14 @@
+   }
+   const columns = {};
+   materializeColumnAsColumnarArray(schema, columnData, rowGroup.rowCount, key, columns);
+-  return columns[schema.findFieldBranch(key)[0].name];
++  return columns[schema.findFieldBranch(JSON.parse(key))[0].name];
+ }
+ function materializeColumnAsColumnarArray(schema, columnData, rowCount, key, columns) {
+   if (columnData.count <= 0) {
+     return;
+   }
+-  const field = schema.findField(key);
+-  const branch = schema.findFieldBranch(key);
++  const field = schema.findField(JSON.parse(key));
++  const branch = schema.findFieldBranch(JSON.parse(key));
+   const columnName = branch[0].name;
+   if (branch.length === 1 && field.repetitionType !== "REPEATED") {
+     columns[columnName] = materializeFlatColumn(field, columnData, rowCount);
+@@ -9629,7 +9629,7 @@
+       fieldList[name] = {
+         name,
+         path: cpath2,
+-        key: cpath2.join(),
++        key: JSON.stringify(cpath2),
+         logicalType: opts.logicalType,
+         fieldId: opts.fieldId,
+         repetitionType,
+@@ -9668,7 +9668,7 @@
+       logicalType: opts.logicalType,
+       fieldId: opts.fieldId,
+       path: cpath,
+-      key: cpath.join(),
++      key: JSON.stringify(cpath),
+       repetitionType,
+       encoding: opts.encoding,
+       compression: opts.compression,
+@@ -17562,7 +17562,7 @@
+             rowCount: Number(rowGroup.num_rows),
+             columnData: Object.fromEntries(
+               selectedColumnChunks.map(({ columnChunk, metadata }) => [
+-                metadata.path_in_schema.join(),
++                JSON.stringify(metadata.path_in_schema),
+                 this.readUncompressedColumnChunkFromMemory(schema, columnChunk, metadata)
+               ])
+             )
+@@ -17577,7 +17577,7 @@
+           columnEntries.push(
+             ...await Promise.all(
+               columnBatch.map(({ columnChunk, metadata, columnOrdinal }) => {
+-                const columnKey = metadata.path_in_schema.join();
++                const columnKey = JSON.stringify(metadata.path_in_schema);
+                 if (this.file.handle instanceof ArrayBuffer && (columnChunk.file_path === void 0 || columnChunk.file_path === null) && !columnChunk.crypto_metadata && getThriftEnum(CompressionCodec, metadata.codec) === "UNCOMPRESSED") {
+                   return [
+                     columnKey,
+@@ -17663,7 +17663,7 @@
+         }
+         const columnEntries = await Promise.all(
+           selectedColumnChunks.map(async ({ columnChunk, metadata, columnOrdinal }) => {
+-            const columnKey = metadata.path_in_schema.join();
++            const columnKey = JSON.stringify(metadata.path_in_schema);
+             const pages = pageLocations[JSON.stringify(metadata.path_in_schema)];
+             if (!pages) {
+               throw new Error(`Parquet offset index missing for ${columnKey}`);
+@@ -18148,7 +18148,7 @@
+ function hasStandardNestedCollection(field, arrowType) {
+   var _a, _b, _c, _d, _e, _f, _g, _h;
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow4.List) {
+-    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element);
++    return Boolean((_d = (_c = (_b = field.fields) == null ? void 0 : _b.list) == null ? void 0 : _c.fields) == null ? void 0 : _d.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+   }
+   if (((_e = field.logicalType) == null ? void 0 : _e.type) === "MAP" && arrowType instanceof arrow4.Map_) {
+     return Boolean(((_h = (_g = (_f = field.fields) == null ? void 0 : _f.key_value) == null ? void 0 : _g.fields) == null ? void 0 : _h.key) && field.fields.key_value.fields.value);
+@@ -18175,8 +18175,10 @@
+   }
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST" && arrowType instanceof arrow4.List) {
+     const listField = field.fields.list;
+-    const elementField = (_b = listField == null ? void 0 : listField.fields) == null ? void 0 : _b.element;
+-    if (!listField || !elementField) {
++    const elementNames = Object.keys(listField?.fields ?? {});
++    const elementName = ((_b = listField == null ? void 0 : listField.fields) == null ? void 0 : _b.element) ? "element" : elementNames.length === 1 ? elementNames[0] : undefined;
++    const elementField = elementName === undefined ? undefined : listField?.fields?.[elementName];
++    if (elementName === undefined || !elementField) {
+       return value;
+     }
+     const listValue = value && typeof value === "object" ? Reflect.get(value, "list") : void 0;
+@@ -18185,7 +18187,7 @@
+     }
+     return listValue.map(
+       (element) => normalizeNestedParquetValue(
+-        element && typeof element === "object" ? Reflect.get(element, "element") : element,
++        element && typeof element === "object" ? Reflect.get(element, elementName) : element,
+         elementField,
+         arrowType.children[0].type
+       )
+@@ -18260,7 +18262,8 @@
+   let valueField = parquetField;
+   while (valueType instanceof arrow5.List) {
+     const repeated = (_a = valueField.fields) == null ? void 0 : _a.list;
+-    const element = (_b = repeated == null ? void 0 : repeated.fields) == null ? void 0 : _b.element;
++    const listFields = Object.values(repeated?.fields ?? {});
++    const element = ((_b = repeated == null ? void 0 : repeated.fields) == null ? void 0 : _b.element) || (listFields.length === 1 ? listFields[0] : undefined);
+     if (((_c = valueField.logicalType) == null ? void 0 : _c.type) !== "LIST" || (repeated == null ? void 0 : repeated.repetitionType) !== "REPEATED" || !element || element.repetitionType === "REPEATED") {
+       return void 0;
+     }
+@@ -18855,7 +18858,8 @@
+     return getFieldType(field, options);
+   }
+   if (((_a = field.logicalType) == null ? void 0 : _a.type) === "LIST") {
+-    const element = ((_c = (_b = field.fields.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element) || field.fields.element;
++    const listFields = Object.values(field.fields.list?.fields ?? {});
++    const element = (((_c = (_b = field.fields.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element)) || (listFields.length === 1 ? listFields[0] : field.fields.element);
+     if (!element) {
+       return { type: "struct", children: getFields(field.fields, options) };
+     }
+@@ -18906,7 +18910,7 @@
+ }
+ function isStandardListDefinition(field) {
+   var _a, _b, _c;
+-  return Boolean((_c = (_b = (_a = field.fields) == null ? void 0 : _a.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element);
++  return Boolean((_c = (_b = (_a = field.fields) == null ? void 0 : _a.list) == null ? void 0 : _b.fields) == null ? void 0 : _c.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+ }
+ function isStandardMapDefinition(field) {
+   var _a, _b, _c;
+@@ -19197,8 +19201,8 @@
+   const vectors = {};
+   let materializedRows;
+   for (const field of arrowSchema.fields) {
+-    const parquetField = parquetSchema.findField(field.name);
+-    const columnData = rowGroup.columnData[field.name];
++    const parquetField = parquetSchema.findField([field.name]);
++    const columnData = rowGroup.columnData[parquetField.key];
+     const nestedVector = createNestedArrowVector(field.type, parquetField, rowGroup, start, end);
+     if (nestedVector) {
+       vectors[field.name] = nestedVector;
+@@ -19231,7 +19235,7 @@
+       vectors[field.name] = byteVector;
+       continue;
+     }
+-    let fullColumn = materializeColumn(parquetSchema, rowGroup, field.name);
++    let fullColumn = materializeColumn(parquetSchema, rowGroup, parquetField.key);
+     if (parquetField.fields && hasStandardNestedCollection(parquetField, field.type)) {
+       materializedRows ||= materializeRows(parquetSchema, rowGroup);
+       const normalizedValues = materializedRows.slice(start, end).map((row) => normalizeNestedParquetValue(row[field.name], parquetField, field.type));
+@@ -19799,13 +19803,13 @@
+   const collectionColumns = {};
+   const otherColumns = {};
+   for (const [key, column] of Object.entries(rowGroup.columnData)) {
+-    const columns2 = collectionNames.has(parquetSchema.findFieldBranch(key)[0].name) ? collectionColumns : otherColumns;
++    const columns2 = collectionNames.has(parquetSchema.findFieldBranch(JSON.parse(key))[0].name) ? collectionColumns : otherColumns;
+     columns2[key] = column;
+   }
+   const columns = parquetSchema.materializeColumns({ ...rowGroup, columnData: otherColumns });
+   const rows = parquetSchema.materializeRows({ ...rowGroup, columnData: collectionColumns });
+   for (const field of collectionFields) {
+-    const parquetField = parquetSchema.findField(field.name);
++    const parquetField = parquetSchema.findField([field.name]);
+     columns[field.name] = rows.map(
+       (row) => normalizeLegacyArrowValue(
+         normalizeNestedParquetValue(row[field.name], parquetField, field.type),
+diff --git a/dist/parquet-worker-node.cjs b/dist/parquet-worker-node.cjs
+--- a/dist/parquet-worker-node.cjs
++++ b/dist/parquet-worker-node.cjs
+@@ -37534,8 +37534,8 @@
+   return value instanceof ArrayBuffer || ArrayBuffer.isView(value);
+ }
+ function materializeColumnAsRows(schema, columnData, key, rows) {
+-  const field = schema.findField(key);
+-  const branch = schema.findFieldBranch(key);
++  const field = schema.findField(JSON.parse(key));
++  const branch = schema.findFieldBranch(JSON.parse(key));
+   if (branch.length === 1 && field.repetitionType !== "REPEATED") {
+     materializeFlatColumnAsRows(field, columnData, rows);
+     return;
+@@ -37630,7 +37630,7 @@
+   for (const key in rowGroup.columnData) {
+     const column = materializeColumn(schema, rowGroup, key);
+     if (column) {
+-      const columnName = schema.findFieldBranch(key)[0].name;
++      const columnName = schema.findFieldBranch(JSON.parse(key))[0].name;
+       columns[columnName] = columns[columnName] ? mergeMaterializedColumn(columns[columnName], column) : column;
+     }
+   }
+@@ -37674,14 +37674,14 @@
+   }
+   const columns = {};
+   materializeColumnAsColumnarArray(schema, columnData, rowGroup.rowCount, key, columns);
+-  return columns[schema.findFieldBranch(key)[0].name];
++  return columns[schema.findFieldBranch(JSON.parse(key))[0].name];
+ }
+ function materializeColumnAsColumnarArray(schema, columnData, rowCount, key, columns) {
+   if (columnData.count <= 0) {
+     return;
+   }
+-  const field = schema.findField(key);
+-  const branch = schema.findFieldBranch(key);
++  const field = schema.findField(JSON.parse(key));
++  const branch = schema.findFieldBranch(JSON.parse(key));
+   const columnName = branch[0].name;
+   if (branch.length === 1 && field.repetitionType !== "REPEATED") {
+     columns[columnName] = materializeFlatColumn(field, columnData, rowCount);
+@@ -37888,7 +37888,7 @@
+       fieldList[name] = {
+         name,
+         path: cpath2,
+-        key: cpath2.join(),
++        key: JSON.stringify(cpath2),
+         logicalType: opts.logicalType,
+         fieldId: opts.fieldId,
+         repetitionType,
+@@ -37927,7 +37927,7 @@
+       logicalType: opts.logicalType,
+       fieldId: opts.fieldId,
+       path: cpath,
+-      key: cpath.join(),
++      key: JSON.stringify(cpath),
+       repetitionType,
+       encoding: opts.encoding,
+       compression: opts.compression,
+@@ -44837,7 +44837,7 @@
+         rowCount: Number(rowGroup.num_rows),
+         columnData: Object.fromEntries(
+           selectedColumnChunks.map(({ columnChunk, metadata }) => [
+-            metadata.path_in_schema.join(),
++            JSON.stringify(metadata.path_in_schema),
+             this.readUncompressedColumnChunkFromMemory(schema, columnChunk, metadata)
+           ])
+         )
+@@ -44852,7 +44852,7 @@
+       columnEntries.push(
+         ...await Promise.all(
+           columnBatch.map(({ columnChunk, metadata, columnOrdinal }) => {
+-            const columnKey = metadata.path_in_schema.join();
++            const columnKey = JSON.stringify(metadata.path_in_schema);
+             if (this.file.handle instanceof ArrayBuffer && (columnChunk.file_path === void 0 || columnChunk.file_path === null) && !columnChunk.crypto_metadata && getThriftEnum(CompressionCodec, metadata.codec) === "UNCOMPRESSED") {
+               return [
+                 columnKey,
+@@ -44938,7 +44938,7 @@
+     }
+     const columnEntries = await Promise.all(
+       selectedColumnChunks.map(async ({ columnChunk, metadata, columnOrdinal }) => {
+-        const columnKey = metadata.path_in_schema.join();
++        const columnKey = JSON.stringify(metadata.path_in_schema);
+         const pages = pageLocations[JSON.stringify(metadata.path_in_schema)];
+         if (!pages) {
+           throw new Error(`Parquet offset index missing for ${columnKey}`);
+@@ -45498,7 +45498,7 @@
+ function hasStandardNestedCollection(field, arrowType) {
+   var _a7, _b2, _c2, _d2, _e2, _f2, _g2, _h2;
+   if (((_a7 = field.logicalType) == null ? void 0 : _a7.type) === "LIST" && arrowType instanceof List2) {
+-    return Boolean((_d2 = (_c2 = (_b2 = field.fields) == null ? void 0 : _b2.list) == null ? void 0 : _c2.fields) == null ? void 0 : _d2.element);
++    return Boolean((_d2 = (_c2 = (_b2 = field.fields) == null ? void 0 : _b2.list) == null ? void 0 : _c2.fields) == null ? void 0 : _d2.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+   }
+   if (((_e2 = field.logicalType) == null ? void 0 : _e2.type) === "MAP" && arrowType instanceof Map_) {
+     return Boolean(((_h2 = (_g2 = (_f2 = field.fields) == null ? void 0 : _f2.key_value) == null ? void 0 : _g2.fields) == null ? void 0 : _h2.key) && field.fields.key_value.fields.value);
+@@ -45525,8 +45525,10 @@
+   }
+   if (((_a7 = field.logicalType) == null ? void 0 : _a7.type) === "LIST" && arrowType instanceof List2) {
+     const listField = field.fields.list;
+-    const elementField = (_b2 = listField == null ? void 0 : listField.fields) == null ? void 0 : _b2.element;
+-    if (!listField || !elementField) {
++    const elementNames = Object.keys(listField?.fields ?? {});
++    const elementName = ((_b2 = listField == null ? void 0 : listField.fields) == null ? void 0 : _b2.element) ? "element" : elementNames.length === 1 ? elementNames[0] : undefined;
++    const elementField = elementName === undefined ? undefined : listField?.fields?.[elementName];
++    if (elementName === undefined || !elementField) {
+       return value;
+     }
+     const listValue = value && typeof value === "object" ? Reflect.get(value, "list") : void 0;
+@@ -45535,7 +45537,7 @@
+     }
+     return listValue.map(
+       (element) => normalizeNestedParquetValue(
+-        element && typeof element === "object" ? Reflect.get(element, "element") : element,
++        element && typeof element === "object" ? Reflect.get(element, elementName) : element,
+         elementField,
+         arrowType.children[0].type
+       )
+@@ -45604,7 +45606,8 @@
+   let valueField = parquetField;
+   while (valueType instanceof List2) {
+     const repeated = (_a7 = valueField.fields) == null ? void 0 : _a7.list;
+-    const element = (_b2 = repeated == null ? void 0 : repeated.fields) == null ? void 0 : _b2.element;
++    const listFields = Object.values(repeated?.fields ?? {});
++    const element = ((_b2 = repeated == null ? void 0 : repeated.fields) == null ? void 0 : _b2.element) || (listFields.length === 1 ? listFields[0] : undefined);
+     if (((_c2 = valueField.logicalType) == null ? void 0 : _c2.type) !== "LIST" || (repeated == null ? void 0 : repeated.repetitionType) !== "REPEATED" || !element || element.repetitionType === "REPEATED") {
+       return void 0;
+     }
+@@ -46232,7 +46235,8 @@
+     return getFieldType(field, options);
+   }
+   if (((_a7 = field.logicalType) == null ? void 0 : _a7.type) === "LIST") {
+-    const element = ((_c2 = (_b2 = field.fields.list) == null ? void 0 : _b2.fields) == null ? void 0 : _c2.element) || field.fields.element;
++    const listFields = Object.values(field.fields.list?.fields ?? {});
++    const element = (((_c2 = (_b2 = field.fields.list) == null ? void 0 : _b2.fields) == null ? void 0 : _c2.element)) || (listFields.length === 1 ? listFields[0] : field.fields.element);
+     if (!element) {
+       return { type: "struct", children: getFields(field.fields, options) };
+     }
+@@ -46283,7 +46287,7 @@
+ }
+ function isStandardListDefinition(field) {
+   var _a7, _b2, _c2;
+-  return Boolean((_c2 = (_b2 = (_a7 = field.fields) == null ? void 0 : _a7.list) == null ? void 0 : _b2.fields) == null ? void 0 : _c2.element);
++  return Boolean((_c2 = (_b2 = (_a7 = field.fields) == null ? void 0 : _a7.list) == null ? void 0 : _b2.fields) == null ? void 0 : _c2.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+ }
+ function isStandardMapDefinition(field) {
+   var _a7, _b2, _c2;
+@@ -66789,8 +66793,8 @@
+   const vectors = {};
+   let materializedRows;
+   for (const field of arrowSchema.fields) {
+-    const parquetField = parquetSchema.findField(field.name);
+-    const columnData = rowGroup.columnData[field.name];
++    const parquetField = parquetSchema.findField([field.name]);
++    const columnData = rowGroup.columnData[parquetField.key];
+     const nestedVector = createNestedArrowVector(field.type, parquetField, rowGroup, start, end);
+     if (nestedVector) {
+       vectors[field.name] = nestedVector;
+@@ -66823,7 +66827,7 @@
+       vectors[field.name] = byteVector;
+       continue;
+     }
+-    let fullColumn = materializeColumn(parquetSchema, rowGroup, field.name);
++    let fullColumn = materializeColumn(parquetSchema, rowGroup, parquetField.key);
+     if (parquetField.fields && hasStandardNestedCollection(parquetField, field.type)) {
+       materializedRows ||= materializeRows(parquetSchema, rowGroup);
+       const normalizedValues = materializedRows.slice(start, end).map((row) => normalizeNestedParquetValue(row[field.name], parquetField, field.type));
+diff --git a/dist/parquet/lib/arrow/convert-schema-from-parquet.js b/dist/parquet/lib/arrow/convert-schema-from-parquet.js
+--- a/dist/parquet/lib/arrow/convert-schema-from-parquet.js
++++ b/dist/parquet/lib/arrow/convert-schema-from-parquet.js
+@@ -85,7 +85,8 @@
+         return getFieldType(field, options);
+     }
+     if (field.logicalType?.type === 'LIST') {
+-        const element = field.fields.list?.fields?.element || field.fields.element;
++        const listFields = Object.values(field.fields.list?.fields ?? {});
++        const element = (field.fields.list?.fields?.element) || (listFields.length === 1 ? listFields[0] : field.fields.element);
+         if (!element) {
+             // Preserve unusual legacy LIST layouts as structs. Their group names and
+             // repetition levels are still available to the row-materialization path.
+@@ -146,7 +147,7 @@
+ }
+ /** Returns whether a nested LIST follows the standard list/list/element wrapper. */
+ function isStandardListDefinition(field) {
+-    return Boolean(field.fields?.list?.fields?.element);
++    return Boolean(field.fields?.list?.fields?.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+ }
+ /** Returns whether a nested MAP follows the standard map/key_value/key/value wrapper. */
+ function isStandardMapDefinition(field) {
+diff --git a/dist/parquet/lib/arrow/create-nested-arrow-vector.js b/dist/parquet/lib/arrow/create-nested-arrow-vector.js
+--- a/dist/parquet/lib/arrow/create-nested-arrow-vector.js
++++ b/dist/parquet/lib/arrow/create-nested-arrow-vector.js
+@@ -28,7 +28,8 @@
+     let valueField = parquetField;
+     while (valueType instanceof arrow.List) {
+         const repeated = valueField.fields?.list;
+-        const element = repeated?.fields?.element;
++        const listFields = Object.values(repeated?.fields ?? {});
++        const element = (repeated?.fields?.element) || (listFields.length === 1 ? listFields[0] : undefined);
+         if (valueField.logicalType?.type !== 'LIST' ||
+             repeated?.repetitionType !== 'REPEATED' ||
+             !element ||
+diff --git a/dist/parquet/lib/arrow/materialize-parquet-arrow-columns.js b/dist/parquet/lib/arrow/materialize-parquet-arrow-columns.js
+--- a/dist/parquet/lib/arrow/materialize-parquet-arrow-columns.js
++++ b/dist/parquet/lib/arrow/materialize-parquet-arrow-columns.js
+@@ -16,7 +16,7 @@
+     const collectionColumns = {};
+     const otherColumns = {};
+     for (const [key, column] of Object.entries(rowGroup.columnData)) {
+-        const columns = collectionNames.has(parquetSchema.findFieldBranch(key)[0].name)
++        const columns = collectionNames.has(parquetSchema.findFieldBranch(JSON.parse(key))[0].name)
+             ? collectionColumns
+             : otherColumns;
+         columns[key] = column;
+@@ -24,7 +24,7 @@
+     const columns = parquetSchema.materializeColumns({ ...rowGroup, columnData: otherColumns });
+     const rows = parquetSchema.materializeRows({ ...rowGroup, columnData: collectionColumns });
+     for (const field of collectionFields) {
+-        const parquetField = parquetSchema.findField(field.name);
++        const parquetField = parquetSchema.findField([field.name]);
+         columns[field.name] = rows.map(row => normalizeLegacyArrowValue(normalizeNestedParquetValue(row[field.name], parquetField, field.type), field));
+     }
+     return columns;
+diff --git a/dist/parquet/lib/arrow/normalize-parquet-collections.js b/dist/parquet/lib/arrow/normalize-parquet-collections.js
+--- a/dist/parquet/lib/arrow/normalize-parquet-collections.js
++++ b/dist/parquet/lib/arrow/normalize-parquet-collections.js
+@@ -21,7 +21,7 @@
+ /** Detects standard collection wrappers that need normalization before Arrow conversion. */
+ export function hasStandardNestedCollection(field, arrowType) {
+     if (field.logicalType?.type === 'LIST' && arrowType instanceof arrow.List) {
+-        return Boolean(field.fields?.list?.fields?.element);
++        return Boolean(field.fields?.list?.fields?.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+     }
+     if (field.logicalType?.type === 'MAP' && arrowType instanceof arrow.Map_) {
+         return Boolean(field.fields?.key_value?.fields?.key && field.fields.key_value.fields.value);
+@@ -51,15 +51,17 @@
+     }
+     if (field.logicalType?.type === 'LIST' && arrowType instanceof arrow.List) {
+         const listField = field.fields.list;
+-        const elementField = listField?.fields?.element;
+-        if (!listField || !elementField) {
++        const elementNames = Object.keys(listField?.fields ?? {});
++        const elementName = (listField?.fields?.element) ? "element" : elementNames.length === 1 ? elementNames[0] : undefined;
++        const elementField = elementName === undefined ? undefined : listField?.fields?.[elementName];
++        if (elementName === undefined || !elementField) {
+             return value;
+         }
+         const listValue = value && typeof value === 'object' ? Reflect.get(value, 'list') : undefined;
+         if (!Array.isArray(listValue)) {
+             return [];
+         }
+-        return listValue.map(element => normalizeNestedParquetValue(element && typeof element === 'object' ? Reflect.get(element, 'element') : element, elementField, arrowType.children[0].type));
++        return listValue.map(element => normalizeNestedParquetValue(element && typeof element === 'object' ? Reflect.get(element, elementName) : element, elementField, arrowType.children[0].type));
+     }
+     if (field.logicalType?.type === 'MAP' && arrowType instanceof arrow.Map_) {
+         const entryField = field.fields.key_value;
+diff --git a/dist/parquet/parquetjs/encoder/parquet-encoder.js b/dist/parquet/parquetjs/encoder/parquet-encoder.js
+--- a/dist/parquet/parquetjs/encoder/parquet-encoder.js
++++ b/dist/parquet/parquetjs/encoder/parquet-encoder.js
+@@ -526,7 +526,7 @@
+  * Encode an array of values into a parquet column chunk
+  */
+ async function encodeColumnChunk(column, buffer, offset, opts, rowGroupOrdinal, columnOrdinal) {
+-    const data = buffer.columnData[column.path.join()];
++    const data = buffer.columnData[JSON.stringify(column.path)];
+     const baseOffset = (opts.baseOffset || 0) + offset;
+     /* encode data page(s) */
+     const pageRecords = [];
+diff --git a/dist/parquet/parquetjs/parser/parquet-reader.js b/dist/parquet/parquetjs/parser/parquet-reader.js
+--- a/dist/parquet/parquetjs/parser/parquet-reader.js
++++ b/dist/parquet/parquetjs/parser/parquet-reader.js
+@@ -456,7 +456,7 @@
+             return {
+                 rowCount: Number(rowGroup.num_rows),
+                 columnData: Object.fromEntries(selectedColumnChunks.map(({ columnChunk, metadata }) => [
+-                    metadata.path_in_schema.join(),
++                    JSON.stringify(metadata.path_in_schema),
+                     this.readUncompressedColumnChunkFromMemory(schema, columnChunk, metadata)
+                 ]))
+             };
+@@ -465,7 +465,7 @@
+         for (let batchStart = 0; batchStart < selectedColumnChunks.length; batchStart += MAXIMUM_CONCURRENT_COLUMN_READS) {
+             const columnBatch = selectedColumnChunks.slice(batchStart, batchStart + MAXIMUM_CONCURRENT_COLUMN_READS);
+             columnEntries.push(...(await Promise.all(columnBatch.map(({ columnChunk, metadata, columnOrdinal }) => {
+-                const columnKey = metadata.path_in_schema.join();
++                const columnKey = JSON.stringify(metadata.path_in_schema);
+                 if (this.file.handle instanceof ArrayBuffer &&
+                     (columnChunk.file_path === undefined || columnChunk.file_path === null) &&
+                     !columnChunk.crypto_metadata &&
+@@ -537,7 +537,7 @@
+             }
+         }
+         const columnEntries = await Promise.all(selectedColumnChunks.map(async ({ columnChunk, metadata, columnOrdinal }) => {
+-            const columnKey = metadata.path_in_schema.join();
++            const columnKey = JSON.stringify(metadata.path_in_schema);
+             const pages = pageLocations[JSON.stringify(metadata.path_in_schema)];
+             if (!pages) {
+                 throw new Error(`Parquet offset index missing for ${columnKey}`);
+diff --git a/dist/parquet-source-worker.js b/dist/parquet-source-worker.js
+--- a/dist/parquet-source-worker.js
++++ b/dist/parquet-source-worker.js
+@@ -22222,8 +22222,8 @@
+     return value instanceof ArrayBuffer || ArrayBuffer.isView(value);
+   }
+   function materializeColumnAsRows(schema, columnData, key, rows) {
+-    const field = schema.findField(key);
+-    const branch = schema.findFieldBranch(key);
++    const field = schema.findField(JSON.parse(key));
++    const branch = schema.findFieldBranch(JSON.parse(key));
+     if (branch.length === 1 && field.repetitionType !== "REPEATED") {
+       materializeFlatColumnAsRows(field, columnData, rows);
+       return;
+@@ -22318,7 +22318,7 @@
+     for (const key in rowGroup.columnData) {
+       const column = materializeColumn(schema, rowGroup, key);
+       if (column) {
+-        const columnName = schema.findFieldBranch(key)[0].name;
++        const columnName = schema.findFieldBranch(JSON.parse(key))[0].name;
+         columns[columnName] = columns[columnName] ? mergeMaterializedColumn(columns[columnName], column) : column;
+       }
+     }
+@@ -22362,14 +22362,14 @@
+     }
+     const columns = {};
+     materializeColumnAsColumnarArray(schema, columnData, rowGroup.rowCount, key, columns);
+-    return columns[schema.findFieldBranch(key)[0].name];
++    return columns[schema.findFieldBranch(JSON.parse(key))[0].name];
+   }
+   function materializeColumnAsColumnarArray(schema, columnData, rowCount, key, columns) {
+     if (columnData.count <= 0) {
+       return;
+     }
+-    const field = schema.findField(key);
+-    const branch = schema.findFieldBranch(key);
++    const field = schema.findField(JSON.parse(key));
++    const branch = schema.findFieldBranch(JSON.parse(key));
+     const columnName = branch[0].name;
+     if (branch.length === 1 && field.repetitionType !== "REPEATED") {
+       columns[columnName] = materializeFlatColumn(field, columnData, rowCount);
+@@ -22576,7 +22576,7 @@
+         fieldList[name] = {
+           name,
+           path: cpath2,
+-          key: cpath2.join(),
++          key: JSON.stringify(cpath2),
+           logicalType: opts.logicalType,
+           fieldId: opts.fieldId,
+           repetitionType,
+@@ -22615,7 +22615,7 @@
+         logicalType: opts.logicalType,
+         fieldId: opts.fieldId,
+         path: cpath,
+-        key: cpath.join(),
++        key: JSON.stringify(cpath),
+         repetitionType,
+         encoding: opts.encoding,
+         compression: opts.compression,
+@@ -29511,7 +29511,7 @@
+           rowCount: Number(rowGroup.num_rows),
+           columnData: Object.fromEntries(
+             selectedColumnChunks.map(({ columnChunk, metadata }) => [
+-              metadata.path_in_schema.join(),
++              JSON.stringify(metadata.path_in_schema),
+               this.readUncompressedColumnChunkFromMemory(schema, columnChunk, metadata)
+             ])
+           )
+@@ -29526,7 +29526,7 @@
+         columnEntries.push(
+           ...await Promise.all(
+             columnBatch.map(({ columnChunk, metadata, columnOrdinal }) => {
+-              const columnKey = metadata.path_in_schema.join();
++              const columnKey = JSON.stringify(metadata.path_in_schema);
+               if (this.file.handle instanceof ArrayBuffer && (columnChunk.file_path === void 0 || columnChunk.file_path === null) && !columnChunk.crypto_metadata && getThriftEnum(CompressionCodec, metadata.codec) === "UNCOMPRESSED") {
+                 return [
+                   columnKey,
+@@ -29612,7 +29612,7 @@
+       }
+       const columnEntries = await Promise.all(
+         selectedColumnChunks.map(async ({ columnChunk, metadata, columnOrdinal }) => {
+-          const columnKey = metadata.path_in_schema.join();
++          const columnKey = JSON.stringify(metadata.path_in_schema);
+           const pages = pageLocations[JSON.stringify(metadata.path_in_schema)];
+           if (!pages) {
+             throw new Error(`Parquet offset index missing for ${columnKey}`);
+@@ -30169,7 +30169,7 @@
+   }
+   function hasStandardNestedCollection(field, arrowType) {
+     if (field.logicalType?.type === "LIST" && arrowType instanceof List2) {
+-      return Boolean(field.fields?.list?.fields?.element);
++      return Boolean(field.fields?.list?.fields?.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+     }
+     if (field.logicalType?.type === "MAP" && arrowType instanceof Map_) {
+       return Boolean(field.fields?.key_value?.fields?.key && field.fields.key_value.fields.value);
+@@ -30194,8 +30194,10 @@
+     }
+     if (field.logicalType?.type === "LIST" && arrowType instanceof List2) {
+       const listField = field.fields.list;
+-      const elementField = listField?.fields?.element;
+-      if (!listField || !elementField) {
++      const elementNames = Object.keys(listField?.fields ?? {});
++      const elementName = (listField?.fields?.element) ? "element" : elementNames.length === 1 ? elementNames[0] : undefined;
++      const elementField = elementName === undefined ? undefined : listField?.fields?.[elementName];
++      if (elementName === undefined || !elementField) {
+         return value;
+       }
+       const listValue = value && typeof value === "object" ? Reflect.get(value, "list") : void 0;
+@@ -30204,7 +30206,7 @@
+       }
+       return listValue.map(
+         (element) => normalizeNestedParquetValue(
+-          element && typeof element === "object" ? Reflect.get(element, "element") : element,
++          element && typeof element === "object" ? Reflect.get(element, elementName) : element,
+           elementField,
+           arrowType.children[0].type
+         )
+@@ -30273,7 +30275,8 @@
+     let valueField = parquetField;
+     while (valueType instanceof List2) {
+       const repeated = valueField.fields?.list;
+-      const element = repeated?.fields?.element;
++      const listFields = Object.values(repeated?.fields ?? {});
++      const element = (repeated?.fields?.element) || (listFields.length === 1 ? listFields[0] : undefined);
+       if (valueField.logicalType?.type !== "LIST" || repeated?.repetitionType !== "REPEATED" || !element || element.repetitionType === "REPEATED") {
+         return void 0;
+       }
+@@ -30902,8 +30905,8 @@
+     const vectors = {};
+     let materializedRows;
+     for (const field of arrowSchema.fields) {
+-      const parquetField = parquetSchema.findField(field.name);
+-      const columnData = rowGroup.columnData[field.name];
++      const parquetField = parquetSchema.findField([field.name]);
++      const columnData = rowGroup.columnData[parquetField.key];
+       const nestedVector = createNestedArrowVector(field.type, parquetField, rowGroup, start, end);
+       if (nestedVector) {
+         vectors[field.name] = nestedVector;
+@@ -30936,7 +30939,7 @@
+         vectors[field.name] = byteVector;
+         continue;
+       }
+-      let fullColumn = materializeColumn(parquetSchema, rowGroup, field.name);
++      let fullColumn = materializeColumn(parquetSchema, rowGroup, parquetField.key);
+       if (parquetField.fields && hasStandardNestedCollection(parquetField, field.type)) {
+         materializedRows ||= materializeRows(parquetSchema, rowGroup);
+         const normalizedValues = materializedRows.slice(start, end).map((row) => normalizeNestedParquetValue(row[field.name], parquetField, field.type));
+@@ -31445,13 +31448,13 @@
+     const collectionColumns = {};
+     const otherColumns = {};
+     for (const [key, column] of Object.entries(rowGroup.columnData)) {
+-      const columns2 = collectionNames.has(parquetSchema.findFieldBranch(key)[0].name) ? collectionColumns : otherColumns;
++      const columns2 = collectionNames.has(parquetSchema.findFieldBranch(JSON.parse(key))[0].name) ? collectionColumns : otherColumns;
+       columns2[key] = column;
+     }
+     const columns = parquetSchema.materializeColumns({ ...rowGroup, columnData: otherColumns });
+     const rows = parquetSchema.materializeRows({ ...rowGroup, columnData: collectionColumns });
+     for (const field of collectionFields) {
+-      const parquetField = parquetSchema.findField(field.name);
++      const parquetField = parquetSchema.findField([field.name]);
+       columns[field.name] = rows.map(
+         (row) => normalizeLegacyArrowValue(
+           normalizeNestedParquetValue(row[field.name], parquetField, field.type),
+diff --git a/dist/parquet-worker.js b/dist/parquet-worker.js
+--- a/dist/parquet-worker.js
++++ b/dist/parquet-worker.js
+@@ -22599,8 +22599,8 @@
+     return value instanceof ArrayBuffer || ArrayBuffer.isView(value);
+   }
+   function materializeColumnAsRows(schema, columnData, key, rows) {
+-    const field = schema.findField(key);
+-    const branch = schema.findFieldBranch(key);
++    const field = schema.findField(JSON.parse(key));
++    const branch = schema.findFieldBranch(JSON.parse(key));
+     if (branch.length === 1 && field.repetitionType !== "REPEATED") {
+       materializeFlatColumnAsRows(field, columnData, rows);
+       return;
+@@ -22695,7 +22695,7 @@
+     for (const key in rowGroup.columnData) {
+       const column = materializeColumn(schema, rowGroup, key);
+       if (column) {
+-        const columnName = schema.findFieldBranch(key)[0].name;
++        const columnName = schema.findFieldBranch(JSON.parse(key))[0].name;
+         columns[columnName] = columns[columnName] ? mergeMaterializedColumn(columns[columnName], column) : column;
+       }
+     }
+@@ -22739,14 +22739,14 @@
+     }
+     const columns = {};
+     materializeColumnAsColumnarArray(schema, columnData, rowGroup.rowCount, key, columns);
+-    return columns[schema.findFieldBranch(key)[0].name];
++    return columns[schema.findFieldBranch(JSON.parse(key))[0].name];
+   }
+   function materializeColumnAsColumnarArray(schema, columnData, rowCount, key, columns) {
+     if (columnData.count <= 0) {
+       return;
+     }
+-    const field = schema.findField(key);
+-    const branch = schema.findFieldBranch(key);
++    const field = schema.findField(JSON.parse(key));
++    const branch = schema.findFieldBranch(JSON.parse(key));
+     const columnName = branch[0].name;
+     if (branch.length === 1 && field.repetitionType !== "REPEATED") {
+       columns[columnName] = materializeFlatColumn(field, columnData, rowCount);
+@@ -22953,7 +22953,7 @@
+         fieldList[name] = {
+           name,
+           path: cpath2,
+-          key: cpath2.join(),
++          key: JSON.stringify(cpath2),
+           logicalType: opts.logicalType,
+           fieldId: opts.fieldId,
+           repetitionType,
+@@ -22992,7 +22992,7 @@
+         logicalType: opts.logicalType,
+         fieldId: opts.fieldId,
+         path: cpath,
+-        key: cpath.join(),
++        key: JSON.stringify(cpath),
+         repetitionType,
+         encoding: opts.encoding,
+         compression: opts.compression,
+@@ -29888,7 +29888,7 @@
+           rowCount: Number(rowGroup.num_rows),
+           columnData: Object.fromEntries(
+             selectedColumnChunks.map(({ columnChunk, metadata }) => [
+-              metadata.path_in_schema.join(),
++              JSON.stringify(metadata.path_in_schema),
+               this.readUncompressedColumnChunkFromMemory(schema, columnChunk, metadata)
+             ])
+           )
+@@ -29903,7 +29903,7 @@
+         columnEntries.push(
+           ...await Promise.all(
+             columnBatch.map(({ columnChunk, metadata, columnOrdinal }) => {
+-              const columnKey = metadata.path_in_schema.join();
++              const columnKey = JSON.stringify(metadata.path_in_schema);
+               if (this.file.handle instanceof ArrayBuffer && (columnChunk.file_path === void 0 || columnChunk.file_path === null) && !columnChunk.crypto_metadata && getThriftEnum(CompressionCodec, metadata.codec) === "UNCOMPRESSED") {
+                 return [
+                   columnKey,
+@@ -29989,7 +29989,7 @@
+       }
+       const columnEntries = await Promise.all(
+         selectedColumnChunks.map(async ({ columnChunk, metadata, columnOrdinal }) => {
+-          const columnKey = metadata.path_in_schema.join();
++          const columnKey = JSON.stringify(metadata.path_in_schema);
+           const pages = pageLocations[JSON.stringify(metadata.path_in_schema)];
+           if (!pages) {
+             throw new Error(`Parquet offset index missing for ${columnKey}`);
+@@ -30546,7 +30546,7 @@
+   }
+   function hasStandardNestedCollection(field, arrowType) {
+     if (field.logicalType?.type === "LIST" && arrowType instanceof List2) {
+-      return Boolean(field.fields?.list?.fields?.element);
++      return Boolean(field.fields?.list?.fields?.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+     }
+     if (field.logicalType?.type === "MAP" && arrowType instanceof Map_) {
+       return Boolean(field.fields?.key_value?.fields?.key && field.fields.key_value.fields.value);
+@@ -30571,8 +30571,10 @@
+     }
+     if (field.logicalType?.type === "LIST" && arrowType instanceof List2) {
+       const listField = field.fields.list;
+-      const elementField = listField?.fields?.element;
+-      if (!listField || !elementField) {
++      const elementNames = Object.keys(listField?.fields ?? {});
++      const elementName = (listField?.fields?.element) ? "element" : elementNames.length === 1 ? elementNames[0] : undefined;
++      const elementField = elementName === undefined ? undefined : listField?.fields?.[elementName];
++      if (elementName === undefined || !elementField) {
+         return value;
+       }
+       const listValue = value && typeof value === "object" ? Reflect.get(value, "list") : void 0;
+@@ -30581,7 +30583,7 @@
+       }
+       return listValue.map(
+         (element) => normalizeNestedParquetValue(
+-          element && typeof element === "object" ? Reflect.get(element, "element") : element,
++          element && typeof element === "object" ? Reflect.get(element, elementName) : element,
+           elementField,
+           arrowType.children[0].type
+         )
+@@ -30650,7 +30652,8 @@
+     let valueField = parquetField;
+     while (valueType instanceof List2) {
+       const repeated = valueField.fields?.list;
+-      const element = repeated?.fields?.element;
++      const listFields = Object.values(repeated?.fields ?? {});
++      const element = (repeated?.fields?.element) || (listFields.length === 1 ? listFields[0] : undefined);
+       if (valueField.logicalType?.type !== "LIST" || repeated?.repetitionType !== "REPEATED" || !element || element.repetitionType === "REPEATED") {
+         return void 0;
+       }
+@@ -31279,7 +31282,8 @@
+       return getFieldType(field, options);
+     }
+     if (field.logicalType?.type === "LIST") {
+-      const element = field.fields.list?.fields?.element || field.fields.element;
++      const listFields = Object.values(field.fields.list?.fields ?? {});
++      const element = (field.fields.list?.fields?.element) || (listFields.length === 1 ? listFields[0] : field.fields.element);
+       if (!element) {
+         return { type: "struct", children: getFields(field.fields, options) };
+       }
+@@ -31329,7 +31333,7 @@
+     return { type: "struct", children: getFields(field.fields, options) };
+   }
+   function isStandardListDefinition(field) {
+-    return Boolean(field.fields?.list?.fields?.element);
++    return Boolean(field.fields?.list?.fields?.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+   }
+   function isStandardMapDefinition(field) {
+     return Boolean(field.fields?.key_value?.fields?.key && field.fields.key_value.fields.value);
+@@ -31703,8 +31707,8 @@
+     const vectors = {};
+     let materializedRows;
+     for (const field of arrowSchema.fields) {
+-      const parquetField = parquetSchema.findField(field.name);
+-      const columnData = rowGroup.columnData[field.name];
++      const parquetField = parquetSchema.findField([field.name]);
++      const columnData = rowGroup.columnData[parquetField.key];
+       const nestedVector = createNestedArrowVector(field.type, parquetField, rowGroup, start, end);
+       if (nestedVector) {
+         vectors[field.name] = nestedVector;
+@@ -31737,7 +31741,7 @@
+         vectors[field.name] = byteVector;
+         continue;
+       }
+-      let fullColumn = materializeColumn(parquetSchema, rowGroup, field.name);
++      let fullColumn = materializeColumn(parquetSchema, rowGroup, parquetField.key);
+       if (parquetField.fields && hasStandardNestedCollection(parquetField, field.type)) {
+         materializedRows ||= materializeRows(parquetSchema, rowGroup);
+         const normalizedValues = materializedRows.slice(start, end).map((row) => normalizeNestedParquetValue(row[field.name], parquetField, field.type));
+diff --git a/dist/parquet/lib/parsers/parse-parquet-to-arrow-js.js b/dist/parquet/lib/parsers/parse-parquet-to-arrow-js.js
+--- a/dist/parquet/lib/parsers/parse-parquet-to-arrow-js.js
++++ b/dist/parquet/lib/parsers/parse-parquet-to-arrow-js.js
+@@ -213,8 +213,8 @@
+     const vectors = {};
+     let materializedRows;
+     for (const field of arrowSchema.fields) {
+-        const parquetField = parquetSchema.findField(field.name);
+-        const columnData = rowGroup.columnData[field.name];
++        const parquetField = parquetSchema.findField([field.name]);
++        const columnData = rowGroup.columnData[parquetField.key];
+         const nestedVector = createNestedArrowVector(field.type, parquetField, rowGroup, start, end);
+         if (nestedVector) {
+             vectors[field.name] = nestedVector;
+@@ -235,7 +235,7 @@
+             vectors[field.name] = byteVector;
+             continue;
+         }
+-        let fullColumn = materializeColumn(parquetSchema, rowGroup, field.name);
++        let fullColumn = materializeColumn(parquetSchema, rowGroup, parquetField.key);
+         if (parquetField.fields && hasStandardNestedCollection(parquetField, field.type)) {
+             materializedRows ||= materializeRows(parquetSchema, rowGroup);
+             const normalizedValues = materializedRows
+diff --git a/dist/parquet/parquetjs/schema/schema.js b/dist/parquet/parquetjs/schema/schema.js
+--- a/dist/parquet/parquetjs/schema/schema.js
++++ b/dist/parquet/parquetjs/schema/schema.js
+@@ -127,7 +127,7 @@
+             fieldList[name] = {
+                 name,
+                 path: cpath,
+-                key: cpath.join(),
++                key: JSON.stringify(cpath),
+                 logicalType: opts.logicalType,
+                 fieldId: opts.fieldId,
+                 repetitionType,
+@@ -167,7 +167,7 @@
+             logicalType: opts.logicalType,
+             fieldId: opts.fieldId,
+             path: cpath,
+-            key: cpath.join(),
++            key: JSON.stringify(cpath),
+             repetitionType,
+             encoding: opts.encoding,
+             compression: opts.compression,
+diff --git a/dist/parquet/parquetjs/schema/shred.js b/dist/parquet/parquetjs/schema/shred.js
+--- a/dist/parquet/parquetjs/schema/shred.js
++++ b/dist/parquet/parquetjs/schema/shred.js
+@@ -290,8 +290,8 @@
+ /** Populate record fields for one column */
+ // eslint-disable-next-line max-statements, complexity
+ function materializeColumnAsRows(schema, columnData, key, rows) {
+-    const field = schema.findField(key);
+-    const branch = schema.findFieldBranch(key);
++    const field = schema.findField(JSON.parse(key));
++    const branch = schema.findFieldBranch(JSON.parse(key));
+     if (branch.length === 1 && field.repetitionType !== 'REPEATED') {
+         materializeFlatColumnAsRows(field, columnData, rows);
+         return;
+@@ -413,7 +413,7 @@
+     for (const key in rowGroup.columnData) {
+         const column = materializeColumn(schema, rowGroup, key);
+         if (column) {
+-            const columnName = schema.findFieldBranch(key)[0].name;
++            const columnName = schema.findFieldBranch(JSON.parse(key))[0].name;
+             columns[columnName] = columns[columnName]
+                 ? mergeMaterializedColumn(columns[columnName], column)
+                 : column;
+@@ -462,15 +462,15 @@
+     }
+     const columns = {};
+     materializeColumnAsColumnarArray(schema, columnData, rowGroup.rowCount, key, columns);
+-    return columns[schema.findFieldBranch(key)[0].name];
++    return columns[schema.findFieldBranch(JSON.parse(key))[0].name];
+ }
+ // eslint-disable-next-line max-statements, complexity
+ function materializeColumnAsColumnarArray(schema, columnData, rowCount, key, columns) {
+     if (columnData.count <= 0) {
+         return;
+     }
+-    const field = schema.findField(key);
+-    const branch = schema.findFieldBranch(key);
++    const field = schema.findField(JSON.parse(key));
++    const branch = schema.findFieldBranch(JSON.parse(key));
+     const columnName = branch[0].name;
+     if (branch.length === 1 && field.repetitionType !== 'REPEATED') {
+         columns[columnName] = materializeFlatColumn(field, columnData, rowCount);
+diff --git a/src/parquet/lib/arrow/convert-schema-from-parquet.ts b/src/parquet/lib/arrow/convert-schema-from-parquet.ts
+--- a/src/parquet/lib/arrow/convert-schema-from-parquet.ts
++++ b/src/parquet/lib/arrow/convert-schema-from-parquet.ts
+@@ -114,7 +114,8 @@
+   }
+ 
+   if (field.logicalType?.type === 'LIST') {
+-    const element = field.fields.list?.fields?.element || field.fields.element;
++    const listFields = Object.values(field.fields.list?.fields ?? {});
++    const element = (field.fields.list?.fields?.element) || (listFields.length === 1 ? listFields[0] : field.fields.element);
+     if (!element) {
+       // Preserve unusual legacy LIST layouts as structs. Their group names and
+       // repetition levels are still available to the row-materialization path.
+@@ -180,7 +181,7 @@
+ 
+ /** Returns whether a nested LIST follows the standard list/list/element wrapper. */
+ function isStandardListDefinition(field: FieldDefinition): boolean {
+-  return Boolean(field.fields?.list?.fields?.element);
++  return Boolean(field.fields?.list?.fields?.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+ }
+ 
+ /** Returns whether a nested MAP follows the standard map/key_value/key/value wrapper. */
+diff --git a/src/parquet/lib/arrow/create-nested-arrow-vector.ts b/src/parquet/lib/arrow/create-nested-arrow-vector.ts
+--- a/src/parquet/lib/arrow/create-nested-arrow-vector.ts
++++ b/src/parquet/lib/arrow/create-nested-arrow-vector.ts
+@@ -95,7 +95,8 @@
+   let valueField = parquetField;
+   while (valueType instanceof arrow.List) {
+     const repeated = valueField.fields?.list;
+-    const element = repeated?.fields?.element;
++    const listFields = Object.values(repeated?.fields ?? {});
++    const element = (repeated?.fields?.element) || (listFields.length === 1 ? listFields[0] : undefined);
+     if (
+       valueField.logicalType?.type !== 'LIST' ||
+       repeated?.repetitionType !== 'REPEATED' ||
+diff --git a/src/parquet/lib/arrow/materialize-parquet-arrow-columns.ts b/src/parquet/lib/arrow/materialize-parquet-arrow-columns.ts
+--- a/src/parquet/lib/arrow/materialize-parquet-arrow-columns.ts
++++ b/src/parquet/lib/arrow/materialize-parquet-arrow-columns.ts
+@@ -30,7 +30,7 @@
+   const collectionColumns: ParquetRowGroup['columnData'] = {};
+   const otherColumns: ParquetRowGroup['columnData'] = {};
+   for (const [key, column] of Object.entries(rowGroup.columnData)) {
+-    const columns = collectionNames.has(parquetSchema.findFieldBranch(key)[0].name)
++    const columns = collectionNames.has(parquetSchema.findFieldBranch(JSON.parse(key))[0].name)
+       ? collectionColumns
+       : otherColumns;
+     columns[key] = column;
+@@ -38,7 +38,7 @@
+   const columns = parquetSchema.materializeColumns({...rowGroup, columnData: otherColumns});
+   const rows = parquetSchema.materializeRows({...rowGroup, columnData: collectionColumns});
+   for (const field of collectionFields) {
+-    const parquetField = parquetSchema.findField(field.name);
++    const parquetField = parquetSchema.findField([field.name]);
+     columns[field.name] = rows.map(row =>
+       normalizeLegacyArrowValue(
+         normalizeNestedParquetValue(row[field.name], parquetField, field.type),
+diff --git a/src/parquet/lib/arrow/normalize-parquet-collections.ts b/src/parquet/lib/arrow/normalize-parquet-collections.ts
+--- a/src/parquet/lib/arrow/normalize-parquet-collections.ts
++++ b/src/parquet/lib/arrow/normalize-parquet-collections.ts
+@@ -30,7 +30,7 @@
+   arrowType: arrow.DataType
+ ): boolean {
+   if (field.logicalType?.type === 'LIST' && arrowType instanceof arrow.List) {
+-    return Boolean(field.fields?.list?.fields?.element);
++    return Boolean(field.fields?.list?.fields?.element) || Object.keys(field.fields?.list?.fields ?? {}).length === 1;
+   }
+   if (field.logicalType?.type === 'MAP' && arrowType instanceof arrow.Map_) {
+     return Boolean(field.fields?.key_value?.fields?.key && field.fields.key_value.fields.value);
+@@ -74,8 +74,10 @@
+ 
+   if (field.logicalType?.type === 'LIST' && arrowType instanceof arrow.List) {
+     const listField = field.fields.list;
+-    const elementField = listField?.fields?.element;
+-    if (!listField || !elementField) {
++    const elementNames = Object.keys(listField?.fields ?? {});
++    const elementName = (listField?.fields?.element) ? "element" : elementNames.length === 1 ? elementNames[0] : undefined;
++    const elementField = elementName === undefined ? undefined : listField?.fields?.[elementName];
++    if (elementName === undefined || !elementField) {
+       return value;
+     }
+     const listValue = value && typeof value === 'object' ? Reflect.get(value, 'list') : undefined;
+@@ -84,7 +86,7 @@
+     }
+     return listValue.map(element =>
+       normalizeNestedParquetValue(
+-        element && typeof element === 'object' ? Reflect.get(element, 'element') : element,
++        element && typeof element === 'object' ? Reflect.get(element, elementName) : element,
+         elementField,
+         arrowType.children[0].type
+       )
+diff --git a/src/parquet/parquetjs/encoder/parquet-encoder.ts b/src/parquet/parquetjs/encoder/parquet-encoder.ts
+--- a/src/parquet/parquetjs/encoder/parquet-encoder.ts
++++ b/src/parquet/parquetjs/encoder/parquet-encoder.ts
+@@ -816,7 +816,7 @@
+   columnIndexOffset?: number;
+   columnIndexLength?: number;
+ }> {
+-  const data = buffer.columnData[column.path.join()];
++  const data = buffer.columnData[JSON.stringify(column.path)];
+   const baseOffset = (opts.baseOffset || 0) + offset;
+   /* encode data page(s) */
+   const pageRecords: Array<{
+diff --git a/src/parquet/parquetjs/parser/parquet-reader.ts b/src/parquet/parquetjs/parser/parquet-reader.ts
+--- a/src/parquet/parquetjs/parser/parquet-reader.ts
++++ b/src/parquet/parquetjs/parser/parquet-reader.ts
+@@ -714,7 +714,7 @@
+         rowCount: Number(rowGroup.num_rows),
+         columnData: Object.fromEntries(
+           selectedColumnChunks.map(({columnChunk, metadata}) => [
+-            metadata.path_in_schema.join(),
++            JSON.stringify(metadata.path_in_schema),
+             this.readUncompressedColumnChunkFromMemory(schema, columnChunk, metadata)
+           ])
+         )
+@@ -733,7 +733,7 @@
+       columnEntries.push(
+         ...(await Promise.all(
+           columnBatch.map(({columnChunk, metadata, columnOrdinal}) => {
+-            const columnKey = metadata.path_in_schema.join();
++            const columnKey = JSON.stringify(metadata.path_in_schema);
+             if (
+               this.file.handle instanceof ArrayBuffer &&
+               (columnChunk.file_path === undefined || columnChunk.file_path === null) &&
+@@ -859,7 +859,7 @@
+     }
+     const columnEntries = await Promise.all(
+       selectedColumnChunks.map(async ({columnChunk, metadata, columnOrdinal}) => {
+-        const columnKey = metadata.path_in_schema.join();
++        const columnKey = JSON.stringify(metadata.path_in_schema);
+         const pages = pageLocations[JSON.stringify(metadata.path_in_schema)];
+         if (!pages) {
+           throw new Error(`Parquet offset index missing for ${columnKey}`);
+diff --git a/src/parquet/lib/parsers/parse-parquet-to-arrow-js.ts b/src/parquet/lib/parsers/parse-parquet-to-arrow-js.ts
+--- a/src/parquet/lib/parsers/parse-parquet-to-arrow-js.ts
++++ b/src/parquet/lib/parsers/parse-parquet-to-arrow-js.ts
+@@ -322,8 +322,8 @@
+   const vectors: Record<string, arrow.Vector> = {};
+   let materializedRows: Record<string, unknown>[] | undefined;
+   for (const field of arrowSchema.fields) {
+-    const parquetField = parquetSchema.findField(field.name);
+-    const columnData = rowGroup.columnData[field.name];
++    const parquetField = parquetSchema.findField([field.name]);
++    const columnData = rowGroup.columnData[parquetField.key];
+     const nestedVector = createNestedArrowVector(field.type, parquetField, rowGroup, start, end);
+     if (nestedVector) {
+       vectors[field.name] = nestedVector;
+@@ -357,7 +357,7 @@
+       continue;
+     }
+ 
+-    let fullColumn = materializeColumn(parquetSchema, rowGroup, field.name);
++    let fullColumn = materializeColumn(parquetSchema, rowGroup, parquetField.key);
+     if (parquetField.fields && hasStandardNestedCollection(parquetField, field.type)) {
+       materializedRows ||= materializeRows(parquetSchema, rowGroup);
+       const normalizedValues = materializedRows
+diff --git a/src/parquet/parquetjs/schema/schema.ts b/src/parquet/parquetjs/schema/schema.ts
+--- a/src/parquet/parquetjs/schema/schema.ts
++++ b/src/parquet/parquetjs/schema/schema.ts
+@@ -157,7 +157,7 @@
+       fieldList[name] = {
+         name,
+         path: cpath,
+-        key: cpath.join(),
++        key: JSON.stringify(cpath),
+         logicalType: opts.logicalType,
+         fieldId: opts.fieldId,
+         repetitionType,
+@@ -201,7 +201,7 @@
+       logicalType: opts.logicalType,
+       fieldId: opts.fieldId,
+       path: cpath,
+-      key: cpath.join(),
++      key: JSON.stringify(cpath),
+       repetitionType,
+       encoding: opts.encoding,
+       compression: opts.compression,
+diff --git a/src/parquet/parquetjs/schema/shred.ts b/src/parquet/parquetjs/schema/shred.ts
+--- a/src/parquet/parquetjs/schema/shred.ts
++++ b/src/parquet/parquetjs/schema/shred.ts
+@@ -332,8 +332,8 @@
+   key: string,
+   rows: ParquetRow[]
+ ): void {
+-  const field = schema.findField(key);
+-  const branch = schema.findFieldBranch(key);
++  const field = schema.findField(JSON.parse(key));
++  const branch = schema.findFieldBranch(JSON.parse(key));
+ 
+   if (branch.length === 1 && field.repetitionType !== 'REPEATED') {
+     materializeFlatColumnAsRows(field, columnData, rows);
+@@ -483,7 +483,7 @@
+   for (const key in rowGroup.columnData) {
+     const column = materializeColumn(schema, rowGroup, key);
+     if (column) {
+-      const columnName = schema.findFieldBranch(key)[0].name;
++      const columnName = schema.findFieldBranch(JSON.parse(key))[0].name;
+       columns[columnName] = columns[columnName]
+         ? mergeMaterializedColumn(columns[columnName], column)
+         : column;
+@@ -544,7 +544,7 @@
+ 
+   const columns: Record<string, ArrayType> = {};
+   materializeColumnAsColumnarArray(schema, columnData, rowGroup.rowCount, key, columns);
+-  return columns[schema.findFieldBranch(key)[0].name];
++  return columns[schema.findFieldBranch(JSON.parse(key))[0].name];
+ }
+ 
+ // eslint-disable-next-line max-statements, complexity
+@@ -559,8 +559,8 @@
+     return;
+   }
+ 
+-  const field = schema.findField(key);
+-  const branch = schema.findFieldBranch(key);
++  const field = schema.findField(JSON.parse(key));
++  const branch = schema.findFieldBranch(JSON.parse(key));
+ 
+   const columnName = branch[0].name;
+ 

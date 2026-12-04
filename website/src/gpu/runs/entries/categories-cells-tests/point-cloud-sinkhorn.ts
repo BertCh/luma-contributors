@@ -174,21 +174,33 @@ export default defineOperationRun({
   draw: ({outputs, extra}) => [
     {layer: 'dots', context: true, positions: outputs.sourcePositions, radius: 5},
     {layer: 'dots', context: true, positions: outputs.targetPositions, radius: 5},
-    ...(extra ? [{
-      layer: 'lines' as const,
-      segments: extra.segments,
-      segmentValues: extra.masses,
-      range: [0, 0.375] as [number, number],
-      radius: 3,
-      fade: true
-    }] : []),
+    ...(extra
+      ? [
+          {
+            layer: 'lines' as const,
+            segments: extra.segments,
+            segmentValues: extra.masses,
+            range: [0, 0.375] as [number, number],
+            radius: 3,
+            fade: true
+          }
+        ]
+      : []),
     {
-      layer: 'dots', positions: outputs.sourcePositions, values: outputs.sourceMarginal,
-      range: [0, 0.75], radius: 8, sizeByValue: true
+      layer: 'dots',
+      positions: outputs.sourcePositions,
+      values: outputs.sourceMarginal,
+      range: [0, 0.75],
+      radius: 8,
+      sizeByValue: true
     },
     {
-      layer: 'dots', positions: outputs.targetPositions, values: outputs.targetMarginal,
-      range: [0, 0.75], radius: 8, sizeByValue: true
+      layer: 'dots',
+      positions: outputs.targetPositions,
+      values: outputs.targetMarginal,
+      range: [0, 0.75],
+      radius: 8,
+      sizeByValue: true
     }
   ]
 });

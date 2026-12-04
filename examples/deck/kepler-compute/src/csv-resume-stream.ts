@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {detectDelimiter, parseCsvRows} from './csv-rows.mjs';
+
+export {CSV_DELIMITERS} from './csv-rows.mjs';
+
 /**
- * Incremental CSV record parser for resumable remote streams. Bytes may be split anywhere,
+ * Incremental CSV record framing for resumable remote streams. Bytes may be split anywhere,
  * including inside a multi-byte character, a line or a quoted (multi-line) field; the incomplete
- * trailing record is carried to the next push. The header row is consumed exactly once. Rows are
- * emitted in fixed-size chunks so the chunk ordinal, row offset and byte offset are identical for
- * every delivery of the same bytes, which lets {@link ResumeBatchDedupe} drop re-delivered chunks.
- * Record splitting follows d3-dsv `parseRows` (quotes only at field start, CRLF/LF/CR endings).
+ * trailing record is carried to the next push. CSVLoader parses the header and completed chunks.
+ * Fixed row counts keep the chunk ordinal, row offset and byte offset split-independent, which
+ * lets {@link ResumeBatchDedupe} drop re-delivered chunks.
  */
 export type CsvRowChunk = Readonly<{
   ordinal: number;
@@ -20,20 +23,9 @@ export type CsvRowChunk = Readonly<{
   fingerprint: string;
 }>;
 
-export const CSV_DELIMITERS = [',', ';', '\t', '|'] as const;
-
-function detectDelimiterFromLine(firstLine: string): string {
-  let best = ',';
-  let bestCount = 0;
-  for (const delimiter of CSV_DELIMITERS) {
-    const count = firstLine.split(delimiter).length - 1;
-    if (count > bestCount) {
-      best = delimiter;
-      bestCount = count;
-    }
-  }
-  return best;
-}
+const UTF8_BOM_BYTE_LENGTH = 3;
+// Match the whole-file path, whose decoder consumes one BOM before the CSV reader strips another.
+const MAXIMUM_LEADING_BOMS = 2;
 
 function getUtf8Length(codePoint: number): number {
   return codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
@@ -59,18 +51,18 @@ export class CsvChunkParser {
   rowCount = 0;
 
   private readonly chunkRowCount: number;
-  private readonly decoder = new TextDecoder('utf-8');
+  // Keep the leading BOM in the decoded stream so byte offsets include it.
+  private readonly decoder = new TextDecoder('utf-8', {ignoreBOM: true});
   private delimiter: string | undefined;
   private waiting = '';
   private isFirstText = true;
-  private field = '';
-  private record: string[] = [];
+  private recordText = '';
   private fieldStart = true;
   private inQuotes = false;
   private quotePending = false;
   private carriageReturnPending = false;
   private consumedBytes = 0;
-  private pendingRows: string[][] = [];
+  private pendingRecords: string[] = [];
   private chunkOrdinal = 0;
   private chunkRowOffset = 0;
 
@@ -96,84 +88,89 @@ export class CsvChunkParser {
       const newline = this.waiting.indexOf('\n');
       // The delimiter comes from the first line (as in the whole-buffer decoder), so wait for it.
       if (newline < 0 && !isFinal) return chunks;
-      const first = this.waiting.replace(/^﻿/, '');
-      this.delimiter = detectDelimiterFromLine(
-        first.slice(0, first.indexOf('\n') >= 0 ? first.indexOf('\n') : 4096)
-      );
+      this.delimiter = detectDelimiter(this.waiting.replace(/^\uFEFF{1,2}/, ''));
       incoming = this.waiting;
       this.waiting = '';
-    }
-    if (this.isFirstText && incoming.length) {
-      this.isFirstText = false;
-      if (incoming.charCodeAt(0) === 0xfeff) {
-        this.consumedBytes += 3;
-        incoming = incoming.slice(1);
-      }
     }
     for (const character of incoming) this.consumeCharacter(character, chunks);
     if (isFinal) {
       this.quotePending = false;
       this.inQuotes = false;
-      if (!(this.fieldStart && this.record.length === 0)) this.endRecord(chunks);
-      if (this.pendingRows.length) this.flushChunk(chunks);
+      if (this.carriageReturnPending) {
+        this.carriageReturnPending = false;
+        this.endRecord(chunks, true);
+      } else if (this.recordText.length) {
+        this.endRecord(chunks, false);
+      }
+      if (this.pendingRecords.length) this.flushChunk(chunks);
     }
     return chunks;
   }
 
   private consumeCharacter(character: string, chunks: CsvRowChunk[]): void {
+    if (
+      this.isFirstText &&
+      this.consumedBytes < UTF8_BOM_BYTE_LENGTH * MAXIMUM_LEADING_BOMS &&
+      character === '\uFEFF'
+    ) {
+      this.consumedBytes += UTF8_BOM_BYTE_LENGTH;
+      return;
+    }
+    this.isFirstText = false;
+    if (this.carriageReturnPending) {
+      this.carriageReturnPending = false;
+      if (character === '\n') {
+        this.consumedBytes++;
+        this.endRecord(chunks, true);
+        return;
+      }
+      this.endRecord(chunks, true);
+    }
     this.consumedBytes += getUtf8Length(character.codePointAt(0)!);
     if (this.quotePending) {
       this.quotePending = false;
       if (character === '"') {
-        this.field += '"';
+        this.recordText += character;
         return;
       }
       this.inQuotes = false;
     }
     if (this.inQuotes) {
+      this.recordText += character;
       if (character === '"') this.quotePending = true;
-      else this.field += character;
       return;
     }
-    if (this.carriageReturnPending) {
-      this.carriageReturnPending = false;
-      // CRLF: the record already ended at the carriage return.
-      if (character === '\n') return;
-    }
-    if (character === '"' && this.fieldStart) {
-      this.inQuotes = true;
-      this.fieldStart = false;
-    } else if (character === this.delimiter) {
-      this.record.push(this.field);
-      this.field = '';
-      this.fieldStart = true;
-    } else if (character === '\n' || character === '\r') {
-      this.endRecord(chunks);
-      this.carriageReturnPending = character === '\r';
+    if (character === '\r') {
+      // Delay the chunk offset until the next character distinguishes CR from CRLF.
+      this.carriageReturnPending = true;
+    } else if (character === '\n') {
+      this.endRecord(chunks, true);
     } else {
-      this.field += character;
-      this.fieldStart = false;
+      this.recordText += character;
+      this.inQuotes = character === '"' && this.fieldStart;
+      this.fieldStart = character === this.delimiter;
     }
   }
 
-  private endRecord(chunks: CsvRowChunk[]): void {
-    this.record.push(this.field);
-    const completed = this.record;
-    this.record = [];
-    this.field = '';
+  private endRecord(chunks: CsvRowChunk[], terminated: boolean): void {
+    const completed = terminated ? `${this.recordText}\n` : this.recordText;
+    this.recordText = '';
     this.fieldStart = true;
     if (!this.header) {
-      this.header = completed;
+      this.header = parseCsvRows(completed, this.delimiter)[0];
       return;
     }
-    this.pendingRows.push(completed);
+    this.pendingRecords.push(completed);
     this.rowCount++;
-    if (this.pendingRows.length >= this.chunkRowCount) this.flushChunk(chunks);
+    if (this.pendingRecords.length >= this.chunkRowCount) this.flushChunk(chunks);
   }
 
   private flushChunk(chunks: CsvRowChunk[]): void {
-    const rows = this.pendingRows;
-    this.pendingRows = [];
+    const rows = parseCsvRows(this.pendingRecords.join(''), this.delimiter);
+    if (rows.length !== this.pendingRecords.length) {
+      throw new Error('CSVLoader row count differs from the framed CSV records');
+    }
+    this.pendingRecords = [];
     chunks.push({
       ordinal: this.chunkOrdinal++,
       rowOffset: this.chunkRowOffset,

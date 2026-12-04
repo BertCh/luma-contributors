@@ -18,12 +18,17 @@ export function resolveCaptureCompanion(
   record: LensRecord,
   observation: GPUComputationCapture,
   reference?: string,
-  allowStatic = true
+  {
+    allowStatic = true,
+    provenance
+  }: {allowStatic?: boolean; provenance?: GPUComputationCapture['provenance']} = {}
 ): GPUComputationCapture | undefined {
   if (reference === undefined) return undefined;
   const graph = resolveGPUComputationCaptureGraph(record, observation);
   if (!graph) return undefined;
-  const captures = getAllCaptures(record);
+  const captures = getAllCaptures(record).filter(
+    candidate => provenance === undefined || candidate.provenance === provenance
+  );
   const identities = captures.filter(candidate => candidate.id === reference);
   const candidates = (
     identities.length ? identities : captures.filter(candidate => candidate.name === reference)
@@ -50,7 +55,9 @@ export function resolvePointCaptureWindow(
     return {count: getCaptureRowCount(points), first, end: first + getCaptureRowCount(points)};
   const graph = resolveGPUComputationCaptureGraph(record, points);
   if (!graph) return undefined;
-  const certificate = resolveCaptureCompanion(record, points, geometry.countCapture, false);
+  const certificate = resolveCaptureCompanion(record, points, geometry.countCapture, {
+    allowStatic: false
+  });
   const count = certificate && getCaptureValue(certificate, getCaptureFirstKey(certificate));
   const resource = graph.resources?.find(
     candidate =>

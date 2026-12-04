@@ -88,32 +88,40 @@ export function getAsOfJoinNodes<Parameters>(
   let eligible = true
     ${!wordMode ? '&& isFiniteTimeBits(rightTimes[rightTimesOffset + index])' : ''}
     ${rightMask ? '&& rightMask[rightMaskOffset + index] != 0u' : ''};
-  ${rightGroupIds ? /* wgsl */ `
+  ${
+    rightGroupIds
+      ? /* wgsl */ `
   let groupId = rightGroups[rightGroupsOffset + index];
   selectionKeys[selectionKeysOffset + index] = select(0xffffffffu, groupId, eligible);
   sourceRows[sourceRowsOffset + index] = index;
-  ` : /* wgsl */ `
+  `
+      : /* wgsl */ `
   selectionKeys[selectionKeysOffset + index] = select(0u, 1u, eligible);
-  `}
+  `
+  }
 `
       })
     );
     if (compactGroups) {
       // The stable sort preserves time order and duplicate tie order within every group.
-      nodes.push(...new GPUSort({
-        id: `${id}-sort-groups`,
-        keys: selectionKeys,
-        values: indexValues,
-        outputKeys: compactGroups,
-        outputValues: compactRows
-      }).getCommandNodes(graph));
+      nodes.push(
+        ...new GPUSort({
+          id: `${id}-sort-groups`,
+          keys: selectionKeys,
+          values: indexValues,
+          outputKeys: compactGroups,
+          outputValues: compactRows
+        }).getCommandNodes(graph)
+      );
     } else {
-      nodes.push(...new GPUScan({
-        id: `${id}-scan-right`,
-        input: selectionKeys,
-        output: indexValues,
-        mode: 'inclusive'
-      }).getCommandNodes(graph));
+      nodes.push(
+        ...new GPUScan({
+          id: `${id}-scan-right`,
+          input: selectionKeys,
+          output: indexValues,
+          mode: 'inclusive'
+        }).getCommandNodes(graph)
+      );
     }
     nodes.push(
       createWGSLKernelNode(graph, {
@@ -133,26 +141,34 @@ export function getAsOfJoinNodes<Parameters>(
         ],
         declarations: wordMode ? WORD_TIME_KEY_WGSL : FLOAT_TIME_BITS_AT_LEAST_WGSL,
         body: /* wgsl */ `
-  ${compactGroups ? /* wgsl */ `
+  ${
+    compactGroups
+      ? /* wgsl */ `
   if (compactGroups[compactGroupsOffset + index] == 0xffffffffu) { return; }
   let slot = index;
   let sourceRow = compactRows[compactRowsOffset + slot];
-  ` : /* wgsl */ `
+  `
+      : /* wgsl */ `
   if (flags[flagsOffset + index] == 0u) { return; }
   let slot = prefixes[prefixesOffset + index] - 1u;
   let sourceRow = index;
   compactRows[compactRowsOffset + slot] = sourceRow;
-  `}
-  ${wordMode ? /* wgsl */ `
+  `
+  }
+  ${
+    wordMode
+      ? /* wgsl */ `
   let timeOffset = rightTimesOffset + 2u * sourceRow;
   let key = getWordTimeKey(rightTimes[timeOffset], rightTimes[timeOffset + 1u]);
   let keyOffset = compactTimesOffset + 2u * slot;
   compactTimes[keyOffset] = key.y;
   compactTimes[keyOffset + 1u] = key.x;
-  ` : /* wgsl */ `
+  `
+      : /* wgsl */ `
   let timeBits = rightTimes[rightTimesOffset + sourceRow];
   compactTimes[compactTimesOffset + slot] = getTimeLaneOrderKey(timeBits);
-  `}
+  `
+  }
 `
       }),
       createLookupNode(
@@ -219,40 +235,54 @@ ${compactGroups ? getBinarySearchWGSL('compactGroups') : ''}
     body: /* wgsl */ `
   candidates[candidatesOffset + index] = 0xffffffffu;
   ${leftMask ? 'if (leftMask[leftMaskOffset + index] == 0u) { return; }' : ''}
-  ${compactGroups ? /* wgsl */ `
+  ${
+    compactGroups
+      ? /* wgsl */ `
   let groupId = leftGroups[leftGroupsOffset + index];
   if (groupId == 0xffffffffu) { return; }
   let first = lowerBoundCompactGroups(0u, RIGHT_ROW_COUNT, groupId);
   let last = upperBoundCompactGroups(first, RIGHT_ROW_COUNT, groupId);
-  ` : /* wgsl */ `
+  `
+      : /* wgsl */ `
   let first = 0u;
   let last = prefixes[prefixesOffset + RIGHT_ROW_COUNT - 1u];
-  `}
+  `
+  }
   if (first == last) { return; }
-  ${wordMode ? /* wgsl */ `
+  ${
+    wordMode
+      ? /* wgsl */ `
   let timeOffset = leftTimesOffset + 2u * index;
   let timeKey = getWordTimeKey(leftTimes[timeOffset], leftTimes[timeOffset + 1u]);
-  ` : /* wgsl */ `
+  `
+      : /* wgsl */ `
   let timeBits = leftTimes[leftTimesOffset + index];
   if (!isFiniteTimeBits(timeBits)) { return; }
   let timeKey = getTimeLaneOrderKey(timeBits);
-  `}
+  `
+  }
   let upper = upperBoundCompactTimes(first, last, timeKey);
   if (upper == first) { return; }
   let candidateIndex = upper - 1u;
-  ${parameters && wordMode ? /* wgsl */ `
+  ${
+    parameters && wordMode
+      ? /* wgsl */ `
   let keyOffset = compactTimesOffset + 2u * candidateIndex;
   let candidateKey = vec2<u32>(compactTimes[keyOffset + 1u], compactTimes[keyOffset]);
   let tolerance = vec2<u32>(
     toleranceWords[toleranceWordsOffset + 1u], toleranceWords[toleranceWordsOffset]
   );
   if (!isLessOrEqualUint64(subtractUint64(timeKey, candidateKey), tolerance)) { return; }
-  ` : parameters ? /* wgsl */ `
+  `
+      : parameters
+        ? /* wgsl */ `
   let candidateKey = compactTimes[compactTimesOffset + candidateIndex];
   if (!withinTolerance(timeBits, timeKey, candidateKey, toleranceWords[toleranceWordsOffset])) {
     return;
   }
-  ` : ''}
+  `
+        : ''
+  }
   candidates[candidatesOffset + index] = candidateIndex;
 `
   });
@@ -283,13 +313,17 @@ function createPublishRowsNode<Parameters>(
     body: /* wgsl */ `
   var rightRow = 0xffffffffu;
   ${rightIds ? 'var rightId = 0xffffffffu;' : ''}
-  ${candidates ? /* wgsl */ `
+  ${
+    candidates
+      ? /* wgsl */ `
   let candidateIndex = candidates[candidatesOffset + index];
   if (candidateIndex != 0xffffffffu) {
     rightRow = compactRows[compactRowsOffset + candidateIndex];
     ${rightIds ? 'rightId = rightSourceIds[rightSourceIdsOffset + rightRow];' : ''}
   }
-  ` : ''}
+  `
+      : ''
+  }
   rightRows[rightRowsOffset + index] = rightRow;
   validity[validityOffset + index] = select(0u, 1u, rightRow != 0xffffffffu);
   ${leftIds ? 'leftIds[leftIdsOffset + index] = leftSourceIds[leftSourceIdsOffset + index];' : ''}

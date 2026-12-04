@@ -213,14 +213,15 @@ it('rejects a nested precision output over the caller positions buffer at constr
       length: 4
     });
     expect(
-      () => new GPUPolygonPrecisionReduction({
-        ...props,
-        polygons: {...props.polygons, positions},
-        output: {
-          ...props.output,
-          nodedSegments: {...props.output.nodedSegments, sourceStartParameters}
-        }
-      })
+      () =>
+        new GPUPolygonPrecisionReduction({
+          ...props,
+          polygons: {...props.polygons, positions},
+          output: {
+            ...props.output,
+            nodedSegments: {...props.output.nodedSegments, sourceStartParameters}
+          }
+        })
     ).toThrow(
       /^scratch-unit-grid outputs must not share buffers with inputs: output\.nodedSegments\.sourceStartParameters conflicts with polygons\.positions$/
     );
@@ -238,12 +239,14 @@ it('refuses an unsupported complete destination on both pair statistics contribu
       overflow: port('pair-public-overflow', 'uint32', 1),
       complete: port('pair-public-complete', 'uint32', 1)
     };
-    expect(
-      () => new GPUVariogram({...variogram, output: {...variogram.output, status}})
-    ).toThrow('variogram output.status.complete has no writer; supported fields: overflow');
+    expect(() => new GPUVariogram({...variogram, output: {...variogram.output, status}})).toThrow(
+      'variogram output.status.complete has no writer; supported fields: overflow'
+    );
     expect(
       () => new GPUSpatialCorrelogram({...correlogram, output: {...correlogram.output, status}})
-    ).toThrow('spatial-correlogram output.status.complete has no writer; supported fields: overflow');
+    ).toThrow(
+      'spatial-correlogram output.status.complete has no writer; supported fields: overflow'
+    );
   } finally {
     device.destroy();
   }
@@ -324,11 +327,21 @@ it('binds the original terrain status and budget after caller mutation', () => {
   }
 });
 
-it('falls back from occupied recorded gate status while preserving the original handle', () => {
+it.each([
+  {occupiedPrivateIds: [], expectedId: 'terrain-branching-flow-internal-status'},
+  {
+    occupiedPrivateIds: [
+      'terrain-branching-flow-internal-status',
+      'terrain-branching-flow-internal-status-1'
+    ],
+    expectedId: 'terrain-branching-flow-internal-status-2'
+  }
+])('uses $expectedId when the recorded status is occupied', ({occupiedPrivateIds, expectedId}) => {
   const {device, graph, port} = createNodeScratchGraph('gpu-terrain-terrain-branching-flow');
   try {
     recordWGSLKernelNodes(graph);
     const legacy = port('terrain-branching-flow-status', 'uint32', 3);
+    const occupied = occupiedPrivateIds.map(id => port(id, 'uint32', 1));
     const {chain} = createBranchingScratchCases(port, false);
     const contributor = new GPUTerrainBranchingFlow({
       ...chain,
@@ -337,8 +350,8 @@ it('falls back from occupied recorded gate status while preserving the original 
     });
     const nodes = contributor.getCommandNodes(graph);
     const [scratch] = getNodeViews(nodes, 'terrain-branching-flow-reset');
-    expect(scratch.buffer.id).toBe('terrain-branching-flow-internal-status');
-    expect(scratch.buffer).not.toBe(legacy.buffer);
+    expect(scratch.buffer.id).toBe(expectedId);
+    expect([legacy, ...occupied].map(view => view.buffer)).not.toContain(scratch.buffer);
     expect(getNodeViews(nodes, 'terrain-branching-flow-publish')).toContain(legacy);
     graph.add(nodes);
   } finally {
@@ -346,34 +359,38 @@ it('falls back from occupied recorded gate status while preserving the original 
   }
 });
 
-it.each(['masked', 'state', 'dispatch', 'internal-status'])(
-  'attributes a terrain %s scratch collision to the operation',
-  suffix => {
-    const {device, graph, port} = createNodeScratchGraph('gpu-terrain-terrain-branching-flow');
-    try {
-      recordWGSLKernelNodes(graph);
-      const id = 'terrain-branching-flow';
-      const {chain} = createBranchingScratchCases(port, false);
-      const legacyStatus = port(`${id}-status`, 'uint32', 3);
-      const validity = port('terrain-public-validity', 'uint32', chain.values.length);
-      const scratchId = `${id}-${suffix}`;
-      port(scratchId, 'uint32', 1);
-      const contributor = new GPUTerrainBranchingFlow({
-        ...chain,
-        id,
-        validity,
-        output: {...chain.output, status: legacyStatus}
-      });
-      expect(() => contributor.getCommandNodes(graph)).toThrow(
-        `GPUTerrainBranchingFlow "${suffix === 'dispatch' ? scratchId : id}": internal transient resource "${scratchId}"`
-      );
-    } finally {
-      device.destroy();
-    }
+it.each([
+  'masked',
+  'state',
+  'dispatch',
+  'internal-status'
+])('uses numbered terrain %s scratch after an ID collision', suffix => {
+  const {device, graph, port} = createNodeScratchGraph('gpu-terrain-terrain-branching-flow');
+  try {
+    if (suffix !== 'internal-status') recordWGSLKernelNodes(graph);
+    const id = 'terrain-branching-flow';
+    const {chain} = createBranchingScratchCases(port, false);
+    const legacyStatus = port(`${id}-status`, 'uint32', 3);
+    const validity = port('terrain-public-validity', 'uint32', chain.values.length);
+    const scratchId = `${id}-${suffix}`;
+    port(scratchId, 'uint32', 1);
+    const contributor = new GPUTerrainBranchingFlow({
+      ...chain,
+      id,
+      validity,
+      output: {...chain.output, status: legacyStatus}
+    });
+    contributor.getCommandNodes(graph);
+    expect(() => port(`${scratchId}-1`, 'uint32', 1)).toThrow('already in use');
+  } finally {
+    device.destroy();
   }
-);
+});
 
-it.each([undefined, 'owner-status'])('propagates unrelated ID errors for recorded ID %s', recordedId => {
+it.each([
+  undefined,
+  'owner-status'
+])('propagates unrelated ID errors for recorded ID %s', recordedId => {
   const {device, graph} = createNodeScratchGraph();
   try {
     const allocationError = new Error('GPUCommandGraph resource id "unrelated" is already in use');
@@ -381,7 +398,7 @@ it.each([undefined, 'owner-status'])('propagates unrelated ID errors for recorde
       throw allocationError;
     });
     expect(() =>
-      createContributorTransientView(graph, 'Test', 'owner', 'owner-internal-status', 'uint32', 4, {
+      createContributorTransientView(graph, 'owner-internal-status', 'uint32', 4, {
         recordedId
       })
     ).toThrow(allocationError);
@@ -398,6 +415,9 @@ it('rounds half ties upward and distinguishes float32 division at a coarser grid
   ]);
   expect(Math.fround(0.5 / coarse.step)).toBe(2.5);
   expect(getRoundedRectangleEdges(coarse.positions, coarse.step).slice(0, 4)).toEqual([
-    Math.fround(0.4), Math.fround(0.4), 500000, Math.fround(0.4)
+    Math.fround(0.4),
+    Math.fround(0.4),
+    500000,
+    Math.fround(0.4)
   ]);
 });

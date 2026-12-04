@@ -38,9 +38,41 @@ const pages = [
 // project site under `/<repository>/`; the deploy workflow sets SITE_BASE_PATH to that.
 const basePath = process.env.SITE_BASE_PATH || '/';
 
+// Opt-in (GRIDLIGHT_ANALYSIS_SOURCES=1): resolve @luma-contributors/analysis entry points to the
+// package sources instead of its built dist, to preview contributors before `yarn build`.
+const ANALYSIS_ENTRY_DIRECTORIES: Record<string, string> = {
+  catalog: 'gpu-spatial-analysis/ontology',
+  'computation-record': 'computation-record',
+  'gpu-spatial-analysis': 'gpu-spatial-analysis',
+  'gpu-network': 'gpu-network',
+  'gpu-terrain': 'gpu-terrain',
+  'dataframe-analysis': 'dataframe-analysis',
+  'raster-analysis': 'raster-analysis',
+  'pointcloud-analysis': 'pointcloud-analysis',
+  'splat-analysis': 'splat-analysis',
+  'geospatial-analysis': 'geospatial-analysis',
+  'analysis-core': 'analysis-core',
+  'testing/inverse-problem': 'testing/inverse-problem'
+};
+const analysisSourceDirectory = path.join(repositoryDirectory, 'modules/analysis/src');
+const analysisSourceAliases =
+  process.env.GRIDLIGHT_ANALYSIS_SOURCES === '1'
+    ? [
+        ...Object.entries(ANALYSIS_ENTRY_DIRECTORIES).map(([entry, directory]) => ({
+          find: `@luma-contributors/analysis/${entry}`,
+          replacement: path.join(analysisSourceDirectory, directory, 'index.ts')
+        })),
+        {
+          find: /^@luma-contributors\/analysis$/,
+          replacement: path.join(analysisSourceDirectory, 'index.ts')
+        }
+      ]
+    : [];
+
 export default defineConfig({
   root: websiteDirectory,
   base: basePath,
+  resolve: {alias: analysisSourceAliases},
   server: {
     port: 3000,
     fs: {allow: [repositoryDirectory]}

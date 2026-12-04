@@ -14,10 +14,24 @@ const EDGE_COUNT = EDGE_IDS.length;
 
 export default defineOperationRun({
   parameters,
-  caption: 'Original links in gray, contracted endpoint chords in color. Probe a chord to see its source edges.',
+  caption:
+    'Original links in gray, contracted endpoint chords in color. Probe a chord to see its source edges.',
   createInputs({world}) {
     return Float32Array.of(
-      0.1, 0.42, 0.29, 0.24, 0.5, 0.51, 0.5, 0.51, 0.68, 0.28, 0.9, 0.42, 0.57, 0.84
+      0.1,
+      0.42,
+      0.29,
+      0.24,
+      0.5,
+      0.51,
+      0.5,
+      0.51,
+      0.68,
+      0.28,
+      0.9,
+      0.42,
+      0.57,
+      0.84
     ).map((component, index) => (index % 2 === 0 ? component * world.width : component));
   },
   build(builder, positions) {
@@ -44,7 +58,8 @@ export default defineOperationRun({
           chainOffsets: chainOffsets.view,
           sourceEdgeIds: sourceEdgeIds.view,
           sourceEdgeRows: builder.allocate('source-edge-rows', 'uint32', EDGE_COUNT).view,
-          sourceEdgeDirections: builder.allocate('source-edge-directions', 'uint32', EDGE_COUNT).view,
+          sourceEdgeDirections: builder.allocate('source-edge-directions', 'uint32', EDGE_COUNT)
+            .view,
           status: {
             count: count.view,
             requiredCount: builder.allocate('required-count', 'uint32', 1).view,
@@ -68,7 +83,10 @@ export default defineOperationRun({
     };
   },
   async afterRun({inputs, outputs, read, upload}) {
-    const [countBytes, nodeBytes] = await Promise.all([read(outputs.count), read(outputs.chainNodes)]);
+    const [countBytes, nodeBytes] = await Promise.all([
+      read(outputs.count),
+      read(outputs.chainNodes)
+    ]);
     const count = new DataView(countBytes.buffer, countBytes.byteOffset).getUint32(0, true);
     const nodes = new Uint32Array(nodeBytes.buffer, nodeBytes.byteOffset, count * 2);
     const chords = new Float32Array(count * 4);
@@ -96,7 +114,11 @@ export default defineOperationRun({
       const sources = ids.slice(offsets[hit.index], offsets[hit.index + 1]);
       return {
         glyphs: [
-          {shape: 'line', from: [inputs[first], inputs[first + 1]], to: [inputs[last], inputs[last + 1]]}
+          {
+            shape: 'line',
+            from: [inputs[first], inputs[first + 1]],
+            to: [inputs[last], inputs[last + 1]]
+          }
         ],
         readout: `Source edges ${sources.join(' → ')}`
       };

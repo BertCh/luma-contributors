@@ -278,11 +278,13 @@ it('uses the five-tick overlap when the track-relative offsets are six ticks apa
 
 it('rejects the rescaled near miss even when both interpolated heights would round to 1024', () => {
   const [low, high] = rescaledNearMissFixture.tracks;
-  expect(executePair(
-    [...low.positions[0], ...low.positions.flat(), ...high.positions.flat()],
-    [0, ...low.times, ...high.times],
-    rescaledNearMissFixture.radius
-  )).toEqual({count: 0, words: []});
+  expect(
+    executePair(
+      [...low.positions[0], ...low.positions.flat(), ...high.positions.flat()],
+      [0, ...low.times, ...high.times],
+      rescaledNearMissFixture.radius
+    )
+  ).toEqual({count: 0, words: []});
 });
 
 it('resolves a rounded discriminant on either side of exact tangency', () => {
@@ -332,11 +334,13 @@ it('preserves ordinary encounter output words including the track-relative round
 it('preserves ordinary duration words when a translated segment is evaluated at its own fixes', () => {
   const radius = 1 / 256;
   for (const origin of [0, 8192]) {
-    expect(executePair(
-      [origin, 0, origin, 0, origin, 0, origin + 3 * radius, 0, origin - 3 * radius, 0],
-      [0, 0, 12, 8, 12],
-      radius
-    )).toEqual({count: 1, words: floatWords(9.333333015441895, 1.333333969116211, 10, 0)});
+    expect(
+      executePair(
+        [origin, 0, origin, 0, origin, 0, origin + 3 * radius, 0, origin - 3 * radius, 0],
+        [0, 0, 12, 8, 12],
+        radius
+      )
+    ).toEqual({count: 1, words: floatWords(9.333333015441895, 1.333333969116211, 10, 0)});
   }
 });
 

@@ -21,5 +21,6 @@ export {
 } from './mesh-signed-distance-field-parameters';
 export type {
   GPUMeshSignedDistanceFieldGrid,
+  GPUMeshSignedDistanceFieldSearchOptions,
   GPUMeshSignedDistanceFieldSettings
 } from './mesh-signed-distance-field-parameters';

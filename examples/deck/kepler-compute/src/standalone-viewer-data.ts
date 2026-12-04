@@ -94,10 +94,7 @@ export function createViewerDataset(datasetId: string, table: arrow.Table): View
       const column = groupedPolygons.get(fieldName);
       if (!column) return null;
       if (!column.rows.has(row)) {
-        column.rows.set(
-          row,
-          readGroupedPolygonFeature(column.geometry, column.featureIds, row)
-        );
+        column.rows.set(row, readGroupedPolygonFeature(column.geometry, column.featureIds, row));
       }
       return column.rows.get(row) ?? null;
     }

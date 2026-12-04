@@ -177,6 +177,51 @@ limit, caps its square sample-distance table at 4,294,967,295 entries, and accep
 16,777,216 evaluations. Float32 geometry and summation can change decisions near cell, distance
 or objective ties.
 
+### Occupied square-block polygons
+
+Set `design.polygons` on `mode: 'knndm'` with `candidateMethod: 'continuous-range'`.
+The GPU route supports 2–64 samples, 1–256 prediction rows, 2–16 folds up to the sample
+count, and a budget of 2–129 range evaluations. `design.polygons.capacity` is an integer
+from 1 through the sample count. Both routes also require `10 * capacity <= 0xffffffff`
+for the packed coordinate word count.
+
+Supply caller-owned packed views with these exact shapes. The named
+`GPUSpatialCrossValidationOperation` and `CPUSpatialCrossValidationOperation` forms use
+graph-value names instead of views. `computeSpatialCrossValidationOnCPU` takes
+`design.polygons: {capacity}` and returns the same layout as typed arrays in `result.polygons`.
+
+| Field | Shape |
+| --- | --- |
+| `geometry.kind` | `'polygons'` |
+| `geometry.positions` | `5 * capacity` rows of `float32x2` |
+| `geometry.featureOffsets`, `geometry.polygonOffsets`, `geometry.ringOffsets` | `capacity + 1` rows of `uint32` each |
+| `sourceFeatureRows`, `foldIds` | `capacity` rows of `uint32` each |
+| `status.count`, `status.requiredCount`, `status.overflow`, `status.complete`, `status.unresolvedCount` | One `uint32` row each |
+
+The grid uses the componentwise minimum sample position as its origin and the winning trial's
+range and half-open cell assignments. Each output feature has one counterclockwise ring,
+starting at the lower-left corner and repeating its first vertex. The smallest sample row
+identifies the occupied block within that frame. Rings appear in ascending order of those rows.
+`foldIds[i]` is the block's zero-based test fold. Unused lineage slots contain `0xffffffff`.
+
+The live position rows for slot `i` start at `5 * i`. At index `i`, the feature and polygon
+offsets both hold `min(i, status.count)` and the ring offset holds `5 * min(i, status.count)`.
+The repeated terminal offsets keep the unspecified coordinate tail outside every live ring.
+
+`status.count` is the number of emitted rings. `requiredCount` counts representable occupied
+squares before capacity truncation. `overflow` is one when capacity drops whole rings.
+`unresolvedCount` counts occupied squares whose published float32 bounds are non-finite,
+collapse, or exclude any assigned sample. Lower edges are inclusive and upper edges are
+exclusive. Unresolved squares are omitted. The selected range, fold assignments, KS diagnostics
+and fold masks used by `GPUSpatialCrossValidatedOLS` follow the same search and assignment rules.
+
+`complete` is one when the design succeeds and there are no unresolved or truncated squares.
+A successful seeded random fallback writes zero counts and offsets and sets `complete` to one.
+An invalid or infeasible design writes zero counts and offsets and sets `complete` to zero.
+Geometry completeness is independent of search convergence. Capacity and destination shapes are
+fixed at construction, and coordinates and packed range parameters may change on replay.
+The CPU and GPU can select different partitions near their arithmetic boundaries.
+
 ## Nested variogram and bandwidth selection
 
 `GPUNestedInterpolationValidation`: omitted mode and `mode: 'tiled'` support at most 4,096

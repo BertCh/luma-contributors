@@ -58,7 +58,9 @@ export function EntryPreview({
         {picture}
         <div className="gpu-canvas-hint-row" />
       </div>
-    ) : picture;
+    ) : (
+      picture
+    );
   }
   const previewSource = controls
     ? sources

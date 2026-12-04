@@ -30,16 +30,46 @@ export const PHASE_DRAWS = [
     sourceRows: [0, 1, 3, 5, 6, 10],
     shortfall: 0
   },
-  {name: 'BA', phases: [1, 0], units: [6, 7, 8, 9, 10, 11], sourceRows: [0, 1, 2, 3, 4, 5], shortfall: 0},
-  {name: 'BB', phases: [1, 1], units: [6, 7, 8, 9, 10, 11], sourceRows: [0, 1, 2, 3, 4, 5], shortfall: 0}
+  {
+    name: 'BA',
+    phases: [1, 0],
+    units: [6, 7, 8, 9, 10, 11],
+    sourceRows: [0, 1, 2, 3, 4, 5],
+    shortfall: 0
+  },
+  {
+    name: 'BB',
+    phases: [1, 1],
+    units: [6, 7, 8, 9, 10, 11],
+    sourceRows: [0, 1, 2, 3, 4, 5],
+    shortfall: 0
+  }
 ] as const;
 
 /** Fix slot zero as a legacy site in each phase. units lists random units only. */
 export const LEGACY_PHASE_DRAWS = [
   {name: 'AA', phases: [0, 0], units: [1, 3, 5], sourceRows: [0, 1, 3, 5], shortfall: 2},
-  {name: 'AB', phases: [0, 1], units: [1, 3, 5, 7, 10], sourceRows: [0, 1, 3, 5, 7, 10], shortfall: 0},
-  {name: 'BA', phases: [1, 0], units: [7, 8, 9, 10, 11], sourceRows: [0, 1, 2, 3, 4, 5], shortfall: 0},
-  {name: 'BB', phases: [1, 1], units: [7, 8, 9, 10, 11], sourceRows: [0, 1, 2, 3, 4, 5], shortfall: 0}
+  {
+    name: 'AB',
+    phases: [0, 1],
+    units: [1, 3, 5, 7, 10],
+    sourceRows: [0, 1, 3, 5, 7, 10],
+    shortfall: 0
+  },
+  {
+    name: 'BA',
+    phases: [1, 0],
+    units: [7, 8, 9, 10, 11],
+    sourceRows: [0, 1, 2, 3, 4, 5],
+    shortfall: 0
+  },
+  {
+    name: 'BB',
+    phases: [1, 1],
+    units: [7, 8, 9, 10, 11],
+    sourceRows: [0, 1, 2, 3, 4, 5],
+    shortfall: 0
+  }
 ] as const;
 
 export function enumerateSurveyInclusionProbabilities(
@@ -146,7 +176,7 @@ export function getUnitStratum(unit: number): number {
 export function getVarianceFixture(units: readonly number[]) {
   return {
     positions: Float32Array.from(
-      units.flatMap(unit => [unit % SLOT_COUNT + (unit < SLOT_COUNT ? 0.25 : 0.75), 0])
+      units.flatMap(unit => [(unit % SLOT_COUNT) + (unit < SLOT_COUNT ? 0.25 : 0.75), 0])
     ),
     // An impulse at the first B site. Equal probability or replacing the wrong site changes
     // the variance on AB because this site's inclusion probability is 3/4.

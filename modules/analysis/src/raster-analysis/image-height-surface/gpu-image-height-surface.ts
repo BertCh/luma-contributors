@@ -179,13 +179,20 @@ export class GPUImageHeightSurface implements GPUCommandNodeProducer {
     this.id = this.plan.id;
     const plan = this.plan;
     // A band either reuses its canonical view or needs one calibration or neighborhood pass.
-    const normalizationNodes = (band: HeightBand) => Number(Boolean(band.calibration || !band.validity));
-    this.estimatedCommandNodeCount = plan.mode === 'nadir'
-      ? 1 + normalizationNodes(plan.prediction)
-      : 3 + normalizationNodes(plan.depth) + normalizationNodes(plan.terrain) +
-        (plan.groundControls
-          ? estimateHeightControlNodeCount(plan.groundControls, plan.imageGrid.width * plan.imageGrid.height)
-          : 1);
+    const normalizationNodes = (band: HeightBand) =>
+      Number(Boolean(band.calibration || !band.validity));
+    this.estimatedCommandNodeCount =
+      plan.mode === 'nadir'
+        ? 1 + normalizationNodes(plan.prediction)
+        : 3 +
+          normalizationNodes(plan.depth) +
+          normalizationNodes(plan.terrain) +
+          (plan.groundControls
+            ? estimateHeightControlNodeCount(
+                plan.groundControls,
+                plan.imageGrid.width * plan.imageGrid.height
+              )
+            : 1);
     validateCommandNodeBudget(this.id, this.estimatedCommandNodeCount);
   }
 
@@ -251,7 +258,10 @@ function resolveHeightSurfaceProps(props: GPUImageHeightSurfaceProps): ImageHeig
   if (fields.inputComplete !== undefined) validateScalar(id, 'inputComplete', fields.inputComplete);
   const output = {...outputFields, status};
   const outputViews: GraphDataView[] = [
-    output.heights, output.validity, status.complete, status.approximation
+    output.heights,
+    output.validity,
+    status.complete,
+    status.approximation
   ];
   const base = {id, grid, cellCount, output, inputComplete: fields.inputComplete};
 
@@ -322,7 +332,9 @@ function resolveHeightSurfaceProps(props: GPUImageHeightSurfaceProps): ImageHeig
   let groundControls: Required<GPUImageHeightSurfaceGroundControlProps> | undefined;
   if (oblique.depthKind === 'relative-inverse-z' && oblique.groundControls !== undefined) {
     validateRequirement(
-      id, anchors === undefined, 'groundControls and anchors are mutually exclusive'
+      id,
+      anchors === undefined,
+      'groundControls and anchors are mutually exclusive'
     );
     groundControls = resolveHeightControlProps(id, oblique.groundControls, grid, pixelCount);
     outputViews.push(groundControls.output.anchors, groundControls.output.status.unresolvedCount);

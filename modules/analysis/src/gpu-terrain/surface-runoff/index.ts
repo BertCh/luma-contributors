@@ -47,3 +47,15 @@ export type {
   GPUTerrainRunoffObservation,
   GPUTerrainRunoffScenarioLevel
 } from './scenario-evaluator/index';
+
+export {
+  getGPUTerrainRunoffEnsembleParameterValues,
+  GPUTerrainRunoffEnsemble,
+  GPU_TERRAIN_RUNOFF_ENSEMBLE_MAXIMUM_WORLD_COUNT
+} from './scenario-evaluator/index';
+export type {
+  GPUTerrainRunoffEnsembleOutput,
+  GPUTerrainRunoffEnsembleProps,
+  GPUTerrainRunoffEnsembleWorld,
+  GPUTerrainShallowWaterRunoffEnsembleWorld
+} from './scenario-evaluator/index';

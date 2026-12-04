@@ -14,9 +14,9 @@ export type GPUModelMaskDecoderParameterOptions = {
 };
 
 /** Packs one float32 for the caller's replayable GPUParameterBuffer. */
-export function getGPUModelMaskDecoderParameterValues(
-  {confidenceThreshold = 0}: GPUModelMaskDecoderParameterOptions = {}
-): Float32Array {
+export function getGPUModelMaskDecoderParameterValues({
+  confidenceThreshold = 0
+}: GPUModelMaskDecoderParameterOptions = {}): Float32Array {
   validateFiniteNumber(MASK_DECODER_ID, 'confidenceThreshold', confidenceThreshold, 0, 1);
   return new Float32Array([confidenceThreshold]);
 }

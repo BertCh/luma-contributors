@@ -152,9 +152,7 @@ export class CPUSpatialInterferenceSensitivityOperation extends GPUCPUOperation 
             const port = `${prefix}weights-${field}`;
             const word = integers(port);
             validateViewLength(id, port, word, 1);
-            if (
-              field === 'complete' ? word[0] === 0 : field !== 'requiredCount' && word[0] !== 0
-            ) {
+            if (field === 'complete' ? word[0] === 0 : field !== 'requiredCount' && word[0] !== 0) {
               inputIncomplete = true;
             }
           }

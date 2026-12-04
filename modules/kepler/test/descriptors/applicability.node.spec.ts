@@ -93,6 +93,47 @@ it('column-only validation discovery admits geometry-free numeric rows', () => {
   }
 });
 
+it('requires the fixed numeric columns of a decoded Gaussian scene', () => {
+  const columns = [
+    'x',
+    'y',
+    'z',
+    'scale_x',
+    'scale_y',
+    'scale_z',
+    'rotation_w',
+    'rotation_x',
+    'rotation_y',
+    'rotation_z',
+    'opacity',
+    'source_id'
+  ].map(
+    (name): GPUAnalysisColumnProfile => ({
+      name,
+      type: name === 'source_id' ? 'integer' : 'number',
+      rowCount: 2,
+      nullCount: 0
+    })
+  );
+  const malformed = buildTableProfile(
+    'malformed',
+    columns
+      .filter(column => column.name !== 'z')
+      .map(column => (column.name === 'opacity' ? {...column, type: 'text'} : column)),
+    2
+  );
+  const scene = buildTableProfile('scene', columns, 2);
+  const options = {overrides: {metersPerUnit: 1}};
+  const refused = evaluate('splat-select-sphere', [malformed], options);
+  expect(refused.status).toBe('blocked');
+  expect(refused.missing).toContainEqual(
+    expect.objectContaining({what: expect.stringContaining('numeric columns: z, opacity')})
+  );
+  const ready = evaluate('splat-select-sphere', [malformed, scene], options);
+  expect(ready.status).toBe('ready');
+  expect(ready.inputAssignments['scene']).toBe('scene');
+});
+
 // ---------------------------------------------------------------------------------------------
 // Suggestion fixtures. This table was written BEFORE the engine was run: each row is what a
 // careful analyst would expect to see near the top for that situation, and the one thing that

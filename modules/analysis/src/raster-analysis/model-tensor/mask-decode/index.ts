@@ -4,6 +4,8 @@
 
 export {GPUModelMaskDecoder} from './gpu-model-mask-decoder';
 export type {GPUModelMaskDecoderOutput, GPUModelMaskDecoderProps} from './gpu-model-mask-decoder';
+export type {GPUModelMaskDecoderNearestClassMeanProps} from './gpu-model-mask-decoder';
+export type {GPUModelMaskDecoderNearestClassMean} from './mask-mean-logits';
 export {
   getGPUModelMaskDecoderParameterValues,
   GPU_MODEL_MASK_UNKNOWN_LABEL

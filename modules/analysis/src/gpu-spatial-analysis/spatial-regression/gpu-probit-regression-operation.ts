@@ -176,8 +176,7 @@ export class GPUProbitRegressionOperation extends GPUContributorOperation {
           predictors: getView('predictors', 'float32'),
           response: getView('response', 'float32'),
           mask: props.mask !== undefined ? getView('mask', 'uint32') : undefined,
-          parameters:
-            props.parameters !== undefined ? getView('parameters', 'float32') : undefined,
+          parameters: props.parameters !== undefined ? getView('parameters', 'float32') : undefined,
           spatialDiagnostics: diagnostics
             ? {
                 weights: {

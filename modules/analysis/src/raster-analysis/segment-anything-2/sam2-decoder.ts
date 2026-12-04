@@ -105,7 +105,8 @@ export function planSAM2DecoderHeads(
   model: SAM2ModelShape,
   grid: SAM2Grid,
   options: SAM2PromptShape,
-  videoImage?: MobileSAMTensor
+  videoImage?: MobileSAMTensor,
+  maskInput?: MobileSAMTensor
 ) {
   const {channels, decoderHeads, decoderDepth} = model;
   const side = model.imageSize / SAM2_EMBEDDING_STRIDE;
@@ -130,7 +131,7 @@ export function planSAM2DecoderHeads(
     invalid,
     invalidMask,
     keys: initialKeys
-  } = planSAM2Prompts(program, model, grid, options, videoImage);
+  } = planSAM2Prompts(program, model, grid, options, videoImage, maskInput);
   const invalidProjections: SAM2CompletionCheck[] = [];
   const {queries, keys} = planSAMTwoWayTransformer(
     program,
@@ -246,7 +247,16 @@ export function planSAM2DecoderHeads(
     ...invalidValues.map(value => ({value, expected: 0 as const})),
     ...invalidProjections
   ];
-  return {logits, scores, objectScore, queries, lowSide, checks};
+  // The bypass uses the transformer and object-score head. Upscaling, IoU and
+  // predicted mask flags certify only the ordinary decoder's outputs.
+  const pointerChecks: SAM2CompletionCheck[] = [
+    {value: invalid, expected: 0},
+    {value: invalidEmbedding, expected: 0},
+    {value: invalidObjectScore, expected: 0},
+    ...invalidProjections
+  ];
+  if (invalidMask) pointerChecks.push({value: invalidMask, expected: 0});
+  return {logits, scores, objectScore, queries, lowSide, checks, pointerChecks};
 }
 
 export function selectSAM2StableMask(

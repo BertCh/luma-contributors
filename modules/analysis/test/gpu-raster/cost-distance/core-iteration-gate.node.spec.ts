@@ -18,7 +18,10 @@ import {
   createCPUGraphMemory,
   executeCommandNodesOnCPU
 } from '../../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
-import {createNullWebGPUDevice, getParsedKernelSources} from '../../utils/gpu-contributor-test-utils';
+import {
+  createNullWebGPUDevice,
+  getParsedKernelSources
+} from '../../utils/gpu-contributor-test-utils';
 import {computeIterationGateReference} from './core-iteration-gate-reference';
 
 const OPERATION = 'core-iteration-gate';
@@ -41,7 +44,7 @@ it('counts logical rounds through the fixed point, with physical work through it
   });
 });
 
-it('retains named iteration and slot-table limits and transient collision diagnostics', () => {
+it('retains named iteration and slot-table limits and retries occupied scratch', () => {
   const device = createNullWebGPUDevice();
   try {
     for (const budget of [0, 1.5, NaN, 1025]) {
@@ -60,21 +63,18 @@ it('retains named iteration and slot-table limits and transient collision diagno
     const slots = createIterationGateSlotTable(graph, {
       id: 'slot',
       operation: OPERATION,
-      contributorId: 'solver',
       groupSize: 32
     });
     expect(slots.getSlot(32).byteOffset - slots.getSlot(0).byteOffset).toBe(32 * 256);
     expect(() => slots.getSlot(33)).toThrow(
       /^core-iteration-gate gate slot must be an integer in \[0, 32\] \(the group size\)$/
     );
-    expect(() =>
-      createIterationGateSlotTable(graph, {
-        id: 'slot',
-        operation: OPERATION,
-        contributorId: 'solver',
-        groupSize: 1
-      })
-    ).toThrow(/^core-iteration-gate "solver": internal transient resource "slot-slots"/);
+    const fallbackSlots = createIterationGateSlotTable(graph, {
+      id: 'slot',
+      operation: OPERATION,
+      groupSize: 1
+    });
+    expect(fallbackSlots.getSlot(0).buffer.id).toBe('slot-slots-1');
   } finally {
     device.destroy();
   }
@@ -145,7 +145,7 @@ it('a single-round gate stays armed up to the absolute continuation limit', () =
   try {
     const graph = new GPUCommandGraph(device);
     const status = createTransientView(graph, 'status', 'uint32', 5);
-    const state = createIterationState(graph, 'loop', OPERATION, 257, 'solver', {
+    const state = createIterationState(graph, 'loop', OPERATION, 257, {
       status,
       limitWord: 4
     });

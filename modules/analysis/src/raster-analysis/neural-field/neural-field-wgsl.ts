@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {RASTER_DATE_AXIS_WORDS_WGSL} from '../raster-time-series/raster-irregular-date-axis';
 import {
   NEURAL_FIELD_LATITUDE_ROUNDING_TOLERANCE,
   NEURAL_FIELD_LONGITUDE_ROUNDING_TOLERANCE,
@@ -13,8 +14,12 @@ import {
 export function getNeuralFieldCoordinatesWGSL(
   width: number,
   fit: boolean,
-  coordinateFrame: GPURasterNeuralFieldCoordinateFrame
+  coordinateFrame: GPURasterNeuralFieldCoordinateFrame,
+  temporal?: {cellCount: number; coordinateWidth: number}
 ): string {
+  const coordinateWidth = temporal?.coordinateWidth ?? (coordinateFrame === 'unit-sphere' ? 3 : 2);
+  const selectedCell =
+    'eligible[eligibleOffset + ((iterations[iterationsOffset] * BATCH_SIZE + sampleIndex) % count)]';
   return `${
     fit
       ? `
@@ -23,18 +28,27 @@ export function getNeuralFieldCoordinatesWGSL(
   // Repeat a live coordinate for padding so the dense network's phase checks see only
   // coordinates already evaluated in this batch. Padding still has zero loss and adjoint.
   let sampleIndex = select(0u, index, index < activeCount);
-  let cell = eligible[eligibleOffset + ((iterations[iterationsOffset] * BATCH_SIZE + sampleIndex) % count)];
-  batchCells[batchCellsOffset + index] = cell;`
+  let ${temporal ? 'observationIndex' : 'cell'} = ${selectedCell};
+  batchCells[batchCellsOffset + index] = ${temporal ? 'observationIndex' : 'cell'};${
+    temporal ? `\n  let cell = observationIndex % ${temporal.cellCount}u;` : ''
+  }`
       : 'let cell = index;'
+  }${
+    temporal
+      ? `
+  let frameIndex = ${fit ? `observationIndex / ${temporal.cellCount}u` : '0u'};
+  coordinates[coordinatesOffset + ${coordinateWidth}u * index + ${coordinateWidth - 1}u] =
+    normalizedTimes[normalizedTimesOffset + frameIndex];`
+      : ''
   }
   let column = f32(cell % ${width}u);
   let row = f32(cell / ${width}u);${
     coordinateFrame === 'unit-sphere'
-      ? NEURAL_FIELD_SPHERE_COORDINATES_WGSL
+      ? getNeuralFieldSphereCoordinatesWGSL(coordinateWidth)
       : `
-  coordinates[coordinatesOffset + 2u * index] = column * grid[gridOffset]
+  coordinates[coordinatesOffset + ${coordinateWidth}u * index] = column * grid[gridOffset]
     + row * grid[gridOffset + 1u] + grid[gridOffset + 2u];
-  coordinates[coordinatesOffset + 2u * index + 1u] = column * grid[gridOffset + 3u]
+  coordinates[coordinatesOffset + ${coordinateWidth}u * index + 1u] = column * grid[gridOffset + 3u]
     + row * grid[gridOffset + 4u] + grid[gridOffset + 5u];`
   }`;
 }
@@ -49,8 +63,9 @@ fn writeInvalidSphereCoordinate(coordinateOffset: u32) {
 }
 `;
 
-const NEURAL_FIELD_SPHERE_COORDINATES_WGSL = /* wgsl */ `
-  let coordinateOffset = coordinatesOffset + 3u * index;
+function getNeuralFieldSphereCoordinatesWGSL(coordinateWidth: number): string {
+  return /* wgsl */ `
+  let coordinateOffset = coordinatesOffset + ${coordinateWidth}u * index;
   let longitudeWords = vec3u(grid[gridOffset], grid[gridOffset + 1u], grid[gridOffset + 2u]);
   let latitudeWords = vec3u(grid[gridOffset + 3u], grid[gridOffset + 4u], grid[gridOffset + 5u]);
   const MAXIMUM_FINITE_BITS: u32 = 0x7f7fffffu;
@@ -104,6 +119,53 @@ const NEURAL_FIELD_SPHERE_COORDINATES_WGSL = /* wgsl */ `
   coordinates[coordinateOffset] = radial * cosineLongitude;
   coordinates[coordinateOffset + 1u] = radial * sineLongitude;
   coordinates[coordinateOffset + 2u] = sin(latitude * RADIANS_PER_DEGREE);`;
+}
+
+export const NEURAL_FIELD_TIME_DECLARATIONS = RASTER_DATE_AXIS_WORDS_WGSL;
+
+/** One invocation per acquisition in fit, or one invocation for the decode query. */
+export function getNeuralFieldNormalizeTimeWGSL(frameCount?: number): string {
+  const range =
+    frameCount === undefined
+      ? /* wgsl */ `
+  let origin = vec2u(normalization[normalizationOffset], normalization[normalizationOffset + 1u]);
+  let endpoint = vec2u(normalization[normalizationOffset + 2u], normalization[normalizationOffset + 3u]);`
+      : /* wgsl */ `
+  let origin = rasterAxisWords(0u);
+  let endpoint = rasterAxisWords(${frameCount - 1}u);
+  // One invocation persists the range. Every invocation reads the source times directly.
+  if (index == 0u) {
+    normalization[normalizationOffset] = origin.x;
+    normalization[normalizationOffset + 1u] = origin.y;
+    normalization[normalizationOffset + 2u] = endpoint.x;
+    normalization[normalizationOffset + 3u] = endpoint.y;
+  }`;
+  const orderCheck =
+    frameCount === undefined
+      ? ''
+      : /* wgsl */ `
+  if (index > 0u) {
+    if (timeWordsCompare(instant, rasterAxisWords(index - 1u)) <= 0i) {
+      atomicStore(&coordinateInvalid[coordinateInvalidOffset], 1u);
+      return;
+    }
+  }`;
+  return /* wgsl */ `${range}
+  let instant = rasterAxisWords(index);
+  let outputWord = normalizedTimesOffset + index;
+  normalizedTimes[outputWord] = 0.0;
+  if (timeWordsCompare(endpoint, origin) <= 0i) {
+    atomicStore(&coordinateInvalid[coordinateInvalidOffset], 1u);
+    return;
+  }${orderCheck}
+  if (timeWordsCompare(instant, origin) == 0i) { return; }
+  if (timeWordsCompare(instant, endpoint) == 0i) {
+    normalizedTimes[outputWord] = 1.0;
+    return;
+  }
+  normalizedTimes[outputWord] = timeWordsDifferenceToF32(instant, origin) /
+    timeWordsDifferenceToF32(endpoint, origin);`;
+}
 
 export const NEURAL_FIELD_MASKED_RESIDUAL_WGSL = /* wgsl */ `
   let activeCount = min(eligibleCount[eligibleCountOffset], BATCH_SIZE);
@@ -208,15 +270,26 @@ export const NEURAL_FIELD_SCALED_LOSS_TERMS_WGSL = /* wgsl */ `
   let scaled = ldexp(residual.significand, exponentDifference);
   lossTerms[lossTermsOffset + index] = scaled * scaled;`;
 
-export function getNeuralFieldFourierWGSL(frequencyCount: number, maximumPhase: number): string {
+export function getNeuralFieldFourierWGSL(
+  frequencyCount: number,
+  maximumPhase: number,
+  temporal = false
+): string {
+  const width = temporal ? 3 : 2;
   return `
   let row = index / ${frequencyCount}u;
   let frequency = index % ${frequencyCount}u;
-  let horizontal = coordinates[coordinatesOffset + 2u * row];
-  let vertical = coordinates[coordinatesOffset + 2u * row + 1u];
-  let columnFrequency = frequencies[frequenciesOffset + 2u * frequency];
-  let rowFrequency = frequencies[frequenciesOffset + 2u * frequency + 1u];
-  let cycles = horizontal * columnFrequency + vertical * rowFrequency;
+  let horizontal = coordinates[coordinatesOffset + ${width}u * row];
+  let vertical = coordinates[coordinatesOffset + ${width}u * row + 1u];
+  let columnFrequency = frequencies[frequenciesOffset + ${width}u * frequency];
+  let rowFrequency = frequencies[frequenciesOffset + ${width}u * frequency + 1u];${
+    temporal
+      ? `
+  let time = coordinates[coordinatesOffset + 3u * row + 2u];
+  let timeFrequency = frequencies[frequenciesOffset + 3u * frequency + 2u];`
+      : ''
+  }
+  let cycles = horizontal * columnFrequency + vertical * rowFrequency${temporal ? ' + time * timeFrequency' : ''};
   const TWO_PI: f32 = 6.283185307179586;
   if (!isFiniteValue(cycles) || abs(cycles) > ${maximumPhase}.0 / TWO_PI) {
     features[featuresOffset + 2u * index] = getNaN();

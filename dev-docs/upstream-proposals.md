@@ -370,3 +370,12 @@ Three independent WGSL functions without bindings: full-width unsigned multiply 
 ### 45. Release the shader when synchronous Kernel construction fails
 
 `Kernel` (`@luma.gl/graph`) acquires a shader from its factory before the synchronous `createComputePipeline`; if that throws, no instance exists to destroy it, and the release lives only in `Kernel.destroy()`. The review's uncached probe recorded one shader creation and zero destructions; with caching, the failed acquisition leaves an unmatched cache reference. Release the acquired shader through the same factory when construction throws, preserving the original pipeline error and existing ownership.
+
+### 46. Query whether a graph resource ID is occupied
+
+Provide a public read-only query for the existing buffer, texture and external texture
+namespace in `GPUCommandGraph`. A query should distinguish occupied and free IDs without
+reserving a name or changing a handle. Test it against imported and transient buffers and
+textures, external textures and a free ID. Analysis contributors currently retry their own
+single-resource declarations through the public factories. The query would support early
+collision checks when composing published primitives with predictable resource names.

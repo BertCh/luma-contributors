@@ -46,7 +46,12 @@ it('catalog CPU puts the review grid edge at zero and counts the points on eithe
 
 it('the shared GPU bounds guard accepts the asymmetric review grid', () => {
   expect(() =>
-    validateKeplerPointDensityGpuBounds('catalog-point-density', [-2 * REVIEW_UNIT, 0, REVIEW_UNIT, REVIEW_UNIT])
+    validateKeplerPointDensityGpuBounds('catalog-point-density', [
+      -2 * REVIEW_UNIT,
+      0,
+      REVIEW_UNIT,
+      REVIEW_UNIT
+    ])
   ).not.toThrow();
 });
 
@@ -136,9 +141,14 @@ it('the shared GPU bounds guard accepts a wide finite extent and refuses invalid
   expect(() =>
     validateKeplerPointDensityGpuBounds('catalog-point-density', [0, 0, 2 ** 126, 1])
   ).not.toThrow();
-  for (const bounds of [[0, 0, 2 ** 128, 1], [2, 0, 1, 1], [0, 0, NaN, 1]] as const) {
-    expect(() => validateKeplerPointDensityGpuBounds('catalog-point-density', bounds))
-      .toThrow(/^catalog-point-density bounds must be finite float32 ordered/);
+  for (const bounds of [
+    [0, 0, 2 ** 128, 1],
+    [2, 0, 1, 1],
+    [0, 0, NaN, 1]
+  ] as const) {
+    expect(() => validateKeplerPointDensityGpuBounds('catalog-point-density', bounds)).toThrow(
+      /^catalog-point-density bounds must be finite float32 ordered/
+    );
   }
 });
 

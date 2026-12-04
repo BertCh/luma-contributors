@@ -9,6 +9,7 @@ import * as rasterModule from '@luma-contributors/analysis/raster-analysis';
 import * as analysisModule from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {validateGPUAnalysisResultEncoding} from '@luma-contributors/analysis/catalog';
 import {describe, expect, it} from 'vitest';
+import {CURATED_DRAINAGE_TOPOLOGY_DESCRIPTOR, getKeplerOperationDescriptor} from '../../src/index';
 import type {CatalogRunResult} from '../../src/analysis/catalog-binding-types';
 import {
   getCatalogBinding,
@@ -30,6 +31,12 @@ import {
 } from './curated-bindings-oracle-data';
 import {makeLattice, makePoints, runCuratedBinding} from './curated-bindings-test-support';
 
+it('exports the descriptor used by the curated drainage topology binding', () => {
+  expect(getKeplerOperationDescriptor('curated-drainage-topology')).toBe(
+    CURATED_DRAINAGE_TOPOLOGY_DESCRIPTOR
+  );
+});
+
 const EXPECTED_IDS = [
   'curated-rate-cluster-map',
   'curated-excess-risk',
@@ -42,6 +49,8 @@ const EXPECTED_IDS = [
   'curated-track-quality',
   'curated-landscape-metrics',
   'curated-drainage-network',
+  'curated-drainage-topology',
+  'curated-drainage-reachability',
   'curated-surface-preparation',
   'curated-zonal-exposure',
   'curated-regional-raster-change',
@@ -112,6 +121,8 @@ describe('CURATED_OPERATION_DESCRIPTORS', () => {
             'curated-landscape-metrics',
             'curated-fleet-dwell',
             'curated-drainage-network',
+            'curated-drainage-topology',
+            'curated-drainage-reachability',
             'curated-surface-preparation',
             'curated-zonal-exposure',
             'curated-regional-raster-change',

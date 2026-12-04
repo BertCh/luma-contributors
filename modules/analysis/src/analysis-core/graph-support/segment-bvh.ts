@@ -15,6 +15,18 @@ import {createWGSLKernelNode, type WGSLKernelBinding} from '../kernels/wgsl-kern
 import {getBoundsReductionNodes} from './bounds-reduction';
 
 /**
+ * Advances past a subtree of a complete binary BVH using a one-based heap cursor.
+ * Drop the trailing right-child bits, then step to the right sibling of the remaining
+ * left child. When there is no such sibling, zero terminates the traversal.
+ * @internal
+ */
+export const NEXT_BVH_SUBTREE_WGSL = /* wgsl */ `
+fn nextBVHSubtree(cursor: u32) -> u32 {
+  let leftAncestor = cursor >> countTrailingZeros(~cursor);
+  return select(leftAncestor + 1u, 0u, leftAncestor == 0u);
+}`;
+
+/**
  * Builds a `GPUBVH` over segment bounds, optionally after a Morton (Z-order) sort of the segments.
  *
  * With `spatialSort`, segments are reordered along a 16-bit-per-axis Morton curve of their bound

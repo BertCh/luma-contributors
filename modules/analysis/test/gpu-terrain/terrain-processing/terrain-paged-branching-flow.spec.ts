@@ -65,18 +65,20 @@ it('matches the CPU oracle and resident GPU across diagonal, reverse and clipped
   const countBuffer = createOutputBuffer(device, 1);
   let compiled: ReturnType<typeof graph.compile> | undefined;
   try {
-    graph.add(new GPUTerrainBranchingFlow({
-      grid,
-      mode: 'transport',
-      maximumIterations: 15,
-      fractions: importGraphBuffer(graph, 'fractions', fractionBuffer, 'float32'),
-      values: importGraphBuffer(graph, 'source', valueBuffer, 'float32'),
-      output: {
-        values: importGraphBuffer(graph, 'result', resultBuffer, 'float32'),
-        status: importGraphBuffer(graph, 'status', statusBuffer, 'uint32'),
-        unresolvedCount: importGraphBuffer(graph, 'count', countBuffer, 'uint32')
-      }
-    }));
+    graph.add(
+      new GPUTerrainBranchingFlow({
+        grid,
+        mode: 'transport',
+        maximumIterations: 15,
+        fractions: importGraphBuffer(graph, 'fractions', fractionBuffer, 'float32'),
+        values: importGraphBuffer(graph, 'source', valueBuffer, 'float32'),
+        output: {
+          values: importGraphBuffer(graph, 'result', resultBuffer, 'float32'),
+          status: importGraphBuffer(graph, 'status', statusBuffer, 'uint32'),
+          unresolvedCount: importGraphBuffer(graph, 'count', countBuffer, 'uint32')
+        }
+      })
+    );
     compiled = graph.compile();
     submitGraph(device, compiled, undefined);
     const residentValues = await readFloat32(resultBuffer, values.length);
@@ -88,7 +90,10 @@ it('matches the CPU oracle and resident GPU across diagonal, reverse and clipped
     for (const tileSize of [2, 3]) {
       const pages = collectBranchingPages(grid);
       const pager = new TerrainPagedBranchingFlow({
-        device, grid, tileSize, maximumIterations: 8,
+        device,
+        grid,
+        tileSize,
+        maximumIterations: 8,
         readTile: tile => cropBranchingPage(grid, fixture, tile),
         output: {writeTile: pages.writeTile}
       });
@@ -97,8 +102,14 @@ it('matches the CPU oracle and resident GPU across diagonal, reverse and clipped
       expect(Array.from(pages.values)).toEqual(residentValues);
       expect(Array.from(pages.status)).toEqual(residentStatus);
       expect(result).toMatchObject({
-        complete: 1, converged: 1, iterationLimitReached: 0, unresolvedCount: 0, invalidCount: 0,
-        injectedMass: 31, outletMass: 31, boundaryFlux: tileSize === 2 ? 83 : 22,
+        complete: 1,
+        converged: 1,
+        iterationLimitReached: 0,
+        unresolvedCount: 0,
+        invalidCount: 0,
+        injectedMass: 31,
+        outletMass: 31,
+        boundaryFlux: tileSize === 2 ? 83 : 22,
         pendingBoundaryFlux: 0
       });
       if (tileSize === 2) {
@@ -166,14 +177,24 @@ it('publishes the resolved cells and pending seam flux when the seam budget runs
   const fixture = makeSplitAndRejoinBasin();
   const pages = collectBranchingPages(fixture.grid);
   const pager = new TerrainPagedBranchingFlow({
-    device, grid: fixture.grid, tileSize: 2, maximumIterations: 2,
+    device,
+    grid: fixture.grid,
+    tileSize: 2,
+    maximumIterations: 2,
     readTile: tile => cropBranchingPage(fixture.grid, fixture, tile),
     output: {writeTile: pages.writeTile}
   });
   expect(await pager.run()).toEqual({
-    complete: 0, converged: 0, iterationCount: 2, iterationLimitReached: 1,
-    invalidCount: 0, unresolvedCount: 4, injectedMass: 31, outletMass: 0,
-    boundaryFlux: 12, pendingBoundaryFlux: 19
+    complete: 0,
+    converged: 0,
+    iterationCount: 2,
+    iterationLimitReached: 1,
+    invalidCount: 0,
+    unresolvedCount: 4,
+    injectedMass: 31,
+    outletMass: 0,
+    boundaryFlux: 12,
+    pendingBoundaryFlux: 19
   });
   expect(Array.from(pages.status)).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 2, 2, 2]);
   expect(Array.from(pages.values)).toEqual([0, 0, 0, 0, 0, 0, 16, 10, NaN, 0, 0, 5, NaN, NaN, NaN]);
@@ -278,18 +299,31 @@ it('keeps invalid donors and their dependent cells distinct across page boundari
   fractions[8] = 1;
   fractions[24] = NaN; // Even a masked donor has an unusable facing fraction.
   const input = {
-    fractions, values: Float32Array.of(9, 1, 2, 8, 4, 6), validity: Uint32Array.of(1, 1, 1, 0, 1, 1)
+    fractions,
+    values: Float32Array.of(9, 1, 2, 8, 4, 6),
+    validity: Uint32Array.of(1, 1, 1, 0, 1, 1)
   };
   const reference = computeMonolithicBranchingTransport(grid, input);
   const pages = collectBranchingPages(grid);
   const pager = new TerrainPagedBranchingFlow({
-    device, grid, tileSize: 1, maximumIterations: 4,
-    readTile: tile => cropBranchingPage(grid, input, tile), output: {writeTile: pages.writeTile}
+    device,
+    grid,
+    tileSize: 1,
+    maximumIterations: 4,
+    readTile: tile => cropBranchingPage(grid, input, tile),
+    output: {writeTile: pages.writeTile}
   });
   expect(await pager.run()).toEqual({
-    complete: 0, converged: 0, iterationCount: 1, iterationLimitReached: 0,
-    invalidCount: 2, unresolvedCount: 3, injectedMass: 13, outletMass: 6,
-    boundaryFlux: 0, pendingBoundaryFlux: 0
+    complete: 0,
+    converged: 0,
+    iterationCount: 1,
+    iterationLimitReached: 0,
+    invalidCount: 2,
+    unresolvedCount: 3,
+    injectedMass: 13,
+    outletMass: 6,
+    boundaryFlux: 0,
+    pendingBoundaryFlux: 0
   });
   expect(Array.from(pages.status)).toEqual([0, 2, 2, 0, 2, 1]);
   expect(pages.status).toEqual(reference.status);
@@ -305,16 +339,26 @@ it('reports a stalled cycle and starts the next run with empty seam state', asyn
   const input = {fractions, values: Float32Array.of(2, 3)};
   const pages = collectBranchingPages(grid);
   const pager = new TerrainPagedBranchingFlow({
-    device, grid, tileSize: 1, maximumIterations: 4,
-    readTile: tile => cropBranchingPage(grid, input, tile), output: {writeTile: pages.writeTile}
+    device,
+    grid,
+    tileSize: 1,
+    maximumIterations: 4,
+    readTile: tile => cropBranchingPage(grid, input, tile),
+    output: {writeTile: pages.writeTile}
   });
   // An initial solved edge must not carry its old ready state into the cyclic second run.
   fractions[0] = 1;
   expect(await pager.run()).toMatchObject({complete: 1, outletMass: 5, boundaryFlux: 2});
   fractions[12] = 1;
   expect(await pager.run()).toMatchObject({
-    complete: 0, converged: 0, iterationCount: 1, iterationLimitReached: 0, unresolvedCount: 2,
-    outletMass: 0, boundaryFlux: 0, pendingBoundaryFlux: 0
+    complete: 0,
+    converged: 0,
+    iterationCount: 1,
+    iterationLimitReached: 0,
+    unresolvedCount: 2,
+    outletMass: 0,
+    boundaryFlux: 0,
+    pendingBoundaryFlux: 0
   });
   expect(Array.from(pages.values)).toEqual([NaN, NaN]);
   expect(Array.from(pages.status)).toEqual([2, 2]);
@@ -327,7 +371,11 @@ it('awaits sink acknowledgement, refuses overlap and recovers from a failed writ
   let fail = true;
   const accepted: number[] = [];
   const pager = new TerrainPagedBranchingFlow({
-    id: 'branching-sink-retry', device, grid, tileSize: 1, maximumIterations: 1,
+    id: 'branching-sink-retry',
+    device,
+    grid,
+    tileSize: 1,
+    maximumIterations: 1,
     readTile: tile => ({fractions: new Float32Array(8), values: Float32Array.of(tile.column + 1)}),
     output: {
       async writeTile(tile) {
@@ -376,7 +424,10 @@ it('keeps the run pending until the final sink write acknowledges or rejects', a
     }
   });
   const run = pager.run();
-  const settlement = run.then(() => 'resolved', () => 'rejected');
+  const settlement = run.then(
+    () => 'resolved',
+    () => 'rejected'
+  );
   const failure = new Error('final write failed');
   try {
     expect(await Promise.race([finalWriteStarted.then(() => 'writing'), settlement])).toBe(
@@ -406,9 +457,20 @@ it('rejects a dropped GPU submission before writing stale page contents', async 
   const written: number[] = [];
   try {
     const pager = new TerrainPagedBranchingFlow({
-      id, device, grid: makeBranchingPageGrid(2, 1), tileSize: 1, maximumIterations: 1,
-      readTile: tile => ({fractions: new Float32Array(8), values: Float32Array.of(tile.column + 1)}),
-      output: {writeTile: (_tile, page) => { written.push(page.values[0]); }}
+      id,
+      device,
+      grid: makeBranchingPageGrid(2, 1),
+      tileSize: 1,
+      maximumIterations: 1,
+      readTile: tile => ({
+        fractions: new Float32Array(8),
+        values: Float32Array.of(tile.column + 1)
+      }),
+      output: {
+        writeTile: (_tile, page) => {
+          written.push(page.values[0]);
+        }
+      }
     });
     await expect(pager.run()).rejects.toThrow(
       `${id} GPU publication did not complete for page submission 2`

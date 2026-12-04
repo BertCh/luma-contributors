@@ -42,6 +42,7 @@ const recordsDirectory = path.resolve(lensDirectory, '../../../docs/lens-records
 const modelsDirectory = path.join(lensDirectory, 'generated');
 const pageDirectory = path.resolve(lensDirectory, '../components/meta/pages/lenses');
 const executionFile = path.join(pageDirectory, 'recorded-execution.json');
+const kernelExecutionFile = path.resolve(pageDirectory, '../kernels/recorded-execution.json');
 const featuredIds = [
   'gpu-spatial-analysis.kernel-density',
   'gpu-spatial-analysis.local-moran',
@@ -108,6 +109,7 @@ function runGenerators(
   files.set(path.join(lensDirectory, 'summary.json'), 'previous summary');
   files.set(path.join(pageDirectory, 'lenses-data.json'), 'previous page metadata');
   files.set(executionFile, 'previous recorded execution extracts');
+  files.set(kernelExecutionFile, 'previous terrain execution extract');
   options.setup?.(files);
   const before = new Map(files);
   const failures: string[] = [];
@@ -225,55 +227,63 @@ function runGenerators(
   return {files, read, before, failures, reads};
 }
 
-test.each(['models', 'page'] as const)(
-  '%s refreshes measured duration after recapture with the same scenario and node IDs',
-  entryPoint => {
-    const scenarioId = featuredIds[1];
-    const archive = path.join(recordsDirectory, `${scenarioId}.json`);
-    const baseline = runGenerators(true, {featuredOnly: true});
-    const before = fromRecordedLensFile(JSON.parse(baseline.read(archive)));
-    const graph = before.record.graphs.find(candidate => candidate.form === 'compiled')!;
-    const sidecar = before.record.metrics!.find(candidate => candidate.graph === graph.id)!;
-    const node = graph.nodes.find(
-      candidate => sidecar.nodes[candidate.id]?.gpuTimeMs !== undefined
-    )!;
-    const priorDuration = sidecar.nodes[node.id].gpuTimeMs!;
-    const newDuration = priorDuration + 0.123456789;
-    const executionId = '3d0fe5a2-a519-457c-ae55-a26fc9430abc';
-    const recaptured = {
-      ...before.record,
+test.each([
+  'models',
+  'page'
+] as const)('%s refreshes measured duration after recapture with the same scenario and node IDs', entryPoint => {
+  const scenarioId = featuredIds[1];
+  const archive = path.join(recordsDirectory, `${scenarioId}.json`);
+  const baseline = runGenerators(true, {featuredOnly: true});
+  const before = fromRecordedLensFile(JSON.parse(baseline.read(archive)));
+  const graph = before.record.graphs.find(candidate => candidate.form === 'compiled')!;
+  const sidecar = before.record.metrics!.find(candidate => candidate.graph === graph.id)!;
+  const node = graph.nodes.find(candidate => sidecar.nodes[candidate.id]?.gpuTimeMs !== undefined)!;
+  const priorDuration = sidecar.nodes[node.id].gpuTimeMs!;
+  const newDuration = priorDuration + 0.123456789;
+  const executionId = '3d0fe5a2-a519-457c-ae55-a26fc9430abc';
+  const recaptured = {
+    ...before.record,
+    executionId,
+    captures: before.record.captures && {...before.record.captures, executionId},
+    metrics: before.record.metrics!.map(measurement => ({
+      ...measurement,
       executionId,
-      captures: before.record.captures && {...before.record.captures, executionId},
-      metrics: before.record.metrics!.map(measurement => ({
-        ...measurement,
-        executionId,
-        nodes: measurement === sidecar
-          ? {...measurement.nodes, [node.id]: {...measurement.nodes[node.id], gpuTimeMs: newDuration}}
+      nodes:
+        measurement === sidecar
+          ? {
+              ...measurement.nodes,
+              [node.id]: {...measurement.nodes[node.id], gpuTimeMs: newDuration}
+            }
           : measurement.nodes
-      }))
-    };
-    const refreshed = runGenerators(true, {
-      featuredOnly: true,
-      entryPoint,
-      selected: [scenarioId],
-      setup(files) {
-        for (const [file, text] of baseline.files) files.set(file, text);
-        files.set(archive, JSON.stringify(toRecordedLensFile(recaptured, before)));
-      }
-    });
-    const executionsBefore = JSON.parse(baseline.read(executionFile)) as Record<string, RecordedExecution>;
-    const executionsAfter = JSON.parse(refreshed.read(executionFile)) as Record<string, RecordedExecution>;
-    const duration = (execution: RecordedExecution) =>
-      execution.graphs.find(candidate => candidate.id === graph.id)?.nodes.find(
-        candidate => candidate.id === node.id
-      )?.timing?.gpuTimeMs;
-    expect(duration(executionsBefore[scenarioId])).toBe(priorDuration);
-    expect(refreshed.reads.get(archive)).toBe(1);
-    expect(duration(executionsAfter[scenarioId])).toBe(newDuration);
-    for (const otherId of featuredIds.filter(id => id !== scenarioId))
-      expect(executionsAfter[otherId]).toEqual(executionsBefore[otherId]);
-  }
-);
+    }))
+  };
+  const refreshed = runGenerators(true, {
+    featuredOnly: true,
+    entryPoint,
+    selected: [scenarioId],
+    setup(files) {
+      for (const [file, text] of baseline.files) files.set(file, text);
+      files.set(archive, JSON.stringify(toRecordedLensFile(recaptured, before)));
+    }
+  });
+  const executionsBefore = JSON.parse(baseline.read(executionFile)) as Record<
+    string,
+    RecordedExecution
+  >;
+  const executionsAfter = JSON.parse(refreshed.read(executionFile)) as Record<
+    string,
+    RecordedExecution
+  >;
+  const duration = (execution: RecordedExecution) =>
+    execution.graphs
+      .find(candidate => candidate.id === graph.id)
+      ?.nodes.find(candidate => candidate.id === node.id)?.timing?.gpuTimeMs;
+  expect(duration(executionsBefore[scenarioId])).toBe(priorDuration);
+  expect(refreshed.reads.get(archive)).toBe(1);
+  expect(duration(executionsAfter[scenarioId])).toBe(newDuration);
+  for (const otherId of featuredIds.filter(id => id !== scenarioId))
+    expect(executionsAfter[otherId]).toEqual(executionsBefore[otherId]);
+});
 
 test('the entire building-blocks inventory matches the archived records and current source tree', () => {
   const sourceDirectory = path.resolve(lensDirectory, '../../../modules/analysis/src');
@@ -315,15 +325,19 @@ test('the building-blocks table displays confirmed merge-path coverage and its l
     '@tanstack/react-router': {Link: ({children}: {children: ReactNode}) => children},
     '../../../../catalog': {getEntry: () => undefined},
     '../../../../lens/format': {formatCount},
-    './toy-data': {RECORDED: {blocks: {
-      ...buildingBlocks.blocks,
-      recordCount: 3,
-      kernelsWithoutShaderText: 1,
-      uses: {
-        ...buildingBlocks.blocks.uses,
-        loadBalanced: {kernelCount: 2, recordCount: 1, unknownRecordCount: 1}
+    './toy-data': {
+      RECORDED: {
+        blocks: {
+          ...buildingBlocks.blocks,
+          recordCount: 3,
+          kernelsWithoutShaderText: 1,
+          uses: {
+            ...buildingBlocks.blocks.uses,
+            loadBalanced: {kernelCount: 2, recordCount: 1, unknownRecordCount: 1}
+          }
+        }
       }
-    }}}
+    }
   };
   const rendered: {BlocksTable?: () => ReactElement} = {};
   runInNewContext(code, {
@@ -334,14 +348,18 @@ test('the building-blocks table displays confirmed merge-path coverage and its l
     }
   });
   const html = renderToStaticMarkup(createElement(rendered.BlocksTable!));
-  const mergePathRow = html.replace(/<!-- -->/g, '').split('</tr>').find(row => row.includes('merge-path loop'));
+  const mergePathRow = html
+    .replace(/<!-- -->/g, '')
+    .split('</tr>')
+    .find(row => row.includes('merge-path loop'));
   expect(mergePathRow).toContain('1 of 3 confirmed, 1 unknown');
   expect(mergePathRow).toContain('At least 2');
 });
 
 test('R1 standalone page generation uses original compute bins for every committed record', () => {
   const output = runGenerators(true, {entryPoint: 'page'});
-  const page = JSON.parse(output.read(path.join(pageDirectory, 'lenses-data.json')));
+  const pageFile = path.join(pageDirectory, 'lenses-data.json');
+  const page = JSON.parse(output.read(pageFile));
   const counts = readdirSync(recordsDirectory)
     .filter(file => file.endsWith('.json'))
     .map(file => {
@@ -360,13 +378,26 @@ test('R1 standalone page generation uses original compute bins for every committ
         ).length
     )
   );
-  expect(
-    [...output.files.keys()].filter(
-      file =>
-        file !== path.join(pageDirectory, 'lenses-data.json') &&
-        output.files.get(file) !== output.before.get(file)
-    )
-  ).toEqual([]);
+  const changedFiles = [...new Set([...output.files.keys(), ...output.before.keys()])]
+    .filter(file => output.files.get(file) !== output.before.get(file))
+    .sort();
+  expect(changedFiles).toEqual([pageFile, executionFile, kernelExecutionFile].sort());
+
+  const lensExecutions = JSON.parse(output.read(executionFile)) as Record<
+    string,
+    RecordedExecution
+  >;
+  expect(Object.keys(lensExecutions).sort()).toEqual([...featuredIds].sort());
+
+  const terrainExecution = JSON.parse(output.read(kernelExecutionFile)) as RecordedExecution;
+  const terrainRecord = fromRecordedLensFile(
+    JSON.parse(output.read(path.join(recordsDirectory, 'gpu-terrain.terrain-rgb-decode.json')))
+  ).record;
+  const compiledGraph = terrainRecord.graphs.find(graph => graph.form === 'compiled')!;
+  const publishedGraph = terrainExecution.graphs.find(graph => graph.id === compiledGraph.id);
+  expect(publishedGraph?.nodes.map(node => node.id)).toEqual(
+    compiledGraph.nodes.map(node => node.id)
+  );
 });
 
 test.each([

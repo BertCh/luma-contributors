@@ -27,37 +27,37 @@ import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wg
 import {getRasterBufferBandNodes} from '../raster-band-utils';
 import type {
   GPURasterNeuralFieldDecodeProps,
-  GPURasterNeuralFieldFitProps
+  NeuralFieldFitSnapshot
 } from './gpu-raster-neural-field';
 import type {planRasterNeuralField} from './neural-field-parameters';
 import {
   getNeuralFieldCoordinatesWGSL,
   getNeuralFieldFourierWGSL,
+  getNeuralFieldNormalizeTimeWGSL,
   NEURAL_FIELD_ACCUMULATE_EXACT_LOSS_WGSL,
   NEURAL_FIELD_EXACT_LOSS_DIGITS,
   NEURAL_FIELD_MASKED_RESIDUAL_WGSL,
   NEURAL_FIELD_ROUND_EXACT_LOSS_WGSL,
   NEURAL_FIELD_SCALED_LOSS_TERMS_WGSL,
   NEURAL_FIELD_SPHERE_COORDINATE_DECLARATIONS,
-  NEURAL_FIELD_SUBNORMAL_LOSS_RANGE_WGSL
+  NEURAL_FIELD_SUBNORMAL_LOSS_RANGE_WGSL,
+  NEURAL_FIELD_TIME_DECLARATIONS
 } from './neural-field-wgsl';
 
 type NeuralFieldPlan = ReturnType<typeof planRasterNeuralField>;
 type FloatView = GraphDataView<'float32'>;
 type WordView = GraphDataView<'uint32'>;
-type FieldInputs = Pick<
-  GPURasterNeuralFieldFitProps,
-  'gridParameters' | 'denseControls' | 'frequencies'
->;
+type TimeView = GraphDataView<'uint32x2'>;
+type FieldInputs = Pick<NeuralFieldFitSnapshot, 'gridParameters' | 'denseControls' | 'frequencies'>;
 const OPERATION = 'GPURasterNeuralField';
 /** Each published GPUReduction level consumes 256 rows per workgroup. */
 const REDUCTION_WORKGROUP_ROWS = 256;
 
-function read(name: string, view: FloatView | WordView): WGSLKernelBinding {
+function read(name: string, view: FloatView | WordView | TimeView): WGSLKernelBinding {
   return {name, view, type: view.format === 'float32' ? 'f32' : 'u32', access: 'read'};
 }
 
-function write(name: string, view: FloatView | WordView): WGSLKernelBinding {
+function write(name: string, view: FloatView | WordView | TimeView): WGSLKernelBinding {
   return {name, view, type: view.format === 'float32' ? 'f32' : 'u32', access: 'read_write'};
 }
 
@@ -75,6 +75,30 @@ function createFieldNode<Parameters>(
   props: Omit<WGSLKernelProps<Parameters>, 'operation'>
 ) {
   return createWGSLKernelNode(graph, {...props, operation: OPERATION});
+}
+
+function getNormalizeTimeNode<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  times: TimeView,
+  normalization: TimeView,
+  normalizedTimes: FloatView,
+  coordinateInvalid: WordView,
+  fit: boolean
+) {
+  return createFieldNode(graph, {
+    id: `${id}-normalize-time`,
+    variant: fit ? 'normalize-acquisition-axis' : 'normalize-query-time',
+    invocationCount: times.length,
+    bindings: [
+      read('acquisitionTimes', times),
+      fit ? write('normalization', normalization) : read('normalization', normalization),
+      write('normalizedTimes', normalizedTimes),
+      writeInvalidCoordinate(coordinateInvalid)
+    ],
+    declarations: NEURAL_FIELD_TIME_DECLARATIONS,
+    body: getNeuralFieldNormalizeTimeWGSL(fit ? times.length : undefined)
+  });
 }
 
 function getFeatureNodes<Parameters>(
@@ -98,7 +122,11 @@ function getFeatureNodes<Parameters>(
         write('features', features)
       ],
       declarations: IS_FINITE_VALUE_WGSL + GET_NAN_WGSL,
-      body: getNeuralFieldFourierWGSL(plan.frequencyCount, GPU_FITTING_MAXIMUM_FOURIER_PHASE)
+      body: getNeuralFieldFourierWGSL(
+        plan.frequencyCount,
+        GPU_FITTING_MAXIMUM_FOURIER_PHASE,
+        plan.temporal
+      )
     })
   ];
 }
@@ -135,7 +163,8 @@ export function getRasterNeuralFieldDecodeNodes<Parameters>(
   cellCount: number
 ): readonly GPUCommandNode<Parameters>[] {
   const {grid, gridParameters, frequencies, output, weights, fitComplete} = props;
-  const {coordinateFrame, coordinateWidth} = plan;
+  const {coordinateFrame, coordinateWidth, temporal} = plan;
+  const sphere = coordinateFrame === 'unit-sphere';
   const coordinates = createTransientView(
     graph,
     `${id}-coordinates`,
@@ -153,9 +182,17 @@ export function getRasterNeuralFieldDecodeNodes<Parameters>(
   );
   const networkComplete = createTransientView(graph, `${id}-network-complete`, 'uint32', 1);
   const coordinateInvalid =
-    coordinateFrame === 'unit-sphere'
-      ? createTransientView(graph, `${id}-coordinate-invalid`, 'uint32', 1)
+    sphere || temporal
+      ? createTransientView(
+          graph,
+          `${id}-${sphere ? 'coordinate-invalid' : 'internal-time-invalid'}`,
+          'uint32',
+          1
+        )
       : undefined;
+  const normalizedTimes = temporal
+    ? createTransientView(graph, `${id}-internal-normalized-times`, 'float32', 1)
+    : undefined;
   const coordinateCertificate = coordinateInvalid
     ? '\n        && coordinateInvalid[coordinateInvalidOffset] == 0u'
     : '';
@@ -171,17 +208,36 @@ export function getRasterNeuralFieldDecodeNodes<Parameters>(
           })
         ]
       : []),
+    ...(normalizedTimes && coordinateInvalid
+      ? [
+          getNormalizeTimeNode(
+            graph,
+            id,
+            props.queryTime!,
+            props.timeNormalization!,
+            normalizedTimes,
+            coordinateInvalid,
+            false
+          )
+        ]
+      : []),
     createFieldNode(graph, {
       id: `${id}-coordinates`,
       variant: 'grid-cell-centers',
       invocationCount: cellCount,
       bindings: [
-        readCoordinateGrid(gridParameters, coordinateInvalid !== undefined),
+        readCoordinateGrid(gridParameters, sphere),
         write('coordinates', coordinates),
-        ...(coordinateInvalid ? [writeInvalidCoordinate(coordinateInvalid)] : [])
+        ...(sphere && coordinateInvalid ? [writeInvalidCoordinate(coordinateInvalid)] : []),
+        ...(normalizedTimes ? [read('normalizedTimes', normalizedTimes)] : [])
       ],
-      declarations: coordinateInvalid ? NEURAL_FIELD_SPHERE_COORDINATE_DECLARATIONS : undefined,
-      body: getNeuralFieldCoordinatesWGSL(grid.width, false, coordinateFrame)
+      declarations: sphere ? NEURAL_FIELD_SPHERE_COORDINATE_DECLARATIONS : undefined,
+      body: getNeuralFieldCoordinatesWGSL(
+        grid.width,
+        false,
+        coordinateFrame,
+        temporal ? {cellCount, coordinateWidth} : undefined
+      )
     }),
     ...getFeatureNodes(graph, id, cellCount, plan, coordinates, frequencies, features),
     ...makeNetwork(
@@ -228,12 +284,20 @@ export function getRasterNeuralFieldDecodeNodes<Parameters>(
 export function getRasterNeuralFieldFitNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  props: Readonly<GPURasterNeuralFieldFitProps>,
+  props: Readonly<NeuralFieldFitSnapshot>,
   plan: NeuralFieldPlan,
   cellCount: number
 ): readonly GPUCommandNode<Parameters>[] {
-  const {grid, gridParameters, initialWeights, frequencies, batchSize, maximumIterations, output} =
-    props;
+  const {
+    grid,
+    gridParameters,
+    initialWeights,
+    frequencies,
+    batchSize,
+    maximumIterations,
+    output,
+    frames
+  } = props;
   const {status, weights, lossHistory} = output;
   const {bandCount, coordinateFrame, coordinateWidth, layout} = plan;
   const nodes: GPUCommandNode<Parameters>[] = [];
@@ -243,9 +307,11 @@ export function getRasterNeuralFieldFitNodes<Parameters>(
     createTransientView(graph, `${id}-${name}`, 'uint32', count);
   const fieldNode = (props: Omit<WGSLKernelProps<Parameters>, 'operation'>) =>
     createFieldNode(graph, props);
-  const order = words('order', cellCount);
-  const selected = words('selected', cellCount);
-  const eligible = words('eligible', cellCount);
+  const frameCount = frames?.observationTimes.length ?? 1;
+  const observationCount = cellCount * frameCount;
+  const order = words('order', observationCount);
+  const selected = words('selected', observationCount);
+  const eligible = words('eligible', observationCount);
   const eligibleCount = words('eligible-count', 1);
   const firstMoment = floats('first-moment', layout.parameterCount);
   const secondMoment = floats('second-moment', layout.parameterCount);
@@ -254,6 +320,28 @@ export function getRasterNeuralFieldFitNodes<Parameters>(
   const lossTotal = floats('loss-total', 1);
   const lossInvalid = words('loss-invalid', 1);
   const exactLoss = words('exact-loss', NEURAL_FIELD_EXACT_LOSS_DIGITS);
+  const normalizedTimes = frames ? floats('internal-normalized-times', frameCount) : undefined;
+  const timeInvalid = frames ? words('internal-time-invalid', 1) : undefined;
+  if (frames && normalizedTimes && timeInvalid) {
+    nodes.push(
+      fieldNode({
+        id: `${id}-reset-time-invalid`,
+        variant: 'reset-time-certificate',
+        invocationCount: 1,
+        bindings: [write('timeInvalid', timeInvalid)],
+        body: 'timeInvalid[timeInvalidOffset] = 0u;'
+      }),
+      getNormalizeTimeNode(
+        graph,
+        id,
+        frames.observationTimes,
+        output.timeNormalization!,
+        normalizedTimes,
+        timeInvalid,
+        true
+      )
+    );
+  }
 
   const bands = props.bands.map((input, bandIndex) => {
     const {band, nodes: bandNodes} = getRasterBufferBandNodes(
@@ -269,11 +357,35 @@ export function getRasterNeuralFieldFitNodes<Parameters>(
     ...bands.flatMap(band => band.nodes),
     ...new GPUFittingMinibatchOrder({
       id: `${id}-minibatch-order`,
-      rowCount: cellCount,
+      rowCount: observationCount,
       parameters: props.minibatchParameters,
       output: {order}
     }).getCommandNodes(graph)
   );
+  if (frames) {
+    const {values, mask} = frames;
+    nodes.push(
+      fieldNode({
+        id: `${id}-select-observations`,
+        variant: 'joint-frame-band-validity',
+        invocationCount: observationCount,
+        bindings: [
+          read('order', order),
+          read('frameValues', values),
+          ...(mask ? [read('mask', mask)] : []),
+          write('selected', selected)
+        ],
+        declarations: IS_FINITE_VALUE_WGSL,
+        body: `let observationIndex = order[orderOffset + index];
+      var eligibleObservation = ${mask ? 'mask[maskOffset + observationIndex] != 0u' : 'true'};
+      let valueOffset = frameValuesOffset + observationIndex * ${bandCount}u;
+      for (var bandIndex = 0u; bandIndex < ${bandCount}u; bandIndex++) {
+        eligibleObservation = eligibleObservation && isFiniteValue(frameValues[valueOffset + bandIndex]);
+      }
+      selected[selectedOffset + index] = u32(eligibleObservation);`
+      })
+    );
+  }
   for (const [bandIndex, band] of bands.entries()) {
     nodes.push(
       fieldNode({
@@ -422,14 +534,41 @@ export function getRasterNeuralFieldFitNodes<Parameters>(
           write('coordinates', coordinates),
           write('batchCells', batchCells),
           // Adam reads invalidCount before consuming the loss or updating weights.
-          ...(sphere ? [writeInvalidCoordinate(status.invalidCount)] : [])
+          ...(sphere ? [writeInvalidCoordinate(status.invalidCount)] : []),
+          ...(normalizedTimes ? [read('normalizedTimes', normalizedTimes)] : [])
         ],
         declarations:
-          'override BATCH_SIZE: u32;' +
-          (sphere ? NEURAL_FIELD_SPHERE_COORDINATE_DECLARATIONS : ''),
+          'override BATCH_SIZE: u32;' + (sphere ? NEURAL_FIELD_SPHERE_COORDINATE_DECLARATIONS : ''),
         constants: {BATCH_SIZE: batchSize},
-        body: getNeuralFieldCoordinatesWGSL(grid.width, true, coordinateFrame)
+        body: getNeuralFieldCoordinatesWGSL(
+          grid.width,
+          true,
+          coordinateFrame,
+          normalizedTimes ? {cellCount, coordinateWidth} : undefined
+        )
       }),
+      ...(frames
+        ? [
+            fieldNode({
+              id: `${prefix}-gather-observations`,
+              variant: 'gather-all-frame-bands',
+              invocationCount: targets.length,
+              bindings: [
+                read('eligibleCount', eligibleCount),
+                read('batchCells', batchCells),
+                read('frameValues', frames.values),
+                write('targets', targets)
+              ],
+              body: `let batchRow = index / ${bandCount}u;
+        var value = 0.0;
+        if (batchRow < min(${batchSize}u, eligibleCount[eligibleCountOffset])) {
+          let observationIndex = batchCells[batchCellsOffset + batchRow];
+          value = frameValues[frameValuesOffset + observationIndex * ${bandCount}u + index % ${bandCount}u];
+        }
+        targets[targetsOffset + index] = value;`
+            })
+          ]
+        : []),
       ...bands.map((band, bandIndex) =>
         fieldNode({
           id: `${prefix}-gather-${bandIndex}`,
@@ -623,12 +762,13 @@ export function getRasterNeuralFieldFitNodes<Parameters>(
       invocationCount: slotCount * roundsPerBank,
       bindings: [
         read('eligibleCount', eligibleCount),
+        ...(timeInvalid ? [read('timeInvalid', timeInvalid)] : []),
         write('evenDispatch', dispatchBanks[0]),
         write('oddDispatch', dispatchBanks[1]),
         write('invalid', status.invalidCount)
       ],
       declarations: roundGroups,
-      body: `let nonempty = eligibleCount[eligibleCountOffset] != 0u;
+      body: `let nonempty = eligibleCount[eligibleCountOffset] != 0u${timeInvalid ? ' && timeInvalid[timeInvalidOffset] == 0u' : ''};
     var firstGroups = 0u;
     if (nonempty && index < ${slotCount}u) { firstGroups = ROUND_GROUPS[index]; }
     let commandWord = index * 3u;

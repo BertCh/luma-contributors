@@ -25,7 +25,10 @@ const TARGET_SCATTER_RANK_TOLERANCE = 1e-6;
 // Limit each linearized solve to a small angular step before updating correspondences and weights.
 const MAXIMUM_ROTATION_STEP = 0.25;
 
-export const GENERALIZED_ICP_COVARIANCE_WGSL = IS_FINITE_VALUE_WGSL + getDenseCholeskyWGSL(3) + /* wgsl */ `
+export const GENERALIZED_ICP_COVARIANCE_WGSL =
+  IS_FINITE_VALUE_WGSL +
+  getDenseCholeskyWGSL(3) +
+  /* wgsl */ `
 fn covarianceFromWords(diagonalX: f32, crossXY: f32, crossXZ: f32,
     diagonalY: f32, crossYZ: f32, diagonalZ: f32) -> mat3x3f {
   return mat3x3f(
@@ -258,7 +261,11 @@ for (var column = 0u; column < 3u; column++) {
 }
 
 export const GENERALIZED_ICP_SOLVE_WGSL =
-  GET_NAN_WGSL + IS_FINITE_VALUE_WGSL + getDenseCholeskyWGSL(6) + getSymmetricEigenWGSL(3, false) + /* wgsl */ `
+  GET_NAN_WGSL +
+  IS_FINITE_VALUE_WGSL +
+  getDenseCholeskyWGSL(6) +
+  getSymmetricEigenWGSL(3, false) +
+  /* wgsl */ `
 fn getGeneralizedICPVectorLength(value: vec3f) -> f32 {
   let scale = max(abs(value.x), max(abs(value.y), abs(value.z)));
   if (scale == 0.0) { return 0.0; }

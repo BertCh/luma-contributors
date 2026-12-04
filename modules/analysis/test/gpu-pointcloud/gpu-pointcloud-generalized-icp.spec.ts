@@ -40,7 +40,11 @@ function addRegistration(
   maximumIterations: number,
   options: RunOptions = {}
 ) {
-  const sourceCovariance = graphFixture.view('float32', Float32Array.from(values.sourceCovariance.flat()), 4);
+  const sourceCovariance = graphFixture.view(
+    'float32',
+    Float32Array.from(values.sourceCovariance.flat()),
+    4
+  );
   const targetCovarianceStorage = values.targetCovariance.length
     ? graphFixture.view('float32', Float32Array.from(values.targetCovariance.flat()), 8)
     : graphFixture.view('float32', new Float32Array(4));
@@ -58,25 +62,27 @@ function addRegistration(
   const history = graphFixture.view('float32x3', new Float32Array(maximumIterations * 3).fill(NaN));
   const inlierMask = graphFixture.view('uint32', new Uint32Array(values.source.length).fill(99));
   const status = graphFixture.view('uint32', new Uint32Array([99]));
-  graphFixture.graph.add(new GPUPointCloudICP({
-    metric: 'generalized',
-    source: graphFixture.view('float32x3', Float32Array.from(values.source.flat())).view,
-    target: graphFixture.view('float32x3', Float32Array.from(values.target.flat())).view,
-    sourceCovariance: sourceCovariance.view,
-    targetCovariance: targetCovariance.view,
-    maximumDistance: values.maximumDistance,
-    targetGrid: values.targetGrid,
-    maximumIterations,
-    translationTolerance: 1e-5,
-    rotationTolerance: 1e-5,
-    output: {
-      transform: transform.view,
-      history: history.view,
-      inlierMask: inlierMask.view,
-      status: status.view
-    },
-    ...options
-  }));
+  graphFixture.graph.add(
+    new GPUPointCloudICP({
+      metric: 'generalized',
+      source: graphFixture.view('float32x3', Float32Array.from(values.source.flat())).view,
+      target: graphFixture.view('float32x3', Float32Array.from(values.target.flat())).view,
+      sourceCovariance: sourceCovariance.view,
+      targetCovariance: targetCovariance.view,
+      maximumDistance: values.maximumDistance,
+      targetGrid: values.targetGrid,
+      maximumIterations,
+      translationTolerance: 1e-5,
+      rotationTolerance: 1e-5,
+      output: {
+        transform: transform.view,
+        history: history.view,
+        inlierMask: inlierMask.view,
+        status: status.view
+      },
+      ...options
+    })
+  );
   return {sourceCovariance, targetCovariance, transform, history, inlierMask, status};
 }
 
@@ -95,7 +101,11 @@ it('fits a known rotation and translation with covariance rotation, an index, an
   try {
     // Each block has one unique source position, so its positional angular terms vanish.
     // The merge must transfer the systems to a common centroid and recover target scatter.
-    const anchors = [[6, 0, 0], [0, 6, 0], [0, 0, 6]] as const;
+    const anchors = [
+      [6, 0, 0],
+      [0, 6, 0],
+      [0, 0, 6]
+    ] as const;
     const sourceCovariance: readonly Covariance[] = [
       [4, 0.8, -0.2, 1, 0.1, 2],
       [1, -0.3, 0.5, 3, 0.1, 2],
@@ -108,8 +118,13 @@ it('fits a known rotation and translation with covariance rotation, an index, an
       source: anchors.flatMap(anchor => Array.from({length: 256}, () => anchor)),
       // This last target lies exactly on the excluded upper X face and would win the
       // first anchor's initial correspondence if the search admitted it.
-      target: [...order.map(index => transformPoint(anchors[index], expected)), [5.75, 6 * Math.sin(0.35), 0]],
-      sourceCovariance: sourceCovariance.flatMap(covariance => Array.from({length: 256}, () => covariance)),
+      target: [
+        ...order.map(index => transformPoint(anchors[index], expected)),
+        [5.75, 6 * Math.sin(0.35), 0]
+      ],
+      sourceCovariance: sourceCovariance.flatMap(covariance =>
+        Array.from({length: 256}, () => covariance)
+      ),
       targetCovariance: [
         [0.4, 0.1, 0, 0.8, -0.1, 0.6],
         [1, -0.2, 0.1, 0.7, 0.1, 0.5],
@@ -119,24 +134,34 @@ it('fits a known rotation and translation with covariance rotation, an index, an
       maximumDistance: 2,
       targetGrid: {origin: [-8.25, -8, -8], cellSize: 2, dimensions: [7, 8, 8]}
     };
-    const parameters = graphFixture.view('float32', getGPUPointCloudICPParameterValues({
-      initialTransform: initial,
-      maximumDistance: values.maximumDistance
-    }));
+    const parameters = graphFixture.view(
+      'float32',
+      getGPUPointCloudICPParameterValues({
+        initialTransform: initial,
+        maximumDistance: values.maximumDistance
+      })
+    );
     const result = addRegistration(graphFixture, values, 8, {parameters: parameters.view});
     await graphFixture.run();
     const transform = await readFloats(result.transform.buffer);
     const history = await readFloats(result.history.buffer);
     const initialOracle = evaluateGeneralizedICP(values, initial);
-    expect(Math.abs(
-      evaluateGeneralizedICP({...values, targetGrid: undefined}, initial).rmse - initialOracle.rmse
-    )).toBeGreaterThan(1e-3);
-    expect(await readIntegers(result.status.buffer)).toEqual([GPU_POINT_CLOUD_ICP_STATUS_CONVERGED]);
+    expect(
+      Math.abs(
+        evaluateGeneralizedICP({...values, targetGrid: undefined}, initial).rmse -
+          initialOracle.rmse
+      )
+    ).toBeGreaterThan(1e-3);
+    expect(await readIntegers(result.status.buffer)).toEqual([
+      GPU_POINT_CLOUD_ICP_STATUS_CONVERGED
+    ]);
     expectNear(transform, expected, 3e-4);
     expect(history[0]).toBe(initialOracle.count);
     expectNear([history[1]], [initialOracle.rmse], 2e-5);
     expectNear(history.slice(-3), [values.source.length, 0, 0], 5e-5);
-    expect(await readIntegers(result.inlierMask.buffer)).toEqual(evaluateGeneralizedICP(values, expected).mask);
+    expect(await readIntegers(result.inlierMask.buffer)).toEqual(
+      evaluateGeneralizedICP(values, expected).mask
+    );
   } finally {
     graphFixture.destroy();
   }
@@ -151,12 +176,16 @@ it('descends along the covariance derivative when the position-only angular RHS 
     const result = addRegistration(graphFixture, values, 1);
     await graphFixture.run();
     const transform = await readFloats(result.transform.buffer);
-    expect(await readIntegers(result.status.buffer)).toEqual([GPU_POINT_CLOUD_ICP_STATUS_ITERATION_LIMIT]);
+    expect(await readIntegers(result.status.buffer)).toEqual([
+      GPU_POINT_CLOUD_ICP_STATUS_ITERATION_LIMIT
+    ]);
     // The two X rows each add (1/8)^2 to the Z normal diagonal. The four XY rows
     // each add (5/2)^2. The covariance-derived RHS about Z is -1/8.
     expectNear(transform, makePose(-4 / 801), 2e-6);
     const initial = evaluateGeneralizedICP(values, makePose());
-    expect(evaluateGeneralizedICP(values, transform).objective).toBeLessThan(initial.objective - 5e-4);
+    expect(evaluateGeneralizedICP(values, transform).objective).toBeLessThan(
+      initial.objective - 5e-4
+    );
   } finally {
     graphFixture.destroy();
   }
@@ -164,10 +193,22 @@ it('descends along the covariance derivative when the position-only angular RHS 
 
 it.each([
   {name: 'anisotropic', anisotropic: true, robust: undefined, horizontal: 2 / 35},
-  {name: 'Huber', anisotropic: false, robust: {method: 'huber', scale: 0.25} as const, horizontal: 0.25},
-  {name: 'Tukey', anisotropic: false, robust: {method: 'tukey', scale: 0.5} as const, horizontal: 0.125}
+  {
+    name: 'Huber',
+    anisotropic: false,
+    robust: {method: 'huber', scale: 0.25} as const,
+    horizontal: 0.25
+  },
+  {
+    name: 'Tukey',
+    anisotropic: false,
+    robust: {method: 'tukey', scale: 0.5} as const,
+    horizontal: 0.125
+  }
 ])('fits the $name translation with the CPU objective and published inlier mask', async ({
-  anisotropic, robust, horizontal
+  anisotropic,
+  robust,
+  horizontal
 }) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
@@ -179,7 +220,9 @@ it.each([
     const expected = makePose(0, [horizontal, 0, 0]);
     const actual = await readFloats(result.transform.buffer);
     expectNear(actual, expected, 3e-5);
-    expect(await readIntegers(result.status.buffer)).toEqual([GPU_POINT_CLOUD_ICP_STATUS_CONVERGED]);
+    expect(await readIntegers(result.status.buffer)).toEqual([
+      GPU_POINT_CLOUD_ICP_STATUS_CONVERGED
+    ]);
     const oracle = evaluateGeneralizedICP(values, expected, robust);
     expect(await readIntegers(result.inlierMask.buffer)).toEqual(oracle.mask);
     const history = await readFloats(result.history.buffer);
@@ -187,7 +230,9 @@ it.each([
     expect(history[0]).toBe(initial.count);
     expectNear([history[1]], [initial.rmse], 1e-6);
     expectNear(history.slice(-3), [oracle.count, oracle.rmse, 0], 2e-5);
-    expect(Math.abs(evaluateGeneralizedICP(values, actual, robust).objective - oracle.objective)).toBeLessThan(1e-7);
+    expect(
+      Math.abs(evaluateGeneralizedICP(values, actual, robust).objective - oracle.objective)
+    ).toBeLessThan(1e-7);
   } finally {
     graphFixture.destroy();
   }
@@ -207,7 +252,8 @@ it('keeps a Tukey inlier with Euclidean residual 1.125 and Mahalanobis norm 0.37
     await graphFixture.run();
     const regularWeight = (15 / 16) ** 2;
     const noisyPrecision = (7 / 16) ** 2 / 9;
-    const step = (4 * regularWeight * 0.125 + 2 * noisyPrecision * 1.125) /
+    const step =
+      (4 * regularWeight * 0.125 + 2 * noisyPrecision * 1.125) /
       (4 * regularWeight + 2 * noisyPrecision);
     const initial = evaluateGeneralizedICP(values, makePose(), robust);
     expect(initial.count).toBe(6);
@@ -236,9 +282,15 @@ it('bounds the angular update and publishes the last transform at the iteration 
     // At identity the infinitesimal least-squares step is sin(0.5) > 0.25 radians.
     const result = addRegistration(graphFixture, values, 1);
     await graphFixture.run();
-    expect(await readIntegers(result.status.buffer)).toEqual([GPU_POINT_CLOUD_ICP_STATUS_ITERATION_LIMIT]);
+    expect(await readIntegers(result.status.buffer)).toEqual([
+      GPU_POINT_CLOUD_ICP_STATUS_ITERATION_LIMIT
+    ]);
     expectNear(await readFloats(result.transform.buffer), expected, 2e-6);
-    expectNear(await readFloats(result.history.buffer), [6, evaluateGeneralizedICP(values, makePose()).rmse, 0], 2e-6);
+    expectNear(
+      await readFloats(result.history.buffer),
+      [6, evaluateGeneralizedICP(values, makePose()).rmse, 0],
+      2e-6
+    );
   } finally {
     graphFixture.destroy();
   }
@@ -272,7 +324,9 @@ it('bounds a covariance-amplified translation by the correspondence distance', a
     const expected = makePose(0, [-0.75, 0, 0]);
     const result = addRegistration(graphFixture, values, 1);
     await graphFixture.run();
-    expect(await readIntegers(result.status.buffer)).toEqual([GPU_POINT_CLOUD_ICP_STATUS_ITERATION_LIMIT]);
+    expect(await readIntegers(result.status.buffer)).toEqual([
+      GPU_POINT_CLOUD_ICP_STATUS_ITERATION_LIMIT
+    ]);
     expectNear(await readFloats(result.transform.buffer), expected, 2e-6);
     expectNear(
       await readFloats(result.history.buffer),
@@ -292,8 +346,18 @@ it('resolves a regularized plane and reports rank loss on collinear support', as
   requireTestDevice(device);
   const graphFixture = makeSpatialFixture(device);
   try {
-    const fullPlane = [[-5, 0, 0], [5, 0, 0], [0, -5, 0], [0, 5, 0]] as const;
-    const line = [[-4, -2, 0], [4, 2, 0], [-8, -4, 0], [8, 4, 0]] as const;
+    const fullPlane = [
+      [-5, 0, 0],
+      [5, 0, 0],
+      [0, -5, 0],
+      [0, 5, 0]
+    ] as const;
+    const line = [
+      [-4, -2, 0],
+      [4, 2, 0],
+      [-8, -4, 0],
+      [8, 4, 0]
+    ] as const;
     const covariance: Covariance = [3, 0, 0, 4, 0, 0.01];
     const makePlanarFixture = (points: typeof fullPlane | typeof line): RegistrationFixture => ({
       source: points,
@@ -311,14 +375,21 @@ it('resolves a regularized plane and reports rank loss on collinear support', as
       const degenerate = addRegistration(degenerateFixture, lineValues, 4);
       await graphFixture.run();
       await degenerateFixture.run();
-      expect(await readIntegers(plane.status.buffer)).toEqual([GPU_POINT_CLOUD_ICP_STATUS_CONVERGED]);
+      expect(await readIntegers(plane.status.buffer)).toEqual([
+        GPU_POINT_CLOUD_ICP_STATUS_CONVERGED
+      ]);
       expectNear(await readFloats(plane.transform.buffer), makePose(0, [0.125, 0, 0]), 1e-6);
-      expect(await readIntegers(degenerate.status.buffer)).toEqual([GPU_POINT_CLOUD_ICP_STATUS_DEGENERATE]);
+      expect(await readIntegers(degenerate.status.buffer)).toEqual([
+        GPU_POINT_CLOUD_ICP_STATUS_DEGENERATE
+      ]);
       expect(await readFloats(degenerate.transform.buffer)).toEqual(makePose());
       const oracle = evaluateGeneralizedICP(lineValues, makePose());
       expect(await readIntegers(degenerate.inlierMask.buffer)).toEqual(oracle.mask);
-      expectNear(await readFloats(degenerate.history.buffer),
-        Array.from({length: 4}, () => [4, oracle.rmse, 0]).flat(), 1e-6);
+      expectNear(
+        await readFloats(degenerate.history.buffer),
+        Array.from({length: 4}, () => [4, oracle.rmse, 0]).flat(),
+        1e-6
+      );
     } finally {
       degenerateFixture.destroy();
     }
@@ -343,7 +414,9 @@ it('reports unobservable rotation when all six source points match one target', 
     expect(evaluateGeneralizedICP(values, makePose(0.3)).objective).toBeCloseTo(150, 10);
     const result = addRegistration(graphFixture, values, 2);
     await graphFixture.run();
-    expect(await readIntegers(result.status.buffer)).toEqual([GPU_POINT_CLOUD_ICP_STATUS_DEGENERATE]);
+    expect(await readIntegers(result.status.buffer)).toEqual([
+      GPU_POINT_CLOUD_ICP_STATUS_DEGENERATE
+    ]);
     expect(await readFloats(result.transform.buffer)).toEqual(makePose());
     expectNear(await readFloats(result.history.buffer), [6, 5, 0, 6, 5, 0], 1e-6);
     expect(await readIntegers(result.inlierMask.buffer)).toEqual([1, 1, 1, 1, 1, 1]);
@@ -358,14 +431,18 @@ it('excludes pairs above the supported whitened-component range before Huber wei
   const graphFixture = makeSpatialFixture(device);
   try {
     const positionScale = 2 ** 38 / 5;
-    const source = AXIS_POINTS.map(([first, second, third]) =>
-      [first * positionScale, second * positionScale, third * positionScale] as const
+    const source = AXIS_POINTS.map(
+      ([first, second, third]) =>
+        [first * positionScale, second * positionScale, third * positionScale] as const
     );
     const variance = 2 ** -65;
     const covariances: Covariance[] = source.map(() => [variance, 0, 0, variance, 0, variance]);
     const values: RegistrationFixture = {
       source,
-      target: shiftPoints(source, source.map(() => 2 ** 34)),
+      target: shiftPoints(
+        source,
+        source.map(() => 2 ** 34)
+      ),
       sourceCovariance: covariances,
       targetCovariance: covariances,
       maximumDistance: 2 ** 35
@@ -378,7 +455,9 @@ it('excludes pairs above the supported whitened-component range before Huber wei
     expect(oracle.rmse / 2 ** 66).toBeCloseTo(1, 12);
     const result = addRegistration(graphFixture, values, 1, {robust});
     await graphFixture.run();
-    expect(await readIntegers(result.status.buffer)).toEqual([GPU_POINT_CLOUD_ICP_STATUS_INSUFFICIENT_MATCHES]);
+    expect(await readIntegers(result.status.buffer)).toEqual([
+      GPU_POINT_CLOUD_ICP_STATUS_INSUFFICIENT_MATCHES
+    ]);
     expect(await readFloats(result.transform.buffer)).toEqual(makePose());
     expect(await readFloats(result.history.buffer)).toEqual([0, 0, 0]);
     expect(await readIntegers(result.inlierMask.buffer)).toEqual([0, 0, 0, 0, 0, 0]);
@@ -387,21 +466,24 @@ it('excludes pairs above the supported whitened-component range before Huber wei
   }
 });
 
-it.each(['point-to-point', 'point-to-plane', 'trimmed'] as const)(
-  'retains the gridendpoint baseline words for %s ICP at a cancelling cutoff',
-  async mode => {
-    const device = await getWebGPUTestDevice();
-    requireTestDevice(device);
-    const graphFixture = makeSpatialFixture(device);
-    try {
-      const source = graphFixture.view('float32x3', Float32Array.of(-1, 0, 0));
-      const target = graphFixture.view('float32x3', Float32Array.of(0, 0, 0));
-      const normals = graphFixture.view('float32x3', Float32Array.of(1, 0, 0));
-      const transform = graphFixture.view('float32', new Float32Array(16).fill(NaN));
-      const history = graphFixture.view('float32x3', new Float32Array(3).fill(NaN));
-      const mask = graphFixture.view('uint32', Uint32Array.of(99));
-      const status = graphFixture.view('uint32', Uint32Array.of(99));
-      graphFixture.graph.add(new GPUPointCloudICP({
+it.each([
+  'point-to-point',
+  'point-to-plane',
+  'trimmed'
+] as const)('retains the gridendpoint baseline words for %s ICP at a cancelling cutoff', async mode => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const graphFixture = makeSpatialFixture(device);
+  try {
+    const source = graphFixture.view('float32x3', Float32Array.of(-1, 0, 0));
+    const target = graphFixture.view('float32x3', Float32Array.of(0, 0, 0));
+    const normals = graphFixture.view('float32x3', Float32Array.of(1, 0, 0));
+    const transform = graphFixture.view('float32', new Float32Array(16).fill(NaN));
+    const history = graphFixture.view('float32x3', new Float32Array(3).fill(NaN));
+    const mask = graphFixture.view('uint32', Uint32Array.of(99));
+    const status = graphFixture.view('uint32', Uint32Array.of(99));
+    graphFixture.graph.add(
+      new GPUPointCloudICP({
         source: source.view,
         target: target.view,
         targetGrid: {origin: [-(2 ** -26), 0, 0], cellSize: 2 ** -28, dimensions: [8, 1, 1]},
@@ -409,21 +491,28 @@ it.each(['point-to-point', 'point-to-plane', 'trimmed'] as const)(
         maximumIterations: 1,
         ...(mode === 'trimmed' ? {overlapRatio: 1} : {metric: mode}),
         ...(mode === 'point-to-plane' ? {targetNormals: normals.view} : {}),
-        output: {transform: transform.view, history: history.view, inlierMask: mask.view, status: status.view}
-      }));
-      await graphFixture.run();
-      // Cell 4 contains the sole match, at distance 1. The pre-gridendpoint query
-      // would end at cell 1 and publish zero history and zero mask instead.
-      expect(await readIntegers(history.buffer)).toEqual([0x3f800000, 0x3f800000, 0]);
-      expect(await readIntegers(mask.buffer)).toEqual([1]);
-      expect(await readIntegers(status.buffer)).toEqual([GPU_POINT_CLOUD_ICP_STATUS_INSUFFICIENT_MATCHES]);
-      const poseWords = new Uint32Array(Float32Array.from(makePose()).buffer);
-      expect(await readIntegers(transform.buffer)).toEqual(Array.from(poseWords));
-    } finally {
-      graphFixture.destroy();
-    }
+        output: {
+          transform: transform.view,
+          history: history.view,
+          inlierMask: mask.view,
+          status: status.view
+        }
+      })
+    );
+    await graphFixture.run();
+    // Cell 4 contains the sole match, at distance 1. The pre-gridendpoint query
+    // would end at cell 1 and publish zero history and zero mask instead.
+    expect(await readIntegers(history.buffer)).toEqual([0x3f800000, 0x3f800000, 0]);
+    expect(await readIntegers(mask.buffer)).toEqual([1]);
+    expect(await readIntegers(status.buffer)).toEqual([
+      GPU_POINT_CLOUD_ICP_STATUS_INSUFFICIENT_MATCHES
+    ]);
+    const poseWords = new Uint32Array(Float32Array.from(makePose()).buffer);
+    expect(await readIntegers(transform.buffer)).toEqual(Array.from(poseWords));
+  } finally {
+    graphFixture.destroy();
   }
-);
+});
 
 it('rejects invalid source or target covariance on replay and rewrites all outputs', async () => {
   const device = await getWebGPUTestDevice();
@@ -440,7 +529,9 @@ it('rejects invalid source or target covariance on replay and rewrites all outpu
     };
     const result = addRegistration(graphFixture, values, 4);
     await graphFixture.run();
-    expect(await readIntegers(result.status.buffer)).toEqual([GPU_POINT_CLOUD_ICP_STATUS_CONVERGED]);
+    expect(await readIntegers(result.status.buffer)).toEqual([
+      GPU_POINT_CLOUD_ICP_STATUS_CONVERGED
+    ]);
     const invalidCases = [
       // Positive diagonals and positive determinant, but two negative eigenvalues.
       {view: result.sourceCovariance, offset: 4, covariance: [1, 2, 2, 1, 2, 1]},
@@ -451,14 +542,18 @@ it('rejects invalid source or target covariance on replay and rewrites all outpu
       // Poison a nonzero row so the check must use both the word stride and the view offset.
       view.buffer.write(Float32Array.from(covariance), offset + 24);
       await graphFixture.run();
-      expect(await readIntegers(result.status.buffer)).toEqual([GPU_POINT_CLOUD_ICP_STATUS_INVALID_COVARIANCE]);
+      expect(await readIntegers(result.status.buffer)).toEqual([
+        GPU_POINT_CLOUD_ICP_STATUS_INVALID_COVARIANCE
+      ]);
       expect(await readFloats(result.transform.buffer)).toEqual(makePose());
       expect(await readFloats(result.history.buffer)).toEqual(new Array(12).fill(0));
       expect(await readIntegers(result.inlierMask.buffer)).toEqual(new Array(6).fill(0));
       view.buffer.write(Float32Array.from(ISOTROPIC_COVARIANCE), offset + 24);
     }
     await graphFixture.run();
-    expect(await readIntegers(result.status.buffer)).toEqual([GPU_POINT_CLOUD_ICP_STATUS_CONVERGED]);
+    expect(await readIntegers(result.status.buffer)).toEqual([
+      GPU_POINT_CLOUD_ICP_STATUS_CONVERGED
+    ]);
     expectNear(await readFloats(result.transform.buffer), makePose(0, [0.125, 0, 0]), 1e-6);
     expect(await readIntegers(result.inlierMask.buffer)).toEqual(new Array(6).fill(1));
   } finally {
@@ -478,13 +573,19 @@ it.each([
       ...makeTranslationFixture(false),
       ...(empty ? {target: [], targetCovariance: []} : {})
     };
-    const result = addRegistration(graphFixture, values, 2, {robust: {method: 'tukey', scale: 0.05}});
+    const result = addRegistration(graphFixture, values, 2, {
+      robust: {method: 'tukey', scale: 0.05}
+    });
     if (empty) {
       expect(result.targetCovariance.view.length).toBe(0);
-      expect(result.targetCovariance.view.byteOffset).toBe(result.targetCovariance.buffer.byteLength);
+      expect(result.targetCovariance.view.byteOffset).toBe(
+        result.targetCovariance.buffer.byteLength
+      );
     }
     await graphFixture.run();
-    expect(await readIntegers(result.status.buffer)).toEqual([GPU_POINT_CLOUD_ICP_STATUS_INSUFFICIENT_MATCHES]);
+    expect(await readIntegers(result.status.buffer)).toEqual([
+      GPU_POINT_CLOUD_ICP_STATUS_INSUFFICIENT_MATCHES
+    ]);
     expect(await readFloats(result.transform.buffer)).toEqual(makePose());
     expect(await readFloats(result.history.buffer)).toEqual(new Array(6).fill(0));
     expect(await readIntegers(result.inlierMask.buffer)).toEqual(new Array(6).fill(0));

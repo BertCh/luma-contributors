@@ -120,7 +120,7 @@ export function fillNearestCardinalOnCPU(
     (value, index) => mask[index] !== 0 && Number.isFinite(value) && value !== noDataValue
   );
   const distances = (first: number, second: number): number =>
-    Math.abs(first % width - second % width) +
+    Math.abs((first % width) - (second % width)) +
     Math.abs(Math.floor(first / width) - Math.floor(second / width));
   const donors = observed.map((valid, cell) =>
     valid

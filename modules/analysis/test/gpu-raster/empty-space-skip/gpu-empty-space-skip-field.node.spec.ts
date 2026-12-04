@@ -276,7 +276,7 @@ it('refuses distinct imported buffer wrappers with the same native handle', () =
     Object.defineProperty(occupancy, 'handle', {value: sharedNativeHandle});
     Object.defineProperty(distance, 'handle', {value: sharedNativeHandle});
     expect(() => new GPUEmptySpaceSkipField(props)).toThrow(
-      /^skip-test input\.band\.storage\.values and output\.chebyshevDistance must use one graph handle for the same writable physical buffer$/
+      /^skip-test outputs must not share buffers with inputs: output\.chebyshevDistance conflicts with input\.band\.storage\.values$/
     );
   } finally {
     occupancy.destroy();

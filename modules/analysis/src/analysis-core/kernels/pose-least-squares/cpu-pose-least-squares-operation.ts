@@ -59,21 +59,30 @@ export function linearizePoseObservation(
     residual: [first - observation[0], second - observation[1]],
     jacobian: [
       [
-        y * firstDepthDerivative, depth * inverseDepth - x * firstDepthDerivative,
-        -y * inverseDepth, inverseDepth, 0, firstDepthDerivative
+        y * firstDepthDerivative,
+        depth * inverseDepth - x * firstDepthDerivative,
+        -y * inverseDepth,
+        inverseDepth,
+        0,
+        firstDepthDerivative
       ],
       [
-        y * secondDepthDerivative - depth * inverseDepth, -x * secondDepthDerivative,
-        x * inverseDepth, 0, inverseDepth, secondDepthDerivative
+        y * secondDepthDerivative - depth * inverseDepth,
+        -x * secondDepthDerivative,
+        x * inverseDepth,
+        0,
+        inverseDepth,
+        secondDepthDerivative
       ]
     ]
   };
 }
 
 function getPoseLoss(radius: number, huberScale: number): number {
-  const loss = huberScale > 0 && radius > huberScale
-    ? huberScale * (radius - huberScale / 2)
-    : radius * radius / 2;
+  const loss =
+    huberScale > 0 && radius > huberScale
+      ? huberScale * (radius - huberScale / 2)
+      : (radius * radius) / 2;
   return loss <= POSE_MAXIMUM_OBSERVATION_LOSS ? loss : NaN;
 }
 
@@ -87,9 +96,8 @@ function factorPoseNormalMatrix(
   const factor = new Float64Array(size * size);
   for (let row = 0; row < size; row++) {
     for (let column = 0; column <= row; column++) {
-      let remainder = row === column
-        ? 1 + damping
-        : gram[row * size + column] * scales[row] * scales[column];
+      let remainder =
+        row === column ? 1 + damping : gram[row * size + column] * scales[row] * scales[column];
       for (let previous = 0; previous < column; previous++) {
         remainder -= factor[row * size + previous] * factor[column * size + previous];
       }
@@ -156,8 +164,10 @@ function getTrialObjectives(
     const crossX = 2 * (quaternionY * depth - quaternionZ * y);
     const crossY = 2 * (quaternionZ * x - quaternionX * depth);
     const crossZ = 2 * (quaternionX * y - quaternionY * x);
-    const movedX = x + quaternionScalar * crossX + quaternionY * crossZ - quaternionZ * crossY + step[3];
-    const movedY = y + quaternionScalar * crossY + quaternionZ * crossX - quaternionX * crossZ + step[4];
+    const movedX =
+      x + quaternionScalar * crossX + quaternionY * crossZ - quaternionZ * crossY + step[3];
+    const movedY =
+      y + quaternionScalar * crossY + quaternionZ * crossX - quaternionX * crossZ + step[4];
     const movedDepth =
       depth + quaternionScalar * crossZ + quaternionX * crossY - quaternionY * crossX + step[5];
     if (!(movedDepth > minimumDepth)) return {objective: NaN, change: NaN};
@@ -213,8 +223,11 @@ export function computePoseLeastSquaresOnCPU(
     !input.parameters.every(Number.isFinite) ||
     !(huberScale === 0 || huberScale >= FLOAT32_MINIMUM_NORMAL) ||
     minimumDepth < FLOAT32_MINIMUM_NORMAL ||
-    minimumDamping < 0 || maximumDamping < minimumDamping || maximumDamping > POSE_MAXIMUM_DAMPING
-  ) return output;
+    minimumDamping < 0 ||
+    maximumDamping < minimumDamping ||
+    maximumDamping > POSE_MAXIMUM_DAMPING
+  )
+    return output;
 
   const size = POSE_STEP_COMPONENT_COUNT;
   const currentLosses = new Float64Array(observationCount);
@@ -235,8 +248,11 @@ export function computePoseLeastSquaresOnCPU(
       if (input.mask[row] === 0) continue;
       const position = input.cameraPositions.subarray(3 * row, 3 * row + 3);
       const observation = input.observations.subarray(2 * row, 2 * row + 2);
-      if (!position.every(Number.isFinite) || !(position[2] > minimumDepth) ||
-        !observation.every(Number.isFinite)) {
+      if (
+        !position.every(Number.isFinite) ||
+        !(position[2] > minimumDepth) ||
+        !observation.every(Number.isFinite)
+      ) {
         failure = INVALID_INPUT;
         break;
       }
@@ -255,7 +271,8 @@ export function computePoseLeastSquaresOnCPU(
         for (let matrixRow = 0; matrixRow < size; matrixRow++) {
           right[matrixRow] -= weight * derivatives[matrixRow] * residual[component];
           for (let column = 0; column <= matrixRow; column++) {
-            gram[matrixRow * size + column] += weight * derivatives[matrixRow] * derivatives[column];
+            gram[matrixRow * size + column] +=
+              weight * derivatives[matrixRow] * derivatives[column];
           }
         }
       }
@@ -278,8 +295,9 @@ export function computePoseLeastSquaresOnCPU(
       flags[batch] = NUMERICAL_FAILURE;
       continue;
     }
-    const scales = Float64Array.from({length: size}, (_, row) =>
-      1 / Math.sqrt(gram[row * (size + 1)])
+    const scales = Float64Array.from(
+      {length: size},
+      (_, row) => 1 / Math.sqrt(gram[row * (size + 1)])
     );
     const undamped = scales.every(Number.isFinite) && factorPoseNormalMatrix(gram, scales, 0);
     if (!undamped) {
@@ -344,19 +362,28 @@ export class CPUPoseLeastSquaresOperation extends GPUCPUOperation {
       id,
       inputs,
       outputs: {
-        [output.step]: gpuGraph.vector('float32', {length: shape.batchCount * POSE_STEP_COMPONENT_COUNT}),
+        [output.step]: gpuGraph.vector('float32', {
+          length: shape.batchCount * POSE_STEP_COMPONENT_COUNT
+        }),
         [output.diagnostics]: gpuGraph.vector('float32x4', {length: shape.batchCount}),
         [output.flags]: gpuGraph.vector('uint32', {length: shape.batchCount})
       },
       execute: ({inputs: values}) => {
-        const result = computePoseLeastSquaresOnCPU({
-          cameraPositions: getCPUOperationFloat32Rows(id, values, 'cameraPositions', 'float32x3'),
-          observations: getCPUOperationFloat32Rows(id, values, 'observations', 'float32x2'),
-          mask: getCPUOperationUint32Rows(id, values, 'mask'),
-          damping: getCPUOperationFloat32Rows(id, values, 'damping'),
-          parameters: getCPUOperationFloat32Rows(id, values, 'parameters')
-        }, shape);
-        return {[output.step]: result.step, [output.diagnostics]: result.diagnostics, [output.flags]: result.flags};
+        const result = computePoseLeastSquaresOnCPU(
+          {
+            cameraPositions: getCPUOperationFloat32Rows(id, values, 'cameraPositions', 'float32x3'),
+            observations: getCPUOperationFloat32Rows(id, values, 'observations', 'float32x2'),
+            mask: getCPUOperationUint32Rows(id, values, 'mask'),
+            damping: getCPUOperationFloat32Rows(id, values, 'damping'),
+            parameters: getCPUOperationFloat32Rows(id, values, 'parameters')
+          },
+          shape
+        );
+        return {
+          [output.step]: result.step,
+          [output.diagnostics]: result.diagnostics,
+          [output.flags]: result.flags
+        };
       }
     });
   }

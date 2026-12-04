@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {WebMercatorViewport, type Viewport} from '@deck.gl/core';
 import type {Buffer, Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it, vi} from 'vitest';
 import type {DeckHost} from '../../../../examples/deck/spatial-analysis-showcase/src/engine/deck-host';
+import {
+  WebMercatorViewport,
+  type Viewport
+} from '../../../../examples/deck/spatial-analysis-showcase/src/engine/showcase-deck-test-adapter';
 import {getLivingAtlasFrame} from '../../../../examples/deck/spatial-analysis-showcase/src/scenes/living-atlas/living-atlas-data';
 import {
   createLivingAtlasGraph,
@@ -19,12 +22,20 @@ import {
 } from '../../../../examples/deck/spatial-analysis-showcase/src/scenes/living-atlas/living-atlas-readback';
 import scene from '../../../../examples/deck/spatial-analysis-showcase/src/scenes/living-atlas/living-atlas.scene';
 import type {LivingAtlasOptions} from '../../../../examples/deck/spatial-analysis-showcase/src/scenes/living-atlas/index';
-import type {SceneContext, SceneInstance} from '../../../../examples/deck/spatial-analysis-showcase/src/scenes/scene';
+import type {
+  SceneContext,
+  SceneInstance
+} from '../../../../examples/deck/spatial-analysis-showcase/src/scenes/scene';
 import {measureActiveScene} from '../../../../examples/deck/spatial-analysis-showcase/src/shell/story-engine';
 import {submitGraph} from '../../../../examples/deck/spatial-analysis-shared/graph-buffers';
 import {SpatialAnalysisResources} from '../../../../examples/deck/spatial-analysis-shared/resources';
 import {requireTestDevice} from '../../../analysis/src/testing/require-test-device';
-import {EDGE_VIEWPORT, getLivingAtlasBundleOracle, getLivingAtlasOracle, REPLAY_VIEWPORTS} from './living-atlas-oracle';
+import {
+  EDGE_VIEWPORT,
+  getLivingAtlasBundleOracle,
+  getLivingAtlasOracle,
+  REPLAY_VIEWPORTS
+} from './living-atlas-oracle';
 
 async function readWords(buffer: Buffer): Promise<Uint32Array> {
   const bytes = await buffer.readAsync();
@@ -39,7 +50,8 @@ async function readFields<Field extends string>(fields: Record<Field, Buffer>) {
   const names = Object.keys(fields) as Field[];
   const words = await Promise.all(names.map(name => readWords(fields[name])));
   return Object.fromEntries(names.map((name, index) => [name, words[index]])) as Record<
-    Field, Uint32Array
+    Field,
+    Uint32Array
   >;
 }
 
@@ -47,16 +59,35 @@ async function readAtlas(outputs: LivingAtlasOutputs, history: Buffer) {
   const {labels, buildings, flows} = outputs;
   const {status: labelStatus, ...labelFields} = labels;
   const {status: buildingStatus, ...buildingFields} = buildings;
-  const [labelWords, labelStatusWords, buildingWords, buildingStatusWords, flowWords, historyWords] =
-    await Promise.all([
-      readFields(labelFields), readFields(labelStatus), readFields(buildingFields),
-      readFields(buildingStatus), readFields(flows), readWords(history)
-    ]);
-  return {labelWords, labelStatusWords, buildingWords, buildingStatusWords, flowWords, historyWords};
+  const [
+    labelWords,
+    labelStatusWords,
+    buildingWords,
+    buildingStatusWords,
+    flowWords,
+    historyWords
+  ] = await Promise.all([
+    readFields(labelFields),
+    readFields(labelStatus),
+    readFields(buildingFields),
+    readFields(buildingStatus),
+    readFields(flows),
+    readWords(history)
+  ]);
+  return {
+    labelWords,
+    labelStatusWords,
+    buildingWords,
+    buildingStatusWords,
+    flowWords,
+    historyWords
+  };
 }
 
 async function readDisplayBytes(layout: ReturnType<typeof createLivingAtlasReadback>) {
-  const sources = await Promise.all(layout.sources.map(({buffer, size}) => buffer.readAsync(0, size)));
+  const sources = await Promise.all(
+    layout.sources.map(({buffer, size}) => buffer.readAsync(0, size))
+  );
   const bytes = new Uint8Array(layout.byteLength);
   let offset = 0;
   for (const source of sources) {
@@ -123,9 +154,13 @@ it('preserves separate operation results and caller history across a composed ca
       expect(Array.from(snapshot.labelWords.validity)).toEqual(
         expected.labels.draw.map(draw => Number(draw !== undefined))
       );
-      expect(Array.from(asFloats(snapshot.labelWords.opacity))).toEqual(expected.labels.history.map(row => row.opacity));
+      expect(Array.from(asFloats(snapshot.labelWords.opacity))).toEqual(
+        expected.labels.history.map(row => row.opacity)
+      );
       expect(snapshot.labelStatusWords.appearanceCount[0]).toBe(expected.labels.appearanceCount);
-      expect(snapshot.labelStatusWords.disappearanceCount[0]).toBe(expected.labels.disappearanceCount);
+      expect(snapshot.labelStatusWords.disappearanceCount[0]).toBe(
+        expected.labels.disappearanceCount
+      );
       expect(snapshot.labelStatusWords.unresolvedCount[0]).toBe(0);
       expect(snapshot.labelStatusWords.invalidCount[0]).toBe(0);
       expect(snapshot.labelStatusWords.candidateOverflow[0]).toBe(0);
@@ -153,11 +188,21 @@ it('preserves separate operation results and caller history across a composed ca
 
       const {buildings} = expected;
       const count = buildings.status.count;
-      expect(Array.from(snapshot.buildingWords.geometryOffsets.slice(0, count + 1))).toEqual(buildings.geometryOffsets);
-      expect(Array.from(snapshot.buildingWords.geometryTypes.slice(0, count))).toEqual(buildings.geometryTypes);
-      expect(Array.from(snapshot.buildingWords.sourceFeatureRows.slice(0, count))).toEqual(buildings.sourceFeatureRows);
-      expect(Array.from(snapshot.buildingWords.representativeRows)).toEqual(buildings.representativeRows);
-      expect(Array.from(asFloats(snapshot.buildingWords.positions).slice(0, buildings.positions.length))).toEqual(buildings.positions);
+      expect(Array.from(snapshot.buildingWords.geometryOffsets.slice(0, count + 1))).toEqual(
+        buildings.geometryOffsets
+      );
+      expect(Array.from(snapshot.buildingWords.geometryTypes.slice(0, count))).toEqual(
+        buildings.geometryTypes
+      );
+      expect(Array.from(snapshot.buildingWords.sourceFeatureRows.slice(0, count))).toEqual(
+        buildings.sourceFeatureRows
+      );
+      expect(Array.from(snapshot.buildingWords.representativeRows)).toEqual(
+        buildings.representativeRows
+      );
+      expect(
+        Array.from(asFloats(snapshot.buildingWords.positions).slice(0, buildings.positions.length))
+      ).toEqual(buildings.positions);
       for (const [field, value] of Object.entries(buildings.status)) {
         expect(snapshot.buildingStatusWords[field as keyof typeof buildings.status][0]).toBe(value);
       }
@@ -168,7 +213,9 @@ it('preserves separate operation results and caller history across a composed ca
       paths.forEach((value, word) => {
         expect(Number.isFinite(value)).toBe(true);
         // One iteration, allowing 0.01% of the work-box side for float32 GPU arithmetic.
-        expect(Math.abs(value - bundleReference.paths[word])).toBeLessThan(bundleReference.box[2] * 1e-4);
+        expect(Math.abs(value - bundleReference.paths[word])).toBeLessThan(
+          bundleReference.box[2] * 1e-4
+        );
       });
       if (lastSnapshot) expect(snapshot.flowWords).toEqual(lastSnapshot.flowWords);
       lastSnapshot = snapshot;
@@ -189,7 +236,11 @@ it('preserves separate operation results and caller history across a composed ca
       const pathTolerance = bundleReference.box[2] * 1e-7;
       for (const [row, id] of [203, 112, 305].entries()) {
         const route = rendered.flows.find(feature => feature.id === id);
-        expectGeographicPath(route?.path ?? [], bundleReference.paths.slice(row * 16, row * 16 + 16), pathTolerance);
+        expectGeographicPath(
+          route?.path ?? [],
+          bundleReference.paths.slice(row * 16, row * 16 + 16),
+          pathTolerance
+        );
       }
       const route112 = rendered.flows.find(feature => feature.id === 112)?.path ?? [];
       expectGeographicPath([route112[0], route112[7]], [-25, -2, 25, 6], 1e-10);
@@ -222,9 +273,18 @@ it('preserves separate operation results and caller history across a composed ca
     expect(Array.from(edge.labelWords.validity)).toEqual([1, 1, 1, 0]);
     const boxes = asFloats(edge.labelWords.boxes);
     expect(Array.from(boxes.slice(0, 12))).toEqual([
-      686, 228, 754, 252, // Market faces left from x = 760.
-      46, 228, 114, 252, // Quay faces right from x = 40.
-      732, 78, 800, 102 // Marina's right edge can touch x = 800.
+      686,
+      228,
+      754,
+      252, // Market faces left from x = 760.
+      46,
+      228,
+      114,
+      252, // Quay faces right from x = 40.
+      732,
+      78,
+      800,
+      102 // Marina's right edge can touch x = 800.
     ]);
     expect(edge.labelStatusWords.complete[0]).toBe(1);
   } finally {
@@ -240,14 +300,20 @@ function createSceneContext(device: Device, signal: AbortSignal) {
   const context: SceneContext<LivingAtlasOptions> = {
     device,
     options,
-    datasets: {get: id => { throw new Error(`Unexpected dataset ${id}`); }},
+    datasets: {
+      get: id => {
+        throw new Error(`Unexpected dataset ${id}`);
+      }
+    },
     signal,
     forceSynthetic: true,
     theme: () => 'light',
     ground: () => 'light',
     getViewport: () => REPLAY_VIEWPORTS[0],
     requestLayers: ignore,
-    setReadout: (id, value) => { readouts.set(id, value); },
+    setReadout: (id, value) => {
+      readouts.set(id, value);
+    },
     setLegendExtent: ignore,
     refreshLegends: ignore,
     setLegendData: ignore,
@@ -287,19 +353,27 @@ it('advances scene history during delayed display copies and isolates the timing
     const sceneBuffers = creation.mock.results.flatMap(result =>
       result.type === 'return' && result.value.id.startsWith('living-atlas-') ? [result.value] : []
     );
-    const liveBuffers = sceneBuffers.filter(buffer => !buffer.id.startsWith('living-atlas-timing-'));
+    const liveBuffers = sceneBuffers.filter(
+      buffer => !buffer.id.startsWith('living-atlas-timing-')
+    );
     const liveHistory = liveBuffers.find(buffer => buffer.id === 'living-atlas-history');
     expect(liveHistory).toBeDefined();
-    const appearanceCount = liveBuffers.find(buffer => buffer.id === 'living-atlas-labels-appearanceCount');
+    const appearanceCount = liveBuffers.find(
+      buffer => buffer.id === 'living-atlas-labels-appearanceCount'
+    );
     expect(appearanceCount).toBeDefined();
-    const timingCount = sceneBuffers.find(buffer => buffer.id === 'living-atlas-timing-labels-count');
+    const timingCount = sceneBuffers.find(
+      buffer => buffer.id === 'living-atlas-timing-labels-count'
+    );
     expect(timingCount).toBeDefined();
     const overview = REPLAY_VIEWPORTS[0];
     const detail = REPLAY_VIEWPORTS[1];
     const offHarbour = new WebMercatorViewport({width: 800, height: 480, longitude: -29, zoom: 13});
     let frameIndex = 0;
     function submit(viewport: Viewport): void {
-      const commandEncoder = context.device.createCommandEncoder({id: `living-atlas-entry-${frameIndex}`});
+      const commandEncoder = context.device.createCommandEncoder({
+        id: `living-atlas-entry-${frameIndex}`
+      });
       active.encode(commandEncoder, {
         viewport,
         timeSeconds: frameIndex / 60,
@@ -323,7 +397,9 @@ it('advances scene history during delayed display copies and isolates the timing
     expect(timingGraphs).toHaveLength(1);
     options.showStraightRoutes = true;
     active.setOption?.('showStraightRoutes', true, options);
-    expect(active.getLayers().find(layer => layer.id === 'living-atlas-straight-routes')?.props.visible).toBe(true);
+    expect(
+      active.getLayers().find(layer => layer.id === 'living-atlas-straight-routes')?.props.visible
+    ).toBe(true);
     expect(active.getCompiledGraphs()[0]).toBe(timingGraphs[0]);
     const timingHost: Pick<DeckHost, 'gpuDevice' | 'activeInstance'> = {
       gpuDevice: device,

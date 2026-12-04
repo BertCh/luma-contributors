@@ -255,7 +255,9 @@ it('records the frame with the fitted weights and emits three-coordinate kernels
       expect(source).toContain('longitude % 360.0');
       expect(source).toContain('coordinates[coordinateOffset + 2u] = sign(latitude);');
       expect(source).toContain('var<storage, read> grid: array<u32>;');
-      const validation = source.indexOf('any((longitudeWords & MAGNITUDE_MASK) > coefficientLimits)');
+      const validation = source.indexOf(
+        'any((longitudeWords & MAGNITUDE_MASK) > coefficientLimits)'
+      );
       const conversion = source.indexOf('let longitudeAffine = bitcast<vec3f>');
       expect(validation).toBeGreaterThan(-1);
       expect(conversion).toBeGreaterThan(validation);
@@ -270,18 +272,15 @@ it('records the frame with the fitted weights and emits three-coordinate kernels
 it('evaluates a degree-one harmonic with hand-derived values at the poles and seam', () => {
   const positions = sampleSphereReference(SPHERE_DECODE_GRID);
   const expected = [
-    0.75, 0.75, 0.75, 0.75, 0.75,
-    -0.5, -0.25, 0.5, 0.25, -0.5,
-    -0.75, -0.75, -0.75, -0.75, -0.75
+    0.75, 0.75, 0.75, 0.75, 0.75, -0.5, -0.25, 0.5, 0.25, -0.5, -0.75, -0.75, -0.75, -0.75, -0.75
   ];
   for (const [index, position] of positions.entries()) {
     expect(evaluateSphereHarmonic(position)).toBeCloseTo(expected[index], 14);
-    expect(Math.abs(evaluateSphereSiren(position, SPHERE_HARMONIC_WEIGHTS) - expected[index]))
-      .toBeLessThan(6e-4);
+    expect(
+      Math.abs(evaluateSphereSiren(position, SPHERE_HARMONIC_WEIGHTS) - expected[index])
+    ).toBeLessThan(6e-4);
   }
-  expect(evaluateSphereSiren(positions[0], SPHERE_HARMONIC_WEIGHTS)).toBe(
-    16 * Math.sin(3 / 64)
-  );
+  expect(evaluateSphereSiren(positions[0], SPHERE_HARMONIC_WEIGHTS)).toBe(16 * Math.sin(3 / 64));
   const step = fitSphereHarmonicStep(SPHERE_FIT_GRID, SPHERE_INITIAL_WEIGHTS);
   expect(Array.from(step.samples.slice(4, 8))).toEqual([
     -0.5,

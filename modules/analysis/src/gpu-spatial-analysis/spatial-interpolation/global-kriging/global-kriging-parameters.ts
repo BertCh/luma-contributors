@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateFiniteNumber, validateRequirement} from '../../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  validateFiniteNumber,
+  validateRequirement
+} from '../../../analysis-core/kernels/gpu-contributor-utils';
 import {getWGSLFloatLiteral} from '../../../analysis-core/kernels/wgsl-kernel-nodes';
 import {IS_FINITE_VALUE_WGSL} from '../../../analysis-core/kernels/wgsl-common';
 import {getPerFramePredictionCovarianceWGSL} from '../prediction-covariance';
 
-/** One model in the local kriging covariance layout, with the known mean in its second word. */
+/** One model in the local kriging covariance layout, with the second word reserved for known mode. */
 export const GPU_GLOBAL_KRIGING_PARAMETER_LENGTH = 8;
 
 // Even if WGSL flushes subnormal squares to zero, the resulting distance error is below a
@@ -49,18 +52,23 @@ export function getGPUGlobalKrigingParameterValues(
   return new Float32Array([1, mean, 0, 0, 0, nugget, sill, range]);
 }
 
-export const GLOBAL_KRIGING_PARAMETERS_WGSL = /* wgsl */ `
+function getGlobalKrigingParametersWGSL(ordinary: boolean): string {
+  return /* wgsl */ `
 ${IS_FINITE_VALUE_WGSL}
 fn hasKrigingParameters() -> bool {
   let nugget = params[paramsOffset + 5u];
   let sill = params[paramsOffset + 6u];
   let range = params[paramsOffset + 7u];
   let variance = sill + nugget;
-  return params[paramsOffset] == 1.0 && isFiniteValue(params[paramsOffset + 1u]) &&
+  return params[paramsOffset] == 1.0 && ${ordinary ? '' : 'isFiniteValue(params[paramsOffset + 1u]) &&'}
     params[paramsOffset + 4u] == 0.0 && nugget >= 0.0 && sill >= 0.0 &&
     isFiniteValue(variance) && variance >= ${getWGSLFloatLiteral(MINIMUM_VARIANCE)} &&
     isFiniteValue(range) && range >= ${getWGSLFloatLiteral(MINIMUM_RANGE)} &&
     range <= ${getWGSLFloatLiteral(MAXIMUM_RANGE)};
 }`;
+}
+
+export const GLOBAL_KRIGING_PARAMETERS_WGSL = getGlobalKrigingParametersWGSL(false);
+export const ORDINARY_GLOBAL_KRIGING_PARAMETERS_WGSL = getGlobalKrigingParametersWGSL(true);
 
 export const GLOBAL_KRIGING_COVARIANCE_WGSL = getPerFramePredictionCovarianceWGSL(1, 1);

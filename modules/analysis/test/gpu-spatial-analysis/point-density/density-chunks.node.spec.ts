@@ -35,8 +35,14 @@ it('the monolithic KDE reference distinguishes coincident, zero-weight and exclu
   // Row zero of a north-up grid sees weights 2 and 3 at its first center and 3/4 of
   // weight 4 in both first cells. The strict support edge contributes zero.
   expect(result.values).toEqual([
-    16 / (Math.PI * 10), 6 / (Math.PI * 10), 0, 0,
-    0, 2 / (Math.PI * 10), 0, 0
+    16 / (Math.PI * 10),
+    6 / (Math.PI * 10),
+    0,
+    0,
+    0,
+    2 / (Math.PI * 10),
+    0,
+    0
   ]);
 });
 
@@ -62,15 +68,24 @@ it('the exact planner uses per-chunk bindings and keeps Gaussian auto packed', (
     ).constraints.find(constraint => constraint.name === 'positions-0')
   ).toMatchObject({received: 264, satisfied: false});
   expect(
-    GPUKernelDensity.getExecutionPlan({...chunkedShape, method: 'auto'}, deviceLimits).constraints
-      .find(constraint => constraint.name === 'packed-auto')
+    GPUKernelDensity.getExecutionPlan(
+      {...chunkedShape, method: 'auto'},
+      deviceLimits
+    ).constraints.find(constraint => constraint.name === 'packed-auto')
   ).toMatchObject({satisfied: false});
-  const singleton = {pointCount: 4, gridSize: [1, 1], indexGridSize: [1, 1], method: 'auto'} as const;
+  const singleton = {
+    pointCount: 4,
+    gridSize: [1, 1],
+    indexGridSize: [1, 1],
+    method: 'auto'
+  } as const;
   const autoLimits = {maxBufferSize: 4096, maxStorageBufferBindingSize: 4096};
   expect(GPUKernelDensity.getExecutionPlan(singleton, autoLimits).feasible).toBe(true);
   expect(
-    GPUKernelDensity.getExecutionPlan({...singleton, positionChunkLengths: [4]}, autoLimits)
-      .constraints.find(constraint => constraint.name === 'packed-auto')
+    GPUKernelDensity.getExecutionPlan(
+      {...singleton, positionChunkLengths: [4]},
+      autoLimits
+    ).constraints.find(constraint => constraint.name === 'packed-auto')
   ).toMatchObject({received: 1, satisfied: false});
   expect(
     GPUKernelDensity.getExecutionPlan(
@@ -80,68 +95,77 @@ it('the exact planner uses per-chunk bindings and keeps Gaussian auto packed', (
   ).toMatchObject({satisfied: false});
 });
 
-it.each(['exact', 'binned'] as const)(
-  '%s KDE planning and construction agree on packed and singleton-vector inputs',
-  method => {
-    const device = createNullWebGPUDevice();
-    const graph = new GPUCommandGraph(device);
-    try {
-      const packedPositions = createTransientView(graph, 'packed-positions', 'float32x2', 4);
-      const packedWeights = createTransientView(graph, 'packed-weights', 'float32', 4);
-      const packedMask = createTransientView(graph, 'packed-mask', 'uint32', 4);
-      const positionVector = createVectorView('position-vector', 'float32x2', [packedPositions]);
-      const weightVector = createVectorView('weight-vector', 'float32', [packedWeights]);
-      const maskVector = createVectorView('mask-vector', 'uint32', [packedMask]);
-      const props = {
-        method,
-        positions: packedPositions,
-        parameters: createTransientView(graph, 'parameters', 'float32', 9),
-        grid: makeExtentGrid(1, 1, [0, 0, 1, 1]),
-        indexGridSize: [1, 1] as const,
-        indexBounds: [0, 0, 1, 1] as const,
-        output: {values: createTransientView(graph, 'output', 'float32', 1)}
-      };
-      const shape = {method, pointCount: 4, gridSize: [1, 1], indexGridSize: [1, 1]} as const;
+it.each([
+  'exact',
+  'binned'
+] as const)('%s KDE planning and construction agree on packed and singleton-vector inputs', method => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    const packedPositions = createTransientView(graph, 'packed-positions', 'float32x2', 4);
+    const packedWeights = createTransientView(graph, 'packed-weights', 'float32', 4);
+    const packedMask = createTransientView(graph, 'packed-mask', 'uint32', 4);
+    const positionVector = createVectorView('position-vector', 'float32x2', [packedPositions]);
+    const weightVector = createVectorView('weight-vector', 'float32', [packedWeights]);
+    const maskVector = createVectorView('mask-vector', 'uint32', [packedMask]);
+    const props = {
+      method,
+      positions: packedPositions,
+      parameters: createTransientView(graph, 'parameters', 'float32', 9),
+      grid: makeExtentGrid(1, 1, [0, 0, 1, 1]),
+      indexGridSize: [1, 1] as const,
+      indexBounds: [0, 0, 1, 1] as const,
+      output: {values: createTransientView(graph, 'output', 'float32', 1)}
+    };
+    const shape = {method, pointCount: 4, gridSize: [1, 1], indexGridSize: [1, 1]} as const;
 
-      const weightPlan = GPUKernelDensity.getExecutionPlan(
-        {...shape, weightChunkLengths: [4]}, device.limits
-      );
-      expect(weightPlan.feasible).toBe(false);
-      expect(weightPlan.constraints.find(constraint => constraint.name === 'weight-topology'))
-        .toMatchObject({received: 1, satisfied: false});
-      expect(() => new GPUKernelDensity({...props, weights: weightVector})).toThrow(
-        /^kernel-density weights must match the source topology/
-      );
+    const weightPlan = GPUKernelDensity.getExecutionPlan(
+      {...shape, weightChunkLengths: [4]},
+      device.limits
+    );
+    expect(weightPlan.feasible).toBe(false);
+    expect(
+      weightPlan.constraints.find(constraint => constraint.name === 'weight-topology')
+    ).toMatchObject({received: 1, satisfied: false});
+    expect(() => new GPUKernelDensity({...props, weights: weightVector})).toThrow(
+      /^kernel-density weights must match the source topology/
+    );
 
-      const maskPlan = GPUKernelDensity.getExecutionPlan(
-        {...shape, maskChunkLengths: [4]}, device.limits
-      );
-      expect(maskPlan.feasible).toBe(false);
-      expect(maskPlan.constraints.find(constraint => constraint.name === 'mask-topology'))
-        .toMatchObject({received: 1, satisfied: false});
-      expect(() => new GPUKernelDensity({...props, mask: maskVector})).toThrow(
-        /^kernel-density mask must match the source topology/
-      );
+    const maskPlan = GPUKernelDensity.getExecutionPlan(
+      {...shape, maskChunkLengths: [4]},
+      device.limits
+    );
+    expect(maskPlan.feasible).toBe(false);
+    expect(
+      maskPlan.constraints.find(constraint => constraint.name === 'mask-topology')
+    ).toMatchObject({received: 1, satisfied: false});
+    expect(() => new GPUKernelDensity({...props, mask: maskVector})).toThrow(
+      /^kernel-density mask must match the source topology/
+    );
 
-      expect(GPUKernelDensity.getExecutionPlan(shape, device.limits).feasible).toBe(true);
-      expect(() => new GPUKernelDensity({...props, weights: packedWeights, mask: packedMask}))
-        .not.toThrow();
-      expect(
-        GPUKernelDensity.getExecutionPlan(
-          {...shape, positionChunkLengths: [4], weightChunkLengths: [4], maskChunkLengths: [4]},
-          device.limits
-        ).feasible
-      ).toBe(true);
-      expect(
-        () => new GPUKernelDensity({
-          ...props, positions: positionVector, weights: weightVector, mask: maskVector
+    expect(GPUKernelDensity.getExecutionPlan(shape, device.limits).feasible).toBe(true);
+    expect(
+      () => new GPUKernelDensity({...props, weights: packedWeights, mask: packedMask})
+    ).not.toThrow();
+    expect(
+      GPUKernelDensity.getExecutionPlan(
+        {...shape, positionChunkLengths: [4], weightChunkLengths: [4], maskChunkLengths: [4]},
+        device.limits
+      ).feasible
+    ).toBe(true);
+    expect(
+      () =>
+        new GPUKernelDensity({
+          ...props,
+          positions: positionVector,
+          weights: weightVector,
+          mask: maskVector
         })
-      ).not.toThrow();
-    } finally {
-      device.destroy();
-    }
+    ).not.toThrow();
+  } finally {
+    device.destroy();
   }
-);
+});
 
 it('chunked exact validates the mask and command budget, then checks binding prefixes before allocation', () => {
   const device = createNullWebGPUDevice();
@@ -151,7 +175,9 @@ it('chunked exact validates the mask and command budget, then checks binding pre
   );
   const prefixedBuffer = createTransientView(graph, 'prefix-source', 'float32x2', 33).buffer;
   const prefixedChunk = graph.createDataView(prefixedBuffer, {
-    format: 'float32x2', length: 31, byteOffset: 12
+    format: 'float32x2',
+    length: 31,
+    byteOffset: 12
   });
   const props = {
     positions: createVectorView('positions', 'float32x2', chunks),
@@ -167,9 +193,12 @@ it('chunked exact validates the mask and command budget, then checks binding pre
       () => new GPUKernelDensity({...props, method: 'auto', positions: chunks[0]})
     ).not.toThrow();
     expect(
-      () => new GPUKernelDensity({
-        ...props, method: 'auto', positions: createVectorView('singleton', 'float32x2', [chunks[0]])
-      })
+      () =>
+        new GPUKernelDensity({
+          ...props,
+          method: 'auto',
+          positions: createVectorView('singleton', 'float32x2', [chunks[0]])
+        })
     ).toThrow(/^kernel-density positions must be one packed view/);
     expect(() => new GPUKernelDensity({...props, mask})).toThrow(
       /^kernel-density mask must match the source topology/
@@ -209,8 +238,9 @@ it('chunked exact validates the mask and command budget, then checks binding pre
         expect(build.every(node => node.dependsOn?.includes(previous))).toBe(true);
         previous = gather.id;
       }
-      expect(allocate.mock.calls.filter(([options]) => options.id.endsWith('-chunk-totals')))
-        .toHaveLength(1);
+      expect(
+        allocate.mock.calls.filter(([options]) => options.id.endsWith('-chunk-totals'))
+      ).toHaveLength(1);
       expect(allocate.mock.calls.every(([options]) => options.byteLength <= 256)).toBe(true);
       expect(nodes.length).toBeLessThanOrEqual(density.estimatedCommandNodeCount!);
       const gatherShaders = getGPUCommandNodeKernelSources(gathers);
@@ -235,29 +265,57 @@ it('ordinary resident atomic density budgets shared chunk boundaries once', () =
   const boundsBuffer = createInputBuffer(device, Float32Array.of(0, 0, 1, 1));
   try {
     const gridSize = [1, 1] as const;
-    const plan = GPUPointDensity.getExecutionPlan({
-      pointCount: rowCount, gridSize, boundsView: true, weighted: true,
-      statistic: 'sum', sumAccumulation: 'atomic',
-      positionChunkLengths: layout, weightChunkLengths: layout
-    }, device.limits);
+    const plan = GPUPointDensity.getExecutionPlan(
+      {
+        pointCount: rowCount,
+        gridSize,
+        boundsView: true,
+        weighted: true,
+        statistic: 'sum',
+        sumAccumulation: 'atomic',
+        positionChunkLengths: layout,
+        weightChunkLengths: layout
+      },
+      device.limits
+    );
     expect(plan.feasible).toBe(true);
-    expect(plan.constraints.find(constraint => constraint.name === 'command-budget'))
-      .toMatchObject({received: 31963, satisfied: true});
-    const uneven = GPUPointDensity.getExecutionPlan({
-      pointCount: 6, gridSize, boundsView: true, weighted: true,
-      statistic: 'sum', sumAccumulation: 'atomic',
-      positionChunkLengths: [2, 0, 4], weightChunkLengths: [3, 3]
-    }, device.limits);
+    expect(plan.constraints.find(constraint => constraint.name === 'command-budget')).toMatchObject(
+      {received: 31963, satisfied: true}
+    );
+    const uneven = GPUPointDensity.getExecutionPlan(
+      {
+        pointCount: 6,
+        gridSize,
+        boundsView: true,
+        weighted: true,
+        statistic: 'sum',
+        sumAccumulation: 'atomic',
+        positionChunkLengths: [2, 0, 4],
+        weightChunkLengths: [3, 3]
+      },
+      device.limits
+    );
     // The position and weight endpoints at 2, 3, and 6 define three spans.
-    expect(uneven.constraints.find(constraint => constraint.name === 'command-budget'))
-      .toMatchObject({received: 556, satisfied: true});
+    expect(
+      uneven.constraints.find(constraint => constraint.name === 'command-budget')
+    ).toMatchObject({received: 556, satisfied: true});
     const position = createTransientView(graph, 'position', 'float32x2', 1);
     const weight = createTransientView(graph, 'weight', 'float32', 1);
     const density = new GPUPointDensity({
-      gridSize, statistic: 'sum', sumAccumulation: 'atomic',
+      gridSize,
+      statistic: 'sum',
+      sumAccumulation: 'atomic',
       bounds: importGraphBuffer(graph, 'bounds', boundsBuffer, 'float32x4'),
-      positions: createVectorView('positions', 'float32x2', layout.map(() => position)),
-      weights: createVectorView('weights', 'float32', layout.map(() => weight)),
+      positions: createVectorView(
+        'positions',
+        'float32x2',
+        layout.map(() => position)
+      ),
+      weights: createVectorView(
+        'weights',
+        'float32',
+        layout.map(() => weight)
+      ),
       output: {values: createTransientView(graph, 'value', 'float32', 1)}
     });
     expect(density.estimatedCommandNodeCount).toBe(31963);
@@ -274,23 +332,32 @@ it('compiled exact indexes and radix scratch reuse physical buffers across chunk
   const parameterBuffer = createInputBuffer(device, new Float32Array(9));
   const outputBuffer = createOutputBuffer(device, 4);
   const pipelines = vi.spyOn(device, 'createComputePipeline').mockImplementation(
-    props => Object.assign(Object.create(ComputePipeline.prototype), {
-      id: props.id, hash: '', destroy: () => {}
-    }) as ComputePipeline
+    props =>
+      Object.assign(Object.create(ComputePipeline.prototype), {
+        id: props.id,
+        hash: '',
+        destroy: () => {}
+      }) as ComputePipeline
   );
   try {
     const [single, multiple] = [1, 4].map(chunkCount => {
       const graph = new GPUCommandGraph(device);
       const positions = importGraphBuffer(graph, 'positions', positionBuffer, 'float32x2');
-      graph.add(new GPUKernelDensity({
-        positions: createVectorView('position-chunks', 'float32x2', Array(chunkCount).fill(positions)),
-        parameters: importGraphBuffer(graph, 'parameters', parameterBuffer, 'float32'),
-        grid: makeExtentGrid(2, 2, [0, 0, 2, 2]),
-        indexGridSize: [64, 64],
-        indexBounds: [0, 0, 2, 2],
-        edgeCorrection: 'none',
-        output: {values: importGraphBuffer(graph, 'output', outputBuffer, 'float32')}
-      }));
+      graph.add(
+        new GPUKernelDensity({
+          positions: createVectorView(
+            'position-chunks',
+            'float32x2',
+            Array(chunkCount).fill(positions)
+          ),
+          parameters: importGraphBuffer(graph, 'parameters', parameterBuffer, 'float32'),
+          grid: makeExtentGrid(2, 2, [0, 0, 2, 2]),
+          indexGridSize: [64, 64],
+          indexBounds: [0, 0, 2, 2],
+          edgeCorrection: 'none',
+          output: {values: importGraphBuffer(graph, 'output', outputBuffer, 'float32')}
+        })
+      );
       const compiled = graph.compile();
       try {
         return compiled.stats;
@@ -301,9 +368,12 @@ it('compiled exact indexes and radix scratch reuse physical buffers across chunk
     // Source and output buffers are imported. The only additional long-lived transient
     // allocations are the three corrected-weight columns. Index and sort handles multiply
     // logically, but their physical allocation count must stay within that allowance.
-    expect(multiple.logicalTransientBufferCount - single.logicalTransientBufferCount).toBeGreaterThan(3);
-    expect(multiple.physicalTransientBufferCount - single.physicalTransientBufferCount)
-      .toBeLessThanOrEqual(3);
+    expect(
+      multiple.logicalTransientBufferCount - single.logicalTransientBufferCount
+    ).toBeGreaterThan(3);
+    expect(
+      multiple.physicalTransientBufferCount - single.physicalTransientBufferCount
+    ).toBeLessThanOrEqual(3);
     expect(multiple.reusedTransientBytes).toBeGreaterThan(single.reusedTransientBytes);
   } finally {
     pipelines.mockRestore();
@@ -316,12 +386,20 @@ it('compiled exact indexes and radix scratch reuse physical buffers across chunk
 
 it('the exact planner treats overflowing squared support as an invalid frame', () => {
   const deviceLimits = {maxBufferSize: 4096, maxStorageBufferBindingSize: 4096};
-  const shape = {pointCount: 1, gridSize: [1, 1], indexGridSize: [1, 1], kernel: 'epanechnikov'} as const;
-  expect(GPUKernelDensity.getExecutionPlan({...shape, bandwidth: 2 ** 62}, deviceLimits).feasible)
-    .toBe(true);
+  const shape = {
+    pointCount: 1,
+    gridSize: [1, 1],
+    indexGridSize: [1, 1],
+    kernel: 'epanechnikov'
+  } as const;
   expect(
-    GPUKernelDensity.getExecutionPlan({...shape, bandwidth: 2 ** 65}, deviceLimits)
-      .constraints.find(constraint => constraint.name === 'frame-validity')
+    GPUKernelDensity.getExecutionPlan({...shape, bandwidth: 2 ** 62}, deviceLimits).feasible
+  ).toBe(true);
+  expect(
+    GPUKernelDensity.getExecutionPlan(
+      {...shape, bandwidth: 2 ** 65},
+      deviceLimits
+    ).constraints.find(constraint => constraint.name === 'frame-validity')
   ).toMatchObject({satisfied: false});
 });
 
@@ -337,7 +415,11 @@ it('only wide literal grids replace the published aggregation nodes at graph dec
       sumAccumulation: 'atomic',
       output: {values: createTransientView(graph, 'output', 'float32', 8)}
     } as const;
-    const ordinary = new GPUPointDensity({...props, id: 'ordinary', bounds: RECTANGULAR_ORDINARY_BOUNDS});
+    const ordinary = new GPUPointDensity({
+      ...props,
+      id: 'ordinary',
+      bounds: RECTANGULAR_ORDINARY_BOUNDS
+    });
     const wide = new GPUPointDensity({...props, id: 'wide', bounds: RECTANGULAR_WIDE_BOUNDS});
     const ordinaryIds = ordinary.getCommandNodes(graph).map(node => node.id);
     const wideNodes = wide.getCommandNodes(graph);

@@ -60,7 +60,11 @@ function sinePosition(row: number, channel: number) {
   return channel % 2 ? Math.cos(phase) : Math.sin(phase);
 }
 
-function readHistory(column: number, history: readonly FixtureMemory[]) {
+function readHistory(
+  column: number,
+  history: readonly FixtureMemory[],
+  recentSpatialEmbeddings: readonly number[]
+) {
   const terms: {value: number; score: number}[] = [];
   const add = (value: number, position: number, keyColumn: number) => {
     // Only the first complex pair is populated. RoPE converts the dot product of the
@@ -78,12 +82,14 @@ function readHistory(column: number, history: readonly FixtureMemory[]) {
   };
   addSpatial(history[0], -0.5);
   for (let age = 1; age <= Math.min(6, history.length - 1); age++)
-    addSpatial(history[history.length - age], [0.75, -0.25][age - 1] ?? 0);
-  const pointers = [history[0], ...history.slice(1).slice(-15)];
-  for (const {pointer} of pointers) {
+    addSpatial(history[history.length - age], recentSpatialEmbeddings[age - 1]);
+  const addPointer = ({pointer}: FixtureMemory) => {
     add(pointer[0], 0, 0);
     add(pointer[4], 0, 0);
-  }
+  };
+  addPointer(history[0]);
+  for (let age = 1; age <= Math.min(15, history.length - 1); age++)
+    addPointer(history[history.length - age]);
   const largest = Math.max(...terms.map(term => term.score));
   const weights = terms.map(term => Math.exp(term.score - largest));
   return (
@@ -96,7 +102,10 @@ export function computeFixtureFrame(
   red: Float32Array,
   history: readonly FixtureMemory[],
   prompt?: {labels: readonly number[]} | {mask: Uint32Array} | {box: true},
-  backgroundScore = 1
+  backgroundScore = 1,
+  recentSpatialEmbeddings: readonly [number, number, number, number, number, number] = [
+    0.75, -0.25, 0, 0, 0, 0
+  ]
 ) {
   const mask = prompt && 'mask' in prompt ? prompt.mask : undefined;
   const labels = prompt && 'labels' in prompt ? prompt.labels : [];
@@ -110,7 +119,7 @@ export function computeFixtureFrame(
     if (mask) return features;
     if (history.length === 0)
       return features.map((value, channel) => value + ([0.125, -0.125][channel] ?? 0));
-    const response = readHistory(pixel % 2, history);
+    const response = readHistory(pixel % 2, history, recentSpatialEmbeddings);
     return normalize(
       features.map(
         (value, channel) =>

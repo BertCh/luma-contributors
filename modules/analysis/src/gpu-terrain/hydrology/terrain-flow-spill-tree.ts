@@ -58,7 +58,6 @@ export function createTerrainFlowSpillTreeNodes<Parameters>(
   props: {
     id: string;
     operation: string;
-    contributorId: string;
     cellCount: number;
     mstFirst: GraphDataView<'uint32'>;
     mstSecond: GraphDataView<'uint32'>;
@@ -80,14 +79,7 @@ export function createTerrainFlowSpillTreeNodes<Parameters>(
   const nodeCount = cellCount + 1;
   const halfEdgeCount = 2 * cellCount;
   const create = (name: string, length: number) =>
-    createContributorTransientView(
-      graph,
-      props.operation,
-      props.contributorId,
-      `${props.id}-spill-tree-${name}`,
-      'uint32',
-      length
-    );
+    createContributorTransientView(graph, `${props.id}-spill-tree-${name}`, 'uint32', length);
   const listNext = create('list-next', halfEdgeCount);
   const successor = create('successor', halfEdgeCount);
   const distance = create('distance', halfEdgeCount);
@@ -177,7 +169,6 @@ export function createTerrainFlowSpillTreeNodes<Parameters>(
   const rankState = createSpillLoopState<Parameters>(graph, {
     id: `${props.id}-spill-tree-rank`,
     operation: props.operation,
-    contributorId: props.contributorId,
     shapes: [[halfEdgeCount, SPILL_WORKGROUP_SIZE]]
   });
   const rankReset = createSpillResetNode<Parameters>(graph, {
@@ -253,7 +244,6 @@ export function createTerrainFlowSpillTreeNodes<Parameters>(
   const pathState = createSpillLoopState<Parameters>(graph, {
     id: `${props.id}-spill-tree-path`,
     operation: props.operation,
-    contributorId: props.contributorId,
     shapes: [[nodeCount, SPILL_WORKGROUP_SIZE]]
   });
   const pathReset = createSpillResetNode<Parameters>(graph, {

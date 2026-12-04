@@ -34,18 +34,21 @@ export function createCorrectionStorage(
           let binding = buffers.get(name);
           if (!binding) {
             const sharedOffset = sharedInputs?.[name];
-            const buffer =
-              sharedOffset === undefined
-                ? device.createBuffer({
-                    id: name,
-                    byteLength: 4 * (length + 2),
-                    usage: usageFor(name)
-                  })
-                : (sharedBuffer ??= device.createBuffer({
-                    id: 'shared-correction-inputs',
-                    byteLength: 128,
-                    usage: DEFAULT_USAGE
-                  }));
+            let buffer: Buffer;
+            if (sharedOffset === undefined) {
+              buffer = device.createBuffer({
+                id: name,
+                byteLength: 4 * (length + 2),
+                usage: usageFor(name)
+              });
+            } else {
+              sharedBuffer ??= device.createBuffer({
+                id: 'shared-correction-inputs',
+                byteLength: 128,
+                usage: DEFAULT_USAGE
+              });
+              buffer = sharedBuffer;
+            }
             binding = {buffer, length, byteOffset: sharedOffset ?? BYTE_OFFSET};
             buffers.set(name, binding);
           }

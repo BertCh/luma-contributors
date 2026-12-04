@@ -11,6 +11,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   GPU_CORE_MAX_STORAGE_BUFFER_BINDING_SIZE,
   validateCapacity,
@@ -20,14 +21,14 @@ import {
 import {
   getCoreDefaultBuffer,
   getGPUNetworkTopologyViews,
-  validateGPUNetworkTopology,
-  type GPUNetworkTopology
+  validateGPUNetworkTopology
 } from '../../analysis-core/contracts/network-topology';
 import {
   GPU_NETWORK_REACHABILITY_MAXIMUM_ITERATIONS,
   GPU_NETWORK_REACHABILITY_MAXIMUM_LOCAL_ITERATIONS,
   GPU_NETWORK_REACHABILITY_MAXIMUM_TIE_ITERATIONS,
-  GPUNetworkReachability
+  GPUNetworkReachability,
+  type GPUNetworkReachabilityProps
 } from '../network-reachability/gpu-network-reachability';
 import {
   createFrontierState,
@@ -70,9 +71,10 @@ export type GPUNetworkServiceAreasProps = {
   id?: string;
   /**
    * Directed network. `neighbors` indices `>= nodeCount` are ignored; negative or NaN `weights` are
-   * impassable. `offsets` must have `output.assignments.length + 1` rows.
+   * impassable. `offsets` must have `output.assignments.length + 1` rows. When supplied,
+   * `status.complete` qualifies the result for the whole topology.
    */
-  topology: GPUNetworkTopology;
+  topology: GPUNetworkReachabilityProps['topology'];
   /**
    * Facility node indices; the facility ID is the row. Compile-time capacity, per-frame contents.
    * Out-of-range nodes are ignored.
@@ -148,6 +150,8 @@ export type GPUNetworkServiceAreasOutput = {
   facilityCostSums?: GraphDataView<'float32'>;
   /** Optional GPU-written status words. */
   status?: {
+    /** One when the supplied topology certificate is zero, otherwise zero. */
+    inputIncomplete?: GraphDataView<'uint32'>;
     /** Optional one-row flag: 1 only when all requested phases reached a fixpoint, otherwise 0. */
     converged?: GraphDataView<'uint32'>;
     /**
@@ -187,6 +191,8 @@ export type GPUNetworkServiceAreasOutput = {
  * Optional scalar `converged`/`iterationLimitReached` cover all requested phases and facilities.
  * Stopped costs, labels, parents and facility summaries are incumbents, not a nearest-facility
  * certificate; an infinite cost or NONE assignment need not mean unreachable.
+ * For certified inputs, check `topologyComplete` or the optional `output.status.inputIncomplete`
+ * before using the service areas. Convergence describes the phases on the retained CSR.
  *
  * Every encoding recomputes from scratch and rewrites every output word; nothing is read back.
  *
@@ -204,6 +210,8 @@ export class GPUNetworkServiceAreas implements GPUCommandNodeProducer {
   readonly id: string;
   /** Validated properties. */
   readonly props: GPUNetworkServiceAreasProps;
+  /** The input certificate by view identity. A zero qualifies all outputs as partial. */
+  readonly topologyComplete?: GraphDataView<'uint32'>;
   /** Resolved compile-time round bound of the cost phase. */
   readonly maximumIterations: number;
   /** Resolved compile-time round bound of the label phase. */
@@ -218,6 +226,7 @@ export class GPUNetworkServiceAreas implements GPUCommandNodeProducer {
    * shares a buffer with another output or an input.
    */
   constructor(props: GPUNetworkServiceAreasProps) {
+    props = snapshotServiceAreasProps(props);
     this.id = props.id ?? 'network-service-areas';
     this.props = props;
     this.maximumIterations = props.maximumIterations ?? DEFAULT_MAXIMUM_ITERATIONS;
@@ -231,12 +240,20 @@ export class GPUNetworkServiceAreas implements GPUCommandNodeProducer {
     const {nodeCount: networkNodeCount} = validateGPUNetworkTopology(id, props.topology, {
       weights: true
     });
+    this.topologyComplete = props.topology.status?.complete;
+    validateRequirement(
+      id,
+      props.topology.status === undefined || Boolean(this.topologyComplete),
+      'topology.status.complete is required when topology.status is supplied'
+    );
     for (const [name, view] of [
+      ['topology.status.complete', this.topologyComplete],
       ['facilities', props.facilities],
       ['activeIterations', props.activeIterations],
       ['output.assignments', output.assignments],
       ['output.predecessors', output.predecessors],
       ['output.facilityNodeCounts', output.facilityNodeCounts],
+      ['output.status.inputIncomplete', output.status?.inputIncomplete],
       ['output.status.converged', output.status?.converged],
       ['output.status.iterationLimitReached', output.status?.iterationLimitReached]
     ] as const) {
@@ -299,6 +316,8 @@ export class GPUNetworkServiceAreas implements GPUCommandNodeProducer {
       ['facilityCount', typeof props.facilityCount === 'object' ? props.facilityCount : undefined],
       ['activeIterations', props.activeIterations],
       ['costLimit', props.costLimit],
+      ['topology.status.complete', this.topologyComplete],
+      ['output.status.inputIncomplete', output.status?.inputIncomplete],
       ['output.status.converged', output.status?.converged],
       ['output.status.iterationLimitReached', output.status?.iterationLimitReached]
     ] as const) {
@@ -348,6 +367,7 @@ export class GPUNetworkServiceAreas implements GPUCommandNodeProducer {
       output.predecessors,
       output.facilityNodeCounts,
       output.facilityCostSums,
+      output.status?.inputIncomplete,
       output.status?.converged,
       output.status?.iterationLimitReached
     ]
@@ -357,6 +377,7 @@ export class GPUNetworkServiceAreas implements GPUCommandNodeProducer {
       );
     const inputs = [
       ...getGPUNetworkTopologyViews(props.topology),
+      this.topologyComplete,
       props.facilities,
       props.facilityCosts,
       typeof props.facilityCount === 'object' ? props.facilityCount : undefined,
@@ -413,6 +434,11 @@ export class GPUNetworkServiceAreas implements GPUCommandNodeProducer {
       output.status?.converged || output.status?.iterationLimitReached
         ? createTransientView(graph, `${id}-reachability-converged`, 'uint32', 1)
         : undefined;
+    const inputIncomplete =
+      output.status?.inputIncomplete ??
+      (this.topologyComplete
+        ? createTransientView(graph, `${id}-internal-input-incomplete`, 'uint32', 1)
+        : undefined);
     const labels = output.assignments;
     const phase: FrontierPhase = {
       maximumIterations: labelIterations,
@@ -457,7 +483,7 @@ export class GPUNetworkServiceAreas implements GPUCommandNodeProducer {
         // number of hops (review B-12).
         localIterations,
         activeIterations: props.activeIterations,
-        output: {costs, status: {converged: reachabilityConverged}}
+        output: {costs, status: {converged: reachabilityConverged, inputIncomplete}}
       }).getCommandNodes(graph),
       createServiceAreasLabelInitializeNode<Parameters>(graph, {
         id: `${id}-label-initialize`,
@@ -678,11 +704,72 @@ export class GPUNetworkServiceAreas implements GPUCommandNodeProducer {
   }
 }
 
+/** Retains graph-view identities while capturing the layout and certificate once. */
+function snapshotServiceAreasProps(
+  props: GPUNetworkServiceAreasProps
+): GPUNetworkServiceAreasProps {
+  const captured = captureConstructionFields(props, [
+    'id',
+    'topology',
+    'facilities',
+    'facilityCosts',
+    'facilityCount',
+    'costLimit',
+    'maximumIterations',
+    'maximumLabelIterations',
+    'localIterations',
+    'activeIterations',
+    'maximumTieIterations',
+    'output'
+  ]);
+  const topology =
+    captured.topology &&
+    captureConstructionFields(captured.topology, [
+      'offsets',
+      'neighbors',
+      'weights',
+      'nodePositions',
+      'status'
+    ]);
+  const topologyStatus = topology?.status;
+  const output = captureConstructionFields(captured.output, [
+    'assignments',
+    'costs',
+    'predecessors',
+    'facilityNodeCounts',
+    'facilityCostSums',
+    'status'
+  ]);
+  return Object.freeze({
+    ...captured,
+    topology:
+      topology &&
+      Object.freeze({
+        ...topology,
+        status:
+          topologyStatus && typeof topologyStatus === 'object'
+            ? captureConstructionFields(topologyStatus, ['complete'])
+            : topologyStatus
+      }),
+    output: Object.freeze({
+      ...output,
+      status:
+        output.status &&
+        captureConstructionFields(output.status, [
+          'inputIncomplete',
+          'converged',
+          'iterationLimitReached'
+        ])
+    })
+  });
+}
+
 /** Returns every view referenced by the props. */
 function getViews(props: GPUNetworkServiceAreasProps): (GraphDataView | undefined)[] {
   const {output} = props;
   return [
     ...getGPUNetworkTopologyViews(props.topology),
+    props.topology.status?.complete,
     props.facilities,
     props.facilityCosts,
     typeof props.facilityCount === 'object' ? props.facilityCount : undefined,
@@ -693,6 +780,7 @@ function getViews(props: GPUNetworkServiceAreasProps): (GraphDataView | undefine
     output.predecessors,
     output.facilityNodeCounts,
     output.facilityCostSums,
+    output.status?.inputIncomplete,
     output.status?.converged,
     output.status?.iterationLimitReached
   ];

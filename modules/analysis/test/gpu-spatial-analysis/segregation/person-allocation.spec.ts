@@ -26,8 +26,8 @@ import {
 // with exact BigInt products, the literal counter/key words, and labelled-person removal.
 // This fixture is independent of the production Philox helper and scenario constants.
 const SEED_913_ISOLATION_CHANGES = [
-  0, 0.25, 0.25, -0.25, -0.5, 0.25, 0, -0.25, 0, -0.5, -0.25, -0.5,
-  -0.25, 0.25, -0.25, -0.5, 0.25, -0.25, -0.25, -0.25, -0.25, -0.5, -0.25, 0.25
+  0, 0.25, 0.25, -0.25, -0.5, 0.25, 0, -0.25, 0, -0.5, -0.25, -0.5, -0.25, 0.25, -0.25, -0.5, 0.25,
+  -0.25, -0.25, -0.25, -0.25, -0.5, -0.25, 0.25
 ];
 
 function createObservedOutputs(fixture: RecipeTestFixture, name: string, valueCount: number) {
@@ -108,13 +108,9 @@ it('matches labelled allocation draws and counts ties in the Monte Carlo tail', 
     const observed = createObservedOutputs(fixture, 'person', valueCount);
     const original = createObservedOutputs(fixture, 'original', valueCount);
     const inference = createInferenceOutputs(fixture, valueCount, replicates);
-    const populations = [
-      BASELINE_POPULATION,
-      [1.5, 1, 2, 1],
-      [2, 1, 1, 1],
-      FINAL_POPULATION
-    ].map((population, index) =>
-      fixture.input(`population-${index}`, Float32Array.from(population), 'float32', 4)
+    const populations = [BASELINE_POPULATION, [1.5, 1, 2, 1], [2, 1, 1, 1], FINAL_POPULATION].map(
+      (population, index) =>
+        fixture.input(`population-${index}`, Float32Array.from(population), 'float32', 4)
     );
     const props = {
       groupCount: 2,
@@ -137,15 +133,18 @@ it('matches labelled allocation draws and counts ties in the Monte Carlo tail', 
 
     const distribution = await fixture.readFloat32(inference.distribution, replicates * valueCount);
     expect(
-      SEED_913_ISOLATION_CHANGES.map((_, replicate) => distribution[replicate * valueCount + isolation])
+      SEED_913_ISOLATION_CHANGES.map(
+        (_, replicate) => distribution[replicate * valueCount + isolation]
+      )
     ).toEqual(SEED_913_ISOLATION_CHANGES);
     const baselineAllocations = enumerateAllocations(BASELINE_POPULATION, 2);
     const finalAllocations = enumerateAllocations(FINAL_POPULATION, 2);
-    const exactIsolation = baselineAllocations.map(computeFirstGroupIsolation).flatMap(first =>
-      finalAllocations.map(last => computeFirstGroupIsolation(last) - first)
-    );
+    const exactIsolation = baselineAllocations
+      .map(computeFirstGroupIsolation)
+      .flatMap(first => finalAllocations.map(last => computeFirstGroupIsolation(last) - first));
     const observedIsolation =
-      computeFirstGroupIsolation(FINAL_POPULATION) - computeFirstGroupIsolation(BASELINE_POPULATION);
+      computeFirstGroupIsolation(FINAL_POPULATION) -
+      computeFirstGroupIsolation(BASELINE_POPULATION);
     expect(observedIsolation).toBe(0.25);
     expect(exactIsolation.filter(draw => Math.abs(draw) >= observedIsolation).length).toBe(128);
     let extreme = 0;
@@ -162,7 +161,9 @@ it('matches labelled allocation draws and counts ties in the Monte Carlo tail', 
       );
       extreme += Number(Math.abs(isolationChange) >= observedIsolation);
     }
-    expect((await fixture.readUint32(inference.validCount, valueCount))[isolation]).toBe(replicates);
+    expect((await fixture.readUint32(inference.validCount, valueCount))[isolation]).toBe(
+      replicates
+    );
     expect((await fixture.readUint32(inference.extremeCount, valueCount))[isolation]).toBe(extreme);
     expect((await fixture.readFloat32(inference.pValue, valueCount))[isolation]).toBeCloseTo(
       (1 + extreme) / (1 + replicates),
@@ -193,10 +194,24 @@ it('feeds every labelled ticket path through the GPU allocator', async () => {
   try {
     const pairCount = 6 * 24;
     const tableLength = 4;
-    const baseline = fixture.input('baseline', Float32Array.from(BASELINE_POPULATION), 'float32', tableLength);
-    const final = fixture.input('final', Float32Array.from(FINAL_POPULATION), 'float32', tableLength);
+    const baseline = fixture.input(
+      'baseline',
+      Float32Array.from(BASELINE_POPULATION),
+      'float32',
+      tableLength
+    );
+    const final = fixture.input(
+      'final',
+      Float32Array.from(FINAL_POPULATION),
+      'float32',
+      tableLength
+    );
     const seed = fixture.input('seed', Uint32Array.of(0), 'uint32', 1);
-    const observed = createObservedOutputs(fixture, 'unused-observed', getGPUSegregationLayout(2).stride);
+    const observed = createObservedOutputs(
+      fixture,
+      'unused-observed',
+      getGPUSegregationLayout(2).stride
+    );
     const change = new GPUSegregationChange({
       groupCount: 2,
       supportId: 'two-units',
@@ -265,7 +280,14 @@ fn getPersonAllocationWord(seedWord: u32, endpoint: u32, slot: u32, replicate: u
         computeFirstGroupIsolation(lastTable) - computeFirstGroupIsolation(firstTable);
       frequencies.set(difference, (frequencies.get(difference) ?? 0) + 1);
     }
-    expect(frequencies).toEqual(new Map([[-0.5, 32], [-0.25, 64], [0, 16], [0.25, 32]]));
+    expect(frequencies).toEqual(
+      new Map([
+        [-0.5, 32],
+        [-0.25, 64],
+        [0, 16],
+        [0.25, 32]
+      ])
+    );
   } finally {
     fixture.destroy();
   }
@@ -286,26 +308,34 @@ it('refuses distinct wrappers around the same native input and report seed buffe
     expect(alias).not.toBe(seed.buffer);
     expect(alias.handle).toBe(seed.buffer.handle);
     expect(usedSeed.buffer).not.toBe(seed.view.buffer);
-    const population = fixture.input('population', Float32Array.from(BASELINE_POPULATION), 'float32', 4);
+    const population = fixture.input(
+      'population',
+      Float32Array.from(BASELINE_POPULATION),
+      'float32',
+      4
+    );
     const valueCount = getGPUSegregationLayout(2).stride;
     const observed = createObservedOutputs(fixture, 'person', valueCount);
     const inference = createInferenceOutputs(fixture, valueCount, 1);
-    expect(() => new GPUSegregationChange({
-      id: 'person-null-alias',
-      groupCount: 2,
-      supportId: 'two-units',
-      counterfactualMethod: 'supplied',
-      populations: [population, population, population, population],
-      randomization: {model: 'person-allocation', replicates: 1, seed: seed.view},
-      output: {
-        ...observed.output,
-        randomization: {
-          ...inference.output,
-          personAllocation: {...inference.output.personAllocation, seed: usedSeed}
-        }
-      }
-    })).toThrow(
-      'person-null-alias randomization.seed and output.randomization.personAllocation.seed must use one graph handle for the same writable physical buffer'
+    expect(
+      () =>
+        new GPUSegregationChange({
+          id: 'person-null-alias',
+          groupCount: 2,
+          supportId: 'two-units',
+          counterfactualMethod: 'supplied',
+          populations: [population, population, population, population],
+          randomization: {model: 'person-allocation', replicates: 1, seed: seed.view},
+          output: {
+            ...observed.output,
+            randomization: {
+              ...inference.output,
+              personAllocation: {...inference.output.personAllocation, seed: usedSeed}
+            }
+          }
+        })
+    ).toThrow(
+      'person-null-alias outputs must not share buffers with inputs: output.randomization.personAllocation.seed conflicts with randomization.seed'
     );
   } finally {
     alias.destroy();
@@ -331,7 +361,11 @@ it('withholds failed draws with finite observed shares and checks count bits bef
       supportId: 'two-occupied-units',
       counterfactualMethod: 'supplied',
       populations: [firstView, firstView, last, last],
-      randomization: {model: 'person-allocation', replicates: 1, seed: seed.importToGraph(fixture.graph)},
+      randomization: {
+        model: 'person-allocation',
+        replicates: 1,
+        seed: seed.importToGraph(fixture.graph)
+      },
       output: {...observed.output, randomization: inference.output}
     });
     // Word 4 allocates the first of four people to the first unit. At the next slot the
@@ -346,12 +380,13 @@ fn getPersonAllocationWord(seedWord: u32, endpoint: u32, slot: u32, replicate: u
 }
 `;
     fixture.graph.add({
-      getCommandNodes: () => getSegregationChangeNodes(
-        fixture.graph,
-        change,
-        getGPUSegregationParameterValues(change.props, change.id),
-        controlledWords
-      )
+      getCommandNodes: () =>
+        getSegregationChangeNodes(
+          fixture.graph,
+          change,
+          getGPUSegregationParameterValues(change.props, change.id),
+          controlledWords
+        )
     });
     const expectUsable = async () => {
       expect(await fixture.readUint32(observed.complete, 1)).toEqual([1]);
@@ -365,7 +400,12 @@ fn getPersonAllocationWord(seedWord: u32, endpoint: u32, slot: u32, replicate: u
       expect(await fixture.readUint32(inference.validity, 2)).toEqual([0, 1]);
       expect(await fixture.readUint32(inference.validCount, valueCount)).toEqual([0, 0, 0, 0]);
       expect(await fixture.readUint32(inference.extremeCount, valueCount)).toEqual([0, 0, 0, 0]);
-      expect(await fixture.readFloat32(inference.distribution, valueCount)).toEqual([NaN, NaN, NaN, NaN]);
+      expect(await fixture.readFloat32(inference.distribution, valueCount)).toEqual([
+        NaN,
+        NaN,
+        NaN,
+        NaN
+      ]);
       expect(await fixture.readFloat32(inference.pValue, valueCount)).toEqual([NaN, NaN, NaN, NaN]);
     };
     const writeBaselineBits = (zeroOrSubnormal: number) => {
@@ -381,7 +421,9 @@ fn getPersonAllocationWord(seedWord: u32, endpoint: u32, slot: u32, replicate: u
 
     seed.write(Uint32Array.of(1));
     fixture.run();
-    expect(await fixture.readUint32(observed.validity, 4 * valueCount)).toEqual(Array(4 * valueCount).fill(1));
+    expect(await fixture.readUint32(observed.validity, 4 * valueCount)).toEqual(
+      Array(4 * valueCount).fill(1)
+    );
     await expectUnusable(0);
 
     seed.write(Uint32Array.of(2));
@@ -391,7 +433,9 @@ fn getPersonAllocationWord(seedWord: u32, endpoint: u32, slot: u32, replicate: u
     seed.write(Uint32Array.of(0));
     first.write(Float32Array.of(0.5, 0, 1, 2));
     fixture.run();
-    expect(await fixture.readUint32(observed.validity, 4 * valueCount)).toEqual(Array(4 * valueCount).fill(1));
+    expect(await fixture.readUint32(observed.validity, 4 * valueCount)).toEqual(
+      Array(4 * valueCount).fill(1)
+    );
     await expectUnusable(1);
 
     for (const subnormal of [0x00000001, 0x80000001]) {
@@ -461,7 +505,9 @@ it('refreshes live margins, endpoint diagnosis and the used seed on replay', asy
       expect(distribution).toEqual(expected);
       expect(await fixture.readUint32(inference.seed, 1)).toEqual([seedWord]);
       expect(await fixture.readUint32(inference.marginIssues, 2)).toEqual([0, 0]);
-      expect(await fixture.readUint32(inference.validity, 2 * replicates)).toEqual([1, 1, 1, 1, 1, 1]);
+      expect(await fixture.readUint32(inference.validity, 2 * replicates)).toEqual([
+        1, 1, 1, 1, 1, 1
+      ]);
       expect(await fixture.readUint32(inference.validCount, valueCount)).toEqual([
         3, 3, 3, 0, 0, 0, 3, 3, 3
       ]);
@@ -471,13 +517,17 @@ it('refreshes live margins, endpoint diagnosis and the used seed on replay', asy
     // Fractional counts still have point estimates. The opposite endpoint may allocate normally.
     submit([0.5, ...baseline.slice(1)], final, 29);
     expect(await fixture.readUint32(inference.marginIssues, 2)).toEqual([1, 0]);
-    expect(await fixture.readUint32(inference.validity, 2 * replicates)).toEqual([0, 1, 0, 1, 0, 1]);
+    expect(await fixture.readUint32(inference.validity, 2 * replicates)).toEqual([
+      0, 1, 0, 1, 0, 1
+    ]);
     expect((await fixture.readFloat32(observed.indices, 4 * valueCount))[0]).toBe(1);
 
     // Both over-limit cells are individually admissible. Only their final-period sum exceeds 1024.
     submit(baseline, [513, 512, ...final.slice(2)], 41);
     expect(await fixture.readUint32(inference.marginIssues, 2)).toEqual([0, 2]);
-    expect(await fixture.readUint32(inference.validity, 2 * replicates)).toEqual([1, 0, 1, 0, 1, 0]);
+    expect(await fixture.readUint32(inference.validity, 2 * replicates)).toEqual([
+      1, 0, 1, 0, 1, 0
+    ]);
     expect(await fixture.readUint32(inference.seed, 1)).toEqual([41]);
     expect(await fixture.readUint32(inference.drawCount, 1)).toEqual([replicates]);
     expect(await fixture.readUint32(inference.validCount, valueCount)).toEqual(
@@ -497,7 +547,9 @@ it('refreshes live margins, endpoint diagnosis and the used seed on replay', asy
     // The limit is inclusive. With one occupied group the populated unit ties in every draw.
     submit([1024, 0, 0, 0, 0, 0, 0, 0, 0], [2, 0, 0, 0, 0, 0, 0, 0, 0], 57);
     expect(await fixture.readUint32(inference.marginIssues, 2)).toEqual([0, 0]);
-    expect(await fixture.readUint32(inference.validity, 2 * replicates)).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(await fixture.readUint32(inference.validity, 2 * replicates)).toEqual([
+      1, 1, 1, 1, 1, 1
+    ]);
     expect((await fixture.readUint32(inference.extremeCount, valueCount))[0]).toBe(replicates);
     expect((await fixture.readFloat32(inference.pValue, valueCount))[0]).toBe(1);
   } finally {

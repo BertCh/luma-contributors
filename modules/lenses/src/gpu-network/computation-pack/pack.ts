@@ -5,11 +5,15 @@
 import {registerDefaultViewPack} from '../../computation-views/registry/default-registry';
 import {GPU_NETWORK_PACK_DATA} from './network-pack-data';
 import {NETWORK_WAVEFRONT_VIEW} from './views/network-wavefront-view';
+import {NETWORK_WAVEFRONT_SPACE_TIME_VIEW} from './views/index';
 import type {ViewPackRegistration} from '../../computation-views/registry/view-registration';
 
 /** Builds the network pack registration for a computation-view registry. */
 export function createNetworkComputationPack(): ViewPackRegistration {
-  return {...GPU_NETWORK_PACK_DATA, views: [NETWORK_WAVEFRONT_VIEW]};
+  return {
+    ...GPU_NETWORK_PACK_DATA,
+    views: [NETWORK_WAVEFRONT_VIEW, NETWORK_WAVEFRONT_SPACE_TIME_VIEW]
+  };
 }
 
 registerDefaultViewPack(createNetworkComputationPack());

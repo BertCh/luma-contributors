@@ -3,6 +3,7 @@
 
 import {existsSync, readFileSync} from 'node:fs';
 import {dirname, relative, resolve, sep} from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
 import ts from 'typescript';
 import {expect, expectTypeOf, it} from 'vitest';
 import {
@@ -588,7 +589,21 @@ it('keeps committed inventory paths, ports, kinds and references equal to curren
       docsSlug: symbol.docsSlug,
       dataKinds: symbol.dataKinds
     }));
-  expect(project(inventory.symbols)).toEqual(project(extracted.symbols));
+  const committedSymbols = project(inventory.symbols);
+  const extractedSymbols = project(extracted.symbols);
+  expect
+    .soft(committedSymbols.map(({identity}) => identity))
+    .toEqual(extractedSymbols.map(({identity}) => identity));
+  const extractedByIdentity = new Map(extractedSymbols.map(record => [record.identity, record]));
+  const changedSymbols = committedSymbols.flatMap(committed => {
+    const current = extractedByIdentity.get(committed.identity);
+    if (!current || isDeepStrictEqual(committed, current)) return [];
+    const fields = Object.entries(committed)
+      .filter(([field, value]) => !isDeepStrictEqual(value, current[field as keyof typeof current]))
+      .map(([field]) => field);
+    return [{identity: committed.identity, fields}];
+  });
+  expect.soft(changedSymbols).toEqual([]);
   for (const [symbol, fields, expected] of [
     ['GPURasterEmbeddingNearestPixels', 'outputs', ['pixelRows']],
     ['GPURasterZonalStatistics', 'outputs', ['denseZoneRows']],

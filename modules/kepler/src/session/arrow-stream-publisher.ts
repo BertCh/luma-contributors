@@ -12,7 +12,7 @@ import type {KeplerDatasetSnapshot, KeplerMemoryReservation} from '../runtime/da
 import {
   KeplerComputeSession,
   getPreparedArrowUploadByteLength,
-  getRetainedArrowArrayBufferBytes,
+  getRetainedArrowArrayBuffers,
   type KeplerArrowDataset
 } from './compute-session';
 import {
@@ -42,6 +42,7 @@ export type KeplerArrowStreamOptions = {
 type Job = {
   source: Table;
   byteLength: number;
+  pendingBuffers: readonly ArrayBufferLike[];
   reservation: KeplerMemoryReservation;
   resolve: (snapshot: KeplerDatasetSnapshot<KeplerArrowDataset>) => void;
   reject: (reason: unknown) => void;
@@ -62,9 +63,10 @@ let streamSequence = 0;
  * borrow shared batch allocations. Consumers lease revisions and provide fences before release.
  * No source buffers are packed, copied between GPU allocations, or read back here.
  *
- * Queue accounting conservatively counts backing capacities per admitted batch. Registered CPU
- * accounting includes source/normalized typed storage; JavaScript strings/objects and temporary
- * normalization allocations are excluded, matching ordinary session imports. Schema changes reject;
+ * Queue limits count backing capacities per admitted batch. Session CPU memory counts each
+ * source or normalized backing buffer once across the stream and its leased revisions.
+ * JavaScript strings/objects and temporary normalization allocations are excluded, matching
+ * ordinary session imports. Schema changes reject;
  * dictionaries follow the explicit policy. An unfinished/cancelled/failed prefix is never complete.
  */
 export class KeplerArrowStreamPublisher {
@@ -73,6 +75,8 @@ export class KeplerArrowStreamPublisher {
   private readonly device;
   private readonly normalization: PrepareArrowTableForGPUAnalyticsOptions;
   private readonly queue: Job[] = [];
+  private readonly pendingSourceBuffers = new WeakSet<ArrayBufferLike>();
+  private readonly retainedBuffers = new WeakSet<ArrayBufferLike>();
   private parts: ArrowStreamPart[] = [];
   private sourceSchema?: string;
   private current?: KeplerDatasetSnapshot<KeplerArrowDataset>;
@@ -174,7 +178,8 @@ export class KeplerArrowStreamPublisher {
     if (this.sourceSchema && this.sourceSchema !== schema)
       throw new Error('Arrow stream schema evolution is disabled');
     const source = new Table(batch.schema, [batch]);
-    const byteLength = getRetainedArrowArrayBufferBytes(source);
+    const buffers = [...getRetainedArrowArrayBuffers(source)];
+    const byteLength = buffers.reduce((total, buffer) => total + buffer.byteLength, 0);
     if (byteLength > this.options.maximumQueuedBytes)
       throw new KeplerAllocationError('capacity', {
         message: 'Arrow batch exceeds stream byte capacity'
@@ -184,12 +189,22 @@ export class KeplerArrowStreamPublisher {
       this.queuedBytesValue + byteLength > this.options.maximumQueuedBytes
     )
       throw new KeplerStreamBackpressureError();
-    const reservation = this.options.session.registry.reserveMemory(byteLength, 'cpu', 'source');
+    // The earliest queued batch reserves a shared allocation. FIFO publication transfers its
+    // charge to the prefix before another batch can use it. Failure stops the remaining queue.
+    const pendingBuffers = buffers.filter(
+      buffer => !this.retainedBuffers.has(buffer) && !this.pendingSourceBuffers.has(buffer)
+    );
+    const reservation = this.options.session.registry.reserveMemory(
+      pendingBuffers.reduce((total, buffer) => total + buffer.byteLength, 0),
+      'cpu',
+      'source'
+    );
+    for (const buffer of pendingBuffers) this.pendingSourceBuffers.add(buffer);
     this.sourceSchema ??= schema;
     this.queuedBytesValue += byteLength;
     this.queuedBatchesValue++;
     const promise = new Promise<KeplerDatasetSnapshot<KeplerArrowDataset>>((resolve, reject) => {
-      this.queue.push({source, byteLength, reservation, resolve, reject});
+      this.queue.push({source, byteLength, pendingBuffers, reservation, resolve, reject});
     });
     this.schedule();
     return promise;
@@ -299,9 +314,7 @@ export class KeplerArrowStreamPublisher {
           job.reject(error);
           this.stop('failed', error);
         } finally {
-          job.reservation.release();
-          this.queuedBytesValue -= job.byteLength;
-          this.queuedBatchesValue--;
+          this.releaseJob(job);
           this.wakeCapacity();
         }
         if (this.queue.length || this.stateValue === 'closing') this.schedule();
@@ -339,9 +352,15 @@ export class KeplerArrowStreamPublisher {
       )
     )
       throw new Error('Arrow stream dictionary evolution is disabled');
-    const retainedArrayBufferBytes = getRetainedArrowArrayBufferBytes(job.source, prepared);
+    const newBuffers = [...getRetainedArrowArrayBuffers(job.source, prepared)].filter(
+      buffer => !this.retainedBuffers.has(buffer)
+    );
+    const addedRetainedArrayBufferBytes = newBuffers.reduce(
+      (total, buffer) => total + buffer.byteLength,
+      0
+    );
     const extraCpu = this.options.session.registry.reserveMemory(
-      Math.max(0, retainedArrayBufferBytes - job.byteLength),
+      Math.max(0, addedRetainedArrayBufferBytes - job.reservation.byteLength),
       'cpu',
       'source'
     );
@@ -361,12 +380,12 @@ export class KeplerArrowStreamPublisher {
         source: job.source,
         prepared,
         ...upload,
-        retainedArrayBufferBytes,
+        addedRetainedArrayBufferBytes,
         resources: [
           {
             id: `${identity}-cpu`,
             value: {source: job.source, prepared},
-            byteLength: retainedArrayBufferBytes,
+            byteLength: addedRetainedArrayBufferBytes,
             memoryKind: 'cpu',
             ownership: 'borrowed'
           },
@@ -388,6 +407,7 @@ export class KeplerArrowStreamPublisher {
       extraCpu.release();
       gpuReservation.release();
       const snapshot = this.publish('open', [...this.parts, part]);
+      for (const buffer of newBuffers) this.retainedBuffers.add(buffer);
       this.parts.push(part);
       adopted = true;
       return snapshot;
@@ -404,13 +424,14 @@ export class KeplerArrowStreamPublisher {
   ): KeplerDatasetSnapshot<KeplerArrowDataset> {
     this.assertOwnership();
     const value = makeArrowStreamSnapshot(parts);
+    const {analytics, timeColumns, timeSpanColumns} = value;
     const views = {
       id: `${this.streamId}-views-${++this.sequence}`,
-      value: value.analytics,
+      value: analytics,
       byteLength: 0,
       memoryKind: 'gpu' as const,
       ownership: 'owned' as const,
-      destroy: () => destroyArrowStreamUpload(value)
+      destroy: () => destroyArrowStreamUpload({analytics, timeColumns, timeSpanColumns})
     };
     const partial =
       state === 'complete' && this.partialClose
@@ -474,9 +495,7 @@ export class KeplerArrowStreamPublisher {
     this.failure = reason;
     this.options.signal?.removeEventListener('abort', this.abort);
     for (const job of this.queue.splice(0)) {
-      job.reservation.release();
-      this.queuedBytesValue -= job.byteLength;
-      this.queuedBatchesValue--;
+      this.releaseJob(job);
       job.reject(reason);
     }
     if (publish && this.parts.length && this.ownsCurrent() && !this.options.session.deviceLost) {
@@ -488,6 +507,12 @@ export class KeplerArrowStreamPublisher {
     }
     this.completion?.reject(reason);
     this.wakeCapacity();
+  }
+  private releaseJob(job: Job): void {
+    for (const buffer of job.pendingBuffers) this.pendingSourceBuffers.delete(buffer);
+    job.reservation.release();
+    this.queuedBytesValue -= job.byteLength;
+    this.queuedBatchesValue--;
   }
   private wakeCapacity(): void {
     this.capacity?.resolve();

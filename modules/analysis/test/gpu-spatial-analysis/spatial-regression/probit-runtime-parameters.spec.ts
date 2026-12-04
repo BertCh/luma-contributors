@@ -129,7 +129,10 @@ it('replays probit tolerance changes with the same words as separate scalar fits
       const runtimeValues = Object.fromEntries(
         Object.entries(runtimeWords).map(
           ([name, words]) =>
-            [name, name === 'status' ? words : new Float32Array(Uint32Array.from(words).buffer)] as const
+            [
+              name,
+              name === 'status' ? words : new Float32Array(Uint32Array.from(words).buffer)
+            ] as const
         )
       );
       expectReference(runtimeValues, solveProbitRuntimeReference(threshold));

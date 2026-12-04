@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {validateMaximumCount, validateRequirement} from '@luma-contributors/analysis/analysis-core';
 import {
-  getCertifiedOrientationDecisionOnCPU,
-  validateMaximumCount,
-  validateRequirement
-} from '@luma-contributors/analysis/analysis-core';
+  computeNearestSegmentOnCPU,
+  type CPUNearestSegment
+} from '@luma-contributors/analysis/gpu-network';
 import {KeplerAllocationError} from '../runtime/dataset-registry';
 import {makeLocalFrame} from './catalog-local-frame';
 import {normalizeLongitude} from './catalog-geodesy';
@@ -331,26 +331,7 @@ export type SnappedPoint = {
   position: CatalogPosition;
 };
 
-export type NetworkSnapSegment = {
-  edgeIndex: number;
-  endIndex: number;
-  start: CatalogPosition;
-  end: CatalogPosition;
-};
-
-/** Lower bound on the distance from a point to a projected segment. */
-export function getNetworkSnapSegmentLowerBound(
-  segment: NetworkSnapSegment,
-  point: CatalogPosition
-): number {
-  const {start, end} = segment;
-  return Math.max(
-    Math.min(start[0], end[0]) - point[0],
-    point[0] - Math.max(start[0], end[0]),
-    Math.min(start[1], end[1]) - point[1],
-    point[1] - Math.max(start[1], end[1])
-  );
-}
+export type NetworkSnapSegment = CPUNearestSegment;
 
 export function* getNetworkSnapSegments(
   graph: NetworkGraph,
@@ -366,45 +347,6 @@ export function* getNetworkSnapSegments(
       };
     }
   }
-}
-
-/** Project onto one closed segment in the same local frame as the search. */
-export function getNetworkSegmentProjection(
-  point: CatalogPosition,
-  start: CatalogPosition,
-  end: CatalogPosition
-): {fraction: number; distance: number} {
-  const horizontal = end[0] - start[0];
-  const vertical = end[1] - start[1];
-  const lengthSquared = horizontal ** 2 + vertical ** 2;
-  const fromStartX = point[0] - start[0];
-  const fromStartY = point[1] - start[1];
-  const fromEndX = point[0] - end[0];
-  const fromEndY = point[1] - end[1];
-  const startDot = fromStartX * horizontal + fromStartY * vertical;
-  const endDot = fromEndX * horizontal + fromEndY * vertical;
-  if (lengthSquared === 0 || startDot <= 0)
-    return {fraction: 0, distance: Math.hypot(fromStartX, fromStartY)};
-  if (endDot >= 0) return {fraction: 1, distance: Math.hypot(fromEndX, fromEndY)};
-
-  const fraction = Math.min(1, startDot / lengthSquared);
-  if (vertical === 0) return {fraction, distance: Math.abs(fromStartY)};
-  if (horizontal === 0) return {fraction, distance: Math.abs(fromStartX)};
-
-  // Measure perpendicular distance from a consistent endpoint in either segment direction.
-  // Do not reconstruct the foot and subtract it from the query to decide an on-road match.
-  const reverse = start[0] > end[0];
-  const firstProduct = (reverse ? fromEndX : fromStartX) * vertical;
-  const secondProduct = (reverse ? fromEndY : fromStartY) * horizontal;
-  const determinant = Math.abs(firstProduct - secondProduct);
-  const distance = determinant / Math.hypot(horizontal, vertical);
-  if (determinant <= 16 * Number.EPSILON * (Math.abs(firstProduct) + Math.abs(secondProduct))) {
-    if (getCertifiedOrientationDecisionOnCPU(start, end, point) === 0)
-      return {fraction, distance: 0};
-    // Preserve the distinction from a certified on-segment point if the determinant cancels.
-    return {fraction, distance: Math.max(Number.MIN_VALUE, distance)};
-  }
-  return {fraction, distance};
 }
 
 /** Map a segment-local projection to the catalog's whole-edge fraction and source coordinates. */
@@ -445,7 +387,7 @@ export function makeSnappedNetworkPoint(
   };
 }
 
-/** Recheck candidates whose bounding boxes can beat the current best host distance. */
+/** Map the Float64 nearest segment back to the catalog's source edge and coordinates. */
 export function snapProjectedNetworkPoint(
   graph: NetworkGraph,
   segments: Iterable<NetworkSnapSegment>,
@@ -453,30 +395,7 @@ export function snapProjectedNetworkPoint(
   maximumDistance: number,
   seed?: NetworkSnapSegment
 ): SnappedPoint | null {
-  if (!Number.isFinite(point[0]) || !Number.isFinite(point[1])) return null;
-  const readCandidate = (segment: NetworkSnapSegment, limit: number) => {
-    const {start, end} = segment;
-    if (!(getNetworkSnapSegmentLowerBound(segment, point) <= limit)) return;
-    // A zero-radius hit must lie in the closed segment box and be exactly collinear.
-    if (limit === 0 && getCertifiedOrientationDecisionOnCPU(start, end, point) !== 0) return;
-    const {fraction, distance} = getNetworkSegmentProjection(point, start, end);
-    const candidateDistance = limit === 0 ? 0 : distance;
-    return candidateDistance <= limit ? {segment, fraction, distance: candidateDistance} : undefined;
-  };
-  let best = seed ? readCandidate(seed, maximumDistance) : undefined;
-  for (const segment of segments) {
-    if (segment === seed) continue;
-    const candidate = readCandidate(segment, best?.distance ?? maximumDistance);
-    if (!candidate) continue;
-    if (
-      best &&
-      candidate.distance === best.distance &&
-      (segment.edgeIndex > best.segment.edgeIndex ||
-        (segment.edgeIndex === best.segment.edgeIndex && segment.endIndex >= best.segment.endIndex))
-    )
-      continue;
-    best = candidate;
-  }
+  const best = computeNearestSegmentOnCPU(segments, point, maximumDistance, seed);
   return best
     ? makeSnappedNetworkPoint(graph, best.segment, best.fraction, best.distance, point)
     : null;

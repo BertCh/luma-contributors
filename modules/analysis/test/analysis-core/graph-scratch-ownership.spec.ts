@@ -46,7 +46,10 @@ function readPairWords(
 }
 
 async function runSharedScratchGraph<Result>(
-  build: (graph: GPUCommandGraph, port: ScratchTestPort) => (read: ReadScratchPort) => Promise<Result>,
+  build: (
+    graph: GPUCommandGraph,
+    port: ScratchTestPort
+  ) => (read: ReadScratchPort) => Promise<Result>,
   recordedGraphId?: string
 ): Promise<Result> {
   const device = await getWebGPUTestDevice();
@@ -86,7 +89,10 @@ async function runSharedScratchGraph<Result>(
   }
 }
 
-it.each([false, true])('publishes separate pair results with early registration %s', async registerEarly => {
+it.each([
+  false,
+  true
+])('publishes separate pair results with early registration %s', async registerEarly => {
   await runSharedScratchGraph((graph, port) => {
     const variogram = createVariogramScratchCase(port);
     const earlyCorrelogram = registerEarly ? createCorrelogramScratchCase(port) : undefined;
@@ -117,28 +123,28 @@ it.each([false, true])('publishes separate pair results with early registration 
   });
 });
 
-it.each(['variogram', 'spatial-correlogram'] as const)(
-  'publishes bit-identical %s words with legacy and fallback scratch IDs',
-  async contributorId => {
-    const run = (reserveLegacyId: boolean) =>
-      runSharedScratchGraph((graph, port) => {
-        if (reserveLegacyId) port(`${contributorId}-statistics`, 'float32', 5);
-        if (contributorId === 'variogram') {
-          const props = createVariogramScratchCase(port);
-          graph.add(new GPUVariogram(props));
-          return read => readPairWords(read, props.output, props.output.semivariances);
-        }
-        const props = createCorrelogramScratchCase(port);
-        graph.add(new GPUSpatialCorrelogram(props));
-        return read => readPairWords(read, props.output, props.output.moransI);
-      }, `gpu-dataframe.${contributorId}`);
+it.each([
+  'variogram',
+  'spatial-correlogram'
+] as const)('publishes bit-identical %s words with legacy and fallback scratch IDs', async contributorId => {
+  const run = (reserveLegacyId: boolean) =>
+    runSharedScratchGraph((graph, port) => {
+      if (reserveLegacyId) port(`${contributorId}-statistics`, 'float32', 5);
+      if (contributorId === 'variogram') {
+        const props = createVariogramScratchCase(port);
+        graph.add(new GPUVariogram(props));
+        return read => readPairWords(read, props.output, props.output.semivariances);
+      }
+      const props = createCorrelogramScratchCase(port);
+      graph.add(new GPUSpatialCorrelogram(props));
+      return read => readPairWords(read, props.output, props.output.moransI);
+    }, `gpu-dataframe.${contributorId}`);
 
-    const recorded = await run(false);
-    const fallback = await run(true);
-    expect(fallback).toEqual(recorded);
-    expect(recorded[0]).toEqual(contributorId === 'variogram' ? [3] : [5]);
-  }
-);
+  const recorded = await run(false);
+  const fallback = await run(true);
+  expect(fallback).toEqual(recorded);
+  expect(recorded[0]).toEqual(contributorId === 'variogram' ? [3] : [5]);
+});
 
 it('isolates gated progress and published status for a chain and a cycle on one graph', async () => {
   await runSharedScratchGraph((graph, port) => {

@@ -173,6 +173,7 @@ const hotSpots = addHotSpotAnalysisRecipe(graph, {
 | `addFleetDwellRecipe` | GPUTrajectoryMetrics stops -> active-stop mask and join positions -> GPUPointInPolygonJoin -> GPUGroupStatistics (dense, one row per zone) |
 | `addFleetDwellZoneEventsRecipe` | GPUZoneEvents -> GPUGroupStatistics (dense, one row per zone; zone-event variant of the fleet dwell recipe) |
 | `addPeriodComparisonRecipe` | 2x GPUCellAggregation -> GPUCellTableCompare (with mask) -> GPUClassBreaks -> GPUColorScale |
+| `addShorelineChangeRecipe` | GPULinearReferencing -> cast oriented transects -> GPUSegmentIntersection -> select seaward-most crossings -> endpoint and ordinary regression rates |
 
 Notes:
 
@@ -879,6 +880,84 @@ share the outer `status.overflow` destination. Moment and dictionary destination
 ::lens{scenario=gpu-spatial-analysis.straight-line-catchments-recipe rung=kernel caption="Read the kernels of the composed contributors, in dispatch order."}
 
 ::lens{scenario=gpu-spatial-analysis.straight-line-catchments-recipe rung=graph caption="Follow the contributor-grain command graph from inputs to outputs."}
+
+### `addShorelineChangeRecipe`
+
+{/* lens:addShorelineChangeRecipe */}
+
+Pass directed baseline lines and one or more station coordinates. `GPULinearReferencing` snaps
+each station to the nearest baseline segment within `radius`. The segment tangent and
+`seawardSide` orient the cast. When a repeated vertex wins the snap, the cast uses the next
+nonzero segment incident to that vertex, or the previous incident segment at the end of the line.
+For regular spacing, generate station coordinates at chosen measures with `GPULineLocate`. The snap radius is one finite, nonnegative float32 word.
+
+Give each acquisition one feature row, with 1–64 dates total. Supply `shorelines.featureOffsets`
+to group multipart linestrings. Line and feature offsets must follow the packed geometry contract.
+With multiple intersections for one station and acquisition, the most seaward crossing wins.
+The recipe considers both endpoints of a collinear overlap. Signed distance is positive seaward
+and negative landward relative to the snapped baseline point.
+
+#### Parameters
+
+Use `getGPUShorelineChangeParameterValues(settings)` to fill the caller-owned float32 view of
+`GPU_SHORELINE_CHANGE_PARAMETER_LENGTH` (65) words. The packer computes Student t critical
+values in binary64 before packing them for the GPU.
+
+| Setting | Meaning |
+| --- | --- |
+| `landwardDistance` | Nonnegative landward reach in native coordinate units. |
+| `seawardDistance` | Nonnegative seaward reach in native coordinate units. At least one reach must be positive after float32 rounding. |
+| `seawardSide` | `'left'` or `'right'` when looking along the baseline's vertex order. |
+| `confidenceLevel` | Two-sided confidence level for the ordinary regression slope, in `(0, 1)`. Defaults to `0.95`. |
+
+Shape, capacity and context metadata are fixed at declaration. Replay can rewrite geometry, snap
+radius, dates, positional uncertainty and packed settings. Use a common local or projected planar
+frame and `temporalContext` with `unit: 'second'` and `encoding: 'float32-relative'`. Rebase
+coordinates and the time epoch near the data for float32 precision. Declare
+`baselineCandidateCapacity` for the station batch separately from `pairCapacity`. The shoreline
+side uses a full BVH. Packed views and scratch are subject to device binding limits.
+
+#### Outputs and status
+
+| Destination | Format and rows |
+| --- | --- |
+| `transects.positions` | `float32x2`, two positions per station, landward end first |
+| `transects.lineOffsets` | `uint32`, station count plus one |
+| `transects.validity` | `uint32`, one flag per station |
+| `distances` and `validity` | `float32` and `uint32`, one row per station and date in transect-major order |
+| `validCount` | `uint32`, per station, counting selected crossings with finite dates |
+| `endpointRate` and `regressionRate` | `float32x4`, per station, in estimate, half-width, lower bound, upper bound order |
+| `status.complete` | `uint32`, one word certifying crossing completeness |
+| `status.requiredCandidateCount` | `uint32`, one baseline candidate retry word. Omit the caller destination to use a graph-owned view. |
+
+The result aliases the original station ID and date views. Use `transectRow * dates.length + dateRow`
+to locate a crossing. Missing crossings have a NaN distance and zero validity. The earliest and
+latest usable dates determine the endpoint rate (EPR). The lowest input date row wins at either
+tied endpoint. EPR requires two distinct dates. Its half-width (EPRunc) is the quadrature of the
+two positional uncertainties divided by elapsed years. Use NaN for unavailable uncertainty.
+
+Ordinary least squares uses all usable observations, including repeated times, and requires at least
+three observations with temporal spread. The slope interval uses `n - 2` degrees of freedom and
+the packed confidence setting. Rates use native coordinate units per 365.25-day Julian year.
+Missing estimates and interval lanes use NaN. If the residual sum of squares exceeds the finite
+float32 range, the interval lanes remain NaN and the finite slope is retained.
+
+A baseline candidate or BVH capacity loss, pair overflow, unresolved retained intersection, or
+unusable cast parameters clears `outputs.status.complete` and withholds all crossing and rate
+rows. Transect geometry remains separately available and can be provisional after baseline
+capacity loss. A missing intersection inside a valid search window is ordinary missing data.
+Check `baseline-referencing.candidateOverflow` and `outputs.status.requiredCandidateCount` for
+baseline loss and retry size. After baseline leaf loss, the retry count covers retained leaves.
+The `shoreline-intersection` stage exposes `count`, `requiredCount`, `overflow` and
+`unresolvedCount`. Its unresolved count covers retained pairs and can be a lower bound under
+overflow. The `crossing-selection` stage reports `complete` and separately counts unresolved
+proper-hit coordinates with a nonfinite position, a nonfinite or subnormal reconstruction
+denominator, or an absolute unit-direction cross product at most `2^-12`.
+
+The formulas and sign convention follow sections 6.3 and 7 of the [USGS DSAS 5.1 user guide](https://doi.org/10.3133/ofr20211091).
+The binary64 fixture uses original geometry built from twelve survey labels in the DSAS 4.3 manual.
+The labels give EPR 1.09 and LRR 1.34 at published precision and a 95% half-width of 0.49130003
+(0.49 to two decimals). The worked example reports 0.50. [USGS DSAS 4.3 manual, p. 49](https://cmgds.marine.usgs.gov/publications/DSAS/of2008-1278/data/DSASv4_3.pdf#page=49)
 
 ## Ancillary-weighted redistribution
 

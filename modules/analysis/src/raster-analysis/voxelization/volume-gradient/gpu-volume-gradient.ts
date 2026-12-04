@@ -35,8 +35,11 @@ import {
   validateViewLength
 } from '../../../analysis-core/kernels/gpu-contributor-utils';
 import {validateSpectralPoissonPlanarCRS} from '../../spectral-poisson/spectral-poisson-parameters';
+import {getVolumeGradientBrickBoundsNode} from './volume-gradient-brick-kernel';
 import {getVolumeGradientDifferencePlan, getVolumeGradientNodes} from './volume-gradient-kernels';
 import {
+  getVolumeGradientBrickCounts,
+  GPU_VOLUME_GRADIENT_MAXIMUM_BRICK_AXIS,
   GPU_VOLUME_GRADIENT_MAXIMUM_SAMPLES,
   GPU_VOLUME_GRADIENT_PARAMETER_LENGTH,
   VOLUME_GRADIENT_ID,
@@ -51,7 +54,19 @@ const STATUS_FIELDS = ['complete'] as const;
 export type GPUVolumeGradientBoundary = (typeof BOUNDARIES)[number];
 export type GPUVolumeGradientStatus = Required<Pick<GPUCompletenessStatusPort, 'complete'>>;
 
-/** Caller-owned packed bands, one row per sample, in source order. */
+/** Caller-owned bounds on the original scalar samples, one row per brick in x-fastest order. */
+export type GPUVolumeGradientBrickBoundsOutput = {
+  /** Integer width, height and depth in samples, each from 1 to 8. High-edge bricks are clipped. */
+  brickSize: GPUVolumeGradientGrid['dimensions'];
+  /** Minimum finite, valid source value, or NaN when the brick contains none. */
+  minimum: GraphDataView<'float32'>;
+  /** Maximum finite, valid source value, or NaN when the brick contains none. */
+  maximum: GraphDataView<'float32'>;
+  /** One if at least one source value in the brick is finite and valid, otherwise zero. */
+  validity: GraphDataView<'uint32'>;
+};
+
+/** Caller-owned packed sample bands, with an optional set of brick bands. */
 export type GPUVolumeGradientOutput = {
   /** Signed x, y and z derivatives in field units per native distance. Invalid rows have three NaNs. */
   gradient: GraphDataView<'float32x3'>;
@@ -59,6 +74,8 @@ export type GPUVolumeGradientOutput = {
   validity: GraphDataView<'uint32'>;
   /** `complete` certifies the dense gradient and validity classification for usable spacings. */
   status: GPUVolumeGradientStatus;
+  /** Optional bounds computed independently of gradient stencils and runtime spacing. */
+  brickBounds?: GPUVolumeGradientBrickBoundsOutput;
 };
 
 export type GPUVolumeGradientProps = {
@@ -92,7 +109,11 @@ export type GPUVolumeGradientProps = {
  *
  * Per-frame: contents of values, validity and parameters. Without parameters the validated
  * construction spacing is uploaded. Compile-time: id, grid dimensions, boundary, spatialContext,
- * and view presence, identities and layouts. Work and scratch are linear in the admitted grid.
+ * brick size, and view presence, identities and layouts. Optional brick bounds use finite source
+ * samples with nonzero input validity (when supplied). They use the original volume, with no
+ * stencil halo or periodic wrapping, and are published even when runtime spacing is unusable.
+ * Bounds are exact for the stored finite float32 samples, including subnormals and signed zeros.
+ * Work and scratch are linear in the admitted grid.
  */
 export class GPUVolumeGradient implements GPUCommandNodeProducer {
   readonly id: string;
@@ -201,7 +222,12 @@ export class GPUVolumeGradient implements GPUCommandNodeProducer {
     this.spacing = parameters ?? initialSpacing;
 
     validateRequirement(id, output != null, 'output must be given');
-    const result = captureConstructionFields(output, ['gradient', 'validity', 'status']);
+    const result = captureConstructionFields(output, [
+      'gradient',
+      'validity',
+      'status',
+      'brickBounds'
+    ]);
     validateSinglePackedView(result.gradient, ['float32x3'], `${id} output.gradient`, id);
     validateViewLength(id, 'output.gradient', result.gradient, this.sampleCount);
     validateSinglePackedView(result.validity, ['uint32'], `${id} output.validity`, id);
@@ -214,21 +240,28 @@ export class GPUVolumeGradient implements GPUCommandNodeProducer {
     const status = captureWritableStatusFields(id, result.status, STATUS_FIELDS);
     validateSinglePackedView(status.complete, ['uint32'], `${id} output.status.complete`, id);
     validateViewLength(id, 'output.status.complete', status.complete, 1);
-    this.output = {...result, status};
+    const brickBounds =
+      result.brickBounds === undefined
+        ? undefined
+        : captureVolumeGradientBrickBounds(id, this.dimensions, result.brickBounds);
+    this.output = {...result, status, brickBounds};
 
     const inputs = {values, validity, parameters};
     const outputs = {
       'output.gradient': result.gradient,
       'output.validity': result.validity,
-      'output.status.complete': status.complete
+      'output.status.complete': status.complete,
+      'output.brickBounds.minimum': brickBounds?.minimum,
+      'output.brickBounds.maximum': brickBounds?.maximum,
+      'output.brickBounds.validity': brickBounds?.validity
     };
     validateGraphOutputsDisjointFromInputs(id, outputs, inputs);
     validateDisjointWritableViews(id, outputs);
     validateWritableImportHandles(id, outputs, inputs);
     this.views = {...inputs, ...outputs};
-    // One upstream node for one packed input/destination, with one preparation node.
+    // Gradient publication, optional padded differences with preparation, spacing upload and bounds.
     this.estimatedCommandNodeCount =
-      1 + (this.differenceDimensions ? 2 : 0) + (parameters ? 0 : 1);
+      1 + (this.differenceDimensions ? 2 : 0) + (parameters ? 0 : 1) + Number(Boolean(brickBounds));
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 
@@ -306,7 +339,17 @@ export class GPUVolumeGradient implements GPUCommandNodeProducer {
         `grid padded gradient must meet GPUFiniteDifference3D device limits (${support.reason})`
       );
     }
-    return getVolumeGradientNodes(graph, {
+    // This pass binds only caller views and can preflight before gradient scratch is declared.
+    const brickBoundsNode = output.brickBounds
+      ? getVolumeGradientBrickBoundsNode(graph, {
+          id,
+          dimensions,
+          values,
+          validity,
+          output: output.brickBounds
+        })
+      : undefined;
+    const nodes = getVolumeGradientNodes(graph, {
       id,
       dimensions,
       differenceDimensions,
@@ -317,5 +360,52 @@ export class GPUVolumeGradient implements GPUCommandNodeProducer {
       validity,
       output
     });
+    return brickBoundsNode ? [...nodes, brickBoundsNode] : nodes;
   }
+}
+
+function captureVolumeGradientBrickBounds(
+  id: string,
+  dimensions: GPUVolumeGradientGrid['dimensions'],
+  output: GPUVolumeGradientBrickBoundsOutput
+): GPUVolumeGradientBrickBoundsOutput {
+  validateRequirement(
+    id,
+    output !== null && typeof output === 'object',
+    'output.brickBounds must provide brickSize, minimum, maximum and validity in an object'
+  );
+  const {brickSize, minimum, maximum, validity} = captureConstructionFields(output, [
+    'brickSize',
+    'minimum',
+    'maximum',
+    'validity'
+  ]);
+  validateRequirement(
+    id,
+    (Array.isArray(brickSize) || ArrayBuffer.isView(brickSize)) && brickSize.length === 3,
+    'output.brickBounds.brickSize must contain exactly three axis lengths'
+  );
+  const capturedSize = [brickSize[0], brickSize[1], brickSize[2]] as const;
+  for (const [axis, length] of capturedSize.entries()) {
+    validateCapacity(
+      id,
+      `output.brickBounds.brickSize[${axis}]`,
+      length,
+      1,
+      GPU_VOLUME_GRADIENT_MAXIMUM_BRICK_AXIS,
+      'GPU_VOLUME_GRADIENT_MAXIMUM_BRICK_AXIS'
+    );
+  }
+  const [brickColumns, brickRows, brickLayers] = getVolumeGradientBrickCounts(
+    dimensions,
+    capturedSize
+  );
+  const brickCount = brickColumns * brickRows * brickLayers;
+  validateSinglePackedView(minimum, ['float32'], `${id} output.brickBounds.minimum`, id);
+  validateViewLength(id, 'output.brickBounds.minimum', minimum, brickCount);
+  validateSinglePackedView(maximum, ['float32'], `${id} output.brickBounds.maximum`, id);
+  validateViewLength(id, 'output.brickBounds.maximum', maximum, brickCount);
+  validateSinglePackedView(validity, ['uint32'], `${id} output.brickBounds.validity`, id);
+  validateViewLength(id, 'output.brickBounds.validity', validity, brickCount);
+  return {brickSize: capturedSize, minimum, maximum, validity};
 }

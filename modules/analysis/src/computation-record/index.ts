@@ -73,6 +73,16 @@ export type {
 } from './validate-computation-record';
 export {createGPUComputationMetrics, createGPUComputationCaptures} from './computation-metrics';
 export type {GPUComputationTimingInput} from './computation-metrics';
+export {GPUComputationByteLedger} from './byte-ledger/index';
+export type {
+  GPUComputationByteAccounting,
+  GPUComputationByteAllocation,
+  GPUComputationByteLedgerProps,
+  GPUComputationNodeStorageBytes,
+  GPUComputationStorageBytes,
+  GPUComputationTransferBytes,
+  GPUComputationTransferRange
+} from './byte-ledger/index';
 export {toChromeTraceEvents} from './export-chrome-trace';
 export type {ChromeTraceEvent} from './export-chrome-trace';
 export {toModelExplorerGraph} from './export-model-explorer';

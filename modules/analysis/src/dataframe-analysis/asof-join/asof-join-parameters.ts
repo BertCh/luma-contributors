@@ -22,7 +22,9 @@ const MAXIMUM_FLOAT32 = (2 - 2 ** -23) * 2 ** 127;
  */
 export function getGPUAsOfJoinParameterValues(tolerance: number): Float32Array;
 export function getGPUAsOfJoinParameterValues(tolerance: bigint): Uint32Array;
-export function getGPUAsOfJoinParameterValues(tolerance: number | bigint): Float32Array | Uint32Array;
+export function getGPUAsOfJoinParameterValues(
+  tolerance: number | bigint
+): Float32Array | Uint32Array;
 export function getGPUAsOfJoinParameterValues(
   tolerance: number | bigint
 ): Float32Array | Uint32Array {

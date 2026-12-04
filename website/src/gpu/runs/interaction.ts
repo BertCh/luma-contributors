@@ -84,11 +84,11 @@ export type RunInteractionResult = {
 /** A circle of full brightness; the rest of the picture is dimmed. World units. */
 export type Spotlight = {at: Point; radius: number};
 
-/** A CPU copy of a GPU buffer, refreshed after each run. */
-export type RunPeek = (buffer: {
-  readonly buffer: unknown;
-  readonly format: string;
-}) => Float32Array | Uint32Array | Int32Array | null;
+/** A CPU copy of a GPU buffer or packed byte range, refreshed after each run. */
+export type RunPeek = (
+  source: {readonly buffer: unknown; readonly format: string},
+  range?: {readonly byteOffset: number; readonly byteLength: number}
+) => Float32Array | Uint32Array | Int32Array | null;
 
 export type RunInteractionState<Inputs, Outputs, Extra = undefined> = {
   inputs: Inputs;
@@ -126,10 +126,15 @@ export type RunInteraction<Inputs = unknown, Outputs = unknown, Extra = undefine
    * The poster is captured there. Default: the canvas center.
    */
   rest?: Point | ((state: RunInteractionState<Inputs, Outputs, Extra>) => Point);
+  /** Resolve against the new execution before its peek results are available. */
+  resolveOnSubmit?: boolean;
   /** Resolve again when new `extra` is committed, without driving parameter changes. */
   resolveAfterRun?: boolean;
   /** Pure and cheap: called at most once per frame. */
-  resolve(pointer: RunPointer, state: RunInteractionState<Inputs, Outputs, Extra>): RunInteractionResult;
+  resolve(
+    pointer: RunPointer,
+    state: RunInteractionState<Inputs, Outputs, Extra>
+  ): RunInteractionResult;
 };
 
 // ---------------------------------------------------------------------------------------------

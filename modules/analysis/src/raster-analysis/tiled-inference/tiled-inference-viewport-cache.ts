@@ -179,7 +179,9 @@ export class TiledInferenceViewportCache<Values, Validity> {
   }
 
   /** Resolve row-major tiles on the original global lattice, including overlap contributors. */
-  requestViewport(request: TiledInferenceViewportRequest): TiledInferenceViewport<Values, Validity> {
+  requestViewport(
+    request: TiledInferenceViewportRequest
+  ): TiledInferenceViewport<Values, Validity> {
     const {level, modelId, kind, outputBounds} = request;
     const state = this.getLevel(level);
     validateRequirement(
@@ -365,9 +367,6 @@ export class TiledInferenceViewportCache<Values, Validity> {
 
 function intersects(first: GPURasterPixelBounds, second: GPURasterPixelBounds): boolean {
   return (
-    first[0] < second[2] &&
-    second[0] < first[2] &&
-    first[1] < second[3] &&
-    second[1] < first[3]
+    first[0] < second[2] && second[0] < first[2] && first[1] < second[3] && second[1] < first[3]
   );
 }

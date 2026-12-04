@@ -338,8 +338,9 @@ export function s2CellToToken(cell: bigint): string {
   return cell === 0n ? 'X' : cell.toString(16).padStart(16, '0').replace(/0+$/, '');
 }
 
-/** S2CellId of a token. */
+/** S2CellId of a token. The sentinel X encodes the zero cell ID. */
 export function s2TokenToCell(token: string): bigint {
+  if (token === 'X') return 0n;
   return BigInt(`0x${token.padEnd(16, '0')}`);
 }
 

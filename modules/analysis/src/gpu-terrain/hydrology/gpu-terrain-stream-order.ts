@@ -271,7 +271,6 @@ ${TERRAIN_FLOW_TOUR_RESOLVED_WGSL}`;
     const tour = createTerrainFlowEulerTourNodes<Parameters>(graph, {
       id,
       operation: OPERATION,
-      contributorId: id,
       width,
       height,
       declarations: `${tracing}\n${parentDeclarations}`,
@@ -572,7 +571,7 @@ ${TERRAIN_FLOW_TOUR_RESOLVED_WGSL}`;
       output.status?.iterationCount
     ]);
     const cellCount = width * height;
-    const state = createIterationState(graph, `${id}-order`, OPERATION, cellCount, id);
+    const state = createIterationState(graph, `${id}-order`, OPERATION, cellCount);
     const tracing = getTerrainFlowTracingWGSL(width, height, props.directionEncoding);
     const nodes: GPUCommandNode<Parameters>[] = [
       createWGSLKernelNode<Parameters>(graph, {

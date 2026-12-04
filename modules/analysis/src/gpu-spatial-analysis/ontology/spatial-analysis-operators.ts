@@ -54,6 +54,7 @@ type OperatorOverride = Partial<
 
 type CompleteOperatorOverride = OperatorOverride & {
   tests?: string;
+  additionalTests?: GPUSpatialAnalysisOperator['evidence']['additionalTests'];
   documentation?: string;
   execution?: Pick<GPUSpatialAnalysisOperator['evidence'], 'transientMemory' | 'dispatch'>;
 };
@@ -115,7 +116,7 @@ const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
   },
   GPULocalMoran: {status: ['invalidCount', 'overflow', 'candidateOverflow']},
   GPUHotSpotAnalysis: {status: ['invalidCount', 'overflow', 'candidateOverflow']},
-  GPUGlobalSpatialStatistics: {status: ['overflow', 'candidateOverflow']},
+  GPUGlobalSpatialStatistics: {status: ['overflow', 'candidateOverflow', 'inputIncomplete']},
   GPUPointInPolygonJoin: {status: [...COMPACT_CANDIDATE_STATUS, 'uncertainCount']},
   GPUNearestFeatureWeights: {status: ['overflow', 'candidateOverflow']},
   // Audited compact outputs: candidate loss is independent of final output capacity.
@@ -126,7 +127,7 @@ const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
   GPURandomPointsInPolygon: {status: COMPACT_CANDIDATE_STATUS},
   GPURandomPointsOnLine: {status: COMPACT_CANDIDATE_STATUS},
   GPUZoneEvents: {status: COMPACT_CANDIDATE_STATUS},
-  GPUTrajectoryEncounters: {status: COMPACT_CANDIDATE_STATUS},
+  GPUTrajectoryEncounters: {status: [...COMPACT_CANDIDATE_STATUS, 'complete']},
   GPUTrajectoryClosestApproach: {status: COMPACT_CANDIDATE_STATUS},
   GPUBoundsFilter: {status: COMPACT_CANDIDATE_STATUS},
   addFleetDwellZoneEventsRecipe: {status: COMPACT_CANDIDATE_STATUS},
@@ -238,7 +239,7 @@ const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
   addChangeOfSupportRecipe: {
     status: ['requiredCount', 'overflow', 'invalidCount', 'approximation']
   },
-  addClockEncounters: {status: COMPACT_CANDIDATE_STATUS},
+  addClockEncounters: {status: [...COMPACT_CANDIDATE_STATUS, 'complete']},
   addClusterAndOutlineRecipe: {status: [...BOUNDED_STATUS, 'invalidCount']},
   addHotSpotAnalysisRecipe: {
     status: [
@@ -1088,6 +1089,7 @@ function makeOperator(
     evidence: {
       status: override.evidence ?? 'partial',
       tests: override.tests ?? TEST_ROOT,
+      ...(override.additionalTests ? {additionalTests: override.additionalTests} : {}),
       documentation: override.documentation ?? DOCUMENTATION,
       contract: override.contract ?? 'unaudited',
       representativeSourceRows: capabilityEvidence.representativeSourceRows,

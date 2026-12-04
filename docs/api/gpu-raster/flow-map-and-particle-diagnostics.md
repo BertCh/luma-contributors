@@ -189,7 +189,7 @@ Parameter-buffer settings packed by `getGPUFlowRibbonFramesParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `width` | `number` | Full edge-to-edge width in the trajectory's native linear units. |
+| `ribbonWidth` | `number` | Full edge-to-edge width in the trajectory's native linear units. |
 | `initialNormal` (optional) | `readonly [number, number, number]` | Direction projected into the first tangent plane. Use zero to select the default, or supply a hint with at least one component normal in float32. |
 
 {/* /parameters */}

@@ -64,9 +64,7 @@ it('checks the Cartesian oracle against hand-computed feasible and infeasible pr
 it.each([-1, 0.5, 16385])('names the legal budget range when given %s', maximumIterations => {
   const {device, props} = createFixture();
   try {
-    expect(
-      () => new GPUCapacitatedPMedian({...props, unsplitSearch: {maximumIterations}})
-    ).toThrow(
+    expect(() => new GPUCapacitatedPMedian({...props, unsplitSearch: {maximumIterations}})).toThrow(
       /^unsplit-validation unsplitSearch\.maximumIterations must be an integer in \[0, 16384\]/
     );
   } finally {
@@ -183,7 +181,10 @@ it.each<RefusalCase>([
   }
 });
 
-it.each([false, true])('snapshots search options and declares bounded kernels (fixed = %s)', fixed => {
+it.each([
+  false,
+  true
+])('snapshots search options and declares bounded kernels (fixed = %s)', fixed => {
   const {device, graph, props, output, view} = createFixture();
   try {
     const assignments = output.unsplit.search.assignments;
@@ -205,7 +206,9 @@ it.each([false, true])('snapshots search options and declares bounded kernels (f
       )
     ).toBe(true);
     const kernels = getGPUCommandNodeKernelSources(nodes).filter(kernel =>
-      /-(?:seed-unsplit|unsplit-search|publish-unsplit-search|unsplit-search-status)$/.test(kernel.id)
+      /-(?:seed-unsplit|unsplit-search|publish-unsplit-search|unsplit-search-status)$/.test(
+        kernel.id
+      )
     );
     expect(kernels).toHaveLength(4);
     const search = kernels.find(kernel => kernel.id === 'unsplit-validation-unsplit-search')!;

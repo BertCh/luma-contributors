@@ -3,6 +3,7 @@
 
 import {expect, it} from 'vitest';
 import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUGlobalPoissonGLM} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {WgslExec, WgslParser, WgslReflect} from 'wgsl_reflect';
 import {RECIPES_CASES} from './cases-recipes';
 import {POINTCLOUD_AND_DATUM_CASES} from './cases-pointcloud-and-datum';
@@ -10,6 +11,7 @@ import {TERRAIN_CASES} from './cases-terrain';
 import {GEOMETRY_CASES} from './cases-geometry';
 import {CELLS_AND_JOINS_CASES} from './cases-cells-and-joins';
 import {RTS_TIME_SERIES_AUDIT_CASES} from './cases-rts-time-series';
+import {createGlobalPoissonGLMAuditProps} from './cases-dataframe';
 import {GPUTrackSimilarity} from '../../../src/gpu-spatial-analysis/index';
 import {AnalysisValidationError} from '../../../src/analysis-core/kernels/analysis-validation-error';
 import {
@@ -28,6 +30,26 @@ import {
   getExpectedRejection,
   getKernelAuditResultFailures
 } from './kernel-audit-runner';
+
+it('rejects missing and unsupported global Poisson GLM status declarations', () => {
+  const context = createKernelAuditContext('global-poisson-glm-status');
+  try {
+    const props = createGlobalPoissonGLMAuditProps(context, 16);
+    expect(() =>
+      context.construct(GPUGlobalPoissonGLM, {
+        ...props,
+        output: {...props.output, status: undefined!}
+      })
+    ).toThrow('global-poisson-glm output.status must supply all status scalars');
+
+    const status = {...props.output.status, complete: context.view('uint32', 1)};
+    expect(() =>
+      context.construct(GPUGlobalPoissonGLM, {...props, output: {...props.output, status}})
+    ).toThrow('global-poisson-glm output.status.complete has no writer');
+  } finally {
+    context.device.destroy();
+  }
+});
 
 function withRecordedCase(
   auditCase: KernelAuditCase,
@@ -60,13 +82,11 @@ function withRecordedCase(
 }
 
 function assertCoverageOutputs(kernel: WGSLKernelNodeRecord): void {
-  expect(kernel.source).toContain('(coverage & 1u) != 0u');
-  expect(kernel.source).toContain('(coverage & 2u) != 0u');
   const values: Record<string, Uint32Array> = {
-    coverage: Uint32Array.of(0, 1, 2, 3),
-    surfaceValidity: new Uint32Array(4).fill(99),
-    terrainValidity: new Uint32Array(4).fill(99),
-    canopyValidity: new Uint32Array(4).fill(99)
+    coverage: Uint32Array.of(0, 1, 2, 3, 7),
+    surfaceValidity: new Uint32Array(5).fill(99),
+    terrainValidity: new Uint32Array(5).fill(99),
+    canopyValidity: new Uint32Array(5).fill(99)
   };
   const bindings: Record<number, Uint32Array> = {};
   for (const binding of new WgslReflect(kernel.source).storage) {
@@ -74,17 +94,16 @@ function assertCoverageOutputs(kernel: WGSLKernelNodeRecord): void {
     if (!value) throw new Error(`unexpected coverage binding ${binding.name}`);
     bindings[binding.binding] = value;
   }
-  // Execute the actual generated module over four rows. The independent truth table is the
-  // four possible two-bit words: bit 0 means surface and bit 1 means ground (terrain/canopy).
+  // The last row has both elevation bands and a canopy difference that exceeds float32.
   new WgslExec(new WgslParser().parse(kernel.source)).dispatchWorkgroups(
     kernel.entryPoint,
     [1, 1, 1],
     {0: bindings},
-    {constants: {...kernel.constants, INVOCATION_COUNT: 4}}
+    {constants: {...kernel.constants, INVOCATION_COUNT: 5}}
   );
-  expect(Array.from(values['surfaceValidity'])).toEqual([0, 1, 0, 1]);
-  expect(Array.from(values['terrainValidity'])).toEqual([0, 0, 1, 1]);
-  expect(Array.from(values['canopyValidity'])).toEqual([0, 0, 1, 1]);
+  expect(Array.from(values['surfaceValidity'])).toEqual([0, 1, 0, 1, 1]);
+  expect(Array.from(values['terrainValidity'])).toEqual([0, 0, 1, 1, 1]);
+  expect(Array.from(values['canopyValidity'])).toEqual([0, 0, 1, 1, 0]);
 }
 
 function assertStopCubeInputs(
@@ -150,12 +169,18 @@ it('B1 rejects a coverage shader with swapped surface and ground masks', () => {
     const swapped = {
       ...kernel,
       source: kernel.source.replace(
-        /\(coverage & ([12])u\)/g,
-        (_match, bit: string) => `(coverage & ${bit === '1' ? '2' : '1'}u)`
+        /\((\w+) & ([12])u\)/g,
+        (_match, word: string, bit: string) => `(${word} & ${bit === '1' ? '2' : '1'}u)`
       )
     };
     expect(swapped.source).not.toBe(kernel.source);
     expect(() => assertCoverageOutputs(swapped)).toThrow();
+    const ignoresOverflow = {
+      ...kernel,
+      source: kernel.source.replace(/\(\w+ & 4u\) == 0u/, 'true')
+    };
+    expect(ignoresOverflow.source).not.toBe(kernel.source);
+    expect(() => assertCoverageOutputs(ignoresOverflow)).toThrow();
   });
 });
 
@@ -429,13 +454,6 @@ it('UNI-01 registers coverage-to-validity inputs, ground bit, writers and dispat
         ['terrainValidity', 'read_write', 'uint32', rows],
         ['canopyValidity', 'read_write', 'uint32', rows]
       ]);
-      // Coverage flags are independent: surface=1, ground=2. Both terrain and canopy use ground.
-      expect(kernel.source).toContain('let coverage = readCoverage(index)');
-      expect(kernel.source).toContain('(coverage & 1u) != 0u');
-      expect(kernel.source).toContain('(coverage & 2u) != 0u');
-      expect(kernel.source).toContain('writeSurfaceValidity(index, select(0u, 1u,');
-      expect(kernel.source).toContain('writeTerrainValidity(index, ground)');
-      expect(kernel.source).toContain('writeCanopyValidity(index, ground)');
       assertCoverageOutputs(kernel);
       expect(kernel.body).toBe('runPointCloudRow(index, localInvocationIndex);');
       expect(kernel.workgroupSize).toEqual([256, 1, 1]);

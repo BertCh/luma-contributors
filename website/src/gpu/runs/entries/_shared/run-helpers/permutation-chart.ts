@@ -77,7 +77,8 @@ export function drawReferenceHistogram(options: {
   const tallest = Math.max(...counts);
   histogram.write(counts.map(count => count / tallest));
   const [left, bottom, right, top] = rectangle;
-  const getX = (value: number) => (left + ((value - minimum) / span) * (right - left)) * world.width;
+  const getX = (value: number) =>
+    (left + ((value - minimum) / span) * (right - left)) * world.width;
   const mean = total / finiteCount;
   const glyphs: RunGlyph[] = [
     {

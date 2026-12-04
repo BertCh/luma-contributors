@@ -35,13 +35,31 @@ function payload(word: number, byteLength = 8) {
 
 it('refuses invalid cache limits and level declarations with named messages', () => {
   const failures: [Partial<TiledInferenceViewportCacheProps>, RegExp][] = [
-    [{maximumEntryCount: 0}, /^tiled-inference-viewport-cache maximumEntryCount.*\[1, 4294967295\]/],
-    [{maximumCacheByteLength: Number.MAX_SAFE_INTEGER + 1}, /^tiled-inference-viewport-cache maximumCacheByteLength.*\[1, 9007199254740991\]/],
-    [{maximumViewportTileCount: 0}, /^tiled-inference-viewport-cache maximumViewportTileCount.*\[1, 4294967295\]/],
+    [
+      {maximumEntryCount: 0},
+      /^tiled-inference-viewport-cache maximumEntryCount.*\[1, 4294967295\]/
+    ],
+    [
+      {maximumCacheByteLength: Number.MAX_SAFE_INTEGER + 1},
+      /^tiled-inference-viewport-cache maximumCacheByteLength.*\[1, 9007199254740991\]/
+    ],
+    [
+      {maximumViewportTileCount: 0},
+      /^tiled-inference-viewport-cache maximumViewportTileCount.*\[1, 4294967295\]/
+    ],
     [{levels: []}, /^tiled-inference-viewport-cache levels must supply at least one/],
-    [{levels: [null as never]}, /^tiled-inference-viewport-cache levels\[0\].*grid and inputRevision/],
-    [{levels: [VIEWPORT_LEVELS[0], VIEWPORT_LEVELS[0]]}, /^tiled-inference-viewport-cache levels.*unique grid.level/],
-    [{levels: [{...VIEWPORT_LEVELS[0], inputRevision: -1}]}, /^tiled-inference-viewport-cache levels\[0\].inputRevision.*\[0, 9007199254740991\]/],
+    [
+      {levels: [null as never]},
+      /^tiled-inference-viewport-cache levels\[0\].*grid and inputRevision/
+    ],
+    [
+      {levels: [VIEWPORT_LEVELS[0], VIEWPORT_LEVELS[0]]},
+      /^tiled-inference-viewport-cache levels.*unique grid.level/
+    ],
+    [
+      {levels: [{...VIEWPORT_LEVELS[0], inputRevision: -1}]},
+      /^tiled-inference-viewport-cache levels\[0\].inputRevision.*\[0, 9007199254740991\]/
+    ],
     [{levels: [{...VIEWPORT_LEVELS[0], halo: 2}]}, /^tiled-inference-viewport-cache halo.*\[0, 1\]/]
   ];
   for (const [overrides, message] of failures) {
@@ -189,11 +207,13 @@ it('plans guarded windows over inward-shifted edge tiles in global row-major ord
   const level = VIEWPORT_LEVELS[0];
   const cache = new TiledInferenceViewportCache<Uint32Array, Uint32Array>({
     ...OPTIONS,
-    levels: [{
-      ...level,
-      grid: {...level.grid, width: 13, height: 7},
-      receptiveFieldRadius: 1
-    }],
+    levels: [
+      {
+        ...level,
+        grid: {...level.grid, width: 13, height: 7},
+        receptiveFieldRadius: 1
+      }
+    ],
     maximumViewportTileCount: 4
   });
   const guarded = cache.requestViewport({...REQUEST, outputBounds: [8, 3, 9, 4]});
@@ -223,14 +243,17 @@ it('isolates prediction heads and embeddings and drops stale publications on hal
   expect(cache.requestViewport({...both, modelId: 'new-head'}).tiles[0].value).toBeUndefined();
   expect(cache.requestViewport({...embedding, kind: 'prediction'}).tiles[0].value).toBeUndefined();
   expect(cache.requestViewport(embedding).tiles[0].value?.values).toBe(retainedEmbedding.values);
-  expect(cache.requestViewport(embedding).tiles[0].value?.validity).toBe(retainedEmbedding.validity);
+  expect(cache.requestViewport(embedding).tiles[0].value?.validity).toBe(
+    retainedEmbedding.validity
+  );
 
   // The left tile's exclusive right edge touches this edit. The right tile overlaps it.
   expect(prediction.tiles[1].publish(payload(8)).accepted).toBe(true);
   expect(cache.invalidate(0, 1, [6, 0, 7, 1]).map(value => value.values[0])).toEqual([8]);
   expect(prediction.tiles[1].publish(payload(9)).accepted).toBe(false);
   expect(cache.requestViewport(both).tiles.map(({value}) => value?.values[0])).toEqual([
-    0x80000000, undefined
+    0x80000000,
+    undefined
   ]);
   expect(cache.requestViewport(embedding).tiles[0].value?.values).toBe(retainedEmbedding.values);
   const refreshed = cache.requestViewport(both);

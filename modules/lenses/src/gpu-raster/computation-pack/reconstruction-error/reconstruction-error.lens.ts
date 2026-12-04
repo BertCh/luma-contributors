@@ -22,7 +22,8 @@ defineLensScenario({
     path: '../gpu-raster/computation-pack/reconstruction-error/reconstruction-error.example.ts'
   },
   presentation: {
-    primaryOutputCaptureId: 'gpu-raster-representation-error-report-snapshots-neuralReconstruction-0'
+    primaryOutputCaptureId:
+      'gpu-raster-representation-error-report-snapshots-neuralReconstruction-0'
   },
   load: () => import('./reconstruction-error.run')
 });

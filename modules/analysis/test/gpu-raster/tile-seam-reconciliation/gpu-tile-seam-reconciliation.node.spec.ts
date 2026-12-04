@@ -104,12 +104,18 @@ it('names invalid tile geometry, shape and solver budget', () => {
       'tiles cell count must be at most 2147483648'
     );
     invalid({...props, connectivity: 6 as 4}, 'connectivity must be 4 or 8');
-    invalid({...props, localRegionKey: 'class' as 'label'}, 'localRegionKey must be label-and-class or label');
+    invalid(
+      {...props, localRegionKey: 'class' as 'label'},
+      'localRegionKey must be label-and-class or label'
+    );
     for (const maximumIterations of [0, 1.5, 1025]) {
       invalid({...props, maximumIterations}, 'maximumIterations must be an integer in [1, 1024]');
     }
     invalid({...props, tiles: []}, 'tiles.length must be an integer in [1, 256]');
-    invalid({...props, tiles: [42 as unknown as typeof first]}, 'tiles[0] must describe a raster tile core');
+    invalid(
+      {...props, tiles: [42 as unknown as typeof first, second]},
+      'tiles[0] must describe a raster tile core'
+    );
     invalid(
       {...props, tiles: new Array(257).fill(first)},
       'tiles.length must be an integer in [1, 256]'

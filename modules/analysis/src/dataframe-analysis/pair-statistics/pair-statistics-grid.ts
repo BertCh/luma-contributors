@@ -548,8 +548,6 @@ ${getStudyWindowWGSL(getStudyWindowWGSLOptions(studyWindow))}`
       ? createTransientView(graph, `${id}-statistics`, 'float32', statisticsLength)
       : createContributorTransientView(
           graph,
-          operation,
-          statisticsScratch.ownerId,
           `${statisticsScratch.ownerId}-internal-statistics`,
           'float32',
           statisticsLength,

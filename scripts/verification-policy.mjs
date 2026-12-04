@@ -269,7 +269,10 @@ export function listTestFiles(rootDirectory, kind = 'headless', environment = pr
   return visit('modules').sort();
 }
 
-const MAXIMUM_HEADLESS_CHUNK_FILES = 24;
+// One Chromium page runs a whole chunk, and its renderer grows about 60 MB per Kepler file. At 24
+// files, Kepler chunks closed the browser connection in about half of runs (2026-12-04, peak about
+// 1.7 GB renderer RSS); 16 and 20 file groups were stable.
+const MAXIMUM_HEADLESS_CHUNK_FILES = 16;
 
 // Use 2 only where the measured single-worker peak is under about 4 GiB. Source: r19 final
 // area runs 2026-11-20: GSA 4.6, raster + network 5.8, analysis rest 4.8, Kepler 4.4, lenses 3.7 GiB.
@@ -569,6 +572,7 @@ export async function mapWithConcurrency(values, concurrency, callback) {
 export const VERIFICATION_STEPS = [
   'lint',
   'check-upstream-first',
+  'check-format-parser-imports',
   'check-contributor-contract',
   'typecheck',
   'typecheck-tests',

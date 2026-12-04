@@ -28,7 +28,10 @@ import {
   type CPURasterOperationBand
 } from '../raster-grid/raster-operation-band';
 import type {RasterWalkingCostOperationProps} from './gpu-raster-walking-cost-operation';
-import {isPackedWalkingCostAffineValid, validateRasterWalkingCostAffine} from './walking-cost-affine';
+import {
+  isPackedWalkingCostAffineValid,
+  validateRasterWalkingCostAffine
+} from './walking-cost-affine';
 
 export type CPURasterWalkingCostInput = {
   elevation: CPURasterOperationBand;

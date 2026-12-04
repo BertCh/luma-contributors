@@ -16,23 +16,30 @@ export const BUFFER_IDENTITIES = [801, 45, 801, 7];
 type Position = readonly [number, number];
 
 export function triangleInradiusOnCPU(first: Position, second: Position, third: Position): number {
-  const distance = (start: Position, end: Position) => Math.hypot(end[0] - start[0], end[1] - start[1]);
+  const distance = (start: Position, end: Position) =>
+    Math.hypot(end[0] - start[0], end[1] - start[1]);
   const lengths = [distance(first, second), distance(second, third), distance(third, first)];
   const semiperimeter = lengths.reduce((total, length) => total + length, 0) / 2;
-  const area = Math.sqrt(lengths.reduce((product, length) => product * (semiperimeter - length), semiperimeter));
+  const area = Math.sqrt(
+    lengths.reduce((product, length) => product * (semiperimeter - length), semiperimeter)
+  );
   return area / semiperimeter;
 }
 
 /** Source rows whose independently buffered rectangle has this point on a side. */
 export function rectangleBoundaryOwnersOnCPU(
-  sources: readonly Rectangle[], distances: readonly number[], [horizontal, vertical]: Position
+  sources: readonly Rectangle[],
+  distances: readonly number[],
+  [horizontal, vertical]: Position
 ): number[] {
   return sources.flatMap((source, row) => {
     const buffered = bufferRectangleOnCPU(source, distances[row]);
     if (!buffered) return [];
     const [west, south, east, north] = buffered;
-    const onVertical = (horizontal === west || horizontal === east) && south <= vertical && vertical <= north;
-    const onHorizontal = (vertical === south || vertical === north) && west <= horizontal && horizontal <= east;
+    const onVertical =
+      (horizontal === west || horizontal === east) && south <= vertical && vertical <= north;
+    const onHorizontal =
+      (vertical === south || vertical === north) && west <= horizontal && horizontal <= east;
     return onVertical || onHorizontal ? [row] : [];
   });
 }
@@ -55,8 +62,10 @@ export function bufferRectangleOnCPU(bounds: Rectangle, distance: number): Recta
 }
 
 function intersectionArea(first: Rectangle, second: Rectangle) {
-  return Math.max(0, Math.min(first[2], second[2]) - Math.max(first[0], second[0])) *
-    Math.max(0, Math.min(first[3], second[3]) - Math.max(first[1], second[1]));
+  return (
+    Math.max(0, Math.min(first[2], second[2]) - Math.max(first[0], second[0])) *
+    Math.max(0, Math.min(first[3], second[3]) - Math.max(first[1], second[1]))
+  );
 }
 
 function describe(cells: Rectangle[], sources: readonly Rectangle[]): BufferComponent {
@@ -69,7 +78,8 @@ function describe(cells: Rectangle[], sources: readonly Rectangle[]): BufferComp
     ],
     area: cells.reduce((sum, cell) => sum + intersectionArea(cell, cell), 0),
     sources: sources.flatMap((source, row) =>
-      cells.some(cell => intersectionArea(cell, source) > 0) ? [row] : []),
+      cells.some(cell => intersectionArea(cell, source) > 0) ? [row] : []
+    ),
     cells
   };
 }
@@ -85,14 +95,20 @@ export function bufferRectanglesOnCPU(
     return rectangle ? [rectangle] : [];
   });
   if (!dissolve) return rectangles.map(rectangle => describe([rectangle], sources));
-  const ordered = (values: number[]) => [...new Set(values)].sort((first, second) => first - second);
+  const ordered = (values: number[]) =>
+    [...new Set(values)].sort((first, second) => first - second);
   const horizontal = ordered(rectangles.flatMap(bounds => [bounds[0], bounds[2]]));
   const vertical = ordered(rectangles.flatMap(bounds => [bounds[1], bounds[3]]));
   const cells = new Map<string, Rectangle>();
   const key = (column: number, row: number) => `${column},${row}`;
   for (let row = 1; row < vertical.length; row++) {
     for (let column = 1; column < horizontal.length; column++) {
-      const cell: Rectangle = [horizontal[column - 1], vertical[row - 1], horizontal[column], vertical[row]];
+      const cell: Rectangle = [
+        horizontal[column - 1],
+        vertical[row - 1],
+        horizontal[column],
+        vertical[row]
+      ];
       if (rectangles.some(rectangle => intersectionArea(rectangle, cell) > 0)) {
         cells.set(key(column, row), cell);
       }

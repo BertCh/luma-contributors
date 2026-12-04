@@ -6,8 +6,12 @@ import {type VertexFormat, vertexFormatDecoder} from '@luma.gl/core';
 import type {GraphDataView} from '@luma.gl/graph/gpu-core';
 import type {GPURasterCoordinateReferenceSystem} from '@luma.gl/graph/gpu-raster';
 import {type RasterGridAffine, resolveGPURasterContext} from '../contracts/raster-grid';
-import {type GPUSpatialContext, validateGPUSpatialContext} from '../contracts/spatial-context';
+import type {GPUSpatialContext} from '../contracts/spatial-context';
 import {validateMaximumCount, validateRequirement} from '../kernels/gpu-contributor-utils';
+import {
+  validateGPURepresentationFrame,
+  validateGPURepresentationFrameCompatibility
+} from './representation-frame';
 
 const REPRESENTATION_KINDS = [
   'splat',
@@ -28,11 +32,15 @@ export type GPURepresentationFrame = Readonly<{
   axes: readonly [string, string] | readonly [string, string, string];
   /** One unit per axis. Use 'native' for an unknown local scale. */
   units: readonly [string, string] | readonly [string, string, string];
+  /** World coordinate of stored zero, in storage axis order and units. */
+  origin?: readonly [number, number] | readonly [number, number, number];
   spatialContext?: GPUSpatialContext;
   /** Opaque CRS metadata as supplied by the caller. */
   coordinateReferenceSystem?: GPURasterCoordinateReferenceSystem;
   /** Datum of heights above a reference surface, when declared. */
   verticalDatum?: string;
+  /** Coordinate epoch as a decimal year, when declared. */
+  epoch?: number;
 }>;
 
 /**
@@ -74,11 +82,13 @@ export type GPURepresentationDescriptor = Readonly<{
   fields: Readonly<Record<string, GPURepresentationField>>;
 }>;
 
-/** Checks a declaration and optional view formats, strides and row widths at construction. */
+/** Checks the declaration, bound views and any expected consumer frame at construction. */
 export function validateGPURepresentationDescriptor(
   id: string,
   descriptor: GPURepresentationDescriptor,
-  views?: Readonly<Record<string, Pick<GraphDataView, 'format' | 'byteStride' | 'rowByteLength'>>>
+  views?: Readonly<Record<string, Pick<GraphDataView, 'format' | 'byteStride' | 'rowByteLength'>>>,
+  expectedFrame?: GPURepresentationFrame,
+  scope: 'all' | 'horizontal' = 'all'
 ): void {
   validateRequirement(id, descriptor != null, 'descriptor must be given');
   validateRequirement(
@@ -87,30 +97,10 @@ export function validateGPURepresentationDescriptor(
     `descriptor.kind must be one of ${REPRESENTATION_KINDS.join(', ')}`
   );
   const {frame, grid, fields} = descriptor;
-  validateRequirement(id, frame != null && isNonEmptyString(frame.id), 'frame.id must be nonempty');
-  validateRequirement(
-    id,
-    Array.isArray(frame.axes) &&
-      (frame.axes.length === 2 || frame.axes.length === 3) &&
-      Array.from(frame.axes).every(isNonEmptyString) &&
-      new Set(Array.from(frame.axes, axis => axis.trim())).size === frame.axes.length,
-    'frame.axes must contain two or three distinct nonempty labels in storage order'
-  );
-  validateRequirement(
-    id,
-    Array.isArray(frame.units) &&
-      frame.units.length === frame.axes.length &&
-      Array.from(frame.units).every(isNonEmptyString),
-    'frame.units must contain one nonempty unit per axis'
-  );
-  validateRequirement(
-    id,
-    frame.verticalDatum === undefined || isNonEmptyString(frame.verticalDatum),
-    'frame.verticalDatum must be nonempty when supplied'
-  );
-  if (frame.spatialContext !== undefined) {
-    validateRequirement(id, frame.spatialContext != null, 'frame.spatialContext must be given');
-    validateGPUSpatialContext(`${id} frame.spatialContext`, frame.spatialContext);
+  if (expectedFrame === undefined) {
+    validateGPURepresentationFrame(id, frame);
+  } else {
+    validateGPURepresentationFrameCompatibility(id, frame, expectedFrame, scope);
   }
   if (grid !== undefined) {
     validateRepresentationGrid(id, grid, frame.axes.length);

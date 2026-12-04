@@ -115,14 +115,21 @@ function captureRecipeDiagnostics(
 ) {
   const mask = result.intermediates.thresholded.storage.values;
   const stageWords = harness.allocate('stage-certificates', 'uint32', [17, 17, 17, 17]).view;
-  const maskWords = harness.allocate('thresholded-mask', 'uint32', new Uint32Array(mask.length)).view;
+  const maskWords = harness.allocate(
+    'thresholded-mask',
+    'uint32',
+    new Uint32Array(mask.length)
+  ).view;
   const names = ['physarum', 'threshold', 'skeleton-network', 'trail-network'];
-  const stages = names.map((stage, index) => ({
-    name: `stage${index}`,
-    view: result.status.stages.find(candidate => candidate.stage === stage)!.status.complete!,
-    type: 'u32',
-    access: 'read'
-  }) as const);
+  const stages = names.map(
+    (stage, index) =>
+      ({
+        name: `stage${index}`,
+        view: result.status.stages.find(candidate => candidate.stage === stage)!.status.complete!,
+        type: 'u32',
+        access: 'read'
+      }) as const
+  );
   harness.graph.add(
     createWGSLKernelNode(harness.graph, {
       id: 'read-trail-diagnostics',
@@ -216,9 +223,9 @@ async function expectNetwork(
   expect((await harness.readWords('recipe-end-cells')).slice(0, oracle.edges.length)).toEqual(
     oracle.edges.map(edge => edge.cells.at(-1))
   );
-  expect((await harness.readFloats('recipe-node-positions')).slice(0, 2 * oracle.nodes.length)).toEqual(
-    oracle.nodes.flatMap(position)
-  );
+  expect(
+    (await harness.readFloats('recipe-node-positions')).slice(0, 2 * oracle.nodes.length)
+  ).toEqual(oracle.nodes.flatMap(position));
   expect((await harness.readFloats('recipe-vertices')).slice(0, 2 * offsets.at(-1)!)).toEqual(
     oracle.edges.flatMap(edge => edge.cells.flatMap(position))
   );
@@ -380,7 +387,9 @@ it('publishes the west attachment cell of a contracted 7 by 7 plus junction', as
     const oracle = traceSkeletonOnCPU(foreground, grid);
     await expectNetwork(harness, oracle);
     const edgeCount = (await harness.readWords('recipe-edge-count'))[0];
-    const westEdge = (await harness.readWords('recipe-start-cells')).slice(0, edgeCount).indexOf(21);
+    const westEdge = (await harness.readWords('recipe-start-cells'))
+      .slice(0, edgeCount)
+      .indexOf(21);
     expect(westEdge).toBeGreaterThanOrEqual(0);
     const endNode = (await harness.readWords('recipe-endpoints'))[2 * westEdge + 1];
     const positions = await harness.readFloats('recipe-node-positions');
@@ -420,7 +429,12 @@ it('reads a real Physarum deposit in the same submission without changing the tr
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const harness = createHarness(device);
-  const grid: GPURasterMetadata = {...TRAIL_GRID, width: 5, height: 5, pixelInterpretation: 'point'};
+  const grid: GPURasterMetadata = {
+    ...TRAIL_GRID,
+    width: 5,
+    height: 5,
+    pixelInterpretation: 'point'
+  };
   const activeCells = [11, 12, 13];
   const mask = Uint32Array.from({length: 25}, (_, cell) => Number(activeCells.includes(cell)));
   const expected = traceSkeletonOnCPU(Array.from(mask), grid);

@@ -33,7 +33,10 @@ import {
   getLensScenario,
   toRecordedLensFile
 } from '../../../src/computation-lenses/registry-implementation';
-import {getLensAdapterLabel, runLensScenario} from '../../../src/computation-lenses/run-lens-scenario';
+import {
+  getLensAdapterLabel,
+  runLensScenario
+} from '../../../src/computation-lenses/run-lens-scenario';
 import {
   runRasterLens,
   type RasterLensSession
@@ -60,11 +63,7 @@ const HALO_SIZE = 1;
 const DATA_RANGE = 14;
 const TOLERANCE = 0.5;
 // prettier-ignore
-const SOURCE = Float32Array.of(
-  0, 99, 5, 0, 2, 14, 4,
-  5, 0, 5, 5, 6, 0, 9,
-  0, 5, 0, 5, 5, 11, 13
-);
+const SOURCE = Float32Array.of(0, 99, 5, 0, 2, 14, 4, 5, 0, 5, 5, 6, 0, 9, 0, 5, 0, 5, 5, 11, 13);
 const VALIDITY = new Uint32Array(CELL_COUNT).fill(1);
 VALIDITY[1] = 0;
 
@@ -114,7 +113,12 @@ test('archives both payloads and exact reconstruction words, and reports error o
   expect(words('sourceValidity')).toEqual(VALIDITY);
   expect(values('errorParameters')).toEqual([TOLERANCE, DATA_RANGE]);
   expect(capture('neuralReconstruction').id).toBe(presentation?.primaryOutputCaptureId);
-  for (const name of ['sourceValues', 'sourceValidity', 'blockReconstruction', 'neuralReconstruction']) {
+  for (const name of [
+    'sourceValues',
+    'sourceValidity',
+    'blockReconstruction',
+    'neuralReconstruction'
+  ]) {
     expect(capture(name).geometry).toMatchObject({
       kind: 'raster',
       shape: [7, 3],
@@ -145,18 +149,30 @@ test('archives both payloads and exact reconstruction words, and reports error o
   const haloSize = numericChoice('haloSize');
   const dataRange = numericChoice('dataRange');
   const tolerance = numericChoice('tolerance');
-  expect([tileSize, haloSize, dataRange, tolerance]).toEqual([TILE_SIZE, HALO_SIZE, DATA_RANGE, TOLERANCE]);
+  expect([tileSize, haloSize, dataRange, tolerance]).toEqual([
+    TILE_SIZE,
+    HALO_SIZE,
+    DATA_RANGE,
+    TOLERANCE
+  ]);
   expect(numericChoice('maximumIterations')).toBe(1);
   const encodedModel = choice('model');
   if (typeof encodedModel !== 'string') throw new Error('Missing neural model topology');
   const topology: unknown = JSON.parse(encodedModel);
-  expect(topology).toEqual({bandCount: 1, hiddenWidths: [], encoding: {kind: 'fourier', frequencyCount: 1}});
+  expect(topology).toEqual({
+    bandCount: 1,
+    hiddenWidths: [],
+    encoding: {kind: 'fourier', frequencyCount: 1}
+  });
   const model = topology as GPURasterNeuralFieldModel;
   expect(record.axes.keySpaces.find(space => space.id === 'tiles')).toMatchObject({
-    shape: [2, 1], size: 2
+    shape: [2, 1],
+    size: 2
   });
   expect(capture('representationBytes')).toMatchObject({
-    keySpace: 'representations', components: 4, role: 'output'
+    keySpace: 'representations',
+    components: 4,
+    role: 'output'
   });
   // 21 samples and mask words, two 16-byte blocks, then two 8-byte models and one validity word.
   // The neural decoder additionally needs three float32 controls and two float32 basis words.
@@ -165,9 +181,11 @@ test('archives both payloads and exact reconstruction words, and reports error o
   if (!primaryOutputCaptureId) throw new Error('Missing archived primary output');
   const context = createViewContext(record, {options: {primaryOutputCaptureId}});
   const result = renderResultView(buildResultViewModel(context), context);
-  const findTable = (keySpace: string) => findViewNodes(
-    result, node => node.tag === 'table' && node.attributes['data-key-space'] === keySpace
-  )[0];
+  const findTable = (keySpace: string) =>
+    findViewNodes(
+      result,
+      node => node.tag === 'table' && node.attributes['data-key-space'] === keySpace
+    )[0];
   const totalsTable = findTable('field');
   expect(totalsTable).toBeDefined();
   const headers = findViewNodes(totalsTable, node => node.tag === 'th').map(getViewNodeText);
@@ -194,13 +212,21 @@ test('archives both payloads and exact reconstruction words, and reports error o
   expect(values('blockCodecMaximumError')).toEqual(
     Array.from(new Float32Array(Uint32Array.from(blockOracle.maximumErrors).buffer))
   );
-  const independentBlock = decodeBlockCodecOracle(blockOracle.words, replayGrid.width, replayGrid.height);
+  const independentBlock = decodeBlockCodecOracle(
+    blockOracle.words,
+    replayGrid.width,
+    replayGrid.height
+  );
   expect(Array.from(words('blockReconstructionWords'))).toEqual(independentBlock.rasterBits);
 
   const basis: [number, number] = [frequencies[0], frequencies[1]];
   const fitted = fitSingleFourierAdamStep(replayGrid, tileSize, haloSize, source, basis);
   // Masked halos have (count, sum) = (14, 43) and (12, 74). The bias dominates both magnitudes.
-  expectNumbers(fitted.map(weights => weights[2]), [0.86, 0.925], 1e-12);
+  expectNumbers(
+    fitted.map(weights => weights[2]),
+    [0.86, 0.925],
+    1e-12
+  );
   const expectedNeuralModels = fitted.map((weights, tile) => {
     const expected = packReferenceModel(weights);
     const actual = neuralModels.subarray(2 * tile, 2 * tile + 2);
@@ -288,10 +314,17 @@ test('archives both payloads and exact reconstruction words, and reports error o
         dataRange,
         tolerance
       );
-      for (const [scope, rows] of [['Tile', expected.tiles], ['Global', [expected.global]]] as const) {
+      for (const [scope, rows] of [
+        ['Tile', expected.tiles],
+        ['Global', [expected.global]]
+      ] as const) {
         const metrics = capture(`${name}${scope}Metrics`);
         expect(metrics).toMatchObject({elementType: 'f32', components: 4});
-        expectNumbers(metrics.values, rows.flatMap(row => row.metrics), 0.0002);
+        expectNumbers(
+          metrics.values,
+          rows.flatMap(row => row.metrics),
+          0.0002
+        );
         expect(values(`${name}${scope}Counts`)).toEqual(rows.flatMap(row => row.counts));
         expect(values(`${name}${scope}Diagnostics`)).toEqual(rows.flatMap(row => row.diagnostics));
       }
@@ -350,29 +383,31 @@ function addAsymmetricValidityReport(
     )
   });
   const statusWord = () => fixture.view('uint32', Uint32Array.of(0)).view;
-  fixture.graph.add(new GPURepresentationErrorReport({
-    id: 'asymmetric-validity',
-    grid,
-    tileSize,
-    parameters: fixture.view('float32', Float32Array.from(parameters)).view,
-    reference: {
-      id: 'asymmetric-source',
-      format: 'float32',
-      storage: {kind: 'buffer', values: fixture.view('float32', SOURCE).view},
-      validity: fixture.view('uint32', referenceValidity).view
-    },
-    reconstructed: {
-      id: 'block-decode',
-      format: 'float32',
-      storage: {kind: 'buffer', values: reconstruction.values},
-      validity: reconstruction.validity
-    },
-    output: {
-      tiles: table(2, tilesCount),
-      global: table(1),
-      status: {complete: statusWord(), validity: statusWord(), invalidCount: statusWord()}
-    }
-  }));
+  fixture.graph.add(
+    new GPURepresentationErrorReport({
+      id: 'asymmetric-validity',
+      grid,
+      tileSize,
+      parameters: fixture.view('float32', Float32Array.from(parameters)).view,
+      reference: {
+        id: 'asymmetric-source',
+        format: 'float32',
+        storage: {kind: 'buffer', values: fixture.view('float32', SOURCE).view},
+        validity: fixture.view('uint32', referenceValidity).view
+      },
+      reconstructed: {
+        id: 'block-decode',
+        format: 'float32',
+        storage: {kind: 'buffer', values: reconstruction.values},
+        validity: reconstruction.validity
+      },
+      output: {
+        tiles: table(2, tilesCount),
+        global: table(1),
+        status: {complete: statusWord(), validity: statusWord(), invalidCount: statusWord()}
+      }
+    })
+  );
   return tilesCount.buffer;
 }
 
@@ -392,16 +427,29 @@ test('captures and evaluates packed subviews without touching their aligned sent
   const record = await runRasterLens({
     ...props,
     build: session => {
-      const output: RasterLensSession['output'] = (name, format, captureSpec, length = CELL_COUNT) => {
+      const output: RasterLensSession['output'] = (
+        name,
+        format,
+        captureSpec,
+        length = CELL_COUNT
+      ) => {
         if (!paddedNames.includes(name)) return session.output(name, format, captureSpec, length);
         const storage = new Uint32Array(prefixWords + length);
         storage.fill(sentinel, 0, prefixWords);
         const backing = session.input(`${name}Storage`, 'uint32', storage, false);
-        const view = session.graph.createDataView(backing.buffer, {format, length, byteOffset: prefixBytes});
+        const view = session.graph.createDataView(backing.buffer, {
+          format,
+          length,
+          byteOffset: prefixBytes
+        });
         if (captureSpec !== false) session.capture(name, view, captureSpec);
-        session.capture(`${name}Prefix`, session.graph.createDataView(backing.buffer, {
-          format: 'uint32', length: prefixWords
-        }));
+        session.capture(
+          `${name}Prefix`,
+          session.graph.createDataView(backing.buffer, {
+            format: 'uint32',
+            length: prefixWords
+          })
+        );
         return view;
       };
       return props.build({...session, output});
@@ -420,7 +468,9 @@ test('captures and evaluates packed subviews without touching their aligned sent
     const reconstruction = captureValues(`${codec}Reconstruction`);
     if (!(reconstruction instanceof Float32Array)) throw new Error('Expected float32 capture');
     expect(values(`${codec}ReconstructionWords`)).toEqual(
-      Array.from(new Uint32Array(reconstruction.buffer, reconstruction.byteOffset, reconstruction.length))
+      Array.from(
+        new Uint32Array(reconstruction.buffer, reconstruction.byteOffset, reconstruction.length)
+      )
     );
     const expected = measureReconstructionError(
       GRID.width,
@@ -431,8 +481,15 @@ test('captures and evaluates packed subviews without touching their aligned sent
       DATA_RANGE,
       TOLERANCE
     );
-    for (const [scope, rows] of [['Tile', expected.tiles], ['Global', [expected.global]]] as const) {
-      expectNumbers(values(`${codec}${scope}Metrics`), rows.flatMap(row => row.metrics), 0.0002);
+    for (const [scope, rows] of [
+      ['Tile', expected.tiles],
+      ['Global', [expected.global]]
+    ] as const) {
+      expectNumbers(
+        values(`${codec}${scope}Metrics`),
+        rows.flatMap(row => row.metrics),
+        0.0002
+      );
       expect(values(`${codec}${scope}Counts`)).toEqual(rows.flatMap(row => row.counts));
       expect(values(`${codec}${scope}Diagnostics`)).toEqual(rows.flatMap(row => row.diagnostics));
     }

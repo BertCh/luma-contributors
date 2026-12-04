@@ -80,8 +80,20 @@ describe('analysis release package', () => {
   });
 
   it('requires Arrow for native imports of the existing public barrels', () => {
-    expect(packageManifest.peerDependencies['apache-arrow']).toBe('>=17.0.0');
+    expect(packageManifest.peerDependencies['apache-arrow']).toBe('>=21.2.0');
     expect(packageManifest.peerDependenciesMeta?.['apache-arrow']?.optional ?? false).toBe(false);
+  });
+
+  it('declares loaders.gl runtime ranges and optional point-cloud type peers', () => {
+    for (const name of ['@loaders.gl/core', '@loaders.gl/scene', '@loaders.gl/tables']) {
+      expect(packageManifest.dependencies[name]).toBe('~5.0.3');
+    }
+    for (const name of ['@loaders.gl/pointclouds', '@loaders.gl/tiles-3d']) {
+      expect(packageManifest.dependencies[name]).toBeUndefined();
+      expect(packageManifest.peerDependencies[name]).toBe('~5.0.3');
+      expect(packageManifest.peerDependenciesMeta[name]?.optional).toBe(true);
+    }
+    expect(packageManifest.dependencies).not.toHaveProperty('ajv');
   });
 
   it('ships a notice inventory covering every source SPDX expression and non-MIT file', () => {

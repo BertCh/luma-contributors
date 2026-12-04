@@ -107,8 +107,16 @@ const SCENES: {name: string; scene: ClothScene; settings?: typeof CLOTH_TEST_SET
   {name: 'an empty position view at the backing buffer end', scene: {...SLOPE_CLOTH, points: []}},
   {name: 'motion restricted to the second reduction workgroup', scene: LATER_WORKGROUP_CLOTH},
   {name: 'unequal gravity and stiffness', scene: GAP_CLOTH, settings: UNEQUAL_CLOTH_SETTINGS},
-  {name: 'stopping at exactly the tolerance', scene: STOPPING_CLOTH, settings: STOPPING_CLOTH_SETTINGS},
-  {name: 'small gravity steps in a local datum', scene: makeDatumCloth(0), settings: DATUM_CLOTH_SETTINGS},
+  {
+    name: 'stopping at exactly the tolerance',
+    scene: STOPPING_CLOTH,
+    settings: STOPPING_CLOTH_SETTINGS
+  },
+  {
+    name: 'small gravity steps in a local datum',
+    scene: makeDatumCloth(0),
+    settings: DATUM_CLOTH_SETTINGS
+  },
   {
     name: 'the same steps in a datum shifted by 1000',
     scene: makeDatumCloth(1000),
@@ -149,7 +157,9 @@ it.each(SCENES)('matches the independent cloth oracle on $name', async ({scene, 
           byteOffset: uploaded.byteLength,
           length: 0
         });
-    const mask = scene.mask ? fixture.view('uint32', Uint32Array.from(scene.mask), 4).view : undefined;
+    const mask = scene.mask
+      ? fixture.view('uint32', Uint32Array.from(scene.mask), 4).view
+      : undefined;
     const parameters = fixture.view(
       'float32',
       getGPUPointCloudClothGroundParameterValues(clothSettings),
@@ -246,7 +256,10 @@ it('replays the grid origin and cell size on one compiled graph', async () => {
   try {
     const scene: ClothScene = {
       grid: {origin: [0, 0], width: 1, height: 1, cellSize: 1},
-      points: [[0.75, 0, 2], [1.5, 0, 4]],
+      points: [
+        [0.75, 0, 2],
+        [1.5, 0, 4]
+      ],
       maximumIterations: 5
     };
     const positions = fixture.view('float32x3', Float32Array.from(scene.points.flat()));
@@ -256,14 +269,16 @@ it('replays the grid origin and cell size on one compiled graph', async () => {
       getGPUPointCloudClothGroundParameterValues(CLOTH_TEST_SETTINGS)
     );
     const result = makeClothOutputs(fixture, 1, 2);
-    fixture.graph.add(new GPUPointCloudClothGround({
-      grid: scene.grid,
-      gridParameters: gridParameters.view,
-      positions: positions.view,
-      parameters: parameters.view,
-      maximumIterations: scene.maximumIterations,
-      output: result.output
-    }));
+    fixture.graph.add(
+      new GPUPointCloudClothGround({
+        grid: scene.grid,
+        gridParameters: gridParameters.view,
+        positions: positions.view,
+        parameters: parameters.view,
+        maximumIterations: scene.maximumIterations,
+        output: result.output
+      })
+    );
 
     await fixture.run();
     const initial = simulateClothReference(scene);

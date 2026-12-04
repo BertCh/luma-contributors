@@ -35,6 +35,8 @@ const MAXIMUM_SINGLE_EDGE_DIFFRACTION = 20;
 const SOUND_SPEED_METRES_PER_SECOND = 340;
 /** Leaves float32 headroom for the interval-weighted clearance and highest-band diffraction. */
 const MAXIMUM_TERRAIN_NOISE_BARRIER_HEIGHT_METERS = 2 ** 116;
+/** Keep the weight logarithm out of the subnormal range, which devices may flush to zero. */
+const MINIMUM_TERRAIN_NOISE_SOURCE_AREA = 2 ** -126;
 const DECIBEL_SCALE_WGSL = `const DECIBELS_PER_LOG2: f32 = ${10 * Math.log10(2)};`;
 
 // Sortable finite float codes allow an unsigned segmented max. Zero means unresolved and
@@ -198,6 +200,8 @@ export function createTerrainNoiseNodes<Parameters>(
   const sourceCount = props.sourcePositions.length;
   const pairCount = cellCount * sourceCount;
   const {outOfRange} = output;
+  const {unresolvedCount} = output.status;
+  const {sourceAreaWeights} = props;
   const {cellSizeMode, maximumProfileSamples} = props;
   const elevation = getRasterBufferBandNodes(graph, id, props.elevation, grid, true);
   const ground = props.groundFactor
@@ -223,6 +227,9 @@ export function createTerrainNoiseNodes<Parameters>(
   const pairLevels = outOfRange
     ? graph.createDataView(pairData.buffer, {format: 'uint32', length: pairCount})
     : pairData;
+  const unresolvedPaths = sourceAreaWeights
+    ? createTransientView(graph, `${id}-internal-unresolved-paths`, 'uint32', pairCount)
+    : undefined;
   const peakLevels = createTransientView(graph, `${id}-peak-levels`, 'uint32', cellCount);
   const pairEnergies = createTransientView(graph, `${id}-pair-energies`, 'float32', pairCount);
   const totalEnergies = createTransientView(graph, `${id}-total-energies`, 'float32', cellCount);
@@ -265,7 +272,12 @@ export function createTerrainNoiseNodes<Parameters>(
             operation: OPERATION,
             variant: ground ? 'pack-barrier-and-ground' : 'pack-barrier',
             bindings: [
-              {name: 'barrierValues', view: barrier.band.storage.values, type: 'f32', access: 'read'},
+              {
+                name: 'barrierValues',
+                view: barrier.band.storage.values,
+                type: 'f32',
+                access: 'read'
+              },
               {
                 name: 'barrierValidity',
                 view: barrier.band.validity as GraphDataView<'uint32'>,
@@ -538,6 +550,42 @@ ${ground ? GET_NAN_WGSL + getGroundRasterWGSL(Boolean(barrier)) : ''}
     }
   }`
     }),
+    ...(sourceAreaWeights && unresolvedPaths && unresolvedCount
+      ? [
+          createWGSLKernelNode(graph, {
+            id: `${id}-weight-area-paths`,
+            operation: OPERATION,
+            variant: 'weight-area-paths',
+            bindings: [
+              {name: 'areaWeights', view: sourceAreaWeights, type: 'f32', access: 'read'},
+              {name: 'pairLevels', view: pairLevels, type: 'u32', access: 'read_write'},
+              {name: 'unresolvedPaths', view: unresolvedPaths, type: 'u32', access: 'read_write'}
+            ],
+            invocationCount: pairCount,
+            declarations: DECIBEL_SCALE_WGSL + LEVEL_ENCODING_WGSL + IS_FINITE_VALUE_WGSL,
+            body: /* wgsl */ `
+  let weight = areaWeights[areaWeightsOffset + index % ${sourceCount}u];
+  let pairOutput = pairLevelsOffset + index;
+  var code = pairLevels[pairOutput];
+  if (!isFiniteValue(weight) || weight < ${MINIMUM_TERRAIN_NOISE_SOURCE_AREA}) {
+    code = UNRESOLVED;
+  } else if (code > SILENCE && weight != 1.0) {
+    // Multiply received energy by area by shifting the level before the peak and sum passes.
+    let level = decodeLevel(code) + DECIBELS_PER_LOG2 * log2(weight);
+    code = UNRESOLVED;
+    if (isFiniteValue(level)) { code = encodeLevel(level); }
+  }
+  pairLevels[pairOutput] = code;
+  unresolvedPaths[unresolvedPathsOffset + index] = select(0u, 1u, code == UNRESOLVED);`
+          }),
+          ...new GPUReduction({
+            id: `${id}-internal-unresolved-count`,
+            input: unresolvedPaths,
+            output: unresolvedCount,
+            operation: 'sum'
+          }).getCommandNodes(graph)
+        ]
+      : []),
     ...new GPUSegmentedReduction({
       id: `${id}-receiver-peaks`,
       segmentOffsets,

@@ -129,7 +129,14 @@ fn isNearer(center: u32, first: u32, second: u32) -> bool {
         {name: 'nearest', view: nearest, type: 'u32', access: 'read'},
         {name: 'probabilities', view: props.inclusionProbabilities, type: 'f32', access: 'read'},
         ...(props.parameters
-          ? [{name: 'parameters', view: props.parameters, type: 'u32' as const, access: 'read' as const}]
+          ? [
+              {
+                name: 'parameters',
+                view: props.parameters,
+                type: 'u32' as const,
+                access: 'read' as const
+              }
+            ]
           : []),
         {name: 'neighbors', view: neighbors, type: 'u32', access: 'read_write'},
         {name: 'priors', view: priors, type: 'f32', access: 'read_write'}
@@ -141,9 +148,13 @@ fn isNearer(center: u32, first: u32, second: u32) -> bool {
     if ((nearest[nearestOffset + other] & siteBit(index)) != 0u) { included |= siteBit(other); }
   }
   neighbors[neighborsOffset + index] = included;
-  ${props.parameters ? `if (index == 0u) {
+  ${
+    props.parameters
+      ? `if (index == 0u) {
     neighbors[neighborsOffset + SITE_COUNT] = parameters[parametersOffset];
-  }` : ''}
+  }`
+      : ''
+  }
   let degree = countOneBits(included);
   var minimumProbability = 1.0;
   for (var column = 0u; column < SITE_COUNT; column++) {
@@ -239,8 +250,12 @@ function getSurveyVarianceEstimateBody(siteCount: number, hasPopulationCount: bo
   }
   invalidCount[invalidCountOffset] = rejected;
   if (rejected > 0u) { return; }
-  ${hasPopulationCount ? `let populationCount = neighbors[neighborsOffset + SITE_COUNT];
-  if (populationCount < SITE_COUNT || (census && populationCount != SITE_COUNT)) { return; }` : ''}
+  ${
+    hasPopulationCount
+      ? `let populationCount = neighbors[neighborsOffset + SITE_COUNT];
+  if (populationCount < SITE_COUNT || (census && populationCount != SITE_COUNT)) { return; }`
+      : ''
+  }
   if (census) {
     variance[varianceOffset] = 0.0;
     validity[validityOffset] = 1u;

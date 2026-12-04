@@ -72,7 +72,12 @@ it.each([
   };
   let revision = 0;
   const refresh = async () => {
-    const committed = await refreshRunPeekEntries(peeks, buffer => buffer.readAsync(), ++revision, () => true);
+    const committed = await refreshRunPeekEntries(
+      peeks,
+      buffer => buffer.readAsync(),
+      ++revision,
+      () => true
+    );
     expect(committed).toBe(true);
     apply();
   };

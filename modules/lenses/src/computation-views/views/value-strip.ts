@@ -125,10 +125,16 @@ function getAutomaticScaleValues(
     const end = Math.min(window.end, getCaptureFirstKey(values) + getCaptureRowCount(values));
     for (let key = first; key < end; key++) keys.add(key);
   }
-  const automaticValues = counted
-    ? [...keys].sort((first, second) => first - second).map(key => getCaptureValue(values, key)!)
-    : values.values;
-  return Array.from(automaticValues, createCaptureValueInterpreter(record, values).interpret);
+  const {interpret} = createCaptureValueInterpreter(record, values);
+  if (counted)
+    return [...keys]
+      .sort((first, second) => first - second)
+      .map(key => interpret(getCaptureValue(values, key)!, key));
+  const firstKey = getCaptureFirstKey(values);
+  const components = values.components ?? 1;
+  return Array.from(values.values, (value, index) =>
+    interpret(value, firstKey + Math.floor(index / components))
+  );
 }
 
 /**

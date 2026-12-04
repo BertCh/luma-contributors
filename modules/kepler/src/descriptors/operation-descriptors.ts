@@ -8,7 +8,11 @@ import {CURATED_NETWORK_DISRUPTION_DESCRIPTOR} from './descriptors-curated-netwo
 import {CURATED_REGIONAL_RASTER_CHANGE_DESCRIPTOR} from './descriptors-curated-regional-raster-change';
 import {CURATED_ZONAL_EXPOSURE_DESCRIPTOR} from './descriptors-curated-zonal-exposure';
 import {CURATED_SURFACE_PREPARATION_DESCRIPTOR} from './descriptors-curated-surface-preparation';
-import {CURATED_DRAINAGE_NETWORK_DESCRIPTOR} from './descriptors-curated-drainage-network';
+import {
+  CURATED_DRAINAGE_NETWORK_DESCRIPTOR,
+  CURATED_DRAINAGE_REACHABILITY_DESCRIPTOR,
+  CURATED_DRAINAGE_TOPOLOGY_DESCRIPTOR
+} from './descriptors-curated-drainage-network';
 import {CURATED_FLEET_DWELL_DESCRIPTOR} from './descriptors-curated-fleet-dwell';
 import {CURATED_LANDSCAPE_METRICS_DESCRIPTOR} from './descriptors-curated-landscape-metrics';
 import {CURATED_EMERGING_HOT_SPOTS_DESCRIPTOR} from './descriptors-curated-emerging-hot-spots';
@@ -42,14 +46,24 @@ import {STATISTICS_OPERATION_DESCRIPTORS} from './descriptors-statistics';
 import {VALIDATION_OPERATION_DESCRIPTORS} from './descriptors-validation';
 import {TRAJECTORY_OPERATION_DESCRIPTORS} from './descriptors-trajectory';
 import {SPACETIME_OPERATION_DESCRIPTORS} from './descriptors-spacetime';
-import {MAXIMUM_CATALOG_SPLAT_ROWS} from '../analysis/catalog-splat-selection/index';
+import {
+  MAXIMUM_CATALOG_SPLAT_ROWS,
+  SPLAT_SCENE_COLUMNS
+} from '../analysis/catalog-splat-selection/catalog-splat-selection-input';
 
 const SPLAT_SELECTION_DESCRIPTOR: KeplerOperationDescriptor = {
   bindingId: 'splat-select-sphere',
   questions: ['prepare-data'],
   action: 'Select splats in a sphere',
   prominence: 3,
-  inputs: [{name: 'scene', kind: 'attributes', fields: []}],
+  inputs: [
+    {
+      name: 'scene',
+      kind: 'attributes',
+      fields: [],
+      requiredNumericColumns: Object.values(SPLAT_SCENE_COLUMNS).flat()
+    }
+  ],
   parameters: [
     {name: 'center', level: 'basic', apply: 'rebuild', defaultPolicy: {from: 'constant'}},
     {name: 'radiusMeters', level: 'basic', apply: 'rebuild', defaultPolicy: {from: 'constant'}},
@@ -112,6 +126,8 @@ export const KEPLER_OPERATION_DESCRIPTORS: readonly KeplerOperationDescriptor[] 
   CURATED_TRACK_QUALITY_DESCRIPTOR,
   CURATED_LANDSCAPE_METRICS_DESCRIPTOR,
   CURATED_DRAINAGE_NETWORK_DESCRIPTOR,
+  CURATED_DRAINAGE_TOPOLOGY_DESCRIPTOR,
+  CURATED_DRAINAGE_REACHABILITY_DESCRIPTOR,
   CURATED_SURFACE_PREPARATION_DESCRIPTOR,
   CURATED_ZONAL_EXPOSURE_DESCRIPTOR,
   CURATED_REGIONAL_RASTER_CHANGE_DESCRIPTOR,

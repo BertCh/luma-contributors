@@ -56,8 +56,13 @@ for (const [name, getFixtures] of [
     const device = await getWebGPUTestDevice();
     requireTestDevice(device);
     const {ticks, unit, cases, options} = getFixtures();
-    const {historySliceCount, harmonicCount, includeTrend, minimumSegmentLength, maximumBreakCount} =
-      options;
+    const {
+      historySliceCount,
+      harmonicCount,
+      includeTrend,
+      minimumSegmentLength,
+      maximumBreakCount
+    } = options;
     const sliceCount = ticks.length;
     const cellCount = cases.length;
     const columnCount = (includeTrend ? 2 : 1) + harmonicCount * 2;
@@ -94,7 +99,9 @@ for (const [name, getFixtures] of [
             cellSummary: harness.output('cellSummary', 'uint32', cellCount * 3),
             historyStart: harness.output('historyStart', 'uint32', cellCount),
             process: harness.output(
-              'process', 'float32', cellCount * (sliceCount - historySliceCount)
+              'process',
+              'float32',
+              cellCount * (sliceCount - historySliceCount)
             ),
             pValue: harness.output('pValue', 'float32', cellCount)
           }
@@ -107,7 +114,8 @@ for (const [name, getFixtures] of [
         const expected = reference.flatMap(entry => entry[field]);
         // Slopes per year can be large for second-spaced input. Compare with a relative
         // tolerance above unit magnitude and an absolute tolerance below it.
-        const divisor = (entry: number) => (Number.isFinite(entry) ? Math.max(1, Math.abs(entry)) : 1);
+        const divisor = (entry: number) =>
+          Number.isFinite(entry) ? Math.max(1, Math.abs(entry)) : 1;
         const difference = getMaximumAbsoluteDifference(
           result[field].map((value, index) => value / divisor(expected[index])),
           expected.map(value => value / divisor(value))

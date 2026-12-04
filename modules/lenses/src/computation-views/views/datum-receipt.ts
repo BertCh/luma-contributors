@@ -92,7 +92,7 @@ function buildNeighbourhood(
   const captures = getAllCaptures(context.record);
   const readValue = (capture: GPUComputationCapture, key: number) => {
     const value = getCaptureValue(capture, key);
-    return value === undefined || isUnknownCaptureValue(context.record, capture, value)
+    return value === undefined || isUnknownCaptureValue(context.record, capture, value, key)
       ? undefined
       : value;
   };
@@ -114,7 +114,9 @@ function buildNeighbourhood(
               ? 'unknown — value not captured'
               : getComponents(capture!, entity)
                   .map(value =>
-                    isUnknownCaptureValue(context.record, capture!, value) ? 'unknown' : value
+                    isUnknownCaptureValue(context.record, capture!, value, entity)
+                      ? 'unknown'
+                      : value
                   )
                   .join(', '),
           provenance: capture && value !== undefined ? getCaptureProvenance(capture) : 'unknown'
@@ -219,7 +221,9 @@ export function buildDatumReceiptModel(context: ViewContext): DatumReceiptModel 
       iteration: capture.iteration,
       afterNode: capture.afterNode,
       value: getComponents(capture, entity)
-        .map(value => (isUnknownCaptureValue(context.record, capture, value) ? 'unknown' : value))
+        .map(value =>
+          isUnknownCaptureValue(context.record, capture, value, entity) ? 'unknown' : value
+        )
         .join(', '),
       provenance: getCaptureProvenance(capture),
       meaning: capture.meaning,

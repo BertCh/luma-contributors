@@ -13,6 +13,9 @@ export const VOLUME_GRADIENT_ID = 'gpu-volume-gradient';
 /** Keeps the padded float32x4 gradient scratch within a 128 MiB storage binding. */
 export const GPU_VOLUME_GRADIENT_MAXIMUM_SAMPLES = 2 ** 23;
 
+/** Bounds the local reduction to at most 512 source samples per brick. */
+export const GPU_VOLUME_GRADIENT_MAXIMUM_BRICK_AXIS = 8;
+
 /** The three float32 words are the positive x, y and z sample spacings. */
 export const GPU_VOLUME_GRADIENT_PARAMETER_LENGTH = 3;
 
@@ -25,6 +28,18 @@ const MAXIMUM_SPACING = (2 - 2 ** -23) * 2 ** 127;
 
 /** Sample counts and positive native spacings of a regular volume grid, by x, y and z axis. */
 export type GPUVolumeGradientGrid = Pick<GPURepresentationVolumeGrid, 'dimensions' | 'spacing'>;
+
+/** @internal Number of bricks on each axis, including the clipped high-edge bricks. */
+export function getVolumeGradientBrickCounts(
+  [width, height, depth]: GPUVolumeGradientGrid['dimensions'],
+  [brickWidth, brickHeight, brickDepth]: GPUVolumeGradientGrid['dimensions']
+): GPUVolumeGradientGrid['dimensions'] {
+  return [
+    Math.ceil(width / brickWidth),
+    Math.ceil(height / brickHeight),
+    Math.ceil(depth / brickDepth)
+  ];
+}
 
 /** @internal */
 export function packVolumeGradientSpacing(

@@ -8,7 +8,7 @@ import {
   validateCapacity,
   validateGPUStorageBindingByteLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {type GraphDataView, GraphVectorView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GraphDataView, GraphVectorView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {
   validateDisjointWritableViews,
   validateGraphChunkBindingRanges,
@@ -46,37 +46,17 @@ export function validateTrajectoryBindings<Parameters>(
 
 /**
  * Checks aligned writable ranges within each dispatch, and logical writes across dispatches.
- * The aggregate vector is metadata only: each packed output is a separate logical chunk, so
- * the shared validator compares logical ranges across it without forbidding adjacent writes.
+ * Keep port names in the logical range check so conflicts identify both caller views.
  */
 export function validateTrajectoryWritableDispatches(
   id: string,
   groups: readonly GraphChunkDispatchViews[]
 ): void {
-  const fields = [...new Map(groups.flatMap(group => Object.entries(group))).values()].filter(
-    (view): view is GraphDataView => isGraphDataView(view) && view.length > 0
+  const fields = new Map(groups.flatMap(group => Object.entries(group)));
+  const outputs = Object.fromEntries(
+    [...fields].filter(([, view]) => isGraphDataView(view) && view.length > 0)
   );
-  const data = fields.map(view =>
-    (view.buffer.graph as GPUCommandGraph).createDataView(view.buffer, {
-      format: 'uint32',
-      byteOffset: view.byteOffset,
-      length: (view.length * view.rowByteLength) / 4
-    })
-  );
-  const length = data.reduce((total, view) => total + view.length, 0);
-  validateDisjointWritableViews(id, {
-    outputs: new GraphVectorView({
-      id: `${id}-writable-ranges`,
-      name: 'outputs',
-      format: 'uint32',
-      length,
-      valueLength: length,
-      stride: 1,
-      byteStride: 4,
-      rowByteLength: 4,
-      data
-    })
-  });
+  validateDisjointWritableViews(id, outputs, {separateDispatches: true});
   for (const group of groups) validateDisjointWritableViews(id, group);
 }
 

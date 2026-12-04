@@ -134,7 +134,12 @@ export function captureParticleFootprintOriginAttribution(
     cellCount
   );
   if (band.validity !== undefined) {
-    validateOriginView(identity, 'originAttribution.regionLabels.validity', band.validity, cellCount);
+    validateOriginView(
+      identity,
+      'originAttribution.regionLabels.validity',
+      band.validity,
+      cellCount
+    );
   }
   return Object.freeze({regionCount, regionLabels: Object.freeze({...band, storage})});
 }
@@ -155,7 +160,11 @@ export function captureParticleFootprintOriginOutput(
     output && typeof output === 'object',
     `${path} must contain caller-owned attribution destinations`
   );
-  const captured = captureConstructionFields(output, ['transitionCounts', 'originRegionId', 'status']);
+  const captured = captureConstructionFields(output, [
+    'transitionCounts',
+    'originRegionId',
+    'status'
+  ]);
   validateRequirement(
     identity,
     captured.status && typeof captured.status === 'object',

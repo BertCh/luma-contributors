@@ -378,12 +378,6 @@ export function validateVolumeSplatFitGraph<Parameters>(
       graph.device.limits.maxBufferSize,
       'device maxBufferSize'
     );
-    validateGPUStorageBindingByteLength(
-      graph.device,
-      id,
-      name,
-      byteLength,
-      'reduce the fit size'
-    );
+    validateGPUStorageBindingByteLength(graph.device, id, name, byteLength, 'reduce the fit size');
   }
 }

@@ -7,10 +7,7 @@ import {
   validateMaximumCount,
   validateRequirement
 } from '../../../../analysis-core/kernels/gpu-contributor-utils';
-import {
-  MAXIMUM_STATE_COUNT,
-  MAXIMUM_TRANSITION_COUNT
-} from '../../network-time-routing-parameters';
+import {MAXIMUM_STATE_COUNT, MAXIMUM_TRANSITION_COUNT} from '../../network-time-routing-parameters';
 import {prepareNetworkTransitCalendar} from './network-transit-feed-calendar';
 import {
   MAXIMUM_TRANSIT_CLOCK_SECOND,
@@ -176,7 +173,12 @@ export function prepareGPUNetworkTransitFeed(
     costs,
     schedule: {
       kind: 'transit-timetable',
-      temporalContext: {unit: 'second', epoch, encoding: 'float32-relative', axis: {kind: 'irregular'}}
+      temporalContext: {
+        unit: 'second',
+        epoch,
+        encoding: 'float32-relative',
+        axis: {kind: 'irregular'}
+      }
     }
   };
 }

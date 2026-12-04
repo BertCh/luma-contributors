@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  createTransientView,
   GPUSegmentedReduction,
   GPUSegmentedSort,
   type GPUCommandGraph,
@@ -11,6 +10,7 @@ import {
   type GPUSegmentedReductionOperation,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
+import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {GET_NAN_WGSL, GET_ORDERED_KEY_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   createWGSLKernelNode,
@@ -49,8 +49,15 @@ export function getRobustFacilityChoiceNodes<Parameters>(
   id: string,
   props: GPURobustFacilityChoiceProps
 ): readonly GPUCommandNode<Parameters>[] {
-  const {decisionCount, scenarioCount, costs, parameters, costsComplete, allowInfeasibleCosts, output} =
-    props;
+  const {
+    decisionCount,
+    scenarioCount,
+    costs,
+    parameters,
+    costsComplete,
+    allowInfeasibleCosts,
+    output
+  } = props;
   const cellCount = decisionCount * scenarioCount;
   const operation = 'GPURobustFacilityChoice';
   const shape = {DECISION_COUNT: decisionCount, SCENARIO_COUNT: scenarioCount};
@@ -58,7 +65,7 @@ export function getRobustFacilityChoiceNodes<Parameters>(
     name: string,
     format: Format,
     length: number
-  ) => createTransientView(graph, `${id}-${name}`, format, length);
+  ) => createContributorTransientView(graph, `${id}-internal-${name}`, format, length);
   const reduce = <Format extends 'float32' | 'uint32'>(
     name: string,
     reduction: GPUSegmentedReductionOperation,
@@ -102,7 +109,9 @@ export function getRobustFacilityChoiceNodes<Parameters>(
     ? scratch('infeasible-decisions', 'uint32', decisionCount)
     : undefined;
   const eligibleDecision = (decision: string) =>
-    infeasibleDecisions ? `infeasibleDecisions[infeasibleDecisionsOffset + ${decision}] == 0u` : 'true';
+    infeasibleDecisions
+      ? `infeasibleDecisions[infeasibleDecisionsOffset + ${decision}] == 0u`
+      : 'true';
   const feasibilityBindings = infeasibleDecisions
     ? [bind('infeasibleDecisions', infeasibleDecisions)]
     : [];
@@ -161,7 +170,13 @@ export function getRobustFacilityChoiceNodes<Parameters>(
   let unreachable = costBits[costBitsOffset + index] == 0x7f800000u;
   infeasibleCells[infeasibleCellsOffset + index] = select(0u, 1u, unreachable);`
           }),
-          ...reduce('infeasible-by-decision', 'max', infeasibleCells, decisionOffsets, infeasibleDecisions)
+          ...reduce(
+            'infeasible-by-decision',
+            'max',
+            infeasibleCells,
+            decisionOffsets,
+            infeasibleDecisions
+          )
         ]
       : []),
     createWGSLKernelNode(graph, {
@@ -195,7 +210,9 @@ ${GET_ORDERED_KEY_WGSL}`,
     (magnitude >= MINIMUM_NORMAL_BITS && magnitude <= bitcast<u32>(MAXIMUM_ABSOLUTE_COST));
   let cost = bitcast<f32>(select(0u, bits, usable && magnitude != 0u));
   transposedCosts[transposedCostsOffset + scenario * DECISION_COUNT + decision] = ${
-    infeasibleDecisions ? `select(2.0 * MAXIMUM_ABSOLUTE_COST, cost, ${eligibleDecision('decision')})` : 'cost'
+    infeasibleDecisions
+      ? `select(2.0 * MAXIMUM_ABSOLUTE_COST, cost, ${eligibleDecision('decision')})`
+      : 'cost'
   };
   invalidCells[invalidCellsOffset + index] = select(1u, 0u, ${
     infeasibleDecisions ? 'usable || bits == 0x7f800000u' : 'usable'
@@ -218,7 +235,10 @@ ${GET_ORDERED_KEY_WGSL}`,
       variant: 'publish-status',
       invocationCount: scenarioCount,
       constants: infeasibleDecisions
-        ? {SCENARIO_COUNT: scenarioCount, MAXIMUM_ABSOLUTE_COST: GPU_ROBUST_FACILITY_CHOICE_MAXIMUM_ABSOLUTE_COST}
+        ? {
+            SCENARIO_COUNT: scenarioCount,
+            MAXIMUM_ABSOLUTE_COST: GPU_ROBUST_FACILITY_CHOICE_MAXIMUM_ABSOLUTE_COST
+          }
         : {SCENARIO_COUNT: scenarioCount},
       bindings: [
         {...bind('parameterBits', parameters), type: 'u32'},
@@ -243,7 +263,9 @@ ${ROBUST_FACILITY_TAIL_WGSL}`,
   let certified = ${costsComplete ? 'costsComplete[costsCompleteOffset] == 1u' : 'true'};
   let completeResult = count == 0u && alphaValid && certified${
     // Every scenario has an eligible entry if any whole decision row is eligible.
-    infeasibleDecisions ? ' && scenarioMinima[scenarioMinimaOffset + index] <= MAXIMUM_ABSOLUTE_COST' : ''
+    infeasibleDecisions
+      ? ' && scenarioMinima[scenarioMinimaOffset + index] <= MAXIMUM_ABSOLUTE_COST'
+      : ''
   };
   scenarioMinimum[scenarioMinimumOffset + index] =
     select(getNaN(), scenarioMinima[scenarioMinimaOffset + index], completeResult);

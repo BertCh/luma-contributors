@@ -105,8 +105,12 @@ export function createParticleFootprintNodes<Parameters>(
     counters[countersOffset + 1u] = 0u;
     counters[countersOffset + 2u] = 0u;
     counters[countersOffset + 3u] = 0u;
-    counters[countersOffset + 4u] = 0u;${compositionState ? /* wgsl */ `
-    counters[countersOffset + ${PARTICLE_FOOTPRINT_COMPOSITION_FALLBACK_COUNTER}u] = 0u;` : ''}
+    counters[countersOffset + 4u] = 0u;${
+      compositionState
+        ? /* wgsl */ `
+    counters[countersOffset + ${PARTICLE_FOOTPRINT_COMPOSITION_FALLBACK_COUNTER}u] = 0u;`
+        : ''
+    }
   }`
     })
   ];
@@ -239,7 +243,14 @@ export function createParticleFootprintNodes<Parameters>(
         {name: 'counters', view: counters, type: 'atomic<u32>', access: 'read_write'},
         // Share one binding for diagnostic rows and the map table to fit alongside optional ports.
         ...(compositionState
-          ? [{name: 'compositionState', view: compositionState, type: 'f32', access: 'read_write'} as const]
+          ? [
+              {
+                name: 'compositionState',
+                view: compositionState,
+                type: 'f32',
+                access: 'read_write'
+              } as const
+            ]
           : []),
         ...(endpoints
           ? [{name: 'endpoints', view: endpoints, type: 'u32', access: 'read_write'} as const]

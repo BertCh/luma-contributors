@@ -12,7 +12,9 @@ import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-ra
 import type {
   GPUApproximationStatusPort,
   GPUCompletenessStatusPort,
-  GPUIterationStatusPort
+  GPUInvalidStatusPort,
+  GPUIterationStatusPort,
+  GPUUncertaintyStatusPort
 } from '../../analysis-core/contracts/status';
 import {
   captureConstructionFields,
@@ -33,6 +35,17 @@ import {getComponentFlattenPassCount} from '../../analysis-core/kernels/raster-c
 import {preflightWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {snapshotRasterGrid, validateRasterGrid} from '../raster-band-utils';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
+import {
+  DEFAULT_SUPERPIXEL_REFINEMENT_ITERATIONS,
+  getSuperpixelRefinementNodeCount,
+  MAXIMUM_SUPERPIXEL_REFINEMENT_CLASS_COUNT,
+  MAXIMUM_SUPERPIXEL_REFINEMENT_ITERATIONS,
+  SUPERPIXEL_REFINEMENT_GATE_BYTES,
+  SUPERPIXEL_REFINEMENT_REDUCTION_STORAGE_BYTES,
+  SUPERPIXEL_REFINEMENT_REDUCTION_WORKGROUP_SIZE,
+  SUPERPIXEL_REFINEMENT_REGION_WORDS,
+  SUPERPIXEL_REFINEMENT_STATE_WORDS
+} from './superpixel-refinement-parameters';
 import {SUPERPIXEL_COMPONENT_STATE_WORDS} from './superpixels-connectivity';
 import {getRasterSuperpixelNodes} from './superpixels-nodes';
 import {
@@ -57,10 +70,56 @@ const STATUS_FIELDS = [
   'complete',
   'approximation'
 ] as const;
+const REFINEMENT_STATUS_FIELDS = [
+  'iterationCount',
+  'converged',
+  'iterationLimitReached',
+  'complete',
+  'unresolvedCount',
+  'invalidCount'
+] as const;
 
 export type GPURasterSuperpixelsStatus = Required<
   GPUIterationStatusPort & GPUCompletenessStatusPort & GPUApproximationStatusPort
 >;
+
+export type GPURasterSuperpixelRefinement = {
+  /** Per-cell seed classes in [0, classCount), or 0xffffffff for no seed. */
+  seeds: GraphDataView<'uint32'>;
+  /**
+   * Per-cell [right, down] face affinities. Finite nonnegative float32, with zero disabling a
+   * face. Only faces between valid cells in different regions are used. A face works both ways.
+   */
+  weights: GraphDataView<'float32x2'>;
+  /** Number of classes, 1 through 8. */
+  classCount: number;
+  /** Propagation rounds, 0 through 64, default 32. */
+  maximumIterations?: number;
+};
+
+export type GPURasterSuperpixelRefinementStatus = Required<
+  GPUIterationStatusPort &
+    GPUCompletenessStatusPort &
+    Pick<GPUUncertaintyStatusPort, 'unresolvedCount'> &
+    GPUInvalidStatusPort
+>;
+
+export type GPURasterSuperpixelRefinementOutput = {
+  /** Row-major classes, or 0xffffffff for missing and unresolved cells. */
+  classLabels: GraphDataView<'uint32'>;
+  /** One where the class raster contains a class, including provisional winners on budget exit. */
+  validity: GraphDataView<'uint32'>;
+  /** Per-cell codes from GPU_RASTER_SUPERPIXEL_CLASS_DIAGNOSTICS. */
+  diagnostics: GraphDataView<'uint32'>;
+  /**
+   * converged certifies a fixed point on the current partition. complete additionally requires
+   * complete SLIC, zero unresolved regions and zero rejected input rows. unresolvedCount counts
+   * valid regions without a class. invalidCount counts valid cells with an out-of-range seed or
+   * a nonfinite or negative affinity on an owned cross-region face. Each cell counts once.
+   * With invalid SLIC parameters all six words are zero.
+   */
+  status: GPURasterSuperpixelRefinementStatus;
+};
 
 export type GPURasterSuperpixelsOutput = {
   /** Row-major seed IDs or minimum-cell component IDs. Missing is 0xffffffff. */
@@ -74,6 +133,8 @@ export type GPURasterSuperpixelsOutput = {
    * With invalid runtime compactness all five words are zero and the raster is entirely missing.
    */
   status: GPURasterSuperpixelsStatus;
+  /** Required exactly when refinement is supplied. */
+  refinement?: GPURasterSuperpixelRefinementOutput;
 };
 
 export type GPURasterSuperpixelsProps = {
@@ -91,12 +152,15 @@ export type GPURasterSuperpixelsProps = {
   maximumIterations?: number;
   /** Four-connectivity rounds, 1 through 64, default 32. */
   maximumConnectivityIterations?: number;
+  /** Optional seeded class propagation over the four-connected partition. */
+  refinement?: GPURasterSuperpixelRefinement;
   output: GPURasterSuperpixelsOutput;
 };
 
 type RasterSuperpixelNodeProps = GPURasterSuperpixelsProps & {
   connectivity: 4 | 'none';
   maximumIterations: number;
+  refinement?: Required<GPURasterSuperpixelRefinement>;
 };
 
 /**
@@ -116,8 +180,17 @@ type RasterSuperpixelNodeProps = GPURasterSuperpixelsProps & {
  * four-connected groups joined so far. Clustering budget exit retains its last assignment.
  * With connectivity 'none', labels are zero-based row-major seed IDs and may be disconnected.
  *
+ * Optional refinement holds each consistently seeded region at its seed class. Other regions
+ * take the unique class with the strongest path from a seed. A path starts in a consistently
+ * seeded region and every subsequent region must be unseeded. Path strength is the least face
+ * affinity on the path, maximized over those paths. Equal positive strengths leave a region
+ * unclassified. Regions with conflicting or out-of-range seeds block propagation. Missing cells
+ * and disabled or rejected faces carry no influence. Budget exit publishes the current classes
+ * and reports exhaustion. The semantic raster and its status are separate from the SLIC outputs.
+ *
  * Compile-time: grid, band metadata and view layouts, seedSpacing, connectivity, both budgets.
- * Per-frame: feature, validity and parameter contents. Outputs are caller-owned.
+ * Refinement also fixes its class count and round budget at construction.
+ * Per-frame: feature, validity, parameter, seed and face affinity contents. Outputs are caller-owned.
  */
 export class GPURasterSuperpixels implements GPUCommandNodeProducer {
   readonly id: string;
@@ -137,6 +210,7 @@ export class GPURasterSuperpixels implements GPUCommandNodeProducer {
       'connectivity',
       'maximumIterations',
       'maximumConnectivityIterations',
+      'refinement',
       'output'
     ]);
     const id = captured.id ?? 'raster-superpixels';
@@ -151,7 +225,11 @@ export class GPURasterSuperpixels implements GPUCommandNodeProducer {
       'level',
       'levelZeroOrigin'
     ]);
-    validateRequirement(id, Array.isArray(gridFields.affine), 'grid affine must be six finite values');
+    validateRequirement(
+      id,
+      Array.isArray(gridFields.affine),
+      'grid affine must be six finite values'
+    );
     const grid = snapshotRasterGrid(gridFields);
     const cellCount = validateRasterGrid(id, grid);
     validateMaximumCount(id, 'grid cell count', cellCount, MAXIMUM_SUPERPIXEL_CELL_COUNT);
@@ -200,30 +278,57 @@ export class GPURasterSuperpixels implements GPUCommandNodeProducer {
       captured.output != null,
       'output must contain labels, validity and status'
     );
-    const ports = captureConstructionFields(captured.output, ['labels', 'validity', 'status']);
-    validateRequirement(id, ports.status != null, 'output.status must contain one-row uint32 views');
+    const ports = captureConstructionFields(captured.output, [
+      'labels',
+      'validity',
+      'status',
+      'refinement'
+    ]);
+    validateRequirement(
+      id,
+      ports.status != null,
+      'output.status must contain one-row uint32 views'
+    );
     const status = captureWritableStatusFields(id, ports.status, STATUS_FIELDS);
-    const output = {...ports, status};
+    const {refinement, refinementOutput, refinementRasters, refinementStatusOutputs} =
+      captureRefinement(id, captured.refinement, ports.refinement, connectivity, cellCount);
+    const output = {...ports, status, refinement: refinementOutput};
     const rasterOutputs = {'output.labels': output.labels, 'output.validity': output.validity};
     const statusOutputs = Object.fromEntries(
       STATUS_FIELDS.map(name => [`output.status.${name}`, status[name]])
     );
-    const outputs = {...rasterOutputs, ...statusOutputs};
-    for (const [path, view] of Object.entries(outputs)) {
+    for (const [path, view] of Object.entries({...rasterOutputs, ...statusOutputs})) {
       validateSinglePackedView(view, ['uint32'], `${id} ${path}`);
       validateViewLength(id, path, view, path.startsWith('output.status.') ? 1 : cellCount);
     }
-    const inputs = Object.fromEntries([
+    const bandInputs = Object.fromEntries([
       ['parameters', parameters],
       ...bands.flatMap((band, index) => [
         [`bands[${index}].storage.values`, band.storage.values],
         [`bands[${index}].validity`, band.validity]
       ])
     ]) as Record<string, GraphDataView | undefined>;
+    const inputs = refinement
+      ? {
+          ...bandInputs,
+          'refinement.seeds': refinement.seeds,
+          'refinement.weights': refinement.weights
+        }
+      : bandInputs;
+    const outputs = {
+      ...rasterOutputs,
+      ...statusOutputs,
+      ...refinementRasters,
+      ...refinementStatusOutputs
+    };
     validateGraphOutputsDisjointFromInputs(id, outputs, inputs);
     validateDisjointWritableViews(id, outputs, {separateDispatches: true});
     validateDisjointWritableViews(id, rasterOutputs, {strictAlignedBindings: true});
     validateDisjointWritableViews(id, statusOutputs, {strictAlignedBindings: true});
+    if (refinement) {
+      validateDisjointWritableViews(id, refinementRasters, {strictAlignedBindings: true});
+      validateDisjointWritableViews(id, refinementStatusOutputs, {strictAlignedBindings: true});
+    }
 
     this.cellCount = cellCount;
     this.seedCount = Math.ceil(grid.width / seedSpacing) * Math.ceil(grid.height / seedSpacing);
@@ -235,7 +340,8 @@ export class GPURasterSuperpixels implements GPUCommandNodeProducer {
       maximumIterations * 3 +
       (connectivity === 4
         ? 1 + 4 * maximumConnectivityIterations + getComponentFlattenPassCount(cellCount)
-        : 0);
+        : 0) +
+      (refinement ? getSuperpixelRefinementNodeCount(refinement.maximumIterations) : 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     this.views = [...Object.values(inputs), ...Object.values(outputs)];
     this.props = {
@@ -246,6 +352,7 @@ export class GPURasterSuperpixels implements GPUCommandNodeProducer {
       connectivity,
       maximumIterations,
       maximumConnectivityIterations: connectivity === 4 ? maximumConnectivityIterations : undefined,
+      refinement,
       output
     };
   }
@@ -256,6 +363,7 @@ export class GPURasterSuperpixels implements GPUCommandNodeProducer {
     const {id, props, cellCount, seedCount, views} = this;
     validateGraphViewsBelongToGraph(id, graph, views);
     validateRequirement(id, graph.device.type === 'webgpu', 'device must support WebGPU');
+    const refinementScoreCount = props.refinement ? cellCount * props.refinement.classCount : 0;
     validateRasterStorageBindings(graph, id, views, {
       'packed feature raster': cellCount * props.bands.length * 4,
       'raster cell plane': cellCount * 4,
@@ -264,6 +372,14 @@ export class GPURasterSuperpixels implements GPUCommandNodeProducer {
       'indirect gates': 24,
       ...(props.connectivity === 4
         ? {'component state': SUPERPIXEL_COMPONENT_STATE_WORDS * 4, 'component gate': 12}
+        : {}),
+      ...(props.refinement
+        ? {
+            'refinement seed or result plane': cellCount * SUPERPIXEL_REFINEMENT_REGION_WORDS * 4,
+            'refinement score or proposal plane': refinementScoreCount * 4,
+            'refinement state': SUPERPIXEL_REFINEMENT_STATE_WORDS * 4,
+            'refinement gate': SUPERPIXEL_REFINEMENT_GATE_BYTES
+          }
         : {})
     });
     const {limits} = graph.device;
@@ -279,18 +395,122 @@ export class GPURasterSuperpixels implements GPUCommandNodeProducer {
       SUPERPIXEL_WORKGROUP_STORAGE_BYTES,
       limits.maxComputeWorkgroupStorageSize
     );
-    const preflight = (invocationCount: number) =>
+    const preflight = (invocationCount: number, workgroupSize = SUPERPIXEL_WORKGROUP_SIZE) =>
       preflightWGSLKernelNode(graph, {
         id,
         operation: id,
         bindings: [],
         invocationCount,
-        workgroupSize: SUPERPIXEL_WORKGROUP_SIZE
+        workgroupSize
       });
     preflight(cellCount);
     preflight(seedCount * SUPERPIXEL_WORKGROUP_SIZE);
+    if (props.refinement) {
+      validateMaximumCount(
+        id,
+        'refinement reduction workgroup storage bytes',
+        SUPERPIXEL_REFINEMENT_REDUCTION_STORAGE_BYTES,
+        limits.maxComputeWorkgroupStorageSize
+      );
+      preflight(refinementScoreCount);
+      preflight(cellCount, SUPERPIXEL_REFINEMENT_REDUCTION_WORKGROUP_SIZE);
+    }
     return getRasterSuperpixelNodes(graph, id, OPERATION, props, cellCount, seedCount);
   }
+}
+
+function captureRefinement(
+  id: string,
+  refinementInput: GPURasterSuperpixelRefinement | undefined,
+  outputInput: GPURasterSuperpixelRefinementOutput | undefined,
+  connectivity: 4 | 'none',
+  cellCount: number
+) {
+  if (refinementInput === undefined) {
+    validateRequirement(id, outputInput === undefined, 'output.refinement requires refinement');
+    return {};
+  }
+  validateRequirement(
+    id,
+    refinementInput !== null && typeof refinementInput === 'object',
+    'refinement must be an object with seeds, weights and classCount'
+  );
+  validateRequirement(id, connectivity === 4, 'refinement requires connectivity 4');
+  const fields = captureConstructionFields(refinementInput, [
+    'seeds',
+    'weights',
+    'classCount',
+    'maximumIterations'
+  ]);
+  const {
+    seeds,
+    weights,
+    classCount,
+    maximumIterations = DEFAULT_SUPERPIXEL_REFINEMENT_ITERATIONS
+  } = fields;
+  validateCapacity(
+    id,
+    'refinement.classCount',
+    classCount,
+    1,
+    MAXIMUM_SUPERPIXEL_REFINEMENT_CLASS_COUNT
+  );
+  validateCapacity(
+    id,
+    'refinement.maximumIterations',
+    maximumIterations,
+    0,
+    MAXIMUM_SUPERPIXEL_REFINEMENT_ITERATIONS
+  );
+  validateSinglePackedView(seeds, ['uint32'], `${id} refinement.seeds`);
+  validateViewLength(id, 'refinement.seeds', seeds, cellCount);
+  validateSinglePackedView(weights, ['float32x2'], `${id} refinement.weights`);
+  validateViewLength(id, 'refinement.weights', weights, cellCount);
+  validateRequirement(
+    id,
+    outputInput !== null && typeof outputInput === 'object',
+    'output.refinement must be an object with classLabels, validity, diagnostics and status'
+  );
+  const ports = captureConstructionFields(outputInput, [
+    'classLabels',
+    'validity',
+    'diagnostics',
+    'status'
+  ]);
+  validateRequirement(
+    id,
+    ports.status !== null && typeof ports.status === 'object',
+    'output.refinement.status must be an object with one-row uint32 views'
+  );
+  const status = captureWritableStatusFields(
+    id,
+    ports.status,
+    REFINEMENT_STATUS_FIELDS,
+    'output.refinement.status'
+  );
+  const refinementRasters = {
+    'output.refinement.classLabels': ports.classLabels,
+    'output.refinement.validity': ports.validity,
+    'output.refinement.diagnostics': ports.diagnostics
+  };
+  const refinementStatusOutputs = Object.fromEntries(
+    REFINEMENT_STATUS_FIELDS.map(name => [`output.refinement.status.${name}`, status[name]])
+  );
+  for (const [path, view] of Object.entries({...refinementRasters, ...refinementStatusOutputs})) {
+    validateSinglePackedView(view, ['uint32'], `${id} ${path}`);
+    validateViewLength(
+      id,
+      path,
+      view,
+      path.startsWith('output.refinement.status.') ? 1 : cellCount
+    );
+  }
+  return {
+    refinement: {seeds, weights, classCount, maximumIterations},
+    refinementOutput: {...ports, status},
+    refinementRasters,
+    refinementStatusOutputs
+  };
 }
 
 function captureFeatureBand(

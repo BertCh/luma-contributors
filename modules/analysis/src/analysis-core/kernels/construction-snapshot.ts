@@ -333,7 +333,8 @@ function validateWritableStatusDescriptors(
       )
         continue;
       if (!('value' in descriptor)) continue;
-      const value = record === status && readOwnDataField ? readOwnDataField(key) : descriptor.value;
+      const value =
+        record === status && readOwnDataField ? readOwnDataField(key) : descriptor.value;
       if (!isWritableStatusDestination(value, destinations)) continue;
       validateRequirement(
         id,
@@ -408,7 +409,8 @@ export function captureWritableStatusFields<
 
   // Both declarations share the raw snapshot. Map it anew to the shadow or caller graph.
   const snapshotKey = JSON.stringify([path, supportedFields, destinations, readOrder]);
-  const snapshots = (prepared.snapshots ??= new Map());
+  prepared.snapshots ??= new Map();
+  const snapshots = prepared.snapshots;
   let captured = snapshots.get(snapshotKey);
   if (!captured) {
     captured = captureStatusFields(
@@ -456,7 +458,14 @@ function captureStatusFields(
     return previous.fields;
   }
   options?.beforeRead?.();
-  validateWritableStatusDescriptors(id, status, supportedFields, path, destinations, readOwnDataField);
+  validateWritableStatusDescriptors(
+    id,
+    status,
+    supportedFields,
+    path,
+    destinations,
+    readOwnDataField
+  );
   let fieldsToRead = supportedFields;
   if (readOrder === 'enumerable-first') {
     const enumerableFields = Object.keys(status).filter(key => supportedFields.includes(key));
@@ -477,7 +486,14 @@ function captureStatusFields(
     valuesAfter,
     captured
   );
-  validateWritableStatusDescriptors(id, status, supportedFields, path, destinations, readOwnDataField);
+  validateWritableStatusDescriptors(
+    id,
+    status,
+    supportedFields,
+    path,
+    destinations,
+    readOwnDataField
+  );
   if (readOwnDataField) {
     // The final policy check may read a Proxy's newly declared metadata. Include that read in
     // the mutation guard as well. The recipe's get cache prevents rereads of earlier fields.

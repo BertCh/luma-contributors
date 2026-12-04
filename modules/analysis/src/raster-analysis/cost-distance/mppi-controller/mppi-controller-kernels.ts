@@ -9,10 +9,7 @@ import {
   GET_QUIET_NAN_WGSL,
   IS_FINITE_VALUE_WGSL
 } from '../../../analysis-core/kernels/wgsl-common';
-import {
-  MAXIMUM_MPPI_VELOCITY,
-  MINIMUM_MPPI_POSITIVE_PARAMETER
-} from './mppi-controller-parameters';
+import {MAXIMUM_MPPI_VELOCITY, MINIMUM_MPPI_POSITIVE_PARAMETER} from './mppi-controller-parameters';
 import {MPPI_SWEEP_DECLARATIONS} from './mppi-controller-sweep';
 
 /** First three contribution segments are weight, weight squared, and admissibility. */
@@ -109,11 +106,15 @@ export function getMPPIRolloutBody(writeTrajectories: boolean): string {
     pixel.position -= vec2<f32>(anchor);
     admissible = isSweepPassable(anchor, pixel, pixel, minimumClearance);
   }
-  ${writeTrajectories ? `
+  ${
+    writeTrajectories
+      ? `
   let trajectoryBase = trajectoriesOffset + 2u * index * (STEP_COUNT + 1u);
   trajectories[trajectoryBase] = select(missing, initialPosition.x, admissible);
   trajectories[trajectoryBase + 1u] = select(missing, initialPosition.y, admissible);
-  ` : ''}
+  `
+      : ''
+  }
   var displacement = vec2<f32>(0.0);
   var runningEnergy = 0.0;
   var likelihood = 0.0;
@@ -171,19 +172,27 @@ export function getMPPIRolloutBody(writeTrajectories: boolean): string {
     displacement = nextDisplacement;
     anchor = nextAnchor;
     pixel = PixelOffset(nextPixel.position - vec2<f32>(anchorStep), nextPixel.error);
-    ${writeTrajectories ? `
+    ${
+      writeTrajectories
+        ? `
     let positionIndex = trajectoryBase + 2u * (step + 1u);
     trajectories[positionIndex] = worldPosition.x;
     trajectories[positionIndex + 1u] = worldPosition.y;
-    ` : ''}
+    `
+        : ''
+    }
   }
-  ${writeTrajectories ? `
+  ${
+    writeTrajectories
+      ? `
   for (var unwrittenStep = step; unwrittenStep < STEP_COUNT; unwrittenStep += 1u) {
     let positionIndex = trajectoryBase + 2u * (unwrittenStep + 1u);
     trajectories[positionIndex] = missing;
     trajectories[positionIndex + 1u] = missing;
   }
-  ` : ''}
+  `
+      : ''
+  }
   var terminalEnergy = 0.0;
   if (admissible && goalWeight > 0.0) {
     let difference = (initialPosition - goalPosition) + displacement;

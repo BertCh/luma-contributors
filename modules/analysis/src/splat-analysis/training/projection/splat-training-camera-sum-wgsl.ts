@@ -13,7 +13,7 @@ ${GET_NAN_WGSL}
 override SPLAT_COUNT: u32;
 const MAXIMUM_SPLATS: u32 = ${GPU_SPLAT_TRAINING_PROJECTION_MAXIMUM_SPLATS}u;
 const CAMERA_GRADIENT_WORDS: u32 = ${GPU_SPLAT_TRAINING_PROJECTION_CAMERA_GRADIENT_LENGTH}u;
-const CAMERA_ROW_WORDS: u32 = CAMERA_GRADIENT_WORDS + 1u;
+const CAMERA_ROW_WORDS: u32 = ${GPU_SPLAT_TRAINING_PROJECTION_CAMERA_GRADIENT_LENGTH + 1}u;
 // Nine little-endian limbs in units of 2^-149. The magnitude of 256 terms bounded by
 // 2^118 fits in bits 0–275, leaving room for the sign in a 288-bit sum.
 const CAMERA_SUM_LIMBS: u32 = 9u;

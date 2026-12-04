@@ -4,11 +4,14 @@
 
 export {GPUFacilityScenarioEvaluation} from './gpu-facility-scenario-evaluation';
 export type {
+  GPUFacilityScenarioCandidateOutput,
   GPUFacilityScenarioCostSource,
   GPUFacilityScenarioDemandSource,
   GPUFacilityScenarioEvaluationOutput,
   GPUFacilityScenarioEvaluationProps,
-  GPUFacilityScenarioEvaluationStatus
+  GPUFacilityScenarioEvaluationStatus,
+  GPUFacilityScenarioGeneratedDemandSource,
+  GPUGeneratedFacilityScenarioEvaluationProps
 } from './gpu-facility-scenario-evaluation';
 export {
   GPU_FACILITY_SCENARIO_MAXIMUM_DEMAND_COUNT,

@@ -53,19 +53,38 @@ export function getGPUSplatPerspectiveCameraCalibration(camera: GPUSplatPerspect
   intrinsics: Float32Array;
   extrinsics: Float32Array;
 } {
-  validateRequirement(CAMERA_IDENTIFIER, camera?.kind === 'perspective', "camera.kind must be 'perspective'");
+  validateRequirement(
+    CAMERA_IDENTIFIER,
+    camera?.kind === 'perspective',
+    "camera.kind must be 'perspective'"
+  );
   const packed = getGPUSplatCameraParameterValues(camera);
   const layout = SPLAT_CAMERA_LAYOUT;
   return {
     intrinsics: new Float32Array([
-      packed[layout.scaleX], 0, packed[layout.principalPointX] - 0.5,
-      0, packed[layout.scaleY], packed[layout.principalPointY] - 0.5,
-      0, 0, 1
+      packed[layout.scaleX],
+      0,
+      packed[layout.principalPointX] - 0.5,
+      0,
+      packed[layout.scaleY],
+      packed[layout.principalPointY] - 0.5,
+      0,
+      0,
+      1
     ]),
     extrinsics: new Float32Array([
-      packed[0], packed[4], packed[8], packed[12],
-      packed[1], packed[5], packed[9], packed[13],
-      packed[2], packed[6], packed[10], packed[14]
+      packed[0],
+      packed[4],
+      packed[8],
+      packed[12],
+      packed[1],
+      packed[5],
+      packed[9],
+      packed[13],
+      packed[2],
+      packed[6],
+      packed[10],
+      packed[14]
     ])
   };
 }
@@ -77,18 +96,39 @@ export function getGPUSplatPerspectiveCameraFromCalibration(
   {near, far}: Pick<GPUSplatPerspectiveCamera, 'near' | 'far'>,
   id = CAMERA_IDENTIFIER
 ): GPUSplatPerspectiveCamera {
-  validateRequirement(id, intrinsics?.length === 9 && extrinsics?.length === 12,
-    'intrinsics and extrinsics must contain 9 and 12 row-major words');
-  validateRequirement(id, intrinsics[1] === 0 && intrinsics[3] === 0 &&
-    intrinsics[6] === 0 && intrinsics[7] === 0 && intrinsics[8] === 1,
-    'intrinsics must be a zero-skew pinhole with homogeneous row [0, 0, 1]');
+  validateRequirement(
+    id,
+    intrinsics?.length === 9 && extrinsics?.length === 12,
+    'intrinsics and extrinsics must contain 9 and 12 row-major words'
+  );
+  validateRequirement(
+    id,
+    intrinsics[1] === 0 &&
+      intrinsics[3] === 0 &&
+      intrinsics[6] === 0 &&
+      intrinsics[7] === 0 &&
+      intrinsics[8] === 1,
+    'intrinsics must be a zero-skew pinhole with homogeneous row [0, 0, 1]'
+  );
   const camera: GPUSplatPerspectiveCamera = {
     kind: 'perspective',
     viewMatrix: [
-      extrinsics[0], extrinsics[4], extrinsics[8], 0,
-      extrinsics[1], extrinsics[5], extrinsics[9], 0,
-      extrinsics[2], extrinsics[6], extrinsics[10], 0,
-      extrinsics[3], extrinsics[7], extrinsics[11], 1
+      extrinsics[0],
+      extrinsics[4],
+      extrinsics[8],
+      0,
+      extrinsics[1],
+      extrinsics[5],
+      extrinsics[9],
+      0,
+      extrinsics[2],
+      extrinsics[6],
+      extrinsics[10],
+      0,
+      extrinsics[3],
+      extrinsics[7],
+      extrinsics[11],
+      1
     ],
     focalLength: [intrinsics[0], intrinsics[4]],
     principalPoint: [intrinsics[2] + 0.5, intrinsics[5] + 0.5],

@@ -7,7 +7,7 @@ import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../src/analysis-core/kernels/gpu-contributor-utils';
-import {GPUNetworkInhomogeneousK} from '../../src/gpu-network/gpu-network-inhomogeneous-k';
+import {GPUNetworkInhomogeneousK} from '../../src/gpu-network/network-point-process/gpu-network-inhomogeneous-k';
 import {
   createInputBuffer,
   createOutputBuffer,
@@ -18,10 +18,10 @@ import {
 import {requireTestDevice} from '../utils/require-test-device';
 
 // The Ang correction divides each pair by m(u, t), the number of network locations at exactly the
-// pair distance t from the source u. These cases use edge lengths that are not dyadic, so the f32
-// distance table (d[v] = fl(d[u] + length), as a GPU relaxation writes it) differs from the real
-// sums by a rounding step. The expected counts come from the geometry of each network, never from
-// the kernel's own root arithmetic.
+// pair distance t from the source u. Lengths such as 0.1 make the f32 distance table
+// (d[v] = fl(d[u] + length), as a GPU relaxation writes it) differ from the real sums.
+// Expected counts come from the geometry, except where a compatibility fixture explicitly
+// records a known discrepancy in the base calculation.
 
 type TestNetwork = {
   nodeCount: number;
@@ -64,8 +64,8 @@ function getFloat32DistanceTable(network: TestNetwork, sourceNodes: number[]): n
 /**
  * Runs the Ang-corrected estimator with every node as an event (or the nodes of `eventNodes`)
  * and checks the numerators. `shellCounts[u][v]` and `pairDistances[u][v]`, indexed by event,
- * are the independent truth the numerators are compared with: sum over ordered pairs within the
- * radius of 1 / (lambda_u lambda_v m(u, t)).
+ * provide hand-derived expectations: sum over ordered pairs within the radius of
+ * 1 / (lambda_u lambda_v m(u, t)).
  */
 async function expectAngNumerators(
   device: Device,
@@ -106,6 +106,7 @@ async function expectAngNumerators(
     };
   };
   const events = eventNodes ?? Array.from({length: network.nodeCount}, (_, node) => node);
+  const distanceTable = getFloat32DistanceTable(network, events);
   const numerator = output('float32', radii.length);
   const normalized = output('float32', radii.length);
   const status = output('uint32', radii.length);
@@ -113,7 +114,7 @@ async function expectAngNumerators(
     new GPUNetworkInhomogeneousK({
       eventNodeIds: input('uint32', events),
       intensity: input('float32', intensity),
-      nodeDistances: input('float32', getFloat32DistanceTable(network, events)),
+      nodeDistances: input('float32', distanceTable),
       nodeCount: network.nodeCount,
       edgeNodes: input('uint32x2', network.edges.flat()),
       edgeLengths: input('float32', network.lengths),
@@ -142,9 +143,15 @@ async function expectAngNumerators(
           continue;
         }
         const pairDistance = pairDistances[source][destination];
-        // The radii of these cases are kept away from every pair distance, so the f32 threshold
-        // test cannot disagree with the real one.
-        expect(Math.abs(pairDistance - radii[radiusIndex])).toBeGreaterThan(1e-3);
+        // Deliberate ties must be exact in the uploaded table. Keep every other radius away
+        // from the pair distance so rounding cannot change which pairs are included.
+        if (pairDistance === radii[radiusIndex]) {
+          expect(distanceTable[source * network.nodeCount + events[destination]]).toBe(
+            pairDistance
+          );
+        } else {
+          expect(Math.abs(pairDistance - radii[radiusIndex])).toBeGreaterThan(1e-3);
+        }
         if (pairDistance <= radii[radiusIndex]) {
           expected +=
             1 / (intensity[source] * intensity[destination] * shellCounts[source][destination]);
@@ -519,14 +526,65 @@ it('Ang shell count on an irregular grid with tenth-unit spacings matches enumer
   );
 });
 
-it('Ang shell count takes nodes on the shell that a very short edge joins as one location', async () => {
+it('preserves the base Ang result for a near-end crossing on a long undirected edge', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  // Node 0 is the source and node 1 the destination, 1000 away on its own branch, so the pair
-  // distance is 1000 and the tolerance 0.01. A second branch reaches the shell through edges
+  const pairDistance = 2 ** -12;
+  // Geometry gives the same numerator (1/2 + 1) in both orientations. The base calculation
+  // loses the near-end crossing for [2, 0] because 10000 - pairDistance rounds to 10000.
+  for (const [branch, forwardShellCount] of [
+    [[0, 2], 2],
+    [[2, 0], 1]
+  ] as const) {
+    await expectAngNumerators(
+      device,
+      {nodeCount: 3, edges: [[0, 1], [...branch]], lengths: [pairDistance, 10000]},
+      [1, 1],
+      [16 * pairDistance],
+      [
+        [0, pairDistance],
+        [pairDistance, 0]
+      ],
+      [
+        [0, forwardShellCount],
+        [1, 0]
+      ],
+      [0, 1]
+    );
+  }
+});
+
+it('preserves the base Ang shell count on short paths and branches', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  // Node 0 is the source and node 1 the destination, 1000 away, so the pair distance is 1000
+  // and the tolerance is 0.01. Additional branches reach the shell through edges
   // shorter than the tolerance, so several of its nodes are within the tolerance of the shell.
   // From node 1 back to node 0 the only location at 1000 is node 0 itself: m = 1 in every case.
   const cases: {name: string; edges: [number, number, number][]; shellCount: number}[] = [
+    {
+      // The two short edges nominate different nodes for removal. The sphere in either
+      // direction contains one location, so the ordered numerator at radius 1000 is 2.
+      name: 'straight path with two short terminal edges',
+      edges: [
+        [0, 2, 999.9921875],
+        [2, 3, 1 / 256],
+        [3, 1, 1 / 256]
+      ],
+      shellCount: 1
+    },
+    {
+      // Geometry gives one shared location, but the base calculation nominates the
+      // destination twice and removes it once, leaving two locations in this direction.
+      name: 'two branches meeting on the shell',
+      edges: [
+        [0, 2, 999.9921875],
+        [0, 3, 999.9921875],
+        [2, 1, 0.0078125],
+        [3, 1, 0.0078125]
+      ],
+      shellCount: 2
+    },
     {
       // Nodes at 999.995 and 1000.005 joined by an edge of 0.01: one crossing between them, plus
       // the destination. Counting both nodes gave 3.
@@ -578,7 +636,7 @@ it('Ang shell count takes nodes on the shell that a very short edge joins as one
         device,
         network,
         [1, 1],
-        [1500],
+        [999, 1000],
         [
           [0, 1000],
           [1000, 0]

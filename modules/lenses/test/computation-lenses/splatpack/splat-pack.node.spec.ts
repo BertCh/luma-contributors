@@ -82,7 +82,9 @@ it('declares the relighting kernels and observation fields before GPU execution'
 it('records the collision kernels under their public operation name', async () => {
   const scenario = getLensScenario(SPLAT_COLLISION_QUERY_SCENARIO_ID)!;
   const {record} = await declareLensScenario(scenario);
-  const prepare = record.graphs[0].nodes.find(node => node.id === 'GPUSplatCollisionQuery-prepare-scene');
+  const prepare = record.graphs[0].nodes.find(
+    node => node.id === 'GPUSplatCollisionQuery-prepare-scene'
+  );
   expect(prepare?.op ?? prepare?.workload?.operation).toBe('GPUSplatCollisionQuery');
 });
 
@@ -91,7 +93,14 @@ it('distinguishes lighting, headroom, depth order, refusal and contact analytica
   expect(relight.relitColors[0]).toBeGreaterThan(relight.relitColors[4]);
   expect(relight.relitColors[4]).toBeCloseTo((relight.relitColors[0] + 0.77 / 4) / 2, 12);
   expect(relight.relitColors.slice(8)).toEqual([
-    0.77 / 4, 0.65 / 4, 0.44 / 4, 0.97, NaN, NaN, NaN, 0
+    0.77 / 4,
+    0.65 / 4,
+    0.44 / 4,
+    0.97,
+    NaN,
+    NaN,
+    NaN,
+    0
   ]);
   const walkable = getWalkableOracle();
   expect(walkable.validity).toEqual([1, 1, 0]);
@@ -133,10 +142,11 @@ it('accepts the fixture contracts and preserves each operator’s named construc
     const relight = createSplatRelightFixture(sessions[0]);
     expect(new GPUSplatRelight(relight).id).toBe('gpu-splat-relight');
     expect(
-      () => new GPUSplatRelight({
-        ...relight,
-        parameters: createTransientView(sessions[0].graph, 'short-light', 'float32', 12)
-      })
+      () =>
+        new GPUSplatRelight({
+          ...relight,
+          parameters: createTransientView(sessions[0].graph, 'short-light', 'float32', 12)
+        })
     ).toThrow(/^gpu-splat-relight parameters must have 13 rows/);
 
     const walkable = createSplatWalkableFixture(sessions[1]);
@@ -153,9 +163,9 @@ it('accepts the fixture contracts and preserves each operator’s named construc
 
     const collision = createSplatCollisionFixture(sessions[3]);
     expect(new GPUSplatCollisionQuery(collision).id).toBe('gpu-splat-collision-query');
-    expect(() => new GPUSplatCollisionQuery({...collision, search: 'grid' as 'exhaustive'})).toThrow(
-      /^gpu-splat-collision-query search must be 'exhaustive'/
-    );
+    expect(
+      () => new GPUSplatCollisionQuery({...collision, search: 'grid' as 'exhaustive'})
+    ).toThrow(/^gpu-splat-collision-query search must be 'exhaustive'/);
   } finally {
     for (const session of sessions) session.destroy();
     device.destroy();

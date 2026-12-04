@@ -177,6 +177,63 @@ device storage binding. Membership and count outputs must use separate physical 
 Candidate limits apply to point parts; losing candidates for any part flags its feature
 and sets whole-operation `candidateOverflow`/`overflow`. Counts and memberships are partial then.
 
+#### Framed point-in-polygon joins
+
+Set `GPUPointInPolygonJoinProps.representationFrames` with both `points` and `polygons` to check
+the stored XY frames before the constructor captures either geometry. The first two lanes must
+agree in axis order and units. Include the actual storage origin on each port, including when a
+producer has no nested spatial frame. Supply any known CRS and coordinate epoch. Origins and
+epochs compare exactly, and one-sided effective metadata causes refusal. A LAS GPS timestamp or
+its time convention is separate from the coordinate epoch. Omitting `representationFrames` keeps
+the existing spatial-context path. Continue to pass `spatialContext` and, when separately declared,
+`polygonsSpatialContext` for the join's edge and metric interpretation.
+
+For a split point cloud and an uploaded GeoArrow polygon port, construct the framed join as
+follows. `pointFrame` and `polygonFrame` describe each producer's stored XY axes, units, frame
+identity and available CRS. Supply the coordinate epoch from the producer when available and align
+the coordinates before construction if the storage frames differ.
+
+```ts
+import type {GPURepresentationFrame} from '@luma-contributors/analysis/analysis-core';
+import type {UploadedGeoArrowGeometryPort} from '@luma-contributors/analysis/geospatial-analysis';
+import {
+  GPUPointInPolygonJoin, type GPUPointInPolygonJoinProps
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+import type {GPUPointCloudCoordinateViews} from '@luma-contributors/analysis/pointcloud-analysis';
+
+declare const split: GPUPointCloudCoordinateViews;
+declare const uploaded: UploadedGeoArrowGeometryPort;
+declare const pointFrame: GPURepresentationFrame;
+declare const polygonFrame: GPURepresentationFrame;
+declare const joinProps: Omit<GPUPointInPolygonJoinProps,
+  'points' | 'polygons' | 'spatialContext' | 'representationFrames'>;
+
+const polygons = uploaded.geometry;
+if (polygons.kind !== 'polygons') throw new Error('Expected a polygon port');
+const polygonEpoch = uploaded.frame.metadata?.['epoch'];
+if (polygonEpoch !== undefined && typeof polygonEpoch !== 'number') {
+  throw new Error('Polygon coordinate epoch must be a decimal year');
+}
+const join = new GPUPointInPolygonJoin({
+  ...joinProps,
+  points: {kind: 'points', positions: split.output.positions, sourceIds: split.output.sourceRows},
+  polygons,
+  spatialContext: split.spatialContext,
+  representationFrames: {
+    points: {
+      ...pointFrame,
+      spatialContext: split.spatialContext,
+      origin: [split.origin[0], split.origin[1]]
+    },
+    polygons: {
+      ...polygonFrame,
+      origin: uploaded.frame.localOrigin,
+      epoch: polygonEpoch ?? polygonFrame.epoch
+    }
+  }
+});
+```
+
 #### Native GeoArrow input
 
 Use the public `prepareGeometryInput` adapter before uploading native XY GeoArrow arrays. It

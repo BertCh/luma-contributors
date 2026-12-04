@@ -33,10 +33,10 @@ function createProps(width = 64, maximumIterations = 4, continued = true) {
     format: Format,
     length: number
   ) =>
-    graph.createDataView(
-      graph.importBuffer({id, byteLength: length * 4, usage: Buffer.STORAGE}),
-      {format, length}
-    );
+    graph.createDataView(graph.importBuffer({id, byteLength: length * 4, usage: Buffer.STORAGE}), {
+      format,
+      length
+    });
   const props = {
     grid,
     maximumIterations,

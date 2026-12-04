@@ -27,6 +27,8 @@ import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import {
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
+  validateMaximumCount,
+  validateOption,
   validateSinglePackedView,
   getGraphOutputViews as getRasterPreflightOutputViews
 } from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -41,6 +43,17 @@ import {
 
 const OPERATION = 'GPUPolygonRasterization';
 const NO_EDGE = '0xffffffffu';
+/** Float32 represents every half-integer cell center on an axis of at most this length. */
+const MAXIMUM_LOCAL_GRID_AXIS_LENGTH = 2 ** 23;
+
+/** Checks the grid dimensions for half-cell addressing in the raster-local emitter. @internal */
+export function validatePolygonRasterizationLocalGrid(
+  id: string,
+  grid: Pick<GPURasterMetadata, 'width' | 'height'>
+): void {
+  validateMaximumCount(id, 'grid.width', grid.width, MAXIMUM_LOCAL_GRID_AXIS_LENGTH);
+  validateMaximumCount(id, 'grid.height', grid.height, MAXIMUM_LOCAL_GRID_AXIS_LENGTH);
+}
 
 /**
  * One-row status words of {@link GPUPolygonRasterization}, rewritten on every encoding.
@@ -77,8 +90,9 @@ export type GPUPolygonRasterizationOutput = {
  * Properties for {@link GPUPolygonRasterization}.
  *
  * Per-frame (no recompile): the contents of `parameters` and of every polygon buffer. Topology
- * (needs a new graph): the `grid` size, `crossingCapacity`, every view length, and whether
- * `output.boundary` and `output.status.crossingCount` are present, and `spatialContext`.
+ * (needs a new graph): the `grid` size, `intersectionCoordinates`, `crossingCapacity`, every
+ * view length, whether `output.boundary` and `output.status.crossingCount` are present, and
+ * `spatialContext`.
  */
 export type GPUPolygonRasterizationProps = {
   /** Prefix for generated node and transient IDs. Defaults to `'polygon-rasterization'`. */
@@ -87,6 +101,12 @@ export type GPUPolygonRasterizationProps = {
   spatialContext?: GPUSpatialContext;
   /** Raster grid: its width and height size the kernels. */
   grid: GPURasterMetadata;
+  /**
+   * `world` (default) retains existing float32 crossing rounding. `raster-local` interpolates
+   * relative to the raster origin to retain the half-cell displacement at projected origins.
+   * The raster-local mode accepts at most 2^23 cells on each axis.
+   */
+  intersectionCoordinates?: 'world' | 'raster-local';
   /**
    * Per-frame raster placement (float32, at least 4 values), for example a `GPUParameterBuffer`
    * filled with `getGPUPolygonRasterizationParameterValues`, which reads the origin, cell size and
@@ -170,6 +190,8 @@ export class GPUPolygonRasterization implements GPUCommandNodeProducer {
   /** Whether records sort with one combined 32-bit key (otherwise two stable passes). */
   readonly singleSort: boolean;
 
+  private readonly useRasterLocalIntersections: boolean;
+
   constructor(props: GPUPolygonRasterizationProps) {
     this.id = props.id ?? 'polygon-rasterization';
     this.spatialContext = resolveGPUSpatialContext(this.id, props.spatialContext, {
@@ -182,6 +204,15 @@ export class GPUPolygonRasterization implements GPUCommandNodeProducer {
     const {output} = props;
     const cellCount = validateRasterGrid(id, props.grid);
     const {width, height} = props.grid;
+    const intersectionCoordinates = props.intersectionCoordinates ?? 'world';
+    validateOption(id, 'intersectionCoordinates', intersectionCoordinates, [
+      'world',
+      'raster-local'
+    ]);
+    this.useRasterLocalIntersections = intersectionCoordinates === 'raster-local';
+    if (this.useRasterLocalIntersections) {
+      validatePolygonRasterizationLocalGrid(id, props.grid);
+    }
     if (height * (width + 1) > 0xffffffff) {
       throw new Error(`${id} height * (width + 1) must fit in uint32`);
     }
@@ -487,15 +518,34 @@ const CAPACITY: u32 = ${capacity}u;`,
   ${crossingCount ? 'crossingCountOut[crossingCountOutOffset] = crossings;' : ''}`
       })
     );
+    const localIntersections = this.useRasterLocalIntersections;
+    const localEdgeSource = localIntersections
+      ? /* wgsl */ `
+  let lowerOffset = lower - rasterExtent.origin;
+  let edgeDelta = upper - lower;`
+      : '';
+    const intersectionSource = localIntersections
+      ? /* wgsl */ `
+    let centerOffsetY = (f32(row) + 0.5) * rasterExtent.cellSize.y;
+    let t = clamp((centerOffsetY - lowerOffset.y) / edgeDelta.y, 0.0, 1.0);
+    let crossingOffsetX = lowerOffset.x + edgeDelta.x * t;
+    let column = u32(clamp(ceil(crossingOffsetX / rasterExtent.cellSize.x - 0.5), 0.0, f32(WIDTH)));`
+      : /* wgsl */ `
+    let centerY = rasterExtent.origin.y + (f32(row) + 0.5) * rasterExtent.cellSize.y;
+    let t = clamp((centerY - lower.y) / (upper.y - lower.y), 0.0, 1.0);
+    // The cell size is positive. Preserve the rounded world crossing before subtracting origin.
+    let signMask = bitcast<u32>(rasterExtent.cellSize.x) & 0x80000000u;
+    let crossingX = bitcast<f32>(bitcast<u32>(lower.x + (upper.x - lower.x) * t) ^ signMask);
+    let column = u32(clamp(ceil((crossingX - rasterExtent.origin.x) / rasterExtent.cellSize.x - 0.5), 0.0, f32(WIDTH)));`;
     nodes.push(
       createWGSLKernelNode<Parameters>(graph, {
         id: `${id}-emit`,
         operation: OPERATION,
-        variant: longitudeLatitude ? 'emit-longitude-latitude' : 'emit',
+        variant: `emit${longitudeLatitude ? '-longitude-latitude' : ''}${localIntersections ? '-raster-local' : ''}`,
         bindings: [
           {name: 'positions', view: polygonPositions, type: 'f32', access: 'read'},
           {name: 'extent', view: extent, type: 'f32', access: 'read'},
-          {name: 'edgeCounts', view: edgeCounts, type: 'u32', access: 'read'},
+          {name: 'total', view: total, type: 'u32', access: 'read'},
           {name: 'edgeNext', view: edgeNext, type: 'u32', access: 'read'},
           {name: 'edgePolygons', view: edgePolygons, type: 'u32', access: 'read'},
           {name: 'edgeOffsets', view: edgeOffsets, type: 'u32', access: 'read'},
@@ -505,11 +555,14 @@ const CAPACITY: u32 = ${capacity}u;`,
         invocationCount: edgeCount,
         declarations: `${declarations}
 ${rowRangeSource}`,
-        body: `let count = edgeCounts[edgeCountsOffset + index];
-  if (count == 0u) {
+        body: `// The uint32 edge scan may have wrapped. Never write any slots on overflow.
+  if (total[totalOffset] > CAPACITY) {
     return;
   }
   let next = edgeNext[edgeNextOffset + index];
+  if (next == ${NO_EDGE}) {
+    return;
+  }
   let polygon = edgePolygons[edgePolygonsOffset + index];
   let rasterExtent = getRasterExtent();
   ${longitudeShiftSource}
@@ -519,6 +572,8 @@ ${rowRangeSource}`,
   let lower = select(second, first, first.y < second.y);
   let upper = select(first, second, first.y < second.y);
   let firstRow = getRowThreshold(lower.y, rasterExtent);
+  // Recompute the span length here so the saturated total fits in the eight storage bindings.
+  let count = getRowThreshold(upper.y, rasterExtent) - firstRow;${localEdgeSource}
   let base = edgeOffsets[edgeOffsetsOffset + index];
   for (var step = 0u; step < count; step++) {
     let slot = base + step;
@@ -526,11 +581,7 @@ ${rowRangeSource}`,
       break;
     }
     let row = firstRow + step;
-    let centerY = rasterExtent.origin.y + (f32(row) + 0.5) * rasterExtent.cellSize.y;
-    let t = clamp((centerY - lower.y) / (upper.y - lower.y), 0.0, 1.0);
-    let crossingX = lower.x + (upper.x - lower.x) * t;
-    // First column whose center is at or right of the crossing.
-    let column = u32(clamp(ceil((crossingX - rasterExtent.origin.x) / rasterExtent.cellSize.x - 0.5), 0.0, f32(WIDTH)));
+    // First column whose center is at or right of the crossing.${intersectionSource}
     let rowColumn = row * ROW_STRIDE + column;
     if (SINGLE_SORT) {
       primary[primaryOffset + slot] = (polygon << ROW_COLUMN_BITS) | rowColumn;

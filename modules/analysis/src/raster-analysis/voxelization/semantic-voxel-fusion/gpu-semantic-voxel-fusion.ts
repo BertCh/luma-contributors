@@ -31,10 +31,12 @@ import {
   validateCommandNodeBudget,
   validateGPUStorageBindingByteLength,
   validateGraphOutputsDisjointFromInputs,
+  validateGraphViewsBelongToGraph,
   validateMaximumCount,
   validateRequirement,
   validateSinglePackedView,
-  validateViewLength
+  validateViewLength,
+  validateWritableBuffersDisjointFromReadOnly
 } from '../../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPUSplatCameraKind} from '../../../splat-analysis/operations/splat-camera';
 import {
@@ -59,6 +61,7 @@ import {
   GPU_SEMANTIC_VOXEL_FUSION_PARAMETER_LENGTH,
   SEMANTIC_VOXEL_FUSION_ID
 } from './semantic-voxel-fusion-parameters';
+import {captureSemanticVoxelPointQuery} from './semantic-voxel-point-query-parameters';
 
 const STATUS_FIELDS = ['invalidCount', 'inputIncomplete', 'approximation', 'complete'] as const;
 
@@ -78,6 +81,24 @@ export type GPUSemanticVoxelFusionOutput = {
   validity: GraphDataView<'uint32'>;
   /** One uint32 row per field. Each field is rewritten on every submission. */
   status: GPUSemanticVoxelFusionStatus;
+};
+
+export type GPUSemanticVoxelFusionPointQueryOutput = {
+  /** Point-major float32 features, with featureCount contiguous components per point. */
+  attributes: GraphDataView<'float32'>;
+  /** One caller-supplied identity per input row, including rows with no semantic support. */
+  sourceIds: GraphDataView<'uint32'>;
+  /** One uint32 per point. One for a sample and zero for no semantic support. */
+  validity: GraphDataView<'uint32'>;
+};
+
+export type GPUSemanticVoxelFusionPointQuery = {
+  /** Packed XYZ positions in the semantic grid's local Cartesian frame. */
+  positions: GraphDataView<'float32x3'>;
+  /** One uint32 per point. Repeated IDs are allowed and row order is preserved. */
+  sourceIds: GraphDataView<'uint32'>;
+  /** Caller-owned, exactly sized result views. */
+  output: GPUSemanticVoxelFusionPointQueryOutput;
 };
 
 export type GPUSemanticVoxelFusionProps = {
@@ -114,6 +135,8 @@ export type GPUSemanticVoxelFusionProps = {
   occupancyComplete?: GPUStatusScalar;
   /** Optional frame settings from getGPUSemanticVoxelFusionParameterValues. */
   parameters?: GraphDataView<'float32'>;
+  /** Optional point-row lookup of persistent semantic evidence after this submission. */
+  pointQuery?: GPUSemanticVoxelFusionPointQuery;
   /** Caller-owned persistent state and submission diagnostics. */
   output: GPUSemanticVoxelFusionOutput;
 };
@@ -149,6 +172,14 @@ export type GPUSemanticVoxelFusionProps = {
  * Clipping includes near and far. A nadir endpoint must also be at or above the encoded bottom
  * elevation after unprojection. A rounded far endpoint below that elevation is excluded.
  *
+ * The optional point query uses the same half-open grid and current occupancy bits. It reads
+ * the post-integration state, including voxels observed in prior submissions. Each row with
+ * finite XYZ in an occupied (if occupancy is supplied), semantically valid cell copies that
+ * cell's mean words verbatim. Other rows receive NaN attributes and zero validity. A frame
+ * that suppresses integration invalidates every query row, while a usable partial frame may
+ * still be sampled. All rows retain their caller-supplied source IDs. Fusion status continues
+ * to describe integration only.
+ *
  * Per-frame inputs are the contents of every bound view. The same grid affine must be used for
  * persistent state until reset. Compile-time settings are ID, spatial context, dimensions, feature
  * count, camera kind, optional port selection and view identities/layouts. Operates on packed
@@ -162,6 +193,7 @@ export class GPUSemanticVoxelFusion implements GPUCommandNodeProducer {
   readonly estimatedCommandNodeCount: number;
   private readonly plan: SemanticVoxelFusionPlan;
   private readonly views: Readonly<Record<string, GraphDataView | undefined>>;
+  private readonly emptyQueryViews: readonly GraphDataView[];
 
   constructor(sourceProps: GPUSemanticVoxelFusionProps) {
     const props = captureConstructionFields(sourceProps, [
@@ -180,6 +212,7 @@ export class GPUSemanticVoxelFusion implements GPUCommandNodeProducer {
       'occupancy',
       'occupancyComplete',
       'parameters',
+      'pointQuery',
       'output'
     ]);
     const id = props.id ?? SEMANTIC_VOXEL_FUSION_ID;
@@ -321,7 +354,12 @@ export class GPUSemanticVoxelFusion implements GPUCommandNodeProducer {
 
     const requiredViews = [
       ['grid.parameters', grid.parameters, 'float32', 4],
-      ['splatCameraParameters', props.splatCameraParameters, 'float32', GPU_SPLAT_CAMERA_PARAMETER_LENGTH],
+      [
+        'splatCameraParameters',
+        props.splatCameraParameters,
+        'float32',
+        GPU_SPLAT_CAMERA_PARAMETER_LENGTH
+      ],
       ['depth.storage.values', depthValues, 'float32', pixelCount],
       ['values', props.values, 'float32', pixelCount * featureCount]
     ] as const;
@@ -343,7 +381,10 @@ export class GPUSemanticVoxelFusion implements GPUCommandNodeProducer {
       name => [`output.status.${name}`, status[name], 'uint32', 1] as const
     );
 
-    const inputViews = [...requiredViews, ...optionalViews.filter(([, view]) => view !== undefined)];
+    const inputViews = [
+      ...requiredViews,
+      ...optionalViews.filter(([, view]) => view !== undefined)
+    ];
     for (const [name, view, format, length] of [...inputViews, ...stateViews, ...statusViews]) {
       validateRequirement(id, view != null, `${name} must be one packed ${format} view`);
       validateSinglePackedView(view, [format], {id, contributor: 'GPUSemanticVoxelFusion'}, name);
@@ -356,15 +397,54 @@ export class GPUSemanticVoxelFusion implements GPUCommandNodeProducer {
         `${name} must use an imported nontransient buffer for replay`
       );
     }
-    const inputs = Object.fromEntries(inputViews.map(([name, view]) => [name, view]));
+    const pointQuery =
+      props.pointQuery === undefined
+        ? undefined
+        : captureSemanticVoxelPointQuery(id, props.pointQuery, featureCount);
+    const hasPointRows = (pointQuery?.positions.length ?? 0) > 0;
+    const queryInputs = pointQuery && {
+      'pointQuery.positions': pointQuery.positions,
+      'pointQuery.sourceIds': pointQuery.sourceIds
+    };
+    const querySampleOutputs = pointQuery
+      ? {
+          'pointQuery.output.attributes': pointQuery.output.attributes,
+          'pointQuery.output.validity': pointQuery.output.validity
+        }
+      : {};
+    const queryOutputs = {
+      ...querySampleOutputs,
+      ...(pointQuery && {'pointQuery.output.sourceIds': pointQuery.output.sourceIds})
+    };
+    const inputs = {
+      ...Object.fromEntries(inputViews.map(([name, view]) => [name, view])),
+      ...(hasPointRows && queryInputs)
+    };
     const state = Object.fromEntries(stateViews.map(([name, view]) => [name, view]));
     const statuses = Object.fromEntries(statusViews.map(([name, view]) => [name, view]));
-    const outputs = {...state, ...statuses};
+    const outputs = {...state, ...statuses, ...(hasPointRows && queryOutputs)};
+    if (hasPointRows) {
+      validateDisjointWritableViews(id, querySampleOutputs, {strictAlignedBindings: true});
+      validateWritableBuffersDisjointFromReadOnly(id, querySampleOutputs, {
+        'output.mean': output.mean,
+        'output.validity': output.validity
+      });
+    }
     validateGraphOutputsDisjointFromInputs(id, outputs, inputs);
     validateDisjointWritableViews(id, outputs, {separateDispatches: true});
     validateDisjointWritableViews(id, state, {strictAlignedBindings: true});
     validateDisjointWritableViews(id, statuses, {strictAlignedBindings: true});
     this.views = {...inputs, ...outputs};
+    this.emptyQueryViews =
+      pointQuery && !hasPointRows
+        ? [
+            pointQuery.positions,
+            pointQuery.sourceIds,
+            pointQuery.output.attributes,
+            pointQuery.output.sourceIds,
+            pointQuery.output.validity
+          ]
+        : [];
 
     this.plan = {
       id,
@@ -384,6 +464,7 @@ export class GPUSemanticVoxelFusion implements GPUCommandNodeProducer {
       occupancy: props.occupancy,
       occupancyComplete: props.occupancyComplete,
       parameters: props.parameters,
+      pointQuery,
       output,
       pixelCount,
       cellCount,
@@ -393,18 +474,21 @@ export class GPUSemanticVoxelFusion implements GPUCommandNodeProducer {
         pixelCount
       ),
       featureUnit: getFixedPointMagnitudeUnitExponent(
-        GPU_SEMANTIC_VOXEL_FUSION_MAXIMUM_WEIGHT * GPU_SEMANTIC_VOXEL_FUSION_MAXIMUM_ABSOLUTE_FEATURE,
+        GPU_SEMANTIC_VOXEL_FUSION_MAXIMUM_WEIGHT *
+          GPU_SEMANTIC_VOXEL_FUSION_MAXIMUM_ABSOLUTE_FEATURE,
         pixelCount
       )
     };
-    // Six fusion dispatches plus the fixed, stride-one unproject (one dispatch + up to five reduction nodes).
-    this.estimatedCommandNodeCount = 12;
+    // Six fusion dispatches, up to six unprojection nodes, and two for a nonempty point query.
+    this.estimatedCommandNodeCount = 12 + (hasPointRows ? 2 : 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
+    // An empty query may end at its buffer boundary because it never binds a backing row.
+    validateGraphViewsBelongToGraph(this.id, graph, this.emptyQueryViews);
     validateGraphChunkBindingRanges(graph, this.id, this.views);
     const {pixelCount, scratch} = this.plan;
     for (const [name, bytes] of [
@@ -436,6 +520,15 @@ export class GPUSemanticVoxelFusion implements GPUCommandNodeProducer {
       graph.device.limits.maxStorageBuffersPerShaderStage,
       'maxStorageBuffersPerShaderStage'
     );
+    if (this.plan.pointQuery && this.plan.pointQuery.positions.length > 0) {
+      validateMaximumCount(
+        this.id,
+        'pointQuery storage bindings',
+        7 + Number(this.plan.occupancy !== undefined),
+        graph.device.limits.maxStorageBuffersPerShaderStage,
+        'maxStorageBuffersPerShaderStage'
+      );
+    }
     return getSemanticVoxelFusionNodes(graph, this.plan);
   }
 }

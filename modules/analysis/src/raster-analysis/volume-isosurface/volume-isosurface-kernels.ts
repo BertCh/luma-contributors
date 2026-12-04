@@ -48,7 +48,7 @@ fn getVolumeExponent(value: f32) -> i32 {
 }
 fn getVolumeScaledValue(value: f32, sharedExponent: i32) -> f32 {
   let bits = bitcast<u32>(value);
-  let significand: f32 = f32(getVolumeSignificand(bits)) * 0x1p-23f;
+  let significand: f32 = f32(getExactFloat32Significand(bits)) * 0x1p-23f;
   let magnitude = ldexp(significand, getVolumeExponent(value) - sharedExponent);
   return select(magnitude, -magnitude, (bits & 0x80000000u) != 0u);
 }

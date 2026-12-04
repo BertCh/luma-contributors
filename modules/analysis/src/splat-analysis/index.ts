@@ -3,6 +3,25 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 export * from './operations/index';
+export {GPUSplatCrossSectionOperation} from './operation-forms/index';
+export type {SplatCrossSectionOperationProps} from './operation-forms/index';
+export {
+  GPUMeshWeld,
+  GPUMeshExpansion,
+  getGPUMeshWeldParameterValues,
+  GPU_MESH_CONVERSION_MAXIMUM_TRIANGLES,
+  GPU_MESH_CONVERSION_MAXIMUM_VERTICES,
+  GPU_MESH_WELD_MAXIMUM_QUANTIZED_COORDINATE,
+  GPU_MESH_WELD_PARAMETER_LENGTH
+} from './mesh-weld/index';
+export type {
+  GPUMeshWeldProps,
+  GPUMeshWeldOutput,
+  GPUMeshWeldStatus,
+  GPUMeshExpansionProps,
+  GPUMeshExpansionOutput,
+  GPUMeshExpansionStatus
+} from './mesh-weld/index';
 export {
   GPUSplatCollisionQuery,
   GPU_SPLAT_COLLISION_QUERY_CONTACT_TOLERANCE,
@@ -99,6 +118,8 @@ export type {
   GPUSplatCodebookQueryInputStatus,
   GPUSplatCodebookQueryOutput,
   GPUSplatCodebookQueryProps,
+  GPUSplatCodebookRayHits,
+  GPUSplatCodebookRayOutput,
   GPUSplatCodebookShape,
   GPUSplatCodebookStatus
 } from './feature-lifting/index';

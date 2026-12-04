@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {readPackedBuffer, validateRequirement} from '@luma-contributors/analysis/analysis-core';
 import type {Buffer, CommandBuffer, Device} from '@luma.gl/core';
 import {
   GPUBufferCapture,
@@ -65,6 +66,60 @@ export function createGraphBufferImporter<Parameters>(graph: GPUCommandGraph<Par
       format,
       length: length ?? Math.floor(buffer.byteLength / getGPUVectorFormatInfo(format).byteLength)
     });
+  };
+}
+
+type PackedGraphBufferFormat = 'uint32' | 'float32' | 'float32x2' | 'float32x3' | 'float32x4';
+type PackedGraphBufferScalar<Format> = Format extends 'uint32' ? 'uint32' : 'float32';
+
+/**
+ * Creates packed inputs and readable destinations using a caller-owned buffer allocator.
+ * Destinations read a row count and optional row offset, and return tightly packed scalar words.
+ * The caller owns graph compilation, submission, cancellation and resource cleanup.
+ */
+export function createPackedGraphBuffers<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  createBuffer: (name: string, data: Float32Array | Uint32Array | number) => Buffer
+) {
+  const borrow = createGraphBufferImporter(graph);
+  return {
+    borrow,
+    input<Format extends PackedGraphBufferFormat>(
+      name: string,
+      data: Float32Array | Uint32Array,
+      format: Format
+    ) {
+      return borrow(createBuffer(name, data), format);
+    },
+    output<Format extends PackedGraphBufferFormat>(name: string, format: Format, length = 1) {
+      const rowByteLength = getGPUVectorFormatInfo(format).byteLength;
+      const scalarFormat = (
+        format === 'uint32' ? 'uint32' : 'float32'
+      ) as PackedGraphBufferScalar<Format>;
+      const buffer = createBuffer(name, length * rowByteLength);
+      const view = borrow(buffer, format, length);
+      return {
+        buffer,
+        view,
+        async read(rowCount = length, rowOffset = 0) {
+          validateRequirement(
+            buffer.id,
+            Number.isSafeInteger(rowOffset) &&
+              Number.isSafeInteger(rowCount) &&
+              rowOffset >= 0 &&
+              rowCount >= 0 &&
+              rowCount <= length - rowOffset,
+            `read rows must fit the ${length}-row view (offset ${rowOffset}, count ${rowCount})`
+          );
+          return readPackedBuffer(
+            buffer,
+            rowOffset * rowByteLength,
+            scalarFormat,
+            rowCount * (rowByteLength / Float32Array.BYTES_PER_ELEMENT)
+          );
+        }
+      };
+    }
   };
 }
 

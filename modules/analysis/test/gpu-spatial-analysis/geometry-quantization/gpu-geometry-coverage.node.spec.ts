@@ -8,7 +8,10 @@ import {
   GPUGeometryQuantization,
   type GPUGeometryQuantizationProps
 } from '../../../src/gpu-spatial-analysis/geometry-quantization/index';
-import {createNullWebGPUDevice, getParsedKernelSources} from '../../utils/gpu-contributor-test-utils';
+import {
+  createNullWebGPUDevice,
+  getParsedKernelSources
+} from '../../utils/gpu-contributor-test-utils';
 import {
   ADJACENT_PARCELS,
   DISJOINT_SNAP_CONTACT,
@@ -26,8 +29,10 @@ import {createCodecOutput, type CreateCodecView} from './geometry-quantization-t
 
 it('distinguishes legitimate shared edges, a contained hole and a severed neck', () => {
   const [left, right] = ADJACENT_PARCELS;
-  expect(inspectRingEdges([left[0].vertices, left[1].vertices, right[0].vertices]))
-    .toEqual({invalidContacts: 0, sharedEdges: 2});
+  expect(inspectRingEdges([left[0].vertices, left[1].vertices, right[0].vertices])).toEqual({
+    invalidContacts: 0,
+    sharedEdges: 2
+  });
   expect(signedRingArea(left[0].vertices)).toBe(18);
   expect(signedRingArea(left[1].vertices)).toBe(-4);
   expect(locateInRing([1, 1], left[0].vertices)).toBe('inside');
@@ -38,13 +43,21 @@ it('distinguishes legitimate shared edges, a contained hole and a severed neck',
   expect(locateInRing([5, 1.875], neck)).toBe('outside');
   expect(inspectRingEdges([neck]).invalidContacts).toBe(0);
   const step = 15.9375 / 15;
-  const pinched = neck.map(([x, y]) => [Math.round(x / step) * step, Math.round(y / step) * step] as const);
+  const pinched = neck.map(
+    ([x, y]) => [Math.round(x / step) * step, Math.round(y / step) * step] as const
+  );
   expect(pinched[2][1]).toBe(2.125);
   expect(pinched[8][1]).toBe(2.125);
   expect(pinched[2][0]).not.toBe(pinched[3][0]);
   expect(locateInRing([5, 2.25], pinched)).toBe('outside');
   expect(inspectRingEdges([pinched]).invalidContacts).toBeGreaterThan(0);
-  const bowTie = [[0, 0], [4, 4], [0, 4], [4, 0], [0, 0]] as const;
+  const bowTie = [
+    [0, 0],
+    [4, 4],
+    [0, 4],
+    [4, 0],
+    [0, 0]
+  ] as const;
   expect(inspectRingEdges([bowTie]).invalidContacts).toBe(1);
 });
 
@@ -64,16 +77,27 @@ it('validates the coverage option and its bounded packed tile shape by contribut
       parameters: view('parameters', 'float32', 5),
       output: createCodecOutput(view, 12, 3, 2, [8])
     } satisfies GPUGeometryQuantizationProps;
-    expect(() => new GPUGeometryQuantization({
-      ...props,
-      simplification: 'unknown' as GPUGeometryQuantizationProps['simplification']
-    })).toThrow(/^parcel-codec simplification must be coverage when supplied/);
-    expect(() => new GPUGeometryQuantization({
-      ...props, positions: view('short-positions', 'float32x2', 11)
-    })).toThrow(/^parcel-codec positions rows for coverage simplification.*\[12, 96\]/);
-    expect(() => new GPUGeometryQuantization({
-      ...props, positions: view('long-positions', 'float32x2', 97)
-    })).toThrow(/^parcel-codec positions rows for coverage simplification.*\[12, 96\]/);
+    expect(
+      () =>
+        new GPUGeometryQuantization({
+          ...props,
+          simplification: 'unknown' as GPUGeometryQuantizationProps['simplification']
+        })
+    ).toThrow(/^parcel-codec simplification must be coverage when supplied/);
+    expect(
+      () =>
+        new GPUGeometryQuantization({
+          ...props,
+          positions: view('short-positions', 'float32x2', 11)
+        })
+    ).toThrow(/^parcel-codec positions rows for coverage simplification.*\[12, 96\]/);
+    expect(
+      () =>
+        new GPUGeometryQuantization({
+          ...props,
+          positions: view('long-positions', 'float32x2', 97)
+        })
+    ).toThrow(/^parcel-codec positions rows for coverage simplification.*\[12, 96\]/);
   } finally {
     device.destroy();
   }
@@ -100,27 +124,37 @@ it('snapshots coverage mode and declares budgeted kernels at the maximum tile an
     const nodes = codec.getCommandNodes(graph);
     expect(nodes.length).toBeLessThanOrEqual(codec.estimatedCommandNodeCount);
     const kernels = getParsedKernelSources(nodes);
-    expect(kernels.get('parcel-codec-level-3-coverage-check-segments')).toContain('sameSourceChain(');
-    expect(kernels.get('parcel-codec-level-3-coverage-check-containment'))
-      .toContain('relations.x != relations.y');
-    expect(kernels.get('parcel-codec-level-3-coverage-check-orientation'))
-      .toContain('directions.x != directions.y');
-    expect(kernels.get('parcel-codec-level-3-coverage-check-junctions'))
-      .toContain('if (!junctionPairIsSafe(first, firstEnd, second, secondEnd, route))');
-    expect(kernels.configurations.some(kernel =>
-      kernel.source.includes('if (step != 0u) {\n      vertex = vertexNext[')
-    )).toBe(true);
-    expect(kernels.configurations.some(kernel =>
-      /if \(pointId != 4294967295u\) \{\s+keep = keepPoint/.test(kernel.source)
-    )).toBe(true);
-    expect(kernels.get('parcel-codec-level-3-coverage-check-error')).toContain('measureDirectedError(');
+    expect(kernels.get('parcel-codec-level-3-coverage-check-segments')).toContain(
+      'sameSourceChain('
+    );
+    expect(kernels.get('parcel-codec-level-3-coverage-check-containment')).toContain(
+      'relations.x != relations.y'
+    );
+    expect(kernels.get('parcel-codec-level-3-coverage-check-orientation')).toContain(
+      'directions.x != directions.y'
+    );
+    expect(kernels.get('parcel-codec-level-3-coverage-check-junctions')).toContain(
+      'if (!junctionPairIsSafe(first, firstEnd, second, secondEnd, route))'
+    );
+    expect(
+      kernels.configurations.some(kernel =>
+        kernel.source.includes('if (step != 0u) {\n      vertex = vertexNext[')
+      )
+    ).toBe(true);
+    expect(
+      kernels.configurations.some(kernel =>
+        /if \(pointId != 4294967295u\) \{\s+keep = keepPoint/.test(kernel.source)
+      )
+    ).toBe(true);
+    expect(kernels.get('parcel-codec-level-3-coverage-check-error')).toContain(
+      'measureDirectedError('
+    );
     expect(kernels.get('parcel-codec-level-3-encode-plan')).not.toContain('firstAnchor');
     expect(kernels.configurations.some(kernel => kernel.id.includes('-coverage-arcs-'))).toBe(true);
   } finally {
     device.destroy();
   }
 });
-
 
 it('separates winding, containment and source-edge identity from intersection counts', () => {
   const triangle = WINDING_FLIP[0][0].vertices;
@@ -167,8 +201,9 @@ it('preflights the small tile segment table before declaring any graph resources
     Object.assign(device.limits, {maxStorageBufferBindingSize: 64});
     const declareBuffer = vi.spyOn(graph, 'createTransientBuffer');
     try {
-      expect(() => codec.getCommandNodes(graph))
-        .toThrow(/^triangle-codec positions-derived coverage segment table.*96.*64/);
+      expect(() => codec.getCommandNodes(graph)).toThrow(
+        /^triangle-codec positions-derived coverage segment table.*96.*64/
+      );
       expect(declareBuffer).not.toHaveBeenCalled();
     } finally {
       declareBuffer.mockRestore();

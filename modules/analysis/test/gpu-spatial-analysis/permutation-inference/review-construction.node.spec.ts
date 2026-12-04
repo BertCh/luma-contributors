@@ -57,7 +57,7 @@ function createFixture() {
   return {device, graph, view, weights, common, global, quantile};
 }
 
-it('B4 permutation consumers retain and invert complete certificates while the analytic consumer refuses them', () => {
+it('B4 permutation consumers invert packed and child certificates and analytic statistics requires root scope for chunks', () => {
   for (const location of ['outer', 'chunk'] as const) {
     const fixture = createFixture();
     const {weights, view, common, global} = fixture;
@@ -95,15 +95,20 @@ it('B4 permutation consumers retain and invert complete certificates while the a
           )
         ).toBe(true);
       }
-      expect(
-        () =>
-          new GPUGlobalSpatialStatistics({
-            weights: input,
-            values: common.values,
-            statistics: ['moran'],
-            output: {summary: view('float32', 52)}
-          })
-      ).toThrow(/complete.*candidateOverflow/);
+      const createAnalytic = () =>
+        new GPUGlobalSpatialStatistics({
+          weights: input,
+          values: common.values,
+          statistics: ['moran'],
+          output: {summary: view('float32', 52)}
+        });
+      if (location === 'chunk') {
+        expect(createAnalytic).toThrow(
+          /weights\.chunks\[0\]\.weights\.status\.complete must be aggregated on the outer weights\.status port/
+        );
+      } else {
+        expect(createAnalytic().props.weights.status?.complete).toBe(status.complete);
+      }
     } finally {
       fixture.device.destroy();
     }

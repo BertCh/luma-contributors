@@ -45,20 +45,30 @@ function buildGraph(device: Device, input: MPPIReferenceInput) {
   const {rolloutCount} = input;
 
   function inputPort<Format extends 'float32' | 'float32x2' | 'uint32'>(
-    id: string, format: Format, values: Float32Array | Uint32Array
+    id: string,
+    format: Format,
+    values: Float32Array | Uint32Array
   ) {
     const buffer = device.createBuffer({data: values, usage: usages});
     buffers.push(buffer);
     return {buffer, view: importGraphBuffer(graph, id, buffer, format)};
   }
   function outputPort<Format extends 'float32' | 'float32x2' | 'uint32'>(
-    id: string, format: Format, rows: number
+    id: string,
+    format: Format,
+    rows: number
   ) {
     // Exercise nonzero component offsets on both scalar and vector bindings.
     const prefixWords = 2;
-    const buffer = createOutputBuffer(device, prefixWords + rows * (format === 'float32x2' ? 2 : 1));
+    const buffer = createOutputBuffer(
+      device,
+      prefixWords + rows * (format === 'float32x2' ? 2 : 1)
+    );
     buffers.push(buffer);
-    const handle = graph.importBuffer({id, byteLength: buffer.byteLength, usage: buffer.usage}, buffer);
+    const handle = graph.importBuffer(
+      {id, byteLength: buffer.byteLength, usage: buffer.usage},
+      buffer
+    );
     const view = graph.createDataView(handle, {format, length: rows, byteOffset: prefixWords * 4});
     return {buffer, view};
   }
@@ -74,28 +84,34 @@ function buildGraph(device: Device, input: MPPIReferenceInput) {
     const complete = outputPort('complete', 'uint32', 1);
     const invalidCount = outputPort('invalid-count', 'uint32', 1);
     const approximation = outputPort('approximation', 'uint32', 1);
-    graph.add(new GPUMPPIController({
-      grid: input.grid,
-      field: {
-        id: 'field',
-        format: 'float32',
-        storage: {kind: 'buffer', values: field.view},
-        validity: validity.view,
-        ...input.calibration
-      },
-      fieldMode: input.mode,
-      stepCount,
-      rolloutCount,
-      controls: nominal.view,
-      parameters: settings.importToGraph(graph),
-      output: {
-        controls: controls.view,
-        weights: weights.view,
-        effectiveSupport: support.view,
-        trajectories: trajectories.view,
-        status: {complete: complete.view, invalidCount: invalidCount.view, approximation: approximation.view}
-      }
-    }));
+    graph.add(
+      new GPUMPPIController({
+        grid: input.grid,
+        field: {
+          id: 'field',
+          format: 'float32',
+          storage: {kind: 'buffer', values: field.view},
+          validity: validity.view,
+          ...input.calibration
+        },
+        fieldMode: input.mode,
+        stepCount,
+        rolloutCount,
+        controls: nominal.view,
+        parameters: settings.importToGraph(graph),
+        output: {
+          controls: controls.view,
+          weights: weights.view,
+          effectiveSupport: support.view,
+          trajectories: trajectories.view,
+          status: {
+            complete: complete.view,
+            invalidCount: invalidCount.view,
+            approximation: approximation.view
+          }
+        }
+      })
+    );
     const compiled = graph.compile();
     return {
       settings,
@@ -103,7 +119,15 @@ function buildGraph(device: Device, input: MPPIReferenceInput) {
       validity: validity.buffer,
       async run() {
         submitGraph(device, compiled, undefined);
-        const [updated, normalized, effective, paths, completeStatus, invalidStatus, approximateStatus] = await Promise.all([
+        const [
+          updated,
+          normalized,
+          effective,
+          paths,
+          completeStatus,
+          invalidStatus,
+          approximateStatus
+        ] = await Promise.all([
           readFloat32(controls.buffer),
           readFloat32(weights.buffer),
           readFloat32(support.buffer),
@@ -113,17 +137,30 @@ function buildGraph(device: Device, input: MPPIReferenceInput) {
           readUint32(approximation.buffer)
         ]);
         return {
-          controls: updated.slice(2), weights: normalized.slice(2), trajectories: paths.slice(2),
-          effectiveSupport: effective[2], complete: completeStatus[2], invalidCount: invalidStatus[2],
+          controls: updated.slice(2),
+          weights: normalized.slice(2),
+          trajectories: paths.slice(2),
+          effectiveSupport: effective[2],
+          complete: completeStatus[2],
+          invalidCount: invalidStatus[2],
           approximation: approximateStatus[2],
-          prefixes: [updated, normalized, effective, paths, completeStatus, invalidStatus, approximateStatus]
-            .flatMap(values => values.slice(0, 2))
+          prefixes: [
+            updated,
+            normalized,
+            effective,
+            paths,
+            completeStatus,
+            invalidStatus,
+            approximateStatus
+          ].flatMap(values => values.slice(0, 2))
         };
       },
       async readInputWords() {
-        return await Promise.all([field.buffer, validity.buffer, nominal.buffer, settings.buffer].map(buffer =>
-          readUint32(buffer)
-        ));
+        return await Promise.all(
+          [field.buffer, validity.buffer, nominal.buffer, settings.buffer].map(buffer =>
+            readUint32(buffer)
+          )
+        );
       },
       destroy() {
         compiled.destroy();
@@ -145,7 +182,9 @@ function expectClose(actual: readonly number[], expected: ArrayLike<number>, tol
       expect(actual[index], `component ${index}`).toBeNaN();
     } else {
       expect(Number.isFinite(actual[index]), `component ${index}`).toBe(true);
-      expect(Math.abs(actual[index] - expected[index]), `component ${index}`).toBeLessThanOrEqual(tolerance);
+      expect(Math.abs(actual[index] - expected[index]), `component ${index}`).toBeLessThanOrEqual(
+        tolerance
+      );
     }
   }
 }
@@ -222,7 +261,9 @@ it('clears a successful cost-grid update when a replayed segment crosses an inva
     expect(malformed.invalidCount).toBe(input.rolloutCount);
     expect(malformed.trajectories.every(Number.isNaN)).toBe(true);
 
-    fixture.settings.write(getGPUMPPIControllerParameterValues({...input.settings, timeStep: 1.0625}));
+    fixture.settings.write(
+      getGPUMPPIControllerParameterValues({...input.settings, timeStep: 1.0625})
+    );
     const beyondSweepBudget = await fixture.run();
     expect(beyondSweepBudget.complete).toBe(0);
     expect(beyondSweepBudget.invalidCount).toBe(input.rolloutCount);
@@ -248,7 +289,9 @@ it('lowers the named-value operation with no trajectory or validity view', async
     stepCount: 1,
     rolloutCount: input.rolloutCount,
     output: {
-      controls: 'updated', weights: 'weights', effectiveSupport: 'support',
+      controls: 'updated',
+      weights: 'weights',
+      effectiveSupport: 'support',
       status: {complete: 'complete', invalidCount: 'invalid', approximation: 'approximation'}
     }
   });
@@ -311,7 +354,12 @@ it('retains four sub-ULP advances in the cell-local sweep', async () => {
   input.validity[32768] = 0;
   input.controls = Float32Array.of(1 / 32, 0, 1 / 32, 0, 1 / 32, 0, 1 / 32, 0);
   input.rolloutCount = 1;
-  input.settings = {...input.settings, initialPosition: [32768 - 1 / 512, 0.5], timeStep: 1 / 64, goalWeight: 0};
+  input.settings = {
+    ...input.settings,
+    initialPosition: [32768 - 1 / 512, 0.5],
+    timeStep: 1 / 64,
+    goalWeight: 0
+  };
   const fixture = buildGraph(device, input);
   try {
     const expected = computeMPPIReference(input);
@@ -337,7 +385,12 @@ it('checks a diagonal corner touch and a passable-looking positive no-data value
   input.controls = Float32Array.of(1, 1);
   input.values[1] = 0.1;
   input.calibration = {noDataValue: 0.1, scale: 1, offset: 1};
-  input.settings = {...input.settings, initialPosition: [0.5, 0.5], timeStep: 1, minimumClearance: 0.25};
+  input.settings = {
+    ...input.settings,
+    initialPosition: [0.5, 0.5],
+    timeStep: 1,
+    minimumClearance: 0.25
+  };
   const fixture = buildGraph(device, input);
   try {
     const expected = computeMPPIReference(input);
@@ -368,8 +421,13 @@ function createSeededCostCase(): MPPIReferenceInput {
   input.controls = Float32Array.of(1, 0);
   input.rolloutCount = 257;
   input.settings = {
-    ...input.settings, initialPosition: [3.375, 3.4375], timeStep: 1, maximumVelocity: 2.5,
-    noiseStandardDeviation: 1, goalWeight: 0, temperature: 2 ** -20
+    ...input.settings,
+    initialPosition: [3.375, 3.4375],
+    timeStep: 1,
+    maximumVelocity: 2.5,
+    noiseStandardDeviation: 1,
+    goalWeight: 0,
+    temperature: 2 ** -20
   };
   return input;
 }
@@ -406,8 +464,9 @@ it('preserves likelihood weights across a common raster offset and responds to u
     expect(varied.invalidCount).toBe(0);
     expectClose(varied.weights, variedReference.weights, 2e-5);
     expectClose(varied.controls, variedReference.controls, 3e-5);
-    expect(Math.max(...varied.weights.map((weight, index) => Math.abs(weight - zero.weights[index]))))
-      .toBeGreaterThan(0.001);
+    expect(
+      Math.max(...varied.weights.map((weight, index) => Math.abs(weight - zero.weights[index])))
+    ).toBeGreaterThan(0.001);
   } finally {
     fixture.destroy();
   }
@@ -419,7 +478,10 @@ it('averages raw saturated proposals and clamps the resulting command', async ()
   const input = createSeededCostCase();
   input.controls.fill(0);
   input.settings = {
-    ...input.settings, initialPosition: [1.5, 3.5], maximumVelocity: 1, noiseStandardDeviation: 4
+    ...input.settings,
+    initialPosition: [1.5, 3.5],
+    maximumVelocity: 1,
+    noiseStandardDeviation: 4
   };
   // The blocked left column admits only x proposals greater than -0.5.
   for (let row = 0; row < input.grid.height; row++) input.validity[row * input.grid.width] = 0;
@@ -431,8 +493,11 @@ it('averages raw saturated proposals and clamps the resulting command', async ()
     expect(result.invalidCount).toBe(expected.invalidCount);
     expect(expected.controls[0]).toBe(1);
     expectClose(result.controls, expected.controls, 3e-5);
-    const meanApplied = result.weights.reduce((mean, weight, rollout) =>
-      weight > 0 ? mean + weight * (result.trajectories[4 * rollout + 2] - 1.5) : mean, 0);
+    const meanApplied = result.weights.reduce(
+      (mean, weight, rollout) =>
+        weight > 0 ? mean + weight * (result.trajectories[4 * rollout + 2] - 1.5) : mean,
+      0
+    );
     expect(meanApplied).toBeLessThan(0.999);
   } finally {
     fixture.destroy();
@@ -446,7 +511,13 @@ it('rejects a rollout whose unscaled weighted cost exceeds finite float32 range'
   input.controls.fill(0);
   input.rolloutCount = 1;
   input.values.fill(1);
-  input.settings = {...input.settings, timeStep: 1, fieldWeight: 2 ** 100, temperature: 2 ** 100, goalWeight: 0};
+  input.settings = {
+    ...input.settings,
+    timeStep: 1,
+    fieldWeight: 2 ** 100,
+    temperature: 2 ** 100,
+    goalWeight: 0
+  };
   const fixture = buildGraph(device, input);
   try {
     const finite = await fixture.run();

@@ -147,8 +147,24 @@ export const OVERFLOW_FIXTURE: CrowdFixture = {
 export const INTERSECTING_DESTINATIONS_FIXTURE: CrowdFixture = {
   grid: {...UNIT_GRID, width: 3},
   navigation: [
-    2, 2, 2, 1, 1, 1, 0, 0, 0, // Destination 0, northbound
-    2, 1, 0, 2, 1, 0, 2, 1, 0 // Destination 1, eastbound
+    2,
+    2,
+    2,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0, // Destination 0, northbound
+    2,
+    1,
+    0,
+    2,
+    1,
+    0,
+    2,
+    1,
+    0 // Destination 1, eastbound
   ],
   destinations: {count: 2, agentDestinationRows: [1, 0]},
   passability: Array<number>(9).fill(1),
@@ -230,9 +246,18 @@ export const CAPPED_COINCIDENT_DESTINATIONS_FIXTURE: CrowdFixture = {
   navigation: Array<number>(8).fill(1),
   destinations: {count: 2, agentDestinationRows: [0, 1]},
   passability: [1, 1, 1, 1],
-  positions: [[1.5, 0.5], [1.5, 0.5]],
-  velocities: [[0, 0], [0, 0]],
-  goals: [[3.5, 0.5], [3.5, 0.5]],
+  positions: [
+    [1.5, 0.5],
+    [1.5, 0.5]
+  ],
+  velocities: [
+    [0, 0],
+    [0, 0]
+  ],
+  goals: [
+    [3.5, 0.5],
+    [3.5, 0.5]
+  ],
   options: {timeStep: 1, freeSpeed: 0.5, avoidanceStrength: 0.75},
   maximumSteps: 1
 };
@@ -240,9 +265,33 @@ export const CAPPED_COINCIDENT_DESTINATIONS_FIXTURE: CrowdFixture = {
 export const THREE_DESTINATIONS_FIXTURE: CrowdFixture = {
   grid: {...UNIT_GRID, width: 3},
   navigation: [
-    1, 1, 1, 1, 1, 1, 1, 1, 1, // Destination 0, flat
-    2, 1, 0, 2, 1, 0, 2, 1, 0, // Destination 1, eastbound
-    2, 2, 2, 1, 1, 1, 0, 0, 0 // Destination 2, northbound
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1, // Destination 0, flat
+    2,
+    1,
+    0,
+    2,
+    1,
+    0,
+    2,
+    1,
+    0, // Destination 1, eastbound
+    2,
+    2,
+    2,
+    1,
+    1,
+    1,
+    0,
+    0,
+    0 // Destination 2, northbound
   ],
   destinations: {count: 3, agentDestinationRows: [1]},
   passability: Array<number>(9).fill(1),

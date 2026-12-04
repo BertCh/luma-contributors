@@ -632,7 +632,13 @@ it('retains paired residual energy when a disjoint region is 170 binary exponent
   expect(regression.oracle.tiles[0]?.residualError).toBeCloseTo(1 / 9, 12);
 });
 
-it.each([0, 1.5, 4, Infinity, null])('rejects maximumPyramidLevels %s outside the short side budget', maximumPyramidLevels => {
+it.each([
+  0,
+  1.5,
+  4,
+  Infinity,
+  null
+])('rejects maximumPyramidLevels %s outside the short side budget', maximumPyramidLevels => {
   const context = createKernelAuditContext('similarity-pyramid-depth');
   try {
     const props = makeProps(context, 128, 256);
@@ -663,22 +669,34 @@ it('keeps the selected Gaussian depth and gates the normal refinement through al
     expect(nodes.some(node => node.id === 'similarity-test-downsample')).toBe(false);
     const warps = nodes.filter(node => /-pyramid-fit-\d+-round-\d+-warp$/.test(node.id));
     expect(warps).toHaveLength(18);
-    for (const node of warps) expect(node.condition).toMatchObject({source: 'gpu', mode: 'indirect'});
+    for (const node of warps)
+      expect(node.condition).toMatchObject({source: 'gpu', mode: 'indirect'});
 
-    const sources = new Map<string, {source: string; constants: Readonly<Record<string, number>>}>();
+    const sources = new Map<
+      string,
+      {source: string; constants: Readonly<Record<string, number>>}
+    >();
     recordShaderModules(nodes, module => {
       if (!/-pyramid-fit-/.test(module.nodeId)) return;
       expect(() => new WgslReflect(module.source), module.nodeId).not.toThrow();
-      expect(auditWGSLModule(module.source, module.constants, module.declaredBindings), module.nodeId)
-        .toEqual([]);
+      expect(
+        auditWGSLModule(module.source, module.constants, module.declaredBindings),
+        module.nodeId
+      ).toEqual([]);
       sources.set(module.nodeId, module);
     });
-    expect(sources.get('similarity-test-pyramid-fit-2-initialize')?.constants['SEED_MULTIPLIER']).toBe(4);
-    expect(sources.get('similarity-test-pyramid-fit-1-initialize')?.constants['SEED_MULTIPLIER']).toBe(2);
+    expect(
+      sources.get('similarity-test-pyramid-fit-2-initialize')?.constants['SEED_MULTIPLIER']
+    ).toBe(4);
+    expect(
+      sources.get('similarity-test-pyramid-fit-1-initialize')?.constants['SEED_MULTIPLIER']
+    ).toBe(2);
     expect(sources.get('similarity-test-pyramid-fit-1-initialize')?.source).toContain(
       'columnShift = priorFit[priorFitOffset + 2u]'
     );
-    expect(sources.get('similarity-test-pyramid-fit-1-round-0-warp')?.constants['PIXEL_SPACING']).toBe(2);
+    expect(
+      sources.get('similarity-test-pyramid-fit-1-round-0-warp')?.constants['PIXEL_SPACING']
+    ).toBe(2);
     expect(sources.get('similarity-test-pyramid-fit-0-round-0-update')?.source).toContain(
       'oldScale * exp(damping * update[3])'
     );
@@ -686,7 +704,6 @@ it('keeps the selected Gaussian depth and gates the normal refinement through al
     context.device.destroy();
   }
 });
-
 
 it('requires correctly shaped caller-owned refinement status for the Gaussian route', () => {
   const context = createKernelAuditContext('similarity-pyramid-status');

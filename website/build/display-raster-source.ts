@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import worldCoverManifest from '../../examples/deck/spatial-analysis-showcase/public/data/chicago-population-support/manifest.json';
-import {readRangeGeoTiff} from './range-geotiff';
+import {readCogWindow} from './range-geotiff';
 import ndviManifest from '../../examples/deck/spatial-analysis-showcase/public/data/ndvi-timeseries/manifest.json';
 import {fetchSentinelItem} from '../../examples/deck/spatial-analysis-showcase/src/data/remote/sentinel';
 import {roundToEven} from '../src/gpu/data/sample-grid';
@@ -95,31 +95,23 @@ export async function loadDeliveryWorldCover() {
     throw new Error('ESA WorldCover: unexpected Hyde Park window dimensions');
   }
   const url = new URL(worldCoverManifest.properties.source);
-  return readRangeGeoTiff('ESA WorldCover', url, async archive => {
-    const image = await archive.getImage();
-    const [classes] = await image.readRasters({
-      window: [left, top, left + width, top + height],
-      samples: [0],
-      interleave: false
-    });
-    const size = WORLDCOVER_FRACTION_SIZE;
-    const built = sampleAlignedWindow(
-      Uint8Array.from(classes, value => (value === 50 ? 255 : 0)),
-      {
-        left: 0,
-        top: 0,
-        stepX: width / size,
-        stepY: height / size,
-        stride: width,
-        noData: -1
-      },
-      {width: size, height: size},
-      false,
-      false
-    );
-    const output = new Uint8Array(classes.length + built.length);
-    output.set(classes);
-    output.set(built, classes.length);
-    return output;
+  const {
+    bands: [classes],
+    noData
+  } = await readCogWindow(url.href, [left, top, left + width, top + height], {
+    provider: 'ESA WorldCover',
+    bands: [0]
   });
+  const size = WORLDCOVER_FRACTION_SIZE;
+  const built = sampleAlignedWindow(
+    Uint8Array.from(classes, value => (value === 50 && value !== noData ? 255 : 0)),
+    {left: 0, top: 0, stepX: width / size, stepY: height / size, stride: width, noData: -1},
+    {width: size, height: size},
+    false,
+    false
+  );
+  const output = new Uint8Array(classes.length + built.length);
+  output.set(classes);
+  output.set(built, classes.length);
+  return output;
 }

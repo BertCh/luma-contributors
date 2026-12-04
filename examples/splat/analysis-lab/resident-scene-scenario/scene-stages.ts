@@ -45,7 +45,13 @@ export function addSceneFrame(buffers: LabBuffers, pairCapacity: number) {
     records: buffers.view('float32', SPLAT_COUNT * GPU_SPLAT_FRAME_RECORD_STRIDE),
     tileOffsets: buffers.view('uint32', tileCount + 1),
     sceneRows: buffers.view('uint32', pairCapacity),
-    status: buffers.status('count', 'requiredCount', 'overflow', 'invalidCount', 'precisionCullCount')
+    status: buffers.status(
+      'count',
+      'requiredCount',
+      'overflow',
+      'invalidCount',
+      'precisionCullCount'
+    )
   };
   const frame = new GPUSplatFrame({
     scene: {
@@ -77,45 +83,49 @@ export function addSceneSurfaces(buffers: LabBuffers, frame: ReturnType<typeof a
       validity: buffers.view('uint32', CELL_COUNT),
       status: buffers.status('validCount', 'candidateOverflow')
     };
-    graph.add(new GPUSplatToDSM({
-      id,
-      frame,
-      parameters,
-      surface,
-      splatDepth: 'center',
-      maximumTileSplats: SPLAT_COUNT,
-      output
-    }));
+    graph.add(
+      new GPUSplatToDSM({
+        id,
+        frame,
+        parameters,
+        surface,
+        splatDepth: 'center',
+        maximumTileSplats: SPLAT_COUNT,
+        output
+      })
+    );
     return output;
   }
 
   const ground = addSurface('scene-ground', 'last-surface');
   const exposed = addSurface('scene-exposed', 'first-surface');
   const validity = buffers.view('uint32', CELL_COUNT);
-  graph.add(createWGSLKernelNode(graph, {
-    id: 'scene-terrain-validity',
-    operation: SCENE_SCENARIO_ID,
-    invocationCount: CELL_COUNT,
-    constants: {CELL_COUNT},
-    declarations: 'override CELL_COUNT: u32;',
-    bindings: [
-      {name: 'groundValid', view: ground.validity, type: 'u32', access: 'read'},
-      {name: 'exposedValid', view: exposed.validity, type: 'u32', access: 'read'},
-      {name: 'groundCount', view: ground.status.validCount, type: 'u32', access: 'read'},
-      {name: 'exposedCount', view: exposed.status.validCount, type: 'u32', access: 'read'},
-      {name: 'groundLoss', view: ground.status.candidateOverflow, type: 'u32', access: 'read'},
-      {name: 'exposedLoss', view: exposed.status.candidateOverflow, type: 'u32', access: 'read'},
-      {name: 'invalidSplats', view: frame.status.invalidCount, type: 'u32', access: 'read'},
-      {name: 'terrainValid', view: validity, type: 'u32', access: 'read_write'}
-    ],
-    body: /* wgsl */ `
+  graph.add(
+    createWGSLKernelNode(graph, {
+      id: 'scene-terrain-validity',
+      operation: SCENE_SCENARIO_ID,
+      invocationCount: CELL_COUNT,
+      constants: {CELL_COUNT},
+      declarations: 'override CELL_COUNT: u32;',
+      bindings: [
+        {name: 'groundValid', view: ground.validity, type: 'u32', access: 'read'},
+        {name: 'exposedValid', view: exposed.validity, type: 'u32', access: 'read'},
+        {name: 'groundCount', view: ground.status.validCount, type: 'u32', access: 'read'},
+        {name: 'exposedCount', view: exposed.status.validCount, type: 'u32', access: 'read'},
+        {name: 'groundLoss', view: ground.status.candidateOverflow, type: 'u32', access: 'read'},
+        {name: 'exposedLoss', view: exposed.status.candidateOverflow, type: 'u32', access: 'read'},
+        {name: 'invalidSplats', view: frame.status.invalidCount, type: 'u32', access: 'read'},
+        {name: 'terrainValid', view: validity, type: 'u32', access: 'read_write'}
+      ],
+      body: /* wgsl */ `
   let sceneComplete = groundCount[groundCountOffset] == CELL_COUNT &&
     exposedCount[exposedCountOffset] == CELL_COUNT && groundLoss[groundLossOffset] == 0u &&
     exposedLoss[exposedLossOffset] == 0u && invalidSplats[invalidSplatsOffset] == 0u;
   terrainValid[terrainValidOffset + index] = u32(sceneComplete &&
     groundValid[groundValidOffset + index] != 0u && exposedValid[exposedValidOffset + index] != 0u);
 `
-  }));
+    })
+  );
   return {ground, exposed, terrain: {elevations: ground.elevations, validity}};
 }
 
@@ -163,19 +173,22 @@ export function addSceneRunoff(
     }
   };
   const runoffWords = getGPUTerrainSurfaceRunoffParameterValues(
-    {rainfallRate, timeStep: TIME_STEP}, TERRAIN_GRID
+    {rainfallRate, timeStep: TIME_STEP},
+    TERRAIN_GRID
   );
-  buffers.graph.add(new GPUTerrainSurfaceRunoff({
-    id: `${name}-runoff`,
-    grid: TERRAIN_GRID,
-    elevation: makeTerrainBand(terrain),
-    parameters: buffers.view('float32', runoffWords.length, runoffWords),
-    state,
-    output,
-    timeStepping: 'fixed',
-    boundary: 'closed',
-    stepCount: 1
-  }));
+  buffers.graph.add(
+    new GPUTerrainSurfaceRunoff({
+      id: `${name}-runoff`,
+      grid: TERRAIN_GRID,
+      elevation: makeTerrainBand(terrain),
+      parameters: buffers.view('float32', runoffWords.length, runoffWords),
+      state,
+      output,
+      timeStepping: 'fixed',
+      boundary: 'closed',
+      stepCount: 1
+    })
+  );
   return {state, output};
 }
 
@@ -195,27 +208,30 @@ export function addSceneSensor(
 ) {
   const graph = buffers.graph;
   const surfaceHeightOffset = buffers.view('float32', CELL_COUNT);
-  graph.add(createWGSLKernelNode(graph, {
-    id: `${name}-observation-surface`,
-    operation: SCENE_SCENARIO_ID,
-    invocationCount: CELL_COUNT,
-    bindings: [
-      {name: 'ground', view: terrain.elevations, type: 'f32', access: 'read'},
-      {name: 'groundValid', view: terrain.validity, type: 'u32', access: 'read'},
-      {name: 'exposed', view: exposed, type: 'f32', access: 'read'},
-      {name: 'waterDepth', view: runoff.depth, type: 'f32', access: 'read'},
-      {name: 'runoffValid', view: runoff.validity, type: 'u32', access: 'read'},
-      {name: 'runoffComplete', view: runoff.complete, type: 'u32', access: 'read'},
-      {name: 'heightDelta', view: surfaceHeightOffset, type: 'f32', access: 'read_write'}
-    ],
-    body: /* wgsl */ `
+  graph.add(
+    createWGSLKernelNode(graph, {
+      id: `${name}-observation-surface`,
+      operation: SCENE_SCENARIO_ID,
+      invocationCount: CELL_COUNT,
+      bindings: [
+        {name: 'ground', view: terrain.elevations, type: 'f32', access: 'read'},
+        {name: 'groundValid', view: terrain.validity, type: 'u32', access: 'read'},
+        {name: 'exposed', view: exposed, type: 'f32', access: 'read'},
+        {name: 'waterDepth', view: runoff.depth, type: 'f32', access: 'read'},
+        {name: 'runoffValid', view: runoff.validity, type: 'u32', access: 'read'},
+        {name: 'runoffComplete', view: runoff.complete, type: 'u32', access: 'read'},
+        {name: 'heightDelta', view: surfaceHeightOffset, type: 'u32', access: 'read_write'}
+      ],
+      body: /* wgsl */ `
   let valid = groundValid[groundValidOffset + index] != 0u &&
     runoffValid[runoffValidOffset + index] != 0u && runoffComplete[runoffCompleteOffset] == 1u;
   let roofAboveGround = exposed[exposedOffset + index] - ground[groundOffset + index];
-  heightDelta[heightDeltaOffset + index] = select(bitcast<f32>(0x7fc00000u),
-    max(roofAboveGround, waterDepth[waterDepthOffset + index]), valid);
+  // Store the missing-value word directly. WGSL rejects a constant f32 NaN.
+  heightDelta[heightDeltaOffset + index] = select(0x7fc00000u,
+    bitcast<u32>(max(roofAboveGround, waterDepth[waterDepthOffset + index])), valid);
 `
-  }));
+    })
+  );
 
   // A noiseless vertical ray at local patch coordinates (3/4, 1/4), inside one facet.
   const cameraWords = getGPUVirtualDepthCameraParameterValues({
@@ -233,37 +249,41 @@ export function addSceneSensor(
     validity: buffers.view('uint32', 1),
     status: buffers.status('complete', 'iterationCount', 'converged', 'iterationLimitReached')
   };
-  graph.add(new GPUVirtualDepthCamera({
-    id: `${name}-camera`,
-    grid: TERRAIN_GRID,
-    elevation: makeTerrainBand(terrain),
-    // This port adds a nonnegative height to the terrain. Here that height is roof or water.
-    buildingHeights: {
-      id: `${name}-roof-or-water`,
-      format: 'float32',
-      storage: {kind: 'buffer', values: surfaceHeightOffset}
-    },
-    imageWidth: 1,
-    imageHeight: 1,
-    maximumIterations,
-    parameters: buffers.view('uint32', cameraWords.length, cameraWords),
-    output
-  }));
+  graph.add(
+    new GPUVirtualDepthCamera({
+      id: `${name}-camera`,
+      grid: TERRAIN_GRID,
+      elevation: makeTerrainBand(terrain),
+      // This port adds a nonnegative height to the terrain. Here that height is roof or water.
+      buildingHeights: {
+        id: `${name}-roof-or-water`,
+        format: 'float32',
+        storage: {kind: 'buffer', values: surfaceHeightOffset}
+      },
+      imageWidth: 1,
+      imageHeight: 1,
+      maximumIterations,
+      parameters: buffers.view('uint32', cameraWords.length, cameraWords),
+      output
+    })
+  );
 
   const validity = buffers.view('uint32', 1);
-  graph.add(createWGSLKernelNode(graph, {
-    id: `${name}-sensor-validity`,
-    operation: SCENE_SCENARIO_ID,
-    invocationCount: 1,
-    bindings: [
-      {name: 'rayValid', view: output.validity, type: 'u32', access: 'read'},
-      {name: 'cameraComplete', view: output.status.complete, type: 'u32', access: 'read'},
-      {name: 'foldValid', view: validity, type: 'u32', access: 'read_write'}
-    ],
-    body: /* wgsl */ `
+  graph.add(
+    createWGSLKernelNode(graph, {
+      id: `${name}-sensor-validity`,
+      operation: SCENE_SCENARIO_ID,
+      invocationCount: 1,
+      bindings: [
+        {name: 'rayValid', view: output.validity, type: 'u32', access: 'read'},
+        {name: 'cameraComplete', view: output.status.complete, type: 'u32', access: 'read'},
+        {name: 'foldValid', view: validity, type: 'u32', access: 'read_write'}
+      ],
+      body: /* wgsl */ `
   foldValid[foldValidOffset] = u32(rayValid[rayValidOffset] != 0u &&
     cameraComplete[cameraCompleteOffset] == 1u);
 `
-  }));
+    })
+  );
   return {surfaceHeightOffset, output, comparison: {depth: output.depth, validity}};
 }

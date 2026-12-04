@@ -149,7 +149,9 @@ export function getTileSeamNodes<Parameters>(
       declarations: `fn sameRegion(firstCell: u32, secondCell: u32) -> bool {
   return tileIndices[tileIndicesOffset + firstCell] == tileIndices[tileIndicesOffset + secondCell] &&
     localLabels[localLabelsOffset + firstCell] == localLabels[localLabelsOffset + secondCell]${
-      groupByClass ? ' &&\n    categories[categoriesOffset + firstCell] == categories[categoriesOffset + secondCell]' : ''
+      groupByClass
+        ? ' &&\n    categories[categoriesOffset + firstCell] == categories[categoriesOffset + secondCell]'
+        : ''
     };
 }`,
       body: `let cell = sortedIndices[sortedIndicesOffset + index];
@@ -189,7 +191,9 @@ export function getTileSeamNodes<Parameters>(
           evidenceCondition = ` && (${firstValue} & ${seam.directionBit}u) != 0u`;
         } else {
           // Construction requires the same mode on both endpoints.
-          evidenceBindings.push(getWGSLKernelBinding('secondEvidence', secondTile.seamEvidence!.values));
+          evidenceBindings.push(
+            getWGSLKernelBinding('secondEvidence', secondTile.seamEvidence!.values)
+          );
           const secondValue = `secondEvidence[secondEvidenceOffset + (secondCell - ${secondTile.cellOffset}u)]`;
           evidenceCondition = ` && ${firstValue} != ${NO_LABEL} && ${firstValue} == ${secondValue}`;
         }
@@ -480,7 +484,8 @@ function getSeamSolverNodes<Parameters>(
   const flattenPassCount = getSeamFlattenPassCount(cellCount);
   if (flattenPassCount > 0) {
     for (let pass = 0; pass < flattenPassCount; pass++) {
-      const [source, destination] = pass % 2 === 0 ? [parents, previousParents] : [previousParents, parents];
+      const [source, destination] =
+        pass % 2 === 0 ? [parents, previousParents] : [previousParents, parents];
       nodes.push(
         createWGSLKernelNode(graph, {
           id: `${id}-flatten-${pass}`,

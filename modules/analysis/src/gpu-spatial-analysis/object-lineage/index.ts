@@ -20,3 +20,5 @@ export type {
   GPUObjectLineageChangeOutput,
   GPUObjectLineageChangeProps
 } from './object-history/index';
+export {getGPUObjectLineageChangeParameterValues} from './object-history/index';
+export type {GPUObjectLineageChangeSettings} from './object-history/index';

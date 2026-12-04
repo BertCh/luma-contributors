@@ -32,7 +32,15 @@ it('enumerates distinct accepted rows, including coincident points and window en
   );
   expect(result.includedRows).toEqual([0, 1, 2, 4, 5, 8]);
   expect(result.neighborIds).toEqual([
-    2, 2, 0, MISSING_NEIGHBOR, 8, 4, MISSING_NEIGHBOR, MISSING_NEIGHBOR, 4
+    2,
+    2,
+    0,
+    MISSING_NEIGHBOR,
+    8,
+    4,
+    MISSING_NEIGHBOR,
+    MISSING_NEIGHBOR,
+    4
   ]);
   expect(result.neighborDistances).toEqual([1, 1, 1, NaN, 0, 4, NaN, NaN, 0]);
   expect(
@@ -59,7 +67,10 @@ it('keeps both points in the Clark–Evans population above the finite distance 
   expect(Number.isFinite(squaredDistance)).toBe(true);
   expect(squaredDistance).toBeGreaterThan(Math.fround(3e38));
   const population = getPointPatternNeighborsByEnumeration(positions, bounds);
-  const oracle = computePointPatternIndicesOnCPU({positions}, {bounds, clarkEvansCorrection: 'none'});
+  const oracle = computePointPatternIndicesOnCPU(
+    {positions},
+    {bounds, clarkEvansCorrection: 'none'}
+  );
   expect(population.neighborIds).toEqual([MISSING_NEIGHBOR, MISSING_NEIGHBOR]);
   expect(oracle.nearestNeighborIds).toEqual(population.neighborIds);
   expect(oracle.nearestNeighborDistances).toEqual([NaN, NaN]);
@@ -91,7 +102,9 @@ it('rejects overlapping results and permits disjoint allocations across dispatch
     };
     const createContributor = (output: GPUPointPatternIndicesOutput) =>
       new GPUPointPatternIndices({...base, output});
-    expect(() => createContributor({nearestNeighborIds, quadratCounts: nearestNeighborIds})).toThrow(
+    expect(() =>
+      createContributor({nearestNeighborIds, quadratCounts: nearestNeighborIds})
+    ).toThrow(
       /^point-pattern-alias output\.nearestNeighborIds chunk 0 and output\.quadratCounts chunk 0 logical byte ranges must not overlap$/
     );
     const overlappingCounts = graph.createDataView(backing, {
@@ -108,7 +121,9 @@ it('rejects overlapping results and permits disjoint allocations across dispatch
       length: 4,
       byteOffset: 32
     });
-    expect(() => createContributor({...base.output, nearestNeighborDistances: adjacentDistances})).toThrow(
+    expect(() =>
+      createContributor({...base.output, nearestNeighborDistances: adjacentDistances})
+    ).toThrow(
       /^point-pattern-alias output\.nearestNeighborDistances chunk 0 and output\.nearestNeighborIds chunk 0 aligned binding byte ranges must not overlap$/
     );
     const sharedStatistics = graph.createDataView(backing, {
@@ -162,13 +177,23 @@ it('refuses invalid index shapes and uses the validated shape after caller mutat
       /^indexed-pattern quadratGrid needs output\.quadratCounts, output\.quadratAreas or output\.quadratStatistics$/
     );
     const quadratCounts = createTransientView(graph, 'quadrat-counts', 'uint32', 4);
-    expect(() => new GPUPointPatternIndices({
-      ...props, quadratGrid: 42 as never, output: {quadratCounts}
-    })).toThrow(/^indexed-pattern quadratGrid must be two positive integers with columns \* rows <= 65536$/);
+    expect(
+      () =>
+        new GPUPointPatternIndices({
+          ...props,
+          quadratGrid: 42 as never,
+          output: {quadratCounts}
+        })
+    ).toThrow(
+      /^indexed-pattern quadratGrid must be two positive integers with columns \* rows <= 65536$/
+    );
     expect(() => new GPUPointPatternIndices({...props, gridSize: 42 as never})).toThrow(
       /^indexed-pattern gridSize must be two positive integers with columns \* rows < 2\^24 \(16777216\)$/
     );
-    for (const invalidGrid of [[0, 4], [4096, 4096]] as const) {
+    for (const invalidGrid of [
+      [0, 4],
+      [4096, 4096]
+    ] as const) {
       expect(() => new GPUPointPatternIndices({...props, gridSize: invalidGrid})).toThrow(
         /^indexed-pattern gridSize must be two positive integers with columns \* rows < 2\^24 \(16777216\)/
       );
@@ -178,7 +203,9 @@ it('refuses invalid index shapes and uses the validated shape after caller mutat
     );
     expect(
       () => new GPUPointPatternIndices({...props, output: {nearestNeighborIds: wrongIds}})
-    ).toThrow(/^indexed-pattern output\.nearestNeighborIds length 8 must equal positions length \(9\)/);
+    ).toThrow(
+      /^indexed-pattern output\.nearestNeighborIds length 8 must equal positions length \(9\)/
+    );
 
     const contributor = new GPUPointPatternIndices(props);
     const outputIds = output.nearestNeighborIds;
@@ -195,9 +222,15 @@ it('refuses invalid index shapes and uses the validated shape after caller mutat
     expect(nearest.source).toContain('let radiusSquared = 0.0;');
     expect(nearest.source).toContain('max(queryColumn, lastColumn - queryColumn)');
     expect(nearest.source).toContain('bestSquared < safeClearance * safeClearance');
-    const componentGuard = nearest.source.indexOf('if (maximumComponent > MAXIMUM_DISTANCE_COMPONENT)');
-    const sumGuard = nearest.source.indexOf('if (halfX * halfX + halfY * halfY > MAXIMUM_QUARTER_SQUARED_DISTANCE)');
-    const candidateSquared = nearest.source.indexOf('let distanceSquared = deltaX * deltaX + deltaY * deltaY;');
+    const componentGuard = nearest.source.indexOf(
+      'if (maximumComponent > MAXIMUM_DISTANCE_COMPONENT)'
+    );
+    const sumGuard = nearest.source.indexOf(
+      'if (halfX * halfX + halfY * halfY > MAXIMUM_QUARTER_SQUARED_DISTANCE)'
+    );
+    const candidateSquared = nearest.source.indexOf(
+      'let distanceSquared = deltaX * deltaX + deltaY * deltaY;'
+    );
     expect(componentGuard).toBeGreaterThanOrEqual(0);
     expect(sumGuard).toBeGreaterThan(componentGuard);
     expect(candidateSquared).toBeGreaterThan(sumGuard);

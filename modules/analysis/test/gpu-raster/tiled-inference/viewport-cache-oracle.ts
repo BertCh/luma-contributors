@@ -44,7 +44,10 @@ export const VIEWPORT_STEPS = [
 
 export function createViewportSources() {
   return VIEWPORT_LEVELS.map(({grid}) =>
-    Uint32Array.from({length: grid.width * grid.height}, (_, index) => 10 + 100 * grid.level + index)
+    Uint32Array.from(
+      {length: grid.width * grid.height},
+      (_, index) => 10 + 100 * grid.level + index
+    )
   );
 }
 

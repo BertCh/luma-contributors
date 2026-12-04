@@ -9,6 +9,9 @@ import {
 import {getPhilox4x32, getPhiloxUnitFloat} from '../../src/analysis-core/kernels/philox-random';
 import {LINE_INTEGRAL_CONVOLUTION_NOISE_PURPOSE} from '../../src/raster-analysis/flow-texture/line-integral-convolution-parameters';
 
+// Greatest float32 component below sqrt(maxFloat32 / 2), expressed as a significand.
+const GUARANTEED_UNSCALED_VELOCITY_COMPONENT = 0xb504f2 * 2 ** 40;
+
 /** Result of {@link convolveLineIntegralOnCPU}. */
 export type LineIntegralConvolutionCPUResult = {
   /** Row-major LIC values in `[0, 1]`, NaN where the pixel centre has no field data. */
@@ -25,8 +28,7 @@ export function getLICBinary32Units(value: number): bigint {
   const exponent = (bits >>> 23) & 0xff;
   const fraction = bits & 0x007fffff;
   const magnitude =
-    BigInt(exponent ? fraction + 0x00800000 : fraction) <<
-    BigInt(Math.max(0, exponent - 1));
+    BigInt(exponent ? fraction + 0x00800000 : fraction) << BigInt(Math.max(0, exponent - 1));
   return bits >>> 31 ? -magnitude : magnitude;
 }
 
@@ -107,7 +109,7 @@ export function convolveLineIntegralOnCPU(
   const hasDirectionCancellation = (first: number, second: number) =>
     first !== 0 &&
     second !== 0 &&
-    (first < 0) === (second < 0) &&
+    first < 0 === second < 0 &&
     Math.abs(first - second) <= Math.abs(first) * 2 ** -20;
   const getAdjugateComponent = (
     firstFlow: number,
@@ -156,9 +158,21 @@ export function convolveLineIntegralOnCPU(
       orientation * scaleDirectionComponent(row, exponent)
     );
   };
+  const needsScaledSpeed = ([velocityX, velocityY]: [number, number]) => {
+    const largest = Math.max(Math.abs(velocityX), Math.abs(velocityY));
+    if (largest === 0 || !Number.isFinite(largest)) return false;
+    if (largest < 2 ** -63) return true;
+    const smallest = Math.min(Math.abs(velocityX), Math.abs(velocityY));
+    if (smallest < 2 ** -63 && smallest * 2 ** 13 >= largest) return true;
+    if (largest <= GUARANTEED_UNSCALED_VELOCITY_COMPONENT) return false;
+    if (largest >= 2 ** 64) return true;
+    const boundedX = velocityX * 2 ** -64;
+    const boundedY = velocityY * 2 ** -64;
+    return fround(fround(boundedX * boundedX) + fround(boundedY * boundedY)) > 1 - 2 ** -22;
+  };
   // Convert the signed world velocity to output cells and normalize to stepLength pixels.
   const getStepVector = ([flowX, flowY, speed]: [number, number, number]): [number, number] => {
-    if (scaledInverse) {
+    if (scaledInverse || needsScaledSpeed([flowX, flowY])) {
       if (axisAligned) {
         return normalizeScaledStep(
           divideDirectionComponent(getDirectionComponent(flowX), getDirectionComponent(columnX)),
@@ -169,7 +183,7 @@ export function convolveLineIntegralOnCPU(
       return normalizeScaledStep(
         getAdjugateComponent(flowX, rowY, flowY, rowX),
         getAdjugateComponent(flowY, columnX, flowX, columnY),
-        determinant
+        scaledInverse ? determinant : Math.sign(determinant)
       );
     }
     const directionX = fround(flowX / speed);
@@ -195,10 +209,7 @@ export function convolveLineIntegralOnCPU(
         return normalizeScaledStep(column, row, Math.sign(determinant));
       }
     }
-    return normalizeStep(
-      fround(columnNumerator / determinant),
-      fround(rowNumerator / determinant)
-    );
+    return normalizeStep(fround(columnNumerator / determinant), fround(rowNumerator / determinant));
   };
   const minimumSpeed = fround(parameters[9]);
   const phase = fround(parameters[10]);
@@ -215,6 +226,9 @@ export function convolveLineIntegralOnCPU(
     fround(
       Math.sqrt(fround(fround(velocity[0] * velocity[0]) + fround(velocity[1] * velocity[1])))
     );
+  // Evaluate exceptional world norms independently in binary64, then round for the threshold.
+  const getWorldSpeed = (velocity: [number, number]): number =>
+    needsScaledSpeed(velocity) ? fround(Math.hypot(...velocity)) : getSpeed(velocity);
   const samplePixel = (x: number, y: number): [number, number] | undefined => {
     const column = fround(x - pixelOffset);
     const row = fround(y - pixelOffset);
@@ -225,14 +239,18 @@ export function convolveLineIntegralOnCPU(
       fieldExtent
     );
   };
-  const getDirection = (x: number, y: number, sign: number): [number, number, number] | undefined => {
+  const getDirection = (
+    x: number,
+    y: number,
+    sign: number
+  ): [number, number, number] | undefined => {
     const sample = samplePixel(x, y);
     if (!sample) {
       return undefined;
     }
     // WGSL length and its threshold comparison operate on binary32 values. A
     // binary64 norm can lie just below an equality boundary that the shader admits.
-    const speed = getSpeed(sample);
+    const speed = getWorldSpeed(sample);
     if (!(speed > 0) || speed < minimumSpeed) {
       return undefined;
     }
@@ -249,7 +267,7 @@ export function convolveLineIntegralOnCPU(
         speeds[pixel] = NaN;
         continue;
       }
-      speeds[pixel] = getSpeed(centre);
+      speeds[pixel] = getWorldSpeed(centre);
       let weightSum = getLineIntegralConvolutionWeight(0, stepCount, phase, period);
       let sum = weightSum * noise[pixel];
       for (const sign of [1, -1]) {

@@ -177,6 +177,92 @@ and `GPUReduction` and the package's shared 3 × 3 Cholesky fit.
 [xDEM polynomial fitting](https://raw.githubusercontent.com/GlacioHack/xdem/main/xdem/fit.py),
 and [Nuth and Kääb (2011)](https://tc.copernicus.org/articles/5/271/2011/).
 
+## GPUTerrainDEMDifference
+
+`GPUTerrainDEMDifference` integrates signed elevation change inside one footprint. Supply the
+earlier DEM or reference surface as `before` and the aligned later DEM as `after`. The sign is
+`after - before`. When the magnitude strictly exceeds `levelOfDetection`, the full difference
+is multiplied by ground cell area and the cell's polygon coverage fraction. Threshold equality
+contributes zero. Positive terms contribute to fill and negative terms contribute their magnitude
+to cut. Signed net is accumulated separately from the original signed terms.
+
+Supply one packed row-major float32 coverage plane in the common grid's affine order. A
+fraction of zero places a cell outside the footprint. Each elevation band may be buffer- or
+texture-backed. The contributor resolves scale, offset, nodata and validity into float32
+elevations in the band's physical units. After calibration, both epochs must share a common
+vertical unit and datum. Zero mask words, nodata and nonfinite elevations mark missing data. When both bands declare a `verticalDatum`,
+construction trims the tags and compares them case-insensitively. The caller establishes
+compatibility when either tag is absent.
+
+- `uniform` uses the absolute determinant of a nonsingular affine, including rotated and sheared
+  grids. Use the same length unit for the affine and elevation. The determinant must round to a
+  positive normal float32.
+- `geographic` and `web-mercator` use axis-aligned grids, metre elevations and a threshold in
+  metres. They approximate ground area using the WGS84 scale at each row center and set
+  `output.status.approximation = 1`. Geographic grids use degrees and their outer latitude
+  edges, including the half-cell extent of point pixels, must stay in [-90°, 90°] before and
+  after packing. Packed row centers must be strictly inside those bounds.
+- Recognized CRS metadata must agree with the mode. Degree-based geographic metadata requires
+  `geographic`. EPSG:3857 and equivalent normalized spherical Mercator authority, WKT and
+  PROJJSON declarations require `web-mercator`. The caller establishes horizontal units and
+  mode compatibility for opaque or missing metadata.
+
+Allocate `output.volume` with three float32 rows in cubic length units in the order fill, cut
+magnitude and signed net. Allocate `output.validity` and each status field as single uint32
+rows. Use a distinct buffer for each output, separate from every input. An empty, well-formed
+footprint returns three zeros with validity and completeness set. With partial overlap,
+`validity = 1` and `status.complete = 0` indicate usable totals for the observed support. Bad
+settings, unsupported arithmetic, or invalid data without any usable observations yield three
+NaNs and clear validity and completeness. `status.invalidCount` counts malformed coverage,
+covered cells missing either epoch and covered cells with arithmetic failures. Invalid replay
+settings still allow independent coverage and missing-epoch checks.
+
+The limit is **8,388,608 cells** in one grid. Each converted epoch adds one four-byte value
+and one four-byte validity word per cell. Packed views are subject to
+device storage binding and buffer allocation limits. The signed terms, two gross planes and
+three count planes take 24 bytes per cell before padding and reduction scratch. The largest
+binding at the cap is the 96 MiB count scratch. Gross volumes and counts use the published
+`GPUReduction`. Each detected cell requires a normal float32 `cellArea * coverage` and a finite,
+nonzero weighted contribution. The absolute term must be below
+`2^(127 - ceil(log2(grid cell count)))` to keep both gross sums in float32 range for any reduction
+order. Exceeding this aggregate bound withholds all volumes independently of `invalidCount`.
+Signed net uses a shared 96-bit fixed-point accumulator and rounds once on publication. With
+maximum term exponent `E` and grid cell count bit length `h`, per-term quantization contributes
+at most half a fixed-point unit before final rounding. The unit is
+`2^(max(E, -126) + 1 + h - 95)`.
+
+Pack the settings with `getGPUTerrainDEMDifferenceParameterValues(grid, {levelOfDetection, cellSizeMode})`.
+The threshold is zero or a positive normal float32 in the common vertical unit. Upload the four
+words through `GPUParameterBuffer` or a caller-owned storage view and add the contributor with
+`graph.add(new GPUTerrainDEMDifference(props))`. Settings, elevations, masks and coverage can be
+rewritten for replay. Keep grid dimensions, pixel interpretation, area model and view layouts
+fixed. If the affine changes, align both epochs and coverage to it before replay.
+
+Coregistration diagnostics can inform the detection threshold. `GPUTerrainDEMCoregistration`
+publishes a corrected difference and standard deviation per cell and a volume standard
+deviation over its own support. Intervals for the fractional, thresholded totals require an
+explicit covariance model for measurement and shared registration errors.
+
+{/* lens:GPUTerrainDEMDifference */}
+
+{/* parameters: GPUTerrainDEMDifference generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUTerrainDEMDifference` parameters
+
+Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainDEMDifference`.
+
+- Packer: `getGPUTerrainDEMDifferenceParameterValues(grid, options)`, writes `GPU_TERRAIN_DEM_DIFFERENCE_PARAMETER_LENGTH` (4) `float32` values.
+  - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+
+Parameter-buffer settings packed by `getGPUTerrainDEMDifferenceParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `levelOfDetection` | `number` | Absolute elevation-change threshold in the common vertical unit. |
+| `cellSizeMode` (optional) | `GPURasterCellSizeMode` | Must match the contributor. Defaults to uniform affine units. |
+
+{/* /parameters */}
+
 ## Cross-tile D8 and branching accumulation and reach IDs
 
 Accumulation is in runoff units (a transport sum), so `GPUTerrainTiledFlow` has no length or area unit and no `cellSizeMode`. NaN runoff marks a cell invalid.
@@ -247,7 +333,7 @@ to count contributing cells on a pre-routed D8 raster through host callbacks.
 The pager visits clipped owned tiles in raster row order. Each callback receives a
 `TerrainDepressionTile` with `{column, row, width, height}` in full-grid pixel coordinates.
 Pack rows with the clipped tile `width` as the stride, in the row order of `grid.affine`.
-Serve the same source snapshot on both passes of a run. `readTile` supplies a `Uint32Array` of
+Serve one source snapshot throughout the run. `readTile` supplies a `Uint32Array` of
 ESRI D8 direction words, with `0` for a terminal and `0xffffffff` for no-data. A terminal can be
 a physical outlet or an interior pit.
 Use the resident flow cell classifications if you need to distinguish them. Every nonterminal
@@ -263,14 +349,28 @@ supports up to 4,294,967,295 cells and 1,048,576 summed tile perimeter positions
 cell has at most one transfer.
 
 `writeTile` receives independently owned arrays. Each valid cell has `validity = 1` and an exact
-`Uint32Array` `cellCount` that includes itself. `Float32Array` `accumulation` rounds that count
-once. No-data cells have zero `cellCount`, zero `validity`, and the float32 NaN word `0xffffffff`.
-The words match the resident `GPUTerrainFlow` D8 Euler tour in unweighted `'cells'` mode, which
-requires `8 * grid.width * grid.height <= maxStorageBufferBindingSize` on the resident device.
-If the tour arrays exceed that limit, the resident float32 pull path rounds each addition and
-can produce different words above 16,777,216 contributing cells. In the two-seam case with two
-single-donor cells after a basin of that size, the second downstream cell has an exact count of
-16,777,218. The pager publishes `0x4b800001` and the float32 pull arithmetic yields `0x4b800000`.
+`Uint32Array` `cellCount` that includes itself. The construction option `accumulationMode`
+selects the `Float32Array` `accumulation` words. No-data cells have zero `cellCount`, zero
+`validity`, and the float32 NaN word `0xffffffff` in both modes.
+
+- `'euler-tour'` (default) rounds each exact count once to float32, as in the resident
+  `GPUTerrainFlow` D8 Euler tour in unweighted `'cells'` mode. The resident tour requires
+  `8 * grid.width * grid.height <= maxStorageBufferBindingSize` on the device.
+- `'pull'` starts each valid cell at one and adds its finalized local and cross-tile donors
+  in resident D8 order, clockwise from east. The host rounds each addition to nearest float32
+  with ties to even. Between the two row-major passes, the pager may read a tile again in
+  dependency order, once per cross-tile exit carrying more than 2²⁴ contributing cells.
+  Each reread uses the same source snapshot and holds one page at a time.
+
+For completed unit-weight resident WebGPU pull, word parity is portable through 2²⁴
+(16,777,216) contributors per valid result cell. Every partial sum in that range is exact.
+Above that count, WGSL permits different rounding and reassociation, and word agreement depends
+on backend qualification. [WGSL floating-point accuracy](https://www.w3.org/TR/WGSL/#floating-point-accuracy) and [reassociation](https://www.w3.org/TR/WGSL/#reassociation).
+
+In the seam fixture, a 2²⁴-cell basin drains through three more single-donor cells. At the
+16,777,218-count seam donor, the Euler-tour word is `0x4b800001` and the host pull word is
+`0x4b800000`. At the next outlet, the exact count is 16,777,219, the Euler-tour word is
+`0x4b800002`, and the host pull word is `0x4b800000`.
 
 Each pager accepts one active run. `run()` returns `{complete: 1, invalidCount}` after every
 sink write finishes, counting each no-data cell once. A source, routing or sink failure rejects
@@ -286,6 +386,7 @@ commit after a successful run.
 | `id` (optional) | `string` | Identifier for diagnostics. Defaults to `terrain-paged-d8-accumulation`. |
 | `grid` | `GPURasterMetadata` | Full routed raster grid and affine. |
 | `tileSize` (optional) | `number` | Tile side from 1 to 1,024 cells. Defaults to 256. Right and bottom edges are clipped. |
+| `accumulationMode` (optional) | `'euler-tour' \| 'pull'` | Defaults to `'euler-tour'` for one rounding per exact count. `'pull'` rounds each donor addition to nearest-even float32 in resident D8 order. |
 | `readTile` | `TerrainPagedD8AccumulationProps['readTile']` | Returns packed `flowDirections` synchronously or through a promise. |
 | `output` | `TerrainPagedD8AccumulationOutput` | Supplies `writeTile` for packed `cellCount`, `accumulation` and `validity`. The sink may return a promise. |
 
@@ -357,6 +458,155 @@ For atomic publication, stage the pages and commit them after `complete` is one.
 `positions` are cell centers in world coordinates minus the compile-time `localOrigin` of `GPUTerrainStreamNetwork` (default `[0, 0]`, so absolute). The float32 spacing is 0.5 m at a UTM northing of 4.5e6, so a vertex is up to 0.25 cell off for 1 m cells. The spacing is 7.6e-6 degree at longitude 122, about a third of a cell for 1e-5 degree cells. Pass the grid origin `[grid.affine[2], grid.affine[5]]` as `localOrigin` and add it back in float64 (or use it as the layer's coordinate origin) to get exact cell centers. The contributor's `localOrigin` field holds the value used.
 
 Terrain flow-distance graph operations capture grid geometry, path settings and input and output names when constructed. Unknown `output` keys produce a construction error. The direct `GPUTerrainFlowDistance` and `GPUTerrainStreamNetwork` contributors capture grid geometry, path settings and bindings at construction. The stream network also captures `localOrigin`. Their command estimates and lowering share the construction-time pointer-jumping round count. Bound GPU views retain their identities and their contents remain per-frame inputs.
+
+## GPUForcingSchedule
+
+Import `GPUForcingSchedule` from `@luma-contributors/analysis/gpu-terrain` and add it before its
+consumer in a `GPUCommandGraph`. The caller supplies the time to sample, in seconds since a
+signed Int64 bigint epoch, using an irregular `float32-relative` temporal context with unit
+`'second'`. Pack the one-row `parameters` view with
+`getGPUForcingScheduleParameterValues({elapsedTime})` or write the same float32 layout in an
+earlier graph stage.
+
+Choose the grid, temporal context, layout, unit, interpolation and view bindings when
+constructing the sampler. Update the contents of the bound inputs between submissions.
+
+Supply strictly increasing packed float32 `timestamps`. Use one packed float32 `values` row
+per knot for `layout: 'scalar'`, or one complete affine grid plane per knot for
+`layout: 'gridded'`, in timestamp order. An optional packed uint32 `validity` view follows
+the value layout. A value is usable when it is finite and its validity word, if supplied,
+is nonzero. All planes share one invertible grid affine and CRS. The sampler preserves the
+grid and the declared `unit` on the contributor.
+
+Both policies select the stored value at an exact knot, including the final knot. Between
+knots, `'hold'` uses the earlier value and `'linear'` requires both endpoints. Timestamps
+and the query must be zero or positive, finite normal float32 values. Linear intervals
+must have normal positive float32 widths throughout the axis. Interior linear samples
+also require both endpoint distances and both normalized weights to be at least
+`2 ** -126` in float32. Coverage is the inclusive knot span. An out-of-range query,
+malformed time axis or unsupported linear query invalidates the entire field.
+
+Supply caller-owned float32 `output.values` and uint32 `output.validity`, one word per
+grid cell. An invalid cell writes NaN and a zero validity word. The one-row float32
+`output.elapsedTime` preserves the encoded query even when no sample is usable, and
+writes NaN for an invalid time encoding. One-row uint32 `output.status.invalidCount`
+counts invalid cells and `output.status.complete` is one when every cell is usable.
+`sampler.band` borrows the sampled values and validity, and `sampler.raster` retains
+the grid metadata. Output slices must be logically disjoint. The aligned storage
+ranges of values and validity must also be disjoint, as must those of `complete`
+and `invalidCount`.
+
+The limits are 65,536 knots, 33,554,432 packed input values and 33,554,432 output cells.
+For gridded data, the input value count is the grid cell count multiplied by the knot
+count. Device storage-binding and dispatch limits also apply.
+
+Pass a nonnegative rate in `m/s` as `rainfall` to `GPUTerrainSurfaceRunoff` or
+`GPURasterInfiltration`. For left-endpoint forcing, sample at the accepted start
+time and use the sampled rate over one solver step. Advance the caller's clock by
+the accepted elapsed duration from the solver. After a refusal, reuse the same start
+time for the retry. Resubmitting the sampler replaces its outputs for the supplied
+time. Resubmitting an accepted stateful solver step advances the solver again.
+Surface runoff uses its configured scalar rate wherever the sampled band is invalid
+or negative. If full coverage is required before mutation, gate the solver separately
+on the sampler's `complete` status. The caller coordinates sampling and acceptance.
+
+The sample is an instantaneous rate. For exact temporal integration of hold forcing,
+split the step at each knot and use the left-endpoint rate on each interval. For linear
+forcing, split at each knot and use the average of the two valid endpoint rates on
+each interval. Multiply each rate by the accepted interval duration to obtain applied
+rainfall depth. A linear ramp from 0 to 2 m/s over one second therefore supplies 1 m.
+The closed-column runoff fixture uses left-endpoint forcing.
+
+A sampled depth in meters can also supply `GPURasterTracerTransport.depth` with its
+validity view. Match that depth to the carrier interval and its face discharges.
+Tracer mass, sources and boundary conditions are supplied separately.
+
+{/* lens:GPUForcingSchedule */}
+
+{/* parameters: GPUForcingSchedule generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUForcingSchedule` parameters
+
+Import from `@luma-contributors/analysis/gpu-terrain`: `GPUForcingSchedule`.
+
+- Packer: `getGPUForcingScheduleParameterValues({
+  elapsedTime
+})`, writes `GPU_FORCING_SCHEDULE_PARAMETER_LENGTH` (1) `float32` values.
+
+Parameter-buffer settings packed by `getGPUForcingScheduleParameterValues({
+  elapsedTime
+})`:
+
+| Field | Type | Description |
+|---|---|---|
+| `elapsedTime` | `number` | Seconds since the declared simulation origin, normally the start of the tentative step. |
+
+{/* /parameters */}
+
+## `addTerrainStaticInundationRecipe`
+
+Import `addTerrainStaticInundationRecipe` and `getGPUTerrainStaticInundationParameterValues`
+from `@luma-contributors/analysis/gpu-terrain`. Pass a WebGPU command graph, one DEM tile and
+distinct caller-owned output buffers. The recipe keeps the raster's row order and affine.
+Stage, elevation values, masks and routing data can change between submissions. The grid,
+elevation metadata, mode, connectivity, iteration budget, routing encoding and bindings are
+fixed for the graph.
+
+With `mode: 'connected-stage'`, supply a stage in the DEM's calibrated vertical units and
+datum and an aligned `sourceMask`. A cell is wet when its elevation is strictly below stage
+and it shares a below-stage component with an observed, unblocked source. Supply boundary
+seeds to represent water entering from outside the tile. Nodata, invalid elevations and
+nonzero `barrierMask` cells block paths. Four neighbors are the default. Eight neighbors
+admit a diagonal even between two blocked orthogonal cells. The labeler accepts 1 to 64
+gated rounds, with a default of `ceil(log2(cellCount)) + 2`. If the budget is exhausted,
+eligible sources remain wet and known dry cells remain classified. Other eligible cells
+have unknown connectivity.
+
+With `mode: 'hand'`, supply a nonnegative stage in calibrated vertical units above the first
+downstream stream, a `streams` view and exactly one routing input. `flowDirections` supplies
+D8 codes, with ESRI numbering by default. `flowFractions` supplies eight fractions per cell,
+east first and clockwise. Fractional HAND uses the branch-weighted drainage elevation and a
+positive branch without a finite drainage reference makes the result unknown. Missing DEM
+cells stop either route. The D8 invalid-cell code `0xffffffff` takes precedence over the
+stream flag. An observed stream with unresolved outgoing code `0xfffffffe` can still provide
+the drainage reference. Cell depth is positive where stage exceeds HAND. Routing budgets
+range from 1 to 1,024 rounds, with defaults of 32 for D8 and 128 for fractional HAND.
+An explicit D8 budget uses a separate pointer snapshot per round. HAND barriers exclude
+cells from the screen. Supply barrier-conditioned directions or fractions when barriers
+change which stream a cell drains to. The recipe exposes its graph-owned HAND view at
+`intermediates.heightAboveDrainage`.
+
+Use separate packed views for `output.wetExtent` and `output.validity` (uint32) and
+`output.depth` (float32), with one row per cell. Known dry cells carry zero extent, zero
+depth and validity one. An unknown cell has zero extent, NaN depth and validity zero.
+A known wet cell whose depth overflows float32 retains extent one and can connect its
+component. Its depth is NaN and validity is zero. A stage that packs to NaN or infinity,
+or a negative HAND stage written directly to the buffer, clears validity.
+
+Supply four one-row uint32 status views. `converged`, `iterationCount` and
+`iterationLimitReached` describe the component labeler or the drainage trace.
+`complete` is zero for invalid stage, an exhausted iteration budget, integer calibration
+failure or depth overflow. Nodata and known missing drainage are documented exclusions
+from a complete result. Integer samples are checked for native nodata before rebasing.
+An observed sample must be within ±2²⁴ raw units of the representable integer origin closest
+to the calibration zero. Centered calibration uses float32 coefficients. Device storage,
+dispatch and graph command limits also apply.
+
+For time-varying flow, see [surface runoff](#gputerrainsurfacerunoff) and
+[inundation records](#gpurasterinundationrecord) for arrival, duration and speed.
+
+{/* lens:addTerrainStaticInundationRecipe */}
+
+### `addTerrainStaticInundationRecipe` parameters
+
+- Packer: `getGPUTerrainStaticInundationParameterValues(settings, id?)`, writes
+  `GPU_TERRAIN_STATIC_INUNDATION_PARAMETER_LENGTH` (1) `float32` value to use in `parameters`.
+  Write the packed word to a `GPUParameterBuffer` and import its view into the graph.
+
+| Field | Type | Description |
+|---|---|---|
+| `mode` | `GPUTerrainStaticInundationMode` | Use the same mode as the recipe. |
+| `stage` | `number` | Finite absolute stage for connected-stage or finite nonnegative stage for HAND. The value must remain finite when packed to float32. |
 
 ## GPUTerrainSurfaceRunoff
 
@@ -563,6 +813,81 @@ Parameter-buffer settings packed by `getGPUTerrainRunoffForcingParameterValues`:
 
 {/* /parameters */}
 
+## `GPUTerrainRunoffEnsemble`
+
+Import from `@luma-contributors/analysis/gpu-terrain` and add the producer with
+`graph.add(new GPUTerrainRunoffEnsemble(props))`. All worlds share a read-only buffer DEM, an
+orthogonal raster grid, a cell size mode, boundary and step budget. Choose `solver: 'surface'`
+(the default) for local-inertial runoff or `solver: 'shallow-water'` for the native
+MUSCL–Hancock/HLLC solver. See the native [surface](#gputerrainsurfacerunoff) and
+[shallow-water](#gputerrainshallowwaterrunoff) sections for solver assumptions and state layouts.
+
+Allocate distinct storage buffers for each world's `parameters`, persistent `state` and `output`
+views. Bind the full native outputs, including cell validity, velocity, time, status and the mass
+ledger. Use tight packed views at byte zero for the rebound elevation, optional elevation validity
+and world ports. Each summary destination also requires a distinct, packed storage buffer.
+Pack `worlds[].parameters` with `getGPUTerrainSurfaceRunoffParameterValues`. The adapter takes the
+four geometry words from the declared grid and cell size mode, and reads each world's scalar
+rainfall, roughness, infiltration and time controls from its native record without modifying it.
+
+The native kernels resume from each world's accepted checkpoint and publish native status, time
+and ledger words directly. Native terrain preparation runs on each world advance. The grid and
+bindings are fixed when compiling. Update the contents of the terrain, forcing and threshold views
+between encodings. Adaptive worlds can advance different amounts of simulated time. Use each
+world's native time outputs and the requested step settings when comparing endpoints. Destroy
+compiled graphs before calling the contributor's `destroy()`. Call `destroy()` after a failed
+compilation to retry pending resource disposals.
+
+The resident fold uses a one-row float32 `depthThreshold` in meters and two uint32 scratch words
+per cell. A world votes at a cell only if its native `complete` word is 1 and the cell is valid
+with finite, nonnegative depth. Dry valid cells count. The numerator counts strict exceedances
+using the sign of the compensated depth-minus-threshold difference, including corrections that
+would round to equality if added to the depth in float32.
+
+| Output | Meaning |
+|---|---|
+| `validCount` | Per-cell uint32 denominator. Preserved even if the threshold is unusable. |
+| `exceedanceProbability` | Per-cell float32 numerator divided by `validCount`. NaN for a zero denominator or a nonfinite or negative threshold. |
+| `validity` | Per-cell uint32 flag set when the denominator is nonzero and the threshold is usable. |
+| `status.complete` | One-row uint32 flag for a usable threshold and completion of every requested world. |
+| `status.invalidCount` | One-row uint32 count of worlds with incomplete native status. |
+
+Use 1–128 worlds, subject to the 32,768 expanded command budget and device storage binding and
+dispatch limits. Native bounds include at most 16,777,216 cells and 0–256 requested steps per
+encoding. For shallow water, `maximumIterations` allows 0–264 trials and `maximumRetries` allows
+0–8 adaptive retries. Fixed stepping permits zero retries. The adapter accepts scalar forcing.
+The reported fraction describes the supplied, accepted worlds at each cell.
+
+Computation lens coverage is pending (GN-TWIN-01).
+
+{/* lens:GPUTerrainRunoffEnsemble */}
+
+{/* parameters: GPUTerrainRunoffEnsemble generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUTerrainRunoffEnsemble` parameters
+
+Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainRunoffEnsemble`.
+
+- Packer: `getGPUTerrainRunoffEnsembleParameterValues(depthThreshold)`, writes the `float32` parameter view.
+  - `depthThreshold` (`number`)
+- Packer: `getGPUTerrainSurfaceRunoffParameterValues(settings, grid, cellSizeMode?)`, writes `GPU_TERRAIN_SURFACE_RUNOFF_PARAMETER_LENGTH` (10) `float32` values.
+  - Input port: `worlds`.
+  - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+  - `cellSizeMode` (`GPURasterCellSizeMode`)
+
+Parameter-buffer settings packed by `getGPUTerrainSurfaceRunoffParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `timeStep` (optional) | `number` | Fixed step or upper bound on an adaptive step, in seconds. Defaults to 1. |
+| `courantFactor` (optional) | `number` | Safety factor for the two-axis CFL bound, in (0, 1]. Defaults to 0.5. |
+| `rainfallRate` (optional) | `number` | Scalar precipitation rate in m/s. Defaults to 0. |
+| `manningRoughness` (optional) | `number` | Scalar Manning coefficient in s/m^(1/3). Defaults to 0.03. Zero disables drag. |
+| `infiltrationRate` (optional) | `number` | Scalar infiltration capacity in m/s. Defaults to 0. |
+| `dryDepth` (optional) | `number` | Depth at or below which a face does not carry flow, in meters. Defaults to 1e-5. |
+
+{/* /parameters */}
+
 ## GPUTerrainShallowWaterRunoff
 
 Import `GPUTerrainShallowWaterRunoff` from `@luma-contributors/analysis/gpu-terrain` and add it with
@@ -715,6 +1040,13 @@ No-data cells preserve stored mass and close their faces. The default closed per
 impermeable. An open perimeter allows advective inflow and outflow with zero diffusive flux.
 Open inflow extrapolates the adjacent wet concentration unless `inflowConcentration` is supplied.
 The gross boundary ledger uses concentrations from each substep's transport stages.
+
+`boundary: 'periodic'` requires `cellSizeMode: 'uniform'`. Keep the same face view shapes.
+Column zero and row zero supply the shared seam discharges. The far-edge copies do not
+participate in the update. Advection and diffusion use neighboring cells across the seams,
+and seam transfers contribute zero domain-exterior inflow and outflow. Use this mode with
+the depth, validity and face discharges from
+[`GPURasterTerrainWind`](../gpu-raster/terrain-wind.md#gpurasterterrainwind) on the same grid.
 
 `output.mass`, `output.concentration` and `output.validity` are caller-owned views with `W * H`
 rows. Wet-cell concentration is NaN where its validity word is zero. Keep outputs distinct from
@@ -1415,6 +1747,84 @@ Solver-side impact response at the swept hit and later runout remain unresolved.
 remains one. Call `reset()` for a seeded replay from the releases.
 
 {/* lens:GPUTerrainRockfallEnsemble */}
+
+## `GPUTerrainSlopeStability`
+
+Import `GPUTerrainSlopeStability` from `@luma-contributors/analysis/gpu-terrain` and add it
+with `graph.add(new GPUTerrainSlopeStability(props))`. Wrap the packed float32 slope and optional
+uint32 validity views from `GPUTerrainDerivatives` with `makeGPURasterBand` on the same grid.
+Match the derivative's `slopeUnits` to `'degrees'` (the default) or `'percent'` rise. The grid
+defines the shape and row order. Each cell is screened independently in one compute node with
+caller-owned views and no scratch allocations.
+
+A validity word of zero, a non-finite raw slope or a match to the raw float32 nodata sentinel
+invalidates the cell. Calibration multiplies by `scale` and adds `offset`, rounding each step
+to nearest-even binary32 before testing the slope domain. The calibrated slope must be strictly
+between 0° and 90°, or positive percent rise through
+`GPU_TERRAIN_SLOPE_STABILITY_MAXIMUM_PERCENT_RISE` (`100 * 2 ** 62`) inclusive. The limit
+keeps the squared cosine in the normal float32 range.
+
+Pack the soil settings into a float32 `GPUParameterBuffer` using
+`getGPUTerrainSlopeStabilityParameterValues(settings)`. The record describes uniform soil for
+the grid. The slide plane and water table are parallel to the slope. `waterTableFraction` is the
+fraction of vertical soil depth below the water table, from dry (0) to saturated (1). The
+remaining layer uses the unsaturated unit weight. Depth and all unit weights must be positive,
+the saturated weight must be at least the unsaturated weight and greater than the water weight,
+cohesion must be nonnegative, and the friction angle must be in [0°, 90°). The packer checks
+these ranges at float32 precision. Update the packed settings between encodings to replay the
+same graph.
+
+The dimensionless factor of safety divides effective Mohr–Coulomb shear resistance by driving
+shear stress. One is limit equilibrium under the assumed shallow slip plane and steady
+slope-parallel seepage without suction. Rainfall-driven hydrology and calibrated failure
+probabilities remain open. [FHWA NHI-06-088, §6.3, equations 6-5 and 6-9 through 6-11](https://www.fhwa.dot.gov/engineering/geotech/pubs/nhi06088.pdf#page=357)
+
+| Field | Format | Meaning |
+|---|---|---|
+| `output.factorOfSafety` | `float32` | Dimensionless ratio. Missing or flat slopes, out-of-domain slopes, invalid soil records, and unusable float32 force balances yield NaN. |
+| `output.validity` | `uint32` | One for a usable ratio. Zero otherwise. |
+| `output.status.complete` (optional) | One `uint32` word | Standalone execution only. One when the soil record is usable. Inspect per-cell validity for usable ratios. |
+
+For [`GPUScenarioEnsemble`](../analysis-core/fitting-kernels.md#gpuscenarioensemble), set the
+ensemble's `parameterCount` to `GPU_TERRAIN_SLOPE_STABILITY_PARAMETER_LENGTH` and
+`maximumModelCommandNodes` to one. Bind slope and optional slope validity as read-only shared
+ports and provide the ensemble validity outputs. In `addModelNodes(context)`, pass
+`context.parameters` as `parameters` and `context` as `scenarioBatch`. Map
+`context.output.values` and `context.output.validity` to `factorOfSafety` and `validity`, then
+return the contributor's `getCommandNodes(context.graph)`. The batch `cellCount` must equal
+`grid.width * grid.height`. Each live lane writes `lane * cellCount + cell`, leaving inactive
+lanes and spare output capacity untouched. The ensemble fold can summarize the caller-declared
+soil scenarios.
+
+Grid cells, output rows and parameter words must fit uint32. The configured scenario capacity
+must fit both the output rows and the seven words per lane. The actual aligned bindings and
+dispatch must fit the device limits. Writable bindings must be disjoint, and their buffers
+must be distinct from the input buffers.
+
+{/* lens:GPUTerrainSlopeStability */}
+
+{/* parameters: GPUTerrainSlopeStability generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUTerrainSlopeStability` parameters
+
+Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainSlopeStability`.
+
+- Packer: `getGPUTerrainSlopeStabilityParameterValues(settings)`, writes `GPU_TERRAIN_SLOPE_STABILITY_PARAMETER_LENGTH` (7) `float32` values.
+
+Parameter-buffer settings packed by `getGPUTerrainSlopeStabilityParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `soilDepth` | `number` | Vertical depth from ground to the assumed slip plane in meters. Must be positive. |
+| `unsaturatedUnitWeight` | `number` | Bulk unit weight above the water table in kN/m³. Must be positive. |
+| `saturatedUnitWeight` | `number` | Bulk unit weight below the water table in kN/m³. Must be at least the unsaturated weight. |
+| `waterUnitWeight` | `number` | Water unit weight in kN/m³. Must be positive and smaller than the saturated weight. |
+| `cohesion` | `number` | Effective cohesion in kPa (kN/m²). Must be nonnegative. |
+| `frictionAngleDegrees` | `number` | Effective friction angle in degrees in [0, 90). |
+| `waterTableFraction` | `number` | Fraction of the vertical depth below the water table. Zero is dry and one is saturated. |
+
+{/* /parameters */}
+
 ## GPUTerrainAdaptiveMesh
 
 Construct `GPUTerrainAdaptiveMesh({grid, elevation, parameters, output})` and schedule it with
@@ -1540,8 +1950,12 @@ to a finite float32 value.
 ### GPUTerrainBranchingFlow
 
 Branching flow remains resident and is bounded by 32,768 command nodes and actual device bindings.
-Give each instance in a shared graph a distinct `id`. A conflict with a scratch resource such as
-`<id>-state` or `<id>-internal-status` fails graph construction and identifies the occupied ID.
+Give each instance in a shared graph a distinct `id`. Analysis-owned scratch such as
+`<id>-state` and `<id>-internal-status` uses the first free numbered suffix when its preferred
+ID is occupied. With kernel recording enabled, contributor `terrain-branching-flow` in graph
+`gpu-terrain-terrain-branching-flow` requests `terrain-branching-flow-status` for its four-word
+gate status. On a collision, it tries `terrain-branching-flow-internal-status` and then its
+numbered suffixes starting at `-1`.
 
 The public contributor exposes `getCommandNodes(graph)`. Resident tiled composition obtains the
 four-word iteration gate status through an internal module factory; the former internal
@@ -1636,3 +2050,88 @@ resident. Host paging and branching reconciliation remain open.
 ::lens{scenario=gpu-terrain.terrain-tiled-flow rung=result}
 
 ::lens{scenario=gpu-terrain.terrain-tiled-flow rung=graph}
+
+## `addPointCloudTreeCrownsRecipe`
+
+Import `addPointCloudTreeCrownsRecipe` from `@luma-contributors/analysis/gpu-terrain`
+and call it with a command graph, packed classified returns, a fixed point-cloud grid and
+caller-owned packed outputs. Positions are local planar `float32x3` XYZ in metres. A declared
+frame unit must have `metersPerUnit = 1`. Supply metre coordinates when unit metadata is absent.
+Each source row has one `uint32` classification. Supply a one-word `uint32` `groundClass` view,
+for example from `Uint32Array.of(2)`. Ground classification for surface construction and point
+gather follows the same code on every submission.
+
+The raw canopy is the highest finite Z in each cell minus its lowest finite ground-class Z.
+Cells without ground or with a nonfinite float32 difference are outside the eligible domain.
+The finite raw canopy must reach the inclusive height cutoff. The published luma.gl raster
+convolution averages each eligible centre with its eligible orthogonal neighbours and preserves
+invalid centres. `GPUTerrainSummits` then finds metric-disc maxima, resolving equal candidates
+in the disc by smaller row-major index. A connected flat top can supply multiple seeds. At a
+radius of 1.25 m on 1 m cells, the 3 × 2 canopy `[8, nodata, 8; 8, 8, 8]` supplies IDs 1 and 3.
+
+`GPURasterWatershedSegmentation` floods the inverted smoothed canopy using four-connected FIFO
+priority order. A seeded component can be filled to its full eligible extent. Nodata and
+unseeded components are unassigned. Each label is the row-major summit cell index plus one.
+An unassigned cell or point has label `0xffffffff` and validity zero. Original source points
+retain their row order and receive a label when they are finite, non-ground, in an assigned
+cell and their own float32 height above its DTM reaches the same cutoff. Point gather uses the
+same half-open world faces as surface construction, including interior Y boundaries for
+southward rows.
+
+{/* lens:addPointCloudTreeCrownsRecipe */}
+
+Computation lens coverage is pending (RO-PC-04).
+
+### `addPointCloudTreeCrownsRecipe` parameters
+
+Upload the three float32 values from `getGPUPointCloudTreeCrownsParameterValues(settings)` to
+the `parameters` view (`GPU_POINT_CLOUD_TREE_CROWNS_PARAMETER_LENGTH`).
+
+| Field | Type | Description |
+|---|---|---|
+| `minimumHeight` (optional) | `number` | Positive, inclusive raw canopy and point-height cutoff in metres. Defaults to 2. |
+| `radius` | `number` | Positive summit search radius in metres. |
+| `minimumDrop` (optional) | `number` | Nonnegative minimum drop on the summit disc's boundary ring in metres. Defaults to 0. |
+
+Input contents, including `groundClass` and `parameters`, can change on replay. Grid origin,
+shape, spacing and row direction follow `GPUPointCloudSurfaces` and are fixed at declaration,
+along with view shapes, the spatial context, table capacity and work budgets. Square cell sizes
+range from 2⁻⁶⁰ through 2⁵⁴ metres. The FIFO route accepts up to 16,384 cells and its
+`maximumSteps` pop budget ranges from 1 through the cell count, which is also the default.
+`maximumRadiusPixels` ranges from 1 to 64 and defaults to 16. The core 128 MiB packed-position
+binding envelope and device binding limits also apply.
+
+### Outputs and completeness
+
+- `output.crowns` and `output.points` hold one `uint32` label and validity word per grid cell
+  and original point, respectively.
+- `output.trees` holds marker IDs, packed summit X/Y and smoothed summit height, assigned cell
+  and point counts, and the maximum raw canopy height among the assigned cells. Read the
+  ascending prefix of length `trees.status.count`, and use `requiredCount` and `overflow` to
+  detect truncation. Capacities range from zero through the cell count. Zero-capacity table
+  columns can be empty views at the ends of graph-owned buffers. Crown and point labels,
+  `requiredCount` and the overflow flag still publish.
+- `output.status` reports `code`, `radiusClamped`, `converged`, `iterationLimitReached` and
+  `complete`. Malformed runtime parameters give an empty result and `code = 1`. Flood budget
+  exhaustion leaves only marker assignments and their partial summaries. `complete = 1`
+  requires valid runtime settings, an unclamped radius, flood convergence and full table
+  capacity.
+- The recipe result includes caller-owned outputs, named status stages, raster grid metadata,
+  and intermediate views for raw canopy, smoothed canopy, validity and summit markers.
+
+### Synthetic lidR comparison
+
+The separate comparison uses an original synthetic 14 × 5 plot and its cross-smoothed 1 m
+canopy grid for both methods. It uses lidR `locate_trees(lmf(ws = 2.5, hmin = 2, shape = "circular"))`
+and `dalponte2016(th_tree = 2, th_seed = 0.60, th_cr = 0.55, max_cr = 10)`. The watershed
+reference seeds are (23.5, 33.5) and (30.5, 33.5). Dalponte applies height tests relative to
+the seed and evolving region mean, plus seed-relative constraints. The 3 m skirts fail its
+seed-relative height tests and remain in the watershed masks. Expected pixel IoUs are 4/6
+and 3/5 for the taller and shorter crowns. The comparison allows a one-cell displacement on
+the tall plateau and requires coincidence at the single peak.
+
+To measure the comparison, capture the headless `tree-crowns.spec.ts` console transcript with
+`VITE_COMPARE_TREE_CROWNS_LIDR=1`. Run
+`Rscript modules/analysis/test/gpu-pointcloud/tree-crowns/compare-lidr.R <transcript>`.
+The script reads labels and summit coordinates from the `CROWNCHAIN_LIDR_V1` record, checks
+the independent masks and the projected metre grid, and reports displacement and IoU.

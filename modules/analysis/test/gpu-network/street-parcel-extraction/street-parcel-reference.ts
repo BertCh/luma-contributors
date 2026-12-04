@@ -10,70 +10,155 @@ export type Parcel = {shell: BoundarySegment[]; holes: BoundarySegment[][]};
 
 export const RECTANGULAR_BLOCKS: StreetScene = {
   nodes: [
-    [0, 0], [2, 0], [4, 0], [4, 2], [2, 2], [0, 2], [1, 1], [1, 0.5],
-    [10, 0], [13, 0], [13, 1], [10, 1]
+    [0, 0],
+    [2, 0],
+    [4, 0],
+    [4, 2],
+    [2, 2],
+    [0, 2],
+    [1, 1],
+    [1, 0.5],
+    [10, 0],
+    [13, 0],
+    [13, 1],
+    [10, 1]
   ],
   streets: [
-    {from: 0, to: 1}, {from: 2, to: 1}, {from: 2, to: 3}, {from: 3, to: 4},
-    {from: 4, to: 5}, {from: 5, to: 0}, {from: 1, to: 4},
-    {from: 4, to: 6}, {from: 6, to: 7},
-    {from: 1, to: 0}, {from: 0, to: 1},
-    {from: 8, to: 9}, {from: 9, to: 10}, {from: 10, to: 11}, {from: 11, to: 8}
+    {from: 0, to: 1},
+    {from: 2, to: 1},
+    {from: 2, to: 3},
+    {from: 3, to: 4},
+    {from: 4, to: 5},
+    {from: 5, to: 0},
+    {from: 1, to: 4},
+    {from: 4, to: 6},
+    {from: 6, to: 7},
+    {from: 1, to: 0},
+    {from: 0, to: 1},
+    {from: 8, to: 9},
+    {from: 9, to: 10},
+    {from: 10, to: 11},
+    {from: 11, to: 8}
   ]
 };
 
 export const NESTED_BLOCKS: StreetScene = {
-  nodes: [[0, 0], [2, 2]],
+  nodes: [
+    [0, 0],
+    [2, 2]
+  ],
   streets: [
-    {from: 0, to: 0, interior: [[8, 0], [8, 8], [0, 8]]},
-    {from: 1, to: 1, interior: [[4, 2], [4, 4], [2, 4]]},
+    {
+      from: 0,
+      to: 0,
+      interior: [
+        [8, 0],
+        [8, 8],
+        [0, 8]
+      ]
+    },
+    {
+      from: 1,
+      to: 1,
+      interior: [
+        [4, 2],
+        [4, 4],
+        [2, 4]
+      ]
+    },
     {from: 0, to: 1}
   ]
 };
 
 export const TOUCHING_HOLES: StreetScene = {
   nodes: [
-    [0, 0], [4, 0], [4, 4], [0, 4],
-    [1, 1], [2, 1], [2, 2], [1, 2],
-    [3, 2], [3, 3], [2, 3]
+    [0, 0],
+    [4, 0],
+    [4, 4],
+    [0, 4],
+    [1, 1],
+    [2, 1],
+    [2, 2],
+    [1, 2],
+    [3, 2],
+    [3, 3],
+    [2, 3]
   ],
   streets: [
-    {from: 0, to: 1}, {from: 1, to: 2}, {from: 2, to: 3}, {from: 3, to: 0},
-    {from: 4, to: 5}, {from: 5, to: 6}, {from: 6, to: 7}, {from: 7, to: 4},
-    {from: 6, to: 8}, {from: 8, to: 9}, {from: 9, to: 10}, {from: 10, to: 6}
+    {from: 0, to: 1},
+    {from: 1, to: 2},
+    {from: 2, to: 3},
+    {from: 3, to: 0},
+    {from: 4, to: 5},
+    {from: 5, to: 6},
+    {from: 6, to: 7},
+    {from: 7, to: 4},
+    {from: 6, to: 8},
+    {from: 8, to: 9},
+    {from: 9, to: 10},
+    {from: 10, to: 6}
   ]
 };
 
 /** Canonical clockwise rings starting at each hole's lowest x, then lowest y. */
-export const TOUCHING_HOLE_DIRECTIONS = [[15, 13, 11, 9], [23, 21, 19, 17]];
+export const TOUCHING_HOLE_DIRECTIONS = [
+  [15, 13, 11, 9],
+  [23, 21, 19, 17]
+];
 
 export const SINGLE_BLOCK: StreetScene = {
-  nodes: TOUCHING_HOLES.nodes.slice(0, 4), streets: TOUCHING_HOLES.streets.slice(0, 4)
+  nodes: TOUCHING_HOLES.nodes.slice(0, 4),
+  streets: TOUCHING_HOLES.streets.slice(0, 4)
 };
 
 const EXTREME_HEIGHT = 2 ** 30;
 const EXTREME_INSET = 2 ** -80;
 export const EXTREME_TRIANGLE: StreetScene = {
-  nodes: [[EXTREME_INSET, EXTREME_HEIGHT], [EXTREME_HEIGHT, EXTREME_INSET], [EXTREME_HEIGHT / 2, EXTREME_HEIGHT / 2]],
-  streets: [{from: 0, to: 1}, {from: 1, to: 2}, {from: 2, to: 0}]
+  nodes: [
+    [EXTREME_INSET, EXTREME_HEIGHT],
+    [EXTREME_HEIGHT, EXTREME_INSET],
+    [EXTREME_HEIGHT / 2, EXTREME_HEIGHT / 2]
+  ],
+  streets: [
+    {from: 0, to: 1},
+    {from: 1, to: 2},
+    {from: 2, to: 0}
+  ]
 };
 
 export function getInsetBlocks(size: number): StreetScene {
   const inset = size / 2048;
   const far = size - inset;
   return {
-    nodes: [[0, 0], [inset, inset]],
+    nodes: [
+      [0, 0],
+      [inset, inset]
+    ],
     streets: [
-      {from: 0, to: 0, interior: [[size, 0], [size, size], [0, size]]},
-      {from: 1, to: 1, interior: [[far, inset], [far, far], [inset, far]]}
+      {
+        from: 0,
+        to: 0,
+        interior: [
+          [size, 0],
+          [size, size],
+          [0, size]
+        ]
+      },
+      {
+        from: 1,
+        to: 1,
+        interior: [
+          [far, inset],
+          [far, far],
+          [inset, far]
+        ]
+      }
     ]
   };
 }
 
 export function signedArea(ring: readonly BoundarySegment[]): number {
-  return ring.reduce(
-    (sum, {start, end}) => sum + start[0] * end[1] - start[1] * end[0], 0
-  ) / 2;
+  return ring.reduce((sum, {start, end}) => sum + start[0] * end[1] - start[1] * end[0], 0) / 2;
 }
 
 function pointKey(point: Point): string {
@@ -83,8 +168,9 @@ function pointKey(point: Point): string {
 function containsPoint(ring: readonly BoundarySegment[], point: Point): boolean {
   let inside = false;
   for (const {start, end} of ring) {
-    if ((start[1] > point[1]) !== (end[1] > point[1])) {
-      const intersection = start[0] + (end[0] - start[0]) * (point[1] - start[1]) / (end[1] - start[1]);
+    if (start[1] > point[1] !== end[1] > point[1]) {
+      const intersection =
+        start[0] + ((end[0] - start[0]) * (point[1] - start[1])) / (end[1] - start[1]);
       if (point[0] < intersection) inside = !inside;
     }
   }
@@ -108,7 +194,10 @@ function splitRepeatedVertices(walk: BoundarySegment[]): BoundarySegment[][] {
 }
 
 /** A step shorter than the distance to every other segment stays in the incident face. */
-function interiorSideProbe({start, end}: BoundarySegment, segments: readonly BoundarySegment[]): Point {
+function interiorSideProbe(
+  {start, end}: BoundarySegment,
+  segments: readonly BoundarySegment[]
+): Point {
   const midpoint: Point = [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2];
   const length = Math.hypot(end[0] - start[0], end[1] - start[1]);
   let clearance = length / 2;
@@ -117,16 +206,23 @@ function interiorSideProbe({start, end}: BoundarySegment, segments: readonly Bou
     const vertical = segment.end[1] - segment.start[1];
     const displacementX = midpoint[0] - segment.start[0];
     const displacementY = midpoint[1] - segment.start[1];
-    const fraction = Math.max(0, Math.min(1,
-      (displacementX * horizontal + displacementY * vertical) / (horizontal ** 2 + vertical ** 2)
-    ));
-    const distance = Math.hypot(displacementX - fraction * horizontal, displacementY - fraction * vertical);
+    const fraction = Math.max(
+      0,
+      Math.min(
+        1,
+        (displacementX * horizontal + displacementY * vertical) / (horizontal ** 2 + vertical ** 2)
+      )
+    );
+    const distance = Math.hypot(
+      displacementX - fraction * horizontal,
+      displacementY - fraction * vertical
+    );
     if (distance > 0) clearance = Math.min(clearance, distance);
   }
   const step = clearance / 4;
   return [
-    midpoint[0] - step * (end[1] - start[1]) / length,
-    midpoint[1] + step * (end[0] - start[0]) / length
+    midpoint[0] - (step * (end[1] - start[1])) / length,
+    midpoint[1] + (step * (end[0] - start[0])) / length
   ];
 }
 
@@ -187,8 +283,7 @@ export function walkStreetParcels(scene: StreetScene): Parcel[] {
       stars.set(key, star);
     }
   }
-  const angle = ({start, end}: BoundarySegment) =>
-    Math.atan2(end[1] - start[1], end[0] - start[0]);
+  const angle = ({start, end}: BoundarySegment) => Math.atan2(end[1] - start[1], end[0] - start[0]);
   for (const star of stars.values()) star.sort((first, last) => angle(first) - angle(last));
 
   const visited = new Set<BoundarySegment>();
@@ -228,8 +323,9 @@ export function summarizeParcels(parcels: readonly Parcel[]) {
     const rows = ring.map(({start, halfEdge}) => [...start, halfEdge]);
     const first = rows.reduce(
       (best, current, index) =>
-        current[0] < rows[best][0] ||
-        (current[0] === rows[best][0] && current[1] < rows[best][1]) ? index : best,
+        current[0] < rows[best][0] || (current[0] === rows[best][0] && current[1] < rows[best][1])
+          ? index
+          : best,
       0
     );
     return [...rows.slice(first), ...rows.slice(0, first)];
@@ -237,7 +333,11 @@ export function summarizeParcels(parcels: readonly Parcel[]) {
   return parcels
     .map(({shell, holes}) => ({
       shell: summarizeRing(shell),
-      holes: holes.map(summarizeRing).sort((first, last) => first[0][0] - last[0][0] || first[0][1] - last[0][1])
+      holes: holes
+        .map(summarizeRing)
+        .sort((first, last) => first[0][0] - last[0][0] || first[0][1] - last[0][1])
     }))
-    .sort((first, last) => first.shell[0][0] - last.shell[0][0] || first.shell[0][1] - last.shell[0][1]);
+    .sort(
+      (first, last) => first.shell[0][0] - last.shell[0][0] || first.shell[0][1] - last.shell[0][1]
+    );
 }

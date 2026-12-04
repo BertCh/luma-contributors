@@ -91,7 +91,8 @@ export function getSpatialInterferenceOperationPlan(
       },
       gpu
     );
-    const weightStatus = plan.method === 'difference-in-differences' ? plan.weightStatus : undefined;
+    const weightStatus =
+      plan.method === 'difference-in-differences' ? plan.weightStatus : undefined;
     for (const [port, value] of Object.entries(plan.inputs)) {
       if (!Object.hasOwn(panelInputs, port)) inputs[prefix + port] = value;
     }

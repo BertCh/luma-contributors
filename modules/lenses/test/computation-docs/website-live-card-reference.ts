@@ -18,11 +18,12 @@ export const FIRST_FRAMES = {
   },
   iteration: {
     // The recorded frontier reaches its maximum of 194 at zero-based index 18 before draining.
-    description: "rising to 194 at round 18 and falling to 0 at round 37. Round 18 has 194.",
+    description: 'rising to 194 at round 18 and falling to 0 at round 37. Round 18 has 194.',
     svg: 'svg.iteration-bars'
   },
   contract: {
-    description: "getCommandNodes then returns the kernels, which write the caller's outputs and status.",
+    description:
+      "getCommandNodes then returns the kernels, which write the caller's outputs and status.",
     svg: 'svg.contract-anatomy__diagram'
   },
   workflows: {

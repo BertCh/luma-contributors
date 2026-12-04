@@ -66,14 +66,20 @@ function asBits(values: OperationGraphRows): Uint32Array {
   return new Uint32Array(values.buffer, values.byteOffset, values.length);
 }
 
-function expectNumbers(actual: ArrayLike<number>, expected: ArrayLike<number>, tolerance: number): void {
+function expectNumbers(
+  actual: ArrayLike<number>,
+  expected: ArrayLike<number>,
+  tolerance: number
+): void {
   expect(actual.length).toBe(expected.length);
   for (let index = 0; index < expected.length; index++) {
     if (Number.isNaN(expected[index])) {
       expect(actual[index], `element ${index}`).toBeNaN();
     } else {
       expect(Number.isFinite(actual[index]), `element ${index}`).toBe(true);
-      expect(Math.abs(actual[index] - expected[index]), `element ${index}`).toBeLessThanOrEqual(tolerance);
+      expect(Math.abs(actual[index] - expected[index]), `element ${index}`).toBeLessThanOrEqual(
+        tolerance
+      );
     }
   }
 }
@@ -95,8 +101,9 @@ function expectDissimilarity(
     decomposition,
     1e-6
   );
-  expect(indices.map((_, scenario) => result['changeValidity'][scenario * layout.stride + dissimilarity]))
-    .toEqual(indices.map(Number.isFinite).map(Number));
+  expect(
+    indices.map((_, scenario) => result['changeValidity'][scenario * layout.stride + dissimilarity])
+  ).toEqual(indices.map(Number.isFinite).map(Number));
 }
 
 it.each([
@@ -106,13 +113,14 @@ it.each([
 ] as const)('feeds %s tables from both generation stages through GPUSegregationChange', async (method, expected) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  const change = () => new GPUTwoGroupSegregationChangeOperation({
-    populations: ['baseline', 'composition', 'spatial', 'final'],
-    unitCount: UNIT_COUNT,
-    supportId: 'four-unit-support',
-    counterfactualMethod: method,
-    output: CHANGE_OUTPUT_NAMES
-  });
+  const change = () =>
+    new GPUTwoGroupSegregationChangeOperation({
+      populations: ['baseline', 'composition', 'spatial', 'final'],
+      unitCount: UNIT_COUNT,
+      supportId: 'four-unit-support',
+      counterfactualMethod: method,
+      output: CHANGE_OUTPUT_NAMES
+    });
   const manual = await runOperationGraph(device, {
     inputs: {
       baseline: {format: 'float32x2', values: BASELINE},
@@ -123,7 +131,10 @@ it.each([
     operations: [change()],
     outputs: CHANGE_OUTPUTS
   });
-  for (const Generate of [GPUSegregationCounterfactualOperation, CPUSegregationCounterfactualOperation]) {
+  for (const Generate of [
+    GPUSegregationCounterfactualOperation,
+    CPUSegregationCounterfactualOperation
+  ]) {
     const generated = await runOperationGraph(device, {
       inputs: {
         baseline: {format: 'float32x2', values: BASELINE},
@@ -133,16 +144,34 @@ it.each([
       },
       operations: [
         new CPUPopulationSupportAlignmentOperation({
-          populations: 'finalInput', sourceIds: 'finalIds', targetIds: 'baselineIds', targetCount: UNIT_COUNT,
-          output: {populations: 'final', alignmentCode: 'codes', matchedMask: 'matched', status: 'alignmentStatus'}
+          populations: 'finalInput',
+          sourceIds: 'finalIds',
+          targetIds: 'baselineIds',
+          targetCount: UNIT_COUNT,
+          output: {
+            populations: 'final',
+            alignmentCode: 'codes',
+            matchedMask: 'matched',
+            status: 'alignmentStatus'
+          }
         }),
         new Generate({
-          baseline: 'baseline', final: 'final', unitCount: UNIT_COUNT, method,
+          baseline: 'baseline',
+          final: 'final',
+          unitCount: UNIT_COUNT,
+          method,
           output: GENERATION_OUTPUT_NAMES
         }),
         change()
       ],
-      outputs: ['final', 'alignmentStatus', 'composition', 'spatial', 'generationValidity', ...CHANGE_OUTPUTS]
+      outputs: [
+        'final',
+        'alignmentStatus',
+        'composition',
+        'spatial',
+        'generationValidity',
+        ...CHANGE_OUTPUTS
+      ]
     });
     expect(generated['final']).toEqual(FINAL);
     expect(Array.from(generated['alignmentStatus'])).toEqual([1, 0, 0, 0]);
@@ -164,77 +193,99 @@ it.each([
     if (method === 'composition') {
       expectDissimilarity(generated, COMPOSITION_INDICES, COMPOSITION_DECOMPOSITION);
     } else {
-      const indices = [BASELINE, expected.compositionOnly, expected.spatialOnly, FINAL].map(getDissimilarity);
+      const indices = [BASELINE, expected.compositionOnly, expected.spatialOnly, FINAL].map(
+        getDissimilarity
+      );
       const [baseline, compositionOnly, spatialOnly, final] = indices;
       expectDissimilarity(generated, indices, [
         final - baseline,
-        ((compositionOnly - baseline) + (final - spatialOnly)) / 2,
-        ((spatialOnly - baseline) + (final - compositionOnly)) / 2,
+        (compositionOnly - baseline + (final - spatialOnly)) / 2,
+        (spatialOnly - baseline + (final - compositionOnly)) / 2,
         0
       ]);
     }
   }
 });
 
-it.each([GPUSegregationCounterfactualOperation, CPUSegregationCounterfactualOperation])(
-  '%s preserves an unmatched aligned row and withholds the affected Shapley terms',
-  async Generate => {
-    const device = await getWebGPUTestDevice();
-    requireTestDevice(device);
-    const change = () => new GPUTwoGroupSegregationChangeOperation({
+it.each([
+  GPUSegregationCounterfactualOperation,
+  CPUSegregationCounterfactualOperation
+])('%s preserves an unmatched aligned row and withholds the affected Shapley terms', async Generate => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const change = () =>
+    new GPUTwoGroupSegregationChangeOperation({
       populations: ['baseline', 'composition', 'spatial', 'final'],
       unitCount: UNIT_COUNT,
       supportId: 'four-unit-support',
       counterfactualMethod: 'composition',
       output: CHANGE_OUTPUT_NAMES
     });
-    const generated = await runOperationGraph(device, {
-      inputs: {
-        baseline: {format: 'float32x2', values: BASELINE},
-        finalInput: {format: 'float32x2', values: REORDERED_FINAL},
-        baselineIds: {format: 'uint32', values: BASELINE_IDS},
-        finalIds: {format: 'uint32', values: UNMATCHED_FINAL_IDS}
-      },
-      operations: [
-        new CPUPopulationSupportAlignmentOperation({
-          populations: 'finalInput', sourceIds: 'finalIds', targetIds: 'baselineIds', targetCount: UNIT_COUNT,
-          output: {populations: 'final', alignmentCode: 'codes', matchedMask: 'matched', status: 'alignmentStatus'}
-        }),
-        new Generate({
-          baseline: 'baseline', final: 'final', method: 'composition', unitCount: UNIT_COUNT,
-          output: GENERATION_OUTPUT_NAMES
-        }),
-        change()
-      ],
-      outputs: ['final', 'codes', 'matched', 'alignmentStatus', 'composition', 'spatial',
-        'generationValidity', ...CHANGE_OUTPUTS]
-    });
-    expect(generated['final']).toEqual(UNMATCHED_FINAL);
-    expect(Array.from(generated['codes'])).toEqual([0, 1, 0, 0]);
-    expect(Array.from(generated['matched'])).toEqual([1, 0, 1, 1]);
-    expect(Array.from(generated['alignmentStatus'])).toEqual([0, 1, 0, 1]);
-    expect(Array.from(generated['generationValidity'])).toEqual([0, 0]);
-    expect(Array.from(generated['complete'])).toEqual([0]);
+  const generated = await runOperationGraph(device, {
+    inputs: {
+      baseline: {format: 'float32x2', values: BASELINE},
+      finalInput: {format: 'float32x2', values: REORDERED_FINAL},
+      baselineIds: {format: 'uint32', values: BASELINE_IDS},
+      finalIds: {format: 'uint32', values: UNMATCHED_FINAL_IDS}
+    },
+    operations: [
+      new CPUPopulationSupportAlignmentOperation({
+        populations: 'finalInput',
+        sourceIds: 'finalIds',
+        targetIds: 'baselineIds',
+        targetCount: UNIT_COUNT,
+        output: {
+          populations: 'final',
+          alignmentCode: 'codes',
+          matchedMask: 'matched',
+          status: 'alignmentStatus'
+        }
+      }),
+      new Generate({
+        baseline: 'baseline',
+        final: 'final',
+        method: 'composition',
+        unitCount: UNIT_COUNT,
+        output: GENERATION_OUTPUT_NAMES
+      }),
+      change()
+    ],
+    outputs: [
+      'final',
+      'codes',
+      'matched',
+      'alignmentStatus',
+      'composition',
+      'spatial',
+      'generationValidity',
+      ...CHANGE_OUTPUTS
+    ]
+  });
+  expect(generated['final']).toEqual(UNMATCHED_FINAL);
+  expect(Array.from(generated['codes'])).toEqual([0, 1, 0, 0]);
+  expect(Array.from(generated['matched'])).toEqual([1, 0, 1, 1]);
+  expect(Array.from(generated['alignmentStatus'])).toEqual([0, 1, 0, 1]);
+  expect(Array.from(generated['generationValidity'])).toEqual([0, 0]);
+  expect(Array.from(generated['complete'])).toEqual([0]);
 
-    const missing = new Float32Array(2 * UNIT_COUNT).fill(NaN);
-    expect(generated['composition']).toEqual(missing);
-    expect(generated['spatial']).toEqual(missing);
-    const manual = await runOperationGraph(device, {
-      inputs: {
-        baseline: {format: 'float32x2', values: BASELINE},
-        final: {format: 'float32x2', values: UNMATCHED_FINAL},
-        composition: {format: 'float32x2', values: missing},
-        spatial: {format: 'float32x2', values: missing}
-      },
-      operations: [change()],
-      outputs: CHANGE_OUTPUTS
-    });
-    for (const output of CHANGE_OUTPUTS) {
-      expect(asBits(generated[output]), output).toEqual(asBits(manual[output]));
-    }
-    expectDissimilarity(generated, [3 / 8, NaN, NaN, NaN], [NaN, NaN, NaN, NaN]);
+  const missing = new Float32Array(2 * UNIT_COUNT).fill(NaN);
+  expect(generated['composition']).toEqual(missing);
+  expect(generated['spatial']).toEqual(missing);
+  const manual = await runOperationGraph(device, {
+    inputs: {
+      baseline: {format: 'float32x2', values: BASELINE},
+      final: {format: 'float32x2', values: UNMATCHED_FINAL},
+      composition: {format: 'float32x2', values: missing},
+      spatial: {format: 'float32x2', values: missing}
+    },
+    operations: [change()],
+    outputs: CHANGE_OUTPUTS
+  });
+  for (const output of CHANGE_OUTPUTS) {
+    expect(asBits(generated[output]), output).toEqual(asBits(manual[output]));
   }
-);
+  expectDissimilarity(generated, [3 / 8, NaN, NaN, NaN], [NaN, NaN, NaN, NaN]);
+});
 
 it('withholds the zero-correction share column and retains the reverse table and observed change', async () => {
   const device = await getWebGPUTestDevice();
@@ -246,7 +297,10 @@ it('withholds the zero-correction share column and retains the reverse table and
     },
     operations: [
       new GPUSegregationCounterfactualOperation({
-        baseline: 'baseline', final: 'final', method: 'share', unitCount: UNIT_COUNT,
+        baseline: 'baseline',
+        final: 'final',
+        method: 'share',
+        unitCount: UNIT_COUNT,
         output: GENERATION_OUTPUT_NAMES
       }),
       new GPUTwoGroupSegregationChangeOperation({
@@ -277,7 +331,10 @@ it('pins the direct recipe result at the documented extreme group-size ratio', a
     const validity = fixture.output('validity', 'uint32', 4);
     const decomposition = fixture.output('decomposition', 'float32x4', 1);
     addSegregationCounterfactualRecipe(fixture.graph, {
-      baseline: population, final: population, supportId: 'one-unit', method: 'composition',
+      baseline: population,
+      final: population,
+      supportId: 'one-unit',
+      method: 'composition',
       output: {
         compositionOnly: compositionOnly.view,
         spatialOnly: spatialOnly.view,
@@ -286,8 +343,12 @@ it('pins the direct recipe result at the documented extreme group-size ratio', a
       }
     });
     fixture.run();
-    expect(await fixture.readFloat32(compositionOnly, 2)).toEqual(Array.from(EXTREME_COMPOSITION_LEGACY));
-    expect(await fixture.readFloat32(spatialOnly, 2)).toEqual(Array.from(EXTREME_COMPOSITION_LEGACY));
+    expect(await fixture.readFloat32(compositionOnly, 2)).toEqual(
+      Array.from(EXTREME_COMPOSITION_LEGACY)
+    );
+    expect(await fixture.readFloat32(spatialOnly, 2)).toEqual(
+      Array.from(EXTREME_COMPOSITION_LEGACY)
+    );
     expect(await fixture.readUint32(validity, 4)).toEqual([1, 0, 0, 1]);
     expectNumbers(await fixture.readFloat32(decomposition, 4), [0, NaN, NaN, NaN], 0);
   } finally {
@@ -301,7 +362,9 @@ it.each([
   {method: 'dual-composition', prepared: false, expected: DUAL_COMPOSITION},
   {method: 'share', prepared: false, expected: SHARE}
 ] as const)('preserves $method legacy words and both terms (prepared: $prepared)', async ({
-  method, prepared, expected
+  method,
+  prepared,
+  expected
 }) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
@@ -315,10 +378,16 @@ it.each([
     const validity = fixture.output('packed-status', 'uint32', 4);
     const decomposition = fixture.output('decomposition', 'float32x4', 1);
     const props = {
-      baseline, final, supportId: 'four-unit-support', method,
+      baseline,
+      final,
+      supportId: 'four-unit-support',
+      method,
       output: {
-        compositionOnly: compositionOnly.view, spatialOnly: spatialOnly.view,
-        indices: indices.view, validity: validity.view, decomposition: decomposition.view
+        compositionOnly: compositionOnly.view,
+        spatialOnly: spatialOnly.view,
+        indices: indices.view,
+        validity: validity.view,
+        decomposition: decomposition.view
       }
     };
     const result = prepared
@@ -332,15 +401,18 @@ it.each([
     const retainedValidity = fixture.output('retained-status', 'uint32', 4);
     const retainedDecomposition = fixture.output('retained-decomposition', 'float32x4', 1);
     addRetainedCounterfactual(fixture.graph, baseline, final, method, {
-      compositionOnly: retainedComposition.view, spatialOnly: retainedSpatial.view,
-      indices: retainedIndices.view, validity: retainedValidity.view,
+      compositionOnly: retainedComposition.view,
+      spatialOnly: retainedSpatial.view,
+      indices: retainedIndices.view,
+      validity: retainedValidity.view,
       decomposition: retainedDecomposition.view
     });
     const manualIndices = fixture.output('manual-indices', 'float32', 4);
     const manualValidity = fixture.output('manual-status', 'uint32', 4);
     const manualDecomposition = fixture.output('manual-decomposition', 'float32x4', 1);
     addSegregationDecompositionRecipe(fixture.graph, {
-      supportId: 'four-unit-support', counterfactualMethod: 'supplied',
+      supportId: 'four-unit-support',
+      counterfactualMethod: 'supplied',
       populations: [
         baseline,
         fixture.input('manual-composed', expected.compositionOnly, 'float32x2', UNIT_COUNT),
@@ -348,7 +420,9 @@ it.each([
         final
       ],
       output: {
-        indices: manualIndices.view, validity: manualValidity.view, decomposition: manualDecomposition.view
+        indices: manualIndices.view,
+        validity: manualValidity.view,
+        decomposition: manualDecomposition.view
       }
     });
     fixture.run();
@@ -357,23 +431,45 @@ it.each([
     expect(result.counterfactuals.compositionOnly).toBe(compositionOnly.view);
     expect(result.counterfactuals.spatialOnly).toBe(spatialOnly.view);
     const tableTolerance = method === 'share' ? 2e-6 : 0;
-    expectNumbers(await fixture.readFloat32(compositionOnly, 8), expected.compositionOnly, tableTolerance);
+    expectNumbers(
+      await fixture.readFloat32(compositionOnly, 8),
+      expected.compositionOnly,
+      tableTolerance
+    );
     expectNumbers(await fixture.readFloat32(spatialOnly, 8), expected.spatialOnly, tableTolerance);
     expect(await fixture.readUint32(validity, 4)).toEqual([1, 1, 1, 1]);
-    expect(await fixture.readUint32(validity, 4)).toEqual(await fixture.readUint32(manualValidity, 4));
+    expect(await fixture.readUint32(validity, 4)).toEqual(
+      await fixture.readUint32(manualValidity, 4)
+    );
     for (const [actual, retained, length] of [
-      [compositionOnly, retainedComposition, 8], [spatialOnly, retainedSpatial, 8],
-      [indices, retainedIndices, 4], [validity, retainedValidity, 4],
+      [compositionOnly, retainedComposition, 8],
+      [spatialOnly, retainedSpatial, 8],
+      [indices, retainedIndices, 4],
+      [validity, retainedValidity, 4],
       [decomposition, retainedDecomposition, 4]
     ] as const) {
-      expect(await fixture.readUint32(actual, length)).toEqual(await fixture.readUint32(retained, length));
+      expect(await fixture.readUint32(actual, length)).toEqual(
+        await fixture.readUint32(retained, length)
+      );
     }
     if (method === 'share') {
-      expectNumbers(await fixture.readFloat32(indices, 4), await fixture.readFloat32(manualIndices, 4), 1e-6);
-      expectNumbers(await fixture.readFloat32(decomposition, 4), await fixture.readFloat32(manualDecomposition, 4), 1e-6);
+      expectNumbers(
+        await fixture.readFloat32(indices, 4),
+        await fixture.readFloat32(manualIndices, 4),
+        1e-6
+      );
+      expectNumbers(
+        await fixture.readFloat32(decomposition, 4),
+        await fixture.readFloat32(manualDecomposition, 4),
+        1e-6
+      );
     } else {
-      expect(await fixture.readUint32(indices, 4)).toEqual(await fixture.readUint32(manualIndices, 4));
-      expect(await fixture.readUint32(decomposition, 4)).toEqual(await fixture.readUint32(manualDecomposition, 4));
+      expect(await fixture.readUint32(indices, 4)).toEqual(
+        await fixture.readUint32(manualIndices, 4)
+      );
+      expect(await fixture.readUint32(decomposition, 4)).toEqual(
+        await fixture.readUint32(manualDecomposition, 4)
+      );
     }
     if (method === 'composition') {
       expectNumbers(await fixture.readFloat32(decomposition, 4), COMPOSITION_DECOMPOSITION, 1e-6);
@@ -413,24 +509,34 @@ it('preserves a GPU-resident population byte offset on aspatial and weighted loc
     const validity = fixture.output('validity', 'uint32', 4 * valueCount);
     const decomposition = fixture.output('decomposition', 'float32x4', valueCount);
     const complete = fixture.output('complete', 'uint32', 1);
-    fixture.graph.add(new GPUSegregationChange({
-      scope: 'localTheil', groupCount: 2, supportId: 'four-unit-support', counterfactualMethod: 'composition',
-      populations: [
-        fixture.graph.importGPUData('baseline', directBaseline),
-        fixture.input('composition', tables[1], 'float32', 2 * UNIT_COUNT),
-        fixture.input('spatial', tables[2], 'float32', 2 * UNIT_COUNT),
-        fixture.input('final', tables[3], 'float32', 2 * UNIT_COUNT)
-      ],
-      scales: [null, {
-        offsets: fixture.input('offsets', offsets, 'uint32', 5),
-        neighbors: fixture.input('neighbors', neighbors, 'uint32', 4),
-        weights: fixture.input('weights', weights, 'float32', 4)
-      }],
-      output: {
-        indices: indices.view, validity: validity.view, decomposition: decomposition.view,
-        status: {complete: complete.view}
-      }
-    }));
+    fixture.graph.add(
+      new GPUSegregationChange({
+        scope: 'localTheil',
+        groupCount: 2,
+        supportId: 'four-unit-support',
+        counterfactualMethod: 'composition',
+        populations: [
+          fixture.graph.importGPUData('baseline', directBaseline),
+          fixture.input('composition', tables[1], 'float32', 2 * UNIT_COUNT),
+          fixture.input('spatial', tables[2], 'float32', 2 * UNIT_COUNT),
+          fixture.input('final', tables[3], 'float32', 2 * UNIT_COUNT)
+        ],
+        scales: [
+          null,
+          {
+            offsets: fixture.input('offsets', offsets, 'uint32', 5),
+            neighbors: fixture.input('neighbors', neighbors, 'uint32', 4),
+            weights: fixture.input('weights', weights, 'float32', 4)
+          }
+        ],
+        output: {
+          indices: indices.view,
+          validity: validity.view,
+          decomposition: decomposition.view,
+          status: {complete: complete.view}
+        }
+      })
+    );
     fixture.run();
 
     const graph = new GPUGraph({id: 'offset-mixed-counterfactual'});
@@ -441,18 +547,26 @@ it('preserves a GPU-resident population byte offset on aspatial and weighted loc
       neighbors: {format: 'uint32', values: neighbors},
       weights: {format: 'float32', values: weights}
     } as const;
-    const inputs = Object.fromEntries(Object.entries(inputRows).map(([name, {format, values}]) => {
-      const vector = makeCPUVector(format, values);
-      graph.addInput(name, gpuGraph.vector(format, {length: vector.length}));
-      return [name, vector] as const;
-    }));
+    const inputs = Object.fromEntries(
+      Object.entries(inputRows).map(([name, {format, values}]) => {
+        const vector = makeCPUVector(format, values);
+        graph.addInput(name, gpuGraph.vector(format, {length: vector.length}));
+        return [name, vector] as const;
+      })
+    );
     const generator = new GPUSegregationCounterfactualOperation({
-      baseline: 'baseline', final: 'final', method: 'composition', unitCount: UNIT_COUNT,
+      baseline: 'baseline',
+      final: 'final',
+      method: 'composition',
+      unitCount: UNIT_COUNT,
       output: GENERATION_OUTPUT_NAMES
     });
     const change = new GPUTwoGroupSegregationChangeOperation({
-      scope: 'localTheil', supportId: 'four-unit-support', counterfactualMethod: 'composition',
-      unitCount: UNIT_COUNT, populations: ['baseline', 'composition', 'spatial', 'final'],
+      scope: 'localTheil',
+      supportId: 'four-unit-support',
+      counterfactualMethod: 'composition',
+      unitCount: UNIT_COUNT,
+      populations: ['baseline', 'composition', 'spatial', 'final'],
       scales: [null, {offsets: 'offsets', neighbors: 'neighbors', weights: 'weights'}],
       output: CHANGE_OUTPUT_NAMES
     });
@@ -472,8 +586,9 @@ it('preserves a GPU-resident population byte offset on aspatial and weighted loc
       ] as const) {
         const actual = result[name];
         if (!(actual instanceof CPUVector)) throw new Error(`Expected CPU output ${name}`);
-        expect(Array.from(asBits(getCPUVectorRows(actual))), name)
-          .toEqual(await fixture.readUint32(direct, length));
+        expect(Array.from(asBits(getCPUVectorRows(actual))), name).toEqual(
+          await fixture.readUint32(direct, length)
+        );
       }
       const baselineTheil = await fixture.readFloat32(indices, 4 * valueCount);
       expect(baselineTheil[0]).toBeGreaterThan(0);

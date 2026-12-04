@@ -791,6 +791,8 @@ ${TWO_SIDED_P_VALUE_WGSL}`,
             {name: 'bandCounts', view: bandCounts, type: 'u32', access: 'read'},
             {name: 'overflow', view: output.status?.overflow, type: 'u32', access: 'read_write'}
           ],
+          // The constructor validates bandCount against MAXIMUM_BAND_COUNT = 64.
+          // contract-allow: single-invocation checks those band counts and 4 fixed channels across the same bands.
           invocationCount: 1,
           declarations: getPairHistogramReadWGSL('accumulators', CHANNEL_COUNT, '', bandCount),
           body: `var flagged = readPairOverflow();
@@ -831,6 +833,7 @@ ${TWO_SIDED_P_VALUE_WGSL}`,
             {name: 'bandResults', view: bandResults, type: 'f32', access: 'read'},
             {name: 'peakBands', view: output.peakBands, type: 'u32', access: 'read_write'}
           ],
+          // contract-allow: single-invocation peak selection scans MAXIMUM_BAND_COUNT = 64 bands at most, as validated in the constructor.
           invocationCount: 1,
           declarations: `${PAIR_STATISTICS_FLOAT_WGSL}
 const BAND_COUNT: u32 = ${bandCount}u;

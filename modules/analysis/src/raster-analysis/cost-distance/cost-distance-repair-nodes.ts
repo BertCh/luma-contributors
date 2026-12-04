@@ -52,8 +52,6 @@ export function createCostDistanceRepairNodes<Parameters>(
   const {relaxation, resetNodes} = createRasterTiledRelaxation(graph, invalidationProps, false);
   const invalidated = createContributorTransientView(
     graph,
-    operation,
-    id,
     `${id}-invalidated`,
     'float32',
     cellCount

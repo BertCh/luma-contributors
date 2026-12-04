@@ -43,6 +43,8 @@ export type ImageObjectDetectionOperationProps = Pick<
   outputCapacity: number;
   output: {
     boxes: string;
+    /** Optional graph destination for the row-aligned tile-pixel boxes. */
+    pixelBoxes?: string;
     scores: string;
     classIds: string;
     queryIds: string;
@@ -131,13 +133,10 @@ export class GPUImageObjectDetectionOperation extends GPUContributorOperation {
       Boolean(output),
       'output must supply graph names for detection columns and status'
     );
-    const {boxes, scores, classIds, queryIds, status} = captureConstructionFields(output, [
-      'boxes',
-      'scores',
-      'classIds',
-      'queryIds',
-      'status'
-    ]);
+    const {boxes, pixelBoxes, scores, classIds, queryIds, status} = captureConstructionFields(
+      output,
+      ['boxes', 'pixelBoxes', 'scores', 'classIds', 'queryIds', 'status']
+    );
     validateRequirement(
       id,
       Boolean(status),
@@ -168,6 +167,13 @@ export class GPUImageObjectDetectionOperation extends GPUContributorOperation {
         length: outputCapacity
       }
     };
+    if (pixelBoxes !== undefined) {
+      outputs['pixelBoxes'] = {
+        value: checkName('output.pixelBoxes', pixelBoxes),
+        format: 'float32x4',
+        length: outputCapacity
+      };
+    }
     for (const name of OBJECT_DETECTION_STATUS_FIELDS) {
       outputs[name] = {
         value: checkName(`output.status.${name}`, capturedStatus[name]),
@@ -201,6 +207,7 @@ export class GPUImageObjectDetectionOperation extends GPUContributorOperation {
           parameters: getView('parameters', 'float32'),
           output: {
             boxes: getView<'float32x4'>('boxes'),
+            pixelBoxes: pixelBoxes === undefined ? undefined : getView<'float32x4'>('pixelBoxes'),
             scores: getView<'float32'>('scores'),
             classIds: getView<'uint32'>('classIds'),
             queryIds: getView<'uint32'>('queryIds'),

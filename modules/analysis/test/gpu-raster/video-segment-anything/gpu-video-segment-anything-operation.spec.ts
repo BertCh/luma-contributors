@@ -76,8 +76,16 @@ function createFixtureHarness(device: Device) {
       'uint32',
       new Uint32Array(sizes.maskLogits).fill(1)
     );
-    const green = allocate(greenNames.values, 'float32', new Float32Array(sizes.maskLogits).fill(0.456));
-    const blue = allocate(blueNames.values, 'float32', new Float32Array(sizes.maskLogits).fill(0.406));
+    const green = allocate(
+      greenNames.values,
+      'float32',
+      new Float32Array(sizes.maskLogits).fill(0.456)
+    );
+    const blue = allocate(
+      blueNames.values,
+      'float32',
+      new Float32Array(sizes.maskLogits).fill(0.406)
+    );
     const coordinates = allocate(props.points!.coordinates, 'float32', Float32Array.of(2, 3));
     const labels = allocate(props.points!.labels, 'uint32', Uint32Array.of(1));
     const box = allocate('box-corners', 'float32', Float32Array.of(1, 2, 9, 24));
@@ -95,9 +103,17 @@ function createFixtureHarness(device: Device) {
       ])
     );
     const inputResources = new Map(
-      [red, redValidity, green, blue, coordinates, labels, box, mask, ...Object.values(weights)].map(
-        resource => [resource.vector.name, resource] as const
-      )
+      [
+        red,
+        redValidity,
+        green,
+        blue,
+        coordinates,
+        labels,
+        box,
+        mask,
+        ...Object.values(weights)
+      ].map(resource => [resource.vector.name, resource] as const)
     );
     const allocateOutputs = () => ({
       maskLogits: allocate(props.output.maskLogits, 'float32', new Float32Array(sizes.maskLogits)),
@@ -157,7 +173,9 @@ function createFixtureHarness(device: Device) {
     };
 
     const prepareNamed = (route: FrameRoute) => {
-      const frameProps = createFixtureFrameOperationProps(route === 'track' ? 'track' : 'initialize');
+      const frameProps = createFixtureFrameOperationProps(
+        route === 'track' ? 'track' : 'initialize'
+      );
       const operation = new GPUVideoSegmentAnythingOperation({
         ...frameProps,
         points: route === 'point' ? frameProps.points : undefined,
@@ -171,7 +189,10 @@ function createFixtureHarness(device: Device) {
       for (const use of operation.contract.values) {
         if (use.access !== 'read' || typeof use.value !== 'string') continue;
         const resource = inputResources.get(use.value)!;
-        graph.addInput(use.value, gpuGraph.vector(resource.format, {length: resource.vector.length}));
+        graph.addInput(
+          use.value,
+          gpuGraph.vector(resource.format, {length: resource.vector.length})
+        );
         inputs[use.value] = resource.vector;
       }
       graph.add(operation);
@@ -193,7 +214,8 @@ function createFixtureHarness(device: Device) {
           [props.output.status.complete]: output.complete.vector
         };
         const outputs = await execution.run({inputs, state, outputTargets});
-        for (const [name, target] of Object.entries(outputTargets)) expect(outputs[name]).toBe(target);
+        for (const [name, target] of Object.entries(outputTargets))
+          expect(outputs[name]).toBe(target);
       };
     };
 
@@ -240,7 +262,9 @@ function createFixtureHarness(device: Device) {
       },
       async reset() {
         direct.memoryState.buffer.write(Uint32Array.of(0, 0, 0));
-        expect(await reset.run({state: {[props.memoryState]: named.memoryState.vector}})).toEqual({});
+        expect(await reset.run({state: {[props.memoryState]: named.memoryState.vector}})).toEqual(
+          {}
+        );
       },
       destroy
     };
@@ -391,9 +415,9 @@ it('reads a marked historical pointer before overwriting its slot at cursor 15 a
   try {
     const directTrack = harness.prepareDirect('track');
     const namedTrack = harness.prepareNamed('track');
-    // With zero normalized vision the mask detects the sign of the attention response. The
-    // oldest pointer's positive value outweighs the negative anchor and the other pointers.
-    const red = createFixtureRed([0, 0, 0, 0]);
+    // The small negative vision signal requires the marked pointer to flip the mask response.
+    // After the write, the new spatial memory alone cannot keep that response positive.
+    const red = createFixtureRed([-2e-6, -2e-6, -2e-6, -2e-6]);
     harness.setInputs(red, 1, false);
     const marker = 8;
     const pointerBase = 112;
@@ -433,7 +457,9 @@ it('reads a marked historical pointer before overwriting its slot at cursor 15 a
       for (let step = 0; step < 2; step++) {
         const expected = computeFixtureFrame(red, reference.history);
         if (step === 1) {
-          expect(live.lowResolutionLogits[0]).toBeGreaterThan(expected.lowResolutionLogits[0] + 0.05);
+          expect(live.lowResolutionLogits[0]).toBeGreaterThan(
+            expected.lowResolutionLogits[0] + 0.05
+          );
         }
         reference.apply('track', expected.memory);
         directTrack();
@@ -460,15 +486,17 @@ it('tracks box and binary-mask anchors while rebinding one named tracker between
   const harness = createFixtureHarness(device);
   try {
     const namedTrack = harness.prepareNamed('track');
-    const streams = ([
-      {route: 'box', direct: harness.direct, named: harness.named, prompt: {box: true}},
-      {
-        route: 'mask',
-        direct: harness.allocateOutputs(),
-        named: harness.allocateOutputs(),
-        prompt: {mask: harness.binaryMask}
-      }
-    ] as const).map(stream => ({
+    const streams = (
+      [
+        {route: 'box', direct: harness.direct, named: harness.named, prompt: {box: true}},
+        {
+          route: 'mask',
+          direct: harness.allocateOutputs(),
+          named: harness.allocateOutputs(),
+          prompt: {mask: harness.binaryMask}
+        }
+      ] as const
+    ).map(stream => ({
       ...stream,
       reference: createEfficientTAMHistoryReference(),
       // The stage is shared on the named path. Each direct graph resolves physical views once.

@@ -77,10 +77,8 @@ export function getGPUTerrainPourPointSnapParameterValues(
   const determinant = columnToXUnits * rowToYUnits - rowToXUnits * columnToYUnits;
   const determinantSquared = determinant ** 2n;
   const basisScale = 2 ** Math.floor(Math.log2(largestCoefficient));
-  const minimumDeterminant = getBinary64Units(
-    scratch,
-    basisScale * Math.sqrt(MINIMUM_NORMALIZED_DETERMINANT)
-  ) ** 2n;
+  const minimumDeterminant =
+    getBinary64Units(scratch, basisScale * Math.sqrt(MINIMUM_NORMALIZED_DETERMINANT)) ** 2n;
   validateRequirement(
     id,
     determinantSquared >= minimumDeterminant ** 2n,
@@ -141,7 +139,10 @@ export function getGPUTerrainPourPointSnapParameterValues(
     values[word] =
       ((row + GPU_TERRAIN_POUR_POINT_SNAP_MAXIMUM_PIXEL_RADIUS) << 8) |
       (column + GPU_TERRAIN_POUR_POINT_SNAP_MAXIMUM_PIXEL_RADIUS);
-    floats[word + 1] = Math.hypot(columnToX * column + rowToX * row, columnToY * column + rowToY * row);
+    floats[word + 1] = Math.hypot(
+      columnToX * column + rowToX * row,
+      columnToY * column + rowToY * row
+    );
   }
   return {values, offsetCount: offsets.length};
 }
@@ -196,7 +197,8 @@ function getCalibrationKeys(scratch: DataView, scale: number, offset: number) {
       const middle = Math.floor((first + end) / 2);
       const rawKey = (middle ^ rankInversion) >>> 0;
       scratch.setUint32(0, rawKey ^ (rawKey >= 0x80000000 ? 0x80000000 : 0xffffffff));
-      const calibrated = getBinary64Units(scratch, scratch.getFloat32(0)) * scaleUnits + offsetUnits;
+      const calibrated =
+        getBinary64Units(scratch, scratch.getFloat32(0)) * scaleUnits + offsetUnits;
       if (strict ? calibrated > score : calibrated >= score) {
         end = middle;
       } else {

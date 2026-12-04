@@ -927,13 +927,7 @@ ${declarations}`,
   stateOut[base + 2u] = 0u;
   stateOut[base + 3u] = select(0u, 1u, hasPrevious);`
     );
-    const jumpState = createIterationState<Parameters>(
-      graph,
-      `${id}-jump`,
-      OPERATION,
-      capacity,
-      id
-    );
+    const jumpState = createIterationState<Parameters>(graph, `${id}-jump`, OPERATION, capacity);
     nodes.push(
       createIterationResetNode<Parameters>(graph, {
         id: `${id}-jump-reset`,

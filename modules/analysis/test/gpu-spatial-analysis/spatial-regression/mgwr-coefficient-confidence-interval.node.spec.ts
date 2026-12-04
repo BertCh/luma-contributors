@@ -6,7 +6,10 @@ import {runInNewContext} from 'node:vm';
 import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
-import {getWGSLKernelNodeRecord} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  getWGSLKernelNodeRecord,
+  recordWGSLKernelNodes
+} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {
   computeMultiscaleGeographicallyWeightedRegressionOnCPU,
   CPUMultiscaleGeographicallyWeightedRegressionOperation
@@ -33,9 +36,16 @@ const ID = 'mgwr-coefficient-validation';
 
 function createProps(graph: GPUCommandGraph, rowCount = 9) {
   let sequence = 0;
-  const view = <Format extends 'float32' | 'float32x2' | 'uint32'>(format: Format, length: number) =>
+  const view = <Format extends 'float32' | 'float32x2' | 'uint32'>(
+    format: Format,
+    length: number
+  ) =>
     createTransientView(graph, `coefficient-confidence-${rowCount}-${sequence++}`, format, length);
-  const responses = [view('float32', rowCount), view('float32', rowCount), view('float32', rowCount)];
+  const responses = [
+    view('float32', rowCount),
+    view('float32', rowCount),
+    view('float32', rowCount)
+  ];
   const props = {
     id: ID,
     positions: view('float32x2', rowCount),
@@ -72,51 +82,138 @@ it('validates all coefficient interval ports and keeps caller output buffers dis
     const graph = new GPUCommandGraph(device);
     const {props, responses, view} = createProps(graph);
     const interval = props.coefficientConfidenceInterval;
-    const reject = (changes: Partial<GPUMultiscaleGeographicallyWeightedRegressionProps>, error: string) =>
-      expect(() => new GPUMultiscaleGeographicallyWeightedRegression({...props, ...changes}))
-        .toThrow(new RegExp(`^${ID}.*${error}`));
-    reject({bandwidthCandidates: undefined}, 'coefficientConfidenceInterval requires bandwidthCandidates');
+    const reject = (
+      changes: Partial<GPUMultiscaleGeographicallyWeightedRegressionProps>,
+      error: string
+    ) =>
+      expect(
+        () => new GPUMultiscaleGeographicallyWeightedRegression({...props, ...changes})
+      ).toThrow(new RegExp(`^${ID}.*${error}`));
+    reject(
+      {bandwidthCandidates: undefined},
+      'coefficientConfidenceInterval requires bandwidthCandidates'
+    );
     for (const count of [1, 33]) {
-      reject({coefficientConfidenceInterval: {...interval, responses: new Array(count).fill(responses[0])}},
-        'coefficientConfidenceInterval\\.responses\\.length.*\\[2, 32\\]');
+      reject(
+        {
+          coefficientConfidenceInterval: {
+            ...interval,
+            responses: new Array(count).fill(responses[0])
+          }
+        },
+        'coefficientConfidenceInterval\\.responses\\.length.*\\[2, 32\\]'
+      );
     }
-    reject({coefficientConfidenceInterval: {...interval, responses: undefined!}}, 'responses must be an array');
-    reject({coefficientConfidenceInterval: {...interval, responses: [responses[0], view('float32', 8)]}},
-      'responses\\[1\\]\\.length.*\\[9, 9\\]');
-    reject({coefficientConfidenceInterval: {...interval, responses: [responses[0], undefined!]}},
-      'responses\\[1\\] must be one packed view');
+    reject(
+      {coefficientConfidenceInterval: {...interval, responses: undefined!}},
+      'responses must be an array'
+    );
+    reject(
+      {coefficientConfidenceInterval: {...interval, responses: [responses[0], view('float32', 8)]}},
+      'responses\\[1\\]\\.length.*\\[9, 9\\]'
+    );
+    reject(
+      {coefficientConfidenceInterval: {...interval, responses: [responses[0], undefined!]}},
+      'responses\\[1\\] must be one packed view'
+    );
     const wrongFormat = view('uint32', 9) as unknown as GraphDataView<'float32'>;
-    reject({coefficientConfidenceInterval: {...interval, responses: [responses[0], wrongFormat]}},
-      'responses\\[1\\] must be packed, uint32-aligned float32 GPU data');
-    reject({coefficientConfidenceInterval: {...interval, parameters: view('float32', 2)}},
-      'parameters\\.length.*\\[1, 1\\]');
-    reject({coefficientConfidenceInterval: {...interval, output: undefined!}}, 'output requires bounds');
-    reject({coefficientConfidenceInterval: {...interval, output: {...interval.output, status: undefined!}}},
-      'output\\.status requires iterationLimitReached');
+    reject(
+      {coefficientConfidenceInterval: {...interval, responses: [responses[0], wrongFormat]}},
+      'responses\\[1\\] must be packed, uint32-aligned float32 GPU data'
+    );
+    reject(
+      {coefficientConfidenceInterval: {...interval, parameters: view('float32', 2)}},
+      'parameters\\.length.*\\[1, 1\\]'
+    );
+    reject(
+      {coefficientConfidenceInterval: {...interval, output: undefined!}},
+      'output requires bounds'
+    );
+    reject(
+      {
+        coefficientConfidenceInterval: {
+          ...interval,
+          output: {...interval.output, status: undefined!}
+        }
+      },
+      'output\\.status requires iterationLimitReached'
+    );
     const unsupported = {...interval.output.status, converged: view('uint32', 1)};
-    reject({coefficientConfidenceInterval: {...interval, output: {...interval.output, status: unsupported}}},
-      'output\\.status\\.converged has no writer');
+    reject(
+      {
+        coefficientConfidenceInterval: {
+          ...interval,
+          output: {...interval.output, status: unsupported}
+        }
+      },
+      'output\\.status\\.converged has no writer'
+    );
     for (const [field, wrongSize] of [
-      ['bounds', view('float32x2', 17)], ['validity', view('uint32', 17)], ['validCount', view('uint32', 17)]
+      ['bounds', view('float32x2', 17)],
+      ['validity', view('uint32', 17)],
+      ['validCount', view('uint32', 17)]
     ] as const) {
-      reject({coefficientConfidenceInterval: {...interval, output: {...interval.output, [field]: wrongSize}}},
-        `output\\.${field}\\.length.*\\[18, 18\\]`);
+      reject(
+        {
+          coefficientConfidenceInterval: {
+            ...interval,
+            output: {...interval.output, [field]: wrongSize}
+          }
+        },
+        `output\\.${field}\\.length.*\\[18, 18\\]`
+      );
     }
     const wrongBoundsFormat = view('float32', 18) as unknown as GraphDataView<'float32x2'>;
-    reject({coefficientConfidenceInterval: {...interval, output: {...interval.output, bounds: wrongBoundsFormat}}},
-      'output\\.bounds must be packed, uint32-aligned float32x2 GPU data');
-    reject({coefficientConfidenceInterval: {...interval, output: {...interval.output, status: {iterationLimitReached: view('uint32', 2)}}}},
-      'output\\.status\\.iterationLimitReached\\.length.*\\[1, 1\\]');
-    reject({coefficientConfidenceInterval: {...interval, output: {...interval.output, validity: interval.output.validCount}}},
-      'validity.*validCount.*must not overlap');
-    const overlappingInput = graph.createDataView(interval.output.bounds.buffer, {format: 'float32', length: 9});
-    reject({coefficientConfidenceInterval: {...interval, responses: [responses[0], overlappingInput]}},
-      'output\\.bounds conflicts with coefficientConfidenceInterval\\.responses\\[1\\]');
-    reject({maximumIterations: 32, bandwidthSelection: {criterion: 'AICc', searchMethod: 'golden-section', maximumSearchIterations: 64}},
-      'estimated command node count.*32768');
+    reject(
+      {
+        coefficientConfidenceInterval: {
+          ...interval,
+          output: {...interval.output, bounds: wrongBoundsFormat}
+        }
+      },
+      'output\\.bounds must be packed, uint32-aligned float32x2 GPU data'
+    );
+    reject(
+      {
+        coefficientConfidenceInterval: {
+          ...interval,
+          output: {...interval.output, status: {iterationLimitReached: view('uint32', 2)}}
+        }
+      },
+      'output\\.status\\.iterationLimitReached\\.length.*\\[1, 1\\]'
+    );
+    reject(
+      {
+        coefficientConfidenceInterval: {
+          ...interval,
+          output: {...interval.output, validity: interval.output.validCount}
+        }
+      },
+      'validity.*validCount.*must not overlap'
+    );
+    const overlappingInput = graph.createDataView(interval.output.bounds.buffer, {
+      format: 'float32',
+      length: 9
+    });
+    reject(
+      {coefficientConfidenceInterval: {...interval, responses: [responses[0], overlappingInput]}},
+      'output\\.bounds conflicts with coefficientConfidenceInterval\\.responses\\[1\\]'
+    );
+    reject(
+      {
+        maximumIterations: 32,
+        bandwidthSelection: {
+          criterion: 'AICc',
+          searchMethod: 'golden-section',
+          maximumSearchIterations: 64
+        }
+      },
+      'estimated command node count.*32768'
+    );
     const large = createProps(graph, 512).props;
-    expect(() => new GPUMultiscaleGeographicallyWeightedRegression({...large, maximumIterations: 64}))
-      .toThrow(new RegExp(`^${ID}.*coefficientConfidenceInterval work.*268435456`));
+    expect(
+      () => new GPUMultiscaleGeographicallyWeightedRegression({...large, maximumIterations: 64})
+    ).toThrow(new RegExp(`^${ID}.*coefficientConfidenceInterval work.*268435456`));
   } finally {
     device.destroy();
   }
@@ -131,7 +228,8 @@ function createMutatingIntervalStatus<Destination>(iterationLimitReached: Destin
   };
 }
 
-const STATUS_MUTATION = /^mgwr-coefficient-validation.*coefficientConfidenceInterval\.output\.status\.complete was added or removed/;
+const STATUS_MUTATION =
+  /^mgwr-coefficient-validation.*coefficientConfidenceInterval\.output\.status\.complete was added or removed/;
 
 it('preserves cross-realm interval status views and refuses a destination added during capture', () => {
   const device = createNullWebGPUDevice();
@@ -144,11 +242,15 @@ it('preserves cross-realm interval status views and refuses a destination added 
         ...props,
         coefficientConfidenceInterval: {...interval, output: {...interval.output, status}}
       });
-    const foreign = runInNewContext('({iterationLimitReached})', {iterationLimitReached}) as
-      typeof interval.output.status;
-    expect(construct(foreign).props.coefficientConfidenceInterval?.output.status.iterationLimitReached)
-      .toBe(iterationLimitReached);
-    expect(() => construct(createMutatingIntervalStatus(iterationLimitReached))).toThrow(STATUS_MUTATION);
+    const foreign = runInNewContext('({iterationLimitReached})', {
+      iterationLimitReached
+    }) as typeof interval.output.status;
+    expect(
+      construct(foreign).props.coefficientConfidenceInterval?.output.status.iterationLimitReached
+    ).toBe(iterationLimitReached);
+    expect(() => construct(createMutatingIntervalStatus(iterationLimitReached))).toThrow(
+      STATUS_MUTATION
+    );
   } finally {
     device.destroy();
   }
@@ -159,20 +261,30 @@ it('applies the writable status capture policy to GPU and CPU operation graph na
     GPUMultiscaleGeographicallyWeightedRegressionOperation,
     CPUMultiscaleGeographicallyWeightedRegressionOperation
   ]) {
-    const construct = (status: {iterationLimitReached: string}) => new Operation({
-      id: ID,
-      rowCount: 9,
-      predictorCount: 1,
-      positions: 'positions', predictors: 'predictors', response: 'response', parameters: 'parameters',
-      bandwidthCandidates: 'candidates', bandwidthCandidateCount: 1,
-      output: {coefficients: 'coefficients', fitted: 'fitted', status: {codes: 'codes', iterationCount: 'iterations'}},
-      coefficientConfidenceInterval: {
-        responses: ['first', 'second'],
-        output: {bounds: 'bounds', validity: 'validity', validCount: 'validCount', status}
-      }
-    });
-    const foreign = runInNewContext('({iterationLimitReached: "hitLimit"})') as
-      {iterationLimitReached: string};
+    const construct = (status: {iterationLimitReached: string}) =>
+      new Operation({
+        id: ID,
+        rowCount: 9,
+        predictorCount: 1,
+        positions: 'positions',
+        predictors: 'predictors',
+        response: 'response',
+        parameters: 'parameters',
+        bandwidthCandidates: 'candidates',
+        bandwidthCandidateCount: 1,
+        output: {
+          coefficients: 'coefficients',
+          fitted: 'fitted',
+          status: {codes: 'codes', iterationCount: 'iterations'}
+        },
+        coefficientConfidenceInterval: {
+          responses: ['first', 'second'],
+          output: {bounds: 'bounds', validity: 'validity', validCount: 'validCount', status}
+        }
+      });
+    const foreign = runInNewContext('({iterationLimitReached: "hitLimit"})') as {
+      iterationLimitReached: string;
+    };
     expect(() => construct(foreign)).not.toThrow();
     expect(() => construct(createMutatingIntervalStatus('hitLimit'))).toThrow(STATUS_MUTATION);
   }
@@ -182,6 +294,7 @@ it('snapshots draw ports and emits fresh backfits with a bounded percentile kern
   const device = createNullWebGPUDevice();
   try {
     const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
     const {props, responses} = createProps(graph);
     const firstResponse = responses[0];
     const bounds = props.coefficientConfidenceInterval.output.bounds;
@@ -213,10 +326,14 @@ it('snapshots draw ports and emits fresh backfits with a bounded percentile kern
       );
       expect(refitNodes.find(node => node.id === `${prefix}-capture`)?.condition).toBeUndefined();
     }
-    for (const node of nodes.filter(node => !node.id.includes('-resample-') && sweepWork.test(node.id)))
+    for (const node of nodes.filter(
+      node => !node.id.includes('-resample-') && sweepWork.test(node.id)
+    ))
       expect(node.condition, node.id).toBeUndefined();
     const recorded = getGPUCommandNodeKernelSources(
-      nodes.filter(node => /(?:resample-\d+-capture|coefficient-confidence-interval)$/.test(node.id))
+      nodes.filter(node =>
+        /(?:resample-\d+-capture|coefficient-confidence-interval)$/.test(node.id)
+      )
     );
     expect(recorded).toHaveLength(4);
     for (const kernel of recorded)
@@ -261,13 +378,19 @@ it('packs the confidence level in (0, 1], including the full-range endpoint', ()
   expect(pack()[0]).toBe(Math.fround(0.95));
   expect(pack(1)[0]).toBe(1);
   for (const invalid of [0, Number.MIN_VALUE, -0.5, 1.01, NaN, Infinity])
-    expect(() => pack(invalid)).toThrow(/^multiscale-geographically-weighted-regression.*coefficientConfidenceInterval confidenceLevel.*\(0, 1\]/);
+    expect(() => pack(invalid)).toThrow(
+      /^multiscale-geographically-weighted-regression.*coefficientConfidenceInterval confidenceLevel.*\(0, 1\]/
+    );
 });
 
 it('exchanges preferred bandwidths and refits the coupled components before taking percentiles', () => {
   const scene = createMGWRReselectionScene();
   const draws = scene.responses.map(response => refitMGWRReselectionOnCPU(scene, response));
-  expect(draws.map(draw => draw.selectedBandwidths)).toEqual([[1, 4], [4, 1], [1, 4]]);
+  expect(draws.map(draw => draw.selectedBandwidths)).toEqual([
+    [1, 4],
+    [4, 1],
+    [1, 4]
+  ]);
   expect(draws.every(draw => draw.converged)).toBe(true);
   const firstSweep = refitMGWRReselectionOnCPU(scene, scene.responses[1], {maximumIterations: 1});
   expect(firstSweep.converged).toBe(false);
@@ -275,24 +398,45 @@ it('exchanges preferred bandwidths and refits the coupled components before taki
   const frozen = refitMGWRReselectionOnCPU(scene, scene.responses[1], {fixedBandwidths: [1, 4]});
   expect(Math.abs(frozen.coefficients[1] - draws[1].coefficients[1])).toBeGreaterThan(4);
 
-  const expected = getMGWRReselectionReferenceBounds(draws.map(draw => draw.coefficients), 0.5);
+  const expected = getMGWRReselectionReferenceBounds(
+    draws.map(draw => draw.coefficients),
+    0.5
+  );
   // True surfaces at the two locations: (8,3), (-2,8), (0,-1) and (-8,3), (-2,-8), (-8,-1).
-  for (const [row, closedForm] of [[0, [-1, 4, 1, 5.5]], [4, [-8, -5, -4.5, 1]]] as const)
+  for (const [row, closedForm] of [
+    [0, [-1, 4, 1, 5.5]],
+    [4, [-8, -5, -4.5, 1]]
+  ] as const)
     closedForm.forEach((value, index) => expect(expected[4 * row + index]).toBeCloseTo(value, 4));
 
   const fitInput = {...scene, response: scene.responses[0]};
   const options = {
-    kernel: 'bisquare', predictorCount: 1, bandwidthSelection: {criterion: 'AICc'},
-    bandwidthCandidateCount: 2, maximumIterations: 8, computeBandwidthConfidenceInterval: true
+    kernel: 'bisquare',
+    predictorCount: 1,
+    bandwidthSelection: {criterion: 'AICc'},
+    bandwidthCandidateCount: 2,
+    maximumIterations: 8,
+    computeBandwidthConfidenceInterval: true
   } as const;
   const ordinary = computeMultiscaleGeographicallyWeightedRegressionOnCPU(fitInput, options);
-  const {coefficientConfidenceInterval: interval, ...fit} = computeMultiscaleGeographicallyWeightedRegressionOnCPU({
-    ...fitInput,
-    coefficientConfidenceInterval: {responses: scene.responses, parameters: Float32Array.of(0.5)}
-  }, options);
+  const {coefficientConfidenceInterval: interval, ...fit} =
+    computeMultiscaleGeographicallyWeightedRegressionOnCPU(
+      {
+        ...fitInput,
+        coefficientConfidenceInterval: {
+          responses: scene.responses,
+          parameters: Float32Array.of(0.5)
+        }
+      },
+      options
+    );
   expect(fit).toEqual(ordinary);
-  expect(interval!.validCount).toEqual(Uint32Array.from({length: 18}, (_, index) => index < 16 ? 3 : 0));
-  expect(interval!.validity).toEqual(Uint32Array.from({length: 18}, (_, index) => Number(index < 16)));
+  expect(interval!.validCount).toEqual(
+    Uint32Array.from({length: 18}, (_, index) => (index < 16 ? 3 : 0))
+  );
+  expect(interval!.validity).toEqual(
+    Uint32Array.from({length: 18}, (_, index) => Number(index < 16))
+  );
   expect(interval!.status.iterationLimitReached[0]).toBe(0);
   expected.forEach((value, index) => {
     if (Number.isNaN(value)) expect(interval!.bounds[index]).toBeNaN();
@@ -307,26 +451,37 @@ it('reselects after the initial sweep and changes the upper intercept percentile
   expect(switched.converged).toBe(true);
   // In sweep one the slope variation dominates the intercept score. After removing it,
   // the two sites prefer separate intercepts, and the slope keeps its narrow bandwidth.
-  expect(switched.bandwidthHistory.slice(0, 2)).toEqual([[4, 1], [1, 1]]);
+  expect(switched.bandwidthHistory.slice(0, 2)).toEqual([
+    [4, 1],
+    [1, 1]
+  ]);
   expect(switched.selectedBandwidths).toEqual([1, 1]);
   const frozen = refitMGWRReselectionOnCPU(scene, response, {
     fixedBandwidths: switched.bandwidthHistory[0]
   });
   const responses = [scene.responses[0], scene.responses[1], response];
-  const otherDraws = responses.slice(0, 2).map(draw => refitMGWRReselectionOnCPU(scene, draw).coefficients);
+  const otherDraws = responses
+    .slice(0, 2)
+    .map(draw => refitMGWRReselectionOnCPU(scene, draw).coefficients);
   const expected = getMGWRReselectionReferenceBounds([...otherDraws, switched.coefficients], 0.5);
   const frozenBounds = getMGWRReselectionReferenceBounds([...otherDraws, frozen.coefficients], 0.5);
   expect(expected[1]).toBeCloseTo(5, 4);
   expect(expected[1] - frozenBounds[1]).toBeGreaterThan(0.6);
 
-  const result = computeMultiscaleGeographicallyWeightedRegressionOnCPU({
-    ...scene,
-    response: scene.responses[0],
-    coefficientConfidenceInterval: {responses, parameters: Float32Array.of(0.5)}
-  }, {
-    kernel: 'bisquare', predictorCount: 1, bandwidthSelection: {criterion: 'AICc'},
-    bandwidthCandidateCount: 2, maximumIterations: 8
-  });
+  const result = computeMultiscaleGeographicallyWeightedRegressionOnCPU(
+    {
+      ...scene,
+      response: scene.responses[0],
+      coefficientConfidenceInterval: {responses, parameters: Float32Array.of(0.5)}
+    },
+    {
+      kernel: 'bisquare',
+      predictorCount: 1,
+      bandwidthSelection: {criterion: 'AICc'},
+      bandwidthCandidateCount: 2,
+      maximumIterations: 8
+    }
+  );
   expect(result.coefficientConfidenceInterval?.bounds[1]).toBeCloseTo(expected[1], 5);
 });
 
@@ -334,15 +489,22 @@ it('keeps the CPU ensemble budget status independent of the converged original f
   const scene = createMGWRReselectionScene();
   const rowCount = scene.mask.length;
   const responses = [new Float32Array(rowCount).fill(1), scene.responses[0].slice()];
-  const fit = () => computeMultiscaleGeographicallyWeightedRegressionOnCPU({
-    ...scene,
-    response: new Float32Array(rowCount),
-    bandwidthCandidates: Float32Array.of(1, 1),
-    coefficientConfidenceInterval: {responses, parameters: Float32Array.of(1)}
-  }, {
-    kernel: 'bisquare', predictorCount: 1, bandwidthSelection: {criterion: 'AICc'},
-    bandwidthCandidateCount: 1, maximumIterations: 1
-  });
+  const fit = () =>
+    computeMultiscaleGeographicallyWeightedRegressionOnCPU(
+      {
+        ...scene,
+        response: new Float32Array(rowCount),
+        bandwidthCandidates: Float32Array.of(1, 1),
+        coefficientConfidenceInterval: {responses, parameters: Float32Array.of(1)}
+      },
+      {
+        kernel: 'bisquare',
+        predictorCount: 1,
+        bandwidthSelection: {criterion: 'AICc'},
+        bandwidthCandidateCount: 1,
+        maximumIterations: 1
+      }
+    );
   const first = fit();
   const limited = first.coefficientConfidenceInterval!;
   expect(first.codes[0]).toBe(0);
@@ -361,14 +523,24 @@ it('keeps the CPU ensemble budget status independent of the converged original f
 
 it('uses the original complete-case sample for every CPU draw', () => {
   const scene = createMGWRMissingResponseScene();
-  const fit = (second: Float32Array) => computeMultiscaleGeographicallyWeightedRegressionOnCPU({
-    ...scene,
-    bandwidthCandidates: Float32Array.of(1, 1),
-    coefficientConfidenceInterval: {responses: [scene.first, second], parameters: Float32Array.of(1)}
-  }, {
-    kernel: 'bisquare', predictorCount: 1, bandwidthSelection: {criterion: 'AICc'},
-    bandwidthCandidateCount: 1, maximumIterations: 8
-  });
+  const fit = (second: Float32Array) =>
+    computeMultiscaleGeographicallyWeightedRegressionOnCPU(
+      {
+        ...scene,
+        bandwidthCandidates: Float32Array.of(1, 1),
+        coefficientConfidenceInterval: {
+          responses: [scene.first, second],
+          parameters: Float32Array.of(1)
+        }
+      },
+      {
+        kernel: 'bisquare',
+        predictorCount: 1,
+        bandwidthSelection: {criterion: 'AICc'},
+        bandwidthCandidateCount: 1,
+        maximumIterations: 8
+      }
+    );
   const complete = fit(scene.second);
   expect(complete.codes[0]).toBe(1);
   expect(complete.codes[1]).toBe(0);

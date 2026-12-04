@@ -18,27 +18,36 @@ export const SPATIAL_DISTANCE_COMPARE_WGSL = /* wgsl */ `
 fn spatialSquaredLength(x: SpatialInteger, y: SpatialInteger) -> SpatialInteger {
   return spatialAdd(spatialMultiply(x, x), spatialMultiply(y, y));
 }
-fn exactPointWithinSegmentDistance(point: vec2f, start: vec2f, end: vec2f, radius: f32) -> bool {
+struct SpatialSquaredDistance { numerator: SpatialInteger, denominator: SpatialInteger }
+
+fn exactPointSegmentSquaredDistance(point: vec2f, start: vec2f, end: vec2f) -> SpatialSquaredDistance {
   let directionX = spatialSubtract(spatialInteger(end.x), spatialInteger(start.x));
   let directionY = spatialSubtract(spatialInteger(end.y), spatialInteger(start.y));
   let offsetX = spatialSubtract(spatialInteger(point.x), spatialInteger(start.x));
   let offsetY = spatialSubtract(spatialInteger(point.y), spatialInteger(start.y));
-  let lengthSquared = spatialSquaredLength(directionX, directionY);
   let projection = spatialAdd(spatialMultiply(offsetX, directionX), spatialMultiply(offsetY, directionY));
-  let radiusInteger = spatialInteger(radius);
-  let radiusSquared = spatialMultiply(radiusInteger, radiusInteger);
-  if (spatialSign(lengthSquared) == 0i || spatialSign(projection) <= 0i) {
-    return spatialCompareMagnitude(spatialSquaredLength(offsetX, offsetY), radiusSquared) <= 0i;
+  // Use integer one so cap distances and interior fractions have the same squared unit.
+  var unit: SpatialInteger;
+  unit.word0 = 1u;
+  if (spatialSign(projection) <= 0i) {
+    return SpatialSquaredDistance(spatialSquaredLength(offsetX, offsetY), unit);
   }
   let endOffsetX = spatialSubtract(spatialInteger(point.x), spatialInteger(end.x));
   let endOffsetY = spatialSubtract(spatialInteger(point.y), spatialInteger(end.y));
   let endProjection = spatialAdd(spatialMultiply(endOffsetX, directionX), spatialMultiply(endOffsetY, directionY));
   if (spatialSign(endProjection) >= 0i) {
-    return spatialCompareMagnitude(spatialSquaredLength(endOffsetX, endOffsetY), radiusSquared) <= 0i;
+    return SpatialSquaredDistance(spatialSquaredLength(endOffsetX, endOffsetY), unit);
   }
   let determinant = spatialCross(offsetX, offsetY, directionX, directionY);
-  return spatialCompareMagnitude(spatialMultiply(determinant, determinant),
-    spatialMultiply(radiusSquared, lengthSquared)) <= 0i;
+  return SpatialSquaredDistance(spatialMultiply(determinant, determinant),
+    spatialSquaredLength(directionX, directionY));
+}
+fn exactPointWithinSegmentDistance(point: vec2f, start: vec2f, end: vec2f, radius: f32) -> bool {
+  let squaredDistance = exactPointSegmentSquaredDistance(point, start, end);
+  let radiusInteger = spatialInteger(radius);
+  let radiusSquared = spatialMultiply(radiusInteger, radiusInteger);
+  return spatialCompareMagnitude(
+    squaredDistance.numerator, spatialMultiply(squaredDistance.denominator, radiusSquared)) <= 0i;
 }
 fn pointWithinSegmentDistance(point: vec2f, start: vec2f, end: vec2f, radius: f32) -> bool {
   let approximate = getPlanarPointSegmentDistance(point, start, end);

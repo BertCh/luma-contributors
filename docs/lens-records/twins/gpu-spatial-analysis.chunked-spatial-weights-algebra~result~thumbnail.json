@@ -1,0 +1,37 @@
+{
+  "schema": "luma.lens-twin/1",
+  "scenario": "gpu-spatial-analysis.chunked-spatial-weights-algebra",
+  "rung": "result",
+  "size": "thumbnail",
+  "scenarioId": "gpu-spatial-analysis.chunked-spatial-weights-algebra",
+  "viewId": "result-view",
+  "caption": "Result of gpu-spatial-analysis.chunked-spatial-weights-algebra: mask, chunk0Sou…",
+  "description": "Result of gpu-spatial-analysis.chunked-spatial-weights-algebra: mask, chunk0SourceOffsets, chunk0SourceNeighbors, chunk0SourceWeights, chunk1SourceOffsets, chunk1SourceNeighbors, chunk1SourceWeights, wholeSourceOffsets, wholeSourceNeighbors, wholeSo…",
+  "llms": "Result of gpu-spatial-analysis.chunked-spatial-weights-algebra: mask, chunk0SourceOffsets, chunk0SourceNeighbors, chunk0SourceWeights, chunk1SourceOffsets, chunk1SourceNeighbors, chunk1SourceWeights, wholeSourceOffsets, wholeSourceNeighbors, wholeSourceWeights → chunk1Weights\n\n- rows: 3\n- input mask: 5 rows\n- input chunk0SourceOffsets: 3 rows\n- input chunk0SourceNeighbors: 5 rows\n- input chunk0SourceWeights: 5 rows\n- input chunk1SourceOffsets: 4 rows\n- input chunk1SourceNeighbors: 5 rows\n- input chunk1SourceWeights: 5 rows\n- input wholeSourceOffsets: 6 rows\n- input wholeSourceNeighbors: 10 rows\n- input wholeSourceWeights: 10 rows\n- Coordinate model unknown: drawn as planar x, y.\n- timestamps disabled compute-pass coalescing, so passes differ from production\n- 1 observation tap inserted\n- lens twin: docs-sized data\n\nProvenance: values read back from the GPU run.\nAdapter: apple (unknown).",
+  "keyNumber": {
+    "label": "rows",
+    "value": "3"
+  },
+  "figure": {
+    "html": "<section class=\"lens-view lens-result-view\"><svg class=\"cv-figure\" width=\"160\" height=\"96\" viewBox=\"0 0 160 96\" preserveAspectRatio=\"xMidYMid meet\" data-extent=\"[[-1,-1],[1,1]]\" role=\"img\" aria-label=\"Result: chunk1Weights\"><defs><pattern id=\"lens-gpu-spatial-analysis-chunked-spatial-weights-algebra-result-hatched\" patternUnits=\"userSpaceOnUse\" width=\"3\" height=\"3\" patternTransform=\"rotate(45)\"><line x1=\"0\" y1=\"0\" x2=\"0\" y2=\"6\" stroke=\"#595959\" stroke-width=\"1\"></line></pattern></defs><defs><filter id=\"lens-gpu-spatial-analysis-chunked-spatial-weights-algebra-result-provisional\"><feGaussianBlur stdDeviation=\"1.2\"></feGaussianBlur></filter><filter id=\"lens-gpu-spatial-analysis-chunked-spatial-weights-algebra-result-unconverged\"><feGaussianBlur stdDeviation=\"2.4\"></feGaussianBlur></filter></defs><g><rect class=\"cv-mark cv-mark--output cv-cell\" data-role=\"output\" stroke-width=\"0.6\" fill=\"#0072b2\" stroke=\"#ffffff\" x=\"6\" y=\"6\" width=\"74\" height=\"14\" data-provenance=\"readback\"></rect><rect class=\"cv-mark cv-mark--output cv-cell\" data-role=\"output\" stroke-width=\"0.6\" fill=\"#0072b2\" stroke=\"#ffffff\" x=\"80\" y=\"6\" width=\"74\" height=\"14\" data-provenance=\"readback\"></rect></g><g><rect class=\"cv-mark cv-mark--output cv-cell\" data-role=\"output\" stroke-width=\"0.6\" fill=\"#0072b2\" stroke=\"#ffffff\" x=\"6\" y=\"20\" width=\"74\" height=\"14\" data-provenance=\"readback\"></rect><rect class=\"cv-mark cv-mark--output cv-cell\" data-role=\"output\" stroke-width=\"0.6\" fill=\"#0072b2\" stroke=\"#ffffff\" x=\"80\" y=\"20\" width=\"74\" height=\"14\" data-provenance=\"readback\"></rect></g><g><rect class=\"cv-mark cv-mark--output cv-cell\" data-role=\"output\" stroke-width=\"0.6\" fill=\"#0072b2\" stroke=\"#ffffff\" x=\"6\" y=\"34\" width=\"74\" height=\"14\" data-provenance=\"readback\"></rect><rect class=\"cv-mark cv-mark--output cv-cell\" data-role=\"output\" stroke-width=\"0.6\" fill=\"#0072b2\" stroke=\"#ffffff\" x=\"80\" y=\"34\" width=\"74\" height=\"14\" data-provenance=\"readback\"></rect></g></svg></section>",
+    "width": 160,
+    "height": 96
+  },
+  "provenance": {
+    "adapter": "apple (unknown)",
+    "date": "2026-12-04T05:15:42.621Z",
+    "runId": "run-e4fff3b6",
+    "observerEffects": [
+      "timestamps disabled compute-pass coalescing, so passes differ from production",
+      "1 observation tap inserted",
+      "lens twin: docs-sized data"
+    ]
+  },
+  "state": {
+    "runId": "run-e4fff3b6",
+    "rung": "result",
+    "bindings": {},
+    "clauses": [],
+    "params": {}
+  }
+}

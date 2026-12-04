@@ -55,9 +55,9 @@ function createScene(world: World) {
     }
   }
   firstPoints.push([0, 0, 5], [0, 0, 5], [0, 1.75, 7]);
-  const secondPoints = firstPoints.map(([x, y, z], row): Point => [
-    0.5 - y + (row === 8 ? 0.24 : row === 9 ? 1 : 0), x - 0.25, z + 0.5
-  ]);
+  const secondPoints = firstPoints.map(
+    ([x, y, z], row): Point => [0.5 - y + (row === 8 ? 0.24 : row === 9 ? 1 : 0), x - 0.25, z + 0.5]
+  );
   const first = projectFrame(firstPoints, FIRST_INTRINSICS);
   const second = projectFrame(secondPoints.reverse(), SECOND_INTRINSICS);
   const count = firstPoints.length;
@@ -71,18 +71,24 @@ function createScene(world: World) {
 function getCameraOutline(pose: ArrayLike<number>, world: World, size: number) {
   const scale = 0.48 * Math.min(world.width, world.height);
   const project = (x: number, y: number) => [
-    0.35 * world.width + scale * (pose[0] * (x - pose[3]) + pose[4] * (y - pose[7]) - pose[8] * pose[11]),
-    0.65 * world.height - scale * (pose[1] * (x - pose[3]) + pose[5] * (y - pose[7]) - pose[9] * pose[11])
+    0.35 * world.width +
+      scale * (pose[0] * (x - pose[3]) + pose[4] * (y - pose[7]) - pose[8] * pose[11]),
+    0.65 * world.height -
+      scale * (pose[1] * (x - pose[3]) + pose[5] * (y - pose[7]) - pose[9] * pose[11])
   ];
   const center = project(0, 0);
   const topLeft = project(-size, -size);
   const topRight = project(size, -size);
   const bottom = project(0, size);
   return Float32Array.of(
-    ...topLeft, ...topRight,
-    ...topRight, ...bottom,
-    ...bottom, ...topLeft,
-    ...center, ...project(size, 0)
+    ...topLeft,
+    ...topRight,
+    ...topRight,
+    ...bottom,
+    ...bottom,
+    ...topLeft,
+    ...center,
+    ...project(size, 0)
   );
 }
 
@@ -104,57 +110,74 @@ export default defineOperationRun({
         validity: builder.upload(`${side}-depth-mask`, 'uint32', inputs[side].validity).view
       }
     });
-    const parameterBuffer = builder.allocate('parameters', 'float32', DEPTH_ODOMETRY_PARAMETER_COUNT);
+    const parameterBuffer = builder.allocate(
+      'parameters',
+      'float32',
+      DEPTH_ODOMETRY_PARAMETER_COUNT
+    );
     const path = builder.allocate('path', 'float32', DEPTH_ODOMETRY_TRANSFORM_LENGTH);
     const pathValidity = builder.allocate('path-validity', 'uint32', 1);
     const inlierCount = builder.allocate('inlier-count', 'uint32', 1);
     const drift = builder.allocate('drift', 'float32', 2);
     const leftRows = Uint32Array.from({length: inputs.count}, (_, row) => row);
     const rightRows = Uint32Array.from(leftRows, row => inputs.count - 1 - row);
-    builder.graph.add(new GPUDepthOdometry({
-      first: frame('first'),
-      second: frame('second'),
-      matches: {
-        leftRows: builder.upload('left-rows', 'uint32', leftRows).view,
-        rightRows: builder.upload('right-rows', 'uint32', rightRows).view,
-        status: {count: builder.upload('match-count', 'uint32', Uint32Array.of(inputs.count)).view}
-      },
-      parameters: parameterBuffer.view,
-      knownPose: builder.upload('known-pose', 'float32', Float32Array.from(KNOWN_POSE)).view,
-      output: {
-        relativeTransform: builder.allocate(
-          'relative-transform', 'float32', DEPTH_ODOMETRY_TRANSFORM_LENGTH
-        ).view,
-        validity: scalar('relative-validity'),
-        inlierCount: inlierCount.view,
-        path: {transform: path.view, validity: pathValidity.view},
-        drift: {values: drift.view, validity: scalar('drift-validity')},
-        status: {
-          complete: scalar('complete'),
-          invalidCount: scalar('invalid-count'),
-          inputIncomplete: scalar('input-incomplete'),
-          approximation: scalar('approximation')
+    builder.graph.add(
+      new GPUDepthOdometry({
+        first: frame('first'),
+        second: frame('second'),
+        matches: {
+          leftRows: builder.upload('left-rows', 'uint32', leftRows).view,
+          rightRows: builder.upload('right-rows', 'uint32', rightRows).view,
+          status: {
+            count: builder.upload('match-count', 'uint32', Uint32Array.of(inputs.count)).view
+          }
+        },
+        parameters: parameterBuffer.view,
+        knownPose: builder.upload('known-pose', 'float32', Float32Array.from(KNOWN_POSE)).view,
+        output: {
+          relativeTransform: builder.allocate(
+            'relative-transform',
+            'float32',
+            DEPTH_ODOMETRY_TRANSFORM_LENGTH
+          ).view,
+          validity: scalar('relative-validity'),
+          inlierCount: inlierCount.view,
+          path: {transform: path.view, validity: pathValidity.view},
+          drift: {values: drift.view, validity: scalar('drift-validity')},
+          status: {
+            complete: scalar('complete'),
+            invalidCount: scalar('invalid-count'),
+            inputIncomplete: scalar('input-incomplete'),
+            approximation: scalar('approximation')
+          }
         }
-      }
-    }));
+      })
+    );
     return {
       outputs: {
         origin: builder.upload(
-          'origin-outline', 'float32x4', getCameraOutline(ORIGIN_POSE, inputs.world, 0.14)
+          'origin-outline',
+          'float32x4',
+          getCameraOutline(ORIGIN_POSE, inputs.world, 0.14)
         ),
         known: builder.upload(
-          'known-outline', 'float32x4', getCameraOutline(KNOWN_POSE, inputs.world, 0.32)
+          'known-outline',
+          'float32x4',
+          getCameraOutline(KNOWN_POSE, inputs.world, 0.32)
         ),
         path,
         pathValidity,
         inlierCount,
         drift
       },
-      update: values => parameterBuffer.write(getGPUDepthOdometryParameterValues({
-        first: FIRST_INTRINSICS,
-        second: {...SECOND_INTRINSICS, focalLengthX: values['second.focalLengthX']},
-        inlierRadius: values.inlierRadius
-      }))
+      update: values =>
+        parameterBuffer.write(
+          getGPUDepthOdometryParameterValues({
+            first: FIRST_INTRINSICS,
+            second: {...SECOND_INTRINSICS, focalLengthX: values['second.focalLengthX']},
+            inlierRadius: values.inlierRadius
+          })
+        )
     };
   },
   async afterRun({inputs, outputs, read, upload}) {
@@ -164,7 +187,9 @@ export default defineOperationRun({
     ]);
     if (new Uint32Array(validityBytes.buffer, validityBytes.byteOffset, 1)[0] === 0) return null;
     const pose = new Float32Array(
-      poseBytes.buffer, poseBytes.byteOffset, DEPTH_ODOMETRY_TRANSFORM_LENGTH
+      poseBytes.buffer,
+      poseBytes.byteOffset,
+      DEPTH_ODOMETRY_TRANSFORM_LENGTH
     );
     return upload('estimated-outline', 'float32x4', getCameraOutline(pose, inputs.world, 0.23));
   },
@@ -182,9 +207,10 @@ export default defineOperationRun({
       const drift = peek(outputs.drift)?.[0];
       return {
         glyphs: [{shape: 'crosshair', at: [pointer.x, pointer.y]}],
-        readout: drift !== undefined && Number.isFinite(drift)
-          ? `${inliers ?? '–'} inliers · drift ${drift.toFixed(2)} m`
-          : `inlierRadius ${inlierRadius.toFixed(2)} m${inliers === 0 ? ' · no fit' : ''}`
+        readout:
+          drift !== undefined && Number.isFinite(drift)
+            ? `${inliers ?? '–'} inliers · drift ${drift.toFixed(2)} m`
+            : `inlierRadius ${inlierRadius.toFixed(2)} m${inliers === 0 ? ' · no fit' : ''}`
       };
     }
   }),

@@ -70,47 +70,54 @@ function addCollisionWithWalkCounts(fixture: SpatialFixture, contributor: GPUSpl
       graph.add(node);
       continue;
     }
-    graph.add(createWGSLKernelNode(graph, {
-      id: walkId,
-      operation: walk.operation,
-      invocationCount: walk.invocationCount,
-      workgroupSize: walk.workgroupSize[0],
-      bindings: walk.bindings,
-      constants: walk.constants,
-      declarations: walk.declarations,
-      body
-    }));
-    graph.add(createWGSLKernelNode(graph, {
-      id: `${walkId}-read-counts`,
-      operation: walk.operation,
-      invocationCount: walk.invocationCount,
-      bindings: [
-        getWGSLKernelBinding('walkResults', walkResults, 'read_write'),
-        getWGSLKernelBinding('evaluations', evaluations.view, 'read_write')
-      ],
-      constants: {QUERY_COUNT: walk.constants['QUERY_COUNT']},
-      declarations: 'override QUERY_COUNT: u32;',
-      body: /* wgsl */ `
+    graph.add(
+      createWGSLKernelNode(graph, {
+        id: walkId,
+        operation: walk.operation,
+        invocationCount: walk.invocationCount,
+        workgroupSize: walk.workgroupSize[0],
+        bindings: walk.bindings,
+        constants: walk.constants,
+        declarations: walk.declarations,
+        body
+      })
+    );
+    graph.add(
+      createWGSLKernelNode(graph, {
+        id: `${walkId}-read-counts`,
+        operation: walk.operation,
+        invocationCount: walk.invocationCount,
+        bindings: [
+          getWGSLKernelBinding('walkResults', walkResults, 'read_write'),
+          getWGSLKernelBinding('evaluations', evaluations.view, 'read_write')
+        ],
+        constants: {QUERY_COUNT: walk.constants['QUERY_COUNT']},
+        declarations: 'override QUERY_COUNT: u32;',
+        body: /* wgsl */ `
         let hitOffset = walkResultsOffset + QUERY_COUNT + index * ${SPLAT_COLLISION_INDEX_RESULT_WORDS}u + 1u;
         let hitWord = walkResults[hitOffset];
         evaluations[evaluationsOffset + index] = hitWord >> ${countShift}u;
         walkResults[hitOffset] = hitWord & 0xffffu;
       `
-    }));
+      })
+    );
   }
   return () => readIntegers(evaluations.buffer);
 }
 
 function uploadShapes(fixture: SpatialFixture, shapes: readonly Ellipsoid[]) {
   const positions = fixture.view(
-    'float32x3', new Float32Array(shapes.flatMap(shape => shape.position)), POSITION_OFFSET
+    'float32x3',
+    new Float32Array(shapes.flatMap(shape => shape.position)),
+    POSITION_OFFSET
   );
   const rotationWords = new Float32Array(Math.max(4, shapes.length * 4));
   rotationWords.set(shapes.flatMap(shape => shape.rotation));
   const rotationData = fixture.view('float32', rotationWords, 16);
   return {
     positions,
-    radii: fixture.view('float32x3', new Float32Array(shapes.flatMap(shape => shape.radii)), 12).view,
+    radii: fixture.view('float32x3', new Float32Array(shapes.flatMap(shape => shape.radii)), 12)
+      .view,
     rotations: fixture.graph.createDataView(rotationData.view.buffer, {
       format: 'float32x4',
       length: shapes.length,
@@ -131,10 +138,14 @@ function addBothRoutes(
   const poses = uploadShapes(fixture, poseRows);
   const splats = uploadShapes(fixture, sceneRows);
   const mask = fixture.view(
-    'uint32', new Uint32Array(sceneRows.map(shape => shape.mask ?? 1)), MASK_OFFSET
+    'uint32',
+    new Uint32Array(sceneRows.map(shape => shape.mask ?? 1)),
+    MASK_OFFSET
   );
   const opacities = fixture.view(
-    'float32', new Float32Array(sceneRows.map(shape => shape.opacity ?? 1)), 4
+    'float32',
+    new Float32Array(sceneRows.map(shape => shape.opacity ?? 1)),
+    4
   );
   const {stableIds} = options;
   const sourceIds = stableIds
@@ -151,9 +162,8 @@ function addBothRoutes(
   );
   const queryCount = poseRows.length;
   const routes = (['exhaustive', 'indexed'] as const).map(search => {
-    const outputRows = (format: 'uint32' | 'float32', offset: number) => fixture.view(
-      format, new Uint32Array(queryCount + 1).fill(DESTINATION_GUARD), offset
-    );
+    const outputRows = (format: 'uint32' | 'float32', offset: number) =>
+      fixture.view(format, new Uint32Array(queryCount + 1).fill(DESTINATION_GUARD), offset);
     // Float and integer destinations use the same raw guard word.
     const collides = outputRows('uint32', 4);
     const counts = outputRows('uint32', 8);
@@ -161,15 +171,21 @@ function addBothRoutes(
     const nearestSourceIds = outputRows('uint32', 16);
     const nearestMargin = outputRows('float32', 20);
     const status = fixture.view('uint32', new Uint32Array(3).fill(DESTINATION_GUARD));
-    const statusWord = (byteOffset: number) => fixture.graph.createDataView(status.view.buffer, {
-      format: 'uint32', length: 1, byteOffset
-    });
+    const statusWord = (byteOffset: number) =>
+      fixture.graph.createDataView(status.view.buffer, {
+        format: 'uint32',
+        length: 1,
+        byteOffset
+      });
     const destination = <Format extends 'uint32' | 'float32'>(
       entry: typeof collides,
       format: Format
-    ) => fixture.graph.createDataView(entry.view.buffer, {
-      format, length: queryCount, byteOffset: entry.view.byteOffset
-    });
+    ) =>
+      fixture.graph.createDataView(entry.view.buffer, {
+        format,
+        length: queryCount,
+        byteOffset: entry.view.byteOffset
+      });
     const output: GPUSplatCollisionQueryOutput = {
       collides: destination(collides, 'uint32'),
       collisionCount: destination(counts, 'uint32'),
@@ -194,19 +210,22 @@ function addBothRoutes(
       output
     };
     const contributor = new GPUSplatCollisionQuery(props);
-    const readWalkEvaluations = search === 'indexed' && options.countWalkEvaluations
-      ? addCollisionWithWalkCounts(fixture, contributor)
-      : undefined;
+    const readWalkEvaluations =
+      search === 'indexed' && options.countWalkEvaluations
+        ? addCollisionWithWalkCounts(fixture, contributor)
+        : undefined;
     if (!readWalkEvaluations) fixture.graph.add(contributor);
     async function read() {
-      const [flags, collisionCounts, validities, ids, marginWords, diagnostics] = await Promise.all([
-        readIntegers(collides.buffer, 4),
-        readIntegers(counts.buffer, 8),
-        readIntegers(validity.buffer, 12),
-        readIntegers(nearestSourceIds.buffer, 16),
-        readIntegers(nearestMargin.buffer, 20),
-        readIntegers(status.buffer)
-      ]);
+      const [flags, collisionCounts, validities, ids, marginWords, diagnostics] = await Promise.all(
+        [
+          readIntegers(collides.buffer, 4),
+          readIntegers(counts.buffer, 8),
+          readIntegers(validity.buffer, 12),
+          readIntegers(nearestSourceIds.buffer, 16),
+          readIntegers(nearestMargin.buffer, 20),
+          readIntegers(status.buffer)
+        ]
+      );
       for (const column of [flags, collisionCounts, validities, ids, marginWords]) {
         expect(column).toHaveLength(queryCount + 1);
         expect(column.pop()).toBe(DESTINATION_GUARD);
@@ -237,7 +256,11 @@ async function compareBoth(
   expect(indexed.collisionCounts).toEqual(expected.rows.map(row => row.collisionCount));
   expect(indexed.validities).toEqual(expected.rows.map(row => row.validity));
   expect(indexed.ids).toEqual(expected.nearestSourceIds);
-  expect(indexed.diagnostics).toEqual([expected.invalidCount, expected.unresolvedCount, expected.overflow]);
+  expect(indexed.diagnostics).toEqual([
+    expected.invalidCount,
+    expected.unresolvedCount,
+    expected.overflow
+  ]);
   const margins = new Float32Array(new Uint32Array(indexed.marginWords).buffer);
   expected.rows.forEach((row, index) => {
     if (Number.isNaN(row.nearestMargin)) {
@@ -276,7 +299,12 @@ it('matches exhaustive flags, counts, margin words and stable IDs across refits'
       current[34] = {...splats[34], position: [replay.east, 0, 0]};
       await fixture.run();
       const expected = referenceIndexedCollision(
-        queries, current, replay.sigma, replay.cap, TOLERANCE, sourceIds
+        queries,
+        current,
+        replay.sigma,
+        replay.cap,
+        TOLERANCE,
+        sourceIds
       );
       const result = await compareBoth(batch, expected);
       if (replay.sigma === 1) {
@@ -305,7 +333,10 @@ it('prunes a separated cluster and refits a move from that cluster onto the pose
       countWalkEvaluations: true
     });
     await fixture.run();
-    const first = await compareBoth(batch, referenceIndexedCollision([pose], splats, 1, 2, TOLERANCE));
+    const first = await compareBoth(
+      batch,
+      referenceIndexedCollision([pose], splats, 1, 2, TOLERANCE)
+    );
     expect(first.ids).toEqual([0]);
     expect(first.collisionCounts).toEqual([1]);
     expect(await batch.readWalkEvaluations?.()).toEqual([1, 0, 0, 0, 0, 0, 0, 0]);
@@ -314,7 +345,10 @@ it('prunes a separated cluster and refits a move from that cluster onto the pose
     const movedSplats = [...splats];
     movedSplats[32] = pose;
     await fixture.run();
-    const moved = await compareBoth(batch, referenceIndexedCollision([pose], movedSplats, 1, 2, TOLERANCE));
+    const moved = await compareBoth(
+      batch,
+      referenceIndexedCollision([pose], movedSplats, 1, 2, TOLERANCE)
+    );
     // The old bound excludes this subtree. The new winning ID is a scene row because
     // this batch omits sourceIds.
     expect(moved.ids).toEqual([32]);
@@ -370,11 +404,16 @@ it('tests distant uncertified pairs and preserves empty, masked and extreme-rang
     const cases = [
       {id: 'empty-end-source-ids', queries: [pose], splats: [], sigmaLevel: 1},
       {id: 'masked', queries: [pose], splats: [{...farThin, mask: 0}], sigmaLevel: 1},
-      {id: 'distant-unresolved', queries: [pose], splats: [
-        pose,
-        ...Array.from({length: 32}, (_, row) => ellipsoid([100 + row, 0, 0], [1, 1, 1])),
-        farThin
-      ], sigmaLevel: 1},
+      {
+        id: 'distant-unresolved',
+        queries: [pose],
+        splats: [
+          pose,
+          ...Array.from({length: 32}, (_, row) => ellipsoid([100 + row, 0, 0], [1, 1, 1])),
+          farThin
+        ],
+        sigmaLevel: 1
+      },
       ...collisionPrecisionCases()
     ].map(testCase => ({
       ...testCase,
@@ -391,7 +430,11 @@ it('tests distant uncertified pairs and preserves empty, masked and extreme-rang
     await fixture.run();
     for (const testCase of cases) {
       const expected = referenceIndexedCollision(
-        testCase.queries, testCase.splats, testCase.sigmaLevel, 2, TOLERANCE
+        testCase.queries,
+        testCase.splats,
+        testCase.sigmaLevel,
+        2,
+        TOLERANCE
       );
       const result = await compareBoth(testCase.batch, expected);
       if (testCase.id === 'empty-end-source-ids') {

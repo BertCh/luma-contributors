@@ -206,8 +206,11 @@ export function buildMeshHelmholtzHodgeNodes<Parameters>(
     spmvStatistics: {maxNonZerosPerRow: 2 * MESH_DIFFERENTIAL_MAXIMUM_INCIDENT_TRIANGLES + 1}
   });
   nodes.push(...solver.getCommandNodes(graph));
-  const {residualSquared: solverResidualSquared, initialResidualSquared, breakdown} =
-    solver.getResult();
+  const {
+    residualSquared: solverResidualSquared,
+    initialResidualSquared,
+    breakdown
+  } = solver.getResult();
 
   nodes.push(
     kernel('solve-code', {
@@ -322,7 +325,11 @@ export function buildMeshHelmholtzHodgeNodes<Parameters>(
         getWGSLKernelBinding('code', output.status.code, 'read_write'),
         getWGSLKernelBinding('complete', output.status.complete, 'read_write'),
         getWGSLKernelBinding('converged', output.status.converged, 'read_write'),
-        getWGSLKernelBinding('iterationLimitReached', output.status.iterationLimitReached, 'read_write'),
+        getWGSLKernelBinding(
+          'iterationLimitReached',
+          output.status.iterationLimitReached,
+          'read_write'
+        ),
         getWGSLKernelBinding('residualSquared', output.residualSquared, 'read_write')
       ],
       declarations: MESH_HODGE_PUBLISH_DECLARATIONS_WGSL,

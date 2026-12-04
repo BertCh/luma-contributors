@@ -14,4 +14,3 @@ export const GPU_FACILITY_SCENARIO_MAXIMUM_DEMAND_COUNT = 256;
 export const GPU_FACILITY_SCENARIO_MAXIMUM_TERM_COUNT = 2 ** 20;
 /** Two operands at this limit yield the selector's maximum valid cost, 2^118. */
 export const GPU_FACILITY_SCENARIO_MAXIMUM_INPUT = 2 ** 59;
-

@@ -51,10 +51,15 @@ export function validateMGWRCoefficientResamples(
   hasCandidates: boolean
 ): void {
   validateRequirement(
-    id, Array.isArray(responses), 'coefficientConfidenceInterval.responses must be an array'
+    id,
+    Array.isArray(responses),
+    'coefficientConfidenceInterval.responses must be an array'
   );
   validateCapacity(
-    id, 'coefficientConfidenceInterval.responses.length', responses.length, 2,
+    id,
+    'coefficientConfidenceInterval.responses.length',
+    responses.length,
+    2,
     MGWR_MAXIMUM_RESAMPLE_COUNT
   );
   validateRequirement(
@@ -67,16 +72,18 @@ export function validateMGWRCoefficientResamples(
 /** @internal Snapshot either bound views or graph names without copying the input resources. */
 export function captureMGWRCoefficientConfidenceInterval<Response, Bounds, Count>(
   id: string,
-  interval: {
-    responses: readonly Response[];
-    parameters?: Response;
-    output: {
-      bounds: Bounds;
-      validity: Count;
-      validCount: Count;
-      status: {iterationLimitReached: Count};
-    };
-  } | undefined,
+  interval:
+    | {
+        responses: readonly Response[];
+        parameters?: Response;
+        output: {
+          bounds: Bounds;
+          validity: Count;
+          validCount: Count;
+          status: {iterationLimitReached: Count};
+        };
+      }
+    | undefined,
   hasCandidates: boolean,
   destinations: WritableStatusDestinations
 ) {
@@ -97,9 +104,16 @@ export function captureMGWRCoefficientConfidenceInterval<Response, Bounds, Count
   validateMGWRCoefficientResamples(id, responses, hasCandidates);
   const {parameters, output} = captureConstructionFields(interval, ['parameters', 'output']);
   validateRequirement(
-    id, Boolean(output), 'coefficientConfidenceInterval.output requires bounds, validity, validCount and status'
+    id,
+    Boolean(output),
+    'coefficientConfidenceInterval.output requires bounds, validity, validCount and status'
   );
-  const capturedOutput = captureConstructionFields(output, ['bounds', 'validity', 'validCount', 'status']);
+  const capturedOutput = captureConstructionFields(output, [
+    'bounds',
+    'validity',
+    'validCount',
+    'status'
+  ]);
   validateRequirement(
     id,
     Boolean(capturedOutput.status) && typeof capturedOutput.status === 'object',

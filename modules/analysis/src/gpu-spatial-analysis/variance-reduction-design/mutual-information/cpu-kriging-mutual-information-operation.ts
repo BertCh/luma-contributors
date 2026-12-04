@@ -58,16 +58,20 @@ function validateCPUDesignShape(
   validateCapacity(id, 'maximumIterations', maximumIterations, 0, candidateCount);
   const jointElements = (observationCount + targetCount + candidateCount) ** 2;
   const targetElements = targetCount ** 2;
-  const covarianceUpdates = jointElements * observationCount +
-    (targetCount + candidateCount) ** 2 * maximumIterations;
+  const covarianceUpdates =
+    jointElements * observationCount + (targetCount + candidateCount) ** 2 * maximumIterations;
   const factorWork = targetElements * (targetCount + candidateCount) * (maximumIterations + 1);
   validateMaximumCount(
-    id, 'joint covariance plus target factor elements', jointElements + targetElements,
+    id,
+    'joint covariance plus target factor elements',
+    jointElements + targetElements,
     MAXIMUM_CPU_MATRIX_ELEMENTS
   );
   validateMaximumCount(
-    id, 'covariance updates plus target factor and projection work',
-    covarianceUpdates + factorWork, MAXIMUM_CPU_UPDATE_ELEMENTS
+    id,
+    'covariance updates plus target factor and projection work',
+    covarianceUpdates + factorWork,
+    MAXIMUM_CPU_UPDATE_ELEMENTS
   );
 }
 
@@ -92,7 +96,11 @@ export function computeKrigingMutualInformationOnCPU(
     ['targetPositions', targetPositions],
     ['candidatePositions', candidatePositions]
   ] as const) {
-    validateRequirement(id, positions.length % 2 === 0, `${name} must contain packed coordinate pairs`);
+    validateRequirement(
+      id,
+      positions.length % 2 === 0,
+      `${name} must contain packed coordinate pairs`
+    );
   }
   const targetCount = targetPositions.length / 2;
   const observationCount = observationPositions.length / 2;
@@ -118,13 +126,16 @@ export function computeKrigingMutualInformationOnCPU(
   const encodedTotalVariance = Math.fround(encodedLatentVariance + noise);
   const normalizationError = Math.abs(Math.fround(encodedTotalVariance - 1));
   if (
-    !Number.isFinite(scale) || scale < MINIMUM_NORMAL_FLOAT32 ||
-    !Number.isInteger(modelCode) || modelCode < 0 ||
+    !Number.isFinite(scale) ||
+    scale < MINIMUM_NORMAL_FLOAT32 ||
+    !Number.isInteger(modelCode) ||
+    modelCode < 0 ||
     modelCode > MAXIMUM_PREDICTION_COVARIANCE_MODEL_CODE ||
     !((noiseFlag === 0 && noise === 0) || (noiseFlag === 1 && noise >= MINIMUM_NORMAL_FLOAT32)) ||
     !(nugget >= 0 && sill >= 0 && latentVariance > 0) ||
     !(normalizationError <= Math.fround(4e-7)) ||
-    !Number.isFinite(range) || range < MINIMUM_NORMAL_FLOAT32
+    !Number.isFinite(range) ||
+    range < MINIMUM_NORMAL_FLOAT32
   ) {
     return result;
   }
@@ -135,16 +146,22 @@ export function computeKrigingMutualInformationOnCPU(
   positions.set(targetPositions);
   positions.set(observationPositions, 2 * targetCount);
   positions.set(candidatePositions, 2 * candidateStart);
-  if (!positions.every(Number.isFinite)) { return result; }
+  if (!positions.every(Number.isFinite)) {
+    return result;
+  }
 
   function samePosition(first: number, second: number): boolean {
-    return positions[2 * first] === positions[2 * second] &&
-      positions[2 * first + 1] === positions[2 * second + 1];
+    return (
+      positions[2 * first] === positions[2 * second] &&
+      positions[2 * first + 1] === positions[2 * second + 1]
+    );
   }
 
   function hasCoincidence(site: number, start: number, end: number): boolean {
     for (let previous = start; previous < end; previous++) {
-      if (samePosition(site, previous)) { return true; }
+      if (samePosition(site, previous)) {
+        return true;
+      }
     }
     return false;
   }
@@ -156,7 +173,8 @@ export function computeKrigingMutualInformationOnCPU(
         positions[2 * row] - positions[2 * column],
         positions[2 * row + 1] - positions[2 * column + 1]
       );
-      const value = sill * getCPUVecchiaCorrelation(modelCode, distance / range) +
+      const value =
+        sill * getCPUVecchiaCorrelation(modelCode, distance / range) +
         (samePosition(row, column) ? nugget : 0);
       covariance[row * siteCount + column] = value;
       covariance[column * siteCount + row] = value;
@@ -174,12 +192,16 @@ export function computeKrigingMutualInformationOnCPU(
 
   function condition(site: number, pivot: number, removedObservationEnd: number): void {
     for (let row = 0; row < siteCount; row++) {
-      if (row === site || (row >= targetCount && row < removedObservationEnd)) { continue; }
+      if (row === site || (row >= targetCount && row < removedObservationEnd)) {
+        continue;
+      }
       const rowOffset = row * siteCount;
       const left = covariance[rowOffset + site];
       const rowKnown = noise === 0 && samePosition(row, site);
       for (let column = 0; column <= row; column++) {
-        if (column === site || (column >= targetCount && column < removedObservationEnd)) { continue; }
+        if (column === site || (column >= targetCount && column < removedObservationEnd)) {
+          continue;
+        }
         const exact = rowKnown || (noise === 0 && samePosition(column, site));
         const value = exact
           ? 0
@@ -190,15 +212,20 @@ export function computeKrigingMutualInformationOnCPU(
     }
   }
 
-  let unknownTargets = Array.from({length: targetCount}, (_, row) => row).filter(row =>
-    !hasCoincidence(row, 0, row) &&
-    !(noise === 0 && hasCoincidence(row, targetCount, candidateStart))
+  let unknownTargets = Array.from({length: targetCount}, (_, row) => row).filter(
+    row =>
+      !hasCoincidence(row, 0, row) &&
+      !(noise === 0 && hasCoincidence(row, targetCount, candidateStart))
   );
   if (unknownTargets.length > 0) {
     for (let site = targetCount; site < candidateStart; site++) {
-      if (noise === 0 && hasCoincidence(site, targetCount, site)) { continue; }
+      if (noise === 0 && hasCoincidence(site, targetCount, site)) {
+        continue;
+      }
       const pivot = getPivot(covariance[site * siteCount + site], noise);
-      if (Number.isNaN(pivot)) { return result; }
+      if (Number.isNaN(pivot)) {
+        return result;
+      }
       condition(site, pivot, site + 1);
     }
   }
@@ -216,11 +243,15 @@ export function computeKrigingMutualInformationOnCPU(
           value -= targetFactor[rowOffset + component] * targetFactor[column * count + component];
         }
         if (row === column) {
-          if (Number.isNaN(getPivot(value, 0))) { return false; }
+          if (Number.isNaN(getPivot(value, 0))) {
+            return false;
+          }
           targetFactor[rowOffset + column] = Math.sqrt(value);
         } else {
           const loading = value / targetFactor[column * count + column];
-          if (!Number.isFinite(loading)) { return false; }
+          if (!Number.isFinite(loading)) {
+            return false;
+          }
           targetFactor[rowOffset + column] = loading;
         }
       }
@@ -232,11 +263,15 @@ export function computeKrigingMutualInformationOnCPU(
     Number(noise === 0 && hasCoincidence(candidateStart + candidate, targetCount, candidateStart))
   );
   function gainForCandidate(candidate: number): number {
-    if (unknownTargets.length === 0 || unavailable[candidate]) { return 0; }
+    if (unknownTargets.length === 0 || unavailable[candidate]) {
+      return 0;
+    }
     const site = candidateStart + candidate;
     const covarianceOffset = site * siteCount;
     const candidateVariance = covariance[covarianceOffset + site];
-    if (Number.isNaN(getPivot(candidateVariance, noise))) { return NaN; }
+    if (Number.isNaN(getPivot(candidateVariance, noise))) {
+      return NaN;
+    }
     if (unknownTargets.some(targetRow => samePosition(site, targetRow))) {
       return noise === 0 ? Infinity : 0.5 * Math.log1p(Math.max(0, candidateVariance) / noise);
     }
@@ -260,20 +295,26 @@ export function computeKrigingMutualInformationOnCPU(
   }
 
   for (let iteration = 0; iteration <= maximumIterations; iteration++) {
-    if (!factorUnknownTargets()) { return result; }
+    if (!factorUnknownTargets()) {
+      return result;
+    }
     let bestCandidate = MISSING_ROW;
     let bestGain = 0;
     let valid = true;
     for (let candidate = 0; candidate < candidateCount; candidate++) {
       const gain = gainForCandidate(candidate);
-      if (iteration === 0) { result.mutualInformation[candidate] = gain; }
+      if (iteration === 0) {
+        result.mutualInformation[candidate] = gain;
+      }
       valid = valid && !Number.isNaN(gain);
       if (gain > bestGain) {
         bestGain = gain;
         bestCandidate = candidate;
       }
     }
-    if (!valid) { return result; }
+    if (!valid) {
+      return result;
+    }
     if (bestCandidate === MISSING_ROW || iteration === maximumIterations) {
       result.validity[0] = 1;
       result.status.converged[0] = Number(bestCandidate === MISSING_ROW);
@@ -288,7 +329,9 @@ export function computeKrigingMutualInformationOnCPU(
     unavailable[bestCandidate] = 1;
     if (noise === 0) {
       for (let candidate = 0; candidate < candidateCount; candidate++) {
-        if (samePosition(candidateStart + candidate, site)) { unavailable[candidate] = 1; }
+        if (samePosition(candidateStart + candidate, site)) {
+          unavailable[candidate] = 1;
+        }
       }
     }
     if (noise === 0) {

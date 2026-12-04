@@ -3,12 +3,12 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  createTransientView,
   GPUReduction,
   GPUScan,
   type GPUCommandGraph,
   type GPUCommandNode
 } from '@luma.gl/graph/gpu-core';
+import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
@@ -49,17 +49,22 @@ export function createBayesianChangeNodes<Parameters>(
 
   const evidence = EVIDENCE_FIELDS.map(name => ({
     name,
-    input: createTransientView(graph, `${id}-${name}-evidence`, 'uint32', rowCount),
-    prefix: createTransientView(graph, `${id}-${name}-prefix`, 'uint32', rowCount)
+    input: createContributorTransientView(graph, `${id}-${name}-evidence`, 'uint32', rowCount),
+    prefix: createContributorTransientView(graph, `${id}-${name}-prefix`, 'uint32', rowCount)
   }));
-  const segmentStarts = createTransientView(graph, `${id}-segment-starts`, 'uint32', rowCount);
-  const observationValidity = createTransientView(
+  const segmentStarts = createContributorTransientView(
+    graph,
+    `${id}-segment-starts`,
+    'uint32',
+    rowCount
+  );
+  const observationValidity = createContributorTransientView(
     graph,
     `${id}-observation-validity`,
     'uint32',
     rowCount
   );
-  const validCount = createTransientView(graph, `${id}-valid-count`, 'uint32', 1);
+  const validCount = createContributorTransientView(graph, `${id}-valid-count`, 'uint32', 1);
 
   const nodes = [
     createWGSLKernelNode(graph, {

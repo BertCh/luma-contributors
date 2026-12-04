@@ -3,7 +3,21 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
-import {TerrainPagedD8Accumulation} from '../../../src/gpu-terrain/paged-depression-fill/d8-accumulation/index';
+import {
+  TerrainPagedD8Accumulation,
+  type TerrainPagedD8AccumulationProps
+} from '../../../src/gpu-terrain/paged-depression-fill/d8-accumulation/index';
+import {
+  accumulateTerrainD8PageWithSeams,
+  accumulateTerrainD8PullPage,
+  buildTerrainD8Page,
+  getTerrainD8GlobalCell,
+  publishTerrainD8Page
+} from '../../../src/gpu-terrain/paged-depression-fill/d8-accumulation/terrain-d8-accumulation-page';
+import {TerrainD8PullSeams} from '../../../src/gpu-terrain/paged-depression-fill/d8-accumulation/terrain-d8-pull-seams';
+import {TerrainD8TransferGraph} from '../../../src/gpu-terrain/paged-depression-fill/d8-accumulation/terrain-d8-transfer-graph';
+import type {TerrainDepressionTile} from '../../../src/gpu-terrain/paged-depression-fill/terrain-depression-page';
+import {getDepressionTiles} from '../../../src/gpu-terrain/paged-depression-fill/terrain-depression-spill-graph';
 
 // Literal resident wire words and offsets keep this oracle independent of the pager.
 const NO_DATA = 0xffffffff;
@@ -79,10 +93,20 @@ export function traceTerrainD8Sources(grid: GPURasterMetadata, flowDirections: U
   return {cellCount, accumulationWords, validity, terminals};
 }
 
+function packD8Tile(grid: GPURasterMetadata, directions: Uint32Array, tile: TerrainDepressionTile) {
+  const flowDirections = new Uint32Array(tile.width * tile.height);
+  for (let row = 0; row < tile.height; row++) {
+    const start = (tile.row + row) * grid.width + tile.column;
+    flowDirections.set(directions.subarray(start, start + tile.width), row * tile.width);
+  }
+  return flowDirections;
+}
+
 export async function runTerrainD8FixturePaged(
   grid: GPURasterMetadata,
   flowDirections: Uint32Array,
-  tileSize: number
+  tileSize: number,
+  accumulationMode?: TerrainPagedD8AccumulationProps['accumulationMode']
 ) {
   const cellCount = new Uint32Array(flowDirections.length);
   const accumulationWords = new Uint32Array(flowDirections.length);
@@ -90,13 +114,9 @@ export async function runTerrainD8FixturePaged(
   const pager = new TerrainPagedD8Accumulation({
     grid,
     tileSize,
+    accumulationMode,
     readTile(tile) {
-      const page = new Uint32Array(tile.width * tile.height);
-      for (let row = 0; row < tile.height; row++) {
-        const start = (tile.row + row) * grid.width + tile.column;
-        page.set(flowDirections.subarray(start, start + tile.width), row * tile.width);
-      }
-      return {flowDirections: page};
+      return {flowDirections: packD8Tile(grid, flowDirections, tile)};
     },
     output: {
       writeTile(tile, page) {
@@ -112,4 +132,46 @@ export async function runTerrainD8FixturePaged(
     }
   });
   return {cellCount, accumulationWords, validity, status: await pager.run()};
+}
+
+/** Run both pager passes and seam replays with a synthetic, exact basin count at a leaf. */
+export async function runSeededD8Pages(fixture: {
+  grid: GPURasterMetadata;
+  flowDirections: Uint32Array;
+  runoff: Float32Array;
+  tileSize: number;
+}) {
+  const {grid, flowDirections, runoff, tileSize} = fixture;
+  const id = 'seeded-d8-pull';
+  function readPage(tile: TerrainDepressionTile) {
+    const page = buildTerrainD8Page(id, grid, tile, packD8Tile(grid, flowDirections, tile));
+    for (const cell of page.order) {
+      page.cellCount[cell] = runoff[getTerrainD8GlobalCell(grid, tile, cell)];
+    }
+    return page;
+  }
+
+  const graph = new TerrainD8TransferGraph(id, grid);
+  const pullSeams = new TerrainD8PullSeams(id, grid);
+  for (const {tile} of getDepressionTiles(grid, tileSize)) graph.addTile(tile, readPage(tile));
+  const incomingCounts = graph.solve(pullSeams.recordTransfer);
+  await pullSeams.resolve(tileSize, incomingCounts, readPage);
+  const cellCount = new Uint32Array(flowDirections.length);
+  const accumulationWords = new Uint32Array(flowDirections.length);
+  for (const {tile} of getDepressionTiles(grid, tileSize)) {
+    const page = readPage(tile);
+    accumulateTerrainD8PageWithSeams(id, grid, tile, page, incomingCounts);
+    const result = publishTerrainD8Page(
+      page.cellCount,
+      accumulateTerrainD8PullPage(grid, tile, page, pullSeams.getContribution)
+    );
+    const words = new Uint32Array(result.accumulation.buffer);
+    for (let row = 0; row < tile.height; row++) {
+      const start = row * tile.width;
+      const destination = (tile.row + row) * grid.width + tile.column;
+      cellCount.set(result.cellCount.subarray(start, start + tile.width), destination);
+      accumulationWords.set(words.subarray(start, start + tile.width), destination);
+    }
+  }
+  return {cellCount, accumulationWords};
 }

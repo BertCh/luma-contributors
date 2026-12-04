@@ -4,6 +4,7 @@
 
 import {validateCaptureRasterGeometry} from './capture-raster-validation';
 import {snapshotCapture, snapshotCaptureGeometry} from './capture-snapshot';
+import type {GPUComputationByteLedger, GPUComputationTransferRange} from './byte-ledger/index';
 import {
   GPU_COMPUTATION_METRICS_SCHEMA,
   GPU_COMPUTATION_CAPTURES_SCHEMA
@@ -50,7 +51,13 @@ export function createGPUComputationMetrics(props: {
   counters?: Readonly<Record<string, Readonly<Record<string, number>>>>;
   /** Node id to physical pass index, from `getGPUCommandGraphPassIndices`. */
   passIndices?: Readonly<Record<string, number>>;
+  /** Preflight declarations and, optionally, the explicit successful transfers of this run. */
+  byteAccounting?: {
+    ledger: GPUComputationByteLedger;
+    observedTransfers?: readonly GPUComputationTransferRange[];
+  };
 }): GPUComputationMetrics {
+  const {byteAccounting} = props;
   const milliseconds = props.timing.nodes.some(node => node.gpuStartTimeMilliseconds !== undefined);
   const getBegin = (node: GPUComputationTimingInput['nodes'][number]) =>
     milliseconds ? node.gpuStartTimeMilliseconds : node.gpuBeginNanoseconds;
@@ -112,6 +119,9 @@ export function createGPUComputationMetrics(props: {
     timebase: milliseconds ? 'ms' : 'ns',
     encoding: props.encoding,
     nodes,
+    ...(byteAccounting !== undefined && {
+      byteAccounting: byteAccounting.ledger.getAccounting(byteAccounting.observedTransfers)
+    }),
     ...(props.adapter !== undefined && {adapter: props.adapter}),
     ...(props.series !== undefined && {series: props.series})
   };

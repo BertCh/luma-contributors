@@ -464,6 +464,22 @@ export function getRasterBufferBandNodes<Parameters>(
   id: string,
   band: GPURasterBand,
   grid: GPURasterMetadata,
+  canonicalize: true | 'reuse-canonical',
+  transientBuffers?: Map<string, GraphBufferHandle>
+): RasterBufferBandSource<Parameters> & {band: GPURasterBufferBand<'float32'>};
+export function getRasterBufferBandNodes<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  band: GPURasterBand,
+  grid: GPURasterMetadata,
+  canonicalize: boolean | 'reuse-canonical',
+  transientBuffers?: Map<string, GraphBufferHandle>
+): RasterBufferBandSource<Parameters>;
+export function getRasterBufferBandNodes<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  band: GPURasterBand,
+  grid: GPURasterMetadata,
   canonicalize: boolean | 'reuse-canonical',
   transientBuffers?: Map<string, GraphBufferHandle>
 ): RasterBufferBandSource<Parameters> {

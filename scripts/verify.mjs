@@ -55,7 +55,13 @@ const GIBIBYTE = 1024 ** 3;
 const STEPS = VERIFICATION_STEPS;
 const HEAVY_STEPS = new Set(
   STEPS.filter(
-    step => !['lint', 'check-upstream-first', 'check-contributor-contract'].includes(step)
+    step =>
+      ![
+        'lint',
+        'check-upstream-first',
+        'check-format-parser-imports',
+        'check-contributor-contract'
+      ].includes(step)
   )
 );
 const summaries = [];

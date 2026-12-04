@@ -36,7 +36,10 @@ import {
   SPLAT_MEASUREMENT_GEOMETRY_WGSL,
   SPLAT_MEASUREMENT_READ_TRIANGLE_WGSL
 } from './splat-measurement-kernels';
-import {addSplatMeasurementPageNodes, type SplatMeasurementScenePlan} from './splat-measurement-pages';
+import {
+  addSplatMeasurementPageNodes,
+  type SplatMeasurementScenePlan
+} from './splat-measurement-pages';
 import {
   getSplatMeasurementParameterWGSL,
   MEASUREMENT_INVALID_WORD,

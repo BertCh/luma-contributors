@@ -100,14 +100,55 @@ export function getTracerInitializeBody(depth: GPURasterBufferBand<'float32'>): 
 
 export const TRACER_DEPTH_INPUT_WGSL = IS_NAN_VALUE_WGSL;
 
-export function getTracerFaceBody(open: boolean, continuity: boolean): string {
+/** Periodic cells on either side of a seam use the same face address and orientation. */
+export function getPeriodicTracerGridWGSL(width: number, height: number): string {
+  return /* wgsl */ `
+const WIDTH: u32 = ${width}u;
+const HEIGHT: u32 = ${height}u;
+const CELL_COUNT: u32 = ${width * height}u;
+const COLUMN_FACE_COUNT: u32 = ${(width + 1) * height}u;
+const NO_CELL: u32 = 0xffffffffu;
+
+fn getCellFaces(cell: u32) -> vec4u {
+  let row = cell / WIDTH;
+  let column = cell % WIDTH;
+  let columnFaceStart = row * (WIDTH + 1u);
+  return vec4u(
+    columnFaceStart + column,
+    columnFaceStart + (column + 1u) % WIDTH,
+    COLUMN_FACE_COUNT + row * WIDTH + column,
+    COLUMN_FACE_COUNT + (row + 1u) % HEIGHT * WIDTH + column
+  );
+}
+
+fn getFaceCells(face: u32) -> vec2u {
+  if (face < COLUMN_FACE_COUNT) {
+    let column = face % (WIDTH + 1u);
+    let rowStart = face / (WIDTH + 1u) * WIDTH;
+    return vec2u(rowStart + (column + WIDTH - 1u) % WIDTH, rowStart + column);
+  }
+  let rowFace = face - COLUMN_FACE_COUNT;
+  let row = rowFace / WIDTH;
+  let column = rowFace % WIDTH;
+  return vec2u((row + HEIGHT - 1u) % HEIGHT * WIDTH + column, row * WIDTH + column);
+}
+
+fn isDuplicateSeamFace(face: u32) -> bool {
+  if (face < COLUMN_FACE_COUNT) { return face % (WIDTH + 1u) == WIDTH; }
+  return (face - COLUMN_FACE_COUNT) / WIDTH == HEIGHT;
+}
+`;
+}
+
+export function getTracerFaceBody(open: boolean, continuity: boolean, periodic: boolean): string {
   return /* wgsl */ `
   let address = faceInfoOffset + ${TRACER_FACE_WORD_COUNT}u * index;
   faceInfo[address] = 0.0;
   faceInfo[address + 1u] = 0.0;
+  ${periodic ? 'if (isDuplicateSeamFace(index)) { return; }' : ''}
   let neighbors = getFaceCells(index);
-  let atBoundary = any(neighbors == vec2u(NO_CELL));
-  ${open ? '' : 'if (atBoundary) { return; }'}
+  let atBoundary = ${periodic ? 'false' : 'any(neighbors == vec2u(NO_CELL))'};
+  ${open || periodic ? '' : 'if (atBoundary) { return; }'}
   let first = getInitialDepth(neighbors.x);
   let second = getInitialDepth(neighbors.y);
   if ((neighbors.x != NO_CELL && first < 0.0) ||

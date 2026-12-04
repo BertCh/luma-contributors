@@ -15,9 +15,27 @@ export function makeQuantizedFocalFixture() {
   // The first block retains the 0..7 palette and maps 3.4 to 3 and 3.6 to 4.
   // The partial block contains two good values, a masked high value, and nonfinite cells.
   const source = Float32Array.of(
-    0, 1, 2, 3, 20, NaN, Infinity,
-    4, 5, 6, 7, 999, NaN, Infinity,
-    3.4, 3.6, 0, 7, 22, NaN, Infinity
+    0,
+    1,
+    2,
+    3,
+    20,
+    NaN,
+    Infinity,
+    4,
+    5,
+    6,
+    7,
+    999,
+    NaN,
+    Infinity,
+    3.4,
+    3.6,
+    0,
+    7,
+    22,
+    NaN,
+    Infinity
   );
   const mask = new Uint32Array(source.length).fill(1);
   mask[11] = 0;

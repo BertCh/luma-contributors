@@ -234,7 +234,9 @@ export class GPUStreetSimplification implements GPUCommandNodeProducer {
     // Eleven setup/publication commands, two three-command setups, and up to three per round
     // in each stage. Each stage omits its final gate update.
     this.estimatedCommandNodeCount =
-      edgeCount === 0 ? 1 : 17 + 6 * this.maximumIterations + 2 * STREET_SCAN_COMMAND_NODE_ALLOWANCE;
+      edgeCount === 0
+        ? 1
+        : 17 + 6 * this.maximumIterations + 2 * STREET_SCAN_COMMAND_NODE_ALLOWANCE;
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     this.routingSource = Object.freeze({
       edgeNodes: captured.edgeNodes,

@@ -62,8 +62,12 @@ async function withNestedSkip(
     const {dimensions, bricks, brickCells, rays} = scene;
     const brickBuffer = allocate(() => createInputBuffer(device, padded(bricks)));
     const cellBuffer = allocate(() => createInputBuffer(device, padded(brickCells)));
-    const startBuffer = allocate(() => createInputBuffer(device, padded(rays.flatMap(ray => ray[0]))));
-    const endBuffer = allocate(() => createInputBuffer(device, padded(rays.flatMap(ray => ray[1]))));
+    const startBuffer = allocate(() =>
+      createInputBuffer(device, padded(rays.flatMap(ray => ray[0])))
+    );
+    const endBuffer = allocate(() =>
+      createInputBuffer(device, padded(rays.flatMap(ray => ray[1])))
+    );
     const brickView = makeView('bricks', brickBuffer, 'uint32x2', bricks.length / 2);
     const cellView = makeView('atlas', cellBuffer, 'uint32', brickCells.length);
     const rayStarts = makeView('starts', startBuffer, 'sint32x3', rays.length);
@@ -110,11 +114,10 @@ function expectDenseReference(scene: Scene, frame: number[][], known: Uint32Arra
   for (const [index, ray] of scene.rays.entries()) {
     const oracle = traceNestedSkipDenseReference(scene.occupied, known, ray);
     const [cellIndex, iterationCount, complete, iterationLimitReached] = frame[index];
-    expect([cellIndex, complete, iterationLimitReached], `first-hit words for ray ${index}`).toEqual([
-      oracle[0],
-      oracle[2],
-      oracle[3]
-    ]);
+    expect(
+      [cellIndex, complete, iterationLimitReached],
+      `first-hit words for ray ${index}`
+    ).toEqual([oracle[0], oracle[2], oracle[3]]);
     expect(iterationCount, `terminal intervals for ray ${index}`).toBeLessThanOrEqual(oracle[1]);
   }
 }

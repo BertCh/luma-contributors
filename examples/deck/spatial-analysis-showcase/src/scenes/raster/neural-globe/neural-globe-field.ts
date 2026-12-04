@@ -5,6 +5,7 @@
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 
 export const NEURAL_GLOBE_FRAME_COUNT = 5;
+export const NEURAL_GLOBE_PLAYBACK_STEP = 0.05;
 export const NEURAL_GLOBE_TILE_SIZE = 24;
 export const NEURAL_GLOBE_HALO_SIZE = 3;
 export const NEURAL_GLOBE_BOUNDS = [-168, -72, 168, 72] as const;
@@ -25,10 +26,15 @@ export type NeuralGlobeOptions = {
   play: boolean;
 };
 
-export function normalizeNeuralGlobeFrameIndex(frameIndex: number): number {
+/** Use the same float32 position for scene selection and the codec's time parameters. */
+export function normalizeNeuralGlobePosition(frameIndex: number): number {
   return Number.isFinite(frameIndex)
-    ? Math.min(NEURAL_GLOBE_FRAME_COUNT - 1, Math.max(0, Math.round(frameIndex)))
+    ? Math.fround(Math.min(NEURAL_GLOBE_FRAME_COUNT - 1, Math.max(0, frameIndex)))
     : 0;
+}
+
+export function formatNeuralGlobePosition(frameIndex: number): string {
+  return Number.isInteger(frameIndex) ? String(frameIndex + 1) : (frameIndex + 1).toFixed(2);
 }
 
 type NeuralGlobeSampleFields = {
@@ -40,7 +46,7 @@ type NeuralGlobeSampleFields = {
 
 /** Analytic source sampled at the geographic cell centers, north to south. */
 export function createNeuralGlobeSource(frameIndex: number): Float32Array {
-  const {width, height, affine} = NEURAL_GLOBE_GRID;
+  const {width, affine} = NEURAL_GLOBE_GRID;
   const [columnSize, , west, , rowSize, north] = affine;
   const [, south, east] = NEURAL_GLOBE_BOUNDS;
   const phase = (Math.PI * frameIndex) / 12;

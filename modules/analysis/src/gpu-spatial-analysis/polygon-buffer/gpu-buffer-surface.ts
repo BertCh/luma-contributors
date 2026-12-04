@@ -599,10 +599,12 @@ fn readNormalized(row: u32) -> vec2f {
     high = max(high, current);
   }
   let extent = high - low;
-  ${collapseErodedConvexRings
-    ? `let distance = parameters[parametersOffset];
+  ${
+    collapseErodedConvexRings
+      ? `let distance = parameters[parametersOffset];
   let envelopeCollapses = min(extent.x, extent.y) < 2.0 * abs(distance);`
-    : 'if (min(extent.x, extent.y) >= 2.0 * abs(parameters[parametersOffset])) { return; }'}
+      : 'if (min(extent.x, extent.y) >= 2.0 * abs(parameters[parametersOffset])) { return; }'
+  }
   // The interior side is left of a counter-clockwise ring and right of a clockwise one. The
   // rings were wound by the exact GPUGeometryOrientation above (shells counter-clockwise, holes
   // clockwise), so the winding is the ring's role. A second, f32 shoelace sum read a sliver whose
@@ -612,10 +614,14 @@ fn readNormalized(row: u32) -> vec2f {
       index < polygonOffsets[polygonOffsetsOffset + POLYGON_COUNT]) {
     isShell = polygonOffsets[polygonOffsetsOffset + findPolygonOfRing(index)] == index;
   }
-  ${collapseErodedConvexRings ? `if (!envelopeCollapses) {
+  ${
+    collapseErodedConvexRings
+      ? `if (!envelopeCollapses) {
     let shrinks = (isShell && distance < 0.0) || (!isShell && distance > 0.0);
     if (!shrinks || !hasEmptyConvexInset(begin, end, origin, extent, distance, isShell)) { return; }
-  }` : ''}
+  }`
+      : ''
+  }
   let rowBegin = begin * ROWS_PER_VERTEX;
   let rowEnd = end * ROWS_PER_VERTEX;
   if (isShell) {

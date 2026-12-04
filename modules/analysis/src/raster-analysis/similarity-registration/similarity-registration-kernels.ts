@@ -176,7 +176,15 @@ if (finite(scale)) {
   let rotation = getOrientationRotation(polar[polarOffset + 1u], ${halfTurn});
   let position = cellPosition(index)${seedMultiplier ? ` - ${seedMultiplier}.0 * vec2<f32>(polar[polarOffset + 2u], polar[polarOffset + 3u])` : ''};
   let source = inverseSimilarity(position, scale, rotation);
-  value = zeroIfMissing(sampleMoving(source, 1.0));
+${
+  seedMultiplier === 1
+    ? `  // Final Gaussian pass: outside the raster is the lower contrast endpoint (0), rejected
+  // pixels the contrast midpoint (1), matching the packed reference.
+  let sampled = sampleMoving(source, 1.0);
+  let inside = all(source >= vec2<f32>(0.0)) && all(source <= GRID_SIZE - 1.0);
+  value = select(0.0, select(1.0, sampled + 1.0, finite(sampled)), inside);`
+    : '  value = zeroIfMissing(sampleMoving(source, 1.0));'
+}
 }
 warped[warpedOffset + index] = value;
 `;

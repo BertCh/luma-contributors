@@ -9,7 +9,12 @@ export type Robust = {method: 'huber' | 'tukey'; scale: number};
 
 export const ISOTROPIC_COVARIANCE: Covariance = [0.5, 0, 0, 0.5, 0, 0.5];
 export const AXIS_POINTS: readonly Point[] = [
-  [5, 0, 0], [-5, 0, 0], [0, 5, 0], [0, -5, 0], [0, 0, 5], [0, 0, -5]
+  [5, 0, 0],
+  [-5, 0, 0],
+  [0, 5, 0],
+  [0, -5, 0],
+  [0, 0, 5],
+  [0, 0, -5]
 ];
 
 export function makePose(angle = 0, translation: Point = [0, 0, 0]): number[] {
@@ -31,7 +36,11 @@ export function shiftPoints(points: readonly Point[], horizontal: readonly numbe
 }
 
 function expandCovariance([first, crossXY, crossXZ, second, crossYZ, third]: Covariance): Matrix {
-  return [[first, crossXY, crossXZ], [crossXY, second, crossYZ], [crossXZ, crossYZ, third]];
+  return [
+    [first, crossXY, crossXZ],
+    [crossXY, second, crossYZ],
+    [crossXZ, crossYZ, third]
+  ];
 }
 
 function dot(first: Point, second: Point): number {
@@ -77,10 +86,11 @@ export function evaluateSquaredMahalanobis(
   const thirdCofactor = cross(combined[0], combined[1]);
   const determinant = dot(combined[0], firstCofactor);
   return (
-    dot(difference, firstCofactor) * difference[0] +
-    dot(difference, secondCofactor) * difference[1] +
-    dot(difference, thirdCofactor) * difference[2]
-  ) / determinant;
+    (dot(difference, firstCofactor) * difference[0] +
+      dot(difference, secondCofactor) * difference[1] +
+      dot(difference, thirdCofactor) * difference[2]) /
+    determinant
+  );
 }
 
 export type RegistrationFixture = {
@@ -111,10 +121,15 @@ export function evaluateGeneralizedICP(
     let squaredDistance = fixture.maximumDistance ** 2;
     for (const [row, candidate] of fixture.target.entries()) {
       const grid = fixture.targetGrid;
-      if (grid && candidate.some((value, axis) =>
-        value < grid.origin[axis] ||
-        value >= grid.origin[axis] + grid.cellSize * grid.dimensions[axis]
-      )) continue;
+      if (
+        grid &&
+        candidate.some(
+          (value, axis) =>
+            value < grid.origin[axis] ||
+            value >= grid.origin[axis] + grid.cellSize * grid.dimensions[axis]
+        )
+      )
+        continue;
       const difference = subtract(candidate, moved);
       const distance = dot(difference, difference);
       if (distance <= squaredDistance && (nearest < 0 || distance < squaredDistance)) {
@@ -133,7 +148,8 @@ export function evaluateGeneralizedICP(
     let weight = 1;
     if (robust?.method === 'huber') {
       weight = distance > robust.scale ? robust.scale / distance : 1;
-      objective += distance <= robust.scale ? squared : robust.scale * (2 * distance - robust.scale);
+      objective +=
+        distance <= robust.scale ? squared : robust.scale * (2 * distance - robust.scale);
     } else if (robust?.method === 'tukey') {
       const remainder = Math.max(0, 1 - squared / robust.scale ** 2);
       weight = remainder ** 2;
@@ -162,9 +178,10 @@ export function makeCovarianceRotationFixture(): RegistrationFixture {
 export function makeTranslationFixture(anisotropic: boolean): RegistrationFixture {
   return {
     source: AXIS_POINTS,
-    target: shiftPoints(AXIS_POINTS, anisotropic
-      ? [0.1, 0.1, 0.1, 0.1, -0.8, -0.8]
-      : [0.125, 0.125, 0.125, 0.125, 1.125, 1.125]),
+    target: shiftPoints(
+      AXIS_POINTS,
+      anisotropic ? [0.1, 0.1, 0.1, 0.1, -0.8, -0.8] : [0.125, 0.125, 0.125, 0.125, 1.125, 1.125]
+    ),
     sourceCovariance: AXIS_POINTS.map((_, index) =>
       anisotropic && index >= 4 ? [6, 0, 0, 0.5, 0, 0.5] : ISOTROPIC_COVARIANCE
     ),

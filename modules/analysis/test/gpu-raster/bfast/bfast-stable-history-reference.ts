@@ -55,8 +55,9 @@ export function monitorStableHistoryByEnumeration(
   if (breaks === null) return result;
 
   const midpoint = ticks[0] + (ticks[ticks.length - 1] - ticks[0]) / 2n;
-  const usableHistory = Array.from({length: historySliceCount}, (_, slice) => slice)
-    .filter(slice => slice >= historyStart && isUsable(slice));
+  const usableHistory = Array.from({length: historySliceCount}, (_, slice) => slice).filter(
+    slice => slice >= historyStart && isUsable(slice)
+  );
   const trendOrigin = ticks[historyStart];
   const trendSpan = Number(ticks[usableHistory[usableHistory.length - 1]] - trendOrigin);
   const observations = ticks.flatMap((tick, slice) => {
@@ -139,7 +140,10 @@ export function getInterceptStableHistoryFixtures() {
     {
       values: [
         ...noise.map((value, slice) => value + (slice < 4 ? 0 : slice < 8 ? 20 : -12)),
-        -12, -12, -12, -12
+        -12,
+        -12,
+        -12,
+        -12
       ],
       mask: keepAll
     }
@@ -238,13 +242,33 @@ export function getWideTrendFixtures() {
 
 export function getSecondSpacedTrendFixtures() {
   const ticks = Array.from({length: 9}, (_, slice) => BigInt(slice));
-  const values = [...ticks.slice(0, 8).map((tick, slice) => 2 * Number(tick) + (slice % 2 ? -1 : 1)), 60];
-  return {ticks, unit: 'second' as const, cases: [{values, mask: values.map(() => 1)}], options: TREND_OPTIONS};
+  const values = [
+    ...ticks.slice(0, 8).map((tick, slice) => 2 * Number(tick) + (slice % 2 ? -1 : 1)),
+    60
+  ];
+  return {
+    ticks,
+    unit: 'second' as const,
+    cases: [{values, mask: values.map(() => 1)}],
+    options: TREND_OPTIONS
+  };
 }
 
 export function getRisingBoundaryFixtures() {
   const processScale = 4 / Math.sqrt(3);
-  const values = [21, 19, 21, 19, 1, -1, 1, -1, ...new Array<number>(11).fill(0), 1.55 * processScale, 2 * processScale];
+  const values = [
+    21,
+    19,
+    21,
+    19,
+    1,
+    -1,
+    1,
+    -1,
+    ...new Array<number>(11).fill(0),
+    1.55 * processScale,
+    2 * processScale
+  ];
   return {
     ticks: values.map((_, slice) => BigInt(slice)),
     unit: 'second' as const,

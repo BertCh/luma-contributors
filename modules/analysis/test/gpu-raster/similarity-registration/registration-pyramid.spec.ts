@@ -57,7 +57,7 @@ it('matches both Gaussian levels and the shared gradient on an odd masked grid',
   const graph = new GPUCommandGraph(device);
   const buffers: Buffer[] = [];
   const input = makePyramidFixture();
-  const other = {...input, values: Float32Array.from(input.values, (_, index) => index % 7 - 5)};
+  const other = {...input, values: Float32Array.from(input.values, (_, index) => (index % 7) - 5)};
   let compiled: ReturnType<typeof graph.compile> | undefined;
 
   function band(id: string, values: Float32Array) {
@@ -66,7 +66,10 @@ it('matches both Gaussian levels and the shared gradient on an odd masked grid',
     return {
       id,
       format: 'float32',
-      storage: {kind: 'buffer', values: importGraphBuffer(graph, id, buffer, 'float32', values.length)}
+      storage: {
+        kind: 'buffer',
+        values: importGraphBuffer(graph, id, buffer, 'float32', values.length)
+      }
     } as const;
   }
 
@@ -78,13 +81,15 @@ it('matches both Gaussian levels and the shared gradient on an odd masked grid',
 
   function observe(id: string, source: GraphDataView<'float32'>) {
     const result = output(id, source.length);
-    graph.add(createWGSLKernelNode(graph, {
-      id: `${id}-copy`,
-      operation: 'registration-pyramid-spec',
-      invocationCount: source.length,
-      bindings: [binding('source', source), binding('result', result.view, 'read_write')],
-      body: 'result[resultOffset + index] = source[sourceOffset + index];'
-    }));
+    graph.add(
+      createWGSLKernelNode(graph, {
+        id: `${id}-copy`,
+        operation: 'registration-pyramid-spec',
+        invocationCount: source.length,
+        bindings: [binding('source', source), binding('result', result.view, 'read_write')],
+        body: 'result[resultOffset + index] = source[sourceOffset + index];'
+      })
+    );
     return result;
   }
 
@@ -99,9 +104,15 @@ it('matches both Gaussian levels and the shared gradient on an odd masked grid',
     let expectedReference = input;
     let expectedMoving: PyramidImage = other;
     const reads: {buffer: Buffer; expected: Float32Array}[] = [];
-    for (const [levelIndex, [width, height]] of [[5, 4], [3, 2]].entries()) {
+    for (const [levelIndex, [width, height]] of [
+      [5, 4],
+      [3, 2]
+    ].entries()) {
       const {level, nodes} = createRegistrationPyramidLevel(
-        graph, `level-${levelIndex}`, 'registration-pyramid-spec', finer,
+        graph,
+        `level-${levelIndex}`,
+        'registration-pyramid-spec',
+        finer,
         {width, height, cellCount: width * height}
       );
       for (const node of nodes) graph.add(node);
@@ -115,20 +126,24 @@ it('matches both Gaussian levels and the shared gradient on an odd masked grid',
       );
       if (levelIndex === 0) {
         const gradient = output('gradient', 2 * width * height);
-        graph.add(createWGSLKernelNode(graph, {
-          id: 'compute-gradient',
-          operation: 'registration-pyramid-spec',
-          invocationCount: width * height,
-          bindings: [
-            binding('source', level.reference.storage.values),
-            binding('gradient', gradient.view, 'read_write')
-          ],
-          declarations: REGISTRATION_PYRAMID_FINITE_WGSL + REGISTRATION_PYRAMID_GRADIENT_WGSL + `
+        graph.add(
+          createWGSLKernelNode(graph, {
+            id: 'compute-gradient',
+            operation: 'registration-pyramid-spec',
+            invocationCount: width * height,
+            bindings: [
+              binding('source', level.reference.storage.values),
+              binding('gradient', gradient.view, 'read_write')
+            ],
+            declarations:
+              REGISTRATION_PYRAMID_FINITE_WGSL +
+              REGISTRATION_PYRAMID_GRADIENT_WGSL +
+              `
 fn readGradientCell(position: vec2<i32>) -> f32 {
   return source[sourceOffset + u32(position.y) * ${width}u + u32(position.x)];
 }
 `,
-          body: `
+            body: `
 let position = vec2<i32>(i32(index % ${width}u), i32(index / ${width}u));
 let stencil = getRegistrationGradientStencil(position, vec2<i32>(${width}, ${height}));
 var value = vec2<f32>(missingValue());
@@ -138,7 +153,8 @@ if (isFiniteValue(source[sourceOffset + index]) && isRegistrationGradientValid(s
 gradient[gradientOffset + 2u * index] = value.x;
 gradient[gradientOffset + 2u * index + 1u] = value.y;
 `
-        }));
+          })
+        );
         reads.push({buffer: gradient.buffer, expected: gradientOnCPU(expectedReference)});
       }
       finer = level;
@@ -159,7 +175,9 @@ gradient[gradientOffset + 2u * index + 1u] = value.y;
   }
 });
 
-it('scores both composed 128-column shift representatives and rejects their tie', {timeout: 60_000}, async () => {
+it('scores both composed 128-column shift representatives and rejects their tie', {
+  timeout: 60_000
+}, async () => {
   const availableDevice = await getWebGPUTestDevice();
   requireTestDevice(availableDevice);
   const device = availableDevice;
@@ -168,15 +186,24 @@ it('scores both composed 128-column shift representatives and rejects their tie'
   const width = 128;
   const height = 32;
   const count = width * height;
-  const moving = Float32Array.from({length: count}, (_, index) => ((index * 47 + (index % 13) * 7) % 101 - 50) / 64);
+  const moving = Float32Array.from(
+    {length: count},
+    (_, index) => (((index * 47 + (index % 13) * 7) % 101) - 50) / 64
+  );
   const wrapped = Float32Array.from(moving, (_, index) => {
-    const sourceColumn = (index % width + 80) % width;
+    const sourceColumn = ((index % width) + 80) % width;
     return moving[Math.floor(index / width) * width + sourceColumn];
   });
-  const negativeRepresentativeWins = wrapped.map((value, index) => index % width < 48 ? value : -value);
+  const negativeRepresentativeWins = wrapped.map((value, index) =>
+    index % width < 48 ? value : -value
+  );
   let compiled: ReturnType<typeof graph.compile> | undefined;
 
-  function input<Format extends 'float32' | 'float32x2'>(id: string, values: Float32Array, format: Format) {
+  function input<Format extends 'float32' | 'float32x2'>(
+    id: string,
+    values: Float32Array,
+    format: Format
+  ) {
     const buffer = createInputBuffer(device, values);
     buffers.push(buffer);
     const rows = format === 'float32x2' ? values.length / 2 : values.length;
@@ -186,7 +213,8 @@ it('scores both composed 128-column shift representatives and rejects their tie'
   try {
     const reference = input('reference', negativeRepresentativeWins, 'float32');
     const nodes: GPUCommandNode[] = [];
-    const resolved = resolvePeriodicSimilarityShift(graph, nodes, 'seeded-wrap', {
+    const resolved = resolvePeriodicSimilarityShift(graph, nodes, {
+      id: 'seeded-wrap',
       width,
       height,
       reference: reference.view,
@@ -202,16 +230,18 @@ it('scores both composed 128-column shift representatives and rejects their tie'
     for (const node of nodes) graph.add(node);
     const result = createOutputBuffer(device, 4);
     buffers.push(result);
-    graph.add(createWGSLKernelNode(graph, {
-      id: 'publish-wrap',
-      operation: 'registration-pyramid-spec',
-      invocationCount: 4,
-      bindings: [
-        binding('resolved', resolved),
-        binding('result', importGraphBuffer(graph, 'result', result, 'float32', 4), 'read_write')
-      ],
-      body: 'result[resultOffset + index] = resolved[resolvedOffset + index];'
-    }));
+    graph.add(
+      createWGSLKernelNode(graph, {
+        id: 'publish-wrap',
+        operation: 'registration-pyramid-spec',
+        invocationCount: 4,
+        bindings: [
+          binding('resolved', resolved),
+          binding('result', importGraphBuffer(graph, 'result', result, 'float32', 4), 'read_write')
+        ],
+        body: 'result[resultOffset + index] = resolved[resolvedOffset + index];'
+      })
+    );
     compiled = graph.compile();
     submitGraph(device, compiled, undefined);
     expect(await readFloat32(result, 4)).toEqual([-80, 0, 0.75, 48 * height]);
@@ -243,42 +273,66 @@ it('classifies converged, budget-limited, and singular normal systems on replay'
   const iterationLimitReached = createOutputBuffer(device, 1);
   let compiled: ReturnType<typeof graph.compile> | undefined;
   try {
-    const stateView = importGraphBuffer(graph, 'state', state, 'float32', SIMILARITY_REFINEMENT_STATE_COUNT);
-    const gate = createWGSLDispatchGate(graph, {id: 'dispatch', operation: 'registration-pyramid-spec', shapes: [[1]]});
-    graph.add(createWGSLKernelNode(graph, {
-      id: 'solve-last-round',
+    const stateView = importGraphBuffer(
+      graph,
+      'state',
+      state,
+      'float32',
+      SIMILARITY_REFINEMENT_STATE_COUNT
+    );
+    const gate = createWGSLDispatchGate(graph, {
+      id: 'dispatch',
       operation: 'registration-pyramid-spec',
-      invocationCount: 1,
-      bindings: [
-        binding('state', stateView, 'read_write'),
-        binding('totals', importGraphBuffer(graph, 'totals', totals, 'float32', identity.length)),
-        binding('parameters', importGraphBuffer(graph, 'parameters', parameters, 'float32', 3)),
-        gate.binding
-      ],
-      declarations: SIMILARITY_REFINE_WGSL,
-      constants: {PIXEL_SPACING: 1, CELL_COUNT: 1024, RASTER_RADIUS: 22, LAST_ROUND: 1},
-      body: getSimilarityRefineBody(gate.disarmWGSL)
-    }));
-    graph.add(createWGSLKernelNode(graph, {
-      id: 'publish-solver-test-state',
-      operation: 'registration-pyramid-spec',
-      invocationCount: 1,
-      bindings: [
-        binding('state', stateView),
-        binding('result', importGraphBuffer(graph, 'result', published, 'float32', 3), 'read_write')
-      ],
-      body: `
+      shapes: [[1]]
+    });
+    graph.add(
+      createWGSLKernelNode(graph, {
+        id: 'solve-last-round',
+        operation: 'registration-pyramid-spec',
+        invocationCount: 1,
+        bindings: [
+          binding('state', stateView, 'read_write'),
+          binding('totals', importGraphBuffer(graph, 'totals', totals, 'float32', identity.length)),
+          binding('parameters', importGraphBuffer(graph, 'parameters', parameters, 'float32', 3)),
+          gate.binding
+        ],
+        declarations: SIMILARITY_REFINE_WGSL,
+        constants: {PIXEL_SPACING: 1, CELL_COUNT: 1024, RASTER_RADIUS: 22, LAST_ROUND: 1},
+        body: getSimilarityRefineBody(gate.disarmWGSL)
+      })
+    );
+    graph.add(
+      createWGSLKernelNode(graph, {
+        id: 'publish-solver-test-state',
+        operation: 'registration-pyramid-spec',
+        invocationCount: 1,
+        bindings: [
+          binding('state', stateView),
+          binding(
+            'result',
+            importGraphBuffer(graph, 'result', published, 'float32', 3),
+            'read_write'
+          )
+        ],
+        body: `
 result[resultOffset] = state[stateOffset + 2u];
 result[resultOffset + 1u] = state[stateOffset + 6u];
 result[resultOffset + 2u] = state[stateOffset + 7u];
 `
-    }));
+      })
+    );
     graph.add(
       createSimilarityRefinementStatusNode(graph, 'publish-refinement-status', {
         fit: stateView,
         validity: importGraphBuffer(graph, 'validity', validity, 'uint32', 1),
         converged: importGraphBuffer(graph, 'converged', converged, 'uint32', 1),
-        iterationLimitReached: importGraphBuffer(graph, 'iteration-limit', iterationLimitReached, 'uint32', 1)
+        iterationLimitReached: importGraphBuffer(
+          graph,
+          'iteration-limit',
+          iterationLimitReached,
+          'uint32',
+          1
+        )
       })
     );
     compiled = graph.compile();
@@ -304,13 +358,23 @@ result[resultOffset + 2u] = state[stateOffset + 7u];
     expect(await readUint32(iterationLimitReached, 1)).toEqual([0]);
   } finally {
     compiled?.destroy();
-    for (const buffer of [state, totals, parameters, published, validity, converged, iterationLimitReached]) {
+    for (const buffer of [
+      state,
+      totals,
+      parameters,
+      published,
+      validity,
+      converged,
+      iterationLimitReached
+    ]) {
       buffer.destroy();
     }
   }
 });
 
-it('shrinks rotation and scale errors from a deliberately perturbed fine-level seed', {timeout: 60_000}, async () => {
+it('shrinks rotation and scale errors from a deliberately perturbed fine-level seed', {
+  timeout: 60_000
+}, async () => {
   const availableDevice = await getWebGPUTestDevice();
   requireTestDevice(availableDevice);
   const device = availableDevice;
@@ -336,24 +400,39 @@ it('shrinks rotation and scale errors from a deliberately perturbed fine-level s
       graph,
       nodes,
       'perturbed-fine-seed',
-      {width: side, height: side, cellCount: side * side, reference: band('reference', reference), moving: band('moving', moving)},
+      {
+        width: side,
+        height: side,
+        cellCount: side * side,
+        reference: band('reference', reference),
+        moving: band('moving', moving)
+      },
       1,
       input('seed', seed),
-      input('parameters', getGPURasterSimilarityRegistrationParameterValues({minimumOverlapFraction: 0.4}))
+      input(
+        'parameters',
+        getGPURasterSimilarityRegistrationParameterValues({minimumOverlapFraction: 0.4})
+      )
     );
     for (const node of nodes) graph.add(node);
     const result = createOutputBuffer(device, 4);
     buffers.push(result);
-    graph.add(createWGSLKernelNode(graph, {
-      id: 'publish-fine-fit',
-      operation: 'registration-pyramid-spec',
-      invocationCount: 4,
-      bindings: [
-        binding('fit', fit),
-        binding('result', importGraphBuffer(graph, 'fit-result', result, 'float32', 4), 'read_write')
-      ],
-      body: 'result[resultOffset + index] = fit[fitOffset + index];'
-    }));
+    graph.add(
+      createWGSLKernelNode(graph, {
+        id: 'publish-fine-fit',
+        operation: 'registration-pyramid-spec',
+        invocationCount: 4,
+        bindings: [
+          binding('fit', fit),
+          binding(
+            'result',
+            importGraphBuffer(graph, 'fit-result', result, 'float32', 4),
+            'read_write'
+          )
+        ],
+        body: 'result[resultOffset + index] = fit[fitOffset + index];'
+      })
+    );
     compiled = graph.compile();
     submitGraph(device, compiled, undefined);
     const refined = await readFloat32(result, 4);

@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateRingOutputDispatches} from '../../analysis-core/ring-assembly/ring-output-validation';
+import {getRingShellScratchPlan} from '../../analysis-core/ring-assembly/ring-assembly-planning';
 import {resolveCoverageSnapGridSize} from '../polygon-coverage-topology/coverage-snap-settings';
 import {
   createTransientView,
@@ -21,8 +22,7 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   validateGPUStorageBindingByteLength,
-  getGraphOutputViews,
-  getNextPowerOfTwo
+  getGraphOutputViews
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
@@ -417,8 +417,6 @@ export class GPUCoverageDissolve implements GPUCommandNodeProducer {
       )
     );
     // Endpoint planes dominate vertex sort, scans and the nested assembly's scalar planes.
-    // Shell classification additionally builds a power-of-two BVH and three-word records.
-    const shellCount = ringOutput.ringOffsets.length - 1;
     for (const [name, bytes] of [
       ['dissolve endpoint scratch', positions.length * 16],
       ['dissolve polygon labels scratch', (polygonOffsets.length - 1) * 4],
@@ -427,14 +425,7 @@ export class GPUCoverageDissolve implements GPUCommandNodeProducer {
       [
         'assembly frame partials scratch',
         Math.min(256, Math.max(1, Math.ceil(positions.length / 4096))) * 16
-      ],
-      ...(ringOutput.ringShells || ringOutput.polygons
-        ? [
-            ['assembly shell records scratch', shellCount * 12],
-            ['assembly shell bounds scratch', shellCount * 16],
-            ['assembly shell hierarchy scratch', (2 * getNextPowerOfTwo(shellCount) - 1) * 8]
-          ]
-        : [])
+      ]
     ] as [string, number][])
       validateGPUStorageBindingByteLength(
         graph.device,
@@ -443,6 +434,20 @@ export class GPUCoverageDissolve implements GPUCommandNodeProducer {
         Math.max(bytes, 4),
         'reduce vertex or ring capacity'
       );
+    if (ringOutput.ringShells || ringOutput.polygons) {
+      getRingShellScratchPlan(
+        graph.device,
+        id,
+        positions.length,
+        ringOutput.ringOffsets.length - 1,
+        ringOutput.positions.length,
+        {
+          records: 'assembly shell records scratch',
+          bounds: 'assembly shell bounds scratch',
+          hierarchy: 'assembly shell hierarchy scratch'
+        }
+      );
+    }
     const vertexCount = positions.length;
     const ringCount = ringOffsets.length - 1;
     const polygonCount = polygonOffsets.length - 1;

@@ -20,7 +20,11 @@ export function makePyramidFixture(): PyramidImage {
 }
 
 /** Float64 convolution reference with a reflecting border excluding the edge pixel. */
-export function decimateGaussianOnCPU(image: PyramidImage, width: number, height: number): PyramidImage {
+export function decimateGaussianOnCPU(
+  image: PyramidImage,
+  width: number,
+  height: number
+): PyramidImage {
   const radius = 3;
   const sigma = 2 / 3;
   const reflect = (coordinate: number, length: number) => {
@@ -51,13 +55,21 @@ export function decimateGaussianOnCPU(image: PyramidImage, width: number, height
     });
   const blurred = blurAxis(blurAxis(image.values, true), false);
   const values = Float32Array.from({length: width * height}, (_, index) => {
-    const column = ((index % width + 0.5) * image.width) / width - 0.5;
+    const column = (((index % width) + 0.5) * image.width) / width - 0.5;
     const row = ((Math.floor(index / width) + 0.5) * image.height) / height - 0.5;
     const lowerColumn = Math.floor(column);
     const lowerRow = Math.floor(row);
     let sum = 0;
-    for (let sampleRow = lowerRow; sampleRow <= Math.min(lowerRow + 1, image.height - 1); sampleRow++) {
-      for (let sampleColumn = lowerColumn; sampleColumn <= Math.min(lowerColumn + 1, image.width - 1); sampleColumn++) {
+    for (
+      let sampleRow = lowerRow;
+      sampleRow <= Math.min(lowerRow + 1, image.height - 1);
+      sampleRow++
+    ) {
+      for (
+        let sampleColumn = lowerColumn;
+        sampleColumn <= Math.min(lowerColumn + 1, image.width - 1);
+        sampleColumn++
+      ) {
         const weight = (1 - Math.abs(row - sampleRow)) * (1 - Math.abs(column - sampleColumn));
         if (weight > 0) sum += weight * blurred[sampleRow * image.width + sampleColumn];
       }
@@ -96,33 +108,42 @@ export function makePyramidRegistrationPair(): SimilarityImages {
   const cosine = Math.cos(angle);
   const sine = Math.sin(angle);
   const features = [
-    [-16, -7, 6, 2.7, 1], [-5, 10, 3.8, 7, 0.95], [10, -13, 4, 4, 1.6],
-    [15, 7, 7, 3.3, 1.2], [-19, 17, 3.2, 4.8, 0.75], [2, -3, 3, 2, 1.25],
-    [22, -1, 2.5, 4, 0.6], [4, 21, 6, 2.7, 0.8]
+    [-16, -7, 6, 2.7, 1],
+    [-5, 10, 3.8, 7, 0.95],
+    [10, -13, 4, 4, 1.6],
+    [15, 7, 7, 3.3, 1.2],
+    [-19, 17, 3.2, 4.8, 0.75],
+    [2, -3, 3, 2, 1.25],
+    [22, -1, 2.5, 4, 0.6],
+    [4, 21, 6, 2.7, 0.8]
   ];
   function scene(column: number, row: number): number {
     let value = 0;
     for (const [featureColumn, featureRow, columnSpread, rowSpread, amplitude] of features) {
       const deltaRow = row - featureRow;
       const deltaColumn = column - featureColumn + 0.2 * deltaRow;
-      value += amplitude * Math.exp(-((deltaColumn / columnSpread) ** 2) - (deltaRow / rowSpread) ** 2);
+      value +=
+        amplitude * Math.exp(-((deltaColumn / columnSpread) ** 2) - (deltaRow / rowSpread) ** 2);
     }
     return value;
   }
   const reference = Float32Array.from({length: side ** 2}, (_, index) =>
-    scene(index % side - center, Math.floor(index / side) - center)
+    scene((index % side) - center, Math.floor(index / side) - center)
   );
   const moving = Float32Array.from(reference, (_, index) => {
-    const column = index % side - center;
+    const column = (index % side) - center;
     const row = Math.floor(index / side) - center;
-    return 0.2 + 1.4 * scene(
-      scale * (cosine * column - sine * row) + columnShift,
-      scale * (sine * column + cosine * row) + rowShift
+    return (
+      0.2 +
+      1.4 *
+        scene(
+          scale * (cosine * column - sine * row) + columnShift,
+          scale * (sine * column + cosine * row) + rowShift
+        )
     );
   });
   return {reference, moving, movingValidity: new Uint32Array(side ** 2).fill(1)};
 }
-
 
 /** Float64 compositor for the successful synthetic tile, whose source has no missing values. */
 export function measurePyramidTileOnCPU(
@@ -150,16 +171,19 @@ export function measurePyramidTileOnCPU(
       const relativeRow = localRow - rowShift - center;
       const movingColumn = center + (cosine * relativeColumn + sine * relativeRow) / scale;
       const movingRow = center + (cosine * relativeRow - sine * relativeColumn) / scale;
-      if (movingColumn < 0 || movingColumn > width - 1 || movingRow < 0 || movingRow > width - 1) continue;
+      if (movingColumn < 0 || movingColumn > width - 1 || movingRow < 0 || movingRow > width - 1)
+        continue;
       const left = Math.floor(movingColumn);
       const top = Math.floor(movingRow);
       const right = Math.min(width - 1, left + 1);
       const bottom = Math.min(width - 1, top + 1);
       const columnFraction = movingColumn - left;
       const rowFraction = movingRow - top;
-      const upper = (1 - columnFraction) * images.moving[top * width + left] +
+      const upper =
+        (1 - columnFraction) * images.moving[top * width + left] +
         columnFraction * images.moving[top * width + right];
-      const lower = (1 - columnFraction) * images.moving[bottom * width + left] +
+      const lower =
+        (1 - columnFraction) * images.moving[bottom * width + left] +
         columnFraction * images.moving[bottom * width + right];
       const actual = (1 - rowFraction) * upper + rowFraction * lower;
       const expected = images.reference[row * width + column];

@@ -41,9 +41,16 @@ function createFixture() {
   const device = createNullWebGPUDevice();
   devices.push(device);
   const graph = new GPUCommandGraph(device);
-  const view = <Format extends 'float32' | 'uint32'>(name: string, format: Format, length: number) =>
-    createTransientView(graph, name, format, length);
-  const stateView = <Format extends 'float32' | 'uint32'>(id: string, format: Format, length: number) =>
+  const view = <Format extends 'float32' | 'uint32'>(
+    name: string,
+    format: Format,
+    length: number
+  ) => createTransientView(graph, name, format, length);
+  const stateView = <Format extends 'float32' | 'uint32'>(
+    id: string,
+    format: Format,
+    length: number
+  ) =>
     graph.createDataView(graph.importBuffer({id, byteLength: length * 4, usage: Buffer.STORAGE}), {
       format,
       length
@@ -91,10 +98,7 @@ describe('semantic voxel fusion CPU reference', () => {
     }
     const {mean, weightSum, validity} = oracle.read();
     expect(Array.from(weightSum)).toEqual([
-      0, 0, 0, 0, 0, 0,
-      0, 0, 0, 0, 0, 0,
-      1, 4, 3, 1, 1, 3,
-      5, 0, 0, 0, 0, 0
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 4, 3, 1, 1, 3, 5, 0, 0, 0, 0, 0
     ]);
     expect(Array.from(mean.subarray(24, 38))).toEqual([
       1, 0, 0.1875, 0.8125, 0, 1, 1, 0, 0.75, 0.25, 0, 1, 0, 1
@@ -127,7 +131,9 @@ describe('semantic voxel fusion CPU reference', () => {
   it('excludes a zero-weight pixel before assessing invalid depth', () => {
     const oracle = createSemanticVoxelOracle(CLIP_GRID);
     expect(oracle.submit(createCentralFrame(NaN, NaN, 0))).toEqual({
-      invalidCount: 0, inputIncomplete: 0, complete: 1
+      invalidCount: 0,
+      inputIncomplete: 0,
+      complete: 1
     });
     expect(Array.from(oracle.read().validity)).toEqual([0, 0, 0, 0]);
   });
@@ -159,68 +165,130 @@ describe('semantic voxel fusion CPU reference', () => {
 describe('GPUSemanticVoxelFusion construction', () => {
   it('refuses unsupported coordinate spaces, grid dimensions, view count and feature size', () => {
     const {props} = createFixture();
-    expect(() => new GPUSemanticVoxelFusion({
-      ...props, spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'none'}
-    })).toThrow(/^semantic-voxel-fusion does not support longitude-latitude/);
-    expect(() => new GPUSemanticVoxelFusion({
-      ...props, spatialContext: {coordinateSpace: 'planar', metric: 'none'}
-    })).toThrow(/^semantic-voxel-fusion does not support the none metric/);
-    expect(() => new GPUSemanticVoxelFusion({
-      ...props, grid: {...props.grid, dimensions: [1, 0, 1]}
-    })).toThrow(/^semantic-voxel-fusion grid\.dimensions\[1\].*8192/);
-    expect(() => new GPUSemanticVoxelFusion({
-      ...props, grid: {...props.grid, dimensions: [512, 512, 512]}
-    })).toThrow(/^semantic-voxel-fusion grid\.dimensions accumulation byte length.*33554432/);
-    expect(() => new GPUSemanticVoxelFusion({...props, imageGrid: {...props.imageGrid, width: 0}}))
-      .toThrow(/^semantic-voxel-fusion imageGrid\.width.*8192/);
-    expect(() => new GPUSemanticVoxelFusion({...props, imageGrid: {...props.imageGrid, height: 8193}}))
-      .toThrow(/^semantic-voxel-fusion imageGrid\.height.*8192/);
-    expect(() => new GPUSemanticVoxelFusion({...props, imageGrid: {width: 8192, height: 8192}}))
-      .toThrow(/^semantic-voxel-fusion imageGrid\.width \* imageGrid\.height.*4194304/);
-    expect(() => new GPUSemanticVoxelFusion({...props, featureCount: 1025}))
-      .toThrow(/^semantic-voxel-fusion featureCount.*1024/);
-    expect(() => new GPUSemanticVoxelFusion({
-      ...props, imageGrid: {width: 4096, height: 64}, featureCount: 1024
-    }))
-      .toThrow(/^semantic-voxel-fusion values byte length.*33554432/);
-    expect(() => new GPUSemanticVoxelFusion({
-      ...props, cameraKind: 'slice' as unknown as GPUSemanticVoxelFusionProps['cameraKind']
-    })).toThrow(/^semantic-voxel-fusion cameraKind must be 'perspective' or 'orthographic'/);
+    expect(
+      () =>
+        new GPUSemanticVoxelFusion({
+          ...props,
+          spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'none'}
+        })
+    ).toThrow(/^semantic-voxel-fusion does not support longitude-latitude/);
+    expect(
+      () =>
+        new GPUSemanticVoxelFusion({
+          ...props,
+          spatialContext: {coordinateSpace: 'planar', metric: 'none'}
+        })
+    ).toThrow(/^semantic-voxel-fusion does not support the none metric/);
+    expect(
+      () =>
+        new GPUSemanticVoxelFusion({
+          ...props,
+          grid: {...props.grid, dimensions: [1, 0, 1]}
+        })
+    ).toThrow(/^semantic-voxel-fusion grid\.dimensions\[1\].*8192/);
+    expect(
+      () =>
+        new GPUSemanticVoxelFusion({
+          ...props,
+          grid: {...props.grid, dimensions: [512, 512, 512]}
+        })
+    ).toThrow(/^semantic-voxel-fusion grid\.dimensions accumulation byte length.*33554432/);
+    expect(
+      () => new GPUSemanticVoxelFusion({...props, imageGrid: {...props.imageGrid, width: 0}})
+    ).toThrow(/^semantic-voxel-fusion imageGrid\.width.*8192/);
+    expect(
+      () => new GPUSemanticVoxelFusion({...props, imageGrid: {...props.imageGrid, height: 8193}})
+    ).toThrow(/^semantic-voxel-fusion imageGrid\.height.*8192/);
+    expect(
+      () => new GPUSemanticVoxelFusion({...props, imageGrid: {width: 8192, height: 8192}})
+    ).toThrow(/^semantic-voxel-fusion imageGrid\.width \* imageGrid\.height.*4194304/);
+    expect(() => new GPUSemanticVoxelFusion({...props, featureCount: 1025})).toThrow(
+      /^semantic-voxel-fusion featureCount.*1024/
+    );
+    expect(
+      () =>
+        new GPUSemanticVoxelFusion({
+          ...props,
+          imageGrid: {width: 4096, height: 64},
+          featureCount: 1024
+        })
+    ).toThrow(/^semantic-voxel-fusion values byte length.*33554432/);
+    expect(
+      () =>
+        new GPUSemanticVoxelFusion({
+          ...props,
+          cameraKind: 'slice' as unknown as GPUSemanticVoxelFusionProps['cameraKind']
+        })
+    ).toThrow(/^semantic-voxel-fusion cameraKind must be 'perspective' or 'orthographic'/);
   });
 
   it('validates packed formats, exact lengths and external geometry evidence', () => {
     const {props, view} = createFixture();
-    expect(() => new GPUSemanticVoxelFusion({
-      ...props, splatCameraParameters: view('short-camera', 'float32', 23)
-    })).toThrow(/^semantic-voxel-fusion splatCameraParameters must have 24 rows/);
-    const wrongFormat = view('wrong-depth-format', 'uint32', 2) as unknown as GraphDataView<'float32'>;
-    expect(() => new GPUSemanticVoxelFusion({
-      ...props, depth: {...props.depth, storage: {kind: 'buffer', values: wrongFormat}}
-    })).toThrow(/^semantic-voxel-fusion depth\.storage\.values must be packed, uint32-aligned float32 GPU data/);
-    expect(() => new GPUSemanticVoxelFusion({...props, depth: {...props.depth, scale: 2}}))
-      .toThrow(/^semantic-voxel-fusion depth\.scale must be omitted or 1/);
-    expect(() => new GPUSemanticVoxelFusion({...props, depth: {...props.depth, offset: 1}}))
-      .toThrow(/^semantic-voxel-fusion depth\.offset must be omitted or 0/);
-    expect(() => new GPUSemanticVoxelFusion({...props, depth: {...props.depth, noDataValue: -1}}))
-      .toThrow(/^semantic-voxel-fusion depth\.noDataValue must be encoded in depth\.validity/);
-    expect(() => new GPUSemanticVoxelFusion({...props, occupancy: undefined}))
-      .toThrow(/^semantic-voxel-fusion occupancyComplete requires occupancy/);
-    expect(() => new GPUSemanticVoxelFusion({...props, occupancy: view('long-occupancy', 'uint32', 2)}))
-      .toThrow(/^semantic-voxel-fusion occupancy must have 1 rows/);
-    expect(() => new GPUSemanticVoxelFusion({...props, values: view('short-values', 'float32', 3)}))
-      .toThrow(/^semantic-voxel-fusion values must have 4 rows/);
-    expect(() => new GPUSemanticVoxelFusion({...props, mask: view('short-mask', 'uint32', 1)}))
-      .toThrow(/^semantic-voxel-fusion mask must have 2 rows/);
-    expect(() => new GPUSemanticVoxelFusion({...props, parameters: view('long-reset', 'float32', 2)}))
-      .toThrow(/^semantic-voxel-fusion parameters must have 1 rows/);
-    const output = {...props.output, status: {...props.output.status, count: view('count', 'uint32', 1)}};
-    expect(() => new GPUSemanticVoxelFusion({...props, output}))
-      .toThrow(/^semantic-voxel-fusion output\.status\.count/);
-    expect(() => new GPUSemanticVoxelFusion({...props, values: props.output.mean}))
-      .toThrow(/^semantic-voxel-fusion outputs must not share buffers with inputs: output\.mean conflicts with values/);
-    expect(() => new GPUSemanticVoxelFusion({
-      ...props, output: {...props.output, status: {...props.output.status, complete: props.output.status.invalidCount}}
-    })).toThrow(/^semantic-voxel-fusion .*output\.status/);
+    expect(
+      () =>
+        new GPUSemanticVoxelFusion({
+          ...props,
+          splatCameraParameters: view('short-camera', 'float32', 23)
+        })
+    ).toThrow(/^semantic-voxel-fusion splatCameraParameters must have 24 rows/);
+    const wrongFormat = view(
+      'wrong-depth-format',
+      'uint32',
+      2
+    ) as unknown as GraphDataView<'float32'>;
+    expect(
+      () =>
+        new GPUSemanticVoxelFusion({
+          ...props,
+          depth: {...props.depth, storage: {kind: 'buffer', values: wrongFormat}}
+        })
+    ).toThrow(
+      /^semantic-voxel-fusion depth\.storage\.values must be packed, uint32-aligned float32 GPU data/
+    );
+    expect(() => new GPUSemanticVoxelFusion({...props, depth: {...props.depth, scale: 2}})).toThrow(
+      /^semantic-voxel-fusion depth\.scale must be omitted or 1/
+    );
+    expect(
+      () => new GPUSemanticVoxelFusion({...props, depth: {...props.depth, offset: 1}})
+    ).toThrow(/^semantic-voxel-fusion depth\.offset must be omitted or 0/);
+    expect(
+      () => new GPUSemanticVoxelFusion({...props, depth: {...props.depth, noDataValue: -1}})
+    ).toThrow(/^semantic-voxel-fusion depth\.noDataValue must be encoded in depth\.validity/);
+    expect(() => new GPUSemanticVoxelFusion({...props, occupancy: undefined})).toThrow(
+      /^semantic-voxel-fusion occupancyComplete requires occupancy/
+    );
+    expect(
+      () => new GPUSemanticVoxelFusion({...props, occupancy: view('long-occupancy', 'uint32', 2)})
+    ).toThrow(/^semantic-voxel-fusion occupancy must have 1 rows/);
+    expect(
+      () => new GPUSemanticVoxelFusion({...props, values: view('short-values', 'float32', 3)})
+    ).toThrow(/^semantic-voxel-fusion values must have 4 rows/);
+    expect(
+      () => new GPUSemanticVoxelFusion({...props, mask: view('short-mask', 'uint32', 1)})
+    ).toThrow(/^semantic-voxel-fusion mask must have 2 rows/);
+    expect(
+      () => new GPUSemanticVoxelFusion({...props, parameters: view('long-reset', 'float32', 2)})
+    ).toThrow(/^semantic-voxel-fusion parameters must have 1 rows/);
+    const output = {
+      ...props.output,
+      status: {...props.output.status, count: view('count', 'uint32', 1)}
+    };
+    expect(() => new GPUSemanticVoxelFusion({...props, output})).toThrow(
+      /^semantic-voxel-fusion output\.status\.count/
+    );
+    expect(() => new GPUSemanticVoxelFusion({...props, values: props.output.mean})).toThrow(
+      /^semantic-voxel-fusion outputs must not share buffers with inputs: output\.mean conflicts with values/
+    );
+    expect(
+      () =>
+        new GPUSemanticVoxelFusion({
+          ...props,
+          output: {
+            ...props.output,
+            status: {...props.output.status, complete: props.output.status.invalidCount}
+          }
+        })
+    ).toThrow(/^semantic-voxel-fusion .*output\.status/);
   });
 
   it('refuses graph-transient mean, weight and validity state individually', () => {
@@ -231,9 +299,13 @@ describe('GPUSemanticVoxelFusion construction', () => {
       validity: view('transient-validity', 'uint32', 2)
     };
     for (const name of ['mean', 'weightSum', 'validity'] as const) {
-      expect(() => new GPUSemanticVoxelFusion({
-        ...props, output: {...props.output, [name]: transient[name]}
-      })).toThrow(`${IDENTIFIER} output.${name} must use an imported nontransient buffer for replay`);
+      expect(
+        () =>
+          new GPUSemanticVoxelFusion({
+            ...props,
+            output: {...props.output, [name]: transient[name]}
+          })
+      ).toThrow(`${IDENTIFIER} output.${name} must use an imported nontransient buffer for replay`);
     }
   });
 
@@ -250,16 +322,18 @@ describe('GPUSemanticVoxelFusion construction', () => {
       ['output.status', {...props, output: {...props.output, status: undefined}}],
       ['output.mean', {...props, output: {...props.output, mean: undefined}}]
     ] as const) {
-      expect(() => new GPUSemanticVoxelFusion(invalid as unknown as GPUSemanticVoxelFusionProps))
-        .toThrow(`${IDENTIFIER} ${name} must`);
+      expect(
+        () => new GPUSemanticVoxelFusion(invalid as unknown as GPUSemanticVoxelFusionProps)
+      ).toThrow(`${IDENTIFIER} ${name} must`);
     }
   });
 
   it('packs the reset word and parses the captured maximal binding route within the node budget', () => {
     expect(Array.from(getGPUSemanticVoxelFusionParameterValues())).toEqual([0]);
     expect(Array.from(getGPUSemanticVoxelFusionParameterValues({reset: true}))).toEqual([1]);
-    expect(() => getGPUSemanticVoxelFusionParameterValues({reset: 2 as unknown as boolean}))
-      .toThrow(/^semantic-voxel-fusion reset must be a boolean/);
+    expect(() =>
+      getGPUSemanticVoxelFusionParameterValues({reset: 2 as unknown as boolean})
+    ).toThrow(/^semantic-voxel-fusion reset must be a boolean/);
 
     const {graph, props, dimensions} = createFixture();
     const contributor = new GPUSemanticVoxelFusion(props);
@@ -277,17 +351,25 @@ describe('GPUSemanticVoxelFusion construction', () => {
     expect(contributor.cellCount).toBe(2);
     expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
     expect(kernels.constantsById.get(accumulationID)).toMatchObject({
-      WIDTH: 2, FEATURE_COUNT: 2, FIRST_SUM_CELL: 4
+      WIDTH: 2,
+      FEATURE_COUNT: 2,
+      FIRST_SUM_CELL: 4
     });
-    expect(kernels.get(`${IDENTIFIER}-depth-unproject`)).toContain('unprojectDepth');
+    const unprojection = kernels.get(`${IDENTIFIER}-internal-depth-unproject`);
+    expect(unprojection).toContain('unprojectDepth');
+    expect(unprojection).toMatch(/let column = \(?index % 2u\)?;/);
+    expect(unprojection).toMatch(/let row = \(?index \/ 2u\)?;/);
     expect(getStorageBindingCount(accumulation)).toBe(8);
     expect(accumulation).toContain('getPointVoxelAxis');
     expect(accumulation).toContain('atomicMax(&scratch[metadata + 1u], pixel)');
     expect(integration).toContain('mean: array<u32>');
     expect(integration).toContain('mean[destination] = frameBits');
     const statusNode = nodes.find(node => node.id === `${IDENTIFIER}-publish-status`);
-    expect(statusNode?.resources?.some(resource => 'buffer' in resource && resource.buffer === originalComplete))
-      .toBe(true);
+    expect(
+      statusNode?.resources?.some(
+        resource => 'buffer' in resource && resource.buffer === originalComplete
+      )
+    ).toBe(true);
   });
 
   it('declares the unit-weight route with the optional frame and geometry bindings absent', () => {

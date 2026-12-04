@@ -27,6 +27,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createPublishNode,
   createWGSLKernelNode
@@ -58,6 +59,12 @@ import {
   type EncounterShape
 } from './encounter-kernels';
 import {getKeyBitCount} from '../trajectory-analysis/trajectory-common';
+import {
+  captureTrajectoryEncounterHits,
+  getEncounterHitPublishNodes,
+  validateTrajectoryEncounterHits,
+  type GPUTrajectoryEncounterHits
+} from './convoys/encounter-hit-output';
 
 /** Spatial contexts supported by this distance-measuring operation. */
 const SPATIAL_CONTEXT_SUPPORT = Object.freeze({
@@ -93,6 +100,8 @@ export type GPUTrajectoryEncounterPairs = GPUCompactOutput & {
 export type GPUTrajectoryEncounterOutput = {
   /** Bounded pair list. `pairs.overflow` is 1 only when the final pair capacity is too small. */
   pairs: GPUTrajectoryEncounterPairs;
+  /** Optional bounded per-bucket observations. Pass these views directly as convoy `edges`. */
+  hits?: GPUTrajectoryEncounterHits;
   /** One-row status words. */
   status: {
     /** Candidate-stage incompleteness from the hit scratch or grid index. */
@@ -210,7 +219,10 @@ export type GPUTrajectoryEncountersProps = {
  *
  * Bounds: `output.status.candidateOverflow` is 1 when the hit scratch or grid index overflowed, after
  * which pairs may be missing or have too-small counts. `output.pairs.overflow` is independently 1
- * only when the final pair capacity is too small. The lattice must hold at most 2^27 cells.
+ * only when the final pair capacity is too small. Optional `output.hits` publishes the bounded
+ * sorted prefix of `(left track row, right track row, bucket)` from before pair reduction. Its
+ * count, output overflow and completeness are independent of the final pair capacity. The
+ * lattice must hold at most 2^27 cells.
  */
 export class GPUTrajectoryEncounters implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
@@ -233,8 +245,25 @@ export class GPUTrajectoryEncounters implements GPUCommandNodeProducer {
   private readonly geodesic?: {radius: number; maximumDistance: number; wrapColumns: boolean};
 
   constructor(input: GPUTrajectoryEncountersProps) {
-    this.id = input.id ?? 'trajectory-encounters';
-    const props = input;
+    const captured = captureConstructionFields(input, [
+      'id',
+      'spatialContext',
+      'samples',
+      'trackCount',
+      'bucketCount',
+      'mask',
+      'distance',
+      'cellSize',
+      'bounds',
+      'hitCapacity',
+      'output',
+      'bucketTimes'
+    ]);
+    this.id = captured.id ?? 'trajectory-encounters';
+    const output = captureConstructionFields(captured.output, ['pairs', 'hits', 'status']);
+    const hits =
+      output.hits === undefined ? undefined : captureTrajectoryEncounterHits(this.id, output.hits);
+    const props = Object.freeze({...captured, output: Object.freeze({...output, hits})});
     this.props = props;
     const {id} = this;
     this.spatialContext = resolveGPUSpatialContext(
@@ -345,6 +374,7 @@ export class GPUTrajectoryEncounters implements GPUCommandNodeProducer {
         throw new Error(`${id} bucketTimes length must equal bucketCount`);
       }
     }
+    if (hits) validateTrajectoryEncounterHits(id, hits);
     validateTrajectoryOutputRanges(this.id, this.props.output);
     validateTrajectoryWritableDispatches(id, [
       {ids: pairs.ids, partners: pairs.partners},
@@ -369,7 +399,10 @@ export class GPUTrajectoryEncounters implements GPUCommandNodeProducer {
         pairs.firstBuckets,
         pairs.minimumDistances,
         pairs.bucketCounts,
-        pairs.firstTimes
+        pairs.firstTimes,
+        ...(hits
+          ? [hits.leftRows, hits.rightRows, hits.buckets, ...Object.values(hits.status)]
+          : [])
       ],
       [props.samples, props.mask, props.distance, props.bucketTimes]
     );
@@ -381,7 +414,7 @@ export class GPUTrajectoryEncounters implements GPUCommandNodeProducer {
   ): readonly GPUCommandNode<Parameters>[] {
     validateTrajectoryBindings(graph, this.id, this.props);
     const {id, props, columns, rows} = this;
-    const {pairs, status} = props.output;
+    const {pairs, hits, status} = props.output;
     validateGraphViewsBelongToGraph(id, graph, [
       props.samples,
       props.mask,
@@ -604,6 +637,17 @@ export class GPUTrajectoryEncounters implements GPUCommandNodeProducer {
         sortedDistances,
         composite: sortedKeys ? {sortedKeys, sortedTracks, bits: keyBits} : undefined
       }),
+      ...(hits
+        ? getEncounterHitPublishNodes(graph, {
+            id,
+            state,
+            gridOverflow,
+            sortedTracks,
+            sortedPartners,
+            sortedBuckets,
+            output: hits
+          })
+        : []),
       createEncounterRunFlagsNode<Parameters>(graph, {
         id: `${id}-run-flags`,
         shape,

@@ -486,7 +486,7 @@ Parameter-buffer settings packed by `getGPUTrajectorySplitParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `maximumGap` | `number` | Mode `'gap'`: the shared gap rule; a step strictly longer than this splits. 0 means no limit. |
+| `maximumGap` | `number` | Mode `'gap'`: a step strictly longer than this float32 threshold splits. 0 means no limit. |
 
 {/* /parameters */}
 

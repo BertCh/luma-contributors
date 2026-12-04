@@ -1,0 +1,119 @@
+{
+  "schema": "luma.lens-twin/1",
+  "scenario": "gpu-spatial-analysis.trajectory-recursions",
+  "rung": "formula",
+  "datum": 2,
+  "size": "full",
+  "scenarioId": "gpu-spatial-analysis.trajectory-recursions",
+  "viewId": "formula-card",
+  "caption": "Formula For a valid fix i and positive radius r, intersect its track window W_i with the closed disc around p(t_i). The connected intervals, including tangent contacts, are visits. Sum their lengths for residence and subtract the visit containing th…",
+  "description": "Formula For a valid fix i and positive radius r, intersect its track window W_i with the closed disc around p(t_i). The connected intervals, including tangent contacts, are visits. Sum their lengths for residence and subtract the visit containing th…",
+  "llms": "Formula For a valid fix i and positive radius r, intersect its track window W_i with the closed disc around p(t_i). The connected intervals, including tangent contacts, are visits. Sum their lengths for residence and subtract the visit containing the fix from the visit count. Forward first passage is the time from the fix to the end of that visit. If no exit is observed by the end of the window, mark the passage as censored.\n\n- residence: 4\n- timestamps disabled compute-pass coalescing, so passes differ from production\n- 1 observation tap inserted\n- lens twin: docs-sized data\n\nProvenance: values read back from the GPU run.\nAdapter: apple (unknown).",
+  "keyNumber": {
+    "label": "residence",
+    "value": "4"
+  },
+  "figure": {
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>s3.trajectory-recursions</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{inside}{I_i}=\\{t\\in W_i:\\lVert\\term{position}{p(t)}-p(t_i)\\rVert\\le\\term{radius}{r}\\}=\\bigcup_{j=1}^{J_i}[a_j,b_j],\\quad \\term{residence}{R_i}=\\sum_j(b_j-a_j),\\quad \\term{revisits}{N_i}=J_i-1,\\quad \\term{passage}{P_i}=b_{j:\\,t_i\\in[a_j,b_j]}-t_i</pre><p class=\"lens-ascii\">For a valid fix i and positive radius r, intersect its track window W_i with the closed disc around p(t_i). The connected intervals, including tangent contacts, are visits. Sum their lengths for residence and subtract the visit containing the fix from the visit count. Forward first passage is the time from the fix to the end of that visit. If no exit is observed by the end of the window, mark the passage as censored.</p></div><div class=\"lens-worked-example\"><h4>Entity 2</h4><div><pre class=\"lens-tex\">\\term{inside}{I_i}=\\{t\\in W_i:\\lVert\\term{position}{p(t)}-p(t_i)\\rVert\\le\\term{radius}{r}\\}=\\bigcup_{j=1}^{J_i}[a_j,b_j],\\quad \\term{residence}{4}=\\sum_j(b_j-a_j),\\quad \\term{revisits}{1}=J_i-1,\\quad \\term{passage}{2}=b_{j:\\,t_i\\in[a_j,b_j]}-t_i</pre><p class=\"lens-ascii\">For a valid fix i and positive radius r, intersect its track window W_i with the closed disc around p(t_i). The connected intervals, including tangent contacts, are visits. Sum their lengths for residence and subtract the visit containing the fix from the visit count. Forward first passage is the time from the fix to the end of that visit. If no exit is observed by the end of the window, mark the passage as censored.</p></div></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.trajectory-recursions-compiled:trajectory-recursions-visits\" data-value=\"gpu-spatial-analysis.trajectory-recursions-compiled:trajectory-recursions-visits\" data-symbol-id=\"inside\">inside · intermediate · interval</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.trajectory-recursions-compiled:trajectory-recursions-visits\" data-value=\"gpu-spatial-analysis.trajectory-recursions-compiled:trajectory-recursions-visits\" data-symbol-id=\"position\">position · input · positions</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.trajectory-recursions-compiled:trajectory-recursions-visits\" data-value=\"gpu-spatial-analysis.trajectory-recursions-compiled:trajectory-recursions-visits\" data-symbol-id=\"radius\">radius · input · radii</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.trajectory-recursions-compiled:trajectory-recursions-visits\" data-value=\"gpu-spatial-analysis.trajectory-recursions-compiled:trajectory-recursions-visits\" data-symbol-id=\"residence\">residence · output · residenceTimes<span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.trajectory-recursions-compiled:trajectory-recursions-visits\" data-value=\"gpu-spatial-analysis.trajectory-recursions-compiled:trajectory-recursions-visits\" data-symbol-id=\"revisits\">revisits · output · revisits<span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.trajectory-recursions-compiled:trajectory-recursions-passage\" data-value=\"gpu-spatial-analysis.trajectory-recursions-compiled:trajectory-recursions-passage\" data-symbol-id=\"passage\">passage · output · firstPassageTimes<span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "width": 640,
+    "height": 0
+  },
+  "receipt": {
+    "columns": [
+      "symbol",
+      "role",
+      "binding",
+      "value",
+      "provenance"
+    ],
+    "rows": [
+      [
+        "inside",
+        "intermediate",
+        "interval",
+        "—",
+        "metadata"
+      ],
+      [
+        "position",
+        "input",
+        "positions",
+        "—",
+        "metadata"
+      ],
+      [
+        "radius",
+        "input",
+        "radii",
+        "—",
+        "metadata"
+      ],
+      [
+        "residence",
+        "output",
+        "residenceTimes",
+        "4",
+        "readback"
+      ],
+      [
+        "revisits",
+        "output",
+        "revisits",
+        "1",
+        "readback"
+      ],
+      [
+        "passage",
+        "output",
+        "firstPassageTimes",
+        "2",
+        "readback"
+      ]
+    ],
+    "provenance": [
+      "metadata",
+      "metadata",
+      "metadata",
+      "readback",
+      "readback",
+      "readback"
+    ]
+  },
+  "formula": {
+    "tex": "\\term{inside}{I_i}=\\{t\\in W_i:\\lVert\\term{position}{p(t)}-p(t_i)\\rVert\\le\\term{radius}{r}\\}=\\bigcup_{j=1}^{J_i}[a_j,b_j],\\quad \\term{residence}{R_i}=\\sum_j(b_j-a_j),\\quad \\term{revisits}{N_i}=J_i-1,\\quad \\term{passage}{P_i}=b_{j:\\,t_i\\in[a_j,b_j]}-t_i",
+    "ascii": "For a valid fix i and positive radius r, intersect its track window W_i with the closed disc around p(t_i). The connected intervals, including tangent contacts, are visits. Sum their lengths for residence and subtract the visit containing the fix from the visit count. Forward first passage is the time from the fix to the end of that visit. If no exit is observed by the end of the window, mark the passage as censored.",
+    "derivation": "curated"
+  },
+  "verdicts": [
+    {
+      "guardId": "coordinate-model",
+      "label": "Coordinate model",
+      "blocks": [
+        "metric-distance",
+        "metric-buffer",
+        "support-ring"
+      ],
+      "status": "pass",
+      "reason": "projected coordinates"
+    }
+  ],
+  "provenance": {
+    "adapter": "apple (unknown)",
+    "date": "2026-12-04T05:15:49.779Z",
+    "runId": "run-eb1024eb",
+    "observerEffects": [
+      "timestamps disabled compute-pass coalescing, so passes differ from production",
+      "1 observation tap inserted",
+      "lens twin: docs-sized data"
+    ]
+  },
+  "state": {
+    "runId": "run-eb1024eb",
+    "rung": "formula",
+    "bindings": {
+      "entity": 2
+    },
+    "clauses": [],
+    "params": {}
+  }
+}

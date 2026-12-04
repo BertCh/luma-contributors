@@ -80,9 +80,9 @@ it('validates the sign convention at graph construction and at the pure CPU entr
     message: `${props.id} ${requirement}`
   });
   expect(() => new CPUAdaptiveS2PredicateOperation(props)).toThrowError(operationError);
-  expect(() =>
-    createAdaptiveS2PredicateOperations({...props, band: 'band'})
-  ).toThrowError(operationError);
+  expect(() => createAdaptiveS2PredicateOperations({...props, band: 'band'})).toThrowError(
+    operationError
+  );
   expect(() =>
     computeAdaptiveS2PredicatesOnCPU(
       'orientation',

@@ -13,10 +13,17 @@ filtering and octree construction (`GPUPointCloudVoxelDownsample`, `GPUPointClou
 | `GPUPointCloudFeatures` | Oriented normals, covariance eigenvalues, shape measures | O(points × capacity) |
 | `GPUPointCloudStatisticalFilter` | Mean neighbor distance and neighborhood-query-aligned inlier mask | O(queries × capacity) + bounded-count published reductions |
 | `GPUPointCloudSurfaces` / `GPUPointCloudHeight` | Indexed DTM/DSM/CHM and cell, bilinear or bounded-IDW HAG | Sort + O(points + cells); HAG O(points × sampling window) |
+| [`addPointCloudTreeCrownsRecipe`](./gpu-terrain/terrain-processing.md#addpointcloudtreecrownsrecipe) | Crown labels per raster cell and original return, plus a compact tree table | Point sorting, bounded summit-disc searches and a four-connected FIFO flood on up to 16,384 cells |
 | `GPUPointCloudGroundHeight` | Signed height over scattered ground with optional geoid correction | Ground index build, optional Delaunay tessellation and O(queries × maximumNodeVisits) traversal |
+| `GPUPointCloudCoordinateViews` | Packed XY, local Z, source rows and independent validity for a resident XYZ view | O(points) with one scalar publication |
 | `GPUPointCloudRasterize` | Count, minimum, maximum, mean, population standard deviation and IDW from points | Bin: O(points + cells). Radius: O(points × stencil cells + cells) |
+| `COPCPointCloudPages` | Bounded LAS column batches from selected COPC nodes in one local Cartesian frame | Host decode and O(points) packing per node |
+| `GPUCOPCPageOctree` | Independent additive octree and page-local point indices | Stable Morton sort plus work bounded by page size and octree depth |
+| `GPUPointCloudPlotMetrics` | Height percentiles, canopy cover, point density and LAS return ratios by cell or plot | Two stable sorts of membership rows, bounded segment searches and dense output writes |
+| [`GPUPointCloudSection`](./gpu-spatial-analysis/operators-geometry.md#gpupointcloudsection) | Compact source rows, chainage, signed offset and elevation within a polyline slab | Segment BVH build, candidate traversal and refinement, and a source-row scan |
 | `GPUPointCloudGround` / `GPUPointCloudSMRF` | Progressive morphology / SMRF ground mask/classification | O(cells × sum(windowArea) + points × stages) |
 | `GPUPointCloudClothGround` | Inverted-cloth terrain estimate and source-row ground labels | O(points + cells × (1 + executed sweeps)) |
+| `GPUPointCloudRuleClassification` | Source-row ground, building, vegetation and unknown labels with validity | O(points + plane capacity), including the invalid-row reduction |
 | `GPUPointCloudICP` | Point-to-point, point-to-plane or generalized rigid transform, robust weights, status/history | With `targetGrid`: O(iterations × visited candidates + sourcePoints). Without: O(iterations × source × target), refused above 2^27 pairs |
 | `GPUPointCloudChange` | Signed cylinder change, confidence interval and support | With `grid`: sort + O(cores × points in the cylinder's cells). Without: O(cores × totalPoints), refused above 2^27 core-point pairs |
 | `GPUPointCloudVoxelCentroids` | Per-voxel XYZ means, populations and minimum source rows | Sort + O(points + voxels × log(points + 2)) |
@@ -163,6 +170,79 @@ compiled kernels does not destroy imported buffers.
 
 Initial operations accept one resident packed view per attribute, fitting device storage-binding
 limits. They never concatenate streaming chunks. Aligned chunked inputs or outputs are accepted by `GPUPointCloudHeight` (queries and aligned outputs), `GPUPointCloudFeatures` (query-aligned fields and outputs, including optional `neighborhoodStatus`; resident `positions` and runtime `parameters` stay packed), `GPUPointCloudGround` (point rows and outputs; the raster stays packed) and `GPUPointCloudVoxelMerge` (every voxel-aligned field). `GPUPointCloudVoxelMerge` explicitly merges disjoint owned-row reductions on an identical grid; it never infers overlap or deduplicates halo copies.
+
+## `LASPointCloud`
+
+{/* lens:LASPointCloud */}
+
+Import `LASPointCloud` from `@luma-contributors/analysis/pointcloud-analysis` and use
+`@loaders.gl/pointclouds` `~5.0.3` for its LAS loader and public types.
+
+`LASPointCloud` prepares one contiguous batch of decoded LAS rows on the host. Decode with
+`LASColumnLoader` and `{las: {shape: 'arrow', fp64: true}}`, then pass the result to
+`new LASPointCloud(result, options)`. Choose optional LAS dimensions with `las.columns`.
+The adapter reads logical Arrow types across supported Arrow versions. Raw Int32 XYZ requires
+positive finite scales and finite offsets, which it applies once in binary64. It consumes
+scaled Float64 XYZ directly. Float32 source coordinates are refused because their original
+spacing may already be lost. Supply finite coordinates that remain finite after translation
+and narrowing. An already materialized packed compatibility mesh with the same position types
+and unnormalized attributes can also be supplied. Use Arrow with the installed loader because
+its synchronous mesh converter expects batch metadata absent in its Arrow 17 resolution.
+
+### LASPointCloud options
+
+- `spatialContext` declares planar Cartesian XYZ, a native metric and one finite positive
+  metres-per-unit factor repeated in `axisMetersPerUnit`. Set `units: 'meters'` and
+  `axisMetersPerUnit: [1, 1, 1]` for metres. Use `units: 'native'` for another common linear
+  unit. Supply the declaration even when the source omits WKT or vertical units.
+- `origin` optionally sets the binary64 XYZ translation in source units. A relative frame
+  supplies XY and requires any explicit XY to agree. A projection-center frame keeps zero XY
+  translation. Without either constraint the adapter uses the explicit XY or the batch bounds
+  midpoint and publishes it in a relative storage frame. Z independently uses the supplied
+  value or the elevation bounds midpoint.
+- `sourceRowOffset` is the first file row for the batch and defaults to zero. The largest
+  representable source row is 4,294,967,294. Each output view must also fit the device's
+  storage-binding limits.
+- `id` optionally names the adapter in validation errors and defaults to `las-point-cloud`.
+
+Source metadata must describe projected or local Cartesian coordinates with an optional
+vertical CRS. When the caller and the source supply recognizable horizontal CRS identifiers,
+their normalized identifiers must agree. WKT and resolved GeoKeys must also agree when both
+identify the CRS. Compound WKT vertical units are checked separately. Legacy GeoKey units
+include metres, international feet, US survey feet and a user-defined projected linear unit
+with an explicit metre factor. Equal-area projection centers are preserved. Consumers apply
+their own metric restrictions.
+
+### Storage views and composition
+
+`cloud.data` holds packed `float32x3` positions, `uint32` source rows and available
+classification, intensity and return dimensions as `uint32`. Absent dimensions are undefined.
+GPS time uses `uint32x2`, with the low and high IEEE 754 binary64 words in that order.
+Reinterpret both words together to recover the source time, and use `gpsTimeEncoding` for the
+header's global encoding and optional time offset when carried through. The adapter transports
+GPS time without converting it to UTC.
+
+Provide one distinct caller-owned imported `STORAGE | COPY_DST` buffer and packed view per
+available column to `cloud.addToGraph(graph, views)`. Each view has exactly `cloud.pointCount`
+rows and backing storage for at least one row. The adapter validates all views before writing
+live bytes. The caller retains graph and buffer ownership and submits with the imported default
+buffers.
+
+Keep `cloud.frame.origin` and `cloud.frame.spatialContext` together. Add the origin in
+binary64 to reconstruct source coordinates to the precision of the stored local positions.
+The frame also retains the common metres-per-unit factor and any source WKT. Use the same
+published spatial context and origin across comparable batches. A frame without a supplied ID
+or horizontal authority receives an identity scoped to that prepared context.
+
+Pass `views.positions` and `views.classifications` to `GPUPointCloudSurfaces` with a grid in
+the same local frame. Surface elevations are relative to `cloud.frame.origin[2]` and canopy
+height is already a difference. `GPUPointCloudFeatures` takes `views.positions` and
+neighborhoods indexed by local view row. Use `views.sourceRows` to trace results to file rows.
+Pass the recorded origin and spatial context to `GPUPointCloudCoordinateViews`. Pass its XY
+origin to the raster sampling parameter packer for sampling at source-space locations.
+
+The composition fixture uses synthetic LAS 1.2 records. Independent PDAL comparison of XYZ
+and the mapped LAS dimensions is pending. Computation lens coverage is pending (RO-IO-03).
 
 
 ## Contributor reference
@@ -333,7 +413,11 @@ Set any row of the optional packed `uint32` `mask` to zero to exclude that row a
 position, normal and feature flags. Choose either `positions` or `neighbors` at construction.
 `euclideanTreeEdges` is available with `neighbors`.
 
-The automatic route tests all pairs of usable rows against the inclusive radius. To set the
+##### Exhaustive candidate search
+
+Omit `candidateCapacity` to use the exhaustive search.
+
+The exhaustive route tests all pairs of usable rows against the inclusive radius. To set the
 radius, initialize a caller-owned `GPUParameterBuffer` with
 `getGPUPointCloudNormalOrientationParameterValues({radius})` and pass its graph view as
 `parameters`. The radius is expressed in position units and accepts zero, finite values from
@@ -354,8 +438,40 @@ truncation flagged by unmasked `featureStatus` rows. `converged` means no eligib
 crosses the current forest. `complete` also requires that the graph reported neither
 truncation nor incomplete input.
 
-`GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_AUTOMATIC_POINT_COUNT` caps automatic orientation
+`GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_AUTOMATIC_POINT_COUNT` caps exhaustive orientation
 at 1,024 rows and 4 MiB of edge scratch. Device storage binding limits apply.
+
+##### Indexed candidate search
+
+Set `candidateCapacity` with `positions` to use the sorted radius index. It is a compile-time
+integer from 1 through `GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_CANDIDATE_CAPACITY` (1,024).
+The supplied-neighbor mode forbids this prop. The indexed route supports up to
+`GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_INDEXED_POINT_COUNT` (32,768) input rows. It allocates
+`pointCount * min(candidateCapacity, max(1, pointCount - 1))` edge words, capped by
+`GPU_POINT_CLOUD_NORMAL_ORIENTATION_MAXIMUM_INDEXED_SLOT_COUNT` (16,777,216 words, 64 MiB).
+Device storage binding limits also apply.
+
+On each submission, the index uses `GPUReduction` to find usable coordinate extrema and
+compares the exact squared spans of the stored float32 values. The largest span selects the
+axis, with ties favoring X, then Y, then Z. `GPUSort` orders usable rows by their coordinate on
+that axis. The integer keys preserve subnormal coordinates and order both zero signs as the
+same coordinate. Each pair belongs to its earlier sorted row. Rows whose exact squared axis
+separation exceeds the squared radius can be skipped. Radius zero preserves coincident centers,
+and `+Infinity` makes every later usable row a candidate. Masked and unusable rows consume no
+candidate slots.
+
+Within the retained window, the stage uses the same exact inclusive XYZ test, nearest-even
+float32 squared-distance order and original endpoint-row tie breaks as exhaustive search. For
+complete inputs within the exhaustive row limit and with enough merge rounds, both routes
+produce the same component anchor rows and oriented normal words.
+
+If a sorted axis window exceeds the effective capacity, the stage publishes the forest built
+from retained candidates, sets `candidateOverflow`, and clears `complete` and `converged`.
+This is a conservative loss flag. A discarded row can be within the axis window and outside the
+3D sphere. `iterationLimitReached` separately reports a known cross-component edge among the
+examined candidates after the merge budget. The existing feature and input-loss flags also
+apply. Input buffers, including positions, normals, mask, feature status and radius, are read
+again on replay. Unlimited enumeration and multidimensional pruning remain open.
 
 {/* lens:GPUPointCloudNormalOrientation */}
 
@@ -372,6 +488,91 @@ Parameter-buffer settings packed by `getGPUPointCloudNormalOrientationParameterV
 | Field | Type | Description |
 |---|---|---|
 | `radius` (optional) | `number` | Automatic-forest edge cutoff. Accepts zero, [2^-62, 2^63], or +Infinity (the default). |
+
+{/* /parameters */}
+
+### `GPUPointCloudPlaneSegmentation`
+
+Add `new GPUPointCloudPlaneSegmentation({positions, output, distanceThreshold})` to a command
+graph. Supply packed `float32x3` positions in local Cartesian XYZ, with a planar/native spatial
+context and the same linear unit on all three axes. A `mask` of one `uint32` word per row excludes
+zero-valued rows. Nonfinite positions or positions with a component magnitude above `2^120` are
+excluded.
+
+Optional packed `float32x3` normals use source-row order and an inclusive unoriented angular
+cutoff. The test ignores magnitude and sign. At zero degrees it checks exact proportionality
+against the float32 triangle area direction before normalization. A normal must be finite with
+maximum component magnitude in `[2^-60, 2^120]`. Pass `GPUPointCloudFeatures` normals and
+`normalStatus: features.status` in identity query order to exclude any row with a nonzero feature
+status. An explicitly supplied `maximumNormalAngleDegrees` and a `normalStatus` both require normals.
+
+Each proposal draws three distinct source indices using Philox key `(seed, pointCount)` and
+counter `(proposal, 1, 0, purpose)`. A proposal is skipped if a sampled row is excluded or the
+triangle is degenerate. Degeneracy means the largest absolute component across the three edges
+is below `2^-60`, or the doubled area is at most `10^-6` times the square of that component.
+The graph scores the infinite plane over the whole cloud, including points in widely separated
+cells. Results rank by greatest support, then lowest sum of squared inlier residuals, then
+earliest proposal. Compaction reuses the same packed membership decisions.
+
+`output.coefficients` is one `float32x4` row `[nx, ny, nz, offset]` for `dot(normal, XYZ) + offset = 0`.
+The largest-magnitude normal component is positive, with X, Y, Z breaking axis ties. The selected
+triangle supplies these coefficients and the sampled `float32x3` `output.anchor`. Use
+`abs(dot(normal, XYZ - anchor))` for cutoff decisions and residual checks, since the separate
+offset can lose precision far from the origin. `output.rootMeanSquareError` is one `float32` value
+over the full support. Recenter large working coordinates when using a small distance cutoff.
+
+Read `output.validity` before consuming the plane. Invalid fits publish zero support and NaN
+coefficients, anchor and RMS. All eight fields in `output.status` are required one-row `uint32`
+views.
+
+| Field | Meaning |
+| --- | --- |
+| `count` | Number of written entries in `output.sourceRows`. The live prefix contains ascending `uint32` input row indices. Tail entries are unspecified. |
+| `requiredCount` | Full winning support, including inliers outside the output capacity. |
+| `overflow` | One when the capacity drops inliers. A valid plane can still be used. |
+| `iterationCount`, `iterationLimitReached`, `approximation`, `converged` | With at least three rows and usable parameters, the graph attempts the full proposal budget. The iteration-limit and approximation flags are one and convergence is zero. Short clouds and invalid parameters report zero attempts. |
+| `code` | `GPU_POINT_CLOUD_PLANE_SEGMENTATION_STATUS`: 0 valid, 1 degenerate, 2 usable sampled proposal with insufficient support, 3 invalid runtime parameter words on a cloud with at least three rows. |
+
+The input and output-row capacity each range from 0 to 131,072. The proposal budget ranges from 1
+to 256 and defaults to 128. The largest shape tests up to 33,554,432 proposal-row pairs. The
+largest score and packed membership bindings can each reach 4 MiB, subject to device binding
+limits. The bounded search can miss the dominant plane, particularly if many rows are excluded.
+Float32 membership and near ties can vary by backend. A residual below `2^-63` times the cutoff
+can make no contribution to the ranking on a device that flushes subnormal squares. Choose a
+cutoff on the scale of the residuals.
+
+The view shapes, optional ports, spatial context and proposal budget are fixed at construction.
+An optional `parameters` view overrides the literal seed and thresholds on each submission. Use
+the packer below for the three `uint32` words: seed, float32 distance bits and float32 squared
+angular sine bits.
+
+#### `GPUPointCloudPlaneSegmentationOperation`
+
+Use the named GPU graph form to connect positions, optional mask, normals, normal status and
+parameters by graph-value name. Provide the names of all outputs and status fields. Set
+`sourceRowCapacity` to the required allocation length. At zero capacity the stage still publishes
+support and overflow, and the zero-length source-row view is never bound. The plane outputs can
+feed `GPUPointCloudRuleClassification`. Co-bound writable views require disjoint aligned storage
+ranges. Status words written in different dispatches can share a buffer at disjoint logical
+offsets.
+
+{/* lens:GPUPointCloudPlaneSegmentation */}
+
+{/* parameters: GPUPointCloudPlaneSegmentation generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUPointCloudPlaneSegmentation` parameters
+
+Import from `@luma-contributors/analysis/pointcloud-analysis`: `GPUPointCloudPlaneSegmentation`.
+
+- Packer: `getGPUPointCloudPlaneSegmentationParameterValues(settings?)`, writes `GPU_POINT_CLOUD_PLANE_SEGMENTATION_PARAMETER_LENGTH` (3) `uint32` values.
+
+Parameter-buffer settings packed by `getGPUPointCloudPlaneSegmentationParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `seed` (optional) | `number` | Unsigned 32-bit Philox seed. Defaults to zero. |
+| `distanceThreshold` (optional) | `number` | Inclusive orthogonal distance in XYZ units, in [2^-60, 2^24]. Defaults to 0.1. |
+| `maximumNormalAngleDegrees` (optional) | `number` | Inclusive unoriented normal angle in degrees, in [0, 90]. Defaults to 30. |
 
 {/* /parameters */}
 
@@ -498,10 +699,18 @@ once and packs the same values it validates.
 
 - Props: `positions`, `classifications`, `grid` (`PointCloudRasterGrid`), `groundClass` (default 2).
 - Outputs: `terrain`, `surface`, `canopy`, `coverage` (one per cell).
-- Coverage bits: 1 `GPU_POINT_CLOUD_COVERAGE_ANY_POINT`, 2 `GPU_POINT_CLOUD_COVERAGE_GROUND`.
+- Coverage masks are 1 (`GPU_POINT_CLOUD_COVERAGE_ANY_POINT`), 2
+  (`GPU_POINT_CLOUD_COVERAGE_GROUND`) and 4 (`GPU_POINT_CLOUD_COVERAGE_CANOPY_OVERFLOW`).
+  A canopy difference that overflows float32 writes zero and leaves terrain and surface valid.
 - Limits: `width × height ≤ 4,294,967,294` (`GPU_POINT_CLOUD_MAXIMUM_GRID_CELLS`),
   each axis at most 2^24 cells; grid-index scratch must fit device storage bindings.
-- Row order: `grid.rowDirection` is `'south'` by default (row 0 at the maximum y, rows run toward decreasing y), the order of the raster and terrain families (GDAL and image order, `GPURasterMetadata`, D8 flow codes), so these rasters feed `GPUTerrainFlow`, the derivatives and the illumination contributors without flipping rows. Pass `'north'` for row 0 at the minimum y. Unlike the terrain classes, `PointCloudRasterGrid` has no affine or signed cell height, so the direction cannot be derived from the grid and a contradiction cannot be detected: give every point-cloud contributor that shares the grid the same direction. `GPUPointCloudSurfaces`, `GPUPointCloudHeight`, `GPUPointCloudGround` and `GPUPointCloudSMRF` honour it; a point on a cell boundary belongs to the cell above in either order. Membership is the same half-open test in both orders, on `o = (y - origin.y) / cellSize`: the point is inside when `0 <= o < height`, in north row `floor(o)` or south row `height - 1 - floor(o)`. Before this change the default was `'north'`, so a caller that left the prop out now gets the rows mirrored.
+- Row order defaults to `'south'`, starting at the maximum Y and matching the raster and
+  terrain families. Set `grid.rowDirection: 'north'` to start at the minimum Y. Use the
+  same row direction and membership in every stage sharing the grid.
+- Membership defaults to the half-open bounds of the rounded float32 quotient. Set
+  `grid.cellMembership: 'exact'` to compare against the half-open world-space faces of
+  the stored float32 grid. A point on an interior Y face belongs to the cell north of
+  that face in exact mode, regardless of row order.
 
 {/* parameters: GPUPointCloudSurfaces generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
@@ -571,8 +780,10 @@ const {grid: rasterGrid, band: terrainBand} = elevation;
 ```
 
 `GPUPointCloudCoverageValidity` takes `coverage: uint32[cellCount]` and writes all rows of three
-`uint32[cellCount]` outputs: surface validity tests bit 1 (`GPU_POINT_CLOUD_COVERAGE_ANY_POINT`),
-terrain and canopy validity test bit 2 (`GPU_POINT_CLOUD_COVERAGE_GROUND`). Each output is 0 or 1.
+`uint32[cellCount]` outputs. Surface validity tests mask `1` (`GPU_POINT_CLOUD_COVERAGE_ANY_POINT`),
+and terrain validity tests mask `2` (`GPU_POINT_CLOUD_COVERAGE_GROUND`). Canopy validity requires
+mask `2` with overflow mask `4` clear. Each output is 0 or 1. Coverage `7` yields surface, terrain
+and canopy validity `[1, 1, 0]`.
 For the fixture above, southward coverage is `[3,3,1,0]`, terrain is `[0,5,0,0]`, surface validity
 is `[1,1,1,0]` and terrain/canopy validity is `[1,1,0,0]`. The northwest ground elevation of zero
 is valid; the southwest non-ground-only cell's terrain placeholder of zero is invalid. Never
@@ -596,6 +807,89 @@ same effective settings (`getRasterMetadataFromPointCloudGrid({...grid, ...setti
 or track a parameter buffer. Recreate the band and any consumers that capture static raster
 metadata when that frame changes. Coverage conversion itself needs no grid parameters because
 it preserves cell order.
+
+### `GPUPointCloudSurfacesOperation`
+
+Use the named operation in a `GPUGraph` to connect uploaded point columns to terrain and
+canopy consumers. Supply a single packed `float32x3` position column in local Cartesian XYZ
+and a single packed `uint32` classification column of equal length. Both may be empty. The
+grid uses the point coordinates' units and its origin is the minimum XY corner. Rows run
+south by default, and the default membership uses the rounded float32 quotient. With
+`grid.cellMembership: 'exact'`, membership compares against the half-open world-space faces
+of the stored float32 grid. Share both settings with point-cloud stages that use the grid.
+
+```ts
+import {GPUPointCloudSurfacesOperation} from '@luma-contributors/analysis/pointcloud-analysis';
+import type {GPUGraph} from '@luma.gl/graph/gpu-core';
+
+declare const graph: GPUGraph;
+// cloudXYZ and cloudClasses are named graph inputs.
+graph.add(new GPUPointCloudSurfacesOperation({
+  positions: 'cloudXYZ',
+  classifications: 'cloudClasses',
+  grid: {width: 3, height: 2, origin: [10, -2], cellSize: 2},
+  output: {
+    terrain: 'terrain',
+    surface: 'surface',
+    canopy: 'canopy',
+    coverage: 'coverage',
+    validity: {terrain: 'terrainValidity', surface: 'surfaceValidity', canopy: 'canopyValidity'}
+  }
+}));
+```
+
+Each output has `grid.width * grid.height` rows. Terrain is the minimum classified ground
+elevation, surface the maximum finite elevation, and canopy their difference where ground
+exists. The operation sorts points by cell and reduces extrema in parallel. It performs
+no interpolation, datum conversion or readback. Unsupported numeric results are zero.
+Coverage uses mask 1 for any finite point, mask 2 for ground and mask 4 for canopy overflow.
+Overflow writes zero canopy and keeps surface and terrain valid. Optional `output.validity`
+writes three `uint32` masks with values 0 or 1. Pair a raster with its validity and metadata
+when passing it to a consumer.
+
+The grid accepts up to 16,777,216 cells per axis and 4,294,967,294 total, subject to device
+storage and dispatch limits. The default ground class is 2. A named one-row `uint32`
+`parameters` vector can supply it at execution. A named four-row `float32` `gridParameters`
+vector can supply origin and cell size at execution, with dimensions and row direction
+fixed. Nonfinite XY origins and nonpositive or nonfinite cell sizes clear the raster
+values and coverage. Use coverage with runtime grid parameters and build downstream
+metadata from the effective grid. The optional validity destinations require a fixed grid.
+
+For GPU-only execution, `outputTargets` can bind caller-owned packed `GPUVector`s. Each
+target requires a distinct backing buffer, separate from every other target and input.
+Mixed runs allocate result vectors through the executor. Reserve the
+`<operation-id>-internal-` prefix for scratch IDs and destroy the compiled program before
+disposing of the operation.
+
+Computation lens coverage is pending in the point-cloud journey (RO-FORM-02).
+
+{/* lens:GPUPointCloudSurfacesOperation */}
+
+{/* parameters: GPUPointCloudSurfacesOperation generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUPointCloudSurfacesOperation` parameters
+
+Import from `@luma-contributors/analysis/pointcloud-analysis`: `GPUPointCloudSurfacesOperation`.
+
+- Packer: `getGPUPointCloudGridParameterValues(settings)`, writes `GPU_POINT_CLOUD_GRID_PARAMETER_LENGTH` (4) `float32` values.
+  - Input port: `gridParameters`.
+- Packer: `getGPUPointCloudSurfacesParameterValues(settings?)`, writes `GPU_POINT_CLOUD_SURFACES_PARAMETER_LENGTH` (1) `uint32` values.
+  - Input port: `parameters`.
+
+Parameter-buffer settings packed by `getGPUPointCloudGridParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `origin` | `readonly [number, number] \| readonly [number, number, number]` | Grid corner at the minimum coordinates in the local point-cloud frame, with omitted Z packed as zero. |
+| `cellSize` | `number` | Positive cell width along each grid axis, in local point-cloud coordinate units. |
+
+Parameter-buffer settings packed by `getGPUPointCloudSurfacesParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `groundClass` (optional) | `number` | - |
+
+{/* /parameters */}
 
 ### GPUPointCloudHeight
 
@@ -723,6 +1017,118 @@ Parameter-buffer settings packed by `getGPUPointCloudGeoidParameterValues`:
 | `noDataValue` (optional) | `number` | Raw source-domain nodata value, compared before calibration. |
 
 {/* /parameters */}
+
+### `GPUPointCloudCoordinateViews`
+
+Import `GPUPointCloudCoordinateViews` from `@luma-contributors/analysis/pointcloud-analysis`
+and add it to a caller-owned graph before the XY consumers. The split writes one row per input
+XYZ slot. Pass its packed `float32x2` XY view to polygon joins or raster sampling and keep
+attributes aligned using the source rows.
+
+#### Parameters and outputs
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `positions` | `GraphDataView<'float32x3'>` | One packed XYZ view in the supplied storage frame. |
+| `pointCount` | `GraphDataView<'uint32'>`, optional | One row giving the live prefix length. Omission uses the full XYZ view. |
+| `mask` | `GraphDataView<'uint32'>`, optional | One row per XYZ slot. Nonzero admits the row. |
+| `origin` | `readonly [number, number, number]`, optional | Finite float64 storage origin. Defaults to the frame's relative XY origin or zero for XY, and zero for Z. |
+| `spatialContext` | `GPUSpatialContext`, optional | XY coordinate context. Defaults to native planar. |
+| `output.positions` | `GraphDataView<'float32x2'>` | Packed XY. Both components are NaN when XY is invalid. |
+| `output.elevations` | `GraphDataView<'float32'>` | Local Z in the original vertical units and datum, or NaN for invalid Z. |
+| `output.sourceRows` | `GraphDataView<'uint32'>` | Zero-based index in the input XYZ view for every slot. |
+| `output.validity`, `output.elevationValidity` | `GraphDataView<'uint32'>` each | Independent XY and Z validity flags. |
+| `output.status.complete` | `GraphDataView<'uint32'>` | One word certifying that the requested live prefix fit in the XYZ view. |
+
+Use packed, four-byte-aligned views on the same graph. The row outputs and mask have exactly
+the XYZ view's row count. Use disjoint writable binding ranges and physical buffers separate
+from the inputs. `GPU_POINT_CLOUD_COORDINATE_VIEWS_MAXIMUM_POINT_COUNT` is 357,913,941 rows
+to bound the packed XYZ byte span. Device storage limits can reduce it. The split uses at most
+eight storage bindings and the scalar publication at most two. The contributor owns no buffers,
+allocates no scratch and does no CPU readback.
+
+The optional-view layout, view shapes, frame and origin are fixed at construction. Every replay
+rewrites the rows and status from current XYZ, mask and count contents. Masked and inactive rows
+have NaN XY and Z with zero validity. Active unmasked rows require finite X and Y for XY validity
+and finite Z for elevation validity. Valid coordinates are copied bit for bit. A valid XY with
+missing Z can still join a polygon or sample a raster. An oversized `pointCount` processes the
+available prefix and writes `complete = 0`. A prefix that fits, including a zero-length prefix on
+an empty view, writes `complete = 1`.
+
+The contributor snapshots `origin` and `spatialContext` and preserves the stored coordinate
+values. An explicit XY origin must match an already-relative frame. A CRS frame with a nonzero
+XY storage translation can be published as relative with the same CRS and frame ID. Frames that
+cannot represent this translation while preserving projection metadata require zero XY origin.
+Use metric `none`, linear edges and zero XY origin for longitude/latitude. Put the polygon in
+the same stored frame and provide its context separately so the join can detect an
+absolute/relative mismatch.
+
+```ts
+import type {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUPointInPolygonJoin,
+  type GPUPointInPolygonJoinProps
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+import {
+  GPUPointCloudCoordinateViews,
+  type GPUPointCloudCoordinateViewsProps
+} from '@luma-contributors/analysis/pointcloud-analysis';
+import {
+  getGPURasterSamplingParameterValues,
+  GPURasterSampling,
+  type GPURasterSamplingProps
+} from '@luma-contributors/analysis/raster-analysis';
+
+declare const splitProps: GPUPointCloudCoordinateViewsProps;
+declare const joinProps: Omit<
+  GPUPointInPolygonJoinProps, 'points' | 'spatialContext' | 'polygonsSpatialContext' | 'boundaryRule'
+>;
+declare const polygonsSpatialContext: GPUPointInPolygonJoinProps['polygonsSpatialContext'];
+declare const grid: GPURasterSamplingProps['grid'];
+declare const samplingProps: Omit<GPURasterSamplingProps, 'grid' | 'positions' | 'parameters'>;
+declare const samplingParameters: GPUParameterBuffer<'float32'>;
+
+const split = new GPUPointCloudCoordinateViews(splitProps);
+graph.add(split);
+
+graph.add(new GPUPointInPolygonJoin({
+  ...joinProps,
+  points: {kind: 'points', positions: split.output.positions, sourceIds: split.output.sourceRows},
+  spatialContext: split.spatialContext,
+  polygonsSpatialContext,
+  boundaryRule: 'closed'
+}));
+
+const [originX, originY] = split.origin;
+samplingParameters.write(getGPURasterSamplingParameterValues({
+  method: 'nearest',
+  localOrigin: [originX, originY]
+}, grid));
+graph.add(new GPURasterSampling({
+  ...samplingProps,
+  grid,
+  positions: split.output.positions,
+  parameters: samplingParameters.importToGraph(graph)
+}));
+```
+
+Read compact polygon match IDs through the published match count. Those IDs index the attribute
+table identified by `points.sourceIds`. If the input XYZ was gathered from a parent table,
+compose its row map with the split's source rows using `GPUGather` from
+`@luma.gl/graph/gpu-core` and pass the composed map as `points.sourceIds`. Raster samples are
+already aligned with source rows. The raster sampler's mask is for raster pixels. The split's
+NaN XY marks invalid query rows. For point aggregations that accept a point mask, use
+`output.validity` with the packed XY.
+
+With an absolute DEM in the same vertical datum and units, `origin[2] + Z - DEM` gives signed
+height above the DEM for rows with valid Z and valid samples. The original fixture uses an
+independent analytic triangle crop and a known north-up 3 × 3 grid. The point on the sloping
+boundary with missing Z still has a crop match and raster sample. The corner at `(3, 0)` samples
+the last cell, `152`, under the sampler's closed-extent rule. A host calculation for the first
+point gives `128.25 + 40 - 150 = 18.25`.
+
+{/* lens:GPUPointCloudCoordinateViews */}
+
 ### GPUPointCloudRasterize
 
 Add `GPUPointCloudRasterize` to a caller-owned command graph with `graph.add(producer)`. Supply
@@ -740,6 +1146,10 @@ dimension. The XY coordinates and selected value must be finite. An optional ali
 - Bin mode assigns a point to the containing half-open pixel. An interior edge belongs to the
   larger pixel index, and the terminal edge is excluded. Bin IDW takes the lowest admitted input
   row. The inverse affine proposes a pixel and forward-affine edge checks correct the proposal.
+- Optional `output.cellRows` in bin mode writes one `uint32` per input point. It uses the same
+  half-open classifier and admission checks as the count band. An admitted point receives
+  `row * grid.width + column`. An excluded point receives `0xffffffff`. Pass this view and the
+  optional `output.status.complete` word to `GPUPointCloudPlotMetrics` for cell metrics.
 - The affine maps `(column, row)` to planar coordinates and defines storage row order. An area
   pixel's centre is half a pixel inward on each axis. For point pixels the affine maps the centre
   directly. Use planar native distances with uniform cell-size mode.
@@ -796,6 +1206,89 @@ Parameter-buffer settings packed by `getGPUPointCloudRasterizeParameterValues`:
 | `radius` (optional) | `number` | Strict radius in planar units. Defaults to the longer affine pixel diagonal in radius mode. |
 | `power` (optional) | `number` | IDW exponent in radius mode. Defaults to 1. |
 | `emptyCellValue` (optional) | `number` | Finite float32 no-data value for the five float outputs. Defaults to -9999. |
+
+{/* /parameters */}
+
+### GPUPointCloudPlotMetrics
+
+Add `GPUPointCloudPlotMetrics` to the same command graph as its membership producer. For cells,
+pass the bin `grid` and `GPUPointCloudRasterize.output.cellRows` as `membership.cellRows`.
+A compatible producer can supply one `uint32` cell row per membership point using
+`row * grid.width + column` and `0xffffffff` for excluded points. For polygons, use
+`GPUPointInPolygonJoin.output.featurePolygonMembership`. Matrix entry
+`pointRow * areas.length + polygonRow` is nonzero for a match. Request closed boundaries from the
+join for inventory plots with inclusive edges. Each overlapping plot receives the point independently.
+
+Supply `elevations` and optional `mask` and `returnNumber` in the source-row domain. Use
+`GPUPointCloudCoordinateViews.output.sourceRows` as `sourceRows` when splitting or reordering
+points through that producer, and pass its `output.status` as `sourceStatus` when available.
+A composed remap must index all three source attributes in its destination domain. A point is
+admitted when its source row is in range, its elevation is finite and its optional mask is nonzero.
+Both signs of zero represent the same height.
+
+Supply one explicit area per group in consistent squared units. For instance, uniformly sized
+planar cells can use the absolute affine determinant. Polygon areas can account for holes in the
+chosen area system. The metric contributor uses prepared memberships and performs no coordinate
+arithmetic. Its dense output order is raster storage order or polygon feature order.
+
+- `pointCount` counts admitted points. `validity` is one for a populated group and zero for an
+  empty group.
+- `canopyCover` is the fraction of admitted heights strictly above `heightThreshold`.
+- `pointDensity` divides count by area. A positive finite area gives zero for an empty group.
+  An invalid area or a density above `2^127` gives NaN. The density bound is checked before division.
+- `heightPercentile` stores one value per requested probability in each group. Type-7 interpolation
+  uses the zero-based rank `(n - 1) * p` between adjacent sorted heights and retains ties. The smaller
+  endpoint weight is formed from the integer rank remainder or its complement. A nonzero weight below
+  `2^-126` between distinct bracket heights gives NaN.
+- `returnRatio` stores 15 adjacent values per group for LAS return numbers 1 through 15. Each
+  denominator includes all admitted points, including missing or out-of-range return numbers.
+  Out-of-range numbers add to no numerator, and an absent return column gives NaN ratios.
+
+Empty groups publish NaN for cover, percentiles and return ratios. Replay the packed
+`[heightThreshold, ...percentileProbabilities]` values through the resident `parameters` view.
+A malformed runtime threshold or probability affects only its corresponding metric. The number
+of probabilities, membership kind, grid and view shapes are fixed at construction.
+
+`output.status.complete` is one caller-owned `uint32` word. Pass membership and source completeness
+words when provided. For cell membership, either overflow flag signals loss. For polygon membership,
+`candidateOverflow` takes precedence over aggregate `overflow`. A complete dense matrix can stay
+complete when only the compact output truncates. Pass geographic `antimeridianUncertainCount` and
+`poleUncertainCount` when the join publishes them. Nonzero applicable uncertainty or overflow
+words and incomplete upstream certificates clear completeness while leaving available metrics readable.
+
+Supply exact-length caller-owned output views, in buffers separate from the inputs. All output
+logical ranges must be disjoint. Outputs in separate dispatches may use adjacent logical ranges in
+one buffer. `pointCount`, `validity`, `canopyCover` and `pointDensity` share a dispatch and must also
+have disjoint aligned binding ranges.
+
+The limits are 4,194,304 source or membership rows, 1,048,576 groups and 1–32 percentile
+probabilities. The polygon limit includes the full point-count × polygon-count matrix, including
+zero entries. Cell grids inherit the rasterizer’s affine limits, including a maximum affine
+condition number of 32 and a maximum of 131,072 cells per axis. Device binding limits also apply.
+
+Compare matching populations using R `quantile(type = 7)` and caller-defined lidR `pixel_metrics`
+and `plot_metrics`. Divide built-in return percentages for ordinals 1–5 by 100 and use a custom
+metric for ordinals 6–15 and explicit area. The repository’s
+[fixture generator](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/test/gpu-pointcloud/plot-metrics/generate-lidr-plot-metrics.R)
+uses original returns and writes versioned rows for cell and plot populations, including overlaps,
+ties, empty groups and missing return numbers. Separate GPU fixtures cover exact grid and plot edges.
+
+Computation lens coverage is pending (RO-PC-03).
+
+{/* parameters: GPUPointCloudPlotMetrics generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUPointCloudPlotMetrics` parameters
+
+Import from `@luma-contributors/analysis/pointcloud-analysis`: `GPUPointCloudPlotMetrics`.
+
+- Packer: `getGPUPointCloudPlotMetricsParameterValues(settings)`, writes the `float32` parameter view.
+
+Parameter-buffer settings packed by `getGPUPointCloudPlotMetricsParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `heightThreshold` | `number` | Strict threshold in the units of the supplied elevations. |
+| `percentileProbabilities` | `readonly number[]` | One to 32 probabilities in [0, 1]. Output uses the given order, including repeats. |
 
 {/* /parameters */}
 
@@ -972,6 +1465,105 @@ Parameter-buffer settings packed by `getGPUPointCloudGridParameterValues`:
 
 {/* /parameters */}
 
+### `GPUPointCloudRuleClassification`
+
+Import `GPUPointCloudRuleClassification` from `@luma-contributors/analysis/pointcloud-analysis`.
+Supply packed views from `GPUPointCloudFeatures` and `GPUPointCloudHeight` in original source order.
+The middle component of `features.shapes` is planarity. Height thresholds use the units of supplied
+height above ground. Use a common grid placement and vertical datum when preparing heights.
+
+Pass the ground filter as `ground: {kind: 'ground' | 'smrf', groundMask, status}` with the matching
+literal kind. Nonzero per-row status withholds the prediction, including uncertified morphology
+windows and SMRF inpainted rows. For `GPUPointCloudClothGround` supply
+`ground: {kind: 'cloth', groundMask, validity, status}` with `status.complete`. An uncertified
+cloth withholds both ground and non-ground predictions.
+
+Pass the winning `GPUPointCloudPlaneSegmentation` output as `plane`. Building requires membership
+in a plane that meets the support cutoff based on `requiredCount`. The classifier reads only
+the ascending live prefix of `sourceRows`. With consistent overflow, a listed member remains
+known and an unlisted row before the prefix endpoint is a known nonmember. If the omitted count
+fills the entire remaining source-row range, every row in that range is a known member. Otherwise
+a building candidate in that range can have unresolved membership. Malformed plane evidence
+withholds predictions that depend on plane membership. An empty, degenerate or insufficient-support
+result supplies zero membership with separate search diagnostics.
+
+A plane search on a compacted cloud needs remapped original source-row IDs. When the result
+overflows, the remap must preserve the retained prefix order. A complete result may be sorted
+after an arbitrary remap. A source-aligned mask can restrict the search to non-ground candidates.
+The search estimates one plane and can miss other planes or roof faces.
+
+A nonzero source mask admits the row. A usable ground result gives class 2. Non-ground rules
+require zero feature and height status, usable finite height, planarity in [0, 1] and LAS return
+number in [1, 15]. Building (6) requires a qualifying plane membership, minimum height and
+planarity, and an early enough return. Vegetation (5) requires minimum height, maximum planarity
+and a late enough return. Comparisons are inclusive, and building wins when both rules match.
+A usable row that meets neither rule is unknown (1) with validity one. Excluded rows and rows
+with withheld predictions receive `0xffffffff` with validity zero.
+
+All destinations are caller-owned and refreshed on submission. `invalidCount` counts selected rows
+with withheld predictions. `inputIncomplete` signals overflow, malformed plane evidence or an
+uncertified cloth. `complete` requires usable parameters, complete supplied evidence and usable
+predictions on every selected row. That certificate is scoped to the supplied plane result and
+allows valid rule-unknown rows. Evaluate thresholds against labeled data before transferring them
+to another landscape.
+
+The classifier accepts 0 to 16,777,216 rows and 0 to 131,072 plane slots before device storage
+and dispatch limits. A zero-capacity plane view may sit at the end of its backing buffer. Scratch
+uses three row-proportional uint32 arrays, three plane control words and reduction partials.
+The classifier adds at most ten command nodes and uses at most eight storage bindings per pass.
+
+Pack seven thresholds into a caller-owned float32 view. The graph replays with new threshold
+contents. Heights are nonnegative and finite in float32. Threshold words must encode zero or a
+normal float32 value, with smallest positive normal 2⁻¹²⁶. A raw subnormal threshold word
+invalidates non-ground rules for that submission. A nonzero subnormal planarity or height word
+invalidates the corresponding non-ground row. The shader examines raw bits before comparison.
+
+{/* lens:GPUPointCloudRuleClassification */}
+
+{/* parameters: GPUPointCloudRuleClassification generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUPointCloudRuleClassification` parameters
+
+Import from `@luma-contributors/analysis/pointcloud-analysis`: `GPUPointCloudRuleClassification`.
+
+- Packer: `getGPUPointCloudRuleClassificationParameterValues(settings)`, writes `GPU_POINT_CLOUD_RULE_CLASSIFICATION_PARAMETER_LENGTH` (7) `float32` values.
+
+Parameter-buffer settings packed by `getGPUPointCloudRuleClassificationParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `minimumBuildingPlanarity` | `number` | Inclusive minimum planarity in [0, 1]. |
+| `minimumBuildingHeight` | `number` | Inclusive minimum height above ground in input elevation units, finite and nonnegative. |
+| `maximumBuildingReturnNumber` | `number` | Inclusive upper LAS return number in [1, 15]. |
+| `minimumPlaneSupport` | `number` | Minimum number of distinct live source rows in a usable plane, from 3 to the plane row limit. |
+| `maximumVegetationPlanarity` | `number` | Inclusive maximum planarity in [0, 1]. |
+| `minimumVegetationHeight` | `number` | Inclusive minimum height above ground in input elevation units, finite and nonnegative. |
+| `minimumVegetationReturnNumber` | `number` | Inclusive lower LAS return number in [1, 15]. |
+
+{/* /parameters */}
+
+### `addPointCloudRuleClassificationRecipe`
+
+Schedule the feature, height, ground and plane producers first, then pass their views and the
+classifier destinations as `classification`. Pass the original LAS classification or another
+source-aligned reference as `referenceLabels.values`, plus an optional reference mask.
+Supply the caller-owned `GPUClassificationAgreement` destinations as `agreement`.
+
+The original reference stays read-only. The recipe groups LAS vegetation codes 3, 4 and 5 into
+evaluation bucket 5 in `intermediates.referenceLabels`. It uses one extra 32-bit word per row
+and one normalization pass when rows are present. The agreement result arranges reference rows
+against prediction columns. Default class order is [1, 2, 5, 6]. A custom order must include
+those four values and may include other reference classes up to the agreement limit of 64 classes.
+Withheld predictions and rows rejected by the reference mask are excluded. The agreement
+certificate covers the evaluated subset.
+
+The `plane` stage reports the borrowed upstream `code`, `count`, `requiredCount`, `overflow`,
+`iterationCount`, `converged`, `iterationLimitReached` and `approximation` views. The search
+diagnostics distinguish a budget-exhausted miss from a short input with zero members. The
+`classification` stage reports evidence loss independently of the `agreement` stage.
+
+{/* lens:addPointCloudRuleClassificationRecipe */}
+
 ### `GPUPointCloudICP`
 
 - Props: `source`, `target`, `maximumDistance`, `maximumIterations` (1 to 100 inclusive, default 20,
@@ -1114,7 +1706,7 @@ Parameter-buffer settings packed by `getGPUPointCloudICPParameterValues`:
 | `maximumDistance` | `number` | Positive inclusive correspondence distance with a finite, nonzero float32 square. |
 | `translationTolerance` (optional) | `number` | Nonnegative translation-step tolerance; default 1e-5. |
 | `rotationTolerance` (optional) | `number` | Nonnegative rotation-column-change tolerance; default 1e-5. |
-| `robustScale` (optional) | `number` | Positive finite float32 scale; default 1. Only Tukey also requires a finite nonzero square. |
+| `robustScale` (optional) | `number` | Positive finite float32 scale; default 1. Dimensionless for generalized ICP. Tukey also requires a finite nonzero square. |
 | `robustMethod` (optional) | `'huber' \| 'tukey'` | Match the contributor's compile-time robust.method; default tukey preserves earlier validation. |
 | `initialTransform` (optional) | `readonly number[]` | Absolute column-major rigid initial transform; default identity. |
 
@@ -1621,23 +2213,28 @@ explicitly provisional, including its inpainted terrain.
 ## Terrain surfaces and height above ground
 
 `GPUPointCloudSurfaces` uses a caller-supplied planar grid (`origin: [x, y]`, `cellSize`, `width`,
-`height`) and one `uint32` classification per point. Cells are row-major with x varying fastest;
-bounds include the minimum and exclude the maximum. Each cell produces:
+`height`) and one `uint32` classification per point. Cells are row-major with x varying fastest.
+The default membership computes the quotient in float32 and uses its half-open cell bounds.
+Set `grid.cellMembership: 'exact'` to compare against the world-space faces of the stored float32
+grid. Use the same grid membership and row direction for all point-cloud stages sharing the
+raster. Height interpolation weights still use float32. Each cell produces four results.
 
 - `terrain`: minimum elevation among finite `groundClass` points (default LAS class 2).
 - `surface`: maximum elevation among all finite points.
-- `canopy`: surface minus terrain where both exist.
-- `coverage`: bit 1 has any point; bit 2 has classified ground.
+- `canopy` is surface minus terrain where both exist and the result fits float32. Canopy overflow
+  writes zero and leaves the terrain and surface values intact.
+- `coverage` uses mask `1` for any point, mask `2` for classified ground, and mask `4` for canopy
+  overflow.
 
 Points with an infinite or NaN coordinate are excluded. Every finite float32 elevation is eligible.
-Outputs are zero where unsupported, so always consume coverage. A sorted cell index makes the
-reduction O(points + cells) after sorting.
+Outputs are zero where unsupported, so always consume coverage. After sorting, a parallel
+reduction accumulates extrema per cell and publishes one result per cell.
 
 For a raster/terrain handoff, convert both validity and geometry. Surface validity requires
-`(coverage & 1) != 0`; terrain and canopy validity require `(coverage & 2) != 0`. Raw coverage
-is not a terrain validity mask: `[1,3]` means `[0,1]` ground validity. Keep a ground elevation
-of zero valid; `noDataValue: 0` would discard it. Prepare a separate ground-validity buffer
-before wrapping terrain with `makeGPURasterBand`.
+`(coverage & 1) != 0`. Terrain validity requires `(coverage & 2) != 0`. Canopy validity also
+requires `(coverage & 4) == 0`. For terrain coverage `[1, 3, 7]`, the ground validity is
+`[0, 1, 1]`. Keep a ground elevation of zero valid by passing a separate ground-validity buffer
+to `makeGPURasterBand`.
 
 Point-cloud `origin` is the minimum XY corner. Raster affine origin is the corner of row zero.
 A southward 2×2 point-cloud grid with origin `[100,200]` and cell size 10 needs raster origin
@@ -2227,3 +2824,100 @@ not a new numerical implementation. Voxel merge requires sufficient statistics, 
 IDs/grid and explicit disjoint ownership; it is not raw-point voxel downsampling. See the
 [Kepler example contract and output table](https://github.com/visgl/luma-contributors/blob/master/examples/deck/kepler-compute/README.md#point-cloud-contributor-catalog)
 for input aliases, capacities, output columns, publication steps and remaining form limitations.
+
+## COPC point-cloud pages
+
+### COPCPointCloudPages
+
+Import `COPCPointCloudPages` from `@luma-contributors/analysis/pointcloud-analysis`. Create a public
+`COPCTileSource` from `@loaders.gl/tiles-3d` `~5.0.3` and pass it to
+`await COPCPointCloudPages.create(props)`. Choose
+nodes with `source.getRootTile()` and `source.getChildren(tile)` and iterate
+`pages.readNode(tile, signal)` for each selected node. Close the source when paging finishes.
+The caller owns hierarchy traversal, cancellation, scheduling, and source lifetime.
+
+#### `COPCPointCloudPages` parameters
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | `string` | Optional error prefix. |
+| `source` | `COPCPointCloudPagesProps['source']` | Loader metadata and progressive node reads. |
+| `spatialContext` | `LASPointCloudSpatialContext` | Planar native Cartesian coordinates with equal linear XYZ units. For metres, use `coordinateSpace: 'planar'`, `metric: 'native'`, `units: 'meters'` and `axisMetersPerUnit: [1, 1, 1]`. |
+| `origin` | `readonly [number, number, number]` | Shared binary64 origin in native Cartesian units. Defaults to the file-wide bounds midpoint, with XY taken from the frame's storage convention when required. Supplied XY must agree with that convention. |
+| `batchSize` | `number` | Maximum decoded rows per page, from 1 to 65,536. Defaults to 65,536. |
+| `unprojectPosition` | `COPCUnprojectPosition` | Required for `lnglat-offsets`. Invert the loader's exact transform, including the tile origin's Z, with a height-independent horizontal inverse. The per-point Z offsets already use native units. |
+
+A full node read checks its decoded count against the descriptor. The count is a nonnegative
+signed int32 and the canonical `depth-x-y-z` key has depth at most 31, with each coordinate in
+the depth's range. Even a zero-count descriptor is checked against the source. An empty node can
+have children. Stopping iteration early gives only the consumed prefix.
+
+Every page includes its `nodeId`, first node ordinal `nodeRowOffset`, and `LASPointCloud`.
+Use `(source identity, nodeId, cloud.data.sourceRows[row])` to identify the original stored record.
+Ordinals are zero-based within a node and stable across batching and traversal order. Re-reading
+a node returns the same identities. Coincident points remain distinct records. Output columns
+include packed `float32x3` positions, `uint32` source ordinals, classifications, intensities and
+return dimensions, and GPS time as low then high `uint32` words of the original binary64 value
+with its LAS header encoding carried by the cloud.
+
+The loader applies the LAS scale and offset in binary64 and stores tile offsets in float32.
+The adapter reconstructs coordinates and subtracts the common origin in binary64 before packing
+the local analysis positions. The public progressive API exposes float32 tile offsets, so native
+precision is limited and the page reports `approximation = 1`. Every page shares the pager's
+resolved spatial context, frame identity and XYZ storage origin, including sources without an
+explicit frame ID.
+Consume and release one page at a time to bound decoded columns and per-page GPU
+scratch. Budget compressed storage separately for each active node read. The loader can retain
+received chunks and allocate a contiguous buffer for the full compressed node even with
+`batchSize: 1`.
+
+### GPUCOPCPageOctree
+
+Import `GPUCOPCPageOctree` from `@luma-contributors/analysis/pointcloud-analysis`.
+Call `page.cloud.addToGraph(graph, views)` with distinct caller-owned imported buffers with
+`STORAGE | COPY_DST`, packed formats and exact page row counts. Then add
+`new GPUCOPCPageOctree({page, positions: views.positions, output})` to the graph. Keep the packed
+position bytes immutable for the tree's lifetime. Each page produces its own tree.
+
+#### `GPUCOPCPageOctree` parameters
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | `string` | Unique graph ID. Defaults to a name derived from the node ID and batch offset. Supply distinct IDs when those identities coincide in a graph. |
+| `page` | `COPCPointCloudPage` | Decoded page with 1–65,536 rows. |
+| `positions` | `GraphDataView<'float32x3'>` | One immutable packed XYZ view matching the page. |
+| `maximumDepth` | `number` | Number of subdivisions below the root, 0–10. Defaults to 6. |
+| `nodePointLimit` | `number` | Maximum points sampled at a nonterminal node, 1–65,536. Defaults to 64. |
+| `samplingLevels` | `number` | Log2 sampling cell count per axis, 1–10. Defaults to 2. |
+| `output` | `GPUCOPCPageOctreeOutput` | Packed caller-owned point indices, node records and six separate scalar views. |
+
+Construction uses the minimum packed XYZ corner as the cube `origin`. The widest axis span plus
+`max(2^-126, 2^-23 × maxAbsCoordinate)` gives the padded `size` after rounding to float32.
+The padded extent and all upper faces must be finite and each axis must have positive span.
+This can reject extreme spans whose unpadded extent fits float32. The reported `origin` and
+`size` use the shared local frame and can be used to interpret Morton prefixes.
+
+Allocate one `uint32` index per page row and eight `uint32` words per node, with 1–65,536 nodes
+of capacity. Capacity equal to the page's point count suffices. The breadth-first record layout is
+prefix, level, parent, first child, child mask, point offset, point count, and subtree point count.
+`0xffffffff` marks an absent parent or first child. Node ranges are additive and own each
+accepted point once. Map these page-local indices through `sourceRows` to recover original node
+ordinals. Output views can share storage at disjoint logical ranges. The six co-bound status
+scalars must also have disjoint aligned binding ranges.
+
+| Scalar | Meaning |
+|---|---|
+| `count` | Stored node count. |
+| `requiredCount` | Unclamped node requirement. |
+| `overflow` | One when the required node records exceed capacity. |
+| `invalidCount` | Rejected position rows. |
+| `complete` | One when every resident row belongs to the tree and all node records fit. Check before consuming the output. Whole-file coverage also requires independent node-selection evidence. |
+| `approximation` | One for loader tile-offset rounding. |
+
+The standalone PDAL qualification compares the same two-node, five-record synthetic COPC file with
+`readers.copc`. It checks projected decoding and the inverse, native coordinates and bounds
+within `2e-8` metres, and exact counts, attributes and record-to-node ordinals. The headless
+fixture exercises additive ownership, overflow, adjacent storage ranges and repeated graph
+submission. The PDAL comparison and GPU execution remain qualification steps.
+
+{/* lens:GPUCOPCPageOctree */}

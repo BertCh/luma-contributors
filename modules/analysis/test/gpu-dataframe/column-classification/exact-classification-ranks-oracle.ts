@@ -60,8 +60,7 @@ export function getLegacyClassBreaksOracle(sorted: readonly number[], classCount
     const height = Math.fround((sorted.length - 1) * Math.fround((index + 1) / classCount));
     const lower = Math.floor(height);
     return Math.fround(
-      sorted[lower] +
-        Math.fround(Math.fround(sorted[lower + 1] - sorted[lower]) * (height - lower))
+      sorted[lower] + Math.fround(Math.fround(sorted[lower + 1] - sorted[lower]) * (height - lower))
     );
   });
   return Float32Array.of(sorted[0], ...inner, sorted[sorted.length - 1]);

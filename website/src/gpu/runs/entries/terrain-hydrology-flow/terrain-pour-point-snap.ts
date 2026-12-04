@@ -3,7 +3,10 @@
 
 import {createWGSLKernelNode} from '@luma-contributors/analysis/analysis-core';
 import {GPUTerrainPourPointSnap} from '@luma-contributors/analysis/gpu-terrain';
-import {makeGPURasterBand, makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
+import {
+  makeGPURasterBand,
+  makeGPURasterMetadata
+} from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
 import {chooseSticky, createPointIndex, getRasterCellCenter} from '../../pick';
 import {parameters} from './terrain-pour-point-snap.parameters';
@@ -18,7 +21,8 @@ const NO_DATA = -9999;
 export default defineOperationRun({
   parameters,
   rebuildOn: ['searchDistance'],
-  caption: 'Move an outlet on a synthetic sheared grid. Lines show where the GPU snaps each outlet.',
+  caption:
+    'Move an outlet on a synthetic sheared grid. Lines show where the GPU snaps each outlet.',
   createInputs({world}) {
     const grid = makeGPURasterMetadata({width: COLUMNS, height: ROWS});
     // As in the GPU fixture, a row step also moves half a column in ground space.
@@ -171,7 +175,9 @@ fn drawCellCenter(cell: u32) -> vec2f {
       }
       return {
         rerun: moved,
-        glyphs: [{shape: 'crosshair', at: [inputs.centers[2 * cell], inputs.centers[2 * cell + 1]]}],
+        glyphs: [
+          {shape: 'crosshair', at: [inputs.centers[2 * cell], inputs.centers[2 * cell + 1]]}
+        ],
         readout: `${result}${!moved && count ? ` · ${count[0]} unresolved` : ''}`
       };
     }
@@ -185,7 +191,13 @@ fn drawCellCenter(cell: u32) -> vec2f {
       rows: ROWS,
       range: [0, 80]
     },
-    {layer: 'dots', context: true, positions: outputs.origins, values: outputs.outletIds, radius: 4},
+    {
+      layer: 'dots',
+      context: true,
+      positions: outputs.origins,
+      values: outputs.outletIds,
+      radius: 4
+    },
     {layer: 'lines', segments: outputs.links, segmentValues: outputs.snappedIds, radius: 2},
     {layer: 'dots', positions: outputs.destinations, values: outputs.snappedIds, radius: 6}
   ]

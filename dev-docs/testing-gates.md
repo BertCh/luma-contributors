@@ -162,7 +162,7 @@ Selections are persisted before launch. `attemptedSteps` includes a launched fai
 `executedSteps` retains successfully completed steps. Fresh Node and headless JSON reports have
 run-specific filenames, digests and byte lengths, including failed reports, so later runs cannot
 overwrite earlier evidence. Each headless command must account for its exact chunk and file arguments. Chunks are packed by
-default (`planHeadlessChunks`: at most 24 files and about 120 s predicted from the latest reports,
+default (`planHeadlessChunks`: at most 16 files and about 120 s predicted from the latest reports,
 each slow-manifest file alone); the plan, with each chunk's directories, is in the receipt, and
 `--chunking directory` gives one chunk per directory. Before each step's chunks, `vitest list
 --filesOnly` must discover the same files as the inventory. Each headless chunk holds the

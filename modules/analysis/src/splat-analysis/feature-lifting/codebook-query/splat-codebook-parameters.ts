@@ -131,24 +131,40 @@ export function snapshotSplatCodebookInputStatus(
   allowed: readonly SplatCodebookInputStatusField[]
 ) {
   if (status === undefined) return undefined;
-  validateSplatCodebookRecord(id, 'inputStatus', status);
+  const views = snapshotSplatCodebookStatusViews(id, 'inputStatus', status, allowed);
+  const {complete} = views;
+  validateRequirement(
+    id,
+    complete !== undefined,
+    'inputStatus.complete must be one packed uint32 view'
+  );
+  return {...views, complete};
+}
+
+export function snapshotSplatCodebookStatusViews<Field extends SplatCodebookInputStatusField>(
+  id: string,
+  statusPath: string,
+  status: object,
+  allowed: readonly Field[]
+): Partial<Record<Field, GPUStatusScalar>> {
+  validateSplatCodebookRecord(id, statusPath, status);
   const unsupportedField = (key: PropertyKey) =>
-    `inputStatus.${String(key)} is unsupported (accepted fields ${allowed.join(', ')})`;
+    `${statusPath}.${String(key)} is unsupported (accepted fields ${allowed.join(', ')})`;
   validateStatusFields(id, status, allowed, unsupportedField);
   const original = getSplatCodebookStatusDeclarations(status, allowed);
   // Read every accepted scalar once, including inputIncomplete even when initially absent.
   const captured = captureConstructionFieldSubset(
-    status as Partial<Record<SplatCodebookInputStatusField, unknown>>,
+    status as Partial<Record<Field, unknown>>,
     allowed
   );
   validateStatusFields(id, status, allowed, unsupportedField);
   const current = getSplatCodebookStatusDeclarations(status, allowed);
-  const views: Partial<Record<SplatCodebookInputStatusField, GPUStatusScalar>> = {};
+  const views: Partial<Record<Field, GPUStatusScalar>> = {};
   for (const name of allowed) {
     const before = original.get(name);
     const after = current.get(name);
     const value = captured[name];
-    const path = `inputStatus.${name}`;
+    const path = `${statusPath}.${name}`;
     validateRequirement(id, !before || after !== undefined, `${path} disappeared during capture`);
     // Compare declarations without calling a getter a second time. An effective data property
     // also has to name the view that was read, including when the caller supplied a Proxy.
@@ -168,13 +184,7 @@ export function snapshotSplatCodebookInputStatus(
       views[name] = value;
     }
   }
-  const {complete} = views;
-  validateRequirement(
-    id,
-    complete !== undefined,
-    'inputStatus.complete must be one packed uint32 view'
-  );
-  return {...views, complete};
+  return views;
 }
 
 function getSplatCodebookStatusDeclarations(
@@ -208,11 +218,15 @@ export function validateSplatCodebookView<Format extends 'float32' | 'uint32'>(
   validateViewLength(id, path, view, length);
 }
 
-export function snapshotSplatCodebookStatus(id: string, status: GPUSplatCodebookStatus) {
-  validateSplatCodebookRecord(id, 'output.status', status);
-  const snapshot = captureWritableStatusFields(id, status, STATUS_FIELDS);
+export function snapshotSplatCodebookStatus(
+  id: string,
+  status: GPUSplatCodebookStatus,
+  path = 'output.status'
+) {
+  validateSplatCodebookRecord(id, path, status);
+  const snapshot = captureWritableStatusFields(id, status, STATUS_FIELDS, path);
   for (const name of STATUS_FIELDS) {
-    validateSplatCodebookView(id, `output.status.${name}`, snapshot[name], 'uint32', 1);
+    validateSplatCodebookView(id, `${path}.${name}`, snapshot[name], 'uint32', 1);
   }
   return snapshot;
 }

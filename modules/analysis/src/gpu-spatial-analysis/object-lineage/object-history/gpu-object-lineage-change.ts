@@ -23,7 +23,8 @@ import {
   validateMaximumCount,
   validateRequirement,
   validateSinglePackedView,
-  validateViewLength
+  validateViewLength,
+  validateWritableBuffersDisjointFromReadOnly
 } from '../../../analysis-core/kernels/gpu-contributor-utils';
 import {MAXIMUM_BAYESIAN_CHANGE_ROW_COUNT} from '../../bayesian-change/bayesian-change-parameters';
 import type {GPUBayesianChangeAccumulationOutput} from '../../bayesian-change/index';
@@ -37,6 +38,7 @@ import type {GPUObjectLineageOutput} from '../object-lineage-types';
 import {createObjectHistoryNodes} from './object-history-nodes';
 import {
   BAYESIAN_COMMAND_NODE_ALLOWANCE,
+  CHANGE_EPOCH_PARAMETER_LENGTH,
   EMPTY_HISTORY_STORAGE_BINDING_COUNT,
   HISTORY_COMMAND_NODE_ALLOWANCE,
   MAXIMUM_HISTORY_STORAGE_BINDING_COUNT,
@@ -55,6 +57,10 @@ export type GPUObjectLineageChangeOutput = {
   observationStates: GraphDataView<'uint32'>;
   posterior: GPUBayesianChangeAccumulationOutput['posterior'];
   validity: GPUBayesianChangeAccumulationOutput['validity'];
+  /** First qualifying onset, as a zero-based ordinal epoch per selected series or 0xffffffff. */
+  onsetEpoch?: GraphDataView<'uint32'>;
+  /** First qualifying reversal strictly after onset, one ordinal per selected series or 0xffffffff. */
+  reversalEpoch?: GraphDataView<'uint32'>;
   status: GPUBayesianChangeAccumulationOutput['status'] & {
     /** One unless lineage.status.complete is exactly 1. This also clears complete. */
     inputIncomplete: GraphDataView<'uint32'>;
@@ -84,6 +90,12 @@ export type GPUObjectLineageChangeProps = {
   missedLikelihoods: GraphDataView<'float32x3'>;
   /** Series-major survey coverage. Zero is occluded/non-surveyed, nonzero is surveyed. */
   mask: GraphDataView<'uint32'>;
+  /**
+   * Packed float32 thresholds from getGPUObjectLineageChangeParameterValues.
+   * Supply exactly when at least one epoch output is requested. Malformed values clear
+   * output.status.complete and yield missing epochs.
+   */
+  parameters?: GraphDataView<'float32'>;
   /** Caller-owned destinations. Slot row = series row × epochCount + epoch. */
   output: GPUObjectLineageChangeOutput;
 };
@@ -108,6 +120,14 @@ function validateRecord(id: string, path: string, value: unknown): void {
  * Split and merge edges never copy evidence between series. Reappearance on a different lineage
  * ID starts its own series. An unknown ID invalidates all its slots.
  *
+ * Optional epoch outputs use the combined-change posterior. Detections and surveyed misses
+ * with valid posteriors are eligible, including the first such epoch and threshold equality.
+ * Onset is the first eligible epoch at or above the onset threshold. Reversal is the first
+ * later eligible epoch at or below the reversal threshold. A pre-birth slot or coverage gap
+ * can carry a posterior but is ineligible. These epochs summarize evidence for a fixed
+ * hypothesis. They are provisional whenever the existing completeness certificate is zero.
+ * Malformed thresholds clear complete and write missing epochs without changing posteriors.
+ *
  * Compile-time: id, epochCount, view identities and shapes. Per-frame: all view contents.
  * Malformed likelihoods and products below the supported range invalidate their slot without
  * contributing to subsequent posteriors.
@@ -119,7 +139,8 @@ export class GPUObjectLineageChange implements GPUCommandNodeProducer {
   readonly id: string;
   readonly estimatedCommandNodeCount: number;
   private readonly props: Readonly<GPUObjectLineageChangeProps>;
-  private readonly views: Readonly<Record<string, GraphDataView>>;
+  private readonly views: Readonly<Record<string, GraphDataView | undefined>>;
+  private readonly activeViews: Readonly<Record<string, GraphDataView | undefined>>;
 
   constructor(source: GPUObjectLineageChangeProps) {
     validateRecord(OBJECT_LINEAGE_CHANGE_ID, 'props', source);
@@ -134,6 +155,7 @@ export class GPUObjectLineageChange implements GPUCommandNodeProducer {
       'appearanceEvidence',
       'missedLikelihoods',
       'mask',
+      'parameters',
       'output'
     ]);
     const id = fields.id ?? OBJECT_LINEAGE_CHANGE_ID;
@@ -159,6 +181,8 @@ export class GPUObjectLineageChange implements GPUCommandNodeProducer {
       'observationStates',
       'posterior',
       'validity',
+      'onsetEpoch',
+      'reversalEpoch',
       'status'
     ]);
     validateRecord(id, 'output.status', outputFields.status);
@@ -172,7 +196,7 @@ export class GPUObjectLineageChange implements GPUCommandNodeProducer {
     const validateColumn = (
       name: string,
       view: GraphDataView,
-      format: 'uint32' | 'float32x3' | 'float32x4',
+      format: 'uint32' | 'float32' | 'float32x3' | 'float32x4',
       length?: number
     ) => {
       validateSinglePackedView(view, [format], identity, name);
@@ -214,7 +238,12 @@ export class GPUObjectLineageChange implements GPUCommandNodeProducer {
     validateColumn('missedLikelihoods', fields.missedLikelihoods, 'float32x3', objectCount);
     validateColumn('mask', fields.mask, 'uint32', rowCount);
     validateColumn('semanticLabels', fields.semanticLabels, 'uint32', observationCount);
-    validateColumn('semanticLikelihoods', fields.semanticLikelihoods, 'float32x3', observationCount);
+    validateColumn(
+      'semanticLikelihoods',
+      fields.semanticLikelihoods,
+      'float32x3',
+      observationCount
+    );
     validateColumn('appearanceEvidence', fields.appearanceEvidence, 'float32x3', observationCount);
     validateColumn('output.observationRows', output.observationRows, 'uint32', rowCount);
     validateColumn('output.semanticLabels', output.semanticLabels, 'uint32', rowCount);
@@ -222,17 +251,37 @@ export class GPUObjectLineageChange implements GPUCommandNodeProducer {
     validateColumn('output.observationStates', output.observationStates, 'uint32', rowCount);
     validateColumn('output.posterior', output.posterior, 'float32x4', rowCount);
     validateColumn('output.validity', output.validity, 'uint32', rowCount);
+    const epochOutputs = {
+      'output.onsetEpoch': output.onsetEpoch,
+      'output.reversalEpoch': output.reversalEpoch
+    };
+    const hasEpochOutput = output.onsetEpoch !== undefined || output.reversalEpoch !== undefined;
+    validateRequirement(
+      id,
+      (fields.parameters !== undefined) === hasEpochOutput,
+      'parameters must be supplied exactly when output.onsetEpoch or output.reversalEpoch is requested'
+    );
+    if (fields.parameters !== undefined) {
+      validateColumn('parameters', fields.parameters, 'float32', CHANGE_EPOCH_PARAMETER_LENGTH);
+    }
+    for (const [name, view] of Object.entries(epochOutputs)) {
+      if (view !== undefined) validateColumn(name, view, 'uint32', objectCount);
+    }
     for (const name of OBJECT_HISTORY_STATUS_FIELDS) {
       validateColumn(`output.status.${name}`, status[name], 'uint32', 1);
     }
 
+    const statusInputs = {
+      'lineage.status.complete': lineageStatus.complete,
+      parameters: fields.parameters
+    };
+    const bayesianInputs = {...statusInputs, priors: fields.priors};
     const inputs = {
+      ...bayesianInputs,
       'lineage.history.objectIds': history.objectIds,
       'lineage.history.observationRows': history.observationRows,
       'lineage.history.epochs': history.epochs,
-      'lineage.status.complete': lineageStatus.complete,
       objectIds: fields.objectIds,
-      priors: fields.priors,
       missedLikelihoods: fields.missedLikelihoods,
       mask: fields.mask,
       semanticLabels: fields.semanticLabels,
@@ -255,20 +304,30 @@ export class GPUObjectLineageChange implements GPUCommandNodeProducer {
       'output.observationStates': output.observationStates,
       'output.posterior': output.posterior,
       'output.validity': output.validity,
+      ...epochOutputs,
       ...statusOutputs
     };
     const activeOutputs = rowCount === 0 ? statusOutputs : outputs;
-    const activeInputs = rowCount === 0
-      ? {'lineage.status.complete': lineageStatus.complete}
-      : inputs;
+    const activeInputs =
+      rowCount === 0 ? statusInputs : observationCount === 0 ? bayesianInputs : inputs;
     validateGraphOutputsDisjointFromInputs(id, activeOutputs, activeInputs);
     validateDisjointWritableViews(id, outputs, {separateDispatches: true});
     if (rowCount === 0) {
       validateDisjointWritableViews(id, statusOutputs, {strictAlignedBindings: true});
     } else {
-      validateGraphOutputsDisjointFromInputs(id, gatheredOutputs, {
-        'output.observationRows': output.observationRows
-      });
+      if (observationCount > 0) {
+        validateGraphOutputsDisjointFromInputs(id, gatheredOutputs, {
+          'output.observationRows': output.observationRows
+        });
+      }
+      if (hasEpochOutput) {
+        validateWritableBuffersDisjointFromReadOnly(id, epochOutputs, {
+          'output.observationStates': output.observationStates,
+          'output.posterior': output.posterior,
+          'output.validity': output.validity
+        });
+        validateDisjointWritableViews(id, epochOutputs, {strictAlignedBindings: true});
+      }
       // Lookup, Bayesian posterior/status, and the combined certificate write in separate passes.
       const writableGroups = [
         {
@@ -294,8 +353,11 @@ export class GPUObjectLineageChange implements GPUCommandNodeProducer {
     this.id = id;
     this.props = Object.freeze({...fields, lineage, output});
     this.views = Object.freeze({...inputs, ...outputs});
+    this.activeViews = Object.freeze({...activeInputs, ...activeOutputs});
     this.estimatedCommandNodeCount =
-      rowCount === 0 ? 1 : HISTORY_COMMAND_NODE_ALLOWANCE + BAYESIAN_COMMAND_NODE_ALLOWANCE;
+      rowCount === 0
+        ? 1
+        : HISTORY_COMMAND_NODE_ALLOWANCE + BAYESIAN_COMMAND_NODE_ALLOWANCE + Number(hasEpochOutput);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 
@@ -308,7 +370,9 @@ export class GPUObjectLineageChange implements GPUCommandNodeProducer {
     validateMaximumCount(
       id,
       'storage bindings per pass',
-      rowCount === 0 ? EMPTY_HISTORY_STORAGE_BINDING_COUNT : MAXIMUM_HISTORY_STORAGE_BINDING_COUNT,
+      rowCount === 0
+        ? EMPTY_HISTORY_STORAGE_BINDING_COUNT + Number(props.parameters !== undefined)
+        : MAXIMUM_HISTORY_STORAGE_BINDING_COUNT,
       graph.device.limits.maxStorageBuffersPerShaderStage,
       'device.limits.maxStorageBuffersPerShaderStage'
     );
@@ -324,20 +388,17 @@ export class GPUObjectLineageChange implements GPUCommandNodeProducer {
         'device compute workgroup limits'
       );
     }
-    const activeViews = Object.fromEntries(Object.entries(views).filter(([name, view]) =>
-      rowCount === 0
-        ? name === 'lineage.status.complete' || name.startsWith('output.status.')
-        : view.length > 0
-    ));
-    validateSpatialJoinBindings(
-      graph,
-      id,
-      activeViews,
-      rowCount === 0 ? {} : {
-        'history key scratch': props.lineage.history.objectIds.length * Uint32Array.BYTES_PER_ELEMENT,
-        'Bayesian likelihood scratch': rowCount * 3 * Float32Array.BYTES_PER_ELEMENT
+    const observationCount = props.lineage.history.objectIds.length;
+    const scratchByteLengths: Record<string, number> = {};
+    if (rowCount > 0) {
+      if (observationCount > 0) {
+        scratchByteLengths['history key scratch'] =
+          observationCount * Uint32Array.BYTES_PER_ELEMENT;
       }
-    );
+      scratchByteLengths['Bayesian likelihood scratch'] =
+        rowCount * 3 * Float32Array.BYTES_PER_ELEMENT;
+    }
+    validateSpatialJoinBindings(graph, id, this.activeViews, scratchByteLengths);
     return createObjectHistoryNodes(graph, id, props);
   }
 }

@@ -215,7 +215,15 @@ it('decodes translated, upsampled logits and rewrites labels, ranks and complete
       masked,
       decodeMaskOnCPU({...scene, predictionValidity: maskedTaps, confidenceThreshold: 0.6})
     );
-    expect(masked.classIds.slice(0, 7)).toEqual([1, UNKNOWN, UNKNOWN, UNKNOWN, 2, UNKNOWN, UNKNOWN]);
+    expect(masked.classIds.slice(0, 7)).toEqual([
+      1,
+      UNKNOWN,
+      UNKNOWN,
+      UNKNOWN,
+      2,
+      UNKNOWN,
+      UNKNOWN
+    ]);
 
     predictionValidity.buffer.write(scene.predictionValidity);
     predictionComplete.buffer.write(new Uint32Array([2]));
@@ -257,10 +265,18 @@ it('ranks NHWC logits whose probabilities collapse and accepts exact threshold e
     const sourceSize = [2, 2] as const;
     const geometry = getGPUModelTensorGeometry(sourceGrid, model);
     const predictions = new Float32Array([
-      3e38, -3e38, -2e38,
-      0, 0, -1000,
-      -5, -4, -3,
-      3, Infinity, 7
+      3e38,
+      -3e38,
+      -2e38,
+      0,
+      0,
+      -1000,
+      -5,
+      -4,
+      -3,
+      3,
+      Infinity,
+      7
     ]);
     const inputValidity = new Uint32Array([1, 1, 1, 1]);
     const decoded = fixture.destinations(4, 3);

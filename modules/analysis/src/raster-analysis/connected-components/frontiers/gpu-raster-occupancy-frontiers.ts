@@ -9,7 +9,11 @@ import {
   type GPUCommandNodeProducer,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
-import {GPURaster, type GPURasterBufferBand, type GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import {
+  GPURaster,
+  type GPURasterBufferBand,
+  type GPURasterMetadata
+} from '@luma.gl/graph/gpu-raster';
 import {
   captureConstructionFields,
   captureWritableStatusFields
@@ -39,6 +43,17 @@ import {
   GPURasterConnectedComponents,
   type GPURasterComponentStatus
 } from '../gpu-raster-connected-components';
+import {
+  createFrontierInformationGainNodes,
+  preflightFrontierInformationGain
+} from './occupancy-frontier-information-gain-kernels';
+import {
+  captureFrontierInformationGain,
+  getFrontierGainCommandNodeEstimate,
+  type FrontierInformationGain,
+  type GPURasterFrontierInformationGainOptions,
+  type GPURasterFrontierInformationGainOutput
+} from './occupancy-frontier-information-gain-parameters';
 import {
   createFrontierClassificationNode,
   createFrontierSourceIdsNode
@@ -73,6 +88,8 @@ export type GPURasterOccupancyFrontiersOutput = {
   /** One for every frontier cell, including regions dropped from the table, zero elsewhere. */
   validity: GraphDataView<'uint32'>;
   frontiers: GPURasterFrontierTable;
+  /** Optional scoring destinations. Supply with the informationGain sensor options. */
+  informationGain?: GPURasterFrontierInformationGainOutput;
 };
 
 export type GPURasterOccupancyFrontiersProps = {
@@ -93,6 +110,8 @@ export type GPURasterOccupancyFrontiersProps = {
   connectivity: 4 | 8;
   /** Connected-component round budget, 1–1024. Defaults to 32. */
   maximumIterations?: number;
+  /** Optional bounded rays shared by all published frontier representatives. */
+  informationGain?: GPURasterFrontierInformationGainOptions;
   output: GPURasterOccupancyFrontiersOutput;
 };
 
@@ -101,14 +120,18 @@ export type GPURasterOccupancyFrontiersProps = {
  * Four-connectivity uses shared edges and eight-connectivity adds shared corners. Cell indices
  * follow the input grid's row-major order, including on a negative or sheared affine.
  *
- * Per-frame: occupancy words, validity flags, source IDs and the optional nodata settings view.
- * Compile-time: ID, grid, connectivity, iteration budget, view shapes, optional ports, and the
- * fallback band metadata used without settings.
+ * Per-frame: occupancy words, validity flags, source IDs, optional nodata settings and ray offsets.
+ * Compile-time: ID, grid, connectivity, iteration budget, view shapes, optional ports, fallback
+ * band metadata, sensor rule and maximum ray offset.
  *
  * The table's capacity is its common column length. Only its prefix [0, status.count) is live.
  * Overflow drops rows with the largest representative indices and leaves the label raster intact.
  * On exhaustion, the delegated component solver publishes its current partition, which can split
  * true regions. The mask remains exact. Status.complete certifies convergence and a whole table.
+ * Optional information gain counts unique unknown cells per published representative, using rays
+ * from the center of its cell to the centers of offset cells. Exact corner crossings advance
+ * diagonally. Rays end at an occupied cell, the grid edge, the endpoint, or the first unknown
+ * under the first-unknown rule. Scores and the winner are provisional if scoring is incomplete.
  */
 export class GPURasterOccupancyFrontiers implements GPUCommandNodeProducer {
   readonly id: string;
@@ -119,7 +142,8 @@ export class GPURasterOccupancyFrontiers implements GPUCommandNodeProducer {
   private readonly parameters: GraphDataView<'uint32'> | undefined;
   private readonly connectivity: 4 | 8;
   private readonly maximumIterations: number;
-  private readonly output: GPURasterOccupancyFrontiersOutput;
+  private readonly output: Omit<GPURasterOccupancyFrontiersOutput, 'informationGain'>;
+  private readonly informationGain: FrontierInformationGain | undefined;
   private readonly views: readonly (GraphDataView | undefined)[];
 
   constructor(props: GPURasterOccupancyFrontiersProps) {
@@ -131,6 +155,7 @@ export class GPURasterOccupancyFrontiers implements GPUCommandNodeProducer {
       'parameters',
       'connectivity',
       'maximumIterations',
+      'informationGain',
       'output'
     ]);
     const {id = 'raster-occupancy-frontiers', connectivity, sourceIds, parameters} = captured;
@@ -172,11 +197,18 @@ export class GPURasterOccupancyFrontiers implements GPUCommandNodeProducer {
     );
     for (const [path, view] of Object.entries(statusViews)) validateFrontierView(id, path, view, 1);
 
+    const informationGain = captureFrontierInformationGain(
+      id,
+      captured.informationGain,
+      output.informationGain,
+      frontiers
+    );
     const inputs = {
       'input.storage.values': occupancy.storage.values,
       'input.validity': occupancy.validity,
       sourceIds,
-      parameters
+      parameters,
+      'informationGain.rayOffsets': informationGain?.rayOffsets
     };
     const outputs = {
       'output.labels': labels,
@@ -184,7 +216,12 @@ export class GPURasterOccupancyFrontiers implements GPUCommandNodeProducer {
       'output.frontiers.ids': frontiers.ids,
       'output.frontiers.cellCount': frontiers.cellCount,
       'output.frontiers.sourceIds': frontiers.sourceIds,
-      ...statusViews
+      ...statusViews,
+      'output.informationGain.visibleUnknownCellCount':
+        informationGain?.output.visibleUnknownCellCount,
+      'output.informationGain.bestRepresentative': informationGain?.output.bestRepresentative,
+      'output.informationGain.status.complete': informationGain?.output.status.complete,
+      'output.informationGain.status.invalidCount': informationGain?.output.status.invalidCount
     };
     validateGraphOutputsDisjointFromInputs(id, outputs, inputs);
     validateDisjointWritableViews(id, outputs, {separateDispatches: true});
@@ -197,11 +234,14 @@ export class GPURasterOccupancyFrontiers implements GPUCommandNodeProducer {
     this.parameters = parameters;
     this.connectivity = connectivity;
     this.maximumIterations = maximumIterations;
-    this.output = output;
+    this.output = {labels, validity, frontiers};
+    this.informationGain = informationGain;
     this.views = [...Object.values(inputs), ...Object.values(outputs)];
     this.estimatedCommandNodeCount =
       getComponentCommandNodeEstimate(cellCount, maximumIterations, capacity > 0, false) +
-      1 + Number(capacity > 0);
+      1 +
+      Number(capacity > 0) +
+      (informationGain ? getFrontierGainCommandNodeEstimate(capacity) : 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 
@@ -209,6 +249,7 @@ export class GPURasterOccupancyFrontiers implements GPUCommandNodeProducer {
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, grid, input, sourceIds, parameters, output, connectivity, maximumIterations} = this;
+    const {informationGain} = this;
     const {frontiers, labels, validity} = output;
     const cellCount = labels.length;
     const capacity = frontiers.ids.length;
@@ -216,9 +257,17 @@ export class GPURasterOccupancyFrontiers implements GPUCommandNodeProducer {
     validateRasterStorageBindings(graph, id, [], {
       'component measurement column': Math.max(1, capacity) * Uint32Array.BYTES_PER_ELEMENT
     });
+    if (informationGain) {
+      preflightFrontierInformationGain(graph, id, cellCount, capacity, informationGain);
+    }
 
     const classes = createTransientView(graph, `${id}-classes`, 'uint32', cellCount);
-    const column = (name: string) => createTransientView(graph, `${id}-${name}`, 'uint32', capacity);
+    const occupancyStates =
+      informationGain && capacity > 0
+        ? createTransientView(graph, `${id}-internal-information-gain-states`, 'uint32', cellCount)
+        : undefined;
+    const column = (name: string) =>
+      createTransientView(graph, `${id}-${name}`, 'uint32', capacity);
     const components = new GPURasterConnectedComponents({
       id: `${id}-components`,
       grid,
@@ -243,9 +292,28 @@ export class GPURasterOccupancyFrontiers implements GPUCommandNodeProducer {
     });
     const componentNodes = components.getCommandNodes(graph);
     return [
-      createFrontierClassificationNode(graph, id, grid, input, connectivity, classes, parameters),
+      createFrontierClassificationNode(
+        graph,
+        id,
+        grid,
+        input,
+        connectivity,
+        classes,
+        parameters,
+        occupancyStates
+      ),
       ...componentNodes,
-      ...(capacity > 0 ? [createFrontierSourceIdsNode(graph, id, frontiers, sourceIds)] : [])
+      ...(capacity > 0 ? [createFrontierSourceIdsNode(graph, id, frontiers, sourceIds)] : []),
+      ...(informationGain
+        ? createFrontierInformationGainNodes(
+            graph,
+            id,
+            grid,
+            frontiers,
+            informationGain,
+            occupancyStates
+          )
+        : [])
     ];
   }
 }
@@ -298,14 +366,30 @@ function captureOccupancyBand(
     'input.scale and input.offset must be identity (1 and 0)'
   );
   const {values} = captureConstructionFields(captured.storage, ['values']);
-  validateRequirement(id, values != null, `input.storage.values must contain packed ${captured.format} samples`);
+  validateRequirement(
+    id,
+    values != null,
+    `input.storage.values must contain packed ${captured.format} samples`
+  );
   if (captured.format === 'sint32') {
-    validateRequirement(id, captured.noDataValue === undefined, 'sint32 occupancy uses input.validity for nodata');
+    validateRequirement(
+      id,
+      captured.noDataValue === undefined,
+      'sint32 occupancy uses input.validity for nodata'
+    );
     validateRequirement(id, values.format === 'sint32', 'sint32 occupancy requires sint32 samples');
-    return {...captured, format: 'sint32', storage: {kind, values: values as GraphDataView<'sint32'>}};
+    return {
+      ...captured,
+      format: 'sint32',
+      storage: {kind, values: values as GraphDataView<'sint32'>}
+    };
   }
   validateRequirement(id, values.format === 'uint32', 'uint32 occupancy requires uint32 samples');
-  return {...captured, format: 'uint32', storage: {kind, values: values as GraphDataView<'uint32'>}};
+  return {
+    ...captured,
+    format: 'uint32',
+    storage: {kind, values: values as GraphDataView<'uint32'>}
+  };
 }
 
 function captureFrontierOutput(
@@ -313,7 +397,12 @@ function captureFrontierOutput(
   output: GPURasterOccupancyFrontiersOutput
 ): GPURasterOccupancyFrontiersOutput {
   validateRequirement(id, output != null, 'output must contain labels, validity and frontiers');
-  const captured = captureConstructionFields(output, ['labels', 'validity', 'frontiers']);
+  const captured = captureConstructionFields(output, [
+    'labels',
+    'validity',
+    'frontiers',
+    'informationGain'
+  ]);
   validateRequirement(
     id,
     captured.frontiers != null,
@@ -340,7 +429,12 @@ function captureFrontierOutput(
 }
 
 function validateFrontierView(id: string, path: string, view: GraphDataView, length: number): void {
-  validateSinglePackedView(view, ['uint32'], {id, contributor: 'GPURasterOccupancyFrontiers'}, path);
+  validateSinglePackedView(
+    view,
+    ['uint32'],
+    {id, contributor: 'GPURasterOccupancyFrontiers'},
+    path
+  );
   validateViewLength(id, path, view, length);
 }
 

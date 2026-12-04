@@ -4,6 +4,7 @@
 
 export {GPUProbabilisticGeometry} from './gpu-probabilistic-geometry';
 export type {
+  GPUProbabilisticGeometryAreaVarianceOutput,
   GPUProbabilisticGeometryOutput,
   GPUProbabilisticGeometryPolygon,
   GPUProbabilisticGeometryPredicate,

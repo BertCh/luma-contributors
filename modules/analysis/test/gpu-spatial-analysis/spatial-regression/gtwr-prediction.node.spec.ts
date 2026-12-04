@@ -18,7 +18,10 @@ import {
   GTWR_INITIALIZE_ADAPTIVE_DISTANCES_WGSL,
   GTWR_INSERT_ADAPTIVE_DISTANCE_WGSL
 } from '../../../src/gpu-spatial-analysis/spatial-regression/gtwr-bandwidth-search';
-import {createNullWebGPUDevice, getParsedKernelSources} from '../../utils/gpu-contributor-test-utils';
+import {
+  createNullWebGPUDevice,
+  getParsedKernelSources
+} from '../../utils/gpu-contributor-test-utils';
 import {
   GTWR_PREDICTION_CASES,
   makeGTWRIneligibleNeighborsScene,
@@ -83,7 +86,9 @@ function expectCPUPrediction(
 }
 
 const cases: [string, GTWRPredictionCase][] = Object.entries(GTWR_PREDICTION_CASES);
-it.each(cases)('compares the float64 prediction twin with independent WLS for %s', (_, settings) => {
+it.each(
+  cases
+)('compares the float64 prediction twin with independent WLS for %s', (_, settings) => {
   const scene = makeGTWRPredictionScene();
   const result = computePrediction(scene, settings);
   expectCPUPrediction(result, predictGTWROnCPU(scene, settings));
@@ -160,8 +165,9 @@ it('validates GTWR time ports, parameter layout, contexts and model options at c
     }
   };
   const rejectModel = (overrides: Partial<typeof model>, message: string) =>
-    expect(() => new GPULocalRegressionPrediction({...props, model: {...model, ...overrides}}))
-      .toThrow(`local-regression-prediction ${message}`);
+    expect(
+      () => new GPULocalRegressionPrediction({...props, model: {...model, ...overrides}})
+    ).toThrow(`local-regression-prediction ${message}`);
   try {
     rejectModel({times: view('float32', 3)}, 'model.times must have 4 rows');
     rejectModel({queryTimes: view('float32', 3)}, 'model.queryTimes must have 2 rows');
@@ -170,7 +176,10 @@ it('validates GTWR time ports, parameter layout, contexts and model options at c
     rejectModel({queryTimes: missingView}, 'model.queryTimes must be one packed view');
     const wrongFormat = (length: number) =>
       view('uint32', length) as unknown as GraphDataView<'float32'>;
-    rejectModel({times: wrongFormat(4)}, 'model.times must be packed, uint32-aligned float32 GPU data');
+    rejectModel(
+      {times: wrongFormat(4)},
+      'model.times must be packed, uint32-aligned float32 GPU data'
+    );
     rejectModel(
       {queryTimes: wrongFormat(2)},
       'model.queryTimes must be packed, uint32-aligned float32 GPU data'
@@ -200,14 +209,20 @@ it('validates GTWR time ports, parameter layout, contexts and model options at c
     expect(() => new GPULocalRegressionPrediction({...props, predictorCount: 12})).toThrow(
       'local-regression-prediction predictorCount must be an integer in [1, 11]'
     );
-    expect(() => new GPULocalRegressionPrediction({
-      ...props,
-      spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}
-    })).toThrow('local-regression-prediction does not support longitude-latitude coordinates');
-    expect(() => new GPULocalRegressionPrediction({
-      ...props,
-      output: {...props.output, predictions: model.queryTimes}
-    })).toThrow('output.predictions conflicts with model.queryTimes');
+    expect(
+      () =>
+        new GPULocalRegressionPrediction({
+          ...props,
+          spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}
+        })
+    ).toThrow('local-regression-prediction does not support longitude-latitude coordinates');
+    expect(
+      () =>
+        new GPULocalRegressionPrediction({
+          ...props,
+          output: {...props.output, predictions: model.queryTimes}
+        })
+    ).toThrow('output.predictions conflicts with model.queryTimes');
 
     const prediction = new GPULocalRegressionPrediction(props);
     const trainingTimes = model.times;
@@ -291,6 +306,7 @@ it('declares the GTWR graph values with the existing prediction result ports', (
     predictions: {value: 'prediction', format: 'float32', length: 2},
     validity: {value: 'validity', format: 'uint32', length: 2}
   });
-  expect(() => new GPULocalRegressionPredictionOperation({...props, model: {...model, queryTimes: ''}}))
-    .toThrow('local-regression-prediction inputs.queryTimes must be a non-empty graph value name');
+  expect(
+    () => new GPULocalRegressionPredictionOperation({...props, model: {...model, queryTimes: ''}})
+  ).toThrow('local-regression-prediction inputs.queryTimes must be a non-empty graph value name');
 });

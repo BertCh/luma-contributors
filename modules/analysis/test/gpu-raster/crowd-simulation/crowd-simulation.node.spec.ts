@@ -372,10 +372,13 @@ it('uses a published raster band for the shared route and a separate packed stac
       validity: view('uint32', 24)
     };
     expect(() => new GPUCrowdSimulation({...props, navigation})).not.toThrow();
-    expect(() => new GPUCrowdSimulation({
-      ...props,
-      navigation: {...props.navigation, storage: {kind: 'buffer', values: navigation.values}}
-    })).toThrow(/^crowd-simulation navigation\.storage\.values must have 12 rows/);
+    expect(
+      () =>
+        new GPUCrowdSimulation({
+          ...props,
+          navigation: {...props.navigation, storage: {kind: 'buffer', values: navigation.values}}
+        })
+    ).toThrow(/^crowd-simulation navigation\.storage\.values must have 12 rows/);
   } finally {
     device.destroy();
   }
@@ -431,9 +434,16 @@ it('validates destination count, packed fields, mapping shape and output aliases
     expect(() => build({agentDestinationRows: undefined!})).toThrow(
       /^crowd-simulation navigation\.agentDestinationRows must be one packed view/
     );
-    expect(() => build({
-      agentDestinationRows: view('float32', 3) as unknown as typeof navigation.agentDestinationRows
-    })).toThrow(/^crowd-simulation navigation\.agentDestinationRows must be packed, uint32-aligned uint32/);
+    expect(() =>
+      build({
+        agentDestinationRows: view(
+          'float32',
+          3
+        ) as unknown as typeof navigation.agentDestinationRows
+      })
+    ).toThrow(
+      /^crowd-simulation navigation\.agentDestinationRows must be packed, uint32-aligned uint32/
+    );
     expect(() => build({agentDestinationRows: view('uint32', 2)})).toThrow(
       /^crowd-simulation navigation\.agentDestinationRows must have 3 rows/
     );
@@ -443,11 +453,14 @@ it('validates destination count, packed fields, mapping shape and output aliases
     expect(() => build({validity: view('uint32', 12)})).toThrow(
       /^crowd-simulation navigation\.validity must have 24 rows/
     );
-    expect(() => new GPUCrowdSimulation({
-      ...props,
-      navigation,
-      output: {...props.output, arrived: navigation.agentDestinationRows}
-    })).toThrow(/^crowd-simulation output\.arrived must use a distinct buffer from an input/);
+    expect(
+      () =>
+        new GPUCrowdSimulation({
+          ...props,
+          navigation,
+          output: {...props.output, arrived: navigation.agentDestinationRows}
+        })
+    ).toThrow(/^crowd-simulation output\.arrived must use a distinct buffer from an input/);
   } finally {
     device.destroy();
   }
@@ -524,17 +537,27 @@ it('validates destination options on the logical operation before lowering', () 
       }
     }
   };
-  expect(() => new GPUCrowdSimulationOperation({
-    ...options, navigation: {...navigation, kind: 'unknown' as typeof navigation.kind}
-  })).toThrow(
-    /^crowd-simulation navigation\.kind must be 'destination-stack'/
-  );
-  expect(() => new GPUCrowdSimulationOperation({
-    ...options, navigation: {...navigation, count: 0}
-  })).toThrow(/^crowd-simulation navigation\.count must be an integer in \[1, 16\]/);
-  expect(() => new GPUCrowdSimulationOperation({
-    ...options, navigation: {...navigation, agentDestinationRows: ''}
-  })).toThrow(/^crowd-simulation inputs\.agentDestinationRows must be a non-empty graph value name/);
+  expect(
+    () =>
+      new GPUCrowdSimulationOperation({
+        ...options,
+        navigation: {...navigation, kind: 'unknown' as typeof navigation.kind}
+      })
+  ).toThrow(/^crowd-simulation navigation\.kind must be 'destination-stack'/);
+  expect(
+    () =>
+      new GPUCrowdSimulationOperation({
+        ...options,
+        navigation: {...navigation, count: 0}
+      })
+  ).toThrow(/^crowd-simulation navigation\.count must be an integer in \[1, 16\]/);
+  expect(
+    () =>
+      new GPUCrowdSimulationOperation({
+        ...options,
+        navigation: {...navigation, agentDestinationRows: ''}
+      })
+  ).toThrow(/^crowd-simulation inputs\.agentDestinationRows must be a non-empty graph value name/);
 });
 
 it('shares density feedback and repulsion across intersecting routes', () => {
@@ -571,9 +594,12 @@ it('predicts the direction of the second and third packed fields independently',
   const fixture = THREE_DESTINATIONS_FIXTURE;
   // Each axis-aligned route advances 0.5 * (1 - 1/4) = 0.375 in one step.
   expect(simulateCrowdOnCPU(fixture).positions).toEqual([1.875, 1.5]);
-  expect(simulateCrowdOnCPU({
-    ...fixture, destinations: {count: 3, agentDestinationRows: [2]}
-  }).positions).toEqual([1.5, 1.875]);
+  expect(
+    simulateCrowdOnCPU({
+      ...fixture,
+      destinations: {count: 3, agentDestinationRows: [2]}
+    }).positions
+  ).toEqual([1.5, 1.875]);
 });
 
 it('respects selected costs for walls, initial and goal cells, and rejects missing destination rows', () => {

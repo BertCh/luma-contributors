@@ -553,8 +553,8 @@ export class ComputeRuntime {
           : this.publications.get(datasetId)?.scopes;
       return Boolean(
         scopes?.canConsume &&
-        scopes.domainExplorer.selectionMask === mask &&
-        scopes.currentRevision + 1 === selectionRevision
+          scopes.domainExplorer.selectionMask === mask &&
+          scopes.currentRevision + 1 === selectionRevision
       );
     });
     this.heatmaps.encode(this.device.commandEncoder);

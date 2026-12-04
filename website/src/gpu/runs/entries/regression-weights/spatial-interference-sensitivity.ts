@@ -99,25 +99,26 @@ export default defineOperationRun({
       }
     };
   },
-  draw: ({outputs, world, interaction}) => PANELS.flatMap((rectangle, index) => {
-    const axes = createChartAxes({
-      rectangle: getChartRectangle(world, rectangle),
-      x: {range: [0, 3], ticks: [], title: MAPPING_NAMES[index]},
-      y: {range: COEFFICIENT_RANGE, ticks: [0, 4, 8]}
-    });
-    return [
-      {layer: 'text' as const, ...axes.grid},
-      {
-        layer: 'chart' as const,
-        kind: 'bars' as const,
-        values: outputs[index].coefficients,
-        range: COEFFICIENT_RANGE,
-        rectangle,
-        alpha: interaction?.focus === index ? 1 : 0.65
-      },
-      {layer: 'text' as const, ...axes}
-    ];
-  }),
+  draw: ({outputs, world, interaction}) =>
+    PANELS.flatMap((rectangle, index) => {
+      const axes = createChartAxes({
+        rectangle: getChartRectangle(world, rectangle),
+        x: {range: [0, 3], ticks: [], title: MAPPING_NAMES[index]},
+        y: {range: COEFFICIENT_RANGE, ticks: [0, 4, 8]}
+      });
+      return [
+        {layer: 'text' as const, ...axes.grid},
+        {
+          layer: 'chart' as const,
+          kind: 'bars' as const,
+          values: outputs[index].coefficients,
+          range: COEFFICIENT_RANGE,
+          rectangle,
+          alpha: interaction?.focus === index ? 1 : 0.65
+        },
+        {layer: 'text' as const, ...axes}
+      ];
+    }),
   interaction: {
     kind: 'probe',
     hint: 'inspect each estimate',

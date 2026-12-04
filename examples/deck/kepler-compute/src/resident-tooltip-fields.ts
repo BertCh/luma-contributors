@@ -99,7 +99,11 @@ export async function readTooltipValues(options: {
 type TooltipComputedRevision = {getRevision(): string; subscribe(listener: () => void): () => void};
 const computedProviders = new Map<
   string,
-  {provider: ResidentTooltipComputedProvider; registration: number; revision?: TooltipComputedRevision}
+  {
+    provider: ResidentTooltipComputedProvider;
+    registration: number;
+    revision?: TooltipComputedRevision;
+  }
 >();
 const computedListeners = new Map<string, Set<() => void>>();
 let computedRegistration = 0;
@@ -109,7 +113,10 @@ export function getTooltipComputedRevision(datasetId: string): string {
   return entry ? `${entry.registration}:${entry.revision?.getRevision() ?? ''}` : '';
 }
 
-export function subscribeTooltipComputedProvider(datasetId: string, listener: () => void): () => void {
+export function subscribeTooltipComputedProvider(
+  datasetId: string,
+  listener: () => void
+): () => void {
   const listeners = computedListeners.get(datasetId) ?? new Set<() => void>();
   computedListeners.set(datasetId, listeners);
   listeners.add(listener);

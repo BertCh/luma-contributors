@@ -25,8 +25,10 @@ import {
 
 function setupRouting(nodeCount = 10, edgeCount = 17, batchCount = 3) {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
-  const uintView = (name: string, length: number) => createTransientView(graph, name, 'uint32', length);
-  const floatView = (name: string, length: number) => createTransientView(graph, name, 'float32', length);
+  const uintView = (name: string, length: number) =>
+    createTransientView(graph, name, 'uint32', length);
+  const floatView = (name: string, length: number) =>
+    createTransientView(graph, name, 'float32', length);
   const props: GPUNetworkDeltaSteppingRoutingProps = {
     topology: {
       offsets: uintView('offsets', nodeCount + 1),
@@ -56,9 +58,15 @@ describe('delta-stepping routing construction', () => {
     const {props} = setupRouting();
     for (const [changes, refusal] of [
       [{topology: undefined}, /topology must supply packed CSR views/],
-      [{topology: {...props.topology, status: {}}}, /topology.status requires a status-aware handoff/],
+      [
+        {topology: {...props.topology, status: {}}},
+        /topology.status requires a status-aware handoff/
+      ],
       [{topology: {...props.topology, offsets: props.parameters}}, /topology.offsets.*uint32/],
-      [{topology: {...props.topology, offsets: props.output.status.complete}}, /topology.offsets.*at least two rows/],
+      [
+        {topology: {...props.topology, offsets: props.output.status.complete}},
+        /topology.offsets.*at least two rows/
+      ],
       [{topology: {...props.topology, weights: undefined}}, /topology.weights is required/],
       [{topology: {...props.topology, weights: props.parameters}}, /topology.weights length/],
       [{sources: props.parameters}, /sources.*uint32/],
@@ -71,35 +79,87 @@ describe('delta-stepping routing construction', () => {
       [{output: undefined}, /output must supply costs, predecessorEdges, routingStatus and status/],
       [{output: {...props.output, status: undefined}}, /output.status must supply complete/],
       [{output: {...props.output, status: {}}}, /output.status.complete.*one uint32 row/],
-      [{output: {...props.output, status: {...props.output.status, iterationLimitReached: undefined}}}, /output.status.iterationLimitReached.*one uint32 row/],
-      [{output: {...props.output, status: {...props.output.status, candidateOverflow: undefined}}}, /output.status.candidateOverflow.*one uint32 row/],
-      [{output: {...props.output, status: {...props.output.status, approximation: props.output.routingStatus}}}, /output.status.approximation has no writer/],
-      [{output: {...props.output, status: {...props.output.status, complete: props.sources}}}, /output.status.complete must have 1 rows/],
-      [{output: {...props.output, status: {...props.output.status, complete: props.parameters}}}, /output.status.complete.*uint32/],
+      [
+        {
+          output: {
+            ...props.output,
+            status: {...props.output.status, iterationLimitReached: undefined}
+          }
+        },
+        /output.status.iterationLimitReached.*one uint32 row/
+      ],
+      [
+        {output: {...props.output, status: {...props.output.status, candidateOverflow: undefined}}},
+        /output.status.candidateOverflow.*one uint32 row/
+      ],
+      [
+        {
+          output: {
+            ...props.output,
+            status: {...props.output.status, approximation: props.output.routingStatus}
+          }
+        },
+        /output.status.approximation has no writer/
+      ],
+      [
+        {output: {...props.output, status: {...props.output.status, complete: props.sources}}},
+        /output.status.complete must have 1 rows/
+      ],
+      [
+        {output: {...props.output, status: {...props.output.status, complete: props.parameters}}},
+        /output.status.complete.*uint32/
+      ],
       [{output: {...props.output, costs: props.output.predecessorEdges}}, /output.costs.*float32/],
       [{output: {...props.output, costs: props.parameters}}, /output.costs must have 30 rows/],
-      [{output: {...props.output, predecessorEdges: props.output.costs}}, /output.predecessorEdges.*uint32/],
-      [{output: {...props.output, predecessorEdges: props.sources}}, /output.predecessorEdges must have 30 rows/],
-      [{output: {...props.output, routingStatus: props.parameters}}, /output.routingStatus.*uint32/],
-      [{output: {...props.output, routingStatus: props.output.predecessorEdges}}, /output.routingStatus must have 3 rows/],
-      [{output: {...props.output, routingStatus: props.sources}}, /output.routingStatus conflicts with sources/],
-      [{output: {...props.output, status: {
-        ...props.output.status,
-        converged: props.output.status.complete
-      }}}, /output.status.complete.*output.status.converged|output.status.converged.*output.status.complete/]
+      [
+        {output: {...props.output, predecessorEdges: props.output.costs}},
+        /output.predecessorEdges.*uint32/
+      ],
+      [
+        {output: {...props.output, predecessorEdges: props.sources}},
+        /output.predecessorEdges must have 30 rows/
+      ],
+      [
+        {output: {...props.output, routingStatus: props.parameters}},
+        /output.routingStatus.*uint32/
+      ],
+      [
+        {output: {...props.output, routingStatus: props.output.predecessorEdges}},
+        /output.routingStatus must have 3 rows/
+      ],
+      [
+        {output: {...props.output, routingStatus: props.sources}},
+        /output.routingStatus conflicts with sources/
+      ],
+      [
+        {
+          output: {
+            ...props.output,
+            status: {
+              ...props.output.status,
+              converged: props.output.status.complete
+            }
+          }
+        },
+        /output.status.complete.*output.status.converged|output.status.converged.*output.status.complete/
+      ]
     ] as const) {
-      const construct = () => new GPUNetworkDeltaSteppingRouting(
-        {...props, ...changes} as GPUNetworkDeltaSteppingRoutingProps
-      );
+      const construct = () =>
+        new GPUNetworkDeltaSteppingRouting({
+          ...props,
+          ...changes
+        } as GPUNetworkDeltaSteppingRoutingProps);
       expect(construct).toThrow(/^network-delta-stepping-routing /);
       expect(construct).toThrow(refusal);
     }
     const other = setupRouting();
-    expect(() => new GPUNetworkDeltaSteppingRouting({...props, sources: other.props.sources}))
-      .toThrow(/^network-delta-stepping-routing views must belong to the target graph/);
+    expect(
+      () => new GPUNetworkDeltaSteppingRouting({...props, sources: other.props.sources})
+    ).toThrow(/^network-delta-stepping-routing views must belong to the target graph/);
     const contributor = new GPUNetworkDeltaSteppingRouting(props);
-    expect(() => contributor.getCommandNodes(other.graph))
-      .toThrow(/^network-delta-stepping-routing views must belong to the target graph/);
+    expect(() => contributor.getCommandNodes(other.graph)).toThrow(
+      /^network-delta-stepping-routing views must belong to the target graph/
+    );
   });
 
   it('rejects hidden writable status destinations and accepts status metadata', () => {
@@ -111,8 +171,9 @@ describe('delta-stepping routing construction', () => {
       enumerable: false,
       value: createTransientView(graph, 'unsupported-status', 'uint32', 1)
     });
-    expect(() => new GPUNetworkDeltaSteppingRouting(withStatus))
-      .toThrow(/^network-delta-stepping-routing output.status.inputIncomplete has no writer/);
+    expect(() => new GPUNetworkDeltaSteppingRouting(withStatus)).toThrow(
+      /^network-delta-stepping-routing output.status.inputIncomplete has no writer/
+    );
   });
 
   it('accepts disjoint words across dispatches and rejects overlapping writable ranges', () => {
@@ -120,20 +181,35 @@ describe('delta-stepping routing construction', () => {
     const packed = createTransientView(graph, 'packed-status', 'uint32', 3);
     const routingStatus = graph.createDataView(packed.buffer, {format: 'uint32', length: 1});
     const complete = graph.createDataView(packed.buffer, {
-      format: 'uint32', length: 1, byteOffset: 4
+      format: 'uint32',
+      length: 1,
+      byteOffset: 4
     });
     const output = {...props.output, routingStatus, status: {...props.output.status, complete}};
-    expect(() => new GPUNetworkDeltaSteppingRouting({...props, output}).getCommandNodes(graph))
-      .not.toThrow();
-    expect(() => new GPUNetworkDeltaSteppingRouting({
-      ...props, output: {...output, status: {...output.status, complete: routingStatus}}
-    })).toThrow(/output.routingStatus.*output.status.complete.*logical byte ranges must not overlap/);
+    expect(() =>
+      new GPUNetworkDeltaSteppingRouting({...props, output}).getCommandNodes(graph)
+    ).not.toThrow();
+    expect(
+      () =>
+        new GPUNetworkDeltaSteppingRouting({
+          ...props,
+          output: {...output, status: {...output.status, complete: routingStatus}}
+        })
+    ).toThrow(/output.routingStatus.*output.status.complete.*logical byte ranges must not overlap/);
     const converged = graph.createDataView(packed.buffer, {
-      format: 'uint32', length: 1, byteOffset: 8
+      format: 'uint32',
+      length: 1,
+      byteOffset: 8
     });
-    expect(() => new GPUNetworkDeltaSteppingRouting({
-      ...props, output: {...output, status: {...output.status, converged}}
-    })).toThrow(/output.status.complete.*output.status.converged.*aligned binding byte ranges must not overlap/);
+    expect(
+      () =>
+        new GPUNetworkDeltaSteppingRouting({
+          ...props,
+          output: {...output, status: {...output.status, converged}}
+        })
+    ).toThrow(
+      /output.status.complete.*output.status.converged.*aligned binding byte ranges must not overlap/
+    );
   });
 
   it('checks batch products before attempting allocations for the derived scratch', () => {
@@ -141,33 +217,46 @@ describe('delta-stepping routing construction', () => {
     const construct = (changes: Partial<GPUNetworkDeltaSteppingRoutingProps>) =>
       new GPUNetworkDeltaSteppingRouting({...props, ...changes});
     const sources = createTransientView(graph, 'many-sources', 'uint32', 65536);
-    expect(() => construct({
-      sources: createTransientView(graph, 'too-many-sources', 'uint32', 65537)
-    })).toThrow(/^network-delta-stepping-routing sources.length must be at most 65536/);
-    expect(() => construct({
-      sources,
-      topology: {
-        ...props.topology,
-        offsets: createTransientView(graph, 'many-offsets', 'uint32', 16385)
-      }
-    })).toThrow(/^network-delta-stepping-routing sources.length times node count must be at most 1073741823/);
-    expect(() => construct({
-      sources,
-      topology: {
-        ...props.topology,
-        neighbors: createTransientView(graph, 'many-neighbors', 'uint32', 32768),
-        weights: createTransientView(graph, 'many-weights', 'float32', 32768)
-      }
-    })).toThrow(/^network-delta-stepping-routing sources.length times edge count must be at most 2147483647/);
+    expect(() =>
+      construct({
+        sources: createTransientView(graph, 'too-many-sources', 'uint32', 65537)
+      })
+    ).toThrow(/^network-delta-stepping-routing sources.length must be at most 65536/);
+    expect(() =>
+      construct({
+        sources,
+        topology: {
+          ...props.topology,
+          offsets: createTransientView(graph, 'many-offsets', 'uint32', 16385)
+        }
+      })
+    ).toThrow(
+      /^network-delta-stepping-routing sources.length times node count must be at most 1073741823/
+    );
+    expect(() =>
+      construct({
+        sources,
+        topology: {
+          ...props.topology,
+          neighbors: createTransientView(graph, 'many-neighbors', 'uint32', 32768),
+          weights: createTransientView(graph, 'many-weights', 'float32', 32768)
+        }
+      })
+    ).toThrow(
+      /^network-delta-stepping-routing sources.length times edge count must be at most 2147483647/
+    );
   });
 
   it('packs only positive normal float32 deltas', () => {
     for (const delta of [0, -1, NaN, Infinity, 2 ** -127, 2 ** 128]) {
-      expect(() => getGPUNetworkDeltaSteppingRoutingParameterValues(delta))
-        .toThrow(/^network-delta-stepping-routing delta must be a finite number in/);
+      expect(() => getGPUNetworkDeltaSteppingRoutingParameterValues(delta)).toThrow(
+        /^network-delta-stepping-routing delta must be a finite number in/
+      );
     }
     for (const delta of [2 ** -126, 0.1, 2 ** 128 - 2 ** 104]) {
-      expect(getGPUNetworkDeltaSteppingRoutingParameterValues(delta)).toEqual(Float32Array.of(delta));
+      expect(getGPUNetworkDeltaSteppingRoutingParameterValues(delta)).toEqual(
+        Float32Array.of(delta)
+      );
     }
   });
 
@@ -186,7 +275,9 @@ describe('delta-stepping routing construction', () => {
     const prefix = 'network-delta-stepping-routing';
     const snapshot = getWGSLKernelNodeRecord(graph, `${prefix}-distance-0-snapshot`);
     expect(snapshot?.source).toContain('const BUCKET_COUNT: u32 = 4u');
-    expect(snapshot?.bindings.find(binding => binding.name === 'parameters')?.view).toBe(originalParameters);
+    expect(snapshot?.bindings.find(binding => binding.name === 'parameters')?.view).toBe(
+      originalParameters
+    );
     expect(snapshot?.indirect).toBe(true);
     const minimum = nodes.find(node => node.id === `${prefix}-distance-0-minimum`);
     expect(minimum?.workload?.operation).toBe('GPUSegmentedReduction');
@@ -205,11 +296,16 @@ describe('delta-stepping routing construction', () => {
       buffer: finalGate?.bindings.find(binding => binding.name === 'dispatch')?.view.buffer
     });
     const status = getWGSLKernelNodeRecord(graph, `${prefix}-publish-diagnostics`);
-    expect(status?.bindings.find(binding => binding.name === 'complete')?.view).toBe(originalComplete);
+    expect(status?.bindings.find(binding => binding.name === 'complete')?.view).toBe(
+      originalComplete
+    );
   });
 
   it('still declares status publication for empty batches and edgeless graphs', () => {
-    for (const [edgeCount, batchCount, expectedNodes] of [[17, 0, 1], [0, 3, 7]]) {
+    for (const [edgeCount, batchCount, expectedNodes] of [
+      [17, 0, 1],
+      [0, 3, 7]
+    ]) {
       const {graph, props} = setupRouting(10, edgeCount, batchCount);
       if (batchCount === 0) {
         Object.defineProperty(graph.device.limits, 'maxStorageBuffersPerShaderStage', {value: 3});
@@ -238,10 +334,12 @@ describe('delta-stepping routing construction', () => {
       );
       expect(createScratch).not.toHaveBeenCalled();
       expect(() =>
-        graph.add(new GPUNetworkDeltaSteppingRouting({
-          ...routing,
-          output: {...routing.output, status: {...status, converged: undefined}}
-        }))
+        graph.add(
+          new GPUNetworkDeltaSteppingRouting({
+            ...routing,
+            output: {...routing.output, status: {...status, converged: undefined}}
+          })
+        )
       ).not.toThrow();
     } finally {
       createScratch.mockRestore();
@@ -253,8 +351,9 @@ describe('delta-stepping routing construction', () => {
     // Declaration-only views. No GPU allocation is made in this test.
     const {graph, props} = setupRouting(8388609, 1, 1);
     const contributor = new GPUNetworkDeltaSteppingRouting(props);
-    expect(() => contributor.getCommandNodes(graph))
-      .toThrow(/^network-delta-stepping-routing labels needs 134217744 bytes in one binding/);
+    expect(() => contributor.getCommandNodes(graph)).toThrow(
+      /^network-delta-stepping-routing labels needs 134217744 bytes in one binding/
+    );
   });
 });
 
@@ -263,7 +362,16 @@ describe('independent Dijkstra oracle', () => {
     const result = computeDijkstra(TIED_ROUTES, 0);
     expect(result.costs).toEqual([0, 0, 0, 0, 1, 1, 4, 1, 4, Infinity]);
     expect(result.predecessorEdges).toEqual([
-      NO_PREDECESSOR, 1, 0, 6, 2, 7, 13, 4, 15, NO_PREDECESSOR
+      NO_PREDECESSOR,
+      1,
+      0,
+      6,
+      2,
+      7,
+      13,
+      4,
+      15,
+      NO_PREDECESSOR
     ]);
     expect(reconstructRoute(TIED_ROUTES, result.predecessorEdges, 0, 8)).toEqual([2, 13, 15]);
     expect(reconstructRoute(TIED_ROUTES, result.predecessorEdges, 0, 3)).toEqual([1, 6]);
@@ -273,7 +381,9 @@ describe('independent Dijkstra oracle', () => {
   it('finds both the revised light label and the heavy route from that label', () => {
     const result = computeDijkstra(REOPEN_LIGHT_BUCKET, 0);
     expect(result.costs).toEqual([0, 1, 0.5, 6, 6, 1]);
-    expect(reconstructRoute(REOPEN_LIGHT_BUCKET, result.predecessorEdges, 0, 4)).toEqual([1, 4, 2, 5]);
+    expect(reconstructRoute(REOPEN_LIGHT_BUCKET, result.predecessorEdges, 0, 4)).toEqual([
+      1, 4, 2, 5
+    ]);
     expect(reconstructRoute(REOPEN_LIGHT_BUCKET, result.predecessorEdges, 0, 5)).toEqual([1, 4, 3]);
   });
 

@@ -369,6 +369,8 @@ it('publishes precision culls with a caller destination or a graph-owned scalar'
     expect(() => makeFrame('alias', props.output.status.overflow)).toThrow(
       /output\.status\.precisionCullCount must use a separate output buffer/
     );
+    createTransientView(graph, 'default-precision-precision-cull-count', 'uint32', 1);
+    createTransientView(graph, 'default-precision-precision-cull-count-1', 'uint32', 1);
     for (const [id, destination] of [
       ['default-precision', undefined],
       ['supplied-precision', supplied]
@@ -380,7 +382,11 @@ it('publishes precision culls with a caller destination or a graph-owned scalar'
         length: 1,
         buffer: {graph, transient: true}
       });
-      if (destination) expect(precision).toBe(destination);
+      if (destination) {
+        expect(precision).toBe(destination);
+      } else {
+        expect(precision.buffer.id).toBe('default-precision-precision-cull-count-2');
+      }
       const nodes = frame.getCommandNodes(graph);
       expect(nodes.length).toBeLessThanOrEqual(frame.estimatedCommandNodeCount);
       expect(

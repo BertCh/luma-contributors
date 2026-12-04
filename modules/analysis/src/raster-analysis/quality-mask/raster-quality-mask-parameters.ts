@@ -29,9 +29,10 @@ export type GPURasterQualityMaskSettings = {
 };
 
 /** Packs two unsigned bit masks for a caller-owned uint32 GPUParameterBuffer. */
-export function getGPURasterQualityMaskParameterValues(
-  {requiredBits = 0, rejectedBits = 0}: GPURasterQualityMaskSettings = {}
-): Uint32Array {
+export function getGPURasterQualityMaskParameterValues({
+  requiredBits = 0,
+  rejectedBits = 0
+}: GPURasterQualityMaskSettings = {}): Uint32Array {
   validateCapacity(
     RASTER_QUALITY_MASK_ID,
     'requiredBits',

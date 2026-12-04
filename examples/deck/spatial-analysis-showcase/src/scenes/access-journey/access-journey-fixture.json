@@ -1,0 +1,64 @@
+{
+  "SPDX-License-Identifier": "MIT",
+  "SPDX-FileCopyrightText": "Copyright (c) vis.gl contributors",
+  "width": 11,
+  "height": 5,
+  "columnMeters": 100,
+  "rowMeters": 80,
+  "minimumElevationMeters": 100,
+  "elevationRisePerColumnMeters": 10,
+  "elevationAdjustments": [
+    {"column": 4, "row": 1, "meters": 8},
+    {"column": 4, "row": 3, "meters": -4}
+  ],
+  "profileSpacingMeters": 50,
+  "landCoverRows": [
+    [1, 1, 2, 2, 0, 0, 0, 3, 1, 1, 1],
+    [1, 2, 2, 0, 0, 0, 0, 3, 1, 0, 1],
+    [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0],
+    [1, 1, 1, 0, 0, 0, 0, 3, 0, 0, 1],
+    [2, 2, 1, 1, 0, 0, 1, 3, 0, 0, 0]
+  ],
+  "stagingCell": {"column": 4, "row": 3},
+  "nodes": [
+    {"column": 0, "row": 2},
+    {"column": 2, "row": 2},
+    {"column": 4, "row": 2},
+    {"column": 6, "row": 2},
+    {"column": 8, "row": 2},
+    {"column": 10, "row": 2},
+    {"column": 4, "row": 0},
+    {"column": 9, "row": 4},
+    {"column": 10, "row": 4}
+  ],
+  "roads": [
+    {"from": 0, "to": 1, "bidirectional": true},
+    {"from": 1, "to": 2, "bidirectional": true},
+    {"from": 2, "to": 3, "bidirectional": true},
+    {"from": 3, "to": 4, "bidirectional": true},
+    {"from": 4, "to": 5, "bidirectional": true},
+    {"from": 2, "to": 6, "bidirectional": false},
+    {"from": 7, "to": 8, "bidirectional": true}
+  ],
+  "oneWayProbe": {"from": 6, "to": 2},
+  "sites": [
+    {"node": 0, "name": "West"},
+    {"node": 2, "name": "Central"},
+    {"node": 3, "name": "Scrub Ridge"},
+    {"node": 4, "name": "East"},
+    {"node": 5, "name": "Far East"}
+  ],
+  "demand": [
+    {"node": 0, "name": "West Gate", "weight": 5},
+    {"node": 1, "name": "Mill", "weight": 9},
+    {"node": 2, "name": "Crossroads", "weight": 4},
+    {"node": 3, "name": "Ridge", "weight": 8},
+    {"node": 5, "name": "Far East", "weight": 2},
+    {"node": 6, "name": "North Spur", "weight": 7},
+    {"node": 7, "name": "Isolated Lane", "weight": 6}
+  ],
+  "minimumSuitability": 0.55,
+  "maximumApproachSeconds": 550,
+  "facilityBudget": 2,
+  "coverageSeconds": {"short": 180, "long": 240}
+}

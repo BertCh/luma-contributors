@@ -12,7 +12,7 @@
 // Usage: node scripts/kepler-demo-files.mjs [url] [--download-only] [--only=name,name] [--max-bytes=N]
 
 import assert from 'node:assert/strict';
-import {dsvFormat} from 'd3-dsv';
+import {parseCsvRows} from '../src/csv-rows.mjs';
 import {getSourceCheckUrl, waitForAutomaticPreparation} from './source-check-utils.mjs';
 import {existsSync, mkdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
@@ -129,7 +129,7 @@ async function fetchDataset(entry) {
 function describeFile(buffer, entry) {
   if (entry.mimeType === 'text/csv') {
     // Demo CSV includes quoted geometry and text: physical lines/commas are not records/fields.
-    const records = dsvFormat(',').parseRows(buffer.toString('utf8'));
+    const records = parseCsvRows(buffer.toString('utf8'), ',');
     return {rows: records.length - 1, columns: records[0].length};
   }
   const features = JSON.parse(buffer.toString('utf8')).features || [];

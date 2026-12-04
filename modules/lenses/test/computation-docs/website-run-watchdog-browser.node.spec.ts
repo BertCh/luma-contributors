@@ -12,7 +12,9 @@ import {promisify} from 'node:util';
 import {expect, test} from 'vitest';
 
 const executeFile = promisify(execFile);
-const verifier = fileURLToPath(new URL('../../../../website/scripts/verify-runs.mjs', import.meta.url));
+const verifier = fileURLToPath(
+  new URL('../../../../website/scripts/verify-runs.mjs', import.meta.url)
+);
 const GROUP = 'cells-index-join';
 const PREVIOUS_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nmz8AAAAASUVORK5CYII=',
@@ -49,16 +51,26 @@ function fixturePage(id: string | null) {
     window.runHarness = {state, setPointer, resetPointer: () => setPointer(null),
       setInputsOnly(inputsOnly) {draw(inputsOnly); return state.settlement;}};
     setTimeout(() => { draw(false); state.status = 'ready'; }, 200);
-    ${id === 'h3-cell-identities' ? `window.measureImage = async () => {
+    ${
+      id === 'h3-cell-identities'
+        ? `window.measureImage = async () => {
       await fetch('/measurement-started');
       while (true) {}
-    };` : ''}
+    };`
+        : ''
+    }
   </script>`;
 }
 
 test.runIf(process.env['GRID_LIGHT_VERIFY_BROWSER'] === '1').each([
-  {interrupt: false, name: 'replaces Chromium after a renderer stalls and preserves ordered reports'},
-  {interrupt: true, name: 'keeps the previous report and the incomplete checkpoint after the overall timeout'}
+  {
+    interrupt: false,
+    name: 'replaces Chromium after a renderer stalls and preserves ordered reports'
+  },
+  {
+    interrupt: true,
+    name: 'keeps the previous report and the incomplete checkpoint after the overall timeout'
+  }
 ])(
   '$name',
   async ({interrupt}) => {
@@ -68,10 +80,14 @@ test.runIf(process.env['GRID_LIGHT_VERIFY_BROWSER'] === '1').each([
     const checkpointPath = join(directory, `${GROUP}.progress.json`);
     const previousScene = join(directory, GROUP, 'cell-topology-dark.png');
     const previousPointer = join(directory, GROUP, 'cell-topology-pointer-0.png');
-    const readEvidence = () => Promise.all([
-      readFile(reportPath, 'utf8'), readFile(sheetPath), readFile(checkpointPath, 'utf8'),
-      readFile(previousScene), readFile(previousPointer)
-    ] as const);
+    const readEvidence = () =>
+      Promise.all([
+        readFile(reportPath, 'utf8'),
+        readFile(sheetPath),
+        readFile(checkpointPath, 'utf8'),
+        readFile(previousScene),
+        readFile(previousPointer)
+      ] as const);
     const observations: {duringStall?: ReturnType<typeof readEvidence>} = {};
     const server = createServer((request, response) => {
       const url = new URL(request.url ?? '/', 'http://localhost');
@@ -79,7 +95,10 @@ test.runIf(process.env['GRID_LIGHT_VERIFY_BROWSER'] === '1').each([
         const duringStall = readEvidence();
         observations.duringStall = duringStall;
         // Capture the files while the second run is in progress, before it starts its infinite loop.
-        void duringStall.then(() => response.writeHead(204).end(), () => response.writeHead(500).end());
+        void duringStall.then(
+          () => response.writeHead(204).end(),
+          () => response.writeHead(500).end()
+        );
       } else if (url.pathname === '/run-harness.html') {
         response.writeHead(200, {'Content-Type': 'text/html'});
         response.end(fixturePage(url.searchParams.get('id')));
@@ -98,26 +117,45 @@ test.runIf(process.env['GRID_LIGHT_VERIFY_BROWSER'] === '1').each([
       await once(server, 'listening');
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('Expected a test HTTP port');
-      const exit = await executeFile(process.execPath, [
-        verifier, '--port', String(address.port), '--out', directory,
-        '--run-timeout-ms', interrupt ? '45000' : '8000',
-        '--overall-timeout-ms', interrupt ? '25000' : '30000',
-        'spherical-polygon-overlay', 'spherical-polygon-overlay-status', 'h3-cell-identities', 'cell-topology'
-      ], {timeout: 32_000}).then(
+      const exit = await executeFile(
+        process.execPath,
+        [
+          verifier,
+          '--port',
+          String(address.port),
+          '--out',
+          directory,
+          '--run-timeout-ms',
+          interrupt ? '45000' : '8000',
+          '--overall-timeout-ms',
+          interrupt ? '25000' : '30000',
+          'spherical-polygon-overlay',
+          'spherical-polygon-overlay-status',
+          'h3-cell-identities',
+          'cell-topology'
+        ],
+        {timeout: 32_000}
+      ).then(
         result => ({...result, code: 0}),
         (error: {code: number | string; stdout: string; stderr: string}) => error
       );
       expect(exit.code, `${exit.stderr}\n${exit.stdout}`).toBe(1);
       const duringStall = observations.duringStall;
       if (!duringStall) throw new Error('The fixture never entered stalled measurement');
-      const [previousReport, previousSheet, checkpoint, sceneDuringStall, pointerDuringStall] = await duringStall;
+      const [previousReport, previousSheet, checkpoint, sceneDuringStall, pointerDuringStall] =
+        await duringStall;
       expect(previousReport).toBe('{"previous":true}');
       expect(previousSheet).toEqual(PREVIOUS_PNG);
       expect(sceneDuringStall).toEqual(PREVIOUS_PNG);
       expect(pointerDuringStall).toEqual(PREVIOUS_PNG);
       const progress = JSON.parse(checkpoint);
       expect(progress).toEqual({
-        group: GROUP, generation: expect.any(String), complete: false, total: 3, completed: 1, passed: 1,
+        group: GROUP,
+        generation: expect.any(String),
+        complete: false,
+        total: 3,
+        completed: 1,
+        passed: 1,
         expected: [
           {id: 'cell-topology', theme: 'dark'},
           {id: 'h3-cell-identities', theme: 'dark'},
@@ -126,14 +164,18 @@ test.runIf(process.env['GRID_LIGHT_VERIFY_BROWSER'] === '1').each([
         results: [expect.objectContaining({id: 'cell-topology', passed: true})]
       });
       if (interrupt) {
-        expect(exit.stderr).toContain('verifying cells-index-join/h3-cell-identities [dark] exceeded its 25000 ms wall-clock deadline');
+        expect(exit.stderr).toContain(
+          'verifying cells-index-join/h3-cell-identities [dark] exceeded its 25000 ms wall-clock deadline'
+        );
         expect(exit.stdout).not.toContain('PASS cells-index-join/spherical-polygon-overlay');
         expect(await readFile(reportPath, 'utf8')).toBe(previousReport);
         expect(await readFile(sheetPath)).toEqual(previousSheet);
         expect(await readFile(previousScene)).toEqual(sceneDuringStall);
         expect(await readFile(previousPointer)).toEqual(pointerDuringStall);
         expect(await readFile(checkpointPath, 'utf8')).toBe(checkpoint);
-        expect(await readdir(join(directory, 'run-generations', GROUP))).not.toContain(progress.generation);
+        expect(await readdir(join(directory, 'run-generations', GROUP))).not.toContain(
+          progress.generation
+        );
         return;
       }
       expect(exit.stdout).toContain('2 / 3 passed');
@@ -145,7 +187,9 @@ test.runIf(process.env['GRID_LIGHT_VERIFY_BROWSER'] === '1').each([
       const previousExit = exit.stdout.indexOf(`Chromium exited (pid ${stalled[1]})`);
       expect(previousExit).toBeGreaterThan(stalled.index ?? -1);
       expect(previousExit).toBeLessThan(replacement.index ?? -1);
-      expect(exit.stdout.indexOf('PASS cells-index-join/spherical-polygon-overlay')).toBeGreaterThan(replacement.index ?? -1);
+      expect(
+        exit.stdout.indexOf('PASS cells-index-join/spherical-polygon-overlay')
+      ).toBeGreaterThan(replacement.index ?? -1);
 
       await expect(readFile(checkpointPath)).rejects.toMatchObject({code: 'ENOENT'});
       const published = await readFile(reportPath, 'utf8');
@@ -153,19 +197,42 @@ test.runIf(process.env['GRID_LIGHT_VERIFY_BROWSER'] === '1').each([
       const contactSheet = `${generation}/${GROUP}.png`;
       const pointerSheet = `${generation}/${GROUP}-pointer-1.png`;
       const scene = `${generation}/scenes/cell-topology-dark.png`;
-      const pointerShots = [0, 1, 2].map(index => `${generation}/scenes/cell-topology-pointer-${index}.png`);
+      const pointerShots = [0, 1, 2].map(
+        index => `${generation}/scenes/cell-topology-pointer-${index}.png`
+      );
       const lastScene = `${generation}/scenes/spherical-polygon-overlay-dark.png`;
       expect(JSON.parse(published)).toEqual({
-        group: GROUP, total: 3, passed: 2,
-        generation: {id: progress.generation, directory: generation, contactSheet, pointerSheets: [pointerSheet]},
+        group: GROUP,
+        total: 3,
+        passed: 2,
+        generation: {
+          id: progress.generation,
+          directory: generation,
+          contactSheet,
+          pointerSheets: [pointerSheet]
+        },
         results: [
-          expect.objectContaining({id: 'cell-topology', passed: true, nonBackground: 0.2813, outputShare: 0.2813,
-            artifacts: {screenshot: scene, pointerShots}}),
-          expect.objectContaining({id: 'h3-cell-identities', passed: false, failures: [
-            'Run cells-index-join/h3-cell-identities [dark] while capturing the default canvas exceeded its 8000 ms wall-clock deadline'
-          ]}),
-          expect.objectContaining({id: 'spherical-polygon-overlay', passed: true, nonBackground: 0.2813, outputShare: 0.2813,
-            artifacts: {screenshot: lastScene, pointerShots: []}})
+          expect.objectContaining({
+            id: 'cell-topology',
+            passed: true,
+            nonBackground: 0.2813,
+            outputShare: 0.2813,
+            artifacts: {screenshot: scene, pointerShots}
+          }),
+          expect.objectContaining({
+            id: 'h3-cell-identities',
+            passed: false,
+            failures: [
+              'Run cells-index-join/h3-cell-identities [dark] while capturing the default canvas exceeded its 8000 ms wall-clock deadline'
+            ]
+          }),
+          expect.objectContaining({
+            id: 'spherical-polygon-overlay',
+            passed: true,
+            nonBackground: 0.2813,
+            outputShare: 0.2813,
+            artifacts: {screenshot: lastScene, pointerShots: []}
+          })
         ]
       });
       expect(await readFile(join(directory, generation, `${GROUP}.json`), 'utf8')).toBe(published);

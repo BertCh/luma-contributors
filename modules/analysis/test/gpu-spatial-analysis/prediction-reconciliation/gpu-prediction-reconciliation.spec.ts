@@ -279,9 +279,7 @@ function createImageReconciliationGraph(
   const capacity = LIVE_RECONCILIATION_CAPACITY;
   // The fixture allocator sizes the feature outputs from this scene. The prediction geometry
   // itself is supplied by the polygonizer below.
-  const scene = getLiveReconciliationScene(
-    fixedCount === undefined ? [1, 3, 5, 7] : imageColumns
-  );
+  const scene = getLiveReconciliationScene(fixedCount === undefined ? [1, 3, 5, 7] : imageColumns);
   return createReconciliationGraph(device, {
     scene,
     zoneMode,
@@ -361,54 +359,53 @@ function createImageReconciliationGraph(
   });
 }
 
-it.each(['area', 'polygons'] as const)(
-  'replays imagery through a resident polygon prefix and matches fixed-count %s output words',
-  async zoneMode => {
-    const device = await getWebGPUTestDevice();
-    requireTestDevice(device);
-    const live = createImageReconciliationGraph(device, zoneMode, LIVE_RECONCILIATION_FRAMES[0]);
-    try {
-      for (const columns of LIVE_RECONCILIATION_FRAMES) {
-        live.write('image', getSyntheticImage(columns));
-        const actual = await live.run(true);
-        const prefix = {...actual};
-        for (const [field, width, sentinel] of [
-          ['matchRows', 1, NO_ROW],
-          ['changeFlags', 1, NO_ROW],
-          ['zoneRows', 1, NO_ROW],
-          ['validity', 1, 0],
-          ['metrics', 3, NAN_WORD],
-          ['distances', 2, NAN_WORD]
-        ] as const) {
-          const name = `prediction.${field}`;
-          const end = columns.length * width;
-          expect(actual[name].slice(end), `${name} inactive words`).toEqual(
-            Array((LIVE_RECONCILIATION_CAPACITY - columns.length) * width).fill(sentinel)
-          );
-          prefix[name] = actual[name].slice(0, end);
-        }
-        const fixed = createImageReconciliationGraph(device, zoneMode, columns, columns.length);
-        try {
-          expect(prefix).toEqual(await fixed.run(true));
-        } finally {
-          fixed.destroy();
-        }
-        const decoded = Object.fromEntries(
-          Object.entries(prefix).map(([name, words]) => [
-            name,
-            name.endsWith('.metrics') || name.endsWith('.distances')
-              ? Array.from(new Float32Array(Uint32Array.from(words).buffer))
-              : words
-          ])
+it.each([
+  'area',
+  'polygons'
+] as const)('replays imagery through a resident polygon prefix and matches fixed-count %s output words', async zoneMode => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const live = createImageReconciliationGraph(device, zoneMode, LIVE_RECONCILIATION_FRAMES[0]);
+  try {
+    for (const columns of LIVE_RECONCILIATION_FRAMES) {
+      live.write('image', getSyntheticImage(columns));
+      const actual = await live.run(true);
+      const prefix = {...actual};
+      for (const [field, width, sentinel] of [
+        ['matchRows', 1, NO_ROW],
+        ['changeFlags', 1, NO_ROW],
+        ['zoneRows', 1, NO_ROW],
+        ['validity', 1, 0],
+        ['metrics', 3, NAN_WORD],
+        ['distances', 2, NAN_WORD]
+      ] as const) {
+        const name = `prediction.${field}`;
+        const end = columns.length * width;
+        expect(actual[name].slice(end), `${name} inactive words`).toEqual(
+          Array((LIVE_RECONCILIATION_CAPACITY - columns.length) * width).fill(sentinel)
         );
-        expectReference(decoded, getLiveReconciliationReference(columns));
+        prefix[name] = actual[name].slice(0, end);
       }
-    } finally {
-      live.destroy();
+      const fixed = createImageReconciliationGraph(device, zoneMode, columns, columns.length);
+      try {
+        expect(prefix).toEqual(await fixed.run(true));
+      } finally {
+        fixed.destroy();
+      }
+      const decoded = Object.fromEntries(
+        Object.entries(prefix).map(([name, words]) => [
+          name,
+          name.endsWith('.metrics') || name.endsWith('.distances')
+            ? Array.from(new Float32Array(Uint32Array.from(words).buffer))
+            : words
+        ])
+      );
+      expectReference(decoded, getLiveReconciliationReference(columns));
     }
-  },
-  60_000
-);
+  } finally {
+    live.destroy();
+  }
+}, 60_000);
 
 it('preserves correspondence and zonal results with competing overlap edges and one round', async () => {
   const device = await getWebGPUTestDevice();
@@ -458,7 +455,10 @@ it('preserves correspondence and zonal results with competing overlap edges and 
         expect(result['status.iterationCount']).toEqual([1]);
         const [converged] = result['status.converged'];
         const [limitReached] = result['status.iterationLimitReached'];
-        expect([[1, 0], [0, 1]]).toContainEqual([converged, limitReached]);
+        expect([
+          [1, 0],
+          [0, 1]
+        ]).toContainEqual([converged, limitReached]);
         // Either component schedule leaves the mutual-best tie decided by prediction row zero.
         expectReference(result, expected, false);
         delete result['status.converged'];

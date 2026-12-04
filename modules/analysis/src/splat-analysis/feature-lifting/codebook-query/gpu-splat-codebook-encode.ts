@@ -38,7 +38,8 @@ const INPUT_STATUS_FIELDS = [
 export type GPUSplatCodebookEncodeInputStatus = Pick<
   GPUSplatFeatureLiftingOutput['status'],
   'complete'
-> & Partial<Omit<GPUSplatFeatureLiftingOutput['status'], 'complete'>>;
+> &
+  Partial<Omit<GPUSplatFeatureLiftingOutput['status'], 'complete'>>;
 
 /** Caller-owned code storage in original scene order. */
 export type GPUSplatCodebookEncodeOutput = {
@@ -127,7 +128,11 @@ export class GPUSplatCodebookEncode implements GPUCommandNodeProducer {
       validity,
       weightSum
     };
-    const inputStatus = snapshotSplatCodebookInputStatus(id, props.inputStatus, INPUT_STATUS_FIELDS);
+    const inputStatus = snapshotSplatCodebookInputStatus(
+      id,
+      props.inputStatus,
+      INPUT_STATUS_FIELDS
+    );
     for (const name of INPUT_STATUS_FIELDS) {
       inputs[`inputStatus.${name}`] = inputStatus?.[name];
     }

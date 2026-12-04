@@ -63,6 +63,37 @@ function createRingProps() {
   };
 }
 
+it('refuses shell scratch before allocating and accepts a partitioned retry on the same graph', () => {
+  const {fixture, props} = createRingProps();
+  const {graph, view} = fixture;
+  const {device} = graph;
+  const contributor = new GPUIsobandRings({
+    ...props,
+    id: 'retry-isoband-shells',
+    edgeCapacity: 12,
+    output: {
+      ...props.output,
+      ringOffsets: view('uint32', 10),
+      ringShells: view('uint32', 9),
+      positions: createTransientView(graph, 'retry-ring-positions', 'float32x2', 24)
+    }
+  });
+  const allocate = vi.spyOn(graph, 'createTransientBuffer');
+  try {
+    device.limits.maxStorageBufferBindingSize = 240;
+    expect(() => contributor.getCommandNodes(graph)).toThrow(
+      'retry-isoband-shells shell BVH nodes scratch needs 248 bytes in one binding (limit 240)'
+    );
+    expect(allocate).not.toHaveBeenCalled();
+    device.limits.maxStorageBufferBindingSize = 256;
+    const nodes = contributor.getCommandNodes(graph);
+    expect(nodes.some(node => node.id === 'retry-isoband-shells-assembly-ring-shells')).toBe(true);
+  } finally {
+    allocate.mockRestore();
+    device.destroy();
+  }
+});
+
 it.each([
   'overflow',
   'count',

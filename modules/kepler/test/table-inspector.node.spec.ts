@@ -94,7 +94,10 @@ function createInspector(maximumInspectionReadbackBytes: number, selectedCount =
       datasetRevision: dataset.revision,
       sourceRowIndices: Uint32Array.from(rows),
       columns: Object.fromEntries(
-        columns.map(name => [name, Float32Array.from(rows, row => (name === 'first' ? 7 : 2 + row))])
+        columns.map(name => [
+          name,
+          Float32Array.from(rows, row => (name === 'first' ? 7 : 2 + row))
+        ])
       ),
       validity: Object.fromEntries(masked.map(name => [name, Uint32Array.from(rows, () => 1)]))
     };
@@ -107,8 +110,8 @@ function createInspector(maximumInspectionReadbackBytes: number, selectedCount =
     isCurrent: true,
     currentRevision: revision,
     selectionMask: dataset.value.analytics.validity['first'],
-    isSelectionCurrent: vi.fn<KeplerSessionExplorer['isSelectionCurrent']>(snapshot =>
-      snapshot.revision === revision && snapshot.submission === submission
+    isSelectionCurrent: vi.fn<KeplerSessionExplorer['isSelectionCurrent']>(
+      snapshot => snapshot.revision === revision && snapshot.submission === submission
     ),
     readSelectionSnapshot: vi.fn<KeplerSessionExplorer['readSelectionSnapshot']>(async () => {
       transfers.push(4);
@@ -406,6 +409,11 @@ test('empty statistics are not published for a derived column retired during the
   const pending = inspector.readColumnStatistics({column: 'derived-0', population: 'selected'});
   await vi.waitFor(() => expect(explorer.readSelectionSnapshot).toHaveBeenCalledOnce());
   Object.assign(derived, {isCurrent: () => false});
-  resolveCount({revision: 1, submission: 0, datasetRevision: explorer.dataset.revision, selectedCount: 0});
+  resolveCount({
+    revision: 1,
+    submission: 0,
+    datasetRevision: explorer.dataset.revision,
+    selectedCount: 0
+  });
   expect(await pending).toBeNull();
 });

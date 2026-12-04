@@ -10,10 +10,12 @@ import {
   GPUParameterBuffer,
   importGraphBuffer
 } from '../../../src/analysis-core/kernels/gpu-contributor-utils';
+import {IS_FINITE_VALUE_WGSL} from '../../../src/analysis-core/kernels/wgsl-common';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {CPUSpatialLagImpactsOperation} from '../../../src/gpu-spatial-analysis/spatial-regression/cpu-spatial-lag-impacts-operation';
 import {GPUSpatialLagImpacts} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-spatial-lag-impacts';
 import {GPUSpatialLagImpactsOperation} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-spatial-lag-impacts-operation';
+import {getSpatialLagImpactsExtremeWGSL} from '../../../src/gpu-spatial-analysis/spatial-regression/spatial-lag-impacts-arithmetic-wgsl';
 import {getGPUSpatialLagImpactsParameterValues} from '../../../src/gpu-spatial-analysis/spatial-regression/spatial-lag-impacts-parameters';
 import {
   createInputBuffer,
@@ -24,9 +26,11 @@ import {
 } from '../../utils/gpu-contributor-test-utils';
 import {runOperationGraph} from '../../utils/mixed-execution-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
+import {runWGSLModuleKernel} from '../../utils/wgsl-module-harness';
 import {expectRegressionRowsClose} from './regression-operation-test-utils';
 import {
   EXTREME_LAG_IMPACT_CASES,
+  LAG_IMPACT_FULL_OVERFLOW_CASES,
   createLagImpactRingInputs,
   getLagImpactRingExpected
 } from './spatial-lag-impacts-inverse-reference';
@@ -66,14 +70,28 @@ async function runLagImpactOperation(
   return Float32Array.from(output['impacts']);
 }
 
-it.each(EXTREME_LAG_IMPACT_CASES)('matches the finite-series reference in both forms for $name', async ({
-  rho, coefficient, maximumPower, inversePower, rhoBound, rowCount = 4, infinityNorm = 1
+it.each(
+  EXTREME_LAG_IMPACT_CASES
+)('matches the finite-series reference in both forms for $name', async ({
+  rho,
+  coefficient,
+  maximumPower,
+  inversePower,
+  rhoBound,
+  rowCount = 4,
+  infinityNorm = 1
 }) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = createLagImpactRingInputs(rowCount, maximumPower, rho, coefficient, infinityNorm);
   const scaledRho = fixture.input.coefficients[6] * fixture.input.infinityNorm[0];
-  const expected = getLagImpactRingExpected(rowCount, maximumPower, scaledRho, coefficient, inversePower);
+  const expected = getLagImpactRingExpected(
+    rowCount,
+    maximumPower,
+    scaledRho,
+    coefficient,
+    inversePower
+  );
   for (const Operation of OPERATIONS) {
     const actual = await runLagImpactOperation(device, Operation, fixture, {
       parameters: getGPUSpatialLagImpactsParameterValues({rhoBound})
@@ -112,18 +130,30 @@ it('uses exact admission at the float32 boundary for scalar and packed bounds', 
   const fixture = createLagImpactRingInputs(4, 1, 1 - 2 ** -23, 1, 1 + 2 ** -23);
   const expected = Float32Array.of(1, 1, 2, -1, -1, -2);
   for (const Operation of OPERATIONS) {
-    expect(await runLagImpactOperation(device, Operation, fixture, {rhoBound: 1})).toEqual(expected);
-    expect(await runLagImpactOperation(device, Operation, fixture, {
-      parameters: getGPUSpatialLagImpactsParameterValues({rhoBound: 1})
-    })).toEqual(expected);
+    expect(await runLagImpactOperation(device, Operation, fixture, {rhoBound: 1})).toEqual(
+      expected
+    );
+    expect(
+      await runLagImpactOperation(device, Operation, fixture, {
+        parameters: getGPUSpatialLagImpactsParameterValues({rhoBound: 1})
+      })
+    ).toEqual(expected);
     fixture.input.coefficients[6] = 1;
     fixture.input.infinityNorm[0] = 1;
-    expect((await runLagImpactOperation(device, Operation, fixture, {
-      rhoBound: 1
-    })).every(Number.isNaN)).toBe(true);
-    expect((await runLagImpactOperation(device, Operation, fixture, {
-      parameters: getGPUSpatialLagImpactsParameterValues({rhoBound: 1})
-    })).every(Number.isNaN)).toBe(true);
+    expect(
+      (
+        await runLagImpactOperation(device, Operation, fixture, {
+          rhoBound: 1
+        })
+      ).every(Number.isNaN)
+    ).toBe(true);
+    expect(
+      (
+        await runLagImpactOperation(device, Operation, fixture, {
+          parameters: getGPUSpatialLagImpactsParameterValues({rhoBound: 1})
+        })
+      ).every(Number.isNaN)
+    ).toBe(true);
     fixture.input.coefficients[6] = 1 - 2 ** -23;
     fixture.input.infinityNorm[0] = 1 + 2 ** -23;
   }
@@ -137,56 +167,103 @@ it('preserves the extreme coefficient at zero dependence with nine rows', async 
   for (const Operation of OPERATIONS) {
     const impacts = await runLagImpactOperation(device, Operation, fixture);
     const words = new Uint32Array(impacts.buffer);
-    expect([words[0], words[2], words[3], words[5]]).toEqual([0x7f7fffff, 0x7f7fffff, 0xff7fffff, 0xff7fffff]);
+    expect([words[0], words[2], words[3], words[5]]).toEqual([
+      0x7f7fffff, 0x7f7fffff, 0xff7fffff, 0xff7fffff
+    ]);
     expectRegressionRowsClose([impacts[1], impacts[4]], [0, 0], 0);
   }
 });
 
-it('bounds the GPU exception when both full impacts overflow with the same sign', async () => {
+it.each(LAG_IMPACT_FULL_OVERFLOW_CASES)('publishes indirect impacts when $name', async ({
+  fixture,
+  rhoBound,
+  expected,
+  relativeTolerance
+}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  const coefficient = 3.4028234663852886e38;
-  const identicalMoments = createLagImpactRingInputs(4, 1, 0.5, coefficient);
-  identicalMoments.input.powerTraces[0] = 4;
-  const overflowingIndirect = createLagImpactRingInputs(4, 4, 0.75, coefficient);
-  for (const {fixture, positive, negative} of [
-    {fixture: identicalMoments, positive: 0, negative: 0},
-    {fixture: overflowingIndirect, positive: Infinity, negative: -Infinity}
-  ]) {
-    const expected = [Infinity, positive, Infinity, -Infinity, negative, -Infinity];
-    const cpu = await runLagImpactOperation(device, CPUSpatialLagImpactsOperation, fixture);
-    expectRegressionRowsClose(cpu, expected, 0);
-    const gpu = await runLagImpactOperation(device, GPUSpatialLagImpactsOperation, fixture);
-    expectRegressionRowsClose([gpu[0], gpu[2], gpu[3], gpu[5]],
-      [Infinity, Infinity, -Infinity, -Infinity], 0);
-    expect([positive, NaN]).toContain(gpu[1]);
-    expect([negative, NaN]).toContain(gpu[4]);
-  }
+  const bounds = {parameters: getGPUSpatialLagImpactsParameterValues({rhoBound})};
+  const cpu = await runLagImpactOperation(device, CPUSpatialLagImpactsOperation, fixture, bounds);
+  expectRegressionRowsClose(cpu, expected, 0);
+  const gpu = await runLagImpactOperation(device, GPUSpatialLagImpactsOperation, fixture, bounds);
+  expectRegressionRowsClose(gpu, cpu, relativeTolerance);
+});
+
+it('subtracts unequal carried exponents in both operand orders', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const words = await runWGSLModuleKernel(device, {
+    id: 'lag-impact-aligned-subtraction',
+    inputs: {powerTraces: Float32Array.of(0.5), powerSums: Float32Array.of(0.75)},
+    invocationCount: 1,
+    outputLength: 2,
+    declarations: `${IS_FINITE_VALUE_WGSL}
+const ROWS: f32 = 4.0;
+${getSpatialLagImpactsExtremeWGSL(1)}`,
+    body: `let totalParts = ImpactFloatParts(powerTraces[powerTracesOffset], 130);
+  let directParts = ImpactFloatParts(powerSums[powerSumsOffset], 129);
+  let roundingMask = bitcast<u32>(totalParts.fraction) & 0x80000000u;
+  output[outputOffset] = bitcast<u32>(subtractWideImpacts(totalParts, directParts, roundingMask));
+  output[outputOffset + 1u] = bitcast<u32>(subtractWideImpacts(directParts, totalParts, roundingMask));`
+  });
+  // (0.5 - 0.75 / 2) * 2^130 = 2^127.
+  expect(words).toEqual(Uint32Array.of(0x7f000000, 0xff000000));
 });
 
 it('pins the exact CPU subnormal word and the documented GPU publication limit', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = createLagImpactRingInputs(4, 1, 2 ** -30, 2 ** -100);
-  const cpu = new Uint32Array((await runLagImpactOperation(device, CPUSpatialLagImpactsOperation, fixture)).buffer);
-  expect(cpu).toEqual(Uint32Array.of(0x0d800000, 0x00080000, 0x0d800000, 0x8d800000, 0x80080000, 0x8d800000));
-  const gpu = new Uint32Array((await runLagImpactOperation(device, GPUSpatialLagImpactsOperation, fixture)).buffer);
+  const cpu = new Uint32Array(
+    (await runLagImpactOperation(device, CPUSpatialLagImpactsOperation, fixture)).buffer
+  );
+  expect(cpu).toEqual(
+    Uint32Array.of(0x0d800000, 0x00080000, 0x0d800000, 0x8d800000, 0x80080000, 0x8d800000)
+  );
+  const gpu = new Uint32Array(
+    (await runLagImpactOperation(device, GPUSpatialLagImpactsOperation, fixture)).buffer
+  );
   for (const index of [0, 2, 3, 5]) expect(gpu[index]).toBe(cpu[index]);
   for (const index of [1, 4]) expect([cpu[index], 0, 0x80000000]).toContain(gpu[index]);
 });
 
 it.each([
-  {name: 'ordinary positive and negative dependence', rowCount: 3, maximumPower: 4,
-    rho: 0.155, coefficient: 1.234567, infinityNorm: 2, indirectWord: undefined},
-  {name: 'an ordinary subtraction already within tolerance', rowCount: 4, maximumPower: 1,
-    rho: 2 ** -6 + 2 ** -25, coefficient: 1, infinityNorm: 1, indirectWord: 0x3c800000}
+  {
+    name: 'ordinary positive and negative dependence',
+    rowCount: 3,
+    maximumPower: 4,
+    rho: 0.155,
+    coefficient: 1.234567,
+    infinityNorm: 2,
+    indirectWord: undefined
+  },
+  {
+    name: 'an ordinary subtraction already within tolerance',
+    rowCount: 4,
+    maximumPower: 1,
+    rho: 2 ** -6 + 2 ** -25,
+    coefficient: 1,
+    infinityNorm: 1,
+    indirectWord: 0x3c800000
+  }
 ])('preserves legacy words on replay for $name', async ({
-  rowCount, maximumPower, rho, coefficient, infinityNorm, indirectWord
+  rowCount,
+  maximumPower,
+  rho,
+  coefficient,
+  infinityNorm,
+  indirectWord
 }) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const graph = new GPUCommandGraph(device, {id: 'lag-runtime-replay'});
-  const {input, options} = createLagImpactRingInputs(rowCount, maximumPower, rho, coefficient, infinityNorm);
+  const {input, options} = createLagImpactRingInputs(
+    rowCount,
+    maximumPower,
+    rho,
+    coefficient,
+    infinityNorm
+  );
   const buffers: Buffer[] = [];
   const track = (buffer: Buffer) => {
     buffers.push(buffer);
@@ -204,7 +281,13 @@ it.each([
     const impacts = importGraphBuffer(graph, 'impacts', outputBuffer, 'float32', 7);
     const legacy = importGraphBuffer(graph, 'legacy', legacyBuffer, 'float32', 6);
     const floatInput = (name: string, values: Float32Array) =>
-      importGraphBuffer(graph, name, track(createInputBuffer(device, values)), 'float32', values.length);
+      importGraphBuffer(
+        graph,
+        name,
+        track(createInputBuffer(device, values)),
+        'float32',
+        values.length
+      );
     const traces = {
       powerTraces: floatInput('traces', input.powerTraces),
       powerSums: floatInput('sums', input.powerSums),
@@ -218,24 +301,32 @@ it.each([
     });
     const parameters = parameterBuffer.importToGraph(graph);
     graph.add(
-      new GPUSpatialLagImpacts({...options, coefficients, traces, status, parameters, output: {impacts}})
+      new GPUSpatialLagImpacts({
+        ...options,
+        coefficients,
+        traces,
+        status,
+        parameters,
+        output: {impacts}
+      })
     );
 
     // Freeze the pre-change ordinary arithmetic and compare raw words on the same adapter.
     // These fixtures retained ordinary subtraction in the old shader.
-    graph.add(createWGSLKernelNode(graph, {
-      id: 'legacy-ordinary',
-      operation: 'spatial lag impacts bit reference',
-      variant: 'ordinary',
-      invocationCount: options.predictorCount,
-      bindings: [
-        {name: 'coefficients', view: coefficients, type: 'f32', access: 'read'},
-        {name: 'powerTraces', view: traces.powerTraces, type: 'f32', access: 'read'},
-        {name: 'powerSums', view: traces.powerSums, type: 'f32', access: 'read'},
-        {name: 'infinityNorm', view: traces.infinityNorm, type: 'f32', access: 'read'},
-        {name: 'impacts', view: legacy, type: 'f32', access: 'read_write'}
-      ],
-      declarations: `
+    graph.add(
+      createWGSLKernelNode(graph, {
+        id: 'legacy-ordinary',
+        operation: 'spatial lag impacts bit reference',
+        variant: 'ordinary',
+        invocationCount: options.predictorCount,
+        bindings: [
+          {name: 'coefficients', view: coefficients, type: 'f32', access: 'read'},
+          {name: 'powerTraces', view: traces.powerTraces, type: 'f32', access: 'read'},
+          {name: 'powerSums', view: traces.powerSums, type: 'f32', access: 'read'},
+          {name: 'infinityNorm', view: traces.infinityNorm, type: 'f32', access: 'read'},
+          {name: 'impacts', view: legacy, type: 'f32', access: 'read_write'}
+        ],
+        declarations: `
 fn getLegacyTrace(scaledRho: f32) -> f32 {
   var accumulator = 0.0;
   for (var step = 0u; step < ${maximumPower}u; step++) {
@@ -253,7 +344,7 @@ fn getLegacyTotal(scaledRho: f32) -> f32 {
   return scaledRho * accumulator + f32(${rowCount}u);
 }
 `,
-      body: `
+        body: `
 let rho = coefficients[coefficientsOffset + 6u];
 let coefficient = coefficients[coefficientsOffset + (1u + index) * 2u];
 let scaledRho = rho * infinityNorm[infinityNormOffset];
@@ -262,7 +353,8 @@ let total = coefficient * getLegacyTotal(scaledRho) / ${rowCount}.0;
 impacts[impactsOffset + index * 3u] = direct;
 impacts[impactsOffset + index * 3u + 1u] = total - direct;
 impacts[impactsOffset + index * 3u + 2u] = total;`
-    }));
+      })
+    );
     compiled = graph.compile();
     const compiledGraph = compiled;
     const readValid = async () => {
@@ -281,7 +373,9 @@ impacts[impactsOffset + index * 3u + 2u] = total;`
     outputBuffer.write(Float32Array.of(99), 6 * 4);
     const initial = await readValid();
     if (indirectWord !== undefined) expect(initial[1]).toBe(indirectWord);
-    parameterBuffer.write(getGPUSpatialLagImpactsParameterValues({rhoBound: input.coefficients[6] * infinityNorm}));
+    parameterBuffer.write(
+      getGPUSpatialLagImpactsParameterValues({rhoBound: input.coefficients[6] * infinityNorm})
+    );
     await expectInvalid();
     parameterBuffer.write(getGPUSpatialLagImpactsParameterValues({rhoBound: 0.75}));
     expect(await readValid()).toEqual(initial);

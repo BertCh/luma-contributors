@@ -3,7 +3,7 @@
 
 import {existsSync, readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
-import {join} from 'node:path';
+import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {PathLayer} from '@deck.gl/layers';
 import {GLSLShaderAssembler} from '@luma.gl/shaders';
@@ -22,7 +22,7 @@ const EXAMPLE_DIRECTORY = fileURLToPath(
 const EXAMPLE_IMPORTER = join(EXAMPLE_DIRECTORY, 'src/main.tsx');
 const NODE_MODULES = join(EXAMPLE_DIRECTORY, '../../../node_modules');
 const resolveFromExample = createRequire(join(EXAMPLE_DIRECTORY, 'package.json')).resolve;
-const KEPLER_ARROW = join(NODE_MODULES, '@kepler.gl/utils/node_modules/apache-arrow');
+const ARROW_DIRECTORY = dirname(resolveFromExample('apache-arrow'));
 
 const ALIASES = [
   ['@luma.gl/webgl/constants', '@luma.gl/core/webgl-constants'],
@@ -35,11 +35,7 @@ const ALIASES = [
   ['process', join(NODE_MODULES, 'process/browser.js')],
   ['assert', join(NODE_MODULES, 'assert/build/assert.js')],
   ['@math.gl/core', '@math.gl/core/matrix'],
-  ['@loaders.gl/compression', join(EXAMPLE_DIRECTORY, 'compat/compression.js')],
-  ['apache-arrow', KEPLER_ARROW],
-  ['apache-arrow/type', join(KEPLER_ARROW, 'type')],
-  ['apache-arrow/data', join(KEPLER_ARROW, 'data')],
-  ['apache-arrow/vector', join(KEPLER_ARROW, 'vector')]
+  ['@loaders.gl/compression', join(EXAMPLE_DIRECTORY, 'compat/compression.js')]
 ] as const;
 
 type TransformPlugin = {
@@ -76,12 +72,12 @@ async function resolveExample(command: 'serve' | 'build') {
     'kepler-deck-10-compat',
     'kepler-resident-filter-plot'
   ]);
-  return {resolveId: config.createResolver(), plugins};
+  return {resolveId: config.createResolver(), dedupe: config.resolve.dedupe, plugins};
 }
 
 for (const command of ['serve', 'build'] as const) {
   test(`kepler-compute ${command} resolves all compatibility aliases and shares dependency instances`, async () => {
-    const {resolveId} = await resolveExample(command);
+    const {resolveId, dedupe} = await resolveExample(command);
     for (const [specifier, replacement] of ALIASES) {
       expect(existsSync(resolveFromExample(replacement)), replacement).toBe(true);
       expect(await resolveId(specifier, EXAMPLE_IMPORTER, true), specifier).toBe(replacement);
@@ -93,9 +89,20 @@ for (const command of ['serve', 'build'] as const) {
     expect(await resolveId('@mathXgl/core', EXAMPLE_IMPORTER, true)).toBeUndefined();
     expect(await resolveId('@keplerXgl/utils/jenks', EXAMPLE_IMPORTER, true)).toBeUndefined();
     expect(await resolveId('@loadersXgl/compression', EXAMPLE_IMPORTER, true)).toBeUndefined();
-    expect(await resolveId('apache-arrow', EXAMPLE_IMPORTER)).toBe(
-      join(KEPLER_ARROW, 'Arrow.dom.mjs')
-    );
+    expect(dedupe).toContain('apache-arrow');
+    const utilsImporter = join(NODE_MODULES, '@kepler.gl/utils/dist/esm/index.js');
+    // Arrow's exports select browser ESM at the root and ESM for its subpaths.
+    for (const [specifier, entry] of [
+      ['apache-arrow', 'Arrow.dom.mjs'],
+      ['apache-arrow/type', 'type.mjs'],
+      ['apache-arrow/data', 'data.mjs'],
+      ['apache-arrow/vector', 'vector.mjs']
+    ]) {
+      const expected = join(ARROW_DIRECTORY, entry);
+      expect(existsSync(expected), specifier).toBe(true);
+      expect(await resolveId(specifier, EXAMPLE_IMPORTER), specifier).toBe(expected);
+      expect(await resolveId(specifier, utilsImporter), specifier).toBe(expected);
+    }
     for (const [dependency, keplerPackage] of [
       ['@deck.gl/core', 'components'],
       ['@deck.gl/layers', 'deckgl-layers']

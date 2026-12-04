@@ -348,7 +348,9 @@ export class GPUSplatCollisionQuery implements GPUCommandNodeProducer {
     this.shape = Object.freeze({sceneCount, queryCount});
     // Two public BVH refits (at most one pass per level each), bounds, seed, walk and unpack.
     const indexNodes =
-      search === 'indexed' && sceneCount > 0 && queryCount > 0 ? 2 * (indexLayout.depth + 1) + 4 : 0;
+      search === 'indexed' && sceneCount > 0 && queryCount > 0
+        ? 2 * (indexLayout.depth + 1) + 4
+        : 0;
     this.estimatedCommandNodeCount =
       MAXIMUM_COMMAND_NODES + indexNodes + (output.nearestSourceIds ? 3 : 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
@@ -380,14 +382,14 @@ export class GPUSplatCollisionQuery implements GPUCommandNodeProducer {
       [indexed ? 'subtree reduction columns' : 'pair reduction columns', partCount * 4],
       ['segment offsets', partCount > 0 ? (queryCount + 1) * 4 : 0],
       ...(indexed && partCount > 0
-        ? [
+        ? ([
             ['BVH source bounds', sceneCount * 12],
             ['BVH node bounds', (2 * leafCapacity - 1) * 12],
             [
               'indexed walk results and seed',
               (SPLAT_COLLISION_INDEX_RESULT_WORDS * partCount + queryCount) * 4
             ]
-          ] as const
+          ] as const)
         : [])
     ] as const;
     for (const [name, byteLength] of scratchBindings) {

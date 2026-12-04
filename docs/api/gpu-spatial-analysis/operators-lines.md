@@ -661,6 +661,66 @@ latitude stored as words.
 
 ::lens{scenario=gpu-spatial-analysis.local-frame-projection rung=graph caption="Command graph nodes and buffers that produce the projected positions"}
 
+### `addLocalFrameRecipe`
+
+Use `selectGPULocalFrame(extent, objective)` from
+`@luma-contributors/analysis/gpu-spatial-analysis` to inspect the frame, its continuous bounds
+and the analytical scale interval. Use `addLocalFrameRecipe(graph, props)` to project resident
+positions, run a caller-supplied planar contributor and inverse-project its row-aligned results.
+
+#### Parameters
+
+| Prop | Contract |
+| --- | --- |
+| `objective` | `'distance'` selects mean Earth sphere azimuthal equidistant. `'area'` selects WGS84 Lambert azimuthal equal-area. |
+| `extent` | `[west, south, east, north]` in WGS84 degrees. East below west crosses the antimeridian. |
+| `positions` | One nonempty packed `float32x2` or raw binary64 `uint32x4` longitude/latitude view. A `float32x2` view starts at an 8-byte-aligned offset. |
+| `mask` | Optional packed source-aligned `uint32` words. Zero excludes a row before the planar operation. |
+| `spatialContext` | Defaults to WGS84 longitude/latitude degrees with metric `'none'`. |
+| `longitudeConvention` | `'canonical'` (default) accepts longitude in ±180°. `'continuous'` uses the unwrapped interval for a wrapped extent. |
+| `planarBounds` | Inclusive `[minimumX, minimumY, maximumX, maximumY]` in frame metres. Both axes must increase strictly. |
+| `createPlanarStage` | Factory for a fresh row-preserving planar contributor. It receives frame-metre positions, a spatial context with the frame identity, a read-only merged mask and a writable position view. It can supply a separate validity view and named stage status. |
+| `output` | Caller-owned `float32x4` positions and `uint32` validity, with optional one-row projection status destinations. |
+| `id` | Optional prefix for graph resources. Defaults to `'local-frame-recipe'`. |
+
+Longitude span must be positive and at most 180°. A wrapped extent's endpoints are strictly inside
+`(-180, 180)`. Canonical rows can use either sign of exactly 180° at the seam, including when that
+seam is a closed endpoint. The latitudes must increase strictly inside the poles, the midpoint must
+lie within ±89.99° latitude and the farthest corner must be within 5° central angle of the midpoint.
+Every inverse rectangle corner must lie within the smaller of 1,000 km and 90% of the nearer
+projected pole's radius. Device storage and the projection fitter's patch budget apply.
+UTM selection and general CRS operation resolution remain open.
+
+A planar stage writes one result per input row in source order. Neighbourhood stages must exclude
+zero entries in the read-only mask. Planar validity and writable status destinations must be
+disjoint from the recipe inputs and caller outputs. Recognized status fields, including inherited
+completeness views, retain their identities across replay. The callback runs during preflight and
+again during graph declaration. Create the contributor and any side views against the graph
+passed to the callback.
+
+The inverse publishes `[longitudeHigh, longitudeLow, latitudeHigh, latitudeLow]` in absolute
+degrees on the continuous longitude branch about the extent midpoint. Sum each high/low pair in
+binary64. Invalid rows publish four zero words and a zero validity word.
+`forward.invalidCount` counts source-mask exclusions and projection rejections once per row.
+`inverse.invalidCount` counts all rejected rows, including earlier rejections. Both projection
+stages share the polynomial `approximation` flag. Supply status destinations for readback.
+Replay can change buffer contents. Rebuild for a different extent, objective, bounds or stage
+topology. Destroy the compiled graph before calling the recipe's `destroy()`. If committed
+declaration fails, the recipe releases its owned resources. Discard the partially declared graph.
+
+For distance, the mean-sphere radial scale is 1 and the transverse scale is at most
+`c / sin(c)` for the maximum central angle `c`. The reported upper endpoint rounds outward.
+The companion WGS84 interval accounts for the difference between the mean sphere and the
+WGS84 ellipsoid. For area, the WGS84 scale is 1 for continuously mapped regions. Polygon
+edges reconstructed from projected endpoints can add discretization error. The analytical
+bound covers the mathematical projection within the declared extent. Projection fitting,
+GPU rounding and planar operation errors are separate terms. `forwardToleranceMeters`
+is the requested fit tolerance, starting at 1 cm and increasing with float32 spacing.
+The reference fixtures use original dateline, high-latitude and small-area coordinates,
+with pyproj projections and binary64 geodesic distances.
+
+{/* lens:addLocalFrameRecipe */}
+
 ### `GPULinearReferencing` and `GPULineLocate`
 
 **`GPULinearReferencing`** — Snaps points to their nearest polyline within a radius, reporting the road, distance along it and foot point.
@@ -1849,6 +1909,10 @@ same instant for every track and the sample is NaN outside a track's own time sp
 strictly inside a bracketing interval longer than the optional per-frame `maximumGap`. The limit is
 read from the first row of a nonempty `float32` view in the timestamps' unit. Omitted or 0 means no limit.
 
+With Int64 timestamps, the bracketing interval's whole-tick duration is compared exactly with the
+stored float32 limit. Float32 timestamps use float32 subtraction. Sample placement and interpolation
+continue to use float32 progress. A sample at a gap endpoint stays present.
+
 - Sample `k` targets `total * k / (sampleCount - 1)`; the last sample is the last row exactly. It
   uses the playhead's search and duplicate rule. Single-row tracks repeat that row; empty tracks
   write zeros.
@@ -2195,15 +2259,33 @@ onto one clock (`GPUTrajectoryResample` with `spacing: 'clock'`, a per-frame `[s
 feeds `GPUTrajectoryEncounters`, so tracks need not cover the same window. It takes the trajectory layout
 (`positions`, `timestamps`, `trackOffsets`) and the encounter options as flat props. Optional
 `output.bucketTimes` and `output.samples` expose the clock and the resampled tracks
-(`AddClockEncountersProps`, `ClockEncounters`). The optional per-frame `maximumGap` view is forwarded
-to the clock resample, so a bucket inside an over-long track interval reads that track as absent and
-produces no encounter. Caller-provided destinations must have logical byte ranges disjoint
-from the recipe inputs and each other. The recipe checks deterministic device limits before
-declaring stages on the caller's graph.
+(`AddClockEncountersProps`, `ClockEncounters`). The clock resample compares Int64 bracketing
+durations exactly with the stored float32 `maximumGap`. The float32 timestamp route compares a
+float32 duration. A bucket strictly inside an overlong interval is absent in the dense sample
+table and produces no encounter. Buckets at the bracketing fixes stay present. Caller-provided
+destinations must have logical byte ranges disjoint from the recipe inputs and each other.
+The recipe checks deterministic device limits before declaring stages on the caller's graph.
 
 Clock mode compares positions only at the shared bucket instants, so two tracks that pass each other
 between buckets are missed. Treat it as a fast preview and use `GPUTrajectoryClosestApproach`, which tests the continuous
 segments in float32, for the in-between answer.
+
+#### Per-bucket encounter observations
+
+Supply optional `output.hits` to `GPUTrajectoryEncounters` or `addClockEncounters` to retain
+per-bucket observations before pair reduction. Use `NonNullable<GPUTrajectoryEncounterOutput['hits']>`
+for the destination, and pass the same views to [`GPUTrajectoryConvoys`](#gputrajectoryconvoys) as
+`edges`. All three packed `uint32` columns (`leftRows`, `rightRows`, `buckets`) share one capacity,
+which can be zero for status only. Endpoints retain the original `trackOffsets` row order. The live
+prefix is sorted by left track, right track and bucket. Keep the original bucket indices, including
+when a track is absent.
+
+`hits.status.count` is clamped to the destination; `requiredCount` is the number of retained hits
+before that clamp and is a lower bound after candidate loss. `overflow` reports a short hit
+destination and `candidateOverflow` reports grid or scratch loss. `complete = 1` certifies the
+bucket search when both flags are clear. Pair output truncation has its own status and does not
+affect the hit certificate. The all-time pair columns `firstBuckets` and `bucketCounts` cannot
+recover the original sequence of observations.
 
 #### How it computes
 
@@ -2216,6 +2298,86 @@ segments in float32, for the in-between answer.
 ::lens{scenario=gpu-spatial-analysis.trajectory-encounters rung=kernel caption="The compute shaders that scan the grid and reduce each pair"}
 
 ::lens{scenario=gpu-spatial-analysis.trajectory-encounters rung=graph caption="Command graph nodes and buffers that produce the pairs"}
+
+### `GPUTrajectoryConvoys`
+
+Finds maximal density-connected groups of original track rows over consecutive observation buckets.
+Every closed neighborhood includes the track itself. A track is core when its distinct closed
+neighborhood contains at least `minimumGroupSize` tracks. Encounters between core tracks define the
+core components. A non-core track with core neighbors joins the adjacent component with the lowest
+core track row. Other non-core tracks are excluded. Border membership cannot connect core components
+or admit another border. Self edges are ignored, and duplicate or reversed pairs count once.
+
+The operator intersects bucket clusters across intervals, keeps groups meeting both thresholds,
+and drops intervals that can extend with the same membership. A bucket without edges breaks every
+convoy. Duration is `lastBucket - firstBucket + 1` on the shared discrete clock. Common-disk flocks
+and continuous-time membership are outside this model. See [Jeung et al., §§ 3–4](https://www.vldb.org/pvldb/vol1/1453971.pdf#page=4).
+
+- Shape and views are fixed at construction. Provide 2–32 tracks, 1–64 buckets and up to
+  1,048,576 observations in equal-capacity packed `uint32` columns. `edges.status.count`
+  selects the active prefix and `edges.status.overflow` reports a short source destination.
+  Forward producer `requiredCount`, `candidateOverflow` and `complete` whenever supplied.
+- Write the two-word `parameters` view with `getGPUTrajectoryConvoyParameterValues` in the order
+  `minimumGroupSize` (2–32), `minimumBucketCount` (1–64). A valid threshold above the shape
+  produces an empty result. Both the observations and thresholds can be rewritten between encodings.
+- Supply four equal-capacity packed `uint32` columns (`ids`, `firstBuckets`, `lastBuckets`,
+  `memberMasks`) and ten one-row `uint32` status views. The output capacity can be zero and is at
+  most `trackCount * bucketCount²` (131,072 at the largest shape). Device binding limits and the
+  32,768-node contributor budget also apply. `maximumIterations` is 1–497 and defaults to
+  `min(trackCount + 1, 32)`.
+
+Bit `n` of the member mask denotes original track row `n`. Each `ids` value is the lowest member row
+and may recur in distinct intervals. The live prefix is ordered by first bucket, last bucket and
+lowest member row. Use `count` to read that prefix. `requiredCount` is the number of computed rows
+before the capacity clamp, and `overflow` indicates truncation. Rows beyond `count` are unspecified.
+
+`candidateOverflow` reports source capacity loss and `invalidCount` counts active observations whose
+endpoint or bucket is out of range. Source loss, malformed rows, inconsistent counts, invalid packed
+thresholds or an explicit source certificate other than one set `inputIncomplete` and suppress
+rows. Source coverage is unknown when the certificate is omitted, so observed rows can still be
+returned with `complete = 0`. `iterationCount`, `converged` and `iterationLimitReached` describe the
+component solver. Exhaustion can leave provisional rows. `complete = 1` requires certified usable
+input, solver convergence and room for all result rows. Output binding ranges written by the same
+dispatch must be disjoint after alignment, even when the logical status words are disjoint.
+
+```ts
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  GPUTrajectoryConvoys,
+  type GPUTrajectoryEncounterOutput,
+  type GPUTrajectoryConvoysProps
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+export function addConvoysFromHits(
+  graph: GPUCommandGraph,
+  hits: NonNullable<GPUTrajectoryEncounterOutput['hits']>,
+  props: Omit<GPUTrajectoryConvoysProps, 'edges'>
+): void {
+  graph.add(new GPUTrajectoryConvoys({...props, edges: hits}));
+}
+```
+
+{/* lens:GPUTrajectoryConvoys */}
+
+Computation lens coverage is pending (RO-MOB-02).
+
+{/* parameters: GPUTrajectoryConvoys generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUTrajectoryConvoys` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUTrajectoryConvoys`.
+
+- Packer: `getGPUTrajectoryConvoyParameterValues(settings)`, writes the `uint32` parameter view.
+  - Input port: `parameters`.
+
+Parameter-buffer settings packed by `getGPUTrajectoryConvoyParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `minimumGroupSize` | `number` | Both the minimum convoy size and the minimum distinct neighborhood size, including self. |
+| `minimumBucketCount` | `number` | Minimum number of consecutive buckets, counting both endpoints. |
+
+{/* /parameters */}
 
 ### `GPUTrajectoryClosestApproach`
 
@@ -2231,6 +2393,11 @@ same instant are at most `distance` apart. Each segment has a space-time box pad
 distance in `x` and `y`. The padded float32 boxes are binned into a hashed grid of `cellSize` by
 `cellSize` by `timeCellSize` cells. A candidate pair of segments from different tracks is tested
 once, in the cell holding the minimum corner of the boxes' intersection.
+
+The grid entry scan saturates exclusive offsets and the total at `0xffffffff`, using scratch
+proportional to the number of input rows. Entry writes keep the prefix up to `entryCapacity`.
+If the total exceeds capacity, `output.status.entryOverflow` and the optional
+`output.status.candidateOverflow` report the loss.
 
 The segment test intersects the time ranges in the source encoding before rebasing local offsets
 to float32. Ordinary crossings use the float32 quadratic for the relative motion. If the rebased
@@ -2252,10 +2419,15 @@ than 512 bits retain their leading bits, so endpoint membership can lose a small
 finite coordinates and times. A recovered subnormal time or distance can flush to zero when
 converted to float32.
 
-An optional positive `maximumGap` skips segments whose duration exceeds the limit, before they
-reserve grid entries or produce hits. The source duration is rounded to float32 for this
-comparison. An exact duration above the limit can round to equality and be admitted. Omitting
-`maximumGap` or supplying zero disables the limit.
+The optional per-frame `maximumGap` reads the first row of a nonempty packed float32 view in the
+declared timestamp unit. A segment whose duration strictly exceeds the limit is skipped before
+it reserves grid entries or produces hits. Equality is admitted. For signed Int64 timestamps, the
+whole-tick difference can span `0` through `2^64 - 1` and is compared exactly with the stored
+float32 value. A limit of `2^25` admits `2^25` ticks and rejects `2^25 + 1` ticks.
+Omitting the view or supplying a finite nonpositive limit disables the cutoff. With Int64
+timestamps, NaN and negative infinity also disable the cutoff, and a limit of `2^64` or greater
+(including positive infinity) admits every duration. With float32 timestamps, subtraction and
+comparison use float32 arithmetic. Supply a finite limit for that route.
 
 - Inputs include the trajectory layout (`positions`, `timestamps` as `float32` values or
   `uint32x2` signed Int64 words in the declared timestamp unit, and `trackOffsets`), an optional

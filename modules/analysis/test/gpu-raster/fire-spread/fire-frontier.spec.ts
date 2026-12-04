@@ -23,38 +23,74 @@ import {createParallelWorldsExample} from './parallel-worlds-example';
 const SCENES = [
   {
     name: 'disconnected fronts with an ignition masked by a barrier',
-    width: 7, height: 1, speeds: [1, 1, 1, 1, 1, 1, 1], ignitions: [0, 4, 6],
-    barriers: [3, 6], stencil: 8, maximumIterations: 5
+    width: 7,
+    height: 1,
+    speeds: [1, 1, 1, 1, 1, 1, 1],
+    ignitions: [0, 4, 6],
+    barriers: [3, 6],
+    stencil: 8,
+    maximumIterations: 5
   },
   {
     name: 'two equal approaches deduplicated before a three-row capacity check',
-    width: 5, height: 1, speeds: [1, 1, 1, 1, 1], ignitions: [1, 3],
-    barriers: [], stencil: 8, maximumIterations: 4, frontierCapacity: 3
+    width: 5,
+    height: 1,
+    speeds: [1, 1, 1, 1, 1],
+    ignitions: [1, 3],
+    barriers: [],
+    stencil: 8,
+    maximumIterations: 4,
+    frontierCapacity: 3
   },
   {
     name: 'a later exact tie from the preferred stencil direction',
-    width: 4, height: 1, speeds: [0.5, 1, 1, 0.25], ignitions: [0, 3],
-    barriers: [], stencil: 8, maximumIterations: 4
+    width: 4,
+    height: 1,
+    speeds: [0.5, 1, 1, 0.25],
+    ignitions: [0, 3],
+    barriers: [],
+    stencil: 8,
+    maximumIterations: 4
   },
   {
     name: 'a float64 near tie between two float32 rates',
-    width: 3, height: 1, speeds: [2 - 2 ** -22, 1, 2 - 2 ** -23], ignitions: [0, 2],
-    barriers: [], stencil: 8, maximumIterations: 2
+    width: 3,
+    height: 1,
+    speeds: [2 - 2 ** -22, 1, 2 - 2 ** -23],
+    ignitions: [0, 2],
+    barriers: [],
+    stencil: 8,
+    maximumIterations: 2
   },
   {
     name: 'a knight segment and diagonal corner stopped by a barrier',
-    width: 3, height: 2, speeds: [1, 1, 1, 1, 1, 1], ignitions: [0],
-    barriers: [1], stencil: 16, maximumIterations: 6
+    width: 3,
+    height: 2,
+    speeds: [1, 1, 1, 1, 1, 1],
+    ignitions: [0],
+    barriers: [1],
+    stencil: 16,
+    maximumIterations: 6
   },
   {
     name: 'a better route reactivating an already reached cell',
-    width: 3, height: 2, speeds: [1, 8, 0, 0.125, 1, 8], ignitions: [0],
-    barriers: [], stencil: 8, maximumIterations: 6
+    width: 3,
+    height: 2,
+    speeds: [1, 8, 0, 0.125, 1, 8],
+    ignitions: [0],
+    barriers: [],
+    stencil: 8,
+    maximumIterations: 6
   },
   {
     name: 'a two-round budget with both reached and unreached cells',
-    width: 4, height: 1, speeds: [1, 1, 1, 1], ignitions: [0],
-    barriers: [], stencil: 8, maximumIterations: 2
+    width: 4,
+    height: 1,
+    speeds: [1, 1, 1, 1],
+    ignitions: [0],
+    barriers: [],
+    stencil: 8,
+    maximumIterations: 2
   }
 ] as const;
 
@@ -68,9 +104,17 @@ it.each(SCENES)('matches dense words and the independent oracle for $name', asyn
   const barrierMask = new Uint32Array(width * height);
   for (const cell of ignitions) ignitionMask[cell] = 1;
   for (const cell of barriers) barrierMask[cell] = 1;
-  const expected = computeFireFrontierRounds({
-    width, height, headRate, ignitionMask, barrierMask, stencil
-  }, maximumIterations);
+  const expected = computeFireFrontierRounds(
+    {
+      width,
+      height,
+      headRate,
+      ignitionMask,
+      barrierMask,
+      stencil
+    },
+    maximumIterations
+  );
   const buffers = createFireTestBuffers(device);
   try {
     const shared = {
@@ -84,11 +128,16 @@ it.each(SCENES)('matches dense words and the independent oracle for $name', asyn
     };
     const common = {grid, maximumIterations, stencil};
     const dense = await runSeparateFireWorld(device, common, input, shared);
-    const active = await runSeparateFireWorld(device, {
-      ...common,
-      dispatchMode: 'active-set',
-      frontierCapacity: 'frontierCapacity' in scene ? scene.frontierCapacity : undefined
-    }, input, shared);
+    const active = await runSeparateFireWorld(
+      device,
+      {
+        ...common,
+        dispatchMode: 'active-set',
+        frontierCapacity: 'frontierCapacity' in scene ? scene.frontierCapacity : undefined
+      },
+      input,
+      shared
+    );
     expect(active).toEqual(dense);
     expect(active).toMatchObject({
       converged: expected.converged,
@@ -112,11 +161,15 @@ it.each(SCENES)('matches dense words and the independent oracle for $name', asyn
         // Rounded edge costs can change which near-equal predecessor wins. Require the
         // direction of the float64 winner or a tight edge from the independently clipped graph.
         const tieTolerance = 8 * 2 ** -23 * Math.max(1, time);
-        const tightDirection = expected.incoming[cell].some(edge =>
-          Math.abs(expected.previousTimes[edge.origin] + edge.time - time) < tieTolerance &&
-          matches(...edge.direction)
+        const tightDirection = expected.incoming[cell].some(
+          edge =>
+            Math.abs(expected.previousTimes[edge.origin] + edge.time - time) < tieTolerance &&
+            matches(...edge.direction)
         );
-        const oracleDirection = matches(expected.directions[cell * 2], expected.directions[cell * 2 + 1]);
+        const oracleDirection = matches(
+          expected.directions[cell * 2],
+          expected.directions[cell * 2 + 1]
+        );
         expect(oracleDirection || tightDirection).toBe(true);
       }
     }
@@ -183,7 +236,7 @@ it.each([129, 131])('covers multiple workgroups on an alternating %i-cell strip'
       {grid, dispatchMode: 'active-set', stencil: 8, maximumIterations: 2},
       {
         parameters: buffers.upload(getGPURasterFireSpreadParameterValues({}, grid)),
-        ignitionMask: buffers.upload(Uint32Array.from({length: width}, (_, cell) => 1 - cell % 2))
+        ignitionMask: buffers.upload(Uint32Array.from({length: width}, (_, cell) => 1 - (cell % 2)))
       },
       {
         headRate: buffers.upload(new Float32Array(width).fill(1)),
@@ -192,12 +245,17 @@ it.each([129, 131])('covers multiple workgroups on an alternating %i-cell strip'
     );
     // Both strips expand more than 64 seeds. The longer strip also gathers and commits
     // more than 64 improving destinations. Truncating any of those passes leaves a hole.
-    expect(result.timeWords).toEqual(Array.from({length: width}, (_, cell) => cell % 2 ? 0x3f800000 : 0));
+    expect(result.timeWords).toEqual(
+      Array.from({length: width}, (_, cell) => (cell % 2 ? 0x3f800000 : 0))
+    );
     expect(result.directionWords).toEqual(
-      Array.from({length: width * 2}, (_, word) => word % 4 === 2 ? 0x3f800000 : 0)
+      Array.from({length: width * 2}, (_, word) => (word % 4 === 2 ? 0x3f800000 : 0))
     );
     expect(result).toMatchObject({
-      iterationCount: 2, converged: 1, iterationLimitReached: 0, candidateOverflow: 0
+      iterationCount: 2,
+      converged: 1,
+      iterationLimitReached: 0,
+      candidateOverflow: 0
     });
   } finally {
     buffers.destroy();
@@ -213,42 +271,61 @@ it('discards an overfull round, distinguishes seed loss, then replays empty and 
     const graph = new GPUCommandGraph(device);
     const output = allocateFireOutput(buffers.allocate, 5);
     const ignitionMask = buffers.upload(Uint32Array.of(1, 0, 0, 0, 0));
-    graph.add(declareFireWorld(
-      graph,
-      {grid, dispatchMode: 'active-set', stencil: 8, maximumIterations: 6, frontierCapacity: 1},
-      {ignitionMask, parameters: buffers.upload(getGPURasterFireSpreadParameterValues({}, grid)), output},
-      {
-        headRate: buffers.upload(new Float32Array(5).fill(1)),
-        headRateValidity: buffers.upload(new Uint32Array(5).fill(1)),
-        barrierMask: buffers.upload(Uint32Array.of(0, 0, 0, 1, 0))
-      }
-    ));
+    graph.add(
+      declareFireWorld(
+        graph,
+        {grid, dispatchMode: 'active-set', stencil: 8, maximumIterations: 6, frontierCapacity: 1},
+        {
+          ignitionMask,
+          parameters: buffers.upload(getGPURasterFireSpreadParameterValues({}, grid)),
+          output
+        },
+        {
+          headRate: buffers.upload(new Float32Array(5).fill(1)),
+          headRateValidity: buffers.upload(new Uint32Array(5).fill(1)),
+          barrierMask: buffers.upload(Uint32Array.of(0, 0, 0, 1, 0))
+        }
+      )
+    );
     const compiled = graph.compile();
     try {
-      async function run() {
+      const run = async () => {
         submitGraph(device, compiled, undefined);
         const result = await readFireWorld(output);
         return {...result, times: decodeFireWords(result.timeWords)};
-      }
+      };
       expect(await run()).toMatchObject({
         times: [0, 1, Infinity, Infinity, Infinity],
-        iterationCount: 1, converged: 0, iterationLimitReached: 0, candidateOverflow: 1
+        iterationCount: 1,
+        converged: 0,
+        iterationLimitReached: 0,
+        candidateOverflow: 1
       });
       ignitionMask.write(Uint32Array.of(1, 0, 0, 0, 1));
       expect(await run()).toMatchObject({
         times: [0, Infinity, Infinity, Infinity, 0],
         directionWords: Array<number>(10).fill(0),
-        iterationCount: 0, converged: 0, iterationLimitReached: 0, candidateOverflow: 1
+        iterationCount: 0,
+        converged: 0,
+        iterationLimitReached: 0,
+        candidateOverflow: 1
       });
       ignitionMask.write(new Uint32Array(5));
       expect(await run()).toMatchObject({
-        times: Array<number>(5).fill(Infinity), directionWords: Array<number>(10).fill(0),
-        iterationCount: 1, converged: 1, iterationLimitReached: 0, candidateOverflow: 0
+        times: Array<number>(5).fill(Infinity),
+        directionWords: Array<number>(10).fill(0),
+        iterationCount: 1,
+        converged: 1,
+        iterationLimitReached: 0,
+        candidateOverflow: 0
       });
       ignitionMask.write(Uint32Array.of(0, 0, 0, 0, 1));
       expect(await run()).toMatchObject({
         times: [Infinity, Infinity, Infinity, Infinity, 0],
-        iterationCount: 1, converged: 1, iterationLimitReached: 0, candidateOverflow: 0
+        iterationCount: 1,
+        converged: 1,
+        iterationLimitReached: 0,
+        candidateOverflow: 0
       });
     } finally {
       compiled.destroy();
@@ -308,7 +385,9 @@ it('runs Parallel Worlds against individual fire models, including a failed worl
     for (const [worldIndex, world] of actual.entries()) {
       const standalone = expected[worldIndex];
       const [fire, values, validity] = await Promise.all([
-        readFireWorld(world.output), readFloat32(world.output.values), readUint32(world.output.validity)
+        readFireWorld(world.output),
+        readFloat32(world.output.values),
+        readUint32(world.output.validity)
       ]);
       expect(fire).toEqual(standalone);
       const usable = standalone.converged === 1 && Number.isFinite(deadline) && deadline >= 0;
@@ -319,19 +398,29 @@ it('runs Parallel Worlds against individual fire models, including a failed worl
   }
   try {
     const standalone = await getStandaloneResults();
-    const worlds = standalone.map(result => ({...result, times: decodeFireWords(result.timeWords)}));
+    const worlds = standalone.map(result => ({
+      ...result,
+      times: decodeFireWords(result.timeWords)
+    }));
     expect(worlds[0]).toMatchObject({times: [0, 1, Infinity, Infinity, Infinity], converged: 1});
     expect(worlds[1]).toMatchObject({converged: 0, iterationCount: 0, candidateOverflow: 1});
     // Backing rate at ratio two is (1-e)/(1+e) m/s, where e=sqrt(3)/2.
     const eccentricity = Math.sqrt(3) / 2;
-    expect(Math.abs(worlds[2].times[3] - (1 + eccentricity) / (1 - eccentricity))).toBeLessThan(1e-4);
+    expect(Math.abs(worlds[2].times[3] - (1 + eccentricity) / (1 - eccentricity))).toBeLessThan(
+      1e-4
+    );
     const expected = foldFireDeadlineOnCPU(worlds, 5, 1);
     expect(expected).toEqual({validCount: [2, 2, 2, 2, 2], probability: [0.5, 0.5, 0, 0, 0.5]});
     expectSummary(await example.run(), expected);
+    // At column two, one hit divided by two unmasked worlds gives the conditional 0.5 above.
+    // The general threshold probability uses all three accepted submissions as its denominator.
+    const thresholdProbability = await readFloat32(props.summary.exceedanceProbability);
+    expect(thresholdProbability[1]).toBeCloseTo(1 / 3, 7);
     await expectWorlds(props.worlds, standalone, 1);
 
     const reversed = createParallelWorldsExample(device, {
-      ...options, worlds: [...options.worlds].reverse()
+      ...options,
+      worlds: [...options.worlds].reverse()
     });
     try {
       for (const {output} of reversed.props.worlds) {
@@ -351,7 +440,8 @@ it('runs Parallel Worlds against individual fire models, including a failed worl
     expect(updatedLast.timeWords[3]).toBe(0x3f800000);
     expect(updatedLast.timeWords[3]).not.toBe(standalone[2].timeWords[3]);
     expectSummary(await example.run(), {
-      validCount: [2, 2, 2, 2, 2], probability: [0.5, 0.5, 0, 0.5, 0.5]
+      validCount: [2, 2, 2, 2, 2],
+      probability: [0.5, 0.5, 0, 0.5, 0.5]
     });
     await expectWorlds(props.worlds, [standalone[0], standalone[1], updatedLast], 1);
 
@@ -361,10 +451,13 @@ it('runs Parallel Worlds against individual fire models, including a failed worl
     props.shared.arrivalDeadline.write(Float32Array.of(1.25));
     const replay = await getStandaloneResults();
     const replayExpected = foldFireDeadlineOnCPU(
-      replay.map(result => ({...result, times: decodeFireWords(result.timeWords)})), 5, 1.25
+      replay.map(result => ({...result, times: decodeFireWords(result.timeWords)})),
+      5,
+      1.25
     );
     expect(replayExpected).toEqual({
-      validCount: [3, 3, 3, 3, 3], probability: [1 / 3, 1 / 3, 0, 2 / 3, 2 / 3]
+      validCount: [3, 3, 3, 3, 3],
+      probability: [1 / 3, 1 / 3, 0, 2 / 3, 2 / 3]
     });
     expectSummary(await example.run(), replayExpected);
     await expectWorlds(props.worlds, replay, 1.25);

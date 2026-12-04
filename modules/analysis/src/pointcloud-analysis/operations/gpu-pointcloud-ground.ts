@@ -28,6 +28,7 @@ import {createTransientView} from '@luma.gl/graph/gpu-core';
 import {validatePointCloudScratchBindings} from './pointcloud-kernel-nodes';
 import {getPointCloudCellSource, validatePointCloudGrid} from './gpu-pointcloud-surfaces';
 import type {PointCloudRasterGrid} from './gpu-pointcloud-surfaces';
+import {POINT_CLOUD_RASTER_CELL_WGSL} from './pointcloud-grid-index';
 
 import {
   planGraphChunkDispatch,
@@ -217,7 +218,8 @@ const GRID_FIELDS = [
   'cellSize',
   'width',
   'height',
-  'rowDirection'
+  'rowDirection',
+  'cellMembership'
 ] as const satisfies readonly (keyof PointCloudRasterGrid)[];
 
 type GPUPointCloudGroundSnapshot<
@@ -468,7 +470,9 @@ writeSupport(index, select(${GPU_POINT_CLOUD_GROUND_STATUS_INCOMPLETE_WINDOW}u, 
             ...(gridParameters ? {gridParameters} : {})
           },
           outputs: {groundMask, status},
-          declarations: IS_FINITE_VALUE_WGSL,
+          declarations:
+            IS_FINITE_VALUE_WGSL +
+            (grid.cellMembership === 'exact' ? POINT_CLOUD_RASTER_CELL_WGSL : ''),
           body: `let position = readPositions(index);
 ${getPointCloudCellSource(grid, 'position', Boolean(gridParameters))}
 let valid = inside && isFiniteValue(position.x) && isFiniteValue(position.y) && isFiniteValue(position.z) && (readSupport(cellIndex) & ${POINT_CLOUD_GROUND_UNSUPPORTED_CELL}u) == 0u;

@@ -25,14 +25,16 @@ export const STM08_STM09_HAWKES_AND_SINKHORN_REJECTIONS: readonly KernelAuditRej
     name: 'one source point above the cloud limit',
     kind: 'dispatch',
     limit: 16384,
-    rejects: /^Error: point-cloud-sinkhorn sourcePositions\.length must be an integer in \[1, 16384\]$/
+    rejects:
+      /^Error: point-cloud-sinkhorn sourcePositions\.length must be an integer in \[1, 16384\]$/
   },
   {
     exportName: 'GPUPointCloudSinkhorn',
     name: 'one target point above the cloud limit',
     kind: 'dispatch',
     limit: 16384,
-    rejects: /^Error: point-cloud-sinkhorn targetPositions\.length must be an integer in \[1, 16384\]$/
+    rejects:
+      /^Error: point-cloud-sinkhorn targetPositions\.length must be an integer in \[1, 16384\]$/
   },
   {
     exportName: 'GPUPointCloudSinkhorn',

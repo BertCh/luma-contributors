@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {readdirSync, readFileSync} from 'node:fs';
-import {basename, resolve} from 'node:path';
+import {basename, dirname, resolve} from 'node:path';
 import typescript from 'typescript';
 import {expect, test, vi} from 'vitest';
 import {createNullWebGPUDevice} from '@luma-contributors/analysis/testing';
@@ -16,29 +16,45 @@ import {runSpatialScenario} from '../../src/computation-lenses/scenarios/gpu-spa
 import * as spatialRuns from '../../src/computation-lenses/scenarios/gpu-spatial-analysis/spatial-scenario-utils';
 import {runAnalysisProfileExample} from '../../src/computation-lenses/scenarios/gpu-spatial-analysis/analysis-profile-run';
 import * as s3Runs from '../../src/computation-lenses/scenarios/gpu-spatial-analysis/s3-lens-run';
+import {
+  CROSSING_ENCOUNTER_SCENARIO_ID,
+  CROSSING_RECURSION_SCENARIO_ID
+} from '../../src/computation-lenses/scenarios/gpu-spatial-analysis/trajectory-intervals/trajectory-intervals-scenarios';
 
 const DIRECTORY = resolve('modules/lenses/src/computation-lenses/scenarios/gpu-spatial-analysis');
+const CROSSING_REGISTRATION = resolve(
+  DIRECTORY,
+  'trajectory-intervals/trajectory-intervals.lens.ts'
+);
 
 test('every registered S1/S3 scenario supplies a value for every declared choice template', () => {
   // Inspect the actual choices expressions without loading datasets, compiling graphs or submitting work.
   const files = new Set<string>();
-  for (const filename of readdirSync(DIRECTORY)) {
-    const path = resolve(DIRECTORY, filename);
+  for (const file of readdirSync(DIRECTORY, {withFileTypes: true, recursive: true})) {
+    if (!file.isFile()) continue;
+    const filename = file.name;
+    const isIndex = /^s1-.*-index\.ts$/.test(filename) || filename === 's3-index.ts';
+    if (!isIndex && !filename.endsWith('.lens.ts')) continue;
+    const path = resolve(file.parentPath, filename);
     const source = readFileSync(path, 'utf8');
-    if (/^s1-.*-index\.ts$/.test(filename) || filename === 's3-index.ts') {
+    if (isIndex) {
       const syntax = typescript.createSourceFile(
         path,
         source,
         typescript.ScriptTarget.Latest,
         true
       );
-      for (const statement of syntax.statements)
+      for (const statement of syntax.statements) {
         if (
-          typescript.isImportDeclaration(statement) &&
-          typescript.isStringLiteral(statement.moduleSpecifier) &&
-          statement.moduleSpecifier.text.endsWith('.lens')
+          !typescript.isImportDeclaration(statement) ||
+          !typescript.isStringLiteral(statement.moduleSpecifier) ||
+          !statement.moduleSpecifier.text.endsWith('.lens')
         )
-          files.add(resolve(DIRECTORY, `${statement.moduleSpecifier.text}.ts`));
+          continue;
+        const registration = resolve(dirname(path), `${statement.moduleSpecifier.text}.ts`);
+        // The crossing registration supplies choices through two distinct run closures below.
+        if (registration !== CROSSING_REGISTRATION) files.add(registration);
+      }
     }
     // Also cover every direct scenario caller of the shared recording/regression paths.
     if (
@@ -171,6 +187,37 @@ test.each([
   });
   try {
     await expect(runAnalysisProfileExample(device, element)).rejects.toBe(boundary);
+    expect(capture).toHaveBeenCalledOnce();
+  } finally {
+    capture.mockRestore();
+    device.destroy();
+  }
+});
+
+test.each([
+  CROSSING_ENCOUNTER_SCENARIO_ID,
+  CROSSING_RECURSION_SCENARIO_ID
+])('%s supplies every declared choice before the recording boundary', async id => {
+  const scenario = getLensScenario(id);
+  expect(scenario, `${id}: imported S3 registration must exist`).toBeDefined();
+  const entry = getSpatialOperatorEntry(scenario!.element);
+  expect(entry, `${id}: operator entry must exist`).toBeDefined();
+  const device = createNullWebGPUDevice();
+  const boundary = new Error('Host-only recording boundary');
+  const capture = vi.spyOn(spatialRuns, 'runSpatialScenario').mockImplementation(async props => {
+    expect(props.id).toBe(id);
+    expect(props.entry).toBe(entry);
+    for (const template of entry!.choices) {
+      expect(Object.hasOwn(props.choices, template.name), `${id}: missing ${template.name}`).toBe(
+        true
+      );
+      expect(props.choices[template.name], `${id}: invalid ${template.name}`).not.toBeNull();
+      expect(props.choices[template.name], `${id}: invalid ${template.name}`).not.toBeUndefined();
+    }
+    throw boundary;
+  });
+  try {
+    await expect((await scenario!.load()).run(device)).rejects.toBe(boundary);
     expect(capture).toHaveBeenCalledOnce();
   } finally {
     capture.mockRestore();

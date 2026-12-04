@@ -33,6 +33,7 @@ for the bounded expansion APIs, their result contracts and reference checks.
 ### Route and measure access
 
 - [Alternative routes](./alternative-routes.md)
+- [Overture transportation extracts](./overture-transportation-extract.md)
 - [K-shortest simple paths](./k-shortest-paths.md)
 - [Network time geography](./network-time-geography.md)
 
@@ -49,6 +50,7 @@ for the bounded expansion APIs, their result contracts and reference checks.
 ### Analyze movement and flows
 
 - [Bounded network optimization and trajectory analysis](./network-movement-coverage.md)
+- [Seeded road networks and walked trajectories](./network-movement-coverage.md#gpusyntheticroadscene)
 - [Network and movement measurements](./network-movement-benchmarks.md)
 - [Flow models on origin-destination aggregation](./origin-destination-flow-models.md)
 - [Edge volumes of map-matched tracks](./map-matched-edge-volumes.md)
@@ -167,6 +169,7 @@ budget these CPU searches run to completion; supplying a budget retains its boun
 | Component summaries | `GPUNetworkStatistics` packed summary and its decoder |
 | Route geometry | `GPUNetworkPathExtraction`; forward predecessor completeness when composing |
 | OD costs | `GPUNetworkCostMatrix` / `computeNetworkCostMatrixOnCPU`; `targetNodes` sets column order |
+| Fixed-end stop order | [`GPUNetworkStopTour`](./operators.md#gpunetworkstoptour) / `computeNetworkStopTourOnCPU`; order a directed compact stop matrix and reconstruct selected legs |
 | Lexicographic simple alternatives | `GPUAlternativeRoutes`: CSR edge-slot tie order, `nodeCount` path stride, per-query completion |
 | Bounded Yen alternatives | `GPUKShortestPaths`: `maximumPathLength` path stride, batch interruption status |
 

@@ -64,7 +64,9 @@ it('merges hand-checked float groups with missing keys, masks and duplicate orde
   expect(merged.rightIds?.slice(0, 4)).toEqual([34, MISSING_ROW, 90, MISSING_ROW]);
   expect(merged.count).toBe(15);
   expect(mergeAsOf({timestamps: [4, 5, 6]}, {timestamps: [5]}).rightRows).toEqual([
-    MISSING_ROW, 0, 0
+    MISSING_ROW,
+    0,
+    0
   ]);
   expect(mergeAsOf({timestamps: [5]}, {timestamps: []}).rightRows).toEqual([MISSING_ROW]);
   const left = {timestamps: [3], groupIds: [1]};
@@ -75,13 +77,29 @@ it('merges hand-checked float groups with missing keys, masks and duplicate orde
 
 it('merges exact scalar tolerance boundaries including subnormal and overflowing gaps', () => {
   expect(mergeAsOf(FLOAT_BOUNDARY_LEFT, FLOAT_BOUNDARY_RIGHT, 1).rightRows).toEqual([
-    MISSING_ROW, 4, MISSING_ROW, MISSING_ROW, 5, 5, 6, 1
+    MISSING_ROW,
+    4,
+    MISSING_ROW,
+    MISSING_ROW,
+    5,
+    5,
+    6,
+    1
   ]);
-  expect(mergeAsOf(FLOAT_BOUNDARY_LEFT, FLOAT_BOUNDARY_RIGHT, MAXIMUM_FLOAT_TIME).rightRows).toEqual([
-    2, 4, MISSING_ROW, 3, 5, 5, 6, 1
-  ]);
-  expect(mergeAsOf(FLOAT_BOUNDARY_LEFT, FLOAT_BOUNDARY_RIGHT, MINIMUM_FLOAT_TICK).rightRows).toEqual([
-    MISSING_ROW, MISSING_ROW, MISSING_ROW, MISSING_ROW, 5, MISSING_ROW, MISSING_ROW, MISSING_ROW
+  expect(
+    mergeAsOf(FLOAT_BOUNDARY_LEFT, FLOAT_BOUNDARY_RIGHT, MAXIMUM_FLOAT_TIME).rightRows
+  ).toEqual([2, 4, MISSING_ROW, 3, 5, 5, 6, 1]);
+  expect(
+    mergeAsOf(FLOAT_BOUNDARY_LEFT, FLOAT_BOUNDARY_RIGHT, MINIMUM_FLOAT_TICK).rightRows
+  ).toEqual([
+    MISSING_ROW,
+    MISSING_ROW,
+    MISSING_ROW,
+    MISSING_ROW,
+    5,
+    MISSING_ROW,
+    MISSING_ROW,
+    MISSING_ROW
   ]);
 });
 
@@ -90,7 +108,10 @@ it('merges signed words at low-word borrows, wide epochs and the maximum unsigne
   const left = {timestamps: [MAXIMUM_TIME, 0n, -1n, MINIMUM_TIME]};
   const right = {timestamps: [MINIMUM_TIME]};
   expect(mergeAsOf(left, right, (1n << 63n) - 1n).rightRows).toEqual([
-    MISSING_ROW, MISSING_ROW, 0, 0
+    MISSING_ROW,
+    MISSING_ROW,
+    0,
+    0
   ]);
   expect(mergeAsOf(left, right, (1n << 64n) - 2n).rightRows).toEqual([MISSING_ROW, 0, 0, 0]);
   expect(mergeAsOf(left, right, (1n << 64n) - 1n).rightRows).toEqual([0, 0, 0, 0]);
@@ -151,7 +172,10 @@ it('refuses mismatched formats, non-packed views and out-of-range shapes at cons
       ],
       [{leftMask: wrongLength}, /^as-of-join leftMask must have 3 rows/],
       [{rightMask: wrongLength}, /^as-of-join rightMask must have 4 rows/],
-      [{leftMask: wrongFormat as never}, /^as-of-join leftMask must be packed, uint32-aligned uint32/],
+      [
+        {leftMask: wrongFormat as never},
+        /^as-of-join leftMask must be packed, uint32-aligned uint32/
+      ],
       [
         {leftGroupIds: wrongLength},
         /^as-of-join leftGroupIds and rightGroupIds must be supplied together/
@@ -217,10 +241,13 @@ it('refuses mismatched formats, non-packed views and out-of-range shapes at cons
 
     const wordGraph = new GPUCommandGraph(device);
     const words = createProps(wordGraph, 'uint32x2');
-    expect(() => new GPUAsOfJoin({
-      ...words,
-      parameters: createTransientView(wordGraph, 'short-duration', 'uint32', 1)
-    })).toThrow(/^as-of-join parameters must have 2 rows/);
+    expect(
+      () =>
+        new GPUAsOfJoin({
+          ...words,
+          parameters: createTransientView(wordGraph, 'short-duration', 'uint32', 1)
+        })
+    ).toThrow(/^as-of-join parameters must have 2 rows/);
   } finally {
     device.destroy();
   }
@@ -254,7 +281,11 @@ it('requires one import handle for active disjoint slices of a writable buffer',
   const device = createNullWebGPUDevice();
   const shared = createOutputBuffer(device, 67);
   try {
-    for (const [leftCount, rightCount] of [[3, 4], [3, 0], [0, 4]] as const) {
+    for (const [leftCount, rightCount] of [
+      [3, 4],
+      [3, 0],
+      [0, 4]
+    ] as const) {
       const graph = new GPUCommandGraph(device);
       const props = createProps(graph, 'float32', leftCount, rightCount);
       const first = importGraphBuffer(graph, 'shared-first', shared, 'uint32').buffer;
@@ -291,7 +322,8 @@ it('requires one import handle for active disjoint slices of a writable buffer',
       }
       const nodes = new GPUAsOfJoin(props).getCommandNodes(graph);
       expect(nodes.slice(-2).map(node => node.id)).toEqual([
-        'as-of-join-publish', 'as-of-join-count'
+        'as-of-join-publish',
+        'as-of-join-count'
       ]);
     }
   } finally {
@@ -311,9 +343,10 @@ it('captures bindings and keeps all optional ports within the eight-storage-bind
       props.rightGroupIds = createTransientView(graph, 'right-groups', 'uint32', 260);
       props.leftMask = createTransientView(graph, 'left-mask', 'uint32', 3);
       props.rightMask = createTransientView(graph, 'right-mask', 'uint32', 260);
-      props.parameters = format === 'float32'
-        ? createTransientView(graph, 'duration', 'float32', 1)
-        : createTransientView(graph, 'duration', 'uint32', 2);
+      props.parameters =
+        format === 'float32'
+          ? createTransientView(graph, 'duration', 'float32', 1)
+          : createTransientView(graph, 'duration', 'uint32', 2);
       props.leftSourceIds = createTransientView(graph, 'left-source-ids', 'uint32', 3);
       props.rightSourceIds = createTransientView(graph, 'right-source-ids', 'uint32', 260);
       props.output.leftIds = createTransientView(graph, 'left-ids', 'uint32', 3);
@@ -354,7 +387,10 @@ it('captures bindings and keeps all optional ports within the eight-storage-bind
 it('accepts unbound end-of-buffer slices and checks graph ownership even for empty inputs', () => {
   const device = createNullWebGPUDevice();
   try {
-    for (const [leftCount, rightCount] of [[0, 4], [3, 0]]) {
+    for (const [leftCount, rightCount] of [
+      [0, 4],
+      [3, 0]
+    ]) {
       const graph = new GPUCommandGraph(device);
       const props = createProps(graph, 'float32', leftCount, rightCount);
       const emptyPort = leftCount === 0 ? 'leftTimestamps' : 'rightTimestamps';
@@ -370,8 +406,9 @@ it('accepts unbound end-of-buffer slices and checks graph ownership even for emp
         leftCount === 0 ? ['as-of-join-count'] : ['as-of-join-publish', 'as-of-join-count']
       );
       expect(nodes).toHaveLength(contributor.estimatedCommandNodeCount);
-      expect(getParsedKernelSources(nodes).constantsById.get('as-of-join-count')?.['LEFT_ROW_COUNT'])
-        .toBe(leftCount);
+      expect(
+        getParsedKernelSources(nodes).constantsById.get('as-of-join-count')?.['LEFT_ROW_COUNT']
+      ).toBe(leftCount);
     }
     const originalGraph = new GPUCommandGraph(device);
     const otherGraph = new GPUCommandGraph(device);

@@ -31,3 +31,5 @@ export type {
   GPUDFineObjectDetectionHeadOutput,
   GPUDFineObjectDetectionHeadProps
 } from './dfine/index';
+
+export {getGPUDetectionBoxPrompt} from './detection-box-prompt';

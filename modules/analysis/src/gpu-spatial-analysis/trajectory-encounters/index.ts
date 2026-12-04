@@ -8,6 +8,13 @@ export type {
   GPUTrajectoryEncounterOutput,
   GPUTrajectoryEncounterPairs
 } from './gpu-trajectory-encounters';
+export {GPUTrajectoryConvoys, getGPUTrajectoryConvoyParameterValues} from './convoys/index';
+export type {
+  GPUTrajectoryConvoyEdges,
+  GPUTrajectoryConvoyOutput,
+  GPUTrajectoryConvoyParameters,
+  GPUTrajectoryConvoysProps
+} from './convoys/index';
 export {GPUTrajectoryClosestApproach} from './gpu-trajectory-closest-approach';
 export type {
   GPUTrajectoryClosestApproachOutput,

@@ -72,7 +72,12 @@ export function createParticleFootprintCompositionPublishNode<Parameters>(
       {name: 'jacobian', view: output.jacobian, type: 'f32', access: 'read_write'},
       {name: 'errorEstimate', view: output.errorEstimate, type: 'f32', access: 'read_write'},
       {name: 'validity', view: output.validity, type: 'u32', access: 'read_write'},
-      {name: 'uncertainCount', view: output.status.uncertainCount, type: 'u32', access: 'read_write'}
+      {
+        name: 'uncertainCount',
+        view: output.status.uncertainCount,
+        type: 'u32',
+        access: 'read_write'
+      }
     ],
     body: /* wgsl */ `
   let word = compositionStateOffset + ${2 * PARTICLE_FOOTPRINT_COMPOSITION_ROWS_PER_PARTICLE}u * index;

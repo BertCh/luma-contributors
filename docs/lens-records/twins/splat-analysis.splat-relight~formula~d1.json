@@ -1,0 +1,82 @@
+{
+  "schema": "luma.lens-twin/1",
+  "scenario": "splat-analysis.splat-relight",
+  "rung": "formula",
+  "datum": 1,
+  "size": "full",
+  "scenarioId": "splat-analysis.splat-relight",
+  "viewId": "formula-card",
+  "caption": "Formula The worked example shows the red channel. All RGB channels use the same head-on equation with their respective albedo. Alpha is copied. Unusable visibility writes missing RGB and alpha zero. Relit red: 0.431. values read back from the GPU ru…",
+  "description": "Formula The worked example shows the red channel. All RGB channels use the same head-on equation with their respective albedo. Alpha is copied. Unusable visibility writes missing RGB and alpha zero. Relit red: 0.431. values read back from the GPU ru…",
+  "llms": "Formula The worked example shows the red channel. All RGB channels use the same head-on equation with their respective albedo. Alpha is copied. Unusable visibility writes missing RGB and alpha zero.\n\n- Relit red: 0.431\n- timestamps disabled compute-pass coalescing, so passes differ from production\n- 1 observation tap inserted\n- lens twin: docs-sized data\n\nProvenance: values read back from the GPU run.\nAdapter: apple (unknown).",
+  "keyNumber": {
+    "label": "Relit red",
+    "value": "0.431"
+  },
+  "figure": {
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>splat-analysis.splat-relight.material</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{relit}{C&#39;_{R}} = E_{\\mathrm{sky}}\\term{base}{C_{R}} + E_{\\mathrm{sun}}\\term{visibility}{T}\\left(\\frac{0.96\\,\\term{base}{C_R}}{\\pi}+\\frac{0.04}{4\\pi}\\right)</pre><p class=\"lens-ascii\">The worked example shows the red channel. All RGB channels use the same head-on equation with their respective albedo. Alpha is copied. Unusable visibility writes missing RGB and alpha zero.</p></div><div class=\"lens-worked-example\"><h4>Entity 1</h4><div><pre class=\"lens-tex\">\\term{relit}{0.430978} = E_{\\mathrm{sky}}\\term{base}{\\left(0.77\\right)} + E_{\\mathrm{sun}}\\term{visibility}{\\left(0.5\\right)}\\left(\\frac{0.96\\,\\term{base}{\\left(0.77\\right)}}{\\pi}+\\frac{0.04}{4\\pi}\\right)</pre><p class=\"lens-ascii\">The worked example shows the red channel. All RGB channels use the same head-on equation with their respective albedo. Alpha is copied. Unusable visibility writes missing RGB and alpha zero.</p></div></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"splat-analysis.splat-relight-compiled:gpu-splat-relight-shade\" data-value=\"splat-analysis.splat-relight-compiled:gpu-splat-relight-shade\" data-symbol-id=\"relit\">Relit red · output · relitColors<span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"splat-analysis.splat-relight-compiled:gpu-splat-relight-shade\" data-value=\"splat-analysis.splat-relight-compiled:gpu-splat-relight-shade\" data-symbol-id=\"base\">Red albedo · input · albedo<span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"splat-analysis.splat-relight-compiled:gpu-splat-relight-prepare\" data-value=\"splat-analysis.splat-relight-compiled:gpu-splat-relight-prepare\" data-symbol-id=\"visibility\">Sun transmittance · input · solarExposure<span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "width": 640,
+    "height": 0
+  },
+  "receipt": {
+    "columns": [
+      "symbol",
+      "role",
+      "binding",
+      "value",
+      "provenance"
+    ],
+    "rows": [
+      [
+        "Relit red",
+        "output",
+        "relitColors",
+        "0.4309777319431305",
+        "readback"
+      ],
+      [
+        "Red albedo",
+        "input",
+        "albedo",
+        "0.7699999809265137",
+        "readback"
+      ],
+      [
+        "Sun transmittance",
+        "input",
+        "solarExposure",
+        "0.5",
+        "readback"
+      ]
+    ],
+    "provenance": [
+      "readback",
+      "readback",
+      "readback"
+    ]
+  },
+  "formula": {
+    "tex": "\\term{relit}{C'_{R}} = E_{\\mathrm{sky}}\\term{base}{C_{R}} + E_{\\mathrm{sun}}\\term{visibility}{T}\\left(\\frac{0.96\\,\\term{base}{C_R}}{\\pi}+\\frac{0.04}{4\\pi}\\right)",
+    "ascii": "The worked example shows the red channel. All RGB channels use the same head-on equation with their respective albedo. Alpha is copied. Unusable visibility writes missing RGB and alpha zero.",
+    "derivation": "curated"
+  },
+  "provenance": {
+    "adapter": "apple (unknown)",
+    "date": "2026-12-04T05:14:15.058Z",
+    "runId": "run-dda086f0",
+    "observerEffects": [
+      "timestamps disabled compute-pass coalescing, so passes differ from production",
+      "1 observation tap inserted",
+      "lens twin: docs-sized data"
+    ]
+  },
+  "state": {
+    "runId": "run-dda086f0",
+    "rung": "formula",
+    "bindings": {
+      "entity": 1
+    },
+    "clauses": [],
+    "params": {}
+  }
+}

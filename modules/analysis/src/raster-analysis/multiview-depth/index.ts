@@ -32,12 +32,14 @@ export type {
 } from './two-view-triangulation/index';
 export {
   getGPUImagePlaneSweepDepthParameterValues,
+  getGPUImagePlaneSweepDepthSourcePixelOriginValues,
   GPUImagePlaneSweepDepth,
   GPUImagePlaneSweepDepthOperation
 } from './plane-sweep/index';
 export type {
   GPUImagePlaneSweepDepthOutput,
   GPUImagePlaneSweepDepthParameters,
+  GPUImagePlaneSweepDepthPointsOutput,
   GPUImagePlaneSweepDepthProps,
   GPUImagePlaneSweepDepthStatus,
   ImagePlaneSweepDepthOperationProps

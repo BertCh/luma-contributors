@@ -314,6 +314,47 @@ it.each([
     mutate: false
   },
   {
+    name: 'default bilinear exact center uses one cell',
+    sourceValues: [4, 12],
+    method: undefined,
+    column: 0,
+    capacity: 1,
+    expected: 4,
+    overflowWord: 0,
+    mutate: false
+  },
+  {
+    name: 'default bilinear just inside the source uses both contributing cells',
+    sourceValues: [4, 12],
+    method: undefined,
+    column: 2 ** -26,
+    capacity: 1,
+    expected: NaN,
+    overflowWord: 1,
+    mutate: false
+  },
+  {
+    name: 'default bilinear propagates a tiny outside tap',
+    sourceValues: [4, 12],
+    method: undefined,
+    column: -(2 ** -26),
+    capacity: 1,
+    expected: NaN,
+    overflowWord: 0,
+    mutate: false
+  },
+  {
+    name: 'default bilinear renormalizes a tiny outside tap',
+    sourceValues: [4, 12],
+    method: undefined,
+    column: -(2 ** -26),
+    capacity: 1,
+    noDataPolicy: 'renormalize',
+    expected: 4,
+    overflowWord: 0,
+    mutate: false
+  },
+  {
     name: 'cubic integer center without a halo',
     sourceValues: [4, 12],
     method: 'cubic',
@@ -353,6 +394,7 @@ it.each([
     sourceGrid,
     destinationGrid: {...sourceGrid, width: 1, affine: [1, 0, column, 0, 1, 0]},
     ...(method ? {method} : {}),
+    noDataPolicy: 'noDataPolicy' in fixture ? fixture.noDataPolicy : undefined,
     maximumSourceWindowCellCount: capacity,
     sources: [
       {

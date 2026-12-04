@@ -77,7 +77,9 @@ function expectNear(actual: number, expected: number, tolerance: number, name: s
 
 function expectColumnNear(actual: number[], expected: number[], tolerance: number, name: string) {
   expect(actual, name).toHaveLength(expected.length);
-  actual.forEach((value, index) => expectNear(value, expected[index], tolerance, `${name}[${index}]`));
+  actual.forEach((value, index) =>
+    expectNear(value, expected[index], tolerance, `${name}[${index}]`)
+  );
 }
 
 it('submits once and maps only the terminal 248-byte report on the production path', async () => {
@@ -94,7 +96,9 @@ it('submits once and maps only the terminal 248-byte report on the production pa
     expect([...submissions.mock.calls[0][0]]).toHaveLength(1);
     expect(mappings.mock.calls).toEqual([[GPUMapMode.READ, 0, 248]]);
     expect(mappings.mock.contexts[0]).toMatchObject({label: 'scene-final-report', size: 248});
-    expect(submissions.mock.invocationCallOrder[0]).toBeLessThan(mappings.mock.invocationCallOrder[0]);
+    expect(submissions.mock.invocationCallOrder[0]).toBeLessThan(
+      mappings.mock.invocationCallOrder[0]
+    );
   } finally {
     mappings.mockRestore();
     submissions.mockRestore();
@@ -105,9 +109,11 @@ it('destroys the production encoder when graph encoding throws', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const failure = new Error('injected scene encoding failure');
-  const encode = vi.spyOn(CompiledGPUCommandGraph.prototype, 'encode').mockImplementationOnce(() => {
-    throw failure;
-  });
+  const encode = vi
+    .spyOn(CompiledGPUCommandGraph.prototype, 'encode')
+    .mockImplementationOnce(() => {
+      throw failure;
+    });
   try {
     await expect(runResidentSceneScenario(device)).rejects.toBe(failure);
     expect(encode).toHaveBeenCalledTimes(1);
@@ -136,12 +142,20 @@ it('matches an independent scene, flow and sensor oracle and preserves isolated 
       );
       expect(new Set(transfer.words.map(word => word.name)).size).toBe(62);
       expect(values).toMatchObject({
-        'frame.count': 7, 'frame.requiredCount': 7, 'frame.overflow': 0,
-        'frame.invalidCount': 0, 'frame.precisionCullCount': 0,
-        'ground.validCount': 6, 'exposed.validCount': 6,
-        'ground.candidateOverflow': 0, 'exposed.candidateOverflow': 0,
-        'comparison.complete': 1, 'comparison.validCount': 2, 'comparison.validity': 1,
-        'comparison.iterationCount': 2, 'comparison.iterationLimitReached': 0,
+        'frame.count': 7,
+        'frame.requiredCount': 7,
+        'frame.overflow': 0,
+        'frame.invalidCount': 0,
+        'frame.precisionCullCount': 0,
+        'ground.validCount': 6,
+        'exposed.validCount': 6,
+        'ground.candidateOverflow': 0,
+        'exposed.candidateOverflow': 0,
+        'comparison.complete': 1,
+        'comparison.validCount': 2,
+        'comparison.validity': 1,
+        'comparison.iterationCount': 2,
+        'comparison.iterationLimitReached': 0,
         'comparison.approximation': 1
       });
       expect(await readFloats(buffers, surfaces.ground.elevations)).toEqual(GROUND_ELEVATIONS);
@@ -153,28 +167,64 @@ it('matches an independent scene, flow and sensor oracle and preserves isolated 
       for (const [index, {name, runoff, sensor}] of scenarios.entries()) {
         const oracle = index === 0 ? baseline : rainfall;
         expectColumnNear(await readFloats(buffers, runoff.state.depth), oracle.depth, 2e-6, name);
-        expectColumnNear(await readFloats(buffers, runoff.state.maximumDepth), oracle.maximumDepth, 2e-6, `${name} history`);
-        expectColumnNear(await readFloats(buffers, runoff.state.faceDischarge), oracle.faceDischarge, 2e-6, `${name} discharge`);
-        expectColumnNear(await readFloats(buffers, runoff.output.velocityMagnitude), oracle.speed, 2e-6, `${name} speed`);
+        expectColumnNear(
+          await readFloats(buffers, runoff.state.maximumDepth),
+          oracle.maximumDepth,
+          2e-6,
+          `${name} history`
+        );
+        expectColumnNear(
+          await readFloats(buffers, runoff.state.faceDischarge),
+          oracle.faceDischarge,
+          2e-6,
+          `${name} discharge`
+        );
+        expectColumnNear(
+          await readFloats(buffers, runoff.output.velocityMagnitude),
+          oracle.speed,
+          2e-6,
+          `${name} speed`
+        );
         expect(Array.from(await readWords(buffers, runoff.output.validity))).toEqual(ACTIVE_CELLS);
-        expectColumnNear(await readFloats(buffers, sensor.surfaceHeightOffset), oracle.surfaceHeightOffset, 2e-6, `${name} observation surface`);
+        expectColumnNear(
+          await readFloats(buffers, sensor.surfaceHeightOffset),
+          oracle.surfaceHeightOffset,
+          2e-6,
+          `${name} observation surface`
+        );
         expect(values).toMatchObject({
-          [`${name}.runoff.complete`]: 1, [`${name}.runoff.approximation`]: 1,
-          [`${name}.runoff.validity`]: 1, [`${name}.runoff.iterationCount`]: 1,
-          [`${name}.runoff.cflExceeded`]: 0, [`${name}.runoff.lastTimeStep`]: 0.125,
+          [`${name}.runoff.complete`]: 1,
+          [`${name}.runoff.approximation`]: 1,
+          [`${name}.runoff.validity`]: 1,
+          [`${name}.runoff.iterationCount`]: 1,
+          [`${name}.runoff.cflExceeded`]: 0,
+          [`${name}.runoff.lastTimeStep`]: 0.125,
           [`${name}.runoff.simulatedTime`]: 0.125,
           [`${name}.runoff.massBalance.initialStorage`]: oracle.initialStorage,
           [`${name}.runoff.massBalance.rainIn`]: oracle.rainIn,
           [`${name}.runoff.massBalance.outflow`]: 0,
           [`${name}.runoff.massBalance.infiltrationLoss`]: 0,
-          [`${name}.camera.complete`]: 1, [`${name}.camera.converged`]: 1,
-          [`${name}.camera.iterationCount`]: 1, [`${name}.camera.iterationLimitReached`]: 0,
-          [`${name}.camera.validity`]: 1, [`${name}.camera.acceptedValidity`]: 1
+          [`${name}.camera.complete`]: 1,
+          [`${name}.camera.converged`]: 1,
+          [`${name}.camera.iterationCount`]: 1,
+          [`${name}.camera.iterationLimitReached`]: 0,
+          [`${name}.camera.validity`]: 1,
+          [`${name}.camera.acceptedValidity`]: 1
         });
-        expectNear(values[`${name}.runoff.massBalance.stored`], oracle.stored, 2e-6, `${name} storage`);
+        expectNear(
+          values[`${name}.runoff.massBalance.stored`],
+          oracle.stored,
+          2e-6,
+          `${name} storage`
+        );
         expectNear(values[`${name}.runoff.massBalance.residual`], 0, 2e-6, `${name} residual`);
         expectNear(values[`${name}.camera.depth`], oracle.cameraDepth, 4e-6, `${name} depth`);
-        expectNear(values[`${name}.camera.incidenceAngle`], oracle.incidenceAngle, 2e-5, `${name} incidence`);
+        expectNear(
+          values[`${name}.camera.incidenceAngle`],
+          oracle.incidenceAngle,
+          2e-5,
+          `${name} incidence`
+        );
       }
       const comparisonOracle = computeDepthComparison(baseline.cameraDepth, rainfall.cameraDepth);
       for (const [name, value] of Object.entries(comparisonOracle)) {
@@ -187,7 +237,8 @@ it('matches an independent scene, flow and sensor oracle and preserves isolated 
     // The transfers below are test instrumentation. Each isolated stage receives the exact
     // input words seen in the resident graph, including validity and scalar loss signals.
     async function upload<Format extends 'float32' | 'uint32'>(
-      isolated: LabBuffers, source: GraphDataView<Format>
+      isolated: LabBuffers,
+      source: GraphDataView<Format>
     ) {
       return isolated.view(source.format, source.length, await readWords(buffers, source));
     }
@@ -198,7 +249,9 @@ it('matches an independent scene, flow and sensor oracle and preserves isolated 
       expected: Record<NoInfer<Field>, ScalarView>
     ) {
       for (const name of Object.keys(actual) as Field[]) {
-        expect(await readWords(isolated, actual[name]), name).toEqual(await readWords(buffers, expected[name]));
+        expect(await readWords(isolated, actual[name]), name).toEqual(
+          await readWords(buffers, expected[name])
+        );
       }
     }
 
@@ -207,77 +260,105 @@ it('matches an independent scene, flow and sensor oracle and preserves isolated 
       validity: await upload(isolated, surfaces.terrain.validity)
     });
 
-    await withGraph(device, isolated => addSceneFrame(isolated, 7), async (isolated, result) => {
-      const {records, tileOffsets, sceneRows} = result;
-      await expectWords(isolated, {records, tileOffsets, sceneRows}, frame);
-      await expectWords(isolated, result.status, frame.status);
-    });
+    await withGraph(
+      device,
+      isolated => addSceneFrame(isolated, 7),
+      async (isolated, result) => {
+        const {records, tileOffsets, sceneRows} = result;
+        await expectWords(isolated, {records, tileOffsets, sceneRows}, frame);
+        await expectWords(isolated, result.status, frame.status);
+      }
+    );
 
-    await withGraph(device, async isolated => addSceneSurfaces(isolated, {
-      ...frame,
-      records: await upload(isolated, frame.records),
-      tileOffsets: await upload(isolated, frame.tileOffsets),
-      sceneRows: await upload(isolated, frame.sceneRows),
-      cameraParameters: await upload(isolated, frame.cameraParameters),
-      status: {
-        count: await upload(isolated, frame.status.count),
-        requiredCount: await upload(isolated, frame.status.requiredCount),
-        overflow: await upload(isolated, frame.status.overflow),
-        invalidCount: await upload(isolated, frame.status.invalidCount),
-        precisionCullCount: await upload(isolated, frame.status.precisionCullCount)
+    await withGraph(
+      device,
+      async isolated =>
+        addSceneSurfaces(isolated, {
+          ...frame,
+          records: await upload(isolated, frame.records),
+          tileOffsets: await upload(isolated, frame.tileOffsets),
+          sceneRows: await upload(isolated, frame.sceneRows),
+          cameraParameters: await upload(isolated, frame.cameraParameters),
+          status: {
+            count: await upload(isolated, frame.status.count),
+            requiredCount: await upload(isolated, frame.status.requiredCount),
+            overflow: await upload(isolated, frame.status.overflow),
+            invalidCount: await upload(isolated, frame.status.invalidCount),
+            precisionCullCount: await upload(isolated, frame.status.precisionCullCount)
+          }
+        }),
+      async (isolated, result) => {
+        for (const surface of ['ground', 'exposed'] as const) {
+          const {status, ...rasters} = result[surface];
+          await expectWords(isolated, rasters, surfaces[surface]);
+          await expectWords(isolated, status, surfaces[surface].status);
+        }
+        await expectWords(isolated, result.terrain, surfaces.terrain);
       }
-    }), async (isolated, result) => {
-      for (const surface of ['ground', 'exposed'] as const) {
-        const {status, ...rasters} = result[surface];
-        await expectWords(isolated, rasters, surfaces[surface]);
-        await expectWords(isolated, status, surfaces[surface].status);
-      }
-      await expectWords(isolated, result.terrain, surfaces.terrain);
-    });
+    );
 
     for (const {name, runoff, sensor} of scenarios) {
-      await withGraph(device, async isolated => addSceneRunoff(
-        isolated, name, await terrainFor(isolated), name === 'baseline' ? 0 : 0.5
-      ), async (isolated, result) => {
-        const {status, ...products} = result.output;
-        const {massBalance, ...scalars} = status;
-        await expectWords(isolated, result.state, runoff.state);
-        await expectWords(isolated, products, runoff.output);
-        await expectWords(isolated, scalars, runoff.output.status);
-        await expectWords(isolated, massBalance, runoff.output.status.massBalance);
-      });
+      await withGraph(
+        device,
+        async isolated =>
+          addSceneRunoff(isolated, name, await terrainFor(isolated), name === 'baseline' ? 0 : 0.5),
+        async (isolated, result) => {
+          const {status, ...products} = result.output;
+          const {massBalance, ...scalars} = status;
+          await expectWords(isolated, result.state, runoff.state);
+          await expectWords(isolated, products, runoff.output);
+          await expectWords(isolated, scalars, runoff.output.status);
+          await expectWords(isolated, massBalance, runoff.output.status.massBalance);
+        }
+      );
 
-      await withGraph(device, async isolated => addSceneSensor(
-        isolated, name, await terrainFor(isolated), await upload(isolated, surfaces.exposed.elevations),
-        {
-          depth: await upload(isolated, runoff.state.depth),
-          validity: await upload(isolated, runoff.output.validity),
-          complete: await upload(isolated, runoff.output.status.complete)
-        }, 4
-      ), async (isolated, result) => {
-        const {status, ...products} = result.output;
-        await expectWords(isolated, products, sensor.output);
-        await expectWords(isolated, status, sensor.output.status);
-        await expectWords(isolated, result.comparison, sensor.comparison);
-        await expectWords(isolated, {surfaceHeightOffset: result.surfaceHeightOffset}, sensor);
-      });
+      await withGraph(
+        device,
+        async isolated =>
+          addSceneSensor(
+            isolated,
+            name,
+            await terrainFor(isolated),
+            await upload(isolated, surfaces.exposed.elevations),
+            {
+              depth: await upload(isolated, runoff.state.depth),
+              validity: await upload(isolated, runoff.output.validity),
+              complete: await upload(isolated, runoff.output.status.complete)
+            },
+            4
+          ),
+        async (isolated, result) => {
+          const {status, ...products} = result.output;
+          await expectWords(isolated, products, sensor.output);
+          await expectWords(isolated, status, sensor.output.status);
+          await expectWords(isolated, result.comparison, sensor.comparison);
+          await expectWords(isolated, {surfaceHeightOffset: result.surfaceHeightOffset}, sensor);
+        }
+      );
     }
 
-    await withGraph(device, async isolated => {
-      const uploadObservation = async ({depth, validity}: typeof scenarios[number]['sensor']['comparison']) => ({
-        depth: await upload(isolated, depth),
-        validity: await upload(isolated, validity)
-      });
-      const baseline = await uploadObservation(scenarios[0].sensor.comparison);
-      const rainfall = await uploadObservation(scenarios[1].sensor.comparison);
-      const comparison = addSceneComparison(isolated, [baseline, rainfall]);
-      comparison.destroy(); // Summary-only declaration has no owned executable or model state.
-      return comparison.summary;
-    }, async (isolated, result) => {
-      const {status, ...products} = result;
-      await expectWords(isolated, products, summary);
-      await expectWords(isolated, status, summary.status);
-    });
+    await withGraph(
+      device,
+      async isolated => {
+        const uploadObservation = async ({
+          depth,
+          validity
+        }: (typeof scenarios)[number]['sensor']['comparison']) => ({
+          depth: await upload(isolated, depth),
+          validity: await upload(isolated, validity)
+        });
+        const baseline = await uploadObservation(scenarios[0].sensor.comparison);
+        const rainfall = await uploadObservation(scenarios[1].sensor.comparison);
+        const comparison = addSceneComparison(isolated, [baseline, rainfall]);
+        comparison.destroy(); // Summary-only declaration has no owned executable or model state.
+        return comparison.summary;
+      },
+      async (isolated, result) => {
+        const {status, ...products} = result;
+        await expectWords(isolated, products, summary);
+        await expectWords(isolated, status, summary.status);
+      }
+    );
   } finally {
     scenario.destroy();
   }
@@ -295,19 +376,29 @@ it('suppresses a complete ground raster when the seventh pair, the roof, is drop
       const report = await scenario.readReport();
       expect(report.complete).toBe(false);
       expect(report.values).toMatchObject({
-        'frame.count': 6, 'frame.requiredCount': 7, 'frame.overflow': 1,
-        'ground.validCount': 6, 'ground.candidateOverflow': 1,
-        'exposed.validCount': 6, 'exposed.candidateOverflow': 1,
-        'baseline.camera.complete': 1, 'baseline.camera.validity': 0,
-        'rainfall.camera.complete': 1, 'rainfall.camera.validity': 0,
-        'baseline.camera.acceptedValidity': 0, 'rainfall.camera.acceptedValidity': 0,
-        'comparison.validCount': 0, 'comparison.validity': 0
+        'frame.count': 6,
+        'frame.requiredCount': 7,
+        'frame.overflow': 1,
+        'ground.validCount': 6,
+        'ground.candidateOverflow': 1,
+        'exposed.validCount': 6,
+        'exposed.candidateOverflow': 1,
+        'baseline.camera.complete': 1,
+        'baseline.camera.validity': 0,
+        'rainfall.camera.complete': 1,
+        'rainfall.camera.validity': 0,
+        'baseline.camera.acceptedValidity': 0,
+        'rainfall.camera.acceptedValidity': 0,
+        'comparison.validCount': 0,
+        'comparison.validity': 0
       });
       for (const surface of [surfaces.ground, surfaces.exposed]) {
         expect(await readFloats(buffers, surface.elevations)).toEqual(GROUND_ELEVATIONS);
         expect(Array.from(await readWords(buffers, surface.validity))).toEqual(ACTIVE_CELLS);
       }
-      expect(Array.from(await readWords(buffers, surfaces.terrain.validity))).toEqual([0, 0, 0, 0, 0, 0]);
+      expect(Array.from(await readWords(buffers, surfaces.terrain.validity))).toEqual([
+        0, 0, 0, 0, 0, 0
+      ]);
     } finally {
       compiled.destroy();
     }
@@ -319,66 +410,84 @@ it('suppresses a complete ground raster when the seventh pair, the roof, is drop
 it.each([
   {
     reason: 'excludes a finite but masked depth',
-    depths: [2, 6], validity: [1, 0],
+    depths: [2, 6],
+    validity: [1, 0],
     expected: {validCount: 1, minimum: 2, maximum: 2, mean: 2, variance: 0}
   },
   {
     reason: 'rounds an exact half unit to an even moment index',
-    depths: [4 + 2 ** -13, 4], validity: [1, 1],
+    depths: [4 + 2 ** -13, 4],
+    validity: [1, 1],
     expected: {validCount: 2, minimum: 4, maximum: 4 + 2 ** -13, mean: 4, variance: 0}
   }
 ])('$reason in the scenario fold', async ({depths, validity, expected}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  await withGraph(device, buffers => {
-    const makeObservation = (index: number) => ({
-      depth: buffers.view('float32', 1, Float32Array.of(depths[index])),
-      validity: buffers.view('uint32', 1, Uint32Array.of(validity[index]))
-    });
-    const comparison = addSceneComparison(buffers, [makeObservation(0), makeObservation(1)]);
-    comparison.destroy(); // Summary-only declaration owns no executable or model state.
-    return comparison.summary;
-  }, async (buffers, summary) => {
-    expect(await readWords(buffers, summary.validCount)).toEqual(Uint32Array.of(expected.validCount));
-    for (const field of ['minimum', 'maximum', 'mean', 'variance'] as const) {
-      expect(await readFloats(buffers, summary[field]), field).toEqual([expected[field]]);
+  await withGraph(
+    device,
+    buffers => {
+      const makeObservation = (index: number) => ({
+        depth: buffers.view('float32', 1, Float32Array.of(depths[index])),
+        validity: buffers.view('uint32', 1, Uint32Array.of(validity[index]))
+      });
+      const comparison = addSceneComparison(buffers, [makeObservation(0), makeObservation(1)]);
+      comparison.destroy(); // Summary-only declaration owns no executable or model state.
+      return comparison.summary;
+    },
+    async (buffers, summary) => {
+      expect(await readWords(buffers, summary.validCount)).toEqual(
+        Uint32Array.of(expected.validCount)
+      );
+      for (const field of ['minimum', 'maximum', 'mean', 'variance'] as const) {
+        expect(await readFloats(buffers, summary[field]), field).toEqual([expected[field]]);
+      }
     }
-  });
+  );
 });
 
 it('uses the capped 0.2475 ground contribution beneath the roof', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  await withGraph(device, buffers => {
-    const frame = addSceneFrame(buffers, 7);
-    return [0.247, 0.249].map((lastSurfaceMinimumWeight, index) => {
-      const elevations = buffers.view('float32', 6);
-      buffers.graph.add(new GPUSplatToDSM({
-        id: `scene-ground-weight-${index}`,
-        frame,
-        surface: 'last-surface',
-        splatDepth: 'center',
-        maximumTileSplats: 7,
-        lastSurfaceMinimumWeight,
-        output: {
-          elevations,
-          validity: buffers.view('uint32', 6),
-          status: buffers.status('validCount', 'candidateOverflow')
-        }
-      }));
-      return elevations;
-    });
-  }, async (buffers, [lowerThreshold, upperThreshold]) => {
-    // 0.247 < (1 - 0.75) × 0.99 < 0.249. The upper threshold still accepts the roof.
-    expect(await readFloats(buffers, lowerThreshold)).toEqual(GROUND_ELEVATIONS);
-    expect(await readFloats(buffers, upperThreshold)).toEqual(EXPOSED_ELEVATIONS);
-  });
+  await withGraph(
+    device,
+    buffers => {
+      const frame = addSceneFrame(buffers, 7);
+      return [0.247, 0.249].map((lastSurfaceMinimumWeight, index) => {
+        const elevations = buffers.view('float32', 6);
+        buffers.graph.add(
+          new GPUSplatToDSM({
+            id: `scene-ground-weight-${index}`,
+            frame,
+            surface: 'last-surface',
+            splatDepth: 'center',
+            maximumTileSplats: 7,
+            lastSurfaceMinimumWeight,
+            output: {
+              elevations,
+              validity: buffers.view('uint32', 6),
+              status: buffers.status('validCount', 'candidateOverflow')
+            }
+          })
+        );
+        return elevations;
+      });
+    },
+    async (buffers, [lowerThreshold, upperThreshold]) => {
+      // 0.247 < (1 - 0.75) × 0.99 < 0.249. The upper threshold still accepts the roof.
+      expect(await readFloats(buffers, lowerThreshold)).toEqual(GROUND_ELEVATIONS);
+      expect(await readFloats(buffers, upperThreshold)).toEqual(EXPOSED_ELEVATIONS);
+    }
+  );
 });
 
 it.each([
   {options: {pairCapacity: 1}, frameOverflow: 1, sensorLimit: 0},
   {options: {maximumIterations: 0}, frameOverflow: 0, sensorLimit: 1}
-])('suppresses dependent observations with $options', async ({options, frameOverflow, sensorLimit}) => {
+])('suppresses dependent observations with $options', async ({
+  options,
+  frameOverflow,
+  sensorLimit
+}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const report = await runResidentSceneScenario(device, options);

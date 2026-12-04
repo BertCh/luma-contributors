@@ -75,10 +75,20 @@ export function getWeightedPathFourierFixture() {
     ],
     basis: Float32Array.from(
       [
-        [firstEdge * inverseSquareRootTwo, inverseSquareRootTwo, secondEdge * inverseSquareRootTwo, 0],
+        [
+          firstEdge * inverseSquareRootTwo,
+          inverseSquareRootTwo,
+          secondEdge * inverseSquareRootTwo,
+          0
+        ],
         [0, 0, 0, 1],
         [secondEdge, 0, -firstEdge, 0],
-        [firstEdge * inverseSquareRootTwo, -inverseSquareRootTwo, secondEdge * inverseSquareRootTwo, 0]
+        [
+          firstEdge * inverseSquareRootTwo,
+          -inverseSquareRootTwo,
+          secondEdge * inverseSquareRootTwo,
+          0
+        ]
       ].flat()
     )
   };

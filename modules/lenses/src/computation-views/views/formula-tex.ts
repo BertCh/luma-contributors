@@ -194,7 +194,7 @@ export function getCapturedSymbolValue(
   entity: number
 ) {
   const value = getCaptureValue(capture, entity);
-  return value === undefined || isUnknownCaptureValue(record, capture, value)
+  return value === undefined || isUnknownCaptureValue(record, capture, value, entity)
     ? undefined
     : {value, provenance: getCaptureProvenance(capture), captureId: capture.id};
 }

@@ -165,8 +165,12 @@ export function makeConditionedDepthFixture(layout: MultiviewDepthWeightLayout) 
   const matrix = get('trunk.0.attn.qkv.weight');
   const bias = get('trunk.0.attn.qkv.bias');
   for (const [row, scale, shift] of [
-    [0, 0, 1], [1, 0, 1], [width, 0, 0], [width + 1, 0.25, 0],
-    [2 * width, 0.25, 0], [2 * width + 1, 0, 2]
+    [0, 0, 1],
+    [1, 0, 1],
+    [width, 0, 0],
+    [width + 1, 0.25, 0],
+    [2 * width, 0.25, 0],
+    [2 * width + 1, 0, 2]
   ]) {
     matrix.fill(0, row * width, (row + 1) * width)[row * width] = scale;
     bias[row] = shift;
@@ -440,10 +444,10 @@ export function encodeKnownDepthCamerasReference(
     const offsets = tensors.get(`${encoder}.${layer}.bias`)!;
     return rows.map(row =>
       Array.from(offsets, (offset, channel) =>
-        activation(offset + dot(row, Array.from(matrix.subarray(
-          channel * row.length,
-          (channel + 1) * row.length
-        ))))
+        activation(
+          offset +
+            dot(row, Array.from(matrix.subarray(channel * row.length, (channel + 1) * row.length)))
+        )
       )
     );
   }
@@ -452,13 +456,19 @@ export function encodeKnownDepthCamerasReference(
     const shift = tensors.get(`${encoder}.${layer}.bias`)!;
     return rows.map(row => {
       const mean = sum(row) / width;
-      const standardDeviation = Math.sqrt(1e-5 + sum(row.map(value => (value - mean) ** 2)) / width);
-      return row.map((value, channel) => shift[channel] + scale[channel] * (value - mean) / standardDeviation);
+      const standardDeviation = Math.sqrt(
+        1e-5 + sum(row.map(value => (value - mean) ** 2)) / width
+      );
+      return row.map(
+        (value, channel) => shift[channel] + (scale[channel] * (value - mean)) / standardDeviation
+      );
     });
   }
   function residual(rows: number[][], delta: number[][], layer: string) {
     const scale = tensors.get(`${encoder}.${layer}.gamma`)!;
-    return rows.map((row, view) => row.map((value, channel) => value + scale[channel] * delta[view][channel]));
+    return rows.map((row, view) =>
+      row.map((value, channel) => value + scale[channel] * delta[view][channel])
+    );
   }
   const normalizedTokens = normalize(
     linear(linear(poses, 'pose_branch.fc1', gelu), 'pose_branch.fc2'),
@@ -473,13 +483,15 @@ export function encodeKnownDepthCamerasReference(
       const start = part * width + head * headWidth;
       return row.slice(start, start + headWidth);
     };
-    const attended = packed.map(row => range(16).flatMap(head =>
-      attendDepthHead(
-        vector(row, 0, head),
-        packed.map(key => vector(key, 1, head)),
-        packed.map(value => vector(value, 2, head))
+    const attended = packed.map(row =>
+      range(16).flatMap(head =>
+        attendDepthHead(
+          vector(row, 0, head),
+          packed.map(key => vector(key, 1, head)),
+          packed.map(value => vector(value, 2, head))
+        )
       )
-    ));
+    );
     if (block === 0) joinedAttention = attended;
     tokens = residual(tokens, linear(attended, `${stage}.attn.proj`), `${stage}.ls1`);
     const expanded = linear(normalize(tokens, `${stage}.norm2`), `${stage}.mlp.fc1`, gelu);
@@ -637,12 +649,13 @@ export function computeMultiviewDepthReference(
       hidden = hidden.map((row, index) =>
         index % tokenCount
           ? row
-          : conditionedTokens?.[index / tokenCount] ?? Array.from(
+          : (conditionedTokens?.[index / tokenCount] ??
+            Array.from(
               camera.subarray(
                 index / tokenCount === reference ? 0 : channels,
                 index / tokenCount === reference ? channels : 2 * channels
               )
-            )
+            ))
       );
       stages['camera-token-injection'] = hidden.flat();
     }

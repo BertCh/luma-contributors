@@ -80,12 +80,24 @@ export function getDeltaSteppingRoutingNodes<Parameters>(
   const batchCount = sources.length;
   const vertexRows = batchCount * nodeCount;
   const edgeRows = batchCount * edgeCount;
-  const read = (name: string, view: GraphDataView): WGSLKernelBinding =>
-    ({name, view, type: 'u32', access: 'read'});
-  const write = (name: string, view: GraphDataView): WGSLKernelBinding =>
-    ({name, view, type: 'u32', access: 'read_write'});
-  const atomic = (name: string, view: GraphDataView): WGSLKernelBinding =>
-    ({name, view, type: 'atomic<u32>', access: 'read_write'});
+  const read = (name: string, view: GraphDataView): WGSLKernelBinding => ({
+    name,
+    view,
+    type: 'u32',
+    access: 'read'
+  });
+  const write = (name: string, view: GraphDataView): WGSLKernelBinding => ({
+    name,
+    view,
+    type: 'u32',
+    access: 'read_write'
+  });
+  const atomic = (name: string, view: GraphDataView): WGSLKernelBinding => ({
+    name,
+    view,
+    type: 'atomic<u32>',
+    access: 'read_write'
+  });
 
   const declarations = /* wgsl */ `
 const NODE_COUNT: u32 = ${nodeCount}u;
@@ -138,12 +150,17 @@ ${DELTA_STEPPING_COMMON_WGSL}`;
     'maxStorageBuffersPerShaderStage'
   );
   const diagnosticStores = (empty: boolean) =>
-    diagnosticBindings.map(({name}) => {
-      const field = name as keyof typeof diagnosticExpressions;
-      const value = empty ? (field === 'complete' || field === 'converged' ? '1u' : '0u') :
-        diagnosticExpressions[field];
-      return `${name}[${name}Offset] = ${value};`;
-    }).join('\n');
+    diagnosticBindings
+      .map(({name}) => {
+        const field = name as keyof typeof diagnosticExpressions;
+        const value = empty
+          ? field === 'complete' || field === 'converged'
+            ? '1u'
+            : '0u'
+          : diagnosticExpressions[field];
+        return `${name}[${name}Offset] = ${value};`;
+      })
+      .join('\n');
   if (batchCount === 0) {
     return [kernel('publish-empty', 1, diagnosticBindings, diagnosticStores(true))];
   }
@@ -158,14 +175,26 @@ ${DELTA_STEPPING_COMMON_WGSL}`;
   const segments = transient('segments');
   const edges = edgeCount > 0 ? transient('edges') : undefined;
   const nodes = [
-    createFillNode(graph, {id: `${id}-reset`, operation: OPERATION, view: telemetry, type: 'u32', value: '0u'}),
+    createFillNode(graph, {
+      id: `${id}-reset`,
+      operation: OPERATION,
+      view: telemetry,
+      type: 'u32',
+      value: '0u'
+    }),
     kernel(
       'prepare',
       Math.max(nodeCount + 1, edgeCount),
       [
         read('offsets', topology.offsets),
         atomic('telemetry', telemetry),
-        ...(edges ? [read('neighbors', topology.neighbors), read('weights', topology.weights), write('edges', edges)] : [])
+        ...(edges
+          ? [
+              read('neighbors', topology.neighbors),
+              read('weights', topology.weights),
+              write('edges', edges)
+            ]
+          : [])
       ],
       DELTA_STEPPING_PREPARE_OFFSETS_WGSL + (edges ? DELTA_STEPPING_PREPARE_EDGES_WGSL : ''),
       edges ? getBinarySearchWGSL('offsets') : ''
@@ -173,8 +202,13 @@ ${DELTA_STEPPING_COMMON_WGSL}`;
     kernel(
       'initialize-batches',
       batchCount + 1,
-      [read('sources', sources), read('parameters', parameters), write('batches', batches),
-        write('segments', segments), atomic('telemetry', telemetry)],
+      [
+        read('sources', sources),
+        read('parameters', parameters),
+        write('batches', batches),
+        write('segments', segments),
+        atomic('telemetry', telemetry)
+      ],
       DELTA_STEPPING_INITIALIZE_BATCHES_WGSL
     ),
     kernel(
@@ -190,15 +224,19 @@ ${DELTA_STEPPING_COMMON_WGSL}`;
     const minimum = transient('minimum');
     const reduce = (round: number) =>
       new GPUSegmentedReduction({
-        id: `${id}-distance-${round}-minimum`, input: pending, segmentOffsets: segments,
-        output: minimum, operation: 'min'
+        id: `${id}-distance-${round}-minimum`,
+        input: pending,
+        segmentOffsets: segments,
+        output: minimum,
+        operation: 'min'
       }).getCommandNodes(graph);
-    const firstReduction = reduce(0);
-    const workload = firstReduction[0]?.workload;
+    const firstReductionNodes = reduce(0);
+    const firstReduction = firstReductionNodes[0];
+    const workload = firstReduction?.workload;
     validateRequirement(
       id,
-      firstReduction.length === 1 &&
-        firstReduction[0].type === 'compute' &&
+      firstReductionNodes.length === 1 &&
+        firstReduction.type === 'compute' &&
         workload?.maximumWorkgroupCount !== undefined &&
         workload.maximumInvocationCount !== undefined,
       'segmented minimum must declare one compute node with its workgroup and invocation counts'
@@ -209,20 +247,28 @@ ${DELTA_STEPPING_COMMON_WGSL}`;
     const distanceGate = createWGSLDispatchGate(graph, {
       id: `${id}-distance-dispatch`,
       operation: OPERATION,
-      shapes: [[vertexRows], [edgeRows], [batchCount], [batchCount * reductionWorkgroupSize, reductionWorkgroupSize]]
+      shapes: [
+        [vertexRows],
+        [edgeRows],
+        [batchCount],
+        [batchCount * reductionWorkgroupSize, reductionWorkgroupSize]
+      ]
     });
     const pathGate = createWGSLDispatchGate(graph, {
-      id: `${id}-path-dispatch`, operation: OPERATION, shapes: [[edgeRows]]
+      id: `${id}-path-dispatch`,
+      operation: OPERATION,
+      shapes: [[edgeRows]]
     });
     const arm = (
       name: string,
       gate: WGSLDispatchGate<Parameters>,
       activityWord: 'DISTANCE_ACTIVE' | 'PATH_ACTIVE'
-    ) => kernel(
-      name,
-      1,
-      [write('telemetry', telemetry), gate.binding],
-      /* wgsl */ `
+    ) =>
+      kernel(
+        name,
+        1,
+        [write('telemetry', telemetry), gate.binding],
+        /* wgsl */ `
 if (telemetry[telemetryOffset + ${activityWord}] == 0u) {
   ${gate.disarmWGSL}
   return;
@@ -231,27 +277,43 @@ telemetry[telemetryOffset + ${activityWord}] = 0u;
 telemetry[telemetryOffset + ITERATION_COUNT] += 1u;
 ${activityWord === 'PATH_ACTIVE' ? 'telemetry[telemetryOffset + PATH_DEPTH] += 1u;' : ''}
 ${gate.armWGSL}`
-    );
+      );
 
     for (let round = 0; round < maximumIterations; round++) {
       const prefix = `distance-${round}`;
-      const reduction = (round === 0 ? firstReduction : reduce(round))[0];
+      // The producer returns the same node shape for every round; only its ID changes.
+      const reduction = round === 0 ? firstReduction : (reduce(round)[0] as typeof firstReduction);
       const reductionGate = distanceGate.getGate(3);
       nodes.push(
         arm(`${prefix}-gate`, distanceGate, 'DISTANCE_ACTIVE'),
         kernel(
-          `${prefix}-snapshot`, vertexRows,
+          `${prefix}-snapshot`,
+          vertexRows,
           [read('batches', batches), write('labels', labels), read('parameters', parameters)],
-          DELTA_STEPPING_SNAPSHOT_WGSL, DELTA_STEPPING_BUCKET_WGSL, distanceGate.getGate(0)
+          DELTA_STEPPING_SNAPSHOT_WGSL,
+          DELTA_STEPPING_BUCKET_WGSL,
+          distanceGate.getGate(0)
         ),
         kernel(
-          `${prefix}-relax`, edgeRows,
-          [read('edges', edges), atomic('batches', batches), atomic('labels', labels), read('parameters', parameters)],
-          DELTA_STEPPING_RELAX_WGSL, DELTA_STEPPING_DISTANCE_WGSL, distanceGate.getGate(1)
+          `${prefix}-relax`,
+          edgeRows,
+          [
+            read('edges', edges),
+            atomic('batches', batches),
+            atomic('labels', labels),
+            read('parameters', parameters)
+          ],
+          DELTA_STEPPING_RELAX_WGSL,
+          DELTA_STEPPING_DISTANCE_WGSL,
+          distanceGate.getGate(1)
         ),
         kernel(
-          `${prefix}-pending`, vertexRows, [read('labels', labels), write('pending', pending)],
-          DELTA_STEPPING_PENDING_WGSL, '', distanceGate.getGate(0)
+          `${prefix}-pending`,
+          vertexRows,
+          [read('labels', labels), write('pending', pending)],
+          DELTA_STEPPING_PENDING_WGSL,
+          '',
+          distanceGate.getGate(0)
         ),
         {
           ...reduction,
@@ -259,9 +321,17 @@ ${gate.armWGSL}`
           resources: [...(reduction.resources ?? []), ...reductionGate.extraResources]
         },
         kernel(
-          `${prefix}-advance`, batchCount,
-          [write('batches', batches), read('minimum', minimum), read('parameters', parameters), atomic('telemetry', telemetry)],
-          DELTA_STEPPING_ADVANCE_WGSL, DELTA_STEPPING_BUCKET_WGSL, distanceGate.getGate(2)
+          `${prefix}-advance`,
+          batchCount,
+          [
+            write('batches', batches),
+            read('minimum', minimum),
+            read('parameters', parameters),
+            atomic('telemetry', telemetry)
+          ],
+          DELTA_STEPPING_ADVANCE_WGSL,
+          DELTA_STEPPING_BUCKET_WGSL,
+          distanceGate.getGate(2)
         )
       );
     }
@@ -270,9 +340,17 @@ ${gate.armWGSL}`
       nodes.push(
         arm(`${prefix}-gate`, pathGate, 'PATH_ACTIVE'),
         kernel(
-          `${prefix}-wave`, edgeRows,
-          [read('edges', edges), read('labels', labels), atomic('paths', paths), atomic('telemetry', telemetry)],
-          DELTA_STEPPING_PATH_WAVE_WGSL, DELTA_STEPPING_DISTANCE_WGSL, pathGate.getGate(0)
+          `${prefix}-wave`,
+          edgeRows,
+          [
+            read('edges', edges),
+            read('labels', labels),
+            atomic('paths', paths),
+            atomic('telemetry', telemetry)
+          ],
+          DELTA_STEPPING_PATH_WAVE_WGSL,
+          DELTA_STEPPING_DISTANCE_WGSL,
+          pathGate.getGate(0)
         )
       );
     }
@@ -291,7 +369,12 @@ if (telemetry[telemetryOffset + PATH_ACTIVE] == 0u) {
       kernel(
         'check-path-limit',
         edgeRows,
-        [read('edges', edges), read('labels', labels), read('paths', paths), atomic('batches', batches)],
+        [
+          read('edges', edges),
+          read('labels', labels),
+          read('paths', paths),
+          atomic('batches', batches)
+        ],
         DELTA_STEPPING_CHECK_PATH_LIMIT_WGSL,
         DELTA_STEPPING_DISTANCE_WGSL,
         pathGate.getGate(0)
@@ -300,17 +383,30 @@ if (telemetry[telemetryOffset + PATH_ACTIVE] == 0u) {
   }
   nodes.push(
     kernel(
-      'publish-vertices', vertexRows,
-      [read('labels', labels), read('paths', paths), write('costs', output.costs), write('predecessorEdges', output.predecessorEdges)],
+      'publish-vertices',
+      vertexRows,
+      [
+        read('labels', labels),
+        read('paths', paths),
+        write('costs', output.costs),
+        write('predecessorEdges', output.predecessorEdges)
+      ],
       DELTA_STEPPING_PUBLISH_VERTICES_WGSL
     ),
     kernel(
-      'publish-sources', batchCount,
-      [read('batches', batches), atomic('telemetry', telemetry), write('routingStatus', output.routingStatus)],
+      'publish-sources',
+      batchCount,
+      [
+        read('batches', batches),
+        atomic('telemetry', telemetry),
+        write('routingStatus', output.routingStatus)
+      ],
       DELTA_STEPPING_PUBLISH_SOURCES_WGSL
     ),
     kernel(
-      'publish-diagnostics', 1, [read('telemetry', telemetry), ...diagnosticBindings],
+      'publish-diagnostics',
+      1,
+      [read('telemetry', telemetry), ...diagnosticBindings],
       /* wgsl */ `
 let completeFlag = select(0u, 1u, (telemetry[telemetryOffset + INVALID_COUNT] |
   telemetry[telemetryOffset + CANDIDATE_OVERFLOW] |

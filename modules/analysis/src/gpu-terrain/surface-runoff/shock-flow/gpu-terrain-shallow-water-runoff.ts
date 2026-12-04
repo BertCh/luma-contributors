@@ -53,7 +53,6 @@ import {
   MASS_BALANCE_FIELDS,
   PREDICTED_CELL_WORD_COUNT,
   SHALLOW_WATER_CONTROL_WORD_COUNT,
-  SHALLOW_WATER_RUNOFF_OPERATION,
   SHALLOW_WATER_STATUS_FIELDS,
   SHALLOW_WATER_STATUS_WORDS,
   TRIAL_FACE_WORD_COUNT
@@ -64,7 +63,10 @@ export type GPUTerrainShallowWaterRunoffState = GPUTerrainSurfaceRunoffState & {
   momentum: GraphDataView<'float32x2'>;
 };
 
-export type GPUTerrainShallowWaterRunoffStatus = Omit<GPUTerrainSurfaceRunoffStatus, 'cflExceeded'> &
+export type GPUTerrainShallowWaterRunoffStatus = Omit<
+  GPUTerrainSurfaceRunoffStatus,
+  'cflExceeded'
+> &
   Required<Pick<GPUIterationStatusPort, 'converged' | 'iterationLimitReached'>> & {
     /** One when the terminal refusal was a CFL violation. Cleared after an accepted retry. */
     cflExceeded: GraphDataView<'uint32'>;
@@ -93,23 +95,44 @@ export type GPUTerrainShallowWaterRunoffProps = Omit<
 };
 
 function captureRunoffBand(id: string, name: string, band: GPURasterBand): GPURasterBand {
-  validateRequirement(id, band !== null && typeof band === 'object', `${name} must supply a raster band`);
+  validateRequirement(
+    id,
+    band !== null && typeof band === 'object',
+    `${name} must supply a raster band`
+  );
   const fields = captureConstructionFields(band, [
-    'id', 'format', 'storage', 'validity', 'noDataValue', 'scale', 'offset'
+    'id',
+    'format',
+    'storage',
+    'validity',
+    'noDataValue',
+    'scale',
+    'offset'
   ]);
   const storage = fields.storage;
   validateRequirement(
-    id, storage !== null && typeof storage === 'object', `${name}.storage must be a buffer or texture`
+    id,
+    storage !== null && typeof storage === 'object',
+    `${name}.storage must be a buffer or texture`
   );
   const kind = storage.kind;
-  validateRequirement(id, kind === 'buffer' || kind === 'texture', `${name}.storage must be a buffer or texture`);
-  const capturedStorage = kind === 'buffer'
-    ? {kind: 'buffer' as const, ...captureConstructionFields(storage, ['values'])}
-    : {kind: 'texture' as const, ...captureConstructionFields(storage, ['view', 'channel'])};
   validateRequirement(
     id,
-    capturedStorage.kind === 'buffer' ? capturedStorage.values != null : capturedStorage.view != null,
-    capturedStorage.kind === 'buffer' ? `${name}.storage.values must be a view` : `${name}.storage.view must be a texture view`
+    kind === 'buffer' || kind === 'texture',
+    `${name}.storage must be a buffer or texture`
+  );
+  const capturedStorage =
+    kind === 'buffer'
+      ? {kind: 'buffer' as const, ...captureConstructionFields(storage, ['values'])}
+      : {kind: 'texture' as const, ...captureConstructionFields(storage, ['view', 'channel'])};
+  validateRequirement(
+    id,
+    capturedStorage.kind === 'buffer'
+      ? capturedStorage.values != null
+      : capturedStorage.view != null,
+    capturedStorage.kind === 'buffer'
+      ? `${name}.storage.values must be a view`
+      : `${name}.storage.view must be a texture view`
   );
   // The typed source ties format to storage. The shared raster validators check that pairing.
   return snapshotRasterBand({...fields, storage: capturedStorage} as GPURasterBand);
@@ -170,13 +193,22 @@ export class GPUTerrainShallowWaterRunoff implements GPUCommandNodeProducer {
     const id = captured.id ?? 'terrain-shallow-water-runoff';
     this.id = id;
     validateRequirement(
-      id, captured.grid !== null && typeof captured.grid === 'object', 'grid must supply raster metadata'
+      id,
+      captured.grid !== null && typeof captured.grid === 'object',
+      'grid must supply raster metadata'
     );
     const gridFields = captureConstructionFields(captured.grid, [
-      'width', 'height', 'affine', 'pixelInterpretation', 'coordinateReferenceSystem', 'level', 'levelZeroOrigin'
+      'width',
+      'height',
+      'affine',
+      'pixelInterpretation',
+      'coordinateReferenceSystem',
+      'level',
+      'levelZeroOrigin'
     ]);
     validateRequirement(
-      id, Array.isArray(gridFields.affine) && gridFields.affine.length === 6,
+      id,
+      Array.isArray(gridFields.affine) && gridFields.affine.length === 6,
       'grid.affine must contain six finite values'
     );
     const grid = snapshotRasterGrid(gridFields);
@@ -196,20 +228,39 @@ export class GPUTerrainShallowWaterRunoff implements GPUCommandNodeProducer {
     this.cellCount = validateRunoffGrid(id, grid, cellSizeMode);
     this.faceCount = getGPUTerrainSurfaceRunoffFaceCount(grid.width, grid.height);
     validateCapacity(
-      id, 'stepCount', captured.stepCount, 0, GPU_TERRAIN_SURFACE_RUNOFF_MAXIMUM_STEP_COUNT
+      id,
+      'stepCount',
+      captured.stepCount,
+      0,
+      GPU_TERRAIN_SURFACE_RUNOFF_MAXIMUM_STEP_COUNT
     );
-    const retryLimit = timeStepping === 'fixed' ? 0 : GPU_TERRAIN_SHALLOW_WATER_RUNOFF_MAXIMUM_RETRIES;
+    const retryLimit =
+      timeStepping === 'fixed' ? 0 : GPU_TERRAIN_SHALLOW_WATER_RUNOFF_MAXIMUM_RETRIES;
     const maximumRetries = captured.maximumRetries ?? retryLimit;
     const maximumIterations =
-      captured.maximumIterations ?? (captured.stepCount === 0 ? 0 : captured.stepCount + maximumRetries);
+      captured.maximumIterations ??
+      (captured.stepCount === 0 ? 0 : captured.stepCount + maximumRetries);
     validateCapacity(id, 'maximumRetries', maximumRetries, 0, retryLimit);
     validateCapacity(
-      id, 'maximumIterations', maximumIterations, 0, GPU_TERRAIN_SHALLOW_WATER_RUNOFF_MAXIMUM_ITERATIONS
+      id,
+      'maximumIterations',
+      maximumIterations,
+      0,
+      GPU_TERRAIN_SHALLOW_WATER_RUNOFF_MAXIMUM_ITERATIONS
     );
     const elevation = captureRunoffBand(id, 'elevation', captured.elevation);
-    const rainfall = captured.rainfall === undefined ? undefined : captureRunoffBand(id, 'rainfall', captured.rainfall);
-    const roughness = captured.roughness === undefined ? undefined : captureRunoffBand(id, 'roughness', captured.roughness);
-    const infiltration = captured.infiltration === undefined ? undefined : captureRunoffBand(id, 'infiltration', captured.infiltration);
+    const rainfall =
+      captured.rainfall === undefined
+        ? undefined
+        : captureRunoffBand(id, 'rainfall', captured.rainfall);
+    const roughness =
+      captured.roughness === undefined
+        ? undefined
+        : captureRunoffBand(id, 'roughness', captured.roughness);
+    const infiltration =
+      captured.infiltration === undefined
+        ? undefined
+        : captureRunoffBand(id, 'infiltration', captured.infiltration);
     validateRequirement(
       id,
       captured.state != null,
@@ -223,10 +274,14 @@ export class GPUTerrainShallowWaterRunoff implements GPUCommandNodeProducer {
       'maximumDepth'
     ]);
     validateRequirement(
-      id, captured.output != null, 'output must supply velocityMagnitude, validity and status'
+      id,
+      captured.output != null,
+      'output must supply velocityMagnitude, validity and status'
     );
     const outputFields = captureConstructionFields(captured.output, [
-      'velocityMagnitude', 'validity', 'status'
+      'velocityMagnitude',
+      'validity',
+      'status'
     ]);
     validateRequirement(
       id,
@@ -234,7 +289,9 @@ export class GPUTerrainShallowWaterRunoff implements GPUCommandNodeProducer {
       'output.status must supply the shallow-water status fields'
     );
     const statusFields = captureWritableStatusFields(
-      id, outputFields.status, SHALLOW_WATER_STATUS_FIELDS
+      id,
+      outputFields.status,
+      SHALLOW_WATER_STATUS_FIELDS
     );
     validateRequirement(
       id,
@@ -242,13 +299,19 @@ export class GPUTerrainShallowWaterRunoff implements GPUCommandNodeProducer {
       'output.status.massBalance must supply the volume fields'
     );
     const massBalance = captureWritableStatusFields(
-      id, statusFields.massBalance, MASS_BALANCE_FIELDS, 'output.status.massBalance'
+      id,
+      statusFields.massBalance,
+      MASS_BALANCE_FIELDS,
+      'output.status.massBalance'
     );
     const status = {...statusFields, massBalance};
     const output = {...outputFields, status};
 
     validateViewLength(
-      id, 'parameters', captured.parameters, GPU_TERRAIN_SURFACE_RUNOFF_PARAMETER_LENGTH
+      id,
+      'parameters',
+      captured.parameters,
+      GPU_TERRAIN_SURFACE_RUNOFF_PARAMETER_LENGTH
     );
     validateSinglePackedView(captured.parameters, ['float32'], `${id} parameters`, id);
     const owners = new Map([[getGraphViewBufferIdentity(captured.parameters), 'parameters']]);
@@ -294,7 +357,11 @@ export class GPUTerrainShallowWaterRunoff implements GPUCommandNodeProducer {
       validateViewLength(id, name, view, length);
       validateSinglePackedView(view, [format], `${id} ${name}`, id);
       if (name.startsWith('state.')) {
-        validateRequirement(id, !view.buffer.transient, `${name} must use a persistent graph buffer`);
+        validateRequirement(
+          id,
+          !view.buffer.transient,
+          `${name} must use a persistent graph buffer`
+        );
       }
       const otherOwner = owners.get(getGraphViewBufferIdentity(view));
       validateRequirement(
@@ -326,7 +393,10 @@ export class GPUTerrainShallowWaterRunoff implements GPUCommandNodeProducer {
     const scheduledAttempts = captured.stepCount > 0 ? maximumIterations : 0;
     // The final face check certifies retained discharge separately from cell diagnostics.
     this.estimatedCommandNodeCount =
-      12 + faceReductionCount + 2 * forcingCount + 2 * reductionCount +
+      12 +
+      faceReductionCount +
+      2 * forcingCount +
+      2 * reductionCount +
       scheduledAttempts * (15 + 7 * reductionCount);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }

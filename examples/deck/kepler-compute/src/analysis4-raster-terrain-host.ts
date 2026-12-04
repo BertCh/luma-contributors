@@ -159,7 +159,9 @@ export function createRasterTerrainHost(options: RasterTerrainHostOptions) {
     const revision = ++requestRevision;
     const inputRevision = getInputRevision(request.input);
     const isCurrent = () =>
-      revision === requestRevision && isRequested() && getInputRevision(request.input) === inputRevision;
+      revision === requestRevision &&
+      isRequested() &&
+      getInputRevision(request.input) === inputRevision;
     stored = undefined;
     storedResident = undefined;
     resultOwner = undefined;
@@ -337,12 +339,18 @@ export function createRasterTerrainHost(options: RasterTerrainHostOptions) {
     filename: string;
   }> {
     const owner = resultOwner;
-    const isCurrent = () => owner === resultOwner && owner?.result === expected && owner?.isCurrent() === true;
+    const isCurrent = () =>
+      owner === resultOwner && owner?.result === expected && owner?.isCurrent() === true;
     if (!isCurrent()) throw new Error('Run a current terrain operation before exporting');
     // A resident publication keeps no CPU mosaic; the export recomputes with the readback it needs.
     if (!stored && storedResident) {
       await computeTerrainAction(
-        {...storedResident.request, publication: 'table', publish: false, label: storedResident.label},
+        {
+          ...storedResident.request,
+          publication: 'table',
+          publish: false,
+          label: storedResident.label
+        },
         isCurrent
       );
     }
@@ -374,7 +382,7 @@ export function createRasterTerrainHost(options: RasterTerrainHostOptions) {
       resultOwner?.result === result && resultOwner.isCurrent(),
     hasResult: () => Boolean(resultOwner?.isCurrent() && (stored || storedResident)),
     isDerivedGridAvailable: () => Boolean(options.getDerivedGrid?.()?.isAvailable()),
-    getResultMosaic: () => resultOwner?.isCurrent() ? stored?.mosaic : undefined
+    getResultMosaic: () => (resultOwner?.isCurrent() ? stored?.mosaic : undefined)
   };
 }
 

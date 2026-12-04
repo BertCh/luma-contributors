@@ -86,28 +86,27 @@ function expectOptimalWitness(read: Read, output: UnsplitOutput, problem: TinyPM
   expect(read(output.objective)).toEqual([optimum]);
 }
 
-it.each([0, 44, 45])(
-  'separates a search budget of %s from proved joint integer infeasibility',
-  async maximumIterations => {
-    const {harness, props, output} = await createFixture(INTEGER_INFEASIBLE);
-    const read = await harness.run(
-      new GPUCapacitatedPMedian({...props, unsplitSearch: {maximumIterations}})
-    );
-    // Each of the three sets can transport six units, but can pack only two whole rows.
-    // Its DFS takes 15 steps, including the move to the next set or the exhaustion check.
-    const proved = Number(maximumIterations === 45);
-    expect(read(output.objective)).toEqual([enumerateTinyPMedian(INTEGER_INFEASIBLE)]);
-    expect(enumerateTinyWholeAssignments(INTEGER_INFEASIBLE)).toBe(Infinity);
-    expectMissingWitness(read, output.unsplit, INTEGER_INFEASIBLE);
-    expect(readStatus(read, output.unsplit.search.status)).toEqual({
-      complete: proved,
-      converged: proved,
-      iterationCount: maximumIterations,
-      iterationLimitReached: 1 - proved,
-      approximation: 0
-    });
-  }
-);
+it.each([
+  0, 44, 45
+])('separates a search budget of %s from proved joint integer infeasibility', async maximumIterations => {
+  const {harness, props, output} = await createFixture(INTEGER_INFEASIBLE);
+  const read = await harness.run(
+    new GPUCapacitatedPMedian({...props, unsplitSearch: {maximumIterations}})
+  );
+  // Each of the three sets can transport six units, but can pack only two whole rows.
+  // Its DFS takes 15 steps, including the move to the next set or the exhaustion check.
+  const proved = Number(maximumIterations === 45);
+  expect(read(output.objective)).toEqual([enumerateTinyPMedian(INTEGER_INFEASIBLE)]);
+  expect(enumerateTinyWholeAssignments(INTEGER_INFEASIBLE)).toBe(Infinity);
+  expectMissingWitness(read, output.unsplit, INTEGER_INFEASIBLE);
+  expect(readStatus(read, output.unsplit.search.status)).toEqual({
+    complete: proved,
+    converged: proved,
+    iterationCount: maximumIterations,
+    iterationLimitReached: 1 - proved,
+    approximation: 0
+  });
+});
 
 it('finds the only reachable pair at the end of the four-facility search', async () => {
   const problem = {
@@ -153,63 +152,62 @@ it('backtracks off a cheap dead end and skips zero demand and a closed facility'
   });
 });
 
-it.each([3, 6])(
-  'publishes a whole incumbent and its integrality gap after %s steps',
-  async maximumIterations => {
-    const {harness, props, output} = await createFixture(POSITIVE_GAP_PROBLEM);
-    const read = await harness.run(
-      new GPUCapacitatedPMedian({...props, unsplitSearch: {maximumIterations}})
-    );
-    const proved = Number(maximumIterations === 6);
-    const fractionalOptimum = enumerateTinyPMedian(POSITIVE_GAP_PROBLEM);
-    expect(read(output.objective)).toEqual([fractionalOptimum]);
-    expect(read(output.lowerBound)).toEqual([fractionalOptimum]);
-    expectOptimalWitness(read, output.unsplit, POSITIVE_GAP_PROBLEM);
-    expect(read(output.unsplit.optimalityGap)).toEqual([10 - fractionalOptimum]);
-    expect(readStatus(read, output.unsplit.search.status)).toEqual({
-      complete: proved,
-      converged: proved,
-      iterationCount: maximumIterations,
-      iterationLimitReached: 1 - proved,
-      approximation: 1 - proved
-    });
-  }
-);
+it.each([
+  3, 6
+])('publishes a whole incumbent and its integrality gap after %s steps', async maximumIterations => {
+  const {harness, props, output} = await createFixture(POSITIVE_GAP_PROBLEM);
+  const read = await harness.run(
+    new GPUCapacitatedPMedian({...props, unsplitSearch: {maximumIterations}})
+  );
+  const proved = Number(maximumIterations === 6);
+  const fractionalOptimum = enumerateTinyPMedian(POSITIVE_GAP_PROBLEM);
+  expect(read(output.objective)).toEqual([fractionalOptimum]);
+  expect(read(output.lowerBound)).toEqual([fractionalOptimum]);
+  expectOptimalWitness(read, output.unsplit, POSITIVE_GAP_PROBLEM);
+  expect(read(output.unsplit.optimalityGap)).toEqual([10 - fractionalOptimum]);
+  expect(readStatus(read, output.unsplit.search.status)).toEqual({
+    complete: proved,
+    converged: proved,
+    iterationCount: maximumIterations,
+    iterationLimitReached: 1 - proved,
+    approximation: 1 - proved
+  });
+});
 
 it.each([
   {maximumIterations: 3, assignments: [0, 1], objective: 10, complete: 0},
   {maximumIterations: 6, assignments: [1, 0], objective: 0, complete: 1}
-])(
-  'improves the first generated witness when the budget is $maximumIterations steps',
-  async ({maximumIterations, assignments, objective, complete}) => {
-    const problem = {
-      demand: [1, 1],
-      capacities: [1, 1],
-      costs: [5, 0, 0, 5],
-      selectCount: 2
-    };
-    const {harness, props, output} = await createFixture(problem);
-    const read = await harness.run(
-      new GPUCapacitatedPMedian({...props, unsplitSearch: {maximumIterations}})
-    );
-    const selectedFacilities = read(output.unsplit.search.selectedFacilities);
-    const actualAssignments = read(output.unsplit.search.assignments);
-    expect(enumerateTinyWholeAssignments(problem)).toBe(0);
-    expect(actualAssignments).toEqual(assignments);
-    expect(selectedFacilities).toEqual([1, 1]);
-    expect(scoreTinyWholeAssignment(problem, actualAssignments, selectedFacilities)).toBe(
-      objective
-    );
-    expect(read(output.unsplit.objective)).toEqual([objective]);
-    expect(readStatus(read, output.unsplit.search.status)).toEqual({
-      complete,
-      converged: complete,
-      iterationCount: maximumIterations,
-      iterationLimitReached: 1 - complete,
-      approximation: 1 - complete
-    });
-  }
-);
+])('improves the first generated witness when the budget is $maximumIterations steps', async ({
+  maximumIterations,
+  assignments,
+  objective,
+  complete
+}) => {
+  const problem = {
+    demand: [1, 1],
+    capacities: [1, 1],
+    costs: [5, 0, 0, 5],
+    selectCount: 2
+  };
+  const {harness, props, output} = await createFixture(problem);
+  const read = await harness.run(
+    new GPUCapacitatedPMedian({...props, unsplitSearch: {maximumIterations}})
+  );
+  const selectedFacilities = read(output.unsplit.search.selectedFacilities);
+  const actualAssignments = read(output.unsplit.search.assignments);
+  expect(enumerateTinyWholeAssignments(problem)).toBe(0);
+  expect(actualAssignments).toEqual(assignments);
+  expect(selectedFacilities).toEqual([1, 1]);
+  expect(scoreTinyWholeAssignment(problem, actualAssignments, selectedFacilities)).toBe(objective);
+  expect(read(output.unsplit.objective)).toEqual([objective]);
+  expect(readStatus(read, output.unsplit.search.status)).toEqual({
+    complete,
+    converged: complete,
+    iterationCount: maximumIterations,
+    iterationLimitReached: 1 - complete,
+    approximation: 1 - complete
+  });
+});
 
 it('finds a different facility set while preserving the fractional optimum and tie order', async () => {
   const {harness, props, output} = await createFixture(OTHER_FACILITY_SET);
@@ -227,10 +225,12 @@ it('improves the supplied assignment without changing the legacy fractional incu
   const seed = [1, 1];
   const baseline = await createFixture(JOINT_PROBLEM, seed);
   const legacyOutput = createPMedianOutput(baseline.harness.output, 2, 3, true);
-  const legacyRead = await baseline.harness.run(new GPUCapacitatedPMedian({
-    ...baseline.props,
-    output: legacyOutput
-  }));
+  const legacyRead = await baseline.harness.run(
+    new GPUCapacitatedPMedian({
+      ...baseline.props,
+      output: legacyOutput
+    })
+  );
   const {harness, props, output} = await createFixture(JOINT_PROBLEM, seed);
   const read = await harness.run(new GPUCapacitatedPMedian({...props, unsplitSearch: {}}));
   expect(readFractional(read, output)).toEqual(readFractional(legacyRead, legacyOutput));
@@ -266,35 +266,34 @@ it('keeps a verified tied incumbent and its padding with zero search steps', asy
   });
 });
 
-it.each([3, 12])(
-  'preserves a supplied witness across a competing tie with a budget of %s steps',
-  async maximumIterations => {
-    const problem = {
-      demand: [3, 1],
-      capacities: [2, 3, 3],
-      costs: [1, 3, 3, 1, 2, 2],
-      selectCount: 3
-    };
-    const {harness, props, output} = await createFixture(problem, [2, 0]);
-    const read = await harness.run(
-      new GPUCapacitatedPMedian({...props, unsplitSearch: {maximumIterations}})
-    );
-    // Step three visits [1,0]. At that point the DFS has yet to revisit the supplied [2,0].
-    const complete = Number(maximumIterations === 12);
-    expect(scoreTinyWholeAssignment(problem, [1, 0])).toBe(10);
-    expect(read(output.lowerBound)).toEqual([7]);
-    expectOptimalWitness(read, output.unsplit, problem);
-    expect(read(output.unsplit.search.assignments)).toEqual([2, 0]);
-    expect(read(output.unsplit.optimalityGap)).toEqual([3]);
-    expect(readStatus(read, output.unsplit.search.status)).toEqual({
-      complete,
-      converged: complete,
-      iterationCount: maximumIterations,
-      iterationLimitReached: 1 - complete,
-      approximation: 1 - complete
-    });
-  }
-);
+it.each([
+  3, 12
+])('preserves a supplied witness across a competing tie with a budget of %s steps', async maximumIterations => {
+  const problem = {
+    demand: [3, 1],
+    capacities: [2, 3, 3],
+    costs: [1, 3, 3, 1, 2, 2],
+    selectCount: 3
+  };
+  const {harness, props, output} = await createFixture(problem, [2, 0]);
+  const read = await harness.run(
+    new GPUCapacitatedPMedian({...props, unsplitSearch: {maximumIterations}})
+  );
+  // Step three visits [1,0]. At that point the DFS has yet to revisit the supplied [2,0].
+  const complete = Number(maximumIterations === 12);
+  expect(scoreTinyWholeAssignment(problem, [1, 0])).toBe(10);
+  expect(read(output.lowerBound)).toEqual([7]);
+  expectOptimalWitness(read, output.unsplit, problem);
+  expect(read(output.unsplit.search.assignments)).toEqual([2, 0]);
+  expect(read(output.unsplit.optimalityGap)).toEqual([3]);
+  expect(readStatus(read, output.unsplit.search.status)).toEqual({
+    complete,
+    converged: complete,
+    iterationCount: maximumIterations,
+    iterationLimitReached: 1 - complete,
+    approximation: 1 - complete
+  });
+});
 
 it('constructs an empty whole assignment with exactly the required facility count', async () => {
   const problem = {

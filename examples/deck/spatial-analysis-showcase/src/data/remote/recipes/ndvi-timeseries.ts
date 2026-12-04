@@ -7,13 +7,14 @@ import {
   fetchSentinelItem,
   getSentinelGrid,
   getSentinelOverview,
+  getSentinelReflectanceCalibration,
   getSentinelAsset,
   type ProjectedGrid,
   readSentinelTiles,
   readSentinelWindow,
   sampleSentinelClasses
 } from '../sentinel';
-import type {StacItem} from '../stac';
+import type {StacAsset} from '../stac';
 import type {RemoteRecipeModule} from './index';
 
 const DAY_MILLISECONDS = 86_400_000;
@@ -73,21 +74,30 @@ const rebuild: RemoteRecipeModule = async ({
       const acquisition = scenes[slice].scene;
       if (display) {
         for await (const tile of readSentinelTiles(manifest, acquisition, grid, readSignal)) {
-          writeTile(await buildTile(tile.item, tile.grid), tile.grid, tile.column, tile.row, slice);
+          writeTile(
+            await buildTile(tile.getAsset, tile.grid),
+            tile.grid,
+            tile.column,
+            tile.row,
+            slice
+          );
         }
       } else {
         const item = await fetchSentinelItem(acquisition, readSignal);
-        stack.set(await buildTile(item, grid), slice * count);
+        stack.set(await buildTile(band => getSentinelAsset(item, band), grid), slice * count);
       }
       onProgress?.(++complete * count, stack.byteLength);
     }
   }
 
-  async function buildTile(item: StacItem, tileGrid: ProjectedGrid): Promise<Uint8Array> {
+  async function buildTile(
+    getAsset: (band: string) => StacAsset,
+    tileGrid: ProjectedGrid
+  ): Promise<Uint8Array> {
     // Preserve GDAL's 80 m overview for the locked extract. Use coarser windows for display.
     const [redSource, infraredSource, classSource] = await Promise.all(
       ['red', 'nir', 'scl'].map(band => {
-        const asset = getSentinelAsset(item, band);
+        const asset = getAsset(band);
         const overview = display
           ? getSentinelOverview(asset, tileGrid)
           : band === 'scl'
@@ -98,21 +108,17 @@ const rebuild: RemoteRecipeModule = async ({
     );
     const red = averageSentinelWindow(redSource, tileGrid);
     const infrared = averageSentinelWindow(infraredSource, tileGrid);
+    const redCalibration = getSentinelReflectanceCalibration(redSource);
+    const infraredCalibration = getSentinelReflectanceCalibration(infraredSource);
     const classes = sampleSentinelClasses(classSource, tileGrid);
     const tile = new Uint8Array(tileGrid.width * tileGrid.height);
     for (let index = 0; index < tile.length; index++) {
-      // The pinned Earth Search COGs already harmonize BOA offsets.
-      const redReflectance = red[index] * 0.0001;
-      const infraredReflectance = infrared[index] * 0.0001;
+      if (!red[index] || !infrared[index] || EXCLUDED_CLASSES.has(classes[index])) continue;
+      const redReflectance = red[index] * redCalibration.scale + redCalibration.offset;
+      const infraredReflectance =
+        infrared[index] * infraredCalibration.scale + infraredCalibration.offset;
       const total = infraredReflectance + redReflectance;
-      if (
-        !red[index] ||
-        !infrared[index] ||
-        total <= 0.01 ||
-        EXCLUDED_CLASSES.has(classes[index])
-      ) {
-        continue;
-      }
+      if (!Number.isFinite(total) || total <= 0.01) continue;
       const indexValue = (infraredReflectance - redReflectance) / total;
       const encoded = (indexValue + 1) * 127.5;
       const lower = Math.floor(encoded);

@@ -48,7 +48,15 @@ export function getCrowdSimulationNodes<Parameters>(
   affine: CrowdGridAffine
 ): readonly GPUCommandNode<Parameters>[] {
   const {
-    grid, positions, velocities, goals, navigation, destinations, passability, parameters, output
+    grid,
+    positions,
+    velocities,
+    goals,
+    navigation,
+    destinations,
+    passability,
+    parameters,
+    output
   } = props;
   const {width, height} = grid;
   const cellCount = width * height;
@@ -168,12 +176,7 @@ export function getCrowdSimulationNodes<Parameters>(
       agentCount * agentStateStride
     );
     const alternate = hasSteps
-      ? createTransientView(
-          graph,
-          `${id}-agent-b`,
-          'float32',
-          agentCount * agentStateStride
-        )
+      ? createTransientView(graph, `${id}-agent-b`, 'float32', agentCount * agentStateStride)
       : undefined;
     nodes.push(
       createWGSLKernelNode(graph, {
@@ -210,9 +213,9 @@ ${CROWD_CONTROLS_WGSL}${CROWD_VECTOR_WGSL}${IS_FINITE_VALUE_WGSL}
   var goal = vec2f(0.0);
   var mode = INVALID_AGENT;
   ${destinations ? 'let destinationRow = destinationRows[destinationRowsOffset + index];' : ''}
-  if (atomicLoad(&diagnostics[diagnosticsOffset + PARAMETERS_VALID]) != 0u${destinations
-    ? ` && destinationRow < ${destinationCount}u`
-    : ''}) {
+  if (atomicLoad(&diagnostics[diagnosticsOffset + PARAMETERS_VALID]) != 0u${
+    destinations ? ` && destinationRow < ${destinationCount}u` : ''
+  }) {
     ${multipleDestinations ? 'destinationFieldOffset = destinationRow * DESTINATION_FIELD_CELL_COUNT;' : ''}
     let row = index * 2u;
     let worldPosition = vec2f(positions[positionsOffset + row], positions[positionsOffset + row + 1u]);
@@ -245,9 +248,11 @@ ${CROWD_CONTROLS_WGSL}${CROWD_VECTOR_WGSL}${IS_FINITE_VALUE_WGSL}
   agents[base + 4u] = goal.x;
   agents[base + 5u] = goal.y;
   agents[base + 6u] = mode;
-  ${multipleDestinations
-    ? 'agents[base + AGENT_DESTINATION_SLOT] = f32(select(0u, destinationRow, mode != INVALID_AGENT));'
-    : ''}
+  ${
+    multipleDestinations
+      ? 'agents[base + AGENT_DESTINATION_SLOT] = f32(select(0u, destinationRow, mode != INVALID_AGENT));'
+      : ''
+  }
   `
       })
     );
@@ -419,15 +424,21 @@ ${CROWD_CONTROLS_WGSL}${CROWD_VECTOR_WGSL}${CROWD_STEP_WGSL}
 `,
             body: /* wgsl */ `
   let row = index * AGENT_STATE_STRIDE;
-  ${multipleDestinations ? `
+  ${
+    multipleDestinations
+      ? `
   // Initialization wrote only valid destination rows (exactly representable in float32).
   let destinationRow = u32(agentsIn[agentsInOffset + row + AGENT_DESTINATION_SLOT]);
   destinationFieldOffset = destinationRow * DESTINATION_FIELD_CELL_COUNT;
-  ` : ''}
+  `
+      : ''
+  }
   advanceAgent(index, agentsInOffset + row, agentsOutOffset + row);
-  ${multipleDestinations
-    ? 'agentsOut[agentsOutOffset + row + AGENT_DESTINATION_SLOT] = f32(destinationRow);'
-    : ''}
+  ${
+    multipleDestinations
+      ? 'agentsOut[agentsOutOffset + row + AGENT_DESTINATION_SLOT] = f32(destinationRow);'
+      : ''
+  }
   `
           }),
           createWGSLKernelNode(graph, {
@@ -536,7 +547,9 @@ ${CROWD_CONTROLS_WGSL}${CROWD_VECTOR_WGSL}${CROWD_STEP_WGSL}
       declarations: `${CROWD_AFFINE_WGSL}${CROWD_DIAGNOSTICS_WGSL}${GET_NAN_WGSL}`,
       body: /* wgsl */ `
   var value = getNaN();
-  ${multipleDestinations ? `
+  ${
+    multipleDestinations
+      ? `
   var openForAnyDestination = false;
   for (var destinationRow = 0u; destinationRow < ${destinationCount}u; destinationRow += 1u) {
     if (field[fieldOffset + destinationRow * ${cellCount}u + index] >= 0.0) {
@@ -544,7 +557,9 @@ ${CROWD_CONTROLS_WGSL}${CROWD_VECTOR_WGSL}${CROWD_STEP_WGSL}
       break;
     }
   }
-  ` : ''}
+  `
+      : ''
+  }
   let valid = diagnostics[diagnosticsOffset + PARAMETERS_VALID] != 0u &&
     ${multipleDestinations ? 'openForAnyDestination' : 'field[fieldOffset + index] >= 0.0'};
   if (valid) {

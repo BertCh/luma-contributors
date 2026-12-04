@@ -76,7 +76,12 @@ function createGraphFixture(fixture: ReturnType<typeof createInterferenceFixture
           offsets: bind(name('offsets'), offsets),
           neighbors: bind(name('neighbors'), neighbors),
           weights: bind(name('weights'), weights),
-          status: {complete: bind(name('weightsComplete'), Uint32Array.of(configuration.inputIncomplete ? 0 : 1))}
+          status: {
+            complete: bind(
+              name('weightsComplete'),
+              Uint32Array.of(configuration.inputIncomplete ? 0 : 1)
+            )
+          }
         },
         output: {
           exposure: name('exposure'),
@@ -115,12 +120,19 @@ function expectFit(
   expectClose(rows[names.coefficients], expected.coefficients, 1e-5);
   // Compare spillover uncertainty in normalized predictor units, including near-zero errors.
   const normalizeErrors = (values: ArrayLike<number>) =>
-    Array.from(values, (value, component) => component === 2 ? value * exposureScale : value);
+    Array.from(values, (value, component) => (component === 2 ? value * exposureScale : value));
   expectClose(
     normalizeErrors(rows[names.standardErrors]),
     normalizeErrors(expected.standardErrors)
   );
-  for (const field of ['supportCounts', 'validity', 'clusterCount', 'complete', 'invalidCount', 'inputIncomplete'] as const) {
+  for (const field of [
+    'supportCounts',
+    'validity',
+    'clusterCount',
+    'complete',
+    'invalidCount',
+    'inputIncomplete'
+  ] as const) {
     const actual = rows[names[field]];
     expect(actual).toBeInstanceOf(Uint32Array);
     expect(Array.from(actual)).toEqual(expected[field]);
@@ -150,25 +162,37 @@ it('compares mapping and strength sensitivity with an independent dense DiD orac
   }
 
   const {configurations, ...panelProps} = props;
-  const [{spatialWeights, output: {supportCounts: _supportCounts, ...output}}] = configurations;
+  const [
+    {
+      spatialWeights,
+      output: {supportCounts: _supportCounts, ...output}
+    }
+  ] = configurations;
   const {status, ...views} = output;
   const standaloneOutputs = [...Object.values(views), ...Object.values(status)];
   const baselineInputs = Object.fromEntries(
     [
-      props.outcomes, props.parameters, props.treatment, props.clusterIds,
-      spatialWeights.offsets, spatialWeights.neighbors, spatialWeights.weights,
+      props.outcomes,
+      props.parameters,
+      props.treatment,
+      props.clusterIds,
+      spatialWeights.offsets,
+      spatialWeights.neighbors,
+      spatialWeights.weights,
       spatialWeights.status!.complete!
     ].map(name => [name, inputs[name]])
   );
   const standalone = await runOperationGraph(device, {
     inputs: baselineInputs,
     outputs: standaloneOutputs,
-    operations: [new GPUSpatialSyntheticControlOperation({
-      ...panelProps,
-      method: 'difference-in-differences',
-      spatialWeights,
-      output
-    })]
+    operations: [
+      new GPUSpatialSyntheticControlOperation({
+        ...panelProps,
+        method: 'difference-in-differences',
+        spatialWeights,
+        output
+      })
+    ]
   });
   for (const name of standaloneOutputs) {
     const actual = gpu[name];
@@ -216,7 +240,7 @@ it('runs 17 mappings through the CPU graph with an own __proto__ output', async 
   );
   const cpu = await runOperationGraph(device, {
     inputs,
-    outputs: outputs.map(name => name === originalName ? '__proto__' : name),
+    outputs: outputs.map(name => (name === originalName ? '__proto__' : name)),
     operations: [new CPUSpatialInterferenceSensitivityOperation(props)]
   });
   expect(Object.hasOwn(cpu, '__proto__')).toBe(true);
@@ -232,11 +256,15 @@ it('reports CPU graph shape errors with the operation ID and configuration index
   const {props, inputs, outputs} = createGraphFixture(fixture);
   const offsetsName = props.configurations[1].spatialWeights.offsets;
   inputs[offsetsName] = {format: 'uint32', values: new Uint32Array(6)};
-  await expect(runOperationGraph(device, {
-    inputs,
-    outputs,
-    operations: [new CPUSpatialInterferenceSensitivityOperation({...props, id: 'interference-shape'})]
-  })).rejects.toThrow(/^interference-shape configurations\[1\]\.offsets must have 7 rows/);
+  await expect(
+    runOperationGraph(device, {
+      inputs,
+      outputs,
+      operations: [
+        new CPUSpatialInterferenceSensitivityOperation({...props, id: 'interference-shape'})
+      ]
+    })
+  ).rejects.toThrow(/^interference-shape configurations\[1\]\.offsets must have 7 rows/);
 });
 
 it('rewrites only the bound support row on certificate and treatment changes', async () => {
@@ -252,9 +280,10 @@ it('rewrites only the bound support row on certificate and treatment changes', a
     format: Format,
     values: number | Float32Array | Uint32Array
   ) => {
-    const buffer = typeof values === 'number'
-      ? createOutputBuffer(device, values)
-      : createInputBuffer(device, values);
+    const buffer =
+      typeof values === 'number'
+        ? createOutputBuffer(device, values)
+        : createInputBuffer(device, values);
     buffers.push(buffer);
     return {buffer, view: importGraphBuffer(graph, `port-${buffers.length}`, buffer, format)};
   };
@@ -279,7 +308,9 @@ it('rewrites only the bound support row on certificate and treatment changes', a
         inputIncomplete: inputIncomplete.buffer,
         views: {
           supportCounts: graph.createDataView(support.view.buffer, {
-            format: 'uint32x4', byteOffset: 16, length: 1
+            format: 'uint32x4',
+            byteOffset: 16,
+            length: 1
           }),
           coefficients: coefficients.view,
           exposure: exposure.view,
@@ -296,25 +327,41 @@ it('rewrites only the bound support row on certificate and treatment changes', a
     };
     const first = makeOutput();
     const second = makeOutput();
-    graph.add(new GPUSpatialInterferenceSensitivity({
-      ...INTERFERENCE_PANEL_OPTIONS,
-      outcomes: bind('float32', panel.outcomes).view,
-      parameters: bind('float32', panel.parameters).view,
-      treatment: treatment.view,
-      clusterIds: bind('uint32', panel.clusterIds).view,
-      configurations: [
-        {spatialWeights: {...spatialWeights, status: {complete: certificate.view}}, output: first.views},
-        {spatialWeights, output: second.views}
-      ]
-    }));
+    graph.add(
+      new GPUSpatialInterferenceSensitivity({
+        ...INTERFERENCE_PANEL_OPTIONS,
+        outcomes: bind('float32', panel.outcomes).view,
+        parameters: bind('float32', panel.parameters).view,
+        treatment: treatment.view,
+        clusterIds: bind('uint32', panel.clusterIds).view,
+        configurations: [
+          {
+            spatialWeights: {...spatialWeights, status: {complete: certificate.view}},
+            output: first.views
+          },
+          {spatialWeights, output: second.views}
+        ]
+      })
+    );
     compiled = graph.compile();
     const surrounding = [99, 99, 99, 99];
     for (const complete of [1, 0, 1]) {
       certificate.buffer.write(Uint32Array.of(complete));
       submitGraph(device, compiled, undefined);
       const expectedCounts = complete ? [1, 2, 1, 2] : [0, 0, 0, 0];
-      expect(await readUint32(first.support)).toEqual([...surrounding, ...expectedCounts, ...surrounding]);
-      expect(await readUint32(second.support)).toEqual([...surrounding, 1, 2, 1, 2, ...surrounding]);
+      expect(await readUint32(first.support)).toEqual([
+        ...surrounding,
+        ...expectedCounts,
+        ...surrounding
+      ]);
+      expect(await readUint32(second.support)).toEqual([
+        ...surrounding,
+        1,
+        2,
+        1,
+        2,
+        ...surrounding
+      ]);
       expect(await readUint32(first.inputIncomplete)).toEqual([1 - complete]);
       expect(await readUint32(second.inputIncomplete)).toEqual([0]);
       expectClose(await readFloat32(first.coefficients), complete ? [2, 5, 4] : [NaN, NaN, NaN]);
@@ -330,7 +377,9 @@ it('rewrites only the bound support row on certificate and treatment changes', a
         expect(await readFloat32(output.exposure)).toEqual([0, 1, 2, 0, 1, 2]);
         expect(await readUint32(output.inputIncomplete)).toEqual([0]);
         expect(await readUint32(output.support)).toEqual([
-          ...surrounding, ...expectedCounts, ...surrounding
+          ...surrounding,
+          ...expectedCounts,
+          ...surrounding
         ]);
       }
     }

@@ -36,10 +36,7 @@ import {
 } from '../../../analysis-core/kernels/wgsl-kernel-nodes';
 import {validateSpectralPoissonPlanarCRS} from '../../../raster-analysis/spectral-poisson/spectral-poisson-parameters';
 import {validateTerrainBindings} from '../../terrain-processing/terrain-binding-preflight';
-import {
-  getPourPointSnapBody,
-  POUR_POINT_SNAP_DECLARATIONS_WGSL
-} from './pour-point-snap-kernels';
+import {getPourPointSnapBody, POUR_POINT_SNAP_DECLARATIONS_WGSL} from './pour-point-snap-kernels';
 import {getGPUTerrainPourPointSnapParameterValues} from './pour-point-snap-parameters';
 
 const OPERATION = 'GPUTerrainPourPointSnap';

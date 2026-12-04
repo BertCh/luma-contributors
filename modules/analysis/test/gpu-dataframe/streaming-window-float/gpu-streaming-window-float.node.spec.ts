@@ -291,7 +291,11 @@ it('recomputes every accepted window with exact cancellation and ties-to-even', 
     candidateOverflow: 0,
     sumOverflow: 1
   });
-  expect(results[6].groups[0]).toMatchObject({count: 2, sum: 0, sumOfSquares: getFloatBits(0.03125)});
+  expect(results[6].groups[0]).toMatchObject({
+    count: 2,
+    sum: 0,
+    sumOfSquares: getFloatBits(0.03125)
+  });
   expect(results[7].groups[0]).toMatchObject({count: 1, sum: 0x80000001, sumOfSquares: 0});
   expect(results[7].groups[lastGroup].sumOfSquares).toBe(0);
   expect(results[8].status).toMatchObject({complete: 0, validity: 0, invalidCount: 1});

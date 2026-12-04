@@ -132,7 +132,10 @@ test('submission-aware scalar masks and explorer rows match unconditional encode
     recordPredicates(selections, encoder);
     return encoder;
   };
-  const submit = (selections: Selections, encoder: CommandEncoder) => {
+  const submit = (
+    selections: Selections,
+    encoder: ReturnType<typeof device.createCommandEncoder>
+  ) => {
     device.submit(encoder.finish());
     acknowledge(selections, encoder);
   };
@@ -312,7 +315,11 @@ test('a delayed consumer keeps its mask while sorted pages and statistics reject
     population: 'selected',
     sort: {column: 'value', direction: 'ascending'}
   } as const;
-  const statisticsRequest = {column: 'value', population: 'selected', histogramBinCount: 2} as const;
+  const statisticsRequest = {
+    column: 'value',
+    population: 'selected',
+    histogramBinCount: 2
+  } as const;
   try {
     setRange(tracked, 10, 10);
     render();
@@ -375,7 +382,10 @@ test('a delayed consumer keeps its mask while sorted pages and statistics reject
     expect(await profiling).toBeNull();
     expect(submit).not.toHaveBeenCalled();
     expect(await inspector.readColumnStatistics(statisticsRequest)).toMatchObject({
-      populationRows: 1, count: 1, minimum: 20, maximum: 20
+      populationRows: 1,
+      count: 1,
+      minimum: 20,
+      maximum: 20
     });
     submit.mockClear();
     expect(await inspector.readPage(request)).toMatchObject({sourceRowIndices: Uint32Array.of(1)});

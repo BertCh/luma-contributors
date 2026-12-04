@@ -19,6 +19,7 @@ import {
 import {validateGraphChunkBindingRanges} from '../../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateCapacity,
+  validateCommandNodeBudget,
   validateRequirement
 } from '../../../analysis-core/kernels/gpu-contributor-utils';
 import {
@@ -27,6 +28,7 @@ import {
 } from '../../../analysis-core/kernels/wgsl-kernel-nodes';
 import {MAXIMUM_CLASS_COUNT} from '../../prediction-confidence/prediction-confidence-parameters';
 import type {GPUModelTensorOutputProps} from '../gpu-model-tensor-output';
+import type {GPUModelTensorLayout} from '../model-capability';
 import {
   getModelOutputKernel,
   MODEL_TENSOR_HALF_MODULE,
@@ -43,6 +45,13 @@ import {
 } from '../model-tensor-parameters';
 import {getMaskDecodeKernel} from './mask-decode-kernels';
 import {GPU_MODEL_MASK_UNKNOWN_LABEL, MASK_DECODER_ID} from './mask-decode-parameters';
+import {
+  createMaskMeanLogitNodes,
+  MASK_MEAN_COMMAND_NODE_ALLOWANCE,
+  MASK_MEAN_STORAGE_BINDING_COUNT,
+  validateMaskMeanInputs,
+  type GPUModelMaskDecoderNearestClassMean
+} from './mask-mean-logits';
 
 export type GPUModelMaskDecoderOutput = {
   /** Winning class per source pixel, or GPU_MODEL_MASK_UNKNOWN_LABEL when withheld. */
@@ -51,7 +60,7 @@ export type GPUModelMaskDecoderOutput = {
   validity: GraphDataView<'uint32'>;
   /** Rank-major class indices, retained below the threshold. Invalid ranks use the unknown label. */
   topClassIds: GraphDataView<'uint32'>;
-  /** Rank-major softmax probabilities normalized over all classes. Invalid values are NaN. */
+  /** Rank-major softmax probabilities normalized over all available classes. Invalid values are NaN. */
   topProbabilities: GraphDataView<'float32'>;
   /** Complete means parameters were valid and any supplied prediction certificate was 1. */
   status: Required<GPUCompletenessStatusPort>;
@@ -78,6 +87,15 @@ export type GPUModelMaskDecoderProps = Pick<
   output: GPUModelMaskDecoderOutput;
 };
 
+export type GPUModelMaskDecoderNearestClassMeanProps = Omit<
+  GPUModelMaskDecoderProps,
+  'predictions'
+> & {
+  predictions?: never;
+  /** Synthesizes logits for a model.output with kind 'logit' and dtype 'float32'. */
+  nearestClassMean: GPUModelMaskDecoderNearestClassMean;
+};
+
 /**
  * Maps a dense logit tensor to its georeferenced source raster and decodes each pixel.
  * Interpolation precedes softmax. Equal mapped logits rank by ascending schema class index.
@@ -86,16 +104,20 @@ export type GPUModelMaskDecoderProps = Pick<
  * For bilinear float32, keep logit magnitudes at or below 2^125 for guaranteed finite interpolation.
  * Larger finite logits may overflow the weighted sum and give missing results. Nearest accepts
  * the full finite float32 range.
+ * With nearestClassMean, embeddings and class means supply float32 squared distances on the
+ * prediction grid. The decoder interpolates the negative distances before applying softmax.
+ * See GPUModelMaskDecoderNearestClassMean for class availability and numeric limits.
  *
  * Compile-time: id, device, model, geometry, memoryBudgetBytes, method, topK, view presence
- * and view layouts. Per-frame: prediction words, masks, predictionStatus.complete and threshold.
+ * and view layouts, including nearestClassMean dimensions. Per-frame: prediction words or
+ * the nearest-class-mean inputs, masks, predictionStatus.complete and threshold.
  * Only complete is read from the optional prediction status. An invalid threshold or incomplete
  * prediction withholds all ranks and labels on that replay.
  * Per-pixel NoData and confidence rejection do not invalidate the completeness certificate.
  */
 export class GPUModelMaskDecoder implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly estimatedCommandNodeCount = 2;
+  readonly estimatedCommandNodeCount: number;
   readonly geometry: GPUModelTensorGeometry;
   readonly classNames: readonly string[];
   readonly classIdBand: GPURasterBufferBand<'uint32'>;
@@ -105,12 +127,19 @@ export class GPUModelMaskDecoder implements GPUCommandNodeProducer {
   private readonly validity: GraphDataView<'uint32'>;
   private readonly mappingKernel: ReturnType<typeof getModelOutputKernel>;
   private readonly decodeKernel: ReturnType<typeof getMaskDecodeKernel>;
+  private readonly predictionInput:
+    | {predictions: GraphDataView<'float32'> | GraphDataView<'uint32'>}
+    | {nearestClassMean: GPUModelMaskDecoderNearestClassMean; layout: GPUModelTensorLayout};
   private readonly mappingInputs: readonly ReturnType<typeof getWGSLKernelBinding>[];
   private readonly decodeBindings: readonly ReturnType<typeof getWGSLKernelBinding>[];
   private readonly callerViews: Readonly<Record<string, GraphDataView | undefined>>;
   private readonly isHalf: boolean;
 
-  constructor(inputProps: GPUModelMaskDecoderProps) {
+  constructor(
+    inputProps:
+      | (GPUModelMaskDecoderProps & {nearestClassMean?: never})
+      | GPUModelMaskDecoderNearestClassMeanProps
+  ) {
     const props = captureConstructionFields(inputProps, [
       'id',
       'device',
@@ -118,6 +147,7 @@ export class GPUModelMaskDecoder implements GPUCommandNodeProducer {
       'memoryBudgetBytes',
       'geometry',
       'predictions',
+      'nearestClassMean',
       'inputValidity',
       'predictionValidity',
       'sourceValidity',
@@ -187,6 +217,41 @@ export class GPUModelMaskDecoder implements GPUCommandNodeProducer {
       topK
     );
     const {predictions, inputValidity, predictionValidity, sourceValidity, parameters} = props;
+    const predictionCellCount = predictionSize[0] * predictionSize[1];
+    let nearestClassMean: GPUModelMaskDecoderNearestClassMean | undefined;
+    if (props.nearestClassMean !== undefined) {
+      validateRequirement(
+        id,
+        predictions === undefined,
+        'predictions must be omitted with nearestClassMean'
+      );
+      validateRequirement(
+        id,
+        schema.dtype === 'float32',
+        'model.output.dtype must be float32 with nearestClassMean'
+      );
+      nearestClassMean = validateMaskMeanInputs(
+        id,
+        props.nearestClassMean,
+        predictionCellCount,
+        classCount
+      );
+      this.predictionInput = {nearestClassMean, layout: schema.layout};
+    } else {
+      validateRequirement(
+        id,
+        predictions !== undefined,
+        'predictions must supply the logit view when nearestClassMean is omitted'
+      );
+      validateModelTensorView(
+        id,
+        'predictions',
+        predictions,
+        schema.dtype === 'float32' ? 'float32' : 'uint32',
+        predictionWordCount
+      );
+      this.predictionInput = {predictions};
+    }
     let predictionComplete: GraphDataView<'uint32'> | undefined;
     if (props.predictionStatus !== undefined) {
       validateRequirement(
@@ -197,13 +262,6 @@ export class GPUModelMaskDecoder implements GPUCommandNodeProducer {
       predictionComplete = captureConstructionFields(props.predictionStatus, ['complete']).complete;
       validateModelTensorView(id, 'predictionStatus.complete', predictionComplete, 'uint32', 1);
     }
-    validateModelTensorView(
-      id,
-      'predictions',
-      predictions,
-      schema.dtype === 'float32' ? 'float32' : 'uint32',
-      predictionWordCount
-    );
     validateModelTensorView(
       id,
       'inputValidity',
@@ -217,7 +275,7 @@ export class GPUModelMaskDecoder implements GPUCommandNodeProducer {
         'predictionValidity',
         predictionValidity,
         'uint32',
-        predictionSize[0] * predictionSize[1]
+        predictionCellCount
       );
     }
     if (sourceValidity !== undefined) {
@@ -241,6 +299,9 @@ export class GPUModelMaskDecoder implements GPUCommandNodeProducer {
     const graph = output.classIds.buffer.graph as GPUCommandGraph;
     const inputs = {
       predictions,
+      'nearestClassMean.embeddings': nearestClassMean?.embeddings,
+      'nearestClassMean.classMeans': nearestClassMean?.classMeans,
+      'nearestClassMean.classMeanValidity': nearestClassMean?.classMeanValidity,
       inputValidity,
       predictionValidity,
       sourceValidity,
@@ -266,7 +327,6 @@ export class GPUModelMaskDecoder implements GPUCommandNodeProducer {
       ? [getWGSLKernelBinding('predictionComplete', predictionComplete)]
       : [];
     this.mappingInputs = [
-      getWGSLKernelBinding('predictions', predictions),
       getWGSLKernelBinding('inputValidity', inputValidity),
       ...(predictionValidity
         ? [getWGSLKernelBinding('predictionValidity', predictionValidity)]
@@ -286,9 +346,15 @@ export class GPUModelMaskDecoder implements GPUCommandNodeProducer {
     validateModelTensorDispatch(
       id,
       device,
-      cellCount,
-      Math.max(this.mappingInputs.length + 2, this.decodeBindings.length + 1)
+      nearestClassMean ? Math.max(cellCount, predictionCellCount, classCount) : cellCount,
+      Math.max(
+        this.mappingInputs.length + 3,
+        this.decodeBindings.length + 1,
+        nearestClassMean ? MASK_MEAN_STORAGE_BINDING_COUNT : 0
+      )
     );
+    this.estimatedCommandNodeCount = 2 + (nearestClassMean ? MASK_MEAN_COMMAND_NODE_ALLOWANCE : 0);
+    if (nearestClassMean) validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     this.mappingKernel = getModelOutputKernel({
       geometry,
       outputStride: schema.outputStride,
@@ -309,7 +375,8 @@ export class GPUModelMaskDecoder implements GPUCommandNodeProducer {
       classCount,
       topK,
       Boolean(parameters),
-      Boolean(predictionComplete)
+      Boolean(predictionComplete),
+      Boolean(nearestClassMean)
     );
     this.id = id;
     this.graph = graph;
@@ -335,8 +402,25 @@ export class GPUModelMaskDecoder implements GPUCommandNodeProducer {
     validateModelTensorScratch(id, graph.device, {
       'mapped logits': logitCount * Float32Array.BYTES_PER_ELEMENT
     });
-    const logits = createTransientView(graph, `${id}-internal-mapped-logits`, 'float32', logitCount);
+    const {predictionInput} = this;
+    const {predictions, nodes} =
+      'predictions' in predictionInput
+        ? {predictions: predictionInput.predictions, nodes: []}
+        : createMaskMeanLogitNodes(
+            graph,
+            id,
+            this.geometry,
+            this.classNames.length,
+            predictionInput
+          );
+    const logits = createTransientView(
+      graph,
+      `${id}-internal-mapped-logits`,
+      'float32',
+      logitCount
+    );
     return [
+      ...nodes,
       createWGSLKernelNode(graph, {
         id: `${id}-map-logits`,
         operation: MASK_DECODER_ID,
@@ -345,6 +429,7 @@ export class GPUModelMaskDecoder implements GPUCommandNodeProducer {
         workgroupSize: MODEL_TENSOR_WORKGROUP_SIZE,
         modules: this.isHalf ? [MODEL_TENSOR_HALF_MODULE] : undefined,
         bindings: [
+          getWGSLKernelBinding('predictions', predictions),
           ...this.mappingInputs,
           getWGSLKernelBinding('rasterValues', logits, 'read_write'),
           // The decode dispatch rewrites each flag after applying the confidence threshold.

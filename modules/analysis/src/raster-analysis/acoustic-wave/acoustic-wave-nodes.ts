@@ -80,7 +80,8 @@ export function createAcousticWaveNodes<Parameters>(
   sourceCells: readonly number[],
   receiverCells: readonly number[]
 ): GPUCommandNode<Parameters>[] {
-  const {grid, volume, soundSpeed, rigidWall, state, sources, stepCount, parameters, output} = props;
+  const {grid, volume, soundSpeed, rigidWall, state, sources, stepCount, parameters, output} =
+    props;
   const {width, height} = grid;
   const {pressure, peakPressure, validity, receivers, status} = output;
   const {particleVelocity, elapsedStepCount} = state;

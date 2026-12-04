@@ -52,8 +52,13 @@ import {
 
 const FOOTPRINT_FIELDS = ['dwellTime', 'visitDensity', 'sensitivity', 'firstArrivalTime'] as const;
 const STATUS_FIELDS = [
-  'particleCount', 'escapedCount', 'invalidCount', 'stepCount',
-  'unresolvedCount', 'complete', 'approximation'
+  'particleCount',
+  'escapedCount',
+  'invalidCount',
+  'stepCount',
+  'unresolvedCount',
+  'complete',
+  'approximation'
 ] as const;
 const ROUTES = ['direct', 'composed'] as const;
 type Route = (typeof ROUTES)[number];
@@ -74,7 +79,9 @@ type Comparison = {
 
 async function withComposition(
   scene: FootprintScene,
-  check: (run: (maximumError: number, releaseRows?: Uint32Array) => Promise<Comparison>) => Promise<void>
+  check: (
+    run: (maximumError: number, releaseRows?: Uint32Array) => Promise<Comparison>
+  ) => Promise<void>
 ): Promise<void> {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
@@ -124,8 +131,12 @@ async function withComposition(
       readField('visitDensity'),
       readField('sensitivity'),
       readField('firstArrivalTime'),
-      Promise.all(STATUS_FIELDS.map(async name =>
-        [name, (await readUint32(outputBuffers.get(`${route}-${name}`)!))[0]] as const))
+      Promise.all(
+        STATUS_FIELDS.map(
+          async name =>
+            [name, (await readUint32(outputBuffers.get(`${route}-${name}`)!))[0]] as const
+        )
+      )
     ]);
     return {
       dwellTime,
@@ -138,16 +149,18 @@ async function withComposition(
   try {
     const {width, height, release} = scene;
     const cellCount = width * height;
-    const particleCount = release.kind === 'cells' ? release.receptorCells.length : release.particleCount;
+    const particleCount =
+      release.kind === 'cells' ? release.receptorCells.length : release.particleCount;
     const releaseBuffer = createInputBuffer(
       device,
       release.kind === 'cells' ? release.receptorCells : release.mask
     );
     buffers.push(releaseBuffer);
     const releaseView = importGraphBuffer(graph, 'receptors', releaseBuffer, 'uint32');
-    const gpuRelease: GPUParticleFootprintRelease = release.kind === 'cells'
-      ? {kind: 'cells', receptorCells: releaseView}
-      : {kind: 'mask', mask: releaseView, particleCount};
+    const gpuRelease: GPUParticleFootprintRelease =
+      release.kind === 'cells'
+        ? {kind: 'cells', receptorCells: releaseView}
+        : {kind: 'mask', mask: releaseView, particleCount};
     const velocitySlices = scene.velocitySlices.map((slice, index) => ({
       horizontal: addBand(`horizontal-${index}`, slice.horizontal),
       vertical: addBand(`vertical-${index}`, slice.vertical)
@@ -178,27 +191,38 @@ async function withComposition(
           status: {uncertainCount: makeOutput('uncertainCount', 'uint32', 1)}
         };
       }
-      graph.add(new GPUParticleFootprint({
-        id: route,
-        grid: {width, height, affine: scene.affine ?? IDENTITY_AFFINE, pixelInterpretation: 'area'},
-        temporalContext: {
-          unit: 'second', epoch: 0n, encoding: 'float32-relative',
-          axis: {kind: 'regular', step: scene.sliceSpacing ?? 1}
-        },
-        release: gpuRelease,
-        velocitySlices,
-        parameters: parameterView,
-        maximumSteps: scene.maximumSteps,
-        output
-      }));
+      graph.add(
+        new GPUParticleFootprint({
+          id: route,
+          grid: {
+            width,
+            height,
+            affine: scene.affine ?? IDENTITY_AFFINE,
+            pixelInterpretation: 'area'
+          },
+          temporalContext: {
+            unit: 'second',
+            epoch: 0n,
+            encoding: 'float32-relative',
+            axis: {kind: 'regular', step: scene.sliceSpacing ?? 1}
+          },
+          release: gpuRelease,
+          velocitySlices,
+          parameters: parameterView,
+          maximumSteps: scene.maximumSteps,
+          output
+        })
+      );
     }
     const compiledFootprints = graph.compile();
     compiled = compiledFootprints;
     await check(async (maximumError, releaseRows) => {
-      parameters.write(getGPUParticleFootprintCompositionParameterValues({
-        ...footprintSettings(scene),
-        maximumError
-      }));
+      parameters.write(
+        getGPUParticleFootprintCompositionParameterValues({
+          ...footprintSettings(scene),
+          maximumError
+        })
+      );
       if (releaseRows) releaseBuffer.write(releaseRows);
       submitGraph(device, compiledFootprints, undefined);
       const [direct, composed, positions, jacobian, errorEstimate, validity, uncertainCount] =
@@ -211,9 +235,17 @@ async function withComposition(
           readUint32(outputBuffers.get('validity')!),
           readUint32(outputBuffers.get('uncertainCount')!)
         ]);
-      return {direct, composed, diagnostics: {
-        positions, jacobian, errorEstimate, validity, uncertainCount: uncertainCount[0]
-      }};
+      return {
+        direct,
+        composed,
+        diagnostics: {
+          positions,
+          jacobian,
+          errorEstimate,
+          validity,
+          uncertainCount: uncertainCount[0]
+        }
+      };
     });
   } finally {
     compiled?.destroy();
@@ -228,7 +260,9 @@ function expectValues(actual: ArrayLike<number>, expected: ArrayLike<number>, to
     if (Number.isNaN(expected[index])) {
       expect(Number.isNaN(actual[index]), `row ${index}`).toBe(true);
     } else {
-      expect(Math.abs(actual[index] - expected[index]), `row ${index}`).toBeLessThanOrEqual(tolerance);
+      expect(Math.abs(actual[index] - expected[index]), `row ${index}`).toBeLessThanOrEqual(
+        tolerance
+      );
     }
   }
 }
@@ -247,25 +281,27 @@ function expectRaster(
   expect(actual.status).toEqual(expected.status);
 }
 
-it.each(['translation', 'shear', 'rotation', 'ordered-shears'] as const)(
-  'composes supported interior %s chords and their discrete Jacobian',
-  async flow => {
-    const scene = affineCompositionScene(flow);
-    const analytic = affineCompositionReference(flow);
-    await withComposition(scene, async run => {
-      const maximumError = flow === 'translation' ? 0 : 0.001;
-      const {direct, composed, diagnostics} = await run(maximumError);
-      expect(diagnostics.validity).toEqual([1]);
-      expect(diagnostics.uncertainCount).toBe(0);
-      expect(diagnostics.errorEstimate[0]).toBeGreaterThanOrEqual(0);
-      expect(diagnostics.errorEstimate[0]).toBeLessThanOrEqual(maximumError);
-      expectValues(diagnostics.positions, analytic.position, 2e-5);
-      expectValues(diagnostics.jacobian, analytic.jacobian, 2e-5);
-      expectRaster(direct, computeFootprintReference(scene), scene.timeStep);
-      expectRaster(composed, direct, scene.timeStep);
-    });
-  }
-);
+it.each([
+  'translation',
+  'shear',
+  'rotation',
+  'ordered-shears'
+] as const)('composes supported interior %s chords and their discrete Jacobian', async flow => {
+  const scene = affineCompositionScene(flow);
+  const analytic = affineCompositionReference(flow);
+  await withComposition(scene, async run => {
+    const maximumError = flow === 'translation' ? 0 : 0.001;
+    const {direct, composed, diagnostics} = await run(maximumError);
+    expect(diagnostics.validity).toEqual([1]);
+    expect(diagnostics.uncertainCount).toBe(0);
+    expect(diagnostics.errorEstimate[0]).toBeGreaterThanOrEqual(0);
+    expect(diagnostics.errorEstimate[0]).toBeLessThanOrEqual(maximumError);
+    expectValues(diagnostics.positions, analytic.position, 2e-5);
+    expectValues(diagnostics.jacobian, analytic.jacobian, 2e-5);
+    expectRaster(direct, computeFootprintReference(scene), scene.timeStep);
+    expectRaster(composed, direct, scene.timeStep);
+  });
+});
 
 it('includes the off-center bilinear mixed term in both Jacobian columns', async () => {
   await withComposition(mixedTermCompositionScene(), async run => {
@@ -333,7 +369,9 @@ it('mixes an accepted query with a direct replay that clips an outer-boundary ch
     expect(diagnostics).toEqual({
       positions: [NaN, NaN, 1.5, 0.5],
       jacobian: [NaN, NaN, NaN, NaN, 1, 0, 0, 1],
-      errorEstimate: [0, 0], validity: [0, 1], uncertainCount: 1
+      errorEstimate: [0, 0],
+      validity: [0, 1],
+      uncertainCount: 1
     });
   });
 });
@@ -349,26 +387,31 @@ it('defers a no-data crossing to the direct route and propagates its incomplete 
 });
 
 it('excludes a traversal-limited direct fallback from uncertainCount', async () => {
-  await withComposition({
-    ...boundaryCompositionScene(),
-    width: 400,
-    maximumSteps: 1,
-    release: {kind: 'cells', receptorCells: Uint32Array.of(350)},
-    velocitySlices: [uniformSlice(400, 1, 300)]
-  }, async run => {
-    const {direct, composed, diagnostics} = await run(1);
-    expect(direct.status).toMatchObject({complete: 0, unresolvedCount: 1, invalidCount: 0});
-    expect(composed).toEqual(direct);
-    expect(diagnostics.validity).toEqual([0]);
-    expect(diagnostics.uncertainCount).toBe(0);
-  });
+  await withComposition(
+    {
+      ...boundaryCompositionScene(),
+      width: 400,
+      maximumSteps: 1,
+      release: {kind: 'cells', receptorCells: Uint32Array.of(350)},
+      velocitySlices: [uniformSlice(400, 1, 300)]
+    },
+    async run => {
+      const {direct, composed, diagnostics} = await run(1);
+      expect(direct.status).toMatchObject({complete: 0, unresolvedCount: 1, invalidCount: 0});
+      expect(composed).toEqual(direct);
+      expect(diagnostics.validity).toEqual([0]);
+      expect(diagnostics.uncertainCount).toBe(0);
+    }
+  );
 });
 
 it.each([
   {steps: 1, movement: 0, maximumError: 0},
   {steps: 2, movement: 2 ** -26, maximumError: 0.125}
 ])('closes a query whose terminal encoding fails at $steps steps', async ({
-  steps, movement, maximumError
+  steps,
+  movement,
+  maximumError
 }) => {
   await withComposition(roundedFaceLandingScene(steps, movement), async run => {
     const {direct, composed, diagnostics} = await run(maximumError);
@@ -392,22 +435,28 @@ it('publishes identity at zero steps in cyclic release order and resets for an e
   const mask = new Uint32Array(scene.width * scene.height);
   mask[3] = 2;
   mask[34] = 4;
-  await withComposition({
-    ...scene,
-    maximumSteps: 0,
-    release: {kind: 'mask', mask, particleCount: 3}
-  }, async run => {
-    const {direct, composed, diagnostics} = await run(0);
-    expect(composed).toEqual(direct);
-    expect(diagnostics.positions).toEqual([3.5, 0.5, 4.5, 3.5, 3.5, 0.5]);
-    expect(diagnostics.jacobian).toEqual([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1]);
-    expect(diagnostics.errorEstimate).toEqual([0, 0, 0]);
-    expect(diagnostics.validity).toEqual([1, 1, 1]);
-    const empty = await run(0, new Uint32Array(mask.length));
-    expect(empty.composed.status).toMatchObject({complete: 0, particleCount: 0});
-    expect(empty.diagnostics).toEqual({
-      positions: Array(6).fill(NaN), jacobian: Array(12).fill(NaN),
-      errorEstimate: [NaN, NaN, NaN], validity: [0, 0, 0], uncertainCount: 0
-    });
-  });
+  await withComposition(
+    {
+      ...scene,
+      maximumSteps: 0,
+      release: {kind: 'mask', mask, particleCount: 3}
+    },
+    async run => {
+      const {direct, composed, diagnostics} = await run(0);
+      expect(composed).toEqual(direct);
+      expect(diagnostics.positions).toEqual([3.5, 0.5, 4.5, 3.5, 3.5, 0.5]);
+      expect(diagnostics.jacobian).toEqual([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1]);
+      expect(diagnostics.errorEstimate).toEqual([0, 0, 0]);
+      expect(diagnostics.validity).toEqual([1, 1, 1]);
+      const empty = await run(0, new Uint32Array(mask.length));
+      expect(empty.composed.status).toMatchObject({complete: 0, particleCount: 0});
+      expect(empty.diagnostics).toEqual({
+        positions: Array(6).fill(NaN),
+        jacobian: Array(12).fill(NaN),
+        errorEstimate: [NaN, NaN, NaN],
+        validity: [0, 0, 0],
+        uncertainCount: 0
+      });
+    }
+  );
 });

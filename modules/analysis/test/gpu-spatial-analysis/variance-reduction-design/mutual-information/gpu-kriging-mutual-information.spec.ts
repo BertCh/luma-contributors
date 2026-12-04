@@ -24,7 +24,10 @@ import {
   readUint32,
   submitGraph
 } from '../../../utils/gpu-contributor-test-utils';
-import {runOperationGraph, type OperationGraphInput} from '../../../utils/mixed-execution-test-utils';
+import {
+  runOperationGraph,
+  type OperationGraphInput
+} from '../../../utils/mixed-execution-test-utils';
 import {requireTestDevice} from '../../../utils/require-test-device';
 import {
   CORRELATED_TARGETS_DESIGN,
@@ -67,7 +70,9 @@ function createGraphFixture(
   ) {
     const buffer = createOutputBuffer(device, values.length + byteOffset / 4);
     buffers.push(buffer);
-    if (values.length) { buffer.write(values, byteOffset); }
+    if (values.length) {
+      buffer.write(values, byteOffset);
+    }
     const components = format === 'float32x2' ? 2 : 1;
     const length = values.length / components;
     const packed = importGraphBuffer(graph, name, buffer, format, length);
@@ -77,12 +82,22 @@ function createGraphFixture(
     return {buffer, view};
   }
 
-  const observations = bind('observations', 'float32x2', Float32Array.from(design.observations.flat()));
+  const observations = bind(
+    'observations',
+    'float32x2',
+    Float32Array.from(design.observations.flat())
+  );
   const candidates = bind(
-    'candidates', 'float32x2', Float32Array.from(design.candidates.flat()), positionByteOffset
+    'candidates',
+    'float32x2',
+    Float32Array.from(design.candidates.flat()),
+    positionByteOffset
   );
   const targets = bind(
-    'targets', 'float32x2', Float32Array.from(design.targets.flat()), positionByteOffset
+    'targets',
+    'float32x2',
+    Float32Array.from(design.targets.flat()),
+    positionByteOffset
   );
   const initial = bind(
     'initial',
@@ -111,24 +126,26 @@ function createGraphFixture(
   });
 
   try {
-    graph.add(new GPUKrigingMutualInformation({
-      observationPositions: observations.view,
-      candidatePositions: candidates.view,
-      targetPositions: targets.view,
-      parameters: parameters.importToGraph(graph),
-      maximumIterations: design.maximumIterations,
-      output: {
-        mutualInformation: initial.view,
-        selectedCandidateRows: selected.view,
-        selectedMutualInformation: gains.view,
-        validity: validity.view,
-        status: {
-          iterationCount: iterations.view,
-          converged: converged.view,
-          iterationLimitReached: limit.view
+    graph.add(
+      new GPUKrigingMutualInformation({
+        observationPositions: observations.view,
+        candidatePositions: candidates.view,
+        targetPositions: targets.view,
+        parameters: parameters.importToGraph(graph),
+        maximumIterations: design.maximumIterations,
+        output: {
+          mutualInformation: initial.view,
+          selectedCandidateRows: selected.view,
+          selectedMutualInformation: gains.view,
+          validity: validity.view,
+          status: {
+            iterationCount: iterations.view,
+            converged: converged.view,
+            iterationLimitReached: limit.view
+          }
         }
-      }
-    }));
+      })
+    );
     const compiled = graph.compile();
     return {
       observations: observations.buffer,
@@ -148,12 +165,16 @@ function createGraphFixture(
       destroy() {
         compiled.destroy();
         parameters.destroy();
-        for (const buffer of buffers) { buffer.destroy(); }
+        for (const buffer of buffers) {
+          buffer.destroy();
+        }
       }
     };
   } catch (error) {
     parameters.destroy();
-    for (const buffer of buffers) { buffer.destroy(); }
+    for (const buffer of buffers) {
+      buffer.destroy();
+    }
     throw error;
   }
 }
@@ -162,7 +183,9 @@ function expectFiniteGains(actual: ArrayLike<number>, expected: number[]): void 
   for (const [index, expectedGain] of expected.entries()) {
     expect(Number.isFinite(actual[index])).toBe(true);
     expect(Math.abs(actual[index] - expectedGain)).toBeLessThanOrEqual(GAIN_TOLERANCE_NATS);
-    if (expectedGain === 0) { expect(actual[index]).toBe(0); }
+    if (expectedGain === 0) {
+      expect(actual[index]).toBe(0);
+    }
   }
 }
 
@@ -185,7 +208,10 @@ function expectDeterminantResult(
   expect(result.initial[design.candidates.length]).toBe(UNWRITTEN_GAIN);
   expect(result.gains[design.maximumIterations]).toBe(UNWRITTEN_GAIN);
   expect([result.validity, result.iterations, result.converged, result.limit]).toEqual([
-    1, expected.selectedRows.length, Number(expected.converged), Number(!expected.converged)
+    1,
+    expected.selectedRows.length,
+    Number(expected.converged),
+    Number(!expected.converged)
   ]);
 }
 
@@ -218,7 +244,9 @@ it('handles exact target revelation, duplicate known sites, and noiseless ties',
     expect(result.initial).toEqual([Infinity, Infinity, 0, 0, UNWRITTEN_GAIN]);
     expect(result.selected).toEqual([0, MISSING_ROW, MISSING_ROW, MISSING_ROW, UNWRITTEN_ROW]);
     expect(result.gains).toEqual([Infinity, NaN, NaN, NaN, UNWRITTEN_GAIN]);
-    expect([result.validity, result.iterations, result.converged, result.limit]).toEqual([1, 1, 1, 0]);
+    expect([result.validity, result.iterations, result.converged, result.limit]).toEqual([
+      1, 1, 1, 0
+    ]);
   } finally {
     fixture.destroy();
   }
@@ -243,7 +271,9 @@ it('retains a small positive information gain when noise dominates the latent va
       expect(Math.abs(gain / expected - 1)).toBeLessThan(2e-6);
     }
     expect(result.selected).toEqual([0, UNWRITTEN_ROW]);
-    expect([result.validity, result.iterations, result.converged, result.limit]).toEqual([1, 1, 1, 0]);
+    expect([result.validity, result.iterations, result.converged, result.limit]).toEqual([
+      1, 1, 1, 0
+    ]);
   } finally {
     fixture.destroy();
   }
@@ -260,7 +290,9 @@ it.each([
       targets: [[0, 0], ...SMALL_PIVOT_DESIGN.candidates]
     } satisfies MutualInformationDesign
   }
-])('rejects an unresolved distinct $name pivot without treating it as an exact repeat', async ({design}) => {
+])('rejects an unresolved distinct $name pivot without treating it as an exact repeat', async ({
+  design
+}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = createGraphFixture(device, design);
@@ -269,7 +301,9 @@ it.each([
     expect(result.initial).toEqual([NaN, UNWRITTEN_GAIN]);
     expect(result.selected).toEqual([MISSING_ROW, UNWRITTEN_ROW]);
     expect(result.gains).toEqual([NaN, UNWRITTEN_GAIN]);
-    expect([result.validity, result.iterations, result.converged, result.limit]).toEqual([0, 0, 0, 0]);
+    expect([result.validity, result.iterations, result.converged, result.limit]).toEqual([
+      0, 0, 0, 0
+    ]);
   } finally {
     fixture.destroy();
   }
@@ -287,10 +321,19 @@ it('rewrites statuses and re-arms GPU rounds on replay after invalid data and pa
     const badPositions = await fixture.submit();
     expect(badPositions.initial).toEqual([NaN, NaN, NaN, NaN, NaN, UNWRITTEN_GAIN]);
     expect(badPositions.selected).toEqual([
-      MISSING_ROW, MISSING_ROW, MISSING_ROW, MISSING_ROW, MISSING_ROW, UNWRITTEN_ROW
+      MISSING_ROW,
+      MISSING_ROW,
+      MISSING_ROW,
+      MISSING_ROW,
+      MISSING_ROW,
+      UNWRITTEN_ROW
     ]);
-    expect([badPositions.validity, badPositions.iterations, badPositions.converged, badPositions.limit])
-      .toEqual([0, 0, 0, 0]);
+    expect([
+      badPositions.validity,
+      badPositions.iterations,
+      badPositions.converged,
+      badPositions.limit
+    ]).toEqual([0, 0, 0, 0]);
     fixture.observations.write(Float32Array.from(original.observations.flat()));
     fixture.parameters.write(Float32Array.of(1, 1, 1, 0, 0, 0, 0, 1));
     const badParameters = await fixture.submit();
@@ -357,13 +400,17 @@ it.each([
   };
   const outputs = ['initial', 'selected', 'gains', 'validity', 'iterations', 'converged', 'limit'];
   const cpu = await runOperationGraph(device, {
-    inputs, outputs, operations: [new CPUKrigingMutualInformationOperation(props)]
+    inputs,
+    outputs,
+    operations: [new CPUKrigingMutualInformationOperation(props)]
   });
   const gpu = await runOperationGraph(device, {
-    inputs, outputs, operations: [new GPUKrigingMutualInformationOperation(props)]
+    inputs,
+    outputs,
+    operations: [new GPUKrigingMutualInformationOperation(props)]
   });
-  expect(cpu.validity[0]).toBe(expectedValidity);
-  expect(gpu.validity[0]).toBe(expectedValidity);
+  expect(cpu['validity'][0]).toBe(expectedValidity);
+  expect(gpu['validity'][0]).toBe(expectedValidity);
   for (const name of outputs) {
     const expected = cpu[name];
     const actual = gpu[name];
@@ -395,13 +442,18 @@ it('converges before the first pick with 32 independent candidates and a full bu
     expect(result.initial).toEqual([...new Array(32).fill(0), UNWRITTEN_GAIN]);
     expect(result.selected).toEqual([...new Array(32).fill(MISSING_ROW), UNWRITTEN_ROW]);
     expect(result.gains).toEqual([...new Array(32).fill(NaN), UNWRITTEN_GAIN]);
-    expect([result.validity, result.iterations, result.converged, result.limit]).toEqual([1, 0, 1, 0]);
+    expect([result.validity, result.iterations, result.converged, result.limit]).toEqual([
+      1, 0, 1, 0
+    ]);
   } finally {
     fixture.destroy();
   }
 });
 
-it.each([false, true])('publishes exact zero for an observed target (reverse: %s)', async reverse => {
+it.each([
+  false,
+  true
+])('publishes exact zero for an observed target (reverse: %s)', async reverse => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = createGraphFixture(device, makeKnownTargetDesign(1 / 128, reverse));
@@ -410,7 +462,9 @@ it.each([false, true])('publishes exact zero for an observed target (reverse: %s
     expect(result.initial).toEqual([0, UNWRITTEN_GAIN]);
     expect(result.selected).toEqual([MISSING_ROW, UNWRITTEN_ROW]);
     expect(result.gains).toEqual([NaN, UNWRITTEN_GAIN]);
-    expect([result.validity, result.iterations, result.converged, result.limit]).toEqual([1, 0, 1, 0]);
+    expect([result.validity, result.iterations, result.converged, result.limit]).toEqual([
+      1, 0, 1, 0
+    ]);
   } finally {
     fixture.destroy();
   }
@@ -428,7 +482,9 @@ it.each([2, 3])('preserves the weak Gaussian gain at lag %s', async distance => 
       expect(Math.abs(gain / expected - 1)).toBeLessThan(2e-5);
     }
     expect(result.selected).toEqual([0, UNWRITTEN_ROW]);
-    expect([result.validity, result.iterations, result.converged, result.limit]).toEqual([1, 1, 1, 0]);
+    expect([result.validity, result.iterations, result.converged, result.limit]).toEqual([
+      1, 1, 1, 0
+    ]);
   } finally {
     fixture.destroy();
   }
@@ -447,7 +503,9 @@ it('reads offset planar coordinates and continues picking after exact revelation
     expect(result.selected).toEqual([0, 1, UNWRITTEN_ROW]);
     expect(result.gains[0]).toBe(Infinity);
     expect(result.gains[1]).toBeCloseTo(expected, 5);
-    expect([result.validity, result.iterations, result.converged, result.limit]).toEqual([1, 2, 1, 0]);
+    expect([result.validity, result.iterations, result.converged, result.limit]).toEqual([
+      1, 2, 1, 0
+    ]);
   } finally {
     fixture.destroy();
   }

@@ -205,9 +205,7 @@ function getSingleScalePredictionWGSL(
       ? 'gtwrGaussianPredictionWeight(distance, bandwidth, nearestDistance, runtimeZero)'
       : 'getGTWRKernelWeight(distance, bandwidth, true)'
     : 'predictionWeight(distance, bandwidth, nearestDistance, kernel == 1.0)';
-  const skipInvalidDistance = spatiotemporal
-    ? ''
-    : 'if (!isFiniteValue(distance)) { continue; }';
+  const skipInvalidDistance = spatiotemporal ? '' : 'if (!isFiniteValue(distance)) { continue; }';
   const shiftedResponse = spatiotemporal
     ? 'getRoundedDifference(training[base + responseIndex], anchorResponse, runtimeZero)'
     : '(training[base + responseIndex] - anchorResponse)';
@@ -217,7 +215,9 @@ ${spatiotemporal ? `${ADDITION_ROUNDING_ERROR_WGSL}\n${ROUNDED_DIFFERENCE_WGSL}`
 ${isGTWRGaussian ? getGTWRGaussianPredictionWeightWGSL(gaussianCutoff) : ''}
 ${
   spatiotemporal
-    ? (spatiotemporal.adaptive ? getGTWRAdaptivePredictionBandwidthWGSL() : '')
+    ? spatiotemporal.adaptive
+      ? getGTWRAdaptivePredictionBandwidthWGSL()
+      : ''
     : getGWRAdaptivePredictionBandwidthWGSL(maximumNeighborCount)
 }
 // Anchor the centered design at the closest eligible row.

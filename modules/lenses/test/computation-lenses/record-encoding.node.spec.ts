@@ -169,7 +169,17 @@ test.each([
     nodes: ['rows:1', [['cpuEncodeMs']], [['first', 0]]],
     message: 'row must match a declared shape'
   },
-  {nodes: ['rows:1', [[]], [['first', 0], ['first', 0]]], message: 'duplicate node id first'}
+  {
+    nodes: [
+      'rows:1',
+      [[]],
+      [
+        ['first', 0],
+        ['first', 0]
+      ]
+    ],
+    message: 'duplicate node id first'
+  }
 ])('rejects malformed metric rows with $message', ({nodes, message}) => {
   const compacted = {encoding: {}, record: {metrics: [{nodes}]}};
   expect(() => expandLensRecordEnvelope(compacted)).toThrow(

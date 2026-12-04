@@ -115,10 +115,14 @@ it('shares the numerical zero key while retaining the distinct binary32 keys', (
     });
     executeCommandNodesOnCPU([node], memory);
     expect(Array.from(memory.readUint32(output, 8))).toEqual([
-      0x7ffffffe, 0x7ffffffe, // Negative minimum subnormal.
-      0x7fffffff, 0x80000000, // Negative zero.
-      0x80000000, 0x80000000, // Positive zero.
-      0x80000001, 0x80000001  // Positive minimum subnormal.
+      0x7ffffffe,
+      0x7ffffffe, // Negative minimum subnormal.
+      0x7fffffff,
+      0x80000000, // Negative zero.
+      0x80000000,
+      0x80000000, // Positive zero.
+      0x80000001,
+      0x80000001 // Positive minimum subnormal.
     ]);
   } finally {
     device.destroy();
@@ -141,12 +145,20 @@ it('rounds the Y3 9 right-edge midpoint to the even float32 word', () => {
 });
 
 it('recovers both directional crossings when the entering or exiting parameters tie', () => {
-  const {positions, bounds, pieces: [expected]} = TIED_FACE_LINE_FIXTURE;
+  const {
+    positions,
+    bounds,
+    pieces: [expected]
+  } = TIED_FACE_LINE_FIXTURE;
   const {words, offsets} = runClip(
-    [...positions, ...reverseClipCoordinates(positions)], [0, 2, 4], bounds
+    [...positions, ...reverseClipCoordinates(positions)],
+    [0, 2, 4],
+    bounds
   );
   expect(Array.from(offsets)).toEqual([0, 2]);
-  expect(Array.from(words)).toEqual(getFloat32Words([...expected, ...reverseClipCoordinates(expected)]));
+  expect(Array.from(words)).toEqual(
+    getFloat32Words([...expected, ...reverseClipCoordinates(expected)])
+  );
 });
 
 const LEGACY_FACE_BOUND_SLOTS = [0, 2, 1, 3];
@@ -166,8 +178,10 @@ function clipLegacySweep(coordinates: number[], offsets: number[], bounds: numbe
       const delta = end.map((value, axis) => round(value - start[axis]));
       const slopes = [-delta[0], delta[0], -delta[1], delta[1]];
       const distances = [
-        round(start[0] - bounds[0]), round(bounds[2] - start[0]),
-        round(start[1] - bounds[1]), round(bounds[3] - start[1])
+        round(start[0] - bounds[0]),
+        round(bounds[2] - start[0]),
+        round(start[1] - bounds[1]),
+        round(bounds[3] - start[1])
       ];
       let enter = 0;
       let exit = 1;
@@ -204,8 +218,10 @@ function clipLegacySweep(coordinates: number[], offsets: number[], bounds: numbe
         const axis = face < 2 ? 0 : 1;
         const otherAxis = axis === 0 ? 1 : 0;
         const bound = bounds[LEGACY_FACE_BOUND_SLOTS[face]];
-        if (face >= 0 && (point[otherAxis] < bounds[otherAxis] ||
-          point[otherAxis] > bounds[otherAxis + 2])) {
+        if (
+          face >= 0 &&
+          (point[otherAxis] < bounds[otherAxis] || point[otherAxis] > bounds[otherAxis + 2])
+        ) {
           correctedWords.push(...getLineFaceCrossingWords(start, end, axis, bound));
           return;
         }

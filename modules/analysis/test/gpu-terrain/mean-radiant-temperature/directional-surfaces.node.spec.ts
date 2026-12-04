@@ -120,9 +120,7 @@ it('refuses malformed directional views, conflicting modes, uint32 overflow and 
   );
   expect(() =>
     addMeanRadiantTemperatureRecipe(graph, {...recipe, directionalSurfaces: short})
-  ).toThrow(
-    /^mean-radiant-temperature-recipe-exchange directionalSurfaces must have 96 rows$/
-  );
+  ).toThrow(/^mean-radiant-temperature-recipe-exchange directionalSurfaces must have 96 rows$/);
   expect(() => construct({obstructionModel: 'terrain-only'})).toThrow(
     /^mean-radiant-temperature directionalSurfaces requires obstructionModel to be 'urban' or omitted$/
   );
@@ -150,7 +148,9 @@ it('preflights the directional binding and counts all simultaneously bound input
     buildingMask: {...props.buildingMask, validity: undefined},
     horizontalIrradiance
   });
-  const [horizontalKernel] = recordComputePipelines(withHorizontalIrradiance.getCommandNodes(graph));
+  const [horizontalKernel] = recordComputePipelines(
+    withHorizontalIrradiance.getCommandNodes(graph)
+  );
   expect(getStorageBindingCount(horizontalKernel.source)).toBe(8);
   expect(horizontalKernel.source).toContain('horizontalValues[horizontalValuesOffset + index]');
 

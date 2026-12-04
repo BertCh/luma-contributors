@@ -15,6 +15,10 @@ import type {
   GPURasterOccupancyFrontiersProps
 } from './gpu-raster-occupancy-frontiers';
 import {
+  FRONTIER_OCCUPANCY_FREE,
+  FRONTIER_OCCUPANCY_UNKNOWN
+} from './occupancy-frontier-information-gain-parameters';
+import {
   GPU_RASTER_OCCUPANCY_FREE,
   GPU_RASTER_OCCUPANCY_UNKNOWN
 } from './occupancy-frontiers-parameters';
@@ -28,7 +32,8 @@ export function createFrontierClassificationNode<Parameters>(
   input: GPURasterOccupancyFrontiersProps['input'],
   connectivity: GPURasterOccupancyFrontiersProps['connectivity'],
   classes: GraphDataView<'uint32'>,
-  parameters: GraphDataView<'uint32'> | undefined
+  parameters: GraphDataView<'uint32'> | undefined,
+  occupancyStates?: GraphDataView<'uint32'>
 ) {
   const {width, height} = grid;
   const {validity, noDataValue} = input;
@@ -40,23 +45,36 @@ export function createFrontierClassificationNode<Parameters>(
     : noDataValue !== undefined
       ? `occupancyValue == ${noDataValue}u`
       : undefined;
-  const unknown = [
-    ...(signed ? [] : [`occupancyValue == ${GPU_RASTER_OCCUPANCY_UNKNOWN}u`]),
-    ...(nativeNoData ? [nativeNoData] : []),
-    ...(validity ? ['observed[observedOffset + cellIndex] == 0u'] : [])
-  ].join(' || ') || 'false';
+  const unknown =
+    [
+      ...(signed ? [] : [`occupancyValue == ${GPU_RASTER_OCCUPANCY_UNKNOWN}u`]),
+      ...(nativeNoData ? [nativeNoData] : []),
+      ...(validity ? ['observed[observedOffset + cellIndex] == 0u'] : [])
+    ].join(' || ') || 'false';
   const free = signed ? 'occupancyValue < 0i' : `occupancyValue == ${GPU_RASTER_OCCUPANCY_FREE}u`;
   return createWGSLKernelNode(graph, {
     id: `${id}-classify`,
     operation: OPERATION,
-    variant: `${input.format}-${connectivity === 4 ? 'four-neighbors' : 'eight-neighbors'}`,
+    variant: `${input.format}-${connectivity === 4 ? 'four-neighbors' : 'eight-neighbors'}${occupancyStates ? '-occupancy-states' : ''}`,
     bindings: [
       {name: 'occupancy', view: input.storage.values, type: wordType, access: 'read'},
-      ...(validity ? [{name: 'observed', view: validity, type: 'u32', access: 'read'} as const] : []),
+      ...(validity
+        ? [{name: 'observed', view: validity, type: 'u32', access: 'read'} as const]
+        : []),
       ...(parameters
         ? [{name: 'parameters', view: parameters, type: 'u32', access: 'read'} as const]
         : []),
-      {name: 'classes', view: classes, type: 'u32', access: 'read_write'}
+      {name: 'classes', view: classes, type: 'u32', access: 'read_write'},
+      ...(occupancyStates
+        ? [
+            {
+              name: 'occupancyStates',
+              view: occupancyStates,
+              type: 'u32',
+              access: 'read_write'
+            } as const
+          ]
+        : [])
     ],
     invocationCount: classes.length,
     declarations: /* wgsl */ `
@@ -73,9 +91,9 @@ fn isUnknownAt(column: i32, row: i32) -> bool {
 }`,
     body: /* wgsl */ `let occupancyValue = occupancy[occupancyOffset + index];
   let column = i32(index % ${width}u);
-  let row = i32(index / ${width}u);
+  let row = i32(index / ${width}u);${occupancyStates ? '\n  let cellUnknown = isUnknown(index, occupancyValue);' : ''}
   let frontier = ${free} &&
-    !isUnknown(index, occupancyValue) &&
+    !${occupancyStates ? 'cellUnknown' : 'isUnknown(index, occupancyValue)'} &&
     (isUnknownAt(column - 1, row) || isUnknownAt(column + 1, row) ||
      isUnknownAt(column, row - 1) || isUnknownAt(column, row + 1)${
        connectivity === 8
@@ -83,7 +101,11 @@ fn isUnknownAt(column: i32, row: i32) -> bool {
      isUnknownAt(column - 1, row + 1) || isUnknownAt(column + 1, row + 1)`
          : ''
      });
-  classes[classesOffset + index] = select(${GPU_RASTER_COMPONENT_NO_LABEL}u, 1u, frontier);`
+  classes[classesOffset + index] = select(${GPU_RASTER_COMPONENT_NO_LABEL}u, 1u, frontier);${
+    occupancyStates
+      ? `\n  occupancyStates[occupancyStatesOffset + index] = select(select(0u, ${FRONTIER_OCCUPANCY_FREE}u, ${free}), ${FRONTIER_OCCUPANCY_UNKNOWN}u, cellUnknown);`
+      : ''
+  }`
   });
 }
 

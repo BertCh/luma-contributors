@@ -88,8 +88,13 @@ export function declareEmergingRecipeNodes(): ProducerIdentity[] {
         const resourceId = ('buffer' in use.buffer ? use.buffer.buffer : use.buffer).id;
         if (
           [
-            'storage-read', 'storage-read-write', 'uniform', 'copy-source',
-            'indirect', 'vertex', 'index'
+            'storage-read',
+            'storage-read-write',
+            'uniform',
+            'copy-source',
+            'indirect',
+            'vertex',
+            'index'
           ].includes(use.usage)
         ) {
           reads.add(resourceId);

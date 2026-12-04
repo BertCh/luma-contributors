@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateCapacity, validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  validateCapacity,
+  validateRequirement
+} from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPUGeoParquetTableProps} from './geoparquet-table-types';
 
 type PageBatch = GPUGeoParquetTableProps['pageBatch']['source'];
@@ -47,12 +50,27 @@ export function preflightGeoParquetPlanning(
   let uploadBytes = 0;
   let descriptorBytes = 0;
   for (const column of batch.columns) {
-    validateCapacity(contributorId, 'pageBatch column valueCount', column.valueCount, 0, maximumSlotCount);
+    validateCapacity(
+      contributorId,
+      'pageBatch column valueCount',
+      column.valueCount,
+      0,
+      maximumSlotCount
+    );
     const pages = column.dictionary ? [column.dictionary, ...column.pages] : column.pages;
     for (const page of pages) {
-      const countName = page.type === 'dictionary' ? 'pageBatch dictionary valueCount' : 'pageBatch page valueCount';
+      const countName =
+        page.type === 'dictionary'
+          ? 'pageBatch dictionary valueCount'
+          : 'pageBatch page valueCount';
       validateCapacity(contributorId, countName, page.valueCount, 0, maximumSlotCount);
-      validateCapacity(contributorId, 'pageBatch page byteLength', page.data.byteLength, 0, maximumUploadBytes);
+      validateCapacity(
+        contributorId,
+        'pageBatch page byteLength',
+        page.data.byteLength,
+        0,
+        maximumUploadBytes
+      );
       validateRequirement(
         contributorId,
         page.compressionState === 'decompressed',
@@ -61,7 +79,14 @@ export function preflightGeoParquetPlanning(
       const values = getSectionLength(contributorId, page, page.values, page.data.byteLength);
       const definitions = getSectionLength(contributorId, page, page.definitionLevels);
       const repetitions = getSectionLength(contributorId, page, page.repetitionLevels);
-      const descriptors = boundPageDescriptors(contributorId, column, page, values, definitions, repetitions);
+      const descriptors = boundPageDescriptors(
+        contributorId,
+        column,
+        page,
+        values,
+        definitions,
+        repetitions
+      );
       descriptorBytes += descriptors;
       // Reserve four-byte alignment for values, two level streams, and a delta payload.
       // Descriptors are already word aligned.
@@ -69,8 +94,20 @@ export function preflightGeoParquetPlanning(
       if (page.encoding === 'DELTA_LENGTH_BYTE_ARRAY') uploadBytes += values;
     }
   }
-  validateCapacity(contributorId, 'pageBatch planned upload byteLength', uploadBytes, 0, maximumUploadBytes);
-  validateCapacity(contributorId, 'file additional planned frame byteLength', uploadBytes + descriptorBytes, 0, remainingFrameBytes);
+  validateCapacity(
+    contributorId,
+    'pageBatch planned upload byteLength',
+    uploadBytes,
+    0,
+    maximumUploadBytes
+  );
+  validateCapacity(
+    contributorId,
+    'file additional planned frame byteLength',
+    uploadBytes + descriptorBytes,
+    0,
+    remainingFrameBytes
+  );
 }
 
 function getSectionLength(
@@ -80,8 +117,20 @@ function getSectionLength(
   fallback = 0
 ): number {
   if (!section) return fallback;
-  validateCapacity(contributorId, 'pageBatch page section byteOffset', section.byteOffset, 0, page.data.byteLength);
-  validateCapacity(contributorId, 'pageBatch page section byteLength', section.byteLength, 0, page.data.byteLength - section.byteOffset);
+  validateCapacity(
+    contributorId,
+    'pageBatch page section byteOffset',
+    section.byteOffset,
+    0,
+    page.data.byteLength
+  );
+  validateCapacity(
+    contributorId,
+    'pageBatch page section byteLength',
+    section.byteLength,
+    0,
+    page.data.byteLength - section.byteOffset
+  );
   return section.byteLength;
 }
 
@@ -99,9 +148,11 @@ function boundPageDescriptors(
   const hybridBound = (byteLength: number) => 16 * Math.min(byteLength, valueCount);
   const levelBytes =
     (page.definitionLevelEncoding === 'RLE' && column.maxDefinitionLevel > 0
-      ? hybridBound(definitions) : 0) +
+      ? hybridBound(definitions)
+      : 0) +
     (page.repetitionLevelEncoding === 'RLE' && column.maxRepetitionLevel > 0
-      ? hybridBound(repetitions) : 0);
+      ? hybridBound(repetitions)
+      : 0);
   if (encoding === 'PLAIN') {
     // BYTE_ARRAY planning retains three uint32 vectors, each at most the header slot count.
     return levelBytes + (column.physicalType === 'BYTE_ARRAY' ? 12 * valueCount : 0);
@@ -117,5 +168,9 @@ function boundPageDescriptors(
       return levelBytes + 20 * values;
     }
   }
-  validateRequirement(contributorId, false, `pageBatch page encoding ${encoding} requires CPU fallback for bounded file planning`);
+  validateRequirement(
+    contributorId,
+    false,
+    `pageBatch page encoding ${encoding} requires CPU fallback for bounded file planning`
+  );
 }

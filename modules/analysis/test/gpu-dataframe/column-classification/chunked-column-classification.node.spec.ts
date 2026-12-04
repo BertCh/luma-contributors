@@ -234,12 +234,20 @@ it('streams quantile chunks between shared select nodes without a full-column bi
     expect(
       () => new GPUColumnQuantiles({...contributor.props, rationalProbabilities: undefined})
     ).toThrow(/2\^24/);
+    const filterBounds = packed('filter', 'float32', 2);
+    const filtered = new GPUColumnQuantiles({
+      ...contributor.props,
+      id: 'column-quantiles-with-bounds',
+      output: {...contributor.props.output, filterBounds}
+    });
+    const filteredNodes = filtered.getCommandNodes(graph);
+    const filteredSources = getParsedKernelSources(filteredNodes);
+    // Bounds add two rank queries to the same four radix passes and use the shared finish node.
+    expect(filteredNodes).toHaveLength(nodes.length);
+    expect(filteredNodes).toHaveLength(filtered.estimatedCommandNodeCount);
+    expect(filteredSources.get('column-quantiles-with-bounds-finish')).toContain('filterBoundsOut');
     expect(
-      () =>
-        new GPUColumnQuantiles({
-          ...contributor.props,
-          output: {...contributor.props.output, filterBounds: packed('filter', 'float32', 2)}
-        })
+      () => new GPUColumnQuantiles({...filtered.props, rationalProbabilities: undefined})
     ).toThrow(/2\^24/);
     expect(() =>
       new GPUColumnQuantiles({

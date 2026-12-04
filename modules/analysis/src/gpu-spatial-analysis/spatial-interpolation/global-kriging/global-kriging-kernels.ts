@@ -14,7 +14,10 @@ export const GPU_GLOBAL_KRIGING_STATUS = {
   candidateOverflow: 4,
   residualVerificationFailed: 5,
   centeringPrecisionLoss: 6,
-  observationErrorPrecisionLoss: 7
+  observationErrorPrecisionLoss: 7,
+  unusableMeanDenominator: 8,
+  incompleteOrdinarySolve: 9,
+  ordinaryPrecisionLoss: 10
 } as const;
 
 // Allow ordinary float32 rounding, but reject a lost part large at the observation's scale.
@@ -30,7 +33,16 @@ fn losesObservationPrecision(observed: f32, negativeMean: f32, centered: f32) ->
   return absorbed || error > abs(observed) * ${getWGSLFloatLiteral(MAXIMUM_RELATIVE_CENTERING_ERROR)};
 }`;
 
-export function getPrepareKrigingRowsWGSL(hasMask: boolean): string {
+export function getPrepareKrigingRowsWGSL(hasMask: boolean, ordinary: boolean): string {
+  const observationValue = ordinary
+    ? 'let value = observation.x;'
+    : `let negativeMean = -params[paramsOffset + 1u];
+  let value = observation.x + negativeMean;`;
+  const checkCentering = ordinary
+    ? ''
+    : ` else if (losesObservationPrecision(observation.x, negativeMean, value)) {
+      state = ${GPU_GLOBAL_KRIGING_STATUS.centeringPrecisionLoss}u;
+    }`;
   return /* wgsl */ `
 let point = read_positions(index);
 let observation = read_observations(index);
@@ -41,8 +53,7 @@ var state = 0u;
 var centered = 0.0;
 var variance = 1.0;
 if (included && hasKrigingParameters()) {
-  let negativeMean = -params[paramsOffset + 1u];
-  let value = observation.x + negativeMean;
+  ${observationValue}
   let processVariance = params[paramsOffset + 5u] + params[paramsOffset + 6u];
   let diagonalValue = processVariance + observation.y;
   state = ${GPU_GLOBAL_KRIGING_STATUS.invalidInput}u;
@@ -52,9 +63,7 @@ if (included && hasKrigingParameters()) {
     let positiveError = errorBits > 0u && errorBits < 0x80000000u;
     if (positiveError && bitcast<u32>(diagonalValue) == bitcast<u32>(processVariance)) {
       state = ${GPU_GLOBAL_KRIGING_STATUS.observationErrorPrecisionLoss}u;
-    } else if (losesObservationPrecision(observation.x, negativeMean, value)) {
-      state = ${GPU_GLOBAL_KRIGING_STATUS.centeringPrecisionLoss}u;
-    } else {
+    }${checkCentering} else {
       state = 1u;
       centered = value;
       variance = diagonalValue;

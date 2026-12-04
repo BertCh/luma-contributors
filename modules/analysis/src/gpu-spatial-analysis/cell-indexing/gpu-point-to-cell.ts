@@ -337,7 +337,9 @@ export class GPUPointToCell<Positions extends PointPositionRows = GraphDataView<
     }
     validateGraphChunkDispatchBindings(graph, id, this.chunkPlan);
     if (unresolvedCount) {
-      validateGraphChunkBindingRanges(graph, id, {'output.status.unresolvedCount': unresolvedCount});
+      validateGraphChunkBindingRanges(graph, id, {
+        'output.status.unresolvedCount': unresolvedCount
+      });
       validateCapacity(
         id,
         'output.status.unresolvedCount buffer byteLength',

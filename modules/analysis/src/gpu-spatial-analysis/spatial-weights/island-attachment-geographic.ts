@@ -45,11 +45,12 @@ export function createGeographicIslandAttachmentNodes<Parameters>(
     positions: GraphDataView<'float32x2'>;
     offsets: GraphDataView<'uint32'>;
     attachment: GraphDataView<'uint32'>;
+    winningDistances?: GraphDataView<'float32'>;
     uncertainCount?: GraphDataView<'uint32'>;
     gridColumns?: number;
   }
 ): GPUCommandNode<Parameters>[] {
-  const {id, positions, offsets, attachment, uncertainCount, gridColumns} = props;
+  const {id, positions, offsets, attachment, winningDistances, uncertainCount, gridColumns} = props;
   const rowCount = positions.length;
   const pending = createTransientView(graph, `${id}-geographic-pending`, 'uint32', rowCount);
   const nearest = createTransientView(graph, `${id}-geographic-nearest`, 'uint32', rowCount);
@@ -59,6 +60,9 @@ export function createGeographicIslandAttachmentNodes<Parameters>(
     : undefined;
   const readPosition = (row: string) =>
     `vec2f(positions[positionsOffset + 2u * ${row}], positions[positionsOffset + 2u * ${row} + 1u])`;
+  const writeWinningAngle = winningDistances
+    ? '\n  if (bestRow != NO_ATTACHMENT) { winningDistances[winningDistancesOffset + index] = bestAngle; }'
+    : '';
   nodes.push(
     ...createTiledWGSLKernelNodes(
       graph,
@@ -72,11 +76,21 @@ export function createGeographicIslandAttachmentNodes<Parameters>(
           {name: 'pending', view: pending, type: 'u32', access: 'read_write'},
           {name: 'nearest', view: nearest, type: 'u32', access: 'read_write'},
           ...(gridBindings
-            ? [
+            ? ([
                 {name: 'cellKeys', view: gridBindings.cellKeys, type: 'u32', access: 'read'},
                 {name: 'cellOffsets', view: gridBindings.cellOffsets, type: 'u32', access: 'read'},
                 {name: 'sortedRows', view: gridBindings.sortedRows, type: 'u32', access: 'read'}
-              ] as const
+              ] as const)
+            : []),
+          ...(gridBindings && winningDistances
+            ? ([
+                {
+                  name: 'winningDistances',
+                  view: winningDistances,
+                  type: 'f32',
+                  access: 'read_write'
+                }
+              ] as const)
             : [])
         ],
         declarations: gridColumns
@@ -133,7 +147,7 @@ for (var rowOffset = -1; rowOffset <= 1; rowOffset++) {
 let allRows = firstRow == 0 && lastRow == GRID_COLUMNS - 1;
 let allColumns = westReach + eastReach + 1 == GRID_COLUMNS;
 if (allRows && allColumns) {
-  nearest[nearestOffset + index] = bestRow;
+  nearest[nearestOffset + index] = bestRow;${writeWinningAngle}
   return;
 }
 var latitudeBound = 4.0;
@@ -160,7 +174,7 @@ if (!allColumns) {
 }
 let outsideBound = min(latitudeBound, longitudeBound) * 0.9998779296875;
 if (bestAngle < outsideBound) {
-  nearest[nearestOffset + index] = bestRow;
+  nearest[nearestOffset + index] = bestRow;${writeWinningAngle}
 } else {
   pending[pendingOffset + index] = 1u;
 }`
@@ -174,6 +188,7 @@ if (bestAngle < outsideBound) {
       positions,
       unresolved: pending,
       attachment: nearest,
+      winningDistances,
       uncertainCount: gridColumns ? uncertainCount : undefined,
       nearestDeclarations: GEOGRAPHIC_NEAREST_WGSL,
       geographic: true,

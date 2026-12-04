@@ -5,10 +5,7 @@ import {
   validateCapacity,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {
-  GPU_CELL_INDEX_RESOLUTION_RANGES,
-  type GPUCellIndexFamily
-} from './cell-index-families';
+import {GPU_CELL_INDEX_RESOLUTION_RANGES, type GPUCellIndexFamily} from './cell-index-families';
 
 /** Supported cell arithmetic requests. Double-single GPU arithmetic uses two float32 values. */
 export type CellPrecision = 'float32' | 'double-single';

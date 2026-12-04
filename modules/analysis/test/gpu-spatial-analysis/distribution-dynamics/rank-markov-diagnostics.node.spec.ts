@@ -83,8 +83,12 @@ it('requires index 256 in both reductions for the largest pivot', () => {
   const expected = getRankDiagnosticsOracle(panel);
   const lastState = 257;
   const lowerStates = Array.from({length: lastState}, (_, state) => state);
-  expect(lowerStates.filter(state => expected.counts[lastState * panel.stateCount + state])).toEqual([256]);
-  expect(lowerStates.filter(state => expected.counts[state * panel.stateCount + lastState])).toEqual([256]);
+  expect(
+    lowerStates.filter(state => expected.counts[lastState * panel.stateCount + state])
+  ).toEqual([256]);
+  expect(
+    lowerStates.filter(state => expected.counts[state * panel.stateCount + lastState])
+  ).toEqual([256]);
   expect(expected.converged).toBe(1);
   expect(expected.steadyStates[lastState]).toBeCloseTo(1 / 258, 12);
 });
@@ -117,11 +121,17 @@ it('refuses invalid tiled diagnostic ports and excessive steady-state command sc
         /^rank-markov-transitions output\.steadyStates.*float32/
       ],
       [
-        {...output, stateSparsity: createTransientView(graph, 'float-sparsity', 'float32', 2) as never},
+        {
+          ...output,
+          stateSparsity: createTransientView(graph, 'float-sparsity', 'float32', 2) as never
+        },
         /^rank-markov-transitions output\.stateSparsity.*uint32/
       ],
       [
-        {...output, status: {converged: createTransientView(graph, 'float-status', 'float32', 1) as never}},
+        {
+          ...output,
+          status: {converged: createTransientView(graph, 'float-status', 'float32', 1) as never}
+        },
         /^rank-markov-transitions output\.status\.converged.*uint32/
       ],
       [
@@ -176,8 +186,11 @@ it('refuses tiled diagnostic outputs imported twice from one physical buffer', (
       length: 1
     });
     expect(
-      () => new GPURankMarkov({...props, output: {...props.output, steadyStates, status: {converged}}})
-    ).toThrow(/^rank-markov-transitions output transition and diagnostic views must use separate buffers/);
+      () =>
+        new GPURankMarkov({...props, output: {...props.output, steadyStates, status: {converged}}})
+    ).toThrow(
+      /^rank-markov-transitions output transition and diagnostic views must use separate buffers/
+    );
   } finally {
     buffer.destroy();
     device.destroy();
@@ -244,7 +257,9 @@ it('keeps the 64-state kernel and budgets the gated tiled schedule above it', ()
         ['back-substitute', 64],
         ['normalize', 1]
       ] as const) {
-        const gated = nodes.filter(node => node.workload?.variant === `tiled-diagnostic-${variant}`);
+        const gated = nodes.filter(
+          node => node.workload?.variant === `tiled-diagnostic-${variant}`
+        );
         expect(gated).toHaveLength(count);
         expect(gated.every(node => node.condition?.source === 'gpu')).toBe(true);
       }
@@ -256,19 +271,25 @@ it('keeps the 64-state kernel and budgets the gated tiled schedule above it', ()
         ['back-substitute', 64],
         ['normalize', 1]
       ] as const) {
-        const prepare = nodes.filter(node => node.workload?.variant === `tiled-diagnostic-prepare-${phase}`);
+        const prepare = nodes.filter(
+          node => node.workload?.variant === `tiled-diagnostic-prepare-${phase}`
+        );
         expect(prepare).toHaveLength(count);
         expect(prepare.every(node => node.condition === undefined)).toBe(true);
       }
       const kernels = getGPUCommandNodeKernelSources(nodes);
-      const diagnosticKernels = kernels.filter(kernel => kernel.id.includes('-transitions-diagnostics-'));
+      const diagnosticKernels = kernels.filter(kernel =>
+        kernel.id.includes('-transitions-diagnostics-')
+      );
       const distinctKernels = new Map(
         diagnosticKernels.map(kernel => [kernel.configurationKey, kernel])
       );
       for (const kernel of distinctKernels.values()) {
         expect(auditWGSLModule(kernel.source, kernel.constants), kernel.id).toEqual([]);
       }
-      const backSubstitution = diagnosticKernels.find(kernel => /-diagnostics-back-substitute-/.test(kernel.id));
+      const backSubstitution = diagnosticKernels.find(kernel =>
+        /-diagnostics-back-substitute-/.test(kernel.id)
+      );
       expect(backSubstitution?.source).toMatch(
         /if \(isLogZero\(weightedIncoming\)\)\s*\{\s*control\[controlOffset \+ 1u\] = 1u;\s*return;\s*\}\s*let logWeight = weightedIncoming - log/
       );

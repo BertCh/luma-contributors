@@ -79,7 +79,8 @@ function getConservativeAxisPlan(
   sourceSpacing: number,
   destinationOrigin: number,
   destinationSpacing: number,
-  destinationCellCount: number
+  destinationCellCount: number,
+  preserveSmallOverlaps: boolean
 ): ConservativeAxisPlan {
   const ratio = destinationSpacing / sourceSpacing;
   const offset = (destinationOrigin - sourceOrigin) / sourceSpacing;
@@ -111,11 +112,16 @@ function getConservativeAxisPlan(
       approximatePlan = {kind: 'rational', denominator, numerator, offsetUnits};
     }
   }
-  if (approximatePlan) {
+  if (approximatePlan && !preserveSmallOverlaps) {
     return approximatePlan;
   }
   const ratioParts = getFixedPointParts(ratio);
   const offsetParts = getFixedPointParts(offset);
+  validateRequirement(
+    id,
+    !preserveSmallOverlaps || ratioParts.whole > 0 || ratioParts.fraction > 0,
+    `destination ${axisName} cell spacing must be resolvable in 2^-32 source-cell units`
+  );
   validateRequirement(
     id,
     Math.abs(offsetParts.whole) + (destinationCellCount + 1) * (ratioParts.whole + 1) <=
@@ -161,6 +167,34 @@ let ${prefix}UpperWhole = ${prefix}LowerWhole + ${plan.ratioWhole} + ${prefix}Up
 let ${prefix}LowerFraction = f32(${prefix}LowerUnits) * ${1 / FIXED_POINT_UNITS};
 let ${prefix}UpperFraction = f32(${prefix}UpperUnits) * ${1 / FIXED_POINT_UNITS};
 let ${prefix}MinimumOverlap = ${getWGSLFloatLiteral(plan.minimumOverlap)};`;
+}
+
+const PRESERVE_FIXED_OVERLAP_WGSL = /* wgsl */ `
+fn getFixedUnitCellOverlap(lowerWhole: i32, lowerUnits: u32, upperWhole: i32, upperUnits: u32) -> f32 {
+  if (upperWhole < 0 || lowerWhole > 0) { return 0.0; }
+  if (upperWhole == 0) {
+    let first = select(0u, lowerUnits, lowerWhole == 0);
+    return f32(upperUnits - min(upperUnits, first)) * ${1 / FIXED_POINT_UNITS};
+  }
+  if (lowerWhole == 0 && lowerUnits != 0u) {
+    // Unsigned subtraction gives 2^32 - lowerUnits, even when f32(lowerUnits) rounds to 2^32.
+    return f32(0u - lowerUnits) * ${1 / FIXED_POINT_UNITS};
+  }
+  return 1.0;
+}`;
+
+function getConservativeOverlapExpression(
+  prefix: string,
+  coordinate: string,
+  plan: ConservativeAxisPlan,
+  preserveSmallOverlaps: boolean
+): string {
+  const lower = `${prefix}LowerWhole - ${coordinate}`;
+  const upper = `${prefix}UpperWhole - ${coordinate}`;
+  if (preserveSmallOverlaps && plan.kind === 'fixed') {
+    return `getFixedUnitCellOverlap(${lower}, ${prefix}LowerUnits, ${upper}, ${prefix}UpperUnits)`;
+  }
+  return `getUnitCellOverlap(${lower}, ${prefix}LowerFraction, ${upper}, ${prefix}UpperFraction, ${prefix}MinimumOverlap)`;
 }
 
 const CONSERVATIVE_OVERLAP_WGSL = /* wgsl */ `
@@ -216,6 +250,8 @@ export type GPURasterConservativeRemappingProps = {
   weightMode?: 'prepare' | 'reuse';
   /** Destination area includes uncovered area; covered area renormalizes valid overlaps. */
   normalization: 'destination-area' | 'covered-area' | 'extensive';
+  /** Keep every positive fixed-point overlap. Edge placement still rounds to 2^-32 source cells. */
+  preserveSmallOverlaps?: boolean;
   output: {
     values: GraphDataView<'float32'>;
     coveredArea: GraphDataView<'float32'>;
@@ -249,6 +285,7 @@ function snapshotConservativeRemappingProps(input: GPURasterConservativeRemappin
     'preparedWeights',
     'weightMode',
     'normalization',
+    'preserveSmallOverlaps',
     'output'
   ]);
   const {preparedWeights, output} = captured;
@@ -274,7 +311,9 @@ function snapshotConservativeRemappingProps(input: GPURasterConservativeRemappin
  * integer range. A nearby fraction can recover a decimal nested grid such as `0.1` into `0.3`.
  * Rational edges assign zero weight to cells that only touch. Other edges use a `2^-32` fraction
  * and drop overlaps of at most `max(1e-6 of the smaller cell, axis cell count * 2^-31)` source
- * cells. Overlap areas and the accumulated value are float32.
+ * cells by default. With preserveSmallOverlaps, exact rational plans still take precedence, and
+ * all positive fixed-point intersections are kept. Overlap areas and accumulated values are
+ * float32, so extremely small areas can still underflow.
  *
  * Grids, modes, and view bindings are captured at construction. Values and mask contents can
  * change each execution.
@@ -352,6 +391,11 @@ export class GPURasterConservativeRemapping implements GPUCommandNodeProducer {
       ),
       'destination.origin minus source.origin must be finite in float32'
     );
+    validateRequirement(
+      this.id,
+      props.preserveSmallOverlaps === undefined || typeof props.preserveSmallOverlaps === 'boolean',
+      'preserveSmallOverlaps must be a boolean'
+    );
     this.axisPlans = [
       getConservativeAxisPlan(
         this.id,
@@ -360,7 +404,8 @@ export class GPURasterConservativeRemapping implements GPUCommandNodeProducer {
         props.source.spacing[0],
         props.destination.origin[0],
         props.destination.spacing[0],
-        props.destination.width
+        props.destination.width,
+        props.preserveSmallOverlaps === true
       ),
       getConservativeAxisPlan(
         this.id,
@@ -369,7 +414,8 @@ export class GPURasterConservativeRemapping implements GPUCommandNodeProducer {
         props.source.spacing[1],
         props.destination.origin[1],
         props.destination.spacing[1],
-        props.destination.height
+        props.destination.height,
+        props.preserveSmallOverlaps === true
       )
     ];
     this.candidateWidth = Math.ceil(props.destination.spacing[0] / props.source.spacing[0]) + 1;
@@ -471,6 +517,7 @@ export class GPURasterConservativeRemapping implements GPUCommandNodeProducer {
     // float32 coordinates: f32(index) * f32(spacing) puts coinciding edges one float32 step
     // apart at large indices, which gave a destination cell a sliver of a cell it only touches.
     const [planX, planY] = this.axisPlans;
+    const preserveSmallOverlaps = props.preserveSmallOverlaps === true;
     const prepare =
       props.weightMode === 'reuse'
         ? undefined
@@ -482,7 +529,9 @@ export class GPURasterConservativeRemapping implements GPUCommandNodeProducer {
               rasterBinding('indices', indices, true),
               rasterBinding('weights', weights, true)
             ],
-            declarations: CONSERVATIVE_OVERLAP_WGSL,
+            declarations: preserveSmallOverlaps
+              ? `${CONSERVATIVE_OVERLAP_WGSL}\n${PRESERVE_FIXED_OVERLAP_WGSL}`
+              : CONSERVATIVE_OVERLAP_WGSL,
             body: `let destinationColumn = index % ${destination.width}u;
 let destinationRow = index / ${destination.width}u;
 ${getConservativeAxisEdgesWGSL('x', 'destinationColumn', planX)}
@@ -493,8 +542,8 @@ for (var candidate = 0u; candidate < ${stride}u; candidate++) {
   let slot = index * ${stride}u + candidate;
   indices[indicesOffset + slot] = 0xffffffffu; weights[weightsOffset + slot] = 0.0;
   if (any(coordinate < vec2<i32>(0)) || any(coordinate >= vec2<i32>(${source.width}, ${source.height}))) { continue; }
-  let overlapX = getUnitCellOverlap(xLowerWhole - coordinate.x, xLowerFraction, xUpperWhole - coordinate.x, xUpperFraction, xMinimumOverlap);
-  let overlapY = getUnitCellOverlap(yLowerWhole - coordinate.y, yLowerFraction, yUpperWhole - coordinate.y, yUpperFraction, yMinimumOverlap);
+  let overlapX = ${getConservativeOverlapExpression('x', 'coordinate.x', planX, preserveSmallOverlaps)};
+  let overlapY = ${getConservativeOverlapExpression('y', 'coordinate.y', planY, preserveSmallOverlaps)};
   if (!(overlapX > 0.0 && overlapY > 0.0)) { continue; }
   indices[indicesOffset + slot] = u32(coordinate.y) * ${source.width}u + u32(coordinate.x);
   weights[weightsOffset + slot] = (overlapX * overlapY) * ${getWGSLFloatLiteral(source.spacing[0] * source.spacing[1])};

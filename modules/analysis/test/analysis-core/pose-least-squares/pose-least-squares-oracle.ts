@@ -9,27 +9,33 @@ export function projectPose(
   minimumDepth = 0
 ): Float64Array {
   const angle = Math.hypot(step[0], step[1], step[2]);
-  const [axisX, axisY, axisZ] = angle > 0
-    ? [step[0] / angle, step[1] / angle, step[2] / angle]
-    : [0, 0, 1];
+  const [axisX, axisY, axisZ] =
+    angle > 0 ? [step[0] / angle, step[1] / angle, step[2] / angle] : [0, 0, 1];
   const cosine = Math.cos(angle);
   const sine = Math.sin(angle);
   const difference = 1 - cosine;
   const rotation = [
-    cosine + axisX ** 2 * difference, axisX * axisY * difference - axisZ * sine, axisX * axisZ * difference + axisY * sine,
-    axisY * axisX * difference + axisZ * sine, cosine + axisY ** 2 * difference, axisY * axisZ * difference - axisX * sine,
-    axisZ * axisX * difference - axisY * sine, axisZ * axisY * difference + axisX * sine, cosine + axisZ ** 2 * difference
+    cosine + axisX ** 2 * difference,
+    axisX * axisY * difference - axisZ * sine,
+    axisX * axisZ * difference + axisY * sine,
+    axisY * axisX * difference + axisZ * sine,
+    cosine + axisY ** 2 * difference,
+    axisY * axisZ * difference - axisX * sine,
+    axisZ * axisX * difference - axisY * sine,
+    axisZ * axisY * difference + axisX * sine,
+    cosine + axisZ ** 2 * difference
   ];
-  const result = new Float64Array(points.length / 3 * 2);
+  const result = new Float64Array((points.length / 3) * 2);
   for (let index = 0; index < points.length; index += 3) {
-    const moved = [0, 1, 2].map(row =>
-      step[3 + row] +
-      rotation[3 * row] * points[index] +
-      rotation[3 * row + 1] * points[index + 1] +
-      rotation[3 * row + 2] * points[index + 2]
+    const moved = [0, 1, 2].map(
+      row =>
+        step[3 + row] +
+        rotation[3 * row] * points[index] +
+        rotation[3 * row + 1] * points[index + 1] +
+        rotation[3 * row + 2] * points[index + 2]
     );
-    result[2 * index / 3] = moved[2] > minimumDepth ? moved[0] / moved[2] : NaN;
-    result[2 * index / 3 + 1] = moved[2] > minimumDepth ? moved[1] / moved[2] : NaN;
+    result[(2 * index) / 3] = moved[2] > minimumDepth ? moved[0] / moved[2] : NaN;
+    result[(2 * index) / 3 + 1] = moved[2] > minimumDepth ? moved[1] / moved[2] : NaN;
   }
   return result;
 }
@@ -41,7 +47,10 @@ export function getReprojectionObjective(
 ): number {
   let objective = 0;
   for (let index = 0; index < observed.length; index += 2) {
-    const radius = Math.hypot(predicted[index] - observed[index], predicted[index + 1] - observed[index + 1]);
+    const radius = Math.hypot(
+      predicted[index] - observed[index],
+      predicted[index + 1] - observed[index + 1]
+    );
     const clipped = huberScale > 0 ? Math.min(radius, huberScale) : radius;
     objective += clipped * (radius - clipped / 2);
   }
@@ -100,7 +109,10 @@ export function getDensePoseReference(
   const projected = projectPose(points, zero);
   const weights = new Float64Array(observed.length);
   for (let index = 0; index < observed.length; index += 2) {
-    const radius = Math.hypot(projected[index] - observed[index], projected[index + 1] - observed[index + 1]);
+    const radius = Math.hypot(
+      projected[index] - observed[index],
+      projected[index + 1] - observed[index + 1]
+    );
     const rootWeight = huberScale > 0 && radius > huberScale ? Math.sqrt(huberScale / radius) : 1;
     weights[index] = rootWeight;
     weights[index + 1] = rootWeight;
@@ -112,7 +124,7 @@ export function getDensePoseReference(
     const upper = projectPose(points, displacement);
     displacement[column] = -differenceStep;
     const lower = projectPose(points, displacement);
-    return upper.map((value, row) => weights[row] * (value - lower[row]) / (2 * differenceStep));
+    return upper.map((value, row) => (weights[row] * (value - lower[row])) / (2 * differenceStep));
   });
   const response = projected.map((value, row) => weights[row] * (observed[row] - value));
   const undamped = solveLeastSquares(columns, response, 1e-5);
@@ -129,12 +141,39 @@ export function getDensePoseReference(
   );
 }
 
-export function createCoupledPoseScene(): {cameraPositions: Float32Array; observations: Float32Array} {
+export function createCoupledPoseScene(): {
+  cameraPositions: Float32Array;
+  observations: Float32Array;
+} {
   const cameraPositions = Float32Array.of(
-    -1, -0.5, 2, 0.5, -1, 2.25, 1, 0.5, 2.75, -0.75, 1, 3,
-    -0.5, -0.5, 4, 0.75, -0.25, 4.5, 0.25, 1, 3.5, -1, 0.25, 4.25
+    -1,
+    -0.5,
+    2,
+    0.5,
+    -1,
+    2.25,
+    1,
+    0.5,
+    2.75,
+    -0.75,
+    1,
+    3,
+    -0.5,
+    -0.5,
+    4,
+    0.75,
+    -0.25,
+    4.5,
+    0.25,
+    1,
+    3.5,
+    -1,
+    0.25,
+    4.25
   );
-  const observations = Float32Array.from(projectPose(cameraPositions, [0.03, -0.025, 0.04, 0.12, -0.08, 0.16]));
+  const observations = Float32Array.from(
+    projectPose(cameraPositions, [0.03, -0.025, 0.04, 0.12, -0.08, 0.16])
+  );
   observations[0] += 0.24;
   observations[1] -= 0.17;
   return {cameraPositions, observations};
@@ -143,8 +182,30 @@ export function createCoupledPoseScene(): {cameraPositions: Float32Array; observ
 /** Eight reflection-symmetric points, two projected radii, common camera depth 2. */
 export function createRadialPoseScene(factor: number) {
   const cameraPositions = Float32Array.of(
-    1, 0, 2, -1, 0, 2, 0, 1, 2, 0, -1, 2,
-    2, 0, 2, -2, 0, 2, 0, 2, 2, 0, -2, 2
+    1,
+    0,
+    2,
+    -1,
+    0,
+    2,
+    0,
+    1,
+    2,
+    0,
+    -1,
+    2,
+    2,
+    0,
+    2,
+    -2,
+    0,
+    2,
+    0,
+    2,
+    2,
+    0,
+    -2,
+    2
   );
   const observations = Float32Array.from(
     projectPose(cameraPositions, new Float64Array(6)),
@@ -186,8 +247,9 @@ export function createPoseBatchFixture() {
 
 /** Large cancelling residuals plus seven copies of a smaller, improving radial residual. */
 export function createSmallImprovementScene(change: number, largeLossFirst: boolean) {
-  const {cameraPositions: radialPoints, observations: radialObservations} =
-    createRadialPoseScene(1 + change);
+  const {cameraPositions: radialPoints, observations: radialObservations} = createRadialPoseScene(
+    1 + change
+  );
   const observationCount = 58;
   const cameraPositions = new Float32Array(observationCount * 3);
   const observations = new Float32Array(observationCount * 2);
@@ -209,7 +271,18 @@ export function createRankThresholdScene(radius: number, unitScale: number) {
   const imageRadius = radius / 8192;
   return {
     cameraPositions: Float32Array.of(
-      lateral, 0, depth, -lateral, 0, depth, 0, lateral, depth, 0, -lateral, depth
+      lateral,
+      0,
+      depth,
+      -lateral,
+      0,
+      depth,
+      0,
+      lateral,
+      depth,
+      0,
+      -lateral,
+      depth
     ),
     observations: Float32Array.of(imageRadius, 0, -imageRadius, 0, 0, imageRadius, 0, -imageRadius)
   };

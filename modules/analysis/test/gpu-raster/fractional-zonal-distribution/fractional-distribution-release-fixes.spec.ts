@@ -122,36 +122,36 @@ it('reports a lost centered variance residual through the packed and named statu
   expect(rows['nonFiniteResult']).toEqual(Uint32Array.of(1));
 });
 
-it.each(['exactextract', 'inverse-cdf'] as const)(
-  'sorts through the tiny-weight maximum at q = 1 for %s',
-  async quantileMethod => {
-    const device = await getWebGPUTestDevice();
-    requireTestDevice(device);
-    const values = Float32Array.of(2, 0, 1);
-    const weights = Float32Array.of(2 ** -26, 1, 2 ** -26);
-    const input = createUnitDistributionInput(values, Float32Array.of(0, 0.5, 1));
-    input.observationWeights = weights;
-    const [minimum, maximum] = getSortedFractionalEndpoints(values, weights);
-    const expected = Float32Array.of(minimum, quantileMethod === 'exactextract' ? 0.5 : 0, maximum);
-    const props = {
-      ...DISTRIBUTION_PROPS,
-      probabilityCount: input.probabilities.length,
-      quantileMethod
-    };
-    for (const Operation of [
-      GPURasterFractionalZonalDistributionOperation,
-      CPURasterFractionalZonalDistributionOperation
-    ]) {
-      const rows = await runOperationGraph(device, {
-        inputs: getDistributionGraphInputs(input),
-        operations: [new Operation(props)],
-        outputs: ['quantiles', 'quantileValidity']
-      });
-      expect(rows['quantiles']).toEqual(expected);
-      expect(rows['quantileValidity']).toEqual(Uint32Array.of(1, 1, 1));
-    }
+it.each([
+  'exactextract',
+  'inverse-cdf'
+] as const)('sorts through the tiny-weight maximum at q = 1 for %s', async quantileMethod => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const values = Float32Array.of(2, 0, 1);
+  const weights = Float32Array.of(2 ** -26, 1, 2 ** -26);
+  const input = createUnitDistributionInput(values, Float32Array.of(0, 0.5, 1));
+  input.observationWeights = weights;
+  const [minimum, maximum] = getSortedFractionalEndpoints(values, weights);
+  const expected = Float32Array.of(minimum, quantileMethod === 'exactextract' ? 0.5 : 0, maximum);
+  const props = {
+    ...DISTRIBUTION_PROPS,
+    probabilityCount: input.probabilities.length,
+    quantileMethod
+  };
+  for (const Operation of [
+    GPURasterFractionalZonalDistributionOperation,
+    CPURasterFractionalZonalDistributionOperation
+  ]) {
+    const rows = await runOperationGraph(device, {
+      inputs: getDistributionGraphInputs(input),
+      operations: [new Operation(props)],
+      outputs: ['quantiles', 'quantileValidity']
+    });
+    expect(rows['quantiles']).toEqual(expected);
+    expect(rows['quantileValidity']).toEqual(Uint32Array.of(1, 1, 1));
   }
-);
+});
 
 it.each(FRACTIONAL_MOMENT_RANGE_CASES)('$name', async fixture => {
   const device = await getWebGPUTestDevice();

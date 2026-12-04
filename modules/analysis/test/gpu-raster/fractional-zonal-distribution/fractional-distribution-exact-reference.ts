@@ -27,6 +27,12 @@ export const FRACTIONAL_FIRST_MOMENT_CASES = [
     weights: [2 ** -120, 2 ** -90]
   },
   {
+    // The dominant weighted offset is 2^-152, below even the float32 subnormal range.
+    name: 'centered product rounds to zero while the mean remains representable',
+    values: [-(2 ** -52), 0],
+    weights: [2 ** -120, 2 ** -100]
+  },
+  {
     name: 'zero anchor, tiny positive observation',
     values: [0, 2 ** -40],
     weights: [2 ** -90, 2 ** -120]

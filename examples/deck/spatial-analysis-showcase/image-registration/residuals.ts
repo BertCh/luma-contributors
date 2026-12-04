@@ -13,7 +13,8 @@ export function getRegistrationResiduals(
   function measure(point: PixelPoint, observed: PixelPoint) {
     if (!fitAvailable) return undefined;
     const [column, row] = point;
-    const [columnScale, columnShear, columnTranslation, rowShear, rowScale, rowTranslation] = affine.coefficients;
+    const [columnScale, columnShear, columnTranslation, rowShear, rowScale, rowTranslation] =
+      affine.coefficients;
     const recovered: PixelPoint = [
       columnScale * column + columnShear * row + columnTranslation,
       rowShear * column + rowScale * row + rowTranslation
@@ -30,7 +31,9 @@ export function getRegistrationResiduals(
     const observed = getPoint(second.coordinates, rightRow);
     const residual = measure(source, observed);
     const classification = residual
-      ? residual.distance <= inlierRadius ? 'Host inlier' : 'Host outlier'
+      ? residual.distance <= inlierRadius
+        ? 'Host inlier'
+        : 'Host outlier'
       : 'Fit unavailable';
     return {
       leftRow,
@@ -46,7 +49,10 @@ export function getRegistrationResiduals(
     ...getUnmatched('First', first, matchedFirst, matches.status.complete !== 0),
     ...getUnmatched('Second', second, matchedSecond, matches.status.complete !== 0)
   ];
-  const controls = controlPoints.map(point => ({...point, residual: measure(point.first, point.second)}));
+  const controls = controlPoints.map(point => ({
+    ...point,
+    residual: measure(point.first, point.second)
+  }));
   return {pairs, unmatched, controls};
 }
 
@@ -64,7 +70,9 @@ function getUnmatched(
   for (let row = 0; row < features.validity.length; row++) {
     if (!matched.has(row)) {
       const classification = features.validity[row]
-        ? (complete ? 'Unmatched' : 'Match unavailable')
+        ? complete
+          ? 'Unmatched'
+          : 'Match unavailable'
         : 'Invalid feature';
       rows.push({
         image,

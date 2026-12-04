@@ -388,7 +388,13 @@ export function drawCoefficientPanel(
             ...label,
             group: label.group ? `standard-error-${label.group}` : undefined
           })),
-          {text: 'Std. error', at: [right, top], anchor: 'top-right', offset: [0, -2], role: 'title'}
+          {
+            text: 'Std. error',
+            at: [right, top],
+            anchor: 'top-right',
+            offset: [0, -2],
+            role: 'title'
+          }
         ]
       };
       layers.push({layer: 'text', ...mergeText(text, errorText)});

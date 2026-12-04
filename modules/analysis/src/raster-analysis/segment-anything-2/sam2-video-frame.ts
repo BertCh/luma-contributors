@@ -18,6 +18,7 @@ import {
 import {getSAM2FeatureSizes, type SAM2Grid, type SAM2ModelShape} from './sam2-parameters';
 import {SAM2Program} from './sam2-program';
 import {SAM2_FIRST_MASK_TOKEN, type SAM2PromptShape} from './sam2-prompts';
+import {planSAM2VideoBinaryMask} from './sam2-video-binary-mask';
 import {planSAM2MemoryAttention} from './sam2-video-memory';
 import {
   getSAM2VideoMemoryLayout,
@@ -34,6 +35,7 @@ const BINARY_MEMORY_LOGIT = 1024;
 
 type FrameShape = SAM2PromptShape & {
   stage: 'initialize' | 'track';
+  inputMode?: 'decoder' | 'binary-mask';
   memoryCapacity: number;
 };
 
@@ -48,7 +50,9 @@ export function planSAM2VideoFrame(
   const {stage, memoryCapacity} = options;
   const width = model.channels;
   const {side, spatialLength, memoryLength} = getSAM2VideoMemoryLayout(
-    memoryCapacity, model, memoryChannels
+    memoryCapacity,
+    model,
+    memoryChannels
   );
   const memory = mobileSAMPort('memory', memoryLength, 'float32');
   const memoryState = mobileSAMPort('memoryState', SAM2_VIDEO_STATE_LENGTH, 'uint32');
@@ -71,7 +75,9 @@ export function planSAM2VideoFrame(
       var valid = objectIdentity != 0xffffffffu;
       var full = false;
       var nextCount = 1u;
-      ${stage === 'track' ? /* wgsl */ `
+      ${
+        stage === 'track'
+          ? /* wgsl */ `
         let frameIndex = parameters[parametersOffset];
         let count = memoryState[memoryStateOffset];
         let previous = memoryState[memoryStateOffset + 1u];
@@ -80,7 +86,9 @@ export function planSAM2VideoFrame(
           frameIndex > previous && frameIndex - previous == 1u;
         full = valid && count == ${memoryCapacity}u;
         nextCount = count + 1u;
-      ` : ''}
+      `
+          : ''
+      }
       // The clip length counts committed frames starting at the prompt, regardless of its index.
       let withinClip = totalVideoFrames == 0u || nextCount <= totalVideoFrames;
       let canCommit = valid && certified && !full && withinClip;
@@ -91,108 +99,171 @@ export function planSAM2VideoFrame(
     `
   );
 
-  const vision = mobileSAMPort('features.embedding', getSAM2FeatureSizes(model).embedding, 'float32');
+  const vision = mobileSAMPort(
+    'features.embedding',
+    getSAM2FeatureSizes(model).embedding,
+    'float32'
+  );
   const checks: SAM2CompletionCheck[] = [
     {value: admitted, expected: 1},
     {value: findSAM2InvalidWords(program, 'video-raw-embedding', vision), expected: 0}
   ];
-  let conditioned: MobileSAMTensor;
-  if (stage === 'initialize') {
+  const binary =
+    options.inputMode === 'binary-mask'
+      ? planSAM2VideoBinaryMask(program, model.imageSize)
+      : undefined;
+  let conditioned = vision;
+  if (stage === 'initialize' && !binary) {
     const noMemory = program.weight('no_mem_embed', [1, 1, width]);
     conditioned = program.allocate('video-initial-embedding', vision.length, 'float32');
     program.kernel(
-      conditioned.name, {vision, weights: program.weightTensor(noMemory)}, {conditioned},
-      vision.length, /* wgsl */ `
+      conditioned.name,
+      {vision, weights: program.weightTensor(noMemory)},
+      {conditioned},
+      vision.length,
+      /* wgsl */ `
         conditioned[conditionedOffset + index] = vision[visionOffset + index] +
           weights[weightsOffset + ${noMemory.offset}u + index % ${width}u];
       `
     );
-  } else {
+  } else if (stage === 'track') {
     conditioned = planSAM2MemoryAttention(
-      program, {side, width, memoryChannels, memoryDepth, memoryCapacity},
-      vision, memory, admission, parameters, checks
+      program,
+      {side, width, memoryChannels, memoryDepth, memoryCapacity},
+      vision,
+      memory,
+      admission,
+      parameters,
+      checks
     );
   }
 
-  const heads = planSAM2DecoderHeads(program, model, grid, options, conditioned);
-  const {logits, scores, objectScore, queries, lowSide} = heads;
-  const lowArea = lowSide ** 2;
+  const heads = planSAM2DecoderHeads(
+    program,
+    model,
+    grid,
+    options,
+    conditioned,
+    binary?.pointerPrompt
+  );
+  const {objectScore: decoderObjectScore, queries} = heads;
   // A box adds two sparse points. Zero or one point uses the best of mask tokens 1–3.
-  const multimask = options.pointCount + (options.hasBox ? 2 : 0) <= 1;
-  const {selected, score} = planSAM2VideoMaskSelection(program, logits, scores, lowArea, multimask);
-
-  const lowLogits = program.allocate('video-native-logits', lowArea, 'float32');
-  program.kernel(lowLogits.name, {logits, objectScore, selected}, {lowLogits}, lowArea, /* wgsl */ `
-    let maskIndex = selected[selectedOffset];
-    lowLogits[lowLogitsOffset + index] = select(
-      ${NO_OBJECT_LOGIT}.0, logits[logitsOffset + maskIndex * ${lowArea}u + index],
-      objectScore[objectScoreOffset] > 0.0
-    );
-  `);
-
-  const gridLogits = program.allocate('video-grid-logits', grid.width * grid.height, 'float32');
-  program.kernel(gridLogits.name, {lowLogits}, {gridLogits}, gridLogits.length, /* wgsl */ `
-    let pixel = vec2u(index % ${grid.width}u, index / ${grid.width}u);
-    let coordinate = resizeCoordinate(
-      pixel, vec2u(${lowSide}u), vec2u(${grid.width}u, ${grid.height}u)
-    );
-    let corners = bilinearCornerIndices(coordinate, vec2u(${lowSide}u));
-    let values = vec4f(lowLogits[lowLogitsOffset + corners.x], lowLogits[lowLogitsOffset + corners.y],
-      lowLogits[lowLogitsOffset + corners.z], lowLogits[lowLogitsOffset + corners.w]);
-    gridLogits[gridLogitsOffset + index] = interpolateBilinear(values, fract(coordinate));
-  `, {declarations: EFFICIENT_TAM_RESIZE_WGSL});
+  const multimask = !binary && options.pointCount + (options.hasBox ? 2 : 0) <= 1;
+  const prediction = binary ?? planSAM2VideoDecoderPrediction(program, heads, multimask);
+  const {lowLogits, lowSide, objectScore, score} = prediction;
+  const gridLogits = resizeSAM2VideoLogits(program, grid, lowLogits, lowSide);
+  const selected = multimask && 'selected' in prediction ? prediction.selected : undefined;
 
   const maskToken = program.allocate('video-object-mask-token', width, 'float32');
   // Single-mask stability fallback changes the published mask, but its pointer still uses token zero.
-  program.kernel(maskToken.name, {queries, ...(multimask && {selected})}, {maskToken}, width, /* wgsl */ `
-    let row = ${SAM2_FIRST_MASK_TOKEN}u${multimask ? ' + selected[selectedOffset]' : ''};
+  program.kernel(
+    maskToken.name,
+    {queries, ...(selected && {selected})},
+    {maskToken},
+    width,
+    /* wgsl */ `
+    let row = ${SAM2_FIRST_MASK_TOKEN}u${selected ? ' + selected[selectedOffset]' : ''};
     maskToken[maskTokenOffset + index] = queries[queriesOffset + row * ${width}u + index];
-  `);
-  const first = projectMobileSAM(program, 'obj_ptr_proj.layers.0', maskToken, 1, width, width, 'relu');
+  `
+  );
+  const first = projectMobileSAM(
+    program,
+    'obj_ptr_proj.layers.0',
+    maskToken,
+    1,
+    width,
+    width,
+    'relu'
+  );
   const second = projectMobileSAM(program, 'obj_ptr_proj.layers.1', first, 1, width, width, 'relu');
-  const projectedPointer = projectMobileSAM(program, 'obj_ptr_proj.layers.2', second, 1, width, width);
+  const projectedPointer = projectMobileSAM(
+    program,
+    'obj_ptr_proj.layers.2',
+    second,
+    1,
+    width,
+    width
+  );
   const absentPointer = program.weight('no_obj_ptr', [1, width]);
   const pointer = program.allocate('video-object-pointer', width, 'float32');
+  // The decoder first applies its own occlusion gate to the pointer. A supplied
+  // mask then also substitutes the absent pointer when that mask is empty.
   program.kernel(
-    pointer.name, {projectedPointer, objectScore, weights: program.weightTensor(absentPointer)},
-    {pointer}, width, /* wgsl */ `
+    pointer.name,
+    {
+      projectedPointer,
+      objectScore,
+      ...(binary && {decoderObjectScore}),
+      weights: program.weightTensor(absentPointer)
+    },
+    {pointer},
+    width,
+    /* wgsl */ `
       pointer[pointerOffset + index] = select(
         weights[weightsOffset + ${absentPointer.offset}u + index],
-        projectedPointer[projectedPointerOffset + index], objectScore[objectScoreOffset] > 0.0
+        projectedPointer[projectedPointerOffset + index], objectScore[objectScoreOffset] > 0.0${
+          binary ? ' && decoderObjectScore[decoderObjectScoreOffset] > 0.0' : ''
+        }
       );
     `
   );
 
   // EfficientTAM-Ti shares Tiny's stride-16 mask encoder: four padded 3×3 downsamplers,
   // two depthwise ConvNeXt fusion blocks and a pointwise memory projection.
-  const clickedLogits = stage === 'initialize' && (options.pointCount > 0 || options.hasBox)
-    ? planSAM2ClickedMemoryLogits(program, lowLogits, lowSide, model.imageSize)
-    : undefined;
+  // Predictor preflight reconstructs the stored native logits for each interacted frame.
+  const interactionLogits =
+    stage === 'initialize' && (binary || options.pointCount > 0 || options.hasBox)
+      ? planSAM2ClickedMemoryLogits(program, lowLogits, lowSide, model.imageSize)
+      : undefined;
   const encoded = planEfficientTAMMemoryEncoder(
     program,
-    {...EFFICIENT_TAM_CONFIGURATION, imageSize: model.imageSize, embeddingChannels: width, memoryChannels},
-    vision, lowLogits, clickedLogits
+    {
+      ...EFFICIENT_TAM_CONFIGURATION,
+      imageSize: model.imageSize,
+      embeddingChannels: width,
+      memoryChannels
+    },
+    vision,
+    lowLogits,
+    interactionLogits
   );
   const absentSpatial = program.weight('no_obj_embed_spatial', [1, memoryChannels]);
   const candidate = program.allocate('video-memory-candidate', spatialLength, 'float32');
   program.kernel(
-    candidate.name, {encoded, objectScore, weights: program.weightTensor(absentSpatial)},
-    {candidate}, spatialLength, /* wgsl */ `
+    candidate.name,
+    {encoded, objectScore, weights: program.weightTensor(absentSpatial)},
+    {candidate},
+    spatialLength,
+    /* wgsl */ `
       let offset = select(weights[weightsOffset + ${absentSpatial.offset}u + index % ${memoryChannels}u],
         0.0, objectScore[objectScoreOffset] > 0.0);
       candidate[candidateOffset + index] = encoded[encodedOffset + index] + offset;
     `
   );
   for (const source of [gridLogits, maskToken, projectedPointer]) {
-    checks.push({value: findSAM2InvalidWords(program, `${source.name}-finite`, source), expected: 0});
+    checks.push({
+      value: findSAM2InvalidWords(program, `${source.name}-finite`, source),
+      expected: 0
+    });
   }
-  const complete = planSAM2VideoCommit(program, {
-    admission, parameters, candidate, pointer, memory, memoryState
-  }, [
-    ...checks, ...heads.checks,
-    ...program.attentionCompletes.map(value => ({value, expected: 1 as const})),
-    ...findSAM2InvalidWeights(program)
-  ]);
+  if (binary) checks.push({value: binary.invalid, expected: 0});
+  const complete = planSAM2VideoCommit(
+    program,
+    {
+      admission,
+      parameters,
+      candidate,
+      pointer,
+      memory,
+      memoryState
+    },
+    [
+      ...checks,
+      ...(binary ? heads.pointerChecks : heads.checks),
+      ...program.attentionCompletes.map(value => ({value, expected: 1 as const})),
+      ...findSAM2InvalidWeights(program)
+    ]
+  );
 
   publishSAM2Tensor(program, 'output.lowResolutionLogits', lowLogits, complete);
   publishSAM2Tensor(program, 'output.maskLogits', gridLogits, complete);
@@ -201,35 +272,98 @@ export function planSAM2VideoFrame(
   return program;
 }
 
-function planSAM2VideoMaskSelection(
-  program: SAM2Program, logits: MobileSAMTensor, scores: MobileSAMTensor, lowArea: number,
+function planSAM2VideoDecoderPrediction(
+  program: SAM2Program,
+  {logits, scores, objectScore, lowSide}: ReturnType<typeof planSAM2DecoderHeads>,
   multimask: boolean
 ) {
+  const lowArea = lowSide ** 2;
   const selected = multimask
     ? program.allocate('video-selected-mask', 1, 'uint32')
     : selectSAM2StableMask(program, logits, scores, lowArea);
   if (multimask) {
-    program.kernel('select-video-mask', {scores}, {selected}, 1, /* wgsl */ `
+    program.kernel(
+      'select-video-mask',
+      {scores},
+      {selected},
+      1,
+      /* wgsl */ `
       var best = 1u;
       for (var candidate = 2u; candidate < 4u; candidate++) {
         if (scores[scoresOffset + candidate] > scores[scoresOffset + best]) { best = candidate; }
       }
       selected[selectedOffset] = best;
-    `);
+    `
+    );
   }
   const score = program.allocate('video-selected-iou', 1, 'float32');
-  program.kernel(score.name, {scores, selected}, {score}, 1, /* wgsl */ `
+  program.kernel(
+    score.name,
+    {scores, selected},
+    {score},
+    1,
+    /* wgsl */ `
     score[scoreOffset] = scores[scoresOffset + selected[selectedOffset]];
-  `);
-  return {selected, score};
+  `
+  );
+  const lowLogits = program.allocate('video-native-logits', lowArea, 'float32');
+  program.kernel(
+    lowLogits.name,
+    {logits, objectScore, selected},
+    {lowLogits},
+    lowArea,
+    /* wgsl */ `
+    let maskIndex = selected[selectedOffset];
+    lowLogits[lowLogitsOffset + index] = select(
+      ${NO_OBJECT_LOGIT}.0, logits[logitsOffset + maskIndex * ${lowArea}u + index],
+      objectScore[objectScoreOffset] > 0.0
+    );
+  `
+  );
+  return {selected, score, objectScore, lowLogits, lowSide};
 }
 
-/** Resize before thresholding. Zero is background, as in the upstream click-prompt path. */
+function resizeSAM2VideoLogits(
+  program: SAM2Program,
+  grid: SAM2Grid,
+  source: MobileSAMTensor,
+  sourceSide: number
+) {
+  const gridLogits = program.allocate('video-grid-logits', grid.width * grid.height, 'float32');
+  program.kernel(
+    gridLogits.name,
+    {lowLogits: source},
+    {gridLogits},
+    gridLogits.length,
+    /* wgsl */ `
+    let pixel = vec2u(index % ${grid.width}u, index / ${grid.width}u);
+    let coordinate = resizeCoordinate(
+      pixel, vec2u(${sourceSide}u), vec2u(${grid.width}u, ${grid.height}u)
+    );
+    let corners = bilinearCornerIndices(coordinate, vec2u(${sourceSide}u));
+    let values = vec4f(lowLogits[lowLogitsOffset + corners.x], lowLogits[lowLogitsOffset + corners.y],
+      lowLogits[lowLogitsOffset + corners.z], lowLogits[lowLogitsOffset + corners.w]);
+    gridLogits[gridLogitsOffset + index] = interpolateBilinear(values, fract(coordinate));
+  `,
+    {declarations: EFFICIENT_TAM_RESIZE_WGSL}
+  );
+  return gridLogits;
+}
+
+/** Resize before thresholding. Zero is background in the upstream predictor's interacted frames. */
 export function planSAM2ClickedMemoryLogits(
-  program: SAM2Program, lowLogits: MobileSAMTensor, lowSide: number, imageSize: number
+  program: SAM2Program,
+  lowLogits: MobileSAMTensor,
+  lowSide: number,
+  imageSize: number
 ) {
   const clickedLogits = program.allocate('video-clicked-memory-logits', imageSize ** 2, 'float32');
-  program.kernel(clickedLogits.name, {lowLogits}, {clickedLogits}, clickedLogits.length, /* wgsl */ `
+  program.kernel(
+    clickedLogits.name,
+    {lowLogits},
+    {clickedLogits},
+    clickedLogits.length,
+    /* wgsl */ `
     let pixel = vec2u(index % ${imageSize}u, index / ${imageSize}u);
     let coordinate = resizeCoordinate(pixel, vec2u(${lowSide}u), vec2u(${imageSize}u));
     let corners = bilinearCornerIndices(coordinate, vec2u(${lowSide}u));
@@ -237,7 +371,9 @@ export function planSAM2ClickedMemoryLogits(
       lowLogits[lowLogitsOffset + corners.z], lowLogits[lowLogitsOffset + corners.w]);
     let logit = interpolateBilinear(values, fract(coordinate));
     clickedLogits[clickedLogitsOffset + index] = select(-${BINARY_MEMORY_LOGIT}.0, ${BINARY_MEMORY_LOGIT}.0, logit > 0.0);
-  `, {declarations: EFFICIENT_TAM_RESIZE_WGSL});
+  `,
+    {declarations: EFFICIENT_TAM_RESIZE_WGSL}
+  );
   return clickedLogits;
 }
 

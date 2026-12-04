@@ -562,9 +562,10 @@ function extractMap(
       capture => capture.geometry?.kind === 'single-ring-polygons' && capture.role === 'output'
     ) ?? geometric.find(capture => capture.geometry?.kind === 'single-ring-polygons');
   const polygonProject = polygonOutput ? placedRaster?.projectOverlay(polygonOutput) : undefined;
-  const polygonLayer = polygonOutput && (!placedRaster || polygonProject)
-    ? makePolygonCentroidLayer(polygonOutput, byName, byId)
-    : undefined;
+  const polygonLayer =
+    polygonOutput && (!placedRaster || polygonProject)
+      ? makePolygonCentroidLayer(polygonOutput, byName, byId)
+      : undefined;
 
   const allPoints: {
     name: string;
@@ -627,9 +628,10 @@ function extractMap(
   return {
     map: {
       title: raster ? raster.name : (layers[0]?.name ?? scenarioId),
-      aspectRatio: Number.isFinite(worldAspectRatio) && worldAspectRatio > 0
-        ? worldAspectRatio
-        : Math.min(2, Math.max(0.5, frame.width / frame.height || 1)),
+      aspectRatio:
+        Number.isFinite(worldAspectRatio) && worldAspectRatio > 0
+          ? worldAspectRatio
+          : Math.min(2, Math.max(0.5, frame.width / frame.height || 1)),
       ...(raster ? {raster} : {}),
       layers
     }

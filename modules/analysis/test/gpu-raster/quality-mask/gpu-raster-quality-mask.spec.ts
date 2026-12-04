@@ -73,186 +73,188 @@ function packSignedTextureWords(words: Int32Array): Int32Array {
   return texels;
 }
 
-it.each(['uint32 buffer', 'sint32 buffer', 'uint32 texture', 'sint32 texture'] as const)(
-  'checks every four-bit word and native high bits on the %s route',
-  async route => {
-    const device = await getWebGPUTestDevice();
-    requireTestDevice(device);
-    const fixture = createFixture(device);
-    const {graph, allocate, importTexture} = fixture;
-    const {width, height, values, validity, noDataWord} = makeQualityMaskScene();
-    const count = values.length;
-    const signedWords = new Int32Array(values.buffer);
-    const signedNoData = new Int32Array(Uint32Array.of(noDataWord).buffer)[0];
-    const sourceValidity = allocate('source-validity', 'uint32', Uint32Array.of(91, ...validity, 92));
-    const maskOutput = allocate('keep-mask', 'uint32', new Uint32Array(count + 3).fill(41));
-    const validityOutput = allocate('validity', 'uint32', new Uint32Array(count + 3).fill(73));
-    const invalidOutput = allocate('invalid-input', 'uint32', Uint32Array.of(56, 56, 56));
-    const parameters = new GPUParameterBuffer(device, {
-      id: 'quality-policy',
+it.each([
+  'uint32 buffer',
+  'sint32 buffer',
+  'uint32 texture',
+  'sint32 texture'
+] as const)('checks every four-bit word and native high bits on the %s route', async route => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = createFixture(device);
+  const {graph, allocate, importTexture} = fixture;
+  const {width, height, values, validity, noDataWord} = makeQualityMaskScene();
+  const count = values.length;
+  const signedWords = new Int32Array(values.buffer);
+  const signedNoData = new Int32Array(Uint32Array.of(noDataWord).buffer)[0];
+  const sourceValidity = allocate('source-validity', 'uint32', Uint32Array.of(91, ...validity, 92));
+  const maskOutput = allocate('keep-mask', 'uint32', new Uint32Array(count + 3).fill(41));
+  const validityOutput = allocate('validity', 'uint32', new Uint32Array(count + 3).fill(73));
+  const invalidOutput = allocate('invalid-input', 'uint32', Uint32Array.of(56, 56, 56));
+  const parameters = new GPUParameterBuffer(device, {
+    id: 'quality-policy',
+    format: 'uint32',
+    length: GPU_RASTER_QUALITY_MASK_PARAMETER_LENGTH,
+    values: getGPURasterQualityMaskParameterValues()
+  });
+  let compiled: CompiledGPUCommandGraph | undefined;
+  try {
+    const validityView = graph.createDataView(sourceValidity.view.buffer, {
       format: 'uint32',
-      length: GPU_RASTER_QUALITY_MASK_PARAMETER_LENGTH,
-      values: getGPURasterQualityMaskParameterValues()
+      byteOffset: 4,
+      length: count
     });
-    let compiled: CompiledGPUCommandGraph | undefined;
-    try {
-      const validityView = graph.createDataView(sourceValidity.view.buffer, {
-        format: 'uint32',
-        byteOffset: 4,
-        length: count
-      });
-      const unsignedMetadata = {
-        id: 'flags',
-        format: 'uint32',
-        validity: validityView,
-        noDataValue: noDataWord
-      } as const;
-      const signedMetadata = {
-        id: 'flags',
-        format: 'sint32',
-        validity: validityView,
-        noDataValue: signedNoData
-      } as const;
-      let sourceBuffer: Buffer | undefined;
-      let uploadWords: (words: Uint32Array) => void;
-      let input: GPURasterBand<'uint32' | 'sint32'>;
-      if (route === 'uint32 buffer') {
-        const source = allocate('flags', 'uint32', Uint32Array.of(19, ...values, 23));
-        sourceBuffer = source.buffer;
-        uploadWords = words => source.buffer.write(Uint32Array.of(19, ...words, 23));
-        input = {
-          ...unsignedMetadata,
-          storage: {
-            kind: 'buffer',
-            values: graph.createDataView(source.view.buffer, {
-              format: 'uint32',
-              byteOffset: 4,
-              length: count
-            })
-          }
-        };
-      } else if (route === 'sint32 buffer') {
-        const source = allocate('flags', 'sint32', Int32Array.of(19, ...signedWords, 23));
-        sourceBuffer = source.buffer;
-        uploadWords = words =>
-          source.buffer.write(Int32Array.of(19, ...new Int32Array(words.buffer), 23));
-        input = {
-          ...signedMetadata,
-          storage: {
-            kind: 'buffer',
-            values: graph.createDataView(source.view.buffer, {
-              format: 'sint32',
-              byteOffset: 4,
-              length: count
-            })
-          }
-        };
-      } else if (route === 'uint32 texture') {
-        const {texture, view} = importTexture('r32uint', width, height, values);
-        uploadWords = words => texture.writeData(words);
-        input = {
-          ...unsignedMetadata,
-          storage: {kind: 'texture', view}
-        };
-      } else {
-        const {texture, view} = importTexture(
-          'rgba32sint',
-          width,
-          height,
-          packSignedTextureWords(signedWords)
-        );
-        uploadWords = words =>
-          texture.writeData(packSignedTextureWords(new Int32Array(words.buffer)));
-        input = {
-          ...signedMetadata,
-          storage: {kind: 'texture', view, channel: 2}
-        };
-      }
-      graph.add(
-        new GPURasterQualityMask({
-          grid: {width, height, affine: [2, 1, -15, 0.5, -3, 21], pixelInterpretation: 'area'},
-          input,
-          parameters: parameters.importToGraph(graph),
-          output: {
-            outputMask: graph.createDataView(maskOutput.view.buffer, {
-              format: 'uint32',
-              byteOffset: 4,
-              length: count + 1
-            }),
-            validity: graph.createDataView(validityOutput.view.buffer, {
-              format: 'uint32',
-              byteOffset: 4,
-              length: count + 1
-            }),
-            status: {
-              invalidInput: graph.createDataView(invalidOutput.view.buffer, {
-                format: 'uint32',
-                byteOffset: 4,
-                length: 1
-              })
-            }
-          }
-        })
-      );
-      const compiledGraph = graph.compile();
-      compiled = compiledGraph;
-      const frameValidity = validity.slice();
-      const frameWords = values.slice();
-      const frameSignedWords = new Int32Array(frameWords.buffer);
-      const compareFrame = async (requiredBits: number, rejectedBits: number): Promise<number[]> => {
-        submitGraph(device, compiledGraph);
-        const expected = decodeQualityMaskOnCPU(
-          input.format === 'sint32' ? frameSignedWords : frameWords,
-          frameValidity,
-          input.noDataValue,
-          requiredBits,
-          rejectedBits
-        );
-        const mask = await readUint32(maskOutput.buffer);
-        expect(mask).toEqual([41, ...expected.mask, 41, 41]);
-        expect(await readUint32(validityOutput.buffer)).toEqual([73, ...expected.validity, 73, 73]);
-        expect(await readUint32(invalidOutput.buffer)).toEqual([56, expected.invalidInput, 56]);
-        return mask.slice(1, count + 1);
-      };
-      parameters.write(getGPURasterQualityMaskParameterValues({requiredBits: 5, rejectedBits: 2}));
-      expect((await compareFrame(5, 2))[5]).toBe(1);
-      // Change a present word while retaining the same policy, texture or buffer, and validity.
-      frameWords[5] = 7;
-      uploadWords(frameWords);
-      expect((await compareFrame(5, 2))[5]).toBe(0);
-      frameWords[5] = 5;
-      uploadWords(frameWords);
-
-      parameters.write(getGPURasterQualityMaskParameterValues({rejectedBits: 6}));
-      const multiBitMask = await compareFrame(0, 6);
-      expect([0, 2, 4, 6].map(index => multiBitMask[index])).toEqual([1, 0, 0, 0]);
-      for (const [requiredBits, rejectedBits, conflicting] of [
-        [0x80000001, 2, false],
-        [0x80000000, 0x80000000, true],
-        [0, 0, false]
-      ] as const) {
-        if (requiredBits === 0 && rejectedBits === 0) {
-          // An earlier accepted high word becomes missing and an earlier missing word returns.
-          frameValidity[33] = 0;
-          frameValidity[16] = 0x80000000;
-          sourceValidity.buffer.write(Uint32Array.of(91, ...frameValidity, 92));
+    const unsignedMetadata = {
+      id: 'flags',
+      format: 'uint32',
+      validity: validityView,
+      noDataValue: noDataWord
+    } as const;
+    const signedMetadata = {
+      id: 'flags',
+      format: 'sint32',
+      validity: validityView,
+      noDataValue: signedNoData
+    } as const;
+    let sourceBuffer: Buffer | undefined;
+    let uploadWords: (words: Uint32Array) => void;
+    let input: GPURasterBand<'uint32' | 'sint32'>;
+    if (route === 'uint32 buffer') {
+      const source = allocate('flags', 'uint32', Uint32Array.of(19, ...values, 23));
+      sourceBuffer = source.buffer;
+      uploadWords = words => source.buffer.write(Uint32Array.of(19, ...words, 23));
+      input = {
+        ...unsignedMetadata,
+        storage: {
+          kind: 'buffer',
+          values: graph.createDataView(source.view.buffer, {
+            format: 'uint32',
+            byteOffset: 4,
+            length: count
+          })
         }
-        parameters.write(
-          conflicting
-            ? Uint32Array.of(requiredBits, rejectedBits)
-            : getGPURasterQualityMaskParameterValues({requiredBits, rejectedBits})
-        );
-        await compareFrame(requiredBits, rejectedBits);
-      }
-      expect(await readUint32(sourceValidity.buffer)).toEqual([91, ...frameValidity, 92]);
-      if (sourceBuffer) expect(await readUint32(sourceBuffer)).toEqual([19, ...values, 23]);
-    } finally {
-      compiled?.destroy();
-      parameters.destroy();
-      fixture.destroy();
+      };
+    } else if (route === 'sint32 buffer') {
+      const source = allocate('flags', 'sint32', Int32Array.of(19, ...signedWords, 23));
+      sourceBuffer = source.buffer;
+      uploadWords = words =>
+        source.buffer.write(Int32Array.of(19, ...new Int32Array(words.buffer), 23));
+      input = {
+        ...signedMetadata,
+        storage: {
+          kind: 'buffer',
+          values: graph.createDataView(source.view.buffer, {
+            format: 'sint32',
+            byteOffset: 4,
+            length: count
+          })
+        }
+      };
+    } else if (route === 'uint32 texture') {
+      const {texture, view} = importTexture('r32uint', width, height, values);
+      uploadWords = words => texture.writeData(words);
+      input = {
+        ...unsignedMetadata,
+        storage: {kind: 'texture', view}
+      };
+    } else {
+      const {texture, view} = importTexture(
+        'rgba32sint',
+        width,
+        height,
+        packSignedTextureWords(signedWords)
+      );
+      uploadWords = words =>
+        texture.writeData(packSignedTextureWords(new Int32Array(words.buffer)));
+      input = {
+        ...signedMetadata,
+        storage: {kind: 'texture', view, channel: 2}
+      };
     }
+    graph.add(
+      new GPURasterQualityMask({
+        grid: {width, height, affine: [2, 1, -15, 0.5, -3, 21], pixelInterpretation: 'area'},
+        input,
+        parameters: parameters.importToGraph(graph),
+        output: {
+          outputMask: graph.createDataView(maskOutput.view.buffer, {
+            format: 'uint32',
+            byteOffset: 4,
+            length: count + 1
+          }),
+          validity: graph.createDataView(validityOutput.view.buffer, {
+            format: 'uint32',
+            byteOffset: 4,
+            length: count + 1
+          }),
+          status: {
+            invalidInput: graph.createDataView(invalidOutput.view.buffer, {
+              format: 'uint32',
+              byteOffset: 4,
+              length: 1
+            })
+          }
+        }
+      })
+    );
+    const compiledGraph = graph.compile();
+    compiled = compiledGraph;
+    const frameValidity = validity.slice();
+    const frameWords = values.slice();
+    const frameSignedWords = new Int32Array(frameWords.buffer);
+    const compareFrame = async (requiredBits: number, rejectedBits: number): Promise<number[]> => {
+      submitGraph(device, compiledGraph);
+      const expected = decodeQualityMaskOnCPU(
+        input.format === 'sint32' ? frameSignedWords : frameWords,
+        frameValidity,
+        input.noDataValue,
+        requiredBits,
+        rejectedBits
+      );
+      const mask = await readUint32(maskOutput.buffer);
+      expect(mask).toEqual([41, ...expected.mask, 41, 41]);
+      expect(await readUint32(validityOutput.buffer)).toEqual([73, ...expected.validity, 73, 73]);
+      expect(await readUint32(invalidOutput.buffer)).toEqual([56, expected.invalidInput, 56]);
+      return mask.slice(1, count + 1);
+    };
+    parameters.write(getGPURasterQualityMaskParameterValues({requiredBits: 5, rejectedBits: 2}));
+    expect((await compareFrame(5, 2))[5]).toBe(1);
+    // Change a present word while retaining the same policy, texture or buffer, and validity.
+    frameWords[5] = 7;
+    uploadWords(frameWords);
+    expect((await compareFrame(5, 2))[5]).toBe(0);
+    frameWords[5] = 5;
+    uploadWords(frameWords);
+
+    parameters.write(getGPURasterQualityMaskParameterValues({rejectedBits: 6}));
+    const multiBitMask = await compareFrame(0, 6);
+    expect([0, 2, 4, 6].map(index => multiBitMask[index])).toEqual([1, 0, 0, 0]);
+    for (const [requiredBits, rejectedBits, conflicting] of [
+      [0x80000001, 2, false],
+      [0x80000000, 0x80000000, true],
+      [0, 0, false]
+    ] as const) {
+      if (requiredBits === 0 && rejectedBits === 0) {
+        // An earlier accepted high word becomes missing and an earlier missing word returns.
+        frameValidity[33] = 0;
+        frameValidity[16] = 0x80000000;
+        sourceValidity.buffer.write(Uint32Array.of(91, ...frameValidity, 92));
+      }
+      parameters.write(
+        conflicting
+          ? Uint32Array.of(requiredBits, rejectedBits)
+          : getGPURasterQualityMaskParameterValues({requiredBits, rejectedBits})
+      );
+      await compareFrame(requiredBits, rejectedBits);
+    }
+    expect(await readUint32(sourceValidity.buffer)).toEqual([91, ...frameValidity, 92]);
+    if (sourceBuffer) expect(await readUint32(sourceBuffer)).toEqual([19, ...values, 23]);
+  } finally {
+    compiled?.destroy();
+    parameters.destroy();
+    fixture.destroy();
   }
-);
+});
 
 it('composes the mask as NDWI band validity and preserves retained spectral words', async () => {
   const device = await getWebGPUTestDevice();

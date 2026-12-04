@@ -20,6 +20,7 @@ import * as ontology from '../../../src/gpu-spatial-analysis/ontology/index';
 import * as gpuTerrain from '../../../src/gpu-terrain/index';
 import * as pointcloudAnalysis from '../../../src/pointcloud-analysis/index';
 import * as splatAnalysis from '../../../src/splat-analysis/index';
+import {PROJECTION_MAXIMUM_CAMERA_GRADIENT_MAGNITUDE} from '../../../src/splat-analysis/training/projection/splat-training-projection-parameters';
 import * as rasterAnalysis from '../../../src/raster-analysis/index';
 import * as inverseProblemTesting from '../../../src/testing/inverse-problem/index';
 import {
@@ -358,7 +359,7 @@ it('registers calibrated plane-sweep depth and its named graph operation', () =>
   const packageName = '@luma-contributors/analysis/raster-analysis';
   const primaryCapability = 'image-plane-sweep-depth';
   const inputs = ['surface', 'attributes', 'parameters'];
-  const outputs = ['surface', 'attributes', 'summary'];
+  const outputs = ['surface', 'points', 'attributes', 'summary'];
   const coordinateModels = ['grid', 'local-cartesian'];
   expect(
     getGPUAnalysisOperator({package: packageName, exportName: 'GPUImagePlaneSweepDepth'})
@@ -1120,7 +1121,9 @@ it('finds acoustic wave propagation by receiver history and stopping status', ()
     ]
   });
   expect(queryGPUAnalysisOperators({input: 'surface', output: 'time-series'})).toContain(operator);
-  expect(queryGPUAnalysisOperators({input: 'voxel-grid', output: 'voxel-grid'})).toContain(operator);
+  expect(queryGPUAnalysisOperators({input: 'voxel-grid', output: 'voxel-grid'})).toContain(
+    operator
+  );
   expect(queryGPUAnalysisOperators({package: packageName, status: 'numericalFailure'})).toContain(
     operator
   );
@@ -1202,17 +1205,23 @@ it.each([
   [
     'GPUTerrainNoisePropagation',
     'terrain-noise-propagation',
-    ['surface', 'points', 'attributes', 'parameters']
+    ['surface', 'points', 'attributes', 'parameters'],
+    ['approximation', 'complete', 'unresolvedCount']
   ],
-  ['GPUTerrainRadioCoverage', 'terrain-radio-coverage', ['surface', 'points', 'parameters']]
-] as const)('publishes %s as a grid-sized receiver surface with model status', (exportName, capability, inputs) => {
+  [
+    'GPUTerrainRadioCoverage',
+    'terrain-radio-coverage',
+    ['surface', 'points', 'parameters'],
+    ['approximation', 'complete']
+  ]
+] as const)('publishes %s as a grid-sized receiver surface with model status', (exportName, capability, inputs, status) => {
   expect(getGPUAnalysisOperator(exportName)).toMatchObject({
     package: '@luma-contributors/analysis/gpu-terrain',
     primaryCapability: capability,
     cardinality: 'fixed-sized',
     inputs,
     outputs: ['surface'],
-    status: ['approximation', 'complete'],
+    status,
     readback: 'none'
   });
   expect(getGPUAnalysisCapabilityCatalog().find(({id}) => id === capability)).toMatchObject({
@@ -1790,7 +1799,11 @@ it('discovers tensor-field street tracing as a bounded planar network constructi
   expect(
     getGPUAnalysisCapabilityCatalog().find(({id}) => id === 'raster-tensor-street-tracing')
   ).toMatchObject({
-    operators: ['GPUTensorFieldStreetTracing', 'GPUStreetParcelExtraction'],
+    operators: [
+      'GPUTensorFieldStreetTracing',
+      'GPUStreetParcelExtraction',
+      'GPUStreetParcelSubdivision'
+    ],
     outputBound: 'capacity-bounded'
   });
 });
@@ -1810,7 +1823,12 @@ it('discovers bounded planar street parcels and their source diagnostics', () =>
     deterministic: true,
     tier: 'reference',
     readback: 'none',
-    status: expect.arrayContaining(['complete', 'inputIncomplete', 'invalidCount', 'unresolvedCount'])
+    status: expect.arrayContaining([
+      'complete',
+      'inputIncomplete',
+      'invalidCount',
+      'unresolvedCount'
+    ])
   });
   expect(queryGPUAnalysisOperators({input: 'network', output: 'polygons'})).toContain(operator);
 });
@@ -1914,23 +1932,29 @@ it('keeps the original exports unchanged and adds the other entry points beside 
   ]);
 
   const all = getGPUAnalysisOperatorCatalog();
-  // The additive entry-point families contribute 549 operators to the full catalog.
+  // Count the historical inventory, the named catalogs and each additive registration.
   expect(all.length).toBe(
     265 +
       1 + // Network traversal adapter.
+      1 + // Directed river reaches to CSR.
       1 + // Batched delta-stepping routing.
       1 + // Explicit graph Fourier coefficients.
       1 + // Graph neural operator.
       2 + // Raster model tensor preparation and restoration.
       1 + // Georeferenced model mask decoding.
+      1 + // Decoded raster window ingestion.
       3 + // Inverse-problem testing helpers.
       3 + // Raster spectral factorization.
       457 +
       1 + // Bounded progressive density.
       2 + // Differentiable flow-field sampling and scalar lag fitting.
       1 + // Street parcel extraction.
+      1 + // Synthetic road scene.
+      1 + // Terrain profiles and directional edge costs.
+      1 + // Street parcel subdivision.
       1 + // Paged branching terrain transport.
       1 + // Segregation counterfactual tables.
+      1 + // Sparse Rank Markov transition counts.
       SPATIOTEMPORAL_REVIEW_OPERATORS.length +
       FITTING_KERNEL_OPERATORS.length +
       REUSED_ANALYSIS_OPERATORS.length +
@@ -1949,8 +1973,83 @@ it('keeps the original exports unchanged and adds the other entry points beside 
       1 + // Incremental terrain cast shadow.
       1 + // Weighted planar sample elimination.
       2 + // Runoff rainfall calibration and multilevel Monte Carlo.
+      1 + // Native runoff scenario ensemble.
       1 + // D-FINE object detection head.
       1 + // Host-paged D8 accumulation.
+      1 + // Extent-based local frame recipe.
+      1 + // Step-indexed simulation forcing.
+      1 + // Minimum-count aggregate suppression.
+      1 + // Exact-time interval overlap join.
+      1 + // Fixed-hyperparameter BYM2 conditional mode.
+      1 + // Diagonal embedding mixture.
+      1 + // Static connected-stage and HAND inundation recipe.
+      2 + // Panoptic and binary extent agreement.
+      1 + // Local interferometric coherence.
+      4 + // Radar backscatter and Sentinel-1 encoder preparation.
+      4 + // Wave refraction, breaking, kinematic bathymetry and surf-zone metrics.
+      1 + // Raster object classification recipe.
+      1 + // Tiled raster export and GPU overviews.
+      1 + // Raster band calibration.
+      1 + // Band-kind-aware raster stack alignment recipe.
+      1 + // Spatial Durbin impacts.
+      1 + // Watershed seam evidence.
+      2 + // Road tile preparation and prepared road extraction.
+      2 + // Raster window execution and reduction.
+      1 + // RPC00B forward projection.
+      1 + // Raster orthorectification.
+      1 + // Image height surface control parameter packer.
+      3 + // RPC point transform and CPU graph operations.
+      1 + // Raster ground control point warp.
+      1 + // Raster dark object correction.
+      1 + // Host LAS point-cloud ingestion.
+      2 + // Host COPC paging and per-page GPU octree indexing.
+      1 + // Partitioned Parquet table ingestion.
+      1 + // Buffered tile feature merge.
+      2 + // Splat triangle-soup welding and indexed expansion.
+      2 + // Host Mesh Arrow ingress and indexed OBJ export.
+      4 + // Hosted GeoArrow geometry port preparation, upload and materialization.
+      1 + // Indexed mesh measures.
+      1 + // Indexed mesh surface sampling.
+      1 + // Quadric mesh simplification.
+      1 + // Packed point-cloud coordinate views.
+      1 + // Point-cloud plane segmentation.
+      1 + // Point-cloud plot metrics.
+      1 + // Classified point cloud to individual tree crowns.
+      1 + // Capacity-bounded point-cloud sections.
+      2 + // Point-cloud rule classification and agreement recipe.
+      1 + // Weighted classification agreement.
+      1 + // Stratified area-adjusted accuracy.
+      1 + // Bounded histogram forest training.
+      1 + // Global Poisson regression.
+      2 + // Column correlation and principal components.
+      3 + // Station stack recipe, lag difference and row projection.
+      1 + // Raster spectral classification.
+      1 + // Polygon attribute raster burn.
+      1 + // Raster to points.
+      2 + // Raster and H3 value exchange.
+      1 + // Terrain DEM difference.
+      1 + // Urban surface recipe.
+      1 + // Urban sun journey recipe.
+      1 + // Contour boxplot vector recipe.
+      1 + // Infinite-slope stability screening.
+      1 + // TIN to grid interpolation.
+      1 + // Terrain wind projection.
+      2 + // GPUNetworkStopTour, addNetworkStopTourLegPathRecipe.
+      1 + // GPUVehicleRelocation.
+      1 + // GPUTrafficAssignment.
+      1 + // GPUFootprintRegularization.
+      2 + // GPURasterGaussianExceedance, GPURasterChangeSignificance.
+      1 + // GPURasterTopographicCorrection.
+      2 + // GPURasterTrainingSamples, GPURasterTrainingFold.
+      1 + // addRoofStatisticsRecipe.
+      1 + // addShorelineChangeRecipe.
+      1 + // addRegressionKrigingRecipe.
+      1 + // GPUIndicatorKriging.
+      1 + // GPUPartitionWindows.
+      1 + // GPUTrajectoryConvoys.
+      1 + // GPUCellWeights.
+      1 + // GPUNetworkAudit.
+      1 + // GPULinkClosureCriticality.
       54 // Other splat analysis.
   );
   expect(
@@ -1970,6 +2069,7 @@ it('keeps the original exports unchanged and adds the other entry points beside 
       )
   ).toEqual(GPU_SPATIAL_ANALYSIS_OPERATORS);
   const capabilities = getGPUAnalysisCapabilityCatalog();
+  expect(capabilities).toHaveLength(380 + 1); // Wave refraction, shoaling and breaking.
   expect(capabilities.slice(0, 49).map(({id}) => id)).toEqual(
     GPU_SPATIAL_ANALYSIS_CAPABILITIES.map(({id}) => id)
   );
@@ -1984,7 +2084,14 @@ it('names the new capability families for what they do, never for a development 
   for (const capability of getGPUAnalysisCapabilityCatalog()) {
     if (original.has(capability.id)) continue;
     expect(capability.id).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
-    expect(capability.id).not.toMatch(/^(expansion|coverage|wave|tranche|platform)-/);
+    if (capability.id === 'wave-refraction') {
+      // "Wave" is the physical phenomenon in this family.
+      expect(capability.operators).toEqual(
+        expect.arrayContaining(['GPUWaveRefraction', 'GPUWaveBreaking'])
+      );
+    } else {
+      expect(capability.id).not.toMatch(/^(expansion|coverage|wave|tranche|platform)-/);
+    }
     expect(capability.operators.length).toBeGreaterThan(0);
   }
 });
@@ -2068,11 +2175,17 @@ it('discovers splat contributors as local Cartesian operators with named limits'
     package: packageName,
     coordinateModel: 'local-cartesian'
   });
+  const meshOperators = ['GPUMeshExpansion', 'GPUMeshWeld'];
   expect(operators.map(({exportName}) => exportName).sort()).toEqual(
     listExportedContributors(splatAnalysis).filter(
-      exportName => exportName !== 'GPUSplatTrainingStep'
+      exportName => exportName !== 'GPUSplatTrainingStep' && !meshOperators.includes(exportName)
     )
   );
+  for (const exportName of meshOperators) {
+    const operator = getGPUAnalysisOperator({package: packageName, exportName});
+    expect(operator).toMatchObject({coordinateModels: ['mixed'], tier: 'scale'});
+    expect(operator?.limits?.length ?? 0, exportName).toBeGreaterThan(0);
+  }
   for (const operator of operators) {
     if (
       operator.exportName === 'GPUVolumeSplatFit' ||
@@ -2183,11 +2296,17 @@ it('matches every splat operator status and named limit to its source declaratio
           ? checker.getTypeAtLocation(variable.name)
           : undefined;
       const label = `${operator.exportName}: ${limit.name}`;
+      if (variable && limit.name === 'PROJECTION_MAXIMUM_CAMERA_GRADIENT_MAGNITUDE') {
+        // The source derives this bound as a power of two, so its declaration type is number.
+        expect(PROJECTION_MAXIMUM_CAMERA_GRADIENT_MAGNITUDE, label).toBe(limit.maximum);
+        continue;
+      }
       if (
         variable &&
         (limit.name === 'GPU_VOLUME_SPLAT_FIT_MAXIMUM_VOXELS' ||
           limit.name === 'GPU_SPLAT_TRIPLET_MAXIMUM_ROWS' ||
-          limit.name === 'GPU_VOLUME_SPLAT_FIT_MAXIMUM_DENSITY')
+          limit.name === 'GPU_VOLUME_SPLAT_FIT_MAXIMUM_DENSITY' ||
+          limit.name === 'GPU_MESH_CONVERSION_MAXIMUM_VERTICES')
       ) {
         // These constants are computed at module load and their declaration types are number.
         expect(splatAnalysis[limit.name], label).toBe(limit.maximum);
@@ -2242,6 +2361,7 @@ it('marks temporal operators as 2d+time', () => {
     'GPUTrackSimilarity',
     'addSpaceTimeHotSpotsRecipe',
     'addPeriodComparisonRecipe',
+    'addShorelineChangeRecipe',
     ...SPATIOTEMPORAL_REVIEW_OPERATORS.filter(
       ({dimensionality}) => dimensionality === '2d+time'
     ).map(({exportName}) => exportName)
@@ -2295,7 +2415,9 @@ it('queries operators by package, tier and capability', () => {
   });
   expect(network.length).toBeGreaterThanOrEqual(37);
   expect(network.map(({exportName}) => exportName)).toContain('GPUNetworkReachability');
-  expect(network.find(({exportName}) => exportName === 'GPUNetworkDeltaSteppingRouting')).toMatchObject({
+  expect(
+    network.find(({exportName}) => exportName === 'GPUNetworkDeltaSteppingRouting')
+  ).toMatchObject({
     primaryCapability: 'network-routing',
     coordinateModels: ['topological'],
     cardinality: 'capacity-bounded',
@@ -2354,6 +2476,39 @@ it('queries cloth ground filtering by capability and sweep budget status', () =>
     status: ['complete', 'converged', 'iterationCount', 'iterationLimitReached', 'approximation']
   });
 });
+it('finds point-cloud rule labels and their agreement pipeline by capability', () => {
+  const packageName = '@luma-contributors/analysis/pointcloud-analysis';
+  const classification = queryGPUAnalysisOperators({
+    package: packageName,
+    primaryCapability: 'pointcloud-rule-classification',
+    status: 'inputIncomplete'
+  });
+  expect(classification.map(({exportName}) => exportName)).toEqual([
+    'GPUPointCloudRuleClassification'
+  ]);
+  expect(classification[0]).toMatchObject({
+    tier: 'scale',
+    cardinality: 'source-sized',
+    coordinateModels: ['none'],
+    status: ['complete', 'invalidCount', 'inputIncomplete'],
+    readback: 'none'
+  });
+  const agreement = queryGPUAnalysisOperators({
+    package: packageName,
+    primaryCapability: 'pointcloud-rule-classification-agreement'
+  });
+  expect(agreement.map(({exportName}) => exportName)).toEqual([
+    'addPointCloudRuleClassificationRecipe'
+  ]);
+  expect(agreement[0].forms?.recipeStages).toEqual([
+    {package: packageName, exportName: 'GPUPointCloudRuleClassification', appliesWhen: 'always'},
+    {
+      package: '@luma-contributors/analysis/dataframe-analysis',
+      exportName: 'GPUClassificationAgreement',
+      appliesWhen: 'always'
+    }
+  ]);
+});
 
 it('queries the point-cloud rasterizer by its aggregation capability', () => {
   const packageName = '@luma-contributors/analysis/pointcloud-analysis';
@@ -2368,6 +2523,44 @@ it('queries the point-cloud rasterizer by its aggregation capability', () => {
     outputs: ['surface'],
     cardinality: 'fixed-sized',
     status: ['complete']
+  });
+});
+
+it('queries the point-cloud section by capability and candidate overflow', () => {
+  const operators = queryGPUAnalysisOperators({
+    package: '@luma-contributors/analysis/gpu-spatial-analysis',
+    primaryCapability: 'pointcloud-section',
+    status: 'candidateOverflow'
+  });
+  expect(operators.map(({exportName}) => exportName)).toEqual(['GPUPointCloudSection']);
+  expect(operators[0]).toMatchObject({
+    tier: 'scale',
+    inputs: ['points', 'lines', 'attributes', 'parameters'],
+    outputs: ['attributes'],
+    coordinateModels: ['planar'],
+    cardinality: 'capacity-bounded',
+    readback: 'none',
+    status: ['count', 'requiredCount', 'overflow', 'candidateOverflow', 'complete', 'validity']
+  });
+});
+
+it('registers COPC paging separately from per-page GPU indexing', () => {
+  const packageName = '@luma-contributors/analysis/pointcloud-analysis';
+  expect(
+    getGPUAnalysisOperator({package: packageName, exportName: 'COPCPointCloudPages'})
+  ).toMatchObject({
+    primaryCapability: 'copc-point-cloud-pages',
+    cardinality: 'capacity-bounded',
+    tier: 'reference'
+  });
+  expect(
+    getGPUAnalysisOperator({package: packageName, exportName: 'GPUCOPCPageOctree'})
+  ).toMatchObject({
+    primaryCapability: 'copc-page-octree',
+    cardinality: 'capacity-bounded',
+    tier: 'scale',
+    status: ['count', 'requiredCount', 'overflow', 'invalidCount', 'complete', 'approximation'],
+    readback: 'none'
   });
 });
 
@@ -2408,6 +2601,25 @@ it('queries point-cloud normal orientation by capability and convergence status'
       'candidateOverflow',
       'inputIncomplete'
     ]
+  });
+});
+
+it('queries bounded point-cloud plane segmentation and its named graph form', () => {
+  const packageName = '@luma-contributors/analysis/pointcloud-analysis';
+  const operators = queryGPUAnalysisOperators({
+    package: packageName,
+    primaryCapability: 'pointcloud-plane-segmentation',
+    status: 'overflow'
+  });
+  expect(operators.map(({exportName}) => exportName)).toEqual(['GPUPointCloudPlaneSegmentation']);
+  expect(operators[0]).toMatchObject({
+    tier: 'scale',
+    inputs: ['points', 'attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    cardinality: 'mixed',
+    semantics: 'approximate',
+    readback: 'none',
+    forms: {gpu: {package: packageName, exportName: 'GPUPointCloudPlaneSegmentationOperation'}}
   });
 });
 

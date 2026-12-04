@@ -17,11 +17,7 @@ export const SOURCE_BANDS = [
   'nonOutlierUpper'
 ] as const;
 
-export const VECTOR_BANDS = [
-  ...SOURCE_BANDS,
-  'centralRegion',
-  'nonOutlierEnvelope'
-] as const;
+export const VECTOR_BANDS = [...SOURCE_BANDS, 'centralRegion', 'nonOutlierEnvelope'] as const;
 
 export function createPolygonDestination(
   view: <Format extends TestFormat>(format: Format, length: number) => GraphDataView<Format>,
@@ -120,7 +116,7 @@ export function rasterizePolygonCenters(
           const firstY = positions[2 * vertex + 1];
           const secondX = positions[2 * vertex + 2];
           const secondY = positions[2 * vertex + 3];
-          if ((firstY > y) !== (secondY > y)) {
+          if (firstY > y !== secondY > y) {
             const crossingX = firstX + ((y - firstY) * (secondX - firstX)) / (secondY - firstY);
             if (x < crossingX) inside = !inside;
           }

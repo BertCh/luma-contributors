@@ -35,7 +35,9 @@ export const INFILTRATION: SedimentWaterSourceCase = {
   cells: [{bed: 3, depth: 1, suspended: 1, infiltration: 4}]
 };
 export const FULL_INFILTRATION: SedimentWaterSourceCase = {
-  cells: [{bed: 3, depth: 1, suspended: 0.5, rainfall: 8, infiltration: 32, rainfallConcentration: 3}]
+  cells: [
+    {bed: 3, depth: 1, suspended: 0.5, rainfall: 8, infiltration: 32, rainfallConcentration: 3}
+  ]
 };
 export const REMAINDER_INFILTRATION: SedimentWaterSourceCase = {
   cells: [{bed: 3, depth: 1, depthRemainder: 2 ** -25, suspended: 1, infiltration: 16}]
@@ -88,7 +90,10 @@ export function computeSedimentWaterSourceReference(input: SedimentWaterSourceCa
     const rainIn = rainWater * (cell.rainfallConcentration ?? 0);
     const suppliedSediment = initialSuspended + rainIn;
     const concentration = suppliedWater ? suppliedSediment / suppliedWater : 0;
-    const infiltration = Math.min(suppliedWater, (cell.infiltration ?? 0) * WATER_SOURCE_TIME_STEP * area);
+    const infiltration = Math.min(
+      suppliedWater,
+      (cell.infiltration ?? 0) * WATER_SOURCE_TIME_STEP * area
+    );
     return {
       water: suppliedWater - infiltration,
       concentration,

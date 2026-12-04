@@ -137,7 +137,10 @@ export default defineOperationRun({
       return {
         values: {confidenceThreshold},
         glyphs: [
-          {shape: 'crosshair', at: getRasterCellCenter(COLUMNS, ROWS, bounds, cell.column, cell.row)}
+          {
+            shape: 'crosshair',
+            at: getRasterCellCenter(COLUMNS, ROWS, bounds, cell.column, cell.row)
+          }
         ],
         readout: `Cutoff ${confidenceThreshold.toFixed(2)}${probabilityReadout}`
       };

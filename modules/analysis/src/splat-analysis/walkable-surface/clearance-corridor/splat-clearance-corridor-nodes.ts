@@ -90,9 +90,19 @@ export function getSplatClearanceCorridorNodes<Parameters>(
       body: CORRIDOR_PREPARE_CANDIDATES_BODY
     })
   );
-  const failures = sceneCount > 0
-    ? getCorridorFailures(graph, id, nodes, scene, path.length, parameters, invalidFlags, candidates)
-    : undefined;
+  const failures =
+    sceneCount > 0
+      ? getCorridorFailures(
+          graph,
+          id,
+          nodes,
+          scene,
+          path.length,
+          parameters,
+          invalidFlags,
+          candidates
+        )
+      : undefined;
   const choices = createTransientView(
     graph,
     `${id}-choices`,
@@ -100,7 +110,12 @@ export function getSplatClearanceCorridorNodes<Parameters>(
     sectionCount * CORRIDOR_CHOICE_WORDS
   );
   const sectionStops = createTransientView(graph, `${id}-section-stops`, 'uint32', sectionCount);
-  const unresolvedFlags = createTransientView(graph, `${id}-unresolved-flags`, 'uint32', sectionCount);
+  const unresolvedFlags = createTransientView(
+    graph,
+    `${id}-unresolved-flags`,
+    'uint32',
+    sectionCount
+  );
   const firstStop = createTransientView(graph, `${id}-first-stop`, 'uint32', 1);
   nodes.push(
     createWGSLKernelNode(graph, {
@@ -115,7 +130,9 @@ export function getSplatClearanceCorridorNodes<Parameters>(
         getWGSLKernelBinding('unresolvedFlags', unresolvedFlags, 'read_write')
       ],
       declarations:
-        CORRIDOR_CANDIDATE_LAYOUT_WGSL + CORRIDOR_EVIDENCE_WGSL + /* wgsl */ `
+        CORRIDOR_CANDIDATE_LAYOUT_WGSL +
+        CORRIDOR_EVIDENCE_WGSL +
+        /* wgsl */ `
         fn readCorridorFailure(candidateIndex: u32) -> u32 {
           return ${failures ? 'failures[failuresOffset + candidateIndex]' : 'NO_CORRIDOR_WITNESS'};
         }
@@ -233,13 +250,17 @@ function createPrepareSceneNode<Parameters>(
     body: /* wgsl */ `
       let base = preparedSceneOffset + index * COLLISION_SHAPE_WORD_COUNT;
       let flagIndex = invalidFlagsOffset + WAYPOINT_COUNT + index;
-      ${mask ? /* wgsl */ `
+      ${
+        mask
+          ? /* wgsl */ `
         if (sceneMask[sceneMaskOffset + index] == 0u) {
           invalidFlags[flagIndex] = 0u;
           preparedScene[base + 3u] = SCENE_SKIPPED;
           return;
         }
-      ` : ''}
+      `
+          : ''
+      }
       let positionBase = scenePositionsOffset + 3u * index;
       let scaleBase = sceneScalesOffset + 3u * index;
       let rotationBase = sceneRotationsOffset + 4u * index;

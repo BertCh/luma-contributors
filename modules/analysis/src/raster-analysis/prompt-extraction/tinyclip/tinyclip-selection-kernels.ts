@@ -9,7 +9,10 @@ import {
   GPUMatVec,
   type GPUCommandGraph
 } from '@luma.gl/graph/gpu-core';
-import {createWGSLKernelNode, getWGSLKernelBinding as binding} from '../../../analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  createWGSLKernelNode,
+  getWGSLKernelBinding as binding
+} from '../../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../../analysis-core/kernels/wgsl-common';
 import type {TinyCLIPSelectionPlan} from './gpu-tinyclip-detection-selection';
 import {TINYCLIP_SELECTION_ID, TINYCLIP_WORKGROUP_SIZE} from './tinyclip-parameters';
@@ -19,10 +22,21 @@ export function createTinyCLIPSelectionNodes<Parameters>(
   plan: TinyCLIPSelectionPlan
 ) {
   const {
-    id, capacity, embeddingWidth, embedding, textComplete, imageEmbeddings, imageComplete, boxes,
-    objectIds, parameters, detectorStatus, output
+    id,
+    capacity,
+    embeddingWidth,
+    embedding,
+    textComplete,
+    imageEmbeddings,
+    imageComplete,
+    boxes,
+    objectIds,
+    parameters,
+    detectorStatus,
+    output
   } = plan;
-  const {count, requiredCount, overflow, candidateOverflow, complete, invalidCount} = detectorStatus ?? {};
+  const {count, requiredCount, overflow, candidateOverflow, complete, invalidCount} =
+    detectorStatus ?? {};
   const rawScores = createTransientView(graph, `${id}-raw-scores`, 'float32', capacity);
   const flags = createTransientView(graph, `${id}-flags`, 'uint32', capacity);
   const detectorRows = createTransientView(graph, `${id}-detector-rows`, 'uint32', capacity);
@@ -34,22 +48,34 @@ let minimumSimilarity = parameters[parametersOffset];
 let cutoffValid = isFiniteValue(minimumSimilarity) && minimumSimilarity >= -1.0 && minimumSimilarity <= 1.0;
 `;
   const nodes = new GPUMatVec({
-    id: `${id}-cosine`, matrix: imageEmbeddings, vector: embedding, output: rawScores,
-    rows: capacity, columns: embeddingWidth
+    id: `${id}-cosine`,
+    matrix: imageEmbeddings,
+    vector: embedding,
+    output: rawScores,
+    rows: capacity,
+    columns: embeddingWidth
   }).getCommandNodes(graph);
   return [
     ...nodes,
     createWGSLKernelNode(graph, {
-      id: `${id}-classify`, operation: TINYCLIP_SELECTION_ID, workgroupSize: TINYCLIP_WORKGROUP_SIZE,
+      id: `${id}-classify`,
+      operation: TINYCLIP_SELECTION_ID,
+      workgroupSize: TINYCLIP_WORKGROUP_SIZE,
       invocationCount: capacity,
       bindings: [
-        binding('rawScores', rawScores), binding('textComplete', textComplete),
-        binding('imageComplete', imageComplete), binding('identities', objectIds),
-        binding('parameters', parameters), ...countBinding,
-        binding('scores', output.scores, 'read_write'), binding('flags', flags, 'read_write')
+        binding('rawScores', rawScores),
+        binding('textComplete', textComplete),
+        binding('imageComplete', imageComplete),
+        binding('identities', objectIds),
+        binding('parameters', parameters),
+        ...countBinding,
+        binding('scores', output.scores, 'read_write'),
+        binding('flags', flags, 'read_write')
       ],
       declarations: GET_NAN_WGSL + IS_FINITE_VALUE_WGSL,
-      body: cutoff + /* wgsl */ `
+      body:
+        cutoff +
+        /* wgsl */ `
 let rawScore = rawScores[rawScoresOffset + index];
 let valid = index < ${liveCount} && textComplete[textCompleteOffset] == 1u &&
   imageComplete[imageCompleteOffset + index] == 1u && identities[identitiesOffset + index] != 0xffffffffu &&
@@ -66,7 +92,9 @@ flags[flagsOffset + index] = keep;
 `
     }),
     createWGSLKernelNode(graph, {
-      id: `${id}-index-detector-rows`, operation: TINYCLIP_SELECTION_ID, workgroupSize: TINYCLIP_WORKGROUP_SIZE,
+      id: `${id}-index-detector-rows`,
+      operation: TINYCLIP_SELECTION_ID,
+      workgroupSize: TINYCLIP_WORKGROUP_SIZE,
       invocationCount: capacity,
       bindings: [
         binding('detectorRows', detectorRows, 'read_write'),
@@ -78,17 +106,28 @@ objectRows[objectRowsOffset + index] = 0xffffffffu;
 `
     }),
     ...new GPUCompaction({
-      id: `${id}-selected-rows`, input: detectorRows, flags,
-      output: output.objectRows, count: output.status.count
+      id: `${id}-selected-rows`,
+      input: detectorRows,
+      flags,
+      output: output.objectRows,
+      count: output.status.count
     }).getCommandNodes(graph),
     ...new GPUGather({
-      id: `${id}-selected-boxes`, source: boxes, indices: output.objectRows, output: output.boxes
+      id: `${id}-selected-boxes`,
+      source: boxes,
+      indices: output.objectRows,
+      output: output.boxes
     }).getCommandNodes(graph),
     ...new GPUGather({
-      id: `${id}-selected-identities`, source: objectIds, indices: output.objectRows, output: output.objectIds
+      id: `${id}-selected-identities`,
+      source: objectIds,
+      indices: output.objectRows,
+      output: output.objectIds
     }).getCommandNodes(graph),
     createWGSLKernelNode(graph, {
-      id: `${id}-publish-count`, operation: TINYCLIP_SELECTION_ID, workgroupSize: TINYCLIP_WORKGROUP_SIZE,
+      id: `${id}-publish-count`,
+      operation: TINYCLIP_SELECTION_ID,
+      workgroupSize: TINYCLIP_WORKGROUP_SIZE,
       invocationCount: 1,
       bindings: [
         binding('count', output.status.count),
@@ -101,17 +140,24 @@ overflow[overflowOffset] = 0u;
 `
     }),
     createWGSLKernelNode(graph, {
-      id: `${id}-quality`, operation: TINYCLIP_SELECTION_ID, workgroupSize: TINYCLIP_WORKGROUP_SIZE,
+      id: `${id}-quality`,
+      operation: TINYCLIP_SELECTION_ID,
+      workgroupSize: TINYCLIP_WORKGROUP_SIZE,
       invocationCount: TINYCLIP_WORKGROUP_SIZE,
       guardIndex: false,
       bindings: [
-        binding('scores', output.scores), binding('textComplete', textComplete),
-        binding('parameters', parameters), ...countBinding, binding('quality', quality, 'read_write')
+        binding('scores', output.scores),
+        binding('textComplete', textComplete),
+        binding('parameters', parameters),
+        ...countBinding,
+        binding('quality', quality, 'read_write')
       ],
       declarations: `${IS_FINITE_VALUE_WGSL}
 var<workgroup> rowChecks: array<u32, ${TINYCLIP_WORKGROUP_SIZE}>;
 `,
-      body: cutoff + /* wgsl */ `
+      body:
+        cutoff +
+        /* wgsl */ `
 let live = ${liveCount};
 let lane = localInvocationIndex;
 var rowValid = 1u;
@@ -132,10 +178,13 @@ if (lane == 0u) {
 `
     }),
     createWGSLKernelNode(graph, {
-      id: `${id}-publish-complete`, operation: TINYCLIP_SELECTION_ID, workgroupSize: TINYCLIP_WORKGROUP_SIZE,
+      id: `${id}-publish-complete`,
+      operation: TINYCLIP_SELECTION_ID,
+      workgroupSize: TINYCLIP_WORKGROUP_SIZE,
       invocationCount: 1,
       bindings: [
-        binding('quality', quality), ...countBinding,
+        binding('quality', quality),
+        ...countBinding,
         ...(requiredCount ? [binding('inputRequiredCount', requiredCount)] : []),
         ...(complete ? [binding('inputComplete', complete)] : []),
         ...(overflow ? [binding('inputOverflow', overflow)] : []),

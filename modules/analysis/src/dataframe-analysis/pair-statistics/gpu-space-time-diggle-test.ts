@@ -752,6 +752,9 @@ ${constants}`;
           {name: 'cellOffsets', view: inputs.cellOffsets, type: 'u32', access: 'read'},
           {name: 'summary', view: output.summary, type: 'f32', access: 'read_write'}
         ],
+        // The constructor validates GPU_SPACE_TIME_K_MAXIMUM_CLASS_COUNT = 64 per axis and
+        // PAIR_HISTOGRAM_MAXIMUM_ACCUMULATORS = 2048, bounding the class scan to 681 bins.
+        // contract-allow: single-invocation The constructor caps each permutation pass at GPU_SPACE_TIME_DIGGLE_MAXIMUM_PERMUTATIONS = 999.
         invocationCount: 1,
         declarations: `${statisticsConstants}
 const CELL_COUNT: u32 = ${cellCount}u;`,

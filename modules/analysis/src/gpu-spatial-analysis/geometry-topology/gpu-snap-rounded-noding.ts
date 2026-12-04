@@ -598,8 +598,7 @@ const KEY_SENTINEL: u32 = ${LATTICE_KEY_SENTINEL}u;`,
   const crossingCandidateOverflow = transient('crossing-candidate-overflow', 'uint32', 1);
   const crossingRequired = transient('crossing-required', 'uint32', 1);
   const crossingKinds = transient('crossing-kinds', 'uint32', crossingCapacity);
-  const uncertainCount =
-    output.status.uncertainCount ?? transient('uncertain-count', 'uint32', 1);
+  const uncertainCount = output.status.uncertainCount ?? transient('uncertain-count', 'uint32', 1);
   nodes.push(
     ...new GPUSegmentIntersection({
       id: `${id}-crossings`,

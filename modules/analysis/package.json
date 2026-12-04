@@ -95,14 +95,31 @@
   ],
   "sideEffects": false,
   "dependencies": {
+    "@loaders.gl/core": "~5.0.3",
+    "@loaders.gl/scene": "~5.0.3",
+    "@loaders.gl/tables": "~5.0.3",
     "@math.gl/core": "^5.0.5",
     "@math.gl/geospatial": "^5.0.5",
     "a5-js": "0.8.0"
   },
+  "devDependencies": {
+    "@loaders.gl/pointclouds": "5.0.3",
+    "@loaders.gl/tiles-3d": "5.0.3"
+  },
   "peerDependencies": {
+    "@loaders.gl/pointclouds": "~5.0.3",
+    "@loaders.gl/tiles-3d": "~5.0.3",
     "@luma.gl/core": "~10.0.0",
     "@luma.gl/graph": "~10.0.0",
     "@luma.gl/shaders": "~10.0.0",
-    "apache-arrow": ">=17.0.0"
+    "apache-arrow": ">=21.2.0"
+  },
+  "peerDependenciesMeta": {
+    "@loaders.gl/pointclouds": {
+      "optional": true
+    },
+    "@loaders.gl/tiles-3d": {
+      "optional": true
+    }
   }
 }

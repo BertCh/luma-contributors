@@ -89,7 +89,11 @@ export function getGPUImageHeightSurfaceControlParameterValues({
   relativeDepthTolerance?: number;
 } = {}): Float32Array {
   validateFiniteNumber(
-    IMAGE_HEIGHT_SURFACE_ID, 'groundControls.minimumConfidence', minimumConfidence, 0, 1
+    IMAGE_HEIGHT_SURFACE_ID,
+    'groundControls.minimumConfidence',
+    minimumConfidence,
+    0,
+    1
   );
   validateFiniteNumber(
     IMAGE_HEIGHT_SURFACE_ID,
@@ -117,7 +121,10 @@ export function resolveHeightControlProps(
   pixelCount: number
 ): Required<GPUImageHeightSurfaceGroundControlProps> {
   validateMaximumCount(
-    id, 'groundControls imageGrid pixel count', pixelCount, MAXIMUM_HEIGHT_CONTROL_PIXEL_COUNT
+    id,
+    'groundControls imageGrid pixel count',
+    pixelCount,
+    MAXIMUM_HEIGHT_CONTROL_PIXEL_COUNT
   );
   validateRequirement(
     id,
@@ -161,7 +168,10 @@ export function resolveHeightControlProps(
   validateViewLength(id, 'groundControls.confidence', confidence, pixelCount);
   validateSinglePackedView(parameters, ['float32'], `${id} groundControls.parameters`);
   validateViewLength(
-    id, 'groundControls.parameters', parameters, GPU_IMAGE_HEIGHT_SURFACE_CONTROL_PARAMETER_LENGTH
+    id,
+    'groundControls.parameters',
+    parameters,
+    GPU_IMAGE_HEIGHT_SURFACE_CONTROL_PARAMETER_LENGTH
   );
   validateRequirement(
     id,
@@ -169,7 +179,8 @@ export function resolveHeightControlProps(
     'groundControls.output must supply anchors and status in an object'
   );
   const {anchors, status: suppliedStatus} = captureConstructionFields(fields.output, [
-    'anchors', 'status'
+    'anchors',
+    'status'
   ]);
   validateSinglePackedView(anchors, ['uint32x2'], `${id} groundControls.output.anchors`);
   validateViewLength(id, 'groundControls.output.anchors', anchors, tileCount);
@@ -179,12 +190,25 @@ export function resolveHeightControlProps(
     'groundControls.output.status must supply unresolvedCount in an object'
   );
   const status = captureWritableStatusFields(
-    id, suppliedStatus, ['unresolvedCount'], 'groundControls.output.status'
+    id,
+    suppliedStatus,
+    ['unresolvedCount'],
+    'groundControls.output.status'
   );
   const {unresolvedCount} = status;
   validateSinglePackedView(
-    unresolvedCount, ['uint32'], `${id} groundControls.output.status.unresolvedCount`
+    unresolvedCount,
+    ['uint32'],
+    `${id} groundControls.output.status.unresolvedCount`
   );
   validateViewLength(id, 'groundControls.output.status.unresolvedCount', unresolvedCount, 1);
-  return {mask, confidence, parameters, tileColumns, tileRows, maximumSteps, output: {anchors, status}};
+  return {
+    mask,
+    confidence,
+    parameters,
+    tileColumns,
+    tileRows,
+    maximumSteps,
+    output: {anchors, status}
+  };
 }

@@ -131,13 +131,17 @@ function getDigest(nodes: readonly GPUCommandNode[], legacySampleVariancePin = f
 // Wave 1 emits the uniform variance divisor directly and shares the geographic sort.
 // GN cross-review (2026-12-02) recovers the whole discarded operand in the shared addition-rounding-error
 // helper for exponent gaps above 25 with operands below 2^-103; ordinary operands keep identical bits.
+// BL pins were derived from the declarations at 8466326fd after reproducing the previous hashes.
+// All routes factor the same exponent mask into isFiniteValueBits. Sweep also extracts its
+// existing step, curvature, tangent ranking and final angle expressions into shared functions.
+// The derivation changes only those WGSL fragments.
 const EXPECTED: Record<string, string> = {
-  'march-float32': '5cbb26f40bf26542aaa8d95e5bb43c22d0b3efe6bd1e946ecacad503f1f8337d',
-  'sweep-unorm16': '40a55a00fcf98f068b8f7e1cb45eac4443adc4fc7194746b1c5ac59f3e4267c2',
-  'zonal-sorted': '12bd00c4daa9a22d06f0fc1bac33ef681bbb2ec124cff480a3b4206f19291dc4',
-  'zonal-atomic': '29726ad428c5905a62206b29901a903f4e98f0c412be5a37e894e168e9b41645',
-  'zonal-geographic': '1afcf4c8fce7d89271df04857860b86a0d020b4a7abbbbd5ab9207b5064c6a36',
-  'zonal-dictionary': 'a40a5070cfdd00ccf40f83a4ae890c740c27e8eb6e5fd04a519f298993bcc5fc'
+  'march-float32': 'b33ba5c27e1ec27e3dc474b6031d7dffe142aa689689694d308e048367ffceca',
+  'sweep-unorm16': '28b4e205b8434a5155bf1529d5816680d69fcbb30d1521af82fb3f7ef51a4f8c',
+  'zonal-sorted': '48cadc91738d99a644d68b5692a1b5fab2c5c5498d5f06f1cef2f1c5f55f396e',
+  'zonal-atomic': '51558cacae29a0b3e981dcf84bc19340ad9599eadeae43361370a898474e6e30',
+  'zonal-geographic': '782b9b6327303741b15e8bd73e07c4bd1662df780b96f4775fea178b3e1f7eda',
+  'zonal-dictionary': 'e2da2061272707cc2c3655c94606cc1d3aebfeab30128fb766c04b861636fdb9'
 };
 for (const route of [
   'march-float32',

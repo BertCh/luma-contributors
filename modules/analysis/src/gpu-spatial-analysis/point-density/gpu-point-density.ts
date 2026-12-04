@@ -201,11 +201,13 @@ function getPointDensityGroupedSumSpans(
     }
   }
   let previous = 0;
-  return [...boundaries].sort((first, second) => first - second).map(boundary => {
-    const length = boundary - previous;
-    previous = boundary;
-    return length;
-  });
+  return [...boundaries]
+    .sort((first, second) => first - second)
+    .map(boundary => {
+      const length = boundary - previous;
+      previous = boundary;
+      return length;
+    });
 }
 
 /** Selects the sum implementation: `'auto'` is the deterministic fixed-point `'workgroup'` path. */
@@ -1124,7 +1126,9 @@ export class GPUPointDensity<
       Boolean(output.means)
     );
     const usesGroupedSums =
-      needsSums && sumAccumulation === 'atomic' && (this.binning === 'hexagon' || usesRectangularKeys);
+      needsSums &&
+      sumAccumulation === 'atomic' &&
+      (this.binning === 'hexagon' || usesRectangularKeys);
     validateDensityScratchBindings(graph, id, [['grid scratch', cellCount * 4]]);
     if (output.histogram || output.extent) {
       validateDensityScratchBindings(graph, id, [['extent scratch', 8]]);
@@ -1227,7 +1231,8 @@ export class GPUPointDensity<
       weights = pointTiles.weights;
       mask = undefined;
     }
-    const vectorBounds = boundsView &&
+    const vectorBounds =
+      boundsView &&
       (boundsView.format === 'float32'
         ? graph.createDataView(boundsView.buffer, {
             format: 'float32x4',
@@ -1424,7 +1429,14 @@ export class GPUPointDensity<
         if (sums && weights) {
           if (sumAccumulation === 'workgroup') {
             nodes.push(
-              ...createWorkgroupSumNodes(graph, `${id}-sums`, weights, keys, sums, props.positions.length)
+              ...createWorkgroupSumNodes(
+                graph,
+                `${id}-sums`,
+                weights,
+                keys,
+                sums,
+                props.positions.length
+              )
             );
           } else {
             const keyedSums = vectorBounds

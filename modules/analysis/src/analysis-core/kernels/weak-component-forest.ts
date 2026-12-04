@@ -37,7 +37,8 @@ export function getWeakComponentForestNodeCount(
   maximumIterations: number
 ): number {
   return (
-    2 + maximumIterations * (SOLVER_PASSES_PER_ROUND.length + 1) +
+    2 +
+    maximumIterations * (SOLVER_PASSES_PER_ROUND.length + 1) +
     getComponentFlattenPassCount(vertexCount)
   );
 }
@@ -75,7 +76,10 @@ export function getWeakComponentForestNodes<Parameters>(
   const gate = createWGSLDispatchGate(graph, {
     id: `${id}-component-gate`,
     operation,
-    shapes: [[1, COMPONENT_WORKGROUP_SIZE], [parents.length, COMPONENT_WORKGROUP_SIZE]]
+    shapes: [
+      [1, COMPONENT_WORKGROUP_SIZE],
+      [parents.length, COMPONENT_WORKGROUP_SIZE]
+    ]
   });
   const solverId = `${id}-weak-components`;
   const [initialize, ...roundNodes] = captureGraphCommandNodes(graph, () =>

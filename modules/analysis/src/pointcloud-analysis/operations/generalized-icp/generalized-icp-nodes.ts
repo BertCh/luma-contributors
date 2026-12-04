@@ -187,7 +187,9 @@ export function getGeneralizedICPCommandNodes<Parameters>(
 ${
   parameters
     ? 'for (var entry = 0u; entry < 16u; entry++) { writeState(entry, readParameters(entry + 6u)); }'
-    : initial.map((value, index) => `writeState(${index}u, ${getWGSLFloatLiteral(value)});`).join('\n')
+    : initial
+        .map((value, index) => `writeState(${index}u, ${getWGSLFloatLiteral(value)});`)
+        .join('\n')
 }
 writeState(16u, ${hasPairs ? code.iterationLimit : code.insufficientMatches}.0);
 writeState(17u, 0.0);
@@ -207,7 +209,12 @@ writeInvalidCovariance(0u, 0u);`
         invocationCount: covarianceWords.length / GENERALIZED_ICP_COVARIANCE_WORDS,
         bindings: [
           {name: 'covarianceWords', view: covarianceWords, type: 'f32', access: 'read'},
-          {name: 'invalidCovariance', view: invalidCovariance, type: 'atomic<u32>', access: 'read_write'}
+          {
+            name: 'invalidCovariance',
+            view: invalidCovariance,
+            type: 'atomic<u32>',
+            access: 'read_write'
+          }
         ],
         declarations: GENERALIZED_ICP_COVARIANCE_WGSL,
         body: GENERALIZED_ICP_VALIDATE_COVARIANCE_BODY
@@ -227,11 +234,23 @@ writeInvalidCovariance(0u, 0u);`
   if (hasPairs) {
     const indexed = targetGrid
       ? createPointCloudGridIndex(
-          graph, `${id}-target-index`, target, targetGrid, false, 'north', undefined, true
+          graph,
+          `${id}-target-index`,
+          target,
+          targetGrid,
+          false,
+          'north',
+          undefined,
+          true
         )
       : undefined;
     if (indexed) nodes.push(...indexed.nodes);
-    const matchIds = createTransientView(graph, `${id}-generalized-matches`, 'uint32', source.length);
+    const matchIds = createTransientView(
+      graph,
+      `${id}-generalized-matches`,
+      'uint32',
+      source.length
+    );
     const pairs = createTransientView(
       graph,
       `${id}-generalized-pairs`,
@@ -260,7 +279,10 @@ writeInvalidCovariance(0u, 0u);`
       targetGrid,
       indexed
     );
-    const pairBody = getGeneralizedICPPairBody(LOAD_TRANSFORM, getGeneralizedICPWeightSource(props));
+    const pairBody = getGeneralizedICPPairBody(
+      LOAD_TRANSFORM,
+      getGeneralizedICPWeightSource(props)
+    );
     const gate = createWGSLDispatchGate(graph, {
       id: `${id}-generalized-dispatch`,
       operation: 'GPUPointCloud',
@@ -268,19 +290,21 @@ writeInvalidCovariance(0u, 0u);`
     });
     const getRoundNode = (kernelProps: PointCloudKernelProps, slot?: number) => {
       const inputs = Object.entries(kernelProps.inputs);
-      const bindings: WGSLKernelBinding[] = [...inputs, ...Object.entries(kernelProps.outputs)]
-        .map(([name, view], index) => ({
+      const bindings: WGSLKernelBinding[] = [...inputs, ...Object.entries(kernelProps.outputs)].map(
+        ([name, view], index) => ({
           name,
           view,
           type: view.format === 'uint32' ? 'u32' : 'f32',
           access: index < inputs.length ? 'read' : 'read_write'
-        }));
+        })
+      );
       return createWGSLKernelNode(graph, {
         id: kernelProps.id,
         operation: 'GPUPointCloud',
         invocationCount: kernelProps.length,
         bindings,
-        declarations: getPointCloudKernelDeclarations(kernelProps) + (kernelProps.declarations ?? ''),
+        declarations:
+          getPointCloudKernelDeclarations(kernelProps) + (kernelProps.declarations ?? ''),
         body: kernelProps.body,
         ...(slot === undefined ? {} : gate.getGate(slot))
       });

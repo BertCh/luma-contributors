@@ -38,6 +38,8 @@ import {findStatisticsNonFiniteConstants} from '../spatial-weights/statistics-wg
 //   and 0x3f800000 represent exactly the accepted (0, 1) interval, including subnormals.
 //   The fixture changes only by these references, the validity helper and its row guard;
 //   permutation draws and statistic arithmetic retain their previous baseline text.
+// - The shared Philox module gained `philoxBelow`, an integer rejection-sampling helper used
+//   by forest training and plane segmentation. The permutation kernel does not call it.
 it('preserves the complete permutation WGSL baseline byte for byte across 162 configurations', () => {
   const kernels: Record<string, string> = {};
   for (const statistic of [

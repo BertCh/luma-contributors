@@ -160,7 +160,7 @@ for (const {format, geographic} of [
           : {target: [0, 0, 3], rotationX: 30, rotationOrbit: 20, zoom: 1},
         layers: [],
         onError: next => {
-          error = next;
+          error ??= next;
         },
         onAfterRender: () => {
           frames++;
@@ -169,12 +169,13 @@ for (const {format, geographic} of [
       const render = async (layer: Layer) => {
         deck!.setProps({layers: [layer]});
         await waitUntil(
-          () =>
-            Boolean(
-              deck?.isInitialized &&
-                layer.state &&
-                layer.getModels().every(model => model.pipeline.linkStatus === 'success')
-            ),
+          () => {
+            if (!deck?.isInitialized || !layer.state) return false;
+            const models = layer.getModels();
+            return (
+              models.length > 0 && models.every(model => model.pipeline.linkStatus === 'success')
+            );
+          },
           () => error
         );
         const previous = frames;

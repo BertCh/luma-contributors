@@ -1,0 +1,42 @@
+{
+  "schema": "luma.lens-twin/1",
+  "scenario": "splat-analysis.splat-collision-query",
+  "rung": "result",
+  "size": "full",
+  "example": {
+    "code": "// Read nearestMargin with validity. A valid zero margin is contact, and overflow\n// signals that the published collisionCount hit a cap below the resolved count.\n// Name the recorded kernels after the public operator.\ngraph.add(new GPUSplatCollisionQuery({...props, id: 'GPUSplatCollisionQuery'}));",
+    "language": "ts",
+    "lineCount": 4
+  },
+  "scenarioId": "splat-analysis.splat-collision-query",
+  "viewId": "result-view",
+  "caption": "Result of splat-analysis.splat-collision-query: positions, scales, rotations, opacities, queryPositions, queryRadii, queryRotations, collisionParameters → nearestMargin. rows: 5. values read back from the GPU run. input positions: 2 rows.",
+  "description": "Result of splat-analysis.splat-collision-query: positions, scales, rotations, opacities, queryPositions, queryRadii, queryRotations, collisionParameters → nearestMargin. rows: 5. values read back from the GPU run. input positions: 2 rows.",
+  "llms": "Result of splat-analysis.splat-collision-query: positions, scales, rotations, opacities, queryPositions, queryRadii, queryRotations, collisionParameters → nearestMargin\n\n- rows: 5\n- input positions: 2 rows\n- input scales: 2 rows\n- input rotations: 2 rows\n- input opacities: 2 rows\n- input queryPositions: 5 rows\n- input queryRadii: 5 rows\n- input queryRotations: 5 rows\n- input collisionParameters: 2 rows\n- Coordinate model unknown: drawn as planar x, y.\n- timestamps disabled compute-pass coalescing, so passes differ from production\n- 1 observation tap inserted\n- lens twin: docs-sized data\n\nProvenance: values read back from the GPU run.\nAdapter: apple (unknown).",
+  "keyNumber": {
+    "label": "rows",
+    "value": "5"
+  },
+  "figure": {
+    "html": "<section class=\"lens-view lens-result-view\"><div class=\"cv-result-tables\"><table class=\"cv-table\" data-key-space=\"splats\"><caption>Scene Gaussian row (splats) · 2 rows</caption><thead><tr><th scope=\"col\">positions</th><th scope=\"col\">scales</th><th scope=\"col\">rotations</th><th scope=\"col\">opacities</th></tr></thead><tbody><tr><td data-provenance=\"readback\">0, 0, 0</td><td data-provenance=\"readback\">0.5, 0.5, 0.5</td><td data-provenance=\"readback\">1, 0, 0, 0</td><td data-provenance=\"readback\">1</td></tr><tr><td data-provenance=\"readback\">2, 0, 0</td><td data-provenance=\"readback\">0.5, 0.5, 0.5</td><td data-provenance=\"readback\">1, 0, 0, 0</td><td data-provenance=\"readback\">1</td></tr></tbody></table><table class=\"cv-table\" data-key-space=\"poses\"><caption>Overlap, exact touch, within tolerance, separated and invalid poses (poses) · 5 rows</caption><thead><tr><th scope=\"col\">queryPositions</th><th scope=\"col\">queryRadii</th><th scope=\"col\">queryRotations</th></tr></thead><tbody><tr><td data-provenance=\"readback\">0, 0, 0</td><td data-provenance=\"readback\">1, 1, 1</td><td data-provenance=\"readback\">1, 0, 0, 0</td></tr><tr><td data-provenance=\"readback\">-2, 0, 0</td><td data-provenance=\"readback\">1, 1, 1</td><td data-provenance=\"readback\">1, 0, 0, 0</td></tr><tr><td data-provenance=\"readback\">-2, 0, 0</td><td data-provenance=\"readback\">1, 1, 1</td><td data-provenance=\"readback\">1, 0, 0, 0</td></tr><tr><td data-provenance=\"readback\">5, 0, 0</td><td data-provenance=\"readback\">1, 1, 1</td><td data-provenance=\"readback\">1, 0, 0, 0</td></tr><tr><td data-provenance=\"readback\">0, 0, 0</td><td data-provenance=\"readback\">0, 1, 1</td><td data-provenance=\"readback\">1, 0, 0, 0</td></tr></tbody></table><table class=\"cv-table\" data-key-space=\"settings\"><caption>Sigma multiplier and collision count cap (settings) · 2 rows</caption><thead><tr><th scope=\"col\">collisionParameters</th></tr></thead><tbody><tr><td data-provenance=\"readback\">2</td></tr><tr><td data-provenance=\"readback\">1</td></tr></tbody></table><table class=\"cv-table\" data-key-space=\"poses\"><caption>Overlap, exact touch, within tolerance, separated and invalid poses (poses) · 5 rows</caption><thead><tr><th class=\"cv-col--output\" scope=\"col\">collides</th><th class=\"cv-col--output\" scope=\"col\">collisionCount</th><th class=\"cv-col--output\" scope=\"col\">nearestMargin</th><th class=\"cv-col--output\" scope=\"col\">validity</th></tr></thead><tbody><tr><td class=\"cv-col--output\" data-provenance=\"readback\">1</td><td class=\"cv-col--output\" data-provenance=\"readback\">1</td><td class=\"cv-col--output\" data-provenance=\"readback\">-1</td><td class=\"cv-col--output\" data-provenance=\"readback\">1</td></tr><tr><td class=\"cv-col--output\" data-provenance=\"readback\">1</td><td class=\"cv-col--output\" data-provenance=\"readback\">1</td><td class=\"cv-col--output\" data-provenance=\"readback\">0</td><td class=\"cv-col--output\" data-provenance=\"readback\">1</td></tr><tr><td class=\"cv-col--output\" data-provenance=\"readback\">1</td><td class=\"cv-col--output\" data-provenance=\"readback\">1</td><td class=\"cv-col--output\" data-provenance=\"readback\">0.0000305</td><td class=\"cv-col--output\" data-provenance=\"readback\">1</td></tr><tr><td class=\"cv-col--output\" data-provenance=\"readback\">0</td><td class=\"cv-col--output\" data-provenance=\"readback\">0</td><td class=\"cv-col--output\" data-provenance=\"readback\">1.25</td><td class=\"cv-col--output\" data-provenance=\"readback\">1</td></tr><tr><td class=\"cv-col--output\" data-provenance=\"readback\">0</td><td class=\"cv-col--output\" data-provenance=\"readback\">0</td><td class=\"cv-col--output\" data-provenance=\"readback\">NaN</td><td class=\"cv-col--output\" data-provenance=\"readback\">0</td></tr></tbody></table><table class=\"cv-table\" data-key-space=\"status\"><caption>Collision batch status (status) · 1 rows</caption><thead><tr><th class=\"cv-col--output\" scope=\"col\">invalidCount</th><th class=\"cv-col--output\" scope=\"col\">unresolvedCount</th><th class=\"cv-col--output\" scope=\"col\">overflow</th></tr></thead><tbody><tr><td class=\"cv-col--output\" data-provenance=\"readback\">1</td><td class=\"cv-col--output\" data-provenance=\"readback\">0</td><td class=\"cv-col--output\" data-provenance=\"readback\">1</td></tr></tbody></table></div><p class=\"cv-legend\">grey: input positions, scales, rotations, opacities, queryPositions, queryRadii, queryRotations, collisionParameters · blue: output collides, collisionCount, nearestMargin, validity, invalidCount, unresolvedCount, overflow</p></section>",
+    "width": 640,
+    "height": 0
+  },
+  "provenance": {
+    "adapter": "apple (unknown)",
+    "date": "2026-12-04T05:14:14.984Z",
+    "runId": "run-263152bc",
+    "observerEffects": [
+      "timestamps disabled compute-pass coalescing, so passes differ from production",
+      "1 observation tap inserted",
+      "lens twin: docs-sized data"
+    ]
+  },
+  "state": {
+    "runId": "run-263152bc",
+    "rung": "result",
+    "bindings": {},
+    "clauses": [],
+    "params": {}
+  }
+}

@@ -31,7 +31,11 @@ export async function encodeNeuralGlobeReference(
       affine: [7, 0, -168, 0, -6, 72],
       pixelInterpretation: 'area'
     } as const;
-    const model = {bandCount: 1, hiddenWidths: [], encoding: {kind: 'fourier', frequencyCount: 3}} as const;
+    const model = {
+      bandCount: 1,
+      hiddenWidths: [],
+      encoding: {kind: 'fourier', frequencyCount: 3}
+    } as const;
     const initialized = initializeGPURasterNeuralField(model, {seed: [41, 9]});
     const graph = new GPUCommandGraph<undefined>(device);
     const importBuffer = createGraphBufferImporter(graph);
@@ -51,51 +55,73 @@ export async function encodeNeuralGlobeReference(
     });
     const outputModels = buffer('encoded-models', 'uint32', 24);
     const complete = buffer('complete', 'uint32', 4);
-    graph.add(new GPURasterNeuralTileCodec({
-      mode: 'encode',
-      grid,
-      model,
-      tileSize: 24,
-      haloSize: 3,
-      batchSize: 648,
-      maximumIterations: 16,
-      denseControls: buffer('controls', 'float32', initialized.denseControls).view,
-      frequencies: buffer('basis', 'float32', Float32Array.of(0.5, 0, 0, 0.5, 0.5, 0.5)).view,
-      initialWeights: buffer('initial-weights', 'float32', initialized.initialWeights).view,
-      minibatchParameters: buffer('minibatch', 'uint32', initialized.minibatchParameters).view,
-      adamParameters: buffer('adam', 'float32', getGPUAdamStepParameterValues({learningRate: 0.055})).view,
-      errorParameters: buffer('error', 'float32', getGPURepresentationErrorReportParameterValues({dataRange: 2, tolerance: 0.05})).view,
-      warmStart: {kind: 'previous', models: buffer('explicit-predecessor', 'uint32', predecessor).view},
-      band: {
-        id: 'source',
-        format: 'float32',
-        storage: {kind: 'buffer', values: buffer('values', 'float32', source).view},
-        validity: buffer('source-validity', 'uint32', new Uint32Array(1152).fill(1)).view
-      },
-      output: {
-        encoded: {models: outputModels.view, validity: buffer('encoded-mask', 'uint32', 144).view},
-        reconstruction: {
-          values: buffer('reconstructed', 'float32', 4608).view,
-          validity: buffer('reconstructed-validity', 'uint32', 4608).view
+    graph.add(
+      new GPURasterNeuralTileCodec({
+        mode: 'encode',
+        grid,
+        model,
+        tileSize: 24,
+        haloSize: 3,
+        batchSize: 648,
+        maximumIterations: 16,
+        denseControls: buffer('controls', 'float32', initialized.denseControls).view,
+        frequencies: buffer('basis', 'float32', Float32Array.of(0.5, 0, 0, 0.5, 0.5, 0.5)).view,
+        initialWeights: buffer('initial-weights', 'float32', initialized.initialWeights).view,
+        minibatchParameters: buffer('minibatch', 'uint32', initialized.minibatchParameters).view,
+        adamParameters: buffer(
+          'adam',
+          'float32',
+          getGPUAdamStepParameterValues({learningRate: 0.055})
+        ).view,
+        errorParameters: buffer(
+          'error',
+          'float32',
+          getGPURepresentationErrorReportParameterValues({dataRange: 2, tolerance: 0.05})
+        ).view,
+        warmStart: {
+          kind: 'previous',
+          models: buffer('explicit-predecessor', 'uint32', predecessor).view
         },
-        error: {
-          tiles: table('tiles', 2),
-          global: table('global', 1),
-          status: {complete: word('error-complete'), validity: word('error-validity'), invalidCount: word('error-invalid')}
+        band: {
+          id: 'source',
+          format: 'float32',
+          storage: {kind: 'buffer', values: buffer('values', 'float32', source).view},
+          validity: buffer('source-validity', 'uint32', new Uint32Array(1152).fill(1)).view
         },
-        status: {
-          complete: complete.view,
-          approximation: word('approximation'),
-          iterationCount: word('iterations'),
-          iterationLimitReached: word('iteration-limit'),
-          converged: word('converged'),
-          invalidCount: word('invalid')
+        output: {
+          encoded: {
+            models: outputModels.view,
+            validity: buffer('encoded-mask', 'uint32', 144).view
+          },
+          reconstruction: {
+            values: buffer('reconstructed', 'float32', 4608).view,
+            validity: buffer('reconstructed-validity', 'uint32', 4608).view
+          },
+          error: {
+            tiles: table('tiles', 2),
+            global: table('global', 1),
+            status: {
+              complete: word('error-complete'),
+              validity: word('error-validity'),
+              invalidCount: word('error-invalid')
+            }
+          },
+          status: {
+            complete: complete.view,
+            approximation: word('approximation'),
+            iterationCount: word('iterations'),
+            iterationLimitReached: word('iteration-limit'),
+            converged: word('converged'),
+            invalidCount: word('invalid')
+          }
         }
-      }
-    }));
+      })
+    );
     submitGraph(device, resources.track(await graph.compileAsync()));
     const status = await complete.storage.readAsync();
-    expect(new DataView(status.buffer, status.byteOffset, status.byteLength).getUint32(0, true)).toBe(1);
+    expect(
+      new DataView(status.buffer, status.byteOffset, status.byteLength).getUint32(0, true)
+    ).toBe(1);
     const bytes = await outputModels.storage.readAsync();
     return new Uint32Array(bytes.buffer, bytes.byteOffset, 6);
   } finally {

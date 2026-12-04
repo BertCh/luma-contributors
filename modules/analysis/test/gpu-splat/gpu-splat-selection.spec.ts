@@ -9,9 +9,16 @@ import {
   getGPUSplatSelectionParameterValues,
   type GPUSplatSelectionCriteria,
   type GPUSplatSelectionSettings
-} from '@luma-contributors/analysis/splat-analysis';
+} from '../../src/splat-analysis/operations/gpu-splat-selection';
 import {requireTestDevice} from '../../src/testing/require-test-device';
 import {makeSpatialFixture, readIntegers} from '../spatial-test-utils';
+import {
+  selectZeroRadiusSphereRowsOnCPU,
+  SIGNED_ZERO_SPHERE_CENTER,
+  SPHERE_SELECTION_REPLAY_ROWS,
+  SPHERE_SELECTION_ROWS,
+  SUBNORMAL_SPHERE_CENTER
+} from './gpu-splat-selection-sphere-reference';
 import oracle from './gpu-splat-transform-oracle.json';
 import {makeSplatTransformRotationView} from './gpu-splat-transform-test-utils';
 
@@ -115,6 +122,60 @@ it('tallies a kept row after a leading hole in the fixed-layout mask', async () 
     mask.buffer.write(new Uint32Array([0, 0]));
     await fixture.run();
     await selection.expectResult([0, 0], 0);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('selects exact represented centers at zero radius and replays the sphere parameters', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const positions = SPHERE_SELECTION_ROWS.flatMap<number>(row => row.position);
+    const {scene, mask} = makeScene(fixture, positions, {
+      mask: SPHERE_SELECTION_ROWS.map(row => row.mask),
+      opacities: SPHERE_SELECTION_ROWS.map(row => row.opacity)
+    });
+    const criteria = {sphere: true};
+    const pointSphere = {center: SIGNED_ZERO_SPHERE_CENTER, radius: -0};
+    const centers = addSelection(fixture, scene, 'point-sphere', criteria, {sphere: pointSphere});
+    const extent = addSelection(
+      fixture,
+      scene,
+      'point-sphere-extent',
+      criteria,
+      {sphere: pointSphere, supportSigma: 2},
+      'extent'
+    );
+    await fixture.run();
+    // Only the signed-zero duplicates coincide. The two unmasked opacity-2 rows are invalid.
+    const exact = selectZeroRadiusSphereRowsOnCPU(SPHERE_SELECTION_ROWS, pointSphere.center);
+    await centers.expectResult(exact.mask, 2);
+    // Scale 1/4 with sigma 2 gives a radius of 1/2. Y = 1.5 is on the boundary, Y = 1.75
+    // lies outside, and all unmasked valid rows at Y = 1 or 1.25 are strictly inside.
+    const extentMask = [1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, 1];
+    await extent.expectResult(extentMask, 2);
+
+    const positiveSphere = {center: SIGNED_ZERO_SPHERE_CENTER, radius: 0.25};
+    centers.update({sphere: positiveSphere});
+    mask.buffer.write(new Uint32Array(SPHERE_SELECTION_REPLAY_ROWS.map(row => row.mask)));
+    await fixture.run();
+    // At radius 1/4, Y = 1.25 is on the boundary and Y = 1.5 and 1.75 are outside.
+    // Both bad rows still have opacity 2, but their new zero masks exclude them from the count.
+    await centers.expectResult([1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1], 0);
+    await extent.expectResult(extentMask, 0);
+
+    // The 0x00000200 center keeps its exact match and excludes both the opposite sign
+    // and the adjacent same-sign word 0x00000201.
+    const displacedSphere = {center: SUBNORMAL_SPHERE_CENTER, radius: 0};
+    centers.update({sphere: displacedSphere});
+    await fixture.run();
+    const displaced = selectZeroRadiusSphereRowsOnCPU(
+      SPHERE_SELECTION_REPLAY_ROWS,
+      displacedSphere.center
+    );
+    await centers.expectResult(displaced.mask, 0);
   } finally {
     fixture.destroy();
   }

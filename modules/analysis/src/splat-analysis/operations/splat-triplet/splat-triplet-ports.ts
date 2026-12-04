@@ -96,13 +96,14 @@ export function preflightSplatTripletBindings<Parameters>(
   }
 }
 
-/** Copies IDs for all rows, including skipped or unusable geometry, in a separate dispatch. */
+/** Copies all IDs and optionally seeds the motion status with source ID equality. */
 export function createSplatTripletIdentityNode<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   identifier: string,
   operation: string,
   input: GPUSplatTripletIdentity,
-  output: GPUSplatTripletIdentity
+  output: GPUSplatTripletIdentity,
+  motion?: {referenceSourceIds: GraphDataView<'uint32'>; rowStatus: GraphDataView<'uint32'>}
 ) {
   return createWGSLKernelNode(graph, {
     id: `${identifier}-copy-identities`,
@@ -112,9 +113,26 @@ export function createSplatTripletIdentityNode<Parameters>(
       {name: 'inputMaterialIds', view: input.materialIds, type: 'u32', access: 'read'},
       {name: 'inputSourceIds', view: input.sourceIds, type: 'u32', access: 'read'},
       {name: 'outputMaterialIds', view: output.materialIds, type: 'u32', access: 'read_write'},
-      {name: 'outputSourceIds', view: output.sourceIds, type: 'u32', access: 'read_write'}
+      {name: 'outputSourceIds', view: output.sourceIds, type: 'u32', access: 'read_write'},
+      ...(motion
+        ? ([
+            {
+              name: 'referenceSourceIds',
+              view: motion.referenceSourceIds,
+              type: 'u32',
+              access: 'read'
+            },
+            {name: 'motionRowStatus', view: motion.rowStatus, type: 'u32', access: 'read_write'}
+          ] as const)
+        : [])
     ],
     body: `outputMaterialIds[outputMaterialIdsOffset + index] = inputMaterialIds[inputMaterialIdsOffset + index];
-outputSourceIds[outputSourceIdsOffset + index] = inputSourceIds[inputSourceIdsOffset + index];`
+outputSourceIds[outputSourceIdsOffset + index] = inputSourceIds[inputSourceIdsOffset + index];${
+      motion
+        ? `
+motionRowStatus[motionRowStatusOffset + index] = u32(inputSourceIds[inputSourceIdsOffset + index]
+  == referenceSourceIds[referenceSourceIdsOffset + index]);`
+        : ''
+    }`
   });
 }

@@ -29,6 +29,8 @@ import {
   FIXED_POINT_WGSL,
   getFixedPointHeadroomBits
 } from '../../analysis-core/kernels/fixed-point-accumulator';
+import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
+import {FINITE_MEAN_WGSL} from '../../dataframe-analysis/key-join/finite-mean-wgsl';
 import {splitTimeWords} from '../../dataframe-analysis/time-window-filter/time-words';
 import {
   MAXIMUM_RASTER_DATE_OFFSET,
@@ -97,6 +99,8 @@ export type GPURasterRollingMeanProps<Rows extends RasterScalarView = GraphDataV
   chunkSliceCount: number;
   /** Trailing window in slices, or ring capacity with dateAxis, in `[1, 128]`. */
   windowLength: number;
+  /** Accumulation for regular windows. Defaults to 'float32'. Omit when using dateAxis. */
+  regularAccumulation?: 'float32' | 'fixed-point';
   /** Strictly increasing dates, including across successive active chunks between resets. */
   dateAxis?: GPURasterIrregularDateAxis;
   /** Required with dateAxis. Caller-owned low/high uint32 words for each entry of ring. */
@@ -119,6 +123,11 @@ export type GPURasterRollingMeanProps<Rows extends RasterScalarView = GraphDataV
  * Trailing rolling mean over a chunked stream, the aggregation SPI and SPEI apply before fitting.
  * Any missing sample in the window makes that output missing, matching xclim's
  * `rolling(...).mean(skipna=False)`. The window state lives in caller-owned buffers between chunks.
+ * Regular windows sum in float32 in ring order by default. With
+ * `regularAccumulation: 'fixed-point'`, the signed 96-bit sum uses a unit derived from the largest
+ * magnitude and window size. Every float32 sample is exact in that unit when the exponent span is
+ * at most 63 (using the minimum normal exponent for subnormals). In wider windows each sample
+ * can round by at most half a unit. The retained mean rounds once to float32.
  *
  * With `dateAxis`, average the observations in `(time - windowDuration, time]`. The stream
  * must reach the left edge, and the ring must cover all included observations. Warmup,
@@ -127,7 +136,7 @@ export type GPURasterRollingMeanProps<Rows extends RasterScalarView = GraphDataV
  * values use the float32 minimum normal exponent for this check. A reset starts a new history.
  *
  * Per-frame: `parameters` and the contents of the views. Compile-time: `cellCount`,
- * `chunkSliceCount`, `windowLength`, date context and optional view layout.
+ * `chunkSliceCount`, `windowLength`, `regularAccumulation`, date context and optional view layout.
  *
  * Cell-major views accept matching chunks of complete cell records; shared tables stay packed.
  */
@@ -145,6 +154,7 @@ export class GPURasterRollingMean<Rows extends RasterScalarView = GraphDataView>
       'cellCount',
       'chunkSliceCount',
       'windowLength',
+      'regularAccumulation',
       'dateAxis',
       'timeRing',
       'values',
@@ -156,6 +166,19 @@ export class GPURasterRollingMean<Rows extends RasterScalarView = GraphDataView>
     ]);
     const id = captured.id ?? 'raster-rolling-mean';
     this.id = id;
+    const {regularAccumulation} = captured;
+    validateRequirement(
+      id,
+      regularAccumulation === undefined ||
+        regularAccumulation === 'float32' ||
+        regularAccumulation === 'fixed-point',
+      "regularAccumulation must be 'float32' or 'fixed-point'"
+    );
+    validateRequirement(
+      id,
+      regularAccumulation === undefined || captured.dateAxis === undefined,
+      'regularAccumulation must be omitted with dateAxis'
+    );
     const dateAxis =
       captured.dateAxis === undefined
         ? undefined
@@ -260,6 +283,7 @@ export class GPURasterRollingMean<Rows extends RasterScalarView = GraphDataView>
       timeRing
     } = props;
     validateRasterGraph(id, graph, this.getInputs(), this.getOutputs());
+    const useFixedPoint = props.regularAccumulation === 'fixed-point';
     const normalizationExponent = Math.ceil(Math.log2(window));
     return createRasterTimeSeriesNodes<Parameters>(graph, this.chunkPlan, {
       id,
@@ -285,7 +309,12 @@ fn inTrailingWindow(date: vec2<u32>, ringEntry: u32, duration: vec2<u32>) -> boo
   let elapsed = timeWordsSubtract(date, vec2<u32>(timeRing[word], timeRing[word + 1u]));
   return elapsed.y < duration.y || (elapsed.y == duration.y && elapsed.x < duration.x);
 }`
-        : RASTER_FINITE_WGSL,
+        : useFixedPoint
+          ? `${RASTER_FINITE_WGSL}
+${GET_NAN_WGSL}
+${FIXED_POINT_WGSL}
+${FINITE_MEAN_WGSL}`
+          : RASTER_FINITE_WGSL,
       body: `var seen = seenCount[seenCountOffset + index];
 ${
   dateAxis
@@ -352,16 +381,38 @@ for (var slice = 0u; slice < ${chunk}u; slice++) {
     mean = clamp(scaled * (${2 ** normalizationExponent}.0 / f32(validCount)), -magnitude, magnitude);
   }
   `
-      : `ring[ringOffset + index * ${window}u + seen % ${window}u] = value;
+      : useFixedPoint
+        ? `let ringBase = ringOffset + index * ${window}u;
+  ring[ringBase + seen % ${window}u] = value;
+  seen++;
+  var mean = missing();
+  if (seen >= ${window}u) {
+    var maximumExponent = 0u;
+    var complete = true;
+    for (var entry = 0u; entry < ${window}u; entry++) {
+      let observation = ring[ringBase + entry];
+      if (!finite(observation)) { complete = false; break; }
+      maximumExponent = max(maximumExponent, getFixedPointExponentBits(observation));
+    }
+    if (complete) {
+      let unitExponent = getFixedPointUnitExponent(maximumExponent, ${getFixedPointHeadroomBits(window)}u);
+      var total = vec3<u32>(0u);
+      for (var entry = 0u; entry < ${window}u; entry++) {
+        total = addFixedPoint(total, quantizeFixedPoint(ring[ringBase + entry], unitExponent));
+      }
+      mean = getFiniteFixedPointMean(total, unitExponent, ${window}u);
+    }
+  }`
+        : `ring[ringOffset + index * ${window}u + seen % ${window}u] = value;
   seen++;
   var mean = missing();
   if (seen >= ${window}u) {
     var total = 0.0;
     var complete = true;
     for (var entry = 0u; entry < ${window}u; entry++) {
-      let sample = ring[ringOffset + index * ${window}u + entry];
-      if (!finite(sample)) { complete = false; break; }
-      total += sample;
+      let observation = ring[ringOffset + index * ${window}u + entry];
+      if (!finite(observation)) { complete = false; break; }
+      total += observation;
     }
     if (complete) { mean = total / ${window}.0; }
   }`

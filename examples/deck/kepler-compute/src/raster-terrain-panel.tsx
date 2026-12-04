@@ -62,7 +62,9 @@ export function RasterTerrainPanel({
   const selectedRaster = rasterLayerId || rasterLayers[0]?.id || '';
   const input = useMemo(
     (): TerrainActionRequest['input'] =>
-      effectiveInput === 'tiles' ? {kind: 'tiles', rasterLayerId: selectedRaster} : {kind: 'derived-grid'},
+      effectiveInput === 'tiles'
+        ? {kind: 'tiles', rasterLayerId: selectedRaster}
+        : {kind: 'derived-grid'},
     [effectiveInput, selectedRaster]
   );
   const getInputRevision = () => terrain.getInputRevision(input);
@@ -76,13 +78,18 @@ export function RasterTerrainPanel({
   const activeRequest = useRef<symbol | undefined>(undefined);
   useLayoutEffect(() => {
     committedScope.current = scope;
-    return () => { committedScope.current = undefined; };
+    return () => {
+      committedScope.current = undefined;
+    };
   }, [scope]);
-  const current = display?.scope === scope &&
-    (!display.result || terrain.isResultCurrent(display.result)) ? display : undefined;
+  const current =
+    display?.scope === scope && (!display.result || terrain.isResultCurrent(display.result))
+      ? display
+      : undefined;
   const {result, message, pending: isRunning} = current ?? {};
   const canRun =
-    !isRunning && (effectiveInput === 'tiles'
+    !isRunning &&
+    (effectiveInput === 'tiles'
       ? rasterLayers.some(layer => layer.id === selectedRaster)
       : isDerivedGridAvailable);
   return (
@@ -203,8 +210,10 @@ export function RasterTerrainPanel({
         onClick={async () => {
           const run = Symbol();
           activeRequest.current = run;
-          const isCurrent = () => activeRequest.current === run &&
-            committedScope.current === scope && getInputRevision() === inputRevision;
+          const isCurrent = () =>
+            activeRequest.current === run &&
+            committedScope.current === scope &&
+            getInputRevision() === inputRevision;
           setDisplay({scope, pending: true});
           try {
             const request: TerrainActionRequest = {
@@ -237,10 +246,15 @@ export function RasterTerrainPanel({
             });
           } catch (error) {
             if (isCurrent())
-              setDisplay({scope, message: error instanceof Error ? error.message : 'Terrain analysis failed.'});
+              setDisplay({
+                scope,
+                message: error instanceof Error ? error.message : 'Terrain analysis failed.'
+              });
           } finally {
             if (activeRequest.current === run)
-              setDisplay(previous => previous?.scope === scope && previous.pending ? undefined : previous);
+              setDisplay(previous =>
+                previous?.scope === scope && previous.pending ? undefined : previous
+              );
           }
         }}
       >
@@ -252,16 +266,20 @@ export function RasterTerrainPanel({
         data-testid="terrain-export"
         onClick={() => {
           if (!result?.exportAvailable || !terrain.isResultCurrent(result)) return;
-          const isCurrent = () => committedScope.current === scope && terrain.isResultCurrent(result);
+          const isCurrent = () =>
+            committedScope.current === scope && terrain.isResultCurrent(result);
           terrain
             .exportTerrainGeoTIFF(result)
             .then(({data, filename}) => {
               if (isCurrent()) downloadBytes(data, filename);
             })
             .catch(error => {
-              if (isCurrent()) setDisplay({
-                scope, result, message: error instanceof Error ? error.message : 'Terrain export failed.'
-              });
+              if (isCurrent())
+                setDisplay({
+                  scope,
+                  result,
+                  message: error instanceof Error ? error.message : 'Terrain export failed.'
+                });
             });
         }}
       >

@@ -48,7 +48,9 @@ export function computeSplatSemanticComponentsReference(input: SemanticGraphInpu
       if (other >= rowCount) {
         candidateOverflow = 1;
       } else if (
-        row !== other && admitted[row] && admitted[other] &&
+        row !== other &&
+        admitted[row] &&
+        admitted[other] &&
         (input.mode === 'scores' || input.labels[row] === input.labels[other])
       ) {
         adjacency[row].push(other);
@@ -76,10 +78,17 @@ export function computeSplatSemanticComponentsReference(input: SemanticGraphInpu
   }
   const inputIncomplete = Number(
     (input.inputComplete !== undefined && input.inputComplete !== 1) ||
-    (input.inputLoss?.some(value => value !== 0) ?? false)
+      (input.inputLoss?.some(value => value !== 0) ?? false)
   );
   const complete = Number(cutoffValid && candidateOverflow === 0 && inputIncomplete === 0);
-  return {componentIds, componentSizes, componentCount, candidateOverflow, inputIncomplete, complete};
+  return {
+    componentIds,
+    componentSizes,
+    componentCount,
+    candidateOverflow,
+    inputIncomplete,
+    complete
+  };
 }
 
 /** One-way links, a masked bridge, an invalid bridge, duplicate links and same-label islands. */
@@ -92,15 +101,33 @@ export function makeSemanticLabelFixture() {
     counts: Uint32Array.of(0, 3, 1, 3, 3, 0, 0, 1, 0),
     capacity: 3,
     indices: Uint32Array.of(
-      8, MISSING_COMPONENT, MISSING_COMPONENT, // Uncounted tail, even though row 8 is usable.
-      0, 2, 5,
-      3, MISSING_COMPONENT, MISSING_COMPONENT,
-      4, 6, 7,
-      3, 3, 4,
-      MISSING_COMPONENT, MISSING_COMPONENT, MISSING_COMPONENT,
-      MISSING_COMPONENT, MISSING_COMPONENT, MISSING_COMPONENT,
-      8, MISSING_COMPONENT, MISSING_COMPONENT,
-      MISSING_COMPONENT, MISSING_COMPONENT, MISSING_COMPONENT
+      8,
+      MISSING_COMPONENT,
+      MISSING_COMPONENT, // Uncounted tail, even though row 8 is usable.
+      0,
+      2,
+      5,
+      3,
+      MISSING_COMPONENT,
+      MISSING_COMPONENT,
+      4,
+      6,
+      7,
+      3,
+      3,
+      4,
+      MISSING_COMPONENT,
+      MISSING_COMPONENT,
+      MISSING_COMPONENT,
+      MISSING_COMPONENT,
+      MISSING_COMPONENT,
+      MISSING_COMPONENT,
+      8,
+      MISSING_COMPONENT,
+      MISSING_COMPONENT,
+      MISSING_COMPONENT,
+      MISSING_COMPONENT,
+      MISSING_COMPONENT
     )
   };
 }
@@ -114,15 +141,24 @@ export function makeSemanticScoreFixture() {
     counts: Uint32Array.of(0, 1, 2, 2, 2, 1, 0, 0, 1),
     capacity: 2,
     indices: Uint32Array.of(
-      MISSING_COMPONENT, MISSING_COMPONENT,
-      0, MISSING_COMPONENT,
-      1, 3,
-      4, 6,
-      1, 3,
-      3, MISSING_COMPONENT,
-      MISSING_COMPONENT, MISSING_COMPONENT,
-      MISSING_COMPONENT, MISSING_COMPONENT,
-      7, MISSING_COMPONENT
+      MISSING_COMPONENT,
+      MISSING_COMPONENT,
+      0,
+      MISSING_COMPONENT,
+      1,
+      3,
+      4,
+      6,
+      1,
+      3,
+      3,
+      MISSING_COMPONENT,
+      MISSING_COMPONENT,
+      MISSING_COMPONENT,
+      MISSING_COMPONENT,
+      MISSING_COMPONENT,
+      7,
+      MISSING_COMPONENT
     )
   };
 }

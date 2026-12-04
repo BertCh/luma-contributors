@@ -48,21 +48,27 @@ function createHeightFixture() {
 it('keeps constructor checks for finite IDW settings and the support budget', () => {
   const {props} = createHeightFixture();
   for (const radius of [-1, 1e-30, 1e20]) {
-    expect(() => new GPUPointCloudHeight({...props, interpolation: {...IDW_SETTINGS, radius}})).toThrow(
+    expect(
+      () => new GPUPointCloudHeight({...props, interpolation: {...IDW_SETTINGS, radius}})
+    ).toThrow(
       /^gpu-pointcloud-height interpolation\.radius must be positive with a finite nonzero float32 square$/
     );
   }
-  expect(() =>
-    new GPUPointCloudHeight({...props, interpolation: {...IDW_SETTINGS, radius: 65}})
+  expect(
+    () => new GPUPointCloudHeight({...props, interpolation: {...IDW_SETTINGS, radius: 65}})
   ).toThrow(/^gpu-pointcloud-height interpolation\.radius in cells must be at most 64$/);
   for (const power of [0, 1e-50, 9]) {
-    expect(() => new GPUPointCloudHeight({...props, interpolation: {...IDW_SETTINGS, power}})).toThrow(
+    expect(
+      () => new GPUPointCloudHeight({...props, interpolation: {...IDW_SETTINGS, power}})
+    ).toThrow(
       /^gpu-pointcloud-height interpolation\.power must be positive in float32 and at most GPU_POINT_CLOUD_MAXIMUM_IDW_POWER \(8\)$/
     );
   }
-  expect(() =>
-    new GPUPointCloudHeight({...props, interpolation: {...IDW_SETTINGS, minimumSupport: 0}})
-  ).toThrow(/^gpu-pointcloud-height interpolation\.minimumSupport must be an integer in \[1, 4294967295\]$/);
+  expect(
+    () => new GPUPointCloudHeight({...props, interpolation: {...IDW_SETTINGS, minimumSupport: 0}})
+  ).toThrow(
+    /^gpu-pointcloud-height interpolation\.minimumSupport must be an integer in \[1, 4294967295\]$/
+  );
 });
 
 it.each([

@@ -36,6 +36,15 @@ import {
   ROW_ALIGNED_CANCELLATION_CASE
 } from './lic-affine-cancellation-reference';
 import {ORDINARY_STEP_CASES, ORDINARY_STEP_COMPARISON_WGSL} from './lic-ordinary-step-fixture';
+import {
+  getLICSpeedNormalizationReference,
+  LIC_INFINITY_WORD,
+  LIC_INTERPOLATION_LIMIT,
+  LIC_NO_DATA_SPEED_WORD,
+  LIC_OVERFLOW_BOUNDARY_CASE,
+  LIC_OVERFLOW_BOUNDARY_MINIMUM_WORD,
+  SPEED_NORMALIZATION_CASES
+} from './lic-speed-normalization-reference';
 
 function createConvolution(
   graph: GPUCommandGraph,
@@ -82,6 +91,9 @@ function executeConvolution(
     );
     const memory = createCPUGraphMemory();
     const kernel = getWGSLKernelNodeRecord(graph, convolutionNode.id)!;
+    const speedBinding = kernel.bindings.find(binding => binding.name === 'speeds');
+    expect(speedBinding?.view.format).toBe('float32');
+    expect(speedBinding?.type).toBe('u32');
     const views = Object.fromEntries(kernel.bindings.map(binding => [binding.name, binding.view]));
     memory.write(views['velocities'], field.velocities);
     memory.write(views['parameters'], parameters);
@@ -89,7 +101,8 @@ function executeConvolution(
     executeCommandNodesOnCPU([convolutionNode], memory);
     return {
       values: memory.readFloat32(views['values']),
-      speeds: memory.readFloat32(views['speeds'])
+      speeds: memory.readFloat32(views['speeds']),
+      speedWords: memory.readUint32(views['speeds'])
     };
   } finally {
     device.destroy();
@@ -377,9 +390,22 @@ it('the shared LIC oracle samples forward at index 3 on the roadmap affine', () 
   const {grid} = CANCELLATION_CASES[0];
   const parameters = getGPULineIntegralConvolutionParameterValues(CANCELLATION_SETTINGS, grid);
   const field = {width: 1, height: 1, velocities: Float32Array.from(NEAR_PARALLEL_VELOCITY)};
-  const {values, noise} = convolveLineIntegralOnCPU(field, grid.width, grid.height, 1, parameters, 0);
-  expect(values[4]).toBeCloseTo((noise[4] + noise[3]) / 2, 7);
-  expect(Math.abs(values[4] - (noise[4] + noise[7]) / 2)).toBeGreaterThan(1e-5);
+  const {values, noise} = convolveLineIntegralOnCPU(
+    field,
+    grid.width,
+    grid.height,
+    1,
+    parameters,
+    0
+  );
+  const expected = getCancellationLICReference(
+    grid,
+    NEAR_PARALLEL_VELOCITY,
+    noise,
+    CANCELLATION_SETTINGS
+  );
+  expect(expected.forwardLandings[4]).toBe(3);
+  expect(values[4]).toBeCloseTo(expected.values[4], 7);
 });
 
 it('the shared LIC oracle stays in the same column when speed division creates a residual', () => {
@@ -396,99 +422,191 @@ it('the shared LIC oracle stays in the same column when speed division creates a
   expect(orientation).toBe(1);
   const parameters = getGPULineIntegralConvolutionParameterValues(settings, grid);
   const field = {width: 1, height: 1, velocities: Float32Array.from(velocity)};
-  const {values, noise} = convolveLineIntegralOnCPU(field, grid.width, grid.height, 1, parameters, 0);
-  expect(values[4]).toBeCloseTo((noise[4] + noise[7]) / 2, 7);
-  expect(Math.abs(values[4] - (noise[4] + noise[8]) / 2)).toBeGreaterThan(1e-5);
-});
-
-it('documents a zero-speed exit when normal velocity components square to zero', () => {
-  const {grid} = CANCELLATION_CASES[0];
-  const velocities = Float32Array.from(NEAR_PARALLEL_VELOCITY, value => value * 2 ** -80);
-  expect(Math.hypot(...velocities)).toBeGreaterThan(2 ** -126);
-  expect(velocities.map(value => Math.fround(value * value))).toEqual(Float32Array.of(0, 0));
-  const parameters = getGPULineIntegralConvolutionParameterValues(
-    {...CANCELLATION_SETTINGS, minimumSpeed: 0},
-    grid
-  );
-  const {values, speeds, noise} = convolveLineIntegralOnCPU(
-    {width: 1, height: 1, velocities},
+  const {values, noise} = convolveLineIntegralOnCPU(
+    field,
     grid.width,
     grid.height,
     1,
     parameters,
     0
   );
-  expect(speeds[4]).toBe(0);
-  expect(values[4]).toBe(noise[4]);
+  const expected = getCancellationLICReference(grid, velocity, noise, settings);
+  expect(expected.forwardLandings[4]).toBe(7);
+  expect(values[4]).toBeCloseTo(expected.values[4], 7);
 });
 
-it.each(CANCELLATION_CASES)(
-  'follows the exact signed pixel axis for the $name',
-  ({
-    grid,
-    scaledInverse,
-    forwardLanding,
-    velocity = NEAR_PARALLEL_VELOCITY,
-    settings = CANCELLATION_SETTINGS,
-    noise = CANCELLATION_NOISE,
-    probePixel = 4
-  }) => {
-    const parameters = getGPULineIntegralConvolutionParameterValues(settings, grid);
-    expect(parameters[15]).toBe(scaledInverse);
-    const expected = getCancellationLICReference(grid, velocity, noise, settings.stepLength ?? 0.5);
-    expect(expected.forwardLandings[probePixel]).toBe(forwardLanding);
-    const actual = executeConvolution(
-      grid,
-      {width: 1, height: 1, velocities: Float32Array.from(velocity)},
-      settings,
-      noise
-    );
-    for (let index = 0; index < expected.values.length; index++) {
-      expect(actual.values[index]).toBeCloseTo(expected.values[index], 6);
-    }
+it.each(SPEED_NORMALIZATION_CASES)('checks the speed and landing for $name', fixture => {
+  const expected = getLICSpeedNormalizationReference(fixture);
+  expect(expected.forwardLandings[4]).toBe(fixture.forwardLanding);
+  if (fixture.backwardLanding !== undefined) {
+    expect(expected.backwardLandings[4]).toBe(fixture.backwardLanding);
   }
-);
+  expect(expected.values[4]).toBeCloseTo(fixture.centreValue, 7);
+  const velocities = Float32Array.from(fixture.velocity);
+  expect(velocities.every(Number.isFinite)).toBe(true);
+  const squaredX = Math.fround(velocities[0] * velocities[0]);
+  const squaredY = Math.fround(velocities[1] * velocities[1]);
+  expect(Math.fround(squaredX + squaredY)).toBe(fixture.unscaledSquaredSpeed);
 
-it.each(ORDINARY_STEP_CASES)(
-  'preserves the ordinary step words on a $name',
-  ({affine, velocity = NEAR_PARALLEL_VELOCITY, stepLength = 1, expectedWords}) => {
-    const grid: GPURasterMetadata = {width: 3, height: 3, pixelInterpretation: 'area', affine};
-    const parameters = getGPULineIntegralConvolutionParameterValues(
-      {...CANCELLATION_SETTINGS, stepLength},
-      grid
-    );
-    const field = {width: 1, height: 1, velocities: Float32Array.from(velocity)};
-    expect(parameters[15]).toBe(0);
-    const device = createNullWebGPUDevice();
-    try {
-      const graph = new GPUCommandGraph(device);
-      recordWGSLKernelNodes(graph);
-      createConvolution(graph, grid, field, 1).getCommandNodes(graph);
-      const convolution = getWGSLKernelNodeRecord(graph, 'affine-convolve')!;
-      const memory = createCPUGraphMemory();
-      const views = Object.fromEntries(
-        convolution.bindings.map(binding => [binding.name, binding.view])
-      );
-      memory.write(views['velocities'], field.velocities);
-      memory.write(views['parameters'], parameters);
-      const probe = createWGSLKernelNode(graph, {
-        id: 'ordinary-step-words',
-        operation: 'LICOrdinaryStepFixture',
-        invocationCount: 1,
-        bindings: convolution.bindings,
-        declarations: convolution.declarations,
-        body: ORDINARY_STEP_COMPARISON_WGSL
-      });
-      executeCommandNodesOnCPU([probe], memory);
-      const words = memory.readUint32(views['values'], 4);
-      expect(words.slice(0, 2)).toEqual(words.slice(2, 4));
-      if (expectedWords) expect(Array.from(words.slice(0, 2))).toEqual(expectedWords);
-      expect(Math.hypot(...memory.readFloat32(views['values'], 2))).toBeCloseTo(stepLength, 6);
-    } finally {
-      device.destroy();
+  const {grid, settings, noise} = expected;
+  const field = {width: 1, height: 1, velocities};
+  const actual = executeConvolution(grid, field, settings, noise);
+  const parameters = getGPULineIntegralConvolutionParameterValues(settings, grid);
+  const oracle = convolveLineIntegralOnCPU(field, grid.width, grid.height, 1, parameters, 0);
+  const expectedSeeded = getLICSpeedNormalizationReference({...fixture, noise: oracle.noise});
+  for (let index = 0; index < expected.values.length; index++) {
+    expect(oracle.values[index]).toBeCloseTo(expectedSeeded.values[index], 6);
+    expect(oracle.speeds[index]).toBe(expected.speed);
+    expect(actual.values[index]).toBeCloseTo(expected.values[index], 6);
+    if (fixture.nearOverflowBoundary) {
+      expect(actual.speedWords[index]).toBeGreaterThanOrEqual(LIC_OVERFLOW_BOUNDARY_MINIMUM_WORD);
+      expect(actual.speedWords[index]).toBeLessThanOrEqual(LIC_INFINITY_WORD);
+    } else if (expected.speed === 0 || expected.speed === Infinity) {
+      expect(actual.speedWords[index]).toBe(expected.speed === 0 ? 0 : LIC_INFINITY_WORD);
+    } else {
+      expect(Math.abs(actual.speeds[index] / expected.speed - 1)).toBeLessThan(2 ** -20);
     }
   }
-);
+});
+
+it('qualifies the mixed underflow guard even when the interpreter preserves subnormal squares', () => {
+  const grid: GPURasterMetadata = {
+    width: 1,
+    height: 1,
+    pixelInterpretation: 'area',
+    affine: [1, 0, 0, 0, 1, 0]
+  };
+  const velocities = Float32Array.of(2 ** -63, 2 ** -64);
+  const minimumSpeed = (17 / 16) * 2 ** -63;
+  expect(velocities[0]).toBeLessThan(minimumSpeed);
+  expect(Math.hypot(...velocities)).toBeGreaterThan(minimumSpeed);
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const field = {width: 1, height: 1, velocities};
+    const [, convolution] = createConvolution(graph, grid, field, 1).getCommandNodes(graph);
+    const {bindings, declarations} = getWGSLKernelNodeRecord(graph, convolution.id)!;
+    const memory = createCPUGraphMemory();
+    memory.write(bindings.find(binding => binding.name === 'velocities')!.view, velocities);
+    const probe = createWGSLKernelNode(graph, {
+      id: 'mixed-speed-guard',
+      operation: 'LICSpeedGuardFixture',
+      invocationCount: 1,
+      bindings,
+      declarations,
+      body: `let velocity = vec2<f32>(velocities[velocitiesOffset], velocities[velocitiesOffset + 1u]);
+  speeds[speedsOffset] = select(0u, 1u, needsScaledLICSpeed(velocity));`
+    });
+    executeCommandNodesOnCPU([probe], memory);
+    const speedView = bindings.find(binding => binding.name === 'speeds')!.view;
+    expect(memory.readUint32(speedView)[0]).toBe(1);
+  } finally {
+    device.destroy();
+  }
+});
+
+it('derives the overflow rounding ambiguity from the significands', () => {
+  const [largest, smallest] = LIC_OVERFLOW_BOUNDARY_CASE.velocity.map(value =>
+    BigInt(value / 2 ** 104)
+  );
+  // The halfway value between maxFloat32 and 2^128, in units of 2^103.
+  const midpoint = (1n << 25n) - 1n;
+  expect(4n * (largest ** 2n + smallest ** 2n) - midpoint ** 2n).toBe(3n);
+  expect(getLICSpeedNormalizationReference(LIC_OVERFLOW_BOUNDARY_CASE).speed).toBe(Infinity);
+  const scaledLargest = Number(largest) * 2 ** -24;
+  const scaledSmallest = Number(smallest) * 2 ** -24;
+  const roundedScaledSquare = Math.fround(
+    Math.fround(scaledLargest ** 2) + Math.fround(scaledSmallest ** 2)
+  );
+  expect(roundedScaledSquare).toBe(1 - 2 ** -24);
+  expect(Math.fround(Math.sqrt(roundedScaledSquare))).toBe(1 - 2 ** -24);
+});
+
+it('exposes the interpolation limit for two normal field cells and the missing speed word', () => {
+  const {grid, settings, velocity, noise, centreSpeedWord, midpointSpeedWords} =
+    LIC_INTERPOLATION_LIMIT;
+  const field = {width: 2, height: 1, velocities: Float32Array.of(...velocity, ...velocity)};
+  const halfProduct = Math.fround(velocity[0] / 2);
+  expect(halfProduct).toBe(2 ** -127);
+  expect(halfProduct + halfProduct).toBe(velocity[0]);
+  const parameters = getGPULineIntegralConvolutionParameterValues(settings, grid);
+  const oracle = convolveLineIntegralOnCPU(field, grid.width, grid.height, 0, parameters, 0);
+  expect(oracle.speeds[1]).toBe(velocity[0]);
+  const {speedWords} = executeConvolution(grid, field, settings, noise, 0);
+  expect(speedWords[0]).toBe(centreSpeedWord);
+  expect(midpointSpeedWords).toContain(speedWords[1]);
+  expect(speedWords[2]).toBe(centreSpeedWord);
+  expect(speedWords[3]).toBe(LIC_NO_DATA_SPEED_WORD);
+});
+
+it.each(CANCELLATION_CASES)('follows the exact signed pixel axis for the $name', ({
+  grid,
+  scaledInverse,
+  forwardLanding,
+  velocity = NEAR_PARALLEL_VELOCITY,
+  settings = CANCELLATION_SETTINGS,
+  noise = CANCELLATION_NOISE,
+  probePixel = 4
+}) => {
+  const parameters = getGPULineIntegralConvolutionParameterValues(settings, grid);
+  expect(parameters[15]).toBe(scaledInverse);
+  const expected = getCancellationLICReference(grid, velocity, noise, settings);
+  expect(expected.forwardLandings[probePixel]).toBe(forwardLanding);
+  const actual = executeConvolution(
+    grid,
+    {width: 1, height: 1, velocities: Float32Array.from(velocity)},
+    settings,
+    noise
+  );
+  for (let index = 0; index < expected.values.length; index++) {
+    expect(actual.values[index]).toBeCloseTo(expected.values[index], 6);
+  }
+});
+
+it.each(ORDINARY_STEP_CASES)('preserves the ordinary step words on a $name', ({
+  affine,
+  velocity = NEAR_PARALLEL_VELOCITY,
+  stepLength = 1,
+  expectedWords
+}) => {
+  const grid: GPURasterMetadata = {width: 3, height: 3, pixelInterpretation: 'area', affine};
+  const parameters = getGPULineIntegralConvolutionParameterValues(
+    {...CANCELLATION_SETTINGS, stepLength},
+    grid
+  );
+  const field = {width: 1, height: 1, velocities: Float32Array.from(velocity)};
+  expect(parameters[15]).toBe(0);
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    createConvolution(graph, grid, field, 1).getCommandNodes(graph);
+    const convolution = getWGSLKernelNodeRecord(graph, 'affine-convolve')!;
+    const memory = createCPUGraphMemory();
+    const views = Object.fromEntries(
+      convolution.bindings.map(binding => [binding.name, binding.view])
+    );
+    memory.write(views['velocities'], field.velocities);
+    memory.write(views['parameters'], parameters);
+    const probe = createWGSLKernelNode(graph, {
+      id: 'ordinary-step-words',
+      operation: 'LICOrdinaryStepFixture',
+      invocationCount: 1,
+      bindings: convolution.bindings,
+      declarations: convolution.declarations,
+      body: ORDINARY_STEP_COMPARISON_WGSL
+    });
+    executeCommandNodesOnCPU([probe], memory);
+    const words = memory.readUint32(views['values'], 5);
+    expect(words.slice(0, 2)).toEqual(words.slice(2, 4));
+    expect(words[4]).toBe(0);
+    if (expectedWords) expect(Array.from(words.slice(0, 2))).toEqual(expectedWords);
+    expect(Math.hypot(...memory.readFloat32(views['values'], 2))).toBeCloseTo(stepLength, 6);
+  } finally {
+    device.destroy();
+  }
+});
 
 // Float32 value and speed words captured from the pre-fix WGSL. The diagonal cases
 // also match bed78b077; point placement and shear were introduced during the release pass.

@@ -369,7 +369,7 @@ const STENCIL_SIZE: u32 = ${props.stencil ?? 16}u;`;
   }
 
   const second = createTransientView(graph, `${id}-second-state`, 'float32x3', cellCount);
-  const iteration = createIterationState(graph, `${id}-iteration`, operation, cellCount, id);
+  const iteration = createIterationState(graph, `${id}-iteration`, operation, cellCount);
   nodes.push(
     createWGSLKernelNode(graph, {
       id: `${id}-seed`,

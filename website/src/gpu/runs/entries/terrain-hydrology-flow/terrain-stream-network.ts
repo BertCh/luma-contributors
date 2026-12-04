@@ -7,13 +7,58 @@
 
 import {GPUTerrainStreamNetwork} from '@luma-contributors/analysis/gpu-terrain';
 import {uploadTerrainContext} from '../terrain-relief-light/support/terrain';
-import {defineOperationRun} from '../../define-run';
+import {
+  defineOperationRun,
+  type OperationRunSpec,
+  type RasterRunLayer,
+  type RunAfterState,
+  type RunBuffer,
+  type RunLayer
+} from '../../define-run';
 import type {RunGlyph} from '../../interaction';
 import {findNearestOnPolyline} from '../../pick';
 import {parameters} from './terrain-stream-network.parameters';
 import {addTerrainFlow, createTerrainInputsWithDetail} from './shared/terrain';
+import {peekTerrainDisplayView, readTerrainDisplayWords} from './shared/terrain-display-readbacks';
 
-export default defineOperationRun({
+type StreamDisplayInputs = {
+  vertexOffsets: RunBuffer<'uint32'>;
+  reachCount: RunBuffer<'uint32'>;
+  positions: Pick<RunBuffer<'float32x2'>, 'length'>;
+};
+type StreamOutputs = StreamDisplayInputs & {
+  positions: RunBuffer<'float32x2'>;
+  lengths: RunBuffer<'float32'>;
+  terrainContext: RasterRunLayer;
+};
+type StreamDisplay = {edges: RunBuffer<'uint32x2'>; reachOfVertex: RunBuffer<'uint32'>};
+
+/** Reconstruct edges within each live reach and retain its row as the vertex's reach ID. */
+export async function readStreamNetworkDisplay({
+  outputs,
+  read
+}: Pick<RunAfterState<unknown, StreamDisplayInputs>, 'outputs' | 'read'>) {
+  const [offsets, counts] = await Promise.all([
+    readTerrainDisplayWords(read, outputs.vertexOffsets),
+    readTerrainDisplayWords(read, outputs.reachCount)
+  ]);
+  const reachCount = Math.min(counts[0] ?? 0, offsets.length - 1);
+  const edges: number[] = [];
+  const reachOfVertex = new Uint32Array(outputs.positions.length);
+  for (let reach = 0; reach < reachCount; reach++) {
+    const end = Math.min(offsets[reach + 1], reachOfVertex.length);
+    for (let vertex = offsets[reach]; vertex < end; vertex++) {
+      reachOfVertex[vertex] = reach;
+      if (vertex + 1 < end) edges.push(vertex, vertex + 1);
+    }
+  }
+  return {
+    edges: Uint32Array.from(edges.length > 0 ? edges : [0, 0]),
+    reachOfVertex
+  };
+}
+
+export const terrainStreamNetworkSpec = {
   parameters,
   caption: 'Reach polylines extracted from the stream mask; they split at every confluence.',
   createInputs: context => createTerrainInputsWithDetail(context),
@@ -64,32 +109,11 @@ export default defineOperationRun({
       }
     };
   },
-  async afterRun({outputs, upload}) {
-    // Edges between consecutive vertices of a reach, and the reach each vertex belongs to.
-    const [offsetBytes, countBytes] = await Promise.all([
-      outputs.vertexOffsets.buffer.readAsync(),
-      outputs.reachCount.buffer.readAsync()
-    ]);
-    const offsets = new Uint32Array(
-      offsetBytes.buffer,
-      offsetBytes.byteOffset,
-      offsetBytes.byteLength >> 2
-    );
-    const reachCount = Math.min(
-      new Uint32Array(countBytes.buffer, countBytes.byteOffset, 1)[0],
-      offsets.length - 1
-    );
-    const edges: number[] = [];
-    const reachOfVertex = new Uint32Array(outputs.positions.length);
-    for (let reach = 0; reach < reachCount; reach++) {
-      for (let vertex = offsets[reach]; vertex < offsets[reach + 1]; vertex++) {
-        reachOfVertex[vertex] = reach;
-        if (vertex + 1 < offsets[reach + 1]) edges.push(vertex, vertex + 1);
-      }
-    }
+  async afterRun(state) {
+    const {edges, reachOfVertex} = await readStreamNetworkDisplay(state);
     return {
-      edges: upload('reach-edges', 'uint32x2', Uint32Array.from(edges.length > 0 ? edges : [0, 0])),
-      reachOfVertex: upload('reach-of-vertex', 'uint32', reachOfVertex)
+      edges: state.upload('reach-edges', 'uint32x2', edges),
+      reachOfVertex: state.upload('reach-of-vertex', 'uint32', reachOfVertex)
     };
   },
   // The pointer picks the nearest reach: it is outlined from its first to its last vertex, with
@@ -97,12 +121,13 @@ export default defineOperationRun({
   interaction: {
     kind: 'probe',
     hint: 'hover a reach',
+    resolveOnSubmit: true,
     rest: [0.5, 0.55],
     resolve(pointer, {outputs, inputs, peek}) {
-      const positions = peek(outputs.positions) as Float32Array | null;
-      const offsets = peek(outputs.vertexOffsets) as Uint32Array | null;
-      const counts = peek(outputs.reachCount) as Uint32Array | null;
-      const lengths = peek(outputs.lengths) as Float32Array | null;
+      const positions = peekTerrainDisplayView(peek, outputs.positions) as Float32Array | null;
+      const offsets = peekTerrainDisplayView(peek, outputs.vertexOffsets) as Uint32Array | null;
+      const counts = peekTerrainDisplayView(peek, outputs.reachCount) as Uint32Array | null;
+      const lengths = peekTerrainDisplayView(peek, outputs.lengths) as Float32Array | null;
       if (!positions || !offsets || !counts || !lengths) return {};
       const reachCount = Math.min(counts[0], offsets.length - 1);
       let best = -1;
@@ -162,14 +187,23 @@ export default defineOperationRun({
       };
     }
   },
-  draw: ({outputs, extra}) => [
-    outputs.terrainContext,
-    {
-      layer: 'segments',
-      nodes: outputs.positions,
-      edges: extra.edges,
-      values: extra.reachOfVertex,
-      radius: 1.8
-    }
-  ]
-});
+  draw: ({outputs, extra, extraIsCurrent}): readonly RunLayer[] =>
+    extraIsCurrent
+      ? [
+          outputs.terrainContext,
+          {
+            layer: 'segments',
+            nodes: outputs.positions,
+            edges: extra.edges,
+            values: extra.reachOfVertex,
+            radius: 1.8
+          }
+        ]
+      : [outputs.terrainContext]
+} satisfies OperationRunSpec<
+  Awaited<ReturnType<typeof createTerrainInputsWithDetail>>,
+  StreamOutputs,
+  StreamDisplay
+>;
+
+export default defineOperationRun(terrainStreamNetworkSpec);

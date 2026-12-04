@@ -27,7 +27,11 @@ export type PlaneSweepScene = {
 };
 
 const NO_DEPTH = {depth: NaN, selectedPlane: 0xffffffff, support: 0, ambiguity: NaN, validity: 0};
-const IDENTITY: Matrix = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+const IDENTITY: Matrix = [
+  [1, 0, 0],
+  [0, 1, 0],
+  [0, 0, 1]
+];
 const NEAR_RIGID_HORIZONTAL_SCALE = 1 + 2 ** -12;
 
 function dot(first: Vector, second: Vector): number {
@@ -40,13 +44,22 @@ function rotate(rotation: Matrix, point: Vector): Vector {
 
 function transpose(rotation: Matrix): Matrix {
   const [first, second, third] = rotation;
-  return [[first[0], second[0], third[0]], [first[1], second[1], third[1]], [first[2], second[2], third[2]]];
+  return [
+    [first[0], second[0], third[0]],
+    [first[1], second[1], third[1]],
+    [first[2], second[2], third[2]]
+  ];
 }
 
 function invertRotation(rotation: Matrix): Matrix {
-  const inverse = new Matrix3().setRowMajor(...rotation[0], ...rotation[1], ...rotation[2]).invert();
-  return [[inverse[0], inverse[3], inverse[6]], [inverse[1], inverse[4], inverse[7]],
-    [inverse[2], inverse[5], inverse[8]]];
+  const inverse = new Matrix3()
+    .setRowMajor(...rotation[0], ...rotation[1], ...rotation[2])
+    .invert();
+  return [
+    [inverse[0], inverse[3], inverse[6]],
+    [inverse[1], inverse[4], inverse[7]],
+    [inverse[2], inverse[5], inverse[8]]
+  ];
 }
 
 function subtract(first: Vector, second: Vector): Vector {
@@ -67,7 +80,10 @@ function cameraRay(camera: PlaneSweepCamera, column: number, row: number): Vecto
   return [(column - centerX - skew * vertical) / focalX, vertical, 1];
 }
 
-function projectWorld(camera: PlaneSweepCamera, point: Vector): readonly [number, number] | undefined {
+function projectWorld(
+  camera: PlaneSweepCamera,
+  point: Vector
+): readonly [number, number] | undefined {
   const cameraPoint = addScaled(rotate(camera.rotation, point), camera.translation, 1);
   if (cameraPoint[2] <= 0) return undefined;
   const projected = rotate(camera.calibration, cameraPoint);
@@ -77,27 +93,41 @@ function projectWorld(camera: PlaneSweepCamera, point: Vector): readonly [number
 function readPixel(scene: PlaneSweepScene, viewIndex: number, column: number, row: number): number {
   const index = (viewIndex * scene.height + row) * scene.width + column;
   const value = scene.image[index];
-  return scene.mask?.[index] === 0 || !Number.isFinite(value) || value < 0 || value > 1 ? NaN : value;
+  return scene.mask?.[index] === 0 || !Number.isFinite(value) || value < 0 || value > 1
+    ? NaN
+    : value;
 }
 
-function interpolate(scene: PlaneSweepScene, viewIndex: number, column: number, row: number): number {
+function interpolate(
+  scene: PlaneSweepScene,
+  viewIndex: number,
+  column: number,
+  row: number
+): number {
   // Apply the documented pixel-center tolerance to independently projected float64 coordinates.
   const snap = (coordinate: number) => {
     const integer = Math.round(coordinate);
     return Math.abs(coordinate - integer) <= Math.max(1, Math.abs(integer)) / 2 ** 21
-      ? integer : coordinate;
+      ? integer
+      : coordinate;
   };
   const snappedColumn = snap(column);
   const snappedRow = snap(row);
-  if (snappedColumn < 0 || snappedRow < 0 || snappedColumn > scene.width - 1 ||
-      snappedRow > scene.height - 1) return NaN;
+  if (
+    snappedColumn < 0 ||
+    snappedRow < 0 ||
+    snappedColumn > scene.width - 1 ||
+    snappedRow > scene.height - 1
+  )
+    return NaN;
   const left = Math.floor(snappedColumn);
   const top = Math.floor(snappedRow);
   let intensity = 0;
   // Accumulate only the positive weights of the tensor-product bilinear basis.
   for (const sampleRow of new Set([top, Math.ceil(snappedRow)])) {
     for (const sampleColumn of new Set([left, Math.ceil(snappedColumn)])) {
-      const weight = (1 - Math.abs(snappedColumn - sampleColumn)) * (1 - Math.abs(snappedRow - sampleRow));
+      const weight =
+        (1 - Math.abs(snappedColumn - sampleColumn)) * (1 - Math.abs(snappedRow - sampleRow));
       intensity += weight * readPixel(scene, viewIndex, sampleColumn, sampleRow);
     }
   }
@@ -110,43 +140,75 @@ export function scorePlaneSweepPixel(scene: PlaneSweepScene, column: number, row
   const [reference, ...sources] = scene.cameras;
   const toWorld = invertRotation(reference.rotation);
   const origin = cameraCenter(reference, toWorld);
-  const sourceCenters = sources.map(source => cameraCenter(source, invertRotation(source.rotation)));
+  const sourceCenters = sources.map(source =>
+    cameraCenter(source, invertRotation(source.rotation))
+  );
   const footprint: {direction: Vector; value: number}[] = [];
-  for (let patchRow = Math.max(0, row - 1); patchRow <= Math.min(scene.height - 1, row + 1); patchRow++) {
-    for (let patchColumn = Math.max(0, column - 1); patchColumn <= Math.min(scene.width - 1, column + 1); patchColumn++) {
+  for (
+    let patchRow = Math.max(0, row - 1);
+    patchRow <= Math.min(scene.height - 1, row + 1);
+    patchRow++
+  ) {
+    for (
+      let patchColumn = Math.max(0, column - 1);
+      patchColumn <= Math.min(scene.width - 1, column + 1);
+      patchColumn++
+    ) {
       const value = readPixel(scene, 0, patchColumn, patchRow);
       if (Number.isFinite(value)) {
-        footprint.push({direction: rotate(toWorld, cameraRay(reference, patchColumn, patchRow)), value});
+        footprint.push({
+          direction: rotate(toWorld, cameraRay(reference, patchColumn, patchRow)),
+          value
+        });
       }
     }
   }
 
   const candidates = scene.depths.flatMap((depth, selectedPlane) => {
     const worldPoints = footprint.map(({direction}) => addScaled(origin, direction, depth));
-    const costs = sources.flatMap((source, sourceIndex) => {
-      if (sourceCenters[sourceIndex].every((coordinate, axis) => coordinate === origin[axis])) return [];
-      const differences = worldPoints.map((point, tap) => {
-        const projection = projectWorld(source, point);
-        return projection ? Math.abs(interpolate(scene, sourceIndex + 1, ...projection) - footprint[tap].value) : NaN;
-      });
-      const cost = differences.reduce((sum, difference) => sum + difference, 0) / footprint.length;
-      return cost <= scene.maximumError ? [cost] : [];
-    }).sort((first, second) => first - second);
+    const costs = sources
+      .flatMap((source, sourceIndex) => {
+        if (sourceCenters[sourceIndex].every((coordinate, axis) => coordinate === origin[axis]))
+          return [];
+        const differences = worldPoints.map((point, tap) => {
+          const projection = projectWorld(source, point);
+          return projection
+            ? Math.abs(interpolate(scene, sourceIndex + 1, ...projection) - footprint[tap].value)
+            : NaN;
+        });
+        const cost =
+          differences.reduce((sum, difference) => sum + difference, 0) / footprint.length;
+        return cost <= scene.maximumError ? [cost] : [];
+      })
+      .sort((first, second) => first - second);
     if (costs.length < scene.minimumSupport) return [];
-    const cost = costs.slice(0, scene.minimumSupport).reduce((sum, value) => sum + value, 0) / scene.minimumSupport;
+    const cost =
+      costs.slice(0, scene.minimumSupport).reduce((sum, value) => sum + value, 0) /
+      scene.minimumSupport;
     return [{depth, selectedPlane, support: costs.length, cost}];
   });
 
   const pixelIndex = row * scene.width + column;
   const prior = scene.prior?.[pixelIndex];
-  const usablePrior = prior !== undefined && Number.isFinite(prior) && scene.priorMask?.[pixelIndex] !== 0 &&
-    prior >= scene.depths[0] && prior <= scene.depths[scene.depths.length - 1];
-  const priorDistance = (depth: number) => usablePrior ? Math.abs(depth - prior) : 0;
-  candidates.sort((first, second) => first.cost - second.cost || second.support - first.support ||
-    priorDistance(first.depth) - priorDistance(second.depth) || first.selectedPlane - second.selectedPlane);
+  const usablePrior =
+    prior !== undefined &&
+    Number.isFinite(prior) &&
+    scene.priorMask?.[pixelIndex] !== 0 &&
+    prior >= scene.depths[0] &&
+    prior <= scene.depths[scene.depths.length - 1];
+  const priorDistance = (depth: number) => (usablePrior ? Math.abs(depth - prior) : 0);
+  candidates.sort(
+    (first, second) =>
+      first.cost - second.cost ||
+      second.support - first.support ||
+      priorDistance(first.depth) - priorDistance(second.depth) ||
+      first.selectedPlane - second.selectedPlane
+  );
   const [best] = candidates;
   if (!best) return NO_DEPTH;
-  const runnerUp = candidates.find(candidate => Math.abs(candidate.selectedPlane - best.selectedPlane) > 1);
+  const runnerUp = candidates.find(
+    candidate => Math.abs(candidate.selectedPlane - best.selectedPlane) > 1
+  );
   return {
     depth: best.depth,
     selectedPlane: best.selectedPlane,
@@ -159,9 +221,11 @@ export function scorePlaneSweepPixel(scene: PlaneSweepScene, column: number, row
 export function packPlaneSweepCameras(cameras: readonly PlaneSweepCamera[]) {
   return {
     intrinsics: new Float32Array(cameras.flatMap(camera => camera.calibration.flat())),
-    extrinsics: new Float32Array(cameras.flatMap(camera =>
-      camera.rotation.flatMap((row, index) => [...row, camera.translation[index]])
-    ))
+    extrinsics: new Float32Array(
+      cameras.flatMap(camera =>
+        camera.rotation.flatMap((row, index) => [...row, camera.translation[index]])
+      )
+    )
   };
 }
 
@@ -169,7 +233,12 @@ export function packPlaneSweepCameras(cameras: readonly PlaneSweepCamera[]) {
 export function makePlaneSweepStrip(): PlaneSweepScene {
   const width = 5;
   const values = [0.125, 0.25, 0.375, 0.5, 0.625];
-  const translations: readonly Vector[] = [[0, 0, 0], [-2, 0, 0], [2, 0, 0], [-1, 0, 0]];
+  const translations: readonly Vector[] = [
+    [0, 0, 0],
+    [-2, 0, 0],
+    [2, 0, 0],
+    [-1, 0, 0]
+  ];
   return {
     width,
     height: 1,
@@ -202,12 +271,16 @@ export function makePlaneSweepStripWithEarlyOccluder(): PlaneSweepScene {
   return {
     ...scene,
     cameras: order.map(viewIndex => scene.cameras[viewIndex]),
-    image: new Float32Array(order.flatMap(viewIndex =>
-      Array.from(scene.image.subarray(viewIndex * pixelCount, (viewIndex + 1) * pixelCount))
-    )),
-    mask: new Uint32Array(order.flatMap(viewIndex =>
-      Array.from(scene.mask!.subarray(viewIndex * pixelCount, (viewIndex + 1) * pixelCount))
-    ))
+    image: new Float32Array(
+      order.flatMap(viewIndex =>
+        Array.from(scene.image.subarray(viewIndex * pixelCount, (viewIndex + 1) * pixelCount))
+      )
+    ),
+    mask: new Uint32Array(
+      order.flatMap(viewIndex =>
+        Array.from(scene.mask!.subarray(viewIndex * pixelCount, (viewIndex + 1) * pixelCount))
+      )
+    )
   };
 }
 
@@ -246,20 +319,39 @@ export function makePlaneSweepPixelBoundary(
   column = 1
 ): PlaneSweepScene {
   return makeMaskedPair(
-    [[41, 0, 0], [0, 1, 0], [0, 0, 1]],
-    [[41, 0, 0], [0, 1, sourcePrincipalRow], [0, 0, 1]],
+    [
+      [41, 0, 0],
+      [0, 1, 0],
+      [0, 0, 1]
+    ],
+    [
+      [41, 0, 0],
+      [0, 1, sourcePrincipalRow],
+      [0, 0, 1]
+    ],
     [horizontalTranslation, 2, 0],
     [1, 2],
     [column, 0],
-    [[column, 1 + sourcePrincipalRow], [column, 2 + sourcePrincipalRow]]
+    [
+      [column, 1 + sourcePrincipalRow],
+      [column, 2 + sourcePrincipalRow]
+    ]
   );
 }
 
 /** At depth two, the reference pixel (4, 2) projects to the only enabled source pixel (2, 2). */
 export function makePerspectivePlaneSweepPair(): PlaneSweepScene {
   return makeMaskedPair(
-    [[4, 2, 0], [0, 2, 0], [0, 0, 1]],
-    [[8, 0, 0], [0, 4, 0], [0, 0, 1]],
+    [
+      [4, 2, 0],
+      [0, 2, 0],
+      [0, 0, 1]
+    ],
+    [
+      [8, 0, 0],
+      [0, 4, 0],
+      [0, 0, 1]
+    ],
     [0, 0, 2],
     [1, 2, 3],
     [4, 2],
@@ -274,7 +366,11 @@ export function makeExtremePlaneSweepPair(): PlaneSweepScene {
 export function makeCoincidentPlaneSweepPair(translationDifference: number): PlaneSweepScene {
   const scene = makePlaneSweepPixelBoundary(0, 0);
   const diagonal = Math.fround(Math.SQRT1_2);
-  const rotation: Matrix = [[diagonal, -diagonal, 0], [diagonal, diagonal, 0], [0, 0, 1]];
+  const rotation: Matrix = [
+    [diagonal, -diagonal, 0],
+    [diagonal, diagonal, 0],
+    [0, 0, 1]
+  ];
   return {
     ...scene,
     cameras: [
@@ -293,7 +389,14 @@ export function makeNearRigidCoincidentPlaneSweepPair(): PlaneSweepScene {
     ...scene,
     cameras: [
       {...scene.cameras[0], translation: [-64, 0, 0]},
-      {...scene.cameras[1], rotation: [[NEAR_RIGID_HORIZONTAL_SCALE, 0, 0], [0, 1, 0], [0, 0, 1]]}
+      {
+        ...scene.cameras[1],
+        rotation: [
+          [NEAR_RIGID_HORIZONTAL_SCALE, 0, 0],
+          [0, 1, 0],
+          [0, 0, 1]
+        ]
+      }
     ],
     mask: undefined,
     prior: new Float32Array(scene.width * scene.height).fill(2)
@@ -302,8 +405,22 @@ export function makeNearRigidCoincidentPlaneSweepPair(): PlaneSweepScene {
 
 /** The source's focal scale cancels the inverse reference pose's horizontal scale. */
 export function makeNearRigidPlaneSweepRayPair(): PlaneSweepScene {
-  const horizontalScale: Matrix = [[NEAR_RIGID_HORIZONTAL_SCALE, 0, 0], [0, 1, 0], [0, 0, 1]];
-  const scene = makeMaskedPair(IDENTITY, horizontalScale, [0, 2, 0], [1, 2], [1, 0], [[1, 1], [1, 2]]);
+  const horizontalScale: Matrix = [
+    [NEAR_RIGID_HORIZONTAL_SCALE, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1]
+  ];
+  const scene = makeMaskedPair(
+    IDENTITY,
+    horizontalScale,
+    [0, 2, 0],
+    [1, 2],
+    [1, 0],
+    [
+      [1, 1],
+      [1, 2]
+    ]
+  );
   return {...scene, cameras: [{...scene.cameras[0], rotation: horizontalScale}, scene.cameras[1]]};
 }
 
@@ -311,12 +428,28 @@ export function makeNearRigidPlaneSweepRayPair(): PlaneSweepScene {
 export function renderPlaneSweepScene(tilt: number): PlaneSweepScene {
   const width = 17;
   const height = 17;
-  const calibration: Matrix = [[8, 0, 8], [0, 8, 8], [0, 0, 1]];
-  const referenceRotation: Matrix = [[0, 1, 0], [-1, 0, 0], [0, 0, 1]];
+  const calibration: Matrix = [
+    [8, 0, 8],
+    [0, 8, 8],
+    [0, 0, 1]
+  ];
+  const referenceRotation: Matrix = [
+    [0, 1, 0],
+    [-1, 0, 0],
+    [0, 0, 1]
+  ];
   const cameras: readonly PlaneSweepCamera[] = [
     {calibration, rotation: referenceRotation, translation: [1, 2, 0]},
     {calibration, rotation: referenceRotation, translation: [0, 2, 0]},
-    {calibration: [[8, 0.5, 8], [0, 8, 8], [0, 0, 1]], rotation: IDENTITY, translation: [-2, 2, 0]},
+    {
+      calibration: [
+        [8, 0.5, 8],
+        [0, 8, 8],
+        [0, 0, 1]
+      ],
+      rotation: IDENTITY,
+      translation: [-2, 2, 0]
+    },
     {calibration, rotation: referenceRotation, translation: [1, 1, 0]}
   ];
   const pixelCount = width * height;
@@ -325,14 +458,19 @@ export function renderPlaneSweepScene(tilt: number): PlaneSweepScene {
   const reference = cameras[0];
   // The plane equation is defined in reference coordinates, so its normal pulls back by Rᵀ.
   const planeNormal = rotate(transpose(reference.rotation), [tilt, 0, 1]);
-  const planePoint = addScaled(cameraCenter(reference, invertRotation(reference.rotation)), [0, 0, 1], 4);
+  const planePoint = addScaled(
+    cameraCenter(reference, invertRotation(reference.rotation)),
+    [0, 0, 1],
+    4
+  );
   cameras.forEach((camera, viewIndex) => {
     const toWorld = invertRotation(camera.rotation);
     const origin = cameraCenter(camera, toWorld);
     for (let row = 0; row < height; row++) {
       for (let column = 0; column < width; column++) {
         const direction = rotate(toWorld, cameraRay(camera, column, row));
-        const distance = dot(planeNormal, subtract(planePoint, origin)) / dot(planeNormal, direction);
+        const distance =
+          dot(planeNormal, subtract(planePoint, origin)) / dot(planeNormal, direction);
         const point = addScaled(origin, direction, distance);
         const [referenceColumn, referenceRow] = projectWorld(reference, point)!;
         const intensity = 0.125 + referenceColumn / 64 + referenceRow / 128;
@@ -343,7 +481,11 @@ export function renderPlaneSweepScene(tilt: number): PlaneSweepScene {
   });
   mask[4 * width + 8] = 0;
   return {
-    width, height, cameras, image, mask,
+    width,
+    height,
+    cameras,
+    image,
+    mask,
     prior: new Float32Array(pixelCount).fill(6),
     priorMask: new Uint32Array(pixelCount).fill(1),
     depths: [2, 3, 4, 5, 6],

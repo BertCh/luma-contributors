@@ -40,8 +40,16 @@ const WORD_OFFSET = 8;
 
 function uploadScene(fixture: Fixture, rows: readonly Gaussian[], mask?: readonly number[]) {
   const positions = fixture.view('float32x3', new Float32Array(rows.flatMap(row => row.centre)), 8);
-  const scales = fixture.view('float32x3', new Float32Array(rows.flatMap(row => row.scales ?? PAGED_SCALE)), 4);
-  const rotations = fixture.view('float32', new Float32Array(rows.flatMap(row => row.rotation ?? [1, 0, 0, 0])), 16);
+  const scales = fixture.view(
+    'float32x3',
+    new Float32Array(rows.flatMap(row => row.scales ?? PAGED_SCALE)),
+    4
+  );
+  const rotations = fixture.view(
+    'float32',
+    new Float32Array(rows.flatMap(row => row.rotation ?? [1, 0, 0, 0])),
+    16
+  );
   const semanticIds = fixture.view('uint32', new Uint32Array(rows.map(row => row.semanticId)), 4);
   const sceneMask = mask && fixture.view('uint32', new Uint32Array(mask), 8);
   const scene = {
@@ -59,7 +67,10 @@ function uploadScene(fixture: Fixture, rows: readonly Gaussian[], mask?: readonl
   return {
     scene,
     semanticIds,
-    writeGeometry(row: number, geometry: Required<Pick<Gaussian, 'centre' | 'scales' | 'rotation'>>) {
+    writeGeometry(
+      row: number,
+      geometry: Required<Pick<Gaussian, 'centre' | 'scales' | 'rotation'>>
+    ) {
       positions.buffer.write(new Float32Array(geometry.centre), 8 + 12 * row);
       scales.buffer.write(new Float32Array(geometry.scales), 4 + 12 * row);
       rotations.buffer.write(new Float32Array(geometry.rotation), 16 + 16 * row);
@@ -94,10 +105,14 @@ function makeProducts(fixture: Fixture) {
       flags,
       output: {
         distance: fixture.graph.createDataView(data.view.buffer, {
-          format: 'float32', length, byteOffset: WORD_OFFSET
+          format: 'float32',
+          length,
+          byteOffset: WORD_OFFSET
         }),
         validity: fixture.graph.createDataView(flags.view.buffer, {
-          format: 'uint32', length, byteOffset: WORD_OFFSET
+          format: 'uint32',
+          length,
+          byteOffset: WORD_OFFSET
         })
       }
     };
@@ -106,8 +121,12 @@ function makeProducts(fixture: Fixture) {
   const field = distancePort(16);
   const comparison = distancePort(1);
   const status = {
-    invalidCount: word(), candidateOverflow: word(), unresolvedCount: word(),
-    approximation: word(), complete: word(), invalidParameters: word()
+    invalidCount: word(),
+    candidateOverflow: word(),
+    unresolvedCount: word(),
+    approximation: word(),
+    complete: word(),
+    invalidParameters: word()
   };
   const statuses = Object.values(status);
   return {
@@ -133,7 +152,8 @@ function makeProducts(fixture: Fixture) {
       return Promise.all([
         readIntegers(area.buffer),
         ...[queries, field, comparison].flatMap(({data, flags}) => [
-          readIntegers(data.buffer, WORD_OFFSET), readIntegers(flags.buffer, WORD_OFFSET)
+          readIntegers(data.buffer, WORD_OFFSET),
+          readIntegers(flags.buffer, WORD_OFFSET)
         ]),
         ...statuses.map(({buffer}) => readIntegers(buffer))
       ]);
@@ -144,11 +164,15 @@ function makeProducts(fixture: Fixture) {
   };
 }
 
-async function expectDistances(port: ReturnType<typeof makeProducts>['queries'], expected: readonly number[]) {
+async function expectDistances(
+  port: ReturnType<typeof makeProducts>['queries'],
+  expected: readonly number[]
+) {
   const actual = await readFloats(port.data.buffer, WORD_OFFSET);
   expect(actual.at(-1)).toBe(GUARD);
   expect(await readIntegers(port.flags.buffer, WORD_OFFSET)).toEqual([
-    ...expected.map(value => Number(Number.isFinite(value))), GUARD
+    ...expected.map(value => Number(Number.isFinite(value))),
+    GUARD
   ]);
   expected.forEach((value, index) => {
     if (Number.isNaN(value)) expect(actual[index]).toBeNaN();
@@ -167,13 +191,21 @@ it('measures cross-page halos and one finest-level surface, matching packed outp
     const first = {...primaryRows[0], semanticId: 17};
     // A half-turn about (1, 1, 0) swaps the two horizontal axes and flips z.
     const second = {
-      ...primaryRows[1], scales: [1, 1.0625, 0.5], rotation: [0, 1, 1, 0], semanticId: 17
+      ...primaryRows[1],
+      scales: [1, 1.0625, 0.5],
+      rotation: [0, 1, 1, 0],
+      semanticId: 17
     } as const;
     const parent = {centre: [2, 1, 0.5], opacity: 0.96, semanticId: 17} as const;
     const filtered = {centre: [0.5, 1, 0.5], opacity: 1, semanticId: 99} as const;
     const invalid = {...first, opacity: NaN, semanticId: 0xffffffff};
     const left = uploadPage(fixture, [first, second, parent], [2, 0, 0]);
-    const right = uploadPage(fixture, [first, second, filtered, invalid], [0, 4, 2, 1], [8, 8, 0, 1]);
+    const right = uploadPage(
+      fixture,
+      [first, second, filtered, invalid],
+      [0, 4, 2, 1],
+      [8, 8, 0, 1]
+    );
     const empty = uploadPage(fixture, [], []);
     const packed = uploadPage(
       fixture,
@@ -202,7 +234,8 @@ it('measures cross-page halos and one finest-level surface, matching packed outp
       scene: GPUSplatMeasurementPagedProps['scene'],
       comparisonScene: GPUSplatMeasurementPagedProps['comparisonScene'],
       {output}: ReturnType<typeof makeProducts>
-    ) => fixture.graph.add(new GPUSplatMeasurement({...settings, id, scene, comparisonScene, output}));
+    ) =>
+      fixture.graph.add(new GPUSplatMeasurement({...settings, id, scene, comparisonScene, output}));
 
     addMeasurement('packed', packed.scene, lower.scene, referenceProducts);
     addMeasurement(
@@ -217,7 +250,10 @@ it('measures cross-page halos and one finest-level surface, matching packed outp
     const strip = referencePagedStrip(primaryRows);
     const [area] = await readFloats(pageProducts.area.buffer);
     expect(Math.abs(area - referencePagedArea(strip))).toBeLessThan(TOLERANCE);
-    await expectDistances(pageProducts.queries, PAGED_QUERIES.map(point => referencePagedPointDistance(point, strip)));
+    await expectDistances(
+      pageProducts.queries,
+      PAGED_QUERIES.map(point => referencePagedPointDistance(point, strip))
+    );
     await expectDistances(pageProducts.field, referencePagedSignedField(strip));
     const lowerStrip = referencePagedStrip(secondaryRows);
     await expectDistances(pageProducts.comparison, [referencePagedComparison(strip, lowerStrip)]);
@@ -255,9 +291,12 @@ it('measures cross-page halos and one finest-level surface, matching packed outp
     const geometryWords = await referenceProducts.words();
     expect(await pageProducts.words()).toEqual(geometryWords);
     expect(await singleProducts.words()).toEqual(geometryWords);
-    const currentGeometryQuery = (await readFloats(pageProducts.queries.data.buffer, WORD_OFFSET))[1];
-    expect(Math.abs(currentGeometryQuery - referencePagedPointDistance(PAGED_QUERIES[1], strip)))
-      .toBeGreaterThan(1e-3);
+    const currentGeometryQuery = (
+      await readFloats(pageProducts.queries.data.buffer, WORD_OFFSET)
+    )[1];
+    expect(
+      Math.abs(currentGeometryQuery - referencePagedPointDistance(PAGED_QUERIES[1], strip))
+    ).toBeGreaterThan(1e-3);
 
     // The ownership and geometry stay live while scene.mask enables the third Gaussian.
     right.writeSceneMask([8, 8, 8, 1]);
@@ -310,13 +349,15 @@ it('matches a capacity-equivalent packed scene at the rounding threshold of one 
     const last = uploadPage(fixture, [rows[2], rows[0]], [1, 0]);
     const addField = (id: string, scene: GPUSplatMeasurementPagedProps['scene']) => {
       const products = makeProducts(fixture);
-      fixture.graph.add(new GPUSplatMeasurement({
-        id,
-        scene,
-        grid: PAGED_GRID,
-        isovalue: 1 + 2 ** -23,
-        output: {signedDistanceField: products.field.output, status: products.output.status}
-      }));
+      fixture.graph.add(
+        new GPUSplatMeasurement({
+          id,
+          scene,
+          grid: PAGED_GRID,
+          isovalue: 1 + 2 ** -23,
+          output: {signedDistanceField: products.field.output, status: products.output.status}
+        })
+      );
       return products;
     };
     const compactResult = addField('compact-threshold', compact.scene);

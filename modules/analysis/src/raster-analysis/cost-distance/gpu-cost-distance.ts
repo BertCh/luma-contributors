@@ -752,8 +752,6 @@ export class GPUCostDistance implements GPUCommandNodeProducer {
     );
     const auxiliary = createContributorTransientView(
       graph,
-      OPERATION,
-      id,
       `${id}-friction-auxiliary`,
       'float32',
       cellCount
@@ -1018,14 +1016,7 @@ const UNRESOLVED: u32 = ${GPU_COST_DISTANCE_UNRESOLVED}u;`,
     if (props.costBreaks && (output.bands || output.bandCounts)) {
       const bands =
         output.bands ??
-        createContributorTransientView(
-          graph,
-          OPERATION,
-          id,
-          `${id}-bands-scratch`,
-          'uint32',
-          cellCount
-        );
+        createContributorTransientView(graph, `${id}-bands-scratch`, 'uint32', cellCount);
       nodes.push(
         createWGSLKernelNode<Parameters>(graph, {
           id: `${id}-bands`,
@@ -1100,7 +1091,7 @@ const UNRESOLVED: u32 = ${GPU_COST_DISTANCE_UNRESOLVED}u;`,
     const {id, props} = this;
     const {output} = props;
     const cellCount = props.grid.width * props.grid.height;
-    const unresolvedState = createIterationState(graph, `${id}-unresolved`, OPERATION, cellCount, id);
+    const unresolvedState = createIterationState(graph, `${id}-unresolved`, OPERATION, cellCount);
     const {condition, extraResources} = getIterationCondition<Parameters>(
       unresolvedState,
       `${id}-unresolved-costs`
@@ -1163,22 +1154,8 @@ const UNRESOLVED: u32 = ${GPU_COST_DISTANCE_UNRESOLVED}u;`,
     const {width, height} = props.grid;
     const {nodes, auxiliary, cellSizeMode} = context;
     const cellCount = width * height;
-    const levels = createContributorTransientView(
-      graph,
-      OPERATION,
-      id,
-      `${id}-tie-levels`,
-      'float32',
-      cellCount
-    );
-    const masks = createContributorTransientView(
-      graph,
-      OPERATION,
-      id,
-      `${id}-tie-masks`,
-      'float32',
-      cellCount
-    );
+    const levels = createContributorTransientView(graph, `${id}-tie-levels`, 'float32', cellCount);
+    const masks = createContributorTransientView(graph, `${id}-tie-masks`, 'float32', cellCount);
     nodes.push(
       createWGSLKernelNode<Parameters>(graph, {
         id: `${id}-tie-prepare`,

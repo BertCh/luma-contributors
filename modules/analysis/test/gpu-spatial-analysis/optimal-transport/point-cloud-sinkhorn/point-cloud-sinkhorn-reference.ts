@@ -13,8 +13,14 @@ export type PointCloudProblem = {
 };
 
 export const ANALYTIC_LINE_CLOUDS: PointCloudProblem = {
-  sourcePositions: [[0, 0], [2, 0]],
-  targetPositions: [[1, 0], [4, 0]],
+  sourcePositions: [
+    [0, 0],
+    [2, 0]
+  ],
+  targetPositions: [
+    [1, 0],
+    [4, 0]
+  ],
   sourceMass: [2, 2],
   targetMass: [3, 3],
   epsilon: 3
@@ -36,7 +42,11 @@ export function makeRectangularClouds(): PointCloudProblem {
     targetMass[index] = mass;
   }
   return {
-    sourcePositions: [[-1, 1], [NaN, NaN], [2, -1]],
+    sourcePositions: [
+      [-1, 1],
+      [NaN, NaN],
+      [2, -1]
+    ],
     targetPositions,
     sourceMass: [4, 0, 5],
     targetMass,
@@ -111,7 +121,15 @@ export function computeDensePointCloudTransport(problem: PointCloudProblem, iter
       values.reduce((rowSum, mass, column) => rowSum + mass * costs[row][column], sum),
     0
   );
-  return {plan, sourceMass, targetMass, sourceMarginal, targetMarginal, marginalError, transportCost};
+  return {
+    plan,
+    sourceMass,
+    targetMass,
+    sourceMarginal,
+    targetMarginal,
+    marginalError,
+    transportCost
+  };
 }
 
 /** Mass on each diagonal entry for the two equally weighted 1D clouds above. */

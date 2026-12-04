@@ -44,7 +44,11 @@ type GridPanelCells = {
 };
 
 /** A `size` x `size` table of squares centered in `rectangle` (fractions of the view). */
-export function getGridPanelCells(size: number, rectangle: Rectangle, world: World): GridPanelCells {
+export function getGridPanelCells(
+  size: number,
+  rectangle: Rectangle,
+  world: World
+): GridPanelCells {
   const width = (rectangle[2] - rectangle[0]) * world.width;
   const height = (rectangle[3] - rectangle[1]) * world.height;
   const side = Math.min(width, height) / size;
@@ -57,8 +61,10 @@ export function getGridPanelCells(size: number, rectangle: Rectangle, world: Wor
   return {
     size,
     panel: [
-      left / world.width, (top - side * size) / world.height,
-      (left + side * size) / world.width, top / world.height
+      left / world.width,
+      (top - side * size) / world.height,
+      (left + side * size) / world.width,
+      top / world.height
     ],
     getCell,
     findCell(x, y) {

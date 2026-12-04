@@ -13,8 +13,13 @@ import {
 } from '@luma-contributors/analysis/raster-analysis';
 import {
   GPU_TERRAIN_TRAVERSABILITY_COST_PARAMETER_LENGTH,
+  addRoofStatisticsRecipe,
+  getGPURoofStatisticsParameterValues,
   GPU_TERRAIN_TRAVERSABILITY_DIRECTIONS,
   GPUTerrainTraversabilityCost,
+  GPU_TERRAIN_SLOPE_STABILITY_PARAMETER_LENGTH,
+  GPUTerrainSlopeStability,
+  type GPUTerrainSlopeStabilityProps,
   GPU_PHOTO_TERRAIN_DRAPE_PARAMETER_LENGTH,
   GPU_TERRAIN_VIEWSHED_PARAMETER_LENGTH,
   GPU_TERRAIN_CAMERA_RANGE_IMAGE_PARAMETER_LENGTH,
@@ -26,6 +31,8 @@ import {
   GPUSkylineCameraPose,
   GPUTerrainFlow,
   GPUTerrainHeightAboveDrainage,
+  addTerrainStaticInundationRecipe,
+  GPU_TERRAIN_STATIC_INUNDATION_PARAMETER_LENGTH,
   GPUTerrainPourPointSnap,
   GPUTerrainHydrologicIndices,
   GPUTerrainStreamOrder,
@@ -87,7 +94,11 @@ import {
   type GPUGeomorphonComparison,
   type GPUTerrainFlowRouting
 } from '../../../src/gpu-terrain/index';
-import {getDeclaredNodes, type KernelAuditCase, type KernelAuditContext} from './kernel-audit-context';
+import {
+  getDeclaredNodes,
+  type KernelAuditCase,
+  type KernelAuditContext
+} from './kernel-audit-context';
 import {GPU_DIRTY_REGION_TILE_SIZE} from '../../../src/analysis-core/index';
 import {getGPURasterRelaxationContinuationStateLength} from '../../../src/raster-analysis/cost-distance/raster-relaxation';
 
@@ -200,8 +211,132 @@ const HORIZON_FORMATS: GPUTerrainHorizonFormat[] = ['float32', 'unorm16'];
 const ROUTINGS: GPUTerrainFlowRouting[] = ['d8', 'd-infinity', 'mfd-freeman', 'mfd-quinn'];
 const COMPARISONS: GPUGeomorphonComparison[] = ['anglev1', 'anglev2', 'anglev2-distance'];
 
+/** Calibrated standalone slope tile with all available ports. */
+export function createTerrainSlopeStabilityAuditProps({
+  view
+}: KernelAuditContext): GPUTerrainSlopeStabilityProps {
+  const count = cellCount(SMALL);
+  return {
+    grid: SMALL,
+    slope: makeGPURasterBand(view('float32', count), SMALL, {
+      id: 'slope',
+      validity: view('uint32', count),
+      scale: 2,
+      offset: 10,
+      noDataValue: 0.1
+    }),
+    parameters: view('float32', GPU_TERRAIN_SLOPE_STABILITY_PARAMETER_LENGTH),
+    output: {
+      factorOfSafety: view('float32', count),
+      validity: view('uint32', count),
+      status: {complete: view('uint32', 1)}
+    }
+  };
+}
+
 /** Kernel-audit cases for terrain. */
 export const TERRAIN_CASES: KernelAuditCase[] = [
+  {
+    exportName: 'addRoofStatisticsRecipe',
+    name: 'maximum grid with calibrated bands, 32 probabilities and all status views',
+    build: ({graph, view}) => {
+      const grid = LARGE;
+      const count = cellCount(grid);
+      const footprintCount = 2;
+      const slopeClassCount = 3;
+      const probabilityCount = 32;
+      const packed = getGPURoofStatisticsParameterValues(grid);
+      const footprintWords = (name: string) => view('uint32', footprintCount, name);
+      const statusWord = (name: string) => view('uint32', 1, name);
+      addRoofStatisticsRecipe(graph, {
+        surfaceGrid: grid,
+        terrainGrid: grid,
+        surface: makeGPURasterBand(view('float32', count, 'surface-values'), grid, {
+          id: 'surface',
+          validity: view('uint32', count, 'surface-validity'),
+          scale: 2,
+          noDataValue: -9999
+        }),
+        terrain: makeGPURasterBand(view('float32', count, 'terrain-values'), grid, {
+          id: 'terrain',
+          validity: view('uint32', count, 'terrain-validity'),
+          offset: 100,
+          noDataValue: -100
+        }),
+        footprints: {
+          positions: view('float32x2', 12, 'positions'),
+          featureOffsets: view('uint32', footprintCount + 1, 'feature-offsets'),
+          polygonOffsets: view('uint32', 3, 'polygon-offsets'),
+          ringOffsets: view('uint32', 4, 'ring-offsets'),
+          crossingCapacity: 4096
+        },
+        rasterizationParameters: view('float32', packed.rasterization.length, 'placement'),
+        derivativeParameters: view('float32', packed.derivatives.length, 'derivatives'),
+        slopeClassEdges: view('float32', slopeClassCount + 1, 'slope-edges'),
+        heightProbabilities: view('float32', probabilityCount, 'height-probabilities'),
+        output: {
+          height: {
+            median: view('float32', footprintCount, 'height-median'),
+            validCount: footprintWords('height-count'),
+            validity: footprintWords('height-validity'),
+            quantiles: view('float32', footprintCount * probabilityCount, 'height-quantiles')
+          },
+          ground: {
+            median: view('float32', footprintCount, 'ground-median'),
+            validCount: footprintWords('ground-count'),
+            validity: footprintWords('ground-validity')
+          },
+          slope: {
+            classCounts: view('uint32', footprintCount * slopeClassCount, 'slope-classes'),
+            validCount: footprintWords('slope-count'),
+            validity: footprintWords('slope-validity')
+          },
+          status: {
+            candidateOverflow: statusWord('candidate-overflow'),
+            invalidInput: statusWord('invalid-input'),
+            complete: statusWord('complete'),
+            unresolvedCount: statusWord('unresolved-count')
+          }
+        }
+      });
+    }
+  },
+  {
+    exportName: 'GPUTerrainSlopeStability',
+    name: 'calibrated degree slopes with input validity and standalone completion',
+    build: context => {
+      context.graph.add(
+        new GPUTerrainSlopeStability(createTerrainSlopeStabilityAuditProps(context))
+      );
+    }
+  },
+  {
+    exportName: 'GPUTerrainSlopeStability',
+    name: 'percent-rise slopes with input validity and packed scenario lanes',
+    build: ({graph, view}) => {
+      const count = cellCount(SMALL);
+      const scenariosPerBatch = 2;
+      graph.add(
+        new GPUTerrainSlopeStability({
+          grid: SMALL,
+          slope: makeGPURasterBand(view('float32', count), SMALL, {
+            id: 'slope',
+            validity: view('uint32', count)
+          }),
+          slopeUnits: 'percent',
+          parameters: view(
+            'float32',
+            scenariosPerBatch * GPU_TERRAIN_SLOPE_STABILITY_PARAMETER_LENGTH
+          ),
+          scenarioBatch: {cellCount: count, scenariosPerBatch, batch: view('uint32', 2)},
+          output: {
+            factorOfSafety: view('float32', count * scenariosPerBatch),
+            validity: view('uint32', count * scenariosPerBatch)
+          }
+        })
+      );
+    }
+  },
   {
     exportName: 'GPUTerrainTraversabilityCost',
     name: '7x7 geographic window with calibrated elevation, class validity and all outputs',
@@ -406,6 +541,67 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
             }
           })
         );
+      }
+    })
+  ),
+  ...(['connected-stage', 'hand-d8', 'hand-fractional'] as const).map(
+    (name): KernelAuditCase => ({
+      exportName: 'addTerrainStaticInundationRecipe',
+      name,
+      build: context => {
+        const {declare, graph, view} = context;
+        const grid = SMALL;
+        const count = cellCount(grid);
+        const common = {
+          grid,
+          elevation: makeGPURasterBand(view('float32', count), grid, {
+            validity: view('uint32', count),
+            noDataValue: -9999
+          }),
+          parameters: view('float32', GPU_TERRAIN_STATIC_INUNDATION_PARAMETER_LENGTH),
+          barrierMask: view('uint32', count),
+          output: {
+            wetExtent: view('uint32', count),
+            depth: view('float32', count),
+            validity: view('uint32', count),
+            status: {
+              complete: view('uint32', 1),
+              converged: view('uint32', 1),
+              iterationCount: view('uint32', 1),
+              iterationLimitReached: view('uint32', 1)
+            }
+          }
+        };
+        switch (name) {
+          case 'connected-stage':
+            declare(addTerrainStaticInundationRecipe, graph, {
+              ...common,
+              mode: 'connected-stage',
+              sourceMask: view('uint32', count),
+              connectivity: 8,
+              maximumIterations: 64
+            });
+            break;
+          case 'hand-d8':
+            declare(addTerrainStaticInundationRecipe, graph, {
+              ...common,
+              mode: 'hand',
+              flowDirections: view('uint32', count),
+              directionEncoding: 'taudem',
+              streams: view('uint32', count),
+              maximumIterations: 1024
+            });
+            break;
+          case 'hand-fractional':
+            declare(addTerrainStaticInundationRecipe, graph, {
+              ...common,
+              mode: 'hand',
+              flowFractions: view('float32', count * 8),
+              streams: view('uint32', count),
+              maximumIterations: 1024
+            });
+            break;
+        }
       }
     })
   ),
@@ -1703,10 +1899,13 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
         Math.ceil(grid.width / GPU_DIRTY_REGION_TILE_SIZE) *
         Math.ceil(grid.height / GPU_DIRTY_REGION_TILE_SIZE);
       const persistent = <Format extends 'float32' | 'uint32'>(id: string, format: Format) =>
-        graph.createDataView(graph.importBuffer({id, byteLength: 4 * count, usage: Buffer.STORAGE}), {
-          format,
-          length: count
-        });
+        graph.createDataView(
+          graph.importBuffer({id, byteLength: 4 * count, usage: Buffer.STORAGE}),
+          {
+            format,
+            length: count
+          }
+        );
       const contributor = new GPUIncrementalTerrainCastShadow({
         grid,
         elevation: makeGPURasterBand(view('float32', count), grid, {

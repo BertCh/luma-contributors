@@ -117,10 +117,9 @@ async function expectBothPredictionOperations(
 }
 
 const cases: [string, GTWRPredictionCase][] = Object.entries(GTWR_PREDICTION_CASES);
-it.each(cases)('matches independent space-time WLS through both graph operations for %s', async (
-  _,
-  settings
-) => {
+it.each(
+  cases
+)('matches independent space-time WLS through both graph operations for %s', async (_, settings) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const scene = makeGTWRPredictionScene();

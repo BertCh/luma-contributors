@@ -11,7 +11,10 @@ import {
   type MobileSAMBindings
 } from '../../../src/raster-analysis/segment-anything/mobile-sam-program';
 import {planSAM2Encoder} from '../../../src/raster-analysis/segment-anything-2/sam2-encoder';
-import {publishSAM2Completion, publishSAM2Tensor} from '../../../src/raster-analysis/segment-anything-2/sam2-kernels';
+import {
+  publishSAM2Completion,
+  publishSAM2Tensor
+} from '../../../src/raster-analysis/segment-anything-2/sam2-kernels';
 import {getSAM2FeatureSizes} from '../../../src/raster-analysis/segment-anything-2/sam2-parameters';
 import {
   getSAM2CommandNodes,
@@ -29,7 +32,13 @@ import {
   submitGraph
 } from '../../utils/gpu-contributor-test-utils';
 import {createRasterTimeSeriesHarness} from '../raster-time-series/raster-time-series-test-utils';
-import {getEncoderFixtureWeights, packFixtureGroups, TEST_GRID, TEST_MODEL, TEST_RED} from './sam2-fixture';
+import {
+  getEncoderFixtureWeights,
+  packFixtureGroups,
+  TEST_GRID,
+  TEST_MODEL,
+  TEST_RED
+} from './sam2-fixture';
 import {
   getVideoTestWeights,
   videoFrameReference,
@@ -75,7 +84,9 @@ it('propagates two frames from a prompt and commits only valid memory', async ()
     const coordinates = input(Float32Array.of(0, 0));
     const labels = input(Uint32Array.of(1));
     const memory = output(VIDEO_TEST_CAPACITY * VIDEO_TEST_SLOT_LENGTH);
-    memory.write(Float32Array.from({length: VIDEO_TEST_CAPACITY * VIDEO_TEST_SLOT_LENGTH}, () => 61));
+    memory.write(
+      Float32Array.from({length: VIDEO_TEST_CAPACITY * VIDEO_TEST_SLOT_LENGTH}, () => 61)
+    );
     const memoryState = output(3);
     memoryState.write(Uint32Array.of(0, 0, 0));
     const lowLogits = output(64);
@@ -89,19 +100,39 @@ it('propagates two frames from a prompt and commits only valid memory', async ()
 
     const build = (stage: 'initialize' | 'track', pointCount = stage === 'initialize' ? 1 : 0) => {
       const graph = new GPUCommandGraph(device);
-      const bind = <Format extends 'float32' | 'uint32'>(name: string, buffer: Buffer, format: Format) =>
+      const bind = <Format extends 'float32' | 'uint32'>(
+        name: string,
+        buffer: Buffer,
+        format: Format
+      ) =>
         graph.createDataView(
-          graph.importBuffer({id: name, byteLength: buffer.byteLength, usage: buffer.usage}, buffer),
+          graph.importBuffer(
+            {id: name, byteLength: buffer.byteLength, usage: buffer.usage},
+            buffer
+          ),
           {format, length: buffer.byteLength / 4}
         );
-      const program = planSAM2VideoFrame(VIDEO_TEST_MODEL, TEST_GRID, {
-        stage, memoryCapacity: VIDEO_TEST_CAPACITY, pointCount,
-        hasBox: false, hasMask: false
-      }, VIDEO_TEST_MEMORY_CHANNELS, VIDEO_TEST_MEMORY_DEPTH);
+      const program = planSAM2VideoFrame(
+        VIDEO_TEST_MODEL,
+        TEST_GRID,
+        {
+          stage,
+          memoryCapacity: VIDEO_TEST_CAPACITY,
+          pointCount,
+          hasBox: false,
+          hasMask: false
+        },
+        VIDEO_TEST_MEMORY_CHANNELS,
+        VIDEO_TEST_MEMORY_DEPTH
+      );
       const binding: MobileSAMBindings = {
         'features.embedding': bind('embedding', embedding, 'float32'),
         'features.highResolutionFeatures[0]': bind('fine', input(new Float32Array(128)), 'float32'),
-        'features.highResolutionFeatures[1]': bind('middle', input(new Float32Array(64)), 'float32'),
+        'features.highResolutionFeatures[1]': bind(
+          'middle',
+          input(new Float32Array(64)),
+          'float32'
+        ),
         'features.status.complete': bind('features-complete', featuresComplete, 'uint32'),
         parameters: bind('parameters', parameters, 'uint32'),
         memory: bind('memory', memory, 'float32'),
@@ -115,24 +146,32 @@ it('propagates two frames from a prompt and commits only valid memory', async ()
         'output.status.inputIncomplete': bind('input-incomplete', inputIncomplete, 'uint32')
       };
       if (stage === 'initialize') {
-        const pointCoordinates = pointCount === 1 ? coordinates : input(Float32Array.of(0, 0, 1, 0));
+        const pointCoordinates =
+          pointCount === 1 ? coordinates : input(Float32Array.of(0, 0, 1, 0));
         const pointLabels = pointCount === 1 ? labels : input(Uint32Array.of(1, 1));
         binding['points.coordinates'] = bind('coordinates', pointCoordinates, 'float32');
         binding['points.labels'] = bind('labels', pointLabels, 'uint32');
       } else {
         const ageTensor = program.scratch.find(tensor => tensor.name === 'pointer-time-sine')!;
         const age = mobileSAMPort('firstPointerAge', 1, 'float32');
-        binding.firstPointerAge = bind('pointer-age', pointerAge, 'float32');
-        program.kernel('observe-pointer-age', {ageTensor}, {age}, 1, /* wgsl */ `
+        binding['firstPointerAge'] = bind('pointer-age', pointerAge, 'float32');
+        program.kernel(
+          'observe-pointer-age',
+          {ageTensor},
+          {age},
+          1,
+          /* wgsl */ `
           age[ageOffset] = ageTensor[ageTensorOffset];
-        `);
+        `
+        );
       }
       const weights = Object.fromEntries(
         Object.entries(packFixtureGroups(program, getVideoTestWeights(stage === 'initialize'))).map(
           ([name, data]) => [name, input(data)]
         )
       );
-      for (const [name, buffer] of Object.entries(weights)) binding[name] = bind(name, buffer, 'float32');
+      for (const [name, buffer] of Object.entries(weights))
+        binding[name] = bind(name, buffer, 'float32');
       preflightSAM2Program(stage, device, program, binding);
       const nodes = getSAM2CommandNodes(graph, stage, device, program, binding);
       expect(nodes.length).toBeLessThanOrEqual(program.estimatedCommandNodeCount);
@@ -151,11 +190,19 @@ it('propagates two frames from a prompt and commits only valid memory', async ()
     const prompt = build('initialize');
     const propagate = build('track');
     const seed = videoFrameReference(embeddings[0], [], TEST_GRID, {clicked: true});
-    const second = videoFrameReference(embeddings[1], [seed.memory], TEST_GRID, {totalVideoFrames: 3});
-    const third = videoFrameReference(embeddings[2], [seed.memory, second.memory], TEST_GRID, {totalVideoFrames: 3});
+    const second = videoFrameReference(embeddings[1], [seed.memory], TEST_GRID, {
+      totalVideoFrames: 3
+    });
+    const third = videoFrameReference(embeddings[2], [seed.memory, second.memory], TEST_GRID, {
+      totalVideoFrames: 3
+    });
     async function readResult() {
       return {
-        status: [(await readUint32(complete))[0], (await readUint32(overflow))[0], (await readUint32(inputIncomplete))[0]],
+        status: [
+          (await readUint32(complete))[0],
+          (await readUint32(overflow))[0],
+          (await readUint32(inputIncomplete))[0]
+        ],
         state: await readUint32(memoryState),
         memory: await readFloat32(memory),
         low: await readFloat32(lowLogits),
@@ -244,7 +291,10 @@ it('propagates two frames from a prompt and commits only valid memory', async ()
     prompt.setWeight('mask_decoder.pred_obj_score_head.layers.2.bias', 0);
     prompt.run();
     const reinitialized = await readResult();
-    const occluded = videoFrameReference(embeddings[2], [], TEST_GRID, {clicked: true, objectScore: 0});
+    const occluded = videoFrameReference(embeddings[2], [], TEST_GRID, {
+      clicked: true,
+      objectScore: 0
+    });
     expectFrame(reinitialized, occluded);
     expect(reinitialized.state).toEqual([1, 5, 19]);
     expectClose(reinitialized.memory.slice(0, 32), occluded.packed);
@@ -256,7 +306,10 @@ it('propagates two frames from a prompt and commits only valid memory', async ()
     setFrame(6, 21, 8);
     twoClicks.run();
     const fallback = await readResult();
-    const expectedFallback = videoFrameReference(embeddings[2], [], TEST_GRID, {clicked: true, pointerToken: 0});
+    const expectedFallback = videoFrameReference(embeddings[2], [], TEST_GRID, {
+      clicked: true,
+      pointerToken: 0
+    });
     expectFrame(fallback, expectedFallback);
     expect(fallback.state).toEqual([1, 6, 21]);
     expectClose(fallback.memory.slice(0, 32), expectedFallback.packed);
@@ -320,7 +373,10 @@ it('reduces certificates across masked attention chunks, including a failing tai
         'output.values': harness.output(name, 'float32', 3),
         'output.status.complete': harness.output(`${name}-complete`, 'uint32', 1)
       };
-      return {getCommandNodes: (graph: GPUCommandGraph) => getSAM2CommandNodes(graph, name, device, program, bindings)};
+      return {
+        getCommandNodes: (graph: GPUCommandGraph) =>
+          getSAM2CommandNodes(graph, name, device, program, bindings)
+      };
     });
     const result = await harness.run(producers);
     expect(result['valid-chunks-complete']).toEqual([1]);
@@ -343,31 +399,49 @@ it('adds the learned no-memory vector only to the default image embedding', asyn
     const blue = harness.floats([0, 0, 0, 0, 0, 0]);
     const producers = (['image-default', 'video'] as const).map(mode => {
       const program = planSAM2Encoder(
-        TEST_MODEL, TEST_GRID, [false, false, false], mode === 'video' ? mode : undefined
+        TEST_MODEL,
+        TEST_GRID,
+        [false, false, false],
+        mode === 'video' ? mode : undefined
       );
-      const weights = Object.fromEntries(Object.entries(
-        packFixtureGroups(program, getEncoderFixtureWeights())
-      ).map(([name, values]) => [name, harness.floats(values)]));
+      const weights = Object.fromEntries(
+        Object.entries(packFixtureGroups(program, getEncoderFixtureWeights())).map(
+          ([name, values]) => [name, harness.floats(values)]
+        )
+      );
       const bindings = {
         ...weights,
         red,
         green,
         blue,
         'output.embedding': harness.output(`${mode}-embedding`, 'float32', sizes.embedding),
-        'output.highResolutionFeatures[0]': harness.output(`${mode}-fine`, 'float32', sizes.highResolutionFeatures[0]),
-        'output.highResolutionFeatures[1]': harness.output(`${mode}-middle`, 'float32', sizes.highResolutionFeatures[1]),
+        'output.highResolutionFeatures[0]': harness.output(
+          `${mode}-fine`,
+          'float32',
+          sizes.highResolutionFeatures[0]
+        ),
+        'output.highResolutionFeatures[1]': harness.output(
+          `${mode}-middle`,
+          'float32',
+          sizes.highResolutionFeatures[1]
+        ),
         'output.status.complete': harness.output(`${mode}-complete`, 'uint32', 1)
       };
-      return {getCommandNodes: (graph: GPUCommandGraph) => getSAM2CommandNodes(graph, mode, device, program, bindings)};
+      return {
+        getCommandNodes: (graph: GPUCommandGraph) =>
+          getSAM2CommandNodes(graph, mode, device, program, bindings)
+      };
     });
     const result = await harness.run(producers);
     expect(result['video-complete']).toEqual([1]);
     expect(result['image-default-complete']).toEqual([1]);
     expect(result['video-fine']).toEqual(result['image-default-fine']);
     expect(result['video-middle']).toEqual(result['image-default-middle']);
-    expect(result['video-embedding'].map((value, index) =>
-      index % TEST_MODEL.channels === 0 ? value + 0.25 : value
-    )).toEqual(result['image-default-embedding']);
+    expect(
+      result['video-embedding'].map((value, index) =>
+        index % TEST_MODEL.channels === 0 ? value + 0.25 : value
+      )
+    ).toEqual(result['image-default-embedding']);
   } finally {
     harness.destroy();
   }

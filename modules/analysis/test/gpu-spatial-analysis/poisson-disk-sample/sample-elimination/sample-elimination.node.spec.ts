@@ -16,9 +16,7 @@ import {
   GPUPoissonDiskSampleElimination,
   type GPUPoissonDiskSampleEliminationProps
 } from '../../../../src/gpu-spatial-analysis/poisson-disk-sample/sample-elimination/gpu-poisson-disk-sample-elimination';
-import {
-  getGPUPoissonDiskSampleEliminationParameterValues
-} from '../../../../src/gpu-spatial-analysis/poisson-disk-sample/sample-elimination/sample-elimination-parameters';
+import {getGPUPoissonDiskSampleEliminationParameterValues} from '../../../../src/gpu-spatial-analysis/poisson-disk-sample/sample-elimination/sample-elimination-parameters';
 import {
   createNullWebGPUDevice,
   getParsedKernelSources,
@@ -119,11 +117,16 @@ describe('weighted sample elimination construction', () => {
       ({props}) => ({
         output: {
           ...props.output,
-          status: Object.assign({}, props.output.status, {candidateOverflow: props.output.status.count})
+          status: Object.assign({}, props.output.status, {
+            candidateOverflow: props.output.status.count
+          })
         }
       })
     ],
-    [/output\.ids must be one packed view/, ({props}) => ({output: {...props.output, ids: undefined!}})],
+    [
+      /output\.ids must be one packed view/,
+      ({props}) => ({output: {...props.output, ids: undefined!}})
+    ],
     [
       /output\.ids must be packed/,
       ({props}) => ({
@@ -139,7 +142,10 @@ describe('weighted sample elimination construction', () => {
     [
       /output\.positions must be packed/,
       ({props}) => ({
-        output: {...props.output, positions: props.output.ids as unknown as GraphDataView<'float32x2'>}
+        output: {
+          ...props.output,
+          positions: props.output.ids as unknown as GraphDataView<'float32x2'>
+        }
       })
     ],
     [
@@ -167,7 +173,12 @@ describe('weighted sample elimination construction', () => {
           ...props.output,
           status: {
             ...props.output.status,
-            count: createTransientView(graph, 'status-float', 'float32', 1) as unknown as GraphDataView<'uint32'>
+            count: createTransientView(
+              graph,
+              'status-float',
+              'float32',
+              1
+            ) as unknown as GraphDataView<'uint32'>
           }
         }
       })
@@ -179,14 +190,18 @@ describe('weighted sample elimination construction', () => {
     [
       /output\.status\.count and output\.status\.complete must not overlap/,
       ({props}) => ({
-        output: {...props.output, status: {...props.output.status, complete: props.output.status.count}}
+        output: {
+          ...props.output,
+          status: {...props.output.status, complete: props.output.status.count}
+        }
       })
     ]
   ])('refuses %s', (message, change) => {
     const fixture = makeFixture();
     try {
-      expect(() => new GPUPoissonDiskSampleElimination({...fixture.props, ...change(fixture)}))
-        .toThrow(new RegExp(`^elimination ${message.source}`));
+      expect(
+        () => new GPUPoissonDiskSampleElimination({...fixture.props, ...change(fixture)})
+      ).toThrow(new RegExp(`^elimination ${message.source}`));
     } finally {
       fixture.device.destroy();
     }
@@ -236,19 +251,30 @@ describe('weighted sample elimination construction', () => {
       expect(rounds).toHaveLength(127);
       expect(rounds.every(node => node.condition?.source === 'gpu')).toBe(true);
       const publication = nodes.find(node => node.id === 'elimination-publish-cardinality');
-      expect(publication?.resources?.some(resource =>
-        'buffer' in resource && resource.buffer === count && resource.usage === 'storage-read-write'
-      )).toBe(true);
+      expect(
+        publication?.resources?.some(
+          resource =>
+            'buffer' in resource &&
+            resource.buffer === count &&
+            resource.usage === 'storage-read-write'
+        )
+      ).toBe(true);
       const kernels = getParsedKernelSources(
         nodes.filter(node => !node.id.includes('-round-') || node.id.includes('-round-0'))
       );
-      const firstRound = kernels.configurations.find(kernel => /elimination-round-0$/.test(kernel.id));
+      const firstRound = kernels.configurations.find(kernel =>
+        /elimination-round-0$/.test(kernel.id)
+      );
       expect(firstRound?.source).toMatch(/@workgroup_size\(128\)/);
       expect(firstRound?.source).toMatch(/workgroupBarrier\(\)/);
-      expect(firstRound?.source).toMatch(/pairWeightsOffset \+ lane \* CANDIDATE_COUNT \+ removedRow/);
+      expect(firstRound?.source).toMatch(
+        /pairWeightsOffset \+ lane \* CANDIDATE_COUNT \+ removedRow/
+      );
       const open = kernels.configurations.find(kernel => /elimination-open$/.test(kernel.id));
       expect(open?.constants['SAMPLE_COUNT']).toBe(1);
-      expect(kernels.configurations.every(kernel => getStorageBindingCount(kernel.source) <= 8)).toBe(true);
+      expect(
+        kernels.configurations.every(kernel => getStorageBindingCount(kernel.source) <= 8)
+      ).toBe(true);
     } finally {
       device.destroy();
     }
@@ -261,20 +287,31 @@ describe('weighted sample elimination construction', () => {
       const idsBuffer = props.output.ids.buffer;
       const positionsBuffer = props.output.positions.buffer;
       props.candidatePositions = graph.createDataView(candidateBuffer, {
-        format: 'float32x2', length: 0, byteOffset: candidateBuffer.byteLength
+        format: 'float32x2',
+        length: 0,
+        byteOffset: candidateBuffer.byteLength
       });
       props.output.ids = graph.createDataView(idsBuffer, {
-        format: 'uint32', length: 0, byteOffset: idsBuffer.byteLength
+        format: 'uint32',
+        length: 0,
+        byteOffset: idsBuffer.byteLength
       });
       props.output.positions = graph.createDataView(positionsBuffer, {
-        format: 'float32x2', length: 0, byteOffset: positionsBuffer.byteLength
+        format: 'float32x2',
+        length: 0,
+        byteOffset: positionsBuffer.byteLength
       });
       const contributor = new GPUPoissonDiskSampleElimination(props);
       const nodes = contributor.getCommandNodes(graph);
-      expect(nodes.some(node => node.id.includes('-round-') || node.id.includes('-scatter'))).toBe(false);
+      expect(nodes.some(node => node.id.includes('-round-') || node.id.includes('-scatter'))).toBe(
+        false
+      );
       expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
       props.candidatePositions = createTransientView(
-        new GPUCommandGraph(device), 'foreign-empty', 'float32x2', 0
+        new GPUCommandGraph(device),
+        'foreign-empty',
+        'float32x2',
+        0
       );
       const foreign = new GPUPoissonDiskSampleElimination(props);
       expect(() => foreign.getCommandNodes(graph)).toThrow(
@@ -289,14 +326,20 @@ describe('weighted sample elimination construction', () => {
     const {props, graph, device} = makeFixture();
     try {
       props.parameters = createTransientView(graph, 'parameters', 'uint32', 2);
-      const kernels = getParsedKernelSources(new GPUPoissonDiskSampleElimination(props).getCommandNodes(graph));
+      const kernels = getParsedKernelSources(
+        new GPUPoissonDiskSampleElimination(props).getCommandNodes(graph)
+      );
       const classify = kernels.get('elimination-classify');
       expect(classify).toContain('isFiniteValueBits(candidatePositions[base])');
       expect(classify).toContain('isFiniteValueBits(candidatePositions[base + 1u])');
       expect(classify).not.toContain('bitcast<f32>');
       const open = kernels.get('elimination-open');
-      expect(open).toMatch(/let areaBits = parameters\[parametersOffset \+ 1u\];\s*\/\/[^\n]*\s*let valid = isFiniteValueBits\(areaBits\)/);
-      expect(open).toMatch(/if \(SAMPLE_COUNT > 0u && total > SAMPLE_COUNT\) \{\s*let area = bitcast<f32>\(areaBits\)/);
+      expect(open).toMatch(
+        /let areaBits = parameters\[parametersOffset \+ 1u\];\s*\/\/[^\n]*\s*let valid = isFiniteValueBits\(areaBits\)/
+      );
+      expect(open).toMatch(
+        /if \(SAMPLE_COUNT > 0u && total > SAMPLE_COUNT\) \{\s*let area = bitcast<f32>\(areaBits\)/
+      );
     } finally {
       device.destroy();
     }
@@ -333,8 +376,9 @@ describe.each([
   });
 
   it('accepts its maximum count and budget', () => {
-    expect(() =>
-      new Operation({...makeOperationProps(), sampleCount: maximum, maximumIterations: maximum})
+    expect(
+      () =>
+        new Operation({...makeOperationProps(), sampleCount: maximum, maximumIterations: maximum})
     ).not.toThrow();
   });
 
@@ -343,8 +387,8 @@ describe.each([
     const props = makeOperationProps();
     const status: Partial<Status> = {...props.output.status};
     delete status.count;
-    expect(() =>
-      new Operation({...props, output: {...props.output, status: status as Status}})
+    expect(
+      () => new Operation({...props, output: {...props.output, status: status as Status}})
     ).toThrow(/^elimination-operation outputs\.count\.value must be a non-empty graph value name/);
   });
 });
@@ -356,12 +400,21 @@ describe('weighted sample elimination CPU reference', () => {
     expect(oracle.removedRows[0]).toBe(1);
     expect([3, 4]).toContain(oracle.removedRows[1]);
     const result = computePoissonDiskSampleEliminationOnCPU(RECALCULATION_CLOUD, {
-      sampleCount: 4, domainArea: area, capacity: 6
+      sampleCount: 4,
+      domainArea: area,
+      capacity: 6
     });
     expect([...result.ids.slice(0, 4)]).toEqual(oracle.retainedRows);
     expect(result.status).toEqual({
-      count: 4, requiredCount: 4, overflow: 0, complete: 1, unresolvedCount: 0,
-      iterationCount: 2, converged: 1, iterationLimitReached: 0, approximation: 1
+      count: 4,
+      requiredCount: 4,
+      overflow: 0,
+      complete: 1,
+      unresolvedCount: 0,
+      iterationCount: 2,
+      converged: 1,
+      iterationLimitReached: 0,
+      approximation: 1
     });
   });
 
@@ -372,16 +425,23 @@ describe('weighted sample elimination CPU reference', () => {
     const unlimited = orderSampleEliminationOnCPU(WEIGHT_LIMIT_CLOUD, 5, area, 0, Infinity, false);
     expect([0, 1]).toContain(unlimited.removedRows[0]);
     const result = computePoissonDiskSampleEliminationOnCPU(WEIGHT_LIMIT_CLOUD, {
-      sampleCount: 5, domainArea: area, capacity: 5
+      sampleCount: 5,
+      domainArea: area,
+      capacity: 5
     });
     expect([...result.ids]).toEqual([0, 1, 2, 4, 5]);
   });
 
-  it.each(WEAK_WEIGHT_CASES)('retains the geometric endpoints $retainedRows', ({positions, retainedRows}) => {
+  it.each(WEAK_WEIGHT_CASES)('retains the geometric endpoints $retainedRows', ({
+    positions,
+    retainedRows
+  }) => {
     const area = getFourUnitCutoffArea(2);
     expect(orderSampleEliminationOnCPU(positions, 2, area).retainedRows).toEqual(retainedRows);
     const result = computePoissonDiskSampleEliminationOnCPU(positions, {
-      sampleCount: 2, domainArea: area, capacity: 2
+      sampleCount: 2,
+      domainArea: area,
+      capacity: 2
     });
     expect([...result.ids]).toEqual(retainedRows);
   });
@@ -389,9 +449,13 @@ describe('weighted sample elimination CPU reference', () => {
   it('uses both planar axes when scoring a crowded cluster', () => {
     const area = getFourUnitCutoffArea(5);
     const retained = [0, 1, 2, 3, 5];
-    expect(orderSampleEliminationOnCPU(PLANAR_COORDINATE_CLOUD, 5, area).retainedRows).toEqual(retained);
+    expect(orderSampleEliminationOnCPU(PLANAR_COORDINATE_CLOUD, 5, area).retainedRows).toEqual(
+      retained
+    );
     const result = computePoissonDiskSampleEliminationOnCPU(PLANAR_COORDINATE_CLOUD, {
-      sampleCount: 5, domainArea: area, capacity: 5
+      sampleCount: 5,
+      domainArea: area,
+      capacity: 5
     });
     expect([...result.ids]).toEqual(retained);
   });
@@ -415,28 +479,48 @@ describe('weighted sample elimination CPU reference', () => {
     );
     expect([...shortage.ids.slice(0, shortage.status.count)]).toEqual([0, 2]);
     expect(shortage.status).toMatchObject({
-      count: 2, requiredCount: 2, unresolvedCount: 2, overflow: 0, complete: 0,
-      iterationCount: 0, converged: 0, iterationLimitReached: 0
+      count: 2,
+      requiredCount: 2,
+      unresolvedCount: 2,
+      overflow: 0,
+      complete: 0,
+      iterationCount: 0,
+      converged: 0,
+      iterationLimitReached: 0
     });
     const exhausted = computePoissonDiskSampleEliminationOnCPU(RECALCULATION_CLOUD, {
-      sampleCount: 4, domainArea: 20, capacity: 3, maximumIterations: 0
+      sampleCount: 4,
+      domainArea: 20,
+      capacity: 3,
+      maximumIterations: 0
     });
     expect([...exhausted.ids]).toEqual([0, 1, 2]);
     expect(exhausted.status).toMatchObject({
-      count: 3, requiredCount: 6, unresolvedCount: 2, overflow: 1, complete: 0,
-      iterationCount: 0, converged: 0, iterationLimitReached: 1
+      count: 3,
+      requiredCount: 6,
+      unresolvedCount: 2,
+      overflow: 1,
+      complete: 0,
+      iterationCount: 0,
+      converged: 0,
+      iterationLimitReached: 1
     });
     const empty = computePoissonDiskSampleEliminationOnCPU(RECALCULATION_CLOUD, {
-      sampleCount: 0, domainArea: 20, capacity: 0, maximumIterations: 0
+      sampleCount: 0,
+      domainArea: 20,
+      capacity: 0,
+      maximumIterations: 0
     });
     expect(empty.status).toMatchObject({count: 0, complete: 1, iterationCount: 0, converged: 1});
   });
 
   it('refuses malformed CPU row and parameter layouts', () => {
     const options = {sampleCount: 2, domainArea: 8, capacity: 2};
-    expect(() => computePoissonDiskSampleEliminationOnCPU(Float32Array.of(1), options))
-      .toThrow(/^poisson-disk-sample-elimination candidatePositions must contain two components per row/);
-    expect(() => computePoissonDiskSampleEliminationOnCPU(new Float32Array(4), options, Uint32Array.of(0)))
-      .toThrow(/^poisson-disk-sample-elimination parameters must have 2 rows/);
+    expect(() => computePoissonDiskSampleEliminationOnCPU(Float32Array.of(1), options)).toThrow(
+      /^poisson-disk-sample-elimination candidatePositions must contain two components per row/
+    );
+    expect(() =>
+      computePoissonDiskSampleEliminationOnCPU(new Float32Array(4), options, Uint32Array.of(0))
+    ).toThrow(/^poisson-disk-sample-elimination parameters must have 2 rows/);
   });
 });

@@ -8,7 +8,7 @@ import {
   getWGSLKernelNodeRecord,
   recordWGSLKernelNodes
 } from '../../src/analysis-core/kernels/wgsl-kernel-nodes';
-import {GPUNetworkKernelDensity} from '../../src/gpu-network/gpu-network-kernel-density';
+import {GPUNetworkKernelDensity} from '../../src/gpu-network/network-point-process/gpu-network-kernel-density';
 import {
   createCPUGraphMemory,
   executeCommandNodesOnCPU

@@ -15,10 +15,12 @@ import {
 import {TerrainD8TransferGraph} from '../../../src/gpu-terrain/paged-depression-fill/d8-accumulation/terrain-d8-transfer-graph';
 import {getTerrainTilePerimeterCells} from '../../../src/gpu-terrain/paged-depression-fill/terrain-depression-spill-graph';
 import {GPU_RASTER_D8_DIRECTIONS} from '../../../src/raster-analysis/cost-distance/raster-grid-utils';
+import {interpretD8Pull, makeSeededD8Chain} from './terrain-d8-pull-oracle';
 import {
   makeD8Grid,
   makeD8PitFixture,
   makeD8ReentryFixture,
+  runSeededD8Pages,
   runTerrainD8FixturePaged,
   traceTerrainD8Sources
 } from './terrain-paged-d8-accumulation-fixture';
@@ -67,7 +69,9 @@ it('names malformed grid metadata before snapshotting it', () => {
     });
   }
   for (const grid of [1, null, [], undefined]) {
-    expect(() => createWithUncheckedGrid(grid)).toThrow('test-d8 grid must be a raster metadata object');
+    expect(() => createWithUncheckedGrid(grid)).toThrow(
+      'test-d8 grid must be a raster metadata object'
+    );
   }
   for (const levelZeroOrigin of [1, null, [1], [1, Infinity]]) {
     const grid = {...props.grid, levelZeroOrigin};
@@ -173,7 +177,7 @@ it('keeps uint32 counts exact and rounds only the published float32 words', () =
   );
 });
 
-it('keeps large seam totals exact and publishes the Euler-tour words', () => {
+it('keeps large seam totals exact and distinguishes Euler-tour words from pull words', async () => {
   const basinCount = 2 ** 24;
   const grid = makeD8Grid(3, 1);
   const graph = new TerrainD8TransferGraph('test-d8', grid);
@@ -191,16 +195,17 @@ it('keeps large seam totals exact and publishes the Euler-tour words', () => {
   const pager = publishTerrainD8Page(
     Uint32Array.of(basinCount, 1 + (incomingCounts.get(1) ?? 0), 1 + (incomingCounts.get(2) ?? 0))
   );
-  const firstPull = Math.fround(1 + basinCount);
-  const secondPull = Math.fround(1 + firstPull);
-  const pull = Float32Array.of(basinCount, firstPull, secondPull);
+  const fixture = makeSeededD8Chain();
+  const oracle = interpretD8Pull(fixture.grid, fixture.flowDirections, fixture.runoff);
+  const pull = await runSeededD8Pages(fixture);
   expect(pager.cellCount).toEqual(Uint32Array.of(16777216, 16777217, 16777218));
   expect(new Uint32Array(pager.accumulation.buffer)).toEqual(
     Uint32Array.of(0x4b800000, 0x4b800000, 0x4b800001)
   );
-  expect(new Uint32Array(pull.buffer)).toEqual(
-    Uint32Array.of(0x4b800000, 0x4b800000, 0x4b800000)
-  );
+  expect(pull.cellCount).toEqual(pager.cellCount);
+  expect(pull.cellCount).toEqual(oracle.cellCount);
+  expect(pull.accumulationWords).toEqual(oracle.accumulationWords);
+  expect(pull.accumulationWords).toEqual(Uint32Array.of(0x4b800000, 0x4b800000, 0x4b800000));
 });
 
 it('rejects malformed routed pages and both kinds of cycles before the first write', async () => {
@@ -301,7 +306,10 @@ it('rejects a receiver that disappears during publication', async () => {
   expect(writeTile).toHaveBeenCalledTimes(1);
 });
 
-it('snapshots the layout and callbacks and awaits writes before the next page', async () => {
+it.each([
+  'euler-tour',
+  'pull'
+] as const)('snapshots the layout and awaits writes in %s mode', async accumulationMode => {
   const events: string[] = [];
   let announceWrite = () => {};
   const firstWrite = new Promise<void>(resolve => {
@@ -314,6 +322,7 @@ it('snapshots the layout and callbacks and awaits writes before the next page', 
   const props = makeProps();
   props.grid = makeD8Grid(3, 1);
   props.tileSize = 2;
+  props.accumulationMode = accumulationMode;
   const source = new Uint32Array(2);
   props.readTile = function (tile) {
     expect(this).toBe(props);
@@ -349,13 +358,59 @@ it('snapshots the layout and callbacks and awaits writes before the next page', 
   await Promise.race([firstWrite, completion]);
   try {
     expect(events).toEqual(['read 0/2', 'read 2/1', 'read 0/2', 'write 0']);
-    await expect(pager.run()).rejects.toThrow('test-d8 run must have at most one active invocation');
+    await expect(pager.run()).rejects.toThrow(
+      'test-d8 run must have at most one active invocation'
+    );
   } finally {
     releaseWrite();
   }
   expect(await completion).toEqual({complete: 1, invalidCount: 0});
   expect(events.slice(-5)).toEqual(['accepted 0', 'read 2/1', 'write 2', 'accepted 2', 'complete']);
   expect(received.map(page => Array.from(page.cellCount))).toEqual([[1, 2], [3]]);
+});
+
+it('keeps pull mode pending through the final sink write and propagates its rejection', async () => {
+  const sinkError = new Error('final pull write rejected');
+  let announceFinalWrite = () => {};
+  const finalWriteStarted = new Promise<void>(resolve => {
+    announceFinalWrite = resolve;
+  });
+  let rejectFinalWrite: (error: Error) => void = () => {};
+  const finalWrite = new Promise<void>((_, reject) => {
+    rejectFinalWrite = reject;
+  });
+  // Observe the gate even if a regression leaves the sink promise unawaited.
+  void finalWrite.catch(() => {});
+
+  const pager = new TerrainPagedD8Accumulation({
+    ...makeProps(),
+    grid: makeD8Grid(2, 1),
+    tileSize: 1,
+    accumulationMode: 'pull',
+    readTile: tile => ({flowDirections: Uint32Array.of(tile.column === 0 ? 1 : 0)}),
+    output: {
+      writeTile(tile) {
+        if (tile.column === 1) {
+          announceFinalWrite();
+          return finalWrite;
+        }
+        return undefined;
+      }
+    }
+  });
+  const completion = pager.run();
+  const settled = completion.then(
+    () => 'settled',
+    () => 'settled'
+  );
+  try {
+    expect(await Promise.race([finalWriteStarted.then(() => 'writing'), settled])).toBe('writing');
+    const nextTurn = new Promise<string>(resolve => setTimeout(() => resolve('pending'), 0));
+    expect(await Promise.race([settled, nextTurn])).toBe('pending');
+  } finally {
+    rejectFinalWrite(sinkError);
+  }
+  await expect(completion).rejects.toBe(sinkError);
 });
 
 it('can rerun after source and sink failures with fresh transfer state and output arrays', async () => {

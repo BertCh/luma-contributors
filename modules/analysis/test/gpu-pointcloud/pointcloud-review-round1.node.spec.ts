@@ -196,7 +196,7 @@ it('N1: change captures its nested alignment descriptor and keeps the validated 
   }
 });
 
-it('N2: runtime coverage uses the shared finite predicate for ground and point coverage', () => {
+it('N2: runtime surfaces validate grid words before parallel extrema reduction', () => {
   const {device, graph, view} = makeDeclarations();
   try {
     const contributor = new GPUPointCloudSurfaces({
@@ -211,14 +211,25 @@ it('N2: runtime coverage uses the shared finite predicate for ground and point c
         coverage: view('uint32', 4)
       }
     });
-    const finalizer = getGPUCommandNodeKernelSources(contributor.getCommandNodes(graph)).find(
-      kernel => kernel.id === 'gpu-pointcloud-surfaces-finalize'
+    const kernels = getGPUCommandNodeKernelSources(contributor.getCommandNodes(graph));
+    const index = kernels.find(
+      kernel => kernel.id === 'gpu-pointcloud-surfaces-internal-index-keys'
     )!;
-    // The runtime-grid case in pointcloud-coverage-validity-w3.spec.ts checks zero and empty cells.
-    expect(finalizer.source).toContain(IS_FINITE_VALUE_WGSL.trim());
-    expect(finalizer.source).toContain('let hasGround = isFiniteValue(minimum);');
-    expect(finalizer.source).toContain('let hasPoint = isFiniteValue(maximum);');
-    expect(finalizer.source).toContain('writeCoverage(index, u32(hasPoint) | (u32(hasGround) * 2u));');
+    const reduction = kernels.find(
+      kernel => kernel.id === 'gpu-pointcloud-surfaces-reduce-extrema'
+    )!;
+    const finalizer = kernels.find(kernel => kernel.id === 'gpu-pointcloud-surfaces')!;
+    expect(index.source).toContain(IS_FINITE_VALUE_WGSL.trim());
+    expect(index.source).toContain('cellSizeWord != 0u && cellSizeWord < 0x7f800000u');
+    expect(index.source).toContain('if (!isUsablePointCloudRasterGrid(');
+    expect(reduction.constants['INVOCATION_COUNT']).toBe(3);
+    expect(reduction.source).toContain('let cell = sortedKeys[sortedKeysOffset + index];');
+    expect(reduction.source).toContain('atomicMin(&terrainKeys[terrainKeysOffset + cell]');
+    expect(reduction.source).toContain('atomicMax(&surfaceKeys[surfaceKeysOffset + cell]');
+    expect(finalizer.source).toContain('let hasGround = minimumKey != 0xffffffffu;');
+    expect(finalizer.source).toContain(
+      'let hasPoint = readOffsets(index) < readOffsets(index + 1u);'
+    );
   } finally {
     device.destroy();
   }
@@ -239,7 +250,7 @@ it('N3: surface and change search-window builders emit float literals at large g
       }
     });
     const surface = getGPUCommandNodeKernelSources(surfaces.getCommandNodes(graph)).find(
-      kernel => kernel.id === 'gpu-pointcloud-surfaces'
+      kernel => kernel.id === 'gpu-pointcloud-surfaces-internal-index-keys'
     )!;
     expect(surface.source).toContain('vec2f(9999999980506448000.0,-9999999980506448000.0)');
     const contributor = new GPUPointCloudChange({

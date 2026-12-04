@@ -32,8 +32,16 @@ export type PoseLeastSquaresOperationProps = PoseLeastSquaresShape & {
 /** @internal Capture the shape, context and port maps before either graph form can defer work. */
 export function getPoseLeastSquaresOperationPorts(props: PoseLeastSquaresOperationProps) {
   const snapshot = captureConstructionFields(props, [
-    'id', 'spatialContext', 'batchCount', 'observationCount',
-    'cameraPositions', 'observations', 'mask', 'damping', 'parameters', 'output'
+    'id',
+    'spatialContext',
+    'batchCount',
+    'observationCount',
+    'cameraPositions',
+    'observations',
+    'mask',
+    'damping',
+    'parameters',
+    'output'
   ]);
   const id = snapshot.id ?? POSE_LEAST_SQUARES_ID;
   const spatialContext = resolveGPUSpatialContext(id, snapshot.spatialContext, {
@@ -46,9 +54,11 @@ export function getPoseLeastSquaresOperationPorts(props: PoseLeastSquaresOperati
     snapshot.output != null && typeof snapshot.output === 'object',
     'output must supply step, diagnostics and flags graph value names'
   );
-  const {step, diagnostics, flags} = captureConstructionFields(
-    snapshot.output, ['step', 'diagnostics', 'flags']
-  );
+  const {step, diagnostics, flags} = captureConstructionFields(snapshot.output, [
+    'step',
+    'diagnostics',
+    'flags'
+  ]);
   // Materialize even omitted names, so the shared validator checks every required port.
   const output = {step, diagnostics, flags};
   const inputs = {
@@ -77,25 +87,30 @@ export class GPUPoseLeastSquaresOperation extends GPUContributorOperation {
       id,
       inputs,
       outputs: {
-        step: {value: output.step, format: 'float32', length: shape.batchCount * POSE_STEP_COMPONENT_COUNT},
+        step: {
+          value: output.step,
+          format: 'float32',
+          length: shape.batchCount * POSE_STEP_COMPONENT_COUNT
+        },
         diagnostics: {value: output.diagnostics, format: 'float32x4', length: shape.batchCount},
         flags: {value: output.flags, format: 'uint32', length: shape.batchCount}
       },
-      createContributor: getView => new GPUPoseLeastSquares({
-        id,
-        ...shape,
-        spatialContext,
-        cameraPositions: getView('cameraPositions', 'float32x3'),
-        observations: getView('observations', 'float32x2'),
-        mask: getView('mask', 'uint32'),
-        damping: getView('damping', 'float32'),
-        parameters: getView('parameters', 'float32'),
-        output: {
-          step: getView<'float32'>('step'),
-          diagnostics: getView<'float32x4'>('diagnostics'),
-          flags: getView<'uint32'>('flags')
-        }
-      })
+      createContributor: getView =>
+        new GPUPoseLeastSquares({
+          id,
+          ...shape,
+          spatialContext,
+          cameraPositions: getView('cameraPositions', 'float32x3'),
+          observations: getView('observations', 'float32x2'),
+          mask: getView('mask', 'uint32'),
+          damping: getView('damping', 'float32'),
+          parameters: getView('parameters', 'float32'),
+          output: {
+            step: getView<'float32'>('step'),
+            diagnostics: getView<'float32x4'>('diagnostics'),
+            flags: getView<'uint32'>('flags')
+          }
+        })
     });
   }
 }

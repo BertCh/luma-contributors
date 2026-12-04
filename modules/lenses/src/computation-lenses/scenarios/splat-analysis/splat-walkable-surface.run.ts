@@ -47,7 +47,9 @@ const geometry: GPUComputationCaptureGeometry = {
   frameId: SPLAT_WALKABLE_DATASET.id
 };
 
-export function createSplatWalkableFixture(columns: SplatLensSession): GPUSplatWalkableSurfaceProps {
+export function createSplatWalkableFixture(
+  columns: SplatLensSession
+): GPUSplatWalkableSurfaceProps {
   const splats = {keySpace: 'splats'};
   const cells = {keySpace: CELLS.id, geometry};
   const status = (name: string, meaning: string) =>
@@ -72,7 +74,12 @@ export function createSplatWalkableFixture(columns: SplatLensSession): GPUSplatW
         Float32Array.of(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0),
         splats
       ),
-      opacities: columns.input('opacities', 'float32', new Float32Array(SCENE_COUNT).fill(1), splats)
+      opacities: columns.input(
+        'opacities',
+        'float32',
+        new Float32Array(SCENE_COUNT).fill(1),
+        splats
+      )
     },
     grid: GRID,
     minimumElevation: 0,
@@ -114,7 +121,10 @@ export function createSplatWalkableFixture(columns: SplatLensSession): GPUSplatW
         approximation: status('approximation', 'Occupancy and floor were sampled on a lattice'),
         iterationCount: status('iterationCount', 'Completed region labelling rounds'),
         converged: status('converged', 'Four-connected region labelling converged'),
-        iterationLimitReached: status('iterationLimitReached', 'Region labelling exhausted its budget'),
+        iterationLimitReached: status(
+          'iterationLimitReached',
+          'Region labelling exhausted its budget'
+        ),
         complete: status('complete', 'Raster ready and region labelling converged')
       }
     }
@@ -167,7 +177,12 @@ export async function run(device: Device, options?: LensScenarioRunOptions) {
             unit: 'm',
             sweepable: true
           },
-          {stage: 'iteration', name: 'maximumIterations', value: MAXIMUM_ITERATIONS, sweepable: true}
+          {
+            stage: 'iteration',
+            name: 'maximumIterations',
+            value: MAXIMUM_ITERATIONS,
+            sweepable: true
+          }
         ]
       };
     },

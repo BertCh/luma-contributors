@@ -297,15 +297,10 @@ destination[destinationOffset + row * ${channels}u + head * ${widthPerHead}u + c
 
   function activateGelu(name: string, source: string, length: number) {
     const destination = allocate(name, length);
-    kernel(
-      destination,
-      length,
-      [read('source', source), write('destination', destination)],
-      {
-        declarations: DEPTH_GELU_WGSL,
-        body: 'destination[destinationOffset + index] = gelu(source[sourceOffset + index]);'
-      }
-    );
+    kernel(destination, length, [read('source', source), write('destination', destination)], {
+      declarations: DEPTH_GELU_WGSL,
+      body: 'destination[destinationOffset + index] = gelu(source[sourceOffset + index]);'
+    });
     return destination;
   }
 
@@ -340,7 +335,13 @@ destination[destinationOffset + row * ${channels}u + head * ${widthPerHead}u + c
     for (let block = 0; block < MULTIVIEW_DEPTH_CAMERA_ENCODER_BLOCK_COUNT; block++) {
       const stage = `camera-encoder-block-${block}`;
       const layer = `${encoder}.trunk.${block}`;
-      const normalized = normalize(`${stage}-norm1`, `${layer}.norm1`, encoded, poseCount, channels);
+      const normalized = normalize(
+        `${stage}-norm1`,
+        `${layer}.norm1`,
+        encoded,
+        poseCount,
+        channels
+      );
       const packed = linear(
         `${stage}-qkv`,
         `${layer}.attn.qkv`,

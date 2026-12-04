@@ -1,0 +1,63 @@
+{
+  "schema": "luma.lens-twin/1",
+  "scenario": "splat-analysis.splat-collision-query",
+  "rung": "formula",
+  "size": "full",
+  "scenarioId": "splat-analysis.splat-collision-query",
+  "viewId": "formula-card",
+  "caption": "Formula Nearest margin is the minimum pair margin over eligible scene splats. A and B are the sigma-level scene and pose shape matrices. For spheres the pair margin is squared centre distance divided by squared sum of radii, minus one. Zero is geome…",
+  "description": "Formula Nearest margin is the minimum pair margin over eligible scene splats. A and B are the sigma-level scene and pose shape matrices. For spheres the pair margin is squared centre distance divided by squared sum of radii, minus one. Zero is geome…",
+  "llms": "Formula Nearest margin is the minimum pair margin over eligible scene splats. A and B are the sigma-level scene and pose shape matrices. For spheres the pair margin is squared centre distance divided by squared sum of radii, minus one. Zero is geometric tangency. Certified margins up to 1e-4 count as contact.\n\n- bound symbols: 1/1\n- timestamps disabled compute-pass coalescing, so passes differ from production\n- 1 observation tap inserted\n- lens twin: docs-sized data\n\nProvenance: structure metadata only.\nAdapter: apple (unknown).",
+  "keyNumber": {
+    "label": "bound symbols",
+    "value": "1/1"
+  },
+  "figure": {
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>splat-analysis.splat-collision-query.margin</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{margin}{m}(q) = \\min_i\\Bigl(\\max_{0\\le t\\le1}t(1-t)d_i^\\mathsf{T}\\bigl[(1-t)A_i+tB_q\\bigr]^{-1}d_i-1\\Bigr)</pre><p class=\"lens-ascii\">Nearest margin is the minimum pair margin over eligible scene splats. A and B are the sigma-level scene and pose shape matrices. For spheres the pair margin is squared centre distance divided by squared sum of radii, minus one. Zero is geometric tangency. Certified margins up to 1e-4 count as contact.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"splat-analysis.splat-collision-query-compiled:GPUSplatCollisionQuery-publish-margins\" data-value=\"splat-analysis.splat-collision-query-compiled:GPUSplatCollisionQuery-publish-margins\" data-symbol-id=\"margin\">margin · output · nearestMargin</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "width": 640,
+    "height": 0
+  },
+  "receipt": {
+    "columns": [
+      "symbol",
+      "role",
+      "binding",
+      "value",
+      "provenance"
+    ],
+    "rows": [
+      [
+        "margin",
+        "output",
+        "nearestMargin",
+        "—",
+        "metadata"
+      ]
+    ],
+    "provenance": [
+      "metadata"
+    ]
+  },
+  "formula": {
+    "tex": "\\term{margin}{m}(q) = \\min_i\\Bigl(\\max_{0\\le t\\le1}t(1-t)d_i^\\mathsf{T}\\bigl[(1-t)A_i+tB_q\\bigr]^{-1}d_i-1\\Bigr)",
+    "ascii": "Nearest margin is the minimum pair margin over eligible scene splats. A and B are the sigma-level scene and pose shape matrices. For spheres the pair margin is squared centre distance divided by squared sum of radii, minus one. Zero is geometric tangency. Certified margins up to 1e-4 count as contact.",
+    "derivation": "curated"
+  },
+  "provenance": {
+    "adapter": "apple (unknown)",
+    "date": "2026-12-04T05:14:14.984Z",
+    "runId": "run-263152bc",
+    "observerEffects": [
+      "timestamps disabled compute-pass coalescing, so passes differ from production",
+      "1 observation tap inserted",
+      "lens twin: docs-sized data"
+    ]
+  },
+  "state": {
+    "runId": "run-263152bc",
+    "rung": "formula",
+    "bindings": {},
+    "clauses": [],
+    "params": {}
+  }
+}

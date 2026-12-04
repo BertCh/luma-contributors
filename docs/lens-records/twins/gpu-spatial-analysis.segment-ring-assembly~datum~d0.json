@@ -14,7 +14,7 @@
     "value": "0"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-datum-receipt\"><h3>Receipt of assembled ring 0</h3><table class=\"lens-receipt\"><thead><tr><th scope=\"col\">stage</th><th scope=\"col\">quantity</th><th scope=\"col\">value</th><th scope=\"col\">iteration</th><th scope=\"col\">provenance</th></tr></thead><tbody data-stage=\"result\"><tr><th scope=\"rowgroup\" colspan=\"5\">result</th></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis-segment-ring-assembly-snapshots-ringAreas-0\" title=\"signed shoelace area of each ring in m² (counter-clockwise positive)\">ringAreas</button></td><td>119839136</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis-segment-ring-assembly-snapshots-ringIsHole-0\" title=\"1 when the ring is a hole, 0 for a shell\">ringIsHole</button></td><td>0</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr></tbody></table><p>no neighbourhood declared by the domain pack</p><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-datum-receipt\"><h3>Receipt of assembled ring 0</h3><table class=\"lens-receipt\"><thead><tr><th scope=\"col\">stage</th><th scope=\"col\">quantity</th><th scope=\"col\">value</th><th scope=\"col\">iteration</th><th scope=\"col\">provenance</th></tr></thead><tbody data-stage=\"result\"><tr><th scope=\"rowgroup\" colspan=\"5\">result</th></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis-segment-ring-assembly-snapshots-ringAreas-0\" title=\"signed shoelace area of each ring in m² (counter-clockwise positive)\">ringAreas</button></td><td>119839168</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr><tr data-provenance=\"readback\"><td>result</td><td><button type=\"button\" data-action=\"bind\" data-axis=\"buffer\" data-key=\"gpu-spatial-analysis-segment-ring-assembly-snapshots-ringIsHole-0\" title=\"1 when the ring is a hole, 0 for a shell\">ringIsHole</button></td><td>0</td><td>0</td><td><span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></td></tr></tbody></table><p>no neighbourhood declared by the domain pack</p><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -30,7 +30,7 @@
       [
         "result",
         "ringAreas",
-        "119839136",
+        "119839168",
         "0",
         "readback"
       ],
@@ -62,12 +62,12 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-02T09:40:47.663Z",
-    "runId": "run-835bbe33",
+    "date": "2026-12-04T05:15:47.180Z",
+    "runId": "run-a7ec1e0f",
     "observerEffects": []
   },
   "state": {
-    "runId": "run-835bbe33",
+    "runId": "run-a7ec1e0f",
     "rung": "datum",
     "bindings": {
       "entity": 0

@@ -141,7 +141,13 @@ it.each(cases)('checks the exhaustive cut or numerical refusal for $name', async
   const {values, edges, regions, minimumRegionSize, firstRoot} = fixture;
   const rowCount = values.length;
   const forest = makeForestFixture(rowCount, edges, firstRoot);
-  const oracle = enumerateForestCuts(values, edges, forest.orderedEdges, regions, minimumRegionSize);
+  const oracle = enumerateForestCuts(
+    values,
+    edges,
+    forest.orderedEdges,
+    regions,
+    minimumRegionSize
+  );
   if (fixture.expectedLabels) expect(oracle?.labels).toEqual(fixture.expectedLabels);
   if (fixture.expectedObjective !== undefined) {
     expect(oracle?.objective).toBe(fixture.expectedObjective);
@@ -153,25 +159,28 @@ it.each(cases)('checks the exhaustive cut or numerical refusal for $name', async
     const regionCount = rig.output('uint32', 1);
     const complete = rig.output('uint32', 1);
     const unresolvedCount = rig.output('uint32', 1);
-    rig.graph.add(new GPURedcapSSDForestCut({
-      forest: {
-        rowOrder: rig.input(Uint32Array.from(forest.rowOrder), 'uint32', rowCount),
-        parentPositions: rig.input(Uint32Array.from(forest.parentPositions), 'uint32', rowCount),
-        subtreeEnds: rig.input(Uint32Array.from(forest.subtreeEnds), 'uint32', rowCount)
-      },
-      columnCount: values[0].length,
-      values: rig.input(Float32Array.from(values.flat()), 'float32', rowCount * values[0].length),
-      parameters: rig.input(
-        getGPURedcapSSDForestCutParameterValues({regionCount: regions, minimumRegionSize}),
-        'uint32', 2
-      ),
-      output: {
-        labels: labels.view,
-        objective: objective.view,
-        regionCount: regionCount.view,
-        status: {complete: complete.view, unresolvedCount: unresolvedCount.view}
-      }
-    }));
+    rig.graph.add(
+      new GPURedcapSSDForestCut({
+        forest: {
+          rowOrder: rig.input(Uint32Array.from(forest.rowOrder), 'uint32', rowCount),
+          parentPositions: rig.input(Uint32Array.from(forest.parentPositions), 'uint32', rowCount),
+          subtreeEnds: rig.input(Uint32Array.from(forest.subtreeEnds), 'uint32', rowCount)
+        },
+        columnCount: values[0].length,
+        values: rig.input(Float32Array.from(values.flat()), 'float32', rowCount * values[0].length),
+        parameters: rig.input(
+          getGPURedcapSSDForestCutParameterValues({regionCount: regions, minimumRegionSize}),
+          'uint32',
+          2
+        ),
+        output: {
+          labels: labels.view,
+          objective: objective.view,
+          regionCount: regionCount.view,
+          status: {complete: complete.view, unresolvedCount: unresolvedCount.view}
+        }
+      })
+    );
     const compiled = await rig.graph.compileAsync();
     try {
       submitGraph(device, compiled, undefined);
@@ -180,7 +189,9 @@ it.each(cases)('checks the exhaustive cut or numerical refusal for $name', async
       );
       expect(await readUint32(regionCount.buffer, 1)).toEqual([available ? regions : 0]);
       expect(await readUint32(complete.buffer, 1)).toEqual([Number(Boolean(available))]);
-      expect(await readUint32(unresolvedCount.buffer, 1)).toEqual([fixture.unresolvedCandidates ?? 0]);
+      expect(await readUint32(unresolvedCount.buffer, 1)).toEqual([
+        fixture.unresolvedCandidates ?? 0
+      ]);
       const [actual] = await readFloat32(objective.buffer, 1);
       if (available) {
         expect(Number.isFinite(actual)).toBe(true);
@@ -205,7 +216,14 @@ it('replays both request modes and clears output on loss, malformed topology, an
   const rig = new WeightsRig(device);
   const base = makeForestFixture(6, ISLAND_EDGES);
   const withSingletons = makeForestFixture(6, ISLAND_EDGES.slice(0, -1));
-  const validValues = [[0, 0], [0, 0], [8, 0], [8, 0], [100, 0], [102, 0]];
+  const validValues = [
+    [0, 0],
+    [0, 0],
+    [8, 0],
+    [8, 0],
+    [100, 0],
+    [102, 0]
+  ];
   try {
     const forest = {
       rowOrder: rig.input(Uint32Array.from(base.rowOrder), 'uint32', 6),
@@ -227,21 +245,34 @@ it('replays both request modes and clears output on loss, malformed topology, an
     const inputIncomplete = rig.output('uint32', 1);
     const invalidCount = rig.output('uint32', 1);
     const unresolvedCount = rig.output('uint32', 1);
-    rig.graph.add(new GPURedcapSSDForestCut({
-      forest, columnCount: 2, values, parameters,
-      output: {
-        labels: labels.view, objective: objective.view, regionCount: regionCount.view,
-        status: {
-          complete: complete.view, inputIncomplete: inputIncomplete.view,
-          invalidCount: invalidCount.view, unresolvedCount: unresolvedCount.view
+    rig.graph.add(
+      new GPURedcapSSDForestCut({
+        forest,
+        columnCount: 2,
+        values,
+        parameters,
+        output: {
+          labels: labels.view,
+          objective: objective.view,
+          regionCount: regionCount.view,
+          status: {
+            complete: complete.view,
+            inputIncomplete: inputIncomplete.view,
+            invalidCount: invalidCount.view,
+            unresolvedCount: unresolvedCount.view
+          }
         }
-      }
-    }));
+      })
+    );
     const compiled = await rig.graph.compileAsync();
     try {
       const inspect = async (
         expectedLabels: readonly number[] | undefined,
-        count = 0, expectedObjective = NaN, incomplete = 0, invalid = 0, unresolved = 0
+        count = 0,
+        expectedObjective = NaN,
+        incomplete = 0,
+        invalid = 0,
+        unresolved = 0
       ) => {
         submitGraph(device, compiled, undefined);
         expect(await readUint32(labels.buffer, 6)).toEqual(
@@ -305,9 +336,13 @@ it('replays both request modes and clears output on loss, malformed topology, an
       rig.bufferOf(values).write(tiny);
       await inspect(undefined, 0, NaN, 0, 0, 1);
       // A large column constant within each component must leave the varying column intact.
-      rig.bufferOf(values).write(Float32Array.from(validValues.flatMap(([value], row) => [
-        value, row < 4 ? 2 ** 100 : -(2 ** 100)
-      ])));
+      rig
+        .bufferOf(values)
+        .write(
+          Float32Array.from(
+            validValues.flatMap(([value], row) => [value, row < 4 ? 2 ** 100 : -(2 ** 100)])
+          )
+        );
       await inspect([0, 0, 2, 2, 4, 4], 3, 2);
     } finally {
       compiled.destroy();

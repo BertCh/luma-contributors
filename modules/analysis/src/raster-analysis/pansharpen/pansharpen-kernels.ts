@@ -13,7 +13,7 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {COMPENSATED_SUM_WGSL} from '../../analysis-core/kernels/compensated-sum-wgsl';
 import {RASTER_FINITE_WGSL} from '../remote-sensing/raster-kernel-utils';
-import {RASTER_EMBEDDING_CENTERING_WGSL} from '../raster-embeddings/raster-embedding-centering';
+import {EMBEDDING_CENTERING_WGSL} from '../../analysis-core/kernels/embedding-centering';
 import {
   createPansharpenMomentNodes,
   getPansharpenMomentCodecs,
@@ -32,7 +32,7 @@ fn finiteSpectrum(spectrum: vec4f) -> bool {
 `;
 
 const ANCHORED_SPECTRUM_WGSL = `
-${RASTER_EMBEDDING_CENTERING_WGSL}
+${EMBEDDING_CENTERING_WGSL}
 fn spectrumAnchorDifference(value: vec4f, anchor: vec4f) -> vec4f {
   return vec4f(
     getEmbeddingAnchorDifference(value.x, anchor.x),

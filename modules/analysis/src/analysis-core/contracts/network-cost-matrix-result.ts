@@ -18,6 +18,8 @@ export type GPUNetworkCostMatrixResult = {
   targetNodes?: GraphDataView<'uint32'>;
   direction: 'start-to-target' | 'target-to-start';
   converged?: GraphDataView<'uint32'>;
+  /** One if any matrix search exhausted its budget. May be supplied independently of converged. */
+  iterationLimitReached?: GraphDataView<'uint32'>;
   sourceComplete?: GraphDataView<'uint32'>;
   costLimit?: GraphDataView<'float32'>;
 };

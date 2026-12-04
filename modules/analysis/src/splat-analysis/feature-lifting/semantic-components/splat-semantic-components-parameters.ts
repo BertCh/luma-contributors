@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateFiniteNumber, validateRequirement} from '../../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  validateFiniteNumber,
+  validateRequirement
+} from '../../../analysis-core/kernels/gpu-contributor-utils';
 
 export const SPLAT_SEMANTIC_COMPONENTS_ID = 'gpu-splat-semantic-components';
 

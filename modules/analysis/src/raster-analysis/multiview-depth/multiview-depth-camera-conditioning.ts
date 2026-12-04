@@ -58,10 +58,17 @@ export function resolveMultiviewDepthCameraConditioning(
     conditioning !== null && typeof conditioning === 'object',
     'cameraConditioning must supply intrinsics and extrinsics'
   );
-  const {intrinsics, extrinsics, extrinsicDirection = 'world-to-camera', mask} = captureConstructionFields(
-    conditioning,
-    ['intrinsics', 'extrinsics', 'extrinsicDirection', 'mask']
-  );
+  const {
+    intrinsics,
+    extrinsics,
+    extrinsicDirection = 'world-to-camera',
+    mask
+  } = captureConstructionFields(conditioning, [
+    'intrinsics',
+    'extrinsics',
+    'extrinsicDirection',
+    'mask'
+  ]);
   validateRequirement(
     id,
     extrinsicDirection === 'world-to-camera' || extrinsicDirection === 'camera-to-world',

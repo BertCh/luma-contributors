@@ -116,7 +116,10 @@ test('two annotated published reductions execute and count as four compiled kern
       expect(usage.uses.reduction).toEqual({kernelCount: 4, recordCount: 1, unknownRecordCount: 0});
       const commands = extractRecordedExecution(record).graphs[0].nodes;
       expect(commands.map(node => node.id).sort()).toEqual([
-        'smallest-finalize', 'smallest-level-0', 'total-finalize', 'total-level-0'
+        'smallest-finalize',
+        'smallest-level-0',
+        'total-finalize',
+        'total-level-0'
       ]);
       expect(commands.every(node => node.timing === undefined)).toBe(true);
     } finally {

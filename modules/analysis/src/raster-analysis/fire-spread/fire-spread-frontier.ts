@@ -55,14 +55,32 @@ export function getFireFrontierNodes<Parameters>(
   plan: FireFrontierPlan
 ): readonly GPUCommandNode<Parameters>[] {
   const {
-    id, operation, cellCount, frontierCapacity, maximumIterations, first, physics, ignitionMask,
-    status, settingsBinding, gridWGSL, stepDeclarations, relaxDeclarations, relaxLabel, seedTime
+    id,
+    operation,
+    cellCount,
+    frontierCapacity,
+    maximumIterations,
+    first,
+    physics,
+    ignitionMask,
+    status,
+    settingsBinding,
+    gridWGSL,
+    stepDeclarations,
+    relaxDeclarations,
+    relaxLabel,
+    seedTime
   } = plan;
   const seedFlags = createTransientView(graph, `${id}-seed-flags`, 'uint32', cellCount);
   const stamps = createTransientView(graph, `${id}-candidate-stamps`, 'uint32', cellCount);
   const sourceRows = createTransientView(graph, `${id}-source-rows`, 'uint32', frontierCapacity);
   const sourceCount = createTransientView(graph, `${id}-source-count`, 'uint32', 1);
-  const candidateRows = createTransientView(graph, `${id}-candidate-rows`, 'uint32', frontierCapacity);
+  const candidateRows = createTransientView(
+    graph,
+    `${id}-candidate-rows`,
+    'uint32',
+    frontierCapacity
+  );
   const candidateCount = createTransientView(graph, `${id}-candidate-count`, 'uint32', 1);
   const proposals = createTransientView(graph, `${id}-proposals`, 'float32x3', frontierCapacity);
   const overflow = createTransientView(graph, `${id}-frontier-overflow`, 'uint32', 1);
@@ -115,12 +133,18 @@ export function getFireFrontierNodes<Parameters>(
   for (let round = 0; round < maximumIterations; round++) {
     const roundId = `${id}-frontier-${round}`;
     const sourceDispatch = createWGSLActiveCountDispatch(graph, {
-      id: `${roundId}-dispatch-sources`, operation, count: sourceCount,
-      maximumItemCount: frontierCapacity, workgroupSize: FIRE_FRONTIER_WORKGROUP_SIZE
+      id: `${roundId}-dispatch-sources`,
+      operation,
+      count: sourceCount,
+      maximumItemCount: frontierCapacity,
+      workgroupSize: FIRE_FRONTIER_WORKGROUP_SIZE
     });
     const candidateDispatch = createWGSLActiveCountDispatch(graph, {
-      id: `${roundId}-dispatch-candidates`, operation, count: candidateCount,
-      maximumItemCount: frontierCapacity, workgroupSize: FIRE_FRONTIER_WORKGROUP_SIZE
+      id: `${roundId}-dispatch-candidates`,
+      operation,
+      count: candidateCount,
+      maximumItemCount: frontierCapacity,
+      workgroupSize: FIRE_FRONTIER_WORKGROUP_SIZE
     });
     nodes.push(
       sourceDispatch.updateNode,

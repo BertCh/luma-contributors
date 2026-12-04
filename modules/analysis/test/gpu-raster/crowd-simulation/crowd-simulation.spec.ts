@@ -128,8 +128,7 @@ function setupSimulation(
           : (await (format === 'uint32' ? readUint32(buffer) : readFloat32(buffer))).slice(
               prefixLength
             ),
-      readWords: async () =>
-        wordCount === 0 ? [] : (await readUint32(buffer)).slice(prefixLength)
+      readWords: async () => (wordCount === 0 ? [] : (await readUint32(buffer)).slice(prefixLength))
     };
   }
   function makeView<Format extends 'float32x2' | 'float32' | 'uint32'>(
@@ -281,21 +280,23 @@ function setupSimulation(
       },
       async runWords(): Promise<number[][]> {
         submitGraph(device, compiled);
-        return Promise.all([
-          positions,
-          velocities,
-          validity,
-          arrived,
-          arrivalCount,
-          density,
-          densityValidity,
-          stepCount,
-          invalidCount,
-          unresolvedCount,
-          candidateOverflow,
-          complete,
-          approximation
-        ].map(port => port.readWords()));
+        return Promise.all(
+          [
+            positions,
+            velocities,
+            validity,
+            arrived,
+            arrivalCount,
+            density,
+            densityValidity,
+            stepCount,
+            invalidCount,
+            unresolvedCount,
+            candidateOverflow,
+            complete,
+            approximation
+          ].map(port => port.readWords())
+        );
       },
       async run(): Promise<CrowdResult> {
         submitGraph(device, compiled);
@@ -514,7 +515,10 @@ it.each([
     }
     const singleDestination = setupSimulation(device, {
       ...fixture,
-      destinations: {count: 1, agentDestinationRows: Array<number>(fixture.positions.length).fill(0)}
+      destinations: {
+        count: 1,
+        agentDestinationRows: Array<number>(fixture.positions.length).fill(0)
+      }
     });
     try {
       expect(await singleDestination.runWords()).toEqual(expectedWords);
@@ -767,19 +771,31 @@ it.each([
       },
       goals: {format: 'float32x2', values: Float32Array.from(fixture.goals.flat())},
       cost: {format: 'float32', values: Float32Array.from(fixture.navigation)},
-      ...(fixture.navigationValidity === undefined ? {} : {
-        costValidity: {format: 'uint32' as const, values: Uint32Array.from(fixture.navigationValidity)}
-      }),
+      ...(fixture.navigationValidity === undefined
+        ? {}
+        : {
+            costValidity: {
+              format: 'uint32' as const,
+              values: Uint32Array.from(fixture.navigationValidity)
+            }
+          }),
       walls: {format: 'uint32', values: Uint32Array.from(fixture.passability)},
-      ...(fixture.passabilityValidity === undefined ? {} : {
-        wallValidity: {format: 'uint32' as const, values: Uint32Array.from(fixture.passabilityValidity)}
-      }),
-      ...(fixture.destinations === undefined ? {} : {
-        destinationRows: {
-          format: 'uint32' as const,
-          values: Uint32Array.from(fixture.destinations.agentDestinationRows)
-        }
-      }),
+      ...(fixture.passabilityValidity === undefined
+        ? {}
+        : {
+            wallValidity: {
+              format: 'uint32' as const,
+              values: Uint32Array.from(fixture.passabilityValidity)
+            }
+          }),
+      ...(fixture.destinations === undefined
+        ? {}
+        : {
+            destinationRows: {
+              format: 'uint32' as const,
+              values: Uint32Array.from(fixture.destinations.agentDestinationRows)
+            }
+          }),
       controls: {
         format: 'float32',
         values: getGPUCrowdSimulationParameterValues(fixture.options, fixture.grid)

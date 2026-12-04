@@ -5,7 +5,7 @@
 /** Small tiles bound the two fringe walks without storing moments for every row. */
 export const REDCAP_SSD_TILE_ROWS = 16;
 
-// The state holds integer diagnostics; a separate selection view publishes [valid, cut, count].
+// The state holds integer diagnostics; selection holds [valid, first cut, count, second cut].
 export const REDCAP_SSD_FOREST_DECLARATIONS = /* wgsl */ `
 const MISSING: u32 = 0xffffffffu;
 const INPUT_INCOMPLETE: u32 = 0u;
@@ -15,9 +15,11 @@ const INVALID_COUNT: u32 = 3u;
 const MAXIMUM_MAGNITUDE: u32 = 4u;
 const UNRESOLVED_COUNT: u32 = 5u;
 const UPSTREAM_UNRESOLVED: u32 = 6u;
+const FLOOR_REGION_UPPER_BOUND: u32 = 7u;
+const SECOND_CUT: u32 = 3u;
 `;
-export const REDCAP_SSD_FOREST_STATE_LENGTH = 7;
-export const REDCAP_SSD_FOREST_SELECTION_LENGTH = 3;
+export const REDCAP_SSD_FOREST_STATE_LENGTH = 8;
+export const REDCAP_SSD_FOREST_SELECTION_LENGTH = 4;
 
 export const REDCAP_SSD_VALIDATE_FOREST_WGSL = /* wgsl */ `
   let row = rowOrder[rowOrderOffset + index];
@@ -39,8 +41,11 @@ export const REDCAP_SSD_VALIDATE_FOREST_WGSL = /* wgsl */ `
         malformed = true;
       }
       atomicAdd(&state[stateOffset + FOREST_COUNT], 1u);
-      if (past - index < floorSize) {
+      let componentSize = past - index;
+      if (componentSize < floorSize) {
         atomicOr(&state[stateOffset + FLOOR_VIOLATION], 1u);
+      } else if (PLAN_PAIRS && floorSize > 1u) {
+        atomicAdd(&state[stateOffset + FLOOR_REGION_UPPER_BOUND], componentSize / floorSize);
       }
     } else {
       let parentPast = subtreeEnds[subtreeEndsOffset + parentPosition];
@@ -223,7 +228,7 @@ fn getCutMoments(root: u32, componentPast: u32, cut: u32, cutPast: u32, column: 
 `;
 
 export const REDCAP_SSD_REQUEST_WGSL = /* wgsl */ `
-fn isForestUsable() -> bool {
+fn isForestInputUsable() -> bool {
   let count = state[stateOffset + FOREST_COUNT];
   let requested = parameters[parametersOffset];
   let floorSize = parameters[parametersOffset + 1u];
@@ -231,6 +236,11 @@ fn isForestUsable() -> bool {
     state[stateOffset + INVALID_COUNT] == 0u && state[stateOffset + UNRESOLVED_COUNT] == 0u &&
     state[stateOffset + UPSTREAM_UNRESOLVED] == 0u &&
     state[stateOffset + FLOOR_VIOLATION] == 0u && requested >= count &&
-    requested <= count + 1u && requested <= ROWS && floorSize >= 1u && floorSize <= ROWS;
+    requested <= ROWS && floorSize >= 1u && floorSize <= ROWS;
+}
+
+fn isForestUsable() -> bool {
+  let count = state[stateOffset + FOREST_COUNT];
+  return isForestInputUsable() && parameters[parametersOffset] <= count + 1u;
 }
 `;

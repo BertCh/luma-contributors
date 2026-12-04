@@ -44,8 +44,7 @@ export function addKernelPass(
     bindings: bindings.map(({name, buffer, access}) => ({
       name,
       view: buffer.view,
-      type:
-        buffer.format === 'sint32' ? 'i32' : buffer.format.startsWith('uint32') ? 'u32' : 'f32',
+      type: buffer.format === 'sint32' ? 'i32' : buffer.format.startsWith('uint32') ? 'u32' : 'f32',
       access
     })),
     declarations,

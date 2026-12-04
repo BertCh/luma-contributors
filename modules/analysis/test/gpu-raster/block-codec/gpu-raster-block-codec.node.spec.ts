@@ -87,6 +87,7 @@ it('swipes between equally styled rasters with the same effective NoData mask', 
       theme: getDemoTheme('light'),
       world: {width: 1, height: 1},
       extra: undefined,
+      extraIsCurrent: false,
       interaction: {curtain: 0.25},
       pointer: null
     });

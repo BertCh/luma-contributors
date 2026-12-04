@@ -178,8 +178,9 @@ The model canvas is 16 to 512 pixels per axis in multiples of 16. Input-grid out
 uses the original row order and raster affine.
 
 Use `getGPUVideoSegmentAnythingOutputSizes(grid, configuration)` to size the exact
-packed outputs, `memory` and `memoryState`. Allocate the memory bank and state as
-persistent STORAGE buffers, and initialize the three uint32 state words to zero.
+packed outputs, `memory` and `memoryState` for forward submissions. Allocate the
+memory bank and state as persistent STORAGE buffers and zero the three uint32 state
+words before the first initialization. Omit `frameIndex` in forward mode.
 Add a contributor with `graph.add(new GPUVideoSegmentAnything({stage: 'initialize', ...props}))`
 to condition the stream. Supply up to 32 points and an optional box, a box alone, or a
 binary `maskPrompt` on the square model canvas. Point coordinates are packed input-grid
@@ -191,8 +192,8 @@ Compile a `stage: 'track'` contributor with the same physical bank and state imp
 into its graph. Omit prompts, update the frame buffers, and submit once per frame in
 sequence. A successful initialization replaces the conditioning anchor and resets
 history. Use separate state and bank buffers for independent objects or retained runs.
-Stage, dimensions, model configuration, prompt kind, point count and view identities
-are fixed at construction.
+Stage, direction, dimensions, model configuration, prompt kind, point count and
+view identities are fixed at construction.
 
 The float32 bank stores one conditioning anchor and six recent spatial memories, then
 one anchor pointer and fifteen recent object pointers. Each spatial slot is row-major
@@ -215,12 +216,44 @@ SAM prediction of occlusion publishes -1024 mask logits and adds a learned no-ob
 pointer to history. An invalid frame, prompt or memory state publishes NaN in all four
 float outputs, clears `complete`, and preserves the bank and state.
 
-This API covers the forward path with ordinary rotary memory attention. Pooled
-attention, multiple conditioning anchors, correction of past frames, reverse
-propagation, hole filling and stability fallback are outside its supported scope.
+Both directions use ordinary rotary memory attention. Pooled attention, multiple
+conditioning anchors, correction of past frames, hole filling and stability fallback
+remain outside the supported scope.
 The [reduced WebGPU fixture](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/test/gpu-raster/video-segment-anything/gpu-video-segment-anything.spec.ts)
 exercises mask selection and memory replay with synthetic weights. Full-checkpoint
 parity and complete default-frame resource measurements remain open.
+
+### Reverse propagation
+
+EfficientTAM supports forward and reverse propagation through `direction`. Its binary
+initialization mask uses `maskPrompt`. SAM 2's decoder-bypass
+[`inputMode: 'binary-mask'`](./segment-anything-2.md) is specific to SAM 2. Reserve
+`inputMode` for an explicit initialization path if EfficientTAM adds another path.
+
+Set `direction: 'reverse'` on both initialize and track. Use
+`getGPUVideoSegmentAnythingOutputSizes(grid, configuration, 'reverse')` to size the
+outputs and persistent views. The float32 bank uses the same layout in both
+directions. Zero the four uint32 reverse state words before the first initialization
+and let the contributor manage the header during tracking. It records readiness,
+the saturated pointer count, the ring cursor and the last accepted frame index.
+
+Bind `frameIndex` as a packed one-row uint32 STORAGE view and update it for each
+submission. Initialize with a prompt at any uint32 index. Each subsequent track
+must supply the last accepted index minus one, down to zero. For example, initialize
+at 12 and submit 11, 10 and 9. If frame 10 is refused, retry 10 before sending 9.
+A successful new prompt can restart at any uint32 index and discard prior history.
+
+The reverse tracker refuses a borrowed header if the number of higher uint32 indices
+above its last accepted frame cannot accommodate the minimum history implied by the
+header. That minimum is the recent pointer count before saturation. At saturation,
+it is the cursor for values 15–29 and the cursor plus 30 for values 0–14. Refusal
+publishes NaN in all four float outputs, clears `complete` and preserves the bank
+and state bytes.
+
+Recent reverse age is the stored frame index minus the current frame index. Spatial
+age one uses the first learned recent-frame embedding, and the anchor uses its own
+embedding. Recent pointers follow the anchor pointer in nearest-first order.
+Ti-512 applies no temporal embedding to pointer rows.
 
 {/* lens:GPUVideoSegmentAnything */}
 
@@ -228,9 +261,9 @@ parity and complete default-frame resource measurements remain open.
 
 Use `GPUVideoSegmentAnythingOperation` from `@luma-contributors/analysis/raster-analysis`
 to initialize, track or reset one EfficientTAM stream in a GPU-only `GPUGraph`.
-Compile a graph for each needed stage. Stage, names, grid dimensions, model
-configuration, prompt kind and point count are fixed at construction. To replay
-a stage, update or rebind the input GPU vectors.
+Compile a graph for each needed stage. Stage, direction, names, grid dimensions,
+model configuration, prompt kind and point count are fixed at construction. To
+replay a stage, update or rebind the input GPU vectors.
 
 For `'initialize'` and `'track'`, declare the stage's inputs with `graph.addInput`.
 Give `image` three `{values, validity?}` name maps in RGB order. The values are packed
@@ -240,11 +273,17 @@ float32 in [0, 1] and validity is optional uint32. Map the required groups from
 on the model canvas. Track is prompt-free. All named values resolve to one packed chunk.
 The model, prompt, grid and device limits above apply.
 
-Use `getGPUVideoSegmentAnythingOutputSizes(grid, configuration)` to size the state and
-outputs. Declare `memory` as a float32 vector and `memoryState` as a three-row uint32
-vector with `graph.addState`. Bind both caller-owned STORAGE vectors by name in
-`compiled.run({inputs, state, outputTargets})`. Start with `memoryState` set to
-`[0, 0, 0]`, share the vectors across stages and submit frames in order. A
+For reverse initialize and track, set `direction: 'reverse'`. Declare a one-row
+packed uint32 vector with `graph.addInput` and pass its name as `frameIndex`.
+Populate it with the frame index for each submission. Forward submissions omit
+`frameIndex`.
+
+Use `getGPUVideoSegmentAnythingOutputSizes(grid, configuration, direction)` to size
+the state and outputs. Declare `memory` as a float32 vector and `memoryState` as a
+uint32 vector with `graph.addState`. Use three state rows for forward mode and four
+for reverse mode. Bind both caller-owned STORAGE vectors by name in
+`compiled.run({inputs, state, outputTargets})`. Start with zeroed state words,
+share the vectors across stages and submit frames in the selected order. A
 `GPUGraphState` object belongs to the compiled graph that created it. One compiled
 tracker can serve independent streams by rebinding each stream's state and any
 output targets. Each writable binding needs a physical buffer separate from every
@@ -257,9 +296,11 @@ state update. A completed prediction of occlusion still advances history. A reje
 frame publishes NaN in all four floating outputs, sets `complete = 0` and preserves
 the bank and state. Callers own the returned frame vectors.
 
-The `'reset'` stage binds only `memoryState`. It clears readiness, count and cursor
-and returns no frame outputs. The bank retains its bytes. Tracking requires a
-new successful initialization before reading history again.
+The `'reset'` stage binds only `memoryState` and returns no frame outputs. Match
+`direction` to the borrowed state. Forward reset clears three words, and reverse
+reset clears all four, including the last accepted frame index. Omit `frameIndex`
+in either reset mode. The bank retains its bytes. Tracking requires a new successful
+initialization before reading history again.
 
 ```ts
 import type {Device} from '@luma.gl/core';
@@ -474,13 +515,16 @@ subviews at that row in the packed crop and certificate arrays. Allocate the
 projected rows separately. Declare encoders before the recipe in the command
 graph or import their persisted results from an earlier submission.
 
-Use the original area-edge pixel box before the detector's world-envelope
+On grounded tiles, request `output.pixelBoxes` from RF-DETR or D-FINE and pass
+the row-aligned `boxes`, `pixelBoxes`, `queryIds` and full detector `status` as
+`detections`. The pixel view uses the original tile edges before the world-envelope
 transform or any point-grid shift. A rotated or sheared world envelope loses
-corner correspondence. The RF-DETR and D-FINE integration needs a producer
-path to publish `pixelBoxes` in the same retained query order; callers can
-supply the view themselves. For a grounded tile, pass the detector status
-views through, including `invalidCount`. Ungrounded tiles and explicit
-prompts follow the instance recipe's existing contract.
+corner correspondence. For a tile whose grounding entry is `undefined`, the
+recipe uses `pixelBoxes` from the same detector record and forwards `count`,
+`requiredCount`, `overflow` and `complete` to the instance recipe. It also
+forwards `candidateOverflow` when present. The detector's `complete` already
+accounts for `invalidCount`. For caller-supplied tile-local boxes, supply them
+directly as `detections.boxes`.
 
 The recipe preserves the source area-pixel grid and its affine. It inherits
 the one-to-four tile limit, eight total explicit prompt and detector capacity

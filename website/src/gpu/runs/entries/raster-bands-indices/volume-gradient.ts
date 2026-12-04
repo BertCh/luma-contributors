@@ -24,11 +24,16 @@ export default defineOperationRun({
     // Adapt the GPU spec's cross-term quadratic to a centered domain with x varying fastest.
     const samples = Float32Array.from({length: SLICE_COUNT * DEPTH}, (_, row) => {
       const horizontal = ((row % WIDTH) - Math.floor(WIDTH / 2)) * GRID.spacing[0];
-      const vertical = ((Math.floor(row / WIDTH) % HEIGHT) - Math.floor(HEIGHT / 2)) * GRID.spacing[1];
+      const vertical =
+        ((Math.floor(row / WIDTH) % HEIGHT) - Math.floor(HEIGHT / 2)) * GRID.spacing[1];
       const depth = (Math.floor(row / SLICE_COUNT) - Math.floor(DEPTH / 2)) * GRID.spacing[2];
       return (
-        2 * horizontal ** 2 + 3 * horizontal * vertical - 0.5 * vertical ** 2 +
-        0.5 * depth ** 2 - 2 * horizontal * depth + 0.5 * depth
+        2 * horizontal ** 2 +
+        3 * horizontal * vertical -
+        0.5 * vertical ** 2 +
+        0.5 * depth ** 2 -
+        2 * horizontal * depth +
+        0.5 * depth
       );
     });
     return {samples, scalarSlice: samples.slice(SLICE_START, SLICE_START + SLICE_COUNT)};

@@ -533,6 +533,7 @@ it('runs steps in order, stops on the first failure, and resumes only the reques
   expect(readCommands(directory).map(command => command[0])).toEqual([
     'lint',
     'check-upstream-first',
+    'check-format-parser-imports',
     'check-contributor-contract'
   ]);
   rmSync(join(directory, '.typecheck/commands.jsonl'));

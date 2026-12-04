@@ -56,12 +56,18 @@ export type SplatTransportBlockLayout = GPUSplatTransportBlock & {
 };
 
 const bind = getWGSLKernelBinding;
-const stateWord = (name: keyof typeof MORPH_STATE, base: string) => `state[${base} + ${MORPH_STATE[name]}u]`;
+const stateWord = (name: keyof typeof MORPH_STATE, base: string) =>
+  `state[${base} + ${MORPH_STATE[name]}u]`;
 
-export function usesDenseSplatTransportBlock(blocks: readonly SplatTransportBlockLayout[]): boolean {
-  return blocks.length === 1 && blocks[0].pairCount > 0 &&
+export function usesDenseSplatTransportBlock(
+  blocks: readonly SplatTransportBlockLayout[]
+): boolean {
+  return (
+    blocks.length === 1 &&
+    blocks[0].pairCount > 0 &&
     blocks[0].sourceCount <= GPU_SPLAT_TRANSPORT_MORPH_MAXIMUM_ROWS &&
-    blocks[0].destinationCount <= GPU_SPLAT_TRANSPORT_MORPH_MAXIMUM_ROWS;
+    blocks[0].destinationCount <= GPU_SPLAT_TRANSPORT_MORPH_MAXIMUM_ROWS
+  );
 }
 
 export function createSplatBlockedTransportMorphNodes<Parameters>(
@@ -83,23 +89,41 @@ export function createSplatBlockedTransportMorphNodes<Parameters>(
   ] as const) {
     const byteLength = words * Uint32Array.BYTES_PER_ELEMENT;
     validateGPUStorageBindingByteLength(graph.device, id, name, byteLength, 'reduce blocks.length');
-    validateMaximumCount(id, `${name} buffer byteLength`, byteLength, graph.device.limits.maxBufferSize);
+    validateMaximumCount(
+      id,
+      `${name} buffer byteLength`,
+      byteLength,
+      graph.device.limits.maxBufferSize
+    );
   }
   for (const block of blocks) {
     const hasMask = Boolean(block.sourceCount > 0 ? source.mask : destination.mask);
-    validateSplatTransportDeviceLimits(graph, id, block.sourceCount, block.destinationCount, tiled, hasMask);
+    validateSplatTransportDeviceLimits(
+      graph,
+      id,
+      block.sourceCount,
+      block.destinationCount,
+      tiled,
+      hasMask
+    );
   }
 
   const states = createTransientView(graph, `${id}-block-states`, 'uint32', stateWordCount);
   const globalPopulation = createTransientView(
-    graph, `${id}-global-population`, 'uint32', MORPH_GLOBAL_POPULATION_WORDS
+    graph,
+    `${id}-global-population`,
+    'uint32',
+    MORPH_GLOBAL_POPULATION_WORDS
   );
   const nodes: GPUCommandNode<Parameters>[] = [];
   const publications: GPUCommandNode<Parameters>[] = [];
   for (const [blockIndex, block] of blocks.entries()) {
     const blockId = `${id}-block-${blockIndex}`;
     const state = sliceGraphChunkGroupView(
-      graph, states, blockIndex * MORPH_BLOCK_STATE_STRIDE, MORPH_STATE_WORDS
+      graph,
+      states,
+      blockIndex * MORPH_BLOCK_STATE_STRIDE,
+      MORPH_STATE_WORDS
     );
     const {sourceRowBase, sourceCount, destinationRowBase, destinationCount} = block;
     if (block.pairCount === 0) {
@@ -165,8 +189,10 @@ export function createSplatBlockedTransportMorphNodes<Parameters>(
     sourceMass: 'sourceShare',
     destinationMass: 'destinationShare',
     matchedMass: 'select(0.0, min(sourceShare, destinationShare), hasPlan)',
-    sourceUnmatchedMass: 'select(sourceShare, morphUnmatchedShare(sourceCount, sourceTotal, destinationCount, destinationTotal), hasPlan)',
-    destinationUnmatchedMass: 'select(destinationShare, morphUnmatchedShare(destinationCount, destinationTotal, sourceCount, sourceTotal), hasPlan)',
+    sourceUnmatchedMass:
+      'select(sourceShare, morphUnmatchedShare(sourceCount, sourceTotal, destinationCount, destinationTotal), hasPlan)',
+    destinationUnmatchedMass:
+      'select(destinationShare, morphUnmatchedShare(destinationCount, destinationTotal, sourceCount, sourceTotal), hasPlan)',
     maximumMarginalError: legacySingleBlock
       ? `bitcast<f32>(${stateWord('error', stateBase)})`
       : `select(bitcast<f32>(${stateWord('error', stateBase)}), 0.0, emptyCoupling)`,
@@ -179,18 +205,19 @@ export function createSplatBlockedTransportMorphNodes<Parameters>(
     approximation: 'select(0u, 1u, hasPlan)'
   } satisfies Record<keyof GPUSplatTransportBlockDiagnostics, string>;
   for (const name of Object.keys(diagnosticExpressions) as (keyof typeof diagnosticExpressions)[]) {
-    nodes.push(createWGSLKernelNode(graph, {
-      id: `${id}-publish-block-${name}`,
-      operation: id,
-      invocationCount: blocks.length,
-      bindings: [
-        stateRead,
-        populationRead,
-        bind('parameters', parameters),
-        bind('diagnostics', output.blockDiagnostics[name], 'read_write')
-      ],
-      declarations: IS_FINITE_VALUE_WGSL + MORPH_PARAMETERS_WGSL + MORPH_BLOCK_MASS_WGSL,
-      body: /* wgsl */ `
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        id: `${id}-publish-block-${name}`,
+        operation: id,
+        invocationCount: blocks.length,
+        bindings: [
+          stateRead,
+          populationRead,
+          bind('parameters', parameters),
+          bind('diagnostics', output.blockDiagnostics[name], 'read_write')
+        ],
+        declarations: IS_FINITE_VALUE_WGSL + MORPH_PARAMETERS_WGSL + MORPH_BLOCK_MASS_WGSL,
+        body: /* wgsl */ `
         let sourceCount = ${stateWord('sourceCount', stateBase)};
         let destinationCount = ${stateWord('destinationCount', stateBase)};
         let sourceTotal = globalPopulation[globalPopulationOffset + ${MORPH_GLOBAL_SOURCE_COUNT}u];
@@ -202,7 +229,8 @@ export function createSplatBlockedTransportMorphNodes<Parameters>(
         let converged = emptyCoupling || ${stateWord('converged', stateBase)} != 0u;
         diagnostics[diagnosticsOffset + index] = ${diagnosticExpressions[name]};
       `
-    }));
+      })
+    );
   }
   return nodes;
 }
@@ -243,7 +271,10 @@ function slicePairOutput<Parameters>(
     sourceRows: slice(output.sourceRows),
     destinationRows: slice(output.destinationRows),
     barycentricPositions: sliceGraphChunkGroupView(
-      graph, output.barycentricPositions, block.sourceRowBase, block.sourceCount
+      graph,
+      output.barycentricPositions,
+      block.sourceRowBase,
+      block.sourceCount
     )
   };
 }
@@ -257,7 +288,12 @@ function createOneSidedBlockNodes<Parameters>(
 ) {
   const rowCount = scene.positions.length;
   const hasSource = barycentricPositions !== undefined;
-  const rows = createTransientView(graph, `${id}-one-sided-rows`, 'float32', rowCount * MORPH_ROW_WORDS);
+  const rows = createTransientView(
+    graph,
+    `${id}-one-sided-rows`,
+    'float32',
+    rowCount * MORPH_ROW_WORDS
+  );
   const [, workgroupSize] = getSegmentSumDispatchShape(1);
   return [
     createSplatTransportRowNode(graph, id, 'one-sided', scene, rows),
@@ -271,7 +307,9 @@ function createOneSidedBlockNodes<Parameters>(
       bindings: [
         bind('rows', rows),
         bind('state', state, 'read_write'),
-        ...(barycentricPositions ? [bind('barycentricPositions', barycentricPositions, 'read_write')] : [])
+        ...(barycentricPositions
+          ? [bind('barycentricPositions', barycentricPositions, 'read_write')]
+          : [])
       ],
       constants: {ROW_COUNT: rowCount},
       declarations: 'override ROW_COUNT: u32;' + MORPH_LAYOUT_WGSL + MORPH_REDUCTION_WGSL,
@@ -279,12 +317,16 @@ function createOneSidedBlockNodes<Parameters>(
         var eligibility = 0.0;
         if (index < ROW_COUNT) {
           eligibility = rows[rowsOffset + index * ROW_WORDS + ROW_ELIGIBILITY];
-          ${hasSource ? /* wgsl */ `
+          ${
+            hasSource
+              ? /* wgsl */ `
             let outputBase = barycentricPositionsOffset + index * 3u;
             barycentricPositions[outputBase] = morphMissing();
             barycentricPositions[outputBase + 1u] = morphMissing();
             barycentricPositions[outputBase + 2u] = morphMissing();
-          ` : ''}
+          `
+              : ''
+          }
         }
         let eligibleCount = morphSum(max(0.0, eligibility), localInvocationIndex);
         let invalidCount = morphSum(max(0.0, -eligibility), localInvocationIndex);

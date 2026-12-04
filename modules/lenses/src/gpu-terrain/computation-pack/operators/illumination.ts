@@ -6,6 +6,8 @@ import type {RasterOperatorTable} from '../../../gpu-raster/computation-pack/typ
 
 const CELL = {kind: 'cell', label: 'grid cell', indexSpace: '2d'} as const;
 const ILLUMINATION_DIRECTORY = 'modules/analysis/src/gpu-terrain/terrain-illumination';
+const TERRAIN_INCIDENCE_SOURCE =
+  'modules/analysis/src/analysis-core/kernels/terrain-incidence-wgsl.ts';
 const CELL_SIZE_CHOICE = {
   stage: 'support',
   name: 'cellSizeMode',
@@ -86,7 +88,8 @@ export const TERRAIN_ILLUMINATION_OPERATORS: RasterOperatorTable = {
     },
     sources: [
       `${ILLUMINATION_DIRECTORY}/gpu-solar-shadow-mask.ts`,
-      `${ILLUMINATION_DIRECTORY}/terrain-illumination-utils.ts`
+      `${ILLUMINATION_DIRECTORY}/terrain-illumination-utils.ts`,
+      TERRAIN_INCIDENCE_SOURCE
     ]
   },
   GPUTerrainCastShadow: {
@@ -168,7 +171,8 @@ export const TERRAIN_ILLUMINATION_OPERATORS: RasterOperatorTable = {
     },
     sources: [
       `${ILLUMINATION_DIRECTORY}/gpu-solar-irradiance.ts`,
-      `${ILLUMINATION_DIRECTORY}/terrain-illumination-utils.ts`
+      `${ILLUMINATION_DIRECTORY}/terrain-illumination-utils.ts`,
+      TERRAIN_INCIDENCE_SOURCE
     ]
   },
   GPUReliefShading: {

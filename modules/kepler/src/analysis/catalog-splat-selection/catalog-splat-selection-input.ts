@@ -16,6 +16,15 @@ import type {CatalogGpuSession} from '../catalog-gpu-session';
 
 export const SPLAT_SELECTION_ID = 'splat-select-sphere';
 
+/** Fixed input column names and component order for the decoded table route. */
+export const SPLAT_SCENE_COLUMNS = {
+  positions: ['x', 'y', 'z'],
+  scales: ['scale_x', 'scale_y', 'scale_z'],
+  rotations: ['rotation_w', 'rotation_x', 'rotation_y', 'rotation_z'],
+  opacities: ['opacity'],
+  sourceIds: ['source_id']
+} as const;
+
 /** Bounds both the GPU scratch and the number of rows published to the interactive catalog. */
 export const MAXIMUM_CATALOG_SPLAT_ROWS = 4096;
 

@@ -8,7 +8,10 @@ import {
   type GPUCommandGraph,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
-import {createRecipeKernelNode, getRecipeView} from '../../../src/gpu-spatial-analysis/recipes/expansion-recipe-utils';
+import {
+  createRecipeKernelNode,
+  getRecipeView
+} from '../../../src/gpu-spatial-analysis/recipes/expansion-recipe-utils';
 
 const RETAINED_FINITE_WGSL = /* wgsl */ `
 fn isFiniteValue(value: f32) -> bool { return (bitcast<u32>(value) & 0x7f800000u) != 0x7f800000u; }

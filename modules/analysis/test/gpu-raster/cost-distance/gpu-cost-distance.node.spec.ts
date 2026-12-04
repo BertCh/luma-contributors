@@ -353,7 +353,7 @@ it('GPUCostDistancePath schedules a walk and publish node and validates props', 
   device.destroy();
 });
 
-it('attributes internal transient ID collisions to the contributor that generated them', () => {
+it('uses numbered scratch for cost distance, paths and iteration state', () => {
   const device = createNullWebGPUDevice();
   // GPUCostDistancePath creates `${id}-total`.
   let graph = new GPUCommandGraph(device);
@@ -373,13 +373,8 @@ it('attributes internal transient ID collisions to the contributor that generate
       }
     }
   });
-  expect(() => path.getCommandNodes(graph)).toThrow(/GPUCostDistancePath "path".*"path-total"/);
-  try {
-    path.getCommandNodes(graph);
-  } catch (error) {
-    expect((error as Error).cause).toBeInstanceOf(Error);
-    expect(((error as Error).cause as Error).message).toMatch(/already in use/);
-  }
+  path.getCommandNodes(graph);
+  expect(() => createTransientView(graph, 'path-total-1', 'uint32', 1)).toThrow('already in use');
 
   // GPUCostDistance creates `${id}-friction-auxiliary` (and the iteration state transients).
   graph = new GPUCommandGraph(device);
@@ -388,21 +383,17 @@ it('attributes internal transient ID collisions to the contributor that generate
     byteLength: 1024,
     usage: 128
   });
-  const costDistance = new GPUCostDistance({...createProps(graph), id: 'cd'});
-  expect(() => costDistance.getCommandNodes(graph)).toThrow(
-    /GPUCostDistance "cd".*"cd-friction-auxiliary"/
+  new GPUCostDistance({...createProps(graph), id: 'cd'}).getCommandNodes(graph);
+  expect(() => createTransientView(graph, 'cd-friction-auxiliary-1', 'uint32', 1)).toThrow(
+    'already in use'
   );
 
-  // The shared iteration state of the relaxation also reports its owner.
   graph = new GPUCommandGraph(device);
-  graph.createTransientBuffer({
-    id: 'cd-relax-status',
-    byteLength: 16,
-    usage: 128
-  });
-  expect(() =>
-    new GPUCostDistance({...createProps(graph), id: 'cd'}).getCommandNodes(graph)
-  ).toThrow(/GPUCostDistance "cd".*"cd-relax-status"/);
+  graph.createTransientBuffer({id: 'cd-relax-status', byteLength: 16, usage: 128});
+  new GPUCostDistance({...createProps(graph), id: 'cd'}).getCommandNodes(graph);
+  expect(() => createTransientView(graph, 'cd-relax-status-1', 'uint32', 1)).toThrow(
+    'already in use'
+  );
   device.destroy();
 });
 

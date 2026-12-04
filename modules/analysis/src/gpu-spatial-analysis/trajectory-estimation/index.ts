@@ -6,6 +6,11 @@ export {GPUTrajectoryKalman, GPU_TRAJECTORY_KALMAN_STATUS} from './gpu-trajector
 export type {GPUTrajectoryKalmanProps} from './gpu-trajectory-kalman';
 export {prepareGPUTrajectoryObservations} from './prepare-trajectory-observations';
 export type {GPUTrajectoryObservationPreparation} from './prepare-trajectory-observations';
+export {prepareTrajectoryObservationsFromArrow} from './prepare-arrow-trajectory-observations';
+export type {
+  ArrowTrajectoryTrackId,
+  GPUTrajectoryArrowObservationPreparation
+} from './prepare-arrow-trajectory-observations';
 
 // GPUGraph operation forms and CPU twins (dev-docs/contributor-contract.md, section 14).
 export {

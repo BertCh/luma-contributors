@@ -88,6 +88,10 @@ Use `GPURasterWatershedSegmentation` for a direct GPU contributor.
 `CPURasterWatershedSegmentationOperation` and `GPURasterWatershedSegmentationOperation`
 expose the same methods through named graph values and report whether the segmented result converged.
 
+For marked tile cores, use
+[`GPURasterWatershedSeamEvidence`](./raster-patches.md#gpurasterwatershedseamevidence) to attach
+caller-supplied global marker identities for seam reconciliation.
+
 The default `method: 'fifo'` and opt-in `method: 'scikit-image'` order pending cells by the
 maximum elevation along their flood path, then by discovery age. Both seed the heap in raster
 row-major order. FIFO gives successive ages to the seeds. The scikit-image method gives all
@@ -239,6 +243,72 @@ features and connectivity postprocessing disabled. The specs use a versioned sci
 fixture and an independent implementation. The hand-derived boundaries are column 1 at compactness
 0.25 and column 3 at compactness 2.0. The fixture generator is
 `modules/analysis/test/gpu-raster/superpixels/generate-scikit-image-superpixels.py`.
+
+#### Seeded class refinement
+
+Supply both `refinement` and `output.refinement` with `connectivity: 4` (the default).
+The views follow the source affine and row-major cell order. Set `refinement.classCount`
+to an integer from 1 through 8 and `refinement.maximumIterations` to an integer from 0
+through 64 (default 32). Class count, round budget, connectivity and view layouts are
+fixed at construction. The contributor reads seed and affinity contents on each submission.
+
+`refinement.seeds` is a source-sized packed `uint32` view. Use zero-based class IDs
+less than `classCount` and `0xffffffff` for unseeded cells. Any valid cell in a region
+can seed it. A region with a consistent seed class is clamped to that class for the
+whole run. Conflicting or out-of-range seeds leave their region unresolved and block
+propagation. The contributor ignores seeds in missing cells.
+
+`refinement.weights` is a source-sized packed `float32x2` view. Each cell supplies its
+right and down face affinities in that order. A face between valid cells in different
+regions has the same affinity in both directions. Both signed zeros disable the face.
+Negative and nonfinite affinities on these faces are rejected and counted by the
+owning cell. Faces off the grid, within one region or touching missing cells are ignored.
+
+An unseeded region takes the class with the unique strongest path from a clamped seed.
+A path starts in a consistently seeded region, and every subsequent region must be
+unseeded. Path strength is the smallest affinity along the path. For each class the
+contributor keeps the maximum strength across paths, so parallel faces combine by
+maximum. Each round offers the minimum of the last committed source strength and
+the face affinity, retaining the maximum of all offers and the previous strength.
+An unseeded tied region can relay all its class strengths. Comparing the accepted
+float32 encodings as unsigned integers preserves exact ties.
+
+Provide three caller-owned, source-sized packed `uint32` views in `output.refinement`.
+`classLabels` holds the assigned class or `0xffffffff`, and `validity` is one wherever
+a class was assigned, including provisional winners at exhaustion. `diagnostics` uses
+`GPU_RASTER_SUPERPIXEL_CLASS_DIAGNOSTICS`, exported from
+`@luma-contributors/analysis/raster-analysis`.
+
+| Code | Meaning |
+|---|---|
+| `missing` (0) | Missing source cell. |
+| `classified` (1) | Assigned class. |
+| `noSeedPath` (2) | No path from a seed has been found within the executed rounds. |
+| `tied` (3) | Multiple classes share the highest positive strength. |
+| `conflictingSeeds` (4) | The region has multiple in-range seed classes. |
+| `invalidSeed` (5) | The region has an out-of-range seed class. |
+
+Each `output.refinement.status` field uses a one-row packed `uint32` view.
+
+| Field | Meaning |
+|---|---|
+| `iterationCount` | Propagation rounds executed, including the confirming round when one runs. |
+| `converged` | One when a round makes no changes on the current partition. |
+| `iterationLimitReached` | One when a usable source reaches the budget without a confirming round. A zero budget publishes seed classifications and reports exhaustion. |
+| `complete` | One when the SLIC partition is complete, propagation has converged, and both counts below are zero. |
+| `unresolvedCount` | Number of valid regions without an assigned class. |
+| `invalidCount` | Number of valid cells with an out-of-range seed or at least one rejected owned face. Each such cell counts once. |
+
+At exhaustion the class outputs describe the last committed round. Refinement can
+use a partial connected SLIC partition, with `complete` set to zero. Invalid runtime
+compactness yields missing class labels, zero class validity, `missing` diagnostics
+and zero refinement status words. The SLIC labels, validity and status are published
+in their original views.
+
+The 4,194,304-cell cap and device limits apply. Refinement adds two cell-by-class
+`uint32` scratch planes and two two-word-per-cell `uint32` planes. Both diagnostic
+reductions reuse one cell-sized flag plane. Use disjoint writable views with disjoint
+aligned bindings within each group of co-bound outputs.
 
 {/* lens:GPURasterSuperpixels */}
 
@@ -458,6 +528,110 @@ Parameter-buffer settings packed by `getGPURasterSkeletonNetworkParameterValues`
 | `minimumSpurLength` (optional) | `number` | Remove terminal branches shorter than this value. Zero disables pruning. |
 
 {/* /parameters */}
+
+## Prepare and stitch road tiles
+
+### `GPURoadTilePreparation`
+
+Add `GPURoadTilePreparation` from `@luma-contributors/analysis/raster-analysis` to the graph.
+Supply resident probability tile cores with half-open `pixelBounds` in a shared overview-level
+pixel lattice. Cores at one `grade` must be disjoint. Different grades may overlap and are
+prepared independently. The default grade is zero. Each core supplies a packed float32 band with
+optional validity, no-data, scale and offset. Supplied calibration values must be finite.
+Invalid, missing, nonfinite and out-of-range calibrated samples are missing observations.
+
+Hysteresis propagates strong seeds through valid weak cells with eight-neighbour connectivity.
+Within a grade it follows paths across side and corner seams for up to `maximumIterations`
+rounds, including chains longer than the morphology halo. Nearby same-grade cores share a
+dense window when within the closing dependency distance. Square closing uses a two-pass halo
+of twice `closingRadius`, clipped at the dataset edges. Unowned cells are missing, invalid
+neighbours are skipped, and missing centres remain missing. Radius zero bypasses closing.
+
+Supply `output.tiles` in input order. Allocate three exact core-sized packed uint32 views per
+tile. `hysteresis` is the pre-closing mask, `values` is the closed mask, and `validity` is
+their shared observation validity. Keep each tile's validity in a separate physical buffer
+from its masks. Use one graph import handle for distinct writable views of a shared buffer.
+
+Allocate one packed uint32 word per `output.status` field. `validity` certifies the threshold
+pair, `converged` reports stabilization across all windows, and `complete` certifies the masks.
+`iterationCount` is the maximum executed round count across the windows, including a fixed-point
+verification round when needed. On exhaustion, `iterationLimitReached` is set and `complete` is
+cleared. Closing uses all seeds and weak cells reached so far. An invalid threshold pair clears
+both masks and the validity, completion, convergence and limit flags. Observation validity is
+still available. Probability, source validity and threshold contents may change on replay.
+
+| Setting | Accepted range or required capacity |
+| --- | --- |
+| Cores | 1 to 64, counting grades separately. |
+| Dense window area | At most 262,144 cells summed across all padded windows, including holes and separate grades. |
+| Overview grid cell count | 1 to 4,294,967,295. |
+| `grade` | 0 to 4,294,967,294, default 0. |
+| `thresholds` | Two float32 words with `0 <= lowThreshold <= highThreshold <= 1`, both inclusive. |
+| `closingRadius` | 0 to 8 pixels, default 1. |
+| `maximumIterations` | 1 to 1,024 propagation rounds per window, default 64. |
+
+WebGPU requires at least seven storage buffers per shader stage and 8 × 8 workgroup support.
+Aggregate graph command, device dispatch and binding limits apply. Larger dense windows need
+a different tile reconciliation strategy.
+
+### `GPURoadEndpointStitching`
+
+Import from `@luma-contributors/analysis/raster-analysis`. Give each halo-free tile half-open
+global pixel bounds and the `outputs` from `addRoadExtractionRecipe` as its `network`. Use
+one affine lattice, pixel interpretation, spatial context, local origin and distance mode across
+all tiles. The tile-wide `grade` defaults to zero and accepts integers through 4,294,967,294.
+Tile bounds within one grade must be disjoint. Bounds on different grades can overlap at the
+same global cells. Supply separate extractions for different grades.
+
+A touching same-grade component is retraced when every tile supplies `stitchingMask` and the
+component has no explicit attachment maps. Cells retain their global indices. The joined mask
+is thinned and its edges and junctions traced again, including branches into the interiors of
+local edges and across corner seams. The retrace contracts junction cells and excludes travel
+inside those junctions from edge lengths. Zhang–Suen thinning can erase isolated 2 × 2 blocks
+and some two-pixel strokes. A single-tile invocation preserves the original CSR words.
+
+For direct links, supply a packed `uint32` `attachmentNodes` view with one value per tile cell.
+At the border, each value is a live tile-local node row or `0xffffffff` for no attachment.
+Interior values are ignored. An explicit map selects direct linking throughout its touching
+same-grade component. Direct linking retains the local edges and adds one affine step per
+linked eight-neighbour border-cell pair. If either side of a direct seam lacks a map, the
+stitcher uses the available local skeleton attachment IDs and sets `complete = 0`.
+
+Call `getGPURoadEndpointStitchingCapacity(grid, tiles)` before allocating the output views.
+Use `nodeCapacity` rows for `topology.nodePositions`, `nodeCapacity + 1` for
+`topology.offsets`, and `2 * edgeCapacity` for both `topology.neighbors` and `topology.weights`.
+Supply one-row `uint32` views for `nodes.status.count`, `pieces.status.count` and all
+`status` fields. Pack the global affine and spur length into `parameters`. Add the contributor
+with `graph.add(stitching)`. Its `outputTopology` can feed `addRoadExtractionCostMatrix`
+with the live node count and build status.
+
+The node count and `status.count` delimit the live CSR prefixes. The directed CSR stores both
+directions for ordinary edges and one slot for a self-edge. `pieces.status.count` counts live
+undirected edges. `complete` accounts for source evidence, capacity and retrace convergence.
+`overflow` reports capacity loss. `inputIncomplete` reports incomplete extraction, missing
+seam evidence or malformed live input. `converged` and `iterationLimitReached` report the
+retrace outcome. `uncertainCount` is zero. Uniform weights use affine units. Geographic and
+Web Mercator modes use approximate latitude-scaled ground metres and set `approximation`.
+Those modes require axis-aligned affines and ground-step components bounded by 2^126.
+
+| Setting | Accepted range or required capacity |
+| --- | --- |
+| Tile count | 1 to 64. |
+| Total tile cells | Up to 1,048,576, counting each grade's tiles separately. |
+| Planned undirected edges | Up to 1,048,576 local, retraced and candidate seam edges. |
+| Retracing window | Up to 262,144 cells per component, including gaps in its bounding rectangle. |
+| Global grid cell count | 1 to 4,294,967,295. |
+| `maximumThinningIterations` | 1 to 1,024 per retraced component, default 64. |
+| `maximumIterations` | 0 to 64 spur-pruning rounds per retraced component, default 8. |
+
+WebGPU with at least eight storage bindings per shader stage is required. Shared device
+binding, command budget and affine precision limits apply. Tile order determines dense node
+order, with a retraced component placed at its earliest input tile. View contents can change
+on replay. For bounded cross-tile hysteresis and closing, use
+[`GPURoadTilePreparation`](#gpuroadtilepreparation) then
+[`addPreparedRoadExtractionRecipe`](./expansion-lenses.md#addpreparedroadextractionrecipe), and pass the latter's
+`outputs` as the tile's `network`. Grade inference and travel restrictions require
+application work.
 
 ## Geometry and coverage
 
@@ -909,6 +1083,158 @@ Reconstruction band inputs in both operation forms use the first `grid.width * g
 and validity flags. Each supplied values/validity view must contain at least that many entries; spare
 capacity is ignored. CPU calibration borrows that logical prefix at the supplied typed-array offset,
 so a nonzero offset in either values or validity remains meaningful. Undersized bands are rejected.
+
+### `GPURPC00BForward`
+
+Evaluate a caller-decoded RPC00B camera on packed `float32x3` ground positions in normalized
+longitude, latitude, height order. Supply four arrays of 20 finite coefficients in RPC00B order.
+Each denominator needs a nonzero coefficient, and all scales must be finite and positive.
+Ground coordinates before normalization use the camera's geographic datum, degrees for longitude
+and latitude, and ellipsoidal meters for height. `normalizeRPC00BGround(model, ground)` normalizes
+in binary64 before upload and applies the GDAL-style single longitude wrap for differences beyond
+±270°. For orthometric DEM heights, apply the geoid correction first. A forward vertical
+[`GPUDatumGridTransform`](../geospatial.md) with meter input adds the supplied target-minus-source
+undulation. Carry geoid-invalid rows through the orthorectification pipeline.
+
+Pack the camera with `getGPURPC00BParameterValues(model, options)`. The full-image safe-integer
+`imageOrigin` is `[line, sample]` and defaults to `[0, 0]`. The default `point` convention puts
+zero at the first pixel center. The `area` convention adds half a pixel to both axes and agrees
+with GDAL's transformer convention. A fused resampler uses `[sample, line]` as column and row,
+subtracting half a pixel from each axis first when using `area` coordinates.
+
+For each axis the packer forms `scale * numerator + (offset - origin + pixelShift) * denominator`
+in binary64, with a common power-of-two divisor for both polynomials. The shader separately
+sums the rounded local numerator and its stored rounding residuals, combines those sums, then
+divides by the denominator. This keeps the calculation local even near image pixel 40,000.
+Input rounding, term accumulation and ill-conditioned coefficients still affect GPU accuracy.
+
+The parameter view holds exactly 121 `float32` words. Blocks starting at 0, 20, 40 and 60 hold the
+line numerator, line denominator, sample numerator and sample denominator. Word 80 holds
+`denominatorTolerance`. Words 81–100 and 101–120 hold the line and sample numerator residuals.
+Repack earlier 81-word payloads. The layout, ID and spatial context are fixed at construction.
+The optional `spatialContext` accepts longitude/latitude with `metric: 'none'` and defaults to that
+context. Supply distinct input and output storage ranges.
+Write the complete packed view and matching normalized positions to change cameras at submission.
+
+Each output view has exactly one row per input. `output.lineSample` is `float32x2` in
+`[line, sample]` order relative to the tile origin. `output.validity` is `uint32`, with zero and
+both coordinates set to NaN for a failed evaluation. For each axis the GPU requires the absolute
+denominator to exceed the sum of absolute denominator contributions times the larger of the
+requested tolerance and the float32 roundoff allowance `(nonzeroTermCount + 4) * 2^-24`.
+`denominatorTolerance` defaults to `1e-6`, accepts zero, and otherwise must round to a float32 in
+`(0, 1)`. Exact poles, nonfinite inputs and nonfinite evaluations are invalid. Validity only
+certifies the numerical evaluation. The caller checks image support and the calibration envelope.
+
+The row limit is `GPU_RPC00B_MAXIMUM_POSITION_COUNT` (11,184,789), subject to the device's binding
+limits. Nonempty views use one dispatch with one invocation per row, four storage bindings, and
+zero scratch or readback. Empty views require graph ownership and declare zero dispatches.
+
+For a fused shader, include `RPC00B_LOCAL_WGSL` and supply `isFiniteValue`, `getNaN` and
+`readRPC00BParameter(word: u32) -> f32`. `evaluateRPC00BLocal(vec3f)` returns `lineSample` and
+`validity`. Check validity before sampling the image.
+
+`createRPC00BReference(model, options)` snapshots the camera and evaluates absolute ground
+coordinates in binary64. It subtracts the tile origin from the image offset before adding the
+scaled coordinate. Numerator sums and sums of absolute denominator contributions must stay
+finite. If they overflow, the reference returns zero validity and two NaNs even when the
+mathematical ratio would be finite. The separate float32 numerator-residual sum targets cases
+such as the synthetic `1/2048`-pixel displacement after cancellation near line 40,000.
+
+The synthetic pinhole fixture records three `[line, sample]` points from GDAL 3.12.4 via
+Rasterio 1.5.1 `RPCTransformer(camera).rowcol(longitude, latitude, zs=height, op=float)` and
+includes independent closed-form ground-to-image displacements. See the
+[RPC metadata convention](https://gdal.org/en/stable/development/rfc/rfc22_rpc.html),
+[GDAL transformer implementation](https://github.com/OSGeo/gdal/blob/v3.12.4/alg/gdal_rpc.cpp)
+and [fixture](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/test/gpu-raster/rpc-model/rpc-model-oracle.ts).
+
+{/* parameters: GPURPC00BForward generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPURPC00BForward` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPURPC00BForward`.
+
+- Packer: `getGPURPC00BParameterValues(model, options?)`, writes `GPU_RPC00B_PARAMETER_LENGTH` `float32` values.
+  - Input port: `parameters`.
+  - `options` (`RPC00BForwardOptions`)
+
+Parameter-buffer settings packed by `getGPURPC00BParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `groundOffset` | `RPC00BGround` | - |
+| `groundScale` | `RPC00BGround` | - |
+| `imageOffset` | `RPC00BLineSample` | Pixel-center offsets as stored in LINE_OFF and SAMP_OFF. |
+| `imageScale` | `RPC00BLineSample` | - |
+| `lineNumerator` | `ArrayLike<number>` | - |
+| `lineDenominator` | `ArrayLike<number>` | - |
+| `sampleNumerator` | `ArrayLike<number>` | - |
+| `sampleDenominator` | `ArrayLike<number>` | - |
+
+{/* /parameters */}
+
+### `GPURasterGCPWarp`
+
+Import `GPURasterGCPWarp` and `fitRasterGroundControlPoints` from
+`@luma-contributors/analysis/raster-analysis`. Supply a resident raster band, source dimensions
+and pixel interpretation, paired control points, destination grid metadata and caller-owned
+output views. Image coordinates are fractional `[column, row]` in the source affine convention.
+The top-left pixel center is `[0.5, 0.5]` for an area grid and `[0, 0]` for a point grid.
+Ground coordinates `[x, y]` use the destination grid's planar coordinate system, axis order and
+units. The controls determine the source affine.
+
+The constructor fits unweighted least squares in float64 by centering and scaling the offsets and
+orthogonalizing the two image axes. The host fit uses work and memory linear in the control count.
+`fitRasterGroundControlPoints(controlPoints)` exposes the same fit separately. The host result
+`warp.fit` includes `affine` in raster metadata order
+`[a, b, c, d, e, f]`, one signed fitted-minus-observed ground vector in `residuals` per control,
+and `rootMeanSquareError` in ground units. RMS measures Euclidean residuals across the supplied
+controls, including absolute origin rounding. Use a withheld control to assess extrapolation.
+
+Supply at least three finite controls. The centered image design must have rank 3 and the fitted
+ground linear transform must have rank 2. Both checks use a scale-normalized relative tolerance
+of `1e-12`. The ground transform also has a float64 solve-error floor. Each nonzero image
+axis span, measured as the largest absolute offset from the first control, must be at least
+`2^-1022`. Rounding of the absolute ground origin must move the fitted position by less than
+half a source pixel along each image axis.
+
+Add the contributor with `graph.add(warp)`. It inverts the fitted source affine and samples
+destination centers with [the reprojection sampler](#gpurasterreprojection). The default is bilinear
+with `noDataPolicy: 'propagate'`. Nearest, Keys cubic, Lanczos-3 and `'renormalize'` follow
+the same sampler rules. Bilinear support includes both adjacent taps along each fractional axis
+and one tap along each exact axis, so even a tiny contributing tap counts under `'propagate'`.
+Keep the interpolation support resident. Supply destination-sized
+`float32` values and `uint32` validity views. Invalid cells receive NaN and validity zero.
+Optional native labels require explicit nearest sampling, an integer band with identity
+calibration and a matching integer labels view. Read validity before accessing a native label.
+
+Each destination axis is limited to `2^24 + 1` cells to preserve exact pre-anchor float32
+indices. Grid and device limits also apply. Cubic and Lanczos-3 limit each source axis to
+`2^24` cells and invalidate output if a participating calibrated value has magnitude above
+`2^122`. Signed-filter renormalization also rejects a valid weight sum whose magnitude is at
+most `1e-6` times the sum of absolute valid weights. The composed destination-to-source linear
+matrix must be invertible after it is packed in float32.
+
+Control points, grid shapes, coordinate system, pixel interpretations, sampler options and
+bound views are fixed at construction. Buffer and validity contents can change between
+submissions. For destination-affine replay, bind a caller-owned packed float32 `parameters` view
+with at least `GPU_RASTER_GCP_WARP_PARAMETER_LENGTH` (20) words. Upload
+`warp.getParameterValues()` before the first submission and
+`warp.getParameterValues(nextAffine)` before sampling a new affine. The fit remains fixed
+and the same invertibility check applies when repacking. Destroy the compiled graph before
+calling `warp.destroy()`.
+
+{/* lens:GPURasterGCPWarp */}
+
+{/* parameters: GPURasterGCPWarp generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPURasterGCPWarp` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterGCPWarp`.
+
+- Packer: `instance.getParameterValues(destinationAffine?)`, writes the `float32` parameter view.
+  - `destinationAffine` (`GPURasterMetadata['affine']`)
+
+{/* /parameters */}
 
 ## Reference evidence
 

@@ -96,8 +96,18 @@ export default defineOperationRun({
           bindings: [
             {name: 'nextPoseWords', view: nextPoses.view, type: 'f32', access: 'read'},
             {name: 'estimateWords', view: estimate.view, type: 'f32', access: 'read'},
-            {name: 'nextPositionWords', view: nextPositions.view, type: 'f32', access: 'read_write'},
-            {name: 'estimatePositionWords', view: estimatePosition.view, type: 'f32', access: 'read_write'}
+            {
+              name: 'nextPositionWords',
+              view: nextPositions.view,
+              type: 'f32',
+              access: 'read_write'
+            },
+            {
+              name: 'estimatePositionWords',
+              view: estimatePosition.view,
+              type: 'f32',
+              access: 'read_write'
+            }
           ],
           body: `
 let scale = f32(${inputs.scale.toFixed(9)});
@@ -116,7 +126,14 @@ if (index == 0u) {
       ]
     });
     return {
-      outputs: {priorPositions, nextPositions, nextWeights, estimatePosition, effectiveSampleSize, resampled},
+      outputs: {
+        priorPositions,
+        nextPositions,
+        nextWeights,
+        estimatePosition,
+        effectiveSampleSize,
+        resampled
+      },
       update: ({forward, standardDeviation}) => {
         controls.write(
           getGPUParticleFilterLocalizationParameterValues({
@@ -154,7 +171,10 @@ if (index == 0u) {
       const resampled = peek(outputs.resampled)?.[0];
       return {
         rerun,
-        glyphs: [{shape: 'crosshair', at}, {shape: 'ring', at, radius: OBSERVED_RANGE * inputs.scale}],
+        glyphs: [
+          {shape: 'crosshair', at},
+          {shape: 'ring', at, radius: OBSERVED_RANGE * inputs.scale}
+        ],
         readout:
           effectiveSampleSize === undefined
             ? `Range ${OBSERVED_RANGE} m`

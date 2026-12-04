@@ -105,7 +105,11 @@ export function captureTerrainBranchingPagingProps(input: TerrainPagedBranchingF
     'level',
     'levelZeroOrigin'
   ]);
-  validateRequirement(id, Array.isArray(gridFields.affine), 'grid affine must be six finite values');
+  validateRequirement(
+    id,
+    Array.isArray(gridFields.affine),
+    'grid affine must be six finite values'
+  );
   const grid = snapshotRasterGrid(gridFields);
   validateRasterGrid(id, grid);
   const tileSize =

@@ -35,11 +35,7 @@ const GRID: GPURasterMetadata = {
   pixelInterpretation: 'area'
 };
 // prettier-ignore
-const SOURCE_VALUES = [
-  0, 99, 5, 0, 2, 14, 4,
-  5, 0, 5, 5, 6, 0, 9,
-  0, 5, 0, 5, 5, 11, 13
-];
+const SOURCE_VALUES = [0, 99, 5, 0, 2, 14, 4, 5, 0, 5, 5, 6, 0, 9, 0, 5, 0, 5, 5, 11, 13];
 const SOURCE_VALIDITY = SOURCE_VALUES.map((_, cell) => Number(cell !== 1));
 const TILE_SIZE = RASTER_BLOCK_CODEC_EDGE;
 const HALO_SIZE = 1;
@@ -89,8 +85,20 @@ export function getReconstructionErrorLensProps(device: Device): RunRasterLensPr
       }
     ],
     choices: [
-      {stage: 'representation', name: 'tileSize', value: TILE_SIZE, unit: 'cells', sweepable: false},
-      {stage: 'representation', name: 'haloSize', value: HALO_SIZE, unit: 'cells', sweepable: false},
+      {
+        stage: 'representation',
+        name: 'tileSize',
+        value: TILE_SIZE,
+        unit: 'cells',
+        sweepable: false
+      },
+      {
+        stage: 'representation',
+        name: 'haloSize',
+        value: HALO_SIZE,
+        unit: 'cells',
+        sweepable: false
+      },
       {stage: 'representation', name: 'model', value: JSON.stringify(MODEL), sweepable: false},
       {stage: 'operator', name: 'maximumIterations', value: MAXIMUM_ITERATIONS, sweepable: false},
       {stage: 'operator', name: 'dataRange', value: ERROR_SETTINGS.dataRange, sweepable: false},
@@ -129,9 +137,18 @@ export async function buildReconstructionErrorScenario(session: RasterLensSessio
   const sharedDecoderBytes = (denseControls.length + frequencies.length) * BYTES_PER_WORD;
   // prettier-ignore
   const representationBytes = [
-    sourceSampleBytes, sourceValidityBytes, 0, sourceSampleBytes + sourceValidityBytes,
-    blockPayloadBytes, 0, 0, blockPayloadBytes,
-    neuralModelBytes, neuralValidityBytes, sharedDecoderBytes, NEURAL_LAYOUT.encodedByteLength
+    sourceSampleBytes,
+    sourceValidityBytes,
+    0,
+    sourceSampleBytes + sourceValidityBytes,
+    blockPayloadBytes,
+    0,
+    0,
+    blockPayloadBytes,
+    neuralModelBytes,
+    neuralValidityBytes,
+    sharedDecoderBytes,
+    NEURAL_LAYOUT.encodedByteLength
   ];
   const byteColumns = 4;
   const bytes = session.input('representationBytes', 'uint32', representationBytes, {
@@ -142,7 +159,10 @@ export async function buildReconstructionErrorScenario(session: RasterLensSessio
       'Bytes for samples or codec words, separate validity, shared decoder data, and total. Block codec words include validity. Grid and container metadata are excluded.'
   });
   // Show the two rates alongside the global distortion columns using the stored row totals.
-  const codecRows = [['Block codec bytes', 1], ['Neural tile codec bytes', 2]] as const;
+  const codecRows = [
+    ['Block codec bytes', 1],
+    ['Neural tile codec bytes', 2]
+  ] as const;
   for (const [name, row] of codecRows) {
     const totalWord = (row + 1) * byteColumns - 1;
     session.capture(
@@ -364,7 +384,8 @@ function createReportTable(
       role: 'context',
       keySpace,
       components: 4,
-      meaning: 'Above tolerance count, infinite PSNR flag, validity flag, and numeric failure count.'
+      meaning:
+        'Above tolerance count, infinite PSNR flag, validity flag, and numeric failure count.'
     },
     4 * length
   );

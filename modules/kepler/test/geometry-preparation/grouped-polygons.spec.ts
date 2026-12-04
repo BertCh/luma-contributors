@@ -93,9 +93,16 @@ async function inspectLayer(
 
 async function readPacked(
   chunk: GPUData,
-  ArrayType: Float32ArrayConstructor | Uint32ArrayConstructor
+  ArrayType: new (
+    buffer: ArrayBufferLike,
+    byteOffset: number,
+    length: number
+  ) => Float32Array | Uint32Array
 ) {
-  const bytes = await chunk.buffer.readAsync(chunk.byteOffset, chunk.valueLength * chunk.byteStride);
+  const bytes = await chunk.buffer.readAsync(
+    chunk.byteOffset,
+    chunk.valueLength * chunk.byteStride
+  );
   return Array.from(new ArrayType(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4));
 }
 
@@ -105,7 +112,10 @@ test('resident WebGPU buffers and picks at XYZ positions match the multipart Geo
   const grouped = assembleKeplerGroupedPolygons(makeShuffledVertices(), VERTEX_COLUMNS).table;
   const reference = makeReferencePolygonTable();
   const indexBuffers: number[][] = [];
-  for (const [route, table] of [['grouped', grouped], ['reference', reference]] as const) {
+  for (const [route, table] of [
+    ['grouped', grouped],
+    ['reference', reference]
+  ] as const) {
     const geometry = makeKeplerGeometryGPUVectors(
       device,
       preparePublishedGeometry(table, 'geometry')
@@ -195,7 +205,8 @@ test('standalone WebGPU picks preserve distinct UTF-8 IDs across IPC and both pa
       const picked = await deck.pickObjectAsync({x, y});
       const expected = expectations[index];
       if (expected === null) expect(picked).toBeNull();
-      else expect(picked?.object).toMatchObject({id: expected[1], properties: {__row: expected[0]}});
+      else
+        expect(picked?.object).toMatchObject({id: expected[1], properties: {__row: expected[0]}});
     }
   });
 }, 20_000);
@@ -225,9 +236,9 @@ test('the local CSV panel publishes both zero-padded IDs as required native iden
   const publications: PublishedSourceRuntime[] = [];
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const selectRole = async (label: string, column: string) => {
-    const selector = Array.from(panel.querySelectorAll('label')).find(
-      element => element.firstChild?.textContent === label
-    )?.querySelector('select');
+    const selector = Array.from(panel.querySelectorAll('label'))
+      .find(element => element.firstChild?.textContent === label)
+      ?.querySelector('select');
     if (!selector) throw new Error(`Missing grouped polygon column selector ${label}`);
     await act(async () => {
       selector.value = column;

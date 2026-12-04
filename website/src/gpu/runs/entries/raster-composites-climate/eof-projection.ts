@@ -16,21 +16,19 @@ import {
 } from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
 import {bindAxes, formatNumber} from '../../interaction';
+import {getThemeColor} from './support/panel';
 import {
-  createPanelData,
-  getPanelLayers,
-  getPanelRectangle,
-  getThemeColor,
-  uploadPanel
-} from './support/panel';
+  EOF_SCREE_PANEL,
+  EOF_TEMPORAL_PANEL,
+  getClimatePanelLayers,
+  uploadClimatePanelBacking
+} from './support/positioned-panel';
 import {parameters} from './eof-projection.parameters';
 import {ACQUISITION_DATES} from './support/acquisitions';
 import {createSnapshotField, getGramMatrix, packSnapshots} from './support/snapshots';
 
 const MODE_COUNT = 4;
 const MAXIMUM_VALUE_MAGNITUDE = 1;
-const SCREE = [0.62, 0.05, 0.97, 0.3] as const;
-const INSET = [0.03, 0.05, 0.4, 0.3] as const;
 
 export default defineOperationRun({
   parameters,
@@ -39,7 +37,7 @@ export default defineOperationRun({
   caption: 'Dixie NDVI and CPU Gram-matrix modes in; one spatial map per mode out.',
   createInputs: async ({aspect, world, reportInputProgress}) => ({
     ...(await createSnapshotField(aspect, 24, reportInputProgress)),
-    panel: createPanelData(world, [getPanelRectangle(INSET), getPanelRectangle(SCREE)])
+    world
   }),
   build(builder, inputs, values) {
     const sliceCount = Math.round(values.sliceCount);
@@ -78,7 +76,16 @@ export default defineOperationRun({
     const scree = builder.allocate('scree', 'float32', MODE_COUNT);
     scree.write(Float32Array.from(results.explained));
     return {
-      outputs: {eofs, temporalLine, scree, results, panel: uploadPanel(builder, inputs.panel)},
+      outputs: {
+        eofs,
+        temporalLine,
+        scree,
+        results,
+        backing: uploadClimatePanelBacking(builder, inputs.world, [
+          EOF_TEMPORAL_PANEL,
+          EOF_SCREE_PANEL
+        ])
+      },
       update: current => {
         const mode = Math.round(current.mode);
         temporalLine.write(
@@ -142,13 +149,13 @@ export default defineOperationRun({
       ramp: 'diverging',
       range: [-extra.limit, extra.limit]
     },
-    ...getPanelLayers(outputs.panel, theme),
+    ...getClimatePanelLayers(outputs.backing, theme),
     {
       layer: 'chart',
       kind: 'line',
       values: outputs.temporalLine,
       range: [-1, 1],
-      rectangle: INSET,
+      panel: EOF_TEMPORAL_PANEL,
       color: getThemeColor(theme.ink, 0.95)
     },
     {
@@ -156,7 +163,7 @@ export default defineOperationRun({
       kind: 'bars',
       values: outputs.scree,
       range: [0, 1],
-      rectangle: SCREE,
+      panel: EOF_SCREE_PANEL,
       color: getThemeColor(theme.categories[0], 0.95)
     }
   ]

@@ -18,9 +18,9 @@ import {
 import {
   EFFICIENT_TAM_PATCH_SIZE,
   EFFICIENT_TAM_POINTER_HISTORY,
-  EFFICIENT_TAM_MEMORY_STATE_LENGTH,
   EFFICIENT_TAM_SPATIAL_HISTORY,
   getEfficientTAMMemoryLayout,
+  getEfficientTAMMemoryStateLength,
   type EfficientTAMConfiguration
 } from './efficienttam-parameters';
 import type {EfficientTAMProgram} from './efficienttam-program';
@@ -29,21 +29,25 @@ const SPATIAL_FRAME_COUNT = 1 + EFFICIENT_TAM_SPATIAL_HISTORY;
 const POINTER_FRAME_COUNT = 1 + EFFICIENT_TAM_POINTER_HISTORY;
 // A single cursor repeats after both the six-slot and fifteen-slot rings repeat.
 const HISTORY_CURSOR_PERIOD = 30;
+const REVERSE_MEMORY_STATE_MARKER = 2;
 
-const EFFICIENT_TAM_MEMORY_STATE_WGSL = /* wgsl */ `
+function getEfficientTAMMemoryStateSource(reverse: boolean) {
+  return /* wgsl */ `
 fn hasLiveMemory() -> bool {
   let count = bankState[bankStateOffset + 1u];
   let cursor = bankState[bankStateOffset + 2u];
-  return bankState[bankStateOffset] == 1u && count <= ${EFFICIENT_TAM_POINTER_HISTORY}u &&
+  return bankState[bankStateOffset] == ${reverse ? REVERSE_MEMORY_STATE_MARKER : 1}u && count <= ${EFFICIENT_TAM_POINTER_HISTORY}u &&
     cursor < ${HISTORY_CURSOR_PERIOD}u && (count == ${EFFICIENT_TAM_POINTER_HISTORY}u || cursor == count);
 }
 `;
+}
 
-function getEfficientTAMMemoryPorts(model: EfficientTAMConfiguration) {
+function getEfficientTAMMemoryPorts(model: EfficientTAMConfiguration, reverse: boolean) {
   const {memoryLength} = getEfficientTAMMemoryLayout(model);
   return {
     bank: mobileSAMPort('memory', memoryLength, 'float32'),
-    bankState: mobileSAMPort('memoryState', EFFICIENT_TAM_MEMORY_STATE_LENGTH, 'uint32')
+    bankState: mobileSAMPort('memoryState', getEfficientTAMMemoryStateLength(reverse), 'uint32'),
+    frameIndex: mobileSAMPort('frameIndex', 1, 'uint32')
   };
 }
 
@@ -101,7 +105,8 @@ export function planEfficientTAMMemoryAttention(
   program: EfficientTAMProgram,
   model: EfficientTAMConfiguration,
   vision: MobileSAMTensor,
-  initialize: boolean
+  initialize: boolean,
+  reverse: boolean
 ) {
   const width = model.embeddingChannels;
   const memoryWidth = model.memoryChannels;
@@ -123,7 +128,7 @@ export function planEfficientTAMMemoryAttention(
     return {conditioned, invalid: undefined};
   }
 
-  const {bank, bankState} = getEfficientTAMMemoryPorts(model);
+  const {bank, bankState, frameIndex} = getEfficientTAMMemoryPorts(model, reverse);
   const {pointerStart} = getEfficientTAMMemoryLayout(model);
   const pointerRows = width / memoryWidth;
   const spatialRows = SPATIAL_FRAME_COUNT * rows;
@@ -132,12 +137,26 @@ export function planEfficientTAMMemoryAttention(
   const attentionMask = program.allocate('memory-attention-mask', keys, 'float32');
   program.kernel(
     'mask-unused-history',
-    {bankState},
+    {bankState, ...(reverse && {frameIndex})},
     {validity, attentionMask},
     keys,
     /* wgsl */ `
     let count = bankState[bankStateOffset + 1u];
-    let valid = hasLiveMemory();
+    ${
+      reverse
+        ? /* wgsl */ `
+    let currentFrame = frameIndex[frameIndexOffset];
+    let previousFrame = bankState[bankStateOffset + 3u];
+    let cursor = bankState[bankStateOffset + 2u];
+    // After saturation, a cursor below the pointer capacity implies at least one full turn.
+    let saturatedMinimum = select(cursor, cursor + ${HISTORY_CURSOR_PERIOD}u, cursor < ${EFFICIENT_TAM_POINTER_HISTORY}u);
+    let minimumSteps = select(count, saturatedMinimum, count == ${EFFICIENT_TAM_POINTER_HISTORY}u);
+    // At least this many higher uint32 indices must be available through the anchor.
+    let valid = hasLiveMemory() && minimumSteps <= 0xffffffffu - previousFrame &&
+      previousFrame > currentFrame && previousFrame - currentFrame == 1u;
+    `
+        : 'let valid = hasLiveMemory();'
+    }
     if (index == 0u) { validity[validityOffset] = select(1u, 0u, valid); }
     var age = index / ${rows}u;
     if (index >= ${spatialRows}u) { age = (index - ${spatialRows}u) / ${pointerRows}u; }
@@ -145,9 +164,13 @@ export function planEfficientTAMMemoryAttention(
     let maskBits = select(0xff800000u, 0u, valid && age <= count);
     attentionMask[attentionMaskOffset + index] = bitcast<f32>(maskBits);
   `,
-    {declarations: EFFICIENT_TAM_MEMORY_STATE_WGSL}
+    {declarations: getEfficientTAMMemoryStateSource(reverse)}
   );
 
+  // Ring age counts accepted steps. With consecutive indices it equals stored minus current in
+  // reverse, and current minus stored in forward. In either direction the anchor uses its own
+  // spatial embedding, followed by nearest-first recent spatial memories and object pointers.
+  // Ti-512 uses no temporal embedding on pointers.
   const temporal = program.weight('maskmem_tpos_enc', [SPATIAL_FRAME_COUNT, 1, 1, memoryWidth]);
   const memoryKeys = program.allocate('positioned-memory-tokens', keys * memoryWidth, 'float32');
   const memoryValues = program.allocate('memory-tokens', keys * memoryWidth, 'float32');
@@ -445,11 +468,12 @@ export function planEfficientTAMMemoryCommit(
   program: MobileSAMProgram,
   model: EfficientTAMConfiguration,
   initialize: boolean,
+  reverse: boolean,
   candidate: MobileSAMTensor,
   pointer: MobileSAMTensor,
   complete: MobileSAMTensor<'uint32'>
 ) {
-  const {bank, bankState} = getEfficientTAMMemoryPorts(model);
+  const {bank, bankState, frameIndex} = getEfficientTAMMemoryPorts(model, reverse);
   const {spatialFrameLength, pointerStart} = getEfficientTAMMemoryLayout(model);
   const width = model.embeddingChannels;
   program.kernel(
@@ -478,7 +502,7 @@ export function planEfficientTAMMemoryCommit(
   );
   program.kernel(
     'advance-memory-state',
-    {complete},
+    {complete, ...(reverse && {frameIndex})},
     {bankState},
     1,
     /* wgsl */ `
@@ -486,7 +510,7 @@ export function planEfficientTAMMemoryCommit(
     ${
       initialize
         ? `
-      bankState[bankStateOffset] = 1u;
+      bankState[bankStateOffset] = ${reverse ? REVERSE_MEMORY_STATE_MARKER : 1}u;
       bankState[bankStateOffset + 1u] = 0u;
       bankState[bankStateOffset + 2u] = 0u;
     `
@@ -495,6 +519,7 @@ export function planEfficientTAMMemoryCommit(
       bankState[bankStateOffset + 2u] = (bankState[bankStateOffset + 2u] + 1u) % ${HISTORY_CURSOR_PERIOD}u;
     `
     }
+    ${reverse ? 'bankState[bankStateOffset + 3u] = frameIndex[frameIndexOffset];' : ''}
   `
   );
 }

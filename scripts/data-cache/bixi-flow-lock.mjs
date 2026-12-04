@@ -62,7 +62,8 @@ export async function withBixiFlowLock(
       } catch (error) {
         if (!['EEXIST', 'ENOTEMPTY'].includes(error.code)) throw error;
         if (await recoverDeadOwner(lock, host)) continue;
-        if (Date.now() >= deadline) throw new Error(`Timed out waiting for BIXI cache lock ${lock}`);
+        if (Date.now() >= deadline)
+          throw new Error(`Timed out waiting for BIXI cache lock ${lock}`);
         await setTimeout(250);
       }
     }

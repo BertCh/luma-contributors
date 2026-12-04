@@ -287,7 +287,11 @@ function makePixelVelocity(scene: FootprintScene) {
 
 export function computeFootprintReference(
   scene: FootprintScene,
-  recordEndpoint?: (particle: number, seed: number, endpoint: number | 'outside' | 'unknown') => void
+  recordEndpoint?: (
+    particle: number,
+    seed: number,
+    endpoint: number | 'outside' | 'unknown'
+  ) => void
 ) {
   const {width, height, release, maximumSteps} = scene;
   const timeStep = Math.fround(scene.timeStep);

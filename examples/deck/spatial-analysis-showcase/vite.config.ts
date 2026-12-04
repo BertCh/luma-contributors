@@ -116,6 +116,9 @@ export default createExampleViteConfig({
       rolldownOptions: {
         input: {
           showcase: fileURLToPath(new URL('./index.html', import.meta.url)),
+          radiantCourtyard: fileURLToPath(
+            new URL('./src/scenes/radiant-courtyard/index.html', import.meta.url)
+          ),
           earthSimulator: fileURLToPath(new URL('./earth-simulator/index.html', import.meta.url))
         }
       }

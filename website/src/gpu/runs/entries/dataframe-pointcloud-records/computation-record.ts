@@ -54,7 +54,9 @@ export default defineOperationRun({
   build(builder, inputs, values) {
     const {tracts} = inputs;
     inputs.lifetimeSlots ??= planRelaxationLifetimeSlots(
-      builder, tracts, MAXIMUM_RECORD_RELAXATION_ITERATIONS
+      builder,
+      tracts,
+      MAXIMUM_RECORD_RELAXATION_ITERATIONS
     );
     const recorder = new GPUComputationRecorder({sourceText: true});
     const {iterationByNode} = buildRelaxation(builder, tracts, {
@@ -65,7 +67,10 @@ export default defineOperationRun({
     });
     // The extra source and formula refs only change the record, which `afterRun` rebuilds, so the
     // graph is not rebuilt when they move.
-    return {outputs: {recorder, iterationByNode, lifetimeSlots: inputs.lifetimeSlots}, update: () => undefined};
+    return {
+      outputs: {recorder, iterationByNode, lifetimeSlots: inputs.lifetimeSlots},
+      update: () => undefined
+    };
   },
   rebuildOn: ['iterations'],
   afterRun({compiled, device, outputs, inputs, values, upload}) {
@@ -126,7 +131,8 @@ export default defineOperationRun({
     const lifetimeLayout = layoutRecordLifetimes(graph, area, outputs.lifetimeSlots);
     const lifetimes = new ShapeBatch();
     for (const {resource, boxes} of lifetimeLayout.rows) {
-      const color = resource.ownership === 'transient' ? 2 : resource.ownership === 'imported' ? 1 : 0;
+      const color =
+        resource.ownership === 'transient' ? 2 : resource.ownership === 'imported' ? 1 : 0;
       for (const rectangle of boxes) lifetimes.addRectangle(rectangle, color);
     }
     const latest: Latest = {

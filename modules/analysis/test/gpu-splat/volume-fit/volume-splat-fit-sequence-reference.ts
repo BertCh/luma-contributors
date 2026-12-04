@@ -18,11 +18,7 @@ function getSceneVoxelCentre(
   cellSize: number
 ): Point {
   const [column, row, layer] = getReferenceVoxelCentre(voxel, dimensions);
-  return [
-    origin[0] + cellSize * column,
-    origin[1] + cellSize * row,
-    origin[2] + cellSize * layer
-  ];
+  return [origin[0] + cellSize * column, origin[1] + cellSize * row, origin[2] + cellSize * layer];
 }
 
 export function sampleAnalyticVolume(

@@ -95,25 +95,76 @@ export function createNestedSkipScene() {
   partialKnown[indexOf([9, 1, 1])] = 0;
 
   const rays: readonly GridRay[] = [
-    [[0, 384, 384], [3328, 384, 384]], // Empty-root-child jump, then a hit in the first dense brick.
-    [[3328, 384, 384], [0, 384, 384]], // Hits the clipped neighbor before any unknown cells.
-    [[-128, -128, -128], [2304, 2304, 2304]], // Enters through the grid and brick corners.
-    [[-128, -128, -128], [2048, 2048, 2048]], // Ends at the occupied brick corner.
-    [[0, 0, 384], [3072, 768, 384]], // Jumps to x = 8 at exactly the fine y = 2 crossing.
-    [[0, 1152, 128], [3328, 1152, 128]], // Becomes blocked by an unknown intermediate brick.
-    [[2816, 768, 768], [3328, 1280, 1280]], // Three-axis entry into a unit brick.
-    [[3200, 2688, 2176], [3200, 2688, 2176]], // Last atlas cell of a clipped brick.
-    [[0, 0, 2304], [3328, 2816, 2304]], // Stationary at the excluded upper z face.
-    [[0, 384, 384], [2816, 384, 384]], // Ends before the occupied x = 11 cell.
-    [[128, 128, 128], [128, 128, 128]], // A stationary segment in an empty brick.
-    [[2560, 2560, 2560], [0, 0, 0]], // Reverse through the upper z face at a voxel corner.
-    [[2560, 2560, 1408], [0, 0, 1408]], // Negative tie at two brick faces.
-    [[ENDPOINT_LIMIT + 1, 128, 128], [0, 128, 128]],
-    [[0, 128, 128], [3328, 128, 128]], // Empty through two densely stored bricks.
-    [[3328, 640, 384], [0, 640, 384]], // Negative fine-cell steps from a clipped brick.
+    [
+      [0, 384, 384],
+      [3328, 384, 384]
+    ], // Empty-root-child jump, then a hit in the first dense brick.
+    [
+      [3328, 384, 384],
+      [0, 384, 384]
+    ], // Hits the clipped neighbor before any unknown cells.
+    [
+      [-128, -128, -128],
+      [2304, 2304, 2304]
+    ], // Enters through the grid and brick corners.
+    [
+      [-128, -128, -128],
+      [2048, 2048, 2048]
+    ], // Ends at the occupied brick corner.
+    [
+      [0, 0, 384],
+      [3072, 768, 384]
+    ], // Jumps to x = 8 at exactly the fine y = 2 crossing.
+    [
+      [0, 1152, 128],
+      [3328, 1152, 128]
+    ], // Becomes blocked by an unknown intermediate brick.
+    [
+      [2816, 768, 768],
+      [3328, 1280, 1280]
+    ], // Three-axis entry into a unit brick.
+    [
+      [3200, 2688, 2176],
+      [3200, 2688, 2176]
+    ], // Last atlas cell of a clipped brick.
+    [
+      [0, 0, 2304],
+      [3328, 2816, 2304]
+    ], // Stationary at the excluded upper z face.
+    [
+      [0, 384, 384],
+      [2816, 384, 384]
+    ], // Ends before the occupied x = 11 cell.
+    [
+      [128, 128, 128],
+      [128, 128, 128]
+    ], // A stationary segment in an empty brick.
+    [
+      [2560, 2560, 2560],
+      [0, 0, 0]
+    ], // Reverse through the upper z face at a voxel corner.
+    [
+      [2560, 2560, 1408],
+      [0, 0, 1408]
+    ], // Negative tie at two brick faces.
+    [
+      [ENDPOINT_LIMIT + 1, 128, 128],
+      [0, 128, 128]
+    ],
+    [
+      [0, 128, 128],
+      [3328, 128, 128]
+    ], // Empty through two densely stored bricks.
+    [
+      [3328, 640, 384],
+      [0, 640, 384]
+    ], // Negative fine-cell steps from a clipped brick.
     // At the brick corner, y crosses first. The products differ by one, so row 3
     // contains a positive-length ray interval even though the f32 times would tie.
-    [[-63488, -63487, 128], [67585, 67584, 128]]
+    [
+      [-63488, -63487, 128],
+      [67585, 67584, 128]
+    ]
   ];
 
   return {

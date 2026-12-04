@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPURasterBufferBand} from '@luma.gl/graph/gpu-raster';
 import {expect, it} from 'vitest';
 import {
   getGPURasterOccupancyFrontiersParameterValues,
@@ -12,7 +13,10 @@ import {
 } from '../../../src/raster-analysis/connected-components/frontiers/index';
 import {GPURasterConnectedComponents} from '../../../src/raster-analysis/connected-components/index';
 import {createComponentTestOutput} from '../connected-components/connected-components-oracle';
-import {createNullWebGPUDevice, getParsedKernelSources} from '../../utils/gpu-contributor-test-utils';
+import {
+  createNullWebGPUDevice,
+  getParsedKernelSources
+} from '../../utils/gpu-contributor-test-utils';
 import {
   createFrontierTestOutput,
   enumerateFrontiers,
@@ -29,7 +33,9 @@ function createFixture(capacity = 3, width = 3, height = 2) {
   let serial = 0;
   const view = <Format extends 'uint32' | 'sint32' | 'float32'>(length: number, format: Format) =>
     createTransientView(graph, `view-${serial++}`, format, length);
-  const props: GPURasterOccupancyFrontiersProps = {
+  const props: Omit<GPURasterOccupancyFrontiersProps, 'input'> & {
+    input: GPURasterBufferBand<'uint32'>;
+  } = {
     id: 'frontier-validation',
     grid: frontierGrid(width, height),
     input: {
@@ -120,12 +126,19 @@ it('refuses invalid grids, occupancy metadata, connectivity, budgets and source 
       /^frontier-validation sourceIds must be packed, uint32-aligned uint32/
     );
     reject({parameters: view(1, 'uint32')}, /^frontier-validation parameters must have 2 rows/);
-    const signedInput = {id: 'log-odds', format: 'sint32' as const,
-      storage: {kind: 'buffer' as const, values: view(6, 'sint32')}};
-    reject({input: signedInput, parameters: view(2, 'uint32')},
-      /^frontier-validation parameters require uint32 occupancy/);
-    reject({input: {...signedInput, noDataValue: 0}},
-      /^frontier-validation sint32 occupancy uses input.validity for nodata/);
+    const signedInput = {
+      id: 'log-odds',
+      format: 'sint32' as const,
+      storage: {kind: 'buffer' as const, values: view(6, 'sint32')}
+    };
+    reject(
+      {input: signedInput, parameters: view(2, 'uint32')},
+      /^frontier-validation parameters require uint32 occupancy/
+    );
+    reject(
+      {input: {...signedInput, noDataValue: 0}},
+      /^frontier-validation sint32 occupancy uses input.validity for nodata/
+    );
     reject(
       {parameters: view(2, 'float32') as unknown as typeof input.storage.values},
       /^frontier-validation parameters must be packed, uint32-aligned uint32/
@@ -243,7 +256,10 @@ it('refuses invalid compact destinations, unsupported status and aliased buffers
       /^frontier-validation output.frontiers must contain table columns and status/
     );
     reject(
-      {...output, frontiers: {...frontiers, status: undefined as unknown as typeof frontiers.status}},
+      {
+        ...output,
+        frontiers: {...frontiers, status: undefined as unknown as typeof frontiers.status}
+      },
       /^frontier-validation output.frontiers.status must contain one-row uint32 views/
     );
     reject(
@@ -350,7 +366,9 @@ it('enumerates empty, sealed, diagonal and disconnected frontiers by hand', () =
     {id: 1, sourceId: 1, cellCount: 1},
     {id: 2, sourceId: 2, cellCount: 1}
   ]);
-  expect(enumerateFrontiers(cornerGroups, 8).frontiers).toEqual([{id: 1, sourceId: 1, cellCount: 2}]);
+  expect(enumerateFrontiers(cornerGroups, 8).frontiers).toEqual([
+    {id: 1, sourceId: 1, cellCount: 2}
+  ]);
   const noRowWrapping = frontierScene(['##.', '?##']);
   expect(enumerateFrontiers(noRowWrapping, 8).frontiers).toEqual([]);
 
@@ -361,9 +379,21 @@ it('enumerates empty, sealed, diagonal and disconnected frontiers by hand', () =
     {id: 14, sourceId: 802, cellCount: 1}
   ]);
   expect(enumerateFrontiers(partial, 4).labels).toEqual([
-    NO_LABEL, 1, NO_LABEL, NO_LABEL, NO_LABEL, // Row 0
-    NO_LABEL, 1, NO_LABEL, NO_LABEL, NO_LABEL, // Row 1
-    NO_LABEL, NO_LABEL, NO_LABEL, NO_LABEL, 14 // Row 2
+    NO_LABEL,
+    1,
+    NO_LABEL,
+    NO_LABEL,
+    NO_LABEL, // Row 0
+    NO_LABEL,
+    1,
+    NO_LABEL,
+    NO_LABEL,
+    NO_LABEL, // Row 1
+    NO_LABEL,
+    NO_LABEL,
+    NO_LABEL,
+    NO_LABEL,
+    14 // Row 2
   ]);
 });
 

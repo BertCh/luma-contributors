@@ -120,25 +120,27 @@ export class GPURasterFractionalZonalDistributionOperation extends GPUContributo
       },
       outputs: Object.fromEntries([
         ...Object.entries(packedOutput).map(
-          ([port, value]) => [
-            port,
-            {
-              value,
-              format:
-                port === 'validity' || port === 'status' || port === 'quantileValidity'
-                  ? ('uint32' as const)
-                  : ('float32' as const),
-              length:
-                props.zoneCount *
-                (port === 'quantiles' || port === 'quantileValidity' ? props.probabilityCount : 1)
-            }
-          ] as const
+          ([port, value]) =>
+            [
+              port,
+              {
+                value,
+                format:
+                  port === 'validity' || port === 'status' || port === 'quantileValidity'
+                    ? ('uint32' as const)
+                    : ('float32' as const),
+                length:
+                  props.zoneCount *
+                  (port === 'quantiles' || port === 'quantileValidity' ? props.probabilityCount : 1)
+              }
+            ] as const
         ),
         ...statusEntries.map(
-          ([field, value]) => [
-            `zoneStatus.${field}`,
-            {value, format: 'uint32' as const, length: props.zoneCount}
-          ] as const
+          ([field, value]) =>
+            [
+              `zoneStatus.${field}`,
+              {value, format: 'uint32' as const, length: props.zoneCount}
+            ] as const
         )
       ]),
       createContributor: getView =>

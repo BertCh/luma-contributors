@@ -185,10 +185,14 @@ function createWalkHarness(
   } else {
     evidence[evidenceOffset + index] = cellOffsets[cellOffsetsOffset + index - ${rowCount}u];
   }
-  ${legacyIndex ? '' : `if (index == 0u) {
+  ${
+    legacyIndex
+      ? ''
+      : `if (index == 0u) {
     evidence[evidenceOffset + ${indexLength}u] = gridCount[gridCountOffset];
     evidence[evidenceOffset + ${indexLength + 1}u] = gridOverflow[gridOverflowOffset];
-  }`}`
+  }`
+  }`
             })
           ];
         }
@@ -247,8 +251,9 @@ it('shared point-pattern traversal preserves row order, ties and statistics on r
         expectLegacyParity(actual, await legacy.run(values), cells.length);
         expect(actual.indexEvidence.slice(0, rowCount)).toEqual(order);
         expect(actual.indexEvidence.slice(rowCount, -2)).toEqual(
-          Array.from({length: GRID_SIZE[0] * GRID_SIZE[1] + 1}, (_, cell) =>
-            cells.filter(key => key < cell).length
+          Array.from(
+            {length: GRID_SIZE[0] * GRID_SIZE[1] + 1},
+            (_, cell) => cells.filter(key => key < cell).length
           )
         );
         expect(actual.clarkEvans[0]).toBe(cells.length);
@@ -298,21 +303,25 @@ it('overflowing candidate distances retain the legacy missing-neighbor result', 
         }
       });
       expect(actual.clarkEvans[1]).toBeNaN();
-      const guarded = await indexed.run(getGPUPointPatternIndicesParameterValues({
-        bounds: [bounds[0], -1, bounds[2], 1],
-        indexCellSizeHint: 1e20,
-        clarkEvansCorrection: 'guard',
-        guardDistance: 0.5
-      }));
+      const guarded = await indexed.run(
+        getGPUPointPatternIndicesParameterValues({
+          bounds: [bounds[0], -1, bounds[2], 1],
+          indexCellSizeHint: 1e20,
+          clarkEvansCorrection: 'guard',
+          guardDistance: 0.5
+        })
+      );
       // The isolated row is on the boundary. The eligible focus rows have distances 1, 1
       // and the distance from 2e19 to 3e19. They still produce an observed mean.
       expect(guarded.clarkEvans[0]).toBe(5);
       expect(Math.abs(guarded.clarkEvans[1] / (1e19 / 3) - 1)).toBeLessThan(1e-6);
-      const recovered = await indexed.run(getGPUPointPatternIndicesParameterValues({
-        bounds: [-1, -1, 2, 1],
-        indexCellSizeHint: 1e20,
-        clarkEvansCorrection: 'none'
-      }));
+      const recovered = await indexed.run(
+        getGPUPointPatternIndicesParameterValues({
+          bounds: [-1, -1, 2, 1],
+          indexCellSizeHint: 1e20,
+          clarkEvansCorrection: 'none'
+        })
+      );
       expect(recovered.clarkEvans.slice(0, 2)).toEqual([2, 1]);
     } finally {
       legacy.destroy();
@@ -327,12 +336,17 @@ it('skips rows without ring cells when the side columns leave a thin grid', asyn
   requireTestDevice(device);
   // A small version of the long, single-column case. Neither point can prune before ring 63.
   const harness = createWalkHarness(device, Float32Array.of(0, 0, 0, 63), undefined, {
-    gridSize: [1, 64], countVisits: true
+    gridSize: [1, 64],
+    countVisits: true
   });
   try {
-    const actual = await harness.run(getGPUPointPatternIndicesParameterValues({
-      bounds: [0, 0, 1, 64], indexCellSizeHint: 1, clarkEvansCorrection: 'none'
-    }));
+    const actual = await harness.run(
+      getGPUPointPatternIndicesParameterValues({
+        bounds: [0, 0, 1, 64],
+        indexCellSizeHint: 1,
+        clarkEvansCorrection: 'none'
+      })
+    );
     expect(actual.ids).toEqual([1, 0]);
     for (const distance of actual.distances) expect(distance).toBeCloseTo(63, 4);
     // One row per ring, in each direction. The old walk entered 2,080 rows per point.
@@ -345,13 +359,23 @@ it('skips rows without ring cells when the side columns leave a thin grid', asyn
 it('prunes distant occupied rings once a close neighbor is known', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  const harness = createWalkHarness(device, Float32Array.of(0, 0, 1, 0, 40, 0, 48, 0, 63, 0), undefined, {
-    gridSize: [64, 1], countVisits: true
-  });
+  const harness = createWalkHarness(
+    device,
+    Float32Array.of(0, 0, 1, 0, 40, 0, 48, 0, 63, 0),
+    undefined,
+    {
+      gridSize: [64, 1],
+      countVisits: true
+    }
+  );
   try {
-    const actual = await harness.run(getGPUPointPatternIndicesParameterValues({
-      bounds: [0, 0, 63, 1], indexCellSizeHint: 2, clarkEvansCorrection: 'none'
-    }));
+    const actual = await harness.run(
+      getGPUPointPatternIndicesParameterValues({
+        bounds: [0, 0, 63, 1],
+        indexCellSizeHint: 2,
+        clarkEvansCorrection: 'none'
+      })
+    );
     expect(actual.ids).toEqual([1, 0, 3, 2, 3]);
     [1, 1, 8, 8, 15].forEach((distance, row) => {
       expect(actual.distances[row]).toBeCloseTo(distance, 5);
@@ -369,12 +393,14 @@ it('retains count and withholds measured Clark–Evans fields above the finite d
   const harness = createWalkHarness(device, Float32Array.of(0, 0, 1.8e19, 0), undefined);
   try {
     for (const clarkEvansCorrection of ['none', 'donnelly', 'guard'] as const) {
-      const actual = await harness.run(getGPUPointPatternIndicesParameterValues({
-        bounds: [-2, -1e-10, 2e19, 1e-10],
-        indexCellSizeHint: 1e20,
-        clarkEvansCorrection,
-        guardDistance: 5e-11
-      }));
+      const actual = await harness.run(
+        getGPUPointPatternIndicesParameterValues({
+          bounds: [-2, -1e-10, 2e19, 1e-10],
+          indexCellSizeHint: 1e20,
+          clarkEvansCorrection,
+          guardDistance: 5e-11
+        })
+      );
       expect(actual.ids).toEqual([MISSING_NEIGHBOR, MISSING_NEIGHBOR]);
       expect(actual.distances.every(Number.isNaN)).toBe(true);
       const [count, observed, expected, ratio, standardError, zScore, pValue] = actual.clarkEvans;
@@ -397,11 +423,17 @@ it('rejects an overflowing diagonal sum while keeping large eligible diagonals',
     const oracle = getPointPatternNeighborsByEnumeration(positions, bounds);
     const harness = createWalkHarness(device, positions, undefined);
     try {
-      const actual = await harness.run(getGPUPointPatternIndicesParameterValues({
-        bounds, indexCellSizeHint: 1e20, clarkEvansCorrection: 'none'
-      }));
+      const actual = await harness.run(
+        getGPUPointPatternIndicesParameterValues({
+          bounds,
+          indexCellSizeHint: 1e20,
+          clarkEvansCorrection: 'none'
+        })
+      );
       // The squared sums are about 2.88e38, 3.125e38 and 3.92e38 respectively.
-      expect(actual.ids).toEqual(component === 1.2e19 ? [1, 0] : [MISSING_NEIGHBOR, MISSING_NEIGHBOR]);
+      expect(actual.ids).toEqual(
+        component === 1.2e19 ? [1, 0] : [MISSING_NEIGHBOR, MISSING_NEIGHBOR]
+      );
       expect(actual.ids).toEqual(oracle.neighborIds);
       if (component === 1.2e19) {
         expect(Math.abs(actual.distances[0] / oracle.neighborDistances[0] - 1)).toBeLessThan(1e-6);

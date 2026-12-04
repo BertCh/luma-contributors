@@ -2,8 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {createTransientView} from '@luma.gl/graph/gpu-core';
 import {GPULonLatPolygonPreparation} from '../../../src/gpu-spatial-analysis/lon-lat-polygons/index';
+import {TileFeatureMergePlan} from '../../../src/geospatial-analysis/index';
+import {GPUTileFeatureMerge} from '../../../src/gpu-spatial-analysis/index';
 import {createLonLatPolygonCheckNode} from '../../../src/analysis-core/kernels/lon-lat-ring-wgsl';
+import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 
 import {
   GPUAffineTransform,
@@ -99,6 +103,7 @@ import {
   GPUGeometryMeasures,
   GPUGeometryOrientation,
   GPULocalFrameProjection,
+  addLocalFrameRecipe,
   GPUSegmentRingAssembly,
   GPUVoronoiDiagram
 } from '../../../src/gpu-spatial-analysis/index';
@@ -1141,6 +1146,91 @@ export const GEOMETRY_CASES: KernelAuditCase[] = [
       );
     }
   },
+
+  // addLocalFrameRecipe
+  ...(
+    [
+      {
+        name: 'wrapped canonical input with source mask and all projection status ports',
+        extent: [179, 19, -179, 21],
+        format: 'float32x2',
+        planarBounds: [-60000, -80000, 40000, 80000]
+      },
+      {
+        name: 'east seam endpoint with float32 positions and planar validity',
+        extent: [179, 19, 180, 21],
+        format: 'float32x2',
+        planarBounds: [-80000, -30000, 80000, 30000]
+      },
+      {
+        name: 'west seam endpoint with binary64 positions and planar validity',
+        extent: [-180, 19, -179, 21],
+        format: 'uint32x4',
+        planarBounds: [-80000, -30000, 80000, 30000]
+      },
+      {
+        name: 'inverse rectangle beyond the nearby pole radius',
+        extent: [26, 88.5, 44, 89.5],
+        format: 'uint32x4',
+        planarBounds: [-40000, -110000, 40000, 10000]
+      }
+    ] as const
+  ).map(
+    ({name, extent, format, planarBounds}): KernelAuditCase => ({
+      exportName: 'addLocalFrameRecipe',
+      name,
+      build: ({graph, view, declare}) => {
+        const rowCount = 4096;
+        declare(addLocalFrameRecipe, graph, {
+          objective: 'distance',
+          extent,
+          positions:
+            format === 'float32x2' ? view('float32x2', rowCount) : view('uint32x4', rowCount),
+          mask: view('uint32', rowCount),
+          planarBounds: [...planarBounds],
+          output: {
+            positions: view('float32x4', rowCount),
+            validity: view('uint32', rowCount),
+            status: {
+              forward: {invalidCount: view('uint32', 1)},
+              inverse: {invalidCount: view('uint32', 1)},
+              approximation: view('uint32', 1)
+            }
+          },
+          createPlanarStage: ({id, positions, mask, output}, stageGraph) => {
+            const validity = createTransientView(stageGraph, `${id}-validity`, 'uint32', rowCount);
+            return {
+              validity,
+              contributor: {
+                getCommandNodes: target => [
+                  createWGSLKernelNode(target, {
+                    id,
+                    operation: 'LocalFrameRecipeAudit',
+                    invocationCount: rowCount,
+                    bindings: [
+                      {name: 'sourcePositions', view: positions, type: 'f32', access: 'read'},
+                      {name: 'sourceMask', view: mask, type: 'u32', access: 'read'},
+                      {
+                        name: 'planarPositions',
+                        view: output.positions,
+                        type: 'f32',
+                        access: 'read_write'
+                      },
+                      {name: 'planarValidity', view: validity, type: 'u32', access: 'read_write'}
+                    ],
+                    body: `let word = 2u * index;
+planarPositions[planarPositionsOffset + word] = sourcePositions[sourcePositionsOffset + word];
+planarPositions[planarPositionsOffset + word + 1u] = sourcePositions[sourcePositionsOffset + word + 1u];
+planarValidity[planarValidityOffset + index] = sourceMask[sourceMaskOffset + index];`
+                  })
+                ]
+              }
+            };
+          }
+        });
+      }
+    })
+  ),
 
   // GPUGeometryPredicates
   ...(['points', 'lines', 'polygons'] as const).map(
@@ -3491,6 +3581,59 @@ export const GEOMETRY_CASES: KernelAuditCase[] = [
           vertexTolerance: 1e-5,
           capacity: {intersections: capacity, nodedSegments: capacity},
           output: overlayOutput(context, capacity, Math.floor(capacity / 3), capacity)
+        })
+      );
+    }
+  },
+
+  {
+    exportName: 'GPUTileFeatureMerge',
+    name: 'tile fragment composition through planar overlay dissolve',
+    build: context => {
+      const {graph} = context;
+      const feature = {
+        id: 'building-1',
+        properties: {layerName: 'buildings'},
+        geometry: {
+          type: 'Polygon',
+          coordinates: [
+            [
+              [1, 0],
+              [3, 0],
+              [3, 2],
+              [1, 2],
+              [1, 0]
+            ]
+          ]
+        }
+      };
+      const plan = new TileFeatureMergePlan({
+        vertexTolerance: 1 / 16,
+        tiles: [
+          {
+            provider: 'fixture',
+            tileId: 'left',
+            coordinates: 'planar',
+            coreBounds: [0, 0, 2, 3],
+            featureIdIsStable: true,
+            data: [feature]
+          },
+          {
+            provider: 'fixture',
+            tileId: 'right',
+            coordinates: 'planar',
+            coreBounds: [2, 0, 4, 3],
+            featureIdIsStable: true,
+            data: [feature]
+          }
+        ]
+      });
+      graph.add(
+        context.construct(GPUTileFeatureMerge, graph, {
+          plan,
+          groupIndex: 0,
+          capacity: {intersections: 128, nodedSegments: 128},
+          output: overlayOutput(context, 128, 16, 128)
         })
       );
     }

@@ -46,7 +46,11 @@ export function getTiledSegmentationCleanupNodes<Parameters>(
   const makeWords = (name: string, length = 1) =>
     createTransientView(graph, `${id}-${name}`, 'uint32', length);
   const nodes: GPUCommandNode<Parameters>[] = [];
-  const {observations, effectiveSettings, preparedTiles} = appendTiledCleanupObservations(graph, nodes, plan);
+  const {observations, effectiveSettings, preparedTiles} = appendTiledCleanupObservations(
+    graph,
+    nodes,
+    plan
+  );
   const seamTiles = tiles.map(({cleanup, pixelBounds, seamEvidence, tileIndex}) => {
     const band = (name: string, values: GraphDataView<'uint32'>) => ({
       id: name,
@@ -77,7 +81,11 @@ export function getTiledSegmentationCleanupNodes<Parameters>(
     inputIncomplete: makeWords('seam-result-input-incomplete')
   };
   const reconciliation = new GPUTileSeamReconciliation({
-    id: `${id}-seam`, grid, connectivity: 4, tiles: seamTiles, maximumIterations,
+    id: `${id}-seam`,
+    grid,
+    connectivity: 4,
+    tiles: seamTiles,
+    maximumIterations,
     localRegionKey: 'label',
     output: {tiles: seamDestinations, status: seamStatus}
   });
@@ -85,12 +93,23 @@ export function getTiledSegmentationCleanupNodes<Parameters>(
   const classes = makeWords('assembled-classes', cellCount);
   const instanceIds = makeWords('assembled-instances', cellCount);
   const tileStatus = makeWords('tile-status', 3);
-  const effectiveProbabilities = createTransientView(graph, `${id}-assembled-probabilities`, 'float32', cellCount);
+  const effectiveProbabilities = createTransientView(
+    graph,
+    `${id}-assembled-probabilities`,
+    'float32',
+    cellCount
+  );
   const cleanupStatus = makeStatus('global-result');
   const cleanup = new GPUSegmentationTopologyCleanup({
-    id: `${id}-global`, grid, instanceCount: cellCount, maximumIterations, forbiddenAdjacencies,
+    id: `${id}-global`,
+    grid,
+    instanceCount: cellCount,
+    maximumIterations,
+    forbiddenAdjacencies,
     probability: {
-      id: 'assembled-probabilities', format: 'float32', storage: {kind: 'buffer', values: effectiveProbabilities}
+      id: 'assembled-probabilities',
+      format: 'float32',
+      storage: {kind: 'buffer', values: effectiveProbabilities}
     },
     parameters: effectiveSettings,
     classes,
@@ -99,23 +118,40 @@ export function getTiledSegmentationCleanupNodes<Parameters>(
   });
 
   nodes.push(...reconciliation.getCommandNodes(graph));
-  for (const [name, plane] of [['classes', classes], ['instances', instanceIds]] as const) {
-    nodes.push(createFillNode(graph, {id: `${id}-clear-${name}`, operation, view: plane, type: 'u32', value: MISSING}));
+  for (const [name, plane] of [
+    ['classes', classes],
+    ['instances', instanceIds]
+  ] as const) {
+    nodes.push(
+      createFillNode(graph, {
+        id: `${id}-clear-${name}`,
+        operation,
+        view: plane,
+        type: 'u32',
+        value: MISSING
+      })
+    );
   }
-  nodes.push(createWGSLKernelNode(graph, {
-    id: `${id}-reset-tile-status`, operation, invocationCount: 1,
-    bindings: [write('tileStatus', tileStatus)],
-    body: /* wgsl */ `
+  nodes.push(
+    createWGSLKernelNode(graph, {
+      id: `${id}-reset-tile-status`,
+      operation,
+      invocationCount: 1,
+      bindings: [write('tileStatus', tileStatus)],
+      body: /* wgsl */ `
   tileStatus[tileStatusOffset] = 0u;
   tileStatus[tileStatusOffset + 1u] = 1u;
   tileStatus[tileStatusOffset + 2u] = 0u;`
-  }));
+    })
+  );
   for (const tile of tiles) {
     const {tileIndex, width, height, cleanup: local} = tile;
     const prepared = preparedTiles[tileIndex];
     nodes.push(
       createWGSLKernelNode(graph, {
-        id: `${id}-assemble-tile-${tileIndex}`, operation, invocationCount: width * height,
+        id: `${id}-assemble-tile-${tileIndex}`,
+        operation,
+        invocationCount: width * height,
         bindings: [
           read('sourceClasses', local.classes),
           read('sourceValidity', local.validity),
@@ -137,7 +173,9 @@ export function getTiledSegmentationCleanupNodes<Parameters>(
   }`
       }),
       createWGSLKernelNode(graph, {
-        id: `${id}-summarize-tile-${tileIndex}`, operation, invocationCount: 1,
+        id: `${id}-summarize-tile-${tileIndex}`,
+        operation,
+        invocationCount: 1,
         bindings: [
           read('rounds', local.status.iterationCount),
           read('converged', local.status.converged),
@@ -154,14 +192,19 @@ export function getTiledSegmentationCleanupNodes<Parameters>(
       })
     );
   }
-  nodes.push(createWGSLKernelNode(graph, {
-    id: `${id}-prepare-probabilities`, operation, invocationCount: cellCount,
-    declarations: GET_NAN_WGSL,
-    bindings: [
-      read('probabilities', probability.storage.values), read('classes', classes),
-      read('settings', effectiveSettings), write('effectiveProbabilities', effectiveProbabilities)
-    ],
-    body: /* wgsl */ `
+  nodes.push(
+    createWGSLKernelNode(graph, {
+      id: `${id}-prepare-probabilities`,
+      operation,
+      invocationCount: cellCount,
+      declarations: GET_NAN_WGSL,
+      bindings: [
+        read('probabilities', probability.storage.values),
+        read('classes', classes),
+        read('settings', effectiveSettings),
+        write('effectiveProbabilities', effectiveProbabilities)
+      ],
+      body: /* wgsl */ `
   let classValue = classes[classesOffset + index];
   let value = probabilities[probabilitiesOffset + index];
   var effective = getNaN();
@@ -172,20 +215,26 @@ export function getTiledSegmentationCleanupNodes<Parameters>(
     effective = select(max(value, cut), min(value, belowCut), classValue == 0u);
   }
   effectiveProbabilities[effectiveProbabilitiesOffset + index] = effective;`
-  }));
+    })
+  );
   nodes.push(...cleanup.getCommandNodes(graph));
   for (const field of CLEANUP_STATUS_FIELDS) {
-    nodes.push(createWGSLKernelNode(graph, {
-      id: `${id}-publish-${field}`, operation, invocationCount: 1,
-      bindings: [
-        read('seamStatus', seamStatus[field]), read('cleanupStatus', cleanupStatus[field]),
-        ...(field === 'complete' ? [] : [read('tileStatus', tileStatus)]),
-        write('resultStatus', output.status[field])
-      ],
-      body: /* wgsl */ `let seamWord = seamStatus[seamStatusOffset];
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        id: `${id}-publish-${field}`,
+        operation,
+        invocationCount: 1,
+        bindings: [
+          read('seamStatus', seamStatus[field]),
+          read('cleanupStatus', cleanupStatus[field]),
+          ...(field === 'complete' ? [] : [read('tileStatus', tileStatus)]),
+          write('resultStatus', output.status[field])
+        ],
+        body: /* wgsl */ `let seamWord = seamStatus[seamStatusOffset];
   let cleanupWord = cleanupStatus[cleanupStatusOffset];
   resultStatus[resultStatusOffset] = ${STATUS_EXPRESSIONS[field]};`
-    }));
+      })
+    );
   }
   return nodes;
 }
@@ -199,24 +248,40 @@ function getSingleTileCopyNodes<Parameters>(
   const nodes: GPUCommandNode<Parameters>[] = [];
   for (const field of PLANE_FIELDS) {
     if (width * height !== shape.cellCount) {
-      nodes.push(createFillNode(graph, {
-        id: `${id}-clear-${field}`, operation, view: output[field], type: 'u32',
-        value: field === 'validity' ? '0u' : MISSING
-      }));
+      nodes.push(
+        createFillNode(graph, {
+          id: `${id}-clear-${field}`,
+          operation,
+          view: output[field],
+          type: 'u32',
+          value: field === 'validity' ? '0u' : MISSING
+        })
+      );
     }
-    nodes.push(createWGSLKernelNode(graph, {
-      id: `${id}-copy-${field}`, operation, invocationCount: width * height,
-      bindings: [read('source', cleanup[field]), write('destination', output[field])],
-      body: /* wgsl */ `${getGlobalCellWGSL(tile, shape.grid.width)}
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        id: `${id}-copy-${field}`,
+        operation,
+        invocationCount: width * height,
+        bindings: [read('source', cleanup[field]), write('destination', output[field])],
+        body: /* wgsl */ `${getGlobalCellWGSL(tile, shape.grid.width)}
   destination[destinationOffset + cell] = source[sourceOffset + index];`
-    }));
+      })
+    );
   }
   for (const field of CLEANUP_STATUS_FIELDS) {
-    nodes.push(createWGSLKernelNode(graph, {
-      id: `${id}-copy-${field}`, operation, invocationCount: 1,
-      bindings: [read('source', cleanup.status[field]), write('destination', output.status[field])],
-      body: 'destination[destinationOffset] = source[sourceOffset];'
-    }));
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        id: `${id}-copy-${field}`,
+        operation,
+        invocationCount: 1,
+        bindings: [
+          read('source', cleanup.status[field]),
+          write('destination', output.status[field])
+        ],
+        body: 'destination[destinationOffset] = source[sourceOffset];'
+      })
+    );
   }
   return nodes;
 }

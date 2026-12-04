@@ -40,12 +40,17 @@ export default defineOperationRun({
     const maximumRegret = builder.allocate('maximum-regret', 'float32', DECISION_COUNT);
     const conditionalValueAtRisk = builder.allocate('cost-cvar', 'float32', DECISION_COUNT);
     const expectedCost = builder.allocate('expected-cost', 'float32', DECISION_COUNT);
-    const selectedDecisionIds = builder.allocate('selected-decision-ids', 'uint32', CRITERIA.length);
+    const selectedDecisionIds = builder.allocate(
+      'selected-decision-ids',
+      'uint32',
+      CRITERIA.length
+    );
     builder.graph.add(
       new GPUFacilityScenarioEvaluation({
         decisionCount: DECISION_COUNT,
         scenarioCount: SCENARIO_COUNT,
-        candidateIds: builder.upload('candidate-ids', 'uint32', Uint32Array.from(CANDIDATE_IDS)).view,
+        candidateIds: builder.upload('candidate-ids', 'uint32', Uint32Array.from(CANDIDATE_IDS))
+          .view,
         parameters: confidence.view,
         scenario: {
           kind: 'demand',

@@ -10,6 +10,7 @@ import {
   type GPUFiniteDifference3DPlanProps,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
+import {allocateScratchResource} from '../../../analysis-core/kernels/allocate-scratch-resource';
 import {createSpatialStatisticsParameterNodes} from '../../../analysis-core/kernels/spatial-statistics-parameter-nodes';
 import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../../analysis-core/kernels/wgsl-common';
 import {
@@ -149,7 +150,7 @@ export function getVolumeGradientNodes<Parameters>(
     validity,
     output
   } = props;
-  const {nodes, parameters} = declareVolumeGradientResource(`${id}-spacing`, resourceId =>
+  const {nodes, parameters} = allocateScratchResource(`${id}-spacing`, resourceId =>
     createSpatialStatisticsParameterNodes(graph, resourceId, spacing)
   );
   const [width, height, depth] = dimensions;
@@ -164,10 +165,10 @@ export function getVolumeGradientNodes<Parameters>(
       DIFFERENCE_DEPTH: differenceDepth
     };
     const differenceCount = differenceWidth * differenceHeight * differenceDepth;
-    const differenceField = declareVolumeGradientResource(`${id}-field`, resourceId =>
+    const differenceField = allocateScratchResource(`${id}-field`, resourceId =>
       createTransientView(graph, resourceId, 'float32', differenceCount)
     );
-    unitGradient = declareVolumeGradientResource(`${id}-unit-gradient`, resourceId =>
+    unitGradient = allocateScratchResource(`${id}-unit-gradient`, resourceId =>
       createTransientView(graph, resourceId, 'float32x4', differenceCount)
     );
     nodes.push(
@@ -219,7 +220,11 @@ export function getVolumeGradientNodes<Parameters>(
       getWGSLKernelBinding('validity', output.validity, 'read_write'),
       getWGSLKernelBinding('complete', output.status.complete, 'read_write')
     ],
-    constants: {...gridConstants, ...differenceConstants, PERIODIC: Number(boundary === 'periodic')},
+    constants: {
+      ...gridConstants,
+      ...differenceConstants,
+      PERIODIC: Number(boundary === 'periodic')
+    },
     declarations: /* wgsl */ `
 ${GET_NAN_WGSL}${IS_FINITE_VALUE_WGSL}${VOLUME_INDEX_WGSL}
 ${unitGradient ? DIFFERENCE_DIMENSIONS_WGSL : ''}
@@ -256,24 +261,4 @@ ${VALID_GRADIENT_WGSL}`,
   });
   nodes.push(publishNode);
   return nodes;
-}
-
-function declareVolumeGradientResource<Resource>(
-  label: string,
-  create: (resourceId: string) => Resource
-): Resource {
-  for (let suffix = 0; ; suffix++) {
-    const resourceId = suffix === 0 ? label : `${label}-${suffix}`;
-    try {
-      return create(resourceId);
-    } catch (error) {
-      // Graph registration rejects an occupied ID before claiming it.
-      if (
-        !(error instanceof Error) ||
-        error.message !== `GPUCommandGraph resource id "${resourceId}" is already in use`
-      ) {
-        throw error;
-      }
-    }
-  }
 }

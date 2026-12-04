@@ -22,6 +22,8 @@ import {
 import {expectRegressionRowsClose} from './regression-operation-test-utils';
 import {
   EXTREME_LAG_IMPACT_CASES,
+  LAG_IMPACT_FULL_OVERFLOW_CASES,
+  LAG_IMPACT_HORNER_OVERFLOW_CASE,
   createLagImpactRingInputs,
   getLagImpactRingExpected
 } from './spatial-lag-impacts-inverse-reference';
@@ -62,23 +64,36 @@ it('validates the runtime view format, exact length, exclusivity and output alia
       /^lag-runtime rhoBound and parameters are mutually exclusive/
     );
     expect(
-      () => new GPUSpatialLagImpacts({
-        ...props,
-        parameters: createTransientView(graph, 'two-bounds', 'float32', 2)
-      })
+      () =>
+        new GPUSpatialLagImpacts({
+          ...props,
+          parameters: createTransientView(graph, 'two-bounds', 'float32', 2)
+        })
     ).toThrow(/^lag-runtime parameters.length must be an integer in \[1, 1\]/);
     expect(
-      () => new GPUSpatialLagImpacts({
-        ...props,
-        parameters: createTransientView(graph, 'wrong-format', 'uint32', 1) as unknown as typeof parameters
-      })
+      () =>
+        new GPUSpatialLagImpacts({
+          ...props,
+          parameters: createTransientView(
+            graph,
+            'wrong-format',
+            'uint32',
+            1
+          ) as unknown as typeof parameters
+        })
     ).toThrow(/^lag-runtime parameters must be packed.*float32/);
     expect(
-      () => new GPUSpatialLagImpacts({
-        ...props,
-        parameters: graph.createDataView(props.output.impacts.buffer, {format: 'float32', length: 1})
-      })
-    ).toThrow(/^lag-runtime outputs must not share buffers with inputs: impacts conflicts with parameters/);
+      () =>
+        new GPUSpatialLagImpacts({
+          ...props,
+          parameters: graph.createDataView(props.output.impacts.buffer, {
+            format: 'float32',
+            length: 1
+          })
+        })
+    ).toThrow(
+      /^lag-runtime outputs must not share buffers with inputs: impacts conflicts with parameters/
+    );
   } finally {
     device.destroy();
   }
@@ -132,7 +147,9 @@ it('uses only the first word of a packed CPU fit status', () => {
   status[1] = 42;
   expect(computeSpatialLagImpactsOnCPU({...input, status}, options).impacts).toEqual(expected);
   status[0] = 1;
-  expect(computeSpatialLagImpactsOnCPU({...input, status}, options).impacts.every(Number.isNaN)).toBe(true);
+  expect(
+    computeSpatialLagImpactsOnCPU({...input, status}, options).impacts.every(Number.isNaN)
+  ).toBe(true);
 });
 
 it('admits the exact product below one with either source of the bound', () => {
@@ -149,41 +166,33 @@ it('keeps the ordinary CPU words when the bound is written again', () => {
     const coefficient = Math.fround(1.234567);
     const {input, options} = createLagImpactRingInputs(3, 4, rho, coefficient);
     // For these dyadic values the four terms and the signed products fit exactly in float64.
-    const expected = Float32Array.from([coefficient, -coefficient].flatMap(value => {
-      const direct = value * (1 + rho ** 3);
-      const total = value * (1 + rho + rho ** 2 + rho ** 3 + rho ** 4);
-      return [direct, total - direct, total];
-    }));
-    const parameters = getGPUSpatialLagImpactsParameterValues();
-    const getWords = () => new Uint32Array(
-      computeSpatialLagImpactsOnCPU({...input, parameters}, options).impacts.buffer
+    const expected = Float32Array.from(
+      [coefficient, -coefficient].flatMap(value => {
+        const direct = value * (1 + rho ** 3);
+        const total = value * (1 + rho + rho ** 2 + rho ** 3 + rho ** 4);
+        return [direct, total - direct, total];
+      })
     );
+    const parameters = getGPUSpatialLagImpactsParameterValues();
+    const getWords = () =>
+      new Uint32Array(
+        computeSpatialLagImpactsOnCPU({...input, parameters}, options).impacts.buffer
+      );
     const expectedWords = new Uint32Array(expected.buffer);
     expect(getWords()).toEqual(expectedWords);
     parameters[0] = Math.abs(rho);
-    expect(computeSpatialLagImpactsOnCPU({...input, parameters}, options).impacts.every(Number.isNaN)).toBe(true);
+    expect(
+      computeSpatialLagImpactsOnCPU({...input, parameters}, options).impacts.every(Number.isNaN)
+    ).toBe(true);
     parameters[0] = 0.75;
     expect(getWords()).toEqual(expectedWords);
   }
 });
 
-it.each(EXTREME_LAG_IMPACT_CASES)('agrees with the inverse for $name', ({
-  rho, coefficient, maximumPower, inversePower, rhoBound, rowCount = 4, infinityNorm = 1
-}) => {
-  const {input, options} = createLagImpactRingInputs(rowCount, maximumPower, rho, coefficient, infinityNorm);
-  const scaledRho = input.coefficients[6] * input.infinityNorm[0];
-  const expected = getLagImpactRingExpected(rowCount, maximumPower, scaledRho, coefficient, inversePower);
-  if (maximumPower === 2) {
-    // The ring has no diagonal entries in either power. Check the inverse oracle's
-    // tiny off-diagonal against the two terms written out and factored.
-    const offDiagonal = coefficient * scaledRho * (1 + scaledRho);
-    expectRegressionRowsClose(
-      expected.subarray(0, 3),
-      [coefficient, offDiagonal, coefficient + offDiagonal],
-      8e-7
-    );
-  }
-  expectRegressionRowsClose(computeSpatialLagImpactsOnCPU(input, {...options, rhoBound}).impacts, expected, 3e-6);
+function executeLagImpactKernelOnCPU(
+  {input, options}: ReturnType<typeof createLagImpactRingInputs>,
+  rhoBound?: number
+): Float32Array {
   const device = createNullWebGPUDevice();
   try {
     const graph = new GPUCommandGraph(device);
@@ -206,8 +215,69 @@ it.each(EXTREME_LAG_IMPACT_CASES)('agrees with the inverse for $name', ({
       output: {impacts}
     });
     executeCommandNodesOnCPU(contributor.getCommandNodes(graph), memory);
-    expectRegressionRowsClose(memory.readFloat32(impacts), expected, 3e-6);
+    return memory.readFloat32(impacts);
   } finally {
     device.destroy();
   }
+}
+
+it.each(EXTREME_LAG_IMPACT_CASES)('agrees with the inverse for $name', ({
+  rho,
+  coefficient,
+  maximumPower,
+  inversePower,
+  rhoBound,
+  rowCount = 4,
+  infinityNorm = 1
+}) => {
+  const fixture = createLagImpactRingInputs(rowCount, maximumPower, rho, coefficient, infinityNorm);
+  const {input, options} = fixture;
+  const scaledRho = input.coefficients[6] * input.infinityNorm[0];
+  const expected = getLagImpactRingExpected(
+    rowCount,
+    maximumPower,
+    scaledRho,
+    coefficient,
+    inversePower
+  );
+  if (maximumPower === 2) {
+    // The ring has no diagonal entries in either power. Check the inverse oracle's
+    // tiny off-diagonal against the two terms written out and factored.
+    const offDiagonal = coefficient * scaledRho * (1 + scaledRho);
+    expectRegressionRowsClose(
+      expected.subarray(0, 3),
+      [coefficient, offDiagonal, coefficient + offDiagonal],
+      8e-7
+    );
+  }
+  expectRegressionRowsClose(
+    computeSpatialLagImpactsOnCPU(input, {...options, rhoBound}).impacts,
+    expected,
+    3e-6
+  );
+  expectRegressionRowsClose(executeLagImpactKernelOnCPU(fixture, rhoBound), expected, 3e-6);
+});
+
+it.each(LAG_IMPACT_FULL_OVERFLOW_CASES)('matches the finite polynomial when $name', ({
+  fixture,
+  rhoBound,
+  expected,
+  relativeTolerance
+}) => {
+  const {input, options} = fixture;
+  const cpu = computeSpatialLagImpactsOnCPU(input, {...options, rhoBound}).impacts;
+  expectRegressionRowsClose(cpu, expected, 0);
+  expectRegressionRowsClose(
+    executeLagImpactKernelOnCPU(fixture, rhoBound),
+    expected,
+    relativeTolerance
+  );
+});
+
+it('characterizes the documented GPU limit when full Horner multipliers overflow', () => {
+  const {fixture, rhoBound, expected, rounded} = LAG_IMPACT_HORNER_OVERFLOW_CASE;
+  const {input, options} = fixture;
+  const cpu = computeSpatialLagImpactsOnCPU(input, {...options, rhoBound}).impacts;
+  expectRegressionRowsClose(cpu, expected, 0);
+  expectRegressionRowsClose(executeLagImpactKernelOnCPU(fixture, rhoBound), rounded, 0);
 });

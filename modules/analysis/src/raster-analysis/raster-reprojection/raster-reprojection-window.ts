@@ -50,13 +50,13 @@ function getRasterSupportWGSL(method: GPURasterReprojectionMethod): string {
   let fullSupport = vec2i(base + (${resamplingFilter.firstOffset}), base + ${resamplingFilter.lastOffset});
   return select(fullSupport, vec2i(base), coordinate == baseCoordinate);`
     : method === 'nearest'
-      ? 'return vec2i(base + select(0, 1, fraction >= 0.5));'
-      : 'return vec2i(base, base + select(0, 1, fraction != 0.0));';
+      ? 'return vec2i(base + select(0, 1, fract(coordinate) >= 0.5));'
+      : // Match the bilinear sampler's geometric support. At a center both endpoints coincide.
+        'return vec2i(base, i32(ceil(coordinate)));';
   return /* wgsl */ `
 fn reprojectionSupport(coordinate: f32) -> vec2i {
   let baseCoordinate = floor(coordinate);
   let base = i32(baseCoordinate);
-  ${resamplingFilter ? '' : 'let fraction = fract(coordinate);'}
   ${support}
 }`;
 }

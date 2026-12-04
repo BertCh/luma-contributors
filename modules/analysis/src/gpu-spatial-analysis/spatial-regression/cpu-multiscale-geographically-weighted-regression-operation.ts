@@ -214,12 +214,23 @@ export function computeMultiscaleGeographicallyWeightedRegressionOnCPU(
   }
   if (parameters !== undefined) {
     validateRequirement(
-      id, parameters instanceof Float32Array, 'coefficientConfidenceInterval.parameters must be a Float32Array'
+      id,
+      parameters instanceof Float32Array,
+      'coefficientConfidenceInterval.parameters must be a Float32Array'
     );
-    validateCapacity(id, 'coefficientConfidenceInterval.parameters.length', parameters.length, 1, 1);
+    validateCapacity(
+      id,
+      'coefficientConfidenceInterval.parameters.length',
+      parameters.length,
+      1,
+      1
+    );
   }
   const result = fitMultiscaleRegressionOnCPU(input, options);
-  const included = Array.from(result.codes, code => code !== GPU_ITERATIVE_REGRESSION_STATUS.EXCLUDED);
+  const included = Array.from(
+    result.codes,
+    code => code !== GPU_ITERATIVE_REGRESSION_STATUS.EXCLUDED
+  );
   const usedRows = Array.from(result.codes.keys()).filter(row => included[row]);
   const columnCount = options.predictorCount + 1;
   const refitOptions: CPUMultiscaleGeographicallyWeightedRegressionOptions = {
@@ -242,23 +253,21 @@ export function computeMultiscaleGeographicallyWeightedRegressionOnCPU(
   const draws = responses.map(response => {
     const coefficients = new Float64Array(rowCount * columnCount).fill(NaN);
     if (usedRows.some(row => !Number.isFinite(response[row]))) return coefficients;
-    fitMultiscaleRegressionOnCPU(
-      {...sharedInputs, response},
-      refitOptions,
-      {
-        initializeFromZero: Boolean(options.inference),
-        included,
-        usedRows,
-        capture(current, usable, iterationLimitReached) {
-          hitLimit ||= iterationLimitReached;
-          if (usable) for (const row of usedRows) coefficients.set(current[row], row * columnCount);
-        }
+    fitMultiscaleRegressionOnCPU({...sharedInputs, response}, refitOptions, {
+      initializeFromZero: Boolean(options.inference),
+      included,
+      usedRows,
+      capture(current, usable, iterationLimitReached) {
+        hitLimit ||= iterationLimitReached;
+        if (usable) for (const row of usedRows) coefficients.set(current[row], row * columnCount);
       }
-    );
+    });
     return coefficients;
   });
   result.coefficientConfidenceInterval = getMGWRCoefficientConfidenceIntervalOnCPU(
-    draws, parameters?.[0] ?? DEFAULT_MGWR_COEFFICIENT_CONFIDENCE_LEVEL, hitLimit
+    draws,
+    parameters?.[0] ?? DEFAULT_MGWR_COEFFICIENT_CONFIDENCE_LEVEL,
+    hitLimit
   );
   return result;
 }
@@ -270,11 +279,7 @@ function fitMultiscaleRegressionOnCPU(
     initializeFromZero: boolean;
     included: readonly boolean[];
     usedRows: readonly number[];
-    capture(
-      coefficients: number[][],
-      usable: boolean,
-      iterationLimitReached: boolean
-    ): void;
+    capture(coefficients: number[][], usable: boolean, iterationLimitReached: boolean): void;
   }
 ): CPUMultiscaleGeographicallyWeightedRegressionResult {
   const id = 'computeMultiscaleGeographicallyWeightedRegressionOnCPU';
@@ -319,18 +324,23 @@ function fitMultiscaleRegressionOnCPU(
   const lastEvaluations = options.computeBandwidthConfidenceInterval
     ? Array.from({length: width}, (): MGWRBandwidthEvaluation[] => [])
     : undefined;
-  const included = resample?.included ?? Array.from(
-    {length: count},
-    (_, row) =>
-      (!input.mask || input.mask[row] !== 0) &&
-      Number.isFinite(input.response[row]) &&
-      Number.isFinite(input.positions[row * 2]) &&
-      Number.isFinite(input.positions[row * 2 + 1]) &&
-      (radius === undefined || Math.abs(input.positions[row * 2 + 1]) <= 90) &&
-      Array.from(
-        input.predictors.subarray(row * options.predictorCount, (row + 1) * options.predictorCount)
-      ).every(Number.isFinite)
-  );
+  const included =
+    resample?.included ??
+    Array.from(
+      {length: count},
+      (_, row) =>
+        (!input.mask || input.mask[row] !== 0) &&
+        Number.isFinite(input.response[row]) &&
+        Number.isFinite(input.positions[row * 2]) &&
+        Number.isFinite(input.positions[row * 2 + 1]) &&
+        (radius === undefined || Math.abs(input.positions[row * 2 + 1]) <= 90) &&
+        Array.from(
+          input.predictors.subarray(
+            row * options.predictorCount,
+            (row + 1) * options.predictorCount
+          )
+        ).every(Number.isFinite)
+    );
   const usedRows = resample?.usedRows ?? Array.from(included.keys()).filter(row => included[row]);
   const predictor = (row: number, column: number) =>
     column === 0 ? 1 : input.predictors[row * options.predictorCount + column - 1];
@@ -722,7 +732,10 @@ export class CPUMultiscaleGeographicallyWeightedRegressionOperation extends GPUC
         bandwidthConfidenceInterval
       ),
       coefficientConfidenceInterval: captureMGWRCoefficientConfidenceInterval(
-        id, coefficientConfidenceInterval, Boolean(fitProps.bandwidthCandidates), 'resource-names'
+        id,
+        coefficientConfidenceInterval,
+        Boolean(fitProps.bandwidthCandidates),
+        'resource-names'
       ),
       output: captureMGWRFitOperationOutput(props.output),
       inference: props.inference
@@ -774,9 +787,10 @@ export class CPUMultiscaleGeographicallyWeightedRegressionOperation extends GPUC
                   responses: props.coefficientConfidenceInterval.responses.map((_, index) =>
                     getCPUOperationFloat32Rows(id, inputs, getMGWRCoefficientResamplePort(index))
                   ),
-                  parameters: props.coefficientConfidenceInterval.parameters !== undefined
-                    ? getCPUOperationFloat32Rows(id, inputs, 'coefficientConfidenceParameters')
-                    : undefined
+                  parameters:
+                    props.coefficientConfidenceInterval.parameters !== undefined
+                      ? getCPUOperationFloat32Rows(id, inputs, 'coefficientConfidenceParameters')
+                      : undefined
                 }
               : undefined,
             noiseVariance: props.noiseVariance

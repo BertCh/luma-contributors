@@ -3,20 +3,15 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPURepresentationVolumeGrid} from '../../../src/analysis-core/representation-contract/representation-descriptor';
-import {getGPUMeshSignedDistanceFieldParameterValues} from '../../../src/gpu-spatial-analysis/index';
-import {computeWindingReference, makeCube} from '../../gpu-spatial-analysis/winding-number/winding-number-oracle';
+import {getGPUMeshSignedDistanceFieldParameterValues} from '../../../src/gpu-spatial-analysis/mesh-signed-distance-field/mesh-signed-distance-field-parameters';
+import {
+  computeWindingReference,
+  makeCube
+} from '../../gpu-spatial-analysis/winding-number/winding-number-oracle';
 
 type Point = readonly [number, number, number];
 type ExactPoint = readonly [bigint, bigint, bigint];
 export type ReferenceMesh = ReturnType<typeof makeCube>;
-
-function subtract(first: Point, second: Point): Point {
-  return [first[0] - second[0], first[1] - second[1], first[2] - second[2]];
-}
-
-function dot(first: Point, second: Point): number {
-  return first[0] * second[0] + first[1] * second[1] + first[2] * second[2];
-}
 
 function subtractExact(first: ExactPoint, second: ExactPoint): ExactPoint {
   return [first[0] - second[0], first[1] - second[1], first[2] - second[2]];
@@ -46,16 +41,25 @@ function absolute(value: bigint): bigint {
   return value < 0n ? -value : value;
 }
 
-/** Dominant-axis orientation of the exact rational plane projection, plus float64 edge distances. */
-export function getTriangleDistance(query: Point, first: Point, second: Point, third: Point): number {
+/** Exact face and edge classification, with float64 conversion of the exact distance numerators. */
+export function getTriangleDistance(
+  query: Point,
+  first: Point,
+  second: Point,
+  third: Point
+): number {
   const exactFirst = exactPoint(first);
   const exactSecond = subtractExact(exactPoint(second), exactFirst);
   const exactThird = subtractExact(exactPoint(third), exactFirst);
   const exactQuery = subtractExact(exactPoint(query), exactFirst);
+  const vertices: ExactPoint[] = [[0n, 0n, 0n], exactSecond, exactThird];
   const normal = crossExact(exactSecond, exactThird);
-  const axis = absolute(normal[0]) >= absolute(normal[1]) && absolute(normal[0]) >= absolute(normal[2])
-    ? 0
-    : absolute(normal[1]) >= absolute(normal[2]) ? 1 : 2;
+  const axis =
+    absolute(normal[0]) >= absolute(normal[1]) && absolute(normal[0]) >= absolute(normal[2])
+      ? 0
+      : absolute(normal[1]) >= absolute(normal[2])
+        ? 1
+        : 2;
   if (normal[axis] !== 0n) {
     const normalSquared = dotExact(normal, normal);
     const residual = dotExact(exactQuery, normal);
@@ -65,7 +69,6 @@ export function getTriangleDistance(query: Point, first: Point, second: Point, t
       exactQuery[1] * normalSquared - normal[1] * residual,
       exactQuery[2] * normalSquared - normal[2] * residual
     ];
-    const vertices: ExactPoint[] = [[0n, 0n, 0n], exactSecond, exactThird];
     const inside = vertices.every((start, index) => {
       const end = vertices[(index + 1) % 3];
       const edge = subtractExact(end, start);
@@ -83,17 +86,24 @@ export function getTriangleDistance(query: Point, first: Point, second: Point, t
     }
   }
 
-  let squaredDistance = Infinity;
-  for (const [start, end] of [[first, second], [second, third], [third, first]]) {
-    const edge = subtract(end, start);
-    const offset = subtract(query, start);
-    const edgeSquared = dot(edge, edge);
-    const weight = edgeSquared === 0 ? 0 : Math.min(1, Math.max(0, dot(offset, edge) / edgeSquared));
-    const squaredResidual = (offset[0] - weight * edge[0]) ** 2 +
-      (offset[1] - weight * edge[1]) ** 2 + (offset[2] - weight * edge[2]) ** 2;
-    squaredDistance = Math.min(squaredDistance, squaredResidual);
-  }
-  return Math.sqrt(squaredDistance);
+  return Math.min(
+    ...vertices.map((start, index) => {
+      const end = vertices[(index + 1) % 3];
+      const edge = subtractExact(end, start);
+      const fromStart = subtractExact(exactQuery, start);
+      const projection = dotExact(fromStart, edge);
+      if (projection <= 0n) {
+        return Math.hypot(...fromStart.map(component => Number(component) * 2 ** -149));
+      }
+      if (projection >= dotExact(edge, edge)) {
+        const fromEnd = subtractExact(exactQuery, end);
+        return Math.hypot(...fromEnd.map(component => Number(component) * 2 ** -149));
+      }
+      const area = crossExact(edge, fromStart);
+      const numerator = Math.hypot(...area.map(component => Number(component) * 2 ** -298));
+      return numerator / Math.hypot(...edge.map(component => Number(component) * 2 ** -149));
+    })
+  );
 }
 
 function roundGridAxis(origin: bigint, spacing: bigint, doubledIndex: number): number {
@@ -165,8 +175,10 @@ export function getMeshFieldReference(
   const distances = unsignedDistances.map((magnitude, row) => {
     if (maximumTriangles < triangleCount || !Number.isFinite(magnitude)) return NaN;
     if (magnitude === 0) return 0;
-    if (!Number.isFinite(winding[row]) || Math.abs(winding[row] - 0.5) <= parameters[6]) return NaN;
-    return winding[row] > 0.5 ? -magnitude : magnitude;
+    if (!Number.isFinite(winding[row])) return NaN;
+    if (winding[row] < 0.5 - parameters[6]) return magnitude;
+    if (winding[row] > 0.5 + parameters[6]) return -magnitude;
+    return NaN;
   });
   const validity = distances.map(value => Number(Number.isFinite(value)));
   const unresolvedCount =
@@ -179,7 +191,9 @@ export function getMeshFieldReference(
 /** Analytic signed distance to a centered box. */
 export function getBoxDistance(point: Point, halfExtent = 1): number {
   const offsets = point.map(value => Math.abs(value) - halfExtent);
-  return Math.hypot(...offsets.map(value => Math.max(0, value))) + Math.min(0, Math.max(...offsets));
+  return (
+    Math.hypot(...offsets.map(value => Math.max(0, value))) + Math.min(0, Math.max(...offsets))
+  );
 }
 
 export const BOX_GRID: GPURepresentationVolumeGrid = {
@@ -209,6 +223,88 @@ export const FLIPPED_BOX_GRID: GPURepresentationVolumeGrid = {
   origin: [0, 0, 0],
   spacing: [1, 1, 0.25]
 };
+
+export const DISTANCE_SEARCH_POINT_GRID: GPURepresentationVolumeGrid = {
+  dimensions: [2, 1, 1],
+  sampleLocation: 'lattice-point',
+  origin: [0, 0, 0],
+  spacing: [16, 1, 1]
+};
+
+/** Each half of the four-leaf tree contains two copies of one point triangle. */
+export function makeDistanceSearchPointMesh(otherPoint: number): ReferenceMesh {
+  return {
+    kind: 'triangle-mesh',
+    positions: Float32Array.of(otherPoint, 0, 0, 0, 0, 0),
+    triangles: Uint32Array.of(0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1)
+  };
+}
+
+/** Analytic unsigned distances from the two query coordinates to the two point locations. */
+export function getDistanceSearchPointMagnitudes(otherPoint: number): number[] {
+  return [0, Math.min(16, Math.abs(16 - otherPoint))];
+}
+
+/** At the origin the first box has gap zero, its triangle is sqrt(2) away, and the point is one away. */
+export const DISTANCE_SEARCH_LOOSE_BOX: ReferenceMesh = {
+  kind: 'triangle-mesh',
+  positions: Float32Array.of(2, 0, 0, 0, 2, 0, 2, 2, 0, 1, 0, 0),
+  triangles: Uint32Array.of(0, 1, 2, 3, 3, 3)
+};
+
+export const FACE_PROJECTION_MESH: ReferenceMesh = {
+  kind: 'triangle-mesh',
+  positions: Float32Array.of(
+    -(2 ** 20),
+    -(2 ** 20),
+    0,
+    0,
+    0,
+    0,
+    -(2 ** 20),
+    0,
+    0,
+    3 / 128,
+    -1 / 64,
+    1 / 256
+  ),
+  triangles: Uint32Array.of(0, 1, 2, 3, 3, 3)
+};
+
+export const FACE_PROJECTION_GRID: GPURepresentationVolumeGrid = {
+  dimensions: [1, 1, 1],
+  sampleLocation: 'lattice-point',
+  origin: [1 / 64, -1 / 64, 1 / 256],
+  spacing: [1, 1, 1]
+};
+
+export const SEGMENT_RESIDUAL_MESH: ReferenceMesh = {
+  kind: 'triangle-mesh',
+  positions: Float32Array.of(0, 0, 0, 3, 1, 0),
+  triangles: Uint32Array.of(0, 1, 0)
+};
+
+export const SEGMENT_RESIDUAL_GRID: GPURepresentationVolumeGrid = {
+  dimensions: [1, 1, 1],
+  sampleLocation: 'lattice-point',
+  origin: [1, Math.fround(1 / 3), 0],
+  spacing: [1, 1, 1]
+};
+
+export const LOWER_WINDING_BAND_MESH: ReferenceMesh = {
+  kind: 'triangle-mesh',
+  positions: Float32Array.of(0, 0, 4096, 3, 0, 4096, 0, 3, 4096),
+  triangles: Uint32Array.of(0, 1, 2)
+};
+
+export const LOWER_WINDING_BAND_GRID: GPURepresentationVolumeGrid = {
+  dimensions: [1, 1, 1],
+  sampleLocation: 'lattice-point',
+  origin: [0, 0, 0],
+  spacing: [1, 1, 1]
+};
+
+export const LOWER_WINDING_BAND_TOLERANCE = 0.5 - 2 ** -25;
 
 export const CAVITY_GRID: GPURepresentationVolumeGrid = {
   dimensions: [8, 1, 1],
@@ -264,7 +360,7 @@ export function makeLateNearestMesh(): ReferenceMesh {
     positions[row + 9] = row % 3 === 0 ? 1 : coordinate;
   }
   const triangles = Uint32Array.from({length: 65 * 3}, (_, index) =>
-    index < 64 * 3 ? index % 3 : index % 3 + 3
+    index < 64 * 3 ? index % 3 : (index % 3) + 3
   );
   return {kind: 'triangle-mesh', positions, triangles};
 }

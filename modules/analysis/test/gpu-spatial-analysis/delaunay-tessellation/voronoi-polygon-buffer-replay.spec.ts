@@ -48,7 +48,10 @@ it('buffers the live Voronoi cells when the clip window shrinks on replay', asyn
         clipBounds: clipBounds.view,
         output: {
           segments: buffers.output('edge-positions', 'float32x4', 1).view,
-          siteIds: buffers.output('edge-sites', 'uint32x2', 1).view,
+          siteIds: graph.createDataView(buffers.output('edge-sites', 'uint32', 2).view.buffer, {
+            format: 'uint32x2',
+            length: 1
+          }),
           status: {
             count: scalar('edge-count').view,
             requiredCount: scalar('edge-required').view,
@@ -73,7 +76,12 @@ it('buffers the live Voronoi cells when the clip window shrinks on replay', asyn
     graph.add(
       new GPUBufferSurface({
         geometry,
-        parameters: buffers.input('buffer-parameters', Float32Array.of(0.25, 5, 0, 0), 'float32', 4),
+        parameters: buffers.input(
+          'buffer-parameters',
+          Float32Array.of(0.25, 5, 0, 0),
+          'float32',
+          4
+        ),
         joinStyle: 'mitre',
         quadSegments: 2,
         vertexTolerance: 1 / 1024,

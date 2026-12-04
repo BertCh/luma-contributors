@@ -228,16 +228,8 @@ export function CompactionDiagram({active = ALL_STAGES}: {active?: string}) {
             >
               {row.row}
             </text>
-            <g
-              data-dim={!lit.classify ? 'true' : undefined}
-              className="building-blocks-node-group"
-            >
-              <text
-                x={columns.day}
-                y={y + 4}
-                textAnchor="end"
-                className="building-blocks-text"
-              >
+            <g data-dim={!lit.classify ? 'true' : undefined} className="building-blocks-node-group">
+              <text x={columns.day} y={y + 4} textAnchor="end" className="building-blocks-text">
                 {formatDay(row.timestamp)}
               </text>
               <rect
@@ -260,10 +252,7 @@ export function CompactionDiagram({active = ALL_STAGES}: {active?: string}) {
                 {row.flag}
               </text>
             </g>
-            <g
-              data-dim={!lit.scan ? 'true' : undefined}
-              className="building-blocks-node-group"
-            >
+            <g data-dim={!lit.scan ? 'true' : undefined} className="building-blocks-node-group">
               <rect
                 x={columns.scan}
                 y={y - 9}

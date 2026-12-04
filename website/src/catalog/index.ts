@@ -7,6 +7,7 @@
 
 import catalogSummaries from 'virtual:catalog-summaries';
 import type {CatalogEntry} from './schema';
+import type {CatalogMatrixEntry} from './conversion-matrix/index';
 import {
   attachCatalogAnalysisMetadata,
   getCatalogDataTypes,
@@ -25,6 +26,15 @@ import {
 } from './taxonomy';
 
 export type {CatalogEntry} from './schema';
+export {buildCatalogConversionMatrix, getCatalogConversions} from './conversion-matrix/index';
+export type {
+  CatalogConversionCell,
+  CatalogConversionIssue,
+  CatalogConversionMatrix,
+  CatalogConversionWitness,
+  CatalogMatrixEntry,
+  CatalogMatrixOperator
+} from './conversion-matrix/index';
 
 /** Everything about an entry except the detail fields shown only on its function page. */
 export type CatalogEntryReference = Omit<
@@ -33,6 +43,8 @@ export type CatalogEntryReference = Omit<
 >;
 
 export type CatalogSummary = CatalogEntryReference & {
+  /** The directional data types from the authored entry. */
+  readonly authoredDataTypes: CatalogMatrixEntry['authoredDataTypes'];
   /** Entry file (src/catalog/entries/<group>.ts) that holds the full entry. */
   group: string;
 };

@@ -1,0 +1,189 @@
+{
+  "cases": {
+    "interior": {
+      "edges": [
+        {
+          "from": "J",
+          "heading": "backward",
+          "id": "[\"branch\",\"K\",\"J\",\"backward\"]",
+          "seconds": 21.742088046,
+          "to": "K"
+        },
+        {
+          "from": "B",
+          "heading": "forward",
+          "id": "[\"bypass\",\"B\",\"K\",\"forward\"]",
+          "seconds": 43.484176091,
+          "to": "K"
+        },
+        {
+          "from": "J",
+          "heading": "backward",
+          "id": "[\"trunk\",\"A\",\"J\",\"backward\"]",
+          "seconds": 10.871044023,
+          "to": "A"
+        },
+        {
+          "from": "A",
+          "heading": "forward",
+          "id": "[\"trunk\",\"A\",\"J\",\"forward\"]",
+          "seconds": 10.871044023,
+          "to": "J"
+        },
+        {
+          "from": "B",
+          "heading": "backward",
+          "id": "[\"trunk\",\"J\",\"B\",\"backward\"]",
+          "seconds": 10.871044023,
+          "to": "J"
+        },
+        {
+          "from": "J",
+          "heading": "forward",
+          "id": "[\"trunk\",\"J\",\"B\",\"forward\"]",
+          "seconds": 10.871044023,
+          "to": "B"
+        }
+      ],
+      "nodes": [
+        "A",
+        "B",
+        "J",
+        "K"
+      ],
+      "routes": [
+        {
+          "from": "A",
+          "restricted": 32.613132068,
+          "to": "K",
+          "unrestricted": 32.613132068
+        },
+        {
+          "from": "B",
+          "restricted": 43.484176091,
+          "to": "K",
+          "unrestricted": 32.613132068
+        }
+      ]
+    },
+    "via": {
+      "edges": [
+        {
+          "from": "A",
+          "heading": "forward",
+          "id": "[\"approach\",\"A\",\"B\",\"forward\"]",
+          "seconds": 32.613132068,
+          "to": "B"
+        },
+        {
+          "from": "Y",
+          "heading": "backward",
+          "id": "[\"crossing\",\"X\",\"Y\",\"backward\"]",
+          "seconds": 54.209670315,
+          "to": "X"
+        },
+        {
+          "from": "X",
+          "heading": "forward",
+          "id": "[\"crossing\",\"X\",\"Y\",\"forward\"]",
+          "seconds": 54.209670315,
+          "to": "Y"
+        },
+        {
+          "from": "B",
+          "heading": "forward",
+          "id": "[\"detour\",\"B\",\"E\",\"forward\"]",
+          "seconds": 65.226264137,
+          "to": "E"
+        },
+        {
+          "from": "J",
+          "heading": "forward",
+          "id": "[\"exit\",\"J\",\"D\",\"forward\"]",
+          "seconds": 48.635665814,
+          "to": "D"
+        },
+        {
+          "from": "A",
+          "heading": "forward",
+          "id": "[\"parallel\",\"A\",\"B\",\"forward\"]",
+          "seconds": 43.484176091,
+          "to": "B"
+        },
+        {
+          "from": "E",
+          "heading": "backward",
+          "id": "[\"reverse\",\"D\",\"E\",\"backward\"]",
+          "seconds": 21.742088046,
+          "to": "D"
+        },
+        {
+          "from": "B",
+          "heading": "forward",
+          "id": "[\"via\",\"B\",\"C\",\"forward\"]",
+          "seconds": 10.871044023,
+          "to": "C"
+        },
+        {
+          "from": "C",
+          "heading": "forward",
+          "id": "[\"via\",\"C\",\"J\",\"forward\"]",
+          "seconds": 10.871044023,
+          "to": "J"
+        }
+      ],
+      "nodes": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "J",
+        "X",
+        "Y",
+        "Z"
+      ],
+      "routes": [
+        {
+          "from": "A",
+          "restricted": 113.861929951,
+          "to": "D",
+          "unrestricted": 102.990885928
+        },
+        {
+          "from": "B",
+          "restricted": 70.37775386,
+          "to": "D",
+          "unrestricted": 70.37775386
+        },
+        {
+          "from": "A",
+          "restricted": 108.710440228,
+          "to": "E",
+          "unrestricted": 97.839396205
+        },
+        {
+          "from": "D",
+          "restricted": null,
+          "to": "A",
+          "unrestricted": null
+        },
+        {
+          "from": "A",
+          "restricted": null,
+          "to": "X",
+          "unrestricted": null
+        },
+        {
+          "from": "X",
+          "restricted": 54.209670315,
+          "to": "Y",
+          "unrestricted": 54.209670315
+        }
+      ]
+    }
+  },
+  "versions": {
+    "networkx": "3.7"
+  }
+}

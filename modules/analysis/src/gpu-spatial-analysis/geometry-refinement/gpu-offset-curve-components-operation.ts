@@ -106,7 +106,13 @@ export class GPUOffsetCurveComponentsOperation extends GPUContributorOperation {
         const originalOffsets = getView('originalOffsets', 'uint32');
         const rawOffsets = getView('rawOffsets', 'uint32');
         const offsetCount = props.lineCount + 1;
-        validateViewLength(id, 'original.lineOffsets', originalOffsets, offsetCount, 'lineCount + 1');
+        validateViewLength(
+          id,
+          'original.lineOffsets',
+          originalOffsets,
+          offsetCount,
+          'lineCount + 1'
+        );
         validateViewLength(id, 'raw.lineOffsets', rawOffsets, offsetCount, 'lineCount + 1');
         return new GPUOffsetCurveComponents({
           ...props,

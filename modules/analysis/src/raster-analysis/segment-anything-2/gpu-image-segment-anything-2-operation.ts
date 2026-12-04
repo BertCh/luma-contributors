@@ -148,11 +148,11 @@ function resolveSAM2Operation(
   });
 
   if (stage === 'encode') {
-    const {image, output, embeddingMode = 'image'} = captureConstructionFields(props as EncodeProps, [
-      'image',
-      'output',
-      'embeddingMode'
-    ]);
+    const {
+      image,
+      output,
+      embeddingMode = 'image'
+    } = captureConstructionFields(props as EncodeProps, ['image', 'output', 'embeddingMode']);
     validateRequirement(
       id,
       embeddingMode === 'image' || embeddingMode === 'video',

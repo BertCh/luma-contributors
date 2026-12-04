@@ -36,6 +36,10 @@
 export const PHILOX_PURPOSES = {
   /** Counter-addressed simulation draws with key `(seed, scenario)`. */
   counterRandomStream: {id: 0x43525331, word: 'counter'},
+  /** Point-cloud plane proposals, key `(seed, pointCount)`, counter `(proposal, 1, 0, purpose)`. */
+  pointCloudPlaneProposal: {id: 0x504c4e45, word: 'counter'},
+  /** Forest bootstrap rows, counter `(drawIndex, treeIndex, retryBlock, 'FBST')`. */
+  forestBootstrap: {id: 0x46425354, word: 'counter'},
   /** Ensemble reliability rank ties, counter `(cell, 0, 0, 0)`, key `(seed, purpose)`. */
   ensembleReliabilityRankTie: {id: 0x45524c54, word: 'key'},
   /**
@@ -148,6 +152,7 @@ const PHILOX_W1 = 0xbb67ae85;
 /**
  * WGSL source defining:
  * - `philox4x32(counter: vec4<u32>, key: vec2<u32>) -> vec4<u32>`: ten-round Philox block.
+ * - `philoxBelow(word, bound)`: unbiased candidate index or `bound` when the word is rejected.
  * - `philoxUnitFloat(word: u32) -> f32`: top 24 bits mapped exactly to `[0, 1)`.
  * - `philoxOpenUnitFloat(word: u32) -> f32`: top 23 bits plus one half, mapped exactly to
  *   `[2^-24, 1 - 2^-24]`. Use it for a uniform that feeds `log()` or an inverse CDF: it cannot
@@ -166,6 +171,14 @@ fn philoxMulHiLo(a: u32, b: u32) -> vec2<u32> {
   let middle = (lowLow >> 16u) + (highLow & 0xffffu) + (lowHigh & 0xffffu);
   let high = highHigh + (highLow >> 16u) + (lowHigh >> 16u) + (middle >> 16u);
   return vec2<u32>(high, a * b);
+}
+
+// The low word below (2^32 mod bound) belongs to a short residue interval. The caller
+// retries with a fresh address when the result is bound. Requires a positive bound.
+fn philoxBelow(word: u32, bound: u32) -> u32 {
+  let product = philoxMulHiLo(word, bound);
+  let threshold = (0u - bound) % bound;
+  return select(product.x, bound, product.y < threshold);
 }
 
 fn philoxRound(counter: vec4<u32>, key: vec2<u32>) -> vec4<u32> {

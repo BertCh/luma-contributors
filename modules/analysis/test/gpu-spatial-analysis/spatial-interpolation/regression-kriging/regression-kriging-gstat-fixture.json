@@ -1,0 +1,39 @@
+{
+  "SPDX-License-Identifier": "MIT",
+  "SPDX-FileCopyrightText": "Copyright (c) vis.gl contributors",
+  "ramp": {
+    "sampleEast": [0, 1, 2, 3],
+    "samplePredictors": [-1, 1, 1, -1],
+    "sampleResponse": [5, 11, 13, 11],
+    "queryEast": [0, 0.5, 4],
+    "queryNorth": [0, 0, 0],
+    "queryPredictors": [-1, -2, 3],
+    "neighbors": [[1, 2], [1, 2], [4, 3]],
+    "model": {"nugget": 0, "sill": 31.678256900027186, "range": 9},
+    "expected": [
+      {"prediction": 5, "variance": 0},
+      {"prediction": 4.00056095736724, "variance": 2.64528425629279},
+      {"prediction": 18.61768978284923, "variance": 9.586091678357423}
+    ],
+    "pureTrend": {
+      "sill": 1e-12,
+      "sampleResponse": [8, 12, 12, 8],
+      "predictions": [8, 6, 16],
+      "varianceOverSill": [0, 0.08350472895781458, 0.3026079278481133]
+    }
+  },
+  "meuse": {
+    "sampleCount": 12,
+    "origin": [181000, 333000],
+    "queryEast": [72, 140, 250],
+    "queryNorth": [611, 550, 365],
+    "queryPredictors": [0.00139999995008111, 0.10000000149011612, 0.20000000298023224],
+    "neighbors": [[1, 2], [3, 1], [5, 7]],
+    "model": {"nugget": 0.0054253552771902375, "sill": 0.07088687303179812, "range": 296.2035580912402},
+    "expected": [
+      {"prediction": 6.929516792297363, "variance": 0},
+      {"prediction": 6.465186597129585, "variance": 0.024440847694331642},
+      {"prediction": 5.881735676225089, "variance": 0.0363037115052493}
+    ]
+  }
+}

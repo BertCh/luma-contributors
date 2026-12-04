@@ -68,7 +68,11 @@ test('CPU calculation gives infinite PSNR for exact pairs and weights the global
 
 test('the single-step fit uses the valid sample count and the signs of Fourier features', () => {
   const [[cosine, sine, bias]] = fitSingleFourierAdamStep(
-    {width: 2, height: 1}, 2, 1, {values: [3, 99], validity: [1, 0]}, [0.5, 0]
+    {width: 2, height: 1},
+    2,
+    1,
+    {values: [3, 99], validity: [1, 0]},
+    [0.5, 0]
   );
   // The one usable center has phase -π/2 and contributes features [0, -1, 1].
   expect(cosine).toBeCloseTo(0, 12);
@@ -111,8 +115,9 @@ test.each([
   const device = createNullWebGPUDevice();
   const graph = new LensCommandGraph(device);
   try {
-    await expect(buildReconstructionErrorScenario(createConstructionSession(graph, {shortView})))
-      .rejects.toThrow(limit);
+    await expect(
+      buildReconstructionErrorScenario(createConstructionSession(graph, {shortView}))
+    ).rejects.toThrow(limit);
   } finally {
     device.destroy();
   }
@@ -132,8 +137,9 @@ test.each([
   const graph = new LensCommandGraph(device);
   const add = vi.spyOn(graph, 'add');
   try {
-    await expect(buildReconstructionErrorScenario(createConstructionSession(graph, {aliases})))
-      .rejects.toThrow(message);
+    await expect(
+      buildReconstructionErrorScenario(createConstructionSession(graph, {aliases}))
+    ).rejects.toThrow(message);
     expect(add).not.toHaveBeenCalled();
   } finally {
     add.mockRestore();
@@ -165,10 +171,20 @@ test('declares the two report paths and lossless snapshot views without submitti
     node => node.id === 'raster-neural-tile-codec error report-tile-partials'
   );
   expect(blockReport?.reads).toEqual(
-    expect.arrayContaining(['sourceValues', 'sourceValidity', 'blockReconstruction', 'errorParameters'])
+    expect.arrayContaining([
+      'sourceValues',
+      'sourceValidity',
+      'blockReconstruction',
+      'errorParameters'
+    ])
   );
   expect(neuralReport?.reads).toEqual(
-    expect.arrayContaining(['sourceValues', 'sourceValidity', 'neuralReconstruction', 'errorParameters'])
+    expect.arrayContaining([
+      'sourceValues',
+      'sourceValidity',
+      'neuralReconstruction',
+      'errorParameters'
+    ])
   );
   expect(captureNames).toEqual(
     expect.arrayContaining([

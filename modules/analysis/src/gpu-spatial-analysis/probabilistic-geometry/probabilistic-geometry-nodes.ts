@@ -27,6 +27,10 @@ import type {
   GPUProbabilisticGeometryProps
 } from './gpu-probabilistic-geometry';
 import {
+  addPolygonAreaVarianceNodes,
+  getAreaVarianceStatusBindings
+} from './probabilistic-geometry-area-variance-nodes';
+import {
   DISTANCE_METRICS_WGSL,
   DISTANCE_PROBABILITY_WGSL,
   HALF_PLANE_PROBABILITY_WGSL,
@@ -82,9 +86,15 @@ export function createProbabilisticGeometryNodes<Parameters>(
         variant: 'empty',
         invocationCount: 1,
         workgroupSize: WORKGROUP_SIZE,
-        bindings: statusBindings,
+        bindings: output.areaVariance
+          ? [...statusBindings, ...getAreaVarianceStatusBindings(output.areaVariance)]
+          : statusBindings,
         body: `approximation[approximationOffset] = 0u;
-  unresolvedCount[unresolvedCountOffset] = 0u;`
+  unresolvedCount[unresolvedCountOffset] = 0u;${
+    output.areaVariance
+      ? `\n  areaApproximation[areaApproximationOffset] = 0u;\n  areaUnresolvedCount[areaUnresolvedCountOffset] = 0u;`
+      : ''
+  }`
       })
     ];
   }
@@ -403,6 +413,18 @@ function createPolygonNodes<Parameters>(
       hierarchyValid,
       output: {...output, drawCounts: output.drawCounts}
     });
+    if (output.areaVariance) {
+      addPolygonAreaVarianceNodes(
+        graph,
+        nodes,
+        id,
+        pairCount,
+        polygon,
+        vertexUncertainty,
+        hierarchyValid,
+        output.areaVariance
+      );
+    }
     return nodes;
   }
   const classify = (name: string, geometry: GPUProbabilisticGeometryPolygon) =>
@@ -516,21 +538,64 @@ function addPolygonClassification<Parameters>(
   const polygonCount = geometry.polygonOffsets.length - 1;
   const ringCount = geometry.ringOffsets.length - 1;
   const vertexCount = geometry.positions.length;
+  const resident = geometry.storage === 'resident-capacity';
+  const paddingRows = Number(resident);
+  const pointStride = pairCount + paddingRows;
+  const classificationCount = pointStride * sampleCount;
+  const inputComplete = geometry.status?.complete;
   const hierarchy = [
     {
       name: 'geometryOffsets',
       view: geometry.geometryOffsets,
       count: pairCount,
-      childCount: polygonCount
+      childCount: polygonCount,
+      liveCount: `${pairCount}u`,
+      liveChildCount: 'liveCounts.x',
+      copyName: 'geometryCopy'
     },
     {
       name: 'polygonOffsets',
       view: geometry.polygonOffsets,
       count: polygonCount,
-      childCount: ringCount
+      childCount: ringCount,
+      liveCount: 'liveCounts.x',
+      liveChildCount: 'liveCounts.y',
+      copyName: 'polygonCopy'
     },
-    {name: 'ringOffsets', view: geometry.ringOffsets, count: ringCount, childCount: vertexCount}
+    {
+      name: 'ringOffsets',
+      view: geometry.ringOffsets,
+      count: ringCount,
+      childCount: vertexCount,
+      liveCount: 'liveCounts.y',
+      liveChildCount: 'liveCounts.z',
+      copyName: 'ringCopy'
+    }
   ] as const;
+  const residentCountsWGSL = /* wgsl */ `
+fn getResidentCounts() -> vec4u {
+  let polygonCount = geometryOffsets[geometryOffsetsOffset + ${pairCount}u];
+  if (polygonCount > ${polygonCount}u) { return vec4u(0u); }
+  let ringCount = polygonOffsets[polygonOffsetsOffset + polygonCount];
+  if (ringCount > ${ringCount}u) { return vec4u(0u); }
+  let vertexCount = ringOffsets[ringOffsetsOffset + ringCount];
+  if (vertexCount > ${vertexCount}u) { return vec4u(0u); }
+  return vec4u(polygonCount, ringCount, vertexCount, 1u);
+}`;
+  const checks = hierarchy.map(({name, count, childCount, liveCount, liveChildCount}) => {
+    const parentEnd = resident ? liveCount : `${count}u`;
+    const childEnd = resident ? liveChildCount : `${childCount}u`;
+    return /* wgsl */ `if (index <= ${parentEnd}) {
+    let offset = ${name}[${name}Offset + index];
+    if (index == 0u && offset != 0u) { valid = false; }
+    ${
+      resident
+        ? `if (offset > ${childEnd}) { valid = false; }`
+        : `if (index == ${parentEnd} && offset != ${childEnd}) { valid = false; }`
+    }
+    if (index < ${parentEnd} && offset > ${name}[${name}Offset + index + 1u]) { valid = false; }
+  }`;
+  });
   const offsetBindings = hierarchy.map(
     ({name, view}) => ({name, view, type: 'u32', access: 'read'}) as const
   );
@@ -541,24 +606,21 @@ function addPolygonClassification<Parameters>(
     createWGSLKernelNode(graph, {
       id: `${id}-check-offsets`,
       operation: OPERATION,
-      variant: 'polygon-hierarchy-check',
+      variant: resident ? 'resident-polygon-hierarchy-check' : 'polygon-hierarchy-check',
       invocationCount: checkCount,
       workgroupSize: WORKGROUP_SIZE,
       bindings: [
         ...offsetBindings,
+        ...(inputComplete
+          ? [{name: 'inputComplete', view: inputComplete, type: 'u32', access: 'read'} as const]
+          : []),
         {name: 'offsetChecks', view: offsetChecks, type: 'u32', access: 'read_write'}
       ],
-      body: /* wgsl */ `var valid = true;
-  ${hierarchy
-    .map(
-      ({name, count, childCount}) => `if (index <= ${count}u) {
-    let offset = ${name}[${name}Offset + index];
-    if (index == 0u && offset != 0u) { valid = false; }
-    if (index == ${count}u && offset != ${childCount}u) { valid = false; }
-    if (index < ${count}u && offset > ${name}[${name}Offset + index + 1u]) { valid = false; }
-  }`
-    )
-    .join('\n  ')}
+      declarations: resident ? residentCountsWGSL : undefined,
+      body: /* wgsl */ `${resident ? 'let liveCounts = getResidentCounts();' : ''}
+  var valid = ${resident ? 'liveCounts.w != 0u' : 'true'};
+  ${inputComplete ? 'valid = valid && inputComplete[inputCompleteOffset] == 1u;' : ''}
+  ${checks.join('\n  ')}
   offsetChecks[offsetChecksOffset + index] = select(0u, 1u, valid);`
     })
   );
@@ -581,14 +643,14 @@ function addPolygonClassification<Parameters>(
     graph,
     `${id}-masked-points`,
     'float32x2',
-    points.length
+    classificationCount
   );
   nodes.push(
     createWGSLKernelNode(graph, {
       id: `${id}-bounded-ranges`,
       operation: OPERATION,
       variant: 'bounded-polygon-ranges',
-      invocationCount: points.length,
+      invocationCount: classificationCount,
       workgroupSize: WORKGROUP_SIZE,
       bindings: [
         ...offsetBindings,
@@ -598,8 +660,8 @@ function addPolygonClassification<Parameters>(
       ],
       declarations: PROBABILISTIC_GEOMETRY_ROW_WGSL,
       body: /* wgsl */ `var point = vec2f(getNaN());
-  let pair = index % ${pairCount}u;
-  if (hierarchyValid[hierarchyValidOffset] != 0u) {
+  let pair = index % ${pointStride}u;
+  if (hierarchyValid[hierarchyValidOffset] != 0u${resident ? ` && pair < ${pairCount}u` : ''}) {
     let polygonStart = geometryOffsets[geometryOffsetsOffset + pair];
     let polygonEnd = geometryOffsets[geometryOffsetsOffset + pair + 1u];
     let ringStart = polygonOffsets[polygonOffsetsOffset + polygonStart];
@@ -609,8 +671,9 @@ function addPolygonClassification<Parameters>(
     if (polygonEnd - polygonStart <= ${MAXIMUM_PROBABILISTIC_GEOMETRY_POLYGONS_PER_PAIR}u &&
         ringEnd - ringStart <= ${MAXIMUM_PROBABILISTIC_GEOMETRY_RINGS_PER_PAIR}u &&
         vertexEnd - vertexStart <= ${MAXIMUM_PROBABILISTIC_GEOMETRY_VERTICES_PER_PAIR}u) {
-      point = vec2f(drawPoints[drawPointsOffset + 2u * index],
-        drawPoints[drawPointsOffset + 2u * index + 1u]);
+      ${resident ? `let drawRow = (index / ${pointStride}u) * ${pairCount}u + pair;` : ''}
+      point = vec2f(drawPoints[drawPointsOffset + 2u * ${resident ? 'drawRow' : 'index'}],
+        drawPoints[drawPointsOffset + 2u * ${resident ? 'drawRow' : 'index'} + 1u]);
     }
   }
   maskedPoints[maskedPointsOffset + 2u * index] = point.x;
@@ -618,15 +681,23 @@ function addPolygonClassification<Parameters>(
     })
   );
 
-  const [geometryCopy, polygonCopy, ringCopy] = hierarchy.map(({name, count}) =>
-    createTransientView(graph, `${id}-draw-${name}`, 'uint32', count * sampleCount + 1)
+  // The upstream classifier requires exact allocation terminals. Each resident draw
+  // reserves one skipped point, polygon and ring to absorb padding without extending
+  // a live geometry, polygon or ring into the next draw. Vertex strides stay fixed.
+  const copiedHierarchy = hierarchy.map((level, index) => ({
+    ...level,
+    parentStride: level.count + paddingRows,
+    childStride: level.childCount + (index < hierarchy.length - 1 ? paddingRows : 0)
+  }));
+  const [geometryCopy, polygonCopy, ringCopy] = copiedHierarchy.map(({name, parentStride}) =>
+    createTransientView(graph, `${id}-draw-${name}`, 'uint32', parentStride * sampleCount + 1)
   );
   nodes.push(
     createWGSLKernelNode(graph, {
       id: `${id}-replicate-offsets`,
       operation: OPERATION,
       variant: 'monotone-sample-hierarchy',
-      invocationCount: (checkCount - 1) * sampleCount + 1,
+      invocationCount: (checkCount - 1 + paddingRows) * sampleCount + 1,
       workgroupSize: WORKGROUP_SIZE,
       bindings: [
         ...offsetBindings,
@@ -635,20 +706,29 @@ function addPolygonClassification<Parameters>(
         {name: 'polygonCopy', view: polygonCopy, type: 'u32', access: 'read_write'},
         {name: 'ringCopy', view: ringCopy, type: 'u32', access: 'read_write'}
       ],
+      declarations: resident ? residentCountsWGSL : undefined,
       body: /* wgsl */ `let valid = hierarchyValid[hierarchyValidOffset] != 0u;
-  ${hierarchy
-    .map(({name, count, childCount}, level) => {
-      const output = ['geometryCopy', 'polygonCopy', 'ringCopy'][level];
-      return `if (index == ${count * sampleCount}u) {
-    ${output}[${output}Offset + index] = ${childCount * sampleCount}u;
-  } else if (index < ${count * sampleCount}u) {
+  ${resident ? 'let liveCounts = getResidentCounts();' : ''}
+  ${copiedHierarchy
+    .map(({name, copyName, parentStride, childStride, liveCount}) => {
+      return `if (index == ${parentStride * sampleCount}u) {
+    ${copyName}[${copyName}Offset + index] = ${childStride * sampleCount}u;
+  } else if (index < ${parentStride * sampleCount}u) {
     var offset = 0u;
     if (valid) {
-      let copy = index / ${Math.max(1, count)}u;
-      let sourceRow = index % ${Math.max(1, count)}u;
-      offset = copy * ${childCount}u + ${name}[${name}Offset + sourceRow];
+      let copy = index / ${Math.max(1, parentStride)}u;
+      let sourceRow = index % ${Math.max(1, parentStride)}u;
+      ${
+        resident
+          ? `var localOffset = ${childStride}u;
+      if (sourceRow <= ${liveCount}) {
+        localOffset = ${name}[${name}Offset + sourceRow];
+      }
+      offset = copy * ${childStride}u + localOffset;`
+          : `offset = copy * ${childStride}u + ${name}[${name}Offset + sourceRow];`
+      }
     }
-    ${output}[${output}Offset + index] = offset;
+    ${copyName}[${copyName}Offset + index] = offset;
   }`;
     })
     .join('\n  ')}`
@@ -681,11 +761,11 @@ function addPolygonClassification<Parameters>(
       })
     );
   }
-  const classification = createTransientView(
+  const classifierOutput = createTransientView(
     graph,
     `${id}-classifications`,
     'uint32',
-    points.length
+    classificationCount
   );
   nodes.push(
     ...captureGraphCommandNodes(graph, () =>
@@ -696,9 +776,34 @@ function addPolygonClassification<Parameters>(
         geometryOffsets: geometryCopy,
         polygonOffsets: polygonCopy,
         ringOffsets: ringCopy,
-        output: classification
+        output: classifierOutput
       }).addToGraph(graph)
     )
+  );
+  if (!resident) {
+    return {classification: classifierOutput, hierarchyValid, sampledPositions: vertices};
+  }
+
+  const classification = createTransientView(
+    graph,
+    `${id}-internal-live-classifications`,
+    'uint32',
+    points.length
+  );
+  nodes.push(
+    createWGSLKernelNode(graph, {
+      id: `${id}-restore-classification-order`,
+      operation: OPERATION,
+      variant: 'resident-polygon-classification-order',
+      invocationCount: points.length,
+      workgroupSize: WORKGROUP_SIZE,
+      bindings: [
+        {name: 'classifierOutput', view: classifierOutput, type: 'u32', access: 'read'},
+        {name: 'classification', view: classification, type: 'u32', access: 'read_write'}
+      ],
+      body: /* wgsl */ `let sourceRow = (index / ${pairCount}u) * ${pointStride}u + index % ${pairCount}u;
+  classification[classificationOffset + index] = classifierOutput[classifierOutputOffset + sourceRow];`
+    })
   );
   return {classification, hierarchyValid, sampledPositions: vertices};
 }

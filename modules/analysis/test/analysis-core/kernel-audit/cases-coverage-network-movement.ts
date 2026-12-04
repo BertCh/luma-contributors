@@ -14,10 +14,54 @@ import {
   GPUNetworkFacilityOptimization,
   GPUNetworkRationalAccess
 } from '../../../src/gpu-network/network-optimization/index';
+import {
+  GPUTrafficAssignment,
+  type GPUTrafficAssignmentProps
+} from '../../../src/gpu-network/traffic-assignment/index';
+import {
+  GPUVehicleRelocation,
+  GPU_VEHICLE_RELOCATION_MAXIMUM_STOP_COUNT,
+  GPU_VEHICLE_RELOCATION_MAXIMUM_VEHICLE_COUNT
+} from '../../../src/gpu-network/index';
 import {GPUTrajectoryKalman} from '../../../src/gpu-spatial-analysis/trajectory-estimation/index';
 import {GPUTrajectoryRestriction} from '../../../src/gpu-spatial-analysis/trajectory-restriction/index';
 import {GPUTrackSimilaritySearch} from '../../../src/gpu-spatial-analysis/track-similarity/index';
 import type {KernelAuditCase} from './kernel-audit-context';
+
+function createTrafficAssignmentAuditProps(
+  {view}: import('./kernel-audit-context').KernelAuditContext,
+  {edgeCount = 10, rowCount = 8, originCount = 3} = {}
+): GPUTrafficAssignmentProps {
+  return {
+    topology: {
+      offsets: view('uint32', 6),
+      neighbors: view('uint32', edgeCount),
+      weights: view('float32', edgeCount)
+    },
+    originNodes: view('uint32', originCount),
+    origins: view('uint32', rowCount),
+    destinations: view('uint32', rowCount),
+    flows: view('float32', rowCount),
+    maximumIterations: 8,
+    maximumTieIterations: 4,
+    localIterations: 32,
+    maximumPathLength: 1024,
+    output: {
+      edgeVolumes: view('float32', edgeCount),
+      totalLoadedDemand: view('float32', 1),
+      unreachableDemand: view('float32', 1),
+      unresolvedDemand: view('float32', 1),
+      status: {
+        complete: view('uint32', 1),
+        converged: view('uint32', 1),
+        iterationLimitReached: view('uint32', 1),
+        invalidCount: view('uint32', 1),
+        unresolvedCount: view('uint32', 1),
+        numericalOverflow: view('uint32', 1)
+      }
+    }
+  };
+}
 
 export function createDeltaSteppingRoutingAuditProps(
   {view}: import('./kernel-audit-context').KernelAuditContext,
@@ -180,6 +224,41 @@ export const COVERAGE_NETWORK_MOVEMENT_CASES: readonly KernelAuditCase[] = [
               iterationLimitReached: view('uint32', 1)
             }
           }
+        })
+      )
+  },
+  {
+    exportName: 'GPUTrafficAssignment',
+    name: 'diamond dimensions with three origin searches and all status ports',
+    build: context =>
+      context.graph.add(new GPUTrafficAssignment(createTrafficAssignmentAuditProps(context)))
+  },
+  {
+    exportName: 'GPUTrafficAssignment',
+    name: 'empty demand on a network with edges',
+    build: context =>
+      context.graph.add(
+        new GPUTrafficAssignment(
+          createTrafficAssignmentAuditProps(context, {rowCount: 0, originCount: 0})
+        )
+      )
+  },
+  {
+    exportName: 'GPUTrafficAssignment',
+    name: 'demand on a network with no edges',
+    build: context =>
+      context.graph.add(
+        new GPUTrafficAssignment(createTrafficAssignmentAuditProps(context, {edgeCount: 0}))
+      )
+  },
+  {
+    exportName: 'GPUTrafficAssignment',
+    name: 'path length above the maximum',
+    build: context =>
+      context.graph.add(
+        context.construct(GPUTrafficAssignment, {
+          ...createTrafficAssignmentAuditProps(context),
+          maximumPathLength: 1025
         })
       )
   },
@@ -391,7 +470,10 @@ export const COVERAGE_NETWORK_MOVEMENT_CASES: readonly KernelAuditCase[] = [
     name: 'two independent sources and all aggregate status ports',
     build: context =>
       context.graph.add(
-        context.construct(GPUNetworkDeltaSteppingRouting, createDeltaSteppingRoutingAuditProps(context))
+        context.construct(
+          GPUNetworkDeltaSteppingRouting,
+          createDeltaSteppingRoutingAuditProps(context)
+        )
       )
   },
   {
@@ -427,6 +509,74 @@ export const COVERAGE_NETWORK_MOVEMENT_CASES: readonly KernelAuditCase[] = [
         )
       )
   },
+  ...[
+    {
+      name: 'maximum stops and vehicles with reverse matrix and both certificates',
+      stopCount: GPU_VEHICLE_RELOCATION_MAXIMUM_STOP_COUNT,
+      vehicleCount: GPU_VEHICLE_RELOCATION_MAXIMUM_VEHICLE_COUNT,
+      withCertificates: true
+    },
+    {
+      name: 'minimum stops and one vehicle with forward matrix',
+      stopCount: 2,
+      vehicleCount: 1,
+      withCertificates: false
+    },
+    {
+      name: 'matrix rows above the maximum',
+      stopCount: GPU_VEHICLE_RELOCATION_MAXIMUM_STOP_COUNT + 1,
+      vehicleCount: GPU_VEHICLE_RELOCATION_MAXIMUM_VEHICLE_COUNT,
+      withCertificates: false
+    },
+    {
+      name: 'vehicles above the maximum',
+      stopCount: GPU_VEHICLE_RELOCATION_MAXIMUM_STOP_COUNT,
+      vehicleCount: GPU_VEHICLE_RELOCATION_MAXIMUM_VEHICLE_COUNT + 1,
+      withCertificates: false
+    }
+  ].map(
+    ({name, stopCount, vehicleCount, withCertificates}): KernelAuditCase => ({
+      exportName: 'GPUVehicleRelocation',
+      name,
+      build: ({graph, view, construct}) => {
+        const customerCount = stopCount - 1;
+        const candidateCount = customerCount * (customerCount + vehicleCount);
+        graph.add(
+          construct(GPUVehicleRelocation, {
+            matrix: {
+              values: view('float32', stopCount * stopCount),
+              startNodes: view('uint32', stopCount),
+              targetNodes: view('uint32', stopCount),
+              rowCount: stopCount,
+              columnCount: stopCount,
+              startsPerRow: 1,
+              direction: withCertificates ? 'target-to-start' : 'start-to-target',
+              ...(withCertificates && {
+                converged: view('uint32', 1),
+                sourceComplete: view('uint32', 1),
+                costLimit: view('float32', 1)
+              })
+            },
+            customerRows: view('uint32', customerCount),
+            routeOffsets: view('uint32', vehicleCount + 1),
+            vehicleCapacities: view('uint32', vehicleCount),
+            customerDemands: view('uint32', customerCount),
+            output: {
+              customerRows: view('uint32', customerCount),
+              routeOffsets: view('uint32', vehicleCount + 1),
+              routeLoads: view('uint32', vehicleCount),
+              cost: view('float32', 1),
+              selectedMove: view('uint32', 1),
+              validity: view('uint32', 1),
+              candidateDelta: view('float32', candidateCount),
+              candidateValidity: view('uint32', candidateCount),
+              status: {complete: view('uint32', 1), code: view('uint32', 1)}
+            }
+          })
+        );
+      }
+    })
+  ),
   {
     exportName: 'GPUNetworkTimeRouting',
     name: '256 states,4096 transitions,65536 relaxations',

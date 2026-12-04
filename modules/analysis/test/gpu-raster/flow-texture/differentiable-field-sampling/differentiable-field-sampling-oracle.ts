@@ -69,7 +69,7 @@ function buildField(shape: FieldShape, velocity: (x: number, y: number) => Pair)
   for (let index = 0; index < width * height; index++) {
     velocities.set(
       velocity(
-        originX + (index % width + 0.5) * cellWidth,
+        originX + ((index % width) + 0.5) * cellWidth,
         originY + (Math.floor(index / width) + 0.5) * cellHeight
       ),
       2 * index
@@ -78,20 +78,20 @@ function buildField(shape: FieldShape, velocity: (x: number, y: number) => Pair)
   return {...shape, velocities};
 }
 
-export const SIGNED_FIELD = buildField(
-  {width: 3, height: 2, extent: [10, 20, 2, -4]},
-  (x, y) => [1 + 2 * (x - 11) - 3 * (y - 18), -2 - 1.5 * (x - 11) + 0.5 * (y - 18)]
-);
+export const SIGNED_FIELD = buildField({width: 3, height: 2, extent: [10, 20, 2, -4]}, (x, y) => [
+  1 + 2 * (x - 11) - 3 * (y - 18),
+  -2 - 1.5 * (x - 11) + 0.5 * (y - 18)
+]);
 
-export const AFFINE_FIELD = buildField(
-  {width: 4, height: 4, extent: [0, 4, 1, -1]},
-  (x, y) => [2 * x - 3 * y + 1, x + 4 * y - 2]
-);
+export const AFFINE_FIELD = buildField({width: 4, height: 4, extent: [0, 4, 1, -1]}, (x, y) => [
+  2 * x - 3 * y + 1,
+  x + 4 * y - 2
+]);
 
-export const PRODUCT_FIELD = buildField(
-  {width: 2, height: 2, extent: [0, 0, 1, 1]},
-  (x, y) => [(x - 0.5) * (y - 0.5), 0]
-);
+export const PRODUCT_FIELD = buildField({width: 2, height: 2, extent: [0, 0, 1, 1]}, (x, y) => [
+  (x - 0.5) * (y - 0.5),
+  0
+]);
 
 export const FIT_POSITIONS = Float32Array.of(1.25, 2.5, 1.75, 1.25);
 export const FIT_DIRECTIONS = Float32Array.of(0.5, -0.25, -0.25, 0.5);

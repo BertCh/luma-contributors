@@ -12,6 +12,7 @@ import {
 } from '@luma-contributors/analysis/analysis-core';
 import {Data, DataType, RecordBatch, Table} from 'apache-arrow';
 import type {KeplerArrowDataset} from './compute-session';
+import {destroyResidentTimeSpans, uploadResidentTimeSpans} from './resident-time-spans';
 import type {GPUResidentScalarFormat} from '../exploration/gpu-resident-explorer';
 import type {KeplerDatasetResource} from '../runtime/dataset-registry';
 
@@ -20,7 +21,9 @@ export type ArrowStreamPart = {
   prepared: PreparedArrowAnalyticsTable;
   analytics: KeplerArrowDataset['analytics'];
   timeColumns: KeplerArrowDataset['timeColumns'];
-  retainedArrayBufferBytes: number;
+  timeSpanColumns: KeplerArrowDataset['timeSpanColumns'];
+  /** Backing capacity first retained by this part, including its normalized arrays. */
+  addedRetainedArrayBufferBytes: number;
   uploadedBufferBytes: number;
   resources: readonly KeplerDatasetResource[];
 };
@@ -37,33 +40,38 @@ export function uploadArrowStreamPart(
         columns: []
       });
   const timeColumns: Record<string, KeplerArrowDataset['timeColumns'][string]> = {};
+  let timeSpanColumns: KeplerArrowDataset['timeSpanColumns'] = {};
   try {
     for (const [name, column] of Object.entries(prepared.timeColumns))
       timeColumns[name] = makeGPUTimeVectorFromPreparedArrowColumn(device, column);
+    timeSpanColumns = uploadResidentTimeSpans(device, prepared);
     const buffers = new Set(
       [
         ...Object.values(analytics.table.gpuVectors),
         ...Object.values(analytics.validity),
-        ...Object.values(timeColumns).flatMap(column => [column.timestamps, column.validity])
+        ...Object.values(timeColumns).flatMap(column => [column.timestamps, column.validity]),
+        ...Object.values(timeSpanColumns).flatMap(column => [column.values, column.validity])
       ].flatMap(vector => vector?.data.map(chunk => chunk.buffer) ?? [])
     );
     return {
       analytics,
       timeColumns,
+      timeSpanColumns,
       uploadedBufferBytes: [...buffers].reduce((sum, buffer) => sum + buffer.byteLength, 0)
     };
   } catch (error) {
-    destroyArrowStreamUpload({analytics, timeColumns});
+    destroyArrowStreamUpload({analytics, timeColumns, timeSpanColumns});
     throw error;
   }
 }
 
 export function destroyArrowStreamUpload(
-  part: Pick<ArrowStreamPart, 'analytics' | 'timeColumns'>
+  part: Pick<ArrowStreamPart, 'analytics' | 'timeColumns' | 'timeSpanColumns'>
 ): void {
   part.analytics.table.destroy();
   for (const vector of Object.values(part.analytics.validity)) vector?.destroy();
   for (const column of Object.values(part.timeColumns)) column.destroy();
+  destroyResidentTimeSpans(part.timeSpanColumns);
 }
 
 /** Immutable aggregate metadata/views. Every chunk borrows the batch resource's original buffer. */
@@ -146,11 +154,45 @@ export function makeArrowStreamSnapshot(parts: readonly ArrowStreamPart[]): Kepl
       }
     };
   }
+  const timeSpanColumns: Record<string, KeplerArrowDataset['timeSpanColumns'][string]> =
+    Object.create(null);
+  const preparedSpans: Record<string, KeplerArrowDataset['timeSpanColumns'][string]['metadata']> =
+    Object.create(null);
+  // Stream admission fixes the Arrow schema (including units), so only the batch arrays grow.
+  for (const [name, lastColumn] of Object.entries(last.prepared.timeSpanColumns ?? {})) {
+    const columns = parts.map(part => part.timeSpanColumns[name]);
+    const metadata = Object.freeze({
+      ...lastColumn,
+      chunks: Object.freeze(columns.flatMap(column => column.metadata.chunks)),
+      validity: Object.freeze(columns.flatMap(column => column.metadata.validity))
+    });
+    preparedSpans[name] = metadata;
+    const values = borrowVectors(
+      name,
+      metadata.format,
+      columns.map(column => column.values)
+    );
+    const validity = borrowVectors(
+      `${name}-validity`,
+      'uint32',
+      columns.map(column => column.validity)
+    );
+    timeSpanColumns[name] = Object.freeze({
+      values,
+      validity,
+      metadata,
+      destroy() {
+        values.destroy();
+        validity.destroy();
+      }
+    });
+  }
   const prepared: PreparedArrowAnalyticsTable = {
     table,
     sourceRowCount: sourceRowOffset,
     dictionaries: last.prepared.dictionaries,
     timeColumns: preparedTimes,
+    ...(last.prepared.timeSpanColumns ? {timeSpanColumns: Object.freeze(preparedSpans)} : {}),
     sourceBatches,
     conversions: first.prepared.conversions.map(conversion => {
       let maximumAbsoluteError = 0;
@@ -178,7 +220,7 @@ export function makeArrowStreamSnapshot(parts: readonly ArrowStreamPart[]): Kepl
     });
   });
   const gpuTable = new GPUTable<Record<string, GPUResidentScalarFormat>>({batches});
-  const columns: Record<string, GPUVector<GPUResidentScalarFormat>> = {};
+  const columns: Record<string, GPUVector<GPUResidentScalarFormat>> = Object.create(null);
   for (const [name, vector] of Object.entries(gpuTable.gpuVectors)) {
     if (vector.format !== 'float32' && vector.format !== 'sint32' && vector.format !== 'uint32')
       throw new Error('Streaming analytics requires portable scalar storage');
@@ -200,13 +242,17 @@ export function makeArrowStreamSnapshot(parts: readonly ArrowStreamPart[]): Kepl
     prepared,
     columns,
     timeColumns,
+    timeSpanColumns: Object.freeze(timeSpanColumns),
     analytics: {
       table: gpuTable,
       validity,
       dictionaries: last.prepared.dictionaries,
       nullCounts
     },
-    retainedArrayBufferBytes: parts.reduce((sum, part) => sum + part.retainedArrayBufferBytes, 0),
+    retainedArrayBufferBytes: parts.reduce(
+      (sum, part) => sum + part.addedRetainedArrayBufferBytes,
+      0
+    ),
     uploadedBufferBytes: parts.reduce((sum, part) => sum + part.uploadedBufferBytes, 0)
   };
 }

@@ -103,7 +103,13 @@ function haveCompatibleLayouts(
   );
 }
 
-function chooseReferences(context: ViewContext): References | undefined {
+function getValueUnit(capture: GPUComputationCapture): string | undefined {
+  return capture.geometry?.kind === 'raster' ? capture.geometry.valueUnit : undefined;
+}
+
+function chooseReferences(context: ViewContext, ignoreValueUnits = false): References | undefined {
+  const compatibleUnits = (first: GPUComputationCapture, second: GPUComputationCapture) =>
+    ignoreValueUnits || getValueUnit(first) === getValueUnit(second);
   const requested = context.bindings.buffer ?? context.options?.['capture'];
   const allCaptures = getAllCaptures(context.record);
   const selectedName = allCaptures.find(
@@ -123,6 +129,7 @@ function chooseReferences(context: ViewContext): References | undefined {
       );
       if (
         second &&
+        compatibleUnits(first, second) &&
         haveCompatibleLayouts(first, second, context.record, context.compare.record) &&
         firstSpace &&
         secondSpace &&
@@ -144,6 +151,7 @@ function chooseReferences(context: ViewContext): References | undefined {
       capture =>
         capture.name === first.name &&
         capture.provenance === 'gpu-readback' &&
+        compatibleUnits(first, capture) &&
         haveCompatibleLayouts(first, capture, context.record)
     );
     if (second) return {first, second, labelA: 'GPU replay', labelB: 'run'};
@@ -168,6 +176,7 @@ function chooseReferences(context: ViewContext): References | undefined {
       first &&
       second &&
       first.iteration !== second.iteration &&
+      compatibleUnits(first, second) &&
       haveCompatibleLayouts(first, second, context.record)
     )
       return {
@@ -197,7 +206,7 @@ export function buildCompareViewModel(context: ViewContext): CompareViewModel {
   const recordFor = (capture: GPUComputationCapture) =>
     capture === second && context.compare ? context.compare.record : context.record;
   const readValue = (capture: GPUComputationCapture, key: number) =>
-    getInterpretedCaptureValue(recordFor(capture), capture, getCaptureValue(capture, key)!);
+    getInterpretedCaptureValue(recordFor(capture), capture, getCaptureValue(capture, key)!, key);
   const delta = Array.from(
     {length: count},
     (_, index) => readValue(second, firstKey + index) - readValue(first, firstKey + index)
@@ -215,12 +224,14 @@ export function buildCompareViewModel(context: ViewContext): CompareViewModel {
         isUnknownCaptureValue(
           recordFor(first),
           first,
-          Number(first.values[(key - getCaptureFirstKey(first)) * components + component])
+          Number(first.values[(key - getCaptureFirstKey(first)) * components + component]),
+          key
         ) ||
         isUnknownCaptureValue(
           recordFor(second),
           second,
-          Number(second.values[(key - getCaptureFirstKey(second)) * components + component])
+          Number(second.values[(key - getCaptureFirstKey(second)) * components + component]),
+          key
         )
     ).some(Boolean);
     if (unknown) {
@@ -310,7 +321,8 @@ export function renderCompareView(model: CompareViewModel, context: ViewContext)
                 ? context.compare.record
                 : context.record,
               capture,
-              getCaptureValue(capture, model.firstKey + index)!
+              getCaptureValue(capture, model.firstKey + index)!,
+              model.firstKey + index
             )
           ),
           provenance: getCaptureProvenance(capture),
@@ -359,15 +371,21 @@ export const COMPARE_VIEW: ViewRegistration<CompareViewModel> = {
   descriptor: {audience: 'analyst', task: 'explore', interaction: 'medium'},
   level: 'realized',
   grain: 'contributor',
-  satisfies: context =>
-    chooseReferences(context)
-      ? {ok: true}
-      : {
-          ok: false,
-          reason: context.compare
-            ? 'needs references with compatible key spaces and component layouts'
-            : 'needs two references (k vs k′, run A vs B, or GPU vs replay)'
-        },
+  satisfies: context => {
+    if (chooseReferences(context)) return {ok: true};
+    const unitMismatch = chooseReferences(context, true);
+    if (unitMismatch) {
+      const first = getValueUnit(unitMismatch.first) ?? 'unrecorded';
+      const second = getValueUnit(unitMismatch.second) ?? 'unrecorded';
+      return {ok: false, reason: `incompatible measurement units (${first} vs ${second})`};
+    }
+    return {
+      ok: false,
+      reason: context.compare
+        ? 'needs references with compatible key spaces and component layouts'
+        : 'needs two references (k vs k′, run A vs B, or GPU vs replay)'
+    };
+  },
   build: buildCompareViewModel,
   render: renderCompareView,
   describe: (model, context) => ({

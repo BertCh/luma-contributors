@@ -2,16 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  createTransientView,
-  type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
 import type {GPUBoundedResultStatusPort} from '../../analysis-core/contracts/status';
 import {
   captureConstructionFieldSubset,
   isRootObjectPrototype
 } from '../../analysis-core/kernels/construction-snapshot';
+import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import type {
   GPUCardinalityPort,
   GPUOverflowStatusPort,
@@ -67,13 +64,16 @@ const INPUT_LOSS_FIELDS = [
   'overflow',
   'candidateOverflow',
   'precisionCullCount',
+  'inputIncomplete',
   'approximation',
   'unresolvedCount',
   'iterationLimitReached',
   'complete',
   'converged'
-] as const satisfies readonly (keyof (GPUBoundedResultStatusPort &
-  Pick<GPUSplatFrameStatus, 'precisionCullCount'>))[];
+] as const satisfies readonly (
+  | keyof (GPUBoundedResultStatusPort & Pick<GPUSplatFrameStatus, 'precisionCullCount'>)
+  | 'inputIncomplete'
+)[];
 // Probe shared scalars and the named producer tallies used by the reviewed handoffs.
 // All other diagnostic views are discovered by enumeration and retain their shape.
 const INPUT_SCALAR_FIELDS = [
@@ -92,6 +92,9 @@ type SplatInputStatus<Field extends InputLossField> = Readonly<
   Partial<Record<Field, GPUStatusScalar>> & Partial<Record<string, GraphDataView>>
 >;
 const EMPTY_INPUT_STATUS = Object.freeze({});
+const FRAME_INPUT_LOSS_FIELDS = ['overflow', 'precisionCullCount'] as const;
+const FRAME_INPUT_LOSS_DETAILS =
+  '; use frame.status.overflow for capacity and frame.status.precisionCullCount for projection precision';
 
 function validateInputLossFields(
   id: string,
@@ -107,6 +110,77 @@ function validateInputLossFields(
       `${path}.${field} is unsupported${unsupportedDetails}`
     );
   }
+}
+
+function captureSplatInputStatusFields(
+  id: string,
+  path: string,
+  status: object,
+  acceptedLossFields: readonly InputLossField[],
+  unsupportedDetails: string
+) {
+  const supplied = new Set<string>();
+  for (
+    let owner: object | null = status;
+    owner && !isRootObjectPrototype(owner);
+    owner = Object.getPrototypeOf(owner)
+  ) {
+    for (const name of Object.getOwnPropertyNames(owner)) {
+      // A class's inherited constructor is metadata. An own diagnostic named constructor is a port.
+      if (
+        owner !== status &&
+        name === 'constructor' &&
+        typeof Object.getOwnPropertyDescriptor(owner, name)?.value === 'function'
+      ) {
+        continue;
+      }
+      supplied.add(name);
+    }
+  }
+  for (const field of INPUT_SCALAR_FIELDS) {
+    validateRequirement(
+      id,
+      supplied.has(field) || !(field in status),
+      `${path}.${field} must be enumerated; expose the producer keys`
+    );
+  }
+  // Check the original map before any getter can remove a loss field.
+  validateInputLossFields(id, path, supplied, acceptedLossFields, unsupportedDetails);
+  const captured = captureConstructionFieldSubset(status as Record<string, unknown>, [
+    ...new Set([...INPUT_SCALAR_FIELDS, ...supplied])
+  ]);
+  for (const field of supplied) {
+    validateRequirement(
+      id,
+      Object.hasOwn(captured, field) && field in status,
+      `${path}.${field} disappeared during capture`
+    );
+  }
+  // A proxy's lookup can still supply a scalar that neither enumeration nor membership exposed.
+  for (const field of INPUT_SCALAR_FIELDS) {
+    validateRequirement(
+      id,
+      supplied.has(field) || !Object.hasOwn(captured, field),
+      `${path}.${field} must be enumerated; expose the producer keys`
+    );
+  }
+  return {captured, supplied};
+}
+
+/** Captures named frame status before graph views are available to validate. @internal */
+export function captureSplatFrameStatusNames(id: string, status: unknown) {
+  validateRequirement(
+    id,
+    status !== null && typeof status === 'object',
+    'frame.status must be given as an object'
+  );
+  return captureSplatInputStatusFields(
+    id,
+    'frame.status',
+    status,
+    FRAME_INPUT_LOSS_FIELDS,
+    FRAME_INPUT_LOSS_DETAILS
+  ).captured;
 }
 
 /**
@@ -138,41 +212,13 @@ export function createSplatInputStatusReader(id: string) {
       return cached.views as SplatInputStatus<Field>;
     }
 
-    const supplied = new Set<string>();
-    for (
-      let owner: object | null = status;
-      owner && !isRootObjectPrototype(owner);
-      owner = Object.getPrototypeOf(owner)
-    ) {
-      for (const name of Object.getOwnPropertyNames(owner)) supplied.add(name);
-    }
-    for (const field of INPUT_SCALAR_FIELDS) {
-      validateRequirement(
-        id,
-        supplied.has(field) || !(field in status),
-        `${path}.${field} must be enumerated; expose the producer keys`
-      );
-    }
-    // Check the original map before any getter can remove a loss field.
-    validateInputLossFields(id, path, supplied, acceptedLossFields, unsupportedDetails);
-    const captured = captureConstructionFieldSubset(status as Record<string, unknown>, [
-      ...new Set([...INPUT_SCALAR_FIELDS, ...supplied])
-    ]);
-    for (const field of supplied) {
-      validateRequirement(
-        id,
-        Object.hasOwn(captured, field) && field in status,
-        `${path}.${field} disappeared during capture`
-      );
-    }
-    // A proxy's lookup can still supply a scalar that neither enumeration nor membership exposed.
-    for (const field of INPUT_SCALAR_FIELDS) {
-      validateRequirement(
-        id,
-        supplied.has(field) || !Object.hasOwn(captured, field),
-        `${path}.${field} must be enumerated; expose the producer keys`
-      );
-    }
+    const {captured, supplied} = captureSplatInputStatusFields(
+      id,
+      path,
+      status,
+      acceptedLossFields,
+      unsupportedDetails
+    );
     const entries: [string, GraphDataView][] = [];
     for (const [field, value] of Object.entries(captured)) {
       const fieldPath = `${path}.${field}`;
@@ -232,8 +278,8 @@ export function snapshotSplatFrameStatus(id: string, status: SplatFramePortSnaps
     id,
     'frame.status',
     status,
-    ['overflow', 'precisionCullCount'],
-    '; use frame.status.overflow for capacity and frame.status.precisionCullCount for projection precision'
+    FRAME_INPUT_LOSS_FIELDS,
+    FRAME_INPUT_LOSS_DETAILS
   );
   const invalidCount = captured['invalidCount'];
   if (invalidCount !== undefined) {
@@ -294,12 +340,7 @@ export function createSplatPrecisionCullCountView(
   destination: GPUStatusScalar
 ): GPUStatusScalar {
   const graph = destination.buffer.graph as GPUCommandGraph;
-  return createTransientView(
-    graph,
-    graph.getUniqueResourceId(`${id}-precision-cull-count`),
-    'uint32',
-    1
-  );
+  return createContributorTransientView(graph, `${id}-precision-cull-count`, 'uint32', 1);
 }
 
 /** A frame with captured status views that still require presence and format validation. @internal */

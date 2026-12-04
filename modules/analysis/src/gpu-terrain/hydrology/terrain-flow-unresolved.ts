@@ -83,8 +83,7 @@ export function createTerrainFlowUnresolvedNodes<Parameters>(
     graph,
     `${props.id}-unresolved`,
     OPERATION,
-    props.cellCount,
-    props.id
+    props.cellCount
   );
   const {condition, extraResources} = getIterationCondition<Parameters>(
     unresolvedState,

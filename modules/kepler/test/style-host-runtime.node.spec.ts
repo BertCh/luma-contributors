@@ -304,82 +304,84 @@ test('the style host opts into the tiled worker and publishes its objective with
   await state.runtime.destroy(Promise.resolve());
 });
 
-test.each(['native', 'tiled-exact'] as const)(
-  '%s Jenks waits for submission and discards a mask generation that changes between chunks',
-  async method => {
-    const state = setup(method);
-    state.layer.config.colorScale = 'jenks';
-    state.naturalBreaks.mockImplementation((values, classCount) =>
-      enumerateJenksThresholds(Float32Array.from(values), classCount)
+test.each([
+  'native',
+  'tiled-exact'
+] as const)('%s Jenks waits for submission and discards a mask generation that changes between chunks', async method => {
+  const state = setup(method);
+  state.layer.config.colorScale = 'jenks';
+  state.naturalBreaks.mockImplementation((values, classCount) =>
+    enumerateJenksThresholds(Float32Array.from(values), classCount)
+  );
+  const worker = vi
+    .spyOn(jenksWorker, 'computeJenksBreaksInWorker')
+    .mockImplementation(async request =>
+      enumerateJenksThresholds(request.values, request.classCount)
     );
-    const worker = vi.spyOn(jenksWorker, 'computeJenksBreaksInWorker').mockImplementation(
-      async request => enumerateJenksThresholds(request.values, request.classCount)
-    );
-    const first = makeReadableVector('float32', Float32Array.of(0, 1));
-    const second = makeReadableVector('float32', Float32Array.of(100, 101));
-    state.dataset.value.columns.value = {...first, length: 4, data: [...first.data, ...second.data]};
-    state.dataset.value.analytics.validity.value = makeReadableVector(
-      'uint32',
-      Uint32Array.of(1, 1, 1, 1)
-    );
-    const maskRows = Uint32Array.of(1, 1, 1, 1);
-    const domainMask = makeReadableVector('uint32', maskRows) as unknown as GPUVector<'uint32'>;
-    let currentGeneration = 1;
-    let encodedGeneration = 1;
-    const isMaskCurrent = (_dataset: string, mask: GPUVector<'uint32'>, revision: number) =>
-      domainMask === mask && currentGeneration === revision && encodedGeneration === revision;
-    const resolve = (domainRevision: number) =>
-      state.runtime.resolve(state.layer, state.binding, {domainMask, domainRevision});
-    const encode = () => state.runtime.encode({} as CommandEncoder, isMaskCurrent);
-    const compute = method === 'native' ? state.naturalBreaks : worker;
+  const first = makeReadableVector('float32', Float32Array.of(0, 1));
+  const second = makeReadableVector('float32', Float32Array.of(100, 101));
+  state.dataset.value.columns.value = {...first, length: 4, data: [...first.data, ...second.data]};
+  state.dataset.value.analytics.validity.value = makeReadableVector(
+    'uint32',
+    Uint32Array.of(1, 1, 1, 1)
+  );
+  const maskRows = Uint32Array.of(1, 1, 1, 1);
+  const domainMask = makeReadableVector('uint32', maskRows) as unknown as GPUVector<'uint32'>;
+  let currentGeneration = 1;
+  let encodedGeneration = 1;
+  const isMaskCurrent = (_dataset: string, mask: GPUVector<'uint32'>, revision: number) =>
+    domainMask === mask && currentGeneration === revision && encodedGeneration === revision;
+  const resolve = (domainRevision: number) =>
+    state.runtime.resolve(state.layer, state.binding, {domainMask, domainRevision});
+  const encode = () => state.runtime.encode({} as CommandEncoder, isMaskCurrent);
+  const compute = method === 'native' ? state.naturalBreaks : worker;
 
-    resolve(1);
-    encode();
-    state.runtime.markSubmitted();
-    await state.runtime.readLegends();
-    expect(state.runtime.getDerivedJenksThresholds('points', 'fillColor')?.values).toEqual([100]);
-    expect(compute).toHaveBeenCalledOnce();
+  resolve(1);
+  encode();
+  state.runtime.markSubmitted();
+  await state.runtime.readLegends();
+  expect(state.runtime.getDerivedJenksThresholds('points', 'fillColor')?.values).toEqual([100]);
+  expect(compute).toHaveBeenCalledOnce();
 
-    currentGeneration = 2;
-    resolve(2);
-    await state.runtime.readLegends();
-    expect(compute).toHaveBeenCalledOnce();
-    expect(state.runtime.getDerivedJenksThresholds('points', 'fillColor')).toBeUndefined();
+  currentGeneration = 2;
+  resolve(2);
+  await state.runtime.readLegends();
+  expect(compute).toHaveBeenCalledOnce();
+  expect(state.runtime.getDerivedJenksThresholds('points', 'fillColor')).toBeUndefined();
 
-    encodedGeneration = 2;
-    maskRows.set([1, 1, 0, 0]);
-    encode();
-    await state.runtime.readLegends();
-    expect(compute).toHaveBeenCalledOnce();
-    state.runtime.markSubmitted();
-    let finishFirstRead!: (bytes: Uint8Array<ArrayBuffer>) => void;
-    first.data[0].buffer.readAsync.mockReturnValueOnce(
-      new Promise(resolveRead => {
-        finishFirstRead = resolveRead;
-      })
-    );
-    const oldRead = state.runtime.readLegends();
-    expect(first.data[0].buffer.readAsync).toHaveBeenCalledTimes(2);
-    currentGeneration = 3;
-    finishFirstRead(new Uint8Array(Float32Array.of(0, 1).buffer));
-    await oldRead;
-    expect(second.data[0].buffer.readAsync).toHaveBeenCalledOnce();
-    expect(compute).toHaveBeenCalledOnce();
-    expect(state.runtime.getDerivedJenksThresholds('points', 'fillColor')).toBeUndefined();
+  encodedGeneration = 2;
+  maskRows.set([1, 1, 0, 0]);
+  encode();
+  await state.runtime.readLegends();
+  expect(compute).toHaveBeenCalledOnce();
+  state.runtime.markSubmitted();
+  let finishFirstRead!: (bytes: Uint8Array<ArrayBuffer>) => void;
+  first.data[0].buffer.readAsync.mockReturnValueOnce(
+    new Promise(resolveRead => {
+      finishFirstRead = resolveRead;
+    })
+  );
+  const oldRead = state.runtime.readLegends();
+  expect(first.data[0].buffer.readAsync).toHaveBeenCalledTimes(2);
+  currentGeneration = 3;
+  finishFirstRead(new Uint8Array(Float32Array.of(0, 1).buffer));
+  await oldRead;
+  expect(second.data[0].buffer.readAsync).toHaveBeenCalledOnce();
+  expect(compute).toHaveBeenCalledOnce();
+  expect(state.runtime.getDerivedJenksThresholds('points', 'fillColor')).toBeUndefined();
 
-    resolve(3);
-    encodedGeneration = 3;
-    encode();
-    state.runtime.markSubmitted();
-    await state.runtime.readLegends();
-    expect(compute).toHaveBeenCalledTimes(2);
-    expect(state.runtime.getDerivedJenksThresholds('points', 'fillColor')).toMatchObject({
-      selectionRevision: 3,
-      values: [1]
-    });
-    await state.runtime.destroy(Promise.resolve());
-  }
-);
+  resolve(3);
+  encodedGeneration = 3;
+  encode();
+  state.runtime.markSubmitted();
+  await state.runtime.readLegends();
+  expect(compute).toHaveBeenCalledTimes(2);
+  expect(state.runtime.getDerivedJenksThresholds('points', 'fillColor')).toMatchObject({
+    selectionRevision: 3,
+    values: [1]
+  });
+  await state.runtime.destroy(Promise.resolve());
+});
 
 test('Jenks refuses the worker when the session can admit readback but cannot admit GPU scratch', async () => {
   const state = setup('tiled-exact');
@@ -436,7 +438,11 @@ test('the tiled reservation survives cancellation until the worker acknowledges 
   state.runtime.resolve(state.layer, state.binding);
   const read = state.runtime.readLegends();
   await workerStarted;
-  expect(state.reserveMemory).toHaveBeenLastCalledWith(getTiledJenksGPUByteLength(2, 2), 'gpu', 'scratch');
+  expect(state.reserveMemory).toHaveBeenLastCalledWith(
+    getTiledJenksGPUByteLength(2, 2),
+    'gpu',
+    'scratch'
+  );
   const scratch = state.reserveMemory.mock.results[1].value;
   const retirement = state.runtime.retireDataset('sample', Promise.resolve());
   expect(signal?.aborted).toBe(true);
@@ -524,7 +530,9 @@ test('the column-only editor lookup withholds thresholds when layers disagree', 
   state.runtime.resolve(threeColors, state.binding);
   expect(state.runtime.getDerivedJenksThresholdsForColumn('sample', 'value')).toBeUndefined();
   await state.runtime.readLegends();
-  expect(state.runtime.getDerivedJenksThresholds('three-colors', 'fillColor')?.values).toEqual([10, 20]);
+  expect(state.runtime.getDerivedJenksThresholds('three-colors', 'fillColor')?.values).toEqual([
+    10, 20
+  ]);
   expect(state.runtime.getDerivedJenksThresholds('points', 'fillColor')?.values).toEqual([10]);
   expect(state.runtime.getDerivedJenksThresholdsForColumn('sample', 'value')).toBeUndefined();
   await state.runtime.destroy(Promise.resolve());

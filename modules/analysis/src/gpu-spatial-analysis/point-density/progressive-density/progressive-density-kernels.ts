@@ -8,10 +8,7 @@ import {
   type GPUCommandNode,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
-import {
-  GET_NAN_WGSL,
-  IS_FINITE_VALUE_BITS_WGSL
-} from '../../../analysis-core/kernels/wgsl-common';
+import {GET_NAN_WGSL, IS_FINITE_VALUE_BITS_WGSL} from '../../../analysis-core/kernels/wgsl-common';
 import {createWGSLKernelNode} from '../../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GPUPointDensity} from '../gpu-point-density';
 import type {GPUProgressiveDensityProps} from './gpu-progressive-density';
@@ -77,7 +74,10 @@ override MAXIMUM_TOTAL: u32;
   let batchGrid: GraphDataView<'float32'> | undefined;
   if (batchRowCount > 0) {
     const finitePositions = createTransientView(
-      graph, `${id}-finite-positions`, 'float32x2', batchRowCount
+      graph,
+      `${id}-finite-positions`,
+      'float32x2',
+      batchRowCount
     );
     nodes.push(
       createWGSLKernelNode(graph, {
@@ -105,7 +105,12 @@ override MAXIMUM_TOTAL: u32;
     );
     let boundedWeights: GraphDataView<'float32'> | undefined;
     if (weights) {
-      boundedWeights = createTransientView(graph, `${id}-bounded-weights`, 'float32', batchRowCount);
+      boundedWeights = createTransientView(
+        graph,
+        `${id}-bounded-weights`,
+        'float32',
+        batchRowCount
+      );
       nodes.push(
         createWGSLKernelNode(graph, {
           id: `${id}-validate-weights`,
@@ -142,16 +147,18 @@ override MAXIMUM_TOTAL: u32;
     }
     batchGrid = createTransientView(graph, `${id}-batch-grid`, 'float32', cellCount);
     // Ordinary point density chooses the bounds representation and binning for both censuses.
-    nodes.push(...new GPUPointDensity({
-      id: `${id}-batch-density`,
-      positions: finitePositions,
-      weights: boundedWeights,
-      output: {values: batchGrid},
-      statistic: weights ? 'sum' : 'count',
-      sumAccumulation: 'atomic',
-      gridSize,
-      bounds: props.bounds
-    }).getCommandNodes(graph));
+    nodes.push(
+      ...new GPUPointDensity({
+        id: `${id}-batch-density`,
+        positions: finitePositions,
+        weights: boundedWeights,
+        output: {values: batchGrid},
+        statistic: weights ? 'sum' : 'count',
+        sumAccumulation: 'atomic',
+        gridSize,
+        bounds: props.bounds
+      }).getCommandNodes(graph)
+    );
   }
 
   nodes.push(
@@ -166,7 +173,12 @@ override MAXIMUM_TOTAL: u32;
         {name: 'countedRows', view: output.rowCount, type: 'u32', access: 'read_write'},
         {name: 'coverage', view: output.coverage, type: 'f32', access: 'read_write'},
         {name: 'complete', view: output.status.complete, type: 'u32', access: 'read_write'},
-        {name: 'approximation', view: output.status.approximation, type: 'u32', access: 'read_write'},
+        {
+          name: 'approximation',
+          view: output.status.approximation,
+          type: 'u32',
+          access: 'read_write'
+        },
         {name: 'invalidCount', view: output.status.invalidCount, type: 'u32', access: 'read_write'}
       ],
       constants: {BATCH_ROW_COUNT: batchRowCount, POPULATION_ROW_COUNT: populationRowCount},
@@ -196,13 +208,20 @@ override POPULATION_ROW_COUNT: u32;
       invocationCount: cellCount,
       bindings: [
         {name: 'progress', view: state.progress, type: 'u32', access: 'read'},
-        {name: 'runningSum', view: state.sum, type: 'u32', access: batchGrid ? 'read_write' : 'read'},
+        {
+          name: 'runningSum',
+          view: state.sum,
+          type: 'u32',
+          access: batchGrid ? 'read_write' : 'read'
+        },
         {name: 'densityValues', view: output.values, type: 'f32', access: 'read_write'},
         {name: 'densityUpper', view: output.upperBound, type: 'f32', access: 'read_write'},
-        ...(batchGrid ? [
-          {name: 'decision', view: decision, type: 'u32', access: 'read'},
-          {name: 'batchGrid', view: batchGrid, type: 'f32', access: 'read'}
-        ] as const : [])
+        ...(batchGrid
+          ? ([
+              {name: 'decision', view: decision, type: 'u32', access: 'read'},
+              {name: 'batchGrid', view: batchGrid, type: 'f32', access: 'read'}
+            ] as const)
+          : [])
       ],
       constants: {POPULATION_ROW_COUNT: populationRowCount},
       declarations: /* wgsl */ `
@@ -212,12 +231,16 @@ ${GET_NAN_WGSL}
       body: /* wgsl */ `
   let cell = runningSumOffset + index;
   var observed = runningSum[cell];
-  ${batchGrid ? `
+  ${
+    batchGrid
+      ? `
   if (decision[decisionOffset] != 0u) {
     observed += u32(batchGrid[batchGridOffset + index]);
     runningSum[cell] = observed;
   }
-  ` : ''}
+  `
+      : ''
+  }
   let encodedCap = progress[progressOffset + 2u];
   if (encodedCap == 0u || progress[progressOffset + 1u] != 0u) {
     densityValues[densityValuesOffset + index] = getNaN();

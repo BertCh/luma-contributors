@@ -91,10 +91,7 @@ export function planGraphNeuralOperator(
 
 export type GraphNeuralOperatorPlan = ReturnType<typeof planGraphNeuralOperator>;
 
-export function getGraphNeuralOperatorSparsePlan(
-  plan: GraphNeuralOperatorPlan,
-  edgeCount: number
-) {
+export function getGraphNeuralOperatorSparsePlan(plan: GraphNeuralOperatorPlan, edgeCount: number) {
   const {vertexCount, inputChannelCount} = plan;
   const strategy =
     edgeCount <= SPMV_SCALAR_ROW_AVERAGE_LENGTH * vertexCount ? 'scalar-row' : 'workgroup-row';

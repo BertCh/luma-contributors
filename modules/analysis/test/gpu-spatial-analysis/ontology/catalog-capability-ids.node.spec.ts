@@ -8,7 +8,8 @@ it('uses subject names for every capability ID', () => {
   const capabilities = getGPUAnalysisCapabilityCatalog();
   const capabilityIds = capabilities.map(({id}) => id);
   const passName = /^(coverage|expansion|wave|tranche|platform|kepler|spatiotemporal-review)(-|$)/;
-  expect(capabilityIds.filter(id => passName.test(id))).toEqual([]);
+  // Wave refraction is the physical process named by the documented raster capability.
+  expect(capabilityIds.filter(id => passName.test(id) && id !== 'wave-refraction')).toEqual([]);
 });
 
 it('resolves every related capability ID against the public catalog', () => {

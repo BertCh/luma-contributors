@@ -56,6 +56,8 @@ import {
 
 import {
   GET_NAN_WGSL,
+  GET_ORDERED_KEY_FROM_BITS_WGSL,
+  GET_ZERO_NORMALIZED_ORDERED_KEY_FROM_BITS_WGSL,
   IS_NAN_VALUE_WGSL,
   IS_FINITE_VALUE_WGSL
 } from '../../analysis-core/kernels/wgsl-common';
@@ -574,7 +576,9 @@ features[featuresBase + index] = value;`
           ],
           declarations: `${GET_NAN_WGSL}
 ${IS_NAN_VALUE_WGSL}
-${IS_FINITE_VALUE_WGSL}`,
+${IS_FINITE_VALUE_WGSL}
+${GET_ORDERED_KEY_FROM_BITS_WGSL}
+${GET_ZERO_NORMALIZED_ORDERED_KEY_FROM_BITS_WGSL}`,
           body: `let batchRowCount = arrayLength(&scratch) / ${model.outputCount + 2}u;
 if (index >= batchRowCount) { return; }
 let featuresBase = arrayLength(&features) - batchRowCount * ${model.featureCount}u;
@@ -619,7 +623,14 @@ for (var treeIndex = 0u; treeIndex < ${model.treeCount}u; treeIndex++) {
       if (!isFiniteValue(value)) { break; }
       let threshold = bitcast<f32>(modelNodes[nodeOffset + 3u]);
       if (isNanValue(threshold)) { break; }
-      goLeft = select(value <= threshold, value < threshold, (flags & 16u) != 0u);
+      if ((flags & 16u) != 0u) {
+        // Match the training bin boundary comparison, including signed zero and subnormal words.
+        let key = getZeroNormalizedOrderedKeyFromBits(bitcast<u32>(value));
+        let thresholdKey = getZeroNormalizedOrderedKeyFromBits(modelNodes[nodeOffset + 3u]);
+        goLeft = key < thresholdKey;
+      } else {
+        goLeft = value <= threshold;
+      }
     }
     node = select(modelNodes[nodeOffset + 2u], modelNodes[nodeOffset + 1u], goLeft);
   }

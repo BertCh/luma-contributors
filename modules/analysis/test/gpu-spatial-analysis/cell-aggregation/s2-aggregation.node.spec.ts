@@ -16,7 +16,10 @@ import {
 import {GPUCellPyramid} from '../../../src/gpu-spatial-analysis/cell-aggregation/gpu-cell-pyramid';
 import {GPUCellRollup} from '../../../src/gpu-spatial-analysis/cell-aggregation/gpu-cell-rollup';
 import type {GPUCellTable} from '../../../src/gpu-spatial-analysis/cell-aggregation/cell-table';
-import {createNullWebGPUDevice, getParsedKernelSources} from '../../utils/gpu-contributor-test-utils';
+import {
+  createNullWebGPUDevice,
+  getParsedKernelSources
+} from '../../utils/gpu-contributor-test-utils';
 import {aggregateS2RowsOnCPU, getS2AggregationParent} from './s2-aggregation-oracle';
 
 function createScene() {

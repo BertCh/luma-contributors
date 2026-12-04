@@ -63,7 +63,8 @@ export function ResidentTooltip({
   const resolved = resolveTooltipFields(fields ?? fieldNames.map(name => ({name})));
   const requestKey = JSON.stringify([datasetId, layerId, sourceRowIndex, resolved.fields]);
   const names = resolved.fields.map(field => field.name);
-  const getTooltipRevision = () => JSON.stringify([getRevision(), getTooltipComputedRevision(datasetId)]);
+  const getTooltipRevision = () =>
+    JSON.stringify([getRevision(), getTooltipComputedRevision(datasetId)]);
   const subscribeTooltip = useCallback(
     (listener: () => void) => {
       const unsubscribeSource = subscribe?.(listener);
@@ -112,7 +113,11 @@ export function ResidentTooltip({
       const revision = pin?.getRevision();
       if (!pin || revision == null) return Promise.resolve(null);
       return readTooltip(
-        pin.datasetId, pin.layerId, pin.sourceRowIndex, names, () => pin.getRevision() === revision
+        pin.datasetId,
+        pin.layerId,
+        pin.sourceRowIndex,
+        names,
+        () => pin.getRevision() === revision
       );
     }
   });

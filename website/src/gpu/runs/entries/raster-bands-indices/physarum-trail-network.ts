@@ -60,7 +60,12 @@ export default defineOperationRun<TrailInputs, TrailOutputs>({
   },
   build(builder, {columns, rows, concentrations, validity, world}) {
     const {allocate, graph, upload} = builder;
-    const grid = makeGPURasterMetadata({width: columns, height: rows, origin: [0, rows], cellSize: 1});
+    const grid = makeGPURasterMetadata({
+      width: columns,
+      height: rows,
+      origin: [0, rows],
+      cellSize: 1
+    });
     const source = upload('trail', 'float32', concentrations);
     const threshold = allocate('threshold', 'float32', 1);
     const affine = builder.own(

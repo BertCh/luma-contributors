@@ -23,7 +23,10 @@ export function createExplanationExecutionData() {
     serialize(): [path: string, text: string][] {
       return [
         ['lenses/recorded-execution.json', `${JSON.stringify(lenses)}\n`],
-        ['kernels/recorded-execution.json', `${JSON.stringify(terrain ?? {graphs: [], shaders: []})}\n`]
+        [
+          'kernels/recorded-execution.json',
+          `${JSON.stringify(terrain ?? {graphs: [], shaders: []})}\n`
+        ]
       ];
     }
   };

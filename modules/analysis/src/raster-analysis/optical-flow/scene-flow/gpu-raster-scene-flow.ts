@@ -33,15 +33,19 @@ import type {GPURasterOpticalFlowComponents} from '../gpu-raster-optical-flow';
 import {createRasterSceneFlowNodes} from './scene-flow-nodes';
 import {
   GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH,
+  GPU_RASTER_SCENE_FLOW_VISIBILITY_PARAMETER_LENGTH,
   RASTER_SCENE_FLOW_ID,
   resolveRasterSceneFlowShape
 } from './scene-flow-parameters';
+import {validateSceneFlowVisibilityPorts} from './scene-flow-visibility';
 
 export type GPURasterSceneFlowOutput = {
   /** Scene-frame XYZ displacement in metres, one packed row per first-image pixel. */
   displacement: GraphDataView<'float32x3'>;
   /** One for a usable vector (including zero), zero for unknown (three NaNs). */
   validity: GraphDataView<'uint32'>;
+  /** Required with predictedSecondDepth. One GPU_RASTER_SCENE_FLOW_ROW_STATUS code per source pixel. */
+  rowStatus?: GraphDataView<'uint32'>;
   /**
    * complete certifies that calibration and any input certificate were accepted and every pixel
    * was classified. It allows unknown rows. approximation identifies the inverse-depth
@@ -60,6 +64,11 @@ export type GPURasterSceneFlowProps = {
   firstDepth: GPURasterBufferBand<'float32'>;
   /** Positive metric camera-axis Z on the second image, with optional band validity. */
   secondDepth: GPURasterBufferBand<'float32'>;
+  /**
+   * Independently predicted positive camera-axis Z in the second camera, in metres, indexed
+   * by first-image pixel. Supply with output.rowStatus and the visibility calibration words.
+   */
+  predictedSecondDepth?: GPURasterBufferBand<'float32'>;
   /**
    * Optional first-image mask. Zero excludes unknown flow or a correspondence that is occluded
    * in the second image, even when that second-image depth belongs to a valid nearer surface.
@@ -81,14 +90,18 @@ export type GPURasterSceneFlowProps = {
  * pixel centres. Axial depth is already calibrated in metres (identity band scale and offset).
  *
  * A subpixel destination uses bilinear inverse depth, considering only taps with positive
- * weights inside the centre-to-centre image bounds. Supply mask for known occlusions.
+ * weights inside the centre-to-centre image bounds. A supplied mask always excludes zero rows.
+ * With predictedSecondDepth, the sampled second depth must agree within visibilityDepthTolerance.
+ * A nearer observation indicates occlusion. A farther observation beyond tolerance leaves the
+ * predicted surface unobserved. Admitted rows still lift the sampled second depth.
  * Nonfinite flow and rays outside the float32 unprojection envelope produce unknown motion.
  * The envelope caps principal coordinates, pixel offsets, normalized ray components and
  * camera-space endpoints at magnitude 2^124. For depth above one metre the allowable
  * normalized ray magnitude is reduced by the depth before the endpoint is evaluated.
  *
  * Compile-time: grid dimensions, spatial context, band metadata and view topology.
- * Per-frame: forward flow, depths, masks, calibration words and upstream certificate.
+ * Per-frame: forward flow, observed and predicted depths, masks, calibration words (including
+ * visibility tolerance if enabled) and upstream certificate.
  */
 export class GPURasterSceneFlow implements GPUCommandNodeProducer {
   readonly id: string;
@@ -123,6 +136,7 @@ function resolveSceneFlowProps(props: GPURasterSceneFlowProps) {
     'flow',
     'firstDepth',
     'secondDepth',
+    'predictedSecondDepth',
     'mask',
     'inputComplete',
     'parameters',
@@ -148,6 +162,10 @@ function resolveSceneFlowProps(props: GPURasterSceneFlowProps) {
   validateSceneFlowView(id, 'flow.v', flow.v, 'float32', pixelCount);
   const firstDepth = captureDepthBand(id, 'firstDepth', fields.firstDepth, pixelCount);
   const secondDepth = captureDepthBand(id, 'secondDepth', fields.secondDepth, pixelCount);
+  const predictedSecondDepth =
+    fields.predictedSecondDepth === undefined
+      ? undefined
+      : captureDepthBand(id, 'predictedSecondDepth', fields.predictedSecondDepth, pixelCount);
   const {mask, inputComplete, parameters} = fields;
   if (mask !== undefined) validateSceneFlowView(id, 'mask', mask, 'uint32', pixelCount);
   if (inputComplete !== undefined) {
@@ -158,7 +176,9 @@ function resolveSceneFlowProps(props: GPURasterSceneFlowProps) {
     'parameters',
     parameters,
     'float32',
-    GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH
+    predictedSecondDepth === undefined
+      ? GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH
+      : GPU_RASTER_SCENE_FLOW_VISIBILITY_PARAMETER_LENGTH
   );
 
   validateRequirement(
@@ -169,6 +189,7 @@ function resolveSceneFlowProps(props: GPURasterSceneFlowProps) {
   const destination = captureConstructionFields(fields.output, [
     'displacement',
     'validity',
+    'rowStatus',
     'status'
   ]);
   validateRequirement(
@@ -177,9 +198,14 @@ function resolveSceneFlowProps(props: GPURasterSceneFlowProps) {
     'output.status must supply complete and approximation'
   );
   const status = captureWritableStatusFields(id, destination.status, SCENE_FLOW_STATUS_FIELDS);
-  const output = {displacement: destination.displacement, validity: destination.validity, status};
+  const {displacement, validity, rowStatus} = destination;
+  const output = {displacement, validity, rowStatus, status};
   validateSceneFlowView(id, 'output.displacement', output.displacement, 'float32x3', pixelCount);
   validateSceneFlowView(id, 'output.validity', output.validity, 'uint32', pixelCount);
+  validateSceneFlowVisibilityPorts(id, predictedSecondDepth !== undefined, rowStatus !== undefined);
+  if (rowStatus !== undefined) {
+    validateSceneFlowView(id, 'output.rowStatus', rowStatus, 'uint32', pixelCount);
+  }
   for (const field of SCENE_FLOW_STATUS_FIELDS) {
     validateSceneFlowView(id, `output.status.${field}`, status[field], 'uint32', 1);
   }
@@ -190,6 +216,8 @@ function resolveSceneFlowProps(props: GPURasterSceneFlowProps) {
     'firstDepth.validity': firstDepth.validity,
     'secondDepth.storage.values': secondDepth.values,
     'secondDepth.validity': secondDepth.validity,
+    'predictedSecondDepth.storage.values': predictedSecondDepth?.values,
+    'predictedSecondDepth.validity': predictedSecondDepth?.validity,
     mask,
     inputComplete,
     parameters
@@ -197,6 +225,7 @@ function resolveSceneFlowProps(props: GPURasterSceneFlowProps) {
   const namedOutputs = {
     'output.displacement': output.displacement,
     'output.validity': output.validity,
+    'output.rowStatus': rowStatus,
     'output.status.complete': status.complete,
     'output.status.approximation': status.approximation
   };
@@ -210,6 +239,7 @@ function resolveSceneFlowProps(props: GPURasterSceneFlowProps) {
     flow,
     firstDepth,
     secondDepth,
+    predictedSecondDepth,
     mask,
     inputComplete,
     parameters,
@@ -220,11 +250,15 @@ function resolveSceneFlowProps(props: GPURasterSceneFlowProps) {
 
 function captureDepthBand(
   id: string,
-  name: 'firstDepth' | 'secondDepth',
+  name: 'firstDepth' | 'secondDepth' | 'predictedSecondDepth',
   band: GPURasterBufferBand<'float32'>,
   pixelCount: number
 ) {
-  validateRequirement(id, band != null, `${name} must be a packed float32 buffer band`);
+  validateRequirement(
+    id,
+    typeof band === 'object' && band !== null,
+    `${name} must be a packed float32 buffer band`
+  );
   const {format, storage, validity, scale, offset, noDataValue} = captureConstructionFields(band, [
     'format',
     'storage',

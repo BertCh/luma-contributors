@@ -21,7 +21,7 @@ Monte Carlo inference, exact leave-one-out model selection and bounded continuou
 | ST05 | `GPUProbitRegression` | Binary probit, expected-information errors, average marginal effects and three spatial residual tests; optional weighted one-step latent spatial-lag linearization with HC0 errors | Constrained spatial maximum likelihood and strong-dependence bias correction |
 | ST06 | `GPULocalCollinearity`; `GPUGeneralizedGeographicallyWeightedRegression`; `GPUMultiscaleGeographicallyWeightedRegression` | Weighted collinearity diagnostics, exact GLM LOO bandwidth search, MGWR finite-grid/golden-section LOO or AICc selection, last-sweep AICc-weight bandwidth intervals, bandwidth-conditioned coefficient inference and [coefficient intervals from 2–32 caller-supplied response refits](./statistical-expansion.md#coefficient-intervals-from-bandwidth-reselection) | MGWR adaptive-neighbor selection, automatic resampling and production-scale coverage and performance studies |
 | ST07 | `GPUMultivariateLocalGearyPermutationTest` | Joint-vector conditional randomization, replay, equal-tail or esda minimum-tail p-values and optional Bonferroni adjustment | Exact upstream classification-label parity and additional correction families |
-| ST08 | `GPURankMarkov` | Full-rank/geographic-rank transitions, average ties in full-rank mode, interior interpolation, absolute-rank mobility and tiled GPU diagnostics above 64 transition states | Sparse transition storage |
+| ST08 | `GPURankMarkov`, `GPUSparseRankMarkov` | Full-rank and geographic-rank transitions, average ties in full-rank mode, interior interpolation, absolute-rank mobility, tiled dense diagnostics and observed counts in CSR | Sparse stationary solver and CSR diagnostics |
 | ST09 | `GPUFuzzyContiguity`, `GPUIslandAttachment` | Planar filled-polygon separation and nearest original-island attachment with added-edge provenance. Island attachment accepts planar or longitude/latitude representatives. | Geographic polygon contiguity, spherical topology repair and GEOS robust-predicate parity |
 | ST10 | `GPUSpatialCrossValidation`, `GPUSpatialCrossValidatedOLS`, `GPUNestedInterpolationValidation` | Block/group/environmental folds, buffers, bounded NNDM/kNNDM, training-only OLS and nested covariance/RBF selection with held-out metrics | [Explicit design, optimizer and capacity contracts](./spatial-validation-advanced.md) |
 | ST11 | `GPUSpatialInteraction`; [`GPUSpatialInteractionGLM`](../gpu-dataframe-analysis.md#gpuspatialinteractionglm) | Four constraint modes with grid or continuous bounded profile calibration, IPF, deviance and marginal residuals. The GLM fits multiple covariates with Poisson or fixed-dispersion NB2 and reports Fisher standard errors. | Mixed-graph GLM operation and CPU twin. |
@@ -366,9 +366,25 @@ those vectors. CR0 uses no degrees-of-freedom or finite-cluster correction.
 
 Validity is `1` for a finite covariance from a usable fit, which can include a boundary fit.
 A failed fit, an out-of-range label or a numerical failure writes `0` and a NaN matrix.
-On GPU, the unscaled slope rows of the inverse filtered Gram must fit in float32 even when
-the final sandwich would fit. The GPU uses a private profile residual to retain the filtered
-fit correction before applying `F`. The public residual uses the fit coefficients.
+
+On GPU, the ordinary path multiplies each cluster score by the slope rows of the inverse
+filtered Gram `G = (FD)ᵀ(FD)`. Before unscaling the inverse, the GPU checks the exponents
+of both divisions. If either reaches the highest float32 exponent bin or above, the GPU
+uses the equilibrated factor to solve against each cluster score. With
+`S = diag(sqrt(G[j,j]))` and cluster score `s`, solve `(S⁻¹ G S⁻¹) z = S⁻¹ s`. Divide the
+solved slope entries by their diagonal scales in `S` before forming the outer product.
+
+The scaled route requires diagonal entries of the normalized Cholesky factor of at least
+`1e-3`. For a nonzero raw row score product, both operands must be normal float32 values
+and their unbiased binary exponents must sum to a value in `[-126, 98]`. The scaled score
+components must have absolute value at most `2^60`. Each slope influence must have absolute
+value at most `2^(63 - ceil(log2(clusterCount)/2))`, where `clusterCount` is the selected axis
+length, including when labels group axis members. These conservative guards can withhold a
+covariance that would fit in float32. Filtered inputs, Gram and score accumulations, and
+dense-solve intermediates still need usable float32 values.
+
+The GPU uses a private profile residual to retain the filtered fit correction before
+applying `F`. The public residual uses the fit coefficients.
 
 GPU panels support up to 16,777,216 rows and 15 predictors, subject to device bindings and
 the graph command budget. Time and two-way effects also require
@@ -1053,7 +1069,7 @@ Supply sorted-unique CSR and one caller-selected packed `float32x2` representati
 Omit `spatialContext` for native planar distance. Planar comparisons scale coordinate differences
 to avoid overflow or underflow in squared distances. `outputWeights.spatialContext` publishes the
 context used for the search. The caller supplies polygon representatives and CSR topology. Weights
-are returned raw. Per-edge distance output remains unsupported.
+are returned raw.
 
 **Geographic representatives.** Set
 `spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}`. Pack longitude
@@ -1122,6 +1138,38 @@ refused. Supported caller status destinations are `count`, `requiredCount`, `ove
 `spatialContext`, `nearestSearch` and `reciprocal` are compile-time settings. Input and output
 view identities are captured at construction. The graph reads current input contents and rewrites
 status on each submission, including when a previously incomplete input recovers.
+
+**Added-link distances.** Supply a caller-owned, packed `GraphDataView<'float32'>` in
+`output.addedDistances` with the same length as `output.neighbors`. For a slot in
+`[output.offsets[source], output.offsets[source + 1])`, `source` is the source row ID and
+`output.neighbors[slot]` is the destination row ID. Read through the terminal CSR offset
+or optional `output.status.count`. Under truncation, the distances follow the retained
+sorted CSR prefix. Unused capacity is unspecified.
+
+An added link carries the winning candidate's Euclidean length in native planar units or
+its spherical central angle multiplied by the resolved radius. The default geographic
+length is in meters using the mean Earth radius. Set `units: 'kilometers'` for kilometers.
+A radius of 1 yields values numerically equal to angles in radians. Geographic evidence
+inherits the float32 ranking precision, including tiny angles that round to zero. The
+resolved radius must round to a positive normal float32 whose product with float32 π
+fits in float32. Planar lengths use the winning half-displacement. Subnormal components
+can flush to zero, so a nonzero separation of `2^-126` along one axis can publish zero.
+Planar lengths that overflow float32 carry NaN.
+
+Reciprocal added links use the originating island's winning value in both directions.
+When reciprocal insertion deduplicates a mutual attachment, both added directions use
+the lower row's winning value. Copied links carry NaN even if the input supplies distances
+or a reciprocal insertion reaches the same slot. Use `output.added` to distinguish copied
+slots from added slots, including added slots whose length is zero or NaN. Read provenance
+from the caller's output view and use `outputWeights` for ordinary CSR composition.
+For a distance-based transform, supply a separate complete `distances` column on the
+transform's weights input.
+
+The planner includes the distance output binding, four scratch bytes per input row and
+one extra CSR emit command. Keep the distance view in a separate physical buffer from
+`weights.offsets`, `weights.neighbors`, `output.offsets` and `output.attachment`, which
+the distance dispatch reads. Other input and output views, including status words, can
+share the distance buffer through disjoint logical byte ranges on the same graph handle.
 
 <a id="spatial-cross-validation-contract"></a>
 
@@ -1262,6 +1310,55 @@ stagnation, without the GPU iteration caps; exploratory recovery after failed in
 to 32 outer rounds. The contributor and both operation forms snapshot
 settings and coefficient arrays at construction.
 
+## `GPUSparseRankMarkov`
+
+`GPUSparseRankMarkov` counts observed transitions between adjacent periods and writes them in
+compressed sparse row (CSR) order. Import it from
+`@luma-contributors/analysis/gpu-spatial-analysis`. The ordinal defaults and transition-state
+conventions follow the [Rank Markov contract](#joint-randomization-and-rank-dynamics), which uses
+giddy 2.3.6 as its reference. Choose `GPURankMarkov` for dense probabilities, steady states and
+other dense diagnostics.
+
+| Prop | Contract |
+| --- | --- |
+| `values` | Packed period-major `float32` panel with the same number of rows in every period. Nonfinite observations are missing. |
+| `periodCount` | Integer from 2 to 65,536. |
+| `mask` | Optional packed `uint32` view with one word per location. Zero excludes the location from all periods. |
+| `mode` | `'full-rank'` follows each location through ranks and is the default. `'geographic-rank'` follows the occupants of each fixed rank through location states. |
+| `tieOrder` | `'giddy'` is the default ordinal tie order. `'row-id'` favors earlier rows. `'average'` is full-rank only and stores twice the mean rank as the state ID. |
+| `rankingMethod` | `'auto'` uses pairwise ranking through 64 rows and stable GPU sorting above it. Choose `'pairwise'` or `'sorted'` to set it explicitly. |
+| `missingPanel` | `'complete-case'` excludes incomplete rows. `'interpolate'` fills interior gaps on an equally spaced period axis when both endpoints are finite. |
+
+Provide packed views in `output`. For `n` locations, `stateCount` is `n` with ordinal ranks
+and `2 * n - 1` with average ties, including unused states.
+
+| Output | Layout |
+| --- | --- |
+| `ranks` | One `uint32` per observation. Excluded rows have `0xffffffff` in every period. |
+| `rowOffsets` | Exactly `stateCount + 1` `uint32` words. Row `s` occupies `[rowOffsets[s], rowOffsets[s + 1])`. Empty rows repeat an offset and the final offset equals `status.count`. |
+| `columnIndices`, `counts` | Equally sized packed `uint32` views. Destination states strictly increase within each row. Counts are positive and exact in the stored prefix. Entries beyond it are untouched. |
+| `status.count` | One `uint32` word with the smaller of entry capacity and `status.requiredCount`. |
+| `status.requiredCount` | One `uint32` word with the number of distinct observed pairs. |
+| `status.overflow` | One `uint32` word equal to 1 when capacity drops any observed pair, and 0 otherwise. |
+| `ignored` | Optional `uint32` word counting excluded adjacent-period observations, independent of entry capacity. |
+| `mobility` | Optional `float32` view with mean absolute rank displacement per adjacent period pair. Writes NaN with fewer than two included locations. |
+
+When capacity is insufficient, the CSR prefix retains pairs in ascending source and destination
+order and preserves each retained pair's full count. For a sizing query, set both entry capacities
+to zero. They may share the same empty view from the target graph. The producer still writes the
+offsets, status and requested panel outputs. To reconstruct a complete dense count table, first
+check that overflow is zero, then place each stored count at
+`from * stateCount + columnIndices[entry]` in a zero-initialized table.
+
+The producer sorts packed state-pair keys and counts their runs. Its transient scratch scales
+with panel length, and the caller's CSR storage scales with state count plus entry capacity.
+The panel and each entry view are capped at 2³¹ words. Sorted ranking accepts up to 65,535 rows
+with ordinal ties or 32,768 with average ties. Pairwise ranking accepts up to 64 rows.
+Packed bindings and scratch must fit the device. The status pass requires five storage buffers
+per shader stage, or seven with `ignored`. View shapes and options are fixed at construction.
+Panel values and mask contents can change between submissions. GPU float32 ordering and
+interpolation have the same portability limits as dense Rank Markov.
+
 ## Verification and evidence limits
 
 The generator `modules/analysis/test/oracles/statistics-coverage.py` pins NumPy 2.2.6 and SciPy 1.15.3.
@@ -1352,6 +1449,22 @@ Parameter-buffer settings packed by `getGPUSeeminglyUnrelatedRegressionParameter
 
 ::lens{scenario=gpu-spatial-analysis.probit-regression rung=graph caption="Inspect the executed GPU command graph."}
 
+{/* parameters: GPUProbitRegression generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUProbitRegression` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUProbitRegression`.
+
+- Packer: `getGPUProbitRegressionParameterValues(settings?)`, writes `GPU_PROBIT_REGRESSION_PARAMETER_LENGTH` (1) `float32` values.
+
+Parameter-buffer settings packed by `getGPUProbitRegressionParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `tolerance` (optional) | `number` | Relative step tolerance in (0, 1e-2]. Defaults to 1e-5. |
+
+{/* /parameters */}
+
 ### `GPULocalCollinearity`
 
 [Inputs, outputs and limits](#local-collinearity-contract).
@@ -1383,6 +1496,12 @@ device.limits)` before construction.
 ::lens{scenario=gpu-spatial-analysis.rank-markov rung=result caption="Inspect the estimates and explicit status outputs on synthetic inputs."}
 
 ::lens{scenario=gpu-spatial-analysis.rank-markov rung=graph caption="Inspect the executed GPU command graph."}
+
+### Sparse Rank Markov example
+
+[Inputs, outputs and limits](#gpusparserankmarkov).
+
+{/* lens:GPUSparseRankMarkov */}
 
 ### `GPUFuzzyContiguity`
 

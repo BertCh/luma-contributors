@@ -8,7 +8,10 @@ import {
   type GPUVolumeIsosurfaceProps
 } from '../../../src/raster-analysis/volume-isosurface/gpu-volume-isosurface';
 import {auditWGSLModule} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
-import {createNullWebGPUDevice, getParsedKernelSources} from '../../utils/gpu-contributor-test-utils';
+import {
+  createNullWebGPUDevice,
+  getParsedKernelSources
+} from '../../utils/gpu-contributor-test-utils';
 import {
   getBodyDiagonalTopology,
   makeCaseThirteenTunnel,
@@ -36,9 +39,12 @@ function withTopologyGraph(run: (graph: GPUCommandGraph, props: GPUVolumeIsosurf
         triangles: createTransientView(graph, 'triangles', 'uint32x3', 36),
         sourceCellRows: createTransientView(graph, 'source-cells', 'uint32', 36),
         status: {
-          count: scalar('count'), requiredCount: scalar('required-count'),
-          vertexCount: scalar('vertex-count'), requiredVertexCount: scalar('required-vertices'),
-          overflow: scalar('overflow'), complete: scalar('complete')
+          count: scalar('count'),
+          requiredCount: scalar('required-count'),
+          vertexCount: scalar('vertex-count'),
+          requiredVertexCount: scalar('required-vertices'),
+          overflow: scalar('overflow'),
+          complete: scalar('complete')
         }
       }
     });
@@ -47,7 +53,10 @@ function withTopologyGraph(run: (graph: GPUCommandGraph, props: GPUVolumeIsosurf
   }
 }
 
-it.each(['classic', null])('rejects unsupported topology %s with the contributor ID and limit', value => {
+it.each([
+  'classic',
+  null
+])('rejects unsupported topology %s with the contributor ID and limit', value => {
   withTopologyGraph((_graph, props) => {
     const topology = value as unknown as GPUVolumeIsosurfaceProps['topology'];
     expect(() => new GPUVolumeIsosurface({...props, topology})).toThrow(
@@ -58,14 +67,23 @@ it.each(['classic', null])('rejects unsupported topology %s with the contributor
 
 it('distinguishes two opposite checkerboard faces whose connections agree at both endpoints', () => {
   expect(traceRefinedTopology(makeOppositeCheckerboardFaces(false).values)).toMatchObject({
-    euler: 2, components: 2, nonManifoldEdges: 0, inconsistentEdges: 0
+    euler: 2,
+    components: 2,
+    nonManifoldEdges: 0,
+    inconsistentEdges: 0
   });
   expect(traceRefinedTopology(makeOppositeCheckerboardFaces(true).values)).toMatchObject({
-    euler: 0, components: 1, nonManifoldEdges: 0, inconsistentEdges: 0
+    euler: 0,
+    components: 1,
+    nonManifoldEdges: 0,
+    inconsistentEdges: 0
   });
 });
 
-it.each(['mc33', 'face-decider'] as const)('snapshots topology %s and declares the matching kernels', topology => {
+it.each([
+  'mc33',
+  'face-decider'
+] as const)('snapshots topology %s and declares the matching kernels', topology => {
   withTopologyGraph((graph, props) => {
     props.topology = topology;
     const contributor = new GPUVolumeIsosurface(props);
@@ -93,8 +111,16 @@ it.each(['mc33', 'face-decider'] as const)('snapshots topology %s and declares t
 });
 
 it('uses the analytic separator for a body tunnel narrower than a refinement cell', () => {
-  expect(getBodyDiagonalTopology(3 - 1 / 1024)).toEqual({euler: 2, components: 2, boundaryEdges: 6});
-  expect(getBodyDiagonalTopology(3 + 1 / 1024)).toEqual({euler: 0, components: 1, boundaryEdges: 6});
+  expect(getBodyDiagonalTopology(3 - 1 / 1024)).toEqual({
+    euler: 2,
+    components: 2,
+    boundaryEdges: 6
+  });
+  expect(getBodyDiagonalTopology(3 + 1 / 1024)).toEqual({
+    euler: 0,
+    components: 1,
+    boundaryEdges: 6
+  });
   expect(() => getBodyDiagonalTopology(3)).toThrow('requires a regular level');
 });
 
@@ -107,7 +133,8 @@ it('distinguishes the two skewed body diagonals by their off-center slice', () =
   expect(evaluateTrilinear(skewed, [1, 1, 0.75])).toBe(-1 / 2);
   // The center average is negative, but 10 - 28t + 20t² remains positive at its minimum.
   expect(traceRefinedTopology(Float32Array.of(-9, 1, 1, 1, 1, 1, 1, -1))).toMatchObject({
-    euler: 2, components: 2
+    euler: 2,
+    components: 2
   });
 });
 
@@ -126,15 +153,21 @@ it('establishes which corner joins in the published 13.5.2 counterexample', () =
   // Corner 1's slice value turns positive before t=0.07. Before then, A and C
   // are both positive and their product exceeds the largest possible negative B*D.
   expect(evaluateTrilinear(values, [1, 0, 0.07])).toBeGreaterThan(0);
-  const lowerBound = evaluateTrilinear(values, [0, 0, 0.07]) *
-    evaluateTrilinear(values, [1, 1, 0.07]);
+  const lowerBound =
+    evaluateTrilinear(values, [0, 0, 0.07]) * evaluateTrilinear(values, [1, 1, 0.07]);
   expect(lowerBound).toBeGreaterThan(values[1] * values[2]);
   expect(traceRefinedTopology(values)).toMatchObject({
-    euler: 1, components: 2, nonManifoldEdges: 0, inconsistentEdges: 0
+    euler: 1,
+    components: 2,
+    nonManifoldEdges: 0,
+    inconsistentEdges: 0
   });
 });
 
-it.each(['count', 'vertexCount'] as const)('rejects an unwritten or excessive live %s before decoding', name => {
+it.each([
+  'count',
+  'vertexCount'
+] as const)('rejects an unwritten or excessive live %s before decoding', name => {
   expect(() => validateTopologyReadbackCount(name, 0x7fc12345, 12)).toThrow(`test ${name}`);
   expect(() => validateTopologyReadbackCount(name, 13, 12)).toThrow(`test ${name}`);
   expect(() => validateTopologyReadbackCount(name, 12, 12)).not.toThrow();

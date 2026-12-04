@@ -13,3 +13,9 @@ export type {
 } from './cpu-raster-watershed-segmentation-operation';
 export {GPURasterWatershedSegmentationOperation} from './gpu-raster-watershed-segmentation-operation';
 export type {RasterWatershedSegmentationOperationProps} from './gpu-raster-watershed-segmentation-operation';
+
+export {GPURasterWatershedSeamEvidence} from './seam-evidence/index';
+export type {
+  GPURasterWatershedSeamEvidenceOutput,
+  GPURasterWatershedSeamEvidenceProps
+} from './seam-evidence/index';

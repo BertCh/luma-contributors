@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  normalizeMobileSAM,
-  projectMobileSAM
-} from '../segment-anything/mobile-sam-kernels';
+import {normalizeMobileSAM, projectMobileSAM} from '../segment-anything/mobile-sam-kernels';
 import {type MobileSAMTensor} from '../segment-anything/mobile-sam-program';
 import {getSAMVideoSpatialPosition, rotateSAMVideoSpatialRows} from './sam-video-position';
 import {findSAM2InvalidWords, type SAM2CompletionCheck} from './sam2-kernels';
 import type {SAM2Program} from './sam2-program';
-import {SAM2_VIDEO_MAXIMUM_MEMORY_CAPACITY, SAM2_VIDEO_MAXIMUM_POINTER_FRAMES} from './sam2-video-parameters';
+import {
+  SAM2_VIDEO_MAXIMUM_MEMORY_CAPACITY,
+  SAM2_VIDEO_MAXIMUM_POINTER_FRAMES
+} from './sam2-video-parameters';
 
 // At width 256 and the largest supported bank, these sizes keep the leading attention
 // summary below 128 MiB even with the seven-key tile on minimum workgroup storage.
@@ -45,7 +45,12 @@ export function planSAM2MemoryAttention(
   const slotLength = spatialLength + width;
 
   const pointerTime = program.allocate('pointer-time-sine', slots * width, 'float32');
-  program.kernel(pointerTime.name, {admission, parameters}, {pointerTime}, pointerTime.length, /* wgsl */ `
+  program.kernel(
+    pointerTime.name,
+    {admission, parameters},
+    {pointerTime},
+    pointerTime.length,
+    /* wgsl */ `
     let live = max(1u, admission[admissionOffset]) - 1u;
     let slot = index / ${width}u;
     let channel = index % ${width}u;
@@ -58,14 +63,23 @@ export function planSAM2MemoryAttention(
     let frequency = channel % ${width / 2}u / 2u;
     let phase = f32(age) / (f32(divisor) * pow(10000.0, f32(frequency) * ${4 / width}));
     pointerTime[pointerTimeOffset + index] = select(sin(phase), cos(phase), channel >= ${width / 2}u);
-  `);
+  `
+  );
   const pointerPosition = projectMobileSAM(
-    program, 'obj_ptr_tpos_proj', pointerTime, slots, width, memoryChannels
+    program,
+    'obj_ptr_tpos_proj',
+    pointerTime,
+    slots,
+    width,
+    memoryChannels
   );
 
-  const temporal = program.weight(
-    'maskmem_tpos_enc', [SAM2_VIDEO_MAXIMUM_MEMORY_CAPACITY, 1, 1, memoryChannels]
-  );
+  const temporal = program.weight('maskmem_tpos_enc', [
+    SAM2_VIDEO_MAXIMUM_MEMORY_CAPACITY,
+    1,
+    1,
+    memoryChannels
+  ]);
   const keys = program.allocate('video-positioned-memory', keyCount * memoryChannels, 'float32');
   const values = program.allocate('video-memory-values', keys.length, 'float32');
   const attentionMask = program.allocate('video-memory-attention-mask', keyCount, 'float32');
@@ -108,10 +122,17 @@ export function planSAM2MemoryAttention(
   checks.push({value: findSAM2InvalidWords(program, 'video-positioned-bank', keys), expected: 0});
 
   const positioned = program.allocate('video-positioned-current', vision.length, 'float32');
-  program.kernel(positioned.name, {vision}, {positioned}, vision.length, /* wgsl */ `
+  program.kernel(
+    positioned.name,
+    {vision},
+    {positioned},
+    vision.length,
+    /* wgsl */ `
     positioned[positionedOffset + index] =
       vision[visionOffset + index] + 0.1 * sinePosition(index / ${width}u, index % ${width}u);
-  `, {declarations: getSAMVideoSpatialPosition(side, width)});
+  `,
+    {declarations: getSAMVideoSpatialPosition(side, width)}
+  );
 
   const attend = (
     name: string,
@@ -124,16 +145,40 @@ export function planSAM2MemoryAttention(
     const keyWidth = cross ? memoryChannels : width;
     const query = projectMobileSAM(program, `${name}.q_proj`, current, rows, width, width);
     const key = projectMobileSAM(program, `${name}.k_proj`, keySource, keyRows, keyWidth, width);
-    const value = projectMobileSAM(program, `${name}.v_proj`, valueSource, keyRows, keyWidth, width);
-    const rotatedQuery = rotateSAMVideoSpatialRows(program, `${name}-rotate-query`, query, side, width, rows);
+    const value = projectMobileSAM(
+      program,
+      `${name}.v_proj`,
+      valueSource,
+      keyRows,
+      keyWidth,
+      width
+    );
+    const rotatedQuery = rotateSAMVideoSpatialRows(
+      program,
+      `${name}-rotate-query`,
+      query,
+      side,
+      width,
+      rows
+    );
     const rotatedKey = rotateSAMVideoSpatialRows(
-      program, `${name}-rotate-key`, key, side, width, cross ? spatialRows : rows
+      program,
+      `${name}-rotate-key`,
+      key,
+      side,
+      width,
+      cross ? spatialRows : rows
     );
     const response = program.attention(
       `${name}-attention`,
       {windowCount: 1, headCount: 1, queryCount: rows, keyCount: keyRows, headWidth: width},
-      rotatedQuery, rotatedKey, value,
-      {queryChunkRows: cross ? CROSS_QUERY_CHUNK_ROWS : SELF_QUERY_CHUNK_ROWS, mask: cross ? attentionMask : undefined}
+      rotatedQuery,
+      rotatedKey,
+      value,
+      {
+        queryChunkRows: cross ? CROSS_QUERY_CHUNK_ROWS : SELF_QUERY_CHUNK_ROWS,
+        mask: cross ? attentionMask : undefined
+      }
     );
     return projectMobileSAM(program, `${name}.out_proj`, response, rows, width, width);
   };
@@ -143,17 +188,25 @@ export function planSAM2MemoryAttention(
     const name = `memory_attention.layers.${layer}`;
     const beforeSelf = normalizeMobileSAM(program, `${name}.norm1`, current, width);
     const afterSelf = program.add(
-      `${name}-self-residual`, current,
+      `${name}-self-residual`,
+      current,
       attend(`${name}.self_attn`, beforeSelf, beforeSelf, beforeSelf, false)
     );
     const beforeCross = normalizeMobileSAM(program, `${name}.norm2`, afterSelf, width);
     const afterCross = program.add(
-      `${name}-cross-residual`, afterSelf,
+      `${name}-cross-residual`,
+      afterSelf,
       attend(`${name}.cross_attn_image`, beforeCross, keys, values, true)
     );
     const beforeMLP = normalizeMobileSAM(program, `${name}.norm3`, afterCross, width);
     const hidden = projectMobileSAM(
-      program, `${name}.linear1`, beforeMLP, rows, width, 8 * width, 'relu'
+      program,
+      `${name}.linear1`,
+      beforeMLP,
+      rows,
+      width,
+      8 * width,
+      'relu'
     );
     const response = projectMobileSAM(program, `${name}.linear2`, hidden, rows, 8 * width, width);
     current = program.add(`${name}-mlp-residual`, afterCross, response);

@@ -2,8 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
-import type {GPUSpatialContext, GPUTrajectoryGeometryFields} from '@luma-contributors/analysis/analysis-core';
+import {
+  createTransientView,
+  type GPUCommandGraph,
+  type GraphDataView
+} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUSpatialContext,
+  GPUTrajectoryGeometryFields
+} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUTrajectoryClosestApproach,
   type GPUTrajectoryClosestApproachProps

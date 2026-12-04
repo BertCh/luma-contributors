@@ -56,10 +56,12 @@ export const MOB10_FLOW_MODELS_AUDIT_CASES: readonly KernelAuditCase[] = [
       );
     }
   },
-  ...([
-    [1024, '1,024-zone reference route, dense matrix, with radii'],
-    [SMOOTHING_ZONES, 'maximum zones, dense matrix, with radii']
-  ] as const).map(
+  ...(
+    [
+      [1024, '1,024-zone reference route, dense matrix, with radii'],
+      [SMOOTHING_ZONES, 'maximum zones, dense matrix, with radii']
+    ] as const
+  ).map(
     ([zoneCount, name]): KernelAuditCase => ({
       exportName: 'GPUKernelFlowSmoothing',
       name,

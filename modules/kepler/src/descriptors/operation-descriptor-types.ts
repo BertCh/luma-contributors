@@ -57,6 +57,8 @@ export type KeplerOperationInputDescriptor = {
   kind: GPUSpatialAnalysisDataKind;
   /** Row semantics the method is meant for; absent when any will do. */
   rowSemantics?: readonly GPUAnalysisRowSemantics[];
+  /** Fixed numeric columns read by name without a mapping parameter. */
+  requiredNumericColumns?: readonly string[];
   fields: readonly KeplerOperationFieldDescriptor[];
 };
 

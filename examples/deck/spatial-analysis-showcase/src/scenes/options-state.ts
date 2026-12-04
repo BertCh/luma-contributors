@@ -83,6 +83,15 @@ export class OptionsStore {
 
   /** Sets one option and notifies listeners when the value changed. */
   set(id: string, value: OptionValue, source: OptionChangeSource = 'user'): void {
+    this.setValue(id, value, source, false);
+  }
+
+  private setValue(
+    id: string,
+    value: OptionValue,
+    source: OptionChangeSource,
+    restoring: boolean
+  ): void {
     if (!(id in this.defaults)) return;
     const spec = this.specs.find(candidate => candidate.id === id);
     if (spec?.kind === 'select' && typeof value === 'string') {
@@ -93,6 +102,13 @@ export class OptionsStore {
         spec.options.some(option => option.value === 'z-score')
       )
         value = 'z-score';
+    }
+    if (
+      restoring &&
+      spec?.kind === 'select' &&
+      !spec.options.some(option => option.value === value)
+    ) {
+      return;
     }
     const next = Array.isArray(value) ? ([value[0], value[1]] as const) : value;
     if (areValuesEqual(this.values[id], next)) return;
@@ -155,7 +171,7 @@ export class OptionsStore {
     return parts.join('~');
   }
 
-  /** Applies a string produced by {@link serialize}; unknown ids and malformed values are ignored. */
+  /** Applies a string produced by {@link serialize}; unknown ids and obsolete choices are ignored. */
   deserialize(text: string): void {
     for (const part of text.split('~')) {
       const separator = part.indexOf(':');
@@ -164,7 +180,7 @@ export class OptionsStore {
       const fallback = this.defaults[id];
       if (fallback === undefined) continue;
       const value = decodeValue(part.slice(separator + 1), fallback);
-      if (value !== undefined) this.set(id, value);
+      if (value !== undefined) this.setValue(id, value, 'user', true);
     }
   }
 }
@@ -185,5 +201,9 @@ function decodeValue(text: string, fallback: OptionValue): OptionValue | undefin
     const [low, high] = text.split('..').map(Number);
     return Number.isFinite(low) && Number.isFinite(high) ? ([low, high] as const) : undefined;
   }
-  return decodeURIComponent(text);
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return undefined;
+  }
 }

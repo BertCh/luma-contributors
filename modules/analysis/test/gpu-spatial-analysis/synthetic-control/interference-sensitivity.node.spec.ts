@@ -50,55 +50,92 @@ const REFUSALS: [
   (props: SensitivityViews, context: KernelAuditContext) => GPUSpatialInterferenceSensitivityProps
 ][] = [
   [/configurations must be an array/, props => ({...props, configurations: null!})],
-  [/configurations length must be an integer in \[1, 16\]/, props => ({
-    ...props,
-    configurations: []
-  })],
-  [/configurations length must be an integer in \[1, 16\]/, props => ({
-    ...props,
-    configurations: Array(17).fill(props.configurations[0])
-  })],
-  [/configurations\[0\] must supply spatialWeights and output/, props => ({
-    ...props,
-    configurations: Array(1)
-  })],
-  [/configurations\[0\]\.spatialWeights must be a square CSR port/, props => {
-    props.configurations[0].spatialWeights = null!;
-    return props;
-  }],
-  [/configurations\[0\]\.output must be a caller-owned view map/, props => {
-    props.configurations[0].output = null!;
-    return props;
-  }],
-  [/configurations\[0\]\.output\.status must be a map of uint32 scalar views/, props => {
-    props.configurations[0].output.status = null!;
-    return props;
-  }],
-  [/configurations\[0\]\.output\.status\.overflow.*supported/, (props, context) => {
-    Object.assign(props.configurations[0].output.status, {overflow: context.view('uint32', 1)});
-    return props;
-  }],
-  [/configurations\[0\]\.output\.supportCounts must be a view/, props => {
-    props.configurations[0].output.supportCounts = null!;
-    return props;
-  }],
-  [/configurations\[0\]\.output\.supportCounts must have 1 rows/, (props, context) => {
-    props.configurations[0].output.supportCounts = context.view('uint32x4', 2);
-    return props;
-  }],
-  [/configurations\[0\]\.output\.supportCounts.*uint32x4/, (props, context) => {
-    const {output} = props.configurations[0];
-    output.supportCounts = context.view('float32x4', 1) as unknown as typeof output.supportCounts;
-    return props;
-  }],
-  [/configurations output views must use distinct buffers/, props => {
-    props.configurations[1].output.supportCounts = props.configurations[0].output.supportCounts;
-    return props;
-  }],
-  [/outputs must not share buffers with inputs.*configurations\[0\].*configurations\[1\]/, props => {
-    props.configurations[0].output.status.complete = props.configurations[1].spatialWeights.status!.complete!;
-    return props;
-  }]
+  [
+    /configurations length must be an integer in \[1, 16\]/,
+    props => ({
+      ...props,
+      configurations: []
+    })
+  ],
+  [
+    /configurations length must be an integer in \[1, 16\]/,
+    props => ({
+      ...props,
+      configurations: Array(17).fill(props.configurations[0])
+    })
+  ],
+  [
+    /configurations\[0\] must supply spatialWeights and output/,
+    props => ({
+      ...props,
+      configurations: Array(1)
+    })
+  ],
+  [
+    /configurations\[0\]\.spatialWeights must be a square CSR port/,
+    props => {
+      props.configurations[0].spatialWeights = null!;
+      return props;
+    }
+  ],
+  [
+    /configurations\[0\]\.output must be a caller-owned view map/,
+    props => {
+      props.configurations[0].output = null!;
+      return props;
+    }
+  ],
+  [
+    /configurations\[0\]\.output\.status must be a map of uint32 scalar views/,
+    props => {
+      props.configurations[0].output.status = null!;
+      return props;
+    }
+  ],
+  [
+    /configurations\[0\]\.output\.status\.overflow.*supported/,
+    (props, context) => {
+      Object.assign(props.configurations[0].output.status, {overflow: context.view('uint32', 1)});
+      return props;
+    }
+  ],
+  [
+    /configurations\[0\]\.output\.supportCounts must be a view/,
+    props => {
+      props.configurations[0].output.supportCounts = null!;
+      return props;
+    }
+  ],
+  [
+    /configurations\[0\]\.output\.supportCounts must have 1 rows/,
+    (props, context) => {
+      props.configurations[0].output.supportCounts = context.view('uint32x4', 2);
+      return props;
+    }
+  ],
+  [
+    /configurations\[0\]\.output\.supportCounts.*uint32x4/,
+    (props, context) => {
+      const {output} = props.configurations[0];
+      output.supportCounts = context.view('float32x4', 1) as unknown as typeof output.supportCounts;
+      return props;
+    }
+  ],
+  [
+    /configurations output views must use distinct buffers/,
+    props => {
+      props.configurations[1].output.supportCounts = props.configurations[0].output.supportCounts;
+      return props;
+    }
+  ],
+  [
+    /outputs must not share buffers with inputs.*configurations\[0\].*configurations\[1\]/,
+    props => {
+      props.configurations[0].output.status.complete =
+        props.configurations[1].spatialWeights.status!.complete!;
+      return props;
+    }
+  ]
 ];
 
 for (const [message, revise] of REFUSALS) {
@@ -122,18 +159,24 @@ it('rejects missing and aliased support graph destinations in both operation for
     parameters: 'parameters',
     treatment: 'treatment',
     clusterIds: 'clusterIds',
-    configurations: [{
-      spatialWeights: {offsets: 'offsets', neighbors: 'neighbors', weights: 'weights'},
-      output: {
-        exposure: 'exposure',
-        coefficients: 'coefficients',
-        standardErrors: 'standardErrors',
-        validity: 'validity',
-        clusterCount: 'clusterCount',
-        supportCounts: '',
-        status: {complete: 'complete', invalidCount: 'invalidCount', inputIncomplete: 'inputIncomplete'}
+    configurations: [
+      {
+        spatialWeights: {offsets: 'offsets', neighbors: 'neighbors', weights: 'weights'},
+        output: {
+          exposure: 'exposure',
+          coefficients: 'coefficients',
+          standardErrors: 'standardErrors',
+          validity: 'validity',
+          clusterCount: 'clusterCount',
+          supportCounts: '',
+          status: {
+            complete: 'complete',
+            invalidCount: 'invalidCount',
+            inputIncomplete: 'inputIncomplete'
+          }
+        }
       }
-    }]
+    ]
   };
   for (const Operation of [
     GPUSpatialInterferenceSensitivityOperation,
@@ -208,7 +251,13 @@ it('matches hand-derived estimates and an independent dense DiD fit on CPU', () 
         expect(fit.standardErrors[component] * scale).toBeCloseTo(value * scale, 6);
       }
     }
-    for (const output of ['validity', 'clusterCount', 'complete', 'invalidCount', 'inputIncomplete'] as const) {
+    for (const output of [
+      'validity',
+      'clusterCount',
+      'complete',
+      'invalidCount',
+      'inputIncomplete'
+    ] as const) {
       expect(Array.from(fit[output])).toEqual(expected[output]);
     }
     for (const coefficients of [configuration.coefficients, expected.coefficients]) {
@@ -227,7 +276,9 @@ it('matches hand-derived estimates and an independent dense DiD fit on CPU', () 
     INTERFERENCE_PANEL_OPTIONS
   );
   for (const field of ['exposure', 'coefficients', 'standardErrors'] as const) {
-    expect(new Uint32Array(fits[0][field].buffer)).toEqual(new Uint32Array(standalone[field].buffer));
+    expect(new Uint32Array(fits[0][field].buffer)).toEqual(
+      new Uint32Array(standalone[field].buffer)
+    );
   }
 });
 
@@ -245,23 +296,33 @@ it('distinguishes unqualified support from invalid outcomes and insufficient clu
   expect(oneCluster.standardErrors.every(Number.isNaN)).toBe(true);
 
   panel.outcomes[0] = NaN;
-  const [invalidOutcome] = computeSpatialInterferenceSensitivityOnCPU(rows, INTERFERENCE_PANEL_OPTIONS);
+  const [invalidOutcome] = computeSpatialInterferenceSensitivityOnCPU(
+    rows,
+    INTERFERENCE_PANEL_OPTIONS
+  );
   expect(Array.from(invalidOutcome.supportCounts)).toEqual([1, 2, 1, 2]);
   expect(invalidOutcome.invalidCount[0]).toBe(1);
   expect(invalidOutcome.validity[0]).toBe(0);
 
   panel.treatment[5] = 2;
-  const [invalidTreatment] = computeSpatialInterferenceSensitivityOnCPU(rows, INTERFERENCE_PANEL_OPTIONS);
+  const [invalidTreatment] = computeSpatialInterferenceSensitivityOnCPU(
+    rows,
+    INTERFERENCE_PANEL_OPTIONS
+  );
   expect(Array.from(invalidTreatment.supportCounts)).toEqual([0, 0, 0, 0]);
   expect(invalidTreatment.invalidCount[0]).toBe(2);
 });
 
 it('refuses a missing CPU configuration before fitting it', () => {
   const {panel} = createInterferenceFixture();
-  expect(() => computeSpatialInterferenceSensitivityOnCPU(
-    {...panel, configurations: Array(1)},
-    INTERFERENCE_PANEL_OPTIONS
-  )).toThrow(/^spatial-interference-sensitivity configurations\[0\] must supply offsets, neighbors and weights/);
+  expect(() =>
+    computeSpatialInterferenceSensitivityOnCPU(
+      {...panel, configurations: Array(1)},
+      INTERFERENCE_PANEL_OPTIONS
+    )
+  ).toThrow(
+    /^spatial-interference-sensitivity configurations\[0\] must supply offsets, neighbors and weights/
+  );
 });
 
 it('applies the caller rank tolerance to a full-rank but weak exposure column', () => {
@@ -275,7 +336,10 @@ it('applies the caller rank tolerance to a full-rank but weak exposure column', 
   };
   const mapping = encodeInterferenceNetwork(configuration.network, configuration.strength);
   // The normalized within-group RMS is about 1.02e-5.
-  for (const [tolerance, validity] of [[1e-4, 0], [1e-6, 1]]) {
+  for (const [tolerance, validity] of [
+    [1e-4, 0],
+    [1e-6, 1]
+  ]) {
     panel.parameters[0] = tolerance;
     const expected = recomputeInterferenceFit(panel, configuration);
     const [fit] = computeSpatialInterferenceSensitivityOnCPU(
@@ -289,7 +353,10 @@ it('applies the caller rank tolerance to a full-rank but weak exposure column', 
 });
 
 it('reports malformed CSR arguments at the failing configuration index', () => {
-  const {panel, configurations: [{network, strength}]} = createInterferenceFixture();
+  const {
+    panel,
+    configurations: [{network, strength}]
+  } = createInterferenceFixture();
   const valid = encodeInterferenceNetwork(network, strength);
   for (const [change, message] of [
     [{offsets: undefined}, /offsets must be a Uint32Array/],
@@ -299,15 +366,22 @@ it('reports malformed CSR arguments at the failing configuration index', () => {
     [{weights: valid.weights.subarray(1)}, /weights must have 6 rows/]
   ] as const) {
     const invalid = {...valid, ...change} as typeof valid;
-    expect(() => computeSpatialInterferenceSensitivityOnCPU(
-      {...panel, configurations: [valid, invalid]},
-      INTERFERENCE_PANEL_OPTIONS
-    )).toThrow(new RegExp(`^spatial-interference-sensitivity configurations\\[1\\]\\.${message.source}`));
+    expect(() =>
+      computeSpatialInterferenceSensitivityOnCPU(
+        {...panel, configurations: [valid, invalid]},
+        INTERFERENCE_PANEL_OPTIONS
+      )
+    ).toThrow(
+      new RegExp(`^spatial-interference-sensitivity configurations\\[1\\]\\.${message.source}`)
+    );
   }
 });
 
 it('accepts 17 valid host mappings and rejects an empty configuration array', () => {
-  const {panel, configurations: [{network, strength}]} = createInterferenceFixture();
+  const {
+    panel,
+    configurations: [{network, strength}]
+  } = createInterferenceFixture();
   const mapping = encodeInterferenceNetwork(network, strength);
   const fits = computeSpatialInterferenceSensitivityOnCPU(
     {...panel, configurations: Array.from({length: 17}, () => mapping)},
@@ -318,8 +392,10 @@ it('accepts 17 valid host mappings and rejects an empty configuration array', ()
     expect(Array.from(fit.coefficients)).toEqual([2, 5, 4]);
     expect(Array.from(fit.supportCounts)).toEqual([1, 2, 1, 2]);
   }
-  expect(() => computeSpatialInterferenceSensitivityOnCPU(
-    {...panel, configurations: []},
-    INTERFERENCE_PANEL_OPTIONS
-  )).toThrow(/^spatial-interference-sensitivity configurations must be nonempty/);
+  expect(() =>
+    computeSpatialInterferenceSensitivityOnCPU(
+      {...panel, configurations: []},
+      INTERFERENCE_PANEL_OPTIONS
+    )
+  ).toThrow(/^spatial-interference-sensitivity configurations must be nonempty/);
 });

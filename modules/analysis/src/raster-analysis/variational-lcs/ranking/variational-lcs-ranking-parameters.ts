@@ -141,7 +141,8 @@ export function captureVariationalLCSRanking<Settings, Positions, Index, Score, 
     id,
     output.status,
     RANKING_STATUS_FIELDS,
-    name => `ranking.output.status.${String(name)} is unsupported; accepted fields are ${RANKING_STATUS_FIELDS.join(', ')}`
+    name =>
+      `ranking.output.status.${String(name)} is unsupported; accepted fields are ${RANKING_STATUS_FIELDS.join(', ')}`
   );
   return Object.freeze({
     parameters: captured.parameters,
@@ -165,12 +166,14 @@ export function validateVariationalLCSRanking(
     GPU_VARIATIONAL_LCS_RANKING_MAXIMUM_SEED_COUNT
   );
   const {output} = ranking;
-  const inputs = [[
-    'ranking.parameters',
-    ranking.parameters,
-    'float32',
-    GPU_VARIATIONAL_LCS_RANKING_PARAMETER_LENGTH
-  ]] as const;
+  const inputs = [
+    [
+      'ranking.parameters',
+      ranking.parameters,
+      'float32',
+      GPU_VARIATIONAL_LCS_RANKING_PARAMETER_LENGTH
+    ]
+  ] as const;
   const outputs = [
     ['ranking.output.positions', output.positions, 'float32x2', undefined],
     ['ranking.output.offsets', output.offsets, 'uint32', undefined],
@@ -190,7 +193,12 @@ export function validateVariationalLCSRanking(
     output.positions.length,
     ['ranking.output.sourceFeatureRows length', 'ranking.output.positions length']
   );
-  validateViewLength(id, 'ranking.output.offsets', output.offsets, output.sourceFeatureRows.length + 1);
+  validateViewLength(
+    id,
+    'ranking.output.offsets',
+    output.offsets,
+    output.sourceFeatureRows.length + 1
+  );
   validateViewLength(id, 'ranking.output.scores', output.scores, output.sourceFeatureRows.length);
   return {inputs, outputs};
 }

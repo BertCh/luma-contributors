@@ -46,15 +46,17 @@ export function simulateCrowdOnCPU(fixture: CrowdFixture) {
   // Split the packed inputs into ordinary per-destination rasters before stepping.
   const fields = Array.from({length: fixture.destinations?.count ?? 1}, (_, destinationRow) => {
     const start = destinationRow * cellCount;
-    return navigation.slice(start, start + cellCount).map((value, cell) =>
-      Number.isFinite(value) &&
-      value >= 0 &&
-      passability[cell] !== 0 &&
-      (fixture.navigationValidity?.[start + cell] ?? 1) !== 0 &&
-      (fixture.passabilityValidity?.[cell] ?? 1) !== 0
-        ? value
-        : undefined
-    );
+    return navigation
+      .slice(start, start + cellCount)
+      .map((value, cell) =>
+        Number.isFinite(value) &&
+        value >= 0 &&
+        passability[cell] !== 0 &&
+        (fixture.navigationValidity?.[start + cell] ?? 1) !== 0 &&
+        (fixture.passabilityValidity?.[cell] ?? 1) !== 0
+          ? value
+          : undefined
+      );
   });
   const getCell = (position: Point): Point => [
     Math.floor((position[0] - originX) / columnStep + pixelShift),
@@ -88,7 +90,13 @@ export function simulateCrowdOnCPU(fixture: CrowdFixture) {
       return undefined;
     }
     const arrived = Math.hypot(...difference(goal, position)) <= arrivalTolerance;
-    return {position, goal, arrived, velocity: arrived ? [0, 0] : speedLimit(velocity), destinationRow};
+    return {
+      position,
+      goal,
+      arrived,
+      velocity: arrived ? [0, 0] : speedLimit(velocity),
+      destinationRow
+    };
   });
   let candidateOverflow = 0;
   let stepCount = 0;

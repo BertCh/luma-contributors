@@ -403,7 +403,10 @@ export async function captureWorkflowIntermediateRun(
     const status = [];
     for (const copy of statusCopies) {
       const bytes = await copy.buffer.readAsync();
-      const value = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0, true);
+      const value = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(
+        0,
+        true
+      );
       status.push({
         stageId: copy.stageId,
         name: copy.name,
@@ -460,7 +463,12 @@ async function prepareDrainageCapture(
     sampled.elevation.length
   );
   const parameters = kit.importBufferView(graph, 'parameters', parameterBuffer, 'float32', 8);
-  const chain = await buildWorkflowIntermediateChain(graph, elevation, parameters, sampled.cellSize);
+  const chain = await buildWorkflowIntermediateChain(
+    graph,
+    elevation,
+    parameters,
+    sampled.cellSize
+  );
   parameterBuffer.write(getGPUTerrainFlowParameterValues(WORKFLOW_CAPTURE_PARAMETERS, chain.grid));
   return {
     chain,
@@ -536,7 +544,8 @@ async function prepareEmergingCapture(
   return {
     chain,
     input: {
-      source: 'Synthetic UTC observations, including one out-of-range month and one outside the lattice',
+      source:
+        'Synthetic UTC observations, including one out-of-range month and one outside the lattice',
       columns: EMERGING_CAPTURE_COLUMNS,
       rows: EMERGING_CAPTURE_ROWS,
       cellSize: 1,
@@ -628,7 +637,7 @@ export function renderWorkflowStagePixels(
     const maximum = cube ? Math.max(1, ...plotted) : calendar ? 12 : sliceCount - 1;
     const colors = Array.from(plotted, (value): readonly number[] => {
       if (packedColors) {
-        if ((value >>> 24) !== 255) throw new Error(`${stage.id} invalid rgba8 color ${value}`);
+        if (value >>> 24 !== 255) throw new Error(`${stage.id} invalid rgba8 color ${value}`);
         return [value & 255, (value >>> 8) & 255, (value >>> 16) & 255];
       }
       if (stage.id === 'emerging-hot-spots') {
@@ -642,9 +651,7 @@ export function renderWorkflowStagePixels(
         throw new Error(`${stage.id} invalid plot value ${value}`);
       }
       const fraction = (value - minimum) / (maximum - minimum);
-      return low.map((channel, index) =>
-        Math.round(channel + (high[index] - channel) * fraction)
-      );
+      return low.map((channel, index) => Math.round(channel + (high[index] - channel) * fraction));
     });
     for (let row = 0; row < plotHeight; row++) {
       for (let column = 0; column < plotWidth; column++) {

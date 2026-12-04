@@ -6,6 +6,11 @@ once. Published dataset revisions contain borrowed aggregate views of the preser
 batch allocations. Appending never packs batches or uploads previous rows again.
 Empty batches remain visible and source row offsets are cumulative original counts.
 
+Set `normalization.extendedTemporalTypes: true` to retain exact Arrow durations and
+YearMonth and DayTime intervals in `snapshot.value.timeSpanColumns`. See the
+[Kepler residency contract](../../../../docs/api/reused-analysis-preparation.md#kepler-residency)
+for buffer layouts, memory accounting and SQL limits.
+
 ```ts
 const stream = new KeplerArrowStreamPublisher({
   session,

@@ -361,12 +361,13 @@ test('resident Group By refuses publication after encoding a nonfinite null-key 
           {
             name: 'category',
             type: 'string',
-            analyzerType: 'STRING',
-            fieldIdx: 0,
-            id: 'key',
-            format: ''
+            analyzerType: 'STRING'
           },
-          {name: 'amount', type: 'real', analyzerType: 'FLOAT', fieldIdx: 1, id: 'amount', format: ''}
+          {
+            name: 'amount',
+            type: 'real',
+            analyzerType: 'FLOAT'
+          }
         ],
         columns: source.value.columns,
         dictionaries: source.value.prepared.dictionaries,

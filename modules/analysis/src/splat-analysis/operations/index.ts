@@ -532,6 +532,8 @@ export type {
   GPUSplatToTripletProps,
   GPUSplatTripletIdentity,
   GPUSplatTripletInput,
+  GPUSplatTripletMotionOutput,
+  GPUSplatTripletReference,
   GPUSplatTripletScene
 } from './splat-triplet/index';
 export {

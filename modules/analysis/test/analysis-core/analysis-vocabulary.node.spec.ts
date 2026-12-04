@@ -158,8 +158,16 @@ const COUNT_COLUMN_OUTPUTS: Readonly<Record<string, readonly string[]>> = {
 };
 
 const ISRA_GRID_COLUMNS = new Set(['iterationCount', 'converged', 'iterationLimitReached']);
+// Each view is indexed by compatibility block, with exactly blocks.length rows.
+const SPLAT_TRANSPORT_BLOCK_COLUMNS = new Set([
+  'iterationCount',
+  'converged',
+  'iterationLimitReached',
+  'invalidCount',
+  'approximation'
+]);
 
-function isGridResultColumn(
+function isResultColumn(
   layer: string,
   memberName: string,
   declaration: typescript.Declaration
@@ -172,6 +180,18 @@ function isGridResultColumn(
     owner.name.text === 'GPURasterSpectralISRAOutput'
   ) {
     return ISRA_GRID_COLUMNS.has(memberName);
+  }
+  if (
+    layer === 'splat-analysis' &&
+    typescript.isTypeAliasDeclaration(owner) &&
+    owner.name.text === 'GPUSplatTransportBlockDiagnostics' &&
+    declaration
+      .getSourceFile()
+      .fileName.split(sep)
+      .join('/')
+      .endsWith('/splat-analysis/transport-morph/blocked/gpu-splat-blocked-transport-morph.ts')
+  ) {
+    return SPLAT_TRANSPORT_BLOCK_COLUMNS.has(memberName);
   }
   if (memberName !== 'count') return false;
   if (layer === 'raster-analysis' && typescript.isPropertySignature(owner)) {
@@ -441,7 +461,7 @@ function getVocabularyFindings(
           }
         if (
           ownsOutput &&
-          !isGridResultColumn(layer, memberName, location) &&
+          !isResultColumn(layer, memberName, location) &&
           isMisplacedStatus(
             typeName,
             typeName + memberPath,

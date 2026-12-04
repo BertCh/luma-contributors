@@ -237,6 +237,7 @@ it('refuses invalid pinhole, pose, clipping and noise settings before packing', 
     [{depthSigmaSlope: 2}, 'depthSigmaSlope must be a finite number in [0, 1]'],
     [{depthResolution: -1}, 'depthResolution must be a finite number'],
     [{depthResolution: 1e-10}, 'depthResolution must be zero or at least'],
+    [{depthResolution: 2 ** -149}, 'depthResolution must be zero or at least'],
     [{incidenceDropout: -0.01}, 'incidenceDropout must be a finite number in [0, 1]'],
     [{seed: 2 ** 32}, 'seed must be an integer in [0, 4294967295]']
   ];
@@ -284,6 +285,26 @@ it('uses axial depth and each facet’s valid vertices, with half-up quantisatio
   expect(present.validity).toBe(1);
   expect(present.depth).toBe(2.5);
   expect(present.incidenceAngle).toBeCloseTo(Math.atan(0.125), 12);
+});
+
+it('uses the encoded resolution and clips the reconstructed float32 depth in the oracle', () => {
+  const elevation = [0, 0, 0, 0];
+  const settings = makeVirtualDepthCameraSettings(GRID, {
+    cameraPosition: [0.5, 0.5, 0.25],
+    depthResolution: 0.1
+  });
+  const [betweenBins] = computeVirtualDepthCameraReference(settings, 1, 1, elevation);
+  expect(betweenBins.depth).toBe(Math.fround(0.2));
+
+  const farPlane = {
+    ...settings,
+    cameraPosition: [0.5, 0.5, 1] as const,
+    depthResolution: 0.2,
+    maximumDepth: 1
+  };
+  const [measured] = computeVirtualDepthCameraReference(farPlane, 1, 1, elevation);
+  expect(measured.depth).toBe(1);
+  expect(measured.validity).toBe(1);
 });
 
 it('excludes out-of-range terrain before adding building height in the oracle', () => {
@@ -380,6 +401,10 @@ it('snapshots the grid, port maps and iteration budget and declares bounded kern
   expect(trace).toContain('iteration < MAXIMUM_ITERATIONS');
   expect(trace).toContain('const MAXIMUM_ITERATIONS: u32 = 3u;');
   expect(trace).toContain('vec4u(pixel, 0u, 2u, 0u)');
+  expect(trace).toContain('resolutionMagnitude = parameters[parametersOffset + 22u] & 0x7fffffffu');
+  expect(trace).toContain(
+    'resolutionMagnitude == 0u || camera.depthResolution >= MINIMUM_DEPTH_RESOLUTION'
+  );
   expect(getStorageBindingCount(trace)).toBe(6);
   expect(sources.get('virtual-depth-camera-assemble-surface')).toContain('buildingValidity');
   expect(sources.get('virtual-depth-camera-publish-status')).toContain('iterationLimitReached');

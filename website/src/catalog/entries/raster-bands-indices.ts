@@ -208,6 +208,190 @@ export const entries: CatalogEntry[] = [
     reference: 'api/gpu-terrain/operators',
     maturity: 'stable'
   },
+  {
+    id: 'raster-window-planning',
+    symbol: 'planRasterWindows',
+    kind: 'function',
+    importPath: IMPORT_PATH,
+    title: 'Budgeted raster windows',
+    summary: 'Plan disjoint raster cores and their input halos within a declared byte budget.',
+    explanation:
+      'Use the same plan to choose clipped source reads and publish only owned core cells. The host planner charges packed values, validity, scratch and readback across the requested slots. It returns bounds, translated grids and byte counts.',
+    interpretation: {
+      summary:
+        'Use each window’s clipped bounds for the read and its owned core bounds for the output.',
+      cautions: [
+        {
+          text: 'Grid axes, halo radii and the materialized input cell count must fit uint32. The budget and window count must fit JavaScript’s safe-integer range.'
+        },
+        {text: 'Use a finite, nonsingular affine that yields finite window origins.'},
+        {
+          text: 'The budget must cover the conservative reservation for at least a one-cell core in every requested slot. Include alignment, transfers and coexisting copies in the declared sizes.'
+        },
+        {
+          text: 'The caller manages source caches, reads, allocations, scheduling and device binding limits.'
+        }
+      ]
+    },
+    dataTypes: {input: [], output: []},
+    useCases: ['transform'],
+    domains: ['remote-sensing', 'data-engineering'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Affine grid of one raster level.', {required: true}),
+      makeParam(
+        'halo',
+        'number | readonly [number, number]',
+        'Full stencil radius in level pixels.',
+        {
+          default: '0'
+        }
+      ),
+      makeParam('maximumByteLength', 'number', 'Total budget for shared bytes and all slots.', {
+        required: true
+      }),
+      makeParam('concurrentSlots', 'number', 'Number of slots to reserve simultaneously.', {
+        default: '1'
+      }),
+      makeParam('inputLayout', '"clipped" | "padded"', 'Allocate the clipped input or full halo.', {
+        default: '"clipped"'
+      }),
+      makeParam(
+        'input',
+        'RasterWindowInputBandLayout',
+        'Band byte widths, validity and optional IDs.',
+        {required: true}
+      ),
+      makeParam(
+        'scratch',
+        'RasterWindowScratchLayout',
+        'Fixed and per-cell temporary bytes per slot.'
+      ),
+      makeParam(
+        'readback',
+        'RasterWindowBandLayout',
+        'Packed core staging layout with its validity.'
+      )
+    ],
+    outputs: [
+      makeOutput('grid', 'Readonly<GPURasterMetadata>', 'Snapshot of the level grid.'),
+      makeOutput('inputLayout', '"clipped" | "padded"', 'Selected input allocation layout.'),
+      makeOutput(
+        'concurrentSlots / sharedByteLength',
+        'number',
+        'Reserved slot count and shared bytes.'
+      ),
+      makeOutput('coreWidth / coreHeight', 'number', 'Core dimensions before edge clipping.'),
+      makeOutput(
+        'windowColumns / windowRows / windowCount',
+        'number',
+        'Shape and size of the window lattice.'
+      ),
+      makeOutput(
+        'reservedSlotByteLengths',
+        'RasterWindowByteLengths',
+        'Conservative per-slot byte breakdown.'
+      ),
+      makeOutput(
+        'reservedByteLength',
+        'number',
+        'Combined reservation for all slots and shared bytes.'
+      ),
+      makeOutput(
+        'getWindow',
+        '(index: number) => RasterWindow',
+        'Core, clipped and padded bounds, offsets, grids and exact declared bytes.'
+      )
+    ],
+    example: [
+      `import {makeGPURasterMetadata, planRasterWindows} from '${IMPORT_PATH}';`,
+      '',
+      'const band = {bandByteWidths: [4], validity: "shared"} as const;',
+      'const plan = planRasterWindows({',
+      '  grid: makeGPURasterMetadata({width: 7, height: 5}),',
+      '  halo: [2, 1],',
+      '  maximumByteLength: 1088,',
+      '  concurrentSlots: 2,',
+      '  input: {...band, bandIds: ["elevation"]},',
+      '  output: band,',
+      '  scratch: {bytesPerInputCell: 8},',
+      '  readback: band',
+      '});',
+      'const {availablePixelBounds, corePixelBounds} = plan.getWindow(0);',
+      '// Read availablePixelBounds and publish only corePixelBounds.'
+    ].join('\n'),
+    preview: {
+      kind: 'cells',
+      seed: 13,
+      caption: 'Illustrative raster grid for core and halo planning.'
+    },
+    related: ['make-raster-grid', 'make-raster-band', 'tiled-inference'],
+    reference: 'api/gpu-raster/operations',
+    maturity: 'experimental'
+  },
+  {
+    id: 'raster-band-calibration',
+    symbol: 'GPURasterBandCalibration',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Raster band calibration',
+    summary:
+      'Converts a native raster band into surface reflectance and validity on its original grid.',
+    explanation:
+      'Choose raw Sentinel-2 L2A DN, explicit asset scale and offset, or decoded float32 reflectance. Native nodata is checked before calibration, so valid negative and zero reflectance survive. Packed views span one band within uint32 indexing and device limits, and asset arithmetic requires finite float32 intermediates.',
+    dataTypes: {input: ['raster'], output: ['raster', 'table']},
+    useCases: ['transform'],
+    domains: ['remote-sensing', 'data-engineering'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Original raster grid with an invertible affine.', {
+        required: true
+      }),
+      makeParam(
+        'input',
+        'GPURasterBand',
+        'Native buffer or sampled texture, with optional mask and nodata.',
+        {required: true}
+      ),
+      makeParam(
+        'encoding',
+        'GPURasterBandCalibrationEncoding',
+        'Raw SAFE DN with baseline, explicit asset coefficients, or decoded float32.',
+        {required: true}
+      ),
+      makeParam(
+        'output',
+        'GPURasterBandCalibrationOutput',
+        'Caller-owned values and flags, with optional invalid count.',
+        {required: true}
+      )
+    ],
+    outputs: [
+      makeOutput('values', FLOAT, 'Dimensionless reflectance, or quiet NaN where invalid.'),
+      makeOutput('validity', UINT, 'One for usable pixels and zero for missing pixels.'),
+      makeOutput('status.invalidCount', UINT, 'Optional one-row count of missing pixels.')
+    ],
+    example: [
+      `import {GPURasterBandCalibration, type GPURasterBandCalibrationProps} from '${IMPORT_PATH}';`,
+      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      '',
+      'declare const graph: GPUCommandGraph;',
+      "declare const bands: Pick<GPURasterBandCalibrationProps, 'grid' | 'input' | 'output'>;",
+      '',
+      'const calibration = new GPURasterBandCalibration({',
+      '  ...bands,',
+      "  encoding: {kind: 'sentinel-2-l2a-dn', processingBaseline: '04.00'}",
+      '});',
+      'graph.add(calibration);',
+      'const reflectance = calibration.outputBand;'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      seed: 92,
+      caption: 'Probe reflectance and nodata on a synthetic Sentinel-style band.'
+    },
+    related: ['make-raster-band', 'normalized-burn-ratio', 'raster-mosaic'],
+    reference: 'api/gpu-raster/remote-sensing',
+    maturity: 'experimental'
+  },
 
   // Spectral indices --------------------------------------------------------------------------
   {
@@ -494,7 +678,11 @@ export const entries: CatalogEntry[] = [
     ],
     outputs: [
       makeOutput('outputMask', UINT, '1 where the source cell is valid and passes both bit tests.'),
-      makeOutput('validity', UINT, '1 where the source cell is present and its word differs from nodata.'),
+      makeOutput(
+        'validity',
+        UINT,
+        '1 where the source cell is present and its word differs from nodata.'
+      ),
       makeOutput('status.invalidInput', UINT, 'Optional one-row flag for overlapping masks.')
     ],
     example: [
@@ -511,8 +699,15 @@ export const entries: CatalogEntry[] = [
       'parameters.write(policy);',
       'compiled.encode(graph.device.commandEncoder, {parameters: undefined});'
     ].join('\n'),
-    preview: {kind: 'raster', caption: 'Change the required and rejected bits in synthetic QA words.'},
-    related: ['normalized-difference-water-index', 'enhanced-vegetation-index', 'raster-mask-polygons'],
+    preview: {
+      kind: 'raster',
+      caption: 'Change the required and rejected bits in synthetic QA words.'
+    },
+    related: [
+      'normalized-difference-water-index',
+      'enhanced-vegetation-index',
+      'raster-mask-polygons'
+    ],
     reference: 'api/gpu-raster/spectral-indices',
     maturity: 'experimental'
   },
@@ -891,12 +1086,21 @@ graph.add(new GPURasterBlockCompressedStatistics({
         'GPURasterTemporalWaveletTransformOutput["status"]',
         'Optional upstream completeness and overflow from the forward transform.'
       ),
-      makeParam('output', 'GPURasterTemporalWaveletTransformOutput', 'Caller-owned values and status.', {
-        required: true
-      })
+      makeParam(
+        'output',
+        'GPURasterTemporalWaveletTransformOutput',
+        'Caller-owned values and status.',
+        {
+          required: true
+        }
+      )
     ],
     outputs: [
-      makeOutput('values', 'GraphDataView<"sint32">', 'Full coefficient stack or reconstructed frames.'),
+      makeOutput(
+        'values',
+        'GraphDataView<"sint32">',
+        'Full coefficient stack or reconstructed frames.'
+      ),
       makeOutput(
         'status',
         '{complete: GPUStatusScalar; overflow: GPUStatusScalar}',
@@ -1548,6 +1752,94 @@ edit.write(getGPUDirtyRegionInvalidationParameterValues([6, 7, 10, 11]));`,
     maturity: 'stable'
   },
   {
+    id: 'polygon-attribute-burn',
+    symbol: 'GPUPolygonAttributeBurn',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Polygon attribute burn',
+    summary: 'Burns a polygon attribute into a georeferenced raster band with per-cell validity.',
+    explanation:
+      'Use cell-center coverage to transfer values such as building heights. Select the lowest feature row from a zone raster or the maximum eligible value across all covering polygons. Holes and uncovered cells stay invalid, and covered zero values remain valid.',
+    interpretation: {
+      summary:
+        'Probe overlapping footprints to see the selected height and distinguish a valid zero from a cell without an eligible height.',
+      cautions: [
+        {
+          text: 'Lowest feature row gathers only the zone winner. A masked or nonfinite winner leaves the cell invalid. An out-of-range zone or failed upstream completeness withholds the band.'
+        },
+        {
+          text: 'Maximum uses a raster-local, axis-aligned grid with positive x and nonzero y steps and at most 2²³ cells per axis. The crossing budget is an integer from 2 through 2³¹, subject to device storage binding limits. Prepare antimeridian or pole-crossing polygons before using longitude/latitude.'
+        },
+        {
+          text: 'Crossing overflow clears both planes in either policy. Invalid placement, nonfinite vertices or malformed offsets also withhold a maximum burn. A well-formed empty tile is complete with every cell invalid.'
+        }
+      ]
+    },
+    dataTypes: {input: ['polygons', 'raster', 'table'], output: ['raster']},
+    useCases: ['transform', 'relate'],
+    domains: ['data-engineering', 'cartography'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Georeference and affine cell order.', {
+        required: true
+      }),
+      makeParam(
+        'attributes',
+        FLOAT,
+        'One feature attribute per row. Nonfinite values are missing.',
+        {
+          required: true
+        }
+      ),
+      makeParam('mask', UINT, 'One keep flag per attribute row. Zero excludes the row.'),
+      makeParam(
+        'source',
+        'GPUPolygonAttributeBurnSource',
+        'Dense zone raster and status, or geometry, placement and crossing budget.',
+        {required: true}
+      ),
+      makeParam(
+        'output',
+        'GPUPolygonAttributeBurnOutput',
+        'Caller-owned planes and status. The planes are exposed through burn.band.',
+        {required: true}
+      )
+    ],
+    outputs: [
+      makeOutput('values', FLOAT, 'One attribute per cell. Invalid cells store +0.'),
+      makeOutput('validity', UINT, 'One for an eligible cell, including valid zero.'),
+      makeOutput('status.complete', UINT, 'One when the band is complete.'),
+      makeOutput('status.candidateOverflow', UINT, 'One when crossing capacity is insufficient.')
+    ],
+    example: [
+      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
+      `import {GPUPolygonAttributeBurn, getGPUPolygonRasterizationParameterValues, type GPUPolygonAttributeBurnProps} from '${IMPORT_PATH}';`,
+      '',
+      'declare const graph: GPUCommandGraph;',
+      "declare const ports: Pick<GPUPolygonAttributeBurnProps, 'grid' | 'attributes' | 'output'>;",
+      "declare const polygons: Extract<GPUPolygonAttributeBurnProps['source'], {overlapPolicy: 'maximum'}>['polygons'];",
+      'const packed = getGPUPolygonRasterizationParameterValues(ports.grid);',
+      "const placement = new GPUParameterBuffer(graph.device, {id: 'placement', format: 'float32', length: packed.length});",
+      'const burn = new GPUPolygonAttributeBurn({',
+      '  ...ports,',
+      "  source: {overlapPolicy: 'maximum', polygons, parameters: placement.importToGraph(graph), crossingCapacity: 1 << 20}",
+      '});',
+      'graph.add(burn);',
+      '// Pass burn.band, burn.grid and burn.output.status.complete to the next stage.',
+      'const compiled = await graph.compileAsync();',
+      'placement.write(packed);',
+      'compiled.encode(graph.device.commandEncoder, {parameters: undefined});'
+    ].join('\n'),
+    preview: {
+      kind: 'polygons',
+      seed: 41,
+      caption: 'Probe synthetic building heights, including an overlap and a valid zero.'
+    },
+    related: ['polygon-rasterization', 'raster-join', 'fractional-coverage'],
+    reference: 'api/gpu-raster/operations-analysis',
+    maturity: 'experimental'
+  },
+  {
     id: 'signed-distance-field',
     symbol: 'GPUSignedDistanceField',
     kind: 'class',
@@ -1649,9 +1941,14 @@ edit.write(getGPUDirtyRegionInvalidationParameterValues([6, 7, 10, 11]));`,
       makeParam('grid', 'GPUMeshSignedDistanceFieldGrid', 'Dense grid and seven placement words.', {
         required: true
       }),
-      makeParam('positions', 'GraphDataView<"float32x3">', 'Packed local Cartesian mesh positions.', {
-        required: true
-      }),
+      makeParam(
+        'positions',
+        'GraphDataView<"float32x3">',
+        'Packed local Cartesian mesh positions.',
+        {
+          required: true
+        }
+      ),
       makeParam('triangles', 'GraphDataView<"uint32x3">', 'Packed triangle vertex indices.', {
         required: true
       }),
@@ -1659,9 +1956,14 @@ edit.write(getGPUDirtyRegionInvalidationParameterValues([6, 7, 10, 11]));`,
         default: '256'
       }),
       makeParam('spatialContext', 'GPUSpatialContext', 'Optional local Cartesian frame metadata.'),
-      makeParam('output', 'GPUMeshSignedDistanceFieldOutput', 'Separate field and status buffers.', {
-        required: true
-      })
+      makeParam(
+        'output',
+        'GPUMeshSignedDistanceFieldOutput',
+        'Separate field and status buffers.',
+        {
+          required: true
+        }
+      )
     ],
     outputs: [
       makeOutput('distances', FLOAT, 'Signed distances in grid units, or NaN.'),
@@ -1930,6 +2232,226 @@ edit.write(getGPUDirtyRegionInvalidationParameterValues([6, 7, 10, 11]));`,
       caption: 'Four whole-cell counts per zone. Move to inspect a bin.'
     },
     related: ['raster-zonal-statistics', 'fractional-zonal-distribution', 'polygon-rasterization'],
+    reference: 'api/gpu-raster/operations-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'raster-window-execution',
+    symbol: 'RasterWindowExecution',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Windowed raster execution',
+    summary: 'Folds statistics across planned raster cores in order while bounding active windows.',
+    explanation:
+      'Supply a byte-budgeted plan, a clipped-window decoder and a callback that returns certified core statistics. The host runner drains callbacks and releases their temporary resources before a run settles.',
+    dataTypes: {input: ['raster'], output: ['table']},
+    useCases: ['summarize'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('plan', 'RasterWindowPlan', 'One affine level with 1–64 reserved slots.', {
+        required: true
+      }),
+      makeParam(
+        'decodedBandCount',
+        'number',
+        'Bands returned by the decoder before selection, 1–256.',
+        {required: true}
+      ),
+      makeParam(
+        'format',
+        'GPURasterScalarFormat',
+        'Native statistic format: float32, sint32 or uint32.',
+        {required: true}
+      ),
+      makeParam(
+        'histogramEdges',
+        'readonly number[]',
+        'Strictly increasing literal edges for 1–256 bins.',
+        {required: true}
+      ),
+      makeParam(
+        'readWindow',
+        'RasterWindowExecutionProps["readWindow"]',
+        'Decode exactly the clipped available bounds.',
+        {required: true}
+      ),
+      makeParam(
+        'executeWindow',
+        'RasterWindowExecutionProps["executeWindow"]',
+        'Run and read back a certified owned-core partial.',
+        {required: true}
+      ),
+      makeParam(
+        'windowOptions',
+        'RasterWindowExecutionProps["windowOptions"]',
+        'Optional band and alpha selection.'
+      ),
+      makeParam(
+        'output',
+        'RasterWindowExecutionOutput',
+        'Caller-owned statistics and completion flag.',
+        {required: true}
+      )
+    ],
+    outputs: [
+      makeOutput('sum', 'Float64Array', 'Exact coefficients are combined and rounded once.'),
+      makeOutput('minimum', 'Float64Array', 'Minimum valid sample. NaN for an empty result.'),
+      makeOutput('maximum', 'Float64Array', 'Maximum valid sample. NaN for an empty result.'),
+      makeOutput('validCount', 'Float64Array', 'Exact count of valid core cells.'),
+      makeOutput('histogram', 'Float64Array', 'Exact counts using the shared edges.'),
+      makeOutput(
+        'status',
+        'RasterWindowExecutionOutput["status"]',
+        'complete is one after all output slots are written.'
+      )
+    ],
+    interpretation: {
+      summary:
+        'Global counts cover each valid owned cell once, even where the input halos overlap.',
+      cautions: [
+        {
+          text: 'Each clipped decode is limited to 16,000,000 cells and a 128 MiB upload snapshot, including values, validity and completion.'
+        },
+        {
+          text: 'The source cell count must fit Number.MAX_SAFE_INTEGER. Counts are exact through that capacity.'
+        },
+        {
+          text: 'Callbacks own decoding, GPU commands, readback and any virtual padding. Release resources through deferRelease after safe settlement.'
+        },
+        {text: 'A failed or cancelled run clears completion and preserves the previous statistics.'}
+      ]
+    },
+    example: `import {
+  RasterWindowExecution, planRasterWindowExecution, type RasterWindowExecutionProps
+} from '@luma-contributors/analysis/raster-analysis';
+
+async function summarize(
+  planProps: Parameters<typeof planRasterWindowExecution>[0],
+  callbacks: Pick<RasterWindowExecutionProps, 'readWindow' | 'executeWindow' | 'output'>,
+  signal?: AbortSignal
+) {
+  const plan = planRasterWindowExecution(planProps, 1);
+  await new RasterWindowExecution({
+    ...callbacks, plan, decodedBandCount: 1, format: 'uint32',
+    histogramEdges: [0, 8, 16, 24, 32]
+  }).run(signal);
+  return callbacks.output;
+}`,
+    preview: {
+      kind: 'histogram',
+      seed: 410,
+      caption: 'The same core cells fold into one histogram.'
+    },
+    related: ['raster-window-reduction', 'raster-zonal-distribution'],
+    reference: 'api/gpu-raster/operations-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'raster-window-reduction',
+    symbol: 'GPURasterWindowReduction',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Raster core reduction',
+    summary: 'Counts and summarizes valid samples in the owned core of a resident raster window.',
+    explanation:
+      'Supply one packed scalar band with resident and core bounds on the same pixel lattice. The graph publishes a histogram, count, extrema and exact mergeable sum words.',
+    dataTypes: {input: ['raster'], output: ['table']},
+    useCases: ['summarize'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam(
+        'band',
+        'GPURasterBufferBand',
+        'Packed float32, sint32 or uint32 samples and optional validity.',
+        {required: true}
+      ),
+      makeParam(
+        'availablePixelBounds',
+        'GPURasterPixelBounds',
+        'Half-open bounds of the actual resident storage.',
+        {required: true}
+      ),
+      makeParam(
+        'corePixelBounds',
+        'GPURasterPixelBounds',
+        'Half-open owned bounds contained in the resident storage.',
+        {required: true}
+      ),
+      makeParam(
+        'histogramEdges',
+        'GraphDataView<GPURasterScalarFormat>',
+        'Native-format replayable edges, one more than the histogram length.',
+        {required: true}
+      ),
+      makeParam('inputComplete', UINT, 'Optional upstream certificate. One permits publication.'),
+      makeParam(
+        'output',
+        'GPURasterWindowReductionOutput',
+        'Caller-owned packed destinations and completion flag.',
+        {required: true}
+      )
+    ],
+    outputs: [
+      makeOutput(
+        'sum',
+        'GraphDataView<"sint32" | "uint32">',
+        '40 signed float sum digits or four unsigned integer byte totals.'
+      ),
+      makeOutput(
+        'extent',
+        'GraphDataView<GPURasterScalarFormat>',
+        'Two native-format extrema. Read only when the valid count is positive.'
+      ),
+      makeOutput('histogram', UINT, 'One count per bin. The final upper edge is inclusive.'),
+      makeOutput(
+        'validCount',
+        UINT,
+        'Valid core count, including samples outside the histogram range.'
+      ),
+      makeOutput(
+        'status',
+        'GPURasterWindowReductionOutput["status"]',
+        'complete clears for invalid edges or an incomplete upstream input.'
+      )
+    ],
+    interpretation: {
+      summary:
+        'Bars show owned cells with valid raw samples. Histogram bins use native-format edges.',
+      cautions: [
+        {
+          text: 'Zero-validity cells, native nodata and nonfinite floats are excluded. Consume results only when complete is one.'
+        },
+        {
+          text: 'Supports 1–256 bins, at most 16,000,000 core cells and 4,294,967,295 resident cells. Device allocation, binding and dispatch limits also apply.'
+        },
+        {
+          text: 'The preparation pass needs six storage bindings for floats and seven for integers. The command estimate is at most 31 nodes.'
+        },
+        {
+          text: 'Writable ranges must be disjoint. Import each physical buffer with a writable view through one graph handle.'
+        }
+      ]
+    },
+    example: `import {GPURasterWindowReduction, type GPURasterWindowReductionProps}
+  from '@luma-contributors/analysis/raster-analysis';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+function addCoreStatistics(
+  graph: GPUCommandGraph,
+  props: Pick<GPURasterWindowReductionProps, 'band' | 'histogramEdges' | 'output'>
+) {
+  return graph.add(new GPURasterWindowReduction({
+    ...props,
+    availablePixelBounds: [0, 0, 12, 10],
+    corePixelBounds: [1, 1, 11, 9]
+  }));
+}`,
+    preview: {
+      kind: 'histogram',
+      seed: 411,
+      caption: 'Move the two interior edges of a three-bin histogram.'
+    },
+    related: ['raster-window-execution', 'raster-zonal-distribution'],
     reference: 'api/gpu-raster/operations-analysis',
     maturity: 'experimental'
   },
@@ -2449,7 +2971,8 @@ edit.write(getGPUDirtyRegionInvalidationParameterValues([6, 7, 10, 11]));`,
     explanation:
       'Model how heat or concentration spreads on a square grid. Use explicit time steps within the stability limit or a bounded implicit solve. Choose zero-flux edges or pin them to a fixed value.',
     interpretation: {
-      summary: 'Read the evolved field from the state band and check convergence separately from Neumann mass balance.',
+      summary:
+        'Read the evolved field from the state band and check convergence separately from Neumann mass balance.',
       cautions: [
         {
           text: 'Explicit FTCS caps the Courant number at 0.25 and needs seven storage-buffer bindings per shader stage, or eight with state validity and both optional bands. Implicit Jacobi caps the Courant number at 65,536 and needs eight bindings.'
@@ -2714,6 +3237,126 @@ edit.write(getGPUDirtyRegionInvalidationParameterValues([6, 7, 10, 11]));`,
     maturity: 'experimental'
   },
   {
+    id: 'raster-terrain-wind',
+    symbol: 'GPURasterTerrainWind',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Terrain wind projection',
+    summary: 'Adjusts depth-integrated wind flux over terrain on a periodic metric grid.',
+    explanation:
+      'Set a flat upper surface above the DEM and supply ambient horizontal wind. A spectral projection reduces the discrete divergence of the face fluxes. Use the signed discharges to drive conservative tracer transport.',
+    interpretation: {
+      summary:
+        'Use the cell velocities for display and the face discharges for transport. Require complete status before using either.',
+      cautions: [
+        {
+          text: 'Both axes wrap and must be powers of two from 2 to 2048, subject to device limits. Affine axes must be orthogonal and spaced 2^-20 to 2^20 ground metres apart. Use a local metre grid or a metric CRS.'
+        },
+        {
+          text: 'Depth must be 2^-30 to 2^30 m. Raw elevation, scale, offset, upper surface elevation and each ambient velocity component have an absolute limit of 2^30. The solved potential is bounded by ±2^70 m³/s.'
+        },
+        {
+          text: 'The periodic Poisson solve limits each FFT input to a spread of 174 binary exponent steps and the nonconstant divisor ratio to 2^22. The device must support eight storage buffers per shader stage.'
+        },
+        {
+          text: 'Every cell’s rounded discharge residual per unit area must be within 1e-6 m/s plus 2^-16 times the larger local absolute face sum per unit area before and after projection. An incomplete frame clears validity and publishes NaN for depth, velocity and discharge.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster'], output: ['raster', 'table']},
+    useCases: ['model', 'simulate'],
+    domains: ['hydrology', 'ecology'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Orthogonal metric raster with periodic axes.', {
+        required: true
+      }),
+      makeParam('cellSizeMode', '"uniform"', 'Uniform metric spacing along each affine axis.', {
+        default: 'uniform'
+      }),
+      makeParam(
+        'elevation',
+        'GPURasterBufferBand<"float32">',
+        'Calibrated DEM with optional mask and raw no-data sentinel.',
+        {required: true}
+      ),
+      makeParam(
+        'velocity',
+        'GraphDataView<"float32x2">',
+        'Cell-centered ambient world x/y wind in m/s.',
+        {required: true}
+      ),
+      makeParam('parameters', FLOAT, 'Packed upper surface elevation in metres in the DEM datum.', {
+        required: true
+      }),
+      makeParam(
+        'output',
+        'GPURasterTerrainWindOutput',
+        'Distinct caller-owned cell, face and status destinations.',
+        {
+          required: true
+        }
+      )
+    ],
+    outputs: [
+      makeOutput('depth', FLOAT, 'Layer thickness in metres per cell.'),
+      makeOutput(
+        'velocity',
+        'GraphDataView<"float32x2">',
+        'Projected world x/y wind in m/s per cell.'
+      ),
+      makeOutput(
+        'faceDischargeX',
+        FLOAT,
+        'Signed column-normal discharge in m³/s, (width + 1) × height.'
+      ),
+      makeOutput(
+        'faceDischargeY',
+        FLOAT,
+        'Signed row-normal discharge in m³/s, width × (height + 1).'
+      ),
+      makeOutput('validity', UINT, 'One per cell on complete frames, otherwise zero.'),
+      makeOutput(
+        'status',
+        'GPURasterTerrainWindStatus',
+        'One uint32 word each for complete and invalidCount.'
+      )
+    ],
+    example: [
+      "import {Buffer} from '@luma.gl/core';",
+      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
+      `import {GPURasterTerrainWind, getGPURasterTerrainWindParameterValues, makeGPURasterBand, makeGPURasterMetadata} from '${IMPORT_PATH}';`,
+      'const graph = new GPUCommandGraph(device);',
+      'const grid = makeGPURasterMetadata({width: 4, height: 2, cellSize: [2, 3]});',
+      "const upload = <Format extends 'float32' | 'float32x2'>(id: string, format: Format, data: Float32Array) => {",
+      '  const usage = Buffer.STORAGE | Buffer.COPY_DST;',
+      '  const buffer = device.createBuffer({data, usage});',
+      '  const handle = graph.importBuffer({id, byteLength: buffer.byteLength, usage}, buffer);',
+      '  return graph.createDataView(handle, {format, length: grid.width * grid.height});',
+      '};',
+      "const elevation = makeGPURasterBand(upload('dem', 'float32', Float32Array.of(1, 2, 3, 2, 1, 1, 2, 1)), grid);",
+      "const velocity = upload('wind', 'float32x2', Float32Array.of(2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0));",
+      'const values = getGPURasterTerrainWindParameterValues({upperSurfaceElevation: 6});',
+      "const controls = new GPUParameterBuffer(device, {id: 'upper-surface', format: 'float32', length: values.length, values});",
+      'graph.add(new GPURasterTerrainWind({grid, elevation, velocity, parameters: controls.importToGraph(graph), output: {',
+      "  depth: createTransientView(graph, 'depth', 'float32', 8), velocity: createTransientView(graph, 'velocity', 'float32x2', 8),",
+      "  faceDischargeX: createTransientView(graph, 'column-discharge', 'float32', 10),",
+      "  faceDischargeY: createTransientView(graph, 'row-discharge', 'float32', 12),",
+      "  validity: createTransientView(graph, 'validity', 'uint32', 8),",
+      "  status: {complete: createTransientView(graph, 'complete', 'uint32', 1), invalidCount: createTransientView(graph, 'invalid', 'uint32', 1)}",
+      '}}));',
+      'const compiled = await graph.compileAsync();',
+      'compiled.encode(device.commandEncoder, {parameters: undefined}); device.submit();'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      caption: 'Synthetic terrain and the projected eastward face discharge.'
+    },
+    related: ['raster-spectral-poisson', 'raster-tracer-transport'],
+    reference: 'api/gpu-raster/terrain-wind',
+    maturity: 'experimental'
+  },
+  {
     id: 'view-factor-radiosity',
     symbol: 'GPURadiositySolve',
     kind: 'class',
@@ -2971,17 +3614,26 @@ function addAnalysis(graph: GPUCommandGraph, background: GraphDataView<'float32'
     kind: 'class',
     importPath: '@luma-contributors/analysis/analysis-core',
     title: 'Particle-filter localization',
-    summary: 'Updates a planar pose ensemble from odometry and one occupancy or landmark-range observation.',
+    summary:
+      'Updates a planar pose ensemble from odometry and one occupancy or landmark-range observation.',
     explanation:
       'Propagate up to 4,096 planar poses, normalize the observation-weighted masses and estimate the pose. When effective sample size falls below the caller threshold, one seeded offset drives systematic resampling.',
     interpretation: {
       summary:
         'The pose estimate and effective sample size describe the posterior before resampling.',
       cautions: [
-        {text: 'Poses and the observation share one native planar frame, with lengths bounded by 2^24 native units.'},
-        {text: 'The occupancy route accepts one packed probability band of up to 16,777,216 cells.'},
-        {text: 'The range route accepts one landmark with standard deviation of at least 2^-16 native units.'},
-        {text: 'Float32 underflow can drop tiny weights. The quantized CDF can change ancestor IDs near ties.'},
+        {
+          text: 'Poses and the observation share one native planar frame, with lengths bounded by 2^24 native units.'
+        },
+        {
+          text: 'The occupancy route accepts one packed probability band of up to 16,777,216 cells.'
+        },
+        {
+          text: 'The range route accepts one landmark with standard deviation of at least 2^-16 native units.'
+        },
+        {
+          text: 'Float32 underflow can drop tiny weights. The quantized CDF can change ancestor IDs near ties.'
+        },
         {text: 'A near-zero circular resultant leaves the heading undefined.'}
       ]
     },
@@ -3019,8 +3671,16 @@ function addAnalysis(graph: GPUCommandGraph, background: GraphDataView<'float32'
       makeOutput('weights / posteriorWeights', FLOAT, 'Next-state and pre-resampling weights.'),
       makeOutput('ancestorIds', UINT, 'Source row IDs for the next state, or 0xffffffff.'),
       makeOutput('validity', UINT, 'One for a populated next-state slot.'),
-      makeOutput('estimate', 'GraphDataView<"float32x3">', 'Posterior mean position and circular mean heading.'),
-      makeOutput('effectiveSampleSize', FLOAT, 'Posterior effective sample size before resampling.'),
+      makeOutput(
+        'estimate',
+        'GraphDataView<"float32x3">',
+        'Posterior mean position and circular mean heading.'
+      ),
+      makeOutput(
+        'effectiveSampleSize',
+        FLOAT,
+        'Posterior effective sample size before resampling.'
+      ),
       makeOutput('resampled', UINT, 'One when systematic resampling ran.'),
       makeOutput(
         'status',
@@ -3053,7 +3713,11 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
     randomKey: randomKey.importToGraph(graph)}));
   return {output, parameters, randomKey};
 }`,
-    preview: {kind: 'points', seed: 17, caption: 'Move a landmark to update synthetic pose particles.'},
+    preview: {
+      kind: 'points',
+      seed: 17,
+      caption: 'Move a landmark to update synthetic pose particles.'
+    },
     related: ['ensemble-kalman-filter', 'counter-random-stream'],
     reference: 'api/analysis-core/ensemble-kalman-filter',
     maturity: 'experimental'
@@ -3752,6 +4416,286 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
     maturity: 'stable'
   },
   {
+    id: 'raster-backscatter',
+    symbol: 'GPURasterBackscatter',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Linear radar backscatter',
+    summary:
+      'Converts declared intensity or power decibels to linear radar power on the same grid.',
+    explanation:
+      'Supply 1–16,777,216 calibrated float32 cells with identity scale and offset. Negative intensity, nonfinite or masked samples and power dB above 385.318359375 become nodata on their respective paths, and tiny powers can underflow to zero. One dispatch uses at most six storage bindings, subject to device limits.',
+    dataTypes: {input: ['raster', 'terrain'], output: ['raster', 'terrain', 'table']},
+    useCases: ['transform'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam(
+        'grid',
+        'GPURasterMetadata',
+        'Caller-aligned grid with a finite invertible affine.',
+        {required: true}
+      ),
+      makeParam(
+        'input',
+        'GPURasterBufferBand<"float32">',
+        'Calibrated packed band with optional validity and nodata.',
+        {required: true}
+      ),
+      makeParam(
+        'encoding',
+        'RadarBackscatterEncoding',
+        'Intensity is linear power. Decibels are 10 log10(power).',
+        {required: true}
+      ),
+      makeParam(
+        'inputComplete',
+        UINT,
+        'An optional one-word certificate. Only one admits the frame.'
+      )
+    ],
+    outputs: [
+      makeOutput('values', FLOAT, 'Linear power in the same pixel order. Invalid cells are NaN.'),
+      makeOutput('validity', UINT, 'One for a classified usable cell, zero for nodata.'),
+      makeOutput(
+        'status',
+        'Required<GPUCompletenessStatusPort>',
+        'One complete word certifies classification of the entire grid.'
+      )
+    ],
+    example: makeExample({
+      symbols: ['GPURasterBackscatter', 'makeGPURasterBand', 'makeGPURasterMetadata'],
+      setup: [GRID_LINE, 'const cellCount = grid.width * grid.height;'],
+      constructorSymbol: 'GPURasterBackscatter',
+      props: [
+        'grid, encoding: "decibels",',
+        "input: makeGPURasterBand(view('calibrated-db', 'float32', cellCount), grid),",
+        "output: {values: view('power', 'float32', cellCount),",
+        "  validity: view('power-validity', 'uint32', cellCount),",
+        "  status: {complete: view('complete', 'uint32', 1)}}"
+      ]
+    }),
+    preview: {
+      kind: 'raster',
+      seed: 61,
+      caption: 'Linear power from a masked synthetic radar band.'
+    },
+    related: ['lee-speckle-filter', 'tessera-radar-pack', 'galileo-radar-normalize'],
+    reference: 'api/gpu-raster/remote-sensing',
+    maturity: 'experimental'
+  },
+  {
+    id: 'lee-speckle-filter',
+    symbol: 'GPURasterLeeSpeckleFilter',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Lee speckle filter',
+    summary:
+      'Reduces radar speckle with a masked local Lee filter and caller-supplied noise variance.',
+    explanation:
+      'Apply plain Lee to 1–16,777,216 calibrated linear float32 cells with clipped or clamped borders and a radius from 0 to 8 pixels. Each dispatch uses up to seven storage bindings and two walks of at most 289 taps each. Invalid centers remain missing, and interior tiles need a halo equal to the radius.',
+    dataTypes: {input: ['raster', 'terrain'], output: ['raster', 'terrain', 'table']},
+    useCases: ['transform'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Source grid with a finite invertible affine.', {
+        required: true
+      }),
+      makeParam(
+        'input',
+        'GPURasterBufferBand<"float32">',
+        'Packed linear-power band with optional validity and nodata.',
+        {required: true}
+      ),
+      makeParam('radius', 'number', 'Integer square-window radius from 0 to 8 pixels.', {
+        required: true
+      }),
+      makeParam(
+        'borderMode',
+        'LeeSpeckleBorderMode',
+        'Clip at the grid edge or repeat edge and corner pixels.',
+        {default: 'nodata'}
+      ),
+      makeParam(
+        'parameters',
+        FLOAT,
+        'One finite nonnegative relative noise variance, equal to 1/ENL.',
+        {required: true}
+      ),
+      makeParam(
+        'inputComplete',
+        UINT,
+        'An optional one-word certificate. Only one admits the frame.'
+      )
+    ],
+    outputs: [
+      makeOutput('values', FLOAT, 'Filtered power on the source grid. Invalid cells are NaN.'),
+      makeOutput('validity', UINT, 'One for usable output, zero for nodata.'),
+      makeOutput(
+        'status',
+        'Required<GPUCompletenessStatusPort>',
+        'Complete is zero for a rejected certificate or variance word.'
+      )
+    ],
+    example: makeExample({
+      symbols: [
+        'getGPURasterLeeSpeckleFilterParameterValues',
+        'GPURasterLeeSpeckleFilter',
+        'makeGPURasterBand',
+        'makeGPURasterMetadata'
+      ],
+      setup: [GRID_LINE, 'const cellCount = grid.width * grid.height;'],
+      parameters: {format: 'float32', values: 'getGPURasterLeeSpeckleFilterParameterValues(0.25)'},
+      constructorSymbol: 'GPURasterLeeSpeckleFilter',
+      props: [
+        'grid, radius: 1,',
+        "input: makeGPURasterBand(view('power', 'float32', cellCount), grid),",
+        "output: {values: view('filtered', 'float32', cellCount),",
+        "  validity: view('filtered-validity', 'uint32', cellCount),",
+        "  status: {complete: view('complete', 'uint32', 1)}}"
+      ]
+    }),
+    preview: {
+      kind: 'raster',
+      seed: 62,
+      caption: 'Converted and filtered linear power on a synthetic radar tile.'
+    },
+    related: ['raster-backscatter', 'tessera-radar-pack', 'galileo-radar-normalize'],
+    reference: 'api/gpu-raster/remote-sensing',
+    maturity: 'experimental'
+  },
+  {
+    id: 'tessera-radar-pack',
+    symbol: 'GPUTesseraRadarPack',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'TESSERA radar packing',
+    summary:
+      'Packs aligned VV, VH and acquisition days into one TESSERA Nano Sentinel-1 orbit stream.',
+    explanation:
+      'Pack 1–64 pixels across 1–512 acquisitions in one orbit, with up to eight storage bindings per acquisition and device limits on every view. Linear RTC power converts to continuous scaled dB, and prepared values pass through. Masked samples and days outside 1–365 clear a slot, and the encoder accepts at most 512 acquisitions across both orbits.',
+    dataTypes: {input: ['raster', 'time-series'], output: ['time-series']},
+    useCases: ['transform'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Source grid of 1–64 aligned pixels.', {
+        required: true
+      }),
+      makeParam(
+        'encoding',
+        '"linear-rtc" | "prepared"',
+        'Convert linear RTC power to scaled dB or pass prepared values through.',
+        {required: true}
+      ),
+      makeParam(
+        'acquisitions',
+        'readonly TesseraRadarAcquisition[]',
+        'Co-registered calibrated VV and VH pairs from one orbit.',
+        {required: true}
+      ),
+      makeParam('dayOfYear', UINT, 'One uint32 ordinal day per acquisition, with 1–365 usable.', {
+        required: true
+      })
+    ],
+    outputs: [
+      makeOutput(
+        'observations',
+        FLOAT,
+        'Packed [pixel, acquisition, (VV, VH, day)] with zeroed masked slots.'
+      ),
+      makeOutput('mask', UINT, 'One per usable pixel and acquisition, zero when a slot is masked.'),
+      makeOutput(
+        'status',
+        'Required<GPUCompletenessStatusPort>',
+        'One complete word certifies that every slot was packed.'
+      )
+    ],
+    example: makeExample({
+      symbols: ['GPUTesseraRadarPack', 'makeGPURasterBand', 'makeGPURasterMetadata'],
+      setup: [
+        'const grid = makeGPURasterMetadata({width: 4, height: 4});',
+        'const cellCount = grid.width * grid.height;',
+        "const band = (id: string) => makeGPURasterBand(view(id, 'float32', cellCount), grid);"
+      ],
+      constructorSymbol: 'GPUTesseraRadarPack',
+      props: [
+        'grid, encoding: "linear-rtc",',
+        "acquisitions: [{verticalCopolarized: band('vv'), verticalCrossPolarized: band('vh')}],",
+        "dayOfYear: view('ordinal-day', 'uint32', 1),",
+        "output: {observations: view('observations', 'float32', 3 * cellCount),",
+        "  mask: view('mask', 'uint32', cellCount), status: {complete: view('complete', 'uint32', 1)}}"
+      ]
+    }),
+    preview: {
+      kind: 'raster',
+      seed: 64,
+      caption: 'Packed VV and ordinal dates from a synthetic orbit.'
+    },
+    related: ['lee-speckle-filter', 'tessera-nano-encoder', 'galileo-radar-normalize'],
+    reference: 'api/gpu-raster/remote-sensing',
+    maturity: 'experimental'
+  },
+  {
+    id: 'galileo-radar-normalize',
+    symbol: 'GPUGalileoRadarNormalize',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Galileo radar normalization',
+    summary: 'Maps one calibrated linear VV or VH band to normalized Galileo Sentinel-1 values.',
+    explanation:
+      'Pass 1–16,777,216 aligned float32 cells from one acquisition in the checkpoint radiometric reference. The normalization is unclamped, and zero or negative power is nodata. One dispatch needs up to six storage bindings, subject to device limits.',
+    dataTypes: {input: ['raster', 'terrain'], output: ['raster', 'terrain', 'table']},
+    useCases: ['transform'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Source grid with a finite invertible affine.', {
+        required: true
+      }),
+      makeParam(
+        'input',
+        'GPURasterBufferBand<"float32">',
+        'Calibrated linear-power band with optional validity and nodata.',
+        {required: true}
+      ),
+      makeParam('polarization', '"VV" | "VH"', 'Selects the published pretraining statistics.', {
+        required: true
+      }),
+      makeParam(
+        'inputComplete',
+        UINT,
+        'An optional one-word certificate. Only one admits the frame.'
+      )
+    ],
+    outputs: [
+      makeOutput('values', FLOAT, 'Normalized S1 values, with values outside [0, 1] retained.'),
+      makeOutput('validity', UINT, 'One for usable positive power, zero for nodata.'),
+      makeOutput(
+        'status',
+        'Required<GPUCompletenessStatusPort>',
+        'One complete word certifies classification of the entire grid.'
+      )
+    ],
+    example: makeExample({
+      symbols: ['GPUGalileoRadarNormalize', 'makeGPURasterBand', 'makeGPURasterMetadata'],
+      setup: [GRID_LINE, 'const cellCount = grid.width * grid.height;'],
+      constructorSymbol: 'GPUGalileoRadarNormalize',
+      props: [
+        'grid, polarization: "VV",',
+        "input: makeGPURasterBand(view('vv-power', 'float32', cellCount), grid),",
+        "output: {values: view('normalized-vv', 'float32', cellCount),",
+        "  validity: view('normalized-validity', 'uint32', cellCount),",
+        "  status: {complete: view('complete', 'uint32', 1)}}"
+      ]
+    }),
+    preview: {
+      kind: 'raster',
+      seed: 65,
+      caption: 'Galileo S1 values from a synthetic linear-power band.'
+    },
+    related: ['raster-backscatter', 'lee-speckle-filter', 'raster-galileo-encoder'],
+    reference: 'api/gpu-raster/remote-sensing',
+    maturity: 'experimental'
+  },
+  {
     id: 'morphological-reconstruction',
     symbol: 'GPURasterReconstruction',
     kind: 'class',
@@ -4088,19 +5032,33 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
     useCases: ['transform'],
     domains: ['three-d'],
     params: [
-      makeParam('grid', 'GPUVolumeGradientGrid', 'Dimensions and spacings of the shared volume grid.', {
-        required: true
-      }),
+      makeParam(
+        'grid',
+        'GPUVolumeGradientGrid',
+        'Dimensions and spacings of the shared volume grid.',
+        {
+          required: true
+        }
+      ),
       makeParam('values', FLOAT, 'Packed scalar samples with x varying fastest.', {required: true}),
       makeParam('validity', UINT, 'Nonzero marks a finite sample usable.'),
       makeParam('boundary', 'GPUVolumeGradientBoundary', 'One-sided or periodic edge stencils.', {
         required: true
       }),
-      makeParam('parameters', FLOAT, 'Live `[spacingX, spacingY, spacingZ]` in native linear units.'),
+      makeParam(
+        'parameters',
+        FLOAT,
+        'Live `[spacingX, spacingY, spacingZ]` in native linear units.'
+      ),
       makeParam('spatialContext', 'GPUSpatialContext', 'Planar frame with a native metric.'),
-      makeParam('output', 'GPUVolumeGradientOutput', 'Caller-owned gradient, validity and status.', {
-        required: true
-      })
+      makeParam(
+        'output',
+        'GPUVolumeGradientOutput',
+        'Caller-owned gradient, validity and status.',
+        {
+          required: true
+        }
+      )
     ],
     outputs: [
       makeOutput('gradient', 'GraphDataView<"float32x3">', 'Signed derivatives in x, y, z order.'),
@@ -4206,7 +5164,8 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
     kind: 'class',
     importPath: IMPORT_PATH,
     title: 'Volume occupancy fusion',
-    summary: 'Fuses depth or range rays into a dense grid of free, occupied, and unobserved voxels.',
+    summary:
+      'Fuses depth or range rays into a dense grid of free, occupied, and unobserved voxels.',
     explanation:
       'Supply unprojected ray origins and endpoints in local Cartesian coordinates. A surface return adds occupied evidence to its endpoint cell, and the other cells crossed for a positive length receive free evidence. Reuse the imported state buffers to retain evidence across submissions.',
     interpretation: {
@@ -4234,9 +5193,14 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       makeParam('origins', 'GraphDataView<"float32x3">', 'Packed local Cartesian ray origins.', {
         required: true
       }),
-      makeParam('endpoints', 'GraphDataView<"float32x3">', 'Packed surface returns or ray limits.', {
-        required: true
-      }),
+      makeParam(
+        'endpoints',
+        'GraphDataView<"float32x3">',
+        'Packed surface returns or ray limits.',
+        {
+          required: true
+        }
+      ),
       makeParam('hits', UINT, 'Nonzero for a surface return. Omission marks all rays as hits.'),
       makeParam('mask', UINT, 'Zero skips a ray. Omission includes every ray.'),
       makeParam(
@@ -4259,7 +5223,11 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       makeOutput('logOdds', 'GraphDataView<"sint32">', 'X-fastest log odds in units of 1/1024.'),
       makeOutput('validity', UINT, 'One observed flag per voxel in the same order.'),
       makeOutput('status.invalidCount', UINT, 'Count of unmasked nonfinite or zero-length rays.'),
-      makeOutput('status.invalidParameters', UINT, 'One if grid placement or settings are invalid.'),
+      makeOutput(
+        'status.invalidParameters',
+        UINT,
+        'One if grid placement or settings are invalid.'
+      ),
       makeOutput('status.complete', UINT, 'One if both diagnostics are zero for this submission.')
     ],
     example: [
@@ -4279,7 +5247,12 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       kind: 'raster',
       caption: 'A horizontal slice of a synthetic scan through a gap between two wall sections.'
     },
-    related: ['volume-voxelization', 'raster-occupancy-frontiers', 'splat-tsdf-fusion', 'volume-isosurface'],
+    related: [
+      'volume-voxelization',
+      'raster-occupancy-frontiers',
+      'splat-tsdf-fusion',
+      'volume-isosurface'
+    ],
     reference: 'api/gpu-raster/operations-analysis',
     maturity: 'experimental'
   },
@@ -4323,26 +5296,41 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
         'Dimensions of the aligned depth and feature rasters.',
         {required: true}
       ),
-      makeParam('splatCameraParameters', FLOAT, 'Packed column-major splat camera with half-integer pixel centers.', {
-        required: true
-      }),
-      makeParam('depth', 'GPURasterBufferBand<"float32">', 'First-visible calibrated camera-z depth.', {
-        required: true
-      }),
+      makeParam(
+        'splatCameraParameters',
+        FLOAT,
+        'Packed column-major splat camera with half-integer pixel centers.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'depth',
+        'GPURasterBufferBand<"float32">',
+        'First-visible calibrated camera-z depth.',
+        {
+          required: true
+        }
+      ),
       makeParam('values', FLOAT, 'Packed pixel-major features or probabilities.', {required: true}),
       makeParam('pixelWeights', FLOAT, 'Per-pixel confidence. Defaults to unit weights.'),
       makeParam('occupancy', UINT, 'Optional read-only packed occupancy on the same grid.'),
-      makeParam('parameters', FLOAT, 'Packed reset setting for the current submission.'),
-      makeParam('output', 'GPUSemanticVoxelFusionOutput', 'Imported semantic state and status.', {
-        required: true
-      })
+      makeParam('parameters', FLOAT, 'Packed reset setting for the current submission.')
     ],
-    moreRequired: ['cameraKind', 'featureCount'],
+    moreRequired: ['cameraKind', 'featureCount', 'output'],
     outputs: [
-      makeOutput('mean', FLOAT, 'One contiguous vector per voxel. NaN components for unseen voxels.'),
+      makeOutput(
+        'mean',
+        FLOAT,
+        'One contiguous vector per voxel. NaN components for unseen voxels.'
+      ),
       makeOutput('weightSum', FLOAT, 'Accumulated observation confidence per voxel.'),
       makeOutput('validity', UINT, 'One for voxels with resident semantic evidence.'),
-      makeOutput('status', 'GPUSemanticVoxelFusionStatus', 'Invalid inputs, approximation and completeness.')
+      makeOutput(
+        'status',
+        'GPUSemanticVoxelFusionStatus',
+        'Invalid inputs, approximation and completeness.'
+      )
     ],
     example: [
       "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
@@ -4466,15 +5454,30 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
         'Grid dimensions, brick table and optional dense atlas.',
         {required: true}
       ),
-      makeParam('spatialContext', 'GPUSpatialContext', 'Metric-free Cartesian lattice in native units.', {
-        default: 'Cartesian discrete grid'
-      }),
-      makeParam('rayStarts', 'GraphDataView<"sint32x3">', 'Start rows in corner-based lattice ticks.', {
-        required: true
-      }),
-      makeParam('rayEnds', 'GraphDataView<"sint32x3">', 'Exclusive end rows in the same units and order.', {
-        required: true
-      }),
+      makeParam(
+        'spatialContext',
+        'GPUSpatialContext',
+        'Metric-free Cartesian lattice in native units.',
+        {
+          default: 'Cartesian discrete grid'
+        }
+      ),
+      makeParam(
+        'rayStarts',
+        'GraphDataView<"sint32x3">',
+        'Start rows in corner-based lattice ticks.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'rayEnds',
+        'GraphDataView<"sint32x3">',
+        'Exclusive end rows in the same units and order.',
+        {
+          required: true
+        }
+      ),
       makeParam('maximumIterations', 'number', 'Maximum terminal intervals per ray.', {
         default: 'width + height + depth'
       }),
@@ -4486,7 +5489,11 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       )
     ],
     outputs: [
-      makeOutput('hits', 'GraphDataView<"uint32x4">', 'One [cellIndex, iterationCount, complete, iterationLimitReached] row per ray.')
+      makeOutput(
+        'hits',
+        'GraphDataView<"uint32x4">',
+        'One [cellIndex, iterationCount, complete, iterationLimitReached] row per ray.'
+      )
     ],
     example: [
       "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
@@ -4670,7 +5677,18 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
     title: 'Raster occupancy frontiers',
     summary: 'Labels regions of observed free cells bordering unknown space.',
     explanation:
-      'Supply one 2D grid of categorical uint32 occupancy or signed sint32 log odds. In log odds, negative is free, zero or positive is occupied, and a zero validity flag marks unknown space. Bind a horizontal volume-fusion slice directly. The grid limit is 1,073,741,823 cells subject to device storage and dispatch limits, and the table capacity ranges from zero through the cell count. Overflow drops the largest representative IDs from the table, and solver exhaustion withholds the exact count and can split regions while preserving the frontier mask.',
+      'Supply a 2D grid of categorical uint32 occupancy or sint32 log odds, including a horizontal slice from volume fusion. For log odds, negative means free, zero or positive means occupied, and zero validity marks unknown space. The frontier mask remains exact if the region table overflows or the solver exhausts its budget.',
+    interpretation: {
+      summary: 'Use the labels for region membership and the validity mask for frontier cells.',
+      cautions: [
+        {
+          text: 'The grid limit is 1,073,741,823 cells, subject to device storage and dispatch limits. Table capacity ranges from zero through the cell count.'
+        },
+        {
+          text: 'Overflow drops the largest representative IDs from the table. Solver exhaustion withholds the exact component count and can split regions.'
+        }
+      ]
+    },
     dataTypes: {input: ['raster'], output: ['raster', 'table']},
     useCases: ['classify', 'measure'],
     domains: ['cartography', 'three-d'],
@@ -4679,7 +5697,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       makeParam(
         'input',
         "GPURasterBufferBand<'uint32' | 'sint32'>",
-        'Packed categorical occupancy or signed log odds with identity calibration and optional validity.',
+        'Packed occupancy or log odds, with identity calibration and optional validity.',
         {required: true}
       ),
       makeParam('connectivity', '4 | 8', 'Use shared edges, or shared edges and corners.', {
@@ -4913,6 +5931,85 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
     maturity: 'experimental'
   },
   {
+    id: 'raster-to-points',
+    symbol: 'GPURasterToPoints',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Raster cells to points',
+    summary:
+      'Compacts valid raster cells into points with calibrated values and original cell IDs.',
+    explanation:
+      'Convert a scalar band into a point list in the grid’s native frame. Rotation, shear and reflection follow the affine. The GPU retains the first eligible cells in raster row order when capacity is smaller than demand.',
+    interpretation: {
+      summary:
+        'Bright dots are live output rows. Probe a source cell to see its original ID, the emitted value and the live count out of the required count.',
+      cautions: [
+        {
+          text: 'Float32 XY can merge nearby centers at large coordinate magnitudes. Use a relative planar origin for small cells in a large grid CRS. Geographic horizontal axes require degrees. Placement uses the native frame without CRS transformation or longitude wrapping.'
+        },
+        {
+          text: 'Grid axes are limited to 16,777,217 cells each, and total grid cells and point capacity are each capped at 1,073,741,824. Device buffer, binding and dispatch limits may be smaller. The packed axes must preserve a nonzero determinant and its sign, and each absolute placement term sum must fit 2^127.'
+        },
+        {
+          text: 'Integer nodata is compared before float32 calibration, which can round large retained integer samples. A zero-length destination supports count-only operation. Scatter uses seven storage bindings and the count-only status path uses five.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster'], output: ['points', 'table']},
+    useCases: ['transform'],
+    domains: ['remote-sensing', 'cartography'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Source dimensions, affine, registration and CRS.', {
+        required: true
+      }),
+      makeParam(
+        'values',
+        'GPURasterBand',
+        'Packed band or 32-bit scalar texture with Texture.SAMPLE.',
+        {
+          required: true
+        }
+      ),
+      makeParam('spatialContext', 'GPUSpatialContext', 'Output frame and optional storage origin.'),
+      makeParam('parameters', FLOAT, 'Six packed float32 affine placement words.', {
+        required: true
+      }),
+      makeParam('output', 'GPURasterToPointsOutput', 'Equal-capacity columns and exact status.', {
+        required: true
+      })
+    ],
+    outputs: [
+      makeOutput('positions', 'GraphDataView<"float32x2">', 'XY in the retained grid frame.'),
+      makeOutput('values', FLOAT, 'Calibrated value of each retained cell.'),
+      makeOutput('ids', UINT, 'Original zero-based, row-major raster cell ID.'),
+      makeOutput('status.count', UINT, 'Live prefix length.'),
+      makeOutput('status.requiredCount', UINT, 'Exact number of eligible cells.'),
+      makeOutput('status.overflow', UINT, '1 when capacity omits eligible cells.')
+    ],
+    example: [
+      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
+      `import {GPURasterToPoints, getGPURasterToPointsParameterValues, type GPURasterToPointsProps} from '${IMPORT_PATH}';`,
+      '',
+      'declare const graph: GPUCommandGraph;',
+      "declare const ports: Pick<GPURasterToPointsProps, 'grid' | 'values' | 'output' | 'spatialContext'>;",
+      'const packed = getGPURasterToPointsParameterValues(ports.grid, ports.spatialContext);',
+      "const parameters = new GPUParameterBuffer(graph.device, {id: 'placement', format: 'float32', length: packed.length});",
+      'const points = new GPURasterToPoints({...ports, parameters: parameters.importToGraph(graph)});',
+      'graph.add(points);',
+      'const compiled = await graph.compileAsync();',
+      'parameters.write(packed);',
+      'compiled.encode(graph.device.commandEncoder, {parameters: undefined});'
+    ].join('\n'),
+    preview: {
+      kind: 'points',
+      caption: 'Probe the points emitted from a synthetic raster with nodata holes.'
+    },
+    related: ['raster-sampling', 'raster-mask-polygons'],
+    reference: 'api/gpu-raster/operations-analysis',
+    maturity: 'experimental'
+  },
+  {
     id: 'raster-mask-polygon-simplification',
     symbol: 'GPURasterMaskPolygonSimplification',
     kind: 'class',
@@ -5068,6 +6165,88 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       caption: 'Compare corner joins and probe the global labels written across tile seams.'
     },
     related: ['raster-connected-components', 'watershed-segmentation', 'region-adjacency-graph'],
+    reference: 'api/gpu-raster/raster-patches',
+    maturity: 'experimental'
+  },
+  {
+    id: 'watershed-seam-evidence',
+    symbol: 'GPURasterWatershedSeamEvidence',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Watershed seam evidence',
+    summary:
+      'Maps resolved tile-local watershed labels to global marker keys for seam reconciliation.',
+    explanation:
+      'Supply one packed tile core and a sorted, unique table of positive local labels through 0xfffffffd. Each row applies to all occurrences of its label, and the caller supplies matching marker IDs across tiles. Zero is a valid key, 0xffffffff means no evidence, and a malformed table suppresses all keys and clears completeness.',
+    dataTypes: {input: ['raster', 'table'], output: ['raster']},
+    useCases: ['classify'],
+    domains: ['ecology', 'remote-sensing'],
+    params: [
+      makeParam('labels', UINT, 'Packed row-major watershed labels for one halo-free tile core.', {
+        required: true
+      }),
+      makeParam('inputComplete', 'GPUStatusScalar', 'One-word watershed convergence certificate.', {
+        required: true
+      }),
+      makeParam(
+        'markerLabels',
+        UINT,
+        'Strictly increasing local labels in [1, 0xfffffffd]. May be empty.',
+        {
+          required: true
+        }
+      ),
+      makeParam('globalMarkerIds', UINT, 'One ID per table row. Use 0xffffffff for unknown IDs.', {
+        required: true
+      }),
+      makeParam(
+        'output',
+        'GPURasterWatershedSeamEvidenceOutput',
+        'Caller-owned key and validity planes plus one completion word.',
+        {required: true}
+      )
+    ],
+    outputs: [
+      makeOutput('keys', UINT, 'One global key per cell, or 0xffffffff for missing evidence.'),
+      makeOutput(
+        'validity',
+        UINT,
+        'One per resolved local cell, including cells with unknown keys.'
+      ),
+      makeOutput(
+        'status',
+        '{complete: GPUStatusScalar}',
+        'One for a converged watershed and well-formed table.'
+      )
+    ],
+    example: [
+      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      `import {GPURasterWatershedSeamEvidence, type GPURasterWatershedSeamEvidenceOutput, type GPURasterWatershedSegmentationProps} from '${IMPORT_PATH}';`,
+      '',
+      'declare const graph: GPUCommandGraph;',
+      "declare const watershed: GPURasterWatershedSegmentationProps['output'];",
+      "declare const markerLabels: GraphDataView<'uint32'>;",
+      "declare const globalMarkerIds: GraphDataView<'uint32'>;",
+      'declare const output: GPURasterWatershedSeamEvidenceOutput;',
+      '',
+      'graph.add(new GPURasterWatershedSeamEvidence({',
+      '  labels: watershed.labels, inputComplete: watershed.status.converged,',
+      '  markerLabels, globalMarkerIds, output',
+      '}));',
+      'const compiled = graph.compile();'
+    ].join('\n'),
+    interpretation: {
+      summary: 'Matching keys can approve a join across an equal-class border contact.',
+      cautions: [
+        {text: 'The original labels and resolved validity still define tile-local membership.'},
+        {text: 'WebGPU storage and dispatch limits bound tile and table sizes.'}
+      ]
+    },
+    preview: {
+      kind: 'classification',
+      caption: 'Change the right tile’s marker IDs and probe the keys at the seam.'
+    },
+    related: ['tile-seam-reconciliation', 'watershed-segmentation'],
     reference: 'api/gpu-raster/raster-patches',
     maturity: 'experimental'
   },
@@ -5396,6 +6575,96 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
     maturity: 'experimental'
   },
   {
+    id: 'road-tile-preparation',
+    symbol: 'GPURoadTilePreparation',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Road probability tile preparation',
+    summary: 'Extends road masks across tile seams before tracing the network.',
+    explanation:
+      'Follow eight-neighbour weak paths from strong seeds across side and corner seams. A two-pass square halo closes gaps within each supplied grade.',
+    interpretation: {
+      summary:
+        'Probe the synthetic road mask to see which cells hysteresis reached or closing filled.',
+      cautions: [
+        {
+          text: 'Up to 64 resident cores and 262,144 cells summed across padded windows, including holes and separate grades. The overview grid cell count fits uint32.'
+        },
+        {
+          text: 'Cores must be disjoint within a grade. Supply grades explicitly. The preparation consumes probability bands supplied by the caller.'
+        },
+        {
+          text: 'Closing radius is 0 to 8 pixels. Propagation is limited to 1 to 1,024 rounds per window and the aggregate graph command budget. WebGPU requires seven storage bindings per stage and 8 × 8 workgroups. Device binding and dispatch limits apply.'
+        },
+        {
+          text: 'At the iteration limit, the masks retain reached cells with complete cleared. Invalid thresholds clear both masks while retaining observation validity.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster'], output: ['raster', 'table']},
+    useCases: ['transform'],
+    domains: ['remote-sensing', 'transport'],
+    params: [
+      makeParam(
+        'grid',
+        'Pick<GPURasterMetadata, "width" | "height">',
+        'Shared overview grid extent.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'tiles',
+        'readonly GPURoadTilePreparationTile[]',
+        'Resident probability cores, half-open bounds and optional grades.',
+        {required: true}
+      ),
+      makeParam('thresholds', FLOAT, 'Packed inclusive weak and strong thresholds in [0, 1].', {
+        required: true
+      }),
+      makeParam('closingRadius', 'number', 'Square closing radius in pixels, from 0 to 8.', {
+        default: '1'
+      }),
+      makeParam('maximumIterations', 'number', 'Propagation rounds per window, from 1 to 1,024.', {
+        default: '64'
+      }),
+      makeParam(
+        'output',
+        'GPURoadTilePreparationOutput',
+        'Caller-owned packed core masks and batch status words.',
+        {required: true}
+      )
+    ],
+    outputs: [
+      makeOutput(
+        'tiles',
+        'readonly GPURoadTilePreparationMask[]',
+        'Pre-closing mask, closed mask and observation validity per input core.'
+      ),
+      makeOutput(
+        'status',
+        'GPURoadTilePreparationOutput["status"]',
+        'Threshold validity, completeness, convergence, rounds and limit flag.'
+      )
+    ],
+    example: [
+      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      `import {GPURoadTilePreparation, type GPURoadTilePreparationProps} from '${IMPORT_PATH}';`,
+      '',
+      'declare const graph: GPUCommandGraph;',
+      'declare const props: GPURoadTilePreparationProps;',
+      'graph.add(new GPURoadTilePreparation(props));',
+      '// Pass each core mask and batch status to addPreparedRoadExtractionRecipe.'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      caption: 'Probe a weak road chain and a two-cell gap crossing the same tile seam.'
+    },
+    related: ['road-extraction', 'road-endpoint-stitching', 'morphological-reconstruction'],
+    reference: 'api/gpu-raster/expansion-lenses',
+    maturity: 'experimental'
+  },
+  {
     id: 'road-endpoint-stitching',
     symbol: 'GPURoadEndpointStitching',
     kind: 'class',
@@ -5412,7 +6681,7 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
           text: 'Up to 64 tiles, 1,048,576 tile cells and 1,048,576 planned undirected edges or seam links. Each full retracing rectangle fits 262,144 cells including gaps. The global grid fits uint32. An optional localOrigin subtracts a common origin from positions. WebGPU requires eight storage bindings per stage, and shared command and device binding limits apply.'
         },
         {
-          text: 'Retracing uses post-processed masks. Cross-tile hysteresis and closing, grade inference and travel restrictions remain separate work. Thinning can erase small strokes. Costs exclude travel within contracted junctions.'
+          text: 'Prepare the probability cores together with GPURoadTilePreparation when weak roads or closing gaps cross a seam. Supply grades explicitly and apply travel restrictions separately. Thinning can erase small strokes. Costs exclude travel within contracted junctions.'
         },
         {
           text: 'Check complete before routing. Missing direct attachment maps, capacity loss or exhausted retracing budgets can yield partial output. Geographic and Web Mercator distances are approximate and require axis-aligned grids with ground-step components bounded by 2^126.'
@@ -5430,10 +6699,17 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
         'Halo-free bounds, grade, network evidence and optional border attachment maps.',
         {required: true}
       ),
-      makeParam('parameters', FLOAT, 'Packed global affine and minimumSpurLength.', {required: true}),
-      makeParam('cellSizeMode', 'GPURasterCellSizeMode', 'Affine units or approximate ground metres.', {
-        default: 'uniform'
+      makeParam('parameters', FLOAT, 'Packed global affine and minimumSpurLength.', {
+        required: true
       }),
+      makeParam(
+        'cellSizeMode',
+        'GPURasterCellSizeMode',
+        'Affine units or approximate ground metres.',
+        {
+          default: 'uniform'
+        }
+      ),
       makeParam('spatialContext', 'GPUSpatialContext', 'Common frame and metric context.'),
       makeParam('maximumIterations', 'number', 'Pruning rounds per retraced component, 0 to 64.', {
         default: '8'
@@ -5458,7 +6734,11 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
         'Node positions and directed CSR with length weights.'
       ),
       makeOutput('nodes', 'GPURoadEndpointStitchingOutput["nodes"]', 'Live node count.'),
-      makeOutput('pieces', 'GPURoadEndpointStitchingOutput["pieces"]', 'Live undirected edge count.'),
+      makeOutput(
+        'pieces',
+        'GPURoadEndpointStitchingOutput["pieces"]',
+        'Live undirected edge count.'
+      ),
       makeOutput(
         'status',
         'GPURoadEndpointStitchingOutput["status"]',
@@ -5632,9 +6912,14 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
         'Step count, step-limit flag, invalid agents and optional snapshot certificate.',
         {required: true}
       ),
-      makeParam('threshold', FLOAT, 'One finite cutoff. Valid cells strictly above it enter thinning.', {
-        required: true
-      }),
+      makeParam(
+        'threshold',
+        FLOAT,
+        'One finite cutoff. Valid cells strictly above it enter thinning.',
+        {
+          required: true
+        }
+      ),
       makeParam('parameters', 'GPUParameterBuffer<"float32">', '10 words seeded by the recipe.', {
         required: true
       }),
@@ -5644,9 +6929,14 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       makeParam('maximumThinningIterations', 'number', 'Thinning rounds from 1 to 1,024.', {
         default: '64'
       }),
-      makeParam('output', 'GPURasterSkeletonNetworkOutput', 'Caller-owned edges, nodes and status.', {
-        required: true
-      })
+      makeParam(
+        'output',
+        'GPURasterSkeletonNetworkOutput',
+        'Caller-owned edges, nodes and status.',
+        {
+          required: true
+        }
+      )
     ],
     outputs: [
       makeOutput(
@@ -5659,13 +6949,21 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
         'GPUPhysarumTrailNetworkRecipeResult["intermediates"]',
         'Guarded threshold mask and inherited validity.'
       ),
-      makeOutput('status', 'GPURecipeStatusPort', 'Named simulation, threshold and network evidence.'),
+      makeOutput(
+        'status',
+        'GPURecipeStatusPort',
+        'Named simulation, threshold and network evidence.'
+      ),
       makeOutput(
         'contributors',
         'readonly GPUCommandNodeProducer<never>[]',
         'Recipe contributors in graph declaration order.'
       ),
-      makeOutput('estimatedCommandNodeCount', 'number', 'Upper bound on the expanded command graph.')
+      makeOutput(
+        'estimatedCommandNodeCount',
+        'number',
+        'Upper bound on the expanded command graph.'
+      )
     ],
     example: [
       "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
@@ -5851,6 +7149,111 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
     maturity: 'stable'
   },
   {
+    id: 'raster-object-classification',
+    symbol: 'addRasterObjectClassificationRecipe',
+    kind: 'recipe',
+    importPath: IMPORT_PATH,
+    title: 'Raster object classification',
+    summary:
+      'Classifies marker watershed segments from band means and shape, then traces equal-class regions as polygons.',
+    explanation:
+      'Supply 1–16 co-registered bands and a packed classification forest with one feature per band plus cell and exposed-face counts. Priority floods accept up to 16,384 cells, while the minimum-spanning-forest route uses its own plateau order and accepts up to 262,144 cells subject to device, aggregation and forest work limits.',
+    interpretation: {
+      summary:
+        'The live run classifies sparse watershed segments and traces class regions with an illustrative tree.',
+      cautions: [
+        {text: 'Calibrated partial sums must remain finite in float32.'},
+        {
+          text: 'A band without valid support follows the missing route. A nonfinite mean with valid support suppresses the prediction.'
+        },
+        {
+          text: 'Segment capacity is one to the grid cell count and retains the lowest IDs. Polygon capacities retain whole polygons.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster'], output: ['raster', 'polygons', 'table']},
+    useCases: ['classify', 'transform'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Common raster dimensions and affine.', {
+        required: true
+      }),
+      makeParam('input', 'GPURasterBand', 'Elevation band for the marker watershed.', {
+        required: true
+      }),
+      makeParam('markers', UINT, 'One marker ID per cell. Eligible IDs span 1 to 0xfffffffd.', {
+        required: true
+      }),
+      makeParam(
+        'watershed',
+        'GPURasterObjectClassificationRecipeProps["watershed"]',
+        'Watershed method, connectivity and work budget.',
+        {default: 'Four-neighbor scikit-image priority flood'}
+      ),
+      makeParam('bands', 'readonly GPURasterBand[]', 'Calibrated means in model feature order.', {
+        required: true
+      }),
+      makeParam(
+        'forest',
+        'GPURasterObjectClassificationRecipeProps["forest"]',
+        'Packed caller forest with one feature per band plus two shape features.',
+        {required: true}
+      ),
+      makeParam(
+        'polygonParameters',
+        FLOAT,
+        'Borrowed affine placement for replay, packed by the mask polygonizer.'
+      ),
+      makeParam(
+        'localOrigin',
+        'readonly [number, number]',
+        'Fixed polygon origin. Supply this or polygonParameters.'
+      )
+    ],
+    moreRequired: ['output'],
+    outputs: [
+      makeOutput(
+        'outputs',
+        'GPURasterObjectClassificationOutput',
+        'Segment IDs, features, predictions, class raster and compact polygons.'
+      ),
+      makeOutput(
+        'intermediates.segmentRows',
+        UINT,
+        'Feature row per cell. Cells without a row contain 0xffffffff.'
+      ),
+      makeOutput('status', 'GPURecipeStatusPort', 'Named status and completeness views.'),
+      makeOutput(
+        'contributors',
+        'GPURasterObjectClassificationRecipeResult["contributors"]',
+        'Contributors in declaration order.'
+      ),
+      makeOutput('estimatedCommandNodeCount', 'number', 'Upper bound on declared graph commands.')
+    ],
+    example: [
+      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      `import {addRasterObjectClassificationRecipe, type GPURasterObjectClassificationRecipeProps} from '${IMPORT_PATH}';`,
+      '',
+      'function classifyObjects(graph: GPUCommandGraph, props: GPURasterObjectClassificationRecipeProps) {',
+      '  // Supply the common grid, elevation, markers, bands, packed forest and output views.',
+      '  const {outputs, status} = addRasterObjectClassificationRecipe(graph, props);',
+      '  return {classIds: outputs.classIds, polygons: outputs.polygons, status};',
+      '}'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      caption: 'Probe watershed segments, tree predictions and class-region outlines.'
+    },
+    related: [
+      'watershed-segmentation',
+      'raster-zonal-statistics',
+      'patch-metrics',
+      'raster-mask-polygons'
+    ],
+    reference: 'api/gpu-raster/remote-sensing',
+    maturity: 'experimental'
+  },
+  {
     id: 'raster-superpixels',
     symbol: 'GPURasterSuperpixels',
     kind: 'class',
@@ -5879,9 +7282,14 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       makeParam('parameters', FLOAT, 'Nine per-frame words for compactness and raw nodata.', {
         required: true
       }),
-      makeParam('connectivity', "4 | 'none'", 'Split into four-connected groups or keep seed labels.', {
-        default: '4'
-      }),
+      makeParam(
+        'connectivity',
+        "4 | 'none'",
+        'Split into four-connected groups or keep seed labels.',
+        {
+          default: '4'
+        }
+      ),
       makeParam('maximumIterations', 'number', 'Clustering rounds from 1 to 64.', {default: '10'}),
       makeParam(
         'maximumConnectivityIterations',
@@ -6195,7 +7603,11 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       kind: 'classification',
       caption: 'Probe instance IDs across four tiles and adjust the cuts to reopen the hole.'
     },
-    related: ['segmentation-topology-cleanup', 'tile-seam-reconciliation', 'watershed-segmentation'],
+    related: [
+      'segmentation-topology-cleanup',
+      'tile-seam-reconciliation',
+      'watershed-segmentation'
+    ],
     reference: 'api/gpu-raster/operations-analysis',
     maturity: 'experimental'
   },
@@ -6317,6 +7729,83 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
 
   // Reprojection and remote sensing -----------------------------------------------------------
   {
+    id: 'raster-window',
+    symbol: 'GPURasterWindow',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Decoded raster window',
+    summary: 'Publishes decoded raster samples and validity as ordered, GPU-resident bands.',
+    explanation:
+      'Pass a decoded numeric loaders.gl window to publish its selected bands on the clipped grid. The adapter accepts mixed planar and homogeneous layouts, retains calibration and registration, and applies nodata, alpha and supplied masks.',
+    interpretation: {
+      summary:
+        'Read per-band validity for usable samples and available bounds for coverage. `status.complete` certifies publication of the clipped window.',
+      cautions: [
+        {
+          text: 'The input is limited to 16,000,000 cells and 256 bands. Staging is limited to 134,217,728 bytes, including validity and status, before device limits.'
+        },
+        {
+          text: 'The clipped affine must yield finite world coordinates at all four extremal sample centers. Integer samples widen exactly and float64 rounds to float32.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster'], output: ['raster']},
+    useCases: ['transform'],
+    domains: ['remote-sensing', 'data-engineering'],
+    params: [
+      makeParam('raster', 'NumericRasterData', 'Decoded georeferenced numeric raster payload.', {
+        required: true
+      }),
+      makeParam(
+        'window',
+        'RasterWindowOptions',
+        'Band order, halo and core bounds, and alpha selection.',
+        {default: '{}'}
+      ),
+      makeParam(
+        'output',
+        'GPURasterWindowOutput',
+        'Exact-length value, validity and status views.',
+        {
+          required: true
+        }
+      )
+    ],
+    outputs: [
+      makeOutput(
+        'bands',
+        'readonly GPURasterWindowBandOutput[]',
+        'Packed values and validity views in selected order.'
+      ),
+      makeOutput('status.complete', UINT, 'One row. 1 means the clipped window was published.')
+    ],
+    example: [
+      `import {Buffer} from '@luma.gl/core';`,
+      `import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';`,
+      `import {describeRasterWindow, GPURasterWindow} from '${IMPORT_PATH}';`,
+      '',
+      `const graph = new GPUCommandGraph(device);`,
+      `const raster = await source.getRasterForRegion(region);`,
+      `const window = {bands: [1, 0]};`,
+      `const {bands, pixelCount} = describeRasterWindow(raster, window);`,
+      `const usage = Buffer.STORAGE | Buffer.COPY_DST;`,
+      `const resident = new GPURasterWindow({raster, window, output: {`,
+      `  bands: bands.map(({id, format}) => ({`,
+      `    values: createTransientView(graph, id, format, pixelCount, usage),`,
+      `    validity: createTransientView(graph, id + '-valid', 'uint32', pixelCount, usage)`,
+      `  })),`,
+      `  status: {complete: createTransientView(graph, 'complete', 'uint32', 1, usage)}`,
+      `}});`,
+      `graph.add(resident);`,
+      `const compiled = await graph.compileAsync();`,
+      `compiled.encode(device.commandEncoder, {parameters: undefined});`
+    ].join('\n'),
+    preview: {kind: 'raster', seed: 97, caption: 'Masked samples in a decoded raster window.'},
+    related: ['raster-reprojection', 'tile-mosaic-reprojection', 'raster-mosaic'],
+    reference: 'api/gpu-raster/remote-sensing',
+    maturity: 'stable'
+  },
+  {
     id: 'raster-reprojection',
     symbol: 'GPURasterReprojection',
     kind: 'class',
@@ -6379,6 +7868,194 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
     lensScenario: 'gpu-raster.raster-reprojection',
     reference: 'api/gpu-raster/expansion',
     maturity: 'stable'
+  },
+  {
+    id: 'rpc00b-forward',
+    symbol: 'GPURPC00BForward',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'RPC00B ground-to-image transform',
+    summary:
+      'Projects normalized ground points to tile-relative line and sample for one RPC00B camera.',
+    explanation:
+      'Supply a decoded camera and normalized longitude, latitude and ellipsoidal height. One dispatch evaluates up to 11,184,789 rows, subject to device binding limits. Float32 accuracy depends on normalization, the tile origin and coefficient conditioning.',
+    interpretation: {
+      summary: 'Read line and sample relative to the image tile using the chosen pixel convention.',
+      cautions: [
+        {
+          text: 'A zero validity flag writes NaN in both coordinates. The GPU rejects denominators within its roundoff bound even at zero requested tolerance.'
+        },
+        {
+          text: 'Check image coverage and the camera calibration envelope before using the projected coordinates.'
+        }
+      ]
+    },
+    dataTypes: {input: ['points'], output: ['table']},
+    useCases: ['transform'],
+    domains: ['remote-sensing', 'cartography'],
+    params: [
+      makeParam(
+        'positions',
+        'GraphDataView<"float32x3">',
+        'Packed normalized longitude, latitude and ellipsoidal height.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'spatialContext',
+        'GPUSpatialContext',
+        'Geographic context of the camera ground coordinates.'
+      ),
+      makeParam('parameters', FLOAT, '121 float32 words from getGPURPC00BParameterValues.', {
+        required: true
+      }),
+      makeParam(
+        'output',
+        'GPURPC00BForwardOutput',
+        'Caller-owned dense output views with one row per input.',
+        {
+          required: true
+        }
+      )
+    ],
+    outputs: [
+      makeOutput(
+        'lineSample',
+        'GraphDataView<"float32x2">',
+        'Tile-relative line and sample in pixels.'
+      ),
+      makeOutput('validity', UINT, '1 for a finite result with usable denominators, else 0.')
+    ],
+    example: [
+      `import {Buffer} from '@luma.gl/core';`,
+      `import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';`,
+      `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';`,
+      `import {getGPURPC00BParameterValues, GPURPC00BForward} from '${IMPORT_PATH}';`,
+      '',
+      `const graph = new GPUCommandGraph(device, {id: 'rpc00b-demo'});`,
+      `const coefficients = (term: number) => Array.from({length: 20}, (_, index) => Number(index === term));`,
+      `const values = getGPURPC00BParameterValues({`,
+      `  groundOffset: [-120, 35, 512], groundScale: [0.125, 0.25, 128],`,
+      `  imageOffset: [40000.125, 40000.25], imageScale: [8, 8],`,
+      `  lineNumerator: coefficients(2), lineDenominator: coefficients(0),`,
+      `  sampleNumerator: coefficients(1), sampleDenominator: coefficients(0)`,
+      `}, {imageOrigin: [40000, 40000]});`,
+      `const camera = new GPUParameterBuffer(device, {id: 'camera', format: 'float32', length: values.length});`,
+      `const ground = device.createBuffer({data: Float32Array.of(0, 0, 0), usage: Buffer.STORAGE});`,
+      `const handle = graph.importBuffer({id: 'ground', byteLength: ground.byteLength, usage: ground.usage}, ground);`,
+      `graph.add(new GPURPC00BForward({`,
+      `  positions: graph.createDataView(handle, {format: 'float32x3', length: 1}),`,
+      `  parameters: camera.importToGraph(graph),`,
+      `  output: {lineSample: createTransientView(graph, 'image', 'float32x2', 1),`,
+      `    validity: createTransientView(graph, 'validity', 'uint32', 1)}`,
+      `}));`,
+      `const compiled = await graph.compileAsync();`,
+      `camera.write(values);`,
+      `compiled.encode(device.commandEncoder, {parameters: undefined});`
+    ].join('\n'),
+    preview: {kind: 'points', caption: 'Synthetic pinhole near pixel 40,000.'},
+    related: ['raster-reprojection'],
+    reference: 'api/gpu-raster/expansion',
+    maturity: 'experimental'
+  },
+  {
+    id: 'raster-gcp-warp',
+    symbol: 'GPURasterGCPWarp',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Raster ground-control-point warp',
+    summary: 'Georeferences a raster band using paired image and ground control points.',
+    explanation:
+      'Fit one planar affine from at least three finite controls, then use its inverse to place the image on a ground grid. The destination affine can change between submissions.',
+    interpretation: {
+      summary: 'The host fit reports signed ground residuals and RMS over the supplied controls.',
+      cautions: [
+        {
+          text: 'The image design must have rank 3 and the ground transform rank 2, with a relative tolerance of 1e-12 and a float64 solve-error floor for the fitted transform.'
+        },
+        {
+          text: 'Nonzero image axis spans from the first control must be at least 2^-1022. Origin rounding must shift each source axis by less than half a pixel, and the packed inverse must remain nonsingular.'
+        },
+        {text: 'Destination axes allow up to 2^24 + 1 cells, subject to grid and device limits.'},
+        {
+          text: 'Cubic and Lanczos-3 allow up to 2^24 cells per source axis and reject participating calibrated magnitudes above 2^122. Renormalization rejects near-zero signed weight sums.'
+        },
+        {
+          text: 'Check destination validity before reading values or optional native nearest labels.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster'], output: ['raster', 'table']},
+    useCases: ['transform'],
+    domains: ['remote-sensing', 'cartography'],
+    params: [
+      makeParam(
+        'sourceGrid',
+        'Pick<GPURasterMetadata, "width" | "height" | "pixelInterpretation">',
+        'Source shape and pixel convention. Control points determine its affine.',
+        {required: true}
+      ),
+      makeParam('destinationGrid', 'GPURasterMetadata', 'Grid in the controls’ ground frame.', {
+        required: true
+      }),
+      makeParam(
+        'controlPoints',
+        'readonly RasterGroundControlPoint[]',
+        'At least three paired image and ground positions.',
+        {required: true}
+      ),
+      makeParam('input', 'GPURasterBand', 'One resident band with interpolation support.', {
+        required: true
+      }),
+      makeParam(
+        'method',
+        'GPURasterReprojectionMethod',
+        'Nearest, bilinear, Keys cubic or Lanczos-3.',
+        {default: '"bilinear"'}
+      ),
+      makeParam('noDataPolicy', '"propagate" | "renormalize"', 'How missing taps are handled.', {
+        default: '"propagate"'
+      }),
+      makeParam('parameters', FLOAT, 'Optional 20-word destination affine replay buffer.'),
+      makeParam('output', 'GPURasterGCPWarpOutput', 'Caller-owned destination grid outputs.', {
+        required: true
+      })
+    ],
+    outputs: [
+      makeOutput('values', FLOAT, 'Sampled value per destination cell. Invalid cells are NaN.'),
+      makeOutput('validity', UINT, 'One on valid destination cells and zero elsewhere.'),
+      makeOutput(
+        'labels',
+        'GraphDataView<"uint32" | "sint32">',
+        'Optional exact integer nearest labels.'
+      )
+    ],
+    example: makeExample({
+      symbols: ['GPURasterGCPWarp', 'makeGPURasterBand', 'makeGPURasterMetadata'],
+      setup: [
+        'const sourceGrid = makeGPURasterMetadata({width: 5, height: 4});',
+        'const destinationGrid = makeGPURasterMetadata({width: 3, height: 2, cellSize: 1.5, origin: [4.75, -4.5]});',
+        'const controlPoints = [',
+        '  {image: [0, 0], ground: [0, 0]}, {image: [4, 0], ground: [8, -4]},',
+        '  {image: [0, 4], ground: [4, -8]}, {image: [4, 4], ground: [12, -12]}',
+        '] as const;',
+        `const input = makeGPURasterBand(view('src', 'float32', 20), sourceGrid);`
+      ],
+      constructorSymbol: 'GPURasterGCPWarp',
+      props: [
+        'sourceGrid, destinationGrid, controlPoints, input,',
+        `output: {values: view('dst', 'float32', 6), validity: view('dst-valid', 'uint32', 6)}`
+      ]
+    }),
+    preview: {
+      kind: 'raster',
+      seed: 91,
+      caption: 'Pan a ground grid over a synthetic sheared image.'
+    },
+    related: ['raster-reprojection', 'raster-registration', 'conservative-remapping'],
+    reference: 'api/gpu-raster/expansion',
+    maturity: 'experimental'
   },
   {
     id: 'tile-mosaic-reprojection',
@@ -6466,6 +8143,206 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
     maturity: 'stable'
   },
   {
+    id: 'raster-orthorectification',
+    symbol: 'GPURasterOrthorectification',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'DEM-backed orthorectification',
+    summary:
+      'Resamples a sensor band onto a geographic grid using an RPC00B camera and terrain heights.',
+    explanation:
+      'Supply a caller-decoded RPC00B camera, a resident image band and a DEM in meters. The camera projects each destination cell using the bilinear DEM height and an optional signed geoid correction. Sample the image with nearest, bilinear or Keys cubic interpolation.',
+    interpretation: {
+      summary: 'Use values where validity is one. Invalid cells contain NaN and validity zero.',
+      cautions: [
+        {
+          text: 'Use WGS84 longitude/latitude degrees on one continuous branch. Both ground grids can omit CRS metadata, or both must resolve to WGS84. An orthometric DEM needs a matching geoid lattice with N = ellipsoidal minus orthometric height.'
+        },
+        {
+          text: 'Supply the image halo. Out-of-bounds or invalid nonzero taps invalidate the cell. Cubic rejects participating magnitudes above 2^122. Use local tiles for subpixel work.'
+        },
+        {
+          text: 'Destination and geoid grids allow 11,184,789 cells each. Image and DEM grids allow 33,554,368 cells and axes up to 2^24. Device limits can be lower. The geoid path uses 52 scratch bytes per destination cell, plus any band conversion planes.'
+        },
+        {
+          text: 'Occlusion correction, projected ground grids and automatic grid selection remain open. The staged GDAL comparisons use synthetic data.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster'], output: ['raster']},
+    useCases: ['transform'],
+    domains: ['remote-sensing', 'cartography'],
+    params: [
+      makeParam('input', 'GPURasterBand', 'Resident sensor image band.', {required: true}),
+      makeParam(
+        'elevation',
+        'GPURasterBand & GPUVerticalDatumMetadata',
+        'Resident elevation band in calibrated meters.',
+        {required: true}
+      ),
+      makeParam('elevationGrid', 'GPURasterMetadata', 'DEM dimensions and WGS84 affine.', {
+        required: true
+      }),
+      makeParam('elevationVerticalDatum', 'string', 'Ellipsoidal or the named orthometric datum.', {
+        required: true
+      }),
+      makeParam(
+        'geoid',
+        'GPURasterOrthorectificationGeoid',
+        'Matching lattice and signed undulations for orthometric heights.'
+      ),
+      makeParam('destinationGrid', 'GPURasterMetadata', 'WGS84 destination lattice.', {
+        required: true
+      }),
+      makeParam('method', 'OrthorectificationMethod', 'Nearest, bilinear or Keys cubic.', {
+        default: '"bilinear"'
+      }),
+      makeParam(
+        'parameters',
+        FLOAT,
+        '149 float32 words for the camera, grids and point or area pixel convention.',
+        {required: true}
+      )
+    ],
+    moreRequired: ['imageWidth', 'imageHeight', 'output'],
+    outputs: [
+      makeOutput('values', FLOAT, 'Resampled calibrated image value or NaN.'),
+      makeOutput('validity', UINT, 'One for each usable destination sample.')
+    ],
+    example: `import {getGPURasterOrthorectificationParameterValues, GPURasterOrthorectification, type GPURasterOrthorectificationProps, type RPC00BModel} from '${IMPORT_PATH}';
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+
+// Caller-owned image, elevation, output views and WGS84 grids.
+declare const model: RPC00BModel;
+declare const raster: Pick<GPURasterOrthorectificationProps, 'input' | 'imageWidth' |
+  'imageHeight' | 'elevation' | 'elevationGrid' | 'destinationGrid' | 'output'>;
+const values = getGPURasterOrthorectificationParameterValues({
+  model, elevationGrid: raster.elevationGrid, destinationGrid: raster.destinationGrid
+});
+const parameters = new GPUParameterBuffer(device, {
+  id: 'rpc', format: 'float32', length: values.length
+});
+graph.add(new GPURasterOrthorectification({
+  ...raster, elevationVerticalDatum: 'ellipsoidal', method: 'bilinear',
+  parameters: parameters.importToGraph(graph)
+}));
+const compiled = await graph.compileAsync();
+parameters.write(values);
+compiled.encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {kind: 'raster', caption: 'Synthetic sensor image and its terrain-corrected grid.'},
+    related: ['raster-reprojection', 'tile-mosaic-reprojection', 'datum-grid-transform'],
+    reference: 'api/gpu-raster/remote-sensing',
+    maturity: 'experimental'
+  },
+  {
+    id: 'rpc-point-transform',
+    symbol: 'CPURPCPixelToGeographicOperation',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Fixed-height RPC point transforms',
+    summary: 'Locates image pixels on a fixed ellipsoidal-height surface with an RPC00B camera.',
+    explanation:
+      'Supply a decoded RPC00B camera and one height per pixel. The named CPU inverse reports the residual and stop reason for every row. Use `RPC00BTransform` for binary64 point queries in either direction.',
+    interpretation: {
+      summary: 'Use converged = 1 to accept an estimate. The residual is measured in image pixels.',
+      cautions: [
+        {
+          text: 'Use tile-relative line/sample and ellipsoidal heights in meters. Inversion finds a local root on the camera longitude branch.'
+        },
+        {
+          text: 'Each row allows 0–64 accepted Newton updates and up to eight trials per update. The 1,048,576-row cap allows 40 MiB of dense inverse output before executor copies.'
+        },
+        {
+          text: 'Float32 graph coordinates can lose precision. Convergence requires a usable Jacobian at the rounded point and both the actual and stored residual to meet tolerance.'
+        },
+        {
+          text: 'A valid candidate can remain after budget exhaustion or singularity. Use the caller’s calibration footprint and longitude branch when interpreting points.'
+        }
+      ]
+    },
+    dataTypes: {input: ['points', 'table'], output: ['points', 'table']},
+    useCases: ['transform'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('model', 'RPC00BModel', 'Caller-decoded RPC00B camera.', {required: true}),
+      makeParam(
+        'imageOrigin',
+        'RPC00BLineSample',
+        'Full-image index of the tile’s first pixel center.',
+        {default: '[0, 0]'}
+      ),
+      makeParam(
+        'pixelInterpretation',
+        "'point' | 'area'",
+        'Point pixel centers or area pixel-corner coordinates.',
+        {default: '"point"'}
+      ),
+      makeParam('lineSample', 'string', 'Named float32x2 tile-relative line/sample rows.', {
+        required: true
+      }),
+      makeParam(
+        'ellipsoidalHeights',
+        'string',
+        'Distinct named float32 ellipsoidal height rows in meters.',
+        {required: true}
+      ),
+      makeParam(
+        'denominatorTolerance',
+        'number',
+        'Relative denominator cancellation tolerance in [0, 1).',
+        {default: '1e-6'}
+      ),
+      makeParam(
+        'maximumIterations',
+        'number',
+        'Accepted updates per point, from zero through 64.',
+        {default: '20'}
+      ),
+      makeParam(
+        'maximumReprojectionResidual',
+        'number',
+        'Inclusive Euclidean pixel residual for convergence.',
+        {default: '1e-6'}
+      )
+    ],
+    moreRequired: ['pointCount'],
+    outputs: [
+      makeOutput('ground', 'float32x3', 'Longitude, latitude and height in input order.'),
+      makeOutput(
+        'reprojectionResidual',
+        'float32',
+        'Euclidean reprojection residual at the published point, in pixels.'
+      ),
+      makeOutput('validity', 'uint32', 'One when the published candidate and residual are finite.'),
+      makeOutput(
+        'status',
+        'CPURPCPixelToGeographicOperationProps["output"]["status"]',
+        'Five named uint32 diagnostic columns, one word per input row.'
+      )
+    ],
+    example: `import {CPURPCPixelToGeographicOperation, type RPC00BModel} from '${IMPORT_PATH}';
+
+// graph already declares lineSample (float32x2) and ellipsoidalHeights (float32).
+declare const model: RPC00BModel;
+graph.add(new CPURPCPixelToGeographicOperation({
+  model, pointCount: 128, lineSample: 'lineSample', ellipsoidalHeights: 'ellipsoidalHeights',
+  output: {
+    ground: 'ground', reprojectionResidual: 'residual', validity: 'validity',
+    status: {
+      iterationCount: 'iterations', converged: 'converged',
+      iterationLimitReached: 'limit', singularJacobian: 'singular', stalled: 'stalled'
+    }
+  }
+}));`,
+    preview: {
+      kind: 'points',
+      caption: 'Probe pixel residuals for an illustrative fixed-height camera.'
+    },
+    related: ['raster-reprojection', 'tile-mosaic-reprojection'],
+    reference: 'api/gpu-raster/remote-sensing',
+    maturity: 'partial'
+  },
+  {
     id: 'raster-mosaic',
     symbol: 'GPURasterMosaic',
     kind: 'class',
@@ -6547,6 +8424,321 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
     }),
     preview: {kind: 'raster', seed: 92, caption: 'Feather overlaps and probe the crisp seam map.'},
     related: ['raster-reprojection', 'tile-mosaic-reprojection', 'fill-nodata'],
+    reference: 'api/gpu-raster/remote-sensing',
+    maturity: 'experimental'
+  },
+  {
+    id: 'raster-topographic-correction',
+    symbol: 'GPURasterTopographicCorrection',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Topographic illumination correction',
+    summary: 'Uses terrain slope and the sun angle to correct one reflectance band.',
+    explanation:
+      'Correct aligned reflectance for direct illumination with the cosine method or a caller-supplied signed C. Use degree slopes and geometric solar angles with a common north reference. Supply a cast-shadow mask separately.',
+    interpretation: {
+      summary:
+        'Check pixel status before using corrected reflectance. Pass the contributor’s `correctedBand` to reuse its values and validity downstream.',
+      cautions: [
+        {
+          text: 'The float32 minimum cosine defaults to 0.0001 and must be in [1e-6, 1). The shifted divisor magnitude must exceed the cutoff, and the corrected result must fit a safety margin below the float32 maximum when amplified. Near the cutoff, rounding can change a pixel’s classification.'
+        },
+        {
+          text: 'Each dispatch uses at most eight storage bindings, and scratch takes one word per cell for direct float32 input or three with band conversion. The grid cell count fits uint32, subject to device binding, allocation and dispatch limits.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster'], output: ['raster']},
+    useCases: ['transform'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Shared affine grid and row order.', {required: true}),
+      makeParam(
+        'input',
+        'GPURasterBand',
+        'One reflectance band with optional mask and calibration.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'terrain',
+        '{slope, aspect, validity?}',
+        'Degree slope and downslope aspect per cell, with optional terrain validity.',
+        {required: true}
+      ),
+      makeParam(
+        'sun',
+        '{azimuth, altitude}',
+        'Solar bearings and altitudes in degrees, both scene-wide or both grid-sized.',
+        {required: true}
+      ),
+      makeParam('parameters', FLOAT, 'Two float32 words for cCoefficient and minimumCosine.', {
+        required: true
+      }),
+      makeParam(
+        'output',
+        'GPURasterTopographicCorrectionOutput',
+        'Four caller-owned raster views.',
+        {
+          required: true
+        }
+      )
+    ],
+    outputs: [
+      makeOutput(
+        'incidenceCosine',
+        FLOAT,
+        'Signed local incidence cosine, or NaN for invalid geometry.'
+      ),
+      makeOutput('values', FLOAT, 'Corrected reflectance, or NaN where correction is undefined.'),
+      makeOutput('validity', UINT, 'One where correction is usable, zero otherwise.'),
+      makeOutput(
+        'status',
+        UINT,
+        'Bits for geometry, shadow, grazing, parameters, reflectance and correction.'
+      )
+    ],
+    example: makeExample({
+      symbols: [
+        'getGPURasterTopographicCorrectionParameterValues',
+        'GPURasterTopographicCorrection',
+        'makeGPURasterBand',
+        'makeGPURasterMetadata'
+      ],
+      setup: [GRID_LINE, PIXEL_COUNT_LINE, BAND_LINE],
+      parameters: {
+        format: 'float32',
+        values: 'getGPURasterTopographicCorrectionParameterValues({cCoefficient: 0})'
+      },
+      constructorSymbol: 'GPURasterTopographicCorrection',
+      props: [
+        'grid,',
+        "input: band('red'),",
+        "terrain: {slope: view('slope', 'float32', n), aspect: view('aspect', 'float32', n)},",
+        "sun: {azimuth: view('solar-azimuth', 'float32', 1), altitude: view('solar-altitude', 'float32', 1)},",
+        "output: {incidenceCosine: view('incidence', 'float32', n), values: view('corrected', 'float32', n), validity: view('validity', 'uint32', n), status: view('status', 'uint32', n)}"
+      ]
+    }),
+    preview: {
+      kind: 'raster',
+      seed: 92,
+      caption: 'Move the sun over a synthetic ridge and compare corrected reflectance.'
+    },
+    related: ['soil-adjusted-vegetation-index', 'raster-mosaic'],
+    reference: 'api/gpu-raster/remote-sensing',
+    maturity: 'experimental'
+  },
+  {
+    id: 'raster-stack-alignment',
+    symbol: 'addRasterStackAlignmentRecipe',
+    kind: 'recipe',
+    importPath: IMPORT_PATH,
+    title: 'Raster stack alignment',
+    summary: 'Aligns continuous, categorical and total raster bands on one declared grid.',
+    explanation:
+      'Choose strict bilinear or average for measurements, mode or nearest for integer labels, and area overlap for totals. A per-submission window and destination zone rows set valid output support. Give separately uploaded bands distinct destination IDs when they share a source-local ID.',
+    interpretation: {
+      summary: 'The recipe keeps each band’s meaning while aligning its cells.',
+      cautions: [
+        {
+          text: 'Bilinear needs every nonzero-weight tap. Cross-CRS bilinear and nearest need a caller-supplied inverse projection that preserves destination centers within half a pixel.'
+        },
+        {
+          text: 'The stack accepts up to 128 bands and uint32-addressable grids with at most 2²⁴ cells per axis, or 2²³ for projected area grids. Device storage and dispatch limits apply.'
+        },
+        {
+          text: 'Mode and overview average use aligned integer scales from 1 to 8 per axis. An average footprint’s sum of absolute calibrated samples must fit in float32.'
+        },
+        {
+          text: 'Average and totals use explicit uniform coordinate-plane area. Conservative remapping needs same-CRS axis-aligned area grids with matching axis directions and at most 256 candidates per destination cell.'
+        },
+        {
+          text: 'Clipping and window padding remove destination cells after remapping. Read each band’s validity before interpreting its values or retained total.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster', 'terrain'], output: ['raster', 'terrain', 'table']},
+    useCases: ['transform'],
+    domains: ['remote-sensing', 'cartography'],
+    params: [
+      makeParam('destinationGrid', 'GPURasterMetadata', 'Shared destination affine grid and CRS.', {
+        required: true
+      }),
+      makeParam(
+        'bands',
+        'readonly GPURasterStackAlignmentBand[]',
+        'Packed bands, their source grids, and the rule for each band kind.',
+        {required: true}
+      ),
+      makeParam('pixelBounds', UINT, 'Four live uint32 edges for a half-open destination window.'),
+      makeParam(
+        'clip',
+        'GPURasterStackAlignmentClip',
+        'Destination zone rows and optional overflow.'
+      ),
+      makeParam(
+        'output',
+        'GPURasterStackAlignmentRecipeProps["output"]',
+        'Caller-owned band values, validity and invalid counts.',
+        {required: true}
+      )
+    ],
+    outputs: [
+      makeOutput(
+        'outputs',
+        'GPURasterStackAlignmentRecipeResult["outputs"]',
+        'Destination grid and calibrated float32 or native integer bands with validity.'
+      ),
+      makeOutput(
+        'status',
+        'GPURecipeStatusPort',
+        'Per-band invalid counts and borrowed clip overflow.'
+      ),
+      makeOutput(
+        'intermediates',
+        'GPURasterStackAlignmentRecipeResult["intermediates"]',
+        'Graph-owned pre-clip coverage and row status for conservative bands.'
+      ),
+      makeOutput(
+        'contributors',
+        'GPURasterStackAlignmentRecipeResult["contributors"]',
+        'Resampling and reduction contributors in declaration order.'
+      ),
+      makeOutput('estimatedCommandNodeCount', 'number', 'Upper bound on the recipe command count.'),
+      makeOutput('destroy', '() => void', 'Releases recipe-owned buffers after graph disposal.')
+    ],
+    example: [
+      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
+      `import {addRasterStackAlignmentRecipe, getGPURasterStackAlignmentPixelBounds, type GPURasterStackAlignmentRecipeProps} from '${IMPORT_PATH}';`,
+      '',
+      'declare const graph: GPUCommandGraph;',
+      'declare const props: Omit<GPURasterStackAlignmentRecipeProps, "pixelBounds">;',
+      'const grid = props.destinationGrid;',
+      'const bounds = getGPURasterStackAlignmentPixelBounds(grid, [0, 0, grid.width, grid.height]);',
+      'const window = new GPUParameterBuffer(graph.device, {',
+      '  id: "window", format: "uint32", length: bounds.length, values: bounds',
+      '});',
+      'const recipe = addRasterStackAlignmentRecipe(graph, {',
+      '  ...props, pixelBounds: window.importToGraph(graph)',
+      '});',
+      'const compiled = await graph.compileAsync();',
+      '// Use recipe.outputs.grid and recipe.outputs.bands in the next raster stage.',
+      '// Destroy compiled before calling recipe.destroy() and window.destroy().'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      seed: 92,
+      caption: 'Resize one window across three aligned band kinds.'
+    },
+    related: ['raster-mosaic', 'raster-reprojection', 'conservative-remapping'],
+    reference: 'api/gpu-raster/remote-sensing',
+    maturity: 'experimental'
+  },
+  {
+    id: 'raster-export-tiles',
+    symbol: 'GPURasterExportTiles',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Raster export tiles',
+    summary: 'Streams budgeted tiles of a result band and its GPU-built overviews to a writer.',
+    explanation:
+      'Read back one tile at a time with its affine, half-open pixel bounds and validity mask. Float overviews average valid source cells, and integer overviews use progressive mode or nearest. GeoTIFF and COG encoding and validation are external follow-up work.',
+    interpretation: {
+      summary: 'Each tile is a CPU snapshot. Tile order is row-major within each level.',
+      cautions: [
+        {
+          text: 'One packed resident band, one active iterator and up to 32 additional levels. The input cell count and continuous footprint coverage must fit in uint32.'
+        },
+        {
+          text: 'The budget covers owned tile storage, staging and one CPU snapshot. Source buffers and retained tiles use additional memory. Device binding and dispatch limits apply.'
+        },
+        {
+          text: 'A continuous overview tile rejects usable calibrated magnitudes above 2^127 divided by its nominal footprint area in base pixels.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster'], output: ['raster']},
+    useCases: ['transform'],
+    domains: ['remote-sensing', 'cartography'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Level-zero affine grid with optional CRS.', {
+        required: true
+      }),
+      makeParam(
+        'input',
+        'GPURasterBufferBand',
+        'One packed band with optional nodata and validity.',
+        {
+          required: true
+        }
+      ),
+      makeParam('valuesBuffer', 'Buffer', 'Concrete values buffer with COPY_SRC usage.', {
+        required: true
+      }),
+      makeParam(
+        'validityBuffer',
+        'Buffer',
+        'Concrete COPY_SRC buffer when the band has a validity view.'
+      ),
+      makeParam(
+        'maximumByteLength',
+        'number',
+        'Budget for owned tile buffers and one CPU snapshot.',
+        {
+          required: true
+        }
+      ),
+      makeParam('maximumCoreWidth', 'number', 'Core width cap in level pixels.', {default: '256'}),
+      makeParam(
+        'maximumLevels',
+        'number',
+        'Additional levels, capped at 32 and stopping at 1 × 1.',
+        {
+          default: '0'
+        }
+      ),
+      makeParam(
+        'policy',
+        'GPURasterOverviewCategoricalPolicy',
+        'Integer mode or nearest. Omit for floats.',
+        {
+          default: "'mode' for integer bands"
+        }
+      )
+    ],
+    outputs: [
+      makeOutput(
+        'levels',
+        'readonly GPURasterExportLevel[]',
+        'Level dimensions, affine and selected tile layout.'
+      ),
+      makeOutput(
+        'tiles',
+        'AsyncIterable<GPURasterExportTile>',
+        'Pixel bounds, affine, values and validity in level and tile order.'
+      ),
+      makeOutput(
+        'reservedByteLength',
+        'number',
+        'Largest conservative per-tile reservation in bytes.'
+      )
+    ],
+    example: `import {GPURasterExportTiles, type GPURasterExportTile, type GPURasterExportTilesProps} from '${IMPORT_PATH}';
+
+async function streamTiles(
+  props: GPURasterExportTilesProps,
+  writeTile: (tile: GPURasterExportTile) => Promise<void>
+) {
+  // Submit the producer first and keep its COPY_SRC buffers alive.
+  const exporter = new GPURasterExportTiles({...props, maximumLevels: 4});
+  for await (const tile of exporter) {
+    await writeTile(tile);
+  }
+}`,
+    preview: {kind: 'raster', seed: 73, caption: 'Probe a tile of the exported overview.'},
+    related: ['raster-mosaic', 'extrema-pyramid', 'tile-mosaic-reprojection'],
     reference: 'api/gpu-raster/remote-sensing',
     maturity: 'experimental'
   },
@@ -6975,6 +9167,95 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
     maturity: 'stable'
   },
   {
+    id: 'raster-interferometric-coherence',
+    symbol: 'GPURasterInterferometricCoherence',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Local interferometric coherence',
+    summary: 'Maps local phase agreement and paired support for two co-registered complex images.',
+    explanation:
+      'Supply real and imaginary float32 buffer bands for each image on the same grid. Clipped square windows of radius 0–8 use the same paired-valid pixels for the cross product and both powers. Zero or subnormal-only power leaves coherence undefined.',
+    interpretation: {
+      summary:
+        'Read coherence and phase where validity is one. Pair counts show the local support.',
+      cautions: [
+        {
+          text: 'Fixed calibration can fuse operations near rounding boundaries. Packed calibration rounds multiplication and addition separately in float32. Phase near cancellation is sensitive to product rounding.'
+        },
+        {
+          text: 'The contributor uses up to eight storage bindings and six commands. Device binding and dispatch limits apply. Packed calibration needs four scratch floats per cell addressable by uint32.'
+        },
+        {text: 'Goldstein filtering and real-pair qualification remain research.'}
+      ]
+    },
+    dataTypes: {input: ['raster'], output: ['raster']},
+    useCases: ['summarize'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Shared affine grid of the co-registered pair.', {
+        required: true
+      }),
+      makeParam(
+        'reference',
+        'GPUInterferometricComplexBand',
+        'Reference real and imaginary float32 bands, with optional masks and raw nodata.',
+        {required: true}
+      ),
+      makeParam(
+        'secondary',
+        'GPUInterferometricComplexBand',
+        'Secondary real and imaginary float32 bands, conjugated in the cross product.',
+        {required: true}
+      ),
+      makeParam('radius', 'number', 'Integer window and tile halo radius in pixels, 0–8.', {
+        required: true
+      }),
+      makeParam(
+        'parameters',
+        FLOAT,
+        'Eight scale and offset words per frame. Omit fixed calibration when used.'
+      ),
+      makeParam(
+        'output',
+        'GPURasterInterferometricCoherenceOutput',
+        'Disjoint caller-owned views with one row per source cell.',
+        {required: true}
+      )
+    ],
+    outputs: [
+      makeOutput('magnitude', FLOAT, 'Coherence in [0, 1], or NaN for unusable power.'),
+      makeOutput(
+        'validCount',
+        UINT,
+        'Paired-valid samples, including finite zero and subnormal values.'
+      ),
+      makeOutput('validity', UINT, 'One when both images have usable power, otherwise zero.'),
+      makeOutput('phase', FLOAT, 'Optional wrapped radians. Undefined phase is NaN.')
+    ],
+    example: `import {GPURasterInterferometricCoherence} from '${IMPORT_PATH}';
+
+// All input bands and output views are bound to the caller's graph.
+// If the secondary is rotated by +π/2, valid windows have phase −π/2.
+graph.add(new GPURasterInterferometricCoherence({
+  grid,
+  radius: 1,
+  reference: {real: referenceReal, imaginary: referenceImaginary},
+  secondary: {real: secondaryReal, imaginary: secondaryImaginary},
+  output: {magnitude, validCount, validity, phase}
+}));
+const compiled = await graph.compileAsync();
+compiled.encode(device.commandEncoder, {parameters: undefined});
+device.submit();`,
+    preview: {
+      kind: 'raster',
+      seed: 97,
+      caption: 'Coherence of a synthetic image pair. Probe for pair count and phase.'
+    },
+    related: ['raster-registration', 'raster-similarity-registration', 'raster-reprojection'],
+    reference: 'api/gpu-raster/remote-sensing',
+    maturity: 'experimental'
+  },
+  {
     id: 'spectral-unmixing',
     symbol: 'GPURasterSpectralUnmixing',
     kind: 'class',
@@ -7260,6 +9541,106 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
     maturity: 'stable'
   },
   {
+    id: 'raster-spectral-classification',
+    symbol: 'GPURasterSpectralClassification',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Classical spectral classification',
+    summary: 'Fits mean spectra from labelled zones and classifies complete raster pixels.',
+    explanation:
+      'Compare Euclidean distance and spectral angle on one aligned scene of up to 1,048,576 cells, 16 bands and 32 classes, subject to GPU binding and dispatch limits. A missing band excludes the pixel, and spectral angle skips zero-length spectra. Subnormal components can flush to zero, and a Euclidean distance can overflow to infinity while its class remains valid.',
+    interpretation: {
+      summary:
+        'Read the class ID with its validity and the distance in the selected method’s units.',
+      cautions: [
+        {
+          text: 'Training and prediction use the same scene. Use separate evaluation labels and a mask to measure accuracy.'
+        },
+        {text: 'Equal computed scores select the smallest class ID. An absent class is skipped.'},
+        {
+          text: 'Spectral angle is measured in radians. Euclidean distance uses calibrated band units.'
+        },
+        {
+          text: 'Packed spectra must fit one storage binding. Calibration uses 8 × 8 workgroups and training counts use 256 lanes. Classification needs seven storage bindings, or eight with an unresolved count.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster'], output: ['raster', 'table']},
+    useCases: ['classify'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Aligned resident raster grid.', {required: true}),
+      makeParam(
+        'bands',
+        'readonly GPURasterBand[]',
+        'Ordered scalar bands with calibration and optional validity.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'zones',
+        UINT,
+        'Packed training IDs. IDs outside the dense class range mark unlabelled cells.',
+        {
+          required: true
+        }
+      ),
+      makeParam('classCount', 'number', 'Dense class count from 1 to 32.', {required: true}),
+      makeParam(
+        'method',
+        'GPURasterSpectralClassificationMethod',
+        'Euclidean minimum distance or spectral angle.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'output',
+        'GPURasterSpectralClassificationOutput',
+        'Separate caller-owned output views.',
+        {
+          required: true
+        }
+      )
+    ],
+    outputs: [
+      makeOutput('labels', UINT, 'Class ID per cell, or 0xffffffff when unclassified.'),
+      makeOutput(
+        'distance',
+        FLOAT,
+        'Euclidean distance or angle in radians. NaN when unclassified.'
+      ),
+      makeOutput('validity', UINT, 'One per classified cell and zero otherwise.'),
+      makeOutput('mean', FLOAT, 'Class-major mean spectra, with NaNs for absent classes.'),
+      makeOutput('classCounts', UINT, 'Complete training spectra per class.'),
+      makeOutput(
+        'status',
+        'GPURasterSpectralClassificationStatus',
+        'Optional scalar invalid and unresolved counts.'
+      )
+    ],
+    example: [
+      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      `import {GPURasterSpectralClassification, type GPURasterSpectralClassificationProps} from '${IMPORT_PATH}';`,
+      '',
+      'declare const graph: GPUCommandGraph;',
+      'declare const inputs: Pick<GPURasterSpectralClassificationProps,',
+      "  'grid' | 'bands' | 'zones' | 'classCount'>;",
+      "declare const output: GPURasterSpectralClassificationProps['output'];",
+      '',
+      "graph.add(new GPURasterSpectralClassification({...inputs, method: 'spectral-angle', output}));"
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      seed: 96,
+      caption: 'Synthetic spectra classified by distance or angle.'
+    },
+    related: ['spectral-unmixing', 'raster-endmember-discovery', 'raster-reclassify'],
+    reference: 'api/gpu-raster/remote-sensing',
+    maturity: 'experimental'
+  },
+  {
     id: 'raster-pansharpen',
     symbol: 'GPURasterPansharpen',
     kind: 'class',
@@ -7346,6 +9727,82 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       caption: 'Swipe from resampled Sentinel-2 RGB to fusion with simulated PAN detail.'
     },
     related: ['raster-registration', 'raster-sampling', 'spectral-unmixing'],
+    reference: 'api/gpu-raster/remote-sensing',
+    maturity: 'experimental'
+  },
+  {
+    id: 'raster-dark-object-correction',
+    symbol: 'GPURasterDarkObjectCorrection',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Raster dark-object correction',
+    summary: 'Removes one additive path reflectance estimate from a calibrated L1C band.',
+    explanation:
+      'Select dark pixels on the band grid. The GPU takes the smallest usable selected reflectance, floors it at zero and subtracts it from each usable pixel. The corrected band can feed a spectral index.',
+    interpretation: {
+      summary:
+        'pathReflectance is the removed offset. Use the validity plane to interpret the corrected band on the original grid.',
+      cautions: [
+        {
+          text: 'The darkest selected pixel is assumed to have zero clear reflectance and haze adds one offset to the whole window. Paired L2A qualification remains open.'
+        },
+        {
+          text: 'Supply one packed float32 storage band with identity calibration, an invertible affine and an aligned uint32 mask. Device binding, view alignment, allocation and statistics dispatch limits apply. Scratch grows with cell count.'
+        },
+        {
+          text: 'An empty usable selection invalidates the entire output. Missing input and out-of-range float32 residuals are invalid. In-range values can be negative or above one and are subject to rounding and subnormal flushing.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster'], output: ['raster', 'table']},
+    useCases: ['transform'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Shared grid and affine of the band and mask.', {
+        required: true
+      }),
+      makeParam(
+        'input',
+        'GPURasterBufferBand<"float32">',
+        'Calibrated TOA reflectance with optional uint32 validity.',
+        {required: true}
+      ),
+      makeParam('mask', UINT, 'Nonzero words select candidate dark pixels.', {required: true}),
+      makeParam(
+        'output',
+        'GPURasterDarkObjectCorrectionOutput',
+        'Separate caller-owned correction, validity, path and optional flag views.',
+        {required: true}
+      )
+    ],
+    outputs: [
+      makeOutput('values', FLOAT, 'Corrected reflectance in source cell order.'),
+      makeOutput('validity', UINT, 'One where the corrected reflectance is usable.'),
+      makeOutput('pathReflectance', FLOAT, 'One nonnegative path estimate, or NaN if unavailable.'),
+      makeOutput(
+        'status.approximation',
+        UINT,
+        'Optional flag set to one when a path estimate is published.'
+      )
+    ],
+    example: [
+      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      `import {GPURasterDarkObjectCorrection, type GPURasterDarkObjectCorrectionProps} from '${IMPORT_PATH}';`,
+      '',
+      'declare const graph: GPUCommandGraph;',
+      '// The input is already calibrated TOA and the mask is on the same grid.',
+      'declare const ports: GPURasterDarkObjectCorrectionProps;',
+      'const correction = new GPURasterDarkObjectCorrection(ports);',
+      'graph.add(correction);',
+      '// Pass correction.outputBand to downstream spectral operations.',
+      'const compiled = await graph.compileAsync();',
+      'compiled.encode(graph.device.commandEncoder, {parameters: undefined});'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      caption: 'Swipe between hazy and corrected synthetic reflectance.'
+    },
+    related: ['normalized-burn-ratio', 'raster-quality-mask'],
     reference: 'api/gpu-raster/remote-sensing',
     maturity: 'experimental'
   },
@@ -7563,6 +10020,169 @@ function addLocalization(graph: GPUCommandGraph, poses: GraphDataView<'float32x3
       caption: 'Predictive entropy and reliability for two synthetic models.'
     },
     related: ['ensemble-reliability', 'raster-embedding-knn-classifier', 'spectral-unmixing'],
+    reference: 'api/gpu-raster/operations-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'raster-gaussian-exceedance',
+    symbol: 'GPURasterGaussianExceedance',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Raster Gaussian exceedance',
+    summary: 'Estimates the probability of strictly exceeding a threshold at each raster cell.',
+    explanation:
+      'Use aligned mean and variance bands, local kriging predictions or expected splat depth and variance. The live threshold is in the calibrated mean units.',
+    interpretation: {
+      summary:
+        'With positive variance, a threshold at the mean gives a probability of one half. With zero variance, equality gives zero.',
+      cautions: [
+        {
+          text: 'The Gaussian moment approximation can round near-one or far-tail probabilities to one or zero. Splat variance measures depth spread.'
+        },
+        {
+          text: 'Missing values, nonfinite thresholds and negative or subnormal variances invalidate cells. Use up to 8,388,608 aligned cells within device limits.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster'], output: ['raster']},
+    useCases: ['model'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Aligned dimensions and invertible affine.', {
+        required: true
+      }),
+      makeParam('input', 'GPUVarianceProductInput', 'Packed bands, kriging or splat depth.', {
+        required: true
+      }),
+      makeParam('parameters', FLOAT, 'One packed float32 threshold in calibrated mean units.', {
+        required: true
+      }),
+      makeParam('output', 'GPURasterGaussianExceedanceOutput', 'Distinct writable destinations.', {
+        required: true
+      })
+    ],
+    outputs: [
+      makeOutput('probability', FLOAT, 'Strict Gaussian exceedance probability or NaN.'),
+      makeOutput('validity', UINT, 'One for a usable probability, zero for an invalid cell.'),
+      makeOutput('status', 'GPUVarianceProductStatus', 'Approximation and whole-input loss flags.')
+    ],
+    example: makeExample({
+      symbols: [
+        'getGPURasterGaussianExceedanceParameterValues',
+        'GPURasterGaussianExceedance',
+        'makeGPURasterMetadata'
+      ],
+      setup: [
+        GRID_LINE,
+        'const cellCount = grid.width * grid.height;',
+        '// Supply resident estimates with this grid order and compatible units.',
+        'declare const input: ConstructorParameters<typeof GPURasterGaussianExceedance>[0]["input"];'
+      ],
+      parameters: {
+        format: 'float32',
+        values: 'getGPURasterGaussianExceedanceParameterValues(0)'
+      },
+      constructorSymbol: 'GPURasterGaussianExceedance',
+      props: [
+        'grid, input,',
+        'output: {',
+        "  probability: view('probability', 'float32', cellCount),",
+        "  validity: view('validity', 'uint32', cellCount),",
+        "  status: {approximation: view('approximation', 'uint32', 1),",
+        "    inputIncomplete: view('input-incomplete', 'uint32', 1)}",
+        '}'
+      ]
+    }),
+    preview: {
+      kind: 'raster',
+      caption: 'Strict exceedance on a synthetic mean and variance grid.'
+    },
+    related: ['raster-change-significance', 'local-kriging', 'splat-depth-variance'],
+    reference: 'api/gpu-raster/operations-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'raster-change-significance',
+    symbol: 'GPURasterChangeSignificance',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Raster change significance',
+    summary:
+      'Maps signed change, change variance and two-sided Gaussian p-values for aligned epochs.',
+    explanation:
+      'Supply before and after estimates on one grid. Choose independence explicitly or provide a feasible same-cell covariance band in squared mean units.',
+    interpretation: {
+      summary:
+        'A smaller p-value means less compatibility with zero change under the supplied Gaussian variance model. With zero change variance, equal means give one and unequal means give zero.',
+      cautions: [
+        {
+          text: 'P-values are per-cell and unadjusted. Inference about a change in an estimated mean requires a variance model for the estimator.'
+        },
+        {
+          text: 'Missing or incompatible values, negative or subnormal variances and difference variance rounded to the largest float32 value invalidate cells. Extreme tails can round to zero.'
+        },
+        {
+          text: 'Use up to 8,388,608 aligned cells within device limits. Covariance is between epochs at the same cell.'
+        }
+      ]
+    },
+    dataTypes: {input: ['raster'], output: ['raster']},
+    useCases: ['detect-change'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Aligned dimensions and invertible affine.', {
+        required: true
+      }),
+      makeParam('before', 'GPUVarianceProductInput', 'Before mean and variance estimates.', {
+        required: true
+      }),
+      makeParam('after', 'GPUVarianceProductInput', 'After mean and variance estimates.', {
+        required: true
+      }),
+      makeParam(
+        'dependence',
+        'GPURasterChangeSignificanceDependence',
+        'Explicit independence or same-cell covariance with optional calibration.',
+        {required: true}
+      ),
+      makeParam('output', 'GPURasterChangeSignificanceOutput', 'Distinct writable destinations.', {
+        required: true
+      })
+    ],
+    outputs: [
+      makeOutput('difference', FLOAT, 'Signed change, after minus before, or NaN.'),
+      makeOutput('variance', FLOAT, 'Variance of the difference or NaN.'),
+      makeOutput('pValue', FLOAT, 'Unadjusted two-sided Gaussian p-value or NaN.'),
+      makeOutput('validity', UINT, 'One for usable outputs, zero for an invalid cell.'),
+      makeOutput('status', 'GPUVarianceProductStatus', 'Approximation and whole-input loss flags.')
+    ],
+    example: makeExample({
+      symbols: ['GPURasterChangeSignificance', 'makeGPURasterMetadata'],
+      setup: [
+        GRID_LINE,
+        'const cellCount = grid.width * grid.height;',
+        '// Supply resident before and after estimates on this grid.',
+        'type Props = ConstructorParameters<typeof GPURasterChangeSignificance>[0];',
+        'declare const before: Props["before"], after: Props["after"];'
+      ],
+      constructorSymbol: 'GPURasterChangeSignificance',
+      props: [
+        "grid, before, after, dependence: {kind: 'independent'},",
+        'output: {',
+        "  difference: view('difference', 'float32', cellCount),",
+        "  variance: view('change-variance', 'float32', cellCount),",
+        "  pValue: view('p-value', 'float32', cellCount),",
+        "  validity: view('validity', 'uint32', cellCount),",
+        "  status: {approximation: view('approximation', 'uint32', 1),",
+        "    inputIncomplete: view('input-incomplete', 'uint32', 1)}",
+        '}'
+      ]
+    }),
+    preview: {
+      kind: 'raster',
+      caption: 'Two-sided p-values for two synthetic epochs with supplied covariance.'
+    },
+    related: ['raster-gaussian-exceedance', 'change-detection', 'splat-depth-variance'],
     reference: 'api/gpu-raster/operations-analysis',
     maturity: 'experimental'
   },

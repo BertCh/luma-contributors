@@ -142,9 +142,9 @@ export const SHALLOW_WATER_RATE_BODY = /* wgsl */ `
     rate = 0.0;
     if (isActive(index)) {
       let conserved = loadCell(index);
-      let storage = getStorageVolume(loadDepth(index), size.x * size.y);
+      let storageVolume = getStorageVolume(loadDepth(index), size.x * size.y);
       rate = select(INVALID_DEPTH, cellRate(conserved, size),
-        isUsableCell(index, conserved, size) && isNonnegative(storage));
+        isUsableCell(index, conserved, size) && isNonnegative(storageVolume));
     }
   }
   terms[termsOffset + index] = rate;
@@ -194,10 +194,14 @@ export function getShallowWaterSelectDuration(fixed: boolean, disarm: string): s
       control[controlOffset + STEP_REJECTIONS] != 0.0) { return; }
   let estimatedRate = maximumRate[maximumRateOffset];
   var duration = settings[settingsOffset + ${SLOT.timeStep}u];
-  ${fixed ? '' : `
+  ${
+    fixed
+      ? ''
+      : `
   if (estimatedRate > 0.0) {
     duration = min(duration, settings[settingsOffset + ${SLOT.courantFactor}u] / estimatedRate);
-  }`}
+  }`
+  }
   if (estimatedRate >= INVALID_DEPTH || !isFiniteValue(duration) || duration < MINIMUM_DURATION) {
     control[controlOffset + RUNNING] = 0.0;
     control[controlOffset + MINIMUM_DURATION_REACHED] = select(0.0, 1.0, duration < MINIMUM_DURATION);
@@ -284,12 +288,16 @@ export const SHALLOW_WATER_PREDICT_BODY = /* wgsl */ `
       !dryNeighbor(northCell, dryDepth) && !dryNeighbor(southCell, dryDepth)) {
     let columnSlope = slope(index, westCell, eastCell, center);
     let rowSlope = slope(index, northCell, southCell, center);
+    // A stationary cell with flat free-surface reconstruction has no Hancock update.
+    // Evaluating the flux differences can contract one pressure product into a subtraction.
+    let stationary = all(center.yz == vec2f(0.0)) && all(columnSlope == vec3f(0.0)) &&
+      all(rowSlope == vec3f(0.0));
     let velocity = cellVelocity(center, 0.0);
     let westEdge = reconstructEdge(depthWords, velocity, -0.5 * columnSlope);
     let eastEdge = reconstructEdge(depthWords, velocity, 0.5 * columnSlope);
     let northEdge = reconstructEdge(depthWords, velocity, -0.5 * rowSlope);
     let southEdge = reconstructEdge(depthWords, velocity, 0.5 * rowSlope);
-    if (isWetEdge(westEdge, dryDepth) && isWetEdge(eastEdge, dryDepth) &&
+    if (!stationary && isWetEdge(westEdge, dryDepth) && isWetEdge(eastEdge, dryDepth) &&
         isWetEdge(northEdge, dryDepth) && isWetEdge(southEdge, dryDepth)) {
       let size = getGroundCellSize(index / WIDTH);
       let halfDuration = 0.5 * control[controlOffset + TRIAL_STEP];
@@ -431,16 +439,23 @@ export function getShallowWaterFaceBody(open: boolean): string {
     let firstState = faceState(firstCut, firstUncut);
     let secondState = faceState(secondCut, secondUncut);
     flux = hllc(firstState, secondState);
-    firstPressureAnomaly = flux.y - pressure(firstState.x);
-    secondPressureAnomaly = flux.y - pressure(secondState.x);
+    // Equal cut depths at rest have the same hydrostatic pressure on both sides.
+    if (firstState.x != secondState.x || firstState.y != 0.0 || secondState.y != 0.0) {
+      firstPressureAnomaly = flux.y - pressure(firstState.x);
+      secondPressureAnomaly = flux.y - pressure(secondState.x);
+    }
   } else {
     // A closed or cutoff face has no exchange. Each side feels its own reflected pressure.
     let reflection = vec3<f32>(1.0, -1.0, 1.0);
     let firstWall = hllc(firstUncut, firstUncut * reflection);
     let secondWall = hllc(secondUncut * reflection, secondUncut);
     flux.w = max(firstWall.w, secondWall.w);
-    firstPressureAnomaly = firstWall.y - pressure(firstUncut.x);
-    secondPressureAnomaly = secondWall.y - pressure(secondUncut.x);
+    if (firstUncut.y != 0.0 || !isFiniteValue(firstWall.y)) {
+      firstPressureAnomaly = firstWall.y - pressure(firstUncut.x);
+    }
+    if (secondUncut.y != 0.0 || !isFiniteValue(secondWall.y)) {
+      secondPressureAnomaly = secondWall.y - pressure(secondUncut.x);
+    }
   }
   let faceWidth = getFaceGeometry(index, cells).x;
   let permitted = conducts && (cells.x != NO_CELL || flux.x <= 0.0) &&

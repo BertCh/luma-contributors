@@ -7,6 +7,107 @@ import type {KernelAuditRejection} from './kernel-audit-rejection-type';
 /** Expected declaration refusals of the dataframe cases. */
 export const DATAFRAME_REJECTIONS: readonly KernelAuditRejection[] = [
   {
+    exportName: 'GPUEmbeddingMixture',
+    name: 'row count above the maximum',
+    kind: 'dispatch',
+    limit: 65536,
+    rejects: /^Error: embedding-mixture rowCount must be an integer in \[1, 65536\]$/
+  },
+  {
+    exportName: 'GPUEmbeddingMixture',
+    name: 'dimensions above the maximum',
+    kind: 'dispatch',
+    limit: 128,
+    rejects: /^Error: embedding-mixture dimensions must be an integer in \[1, 128\]$/
+  },
+  {
+    exportName: 'GPUEmbeddingMixture',
+    name: 'component count above the maximum',
+    kind: 'dispatch',
+    limit: 16,
+    rejects: /^Error: embedding-mixture componentCount must be an integer in \[1, 16\]$/
+  },
+  {
+    exportName: 'GPUEmbeddingMixture',
+    name: 'iteration budget above the maximum',
+    kind: 'dispatch',
+    limit: 64,
+    rejects: /^Error: embedding-mixture maximumIterations must be an integer in \[0, 64\]$/
+  },
+  {
+    exportName: 'GPUEmbeddingMixture',
+    name: 'sweep terms above the maximum',
+    kind: 'dispatch',
+    limit: 16777216,
+    rejects:
+      /^Error: embedding-mixture rowCount \* dimensions \* componentCount must be an integer in \[1, 16777216\]$/
+  },
+  {
+    exportName: 'GPUColumnCorrelation',
+    name: 'columns above the maximum',
+    kind: 'binding',
+    limit: 16,
+    rejects: /^Error: column-correlation columnCount must be an integer in \[1, 16\]$/
+  },
+  {
+    exportName: 'GPUColumnCorrelation',
+    name: 'rows above the maximum',
+    kind: 'binding',
+    limit: 1048576,
+    rejects:
+      /^Error: column-correlation rowCount \(values\.length \/ columnCount\) must be an integer in \[0, 1048576\]$/
+  },
+  {
+    exportName: 'GPUColumnPCA',
+    name: 'columns above the maximum',
+    kind: 'binding',
+    limit: 16,
+    rejects: /^Error: column-pca columnCount must be an integer in \[1, 16\]$/
+  },
+  {
+    exportName: 'GPUColumnPCA',
+    name: 'rows above the maximum',
+    kind: 'binding',
+    limit: 1048576,
+    rejects:
+      /^Error: column-pca rowCount \(values\.length \/ columnCount\) must be an integer in \[0, 1048576\]$/
+  },
+  {
+    exportName: 'GPUColumnPCA',
+    name: 'components above the maximum',
+    kind: 'binding',
+    limit: 16,
+    rejects: /^Error: column-pca componentCount must be an integer in \[1, 16\]$/
+  },
+  {
+    exportName: 'GPUColumnPCA',
+    name: 'sweeps above the maximum',
+    kind: 'dispatch',
+    limit: 32,
+    rejects: /^Error: column-pca maximumIterations must be an integer in \[0, 32\]$/
+  },
+  {
+    exportName: 'GPUGlobalPoissonGLM',
+    name: 'response rows above the maximum',
+    kind: 'binding',
+    limit: 1048576,
+    rejects: /^Error: global-poisson-glm response\.length must be an integer in \[1, 1048576\]$/
+  },
+  {
+    exportName: 'GPUGlobalPoissonGLM',
+    name: 'predictor count above the maximum',
+    kind: 'binding',
+    limit: 8,
+    rejects: /^Error: global-poisson-glm predictorCount must be an integer in \[0, 8\]$/
+  },
+  {
+    exportName: 'GPUGlobalPoissonGLM',
+    name: 'update budget above the maximum',
+    kind: 'dispatch',
+    limit: 128,
+    rejects: /^Error: global-poisson-glm maximumIterations must be an integer in \[0, 128\]$/
+  },
+  {
     exportName: 'GPUEnsembleReliability',
     name: 'one cell above the core ensemble binding limit at maximum members',
     kind: 'binding',

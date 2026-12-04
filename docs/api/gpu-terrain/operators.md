@@ -580,11 +580,14 @@ the walk uses the increasing-index side, clamped to the outer patch.
 
 The optional noise model adds zero-mean Gaussian error with standard deviation
 `depthSigmaIntercept + depthSigmaSlope * cleanDepth`. An independent Philox draw drops the return
-with probability `incidenceDropout * (1 - cos(incidenceAngle))`. Quantisation rounds the represented
-float32 depth to the nearest multiple of the represented `depthResolution`, with exact half ties
-up and a float32 result. A noisy or quantised depth outside the clipping interval is discarded.
-Defaults produce clean depth, with quantisation and dropout disabled. The same seed and pixel
+with probability `incidenceDropout * (1 - cos(incidenceAngle))`. The same seed and pixel
 index reproduce the draws. Float32 transcendental results may vary across devices.
+
+After any Gaussian error, quantisation selects the nearest bin using the represented float32
+`depthResolution`, with exact half ties up. The camera rounds the exact product of the selected
+bin index and that resolution to the nearest float32 value, with ties to even. Both clipping
+bounds are inclusive for the encoded result. Noise, dropout and quantisation default to disabled,
+so each accepted clean depth retains its float32 word.
 
 Supply exactly `imageWidth * imageHeight` rows per output, in image row-major order. `output.depth`
 and `output.incidenceAngle` are packed `float32` views. Both are NaN where `output.validity` is
@@ -605,6 +608,9 @@ exceeds eight float32 epsilons times the sum of the product magnitudes. Camera X
 Clipping depths range from approximately 0.0001 to 10,000,000 native units, and the far plane must
 exceed the near plane in float32. A positive `depthResolution` must be at least approximately
 0.000001 native units.
+The upper bound for `depthResolution` is 10,000,000 native units. Zero disables quantisation.
+A subnormal resolution written directly to the parameter buffer marks all pixels missing and
+clears all four status words.
 
 {/* lens:GPUVirtualDepthCamera */}
 
@@ -1057,11 +1063,12 @@ Parameter-buffer settings packed by `getGPUPointHorizonVisibilityParameterValues
 
 Add `GPUTerrainNoisePropagation` to a `GPUCommandGraph` to estimate combined A-weighted
 outdoor sound pressure levels in dB(A) across an elevation grid. Supply a DEM calibrated in
-metres and one packed `float32x3` row `[column, row, heightAboveDem]` per source. Integer
-columns and rows refer to pixel centers. Fractional coordinates must fall within the first
-and last pixel centers. Supply eight source-major sound-power levels in dB re 1 pW at
-63, 125, 250, 500, 1000, 2000, 4000 and 8000 Hz. A band value of `-Infinity` contributes
-zero energy.
+metres and one packed `float32x3` row `[column, row, heightAboveDem]` per point source or
+area element. Integer columns and rows refer to pixel centers. Fractional coordinates must
+fall within the first and last pixel centers. Supply eight levels per position at 63, 125,
+250, 500, 1000, 2000, 4000 and 8000 Hz in source-major order. Point sources use sound power
+levels in dB re 1 pW. Area sources use sound power density in dB re 1 pW/m². A band value
+of `-Infinity` contributes zero energy.
 
 Pack settings with `getGPUTerrainNoisePropagationParameterValues(settings, grid)` into a
 caller-owned `GPUParameterBuffer` of `GPU_TERRAIN_NOISE_PARAMETER_LENGTH` (15) float32 words.
@@ -1132,6 +1139,44 @@ dispatch limit. A standalone tile needs DEM coverage for its complete source–r
 | `output.outOfRange` | Optional `uint32` view of `grid.width * grid.height` rows, set to 1 per valid receiver with any non-silent path longer than 1,000 m. Silence and unresolved receivers receive 0. |
 | `output.status.complete` | One `uint32`, set to 1 when every receiver resolves, including silence. |
 | `output.status.approximation` | One `uint32`, always set to 1 for this model. |
+
+#### Area sources
+
+Supply `sourceAreaWeights` to select area mode at graph construction. This packed `float32`
+view holds one quadrature weight in square metres per `sourcePositions` row. The caller
+supplies the quadrature points, heights, octave-band power densities and weights. The GPU
+integrates the weights as supplied. For a uniform patch with octave sound power level `Lw`
+and area `A` in square metres, supply `Lw - 10 log10(A)` at each point and make the weights
+sum to `A`.
+
+Each element uses the existing point-path attenuation. The GPU multiplies each element's
+received energy density by its weight and sums the energies before converting to dB(A).
+It applies the weight by adding `10 log10(weight)` to the path level before the
+peak-normalized sum. For equal path attenuation, subdividing the same area at fixed density
+preserves the modeled level. Doubling the area at fixed density adds `10 log10(2)` dB.
+
+Point and area paths use the same screening rule for each raster configuration. Terrain-only
+profiles make one raster-order pass and resolve near-ties against the running clearance
+maximum. A chain of near-ties can retain an earlier edge as that maximum advances. With a
+`barrierHeight` band, screened rays revisit their profile and select the greatest two-leg
+path excess among clearances that tie with the final maximum. Even an all-zero barrier band
+can change the selected edge for near-tied clearances.
+
+Use positive normal float32 weights of at least `2 ** -126` m². A zero, negative, subnormal
+or nonfinite weight makes that element's path unresolved at every receiver. In area mode,
+bind `output.status.unresolvedCount` to a packed, one-row `uint32` view. Each submission
+rewrites this exact count of unresolved receiver/element pairs. Multiple failures on the
+same pair count once. Any unresolved pair gives its receiver a NaN level, validity zero
+and an out-of-range flag of zero if that view is bound. An all-silent receiver whose paths
+resolve has level `-Infinity` and validity one. Omit both `sourceAreaWeights` and
+`output.status.unresolvedCount` for point mode.
+
+Area mode shares the 1–256 source/element limit, the 1,048,576 receiver/element pair limit
+and the 0–256 distinct interior sample limit per path. It adds one `uint32` of scratch per
+pair and smaller reduction partials, subject to device binding and dispatch limits. Weight
+values can change in place between submissions. Disjoint weight and count views may share
+one imported buffer. `output.validity` and `output.status.complete` require separate
+buffers because the reduction reads one and writes the other.
 
 [ISO 9613-2:1996, filed copy](https://puc.sd.gov/commission/dockets/electric/2019/el19-003/KMExhibit9.pdf)
 
@@ -2846,6 +2891,29 @@ prefix plus `24 * grid.width * grid.height` scalar words must fit in `uint32`. D
 binding limits also apply. Direct use with both mask validity and supplied horizontal irradiance
 requires nine storage bindings for the exchange dispatch.
 
+###### Sunlit and shaded courtyard receivers
+
+From `examples/deck/spatial-analysis-showcase`, run
+`yarn start --config src/scenes/radiant-courtyard/vite.config.ts` and open the server root in a
+WebGPU browser. The standalone page generates its inputs in memory and compares the six receiving
+panels and mean radiant temperatures of two outdoor cells at one instant.
+
+The two receivers share an 8 × 6 m courtyard with 3 m building walls to the east and west and
+3 m terrain banks to the north and south. With the sun fixed at azimuth 270° and elevation 30°,
+the west wall blocks the center ray at the western receiver. A fixed 64 × 64 midpoint grid per
+face projects the skyline above receiver height. Each material's equivalent panel temperature
+preserves the projected fourth-power sum of its faces. Wall reflection uses open-sky longwave.
+
+The two cells use twelve packed `float32x4` rows in up, north, east, south, west and down order
+per cell. The projected terrain and building fractions total at most 1 for up and 0.5 per
+cardinal panel. The down row supplies ground temperature for the entire down panel and the lower
+half of each cardinal panel. Temperatures for contributing surfaces must be in [0, 1,000] K.
+
+Call `runRadiantCourtyard(device)` from the scene's `index.ts` to read the two temperatures in
+°C and their validity words in west-to-east order, along with one `status.approximation` word.
+The caller owns the device. The scene releases its compiled graph and buffers after readback.
+[Standalone example source](https://github.com/visgl/luma-contributors/tree/master/examples/deck/spatial-analysis-showcase/src/scenes/radiant-courtyard)
+
 {/* parameters: GPUMeanRadiantTemperature generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
 ##### `GPUMeanRadiantTemperature` parameters
@@ -2911,6 +2979,171 @@ from the supplied up-panel fractions. The `horizontalIrradiance` intermediate on
 surfaces, the exchange dispatch uses at most eight storage bindings.
 
 {/* lens:addMeanRadiantTemperatureRecipe */}
+
+#### `addRoofStatisticsRecipe`
+
+Call `addRoofStatisticsRecipe(graph, props)` with a digital surface model (DSM), a digital terrain
+model (DTM), and GeoArrow building footprints. The recipe writes dense output columns in feature
+order to caller-owned graph views. It returns those views, the qualified zone raster, the
+relative-height raster and its validity, stage status, and an estimated command-node bound.
+
+Each usable cell contributes where its center lies inside a footprint. Courtyards are excluded
+and centers on edges follow the polygon rasterizer's half-open rule. Rasterization in forward
+and reverse feature order detects centers claimed by multiple features. When this occurs, the
+optional `unresolvedCount` records the number of multiply claimed centers, `complete` is zero,
+and all footprint summaries are withheld. This is a whole-cell, unweighted calculation.
+
+| Output | What it contains |
+| --- | --- |
+| `height` | Median signed `DSM − DTM`, count, validity and optional feature-major percentiles. Both calibrated operands and their difference must be finite in float32. |
+| `ground` | Median, count and validity from usable DTM cells, independent of DSM coverage. |
+| `slope` | Feature-major counts by Horn DSM slope class, plus the count and validity of slopes with a usable 3×3 DSM stencil inside the footprint. The qualified slope count can exceed the histogram total. |
+| `status` | One-word `candidateOverflow`, `invalidInput`, `complete` and optional `unresolvedCount` views. |
+
+The median and optional percentiles share the height sort and segment offsets from
+`GPURasterZonalDistribution`. A probability of `0.5` copies the median word exactly. Other
+probabilities use the integer rank and remainder of `p × (n − 1)` for packed float32 `p`, then
+interpolate adjacent sorted heights in float32. Empty populations write NaN medians and
+percentiles, zero counts and zero validity. Invalid probabilities write NaN in their columns
+and clear completeness. Invalid class edges write `0xffffffff` to the class counts. Crossing
+overflow writes all-ones counts, invalidates the summaries and clears completeness. Invalid
+replay placement withholds all summaries. Invalid derivative settings withhold slope summaries
+while retaining usable height and ground results.
+
+##### `addRoofStatisticsRecipe` parameters
+
+Import `addRoofStatisticsRecipe` and `getGPURoofStatisticsParameterValues` from
+`@luma-contributors/analysis/gpu-terrain`. The packer takes `(grid, zFactor = 1)` and returns
+`rasterization` (4 float32 words) and `derivatives` (8 float32 words). Import them as
+`rasterizationParameters` and `derivativeParameters`. `zFactor` must be positive and finite
+in float32. It converts elevation differences in the DSM stencil to horizontal distance units.
+
+| Prop | Contract |
+| --- | --- |
+| `surface`, `terrain` | Aligned `GPURasterBand`s with independent calibration and missing-data metadata. Use matching vertical units and compatible declared vertical datums. |
+| `surfaceGrid`, `terrainGrid` | Identical dimensions, affine, pixel interpretation, CRS and overview placement. Columns increase eastward. Axis-aligned rows may increase northward or southward. |
+| `footprints` | Finite positions and consistent terminal feature, polygon and ring offsets in the shared coordinate space, with linear edges and a `crossingCapacity` for each rasterization. |
+| `cellSizeMode`, `spatialContext` | Optional distance and coordinate settings consistent with the shared grid CRS. |
+| `slopeClassEdges` | Two or more strictly increasing finite degree edges. Bins include the left edge and exclude the right edge, except that the final bin includes its right edge. |
+| `heightProbabilities` | Optional float32 fractions in `[0, 1]`. Supply `output.height.quantiles` together with the probabilities. |
+
+The rasterizer's lower-left origin and signed steps must be exactly representable in float32.
+Float32 spacing at the farthest edge must be at most one quarter cell on each axis. For projected
+inputs outside that precision envelope, rebase grid and footprint positions together to a local
+frame before packing. Recognized authority or root identifiers in CRS metadata select ground
+spacing: `geographic` for EPSG:4326 or OGC:CRS84, `web-mercator` for EPSG:3857, and `uniform`
+for recognized UTM grids. An unrecognized CRS uses the explicit mode if supplied, else
+`geographic` for a longitude-latitude footprint context and `uniform` by default.
+
+The recipe admits up to 8,388,608 pixels per axis, 16,777,216 cells, 2 to 33,554,432 crossing
+slots per rasterization, 33,554,431 footprint rows, and 33,554,432 entries per histogram or
+quantile table. Supply 1 to 32 probabilities when requesting percentiles. The device and child
+stages may impose tighter storage, dispatch or command limits. Replay can change view contents
+within fixed layouts. Rebuild for changes to the grid, view layout, band calibration, spatial
+model, crossing capacity or presence of the percentile stage.
+
+For `GPUPointCloudSurfaces`, wrap the `surface` output as a DSM with decoded any-point validity.
+Use `outputElevation.band` when the elevation raster is configured, or wrap the `terrain` output
+as a DTM band with decoded ground validity.
+Preserve the producer's row direction in both affines. `output.height.median` can serve as the
+urban morphology `buildingHeights` column when feature order matches and the consumer accounts
+for missing heights.
+
+The headless fixture uses disjoint synthetic footprints with a courtyard and missing roof data.
+Its TypeScript oracle follows the rasterstats center-inclusion rule (`all_touched=False`) and
+the linear percentile convention on calibrated float32 values. Rasterstats evaluates features
+independently, so overlapping features can have results there even when this recipe withholds
+them. Sub-pixel reconstruction and automatic roof-type identification remain open.
+
+{/* lens:addRoofStatisticsRecipe */}
+
+#### `addUrbanSunJourneyRecipe`
+
+{/* lens:addUrbanSunJourneyRecipe */}
+
+Import `addUrbanSunJourneyRecipe` from `@luma-contributors/analysis/gpu-terrain`.
+Pass a resident `surface` with `grid`, a packed float32 raster `band` and optional
+surface status. The grid uses east-advancing square cells in planar metres with
+either row direction. The caller owns the graph and the packed cell destinations.
+The graph owns its horizon and schedule intermediates.
+
+Supply 1–96 solar intervals with `azimuthDegrees` in 45° sectors, altitude in degrees,
+duration in hours and direct normal irradiance in W/m². Use `createUrbanSunPlan` to
+validate and preview a schedule on the host. `diffuseIrradiance` defaults to zero.
+The recipe combines first-interval cast shadow, eight-direction horizon and sky view,
+and daylight sums for sun hours, shadow hours and horizontal insolation. Check
+`output.validity` before using the numeric columns. Surface and status views may
+change on replay with the same grid and schedule.
+
+The urban sun showcase reduces aligned roof zones with
+`GPURasterZonalStatistics` and integrates street segments with
+`summarizeTerrainExposureAlongLine`, which weights valid raster cells by the
+line length within each cell.
+
+#### `addUrbanSurfaceRecipe`
+
+Use `addUrbanSurfaceRecipe(graph, props)` to build an absolute digital surface model (DSM) from
+a bare-earth DEM, building footprints and optional canopy heights. Supply one grid and align the
+inputs in its horizontal frame beforehand. The DEM and canopy accept buffer or texture bands with
+no-data, validity and calibration metadata. Supply packed GeoArrow positions and terminal
+feature, polygon and ring offsets, one float32 height per feature, an optional uint32 keep mask
+and a crossing capacity. All heights use the DEM's vertical unit. Absolute roofs use the DEM
+datum, and explicitly declared datums must agree.
+
+##### `addUrbanSurfaceRecipe` parameters
+
+Fill `footprints.parameters` with
+[`getGPUPolygonRasterizationParameterValues(grid)`](../gpu-raster/operations-analysis.md#gpupolygonrasterization)
+from `@luma-contributors/analysis/raster-analysis`. The four float32 words are the lower-left
+burn origin, positive x step and signed y step. The grid must be axis-aligned, and those four
+values must be exactly representable in float32. The graph compares the resident placement
+with the declared grid on each submission. Both row directions are supported, and the output
+follows affine row order. Samples, masks, coordinates and placement can be rewritten within
+the declared view shapes. Grid, band metadata, height convention and capacity are fixed.
+
+The footprint burn takes the maximum finite unmasked feature height at each cell center and
+honors courtyard holes. At an exact horizontal span tie it includes the left edge and
+excludes the right edge. The checked-in GDAL exact-edge fixture assigns the opposite cell.
+Supply well-formed geometry in planar coordinates or the polygon burn's prepared
+longitude/latitude context. The burn checks coordinate finiteness and offset chains.
+Polygon topology and ring validity are the caller's responsibility.
+
+- With `footprints.heightReference: 'ground'`, the DSM is the DEM plus the largest of
+  zero, the burned roof height and the canopy height above ground.
+- With `footprints.heightReference: 'absolute'`, the DSM takes the higher of the absolute
+  roof elevation and the DEM raised by any positive canopy.
+
+Uncovered cells and missing roof or canopy observations contribute nothing. The DEM must be
+valid even under an absolute roof. An invalid DEM cell or a constructed elevation above the
+finite float32 ceiling (about 3.40282347 × 10³⁸) writes NaN and validity zero. Integer inputs
+apply native no-data and validity before rebasing. With a nonzero float32 scale, a delta
+outside ±2²⁴ or a nonfinite calibrated result becomes missing and clears the corresponding
+`elevation-calibration` or `canopy-calibration` stage's `complete` word. These stage
+certificates are reported separately from surface completeness.
+
+Provide disjoint `output.values` and `output.validity` views of exactly one row per cell.
+The status destinations `complete` and `candidateOverflow` each have one uint32 row. Keep
+the backing buffer of `complete` separate from the value and validity destinations. A
+placement mismatch, failed burn check or crossing overflow clears `complete` and withholds
+the whole DSM. `candidateOverflow` identifies crossing capacity exhaustion. The surface
+may publish with `complete = 1` while some cells are missing. All output cells and status
+words are rewritten on replay.
+
+The polygon burn limits each axis to 2²³ cells, crossing capacity to 2 through 2³¹, and
+`grid.height * (grid.width + 1)` to the uint32 range. With canopy, two scratch float32
+words per cell cap the grid at 2,147,483,647 cells before device binding and dispatch limits.
+The burn's additional geometry and storage limits still apply. Align canopy samples in
+advance, including any interpolation.
+
+Pass `result.grid` and the borrowed `result.outputs.band` to
+[`GPUTerrainCastShadow`](#gputerraincastshadow), [`GPUTerrainHorizon`](#gputerrainhorizon) or
+`GPUSkyVisibilityDilution` with `terrain.kind: 'dem'` on the same graph. A horizon stage can
+supply horizon angles and the optional `irradianceSkyViewFactor` to
+[`GPUSolarIrradiance`](#gpusolarirradiance). Keep the surface certificate wherever a consumer
+needs to distinguish a withheld tile from ordinary no-data. The intermediate
+`result.intermediates.footprintHeights` is a graph-resident band with its own validity.
+
+{/* lens:addUrbanSurfaceRecipe */}
 
 #### `GPUReliefShading`
 

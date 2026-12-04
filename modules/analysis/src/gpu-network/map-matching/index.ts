@@ -32,3 +32,9 @@ export {
   GPU_MAP_MATCHING_MAXIMUM_CANDIDATE_COUNT,
   GPU_MAP_MATCHING_MAXIMUM_ROUTE_NODE_BUDGET
 } from './gpu-map-matching';
+export {
+  computeNearestSegmentOnCPU,
+  getCPUNearestSegmentLowerBound,
+  getCPUNearestSegmentProjection
+} from './nearest-segment/index';
+export type {CPUNearestSegment, CPUNearestSegmentResult} from './nearest-segment/index';

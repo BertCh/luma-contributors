@@ -18,9 +18,9 @@ const [handoff] = Object.values(
     import: 'default'
   })
 );
-const hasAuthoredDirective = apiSource.split(/\r?\n/).some(
-  line => /^\s*:{2,}lens\{/.test(line) && line.includes(SCENARIO_ID)
-);
+const hasAuthoredDirective = apiSource
+  .split(/\r?\n/)
+  .some(line => /^\s*:{2,}lens\{/.test(line) && line.includes(SCENARIO_ID));
 
 test.skipIf(handoff === undefined && !hasAuthoredDirective)(
   'recognizes the reconstruction error result directive under its API marker',
@@ -64,7 +64,9 @@ test('importing the raster pack exports leaves scenario registration to the desc
     expect(RASTER_RECONSTRUCTION_ERROR_SCENARIO_ID).toBe(SCENARIO_ID);
     expect(listLensScenarios()).toEqual(before);
 
-    await import('../../../src/gpu-raster/computation-pack/reconstruction-error/reconstruction-error.lens');
+    await import(
+      '../../../src/gpu-raster/computation-pack/reconstruction-error/reconstruction-error.lens'
+    );
     expect(getLensScenario(SCENARIO_ID)).toMatchObject({element: 'GPURepresentationErrorReport'});
   } finally {
     vi.resetModules();

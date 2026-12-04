@@ -35,14 +35,20 @@ export const MAP_BUFFER_CLOSING_FIXTURES: ClosingFixture[] = [
       {point: [2, 2], sources: [0]},
       {point: [10, 2], sources: [1]}
     ],
-    outside: [[6, 2], [-0.5, 2]],
+    outside: [
+      [6, 2],
+      [-0.5, 2]
+    ],
     area: [32, 32]
   },
   {
     name: 'rectangles sharing an edge',
     features: [[[rectangle(0, 0, 4, 4)]], [[rectangle(4, 0, 8, 4)]]],
     components: [{point: [4, 2], sources: [0, 1]}],
-    outside: [[-0.5, 2], [8.5, 2]],
+    outside: [
+      [-0.5, 2],
+      [8.5, 2]
+    ],
     area: [32, 32]
   },
   {
@@ -59,7 +65,10 @@ export const MAP_BUFFER_CLOSING_FIXTURES: ClosingFixture[] = [
     name: 'bridge across a narrow gap',
     features: [[[rectangle(0, 0, 4, 6)]], [[rectangle(5, 0, 9, 6)]]],
     components: [{point: [4.5, 3], sources: [0, 1]}],
-    outside: [[4.5, 0.035], [-0.5, 3]],
+    outside: [
+      [4.5, 0.035],
+      [-0.5, 3]
+    ],
     area: [52, 54]
   },
   {
@@ -77,7 +86,11 @@ export const MAP_BUFFER_CLOSING_FIXTURES: ClosingFixture[] = [
     name: 'concave L',
     features: [[[[0, 0, 8, 0, 8, 2, 2, 2, 2, 8, 0, 8]]]],
     components: [{point: [2.125, 2.125], sources: [0]}],
-    outside: [[2.35, 2.35], [4, 4], [-0.5, 4]],
+    outside: [
+      [2.35, 2.35],
+      [4, 4],
+      [-0.5, 4]
+    ],
     // The only addition is a unit square minus the quadrant centered in the notch at (3, 3).
     area: [28.15, 28.3]
   },
@@ -92,7 +105,10 @@ export const MAP_BUFFER_CLOSING_FIXTURES: ClosingFixture[] = [
       {point: [12.5, 4.5], sources: [0, 1]},
       {point: [6, 6], sources: [2]}
     ],
-    outside: [[4.5, 6], [-0.5, 6]],
+    outside: [
+      [4.5, 6],
+      [-0.5, 6]
+    ],
     // 192 shell + 1 island - (36 - 4 + pi) remaining rounded hole.
     area: [157.75, 158.1],
     ringCounts: [1, 2]
@@ -112,7 +128,7 @@ export const MAP_BUFFER_CLOSING_FIXTURES: ClosingFixture[] = [
 // Every point within radius 1.02 of the origin is within 1.02 of one of the centers,
 // even at the 60-degree midpoints. Each square contains a disk of radius 0.02.
 export const DETACHED_CLOSING_FEATURES: ClosingFixture['features'] = [0, 1, 2].map(index => {
-  const angle = index * 2 * Math.PI / 3;
+  const angle = (index * 2 * Math.PI) / 3;
   const x = Math.cos(angle);
   const y = Math.sin(angle);
   return [[rectangle(x - 0.02, y - 0.02, x + 0.02, y + 0.02)]];
@@ -120,7 +136,11 @@ export const DETACHED_CLOSING_FEATURES: ClosingFixture['features'] = [0, 1, 2].m
 
 function distanceToRingSquared(x: number, y: number, ring: Ring): number {
   let minimum = Infinity;
-  for (let index = 0, previous = ring.length - 2; index < ring.length; previous = index, index += 2) {
+  for (
+    let index = 0, previous = ring.length - 2;
+    index < ring.length;
+    previous = index, index += 2
+  ) {
     const startX = ring[previous];
     const startY = ring[previous + 1];
     const deltaX = ring[index] - startX;
@@ -209,8 +229,13 @@ export function referencePlanarClosing(features: Polygon[][], radius: number) {
     contains(x: number, y: number): boolean {
       const row = Math.floor((y - bottom) * subdivisions);
       const column = Math.floor((x - left) * subdivisions);
-      return row >= 0 && row < height && column >= 0 && column < width &&
-        closed[row * width + column] !== 0;
+      return (
+        row >= 0 &&
+        row < height &&
+        column >= 0 &&
+        column < width &&
+        closed[row * width + column] !== 0
+      );
     }
   };
 }

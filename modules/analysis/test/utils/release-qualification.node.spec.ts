@@ -357,7 +357,7 @@ it.each([
   if (mode === '') {
     expect(record.inventories.node.selected).toEqual([nodeFile]);
     expect(record.inventories.headless.selected).toEqual(['modules/analysis/test/value.spec.ts']);
-    expect(record.executedSteps).toHaveLength(10);
+    expect(record.executedSteps).toEqual(policy.VERIFICATION_STEPS);
     const contractCommand = record.commands.find(
       (command: {label: string}) => command.label === 'check-contributor-contract'
     );
@@ -773,7 +773,7 @@ it('qualifies two Node areas and packed headless chunks using the recorded membe
     ['analysis-network-raster', networkFile],
     ['analysis-terrain-utils', nodeFile]
   ].entries()) {
-    expect(valid.commands[9 + index]).toMatchObject({
+    expect(valid.commands[10 + index]).toMatchObject({
       label: `test-node ${name}`,
       selectedFiles: [file],
       arguments: [
@@ -799,8 +799,8 @@ it('qualifies two Node areas and packed headless chunks using the recorded membe
     skippedStages: []
   });
   for (const [kind, index, count] of [
-    ['node', 8, 2],
-    ['headless', 11, 4]
+    ['node', 9, 2],
+    ['headless', 12, 4]
   ] as const) {
     const file = join(root, '.typecheck/verify', `${valid.id}-${kind}-discovery.json`);
     expect(valid.commands[index]).toMatchObject({
@@ -859,8 +859,8 @@ it('qualifies two Node areas and packed headless chunks using the recorded membe
   ]) {
     const broken = structuredClone(valid);
     const plan = broken.inventories.headless.plan;
-    const headlessCommand = broken.commands[12];
-    const nodeCommand = broken.commands[9];
+    const headlessCommand = broken.commands[13];
+    const nodeCommand = broken.commands[10];
     if (mutation === 'dropped plan chunk') plan.pop();
     if (mutation === 'file moved between chunks') plan[1].files.unshift(plan[0].files.pop());
     if (mutation === 'reordered plan') plan.reverse();
@@ -872,7 +872,7 @@ it('qualifies two Node areas and packed headless chunks using the recorded membe
     if (mutation === 'missing discovery evidence') delete broken.inventories.node.discovery;
     if (mutation === 'wrong discovery count') broken.inventories.headless.discovery.count--;
     if (mutation === 'extra discovery argument')
-      broken.commands[8].arguments.push('--testNamePattern=one');
+      broken.commands[9].arguments.push('--testNamePattern=one');
     if (mutation === 'contradictory report summary')
       broken.inventories.headless.reports[0].summary.success = false;
     if (mutation === 'wrong report byte length') broken.inventories.node.reports[0].byteLength++;
@@ -909,8 +909,8 @@ it('qualifies two Node areas and packed headless chunks using the recorded membe
       broken.typecheckTests.total = 2;
       broken.typecheckTests.passed = 2;
     }
-    if (mutation === 'extra typecheck argument') broken.commands[4].arguments.push('--no-skip');
-    if (mutation === 'missing no-skip argument') broken.commands[4].arguments.pop();
+    if (mutation === 'extra typecheck argument') broken.commands[5].arguments.push('--no-skip');
+    if (mutation === 'missing no-skip argument') broken.commands[5].arguments.pop();
     if (mutation === 'low disk floor') broken.options.minimumFreeDiskGiB = 0;
     if (mutation === 'high RSS ceiling') broken.options.maximumRSSGiB = 99;
     if (mutation === 'wrong RSS sampling interval') broken.options.rssSamplingMilliseconds = 2000;
@@ -1138,7 +1138,7 @@ it('requires original discovery, test reports, and typecheck bytes and reconcile
     copyFileSync(valid.typecheckTests.summaryFile, path);
     const moved = structuredClone(valid);
     moved.typecheckTests.summaryFile = path;
-    moved.commands[4].arguments[2] = path;
+    moved.commands[5].arguments[2] = path;
     expect(policy.isFullQualificationReceipt(moved, identity)).toBe(false);
   }
   const reportDirectory = join(root, '.typecheck/verify');

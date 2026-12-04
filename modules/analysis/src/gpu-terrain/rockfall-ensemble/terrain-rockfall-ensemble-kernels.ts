@@ -34,8 +34,7 @@ export function getRockfallStateWordCount(realizationCount: number, swept: boole
     : stateWords;
 }
 
-const SWEEP_STATE_BASE =
-  `stateOffset + ${ROCKFALL_STATE_PREFIX}u + ${ROCKFALL_TRAJECTORY_WORDS}u * REALIZATION_COUNT`;
+const SWEEP_STATE_BASE = `stateOffset + ${ROCKFALL_STATE_PREFIX}u + ${ROCKFALL_TRAJECTORY_WORDS}u * REALIZATION_COUNT`;
 const SWEEP_ROW = `sweepState + ${ROCKFALL_SWEEP_HEADER_WORDS}u + index * ${ROCKFALL_SWEEP_ROW_WORDS}u`;
 
 export function getRockfallStateInitializeBody(swept: boolean): string {
@@ -50,11 +49,15 @@ export function getRockfallStateInitializeBody(swept: boolean): string {
   state[rowWord] = 0u;
   state[rowWord + 1u] = 0xffffffffu;
   state[rowWord + 6u] = 0u;
-  ${swept ? /* wgsl */ `
+  ${
+    swept
+      ? /* wgsl */ `
   let sweepState = ${SWEEP_STATE_BASE};
   let contactWord = ${SWEEP_ROW};
   if (index == 0u) { state[sweepState] = 0u; }
-  state[contactWord + 5u] = 0u;` : ''}
+  state[contactWord + 5u] = 0u;`
+      : ''
+  }
 `;
 }
 

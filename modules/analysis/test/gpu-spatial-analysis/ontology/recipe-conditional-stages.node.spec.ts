@@ -19,18 +19,21 @@ import {
   getGPUAnalysisOperatorCatalog,
   getGPUAnalysisOperatorForms
 } from '../../../src/gpu-spatial-analysis/ontology/all-entry-points/analysis-operator-catalog';
+import {contourOutput} from '../../gpu-raster/contour-boxplot/contour-boxplot-oracle';
+import {createPolygonDestination} from '../../gpu-raster/contour-boxplot/contour-boxplot-vector-oracle';
 import {createMeanRadiantTemperatureRecipeProps} from '../../gpu-terrain/mean-radiant-temperature/mean-radiant-temperature-fixture';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 const SPATIAL = '@luma-contributors/analysis/gpu-spatial-analysis';
 const NETWORK = '@luma-contributors/analysis/gpu-network';
 const TERRAIN = '@luma-contributors/analysis/gpu-terrain';
+const RASTER = '@luma-contributors/analysis/raster-analysis';
 const ENTRY_POINTS: Record<string, Record<string, unknown>> = {
   [SPATIAL]: spatial,
   [NETWORK]: network,
   [TERRAIN]: terrain,
   '@luma-contributors/analysis/dataframe-analysis': dataframe,
-  '@luma-contributors/analysis/raster-analysis': raster
+  [RASTER]: raster
 };
 const GEOGRAPHIC = {coordinateSpace: 'longitude-latitude', metric: 'great-circle'} as const;
 
@@ -146,6 +149,112 @@ type Fixture = ReturnType<typeof createFixture>;
 
 // Each invocation gets fresh views and a fresh caller graph. Calls are typed against the recipes.
 const declarations: Record<string, readonly ((fixture: Fixture) => void)[]> = {
+  [`${TERRAIN}:addTerrainStaticInundationRecipe`]: [false, true].map(
+    fractional =>
+      ({graph, grid, band, view}: Fixture) => {
+        const cellCount = grid.width * grid.height;
+        const word = () => view('uint32', 1);
+        terrain.addTerrainStaticInundationRecipe(graph, {
+          mode: 'hand',
+          grid,
+          elevation: band(),
+          parameters: view('float32', terrain.GPU_TERRAIN_STATIC_INUNDATION_PARAMETER_LENGTH),
+          streams: view('uint32', cellCount),
+          ...(fractional
+            ? {flowFractions: view('float32', cellCount * 8)}
+            : {flowDirections: view('uint32', cellCount), directionEncoding: 'taudem' as const}),
+          output: {
+            wetExtent: view('uint32', cellCount),
+            depth: view('float32', cellCount),
+            validity: view('uint32', cellCount),
+            status: {
+              complete: word(),
+              converged: word(),
+              iterationCount: word(),
+              iterationLimitReached: word()
+            }
+          }
+        });
+      }
+  ),
+  [`${RASTER}:addContourBoxplotVectorRecipe`]: [
+    ({graph, grid, view}) => {
+      const polygon = () => createPolygonDestination(view, 4, 4, 32);
+      const result = raster.addContourBoxplotVectorRecipe(graph, {
+        grid,
+        input: contourOutput(view, 3, grid.width * grid.height),
+        output: {
+          median: polygon(),
+          centralLower: polygon(),
+          centralUpper: polygon(),
+          nonOutlierLower: polygon(),
+          nonOutlierUpper: polygon(),
+          centralRegion: polygon(),
+          nonOutlierEnvelope: polygon()
+        }
+      });
+      expect(
+        result.contributors.filter(
+          contributor => contributor instanceof raster.GPURasterMaskPolygons
+        )
+      ).toHaveLength(7);
+    }
+  ],
+  [`${RASTER}:addRasterStackAlignmentRecipe`]: [
+    ({graph, grid, band, view}) => {
+      const shiftedGrid = {...grid, affine: [1, 0, 0.5, 0, -1, 0] as const};
+      const cellCount = grid.width * grid.height;
+      const destination = (id: string) => ({
+        id,
+        values: view('float32', cellCount),
+        validity: view('uint32', cellCount),
+        status: {invalidCount: view('uint32', 1)}
+      });
+      raster.addRasterStackAlignmentRecipe(graph, {
+        destinationGrid: grid,
+        bands: [
+          {kind: 'total', sourceGrid: shiftedGrid, input: band(), cellSizeMode: 'uniform'},
+          {kind: 'continuous', sourceGrid: shiftedGrid, input: band(), method: 'bilinear'}
+        ],
+        output: {bands: [destination('total'), destination('continuous')]}
+      });
+    }
+  ],
+  [`${RASTER}:addStationStackRecipe`]: (['mean', 'first'] as const).map(
+    duplicateObservations =>
+      ({graph, view}: Fixture) => {
+        const stationCount = 2;
+        const periodCount = 3;
+        const rowCount = 4;
+        const slotCount = stationCount * periodCount;
+        raster.addStationStackRecipe(graph, {
+          stationCount,
+          stationIds: view('uint32', rowCount),
+          timestamps: view('uint32x2', rowCount),
+          values: view('float32', rowCount),
+          temporalContext: {
+            encoding: 'int64-words',
+            epoch: 'unix',
+            unit: 'millisecond',
+            axis: {kind: 'irregular'}
+          },
+          periodAxis: {kind: 'fixed', count: periodCount, origin: 0n, width: 1n},
+          duplicateObservations,
+          output: {
+            values: view('float32', slotCount),
+            validity: view('uint32', slotCount),
+            validCount: view('uint32', slotCount),
+            rowSlots: view('uint32', rowCount),
+            status: {invalidCount: view('uint32', 1)}
+          },
+          rollingMean: {
+            windowLength: 2,
+            values: view('float32', slotCount),
+            rows: {values: view('float32', rowCount), validity: view('uint32', rowCount)}
+          }
+        });
+      }
+  ),
   '@luma-contributors/analysis/raster-analysis:addTinyCLIPPromptExtractionRecipe': [
     ({graph, view}) => {
       const polygonParameters = new GPUParameterBuffer(graph.device, {
@@ -155,7 +264,8 @@ const declarations: Record<string, readonly ((fixture: Fixture) => void)[]> = {
       });
       try {
         raster.addTinyCLIPPromptExtractionRecipe(
-          graph, makeTinyCLIPPromptAuditProps(view, polygonParameters, 0)
+          graph,
+          makeTinyCLIPPromptAuditProps(view, polygonParameters, 0)
         );
       } finally {
         polygonParameters.destroy();

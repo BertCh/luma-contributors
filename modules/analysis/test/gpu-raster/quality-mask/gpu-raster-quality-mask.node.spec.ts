@@ -56,9 +56,9 @@ function createFixture() {
 
 it('packs raw uint32 masks and rejects invalid policies', () => {
   expect(getGPURasterQualityMaskParameterValues()).toEqual(Uint32Array.of(0, 0));
-  expect(getGPURasterQualityMaskParameterValues({requiredBits: 0x80000001, rejectedBits: 6})).toEqual(
-    Uint32Array.of(0x80000001, 6)
-  );
+  expect(
+    getGPURasterQualityMaskParameterValues({requiredBits: 0x80000001, rejectedBits: 6})
+  ).toEqual(Uint32Array.of(0x80000001, 6));
   expect(getGPURasterQualityMaskParameterValues({rejectedBits: 0xffffffff})).toEqual(
     Uint32Array.of(0, 0xffffffff)
   );
@@ -81,7 +81,14 @@ it('checks the CPU oracle against hand-selected survivors for every four-bit wor
   expect(result.validity).toEqual([
     ...new Array(16).fill(1),
     ...new Array(16).fill(0),
-    0, 1, 1, 1, 1, 1, 1, 1
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
   ]);
   const signed = new Int32Array(values.buffer);
   const highBits = decodeQualityMaskOnCPU(signed, validity, -0x80000000, 0x80000001, 2);
@@ -101,19 +108,20 @@ it('rejects invalid grids and flag metadata before graph declaration', () => {
     expect(() => new GPURasterQualityMask({...props, grid: {...grid, width: 0}})).toThrow(
       'quality-test grid dimensions must be positive integers'
     );
-    expect(() =>
-      new GPURasterQualityMask({
-        ...props,
-        grid: {...grid, width: MAXIMUM_RASTER_QUALITY_MASK_CELL_COUNT + 1, height: 1}
-      })
+    expect(
+      () =>
+        new GPURasterQualityMask({
+          ...props,
+          grid: {...grid, width: MAXIMUM_RASTER_QUALITY_MASK_CELL_COUNT + 1, height: 1}
+        })
     ).toThrow(
       `quality-test grid cell count must be at most ${MAXIMUM_RASTER_QUALITY_MASK_CELL_COUNT}`
     );
-    expect(() =>
-      new GPURasterQualityMask({...props, grid: {...grid, affine: [1, 0, 0, 0, Infinity, 0]}})
+    expect(
+      () => new GPURasterQualityMask({...props, grid: {...grid, affine: [1, 0, 0, 0, Infinity, 0]}})
     ).toThrow('quality-test grid affine must be six finite values');
-    expect(() =>
-      new GPURasterQualityMask({...props, grid: {...grid, affine: [1, 0, 0, 0, 0, 0]}})
+    expect(
+      () => new GPURasterQualityMask({...props, grid: {...grid, affine: [1, 0, 0, 0, 0, 0]}})
     ).toThrow('quality-test input affine must be invertible');
     const declare = (band: unknown) =>
       new GPURasterQualityMask({...props, input: band as GPURasterQualityMaskProps['input']});
@@ -261,7 +269,11 @@ it.each([
   ['grid', undefined, 'quality-test grid must provide raster metadata'],
   ['grid', {width: 3, height: 2}, 'quality-test grid.affine must be six finite values'],
   ['input', undefined, 'quality-test input must provide a raster band'],
-  ['input', {format: 'uint32'}, 'quality-test input.storage must be a buffer or texture descriptor'],
+  [
+    'input',
+    {format: 'uint32'},
+    'quality-test input.storage must be a buffer or texture descriptor'
+  ],
   [
     'input',
     {format: 'uint32', storage: {kind: 'buffer'}},
@@ -295,11 +307,12 @@ it('rejects incompatible storage views, destinations and aliases', () => {
     expect(() => new GPURasterQualityMask({...props, parameters: view('uint32', 3)})).toThrow(
       'quality-test parameters must have 2 rows'
     );
-    expect(() =>
-      new GPURasterQualityMask({
-        ...props,
-        parameters: view('sint32', 2) as unknown as typeof props.parameters
-      })
+    expect(
+      () =>
+        new GPURasterQualityMask({
+          ...props,
+          parameters: view('sint32', 2) as unknown as typeof props.parameters
+        })
     ).toThrow(/^quality-test parameters.*uint32/);
     expect(() => declare({...output, outputMask: undefined})).toThrow(
       /^quality-test output\.outputMask.*packed/
@@ -375,7 +388,9 @@ it('captures the validated nested ports and builds a single guarded integer deco
     expect(contributor.output.outputMask).toBe(originalMask);
     expect(contributor.output.status?.invalidInput).toBe(originalStatus);
     expect(
-      nodes[0].resources?.some(resource => 'buffer' in resource && resource.buffer === originalSource)
+      nodes[0].resources?.some(
+        resource => 'buffer' in resource && resource.buffer === originalSource
+      )
     ).toBe(true);
     const sources = getParsedKernelSources(nodes);
     const [kernel] = sources.getConfigurations('quality-test-decode');
@@ -441,7 +456,9 @@ it('preflights the texture route before registering scratch', () => {
       );
       expect(getAuditResourceCounts({graph, device})).toEqual(before);
     } finally {
-      Object.defineProperty(device.limits, 'maxStorageBuffersPerShaderStage', {value: originalLimit});
+      Object.defineProperty(device.limits, 'maxStorageBuffersPerShaderStage', {
+        value: originalLimit
+      });
     }
     expect(contributor.getCommandNodes(graph)).toHaveLength(2);
     expect(getAuditResourceCounts({graph, device}).buffers).toBe(before.buffers + 2);
@@ -477,13 +494,19 @@ it('retries texture declaration on the same graph after a partial scratch regist
     }
     const nodes = contributor.getCommandNodes(graph);
     expect(nodes).toHaveLength(2);
-    expect(getAuditResourceCounts({graph, device})).toEqual({...before, buffers: before.buffers + 2});
+    expect(getAuditResourceCounts({graph, device})).toEqual({
+      ...before,
+      buffers: before.buffers + 2
+    });
     const writtenScratchIds = nodes[0].resources?.flatMap(resource => {
       if (!('buffer' in resource) || resource.usage !== 'storage-write') return [];
       const {buffer} = resource;
       return ['buffer' in buffer ? buffer.buffer.id : buffer.id];
     });
-    expect(writtenScratchIds).toEqual([`${callerWords.buffer.id}-1`, `${callerValidity.buffer.id}-1`]);
+    expect(writtenScratchIds).toEqual([
+      `${callerWords.buffer.id}-1`,
+      `${callerValidity.buffer.id}-1`
+    ]);
     expect(contributor.getCommandNodes(graph)).toBe(nodes);
   } finally {
     device.destroy();

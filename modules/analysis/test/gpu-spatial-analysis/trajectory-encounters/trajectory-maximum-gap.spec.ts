@@ -35,13 +35,20 @@ import {createRingEdges} from '../trajectory-zones/zone-events-oracle';
  * Track 0 moves 0 to 100 in x over one 100-unit step (the gap) with no fix between. Track 1 waits
  * at (50, 2) with a fix every 10 units, so the straight line across the gap would meet it at t=50.
  */
-const GAP_POSITIONS = [0, 0, 100, 0, ...Array.from({length: 11}, () => [50, 2]).flat()];
-const GAP_TIMES = [0, 100, ...Array.from({length: 11}, (_, row) => row * 10)];
-const GAP_OFFSETS = [0, 2, 13];
-const BUCKET_COUNT = 11;
+const CLOCK_GAP_FIXTURE = {
+  positions: [0, 0, 100, 0, ...Array.from({length: 11}, () => [50, 2]).flat()],
+  times: [0, 100, ...Array.from({length: 11}, (_, row) => row * 10)],
+  trackOffsets: [0, 2, 13],
+  bucketCount: 11,
+  step: 10
+};
 
 /** One compiled clock-encounter graph run for several per-frame gap limits. */
-async function runClockGaps(maximumGaps: readonly number[], wordBase?: bigint) {
+async function runClockGaps(
+  maximumGaps: readonly number[],
+  wordBase?: bigint,
+  fixture = CLOCK_GAP_FIXTURE
+) {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const buffers: Buffer[] = [];
@@ -53,11 +60,13 @@ async function runClockGaps(maximumGaps: readonly number[], wordBase?: bigint) {
   };
   const output = (length: number) => {
     const buffer = createOutputBuffer(device, length);
-    buffer.write(new Uint32Array(Math.max(length, 1)).fill(0x7f7f7f7f));
     buffers.push(buffer);
+    buffer.write(new Uint32Array(Math.max(length, 1)).fill(0x7f7f7f7f));
     return buffer;
   };
-  const rowCount = GAP_TIMES.length;
+  const {positions, times, trackOffsets, bucketCount, step} = fixture;
+  const rowCount = times.length;
+  const sampleCount = (trackOffsets.length - 1) * bucketCount;
   const isWordMode = wordBase !== undefined;
   const clock = new GPUParameterBuffer(device, {
     id: 'clock',
@@ -71,11 +80,11 @@ async function runClockGaps(maximumGaps: readonly number[], wordBase?: bigint) {
   });
   const timestampBuffer = input(
     isWordMode
-      ? getInt64TimeWords(BigInt64Array.from(GAP_TIMES, time => wordBase + BigInt(time)))
-      : Float32Array.from(GAP_TIMES)
+      ? getInt64TimeWords(BigInt64Array.from(times, time => wordBase + BigInt(time)))
+      : Float32Array.from(times)
   );
   const out = {
-    samples: output(2 * 2 * BUCKET_COUNT),
+    samples: output(2 * sampleCount),
     ids: output(8),
     count: output(1),
     overflow: output(1),
@@ -87,7 +96,7 @@ async function runClockGaps(maximumGaps: readonly number[], wordBase?: bigint) {
     positions: importGraphBuffer(
       graph,
       'positions',
-      input(Float32Array.from(GAP_POSITIONS)),
+      input(Float32Array.from(positions)),
       'float32x2',
       rowCount
     ),
@@ -97,13 +106,16 @@ async function runClockGaps(maximumGaps: readonly number[], wordBase?: bigint) {
     trackOffsets: importGraphBuffer(
       graph,
       'offsets',
-      input(Uint32Array.from(GAP_OFFSETS)),
+      input(Uint32Array.from(trackOffsets)),
       'uint32',
-      GAP_OFFSETS.length
+      trackOffsets.length
     ),
+    temporalContext: isWordMode
+      ? {encoding: 'int64-words', epoch: 'unix', unit: 'nanosecond', axis: {kind: 'irregular'}}
+      : undefined,
     clock: clock.importToGraph(graph),
     maximumGap: maximumGap.importToGraph(graph),
-    bucketCount: BUCKET_COUNT,
+    bucketCount,
     distance: importGraphBuffer(graph, 'distance', input(Float32Array.of(5)), 'float32', 1),
     cellSize: 40,
     bounds: [-10, -10, 200, 200],
@@ -126,25 +138,29 @@ async function runClockGaps(maximumGaps: readonly number[], wordBase?: bigint) {
           1
         )
       },
-      samples: importGraphBuffer(graph, 'o-samples', out.samples, 'float32x2', 2 * BUCKET_COUNT)
+      samples: importGraphBuffer(graph, 'o-samples', out.samples, 'float32x2', sampleCount)
     }
   });
   const compiled = graph.compile();
   try {
     clock.write(
       isWordMode
-        ? getGPUTrajectoryClockWordParameterValues({start: wordBase, step: 10})
-        : getGPUTrajectoryClockParameterValues({start: 0, step: 10})
+        ? getGPUTrajectoryClockWordParameterValues({start: wordBase, step})
+        : getGPUTrajectoryClockParameterValues({start: 0, step})
     );
-    const runs: {count: number; bucketCount: number; samples: number[]}[] = [];
+    const runs: {count: number; bucketCount: number; samples: number[]; presence: number[]}[] = [];
     for (const value of maximumGaps) {
       maximumGap.write(Float32Array.of(value));
       submitGraph(device, compiled, undefined);
       const [count] = await readUint32(out.count, 1);
+      const samples = await readFloat32(out.samples, 2 * sampleCount);
       runs.push({
         count,
         bucketCount: count > 0 ? (await readUint32(out.bucketCounts, 1))[0] : 0,
-        samples: await readFloat32(out.samples, 2 * 2 * BUCKET_COUNT)
+        samples,
+        presence: Array.from({length: sampleCount}, (_, row) =>
+          Number(Number.isFinite(samples[2 * row]) && Number.isFinite(samples[2 * row + 1]))
+        )
       });
     }
     return runs;
@@ -180,6 +196,32 @@ for (const wordBase of [undefined, 1_700_000_000_000n]) {
     }
   });
 }
+
+it('clock encounters reject a one-tick Int64 gap overshoot and keep the fixes present', async () => {
+  const maximumGap = 2 ** 25;
+  const wordBase = 2n ** 60n;
+  const fixture = {
+    positions: [0, 0, 0, 0, 0, 0, 0, 0],
+    times: [0, maximumGap + 1, 1, 2],
+    trackOffsets: [0, 2, 4],
+    bucketCount: 3,
+    step: 1
+  };
+  const [limited, unlimited] = await runClockGaps([maximumGap, 0], wordBase, fixture);
+  const [equal] = await runClockGaps([maximumGap], wordBase, {
+    ...fixture,
+    times: [0, maximumGap, 1, 2]
+  });
+
+  // Dense track-major samples at ticks 0, 1 and 2. The second track's two fixes stay present.
+  expect(limited.presence).toEqual([1, 0, 0, 0, 1, 1]);
+  expect(limited.samples.slice(2, 6)).toEqual([NaN, NaN, NaN, NaN]);
+  expect([limited.count, limited.bucketCount]).toEqual([0, 0]);
+  for (const run of [equal, unlimited]) {
+    expect(run.presence).toEqual([1, 1, 1, 0, 1, 1]);
+    expect([run.count, run.bucketCount]).toEqual([1, 2]);
+  }
+});
 
 it('closest approach ignores segments longer than maximumGap', async () => {
   const device = await getWebGPUTestDevice();

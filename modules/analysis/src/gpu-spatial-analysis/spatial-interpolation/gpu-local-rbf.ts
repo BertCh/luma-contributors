@@ -43,11 +43,13 @@ import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-
 import {
   validateCapacity,
   validateFiniteNumber,
+  validateGraphOutputsDisjointFromInputs,
   validateGPUStorageBindingByteLength,
   validateMaximumCount,
   validateNonZeroFiniteNumber,
   validateCommandNodeBudget,
-  validateSinglePackedView
+  validateSinglePackedView,
+  validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {getPackedPredictionAccessors} from '../../analysis-core/kernels/gpu-prediction-utils';
 import {
@@ -63,6 +65,10 @@ import {
   validateGraphChunkGroupKernelSupport
 } from '../../analysis-core/kernels/graph-chunk-groups';
 import {getEquilibratedSolveWGSL} from './equilibrated-solve-wgsl';
+import {
+  GPU_LOCAL_RBF_PARAMETER_LENGTH,
+  LOCAL_RBF_UNBOUNDED_SEARCH_RADIUS
+} from './local-rbf-parameters';
 import {
   createInterpolationSampleIndex,
   INTERPOLATION_GRID_COMMAND_NODE_ALLOWANCE,
@@ -88,6 +94,10 @@ const LOCAL_RBF_INDEX_TILE_QUERY_COUNT = 1024;
 const LOCAL_RBF_GRID_MAXIMUM_COORDINATE_MAGNITUDE = 2 ** 62;
 /** Below this, squared distances approach the float32 subnormal range and may lose their order. */
 const LOCAL_RBF_GRID_MINIMUM_CERTIFIED_DISTANCE = 2 ** -62;
+/** The binary32 square overflows at this scaled inverse-multiquadric separation. */
+const LOCAL_RBF_INVERSE_MULTIQUADRIC_SEPARATION_LIMIT = 2 ** 64;
+/** RBF-specific status for radial separation outside the supported range. */
+const LOCAL_RBF_RADIAL_RANGE_EXCEEDED_STATUS = 4;
 
 export type GPULocalRBFSampleIndex = 'auto' | 'brute-force' | 'grid';
 
@@ -132,14 +142,22 @@ export type GPULocalRBFProps<
   degree?: -1 | 0 | 1 | 2;
   /** Multiplier of distance before applying the radial kernel; positive, defaults 1. */
   epsilon?: number;
+  /** Nonnegative kernel diagonal, defaults to 0. */
   smoothing?: number;
+  /**
+   * Three packed float32 rows from `getGPULocalRBFParameterValues` in epsilon, smoothing,
+   * searchRadius order.
+   * Supply this view instead of the three scalar props to update settings between submissions.
+   * It uses one additional storage binding. Per-sample smoothing still replaces scalar smoothing.
+   */
+  parameters?: GraphDataView<'float32'>;
   /** Optional nonnegative per-sample smoothing, replacing the scalar diagonal. */
   sampleSmoothing?: GraphDataView<'float32'>;
   /** Optional query-major candidate rows supplied by a resident neighbor index; 0xffffffff pads. */
   neighborhoods?: GraphDataView<'uint32'>;
-  /** Resident CSR including optional live producer overflow/candidateOverflow evidence. */
+  /** Resident CSR with optional live uint32 flags in the first row of each status view. */
   neighborhoodWeights?: InterpolationNeighborhoodWeights;
-  /** Producer loss for legacy fixed-width or CSR candidate ports. */
+  /** The first uint32 row of each supplied view carries producer loss for legacy candidate ports. */
   neighborhoodStatus?: InterpolationNeighborhoodWeights['status'];
   /** Optional CSR offsets. Decreasing or out-of-view offsets make the query invalid (status 1). */
   neighborhoodOffsets?: GraphDataView<'uint32'>;
@@ -152,7 +170,10 @@ export type GPULocalRBFProps<
   output: {
     /** [prediction, pivot ratio, neighbor count, 0]. */
     values: ValueRows;
-    /** 0 success; 1 invalid offsets or no usable neighborhood; 2 deficient polynomial/kernel rank; 3 incomplete candidate input (overflow or candidateOverflow). */
+    /**
+     * 0 success, 1 invalid input or insufficient samples, 2 deficient rank or numerical solve
+     * failure, 3 incomplete candidate input, 4 inverse-multiquadric radial range exceeded.
+     */
     status: StatusRows;
   };
 };
@@ -162,7 +183,7 @@ type PackedLocalRBFProps = Omit<GPULocalRBFProps, 'queries' | 'output'> & {
   output: {values: GraphDataView<'float32x4'>; status: GraphDataView<'uint32'>};
 };
 
-/** Five data bindings precede optional candidates and smoothing; dispatch parameters use a uniform. */
+/** Five base storage bindings plus optional inputs. Chunk dispatch uses a uniform. */
 const LOCAL_RBF_CHUNK_BASE_STORAGE_BINDING_COUNT = 5;
 /** Dense per-query solves retain the packed route's 32-thread workgroup size. */
 const LOCAL_RBF_CHUNK_WORKGROUP_SIZE = 32;
@@ -180,8 +201,11 @@ const LOCAL_RBF_CHUNK_WORKGROUP_SIZE = 32;
  * Chunked queries borrow packed resident samples and candidate lists, use one node-owned
  * uniform for dispatch parameters, and preserve the packed result exactly. Candidate rows and
  * CSR offsets remain globally query-major. Chunked outputs have exactly one row per query.
- * View contents are per-frame. Kernel, degree, epsilon, diagonal default, radius, sampleIndex,
- * counts/capacities and the presence of optional views are compile-time.
+ * View contents are per-frame, including epsilon, smoothing and radius supplied via `parameters`.
+ * Scalar settings, kernel, degree, sampleIndex, spatialContext, counts/capacities and view shapes
+ * are compile-time. Invalid parameter words give status 1 and
+ * [NaN, 0, 0, 0]. Candidate-loss evidence takes precedence with status 3 and four NaNs.
+ * Inverse-multiquadric requires finite scaled separations below 2^64, or reports status 4.
  */
 export class GPULocalRBF<
   QueryRows extends
@@ -203,6 +227,7 @@ export class GPULocalRBF<
   readonly sampleIndex: 'supplied' | 'brute-force' | 'grid';
   readonly estimatedCommandNodeCount: number;
   private readonly chunkPlan?: GraphChunkDispatchPlan;
+  private readonly neighborhoodLossViews: readonly GraphDataView<'uint32'>[];
 
   constructor(props: GPULocalRBFProps<QueryRows, ValueRows, StatusRows>) {
     this.props = props = snapshotInterpolationConstructionProps(
@@ -219,6 +244,7 @@ export class GPULocalRBF<
         'neighborhoodWeights',
         'neighborhoodStatus',
         'output',
+        'parameters',
         'positions',
         'queries',
         'sampleIndex',
@@ -237,10 +263,22 @@ export class GPULocalRBF<
       queries: {required: true, viewType: 'either', formats: ['float32x2']},
       neighborhoods: {required: false, viewType: 'data', formats: ['uint32']},
       neighborhoodOffsets: {required: false, viewType: 'data', formats: ['uint32']},
+      parameters: {required: false, viewType: 'data', formats: ['float32']},
       sampleSmoothing: {required: false, viewType: 'data', formats: ['float32']},
       'output.values': {required: true, viewType: 'either', formats: ['float32x4']},
       'output.status': {required: true, viewType: 'either', formats: ['uint32']}
     });
+    if (props.parameters !== undefined) {
+      validateViewLength(this.id, 'parameters', props.parameters, GPU_LOCAL_RBF_PARAMETER_LENGTH);
+      validateRequirement(
+        this.id,
+        props.epsilon === undefined &&
+          props.smoothing === undefined &&
+          props.searchRadius === undefined,
+        'parameters must be supplied without scalar epsilon, smoothing or searchRadius'
+      );
+      validateGraphOutputsDisjointFromInputs(this.id, props.output, {parameters: props.parameters});
+    }
     this.spatialContext = resolveGPUSpatialContext(
       this.id,
       props.spatialContext,
@@ -320,6 +358,7 @@ export class GPULocalRBF<
     );
 
     const lossViews = getInterpolationNeighborhoodLossViews(this.id, props);
+    this.neighborhoodLossViews = lossViews;
     const inputs: (GraphDataView | GraphVectorView | undefined)[] = [
       ...lossViews,
       props.positions,
@@ -402,11 +441,11 @@ export class GPULocalRBF<
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    const {id, props, chunkPlan} = this;
-    const losses = getInterpolationNeighborhoodLossViews(id, props);
+    const {id, props, chunkPlan, neighborhoodLossViews: losses} = this;
     validateGraphChunkBindingRanges(graph, id, {
       positions: props.positions,
       values: props.values,
+      parameters: props.parameters,
       queries: props.queries,
       results: props.output.values,
       statuses: props.output.status,
@@ -418,8 +457,16 @@ export class GPULocalRBF<
     if (this.sampleIndex === 'grid') return this.getIndexedCommandNodes(graph, losses);
     if (!chunkPlan) {
       const packed = props as PackedLocalRBFProps;
+      const kernelProps = this.getKernelProps<Parameters>(packed);
+      validateMaximumCount(
+        id,
+        'storage bindings',
+        kernelProps.bindings.length,
+        graph.device.limits.maxStorageBuffersPerShaderStage,
+        'maxStorageBuffersPerShaderStage'
+      );
       return [
-        createWGSLKernelNode(graph, this.getKernelProps(packed)),
+        createWGSLKernelNode(graph, kernelProps),
         ...createInterpolationNeighborhoodLossNodes(
           graph,
           id,
@@ -435,7 +482,8 @@ export class GPULocalRBF<
       LOCAL_RBF_CHUNK_BASE_STORAGE_BINDING_COUNT +
         Number(Boolean(props.neighborhoods)) +
         Number(Boolean(props.neighborhoodOffsets)) +
-        Number(Boolean(props.sampleSmoothing)),
+        Number(Boolean(props.sampleSmoothing)) +
+        Number(Boolean(props.parameters)),
       LOCAL_RBF_CHUNK_WORKGROUP_SIZE
     );
     const nodes = chunkPlan.chunks
@@ -508,7 +556,10 @@ export class GPULocalRBF<
     validateGraphChunkGroupKernelSupport(
       graph,
       id,
-      LOCAL_RBF_CHUNK_BASE_STORAGE_BINDING_COUNT + 1 + Number(Boolean(props.sampleSmoothing)),
+      LOCAL_RBF_CHUNK_BASE_STORAGE_BINDING_COUNT +
+        1 +
+        Number(Boolean(props.sampleSmoothing)) +
+        Number(Boolean(props.parameters)),
       LOCAL_RBF_CHUNK_WORKGROUP_SIZE
     );
     for (const [name, bytes] of Object.entries({
@@ -643,9 +694,48 @@ for (var slot = 0u; slot < found; slot++) { candidates[candidatesOffset + index 
   ): WGSLKernelProps<Parameters> {
     const {id, neighborCount, degree, kernel} = this;
     const indexed = this.sampleIndex === 'grid';
-    const searchRadius = getWGSLFloatLiteral(
-      Number.isFinite(props.searchRadius) ? props.searchRadius! : 3.402823e38
-    );
+    const inverseMultiquadric = kernel === 'inverse-multiquadric';
+    const checkRadialSeparation = inverseMultiquadric
+      ? `  if (!isFiniteValue(separation) || separation >= ${getWGSLFloatLiteral(LOCAL_RBF_INVERSE_MULTIQUADRIC_SEPARATION_LIMIT)}) {
+    radialSeparationOutOfRange = true;
+    return 0.0;
+  }
+`
+      : '';
+    const publishRadialRangeFailure = inverseMultiquadric
+      ? `if (radialSeparationOutOfRange) {
+  statuses[statusesOffset + index] = ${LOCAL_RBF_RADIAL_RANGE_EXCEEDED_STATUS}u;
+  return;
+}
+`
+      : '';
+    const epsilon = props.parameters ? 'radialEpsilon' : getWGSLFloatLiteral(props.epsilon ?? 1);
+    const smoothing = props.sampleSmoothing
+      ? 'sampleSmoothing[sampleSmoothingOffset + neighbors[row]]'
+      : props.parameters
+        ? 'diagonalSmoothing'
+        : getWGSLFloatLiteral(props.smoothing ?? 0);
+    const searchRadius = props.parameters
+      ? 'querySearchRadius'
+      : getWGSLFloatLiteral(
+          Number.isFinite(props.searchRadius)
+            ? props.searchRadius!
+            : LOCAL_RBF_UNBOUNDED_SEARCH_RADIUS
+        );
+    const readParameters = props.parameters
+      ? `// Read binary32 words as integers so validation also sees signed zeros and subnormals.
+let epsilonBits = parameters[parametersOffset];
+let smoothingBits = parameters[parametersOffset + 1u];
+let radiusBits = parameters[parametersOffset + 2u];
+let positiveInfinityBits = 0x7f800000u;
+if (epsilonBits == 0u || epsilonBits >= positiveInfinityBits ||
+    (smoothingBits >= positiveInfinityBits && smoothingBits != 0x80000000u) ||
+    radiusBits == 0u || radiusBits >= positiveInfinityBits) { return; }
+radialEpsilon = bitcast<f32>(epsilonBits);
+let diagonalSmoothing = bitcast<f32>(smoothingBits);
+let querySearchRadius = bitcast<f32>(radiusBits);
+`
+      : '';
     const candidateCount = props.neighborhoodCapacity ?? neighborCount;
     const retainSample = `
   if (sampleRow >= ${props.positions.length}u || !isUsableSample(sampleRow)) { continue; }
@@ -721,15 +811,25 @@ for (var slot = 0u; slot < found; slot++) { candidates[candidatesOffset + index 
                 access: 'read' as const
               }
             ]
+          : []),
+        ...(props.parameters
+          ? [
+              {
+                name: 'parameters',
+                view: props.parameters,
+                type: 'u32' as const,
+                access: 'read' as const
+              }
+            ]
           : [])
       ],
       declarations: `${getPackedPredictionAccessors({positions: 2, queries: 2}, ['results'])}\n${GET_NAN_WGSL}\n${IS_FINITE_VALUE_WGSL}\n${SCALED_QUOTIENT_WGSL}\n${getEquilibratedSolveWGSL(neighborCount + polynomialCount)}
 ${this.getSampleFilterWGSL()}
 ${indexed ? INTERPOLATION_GRID_RESCAN_WGSL : ''}
 var<private> radialScale: f32 = 1.0;
-fn radial(first: vec2<f32>, second: vec2<f32>) -> f32 {
-  let separation = distance(first, second) * ${getWGSLFloatLiteral(props.epsilon ?? 1)} * radialScale;
-  return ${radial};
+${props.parameters ? 'var<private> radialEpsilon: f32;\n' : ''}${inverseMultiquadric ? 'var<private> radialSeparationOutOfRange: bool = false;\n' : ''}fn radial(first: vec2<f32>, second: vec2<f32>) -> f32 {
+  let separation = distance(first, second) * ${epsilon} * radialScale;
+${checkRadialSeparation}  return ${radial};
 }
 fn scaleSmoothing(smoothing: f32, coordinateScale: f32) -> f32 {
   // Repeated divisions can reassociate into smoothing * pow(1 / scale, degree) on Metal.
@@ -747,7 +847,7 @@ fn polynomial(position: vec2<f32>, column: u32) -> f32 {
       body: `
 write_results(index, vec4<f32>(getNaN(), 0.0, 0.0, 0.0));
 statuses[statusesOffset + index] = 1u;
-let query = read_queries(index);
+${readParameters}let query = read_queries(index);
 if (!isFiniteValue(query.x) || !isFiniteValue(query.y)) { return; }
 var neighbors: array<u32, ${neighborCount}>;
 var distances: array<f32, ${neighborCount}>;
@@ -787,7 +887,7 @@ ${homogeneousDegree > 0 ? `radialScale = 1.0 / coordinateScale;` : ''}
 for (var row = 0u; row < retained; row++) {
   let position = read_positions(neighbors[row]);
   for (var column = 0u; column < retained; column++) { matrix[row * SYSTEM_CAPACITY + column] = radial(position, read_positions(neighbors[column])); }
-  matrix[row * SYSTEM_CAPACITY + row] += scaleSmoothing(${props.sampleSmoothing ? 'sampleSmoothing[sampleSmoothingOffset + neighbors[row]]' : getWGSLFloatLiteral(props.smoothing ?? 0)}, coordinateScale);
+  matrix[row * SYSTEM_CAPACITY + row] += scaleSmoothing(${smoothing}, coordinateScale);
   right[row] = values[valuesOffset + neighbors[row]];
   for (var column = 0u; column < ${polynomialCount}u; column++) {
     let value = polynomial((position - query) / coordinateScale, column);
@@ -800,20 +900,28 @@ for (var row = 0u; row < ${polynomialCount}u; row++) {
   for (var column = 0u; column < ${polynomialCount}u; column++) { matrix[(retained + row) * SYSTEM_CAPACITY + retained + column] = 0.0; }
 }
 statuses[statusesOffset + index] = 2u;
-if (!solveSystem(retained + ${polynomialCount}u)) { results[resultsOffset + index * 4u + 1u] = pivotRatio; return; }
+${publishRadialRangeFailure}if (!solveSystem(retained + ${polynomialCount}u)) { results[resultsOffset + index * 4u + 1u] = pivotRatio; return; }
 var prediction = ${polynomialCount ? 'solution[retained]' : '0.0'};
 for (var row = 0u; row < retained; row++) { prediction += solution[row] * radial(query, read_positions(neighbors[row])); }
-if (!isFiniteValue(prediction)) { return; }
+${publishRadialRangeFailure}if (!isFiniteValue(prediction)) { return; }
 write_results(index, vec4<f32>(prediction, pivotRatio, f32(retained), 0.0));
 statuses[statusesOffset + index] = 0u;`
     };
   }
 }
 
-/** Decode one query status: 0 complete, 1 invalid/insufficient input, 2 singular solve, 3 incomplete candidates. */
+/** Decode one query status, including `radialRangeExceeded` for code 4. */
 export function decodeGPULocalRBFStatus(
   input: Uint32Array | Uint8Array | ArrayBuffer,
   row: number = 0
 ) {
-  return decodeInterpolationPredictionStatus('decodeGPULocalRBFStatus', input, row);
+  const status = decodeInterpolationPredictionStatus(
+    'decodeGPULocalRBFStatus',
+    input,
+    row,
+    LOCAL_RBF_RADIAL_RANGE_EXCEEDED_STATUS
+  );
+  return status.code === LOCAL_RBF_RADIAL_RANGE_EXCEEDED_STATUS
+    ? {...status, radialRangeExceeded: 1}
+    : status;
 }

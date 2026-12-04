@@ -24,9 +24,15 @@ export const resultColors = [
   [0.96, 0.4, 0.63, 1]
 ] as const;
 
-export const legend: RunLegendItem[] = ['First hit', 'Certified miss', 'Unknown', 'Visit limit'].map(
-  (label, index) => ({
-    label,
-    color: `rgb(${resultColors[index].slice(0, 3).map(value => Math.round(value * 255)).join(', ')})`
-  })
-);
+export const legend: RunLegendItem[] = [
+  'First hit',
+  'Certified miss',
+  'Unknown',
+  'Visit limit'
+].map((label, index) => ({
+  label,
+  color: `rgb(${resultColors[index]
+    .slice(0, 3)
+    .map(value => Math.round(value * 255))
+    .join(', ')})`
+}));

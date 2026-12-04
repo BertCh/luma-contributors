@@ -52,13 +52,21 @@ export function getSplineTrajectoryGrid(
   grid: GPURasterContextOptions['grid'],
   options: Omit<GPURasterContextOptions, 'grid'>
 ): Float32Array {
-  validateRequirement(id, Array.isArray(grid?.affine), 'grid.affine must contain six finite values');
+  validateRequirement(
+    id,
+    Array.isArray(grid?.affine),
+    'grid.affine must contain six finite values'
+  );
   const {localOrigin, cellCount} = resolveGPURasterContext(id, {
     grid,
     cellSizeMode: options.cellSizeMode,
     localOrigin: options.localOrigin
   });
-  validateRequirement(id, (options.cellSizeMode ?? 'uniform') === 'uniform', 'cellSizeMode must be uniform');
+  validateRequirement(
+    id,
+    (options.cellSizeMode ?? 'uniform') === 'uniform',
+    'cellSizeMode must be uniform'
+  );
   validateCapacity(id, 'grid.width', grid.width, 2, MAXIMUM_CELL_COUNT / 2);
   validateCapacity(id, 'grid.height', grid.height, 2, MAXIMUM_CELL_COUNT / 2);
   validateCapacity(id, 'grid cells', cellCount, 4, MAXIMUM_CELL_COUNT);
@@ -109,8 +117,20 @@ export function getGPUSplineTrajectoryFitParameterValues(
 ): Float32Array {
   validateParameterTarget(ID, destination, GPU_SPLINE_TRAJECTORY_PARAMETER_LENGTH);
   const {minimumClearance, smoothnessWeight = 0.1, stepSize = 0.125, tolerance = 1e-4} = settings;
-  validateFiniteNumber(ID, 'minimumClearance', minimumClearance, SPLINE_MINIMUM_STEP, SPLINE_MAXIMUM_MAGNITUDE);
-  validateFiniteNumber(ID, 'smoothnessWeight', smoothnessWeight, 0, SPLINE_MAXIMUM_SMOOTHNESS_WEIGHT);
+  validateFiniteNumber(
+    ID,
+    'minimumClearance',
+    minimumClearance,
+    SPLINE_MINIMUM_STEP,
+    SPLINE_MAXIMUM_MAGNITUDE
+  );
+  validateFiniteNumber(
+    ID,
+    'smoothnessWeight',
+    smoothnessWeight,
+    0,
+    SPLINE_MAXIMUM_SMOOTHNESS_WEIGHT
+  );
   validateFiniteNumber(ID, 'stepSize', stepSize, SPLINE_MINIMUM_STEP, SPLINE_MAXIMUM_STEP);
   validateFiniteNumber(ID, 'tolerance', tolerance, 0, SPLINE_MAXIMUM_MAGNITUDE);
   destination.set(getSplineTrajectoryGrid(ID, grid, settings));

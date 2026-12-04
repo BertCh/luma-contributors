@@ -8,7 +8,7 @@ import type {MarkProvenance} from '../types';
 import {h} from '../view-node';
 import type {ViewElementNode} from '../view-node';
 import {getAdapterLabel, getMostConcreteGraph, getRecordCaptures} from './view-utils';
-import {isUnknownCaptureValue} from './capture-missing-values';
+import {createCaptureValueInterpreter} from './capture-missing-values';
 import {getDatumKeySpace, getCaptureFirstKey} from './record-queries';
 
 /** A display table with inferred column types and bounded row count. */
@@ -76,9 +76,12 @@ function summarizeCapture(
   let nanCount = 0;
   let infinityCount = 0;
   let unknownCount = 0;
+  const {isUnknown} = createCaptureValueInterpreter(context.record, capture);
+  const firstKey = getCaptureFirstKey(capture);
+  const components = capture.components ?? 1;
   for (let index = 0; index < capture.values.length; index++) {
     const value = capture.values[index];
-    if (isUnknownCaptureValue(context.record, capture, value)) unknownCount++;
+    if (isUnknown(value, firstKey + Math.floor(index / components))) unknownCount++;
     else if (Number.isNaN(value)) nanCount++;
     else if (!Number.isFinite(value)) infinityCount++;
     else {
@@ -101,11 +104,9 @@ function summarizeCapture(
     ...(unknownCount ? {'unknown count': unknownCount} : {}),
     provenance: capture.provenance === 'gpu-replay' ? 'GPU replay' : 'GPU readback'
   };
-  const displayValue = (value: number) =>
-    isUnknownCaptureValue(context.record, capture, value) ? 'unknown' : value;
+  const displayValue = (value: number, key: number) => (isUnknown(value, key) ? 'unknown' : value);
   const entity = context.bindings.entity;
   if (entity !== undefined) {
-    const components = capture.components ?? 1;
     const keySpace = getDatumKeySpace(context);
     const index =
       typeof entity === 'number' &&
@@ -113,14 +114,14 @@ function summarizeCapture(
       entity >= 0 &&
       keySpace !== undefined &&
       keySpace === capture.keySpace
-        ? (entity - getCaptureFirstKey(capture)) * components
+        ? (entity - firstKey) * components
         : -1;
     row[`value at ${Array.isArray(entity) ? `{${entity.length} keys}` : entity}`] =
-      index >= 0 && index + components <= capture.values.length
+      typeof entity === 'number' && index >= 0 && index + components <= capture.values.length
         ? components === 1
-          ? displayValue(capture.values[index])
+          ? displayValue(capture.values[index], entity)
           : Array.from({length: components}, (_, offset) =>
-              displayValue(capture.values[index + offset])
+              displayValue(capture.values[index + offset], entity)
             )
         : undefined;
   }

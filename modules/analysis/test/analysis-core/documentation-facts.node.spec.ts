@@ -70,10 +70,24 @@ it('distinguishes panel-error effects and shipped tiled Rank Markov diagnostics'
     'GPU and CPU graph operations expose the separate random-intercept fit'
   );
   expect(panelRow).toContain('Panel lag ML supports fixed and random effects');
+  expect(panelRow).toContain('slope CR0 by entity or time, with optional grouped labels');
+  expect(panelRow).toContain(
+    'Fixed-effects GPU CR0 solves against scaled cluster scores near inverse overflow'
+  );
+  expect(panelRow).toContain(
+    'GPU and CPU forms offer optional CR0 for all coefficients with one cluster per entity'
+  );
+  expect(panelRow).toContain(
+    'Dynamic-panel time clustering, grouped labels, small-sample corrections'
+  );
   const rankRow = roadmap.split('\n').find(line => line.startsWith('| ST08 |'))!;
   expect(rankRow).toContain('Sparse Rank Markov transition storage');
   expect(rankRow).toContain(
-    'tiles optional steady-state, state-sparsity and convergence diagnostics above 64 states'
+    '`GPUSparseRankMarkov` emits bounded CSR counts of observed transitions'
+  );
+  expect(rankRow).toContain('Add a stationary solver and diagnostics over resident CSR counts');
+  expect(rankRow).toContain(
+    '`GPURankMarkov` tiles optional steady-state, state-sparsity and convergence diagnostics above 64 states'
   );
   expect(rankRow).toContain('subject to dense bindings and the steady-state command budget');
 });

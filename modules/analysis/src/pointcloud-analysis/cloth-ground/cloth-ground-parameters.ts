@@ -46,7 +46,13 @@ export function getGPUPointCloudClothGroundParameterValues(
   const identifier = POINT_CLOUD_CLOTH_GROUND_ID;
   const elevationLimit = GPU_POINT_CLOUD_CLOTH_GROUND_MAXIMUM_ELEVATION_MAGNITUDE;
   const {gravityStep = 0.25, stiffness = 0.1875, threshold = 0.5} = settings;
-  validateFiniteNumber(identifier, 'gravityStep', gravityStep, MINIMUM_GRAVITY_STEP, elevationLimit);
+  validateFiniteNumber(
+    identifier,
+    'gravityStep',
+    gravityStep,
+    MINIMUM_GRAVITY_STEP,
+    elevationLimit
+  );
   validateFiniteNumber(identifier, 'stiffness', stiffness, 0, MAXIMUM_STIFFNESS);
   const maximumTolerance = Math.fround(gravityStep) / 2;
   const {convergenceTolerance = Math.min(0.001, maximumTolerance)} = settings;

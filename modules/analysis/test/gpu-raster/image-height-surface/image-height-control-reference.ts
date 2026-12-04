@@ -27,24 +27,63 @@ const camera: GPUSplatPerspectiveCamera = {
 const slopeWithRidge = [4, 7, 4.5, 3, 2, 1, 0, -1, -1];
 const terrain = Float32Array.of(...slopeWithRidge, ...slopeWithRidge, ...slopeWithRidge);
 const depth = Float32Array.of(
-  6.25, 10, NaN, 9.375, 9.375, 11.25, 11.25, 12.5, 13.75, 9, 20, 16.25, NaN, NaN, NaN
+  6.25,
+  10,
+  NaN,
+  9.375,
+  9.375,
+  11.25,
+  11.25,
+  12.5,
+  13.75,
+  9,
+  20,
+  16.25,
+  NaN,
+  NaN,
+  NaN
 );
 const predictions = depth.map(cameraDepth => 4 / cameraDepth - 0.25);
 const mask = Uint32Array.of(0, 1, 0, 1, 7, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1);
 const confidence = Float32Array.of(
-  0.99, 1, 0.99, 0.9, 0.9, 0.8, 0.9, 0.9, 0.4, 0.99, 0.95, 1, 1, NaN, Infinity
+  0.99,
+  1,
+  0.99,
+  0.9,
+  0.9,
+  0.8,
+  0.9,
+  0.9,
+  0.4,
+  0.99,
+  0.95,
+  1,
+  1,
+  NaN,
+  Infinity
 );
 const imageValidity = new Uint32Array(depth.length).fill(1);
 imageValidity[11] = 0;
 
 export const HEIGHT_CONTROL_SCENE = {
-  grid, camera, eye, imageGrid: {width: depth.length, height: 1}, terrain,
-  terrainValidity: new Uint32Array(terrain.length).fill(1), imageValidity
+  grid,
+  camera,
+  eye,
+  imageGrid: {width: depth.length, height: 1},
+  terrain,
+  terrainValidity: new Uint32Array(terrain.length).fill(1),
+  imageValidity
 };
 export const HEIGHT_CONTROL_INPUTS = {predictions, mask, confidence};
 export const HEIGHT_CONTROL_TILES = {tileColumns: 9, tileRows: 3};
 
-export type GroundControl = {tile: number; pixel: number; cell: number; cameraDepth: number; prediction: number};
+export type GroundControl = {
+  tile: number;
+  pixel: number;
+  cell: number;
+  cameraDepth: number;
+  prediction: number;
+};
 
 export type PackedHeightControlScene = {
   grid: GPURasterMetadata;
@@ -72,11 +111,12 @@ export function getPackedGroundControlIntersection(
 ) {
   const {grid: lattice, terrain: elevations, terrainValidity, cameraWords} = scene;
   const imageWidth = scene.imageGrid.width;
-  const pixelColumn = pixel % imageWidth + 0.5 - cameraWords[12];
+  const pixelColumn = (pixel % imageWidth) + 0.5 - cameraWords[12];
   const pixelRow = Math.floor(pixel / imageWidth) + 0.5 - cameraWords[13];
   const columnDirection = cameraWords[3] + pixelColumn * cameraWords[6] + pixelRow * cameraWords[9];
   const rowDirection = cameraWords[4] + pixelColumn * cameraWords[7] + pixelRow * cameraWords[10];
-  const elevationDirection = cameraWords[5] + pixelColumn * cameraWords[8] + pixelRow * cameraWords[11];
+  const elevationDirection =
+    cameraWords[5] + pixelColumn * cameraWords[8] + pixelRow * cameraWords[11];
   if (elevationDirection >= 0) return {kind: 'miss'} as const;
   const near = cameraWords[14];
   const far = cameraWords[15];
@@ -103,7 +143,9 @@ export function getPackedGroundControlIntersection(
       exit: Math.min(far, exitColumn, exitRow),
       top: (ground - cameraWords[2]) / elevationDirection
     };
-  }).filter(({enter, exit}) => enter < exit).sort((left, right) => left.enter - right.enter);
+  })
+    .filter(({enter, exit}) => enter < exit)
+    .sort((left, right) => left.enter - right.enter);
 
   let steps = 0;
   for (const {cell, enter, exit, top} of intervals) {
@@ -136,12 +178,16 @@ export function getGroundControlIntersection(
 }
 
 export function getHeightControlTile(
-  lattice: GPURasterMetadata, {tileColumns, tileRows}: GroundControlTiles, cell: number
+  lattice: GPURasterMetadata,
+  {tileColumns, tileRows}: GroundControlTiles,
+  cell: number
 ): number {
   const column = cell % lattice.width;
   const row = Math.trunc(cell / lattice.width);
-  return Math.trunc(row * tileRows / lattice.height) * tileColumns +
-    Math.trunc(column * tileColumns / lattice.width);
+  return (
+    Math.trunc((row * tileRows) / lattice.height) * tileColumns +
+    Math.trunc((column * tileColumns) / lattice.width)
+  );
 }
 
 /** Uses the pairwise covariance identity in float64 and returns the unnormalized affine fit. */
@@ -156,8 +202,11 @@ export function fitReferenceControls(controls: GroundControl[]) {
     }
   }
   const slope = covariance / variance;
-  const intercept = controls.reduce((sum, control) => sum + 1 / control.cameraDepth -
-    slope * control.prediction, 0) / controls.length;
+  const intercept =
+    controls.reduce(
+      (sum, control) => sum + 1 / control.cameraDepth - slope * control.prediction,
+      0
+    ) / controls.length;
   return {slope, intercept};
 }
 
@@ -175,11 +224,17 @@ export function selectReferenceControls(tiles: readonly GroundControl[][], toler
       return best ? [best] : [];
     });
     if (inliers.length < 3) return;
-    const error = inliers.reduce((sum, control) => sum +
-      (residual(slope, intercept, control) / tolerance) ** 2, 0) / inliers.length;
+    const error =
+      inliers.reduce(
+        (sum, control) => sum + (residual(slope, intercept, control) / tolerance) ** 2,
+        0
+      ) / inliers.length;
     const quality = Math.floor(65535 * Math.max(0, 1 - error));
     // Equal support and score bins keep the first hypothesis in the documented order.
-    if (inliers.length > retained.length || (inliers.length === retained.length && quality > winningQuality)) {
+    if (
+      inliers.length > retained.length ||
+      (inliers.length === retained.length && quality > winningQuality)
+    ) {
       retained = inliers;
       winningQuality = quality;
     }
@@ -190,8 +245,8 @@ export function selectReferenceControls(tiles: readonly GroundControl[][], toler
     if (!second) continue;
     for (const first of candidates.slice(0, index)) {
       if (!first || first.tile === second.tile) continue;
-      const slope = (1 / second.cameraDepth - 1 / first.cameraDepth) /
-        (second.prediction - first.prediction);
+      const slope =
+        (1 / second.cameraDepth - 1 / first.cameraDepth) / (second.prediction - first.prediction);
       score(slope, 1 / first.cameraDepth - slope * first.prediction);
     }
   }
@@ -210,7 +265,12 @@ export function computePackedHeightControls(
   scene: PackedHeightControlScene,
   inputs: GroundControlInputs,
   tileShape: GroundControlTiles,
-  {maximumSteps = 512, minimumConfidence = 0.5, relativeDepthTolerance = 0.02, inputComplete = 1} = {}
+  {
+    maximumSteps = 512,
+    minimumConfidence = 0.5,
+    relativeDepthTolerance = 0.02,
+    inputComplete = 1
+  } = {}
 ) {
   const tileCount = tileShape.tileColumns * tileShape.tileRows;
   const tiles: GroundControl[][] = Array.from({length: tileCount}, () => []);
@@ -218,11 +278,24 @@ export function computePackedHeightControls(
   let unresolvedCount = 0;
   const threshold = Math.fround(minimumConfidence);
   const tolerance = Math.fround(relativeDepthTolerance);
-  if (inputComplete === 1 && threshold >= 0 && threshold <= 1 && tolerance >= 2 ** -16 && tolerance <= 0.5) {
+  if (
+    inputComplete === 1 &&
+    threshold >= 0 &&
+    threshold <= 1 &&
+    tolerance >= 2 ** -16 &&
+    tolerance <= 0.5
+  ) {
     inputs.predictions.forEach((prediction, pixel) => {
       const confidenceValue = inputs.confidence[pixel];
-      if (!inputs.mask[pixel] || !scene.imageValidity[pixel] || !Number.isFinite(prediction) ||
-          !Number.isFinite(confidenceValue) || confidenceValue < threshold || confidenceValue > 1) return;
+      if (
+        !inputs.mask[pixel] ||
+        !scene.imageValidity[pixel] ||
+        !Number.isFinite(prediction) ||
+        !Number.isFinite(confidenceValue) ||
+        confidenceValue < threshold ||
+        confidenceValue > 1
+      )
+        return;
       const hit = getPackedGroundControlIntersection(scene, pixel, maximumSteps);
       if (hit.kind === 'unresolved') unresolvedCount++;
       if (hit.kind !== 'ground') return;
@@ -230,10 +303,15 @@ export function computePackedHeightControls(
       tiles[tile].push({tile, pixel, cell: hit.cell, cameraDepth: hit.cameraDepth, prediction});
     });
   }
-  const rankedTiles = tiles.map(tile => tile
-    .sort((first, second) => inputs.confidence[second.pixel] - inputs.confidence[first.pixel] ||
-      first.pixel - second.pixel)
-    .slice(0, 2));
+  const rankedTiles = tiles.map(tile =>
+    tile
+      .sort(
+        (first, second) =>
+          inputs.confidence[second.pixel] - inputs.confidence[first.pixel] ||
+          first.pixel - second.pixel
+      )
+      .slice(0, 2)
+  );
   for (const {tile, pixel, cell} of selectReferenceControls(rankedTiles, tolerance)) {
     anchors.set([pixel, cell], 2 * tile);
   }
@@ -248,11 +326,15 @@ export function computeHeightControlReference({
   terrainValidity = HEIGHT_CONTROL_SCENE.terrainValidity
 } = {}) {
   const discovery = computePackedHeightControls(
-    {...slopeScene, terrainValidity}, HEIGHT_CONTROL_INPUTS, HEIGHT_CONTROL_TILES,
+    {...slopeScene, terrainValidity},
+    HEIGHT_CONTROL_INPUTS,
+    HEIGHT_CONTROL_TILES,
     {maximumSteps, minimumConfidence, relativeDepthTolerance, inputComplete}
   );
   const result = computeObliqueReference({
-    scene: {...HEIGHT_CONTROL_SCENE, terrainValidity}, predictions, anchors: discovery.anchors
+    scene: {...HEIGHT_CONTROL_SCENE, terrainValidity},
+    predictions,
+    anchors: discovery.anchors
   });
   return {
     ...discovery,

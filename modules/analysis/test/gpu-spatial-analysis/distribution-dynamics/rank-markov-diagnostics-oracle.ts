@@ -94,7 +94,8 @@ function solveStationary(
     }
     [equations[column], equations[best]] = [equations[best], equations[column]];
     const divisor = equations[column][column];
-    if (Math.abs(divisor) < 1e-12) throw new Error('stationary oracle encountered a singular system');
+    if (Math.abs(divisor) < 1e-12)
+      throw new Error('stationary oracle encountered a singular system');
     for (let entry = column; entry <= size; entry++) equations[column][entry] /= divisor;
     for (let equation = 0; equation < size; equation++) {
       if (equation === column) continue;

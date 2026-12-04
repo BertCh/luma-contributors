@@ -898,8 +898,10 @@ export class GPUResidentExplorer {
   ): Promise<GPUResidentPage | null> {
     const isCurrent = () => isRequestCurrent?.() !== false && this.isSelectionCurrent(snapshot);
     const fields = names.map(name => {
-      const source = additional && Object.hasOwn(additional.columns, name) ? additional : this;
-      return {name, column: source.columns[name], validity: source.validity?.[name]};
+      if (additional && Object.hasOwn(additional.columns, name)) {
+        return {name, column: additional.columns[name], validity: additional.validity?.[name]};
+      }
+      return {name, column: this.columns[name], validity: this.validity[name]};
     });
     if (!length)
       return {
@@ -1178,7 +1180,8 @@ export class GPUResidentExplorer {
 
   private getSubmission(revision: number): number | null {
     if (this.destroyed || this.revision !== revision) return null;
-    if (this.submissions) return this.device.isLost ? null : this.submissions.getSubmission(revision);
+    if (this.submissions)
+      return this.device.isLost ? null : this.submissions.getSubmission(revision);
     return this.encodedRevision === revision ? 0 : null;
   }
 

@@ -209,11 +209,12 @@ export function createRasterWaveletCopyNode<Parameters>(
   source: GraphDataView<'sint32'>,
   destination: GraphDataView<'sint32'>,
   sourceRowStride: number,
-  destinationRowStride: number
+  destinationRowStride: number,
+  operation = OPERATION
 ): GPUCommandNode<Parameters> {
   return createWGSLKernelNode(graph, {
     id,
-    operation: OPERATION,
+    operation,
     variant: 'copy-rectangle',
     bindings: [
       {name: 'sourceValues', view: source, type: 'i32', access: 'read'},

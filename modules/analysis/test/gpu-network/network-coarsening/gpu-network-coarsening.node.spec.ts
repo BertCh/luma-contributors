@@ -613,9 +613,30 @@ it('NET-126 pins coarsening reductions, fixed-point encoding and all optional wr
         })
       );
       const nodes = contributor.getCommandNodes(graph);
-      const digest = createHash('sha256')
-        .update(JSON.stringify([...getParsedKernelSources(nodes)]))
-        .digest('hex');
+      // Inline only the two known float-to-word wrappers to compare with the pre-extraction
+      // baseline. Match their complete definitions so changes to either bit rule still fail.
+      const baselineSources = [...getParsedKernelSources(nodes)].map(([id, source]) => [
+        id,
+        source
+          .replaceAll(
+            `\nfn isFiniteValueBits(bits: u32) -> bool { return (bits & 0x7f800000u) != 0x7f800000u; }
+
+fn isFiniteValue(value: f32) -> bool { return isFiniteValueBits(bitcast<u32>(value)); }`,
+            'fn isFiniteValue(value: f32) -> bool { return (bitcast<u32>(value) & 0x7f800000u) != 0x7f800000u; }'
+          )
+          .replaceAll(
+            `\nfn getOrderedKeyFromBits(bits: u32) -> u32 {
+  return select(bits ^ 0x80000000u, ~bits, (bits & 0x80000000u) != 0u);
+}
+
+fn getOrderedKey(x: f32) -> u32 { return getOrderedKeyFromBits(bitcast<u32>(x)); }`,
+            `fn getOrderedKey(x: f32) -> u32 {
+  let bits = bitcast<u32>(x);
+  return select(bits ^ 0x80000000u, ~bits, (bits & 0x80000000u) != 0u);
+}`
+          )
+      ]);
+      const digest = createHash('sha256').update(JSON.stringify(baselineSources)).digest('hex');
       const bindings = new Map(
         nodes.flatMap(
           node =>

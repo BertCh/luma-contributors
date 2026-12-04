@@ -2,13 +2,25 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
+import {
+  createWGSLKernelNode,
+  getWGSLFloatLiteral,
+  getWGSLKernelBinding
+} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  DECODE_ORDERED_KEY_WGSL,
+  GET_ORDERED_KEY_WGSL
+} from '../../analysis-core/kernels/wgsl-common';
 import {GPURaster, type GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
-import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
-import type {GPUCommandNode, GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  type GPUCommandGraph,
+  type GPUCommandNode,
+  type GPUCommandNodeProducer,
+  type GraphDataView
+} from '@luma.gl/graph/gpu-core';
 import {
   validateSinglePackedView,
   validateCapacity,
@@ -26,7 +38,11 @@ import {
   getPointCloudRowDirection,
   validatePointCloudGridIndexBindings
 } from './pointcloud-grid-index';
-import {getPointCloudKernelNodes, validatePointCloudPackedViews} from './pointcloud-kernel-nodes';
+import {
+  getPointCloudKernelNodes,
+  validatePointCloudPackedViews,
+  validatePointCloudScratchBindings
+} from './pointcloud-kernel-nodes';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validatePointCloudGridParameters} from './pointcloud-grid-parameters';
 import {
@@ -34,6 +50,7 @@ import {
   type GPUElevationRaster
 } from '../../analysis-core/contracts/raster-band';
 import {
+  GPU_POINT_CLOUD_COVERAGE_CANOPY_OVERFLOW,
   GPUPointCloudCoverageValidity,
   type GPUPointCloudCoverageValidityProps
 } from './gpu-pointcloud-coverage-validity';
@@ -72,6 +89,8 @@ export type PointCloudRasterGrid = {
    * same grid must be given the same direction.
    */
   rowDirection?: 'north' | 'south';
+  /** Use the same membership on every stage sharing the grid. Defaults to the rounded quotient. */
+  cellMembership?: 'rounded' | 'exact';
 };
 
 /**
@@ -115,6 +134,13 @@ export function validatePointCloudGrid(grid: PointCloudRasterGrid, id = 'pointcl
       grid.rowDirection === 'south',
     "grid.rowDirection must be 'north' or 'south'"
   );
+  validateRequirement(
+    id,
+    grid.cellMembership === undefined ||
+      grid.cellMembership === 'rounded' ||
+      grid.cellMembership === 'exact',
+    "grid.cellMembership must be 'rounded' or 'exact'"
+  );
 }
 
 /**
@@ -143,7 +169,7 @@ export function getRasterMetadataFromPointCloudGrid(grid: PointCloudRasterGrid):
   };
 }
 
-/** @internal */
+/** @internal Packed raster coordinates for contributors that also need fractional cell offsets. */
 export function getPointCloudCellSource(
   grid: PointCloudRasterGrid,
   point = 'position',
@@ -153,13 +179,23 @@ export function getPointCloudCellSource(
     ? 'vec2f(readGridParameters(0u),readGridParameters(1u))'
     : `vec2f(${grid.origin.map(getWGSLFloatLiteral).join(',')})`;
   const cellSize = runtimeGrid ? 'readGridParameters(3u)' : getWGSLFloatLiteral(grid.cellSize);
+  const south = getPointCloudRowDirection(grid) === 'south';
+  if (grid.cellMembership === 'exact') {
+    return `let exactCell = getExactPointCloudRasterCell(${point}.xy, ${origin}, ${cellSize},
+  vec2u(${grid.width}u, ${grid.height}u), ${south});
+let inside = exactCell.x != POINT_CLOUD_RASTER_OUTSIDE;
+let cell = select(vec2u(0u), exactCell, vec2<bool>(inside));
+let cellIndex = cell.y * ${grid.width}u + cell.x;
+let northOffset = getPointCloudQuotient2(${point}.xy - ${origin}, ${cellSize});
+let coordinate = ${south ? `vec2f(northOffset.x, ${grid.height}.0 - northOffset.y)` : 'northOffset'};`;
+  }
   // `coordinate` is in cell units with y in row units: for 'south' rows count down from the top edge.
   // Membership is decided on the offset from the origin, exactly as in the north case, so a point
   // on a cell boundary belongs to the cell above it (half-open) in both directions: the south row
   // is height - 1 - floor(offset.y) in integers. `height - offset.y` is only the continuous row
   // coordinate for interpolation; it rounds in float32 (up, when offset.y is just below a small
   // integer), so it must not decide the row or the edges.
-  if (getPointCloudRowDirection(grid) === 'south') {
+  if (south) {
     return `let southOffset = getPointCloudQuotient2(${point}.xy - ${origin}, ${cellSize});
 let coordinate = vec2f(southOffset.x, ${grid.height}.0 - southOffset.y);
 let inside = all(southOffset >= vec2f(0.0)) && all(southOffset < vec2f(${grid.width}.0, ${grid.height}.0));
@@ -178,11 +214,13 @@ export type GPUPointCloudSurfacesOutput = {
   terrain: GraphDataView<'float32'>;
   /** Maximum elevation of all finite points per cell. */
   surface: GraphDataView<'float32'>;
-  /** Surface minus terrain; negative values are preserved. */
+  /** Surface minus terrain, or zero if ground is missing or the difference overflows float32. */
   canopy: GraphDataView<'float32'>;
   /**
    * Per-cell coverage bits: `GPU_POINT_CLOUD_COVERAGE_ANY_POINT` (1) the cell holds a finite point,
-   * `GPU_POINT_CLOUD_COVERAGE_GROUND` (2) it holds a point of the ground class. Other bits are zero.
+   * `GPU_POINT_CLOUD_COVERAGE_GROUND` (2) it holds a point of the ground class, and
+   * `GPU_POINT_CLOUD_COVERAGE_CANOPY_OVERFLOW` (4) its canopy height overflows float32.
+   * Other bits are zero.
    */
   coverage: GraphDataView<'uint32'>;
 };
@@ -244,7 +282,8 @@ const GRID_FIELDS = [
   'cellSize',
   'width',
   'height',
-  'rowDirection'
+  'rowDirection',
+  'cellMembership'
 ] as const satisfies readonly (keyof PointCloudRasterGrid)[];
 const ELEVATION_RASTER_FIELDS = [
   'coverageValidity',
@@ -280,6 +319,8 @@ type GPUPointCloudSurfacesSnapshot = Readonly<
  * Explicit cell-min DTM and cell-max DSM, with no interpolation or implicit datum conversion.
  * Total width * height <= GPU_POINT_CLOUD_MAXIMUM_GRID_CELLS = 4,294,967,294 cells; each axis
  * <= GPU_POINT_CLOUD_MAXIMUM_GRID_AXIS_CELLS = 16,777,216. Device binding limits apply separately.
+ * Uses a parallel min/max over each cell's sorted point segment. Cell membership uses the rounded
+ * float32 quotient by default, with an exact world-space face option for a shared raster grid.
  * Per-frame: input contents, parameters (groundClass), and gridParameters (origin/cellSize).
  * Compile-time: grid dimensions/row direction, elevationRaster selection and view shapes.
  * Without parameters, groundClass retains its constructor-time behavior.
@@ -390,31 +431,7 @@ export class GPUPointCloudSurfaces implements GPUCommandNodeProducer {
       this.id,
       inputs,
       {...outputs, ...this.coverageValidity?.props.output},
-      props.gridParameters
-        ? [
-            {inputs, outputs: {terrain: props.output.terrain, surface: props.output.surface}},
-            {outputs}
-          ]
-        : props.parameters
-          ? [
-              {
-                inputs,
-                outputs: {
-                  terrain: props.output.terrain,
-                  surface: props.output.surface,
-                  coverage: props.output.coverage
-                }
-              },
-              {
-                inputs: {
-                  terrain: props.output.terrain,
-                  surface: props.output.surface,
-                  coverage: props.output.coverage
-                },
-                outputs: {canopy: props.output.canopy}
-              }
-            ]
-          : [{inputs, outputs}]
+      [{outputs}]
     );
     if (elevationRaster && this.coverageValidity) {
       const {bandId, verticalDatum} = elevationRaster;
@@ -479,9 +496,14 @@ export class GPUPointCloudSurfaces implements GPUCommandNodeProducer {
       [grid.width, grid.height, 1],
       this.props.gridParameters
     );
+    validatePointCloudScratchBindings(graph, this.id, {
+      'terrain extrema': terrain.length * 4,
+      'surface extrema': surface.length * 4
+    });
+    const internal = `${this.id}-internal`;
     const indexed = createPointCloudGridIndex(
       graph,
-      `${this.id}-index`,
+      `${internal}-index`,
       positions,
       {
         origin: [...grid.origin, 0],
@@ -490,67 +512,85 @@ export class GPUPointCloudSurfaces implements GPUCommandNodeProducer {
       },
       true,
       getPointCloudRowDirection(grid),
-      this.props.gridParameters
+      this.props.gridParameters,
+      grid.cellMembership === 'exact'
     );
+    const terrainKeys = createTransientView(
+      graph,
+      `${internal}-terrain-keys`,
+      'uint32',
+      terrain.length
+    );
+    const surfaceKeys = createTransientView(
+      graph,
+      `${internal}-surface-keys`,
+      'uint32',
+      surface.length
+    );
+    const parameters = this.props.parameters;
+    const groundClass = parameters
+      ? 'parameters[parametersOffset]'
+      : `${this.props.groundClass ?? 2}u`;
     return [
       ...indexed.nodes,
       ...getPointCloudKernelNodes(graph, {
+        id: `${this.id}-initialize-extrema`,
+        length: terrain.length,
+        inputs: {},
+        outputs: {terrainKeys, surfaceKeys},
+        body: 'writeTerrainKeys(index, 0xffffffffu); writeSurfaceKeys(index, 0u);'
+      }),
+      // Every sorted slot contributes once to its segment. Cell placement comes only from the
+      // index, so a second rounded quotient cannot reject a point the index admitted.
+      ...(positions.length
+        ? [
+            createWGSLKernelNode(graph, {
+              id: `${this.id}-reduce-extrema`,
+              operation: 'GPUPointCloud',
+              invocationCount: positions.length,
+              bindings: [
+                getWGSLKernelBinding('positions', positions),
+                getWGSLKernelBinding('classifications', classifications),
+                getWGSLKernelBinding('sortedKeys', indexed.sortedKeys),
+                getWGSLKernelBinding('sortedIndices', indexed.sortedIndices),
+                ...(parameters ? [getWGSLKernelBinding('parameters', parameters)] : []),
+                getWGSLKernelBinding('terrainKeys', terrainKeys, 'atomic'),
+                getWGSLKernelBinding('surfaceKeys', surfaceKeys, 'atomic')
+              ],
+              declarations: GET_ORDERED_KEY_WGSL,
+              body: `let cell = sortedKeys[sortedKeysOffset + index];
+if (cell == 0xffffffffu) { return; }
+let point = sortedIndices[sortedIndicesOffset + index];
+let elevationKey = getOrderedKey(positions[positionsOffset + 3u * point + 2u]);
+atomicMax(&surfaceKeys[surfaceKeysOffset + cell], elevationKey);
+if (classifications[classificationsOffset + point] == ${groundClass}) {
+  atomicMin(&terrainKeys[terrainKeysOffset + cell], elevationKey);
+}`
+            })
+          ]
+        : []),
+      ...getPointCloudKernelNodes(graph, {
         id: this.id,
         length: terrain.length,
-        inputs: {
-          positions,
-          classifications,
-          ...(this.props.parameters ? {parameters: this.props.parameters} : {}),
-          ...(this.props.gridParameters ? {gridParameters: this.props.gridParameters} : {}),
-          sortedIndices: indexed.sortedIndices,
-          offsets: indexed.offsets
-        },
-        outputs: {
-          terrain,
-          surface,
-          ...(this.props.gridParameters
-            ? {}
-            : {coverage, ...(this.props.parameters ? {} : {canopy})})
-        },
-        declarations: IS_FINITE_VALUE_WGSL,
-        body: `var minimum = bitcast<f32>(0x7f7fffffu); var maximum = -minimum; var flags = 0u;
-for (var slot = readOffsets(index); slot < readOffsets(index+1u); slot++) {
-  let point = readSortedIndices(slot);
-  let position = readPositions(point);
-  if (!isFiniteValue(position.x) || !isFiniteValue(position.y) || !isFiniteValue(position.z)) { continue; }
-  ${getPointCloudCellSource(grid, 'position', Boolean(this.props.gridParameters))}
-  if (!inside || cellIndex != index) { continue; }
-  flags |= ${GPU_POINT_CLOUD_COVERAGE_ANY_POINT}u; maximum = max(maximum, position.z);
-  if (readClassifications(point) == ${this.props.parameters ? 'readParameters(0u)' : `${this.props.groundClass ?? 2}u`}) { minimum = min(minimum, position.z); flags |= ${GPU_POINT_CLOUD_COVERAGE_GROUND}u; }
-}
-writeTerrain(index, select(${this.props.gridParameters ? 'bitcast<f32>(0x7fc00000u | (index & 0u))' : '0.0'}, minimum, (flags & ${GPU_POINT_CLOUD_COVERAGE_GROUND}u) != 0u));
-writeSurface(index, select(${this.props.gridParameters ? 'bitcast<f32>(0x7fc00000u | (index & 0u))' : '0.0'}, maximum, (flags & ${GPU_POINT_CLOUD_COVERAGE_ANY_POINT}u) != 0u));
-${this.props.parameters || this.props.gridParameters ? '' : `writeCanopy(index, select(0.0, maximum - minimum, flags == ${GPU_POINT_CLOUD_COVERAGE_ANY_POINT | GPU_POINT_CLOUD_COVERAGE_GROUND}u));`}
-${this.props.gridParameters ? '' : 'writeCoverage(index, flags);'}`
+        inputs: {terrainKeys, surfaceKeys, offsets: indexed.offsets},
+        outputs: {terrain, surface, canopy, coverage},
+        declarations: DECODE_ORDERED_KEY_WGSL,
+        body: `let minimumKey = readTerrainKeys(index);
+let hasGround = minimumKey != 0xffffffffu;
+let hasPoint = readOffsets(index) < readOffsets(index + 1u);
+let minimum = decodeOrderedKey(select(0x80000000u, minimumKey, hasGround));
+let maximum = decodeOrderedKey(select(0x80000000u, readSurfaceKeys(index), hasPoint));
+// Halving first keeps the guard finite even for opposite-sign float32 endpoints.
+let canopyOverflow = hasGround && hasPoint && (maximum * 0.5 - minimum * 0.5) > bitcast<f32>(0x7effffffu);
+var height = 0.0;
+if (hasGround && hasPoint && !canopyOverflow) { height = maximum - minimum; }
+writeTerrain(index, minimum);
+writeSurface(index, maximum);
+writeCanopy(index, height);
+writeCoverage(index, (u32(hasPoint) * ${GPU_POINT_CLOUD_COVERAGE_ANY_POINT}u) |
+  (u32(hasGround) * ${GPU_POINT_CLOUD_COVERAGE_GROUND}u) |
+  (u32(canopyOverflow) * ${GPU_POINT_CLOUD_COVERAGE_CANOPY_OVERFLOW}u));`
       }),
-      ...(this.props.parameters && !this.props.gridParameters
-        ? getPointCloudKernelNodes(graph, {
-            id: `${this.id}-canopy`,
-            length: terrain.length,
-            inputs: {terrain, surface, coverage},
-            outputs: {canopy},
-            body: `writeCanopy(index, select(0.0, readSurface(index) - readTerrain(index), readCoverage(index) == ${GPU_POINT_CLOUD_COVERAGE_ANY_POINT | GPU_POINT_CLOUD_COVERAGE_GROUND}u));`
-          })
-        : []),
-      ...(this.props.gridParameters
-        ? getPointCloudKernelNodes(graph, {
-            id: `${this.id}-finalize`,
-            length: terrain.length,
-            inputs: {},
-            outputs: {terrain, surface, canopy, coverage},
-            declarations: IS_FINITE_VALUE_WGSL,
-            body: `let minimum = readTerrain(index); let maximum = readSurface(index);
-let hasGround = isFiniteValue(minimum); let hasPoint = isFiniteValue(maximum);
-writeCoverage(index, u32(hasPoint) | (u32(hasGround) * 2u));
-writeTerrain(index, select(0.0, minimum, hasGround)); writeSurface(index, select(0.0, maximum, hasPoint));
-writeCanopy(index, select(0.0, maximum - minimum, hasGround && hasPoint));`
-          })
-        : []),
       ...(this.coverageValidity?.getCommandNodes(graph) ?? [])
     ];
   }

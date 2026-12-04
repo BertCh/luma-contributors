@@ -39,7 +39,16 @@ import {EXPANSION_RECIPE_CASES} from './cases-expansion-recipes';
 import {randomWeights, skyBand} from '../../gpu-raster/sky-segmentation/sky-test-data';
 import {makeConfidenceOutput} from '../../gpu-raster/prediction-confidence/prediction-confidence-test-outputs';
 import {getStreetOutputs} from '../../gpu-raster/tensor-street-tracing/street-tracing-fixture';
-import {getParcelNetwork, getParcelOutputs} from '../../gpu-network/street-parcel-extraction/street-parcel-fixture';
+import {
+  getParcelNetwork,
+  getParcelOutputs
+} from '../../gpu-network/street-parcel-extraction/street-parcel-fixture';
+import {getRoadSceneFixture} from '../../gpu-network/synthetic-scenes/synthetic-road-scene-fixture';
+import {
+  declareTerrainEdgeCostsOutputs,
+  GRID as TERRAIN_EDGE_COST_GRID
+} from '../../gpu-network/terrain-edge-costs/terrain-edge-cost-fixtures';
+import {getSubdivisionOutputs} from '../../gpu-network/street-parcel-extraction/street-parcel-subdivision-fixture';
 import {createParallelWorldsExample} from '../../gpu-raster/fire-spread/parallel-worlds-example';
 import {makeModel} from '../../gpu-raster/model-tensor/model-tensor-fixtures';
 import {makeRoadStitchingOutput} from '../../gpu-raster/road-extraction/road-endpoint-stitching-test-ports';
@@ -627,10 +636,29 @@ for (const [width, viewCount, conditioned, description] of [
           ? {
               cameraConditioning: {
                 intrinsics: Array.from({length: viewCount}, () => [
-                  width, 0, width / 2, 0, width, height / 2, 0, 0, 1
+                  width,
+                  0,
+                  width / 2,
+                  0,
+                  width,
+                  height / 2,
+                  0,
+                  0,
+                  1
                 ]).flat(),
                 extrinsics: Array.from({length: viewCount}, (_, index) => [
-                  1, 0, 0, index, 0, 1, 0, 0, 0, 0, 1, 0
+                  1,
+                  0,
+                  0,
+                  index,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0
                 ]).flat(),
                 extrinsicDirection: 'world-to-camera' as const
               },
@@ -649,55 +677,59 @@ for (const [width, viewCount, conditioned, description] of [
     );
   });
 }
-add('GPUTwoViewTriangulation', 'maximum shape with all diagnostics and seed outputs', ({device, graph, view}) => {
-  Object.assign(device.limits, {
-    maxBindingsPerBindGroup: 1000,
-    minStorageBufferOffsetAlignment: 256
-  });
-  const cameraCount = 65536;
-  const pairCount = 65536;
-  const matchCount = 1048576;
-  const capacity = matchCount;
-  graph.add(
-    new raster.GPUTwoViewTriangulation({
-      cameraCount,
-      pairCount,
-      matchCount,
-      capacity,
-      intrinsics: view('float32', cameraCount * 9),
-      extrinsics: view('float32', cameraCount * 12),
-      pairs: view('uint32x4', pairCount),
-      mask: view('uint32', pairCount),
-      observations: view('float32x4', matchCount),
-      featureIds: view('uint32x2', matchCount),
-      parameters: view('float32', 2),
-      output: {
-        points: view('float32x4', matchCount),
-        depths: view('float32x2', matchCount),
-        parallax: view('float32', matchCount),
-        reprojectionResiduals: view('float32x2', matchCount),
-        validity: view('uint32', matchCount),
-        cameraPair: {
-          pairRow: view('uint32', 1),
-          cameraRows: view('uint32x2', 1),
-          intrinsics: view('float32', 18),
-          extrinsics: view('float32', 24)
-        },
-        seed: {
-          ids: view('uint32', capacity),
-          points: view('float32x4', capacity),
-          sourceFeatureIds: view('uint32x2', capacity),
-          status: {
-            count: view('uint32', 1),
-            requiredCount: view('uint32', 1),
-            overflow: view('uint32', 1),
-            complete: view('uint32', 1)
+add(
+  'GPUTwoViewTriangulation',
+  'maximum shape with all diagnostics and seed outputs',
+  ({device, graph, view}) => {
+    Object.assign(device.limits, {
+      maxBindingsPerBindGroup: 1000,
+      minStorageBufferOffsetAlignment: 256
+    });
+    const cameraCount = 65536;
+    const pairCount = 65536;
+    const matchCount = 1048576;
+    const capacity = matchCount;
+    graph.add(
+      new raster.GPUTwoViewTriangulation({
+        cameraCount,
+        pairCount,
+        matchCount,
+        capacity,
+        intrinsics: view('float32', cameraCount * 9),
+        extrinsics: view('float32', cameraCount * 12),
+        pairs: view('uint32x4', pairCount),
+        mask: view('uint32', pairCount),
+        observations: view('float32x4', matchCount),
+        featureIds: view('uint32x2', matchCount),
+        parameters: view('float32', 2),
+        output: {
+          points: view('float32x4', matchCount),
+          depths: view('float32x2', matchCount),
+          parallax: view('float32', matchCount),
+          reprojectionResiduals: view('float32x2', matchCount),
+          validity: view('uint32', matchCount),
+          cameraPair: {
+            pairRow: view('uint32', 1),
+            cameraRows: view('uint32x2', 1),
+            intrinsics: view('float32', 18),
+            extrinsics: view('float32', 24)
+          },
+          seed: {
+            ids: view('uint32', capacity),
+            points: view('float32x4', capacity),
+            sourceFeatureIds: view('uint32x2', capacity),
+            status: {
+              count: view('uint32', 1),
+              requiredCount: view('uint32', 1),
+              overflow: view('uint32', 1),
+              complete: view('uint32', 1)
+            }
           }
         }
-      }
-    })
-  );
-});
+      })
+    );
+  }
+);
 
 for (const [name, width, height, viewCount, planeCount, refuse] of [
   ['maximum view, plane and hypothesis counts with every optional port', 256, 128, 8, 64, false],
@@ -868,43 +900,47 @@ for (const [name, widthIncrease, matchIncrease] of [
   });
 }
 
-add('GPUKeyframeSelection', 'maximum frame, track and match capacities with all status ports', ({graph, view}) => {
-  const frameCount = raster.MAXIMUM_KEYFRAME_FRAME_COUNT;
-  const trackCount = raster.MAXIMUM_KEYFRAME_TRACK_COUNT;
-  const matchCount = raster.MAXIMUM_KEYFRAME_MATCH_COUNT;
-  const scalar = () => view('uint32', 1);
-  graph.add(
-    new raster.GPUKeyframeSelection({
-      frameCount,
-      trackCount,
-      maximumIterations: frameCount,
-      poses: view('float32', frameCount * raster.KEYFRAME_POSE_WORD_COUNT),
-      positions: view('float32', trackCount * frameCount * 2),
-      mask: view('uint32', trackCount * frameCount),
-      parameters: view('float32', raster.KEYFRAME_PARAMETER_COUNT),
-      observationStatus: {complete: scalar()},
-      matches: {
-        frameRows: view('uint32', matchCount),
-        status: {count: scalar(), overflow: scalar(), complete: scalar()}
-      },
-      output: {
-        ids: view('uint32', frameCount),
+add(
+  'GPUKeyframeSelection',
+  'maximum frame, track and match capacities with all status ports',
+  ({graph, view}) => {
+    const frameCount = raster.MAXIMUM_KEYFRAME_FRAME_COUNT;
+    const trackCount = raster.MAXIMUM_KEYFRAME_TRACK_COUNT;
+    const matchCount = raster.MAXIMUM_KEYFRAME_MATCH_COUNT;
+    const scalar = () => view('uint32', 1);
+    graph.add(
+      new raster.GPUKeyframeSelection({
+        frameCount,
+        trackCount,
+        maximumIterations: frameCount,
         poses: view('float32', frameCount * raster.KEYFRAME_POSE_WORD_COUNT),
-        matches: {validity: view('uint32', matchCount)},
-        status: {
-          count: scalar(),
-          requiredCount: scalar(),
-          overflow: scalar(),
-          invalidCount: scalar(),
-          iterationCount: scalar(),
-          iterationLimitReached: scalar(),
-          complete: scalar(),
-          approximation: scalar()
+        positions: view('float32', trackCount * frameCount * 2),
+        mask: view('uint32', trackCount * frameCount),
+        parameters: view('float32', raster.KEYFRAME_PARAMETER_COUNT),
+        observationStatus: {complete: scalar()},
+        matches: {
+          frameRows: view('uint32', matchCount),
+          status: {count: scalar(), overflow: scalar(), complete: scalar()}
+        },
+        output: {
+          ids: view('uint32', frameCount),
+          poses: view('float32', frameCount * raster.KEYFRAME_POSE_WORD_COUNT),
+          matches: {validity: view('uint32', matchCount)},
+          status: {
+            count: scalar(),
+            requiredCount: scalar(),
+            overflow: scalar(),
+            invalidCount: scalar(),
+            iterationCount: scalar(),
+            iterationLimitReached: scalar(),
+            complete: scalar(),
+            approximation: scalar()
+          }
         }
-      }
-    })
-  );
-});
+      })
+    );
+  }
+);
 
 for (const [width, height, tokenBudget, description] of [
   [518, 518, raster.IMAGE_GEOMETRY_DEFAULT_TOKENS, 'default checkpoint profile with RGB validity'],
@@ -1174,6 +1210,7 @@ add(
         parameters: view('float32', raster.IMAGE_OBJECT_DETECTION_PARAMETER_LENGTH),
         output: {
           boxes: view('float32x4', capacity),
+          pixelBoxes: view('float32x4', capacity),
           scores: view('float32', capacity),
           classIds: view('uint32', capacity),
           queryIds: view('uint32', capacity),
@@ -1190,7 +1227,10 @@ add(
   }
 );
 
-for (const [model, hiddenWidth] of [['nano', 128], ['small', 256]] as const) {
+for (const [model, hiddenWidth] of [
+  ['nano', 128],
+  ['small', 256]
+] as const) {
   add(
     'GPUDFineObjectDetectionHead',
     `D-FINE ${model} head with maximum class columns and detection capacity`,
@@ -1232,6 +1272,7 @@ for (const [model, hiddenWidth] of [['nano', 128], ['small', 256]] as const) {
           parameters: view('float32', raster.IMAGE_OBJECT_DETECTION_PARAMETER_LENGTH),
           output: {
             boxes: view('float32x4', capacity),
+            pixelBoxes: view('float32x4', capacity),
             scores: view('float32', capacity),
             classIds: view('uint32', capacity),
             queryIds: view('uint32', capacity),
@@ -1333,6 +1374,67 @@ add(
     );
   }
 );
+
+function windowReductionProps(
+  {view}: KernelAuditContext,
+  format: 'float32' | 'sint32' | 'uint32',
+  edgeCount = 257
+): raster.GPURasterWindowReductionProps {
+  const storageWidth = 4002;
+  const storageHeight = 4002;
+  const storageCellCount = storageWidth * storageHeight;
+  const sumFormat = format === 'float32' ? 'sint32' : 'uint32';
+  const sumLength = format === 'float32' ? raster.RASTER_WINDOW_FLOAT_SUM_WORD_COUNT : 4;
+  return {
+    band: {
+      id: 'window-source',
+      format,
+      storage: {kind: 'buffer', values: view(format, storageCellCount)},
+      validity: view('uint32', storageCellCount),
+      noDataValue: format === 'uint32' ? 0xffffffff : -9999
+    } as GPURasterBufferBand,
+    availablePixelBounds: [0, 0, storageWidth, storageHeight],
+    corePixelBounds: [1, 1, 4001, 4001],
+    histogramEdges: view(format, edgeCount),
+    inputComplete: view('uint32', 1),
+    output: {
+      sum: view(sumFormat, sumLength),
+      extent: view(format, 2),
+      histogram: view('uint32', 256),
+      validCount: view('uint32', 1),
+      status: {complete: view('uint32', 1)}
+    }
+  };
+}
+
+for (const format of ['float32', 'sint32', 'uint32'] as const) {
+  add('GPURasterWindowReduction', `${format} core at cell and histogram limits`, context => {
+    const props = windowReductionProps(context, format);
+    context.graph.add(context.construct(raster.GPURasterWindowReduction, props));
+  });
+}
+add('GPURasterWindowReduction', 'histogram edges above the maximum', context => {
+  const props = windowReductionProps(context, 'uint32', 258);
+  context.graph.add(context.construct(raster.GPURasterWindowReduction, props));
+});
+add('GPURasterWindowReduction', 'float sum output shorter than the digit layout', context => {
+  const props = windowReductionProps(context, 'float32');
+  props.output.sum = context.view('sint32', raster.RASTER_WINDOW_FLOAT_SUM_WORD_COUNT - 1);
+  context.graph.add(context.construct(raster.GPURasterWindowReduction, props));
+});
+add(
+  'GPURasterWindowReduction',
+  'integer preparation exceeds available storage bindings',
+  context => {
+    const {device, graph} = context;
+    Object.defineProperty(device, 'limits', {
+      value: {...device.limits, maxStorageBuffersPerShaderStage: 6}
+    });
+    const props = windowReductionProps(context, 'uint32');
+    graph.add(context.construct(raster.GPURasterWindowReduction, props));
+  }
+);
+
 for (const [modelVersion, name] of [
   [2, 'V2 Dynamic U-Net with two encoders, overlapping tiles and final softmax'],
   [3, 'V3 Dynamic U-Net with two encoders, overlapping tiles and final softmax'],
@@ -1663,12 +1765,16 @@ for (const [name, stage, memoryCapacity] of [
         memoryCapacity,
         parameters: view('uint32', 3),
         memory: importPromptAuditView(context, 'sam2-video-memory', 'float32', bankSizes.memory),
-        memoryState: importPromptAuditView(context, 'sam2-video-state', 'uint32', bankSizes.memoryState),
+        memoryState: importPromptAuditView(
+          context,
+          'sam2-video-state',
+          'uint32',
+          bankSizes.memoryState
+        ),
         weights: Object.fromEntries(
-          Object.entries(raster.getSAM2VideoWeightLayout(stage).groupLengths).map(([name, length]) => [
-            name,
-            view('float32', length)
-          ])
+          Object.entries(raster.getSAM2VideoWeightLayout(stage).groupLengths).map(
+            ([name, length]) => [name, view('float32', length)]
+          )
         ),
         features: {
           embedding: view('float32', sizes.embedding),
@@ -2427,6 +2533,95 @@ add(
     );
   }
 );
+
+function makeTrainingSamplesAuditProps(
+  {view}: KernelAuditContext,
+  {maximum = false, patchRadius = maximum ? 7 : 1}: {maximum?: boolean; patchRadius?: number} = {}
+): raster.GPURasterTrainingSamplesProps {
+  const grid = maximum ? raster.makeGPURasterMetadata({width: 1024, height: 1024}) : GRID;
+  const cellCount = grid.width * grid.height;
+  const bandCount = maximum ? 32 : 2;
+  const classCount = maximum ? 256 : 3;
+  const foldCount = maximum ? 64 : 2;
+  const capacity = maximum ? 1 : 11;
+  const rows = () => view('uint32', capacity);
+  const scalar = () => view('uint32', 1);
+  return {
+    grid,
+    labelBand: raster.makeGPURasterBand(view('uint32', cellCount), grid, {
+      id: 'classes',
+      validity: view('uint32', cellCount)
+    }),
+    featureBands: Array.from({length: bandCount}, (_, bandIndex) =>
+      raster.makeGPURasterBand(view('float32', cellCount), grid, {
+        id: `band-${bandIndex}`,
+        validity: view('uint32', cellCount)
+      })
+    ),
+    blockIds: view('uint32', cellCount),
+    blockFolds: view('uint32', maximum ? 65536 : 3),
+    classCount,
+    foldCount,
+    patchRadius,
+    parameters: view('uint32', raster.GPU_RASTER_TRAINING_SAMPLES_PARAMETER_LENGTH),
+    output: {
+      ids: rows(),
+      labels: rows(),
+      blockIds: rows(),
+      foldIds: rows(),
+      validity: rows(),
+      features: view('float32', capacity * (2 * patchRadius + 1) ** 2 * bandCount),
+      classCounts: view('uint32', foldCount * classCount),
+      status: {count: scalar(), requiredCount: scalar(), overflow: scalar(), complete: scalar()}
+    }
+  };
+}
+
+add('GPURasterTrainingSamples', 'maximum grid, patch, bands and fold-class groups', context => {
+  context.graph.add(
+    new raster.GPURasterTrainingSamples(makeTrainingSamplesAuditProps(context, {maximum: true}))
+  );
+});
+add('GPURasterTrainingSamples', 'patch radius above the maximum', context => {
+  context.construct(
+    raster.GPURasterTrainingSamples,
+    makeTrainingSamplesAuditProps(context, {patchRadius: 8})
+  );
+});
+
+function makeTrainingFoldAuditProps(
+  {view}: KernelAuditContext,
+  binCount = 32
+): raster.GPURasterTrainingFoldProps {
+  const rowCount = 11;
+  const featureCount = 32;
+  const foldCount = 2;
+  const rows = () => view('uint32', rowCount);
+  return {
+    samples: {blockIds: rows(), validity: rows(), labels: rows()},
+    blockTraining: view('uint32', 3 * foldCount),
+    foldCount,
+    heldOutFold: view('uint32', 1),
+    binning: {
+      features: view('float32', rowCount * featureCount),
+      boundaries: view('float32', featureCount * (binCount - 1)),
+      binCount
+    },
+    output: {
+      validity: rows(),
+      labels: rows(),
+      featureBins: view('uint32', rowCount * featureCount)
+    }
+  };
+}
+
+add('GPURasterTrainingFold', 'training-mask gather and maximum features and bins', context => {
+  context.graph.add(new raster.GPURasterTrainingFold(makeTrainingFoldAuditProps(context)));
+});
+add('GPURasterTrainingFold', 'bin count above the maximum', context => {
+  context.construct(raster.GPURasterTrainingFold, makeTrainingFoldAuditProps(context, 33));
+});
+
 add('GPURasterMaskPolygons', 'maximum class mask and all polygon output ports', context => {
   const cellCount = raster.GPU_RASTER_MASK_POLYGONS_MAXIMUM_CELL_COUNT;
   const grid = raster.makeGPURasterMetadata({width: 512, height: 512});
@@ -2459,6 +2654,98 @@ add('GPURasterMaskPolygons', 'maximum class mask and all polygon output ports', 
         }
       }
     })
+  );
+});
+function createRasterToPointsAuditProps(
+  context: KernelAuditContext,
+  capacity: number,
+  storageKind: 'buffer' | 'texture'
+): raster.GPURasterToPointsProps {
+  const {graph, texture, view} = context;
+  const grid: GPURasterMetadata = {
+    width: 19,
+    height: 17,
+    affine: [2, 1, 100, 0.5, -3, 200],
+    pixelInterpretation: 'area'
+  };
+  const cellCount = grid.width * grid.height;
+  const padded = <Format extends 'uint32' | 'float32' | 'float32x2'>(
+    format: Format,
+    length: number
+  ) => {
+    const backing = view(format, length + 2);
+    return graph.createDataView(backing.buffer, {format, length, byteOffset: 8});
+  };
+  const validity = padded('uint32', cellCount);
+  const values: raster.GPURasterToPointsProps['values'] =
+    storageKind === 'buffer'
+      ? {
+          id: 'padded-native-band',
+          format: 'uint32',
+          noDataValue: 16_777_217,
+          scale: 0.5,
+          offset: -1,
+          validity,
+          storage: {kind: 'buffer', values: padded('uint32', cellCount + 1)}
+        }
+      : {
+          id: 'sampled-float-band',
+          format: 'float32',
+          noDataValue: -9999,
+          scale: 0.5,
+          offset: -1,
+          validity,
+          storage: {
+            kind: 'texture',
+            view: graph.createTextureView(texture('r32float', grid.width, grid.height))
+          }
+        };
+  return {
+    grid,
+    values,
+    parameters: padded('float32', raster.GPU_RASTER_TO_POINTS_PARAMETER_LENGTH),
+    output: {
+      ids: padded('uint32', capacity),
+      positions: padded('float32x2', capacity),
+      values: padded('float32', capacity),
+      status: {
+        count: padded('uint32', 1),
+        requiredCount: padded('uint32', 1),
+        overflow: padded('uint32', 1)
+      }
+    }
+  };
+}
+
+add('GPURasterToPoints', 'padded native band over multiple scan blocks', context => {
+  context.graph.add(
+    new raster.GPURasterToPoints(createRasterToPointsAuditProps(context, 257, 'buffer'))
+  );
+});
+add('GPURasterToPoints', 'sampled float texture with bounded scatter', context => {
+  context.graph.add(
+    new raster.GPURasterToPoints(createRasterToPointsAuditProps(context, 4, 'texture'))
+  );
+});
+add('GPURasterToPoints', 'count-only publication with empty point columns', context => {
+  context.graph.add(
+    new raster.GPURasterToPoints(createRasterToPointsAuditProps(context, 0, 'buffer'))
+  );
+});
+add('GPURasterToPoints', 'positions view longer than ID capacity', context => {
+  const props = createRasterToPointsAuditProps(context, 4, 'buffer');
+  const positions = context.view('float32x2', 5);
+  context.graph.add(
+    context.construct(raster.GPURasterToPoints, {
+      ...props,
+      output: {...props.output, positions}
+    })
+  );
+});
+add('GPURasterToPoints', 'placement view shorter than six words', context => {
+  const props = createRasterToPointsAuditProps(context, 4, 'buffer');
+  context.graph.add(
+    context.construct(raster.GPURasterToPoints, {...props, parameters: context.view('float32', 5)})
   );
 });
 add(
@@ -2519,6 +2806,108 @@ add(
     );
   }
 );
+
+const footprintRingCapacity = raster.GPU_RASTER_MASK_POLYGONS_MAXIMUM_CELL_COUNT;
+const footprintVertexCapacity = 5 * footprintRingCapacity;
+const footprintParameterLength = spatial.GPU_FOOTPRINT_REGULARIZATION_PARAMETER_LENGTH;
+for (const {
+  name,
+  vertexCapacity,
+  ringCapacity,
+  polygonCapacity,
+  parameterLength = footprintParameterLength,
+  withOptionalPorts = true
+} of [
+  {
+    name: 'small live footprints with core status views',
+    vertexCapacity: 64,
+    ringCapacity: 8,
+    polygonCapacity: 4,
+    withOptionalPorts: false
+  },
+  {
+    name: 'maximum live footprints with provenance and inherited status',
+    vertexCapacity: footprintVertexCapacity,
+    ringCapacity: footprintRingCapacity,
+    polygonCapacity: footprintRingCapacity
+  },
+  {
+    name: 'position capacity above the maximum',
+    vertexCapacity: footprintVertexCapacity + 1,
+    ringCapacity: footprintRingCapacity,
+    polygonCapacity: footprintRingCapacity
+  },
+  {
+    name: 'ring offsets above the maximum',
+    vertexCapacity: footprintVertexCapacity,
+    ringCapacity: footprintRingCapacity + 1,
+    polygonCapacity: footprintRingCapacity
+  },
+  {
+    name: 'polygon offsets above the maximum',
+    vertexCapacity: footprintVertexCapacity,
+    ringCapacity: footprintRingCapacity,
+    polygonCapacity: footprintRingCapacity + 1
+  },
+  {
+    name: 'parameter view shorter than three words',
+    vertexCapacity: 64,
+    ringCapacity: 8,
+    polygonCapacity: 4,
+    parameterLength: footprintParameterLength - 1
+  }
+]) {
+  add('GPUFootprintRegularization', name, ({construct, graph, view}) => {
+    const scalar = () => view('uint32', 1);
+    const liveStatus = () => ({
+      count: scalar(),
+      ringCount: scalar(),
+      vertexCount: scalar(),
+      complete: scalar(),
+      overflow: scalar()
+    });
+    graph.add(
+      construct(spatial.GPUFootprintRegularization, {
+        input: {
+          positions: view('float32x2', vertexCapacity),
+          ringOffsets: view('uint32', ringCapacity + 1),
+          polygonOffsets: view('uint32', polygonCapacity + 1),
+          polygonClassValue: view('uint32', polygonCapacity),
+          sourceFeatureRows: view('uint32', polygonCapacity),
+          ...(withOptionalPorts && {
+            sourceFeatureIds: view('uint32', polygonCapacity),
+            sourcePolygonArea: view('float32', polygonCapacity)
+          }),
+          status: {
+            ...liveStatus(),
+            ...(withOptionalPorts && {
+              inputIncomplete: scalar(),
+              requiredCount: scalar(),
+              requiredRingCount: scalar(),
+              requiredVertexCount: scalar(),
+              approximation: scalar(),
+              candidateOverflow: scalar(),
+              converged: scalar(),
+              invalidCount: scalar(),
+              iterationLimitReached: scalar(),
+              unresolvedCount: scalar()
+            })
+          }
+        },
+        parameters: view('float32', parameterLength),
+        output: {
+          positions: view('float32x2', vertexCapacity),
+          regularized: view('uint32', polygonCapacity),
+          status: {
+            ...liveStatus(),
+            inputIncomplete: scalar(),
+            approximation: scalar()
+          }
+        }
+      })
+    );
+  });
+}
 
 for (const layout of ['NCHW', 'NHWC'] as const) {
   for (const dtype of ['float32', 'float16'] as const) {
@@ -2625,56 +3014,62 @@ for (const layout of ['NCHW', 'NHWC'] as const) {
   }
 }
 for (const dtype of ['float32', 'float16'] as const) {
-  add('GPUModelMaskDecoder', `${dtype} 32-class stride-two logits with every optional view`, context => {
-    const {device, graph, view} = context;
-    Object.assign(device.limits, {maxBindingsPerBindGroup: 16, maxBindGroups: 4});
-    const supportsFeature = device.features.has.bind(device.features);
-    const feature = vi
-      .spyOn(device.features, 'has')
-      .mockImplementation(name => name === 'shader-f16' ? dtype === 'float16' : supportsFeature(name));
-    try {
-      const classCount = 32;
-      const sourceGrid = raster.makeGPURasterMetadata({width: 15, height: 13});
-      const cellCount = sourceGrid.width * sourceGrid.height;
-      const model = makeModel({
-        output: {
-          kind: 'logit',
-          layout: dtype === 'float16' ? 'NHWC' : 'NCHW',
-          dtype,
-          outputStride: 2,
-          classNames: Array.from({length: classCount}, (_, index) => `class-${index}`)
-        }
-      });
-      const geometry = raster.getGPUModelTensorGeometry(sourceGrid, model);
-      const [predictionWidth, predictionHeight] = geometry.predictionSize;
-      graph.add(
-        new raster.GPUModelMaskDecoder({
-          device,
-          model,
-          geometry,
-          predictions: view(
-            dtype === 'float16' ? 'uint32' : 'float32',
-            geometry.predictionWordCount
-          ),
-          inputValidity: view('uint32', geometry.tensorGrid.width * geometry.tensorGrid.height),
-          predictionValidity: view('uint32', predictionWidth * predictionHeight),
-          sourceValidity: view('uint32', cellCount),
-          predictionStatus: {complete: view('uint32', 1)},
-          parameters: view('float32', 1),
-          topK: classCount,
+  add(
+    'GPUModelMaskDecoder',
+    `${dtype} 32-class stride-two logits with every optional view`,
+    context => {
+      const {device, graph, view} = context;
+      Object.assign(device.limits, {maxBindingsPerBindGroup: 16, maxBindGroups: 4});
+      const supportsFeature = device.features.has.bind(device.features);
+      const feature = vi
+        .spyOn(device.features, 'has')
+        .mockImplementation(name =>
+          name === 'shader-f16' ? dtype === 'float16' : supportsFeature(name)
+        );
+      try {
+        const classCount = 32;
+        const sourceGrid = raster.makeGPURasterMetadata({width: 15, height: 13});
+        const cellCount = sourceGrid.width * sourceGrid.height;
+        const model = makeModel({
           output: {
-            classIds: view('uint32', cellCount),
-            validity: view('uint32', cellCount),
-            topClassIds: view('uint32', classCount * cellCount),
-            topProbabilities: view('float32', classCount * cellCount),
-            status: {complete: view('uint32', 1)}
+            kind: 'logit',
+            layout: dtype === 'float16' ? 'NHWC' : 'NCHW',
+            dtype,
+            outputStride: 2,
+            classNames: Array.from({length: classCount}, (_, index) => `class-${index}`)
           }
-        })
-      );
-    } finally {
-      feature.mockRestore();
+        });
+        const geometry = raster.getGPUModelTensorGeometry(sourceGrid, model);
+        const [predictionWidth, predictionHeight] = geometry.predictionSize;
+        graph.add(
+          new raster.GPUModelMaskDecoder({
+            device,
+            model,
+            geometry,
+            predictions: view(
+              dtype === 'float16' ? 'uint32' : 'float32',
+              geometry.predictionWordCount
+            ),
+            inputValidity: view('uint32', geometry.tensorGrid.width * geometry.tensorGrid.height),
+            predictionValidity: view('uint32', predictionWidth * predictionHeight),
+            sourceValidity: view('uint32', cellCount),
+            predictionStatus: {complete: view('uint32', 1)},
+            parameters: view('float32', 1),
+            topK: classCount,
+            output: {
+              classIds: view('uint32', cellCount),
+              validity: view('uint32', cellCount),
+              topClassIds: view('uint32', classCount * cellCount),
+              topProbabilities: view('float32', classCount * cellCount),
+              status: {complete: view('uint32', 1)}
+            }
+          })
+        );
+      } finally {
+        feature.mockRestore();
+      }
     }
-  });
+  );
 }
 
 function fewShotAuditProps(
@@ -2947,10 +3342,10 @@ function makeSemanticVoxelFusionAuditProps(
     format: Format,
     length: number
   ) =>
-    graph.createDataView(
-      graph.importBuffer({id, byteLength: length * 4, usage: Buffer.STORAGE}),
-      {format, length}
-    );
+    graph.createDataView(graph.importBuffer({id, byteLength: length * 4, usage: Buffer.STORAGE}), {
+      format,
+      length
+    });
   return {
     grid: {dimensions, parameters: view('float32', 4)},
     imageGrid: {width, height},
@@ -3018,10 +3413,15 @@ add('GPUSemanticVoxelFusion', 'imported state and disjoint status bindings', con
   const {graph} = context;
   const props = makeSemanticVoxelFusionAuditProps(context);
   const transientMean = context.view('float32', props.output.mean.length);
-  expect(() => new raster.GPUSemanticVoxelFusion({
-    ...props,
-    output: {...props.output, mean: transientMean}
-  })).toThrow(/^semantic-voxel-fusion output\.mean must use an imported nontransient buffer for replay$/);
+  expect(
+    () =>
+      new raster.GPUSemanticVoxelFusion({
+        ...props,
+        output: {...props.output, mean: transientMean}
+      })
+  ).toThrow(
+    /^semantic-voxel-fusion output\.mean must use an imported nontransient buffer for replay$/
+  );
 
   const statusBuffer = context.buffer(8, 'semantic-aliased-status');
   const status = {
@@ -3029,10 +3429,13 @@ add('GPUSemanticVoxelFusion', 'imported state and disjoint status bindings', con
     invalidCount: graph.createDataView(statusBuffer, {format: 'uint32', length: 1}),
     complete: graph.createDataView(statusBuffer, {format: 'uint32', length: 1, byteOffset: 4})
   };
-  expect(() => new raster.GPUSemanticVoxelFusion({
-    ...props,
-    output: {...props.output, status}
-  })).toThrow(
+  expect(
+    () =>
+      new raster.GPUSemanticVoxelFusion({
+        ...props,
+        output: {...props.output, status}
+      })
+  ).toThrow(
     /^semantic-voxel-fusion output\.status\.invalidCount chunk 0 and output\.status\.complete chunk 0 aligned binding byte ranges must not overlap$/
   );
   graph.add(new raster.GPUSemanticVoxelFusion(props));
@@ -3120,10 +3523,14 @@ add('GPUNestedEmptySpaceSkipTraversal', 'maximum grid, octets, atlas and rays', 
   const props = makeNestedEmptySpaceSkipAuditProps(context);
   context.graph.add(new raster.GPUNestedEmptySpaceSkipTraversal(props));
 });
-add('GPUNestedEmptySpaceSkipTraversal', 'tag-only traversal at maximum grid extent sum', context => {
-  const props = makeNestedEmptySpaceSkipAuditProps(context, false);
-  context.graph.add(new raster.GPUNestedEmptySpaceSkipTraversal(props));
-});
+add(
+  'GPUNestedEmptySpaceSkipTraversal',
+  'tag-only traversal at maximum grid extent sum',
+  context => {
+    const props = makeNestedEmptySpaceSkipAuditProps(context, false);
+    context.graph.add(new raster.GPUNestedEmptySpaceSkipTraversal(props));
+  }
+);
 add('GPUNestedEmptySpaceSkipTraversal', 'grid axis above the maximum', context => {
   const props = makeNestedEmptySpaceSkipAuditProps(context);
   props.input.dimensions = [raster.GPU_EMPTY_SPACE_SKIP_MAXIMUM_AXIS_CELLS + 1, 16, 32];
@@ -3594,8 +4001,14 @@ function makeRoadStitchingAuditProps(
       }
     : {...GRID, width: refusal === 'bounds' ? 513 : 512, height: 512};
   const pixelBounds: raster.GPURoadEndpointStitchingTile['pixelBounds'][] = explicit
-    ? [[1, 6, 3, 8], [3, 8, 5, 10]]
-    : [[0, 0, 256, grid.height], [256, 0, grid.width, grid.height]];
+    ? [
+        [1, 6, 3, 8],
+        [3, 8, 5, 10]
+      ]
+    : [
+        [0, 0, 256, grid.height],
+        [256, 0, grid.width, grid.height]
+      ];
   const tiles = pixelBounds.map((bounds, index): raster.GPURoadEndpointStitchingTile => {
     const cells = (bounds[2] - bounds[0]) * (bounds[3] - bounds[1]);
     const prefix = `road-tile-${index}`;
@@ -3627,15 +4040,19 @@ function makeRoadStitchingAuditProps(
       }
     };
   });
-  const capacity = refusal === 'bounds'
-    ? {nodeCapacity: 1, edgeCapacity: 1}
-    : raster.getGPURoadEndpointStitchingCapacity(grid, tiles);
+  const capacity =
+    refusal === 'bounds'
+      ? {nodeCapacity: 1, edgeCapacity: 1}
+      : raster.getGPURoadEndpointStitchingCapacity(grid, tiles);
   const output = makeRoadStitchingOutput(
     (name, format, length) => view(format, length, `road-stitched-${name}`),
     capacity
   );
   const cellSizeMode = explicit ? 'geographic' : 'uniform';
-  const parameterLength = raster.getGPURasterSkeletonNetworkParameterValues({grid, cellSizeMode}).length;
+  const parameterLength = raster.getGPURasterSkeletonNetworkParameterValues({
+    grid,
+    cellSizeMode
+  }).length;
   return {
     grid,
     tiles,
@@ -3648,39 +4065,121 @@ function makeRoadStitchingAuditProps(
 }
 
 add('GPURoadEndpointStitching', 'maximum retracing window with mask and validity', context => {
-  context.graph.add(context.construct(
-    raster.GPURoadEndpointStitching,
-    makeRoadStitchingAuditProps(context, 'retrace')
-  ));
+  context.graph.add(
+    context.construct(
+      raster.GPURoadEndpointStitching,
+      makeRoadStitchingAuditProps(context, 'retrace')
+    )
+  );
 });
 
 add('GPURoadEndpointStitching', 'explicit geographic corner links and alias guard', context => {
   const props = makeRoadStitchingAuditProps(context, 'explicit');
-  expect(() => new raster.GPURoadEndpointStitching({
-    ...props,
-    output: {
-      ...props.output,
-      status: {...props.output.status, complete: props.tiles[0].network.status.complete}
-    }
-  })).toThrow(
+  expect(
+    () =>
+      new raster.GPURoadEndpointStitching({
+        ...props,
+        output: {
+          ...props.output,
+          status: {...props.output.status, complete: props.tiles[0].network.status.complete}
+        }
+      })
+  ).toThrow(
     'road-endpoint-stitching outputs must not share buffers with inputs: output.status.complete conflicts with tiles[0].network.status.complete'
   );
   context.graph.add(context.construct(raster.GPURoadEndpointStitching, props));
 });
 
 add('GPURoadEndpointStitching', 'retracing window above the maximum', context => {
-  context.graph.add(context.construct(
-    raster.GPURoadEndpointStitching,
-    makeRoadStitchingAuditProps(context, 'retrace', 'bounds')
-  ));
+  context.graph.add(
+    context.construct(
+      raster.GPURoadEndpointStitching,
+      makeRoadStitchingAuditProps(context, 'retrace', 'bounds')
+    )
+  );
 });
 
 add('GPURoadEndpointStitching', 'packed affine shorter than the declared shape', context => {
-  context.graph.add(context.construct(
-    raster.GPURoadEndpointStitching,
-    makeRoadStitchingAuditProps(context, 'explicit', 'shape')
-  ));
+  context.graph.add(
+    context.construct(
+      raster.GPURoadEndpointStitching,
+      makeRoadStitchingAuditProps(context, 'explicit', 'shape')
+    )
+  );
 });
+
+function makeRoadTilePreparationAuditProps(
+  {view}: KernelAuditContext,
+  grid: raster.GPURoadTilePreparationProps['grid'],
+  cores: readonly Pick<raster.GPURoadTilePreparationTile, 'pixelBounds' | 'grade'>[]
+): raster.GPURoadTilePreparationProps {
+  const cellCounts = cores.map(
+    ({pixelBounds: [left, top, right, bottom]}) => (right - left) * (bottom - top)
+  );
+  const scalar = (name: string) => view('uint32', 1, `prepare-road-${name}`);
+  return {
+    grid,
+    tiles: cores.map((core, index) => ({
+      ...core,
+      input: {
+        id: `probability-${index}`,
+        format: 'float32',
+        storage: {kind: 'buffer', values: view('float32', cellCounts[index])},
+        validity: view('uint32', cellCounts[index]),
+        noDataValue: -1,
+        scale: 0.5,
+        offset: 0.25
+      }
+    })),
+    thresholds: view('float32', 2),
+    closingRadius: raster.GPU_ROAD_EXTRACTION_MAXIMUM_CLOSING_RADIUS,
+    maximumIterations: raster.GPU_ROAD_TILE_PREPARATION_MAXIMUM_ITERATIONS,
+    output: {
+      tiles: cellCounts.map(length => ({
+        hysteresis: view('uint32', length),
+        values: view('uint32', length),
+        validity: view('uint32', length)
+      })),
+      status: {
+        complete: scalar('complete'),
+        validity: scalar('threshold-validity'),
+        converged: scalar('converged'),
+        iterationCount: scalar('iteration-count'),
+        iterationLimitReached: scalar('iteration-limit')
+      }
+    }
+  };
+}
+
+add('GPURoadTilePreparation', 'same-grade corner and overlapping grade', context => {
+  const props = makeRoadTilePreparationAuditProps(context, {width: 8, height: 8}, [
+    {pixelBounds: [0, 0, 4, 4]},
+    {pixelBounds: [4, 4, 8, 8]},
+    {pixelBounds: [4, 4, 8, 8], grade: 1}
+  ]);
+  context.graph.add(context.construct(raster.GPURoadTilePreparation, props));
+});
+
+add(
+  'GPURoadTilePreparation',
+  'maximum dense window, closing radius and propagation budget',
+  context => {
+    const tiles: Pick<raster.GPURoadTilePreparationTile, 'pixelBounds'>[] = Array.from(
+      {length: raster.GPU_ROAD_TILE_PREPARATION_MAXIMUM_TILES},
+      (_, index) => ({pixelBounds: [8 * index, 0, 8 * (index + 1), 512] as const})
+    );
+    const props = makeRoadTilePreparationAuditProps(context, {width: 512, height: 512}, tiles);
+    const larger = makeRoadTilePreparationAuditProps(context, {width: 512, height: 513}, [
+      {pixelBounds: [0, 0, 256, 513]},
+      {pixelBounds: [256, 0, 512, 513]}
+    ]);
+    expect(() => new raster.GPURoadTilePreparation(larger)).toThrow(
+      'road-tile-preparation tiles padded window cell count must be an integer in [1, 262144]'
+    );
+    context.graph.add(context.construct(raster.GPURoadTilePreparation, props));
+  }
+);
+
 add('GPURasterMedialAxis', '16384 cells, disk centers and radii', context => {
   context.graph.add(
     new raster.GPURasterMedialAxis({
@@ -3933,12 +4432,12 @@ for (const kind of ['neighbor-mask', 'watershed-equivalence'] as const) {
       {...tiles[1], seamEvidence: {...tiles[1].seamEvidence, kind: mixedMode}},
       ...tiles.slice(2)
     ];
-    expect(() =>
-      new raster.GPUTiledSegmentationTopologyCleanup({...props, tiles: mixedTiles})
+    expect(
+      () => new raster.GPUTiledSegmentationTopologyCleanup({...props, tiles: mixedTiles})
     ).toThrow('tiled-segmentation-topology-cleanup tiles[1].seamEvidence must use the same mode');
     const shortOutput = {...props.output, validity: view('uint32', 35)};
-    expect(() =>
-      new raster.GPUTiledSegmentationTopologyCleanup({...props, output: shortOutput})
+    expect(
+      () => new raster.GPUTiledSegmentationTopologyCleanup({...props, output: shortOutput})
     ).toThrow('tiled-segmentation-topology-cleanup output.validity must have 36 rows');
     const contributor = new raster.GPUTiledSegmentationTopologyCleanup(props);
     graph.add(contributor);
@@ -4016,6 +4515,174 @@ for (const projection of [false, true])
           );
         }
       );
+
+function makeOrthorectificationAuditProps(
+  {graph, texture, view}: KernelAuditContext,
+  orthometric: boolean,
+  destinationCellCount = raster.GPU_RASTER_ORTHORECTIFICATION_MAXIMUM_CELL_COUNT,
+  parameterLength = raster.GPU_RASTER_ORTHORECTIFICATION_PARAMETER_LENGTH
+): raster.GPURasterOrthorectificationProps {
+  // Conversion uses 8 × 8 groups. Keep the integer DEM within the core dispatch limit.
+  const elevationWidth = orthometric ? 524280 : 524287;
+  const elevationHeight = 64;
+  const elevationCellCount = elevationWidth * elevationHeight;
+  const elevationGrid: GPURasterMetadata = {
+    width: elevationWidth,
+    height: elevationHeight,
+    affine: [2 ** -23, 0, -120, 0, -(2 ** -23), 40],
+    pixelInterpretation: 'area'
+  };
+  const destinationGrid = {...elevationGrid, width: destinationCellCount, height: 1};
+  const imageWidth = orthometric ? 8192 : elevationWidth;
+  const imageHeight = orthometric ? 4095 : elevationHeight;
+  const imageCellCount = imageWidth * imageHeight;
+  return {
+    input: orthometric
+      ? {
+          id: 'image',
+          format: 'float32',
+          storage: {
+            kind: 'texture',
+            view: graph.createTextureView(texture('rgba32float', imageWidth, imageHeight), {
+              mipLevelCount: 1
+            }),
+            channel: 1
+          },
+          validity: view('uint32', imageCellCount),
+          scale: 2,
+          offset: 1,
+          noDataValue: -9999
+        }
+      : {
+          id: 'image',
+          format: 'float32',
+          storage: {kind: 'buffer', values: view('float32', imageCellCount)},
+          validity: view('uint32', imageCellCount)
+        },
+    imageWidth,
+    imageHeight,
+    elevation: raster.makeGPURasterBand<'sint32' | 'float32'>(
+      orthometric ? view('sint32', elevationCellCount) : view('float32', elevationCellCount),
+      elevationGrid,
+      {
+        id: 'dem',
+        validity: view('uint32', elevationCellCount),
+        ...(orthometric ? {scale: 2, offset: 1, noDataValue: -9999} : {})
+      }
+    ),
+    elevationGrid,
+    elevationVerticalDatum: orthometric ? 'EPSG:5773' : 'ellipsoidal',
+    geoid: orthometric
+      ? {
+          sourceVerticalDatum: 'EPSG:5773',
+          grid: {width: 2, height: 2, origin: [-120, 39], spacing: [2, 2]},
+          samples: view('float32x3', 4),
+          validity: view('uint32', 4)
+        }
+      : undefined,
+    destinationGrid,
+    method: orthometric ? 'cubic' : 'bilinear',
+    parameters: view('float32', parameterLength),
+    output: {
+      values: view('float32', destinationCellCount),
+      validity: view('uint32', destinationCellCount)
+    }
+  };
+}
+
+for (const [name, orthometric] of [
+  ['maximum destination and canonical ellipsoidal bilinear bands', false],
+  ['maximum destination with signed geoid and calibrated cubic bands', true]
+] as const) {
+  add('GPURasterOrthorectification', name, context => {
+    const props = makeOrthorectificationAuditProps(context, orthometric);
+    context.graph.add(context.construct(raster.GPURasterOrthorectification, props));
+  });
+}
+add('GPURasterOrthorectification', 'destination cell count above the maximum', context => {
+  const props = makeOrthorectificationAuditProps(
+    context,
+    false,
+    raster.GPU_RASTER_ORTHORECTIFICATION_MAXIMUM_CELL_COUNT + 1
+  );
+  context.graph.add(context.construct(raster.GPURasterOrthorectification, props));
+});
+add('GPURasterOrthorectification', 'parameter view one word short', context => {
+  const props = makeOrthorectificationAuditProps(
+    context,
+    false,
+    undefined,
+    raster.GPU_RASTER_ORTHORECTIFICATION_PARAMETER_LENGTH - 1
+  );
+  context.graph.add(context.construct(raster.GPURasterOrthorectification, props));
+});
+
+const warpControlPoints = [
+  {image: [0, 0], ground: [100, 200]},
+  {image: [4, 0], ground: [108, 196]},
+  {image: [0, 4], ground: [104, 192]}
+] as const;
+add(
+  'GPURasterGCPWarp',
+  'Lanczos-3 signed renormalization with a replayable destination affine',
+  context => {
+    const destinationWidth = 2 ** 24 + 1;
+    context.graph.add(
+      new raster.GPURasterGCPWarp({
+        sourceGrid: GRID,
+        destinationGrid: {...GRID, width: destinationWidth, height: 1},
+        controlPoints: warpControlPoints,
+        input: band(context, 'sint32'),
+        method: 'lanczos-3',
+        noDataPolicy: 'renormalize',
+        parameters: context.view('float32', raster.GPU_RASTER_GCP_WARP_PARAMETER_LENGTH),
+        output: {
+          values: context.view('float32', destinationWidth),
+          validity: context.view('uint32', destinationWidth)
+        }
+      })
+    );
+  }
+);
+add('GPURasterGCPWarp', 'nearest with native integer labels and validity', context => {
+  const input = raster.makeGPURasterBand(context.view('sint32', CELL_COUNT), GRID, {
+    id: 'source',
+    validity: context.view('uint32', CELL_COUNT),
+    noDataValue: -9999
+  });
+  context.graph.add(
+    new raster.GPURasterGCPWarp({
+      sourceGrid: GRID,
+      destinationGrid: GRID,
+      controlPoints: warpControlPoints,
+      input,
+      method: 'nearest',
+      parameters: context.view('float32', raster.GPU_RASTER_GCP_WARP_PARAMETER_LENGTH),
+      output: {...rasterOutput(context), labels: context.view('sint32', CELL_COUNT)}
+    })
+  );
+});
+for (const [name, controlPoints] of [
+  [
+    'image controls lose design rank',
+    warpControlPoints.map(({ground}, index) => ({image: [index, 2 * index] as const, ground}))
+  ],
+  [
+    'ground controls lose transform rank',
+    warpControlPoints.map(({image}, index) => ({image, ground: [index, 2 * index] as const}))
+  ]
+] as const) {
+  add('GPURasterGCPWarp', name, context => {
+    context.construct(raster.GPURasterGCPWarp, {
+      sourceGrid: GRID,
+      destinationGrid: GRID,
+      controlPoints,
+      input: band(context),
+      output: rasterOutput(context)
+    });
+  });
+}
+
 for (const costs of [false, true])
   add(
     'GPUTerrainFlowDistance',
@@ -4749,6 +5416,137 @@ add(
   }
 );
 
+add(
+  'GPUWaveRefraction',
+  'odd grid, validity, sixteen direction bins, every optional output and the step limit',
+  context => {
+    const width = 513;
+    const height = 257;
+    const cellCount = width * height;
+    context.graph.add(
+      new raster.GPUWaveRefraction({
+        grid: {width, height, affine: [25, 0, 0, 0, -25, 6425], pixelInterpretation: 'area'},
+        elevation: {
+          id: 'wave-refraction-elevation',
+          format: 'float32',
+          storage: {kind: 'buffer', values: context.view('float32', cellCount)},
+          validity: context.view('uint32', cellCount)
+        },
+        parameters: context.view('float32', raster.GPU_WAVE_REFRACTION_PARAMETER_LENGTH),
+        raysPerCell: raster.GPU_WAVE_REFRACTION_MAXIMUM_RAYS_PER_CELL,
+        directionBinCount: raster.GPU_WAVE_REFRACTION_MAXIMUM_DIRECTION_BINS,
+        maximumSteps: raster.GPU_WAVE_REFRACTION_MAXIMUM_STEPS,
+        output: {
+          energyRatio: context.view('float32', cellCount),
+          direction: context.view('float32x2', cellCount),
+          rayDensity: context.view('float32', cellCount),
+          boundaryShare: context.view('float32', cellCount),
+          arrivalTime: context.view('float32', cellCount),
+          validity: context.view('uint32', cellCount),
+          status: {
+            converged: context.view('uint32', 1),
+            iterationLimitReached: context.view('uint32', 1)
+          }
+        }
+      })
+    );
+  }
+);
+
+add('GPUWaveBreaking', 'four components with directions, validity and every output', context => {
+  const width = 513;
+  const height = 257;
+  const cellCount = width * height;
+  context.graph.add(
+    new raster.GPUWaveBreaking({
+      grid: {width, height, affine: [25, 0, 0, 0, -25, 6425], pixelInterpretation: 'area'},
+      elevation: {
+        id: 'wave-breaking-elevation',
+        format: 'float32',
+        storage: {kind: 'buffer', values: context.view('float32', cellCount)},
+        validity: context.view('uint32', cellCount)
+      },
+      components: Array.from({length: raster.GPU_WAVE_BREAKING_MAXIMUM_COMPONENTS}, () => ({
+        energyRatio: context.view('float32', cellCount),
+        direction: context.view('float32x2', cellCount)
+      })),
+      parameters: context.view('float32', raster.GPU_WAVE_BREAKING_PARAMETER_LENGTH),
+      output: {
+        significantHeight: context.view('float32', cellCount),
+        breakingFraction: context.view('float32', cellCount),
+        unbrokenHeight: context.view('float32', cellCount),
+        direction: context.view('float32x2', cellCount),
+        validity: context.view('uint32', cellCount)
+      }
+    })
+  );
+});
+
+add(
+  'GPUWaveKinematicBathymetry',
+  'largest window, most candidates, validity and every output',
+  context => {
+    const width = 401;
+    const height = 233;
+    const grid = {
+      width,
+      height,
+      affine: [10, 0, 0, 0, -10, 2330] as [number, number, number, number, number, number],
+      pixelInterpretation: 'area' as const
+    };
+    const windows = raster.getWaveKinematicBathymetryWindowGrid(grid, 96, 7);
+    const windowCount = windows.width * windows.height;
+    context.graph.add(
+      new raster.GPUWaveKinematicBathymetry({
+        grid,
+        first: context.view('float32', width * height),
+        firstValidity: context.view('uint32', width * height),
+        second: context.view('float32', width * height),
+        secondValidity: context.view('uint32', width * height),
+        windowSize: 96,
+        windowStride: 7,
+        directionCount: raster.GPU_WAVE_KINEMATIC_BATHYMETRY_MAXIMUM_DIRECTIONS,
+        wavelengthCount: raster.GPU_WAVE_KINEMATIC_BATHYMETRY_MAXIMUM_WAVELENGTHS,
+        parameters: context.view('float32', raster.GPU_WAVE_KINEMATIC_BATHYMETRY_PARAMETER_LENGTH),
+        output: {
+          depth: context.view('float32', windowCount),
+          wavelength: context.view('float32', windowCount),
+          celerity: context.view('float32', windowCount),
+          direction: context.view('float32x2', windowCount),
+          quality: context.view('float32', windowCount),
+          validity: context.view('uint32', windowCount)
+        }
+      })
+    );
+  }
+);
+
+add('GPUSurfZoneMetrics', 'odd grid, validity, direction and every output', context => {
+  const width = 513;
+  const height = 257;
+  const cellCount = width * height;
+  context.graph.add(
+    new raster.GPUSurfZoneMetrics({
+      grid: {width, height, affine: [25, 0, 0, 0, -25, 6425], pixelInterpretation: 'area'},
+      elevation: {
+        id: 'surf-zone-elevation',
+        format: 'float32',
+        storage: {kind: 'buffer', values: context.view('float32', cellCount)},
+        validity: context.view('uint32', cellCount)
+      },
+      unbrokenHeight: context.view('float32', cellCount),
+      direction: context.view('float32x2', cellCount),
+      parameters: context.view('float32', raster.GPU_SURF_ZONE_METRICS_PARAMETER_LENGTH),
+      output: {
+        saturation: context.view('float32', cellCount),
+        iribarren: context.view('float32', cellCount),
+        peelAngle: context.view('float32', cellCount),
+        validity: context.view('uint32', cellCount)
+      }
+    })
+  );
+});
+
 add('GPURasterFireSpread', 'core physics binding limit with every optional port', context => {
   const width = 4096;
   const cellCount = context.maximumRows(16);
@@ -4998,66 +5796,70 @@ for (const stepCount of [0, 1]) {
   });
 }
 
-add('GPUAcousticWaveField', 'maximum layered volume with rigid walls, sources and receivers', ({graph, view}) => {
-  const width = 256;
-  const height = 256;
-  const cellCount = raster.GPU_ACOUSTIC_WAVE_VOLUME_MAXIMUM_CELL_COUNT;
-  const volume = {depth: cellCount / (width * height), layerSpacing: 1};
-  const grid = raster.makeGPURasterMetadata({width, height, cellSize: 1});
-  const locations = [{column: 1, row: 1, layer: volume.depth - 1}];
-  const persistent = <Format extends 'float32' | 'float32x3' | 'uint32'>(
-    id: string,
-    format: Format,
-    length: number
-  ) =>
-    graph.createDataView(
-      graph.importBuffer({
-        id,
-        byteLength: length * (format === 'float32x3' ? 12 : 4),
-        usage: Buffer.STORAGE
-      }),
-      {format, length}
-    );
-  graph.add(
-    new raster.GPUAcousticWaveField({
-      grid,
-      volume,
-      timeStep: 0.25,
-      minimumSoundSpeed: 1,
-      maximumSoundSpeed: 1,
-      maximumFrequency: 1 / 32,
-      stepCount: 1,
-      soundSpeed: {
-        id: 'speed',
-        format: 'float32',
-        storage: {kind: 'buffer', values: view('float32', cellCount)},
-        validity: view('uint32', cellCount)
-      },
-      rigidWall: view('uint32', cellCount),
-      parameters: view('float32', raster.GPU_ACOUSTIC_WAVE_VOLUME_PARAMETER_LENGTH),
-      state: {
-        particleVelocity: persistent('volume-velocity', 'float32x3', cellCount),
-        elapsedStepCount: persistent('volume-elapsed', 'uint32', 1)
-      },
-      sources: {locations, sampleCount: 1, samples: view('float32', 1)},
-      output: {
-        pressure: persistent('volume-pressure', 'float32', cellCount),
-        peakPressure: view('float32', cellCount),
-        validity: view('uint32', cellCount),
-        receivers: {locations, samples: view('float32', 1)},
-        status: {
-          stepCount: view('uint32', 1),
-          invalidCount: view('uint32', 1),
-          complete: view('uint32', 1),
-          approximation: view('uint32', 1),
-          propagationLimitReached: view('uint32', 1),
-          cursorLimitReached: view('uint32', 1),
-          numericalFailure: view('uint32', 1)
+add(
+  'GPUAcousticWaveField',
+  'maximum layered volume with rigid walls, sources and receivers',
+  ({graph, view}) => {
+    const width = 256;
+    const height = 256;
+    const cellCount = raster.GPU_ACOUSTIC_WAVE_VOLUME_MAXIMUM_CELL_COUNT;
+    const volume = {depth: cellCount / (width * height), layerSpacing: 1};
+    const grid = raster.makeGPURasterMetadata({width, height, cellSize: 1});
+    const locations = [{column: 1, row: 1, layer: volume.depth - 1}];
+    const persistent = <Format extends 'float32' | 'float32x3' | 'uint32'>(
+      id: string,
+      format: Format,
+      length: number
+    ) =>
+      graph.createDataView(
+        graph.importBuffer({
+          id,
+          byteLength: length * (format === 'float32x3' ? 12 : 4),
+          usage: Buffer.STORAGE
+        }),
+        {format, length}
+      );
+    graph.add(
+      new raster.GPUAcousticWaveField({
+        grid,
+        volume,
+        timeStep: 0.25,
+        minimumSoundSpeed: 1,
+        maximumSoundSpeed: 1,
+        maximumFrequency: 1 / 32,
+        stepCount: 1,
+        soundSpeed: {
+          id: 'speed',
+          format: 'float32',
+          storage: {kind: 'buffer', values: view('float32', cellCount)},
+          validity: view('uint32', cellCount)
+        },
+        rigidWall: view('uint32', cellCount),
+        parameters: view('float32', raster.GPU_ACOUSTIC_WAVE_VOLUME_PARAMETER_LENGTH),
+        state: {
+          particleVelocity: persistent('volume-velocity', 'float32x3', cellCount),
+          elapsedStepCount: persistent('volume-elapsed', 'uint32', 1)
+        },
+        sources: {locations, sampleCount: 1, samples: view('float32', 1)},
+        output: {
+          pressure: persistent('volume-pressure', 'float32', cellCount),
+          peakPressure: view('float32', cellCount),
+          validity: view('uint32', cellCount),
+          receivers: {locations, samples: view('float32', 1)},
+          status: {
+            stepCount: view('uint32', 1),
+            invalidCount: view('uint32', 1),
+            complete: view('uint32', 1),
+            approximation: view('uint32', 1),
+            propagationLimitReached: view('uint32', 1),
+            cursorLimitReached: view('uint32', 1),
+            numericalFailure: view('uint32', 1)
+          }
         }
-      }
-    })
-  );
-});
+      })
+    );
+  }
+);
 
 add('GPURasterCellularAutomaton', 'maximum states, neighbor-sum rule and gated steps', context => {
   const stateCount = raster.MAXIMUM_CELLULAR_AUTOMATON_STATES;
@@ -5277,6 +6079,99 @@ add('GPUStreetParcelExtraction', 'noded streets with all optional source diagnos
   );
   context.graph.add(new network.GPUStreetParcelExtraction({network: networkViews, output}));
 });
+
+add('GPUSyntheticRoadScene', '256 × 256 lattice with 128 traversals per track', context => {
+  const props = getRoadSceneFixture(
+    (name, format, length) => context.view(format, length, name),
+    256,
+    256,
+    128
+  );
+  const trackCount = props.trackIds.length;
+  context.graph.add(
+    new network.GPUSyntheticRoadScene({
+      ...props,
+      output: {
+        ...props.output,
+        demand: {
+          originNodes: context.view('uint32', 256 * 256, 'assignment-origin-nodes'),
+          origins: context.view('uint32', trackCount, 'assignment-origins'),
+          destinations: context.view('uint32', trackCount, 'assignment-destinations'),
+          flows: context.view('float32', trackCount, 'assignment-flows')
+        }
+      }
+    })
+  );
+});
+
+for (const closedLines of [false, true]) {
+  add(
+    'GPUTerrainEdgeCosts',
+    closedLines ? 'closed rings with all ports' : 'open edges with all ports',
+    context => {
+      const partCount = 2;
+      const cellCount = TERRAIN_EDGE_COST_GRID.width * TERRAIN_EDGE_COST_GRID.height;
+      const output = declareTerrainEdgeCostsOutputs(
+        (name, format, length) => context.view(format, length, `profile-${name}`),
+        partCount,
+        32
+      );
+      context.graph.add(
+        new network.GPUTerrainEdgeCosts({
+          positions: context.view('float32x2', 8, 'source-positions'),
+          lineOffsets: context.view('uint32', partCount + 1, 'source-offsets'),
+          sourceFeatureRows: context.view('uint32', partCount, 'source-feature-rows'),
+          edgeParts: context.view('uint32x2', 4, 'csr-part-direction'),
+          grid: TERRAIN_EDGE_COST_GRID,
+          elevation: {
+            id: 'height',
+            format: 'float32',
+            storage: {kind: 'buffer', values: context.view('float32', cellCount, 'height')},
+            validity: context.view('uint32', cellCount, 'height-validity'),
+            scale: 0.125,
+            offset: -0.25
+          },
+          closedLines,
+          segmentizeParameters: context.view(
+            'float32',
+            spatial.GPU_LINE_SEGMENTIZE_PARAMETER_LENGTH,
+            'profile-segmentize'
+          ),
+          samplingParameters: context.view(
+            'float32',
+            raster.GPU_RASTER_SAMPLING_PARAMETER_LENGTH,
+            'profile-sampling'
+          ),
+          output: {...output, weights: context.view('float32', 4, 'csr-weights')}
+        })
+      );
+    }
+  );
+}
+
+for (const [name, parents, rings, vertices, children, childVertices] of [
+  ['fixed parcel fixture with all outputs', 6, 10, 40, 6, 32],
+  ['maximum stored parents, rings and positions', 8192, 8192, 8192, 16384, 40960]
+] as const) {
+  add('GPUStreetParcelSubdivision', name, context => {
+    const blocks = getParcelOutputs(
+      (name, format, length) => context.view(format, length, `block-${name}`),
+      {parcels: parents, rings, vertices}
+    );
+    const output = getSubdivisionOutputs(
+      (name, format, length) => context.view(format, length, name),
+      {parents, children, vertices: childVertices}
+    );
+    context.graph.add(
+      new network.GPUStreetParcelSubdivision({
+        blocks,
+        parameters: context.view('float32x4', 1, 'cut-line'),
+        output
+      })
+    );
+  });
+}
+
 add('GPUCapacityConstrainedAllocation', 'maximum demand, facilities and update budget', context => {
   const pointCount = spatial.GPU_CAPACITY_ALLOCATION_MAXIMUM_POINT_COUNT;
   const facilityCount = spatial.GPU_CAPACITY_ALLOCATION_MAXIMUM_FACILITY_COUNT;
@@ -5547,7 +6442,12 @@ function auditTinyCLIPEncoder(
   kind: 'text' | 'image',
   extraPositions = 0
 ) {
-  const {view, graph} = context;
+  const {device, view, graph} = context;
+  Object.assign(device.limits, {
+    maxBindGroups: 4,
+    maxBindingsPerBindGroup: 1000,
+    minStorageBufferOffsetAlignment: 256
+  });
   const width = 256;
   const hiddenWidth = 1024;
   const embeddingWidth = 512;
@@ -5593,23 +6493,25 @@ function auditTinyCLIPEncoder(
     feedForwardExpansion: linear(width, hiddenWidth),
     feedForwardOutput: linear(hiddenWidth, width)
   }));
-  graph.add(context.construct(raster.GPUTinyCLIPEncoder, {
-    tower,
-    modelWidth: width,
-    headCount: 4,
-    hiddenWidth,
-    embeddingWidth,
-    blocks,
-    parameters: float(1),
-    positionEmbedding: float(rowCount * width),
-    outputNorm: norm(),
-    projection: float(width * embeddingWidth),
-    output: {
-      pooledEmbedding: float(embeddingWidth),
-      embedding: float(embeddingWidth),
-      status: {complete: view('uint32', 1)}
-    }
-  }));
+  graph.add(
+    context.construct(raster.GPUTinyCLIPEncoder, {
+      tower,
+      modelWidth: width,
+      headCount: 4,
+      hiddenWidth,
+      embeddingWidth,
+      blocks,
+      parameters: float(1),
+      positionEmbedding: float(rowCount * width),
+      outputNorm: norm(),
+      projection: float(width * embeddingWidth),
+      output: {
+        pooledEmbedding: float(embeddingWidth),
+        embedding: float(embeddingWidth),
+        status: {complete: view('uint32', 1)}
+      }
+    })
+  );
 }
 
 add('GPUTinyCLIPEncoder', 'ViT-8M/16 Text-3M text tower with 77 positions', context =>
@@ -5622,43 +6524,51 @@ add('GPUTinyCLIPEncoder', 'text context above the maximum', context =>
   auditTinyCLIPEncoder(context, 'text', 1)
 );
 
-function auditTinyCLIPSelection(context: KernelAuditContext, capacity: number, pixelBoxCount: number) {
+function auditTinyCLIPSelection(
+  context: KernelAuditContext,
+  capacity: number,
+  pixelBoxCount: number
+) {
   const {view, graph} = context;
   const embeddingWidth = raster.TINYCLIP_LIMITS.maximumEmbeddingWidth;
   const scalar = () => view('uint32', 1);
-  graph.add(context.construct(raster.GPUTinyCLIPDetectionSelection, {
-    embeddingWidth,
-    text: {embedding: view('float32', embeddingWidth), status: {complete: scalar()}},
-    imageEmbeddings: view('float32', embeddingWidth * capacity),
-    imageComplete: view('uint32', capacity),
-    detections: {
-      boxes: view('float32x4', capacity),
-      pixelBoxes: view('float32x4', pixelBoxCount),
-      queryIds: view('uint32', capacity),
-      status: {
-        count: scalar(),
-        requiredCount: scalar(),
-        overflow: scalar(),
-        candidateOverflow: scalar(),
-        complete: scalar(),
-        invalidCount: scalar()
-      }
-    },
-    objectIds: view('uint32', capacity),
-    parameters: view('float32', 1),
-    output: {
-      scores: view('float32', capacity),
-      boxes: view('float32x4', capacity),
-      objectRows: view('uint32', capacity),
+  graph.add(
+    context.construct(raster.GPUTinyCLIPDetectionSelection, {
+      embeddingWidth,
+      text: {embedding: view('float32', embeddingWidth), status: {complete: scalar()}},
+      imageEmbeddings: view('float32', embeddingWidth * capacity),
+      imageComplete: view('uint32', capacity),
+      detections: {
+        boxes: view('float32x4', capacity),
+        pixelBoxes: view('float32x4', pixelBoxCount),
+        queryIds: view('uint32', capacity),
+        status: {
+          count: scalar(),
+          requiredCount: scalar(),
+          overflow: scalar(),
+          candidateOverflow: scalar(),
+          complete: scalar(),
+          invalidCount: scalar()
+        }
+      },
       objectIds: view('uint32', capacity),
-      status: {count: scalar(), requiredCount: scalar(), overflow: scalar(), complete: scalar()}
-    }
-  }));
+      parameters: view('float32', 1),
+      output: {
+        scores: view('float32', capacity),
+        boxes: view('float32x4', capacity),
+        objectRows: view('uint32', capacity),
+        objectIds: view('uint32', capacity),
+        status: {count: scalar(), requiredCount: scalar(), overflow: scalar(), complete: scalar()}
+      }
+    })
+  );
 }
 
 const tinyclipSelectionCapacity = raster.MAXIMUM_INSTANCE_SEGMENTATION_PROMPT_COUNT;
-add('GPUTinyCLIPDetectionSelection', 'eight boxes with pixel boxes and all detector status views', context =>
-  auditTinyCLIPSelection(context, tinyclipSelectionCapacity, tinyclipSelectionCapacity)
+add(
+  'GPUTinyCLIPDetectionSelection',
+  'eight boxes with pixel boxes and all detector status views',
+  context => auditTinyCLIPSelection(context, tinyclipSelectionCapacity, tinyclipSelectionCapacity)
 );
 add('GPUTinyCLIPDetectionSelection', 'detector capacity above the maximum', context =>
   auditTinyCLIPSelection(context, tinyclipSelectionCapacity + 1, tinyclipSelectionCapacity + 1)

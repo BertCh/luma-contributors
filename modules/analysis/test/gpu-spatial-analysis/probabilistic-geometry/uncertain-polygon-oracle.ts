@@ -14,15 +14,32 @@ export type VertexErrors =
 export const RECTANGLE = rectangle(-16, -4, 0, 4);
 export const INDEPENDENT_ERRORS = {
   kind: 'independent',
-  standardDeviation: [[0, 0], [1, 0], [1, 0], [0, 0]]
+  standardDeviation: [
+    [0, 0],
+    [1, 0],
+    [1, 0],
+    [0, 0]
+  ]
 } satisfies VertexErrors;
 export const COVARIANCE_ERRORS = {
   kind: 'covariance-factor',
   covarianceFactor: [
-    [[0, 0], [0, 0]],
-    [[1, 0], [0.25, 0]],
-    [[-1, 0], [0.25, 0]],
-    [[0, 0], [0, 0]]
+    [
+      [0, 0],
+      [0, 0]
+    ],
+    [
+      [1, 0],
+      [0.25, 0]
+    ],
+    [
+      [-1, 0],
+      [0.25, 0]
+    ],
+    [
+      [0, 0],
+      [0, 0]
+    ]
   ]
 } satisfies VertexErrors;
 
@@ -53,9 +70,8 @@ export function sampleUncertainPolygon(options: {
           ];
     const factors =
       uncertainty.kind === 'covariance-factor'
-        ? Array.from(
-            {length: uncertainty.covarianceFactor[0]?.length ?? 0},
-            (_, factor) => normal(0, factor + 4)
+        ? Array.from({length: uncertainty.covarianceFactor[0]?.length ?? 0}, (_, factor) =>
+            normal(0, factor + 4)
           )
         : [];
     let localVertex = 0;

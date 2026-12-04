@@ -24,6 +24,7 @@ import {
   validateCommandNodeBudget,
   validateFiniteNumber,
   validateGPUStorageBindingByteLength,
+  validateGraphViewsBelongToGraph,
   validateMaximumCount,
   validateRequirement,
   validateViewLength,
@@ -56,6 +57,8 @@ export const GPU_GLOBAL_KRIGING_MAXIMUM_ITERATIONS = 128;
 
 // Allow for two neighbor searches (grid, count/scan/emit, and weights), PCG setup, and publication.
 const FIXED_NODE_ALLOWANCE = 512;
+// Bounds the second PCG setup, signed-sum check, centering, constrained audit and writes.
+const ORDINARY_FIXED_NODE_ALLOWANCE = 192;
 // Single packed CSR, one packed vector of at most 2048 rows, and the published SpMV strategies.
 const NODES_PER_ITERATION = 64;
 const STATUS_FIELDS = [
@@ -75,8 +78,13 @@ export type GPUGlobalKrigingOutput = {
   values: GraphDataView<'float32'>;
   /** One for a finite, usable prediction, including the last iterate on a residual-budget exit. */
   validity: GraphDataView<'uint32'>;
-  /** One float32 row containing the independently recomputed squared residual, or NaN on failure. */
+  /**
+   * One float32 row with the independently recomputed squared residual, or NaN on failure.
+   * Ordinary mode reports the maximum across both solve audits and the constrained fit audit.
+   */
   residualSquared: GraphDataView<'float32'>;
+  /** Optional one-row float32 estimate in ordinary mode, including usable last iterates. NaN on failure. */
+  mean?: GraphDataView<'float32'>;
   /** One uint32 row per status field. */
   status: Required<
     Pick<
@@ -92,6 +100,8 @@ type GlobalKrigingCovarianceSource =
 
 export type GPUGlobalKrigingProps = GlobalKrigingCovarianceSource & {
   id?: string;
+  /** Default 'known'. 'ordinary' estimates a constant mean and requires that mean be omitted. */
+  meanMode?: 'known' | 'ordinary';
   /** Native planar coordinates with the Euclidean metric. */
   spatialContext?: GPUSpatialContext;
   positions: GraphDataView<'float32x2'>;
@@ -107,7 +117,7 @@ export type GPUGlobalKrigingProps = GlobalKrigingCovarianceSource & {
   /** PCG round budget in [1, 128]. Default 64. */
   maximumIterations?: number;
   /**
-   * Absolute squared residual budget in observation units squared. Default 1e-12.
+   * Absolute squared residual budget, applied separately to each right-hand side. Default 1e-12.
    * Float32 budgets in [2^63, 1e21) would produce an out-of-range WGSL integer literal
    * with the installed PCG encoder and are rejected at construction.
    */
@@ -116,29 +126,43 @@ export type GPUGlobalKrigingProps = GlobalKrigingCovarianceSource & {
 };
 
 /**
- * Known-mean univariate kriging with one joint training solve and indexed point predictions.
+ * Univariate global kriging with one training system and indexed point predictions.
  * Both relations are exact radius searches with a conservative float32 margin. The spherical
  * covariance is zero at and beyond its unpadded range, so omitted pairs contribute exactly zero
  * in the model. The nugget is process covariance at coincident sites; independent observation
  * error enters only the training diagonal. Masked or missing samples have independent identity
  * equations with zero right-hand sides. Finite included sample coordinates must lie in
  * [-2^60, 2^60] per axis. Duplicate sites can require observation error for positive definiteness.
- * A fit fails if centering absorbs a nonzero observation or the detected rounding error exceeds
- * 2^-20 times its magnitude (code 6), or if a positive observation-error variance makes no
- * change to its float32 training diagonal (code 7).
+ * Known-mean centering fails if it absorbs a nonzero observation or the detected rounding error
+ * exceeds 2^-20 times its magnitude (code 6). Either mode fails if a positive observation-error
+ * variance makes no change to its float32 training diagonal (code 7).
  *
- * Compile-time: port shapes/presence, spatialContext, both capacities, maximumIterations and
+ * Compile-time: meanMode, port shapes/presence, spatialContext, both capacities, maximumIterations and
  * toleranceSquared (a host scalar in published GPUJacobiPCG). The convenience covariance and
  * mean initialize a graph-owned parameter view. Per-frame: all input view contents, including
- * covariance and mean when a caller-supplied parameters view is used.
+ * covariance and (in known mode) mean when a caller-supplied parameters view is used.
  *
- * complete and converged certify that both the recursive PCG residual and the independently
+ * In known mode, complete and converged certify that both the recursive PCG residual and the independently
  * recomputed float32 system residual satisfy the budget. iterationLimitReached reports exhaustion
  * without recursive convergence. Both an iteration-limited solve (code 0) and a recursive pass
  * that fails residual verification (code 5) publish the last iterate. Codes 1–4, 6 and 7 suppress output.
  * candidateOverflow reports loss in either relation, including candidates in the rounding margin.
  * A finite query outside all support returns the known mean. Per-query validity is separate from
  * convergence. This contributor predicts the latent mean only.
+ *
+ * Ordinary mode solves against observations centered on the smallest-magnitude admitted value and
+ * a unit indicator of the same samples. It ignores the mean word of a packed parameters view.
+ * It restores the reference in the fitted mean and adds the query covariance product of the
+ * adjusted coefficients. A finite query outside all support returns the fitted mean. Both solves
+ * and the assembled training equation must meet the residual budget for complete and converged.
+ * A usable last iterate is published with incompleteOrdinarySolve (code 9), and
+ * iterationLimitReached reports either recursive budget exit. A nonpositive or nonfinite
+ * mean denominator (code 8) suppresses predictions and the mean, including when the constant
+ * solve stops at its zero initial vector.
+ * Code 10 suppresses results on detected centering loss, cancellation that may make the float32
+ * mean numerator unreliable at the requested tolerance, or failure of the assembled residual
+ * budget when both solve audits had zero residual and both solves reported convergence. A
+ * GPU-gated signed reduction can certify a zero numerator when the float32 sum is suspect.
  */
 export class GPUGlobalKriging implements GPUCommandNodeProducer {
   readonly id: string;
@@ -156,6 +180,7 @@ export class GPUGlobalKriging implements GPUCommandNodeProducer {
       input,
       [
         'id',
+        'meanMode',
         'spatialContext',
         'positions',
         'observations',
@@ -170,10 +195,23 @@ export class GPUGlobalKriging implements GPUCommandNodeProducer {
         'toleranceSquared',
         'output'
       ],
-      ['values', 'validity', 'residualSquared', 'status']
+      ['values', 'validity', 'residualSquared', 'mean', 'status']
     );
     const id = captured.id ?? 'global-kriging';
     this.id = id;
+    validateRequirement(
+      id,
+      captured.meanMode === undefined ||
+        captured.meanMode === 'known' ||
+        captured.meanMode === 'ordinary',
+      "meanMode must be 'known' or 'ordinary'"
+    );
+    const ordinary = captured.meanMode === 'ordinary';
+    validateRequirement(
+      id,
+      !ordinary || captured.mean === undefined,
+      "mean must be omitted when meanMode is 'ordinary'"
+    );
     validateRequirement(
       id,
       Boolean(captured.output?.status) && typeof captured.output.status === 'object',
@@ -182,6 +220,11 @@ export class GPUGlobalKriging implements GPUCommandNodeProducer {
     const status = captureWritableStatusFields(id, captured.output.status, STATUS_FIELDS);
     const props = Object.freeze({...captured, output: Object.freeze({...captured.output, status})});
     this.props = props;
+    validateRequirement(
+      id,
+      ordinary || props.output.mean === undefined,
+      "output.mean requires meanMode 'ordinary'"
+    );
     const scalarStatusPort = {required: true, viewType: 'data', formats: ['uint32']} as const;
     const statusPorts = Object.fromEntries(
       STATUS_FIELDS.map(name => [`output.status.${name}`, scalarStatusPort])
@@ -195,6 +238,7 @@ export class GPUGlobalKriging implements GPUCommandNodeProducer {
       'output.values': {required: true, viewType: 'data', formats: ['float32']},
       'output.validity': scalarStatusPort,
       'output.residualSquared': {required: true, viewType: 'data', formats: ['float32']},
+      'output.mean': {required: false, viewType: 'data', formats: ['float32']},
       ...statusPorts
     };
     validateInterpolationPorts({id, contributor: 'GPUGlobalKriging'}, props, descriptors);
@@ -205,7 +249,11 @@ export class GPUGlobalKriging implements GPUCommandNodeProducer {
     const parameterRequirement =
       'parameters must be supplied alone, or supply a spherical covariance and optional mean';
     if (props.parameters) {
-      validateRequirement(id, props.covariance === undefined && props.mean === undefined, parameterRequirement);
+      validateRequirement(
+        id,
+        props.covariance === undefined && props.mean === undefined,
+        parameterRequirement
+      );
       validateViewLength(id, 'parameters', props.parameters, GPU_GLOBAL_KRIGING_PARAMETER_LENGTH);
       this.parameterSource = props.parameters;
     } else {
@@ -217,18 +265,33 @@ export class GPUGlobalKriging implements GPUCommandNodeProducer {
     }
     const {positions, observations, mask, queries, output} = props;
     validateCapacity(
-      id, 'positions.length', positions.length, 1, GPU_GLOBAL_KRIGING_MAXIMUM_SAMPLE_COUNT
+      id,
+      'positions.length',
+      positions.length,
+      1,
+      GPU_GLOBAL_KRIGING_MAXIMUM_SAMPLE_COUNT
     );
     validateMaximumCount(
-      id, 'queries.length', queries.length, GPU_GLOBAL_KRIGING_MAXIMUM_QUERY_COUNT
+      id,
+      'queries.length',
+      queries.length,
+      GPU_GLOBAL_KRIGING_MAXIMUM_QUERY_COUNT
     );
     validateViewLength(id, 'observations', observations, positions.length);
     if (mask) validateViewLength(id, 'mask', mask, positions.length);
     validateCapacity(
-      id, 'samplePairCapacity', props.samplePairCapacity, 1, GPU_GLOBAL_KRIGING_MAXIMUM_PAIR_CAPACITY
+      id,
+      'samplePairCapacity',
+      props.samplePairCapacity,
+      1,
+      GPU_GLOBAL_KRIGING_MAXIMUM_PAIR_CAPACITY
     );
     validateCapacity(
-      id, 'queryPairCapacity', props.queryPairCapacity, 1, GPU_GLOBAL_KRIGING_MAXIMUM_PAIR_CAPACITY
+      id,
+      'queryPairCapacity',
+      props.queryPairCapacity,
+      1,
+      GPU_GLOBAL_KRIGING_MAXIMUM_PAIR_CAPACITY
     );
     this.sampleCapacity = Math.min(
       props.samplePairCapacity,
@@ -240,7 +303,11 @@ export class GPUGlobalKriging implements GPUCommandNodeProducer {
     );
     this.maximumIterations = props.maximumIterations ?? 64;
     validateCapacity(
-      id, 'maximumIterations', this.maximumIterations, 1, GPU_GLOBAL_KRIGING_MAXIMUM_ITERATIONS
+      id,
+      'maximumIterations',
+      this.maximumIterations,
+      1,
+      GPU_GLOBAL_KRIGING_MAXIMUM_ITERATIONS
     );
     const toleranceSquared = props.toleranceSquared ?? 1e-12;
     validateFiniteNumber(id, 'toleranceSquared', toleranceSquared, 0);
@@ -252,15 +319,19 @@ export class GPUGlobalKriging implements GPUCommandNodeProducer {
       'toleranceSquared must encode outside [2^63, 1e21) in float32 for the installed PCG shader literal encoder'
     );
     validateRequirement(
-      id, output.values.length >= queries.length,
+      id,
+      output.values.length >= queries.length,
       `output.values must cover queries.length (${queries.length})`
     );
     validateRequirement(
-      id, output.validity.length >= queries.length,
+      id,
+      output.validity.length >= queries.length,
       `output.validity must cover queries.length (${queries.length})`
     );
     validateViewLength(id, 'output.residualSquared', output.residualSquared, 1);
-    for (const name of STATUS_FIELDS) validateViewLength(id, `output.status.${name}`, status[name], 1);
+    if (output.mean) validateViewLength(id, 'output.mean', output.mean, 1);
+    for (const name of STATUS_FIELDS)
+      validateViewLength(id, `output.status.${name}`, status[name], 1);
     const predictionWrites = {
       'output.values': output.values,
       'output.validity': output.validity
@@ -269,16 +340,24 @@ export class GPUGlobalKriging implements GPUCommandNodeProducer {
       'output.residualSquared': output.residualSquared,
       ...Object.fromEntries(STATUS_FIELDS.map(name => [`output.status.${name}`, status[name]]))
     };
-    const writes = {...predictionWrites, ...statusWrites};
+    const meanWrites = output.mean ? {'output.mean': output.mean} : {};
+    const writes = {...predictionWrites, ...statusWrites, ...meanWrites};
     validateInterpolationOutputPasses(id, writes, [
       {write: statusWrites},
+      ...(output.mean ? [{write: meanWrites}] : []),
       ...(queries.length > 0 ? [{write: predictionWrites}] : [])
     ]);
     validateInterpolationOutputsDisjointFromInputs(id, Object.values(writes), [
-      positions, observations, mask, queries, props.parameters
+      positions,
+      observations,
+      mask,
+      queries,
+      props.parameters
     ]);
     this.estimatedCommandNodeCount =
-      FIXED_NODE_ALLOWANCE + NODES_PER_ITERATION * this.maximumIterations;
+      FIXED_NODE_ALLOWANCE +
+      (ordinary ? ORDINARY_FIXED_NODE_ALLOWANCE : 0) +
+      NODES_PER_ITERATION * this.maximumIterations * (ordinary ? 2 : 1);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 
@@ -287,19 +366,29 @@ export class GPUGlobalKriging implements GPUCommandNodeProducer {
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, props} = this;
     const {positions, observations, mask, queries, output} = props;
-    validateGraphChunkBindingRanges(graph, id, {
+    const trainingAndStatusViews = {
       positions,
       observations,
       mask,
-      queries,
       parameters: props.parameters,
-      'output.values': output.values,
-      'output.validity': output.validity,
       'output.residualSquared': output.residualSquared,
+      'output.mean': output.mean,
       ...output.status
-    });
+    };
+    const queryViews = {
+      queries,
+      'output.values': output.values,
+      'output.validity': output.validity
+    };
+    const views = {...trainingAndStatusViews, ...queryViews};
+    validateGraphViewsBelongToGraph(id, graph, Object.values(views));
+    // A zero-query submission never binds these views, which may end at the buffer boundary.
+    validateGraphChunkBindingRanges(graph, id, queries.length > 0 ? views : trainingAndStatusViews);
     validateMaximumCount(
-      id, 'storage bindings', 8, graph.device.limits.maxStorageBuffersPerShaderStage
+      id,
+      'storage bindings',
+      8,
+      graph.device.limits.maxStorageBuffersPerShaderStage
     );
     validateGPUStorageBindingByteLength(
       graph.device,

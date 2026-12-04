@@ -22,7 +22,10 @@ export function referenceBlockedMarginals(
   let destinationStart = 0;
   return blocks.map(({sourceCount, destinationCount}) => {
     const sourceRows = source.slice(sourceStart, sourceStart + sourceCount);
-    const destinationRows = destination.slice(destinationStart, destinationStart + destinationCount);
+    const destinationRows = destination.slice(
+      destinationStart,
+      destinationStart + destinationCount
+    );
     sourceStart += sourceCount;
     destinationStart += destinationCount;
     const eligibleSource = sourceRows.filter(isEligibleSplat).length;
@@ -38,8 +41,12 @@ export function referenceBlockedMarginals(
       matchedMass,
       sourceUnmatchedMass: sourceMass - matchedMass,
       destinationUnmatchedMass: destinationMass - matchedMass,
-      sourceMarginal: sourceRows.map(row => isEligibleSplat(row) ? matchedMass / eligibleSource : 0),
-      destinationMarginal: destinationRows.map(row => isEligibleSplat(row) ? matchedMass / eligibleDestination : 0)
+      sourceMarginal: sourceRows.map(row =>
+        isEligibleSplat(row) ? matchedMass / eligibleSource : 0
+      ),
+      destinationMarginal: destinationRows.map(row =>
+        isEligibleSplat(row) ? matchedMass / eligibleDestination : 0
+      )
     };
   });
 }

@@ -55,7 +55,7 @@ function createComparison(
   const {maximumIterations = FULL_ROUNDS, previousOverride, priorState, latitude} = options;
   const {width, height, source, cellSize = [3, 4]} = fixture.after;
   const cellCount = width * height;
-  const origin = latitude === undefined ? undefined : [0, latitude] as const;
+  const origin = latitude === undefined ? undefined : ([0, latitude] as const);
   const cellSizeMode = latitude === undefined ? 'uniform' : 'geographic';
   const grid = makeGPURasterMetadata({width, height, cellSize, origin});
   const graph = new GPUCommandGraph(device);
@@ -83,9 +83,10 @@ function createComparison(
     format: Format,
     length: number,
     buffer?: Buffer
-  ) => buffer
-    ? {buffer, view: importGraphBuffer(graph, id, buffer, format, length)}
-    : createOutput(id, format, length);
+  ) =>
+    buffer
+      ? {buffer, view: importGraphBuffer(graph, id, buffer, format, length)}
+      : createOutput(id, format, length);
   // A word before and after the rectangle makes a lost shader binding offset observable.
   const bounds = createInput(
     'edit-bounds',
@@ -98,8 +99,16 @@ function createComparison(
     byteOffset: Uint32Array.BYTES_PER_ELEMENT
   });
   const seedRows = fixture.after.sources ?? [{cell: source, cost: 0}];
-  const sources = createInput('sources', Uint32Array.from(seedRows, seed => seed.cell), 'uint32').view;
-  const sourceCosts = createInput('source-costs', Float32Array.from(seedRows, seed => seed.cost), 'float32').view;
+  const sources = createInput(
+    'sources',
+    Uint32Array.from(seedRows, seed => seed.cell),
+    'uint32'
+  ).view;
+  const sourceCosts = createInput(
+    'source-costs',
+    Float32Array.from(seedRows, seed => seed.cost),
+    'float32'
+  ).view;
   const parameters = createInput(
     'settings',
     getGPUCostDistanceParameterValues({}, grid),
@@ -141,11 +150,19 @@ function createComparison(
     converged.buffer.write(Uint32Array.of(0xdeadbeef));
     backLinks.buffer.write(new Uint32Array(cellCount).fill(0xdeadbeef));
     const status: GPUCostDistanceStatus = Object.assign(
-      Object.create({get converged() { return converged.view; }}),
+      Object.create({
+        get converged() {
+          return converged.view;
+        }
+      }),
       {iterationCount: iterationCount.view, iterationLimitReached: iterationLimitReached.view}
     );
     const output: GPUCostDistanceOutput = Object.assign(
-      Object.create({get backLinks() { return backLinks.view; }}),
+      Object.create({
+        get backLinks() {
+          return backLinks.view;
+        }
+      }),
       {costs: costs.view, settledAt: settledAt.view, status}
     );
     graph.add(
@@ -160,7 +177,11 @@ function createComparison(
         maximumIterations: useRepair ? maximumIterations : FULL_ROUNDS,
         maximumTieIterations: FULL_ROUNDS,
         repair: useRepair
-          ? {previousCosts: previousCosts.view, previousConverged: previousConverged.view, editBounds}
+          ? {
+              previousCosts: previousCosts.view,
+              previousConverged: previousConverged.view,
+              editBounds
+            }
           : undefined,
         output
       })
@@ -343,7 +364,10 @@ it('invalidates across positive edges whose float32 sums stay at 4.5', async () 
   try {
     run.submit();
     // The first mixed edge adds 1.5. Every subsequent edge adds 3*2^-25, less than half an ulp at 4.5.
-    expect(await run.readPrevious()).toEqual({costs: [0, 3, 4.5, 4.5, 4.5, 4.5, 4.5], converged: 1});
+    expect(await run.readPrevious()).toEqual({
+      costs: [0, 3, 4.5, 4.5, 4.5, 4.5, 4.5],
+      converged: 1
+    });
     await expectFullParity(run, {
       costs: [0, 3, 4.5, 4.5, 4.5, Infinity, Infinity],
       backLinks: [0, 16, 16, 16, 16, GPU_COST_DISTANCE_NONE, GPU_COST_DISTANCE_NONE]
@@ -366,9 +390,15 @@ it('uses a full solve inside the geographic cosine uncertainty margin', async ()
     validity: Uint32Array.of(1, 1, 1)
   };
   const fixture = {
-    name: 'a geographic no-op', before: surface, after: surface, bounds: Uint32Array.of(0, 0, 0, 0)
+    name: 'a geographic no-op',
+    before: surface,
+    after: surface,
+    bounds: Uint32Array.of(0, 0, 0, 0)
   };
-  for (const [latitude, reuses] of [[89.94, true], [89.998, false]] as const) {
+  for (const [latitude, reuses] of [
+    [89.94, true],
+    [89.998, false]
+  ] as const) {
     const run = createComparison(device, fixture, {latitude});
     try {
       run.submit();
@@ -376,7 +406,10 @@ it('uses a full solve inside the geographic cosine uncertainty margin', async ()
       expect(prior.converged).toBe(1);
       expect(prior.costs[1]).toBeGreaterThan(0);
       expect(Number.isFinite(prior.costs[2])).toBe(true);
-      const {repair, full} = await expectFullParity(run, {costs: prior.costs, backLinks: [0, 64, 64]});
+      const {repair, full} = await expectFullParity(run, {
+        costs: prior.costs,
+        backLinks: [0, 64, 64]
+      });
       expect(full.stamps[1]).toBeGreaterThan(0);
       if (reuses) expect(repair.stamps[1]).toBe(0);
       else expect(repair.stamps[1]).toBeGreaterThan(0);

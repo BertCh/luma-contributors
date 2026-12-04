@@ -31,13 +31,19 @@ import {
   getReferenceGridIndex
 } from './pointcloud-grid-endpoint-reference';
 
-it.each(ENDPOINT_GRID_CASES)('derives inclusive neighbors and ICP matches at $name', ({endpoint}) => {
+it.each(ENDPOINT_GRID_CASES)('derives inclusive neighbors and ICP matches at $name', ({
+  endpoint
+}) => {
   const missing = 0xffffffff;
   const missingDistance = 0x7f7fffff;
   expect(getExhaustiveEndpointNeighborhoods(getEndpointPositions(endpoint))).toEqual({
     indices: [3, 1, 0, 3, ...Array(10).fill(missing)],
     squaredDistanceWords: [
-      0, 0x3f800000, 0x3f800000, 0x3f800000, ...Array(10).fill(missingDistance)
+      0,
+      0x3f800000,
+      0x3f800000,
+      0x3f800000,
+      ...Array(10).fill(missingDistance)
     ],
     counts: [3, 2, 0, 0, 0, 0, 0],
     status: [2, 0, 0, 1, 1, 1, 1]
@@ -93,7 +99,9 @@ it('pins the last cell and exact correspondence at the three-cell overflow midpo
 it('pins the ICP cutoff target in cell four and an inlier at distance one', () => {
   const {source, target, grid} = ICP_CANCELLATION_CASE;
   const roundedDisplacement = Math.fround(source[0] - grid.origin[0]);
-  expect(Math.floor(Math.fround(roundedDisplacement + ENDPOINT_RADIUS) / grid.cellSize) + 1).toBe(1);
+  expect(Math.floor(Math.fround(roundedDisplacement + ENDPOINT_RADIUS) / grid.cellSize) + 1).toBe(
+    1
+  );
   const cutoffPosition = Math.fround(source[0] + ENDPOINT_RADIUS);
   expect((cutoffPosition - grid.origin[0]) / grid.cellSize).toBe(4);
   expect(getReferenceGridIndex(target, grid, '3d').offsets).toEqual([0, 0, 0, 0, 0, 1, 1, 1, 1]);
@@ -113,14 +121,15 @@ it('rejects a point whose lower-face displacement rounds to negative zero only a
   });
 });
 
-it.each(['3d', 'north', 'south'] as const)(
-  'distinguishes ordinary float32 rounding from exact membership in %s mode',
-  mode => {
-    const positions = Float32Array.of(1, 0, 0);
-    expect(getReferenceGridIndex(positions, ORDINARY_ROUNDING_GRID, mode).offsets).toEqual([0, 1]);
-    expect(Math.fround(positions[0] - ORDINARY_ROUNDING_GRID.origin[0])).toBe(1);
-  }
-);
+it.each([
+  '3d',
+  'north',
+  'south'
+] as const)('distinguishes ordinary float32 rounding from exact membership in %s mode', mode => {
+  const positions = Float32Array.of(1, 0, 0);
+  expect(getReferenceGridIndex(positions, ORDINARY_ROUNDING_GRID, mode).offsets).toEqual([0, 1]);
+  expect(Math.fround(positions[0] - ORDINARY_ROUNDING_GRID.origin[0])).toBe(1);
+});
 
 it('accepts both finite endpoint origins and names each search-grid refusal', () => {
   const grid = {origin: [0, 0, 0], cellSize: 1, dimensions: [3, 3, 3]} as const;
@@ -176,7 +185,9 @@ it('uses the same guarded coordinate in ICP keys and both sides of every match w
     });
     const kernels = getGPUCommandNodeKernelSources(contributor.getCommandNodes(graph));
     const key = kernels.find(kernel => kernel.id.endsWith('-target-index-keys'));
-    expect(key?.source).toMatch(/let coordinate=getPointCloudGridMemberCoordinate\(position,[^;]+\);/);
+    expect(key?.source).toMatch(
+      /let coordinate=getPointCloudGridMemberCoordinate\(position,[^;]+\);/
+    );
     expect(key?.source).toContain(
       'return getPointCloudGridWideCoordinate(positionWord, originWord, cellSizeWord);'
     );
@@ -201,39 +212,40 @@ it('uses the same guarded coordinate in ICP keys and both sides of every match w
   }
 });
 
-it.each(['serial', 'cooperative', 'cooperative-wide'] as const)(
-  'uses the same runtime coordinate for %s neighborhood keys, queries, and status',
-  strategy => {
-    const device = createNullWebGPUDevice();
-    try {
-      const graph = new GPUCommandGraph(device);
-      const contributor = new GPUPointCloudNeighborhoods({
-        positions: createTransientView(graph, 'positions', 'float32x3', 3),
-        radius: ENDPOINT_RADIUS,
-        capacity: ENDPOINT_NEIGHBOR_CAPACITY,
-        strategy,
-        grid: ENDPOINT_GRID_CASES[0].grid,
-        gridParameters: createTransientView(graph, 'grid-parameters', 'float32', 4),
-        output: {
-          indices: createTransientView(graph, 'indices', 'uint32', 6),
-          squaredDistances: createTransientView(graph, 'distances', 'float32', 6),
-          counts: createTransientView(graph, 'counts', 'uint32', 3),
-          status: createTransientView(graph, 'status', 'uint32', 3)
-        }
-      });
-      const kernels = getGPUCommandNodeKernelSources(contributor.getCommandNodes(graph));
-      const shaderIds = [`${contributor.id}-grid-keys`, contributor.id, `${contributor.id}-status`];
-      for (const id of shaderIds) {
-        const kernel = kernels.find(candidate => candidate.id === id);
-        expect(kernel?.source).toContain('fn getPointCloudGridAxisCoordinate(');
-        expect(kernel?.source).toContain('if (any(position < origin)) { return vec3f(-1.0); }');
-        expect(kernel?.source).toContain(
-          'getPointCloudGridMemberCoordinate(position,vec3f(readGridParameters(0u),readGridParameters(1u),readGridParameters(2u)),readGridParameters(3u))'
-        );
-        expect(kernel?.source).toContain('bitcast<vec3u>(position) & vec3u(0x7f800000u)');
+it.each([
+  'serial',
+  'cooperative',
+  'cooperative-wide'
+] as const)('uses the same runtime coordinate for %s neighborhood keys, queries, and status', strategy => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const contributor = new GPUPointCloudNeighborhoods({
+      positions: createTransientView(graph, 'positions', 'float32x3', 3),
+      radius: ENDPOINT_RADIUS,
+      capacity: ENDPOINT_NEIGHBOR_CAPACITY,
+      strategy,
+      grid: ENDPOINT_GRID_CASES[0].grid,
+      gridParameters: createTransientView(graph, 'grid-parameters', 'float32', 4),
+      output: {
+        indices: createTransientView(graph, 'indices', 'uint32', 6),
+        squaredDistances: createTransientView(graph, 'distances', 'float32', 6),
+        counts: createTransientView(graph, 'counts', 'uint32', 3),
+        status: createTransientView(graph, 'status', 'uint32', 3)
       }
-    } finally {
-      device.destroy();
+    });
+    const kernels = getGPUCommandNodeKernelSources(contributor.getCommandNodes(graph));
+    const shaderIds = [`${contributor.id}-grid-keys`, contributor.id, `${contributor.id}-status`];
+    for (const id of shaderIds) {
+      const kernel = kernels.find(candidate => candidate.id === id);
+      expect(kernel?.source).toContain('fn getPointCloudGridAxisCoordinate(');
+      expect(kernel?.source).toContain('if (any(position < origin)) { return vec3f(-1.0); }');
+      expect(kernel?.source).toContain(
+        'getPointCloudGridMemberCoordinate(position,vec3f(readGridParameters(0u),readGridParameters(1u),readGridParameters(2u)),readGridParameters(3u))'
+      );
+      expect(kernel?.source).toContain('bitcast<vec3u>(position) & vec3u(0x7f800000u)');
     }
+  } finally {
+    device.destroy();
   }
-);
+});

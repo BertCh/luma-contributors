@@ -67,6 +67,12 @@ export const OBJECT_DETECTION_STATUS_FIELDS = [
 export type GPUImageObjectDetectionOutput = {
   /** Compact, clipped [minimumX, minimumY, maximumX, maximumY] affine envelopes. */
   boxes: GraphDataView<'float32x4'>;
+  /**
+   * Optional packed [left, top, right, bottom] in original tile pixels. Matches boxes.length
+   * and row order, with live rows in [0, status.count). Coordinates use image edges in
+   * [0, tile size] for both area and point grids.
+   */
+  pixelBoxes?: GraphDataView<'float32x4'>;
   /** Sigmoid probabilities sorted descending. */
   scores: GraphDataView<'float32'>;
   /** Direct checkpoint logit column indices. */
@@ -75,7 +81,8 @@ export type GPUImageObjectDetectionOutput = {
   queryIds: GraphDataView<'uint32'>;
   /**
    * Only rows below count are live. requiredCount counts survivors of the model's top 300
-   * after clipping and thresholding. invalidCount counts unusable final query rows.
+   * after clipping and thresholding. invalidCount counts unusable final query rows, including
+   * intersecting boxes with nonfinite or collapsed float32 affine envelopes.
    */
   status: Required<
     Pick<GPUBoundedResultStatusPort, (typeof OBJECT_DETECTION_STATUS_FIELDS)[number]>
@@ -111,7 +118,7 @@ export type GPUImageObjectDetectionProps = {
  * clipping and score filtering. Readback and suppression belong to the caller.
  *
  * Compile-time: model, grid dimensions and pixel interpretation, device, classCount, spatial
- * context, optional band validity views, output capacity and packed shard/view topology.
+ * context, optional band validity and pixel box views, output capacity and packed shard/view topology.
  * Per-frame: affine, threshold, RGB, validity and weight contents.
  */
 export class GPUImageObjectDetection implements GPUCommandNodeProducer {
@@ -310,13 +317,10 @@ export function createObjectDetectionPlan(
   }
 
   validateRequirement(id, Boolean(output), 'output must supply detection columns and status');
-  const {boxes, scores, classIds, queryIds, status} = captureConstructionFields(output, [
-    'boxes',
-    'scores',
-    'classIds',
-    'queryIds',
-    'status'
-  ]);
+  const {boxes, pixelBoxes, scores, classIds, queryIds, status} = captureConstructionFields(
+    output,
+    ['boxes', 'pixelBoxes', 'scores', 'classIds', 'queryIds', 'status']
+  );
   validateRequirement(id, Boolean(boxes), 'output.boxes must be a packed float32x4 view');
   const capacity = boxes.length;
   validateCapacity(id, 'output.boxes capacity', capacity, 1, topology.queryCount);
@@ -337,6 +341,16 @@ export function createObjectDetectionPlan(
     );
   }
   validateDisjointWritableViews(id, outputs, {strictAlignedBindings: true});
+  if (pixelBoxes !== undefined) {
+    outputs['output.pixelBoxes'] = checkView(
+      'output.pixelBoxes',
+      pixelBoxes,
+      'float32x4',
+      capacity
+    );
+    // The pixel writer binds this column on its own, so aligned prefixes may overlap.
+    validateDisjointWritableViews(id, outputs, {separateDispatches: true});
+  }
   const borrowed = {
     ...inputs,
     parameters,
@@ -447,8 +461,17 @@ export function createObjectDetectionPlan(
     80 * topology.decoderLayers +
     180 +
     bitonicNodes(patchCount) +
-    bitonicNodes(pairCount);
+    bitonicNodes(pairCount) +
+    Number(pixelBoxes !== undefined);
   validateCommandNodeBudget(id, estimatedCommandNodeCount);
+  const capturedOutput: GPUImageObjectDetectionOutput = {
+    boxes,
+    pixelBoxes,
+    scores,
+    classIds,
+    queryIds,
+    status: capturedStatus
+  };
   return {
     id,
     device,
@@ -463,7 +486,7 @@ export function createObjectDetectionPlan(
     outputs,
     parameters,
     pointPixels: pixelInterpretation === 'point',
-    output: {boxes, scores, classIds, queryIds, status: capturedStatus},
+    output: capturedOutput,
     largestScratchBytes,
     estimatedCommandNodeCount
   };

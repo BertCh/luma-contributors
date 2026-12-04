@@ -29,10 +29,11 @@ export function copyKeplerOwnRecord(value: Record<string, unknown>): Record<stri
 export function hasKeplerPlainArrayPrototype(prototype: object | null): boolean {
   if (prototype === Array.prototype) return true;
   if (!Array.isArray(prototype)) return false;
-  const constructor = Object.getOwnPropertyDescriptor(prototype, 'constructor')?.value;
+  const arrayConstructor = Object.getOwnPropertyDescriptor(prototype, 'constructor')?.value;
   return (
-    typeof constructor === 'function' &&
-    Function.prototype.toString.call(constructor) === Function.prototype.toString.call(Array) &&
-    constructor.prototype === prototype
+    typeof arrayConstructor === 'function' &&
+    Function.prototype.toString.call(arrayConstructor) ===
+      Function.prototype.toString.call(Array) &&
+    arrayConstructor.prototype === prototype
   );
 }

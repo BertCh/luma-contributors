@@ -52,7 +52,13 @@ export function solveRepairSurface(surface: RepairSurface): {
       const neighbor = row * width + column;
       const length = Math.hypot(columnOffset * cellSize[0], rowOffset * cellSize[1]);
       return passable(neighbor)
-        ? [{cell: neighbor, direction, weight: (length * (friction[cell] + friction[neighbor])) / 2}]
+        ? [
+            {
+              cell: neighbor,
+              direction,
+              weight: (length * (friction[cell] + friction[neighbor])) / 2
+            }
+          ]
         : [];
     })
   );
@@ -71,7 +77,8 @@ export function solveRepairSurface(surface: RepairSurface): {
     }
     if (next < 0) break;
     visited[next] = 1;
-    for (const {cell, weight} of neighbors[next]) costs[cell] = Math.min(costs[cell], best + weight);
+    for (const {cell, weight} of neighbors[next])
+      costs[cell] = Math.min(costs[cell], best + weight);
   }
 
   const levels = new Int32Array(cellCount).fill(-1);
@@ -219,7 +226,10 @@ export function createRoundedPlateauFixture(): RepairFixture {
   const after = {...before, validity: before.validity.slice()};
   after.validity[5] = 0;
   return {
-    name: 'cutting a rounded equal-cost plateau', before, after, bounds: Uint32Array.of(5, 0, 1, 1)
+    name: 'cutting a rounded equal-cost plateau',
+    before,
+    after,
+    bounds: Uint32Array.of(5, 0, 1, 1)
   };
 }
 
@@ -230,8 +240,18 @@ export function createSuccessiveRepairFixtures(): [RepairFixture, RepairFixture]
   const finallyClosed = {...open, validity: open.validity.slice()};
   finallyClosed.validity[64] = 0;
   return [
-    {name: 'opening the first gate', before: initiallyClosed, after: open, bounds: Uint32Array.of(16, 0, 1, 1)},
-    {name: 'closing the second gate', before: open, after: finallyClosed, bounds: Uint32Array.of(64, 0, 1, 1)}
+    {
+      name: 'opening the first gate',
+      before: initiallyClosed,
+      after: open,
+      bounds: Uint32Array.of(16, 0, 1, 1)
+    },
+    {
+      name: 'closing the second gate',
+      before: open,
+      after: finallyClosed,
+      bounds: Uint32Array.of(64, 0, 1, 1)
+    }
   ];
 }
 

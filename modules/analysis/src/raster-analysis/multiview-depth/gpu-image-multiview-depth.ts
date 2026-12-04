@@ -164,7 +164,8 @@ export function requireMultiviewDepthComplete<Value>(
     status !== null && typeof status === 'object',
     'output.status must supply complete'
   );
-  return captureWritableStatusFields(id, status, ['complete'], 'output.status', destinations).complete;
+  return captureWritableStatusFields(id, status, ['complete'], 'output.status', destinations)
+    .complete;
 }
 
 export function validateMultiviewDepthPosePort(id: string, port: unknown, parameterCount: number) {
@@ -200,7 +201,7 @@ export function resolveMultiviewDepthProps(
   const parameterCount = camera?.poses.length ?? 0;
   validateMultiviewDepthPosePort(id, cameraPoseParameters, parameterCount);
   if (cameraPoseParameters !== undefined) {
-    inputs.cameraPoseParameters = checkView(
+    inputs['cameraPoseParameters'] = checkView(
       id,
       device,
       'cameraPoseParameters',

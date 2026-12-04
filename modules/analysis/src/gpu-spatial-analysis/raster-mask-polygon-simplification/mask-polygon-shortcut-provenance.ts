@@ -58,7 +58,15 @@ export function createMaskPolygonShortcutProvenanceNodes<Parameters>(
   }
 ): GPUCommandNode<Parameters>[] {
   const {
-    id, live, liveWords, points, implicitRings, simplifiedRings, sortedItems, keepMask, shortcutGuard
+    id,
+    live,
+    liveWords,
+    points,
+    implicitRings,
+    simplifiedRings,
+    sortedItems,
+    keepMask,
+    shortcutGuard
   } = props;
   const vertexCapacity = points.length;
   const keepRank = createTransientView(graph, `${id}-span-rank`, 'uint32', vertexCapacity);
@@ -70,18 +78,28 @@ export function createMaskPolygonShortcutProvenanceNodes<Parameters>(
   const write = (name: string, view: GraphDataView) =>
     ({name, view, type: 'u32', access: 'read_write'}) as const;
   const reject = {
-    name: 'shortcutGuard', view: shortcutGuard, type: 'atomic<u32>', access: 'read_write'
+    name: 'shortcutGuard',
+    view: shortcutGuard,
+    type: 'atomic<u32>',
+    access: 'read_write'
   } as const;
 
   return [
     ...new GPUScan({
-      id: `${id}-span-rank-scan`, input: keepMask, output: keepRank, mode: 'exclusive'
+      id: `${id}-span-rank-scan`,
+      input: keepMask,
+      output: keepRank,
+      mode: 'exclusive'
     }).getCommandNodes(graph),
     createWGSLKernelNode(graph, {
       id: `${id}-span-kept-rows`,
       operation: OPERATION,
       variant: 'span-kept-rows',
-      bindings: [read('keepMask', keepMask), read('keepRank', keepRank), write('keptRows', keptRows)],
+      bindings: [
+        read('keepMask', keepMask),
+        read('keepRank', keepRank),
+        write('keptRows', keptRows)
+      ],
       invocationCount: vertexCapacity,
       body: `if (keepMask[keepMaskOffset + index] != 0u) {
     keptRows[keptRowsOffset + keepRank[keepRankOffset + index]] = index;
@@ -92,8 +110,12 @@ export function createMaskPolygonShortcutProvenanceNodes<Parameters>(
       operation: OPERATION,
       variant: 'link-source-spans',
       bindings: [
-        read('live', live), read('implicitRings', implicitRings), read('simplifiedRings', simplifiedRings),
-        read('keepMask', keepMask), read('keepRank', keepRank), read('keptRows', keptRows),
+        read('live', live),
+        read('implicitRings', implicitRings),
+        read('simplifiedRings', simplifiedRings),
+        read('keepMask', keepMask),
+        read('keepRank', keepRank),
+        read('keptRows', keptRows),
         write('spanLinks', spanLinks)
       ],
       invocationCount: vertexCapacity,
@@ -125,8 +147,13 @@ export function createMaskPolygonShortcutProvenanceNodes<Parameters>(
       operation: OPERATION,
       variant: 'find-coincident-spans',
       bindings: [
-        read('live', live), read('points', points), read('sortedItems', sortedItems),
-        read('keepMask', keepMask), read('spanLinks', spanLinks), write('peerEnds', peerEnds), reject
+        read('live', live),
+        read('points', points),
+        read('sortedItems', sortedItems),
+        read('keepMask', keepMask),
+        read('spanLinks', spanLinks),
+        write('peerEnds', peerEnds),
+        reject
       ],
       invocationCount: vertexCapacity,
       declarations: `
@@ -172,8 +199,12 @@ const OCCURRENCE_RADIUS: u32 = ${MASK_POINT_OCCURRENCE_RADIUS}u;`,
       operation: OPERATION,
       variant: 'check-coincident-span-provenance',
       bindings: [
-        read('live', live), read('points', points), read('implicitRings', implicitRings),
-        read('spanLinks', spanLinks), read('peerEnds', peerEnds), reject
+        read('live', live),
+        read('points', points),
+        read('implicitRings', implicitRings),
+        read('spanLinks', spanLinks),
+        read('peerEnds', peerEnds),
+        reject
       ],
       invocationCount: vertexCapacity,
       declarations: `

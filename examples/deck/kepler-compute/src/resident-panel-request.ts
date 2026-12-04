@@ -95,7 +95,10 @@ export function useResidentPanelRequest<Value>(options: {
     () => Symbol(),
     [source, sourceRevision, requestKey, view, viewRevision, viewAvailable]
   );
-  const [settled, setSettled] = useState<{request: typeof request; response: PanelResponse<Value>}>();
+  const [settled, setSettled] = useState<{
+    request: typeof request;
+    response: PanelResponse<Value>;
+  }>();
   useLayoutEffect(() => {
     if (!source || !viewAvailable) return;
     const controller = new AbortController();
@@ -103,8 +106,7 @@ export function useResidentPanelRequest<Value>(options: {
       signal: controller.signal,
       getRuntime: () => source,
       getRevisionKey: getRevision,
-      isCurrent: () =>
-        getRevision() === sourceRevision && (view?.isCurrent(viewRevision) ?? true)
+      isCurrent: () => getRevision() === sourceRevision && (view?.isCurrent(viewRevision) ?? true)
     });
     // Defer starting GPU work until after the commit and layout cleanups.
     void Promise.resolve().then(async () => {

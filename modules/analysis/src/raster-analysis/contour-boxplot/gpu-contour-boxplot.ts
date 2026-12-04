@@ -138,8 +138,11 @@ const CONTOUR_BOXPLOT_SOURCE_KEY = Symbol.for(
 const sharedContourBoxplotRegistry = globalThis as typeof globalThis & {
   [CONTOUR_BOXPLOT_SOURCE_KEY]?: WeakMap<object, ContourBoxplotSource>;
 };
-const contourBoxplotSources = (sharedContourBoxplotRegistry[CONTOUR_BOXPLOT_SOURCE_KEY] ??=
-  new WeakMap<object, ContourBoxplotSource>());
+sharedContourBoxplotRegistry[CONTOUR_BOXPLOT_SOURCE_KEY] ??= new WeakMap<
+  object,
+  ContourBoxplotSource
+>();
+const contourBoxplotSources = sharedContourBoxplotRegistry[CONTOUR_BOXPLOT_SOURCE_KEY];
 
 /** Returns the validated lattice and ports used by the vector recipe. @internal */
 export function getContourBoxplotSource(boxplot: unknown): ContourBoxplotSource | undefined {

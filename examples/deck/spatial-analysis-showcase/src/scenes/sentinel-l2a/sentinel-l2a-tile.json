@@ -1,0 +1,20 @@
+{
+  "grid": {"width": 12, "height": 6, "west": 670020, "north": 4450020},
+  "cohorts": [
+    {
+      "pixelBounds": [0, 0, 12, 6],
+      "acquisitions": [
+        {"baseline": "03.01", "encoding": "raw", "red": 2000, "nearInfrared": 3000, "shortwaveShift": 0, "cloudEast": 80, "clearClass": 4, "cloudClass": 9},
+        {"baseline": "04.00", "encoding": "raw", "red": 2000, "nearInfrared": 5000, "shortwaveShift": 3500, "cloudEast": 80, "clearClass": 4, "cloudClass": 9},
+        {"baseline": "05.00", "encoding": "raw", "red": 2000, "nearInfrared": 8000, "shortwaveShift": 1750, "cloudEast": 100, "clearClass": 5, "cloudClass": 10}
+      ]
+    },
+    {
+      "pixelBounds": [6, 0, 12, 6],
+      "acquisitions": [
+        {"baseline": "05.00", "encoding": "shifted-asset", "red": 1000, "nearInfrared": 3000, "shortwaveShift": 0, "cloudEast": 240, "clearClass": 6, "cloudClass": 8},
+        {"baseline": "05.00", "encoding": "unshifted-asset", "red": 2000, "nearInfrared": 6000, "shortwaveShift": 0, "cloudEast": 240, "clearClass": 6, "cloudClass": 8}
+      ]
+    }
+  ]
+}

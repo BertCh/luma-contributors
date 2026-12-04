@@ -79,7 +79,11 @@ function createFixture(
       format,
       length + 1
     );
-    return graph.createDataView(backing.buffer, {format, length, byteOffset: components(format) * 4});
+    return graph.createDataView(backing.buffer, {
+      format,
+      length,
+      byteOffset: components(format) * 4
+    });
   };
   const source = <ViewFormat extends Format>(format: ViewFormat, values: ArrayLike<number>) => {
     const width = components(format);
@@ -202,7 +206,11 @@ it('samples independent endpoints and independently moving query points and repu
   requireTestDevice(device);
   const sampleCount = 1024;
   const geometries = [[[RECTANGLE]], [[RECTANGLE.map(swapAxes)]], []];
-  const points = [[0.5, 0], [1, 0.25], [1, 1]] as const;
+  const points = [
+    [0.5, 0],
+    [1, 0.25],
+    [1, 1]
+  ] as const;
   const fixture = createFixture(device, onTestFinished, geometries, points, [0, 0.2, 0]);
   const verticalDeviations = INDEPENDENT_ERRORS.standardDeviation.map(swapAxes);
   const standardDeviation = fixture.source('float32x2', [
@@ -270,7 +278,10 @@ it('shares signed covariance factors across vertices with vertex-major loading s
   requireTestDevice(device);
   const sampleCount = 1024;
   const geometries = [[[RECTANGLE]], [[RECTANGLE.map(swapAxes)]]];
-  const points = [[0.5, 2], [0, 0.1]] as const;
+  const points = [
+    [0.5, 2],
+    [0, 0.1]
+  ] as const;
   const fixture = createFixture(device, onTestFinished, geometries, points, [0, 0]);
   const rotated = COVARIANCE_ERRORS.covarianceFactor.map(loadings => loadings.map(swapAxes));
   const allLoadings = [...COVARIANCE_ERRORS.covarianceFactor, ...rotated].flat(2);
@@ -340,14 +351,36 @@ it('distinguishes exact hits, certified and unresolved boundaries, coarse coordi
   requireTestDevice(device);
   const sampleCount = 17;
   const square = [[rectangle(0, 0, 4, 4)]];
-  const triangle = [[[[0, 0], [4, 0], [0, 4]]]] as const;
+  const triangle = [
+    [
+      [
+        [0, 0],
+        [4, 0],
+        [0, 4]
+      ]
+    ]
+  ] as const;
   const far = 2 ** 20;
   const shifted = [[rectangle(far, 0, far + 4, 4)]];
-  const shortRing = [[[[0, 0], [4, 0]]]] as const;
+  const shortRing = [
+    [
+      [
+        [0, 0],
+        [4, 0]
+      ]
+    ]
+  ] as const;
   const withHole = [[rectangle(0, 0, 4, 4), rectangle(1, 1, 3, 3)]];
   const union = [square[0], [rectangle(1, 1, 3, 3)]];
   const points = [
-    [1, 1], [-1, 1], [0, 1], [2, 2], [far + 1, 1], [1, 1], [2, 2], [1, 2]
+    [1, 1],
+    [-1, 1],
+    [0, 1],
+    [2, 2],
+    [far + 1, 1],
+    [1, 1],
+    [2, 2],
+    [1, 2]
   ] as const;
   const fixture = createFixture(
     device,
@@ -374,14 +407,30 @@ it('distinguishes exact hits, certified and unresolved boundaries, coarse coordi
   const result = await fixture.read();
   expect(result.validity).toEqual([1, 1, 1, 0, 0, 0, 1, 1]);
   expect(result.drawCounts).toEqual([
-    0, 0, 0,
-    0, 0, 0,
-    0, 0, sampleCount,
-    0, sampleCount, 0,
-    0, sampleCount, 0,
-    sampleCount, 0, 0,
-    0, 0, 0,
-    0, 0, sampleCount
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    sampleCount,
+    0,
+    sampleCount,
+    0,
+    0,
+    sampleCount,
+    0,
+    sampleCount,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    sampleCount
   ]);
   expect(result.unresolvedCount).toBe(3);
   expect(result.probability.slice(0, 3)).toEqual([1, 0, 1]);
@@ -391,7 +440,10 @@ it('distinguishes exact hits, certified and unresolved boundaries, coarse coordi
   // This query lies strictly inside the larger square, on the smaller square's ring.
   expect(result.probability[7]).toBe(1);
   expect(result.probabilityInterval.slice(14, 16)).toEqual([1, 1]);
-  for (const missing of [...result.probability.slice(3, 6), ...result.probabilityInterval.slice(6, 12)]) {
+  for (const missing of [
+    ...result.probability.slice(3, 6),
+    ...result.probabilityInterval.slice(6, 12)
+  ]) {
     expect(missing).toBeNaN();
   }
 
@@ -438,7 +490,9 @@ function findCovarianceDraws(
   accept: (translations: readonly number[]) => boolean
 ): {seed: number; translations: number[]} {
   for (let seed = SEED; seed < SEED + 128; seed++) {
-    const translations = Array.from({length: sampleCount}, (_, step) => covarianceNormal(seed, step));
+    const translations = Array.from({length: sampleCount}, (_, step) =>
+      covarianceNormal(seed, step)
+    );
     if (accept(translations)) return {seed, translations};
   }
   throw new Error('No seeded covariance fixture satisfies the requested draw conditions');
@@ -449,10 +503,10 @@ it('withholds a sampled boundary when float32 rounding erases a translation resi
 }) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  const {seed, translations: [translation]} = findCovarianceDraws(
-    1,
-    ([normal]) => normal >= 1 && normal <= 1.5
-  );
+  const {
+    seed,
+    translations: [translation]
+  } = findCovarianceDraws(1, ([normal]) => normal >= 1 && normal <= 1.5);
   const leftEdge = 2 ** -26;
   const exactLeftEdge = translation + leftEdge;
   expect(exactLeftEdge).toBeGreaterThan(translation);
@@ -508,18 +562,26 @@ it('counts partial component contacts and unresolved incidences from the seeded 
   expect(incidenceCount).toBeGreaterThan(0);
   expect(incidenceCount).toBeLessThan(sampleCount);
   const horizontal = [[rectangle(-1, 0, 1, 2)]];
-  const diagonal = [[[[-1, -1], [1, 1], [0, -2]]]] as const;
+  const diagonal = [
+    [
+      [
+        [-1, -1],
+        [1, 1],
+        [0, -2]
+      ]
+    ]
+  ] as const;
   const fixture = createFixture(
     device,
     onTestFinished,
     [horizontal, diagonal],
-    [[0, 0], [0, 0]],
+    [
+      [0, 0],
+      [0, 0]
+    ],
     [0, 0]
   );
-  const covarianceFactor = fixture.source(
-    'float32x2',
-    [1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1]
-  );
+  const covarianceFactor = fixture.source('float32x2', [1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1]);
   fixture.parameters.write(getGPUProbabilisticGeometryParameterValues(seed, SCENARIO));
   fixture.graph.add(
     new GPUProbabilisticGeometry({

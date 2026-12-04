@@ -124,7 +124,8 @@ export function getLivingAtlasFrame(
     anchors,
     mask,
     obstacleBoxes,
-    targetFeatureCount: viewport.zoom < 14 ? LIVING_ATLAS_OVERVIEW_COUNT : LIVING_ATLAS_BUILDINGS.length
+    targetFeatureCount:
+      viewport.zoom < 14 ? LIVING_ATLAS_OVERVIEW_COUNT : LIVING_ATLAS_BUILDINGS.length
   };
 }
 

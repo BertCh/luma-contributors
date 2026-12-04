@@ -122,8 +122,12 @@ export type GPUSpatialLagImpactsProps = {
  * Impacts are NaN when the fit `status` is nonzero, `rho` or the uploaded bound is invalid,
  * or `|rho| * ||W||_inf >= rhoBound`. For extreme products or cancellation, the independent
  * indirect series provides an error check on the ordinary subtraction.
- * GPU publication of subnormal indirect effects may round to zero. If both full impacts
- * overflow with the same sign, an exactly zero or overflowing indirect effect can be NaN.
+ * When the full Horner multipliers are finite and both impacts overflow with the same sign, the
+ * GPU subtracts the aligned signed significands. On this route the independent series can
+ * replace that difference with exact zero when its Horner steps certify exact cancellation, or
+ * with signed infinity when a carried error bound certifies overflow. An inconclusive check
+ * retains the difference of the rounded full impacts. If the Horner multipliers overflow before
+ * exponent carrying, the indirect impact can be NaN. Subnormal indirect impacts may round to zero.
  * At zero dependence, the overflow-protected row average returns the coefficient word
  * exactly. The ordinary path retains the legacy multiply then divide, with its rounding.
  *
@@ -171,7 +175,11 @@ export class GPUSpatialLagImpacts implements GPUCommandNodeProducer {
     if (rhoIndex >= firstPredictorIndex && rhoIndex < firstPredictorIndex + predictorCount) {
       throw new Error(`${id} rhoIndex must not be a predictor row`);
     }
-    this.rhoBound = resolveSpatialLagImpactsBound(id, props.rhoBound, props.parameters !== undefined);
+    this.rhoBound = resolveSpatialLagImpactsBound(
+      id,
+      props.rhoBound,
+      props.parameters !== undefined
+    );
     validateSinglePackedView(props.coefficients, ['float32'], `${id} coefficients`);
     const lastRow = Math.max(rhoIndex, firstPredictorIndex + predictorCount - 1);
     validateCapacity(
@@ -338,28 +346,45 @@ fn evaluateIndirectImpact(rho: f32, norm: f32, beta: f32, scaledRho: f32, accumu
 }`,
         body: `let rho = coefficients[coefficientsOffset + RHO_ROW * STRIDE];
   let beta = coefficients[coefficientsOffset + (FIRST_ROW + index) * STRIDE];
-  var usable = isImpactBoundSatisfied(rho, ${NORM}, ${props.parameters
-    ? 'bitcast<u32>(parameters[parametersOffset])'
-    : 'RHO_BOUND_BITS'});
+  var usable = isImpactBoundSatisfied(rho, ${NORM}, ${
+    props.parameters ? 'bitcast<u32>(parameters[parametersOffset])' : 'RHO_BOUND_BITS'
+  });
 ${props.status ? '  usable = usable && status[statusOffset] == 0u;\n' : ''}  var direct = getNaN();
   var indirect = getNaN();
   var total = getNaN();
   if (usable) {
     let trace = getSpatialMultiplierTrace(rho);
     let sum = getSpatialMultiplierTotal(rho);
-    direct = averageImpact(beta, trace);
-    total = averageImpact(beta, sum);
+    let directProductMayOverflow = impactProductMayOverflow(beta, trace);
+    let totalProductMayOverflow = impactProductMayOverflow(beta, sum);
+    // A multiplier equal to ROWS returns the finite coefficient on the wide path.
+    if (directProductMayOverflow && totalProductMayOverflow && trace != ROWS && sum != ROWS) {
+      let directParts = getAverageWideImpactParts(beta, trace);
+      let totalParts = getAverageWideImpactParts(beta, sum);
+      let signDifference = bitcast<u32>(totalParts.fraction) ^ bitcast<u32>(directParts.fraction);
+      if (directParts.exponent > IMPACT_MAXIMUM_FINITE_EXPONENT &&
+          totalParts.exponent > IMPACT_MAXIMUM_FINITE_EXPONENT && (signDifference >> 31u) == 0u) {
+        let roundingMask = bitcast<u32>(${NORM}) & 0x80000000u;
+        indirect = subtractWideImpacts(totalParts, directParts, roundingMask);
+      }
+      direct = publishImpact(directParts);
+      total = publishImpact(totalParts);
+    } else {
+      direct = averageImpact(beta, trace);
+      total = averageImpact(beta, sum);
+    }
     // The indirect series can be finite even if a full impact overflows at publication.
     let directBits = bitcast<u32>(direct);
     let totalBits = bitcast<u32>(total);
     let directOverflow = (directBits & 0x7fffffffu) == 0x7f800000u;
     let totalOverflow = (totalBits & 0x7fffffffu) == 0x7f800000u;
     let fullImpactsOverflow = directOverflow || totalOverflow;
+    let sameSignFullOverflow = directOverflow && totalOverflow && ((totalBits ^ directBits) >> 31u) == 0u;
     let canRecover = rho != 0.0 && ${NORM} != 0.0 && beta != 0.0 && isFiniteValue(beta) &&
       isFiniteValue(trace) && isFiniteValue(sum);
     if (!fullImpactsOverflow) {
       indirect = total - direct;
-    } else if (totalOverflow && (!directOverflow || ((totalBits ^ directBits) >> 31u) != 0u)) {
+    } else if (totalOverflow && !sameSignFullOverflow) {
       indirect = total;
     } else if (!totalOverflow && directOverflow) {
       indirect = bitcast<f32>(directBits ^ 0x80000000u);
@@ -376,17 +401,17 @@ ${props.status ? '  usable = usable && status[statusOffset] == 0u;\n' : ''}  var
     // of their rounded values does not by itself appear dangerous.
     let nearUnitBoundary = abs(rho * ${NORM}) >= 0.875;
     if (canRecover && (subtractiveCancellation || nearUnitBoundary || !isFiniteValue(indirect) ||
-        impactProductMayOverflow(beta, trace) || impactProductMayOverflow(beta, sum))) {
-      indirect = refineLagImpact(rho, ${NORM}, beta, indirect, INDIRECT_IMPACT_SERIES);
+        directProductMayOverflow || totalProductMayOverflow)) {
+      indirect = refineLagImpact(rho, ${NORM}, beta, indirect, INDIRECT_IMPACT_SERIES, sameSignFullOverflow);
     }
     // Small full multipliers can lose relative accuracy in the constant term too.
     // Keep the ordinary full-impact arithmetic until that cancellation is plausible.
     if (canRecover && nearUnitBoundary) {
       if (abs(sum) < 0.125 * ROWS) {
-        total = refineLagImpact(rho, ${NORM}, beta, total, TOTAL_IMPACT_SERIES);
+        total = refineLagImpact(rho, ${NORM}, beta, total, TOTAL_IMPACT_SERIES, false);
       }
       if (abs(trace) < 0.125 * ROWS) {
-        direct = refineLagImpact(rho, ${NORM}, beta, direct, DIRECT_IMPACT_SERIES);
+        direct = refineLagImpact(rho, ${NORM}, beta, direct, DIRECT_IMPACT_SERIES, false);
       }
     }
   }

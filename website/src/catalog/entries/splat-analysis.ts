@@ -225,9 +225,15 @@ export function addTrainingStep<Parameters>(
     interpretation: {
       summary: 'The outlines show where two standard deviations of each projected Gaussian land.',
       cautions: [
-        {text: 'Position and translation magnitudes are capped at 65536, and covariance words at 1048576.'},
-        {text: 'Focal lengths must be positive and at most 4096 pixels, and principal point components must be within ±16384 pixels. Depth must be above 1/256 scene units and strictly inside the clip interval.'},
-        {text: 'The projected trainer caps magnitudes at 16384 for centers, 3 for Cholesky log diagonals, 16 for skew and RGB, and 32 for the opacity logit.'},
+        {
+          text: 'Position and translation magnitudes are capped at 65536, and covariance words at 1048576.'
+        },
+        {
+          text: 'Focal lengths must be positive and at most 4096 pixels, and principal point components must be within ±16384 pixels. Depth must be above 1/256 scene units and strictly inside the clip interval.'
+        },
+        {
+          text: 'The projected trainer caps magnitudes at 16384 for centers, 3 for Cholesky log diagonals, 16 for skew and RGB, and 32 for the opacity logit.'
+        },
         {text: 'The covariance checks can reject rows near the arithmetic limits.'}
       ]
     },
@@ -235,28 +241,59 @@ export function addTrainingStep<Parameters>(
     useCases: ['transform', 'model'],
     domains: ['three-d'],
     params: [
-      {name: 'positions', type: "GraphDataView<'float32x3'>", required: true,
-        description: 'Packed scene centers, one per splat, with 1–256 source rows.'},
-      {name: 'covariances', type: "GraphDataView<'float32'>", required: true,
-        description: 'Six covariance words per splat: xx, xy, xz, yy, yz, zz.'},
-      {name: 'camera', type: "GraphDataView<'float32'>", required: true,
-        description: '24 words from getGPUSplatCameraParameterValues for a perspective camera.'},
-      {name: 'appearance', type: "GraphDataView<'float32x4'>", required: true,
-        description: 'Linear RGB and opacity logit per splat.'},
-      {name: 'spatialContext', type: 'GPUSpatialContext',
-        description: 'Optional native Cartesian scene context.'},
-      {name: 'output', type: 'GPUSplatTrainingProjectionOutput', required: true,
-        description: 'Caller-owned views for projected rows and status.'}
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Packed scene centers, one per splat, with 1–256 source rows.'
+      },
+      {
+        name: 'covariances',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Six covariance words per splat: xx, xy, xz, yy, yz, zz.'
+      },
+      {
+        name: 'camera',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: '24 words from getGPUSplatCameraParameterValues for a perspective camera.'
+      },
+      {
+        name: 'appearance',
+        type: "GraphDataView<'float32x4'>",
+        required: true,
+        description: 'Linear RGB and opacity logit per splat.'
+      },
+      {
+        name: 'spatialContext',
+        type: 'GPUSpatialContext',
+        description: 'Optional native Cartesian scene context.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatTrainingProjectionOutput',
+        required: true,
+        description: 'Caller-owned views for projected rows and status.'
+      }
     ],
     outputs: [
-      {name: 'weights', type: "GraphDataView<'float32'>",
-        description: 'Nine projected training weight words per splat.'},
-      {name: 'depths', type: "GraphDataView<'float32'>",
-        description: 'Camera z per source splat.'},
-      {name: 'validity', type: "GraphDataView<'uint32'>",
-        description: 'One for each accepted row and zero for each rejected row.'},
-      {name: 'status', type: 'GPUSplatTrainingProjectionStatus',
-        description: 'Complete, invalid count and first-order approximation flag.'}
+      {
+        name: 'weights',
+        type: "GraphDataView<'float32'>",
+        description: 'Nine projected training weight words per splat.'
+      },
+      {name: 'depths', type: "GraphDataView<'float32'>", description: 'Camera z per source splat.'},
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for each accepted row and zero for each rejected row.'
+      },
+      {
+        name: 'status',
+        type: 'GPUSplatTrainingProjectionStatus',
+        description: 'Complete, invalid count and first-order approximation flag.'
+      }
     ],
     example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {
@@ -287,40 +324,88 @@ export function addProjection<Parameters>(
     interpretation: {
       summary: 'The plot shows ten camera derivative components for an illustrative loss.',
       cautions: [
-        {text: 'The forward bounds apply, including 256 splats and strict depth clipping. The derivative holds support, order, clipping and validity decisions fixed.'},
-        {text: 'The estimated pullback intermediate must be at most 2^126 and each camera term within ±2^118.'},
-        {text: 'A rejected row publishes NaN scene gradients and withholds the entire camera result. Other accepted scene gradients are still written.'},
-        {text: 'The caller manages 3D parameter updates. Densification and production indexing remain open.'}
+        {
+          text: 'The forward bounds apply, including 256 splats and strict depth clipping. The derivative holds support, order, clipping and validity decisions fixed.'
+        },
+        {
+          text: 'The estimated pullback intermediate must be at most 2^126 and each camera term within ±2^118.'
+        },
+        {
+          text: 'A rejected row publishes NaN scene gradients and withholds the entire camera result. Other accepted scene gradients are still written.'
+        },
+        {
+          text: 'The caller manages 3D parameter updates. Densification and production indexing remain open.'
+        }
       ]
     },
     dataTypes: {input: ['splats', 'table'], output: ['table']},
     useCases: ['model'],
     domains: ['three-d'],
     params: [
-      {name: 'positions', type: "GraphDataView<'float32x3'>", required: true,
-        description: 'The original packed scene centers.'},
-      {name: 'covariances', type: "GraphDataView<'float32'>", required: true,
-        description: 'The original packed symmetric scene covariances.'},
-      {name: 'camera', type: "GraphDataView<'float32'>", required: true,
-        description: 'The same packed perspective camera as the forward pass.'},
-      {name: 'projectionValidity', type: "GraphDataView<'uint32'>", required: true,
-        description: 'Per-row validity from the forward pass of this submission.'},
-      {name: 'projectedGradients', type: "GraphDataView<'float32'>", required: true,
-        description: 'The physical gradient layout of GPUSplatTrainingStep.output.gradients.'},
-      {name: 'depthAdjoints', type: "GraphDataView<'float32'>", default: 'zero when omitted',
-        description: 'Optional camera-z loss derivative per splat.'},
-      {name: 'spatialContext', type: 'GPUSpatialContext',
-        description: 'Optional native Cartesian context matching the forward pass.'},
-      {name: 'output', type: 'GPUSplatTrainingProjectionAdjointOutput', required: true,
-        description: 'Caller-owned scene gradients, camera gradients and status.'}
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'The original packed scene centers.'
+      },
+      {
+        name: 'covariances',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'The original packed symmetric scene covariances.'
+      },
+      {
+        name: 'camera',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'The same packed perspective camera as the forward pass.'
+      },
+      {
+        name: 'projectionValidity',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Per-row validity from the forward pass of this submission.'
+      },
+      {
+        name: 'projectedGradients',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'The physical gradient layout of GPUSplatTrainingStep.output.gradients.'
+      },
+      {
+        name: 'depthAdjoints',
+        type: "GraphDataView<'float32'>",
+        default: 'zero when omitted',
+        description: 'Optional camera-z loss derivative per splat.'
+      },
+      {
+        name: 'spatialContext',
+        type: 'GPUSpatialContext',
+        description: 'Optional native Cartesian context matching the forward pass.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatTrainingProjectionAdjointOutput',
+        required: true,
+        description: 'Caller-owned scene gradients, camera gradients and status.'
+      }
     ],
     outputs: [
-      {name: 'gradients', type: "GraphDataView<'float32'>",
-        description: 'World mean xyz and six covariance derivatives per source splat.'},
-      {name: 'cameraGradients', type: "GraphDataView<'float32'>",
-        description: 'Ten summed rotation, translation and intrinsic derivatives.'},
-      {name: 'status', type: 'GPUSplatTrainingProjectionStatus',
-        description: 'Complete, invalid count and first-order approximation flag.'}
+      {
+        name: 'gradients',
+        type: "GraphDataView<'float32'>",
+        description: 'World mean xyz and six covariance derivatives per source splat.'
+      },
+      {
+        name: 'cameraGradients',
+        type: "GraphDataView<'float32'>",
+        description: 'Ten summed rotation, translation and intrinsic derivatives.'
+      },
+      {
+        name: 'status',
+        type: 'GPUSplatTrainingProjectionStatus',
+        description: 'Complete, invalid count and first-order approximation flag.'
+      }
     ],
     example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {
@@ -335,7 +420,10 @@ export function addProjectionAdjoint<Parameters>(
   graph.add(adjoint);
   return adjoint.output;
 }`,
-    preview: {kind: 'regression', caption: 'Camera gradient components from fixed illustrative adjoints.'},
+    preview: {
+      kind: 'regression',
+      caption: 'Camera gradient components from fixed illustrative adjoints.'
+    },
     related: ['gpu-splat-training-projection', 'gpu-splat-training-step'],
     reference: 'api/splat-analysis',
     maturity: 'experimental'
@@ -1385,8 +1473,12 @@ graph.add(new GPUSplatFeatureLifting({
     interpretation: {
       summary: 'Matching IDs identify groups within the supplied page.',
       cautions: [
-        {text: 'Caps are 524,288 rows, 64 neighbor slots per row and 64 rounds. Filtered adjacency uses up to 128 MiB, subject to device storage limits. Nonempty inputs require support for 256 invocations and an X workgroup size of at least 256.'},
-        {text: 'Score mode supports normal float32 values in [-1, 1] and signed zeros. Subnormal scores are missing. Invalid runtime cutoffs exclude all rows and clear completeness.'},
+        {
+          text: 'Caps are 524,288 rows, 64 neighbor slots per row and 64 rounds. Filtered adjacency uses up to 128 MiB, subject to device storage limits. Nonempty inputs require support for 256 invocations and an X workgroup size of at least 256.'
+        },
+        {
+          text: 'Score mode supports normal float32 values in [-1, 1] and signed zeros. Subnormal scores are missing. Invalid runtime cutoffs exclude all rows and clear completeness.'
+        },
         {text: 'A round-budget exit publishes provisional IDs. Cross-page merging remains open.'}
       ]
     },
@@ -1606,7 +1698,8 @@ graph.add(new GPUSplatCodebookEncode({
     explanation:
       'Use the same dictionary order and basis as the encoder. Each scene row receives the float32 cosine of its decoded codeword and the query. Rank valid scores in scene order for ties.',
     interpretation: {
-      summary: 'Colors show float32 cosine on the decoded codeword, with larger values closer to the query.',
+      summary:
+        'Colors show float32 cosine on the decoded codeword, with larger values closer to the query.',
       cautions: [
         {
           text: 'Each view uses one packed binding. Limits are 4,194,304 rows, 1,024 components and 256 codewords, subject to the device binding limit.'
@@ -2321,17 +2414,25 @@ graph.add(new GPUSplatWalkableSurface({
     kind: 'class',
     importPath: '@luma-contributors/analysis/splat-analysis',
     title: 'Splat Clearance Corridor',
-    summary: 'Certifies a connected sequence of free spheres along a supplied path through Gaussian splats.',
+    summary:
+      'Certifies a connected sequence of free spheres along a supplied path through Gaussian splats.',
     explanation:
       'Use a calibrated scene to bound clearance along a supplied polyline. The search tests five enclosing spheres per section against the scene and publishes the connected prefix that meets minimum clearance. Subdivide long sections for tighter envelopes.',
     interpretation: {
-      summary: 'Each blue outline projects a certified section sphere. The result stops at the first failed section.',
+      summary:
+        'Each blue outline projects a certified section sphere. The result stops at the first failed section.',
       cautions: [
         {text: 'Use 2 to 4,097 waypoints within ±65,536 m per axis in the shared local frame.'},
-        {text: 'The 262,144-pair limit counts all scene rows at all five levels, including masked rows.'},
+        {
+          text: 'The 262,144-pair limit counts all scene rows at all five levels, including masked rows.'
+        },
         {text: 'The mask excludes rows. Valid opacity, including zero, does not affect contacts.'},
-        {text: 'Unmasked malformed rows can prevent certification. Read row codes with obstacle witnesses.'},
-        {text: 'Effective radius ratios below 2^-16, float32 score overflow and near contact can remain unresolved.'}
+        {
+          text: 'Unmasked malformed rows can prevent certification. Read row codes with obstacle witnesses.'
+        },
+        {
+          text: 'Effective radius ratios below 2^-16, float32 score overflow and near contact can remain unresolved.'
+        }
       ]
     },
     dataTypes: {input: ['splats', 'point-cloud', 'table'], output: ['point-cloud', 'table']},
@@ -2893,6 +2994,186 @@ export function addOccupancyMesh(
       caption: 'Synthetic occupancy mesh with terrain splat normal sigma raised to 8 m.'
     },
     related: ['splat-to-voxel-grid', 'splat-tsdf-fusion', 'splat-to-point-cloud'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'mesh-weld',
+    symbol: 'GPUMeshWeld',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Triangle Soup Weld',
+    summary:
+      'Indexes live triangle soup by quantized position and retains source corner and face rows.',
+    explanation:
+      'Weld the live triangles from splat isosurface extraction on a grid anchored at stored zero. ' +
+      'Rounding uses the nearest key with ties to even, and the first eligible corner supplies each vertex. ' +
+      'Face order, winding, duplicates and degenerates are preserved for retained faces.',
+    interpretation: {
+      summary:
+        'Vertex IDs follow signed XYZ key order. Use the live counts to read the indexed mesh.',
+      cautions: [
+        {
+          text: 'Use positive normal float32 spacing in a local Cartesian frame with one linear scale.'
+        },
+        {
+          text: 'Only faces with finite coordinates and rounded keys in ±8,388,607 survive. Invalid runtime spacing excludes all live faces.'
+        },
+        {
+          text: 'Packed capacities are limited to 3,728,270 triangles and 11,184,810 position rows, subject to device storage and dispatch limits.'
+        },
+        {
+          text: 'Vertex capacity retains the first keys, then face capacity retains the first eligible faces. Complete accounts for local and reported upstream loss.'
+        }
+      ]
+    },
+    dataTypes: {input: [], output: []},
+    useCases: ['transform'],
+    domains: ['three-d'],
+    params: [
+      {
+        name: 'input',
+        type: "Pick<GPUSplatToMeshOutput, 'positions' | 'status'>",
+        required: true,
+        description: 'Packed triangle corners with live counts and upstream loss status.'
+      },
+      {
+        name: 'frame',
+        type: 'GPURepresentationFrame',
+        required: true,
+        description: 'Local Cartesian frame of the stored XYZ positions.'
+      },
+      {
+        name: 'weldTolerance',
+        type: 'number',
+        description: 'Positive normal float32 spacing, required when parameters is absent.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'One per-frame spacing word from getGPUMeshWeldParameterValues.'
+      },
+      {
+        name: 'output',
+        type: 'GPUMeshWeldOutput',
+        required: true,
+        description: 'Caller-owned indexed positions, indices, provenance and status.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Original XYZ words of the representative source corners.'
+      },
+      {
+        name: 'triangles',
+        type: "GraphDataView<'uint32x3'>",
+        description: 'Three zero-based vertex IDs per retained face.'
+      },
+      {
+        name: 'vertexSourceRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Immediate source corner row for each representative.'
+      },
+      {
+        name: 'triangleSourceRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Immediate source row for each retained face.'
+      },
+      {
+        name: 'status',
+        type: 'GPUMeshWeldStatus',
+        description:
+          'Live and required counts, overflow, completeness, invalidity and approximation.'
+      }
+    ],
+    example: `import {GPUMeshWeld, type GPUMeshWeldProps} from '@luma-contributors/analysis/splat-analysis';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+function weldTriangles(graph: GPUCommandGraph, props: Pick<GPUMeshWeldProps, 'input' | 'frame' | 'output'>) {
+  const weld = new GPUMeshWeld({...props, weldTolerance: 0.2});
+  graph.add(weld);
+  return weld.mesh;
+}`,
+    preview: {
+      kind: 'tessellation',
+      seed: 9312,
+      caption: 'Nearby synthetic soup corners share indexed vertices as grid spacing grows.'
+    },
+    related: ['splat-to-mesh', 'mesh-expansion', 'volume-voxelization'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'mesh-expansion',
+    symbol: 'GPUMeshExpansion',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Indexed Mesh Expansion',
+    summary: 'Gathers live indexed faces into consecutive triangle corners.',
+    explanation:
+      'Use a shared indexed mesh with its live counts and original frame. ' +
+      'The gather copies XYZ words in face order and preserves winding and repeated corners. ' +
+      'An index outside the live vertex prefix excludes the whole face.',
+    interpretation: {
+      summary: 'Read three consecutive position rows per output face, up to the reported count.',
+      cautions: [
+        {
+          text: 'Packed capacities are limited to 3,728,270 triangles and 11,184,810 position rows, subject to device storage and dispatch limits.'
+        },
+        {
+          text: 'Malformed live counts are clamped. Invalid indices, capacity loss, reported upstream loss or smoothing budget exhaustion clear completeness.'
+        }
+      ]
+    },
+    dataTypes: {input: [], output: []},
+    useCases: ['transform'],
+    domains: ['three-d'],
+    params: [
+      {
+        name: 'input',
+        type: 'GPUIndexedMeshPort',
+        required: true,
+        description: 'Indexed triangle mesh with its frame and live face and vertex counts.'
+      },
+      {
+        name: 'output',
+        type: 'GPUMeshExpansionOutput',
+        required: true,
+        description: 'Caller-owned packed corners, source face rows and scalar status.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Three consecutive copied XYZ positions per retained face.'
+      },
+      {
+        name: 'triangleSourceRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Immediate indexed face row for each retained triangle.'
+      },
+      {
+        name: 'status',
+        type: 'GPUMeshExpansionStatus',
+        description: 'Live and required face counts, overflow, completeness and invalid face count.'
+      }
+    ],
+    example: `import {GPUMeshExpansion, type GPUMeshExpansionProps} from '@luma-contributors/analysis/splat-analysis';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+function expandTriangles(graph: GPUCommandGraph, props: GPUMeshExpansionProps) {
+  graph.add(new GPUMeshExpansion(props));
+  return props.output;
+}`,
+    preview: {
+      kind: 'tessellation',
+      seed: 9312,
+      caption: 'Expanded faces are inset in the illustration to show their separate corners.'
+    },
+    related: ['mesh-weld', 'splat-to-mesh'],
     reference: 'api/splat-analysis',
     maturity: 'experimental'
   },
@@ -5712,7 +5993,8 @@ graph.add(new GPUSplatRaycast({
     kind: 'class',
     importPath: '@luma-contributors/analysis/splat-analysis',
     title: 'Splat Depth Camera',
-    summary: 'Measures radial range, incidence and optional axial depth from Gaussian splat ray hits.',
+    summary:
+      'Measures radial range, incidence and optional axial depth from Gaussian splat ray hits.',
     explanation:
       'Use the directions and selected hit distances and normals from the same origin-direction raycast. The adapter measures one return per ray with optional seeded Gaussian error, half-up quantization and incidence dropout.',
     interpretation: {
@@ -5758,7 +6040,8 @@ graph.add(new GPUSplatRaycast({
       {
         name: 'spatialContext',
         type: 'GPUSpatialContext',
-        description: 'Local planar Cartesian coordinates with the same native linear unit on all axes.'
+        description:
+          'Local planar Cartesian coordinates with the same native linear unit on all axes.'
       }
     ],
     moreRequired: ['output'],
@@ -5781,7 +6064,8 @@ graph.add(new GPUSplatRaycast({
       {
         name: 'validity',
         type: "GraphDataView<'uint32'>",
-        description: 'One for a measured return. Zero for missing, rejected, clipped or dropped rows.'
+        description:
+          'One for a measured return. Zero for missing, rejected, clipped or dropped rows.'
       },
       {
         name: 'status',

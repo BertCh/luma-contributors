@@ -26,7 +26,11 @@ const CAMERA: GPURasterSceneFlowParameters['firstCamera'] = {
 };
 
 function band(values: RunBuffer<'float32'>) {
-  return {id: values.id, format: 'float32', storage: {kind: 'buffer', values: values.view}} as const;
+  return {
+    id: values.id,
+    format: 'float32',
+    storage: {kind: 'buffer', values: values.view}
+  } as const;
 }
 
 export default defineOperationRun({
@@ -57,7 +61,11 @@ export default defineOperationRun({
   },
   build(builder, inputs) {
     const firstDepth = builder.upload('first-depth', 'float32', inputs.firstDepth);
-    const calibration = builder.allocate('calibration', 'float32', GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH);
+    const calibration = builder.allocate(
+      'calibration',
+      'float32',
+      GPU_RASTER_SCENE_FLOW_PARAMETER_LENGTH
+    );
     const displacement = builder.allocate('displacement', 'float32x3', PIXEL_COUNT);
     const validity = builder.allocate('validity', 'uint32', PIXEL_COUNT);
     builder.graph.add(
@@ -113,11 +121,13 @@ colors[destination + 3u] = 1.0;`
     return {
       outputs: {firstDepth, colors},
       update(values) {
-        calibration.write(getGPURasterSceneFlowParameterValues({
-          firstCamera: CAMERA,
-          secondCamera: {...CAMERA, far: values['secondCamera.far']},
-          maximumDepthDifference: values.maximumDepthDifference
-        }));
+        calibration.write(
+          getGPURasterSceneFlowParameterValues({
+            firstCamera: CAMERA,
+            secondCamera: {...CAMERA, far: values['secondCamera.far']},
+            maximumDepthDifference: values.maximumDepthDifference
+          })
+        );
       }
     };
   },

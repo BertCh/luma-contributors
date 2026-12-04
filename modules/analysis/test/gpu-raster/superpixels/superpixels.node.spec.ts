@@ -10,7 +10,10 @@ import {
   GPURasterSuperpixels,
   type GPURasterSuperpixelsProps
 } from '../../../src/raster-analysis/superpixels/index';
-import {createNullWebGPUDevice, getParsedKernelSources} from '../../utils/gpu-contributor-test-utils';
+import {
+  createNullWebGPUDevice,
+  getParsedKernelSources
+} from '../../utils/gpu-contributor-test-utils';
 import {
   clippedTileScene,
   computeSuperpixels,
@@ -55,7 +58,10 @@ function makeFixture(width = 7, height = 5, seedSpacing = 3) {
 it('checks aligned scikit-image inputs and hand-derived boundaries after SLIC updates', () => {
   const scene = stripedScene(3);
   expect(scikitImageFixture).toMatchObject({
-    scikitImageVersion: '0.26.0', width: scene.width, height: scene.height, seedSpacing: 3
+    scikitImageVersion: '0.26.0',
+    width: scene.width,
+    height: scene.height,
+    seedSpacing: 3
   });
   expect(scikitImageFixture.cases.map(entry => entry.compactness)).toEqual([0.25, 2]);
   for (const {compactness, labels} of scikitImageFixture.cases) {
@@ -92,7 +98,7 @@ it('splits disconnected and diagonal-only contacts and intersects every band val
   const raw = computeSuperpixels(scene, 1, 10);
   expect(split.labels).toEqual(ISLAND_LABELS);
   expect(split.validity).toEqual(ISLAND_VALIDITY);
-  expect(raw.labels).toEqual(ISLAND_VALIDITY.map(usable => usable ? 0 : MISSING));
+  expect(raw.labels).toEqual(ISLAND_VALIDITY.map(usable => (usable ? 0 : MISSING)));
 });
 
 it('rejects invalid dimensions, shape limits, modes and iteration budgets by name', () => {
@@ -105,7 +111,10 @@ it('rejects invalid dimensions, shape limits, modes and iteration budgets by nam
       {grid: {...props.grid, width: 0}},
       /^superpixels-check grid dimensions must be positive integers/
     );
-    invalid({grid: makeGrid(4194305, 1)}, /^superpixels-check grid cell count must be at most 4194304/);
+    invalid(
+      {grid: makeGrid(4194305, 1)},
+      /^superpixels-check grid cell count must be at most 4194304/
+    );
     invalid(
       {grid: {...props.grid, affine: [1, 0, 0, 0, NaN, 0]}},
       /^superpixels-check grid affine must be six finite values/
@@ -143,9 +152,15 @@ it('checks feature layouts, runtime parameters and all caller output ports once'
   try {
     const invalid = (patch: Partial<GPURasterSuperpixelsProps>, message: RegExp) =>
       expect(() => new GPURasterSuperpixels({...props, ...patch})).toThrow(message);
-    invalid({bands: null as unknown as typeof props.bands}, /^superpixels-check bands must be an array/);
+    invalid(
+      {bands: null as unknown as typeof props.bands},
+      /^superpixels-check bands must be an array/
+    );
     invalid({bands: []}, /^superpixels-check bands length must be an integer in \[1, 4\]/);
-    invalid({bands: Array(5).fill(band)}, /^superpixels-check bands length must be an integer in \[1, 4\]/);
+    invalid(
+      {bands: Array(5).fill(band)},
+      /^superpixels-check bands length must be an integer in \[1, 4\]/
+    );
     invalid(
       {bands: [null as unknown as typeof band]},
       /^superpixels-check bands\[0\] must be a buffer-backed float32 band/
@@ -238,21 +253,33 @@ it('packs bounded compactness and four nodata flag/value pairs and clears old se
       /^getGPURasterSuperpixelsParameterValues compactness must be zero or a finite float32/
     );
   }
-  expect(() => getGPURasterSuperpixelsParameterValues({
-    compactness: 1, noDataValues: [Infinity]
-  })).toThrow(/^getGPURasterSuperpixelsParameterValues noDataValues\[0\] must be a finite number/);
-  expect(() => getGPURasterSuperpixelsParameterValues({
-    compactness: 1, noDataValues: [1, 2, 3, 4, 5]
-  })).toThrow(/^getGPURasterSuperpixelsParameterValues noDataValues length must be an integer/);
-  expect(() => getGPURasterSuperpixelsParameterValues({
-    compactness: 1, noDataValues: null as unknown as number[]
-  })).toThrow(/^getGPURasterSuperpixelsParameterValues noDataValues must be an array/);
-  expect(() => getGPURasterSuperpixelsParameterValues({compactness: 1}, new Float32Array(0))).toThrow(
-    /^getGPURasterSuperpixelsParameterValues target must hold 9 values/
-  );
-  expect(() => getGPURasterSuperpixelsParameterValues(
-    {compactness: 1}, Uint32Array.of(0) as unknown as Float32Array
-  )).toThrow(/^getGPURasterSuperpixelsParameterValues destination must be a Float32Array/);
+  expect(() =>
+    getGPURasterSuperpixelsParameterValues({
+      compactness: 1,
+      noDataValues: [Infinity]
+    })
+  ).toThrow(/^getGPURasterSuperpixelsParameterValues noDataValues\[0\] must be a finite number/);
+  expect(() =>
+    getGPURasterSuperpixelsParameterValues({
+      compactness: 1,
+      noDataValues: [1, 2, 3, 4, 5]
+    })
+  ).toThrow(/^getGPURasterSuperpixelsParameterValues noDataValues length must be an integer/);
+  expect(() =>
+    getGPURasterSuperpixelsParameterValues({
+      compactness: 1,
+      noDataValues: null as unknown as number[]
+    })
+  ).toThrow(/^getGPURasterSuperpixelsParameterValues noDataValues must be an array/);
+  expect(() =>
+    getGPURasterSuperpixelsParameterValues({compactness: 1}, new Float32Array(0))
+  ).toThrow(/^getGPURasterSuperpixelsParameterValues target must hold 9 values/);
+  expect(() =>
+    Reflect.apply(getGPURasterSuperpixelsParameterValues, undefined, [
+      {compactness: 1},
+      Uint32Array.of(0)
+    ])
+  ).toThrow(/^getGPURasterSuperpixelsParameterValues destination must be a Float32Array/);
 });
 
 it('snapshots dimensions, band bindings, output status and budgets and gates the heavy round kernels', () => {
@@ -271,7 +298,9 @@ it('snapshots dimensions, band bindings, output status and budgets and gates the
     for (const node of nodes.filter(({id}) => /-(assign|centroid)-/.test(id))) {
       expect(node.condition).toMatchObject({source: 'gpu', mode: 'indirect'});
     }
-    for (const node of nodes.filter(({id}) => /-connectivity-round-\d+-(snapshot|offer|commit)$/.test(id))) {
+    for (const node of nodes.filter(({id}) =>
+      /-connectivity-round-\d+-(snapshot|offer|commit)$/.test(id)
+    )) {
       expect(node.condition).toMatchObject({source: 'gpu', mode: 'indirect'});
     }
     const sources = getParsedKernelSources(nodes);
@@ -283,7 +312,9 @@ it('snapshots dimensions, band bindings, output status and budgets and gates the
     expect(sources.get(`${ID}-connectivity-start`)).toContain(
       'clusteringState[clusteringStateOffset + PARAMETERS_VALID] == 0u'
     );
-    expect(sources.get(`${ID}-publish-status`)).toContain('iterationCount[iterationCountOffset] = rounds;');
+    expect(sources.get(`${ID}-publish-status`)).toContain(
+      'iterationCount[iterationCountOffset] = rounds;'
+    );
   } finally {
     device.destroy();
   }
@@ -314,15 +345,21 @@ it('preflights storage and workgroup limits before declaring graph nodes', () =>
   const limits = device.limits;
   try {
     const contributor = new GPURasterSuperpixels(props);
-    Object.defineProperty(device, 'limits', {value: {...limits, maxStorageBufferBindingSize: 2048}});
+    Object.defineProperty(device, 'limits', {
+      value: {...limits, maxStorageBufferBindingSize: 2048}
+    });
     expect(() => contributor.getCommandNodes(graph)).toThrow(
       /^superpixels-check seed centers scratch.*6144.*2048/
     );
-    Object.defineProperty(device, 'limits', {value: {...limits, maxComputeWorkgroupStorageSize: 2052}});
+    Object.defineProperty(device, 'limits', {
+      value: {...limits, maxComputeWorkgroupStorageSize: 2052}
+    });
     expect(() => contributor.getCommandNodes(graph)).toThrow(
       /^superpixels-check centroid workgroup storage bytes must be at most 2052/
     );
-    Object.defineProperty(device, 'limits', {value: {...limits, maxStorageBuffersPerShaderStage: 6}});
+    Object.defineProperty(device, 'limits', {
+      value: {...limits, maxStorageBuffersPerShaderStage: 6}
+    });
     expect(() => contributor.getCommandNodes(graph)).toThrow(
       /^superpixels-check storage bindings per shader stage must be at most 6/
     );

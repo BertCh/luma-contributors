@@ -85,11 +85,13 @@ export type GPUSegmentRingAssemblyOutput = {
    * contains it. Containment is the exact ray test of a point beside the hole's first edge. Of two
    * shells that contain it, the inner one is the one whose bounding box lies inside the other's
    * (exact for a planar boundary, whose rings do not cross); only shells whose boxes are equal or
-   * do not nest are ordered by their published area magnitude (smaller first, lowest index
-   * on ties). Rounded and saturated area words can tie even when their exact areas differ. Float32 areas
-   * are not otherwise used: a thin shell and its hole can have areas that round to the same value
-   * or the wrong order. A full-coordinate Morton-sorted BVH supplies shells whose boxes contain
-   * the hole box; only those candidates receive the exact vertex walk.
+   * do not nest are ordered by their published area magnitude (smaller first). When the published
+   * magnitudes tie and both shells used the wide shoelace sum, compare their exact magnitudes.
+   * The lowest ring index wins any remaining tie. This includes mixed ordinary/wide ties, where
+   * the selected shell can have a larger exact area. A full-coordinate Morton-sorted BVH supplies
+   * shells whose boxes contain the hole box; only those candidates receive the exact vertex walk.
+   * Exact magnitudes use 19 uint32 words per possible keyed ring. They are partitioned by device
+   * binding and buffer size across the shell records, ring offsets and BVH leaf ID bindings.
    */
   ringShells?: GraphDataView<'uint32'>;
   /** Optional group label per ring (needs the `groups` input). */

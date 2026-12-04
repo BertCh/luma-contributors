@@ -48,8 +48,13 @@ export type CPUTrajectoryRecursionsResult = {
  * - Circle intersections and time sums use float64, rounded once on output. The intersection
  *   calculation uses projection onto the segment's supporting line to avoid subtracting large
  *   quadratic discriminant terms. Near-boundary decisions can differ from float32 GPU decisions.
- *   If the two unit-interval roots round to one float64 value, the CPU reports zero residence
- *   for that crossing even when its duration in timestamp units would be representable.
+ *   When the unit-interval endpoints coincide and the computed half-width is positive, residence
+ *   uses the chord width clipped in projection-relative coordinates before conversion to time.
+ *   At extreme scales, rounding the centre-relative coordinates can erase perpendicular
+ *   separation and give an interior miss positive residence. The squared half-width can also
+ *   round to zero for a true crossing near tangency. Near a segment end, cancellation can erase
+ *   the small remaining width of a clipped chord. These limits also apply when `candidateOverflow`
+ *   is zero.
  * - Int64 timestamps are subtracted exactly before conversion to float64.
  * - The pure function accepts empty trajectories or radii and returns empty row outputs. The graph
  *   operation also accepts zero fixes; it requires at least one radius.
@@ -96,13 +101,15 @@ export function computeTrajectoryRecursionsOnCPU(
     segment: number,
     center: number,
     radius: number
-  ): [number, number] | undefined => {
+  ): {last: number; width: number} | undefined => {
     const stepX = positions[segment * 2 + 2] - positions[segment * 2];
     const stepY = positions[segment * 2 + 3] - positions[segment * 2 + 1];
     const offsetX = positions[segment * 2] - positions[center * 2];
     const offsetY = positions[segment * 2 + 1] - positions[center * 2 + 1];
     const squaredLength = stepX * stepX + stepY * stepY;
-    if (squaredLength === 0) return Math.hypot(offsetX, offsetY) <= radius ? [0, 1] : undefined;
+    if (squaredLength === 0) {
+      return Math.hypot(offsetX, offsetY) <= radius ? {last: 1, width: 1} : undefined;
+    }
     const projection = -(offsetX * stepX + offsetY * stepY) / squaredLength;
     const closestX = offsetX + projection * stepX;
     const closestY = offsetY + projection * stepY;
@@ -112,7 +119,30 @@ export function computeTrajectoryRecursionsOnCPU(
     const halfWidth = Math.sqrt(squaredHalfWidth);
     const first = Math.max(0, projection - halfWidth);
     const last = Math.min(1, projection + halfWidth);
-    return first <= last ? [first, last] : undefined;
+    if (!(first <= last)) return undefined;
+    let width = last - first;
+    if (width === 0 && halfWidth > 0) {
+      // Relative to the chord centre, the segment runs from -projection to endProjection.
+      // Project its actual end independently so a rounded projection of 1 keeps the end offset.
+      const endOffsetX = positions[segment * 2 + 2] - positions[center * 2];
+      const endOffsetY = positions[segment * 2 + 3] - positions[center * 2 + 1];
+      const endProjection = (endOffsetX * stepX + endOffsetY * stepY) / squaredLength;
+      let chordHalfWidth = halfWidth;
+      if (last === 1) {
+        // The near end also retains a perpendicular offset lost in the start-relative projection.
+        const endClosestX = endOffsetX - endProjection * stepX;
+        const endClosestY = endOffsetY - endProjection * stepY;
+        chordHalfWidth = Math.sqrt(
+          Math.max(0, radius * radius - endClosestX * endClosestX - endClosestY * endClosestY) /
+            squaredLength
+        );
+      }
+      width = Math.max(
+        0,
+        Math.min(chordHalfWidth, projection) + Math.min(chordHalfWidth, endProjection)
+      );
+    }
+    return {last, width};
   };
   for (let track = 0; track + 1 < trackOffsets.length; track++) {
     const start = trackOffsets[track];
@@ -140,7 +170,7 @@ export function computeTrajectoryRecursionsOnCPU(
           if (interval) {
             if (outside) visits++;
             const duration = getTimeDifference(segment + 1, segment);
-            if (duration > 0) residence += (interval[1] - interval[0]) * duration;
+            if (duration > 0) residence += interval.width * duration;
           }
         }
         result.revisits[slot] = Math.max(0, visits - 1);
@@ -152,7 +182,7 @@ export function computeTrajectoryRecursionsOnCPU(
             // The path has not yet exited: its start is in the closed disc.
             passage =
               getTimeDifference(segment, row) +
-              (interval?.[1] ?? 0) * getTimeDifference(segment + 1, segment);
+              (interval?.last ?? 0) * getTimeDifference(segment + 1, segment);
             result.firstPassageCensored[slot] = 0;
             break;
           }

@@ -16,7 +16,10 @@ import {
   getGPUTerrainNoisePropagationParameterValues,
   type GPUTerrainNoisePropagationProps
 } from '../../../src/gpu-terrain/noise-propagation/index';
-import {makeGPURasterBand, makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';
+import {
+  makeGPURasterBand,
+  makeGPURasterMetadata
+} from '../../../src/raster-analysis/raster-grid/index';
 import {
   createKernelAuditContext,
   getAuditResourceCounts
@@ -249,7 +252,10 @@ it('validates barrier band shape, encoding and disjoint output storage at constr
   try {
     const props = createProps(context);
     const band = makeGPURasterBand(context.view('float32', 8), props.grid);
-    const check = (barrierHeight: GPUTerrainNoisePropagationProps['barrierHeight'], rule: RegExp) => {
+    const check = (
+      barrierHeight: GPUTerrainNoisePropagationProps['barrierHeight'],
+      rule: RegExp
+    ) => {
       expect(() => new GPUTerrainNoisePropagation({...props, barrierHeight})).toThrow(rule);
     };
     expect(() => new GPUTerrainNoisePropagation({...props, barrierHeight: band})).not.toThrow();
@@ -275,10 +281,7 @@ it('validates barrier band shape, encoding and disjoint output storage at constr
       {...band, storage: {kind: 'buffer', values: context.view('float32', 7)}},
       /^noise-fixture barrierHeight values must cover the raster grid/
     );
-    check(
-      {...band, validity: context.view('uint32', 7)},
-      /^noise-fixture barrierHeight.*validity/
-    );
+    check({...band, validity: context.view('uint32', 7)}, /^noise-fixture barrierHeight.*validity/);
     check(
       {...band, scale: Infinity},
       /^noise-fixture barrierHeight scale and offset must be finite/

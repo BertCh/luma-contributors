@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCommandGraph, GPUCommandNode, GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUCommandGraph,
+  GPUCommandNode,
+  GPUCommandNodeProducer
+} from '@luma.gl/graph/gpu-core';
 import {validateGPUNetworkTopology} from '../../../analysis-core/contracts/network-topology';
 import {
   captureConstructionFields,
@@ -99,13 +103,23 @@ export class GPUNetworkDeltaSteppingRouting implements GPUCommandNodeProducer {
     const {nodeCount, edgeCount} = validateGPUNetworkTopology(id, topologyViews, {weights: true});
     validateCapacity(id, 'bucketCount', bucketCount, 1, MAXIMUM_DELTA_STEPPING_BUCKET_COUNT);
     validateCapacity(
-      id, 'maximumIterations', maximumIterations, 0, MAXIMUM_DELTA_STEPPING_ITERATIONS
+      id,
+      'maximumIterations',
+      maximumIterations,
+      0,
+      MAXIMUM_DELTA_STEPPING_ITERATIONS
     );
     validateMaximumCount(
-      id, 'topology.offsets node count', nodeCount, MAXIMUM_DELTA_STEPPING_VERTEX_ROWS
+      id,
+      'topology.offsets node count',
+      nodeCount,
+      MAXIMUM_DELTA_STEPPING_VERTEX_ROWS
     );
     validateMaximumCount(
-      id, 'topology.neighbors length', edgeCount, MAXIMUM_DELTA_STEPPING_EDGE_COUNT
+      id,
+      'topology.neighbors length',
+      edgeCount,
+      MAXIMUM_DELTA_STEPPING_EDGE_COUNT
     );
     validateSinglePackedView(sources, ['uint32'], `${id} sources`);
     validateSinglePackedView(parameters, ['float32'], `${id} parameters`);
@@ -116,7 +130,10 @@ export class GPUNetworkDeltaSteppingRouting implements GPUCommandNodeProducer {
       'output must supply costs, predecessorEdges, routingStatus and status'
     );
     const outputs = captureConstructionFields(output, [
-      'costs', 'predecessorEdges', 'routingStatus', 'status'
+      'costs',
+      'predecessorEdges',
+      'routingStatus',
+      'status'
     ]);
     validateRequirement(
       id,
@@ -127,10 +144,16 @@ export class GPUNetworkDeltaSteppingRouting implements GPUCommandNodeProducer {
     const vertexRows = sources.length * nodeCount;
     validateMaximumCount(id, 'sources.length', sources.length, MAXIMUM_DELTA_STEPPING_SOURCE_COUNT);
     validateMaximumCount(
-      id, 'sources.length times node count', vertexRows, MAXIMUM_DELTA_STEPPING_VERTEX_ROWS
+      id,
+      'sources.length times node count',
+      vertexRows,
+      MAXIMUM_DELTA_STEPPING_VERTEX_ROWS
     );
     validateMaximumCount(
-      id, 'sources.length times edge count', sources.length * edgeCount, MAXIMUM_DELTA_STEPPING_EDGE_ROWS
+      id,
+      'sources.length times edge count',
+      sources.length * edgeCount,
+      MAXIMUM_DELTA_STEPPING_EDGE_ROWS
     );
     validateSinglePackedView(outputs.costs, ['float32'], `${id} output.costs`);
     validateSinglePackedView(outputs.predecessorEdges, ['uint32'], `${id} output.predecessorEdges`);
@@ -140,7 +163,9 @@ export class GPUNetworkDeltaSteppingRouting implements GPUCommandNodeProducer {
     validateViewLength(id, 'output.routingStatus', outputs.routingStatus, sources.length);
     for (const field of ['complete', 'iterationLimitReached', 'candidateOverflow'] as const) {
       validateRequirement(
-        id, status[field] != null, `output.status.${field} must supply one uint32 row`
+        id,
+        status[field] != null,
+        `output.status.${field} must supply one uint32 row`
       );
     }
     for (const [name, view] of Object.entries(status)) {

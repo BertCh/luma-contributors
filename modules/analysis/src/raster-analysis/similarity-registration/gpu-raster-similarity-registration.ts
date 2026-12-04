@@ -104,7 +104,10 @@ export type GPURasterSimilarityRegistrationOutput = {
     validity: GraphDataView<'uint32'>;
   };
   status: Required<
-    Pick<GPUApproximationStatusPort & GPUUncertaintyStatusPort, (typeof LEGACY_STATUS_FIELDS)[number]>
+    Pick<
+      GPUApproximationStatusPort & GPUUncertaintyStatusPort,
+      (typeof LEGACY_STATUS_FIELDS)[number]
+    >
   > & {
     /** Required for the Gaussian route. One for a valid fit that converged at the finest level without exhausting any level. */
     converged?: GPUIterationStatusPort['converged'];
@@ -173,7 +176,8 @@ export class GPURasterSimilarityRegistration implements GPUCommandNodeProducer {
         MAXIMUM_SIMILARITY_REGISTRATION_DIMENSION
       );
     }
-    const levelCount = captured.maximumPyramidLevels === undefined ? 1 : captured.maximumPyramidLevels;
+    const levelCount =
+      captured.maximumPyramidLevels === undefined ? 1 : captured.maximumPyramidLevels;
     const maximumPyramidLevels = Math.min(
       MAXIMUM_SIMILARITY_REGISTRATION_PYRAMID_LEVELS,
       1 + Math.log2(Math.min(grid.width, grid.height) / MINIMUM_SIMILARITY_REGISTRATION_DIMENSION)
@@ -423,7 +427,8 @@ export class GPURasterSimilarityRegistration implements GPUCommandNodeProducer {
     );
     if (levelCount > 1) {
       const stencilDimension = 8;
-      const stencilBytes = (stencilDimension + 2 * REGISTRATION_PYRAMID_RADIUS) * stencilDimension * 8;
+      const stencilBytes =
+        (stencilDimension + 2 * REGISTRATION_PYRAMID_RADIUS) * stencilDimension * 8;
       validateRequirement(
         id,
         limits.maxComputeWorkgroupSizeY >= stencilDimension &&

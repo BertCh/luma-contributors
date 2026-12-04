@@ -3,7 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
-import {createFillNode, createWGSLKernelNode} from '../../../analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  createFillNode,
+  createWGSLKernelNode
+} from '../../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GET_NAN_WGSL, IS_FINITE_BITS_WGSL} from '../../../analysis-core/kernels/wgsl-common';
 import {
   DEFAULT_MGWR_COEFFICIENT_CONFIDENCE_LEVEL,

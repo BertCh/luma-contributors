@@ -323,9 +323,7 @@ it('rewrites scheduled percentiles and certificates on invalid and repaired subm
     context.run();
     expect(await read(status)).toEqual([1, 1, 1, 1, 1, 1, 0, 0]);
     expect(await read(reachedCounts)).toEqual([3, 3, 3, 3, 0, 0]);
-    expect((await read(travelTimes)).slice(0, 8)).toEqual([
-      0, 0, 0, Infinity, 6, 8, 10, Infinity
-    ]);
+    expect((await read(travelTimes)).slice(0, 8)).toEqual([0, 0, 0, Infinity, 6, 8, 10, Infinity]);
     expect(await read(suppressedTimes)).toEqual(Array(travelTimeCount).fill(NaN));
     expect(await read(suppressedCounts)).toEqual(Array(vertexCount).fill(0));
 

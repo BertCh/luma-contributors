@@ -139,7 +139,12 @@ export function getMapBufferClosingNodes<Parameters>(
   const expansionLoss = scalar('expansion-loss');
   const contractionBoundary = createBoundary('contraction');
   const {status, membership} = output;
-  const bufferOptions = {spatialContext, quadSegments, vertexTolerance, joinStyle: 'round'} as const;
+  const bufferOptions = {
+    spatialContext,
+    quadSegments,
+    vertexTolerance,
+    joinStyle: 'round'
+  } as const;
   const read = getWGSLKernelBinding;
   const write = (name: string, view: GraphDataView) =>
     getWGSLKernelBinding(name, view, 'read_write');

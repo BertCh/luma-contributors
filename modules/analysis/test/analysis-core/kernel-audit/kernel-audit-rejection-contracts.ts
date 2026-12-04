@@ -12,6 +12,158 @@ import type {KernelAuditRejection} from './kernel-audit-rejection-type';
  * REQUIREMENT's legacy boolean/English details are pinned until producers supply richer fields.
  */
 export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
+  'GPUEmbeddingMixture row count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'rowCount',
+      received: 65537,
+      expected: {minimum: 1, maximum: 65536},
+      id: 'embedding-mixture',
+      contributor: 'embedding-mixture'
+    }
+  },
+  'GPUEmbeddingMixture dimensions above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'dimensions',
+      received: 129,
+      expected: {minimum: 1, maximum: 128},
+      id: 'embedding-mixture',
+      contributor: 'embedding-mixture'
+    }
+  },
+  'GPUEmbeddingMixture component count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'componentCount',
+      received: 17,
+      expected: {minimum: 1, maximum: 16},
+      id: 'embedding-mixture',
+      contributor: 'embedding-mixture'
+    }
+  },
+  'GPUEmbeddingMixture iteration budget above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumIterations',
+      received: 65,
+      expected: {minimum: 0, maximum: 64},
+      id: 'embedding-mixture',
+      contributor: 'embedding-mixture'
+    }
+  },
+  'GPUEmbeddingMixture sweep terms above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'rowCount * dimensions * componentCount',
+      received: 16779264,
+      expected: {minimum: 1, maximum: 16777216},
+      id: 'embedding-mixture',
+      contributor: 'embedding-mixture'
+    }
+  },
+  'addLocalFrameRecipe inverse rectangle beyond the nearby pole radius': {
+    phase: 'declaration'
+  },
+  'addShorelineChangeRecipe baseline BVH leaf capacity is not a power of two': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'baselineLeafCapacity',
+      received: 3,
+      expected: {minimum: 1, maximum: 2147483648, powerOfTwo: true},
+      id: 'shoreline-change',
+      contributor: 'shoreline-change'
+    }
+  },
+  'GPUTrafficAssignment path length above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumPathLength',
+      received: 1025,
+      expected: {minimum: 0, maximum: 1024},
+      id: 'traffic-assignment',
+      contributor: 'traffic-assignment'
+    }
+  },
+  'GPUPolygonAttributeBurn zone raster shorter than the grid': {
+    phase: 'construction'
+  },
+  'GPUPolygonAttributeBurn crossing capacity below the minimum': {
+    phase: 'construction'
+  },
+  'GPUColumnCorrelation columns above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'columnCount',
+      received: 17,
+      expected: {minimum: 1, maximum: 16},
+      id: 'column-correlation',
+      contributor: 'column-correlation'
+    }
+  },
+  'GPUColumnCorrelation rows above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'rowCount (values.length / columnCount)',
+      received: 1048577,
+      expected: {minimum: 0, maximum: 1048576},
+      id: 'column-correlation',
+      contributor: 'column-correlation'
+    }
+  },
+  'GPUColumnPCA columns above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'columnCount',
+      received: 17,
+      expected: {minimum: 1, maximum: 16},
+      id: 'column-pca',
+      contributor: 'column-pca'
+    }
+  },
+  'GPUColumnPCA rows above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'rowCount (values.length / columnCount)',
+      received: 1048577,
+      expected: {minimum: 0, maximum: 1048576},
+      id: 'column-pca',
+      contributor: 'column-pca'
+    }
+  },
+  'GPUColumnPCA components above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'componentCount',
+      received: 17,
+      expected: {minimum: 1, maximum: 16},
+      id: 'column-pca',
+      contributor: 'column-pca'
+    }
+  },
+  'GPUColumnPCA sweeps above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumIterations',
+      received: 33,
+      expected: {minimum: 0, maximum: 32},
+      id: 'column-pca',
+      contributor: 'column-pca'
+    }
+  },
   'GPUFacilityScenarioEvaluation demand terms above the maximum': {
     phase: 'construction',
     validation: {
@@ -303,6 +455,17 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       contributor: 'prompt-extraction'
     }
   },
+  'addRasterObjectClassificationRecipe band count above the maximum': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'bands.length',
+      received: 17,
+      expected: {minimum: 1, maximum: 16},
+      id: 'raster-object-classification',
+      contributor: 'raster-object-classification'
+    }
+  },
   'GPUTinyCLIPEncoder text context above the maximum': {
     phase: 'construction',
     validation: {
@@ -490,6 +653,28 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       contributor: 'kriging-mutual-information'
     }
   },
+  'GPUIndicatorKriging threshold count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'thresholds.length',
+      received: 16,
+      expected: {minimum: 1, maximum: 15},
+      id: 'indicator-kriging',
+      contributor: 'indicator-kriging'
+    }
+  },
+  'GPUIndicatorKriging neighbor count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'neighborCount',
+      received: 33,
+      expected: {minimum: 1, maximum: 32},
+      id: 'indicator-kriging',
+      contributor: 'indicator-kriging'
+    }
+  },
   'GPUCrowdSimulation one time step above the maximum graph horizon': {
     phase: 'construction',
     validation: {
@@ -558,6 +743,28 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       expected: {minimum: 1, maximum: 8388608},
       id: 'raster-scene-flow',
       contributor: 'raster-scene-flow'
+    }
+  },
+  'GPURasterTrainingSamples patch radius above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'patchRadius',
+      received: 8,
+      expected: {minimum: 0, maximum: 7},
+      id: 'raster-training-samples',
+      contributor: 'GPURasterTrainingSamples'
+    }
+  },
+  'GPURasterTrainingFold bin count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'binning.binCount',
+      received: 33,
+      expected: {minimum: 2, maximum: 32},
+      id: 'raster-training-fold',
+      contributor: 'raster-training-fold'
     }
   },
   'GPUVideoPointTracking model axis is not a multiple of sixteen': {
@@ -733,6 +940,30 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       contributor: 'GPURasterSimilarityRegistration'
     }
   },
+  'GPURasterGCPWarp image controls lose design rank': {
+    phase: 'construction',
+    validation: {
+      code: 'REQUIREMENT',
+      path: 'controlPoints.image',
+      received: false,
+      expected:
+        'controlPoints.image must have design rank 3 (non-collinear, relative rank tolerance 1e-12)',
+      id: 'raster-gcp-warp',
+      contributor: 'raster-gcp-warp'
+    }
+  },
+  'GPURasterGCPWarp ground controls lose transform rank': {
+    phase: 'construction',
+    validation: {
+      code: 'REQUIREMENT',
+      path: 'controlPoints.ground',
+      received: false,
+      expected:
+        'controlPoints.ground must yield a transform of rank 2 (relative rank tolerance 1e-12 and float64 solve-error floor)',
+      id: 'raster-gcp-warp',
+      contributor: 'raster-gcp-warp'
+    }
+  },
   'GPURasterMaskWarp grid width above the maximum': {
     phase: 'construction',
     validation: {
@@ -865,6 +1096,39 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       contributor: 'gpu-pointcloud-rasterize'
     }
   },
+  'GPUPointCloudPlotMetrics dense polygon membership one row above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'membership.featurePolygonMembership row count',
+      received: 4194305,
+      expected: {maximum: 4194304},
+      id: 'gpu-pointcloud-plot-metrics',
+      contributor: 'gpu-pointcloud-plot-metrics'
+    }
+  },
+  'GPUPointCloudPlotMetrics group count one above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'areas.length',
+      received: 1048577,
+      expected: {minimum: 0, maximum: 1048576},
+      id: 'gpu-pointcloud-plot-metrics',
+      contributor: 'gpu-pointcloud-plot-metrics'
+    }
+  },
+  'GPUPointCloudPlotMetrics parameter view one row above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'parameters.length',
+      received: 34,
+      expected: {minimum: 2, maximum: 33},
+      id: 'gpu-pointcloud-plot-metrics',
+      contributor: 'gpu-pointcloud-plot-metrics'
+    }
+  },
   'GPUPointCloudClothGround sweep budget one above the maximum': {
     phase: 'construction',
     validation: {
@@ -887,6 +1151,61 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       contributor: 'gpu-pointcloud-cloth-ground'
     }
   },
+  'GPUPointCloudRuleClassification plane source-row capacity one above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'plane.sourceRows.length',
+      received: 131073,
+      expected: {minimum: 0, maximum: 131072},
+      id: 'gpu-pointcloud-rule-classification',
+      contributor: 'gpu-pointcloud-rule-classification'
+    }
+  },
+  'addPointCloudTreeCrownsRecipe FIFO grid cell count one above the maximum': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid cell count',
+      received: 16385,
+      expected: {maximum: 16384},
+      id: 'pointcloud-tree-crowns',
+      contributor: 'pointcloud-tree-crowns'
+    }
+  },
+  'addPointCloudTreeCrownsRecipe FIFO pop budget one above the cell count': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumSteps',
+      received: 16385,
+      expected: {minimum: 1, maximum: 16384},
+      id: 'pointcloud-tree-crowns',
+      contributor: 'pointcloud-tree-crowns'
+    }
+  },
+  'addPointCloudTreeCrownsRecipe point count one above the packed position limit': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'positions.length',
+      received: 11184811,
+      expected: {maximum: 11184810},
+      id: 'pointcloud-tree-crowns',
+      contributor: 'pointcloud-tree-crowns'
+    }
+  },
+  'addPointCloudTreeCrownsRecipe settings view one row short': {
+    phase: 'declaration',
+    validation: {
+      code: 'VIEW_LENGTH',
+      path: 'parameters',
+      received: 2,
+      expected: {rows: 3},
+      id: 'pointcloud-tree-crowns',
+      contributor: 'pointcloud-tree-crowns'
+    }
+  },
   'GPUEnsembleReliability one cell above the core ensemble binding limit at maximum members': {
     phase: 'declaration',
     validation: {
@@ -900,6 +1219,39 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       },
       id: 'ensemble-reliability',
       contributor: 'ensemble-reliability'
+    }
+  },
+  'GPUGlobalPoissonGLM response rows above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'response.length',
+      received: 1048577,
+      expected: {minimum: 1, maximum: 1048576},
+      id: 'global-poisson-glm',
+      contributor: 'global-poisson-glm'
+    }
+  },
+  'GPUGlobalPoissonGLM predictor count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'predictorCount',
+      received: 9,
+      expected: {minimum: 0, maximum: 8},
+      id: 'global-poisson-glm',
+      contributor: 'global-poisson-glm'
+    }
+  },
+  'GPUGlobalPoissonGLM update budget above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumIterations',
+      received: 129,
+      expected: {minimum: 0, maximum: 128},
+      id: 'global-poisson-glm',
+      contributor: 'global-poisson-glm'
     }
   },
   'GPURasterEmbeddingChangeClassifier cosine input exceeds packed binding limit': {
@@ -946,6 +1298,94 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       contributor: 'raster-block-codec-decode'
     }
   },
+  'GPURasterGaussianExceedance grid cell count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid cellCount',
+      received: 8388609,
+      expected: {maximum: 8388608},
+      id: 'gpu-raster-gaussian-exceedance',
+      contributor: 'gpu-raster-gaussian-exceedance'
+    }
+  },
+  'GPURasterChangeSignificance grid cell count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid cellCount',
+      received: 8388609,
+      expected: {maximum: 8388608},
+      id: 'gpu-raster-change-significance',
+      contributor: 'gpu-raster-change-significance'
+    }
+  },
+  'GPURasterBackscatter grid above the pixel maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid pixel count',
+      received: 16781312,
+      expected: {minimum: 1, maximum: 16777216},
+      id: 'raster-backscatter',
+      contributor: 'raster-backscatter'
+    }
+  },
+  'GPUGalileoRadarNormalize grid above the pixel maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid pixel count',
+      received: 16781312,
+      expected: {minimum: 1, maximum: 16777216},
+      id: 'galileo-radar-normalize',
+      contributor: 'galileo-radar-normalize'
+    }
+  },
+  'GPURasterLeeSpeckleFilter radius above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'radius',
+      received: 9,
+      expected: {minimum: 0, maximum: 8},
+      id: 'lee-speckle-filter',
+      contributor: 'lee-speckle-filter'
+    }
+  },
+  'GPUTesseraRadarPack calendar shorter than acquisition count': {
+    phase: 'construction',
+    validation: {
+      code: 'VIEW_LENGTH',
+      path: 'dayOfYear',
+      received: 1,
+      expected: {rows: 2},
+      id: 'tessera-radar-pack',
+      contributor: 'tessera-radar-pack'
+    }
+  },
+  'GPURasterToPoints positions view longer than ID capacity': {
+    phase: 'construction',
+    validation: {
+      code: 'VIEW_LENGTH',
+      path: 'output.positions',
+      received: 5,
+      expected: {rows: 4},
+      id: 'raster-to-points',
+      contributor: 'raster-to-points'
+    }
+  },
+  'GPURasterToPoints placement view shorter than six words': {
+    phase: 'construction',
+    validation: {
+      code: 'VIEW_LENGTH',
+      path: 'parameters',
+      received: 5,
+      expected: {rows: 6},
+      id: 'raster-to-points',
+      contributor: 'raster-to-points'
+    }
+  },
   'GPURasterBlockCompressedStatistics focal radius above the maximum': {
     phase: 'construction',
     validation: {
@@ -955,6 +1395,50 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       expected: {minimum: 0, maximum: 8},
       id: 'raster-block-compressed-statistics',
       contributor: 'raster-block-compressed-statistics'
+    }
+  },
+  'GPURPC00BForward packed camera shorter than the declared shape': {
+    phase: 'construction',
+    validation: {
+      code: 'VIEW_LENGTH',
+      path: 'parameters',
+      received: 120,
+      expected: {rows: 121},
+      id: 'rpc00b-forward',
+      contributor: 'GPURPC00BForward'
+    }
+  },
+  'GPURasterWindowReduction histogram edges above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'histogramEdges length',
+      received: 258,
+      expected: {minimum: 2, maximum: 257},
+      id: 'raster-window-reduction',
+      contributor: 'raster-window-reduction'
+    }
+  },
+  'GPURasterWindowReduction float sum output shorter than the digit layout': {
+    phase: 'construction',
+    validation: {
+      code: 'VIEW_LENGTH',
+      path: 'output.sum',
+      received: 39,
+      expected: {rows: 40},
+      id: 'raster-window-reduction',
+      contributor: 'raster-window-reduction'
+    }
+  },
+  'GPURasterWindowReduction integer preparation exceeds available storage bindings': {
+    phase: 'declaration',
+    validation: {
+      code: 'REQUIREMENT',
+      path: 'device.limits.maxStorageBuffersPerShaderStage',
+      received: false,
+      expected: 'device.limits.maxStorageBuffersPerShaderStage must be at least 7',
+      id: 'raster-window-reduction',
+      contributor: 'raster-window-reduction'
     }
   },
   'GPURasterBlockCompressedStatistics compressed view shorter than one complete stream': {
@@ -1102,6 +1586,28 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       },
       id: 'image-skyline',
       contributor: 'image-skyline'
+    }
+  },
+  'GPURasterOrthorectification destination cell count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'destinationGrid cell count',
+      received: 11184790,
+      expected: {maximum: 11184789},
+      id: 'raster-orthorectification',
+      contributor: 'raster-orthorectification'
+    }
+  },
+  'GPURasterOrthorectification parameter view one word short': {
+    phase: 'construction',
+    validation: {
+      code: 'VIEW_LENGTH',
+      path: 'parameters',
+      received: 148,
+      expected: {rows: 149},
+      id: 'raster-orthorectification',
+      contributor: 'raster-orthorectification'
     }
   },
   'GPUImageHazeFit sample scratch above the core binding limit': {
@@ -2299,6 +2805,39 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       contributor: 'raster-profile'
     }
   },
+  'GPURasterToH3 candidateCapacity above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'candidateCapacity',
+      received: 4194305,
+      expected: {minimum: 0, maximum: 4194304},
+      id: 'raster-to-h3',
+      contributor: 'raster-to-h3'
+    }
+  },
+  'GPURasterToH3 tupleCapacity above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'tupleCapacity',
+      received: 65537,
+      expected: {minimum: 1, maximum: 65536},
+      id: 'raster-to-h3',
+      contributor: 'raster-to-h3'
+    }
+  },
+  'GPUH3ToRaster crossingCapacity above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'crossingCapacity',
+      received: 4194305,
+      expected: {minimum: 2, maximum: 4194304},
+      id: 'h3-to-raster',
+      contributor: 'h3-to-raster'
+    }
+  },
   'GPURasterZonalDistribution zones above the maximum': {
     phase: 'construction',
     validation: {
@@ -3053,6 +3592,28 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       contributor: 'network-delta-stepping-routing'
     }
   },
+  'GPUVehicleRelocation matrix rows above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'matrix.rowCount',
+      received: 65,
+      expected: {minimum: 2, maximum: 64},
+      id: 'vehicle-relocation',
+      contributor: 'vehicle-relocation'
+    }
+  },
+  'GPUVehicleRelocation vehicles above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'vehicleCapacities.length',
+      received: 17,
+      expected: {minimum: 1, maximum: 16},
+      id: 'vehicle-relocation',
+      contributor: 'vehicle-relocation'
+    }
+  },
   'GPUNetworkTraversalAdapter weighted dense adjacency above the binding limit': {
     phase: 'declaration',
     validation: {
@@ -3066,6 +3627,36 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       },
       id: 'network-traversal-adapter',
       contributor: 'network-traversal-adapter'
+    }
+  },
+  'GPURiverReaches endpoint scratch above the core storage binding limit': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'endpoint scratch (2 × reaches.sourceCells.length)',
+      received: 134217736,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce batch size or output capacity'
+      },
+      id: 'river-reaches',
+      contributor: 'river-reaches'
+    }
+  },
+  'GPURiverReaches private CSR offsets above the core storage binding limit': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'CSR offset scratch (output.nodes.cellIds.length + 2)',
+      received: 134217732,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce batch size or output capacity'
+      },
+      id: 'river-reaches',
+      contributor: 'river-reaches'
     }
   },
   'GPUNetworkKFunction events at the pair-count limit, row blocks past the invocation limit': {
@@ -3149,6 +3740,61 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       contributor: 'network-noding'
     }
   },
+  'GPUNetworkAudit node rows above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'network.nodeCount',
+      received: 1048577,
+      expected: {minimum: 1, maximum: 1048576},
+      id: 'network-audit',
+      contributor: 'network-audit'
+    }
+  },
+  'GPUNetworkAudit physical edge rows above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'network.edges.fromNodes rows',
+      received: 1048577,
+      expected: {minimum: 0, maximum: 1048576},
+      id: 'network-audit',
+      contributor: 'network-audit'
+    }
+  },
+  'GPUNetworkAudit issue rows above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'output.ids rows',
+      received: 2097153,
+      expected: {minimum: 0, maximum: 2097152},
+      id: 'network-audit',
+      contributor: 'network-audit'
+    }
+  },
+  'GPUNetworkAudit component iterations above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumIterations',
+      received: 257,
+      expected: {minimum: 0, maximum: 256},
+      id: 'network-audit',
+      contributor: 'network-audit'
+    }
+  },
+  'GPUNetworkAudit issue flags shorter than the issue table': {
+    phase: 'construction',
+    validation: {
+      code: 'VIEW_LENGTH',
+      path: 'output.issueFlags',
+      received: 19,
+      expected: {rows: 20},
+      id: 'network-audit',
+      contributor: 'network-audit'
+    }
+  },
   'GPUNetworkKFunction events at the pair-count limit, one-row blocks, over the command node budget':
     {
       phase: 'construction',
@@ -3174,6 +3820,28 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       },
       id: 'network-cost-matrix',
       contributor: 'network-cost-matrix'
+    }
+  },
+  'GPUNetworkStopTour over the exact stop cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'stopCount (matrix.rowCount)',
+      received: 13,
+      expected: {minimum: 2, maximum: 12},
+      id: 'network-stop-tour',
+      contributor: 'network-stop-tour'
+    }
+  },
+  'GPUNetworkStopTour over the 2-opt stop cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'stopCount (matrix.rowCount)',
+      received: 129,
+      expected: {minimum: 2, maximum: 128},
+      id: 'network-stop-tour',
+      contributor: 'network-stop-tour'
     }
   },
   'GPUNetworkCostTable lane count 1, 600 nodes, default rounds, over the command node budget': {
@@ -3607,6 +4275,39 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       contributor: 'spatial-regression-diagnostics'
     }
   },
+  'GPUForcingSchedule timestamps above the maximum knot count': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'timestamps rows',
+      received: 65537,
+      expected: {minimum: 1, maximum: 65536},
+      id: 'forcing-schedule',
+      contributor: 'forcing-schedule'
+    }
+  },
+  'GPUForcingSchedule gridded stack above the maximum value count': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'values rows',
+      received: 33554433,
+      expected: {minimum: 1, maximum: 33554432},
+      id: 'forcing-schedule',
+      contributor: 'forcing-schedule'
+    }
+  },
+  'GPUForcingSchedule grid above the maximum output cell count': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid cell count',
+      received: 33554433,
+      expected: {minimum: 1, maximum: 33554432},
+      id: 'forcing-schedule',
+      contributor: 'forcing-schedule'
+    }
+  },
   'GPURasterTracerTransport grid above the maximum cell count': {
     phase: 'construction',
     validation: {
@@ -3651,6 +4352,17 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       contributor: 'GPUTerrainSedimentTransport'
     }
   },
+  'GPUTerrainDEMDifference grid above the maximum cell count': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid cell count',
+      received: 8388609,
+      expected: {maximum: 8388608, source: 'GPU_TERRAIN_DEM_DIFFERENCE_MAXIMUM_CELL_COUNT'},
+      id: 'terrain-dem-difference',
+      contributor: 'terrain-dem-difference'
+    }
+  },
   'GPUTerrainRunoffMultilevelMonteCarlo runoff observations above the maximum': {
     phase: 'construction',
     validation: {
@@ -3682,6 +4394,17 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       expected: {maximum: 32_768},
       id: 'terrain-runoff-multilevel-monte-carlo',
       contributor: 'terrain-runoff-multilevel-monte-carlo'
+    }
+  },
+  'GPUTerrainRunoffEnsemble runoff worlds above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'worlds.length',
+      received: 129,
+      expected: {minimum: 1, maximum: 128},
+      id: 'terrain-runoff-ensemble',
+      contributor: 'terrain-runoff-ensemble'
     }
   },
   'GPUTerrainShallowWaterRunoff predicted cell edges above the device binding limit': {
@@ -3809,6 +4532,50 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       contributor: 'feature-displacement'
     }
   },
+  'GPUFootprintRegularization position capacity above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'input.positions length',
+      received: 1310721,
+      expected: {minimum: 0, maximum: 1310720},
+      id: 'footprint-regularization',
+      contributor: 'footprint-regularization'
+    }
+  },
+  'GPUFootprintRegularization ring offsets above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'input.ringOffsets length',
+      received: 262146,
+      expected: {minimum: 1, maximum: 262145},
+      id: 'footprint-regularization',
+      contributor: 'footprint-regularization'
+    }
+  },
+  'GPUFootprintRegularization polygon offsets above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'input.polygonOffsets length',
+      received: 262146,
+      expected: {minimum: 1, maximum: 262145},
+      id: 'footprint-regularization',
+      contributor: 'footprint-regularization'
+    }
+  },
+  'GPUFootprintRegularization parameter view shorter than three words': {
+    phase: 'construction',
+    validation: {
+      code: 'VIEW_LENGTH',
+      path: 'parameters',
+      received: 2,
+      expected: {rows: 3},
+      id: 'footprint-regularization',
+      contributor: 'footprint-regularization'
+    }
+  },
   'GPUPredictionReconciliation live prediction count above one row': {
     phase: 'construction',
     validation: {
@@ -3853,6 +4620,39 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       contributor: 'GPUPredictionReconciliation'
     }
   },
+  'GPUObjectAgreement prediction capacity above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'reconciliation.prediction.matchRows.length',
+      received: 16385,
+      expected: {minimum: 0, maximum: 16384},
+      id: 'object-agreement',
+      contributor: 'object-agreement'
+    }
+  },
+  'GPUObjectAgreement threshold view above one row': {
+    phase: 'construction',
+    validation: {
+      code: 'VIEW_LENGTH',
+      path: 'parameters',
+      received: 2,
+      expected: {rows: 1},
+      id: 'object-agreement',
+      contributor: 'object-agreement'
+    }
+  },
+  'GPUBinaryExtentAgreement event class index above one': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'positiveClassIndex',
+      received: 2,
+      expected: {minimum: 0, maximum: 1},
+      id: 'binary-extent-agreement',
+      contributor: 'binary-extent-agreement'
+    }
+  },
   'GPUWindingNumber triangle count above the maximum': {
     phase: 'construction',
     validation: {
@@ -3884,6 +4684,95 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       expected: {minimum: 0, maximum: 256},
       id: 'winding-number',
       contributor: 'winding-number'
+    }
+  },
+  'GPUMeshSimplification input vertex capacity above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'input.positions.length',
+      received: 131073,
+      expected: {minimum: 0, maximum: 131072},
+      id: 'mesh-simplification',
+      contributor: 'mesh-simplification'
+    }
+  },
+  'GPUMeshSampling vertex capacity above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'mesh.positions.length',
+      received: 8388609,
+      expected: {minimum: 0, maximum: 8388608},
+      id: 'mesh-sampling',
+      contributor: 'mesh-sampling'
+    }
+  },
+  'GPUMeshSampling triangle capacity above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'mesh.triangles.length',
+      received: 8388609,
+      expected: {minimum: 0, maximum: 8388608},
+      id: 'mesh-sampling',
+      contributor: 'mesh-sampling'
+    }
+  },
+  'GPUMeshSampling output capacity above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'output.ids.length',
+      received: 8388609,
+      expected: {minimum: 0, maximum: 8388608},
+      id: 'mesh-sampling',
+      contributor: 'mesh-sampling'
+    }
+  },
+  'GPUMeshSampling sample count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'sampleCount',
+      received: 8388609,
+      expected: {minimum: 0, maximum: 8388608},
+      id: 'mesh-sampling',
+      contributor: 'mesh-sampling'
+    }
+  },
+  'GPUMeshSampling overlapping aligned count bindings': {
+    phase: 'construction',
+    validation: {
+      code: 'REQUIREMENT',
+      path: 'output.status.count',
+      received: false,
+      expected:
+        'output.status.count chunk 0 and output.status.requiredCount chunk 0 aligned binding byte ranges must not overlap',
+      id: 'mesh-sampling',
+      contributor: 'mesh-sampling'
+    }
+  },
+  'GPUMeshMeasures position capacity above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'mesh.positions.length',
+      received: 8388609,
+      expected: {minimum: 0, maximum: 8388608},
+      id: 'mesh-measures',
+      contributor: 'mesh-measures'
+    }
+  },
+  'GPUMeshMeasures triangle capacity above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'mesh.triangles.length',
+      received: 1048577,
+      expected: {minimum: 0, maximum: 1048576},
+      id: 'mesh-measures',
+      contributor: 'mesh-measures'
     }
   },
   'GPUProbabilisticGeometry scalar probability interval destination': {
@@ -4381,6 +5270,28 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       contributor: 'cell-cover'
     }
   },
+  'GPUCellWeights radius-eight rows above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'cells.length',
+      received: 77315,
+      expected: {minimum: 1, maximum: 77314},
+      id: 'cell-weights',
+      contributor: 'cell-weights'
+    }
+  },
+  'GPUCellWeights CSR slots above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'output.neighbors.length',
+      received: 33554433,
+      expected: {minimum: 1, maximum: 33554432},
+      id: 'cell-weights',
+      contributor: 'cell-weights'
+    }
+  },
   'GPUNeighborSearch radius gridSize above the maximum': {
     phase: 'declaration',
     validation: {
@@ -4445,6 +5356,28 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       },
       id: 'trajectory-encounters',
       contributor: 'trajectory-encounters'
+    }
+  },
+  'GPUTrajectoryConvoys trackCount above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'trackCount',
+      received: 33,
+      expected: {minimum: 2, maximum: 32},
+      id: 'trajectory-convoys',
+      contributor: 'trajectory-convoys'
+    }
+  },
+  'GPUTrajectoryConvoys bucketCount above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'bucketCount',
+      received: 65,
+      expected: {minimum: 1, maximum: 64},
+      id: 'trajectory-convoys',
+      contributor: 'trajectory-convoys'
     }
   },
   'GPUTrajectoryPlayhead tracks above the maximum': {
@@ -4945,7 +5878,11 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       code: 'INTEGER_RANGE',
       path: 'maximumIterations',
       received: 65,
-      expected: {minimum: 0, maximum: 64, source: 'GPU_SPLAT_SEMANTIC_COMPONENTS_MAXIMUM_ITERATIONS'},
+      expected: {
+        minimum: 0,
+        maximum: 64,
+        source: 'GPU_SPLAT_SEMANTIC_COMPONENTS_MAXIMUM_ITERATIONS'
+      },
       id: 'gpu-splat-semantic-components',
       contributor: 'gpu-splat-semantic-components'
     }

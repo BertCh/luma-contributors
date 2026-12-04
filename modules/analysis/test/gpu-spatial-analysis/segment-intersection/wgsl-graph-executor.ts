@@ -10,7 +10,17 @@
 
 import {NullDevice} from '@luma.gl/core/test-utils';
 import type {GraphDataView} from '@luma.gl/graph/gpu-core';
-import {ScalarData, TemplateInfo, TypedData, VectorData, WgslExec, WgslParser} from 'wgsl_reflect';
+import {
+  ArrayInfo,
+  ScalarData,
+  StructInfo,
+  TemplateInfo,
+  TypedData,
+  UnaryOperator,
+  VectorData,
+  WgslExec,
+  WgslParser
+} from 'wgsl_reflect';
 
 type LogicalBuffer = {byteLength: number};
 type FakeBuffer = {backing: ArrayBuffer; byteLength: number};
@@ -129,17 +139,48 @@ function createExecutorDevice(): NullDevice {
   return device;
 }
 
-function installInterpreterFixes(): () => void {
+/** Applies WGSL interpreter fixes for the lifetime of a synchronous test. */
+export function installInterpreterFixes(): () => void {
   const originals = [
     [WgslExec.prototype, '_call'],
     [WgslExec.prototype, '_evalCall'],
     [WgslExec.prototype, '_evalBinaryOp'],
+    [WgslExec.prototype, '_let'],
+    [WgslExec.prototype, '_callConstructorValue'],
     [WgslExec.prototype, '_callConstructorVec'],
-    [TypedData.prototype, 'setDataValue']
+    [TypedData.prototype, 'setData']
   ] as const;
   const descriptors = originals.map(
     ([prototype, name]) => Object.getOwnPropertyDescriptor(prototype, name)!
   );
+  // Dereferencing in a let initializer reads a value. The interpreter otherwise retains a
+  // view of that storage, so writing a low limb can change the saved operand before a borrow test.
+  const originalLet = WgslExec.prototype._let;
+  WgslExec.prototype._let = function (node, context) {
+    originalLet.call(this, node, context);
+    if (node.value instanceof UnaryOperator && node.value.operator === '*') {
+      const binding = context.getVariable(node.name);
+      if (binding) binding.value = binding.value.clone();
+    }
+  };
+  // The interpreter retags the operand in place during a cast, leaving its original backing
+  // array. For example, u32(leading) can turn a later signed subtraction into unsigned wraparound.
+  const originalConstructorValue = WgslExec.prototype._callConstructorValue;
+  WgslExec.prototype._callConstructorValue = function (node, context) {
+    // Only scalar-to-scalar casts need the fix; defer everything else to the interpreter.
+    if (!node.type) return originalConstructorValue.call(this, node, context);
+    const type = this.getTypeInfo(node.type);
+    if (!type || !node.args?.length) return originalConstructorValue.call(this, node, context);
+    const operand = this.evalExpression(node.args[0], context);
+    if (!(operand instanceof ScalarData)) return originalConstructorValue.call(this, node, context);
+    let value = operand.value;
+    if (type.name === 'bool') value = Number(value !== 0);
+    if (operand.typeInfo.name === 'f32' || operand.typeInfo.name === 'f16') {
+      if (type.name === 'i32') value = Math.max(-0x80000000, Math.min(0x7fffffff, value));
+      if (type.name === 'u32') value = Math.max(0, Math.min(0xffffffff, value));
+    }
+    return new ScalarData(value, type);
+  };
   // TemplateInfo('vec2', u32) otherwise constructs Float32Array storage and rounds integer
   // product limbs (0xc0000032 becomes 0xc0000000). Preserve the declared u32 constructor type.
   const originalVectorConstructor = WgslExec.prototype._callConstructorVec;
@@ -247,29 +288,24 @@ function installInterpreterFixes(): () => void {
     };
   }
 
-  // wgsl_reflect 1.2.3 rejects `x = y` for two array values ("SetDataValue: Type mismatch
-  // array<u32, 3> array<u32, 3>") and leaves `x` unchanged, because it compares the two TypeInfo
-  // objects by identity and every array expression builds its own. Repro:
-  //   var a = array<u32, 2>(1u, 2u); var b = array<u32, 2>(3u, 4u); a = b;  // a stays (1, 2)
-  // Same-named types are interchangeable, so give the value the target's TypeInfo before the copy.
-  type TypedDataPrototype = {
-    typeInfo: {getTypeName: () => string};
-    setDataValue: (exec: unknown, value: unknown, postfix: unknown, context: unknown) => void;
+  // The interpreter compares aggregate types by identity, then copies the entire backing buffer.
+  // Independently declared arrays can have the same type, and a nested struct can occupy only
+  // part of its backing buffer (for example, copying `point.y` into an IntervalNumber).
+  const originalSetData = TypedData.prototype.setData;
+  TypedData.prototype.setData = function (exec, value, type, offset, context) {
+    if (
+      value instanceof TypedData &&
+      (type instanceof ArrayInfo || type instanceof StructInfo) &&
+      value.typeInfo.getTypeName() === type.getTypeName() &&
+      value.typeInfo.size === type.size
+    ) {
+      new Uint8Array(this.buffer, offset, type.size).set(
+        new Uint8Array(value.buffer, value.offset, type.size)
+      );
+      return;
+    }
+    originalSetData.call(this, exec, value, type, offset, context);
   };
-  const typedData = TypedData.prototype as unknown as TypedDataPrototype;
-  {
-    const originalSetDataValue = typedData.setDataValue;
-    typedData.setDataValue = function (exec, value, postfix, context) {
-      if (
-        value instanceof TypedData &&
-        value.typeInfo !== (this.typeInfo as unknown) &&
-        value.typeInfo?.getTypeName() === this.typeInfo.getTypeName()
-      ) {
-        (value as unknown as {typeInfo: unknown}).typeInfo = this.typeInfo;
-      }
-      return originalSetDataValue.call(this, exec, value, postfix, context);
-    };
-  }
 
   // wgsl_reflect 1.2.3 shifts u32 values right with the JavaScript signed `>>`, so a u32 of 2^31 or
   // more shifts in ones: `0xf0000000u >> 16u` gives 0xfffff000u instead of 0xf000u. Repro:
@@ -355,6 +391,19 @@ function getProgram(source: string) {
     let executable = source
       .replace(/^\s*_\s*=[^;]*;/gm, '')
       .replace(/@workgroup_size\(\s*(\d+)u?\s*\)/g, '@workgroup_size($1, 1, 1)')
+      // Constant folding gives the interval scratch size an f32 type unless cast explicitly.
+      .replace(/(\bconst INTERVAL_SCRATCH_DIGITS: u32 = )([^;]+);/, '$1u32($2);')
+      // The parser loses the unsigned type when it folds a constant shift expression.
+      .replace(
+        /(\bconst\s+\w+\s*:\s*u32\s*=\s*)(\d+)u\s*<<\s*(\d+)u(\s*;)/g,
+        (expression, declaration, value, shift, end) => {
+          const shiftCount = Number(shift);
+          const shifted = Number(value) * 2 ** shiftCount;
+          return shiftCount < 32 && shifted <= 0xffffffff
+            ? declaration + shifted + 'u' + end
+            : expression;
+        }
+      )
       // wgsl_reflect 1.2.3 cannot assign a vector lane by dynamic index inside a struct
       // ("SetDataValue: Type vec4i is not an array", the lane is dropped). Repro:
       //   struct S { v: vec4i } var s = S(vec4i(0)); var k = 1u; s.v[k] = 5;  // s.v unchanged

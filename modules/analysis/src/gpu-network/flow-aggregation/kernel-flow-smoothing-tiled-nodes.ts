@@ -74,8 +74,8 @@ export function getTiledFlowSmoothingPlan(zoneCount: number): TiledFlowSmoothing
     scratchByteLengths: {
       'zoneCount-derived tile distance keys': tilePairCount * BYTES_PER_WORD,
       'zoneCount-derived tile distance zone IDs': tilePairCount * BYTES_PER_WORD,
-      'zoneCount-derived exact block totals': tileBlockCount * FLOW_SMOOTHING_SUMMARY_WORD_COUNT *
-        BYTES_PER_WORD,
+      'zoneCount-derived exact block totals':
+        tileBlockCount * FLOW_SMOOTHING_SUMMARY_WORD_COUNT * BYTES_PER_WORD,
       'zoneCount-derived tile radius candidates': tileBlockCount * 2 * BYTES_PER_WORD,
       'zoneCount-derived weight support': zoneCount * blockCount * 2 * BYTES_PER_WORD,
       'zoneCount-derived tile weighted state':
@@ -114,7 +114,8 @@ export function preflightTiledFlowSmoothing<Parameters>(
   );
   // In the full-width sort bucket, a short final run can still round up to the full width.
   const sortInvocationCount =
-    plan.tileOriginCount * Math.ceil(plan.zoneCount / RADIATION_SORT_RUN_WIDTH) *
+    plan.tileOriginCount *
+    Math.ceil(plan.zoneCount / RADIATION_SORT_RUN_WIDTH) *
     RADIATION_SORT_RUN_WIDTH;
   preflightWGSLKernelNode(graph, {
     id: `${id} zoneCount-derived local sort`,
@@ -172,9 +173,17 @@ export function createTiledFlowSmoothingRadiusNodes<Parameters>(
     settings;
   const {zoneCount, tileOriginCount, tilePairCount, blockCount, tileBlockCount} = plan;
   const summaries = createTransientView(
-    graph, `${id}-radius-summaries`, 'uint32', tileBlockCount * FLOW_SMOOTHING_SUMMARY_WORD_COUNT
+    graph,
+    `${id}-radius-summaries`,
+    'uint32',
+    tileBlockCount * FLOW_SMOOTHING_SUMMARY_WORD_COUNT
   );
-  const candidates = createTransientView(graph, `${id}-radius-candidates`, 'uint32x2', tileBlockCount);
+  const candidates = createTransientView(
+    graph,
+    `${id}-radius-candidates`,
+    'uint32x2',
+    tileBlockCount
+  );
   const createRun = (run: number): TileDistanceRun => ({
     distances: createTransientView(graph, `${id}-distance-keys-${run}`, 'uint32', tilePairCount),
     destinations: createTransientView(graph, `${id}-distance-zones-${run}`, 'uint32', tilePairCount)
@@ -289,9 +298,9 @@ override FIRST_ORIGIN: u32;`,
         body: /* wgsl */ `
   var best = 0xffffffffu;
   var farthest = 0u;
-  for (var block = 0u; block < ${FLOW_SMOOTHING_MAXIMUM_BLOCK_COUNT}u; block++) {
-    if (block >= BLOCK_COUNT) { break; }
-    let word = candidatesOffset + (index * BLOCK_COUNT + block) * 2u;
+  for (var blockIndex = 0u; blockIndex < ${FLOW_SMOOTHING_MAXIMUM_BLOCK_COUNT}u; blockIndex++) {
+    if (blockIndex >= BLOCK_COUNT) { break; }
+    let word = candidatesOffset + (index * BLOCK_COUNT + blockIndex) * 2u;
     best = min(best, candidates[word]);
     farthest = max(farthest, candidates[word + 1u]);
   }
@@ -315,14 +324,24 @@ export function createTiledFlowSmoothingMeanNodes<Parameters>(
 ): GPUCommandNode<Parameters>[] {
   const {id, operation, plan, kernelWeights, matrix, smoothed} = settings;
   const {zoneCount, tileOriginCount, tilePairCount, blockCount} = plan;
-  const support = createTransientView(graph, `${id}-weight-support`, 'uint32x2', zoneCount * blockCount);
+  const support = createTransientView(
+    graph,
+    `${id}-weight-support`,
+    'uint32x2',
+    zoneCount * blockCount
+  );
   const meanState = createTransientView(
     graph,
     `${id}-tile-weighted-state`,
     'uint32',
     tilePairCount * FLOW_SMOOTHING_MEAN_STATE_WORD_COUNT
   );
-  const rowSmoothed = createTransientView(graph, `${id}-tile-origin-means`, 'float32', tilePairCount);
+  const rowSmoothed = createTransientView(
+    graph,
+    `${id}-tile-origin-means`,
+    'float32',
+    tilePairCount
+  );
   const blockDeclarations = /* wgsl */ `
 override ZONE_COUNT: u32;
 override BLOCK_COUNT: u32;
@@ -348,9 +367,19 @@ const BLOCK_WIDTH: u32 = ${FLOW_SMOOTHING_BLOCK_WIDTH}u;`;
       const bindings = [
         weightsBinding,
         getWGSLKernelBinding('support', support),
-        {name: 'values', view: origins ? matrix : rowSmoothed, type: 'u32', access: 'read'} as const,
+        {
+          name: 'values',
+          view: origins ? matrix : rowSmoothed,
+          type: 'u32',
+          access: 'read'
+        } as const,
         getWGSLKernelBinding('meanState', meanState, 'read_write'),
-        {name: 'means', view: origins ? rowSmoothed : smoothed, type: 'u32', access: 'read_write'} as const
+        {
+          name: 'means',
+          view: origins ? rowSmoothed : smoothed,
+          type: 'u32',
+          access: 'read_write'
+        } as const
       ];
       for (let block = 0; block < blockCount; block++) {
         nodes.push(

@@ -278,8 +278,8 @@ export function getSpatialLagImpactsFromTraces(
     const errorBound = Number.EPSILON * (4 * roundingMagnitude + 4 * magnitude);
     const recovered = averageSpatialLagImpact(beta, scaledRho * accumulator, rowCount);
     const relativeError = errorBound / Math.abs(accumulator) + 8 * Number.EPSILON;
-    const relativeBudget = SPATIAL_LAG_INDIRECT_RELATIVE_TOLERANCE /
-      (1 + SPATIAL_LAG_INDIRECT_RELATIVE_TOLERANCE);
+    const relativeBudget =
+      SPATIAL_LAG_INDIRECT_RELATIVE_TOLERANCE / (1 + SPATIAL_LAG_INDIRECT_RELATIVE_TOLERANCE);
     if (
       Number.isFinite(recovered) &&
       recovered !== 0 &&

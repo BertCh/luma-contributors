@@ -96,15 +96,26 @@ export class GPUDifferentiableFieldSampling implements GPUCommandNodeProducer {
     const identity = {id, contributor: OPERATION};
     validateRequirement(
       id,
-      snapshot.output !== null && typeof snapshot.output === 'object' && !Array.isArray(snapshot.output),
+      snapshot.output !== null &&
+        typeof snapshot.output === 'object' &&
+        !Array.isArray(snapshot.output),
       'output must be a map of caller-owned graph views'
     );
-    const output = captureConstructionFields(snapshot.output, ['velocities', 'jacobians', 'validity']);
+    const output = captureConstructionFields(snapshot.output, [
+      'velocities',
+      'jacobians',
+      'validity'
+    ]);
     const spatialContext = resolveGPUSpatialContext(id, snapshot.spatialContext, {
       coordinateSpaces: ['planar'],
       metrics: ['native']
     });
-    validateFlowSamplingInput(id, snapshot, MAXIMUM_SAMPLE_COUNT, GPU_DIFFERENTIABLE_FIELD_SAMPLING_PARAMETER_LENGTH);
+    validateFlowSamplingInput(
+      id,
+      snapshot,
+      MAXIMUM_SAMPLE_COUNT,
+      GPU_DIFFERENTIABLE_FIELD_SAMPLING_PARAMETER_LENGTH
+    );
     validateSinglePackedView(output.velocities, ['float32x2'], identity, 'output.velocities');
     validateSinglePackedView(output.jacobians, ['float32x4'], identity, 'output.jacobians');
     validateSinglePackedView(output.validity, ['uint32'], identity, 'output.validity');
@@ -122,7 +133,8 @@ export class GPUDifferentiableFieldSampling implements GPUCommandNodeProducer {
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, props} = this;
-    const {positions, velocities, fieldValidity, parameters, fieldWidth, fieldHeight, output} = props;
+    const {positions, velocities, fieldValidity, parameters, fieldWidth, fieldHeight, output} =
+      props;
     validateGraphChunkBindingRanges(graph, id, {
       ...getFlowSamplingInputViews(props),
       ...getOutputViews(output)

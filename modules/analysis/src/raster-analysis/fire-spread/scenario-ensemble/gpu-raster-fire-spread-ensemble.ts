@@ -96,8 +96,10 @@ export type GPURasterFireSpreadEnsembleProps = Pick<
 /**
  * Rebinds one compiled fire model to independent caller buffers, then folds its binary arrival
  * events with GPUScenarioEnsemble. A complete world contributes at every cell, including zero
- * where there is no arrival by the deadline. Fold with a strict 0.5 threshold for the fraction
- * of complete worlds with an arrival by that deadline. Read summary.validCount for its denominator.
+ * where there is no arrival by the deadline. With moment origin zero and unit one, read
+ * summary.mean for the fraction of converged worlds with an arrival by that deadline and
+ * summary.validCount for its denominator. A strict 0.5 threshold counts the same events and
+ * divides by all accepted worlds in summary.exceedanceProbability.
  *
  * One world per batch. Shared head rate, validity, barriers and optional ellipse maps are
  * read-only. Every encoding initializes the world from its own ignition and parameter buffers.
@@ -105,7 +107,10 @@ export type GPURasterFireSpreadEnsembleProps = Pick<
  * Compile-time: grid, cellSizeMode, stencil, maximumIterations, dispatchMode, frontierCapacity,
  * buffer identities and layouts, world count and fold layout. Per-frame: buffer contents.
  */
-export class GPURasterFireSpreadEnsemble extends GPUScenarioEnsemble implements GPUCommandNodeProducer {
+export class GPURasterFireSpreadEnsemble
+  extends GPUScenarioEnsemble
+  implements GPUCommandNodeProducer
+{
   constructor(input: GPURasterFireSpreadEnsembleProps) {
     super(getEnsembleProps(input));
   }
@@ -148,13 +153,15 @@ function getEnsembleProps(input: GPURasterFireSpreadEnsembleProps): GPUScenarioE
     'worlds must be an array with at least one scenario'
   );
   const shared = captureConstructionFields(captured.shared, SHARED_FIELDS);
-  const fold = captured.fold && captureConstructionFields(captured.fold, [
-    'binCount',
-    'thresholdCount',
-    'parameters',
-    'percentileParameters',
-    'state'
-  ]);
+  const fold =
+    captured.fold &&
+    captureConstructionFields(captured.fold, [
+      'binCount',
+      'thresholdCount',
+      'parameters',
+      'percentileParameters',
+      'state'
+    ]);
   const parameterOwners = new Map<object, string>();
   const sharedBuffers = [
     ['seed', seed],
@@ -173,7 +180,9 @@ function getEnsembleProps(input: GPURasterFireSpreadEnsembleProps): GPUScenarioE
       `${path} must supply parameters, ignitionMask and output`
     );
     const {parameters, ignitionMask, output} = captureConstructionFields(world, [
-      'parameters', 'ignitionMask', 'output'
+      'parameters',
+      'ignitionMask',
+      'output'
     ]);
     validateRequirement(
       id,
@@ -181,7 +190,11 @@ function getEnsembleProps(input: GPURasterFireSpreadEnsembleProps): GPUScenarioE
       `${path}.output must supply the world result buffers`
     );
     const ports = captureConstructionFields(output, [
-      'arrivalTime', 'spreadDirection', 'values', 'validity', 'status'
+      'arrivalTime',
+      'spreadDirection',
+      'values',
+      'validity',
+      'status'
     ]);
     validateRequirement(
       id,
@@ -281,7 +294,11 @@ function getModelNodes(
   const arrivalTime = formatView(state['arrivalTime'], 'float32');
   const converged = formatView(state['converged'], 'uint32');
   const validity = output.validity;
-  validateRequirement(id, validity !== undefined, 'model output.validity must supply the fold validity view');
+  validateRequirement(
+    id,
+    validity !== undefined,
+    'model output.validity must supply the fold validity view'
+  );
   const fire = new GPURasterFireSpread({
     ...options,
     id: `${id}-fire`,

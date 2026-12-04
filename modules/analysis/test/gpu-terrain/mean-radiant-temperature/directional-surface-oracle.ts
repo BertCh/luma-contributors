@@ -67,7 +67,9 @@ export const MIXED_SURFACES: DirectionalSurfaceCell = {
 };
 
 /** Test fixture encoder. A sentinel row precedes the data to exercise the binding offset. */
-export function packDirectionalSurfaceCells(cells: readonly DirectionalSurfaceCell[]): Float32Array {
+export function packDirectionalSurfaceCells(
+  cells: readonly DirectionalSurfaceCell[]
+): Float32Array {
   return new Float32Array([
     -1,
     -1,

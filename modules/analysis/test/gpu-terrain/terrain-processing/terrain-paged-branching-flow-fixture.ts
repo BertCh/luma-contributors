@@ -45,11 +45,7 @@ export function makeSplitAndRejoinBasin() {
 
 // 16 splits into 8, 4, 4. After local injection: east 10, south 5, southeast 3+4+5=12.
 // Confluence collects 4+10+12=26, returns north with 26, and delivers 26+5=31 at the outlet.
-export const SPLIT_AND_REJOIN_VALUES = [
-  0, 0, 0, 0, 0,
-  0, 16, 10, 26, 0,
-  0, 5, 12, 26, 31
-];
+export const SPLIT_AND_REJOIN_VALUES = [0, 0, 0, 0, 0, 0, 16, 10, 26, 0, 0, 5, 12, 26, 31];
 
 export function computeMonolithicBranchingTransport(
   grid: GPURasterMetadata,
@@ -71,7 +67,8 @@ export function cropBranchingPage(
     const lastCell = firstCell + tile.width;
     values.set(input.values.subarray(firstCell, lastCell), row * tile.width);
     fractions.set(input.fractions.subarray(firstCell * 8, lastCell * 8), row * tile.width * 8);
-    if (input.validity) validity?.set(input.validity.subarray(firstCell, lastCell), row * tile.width);
+    if (input.validity)
+      validity?.set(input.validity.subarray(firstCell, lastCell), row * tile.width);
   }
   return {fractions, values, validity};
 }

@@ -35,11 +35,14 @@ function makeStatus(fixture: Fixture) {
       inputIncomplete: inputIncomplete.view,
       approximation: approximation.view
     },
-    read: async () => (await Promise.all([
-      readIntegers(complete.buffer, complete.view.byteOffset),
-      readIntegers(inputIncomplete.buffer, inputIncomplete.view.byteOffset),
-      readIntegers(approximation.buffer, approximation.view.byteOffset)
-    ])).flat()
+    read: async () =>
+      (
+        await Promise.all([
+          readIntegers(complete.buffer, complete.view.byteOffset),
+          readIntegers(inputIncomplete.buffer, inputIncomplete.view.byteOffset),
+          readIntegers(approximation.buffer, approximation.view.byteOffset)
+        ])
+      ).flat()
   };
 }
 
@@ -102,22 +105,26 @@ it('encodes scene rows, matches decoded CPU rankings, and measures exact top-1 r
       codebookCount: reference.codebookCount,
       codebook: codebook.view
     };
-    fixture.graph.add(new GPUSplatCodebookEncode({
-      ...shape,
-      features: features.view,
-      mask: fixture.view('uint32', reference.mask, 8).view,
-      validity: fixture.view('uint32', reference.validity, 12).view,
-      weightSum: fixture.view('float32', reference.weightSum, 24).view,
-      output: {codes: codes.view, status: encodeStatus.views}
-    }));
-    fixture.graph.add(new GPUSplatCodebookQuery({
-      ...shape,
-      codes: codes.view,
-      query: query.view,
-      sourceIds: sourceIds.view,
-      inputStatus: encodeStatus.views,
-      output: retrieval.views
-    }));
+    fixture.graph.add(
+      new GPUSplatCodebookEncode({
+        ...shape,
+        features: features.view,
+        mask: fixture.view('uint32', reference.mask, 8).view,
+        validity: fixture.view('uint32', reference.validity, 12).view,
+        weightSum: fixture.view('float32', reference.weightSum, 24).view,
+        output: {codes: codes.view, status: encodeStatus.views}
+      })
+    );
+    fixture.graph.add(
+      new GPUSplatCodebookQuery({
+        ...shape,
+        codes: codes.view,
+        query: query.view,
+        sourceIds: sourceIds.view,
+        inputStatus: encodeStatus.views,
+        output: retrieval.views
+      })
+    );
     await fixture.run();
     const packedCodes = await readIntegers(codes.buffer, codes.view.byteOffset);
     expect(packedCodes).toEqual([0, 0x00020001, 0xffff0001, 0xffffffff, 0xffffffff, 0xffff0002]);
@@ -188,26 +195,30 @@ it('breaks float32 ties by code order and scores differences in an interior comp
       inputIncomplete: fixture.view('uint32', Uint32Array.of(0), 12),
       approximation: fixture.view('uint32', Uint32Array.of(0), 16)
     };
-    fixture.graph.add(new GPUSplatCodebookEncode({
-      ...shape,
-      features: feature.view,
-      inputStatus: {
-        complete: fixture.view('uint32', Uint32Array.of(1), 20).view,
-        candidateOverflow: losses.candidateOverflow.view,
-        precisionCullCount: losses.precisionCullCount.view,
-        inputIncomplete: losses.inputIncomplete.view,
-        approximation: losses.approximation.view
-      },
-      output: {codes: codes.view, status: encodeStatus.views}
-    }));
-    fixture.graph.add(new GPUSplatCodebookQuery({
-      ...shape,
-      codes: codes.view,
-      query: feature.view,
-      sourceIds: fixture.view('uint32', ids).view,
-      inputStatus: encodeStatus.views,
-      output: retrieval.views
-    }));
+    fixture.graph.add(
+      new GPUSplatCodebookEncode({
+        ...shape,
+        features: feature.view,
+        inputStatus: {
+          complete: fixture.view('uint32', Uint32Array.of(1), 20).view,
+          candidateOverflow: losses.candidateOverflow.view,
+          precisionCullCount: losses.precisionCullCount.view,
+          inputIncomplete: losses.inputIncomplete.view,
+          approximation: losses.approximation.view
+        },
+        output: {codes: codes.view, status: encodeStatus.views}
+      })
+    );
+    fixture.graph.add(
+      new GPUSplatCodebookQuery({
+        ...shape,
+        codes: codes.view,
+        query: feature.view,
+        sourceIds: fixture.view('uint32', ids).view,
+        inputStatus: encodeStatus.views,
+        output: retrieval.views
+      })
+    );
     await fixture.run();
     // Both dot products are one and 1 + 2^-28 rounds to one in float32. Code zero wins.
     expect(await readIntegers(codes.buffer, codes.view.byteOffset)).toEqual([0xffff0000]);
@@ -248,21 +259,23 @@ it('replays empty-scene status while two unused outputs share a backing word', a
     sharedEmpty.buffer.write(Uint32Array.of(0xfedcba98), sharedEmpty.view.byteOffset);
     const query = fixture.view('float32', Float32Array.of(1, 0), 8);
     const status = makeStatus(fixture);
-    fixture.graph.add(new GPUSplatCodebookQuery({
-      rowCount: 0,
-      featureCount: 2,
-      codebookCount: 1,
-      codebook: fixture.view('float32', Float32Array.of(1, 0)).view,
-      codes: fixture.view('uint32', new Uint32Array(0)).view,
-      query: query.view,
-      sourceIds: fixture.view('uint32', new Uint32Array(0)).view,
-      output: {
-        scores: fixture.view('float32', new Float32Array(0)).view,
-        validity: sharedEmpty.view,
-        sourceIds: sharedEmpty.view,
-        status: status.views
-      }
-    }));
+    fixture.graph.add(
+      new GPUSplatCodebookQuery({
+        rowCount: 0,
+        featureCount: 2,
+        codebookCount: 1,
+        codebook: fixture.view('float32', Float32Array.of(1, 0)).view,
+        codes: fixture.view('uint32', new Uint32Array(0)).view,
+        query: query.view,
+        sourceIds: fixture.view('uint32', new Uint32Array(0)).view,
+        output: {
+          scores: fixture.view('float32', new Float32Array(0)).view,
+          validity: sharedEmpty.view,
+          sourceIds: sharedEmpty.view,
+          status: status.views
+        }
+      })
+    );
     await fixture.run();
     expect(await status.read()).toEqual([1, 0, 1]);
     query.buffer.write(Float32Array.of(0, 0), query.view.byteOffset);
@@ -271,7 +284,9 @@ it('replays empty-scene status while two unused outputs share a backing word', a
     query.buffer.write(Float32Array.of(1, 0), query.view.byteOffset);
     await fixture.run();
     expect(await status.read()).toEqual([1, 0, 1]);
-    expect(await readIntegers(sharedEmpty.buffer, sharedEmpty.view.byteOffset)).toEqual([0xfedcba98]);
+    expect(await readIntegers(sharedEmpty.buffer, sharedEmpty.view.byteOffset)).toEqual([
+      0xfedcba98
+    ]);
   } finally {
     fixture.destroy();
   }
@@ -292,21 +307,23 @@ it('queries resident words independently and rewrites validity and loss on repla
     const inputIncomplete = fixture.view('uint32', Uint32Array.of(0), 12);
     const approximation = fixture.view('uint32', Uint32Array.of(0), 16);
     const retrieval = makeQueryOutput(fixture, rowCount);
-    fixture.graph.add(new GPUSplatCodebookQuery({
-      rowCount,
-      featureCount: 2,
-      codebookCount: 2,
-      codebook: codebook.view,
-      codes: codes.view,
-      query: query.view,
-      sourceIds: fixture.view('uint32', sourceValues, 16).view,
-      inputStatus: {
-        complete: complete.view,
-        inputIncomplete: inputIncomplete.view,
-        approximation: approximation.view
-      },
-      output: retrieval.views
-    }));
+    fixture.graph.add(
+      new GPUSplatCodebookQuery({
+        rowCount,
+        featureCount: 2,
+        codebookCount: 2,
+        codebook: codebook.view,
+        codes: codes.view,
+        query: query.view,
+        sourceIds: fixture.view('uint32', sourceValues, 16).view,
+        inputStatus: {
+          complete: complete.view,
+          inputIncomplete: inputIncomplete.view,
+          approximation: approximation.view
+        },
+        output: retrieval.views
+      })
+    );
     await fixture.run();
     await retrieval.check([0, NaN, NaN], sourceValues, [0, 0, 0]);
 
@@ -373,10 +390,8 @@ it('encodes lifted means with the compositor visibility, validity, and scene ord
       cameraKind: 'orthographic',
       cameraParameters: fixture.view('float32', camera).view,
       output: {
-        records: fixture.view(
-          'float32',
-          new Float32Array(rowCount * GPU_SPLAT_FRAME_RECORD_STRIDE)
-        ).view,
+        records: fixture.view('float32', new Float32Array(rowCount * GPU_SPLAT_FRAME_RECORD_STRIDE))
+          .view,
         tileOffsets: fixture.view('uint32', new Uint32Array(3)).view,
         sceneRows: fixture.view('uint32', new Uint32Array(rowCount * 2)).view,
         status: {
@@ -404,18 +419,22 @@ it('encodes lifted means with the compositor visibility, validity, and scene ord
         approximation: fixture.view('uint32', new Uint32Array(1)).view
       }
     };
-    fixture.graph.add(new GPUSplatFeatureLifting({
-      mode: 'feature',
-      featureCount: 2,
-      minimumAlpha: 0.02,
-      views: [{
-        frame: frame.port,
-        values: fixture.view('float32', Float32Array.of(0, 2, 3, 0)).view,
-        status: {complete: imageComplete.view}
-      }],
-      query: fixture.view('float32', Float32Array.of(1, 1)).view,
-      output: lifted
-    }));
+    fixture.graph.add(
+      new GPUSplatFeatureLifting({
+        mode: 'feature',
+        featureCount: 2,
+        minimumAlpha: 0.02,
+        views: [
+          {
+            frame: frame.port,
+            values: fixture.view('float32', Float32Array.of(0, 2, 3, 0)).view,
+            status: {complete: imageComplete.view}
+          }
+        ],
+        query: fixture.view('float32', Float32Array.of(1, 1)).view,
+        output: lifted
+      })
+    );
     const shape = {
       rowCount,
       featureCount: 2,
@@ -424,24 +443,28 @@ it('encodes lifted means with the compositor visibility, validity, and scene ord
     };
     const codes = fixture.view('uint32', new Uint32Array(2));
     const encodeStatus = makeStatus(fixture);
-    fixture.graph.add(new GPUSplatCodebookEncode({
-      ...shape,
-      features: lifted.mean,
-      validity: lifted.validity,
-      weightSum: lifted.weightSum,
-      inputStatus: lifted.status,
-      output: {codes: codes.view, status: encodeStatus.views}
-    }));
+    fixture.graph.add(
+      new GPUSplatCodebookEncode({
+        ...shape,
+        features: lifted.mean,
+        validity: lifted.validity,
+        weightSum: lifted.weightSum,
+        inputStatus: lifted.status,
+        output: {codes: codes.view, status: encodeStatus.views}
+      })
+    );
     const sourceIds = Uint32Array.of(42, 17, 78);
     const retrieval = makeQueryOutput(fixture, rowCount);
-    fixture.graph.add(new GPUSplatCodebookQuery({
-      ...shape,
-      codes: codes.view,
-      query: fixture.view('float32', Float32Array.of(0, 1)).view,
-      sourceIds: fixture.view('uint32', sourceIds).view,
-      inputStatus: encodeStatus.views,
-      output: retrieval.views
-    }));
+    fixture.graph.add(
+      new GPUSplatCodebookQuery({
+        ...shape,
+        codes: codes.view,
+        query: fixture.view('float32', Float32Array.of(0, 1)).view,
+        sourceIds: fixture.view('uint32', sourceIds).view,
+        inputStatus: encodeStatus.views,
+        output: retrieval.views
+      })
+    );
     await fixture.run();
     expect(await readIntegers(codes.buffer)).toEqual([0x00010000, 0xffffffff]);
     await retrieval.check([0, 1, NaN], sourceIds, [1, 0, 1]);

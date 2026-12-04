@@ -227,7 +227,14 @@ export const SPLAT_VOXEL_CASES: KernelAuditCase[] = [
     exportName: 'GPUVolumeSplatFitSequence',
     name: 'maximum frame count on a small grid within the shared command budget',
     build: context =>
-      buildVolumeFitSequence(context, [2, 2, 2], GPU_VOLUME_SPLAT_FIT_SEQUENCE_MAXIMUM_FRAMES, 1, 8, 1)
+      buildVolumeFitSequence(
+        context,
+        [2, 2, 2],
+        GPU_VOLUME_SPLAT_FIT_SEQUENCE_MAXIMUM_FRAMES,
+        1,
+        8,
+        1
+      )
   },
   ...SPLAT_VOXEL_REJECTIONS.map(
     ({name, exportName}, index): KernelAuditCase => ({

@@ -49,18 +49,30 @@ export function makeA5FaceBoundaryFixture(): Float32Array {
   if (!seam) throw new Error('The pinned A5 north face no longer has its expected edge midpoint');
   const [longitude, latitude] = seam;
   return new Float32Array([
-    longitude, latitude + 0.2,
-    longitude, latitude - 0.2,
-    longitude, latitude,
-    71, 90,
-    -129, -90,
-    -180, 10,
-    180, 10,
-    181, 0,
-    0, -91,
-    NaN, 0,
-    0, Infinity,
-    12, 55
+    longitude,
+    latitude + 0.2,
+    longitude,
+    latitude - 0.2,
+    longitude,
+    latitude,
+    71,
+    90,
+    -129,
+    -90,
+    -180,
+    10,
+    180,
+    10,
+    181,
+    0,
+    0,
+    -91,
+    NaN,
+    0,
+    0,
+    Infinity,
+    12,
+    55
   ]);
 }
 

@@ -7,7 +7,7 @@
 import {Buffer} from '@luma.gl/core';
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
-import {expect, it} from 'vitest';
+import {expect, it, vi} from 'vitest';
 import {WgslParser} from 'wgsl_reflect';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {
@@ -23,10 +23,12 @@ import {
 import {decodeBlockCodecOracle, encodeBlockCodecOracle} from '../block-codec/block-codec-oracle';
 import {evaluateCodecChoices} from './analysis-aware-codec-reference';
 import {getFocalTaskResult, makeQuantizedFocalFixture} from './compressed-focal-reference';
+import {getCoreFocalResults, makeCoreFocalFixture} from './core-window-reference';
 
 function makeProps(
   graph: GPUCommandGraph,
-  observeTask?: (id: string, grid: Readonly<GPURasterMetadata>) => void
+  observeTask?: (id: string, grid: Readonly<GPURasterMetadata>) => void,
+  rowCount = 2
 ): GPUAnalysisAwareCodecSelectionProps {
   const word = (id: string, length: number) => createTransientView(graph, id, 'uint32', length);
   const float = (id: string, length: number) => createTransientView(graph, id, 'float32', length);
@@ -40,11 +42,11 @@ function makeProps(
     },
     task: {
       kind: 'classification',
-      rowCount: 2,
+      rowCount,
       estimatedCommandNodeCount: 1,
       getCommandNodes(graph, {id, grid, result}) {
         observeTask?.(id, grid);
-        expect(this.rowCount).toBe(2);
+        expect(this.rowCount).toBe(rowCount);
         const scratch = createTransientView(graph, `${id}-values`, 'uint32', this.rowCount);
         for (const view of [result.values, result.validity, result.status.complete]) {
           expect(view.buffer.usage & Buffer.COPY_DST).toBe(Buffer.COPY_DST);
@@ -167,11 +169,15 @@ it('validates compressed focal task options and snapshots them for direct BC4 gr
       'outputs must not share buffers with inputs'
     );
     expect(
-      () => new GPUAnalysisAwareCodecSelection({
-        ...props,
-        task,
-        candidates: [candidates[0], {kind: 'bc4', status: null as unknown as typeof candidateStatus}]
-      })
+      () =>
+        new GPUAnalysisAwareCodecSelection({
+          ...props,
+          task,
+          candidates: [
+            candidates[0],
+            {kind: 'bc4', status: null as unknown as typeof candidateStatus}
+          ]
+        })
     ).toThrow('analysis-aware-codec-selection candidates[1].status must supply complete');
 
     const selector = new GPUAnalysisAwareCodecSelection({...props, candidates, task});
@@ -194,7 +200,8 @@ it('validates compressed focal task options and snapshots them for direct BC4 gr
     const scoreNode = nodes.find(node => node.id.endsWith('-candidate-1-score'));
     expect(
       scoreNode?.resources?.some(
-        resource => 'buffer' in resource && resource.buffer === complete && resource.usage === 'storage-read'
+        resource =>
+          'buffer' in resource && resource.buffer === complete && resource.usage === 'storage-read'
       )
     ).toBe(true);
     const kernels = getGPUCommandNodeKernelSources(nodes);
@@ -239,6 +246,167 @@ it('scores the whole supplied grid, including a halo center that changes feasibi
   expect(score(reference, result).selectedCandidateIndex).toBe(0);
 });
 
+it('validates and captures the half-open task core before declaring compact comparisons', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const props = makeProps(graph, undefined, 15);
+    const core = {column: 1, row: 1, width: 3, height: 2};
+    const task: GPUAnalysisAwareCodecTask = {...props.task, kind: 'statistic', core};
+    const refuse = (patch: Partial<GPUAnalysisAwareCodecTask>, message: string) => {
+      expect(
+        () =>
+          new GPUAnalysisAwareCodecSelection({
+            ...props,
+            id: 'core-validation',
+            task: {...task, ...patch}
+          })
+      ).toThrow(`core-validation ${message}`);
+    };
+    refuse(
+      {core: null as unknown as typeof core},
+      'task.core must supply column, row, width and height within the grid'
+    );
+    refuse({core: {...core, column: -1}}, 'task.core.column must be an integer in [0, 5]');
+    refuse({core: {...core, row: 1.5}}, 'task.core.row must be an integer in [0, 3]');
+    refuse({core: {...core, width: 5}}, 'task.core.width must be an integer in [0, 4]');
+    refuse({core: {...core, height: 3}}, 'task.core.height must be an integer in [0, 2]');
+    refuse({rowCount: 14}, 'task.rowCount must be 15 for task.core (one row per grid cell)');
+
+    const selectors = [
+      {
+        selector: new GPUAnalysisAwareCodecSelection({...props, id: 'core', task}),
+        expected: {INVOCATION_COUNT: 6, CORE_START: 6, CORE_WIDTH: 3, GRID_WIDTH: 5, CORE_EMPTY: 0}
+      },
+      {
+        selector: new GPUAnalysisAwareCodecSelection({
+          ...props,
+          id: 'shifted-core',
+          task: {...task, core: {...core, column: 2}}
+        }),
+        // Same dispatch extent, with a different fixed row mapping for this tile graph.
+        expected: {INVOCATION_COUNT: 6, CORE_START: 7, CORE_WIDTH: 3, GRID_WIDTH: 5, CORE_EMPTY: 0}
+      },
+      {
+        selector: new GPUAnalysisAwareCodecSelection({
+          ...props,
+          id: 'empty-core',
+          task: {...task, core: {column: 5, row: 3, width: 0, height: 0}}
+        }),
+        expected: {INVOCATION_COUNT: 1, CORE_START: 20, CORE_WIDTH: 1, GRID_WIDTH: 5, CORE_EMPTY: 1}
+      }
+    ];
+    core.column = 3;
+    task.core = undefined;
+    for (const {selector, expected} of selectors) {
+      const nodes = selector.getCommandNodes(graph);
+      expect(nodes.length).toBeLessThanOrEqual(selector.estimatedCommandNodeCount);
+      const comparisons = getGPUCommandNodeKernelSources(nodes).filter(kernel =>
+        kernel.id.endsWith('-compare')
+      );
+      expect(comparisons).toHaveLength(2);
+      for (const kernel of comparisons) {
+        expect(kernel.constants).toMatchObject(expected);
+        expect(kernel.source).toContain('referenceValuesOffset + cellIndex');
+        expect(kernel.source).toContain('decodedValuesOffset + cellIndex');
+        expect(kernel.source).toContain('exceedsTolerance[exceedsToleranceOffset + index] = 0u;');
+        expect(() => new WgslParser().parse(kernel.source)).not.toThrow();
+      }
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+it('declares every candidate when selector scratch IDs are occupied', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const props = makeProps(graph);
+    for (const name of [
+      'tile-scores',
+      'tile-reference-result-values',
+      'tile-candidate-0-differences',
+      'tile-candidate-0-reduce-error-level-0-values',
+      'tile-candidate-1-compressed',
+      'tile-candidate-1-decoded',
+      'tile-candidate-1-task-result-values'
+    ]) {
+      createTransientView(graph, name, 'uint32', 1);
+    }
+    const selector = new GPUAnalysisAwareCodecSelection({...props, id: 'tile'});
+    const nodes = selector.getCommandNodes(graph);
+    expect(nodes.map(node => node.id)).toContain('tile-candidate-0-compare');
+
+    for (const occupiedId of [
+      'tile-internal-candidate-0-differences',
+      'tile-internal-candidate-1-task-result-complete'
+    ]) {
+      const collisionGraph = new GPUCommandGraph(device);
+      const adapterCalls: string[] = [];
+      const collisionProps = makeProps(collisionGraph, invocationId => {
+        adapterCalls.push(invocationId);
+      });
+      const caller = createTransientView(collisionGraph, occupiedId, 'uint32', 1);
+      createTransientView(collisionGraph, `${occupiedId}-1`, 'uint32', 1);
+      const allocate = vi.spyOn(collisionGraph, 'createTransientBuffer');
+      const selectorWithCollision = new GPUAnalysisAwareCodecSelection({
+        ...collisionProps,
+        id: 'tile'
+      });
+      const collisionNodes = selectorWithCollision.getCommandNodes(collisionGraph);
+      expect(collisionNodes.map(node => node.id)).toEqual(nodes.map(node => node.id));
+      expect(
+        allocate.mock.results.some(
+          result => result.type === 'return' && result.value.id === `${occupiedId}-2`
+        )
+      ).toBe(true);
+      expect(
+        collisionGraph.createDataView(caller.buffer, {format: 'uint32', length: 1}).buffer
+      ).toBe(caller.buffer);
+      expect(adapterCalls).toEqual(['tile-reference-adapter', 'tile-candidate-1-task-adapter']);
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+it('crops focal results after reading the halo and leaves empty cores unscorable', () => {
+  const {grid, source, mask, core} = makeCoreFocalFixture();
+  const options = {radius: 1, statistic: 'minimum'} as const;
+  const whole = getCoreFocalResults(grid, source, mask, options);
+  const cropped = getCoreFocalResults(grid, source, mask, options, core);
+  expect(cropped.reference.rows.slice(0, 6)).toEqual([0, 0, 0, 3, 200, undefined]);
+  expect(cropped.reference.rows.slice(6)).toEqual([0, 0, 0, 7, undefined, undefined]);
+  expect(cropped.result.rows).toEqual(cropped.reference.rows);
+  expect(whole.reference.rows[14]).toBe(source[14]);
+  expect(whole.result.rows[14]).toBe(3);
+
+  const score = ({reference, result, encodedByteLength}: typeof whole) =>
+    evaluateCodecChoices('statistic', 0, reference, [
+      {result: reference, encodedByteLength: source.length * 8, approximate: false},
+      {result, encodedByteLength, approximate: true}
+    ]);
+  expect(score(whole)).toMatchObject({selectedCandidateIndex: 0, complete: 1});
+  expect(score(cropped)).toMatchObject({selectedCandidateIndex: 1, complete: 1, approximation: 1});
+  expect(score(cropped).table[1]).toMatchObject({error: 0, count: 9, withinTolerance: 1});
+  for (const empty of [
+    {...core, width: 0},
+    {...core, height: 0}
+  ]) {
+    const scores = score(getCoreFocalResults(grid, source, mask, options, empty));
+    expect(scores).toMatchObject({
+      selectedCandidateIndex: 0xffffffff,
+      complete: 0,
+      validity: 0,
+      approximation: 0
+    });
+    for (const row of scores.table) {
+      expect(row).toMatchObject({error: NaN, count: 0, validity: 0, withinTolerance: 0});
+    }
+  }
+});
+
 it('excludes empty focal rows and uses valid neighbors of masked or nonfinite centers', () => {
   const grid: GPURasterMetadata = {
     width: 5,
@@ -253,7 +421,13 @@ it('excludes empty focal rows and uses valid neighbors of masked or nonfinite ce
   const result = getFocalTaskResult(grid, decoded, mask, 1, 'minimum');
   expect(reference.rows).toEqual([1, -2, -2, -2, undefined]);
   expect(result.rows).toEqual([1, -1.5, -1.5, -1.5, undefined]);
-  expect(getFocalTaskResult(grid, source, mask, 1, 'maximum').rows).toEqual([1, 1, -2, -2, undefined]);
+  expect(getFocalTaskResult(grid, source, mask, 1, 'maximum').rows).toEqual([
+    1,
+    1,
+    -2,
+    -2,
+    undefined
+  ]);
   const candidates = [
     {result: reference, encodedByteLength: 40, approximate: false},
     {result, encodedByteLength: 16, approximate: true}

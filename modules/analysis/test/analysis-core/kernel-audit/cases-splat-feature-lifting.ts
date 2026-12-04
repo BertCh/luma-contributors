@@ -92,21 +92,23 @@ function buildSemanticComponents(
       approximation: view('uint32', 1)
     }
   };
-  const contributor = mode === 'labels'
-    ? context.construct(GPUSplatSemanticComponents, {
-        ...common,
-        mode,
-        input: {...input, labels: view('uint32', rowCount)}
-      })
-    : context.construct(GPUSplatSemanticComponents, {
-        ...common,
-        mode,
-        input: {...input, scores: view('float32', rowCount)},
-        minimumSimilarity,
-        parameters: minimumSimilarity === undefined
-          ? view('float32', GPU_SPLAT_SEMANTIC_COMPONENTS_PARAMETER_LENGTH)
-          : undefined
-      });
+  const contributor =
+    mode === 'labels'
+      ? context.construct(GPUSplatSemanticComponents, {
+          ...common,
+          mode,
+          input: {...input, labels: view('uint32', rowCount)}
+        })
+      : context.construct(GPUSplatSemanticComponents, {
+          ...common,
+          mode,
+          input: {...input, scores: view('float32', rowCount)},
+          minimumSimilarity,
+          parameters:
+            minimumSimilarity === undefined
+              ? view('float32', GPU_SPLAT_SEMANTIC_COMPONENTS_PARAMETER_LENGTH)
+              : undefined
+        });
   const nodes = contributor.getCommandNodes(graph);
   if (nodes.length > contributor.estimatedCommandNodeCount) {
     throw new Error(
@@ -244,7 +246,13 @@ export const SPLAT_FEATURE_LIFTING_CASES: KernelAuditCase[] = [
     exportName: 'GPUSplatSemanticComponents',
     name: 'rows above the page cap',
     build: context =>
-      buildSemanticComponents(context, 'labels', GPU_SPLAT_SEMANTIC_COMPONENTS_MAXIMUM_ROWS + 1, 1, 0)
+      buildSemanticComponents(
+        context,
+        'labels',
+        GPU_SPLAT_SEMANTIC_COMPONENTS_MAXIMUM_ROWS + 1,
+        1,
+        0
+      )
   },
   {
     exportName: 'GPUSplatSemanticComponents',
@@ -256,7 +264,13 @@ export const SPLAT_FEATURE_LIFTING_CASES: KernelAuditCase[] = [
     exportName: 'GPUSplatSemanticComponents',
     name: 'round budget above the cap',
     build: context =>
-      buildSemanticComponents(context, 'labels', 2, 1, GPU_SPLAT_SEMANTIC_COMPONENTS_MAXIMUM_ITERATIONS + 1)
+      buildSemanticComponents(
+        context,
+        'labels',
+        2,
+        1,
+        GPU_SPLAT_SEMANTIC_COMPONENTS_MAXIMUM_ITERATIONS + 1
+      )
   },
   {
     exportName: 'GPUSplatSemanticComponents',

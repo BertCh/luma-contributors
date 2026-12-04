@@ -217,25 +217,27 @@ function addGridReadback(
   fixture: ReturnType<typeof makeSpatialFixture>,
   values: Float32Array,
   grid: PointCloudGrid,
-  mode: '3d' | 'north' | 'south'
+  mode: '3d' | 'north' | 'south',
+  includeFullFiniteRange = true
 ) {
   const positions = fixture.view('float32x3', values);
+  const id = includeFullFiniteRange ? 'full-range-grid' : 'rounded-grid';
   const built = createPointCloudGridIndex(
     fixture.graph,
-    'index',
+    id,
     positions.view,
     grid,
     mode !== '3d',
     mode === 'south' ? 'south' : 'north',
     undefined,
-    true
+    includeFullFiniteRange
   );
   for (const node of built.nodes) fixture.graph.add(node);
   const indices = fixture.view('uint32', new Uint32Array(built.sortedIndices.length));
   const keys = fixture.view('uint32', new Uint32Array(built.sortedKeys.length));
   const offsets = fixture.view('uint32', new Uint32Array(built.offsets.length));
   for (const node of getPointCloudKernelNodes(fixture.graph, {
-    id: 'read-grid',
+    id: `${id}-readback`,
     length: Math.max(indices.view.length, offsets.view.length),
     inputs: {
       sortedIndices: built.sortedIndices,
@@ -259,56 +261,59 @@ if (index < ${offsets.view.length}u) { writeOffsets(index, readGridOffsets(index
   });
 }
 
-it.each(['3d', 'north', 'south', 'endpoint', 'endpoint-upper-face'] as const)(
-  'preserves half-open keys and stable source order in %s mode',
-  async testMode => {
-    const device = await getWebGPUTestDevice();
-    requireTestDevice(device);
-    const fixture = makeSpatialFixture(device);
-    try {
-      const endpoint = MAXIMUM_FINITE_FLOAT32;
-      const mode = testMode === 'north' || testMode === 'south' ? testMode : '3d';
-      const endpointGrid = testMode === 'endpoint' || testMode === 'endpoint-upper-face';
-      const grid: PointCloudGrid = endpointGrid
-        ? {
-            origin: [-endpoint, endpoint, 0],
-            cellSize: testMode === 'endpoint' ? 2 ** 127 : endpoint,
-            dimensions: [testMode === 'endpoint' ? 6 : 2, 1, 1]
-          }
-        : {origin: [0, 0, 0], cellSize: 1, dimensions: [3, 2, mode === '3d' ? 2 : 1]};
-      const rows = endpointGrid
-        ? [
-            [endpoint, endpoint, 0],
-            [-endpoint, -endpoint, 0],
-            [-endpoint, endpoint, 0],
-            [0, endpoint, 0],
-            [endpoint, endpoint, 0],
-            [Infinity, endpoint, 0]
-          ]
-        : [
-            [3, 0, 0],
-            [2.75, 1.5, -endpoint],
-            [0.25, 0.25, 0],
-            [0.25, 1 - 2 ** -24, 0],
-            [0.25, 1, 1.25],
-            [1.5, 2, 0],
-            [1.5, 0.5, 2],
-            [2.75, 1.5, endpoint],
-            [1.5, 0.5, NaN],
-            [0.25, 1, 0],
-            [1.5, -0.25, 0],
-            [1.5, 0.5, 1.25]
-          ];
-      const values = new Float32Array(rows.flat());
-      const readGrid = addGridReadback(fixture, values, grid, mode);
-      await fixture.run();
-      const expected = getReferenceGridIndex(values, grid, mode);
-      expect(await readGrid()).toMatchObject(expected);
-    } finally {
-      fixture.destroy();
-    }
+it.each([
+  '3d',
+  'north',
+  'south',
+  'endpoint',
+  'endpoint-upper-face'
+] as const)('preserves half-open keys and stable source order in %s mode', async testMode => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const endpoint = MAXIMUM_FINITE_FLOAT32;
+    const mode = testMode === 'north' || testMode === 'south' ? testMode : '3d';
+    const endpointGrid = testMode === 'endpoint' || testMode === 'endpoint-upper-face';
+    const grid: PointCloudGrid = endpointGrid
+      ? {
+          origin: [-endpoint, endpoint, 0],
+          cellSize: testMode === 'endpoint' ? 2 ** 127 : endpoint,
+          dimensions: [testMode === 'endpoint' ? 6 : 2, 1, 1]
+        }
+      : {origin: [0, 0, 0], cellSize: 1, dimensions: [3, 2, mode === '3d' ? 2 : 1]};
+    const rows = endpointGrid
+      ? [
+          [endpoint, endpoint, 0],
+          [-endpoint, -endpoint, 0],
+          [-endpoint, endpoint, 0],
+          [0, endpoint, 0],
+          [endpoint, endpoint, 0],
+          [Infinity, endpoint, 0]
+        ]
+      : [
+          [3, 0, 0],
+          [2.75, 1.5, -endpoint],
+          [0.25, 0.25, 0],
+          [0.25, 1 - 2 ** -24, 0],
+          [0.25, 1, 1.25],
+          [1.5, 2, 0],
+          [1.5, 0.5, 2],
+          [2.75, 1.5, endpoint],
+          [1.5, 0.5, NaN],
+          [0.25, 1, 0],
+          [1.5, -0.25, 0],
+          [1.5, 0.5, 1.25]
+        ];
+    const values = new Float32Array(rows.flat());
+    const readGrid = addGridReadback(fixture, values, grid, mode);
+    await fixture.run();
+    const expected = getReferenceGridIndex(values, grid, mode);
+    expect(await readGrid()).toMatchObject(expected);
+  } finally {
+    fixture.destroy();
   }
-);
+});
 
 it('writes the invalid key when a normal displacement below the lower face underflows in cell units', async () => {
   const device = await getWebGPUTestDevice();
@@ -328,48 +333,57 @@ it('writes the invalid key when a normal displacement below the lower face under
   }
 });
 
-it.each(['3d', 'north', 'south'] as const)(
-  'preserves the float32 upper-face exclusion in ordinary %s mode',
-  async mode => {
-    const device = await getWebGPUTestDevice();
-    requireTestDevice(device);
-    const fixture = makeSpatialFixture(device);
-    try {
-      const values = Float32Array.of(1, 0, 0);
-      const readGrid = addGridReadback(fixture, values, ORDINARY_ROUNDING_GRID, mode);
-      await fixture.run();
-      expect(await readGrid()).toEqual({indices: [0], keys: [0xffffffff], offsets: [0, 0]});
-    } finally {
-      fixture.destroy();
+it.each([
+  '3d',
+  'north',
+  'south'
+] as const)('preserves the float32 upper-face exclusion in ordinary %s mode', async mode => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const values = Float32Array.of(1, 0, 0);
+    const readGrid = addGridReadback(fixture, values, ORDINARY_ROUNDING_GRID, mode, mode === '3d');
+    const readExactGrid =
+      mode === '3d'
+        ? undefined
+        : addGridReadback(fixture, values, ORDINARY_ROUNDING_GRID, mode, true);
+    await fixture.run();
+    expect(await readGrid()).toEqual({indices: [0], keys: [0xffffffff], offsets: [0, 0]});
+    if (readExactGrid) {
+      // The exact upper face is 1 + 2^-26, so x = 1 is still inside the raster.
+      expect(await readExactGrid()).toEqual({indices: [0], keys: [0], offsets: [0, 1]});
     }
+  } finally {
+    fixture.destroy();
   }
-);
+});
 
 it.each([
   {cellSize: 2 ** 127, cellCount: 3},
   // Finer cells require more than 32 bits at the cell size's last place.
   {cellSize: 2 ** 119, cellCount: 768}
-])(
-  'retains both rows in the last of $cellCount cells when the displacement overflows',
-  async ({cellSize, cellCount}) => {
-    const device = await getWebGPUTestDevice();
-    requireTestDevice(device);
-    const fixture = makeSpatialFixture(device);
-    try {
-      const grid: PointCloudGrid = {
-        ...THREE_CELL_ENDPOINT_GRID,
-        cellSize,
-        dimensions: [cellCount, 1, 1]
-      };
-      const readGrid = addGridReadback(fixture, THREE_CELL_ENDPOINT_POSITIONS, grid, '3d');
-      await fixture.run();
-      expect(await readGrid()).toEqual({
-        indices: [0, 1],
-        keys: [cellCount - 1, cellCount - 1],
-        offsets: [...Array(cellCount).fill(0), 2]
-      });
-    } finally {
-      fixture.destroy();
-    }
+])('retains both rows in the last of $cellCount cells when the displacement overflows', async ({
+  cellSize,
+  cellCount
+}) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const grid: PointCloudGrid = {
+      ...THREE_CELL_ENDPOINT_GRID,
+      cellSize,
+      dimensions: [cellCount, 1, 1]
+    };
+    const readGrid = addGridReadback(fixture, THREE_CELL_ENDPOINT_POSITIONS, grid, '3d');
+    await fixture.run();
+    expect(await readGrid()).toEqual({
+      indices: [0, 1],
+      keys: [cellCount - 1, cellCount - 1],
+      offsets: [...Array(cellCount).fill(0), 2]
+    });
+  } finally {
+    fixture.destroy();
   }
-);
+});

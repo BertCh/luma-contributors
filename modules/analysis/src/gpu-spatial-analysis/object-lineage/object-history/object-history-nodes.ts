@@ -9,13 +9,20 @@ import {
   type GPUCommandGraph,
   type GPUCommandNode
 } from '@luma.gl/graph/gpu-core';
-import {createWGSLKernelNode} from '../../../analysis-core/kernels/wgsl-kernel-nodes';
+import {allocateScratchResource} from '../../../analysis-core/kernels/allocate-scratch-resource';
+import {
+  createFillNode,
+  createWGSLKernelNode
+} from '../../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GPUBayesianChangeAccumulation} from '../../bayesian-change/index';
 import {read, write, type AddLineageKernel} from '../object-lineage-kernels';
 import {GPU_OBJECT_LINEAGE_NO_ROW} from '../object-lineage-types';
 import type {GPUObjectLineageChangeProps} from './gpu-object-lineage-change';
 import {
+  CHANGE_EPOCH_PARAMETERS_WGSL,
+  CHANGE_EPOCHS_WGSL,
   COMBINE_LIKELIHOODS_WGSL,
+  getChangeEpochsBody,
   getCombineLikelihoodsBody,
   getLookupHistoryBody,
   HISTORY_KEY_WGSL,
@@ -31,9 +38,9 @@ export function createObjectHistoryNodes<Parameters>(
   id: string,
   props: GPUObjectLineageChangeProps
 ): readonly GPUCommandNode<Parameters>[] {
-  const {lineage, output, epochCount, mask} = props;
+  const {lineage, output, epochCount, mask, parameters} = props;
   const {history} = lineage;
-  const {status} = output;
+  const {status, onsetEpoch, reversalEpoch} = output;
   const rowCount = mask.length;
   const observationCount = history.objectIds.length;
   const nodes: GPUCommandNode<Parameters>[] = [];
@@ -47,10 +54,16 @@ export function createObjectHistoryNodes<Parameters>(
       })
     );
   };
+  const thresholdBindings = parameters ? [read('parameters', parameters)] : [];
+  const thresholdDeclarations = parameters ? CHANGE_EPOCH_PARAMETERS_WGSL : undefined;
+  const thresholdCertificate = parameters
+    ? ' && areChangeEpochThresholdsValid(getChangeEpochThresholds())'
+    : '';
   const completenessBindings = [
     read('lineageComplete', lineage.status.complete),
     write('complete', status.complete),
-    write('inputIncomplete', status.inputIncomplete)
+    write('inputIncomplete', status.inputIncomplete),
+    ...thresholdBindings
   ];
   if (rowCount === 0) {
     add('empty-status', {
@@ -60,9 +73,10 @@ export function createObjectHistoryNodes<Parameters>(
         write('approximation', status.approximation)
       ],
       invocationCount: 1,
+      declarations: thresholdDeclarations,
       body: /* wgsl */ `
   let certified = lineageComplete[lineageCompleteOffset] == 1u;
-  complete[completeOffset] = u32(certified);
+  complete[completeOffset] = u32(certified${thresholdCertificate});
   inputIncomplete[inputIncompleteOffset] = u32(!certified);
   invalidCount[invalidCountOffset] = 0u;
   approximation[approximationOffset] = 0u;`
@@ -74,8 +88,17 @@ export function createObjectHistoryNodes<Parameters>(
     write('observationRows', output.observationRows),
     write('observationStates', output.observationStates)
   ];
+  const scratchPrefix = `${id}-internal-`;
+  const createScratch = <Format extends 'uint32' | 'float32x3'>(
+    name: string,
+    format: Format,
+    length: number
+  ) =>
+    allocateScratchResource(scratchPrefix + name, resourceId =>
+      createTransientView(graph, resourceId, format, length)
+    );
   if (observationCount > 0) {
-    const historyKeys = createTransientView(graph, `${id}-history-keys`, 'uint32', observationCount);
+    const historyKeys = createScratch('history-keys', 'uint32', observationCount);
     add('pack-keys', {
       bindings: [
         read('historyObjectIds', history.objectIds),
@@ -107,23 +130,42 @@ export function createObjectHistoryNodes<Parameters>(
     });
   }
 
-  nodes.push(
-    ...new GPUUint32Gather({
-      id: `${id}-gather-semantics`,
-      source: props.semanticLabels,
-      indices: output.observationRows,
-      output: output.semanticLabels,
-      invalidValue: GPU_OBJECT_LINEAGE_NO_ROW
-    }).getCommandNodes(graph),
-    ...new GPUGather({
-      id: `${id}-gather-appearance`,
-      source: props.appearanceEvidence,
-      indices: output.observationRows,
-      output: output.appearanceEvidence
-    }).getCommandNodes(graph)
-  );
+  if (observationCount > 0) {
+    nodes.push(
+      ...new GPUUint32Gather({
+        id: `${id}-gather-semantics`,
+        source: props.semanticLabels,
+        indices: output.observationRows,
+        output: output.semanticLabels,
+        invalidValue: GPU_OBJECT_LINEAGE_NO_ROW
+      }).getCommandNodes(graph),
+      ...new GPUGather({
+        id: `${id}-gather-appearance`,
+        source: props.appearanceEvidence,
+        indices: output.observationRows,
+        output: output.appearanceEvidence
+      }).getCommandNodes(graph)
+    );
+  } else {
+    nodes.push(
+      createFillNode(graph, {
+        id: `${id}-gather-semantics`,
+        operation: OBJECT_LINEAGE_CHANGE_ID,
+        view: output.semanticLabels,
+        type: 'u32',
+        value: `${GPU_OBJECT_LINEAGE_NO_ROW}u`
+      }),
+      createFillNode(graph, {
+        id: `${id}-gather-appearance`,
+        operation: OBJECT_LINEAGE_CHANGE_ID,
+        view: output.appearanceEvidence,
+        type: 'f32',
+        value: '0.0'
+      })
+    );
+  }
 
-  const likelihoods = createTransientView(graph, `${id}-likelihoods`, 'float32x3', rowCount);
+  const likelihoods = createScratch('likelihoods', 'float32x3', rowCount);
   const likelihoodDestination = write('likelihoods', likelihoods);
   if (observationCount > 0) {
     add('combine-likelihoods', {
@@ -149,9 +191,10 @@ export function createObjectHistoryNodes<Parameters>(
     });
   }
 
-  const bayesianComplete = createTransientView(graph, `${id}-bayesian-complete`, 'uint32', 1);
+  const bayesianComplete = createScratch('bayesian-complete', 'uint32', 1);
+  const bayesianId = scratchPrefix + 'bayesian';
   const bayesian = new GPUBayesianChangeAccumulation({
-    id: `${id}-bayesian`,
+    id: bayesianId,
     epochCount,
     priors: props.priors,
     likelihoods,
@@ -166,12 +209,30 @@ export function createObjectHistoryNodes<Parameters>(
     }
   });
   nodes.push(...bayesian.getCommandNodes(graph));
+  if (parameters) {
+    // contract-allow: single-invocation -- one series per invocation; the constructor bounds its epoch walk to MAXIMUM_EPOCH_COUNT = 64.
+    add('change-epochs', {
+      bindings: [
+        ...thresholdBindings,
+        read('observationStates', output.observationStates),
+        read('validity', output.validity),
+        read('posterior', output.posterior),
+        ...(onsetEpoch ? [write('onsetEpoch', onsetEpoch)] : []),
+        ...(reversalEpoch ? [write('reversalEpoch', reversalEpoch)] : [])
+      ],
+      invocationCount: props.objectIds.length,
+      declarations: CHANGE_EPOCHS_WGSL,
+      body: getChangeEpochsBody(epochCount, onsetEpoch !== undefined, reversalEpoch !== undefined)
+    });
+  }
   add('publish-status', {
     bindings: [...completenessBindings, read('bayesianComplete', bayesianComplete)],
     invocationCount: 1,
+    declarations: thresholdDeclarations,
     body: /* wgsl */ `
   let certified = lineageComplete[lineageCompleteOffset] == 1u;
-  complete[completeOffset] = u32(certified && bayesianComplete[bayesianCompleteOffset] == 1u);
+  complete[completeOffset] =
+    u32(certified && bayesianComplete[bayesianCompleteOffset] == 1u${thresholdCertificate});
   inputIncomplete[inputIncompleteOffset] = u32(!certified);`
   });
   return nodes;
