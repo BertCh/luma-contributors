@@ -1,9 +1,9 @@
 {
   "lumaVersion": "10.0.0",
   "entryPoints": 13,
-  "sourceFileCount": 4384,
+  "sourceFileCount": 4387,
   "contributorClassCount": 887,
-  "importStatementCount": 3381,
+  "importStatementCount": 3382,
   "imports": [
     {
       "specifier": "@luma.gl/graph/gpu-core",
@@ -11,7 +11,7 @@
     },
     {
       "specifier": "@luma.gl/graph/gpu-raster",
-      "count": 519
+      "count": 520
     },
     {
       "specifier": "@luma.gl/core",
