@@ -23,8 +23,8 @@ import {GPU_WGS84_SEMI_MAJOR_AXIS_METERS} from '@luma-contributors/analysis/anal
  * The observation mask (category, months, sample) is a buffer write and only re-encodes the index graph.
  */
 
-import {COORDINATE_SYSTEM} from '@deck.gl/core';
 import type {Layer} from '@deck.gl/core';
+
 import type {Buffer} from '@luma.gl/core';
 import {
   DrawCommandBuffer,
@@ -1634,7 +1634,7 @@ export async function createH3Aggregation(
           layers.push(
             new SpatialAnalysisSegmentLayer({
               id: `cells-group-outline-${active.serial}`,
-              coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+              coordinateSystem: 'lnglat',
               segments: active.groupOutline.endpoints,
               drawCommands: active.groupOutline.drawCommands,
               values: active.groupOutline.groups,
@@ -1662,7 +1662,7 @@ export async function createH3Aggregation(
           layers.push(
             new SpatialAnalysisSegmentLayer({
               id: `cells-set-outline-${active.serial}`,
-              coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+              coordinateSystem: 'lnglat',
               segments: active.outline.endpoints,
               drawCommands: active.outline.drawCommands,
               widthPixels: 2.6,
@@ -1719,7 +1719,7 @@ export async function createH3Aggregation(
         layers.push(
           new SpatialAnalysisSegmentLayer({
             id: 'cells-area-outline',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             segments: areaOutline,
             instanceCount: areas.outlineSegments.length / 4,
             widthPixels: 1.6,

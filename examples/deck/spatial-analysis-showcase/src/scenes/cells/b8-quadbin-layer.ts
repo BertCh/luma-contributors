@@ -4,7 +4,6 @@
 
 import {GPU_WGS84_SEMI_MAJOR_AXIS_METERS} from '@luma-contributors/analysis/analysis-core';
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -208,7 +207,7 @@ type LayerState = {model: Model; styleBuffer: Buffer; placeholder: Buffer};
 export class QuadbinTableLayer extends Layer<QuadbinTableLayerProps> {
   static override layerName = 'QuadbinTableLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+    coordinateSystem: 'lnglat',
     parameters: BLEND_PARAMETERS
   };
 

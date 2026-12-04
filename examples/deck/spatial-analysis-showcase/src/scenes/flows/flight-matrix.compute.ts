@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import {assert, type Buffer} from '@luma.gl/core';
 import {
   computeAdjacencyMatrixOrder,
@@ -1614,7 +1614,7 @@ export async function createFlightMatrix(
       if (!activeGraph) return [];
       const options = ctx.options;
       const ground = ctx.ground();
-      const lngLat = COORDINATE_SYSTEM.LNGLAT;
+      const lngLat = 'lnglat';
       const layers: Layer[] = [];
       const dark = ground === 'dark';
       const sheet = getSheetColors(ground);

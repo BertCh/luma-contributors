@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -20,7 +19,7 @@ import {COLORMAP_INDEXES, getRampWgsl, type RampName} from '../../engine/ramps';
  * The values are never read back to draw: a regression, a regionalization or an accessibility
  * result written by a contributor appears on the map as soon as the buffer changes.
  *
- * Triangle corners are `lng, lat` degrees (`COORDINATE_SYSTEM.LNGLAT`), so continental data such
+ * Triangle corners are `lng, lat` degrees (`'lnglat'`), so continental data such
  * as counties lines up with the basemap. Triangle `t` draws value row `owners[t]`; the value is
  * `values[row * valueStride + valueOffset]`, which lets one layer draw one column of an interleaved
  * coefficient table.
@@ -169,7 +168,7 @@ type FillState = {model: Model; styleBuffer: Buffer; placeholder: Buffer};
 export class PolygonFillLayer extends Layer<PolygonFillLayerProps> {
   static override layerName = 'PolygonFillLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+    coordinateSystem: 'lnglat',
     parameters: BLEND
   };
 

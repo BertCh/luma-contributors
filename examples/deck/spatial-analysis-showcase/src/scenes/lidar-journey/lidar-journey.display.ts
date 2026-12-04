@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import {PathLayer, PolygonLayer, ScatterplotLayer} from '@deck.gl/layers';
 import {sampleRamp, TABLEAU10} from '../../engine/ramps';
 import type {SceneContext, SceneInstance} from '../scene';
@@ -25,7 +25,7 @@ export async function createLidarJourneyScene(
   const {trees} = crowns;
   const [west, south] = grid.origin;
   const metreOffsets = {
-    coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+    coordinateSystem: 'meter-offsets',
     coordinateOrigin: [KING_COUNTY_ORIGIN[0], KING_COUNTY_ORIGIN[1], 0] as [number, number, number]
   };
   const cellPolygon = (cell: number): [number, number][] => {

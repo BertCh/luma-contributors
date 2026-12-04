@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {Buffer} from '@luma.gl/core';
 import type {LoadedDataset} from '../../data/catalog';
 import {SpatialAnalysisSegmentLayer} from '../../engine/layers';
@@ -72,7 +72,7 @@ export function createChoroplethGeometry(
     createOutlineLayer: (id, color, widthPixels) =>
       new SpatialAnalysisSegmentLayer({
         id,
-        coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+        coordinateSystem: 'lnglat',
         segments: outline,
         instanceCount: segmentCount,
         widthPixels,

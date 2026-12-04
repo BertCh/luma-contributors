@@ -629,31 +629,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@deck.gl/core@npm:9.4.0":
-  version: 9.4.0
-  resolution: "@deck.gl/core@npm:9.4.0"
-  dependencies:
-    "@loaders.gl/core": "npm:^4.4.3"
-    "@loaders.gl/images": "npm:^4.4.3"
-    "@luma.gl/core": "npm:^9.4.0"
-    "@luma.gl/engine": "npm:^9.4.0"
-    "@luma.gl/gpgpu": "npm:^9.4.0"
-    "@luma.gl/shadertools": "npm:^9.4.0"
-    "@luma.gl/webgl": "npm:^9.4.0"
-    "@math.gl/core": "npm:^4.1.0"
-    "@math.gl/sun": "npm:^4.1.0"
-    "@math.gl/types": "npm:^4.1.0"
-    "@math.gl/web-mercator": "npm:^4.1.0"
-    "@probe.gl/env": "npm:^4.1.1"
-    "@probe.gl/log": "npm:^4.1.1"
-    "@probe.gl/stats": "npm:^4.1.1"
-    "@types/offscreencanvas": "npm:^2019.6.4"
-    gl-matrix: "npm:^3.0.0"
-    mjolnir.js: "npm:^3.1.1"
-  checksum: 10c0/c86af5982c990c3cb08b718e93841b76b51d1b12d3554601e8495e1eea412cb939280ddedc609aad673b0ea36898863a96487cc62a7600091180b25378a71601
-  languageName: node
-  linkType: hard
-
 "@deck.gl/core@npm:^9.3.1":
   version: 9.4.1
   resolution: "@deck.gl/core@npm:9.4.1"
@@ -703,31 +678,6 @@ __metadata:
     apache-arrow:
       optional: true
   checksum: 10c0/638f1645660db882aab14ec22ef6377aee6a00e857b4a2560a839dd113d1e6663b580d45935cf9ed11ce42b27fe241ff5b0b789cbbc8fd9f383e47ae0057d647
-  languageName: node
-  linkType: hard
-
-"@deck.gl/core@patch:@deck.gl/core@npm%3A9.4.0#~/.yarn/patches/@deck.gl-core-npm-9.4.0-707f3fb147.patch":
-  version: 9.4.0
-  resolution: "@deck.gl/core@patch:@deck.gl/core@npm%3A9.4.0#~/.yarn/patches/@deck.gl-core-npm-9.4.0-707f3fb147.patch::version=9.4.0&hash=fc5930"
-  dependencies:
-    "@loaders.gl/core": "npm:^4.4.3"
-    "@loaders.gl/images": "npm:^4.4.3"
-    "@luma.gl/core": "npm:^9.4.0"
-    "@luma.gl/engine": "npm:^9.4.0"
-    "@luma.gl/gpgpu": "npm:^9.4.0"
-    "@luma.gl/shadertools": "npm:^9.4.0"
-    "@luma.gl/webgl": "npm:^9.4.0"
-    "@math.gl/core": "npm:^4.1.0"
-    "@math.gl/sun": "npm:^4.1.0"
-    "@math.gl/types": "npm:^4.1.0"
-    "@math.gl/web-mercator": "npm:^4.1.0"
-    "@probe.gl/env": "npm:^4.1.1"
-    "@probe.gl/log": "npm:^4.1.1"
-    "@probe.gl/stats": "npm:^4.1.1"
-    "@types/offscreencanvas": "npm:^2019.6.4"
-    gl-matrix: "npm:^3.0.0"
-    mjolnir.js: "npm:^3.1.1"
-  checksum: 10c0/4f6d7fb006d41793c2e822bb4e3e32cb0fcd73e334f21405c4d658a7e35bab5593b2e5d6a670d478ff024e383f716440449a073ef34a39961f175bc75f5c37c1
   languageName: node
   linkType: hard
 
@@ -845,28 +795,6 @@ __metadata:
     "@luma.gl/core": ^10.0.0
     "@luma.gl/engine": ^10.0.0
   checksum: 10c0/533034543e626c880fccc030fde4f8bf52fbf0a8c33b96eb3cb4527f16e842eebbf88b35e4a57aaa45f5089e418c6b17e1ea1bb0c380f130b754e26a45538ef5
-  languageName: node
-  linkType: hard
-
-"@deck.gl/layers@npm:9.4.0":
-  version: 9.4.0
-  resolution: "@deck.gl/layers@npm:9.4.0"
-  dependencies:
-    "@loaders.gl/images": "npm:^4.4.3"
-    "@loaders.gl/schema": "npm:^4.4.3"
-    "@luma.gl/shadertools": "npm:^9.4.0"
-    "@mapbox/tiny-sdf": "npm:^2.0.5"
-    "@math.gl/core": "npm:^4.1.0"
-    "@math.gl/polygon": "npm:^4.1.0"
-    "@math.gl/web-mercator": "npm:^4.1.0"
-    "@types/geojson": "npm:^7946.0.16"
-    earcut: "npm:^2.2.4"
-  peerDependencies:
-    "@deck.gl/core": ~9.4.0
-    "@loaders.gl/core": ^4.4.3
-    "@luma.gl/core": ~9.4.0
-    "@luma.gl/engine": ~9.4.0
-  checksum: 10c0/181c831fe67d295b1f3286cbdb9d44f6e86e1610c10b6315c57386045d6c4c99f5d9ab3f9d1c674d515a13c79ec0e48b33c9d29ddba1e644a460329e5dd71347
   languageName: node
   linkType: hard
 
@@ -4157,7 +4085,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@luma.gl/gpgpu@npm:^9.4.0, @luma.gl/gpgpu@npm:^9.4.2":
+"@luma.gl/gpgpu@npm:^9.4.2":
   version: 9.4.2
   resolution: "@luma.gl/gpgpu@npm:9.4.2"
   dependencies:
@@ -4203,7 +4131,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@luma.gl/shadertools@npm:^9.3.2, @luma.gl/shadertools@npm:^9.4.0, @luma.gl/shadertools@npm:^9.4.2":
+"@luma.gl/shadertools@npm:^9.3.2, @luma.gl/shadertools@npm:^9.4.2":
   version: 9.4.2
   resolution: "@luma.gl/shadertools@npm:9.4.2"
   dependencies:
@@ -4215,7 +4143,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@luma.gl/webgl@npm:^9.3.2, @luma.gl/webgl@npm:^9.4.0, @luma.gl/webgl@npm:^9.4.2":
+"@luma.gl/webgl@npm:^9.3.2, @luma.gl/webgl@npm:^9.4.2":
   version: 9.4.2
   resolution: "@luma.gl/webgl@npm:9.4.2"
   dependencies:
@@ -11925,7 +11853,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "luma-contributors-examples-deck-spatial-analysis-explorer@workspace:examples/deck/spatial-analysis-explorer"
   dependencies:
-    "@deck.gl/core": "patch:@deck.gl/core@npm%3A9.4.0#~/.yarn/patches/@deck.gl-core-npm-9.4.0-707f3fb147.patch"
+    "@deck.gl/core": "patch:@deck.gl/core@npm%3A10.0.0-alpha.3#~/.yarn/patches/@deck.gl-core-npm-10.0.0-alpha.3-fb8a9962d1.patch"
     "@luma-contributors/analysis": "workspace:*"
     "@luma.gl/core": "npm:10.0.0"
     "@luma.gl/engine": "npm:10.0.0"
@@ -11944,8 +11872,8 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "luma-contributors-examples-deck-spatial-analysis-showcase@workspace:examples/deck/spatial-analysis-showcase"
   dependencies:
-    "@deck.gl/core": "patch:@deck.gl/core@npm%3A9.4.0#~/.yarn/patches/@deck.gl-core-npm-9.4.0-707f3fb147.patch"
-    "@deck.gl/layers": "npm:9.4.0"
+    "@deck.gl/core": "patch:@deck.gl/core@npm%3A10.0.0-alpha.3#~/.yarn/patches/@deck.gl-core-npm-10.0.0-alpha.3-fb8a9962d1.patch"
+    "@deck.gl/layers": "npm:10.0.0-alpha.3"
     "@loaders.gl/core": "npm:5.0.3"
     "@loaders.gl/ogc": "npm:5.0.3"
     "@loaders.gl/pointclouds": "npm:5.0.3"

@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -167,7 +166,7 @@ export type QuakeEventLayerProps = LayerProps & {
   positions: Buffer;
   /**
    * Positions are meters of this analysis frame; the shader inverts it on the GPU and the layer
-   * draws as `COORDINATE_SYSTEM.LNGLAT`, as the engine's spatial-analysis layers do with the same
+   * draws as `'lnglat'`, as the engine's spatial-analysis layers do with the same
    * prop. `coordinateSystem` and `coordinateOrigin` are then ignored.
    */
   analysisFrame?: AnalysisFrame;
@@ -220,7 +219,7 @@ type QuakeLayerState = {model: Model; styleBuffer: Buffer; source: string};
 export class QuakeEventLayer extends Layer<QuakeEventLayerProps> {
   static override layerName = 'QuakeEventLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+    coordinateSystem: 'meter-offsets',
     parameters: BLEND_PARAMETERS
   };
 
@@ -268,7 +267,7 @@ export class QuakeEventLayer extends Layer<QuakeEventLayerProps> {
         ...shaderModuleProps,
         project: {
           ...shaderModuleProps.project,
-          coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+          coordinateSystem: 'lnglat',
           coordinateOrigin: [0, 0, 0]
         }
       }

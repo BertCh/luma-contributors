@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import {PathLayer, PolygonLayer, ScatterplotLayer, TextLayer} from '@deck.gl/layers';
 import type {SceneContext, SceneInstance} from '../scene';
 import {FLOOD_FIXTURE, FLOOD_GRID, getBuildingRing} from './flood-journey-data';
@@ -120,7 +120,7 @@ export async function createFloodJourneyScene(
       const exposed = getExposed();
       const closed = new Set(getClosed());
       const routing = getScenario();
-      const positionProps = {coordinateSystem: COORDINATE_SYSTEM.LNGLAT, parameters: OVERLAY};
+      const positionProps = {coordinateSystem: 'lnglat', parameters: OVERLAY};
       return [
         new PolygonLayer<Position[]>({
           ...positionProps,

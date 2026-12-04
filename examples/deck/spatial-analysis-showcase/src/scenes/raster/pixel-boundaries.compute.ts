@@ -231,7 +231,10 @@ export async function createPixelBoundaries(
     quantileValidity: 'quantileValidity',
     validity: 'validity',
     status: 'status'
-  } satisfies Record<keyof GPURasterFractionalZonalDistributionProps['output'], string>;
+  } satisfies Record<
+    Exclude<keyof GPURasterFractionalZonalDistributionProps['output'], 'zoneStatus'>,
+    string
+  >;
   type DistributionBuffers = Record<keyof typeof distributionResourceNames, Buffer>;
   const distributions: Record<string, Record<string, DistributionBuffers>> = {};
   const quantityStatistics: Record<

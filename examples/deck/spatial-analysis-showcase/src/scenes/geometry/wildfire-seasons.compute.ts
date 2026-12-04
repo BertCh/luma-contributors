@@ -10,7 +10,7 @@ import {
   formatNumber,
   triangulatePolygons
 } from './b3-common';
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import {
   getGPUTimeWindowFilterParameterValues,
   GPU_TIME_WINDOW_FILTER_PARAMETER_LENGTH,
@@ -586,7 +586,7 @@ export async function createWildfireSeasons(
       layers.push(
         new FeatureTriangleLayer({
           id: 'season-fill',
-          coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+          coordinateSystem: 'lnglat',
           corners: fill.corners,
           featureRows: fill.featureRows,
           instanceCount: fill.triangleCount,
@@ -601,7 +601,7 @@ export async function createWildfireSeasons(
         layers.push(
           new SpatialAnalysisSegmentLayer({
             id: 'season-outline',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             segments: edges.segments,
             instanceCount: edges.edgeCount,
             valueIndices: edges.featureRows,
@@ -618,7 +618,7 @@ export async function createWildfireSeasons(
         layers.push(
           new SpatialAnalysisPointLayer({
             id: 'season-markers',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             positions: centroids,
             instanceCount: count,
             radiusPixels: 16,
@@ -642,7 +642,7 @@ export async function createWildfireSeasons(
         layers.push(
           new SpatialAnalysisSegmentLayer({
             id: 'season-newest',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             segments: selectionSegments,
             instanceCount: newestEdgeCount,
             color: [255, 214, 90, 255],

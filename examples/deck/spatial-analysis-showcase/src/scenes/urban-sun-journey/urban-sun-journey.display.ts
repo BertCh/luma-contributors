@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import {PathLayer, PolygonLayer} from '@deck.gl/layers';
 import type {SceneContext, SceneInstance} from '../scene';
 import {
@@ -61,7 +61,7 @@ export async function createUrbanSunJourneyScene(
     },
     getLayers(): Layer[] {
       const {view} = options;
-      const coordinateSystem = COORDINATE_SYSTEM.LNGLAT;
+      const coordinateSystem = 'lnglat';
       const parameters = {depthCompare: 'always', depthWriteEnabled: false} as const;
       return [
         new PolygonLayer<(typeof cells)[number]>({

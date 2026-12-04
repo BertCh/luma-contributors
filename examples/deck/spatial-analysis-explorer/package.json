@@ -10,7 +10,7 @@
     "check:smoke": "node scripts/check-explorer.mjs"
   },
   "dependencies": {
-    "@deck.gl/core": "patch:@deck.gl/core@npm%3A9.4.0#~/.yarn/patches/@deck.gl-core-npm-9.4.0-707f3fb147.patch",
+    "@deck.gl/core": "patch:@deck.gl/core@npm%3A10.0.0-alpha.3#~/.yarn/patches/@deck.gl-core-npm-10.0.0-alpha.3-fb8a9962d1.patch",
     "@luma-contributors/analysis": "workspace:*",
     "@luma.gl/core": "10.0.0",
     "@luma.gl/engine": "10.0.0",

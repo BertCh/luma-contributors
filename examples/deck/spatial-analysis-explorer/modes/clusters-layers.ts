@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -120,7 +119,7 @@ export type ClusterCentroidLayerProps = LayerProps & {
 export class ClusterCentroidLayer extends Layer<ClusterCentroidLayerProps> {
   static override layerName = 'ClusterCentroidLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+    coordinateSystem: 'meter-offsets',
     parameters: BLEND_PARAMETERS
   };
 

@@ -48,31 +48,9 @@ const browserExcludePatterns = [
 
 const browserConfiguration = getVerificationBrowserConfiguration();
 
-// The showcase example pins its own Deck (9.4) while Kepler uses the root Deck 10 prerelease.
-// Deck stays pre-bundled once (the root copy); imports made from showcase sources resolve to the
-// showcase's own copy instead, so each importer gets the version its package declares.
-const showcaseDirectory = fileURLToPath(
-  new URL('./examples/deck/spatial-analysis-showcase/', import.meta.url)
-);
-function resolveShowcaseDeck() {
-  return {
-    name: 'resolve-showcase-deck',
-    enforce: 'pre' as const,
-    resolveId(source: string, importer?: string) {
-      if (!importer?.startsWith(showcaseDirectory)) return null;
-      if (source !== '@deck.gl/core' && source !== '@deck.gl/layers') return null;
-      // A file path, not a bare ID: Vite would map the bare ID to the root pre-bundled copy.
-      return `${showcaseDirectory}node_modules/${source}/dist/index.js`;
-    }
-  };
-}
-
-// Kepler's legacy `@luma.gl/shadertools` imports map onto luma.gl 10 `@luma.gl/shaders`, but the
-// showcase's own Deck 9.4 needs the installed luma.gl 9 shadertools (`getDefaultShaderAssembler`).
-// An alias cannot tell the importers apart, so resolve here.
-const legacyShadertools = fileURLToPath(
-  new URL('./node_modules/@luma.gl/shadertools/dist/index.js', import.meta.url)
-);
+// Kepler's legacy `@luma.gl/shadertools` imports (Kepler 3.3 still ships Deck 9.4) map onto
+// luma.gl 10 `@luma.gl/shaders`. No other importer reaches shadertools: the showcase and the root
+// run on Deck 10.
 function resolveShadertools() {
   return {
     name: 'resolve-shadertools',
@@ -83,7 +61,6 @@ function resolveShadertools() {
       importer?: string
     ) {
       if (source !== '@luma.gl/shadertools') return null;
-      if (importer?.startsWith(showcaseDirectory)) return legacyShadertools;
       return this.resolve('@luma.gl/shaders', importer, {skipSelf: true});
     }
   };
@@ -116,7 +93,6 @@ const rootImporter = fileURLToPath(new URL('./package.json', import.meta.url));
 const browserProject = {
   plugins: [
     serveShowcaseFixtures(),
-    resolveShowcaseDeck(),
     resolveShadertools(),
     resolveBareMathCore(),
     createKeplerComputeFilterPlugin(),

@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -21,7 +20,7 @@ import {GPU_POINT_DENSITY_HEXAGON_WGSL} from '@luma-contributors/analysis/gpu-sp
  * None of these layers reads a buffer back or repacks it: positions, values, compact IDs, extents,
  * fade weights, clip fractions, and GPU-resident bounds are bound as read-only storage, and counts
  * can come from a GPU-written indirect draw record. All positions are planar meters rendered with
- * `COORDINATE_SYSTEM.METER_OFFSETS` around `coordinateOrigin`, optionally through an affine
+ * `'meter-offsets'` around `coordinateOrigin`, optionally through an affine
  * `positionScale`/`positionOffset` (for example raster cell coordinates to meters).
  */
 
@@ -524,7 +523,7 @@ function writeStyle(
 abstract class SpatialAnalysisBaseLayer<PropsT extends CommonLayerProps> extends Layer<PropsT> {
   static override layerName = 'SpatialAnalysisBaseLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+    coordinateSystem: 'meter-offsets',
     parameters: BLEND_PARAMETERS
   };
 

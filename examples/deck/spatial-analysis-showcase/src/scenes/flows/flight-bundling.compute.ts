@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {Buffer} from '@luma.gl/core';
 import {
   getGPUEdgeBundlingParameterValues,
@@ -800,7 +800,7 @@ export async function createFlightBundling(
       if (!graph) return [];
       const options = ctx.options;
       const {buffers, pointsPerEdge} = graph;
-      const lngLat = COORDINATE_SYSTEM.LNGLAT;
+      const lngLat = 'lnglat';
       const attribute = getColorAttribute();
       // The single colour is light on the night ground: additive, order free, brighter where routes
       // pile up. Classes stack with alpha, one pass per class (longest or worst on top), so a

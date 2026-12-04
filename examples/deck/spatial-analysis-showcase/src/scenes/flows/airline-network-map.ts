@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import {buildPolygonMesh} from '../../cartography/polygon-mesh';
 import type {GeoJsonCollection} from '../../data/loaders';
 import {SpatialAnalysisPolygonLayer, SpatialAnalysisSegmentLayer} from '../../engine/layers';
@@ -34,7 +34,7 @@ export function createNetworkMap(resources: SpatialAnalysisResources, land: GeoJ
     'map-land'
   );
   return (): Layer[] => {
-    const style = {coordinateSystem: COORDINATE_SYSTEM.LNGLAT};
+    const style = {coordinateSystem: 'lnglat'};
     return [
       new SpatialAnalysisPolygonLayer({
         id: 'network-ocean',

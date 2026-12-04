@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {Buffer} from '@luma.gl/core';
 import {
   getGPUParticleAdvectionParameterValues,
@@ -161,7 +161,7 @@ export async function createOceanDriftersVsModel(
   const trackRows = count * slots;
   const segmentRows = count * LEAD_DAYS;
   const resources = new SpatialAnalysisResources(device, 'drifters');
-  const drawProps = {coordinateSystem: COORDINATE_SYSTEM.LNGLAT} as const;
+  const drawProps = {coordinateSystem: 'lnglat'} as const;
 
   // Releases the model cannot start: no current data in the release cell (polar ice, shelf).
   const releaseValid = new Uint8Array(count);

@@ -8,7 +8,7 @@ The stories use shipped datasets, but a contributor only needs GPU buffers. This
 
 ## 1. Project to planar meters
 
-Contributors measure distances in meters, so project longitude and latitude to a local planar frame around one origin. `LocalMetricProjection` uses the same distance scales deck.gl applies to `COORDINATE_SYSTEM.METER_OFFSETS`, so layers drawn around that origin line up exactly.
+Contributors measure distances in meters, so project longitude and latitude to a local planar frame around one origin. `LocalMetricProjection` uses the same distance scales deck.gl applies to `'meter-offsets'`, so layers drawn around that origin line up exactly.
 
 ```ts
 import {LocalMetricProjection} from './engine/projection';

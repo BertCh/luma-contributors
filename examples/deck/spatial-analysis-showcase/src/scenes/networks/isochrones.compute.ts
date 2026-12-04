@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {Buffer} from '@luma.gl/core';
 import {geodesicCircle} from '../../cartography/reference-geometry';
 import {makeClassTable} from '../../cartography/class-table';
@@ -1162,7 +1162,7 @@ boundary[boundaryOffset + index] = select(0u, 1u, sourceFinite && targetFinite &
       layers.push(
         new PolylineLayer({
           id: 'isochrones-road-data-boundary',
-          coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+          coordinateSystem: 'lnglat',
           segments: analysisBoundaryPositions,
           polylineOffsets: analysisBoundaryOffsets,
           extent: analysisBoundaryCount,
@@ -1263,7 +1263,7 @@ boundary[boundaryOffset + index] = select(0u, 1u, sourceFinite && targetFinite &
         layers.push(
           new SpatialAnalysisSegmentLayer({
             id: `isochrones-cell-boundary-edges-${options.cellChoice}`,
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             segments: outlineEndpoints,
             drawCommands,
             drawCommandIndex: 1,
@@ -1272,7 +1272,7 @@ boundary[boundaryOffset + index] = select(0u, 1u, sourceFinite && targetFinite &
           }),
           new PolylineLayer({
             id: `isochrones-rings-halo-${options.cellChoice}`,
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             segments: ringPositions,
             polylineOffsets: ringOffsets,
             valueIndices: ringShells,
@@ -1283,7 +1283,7 @@ boundary[boundaryOffset + index] = select(0u, 1u, sourceFinite && targetFinite &
           }),
           new PolylineLayer({
             id: `isochrones-rings-${options.cellChoice}`,
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             segments: ringPositions,
             polylineOffsets: ringOffsets,
             valueIndices: ringShells,
@@ -1298,7 +1298,7 @@ boundary[boundaryOffset + index] = select(0u, 1u, sourceFinite && targetFinite &
         layers.push(
           new PolylineLayer({
             id: 'isochrones-reference-circle-halo',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             segments: referenceCirclePositions,
             polylineOffsets: referenceCircleOffsets,
             extent: referenceCircleCount,
@@ -1309,7 +1309,7 @@ boundary[boundaryOffset + index] = select(0u, 1u, sourceFinite && targetFinite &
           }),
           new PolylineLayer({
             id: 'isochrones-reference-circle',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             segments: referenceCirclePositions,
             polylineOffsets: referenceCircleOffsets,
             extent: referenceCircleCount,

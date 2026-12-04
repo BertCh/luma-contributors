@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getGreatCircleKilometers} from './us-shipping.stats';
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {Buffer} from '@luma.gl/core';
 import {
   getGPULineDensityParameterValues,
@@ -97,7 +97,7 @@ export async function createMigrationFlyways(
   // Great-circle path lengths; the track set's own `pathMeters` are azimuthal-frame lengths.
   const pathMeters = getGreatCircleTrackLengths(tracks.lngLat, tracks.offsets);
   const resources = new SpatialAnalysisResources(device, 'flyways');
-  const drawProps = {coordinateSystem: COORDINATE_SYSTEM.LNGLAT} as const;
+  const drawProps = {coordinateSystem: 'lnglat'} as const;
   const view = <Format extends 'float32' | 'uint32' | 'float32x2'>(
     graph: GPUCommandGraph<void>,
     name: string,

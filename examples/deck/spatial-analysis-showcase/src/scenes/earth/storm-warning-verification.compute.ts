@@ -12,7 +12,7 @@ import {
   seriesChart,
   STORM_VERIFICATION_RANGE
 } from './storm-data';
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import {
   getGPUTimeWindowFilterParameterValues,
   GPU_TIME_WINDOW_FILTER_PARAMETER_LENGTH,
@@ -132,7 +132,7 @@ export async function createStormWarningVerification(
   const reportData = ctx.datasets.get('poopdeck-mrms-storm3d-reports');
   const warningData = ctx.datasets.get('poopdeck-mrms-storm3d-warnings');
   const resources = new SpatialAnalysisResources(device, 'storm-verify');
-  const lngLatDraw = {coordinateSystem: COORDINATE_SYSTEM.LNGLAT} as const;
+  const lngLatDraw = {coordinateSystem: 'lnglat'} as const;
 
   // ---- Reports ------------------------------------------------------------------------------
   const reportLngLat = reportData.column<Float32Array>('position');

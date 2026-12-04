@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {Buffer, CommandEncoder} from '@luma.gl/core';
 import {
   getGPUGridGeneratorParameterValues,
@@ -109,8 +109,8 @@ type ViewEnvironment = {
   loadStreets: () => PathSet;
 };
 
-const LOCAL = COORDINATE_SYSTEM.METER_OFFSETS;
-const LNGLAT = COORDINATE_SYSTEM.LNGLAT;
+const LOCAL = 'meter-offsets';
+const LNGLAT = 'lnglat';
 
 const flat = (color: readonly number[], alpha: number): [number, number, number, number] => [
   color[0],

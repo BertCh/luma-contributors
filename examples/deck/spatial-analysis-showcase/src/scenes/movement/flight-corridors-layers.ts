@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -280,7 +279,7 @@ type FlightLayerState = {
 abstract class FlightBaseLayer<PropsT extends FlightLayerProps> extends Layer<PropsT> {
   static override layerName = 'FlightBaseLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+    coordinateSystem: 'lnglat',
     parameters: BLEND_PARAMETERS
   };
 

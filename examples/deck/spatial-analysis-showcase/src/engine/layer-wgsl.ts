@@ -44,7 +44,7 @@ export type SpatialAnalysisShaderFeatures = {
   classOutline?: boolean;
   /**
    * Positions are meters of this analysis frame: the projection hook inverts the frame to
-   * longitude/latitude and the layer draws with `COORDINATE_SYSTEM.LNGLAT` (see `analysisFrame`
+   * longitude/latitude and the layer draws with `'lnglat'` (see `analysisFrame`
    * in `layers.ts`). The frame kind, origin and parallels are compiled in as constants.
    */
   analysisFrame?: AnalysisFrame;

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM} from '@deck.gl/core';
 import {SpatialAnalysisRasterLayer} from '../../../engine/layers';
 import {createPlaybackClock} from '../../../engine/playback';
 import {SpatialAnalysisResources} from '../../../engine/resources';
@@ -201,7 +200,7 @@ export async function createNeuralGlobeScene(
         return [
           new SpatialAnalysisRasterLayer({
             id: 'neural-globe-field',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             bounds: NEURAL_GLOBE_BOUNDS,
             gridSize: [width, height],
             rowOrigin: 'north',

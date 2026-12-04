@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPU_EARTH_MEAN_RADIUS_METERS} from '@luma-contributors/analysis/analysis-core';
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {Buffer} from '@luma.gl/core';
 import {
   getGPUTimeWindowFilterParameterValues,
@@ -1059,7 +1059,7 @@ export async function createFlightCorridors(
         layers.push(
           new SpatialAnalysisRasterLayer({
             id: `flight-density-${grid.cell}`,
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             gridSize: [grid.columns, grid.rows],
             bounds: GRID_BOUNDS,
             values: grid.densities,
@@ -1079,7 +1079,7 @@ export async function createFlightCorridors(
         layers.push(
           new SpatialAnalysisRasterLayer({
             id: `flight-direction-balance-${balance.cell}`,
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             gridSize: [balance.columns, balance.rows],
             bounds: GRID_BOUNDS,
             values: balance.balance,

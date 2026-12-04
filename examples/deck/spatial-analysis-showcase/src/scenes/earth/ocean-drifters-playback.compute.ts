@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {Buffer} from '@luma.gl/core';
 import {
   getGPUTimeWindowFilterParameterValues,
@@ -120,7 +120,7 @@ export async function createOceanDriftersPlayback(
   const vertexCount = drifters.vertexCount;
   const segmentCount = drifters.segmentCount;
   const resources = new SpatialAnalysisResources(device, 'drifter-playback');
-  const drawProps = {coordinateSystem: COORDINATE_SYSTEM.LNGLAT} as const;
+  const drawProps = {coordinateSystem: 'lnglat'} as const;
 
   const lastTime = drifters.timeRange[1];
   const clock = createPlaybackClock(

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import {getGreatCircleDistanceMeters} from '../../cartography/reference-geometry';
 import {HURRICANE_CLASS} from '../../cartography/hue-registry';
 import type {Buffer} from '@luma.gl/core';
@@ -163,7 +163,7 @@ export async function createHurricaneFamilies(
   const {device} = ctx;
   const {trackCount, vertexCount, segmentCount} = storms;
   const resources = new SpatialAnalysisResources(device, 'hurricane-families');
-  const drawProps = {coordinateSystem: COORDINATE_SYSTEM.LNGLAT} as const;
+  const drawProps = {coordinateSystem: 'lnglat'} as const;
 
   // ---- Static inputs --------------------------------------------------------------------------
   const lngLatBuffer = resources.createBuffer('lng-lat', storms.lngLat);

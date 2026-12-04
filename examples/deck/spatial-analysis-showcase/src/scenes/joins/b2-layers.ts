@@ -15,7 +15,6 @@
  */
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -183,7 +182,7 @@ export type LinkLayerProps = LayerProps & {
 export class LinkLayer extends Layer<LinkLayerProps> {
   static override layerName = 'LinkLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+    coordinateSystem: 'meter-offsets',
     parameters: BLEND_PARAMETERS
   };
 

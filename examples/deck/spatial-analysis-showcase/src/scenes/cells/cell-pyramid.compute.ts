@@ -20,8 +20,8 @@
  *   compared column.
  */
 
-import {COORDINATE_SYSTEM} from '@deck.gl/core';
 import type {Layer} from '@deck.gl/core';
+
 import type {Buffer} from '@luma.gl/core';
 import {
   DrawCommandBuffer,
@@ -1399,7 +1399,7 @@ export async function createCellPyramid(
         layers.push(
           new SpatialAnalysisSegmentLayer({
             id: 'cell-pyramid-areas',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             segments: areaOutline,
             instanceCount: areas.outlineSegments.length / 4,
             widthPixels: 1.2,

@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -29,7 +28,7 @@ export abstract class StorageModelLayer<PropsT extends LayerProps> extends Layer
 > {
   static override layerName = 'StorageModelLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+    coordinateSystem: 'meter-offsets',
     parameters: STORAGE_MODEL_BLEND
   };
 
@@ -81,7 +80,7 @@ export abstract class StorageModelLayer<PropsT extends LayerProps> extends Layer
         ...shaderModuleProps,
         project: {
           ...shaderModuleProps.project,
-          coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+          coordinateSystem: 'lnglat',
           coordinateOrigin: [0, 0, 0]
         }
       };

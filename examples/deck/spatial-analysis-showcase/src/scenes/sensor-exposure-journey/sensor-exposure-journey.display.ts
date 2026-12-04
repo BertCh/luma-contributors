@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Color, type Layer} from '@deck.gl/core';
+import {type Color, type Layer} from '@deck.gl/core';
 import {PathLayer, PolygonLayer, ScatterplotLayer} from '@deck.gl/layers';
 import type {SceneContext, SceneInstance} from '../scene';
 import type {SensorExposureLayer} from './sensor-exposure-data';
@@ -88,7 +88,7 @@ export async function createSensorExposureJourney(
     },
     getLayers(): Layer[] {
       const {layer} = options;
-      const coordinateSystem = COORDINATE_SYSTEM.LNGLAT;
+      const coordinateSystem = 'lnglat';
       const overlay = {depthCompare: 'always', depthWriteEnabled: false} as const;
       return [
         new PolygonLayer<(typeof cells)[number]>({

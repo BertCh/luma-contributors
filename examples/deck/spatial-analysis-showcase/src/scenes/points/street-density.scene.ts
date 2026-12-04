@@ -393,7 +393,7 @@ gridParameters.write(getGPULineDensityParameterValues({
 compiledDensity.encode(commandEncoder, {parameters: undefined});
 
 // classed by fixed breaks (km per km², densities are m per m² x 1000), zero left clear
-new SpatialAnalysisRasterLayer({${state.system === 'spherical' ? 'coordinateSystem: COORDINATE_SYSTEM.LNGLAT,' : 'analysisFrame: projection.frame,'} gridSize: [192, 120], bounds: gridBounds.buffer, values: densities,
+new SpatialAnalysisRasterLayer({${state.system === 'spherical' ? 'coordinateSystem: "lnglat",' : 'analysisFrame: projection.frame,'} gridSize: [192, 120], bounds: gridBounds.buffer, values: densities,
   valueScale: 1000, classBreaks: [5, 10, 15, 20], classColors, discardAtOrBelow: 0});
 
 // street length clipped into polygons

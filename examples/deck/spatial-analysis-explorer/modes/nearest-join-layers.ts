@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -119,7 +118,7 @@ export type NearestSnapLayerProps = LayerProps & {
 export class NearestSnapLayer extends Layer<NearestSnapLayerProps> {
   static override layerName = 'NearestSnapLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+    coordinateSystem: 'meter-offsets',
     parameters: BLEND_PARAMETERS
   };
 
@@ -318,7 +317,7 @@ export type NeighborLinkLayerProps = LayerProps & {
 export class NeighborLinkLayer extends Layer<NeighborLinkLayerProps> {
   static override layerName = 'NeighborLinkLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+    coordinateSystem: 'meter-offsets',
     parameters: BLEND_PARAMETERS
   };
 
@@ -511,7 +510,7 @@ export type WeightedLinkLayerProps = LayerProps & {
 export class WeightedLinkLayer extends Layer<WeightedLinkLayerProps> {
   static override layerName = 'WeightedLinkLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+    coordinateSystem: 'meter-offsets',
     parameters: BLEND_PARAMETERS
   };
 

@@ -25,7 +25,7 @@
  */
 
 import type {Layer} from '@deck.gl/core';
-import {COORDINATE_SYSTEM} from '@deck.gl/core';
+
 import type {Buffer} from '@luma.gl/core';
 import {DrawCommandBuffer, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {
@@ -717,7 +717,7 @@ async function createArcsView(
         layers.push(
           new PathOutputLayer({
             id: `arcs-${offset}`,
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             positions: arcs.positions,
             pathOffsets: arcs.offsets,
             pathOffsetCount: arcs.offsetCount,
@@ -736,7 +736,7 @@ async function createArcsView(
           layers.push(
             new PathOutputLayer({
               id: `ring-${offset}`,
-              coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+              coordinateSystem: 'lnglat',
               positions: ringDestinations,
               pathOffsets: ringPaths.offsets,
               pathOffsetCount: ringPaths.offsetCount,
@@ -752,7 +752,7 @@ async function createArcsView(
       layers.push(
         new SpatialAnalysisPointLayer({
           id: 'arcs-hub',
-          coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+          coordinateSystem: 'lnglat',
           positions: hubPosition,
           instanceCount: 1,
           radiusPixels: 7,

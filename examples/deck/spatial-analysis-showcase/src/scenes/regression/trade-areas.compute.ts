@@ -4,7 +4,7 @@
 
 import {LocalMetricProjection} from '../../engine/projection';
 import type {Layer} from '@deck.gl/core';
-import {COORDINATE_SYSTEM} from '@deck.gl/core';
+
 import type {Buffer} from '@luma.gl/core';
 import {
   getGPUHuffTradeAreasParameterValues,
@@ -705,7 +705,7 @@ export async function createTradeAreas(
       layers.push(
         new SpatialAnalysisSegmentLayer({
           id: 'trade-areas-outline',
-          coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+          coordinateSystem: 'lnglat',
           segments: outlineBuffer,
           instanceCount: outlineSegments.length / 4,
           widthPixels: 0.6,

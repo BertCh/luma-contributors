@@ -11,7 +11,7 @@ import {
   formatNumber,
   triangulatePolygons
 } from './b3-common';
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {Buffer} from '@luma.gl/core';
 import {
   getGPUShapeDescriptorsParameterValues,
@@ -1021,7 +1021,7 @@ export async function createWildfireShapes(
         return [
           new PathOutputLayer({
             id: 'equal-size-silhouettes',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             positions: galleryPaths.positions,
             pathOffsets: galleryPaths.offsets,
             pathOffsetCount: galleryPaths.offsetCount,
@@ -1036,7 +1036,7 @@ export async function createWildfireShapes(
         return [
           new PathOutputLayer({
             id: 'detail-original',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             positions: detailOriginal.positions,
             pathOffsets: detailOriginal.offsets,
             pathOffsetCount: detailOriginal.offsetCount,
@@ -1050,7 +1050,7 @@ export async function createWildfireShapes(
       layers.push(
         new FeatureTriangleLayer({
           id: 'fire-fill',
-          coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+          coordinateSystem: 'lnglat',
           corners: fill.corners,
           featureRows: fill.featureRows,
           instanceCount: fill.triangleCount,
@@ -1075,7 +1075,7 @@ export async function createWildfireShapes(
         layers.push(
           new SpatialAnalysisSegmentLayer({
             id: 'fire-outline',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             segments: edges.segments,
             instanceCount: edges.edgeCount,
             valueIndices: edges.featureRows,
@@ -1092,7 +1092,7 @@ export async function createWildfireShapes(
         layers.push(
           new SpatialAnalysisSegmentLayer({
             id: 'fire-axes',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             segments: axisSegments,
             instanceCount: axisCount,
             color: [78, 168, 222, 255],
@@ -1105,7 +1105,7 @@ export async function createWildfireShapes(
         layers.push(
           new SpatialAnalysisPointLayer({
             id: 'fire-markers',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             positions: centroids,
             instanceCount: count,
             radiusPixels: 4.5,
@@ -1123,7 +1123,7 @@ export async function createWildfireShapes(
         layers.push(
           new SpatialAnalysisSegmentLayer({
             id: 'fire-selection',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             segments: selectionSegments,
             instanceCount: selectedEdgeCount,
             color: [255, 214, 90, 255],

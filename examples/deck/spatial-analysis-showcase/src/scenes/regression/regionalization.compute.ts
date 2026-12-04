@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import {COORDINATE_SYSTEM} from '@deck.gl/core';
+
 import {
   GPUContiguityWeights,
   GPUSpatialKMeans,
@@ -934,7 +934,7 @@ export async function createRegionalization(
         }),
         new SpatialAnalysisSegmentLayer({
           id: 'regions-outline',
-          coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+          coordinateSystem: 'lnglat',
           segments: outlineBuffer,
           instanceCount: outlineSegments.length / 4,
           widthPixels: 0.7,
@@ -945,7 +945,7 @@ export async function createRegionalization(
         layers.push(
           new SpatialAnalysisSegmentLayer({
             id: 'regions-tree',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             segments: slotSegmentsBuffer,
             instanceCount: capacity,
             values: treeByCost ? slotCostBuffer : treeFlagsBuffer,
@@ -963,7 +963,7 @@ export async function createRegionalization(
         layers.push(
           new SpatialAnalysisSegmentLayer({
             id: 'regions-cuts',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             segments: slotSegmentsBuffer,
             instanceCount: capacity,
             values: cutMaskBuffer,

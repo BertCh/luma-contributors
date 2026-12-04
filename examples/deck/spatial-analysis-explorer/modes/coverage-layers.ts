@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -164,7 +163,7 @@ type StorageLayerState = {model: Model; styleBuffer: Buffer};
 export abstract class StorageModelLayer<PropsT extends LayerProps> extends Layer<PropsT> {
   static override layerName = 'StorageModelLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+    coordinateSystem: 'meter-offsets',
     parameters: STORAGE_MODEL_BLEND
   };
 

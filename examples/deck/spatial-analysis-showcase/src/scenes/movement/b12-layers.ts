@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -56,7 +55,7 @@ type LayerState = {model: Model; styleBuffer: Buffer};
 abstract class MovementLayer<PropsT extends MovementLayerProps> extends Layer<PropsT> {
   static override layerName = 'MovementLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+    coordinateSystem: 'meter-offsets',
     parameters: BLEND_PARAMETERS
   };
 
@@ -131,7 +130,7 @@ fn getMovementClipPosition(position: vec2<f32>) -> vec4<f32> {
         ...shaderModuleProps,
         project: {
           ...shaderModuleProps.project,
-          coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+          coordinateSystem: 'lnglat',
           coordinateOrigin: [0, 0, 0]
         }
       };

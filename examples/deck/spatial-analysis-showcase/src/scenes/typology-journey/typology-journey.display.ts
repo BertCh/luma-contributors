@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Color} from '@deck.gl/core';
+import {type Color} from '@deck.gl/core';
 import {PolygonLayer} from '@deck.gl/layers';
 import type {SceneContext, SceneInstance} from '../scene';
 import {TYPOLOGY_INDICATORS} from './typology-journey-data';
@@ -64,7 +64,7 @@ export async function createTypologyJourney(
     getLayers: () => [
       new PolygonLayer<Neighborhood>({
         id: POLYGON_LAYER_ID,
-        coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+        coordinateSystem: 'lnglat',
         data: map,
         pickable: true,
         getPolygon: neighborhood => neighborhood.polygon,

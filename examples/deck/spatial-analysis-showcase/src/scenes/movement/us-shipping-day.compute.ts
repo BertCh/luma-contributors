@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer, type Viewport} from '@deck.gl/core';
+import {type Layer, type Viewport} from '@deck.gl/core';
 import type {Buffer} from '@luma.gl/core';
 import {
   getGPUTimeWindowFilterParameterValues,
@@ -216,7 +216,7 @@ export async function createUsShippingDay(
   const {device} = ctx;
   const {trackCount, vertexCount, segmentCount} = tracks;
   const resources = new SpatialAnalysisResources(device, 'us-shipping');
-  const drawProps = {coordinateSystem: COORDINATE_SYSTEM.LNGLAT} as const;
+  const drawProps = {coordinateSystem: 'lnglat'} as const;
   const gateCount = SHIPPING_GATES.length;
   let destroyed = false;
 

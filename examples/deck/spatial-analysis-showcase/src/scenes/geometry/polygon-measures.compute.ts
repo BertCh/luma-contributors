@@ -15,7 +15,7 @@ import {
   triangulatePolygons,
   type PolygonLayout
 } from './b3-common';
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {Buffer} from '@luma.gl/core';
 import {
   getGPUMapColoringParameterValues,
@@ -1832,7 +1832,7 @@ fn toLngLat(p: vec2<f32>) -> vec2<f32> {
       layers.push(
         new FeatureTriangleLayer({
           id: 'polygon-fill',
-          coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+          coordinateSystem: 'lnglat',
           corners: active.fill.corners,
           featureRows: rows,
           instanceCount: active.fill.triangleCount,
@@ -1853,7 +1853,7 @@ fn toLngLat(p: vec2<f32>) -> vec2<f32> {
         layers.push(
           new FeatureTriangleLayer({
             id: 'deflated-equal-true-size-reference',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             corners: active.fill.deflatedCorners,
             featureRows: active.fill.featureRows,
             instanceCount: active.fill.triangleCount,
@@ -1871,7 +1871,7 @@ fn toLngLat(p: vec2<f32>) -> vec2<f32> {
         layers.push(
           new PairSegmentLayer({
             id: 'polygon-outline',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             starts: active.edges.starts,
             ends: active.edges.ends,
             instanceCount: active.edges.edgeCount,
@@ -1884,7 +1884,7 @@ fn toLngLat(p: vec2<f32>) -> vec2<f32> {
         layers.push(
           new PairSegmentLayer({
             id: 'polygon-bounds',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             starts: active.overlays.boundsStarts,
             ends: active.overlays.boundsEnds,
             instanceCount: active.layout.featureCount * 4,
@@ -1897,7 +1897,7 @@ fn toLngLat(p: vec2<f32>) -> vec2<f32> {
         layers.push(
           new PairSegmentLayer({
             id: 'inscribed-circles',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             starts: active.overlays.circleStarts,
             ends: active.overlays.circleEnds,
             instanceCount: active.layout.featureCount * CIRCLE_SEGMENTS,
@@ -1910,7 +1910,7 @@ fn toLngLat(p: vec2<f32>) -> vec2<f32> {
         layers.push(
           new PairSegmentLayer({
             id: 'axis-glyphs',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             starts: active.overlays.axisStarts,
             ends: active.overlays.axisEnds,
             instanceCount: active.layout.featureCount,
@@ -1923,7 +1923,7 @@ fn toLngLat(p: vec2<f32>) -> vec2<f32> {
         layers.push(
           new PairSegmentLayer({
             id: 'label-search-grid-and-refinement',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             starts: active.overlays.labelGridStarts,
             ends: active.overlays.labelGridEnds,
             instanceCount: active.labelGridCount,
@@ -1936,7 +1936,7 @@ fn toLngLat(p: vec2<f32>) -> vec2<f32> {
         layers.push(
           new PairSegmentLayer({
             id: 'selected-outline',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             starts: active.overlays.selectedStarts,
             ends: active.overlays.selectedEnds,
             instanceCount: active.selectedCount,
@@ -1949,7 +1949,7 @@ fn toLngLat(p: vec2<f32>) -> vec2<f32> {
         layers.push(
           new SpatialAnalysisPointLayer({
             id: 'centroids',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             positions: active.overlays.centroids,
             instanceCount: active.layout.featureCount,
             radiusPixels: active.id === 'us-counties' ? 1.6 : 3,
@@ -1961,7 +1961,7 @@ fn toLngLat(p: vec2<f32>) -> vec2<f32> {
         layers.push(
           new SpatialAnalysisPointLayer({
             id: 'label-points',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             positions: active.overlays.labelPoints,
             instanceCount: active.layout.featureCount,
             radiusPixels: active.id === 'us-counties' ? 1.6 : 3,

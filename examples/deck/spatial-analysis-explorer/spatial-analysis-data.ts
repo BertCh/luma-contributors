@@ -20,7 +20,7 @@ export {createSeededRandom} from '../spatial-analysis-shared/data-helpers';
  * Synthetic positions are generated directly in those frame meters. Distance operators use the
  * dataset frame's spatial context; area/density operators need positions reprojected into the
  * matching Lambert equal-area frame and its context. Layers display frame meters with deck.gl
- * `COORDINATE_SYSTEM.METER_OFFSETS` about the same origin, a display-only approximation.
+ * `'meter-offsets'` about the same origin, a display-only approximation.
  */
 
 const DECK_DATA_URL = 'https://raw.githubusercontent.com/visgl/deck.gl-data/master';

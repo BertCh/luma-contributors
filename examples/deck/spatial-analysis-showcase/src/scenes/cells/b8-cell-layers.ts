@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -196,7 +195,7 @@ type CellLayerState = {model: Model; styleBuffer: Buffer; placeholder: Buffer};
 export class CellBoundaryLayer extends Layer<CellBoundaryLayerProps> {
   static override layerName = 'CellBoundaryLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+    coordinateSystem: 'lnglat',
     parameters: ALPHA_BLEND
   };
 
@@ -422,7 +421,7 @@ export type RingOutlineLayerProps = LayerProps & {
 export class RingOutlineLayer extends Layer<RingOutlineLayerProps> {
   static override layerName = 'RingOutlineLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+    coordinateSystem: 'lnglat',
     parameters: ALPHA_BLEND
   };
 

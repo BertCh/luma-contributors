@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -66,7 +65,7 @@ type LayerState = {model: Model; styleBuffer: Buffer};
 abstract class SatelliteBaseLayer<PropsT extends LayerProps> extends Layer<PropsT> {
   static override layerName = 'SatelliteBaseLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+    coordinateSystem: 'lnglat',
     parameters: BLEND_PARAMETERS
   };
 

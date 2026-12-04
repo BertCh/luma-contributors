@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -91,7 +90,7 @@ export type GullKeptVertexLayerProps = LayerProps & {
 export class GullKeptVertexLayer extends Layer<GullKeptVertexLayerProps> {
   static override layerName = 'GullKeptVertexLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+    coordinateSystem: 'lnglat',
     parameters: BLEND_PARAMETERS
   };
 

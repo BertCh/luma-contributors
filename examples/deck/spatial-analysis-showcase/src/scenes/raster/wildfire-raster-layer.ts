@@ -11,7 +11,7 @@ const MERCATOR_RADIUS = GPU_WGS84_SEMI_MAJOR_AXIS_METERS;
 /**
  * A raster layer for grids that are uniform in Web Mercator meters (the Terrarium DEM): `bounds`
  * are absolute EPSG:3857 meters, and each quad corner is converted back to longitude and latitude
- * before projection (use `coordinateSystem: COORDINATE_SYSTEM.LNGLAT`). The cell lookup still runs
+ * before projection (use `coordinateSystem: 'lnglat'`). The cell lookup still runs
  * in Mercator meters, so cells land exactly under the map at any extent, with one quad and no
  * tessellation. The stock layer's local-meter projection drifts by kilometers over 500 km.
  */

@@ -15,7 +15,7 @@ import {
   type AnalysisFrameProjection,
   projectLngLatToFrame
 } from '../../engine/analysis-frame';
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import {HURRICANE_CLASS} from '../../cartography/hue-registry';
 import type {Buffer} from '@luma.gl/core';
 import {
@@ -138,7 +138,7 @@ export async function createHurricaneLandfall(
     origin: ORIGIN
   });
   const densityPositions = projectLngLatToFrame(densityProjection, storms.lngLat);
-  const lngLatProps = {coordinateSystem: COORDINATE_SYSTEM.LNGLAT} as const;
+  const lngLatProps = {coordinateSystem: 'lnglat'} as const;
   const cellCount = COLUMNS * ROWS;
 
   // ---- Grid ----------------------------------------------------------------------------------

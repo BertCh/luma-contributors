@@ -13,7 +13,7 @@ import {
   seriesChart,
   STORM_VERIFICATION_RANGE
 } from './storm-data';
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import {
   getGPUTimeWindowFilterParameterValues,
   GPU_TIME_WINDOW_FILTER_PARAMETER_LENGTH,
@@ -111,7 +111,7 @@ export async function createStormOutageExposure(
   const tracks = loadStormTracks(ctx.datasets.get('poopdeck-mrms-precip-tracks'));
   const flashes = loadStormFlashes(ctx.datasets.get('poopdeck-goes-glm-lightning'));
   const resources = new SpatialAnalysisResources(device, 'storm-outage');
-  const lngLatDraw = {coordinateSystem: COORDINATE_SYSTEM.LNGLAT} as const;
+  const lngLatDraw = {coordinateSystem: 'lnglat'} as const;
 
   // ---- Counties -----------------------------------------------------------------------------
   ctx.setStatus('Reading county names');

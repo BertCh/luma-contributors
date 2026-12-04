@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import {PathLayer, ScatterplotLayer, TextLayer} from '@deck.gl/layers';
 import {GPU_MAP_MATCHING_NONE} from '@luma-contributors/analysis/gpu-network';
 import type {SceneContext, SceneInstance} from '../scene';
@@ -76,7 +76,7 @@ export async function createTraceFlowJourney(
         new PathLayer<(typeof streets)[number]>({
           id: STREET_LAYER_ID,
           data: streets,
-          coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+          coordinateSystem: 'lnglat',
           getPath: street => street.path,
           getColor: street =>
             view === 'fixes' || street[view] === 0
@@ -95,7 +95,7 @@ export async function createTraceFlowJourney(
           new ScatterplotLayer<(typeof fixes)[number]>({
             id: FIX_LAYER_ID,
             data: fixes,
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             getPosition: fix => fix.position,
             getFillColor: fix => [...TRACE_FLOW_COLORS[fix.kind]],
             radiusUnits: 'pixels',
@@ -109,7 +109,7 @@ export async function createTraceFlowJourney(
         new TextLayer<(typeof zoneLabels)[number]>({
           id: 'trace-flow-zone-labels',
           data: zoneLabels,
-          coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+          coordinateSystem: 'lnglat',
           getPosition: zone => zone.position,
           getText: zone => zone.name,
           getSize: 13,

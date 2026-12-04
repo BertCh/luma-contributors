@@ -16,7 +16,7 @@
  * destroyed after the layer that last drew them has been replaced.
  */
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {Device} from '@luma.gl/core';
 import type {LoadedDataset} from '../../data/catalog';
 import {fetchGeoJson, type GeoJsonCollection} from '../../data/loaders';
@@ -252,7 +252,7 @@ export function createTerrainGround(config: CreateTerrainGroundOptions): Terrain
       flushPending();
       return new SpatialAnalysisRasterLayer({
         id: layerId,
-        coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+        coordinateSystem: 'meter-offsets',
         coordinateOrigin: [dem.origin[0], dem.origin[1], 0],
         ...entry.props,
         opacity: layerOptions.opacity ?? 1

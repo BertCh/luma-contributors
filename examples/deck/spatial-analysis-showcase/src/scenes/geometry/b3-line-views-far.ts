@@ -16,7 +16,7 @@ import {
   GPU_LINE_SMOOTH_PARAMETER_LENGTH
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {GPU_EARTH_MEAN_RADIUS_METERS} from '@luma-contributors/analysis/analysis-core';
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {Buffer} from '@luma.gl/core';
 import {
   DrawCommandBuffer,
@@ -55,8 +55,8 @@ import {toRadians, toDegrees} from '@math.gl/core/matrix';
 type Options = LineOperationsOptions;
 type WorldOptions = GreatCirclesOptions;
 
-const LOCAL = COORDINATE_SYSTEM.METER_OFFSETS;
-const LNGLAT = COORDINATE_SYSTEM.LNGLAT;
+const LOCAL = 'meter-offsets';
+const LNGLAT = 'lnglat';
 
 // ---------------------------------------------------------------------------------------------
 // Tracks: GPULineSimplification and GPULineSmooth on AIS ship tracks

@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -118,7 +117,7 @@ export type KeptSegmentLayerProps = LayerProps & {
 export class KeptSegmentLayer extends Layer<KeptSegmentLayerProps> {
   static override layerName = 'KeptSegmentLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+    coordinateSystem: 'meter-offsets',
     parameters: BLEND_PARAMETERS
   };
 

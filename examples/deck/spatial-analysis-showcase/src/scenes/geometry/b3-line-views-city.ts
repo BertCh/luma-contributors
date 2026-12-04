@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {type LocalMetricProjection} from '../../engine/projection';
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {Buffer} from '@luma.gl/core';
 import {
   getGPULineChunkParameterValues,
@@ -40,8 +40,8 @@ import type {LineOperationsOptions} from './b3-line-options';
 
 type Options = LineOperationsOptions;
 
-const LOCAL = COORDINATE_SYSTEM.METER_OFFSETS;
-const LNGLAT = COORDINATE_SYSTEM.LNGLAT;
+const LOCAL = 'meter-offsets';
+const LNGLAT = 'lnglat';
 
 /** Inputs of the Chicago views, prepared once. */
 export type CityLineEnvironment = {

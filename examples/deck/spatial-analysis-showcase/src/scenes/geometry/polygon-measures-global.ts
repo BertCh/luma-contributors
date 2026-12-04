@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import {
   getGPULonLatPolygonPreparationParameterValues,
   GPUGeometryMeasures,
@@ -383,7 +383,7 @@ fn displayPosition(vertex: u32) -> vec2<f32> {
         const layers: Layer[] = [
           new FeatureTriangleLayer({
             id: 'global-polygon-fill',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             corners,
             featureRows,
             instanceCount: POSITION_CAPACITY,
@@ -397,7 +397,7 @@ fn displayPosition(vertex: u32) -> vec2<f32> {
           layers.push(
             new PairSegmentLayer({
               id: 'global-polygon-outline',
-              coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+              coordinateSystem: 'lnglat',
               starts,
               ends,
               instanceCount: POSITION_CAPACITY,

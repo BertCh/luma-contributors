@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -123,7 +122,7 @@ type LayerState = {model: Model; styleBuffer: Buffer};
 export class VehicleMarkerLayer extends Layer<VehicleMarkerLayerProps> {
   static override layerName = 'VehicleMarkerLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+    coordinateSystem: 'meter-offsets',
     parameters: BLEND_PARAMETERS
   };
 
@@ -279,7 +278,7 @@ export type ResampledTrailLayerProps = LayerProps & {
 export class ResampledTrailLayer extends Layer<ResampledTrailLayerProps> {
   static override layerName = 'ResampledTrailLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+    coordinateSystem: 'meter-offsets',
     parameters: BLEND_PARAMETERS
   };
 

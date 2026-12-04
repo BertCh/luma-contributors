@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -26,7 +25,7 @@ import {SEGMENT_FRAGMENT_WGSL} from '../../spatial-analysis-shared/layer-constan
  * - {@link PairSegmentLayer} draws one segment per row between two position columns (a point and
  *   its snapped foot point, or an event and its direction tick).
  *
- * Both work in `COORDINATE_SYSTEM.METER_OFFSETS` (planar meters) or `COORDINATE_SYSTEM.LNGLAT`
+ * Both work in `'meter-offsets'` (planar meters) or `'lnglat'`
  * (degrees, including longitudes unwrapped past 180 by the great-circle contributors).
  */
 
@@ -330,7 +329,7 @@ export abstract class GeometryBaseLayer<
 > extends Layer<PropsT> {
   static override layerName = 'GeometryBaseLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+    coordinateSystem: 'meter-offsets',
     parameters: GEOMETRY_BLEND_PARAMETERS
   };
 

@@ -36,6 +36,7 @@
 
 import {scheduleReadback} from '../readback-scheduling';
 import type {Layer} from '@deck.gl/core';
+
 import type {Buffer} from '@luma.gl/core';
 import {
   DrawCommandBuffer,
@@ -59,7 +60,6 @@ import {
   type GPUCellIndexFamily
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {type GPULocalFrame} from '@luma-contributors/analysis/analysis-core';
-import {COORDINATE_SYSTEM} from '@deck.gl/core';
 import {importGraphBuffer} from '../graph-buffers';
 import {GraphSwap} from '../graph-swap';
 import {SpatialAnalysisSegmentLayer} from '../spatial-analysis-layers';
@@ -1597,7 +1597,7 @@ export const cellsMode: SpatialAnalysisModeDefinition = {
             layers.push(
               new SpatialAnalysisSegmentLayer({
                 id: `cells-group-outline-${active.serial}`,
-                coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+                coordinateSystem: 'lnglat',
                 segments: active.groupOutline.endpoints,
                 drawCommands: active.groupOutline.drawCommands,
                 values: active.groupOutline.groups,
@@ -1612,7 +1612,7 @@ export const cellsMode: SpatialAnalysisModeDefinition = {
             layers.push(
               new HullOutlineLayer({
                 id: `cells-set-rings-${active.serial}`,
-                coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+                coordinateSystem: 'lnglat',
                 hullOffsets: active.outline.rings.offsets,
                 hullCounts: active.outline.rings.counts,
                 hullPositions: active.outline.rings.positions,
@@ -1626,7 +1626,7 @@ export const cellsMode: SpatialAnalysisModeDefinition = {
             layers.push(
               new SpatialAnalysisSegmentLayer({
                 id: `cells-set-outline-${active.serial}`,
-                coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+                coordinateSystem: 'lnglat',
                 segments: active.outline.endpoints,
                 drawCommands: active.outline.drawCommands,
                 widthPixels: 2.6,

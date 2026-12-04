@@ -4,7 +4,7 @@
 
 import {ALBERS_CONUS_FRAME, getAnalysisFrameSpatialContext} from '../../engine/analysis-frame';
 import type {Layer} from '@deck.gl/core';
-import {COORDINATE_SYSTEM} from '@deck.gl/core';
+
 import {
   getGPUGeographicallyWeightedRegressionModelResult,
   getGPUGeographicallyWeightedRegressionParameterLength,
@@ -840,7 +840,7 @@ export async function createLocalRelationships(
       layers.push(
         new SpatialAnalysisSegmentLayer({
           id: 'counties-outline',
-          coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+          coordinateSystem: 'lnglat',
           segments: countyOutlineBuffer,
           instanceCount: countyOutline.length / 4,
           widthPixels: 0.5,
@@ -851,7 +851,7 @@ export async function createLocalRelationships(
         layers.push(
           new SpatialAnalysisSegmentLayer({
             id: 'states-outline',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             segments: stateOutlineBuffer,
             instanceCount: stateOutline.length / 4,
             widthPixels: 1.2,

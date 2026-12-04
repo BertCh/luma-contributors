@@ -17,7 +17,7 @@
  * the graph.
  */
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {CommandEncoder} from '@luma.gl/core';
 import {
   createTransientView,
@@ -975,7 +975,7 @@ export const isochronesMode: SpatialAnalysisModeDefinition = {
           layers.push(
             new PolylineLayer({
               id: `isochrones-rings-${cellChoice}`,
-              coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+              coordinateSystem: 'lnglat',
               segments: ringPositions,
               polylineOffsets: ringOffsets,
               valueIndices: ringGroups,
@@ -993,7 +993,7 @@ export const isochronesMode: SpatialAnalysisModeDefinition = {
           layers.push(
             new SpatialAnalysisPointLayer({
               id: 'isochrones-demand',
-              coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+              coordinateSystem: 'lnglat',
               positions: poiLngLatBuffer,
               instanceCount: poiCount,
               radiusPixels: 2.5,

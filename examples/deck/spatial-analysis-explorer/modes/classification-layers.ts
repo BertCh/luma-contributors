@@ -10,7 +10,6 @@
  */
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -245,7 +244,7 @@ export type PackedQuadbinCellLayerProps = LayerProps & {
 export class PackedQuadbinCellLayer extends Layer<PackedQuadbinCellLayerProps> {
   static override layerName = 'PackedQuadbinCellLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+    coordinateSystem: 'lnglat',
     parameters: BLEND_PARAMETERS
   };
 

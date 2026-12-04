@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import {
   GPUColumnProfile,
   GPU_COLUMN_PROFILE_STATISTIC
@@ -239,7 +239,7 @@ export async function createSinusoidalProjection(
       return [
         new SpatialAnalysisPointLayer({
           id: 'sinusoidal-airports',
-          coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+          coordinateSystem: 'lnglat',
           positions: positionBuffer,
           values: valueBuffer,
           valueFormat: 'float32',
@@ -251,7 +251,7 @@ export async function createSinusoidalProjection(
         }),
         new SpatialAnalysisPointLayer({
           id: 'sinusoidal-origin',
-          coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+          coordinateSystem: 'lnglat',
           positions: positionBuffer,
           ids: hubIdBuffers.get(variant.hub)!,
           instanceCount: 1,
@@ -262,7 +262,7 @@ export async function createSinusoidalProjection(
         }),
         new SpatialAnalysisPointLayer({
           id: 'sinusoidal-lax-probe',
-          coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+          coordinateSystem: 'lnglat',
           positions: positionBuffer,
           ids: laxIdBuffer,
           instanceCount: 1,

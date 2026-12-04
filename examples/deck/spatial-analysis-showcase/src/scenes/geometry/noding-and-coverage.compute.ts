@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {type LocalMetricProjection} from '../../engine/projection';
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {Buffer} from '@luma.gl/core';
 import {
   getGPULineSimplificationParameterValues,
@@ -55,8 +55,8 @@ export type {NodingAndCoverageOptions};
 type Options = NodingAndCoverageOptions;
 type View = GeometryView<Options>;
 
-const LOCAL = COORDINATE_SYSTEM.METER_OFFSETS;
-const LNGLAT = COORDINATE_SYSTEM.LNGLAT;
+const LOCAL = 'meter-offsets';
+const LNGLAT = 'lnglat';
 
 /** Crossing kinds of GPUSegmentIntersection, index 1 to 5. */
 const KIND_NAMES = [

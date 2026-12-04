@@ -5,7 +5,6 @@
 import {clamp} from '@math.gl/core/matrix';
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -274,7 +273,7 @@ type RibbonState = {model: Model; styleBuffer: Buffer};
 export class BundleRibbonLayer extends Layer<BundleRibbonLayerProps> {
   static override layerName = 'BixiBundleRibbonLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+    coordinateSystem: 'lnglat',
     parameters: NORMAL_PARAMETERS
   };
 

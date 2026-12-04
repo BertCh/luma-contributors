@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import {Buffer} from '@luma.gl/core';
 import {
   getGPUEdgeBundlingParameterValues,
@@ -171,7 +171,7 @@ const RETIRE_FRAMES = 4;
 const LAYOUT_READ_FRAMES = 20;
 const MAP_CENTER: readonly [number, number] = [0, 0];
 const MAP_HALF_SIZE: readonly [number, number] = [135, 72];
-const LNGLAT = COORDINATE_SYSTEM.LNGLAT;
+const LNGLAT = 'lnglat';
 const PAGE_RANK_BARS = 20;
 /** Radius of an airport disc when every airport has the same size. */
 const UNIFORM_RADIUS_PIXELS = 1.25;

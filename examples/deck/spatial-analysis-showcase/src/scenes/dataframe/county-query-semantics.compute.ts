@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM} from '@deck.gl/core';
 import {Buffer} from '@luma.gl/core';
 import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
 import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
@@ -972,7 +971,7 @@ export async function createCountyQuerySemantics(
       return [
         new SpatialAnalysisPolygonLayer({
           id: `county-coverage-${selectedJoin}`,
-          coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+          coordinateSystem: 'meter-offsets',
           coordinateOrigin: [origin[0], origin[1], 0],
           triangles: polygonBuffers.triangles,
           features: polygonBuffers.triangleFeatures,
@@ -991,7 +990,7 @@ export async function createCountyQuerySemantics(
           ? [
               new SpatialAnalysisSegmentLayer({
                 id: 'county-query-outline',
-                coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+                coordinateSystem: 'meter-offsets',
                 coordinateOrigin: [origin[0], origin[1], 0],
                 segments: polygonBuffers.outline,
                 valueIndices: polygonBuffers.outlineFeatures,
@@ -1005,7 +1004,7 @@ export async function createCountyQuerySemantics(
           ? [
               new SpatialAnalysisSegmentLayer({
                 id: 'county-query-selected-outline',
-                coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+                coordinateSystem: 'meter-offsets',
                 coordinateOrigin: [origin[0], origin[1], 0],
                 segments: selectionBuffer,
                 instanceCount: selectedCountySegments,

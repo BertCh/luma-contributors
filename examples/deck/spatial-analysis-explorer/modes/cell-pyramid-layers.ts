@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -178,7 +177,7 @@ export type QuadbinCellLayerProps = LayerProps & {
 export class QuadbinCellLayer extends Layer<QuadbinCellLayerProps> {
   static override layerName = 'QuadbinCellLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+    coordinateSystem: 'lnglat',
     parameters: BLEND_PARAMETERS
   };
 

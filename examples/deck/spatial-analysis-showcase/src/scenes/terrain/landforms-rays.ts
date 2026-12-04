@@ -11,7 +11,7 @@
  * does for every cell.
  */
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {Buffer} from '@luma.gl/core';
 import {MAP_INK} from '../../cartography/hue-registry';
 import {SpatialAnalysisPointLayer, SpatialAnalysisSegmentLayer} from '../../engine/layers';
@@ -84,7 +84,7 @@ export function createRayOverlay(resources: SpatialAnalysisResources, grid: Alps
       const ink = MAP_INK[ground];
       const colors = RAY_COLORS[ground];
       const paper = ground === 'dark' ? [9, 12, 16, 230] : [255, 255, 255, 235];
-      const base = {coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS, coordinateOrigin: origin};
+      const base = {coordinateSystem: 'meter-offsets', coordinateOrigin: origin};
       const signal = hexToColor(ink.signal);
       const inkColor = hexToColor(ink.ink);
       const bufferOf = (buffer: Buffer) => buffer;

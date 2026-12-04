@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import {
   GPUColumnProfile,
   GPU_COLUMN_PROFILE_STATISTIC,
@@ -394,7 +394,7 @@ export async function createEarthquakeStandardization(
         new SpatialAnalysisPointLayer({
           id: 'earthquake-standardization-context',
           positions: positionBuffer,
-          coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+          coordinateSystem: 'lnglat',
           instanceCount: rowCount,
           color: [110, 115, 128, 125],
           colormap: 'uniform',
@@ -412,7 +412,7 @@ export async function createEarthquakeStandardization(
           new SpatialAnalysisPointLayer({
             id: 'earthquake-standardized-output',
             positions: positionBuffer,
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             instanceCount: rowCount,
             values: outputBuffers[outputIndex - 1],
             valueFormat: 'float32',
@@ -427,7 +427,7 @@ export async function createEarthquakeStandardization(
           new SpatialAnalysisPointLayer({
             id: 'earthquake-standardization-probe',
             positions: positionBuffer,
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             ids: probeIndexBuffer,
             instanceCount: 1,
             color: [17, 37, 74, 255],

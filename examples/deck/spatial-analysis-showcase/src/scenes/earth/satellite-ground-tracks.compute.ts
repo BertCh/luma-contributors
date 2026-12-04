@@ -10,7 +10,7 @@ import {
   GPUZoneEvents
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {GPU_EARTH_MEAN_RADIUS_METERS} from '@luma-contributors/analysis/analysis-core';
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {Buffer} from '@luma.gl/core';
 import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {importGraphBuffer} from '../../engine/graph-buffers';
@@ -753,7 +753,7 @@ export async function createSatelliteGroundTracks(
         layers.push(
           new SpatialAnalysisSegmentLayer({
             id: 'satellite-ground-lines',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             segments: segmentsBuffer,
             instanceCount: tracks.segmentCount,
             values: trackMaskBuffer,

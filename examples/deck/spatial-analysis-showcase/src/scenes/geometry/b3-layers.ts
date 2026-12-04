@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -35,7 +34,7 @@ import {SEGMENT_FRAGMENT_WGSL} from '../../../../spatial-analysis-shared/layer-c
  * - {@link RingEdgeLayer}: closes rings of a GPU ring output into outlines (GPUShapeGenerator,
  *   GPURectangleClip polygon output).
  *
- * All work in `COORDINATE_SYSTEM.METER_OFFSETS` (planar meters) or `COORDINATE_SYSTEM.LNGLAT`.
+ * All work in `'meter-offsets'` (planar meters) or `'lnglat'`.
  */
 
 /** RGBA color, 0-255 channels. */
@@ -450,7 +449,7 @@ export type B3StyleProps = {
   positionOffset?: readonly [number, number];
   /**
    * Positions are meters of this analysis frame (for example `ALBERS_CONUS_FRAME`): the shader
-   * inverts the frame to longitude/latitude and draws as `COORDINATE_SYSTEM.LNGLAT`, as the
+   * inverts the frame to longitude/latitude and draws as `'lnglat'`, as the
    * engine's spatial-analysis layers do, so a contributor's output needs no conversion pass.
    * `coordinateSystem` and `coordinateOrigin` are ignored. The frame is compiled into the shader;
    * changing it rebuilds the model. `positionOffset` is added in frame meters.
@@ -462,7 +461,7 @@ export type B3StyleProps = {
 export abstract class B3BaseLayer<PropsT extends LayerProps & B3StyleProps> extends Layer<PropsT> {
   static override layerName = 'B3BaseLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+    coordinateSystem: 'meter-offsets',
     parameters: BLEND_PARAMETERS
   };
 
@@ -540,7 +539,7 @@ export abstract class B3BaseLayer<PropsT extends LayerProps & B3StyleProps> exte
         ...shaderModuleProps,
         project: {
           ...shaderModuleProps.project,
-          coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+          coordinateSystem: 'lnglat',
           coordinateOrigin: [0, 0, 0]
         }
       }

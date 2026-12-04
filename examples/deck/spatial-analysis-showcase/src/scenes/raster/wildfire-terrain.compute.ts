@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPU_WGS84_SEMI_MAJOR_AXIS_METERS} from '@luma-contributors/analysis/analysis-core';
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {Buffer} from '@luma.gl/core';
 import {
   getGPUDistanceFieldParameterValues,
@@ -1071,7 +1071,7 @@ export async function createWildfireTerrain(
       const dark = ctx.theme() === 'dark';
       const layers: Layer[] = [];
       const common = {
-        coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+        coordinateSystem: 'lnglat',
         gridSize: [width, height] as [number, number],
         bounds: boundsMercator,
         rowOrigin: 'north' as const
@@ -1148,7 +1148,7 @@ export async function createWildfireTerrain(
         layers.push(
           new SpatialAnalysisSegmentLayer({
             id: 'fire-outline',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             segments: outlineBuffer,
             instanceCount: outlineCount,
             valueIndices: outlineRowBuffer,
@@ -1165,7 +1165,7 @@ export async function createWildfireTerrain(
         layers.push(
           new SpatialAnalysisSegmentLayer({
             id: 'fire-selection',
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             segments: selectionSegments,
             instanceCount: selectedEdgeCount,
             color: [255, 214, 90, 255],

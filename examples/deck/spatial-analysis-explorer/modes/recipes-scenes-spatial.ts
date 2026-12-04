@@ -7,7 +7,7 @@
  * catchments and straight-line catchments, all on the New York trips, roads and points of interest.
  */
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import {
   addDriveTimeCatchmentRecipe,
   getGPUNetworkIsochronesParameterValues,
@@ -1083,7 +1083,7 @@ export const buildDriveTimeScene: RecipeSceneBuilder = async host => {
       new SpatialAnalysisPointLayer({
         id: 'recipe-drive-demand',
         coordinateOrigin: [origin[0], origin[1], 0],
-        coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+        coordinateSystem: 'lnglat',
         positions: demand.buffer,
         instanceCount: demandCount,
         values: demandBands.buffer,
@@ -1096,7 +1096,7 @@ export const buildDriveTimeScene: RecipeSceneBuilder = async host => {
       new SpatialAnalysisPointLayer({
         id: 'recipe-drive-facilities',
         coordinateOrigin: [origin[0], origin[1], 0],
-        coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+        coordinateSystem: 'lnglat',
         positions: facilities.buffer,
         instanceCount: DRIVE_FACILITY_COUNT,
         color: [255, 255, 255, 255],
@@ -1104,7 +1104,7 @@ export const buildDriveTimeScene: RecipeSceneBuilder = async host => {
       }),
       new PolylineLayer({
         id: 'recipe-drive-isochrone-rings',
-        coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+        coordinateSystem: 'lnglat',
         segments: ringPositions.buffer,
         polylineOffsets: ringOffsets.buffer,
         valueIndices: ringIsHole.buffer,

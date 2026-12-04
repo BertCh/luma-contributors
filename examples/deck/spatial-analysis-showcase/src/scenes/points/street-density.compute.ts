@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {CommandEncoder} from '@luma.gl/core';
 import {
   getGPULineDensityParameterValues,
@@ -2000,9 +2000,7 @@ export async function createStreetDensity(
         layers.push(
           new SpatialAnalysisRasterLayer({
             id: 'street-density-cells',
-            coordinateSystem: currentGrid?.spherical
-              ? COORDINATE_SYSTEM.LNGLAT
-              : COORDINATE_SYSTEM.METER_OFFSETS,
+            coordinateSystem: currentGrid?.spherical ? 'lnglat' : 'meter-offsets',
             coordinateOrigin,
             analysisFrame: currentGrid?.spherical ? undefined : projection.frame,
             tessellation: 32,

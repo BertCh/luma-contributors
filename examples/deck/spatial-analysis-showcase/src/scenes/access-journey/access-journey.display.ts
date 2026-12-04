@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Color, type Layer} from '@deck.gl/core';
+import {type Color, type Layer} from '@deck.gl/core';
 import {PathLayer, PolygonLayer, ScatterplotLayer} from '@deck.gl/layers';
 import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
 import type {SceneContext, SceneInstance} from '../scene';
@@ -117,7 +117,7 @@ export function createAccessJourneyDisplay(
     },
     getLayers(): Layer[] {
       const plan = result.plans[options.serviceCutoff];
-      const coordinateSystem = COORDINATE_SYSTEM.LNGLAT;
+      const coordinateSystem = 'lnglat';
       const parameters = {depthCompare: 'always', depthWriteEnabled: false} as const;
       return [
         new PolygonLayer<(typeof cells)[number]>({

@@ -4,7 +4,7 @@
 
 import {LocalMetricProjection} from '../../engine/projection';
 import type {Layer} from '@deck.gl/core';
-import {COORDINATE_SYSTEM} from '@deck.gl/core';
+
 import type {Buffer} from '@luma.gl/core';
 import {VALIDATION_FOLD_COLORS} from './health-regression.constants';
 import {
@@ -1615,7 +1615,7 @@ if (fold < FOLD_COUNT && foldStatus[foldStatusOffset + fold] == 0u) {
       layers.push(
         new SpatialAnalysisSegmentLayer({
           id: 'health-outline',
-          coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+          coordinateSystem: 'lnglat',
           segments: outlineBuffer,
           instanceCount: outlineSegments.length / 4,
           widthPixels: 0.8,

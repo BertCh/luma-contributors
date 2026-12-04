@@ -14,7 +14,7 @@ import {createTrackSet, type TrackSet} from '../movement/b12-tracks';
  * handling, and a global dataset has no single local projection. The build script cuts every track
  * at the antimeridian, so tracks never wrap; longitude and latitude are then a valid planar frame for
  * interpolation (30 s samples are at most 0.3 degrees apart) and for the spherical modes of
- * `GPULineDensity` and `GPUOutlineGeometry`, and layers draw with `COORDINATE_SYSTEM.LNGLAT`.
+ * `GPULineDensity` and `GPUOutlineGeometry`, and layers draw with `'lnglat'`.
  */
 
 export const SATELLITE_DATASET_ID = 'celestrak-ground-tracks';

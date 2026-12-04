@@ -17,7 +17,7 @@ import {
   GPU_TRAJECTORY_PLAYHEAD_STATUS
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {GPU_EARTH_MEAN_RADIUS_METERS} from '@luma-contributors/analysis/analysis-core';
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {Buffer} from '@luma.gl/core';
 import {
   getGPUTimeWindowFilterParameterValues,
@@ -152,7 +152,7 @@ export async function createStormCellTracks(
   const {trackCount, vertexCount, segmentCount} = tracks;
   const flashCount = flashes.count;
   const resources = new SpatialAnalysisResources(device, 'storm-cells');
-  const lngLatDraw = {coordinateSystem: COORDINATE_SYSTEM.LNGLAT} as const;
+  const lngLatDraw = {coordinateSystem: 'lnglat'} as const;
 
   // ---- Static inputs ----------------------------------------------------------------------------
   const lngLatBuffer = resources.createBuffer('lng-lat', tracks.lngLat);
@@ -1517,7 +1517,7 @@ export async function createStormCellTracks(
           layers.push(
             new TriangleListLayer({
               id: `storm-swath-${options.swathJoin}`,
-              coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+              coordinateSystem: 'lnglat',
               positions: swath.triangles,
               triangleCount: swath.triangleCount,
               color: dark ? [205, 174, 255, 255] : [94, 66, 140, 255],

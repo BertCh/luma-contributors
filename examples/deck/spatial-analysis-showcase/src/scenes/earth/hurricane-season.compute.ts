@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import {HURRICANE_CLASS} from '../../cartography/hue-registry';
 import {
   getGPUTimeWindowFilterParameterValues,
@@ -73,7 +73,7 @@ export async function createHurricaneSeason(
   const {device} = ctx;
   const {trackCount, vertexCount, segmentCount} = storms;
   const resources = new SpatialAnalysisResources(device, 'hurricane-season');
-  const drawProps = {coordinateSystem: COORDINATE_SYSTEM.LNGLAT} as const;
+  const drawProps = {coordinateSystem: 'lnglat'} as const;
 
   // Calendar hours to calendar days, for the playhead and the slider.
   const days = Float32Array.from(storms.timestamps, hours => hours / HOURS_PER_DAY);

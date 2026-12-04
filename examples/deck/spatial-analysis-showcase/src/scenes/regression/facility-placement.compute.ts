@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {Buffer} from '@luma.gl/core';
 import {GPUBoundedFacilityAllocation} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
@@ -335,7 +335,7 @@ export async function createFacilityPlacement(
         }),
         new SpatialAnalysisSegmentLayer({
           id: 'facility-placement-tract-outline',
-          coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+          coordinateSystem: 'lnglat',
           segments: outlineBuffer,
           instanceCount: outlineSegments.length / 4,
           widthPixels: 0.45,

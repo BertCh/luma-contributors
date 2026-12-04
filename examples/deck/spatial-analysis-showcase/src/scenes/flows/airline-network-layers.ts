@@ -5,7 +5,6 @@
 import {clamp} from '@math.gl/core/matrix';
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -374,7 +373,7 @@ export type CategoryArcLayerProps = LayerProps &
 export class CategoryArcLayer extends Layer<CategoryArcLayerProps> {
   static override layerName = 'AirlineNetworkCategoryArcLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+    coordinateSystem: 'lnglat',
     parameters: NORMAL_PARAMETERS
   };
 
@@ -458,7 +457,7 @@ export type CategoryPathLayerProps = LayerProps &
 export class CategoryPathLayer extends Layer<CategoryPathLayerProps> {
   static override layerName = 'AirlineNetworkCategoryPathLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+    coordinateSystem: 'lnglat',
     parameters: NORMAL_PARAMETERS
   };
 

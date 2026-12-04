@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {Buffer} from '@luma.gl/core';
 import {
   getGPUTimeWindowFilterParameterValues,
@@ -939,7 +939,7 @@ export async function createBixiBundles(
       if (!bundling) return [];
       const options = ctx.options;
       const ground = ctx.ground();
-      const lngLat = COORDINATE_SYSTEM.LNGLAT;
+      const lngLat = 'lnglat';
       const crossingMode = options.colorBy === 'crossing';
       const palette = crossingMode
         ? getCrossingPalette(ground)

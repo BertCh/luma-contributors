@@ -11,7 +11,6 @@
  */
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -70,7 +69,7 @@ export abstract class StorageModelLayer<
 > extends Layer<PropsT> {
   static override layerName = 'StorageModelLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+    coordinateSystem: 'meter-offsets',
     parameters: STORAGE_LAYER_BLEND_PARAMETERS
   };
 

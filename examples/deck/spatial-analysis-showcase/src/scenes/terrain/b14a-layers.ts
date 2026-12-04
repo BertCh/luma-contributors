@@ -10,7 +10,6 @@
  */
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -207,7 +206,7 @@ type LayerState = {
 export class ColorRasterLayer extends Layer<ColorRasterLayerProps> {
   static override layerName = 'ColorRasterLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+    coordinateSystem: 'meter-offsets',
     parameters: BLEND_PARAMETERS
   };
 

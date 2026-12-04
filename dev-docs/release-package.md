@@ -17,8 +17,10 @@ dependencies and resolutions align the installed luma.gl packages with the integ
 state the intended compatibility contract. The API audit for the integration target is in
 [the workaround register](./upstream-workarounds.md#1000-public-api-audit).
 
-For a luma.gl bump, coordinate exact pins in the root manifest, the graph package extension
-in `.yarnrc.yml`, and the manifests for the website, the kepler-compute, spatial-analysis-explorer
+For a luma.gl bump, coordinate exact pins in the root manifest, the root `@deck.gl/core`
+10.0.0-alpha.3 patch resolution (the kepler-compute, spatial-analysis-explorer and
+spatial-analysis-showcase examples all use the same deck.gl 10 form; `.yarnrc.yml` carries no package
+extension), and the manifests for the website, the kepler-compute, spatial-analysis-explorer
 and spatial-analysis-showcase examples, and the splat analysis lab. Review the three package
 peer ranges and regenerate the lockfile with the coordinated manifest changes.
 

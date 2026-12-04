@@ -11,13 +11,12 @@
  * - {@link WindPathLayer}: CSR streamline polylines (`pathOffsets` + `points`).
  *
  * The wind field is a regular longitude and latitude grid, and the contributors integrate in
- * degrees, so positions are `[longitude, latitude]` and the layers use `COORDINATE_SYSTEM.LNGLAT`.
+ * degrees, so positions are `[longitude, latitude]` and the layers use `'lnglat'`.
  * Speed colors are looked up in meters per second from a separate speed raster (the advection
  * speed output is in degrees per second, which is not a speed on the ground).
  */
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -128,7 +127,7 @@ function writeFieldStyle(floats: Float32Array, words: Uint32Array, props: WindLa
 abstract class WindModelLayer<PropsT extends WindLayerProps> extends Layer<PropsT> {
   static override layerName = 'WindModelLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+    coordinateSystem: 'lnglat',
     parameters: BLEND_PARAMETERS
   };
 

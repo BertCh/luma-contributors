@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import {COORDINATE_SYSTEM} from '@deck.gl/core';
+
 import {Buffer} from '@luma.gl/core';
 import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
 import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
@@ -446,7 +446,7 @@ export async function createEarthquakeQueryLab(
           new SpatialAnalysisPointLayer({
             id: 'earthquake-query-context',
             positions: positionBuffer,
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             instanceCount: rowCount,
             values: magnitudeBuffer,
             valueFormat: 'float32',
@@ -461,7 +461,7 @@ export async function createEarthquakeQueryLab(
         new SpatialAnalysisPointLayer({
           id: 'earthquake-query-filtered-output',
           positions: positionBuffer,
-          coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+          coordinateSystem: 'lnglat',
           instanceCount: rowCount,
           values: physicalBuffer(summaryQuery.selectionMask.data[0]),
           valueFormat: 'uint32',
@@ -482,7 +482,7 @@ export async function createEarthquakeQueryLab(
             id: 'earthquake-query-ranked-output',
             positions: positionBuffer,
             ids: physicalBuffer(selectedRankQuery.globalRowIndices.data[0]),
-            coordinateSystem: COORDINATE_SYSTEM.LNGLAT,
+            coordinateSystem: 'lnglat',
             instanceCount: activeRankCount,
             shape: 'star',
             color: [255, 255, 255, 255],

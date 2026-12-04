@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {COORDINATE_SYSTEM, type Layer} from '@deck.gl/core';
+import {type Layer} from '@deck.gl/core';
 import type {Buffer} from '@luma.gl/core';
 import {
   getGPUTemporalReductionParameterValues,
@@ -181,7 +181,7 @@ export async function createGullMigration(
 
   const {trackCount, vertexCount, segmentCount} = gulls;
   const resources = new SpatialAnalysisResources(device, 'gulls');
-  const drawProps = {coordinateSystem: COORDINATE_SYSTEM.LNGLAT} as const;
+  const drawProps = {coordinateSystem: 'lnglat'} as const;
   const slotCount = trackCount * BUCKET_COUNT;
 
   // ---- Static inputs --------------------------------------------------------------------------

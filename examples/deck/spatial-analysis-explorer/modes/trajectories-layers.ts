@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  COORDINATE_SYSTEM,
   Layer,
   project32,
   type LayerContext,
@@ -121,7 +120,7 @@ export type TrajectoryStopLayerProps = LayerProps & {
 export class TrajectoryStopLayer extends Layer<TrajectoryStopLayerProps> {
   static override layerName = 'TrajectoryStopLayer';
   static override defaultProps = {
-    coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS,
+    coordinateSystem: 'meter-offsets',
     parameters: BLEND_PARAMETERS
   };
 
