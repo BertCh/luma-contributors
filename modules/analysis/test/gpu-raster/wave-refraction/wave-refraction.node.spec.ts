@@ -16,7 +16,7 @@ import {
   GPU_WAVE_REFRACTION_PARAMETER_LENGTH,
   WAVE_GRAVITY
 } from '../../../src/raster-analysis/wave-refraction/index';
-import {makePlanarBeach, makeWaveGrid} from './wave-refraction-fixtures';
+import {makeHeadlandFixture, makePlanarBeach, makeWaveGrid} from './wave-refraction-fixtures';
 
 // The oracle below is Snell's law and conservation of energy flux between orthogonals for
 // straight, parallel contours. It is independent of the ray integration and the deposit.
@@ -77,6 +77,76 @@ describe('wave dispersion', () => {
 describe('wave refraction parameters', () => {
   const grid = makeWaveGrid(8, 8, 25);
 
+  it.each([
+    [6, 1.61, 6.25],
+    [30, 1.87, 7.01],
+    [100, 1.92, 7.16]
+  ])('integrates direction weights for spreading exponent %i', (spreadingExponent, peakErrorPercent, maximumErrorPercent) => {
+    const halfWidth = Math.min(2.5 * Math.sqrt(2 / (spreadingExponent + 1)), Math.PI / 2);
+    for (const binCount of [1, 7, 11, 15, 16]) {
+      const integrated = getWaveDirectionBins(spreadingExponent, binCount, 'integrated');
+      const centre = getWaveDirectionBins(spreadingExponent, binCount);
+      const binWidth = (2 * halfWidth) / binCount;
+      // Independent composite midpoint integral with 8192 subintervals in every bin.
+      const samplesPerBin = 8192;
+      const reference = integrated.map((_, bin) => {
+        let sum = 0;
+        for (let sample = 0; sample < samplesPerBin; sample++) {
+          const offset = -halfWidth + (bin + (sample + 0.5) / samplesPerBin) * binWidth;
+          sum += Math.cos(offset / 2) ** (2 * spreadingExponent);
+        }
+        return sum;
+      });
+      const total = reference.reduce((sum, weight) => sum + weight, 0);
+      expect(integrated.reduce((sum, bin) => sum + bin.weight, 0)).toBeCloseTo(1, 12);
+      for (const [bin, {offset, weight}] of integrated.entries()) {
+        expect(offset).toBe(centre[bin].offset);
+        expect(Math.abs(weight - reference[bin] / total)).toBeLessThan(1e-6);
+      }
+      if (binCount === 7) {
+        const errors = centre.map(({weight}, bin) => 100 * (weight / (reference[bin] / total) - 1));
+        // The investigation's roughly 2% estimate holds at the peak. The small tail bins
+        // have larger relative errors because centre samples miss the shape across the bin.
+        expect(errors[3]).toBeCloseTo(peakErrorPercent, 2);
+        expect(Math.max(...errors.map(Math.abs))).toBeCloseTo(maximumErrorPercent, 2);
+      }
+    }
+  });
+
+  it('reweights only the existing packed direction weights', () => {
+    const settings = {
+      period: 10,
+      directionFromDegrees: 90,
+      spreadingExponent: 30,
+      directionBinCount: 7
+    };
+    const centre = getGPUWaveRefractionParameterValues(settings, grid);
+    expect(
+      getGPUWaveRefractionParameterValues({...settings, directionWeighting: 'centre'}, grid)
+    ).toEqual(centre);
+    const integrated = getGPUWaveRefractionParameterValues(
+      {...settings, directionWeighting: 'integrated'},
+      grid
+    );
+    const bins = getWaveDirectionBins(30, 7, 'integrated');
+    for (const [bin, {weight}] of bins.entries()) {
+      const slot = 10 + 3 * bin;
+      expect(integrated[slot]).toBe(Math.fround(weight));
+      expect(integrated[slot]).not.toBe(centre[slot]);
+      integrated[slot] = centre[slot];
+    }
+    expect(integrated).toEqual(centre);
+    expect(getWaveDirectionBins(undefined, 7, 'integrated')).toEqual(
+      getWaveDirectionBins(undefined, 7)
+    );
+    expect(() =>
+      getGPUWaveRefractionParameterValues(
+        {...settings, directionWeighting: 'midpoint' as 'centre'},
+        grid
+      )
+    ).toThrow(/wave-refraction directionWeighting/);
+  });
+
   it('packs the travel direction in grid axes for a north-up grid', () => {
     // Coming from the west travels east: +column, no row change.
     const [eastColumn, eastRow] = getWaveTravelVector(90, grid);
@@ -118,6 +188,29 @@ describe('wave refraction parameters', () => {
       getGPUWaveRefractionParameterValues({period: 10, directionFromDegrees: 270}, stretched)
     ).toThrow(/wave-refraction grid cells must be square/);
   });
+});
+
+it('places the headland shadow edge within one degree of the tangent at 9.1 km', () => {
+  const {grid, elevation, receiver, tangentBearing, tangentDistance} = makeHeadlandFixture();
+  expect(tangentDistance / 1000).toBeCloseTo(9.12, 2);
+  const angles = [-2, -1, -0.5, 0, 0.5, 1, 2].map(offset => tangentBearing + offset);
+  const ratios = angles.map(
+    directionFromDegrees =>
+      computeWaveRefractionOnCPU({
+        grid,
+        elevation,
+        settings: {period: 5, directionFromDegrees},
+        raysPerCell: 6
+      }).energyRatio[receiver]
+  );
+  expect(ratios[0]).toBeGreaterThan(0.9);
+  expect(ratios[ratios.length - 1]).toBeLessThan(0.1);
+  const firstShadow = ratios.findIndex(ratio => ratio < 0.5);
+  expect(firstShadow).toBeGreaterThan(0);
+  const lit = firstShadow - 1;
+  const fraction = (ratios[lit] - 0.5) / (ratios[lit] - ratios[firstShadow]);
+  const transition = angles[lit] + fraction * (angles[firstShadow] - angles[lit]);
+  expect(Math.abs(transition - tangentBearing)).toBeLessThan(1);
 });
 
 describe('CPU wave refraction over a planar beach', () => {

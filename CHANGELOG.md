@@ -4,6 +4,10 @@
 
 First standalone version, split on 2026-11-07 from the luma.gl `map-contributors` branch.
 
+- `GPUWaveRefraction` and `computeWaveRefractionOnCPU` accept `periodBinCount` (up to eight JONSWAP period
+  bins per train) and an optional per-perimeter-cell `boundary` sea; `sampleWaveBoundaryFromParent` nests a
+  child grid in a parent solve, and `directionWeighting: 'integrated'` integrates the cos^2s spread over each
+  bin. `GPU_WAVE_REFRACTION_PARAMETER_LENGTH` grows; single-period, uniform-boundary results are unchanged.
 - Cell aggregation, pyramids, rollups and table comparison require `status.count` and
   `status.overflow` on each cell table.
   Each supplied cell-table status view must hold exactly one packed `uint32` row. Tiled

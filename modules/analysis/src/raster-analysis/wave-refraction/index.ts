@@ -6,6 +6,7 @@ export {
   GPUWaveRefraction,
   GPU_WAVE_REFRACTION_MAXIMUM_RAYS_PER_CELL,
   GPU_WAVE_REFRACTION_MAXIMUM_STEPS,
+  type GPUWaveRefractionBoundary,
   type GPUWaveRefractionOutput,
   type GPUWaveRefractionProps,
   type GPUWaveRefractionStatus
@@ -13,15 +14,24 @@ export {
 export {
   getGPUWaveRefractionParameterValues,
   getWaveDirectionBins,
+  getWavePeriodBins,
   getWaveTravelVector,
   GPU_WAVE_REFRACTION_DEEP_WATER_DEPTH_FRACTION,
   GPU_WAVE_REFRACTION_DEFAULT_MINIMUM_DEPTH,
   GPU_WAVE_REFRACTION_DEFAULT_STEP_SIZE,
   GPU_WAVE_REFRACTION_MAXIMUM_DIRECTION_BINS,
+  GPU_WAVE_REFRACTION_MAXIMUM_PERIOD_BINS,
   GPU_WAVE_REFRACTION_PARAMETER_LENGTH,
   type GPUWaveRefractionSettings,
-  type WaveDirectionBin
+  type WaveDirectionBin,
+  type WavePeriodBin
 } from './wave-refraction-parameters';
+export {
+  getWaveBoundaryCellIndices,
+  sampleWaveBoundaryFromParent,
+  type CPUWaveRefractionBoundary,
+  type WaveBoundaryParent
+} from './wave-refraction-boundary';
 export {
   computeWaveRefractionOnCPU,
   type CPUWaveRefractionInput,

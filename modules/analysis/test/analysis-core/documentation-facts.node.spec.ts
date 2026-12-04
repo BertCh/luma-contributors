@@ -49,11 +49,13 @@ it('documents every direct lenses dependency and luma peer', () => {
   }
 });
 
-it('aligns the deck package extension with the workspace graph pin', () => {
-  const manifest = JSON.parse(readRepositoryFile('package.json'));
-  const extension = readRepositoryFile('.yarnrc.yml').match(/"@luma.gl\/graph": "([^"]+)"/);
-  expect(extension).not.toBeNull();
-  expect(extension![1]).toBe(manifest.resolutions['@luma.gl/graph']);
+it('keeps the examples off the retired deck.gl 9.4 core patch', () => {
+  // The showcase and explorer moved to deck.gl 10; Kepler's own deck.gl 9.4.1 needs no extension.
+  expect(readRepositoryFile('.yarnrc.yml')).not.toMatch(/@deck\.gl\/core@9/);
+  for (const example of ['spatial-analysis-showcase', 'spatial-analysis-explorer']) {
+    const manifest = JSON.parse(readRepositoryFile(`examples/deck/${example}/package.json`));
+    expect(manifest.dependencies['@deck.gl/core'], example).not.toMatch(/9\.4/);
+  }
 });
 
 it('distinguishes panel-error effects and shipped tiled Rank Markov diagnostics', () => {

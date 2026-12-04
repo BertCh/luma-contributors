@@ -4,10 +4,62 @@
 
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/gpu-raster-grid';
+import {
+  computeWaveRefractionOnCPU,
+  getWavePeriodBins
+} from '../../../src/raster-analysis/wave-refraction/index';
+import {
+  getWaveBoundaryCellIndices,
+  type CPUWaveRefractionBoundary
+} from '../../../src/raster-analysis/wave-refraction/wave-refraction-boundary';
 
 /** A north-up grid of square cells. */
 export function makeWaveGrid(width: number, height: number, cellSize: number): GPURasterMetadata {
   return makeGPURasterMetadata({width, height, cellSize, origin: [0, height * cellSize]});
+}
+
+/** Deep water with a rectangular cape attached to the east edge. */
+export function makeHeadlandFixture() {
+  const width = 160;
+  const height = 120;
+  const cellSize = 100;
+  const grid = makeWaveGrid(width, height, cellSize);
+  const elevation = new Float32Array(width * height).fill(-1000);
+  const capeColumn = 128;
+  const capeRow = 58;
+  for (let row = capeRow; row < 105; row++) {
+    elevation.fill(0, row * width + capeColumn, (row + 1) * width);
+  }
+  const receiverColumn = 38;
+  const receiverRow = 75;
+  // In cell coordinates the north-west corner of the land block is (capeColumn, capeRow).
+  const east = capeColumn - (receiverColumn + 0.5);
+  const north = receiverRow + 0.5 - capeRow;
+  return {
+    grid,
+    elevation,
+    receiver: receiverRow * width + receiverColumn,
+    tangentBearing: (Math.atan2(east, north) * 180) / Math.PI,
+    tangentDistance: Math.hypot(east, north) * cellSize
+  };
+}
+
+/** Fills each perimeter slot with a relative energy and a direction from a raster-cell callback. */
+export function makeWaveBoundary(
+  grid: GPURasterMetadata,
+  getSea: (column: number, row: number) => readonly [number, number]
+): CPUWaveRefractionBoundary {
+  const cells = getWaveBoundaryCellIndices(grid);
+  const energyRatio = new Float32Array(cells.length);
+  const directionFromDegrees = new Float32Array(cells.length);
+  for (let slot = 0; slot < cells.length; slot++) {
+    const cell = cells[slot];
+    [energyRatio[slot], directionFromDegrees[slot]] = getSea(
+      cell % grid.width,
+      Math.floor(cell / grid.width)
+    );
+  }
+  return {energyRatio, directionFromDegrees};
 }
 
 /**
@@ -127,4 +179,91 @@ export function makeWaveImagePair(options: {
     }
   }
   return {first, second};
+}
+
+/** Shallow west, deep east, with actual inward rays from both sides and the north. */
+export function makeSpectralDiagnosticsFixture() {
+  const grid = makeWaveGrid(32, 24, 25);
+  const elevation = Float32Array.from(
+    {length: grid.width * grid.height},
+    (_, cell) => -(12 + (16 * (cell % grid.width)) / (grid.width - 1))
+  );
+  const boundary = makeWaveBoundary(grid, (column, row) => {
+    if (column === 0 && row >= 3 && row <= 17) return [1.3, 270];
+    if (column === grid.width - 1 && row >= 6 && row <= 19) return [0.7, 90];
+    if (row === 0 && column >= 12 && column <= 19) return [0.45, 0];
+    return [0, 0];
+  });
+  return {
+    grid,
+    elevation,
+    boundary,
+    raysPerCell: 3,
+    settings: {
+      period: 12,
+      periodBinCount: 3,
+      directionFromDegrees: 270,
+      deepWaterDepth: 20,
+      frequencyRange: [0.6, 1.4] as const
+    },
+    westReceiver: 8 * grid.width + 2,
+    eastReceiver: 8 * grid.width + 29,
+    unreachedReceiver: 22 * grid.width + 2
+  };
+}
+
+/** Signed interior energy bias, relative to the total in the reference field. */
+export function getInteriorEnergyBias(
+  grid: GPURasterMetadata,
+  actual: ArrayLike<number>,
+  expected: ArrayLike<number>,
+  margin: number
+): number {
+  let actualEnergy = 0;
+  let expectedEnergy = 0;
+  for (let row = margin; row < grid.height - margin; row++) {
+    for (let column = margin; column < grid.width - margin; column++) {
+      const cell = row * grid.width + column;
+      actualEnergy += actual[cell];
+      expectedEnergy += expected[cell];
+    }
+  }
+  return actualEnergy / expectedEnergy - 1;
+}
+
+/** Independent spectral diagnostics obtained by adding three one-period boundary solves. */
+export function getSpectralDiagnosticsOracle(
+  options: ReturnType<typeof makeSpectralDiagnosticsFixture>
+) {
+  const bins = getWavePeriodBins(options.settings.period, 3, 3.3, options.settings.frequencyRange);
+  const components = bins.map(({angularFrequency}) =>
+    computeWaveRefractionOnCPU({
+      ...options,
+      settings: {...options.settings, period: (2 * Math.PI) / angularFrequency, periodBinCount: 1}
+    })
+  );
+  const energyRatio = new Float32Array(components[0].energyRatio.length);
+  const direction = new Float32Array(components[0].direction.length);
+  const boundaryShare = new Float32Array(components[0].boundaryShare.length);
+  for (let cell = 0; cell < energyRatio.length; cell++) {
+    let energy = 0;
+    let columnMoment = 0;
+    let rowMoment = 0;
+    let shallowEnergy = 0;
+    for (const [bin, {weight}] of bins.entries()) {
+      const component = components[bin];
+      const contribution = component.energyRatio[cell] * weight;
+      energy += contribution;
+      columnMoment += contribution * component.direction[2 * cell];
+      rowMoment += contribution * component.direction[2 * cell + 1];
+      shallowEnergy += contribution * component.boundaryShare[cell];
+    }
+    energyRatio[cell] = energy;
+    if (energy > 0) {
+      direction[2 * cell] = columnMoment / energy;
+      direction[2 * cell + 1] = rowMoment / energy;
+      boundaryShare[cell] = shallowEnergy / energy;
+    }
+  }
+  return {energyRatio, direction, boundaryShare, arrivalTime: components[1].arrivalTime};
 }

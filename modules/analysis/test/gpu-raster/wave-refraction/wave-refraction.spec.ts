@@ -18,6 +18,7 @@ import {
   GPU_WAVE_REFRACTION_PARAMETER_LENGTH,
   GPUWaveBreaking,
   GPUWaveRefraction,
+  type CPUWaveRefractionBoundary,
   type GPUWaveRefractionSettings
 } from '../../../src/raster-analysis/wave-refraction/index';
 import {
@@ -28,13 +29,24 @@ import {
   submitGraph
 } from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
-import {makePlanarBeach, makeShoal, makeWaveGrid} from './wave-refraction-fixtures';
+import {
+  getInteriorEnergyBias,
+  getSpectralDiagnosticsOracle,
+  makeHeadlandFixture,
+  makeSpectralDiagnosticsFixture,
+  makePlanarBeach,
+  makeShoal,
+  makeWaveBoundary,
+  makeWaveGrid
+} from './wave-refraction-fixtures';
 
 type FixtureOptions = {
   grid: GPURasterMetadata;
   elevation: Float32Array;
   elevationValidity?: Uint32Array;
   settings: GPUWaveRefractionSettings;
+  boundary?: CPUWaveRefractionBoundary;
+  legacyParameters?: boolean;
   raysPerCell?: number;
   maximumSteps?: number;
   /** Boundary height of the single component; adds a GPUWaveBreaking stage. */
@@ -56,11 +68,12 @@ function makeFixture(device: Device, options: FixtureOptions) {
     owned.push(buffer);
     return buffer;
   };
+  const parameterLength = options.legacyParameters ? 56 : GPU_WAVE_REFRACTION_PARAMETER_LENGTH;
   const parameters = new GPUParameterBuffer(device, {
     id: 'refraction-parameters',
     format: 'float32',
-    length: GPU_WAVE_REFRACTION_PARAMETER_LENGTH,
-    values: getGPUWaveRefractionParameterValues(settings, grid)
+    length: parameterLength,
+    values: getGPUWaveRefractionParameterValues(settings, grid, new Float32Array(parameterLength))
   });
   owned.push(parameters.buffer);
   const breakingParameters = new GPUParameterBuffer(device, {
@@ -74,6 +87,12 @@ function makeFixture(device: Device, options: FixtureOptions) {
     })
   });
   owned.push(breakingParameters.buffer);
+  const boundaryBuffers = options.boundary
+    ? {
+        energyRatio: input(options.boundary.energyRatio),
+        directionFromDegrees: input(options.boundary.directionFromDegrees)
+      }
+    : undefined;
   const readbacks = {
     energyRatio: result(cellCount),
     direction: result(cellCount * 2),
@@ -83,6 +102,8 @@ function makeFixture(device: Device, options: FixtureOptions) {
     validity: result(cellCount),
     iterationLimitReached: result(1),
     converged: result(1),
+    overflow: result(1),
+    inputIncomplete: result(1),
     significantHeight: result(cellCount),
     breakingFraction: result(cellCount),
     unbrokenHeight: result(cellCount),
@@ -133,6 +154,26 @@ function makeFixture(device: Device, options: FixtureOptions) {
       parameters: parameters.importToGraph(graph),
       raysPerCell: options.raysPerCell,
       directionBinCount: settings.directionBinCount,
+      periodBinCount: settings.periodBinCount,
+      boundary:
+        options.boundary && boundaryBuffers
+          ? {
+              energyRatio: importGraphBuffer(
+                graph,
+                'boundary-energy',
+                boundaryBuffers.energyRatio,
+                'float32',
+                options.boundary.energyRatio.length
+              ),
+              directionFromDegrees: importGraphBuffer(
+                graph,
+                'boundary-direction',
+                boundaryBuffers.directionFromDegrees,
+                'float32',
+                options.boundary.directionFromDegrees.length
+              )
+            }
+          : undefined,
       maximumSteps: options.maximumSteps,
       output: {
         energyRatio,
@@ -161,6 +202,14 @@ function makeFixture(device: Device, options: FixtureOptions) {
         validity: importGraphBuffer(graph, 'validity', readbacks.validity, 'uint32', cellCount),
         status: {
           converged: importGraphBuffer(graph, 'converged', readbacks.converged, 'uint32', 1),
+          overflow: importGraphBuffer(graph, 'overflow', readbacks.overflow, 'uint32', 1),
+          inputIncomplete: importGraphBuffer(
+            graph,
+            'refraction-incomplete',
+            readbacks.inputIncomplete,
+            'uint32',
+            1
+          ),
           iterationLimitReached: importGraphBuffer(
             graph,
             'limit',
@@ -218,6 +267,7 @@ function makeFixture(device: Device, options: FixtureOptions) {
     const compiled = graph.compile();
     return {
       parameters,
+      boundaryBuffers,
       rayCount: refraction.rayCount,
       async run() {
         submitGraph(device, compiled);
@@ -230,6 +280,8 @@ function makeFixture(device: Device, options: FixtureOptions) {
           validity,
           [iterationLimitReached],
           [converged],
+          [overflow],
+          [inputIncomplete],
           significantHeight,
           breakingFraction,
           unbrokenHeight,
@@ -244,6 +296,8 @@ function makeFixture(device: Device, options: FixtureOptions) {
           readUint32(readbacks.validity),
           readUint32(readbacks.iterationLimitReached),
           readUint32(readbacks.converged),
+          readUint32(readbacks.overflow),
+          readUint32(readbacks.inputIncomplete),
           readFloat32(readbacks.significantHeight),
           readFloat32(readbacks.breakingFraction),
           readFloat32(readbacks.unbrokenHeight),
@@ -259,6 +313,8 @@ function makeFixture(device: Device, options: FixtureOptions) {
           validity,
           iterationLimitReached,
           converged,
+          overflow,
+          inputIncomplete,
           significantHeight,
           breakingFraction,
           unbrokenHeight,
@@ -298,13 +354,73 @@ function getMaximumDeviation(
   return maximum;
 }
 
+function compareWaveMoments(
+  actual: {energyRatio: ArrayLike<number>; direction: ArrayLike<number>},
+  expected: {energyRatio: ArrayLike<number>; direction: ArrayLike<number>},
+  tolerance: number
+): void {
+  let maximum = 0;
+  for (let cell = 0; cell < expected.energyRatio.length; cell++) {
+    for (let axis = 0; axis < 2; axis++) {
+      const word = 2 * cell + axis;
+      const actualMoment = actual.direction[word] * actual.energyRatio[cell];
+      const expectedMoment = expected.direction[word] * expected.energyRatio[cell];
+      maximum = Math.max(
+        maximum,
+        Math.abs(actualMoment - expectedMoment) / Math.max(1, Math.abs(expectedMoment))
+      );
+    }
+  }
+  expect(maximum).toBeLessThan(tolerance);
+}
+
+it('GPUWaveRefraction matches the CPU in deep water around a headland', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const {grid, elevation, tangentBearing} = makeHeadlandFixture();
+  const settings = {
+    period: 5,
+    directionFromDegrees: tangentBearing,
+    spreadingExponent: 30,
+    directionBinCount: 11
+  };
+  const options = {grid, elevation, settings, raysPerCell: 6};
+  const fixture = makeFixture(device, options);
+  try {
+    const centre = await fixture.run();
+    const centreCPU = computeWaveRefractionOnCPU(options);
+    expect(centre.validity).toEqual(Array.from(centreCPU.validity));
+    expect(getMaximumDeviation(centre.energyRatio, centreCPU.energyRatio, 1)).toBeLessThan(5e-3);
+
+    const integratedSettings = {...settings, directionWeighting: 'integrated'} as const;
+    fixture.parameters.write(getGPUWaveRefractionParameterValues(integratedSettings, grid));
+    const integrated = await fixture.run();
+    const integratedCPU = computeWaveRefractionOnCPU({...options, settings: integratedSettings});
+    expect(integrated.validity).toEqual(Array.from(integratedCPU.validity));
+    expect(getMaximumDeviation(integrated.energyRatio, integratedCPU.energyRatio, 1)).toBeLessThan(
+      5e-3
+    );
+    expect(getMaximumDeviation(integrated.energyRatio, centre.energyRatio, 1)).toBeGreaterThan(
+      1e-4
+    );
+  } finally {
+    fixture.destroy();
+  }
+});
+
 it('GPUWaveRefraction matches the CPU reference on a planar beach with oblique incidence', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const grid = makeWaveGrid(96, 112, 25);
   const elevation = makePlanarBeach(96, 112, 25, 0.03);
   const settings: GPUWaveRefractionSettings = {period: 12, directionFromDegrees: 240};
-  const fixture = makeFixture(device, {grid, elevation, settings, breakingHeight: 1.5});
+  const fixture = makeFixture(device, {
+    grid,
+    elevation,
+    settings,
+    breakingHeight: 1.5,
+    legacyParameters: true
+  });
   try {
     const actual = await fixture.run();
     const expected = computeWaveRefractionOnCPU({grid, elevation, settings});
@@ -639,5 +755,298 @@ it('GPUWaveBreaking combines trains given by the caller and leaves dry cells wit
   } finally {
     compiled.destroy();
     for (const buffer of owned) buffer.destroy();
+  }
+});
+
+it.each([
+  'beach',
+  'shoal'
+])('GPUWaveRefraction matches the CPU with a period spectrum on the %s', async bed => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const shoal = bed === 'shoal';
+  const grid = shoal ? makeWaveGrid(128, 96, 40) : makeWaveGrid(96, 112, 25);
+  const elevation = shoal ? makeShoal(128, 96, 40, 30, 6) : makePlanarBeach(96, 112, 25, 0.03);
+  const settings: GPUWaveRefractionSettings = {
+    period: shoal ? 14 : 12,
+    directionFromDegrees: shoal ? 270 : 240,
+    directionBinCount: shoal ? 5 : 1,
+    spreadingExponent: shoal ? 30 : undefined,
+    periodBinCount: shoal ? 5 : 3,
+    frequencyRange: shoal ? undefined : [0.6, 1.4]
+  };
+  const fixture = makeFixture(device, {grid, elevation, settings});
+  try {
+    const actual = await fixture.run();
+    const expected = computeWaveRefractionOnCPU({grid, elevation, settings});
+    expect(actual.validity).toEqual(Array.from(expected.validity));
+    expect(actual.converged).toBe(1);
+    expect(actual.overflow).toBe(0);
+    const tolerance = shoal ? 1e-2 : 5e-3;
+    expect(getMaximumDeviation(actual.energyRatio, expected.energyRatio, 1)).toBeLessThan(
+      tolerance
+    );
+    expect(getMaximumDeviation(actual.rayDensity, expected.rayDensity, 1)).toBeLessThan(tolerance);
+    compareWaveMoments(actual, expected, tolerance);
+    expect(getMaximumDeviation(actual.boundaryShare, expected.boundaryShare, 1)).toBeLessThan(
+      tolerance
+    );
+    if (shoal) {
+      // Sample the reached peak-bin front upstream and off the caustic axis.
+      const receivers = [24 * 128 + 20, 48 * 128 + 28, 70 * 128 + 80];
+      for (const cell of receivers) {
+        expect(Number.isFinite(expected.arrivalTime[cell])).toBe(true);
+        expect(Math.abs(actual.arrivalTime[cell] / expected.arrivalTime[cell] - 1)).toBeLessThan(
+          5e-3
+        );
+      }
+    } else {
+      expect(getMaximumDeviation(actual.arrivalTime, expected.arrivalTime, 1)).toBeLessThan(2e-3);
+    }
+    const replaySettings: GPUWaveRefractionSettings = {
+      ...settings,
+      peakEnhancement: 1,
+      frequencyRange: [0.65, 1.6]
+    };
+    fixture.parameters.write(getGPUWaveRefractionParameterValues(replaySettings, grid));
+    const replay = await fixture.run();
+    const replayExpected = computeWaveRefractionOnCPU({grid, elevation, settings: replaySettings});
+    expect(getMaximumDeviation(replay.energyRatio, replayExpected.energyRatio, 1)).toBeLessThan(
+      tolerance
+    );
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('GPUWaveRefraction matches the CPU with a varying boundary on the shoal and replays the views', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const grid = makeWaveGrid(128, 96, 40);
+  const elevation = makeShoal(128, 96, 40, 30, 6);
+  const settings = {
+    period: 14,
+    directionFromDegrees: 270,
+    spreadingExponent: 30,
+    directionBinCount: 3,
+    periodBinCount: 3
+  };
+  const boundary = makeWaveBoundary(grid, (column, row) => [
+    0.6 + row / 95 + column / 254,
+    265 + (12 * row) / 95
+  ]);
+  const fixture = makeFixture(device, {grid, elevation, boundary, settings, raysPerCell: 3});
+  const compare = async (inputBoundary: CPUWaveRefractionBoundary) => {
+    const actual = await fixture.run();
+    const expected = computeWaveRefractionOnCPU({
+      grid,
+      elevation,
+      settings,
+      raysPerCell: 3,
+      boundary: inputBoundary
+    });
+    expect(actual.validity).toEqual(Array.from(expected.validity));
+    expect(actual.converged).toBe(1);
+    expect(actual.overflow).toBe(0);
+    expect(getMaximumDeviation(actual.energyRatio, expected.energyRatio, 1)).toBeLessThan(1e-2);
+    expect(getMaximumDeviation(actual.rayDensity, expected.rayDensity, 1)).toBeLessThan(1e-2);
+    expect(getMaximumDeviation(actual.boundaryShare, expected.boundaryShare, 1)).toBeLessThan(1e-2);
+    compareWaveMoments(actual, expected, 1e-2);
+    for (const cell of [30 * 128 + 15, 65 * 128 + 35]) {
+      expect(Number.isFinite(expected.arrivalTime[cell])).toBe(true);
+      expect(Math.abs(actual.arrivalTime[cell] / expected.arrivalTime[cell] - 1)).toBeLessThan(
+        5e-3
+      );
+    }
+  };
+  try {
+    await compare(boundary);
+    const replay = makeWaveBoundary(grid, (column, row) => [0.7 + column / 254, 278 - row / 12]);
+    fixture.boundaryBuffers?.energyRatio.write(replay.energyRatio);
+    fixture.boundaryBuffers?.directionFromDegrees.write(replay.directionFromDegrees);
+    await compare(replay);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('GPUWaveRefraction publishes the fixed-point clipping status on a strong boundary', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const grid = makeWaveGrid(4, 4, 25);
+  const fixture = makeFixture(device, {
+    grid,
+    elevation: new Float32Array(16).fill(-1000),
+    boundary: makeWaveBoundary(grid, () => [1e30, 270]),
+    settings: {period: 12, directionFromDegrees: 270},
+    raysPerCell: 1
+  });
+  try {
+    const actual = await fixture.run();
+    expect(actual.overflow).toBe(1);
+    expect(actual.converged).toBe(1);
+    expect(actual.energyRatio[5]).toBeCloseTo(1024, 3);
+    expect(actual.rayDensity[5]).toBeCloseTo(1, 6);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it.each([
+  'flat bed',
+  'shoal'
+])('GPUWaveRefraction compares uniform and edge launches on a %s', async bed => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const grid = makeWaveGrid(128, 96, 40);
+  const shoal = bed === 'shoal';
+  const elevation = shoal ? makeShoal(128, 96, 40, 30, 6) : new Float32Array(128 * 96).fill(-1000);
+  const settings = {period: 14, directionFromDegrees: 253};
+  const options = {grid, elevation, settings, raysPerCell: 6};
+  const front = makeFixture(device, options);
+  try {
+    const edge = makeFixture(device, {
+      ...options,
+      boundary: makeWaveBoundary(grid, () => [1, settings.directionFromDegrees])
+    });
+    try {
+      const frontResult = await front.run();
+      const edgeResult = await edge.run();
+      let maximum = 0;
+      for (let row = 8; row < 88; row++) {
+        for (let column = 8; column < 120; column++) {
+          const cell = row * grid.width + column;
+          const expected = frontResult.energyRatio[cell];
+          maximum = Math.max(
+            maximum,
+            Math.abs(edgeResult.energyRatio[cell] - expected) / Math.max(1, expected)
+          );
+        }
+      }
+      // Different projected spacing and subcell phase are most visible near the shoal focus.
+      expect(maximum).toBeLessThan(shoal ? 0.075 : 0.01);
+      expect(
+        Math.abs(getInteriorEnergyBias(grid, edgeResult.energyRatio, frontResult.energyRatio, 8))
+      ).toBeLessThan(0.002);
+    } finally {
+      edge.destroy();
+    }
+  } finally {
+    front.destroy();
+  }
+});
+
+it('GPUWaveRefraction keeps the spectral front on the far side of a wide flat grid', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const grid = makeWaveGrid(40000, 6, 25);
+  const fixture = makeFixture(device, {
+    grid,
+    elevation: new Float32Array(240000).fill(-1000),
+    raysPerCell: 1,
+    maximumSteps: 40001,
+    settings: {period: 12, periodBinCount: 3, directionFromDegrees: 90, stepSize: 1}
+  });
+  try {
+    const result = await fixture.run();
+    expect(result.energyRatio[100000]).toBeCloseTo(1, 3);
+    expect(result.direction[200000]).toBeCloseTo(-1, 4);
+    expect(result.converged).toBe(1);
+    expect(result.overflow).toBe(0);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('GPUWaveRefraction keeps a 1e-4 sea with eight periods and sixteen coincident directions', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const grid = makeWaveGrid(8, 4, 25);
+  const fixture = makeFixture(device, {
+    grid,
+    elevation: new Float32Array(32).fill(-1000),
+    raysPerCell: 8,
+    maximumSteps: 4096,
+    boundary: makeWaveBoundary(grid, (column, row) => [column === 4 && row === 3 ? 1e-4 : 0, 180]),
+    settings: {
+      period: 12,
+      periodBinCount: 8,
+      directionBinCount: 16,
+      directionFromDegrees: 180,
+      stepSize: 1 / 1024
+    }
+  });
+  try {
+    const result = await fixture.run();
+    // The eight starts across one cell have mean transverse bilinear weight 0.75 at its centre.
+    expect(Math.abs(result.energyRatio[20] / 0.75e-4 - 1)).toBeLessThan(0.01);
+    expect(result.direction[40]).toBeCloseTo(0, 4);
+    expect(result.direction[41]).toBeCloseTo(-1, 4);
+    expect(result.rayDensity[20]).toBeCloseTo(0.75, 2);
+    expect(Number.isFinite(result.arrivalTime[20])).toBe(true);
+    expect(result.overflow).toBe(0);
+    expect(result.converged).toBe(1);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('GPUWaveRefraction reports and clears a replayed spectral shape mismatch', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const grid = makeWaveGrid(8, 8, 25);
+  const settings = {period: 12, periodBinCount: 2, directionFromDegrees: 270, directionBinCount: 1};
+  const fixture = makeFixture(device, {
+    grid,
+    settings,
+    elevation: new Float32Array(64).fill(-1000)
+  });
+  try {
+    for (const wrong of [
+      {...settings, periodBinCount: 8},
+      {...settings, directionBinCount: 3}
+    ]) {
+      fixture.parameters.write(getGPUWaveRefractionParameterValues(wrong, grid));
+      const invalid = await fixture.run();
+      expect(invalid.inputIncomplete).toBe(1);
+      expect(invalid.converged).toBe(0);
+      expect(invalid.energyRatio.every(value => value === 0)).toBe(true);
+      expect(invalid.validity.every(value => value === 0)).toBe(true);
+      expect(invalid.arrivalTime.every(Number.isNaN)).toBe(true);
+    }
+    fixture.parameters.write(getGPUWaveRefractionParameterValues(settings, grid));
+    const restored = await fixture.run();
+    expect(restored.inputIncomplete).toBe(0);
+    expect(restored.converged).toBe(1);
+    expect(restored.energyRatio[27]).toBeCloseTo(1, 3);
+    expect(Number.isFinite(restored.arrivalTime[27])).toBe(true);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('GPUWaveRefraction resolves mixed-depth spectral moments and peak arrivals from multiple sides', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const options = makeSpectralDiagnosticsFixture();
+  const fixture = makeFixture(device, options);
+  try {
+    const actual = await fixture.run();
+    const {
+      energyRatio,
+      direction,
+      boundaryShare: shallowShare,
+      arrivalTime: peakArrival
+    } = getSpectralDiagnosticsOracle(options);
+    expect(getMaximumDeviation(actual.energyRatio, energyRatio, 1)).toBeLessThan(5e-3);
+    compareWaveMoments(actual, {energyRatio, direction}, 5e-3);
+    expect(shallowShare.filter(share => share > 0.2 && share < 0.8).length).toBeGreaterThan(32);
+    expect(getMaximumDeviation(actual.boundaryShare, shallowShare, 1)).toBeLessThan(5e-3);
+    expect(Number.isFinite(peakArrival[options.westReceiver])).toBe(true);
+    expect(Number.isFinite(peakArrival[options.eastReceiver])).toBe(true);
+    expect(Number.isNaN(peakArrival[options.unreachedReceiver])).toBe(true);
+    expect(getMaximumDeviation(actual.arrivalTime, peakArrival, 1)).toBeLessThan(5e-3);
+  } finally {
+    fixture.destroy();
   }
 });
