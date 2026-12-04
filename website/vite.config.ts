@@ -83,7 +83,16 @@ export default defineConfig({
     demoDataPlugin(path.join(websiteDirectory, 'src/gpu')),
     catalogPlugin({entriesDirectory: path.join(websiteDirectory, 'src/catalog/entries')}),
     tanstackStart({
-      prerender: {enabled: true, crawlLinks: false, failOnError: true},
+      // The preview server occasionally drops a connection under one request per core; bounded
+      // concurrency and retries keep one dropped request from failing the whole build.
+      prerender: {
+        enabled: true,
+        crawlLinks: false,
+        failOnError: true,
+        concurrency: 4,
+        retryCount: 3,
+        retryDelay: 2000
+      },
       pages
     }),
     react()
