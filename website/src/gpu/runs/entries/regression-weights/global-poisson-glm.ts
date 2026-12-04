@@ -154,6 +154,7 @@ export default defineOperationRun({
         xRange: [0, ROW_COUNT],
         rectangle: PLOT,
         range: COUNT_RANGE,
+        radius: 10,
         color: [...theme.categories[0], 1]
       },
       {layer: 'text', ...labels}

@@ -61,7 +61,7 @@ export default defineOperationRun({
         }
       }
     );
-    const source = new COPCTileSource(new Blob([bytes]));
+    const source = new COPCTileSource(new Blob([bytes]), {});
     const pages: COPCPointCloudPage[] = [];
     try {
       const pager = await COPCPointCloudPages.create({

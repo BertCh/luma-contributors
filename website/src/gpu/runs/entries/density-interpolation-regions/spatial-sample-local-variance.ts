@@ -12,7 +12,7 @@ const SITE_POSITIONS = [
 ];
 const REST = [0.75, 0.46] as const;
 const CHART_RECTANGLE = [0.12, 0.15, 0.88, 0.42] as const;
-const VARIANCE_RANGE = [0, 20] as const;
+const VARIANCE_RANGE = [0, 10] as const;
 
 export default defineOperationRun({
   parameters,
@@ -78,10 +78,10 @@ export default defineOperationRun({
       };
     }
   },
-  draw: ({outputs, world}) => {
+  draw: ({outputs, world, theme}) => {
     const {grid, ...labels} = createChartAxes({
       rectangle: getChartRectangle(world, CHART_RECTANGLE),
-      y: {title: 'Design variance', range: VARIANCE_RANGE, ticks: [0, 10, 20]}
+      y: {title: 'Design variance', range: VARIANCE_RANGE, ticks: [0, 5, 10]}
     });
     return [
       {
@@ -98,7 +98,8 @@ export default defineOperationRun({
         kind: 'bars',
         values: outputs.variance,
         range: VARIANCE_RANGE,
-        rectangle: CHART_RECTANGLE
+        rectangle: CHART_RECTANGLE,
+        color: [...theme.categories[0], 1]
       },
       {layer: 'text', ...labels}
     ];

@@ -106,7 +106,6 @@ export function addTrainingSamples(
     ids,
     labels,
     validity,
-    count,
     output,
     update(samplesPerClass: number, seed: number) {
       controls.write(
@@ -116,7 +115,7 @@ export function addTrainingSamples(
   };
 }
 
-/** Place admitted GPU rows back at their source-cell centers for display. */
+/** Place admitted rows at their source-cell centers and move padding and excluded rows offscreen. */
 export function addSamplePositions(
   builder: RunBuilder,
   name: string,
@@ -169,7 +168,7 @@ export default defineOperationRun({
       inputs.aspect
     );
     return {
-      outputs: {blocks: samples.blocks, positions, labels: samples.labels, count: samples.count},
+      outputs: {blocks: samples.blocks, positions, labels: samples.labels},
       update: values => samples.update(values.samplesPerClass, values.seed)
     };
   },
@@ -185,7 +184,6 @@ export default defineOperationRun({
       layer: 'dots',
       positions: outputs.positions,
       values: outputs.labels,
-      count: outputs.count,
       radius: 4
     }
   ]

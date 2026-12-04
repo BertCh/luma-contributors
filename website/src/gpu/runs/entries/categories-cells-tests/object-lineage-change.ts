@@ -13,7 +13,6 @@ import {
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {defineOperationRun, type RunBuilder} from '../../define-run';
 import {chooseSticky, createPointIndex, getRasterCellCenter} from '../../pick';
-import {readFloats} from './_lib/readback';
 import {parameters} from './object-lineage-change.parameters';
 
 // A smaller version of the GPU fixture: one polygon splits, rejoins, disappears for
@@ -235,8 +234,9 @@ export default defineOperationRun({
       }
     };
   },
-  async afterRun({outputs, upload}) {
-    const posterior = await readFloats(outputs.posterior);
+  async afterRun({outputs, read, upload}) {
+    const bytes = await read(outputs.posterior);
+    const posterior = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
     return upload(
       'change-probability',
       'float32',

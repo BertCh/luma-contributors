@@ -182,7 +182,8 @@ export class RunBufferSet {
         wrap(
           id,
           format,
-          createEmptyStorageBuffer(device, length * FORMAT_LAYOUT[format].components),
+          // A zero-row view still needs a backing binding large enough for one packed row.
+          createEmptyStorageBuffer(device, Math.max(length, 1) * FORMAT_LAYOUT[format].components),
           length
         ),
       own: (resource, options) => {

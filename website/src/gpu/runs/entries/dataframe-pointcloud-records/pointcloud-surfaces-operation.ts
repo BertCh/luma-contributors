@@ -125,7 +125,7 @@ export default defineOperationRun({
       };
     }
   },
-  draw: ({outputs, interaction, extraIsCurrent}) =>
+  draw: ({outputs, interaction, extraIsCurrent, theme}) =>
     extraIsCurrent
       ? [
           {
@@ -133,8 +133,17 @@ export default defineOperationRun({
             values: outputs.canopy,
             columns: GRID.width,
             rows: GRID.height,
-            range: [0, 13],
-            highlight: {id: typeof interaction.focus === 'number' ? interaction.focus : undefined}
+            range: [0, 13]
+          },
+          {
+            layer: 'raster',
+            values: outputs.canopy,
+            columns: GRID.width,
+            rows: GRID.height,
+            highlight: {
+              id: typeof interaction.focus === 'number' ? interaction.focus : undefined,
+              color: [...theme.ink, 0.18]
+            }
           }
         ]
       : []

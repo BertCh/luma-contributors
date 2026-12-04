@@ -56,8 +56,7 @@ export default defineOperationRun({
         blocks: samples.blocks,
         sampledPositions,
         trainingPositions,
-        labels,
-        count: samples.count
+        labels
       },
       update(values) {
         samples.update(values.samplesPerClass, 17);
@@ -77,15 +76,13 @@ export default defineOperationRun({
       layer: 'dots',
       context: true,
       positions: outputs.sampledPositions,
-      count: outputs.count,
       radius: 2.8
     },
     {
       layer: 'dots',
       positions: outputs.trainingPositions,
       values: outputs.labels,
-      count: outputs.count,
-      radius: 4.5
+      radius: 7
     }
   ]
 });

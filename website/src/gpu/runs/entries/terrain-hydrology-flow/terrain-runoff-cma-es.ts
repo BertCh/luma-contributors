@@ -6,7 +6,7 @@ import {
   createGPUTerrainRunoffCMAESModel,
   getGPUTerrainRunoffForcingParameterValues
 } from '@luma-contributors/analysis/gpu-terrain';
-import {defineOperationRun} from '../../define-run';
+import {defineOperationRun, type RunBuffer} from '../../define-run';
 import {bindAxes, formatNumber} from '../../interaction';
 import {createChartAxes, getChartRectangle} from '../../text';
 import {parameters} from './terrain-runoff-cma-es.parameters';
@@ -50,7 +50,7 @@ export default defineOperationRun({
         forcing.write(getGPUTerrainRunoffForcingParameterValues({rainfallRate, rainfallRateRange}))
     };
   },
-  interaction: bindAxes(parameters, {
+  interaction: bindAxes<{multipliers: Float32Array}, {scores: RunBuffer<'float32'>}>(parameters, {
     kind: 'pad',
     hint: 'vary calibration rainfall',
     x: 'rainfallRate',
@@ -90,6 +90,7 @@ export default defineOperationRun({
         values: outputs.scores,
         rectangle: PLOT,
         range: SCORE_RANGE,
+        radius: 10,
         color: [...theme.categories[0], 1]
       },
       {layer: 'text', context: true, ...axes}

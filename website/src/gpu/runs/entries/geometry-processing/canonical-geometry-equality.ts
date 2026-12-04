@@ -470,7 +470,7 @@ export default defineOperationRun({
         edges: outputs.rightEdges,
         values: outputs.rowEqual,
         categories,
-        radius: 1.8 * density
+        radius: 2.6 * density
       },
       {
         layer: 'dots',

@@ -215,8 +215,26 @@ export default defineOperationRun({
     }
   }),
   draw: ({outputs, extra, theme}) => [
-    {layer: 'lines', segments: outputs.origin, color: theme.muted, context: true},
-    {layer: 'lines', segments: outputs.known, color: theme.categories[1], context: true},
-    ...(extra ? [{layer: 'lines' as const, segments: extra, color: theme.categories[0]}] : [])
-  ]
+    {layer: 'lines', segments: outputs.origin, context: true},
+    {layer: 'lines', segments: outputs.known, color: [...theme.categories[1], 1], context: true},
+    ...(extra
+      ? [
+          {
+            layer: 'lines' as const,
+            segments: extra,
+            radius: 4,
+            color: [...theme.categories[0], 1] as const
+          }
+        ]
+      : []),
+    {
+      layer: 'chart',
+      kind: 'bars',
+      values: outputs.inlierCount,
+      range: [0, 11],
+      rectangle: [0.16, 0.11, 0.84, 0.27],
+      color: [...theme.categories[0], 1]
+    }
+  ],
+  caption: 'Estimated and reference camera outlines. The bar shows the number of inlier matches.'
 });

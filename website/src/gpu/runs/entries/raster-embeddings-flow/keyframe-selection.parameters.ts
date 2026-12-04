@@ -4,7 +4,7 @@
 import type {GpuSceneParameter} from '../../../types';
 
 export const parameters: GpuSceneParameter[] = [
-  {id: 'minimumOverlap', label: 'minimumOverlap', min: 0, max: 1, step: 0.05, default: 0.45},
+  {id: 'minimumOverlap', label: 'minimumOverlap', min: 0, max: 1, step: 0.05, default: 0.55},
   {
     id: 'minimumParallax',
     label: 'minimumParallax',

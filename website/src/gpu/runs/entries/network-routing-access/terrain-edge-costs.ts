@@ -212,7 +212,7 @@ export default defineOperationRun({
       };
     }
   },
-  draw: ({outputs, extra}) => {
+  draw: ({outputs, extra, theme}) => {
     const layers: RunLayer[] = [
       {
         layer: 'raster',
@@ -231,7 +231,7 @@ export default defineOperationRun({
           positions: extra.positions,
           values: extra.elevations,
           range: ELEVATION_RANGE,
-          radius: 4
+          radius: 7
         },
         {
           layer: 'chart',
@@ -241,14 +241,15 @@ export default defineOperationRun({
           xRange: [0, 13],
           range: ELEVATION_RANGE,
           panel: PROFILE_PANEL,
-          radius: 3
+          radius: 6,
+          color: [...theme.categories[0], 1]
         }
       );
       if (extra.missing) {
         layers.push({
           layer: 'dots',
           positions: extra.missing,
-          radius: 5,
+          radius: 7,
           color: [1, 0.36, 0.32, 1]
         });
       }

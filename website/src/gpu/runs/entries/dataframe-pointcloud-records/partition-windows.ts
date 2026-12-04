@@ -23,6 +23,7 @@ const SUM_PANEL = [0.53, 0.2, 0.95, 0.43] as const;
 
 export default defineOperationRun({
   parameters,
+  createInputs: () => undefined,
   build(builder) {
     const observations = builder.upload('observations', 'float32', OBSERVATIONS);
     const offsets = builder.allocate('offsets', 'uint32', 2);
@@ -69,7 +70,7 @@ export default defineOperationRun({
       readout: `Lag ${lagOffset} · Lead ${leadOffset} rows`
     })
   }),
-  draw: ({outputs, world}) => {
+  draw: ({outputs, world, theme}) => {
     const context = [LAG_PANEL, LEAD_PANEL].map(
       (panel): ChartRunLayer => ({
         layer: 'chart',
@@ -88,7 +89,9 @@ export default defineOperationRun({
         values: outputs.lag,
         xValues: outputs.rowPositions,
         range: OBSERVATION_RANGE,
-        panel: LAG_PANEL
+        panel: LAG_PANEL,
+        radius: 7,
+        color: [...theme.categories[0], 1]
       },
       {
         layer: 'chart',
@@ -96,7 +99,9 @@ export default defineOperationRun({
         values: outputs.lead,
         xValues: outputs.rowPositions,
         range: OBSERVATION_RANGE,
-        panel: LEAD_PANEL
+        panel: LEAD_PANEL,
+        radius: 7,
+        color: [...theme.categories[0], 1]
       },
       {
         layer: 'chart',

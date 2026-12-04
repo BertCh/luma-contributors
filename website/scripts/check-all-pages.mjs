@@ -9,6 +9,7 @@
 //   node scripts/check-all-pages.mjs                  all pages
 //   node scripts/check-all-pages.mjs <entry id>...    specific function pages
 // Options: --port 4177, --workers 3, --out <json file>, --only fn|home|how,
+//   --page-timeout-ms 150000 (wall-clock budget per page, including retries)
 //   --base /luma-contributors (serve the build under the sub-path it was built for with
 //   SITE_BASE_PATH; requests outside it get 404, as on GitHub Pages),
 //   --origin https://<owner>.github.io (check the deployed site instead of serving dist/client;
@@ -20,10 +21,12 @@ import http from 'node:http';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
+import {VerificationTimeoutError, withVerificationDeadline} from './run-verification-deadline.mjs';
 
 const websiteDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const distDirectory = path.join(websiteDirectory, 'dist/client');
 const DEFAULT_OUT = path.join(websiteDirectory, '.reports/pages/all-pages.json');
+const CLOSE_TIMEOUT_MS = 5000;
 const MIME = {
   '.html': 'text/html',
   '.js': 'text/javascript',
@@ -37,13 +40,19 @@ const MIME = {
 };
 
 function parseArguments(argv) {
-  const options = {port: 4177, workers: 3, out: DEFAULT_OUT, only: null, base: '', origin: null, ids: []};
+  const options = {port: 4177, workers: 3, out: DEFAULT_OUT, only: null, base: '', origin: null, pageTimeout: 150000, ids: []};
   for (let index = 0; index < argv.length; index++) {
     const argument = argv[index];
     if (argument === '--port') options.port = Number(argv[++index]);
     else if (argument === '--workers') options.workers = Number(argv[++index]);
     else if (argument === '--out') options.out = argv[++index];
     else if (argument === '--only') options.only = argv[++index];
+    else if (argument === '--page-timeout-ms') {
+      options.pageTimeout = Number(argv[++index]);
+      if (!Number.isInteger(options.pageTimeout) || options.pageTimeout < 1 || options.pageTimeout > 2147483647) {
+        throw new Error('--page-timeout-ms must be a positive integer within the Node timer limit');
+      }
+    }
     else if (argument === '--base') options.base = argv[++index].replace(/\/$/, '');
     else if (argument === '--origin') options.origin = argv[++index].replace(/\/$/, '');
     else options.ids.push(argument);
@@ -132,7 +141,8 @@ async function comparePictures(page, firstBase64, secondBase64) {
 }
 
 /** Moves one control to its far end and waits until the picture changes (or gives up). */
-async function moveControl(page, canvas, control, before) {
+async function moveControl(page, canvas, control, before, number, setPhase) {
+  setPhase(`moving control ${number}`);
   const handle = await control.elementHandle();
   const isOptions = await handle.evaluate(element => element.tagName === 'BUTTON');
   if (isOptions) await control.click();
@@ -147,88 +157,127 @@ async function moveControl(page, canvas, control, before) {
   const deadline = Date.now() + 12000;
   let change = 0;
   while (Date.now() < deadline) {
+    setPhase(`capturing the picture after control ${number}`);
     await page.waitForTimeout(500);
-    change = await comparePictures(page, before, await shoot(canvas));
+    const after = await shoot(canvas);
+    setPhase(`comparing pictures after control ${number}`);
+    change = await comparePictures(page, before, after);
     if (change > 0.002) break;
   }
   return change;
 }
 
-async function checkPage(browser, options, spec) {
+async function checkPage(browser, options, spec, timeout = options.pageTimeout) {
   const result = {id: spec.id, url: spec.url, kind: spec.kind, live: false, errors: []};
-  const page = await browser.newPage({viewport: {width: 1280, height: 800}});
-  await page.addInitScript(INIT_SCRIPT);
-  page.on('console', message => {
-    if (message.type() === 'error' && !/favicon/.test(message.text())) result.errors.push(`console: ${message.text().slice(0, 200)}`);
-  });
-  page.on('pageerror', error => result.errors.push(`pageerror: ${String(error).slice(0, 200)}`));
+  const startupWarnings = [];
+  let context;
+  let phase = 'opening the page';
   try {
-    const origin = options.origin ?? `http://localhost:${options.port}`;
-    await page.goto(`${origin}${options.base}${spec.url}`, {waitUntil: 'load'});
-    const selector = spec.kind === 'fn' ? '.function-visual .gpu-canvas' : '.gpu-canvas';
-    const canvases = page.locator(selector);
-    const count = await canvases.count();
-    result.canvasCount = count;
-    if (spec.kind === 'fn') {
-      const text = await page.locator('.function-visual').innerText();
-      result.illustrative = /Illustrative scene/.test(text);
-    }
-    // Scroll each canvas into view in turn so it starts, then wait for it to be ready.
-    let readyCount = 0;
-    for (let index = 0; index < count; index++) {
-      const canvas = canvases.nth(index);
-      await canvas.scrollIntoViewIfNeeded();
-      try {
-        await page.waitForFunction(
-          ([selectorText, position]) => document.querySelectorAll(selectorText)[position]?.dataset.ready === 'true',
-          [selector, index],
-          {timeout: 45000}
-        );
-        readyCount++;
-      } catch {
-        result.errors.push(`canvas ${index} never reached data-ready=true`);
+    await withVerificationDeadline(timeout, () => `page ${spec.url} while ${phase}`, async signal => {
+      const openedContext = await browser.newContext({viewport: {width: 1280, height: 800}});
+      if (signal.aborted) {
+        await openedContext.close();
+        return;
       }
-    }
-    // Pages without a live canvas (pure diagrams) pass; a function page must have one.
-    result.live = count > 0 ? readyCount === count : spec.kind !== 'fn';
-    result.readyCount = readyCount;
-    if (spec.kind === 'fn' && result.live) {
-      const canvas = canvases.first();
-      await canvas.scrollIntoViewIfNeeded();
-      const controls = page.locator('.function-visual .gpu-controls-sliders input[type=range], .function-visual .gpu-controls-sliders .gpu-segments button:not([aria-pressed=true])');
-      const controlCount = await controls.count();
-      result.sliderCount = await page.locator('.function-visual .gpu-control').count();
-      if (controlCount > 0) {
-        await page.waitForTimeout(600);
-        const before = await shoot(canvas);
-        result.firstControlChange = Number((await moveControl(page, canvas, controls.first(), before)).toFixed(4));
-        result.sliderChanges = result.firstControlChange > 0.002;
-        if (!result.sliderChanges) {
-          // The first control may be a subtle prop: report whether any of the others moves the picture.
-          result.anyControlChange = false;
-          for (let index = 1; index < Math.min(controlCount, 6); index++) {
-            const baseline = await shoot(canvas);
-            const change = await moveControl(page, canvas, controls.nth(index), baseline);
-            if (change > 0.002) {
-              result.anyControlChange = true;
-              break;
-            }
-          }
-        }
-      }
-    }
-    const gpuErrors = await page.evaluate(() => window.__gpuErrors ?? []);
-    for (const message of gpuErrors) result.errors.push(`gpu: ${message}`);
+      context = openedContext;
+      const page = await context.newPage();
+      signal.throwIfAborted();
+      await inspectPage(page, options, spec, result, startupWarnings, stage => {
+        phase = stage;
+        signal.throwIfAborted();
+      });
+    });
   } catch (error) {
     result.errors.push(`harness: ${String(error).slice(0, 200)}`);
+    result.timedOut = error instanceof VerificationTimeoutError;
   } finally {
-    await page.close();
+    if (context) {
+      try {
+        await withVerificationDeadline(CLOSE_TIMEOUT_MS, () => 'page cleanup', () => context.close());
+      } catch (error) {
+        result.errors.push(`harness: ${String(error).slice(0, 200)}`);
+      }
+    }
   }
+  if (!result.live) result.errors.unshift(...startupWarnings);
   result.passed =
     result.live &&
     result.errors.length === 0 &&
     (result.sliderChanges === undefined || result.sliderChanges || result.anyControlChange === true);
   return result;
+}
+
+async function inspectPage(page, options, spec, result, startupWarnings, setPhase) {
+  await page.addInitScript(INIT_SCRIPT);
+  page.on('console', message => {
+    if (message.type() === 'error' && !/favicon/.test(message.text())) result.errors.push(`console: ${message.text().slice(0, 200)}`);
+    if (message.type() === 'warning' && message.text().startsWith('GpuCanvas could not draw')) {
+      startupWarnings.push(`canvas: ${message.text().slice(0, 350)}`);
+    }
+  });
+  page.on('pageerror', error => result.errors.push(`pageerror: ${String(error).slice(0, 200)}`));
+  setPhase('loading the page');
+  const origin = options.origin ?? `http://localhost:${options.port}`;
+  await page.goto(`${origin}${options.base}${spec.url}`, {waitUntil: 'load'});
+  const selector = spec.kind === 'fn' ? '.function-visual .gpu-canvas' : '.gpu-canvas';
+  const canvases = page.locator(selector);
+  const count = await canvases.count();
+  result.canvasCount = count;
+  if (spec.kind === 'fn') {
+    const text = await page.locator('.function-visual').innerText();
+    result.illustrative = /Illustrative scene/.test(text);
+  }
+  // Scroll each canvas into view in turn so it starts, then wait for it to be ready.
+  let readyCount = 0;
+  for (let index = 0; index < count; index++) {
+    const canvas = canvases.nth(index);
+    setPhase(`scrolling to canvas ${index}`);
+    await canvas.scrollIntoViewIfNeeded();
+    setPhase(`waiting for canvas ${index} to be ready`);
+    try {
+      await page.waitForFunction(
+        ([selectorText, position]) => document.querySelectorAll(selectorText)[position]?.dataset.ready === 'true',
+        [selector, index],
+        {timeout: 45000}
+      );
+      readyCount++;
+    } catch {
+      result.errors.push(`canvas ${index} never reached data-ready=true`);
+    }
+  }
+  // Pages without a live canvas (pure diagrams) pass; a function page must have one.
+  result.live = count > 0 ? readyCount === count : spec.kind !== 'fn';
+  result.readyCount = readyCount;
+  if (spec.kind === 'fn' && result.live) {
+    const canvas = canvases.first();
+    await canvas.scrollIntoViewIfNeeded();
+    const controls = page.locator('.function-visual .gpu-controls-sliders input[type=range], .function-visual .gpu-controls-sliders .gpu-segments button:not([aria-pressed=true])');
+    const controlCount = await controls.count();
+    result.sliderCount = await page.locator('.function-visual .gpu-control').count();
+    if (controlCount > 0) {
+      setPhase('capturing the initial picture');
+      await page.waitForTimeout(600);
+      const before = await shoot(canvas);
+      result.firstControlChange = Number((await moveControl(page, canvas, controls.first(), before, 1, setPhase)).toFixed(4));
+      result.sliderChanges = result.firstControlChange > 0.002;
+      if (!result.sliderChanges) {
+        // The first control may be a subtle prop: report whether any of the others moves the picture.
+        result.anyControlChange = false;
+        for (let index = 1; index < Math.min(controlCount, 6); index++) {
+          setPhase(`capturing the baseline for control ${index + 1}`);
+          const baseline = await shoot(canvas);
+          const change = await moveControl(page, canvas, controls.nth(index), baseline, index + 1, setPhase);
+          if (change > 0.002) {
+            result.anyControlChange = true;
+            break;
+          }
+        }
+      }
+    }
+  }
+  setPhase('collecting GPU errors');
+  const gpuErrors = await page.evaluate(() => window.__gpuErrors ?? []);
+  for (const message of gpuErrors) result.errors.push(`gpu: ${message}`);
 }
 
 async function main() {
@@ -252,8 +301,13 @@ async function main() {
   const results = [];
   async function work(browser, queue) {
     for (let spec = queue.shift(); spec; spec = queue.shift()) {
+      const deadline = performance.now() + options.pageTimeout;
       let result = await checkPage(browser, options, spec);
-      if (!result.passed) result = await checkPage(browser, options, spec); // one retry for load flakes
+      const remaining = Math.floor(deadline - performance.now());
+      // Allow one retry for load flakes within the original page budget.
+      if (!result.passed && !result.timedOut && remaining > 0) {
+        result = await checkPage(browser, options, spec, remaining);
+      }
       result.hasRun = spec.hasRun ?? false;
       results.push(result);
       console.log(`${result.passed ? 'PASS' : 'FAIL'} ${spec.url} ${result.errors.slice(0, 2).join(' | ')}${result.sliderChanges === false ? ` (first slider inert; any=${result.anyControlChange})` : ''}`);
@@ -264,7 +318,8 @@ async function main() {
   const batchSize = 40;
   try {
     for (let first = 0; first < specs.length; first += batchSize) {
-      const browser = await chromium.launch({
+      const browserServer = await chromium.launchServer({
+        host: '127.0.0.1',
         args: [
           '--enable-unsafe-webgpu',
           '--ignore-gpu-blocklist',
@@ -273,10 +328,16 @@ async function main() {
         ]
       });
       try {
+        const browser = await chromium.connect(browserServer.wsEndpoint(), {timeout: 30000});
         const queue = specs.slice(first, first + batchSize);
         await Promise.all(Array.from({length: options.workers}, () => work(browser, queue)));
       } finally {
-        await browser.close();
+        try {
+          await withVerificationDeadline(CLOSE_TIMEOUT_MS, () => 'Chromium shutdown', () => browserServer.close());
+        } catch (error) {
+          if (!(error instanceof VerificationTimeoutError)) throw error;
+          await browserServer.kill();
+        }
       }
     }
   } finally {

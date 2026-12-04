@@ -4,6 +4,7 @@
 import type {GpuSceneParameter} from '../../../types';
 
 export const parameters: GpuSceneParameter[] = [
+  {id: 'maximumIterations', label: 'maximumIterations', min: 1, max: 5, step: 1, default: 3},
   {
     id: 'covariance.range',
     label: 'covariance.range',
@@ -19,6 +20,5 @@ export const parameters: GpuSceneParameter[] = [
     max: 0.75,
     step: 0.05,
     default: 0.15
-  },
-  {id: 'maximumIterations', label: 'maximumIterations', min: 1, max: 5, step: 1, default: 3}
+  }
 ];

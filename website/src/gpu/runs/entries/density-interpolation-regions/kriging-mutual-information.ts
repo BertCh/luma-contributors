@@ -134,7 +134,7 @@ export default defineOperationRun({
       range: [0, 1],
       sizeByValue: true
     },
-    {layer: 'dots', positions: outputs.selected, radius: 7, color: [...theme.ink, 1]},
-    {layer: 'dots', positions: outputs.selected, radius: 4, color: theme.background}
+    {layer: 'dots', positions: outputs.selected, radius: 15, color: [...theme.ink, 1]},
+    {layer: 'dots', positions: outputs.selected, radius: 8, color: theme.background}
   ]
 });

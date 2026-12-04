@@ -13,6 +13,9 @@ import {parameters} from './keyframe-selection.parameters';
 
 const CALIBRATION = {focalLengthX: 8, focalLengthY: 12, principalPointX: 20, principalPointY: 24};
 
+const TIMELINE_LEFT = 0.11;
+const TIMELINE_WIDTH = 0.78;
+
 export default defineOperationRun({
   parameters,
   createInputs({world}) {
@@ -28,7 +31,8 @@ export default defineOperationRun({
     const rotated = [false, false, true, true, false, false, false, true];
     const frameCount = visibleTracks.length;
     const trackCount = landmarks.length;
-    const frameX = (frame: number) => world.width * (0.11 + (0.78 * frame) / (frameCount - 1));
+    const frameSpacing = TIMELINE_WIDTH / (frameCount - 1);
+    const frameX = (frame: number) => world.width * (TIMELINE_LEFT + frameSpacing * frame);
     const poses = Float32Array.from(
       visibleTracks.flatMap((_, frame) => {
         const center = Number(frame >= 3);
@@ -63,7 +67,8 @@ export default defineOperationRun({
       positions,
       trackDots: Float32Array.from(trackDots),
       frameDots: Float32Array.from(visibleTracks.flatMap((_, frame) => [frameX(frame), 0.39])),
-      frameRows: Uint32Array.from(visibleTracks, (_, frame) => frame)
+      frameRows: Uint32Array.from(visibleTracks, (_, frame) => frame),
+      frameSpacing
     };
   },
   build(builder, inputs) {
@@ -131,19 +136,22 @@ export default defineOperationRun({
     y: 'minimumTrackSurvival',
     decorate: (_, pointer) => ({glyphs: [{shape: 'crosshair', at: [pointer.x, pointer.y]}]})
   }),
-  draw: ({outputs}) => [
+  draw: ({inputs, outputs, theme}) => [
     {layer: 'dots', context: true, positions: outputs.tracks, radius: 3.4},
     {layer: 'dots', context: true, positions: outputs.frames, radius: 4.5},
     {
-      layer: 'dots',
-      positions: outputs.frames,
+      layer: 'chart',
+      kind: 'bars',
       values: outputs.retained,
       range: [0, 1],
-      ramp: 'sequential',
-      fade: true,
-      radius: 7
+      rectangle: [
+        TIMELINE_LEFT - inputs.frameSpacing / 2,
+        0.16,
+        TIMELINE_LEFT + TIMELINE_WIDTH + inputs.frameSpacing / 2,
+        0.34
+      ],
+      color: [...theme.categories[0], 1]
     }
   ],
-  caption:
-    'Each column is a frame. Dots above show visible tracks. Bright markers below show retained keyframes.'
+  caption: 'Each column is a frame. Dots show visible tracks and bars mark retained keyframes.'
 });

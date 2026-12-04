@@ -132,6 +132,6 @@ export default defineOperationRun({
   },
   draw: ({outputs, theme}) => [
     {layer: 'dots', context: true, positions: outputs.candidatePositions, radius: 3},
-    {layer: 'dots', positions: outputs.positions, radius: 5, color: [...theme.categories[1], 1]}
+    {layer: 'dots', positions: outputs.positions, radius: 10, color: [...theme.categories[1], 1]}
   ]
 });
