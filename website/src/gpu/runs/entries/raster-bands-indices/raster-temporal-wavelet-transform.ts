@@ -48,7 +48,8 @@ function addFilmstrip(
         body: `let stripColumn = index % ${columns}u;
 let sampleColumn = stripColumn % ${PANEL_STRIDE}u;
 if (sampleColumn == ${WIDTH}u) {
-  strip[stripOffset + index] = bitcast<f32>(0x7fc00000u);
+  // A runtime operand keeps the NaN gap out of constant evaluation, which rejects NaN.
+  strip[stripOffset + index] = bitcast<f32>(0x7fc00000u | (index & 0u));
   return;
 }
 let frameNumber = stripColumn / ${PANEL_STRIDE}u;
