@@ -71,3 +71,24 @@ export type {
   GPUVolumeOccupancyFusionSettings,
   GPUVolumeOccupancyFusionStatus
 } from './occupancy-fusion/index';
+
+export {
+  GPUDepthTSDFFusion,
+  GPUTSDFESDF,
+  getGPUDepthTSDFFusionParameterValues,
+  getGPUDepthTSDFSurfaceGrid,
+  GPU_DEPTH_TSDF_FUSION_PARAMETER_LENGTH,
+  GPU_DEPTH_TSDF_MAXIMUM_CELLS,
+  GPU_DEPTH_TSDF_MAXIMUM_PIXELS,
+  GPU_TSDF_ESDF_MAXIMUM_RADIUS,
+  GPU_TSDF_ESDF_MAXIMUM_VISITS
+} from './depth-tsdf-fusion/index';
+export type {
+  GPUDepthTSDFFusionOutput,
+  GPUDepthTSDFFusionProps,
+  GPUDepthTSDFFusionSettings,
+  GPUDepthTSDFFusionStatus,
+  GPUTSDFESDFOutput,
+  GPUTSDFESDFProps,
+  GPUTSDFESDFStatus
+} from './depth-tsdf-fusion/index';

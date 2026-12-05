@@ -21,7 +21,11 @@ export {
   type MobileSAMConfiguration,
   type MobileSAMStage
 } from './mobile-sam-parameters';
-export {prepareMobileSAMWeights, type MobileSAMCheckpointLayout} from './mobile-sam-weights';
+export {
+  getMobileSAMPackedWeightByteLengths,
+  prepareMobileSAMWeights,
+  type MobileSAMCheckpointLayout
+} from './mobile-sam-weights';
 export {
   GPUImageSegmentAnythingOperation,
   type GPUImageSegmentAnythingOperationProps

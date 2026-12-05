@@ -40,6 +40,9 @@ import {
 import {
   encodeTinyCLIPReference,
   selectTinyCLIPReference,
+  TINYCLIP_BYTE_BOUNDARY_CASES,
+  TINYCLIP_BYTE_BOUNDARY_MERGES,
+  TINYCLIP_BYTE_BOUNDARY_VOCABULARY,
   TINYCLIP_TEST_MERGES,
   TINYCLIP_TEST_VOCABULARY,
   TINYCLIP_TEST_EPSILON_PACKED
@@ -109,6 +112,67 @@ function expectFloats(actual: readonly number[], expected: readonly number[], to
     }
   }
 }
+
+it('feeds shared-alphabet boundary tokens into TinyCLIP embeddings and end-token pooling', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const tolerance = 0.0003;
+  const graph = new GPUCommandGraph(device);
+  const buffers = makeBuffers(device, graph);
+  let compiled: ReturnType<typeof graph.compile> | undefined;
+  try {
+    const text = makeTinyCLIPEncoderFixture('byte-boundary', 'text', buffers, buffers.output);
+    const tokenizer = new TinyCLIPTokenizer({
+      contextLength: 4,
+      vocabularySize: 9,
+      startTokenId: 1,
+      endTokenId: 2,
+      paddingTokenId: 0,
+      vocabulary: TINYCLIP_BYTE_BOUNDARY_VOCABULARY,
+      merges: TINYCLIP_BYTE_BOUNDARY_MERGES
+    });
+    graph.add(new GPUTinyCLIPEncoder(text));
+    compiled = graph.compile();
+    for (const {text: input, tokenIds, endTokenPosition} of TINYCLIP_BYTE_BOUNDARY_CASES) {
+      const prompt = tokenizer.tokenize(input);
+      buffers.writeUint('byte-boundary-tokens', Array.from(prompt.tokenIds));
+      buffers.writeUint('byte-boundary-end', Array.from(prompt.endTokenPosition));
+
+      submitGraph(device, compiled);
+      const expected = encodeTinyCLIPReference('text', true, tokenIds, endTokenPosition);
+      expectFloats(await buffers.readFloat('byte-boundary-pooled'), expected.pooled, tolerance);
+      expectFloats(
+        await buffers.readFloat('byte-boundary-embedding'),
+        expected.embedding,
+        tolerance
+      );
+      expect(await buffers.readUint('byte-boundary-complete')).toEqual([1]);
+    }
+
+    // Substituting live ID 6 for ID 4 in ¬ keeps the end position and remains valid.
+    const expected = encodeTinyCLIPReference('text', true, [1, 4, 5, 2], 3);
+    const substitutedTokenIds = [1, 6, 5, 2];
+    const substituted = encodeTinyCLIPReference('text', true, substitutedTokenIds, 3);
+    const maximumPooledDifference = Math.max(
+      ...expected.pooled.map((value, channel) => Math.abs(value - substituted.pooled[channel]))
+    );
+    expect(maximumPooledDifference).toBeGreaterThan(2 * tolerance);
+
+    buffers.writeUint('byte-boundary-tokens', substitutedTokenIds);
+    buffers.writeUint('byte-boundary-end', [3]);
+    submitGraph(device, compiled);
+    expectFloats(await buffers.readFloat('byte-boundary-pooled'), substituted.pooled, tolerance);
+    expectFloats(
+      await buffers.readFloat('byte-boundary-embedding'),
+      substituted.embedding,
+      tolerance
+    );
+    expect(await buffers.readUint('byte-boundary-complete')).toEqual([1]);
+  } finally {
+    compiled?.destroy();
+    buffers.destroy();
+  }
+});
 
 it('matches independent two-head, two-block text and image references and rewrites invalid status on replay', async () => {
   const device = await getWebGPUTestDevice();

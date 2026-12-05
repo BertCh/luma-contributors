@@ -903,6 +903,19 @@ export type {
   RasterMaskWarpOperationAssociationOutput
 } from './optical-flow/index';
 export {
+  getGPUObjectPropagationParameterValues,
+  GPU_OBJECT_PROPAGATION_PARAMETER_LENGTH,
+  GPUObjectPropagation,
+  MAXIMUM_OBJECT_PROPAGATION_DRIFT_THRESHOLD,
+  MAXIMUM_OBJECT_PROPAGATION_OBJECT_COUNT,
+  MAXIMUM_OBJECT_PROPAGATION_PIXELS
+} from './object-propagation/index';
+export type {
+  GPUObjectPropagationObjects,
+  GPUObjectPropagationOutput,
+  GPUObjectPropagationProps
+} from './object-propagation/index';
+export {
   getBootsTapirWeightLayout,
   GPUVideoPointTracking,
   GPUVideoPointTrackingOperation
@@ -976,7 +989,77 @@ export type {
   ImagePlaneSweepDepthOperationProps
 } from './multiview-depth/index';
 export {
+  getGPUCrossViewPointQueryParameterValues,
+  GPU_CROSS_VIEW_POINT_QUERY_ROW_STATUS,
+  GPUCrossViewPointQuery,
+  GPUCrossViewPointQueryOperation
+} from './cross-view-point-query/index';
+export type {
+  CrossViewPointQueryOperationProps,
+  GPUCrossViewPointQueryIntrinsics,
+  GPUCrossViewPointQueryOutput,
+  GPUCrossViewPointQueryParameters,
+  GPUCrossViewPointQueryProps
+} from './cross-view-point-query/index';
+export {
+  DEPTH_REPROJECTION_MAXIMUM_AGE,
+  DEPTH_REPROJECTION_MISSING_AGE,
+  DEPTH_REPROJECTION_PARAMETER_COUNT,
+  DEPTH_REPROJECTION_PIXEL_STATUS,
+  DEPTH_REPROJECTION_TRANSFORM_LENGTH,
+  getGPUDepthReprojectionParameterValues,
+  GPUDepthReprojection,
+  GPUDepthReprojectionOperation,
+  MAXIMUM_DEPTH_REPROJECTION_AXIS,
+  MAXIMUM_DEPTH_REPROJECTION_DEPTH,
+  MAXIMUM_DEPTH_REPROJECTION_FILL_RADIUS,
+  MAXIMUM_DEPTH_REPROJECTION_INTRINSIC,
+  MAXIMUM_DEPTH_REPROJECTION_PIXELS,
+  MINIMUM_DEPTH_REPROJECTION_DEPTH,
+  MINIMUM_DEPTH_REPROJECTION_FOCAL_LENGTH
+} from './depth-reprojection/index';
+export type {
+  DepthReprojectionGrid,
+  DepthReprojectionOperationProps,
+  GPUDepthReprojectionIntrinsics,
+  GPUDepthReprojectionOutput,
+  GPUDepthReprojectionParameters,
+  GPUDepthReprojectionProps
+} from './depth-reprojection/index';
+export {
+  DEPTH_SCALE_PARAMETER_COUNT,
+  DEPTH_SCALE_STATE_LENGTH,
+  getGPUDepthScaleConsistencyParameterValues,
+  GPUDepthScaleConsistency
+} from './depth-scale-consistency/index';
+export type {
+  GPUDepthScaleConsistencyOutput,
+  GPUDepthScaleConsistencyParameters,
+  GPUDepthScaleConsistencyProps,
+  GPUDepthScaleReference
+} from './depth-scale-consistency/index';
+export {
+  getGPUDepthUnprojectionLegacyParameterValues,
+  getGPUDepthUnprojectionOptionsValues,
+  getGPUDepthUnprojectionParameterValues,
+  GPU_DEPTH_UNPROJECTION_OPTIONS_LENGTH,
+  GPU_DEPTH_UNPROJECTION_PARAMETER_LENGTH,
+  GPUDepthUnprojection,
+  GPUDepthUnprojectionOperation
+} from './depth-unprojection/index';
+export type {
+  DepthUnprojectionCameraPorts,
+  DepthUnprojectionOperationProps,
+  DepthUnprojectionRasterPorts,
+  GPUDepthUnprojectionDepthKind,
+  GPUDepthUnprojectionOptions,
+  GPUDepthUnprojectionOutput,
+  GPUDepthUnprojectionParameters,
+  GPUDepthUnprojectionProps
+} from './depth-unprojection/index';
+export {
   getMobileSAMOutputSizes,
+  getMobileSAMPackedWeightByteLengths,
   GPUImageSegmentAnything,
   GPUImageSegmentAnythingOperation,
   MOBILE_SAM_CONFIGURATION,
@@ -1198,6 +1281,16 @@ export type {
   ImageGeometryWeightTensor
 } from './image-geometry/index';
 export {
+  GPUPointAttributeSample,
+  GPUPointAttributeSampleOperation
+} from './point-attribute-sample/index';
+export type {
+  GPUPointAttributeSampleOutput,
+  GPUPointAttributeSamplePairs,
+  GPUPointAttributeSampleProps,
+  PointAttributeSampleOperationProps
+} from './point-attribute-sample/index';
+export {
   getGPUImageHeightSurfaceBandParameterValues,
   getGPUImageHeightSurfaceParameterValues,
   GPU_IMAGE_HEIGHT_SURFACE_BAND_PARAMETER_LENGTH,
@@ -1252,6 +1345,67 @@ export type {
 } from './image-dense-features/index';
 
 export {
+  EPIPOLAR_FEATURE_SEARCH_LINE_PARAMETER_LENGTH,
+  EPIPOLAR_FEATURE_SEARCH_PARAMETER_LENGTH,
+  EPIPOLAR_FEATURE_SEARCH_STATUS,
+  getGPUEpipolarFeatureSearchLineParameterValues,
+  getGPUEpipolarFeatureSearchParameterValues,
+  GPUEpipolarFeatureSearch
+} from './epipolar-feature-search/index';
+export type {
+  GPUEpipolarFeatureSearchCalibration,
+  GPUEpipolarFeatureSearchGrid,
+  GPUEpipolarFeatureSearchOutput,
+  GPUEpipolarFeatureSearchParameters,
+  GPUEpipolarFeatureSearchProps
+} from './epipolar-feature-search/index';
+
+export {
+  getGPULoopPoseEdgeParameterValues,
+  getGPUPlaceRecognitionParameterValues,
+  GPU_LOOP_POSE_EDGE_PARAMETER_WORD_COUNT,
+  GPU_PLACE_RECOGNITION_DATABASE_STATE_WORD_COUNT,
+  GPU_PLACE_RECOGNITION_PARAMETER_WORD_COUNT,
+  GPULoopPoseCorrespondences,
+  GPULoopPoseEdge,
+  GPUPlaceRecognition
+} from './place-recognition/index';
+export type {
+  GPULoopPoseCorrespondencesOutput,
+  GPULoopPoseCorrespondencesProps,
+  GPULoopPoseEdgeOutput,
+  GPULoopPoseEdgeParameters,
+  GPULoopPoseEdgeProps,
+  GPUPlaceRecognitionDatabase,
+  GPUPlaceRecognitionOutput,
+  GPUPlaceRecognitionProps,
+  GPUPlaceRecognitionSettings,
+  GPUPlaceRecognitionStatus,
+  GPUPlaceRecognitionWhitening
+} from './place-recognition/index';
+
+export {
+  getGPUPoseGraphOptimizationParameterValues,
+  GPUPoseGraphOptimization,
+  POSE_GRAPH_INFORMATION_WORD_COUNT,
+  POSE_GRAPH_MAXIMUM_EDGE_COUNT,
+  POSE_GRAPH_MAXIMUM_ITERATIONS,
+  POSE_GRAPH_MAXIMUM_LINEAR_ITERATIONS,
+  POSE_GRAPH_MAXIMUM_NODE_COUNT,
+  POSE_GRAPH_MAXIMUM_NODE_DEGREE,
+  POSE_GRAPH_PARAMETER_COUNT,
+  POSE_GRAPH_TERMINATION,
+  POSE_GRAPH_WORDS_PER_POSE
+} from './pose-graph-optimization/index';
+export type {
+  GPUPoseGraphOptimizationOutput,
+  GPUPoseGraphOptimizationProps,
+  GPUPoseGraphOptimizationStatus,
+  PoseGraphOptimizationParameters,
+  PoseGraphOptimizationShape
+} from './pose-graph-optimization/index';
+
+export {
   getGPUDetectionBoxPrompt,
   getGPUImageObjectDetectionParameterValues,
   getImageObjectDetectionWeightLayout,
@@ -1279,6 +1433,118 @@ export type {
   GPUDFineObjectDetectionHeadOutput,
   GPUDFineObjectDetectionHeadProps
 } from './object-detection/index';
+
+export {
+  decodeFlorence2Boxes,
+  encodeFlorence2Prompt,
+  FLORENCE2_BASE_MODEL,
+  FLORENCE2_BASE_TOKEN_IDS,
+  getFlorence2MemoryRowCount,
+  getFlorence2TextPointingProposals,
+  getFlorence2WeightLayout,
+  GPUFlorence2,
+  readFlorence2WeightData
+} from './florence2/index';
+export type {
+  Florence2BoxCoordinates,
+  Florence2Model,
+  Florence2PixelBox,
+  Florence2Stage,
+  Florence2Task,
+  Florence2TensorLayout,
+  Florence2VisionStage,
+  GPUFlorence2CacheLayer,
+  GPUFlorence2DecodeOutput,
+  GPUFlorence2DecodeProps,
+  GPUFlorence2EncodeOutput,
+  GPUFlorence2EncodeProps,
+  GPUFlorence2Output,
+  GPUFlorence2Props,
+  GPUFlorence2Weights
+} from './florence2/index';
+
+export {
+  getSmolVLMWeightShapes,
+  GPUSmolVLM,
+  GPUSmolVLMDecodeStep,
+  loadSmolVLMWeights,
+  SMOLVLM_256M_INSTRUCT
+} from './smolvlm/index';
+export type {
+  GPUSmolVLMContinuation,
+  GPUSmolVLMDecodeStepProps,
+  GPUSmolVLMOutput,
+  GPUSmolVLMPrompt,
+  GPUSmolVLMProps,
+  GPUSmolVLMTensorTile,
+  GPUSmolVLMWeights,
+  LoadedSmolVLMWeights,
+  SmolVLMModel
+} from './smolvlm/index';
+
+export {
+  getGPUTextPointingMolmoPoint,
+  getGPUTextPointingParameterValues,
+  getGPUTextPointingPatchTransformValues,
+  GPU_TEXT_POINTING_LIMITS,
+  GPU_TEXT_POINTING_PARAMETER_LENGTH,
+  GPU_TEXT_POINTING_PATCH_TRANSFORM_LENGTH,
+  GPUTextPointing,
+  packGPUTextPointingPhraseProposals,
+  uploadGPUTextPointingPhraseProposals
+} from './text-pointing/index';
+export type {
+  GPUTextPointingDetections,
+  GPUTextPointingMask,
+  GPUTextPointingOutput,
+  GPUTextPointingParameters,
+  GPUTextPointingPatchMapping,
+  GPUTextPointingPhraseResult,
+  GPUTextPointingProps,
+  GPUTextPointingQuery,
+  GPUTextPointingResult
+} from './text-pointing/index';
+
+export {
+  computePerceptionHOTAOnCPU,
+  getGPUPerceptionAP3DParameterValues,
+  getPerceptionHOTAFramesFromObjectTracks,
+  getPerceptionHOTAFramesFromStampedObjectTracks,
+  GPUPerceptionLabelMaskStack,
+  GPUPerceptionMaskLabelStack,
+  GPUPerceptionMetrics,
+  MAXIMUM_HOTA_ASSIGNMENT_WORK,
+  MAXIMUM_HOTA_FRAME_DETECTIONS,
+  MAXIMUM_HOTA_FRAMES,
+  MAXIMUM_PERCEPTION_BOX_HORIZONTAL_ASPECT_RATIO,
+  MAXIMUM_PERCEPTION_MASK_LABEL_FRAME_COUNT,
+  MAXIMUM_PERCEPTION_METRIC_INSTANCES,
+  MAXIMUM_PERCEPTION_METRIC_ROWS,
+  MAXIMUM_PERCEPTION_METRIC_THRESHOLDS,
+  MAXIMUM_PERCEPTION_POINT_PREDICTIONS,
+  PERCEPTION_AP3D_THRESHOLDS,
+  PERCEPTION_HOTA_THRESHOLDS,
+  readPerceptionHOTAFrameTimeline
+} from './perception-metrics/index';
+export type {
+  GPUPerceptionBoxRows,
+  GPUPerceptionCompactPointRows,
+  GPUPerceptionDepthAlignment,
+  GPUPerceptionDepthBand,
+  GPUPerceptionLabelMaskStackProps,
+  GPUPerceptionMaskLabel,
+  GPUPerceptionMaskLabelStackProps,
+  GPUPerceptionMetricsOutput,
+  GPUPerceptionMetricsProps,
+  GPUPerceptionNormalRows,
+  GPUPerceptionPointCoordinateConvention,
+  PerceptionHOTADenseTracks,
+  PerceptionHOTAFrame,
+  PerceptionHOTAFrameStamp,
+  PerceptionHOTAResult,
+  PerceptionHOTAStampedTracks,
+  PerceptionHOTAThreshold
+} from './perception-metrics/index';
 
 export {
   getGPUModelMaskDecoderParameterValues,
@@ -1313,6 +1579,92 @@ export type {
   GPUModelTensorPadding,
   GPUModelTensorSize
 } from './model-tensor/index';
+export {
+  getGPUSmolVLMFramePlan,
+  getGPUVideoFrameBatchCamera,
+  getGPUVideoFrameRGBBands,
+  getGPUVideoFrameStampWords,
+  getGPUVideoFrameTensorIntrinsics,
+  getGPUVideoFrameTensorParameterValues,
+  getGPUVideoFrameTensorPlan,
+  GPUSmolVLMFrameTiles,
+  GPUVideoFrameTensor,
+  mapGPUVideoFrameTensorPixelToSource,
+  MAXIMUM_VIDEO_FRAME_ABSOLUTE_MEAN,
+  MAXIMUM_VIDEO_FRAME_AXIS,
+  MAXIMUM_VIDEO_FRAME_DOWNSCALE,
+  MINIMUM_VIDEO_FRAME_STANDARD_DEVIATION,
+  SMOLVLM_FRAME_TILE_SIZE,
+  SMOLVLM_MAXIMUM_FRAME_TILE_COUNT,
+  VIDEO_FRAME_CROP_ORIGIN_WORD_COUNT,
+  VIDEO_FRAME_CROP_PIXEL_ORIGIN,
+  VIDEO_FRAME_IDENTITY_WORD_COUNT,
+  VIDEO_FRAME_STAMP_WORD_COUNT,
+  VIDEO_FRAME_TENSOR_PARAMETER_WORD_COUNT,
+  VideoFrameReplaySource
+} from './video-frame-tensor/index';
+export type {
+  GPUSmolVLMFramePlan,
+  GPUSmolVLMFrameTile,
+  GPUSmolVLMFrameTilesOutput,
+  GPUSmolVLMFrameTilesProps,
+  GPUVideoFrameCropOrigin,
+  GPUVideoFrameCropTransform,
+  GPUVideoFrameFilter,
+  GPUVideoFrameIdentity,
+  GPUVideoFrameRectangle,
+  GPUVideoFrameResizeMode,
+  GPUVideoFrameRGB,
+  GPUVideoFrameStamp,
+  GPUVideoFrameTensorNormalization,
+  GPUVideoFrameTensorOutput,
+  GPUVideoFrameTensorPlan,
+  GPUVideoFrameTensorPreset,
+  GPUVideoFrameTensorProps,
+  GPUVideoFrameTensorSettings,
+  GPUVideoFrameTextureSource,
+  VideoFrameReplayEntry,
+  VideoFrameReplayInput
+} from './video-frame-tensor/index';
+export {
+  CameraRigFrameSynchronizer,
+  getGPUCameraRigFramesParameterValues,
+  getGPUCameraRigFrameStampValues,
+  GPUCameraRigFrames,
+  MAXIMUM_CAMERA_RIG_CAMERA_COUNT,
+  replayCameraRigFrames
+} from './camera-rig-frames/index';
+export type {
+  CameraRigFrameSynchronizerProps,
+  GPUCameraRigBrownConrady,
+  GPUCameraRigCamera,
+  GPUCameraRigCameraDescription,
+  GPUCameraRigFrame,
+  GPUCameraRigFrameAvailabilityOptions,
+  GPUCameraRigFrameSelection,
+  GPUCameraRigFrameSet,
+  GPUCameraRigFramesOutput,
+  GPUCameraRigFramesProps,
+  GPUCameraRigFrameWindows,
+  GPUCameraRigPinholeIntrinsics
+} from './camera-rig-frames/index';
+export {
+  getGPURigExtrinsicCalibrationParameterValues,
+  GPURigExtrinsicCalibration,
+  MAXIMUM_RIG_CAMERA_COUNT,
+  RIG_CALIBRATION_EDGE_STATUS,
+  RIG_CALIBRATION_PARAMETER_COUNT,
+  RIG_CALIBRATION_STATUS
+} from './rig-extrinsic-calibration/index';
+export type {
+  GPURigExtrinsicCalibrationOutput,
+  GPURigExtrinsicCalibrationParameters,
+  GPURigExtrinsicCalibrationProps,
+  GPURigExtrinsicCalibrationStatus,
+  GPURigExtrinsicMatchObservation,
+  GPURigExtrinsicTargetObservation,
+  GPURigTargetPose
+} from './rig-extrinsic-calibration/index';
 export {
   GPUTiledInference,
   MAXIMUM_TILED_INFERENCE_CHANNEL_COUNT,
@@ -2035,6 +2387,49 @@ export type {
   GPUSemanticVoxelFusionSettings,
   GPUSemanticVoxelFusionStatus
 } from './voxelization/index';
+
+export {
+  GPUDepthTSDFFusion,
+  GPUTSDFESDF,
+  getGPUDepthTSDFFusionParameterValues,
+  getGPUDepthTSDFSurfaceGrid,
+  GPU_DEPTH_TSDF_FUSION_PARAMETER_LENGTH,
+  GPU_DEPTH_TSDF_MAXIMUM_CELLS,
+  GPU_DEPTH_TSDF_MAXIMUM_PIXELS,
+  GPU_TSDF_ESDF_MAXIMUM_RADIUS,
+  GPU_TSDF_ESDF_MAXIMUM_VISITS
+} from './voxelization/index';
+export type {
+  GPUDepthTSDFFusionOutput,
+  GPUDepthTSDFFusionProps,
+  GPUDepthTSDFFusionSettings,
+  GPUDepthTSDFFusionStatus,
+  GPUTSDFESDFOutput,
+  GPUTSDFESDFProps,
+  GPUTSDFESDFStatus
+} from './voxelization/index';
+
+export {
+  getGPUBirdsEyeViewFusionCameraParameterValues,
+  getGPUBirdsEyeViewFusionParameterValues,
+  getGPUBirdsEyeViewFusionRasterGrid,
+  getGPUBirdsEyeViewFusionRigPoseParameterValues,
+  GPU_BIRDS_EYE_VIEW_FUSION_CAMERA_PARAMETER_LENGTH,
+  GPU_BIRDS_EYE_VIEW_FUSION_PARAMETER_LENGTH,
+  GPU_BIRDS_EYE_VIEW_FUSION_RIG_POSE_LENGTH,
+  GPU_BIRDS_EYE_VIEW_FUSION_UNSEEN_FRAME,
+  GPUBirdsEyeViewFusion
+} from './birds-eye-view-fusion/index';
+export type {
+  GPUBirdsEyeViewFusionCalibration,
+  GPUBirdsEyeViewFusionCamera,
+  GPUBirdsEyeViewFusionGrid,
+  GPUBirdsEyeViewFusionOutput,
+  GPUBirdsEyeViewFusionPlacement,
+  GPUBirdsEyeViewFusionProps,
+  GPUBirdsEyeViewFusionSettings,
+  GPUBirdsEyeViewFusionStatus
+} from './birds-eye-view-fusion/index';
 
 export {
   GPU_LABEL_SURFACE_NETS_MAXIMUM_AXIS_SAMPLES,

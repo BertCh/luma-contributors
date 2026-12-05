@@ -17,6 +17,36 @@ export type MobileSAMCheckpointLayout = {
   tensors: Readonly<Record<string, {offset: number; shape: readonly number[]}>>;
 };
 
+function planMobileSAMWeightPrograms(configuration?: MobileSAMConfiguration) {
+  const id = MOBILE_SAM_ID;
+  const model = captureMobileSAMConfiguration(id, configuration);
+  const grid = resolveMobileSAMGrid(id, model.imageSize, model.imageSize, model.imageSize);
+  return [
+    planMobileSAMEncoder(model, grid, [false, false, false]),
+    planMobileSAMDecoder(model, grid, {
+      pointCount: 1,
+      box: false,
+      multimask: false,
+      inputComplete: false,
+      promptEmbedding: false
+    })
+  ];
+}
+
+/** Returns the names and float32 allocation sizes of the packed groups without checkpoint data. */
+export function getMobileSAMPackedWeightByteLengths(
+  configuration?: MobileSAMConfiguration
+): Readonly<Record<string, number>> {
+  return Object.fromEntries(
+    planMobileSAMWeightPrograms(configuration).flatMap(program =>
+      Array.from(
+        program.weightGroups,
+        ([name, group]) => [name, group.length * Float32Array.BYTES_PER_ELEMENT] as const
+      )
+    )
+  );
+}
+
 /**
  * Pack checkpoint tensors into the exact storage groups used by the GPU programs. The source is
  * a named float32 tensor archive in PyTorch shape/order. No model file loading or GPU allocation
@@ -34,18 +64,7 @@ export function prepareMobileSAMWeights(
     layout?.elementCount === values.length && Boolean(layout.tensors),
     'checkpoint layout must supply tensors and elementCount equal to values.length'
   );
-  const model = captureMobileSAMConfiguration(id, configuration);
-  const grid = resolveMobileSAMGrid(id, model.imageSize, model.imageSize, model.imageSize);
-  const programs = [
-    planMobileSAMEncoder(model, grid, [false, false, false]),
-    planMobileSAMDecoder(model, grid, {
-      pointCount: 1,
-      box: false,
-      multimask: false,
-      inputComplete: false,
-      promptEmbedding: false
-    })
-  ];
+  const programs = planMobileSAMWeightPrograms(configuration);
   const weights: Record<string, Float32Array> = {};
   const read = (name: string, shape: readonly number[]) => {
     const entry = layout.tensors[name];

@@ -40,6 +40,27 @@ export const TINYCLIP_TEST_MERGES = [
   ['Ã', '©</w>']
 ] as const;
 
+export const TINYCLIP_BYTE_BOUNDARY_VOCABULARY = {
+  'Â\u0143</w>': 3,
+  Â: 4,
+  '\u00ac</w>': 5,
+  '\u00ac': 6,
+  '\u00ae</w>': 7,
+  '\u00acÂ': 8
+};
+export const TINYCLIP_BYTE_BOUNDARY_MERGES = [
+  ['Â', '\u0143</w>'],
+  ['\u00ac', 'Â']
+] as const;
+
+// These punctuation characters encode as C2 AC, C2 AD and C2 AE. C2 stays Â, AC and AE
+// stay literal, and AD maps to U+0143. The word-final AD merges with C2 at rank zero.
+export const TINYCLIP_BYTE_BOUNDARY_CASES = [
+  {text: '\u00ac', tokenIds: [1, 4, 5, 2], endTokenPosition: 3},
+  {text: '\u00ad', tokenIds: [1, 3, 2, 0], endTokenPosition: 2},
+  {text: '\u00ae', tokenIds: [1, 4, 7, 2], endTokenPosition: 3}
+];
+
 const identity: Matrix = [
   [1, 0, 0, 0],
   [0, 1, 0, 0],
@@ -116,10 +137,11 @@ export const TINYCLIP_TEXT_EMBEDDINGS: Matrix = [
   [0.5, -1, 1.5, 0],
   [-0.5, 1, -1, 0.25],
   [1.5, 0.5, -1, -0.5],
+  [-2, 1.5, 0.5, 2],
+  // Distinguish the two literal boundary bytes even though their EOT positions agree.
+  [2, -1, 0.5, -0.25],
   [0, 0, 0, 0],
-  [0, 0, 0, 0],
-  [0, 0, 0, 0],
-  [0, 0, 0, 0],
+  [-2, 1, -0.5, 0.25],
   [0, 0, 0, 0]
 ];
 export const TINYCLIP_TEXT_POSITIONS: Matrix = [

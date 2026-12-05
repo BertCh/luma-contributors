@@ -30,6 +30,9 @@ import {
   projectTinyCLIPImagePatches,
   projectTinyCLIPReference,
   selectTinyCLIPReference,
+  TINYCLIP_BYTE_BOUNDARY_CASES,
+  TINYCLIP_BYTE_BOUNDARY_MERGES,
+  TINYCLIP_BYTE_BOUNDARY_VOCABULARY,
   TINYCLIP_TEST_MERGES,
   TINYCLIP_TEST_BLOCK,
   TINYCLIP_TEST_VOCABULARY
@@ -68,6 +71,41 @@ it('tokenizes CLIP byte pieces by merge priority with explicit start, end and pa
   );
 });
 
+it('packs the shared byte boundary using CLIP word endings and ranked merges', () => {
+  const props = {
+    ...TOKENIZER_PROPS,
+    vocabulary: TINYCLIP_BYTE_BOUNDARY_VOCABULARY,
+    merges: TINYCLIP_BYTE_BOUNDARY_MERGES
+  };
+  const tokenizer = new TinyCLIPTokenizer({...props, contextLength: 4});
+  for (const {text, tokenIds, endTokenPosition} of TINYCLIP_BYTE_BOUNDARY_CASES) {
+    expect(tokenizer.tokenize(text)).toEqual({
+      tokenIds: Uint32Array.from(tokenIds),
+      endTokenPosition: Uint32Array.of(endTokenPosition),
+      truncated: false
+    });
+  }
+
+  const full = new TinyCLIPTokenizer({...props, contextLength: 5});
+  // Adjacent punctuation forms one word. Rank zero consumes the second C2 before
+  // rank one can join AC and C2. For the AE ending, only rank one can merge.
+  expect(full.tokenize('\u00ac\u00ad')).toEqual({
+    tokenIds: Uint32Array.of(1, 4, 6, 3, 2),
+    endTokenPosition: Uint32Array.of(4),
+    truncated: false
+  });
+  expect(full.tokenize('\u00ac\u00ae')).toEqual({
+    tokenIds: Uint32Array.of(1, 4, 8, 7, 2),
+    endTokenPosition: Uint32Array.of(4),
+    truncated: false
+  });
+  expect(tokenizer.tokenize('\u00ac\u00ad')).toEqual({
+    tokenIds: Uint32Array.of(1, 4, 6, 2),
+    endTokenPosition: Uint32Array.of(3),
+    truncated: true
+  });
+});
+
 it('refuses malformed tokenizer layouts at construction', () => {
   const refusals: [Partial<TinyCLIPTokenizerProps>, RegExp][] = [
     [{contextLength: 1}, /contextLength.*77/],
@@ -88,6 +126,10 @@ it('refuses malformed tokenizer layouts at construction', () => {
       /merges must be an ordered array/
     ],
     [{merges: [['a', '']]}, /merges\[0\].*two nonempty/],
+    [
+      {merges: [new Array<string>(2) as [string, string]]},
+      /^tinyclip-tokenizer merges\[0\] must contain two nonempty byte pieces without NUL$/
+    ],
     [
       {
         merges: [

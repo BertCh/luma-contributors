@@ -21,13 +21,14 @@ import {
   GPUImageSegmentAnything,
   GPUImageSegmentAnythingOperation,
   getMobileSAMOutputSizes,
+  getMobileSAMPackedWeightByteLengths,
   MOBILE_SAM_CONFIGURATION,
   prepareMobileSAMWeights,
   type GPUImageSegmentAnythingDecodeProps,
   type GPUImageSegmentAnythingEncodeProps,
   type GPUImageSegmentAnythingOperationProps,
   type MobileSAMCheckpointLayout
-} from '../../../src/raster-analysis/segment-anything';
+} from '../../../src/raster-analysis/segment-anything/index';
 import {planMobileSAMDecoder} from '../../../src/raster-analysis/segment-anything/mobile-sam-decoder';
 import {planMobileSAMEncoder} from '../../../src/raster-analysis/segment-anything/mobile-sam-encoder';
 import {resolveMobileSAMGrid} from '../../../src/raster-analysis/segment-anything/mobile-sam-parameters';
@@ -597,6 +598,15 @@ it.each([
   } finally {
     compiled.destroy();
   }
+});
+
+it('plans the same named float32 byte lengths as the synthetic checkpoint packer', () => {
+  const {groups} = getSyntheticMobileSAMWeights();
+  const planned = getMobileSAMPackedWeightByteLengths(SYNTHETIC_MOBILE_SAM_CONFIGURATION);
+  expect(Object.keys(planned)).toContain('prompt_encoder');
+  expect(planned).toEqual(
+    Object.fromEntries(Object.entries(groups).map(([name, values]) => [name, values.byteLength]))
+  );
 });
 
 it('refuses malformed checkpoint ranks, offsets and nonfinite or negative batch-norm values', () => {

@@ -6,6 +6,7 @@ import {
   validateCapacity,
   validateRequirement
 } from '../../../analysis-core/kernels/gpu-contributor-utils';
+import {BYTE_ALPHABET} from '../../../analysis-core/neural-kernels/tokenizer/byte-alphabet';
 import {TINYCLIP_LIMITS} from './tinyclip-parameters';
 
 const TOKENIZER_ID = 'tinyclip-tokenizer';
@@ -34,15 +35,9 @@ export type TinyCLIPTokenizedPrompt = {
   truncated: boolean;
 };
 
-// CLIP's reversible byte alphabet keeps these printable ranges and maps remaining bytes to
-// consecutive codepoints from U+0100 in increasing byte order.
-const BYTE_ALPHABET = Array.from({length: 256}, (_, byte) => {
-  if ((byte >= 33 && byte <= 126) || (byte >= 161 && byte <= 172) || byte >= 174) {
-    return String.fromCharCode(byte);
-  }
-  const rank = byte <= 32 ? byte : byte <= 160 ? byte - 94 : byte - 106;
-  return String.fromCharCode(256 + rank);
-});
+function isMergePiece(piece: unknown): boolean {
+  return typeof piece === 'string' && piece.length > 0 && !piece.includes('\0');
+}
 
 /** Host tokenizer for NFC Unicode text. Vocabulary and merge ranks are explicit caller data. */
 export class TinyCLIPTokenizer {
@@ -116,12 +111,7 @@ export class TinyCLIPTokenizer {
     for (const [rank, pair] of merges.entries()) {
       validateRequirement(
         id,
-        Array.isArray(pair) &&
-          pair.length === 2 &&
-          pair.every(
-            (piece: unknown) =>
-              typeof piece === 'string' && piece.length > 0 && !piece.includes('\0')
-          ),
+        Array.isArray(pair) && pair.length === 2 && isMergePiece(pair[0]) && isMergePiece(pair[1]),
         `merges[${rank}] must contain two nonempty byte pieces without NUL`
       );
       const key = pair.join('\0');
