@@ -203,6 +203,22 @@ First standalone version, split on 2026-11-07 from the luma.gl `map-contributors
 - Documentation moved from `docs/api-reference/experimental` to `docs/api`. Release notes from the
   luma.gl era are in git history (`dev-docs/archive/luma-era-release-notes.md` at `d9d56f0f`).
 
+### Spatial perception sprint (2026-12-05)
+
+- Added shared camera and frame records, 3D box fitting and transforms, point sampling, spatial
+  relations, cross-view correspondence and visibility, and object trajectories. Added typed spatial
+  queries, Molmo grounding JSON and perception metrics.
+- Added native SmolVLM and Florence-2 inference for caller weights, shared decoding kernels and a
+  byte-pair tokenizer. Text pointing accepts region scores, exemplar features or selected phrases.
+- Added video tensor preparation, multi-rate scheduling, depth and object propagation, and metric
+  scale alignment. Mapping additions cover depth unprojection, TSDF and ESDF, place recognition
+  and pose-graph optimization. Multi-camera additions cover synchronization, rig calibration,
+  object association and bird’s-eye-view fusion.
+- Added Ask the Scene, Walkaround and Camera Rig replay examples, a shared weight cache, a
+  perception-budget benchmark and an offline Molmo 3 reference runner. Central qualification,
+  real-checkpoint comparisons and per-device measurements remain pending. See the
+  [roadmap](dev-docs/roadmap.md#spatial-perception-parity-comparison-with-molmo-3-2026-12-05).
+
 ### Release quality pass (2026-12-01)
 
 A review of the whole analysis library before the alpha, its fixes, and the lead decisions D1 to D11
