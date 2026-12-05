@@ -100,9 +100,10 @@ refuses such receipts. Design and decisions: `dev-docs/findings.md#testing-gates
   the effective absolute heap: a lower command-line value can override a NODE_OPTIONS value above
   8192 MiB; an effective value above 8192 MiB is rejected. Percentage and malformed heap options
   are rejected in either position, even when overridden.
-- Node tests default to **one worker** in `vitest.config.ts`. Verify runs Node in seven area
-  chunks from a data table (memory resets between chunks; two workers only where a measured
-  single-worker peak allows) and checks that the union equals the Node inventory.
+- Node tests default to **one worker** in `vitest.config.ts`. Verify runs Node in eight area
+  chunks from a data table, including a dedicated perception examples chunk. Memory resets between
+  chunks, and two workers are used only where a measured single-worker peak allows. Verify checks
+  that the union equals the Node inventory.
   Headless tests run sequentially in packed chunks (at most 16 files and about 120 s predicted;
   slow-manifest files alone) with a fresh browser command per chunk; `--chunking directory`
   restores one chunk per directory, and a failing packed chunk names its directories for a rerun.
@@ -176,8 +177,8 @@ refuses such receipts. Design and decisions: `dev-docs/findings.md#testing-gates
 - This repository contains only geospatial and analysis code. Everything else comes from **published**
   `@luma.gl/core`, `@luma.gl/shaders`, `@luma.gl/graph` (and, for examples and tests only,
   `@luma.gl/engine`) through their public package entry points. `yarn check-upstream-first` checks
-  the three packages, their tests, `examples/deck` and `examples/splat`; it does not traverse `website`, where ten
-  files import `@luma.gl/engine`. The integration target and accepted
+  the three packages, their tests, and `examples/deck`, `examples/perception` and `examples/splat`.
+  The website is outside the scan. The integration target and accepted
   peer ranges are recorded separately in [the alpha package contract](dev-docs/release-package.md).
   The integration target is `10.0.0`; peers accept `~10.0.0`.
   A target or accepted range is not a claim that the complete GPU/release gate passed.

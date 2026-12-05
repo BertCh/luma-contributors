@@ -40,8 +40,13 @@ const excludePatterns = [
 const browserBenchmarkTestPatterns = BENCHMARK_PATTERNS;
 const runBrowserBenchmarks = process.env['LUMA_CONTRIBUTORS_BENCHMARKS'] === 'true';
 
-const browserExcludePatterns = [
+const nodeTestPatterns = [
   'modules/**/*.node.spec.{ts,js}',
+  'examples/perception/**/*.node.spec.{ts,js}'
+];
+const browserTestPatterns = ['modules/**/*.spec.{ts,js}', 'examples/perception/**/*.spec.{ts,js}'];
+const browserExcludePatterns = [
+  ...nodeTestPatterns,
   ...browserBenchmarkTestPatterns,
   ...excludePatterns
 ];
@@ -273,7 +278,7 @@ const browserProject = {
       './test/utils/browser-process-shim.mjs',
       './test/utils/verification-opt-in-env.mjs'
     ],
-    include: runBrowserBenchmarks ? browserBenchmarkTestPatterns : ['modules/**/*.spec.{ts,js}'],
+    include: runBrowserBenchmarks ? browserBenchmarkTestPatterns : browserTestPatterns,
     exclude: runBrowserBenchmarks ? excludePatterns : browserExcludePatterns
   }
 };
@@ -300,7 +305,7 @@ export default getVitestConfig({
         maxWorkers: 1,
         isolate: false,
         allowOnly: false,
-        include: ['modules/**/*.node.spec.{ts,js}'],
+        include: nodeTestPatterns,
         exclude: excludePatterns
       }
     },

@@ -210,8 +210,9 @@ under examples and tests, not production package source. `_internal`, non-public
 production re-exports fail. Analysis-owned source directories are fixed; only `index.ts` may sit
 directly in `modules/analysis/src`.
 
-The same gate checks named imports in the three packages' sources and tests, `examples/deck` and
-`examples/splat` against `scripts/upstream-first-internal-baseline.json`. It follows the installed
+The same gate checks named imports in the three packages' sources and tests and the
+`examples/deck`, `examples/perception` and `examples/splat` trees against
+`scripts/upstream-first-internal-baseline.json`. It follows the installed
 public entry point's declaration re-exports and reads `@internal` from the resolved declaration.
 Type-only imports, aliases, imports inside ambient modules and JavaScript JSDoc `@import` tags count
 under the exported name. Each allowance identifies one file, export name and entry point. The gate

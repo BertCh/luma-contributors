@@ -74,7 +74,14 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
  */
 
 const SCHEMA_VERSION = 8;
-const GRAPH_ROOTS = ['modules', 'test', 'examples/deck', 'website', 'scripts'];
+const GRAPH_ROOTS = [
+  'modules',
+  'test',
+  'examples/deck',
+  'examples/perception',
+  'website',
+  'scripts'
+];
 const STRUCTURE_ROOTS = new Set([
   '.',
   'modules',

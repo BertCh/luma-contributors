@@ -10,6 +10,11 @@
     "examples/deck/spatial-analysis-explorer",
     "examples/deck/kepler-compute",
     "examples/splat/analysis-lab",
+    "examples/perception/ask-the-scene",
+    "examples/perception/camera-rig",
+    "examples/perception/molmo-reference",
+    "examples/perception/shared/weights",
+    "examples/perception/walkaround",
     "website"
   ],
   "scripts": {

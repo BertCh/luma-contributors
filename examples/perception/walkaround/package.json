@@ -1,0 +1,22 @@
+{
+  "name": "luma-contributors-examples-perception-walkaround",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "vite",
+    "build": "vite build",
+    "serve": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@luma-contributors/analysis": "workspace:*",
+    "@luma.gl/core": "10.0.0",
+    "@luma.gl/graph": "10.0.0"
+  },
+  "devDependencies": {
+    "@webgpu/types": "0.1.69",
+    "typescript": "^6.0.3",
+    "vite": "^8.0.0"
+  }
+}

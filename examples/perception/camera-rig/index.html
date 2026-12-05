@@ -1,0 +1,155 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-FileCopyrightText: Copyright (c) vis.gl contributors -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0c1720" />
+    <title>Camera rig · Spatial perception</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <header class="page-header">
+      <div>
+        <p class="context">Spatial perception</p>
+        <h1>Camera rig</h1>
+        <p>Four views of a room, one map of what they see.</p>
+      </div>
+      <div class="mode-group" aria-label="Input mode">
+        <button type="button" id="replay-mode" aria-pressed="true">Synthetic replay</button>
+        <button type="button" id="live-mode" aria-pressed="false">Live sources</button>
+      </div>
+    </header>
+    <p id="status" role="status" aria-live="polite">Initializing WebGPU and calibrating the synthetic rig…</p>
+    <main id="replay">
+      <div class="workspace">
+        <section class="panel map-panel" aria-labelledby="map-title">
+          <header class="panel-header">
+            <div>
+              <h2 id="map-title">Surround map</h2>
+              <p>Click a cell to plan from the blue start marker.</p>
+            </div>
+            <label class="compact">Map layer
+              <select id="map-layer">
+                <option value="0">Occupancy</option>
+                <option value="1">Semantics</option>
+                <option value="2">Camera coverage</option>
+              </select>
+            </label>
+          </header>
+          <div class="map-viewport"><canvas id="map" aria-label="Deck.gl surround map and route"></canvas></div>
+          <footer class="map-footer">
+            <span id="legend-primary"><i class="swatch free"></i> <span>Free</span></span>
+            <span id="legend-secondary"><i class="swatch occupied"></i> <span>Blocked</span></span>
+            <span><i class="swatch route"></i> Least-cost route</span>
+            <span id="route-status">Starting map</span>
+          </footer>
+        </section>
+        <div class="side">
+          <section class="panel" aria-labelledby="sensors-title">
+            <header class="panel-header">
+              <div>
+                <h2 id="sensors-title">Camera feeds</h2>
+                <p>12 Hz replay · 14 ms sync tolerance</p>
+              </div>
+              <label class="compact">View
+                <select id="sensor-layer">
+                  <option value="0">Scene</option>
+                  <option value="1">Exact depth</option>
+                  <option value="2">Instance IDs</option>
+                </select>
+              </label>
+            </header>
+            <div id="sensors" class="feeds"></div>
+            <div class="transport">
+              <button id="play" type="button" disabled>Pause</button>
+              <button id="step" type="button" disabled>Next frame</button>
+              <button id="restart" type="button" disabled>Restart</button>
+              <output id="frame">—</output>
+            </div>
+          </section>
+          <section class="panel" aria-labelledby="query-title">
+            <header class="panel-header">
+              <div>
+                <h2 id="query-title">Cross-view queries</h2>
+                <p>Click a camera feed to pick its source pixel.</p>
+              </div>
+            </header>
+            <div class="query-controls">
+              <label>Destination <select id="query-camera"></select></label>
+              <button id="locate" type="button" disabled>Locate pixel</button>
+              <button id="count" type="button" disabled>Count carts</button>
+              <button id="track" type="button" disabled>Track selected cart</button>
+            </div>
+            <p id="query-pixel" class="query-text">No pixel selected</p>
+            <output id="query-result" class="query-text" aria-live="polite">Choose a feed or a cart.</output>
+          </section>
+        </div>
+      </div>
+      <div class="details">
+        <section class="panel">
+          <header class="panel-header">
+            <div>
+              <h2>Rig calibration</h2>
+              <p>Known-target solve · North anchors the world frame</p>
+            </div>
+          </header>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Camera</th><th>True XYZ · m</th><th>Estimated XYZ · m</th><th>Position error</th><th>Angle error</th><th>Edge RMS seed → fitted · m</th></tr></thead>
+              <tbody id="calibration"></tbody>
+            </table>
+          </div>
+        </section>
+        <section class="panel">
+          <header class="panel-header"><div><h2>Global tracks</h2><p id="separation">Awaiting synchronized detections</p></div></header>
+          <div id="tracks" class="track-list" aria-label="Select a global track"></div>
+        </section>
+        <section class="panel">
+          <header class="panel-header"><div><h2>Static reconstruction</h2><p>TSDF surface near zero, highest voxel per column</p></div></header>
+          <canvas id="surface" width="256" height="256" aria-label="GPU top-down projection of fused TSDF voxels"></canvas>
+        </section>
+      </div>
+    </main>
+    <main id="live" hidden>
+      <div class="workspace">
+        <section class="panel live-panel">
+          <header class="panel-header"><div><h2>Live rig inputs</h2><p>Choose four video files or four distinct connected cameras.</p></div></header>
+          <div class="live-controls">
+            <label>Source
+              <select id="media-kind"><option value="files">Local video files</option><option value="cameras">Connected cameras</option></select>
+            </label>
+            <label id="file-field">Four files <input id="files" type="file" accept="video/*" multiple /></label>
+            <div id="device-field" hidden>
+              <button id="enumerate" type="button">Find cameras</button>
+              <div id="devices"></div>
+            </div>
+            <details>
+              <summary>Optional MoGe-2 Small depth weights</summary>
+              <p>Use a caller-supplied safetensors checkpoint. The shared cache verifies its byte count and SHA-256.</p>
+              <label>Checkpoint URL <input id="weights" type="url" placeholder="https://…" /></label>
+              <label>SHA-256 <input id="digest" type="text" maxlength="64" autocomplete="off" /></label>
+              <label>File bytes <input id="bytes" type="number" min="1" step="1" /></label>
+            </details>
+            <div class="transport">
+              <button id="start-live" type="button" disabled>Start sources</button>
+              <button id="stop-live" type="button" disabled>Stop sources</button>
+            </div>
+            <p>Live feeds share the browser presentation clock. Replay calibration, fusion, tracks, and routes require a calibrated synthetic rig.</p>
+          </div>
+        </section>
+        <section class="panel">
+          <header class="panel-header">
+            <div><h2>Live camera feeds</h2><p id="live-depth-label">RGB preview</p></div>
+            <label class="compact">View
+              <select id="live-layer"><option value="0">RGB</option><option value="1" disabled>Model depth</option></select>
+            </label>
+          </header>
+          <div id="live-sensors" class="feeds"></div>
+        </section>
+      </div>
+    </main>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

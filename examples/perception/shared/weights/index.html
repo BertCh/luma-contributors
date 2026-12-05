@@ -1,0 +1,45 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-FileCopyrightText: Copyright (c) vis.gl contributors -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 Robert Christie and Rigi contributors -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Perception Weight Cache</title>
+    <style>
+      :root { color-scheme: light dark; font: 100%/1.5 system-ui, sans-serif; }
+      body { max-width: 42rem; margin: 3rem auto; padding-inline: 1rem; }
+      section, form { margin-block: 2rem; }
+      form { display: grid; gap: 1rem; }
+      label { display: grid; gap: .25rem; }
+      input, button { font: inherit; padding: .35rem .6rem; }
+      progress { display: block; width: 100%; margin-block: 1rem; }
+      progress[hidden] { display: none; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Perception weight cache</h1>
+      <section aria-labelledby="preflight-heading">
+        <h2 id="preflight-heading">Synthetic preflight</h2>
+        <p id="synthetic-result"></p>
+      </section>
+      <form id="checkpoint-form">
+        <h2>Verify a checkpoint</h2>
+        <label>Safetensors URL<input name="url" type="url" required /></label>
+        <label>SHA-256<input name="sha256" pattern="[a-fA-F0-9]{64}" required /></label>
+        <label>File size in bytes<input name="bytes" type="number" min="1" step="1" required /></label>
+        <label>Licence<input name="licence" required /></label>
+        <label>Checkpoint dtype<input name="dtype" required /></label>
+        <div>
+          <button id="load" type="submit">Load weights</button>
+          <button id="cancel" type="button" disabled>Cancel</button>
+        </div>
+      </form>
+      <progress id="progress" value="0" max="1" aria-label="Weight transfer" hidden></progress>
+      <p id="status" role="status"></p>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

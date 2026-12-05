@@ -1,0 +1,12 @@
+# luma.gl
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
+
+torch==2.11.0
+torchvision==0.26.0
+transformers==5.5.3
+huggingface-hub>=1,<2
+numpy>=1.26,<3
+Pillow>=10,<13
+# PyAV provides the model processor's video decoder fallback.
+av>=14,<18

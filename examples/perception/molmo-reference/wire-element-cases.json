@@ -1,0 +1,22 @@
+[
+  {"name":"zero horizontal field of view","field":"hfov","element":{"type":"camera_intrinsics","coordinates":[{"mm_ix":0,"hfov":0,"vfov":60}]}},
+  {"name":"missing metric depth","field":"depth","element":{"type":"points_3d","coordinates":[{"mm_ix":0,"x":1,"y":1}]}},
+  {"name":"unknown grounding type","field":"type","element":{"type":"unrecognized","coordinates":[{"mm_ix":0}]}},
+  {"name":"short compressed mask","field":"counts","element":{"type":"segmentation","masks":[{"size":[3,4],"counts":"41201"}]}},
+  {"name":"unfinished compressed run","field":"counts","element":{"type":"segmentation","masks":[{"size":[1,1],"counts":"P"}]}},
+  {"name":"negative delta run","field":"counts","element":{"type":"segmentation","masks":[{"size":[2,3],"counts":"231L"}]}},
+  {"name":"overfilled uncompressed mask","field":"counts","element":{"type":"segmentation","masks":[{"size":[2,3],"counts":[2,5]}]}},
+  {"name":"mixed normal nulls","field":"coordinates","element":{"type":"points_normal","coordinates":[{"mm_ix":0,"x":1,"y":1,"nx":0,"ny":null,"nz":1}]}},
+  {"name":"normal flag count mismatch","field":"flags","element":{"type":"points_normal","coordinates":[{"mm_ix":0,"x":1,"y":1,"nx":0,"ny":0,"nz":1}],"flags":[1,1]}},
+  {"name":"missing track object ID","field":"object_id","element":{"type":"video_tracks","coordinates":[{"mm_ix":0,"x":1,"y":1,"time":0}]}},
+  {"name":"invalid point ordering flag","field":"ordered","element":{"type":"points","coordinates":[],"ordered":0}},
+  {"name":"out of range confidence","field":"confidence","element":{"type":"points","coordinates":[],"confidence":1.2}},
+  {"name":"null grounding ID","field":"grounding_id","element":{"type":"points","coordinates":[],"grounding_id":null}},
+  {"name":"conflicting box centers","field":"camera_center","element":{"type":"bounding_boxes_3d","coordinates":[{"mm_ix":0,"center_2d":[2,1],"depth":3,"size":[4,2,1],"rotation":[[1,0,0],[0,1,0],[0,0,1]],"center":[1,2,3],"camera_center":[1,2,4]}]}},
+  {"name":"invalid box silhouette","field":"mask_2d","element":{"type":"bounding_boxes_3d","coordinates":[{"mm_ix":0,"center_2d":[2,1],"depth":3,"size":[4,2,1],"rotation":[[1,0,0],[0,1,0],[0,0,1]],"mask_2d":{"size":[1,2],"counts":"1"}}]}},
+  {"name":"invalid intrinsics matrix","field":"K","element":{"type":"bounding_boxes_3d","coordinates":[],"K":[[1]]}},
+  {"name":"unmeasurable depth","element":{"type":"points_3d","coordinates":[{"mm_ix":0,"x":1,"y":1,"depth":-1}]}},
+  {"name":"null normal","element":{"type":"points_normal","coordinates":[{"mm_ix":0,"x":1,"y":1,"nx":null,"ny":null,"nz":null}],"flags":null}},
+  {"name":"signed delta mask","element":{"type":"segmentation","masks":[{"size":[2,3],"counts":"231M"}]}},
+  {"name":"uncompressed mask","element":{"type":"segmentation","masks":[{"size":[3,4],"counts":[4,1,2,1,4]}]}}
+]

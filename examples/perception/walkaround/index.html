@@ -1,0 +1,108 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-FileCopyrightText: Copyright (c) vis.gl contributors -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>Walkaround · Local spatial perception</title>
+    <link rel="stylesheet" href="./src/style.css">
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <h1>Walkaround</h1>
+          <p>A local camera-to-map walkthrough</p>
+        </div>
+        <div class="transport" aria-label="Playback">
+          <button id="restart" type="button">Restart replay</button>
+          <button id="toggle" type="button">Pause</button>
+          <button id="step" type="button">Step</button>
+        </div>
+      </header>
+      <div class="source-bar">
+        <details id="video-options">
+          <summary>Use your own video</summary>
+          <div class="video-options">
+            <label for="weights">MoGe-2 ViT-S normal safetensors URL</label>
+            <input id="weights" type="url" autocomplete="off" spellcheck="false" placeholder="https://…/model.safetensors">
+            <label for="weight-sha">Expected SHA-256 digest</label>
+            <input id="weight-sha" type="text" minlength="64" maxlength="64" autocomplete="off" spellcheck="false">
+            <label for="weight-bytes">Exact checkpoint byte length</label>
+            <input id="weight-bytes" type="number" min="1" max="268435456" step="1">
+            <fieldset class="video-calibration">
+              <legend>Display pinhole calibration (optional)</legend>
+              <label>fx <input id="video-fx" type="number" step="any"></label>
+              <label>fy <input id="video-fy" type="number" step="any"></label>
+              <label>cx <input id="video-cx" type="number" step="any"></label>
+              <label>cy <input id="video-cy" type="number" step="any"></label>
+              <p>Enter all four values in displayed video pixels after aspect correction and rotation. The top-left pixel centre is (0, 0).</p>
+            </fieldset>
+            <div class="source-actions">
+              <label class="file-label">Choose a local clip <input id="clip" type="file" accept="video/*"></label>
+              <button id="camera" type="button">Start camera</button>
+            </div>
+            <p>Video stays in this tab. Camera access requires HTTPS or localhost.</p>
+          </div>
+        </details>
+        <p id="status" role="status">Starting WebGPU…</p>
+        <span id="clock" aria-label="Frame clock">—</span>
+      </div>
+      <div class="workspace">
+        <section class="views" aria-label="Resident perception outputs">
+          <figure class="camera-view panel">
+            <canvas id="rgb" aria-label="Camera RGB and replay instance boxes"></canvas>
+            <figcaption><span>Camera</span><span id="source-mode">Synthetic replay</span></figcaption>
+          </figure>
+          <div class="insets">
+            <figure class="panel"><canvas id="depth" aria-label="Axial depth in metres"></canvas><figcaption>Depth</figcaption></figure>
+            <figure class="panel"><canvas id="labels" aria-label="Segmentation and propagated masks"></canvas><figcaption id="label-mode">Instance masks</figcaption></figure>
+            <figure class="panel"><canvas id="flow" aria-label="Backward optical flow"></canvas><figcaption>Backward flow</figcaption></figure>
+          </div>
+          <figure class="panel reconstruction">
+            <canvas id="reconstruction" aria-label="Fused surface voxels and camera path"></canvas>
+            <figcaption><span>Reconstruction</span><span id="path-mode">Scripted path · odometry in amber</span></figcaption>
+          </figure>
+        </section>
+        <aside>
+          <section class="panel map-panel">
+            <h2>Occupancy &amp; route</h2>
+            <canvas id="map" aria-label="Occupancy map. Click to set a route goal."></canvas>
+            <div class="legend">
+              <span class="free">Traversable</span><span class="occupied">Occupied</span>
+              <span class="route">Route</span><span class="goal">Goal</span>
+            </div>
+            <form id="goal-form">
+              <label>Column <input id="goal-column" type="number" required min="0" max="31" value="16"></label>
+              <label>Row <input id="goal-row" type="number" required min="0" max="31" value="16"></label>
+              <button type="submit">Set goal</button>
+            </form>
+          </section>
+          <section class="panel query-panel">
+            <h2>Scene queries</h2>
+            <form id="query-form">
+              <label class="visually-hidden" for="query">Scene question</label>
+              <select id="query">
+                <option value="scene">Which objects have been observed?</option>
+                <option value="gap">How far apart are the first two objects?</option>
+                <option value="center">What is the center depth?</option>
+              </select>
+              <button type="submit">Ask</button>
+            </form>
+            <output id="answer" aria-live="polite"></output>
+          </section>
+          <section class="panel timing-panel">
+            <h2>Stage timing</h2>
+            <table>
+              <thead><tr><th scope="col">Stage</th><th scope="col">Hz</th><th scope="col">Age</th><th scope="col">GPU ms</th></tr></thead>
+              <tbody id="timings"></tbody>
+            </table>
+          </section>
+        </aside>
+      </div>
+    </main>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

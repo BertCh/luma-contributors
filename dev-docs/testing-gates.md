@@ -145,8 +145,9 @@ wholly inside one command; run on a quiescent checkout. Successful partial captu
 changed-input evidence in `inputChanges` and remain partial without failing solely because their
 requested outputs changed inputs.
 
-Node runs in seven area chunks from a data table in `scripts/verification-policy.mjs`, each with a
-fresh JSON report and its recorded worker count (two only where a measured single-worker peak
+Node runs in eight area chunks from a data table in `scripts/verification-policy.mjs`, including a
+dedicated chunk for the perception examples. Each chunk has a fresh JSON report and its recorded
+worker count (two only where a measured single-worker peak
 allows; `VITEST_MAX_WORKERS`/`VITEST_MIN_WORKERS` are removed from the child environment). The union
 of the chunks is reconciled against `listTestFiles(ROOT, 'node',
 environment)`. Missing, unexpected, duplicate, failed and empty suites fail; failed or unknown

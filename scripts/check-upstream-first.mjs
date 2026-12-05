@@ -342,6 +342,7 @@ function runUpstreamFirst(arguments_) {
     'modules/lenses/test',
     'modules/kepler/test',
     'examples/deck',
+    'examples/perception',
     'examples/splat'
   ];
   for (const file of roots.flatMap(walk)) {

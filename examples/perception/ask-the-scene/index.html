@@ -1,0 +1,118 @@
+<!doctype html>
+<!-- luma.gl
+SPDX-License-Identifier: MIT
+SPDX-FileCopyrightText: Copyright (c) vis.gl contributors -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Ask the scene</title>
+  </head>
+  <body>
+    <header class="masthead">
+      <div>
+        <h1>Ask the scene</h1>
+        <p>Inspect a 3D reconstruction and query the objects inside it.</p>
+      </div>
+      <div id="source-indicator" class="source-indicator">Synthetic room</div>
+    </header>
+    <main class="workspace">
+      <section class="viewport-card" aria-labelledby="viewport-heading">
+        <header class="card-header">
+          <div>
+            <h2 id="viewport-heading">Scene view</h2>
+            <p id="scene-summary" role="status">Starting WebGPU…</p>
+          </div>
+          <button type="button" id="reset-view" aria-label="Reset 3D view">Reset view</button>
+        </header>
+        <div class="viewport" id="viewport">
+          <canvas id="scene-canvas" aria-label="Orbitable 3D point cloud and fitted object boxes"></canvas>
+        </div>
+        <footer class="viewport-footer">
+          <span>Drag to orbit · Scroll to zoom</span>
+          <label><input id="show-cloud" type="checkbox" checked> Points</label>
+          <label><input id="show-boxes" type="checkbox" checked> Boxes</label>
+        </footer>
+      </section>
+      <section class="query-card" aria-labelledby="query-heading">
+        <h2 id="query-heading">Ask a question</h2>
+        <form id="query-form">
+          <label for="query-kind">Tool</label>
+          <select id="query-kind">
+            <option value="count">Count a class</option>
+            <option value="findObjects">Find a class</option>
+            <option value="measure">Measure box clearance</option>
+            <option value="relate">Relate two objects</option>
+          </select>
+          <div id="class-fields">
+            <label for="query-class">Class</label>
+            <select id="query-class"></select>
+          </div>
+          <div id="pair-fields" class="pair" hidden>
+            <div>
+              <label for="first-object">Subject</label>
+              <select id="first-object"></select>
+            </div>
+            <div>
+              <label for="second-object">Reference</label>
+              <select id="second-object"></select>
+            </div>
+          </div>
+          <div id="text-fields" hidden>
+            <label for="query-text">Describe an object</label>
+            <input id="query-text" type="text" maxlength="1024" placeholder="a chair beside a table">
+          </div>
+          <button id="submit-query" class="primary" type="submit" disabled>Run query</button>
+        </form>
+        <div class="answer" aria-live="polite">
+          <h3>Scene answer</h3>
+          <p id="answer-value">Waiting for the room.</p>
+          <p id="answer-detail" class="muted"></p>
+        </div>
+        <details class="reference">
+          <summary>Compare with Molmo 3</summary>
+          <label for="reference-file">Stored reference JSON</label>
+          <input id="reference-file" type="file" accept=".json,application/json">
+          <p class="muted">Use an offline answer for the same image. Matches are reviewed side by side.</p>
+          <div id="reference-result" aria-live="polite"></div>
+        </details>
+      </section>
+      <section class="record-card" aria-labelledby="stages-heading">
+        <header class="card-header">
+          <div>
+            <h2 id="stages-heading">Computation record</h2>
+            <p id="record-summary">Captured stages appear after submission.</p>
+          </div>
+        </header>
+        <div class="stage-list" id="stage-list" aria-label="Stage previews"></div>
+        <details id="record-details" hidden>
+          <summary>View graph nodes and resources</summary>
+          <label for="stage-select">Recorded stage</label>
+          <select id="stage-select"></select>
+          <pre id="stage-detail"></pre>
+        </details>
+      </section>
+      <section class="source-card" aria-labelledby="source-heading">
+        <h2 id="source-heading">Scene source</h2>
+        <p id="source-help">The procedural room uses exact visible geometry and instance labels. No model weights are needed.</p>
+        <button type="button" id="replay-room">Replay synthetic room</button>
+        <details>
+          <summary>Analyze a photo</summary>
+          <form id="photo-form">
+            <label for="photo-file">Local photo</label>
+            <input id="photo-file" type="file" accept="image/*" required>
+            <label for="manifest-file">Weight manifest</label>
+            <input id="manifest-file" type="file" accept=".json,application/json" required>
+            <p>Use your own MoGe-2, RF-DETR and MobileSAM checkpoints. Add TinyCLIP to enable text search.</p>
+            <div class="photo-actions">
+              <button class="primary" type="submit" id="submit-photo" disabled>Analyze photo</button>
+              <button type="button" id="cancel-photo" hidden>Cancel</button>
+            </div>
+          </form>
+        </details>
+        <p id="operation-message" role="status"></p>
+      </section>
+    </main>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

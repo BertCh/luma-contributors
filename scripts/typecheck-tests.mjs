@@ -6,7 +6,8 @@
 // 2. those example-backed specs, with the example's tsconfig settings (jsx react-jsx, vite/client
 //    types), because one program over the specs and the example sources runs
 //    out of memory at 8 GB under the root settings;
-// 3. website-backed specs (their imports reach website/src), with the website's settings and its
+// 3. perception example workspaces, with one stage per example tsconfig;
+// 4. website-backed specs (their imports reach website/src), with the website's settings and its
 //    virtual-module declarations, because website sources are not written for the root settings.
 //
 // Skipping compares the compiler identity, generated and parsed configuration, buildinfo,
@@ -298,6 +299,28 @@ function listFamilyCandidates() {
     }));
 }
 
+function listPerceptionExamples() {
+  const exampleDirectory = 'examples/perception';
+  if (!existsSync(join(rootDirectory, exampleDirectory))) return [];
+  const {workspaces} = JSON.parse(readFileSync(join(rootDirectory, 'package.json'), 'utf8'));
+  return workspaces
+    .filter(workspace => workspace.startsWith(`${exampleDirectory}/`))
+    .sort()
+    .map(workspace => {
+      const name = workspace.slice(exampleDirectory.length + 1).replaceAll('/', '-');
+      const configuration = `${workspace}/tsconfig.json`;
+      const settings = typeScript.getParsedCommandLineOfConfigFile(
+        join(rootDirectory, configuration),
+        {},
+        CONFIGURATION_HOST
+      );
+      if (!settings?.fileNames.length)
+        throw new UsageError(`No typecheck roots for perception workspace ${workspace}`);
+      const files = settings.fileNames.map(file => formatPath(relative(rootDirectory, file)));
+      return {name, configuration, files: files.sort()};
+    });
+}
+
 function assignFamilyRoots(candidates, excluded) {
   const groups = new Map();
   for (const {directory, files} of candidates) {
@@ -346,6 +369,7 @@ async function listStageRoots(scoped) {
   return {
     families,
     exampleFiles: exampleFiles.filter(file => !excluded.has(file)),
+    perceptionExamples: listPerceptionExamples(),
     websiteFiles,
     saveWebsiteImportCache,
     excluded
@@ -358,6 +382,7 @@ function selectStageRoots(inventory, testRoots, sourceRoots) {
   const allowed = new Set([
     ...inventory.families.flatMap(({files}) => files),
     ...inventory.exampleFiles,
+    ...inventory.perceptionExamples.flatMap(({files}) => files),
     ...inventory.websiteFiles
   ]);
   // The full website stage uses its classifier's complete result, even for listed exclusions.
@@ -373,6 +398,9 @@ function selectStageRoots(inventory, testRoots, sourceRoots) {
       .map(({key, files}) => ({key, files: files.filter(file => selected.has(file))}))
       .filter(({files}) => files.length),
     exampleFiles: inventory.exampleFiles.filter(file => selected.has(file)),
+    perceptionExamples: inventory.perceptionExamples
+      .map(example => ({...example, files: example.files.filter(file => selected.has(file))}))
+      .filter(({files}) => files.length),
     websiteFiles: inventory.websiteFiles.filter(file => selected.has(file)),
     sourceFiles: [...sources].sort(),
     errors,
@@ -479,9 +507,10 @@ function readScopedExampleTypes() {
 
 function createStages(roots, testOptions, scoped, perFamily) {
   const directory = scoped ? SCOPED_DIRECTORY : TYPECHECK_DIRECTORY;
+  const familyDirectory = scoped ? directory : `${directory}/test-families`;
   const ordinaryFamilies = roots.families.map(({key, files}) =>
     createOrdinaryStage(
-      scoped ? directory : `${directory}/test-families`,
+      familyDirectory,
       scoped ? `family-${key}` : key,
       `tests: ${key}`,
       files,
@@ -508,6 +537,18 @@ function createStages(roots, testOptions, scoped, perFamily) {
           ...roots.exampleFiles.map(file => prefix + file)
         ],
         exclude
+      })
+    );
+  }
+  for (const {configuration, name, files} of roots.perceptionExamples) {
+    const stageName = `perception-example-${name}`;
+    stages.push(
+      createStage(familyDirectory, stageName, `perception example: ${name}`, files, {
+        extends: `../../${configuration}`,
+        compilerOptions: {...commonOptions, tsBuildInfoFile: `./${stageName}.tsbuildinfo`},
+        files: files.map(file => `../../${file}`),
+        include: [],
+        exclude: ['../../node_modules', '../../modules/**/dist']
       })
     );
   }
@@ -594,7 +635,8 @@ function writeStages(stages, scoped) {
     writeGeneratedFile(configuration, formatJson(settings));
   validateStageRoots(stages);
   const directory = scoped ? SCOPED_DIRECTORY : TYPECHECK_DIRECTORY;
-  // The full inventory has historically listed only the ordinary families.
+  // The full inventory lists the family and perception stages; the two legacy supplemental
+  // projects retain their root lists in their own configurations.
   const inventory = scoped
     ? stages
     : stages.filter(stage => stage.configuration.includes('/test-families/'));

@@ -129,7 +129,9 @@ export function listCommandGroupProcesses(records, leader, exitedAt) {
 
 export const BENCHMARK_PATTERNS = [
   'modules/**/*-bench.spec.{ts,js}',
-  'modules/**/*-benchmark.spec.{ts,js}'
+  'modules/**/*-benchmark.spec.{ts,js}',
+  'examples/perception/**/*-bench.spec.{ts,js}',
+  'examples/perception/**/*-benchmark.spec.{ts,js}'
 ];
 export const isBenchmark = file => /-(?:bench|benchmark)\.spec\.(?:ts|js)$/.test(file);
 
@@ -266,7 +268,7 @@ export function listTestFiles(rootDirectory, kind = 'headless', environment = pr
       return !/\.node\.spec\.(?:ts|js)$/.test(path) && !isBenchmark(path) ? [path] : [];
     });
   }
-  return visit('modules').sort();
+  return [...visit('modules'), ...visit('examples/perception')].sort();
 }
 
 // One Chromium page runs a whole chunk, and its renderer grows about 60 MB per Kepler file. At 24
@@ -277,7 +279,8 @@ const MAXIMUM_HEADLESS_CHUNK_FILES = 16;
 // Use 2 only where the measured single-worker peak is under about 4 GiB. Source: r19 final
 // area runs 2026-11-20: GSA 4.6, raster + network 5.8, analysis rest 4.8, Kepler 4.4, lenses 3.7 GiB.
 export const NODE_TEST_AREAS = [
-  {name: 'analysis-core-dataframe', from: '', maxWorkers: 1},
+  {name: 'perception-examples', from: '', maxWorkers: 1},
+  {name: 'analysis-core-dataframe', from: 'modules/', maxWorkers: 1},
   {name: 'analysis-network-raster', from: 'modules/analysis/test/gpu-network/', maxWorkers: 1},
   {name: 'spatial-analysis-a', from: 'modules/analysis/test/gpu-spatial-analysis/', maxWorkers: 1},
   {

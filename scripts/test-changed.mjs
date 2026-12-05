@@ -45,6 +45,7 @@ const TIERS = ['static', 'focused', 'affected', 'broad'];
 const PROJECTS = ['node', 'headless'];
 const SPEC_PATTERN = /\.spec\.[jt]sx?$/;
 const TEST_FAMILY_PATTERN = /^(?:modules\/[^/]+\/)?test\//;
+const PERCEPTION_EXAMPLE_PATTERN = /^examples\/perception\//;
 const MODULE_TEST_HELPER_PATTERN = /^modules\/[^/]+\/test\//;
 // The scoped source project in typecheck-tests only accepts module implementation files.
 const MODULE_SOURCE_PATTERN = /^modules\/[^/]+\/src\/.+\.tsx?$/;
@@ -273,7 +274,11 @@ export function resolveFamilyDirectory(root, family) {
   root = realpathSync(resolve(root));
   if (family.includes('/') || family.includes(sep) || isAbsolute(family)) {
     const path = normalizePath(root, family);
-    if (/^modules\/[^/]+\/test(?:\/|$)/.test(path) && isDirectory(join(root, path))) return path;
+    if (
+      (/^modules\/[^/]+\/test(?:\/|$)/.test(path) || PERCEPTION_EXAMPLE_PATTERN.test(path)) &&
+      isDirectory(join(root, path))
+    )
+      return path;
     throw new UsageError(`Unknown test family directory: ${family}`);
   }
   const modules = join(root, 'modules');
@@ -628,7 +633,10 @@ async function selectTypecheckRoots(root, specFiles, ruleRoots, changed) {
       if (supportsRoots && !supportsSourceRoots)
         exclusions.push({file, reason: 'typecheck-tests --source-roots not available'});
       else sources.push(file);
-    } else if (TEST_FAMILY_PATTERN.test(file) && SPEC_PATTERN.test(file)) {
+    } else if (
+      (TEST_FAMILY_PATTERN.test(file) || PERCEPTION_EXAMPLE_PATTERN.test(file)) &&
+      SPEC_PATTERN.test(file)
+    ) {
       if (plannedSpecs.has(file)) specs.push(file);
     } else if (MODULE_TEST_HELPER_PATTERN.test(file)) {
       helperFiles.push(file);

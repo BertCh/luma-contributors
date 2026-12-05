@@ -1,0 +1,14 @@
+{
+  "type": "text",
+  "text": "<camera hfov=70 vfov=60 /> <camera hfov=68 vfov=54 />",
+  "multi_modal": [
+    {
+      "type": "camera_intrinsics",
+      "label": null,
+      "coordinates": [
+        {"mm_ix": 0, "hfov": 70, "vfov": 60},
+        {"mm_ix": 1, "hfov": 68, "vfov": 54}
+      ]
+    }
+  ]
+}

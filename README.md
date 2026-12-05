@@ -56,6 +56,11 @@ Plans go in `dev-docs/roadmap.md`; see `dev-docs/README.md` for the dev-docs ind
 | `dev-docs` | Roadmap, contributor contract, coverage matrix, upstream workarounds and proposals, research |
 | `examples/deck` | Spatial analysis showcase and explorer; `kepler-compute` is a registered workspace whose deck.gl 10 port is still being qualified |
 | `examples/splat/analysis-lab` | Thirteen lenses for one synthetic splat scene, with depth, elevation, viewshed and LiDAR among the products. [Gaussian Splat Analysis Lab](examples/splat/analysis-lab/README.md) |
+| `examples/perception/ask-the-scene` | Inspect 3D objects and query their spatial relations in a procedural room or a caller-supplied photo. [Ask the scene](examples/perception/ask-the-scene/README.md) |
+| `examples/perception/camera-rig` | Follow objects across four simulated cameras and inspect rig calibration, reconstruction and routing. [Camera rig](examples/perception/camera-rig/README.md) |
+| `examples/perception/molmo-reference` | Generate offline Molmo 3 grounding fixtures with Python and inspect them in a browser. [Molmo 3 offline reference](examples/perception/molmo-reference/README.md) |
+| `examples/perception/shared/weights` | Verify and cache caller-supplied model weights and check GPU allocation limits. [Perception weight cache](examples/perception/shared/weights/README.md) |
+| `examples/perception/walkaround` | Replay a procedural RGB-D room or process local video to inspect depth, mapping and routes. [Walkaround](examples/perception/walkaround/README.md) |
 | `website` | Static docs site (TanStack Start, prerendered); `yarn website-dev`, `yarn website-build` |
 | `scripts` | Build, export verification, upstream-first guard and the original split scripts |
 | `CHANGELOG.md` | Release history |
@@ -75,11 +80,11 @@ yarn test-headless         # Playwright Chromium with WebGPU
 ```
 
 `yarn typecheck-tests` runs ordinary tests sequentially by package and family, followed by
-example-backed and website-backed projects, including eligible Kepler example specs.
+Kepler example-backed specs, the perception example workspaces, and website-backed specs.
 The [runner](scripts/typecheck-tests.mjs) preserves all caller `NODE_OPTIONS`, including a lower
 supplied heap limit, and adds an 8,192 MiB heap only when no heap limit is supplied. Each project
-has its own incremental cache; `.typecheck/test-family-stages.json` records the ordinary test roots
-and configurations. Imported source dependencies remain part of their test programs.
+has its own incremental cache. `.typecheck/test-family-stages.json` records the ordinary test and
+perception example roots and configurations. Test programs also include imported source dependencies.
 `--roots <file|->` and `--source-roots <file|->` typecheck only the listed specs or source files (a
 merged program under `.typecheck/scoped/`). Standalone runs skip families whose recorded inputs are
 unchanged, which is not a certification; `--no-skip` disables it, and `yarn verify` always passes it.

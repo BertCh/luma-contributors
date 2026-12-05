@@ -14,10 +14,12 @@ import {
 import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {afterEach, expect, it} from 'vitest';
 import {
   captureQualificationIdentity,
   listCommandGroupProcesses,
+  listTestFiles,
   NODE_TEST_AREAS,
   parseProcessTable,
   planHeadlessChunks,
@@ -250,6 +252,42 @@ it('partitions Node files by lower bounds and skips empty areas', () => {
     {name: 'first area', files: ['area/first'], maxWorkers: 1},
     {name: 'second area', files: ['area/second', 'other/first'], maxWorkers: 2}
   ]);
+});
+
+it('includes the perception example suites in the ordinary verification plans', () => {
+  const root = fileURLToPath(new URL('../../../..', import.meta.url));
+  const perceptionDirectory = 'examples/perception/';
+  const nodeFiles = [
+    'ask-the-scene/test/ask-the-scene.node.spec.ts',
+    'camera-rig/live-publication.node.spec.ts',
+    'camera-rig/media.node.spec.ts',
+    'camera-rig/replay.node.spec.ts',
+    'molmo-reference/ap3d-box-adapter.node.spec.ts',
+    'molmo-reference/reference-loader.node.spec.ts',
+    'shared/weights/perception-weight-cache.node.spec.ts',
+    'shared/weights/weight-preflight.node.spec.ts',
+    'walkaround/walkaround.node.spec.ts'
+  ].map(file => perceptionDirectory + file);
+  const headlessFiles = [
+    'ask-the-scene/test/ask-the-scene.spec.ts',
+    'ask-the-scene/test/startup.spec.ts',
+    'camera-rig/replay.spec.ts',
+    'molmo-reference/ap3d-box-adapter.spec.ts',
+    'molmo-reference/ap3d-composition.spec.ts',
+    'molmo-reference/reference-loader.spec.ts',
+    'shared/weights/perception-weight-cache.spec.ts',
+    'walkaround/walkaround.spec.ts'
+  ].map(file => perceptionDirectory + file);
+
+  const [perceptionChunk] = planNodeChunks(listTestFiles(root, 'node', {}));
+  expect(perceptionChunk).toMatchObject({
+    name: 'perception-examples',
+    files: expect.arrayContaining(nodeFiles),
+    maxWorkers: 1
+  });
+  expect(perceptionChunk.files.every(file => file.startsWith(perceptionDirectory))).toBe(true);
+  const headlessPlan = planHeadlessChunks(listTestFiles(root, 'headless', {}));
+  expect(headlessPlan.flatMap(chunk => chunk.files)).toEqual(expect.arrayContaining(headlessFiles));
 });
 
 it.each([

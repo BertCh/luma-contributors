@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-FileCopyrightText: Copyright (c) vis.gl contributors -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Molmo 3 grounding replay</title>
+    <style>
+      :root { color-scheme: light dark; font: 1rem/1.5 system-ui, sans-serif; }
+      main { width: min(56rem, calc(100% - 2rem)); margin: 2rem auto; }
+      input, button { font: inherit; }
+      figure { margin: 1rem 0; }
+      canvas { width: min(12rem, 100%); height: auto; image-rendering: pixelated; }
+      pre { padding: 1rem; overflow: auto; border: 1px solid GrayText; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Molmo 3 grounding replay</h1>
+      <p>Inspect the synthetic box or open a grounding JSON from an offline run.</p>
+      <label for="answer-file">Grounding file</label>
+      <input type="file" id="answer-file" accept=".json,application/json" />
+      <label for="manifest-file">Run manifest (optional)</label>
+      <input type="file" id="manifest-file" accept=".json,application/json" />
+      <button id="replay" type="button">Replay synthetic box</button>
+      <figure id="scene" hidden>
+        <canvas id="box" role="img" aria-label="A red box occupies the two middle pixels of the center row"></canvas>
+        <figcaption>Synthetic geometry with hand-authored answers.</figcaption>
+      </figure>
+      <p id="status" role="status"></p>
+      <button id="track-mask-replay" type="button">Score synthetic tracks and masks</button>
+      <p id="track-mask-result" role="status"></p>
+      <pre id="answer" aria-label="Grounding JSON"></pre>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
