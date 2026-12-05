@@ -271,6 +271,16 @@ The neural compute kernels are available through
 [`GPUNeuralMatMul`](./analysis-core/neural-kernels.md#gpuneuralmatmul),
 [`GPUNeuralResidualLayerNorm`](./analysis-core/neural-kernels.md#gpuneuralresiduallayernorm), and
 [`GPUNeuralRotaryEmbedding`](./analysis-core/neural-kernels.md#gpuneuralrotaryembedding).
+The single-token decode chain uses
+[`GPUNeuralKeyValueCache`](./analysis-core/neural-decode.md#gpuneuralkeyvaluecache),
+[`GPUNeuralDecodeAttention`](./analysis-core/neural-decode.md#gpuneuraldecodeattention),
+[`GPUNeuralMatVec`](./analysis-core/neural-decode.md#gpuneuralmatvec),
+[`GPUNeuralRMSNorm`](./analysis-core/neural-decode.md#gpuneuralrmsnorm),
+[`GPUNeuralSwiGLU`](./analysis-core/neural-decode.md#gpuneuralswiglu), and
+[`GPUNeuralTokenSampling`](./analysis-core/neural-decode.md#gpuneuraltokensampling).
+[`GPUPoseRecordConvert`](./analysis-core/camera-geometry.md#gpuposerecordconvert)
+converts batches between the shared matrix and quaternion pose formats or inverts matrix poses.
+
 A test fails when an exported contributor or recipe has no entry.
 
 Each operator has a primary capability family (`network-routing`,
@@ -1106,6 +1116,8 @@ including grouped contracts, rather than a recording marker or generated Paramet
 | `raster-analysis` | `GPUVolumeOccupancyFusion` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpuvolumeoccupancyfusion) |
 | `raster-analysis` | `GPUSemanticVoxelFusion` | [Inputs, outputs and limits](./gpu-raster/operations-analysis.md#gpusemanticvoxelfusion) |
 | `gpu-spatial-analysis` | `GPUMeshSignedDistanceField`, `GPUMeshSignedDistanceFieldOperation` | [Inputs, outputs and limits](./gpu-spatial-analysis/operators-geometry.md#gpumeshsigneddistancefield) |
+| `gpu-spatial-analysis` | `SpatialPerceptionQuery` | [Contract](./gpu-spatial-analysis/spatial-perception-query.md#spatialperceptionquery) |
+| `gpu-spatial-analysis` | `GPUQueryScope` | [Contract](./gpu-spatial-analysis/spatial-perception-query.md#gpuqueryscope) |
 | `raster-analysis` | `GPULabelSurfaceNets` | [Inputs, outputs and limits](./gpu-raster/label-surface-nets.md#gpulabelsurfacenets) |
 | `raster-analysis` | `GPUFlowPathlines` | [Inputs, outputs and limits](./gpu-raster/flow-map-and-particle-diagnostics.md#gpuflowpathlines) |
 | `raster-analysis` | `GPUFlowRibbonFrames` | [Inputs, outputs and limits](./gpu-raster/flow-map-and-particle-diagnostics.md#gpuflowribbonframes) |
@@ -1146,6 +1158,33 @@ including grouped contracts, rather than a recording marker or generated Paramet
 | `raster-analysis` | `TinyCLIPTokenizer` | [Token IDs, padding and text limits](./gpu-raster/segment-anything.md#gputinyclipencoder) |
 | `raster-analysis` | `GPUTinyCLIPDetectionSelection` | [Inputs, outputs and limits](./gpu-raster/segment-anything.md#gputinyclipdetectionselection) |
 | `raster-analysis` | `addTinyCLIPPromptExtractionRecipe` | [Inputs, outputs and limits](./gpu-raster/segment-anything.md#addtinyclippromptextractionrecipe) |
+| `raster-analysis` | `GPUTextPointing` | [Inputs, outputs and limits](./gpu-raster/text-pointing.md#gputextpointing) |
+| `raster-analysis` | `GPUSmolVLM` | [Inputs, outputs and limits](./gpu-raster/smolvlm.md#gpusmolvlm) |
+| `raster-analysis` | `GPUSmolVLMDecodeStep` | [Inputs, outputs and limits](./gpu-raster/smolvlm.md#gpusmolvlmdecodestep) |
+| `raster-analysis` | `GPUFlorence2` | [Inputs, outputs and limits](./gpu-raster/florence2.md#gpuflorence2) |
+| `raster-analysis` | `GPUVideoFrameTensor` | [Inputs, outputs and limits](./gpu-raster/video-frame-tensor.md#gpuvideoframetensor) |
+| `raster-analysis` | `GPUSmolVLMFrameTiles` | [Inputs, outputs and limits](./gpu-raster/video-frame-tensor.md#gpusmolvlmframetiles) |
+| `raster-analysis` | `VideoFrameReplaySource` | [Inputs, outputs and limits](./gpu-raster/video-frame-tensor.md#videoframereplaysource) |
+| `raster-analysis` | `GPUCameraRigFrames` | [Inputs, outputs and limits](./gpu-raster/camera-rig-frames.md#gpucamerarigframes) |
+| `raster-analysis` | `CameraRigFrameSynchronizer` | [Inputs, outputs and limits](./gpu-raster/camera-rig-frames.md#camerarigframesynchronizer) |
+| `raster-analysis` | `GPURigExtrinsicCalibration` | [Inputs, outputs and limits](./gpu-raster/rig-extrinsic-calibration.md#gpurigextrinsiccalibration) |
+| `raster-analysis` | `GPUPointAttributeSample` | [Inputs, outputs and limits](./gpu-raster/point-attribute-sample.md#gpupointattributesample) |
+| `raster-analysis` | `GPUCrossViewPointQuery` | [Inputs, outputs and limits](./gpu-raster/cross-view-point-query.md#gpucrossviewpointquery) |
+| `raster-analysis` | `GPUEpipolarFeatureSearch` | [Inputs, outputs and limits](./gpu-raster/epipolar-feature-search.md#gpuepipolarfeaturesearch) |
+| `raster-analysis` | `GPUDepthUnprojection` | [Inputs, outputs and limits](./gpu-raster/depth-unprojection.md#gpudepthunprojection) |
+| `raster-analysis` | `GPUDepthTSDFFusion` | [Inputs, outputs and limits](./gpu-raster/depth-tsdf-fusion.md#gpudepthtsdffusion) |
+| `raster-analysis` | `GPUTSDFESDF` | [Inputs, outputs and limits](./gpu-raster/depth-tsdf-fusion.md#gputsdfesdf) |
+| `raster-analysis` | `GPUBirdsEyeViewFusion` | [Inputs, outputs and limits](./gpu-raster/birds-eye-view-fusion.md#gpubirdseyeviewfusion) |
+| `raster-analysis` | `GPUPlaceRecognition` | [Inputs, outputs and limits](./gpu-raster/place-recognition.md#gpuplacerecognition) |
+| `raster-analysis` | `GPULoopPoseCorrespondences` | [Inputs, outputs and limits](./gpu-raster/place-recognition.md#gpuloopposecorrespondences) |
+| `raster-analysis` | `GPULoopPoseEdge` | [Inputs, outputs and limits](./gpu-raster/place-recognition.md#gpuloopposeedge) |
+| `raster-analysis` | `GPUPoseGraphOptimization` | [Inputs, outputs and limits](./gpu-raster/pose-graph-optimization.md#gpuposegraphoptimization) |
+| `raster-analysis` | `GPUDepthReprojection` | [Inputs, outputs and limits](./gpu-raster/depth-reprojection.md#gpudepthreprojection) |
+| `raster-analysis` | `GPUObjectPropagation` | [Inputs, outputs and limits](./gpu-raster/object-propagation.md#gpuobjectpropagation) |
+| `raster-analysis` | `GPUDepthScaleConsistency` | [Inputs, outputs and limits](./gpu-raster/depth-scale-consistency.md#gpudepthscaleconsistency) |
+| `raster-analysis` | `GPUPerceptionMetrics` | [Inputs, outputs and limits](./gpu-raster/perception-metrics.md#gpuperceptionmetrics) |
+| `raster-analysis` | `GPUPerceptionLabelMaskStack` | [Inputs, outputs and limits](./gpu-raster/perception-metrics.md#gpuperceptionlabelmaskstack) |
+| `raster-analysis` | `GPUPerceptionMaskLabelStack` | [Inputs, outputs and limits](./gpu-raster/perception-metrics.md#gpuperceptionmasklabelstack) |
 | `pointcloud-analysis` | `GPUPointCloudRasterize` | [Inputs, outputs and limits](./pointcloud-analysis.md#gpupointcloudrasterize) |
 | `pointcloud-analysis` | `COPCPointCloudPages` | [Inputs, outputs and limits](./pointcloud-analysis.md#copcpointcloudpages) |
 | `pointcloud-analysis` | `GPUCOPCPageOctree` | [Inputs, outputs and limits](./pointcloud-analysis.md#gpucopcpageoctree) |
@@ -1160,6 +1199,13 @@ including grouped contracts, rather than a recording marker or generated Paramet
 | `pointcloud-analysis` | `GPUPointCloudNormalOrientation` | [Inputs, outputs and limits](./pointcloud-analysis.md#gpupointcloudnormalorientation) |
 | `pointcloud-analysis` | `LASPointCloud` | [Inputs, outputs and limits](./pointcloud-analysis.md#laspointcloud) |
 | `pointcloud-analysis` | `GPUPointCloudPlaneSegmentation` | [Inputs, outputs and limits](./pointcloud-analysis.md#gpupointcloudplanesegmentation) |
+| `pointcloud-analysis` | `GPUObjectBoxes3D` | [Inputs, outputs and limits](./pointcloud-analysis/object-boxes-3d.md#gpuobjectboxes3d) |
+| `pointcloud-analysis` | `GPUObjectRelations` | [Inputs, outputs and limits](./pointcloud-analysis/object-relations.md#gpuobjectrelations) |
+| `pointcloud-analysis` | `GPUObjectTracks3D` | [Inputs, outputs and limits](./pointcloud-analysis/object-tracks-3d.md#gpuobjecttracks3d) |
+| `pointcloud-analysis` | `GPUPointTrackPixelCentres` | [Inputs, outputs and limits](./pointcloud-analysis/object-tracks-3d.md#gpupointtrackpixelcentres) |
+| `pointcloud-analysis` | `GPUMultiCameraAssociation` | [Inputs, outputs and limits](./pointcloud-analysis/multi-camera-association.md#gpumulticameraassociation) |
+| `pointcloud-analysis` | `GPUObjectBoxTransform` | [Inputs, outputs and limits](./pointcloud-analysis/object-box-transform.md#gpuobjectboxtransform) |
+| `pointcloud-analysis` | `GPUPerceptionBoxRecordAdapter` | [Inputs, outputs and limits](./pointcloud-analysis/perception-metrics-adapters.md#gpuperceptionboxrecordadapter) |
 | `gpu-terrain` | `addPointCloudTreeCrownsRecipe` | [Inputs, outputs and limits](./gpu-terrain/terrain-processing.md#addpointcloudtreecrownsrecipe) |
 | `splat-analysis` | `GPUVolumeSplatFit` | [Inputs, outputs and limits](./splat-analysis.md#gpuvolumesplatfit) |
 | `splat-analysis` | `GPUVolumeSplatFitSequence` | [Inputs, outputs and limits](./splat-analysis.md#gpuvolumesplatfitsequence) |
@@ -1214,6 +1260,16 @@ including grouped contracts, rather than a recording marker or generated Paramet
 | `analysis-core` | `GPUEnsembleCMAES` | [Contract](./analysis-core/fitting-kernels.md#gpuensemblecmaes) |
 | `analysis-core` | `GPUEnsembleCMAESBatch` | [Contract](./analysis-core/fitting-kernels.md#gpuensemblecmaesbatch) |
 | `analysis-core` | `GPUPoseLeastSquares` | [Contract](./analysis-core/fitting-kernels.md#gpuposeleastsquares) |
+| `analysis-core` | `GPUNeuralKeyValueCache` | [Contract](./analysis-core/neural-decode.md#gpuneuralkeyvaluecache) |
+| `analysis-core` | `GPUNeuralDecodeAttention` | [Contract](./analysis-core/neural-decode.md#gpuneuraldecodeattention) |
+| `analysis-core` | `GPUNeuralMatVec` | [Contract](./analysis-core/neural-decode.md#gpuneuralmatvec) |
+| `analysis-core` | `GPUNeuralRMSNorm` | [Contract](./analysis-core/neural-decode.md#gpuneuralrmsnorm) |
+| `analysis-core` | `GPUNeuralSwiGLU` | [Contract](./analysis-core/neural-decode.md#gpuneuralswiglu) |
+| `analysis-core` | `GPUNeuralTokenSampling` | [Contract](./analysis-core/neural-decode.md#gpuneuraltokensampling) |
+| `analysis-core` | `BytePairTokenizer` | [Contract](./analysis-core/byte-pair-tokenizer.md#bytepairtokenizer) |
+| `analysis-core` | `PerceptionScheduler` | [Contract](./analysis-core/perception-scheduler.md#perceptionscheduler) |
+| `analysis-core` | `PerceptionGraphRunner` | [Contract](./analysis-core/perception-scheduler.md#perceptiongraphrunner) |
+| `analysis-core` | `GPUPoseRecordConvert` | [Contract](./analysis-core/camera-geometry.md#gpuposerecordconvert) |
 
 ### Inverse-problem testing helpers
 
@@ -1723,6 +1779,12 @@ Use the [shared lifecycle](./operation-forms-and-cpu-twins.md#choosing-cpu-or-gp
 | `raster-analysis` | `GPURasterReconstructionOperation`, `CPURasterReconstructionOperation` | [Domain contract](./gpu-raster/expansion.md#operations-and-contracts) | [`computeRasterReconstructionOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/raster-analysis/raster-morphology/cpu-raster-reconstruction-operation.ts) |
 | `raster-analysis` | `GPURasterFillHolesOperation`, `CPURasterFillHolesOperation` | [Domain contract](./gpu-raster/expansion.md#operations-and-contracts) | [`computeRasterFillHolesOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/raster-analysis/raster-morphology/cpu-raster-fill-holes-operation.ts) |
 | `raster-analysis` | `GPURasterEmbeddingChangeClassifierOperation` | [Domain contract](./gpu-raster/raster-embeddings.md#gpurasterembeddingchangeclassifieroperation) | |
+| `raster-analysis` | `GPUPointAttributeSampleOperation` | [GPU operation contract](./gpu-raster/point-attribute-sample.md#gpupointattributesampleoperation) | — |
+| `raster-analysis` | `GPUCrossViewPointQueryOperation` | [GPU operation contract](./gpu-raster/cross-view-point-query.md#gpucrossviewpointqueryoperation) | — |
+| `raster-analysis` | `GPUDepthUnprojectionOperation` | [GPU operation contract](./gpu-raster/depth-unprojection.md#gpudepthunprojectionoperation) | — |
+| `raster-analysis` | `GPUDepthReprojectionOperation` | [GPU operation contract](./gpu-raster/depth-reprojection.md#gpudepthreprojectionoperation) | — |
+
+For track association scores from host frame records, see the [HOTA input and scoring contract](./gpu-raster/perception-metrics.md#computeperceptionhotaoncpu) and the exported [`computePerceptionHOTAOnCPU`](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/src/raster-analysis/perception-metrics/perception-hota.ts).
 
 #### Operation forms: pointcloud-analysis
 
@@ -1730,6 +1792,8 @@ Use the [shared lifecycle](./operation-forms-and-cpu-twins.md#choosing-cpu-or-gp
 | --- | --- | --- | --- |
 | `pointcloud-analysis` | `GPUPointCloudPlaneSegmentationOperation` | [GPU operation contract](./pointcloud-analysis.md#gpupointcloudplanesegmentationoperation) | — |
 | `pointcloud-analysis` | `GPUPointCloudSurfacesOperation` | [Domain contract](./pointcloud-analysis.md#gpupointcloudsurfacesoperation) | |
+| `pointcloud-analysis` | `GPUObjectRelationsOperation` | [GPU operation contract](./pointcloud-analysis/object-relations.md#gpuobjectrelationsoperation) | — |
+| `pointcloud-analysis` | `GPUObjectTracks3DOperation` | [GPU operation contract](./pointcloud-analysis/object-tracks-3d.md#gpuobjecttracks3doperation) | — |
 
 #### Operation forms: geospatial-analysis
 
@@ -2239,6 +2303,10 @@ with their related task groups.
 - [Neural compute kernels](./analysis-core/neural-kernels.md)
 - [GPU active sets](./analysis-core/active-sets.md)
 - [Certified float32 decisions](./analysis-core/certified-decision.md)
+- [Neural decoder kernels](./analysis-core/neural-decode.md)
+- [Byte-pair tokenization](./analysis-core/byte-pair-tokenizer.md)
+- [Perception scheduling](./analysis-core/perception-scheduler.md)
+- [Camera geometry contracts](./analysis-core/camera-geometry.md)
 
 ### Spatial analysis chooser
 
@@ -2246,6 +2314,7 @@ with their related task groups.
 
 - [GPU Spatial Analysis](./gpu-spatial-analysis/README.md)
 - ["GPU Spatial Analysis concepts"](./gpu-spatial-analysis/concepts.md)
+- [Spatial perception queries](./gpu-spatial-analysis/spatial-perception-query.md)
 - [Analysis experience vocabulary](./gpu-spatial-analysis/analysis-experience.md)
 - [Selected spatial operator families](./gpu-spatial-analysis/operators.md)
 
@@ -2466,6 +2535,33 @@ with their related task groups.
 - [Raster change monitoring](./gpu-raster/raster-change-monitoring.md)
 - [Raster EOF analysis and lagged correlation](./gpu-raster/raster-eof-analysis.md)
 
+#### Prepare frames and ground language
+
+- [Text-guided instance pointing](./gpu-raster/text-pointing.md)
+- [SmolVLM](./gpu-raster/smolvlm.md)
+- [Florence-2](./gpu-raster/florence2.md)
+- [Video frame tensors](./gpu-raster/video-frame-tensor.md)
+- [Camera rig frames](./gpu-raster/camera-rig-frames.md)
+- [Rig extrinsic calibration](./gpu-raster/rig-extrinsic-calibration.md)
+
+#### Link camera views and build maps
+
+- [Point attribute sampling](./gpu-raster/point-attribute-sample.md)
+- [Cross-view point queries](./gpu-raster/cross-view-point-query.md)
+- [Epipolar feature search](./gpu-raster/epipolar-feature-search.md)
+- [Depth unprojection](./gpu-raster/depth-unprojection.md)
+- [Depth TSDF fusion and distance fields](./gpu-raster/depth-tsdf-fusion.md)
+- [Bird’s-eye-view fusion](./gpu-raster/birds-eye-view-fusion.md)
+- [Place recognition](./gpu-raster/place-recognition.md)
+- [Pose graph optimization](./gpu-raster/pose-graph-optimization.md)
+
+#### Propagate and evaluate perception
+
+- [Depth reprojection](./gpu-raster/depth-reprojection.md)
+- [Object and mask propagation](./gpu-raster/object-propagation.md)
+- [Depth scale consistency](./gpu-raster/depth-scale-consistency.md)
+- [Perception evaluation metrics](./gpu-raster/perception-metrics.md)
+
 ### Dataframe analysis chooser
 
 - [GPU Dataframe analysis contributors](./gpu-dataframe-analysis.md)
@@ -2489,6 +2585,12 @@ with their related task groups.
 ### Point cloud analysis chooser
 
 - [Point cloud analysis](./pointcloud-analysis.md)
+- [3D object boxes](./pointcloud-analysis/object-boxes-3d.md)
+- [3D object relations](./pointcloud-analysis/object-relations.md)
+- [3D object tracks](./pointcloud-analysis/object-tracks-3d.md)
+- [Multi-camera object association](./pointcloud-analysis/multi-camera-association.md)
+- [3D object box transforms](./pointcloud-analysis/object-box-transform.md)
+- [Perception box record adapter](./pointcloud-analysis/perception-metrics-adapters.md)
 
 ### Gaussian splat analysis chooser
 

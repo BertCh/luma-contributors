@@ -22,7 +22,11 @@
           "api/analysis-core/fitting-kernels",
           "api/analysis-core/dirty-region-invalidation",
           "api/analysis-core/ensemble-kalman-filter",
-          "api/analysis-core/neural-kernels"
+          "api/analysis-core/neural-kernels",
+          "api/analysis-core/neural-decode",
+          "api/analysis-core/byte-pair-tokenizer",
+          "api/analysis-core/perception-scheduler",
+          "api/analysis-core/camera-geometry"
         ]
       },
       {
@@ -36,7 +40,8 @@
               "api/gpu-spatial-analysis/README",
               "api/gpu-spatial-analysis/concepts",
               "api/gpu-spatial-analysis/analysis-experience",
-              "api/gpu-spatial-analysis/operators"
+              "api/gpu-spatial-analysis/operators",
+              "api/gpu-spatial-analysis/spatial-perception-query"
             ]
           },
           {
@@ -321,6 +326,42 @@
               "api/gpu-raster/video-point-tracking",
               "api/gpu-raster/flow-map-and-particle-diagnostics"
             ]
+          },
+          {
+            "type": "category",
+            "label": "Prepare frames and ground language",
+            "items": [
+              "api/gpu-raster/text-pointing",
+              "api/gpu-raster/smolvlm",
+              "api/gpu-raster/florence2",
+              "api/gpu-raster/video-frame-tensor",
+              "api/gpu-raster/camera-rig-frames",
+              "api/gpu-raster/rig-extrinsic-calibration"
+            ]
+          },
+          {
+            "type": "category",
+            "label": "Link camera views and build maps",
+            "items": [
+              "api/gpu-raster/point-attribute-sample",
+              "api/gpu-raster/cross-view-point-query",
+              "api/gpu-raster/epipolar-feature-search",
+              "api/gpu-raster/depth-unprojection",
+              "api/gpu-raster/depth-tsdf-fusion",
+              "api/gpu-raster/birds-eye-view-fusion",
+              "api/gpu-raster/place-recognition",
+              "api/gpu-raster/pose-graph-optimization"
+            ]
+          },
+          {
+            "type": "category",
+            "label": "Propagate and evaluate perception",
+            "items": [
+              "api/gpu-raster/depth-reprojection",
+              "api/gpu-raster/object-propagation",
+              "api/gpu-raster/depth-scale-consistency",
+              "api/gpu-raster/perception-metrics"
+            ]
           }
         ]
       },
@@ -345,7 +386,13 @@
         "type": "category",
         "label": "Point cloud analysis",
         "items": [
-          "api/pointcloud-analysis"
+          "api/pointcloud-analysis",
+          "api/pointcloud-analysis/object-boxes-3d",
+          "api/pointcloud-analysis/object-relations",
+          "api/pointcloud-analysis/object-tracks-3d",
+          "api/pointcloud-analysis/multi-camera-association",
+          "api/pointcloud-analysis/object-box-transform",
+          "api/pointcloud-analysis/perception-metrics-adapters"
         ]
       },
       {

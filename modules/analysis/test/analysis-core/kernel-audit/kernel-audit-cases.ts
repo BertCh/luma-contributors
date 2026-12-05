@@ -5,6 +5,12 @@
 import {NETWORK_CENTRALITY_SCHEDULE_KERNEL_AUDIT_CASES} from '../../gpu-network/network-centrality/network-centrality-kernel-audit-cases';
 import {FITTING_KERNEL_AUDIT_CASES} from './cases-fitting-kernels';
 import {NEURAL_KERNEL_AUDIT_CASES} from './cases-neural-kernels';
+import {POSE_RECORD_CONVERT_AUDIT_CASES} from '../contracts-camera-geometry/pose-record-convert-kernel-audit';
+import {SPATIAL_PERCEPTION_GEOMETRY_AUDIT_CASES} from './cases-spatial-perception-geometry';
+import {SPATIAL_PERCEPTION_MAPPING_AUDIT_CASES} from './cases-spatial-perception-mapping';
+import {SPATIAL_PERCEPTION_MODEL_AUDIT_CASES} from './cases-spatial-perception-models';
+import {SPATIAL_PERCEPTION_POINTCLOUD_AUDIT_CASES} from './cases-spatial-perception-pointcloud';
+import {SPATIAL_PERCEPTION_RASTER_AUDIT_CASES} from './cases-spatial-perception-raster';
 import {COMPUTATION_RECORD_AUDIT_CASES} from './cases-computation-record';
 import {QUANTILE_LISA_AUDIT_CASES} from './cases-quantile-lisa';
 import {COREGIONALIZATION_FIT_AUDIT_CASES} from './cases-coregionalization-fit';
@@ -159,6 +165,12 @@ export const KERNEL_AUDIT_CASES: Readonly<Record<string, readonly KernelAuditCas
   ],
   'analysis-core': FITTING_KERNEL_AUDIT_CASES,
   'neural-kernels': NEURAL_KERNEL_AUDIT_CASES,
+  'pose-record-convert': POSE_RECORD_CONVERT_AUDIT_CASES,
+  'spatial-perception-geometry': SPATIAL_PERCEPTION_GEOMETRY_AUDIT_CASES,
+  'spatial-perception-mapping': SPATIAL_PERCEPTION_MAPPING_AUDIT_CASES,
+  'spatial-perception-models': SPATIAL_PERCEPTION_MODEL_AUDIT_CASES,
+  'spatial-perception-pointcloud': SPATIAL_PERCEPTION_POINTCLOUD_AUDIT_CASES,
+  'spatial-perception-raster': SPATIAL_PERCEPTION_RASTER_AUDIT_CASES,
   'computation-record': COMPUTATION_RECORD_AUDIT_CASES,
   raster: RASTER_CASES,
   terrain: TERRAIN_CASES,

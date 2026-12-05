@@ -19,11 +19,15 @@
     "api",
     "api/analysis-catalog",
     "api/analysis-core/active-sets",
+    "api/analysis-core/byte-pair-tokenizer",
+    "api/analysis-core/camera-geometry",
     "api/analysis-core/certified-decision",
     "api/analysis-core/dirty-region-invalidation",
     "api/analysis-core/ensemble-kalman-filter",
     "api/analysis-core/fitting-kernels",
+    "api/analysis-core/neural-decode",
     "api/analysis-core/neural-kernels",
+    "api/analysis-core/perception-scheduler",
     "api/computation-record",
     "api/computation-views",
     "api/dataframe-analysis/coregionalization-fit",
@@ -49,11 +53,20 @@
     "api/gpu-network/visibility-graph",
     "api/gpu-raster",
     "api/gpu-raster/acoustic-wave-field",
+    "api/gpu-raster/birds-eye-view-fusion",
+    "api/gpu-raster/camera-rig-frames",
     "api/gpu-raster/contrast-equalization",
+    "api/gpu-raster/cross-view-point-query",
     "api/gpu-raster/depth-odometry",
+    "api/gpu-raster/depth-reprojection",
+    "api/gpu-raster/depth-scale-consistency",
+    "api/gpu-raster/depth-tsdf-fusion",
+    "api/gpu-raster/depth-unprojection",
+    "api/gpu-raster/epipolar-feature-search",
     "api/gpu-raster/expansion",
     "api/gpu-raster/expansion-lenses",
     "api/gpu-raster/fill-nodata",
+    "api/gpu-raster/florence2",
     "api/gpu-raster/flow-map-and-particle-diagnostics",
     "api/gpu-raster/focal-pairs",
     "api/gpu-raster/fractional-categorical-statistics",
@@ -69,11 +82,16 @@
     "api/gpu-raster/monocular-depth",
     "api/gpu-raster/multiview-depth",
     "api/gpu-raster/neural-field",
+    "api/gpu-raster/object-propagation",
     "api/gpu-raster/operations",
     "api/gpu-raster/operations-analysis",
     "api/gpu-raster/optical-flow",
+    "api/gpu-raster/perception-metrics",
     "api/gpu-raster/physarum-network",
+    "api/gpu-raster/place-recognition",
     "api/gpu-raster/plane-sweep-depth",
+    "api/gpu-raster/point-attribute-sample",
+    "api/gpu-raster/pose-graph-optimization",
     "api/gpu-raster/raster-change-monitoring",
     "api/gpu-raster/raster-diffusion",
     "api/gpu-raster/raster-embedding-codecs",
@@ -83,15 +101,19 @@
     "api/gpu-raster/raster-time-series",
     "api/gpu-raster/remote-sensing",
     "api/gpu-raster/representation-error",
+    "api/gpu-raster/rig-extrinsic-calibration",
     "api/gpu-raster/segment-anything",
     "api/gpu-raster/segment-anything-2",
     "api/gpu-raster/sky-segmentation",
+    "api/gpu-raster/smolvlm",
     "api/gpu-raster/spectral-filter",
     "api/gpu-raster/spectral-indices",
     "api/gpu-raster/spectral-poisson",
     "api/gpu-raster/terrain-wind",
+    "api/gpu-raster/text-pointing",
     "api/gpu-raster/tile-reprojection",
     "api/gpu-raster/training-samples",
+    "api/gpu-raster/video-frame-tensor",
     "api/gpu-raster/video-point-tracking",
     "api/gpu-raster/view-factor-radiosity",
     "api/gpu-raster/wave-refraction",
@@ -151,6 +173,7 @@
     "api/gpu-spatial-analysis/space-time-hawkes",
     "api/gpu-spatial-analysis/space-time-statistics",
     "api/gpu-spatial-analysis/spatial-frames",
+    "api/gpu-spatial-analysis/spatial-perception-query",
     "api/gpu-spatial-analysis/spatial-validation-advanced",
     "api/gpu-spatial-analysis/spatial-weights-audit",
     "api/gpu-spatial-analysis/statistical-expansion",
@@ -171,6 +194,12 @@
     "api/model",
     "api/operation-forms-and-cpu-twins",
     "api/pointcloud-analysis",
+    "api/pointcloud-analysis/multi-camera-association",
+    "api/pointcloud-analysis/object-box-transform",
+    "api/pointcloud-analysis/object-boxes-3d",
+    "api/pointcloud-analysis/object-relations",
+    "api/pointcloud-analysis/object-tracks-3d",
+    "api/pointcloud-analysis/perception-metrics-adapters",
     "api/reused-analysis-preparation",
     "api/splat-analysis",
     "api/variable-standardization"
@@ -297,6 +326,7 @@
     "gpu-raster.raster-walking-cost",
     "gpu-raster.raster-watershed-segmentation",
     "gpu-raster.raster-zonal-statistics",
+    "gpu-raster.representation-error-report",
     "gpu-raster.scalar-field-ridges",
     "gpu-raster.streamlines",
     "gpu-raster.weighted-overlay",
@@ -329,6 +359,7 @@
     "gpu-spatial-analysis.cell-table-compare",
     "gpu-spatial-analysis.cell-topology",
     "gpu-spatial-analysis.change-of-support-recipe",
+    "gpu-spatial-analysis.chunked-spatial-weights-algebra",
     "gpu-spatial-analysis.class-assignment",
     "gpu-spatial-analysis.classification-fit",
     "gpu-spatial-analysis.cluster-and-outline-recipe",
@@ -543,10 +574,12 @@
     "gpu-spatial-analysis.track-similarity",
     "gpu-spatial-analysis.track-similarity-search",
     "gpu-spatial-analysis.trajectory-closest-approach",
+    "gpu-spatial-analysis.trajectory-closest-approach.synthetic-crossing",
     "gpu-spatial-analysis.trajectory-encounters",
     "gpu-spatial-analysis.trajectory-kalman",
     "gpu-spatial-analysis.trajectory-metrics",
     "gpu-spatial-analysis.trajectory-playhead",
+    "gpu-spatial-analysis.trajectory-recursions",
     "gpu-spatial-analysis.trajectory-resample",
     "gpu-spatial-analysis.trajectory-restriction",
     "gpu-spatial-analysis.transition-diagnostics",
@@ -605,7 +638,12 @@
     "gpu-terrain.terrain-viewshed",
     "gpu-terrain.terrain-watersheds",
     "gpu-terrain.terrain-weiss-landforms",
-    "gpu-terrain.texture-shading"
+    "gpu-terrain.texture-shading",
+    "splat-analysis.splat-collision-query",
+    "splat-analysis.splat-relight",
+    "splat-analysis.splat-training-step",
+    "splat-analysis.splat-training-step.candidate-overflow",
+    "splat-analysis.splat-walkable-surface"
   ],
   "symbols": [
     {
@@ -15735,6 +15773,96 @@
         "input": [],
         "output": []
       },
+      "symbol": "createGPUQueryScene",
+      "kind": "function",
+      "importPath": "@luma-contributors/analysis/gpu-spatial-analysis",
+      "sourceFile": "modules/analysis/src/gpu-spatial-analysis/spatial-perception-query/gpu-spatial-query-scene.ts",
+      "directory": "gpu-spatial-analysis/spatial-perception-query",
+      "propsType": "GPUQuerySceneProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "device",
+          "type": "Device",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "bindScene",
+          "type": "(graph: GPUCommandGraph<void>) => GPUQueryScene",
+          "optional": false,
+          "jsdoc": "Import snapshot views into this graph or add their producers."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "id",
+          "type": "string",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "openQuery",
+          "type": "() => SpatialPerceptionQueryStages<GPUQueryEndpoint, QueryO…",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "dispatch",
+          "type": "{ <Call extends SpatialPerceptionToolCall>(request: Call): …",
+          "optional": false,
+          "jsdoc": "Read only the sparse or scalar answer required by this tool call."
+        },
+        {
+          "name": "dispatchGrounding",
+          "type": "(request: unknown, { includeMasks }?: { readonly includeMas…",
+          "optional": false,
+          "jsdoc": "Export Molmo JSON."
+        },
+        {
+          "name": "execute",
+          "type": "<Result>(request: unknown, includeMasks: boolean, finish: (…",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "plan",
+          "type": "(call: SpatialPerceptionToolCall, stages: SpatialPerception…",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "planSelection",
+          "type": "(name: \"findObjects\" | \"describeScene\", stages: SpatialPerc…",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "requireStage",
+          "type": "<Name extends keyof SpatialPerceptionQueryStages<PointRows,…",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Build the seven query routes from documented SP producer GPU views.",
+      "docsSlug": "api/gpu-spatial-analysis/spatial-perception-query",
+      "lensScenarios": [],
+      "ontology": null
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [],
+        "output": []
+      },
       "symbol": "createGPURasterClimateRunAccumulatorEncodingPlan",
       "kind": "function",
       "importPath": "@luma-contributors/analysis/raster-analysis",
@@ -18601,7 +18729,11 @@
       "outputsExtracted": true,
       "summary": "One bias-corrected Adam update (Kingma and Ba, Algorithm 1), with a persistent GPU iteration budget.",
       "docsSlug": "api/analysis-core/fitting-kernels",
-      "lensScenarios": [],
+      "lensScenarios": [
+        "gpu-raster.representation-error-report",
+        "splat-analysis.splat-training-step.candidate-overflow",
+        "splat-analysis.splat-training-step"
+      ],
       "ontology": {
         "capability": "model-fitting-kernels",
         "domain": "spatial-models",
@@ -20841,6 +20973,179 @@
     },
     {
       "questions": [
+        "how-much-per-area"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "surface",
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUBirdsEyeViewFusion",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/birds-eye-view-fusion/gpu-birds-eye-view-fusion.ts",
+      "directory": "raster-analysis/birds-eye-view-fusion",
+      "propsType": "GPUBirdsEyeViewFusionProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Distinct ID for each producer in a graph."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local Cartesian frame in metres."
+        },
+        {
+          "name": "grid",
+          "type": "GPUBirdsEyeViewFusionGrid",
+          "optional": false,
+          "jsdoc": "Fixed ground-plane grid shape."
+        },
+        {
+          "name": "cameras",
+          "type": "readonly GPUBirdsEyeViewFusionCamera[]",
+          "optional": false,
+          "jsdoc": "One to 32 fixed camera slots."
+        },
+        {
+          "name": "classCount",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Class vocabulary size shared by all probability inputs."
+        },
+        {
+          "name": "rigToWorld",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Shared row-major [R | t] transform from rig to world."
+        },
+        {
+          "name": "rigPose",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Legacy name for a row-major rig-to-world transform."
+        },
+        {
+          "name": "frameStamp",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Shared four-word stamp for the rig submission."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Packed placement, height band and reset from getGPUBirdsEyeViewFusion…"
+        },
+        {
+          "name": "output",
+          "type": "GPUBirdsEyeViewFusionOutput",
+          "optional": false,
+          "jsdoc": "Caller-owned dense output views in row-major grid order."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "logOdds",
+          "type": "GraphDataView<\"sint32\">",
+          "optional": false,
+          "jsdoc": "Current-frame signed log odds in natural log units scaled by 1024."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One for a cell with current-frame hit or free-space occupancy evidenc…"
+        },
+        {
+          "name": "maximumHeight",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Maximum world Z in metres among projected returns, or NaN where there…"
+        },
+        {
+          "name": "coverageMask",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One bit per camera array slot with a projected return or a free-space…"
+        },
+        {
+          "name": "coverageCount",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "The number of distinct cameras represented in coverageMask."
+        },
+        {
+          "name": "lastSeenFrame",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Legacy imported history."
+        },
+        {
+          "name": "lastSeenFrameStamp",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Imported cell-major shared frame stamps, four uint32 words per cell."
+        },
+        {
+          "name": "lastSeenValidity",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Imported uint32 validity per stored stamp."
+        },
+        {
+          "name": "classProbabilities",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Required with probability inputs."
+        },
+        {
+          "name": "friction",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional cost per metre for GPUCostDistance."
+        },
+        {
+          "name": "status",
+          "type": "GPUBirdsEyeViewFusionStatus",
+          "optional": false,
+          "jsdoc": "One uint32 row per field, rewritten on every submission."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Fuses depth from a synchronized, calibrated pinhole rig into a half-open world XY lattice.",
+      "docsSlug": "api/gpu-raster/birds-eye-view-fusion",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "birds-eye-view-fusion",
+        "domain": "raster-analysis",
+        "stage": "aggregate",
+        "inputs": [
+          "surface",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "surface",
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
         "prepare-data"
       ],
       "dataKinds": {
@@ -22089,6 +22394,141 @@
         "stage": "transform",
         "inputs": [
           "time-series",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUCameraRigFrames",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/camera-rig-frames/gpu-camera-rig-frames.ts",
+      "directory": "raster-analysis/camera-rig-frames",
+      "propsType": "GPUCameraRigFramesProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "cameras",
+          "type": "readonly GPUCameraRigCameraDescription[]",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "toleranceMicroseconds",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Inclusive maximum absolute skew to the supplied reference clock, in i…"
+        },
+        {
+          "name": "device",
+          "type": "Device",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "sources",
+          "type": "readonly GPUVideoFrameTextureSource[]",
+          "optional": false,
+          "jsdoc": "One stable texture binding per camera, in camera description order."
+        },
+        {
+          "name": "model",
+          "type": "GPUVideoFrameTensorSettings",
+          "optional": false,
+          "jsdoc": "One model profile per batch."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One uint32 availability word per camera."
+        },
+        {
+          "name": "frameStamps",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Source stamp words packed by getGPUCameraRigFrameStampValues."
+        },
+        {
+          "name": "normalizationParameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Shared float32 view packed with getGPUVideoFrameTensorParameterValues."
+        },
+        {
+          "name": "output",
+          "type": "GPUCameraRigFramesOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "tensor",
+          "type": "GraphDataView<\"uint32\"> | GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Contiguous float32 elements, or two binary16 elements per uint32 (low…"
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "uint32, [1, height, width]."
+        },
+        {
+          "name": "status",
+          "type": "Required<GPUCompletenessStatusPort>",
+          "optional": false,
+          "jsdoc": "One means dense publication with well-formed parameter words."
+        },
+        {
+          "name": "cameraValidity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One uint32 per camera."
+        },
+        {
+          "name": "frameStamps",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Four source stamp words per camera, including stale selections."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Matches host frame metadata and publishes one contiguous GPU tensor in camera order.",
+      "docsSlug": "api/gpu-raster/camera-rig-frames",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "camera-rig-frames",
+        "domain": "raster-analysis",
+        "stage": "transform",
+        "inputs": [
+          "surface",
           "attributes",
           "parameters"
         ],
@@ -23962,6 +24402,12 @@
           "jsdoc": "Coordinate space of the input rows."
         },
         {
+          "name": "values",
+          "type": "GraphDataView<\"float32\"> | GraphVectorView<\"float32\"> | und…",
+          "optional": true,
+          "jsdoc": "Optional per-row value."
+        },
+        {
           "name": "mask",
           "type": "GraphDataView<\"uint32\"> | GraphVectorView<\"uint32\"> | undef…",
           "optional": true,
@@ -23978,12 +24424,6 @@
           "type": "GPUCellWordOrder | undefined",
           "optional": true,
           "jsdoc": "Word order of `cells`."
-        },
-        {
-          "name": "values",
-          "type": "GraphDataView<\"float32\"> | GraphVectorView<\"float32\"> | und…",
-          "optional": true,
-          "jsdoc": "Optional per-row value."
         },
         {
           "name": "sumScale",
@@ -25052,7 +25492,9 @@
       "outputsExtracted": true,
       "summary": "The row-local operations of {@link GPUSpatialWeightsAlgebra } over chunked weights: `union`, `intersection`, `difference`, `symmetric-diffe…",
       "docsSlug": "api/gpu-spatial-analysis/operators-weights",
-      "lensScenarios": [],
+      "lensScenarios": [
+        "gpu-spatial-analysis.chunked-spatial-weights-algebra"
+      ],
       "ontology": {
         "capability": "spatial-neighborhoods",
         "domain": "spatial-statistics",
@@ -29533,6 +29975,157 @@
     },
     {
       "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "points",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "points",
+          "lines",
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUCrossViewPointQuery",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/cross-view-point-query/gpu-cross-view-point-query.ts",
+      "directory": "raster-analysis/cross-view-point-query",
+      "propsType": "GPUCrossViewPointQueryProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "firstGrid",
+          "type": "ImageGrid",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "secondGrid",
+          "type": "ImageGrid",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "queryPixels",
+          "type": "GraphDataView<\"float32x2\">",
+          "optional": false,
+          "jsdoc": "Packed (column, row) coordinates in view A with zero-based integer pi…"
+        },
+        {
+          "name": "firstDepth",
+          "type": "GPURasterBandMetadata<\"float32\"> & { storage: { kind: \"buff…",
+          "optional": false,
+          "jsdoc": "Positive axial camera Z in metres, with optional validity and identit…"
+        },
+        {
+          "name": "secondDepth",
+          "type": "(GPURasterBandMetadata<\"float32\"> & { storage: { kind: \"buf…",
+          "optional": true,
+          "jsdoc": "Omit to return a prediction and epipolar line without a depth test."
+        },
+        {
+          "name": "secondDepthPropagatedFraction",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional packed B-grid provenance, such as GPUDepthReprojection.outpu…"
+        },
+        {
+          "name": "viewAToViewB",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Packed row-major 3×4 [R | t] mapping A camera coordinates into B."
+        },
+        {
+          "name": "viewAToViewBValidity",
+          "type": "GPUStatusScalar | undefined",
+          "optional": true,
+          "jsdoc": "Optional scalar evidence from the pose producer."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Two shared pinhole records in A, B order followed by relativeDepthTol…"
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local native planar camera coordinates in metres."
+        },
+        {
+          "name": "output",
+          "type": "GPUCrossViewPointQueryOutput",
+          "optional": false,
+          "jsdoc": "Caller-owned packed destinations, one row per query except the named …"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "pixels",
+          "type": "GraphDataView<\"float32x2\">",
+          "optional": false,
+          "jsdoc": "Fractional B pixels, including finite projections outside the image."
+        },
+        {
+          "name": "rowStatus",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One GPU_CROSS_VIEW_POINT_QUERY_ROW_STATUS code per input query."
+        },
+        {
+          "name": "epipolarLines",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Required only without secondDepth."
+        },
+        {
+          "name": "status",
+          "type": "Required<GPUCompletenessStatusPort & GPUApproximationStatus…",
+          "optional": false,
+          "jsdoc": "complete certifies accepted frame calibration and a classification fo…"
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Reprojects sparse queries between calibrated, undistorted pinhole cameras (+X right, +Y down, +Z forward).",
+      "docsSlug": "api/gpu-raster/cross-view-point-query",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "cross-view-point-query",
+        "domain": "raster-analysis",
+        "stage": "relate",
+        "inputs": [
+          "surface",
+          "points",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "points",
+          "lines",
+          "attributes",
+          "summary"
+        ]
+      },
+      "graphOperation": {
+        "package": "@luma-contributors/analysis/raster-analysis",
+        "exportName": "GPUCrossViewPointQueryOperation"
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
         "how-it-moves",
         "where-concentrated"
       ],
@@ -30346,7 +30939,9 @@
       "outputsExtracted": true,
       "summary": "Batched float32 dense evaluation with optional affine LayerNorm and manual backpropagation.",
       "docsSlug": "api/analysis-core/fitting-kernels",
-      "lensScenarios": [],
+      "lensScenarios": [
+        "gpu-raster.representation-error-report"
+      ],
       "ontology": {
         "capability": "model-fitting-kernels",
         "domain": "spatial-models",
@@ -30495,6 +31090,340 @@
           "parameters"
         ],
         "outputs": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "surface",
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUDepthReprojection",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/depth-reprojection/gpu-depth-reprojection.ts",
+      "directory": "raster-analysis/depth-reprojection",
+      "propsType": "GPUDepthReprojectionProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "grid",
+          "type": "DepthReprojectionGrid",
+          "optional": false,
+          "jsdoc": "Previous image dimensions."
+        },
+        {
+          "name": "outputGrid",
+          "type": "DepthReprojectionGrid | undefined",
+          "optional": true,
+          "jsdoc": "Current image dimensions."
+        },
+        {
+          "name": "input",
+          "type": "GPURasterBandMetadata<\"float32\"> & { storage: { kind: \"buff…",
+          "optional": false,
+          "jsdoc": "Calibrated float32 axial Z in [2^-32, 2^32] metres."
+        },
+        {
+          "name": "previousAge",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Previous ages in grid order."
+        },
+        {
+          "name": "frameGap",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One uint32 frame-index delta per submission, at least one."
+        },
+        {
+          "name": "previousToCurrent",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Rigid row-major float32 3×4 [R | translation], from previous camera t…"
+        },
+        {
+          "name": "previousToCurrentValidity",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional per-frame pose availability."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Two shared integer-centre pinhole records followed by the depth edge …"
+        },
+        {
+          "name": "freshDepth",
+          "type": "(GPURasterBandMetadata<\"float32\"> & { storage: { kind: \"buf…",
+          "optional": true,
+          "jsdoc": "Valid depth within the supported range on the current grid overrides …"
+        },
+        {
+          "name": "fillRadius",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Euclidean radius in pixels for one-pass filling of ordinary holes."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local camera coordinates in metres."
+        },
+        {
+          "name": "output",
+          "type": "GPUDepthReprojectionOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "depth",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Current camera axial Z in metres."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One for a usable depth, including a filled hole or a fresh observatio…"
+        },
+        {
+          "name": "age",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Frames since inference."
+        },
+        {
+          "name": "pixelStatus",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "0 valid, 1 hole (including filled holes), 2 disocclusion, 3 outside t…"
+        },
+        {
+          "name": "propagatedFraction",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "One for propagated or hole-filled depth."
+        },
+        {
+          "name": "status",
+          "type": "GPUApproximationStatusPort | undefined",
+          "optional": true,
+          "jsdoc": "Optional scalar."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Forward-splats a previous pinhole depth image through a caller-supplied rigid transform.",
+      "docsSlug": "api/gpu-raster/depth-reprojection",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "depth-reprojection",
+        "domain": "raster-analysis",
+        "stage": "transform",
+        "inputs": [
+          "surface",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "surface",
+          "attributes",
+          "summary"
+        ]
+      },
+      "graphOperation": {
+        "package": "@luma-contributors/analysis/raster-analysis",
+        "exportName": "GPUDepthReprojectionOperation"
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "points",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "surface",
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUDepthScaleConsistency",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/depth-scale-consistency/gpu-depth-scale-consistency.ts",
+      "directory": "raster-analysis/depth-scale-consistency",
+      "propsType": "GPUDepthScaleConsistencyProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "grid",
+          "type": "Pick<GPURasterMetadata, \"width\" | \"height\">",
+          "optional": false,
+          "jsdoc": "Common row-major model and reference grid with integer pixel centres."
+        },
+        {
+          "name": "reference",
+          "type": "GPUDepthScaleReference",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "estimateShift",
+          "type": "boolean | undefined",
+          "optional": true,
+          "jsdoc": "Defaults to scale-only."
+        },
+        {
+          "name": "parameters",
+          "type": "FloatView",
+          "optional": false,
+          "jsdoc": "Float32 record from getGPUDepthScaleConsistencyParameterValues."
+        },
+        {
+          "name": "state",
+          "type": "FloatView",
+          "optional": false,
+          "jsdoc": "Imported persistent float32 view [logScale, variance, shift, initiali…"
+        },
+        {
+          "name": "estimatedWorldToCamera",
+          "type": "GPUDepthOdometryPose | undefined",
+          "optional": true,
+          "jsdoc": "Optional odometry path in the same world origin as knownWorldToCamera…"
+        },
+        {
+          "name": "knownWorldToCamera",
+          "type": "FloatView | undefined",
+          "optional": true,
+          "jsdoc": "Row-major float32 3×4 [R | t] mapping world points into the known cam…"
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local camera coordinates."
+        },
+        {
+          "name": "output",
+          "type": "GPUDepthScaleConsistencyOutput",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "depth",
+          "type": "(GPURasterBandMetadata<\"float32\"> & { storage: { kind: \"buf…",
+          "optional": true,
+          "jsdoc": "Model prediction along the camera Z axis, in metric or relative depth…"
+        },
+        {
+          "name": "inverseDepth",
+          "type": "(GPURasterBandMetadata<\"float32\"> & { storage: { kind: \"buf…",
+          "optional": true,
+          "jsdoc": "Model prediction in inverse-depth space, such as GPURasterMonocularDe…"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "depth",
+          "type": "GPURasterBandMetadata<\"float32\"> & { storage: { kind: \"buff…",
+          "optional": false,
+          "jsdoc": "Corrected camera-axis Z in metres, with required per-pixel validity."
+        },
+        {
+          "name": "scale",
+          "type": "FloatView",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "variance",
+          "type": "FloatView",
+          "optional": false,
+          "jsdoc": "Posterior uncertainty in natural-log scale units squared."
+        },
+        {
+          "name": "shift",
+          "type": "FloatView | undefined",
+          "optional": true,
+          "jsdoc": "Affine offset in depth or inverse-depth units."
+        },
+        {
+          "name": "validity",
+          "type": "GPUStatusScalar",
+          "optional": false,
+          "jsdoc": "One when a correction is available, including a prediction from initi…"
+        },
+        {
+          "name": "inlierCount",
+          "type": "GPUStatusScalar",
+          "optional": false,
+          "jsdoc": "Unweighted raw fit support, counted once per raster pixel or per land…"
+        },
+        {
+          "name": "drift",
+          "type": "{ values: FloatView; validity: GPUStatusScalar; } | undefin…",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "status",
+          "type": "{ complete: GPUStatusScalar; invalidCount: GPUStatusScalar;…",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Aligns monocular depth or inverse depth to a metric depth reference.",
+      "docsSlug": "api/gpu-raster/depth-scale-consistency",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "depth-scale-consistency",
+        "domain": "raster-analysis",
+        "stage": "infer",
+        "inputs": [
+          "surface",
+          "points",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "surface",
           "attributes",
           "summary"
         ]
@@ -30707,6 +31636,394 @@
           "attributes",
           "splat-scene"
         ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "how-much-per-area"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "voxel-grid",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "voxel-grid",
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUDepthTSDFFusion",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/voxelization/depth-tsdf-fusion/gpu-depth-tsdf-fusion.ts",
+      "directory": "raster-analysis/voxelization",
+      "propsType": "GPUDepthTSDFFusionProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "grid",
+          "type": "GPUVolumeVoxelizationGrid",
+          "optional": false,
+          "jsdoc": "The same cubic, minimum-corner placement and x-fastest packing used b…"
+        },
+        {
+          "name": "image",
+          "type": "Pick<GPURasterMetadata, \"width\" | \"height\">",
+          "optional": false,
+          "jsdoc": "Shape of the calibrated sensor image, with row zero at the top."
+        },
+        {
+          "name": "cameraToWorld",
+          "type": "GraphDataView<\"float32\"> | ArrayLike<number>",
+          "optional": false,
+          "jsdoc": "Shared camera-to-world row-major [R | t], supplied as 12 float32 GPU …"
+        },
+        {
+          "name": "intrinsics",
+          "type": "GraphDataView<\"float32\"> | ArrayLike<number>",
+          "optional": false,
+          "jsdoc": "Shared zero-skew [fx, fy, cx, cy] record, supplied as four float32 GP…"
+        },
+        {
+          "name": "color",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed linear RGB in [0, 1], aligned to the depth or range image."
+        },
+        {
+          "name": "inputComplete",
+          "type": "GPUStatusScalar | undefined",
+          "optional": true,
+          "jsdoc": "Optional one-row uint32 upstream certificate."
+        },
+        {
+          "name": "reset",
+          "type": "boolean | undefined",
+          "optional": true,
+          "jsdoc": "Clear persistent state before integrating a usable frame."
+        },
+        {
+          "name": "output",
+          "type": "GPUDepthTSDFFusionOutput",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "truncation",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Positive truncation distance in metres along camera Z."
+        },
+        {
+          "name": "maximumWeight",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Cap on the stored geometric and colour weights, applied after each av…"
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "depth",
+          "type": "(GPURasterBandMetadata<\"float32\"> & { storage: { kind: \"buf…",
+          "optional": true,
+          "jsdoc": "Axial camera Z in metres after band calibration."
+        },
+        {
+          "name": "range",
+          "type": "(GPURasterBandMetadata<\"float32\"> & { storage: { kind: \"buf…",
+          "optional": true,
+          "jsdoc": "Euclidean camera range in metres after band calibration."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "distances",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Persistent normalized float32 TSDF in [-1, 1], packed X, then Y, then…"
+        },
+        {
+          "name": "weights",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Persistent geometric weights."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Fully rewritten each run."
+        },
+        {
+          "name": "color",
+          "type": "GraphDataView<\"float32x4\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional persistent float32x4 rows [linear red, green, blue, colour w…"
+        },
+        {
+          "name": "status",
+          "type": "GPUDepthTSDFFusionStatus",
+          "optional": false,
+          "jsdoc": "Five one-row uint32 destinations, rewritten each run."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Fuses one pinhole observation per submission in a local Cartesian metre frame.",
+      "docsSlug": "api/gpu-raster/depth-tsdf-fusion",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "depth-tsdf-fusion",
+        "domain": "raster-analysis",
+        "stage": "aggregate",
+        "inputs": [
+          "surface",
+          "voxel-grid",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "voxel-grid",
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "points",
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUDepthUnprojection",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/depth-unprojection/gpu-depth-unprojection.ts",
+      "directory": "raster-analysis/depth-unprojection",
+      "propsType": "GPUDepthUnprojectionProps",
+      "props": [
+        {
+          "name": "colors",
+          "type": "GraphDataView<\"float32x4\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed RGBA in the same row order as the depth input or point output."
+        },
+        {
+          "name": "colorValidity",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional nonzero availability for the aligned colors."
+        },
+        {
+          "name": "normals",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed XYZ directions, in the camera frame on input and the world fra…"
+        },
+        {
+          "name": "normalValidity",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional nonzero availability for the aligned normals."
+        },
+        {
+          "name": "intrinsics",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Shared [fx, fy, cx, cy], with the top-left pixel centre at (0, 0)."
+        },
+        {
+          "name": "distortion",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional shared float32 Brown-Conrady record [k1, k2, p1, p2, k3]."
+        },
+        {
+          "name": "cameraToWorld",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional shared row-major camera-to-world [R | t] in metres."
+        },
+        {
+          "name": "unprojectionParameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional float32 [skew, depthScale, depthShift, distortionTolerance]."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Legacy 25-word calibration from getGPUDepthUnprojectionLegacyParamete…"
+        },
+        {
+          "name": "depth",
+          "type": "(GPURasterBandMetadata<\"float32\"> & { storage: { kind: \"buf…",
+          "optional": true,
+          "jsdoc": "Camera-frame axial Z in metres."
+        },
+        {
+          "name": "range",
+          "type": "(GPURasterBandMetadata<\"float32\"> & { storage: { kind: \"buf…",
+          "optional": true,
+          "jsdoc": "Euclidean ray distance from the camera centre in metres."
+        },
+        {
+          "name": "relativeDepth",
+          "type": "(GPURasterBandMetadata<\"float32\"> & { storage: { kind: \"buf…",
+          "optional": true,
+          "jsdoc": "Relative depth, mapped to axial Z by the supplied scale and shift."
+        },
+        {
+          "name": "depthKind",
+          "type": "GPUDepthUnprojectionDepthKind | undefined",
+          "optional": true,
+          "jsdoc": "Optional explicit mode."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "grid",
+          "type": "Pick<GPURasterMetadata, \"width\" | \"height\">",
+          "optional": false,
+          "jsdoc": "Depth image dimensions."
+        },
+        {
+          "name": "stride",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Sample columns and rows 0, stride, 2 * stride, … ."
+        },
+        {
+          "name": "maximumIterations",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Fixed-point updates per ray, 0 through 32."
+        },
+        {
+          "name": "inputComplete",
+          "type": "GPUStatusScalar | undefined",
+          "optional": true,
+          "jsdoc": "Optional upstream certificate."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Linear Cartesian world frame in metres."
+        },
+        {
+          "name": "output",
+          "type": "GPUDepthUnprojectionOutput",
+          "optional": false,
+          "jsdoc": "Optional RGBA and world-space unit normals are zero-filled when unava…"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "colors",
+          "type": "GraphDataView<\"float32x4\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed RGBA in the same row order as the depth input or point output."
+        },
+        {
+          "name": "colorValidity",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional nonzero availability for the aligned colors."
+        },
+        {
+          "name": "normals",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed XYZ directions, in the camera frame on input and the world fra…"
+        },
+        {
+          "name": "normalValidity",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional nonzero availability for the aligned normals."
+        },
+        {
+          "name": "positions",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "World-frame XYZ."
+        },
+        {
+          "name": "pixelRows",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Original row-major indices in the supplied depth map, including holes."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One for a certified point."
+        },
+        {
+          "name": "status",
+          "type": "Readonly<Required<GPUCompletenessStatusPort & GPUApproximat…",
+          "optional": false,
+          "jsdoc": "complete and converged are one on an accepted frame with no unresolve…"
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Unproject resident depth into caller-owned fixed XYZ rows.",
+      "docsSlug": "api/gpu-raster/depth-unprojection",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "depth-unprojection",
+        "domain": "raster-analysis",
+        "stage": "transform",
+        "inputs": [
+          "surface",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "points",
+          "attributes",
+          "summary"
+        ]
+      },
+      "graphOperation": {
+        "package": "@luma-contributors/analysis/raster-analysis",
+        "exportName": "GPUDepthUnprojectionOperation"
       },
       "cpuTwin": "none"
     },
@@ -33310,6 +34627,145 @@
     },
     {
       "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "points",
+          "lines",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "points",
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUEpipolarFeatureSearch",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/epipolar-feature-search/gpu-epipolar-feature-search.ts",
+      "directory": "raster-analysis/epipolar-feature-search",
+      "propsType": "GPUEpipolarFeatureSearchProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Planar image pixel coordinates, with the native pixel metric."
+        },
+        {
+          "name": "viewA",
+          "type": "GPUEpipolarFeatureSearchGrid",
+          "optional": false,
+          "jsdoc": "Source and destination dense feature grids with the same embedding se…"
+        },
+        {
+          "name": "viewB",
+          "type": "GPUEpipolarFeatureSearchGrid",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "embeddingWidth",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Channel count shared by both grids."
+        },
+        {
+          "name": "maximumSteps",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Maximum number of uniformly spaced positions on the clipped segment, …"
+        },
+        {
+          "name": "minimumRunnerUpSeparation",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Inclusive distance in B pixels from the winner to a runner-up."
+        },
+        {
+          "name": "queryPixels",
+          "type": "GraphDataView<\"float32x2\">",
+          "optional": false,
+          "jsdoc": "One undistorted pixel-centre [column, row] per query, in the A grid u…"
+        },
+        {
+          "name": "epipolarLines",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional packed [a, b, c] rows for a*column + b*row + c = 0 in view B…"
+        },
+        {
+          "name": "originalImageGrids",
+          "type": "{ viewA: ImageSize; viewB: ImageSize; } | undefined",
+          "optional": true,
+          "jsdoc": "Original A and B image sizes for queryPixels and epipolarLines, respe…"
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "With epipolarLines, one float32 word from getGPUEpipolarFeatureSearch…"
+        },
+        {
+          "name": "output",
+          "type": "GPUEpipolarFeatureSearchOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "matches",
+          "type": "GraphDataView<\"float32x4\">",
+          "optional": false,
+          "jsdoc": "Per query [column in B, row in B, signed cosine similarity, second-be…"
+        },
+        {
+          "name": "matchStatus",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Per query status code from EPIPOLAR_FEATURE_SEARCH_STATUS."
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUApproximationStatusPort, \"approximation\">>",
+          "optional": false,
+          "jsdoc": "Approximation is 1 on every submission for the discretely sampled sea…"
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Bounded dense-feature correspondence along a supplied or calibrated epipolar line.",
+      "docsSlug": "api/gpu-raster/epipolar-feature-search",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "epipolar-feature-search",
+        "domain": "raster-analysis",
+        "stage": "relate",
+        "inputs": [
+          "points",
+          "lines",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "points",
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
         "where-significant",
         "what-changed"
       ],
@@ -34264,7 +35720,10 @@
       "outputsExtracted": true,
       "summary": "Fixed-order minibatch gradient sums, also usable for row losses.",
       "docsSlug": "api/analysis-core/fitting-kernels",
-      "lensScenarios": [],
+      "lensScenarios": [
+        "splat-analysis.splat-training-step.candidate-overflow",
+        "splat-analysis.splat-training-step"
+      ],
       "ontology": {
         "capability": "model-fitting-kernels",
         "domain": "spatial-models",
@@ -34335,7 +35794,9 @@
       "outputsExtracted": true,
       "summary": "Seeded row permutation for model fitting using Philox keys and published stable GPUSort.",
       "docsSlug": "api/analysis-core/fitting-kernels",
-      "lensScenarios": [],
+      "lensScenarios": [
+        "gpu-raster.representation-error-report"
+      ],
       "ontology": {
         "capability": "model-fitting-kernels",
         "domain": "spatial-models",
@@ -34346,6 +35807,171 @@
         ],
         "outputs": [
           "attributes"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUFlorence2",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/florence2/gpu-florence2.ts",
+      "directory": "raster-analysis/florence2",
+      "propsType": "GPUFlorence2Props",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "device",
+          "type": "Device",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "model",
+          "type": "Readonly<{ visionStages: readonly Readonly<{ width: number;…",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "weights",
+          "type": "Readonly<Record<string, GraphDataView<\"float32\">>>",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "stage",
+          "type": "\"decode\" | \"encode\"",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "imageSize",
+          "type": "number",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "image",
+          "type": "GPUModelTensorInputOutput",
+          "optional": true,
+          "jsdoc": "Prepared and normalized float32 NCHW RGB and its per-pixel validity a…"
+        },
+        {
+          "name": "promptTokens",
+          "type": "Florence2UintView",
+          "optional": true,
+          "jsdoc": "An unpadded BART task prompt including special tokens, with exactly t…"
+        },
+        {
+          "name": "output",
+          "type": "GPUFlorence2EncodeOutput | GPUFlorence2DecodeOutput",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "crossAttention",
+          "type": "readonly GPUFlorence2CacheLayer[]",
+          "optional": true,
+          "jsdoc": "Persistent default imports of the encoder's cross-attention key/value…"
+        },
+        {
+          "name": "memoryComplete",
+          "type": "Florence2UintView",
+          "optional": true,
+          "jsdoc": "Encoder certificate for the submitted cross-attention values."
+        },
+        {
+          "name": "cacheCapacity",
+          "type": "number",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "token",
+          "type": "Florence2UintView",
+          "optional": true,
+          "jsdoc": "One uint32 token to consume."
+        },
+        {
+          "name": "position",
+          "type": "Florence2UintView",
+          "optional": true,
+          "jsdoc": "One uint32."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "memory",
+          "type": "Florence2FloatView",
+          "optional": false,
+          "jsdoc": "[image features + prompt tokens, model.width], image first."
+        },
+        {
+          "name": "crossAttention",
+          "type": "readonly GPUFlorence2CacheLayer[]",
+          "optional": false,
+          "jsdoc": "One [head, encoder position, head channel] key/value pair per decoder…"
+        },
+        {
+          "name": "status",
+          "type": "Required<GPUCompletenessStatusPort>",
+          "optional": false,
+          "jsdoc": "One means all stages produced finite values for this submission."
+        },
+        {
+          "name": "cache",
+          "type": "readonly GPUFlorence2CacheLayer[]",
+          "optional": false,
+          "jsdoc": "Persistent K/V storage."
+        },
+        {
+          "name": "logits",
+          "type": "Florence2FloatView",
+          "optional": false,
+          "jsdoc": "Raw float32 logits in vocabulary order."
+        },
+        {
+          "name": "token",
+          "type": "Florence2UintView",
+          "optional": false,
+          "jsdoc": "Greedy next token, lowest ID on a tie, or 0xffffffff on failure."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Single-image Florence-2 vision and BART inference.",
+      "docsSlug": "api/gpu-raster/florence2",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "florence2",
+        "domain": "raster-analysis",
+        "stage": "infer",
+        "inputs": [
+          "surface",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes",
+          "summary"
         ]
       },
       "cpuTwin": "none"
@@ -38299,7 +39925,7 @@
         },
         {
           "name": "mode",
-          "type": "\"orient-polygons\" | \"reverse\"",
+          "type": "\"reverse\" | \"orient-polygons\"",
           "optional": false,
           "jsdoc": ""
         },
@@ -52880,6 +54506,230 @@
     },
     {
       "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "attributes",
+          "pairs",
+          "surface",
+          "parameters"
+        ],
+        "output": [
+          "points",
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPULoopPoseCorrespondences",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/place-recognition/gpu-loop-pose-correspondences.ts",
+      "directory": "raster-analysis/place-recognition",
+      "propsType": "GPULoopPoseCorrespondencesProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local Cartesian world frame in metres."
+        },
+        {
+          "name": "retrieval",
+          "type": "{ ids: GraphDataView<\"uint32x2\">; frameStamp: UIntView; sta…",
+          "optional": false,
+          "jsdoc": "Candidate frame indices, result certificate and the stamp used for th…"
+        },
+        {
+          "name": "parameters",
+          "type": "UIntView",
+          "optional": false,
+          "jsdoc": "One uint32 word holding the selected rank into the live retrieval pre…"
+        },
+        {
+          "name": "candidateKeypoints",
+          "type": "FloatView",
+          "optional": false,
+          "jsdoc": "First and second LightGlue feature coordinate columns (two packed sca…"
+        },
+        {
+          "name": "currentKeypoints",
+          "type": "FloatView",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "matches",
+          "type": "{ leftRows: UIntView; rightRows: UIntView; frameStamps: UIn…",
+          "optional": false,
+          "jsdoc": "Candidate/current match rows from LightGlue, in that order."
+        },
+        {
+          "name": "candidateDepth",
+          "type": "{ width: number; height: number; depth: FloatView; validity…",
+          "optional": false,
+          "jsdoc": "Metric axial depth registered to the rectified candidate feature grid."
+        },
+        {
+          "name": "output",
+          "type": "GPULoopPoseCorrespondencesOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "worldPoints",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Match-order world XYZ, or NaN for a missing candidate point."
+        },
+        {
+          "name": "currentPixels",
+          "type": "GraphDataView<\"float32x2\">",
+          "optional": false,
+          "jsdoc": "Match-order current-image XY in integer-centre coordinates."
+        },
+        {
+          "name": "validity",
+          "type": "UIntView",
+          "optional": false,
+          "jsdoc": "One for a usable XYZ/XY correspondence."
+        },
+        {
+          "name": "status",
+          "type": "Required<GPUCompletenessStatusPort>",
+          "optional": false,
+          "jsdoc": "One when the source certificates, frame identities and candidate came…"
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Gathers a bounded, fixed-capacity absolute-pose input directly from resident matches and depth.",
+      "docsSlug": "api/gpu-raster/place-recognition",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "place-recognition",
+        "domain": "raster-analysis",
+        "stage": "relate",
+        "inputs": [
+          "attributes",
+          "pairs",
+          "surface",
+          "parameters"
+        ],
+        "outputs": [
+          "points",
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPULoopPoseEdge",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/place-recognition/gpu-loop-pose-edge.ts",
+      "directory": "raster-analysis/place-recognition",
+      "propsType": "GPULoopPoseEdgeProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local Cartesian world frame in metres."
+        },
+        {
+          "name": "direction",
+          "type": "\"destinationToSource\" | \"sourceToDestination\"",
+          "optional": false,
+          "jsdoc": "The graph edge is ordered [candidate, current]."
+        },
+        {
+          "name": "worldToCandidate",
+          "type": "FloatView",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "absolutePose",
+          "type": "{ transform: FloatView; validity: UIntView; inlierCount: UI…",
+          "optional": false,
+          "jsdoc": "Outputs of GPUAbsolutePoseConsensus in p3p or dlt mode, fitting the c…"
+        },
+        {
+          "name": "parameters",
+          "type": "FloatView",
+          "optional": false,
+          "jsdoc": "Two float32 words from getGPULoopPoseEdgeParameterValues."
+        },
+        {
+          "name": "output",
+          "type": "GPULoopPoseEdgeOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "measurement",
+          "type": "FloatView",
+          "optional": false,
+          "jsdoc": "Twelve shared pose words in the selected measurement direction."
+        },
+        {
+          "name": "status",
+          "type": "{ validity: UIntView; }",
+          "optional": false,
+          "jsdoc": "One when the edge can be submitted to the optimizer."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Qualifies a resident absolute-pose result and writes a measurement for an existing [candidate, current] graph edge.",
+      "docsSlug": "api/gpu-raster/place-recognition",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "place-recognition",
+        "domain": "raster-analysis",
+        "stage": "relate",
+        "inputs": [
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
         "where-significant"
       ],
       "dataKinds": {
@@ -52929,6 +54779,12 @@
           "jsdoc": ""
         },
         {
+          "name": "values",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Row-major values, `rowCount * variableCount`."
+        },
+        {
           "name": "weights",
           "type": "GPUSpatialWeights | GPUChunkedSpatialWeights",
           "optional": false,
@@ -52939,12 +54795,6 @@
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": ""
-        },
-        {
-          "name": "values",
-          "type": "GraphDataView<\"float32\">",
-          "optional": false,
-          "jsdoc": "Row-major values, `rowCount * variableCount`."
         },
         {
           "name": "residualPower",
@@ -56783,6 +58633,193 @@
     },
     {
       "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "points",
+          "attributes",
+          "regions",
+          "surface",
+          "parameters"
+        ],
+        "output": [
+          "pairs",
+          "points",
+          "trajectories",
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUMultiCameraAssociation",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/pointcloud-analysis",
+      "sourceFile": "modules/analysis/src/pointcloud-analysis/multi-camera-association/gpu-multi-camera-association.ts",
+      "directory": "pointcloud-analysis/multi-camera-association",
+      "propsType": "GPUMultiCameraAssociationProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "cameras",
+          "type": "readonly GPUMultiCameraAssociationCamera[]",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "calibration",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Legacy packed rows."
+        },
+        {
+          "name": "cameraToRig",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Shared row-major 3×4 pose records in camera order, mapping camera coo…"
+        },
+        {
+          "name": "cameraToWorld",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Shared row-major 3×4 pose records in camera order, mapping camera coo…"
+        },
+        {
+          "name": "intrinsics",
+          "type": "GraphDataView<\"float32\" | \"float32x4\"> | undefined",
+          "optional": true,
+          "jsdoc": "Shared zero-skew, integer-centre pinhole records."
+        },
+        {
+          "name": "frameStamp",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Shared four-word frame stamp."
+        },
+        {
+          "name": "cameraValidity",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "One uint32 word per camera."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Shared output frame, local Cartesian metric in metres."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Caller-updated packed uint32 settings from getGPUMultiCameraAssociati…"
+        },
+        {
+          "name": "embeddingDimension",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "All supplied descriptors share this dimension and feature space."
+        },
+        {
+          "name": "trackCapacity",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "trackState",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Caller-owned non-transient read/write state."
+        },
+        {
+          "name": "inputComplete",
+          "type": "GPUStatusScalar | undefined",
+          "optional": true,
+          "jsdoc": "Optional aggregate upstream completeness."
+        },
+        {
+          "name": "output",
+          "type": "GPUMultiCameraAssociationOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "objectIds",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Fixed detection slots in camera order, then local slot order."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One when the corresponding objectIds word names a live track."
+        },
+        {
+          "name": "tracks",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Fixed sparse track table in slot order, using GPU_MULTI_CAMERA_TRACK_…"
+        },
+        {
+          "name": "membership",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Flattened [track slot, camera], containing a flattened detection row …"
+        },
+        {
+          "name": "boxes",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional v1 fused boxes in the pose target frame, one record per trac…"
+        },
+        {
+          "name": "visibility",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Flattened [track slot, camera], using GPU_MULTI_CAMERA_VISIBILITY."
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUBoundedResultStatusPort, \"count\" | \"unreso…",
+          "optional": false,
+          "jsdoc": "count is live tracks, requiredCount includes localized new groups dro…"
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Reference-tier, fixed-capacity exhaustive association across calibrated cameras.",
+      "docsSlug": "api/pointcloud-analysis/multi-camera-association",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "multi-camera-object-association",
+        "domain": "point-cloud-analysis",
+        "stage": "relate",
+        "inputs": [
+          "points",
+          "attributes",
+          "regions",
+          "surface",
+          "parameters"
+        ],
+        "outputs": [
+          "pairs",
+          "points",
+          "trajectories",
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
         "how-related"
       ],
       "dataKinds": {
@@ -57252,16 +59289,16 @@
           "jsdoc": "Planar native metric only; omitted keeps the legacy planar context."
         },
         {
-          "name": "mask",
-          "type": "GraphDataView<\"uint32\"> | undefined",
-          "optional": true,
-          "jsdoc": "Optional row filter: nonzero keeps the row."
-        },
-        {
           "name": "kernel",
           "type": "\"gaussian\" | \"bisquare\" | undefined",
           "optional": true,
           "jsdoc": "Kernel on the space-time distance, fixed at compile time."
+        },
+        {
+          "name": "mask",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional row filter: nonzero keeps the row."
         },
         {
           "name": "adaptive",
@@ -57431,6 +59468,12 @@
           "jsdoc": "Planar (default), or `{coordinateSpace: 'longitude-latitude', metric:…"
         },
         {
+          "name": "kernel",
+          "type": "\"gaussian\" | \"bisquare\" | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
           "name": "maximumIterations",
           "type": "number | undefined",
           "optional": true,
@@ -57439,12 +59482,6 @@
         {
           "name": "mask",
           "type": "GraphDataView<\"uint32\"> | undefined",
-          "optional": true,
-          "jsdoc": ""
-        },
-        {
-          "name": "kernel",
-          "type": "\"gaussian\" | \"bisquare\" | undefined",
           "optional": true,
           "jsdoc": ""
         },
@@ -64745,6 +66782,115 @@
       ],
       "dataKinds": {
         "input": [
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUNeuralDecodeAttention",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/analysis-core",
+      "sourceFile": "modules/analysis/src/analysis-core/neural-kernels/decode/gpu-neural-decode-attention.ts",
+      "directory": "analysis-core/neural-kernels",
+      "propsType": "GPUNeuralDecodeAttentionProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "device",
+          "type": "Device",
+          "optional": false,
+          "jsdoc": "Device that will execute the command graph."
+        },
+        {
+          "name": "output",
+          "type": "GPUNeuralKernelOutput",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "queryHeadCount",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "query",
+          "type": "NeuralFloatView",
+          "optional": false,
+          "jsdoc": "[queryHeadCount, cache.queryWidth], consecutive query heads per key/v…"
+        },
+        {
+          "name": "cache",
+          "type": "GPUNeuralKeyValueCacheState",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "queryPosition",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional zero-based causal position, shared by all heads."
+        },
+        {
+          "name": "rotary",
+          "type": "GPUNeuralRotaryTable | undefined",
+          "optional": true,
+          "jsdoc": "Optional query rotation at queryPosition."
+        },
+        {
+          "name": "cacheComplete",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional certificate from the preceding cache mutation."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "values",
+          "type": "NeuralFloatView",
+          "optional": false,
+          "jsdoc": "Packed, exact-size output."
+        },
+        {
+          "name": "status",
+          "type": "Required<GPUCompletenessStatusPort>",
+          "optional": false,
+          "jsdoc": "A single uint32."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Single-token causal attention with several query heads sharing each resident K/V head.",
+      "docsSlug": "api/analysis-core/neural-decode",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "neural-decode-kernels",
+        "domain": "execution",
+        "stage": "infer",
+        "inputs": [
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
           "attributes"
         ],
         "output": [
@@ -65174,6 +67320,109 @@
       ],
       "dataKinds": {
         "input": [
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUNeuralKeyValueCache",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/analysis-core",
+      "sourceFile": "modules/analysis/src/analysis-core/neural-kernels/decode/gpu-neural-key-value-cache.ts",
+      "directory": "analysis-core/neural-kernels",
+      "propsType": "GPUNeuralKeyValueCacheProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "device",
+          "type": "Device",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "output",
+          "type": "GPUNeuralKeyValueCacheOutput",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "operation",
+          "type": "\"append\" | \"rewind\"",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "tokenCount",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Defaults to one token; the whole batch must fit to update the cache."
+        },
+        {
+          "name": "key",
+          "type": "NeuralFloatView",
+          "optional": true,
+          "jsdoc": "[keyValueHeadCount, tokenCount, queryWidth]"
+        },
+        {
+          "name": "inputValues",
+          "type": "NeuralFloatView",
+          "optional": true,
+          "jsdoc": "[keyValueHeadCount, tokenCount, valueWidth]"
+        },
+        {
+          "name": "rewindCount",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": true,
+          "jsdoc": "Requested retained prefix length."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "cache",
+          "type": "GPUNeuralKeyValueCacheState",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "status",
+          "type": "Required<GPUCompletenessStatusPort> & Pick<GPUOverflowStatu…",
+          "optional": false,
+          "jsdoc": "complete certifies the requested mutation."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Appends caller-produced rows to persistent K/V storage or shortens the live prefix.",
+      "docsSlug": "api/analysis-core/neural-decode",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "neural-decode-kernels",
+        "domain": "execution",
+        "stage": "infer",
+        "inputs": [
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
           "attributes"
         ],
         "output": [
@@ -65287,6 +67536,107 @@
         ],
         "outputs": [
           "attributes"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "attributes"
+        ],
+        "output": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUNeuralMatVec",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/analysis-core",
+      "sourceFile": "modules/analysis/src/analysis-core/neural-kernels/decode/gpu-neural-mat-vec.ts",
+      "directory": "analysis-core/neural-kernels",
+      "propsType": "GPUNeuralMatVecProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "device",
+          "type": "Device",
+          "optional": false,
+          "jsdoc": "Device that will execute the command graph."
+        },
+        {
+          "name": "output",
+          "type": "GPUNeuralKernelOutput",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "inputWidth",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "outputWidth",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "input",
+          "type": "NeuralFloatView",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "weights",
+          "type": "GPUNeuralWeights",
+          "optional": false,
+          "jsdoc": "[outputWidth, inputWidth], using the shared group-quantized layout fo…"
+        },
+        {
+          "name": "bias",
+          "type": "NeuralFloatView | undefined",
+          "optional": true,
+          "jsdoc": "[outputWidth], added after the dot product."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "values",
+          "type": "NeuralFloatView",
+          "optional": false,
+          "jsdoc": "Packed, exact-size output."
+        },
+        {
+          "name": "status",
+          "type": "Required<GPUCompletenessStatusPort>",
+          "optional": false,
+          "jsdoc": "A single uint32."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Decode projection with one workgroup per output channel and a fixed f32 lane tree.",
+      "docsSlug": "api/analysis-core/neural-decode",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "neural-decode-kernels",
+        "domain": "execution",
+        "stage": "infer",
+        "inputs": [
+          "attributes"
+        ],
+        "outputs": [
+          "attributes",
+          "summary"
         ]
       },
       "cpuTwin": "none"
@@ -65420,6 +67770,109 @@
           "parameters"
         ],
         "output": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUNeuralRMSNorm",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/analysis-core",
+      "sourceFile": "modules/analysis/src/analysis-core/neural-kernels/decode/gpu-neural-rms-norm.ts",
+      "directory": "analysis-core/neural-kernels",
+      "propsType": "GPUNeuralRMSNormProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "device",
+          "type": "Device",
+          "optional": false,
+          "jsdoc": "Device that will execute the command graph."
+        },
+        {
+          "name": "output",
+          "type": "GPUNeuralKernelOutput",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "rowCount",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "input",
+          "type": "NeuralFloatView",
+          "optional": false,
+          "jsdoc": "[rowCount, width]"
+        },
+        {
+          "name": "scale",
+          "type": "NeuralFloatView | undefined",
+          "optional": true,
+          "jsdoc": "Optional per-channel multiplier of length width."
+        },
+        {
+          "name": "parameters",
+          "type": "NeuralFloatView",
+          "optional": false,
+          "jsdoc": "One float32 epsilon, packed by getGPUNeuralRMSNormParameterValues."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "values",
+          "type": "NeuralFloatView",
+          "optional": false,
+          "jsdoc": "Packed, exact-size output."
+        },
+        {
+          "name": "status",
+          "type": "Required<GPUCompletenessStatusPort>",
+          "optional": false,
+          "jsdoc": "A single uint32."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Divides each row by sqrt(mean(input²) + epsilon), then applies the optional channel scale.",
+      "docsSlug": "api/analysis-core/neural-decode",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "neural-decode-kernels",
+        "domain": "execution",
+        "stage": "infer",
+        "inputs": [
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "attributes",
+          "parameters"
+        ],
+        "output": [
           "attributes"
         ]
       },
@@ -65513,6 +67966,192 @@
         ],
         "outputs": [
           "attributes"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "attributes"
+        ],
+        "output": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUNeuralSwiGLU",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/analysis-core",
+      "sourceFile": "modules/analysis/src/analysis-core/neural-kernels/decode/gpu-neural-swi-glu.ts",
+      "directory": "analysis-core/neural-kernels",
+      "propsType": "GPUNeuralSwiGLUProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "device",
+          "type": "Device",
+          "optional": false,
+          "jsdoc": "Device that will execute the command graph."
+        },
+        {
+          "name": "output",
+          "type": "GPUNeuralKernelOutput",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "gate",
+          "type": "NeuralFloatView",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "up",
+          "type": "NeuralFloatView",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "values",
+          "type": "NeuralFloatView",
+          "optional": false,
+          "jsdoc": "Packed, exact-size output."
+        },
+        {
+          "name": "status",
+          "type": "Required<GPUCompletenessStatusPort>",
+          "optional": false,
+          "jsdoc": "A single uint32."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Elementwise SiLU(gate) times up.",
+      "docsSlug": "api/analysis-core/neural-decode",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "neural-decode-kernels",
+        "domain": "execution",
+        "stage": "infer",
+        "inputs": [
+          "attributes"
+        ],
+        "outputs": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUNeuralTokenSampling",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/analysis-core",
+      "sourceFile": "modules/analysis/src/analysis-core/neural-kernels/decode/gpu-neural-token-sampling.ts",
+      "directory": "analysis-core/neural-kernels",
+      "propsType": "GPUNeuralTokenSamplingProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "device",
+          "type": "Device",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "vocabularySize",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "logits",
+          "type": "NeuralFloatView",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "output",
+          "type": "GPUNeuralTokenSamplingOutput",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "mode",
+          "type": "\"sample\" | \"greedy\"",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Eight uint32 words packed by getGPUNeuralTokenSamplingParameterValues."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "token",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One token ID, or 0xffffffff if no token can be selected."
+        },
+        {
+          "name": "status",
+          "type": "Required<GPUCompletenessStatusPort>",
+          "optional": false,
+          "jsdoc": "complete is one exactly when token contains a selected ID."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Greedy argmax uses the lowest token ID on ties.",
+      "docsSlug": "api/analysis-core/neural-decode",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "neural-decode-kernels",
+        "domain": "execution",
+        "stage": "infer",
+        "inputs": [
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes",
+          "summary"
         ]
       },
       "cpuTwin": "none"
@@ -65845,6 +68484,300 @@
     },
     {
       "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "regions",
+          "points",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes"
+        ]
+      },
+      "symbol": "GPUObjectBoxes3D",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/pointcloud-analysis",
+      "sourceFile": "modules/analysis/src/pointcloud-analysis/object-boxes-3d/gpu-object-boxes-3d.ts",
+      "directory": "pointcloud-analysis/object-boxes-3d",
+      "propsType": "GPUObjectBoxes3DProps",
+      "props": [
+        {
+          "name": "up",
+          "type": "GPUCameraPoint | undefined",
+          "optional": true,
+          "jsdoc": "Camera-frame up; also orients the sign of a supplied plane or the nor…"
+        },
+        {
+          "name": "lowerPercentile",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Inclusive lower quantile in [0, 1]."
+        },
+        {
+          "name": "upperPercentile",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Inclusive upper quantile in [0, 1]."
+        },
+        {
+          "name": "invalidFractionThreshold",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Partial when the invalid labeled fraction exceeds this value."
+        },
+        {
+          "name": "minimumPointCount",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Minimum retained support, at least 3."
+        },
+        {
+          "name": "minimumExtent",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "A full extent smaller than this positive metric length is degenerate."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "grid",
+          "type": "{ width: number; height: number; }",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "objectCount",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Number of zero-based label slots, 1–256."
+        },
+        {
+          "name": "labels",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Row-major slot indices or caller IDs according to labelEncoding."
+        },
+        {
+          "name": "labelEncoding",
+          "type": "\"slot\" | \"object-id\" | undefined",
+          "optional": true,
+          "jsdoc": "Defaults to 'slot'."
+        },
+        {
+          "name": "objectIds",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Strictly increasing caller IDs, one per slot, excluding 0xffffffff."
+        },
+        {
+          "name": "pointMap",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Packed metric XYZ from GPUImageGeometryEstimate, in camera right/down…"
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One uint32 per pixel."
+        },
+        {
+          "name": "classIds",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional object-slot class IDs, with 0xffffffff for missing."
+        },
+        {
+          "name": "plane",
+          "type": "{ coefficients: GraphDataView<\"float32x4\">; validity: Graph…",
+          "optional": true,
+          "jsdoc": "GPUPointCloudPlaneSegmentation output pair, in the same camera frame."
+        },
+        {
+          "name": "normals",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Scene-wide candidate up from camera-frame normals."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed runtime values from getGPUObjectBoxes3DParameterValues, overri…"
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local planar/native context in camera-frame meters."
+        },
+        {
+          "name": "output",
+          "type": "GPUObjectBoxes3DOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "boxes",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Packed uint32 view of exactly objectCount * GPU_OBJECT_BOX_RECORD_LAY…"
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Fits gravity-aligned 3D boxes to visible, labeled camera-space geometry.",
+      "docsSlug": "api/pointcloud-analysis/object-boxes-3d",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "object-boxes-3d",
+        "domain": "point-cloud-analysis",
+        "stage": "construct",
+        "inputs": [
+          "surface",
+          "regions",
+          "points",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUObjectBoxTransform",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/pointcloud-analysis",
+      "sourceFile": "modules/analysis/src/pointcloud-analysis/object-box-transform/gpu-object-box-transform.ts",
+      "directory": "pointcloud-analysis/object-box-transform",
+      "propsType": "GPUObjectBoxTransformProps",
+      "props": [
+        {
+          "name": "rigidityTolerance",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Maximum float32 error in both Gram matrices and the determinant, in […"
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "objectCount",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Number of source records to transform."
+        },
+        {
+          "name": "boxes",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "sourceToTarget",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Packed float32 row-major 3×4 [R | t] poses with a common target frame."
+        },
+        {
+          "name": "poseIndices",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional zero-based index into sourceToTarget, one uint32 per source …"
+        },
+        {
+          "name": "merge",
+          "type": "boolean | undefined",
+          "optional": true,
+          "jsdoc": "Fuse equal nonmissing object IDs."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Runtime values from getGPUObjectBoxTransformParameterValues, overridi…"
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local Cartesian coordinates in meters in both frames."
+        },
+        {
+          "name": "output",
+          "type": "GPUObjectBoxTransformOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "boxes",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Packed v1 words."
+        },
+        {
+          "name": "sourceRows",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Required in merge mode."
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUCardinalityPort & GPUOverflowStatusPort & …",
+          "optional": true,
+          "jsdoc": "Required in merge mode."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Transforms packed v1 box records to one common target frame.",
+      "docsSlug": "api/pointcloud-analysis/object-box-transform",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "object-box-transform",
+        "domain": "point-cloud-analysis",
+        "stage": "transform",
+        "inputs": [
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
         "what-changed"
       ],
       "dataKinds": {
@@ -66106,6 +69039,575 @@
           "attributes",
           "summary"
         ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "regions",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "surface",
+          "regions",
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUObjectPropagation",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/object-propagation/gpu-object-propagation.ts",
+      "directory": "raster-analysis/object-propagation",
+      "propsType": "GPUObjectPropagationProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "grid",
+          "type": "Pick<GPURasterMetadata, \"width\" | \"height\">",
+          "optional": false,
+          "jsdoc": "Dimensions of the common reference, previous, and current image latti…"
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Native planar pixel coordinates, with no projected frame or datum."
+        },
+        {
+          "name": "objectCount",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Fixed row count, including padded rows."
+        },
+        {
+          "name": "objects",
+          "type": "GPUObjectPropagationObjects",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "input",
+          "type": "GPURasterBandMetadata<\"uint32\"> & { storage: { kind: \"buffe…",
+          "optional": false,
+          "jsdoc": "Reference-frame packed instance labels."
+        },
+        {
+          "name": "flow",
+          "type": "GPURasterOpticalFlowComponents",
+          "optional": false,
+          "jsdoc": "RAFT layout, first image current and second image previous (backward …"
+        },
+        {
+          "name": "previousToReference",
+          "type": "GPURasterOpticalFlowComponents | undefined",
+          "optional": true,
+          "jsdoc": "Previous-to-reference backward field."
+        },
+        {
+          "name": "flowValidity",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional nonzero current-frame flow-validity mask."
+        },
+        {
+          "name": "visibility",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Current-frame visibility."
+        },
+        {
+          "name": "inputComplete",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional reference and step-flow certificates."
+        },
+        {
+          "name": "flowComplete",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "frameGap",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional one-word uint32 source-frame gap of at least one."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Packed float32 threshold from getGPUObjectPropagationParameterValues,…"
+        },
+        {
+          "name": "output",
+          "type": "GPUObjectPropagationOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "boxes",
+          "type": "GraphDataView<\"float32x4\">",
+          "optional": false,
+          "jsdoc": "Reference [left, top, right, bottom] in integer-centre pixels."
+        },
+        {
+          "name": "objectIds",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Strictly increasing IDs, including zero."
+        },
+        {
+          "name": "age",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Frames since fresh inference."
+        },
+        {
+          "name": "propagatedFraction",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Distinct recovered source pixels divided by valid same-ID source pixe…"
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One when a nonempty translated box was produced, including rows flagg…"
+        },
+        {
+          "name": "drift",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One when either float32 component range exceeds driftThreshold."
+        },
+        {
+          "name": "mask",
+          "type": "Omit<GPURasterMaskWarpOutput<\"uint32\">, \"association\">",
+          "optional": false,
+          "jsdoc": "Current-frame label values, validity and coverage, independent of the…"
+        },
+        {
+          "name": "currentToReference",
+          "type": "GPURasterOpticalFlowComponents | undefined",
+          "optional": true,
+          "jsdoc": "Optional current-to-reference backward field for the next step."
+        },
+        {
+          "name": "status",
+          "type": "Required<GPUCompletenessStatusPort & Pick<GPUUncertaintySta…",
+          "optional": false,
+          "jsdoc": "complete certifies the listed objects: all are usable, retain all val…"
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Propagates reference 2D boxes and labels entirely on the GPU.",
+      "docsSlug": "api/gpu-raster/object-propagation",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "object-propagation",
+        "domain": "raster-analysis",
+        "stage": "transform",
+        "inputs": [
+          "surface",
+          "regions",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "surface",
+          "regions",
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "pairs",
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUObjectRelations",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/pointcloud-analysis",
+      "sourceFile": "modules/analysis/src/pointcloud-analysis/object-relations/gpu-object-relations.ts",
+      "directory": "pointcloud-analysis/object-relations",
+      "propsType": "GPUObjectRelationsProps",
+      "props": [
+        {
+          "name": "viewpoint",
+          "type": "GPUCameraPoint | undefined",
+          "optional": true,
+          "jsdoc": "Visibility ray origin."
+        },
+        {
+          "name": "cameraRight",
+          "type": "GPUCameraPoint | undefined",
+          "optional": true,
+          "jsdoc": "Camera right vector, normalized by the packer."
+        },
+        {
+          "name": "cameraForward",
+          "type": "GPUCameraPoint | undefined",
+          "optional": true,
+          "jsdoc": "Camera forward vector, normalized by the packer."
+        },
+        {
+          "name": "verticalGapThreshold",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Above and below require a strictly larger positive surface gap."
+        },
+        {
+          "name": "contactTolerance",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Maximum absolute bottom-to-top gap for `on`."
+        },
+        {
+          "name": "minimumSupportFraction",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Minimum fraction of the subject footprint supported by the reference."
+        },
+        {
+          "name": "minimumContainmentFraction",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Minimum fraction of the subject volume inside the reference."
+        },
+        {
+          "name": "directionTolerance",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Camera-axis center displacement must exceed this absolute tolerance."
+        },
+        {
+          "name": "visibilityTolerance",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "A blocker must enter the ray more than this far before the subject."
+        },
+        {
+          "name": "maximumUpAngleDegrees",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Inclusive angle between directed up vectors in degrees, in [0, 15]."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Graph node/resource prefix."
+        },
+        {
+          "name": "boxes",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Packed SP-OBJ3D-01 v1 records in one metric Cartesian frame."
+        },
+        {
+          "name": "inputComplete",
+          "type": "GPUStatusScalar | undefined",
+          "optional": true,
+          "jsdoc": "Optional upstream scene completeness certificate."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Planar, native-distance coordinates in metres."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional float32 settings view from getGPUObjectRelationsParameterVal…"
+        },
+        {
+          "name": "output",
+          "type": "GPUObjectRelationsOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "flags",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "`GPU_OBJECT_RELATION_FLAGS` bit mask."
+        },
+        {
+          "name": "distance",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Minimum solid-to-solid distance in scene units."
+        },
+        {
+          "name": "nearestRows",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Each subject has objectCount slots."
+        },
+        {
+          "name": "visibility",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One uint32 per object."
+        },
+        {
+          "name": "status",
+          "type": "Required<GPUCompletenessStatusPort & GPUInvalidStatusPort &…",
+          "optional": false,
+          "jsdoc": "`invalidCount` counts unusable box rows."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Dense, bounded scene relations for gravity-aligned oriented boxes.",
+      "docsSlug": "api/pointcloud-analysis/object-relations",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "object-relations",
+        "domain": "point-cloud-analysis",
+        "stage": "relate",
+        "inputs": [
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "pairs",
+          "attributes",
+          "summary"
+        ]
+      },
+      "graphOperation": {
+        "package": "@luma-contributors/analysis/pointcloud-analysis",
+        "exportName": "GPUObjectRelationsOperation"
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "regions",
+          "points",
+          "trajectories",
+          "attributes"
+        ],
+        "output": [
+          "trajectories",
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUObjectTracks3D",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/pointcloud-analysis",
+      "sourceFile": "modules/analysis/src/pointcloud-analysis/object-tracks-3d/gpu-object-tracks-3d.ts",
+      "directory": "pointcloud-analysis/object-tracks-3d",
+      "propsType": "GPUObjectTracks3DProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "grid",
+          "type": "Readonly<{ width: number; height: number; }>",
+          "optional": false,
+          "jsdoc": "Aligned frame grids with integer pixel centres."
+        },
+        {
+          "name": "frameCount",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "objectIds",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Strictly ascending unique IDs in [0, 0xfffffffe], one per output slot."
+        },
+        {
+          "name": "frameStamps",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Packed [frame, word] shared four-word stamps."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local Cartesian metric in metres."
+        },
+        {
+          "name": "geometry",
+          "type": "GPUObjectTracks3DGeometry",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "labels",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed [frame, y, x]."
+        },
+        {
+          "name": "labelEncoding",
+          "type": "\"slot\" | \"object-id\" | undefined",
+          "optional": true,
+          "jsdoc": "Defaults to 'slot'."
+        },
+        {
+          "name": "labelSlotObjectIds",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional packed [frame, label slot] stable IDs for a zero-based label…"
+        },
+        {
+          "name": "pointTracks",
+          "type": "GPUObjectTracks3DPointTracks | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "cameraToWorld",
+          "type": "GPUObjectTracks3DPoses | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "inputComplete",
+          "type": "GPUStatusScalar | undefined",
+          "optional": true,
+          "jsdoc": "Optional one-word upstream certificate for the whole clip."
+        },
+        {
+          "name": "output",
+          "type": "GPUObjectTracks3DOutput",
+          "optional": false,
+          "jsdoc": "Caller-owned, packed destinations in [object, frame] order."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "frameStamps",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Packed [object, frame, word] with one shared four-word video stamp pe…"
+        },
+        {
+          "name": "objectId",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Stable object ID for each row."
+        },
+        {
+          "name": "xyz",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Coordinate-wise median in metres."
+        },
+        {
+          "name": "velocity",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Backward difference from the most recent observed row of this object,…"
+        },
+        {
+          "name": "velocityValidity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One for a finite velocity."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One when at least one 3D observation contributes to xyz."
+        },
+        {
+          "name": "gap",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One for every missing 3D observation row, including leading and trail…"
+        },
+        {
+          "name": "occlusion",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One on a gap with hidden-query evidence and no visible, in-frame quer…"
+        },
+        {
+          "name": "pointCount",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Number of lifted observations contributing to the median."
+        },
+        {
+          "name": "status",
+          "type": "Required<GPUCompletenessStatusPort>",
+          "optional": false,
+          "jsdoc": "complete certifies ordered IDs and frame stamps and any supplied inpu…"
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Lifts labeled pixels and/or point queries to fixed-length object trajectories.",
+      "docsSlug": "api/pointcloud-analysis/object-tracks-3d",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "object-tracks-3d",
+        "domain": "point-cloud-analysis",
+        "stage": "construct",
+        "inputs": [
+          "surface",
+          "regions",
+          "points",
+          "trajectories",
+          "attributes"
+        ],
+        "outputs": [
+          "trajectories",
+          "attributes",
+          "summary"
+        ]
+      },
+      "graphOperation": {
+        "package": "@luma-contributors/analysis/pointcloud-analysis",
+        "exportName": "GPUObjectTracks3DOperation"
       },
       "cpuTwin": "none"
     },
@@ -67909,6 +71411,435 @@
       ],
       "dataKinds": {
         "input": [
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "points",
+          "attributes"
+        ]
+      },
+      "symbol": "GPUPerceptionBoxRecordAdapter",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/pointcloud-analysis",
+      "sourceFile": "modules/analysis/src/pointcloud-analysis/perception-metrics-adapters/gpu-perception-box-record-adapter.ts",
+      "directory": "pointcloud-analysis/perception-metrics-adapters",
+      "propsType": "GPUPerceptionBoxRecordAdapterProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "boxes",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Packed shared v1 box records in one linear frame."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Per-submission frame from getGPUPerceptionBoxRecordParameterValues."
+        },
+        {
+          "name": "output",
+          "type": "GPUPerceptionBoxRecordAdapterOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "centerYaw",
+          "type": "GraphDataView<\"float32x4\">",
+          "optional": false,
+          "jsdoc": "Center and yaw in scoring coordinates, directly usable as GPUPercepti…"
+        },
+        {
+          "name": "size",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Full heading, horizontal cross and vertical extent in that order."
+        },
+        {
+          "name": "confidence",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Directly usable as AP3D scores."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One for successfully converted geometry."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Adapts shared v1 box records to +Z-up AP3D rows without a readback.",
+      "docsSlug": "api/pointcloud-analysis/perception-metrics-adapters",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "perception-box-record-adapter",
+        "domain": "point-cloud-analysis",
+        "stage": "transform",
+        "inputs": [
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "points",
+          "attributes"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "regions"
+        ],
+        "output": [
+          "surface",
+          "attributes"
+        ]
+      },
+      "symbol": "GPUPerceptionLabelMaskStack",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/perception-metrics/gpu-perception-label-mask-stack.ts",
+      "directory": "raster-analysis/perception-metrics",
+      "propsType": "GPUPerceptionLabelMaskStackProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "labels",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Row-major label image."
+        },
+        {
+          "name": "objectCount",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Number of slot-indexed binary planes to write."
+        },
+        {
+          "name": "output",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Instance-major uint32 mask stack with labels.length cells per plane."
+        }
+      ],
+      "outputs": [],
+      "outputsExtracted": false,
+      "summary": "Adapts shared slot labels to binary mask planes for mask IoU or point containment.",
+      "docsSlug": "api/gpu-raster/perception-metrics",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "perception-label-mask-stack",
+        "domain": "raster-analysis",
+        "stage": "transform",
+        "inputs": [
+          "surface",
+          "regions"
+        ],
+        "outputs": [
+          "surface",
+          "attributes"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "attributes"
+        ],
+        "output": [
+          "surface",
+          "summary"
+        ]
+      },
+      "symbol": "GPUPerceptionMaskLabelStack",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/perception-metrics/gpu-perception-mask-label-stack.ts",
+      "directory": "raster-analysis/perception-metrics",
+      "propsType": "GPUPerceptionMaskLabelStackProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "cellCount",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "objectCount",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "frames",
+          "type": "readonly (readonly GPUPerceptionMaskLabel[])[]",
+          "optional": false,
+          "jsdoc": "One list in frame order."
+        },
+        {
+          "name": "inputComplete",
+          "type": "GPUStatusScalar | undefined",
+          "optional": true,
+          "jsdoc": "Optional whole-mask-clip producer certificate."
+        },
+        {
+          "name": "output",
+          "type": "{ labels: GraphDataView<\"uint32\">; status: { complete: GPUS…",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "labels",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Packed [frame, y, x]."
+        },
+        {
+          "name": "status",
+          "type": "{ complete: GPUStatusScalar; }",
+          "optional": false,
+          "jsdoc": "One only when the supplied clip and every listed mask are certified."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Builds a single resident clip of exclusive labels from per-frame mask producers.",
+      "docsSlug": "api/gpu-raster/perception-metrics",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "perception-label-mask-stack",
+        "domain": "raster-analysis",
+        "stage": "transform",
+        "inputs": [
+          "surface",
+          "attributes"
+        ],
+        "outputs": [
+          "surface",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "points",
+          "regions",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUPerceptionMetrics",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/perception-metrics/gpu-perception-metrics.ts",
+      "directory": "raster-analysis/perception-metrics",
+      "propsType": "GPUPerceptionMetricsProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "metric",
+          "type": "\"points\" | \"depth\" | \"boxes\" | \"normals\" | \"masks\"",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "prediction",
+          "type": "GraphDataView<\"uint32\"> | GraphDataView<\"float32x3\"> | (GPU…",
+          "optional": true,
+          "jsdoc": "Instance-major uint32 mask stacks, nonzero denotes foreground."
+        },
+        {
+          "name": "reference",
+          "type": "GraphDataView<\"uint32\"> | (GPURasterBandMetadata<\"float32\">…",
+          "optional": false,
+          "jsdoc": "One instance-major uint32 plane per annotated object, in row-major or…"
+        },
+        {
+          "name": "alignment",
+          "type": "GPUPerceptionDepthAlignment | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "output",
+          "type": "DepthOutput | NormalOutput | MaskOutput | PointOutput | Com…",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "mask",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional row-aligned evaluation mask."
+        },
+        {
+          "name": "missingPrediction",
+          "type": "\"exclude\" | \"penalize\" | undefined",
+          "optional": true,
+          "jsdoc": "Penalize unavailable predictions with 180° (default), or exclude them…"
+        },
+        {
+          "name": "cellCount",
+          "type": "number",
+          "optional": true,
+          "jsdoc": "Number of row-major cells per instance."
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "height",
+          "type": "number",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "coordinateConvention",
+          "type": "GPUPerceptionPointCoordinateConvention | undefined",
+          "optional": true,
+          "jsdoc": "Declare edge-origin XY when supplying converted external data."
+        },
+        {
+          "name": "compactPrediction",
+          "type": "undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "averagePrecision",
+          "type": "{ scores: GraphDataView<\"float32\">; thresholds: GraphDataVi…",
+          "optional": true,
+          "jsdoc": "Paired AP inputs; supply with output.averagePrecision."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "metrics",
+          "type": "GraphDataView<\"float32x4\">",
+          "optional": false,
+          "jsdoc": "One row: AbsRel, RMSE in reference units, fraction with ratio < 1.25,…"
+        },
+        {
+          "name": "validCount",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One row, exact number of samples included in the score."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One row."
+        },
+        {
+          "name": "iou",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "One IoU per instance."
+        },
+        {
+          "name": "pairCounts",
+          "type": "GraphDataView<\"uint32x3\">",
+          "optional": false,
+          "jsdoc": "One row: matched, unmatched predictions, unmatched references."
+        },
+        {
+          "name": "status",
+          "type": "{ complete: GraphDataView<\"uint32\">; }",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "averagePrecision",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "If averagePrecision is requested, one score per threshold."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Evaluates aligned perception outputs in a command graph.",
+      "docsSlug": "api/gpu-raster/perception-metrics",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "perception-metrics",
+        "domain": "raster-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "surface",
+          "points",
+          "regions",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
           "time-series",
           "attributes"
         ],
@@ -68593,6 +72524,288 @@
         "outputs": [
           "attributes"
         ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes",
+          "pairs",
+          "summary"
+        ]
+      },
+      "symbol": "GPUPlaceRecognition",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/place-recognition/gpu-place-recognition.ts",
+      "directory": "raster-analysis/place-recognition",
+      "propsType": "GPUPlaceRecognitionProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "patchCount",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "embeddingWidth",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "patches",
+          "type": "Pick<GPUImageDenseFeaturesOutput, \"patchEmbeddings\" | \"patc…",
+          "optional": false,
+          "jsdoc": "Directly accepts GPUImageDenseFeatures.output."
+        },
+        {
+          "name": "frameStamp",
+          "type": "IntegerView",
+          "optional": false,
+          "jsdoc": "Four-word GPU_FRAME_STAMP_LAYOUT view."
+        },
+        {
+          "name": "parameters",
+          "type": "IntegerView",
+          "optional": false,
+          "jsdoc": "One live record packed by getGPUPlaceRecognitionParameterValues."
+        },
+        {
+          "name": "whitening",
+          "type": "GPUPlaceRecognitionWhitening | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "database",
+          "type": "GPUPlaceRecognitionDatabase",
+          "optional": false,
+          "jsdoc": "Caller-owned imported buffers, preserved across graph submissions."
+        },
+        {
+          "name": "output",
+          "type": "GPUPlaceRecognitionOutput",
+          "optional": false,
+          "jsdoc": "ids.length is the requested top-k, at most 32."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "descriptor",
+          "type": "FloatView",
+          "optional": false,
+          "jsdoc": "The unit descriptor for the current frame, or NaN per channel if unus…"
+        },
+        {
+          "name": "validity",
+          "type": "IntegerView",
+          "optional": false,
+          "jsdoc": "One uint32 for descriptor usability, independent of the source comple…"
+        },
+        {
+          "name": "ids",
+          "type": "FrameIndexView",
+          "optional": false,
+          "jsdoc": "One [low, high] uint32 pair per result."
+        },
+        {
+          "name": "similarity",
+          "type": "FloatView",
+          "optional": false,
+          "jsdoc": "Cosine similarities in descending order."
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUBoundedResultStatusPort, \"count\" | \"comple…",
+          "optional": false,
+          "jsdoc": "count and requiredCount count returned and eligible rows respectively."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Retrieves bounded loop-closure candidates from resident patch feature rows.",
+      "docsSlug": "api/gpu-raster/place-recognition",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "place-recognition",
+        "domain": "raster-analysis",
+        "stage": "relate",
+        "inputs": [
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes",
+          "pairs",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "points",
+          "attributes",
+          "pairs"
+        ],
+        "output": [
+          "points",
+          "attributes"
+        ]
+      },
+      "symbol": "GPUPointAttributeSample",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/point-attribute-sample/gpu-point-attribute-sample.ts",
+      "directory": "raster-analysis/point-attribute-sample",
+      "propsType": "GPUPointAttributeSampleProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "grid",
+          "type": "Pick<GPURasterMetadata, \"width\" | \"height\">",
+          "optional": false,
+          "jsdoc": "Dimensions of the MoGe-2 pixel grid, in its native row order."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Optional planar pixel context with metric 'none' and no CRS or units."
+        },
+        {
+          "name": "pixelOrigin",
+          "type": "\"center\" | undefined",
+          "optional": true,
+          "jsdoc": "Integer pixel centers, with (0, 0) at the top-left center."
+        },
+        {
+          "name": "searchRadius",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Euclidean fallback radius in pixels, an integer from 0 to 8."
+        },
+        {
+          "name": "points",
+          "type": "GraphDataView<\"float32x2\">",
+          "optional": false,
+          "jsdoc": "Packed XY in integer-center pixel coordinates."
+        },
+        {
+          "name": "pointMap",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Packed MoGe-style camera-frame XYZ metres, one row per pixel, row-maj…"
+        },
+        {
+          "name": "normals",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Packed MoGe-style camera-frame normals, in point-map order."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Per-pixel MoGe-style validity."
+        },
+        {
+          "name": "inputComplete",
+          "type": "GPUStatusScalar | undefined",
+          "optional": true,
+          "jsdoc": "Optional upstream completeness certificate."
+        },
+        {
+          "name": "output",
+          "type": "GPUPointAttributeSampleOutput",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "pairs",
+          "type": "GPUPointAttributeSamplePairs | undefined",
+          "optional": true,
+          "jsdoc": "Optional explicit pairs."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positions",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Camera-frame X right, Y down, Z forward, in metres."
+        },
+        {
+          "name": "depth",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Axial camera-frame Z in metres, copied from positions."
+        },
+        {
+          "name": "range",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional straight-line camera distance in metres, or NaN for invalid …"
+        },
+        {
+          "name": "normals",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Unit camera-frame directions (Molmo 3 `points_normal`)."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One for usable camera XYZ and normal, zero when all numeric attribute…"
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Samples MoGe-style geometry at finite pixel centers within the closed image-center rectangle.",
+      "docsSlug": "api/gpu-raster/point-attribute-sample",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "point-attribute-sample",
+        "domain": "raster-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "surface",
+          "points",
+          "attributes",
+          "pairs"
+        ],
+        "outputs": [
+          "points",
+          "attributes"
+        ]
+      },
+      "graphOperation": {
+        "package": "@luma-contributors/analysis/raster-analysis",
+        "exportName": "GPUPointAttributeSampleOperation"
       },
       "cpuTwin": "none"
     },
@@ -73266,6 +77479,62 @@
       ],
       "dataKinds": {
         "input": [
+          "trajectories"
+        ],
+        "output": [
+          "trajectories"
+        ]
+      },
+      "symbol": "GPUPointTrackPixelCentres",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/pointcloud-analysis",
+      "sourceFile": "modules/analysis/src/pointcloud-analysis/object-tracks-3d/gpu-point-track-pixel-centres.ts",
+      "directory": "pointcloud-analysis/object-tracks-3d",
+      "propsType": "GPUPointTrackPixelCentresProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "positions",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "GPUVideoPointTracking's packed query-major edge-origin XY output."
+        },
+        {
+          "name": "output",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Same packed order in integer-centre coordinates."
+        }
+      ],
+      "outputs": [],
+      "outputsExtracted": false,
+      "summary": "Pixel format boundary only.",
+      "docsSlug": "api/pointcloud-analysis/object-tracks-3d",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "object-tracks-3d",
+        "domain": "point-cloud-analysis",
+        "stage": "construct",
+        "inputs": [
+          "trajectories"
+        ],
+        "outputs": [
+          "trajectories"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
           "surface",
           "parameters"
         ],
@@ -74566,6 +78835,157 @@
     },
     {
       "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUPoseGraphOptimization",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/pose-graph-optimization/gpu-pose-graph-optimization.ts",
+      "directory": "raster-analysis/pose-graph-optimization",
+      "propsType": "GPUPoseGraphOptimizationProps",
+      "props": [
+        {
+          "name": "nodeCount",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "edgeCount",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "maximumIterations",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "maximumLinearIterations",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local Cartesian scene with translation in metres."
+        },
+        {
+          "name": "initialWorldToCamera",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Twelve row-major [R | t] words per node, mapping the local world's po…"
+        },
+        {
+          "name": "edgeNodes",
+          "type": "GraphDataView<\"uint32x2\">",
+          "optional": false,
+          "jsdoc": "One [source, destination] per edge."
+        },
+        {
+          "name": "information",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "21 words per edge."
+        },
+        {
+          "name": "rowOffsets",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "CSR start per node plus a sentinel equal to 2 * edgeCount."
+        },
+        {
+          "name": "incidences",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Increasing 2 * edge + side per row."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Values from getGPUPoseGraphOptimizationParameterValues."
+        },
+        {
+          "name": "output",
+          "type": "GPUPoseGraphOptimizationOutput",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "destinationToSource",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Twelve row-major words per edge, mapping destination camera points in…"
+        },
+        {
+          "name": "sourceToDestination",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Twelve words per edge, mapping source camera points into the destinat…"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "worldToCamera",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Last accepted world-to-camera 3×4 matrices."
+        },
+        {
+          "name": "objective",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Sum of retained robust edge losses, or NaN if no usable objective was…"
+        },
+        {
+          "name": "status",
+          "type": "GPUPoseGraphOptimizationStatus",
+          "optional": false,
+          "jsdoc": "Five distinct one-word destinations."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Sparse SE(3) Gauss–Newton or adaptive Marquardt optimization with a fixed first pose.",
+      "docsSlug": "api/gpu-raster/pose-graph-optimization",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "pose-graph-optimization",
+        "domain": "raster-analysis",
+        "stage": "infer",
+        "inputs": [
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
         "how-related"
       ],
       "dataKinds": {
@@ -74697,6 +79117,87 @@
           "exportName": "computePoseLeastSquaresOnCPU"
         }
       }
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "attributes"
+        ],
+        "output": [
+          "attributes"
+        ]
+      },
+      "symbol": "GPUPoseRecordConvert",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/analysis-core",
+      "sourceFile": "modules/analysis/src/analysis-core/contracts/gpu-pose-record-convert.ts",
+      "directory": "analysis-core/contracts",
+      "propsType": "GPUPoseRecordConvertProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "records",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Packed source-to-target poses in the format selected by mode."
+        },
+        {
+          "name": "mode",
+          "type": "\"matrixToQuaternion\" | \"quaternionToMatrix\" | \"invert\"",
+          "optional": false,
+          "jsdoc": "Converts the representation, or inverts the direction of a matrix rec…"
+        },
+        {
+          "name": "poseCount",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "output",
+          "type": "GPUPoseRecordConvertOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "records",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Caller-owned packed float32 destination, exactly poseCount records in…"
+        },
+        {
+          "name": "rowStatus",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One GPU_POSE_RECORD_CONVERT_ROW_STATUS code per pose."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Converts or inverts a batch of local metric rigid transforms in one GPU pass.",
+      "docsSlug": "api/analysis-core/camera-geometry",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "pose-record-convert",
+        "domain": "execution",
+        "stage": "transform",
+        "inputs": [
+          "attributes"
+        ],
+        "outputs": [
+          "attributes"
+        ]
+      },
+      "cpuTwin": "none"
     },
     {
       "questions": [
@@ -75930,6 +80431,47 @@
         "inputs": [
           "attributes",
           "spatial-weights",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUQueryScope",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/gpu-spatial-analysis",
+      "sourceFile": "modules/analysis/src/gpu-spatial-analysis/spatial-perception-query/gpu-query-scope.ts",
+      "directory": "gpu-spatial-analysis/spatial-perception-query",
+      "propsType": "string",
+      "props": [],
+      "outputs": [],
+      "outputsExtracted": false,
+      "summary": "",
+      "docsSlug": "api/gpu-spatial-analysis/spatial-perception-query",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "spatial-perception-query",
+        "domain": "workflow",
+        "stage": "orchestrate",
+        "inputs": [
+          "attributes",
           "parameters"
         ],
         "outputs": [
@@ -77401,7 +81943,9 @@
       "outputsExtracted": true,
       "summary": "Encodes or decodes one float32 raster through a 16-byte, BC4-style storage-buffer format.",
       "docsSlug": "api/gpu-raster/operations",
-      "lensScenarios": [],
+      "lensScenarios": [
+        "gpu-raster.representation-error-report"
+      ],
       "ontology": {
         "capability": "raster-block-codec",
         "domain": "raster-analysis",
@@ -79035,15 +83579,15 @@
           "jsdoc": ""
         },
         {
-          "name": "mask",
-          "type": "GraphDataView<\"uint32\"> | undefined",
-          "optional": true,
-          "jsdoc": ""
-        },
-        {
           "name": "values",
           "type": "GraphDataView<\"float32\">",
           "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "mask",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
           "jsdoc": ""
         },
         {
@@ -86527,7 +91071,9 @@
       "outputsExtracted": true,
       "summary": "Fits a small coordinate network on jointly valid raster cells or decodes a fitted network at the centers of a caller's grid.",
       "docsSlug": "api/gpu-raster/neural-field",
-      "lensScenarios": [],
+      "lensScenarios": [
+        "gpu-raster.representation-error-report"
+      ],
       "ontology": {
         "capability": "raster-neural-representations",
         "domain": "raster-analysis",
@@ -86736,7 +91282,9 @@
       "outputsExtracted": true,
       "summary": "Fits single-band planar coordinate networks on overlapping tiles, stores signed int8 parameters, and decodes at a caller-selected resolutio…",
       "docsSlug": "api/gpu-raster/neural-field",
-      "lensScenarios": [],
+      "lensScenarios": [
+        "gpu-raster.representation-error-report"
+      ],
       "ontology": {
         "capability": "raster-neural-tile-compression",
         "domain": "raster-analysis",
@@ -87675,7 +92223,7 @@
         },
         {
           "name": "frames",
-          "type": "readonly Readonly<Record<\"green\" | \"blue\" | \"red\" | \"narrow…",
+          "type": "readonly Readonly<Record<\"green\" | \"red\" | \"blue\" | \"narrow…",
           "optional": false,
           "jsdoc": "One to four acquisitions, in the order used in each output vector."
         },
@@ -95815,7 +100363,9 @@
       "outputsExtracted": true,
       "summary": "Measures reconstruction errors on a common grid.",
       "docsSlug": "api/gpu-raster/representation-error",
-      "lensScenarios": [],
+      "lensScenarios": [
+        "gpu-raster.representation-error-report"
+      ],
       "ontology": {
         "capability": "raster-representation-error",
         "domain": "raster-analysis",
@@ -96173,6 +100723,145 @@
           "exportName": "computeRestrictedRegimeRegressionOnCPU"
         }
       }
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "points",
+          "pairs",
+          "surface",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPURigExtrinsicCalibration",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/rig-extrinsic-calibration/gpu-rig-extrinsic-calibration.ts",
+      "directory": "raster-analysis/rig-extrinsic-calibration",
+      "propsType": "GPURigExtrinsicCalibrationProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local Cartesian metric rig frame, fixed to the optics of camera zero."
+        },
+        {
+          "name": "cameraCount",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "intrinsics",
+          "type": "GraphDataView<\"float32x4\"> | undefined",
+          "optional": true,
+          "jsdoc": "One zero-skew [fx, fy, cx, cy] row per camera in integer pixel centre…"
+        },
+        {
+          "name": "observations",
+          "type": "readonly (GPURigExtrinsicMatchObservation | GPURigExtrinsic…",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "hypothesisCount",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "maximumIterations",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "parameters",
+          "type": "UIntView",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "output",
+          "type": "GPURigExtrinsicCalibrationOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "cameraToRig",
+          "type": "FloatView",
+          "optional": false,
+          "jsdoc": "Twelve row-major 3 × 4 [R | t] words per camera, in camera zero's fra…"
+        },
+        {
+          "name": "validity",
+          "type": "UIntView",
+          "optional": false,
+          "jsdoc": "One for every camera reachable from camera zero through usable metric…"
+        },
+        {
+          "name": "residuals",
+          "type": "GraphDataView<\"float32x2\">",
+          "optional": false,
+          "jsdoc": "RMS of rotation-log radians and translation error in metres over usab…"
+        },
+        {
+          "name": "edgeCounts",
+          "type": "UIntView",
+          "optional": false,
+          "jsdoc": "Number of usable incident observations in the anchored component."
+        },
+        {
+          "name": "edgeStatus",
+          "type": "UIntView",
+          "optional": false,
+          "jsdoc": "One RIG_CALIBRATION_EDGE_STATUS value per observation in caller order."
+        },
+        {
+          "name": "status",
+          "type": "GPURigExtrinsicCalibrationStatus",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Reference-tier anchored SE(3) rig calibration.",
+      "docsSlug": "api/gpu-raster/rig-extrinsic-calibration",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "rig-extrinsic-calibration",
+        "domain": "raster-analysis",
+        "stage": "infer",
+        "inputs": [
+          "points",
+          "pairs",
+          "surface",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
     },
     {
       "questions": [
@@ -101245,6 +105934,299 @@
     },
     {
       "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUSmolVLM",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/smolvlm/gpu-smolvlm.ts",
+      "directory": "raster-analysis/smolvlm",
+      "propsType": "GPUSmolVLMProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "device",
+          "type": "Device",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "model",
+          "type": "Readonly<{ imageSize: number; patchSize: number; scaleFacto…",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "prompt",
+          "type": "GPUSmolVLMPrompt",
+          "optional": false,
+          "jsdoc": "Unpadded prompt with image slots already expanded, or chat messages a…"
+        },
+        {
+          "name": "tiles",
+          "type": "readonly GPUModelTensorInputOutput[]",
+          "optional": false,
+          "jsdoc": "Prepared float32 NCHW tiles in image-slot order, with row-major tiles…"
+        },
+        {
+          "name": "continuation",
+          "type": "GPUSmolVLMContinuation | undefined",
+          "optional": true,
+          "jsdoc": "Optional resident state for one or more subsequent GPUSmolVLMDecodeSt…"
+        },
+        {
+          "name": "weights",
+          "type": "GPUSmolVLMWeights",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "maximumNewTokens",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Initial graph budget."
+        },
+        {
+          "name": "sampling",
+          "type": "{ parameters: GraphDataView<\"uint32\">; } | undefined",
+          "optional": true,
+          "jsdoc": "Omit for greedy selection."
+        },
+        {
+          "name": "output",
+          "type": "GPUSmolVLMOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "tokenIds",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Generated token IDs, including a terminating token if reached."
+        },
+        {
+          "name": "status",
+          "type": "SmolVLMStatus",
+          "optional": false,
+          "jsdoc": "complete and converged certify a generation that reached an end token…"
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Native SmolVLM-256M-Instruct, in float32 and for one sequence at a time.",
+      "docsSlug": "api/gpu-raster/smolvlm",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "smolvlm",
+        "domain": "raster-analysis",
+        "stage": "infer",
+        "inputs": [
+          "surface",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUSmolVLMDecodeStep",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/smolvlm/gpu-smolvlm-decode-step.ts",
+      "directory": "raster-analysis/smolvlm",
+      "propsType": "GPUSmolVLMDecodeStepProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "device",
+          "type": "Device",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "model",
+          "type": "Readonly<{ imageSize: number; patchSize: number; scaleFacto…",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "weights",
+          "type": "GPUSmolVLMWeights",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "continuation",
+          "type": "GPUSmolVLMContinuation",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "sampling",
+          "type": "{ parameters: GraphDataView<\"uint32\">; } | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "output",
+          "type": "GPUSmolVLMOutput",
+          "optional": false,
+          "jsdoc": "Length-one token destination."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "tokenIds",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Generated token IDs, including a terminating token if reached."
+        },
+        {
+          "name": "status",
+          "type": "SmolVLMStatus",
+          "optional": false,
+          "jsdoc": "complete and converged certify a generation that reached an end token…"
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Appends the previous generated token and emits one new token.",
+      "docsSlug": "api/gpu-raster/smolvlm",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "smolvlm",
+        "domain": "raster-analysis",
+        "stage": "infer",
+        "inputs": [
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "attributes"
+        ],
+        "output": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUSmolVLMFrameTiles",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/video-frame-tensor/gpu-smolvlm-frame-tiles.ts",
+      "directory": "raster-analysis/video-frame-tensor",
+      "propsType": "GPUSmolVLMFrameTilesProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "device",
+          "type": "Device",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "source",
+          "type": "GPUVideoFrameTextureSource | Readonly<{ kind: \"unavailable\"…",
+          "optional": false,
+          "jsdoc": "Use an unavailable source in a separate graph over the same output bu…"
+        },
+        {
+          "name": "availability",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional one-word availability for a supplied texture."
+        },
+        {
+          "name": "output",
+          "type": "GPUSmolVLMFrameTilesOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "tiles",
+          "type": "readonly GPUModelTensorInputOutput[]",
+          "optional": false,
+          "jsdoc": "Ordered, caller-owned FP32 NCHW tiles with a validity mask and certif…"
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Prepares one frame using the SmolVLM-256M-Instruct checkpoint's default split-image processor.",
+      "docsSlug": "api/gpu-raster/video-frame-tensor",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "video-frame-tensor",
+        "domain": "raster-analysis",
+        "stage": "transform",
+        "inputs": [
+          "surface",
+          "attributes"
+        ],
+        "outputs": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
         "prepare-data"
       ],
       "dataKinds": {
@@ -103495,6 +108477,12 @@
           "jsdoc": ""
         },
         {
+          "name": "values",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Period-major balanced panel."
+        },
+        {
           "name": "periodCount",
           "type": "number",
           "optional": false,
@@ -103505,12 +108493,6 @@
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": ""
-        },
-        {
-          "name": "values",
-          "type": "GraphDataView<\"float32\">",
-          "optional": false,
-          "jsdoc": "Period-major balanced panel."
         },
         {
           "name": "mode",
@@ -107182,7 +112164,7 @@
         },
         {
           "name": "engine",
-          "type": "\"auto\" | \"relate\" | \"fast\" | undefined",
+          "type": "\"relate\" | \"auto\" | \"fast\" | undefined",
           "optional": true,
           "jsdoc": "Compile-time."
         },
@@ -108394,7 +113376,8 @@
       "summary": "Algebra on {@link GPUSpatialWeights}: set operations, higher orders, self weights, subgraphs and block weights, producing a new CSR on the …",
       "docsSlug": "api/gpu-spatial-analysis/operators-weights",
       "lensScenarios": [
-        "gpu-spatial-analysis.spatial-weights-algebra"
+        "gpu-spatial-analysis.spatial-weights-algebra",
+        "gpu-spatial-analysis.chunked-spatial-weights-algebra"
       ],
       "ontology": {
         "capability": "spatial-neighborhoods",
@@ -110937,7 +115920,9 @@
       "outputsExtracted": true,
       "summary": "Evaluates the Gilitschenski–Hanebeck ellipsoid contact condition used by Splat-Nav.",
       "docsSlug": "api/splat-analysis",
-      "lensScenarios": [],
+      "lensScenarios": [
+        "splat-analysis.splat-collision-query"
+      ],
       "ontology": {
         "capability": "splat-collision-query",
         "domain": "splat-analysis",
@@ -114154,7 +119139,9 @@
       "outputsExtracted": true,
       "summary": "Shades one Gaussian per row in a +z-up Cartesian frame.",
       "docsSlug": "api/splat-analysis",
-      "lensScenarios": [],
+      "lensScenarios": [
+        "splat-analysis.splat-relight"
+      ],
       "ontology": {
         "capability": "splat-relight",
         "domain": "splat-analysis",
@@ -116390,7 +121377,10 @@
       "outputsExtracted": true,
       "summary": "Reference-tier training for up to 256 already projected 2D Gaussian splats.",
       "docsSlug": "api/splat-analysis",
-      "lensScenarios": [],
+      "lensScenarios": [
+        "splat-analysis.splat-training-step",
+        "splat-analysis.splat-training-step.candidate-overflow"
+      ],
       "ontology": {
         "capability": "splat-training",
         "domain": "splat-analysis",
@@ -117486,7 +122476,9 @@
       "outputsExtracted": true,
       "summary": "Slices sigma-level Gaussian ellipsoids along vertical lines through the raster's pixel centers.",
       "docsSlug": "api/splat-analysis",
-      "lensScenarios": [],
+      "lensScenarios": [
+        "splat-analysis.splat-walkable-surface"
+      ],
       "ontology": {
         "capability": "splat-walkable-surface",
         "domain": "splat-analysis",
@@ -126616,6 +131608,139 @@
       ],
       "dataKinds": {
         "input": [
+          "regions",
+          "attributes",
+          "surface",
+          "parameters"
+        ],
+        "output": [
+          "points",
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUTextPointing",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/text-pointing/gpu-text-pointing.ts",
+      "directory": "raster-analysis/text-pointing",
+      "propsType": "GPUTextPointingProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Original image size in pixels."
+        },
+        {
+          "name": "height",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Supports native planar image-pixel coordinates."
+        },
+        {
+          "name": "detections",
+          "type": "GPUTextPointingDetections",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "query",
+          "type": "GPUTextPointingQuery",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "masks",
+          "type": "readonly (GPUTextPointingMask | undefined)[] | undefined",
+          "optional": true,
+          "jsdoc": "Sparse list indexed by input box slot, including after phrase packing."
+        },
+        {
+          "name": "parameters",
+          "type": "FloatView",
+          "optional": false,
+          "jsdoc": "Packed by getGPUTextPointingParameterValues."
+        },
+        {
+          "name": "output",
+          "type": "GPUTextPointingOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "points",
+          "type": "GraphDataView<\"float32x4\">",
+          "optional": false,
+          "jsdoc": "Native integer-center XY followed by edge-origin normalized XY."
+        },
+        {
+          "name": "pixelPoints",
+          "type": "GraphDataView<\"float32x2\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional packed geometry handoff."
+        },
+        {
+          "name": "confidence",
+          "type": "FloatView",
+          "optional": false,
+          "jsdoc": "Calibrated or supplied confidence in [0, 1]."
+        },
+        {
+          "name": "instance",
+          "type": "UintView",
+          "optional": false,
+          "jsdoc": "Original phrase proposal row, or zero-based detector row on embedding…"
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUBoundedResultStatusPort, \"count\" | \"invali…",
+          "optional": false,
+          "jsdoc": "requiredCount counts retained instances before output truncation."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Bounded, reference-tier pointing to detector instances in the integer-center pixel frame.",
+      "docsSlug": "api/gpu-raster/text-pointing",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "text-pointing",
+        "domain": "raster-analysis",
+        "stage": "infer",
+        "inputs": [
+          "regions",
+          "attributes",
+          "surface",
+          "parameters"
+        ],
+        "outputs": [
+          "points",
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
           "surface",
           "parameters"
         ],
@@ -128524,7 +133649,8 @@
       "summary": "Finds continuous-time encounters between linearly moving planar tracks with float32 or signed Int64 timestamps, using exact Int64 duration …",
       "docsSlug": "api/gpu-spatial-analysis/operators-lines",
       "lensScenarios": [
-        "gpu-spatial-analysis.trajectory-closest-approach"
+        "gpu-spatial-analysis.trajectory-closest-approach",
+        "gpu-spatial-analysis.trajectory-closest-approach.synthetic-crossing"
       ],
       "ontology": {
         "capability": "movement-analysis",
@@ -129687,7 +134813,9 @@
       "outputsExtracted": true,
       "summary": "Recursion analysis of trajectories after Bracis, Bildstein and Mueller (Ecography 2018, `recurse::getRecursions`), and a forward first pass…",
       "docsSlug": "api/gpu-spatial-analysis/home-ranges-and-recursions",
-      "lensScenarios": [],
+      "lensScenarios": [
+        "gpu-spatial-analysis.trajectory-recursions"
+      ],
       "ontology": {
         "capability": "movement-analysis",
         "domain": "movement",
@@ -131219,6 +136347,119 @@
         "outputs": [
           "points",
           "surface",
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "voxel-grid",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "voxel-grid",
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUTSDFESDF",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/voxelization/depth-tsdf-fusion/gpu-tsdf-esdf.ts",
+      "directory": "raster-analysis/voxelization",
+      "propsType": "GPUTSDFESDFProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "grid",
+          "type": "GPUVolumeVoxelizationGrid",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "distances",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Normalized TSDF, X then Y then Z."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Nonzero admits the corresponding finite TSDF sample in [-1, 1]."
+        },
+        {
+          "name": "maximumDistanceInVoxels",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Inclusive radius in voxel units."
+        },
+        {
+          "name": "inputComplete",
+          "type": "GPUStatusScalar | undefined",
+          "optional": true,
+          "jsdoc": "Optional one-row certificate."
+        },
+        {
+          "name": "output",
+          "type": "GPUTSDFESDFOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "distances",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Metric signed distance to the nearest zero-crossing seed within the r…"
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One for an observed query with a representable distance to a seed wit…"
+        },
+        {
+          "name": "status",
+          "type": "GPUTSDFESDFStatus",
+          "optional": false,
+          "jsdoc": "Four one-row uint32 views."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Computes a bounded 3D signed Euclidean distance transform on the fused voxel lattice.",
+      "docsSlug": "api/gpu-raster/depth-tsdf-fusion",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "tsdf-esdf",
+        "domain": "raster-analysis",
+        "stage": "transform",
+        "inputs": [
+          "voxel-grid",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "voxel-grid",
           "attributes",
           "summary"
         ]
@@ -133247,6 +138488,183 @@
     },
     {
       "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "symbol": "GPUVideoFrameTensor",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/video-frame-tensor/gpu-video-frame-tensor.ts",
+      "directory": "raster-analysis/video-frame-tensor",
+      "propsType": "GPUVideoFrameTensorProps",
+      "props": [
+        {
+          "name": "mean",
+          "type": "GPUVideoFrameRGB | undefined",
+          "optional": true,
+          "jsdoc": "Channel means in encoded RGB units, where a byte value of 255 is 1."
+        },
+        {
+          "name": "standardDeviation",
+          "type": "GPUVideoFrameRGB | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "fillValue",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Fill in normalized units, shared by all channels."
+        },
+        {
+          "name": "preset",
+          "type": "GPUVideoFrameTensorPreset | undefined",
+          "optional": true,
+          "jsdoc": "Model input profile."
+        },
+        {
+          "name": "tensorSize",
+          "type": "GPUModelTensorSize | undefined",
+          "optional": true,
+          "jsdoc": "Fixed [width, height] network grid, overriding the preset's default g…"
+        },
+        {
+          "name": "sourceCrop",
+          "type": "Readonly<{ left: number; top: number; width: number; height…",
+          "optional": true,
+          "jsdoc": "Integer edge-origin crop, applied before resizing and before filter e…"
+        },
+        {
+          "name": "resizeMode",
+          "type": "GPUVideoFrameResizeMode | undefined",
+          "optional": true,
+          "jsdoc": "Overrides the preset's geometry."
+        },
+        {
+          "name": "filter",
+          "type": "GPUVideoFrameFilter | undefined",
+          "optional": true,
+          "jsdoc": "Overrides the preset's filter."
+        },
+        {
+          "name": "antialias",
+          "type": "boolean | undefined",
+          "optional": true,
+          "jsdoc": "Overrides widening and weight renormalization at cropped edges."
+        },
+        {
+          "name": "layout",
+          "type": "GPUModelTensorLayout | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "dtype",
+          "type": "GPUModelTensorDtype | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "device",
+          "type": "Device",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "source",
+          "type": "GPUVideoFrameTextureSource",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional float32 parameters filled with getGPUVideoFrameTensorParamet…"
+        },
+        {
+          "name": "cropOrigin",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional two uint32 words [left, top]."
+        },
+        {
+          "name": "frameStamp",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional GPU stamp packed by getGPUVideoFrameStampWords."
+        },
+        {
+          "name": "output",
+          "type": "GPUVideoFrameTensorOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "tensor",
+          "type": "GraphDataView<\"uint32\"> | GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Contiguous float32 elements, or two binary16 elements per uint32 (low…"
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "uint32, [1, height, width]."
+        },
+        {
+          "name": "status",
+          "type": "Required<GPUCompletenessStatusPort>",
+          "optional": false,
+          "jsdoc": "One means dense publication with well-formed parameter words."
+        },
+        {
+          "name": "frameIdentity",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional 20-word uint32 identity."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Converts one top-left-origin video image into one batch-one RGB model tensor.",
+      "docsSlug": "api/gpu-raster/video-frame-tensor",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "video-frame-tensor",
+        "domain": "raster-analysis",
+        "stage": "transform",
+        "inputs": [
+          "surface",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
         "how-it-moves"
       ],
       "dataKinds": {
@@ -133450,7 +138868,7 @@
         },
         {
           "name": "stage",
-          "type": "\"initialize\" | \"track\"",
+          "type": "\"track\" | \"initialize\"",
           "optional": false,
           "jsdoc": "Initialization takes the single conditioning prompt."
         },
@@ -133683,7 +139101,7 @@
         },
         {
           "name": "stage",
-          "type": "\"initialize\" | \"track\"",
+          "type": "\"track\" | \"initialize\"",
           "optional": false,
           "jsdoc": ""
         },
@@ -135653,16 +141071,28 @@
           "jsdoc": "Packed float32 parameters from `getGPUWaveRefractionParameterValues`."
         },
         {
+          "name": "boundary",
+          "type": "GPUWaveRefractionBoundary | undefined",
+          "optional": true,
+          "jsdoc": "Optional boundary views in the order given by `getWaveBoundaryCellInd…"
+        },
+        {
           "name": "raysPerCell",
           "type": "number | undefined",
           "optional": true,
-          "jsdoc": "Rays per cell across the incoming front, 1 to 8."
+          "jsdoc": "Rays per cell across the incoming front or along each boundary edge, …"
         },
         {
           "name": "directionBinCount",
           "type": "number | undefined",
           "optional": true,
           "jsdoc": "Direction bins traced, 1 to 16."
+        },
+        {
+          "name": "periodBinCount",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Period bins traced, 1 to 8."
         },
         {
           "name": "maximumSteps",
@@ -135682,7 +141112,7 @@
           "name": "energyRatio",
           "type": "GraphDataView<\"float32\">",
           "optional": false,
-          "jsdoc": "Local wave energy over the energy on the open boundary, the square of…"
+          "jsdoc": "Local wave energy over the train's reference energy, the square of th…"
         },
         {
           "name": "direction",

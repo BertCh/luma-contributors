@@ -557,5 +557,183 @@ export const RASTER_IMAGE_MODELS = {
       checks:
         'Each tensor must fit its shard limit. The largest planned scratch binding is at most 512 KiB. Construction checks device buffer, binding, workgroup and dispatch limits.'
     }
+  },
+  GPUFlorence2: {
+    task: 'image-text-grounding',
+    variants: ['Florence-2-base'],
+    coordinateFrame:
+      'Prepared NCHW pixel centers. Host location-token decoding can map tensor coordinates to the submitted source image.',
+    bands: {rgb: RGB_BANDS},
+    input: [],
+    output: [{port: 'status.complete', dtype: 'uint32', shape: 'One submission certificate'}],
+    routes: {
+      encode: {
+        selector: "stage === 'encode'",
+        input: [
+          {
+            port: 'image.tensor',
+            dtype: 'float32',
+            shape: '[1, 3, imageSize, imageSize]',
+            layout: 'NCHW'
+          },
+          {port: 'image.validity', dtype: 'uint32', shape: '[imageSize, imageSize]'},
+          {port: 'image.status.complete', dtype: 'uint32', shape: 'One input certificate'},
+          {port: 'promptTokens', dtype: 'uint32', shape: '[live BART task token count]'}
+        ],
+        output: [
+          {port: 'memory', dtype: 'float32', shape: '[encoder positions, model width]'},
+          {
+            port: 'crossAttention[].key',
+            dtype: 'float32',
+            shape: '[attention heads, encoder positions, head width]'
+          },
+          {
+            port: 'crossAttention[].values',
+            dtype: 'float32',
+            shape: '[attention heads, encoder positions, head width]'
+          }
+        ]
+      },
+      decode: {
+        selector: "stage === 'decode'",
+        input: [
+          {
+            port: 'crossAttention[].key',
+            dtype: 'float32',
+            shape: '[attention heads, encoder positions, head width]'
+          },
+          {
+            port: 'crossAttention[].values',
+            dtype: 'float32',
+            shape: '[attention heads, encoder positions, head width]'
+          },
+          {port: 'memoryComplete', dtype: 'uint32', shape: 'One encoder certificate'},
+          {port: 'token', dtype: 'uint32', shape: 'One current token ID'},
+          {port: 'position', dtype: 'uint32', shape: 'One committed cache position'},
+          {
+            port: 'output.cache[].key',
+            dtype: 'float32',
+            shape: '[attention heads, cache capacity, head width]'
+          },
+          {
+            port: 'output.cache[].values',
+            dtype: 'float32',
+            shape: '[attention heads, cache capacity, head width]'
+          }
+        ],
+        output: [
+          {port: 'cache[].key', dtype: 'float32', shape: 'Updated key row per head and layer'},
+          {port: 'cache[].values', dtype: 'float32', shape: 'Updated value row per head and layer'},
+          {port: 'logits', dtype: 'float32', shape: '[vocabulary size]'},
+          {port: 'token', dtype: 'uint32', shape: 'One greedy next token ID or 0xffffffff'}
+        ]
+      }
+    },
+    weights: {
+      binding: 'named-float32-views',
+      checkpointFormat: 'safetensors',
+      layout:
+        'Named checkpoint tensors with the shared vocabulary weight table split into row shards.'
+    },
+    shapeLimits: {
+      imageSize: [1, 768],
+      encoderPositionCount: [1, 1024],
+      cacheCapacity: [1, 1024],
+      vocabularySize: [1, 65536]
+    },
+    shapeRequirements:
+      'One square RGB tile and unpadded task tokens for encode. Independent imported cache destinations for a decoder step.',
+    memory: {
+      checks: 'Weight views, cache views and attention scratch are checked against device limits.'
+    }
+  },
+  GPUSmolVLM: {
+    task: 'image-text-generation',
+    variants: ['SmolVLM-256M-Instruct'],
+    coordinateFrame: 'Prepared NCHW pixel centers and one ordered text-token sequence.',
+    bands: {rgb: RGB_BANDS},
+    input: [
+      {
+        port: 'tiles[].tensor',
+        dtype: 'float32',
+        shape: '[1, 3, image size, image size]',
+        layout: 'NCHW'
+      },
+      {port: 'tiles[].validity', dtype: 'uint32', shape: '[image size, image size]'},
+      {port: 'tiles[].status.complete', dtype: 'uint32', shape: 'One tile input certificate'},
+      {port: 'sampling.parameters', dtype: 'uint32', shape: 'Eight sampling words', optional: true}
+    ],
+    output: [
+      {port: 'tokenIds', dtype: 'uint32', shape: '[maximumNewTokens]'},
+      {port: 'status.count', dtype: 'uint32', shape: 'One generated token count'},
+      {port: 'status.complete', dtype: 'uint32', shape: 'One generation certificate'},
+      {port: 'status.converged', dtype: 'uint32', shape: 'One end-token flag'},
+      {port: 'status.iterationLimitReached', dtype: 'uint32', shape: 'One generation budget flag'},
+      {port: 'status.weightMismatch', dtype: 'uint32', shape: 'One incompatible-checkpoint flag'}
+    ],
+    livePrefix: {tokenIds: 'status.count'},
+    weights: {
+      binding: 'named-float32-views',
+      checkpointFormat: 'safetensors',
+      layout:
+        'Named checkpoint tensors expanded to float32, including independent embedding and LM head bindings.'
+    },
+    shapeLimits: {tileCount: [0, 32], promptTokenCount: [1, 2048], maximumNewTokens: [1, 32]},
+    shapeRequirements:
+      'Tile order must match the expanded image slots. A model- and prompt-dependent command budget can lower the initial token ceiling; GPUSmolVLMDecodeStep advances continuation.',
+    memory: {
+      checks:
+        'The 256M embedding and LM head each require a 113,541,120-byte binding. All weight and scratch bindings are checked.'
+    }
+  },
+  GPUSmolVLMDecodeStep: {
+    task: 'image-text-generation',
+    variants: ['SmolVLM-256M-Instruct'],
+    coordinateFrame: 'Token positions in a resident, prefilled SmolVLM sequence.',
+    bands: {},
+    input: [
+      {
+        port: 'continuation.layers[].key',
+        dtype: 'float32',
+        shape: '[KV heads, capacity, head width]'
+      },
+      {
+        port: 'continuation.layers[].values',
+        dtype: 'float32',
+        shape: '[KV heads, capacity, head width]'
+      },
+      {
+        port: 'continuation.layers[].count',
+        dtype: 'uint32',
+        shape: 'One committed length per layer'
+      },
+      {port: 'continuation.state', dtype: 'uint32', shape: 'Generated count, health and EOS'},
+      {port: 'continuation.position', dtype: 'uint32', shape: 'One current token position'},
+      {port: 'continuation.token', dtype: 'uint32', shape: 'One current token ID'},
+      {port: 'continuation.cosine', dtype: 'float32', shape: '[capacity, head width / 2]'},
+      {port: 'continuation.sine', dtype: 'float32', shape: '[capacity, head width / 2]'},
+      {port: 'sampling.parameters', dtype: 'uint32', shape: 'Eight sampling words', optional: true}
+    ],
+    output: [
+      {port: 'tokenIds', dtype: 'uint32', shape: 'One continuation token ID or 0xffffffff'},
+      {port: 'status.count', dtype: 'uint32', shape: 'One live token count, zero or one'},
+      {port: 'status.complete', dtype: 'uint32', shape: 'One generation certificate'},
+      {port: 'status.converged', dtype: 'uint32', shape: 'One end-token flag'},
+      {port: 'status.iterationLimitReached', dtype: 'uint32', shape: 'One cache exhaustion flag'},
+      {port: 'status.weightMismatch', dtype: 'uint32', shape: 'One incompatible-checkpoint flag'}
+    ],
+    livePrefix: {tokenIds: 'status.count'},
+    weights: {
+      binding: 'named-float32-views',
+      checkpointFormat: 'safetensors',
+      layout: 'The same named float32 checkpoint tensors used for prefill.'
+    },
+    shapeLimits: {newTokenCount: [1, 1], 'continuation.capacity': [1, 8192]},
+    shapeRequirements:
+      'Prefill with the same model and physical state buffers before the first step. Cache and sequence state mutate in place.',
+    memory: {
+      checks:
+        'Checks weight, continuation and attention bindings for the selected model and device.'
+    }
   }
 } as const satisfies ModelCatalogDefinitions;

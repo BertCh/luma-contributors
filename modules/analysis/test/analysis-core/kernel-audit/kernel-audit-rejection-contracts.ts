@@ -219,6 +219,535 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       contributor: 'progressive-density'
     }
   },
+  'GPUObjectBoxes3D object count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'objectCount',
+      received: 257,
+      expected: {maximum: 256},
+      id: 'gpu-object-boxes-3d',
+      contributor: 'gpu-object-boxes-3d'
+    }
+  },
+  'GPUObjectBoxes3D pixel count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid.width * grid.height',
+      received: 2099200,
+      expected: {maximum: 2097152},
+      id: 'gpu-object-boxes-3d',
+      contributor: 'gpu-object-boxes-3d'
+    }
+  },
+  'GPUObjectRelations object count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'boxes object count',
+      received: 129,
+      expected: {maximum: 128, source: 'GPU_OBJECT_RELATIONS_MAXIMUM_OBJECT_COUNT'},
+      id: 'gpu-object-relations',
+      contributor: 'gpu-object-relations'
+    }
+  },
+  'GPUObjectTracks3D frame count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'frameCount',
+      received: 257,
+      expected: {minimum: 1, maximum: 256},
+      id: 'gpu-object-tracks-3d',
+      contributor: 'gpu-object-tracks-3d'
+    }
+  },
+  'GPUObjectTracks3D sample count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'labels.length + pointTracks.queryCount × frameCount',
+      received: 4194560,
+      expected: {maximum: 4194304},
+      id: 'gpu-object-tracks-3d',
+      contributor: 'gpu-object-tracks-3d'
+    }
+  },
+  'GPUObjectBoxTransform merge count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'objectCount with merge enabled',
+      received: 257,
+      expected: {maximum: 256},
+      id: 'gpu-object-box-transform',
+      contributor: 'gpu-object-box-transform'
+    }
+  },
+  'GPUMultiCameraAssociation track capacity above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'trackCapacity',
+      received: 65,
+      expected: {minimum: 1, maximum: 64},
+      id: 'multi-camera-association',
+      contributor: 'multi-camera-association'
+    }
+  },
+  'GPUPointAttributeSample search radius above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'searchRadius',
+      received: 9,
+      expected: {minimum: 0, maximum: 8},
+      id: 'point-attribute-sample',
+      contributor: 'point-attribute-sample'
+    }
+  },
+  'GPUCrossViewPointQuery first grid width above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'firstGrid.width',
+      received: 4097,
+      expected: {minimum: 1, maximum: 4096},
+      id: 'cross-view-point-query',
+      contributor: 'cross-view-point-query'
+    }
+  },
+  'GPUCrossViewPointQuery query count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'queryPixels length',
+      received: 1048577,
+      expected: {minimum: 1, maximum: 1048576},
+      id: 'cross-view-point-query',
+      contributor: 'cross-view-point-query'
+    }
+  },
+  'GPUCrossViewPointQuery provenance without second depth validity': {
+    phase: 'construction',
+    validation: {
+      code: 'REQUIREMENT',
+      path: 'secondDepthPropagatedFraction',
+      received: false,
+      expected: 'secondDepthPropagatedFraction requires secondDepth.validity',
+      id: 'cross-view-point-query',
+      contributor: 'cross-view-point-query'
+    }
+  },
+  'GPUEpipolarFeatureSearch step count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumSteps',
+      received: 129,
+      expected: {minimum: 2, maximum: 128},
+      id: 'epipolar-feature-search',
+      contributor: 'epipolar-feature-search'
+    }
+  },
+  'GPUDepthReprojection grid axis above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid.width',
+      received: 4097,
+      expected: {minimum: 1, maximum: 4096},
+      id: 'depth-reprojection',
+      contributor: 'depth-reprojection'
+    }
+  },
+  'GPUDepthReprojection grid pixel count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid pixel count',
+      received: 8392704,
+      expected: {minimum: 1, maximum: 8388608},
+      id: 'depth-reprojection',
+      contributor: 'depth-reprojection'
+    }
+  },
+  'GPUDepthReprojection fill radius above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'fillRadius',
+      received: 5,
+      expected: {minimum: 0, maximum: 4},
+      id: 'depth-reprojection',
+      contributor: 'depth-reprojection'
+    }
+  },
+  'GPUDepthUnprojection distortion iterations above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumIterations',
+      received: 33,
+      expected: {minimum: 0, maximum: 32},
+      id: 'depth-unprojection',
+      contributor: 'depth-unprojection'
+    }
+  },
+  'GPUPoseGraphOptimization edge count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'edgeCount',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192},
+      id: 'pose-graph-optimization',
+      contributor: 'pose-graph-optimization'
+    }
+  },
+  'GPUPoseGraphOptimization linear iterations above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumLinearIterations',
+      received: 65,
+      expected: {minimum: 1, maximum: 64},
+      id: 'pose-graph-optimization',
+      contributor: 'pose-graph-optimization'
+    }
+  },
+  'GPUPoseRecordConvert pose count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'poseCount',
+      received: 2796203,
+      expected: {minimum: 0, maximum: 2796202},
+      id: 'pose-record-convert',
+      contributor: 'pose-record-convert'
+    }
+  },
+  'GPUNeuralKeyValueCache append count above cache capacity': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'tokenCount',
+      received: 258,
+      expected: {minimum: 1, maximum: 257},
+      id: 'neural-key-value-cache',
+      contributor: 'neural-key-value-cache'
+    }
+  },
+  'GPUNeuralDecodeAttention query head count not divisible by cache heads': {
+    phase: 'construction',
+    validation: {
+      code: 'REQUIREMENT',
+      path: 'queryHeadCount',
+      received: false,
+      expected: 'queryHeadCount must be a multiple of cache.keyValueHeadCount',
+      id: 'neural-decode-attention',
+      contributor: 'neural-decode-attention'
+    }
+  },
+  'GPUNeuralMatVec biased input width above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'inputWidth',
+      received: 65537,
+      expected: {minimum: 1, maximum: 65536},
+      id: 'neural-mat-vec',
+      contributor: 'neural-mat-vec'
+    }
+  },
+  'GPUNeuralRMSNorm channel width above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'width',
+      received: 65537,
+      expected: {minimum: 1, maximum: 65536},
+      id: 'neural-rms-norm',
+      contributor: 'neural-rms-norm'
+    }
+  },
+  'GPUNeuralSwiGLU up projection one row short': {
+    phase: 'construction',
+    validation: {
+      code: 'VIEW_LENGTH',
+      path: 'up',
+      received: 33554431,
+      expected: {rows: 33554432},
+      id: 'neural-swi-glu',
+      contributor: 'neural-swi-glu'
+    }
+  },
+  'GPUNeuralTokenSampling vocabulary above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'vocabularySize',
+      received: 262145,
+      expected: {minimum: 1, maximum: 262144},
+      id: 'neural-token-sampling',
+      contributor: 'neural-token-sampling'
+    }
+  },
+  'GPUSmolVLM released model initial budget above the command limit': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumNewTokens for this prompt and tile configuration',
+      received: 32,
+      expected: {minimum: 1, maximum: 12},
+      id: 'smolvlm',
+      contributor: 'smolvlm'
+    }
+  },
+  'GPUSmolVLM wrong prepared image tensor format': {
+    phase: 'construction',
+    validation: {
+      code: 'REQUIREMENT',
+      path: 'tiles[0].tensor',
+      received: false,
+      expected: 'tiles[0].tensor must supply packed float32 NCHW pixels',
+      id: 'smolvlm',
+      contributor: 'smolvlm'
+    }
+  },
+  'GPUFlorence2 image axis above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'imageSize',
+      received: 769,
+      expected: {minimum: 1, maximum: 768},
+      id: 'florence2',
+      contributor: 'florence2'
+    }
+  },
+  'GPUTextPointing proposal count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'detections.pixelBoxes.length',
+      received: 301,
+      expected: {minimum: 0, maximum: 300},
+      id: 'text-pointing',
+      contributor: 'text-pointing'
+    }
+  },
+  'GPUObjectPropagation object count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'objectCount',
+      received: 4097,
+      expected: {minimum: 1, maximum: 4096},
+      id: 'object-propagation',
+      contributor: 'object-propagation'
+    }
+  },
+  'GPUObjectPropagation pixel count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid pixel count',
+      received: 2099200,
+      expected: {maximum: 2097152},
+      id: 'object-propagation',
+      contributor: 'object-propagation'
+    }
+  },
+  'GPUDepthScaleConsistency affine sample count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'affine reference sample count',
+      received: 257,
+      expected: {minimum: 3, maximum: 256},
+      id: 'depth-scale-consistency',
+      contributor: 'depth-scale-consistency'
+    }
+  },
+  'GPUDepthScaleConsistency scale-only sample count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'reference sample count',
+      received: 1048577,
+      expected: {minimum: 1, maximum: 1048576},
+      id: 'depth-scale-consistency',
+      contributor: 'depth-scale-consistency'
+    }
+  },
+  'GPUVideoFrameTensor frame stamp without identity destination': {
+    phase: 'construction',
+    validation: {
+      code: 'REQUIREMENT',
+      path: 'frameStamp',
+      received: false,
+      expected: 'frameStamp and output.frameIdentity must be supplied together',
+      id: 'video-frame-tensor',
+      contributor: 'video-frame-tensor'
+    }
+  },
+  'GPUCameraRigFrames camera count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'cameras.length',
+      received: 17,
+      expected: {minimum: 1, maximum: 16},
+      id: 'camera-rig-frames',
+      contributor: 'camera-rig-frames'
+    }
+  },
+  'GPUPerceptionMetrics compact prediction count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'compactPrediction.points.length',
+      received: 301,
+      expected: {minimum: 0, maximum: 300},
+      id: 'perception-metrics',
+      contributor: 'perception-metrics'
+    }
+  },
+  'GPUDepthTSDFFusion image width above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'image.width',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192},
+      id: 'depth-tsdf-fusion',
+      contributor: 'depth-tsdf-fusion'
+    }
+  },
+  'GPUTSDFESDF radius above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumDistanceInVoxels',
+      received: 33,
+      expected: {minimum: 1, maximum: 32},
+      id: 'tsdf-esdf',
+      contributor: 'tsdf-esdf'
+    }
+  },
+  'GPUPlaceRecognition keyframe capacity above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'database.capacity',
+      received: 2049,
+      expected: {minimum: 1, maximum: 2048},
+      id: 'place-recognition',
+      contributor: 'place-recognition'
+    }
+  },
+  'GPURigExtrinsicCalibration camera count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'cameraCount',
+      received: 7,
+      expected: {minimum: 2, maximum: 6},
+      id: 'rig-extrinsic-calibration',
+      contributor: 'rig-extrinsic-calibration'
+    }
+  },
+  'GPURigExtrinsicCalibration observation count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'observations.length',
+      received: 33,
+      expected: {minimum: 1, maximum: 32},
+      id: 'rig-extrinsic-calibration',
+      contributor: 'rig-extrinsic-calibration'
+    }
+  },
+  'GPURigExtrinsicCalibration match count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'observations[0].matches.leftRows.length',
+      received: 257,
+      expected: {minimum: 1, maximum: 256},
+      id: 'rig-extrinsic-calibration',
+      contributor: 'rig-extrinsic-calibration'
+    }
+  },
+  'GPUBirdsEyeViewFusion class count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'classCount',
+      received: 33,
+      expected: {minimum: 0, maximum: 32},
+      id: 'birds-eye-view-fusion',
+      contributor: 'birds-eye-view-fusion'
+    }
+  },
+  'GPUDepthScaleConsistency grid axis above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid.width',
+      received: 4097,
+      expected: {minimum: 1, maximum: 4096},
+      id: 'depth-scale-consistency',
+      contributor: 'depth-scale-consistency'
+    }
+  },
+  'GPUEpipolarFeatureSearch short per-query line view': {
+    phase: 'construction',
+    validation: {
+      code: 'VIEW_LENGTH',
+      path: 'epipolarLines',
+      received: 4,
+      expected: {rows: 5},
+      id: 'epipolar-feature-search',
+      contributor: 'epipolar-feature-search'
+    }
+  },
+  'GPUPlaceRecognition patch count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'patchCount',
+      received: 4097,
+      expected: {minimum: 1, maximum: 4096},
+      id: 'place-recognition',
+      contributor: 'place-recognition'
+    }
+  },
+  'GPUPlaceRecognition embedding width above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'embeddingWidth',
+      received: 1025,
+      expected: {minimum: 1, maximum: 1024},
+      id: 'place-recognition',
+      contributor: 'place-recognition'
+    }
+  },
+  'GPUPlaceRecognition result count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'output.ids length',
+      received: 33,
+      expected: {minimum: 1, maximum: 32},
+      id: 'place-recognition',
+      contributor: 'place-recognition'
+    }
+  },
+  'GPURigExtrinsicCalibration views from a different graph': {phase: 'declaration'},
   ...RASTER_QUALITY_MASK_AUDIT_REJECTION_CONTRACTS,
   'GPUNetworkNearestPOIs POI rows above the maximum': {
     phase: 'construction',

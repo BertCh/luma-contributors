@@ -3749,6 +3749,18 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
       exportName: 'GPUPointCloudPlaneSegmentationOperation'
     }
   },
+  '@luma-contributors/analysis/pointcloud-analysis:GPUObjectRelations': {
+    gpu: {
+      package: '@luma-contributors/analysis/pointcloud-analysis',
+      exportName: 'GPUObjectRelationsOperation'
+    }
+  },
+  '@luma-contributors/analysis/pointcloud-analysis:GPUObjectTracks3D': {
+    gpu: {
+      package: '@luma-contributors/analysis/pointcloud-analysis',
+      exportName: 'GPUObjectTracks3DOperation'
+    }
+  },
   '@luma-contributors/analysis/raster-analysis:GPUCostDistancePath': {
     cpu: {
       package: '@luma-contributors/analysis/raster-analysis',
@@ -4403,6 +4415,47 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
         supportedInputs: ['input: Uint32Array', 'options: CPURasterFillHolesOptions'],
         differences: [
           "/**\n * Floods zero-valued background from the boundary and fills every unreached component. All\n * nonzero input values are foreground and become 1, as in the contributor's reconstruction.\n * Only grid.width * grid.height input rows are read; any surplus rows are ignored.\n * The queue contains only cells within maximumIterations edges of the boundary. Frontier cells\n * inspect their immediate neighbors for the verification pass but never enqueue farther cells.\n *\n * What differs from the GPU contributor:\n * - The CPU uses shortest boundary-background path lengths instead of synchronous rounds.\n *   maximumIterations (default 64) bounds the flood distance just as on the GPU;\n *   iterationCount includes the verification pass, which does not advance the published flood.\n * - The GPU command-node budget is not used.\n *\n * @throws Error naming input for an inconsistent length, or an invalid option.\n */"
+        ]
+      }
+    ]
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUPointAttributeSample': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPUPointAttributeSampleOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUCrossViewPointQuery': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPUCrossViewPointQueryOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUDepthReprojection': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPUDepthReprojectionOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUDepthUnprojection': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPUDepthUnprojectionOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUPerceptionMetrics': {
+    arrays: [
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'computePerceptionHOTAOnCPU',
+        signature:
+          'function computePerceptionHOTAOnCPU(frames: readonly PerceptionHOTAFrame[], thresholds?: readonly number[]): PerceptionHOTAResult',
+        supportedInputs: [
+          'frames: readonly PerceptionHOTAFrame[]',
+          'thresholds?: readonly number[]'
+        ],
+        differences: [
+          'Computes track association metrics from host frame records and caller-supplied pair similarities.'
         ]
       }
     ]

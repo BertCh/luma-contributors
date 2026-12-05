@@ -320,10 +320,9 @@ it('counts tier evidence across the two registration paths and keeps audited tie
   expect(
     GPU_SPATIAL_ANALYSIS_OPERATORS.filter(operator => operator.tier === 'unknown')
   ).toHaveLength(244);
-  // The entry-point capability declarations add 106 operators and the tier annotations add
-  // 76 scale and 16 reference classifications to the previous inventory of 298, 91 and 500.
-  expect(queryGPUAnalysisOperators({tier: 'scale', includeHelpers: true})).toHaveLength(374);
-  expect(queryGPUAnalysisOperators({tier: 'reference', includeHelpers: true})).toHaveLength(107);
+  // Spatial perception adds 33 scale and seven reference entries, including the query helper.
+  expect(queryGPUAnalysisOperators({tier: 'scale', includeHelpers: true})).toHaveLength(407);
+  expect(queryGPUAnalysisOperators({tier: 'reference', includeHelpers: true})).toHaveLength(114);
   expect(queryGPUAnalysisOperators({tier: 'unknown', includeHelpers: true})).toHaveLength(514);
   expect(getGPUAnalysisOperator('GPUTrajectoryHampel')?.tier).toBe('unknown');
   expect(getGPUAnalysisOperator('GPUHDBSCAN')?.tier).toBe('scale');

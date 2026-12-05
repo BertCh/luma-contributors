@@ -4,6 +4,11 @@ Import these command-graph contributors from `@luma-contributors/analysis/analys
 operate on caller-supplied packed tensor views. The [analysis catalog](../analysis-catalog.md)
 lists their pipeline roles and evidence.
 
+## Autoregressive decoding
+
+- [Neural decoder kernels](./neural-decode.md)
+- [Byte-pair tokenization](./byte-pair-tokenizer.md)
+
 ## `GPUNeuralKernelSet`
 
 Select a kernel with `new GPUNeuralKernelSet({kind, props})` or instantiate its named class.

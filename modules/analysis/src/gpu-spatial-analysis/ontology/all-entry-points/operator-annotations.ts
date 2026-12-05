@@ -264,6 +264,59 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
     limitation:
       'The configured position interval must fit the sine and cosine tables on each replay.'
   },
+  GPUNeuralKeyValueCache: {
+    tier: 'scale',
+    limitation:
+      'Retains caller-owned head-major key and value storage; capacity and views must satisfy device and uint32 addressing limits.'
+  },
+  GPUNeuralDecodeAttention: {
+    tier: 'scale',
+    limitation:
+      'Query heads must be a multiple of KV heads. Optional rotary tables rotate Q; cached keys are already rotated.'
+  },
+  GPUNeuralMatVec: {
+    tier: 'scale',
+    limitation:
+      'Plain float32 delegates to published GPUMatVec. Quantized or biased projections use a fixed summation tree.',
+    limits: [
+      {
+        name: 'MAXIMUM_DECODE_REDUCTION_WIDTH',
+        maximum: 65536,
+        reason: 'Bounds the width of a fixed-order reduction.',
+        source: 'modules/analysis/src/analysis-core/neural-kernels/decode/decode-reduction-wgsl.ts'
+      }
+    ]
+  },
+  GPUNeuralRMSNorm: {
+    tier: 'scale',
+    limitation:
+      'Power-of-two scaling controls overflow before squaring. Nonrepresentable values clear the certificate.',
+    limits: [
+      {
+        name: 'MAXIMUM_DECODE_REDUCTION_WIDTH',
+        maximum: 65536,
+        reason: 'Bounds the width of a fixed-order reduction.',
+        source: 'modules/analysis/src/analysis-core/neural-kernels/decode/decode-reduction-wgsl.ts'
+      }
+    ]
+  },
+  GPUNeuralSwiGLU: {
+    tier: 'scale',
+    limitation: 'Packed views must satisfy the device binding limit.'
+  },
+  GPUNeuralTokenSampling: {
+    tier: 'scale',
+    limitation: 'Nonfinite logits are excluded. The missing-token sentinel is 0xffffffff.',
+    limits: [
+      {
+        name: 'MAXIMUM_DECODE_VOCABULARY_SIZE',
+        maximum: 262144,
+        reason: 'Bounds vector width and scratch storage.',
+        source:
+          'modules/analysis/src/analysis-core/neural-kernels/decode/neural-decode-parameters.ts'
+      }
+    ]
+  },
   GPUCertifiedDecision: {
     tier: 'scale',
     limitation:
@@ -609,6 +662,19 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'Bounds local positions, motion and range values in native units.',
         source:
           'modules/analysis/src/analysis-core/ensemble-kalman/particle-localization/particle-localization-parameters.ts'
+      }
+    ]
+  },
+  GPUPoseRecordConvert: {
+    tier: 'scale',
+    limitation:
+      'The output order matches the input. A per-row status reports invalid rigidity or translation outside the supported numeric range.',
+    limits: [
+      {
+        name: 'MAXIMUM_GPU_POSE_RECORD_CONVERT_COUNT',
+        maximum: 2796202,
+        reason: 'Fits 12-word records in a core storage binding.',
+        source: 'modules/analysis/src/analysis-core/contracts/gpu-pose-record-convert.ts'
       }
     ]
   },
@@ -4719,6 +4785,125 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUDepthTSDFFusion: {
+    tier: 'scale',
+    limitation:
+      'Uses a capped accumulated weight and one owned update per voxel. Color is optional and stores separate evidence.',
+    limits: [
+      {
+        name: 'GPU_DEPTH_TSDF_MAXIMUM_CELLS',
+        maximum: 4194304,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/voxelization/depth-tsdf-fusion/depth-tsdf-fusion-parameters.ts'
+      },
+      {
+        name: 'GPU_DEPTH_TSDF_MAXIMUM_PIXELS',
+        maximum: 4194304,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/voxelization/depth-tsdf-fusion/depth-tsdf-fusion-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_IMAGE_AXIS',
+        maximum: 8192,
+        reason: 'Bounds dimensions used in packed addressing.',
+        source:
+          'modules/analysis/src/raster-analysis/voxelization/depth-tsdf-fusion/depth-tsdf-fusion-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_WEIGHT',
+        maximum: 8388608,
+        reason: 'Bounds the numerical or work range of the selected route.',
+        source:
+          'modules/analysis/src/raster-analysis/voxelization/depth-tsdf-fusion/depth-tsdf-fusion-parameters.ts'
+      }
+    ]
+  },
+  GPUTSDFESDF: {
+    tier: 'scale',
+    limitation:
+      'Uses interpolated grid-edge seeds within a supplied radius. Undefined cells retain separate validity evidence.',
+    limits: [
+      {
+        name: 'GPU_DEPTH_TSDF_MAXIMUM_CELLS',
+        maximum: 4194304,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/voxelization/depth-tsdf-fusion/depth-tsdf-fusion-parameters.ts'
+      },
+      {
+        name: 'GPU_TSDF_ESDF_MAXIMUM_RADIUS',
+        maximum: 32,
+        reason: 'Bounds the distance search per voxel.',
+        source:
+          'modules/analysis/src/raster-analysis/voxelization/depth-tsdf-fusion/gpu-tsdf-esdf.ts'
+      },
+      {
+        name: 'GPU_TSDF_ESDF_MAXIMUM_VISITS',
+        maximum: 268435456,
+        reason: 'Bounds total distance candidate visits.',
+        source:
+          'modules/analysis/src/raster-analysis/voxelization/depth-tsdf-fusion/gpu-tsdf-esdf.ts'
+      }
+    ]
+  },
+  GPUBirdsEyeViewFusion: {
+    tier: 'scale',
+    limitation:
+      'Uses deterministic integer evidence accumulation with bounded ray traversal. The optional friction raster supplies downstream routing.',
+    limits: [
+      {
+        name: 'MAXIMUM_BIRDS_EYE_VIEW_CAMERAS',
+        maximum: 32,
+        reason: 'Bounds the number of staged inputs or command groups.',
+        source:
+          'modules/analysis/src/raster-analysis/birds-eye-view-fusion/birds-eye-view-fusion-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_BIRDS_EYE_VIEW_GRID_AXIS',
+        maximum: 1024,
+        reason: 'Bounds dimensions used in packed addressing.',
+        source:
+          'modules/analysis/src/raster-analysis/birds-eye-view-fusion/birds-eye-view-fusion-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_BIRDS_EYE_VIEW_CELLS',
+        maximum: 262144,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/birds-eye-view-fusion/birds-eye-view-fusion-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_BIRDS_EYE_VIEW_CLASSES',
+        maximum: 32,
+        reason: 'Bounds the numerical or work range of the selected route.',
+        source:
+          'modules/analysis/src/raster-analysis/birds-eye-view-fusion/birds-eye-view-fusion-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_BIRDS_EYE_VIEW_IMAGE_AXIS',
+        maximum: 8192,
+        reason: 'Bounds dimensions used in packed addressing.',
+        source:
+          'modules/analysis/src/raster-analysis/birds-eye-view-fusion/birds-eye-view-fusion-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_BIRDS_EYE_VIEW_PIXELS',
+        maximum: 2097151,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/birds-eye-view-fusion/birds-eye-view-fusion-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_BIRDS_EYE_VIEW_CELL_VISITS',
+        maximum: 268435456,
+        reason: 'Bounds worst-case ray traversal work.',
+        source:
+          'modules/analysis/src/raster-analysis/birds-eye-view-fusion/birds-eye-view-fusion-parameters.ts'
+      }
+    ]
+  },
   GPUVolumeOccupancyFusion: {
     tier: 'scale',
     limitation:
@@ -5529,6 +5714,34 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUObjectPropagation: {
+    tier: 'scale',
+    limitation:
+      'Uses median flow for box translation and publishes drift, validity and propagated fraction. Slot zero is live; 0xffffffff denotes background or padding.',
+    limits: [
+      {
+        name: 'MAXIMUM_OBJECT_PROPAGATION_PIXELS',
+        maximum: 2097152,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/object-propagation/object-propagation-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_OBJECT_PROPAGATION_OBJECT_COUNT',
+        maximum: 4096,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/object-propagation/object-propagation-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_OBJECT_PROPAGATION_DRIFT_THRESHOLD',
+        maximum: 4194304,
+        reason: 'Bounds the numerical or work range of the selected route.',
+        source:
+          'modules/analysis/src/raster-analysis/object-propagation/object-propagation-parameters.ts'
+      }
+    ]
+  },
   GPUVideoSegmentAnything: {
     tier: 'scale',
     limitation:
@@ -5809,6 +6022,237 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUCrossViewPointQuery: {
+    tier: 'scale',
+    limitation:
+      'Assumes rectified pinhole cameras. Projection-only mode emits normalized epipolar lines. Optional depth provenance excludes propagated B samples from visibility tests.',
+    limits: [
+      {
+        name: 'MAXIMUM_CROSS_VIEW_IMAGE_AXIS',
+        maximum: 4096,
+        reason: 'Bounds dimensions used in packed addressing.',
+        source:
+          'modules/analysis/src/raster-analysis/cross-view-point-query/cross-view-point-query-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_CROSS_VIEW_QUERY_COUNT',
+        maximum: 1048576,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/cross-view-point-query/cross-view-point-query-parameters.ts'
+      }
+    ]
+  },
+  GPUEpipolarFeatureSearch: {
+    tier: 'scale',
+    limitation:
+      'Scores a bounded set of bilinear feature samples along caller-provided lines or lines derived from a fundamental matrix.',
+    limits: [
+      {
+        name: 'MAXIMUM_EPIPOLAR_QUERY_COUNT',
+        maximum: 65536,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/epipolar-feature-search/epipolar-feature-search-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_EPIPOLAR_SEARCH_STEPS',
+        maximum: 128,
+        reason: 'Bounds samples and workgroup storage per query.',
+        source:
+          'modules/analysis/src/raster-analysis/epipolar-feature-search/epipolar-feature-search-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_EPIPOLAR_EMBEDDING_WIDTH',
+        maximum: 1024,
+        reason: 'Bounds vector width and scratch storage.',
+        source:
+          'modules/analysis/src/raster-analysis/epipolar-feature-search/epipolar-feature-search-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_EPIPOLAR_IMAGE_AXIS',
+        maximum: 65536,
+        reason: 'Bounds dimensions used in packed addressing.',
+        source:
+          'modules/analysis/src/raster-analysis/epipolar-feature-search/epipolar-feature-search-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_EPIPOLAR_FEATURE_WORD_COUNT',
+        maximum: 33554432,
+        reason: 'Bounds the packed feature storage binding.',
+        source:
+          'modules/analysis/src/raster-analysis/epipolar-feature-search/epipolar-feature-search-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_EPIPOLAR_RUNNER_UP_SEPARATION',
+        maximum: 131072,
+        reason: 'Bounds the numerical or work range of the selected route.',
+        source:
+          'modules/analysis/src/raster-analysis/epipolar-feature-search/epipolar-feature-search-parameters.ts'
+      }
+    ]
+  },
+  GPUDepthReprojection: {
+    tier: 'scale',
+    limitation:
+      'Resolves splat collisions by nearest current depth. Optional bounded hole fill marks propagated pixels and advances their age by the supplied frame gap.',
+    limits: [
+      {
+        name: 'MAXIMUM_DEPTH_REPROJECTION_AXIS',
+        maximum: 4096,
+        reason: 'Bounds dimensions used in packed addressing.',
+        source:
+          'modules/analysis/src/raster-analysis/depth-reprojection/depth-reprojection-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_DEPTH_REPROJECTION_PIXELS',
+        maximum: 8388608,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/depth-reprojection/depth-reprojection-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_DEPTH_REPROJECTION_FILL_RADIUS',
+        maximum: 4,
+        reason: 'Bounds the numerical or work range of the selected route.',
+        source:
+          'modules/analysis/src/raster-analysis/depth-reprojection/depth-reprojection-parameters.ts'
+      }
+    ]
+  },
+  GPUDepthScaleConsistency: {
+    tier: 'scale',
+    limitation:
+      'Uses a weighted rank estimate and caller-owned filter state. The optional affine route has a smaller sample cap. Propagation provenance can reject circular evidence.',
+    limits: [
+      {
+        name: 'MAXIMUM_DEPTH_SCALE_IMAGE_AXIS',
+        maximum: 4096,
+        reason: 'Bounds dimensions used in packed addressing.',
+        source:
+          'modules/analysis/src/raster-analysis/depth-scale-consistency/depth-scale-consistency-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_DEPTH_SCALE_SAMPLE_COUNT',
+        maximum: 1048576,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/depth-scale-consistency/depth-scale-consistency-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_DEPTH_SCALE_AFFINE_SAMPLE_COUNT',
+        maximum: 256,
+        reason: 'Bounds the pairwise work of the affine fit.',
+        source:
+          'modules/analysis/src/raster-analysis/depth-scale-consistency/depth-scale-consistency-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_DEPTH_SCALE_WEIGHT',
+        maximum: 4095,
+        reason: 'Bounds the numerical or work range of the selected route.',
+        source:
+          'modules/analysis/src/raster-analysis/depth-scale-consistency/depth-scale-consistency-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_DEPTH_SCALE_FRAME_GAP',
+        maximum: 16777216,
+        reason: 'Bounds the exact frame gap represented in float32.',
+        source:
+          'modules/analysis/src/raster-analysis/depth-scale-consistency/depth-scale-consistency-parameters.ts'
+      }
+    ]
+  },
+  GPUPoseGraphOptimization: {
+    tier: 'scale',
+    limitation:
+      'Uses bounded Gauss–Newton or Levenberg–Marquardt with robust losses and caller-supplied incidence CSR.',
+    limits: [
+      {
+        name: 'POSE_GRAPH_MAXIMUM_NODE_COUNT',
+        maximum: 1024,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/pose-graph-optimization/pose-graph-optimization-parameters.ts'
+      },
+      {
+        name: 'POSE_GRAPH_MAXIMUM_EDGE_COUNT',
+        maximum: 8192,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/pose-graph-optimization/pose-graph-optimization-parameters.ts'
+      },
+      {
+        name: 'POSE_GRAPH_MAXIMUM_NODE_DEGREE',
+        maximum: 64,
+        reason: 'Bounds the numerical or work range of the selected route.',
+        source:
+          'modules/analysis/src/raster-analysis/pose-graph-optimization/pose-graph-optimization-parameters.ts'
+      },
+      {
+        name: 'POSE_GRAPH_MAXIMUM_ITERATIONS',
+        maximum: 24,
+        reason: 'Bounds the solver dispatch or per-row iteration budget.',
+        source:
+          'modules/analysis/src/raster-analysis/pose-graph-optimization/pose-graph-optimization-parameters.ts'
+      },
+      {
+        name: 'POSE_GRAPH_MAXIMUM_LINEAR_ITERATIONS',
+        maximum: 64,
+        reason: 'Bounds the solver dispatch or per-row iteration budget.',
+        source:
+          'modules/analysis/src/raster-analysis/pose-graph-optimization/pose-graph-optimization-parameters.ts'
+      }
+    ]
+  },
+  GPURigExtrinsicCalibration: {
+    tier: 'reference',
+    limitation:
+      'Anchors camera zero. Match observations use seeded bounded consensus and require metric depth or a known baseline to fix scale.',
+    limits: [
+      {
+        name: 'MAXIMUM_RIG_CAMERA_COUNT',
+        maximum: 6,
+        reason: 'Bounds the number of staged inputs or command groups.',
+        source:
+          'modules/analysis/src/raster-analysis/rig-extrinsic-calibration/rig-extrinsic-calibration-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_RIG_OBSERVATION_COUNT',
+        maximum: 32,
+        reason: 'Bounds the number of staged inputs or command groups.',
+        source:
+          'modules/analysis/src/raster-analysis/rig-extrinsic-calibration/rig-extrinsic-calibration-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_RIG_MATCH_COUNT',
+        maximum: 256,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/rig-extrinsic-calibration/rig-extrinsic-calibration-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_RIG_KEYPOINT_COUNT',
+        maximum: 65536,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/rig-extrinsic-calibration/rig-extrinsic-calibration-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_RIG_HYPOTHESIS_COUNT',
+        maximum: 256,
+        reason: 'Bounds the consensus search and winner reduction.',
+        source:
+          'modules/analysis/src/raster-analysis/rig-extrinsic-calibration/rig-extrinsic-calibration-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_RIG_ITERATION_COUNT',
+        maximum: 32,
+        reason: 'Bounds the solver dispatch or per-row iteration budget.',
+        source:
+          'modules/analysis/src/raster-analysis/rig-extrinsic-calibration/rig-extrinsic-calibration-parameters.ts'
+      }
+    ]
+  },
   GPUKeyframeSelection: {
     tier: 'reference',
     limitation:
@@ -5842,6 +6286,73 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
           'Bounds the magnitude of observations and principal-point components before calibration.',
         source:
           'modules/analysis/src/raster-analysis/image-feature-match/keyframe-selection/keyframe-selection-parameters.ts'
+      }
+    ]
+  },
+  GPULoopPoseCorrespondences: {
+    tier: 'scale',
+    limitation: 'Requires rectified candidate depth and matching frame stamps.',
+    limits: [
+      {
+        name: 'MAXIMUM_ROW_COUNT',
+        maximum: 11184810,
+        reason: 'Bounds packed match, keypoint, retrieval and depth ranges by storage capacity.',
+        source:
+          'modules/analysis/src/raster-analysis/place-recognition/gpu-loop-pose-correspondences.ts'
+      }
+    ]
+  },
+  GPULoopPoseEdge: {
+    tier: 'scale',
+    limitation: 'Qualifies one existing graph edge at a time in a common local metric world frame.',
+    limits: [
+      {
+        name: 'MAXIMUM_EXACT_INLIER_COUNT',
+        maximum: 16777216,
+        reason: 'Keeps the minimum inlier threshold in the exact float32 integer range.',
+        source: 'modules/analysis/src/raster-analysis/place-recognition/gpu-loop-pose-edge.ts'
+      }
+    ]
+  },
+  GPUPlaceRecognition: {
+    tier: 'reference',
+    limitation:
+      'Uses caller-owned keyframe state, optional PCA whitening, and a recent-frame exclusion window. Geometric verification is a separate stage.',
+    limits: [
+      {
+        name: 'MAXIMUM_PATCH_COUNT',
+        maximum: 4096,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/place-recognition/place-recognition-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_EMBEDDING_WIDTH',
+        maximum: 1024,
+        reason: 'Bounds vector width and scratch storage.',
+        source:
+          'modules/analysis/src/raster-analysis/place-recognition/place-recognition-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_KEYFRAME_COUNT',
+        maximum: 2048,
+        reason: 'Bounds the number of staged inputs or command groups.',
+        source:
+          'modules/analysis/src/raster-analysis/place-recognition/place-recognition-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_RESULT_COUNT',
+        maximum: 32,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/place-recognition/place-recognition-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_POWER',
+        maximum: 16,
+        reason: 'Bounds the numerical or work range of the selected route.',
+        source:
+          'modules/analysis/src/raster-analysis/place-recognition/place-recognition-parameters.ts'
       }
     ]
   },
@@ -5882,6 +6393,187 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         maximum: 64,
         reason: 'Bounds refinements after the fixed coarse camera probes.',
         source: 'modules/analysis/src/raster-analysis/image-geometry/image-geometry-camera.ts'
+      }
+    ]
+  },
+  GPUPointAttributeSample: {
+    tier: 'scale',
+    limitation:
+      'Bilinear support uses valid neighbors. A bounded nearest-valid search handles incomplete support; invalid numeric outputs are NaN.',
+    limits: [
+      {
+        name: 'MAXIMUM_POINT_ATTRIBUTE_AXIS',
+        maximum: 4096,
+        reason: 'Bounds dimensions used in packed addressing.',
+        source:
+          'modules/analysis/src/raster-analysis/point-attribute-sample/point-attribute-sample-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_POINT_ATTRIBUTE_PIXELS',
+        maximum: 8388608,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/point-attribute-sample/point-attribute-sample-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_POINT_ATTRIBUTE_POINTS',
+        maximum: 65536,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/point-attribute-sample/point-attribute-sample-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_POINT_ATTRIBUTE_PAIRS',
+        maximum: 65536,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/point-attribute-sample/point-attribute-sample-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_POINT_ATTRIBUTE_SEARCH_RADIUS',
+        maximum: 8,
+        reason: 'Bounds the numerical or work range of the selected route.',
+        source:
+          'modules/analysis/src/raster-analysis/point-attribute-sample/point-attribute-sample-parameters.ts'
+      }
+    ]
+  },
+  GPUDepthUnprojection: {
+    tier: 'scale',
+    limitation:
+      'Supports axial depth, range, or affine-mapped relative depth. Optional Brown-Conrady inversion uses bounded fixed-point updates subject to device limits.',
+    limits: [
+      {
+        name: 'MAXIMUM_IMAGE_AXIS',
+        maximum: 16384,
+        reason: 'Bounds dimensions used in packed addressing.',
+        source:
+          'modules/analysis/src/raster-analysis/depth-unprojection/depth-unprojection-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_PIXEL_COUNT',
+        maximum: 268435455,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/depth-unprojection/depth-unprojection-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_DISTORTION_ITERATIONS',
+        maximum: 32,
+        reason: 'Bounds the solver dispatch or per-row iteration budget.',
+        source:
+          'modules/analysis/src/raster-analysis/depth-unprojection/depth-unprojection-parameters.ts'
+      }
+    ]
+  },
+  GPUPerceptionMetrics: {
+    tier: 'reference',
+    limitation:
+      'Point matching and AP3D use bounded greedy matching. The oriented-box route assumes a common +Z-up frame.',
+    limits: [
+      {
+        name: 'MAXIMUM_PERCEPTION_METRIC_ROWS',
+        maximum: 4194304,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/perception-metrics/perception-metrics-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_PERCEPTION_METRIC_INSTANCES',
+        maximum: 256,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/perception-metrics/perception-metrics-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_PERCEPTION_POINT_PREDICTIONS',
+        maximum: 300,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/perception-metrics/perception-metrics-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_PERCEPTION_METRIC_THRESHOLDS',
+        maximum: 32,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/perception-metrics/perception-metrics-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_PERCEPTION_BOX_HORIZONTAL_ASPECT_RATIO',
+        maximum: 1048576,
+        reason: 'Bounds supported box proportions.',
+        source:
+          'modules/analysis/src/raster-analysis/perception-metrics/perception-metrics-parameters.ts'
+      }
+    ]
+  },
+  GPUPerceptionBoxRecordAdapter: {
+    tier: 'scale',
+    limitation:
+      'Rejects unsupported tilt or box proportions per row and preserves metric confidence.',
+    limits: [
+      {
+        name: 'MAXIMUM_PERCEPTION_METRIC_INSTANCES',
+        maximum: 256,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/perception-metrics/perception-metrics-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_PERCEPTION_BOX_HORIZONTAL_ASPECT_RATIO',
+        maximum: 1048576,
+        reason: 'Bounds supported box proportions.',
+        source:
+          'modules/analysis/src/raster-analysis/perception-metrics/perception-metrics-parameters.ts'
+      }
+    ]
+  },
+  GPUPerceptionMaskLabelStack: {
+    tier: 'scale',
+    limitation: 'Uses a common clip-wide table of object slots and certified masks.',
+    limits: [
+      {
+        name: 'MAXIMUM_PERCEPTION_MASK_LABEL_FRAME_COUNT',
+        maximum: 256,
+        reason: 'Bounds the number of staged frames and matches the track clip limit.',
+        source:
+          'modules/analysis/src/raster-analysis/perception-metrics/gpu-perception-mask-label-stack.ts'
+      },
+      {
+        name: 'MAXIMUM_PERCEPTION_METRIC_INSTANCES',
+        maximum: 256,
+        reason: 'Bounds the number of object slots in the clip.',
+        source:
+          'modules/analysis/src/raster-analysis/perception-metrics/perception-metrics-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_PERCEPTION_METRIC_ROWS',
+        maximum: 4194304,
+        reason: 'Bounds the number of packed label pixels across the clip.',
+        source:
+          'modules/analysis/src/raster-analysis/perception-metrics/perception-metrics-parameters.ts'
+      }
+    ]
+  },
+  GPUPerceptionLabelMaskStack: {
+    tier: 'scale',
+    limitation:
+      'Uses zero-based instance slots. The background sentinel is outside the live slot range.',
+    limits: [
+      {
+        name: 'MAXIMUM_PERCEPTION_METRIC_INSTANCES',
+        maximum: 256,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/perception-metrics/perception-metrics-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_PERCEPTION_METRIC_ROWS',
+        maximum: 4194304,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/raster-analysis/perception-metrics/perception-metrics-parameters.ts'
       }
     ]
   },
@@ -6003,6 +6695,117 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUTextPointing: {
+    tier: 'reference',
+    limitation:
+      'Uses bounded greedy suppression and optional full-image mask distance transforms. Point coordinates use integer pixel centers.',
+    limits: [
+      {
+        name: 'GPU_TEXT_POINTING_LIMITS.maximumObjectCount',
+        maximum: 300,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source: 'modules/analysis/src/raster-analysis/text-pointing/text-pointing-parameters.ts'
+      },
+      {
+        name: 'GPU_TEXT_POINTING_LIMITS.maximumImageDimension',
+        maximum: 16384,
+        reason: 'Bounds dimensions used in packed addressing.',
+        source: 'modules/analysis/src/raster-analysis/text-pointing/text-pointing-parameters.ts'
+      },
+      {
+        name: 'GPU_TEXT_POINTING_LIMITS.maximumMaskCount',
+        maximum: 8,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source: 'modules/analysis/src/raster-analysis/text-pointing/text-pointing-parameters.ts'
+      },
+      {
+        name: 'GPU_TEXT_POINTING_LIMITS.maximumMaskDimension',
+        maximum: 1024,
+        reason: 'Bounds dimensions used in packed addressing.',
+        source: 'modules/analysis/src/raster-analysis/text-pointing/text-pointing-parameters.ts'
+      },
+      {
+        name: 'GPU_TEXT_POINTING_LIMITS.maximumPaddedMaskCellCount',
+        maximum: 4194304,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source: 'modules/analysis/src/raster-analysis/text-pointing/text-pointing-parameters.ts'
+      },
+      {
+        name: 'GPU_TEXT_POINTING_LIMITS.maximumPatchCount',
+        maximum: 4096,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source: 'modules/analysis/src/raster-analysis/text-pointing/text-pointing-parameters.ts'
+      },
+      {
+        name: 'GPU_TEXT_POINTING_LIMITS.maximumExemplarWidth',
+        maximum: 1024,
+        reason: 'Bounds vector width and scratch storage.',
+        source: 'modules/analysis/src/raster-analysis/text-pointing/text-pointing-parameters.ts'
+      }
+    ]
+  },
+  GPUSmolVLM: {
+    tier: 'scale',
+    limitation:
+      'Uses caller-owned float32 weights and prepared NCHW tiles. The in-graph token budget also depends on model shape and command count.',
+    limits: [
+      {
+        name: 'SMOLVLM_MAXIMUM_PROMPT_LENGTH',
+        maximum: 2048,
+        reason: 'Bounds the numerical or work range of the selected route.',
+        source: 'modules/analysis/src/raster-analysis/smolvlm/smolvlm-parameters.ts'
+      },
+      {
+        name: 'SMOLVLM_MAXIMUM_UNROLLED_NEW_TOKENS',
+        maximum: 32,
+        reason: 'Bounds the number of staged inputs or command groups.',
+        source: 'modules/analysis/src/raster-analysis/smolvlm/smolvlm-parameters.ts'
+      },
+      {
+        name: 'SMOLVLM_MAXIMUM_TILES',
+        maximum: 32,
+        reason: 'Bounds the number of staged inputs or command groups.',
+        source: 'modules/analysis/src/raster-analysis/smolvlm/smolvlm-parameters.ts'
+      }
+    ]
+  },
+  GPUSmolVLMDecodeStep: {
+    tier: 'scale',
+    limitation: 'Consumes one prefilled caller-owned continuation and updates its cache in place.',
+    limits: [
+      {
+        name: 'continuation.capacity',
+        maximum: 8192,
+        reason: 'Bounds the number of positions in the resident decoder cache.',
+        source: 'modules/analysis/src/raster-analysis/smolvlm/smolvlm-parameters.ts'
+      }
+    ]
+  },
+  GPUFlorence2: {
+    tier: 'scale',
+    limitation:
+      'Uses caller-owned float32 weights and resident cross- and self-attention views. Task-token decoding to pixel boxes is a separate host operation.',
+    limits: [
+      {
+        name: 'FLORENCE2_MAXIMUM_IMAGE_SIZE',
+        maximum: 768,
+        reason: 'Bounds the numerical or work range of the selected route.',
+        source: 'modules/analysis/src/raster-analysis/florence2/florence2-parameters.ts'
+      },
+      {
+        name: 'FLORENCE2_MAXIMUM_POSITION_COUNT',
+        maximum: 1024,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source: 'modules/analysis/src/raster-analysis/florence2/florence2-parameters.ts'
+      },
+      {
+        name: 'FLORENCE2_MAXIMUM_VOCABULARY_SIZE',
+        maximum: 65536,
+        reason: 'Bounds vector width and scratch storage.',
+        source: 'modules/analysis/src/raster-analysis/florence2/florence2-parameters.ts'
+      }
+    ]
+  },
   GPUDFineObjectDetectionHead: {
     tier: 'scale',
     limitation:
@@ -6075,6 +6878,54 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         maximum: 2 ** 22,
         reason: 'Bounds raster axes for integer coordinate arithmetic.',
         source: 'modules/analysis/src/raster-analysis/model-tensor/model-capability.ts'
+      }
+    ]
+  },
+  GPUSmolVLMFrameTiles: {
+    tier: 'scale',
+    limitation: 'Uses the SmolVLM-256M-Instruct split-image processor and 512-square RGB tiles.',
+    limits: [
+      {
+        name: 'SMOLVLM_MAXIMUM_FRAME_TILE_COUNT',
+        maximum: 17,
+        reason: 'Bounds the local tiles in the 2048-square split grid plus one global tile.',
+        source:
+          'modules/analysis/src/raster-analysis/video-frame-tensor/smolvlm-frame-parameters.ts'
+      }
+    ]
+  },
+  GPUVideoFrameTensor: {
+    tier: 'scale',
+    limitation:
+      'Binds a sampled texture or an encoding-scoped external texture. Crop and identity transforms use edge-origin coordinates.',
+    limits: [
+      {
+        name: 'MAXIMUM_VIDEO_FRAME_AXIS',
+        maximum: 8192,
+        reason: 'Bounds dimensions used in packed addressing.',
+        source:
+          'modules/analysis/src/raster-analysis/video-frame-tensor/video-frame-tensor-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_VIDEO_FRAME_DOWNSCALE',
+        maximum: 32,
+        reason: 'Bounds the support of the antialiased resampler.',
+        source:
+          'modules/analysis/src/raster-analysis/video-frame-tensor/video-frame-tensor-parameters.ts'
+      }
+    ]
+  },
+  GPUCameraRigFrames: {
+    tier: 'scale',
+    limitation:
+      'Uses caller-provided metadata windows and exact offset-adjusted timestamps. One model tensor shape and layout applies to all camera slots.',
+    limits: [
+      {
+        name: 'MAXIMUM_CAMERA_RIG_CAMERA_COUNT',
+        maximum: 16,
+        reason: 'Bounds the number of staged inputs or command groups.',
+        source:
+          'modules/analysis/src/raster-analysis/camera-rig-frames/camera-rig-frames-parameters.ts'
       }
     ]
   },
@@ -10468,6 +11319,187 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         reason: 'Bounds float32 scaling before residuals are squared.',
         source:
           'modules/analysis/src/pointcloud-analysis/plane-segmentation/plane-segmentation-parameters.ts'
+      }
+    ]
+  },
+  GPUObjectBoxes3D: {
+    tier: 'scale',
+    limitation:
+      'Fits visible support; truncated hull chains and incomplete objects are represented by per-box evidence flags.',
+    limits: [
+      {
+        name: 'GPU_OBJECT_BOXES_3D_MAXIMUM_PIXELS',
+        maximum: 2097152,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/pointcloud-analysis/object-boxes-3d/object-boxes-3d-parameters.ts'
+      },
+      {
+        name: 'GPU_OBJECT_BOXES_3D_MAXIMUM_OBJECTS',
+        maximum: 256,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/pointcloud-analysis/object-boxes-3d/object-boxes-3d-parameters.ts'
+      },
+      {
+        name: 'GPU_OBJECT_BOXES_3D_MAXIMUM_CHAIN_VERTICES',
+        maximum: 128,
+        reason: 'Bounds local hull merging work.',
+        source:
+          'modules/analysis/src/pointcloud-analysis/object-boxes-3d/object-boxes-3d-parameters.ts'
+      }
+    ]
+  },
+  GPUObjectBoxTransform: {
+    tier: 'scale',
+    limitation:
+      'Merge uses support-weighted centers and an approximate union along a common heading. Non-rigid input is flagged.',
+    limits: [
+      {
+        name: 'GPU_OBJECT_BOX_TRANSFORM_MAXIMUM_OBJECTS',
+        maximum: 2097152,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/pointcloud-analysis/object-box-transform/object-box-transform-parameters.ts'
+      },
+      {
+        name: 'GPU_OBJECT_BOX_TRANSFORM_MAXIMUM_MERGE_OBJECTS',
+        maximum: 256,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/pointcloud-analysis/object-box-transform/object-box-transform-parameters.ts'
+      }
+    ]
+  },
+  GPUObjectRelations: {
+    tier: 'reference',
+    limitation:
+      'Gravity predicates can level slightly mismatched up vectors and mark approximation. Visibility tests one center ray against the fitted box proxies.',
+    limits: [
+      {
+        name: 'GPU_OBJECT_RELATIONS_MAXIMUM_OBJECT_COUNT',
+        maximum: 128,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/pointcloud-analysis/object-relations/object-relations-parameters.ts'
+      }
+    ]
+  },
+  GPUPointTrackPixelCentres: {
+    tier: 'scale',
+    limitation: 'Converts packed XY pairs and preserves their source order.',
+    limits: [
+      {
+        name: 'MAXIMUM_POINT_TRACK_PAIR_COUNT',
+        maximum: 4194304,
+        reason: 'Bounds the packed XY range by the consuming tracker’s maximum clip shape.',
+        source:
+          'modules/analysis/src/pointcloud-analysis/object-tracks-3d/gpu-point-track-pixel-centres.ts'
+      }
+    ]
+  },
+  GPUObjectTracks3D: {
+    tier: 'scale',
+    limitation:
+      'Uses coordinate-order medians and caller associations. Optional per-frame slot mapping preserves stable object IDs across changing label rasters.',
+    limits: [
+      {
+        name: 'MAXIMUM_OBJECT_TRACKS_3D_FRAME_COUNT',
+        maximum: 256,
+        reason: 'Bounds the number of staged inputs or command groups.',
+        source:
+          'modules/analysis/src/pointcloud-analysis/object-tracks-3d/object-tracks-3d-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_OBJECT_TRACKS_3D_OBJECT_COUNT',
+        maximum: 1024,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/pointcloud-analysis/object-tracks-3d/object-tracks-3d-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_OBJECT_TRACKS_3D_QUERY_COUNT',
+        maximum: 16384,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/pointcloud-analysis/object-tracks-3d/object-tracks-3d-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_OBJECT_TRACKS_3D_IMAGE_AXIS',
+        maximum: 16384,
+        reason: 'Bounds dimensions used in packed addressing.',
+        source:
+          'modules/analysis/src/pointcloud-analysis/object-tracks-3d/object-tracks-3d-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_OBJECT_TRACKS_3D_PIXEL_COUNT',
+        maximum: 8388608,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/pointcloud-analysis/object-tracks-3d/object-tracks-3d-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_OBJECT_TRACKS_3D_SAMPLE_COUNT',
+        maximum: 4194304,
+        reason: 'Bounds the declared row domain and associated GPU work.',
+        source:
+          'modules/analysis/src/pointcloud-analysis/object-tracks-3d/object-tracks-3d-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_OBJECT_TRACKS_3D_LABEL_SLOT_WORD_COUNT',
+        maximum: 4294967232,
+        reason: 'Keeps packed slot mapping offsets within uint32.',
+        source:
+          'modules/analysis/src/pointcloud-analysis/object-tracks-3d/object-tracks-3d-parameters.ts'
+      }
+    ]
+  },
+  GPUMultiCameraAssociation: {
+    tier: 'reference',
+    limitation:
+      'Uses deterministic greedy association in a caller-declared metric frame. Visibility is tested at the tracked center.',
+    limits: [
+      {
+        name: 'GPU_MULTI_CAMERA_MAXIMUM_CAMERA_COUNT',
+        maximum: 8,
+        reason: 'Bounds the number of staged inputs or command groups.',
+        source:
+          'modules/analysis/src/pointcloud-analysis/multi-camera-association/multi-camera-association-parameters.ts'
+      },
+      {
+        name: 'GPU_MULTI_CAMERA_MAXIMUM_DETECTION_COUNT',
+        maximum: 64,
+        reason: 'Bounds the number of staged inputs or command groups.',
+        source:
+          'modules/analysis/src/pointcloud-analysis/multi-camera-association/multi-camera-association-parameters.ts'
+      },
+      {
+        name: 'GPU_MULTI_CAMERA_MAXIMUM_TRACK_COUNT',
+        maximum: 64,
+        reason: 'Bounds the number of staged inputs or command groups.',
+        source:
+          'modules/analysis/src/pointcloud-analysis/multi-camera-association/multi-camera-association-parameters.ts'
+      },
+      {
+        name: 'GPU_MULTI_CAMERA_MAXIMUM_EMBEDDING_DIMENSION',
+        maximum: 1536,
+        reason: 'Bounds dimensions used in packed addressing.',
+        source:
+          'modules/analysis/src/pointcloud-analysis/multi-camera-association/multi-camera-association-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_IMAGE_AXIS',
+        maximum: 4096,
+        reason: 'Bounds dimensions used in packed addressing.',
+        source:
+          'modules/analysis/src/pointcloud-analysis/multi-camera-association/multi-camera-association-parameters.ts'
+      },
+      {
+        name: 'MAXIMUM_DLT_SWEEPS',
+        maximum: 16,
+        reason: 'Bounds the numerical or work range of the selected route.',
+        source:
+          'modules/analysis/src/pointcloud-analysis/multi-camera-association/multi-camera-association-parameters.ts'
       }
     ]
   },
@@ -16290,6 +17322,12 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
           'modules/analysis/src/gpu-spatial-analysis/scan-statistics/gpu-spatial-scan-statistic.ts'
       }
     ]
+  },
+  GPUQueryScope: {
+    tier: 'reference',
+    limitation:
+      'A scope is single-use. Query adapters choose the GPU kernels and the rows to gather.',
+    role: 'helper'
   }
 };
 

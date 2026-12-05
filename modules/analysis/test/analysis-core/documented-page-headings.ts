@@ -4,6 +4,64 @@
 /** Required headings per API page; empty lists explicitly classify narrative pages.
  * Update deliberately when an API moves, independently of the page being tested. */
 export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]>> = {
+  'analysis-core/byte-pair-tokenizer.md': ['BytePairTokenizer'],
+  'analysis-core/camera-geometry.md': ['GPUPoseRecordConvert'],
+  'analysis-core/neural-decode.md': [
+    'GPUNeuralKeyValueCache',
+    'GPUNeuralDecodeAttention',
+    'GPUNeuralMatVec',
+    'GPUNeuralRMSNorm',
+    'GPUNeuralSwiGLU',
+    'GPUNeuralTokenSampling'
+  ],
+  'analysis-core/perception-scheduler.md': ['PerceptionScheduler', 'PerceptionGraphRunner'],
+  'gpu-raster/birds-eye-view-fusion.md': ['GPUBirdsEyeViewFusion'],
+  'gpu-raster/camera-rig-frames.md': ['CameraRigFrameSynchronizer', 'GPUCameraRigFrames'],
+  'gpu-raster/cross-view-point-query.md': [
+    'GPUCrossViewPointQuery',
+    'GPUCrossViewPointQueryOperation'
+  ],
+  'gpu-raster/depth-reprojection.md': ['GPUDepthReprojection', 'GPUDepthReprojectionOperation'],
+  'gpu-raster/depth-scale-consistency.md': ['GPUDepthScaleConsistency'],
+  'gpu-raster/depth-tsdf-fusion.md': ['GPUDepthTSDFFusion', 'GPUTSDFESDF'],
+  'gpu-raster/depth-unprojection.md': ['GPUDepthUnprojection', 'GPUDepthUnprojectionOperation'],
+  'gpu-raster/epipolar-feature-search.md': ['GPUEpipolarFeatureSearch'],
+  'gpu-raster/florence2.md': ['GPUFlorence2'],
+  'gpu-raster/object-propagation.md': ['GPUObjectPropagation'],
+  'gpu-raster/perception-metrics.md': [
+    'GPUPerceptionMetrics',
+    'GPUPerceptionLabelMaskStack',
+    'GPUPerceptionMaskLabelStack'
+  ],
+  'gpu-raster/place-recognition.md': [
+    'GPUPlaceRecognition',
+    'GPULoopPoseCorrespondences',
+    'GPULoopPoseEdge'
+  ],
+  'gpu-raster/point-attribute-sample.md': [
+    'GPUPointAttributeSample',
+    'GPUPointAttributeSampleOperation'
+  ],
+  'gpu-raster/pose-graph-optimization.md': ['GPUPoseGraphOptimization'],
+  'gpu-raster/rig-extrinsic-calibration.md': ['GPURigExtrinsicCalibration'],
+  'gpu-raster/smolvlm.md': ['GPUSmolVLM', 'GPUSmolVLMDecodeStep'],
+  'gpu-raster/text-pointing.md': ['GPUTextPointing'],
+  'gpu-raster/video-frame-tensor.md': [
+    'GPUVideoFrameTensor',
+    'GPUSmolVLMFrameTiles',
+    'VideoFrameReplaySource'
+  ],
+  'gpu-spatial-analysis/spatial-perception-query.md': ['SpatialPerceptionQuery', 'GPUQueryScope'],
+  'pointcloud-analysis/multi-camera-association.md': ['GPUMultiCameraAssociation'],
+  'pointcloud-analysis/object-box-transform.md': ['GPUObjectBoxTransform'],
+  'pointcloud-analysis/object-boxes-3d.md': ['GPUObjectBoxes3D'],
+  'pointcloud-analysis/object-relations.md': ['GPUObjectRelations', 'GPUObjectRelationsOperation'],
+  'pointcloud-analysis/object-tracks-3d.md': [
+    'GPUObjectTracks3D',
+    'GPUPointTrackPixelCentres',
+    'GPUObjectTracks3DOperation'
+  ],
+  'pointcloud-analysis/perception-metrics-adapters.md': ['GPUPerceptionBoxRecordAdapter'],
   'analysis-core/dirty-region-invalidation.md': ['GPUDirtyRegionInvalidation'],
   'analysis-core/ensemble-kalman-filter.md': [
     'GPUEnsembleKalmanFilter',

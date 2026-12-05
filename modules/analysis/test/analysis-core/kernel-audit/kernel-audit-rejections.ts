@@ -17,6 +17,7 @@ import {RTS_TIME_SERIES_REJECTIONS} from './rejections-rts-time-series';
 import {RTS04_RTS07_MONITORING_EOF_REJECTIONS} from './rejections-rts04-rts07-monitoring-eof';
 import {RTS05_COMPOSITING_REJECTIONS} from './rejections-rts05-compositing';
 import {RTS_01_03_EMBEDDING_FDR_REJECTIONS} from './rejections-rts-01-03-embedding-fdr';
+import {SPATIAL_PERCEPTION_REJECTIONS} from './rejections-spatial-perception';
 import {STATISTICS_REJECTIONS} from './rejections-statistics';
 import {TERRAIN_REJECTIONS} from './rejections-terrain';
 import {MOVEMENT_SEMANTICS_REJECTIONS} from './rejections-movement-semantics';
@@ -117,6 +118,7 @@ const rejectionTables: readonly KernelAuditRejection[] = [
   ...VALUE_CUBE_REJECTIONS,
   ...MOVEMENT_SEMANTICS_REJECTIONS,
   ...RASTER_REJECTIONS,
+  ...SPATIAL_PERCEPTION_REJECTIONS,
   ...RTS_TIME_SERIES_REJECTIONS,
   ...RTS04_RTS07_MONITORING_EOF_REJECTIONS,
   ...RTS05_COMPOSITING_REJECTIONS,

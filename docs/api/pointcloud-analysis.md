@@ -7,6 +7,17 @@ filtering and octree construction (`GPUPointCloudVoxelDownsample`, `GPUPointClou
 `GPUPointCloudOctree`) are owned by luma.gl: see
 [`@luma.gl/graph/gpu-pointcloud`](https://luma.gl/docs/api-reference/experimental/gpu-pointcloud).
 
+## Object geometry and tracking
+
+- [3D object boxes](./pointcloud-analysis/object-boxes-3d.md)
+- [3D object relations](./pointcloud-analysis/object-relations.md)
+- [3D object tracks](./pointcloud-analysis/object-tracks-3d.md)
+- [Multi-camera object association](./pointcloud-analysis/multi-camera-association.md)
+- [3D object box transforms](./pointcloud-analysis/object-box-transform.md)
+- [Perception box record adapter](./pointcloud-analysis/perception-metrics-adapters.md)
+
+## Point cloud operations
+
 | Operation | Result | Cost |
 | --- | --- | --- |
 | `GPUPointCloudNeighborhoods` | Bounded nearest 3D neighbors and actual radius support | With `grid`: sort + visited candidates × capacity. Without: O(queries × points × capacity), refused above 2^27 query-point pairs |

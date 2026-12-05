@@ -174,6 +174,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUParticleFilterLocalization']
   },
   {
+    id: 'pose-record-convert',
+    title: 'Rigid pose record conversion',
+    status: 'available',
+    domain: 'execution',
+    stage: 'transform',
+    summary:
+      'Converts matrix and quaternion pose records or inverts rigid matrix records in a batch.',
+    inputs: ['attributes'],
+    outputs: ['attributes'],
+    coordinateModels: ['local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUPoseRecordConvert']
+  },
+  {
     id: 'neural-compute-kernels',
     title: 'Neural compute kernels',
     status: 'available',
@@ -195,6 +209,27 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
       'GPUNeuralMatMul',
       'GPUNeuralResidualLayerNorm',
       'GPUNeuralRotaryEmbedding'
+    ]
+  },
+  {
+    id: 'neural-decode-kernels',
+    title: 'Autoregressive neural decode',
+    status: 'available',
+    domain: 'execution',
+    stage: 'infer',
+    summary:
+      'Builds resident key/value cache, one-token attention and projection, normalization, gating and token selection stages.',
+    inputs: ['attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    coordinateModels: ['none'],
+    outputBound: 'fixed-sized',
+    operators: [
+      'GPUNeuralKeyValueCache',
+      'GPUNeuralDecodeAttention',
+      'GPUNeuralMatVec',
+      'GPUNeuralRMSNorm',
+      'GPUNeuralSwiGLU',
+      'GPUNeuralTokenSampling'
     ]
   },
   {
@@ -2067,6 +2102,47 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUSemanticVoxelFusion']
   },
   {
+    id: 'depth-tsdf-fusion',
+    title: 'Depth TSDF fusion',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'aggregate',
+    summary:
+      'Integrates calibrated depth and optional color into a persistent projective signed-distance volume.',
+    inputs: ['surface', 'voxel-grid', 'attributes', 'parameters'],
+    outputs: ['voxel-grid', 'attributes', 'summary'],
+    coordinateModels: ['grid', 'local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUDepthTSDFFusion']
+  },
+  {
+    id: 'tsdf-esdf',
+    title: 'TSDF Euclidean distance field',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'transform',
+    summary: 'Computes bounded signed metric distances to observed TSDF edge crossings.',
+    inputs: ['voxel-grid', 'attributes', 'parameters'],
+    outputs: ['voxel-grid', 'attributes', 'summary'],
+    coordinateModels: ['grid', 'local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUTSDFESDF']
+  },
+  {
+    id: 'birds-eye-view-fusion',
+    title: 'Bird’s-eye-view fusion',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'aggregate',
+    summary:
+      'Fuses calibrated depth and optional class probabilities into a ground-plane occupancy raster.',
+    inputs: ['surface', 'attributes', 'parameters'],
+    outputs: ['surface', 'attributes', 'summary'],
+    coordinateModels: ['grid', 'planar', 'local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUBirdsEyeViewFusion']
+  },
+  {
     id: 'raster-volume-occupancy-fusion',
     title: 'Dense volume occupancy fusion',
     status: 'available',
@@ -2272,6 +2348,19 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUVideoSegmentAnything2']
   },
   {
+    id: 'object-propagation',
+    title: 'Image object propagation',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'transform',
+    summary: 'Propagates instance labels and updates object boxes using aligned optical flow.',
+    inputs: ['surface', 'regions', 'attributes', 'parameters'],
+    outputs: ['surface', 'regions', 'attributes', 'summary'],
+    coordinateModels: ['grid'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUObjectPropagation']
+  },
+  {
     id: 'video-segment-anything',
     title: 'Promptable video segmentation',
     status: 'available',
@@ -2397,6 +2486,90 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUDepthOdometry']
   },
   {
+    id: 'cross-view-point-query',
+    title: 'Cross-view point query',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'relate',
+    summary:
+      'Projects pixels between calibrated views and classifies visibility from metric axial depth.',
+    inputs: ['surface', 'points', 'attributes', 'parameters'],
+    outputs: ['points', 'lines', 'attributes', 'summary'],
+    coordinateModels: ['grid', 'local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUCrossViewPointQuery']
+  },
+  {
+    id: 'epipolar-feature-search',
+    title: 'Epipolar feature search',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'relate',
+    summary:
+      'Searches a calibrated epipolar segment for dense-feature correspondences and reports ambiguity.',
+    inputs: ['points', 'lines', 'attributes', 'parameters'],
+    outputs: ['points', 'attributes', 'summary'],
+    coordinateModels: ['grid'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUEpipolarFeatureSearch']
+  },
+  {
+    id: 'depth-reprojection',
+    title: 'Depth reprojection',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'transform',
+    summary:
+      'Propagates metric axial depth to the current camera grid and reports age and coverage.',
+    inputs: ['surface', 'attributes', 'parameters'],
+    outputs: ['surface', 'attributes', 'summary'],
+    coordinateModels: ['grid', 'local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUDepthReprojection']
+  },
+  {
+    id: 'depth-scale-consistency',
+    title: 'Temporal depth scale consistency',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'infer',
+    summary:
+      'Aligns monocular depth to metric references and smooths log scale over successive frames.',
+    inputs: ['surface', 'points', 'attributes', 'parameters'],
+    outputs: ['surface', 'attributes', 'summary'],
+    coordinateModels: ['grid', 'local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUDepthScaleConsistency']
+  },
+  {
+    id: 'pose-graph-optimization',
+    title: 'SE(3) pose graph optimization',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'infer',
+    summary:
+      'Refines anchored rigid poses against caller-supplied odometry and loop-closure constraints.',
+    inputs: ['attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    coordinateModels: ['local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUPoseGraphOptimization']
+  },
+  {
+    id: 'rig-extrinsic-calibration',
+    title: 'Camera rig extrinsic calibration',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'infer',
+    summary:
+      'Fits camera-to-rig transforms jointly from synchronized matches or known target observations.',
+    inputs: ['points', 'pairs', 'surface', 'attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    coordinateModels: ['grid', 'local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPURigExtrinsicCalibration']
+  },
+  {
     id: 'keyframe-selection',
     title: 'Camera keyframe selection',
     status: 'available',
@@ -2409,6 +2582,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     coordinateModels: ['planar', 'local-cartesian'],
     outputBound: 'capacity-bounded',
     operators: ['GPUKeyframeSelection']
+  },
+  {
+    id: 'place-recognition',
+    title: 'Visual place recognition',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'relate',
+    summary:
+      'Pools dense patch descriptors and retrieves past keyframe candidates by cosine similarity.',
+    inputs: ['attributes', 'parameters'],
+    outputs: ['attributes', 'pairs', 'summary'],
+    coordinateModels: ['none'],
+    outputBound: 'capacity-bounded',
+    operators: ['GPUPlaceRecognition', 'GPULoopPoseCorrespondences', 'GPULoopPoseEdge']
   },
   {
     id: 'image-feature-match-lightglue',
@@ -2437,6 +2624,74 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     coordinateModels: ['grid', 'local-cartesian'],
     outputBound: 'fixed-sized',
     operators: ['GPUImageGeometryEstimate']
+  },
+  {
+    id: 'point-attribute-sample',
+    title: 'Pixel point attribute sampling',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'analyze',
+    summary:
+      'Samples axial depth, camera-frame positions, normals and optional range and pair distances.',
+    inputs: ['surface', 'points', 'attributes', 'pairs'],
+    outputs: ['points', 'attributes'],
+    coordinateModels: ['grid', 'local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUPointAttributeSample']
+  },
+  {
+    id: 'depth-unprojection',
+    title: 'Depth unprojection',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'transform',
+    summary:
+      'Lifts depth pixels to local or world points with source-pixel lineage and optional attributes.',
+    inputs: ['surface', 'attributes', 'parameters'],
+    outputs: ['points', 'attributes', 'summary'],
+    coordinateModels: ['grid', 'local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUDepthUnprojection']
+  },
+  {
+    id: 'perception-metrics',
+    title: 'Perception metrics',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'analyze',
+    summary:
+      'Scores aligned depth, normals, points, masks and oriented boxes against reference observations.',
+    inputs: ['surface', 'points', 'regions', 'attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    coordinateModels: ['grid', 'local-cartesian'],
+    outputBound: 'mixed',
+    operators: ['GPUPerceptionMetrics']
+  },
+  {
+    id: 'perception-box-record-adapter',
+    title: 'Perception box record adaptation',
+    status: 'available',
+    domain: 'point-cloud-analysis',
+    stage: 'transform',
+    summary: 'Converts fitted v1 boxes to +Z-up AP3D rows in a caller-declared metric frame.',
+    inputs: ['attributes', 'parameters'],
+    outputs: ['points', 'attributes'],
+    coordinateModels: ['local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUPerceptionBoxRecordAdapter']
+  },
+  {
+    id: 'perception-label-mask-stack',
+    title: 'Perception label and mask conversion',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'transform',
+    summary: 'Expands labels into binary mask planes and builds exclusive label clips from masks.',
+    inputs: ['surface', 'regions'],
+    outputs: ['surface', 'attributes'],
+    coordinateModels: ['grid'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUPerceptionLabelMaskStack', 'GPUPerceptionMaskLabelStack']
   },
   {
     id: 'image-height-surface',
@@ -2493,6 +2748,47 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUImageObjectDetection']
   },
   {
+    id: 'text-pointing',
+    title: 'Text and exemplar pointing',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'infer',
+    summary:
+      'Publishes one pixel point per retained detector instance using text matches, exemplar matches or selected phrases.',
+    inputs: ['regions', 'attributes', 'surface', 'parameters'],
+    outputs: ['points', 'attributes', 'summary'],
+    coordinateModels: ['grid', 'planar'],
+    outputBound: 'capacity-bounded',
+    operators: ['GPUTextPointing']
+  },
+  {
+    id: 'smolvlm',
+    title: 'SmolVLM image and text generation',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'infer',
+    summary:
+      'Runs native SmolVLM image and text generation and advances a resident continuation one token at a time.',
+    inputs: ['surface', 'attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    coordinateModels: ['grid', 'none'],
+    outputBound: 'capacity-bounded',
+    operators: ['GPUSmolVLM', 'GPUSmolVLMDecodeStep']
+  },
+  {
+    id: 'florence2',
+    title: 'Florence-2 image and text grounding',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'infer',
+    summary: 'Encodes prepared images and task prompts or runs one Florence-2 decoder step.',
+    inputs: ['surface', 'attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    coordinateModels: ['grid', 'none'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUFlorence2']
+  },
+  {
     id: 'dfine-object-detection-head',
     title: 'D-FINE object detection head',
     status: 'available',
@@ -2517,6 +2813,33 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     coordinateModels: ['grid'],
     outputBound: 'fixed-sized',
     operators: ['GPUModelTensorInput']
+  },
+  {
+    id: 'video-frame-tensor',
+    title: 'Video frame tensor preparation',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'transform',
+    summary:
+      'Converts a sampled video frame to a model-ready tensor and optionally publishes frame identity.',
+    inputs: ['surface', 'attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    coordinateModels: ['grid'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUVideoFrameTensor', 'GPUSmolVLMFrameTiles']
+  },
+  {
+    id: 'camera-rig-frames',
+    title: 'Synchronized camera rig frames',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'transform',
+    summary: 'Selects timestamp-aligned camera frames and publishes a batched model tensor.',
+    inputs: ['surface', 'attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    coordinateModels: ['grid', 'local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUCameraRigFrames']
   },
   {
     id: 'raster-model-tensor-output',
@@ -3584,6 +3907,75 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     coordinateModels: ['planar', 'local-cartesian'],
     outputBound: 'mixed',
     operators: ['GPUPointCloudPlaneSegmentation']
+  },
+  {
+    id: 'object-boxes-3d',
+    title: 'Oriented 3D object boxes',
+    status: 'available',
+    domain: 'point-cloud-analysis',
+    stage: 'construct',
+    summary: 'Fits gravity-aligned oriented boxes to instance labels and a camera-frame point map.',
+    inputs: ['surface', 'regions', 'points', 'attributes', 'parameters'],
+    outputs: ['attributes'],
+    coordinateModels: ['grid', 'local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUObjectBoxes3D']
+  },
+  {
+    id: 'object-box-transform',
+    title: '3D object box transforms',
+    status: 'available',
+    domain: 'point-cloud-analysis',
+    stage: 'transform',
+    summary:
+      'Transforms oriented box records to a common frame and optionally merges associated boxes.',
+    inputs: ['attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    coordinateModels: ['local-cartesian'],
+    outputBound: 'mixed',
+    operators: ['GPUObjectBoxTransform']
+  },
+  {
+    id: 'object-relations',
+    title: '3D object relations',
+    status: 'available',
+    domain: 'point-cloud-analysis',
+    stage: 'relate',
+    summary:
+      'Computes ordered pair relations, solid-box distances, ranked neighbors and center-ray visibility.',
+    inputs: ['attributes', 'parameters'],
+    outputs: ['pairs', 'attributes', 'summary'],
+    coordinateModels: ['local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUObjectRelations']
+  },
+  {
+    id: 'object-tracks-3d',
+    title: '3D object trajectories',
+    status: 'available',
+    domain: 'point-cloud-analysis',
+    stage: 'construct',
+    summary:
+      'Lifts aligned labels and tracked queries through clip geometry and estimates 3D positions and velocities.',
+    inputs: ['surface', 'regions', 'points', 'trajectories', 'attributes'],
+    outputs: ['trajectories', 'attributes', 'summary'],
+    coordinateModels: ['grid', 'local-cartesian'],
+    outputBound: 'fixed-sized',
+    operators: ['GPUObjectTracks3D', 'GPUPointTrackPixelCentres']
+  },
+  {
+    id: 'multi-camera-object-association',
+    title: 'Multi-camera object association',
+    status: 'available',
+    domain: 'point-cloud-analysis',
+    stage: 'relate',
+    summary:
+      'Associates detections from calibrated cameras and updates persistent cross-camera track IDs.',
+    inputs: ['points', 'attributes', 'regions', 'surface', 'parameters'],
+    outputs: ['pairs', 'points', 'trajectories', 'attributes', 'summary'],
+    coordinateModels: ['grid', 'local-cartesian'],
+    outputBound: 'capacity-bounded',
+    operators: ['GPUMultiCameraAssociation']
   },
   {
     id: 'pointcloud-ground',
@@ -4946,6 +5338,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     coordinateModels: ['planar'],
     outputBound: 'capacity-bounded',
     operators: ['GPUPoissonDiskSampleElimination']
+  },
+  {
+    id: 'spatial-perception-query',
+    title: 'Spatial perception query scope',
+    status: 'available',
+    domain: 'workflow',
+    stage: 'orchestrate',
+    summary:
+      'Owns graph declaration and explicit sparse readback for one spatial perception query.',
+    inputs: ['attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    coordinateModels: ['none'],
+    outputBound: 'mixed',
+    operators: ['GPUQueryScope']
   }
 ];
 

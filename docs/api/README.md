@@ -32,13 +32,14 @@ Choose a task before allocating buffers. These destinations also appear in the s
 | Transform or summarise a raster | [Raster operations chooser](./gpu-raster/operations.md) |
 | Filter or aggregate table columns | [Dataframe analysis](./gpu-dataframe-analysis.md) |
 | Filter or register point clouds | [Point cloud analysis](./pointcloud-analysis.md) |
+| Analyze an image, video or camera rig | [Raster perception](./gpu-raster/README.md#prepare-frames-and-ground-language), [3D objects and tracks](./pointcloud-analysis.md#object-geometry-and-tracking) and [perception examples](#spatial-perception-examples) |
 | Analyze a Gaussian splat scene | [Gaussian splat analysis](./splat-analysis.md) and [synthetic analysis lab](./splat-analysis.md#worked-compositions) |
 | Transform coordinates | [Geospatial analysis](./geospatial.md) |
 | Refine geometry | [Geometry refinement](./gpu-geometry-refinement.md) |
 | Inspect a computation visually | [Computation views](./computation-views.md) |
 | Browse every analysis entry | [Analysis catalog](./analysis-catalog.md) |
 
-The four examples below use the same lifecycle with fully specified inputs and typed outputs.
+The four runnable snippets below use the same lifecycle with fully specified inputs and typed outputs.
 In a browser TypeScript entry point served on localhost or HTTPS with WebGPU enabled, paste
 the **Shared first-run lifecycle** block followed by any one example block. Each example imports
 its own analysis contributors and runs without an existing device, graph, buffers or dataset.
@@ -339,6 +340,14 @@ For documentation fixtures, the stable headings above identify exactly one TypeS
 Concatenate the shared fence with one example fence, preserving imports and executable bodies.
 The functions return the displayed typed results for independent assertions; fixtures should check
 finite numeric values before comparing them with the expectations above.
+
+## Spatial perception examples
+
+- Produce per-asset grounding JSON and provenance from caller-supplied media. [Molmo 3 offline reference](https://github.com/visgl/luma-contributors/blob/master/examples/perception/molmo-reference/README.md)
+- Share verified checkpoint downloads and device-memory preflight across perception examples. [Perception weight cache](https://github.com/visgl/luma-contributors/blob/master/examples/perception/shared/weights/README.md)
+- Query object counts, distances and relations in a synthetic room or a caller photo. [Ask the Scene](https://github.com/visgl/luma-contributors/blob/master/examples/perception/ask-the-scene/README.md)
+- Compare fresh and propagated depth, inspect a TSDF scene and route across observed free space. [Walkaround](https://github.com/visgl/luma-contributors/blob/master/examples/perception/walkaround/README.md)
+- Replay four camera streams and inspect calibration, association, occupancy and cross-view queries. [Camera Rig](https://github.com/visgl/luma-contributors/blob/master/examples/perception/camera-rig/README.md)
 
 ## Arrow tables back to the CPU
 

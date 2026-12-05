@@ -345,6 +345,7 @@ export type GPUSpatialAnalysisStatusKind =
   | 'inputIncomplete'
   | 'collapseCount'
   | 'errorLimitReached'
+  | 'weightMismatch'
   | 'weightsOverflow'
   | 'neighborOverflow'
   | 'excludedLocationCount'

@@ -96,6 +96,8 @@ const HELPER_KINDS = {
   // The handoff borrows caller views without fixed port kinds. The compatibility check reads frame metadata.
   GPURepresentationHandoff: {input: [], output: []},
   validateGPURepresentationFrameCompatibility: {input: [], output: []},
+  // Builds a dispatcher. The caller binds query-specific scene views on each dispatch.
+  createGPUQueryScene: {input: [], output: []},
   // raster-analysis/acoustic-wave/acoustic-wave-parameters.ts: host settings to pressure samples.
   createGPURickerWavelet: {input: [], output: ['time-series']},
   // raster-analysis/reaction-diffusion/reaction-diffusion-parameters.ts: seed disks to packed state.

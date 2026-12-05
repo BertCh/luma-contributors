@@ -45,6 +45,7 @@ it('joins immutable model records to existing operators by exact catalog identit
     `${corePackage}:GPUDenseNetwork`,
     `${rasterPackage}:GPUDFineObjectDetectionHead`,
     ...[
+      'GPUFlorence2',
       'GPUFourierNeuralOperator',
       'GPUImageDenseFeatures',
       'GPUImageFeatureMatch',
@@ -65,6 +66,8 @@ it('joins immutable model records to existing operators by exact catalog identit
       'GPURasterNeuralTileCodec',
       'GPURasterOpticalFlow',
       'GPURasterPrithviEncoder',
+      'GPUSmolVLM',
+      'GPUSmolVLMDecodeStep',
       'GPUTesseraNanoEncoder',
       'GPUTinyCLIPEncoder',
       'GPUVideoPointTracking',

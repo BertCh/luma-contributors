@@ -9069,6 +9069,36 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     source:
       'modules/analysis/src/pointcloud-analysis/plane-segmentation/gpu-pointcloud-plane-segmentation-operation.ts'
   },
+  '@luma-contributors/analysis/pointcloud-analysis:GPUObjectRelationsOperation': {
+    signature: 'new GPUObjectRelationsOperation(props: ObjectRelationsOperationProps)',
+    supportedInputs: [
+      'Resolves the named box table, optional parameters and completeness, and fixed pair and status destinations.'
+    ],
+    defaults: 'unknown',
+    limits: ['GPU_OBJECT_RELATIONS_MAXIMUM_OBJECT_COUNT ≤ 128'],
+    optionHandling: ['The scene uses one camera, rig or world frame for all records.'],
+    source:
+      'modules/analysis/src/pointcloud-analysis/object-relations/gpu-object-relations-operation.ts'
+  },
+  '@luma-contributors/analysis/pointcloud-analysis:GPUObjectTracks3DOperation': {
+    signature: 'new GPUObjectTracks3DOperation(props: GPUObjectTracks3DOperationProps)',
+    supportedInputs: [
+      'Resolves packed clip geometry, source observations, optional label-slot mapping and named trajectory destinations.'
+    ],
+    defaults: 'unknown',
+    limits: [
+      'MAXIMUM_OBJECT_TRACKS_3D_FRAME_COUNT ≤ 256',
+      'MAXIMUM_OBJECT_TRACKS_3D_OBJECT_COUNT ≤ 1024',
+      'MAXIMUM_OBJECT_TRACKS_3D_QUERY_COUNT ≤ 16384',
+      'MAXIMUM_OBJECT_TRACKS_3D_IMAGE_AXIS ≤ 16384',
+      'MAXIMUM_OBJECT_TRACKS_3D_PIXEL_COUNT ≤ 8388608',
+      'MAXIMUM_OBJECT_TRACKS_3D_SAMPLE_COUNT ≤ 4194304',
+      'MAXIMUM_OBJECT_TRACKS_3D_LABEL_SLOT_WORD_COUNT ≤ 4294967232'
+    ],
+    optionHandling: ['The declared object count determines the dense output shape.'],
+    source:
+      'modules/analysis/src/pointcloud-analysis/object-tracks-3d/gpu-object-tracks-3d-operation.ts'
+  },
   '@luma-contributors/analysis/raster-analysis:computeCostDistancePathOnCPU': {
     signature:
       'export function computeCostDistancePathOnCPU( backLinks: Uint32Array, target: Uint32Array, grid: GPURasterMetadata, capacity: number ): CPUCostDistancePathResult',
@@ -11057,5 +11087,83 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     ],
     source:
       'modules/analysis/src/raster-analysis/raster-morphology/cpu-raster-fill-holes-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUPointAttributeSampleOperation': {
+    signature: 'new GPUPointAttributeSampleOperation(props: PointAttributeSampleOperationProps)',
+    supportedInputs: [
+      'Resolves named sample inputs and outputs, including optional completeness, range and pair distances.'
+    ],
+    defaults: 'unknown',
+    limits: [
+      'MAXIMUM_POINT_ATTRIBUTE_AXIS ≤ 4096',
+      'MAXIMUM_POINT_ATTRIBUTE_PIXELS ≤ 8388608',
+      'MAXIMUM_POINT_ATTRIBUTE_POINTS ≤ 65536',
+      'MAXIMUM_POINT_ATTRIBUTE_PAIRS ≤ 65536',
+      'MAXIMUM_POINT_ATTRIBUTE_SEARCH_RADIUS ≤ 8'
+    ],
+    optionHandling: [
+      'Depth exposes axial Z and range is Euclidean distance from the camera origin.'
+    ],
+    source:
+      'modules/analysis/src/raster-analysis/point-attribute-sample/gpu-point-attribute-sample-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUCrossViewPointQueryOperation': {
+    signature: 'new GPUCrossViewPointQueryOperation(props: CrossViewPointQueryOperationProps)',
+    supportedInputs: [
+      'Resolves named query pixels, depth, pose, validity and result destinations.'
+    ],
+    defaults: 'unknown',
+    limits: ['MAXIMUM_CROSS_VIEW_IMAGE_AXIS ≤ 4096', 'MAXIMUM_CROSS_VIEW_QUERY_COUNT ≤ 1048576'],
+    optionHandling: [
+      'The projection-only route can publish epipolar lines. Depth provenance requires second-view validity.'
+    ],
+    source:
+      'modules/analysis/src/raster-analysis/cross-view-point-query/gpu-cross-view-point-query-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUDepthReprojectionOperation': {
+    signature: 'new GPUDepthReprojectionOperation(props: DepthReprojectionOperationProps)',
+    supportedInputs: [
+      'Resolves named depth, previous-to-current pose and frame-gap views and current-grid destinations.'
+    ],
+    defaults: 'unknown',
+    limits: [
+      'MAXIMUM_DEPTH_REPROJECTION_AXIS ≤ 4096',
+      'MAXIMUM_DEPTH_REPROJECTION_PIXELS ≤ 8388608',
+      'MAXIMUM_DEPTH_REPROJECTION_FILL_RADIUS ≤ 4'
+    ],
+    optionHandling: [
+      'Approximation status is optional. Fresh depth takes precedence over propagation.'
+    ],
+    source:
+      'modules/analysis/src/raster-analysis/depth-reprojection/gpu-depth-reprojection-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:computePerceptionHOTAOnCPU': {
+    signature:
+      'function computePerceptionHOTAOnCPU(frames: readonly PerceptionHOTAFrame[], thresholds?: readonly number[]): PerceptionHOTAResult',
+    supportedInputs: ['frames: readonly PerceptionHOTAFrame[]', 'thresholds?: readonly number[]'],
+    defaults: ['Thresholds 0.05 through 0.95 in steps of 0.05.'],
+    limits: [
+      'At most 10,000 frames, 256 detections per side per frame and 33,554,432 estimated assignment operations.',
+      'Supply 1–19 thresholds in (0, 1].'
+    ],
+    optionHandling: [
+      'Provide persistent IDs and one reference-major similarity matrix per frame. Assignment uses float64.'
+    ],
+    source: 'modules/analysis/src/raster-analysis/perception-metrics/perception-hota.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUDepthUnprojectionOperation': {
+    signature: 'new GPUDepthUnprojectionOperation(props: DepthUnprojectionOperationProps)',
+    supportedInputs: [
+      'Resolves named depth and camera records with optional color and normals and named point destinations.'
+    ],
+    defaults: 'unknown',
+    limits: [
+      'MAXIMUM_IMAGE_AXIS ≤ 16384',
+      'MAXIMUM_PIXEL_COUNT ≤ 268435455',
+      'MAXIMUM_DISTORTION_ITERATIONS ≤ 32'
+    ],
+    optionHandling: ['Depth mode and stride determine the interpretation and fixed output shape.'],
+    source:
+      'modules/analysis/src/raster-analysis/depth-unprojection/gpu-depth-unprojection-operation.ts'
   }
 };

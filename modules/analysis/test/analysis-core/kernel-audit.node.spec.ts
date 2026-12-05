@@ -459,15 +459,22 @@ describe('kernel audit coverage', () => {
       'GPUMultilevelMonteCarlo',
       'GPUNeuralActivation',
       'GPUNeuralConvolution',
+      'GPUNeuralDecodeAttention',
       'GPUNeuralDeformableConvolution',
       'GPUNeuralDepthwiseConvolution',
       'GPUNeuralFlashAttention',
       'GPUNeuralKernelSet',
+      'GPUNeuralKeyValueCache',
       'GPUNeuralMatMul',
+      'GPUNeuralMatVec',
+      'GPUNeuralRMSNorm',
       'GPUNeuralResidualLayerNorm',
       'GPUNeuralRotaryEmbedding',
+      'GPUNeuralSwiGLU',
+      'GPUNeuralTokenSampling',
       'GPUParticleFilterLocalization',
       'GPUPoseLeastSquares',
+      'GPUPoseRecordConvert',
       'GPUScenarioEnsemble'
     ]);
   });

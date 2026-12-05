@@ -785,7 +785,8 @@ it('B10 independently pins contributor/form identities and outline conditions', 
     computeResistanceConnectivityOnCPU: 'CPUResistanceConnectivityOperation',
     computeResistanceCellCurrentsOnCPU: 'CPUResistanceConnectivityOperation',
     computeRPCGeographicToPixelOnCPU: 'CPURPCGeographicToPixelOperation',
-    computeRPCPixelToGeographicOnCPU: 'CPURPCPixelToGeographicOperation'
+    computeRPCPixelToGeographicOnCPU: 'CPURPCPixelToGeographicOperation',
+    computePerceptionHOTAOnCPU: 'GPUPerceptionMetrics'
   };
   const geospatialCPUForms: Readonly<Record<string, string>> = {
     CPUA5PointToCellOperation: 'CPUA5PointToCellOperation',

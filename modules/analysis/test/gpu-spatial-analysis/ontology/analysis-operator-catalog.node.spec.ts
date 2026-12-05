@@ -2050,7 +2050,8 @@ it('keeps the original exports unchanged and adds the other entry points beside 
       1 + // GPUCellWeights.
       1 + // GPUNetworkAudit.
       1 + // GPULinkClosureCriticality.
-      54 // Other splat analysis.
+      54 + // Other splat analysis.
+      40 // Spatial perception registrations.
   );
   expect(
     all
@@ -2069,7 +2070,7 @@ it('keeps the original exports unchanged and adds the other entry points beside 
       )
   ).toEqual(GPU_SPATIAL_ANALYSIS_OPERATORS);
   const capabilities = getGPUAnalysisCapabilityCatalog();
-  expect(capabilities).toHaveLength(380 + 1); // Wave refraction, shoaling and breaking.
+  expect(capabilities).toHaveLength(380 + 1 + 29); // Wave refraction and spatial perception.
   expect(capabilities.slice(0, 49).map(({id}) => id)).toEqual(
     GPU_SPATIAL_ANALYSIS_CAPABILITIES.map(({id}) => id)
   );

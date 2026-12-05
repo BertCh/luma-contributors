@@ -327,3 +327,8 @@ Parameter-buffer settings packed by `getGPUKeyframeSelectionParameterValues`:
 | `minimumTrackSurvival` | `number` | Select for track loss when shared / reference is strictly below this threshold. |
 
 {/* /parameters */}
+
+## Loop-closure candidates
+
+Use [`GPUPlaceRecognition`](./place-recognition.md#gpuplacerecognition) to retrieve
+keyframes from dense patch descriptors before applying sparse matching and pose verification.

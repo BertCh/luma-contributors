@@ -170,6 +170,33 @@ values usually belong in a renderer or shader module instead.
 - [BootsTAPIR video point tracking](./video-point-tracking.md)
 - [Flow-map and particle diagnostics](./flow-map-and-particle-diagnostics.md)
 
+### Prepare frames and ground language
+
+- [Text-guided instance pointing](./text-pointing.md)
+- [SmolVLM](./smolvlm.md)
+- [Florence-2](./florence2.md)
+- [Video frame tensors](./video-frame-tensor.md)
+- [Camera rig frames](./camera-rig-frames.md)
+- [Rig extrinsic calibration](./rig-extrinsic-calibration.md)
+
+### Link camera views and build maps
+
+- [Point attribute sampling](./point-attribute-sample.md)
+- [Cross-view point queries](./cross-view-point-query.md)
+- [Epipolar feature search](./epipolar-feature-search.md)
+- [Depth unprojection](./depth-unprojection.md)
+- [Depth TSDF fusion and distance fields](./depth-tsdf-fusion.md)
+- [Bird’s-eye-view fusion](./birds-eye-view-fusion.md)
+- [Place recognition](./place-recognition.md)
+- [Pose graph optimization](./pose-graph-optimization.md)
+
+### Propagate and evaluate perception
+
+- [Depth reprojection](./depth-reprojection.md)
+- [Object and mask propagation](./object-propagation.md)
+- [Depth scale consistency](./depth-scale-consistency.md)
+- [Perception evaluation metrics](./perception-metrics.md)
+
 ## Quick start
 
 Use the [complete exact-distance-field walkthrough](../README.md#first-run-exact-distance-field)

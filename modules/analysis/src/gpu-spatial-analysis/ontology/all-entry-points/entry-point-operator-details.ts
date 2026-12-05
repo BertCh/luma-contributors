@@ -334,6 +334,24 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     status: ['approximation', 'complete', 'invalidCount', 'unresolvedCount'],
     readback: 'none'
   },
+  GPUPoseRecordConvert: {
+    package: `${PACKAGE}/analysis-core`,
+    summary:
+      'Converts matrix and quaternion pose records or inverts rigid matrix records in a batch.',
+    tests: 'modules/analysis/test/analysis-core/contracts-camera-geometry/camera-geometry.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/analysis-core/contracts-camera-geometry/camera-geometry.node.spec.ts'
+    ],
+    documentation: 'docs/api/analysis-core/camera-geometry.md',
+    contract: 'GPUPoseRecordConvertProps',
+    dimensionality: '3d',
+    coordinateModels: ['local-cartesian'],
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    readback: 'none'
+  },
   GPUDenseNetwork: {
     package: `${PACKAGE}/analysis-core`,
     summary:
@@ -392,6 +410,108 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     ...NEURAL_KERNEL_DETAIL,
     summary: 'Applies rotary position embedding to an even-width prefix of each row.',
     contract: 'GPUNeuralRotaryEmbeddingProps'
+  },
+  GPUNeuralKeyValueCache: {
+    package: `${PACKAGE}/analysis-core`,
+    summary: 'Appends batched keys and values or rewinds the committed cache prefix.',
+    tests: 'modules/analysis/test/analysis-core/neural-kernels-decode/decode.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/analysis-core/neural-kernels-decode/decode.node.spec.ts'
+    ],
+    documentation: 'docs/api/analysis-core/neural-decode.md',
+    contract: 'GPUNeuralKeyValueCacheProps',
+    coordinateModels: ['none'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete', 'overflow'],
+    readback: 'none'
+  },
+  GPUNeuralDecodeAttention: {
+    package: `${PACKAGE}/analysis-core`,
+    summary: 'Computes causal attention for one token with grouped query heads.',
+    tests: 'modules/analysis/test/analysis-core/neural-kernels-decode/decode.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/analysis-core/neural-kernels-decode/decode.node.spec.ts'
+    ],
+    documentation: 'docs/api/analysis-core/neural-decode.md',
+    contract: 'GPUNeuralDecodeAttentionProps',
+    coordinateModels: ['none'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete'],
+    readback: 'none'
+  },
+  GPUNeuralMatVec: {
+    package: `${PACKAGE}/analysis-core`,
+    summary: 'Projects one token with float32, int8 or int4 weights and optional bias.',
+    tests: 'modules/analysis/test/analysis-core/neural-kernels-decode/decode.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/analysis-core/neural-kernels-decode/decode.node.spec.ts'
+    ],
+    documentation: 'docs/api/analysis-core/neural-decode.md',
+    contract: 'GPUNeuralMatVecProps',
+    coordinateModels: ['none'],
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete'],
+    readback: 'none'
+  },
+  GPUNeuralRMSNorm: {
+    package: `${PACKAGE}/analysis-core`,
+    summary: 'Normalizes rows by their root mean square and optionally applies channel gain.',
+    tests: 'modules/analysis/test/analysis-core/neural-kernels-decode/decode.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/analysis-core/neural-kernels-decode/decode.node.spec.ts'
+    ],
+    documentation: 'docs/api/analysis-core/neural-decode.md',
+    contract: 'GPUNeuralRMSNormProps',
+    coordinateModels: ['none'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete'],
+    readback: 'none'
+  },
+  GPUNeuralSwiGLU: {
+    package: `${PACKAGE}/analysis-core`,
+    summary: 'Applies the elementwise SiLU gate to an aligned up projection.',
+    tests: 'modules/analysis/test/analysis-core/neural-kernels-decode/decode.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/analysis-core/neural-kernels-decode/decode.node.spec.ts'
+    ],
+    documentation: 'docs/api/analysis-core/neural-decode.md',
+    contract: 'GPUNeuralSwiGLUProps',
+    coordinateModels: ['none'],
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete'],
+    readback: 'none'
+  },
+  GPUNeuralTokenSampling: {
+    package: `${PACKAGE}/analysis-core`,
+    summary: 'Selects a token by stable argmax or seeded top-k and top-p sampling.',
+    tests: 'modules/analysis/test/analysis-core/neural-kernels-decode/decode.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/analysis-core/neural-kernels-decode/decode.node.spec.ts'
+    ],
+    documentation: 'docs/api/analysis-core/neural-decode.md',
+    contract: 'GPUNeuralTokenSamplingProps',
+    coordinateModels: ['none'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'stochastic',
+    deterministic: true,
+    status: ['complete'],
+    readback: 'none'
   },
   GPUForestInference: {
     package: `${PACKAGE}/dataframe-analysis`,
@@ -4425,6 +4545,62 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     status: ['approximation', 'complete', 'inputIncomplete', 'invalidCount'],
     readback: 'none'
   },
+  GPUDepthTSDFFusion: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Integrates calibrated depth and optional color into a persistent projective signed-distance volume.',
+    tests: 'modules/analysis/test/gpu-raster/depth-tsdf-fusion/depth-tsdf-fusion.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/depth-tsdf-fusion/depth-tsdf-fusion.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/depth-tsdf-fusion.md',
+    contract: 'GPUDepthTSDFFusionProps',
+    dimensionality: '3d',
+    coordinateModels: ['grid', 'local-cartesian'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['count', 'invalidCount', 'invalidParameters', 'inputIncomplete', 'complete'],
+    readback: 'none'
+  },
+  GPUTSDFESDF: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary: 'Computes bounded signed metric distances to observed TSDF edge crossings.',
+    tests: 'modules/analysis/test/gpu-raster/depth-tsdf-fusion/depth-tsdf-fusion.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/depth-tsdf-fusion/depth-tsdf-fusion.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/depth-tsdf-fusion.md',
+    contract: 'GPUTSDFESDFProps',
+    dimensionality: '3d',
+    coordinateModels: ['grid', 'local-cartesian'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['invalidParameters', 'inputIncomplete', 'approximation', 'complete'],
+    readback: 'none'
+  },
+  GPUBirdsEyeViewFusion: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Fuses calibrated depth and optional class probabilities into a ground-plane occupancy raster.',
+    tests: 'modules/analysis/test/gpu-raster/birds-eye-view-fusion/birds-eye-view-fusion.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/birds-eye-view-fusion/birds-eye-view-fusion.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/birds-eye-view-fusion.md',
+    contract: 'GPUBirdsEyeViewFusionProps',
+    dimensionality: '2d',
+    coordinateModels: ['grid', 'planar', 'local-cartesian'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['invalidCount', 'invalidParameters', 'inputIncomplete', 'approximation', 'complete'],
+    readback: 'none'
+  },
   GPUVolumeOccupancyFusion: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
@@ -5274,6 +5450,24 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     status: ['complete', 'overflow', 'inputIncomplete'],
     readback: 'none'
   },
+  GPUObjectPropagation: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary: 'Propagates instance labels and updates object boxes using aligned optical flow.',
+    tests: 'modules/analysis/test/gpu-raster/object-propagation/gpu-object-propagation.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/object-propagation/gpu-object-propagation.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/object-propagation.md',
+    contract: 'GPUObjectPropagationProps',
+    dimensionality: '2d',
+    coordinateModels: ['grid'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete', 'unresolvedCount'],
+    readback: 'none'
+  },
   GPUVideoSegmentAnything: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
@@ -5490,6 +5684,126 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     status: ['complete', 'invalidCount', 'inputIncomplete', 'approximation', 'validity'],
     readback: 'none'
   },
+  GPUCrossViewPointQuery: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Projects pixels between calibrated views and classifies visibility from metric axial depth.',
+    tests:
+      'modules/analysis/test/gpu-raster/cross-view-point-query/gpu-cross-view-point-query.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/cross-view-point-query/cross-view-feature-composition.node.spec.ts',
+      'modules/analysis/test/gpu-raster/cross-view-point-query/gpu-cross-view-point-query.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/cross-view-point-query.md',
+    contract: 'GPUCrossViewPointQueryProps',
+    dimensionality: 'mixed',
+    coordinateModels: ['grid', 'local-cartesian'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete', 'approximation'],
+    readback: 'none'
+  },
+  GPUEpipolarFeatureSearch: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Searches a calibrated epipolar segment for dense-feature correspondences and reports ambiguity.',
+    tests:
+      'modules/analysis/test/gpu-raster/epipolar-feature-search/gpu-epipolar-feature-search.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/epipolar-feature-search/gpu-epipolar-feature-search.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/epipolar-feature-search.md',
+    contract: 'GPUEpipolarFeatureSearchProps',
+    dimensionality: '2d',
+    coordinateModels: ['grid'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['approximation'],
+    readback: 'none'
+  },
+  GPUDepthReprojection: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Propagates metric axial depth to the current camera grid and reports age and coverage.',
+    tests: 'modules/analysis/test/gpu-raster/depth-reprojection/gpu-depth-reprojection.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/depth-reprojection/gpu-depth-reprojection.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/depth-reprojection.md',
+    contract: 'GPUDepthReprojectionProps',
+    dimensionality: 'mixed',
+    coordinateModels: ['grid', 'local-cartesian'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['approximation'],
+    readback: 'none'
+  },
+  GPUDepthScaleConsistency: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Aligns monocular depth to metric references and smooths log scale over successive frames.',
+    tests:
+      'modules/analysis/test/gpu-raster/depth-scale-consistency/gpu-depth-scale-consistency.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/depth-scale-consistency/gpu-depth-scale-consistency.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/depth-scale-consistency.md',
+    contract: 'GPUDepthScaleConsistencyProps',
+    dimensionality: 'mixed',
+    coordinateModels: ['grid', 'local-cartesian'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete', 'invalidCount', 'inputIncomplete', 'approximation'],
+    readback: 'none'
+  },
+  GPUPoseGraphOptimization: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Refines anchored rigid poses against caller-supplied odometry and loop-closure constraints.',
+    tests:
+      'modules/analysis/test/gpu-raster/pose-graph-optimization/pose-graph-optimization.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/pose-graph-optimization/pose-graph-optimization.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/pose-graph-optimization.md',
+    contract: 'GPUPoseGraphOptimizationProps',
+    dimensionality: '3d',
+    coordinateModels: ['local-cartesian'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['validity', 'converged', 'iterationCount', 'iterationLimitReached'],
+    readback: 'none'
+  },
+  GPURigExtrinsicCalibration: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Fits camera-to-rig transforms jointly from synchronized matches or known target observations.',
+    tests:
+      'modules/analysis/test/gpu-raster/rig-extrinsic-calibration/gpu-rig-extrinsic-calibration.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/rig-extrinsic-calibration/gpu-rig-extrinsic-calibration.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/rig-extrinsic-calibration.md',
+    contract: 'GPURigExtrinsicCalibrationProps',
+    dimensionality: '3d',
+    coordinateModels: ['grid', 'local-cartesian'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete', 'inputIncomplete', 'iterationCount', 'converged', 'iterationLimitReached'],
+    readback: 'none'
+  },
   GPUKeyframeSelection: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
@@ -5513,6 +5827,60 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
       'iterationLimitReached',
       'approximation'
     ],
+    readback: 'none'
+  },
+  GPULoopPoseCorrespondences: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary: 'Gathers absolute-pose inputs from validated frame identities, matches and depth.',
+    tests: 'modules/analysis/test/gpu-raster/place-recognition/loop-pose-composition.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/place-recognition/loop-pose-composition.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/place-recognition.md',
+    contract: 'GPULoopPoseCorrespondencesProps',
+    dimensionality: 'mixed',
+    coordinateModels: ['grid', 'local-cartesian'],
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete', 'validity'],
+    readback: 'none'
+  },
+  GPULoopPoseEdge: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary: 'Qualifies a fitted absolute pose and writes a relative measurement for a graph edge.',
+    tests: 'modules/analysis/test/gpu-raster/place-recognition/loop-pose-composition.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/place-recognition/loop-pose-composition.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/place-recognition.md',
+    contract: 'GPULoopPoseEdgeProps',
+    dimensionality: '3d',
+    coordinateModels: ['local-cartesian'],
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['validity'],
+    readback: 'none'
+  },
+  GPUPlaceRecognition: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Pools dense patch descriptors and retrieves past keyframe candidates by cosine similarity.',
+    tests: 'modules/analysis/test/gpu-raster/place-recognition/gpu-place-recognition.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/place-recognition/gpu-place-recognition.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/place-recognition.md',
+    contract: 'GPUPlaceRecognitionProps',
+    coordinateModels: ['none'],
+    cardinality: 'capacity-bounded',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['count', 'requiredCount', 'overflow', 'complete'],
     readback: 'none'
   },
   GPUImageFeatureMatchLightGlue: {
@@ -5555,6 +5923,112 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     cardinality: 'fixed-sized',
     topology: 'fixed',
     status: ['complete', 'approximation', 'converged', 'iterationCount', 'iterationLimitReached'],
+    readback: 'none'
+  },
+  GPUPointAttributeSample: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Samples axial depth, camera-frame positions, normals and optional range and pair distances.',
+    tests:
+      'modules/analysis/test/gpu-raster/point-attribute-sample/gpu-point-attribute-sample.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/point-attribute-sample/gpu-point-attribute-sample.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/point-attribute-sample.md',
+    contract: 'GPUPointAttributeSampleProps',
+    dimensionality: 'mixed',
+    coordinateModels: ['grid', 'local-cartesian'],
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    readback: 'none'
+  },
+  GPUDepthUnprojection: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Lifts depth pixels to local or world points with source-pixel lineage and optional attributes.',
+    tests: 'modules/analysis/test/gpu-raster/depth-unprojection/gpu-depth-unprojection.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/depth-unprojection/gpu-depth-unprojection.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/depth-unprojection.md',
+    contract: 'GPUDepthUnprojectionProps',
+    dimensionality: '3d',
+    coordinateModels: ['grid', 'local-cartesian'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete', 'approximation', 'converged', 'iterationLimitReached'],
+    readback: 'none'
+  },
+  GPUPerceptionMetrics: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Scores aligned depth, normals, points, masks and oriented boxes against reference observations.',
+    tests: 'modules/analysis/test/gpu-raster/perception-metrics/gpu-perception-metrics.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/perception-metrics/gpu-perception-metrics.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/perception-metrics.md',
+    contract: 'GPUPerceptionMetricsProps',
+    dimensionality: 'mixed',
+    coordinateModels: ['grid', 'local-cartesian'],
+    cardinality: 'mixed',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['validCount', 'validity', 'complete'],
+    readback: 'none'
+  },
+  GPUPerceptionBoxRecordAdapter: {
+    package: `${PACKAGE}/pointcloud-analysis`,
+    summary: 'Converts fitted v1 boxes to +Z-up AP3D rows in a caller-declared metric frame.',
+    tests: 'modules/analysis/test/gpu-raster/perception-metrics/gpu-perception-metrics.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/perception-metrics/gpu-perception-metrics.node.spec.ts'
+    ],
+    documentation: 'docs/api/pointcloud-analysis/perception-metrics-adapters.md',
+    contract: 'GPUPerceptionBoxRecordAdapterProps',
+    dimensionality: '3d',
+    coordinateModels: ['local-cartesian'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    readback: 'none'
+  },
+  GPUPerceptionLabelMaskStack: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary: 'Expands an instance-label raster into instance-major binary mask planes.',
+    tests: 'modules/analysis/test/gpu-raster/perception-metrics/gpu-perception-metrics.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/perception-metrics/gpu-perception-metrics.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/perception-metrics.md',
+    contract: 'GPUPerceptionLabelMaskStackProps',
+    dimensionality: '2d',
+    coordinateModels: ['grid'],
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'exact',
+    deterministic: true,
+    readback: 'none'
+  },
+  GPUPerceptionMaskLabelStack: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary: 'Builds an exclusive label clip from certified per-frame instance masks.',
+    tests: 'examples/perception/molmo-reference/track-mask-composition.node.spec.ts',
+    documentation: 'docs/api/gpu-raster/perception-metrics.md',
+    contract: 'GPUPerceptionMaskLabelStackProps',
+    dimensionality: '2d',
+    coordinateModels: ['grid'],
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'exact',
+    deterministic: true,
+    status: ['complete'],
     readback: 'none'
   },
   GPUImageHeightSurface: {
@@ -5640,6 +6114,68 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     status: ['complete', 'count', 'invalidCount', 'overflow', 'requiredCount'],
     readback: 'none'
   },
+  GPUTextPointing: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Publishes one pixel point per retained detector instance using text matches, exemplar matches or selected phrases.',
+    tests: 'modules/analysis/test/gpu-raster/text-pointing/text-pointing.spec.ts',
+    additionalTests: ['modules/analysis/test/gpu-raster/text-pointing/text-pointing.node.spec.ts'],
+    documentation: 'docs/api/gpu-raster/text-pointing.md',
+    contract: 'GPUTextPointingProps',
+    dimensionality: '2d',
+    coordinateModels: ['grid', 'planar'],
+    cardinality: 'capacity-bounded',
+    topology: 'dynamic-parameters',
+    semantics: 'model-based',
+    deterministic: true,
+    status: ['count', 'requiredCount', 'overflow', 'invalidCount', 'complete'],
+    readback: 'none'
+  },
+  GPUSmolVLM: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary: 'Generates token IDs from prepared image tiles and a text prompt with SmolVLM.',
+    tests: 'modules/analysis/test/gpu-raster/smolvlm/gpu-smolvlm.spec.ts',
+    additionalTests: ['modules/analysis/test/gpu-raster/smolvlm/gpu-smolvlm.node.spec.ts'],
+    documentation: 'docs/api/gpu-raster/smolvlm.md',
+    contract: 'GPUSmolVLMProps',
+    coordinateModels: ['grid', 'none'],
+    cardinality: 'capacity-bounded',
+    topology: 'dynamic-parameters',
+    semantics: 'model-based',
+    deterministic: true,
+    status: ['count', 'complete', 'converged', 'iterationLimitReached', 'weightMismatch'],
+    readback: 'none'
+  },
+  GPUSmolVLMDecodeStep: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary: 'Generates one continuation token using resident SmolVLM decoder state.',
+    tests: 'modules/analysis/test/gpu-raster/smolvlm/gpu-smolvlm.spec.ts',
+    additionalTests: ['modules/analysis/test/gpu-raster/smolvlm/gpu-smolvlm.node.spec.ts'],
+    documentation: 'docs/api/gpu-raster/smolvlm.md',
+    contract: 'GPUSmolVLMDecodeStepProps',
+    coordinateModels: ['none'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'model-based',
+    deterministic: true,
+    status: ['count', 'complete', 'converged', 'iterationLimitReached', 'weightMismatch'],
+    readback: 'none'
+  },
+  GPUFlorence2: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary: 'Encodes prepared images and task prompts or runs one Florence-2 decoder step.',
+    tests: 'modules/analysis/test/gpu-raster/florence2/gpu-florence2.spec.ts',
+    additionalTests: ['modules/analysis/test/gpu-raster/florence2/gpu-florence2.node.spec.ts'],
+    documentation: 'docs/api/gpu-raster/florence2.md',
+    contract: 'GPUFlorence2Props',
+    coordinateModels: ['grid', 'none'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'model-based',
+    deterministic: true,
+    status: ['complete'],
+    readback: 'none'
+  },
   GPUDFineObjectDetectionHead: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
@@ -5666,6 +6202,61 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     dimensionality: '2d',
     cardinality: 'fixed-sized',
     topology: 'fixed',
+    status: ['complete'],
+    readback: 'none'
+  },
+  GPUVideoFrameTensor: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Converts a sampled video frame to a model-ready tensor and optionally publishes frame identity.',
+    tests: 'modules/analysis/test/gpu-raster/video-frame-tensor/gpu-video-frame-tensor.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/video-frame-tensor/gpu-video-frame-tensor.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/video-frame-tensor.md',
+    contract: 'GPUVideoFrameTensorProps',
+    dimensionality: '2d',
+    coordinateModels: ['grid'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete'],
+    readback: 'none'
+  },
+  GPUSmolVLMFrameTiles: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary: 'Prepares resized and normalized local and global SmolVLM tiles from a video frame.',
+    tests: 'modules/analysis/test/gpu-raster/video-frame-tensor/smolvlm-frame-tiles.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/video-frame-tensor/prepared-model-views.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/video-frame-tensor.md',
+    contract: 'GPUSmolVLMFrameTilesProps',
+    dimensionality: '2d',
+    coordinateModels: ['grid'],
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete'],
+    readback: 'none'
+  },
+  GPUCameraRigFrames: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary: 'Selects timestamp-aligned camera frames and publishes a batched model tensor.',
+    tests: 'modules/analysis/test/gpu-raster/camera-rig-frames/gpu-camera-rig-frames.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/camera-rig-frames/gpu-camera-rig-frames.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/camera-rig-frames.md',
+    contract: 'GPUCameraRigFramesProps',
+    dimensionality: 'mixed',
+    coordinateModels: ['grid', 'local-cartesian'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
     status: ['complete'],
     readback: 'none'
   },
@@ -7278,6 +7869,126 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
       'converged',
       'iterationLimitReached',
       'approximation'
+    ],
+    readback: 'none'
+  },
+  GPUObjectBoxes3D: {
+    package: `${PACKAGE}/pointcloud-analysis`,
+    summary: 'Fits gravity-aligned oriented boxes to instance labels and a camera-frame point map.',
+    tests: 'modules/analysis/test/gpu-pointcloud/object-boxes-3d/gpu-object-boxes-3d.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-pointcloud/object-boxes-3d/gpu-object-boxes-3d.node.spec.ts'
+    ],
+    documentation: 'docs/api/pointcloud-analysis/object-boxes-3d.md',
+    contract: 'GPUObjectBoxes3DProps',
+    dimensionality: '3d',
+    coordinateModels: ['grid', 'local-cartesian'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    readback: 'none'
+  },
+  GPUObjectBoxTransform: {
+    package: `${PACKAGE}/pointcloud-analysis`,
+    summary:
+      'Transforms oriented box records to a common frame and optionally merges associated boxes.',
+    tests:
+      'modules/analysis/test/gpu-pointcloud/object-box-transform/gpu-object-box-transform.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-pointcloud/object-box-transform/gpu-object-box-transform.node.spec.ts'
+    ],
+    documentation: 'docs/api/pointcloud-analysis/object-box-transform.md',
+    contract: 'GPUObjectBoxTransformProps',
+    dimensionality: '3d',
+    coordinateModels: ['local-cartesian'],
+    cardinality: 'mixed',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['count', 'requiredCount', 'overflow', 'approximation'],
+    readback: 'none'
+  },
+  GPUObjectRelations: {
+    package: `${PACKAGE}/pointcloud-analysis`,
+    summary:
+      'Computes ordered pair relations, solid-box distances, ranked neighbors and center-ray visibility.',
+    tests: 'modules/analysis/test/gpu-pointcloud/object-relations/gpu-object-relations.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-pointcloud/object-relations/gpu-object-relations.node.spec.ts',
+      'modules/analysis/test/gpu-pointcloud/object-relations/object-relations-composition.spec.ts'
+    ],
+    documentation: 'docs/api/pointcloud-analysis/object-relations.md',
+    contract: 'GPUObjectRelationsProps',
+    dimensionality: '3d',
+    coordinateModels: ['local-cartesian'],
+    cardinality: 'fixed-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete', 'invalidCount', 'unresolvedCount'],
+    readback: 'none'
+  },
+  GPUObjectTracks3D: {
+    package: `${PACKAGE}/pointcloud-analysis`,
+    summary:
+      'Lifts aligned labels and tracked queries through clip geometry and estimates 3D positions and velocities.',
+    tests: 'modules/analysis/test/gpu-pointcloud/object-tracks-3d/gpu-object-tracks-3d.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-pointcloud/object-tracks-3d/gpu-object-tracks-3d.node.spec.ts'
+    ],
+    documentation: 'docs/api/pointcloud-analysis/object-tracks-3d.md',
+    contract: 'GPUObjectTracks3DProps',
+    dimensionality: '3d',
+    coordinateModels: ['grid', 'local-cartesian'],
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['complete'],
+    readback: 'none'
+  },
+  GPUPointTrackPixelCentres: {
+    package: `${PACKAGE}/pointcloud-analysis`,
+    summary: 'Converts packed image-track coordinates from pixel edges to pixel centres.',
+    tests: 'examples/perception/molmo-reference/track-mask-composition.node.spec.ts',
+    documentation: 'docs/api/pointcloud-analysis/object-tracks-3d.md',
+    contract: 'GPUPointTrackPixelCentresProps',
+    dimensionality: '2d',
+    coordinateModels: ['grid'],
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    semantics: 'exact',
+    deterministic: true,
+    readback: 'none'
+  },
+  GPUMultiCameraAssociation: {
+    package: `${PACKAGE}/pointcloud-analysis`,
+    summary:
+      'Associates detections from calibrated cameras and updates persistent cross-camera track IDs.',
+    tests:
+      'modules/analysis/test/gpu-pointcloud/multi-camera-association/gpu-multi-camera-association.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-pointcloud/multi-camera-association/gpu-multi-camera-association.node.spec.ts'
+    ],
+    documentation: 'docs/api/pointcloud-analysis/multi-camera-association.md',
+    contract: 'GPUMultiCameraAssociationProps',
+    dimensionality: '3d',
+    coordinateModels: ['grid', 'local-cartesian'],
+    cardinality: 'capacity-bounded',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: [
+      'count',
+      'requiredCount',
+      'overflow',
+      'invalidCount',
+      'unresolvedCount',
+      'iterationLimitReached',
+      'complete',
+      'converged',
+      'candidateOverflow'
     ],
     readback: 'none'
   },
@@ -9923,5 +10634,24 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
       'unresolvedCount'
     ],
     readback: 'none'
+  },
+  GPUQueryScope: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary:
+      'Owns graph declaration and explicit sparse readback for one spatial perception query.',
+    tests:
+      'modules/analysis/test/gpu-spatial-analysis/spatial-perception-query/gpu-spatial-query-scene.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-spatial-analysis/spatial-perception-query/molmo-grounding.node.spec.ts',
+      'modules/analysis/test/gpu-spatial-analysis/spatial-perception-query/spatial-perception-producers.spec.ts',
+      'modules/analysis/test/gpu-spatial-analysis/spatial-perception-query/spatial-perception-query.node.spec.ts',
+      'modules/analysis/test/gpu-spatial-analysis/spatial-perception-query/spatial-perception-query.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/spatial-perception-query.md',
+    coordinateModels: ['none'],
+    cardinality: 'mixed',
+    topology: 'unspecified',
+    semantics: 'unspecified',
+    readback: 'explicit-adapter'
   }
 };

@@ -91,6 +91,10 @@ Contributors for networks, rasters and dataframe columns live in their own entri
 [GPU Raster](https://luma.gl/docs/api-reference/experimental/gpu-raster/operations-regions-contours) and
 [GPU Dataframe](https://luma.gl/docs/api-reference/experimental/gpu-dataframe-analysis).
 
+## Spatial perception
+
+- [Spatial perception queries](./spatial-perception-query.md)
+
 ## Catalog
 
 One figure per contributor, each drawn from a recorded GPU run on real data; click through to its card.

@@ -63,6 +63,7 @@ const DOCUMENTED_ENTRIES = ANALYSIS_DOC_PAGES.map(page => {
   const pageEntries: Record<string, string> = {
     'gpu-raster': 'raster-analysis',
     'gpu-dataframe-analysis.md': 'dataframe-analysis',
+    'pointcloud-analysis': 'pointcloud-analysis',
     'pointcloud-analysis.md': 'pointcloud-analysis',
     'splat-analysis.md': 'splat-analysis',
     'geospatial.md': 'geospatial-analysis',
