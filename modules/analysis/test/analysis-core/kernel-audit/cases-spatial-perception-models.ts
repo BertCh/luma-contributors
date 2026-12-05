@@ -81,7 +81,7 @@ function makeCache({view}: KernelAuditContext) {
     valueWidth: CACHE_HEAD_WIDTH,
     key: view('float32', cacheLength),
     values: view('float32', cacheLength),
-    count: view('uint32', 1)
+    status: {count: view('uint32', 1)}
   };
 }
 

@@ -425,7 +425,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     topology: 'dynamic-parameters',
     semantics: 'approximate',
     deterministic: true,
-    status: ['complete', 'overflow'],
+    status: ['count', 'complete', 'overflow'],
     readback: 'none'
   },
   GPUNeuralDecodeAttention: {

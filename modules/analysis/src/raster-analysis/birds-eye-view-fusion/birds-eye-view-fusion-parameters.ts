@@ -49,7 +49,9 @@ export type GPUBirdsEyeViewFusionPlacement = {
   cellSize: number;
 };
 
-export type GPUBirdsEyeViewFusionSettings = GPUBirdsEyeViewFusionPlacement & {
+export type GPUBirdsEyeViewFusionSettings = {
+  /** Area raster in world XY metres with a positive, axis-aligned square-cell affine. */
+  grid: GPURasterMetadata;
   /** Inclusive lower obstacle height in world Z metres. */
   minimumHeight: number;
   /** Inclusive upper obstacle height in world Z metres, strictly above minimumHeight. */
@@ -76,8 +78,20 @@ export function getGPUBirdsEyeViewFusionParameterValues(
 ): Uint32Array {
   const id = BIRDS_EYE_VIEW_FUSION_ID;
   validateRequirement(id, settings != null, 'settings must be given');
-  const {minimumHeight, maximumHeight, frameIndex, reset = false} = settings;
-  const placement = getPackedPlacement(settings);
+  const {grid, minimumHeight, maximumHeight, frameIndex, reset = false} = settings;
+  captureBirdsEyeViewFusionGrid(id, grid);
+  validateRequirement(id, grid.pixelInterpretation === 'area', 'grid must use area pixels');
+  const {affine} = grid;
+  validateRequirement(id, affine?.length === 6, 'grid.affine must have exactly 6 coefficients');
+  const [cellSize, rowToX, originX, columnToY, rowSize, originY] = affine;
+  validateFiniteNumber(id, 'grid.affine[0]', cellSize, MINIMUM_POSITIVE_NORMAL_FLOAT32);
+  validateFiniteNumber(id, 'grid.affine[2]', originX);
+  validateFiniteNumber(id, 'grid.affine[5]', originY);
+  validateRequirement(
+    id,
+    columnToY === 0 && rowToX === 0 && rowSize === cellSize,
+    'grid.affine must describe axis-aligned square cells'
+  );
   validateFiniteNumber(id, 'minimumHeight', minimumHeight);
   validateFiniteNumber(id, 'maximumHeight', maximumHeight);
   validateRequirement(
@@ -90,7 +104,13 @@ export function getGPUBirdsEyeViewFusionParameterValues(
   }
   validateRequirement(id, typeof reset === 'boolean', 'reset must be a boolean');
   const values = new Uint32Array(GPU_BIRDS_EYE_VIEW_FUSION_PARAMETER_LENGTH);
-  new Float32Array(values.buffer, 0, 5).set([...placement, minimumHeight, maximumHeight]);
+  new Float32Array(values.buffer, 0, 5).set([
+    originX,
+    originY,
+    cellSize,
+    minimumHeight,
+    maximumHeight
+  ]);
   values[5] = frameIndex ?? GPU_BIRDS_EYE_VIEW_FUSION_UNSEEN_FRAME;
   values[6] = Number(reset);
   return values;

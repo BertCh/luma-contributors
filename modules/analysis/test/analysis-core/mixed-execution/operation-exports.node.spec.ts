@@ -140,10 +140,18 @@ const GPU_ONLY_FORMS: Record<string, readonly string[]> = {
     'PoissonDiskSample'
   ],
   'splat-analysis': ['SplatDepthCamera', 'SplatCrossSection'],
-  'pointcloud-analysis': ['PointCloudPlaneSegmentation', 'PointCloudSurfaces'],
+  'pointcloud-analysis': [
+    'ObjectRelations',
+    'ObjectTracks3D',
+    'PointCloudPlaneSegmentation',
+    'PointCloudSurfaces'
+  ],
   'raster-analysis': [
     'CrowdSimulation',
+    'CrossViewPointQuery',
     'DFineObjectDetectionHead',
+    'DepthReprojection',
+    'DepthUnprojection',
     'ImageDenseFeatures',
     'ImageFeatureMatch',
     'ImageFeatureMatchLightGlue',
@@ -154,6 +162,7 @@ const GPU_ONLY_FORMS: Record<string, readonly string[]> = {
     'ImageSegmentAnything',
     'ImageSegmentAnything2',
     'MPPIController',
+    'PointAttributeSample',
     'RasterBlockCodec',
     'RasterGalileoEncoder',
     'RasterBlockCompressedStatistics',
@@ -243,6 +252,9 @@ function getExpectedForms(): Set<string> {
   ]) {
     expected.add(qualifyForm('raster-analysis', name));
   }
+  // Perception metrics run on the GPU; HOTA association is a standalone host reference.
+  expected.add(qualifyForm('raster-analysis', 'GPUPerceptionMetrics'));
+  expected.add(qualifyForm('raster-analysis', 'computePerceptionHOTAOnCPU'));
   // Wave raster contributors pair with standalone CPU references. The nearshore step
   // uses resident state across encodings, outside the mixed-execution operation bridge.
   for (const stem of [

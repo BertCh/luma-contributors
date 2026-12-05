@@ -22,12 +22,14 @@ export type GPUNeuralKeyValueCacheState = {
   key: NeuralFloatView;
   /** [keyValueHeadCount, capacity, valueWidth]. */
   values: NeuralFloatView;
-  /** Initialize to zero or the size of an already populated prefix before first submission. */
-  count: GraphDataView<'uint32'>;
+  status: {
+    /** Initialize to zero or the size of an already populated prefix before first submission. */
+    count: GraphDataView<'uint32'>;
+  };
 };
 
 export function captureNeuralCache(id: string, cache: GPUNeuralKeyValueCacheState) {
-  validateRequirement(id, Boolean(cache), 'cache must supply its shape, key, values and count');
+  validateRequirement(id, Boolean(cache), 'cache must supply its shape, key, values and status');
   const state = captureConstructionFields(cache, [
     'capacity',
     'keyValueHeadCount',
@@ -35,7 +37,7 @@ export function captureNeuralCache(id: string, cache: GPUNeuralKeyValueCacheStat
     'valueWidth',
     'key',
     'values',
-    'count'
+    'status'
   ]);
   const {capacity, keyValueHeadCount, queryWidth, valueWidth} = state;
   for (const [name, size] of Object.entries({
@@ -46,7 +48,12 @@ export function captureNeuralCache(id: string, cache: GPUNeuralKeyValueCacheStat
   })) {
     validateCapacity(id, `cache.${name}`, size, 1, NEURAL_MAXIMUM_WORD_COUNT);
   }
-  return state;
+  validateRequirement(
+    id,
+    state.status != null && typeof state.status === 'object',
+    'cache.status must supply count'
+  );
+  return Object.freeze({...state, status: captureConstructionFields(state.status, ['count'])});
 }
 
 export function getNeuralCacheBindings(
@@ -54,7 +61,7 @@ export function getNeuralCacheBindings(
   cache: GPUNeuralKeyValueCacheState,
   access: 'read' | 'read_write'
 ) {
-  const {capacity, keyValueHeadCount, queryWidth, valueWidth, key, values, count} = cache;
+  const {capacity, keyValueHeadCount, queryWidth, valueWidth, key, values, status} = cache;
   return {
     key: neuralBinding(
       id,
@@ -74,6 +81,6 @@ export function getNeuralCacheBindings(
       access,
       'inputValues'
     ),
-    count: neuralBinding(id, 'cache.count', count, 'uint32', 1, access, 'cacheCount')
+    count: neuralBinding(id, 'cache.status.count', status.count, 'uint32', 1, access, 'cacheCount')
   };
 }

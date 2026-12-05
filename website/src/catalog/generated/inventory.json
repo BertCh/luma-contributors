@@ -21047,7 +21047,7 @@
           "name": "parameters",
           "type": "GraphDataView<\"uint32\">",
           "optional": false,
-          "jsdoc": "Packed placement, height band and reset from getGPUBirdsEyeViewFusion…"
+          "jsdoc": "Packed grid affine, height band, frame ordinal and reset."
         },
         {
           "name": "output",
@@ -67589,7 +67589,7 @@
           "name": "cache",
           "type": "GPUNeuralKeyValueCacheState",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Keys, values and the live length in `cache.status.count`."
         },
         {
           "name": "status",

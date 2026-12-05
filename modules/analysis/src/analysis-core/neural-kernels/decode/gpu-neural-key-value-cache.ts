@@ -26,6 +26,7 @@ import {
 } from './neural-cache-layout';
 
 export type GPUNeuralKeyValueCacheOutput = {
+  /** Keys, values and the live length in `cache.status.count`. */
   cache: GPUNeuralKeyValueCacheState;
   /** complete certifies the requested mutation. overflow means the requested append did not fit. */
   status: Required<GPUCompletenessStatusPort> & Pick<GPUOverflowStatusPort, 'overflow'>;
@@ -217,7 +218,7 @@ export class GPUNeuralKeyValueCache implements GPUCommandNodeProducer {
     const outputs = {
       'cache.key': cache.key,
       'cache.values': cache.values,
-      'cache.count': cache.count,
+      'cache.status.count': cache.status.count,
       'output.status.complete': status.complete,
       'output.status.overflow': status.overflow
     };

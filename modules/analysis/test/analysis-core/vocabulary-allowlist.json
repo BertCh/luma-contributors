@@ -1,5 +1,21 @@
 {
   "raster-analysis": {
+    "@luma-contributors/analysis/raster-analysis:GPUTextPointingProps@raster-analysis/text-pointing/gpu-text-pointing.ts#GPUTextPointingProps.width": {
+      "rule": "raster grid",
+      "reason": "Counts source-image columns for clipping and normalizing points in image-pixel coordinates."
+    },
+    "@luma-contributors/analysis/raster-analysis:GPUTextPointingProps@raster-analysis/text-pointing/gpu-text-pointing.ts#GPUTextPointingProps.height": {
+      "rule": "raster grid",
+      "reason": "Counts source-image rows for clipping and normalizing points in image-pixel coordinates."
+    },
+    "@luma-contributors/analysis/raster-analysis:GPUPerceptionMetricsProps@raster-analysis/perception-metrics/perception-metrics-types.ts#GPUPerceptionMetricsProps.width": {
+      "rule": "raster grid",
+      "reason": "Counts columns in each ground-truth image mask for point-in-mask evaluation in image-pixel coordinates."
+    },
+    "@luma-contributors/analysis/raster-analysis:GPUPerceptionMetricsProps@raster-analysis/perception-metrics/perception-metrics-types.ts#GPUPerceptionMetricsProps.height": {
+      "rule": "raster grid",
+      "reason": "Counts rows in each ground-truth image mask for point-in-mask evaluation in image-pixel coordinates."
+    },
     "@luma-contributors/analysis/raster-analysis:GPURasterNDWIProps@raster-analysis/spectral-indices/gpu-raster-ndwi.ts#GPURasterNDWIProps.width": {
       "rule": "raster grid",
       "reason": "Compatibility: GPURasterNDWIProps inherits the published SpectralIndexProps width dimension used to size the band-math output. Keep this existing construction shape under the additive API policy; this exception does not cover another declaration or a new dimension name."

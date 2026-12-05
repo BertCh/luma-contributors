@@ -15,7 +15,8 @@ import {
 } from '../../../src/raster-analysis/depth-unprojection/index';
 import {
   createNullWebGPUDevice,
-  getParsedKernelSources
+  getParsedKernelSources,
+  getStorageBindingCount
 } from '../../utils/gpu-contributor-test-utils';
 import {
   bracketFoldedLensRoot,
@@ -399,8 +400,12 @@ it('uses the shared record lengths and keeps both maximal kernels within eight b
   const sources = getParsedKernelSources(nodes);
   const frame = sources.get(`${IDENTIFIER}-validate-frame`);
   const points = sources.get(`${IDENTIFIER}-points`);
-  expect(frame?.match(/var<storage/g)).toHaveLength(8);
-  expect(points?.match(/var<storage/g)).toHaveLength(8);
+  for (const {source} of sources.getConfigurations(`${IDENTIFIER}-validate-frame`)) {
+    expect(getStorageBindingCount(source)).toBe(8);
+  }
+  for (const {source} of sources.getConfigurations(`${IDENTIFIER}-points`)) {
+    expect(getStorageBindingCount(source)).toBe(8);
+  }
   expect(frame).toContain('calibration[calibrationOffset + 10u] = lens[2u]');
   expect(points).toContain('vec3f(parameter(8u), parameter(9u), parameter(12u))');
   expect(points).toContain('vec2f(parameter(10u), parameter(11u))');
@@ -468,7 +473,9 @@ it('snapshots nested ports and bounds the maximal declaration to five dispatches
   expect(pointProducer.getCommandNodes(graph)).toBe(nodes);
   const sources = getParsedKernelSources(nodes);
   const points = sources.get(`${IDENTIFIER}-points`);
-  expect(points?.match(/var<storage/g)).toHaveLength(8);
+  for (const {source} of sources.getConfigurations(`${IDENTIFIER}-points`)) {
+    expect(getStorageBindingCount(source)).toBe(8);
+  }
   expect(points).toContain('pixel.y * WIDTH + pixel.x');
   expect(points).toContain('positionsOutOffset + 3u * index');
   expect(points).toContain('iteration <= MAXIMUM_ITERATIONS');

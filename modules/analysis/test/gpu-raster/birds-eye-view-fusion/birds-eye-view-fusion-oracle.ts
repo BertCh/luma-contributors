@@ -21,7 +21,6 @@ export type BirdsEyeViewOracleCamera = {
 };
 
 export type BirdsEyeViewOracleFrame = {
-  grid: GPUBirdsEyeViewFusionGrid;
   settings: GPUBirdsEyeViewFusionSettings & {frameIndex: number};
   rigPose: readonly number[];
   cameras: readonly BirdsEyeViewOracleCamera[];
@@ -39,9 +38,10 @@ export function computeBirdsEyeViewOnCPU(
   frame: BirdsEyeViewOracleFrame,
   previous?: readonly number[]
 ) {
-  const {grid, settings, rigPose, cameras, classCount} = frame;
+  const {settings, rigPose, cameras, classCount} = frame;
+  const {grid, minimumHeight, maximumHeight, reset, frameIndex} = settings;
   const {width, height} = grid;
-  const {origin, cellSize, minimumHeight, maximumHeight, reset, frameIndex} = settings;
+  const [cellSize, , originX, , , originY] = grid.affine;
   const cellCount = width * height;
   const freeCounts = new Array<number>(cellCount).fill(0);
   const hitCounts = new Array<number>(cellCount).fill(0);
@@ -91,8 +91,8 @@ export function computeBirdsEyeViewOnCPU(
             0
           );
       const endpoint: Position = [project(0), project(1), project(2)];
-      const hitColumn = Math.floor((endpoint[0] - origin[0]) / cellSize);
-      const hitRow = Math.floor((endpoint[1] - origin[1]) / cellSize);
+      const hitColumn = Math.floor((endpoint[0] - originX) / cellSize);
+      const hitRow = Math.floor((endpoint[1] - originY) / cellSize);
       const hitsGrid = hitColumn >= 0 && hitColumn < width && hitRow >= 0 && hitRow < height;
       const hitCell = hitRow * width + hitColumn;
       const hitsObstacle = hitsGrid && minimumHeight <= endpoint[2] && endpoint[2] <= maximumHeight;
@@ -126,8 +126,8 @@ export function computeBirdsEyeViewOnCPU(
       }
       for (let cell = 0; cell < cellCount; cell++) {
         if (hitsObstacle && cell === hitCell) continue;
-        const lowerX = origin[0] + (cell % width) * cellSize;
-        const lowerY = origin[1] + Math.floor(cell / width) * cellSize;
+        const lowerX = originX + (cell % width) * cellSize;
+        const lowerY = originY + Math.floor(cell / width) * cellSize;
         if (
           intersectsPrism(
             start,
@@ -212,10 +212,8 @@ function intersectsPrism(
 
 export function createFloorPlan(): BirdsEyeViewOracleFrame {
   return {
-    grid: {width: 5, height: 4},
     settings: {
-      origin: [0, 0],
-      cellSize: 1,
+      grid: {width: 5, height: 4, affine: [1, 0, 0, 0, 1, 0], pixelInterpretation: 'area'},
       minimumHeight: 0.25,
       maximumHeight: 1.5,
       frameIndex: 17,
@@ -256,10 +254,8 @@ export function createFloorPlan(): BirdsEyeViewOracleFrame {
 
 export function createCornerRay(): BirdsEyeViewOracleFrame {
   return {
-    grid: {width: 4, height: 4},
     settings: {
-      origin: [-2, 3],
-      cellSize: 0.5,
+      grid: {width: 4, height: 4, affine: [0.5, 0, -2, 0, 0.5, 3], pixelInterpretation: 'area'},
       minimumHeight: 0.5,
       maximumHeight: 2,
       frameIndex: 0,
@@ -285,10 +281,8 @@ export function createCornerRay(): BirdsEyeViewOracleFrame {
 
 export function createGridFaceRay(): BirdsEyeViewOracleFrame {
   return {
-    grid: {width: 3, height: 2},
     settings: {
-      origin: [0, 0],
-      cellSize: 1,
+      grid: {width: 3, height: 2, affine: [1, 0, 0, 0, 1, 0], pixelInterpretation: 'area'},
       minimumHeight: 0.25,
       maximumHeight: 1,
       frameIndex: 1,
@@ -314,10 +308,8 @@ export function createGridFaceRay(): BirdsEyeViewOracleFrame {
 
 export function createRigOriginBoundaryRay(): BirdsEyeViewOracleFrame {
   return {
-    grid: {width: 2, height: 1},
     settings: {
-      origin: [0, 0],
-      cellSize: 1,
+      grid: {width: 2, height: 1, affine: [1, 0, 0, 0, 1, 0], pixelInterpretation: 'area'},
       minimumHeight: 0.5,
       maximumHeight: 1.5,
       frameIndex: 1,

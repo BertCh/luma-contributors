@@ -19,7 +19,6 @@ import {
   GPUBirdsEyeViewFusion,
   getGPUBirdsEyeViewFusionCameraParameterValues,
   getGPUBirdsEyeViewFusionParameterValues,
-  getGPUBirdsEyeViewFusionRasterGrid,
   getGPUBirdsEyeViewFusionRigPoseParameterValues
 } from '../../../src/raster-analysis/birds-eye-view-fusion/index';
 import {
@@ -91,7 +90,10 @@ function createFixture(
     };
   }
 
-  const {grid, classCount} = initial;
+  const {
+    classCount,
+    settings: {grid}
+  } = initial;
   const cellCount = grid.width * grid.height;
   const parameters = allocate('frame-parameters', 'uint32', 7);
   const rigPose = allocate('rig-pose', 'float32', 12);
@@ -197,14 +199,13 @@ function createFixture(
   const routeCosts =
     routeSource !== undefined ? allocate('route-cost', 'float32', cellCount) : undefined;
   if (routeCosts && routeSource !== undefined) {
-    const routingGrid = getGPUBirdsEyeViewFusionRasterGrid(grid, initial.settings);
     const routingParameters = allocate('routing-parameters', 'float32', 8);
-    routingParameters.write(getGPUCostDistanceParameterValues({}, routingGrid));
+    routingParameters.write(getGPUCostDistanceParameterValues({}, grid));
     const sources = allocate('routing-sources', 'uint32', 1);
     sources.write(Uint32Array.of(routeSource));
     graph.add(
       new GPUCostDistance({
-        grid: routingGrid,
+        grid,
         friction: {
           id: 'bev-friction',
           format: 'float32',

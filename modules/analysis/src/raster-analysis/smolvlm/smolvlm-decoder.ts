@@ -50,7 +50,7 @@ export function createSmolVLMCaches<Parameters>(
     valueWidth: headWidth,
     key: context.floats('cache-keys', size),
     values: context.floats('cache-values', size),
-    count: context.uints('cache-count')
+    status: {count: context.uints('cache-count')}
   }));
 }
 
@@ -236,7 +236,7 @@ ${imageTokens ? `const IMAGE_ORDINALS = array<u32, ${promptCount}>(${imageConsta
     if (prefill) {
       kernel('reset-cache', {
         invocationCount: 1,
-        bindings: [getWGSLKernelBinding('cacheCount', cache.count, 'read_write')],
+        bindings: [getWGSLKernelBinding('cacheCount', cache.status.count, 'read_write')],
         body: 'cacheCount[cacheCountOffset] = 0u;'
       });
     }

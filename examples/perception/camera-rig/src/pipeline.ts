@@ -85,6 +85,10 @@ const ALL_PIXELS = CAMERAS.length * PIXELS;
 const VOXEL_COUNT = VOLUME.width * VOLUME.height * VOLUME.levels;
 const CLASS_COUNT = 3;
 const MAP_FRAME_INTERVAL = 2;
+const MAP_GRID = getGPUBirdsEyeViewFusionRasterGrid(MAP, {
+  origin: [MAP.minimum, MAP.minimum],
+  cellSize: MAP.cellSize
+});
 type Stage = 'observe' | 'track' | 'map' | 'route';
 
 function makeScheduler() {
@@ -288,8 +292,7 @@ export class ReplayPipeline {
     if (mapDue) {
       columns.mapParameters.buffer.write(
         getGPUBirdsEyeViewFusionParameterValues({
-          origin: [MAP.minimum, MAP.minimum],
-          cellSize: MAP.cellSize,
+          grid: MAP_GRID,
           minimumHeight: 0.1,
           maximumHeight: 2.15,
           reset: !this.map
@@ -737,7 +740,7 @@ export class ReplayPipeline {
       const {wordCount: poseWords} = GPU_POSE_RECORD_LAYOUT;
       graph.add(
         new GPUBirdsEyeViewFusion({
-          grid: MAP,
+          grid: MAP_GRID,
           classCount: CLASS_COUNT,
           spatialContext: RIG_SPATIAL_CONTEXT,
           parameters: graph.view(columns.mapParameters),
@@ -788,16 +791,12 @@ export class ReplayPipeline {
   private buildRoute(): void {
     const columns = this.columns;
     this.addStage('route', graph => {
-      const grid = getGPUBirdsEyeViewFusionRasterGrid(MAP, {
-        origin: [MAP.minimum, MAP.minimum],
-        cellSize: MAP.cellSize
-      });
-      const settings = getGPUCostDistanceParameterValues({}, grid);
+      const settings = getGPUCostDistanceParameterValues({}, MAP_GRID);
       const scalar = (name: string) => graph.view(this.resources.column(name, 'uint32', 1));
       const backLinks = graph.view(this.resources.column('back-links', 'uint32', CELL_COUNT));
       graph.add(
         new GPUCostDistance({
-          grid,
+          grid: MAP_GRID,
           friction: rasterBand(
             'surveyed-free-space',
             graph.view(columns.friction),
@@ -821,7 +820,7 @@ export class ReplayPipeline {
       );
       graph.add(
         new GPUCostDistancePath({
-          grid,
+          grid: MAP_GRID,
           backLinks,
           target: graph.view(columns.goal),
           output: {

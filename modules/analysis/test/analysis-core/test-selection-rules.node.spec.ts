@@ -560,10 +560,18 @@ const distanceFieldAddedHeadlessSpecs = [
 const distanceFieldAddedStructuralSpecs = [
   `${lensesTests}/computation-lenses/reconstruction-error/reconstruction-error-integration.node.spec.ts`,
   `${lensesTests}/computation-lenses/reconstruction-error/reconstruction-error.node.spec.ts`,
-  `${lensesTests}/computation-lenses/splatpack/splat-pack-directives.node.spec.ts`
+  `${lensesTests}/computation-lenses/splatpack/splat-pack-directives.node.spec.ts`,
+  // Lists the checkout's test files to check that the perception example suites are planned.
+  `${administration}/verify-chunk-planning.node.spec.ts`
 ];
 const distanceFieldAddedSpecCount =
   distanceFieldAddedNodeSpecs.length + distanceFieldAddedHeadlessSpecs.length;
+const distanceFieldAddedTypecheckRoots = [
+  ...distanceFieldAddedNodeSpecs,
+  ...distanceFieldAddedHeadlessSpecs,
+  // Spatial perception uses the distance field to find an interior point in a mask.
+  'modules/analysis/src/raster-analysis/text-pointing/text-pointing-mask.ts'
+];
 
 it('keeps the distance-field content edit focused on its importers', () => {
   const path = 'modules/analysis/src/raster-analysis/distance-field/index.ts';
@@ -600,10 +608,10 @@ it('keeps the distance-field content edit focused on its importers', () => {
   ];
   expect([...result.node, ...result.headless]).toEqual(expect.arrayContaining(directSpecs));
   expect(result.headless.length).toBeLessThanOrEqual(11 + distanceFieldAddedHeadlessSpecs.length);
-  expect(result.typecheckRoots).toEqual(
-    expect.arrayContaining([...distanceFieldAddedNodeSpecs, ...distanceFieldAddedHeadlessSpecs])
+  expect(result.typecheckRoots).toEqual(expect.arrayContaining(distanceFieldAddedTypecheckRoots));
+  expect(result.typecheckRoots.length).toBeLessThanOrEqual(
+    92 + distanceFieldAddedTypecheckRoots.length
   );
-  expect(result.typecheckRoots.length).toBeLessThanOrEqual(92 + distanceFieldAddedSpecCount);
   expect(result.checks).toEqual([]);
   expect(result.typecheckRoots.some(root => /^(scripts|website)\//.test(root))).toBe(false);
   expect(
@@ -879,13 +887,14 @@ it('bounds the focused structural distance-field edit with unknown old names', (
   expect(structural.node.length + structural.headless.length).toBeLessThanOrEqual(167 + addedSpecs);
   expect(structural.typecheckRoots).toEqual(
     expect.arrayContaining([
-      ...distanceFieldAddedNodeSpecs,
-      ...distanceFieldAddedHeadlessSpecs,
+      ...distanceFieldAddedTypecheckRoots,
       ...distanceFieldAddedStructuralSpecs
     ])
   );
-  expect(structural.typecheckRoots.length - addedSpecs).toBeLessThanOrEqual(
-    2 * (content.typecheckRoots.length - distanceFieldAddedSpecCount)
+  const addedTypecheckRootCount =
+    distanceFieldAddedTypecheckRoots.length + distanceFieldAddedStructuralSpecs.length;
+  expect(structural.typecheckRoots.length - addedTypecheckRootCount).toBeLessThanOrEqual(
+    2 * (content.typecheckRoots.length - distanceFieldAddedTypecheckRoots.length)
   );
 });
 

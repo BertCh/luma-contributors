@@ -34,11 +34,15 @@ once.
 The legacy `cameraParameters` record is packed as `[fx, fy, cx, cy, ...cameraToRig]` and uses the
 `rigPose` port. Legacy inputs use a Gram bound of 1/1000 per component.
 
-`getGPUBirdsEyeViewFusionParameterValues` packs the float32 bits of `[originX, originY, cellSize,
-minimumHeight, maximumHeight]` followed by a legacy ordinal word and reset flag. The cell size and
-focal lengths must be positive normal float32. The height band is closed with distinct endpoints.
-Pixel dimensions, grid dimensions, class count, camera order, view bindings and optional port
-presence are fixed at construction. Edit the supplied views for each replay.
+`getGPUBirdsEyeViewFusionParameterValues` takes an area raster as `settings.grid` with a world-XY
+affine `[cellSize, 0, originX, 0, cellSize, originY]`. Its dimensions must match the fixed
+construction grid. Use `getGPUBirdsEyeViewFusionRasterGrid(dimensions, {origin, cellSize})` to
+build metadata at the same float32 precision as fusion. The packer writes the float32 bits of
+`[originX, originY, cellSize, minimumHeight, maximumHeight]` followed by a legacy ordinal word and
+reset flag. Cell size and focal lengths must be positive normal float32. The height band is
+closed with distinct endpoints. Pixel dimensions, grid dimensions, class count, camera order,
+view bindings and optional port presence are fixed at construction. Edit the supplied views for
+each replay.
 
 For shared history, bind `frameStamp` to the rig submission's four-word stamp. The layout is
 frame-index low/high followed by signed timestamp low/high in integer microseconds. Supply imported
@@ -83,8 +87,8 @@ routable cells and retains last-seen history unless reset. A bad global pose or 
 empty current-frame results and preserve history, even when the submitted settings requested reset.
 Usable subsets remain available for inspection. All status words are rewritten each replay.
 
-For routing, build the matching area raster metadata with `getGPUBirdsEyeViewFusionRasterGrid(grid,
-settings)`. Wrap the caller-owned `output.friction` and `output.validity` in a
+For routing, use the same area raster metadata supplied to the fusion packer. Wrap the
+caller-owned `output.friction` and `output.validity` in a
 `GPURasterBand<'float32'>` with `storage.kind = 'buffer'`. Pass it as `GPUCostDistance.friction`
 using the matching grid metadata and cost-distance parameters. The friction is 1 per metre where a
 cell has free votes and zero obstacle hits. NaN makes unknown, occupied and conflicting cells
@@ -117,8 +121,7 @@ Parameter-buffer settings packed by `getGPUBirdsEyeViewFusionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `origin` | `readonly [number, number]` | World XY at the lower corner of cell (0, 0), in metres. |
-| `cellSize` | `number` | Square cell edge in metres. Must encode as a positive normal float32. |
+| `grid` | `GPURasterMetadata` | Area raster in world XY metres with a positive, axis-aligned square-cell affine. |
 | `minimumHeight` | `number` | Inclusive lower obstacle height in world Z metres. |
 | `maximumHeight` | `number` | Inclusive upper obstacle height in world Z metres, strictly above minimumHeight. |
 | `frameIndex` (optional) | `number` | Legacy frame ordinal in [0, 0xfffffffe]. Omit when binding a shared frameStamp. |

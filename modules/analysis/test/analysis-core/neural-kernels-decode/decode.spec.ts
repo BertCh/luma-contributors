@@ -99,7 +99,7 @@ it('appends, causally attends across tiles, rewinds, replaces and refuses a whol
       valueWidth,
       key: key.view,
       values: values.view,
-      count: count.view
+      status: {count: count.view}
     };
     const queryPosition = view('uint32', Uint32Array.of(16), 8).view;
     const queries = [
@@ -282,7 +282,7 @@ it('publishes zeros for an empty cache and refreshes failed and recovered replay
       valueWidth: 1,
       key: view('float32', Float32Array.of(7, NaN)).view,
       values: view('float32', Float32Array.of(13, NaN)).view,
-      count: count.view
+      status: {count: count.view}
     };
     const rewind = makeCacheStatus(fixture);
     graph.add(
@@ -355,7 +355,7 @@ it('accepts an exact-fit append and leaves every cache word intact when a batch 
       valueWidth: 2,
       key: key.view,
       values: values.view,
-      count: count.view
+      status: {count: count.view}
     };
     const {status, complete, overflow} = makeCacheStatus(fixture);
     graph.add(
@@ -409,7 +409,7 @@ it('reports the inherited attention limit before centering an out-of-range absol
       valueWidth: 1,
       key: view('float32', Float32Array.of(2 ** 70)).view,
       values: view('float32', Float32Array.of(7)).view,
-      count: view('uint32', Uint32Array.of(1)).view
+      status: {count: view('uint32', Uint32Array.of(1)).view}
     };
     const result = makeOutput(fixture, 1);
     graph.add(

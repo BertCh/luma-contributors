@@ -4876,7 +4876,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPUBirdsEyeViewFusion: {
     tier: 'scale',
     limitation:
-      'Uses deterministic integer evidence accumulation with bounded ray traversal. The optional friction raster supplies downstream routing.',
+      'Uses deterministic integer evidence accumulation with bounded ray traversal on an axis-aligned square-cell area grid. The optional friction raster supplies downstream routing.',
     limits: [
       {
         name: 'MAXIMUM_BIRDS_EYE_VIEW_CAMERAS',

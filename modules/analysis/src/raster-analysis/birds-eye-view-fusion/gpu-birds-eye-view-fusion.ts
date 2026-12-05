@@ -141,7 +141,7 @@ export type GPUBirdsEyeViewFusionProps = {
   rigPose?: GraphDataView<'float32'>;
   /** Shared four-word stamp for the rig submission. Required with lastSeenFrameStamp. */
   frameStamp?: GraphDataView<'uint32'>;
-  /** Packed placement, height band and reset from getGPUBirdsEyeViewFusionParameterValues. */
+  /** Packed grid affine, height band, frame ordinal and reset. */
   parameters: GraphDataView<'uint32'>;
   /** Caller-owned dense output views in row-major grid order. */
   output: GPUBirdsEyeViewFusionOutput;

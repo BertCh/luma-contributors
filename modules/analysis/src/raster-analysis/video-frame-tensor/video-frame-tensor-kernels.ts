@@ -41,7 +41,7 @@ const VIDEO_FRAME_FRAGMENT_WGSL = /* wgsl */ `
 
 @fragment
 fn main(@builtin(position) coordinate: vec4f) -> @location(0) vec4f {
-  let pixel = textureLoad(videoImage, vec2i(coordinate.xy));
+  let pixel: vec4f = textureLoad(videoImage, vec2i(coordinate.xy));
   return clamp(pixel, vec4f(0.0), vec4f(1.0));
 }
 `;

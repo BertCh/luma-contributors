@@ -14,7 +14,18 @@ scene adapter handles selection, lookup, geometry publication and readback. Each
 coherent scene snapshot and releases query-local resources after publication. Scene buffers remain
 caller-owned.
 
+For these calls, bind the scene's `objects` port, including `labels` to export masks.
+
 ```ts
+import type {Device} from '@luma.gl/core';
+import {
+  createGPUQueryScene,
+  type GPUQuerySceneProps
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+declare const device: Device;
+declare const bindScene: GPUQuerySceneProps['bindScene'];
+
 const query = createGPUQueryScene({device, bindScene});
 const answer = await query.dispatch({name: 'count', arguments: {class: 'chair'}});
 const json = await query.dispatchGrounding(

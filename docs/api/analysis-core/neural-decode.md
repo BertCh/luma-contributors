@@ -12,12 +12,12 @@ status for cache capacity failure.
 ## `GPUNeuralKeyValueCache`
 
 Create one persistent cache per layer using packed float32 `key[keyValueHeadCount, capacity,
-queryWidth]` and `values[keyValueHeadCount, capacity, valueWidth]` plus a scalar uint32 `count`.
-Initialize `count` to zero or to the size of an initialized prefix. In an append producer, packed
-head-major inputs have the same layout with `tokenCount` in place of capacity, defaulting to one. An
-append publishes the count only after both tensors have been copied. Rewind changes only the live
-prefix. Invalid mutations leave the prior cache intact. Run dependent producers on the same queue in
-submission order. All ports belong to the caller.
+queryWidth]` and `values[keyValueHeadCount, capacity, valueWidth]` plus a scalar uint32 `status.count`.
+Initialize `cache.status.count` to zero or to the size of an initialized prefix. In an append
+producer, packed head-major inputs have the same layout with `tokenCount` in place of capacity.
+The default token count is one. An append publishes the count after copying both tensors.
+Rewind changes only the live prefix. Invalid mutations leave the prior cache intact. Run dependent
+producers on the same queue in submission order. All ports belong to the caller.
 
 ## `GPUNeuralDecodeAttention`
 

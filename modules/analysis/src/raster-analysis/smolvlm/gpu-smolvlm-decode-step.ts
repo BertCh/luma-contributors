@@ -195,7 +195,7 @@ function createDecodeStep<Parameters>(
       getWGSLKernelBinding('state', state, 'read_write'),
       getWGSLKernelBinding('position', position),
       getWGSLKernelBinding('token', token),
-      getWGSLKernelBinding('firstCacheCount', caches[0].count),
+      getWGSLKernelBinding('firstCacheCount', caches[0].status.count),
       getWGSLKernelBinding('accepted', accepted, 'read_write'),
       getWGSLKernelBinding('epsilon', epsilon, 'read_write'),
       ...gate.bindings

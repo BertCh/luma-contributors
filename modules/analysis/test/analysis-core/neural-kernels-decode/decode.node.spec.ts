@@ -181,7 +181,7 @@ it('rejects invalid cache and attention shape, status, and aliasing before decla
       valueWidth: 2,
       key: view('float32', 30),
       values: view('float32', 20),
-      count: view('uint32', 1)
+      status: {count: view('uint32', 1)}
     };
     const status = {complete: view('uint32', 1), overflow: view('uint32', 1)};
     const props = {
@@ -219,9 +219,16 @@ it('rejects invalid cache and attention shape, status, and aliasing before decla
       () =>
         new GPUNeuralKeyValueCache({
           ...props,
-          output: {cache: {...cache, count: view('uint32', 2)}, status}
+          output: {cache: {...cache, status: undefined as never}, status}
         })
-    ).toThrow(/^cache-test.*cache.count.*1 rows/);
+    ).toThrow(/^cache-test.*cache\.status must supply count/);
+    expect(
+      () =>
+        new GPUNeuralKeyValueCache({
+          ...props,
+          output: {cache: {...cache, status: {count: view('uint32', 2)}}, status}
+        })
+    ).toThrow(/^cache-test.*cache\.status\.count.*1 rows/);
     expect(
       () =>
         new GPUNeuralKeyValueCache({
@@ -457,7 +464,7 @@ it('captures cache shape and declares the fixed tree and GPU-published status in
       valueWidth: 1,
       key: view('float32', 102),
       values: view('float32', 34),
-      count: view('uint32', 1)
+      status: {count: view('uint32', 1)}
     };
     const attention = new GPUNeuralDecodeAttention({
       device,

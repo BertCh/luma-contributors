@@ -312,7 +312,9 @@ it('retains validated shapes and output identities, stays within eight bindings,
       HEIGHT: 2,
       SEARCH_RADIUS: 1
     });
-    expect(getStorageBindingCount(sample)).toBe(8);
+    for (const {source} of kernels.getConfigurations(samplerId)) {
+      expect(getStorageBindingCount(source)).toBe(8);
+    }
     expect(sample).toContain('let upper = vec2i(ceil(pixel))');
     expect(sample).toContain('inputComplete[inputCompleteOffset] == 1u');
     expect(sample).toContain(
@@ -345,7 +347,9 @@ it('writes requested invalid pairs even with zero point rows and emits no work f
     const nodes = new GPUPointAttributeSample(props).getCommandNodes(graph);
     const kernels = getParsedKernelSources(nodes);
     expect(nodes).toHaveLength(1);
-    expect(getStorageBindingCount(kernels.get('point-attributes-check-distance')!)).toBe(2);
+    for (const {source} of kernels.getConfigurations('point-attributes-check-distance')) {
+      expect(getStorageBindingCount(source)).toBe(2);
+    }
     expect(
       new GPUPointAttributeSample({...props, pairs: undefined}).getCommandNodes(graph)
     ).toEqual([]);

@@ -183,7 +183,7 @@ export function captureSmolVLMContinuation(
     return {
       key,
       values,
-      count,
+      status: {count},
       capacity,
       keyValueHeadCount,
       queryWidth: headWidth,

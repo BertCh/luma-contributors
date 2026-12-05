@@ -363,6 +363,7 @@ function makeRigFramesProps({
   });
   const cameraCount = MAXIMUM_CAMERA_RIG_CAMERA_COUNT;
   const stampWords = cameraCount * GPU_FRAME_STAMP_LAYOUT.wordCount;
+  const stampByteLength = stampWords * Uint32Array.BYTES_PER_ELEMENT;
   const tensorWords = Math.ceil((cameraCount * 3) / 2);
   const byteOffset = device.limits.minStorageBufferOffsetAlignment + 4;
   const tensor = graph.createDataView(buffer(byteOffset + 4 * tensorWords, 'rig-tensor'), {
@@ -380,13 +381,19 @@ function makeRigFramesProps({
     model: {tensorSize: [1, 1], layout: 'NHWC', dtype: 'float16'},
     toleranceMicroseconds: 3,
     normalizationParameters: view('float32', VIDEO_FRAME_TENSOR_PARAMETER_WORD_COUNT),
-    frameStamps: view('uint32', stampWords),
+    frameStamps: graph.createDataView(buffer(stampByteLength, 'rig-frame-stamps'), {
+      format: 'uint32',
+      length: stampWords
+    }),
     parameters: view('uint32', cameraCount),
     output: {
       tensor,
       validity: view('uint32', cameraCount),
       cameraValidity: view('uint32', cameraCount),
-      frameStamps: view('uint32', stampWords),
+      frameStamps: graph.createDataView(buffer(stampByteLength, 'rig-output-frame-stamps'), {
+        format: 'uint32',
+        length: stampWords
+      }),
       status: {complete: view('uint32', 1)}
     }
   };

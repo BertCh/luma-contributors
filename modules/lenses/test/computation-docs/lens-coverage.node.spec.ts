@@ -373,6 +373,58 @@ const GPU_NETWORK_PENDING: Readonly<Record<string, string>> = {
   GPURadiationFlowModel: SPATIOTEMPORAL_REVIEW_PENDING
 };
 const GPU_RASTER_PENDING: Readonly<Record<string, string>> = {
+  GPUBirdsEyeViewFusion:
+    'lenses: pack operator, formula, calibrated rig dropout scenario showing occupancy, camera coverage and traversal cost, directives and records (SP-MCAM-04 follow-up)',
+  GPUCameraRigFrames:
+    'lenses: pack operator, formula, offset-corrected replay scenario with fresh-only batch slots and capture stamps, directives and records (SP-MCAM-01 follow-up)',
+  GPUCrossViewPointQuery:
+    'lenses: pack operator, formula, calibrated two-view point transfer scenario with occlusion and missing-depth epipolar fallback, directives and records (SP-XVIEW-01 follow-up)',
+  GPUDepthReprojection:
+    'lenses: pack operator, formula, moving-camera depth carryover scenario showing holes, frame age and fresh-depth overrides, directives and records (SP-PROP-01 follow-up)',
+  GPUDepthScaleConsistency:
+    'lenses: pack operator, formula, monocular depth alignment scenario with metric landmarks and a frame gap, directives and records (SP-SCALE-01 follow-up)',
+  GPUDepthTSDFFusion:
+    'lenses: pack operator, formula, calibrated depth frames fusing a plane into one persistent voxel grid, directives and records (PP-MAP-01 follow-up)',
+  GPUDepthUnprojection:
+    'lenses: pack operator, formula, calibrated range-to-world XYZ scenario retaining source pixel rows, directives and records (PP-GEOM-01 follow-up)',
+  GPUEpipolarFeatureSearch:
+    'lenses: pack operator, formula, two-view patch matching scenario with a competing peak on the epipolar line, directives and records (SP-XVIEW-01 follow-up)',
+  GPUFlorence2:
+    'lenses: pack operator, formula, image and caption grounding scenario tracing cached decoding to phrase-labelled pixel boxes, directives and records (SP-GROUND-01 follow-up)',
+  GPULoopPoseCorrespondences:
+    'lenses: pack operator, formula, LightGlue loop-match scenario pairing candidate depth lifted to world XYZ with current image pixels, directives and records (PP-SLAM-01 follow-up)',
+  GPULoopPoseEdge:
+    'lenses: pack operator, formula, loop-edge qualification scenario comparing absolute pose fits against inlier and reprojection-cost thresholds, directives and records (PP-SLAM-01 follow-up)',
+  GPUNearshoreWaves:
+    'lenses: pack operator, formula, plane-beach breaking-wave scenario showing wetting and drying and gauge heights, directives and records (RO-COAST-07 follow-up)',
+  GPUObjectPropagation:
+    'lenses: pack operator, formula, backward-flow scenario carrying an object box and label mask through a skipped detection, directives and records (SP-PROP-01 follow-up)',
+  GPUPerceptionLabelMaskStack:
+    'lenses: pack operator, formula, label-to-binary-mask scenario preserving slot zero and excluding background before mask IoU, directives and records (SP-EVAL-01 follow-up)',
+  GPUPerceptionMaskLabelStack:
+    'lenses: pack operator, formula, overlapping SAM-logit clip scenario resolving slot ties and carrying completeness into 3D tracking, directives and records (SP-TRACK3D-01 follow-up)',
+  GPUPerceptionMetrics:
+    'lenses: pack operator, formula, paired depth raster scenario comparing metric errors before and after scale alignment, directives and records (SP-EVAL-01 follow-up)',
+  GPUPlaceRecognition:
+    'lenses: pack operator, formula, keyframe revisit scenario excluding recent frames from cosine top-k retrieval, directives and records (PP-SLAM-01 follow-up)',
+  GPUPointAttributeSample:
+    'lenses: pack operator, formula, two pixel queries on a MoGe-2 point map showing axial depth and 3D pair distance, directives and records (SP-OBJ3D-01 follow-up)',
+  GPUPoseGraphOptimization:
+    'lenses: pack operator, formula, drifting odometry loop scenario showing pose correction with the gauge fixed, directives and records (PP-OPT-01 follow-up)',
+  GPURigExtrinsicCalibration:
+    'lenses: pack operator, formula, overlapping LightGlue camera-pair scenario scaled by a known baseline into camera-to-rig poses, directives and records (SP-MCAM-02 follow-up)',
+  GPUSmolVLM:
+    'lenses: pack operator, formula, image-question scenario tracing tile-token interleaving through causal prefill and generation, directives and records (SP-VLM-01 follow-up)',
+  GPUSmolVLMDecodeStep:
+    'lenses: pack operator, formula, cached continuation scenario emitting one token per submission until end of sequence, directives and records (SP-VLM-01 follow-up)',
+  GPUSmolVLMFrameTiles:
+    'lenses: pack operator, formula, widescreen frame scenario producing ordered local tiles followed by the global tile, directives and records (SP-VIDEO-01 follow-up)',
+  GPUTSDFESDF:
+    'lenses: pack operator, formula, observed TSDF plane scenario measuring signed metric distance to subvoxel zero crossings, directives and records (PP-MAP-01 follow-up)',
+  GPUTextPointing:
+    'lenses: pack operator, formula, TinyCLIP text query scenario selecting interior points from overlapping masked detections, directives and records (SP-GROUND-01 follow-up)',
+  GPUVideoFrameTensor:
+    'lenses: pack operator, formula, timestamped replay crop scenario producing a normalized tensor with its source-coordinate transform, directives and records (SP-VIDEO-01 follow-up)',
   addStationStackRecipe:
     'lenses: pack operator, formula, scenario, directives and records (RO-TS-01 follow-up)',
   GPURPC00BForward:

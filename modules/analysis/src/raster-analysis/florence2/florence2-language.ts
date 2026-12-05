@@ -230,7 +230,7 @@ export function addFlorence2Decoder<Parameters>(
     const cache: GPUNeuralKeyValueCacheState = {
       ...props.output.cache[layer],
       capacity: cacheCapacity,
-      count,
+      status: {count},
       keyValueHeadCount: decoderHeadCount,
       queryWidth: headWidth,
       valueWidth: headWidth

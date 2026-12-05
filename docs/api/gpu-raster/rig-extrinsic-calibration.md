@@ -31,13 +31,22 @@ LightGlue already writes larger match arrays, bind the first 256 slots through n
 subviews and pass its original scalar status views.
 
 ```ts
+import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUImageFeatureMatchLightGlueOutput,
+  GPURigExtrinsicMatchObservation
+} from '@luma-contributors/analysis/raster-analysis';
+
+declare const graph: GPUCommandGraph;
+declare const lightGlueOutput: GPUImageFeatureMatchLightGlueOutput;
+
 const matchPrefix = (rows: GraphDataView<'uint32'>) =>
   graph.createDataView(rows.buffer, {
     format: 'uint32',
     byteOffset: rows.byteOffset,
     length: Math.min(rows.length, 256)
   });
-const matches = {
+const matches: GPURigExtrinsicMatchObservation['matches'] = {
   leftRows: matchPrefix(lightGlueOutput.matches.leftRows),
   rightRows: matchPrefix(lightGlueOutput.matches.rightRows),
   status: lightGlueOutput.matches.status

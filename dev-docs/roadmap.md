@@ -34,6 +34,7 @@ An index of the open H rows below; it adds no tasks.
 | AX-01, AX-20, AX-40, AX-70 | Qualify host journeys, profiling latency and live map-change latency (see AX below). |
 | RO-IO-01, RO-IO-07, RO-MESH-01, RO-PC-01, RO-ACC-01 | **Implemented-untested (BL).** Gap review of 2026-12-03, the seams that block the most: vector input and output on loaders.gl, retiring the second input paths, one mesh layout, point clouds through the 2D contributors, and a classification agreement report. |
 | RO-COAST-03, RO-COAST-04 | Wave refraction against buoys (2026-12-04): add a period spread per train, and find why simulated height falls below the boundary forecast in deep water. |
+| RO-COAST-07 | Phase-resolving nearshore wave solver (`GPUNearshoreWaves`, committed as experimental 2026-12-05): qualify against the plane slope, solitary wave, elliptic shoal and gauge cases named in the row. |
 
 
 ## Open backlog by domain

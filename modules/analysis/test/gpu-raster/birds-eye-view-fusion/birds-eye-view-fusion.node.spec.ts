@@ -570,12 +570,9 @@ describe('bird’s-eye fusion parameter layouts', () => {
     const words = getGPUBirdsEyeViewFusionParameterValues(settings);
     expect(Array.from(new Float32Array(words.buffer, 0, 5))).toEqual([-2, 3, 0.5, 0.5, 2]);
     expect(Array.from(words.slice(5))).toEqual([0xfffffffe, 1]);
-    expect(getGPUBirdsEyeViewFusionRasterGrid(frame.grid, settings)).toEqual({
-      width: 4,
-      height: 4,
-      affine: [0.5, 0, -2, 0, 0.5, 3],
-      pixelInterpretation: 'area'
-    });
+    expect(
+      getGPUBirdsEyeViewFusionRasterGrid({width: 4, height: 4}, {origin: [-2, 3], cellSize: 0.5})
+    ).toEqual(settings.grid);
     const first = frame.cameras[0].calibration;
     expect(Array.from(getGPUBirdsEyeViewFusionCameraParameterValues(first))).toEqual([
       2,
@@ -593,15 +590,34 @@ describe('bird’s-eye fusion parameter layouts', () => {
     const frame = createCornerRay();
     const settings = frame.settings;
     const calibration = frame.cameras[0].calibration;
-    expect(() => getGPUBirdsEyeViewFusionParameterValues({...settings, cellSize: 0})).toThrow(
-      'birds-eye-view-fusion cellSize must be a finite number'
-    );
+    const {grid} = settings;
     expect(() =>
-      getGPUBirdsEyeViewFusionParameterValues({...settings, origin: [Infinity, 0]})
-    ).toThrow('birds-eye-view-fusion origin[0] must be a finite number');
+      getGPUBirdsEyeViewFusionParameterValues({
+        ...settings,
+        grid: {...grid, affine: [0, 0, -2, 0, 0, 3]}
+      })
+    ).toThrow('birds-eye-view-fusion grid.affine[0] must be a finite number');
     expect(() =>
-      getGPUBirdsEyeViewFusionParameterValues({...settings, origin: [0] as never})
-    ).toThrow('birds-eye-view-fusion origin must have exactly 2 coordinates');
+      getGPUBirdsEyeViewFusionParameterValues({
+        ...settings,
+        grid: {...grid, affine: [0.5, 0, Infinity, 0, 0.5, 3]}
+      })
+    ).toThrow('birds-eye-view-fusion grid.affine[2] must be a finite number');
+    expect(() =>
+      getGPUBirdsEyeViewFusionParameterValues({...settings, grid: {...grid, affine: [0] as never}})
+    ).toThrow('birds-eye-view-fusion grid.affine must have exactly 6 coefficients');
+    expect(() =>
+      getGPUBirdsEyeViewFusionParameterValues({
+        ...settings,
+        grid: {...grid, affine: [0.5, 1, -2, 0, 1, 3]}
+      })
+    ).toThrow('birds-eye-view-fusion grid.affine must describe axis-aligned square cells');
+    expect(() =>
+      getGPUBirdsEyeViewFusionParameterValues({
+        ...settings,
+        grid: {...grid, pixelInterpretation: 'point'}
+      })
+    ).toThrow('birds-eye-view-fusion grid must use area pixels');
     expect(() =>
       getGPUBirdsEyeViewFusionParameterValues({...settings, minimumHeight: NaN})
     ).toThrow('birds-eye-view-fusion minimumHeight must be a finite number');

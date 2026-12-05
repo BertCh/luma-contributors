@@ -27,7 +27,8 @@ import {
 } from '../../../modules/analysis/src/analysis-core/contracts/camera-geometry';
 import {
   GPUBirdsEyeViewFusion,
-  getGPUBirdsEyeViewFusionParameterValues
+  getGPUBirdsEyeViewFusionParameterValues,
+  getGPUBirdsEyeViewFusionRasterGrid
 } from '../../../modules/analysis/src/raster-analysis/birds-eye-view-fusion/index';
 import {CameraRigFrameSynchronizer} from '../../../modules/analysis/src/raster-analysis/camera-rig-frames/index';
 import {
@@ -387,8 +388,7 @@ it.for([4, 0])(
           parameters: uints(
             'map-parameters',
             getGPUBirdsEyeViewFusionParameterValues({
-              origin: [-0.5, -0.5],
-              cellSize: 1,
+              grid: getGPUBirdsEyeViewFusionRasterGrid(grid, {origin: [-0.5, -0.5], cellSize: 1}),
               minimumHeight: 0.5,
               maximumHeight: 1.5,
               reset: true
