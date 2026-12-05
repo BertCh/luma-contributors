@@ -115,6 +115,101 @@ export type {
 } from './plane-segmentation/index';
 
 export {
+  getGPUObjectBoxAxes,
+  getGPUObjectBoxes3DParameterValues,
+  GPU_OBJECT_BOX_AXES_WGSL,
+  GPU_OBJECT_BOX_FLAGS,
+  GPU_OBJECT_BOX_RECORD_LAYOUT,
+  GPU_OBJECT_BOX_STATUS,
+  GPU_OBJECT_BOXES_3D_MAXIMUM_CHAIN_VERTICES,
+  GPU_OBJECT_BOXES_3D_MAXIMUM_OBJECTS,
+  GPU_OBJECT_BOXES_3D_MAXIMUM_PIXELS,
+  GPU_OBJECT_BOXES_3D_PARAMETER_LENGTH,
+  GPUObjectBoxes3D
+} from './object-boxes-3d/index';
+export type {
+  GPUObjectBoxes3DOutput,
+  GPUObjectBoxes3DProps,
+  GPUObjectBoxes3DSettings
+} from './object-boxes-3d/index';
+
+export {
+  getGPUObjectBoxTransformParameterValues,
+  GPU_OBJECT_BOX_TRANSFORM_FLAGS,
+  GPU_OBJECT_BOX_TRANSFORM_MAXIMUM_MERGE_OBJECTS,
+  GPU_OBJECT_BOX_TRANSFORM_MAXIMUM_OBJECTS,
+  GPU_OBJECT_BOX_TRANSFORM_PARAMETER_LENGTH,
+  GPUObjectBoxTransform
+} from './object-box-transform/index';
+export type {
+  GPUObjectBoxTransformMergeStatus,
+  GPUObjectBoxTransformOutput,
+  GPUObjectBoxTransformProps,
+  GPUObjectBoxTransformSettings
+} from './object-box-transform/index';
+
+export {
+  getGPUObjectRelationsParameterValues,
+  GPU_OBJECT_RELATION_FLAGS,
+  GPU_OBJECT_RELATIONS_MAXIMUM_OBJECT_COUNT,
+  GPU_OBJECT_RELATIONS_MISSING_ROW,
+  GPU_OBJECT_RELATIONS_PARAMETER_LENGTH,
+  GPUObjectRelations,
+  GPUObjectRelationsOperation
+} from './object-relations/index';
+export type {
+  GPUObjectRelationsOutput,
+  GPUObjectRelationsProps,
+  GPUObjectRelationsSettings,
+  GPUObjectRelationsStatus,
+  ObjectRelationsOperationProps
+} from './object-relations/index';
+
+export {
+  GPUObjectTracks3D,
+  GPUObjectTracks3DOperation,
+  GPUPointTrackPixelCentres,
+  MAXIMUM_OBJECT_TRACKS_3D_FRAME_COUNT,
+  MAXIMUM_OBJECT_TRACKS_3D_IMAGE_AXIS,
+  MAXIMUM_OBJECT_TRACKS_3D_OBJECT_COUNT,
+  MAXIMUM_OBJECT_TRACKS_3D_PIXEL_COUNT,
+  MAXIMUM_OBJECT_TRACKS_3D_QUERY_COUNT,
+  MAXIMUM_OBJECT_TRACKS_3D_SAMPLE_COUNT,
+  OBJECT_TRACKS_3D_MISSING_OBJECT_ID
+} from './object-tracks-3d/index';
+export type {
+  GPUObjectTracks3DGeometry,
+  GPUObjectTracks3DOperationProps,
+  GPUObjectTracks3DOutput,
+  GPUObjectTracks3DPointTracks,
+  GPUObjectTracks3DPoses,
+  GPUObjectTracks3DProps,
+  GPUPointTrackPixelCentresProps
+} from './object-tracks-3d/index';
+
+export {
+  getGPUMultiCameraAssociationParameterValues,
+  getGPUMultiCameraAssociationTrackStateWordCount,
+  GPU_MULTI_CAMERA_CALIBRATION_LAYOUT,
+  GPU_MULTI_CAMERA_DETECTION_LAYOUT,
+  GPU_MULTI_CAMERA_MAXIMUM_CAMERA_COUNT,
+  GPU_MULTI_CAMERA_MAXIMUM_DETECTION_COUNT,
+  GPU_MULTI_CAMERA_MAXIMUM_EMBEDDING_DIMENSION,
+  GPU_MULTI_CAMERA_MAXIMUM_TRACK_COUNT,
+  GPU_MULTI_CAMERA_PARAMETER_LAYOUT,
+  GPU_MULTI_CAMERA_TRACK_LAYOUT,
+  GPU_MULTI_CAMERA_VISIBILITY,
+  GPUMultiCameraAssociation,
+  MULTI_CAMERA_MISSING
+} from './multi-camera-association/index';
+export type {
+  GPUMultiCameraAssociationCamera,
+  GPUMultiCameraAssociationOutput,
+  GPUMultiCameraAssociationProps,
+  GPUMultiCameraAssociationSettings
+} from './multi-camera-association/index';
+
+export {
   getGPULidarNoiseParameterValues,
   GPULidarNoiseModel,
   GPU_LIDAR_NOISE_MAXIMUM_CLEAN_RANGE,
@@ -198,3 +293,14 @@ export type {
   LASPointCloudSpatialContext,
   LASPointCloudViews
 } from './las-columns/index';
+
+export {
+  getGPUPerceptionBoxRecordParameterValues,
+  GPU_PERCEPTION_BOX_RECORD_PARAMETER_LENGTH,
+  GPUPerceptionBoxRecordAdapter
+} from './perception-metrics-adapters/index';
+export type {
+  GPUPerceptionBoxRecordAdapterOutput,
+  GPUPerceptionBoxRecordAdapterProps,
+  GPUPerceptionBoxRecordFrame
+} from './perception-metrics-adapters/index';
