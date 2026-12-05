@@ -120,6 +120,7 @@ export * from './change-detection/index';
 export * from './cost-distance/index';
 export * from './travel-time/index';
 export * from './wave-refraction/index';
+export * from './nearshore-waves/index';
 export {
   getGPUCrowdSimulationParameterValues,
   GPU_CROWD_SIMULATION_MAXIMUM_AGENT_COUNT,

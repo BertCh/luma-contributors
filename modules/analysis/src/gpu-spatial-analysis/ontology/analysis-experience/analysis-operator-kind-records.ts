@@ -962,6 +962,10 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
     inputs: ['surface', 'attributes', 'parameters'],
     outputs: ['surface']
   },
+  GPUNearshoreWaves: {
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'summary']
+  },
   // raster-analysis/wave-refraction/gpu-wave-refraction.ts
   GPUWaveRefraction: {
     inputs: ['surface', 'parameters'],

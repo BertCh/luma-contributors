@@ -81,6 +81,7 @@
     "api/gpu-raster/model-tensor",
     "api/gpu-raster/monocular-depth",
     "api/gpu-raster/multiview-depth",
+    "api/gpu-raster/nearshore-waves",
     "api/gpu-raster/neural-field",
     "api/gpu-raster/object-propagation",
     "api/gpu-raster/operations",
@@ -60699,6 +60700,205 @@
           "parameters"
         ],
         "outputs": [
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "parameters"
+        ],
+        "output": [
+          "surface",
+          "summary"
+        ]
+      },
+      "symbol": "GPUNearshoreWaves",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/raster-analysis",
+      "sourceFile": "modules/analysis/src/raster-analysis/nearshore-waves/gpu-nearshore-waves.ts",
+      "directory": "raster-analysis/nearshore-waves",
+      "propsType": "GPUNearshoreWavesProps",
+      "props": [
+        {
+          "name": "maximumDepth",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Maximum expected instantaneous water depth in metres, including tide …"
+        },
+        {
+          "name": "maximumComponentCount",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Compiled component capacity."
+        },
+        {
+          "name": "waveMakerSide",
+          "type": "\"west\" | \"east\" | \"first-row\" | \"last-row\" | undefined",
+          "optional": true,
+          "jsdoc": "Side with a forced relaxation strip."
+        },
+        {
+          "name": "solidSides",
+          "type": "readonly (\"west\" | \"east\" | \"first-row\" | \"last-row\")[] | u…",
+          "optional": true,
+          "jsdoc": "Closed reflective sides."
+        },
+        {
+          "name": "spongeWidth",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Compiled relaxation strip width in cells."
+        },
+        {
+          "name": "lateralWaveMakerSide",
+          "type": "\"west\" | \"east\" | \"first-row\" | \"last-row\" | undefined",
+          "optional": true,
+          "jsdoc": "A second open side, adjacent to waveMakerSide, whose strip also makes…"
+        },
+        {
+          "name": "maximumFroude",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Largest Froude number a cell's flow keeps at the end of a stage, at a…"
+        },
+        {
+          "name": "manningAtAllDepths",
+          "type": "boolean | undefined",
+          "optional": true,
+          "jsdoc": "Apply the Manning drag at every depth, and not only in thin films."
+        },
+        {
+          "name": "breakingViscosity",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Eddy viscosity of a breaking front as a multiple of depth times surfa…"
+        },
+        {
+          "name": "breakingCessationRatio",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Threshold of a mature front as a fraction of breakingThreshold."
+        },
+        {
+          "name": "breakingDiffusionLimit",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Largest breaking viscosity times the step over the cell area."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Node and resource prefix."
+        },
+        {
+          "name": "grid",
+          "type": "GPURasterMetadata",
+          "optional": false,
+          "jsdoc": "Axis-aligned grid with square metre cells and columns advancing east."
+        },
+        {
+          "name": "elevation",
+          "type": "GPURasterBand",
+          "optional": false,
+          "jsdoc": "Packed float32 buffer band in metres positive up, with identity calib…"
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Packed values from getGPUNearshoreWavesParameterValues."
+        },
+        {
+          "name": "components",
+          "type": "GraphDataView<\"float32\" | \"float32x4\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed [amplitude in m, period in s, direction from in degrees, phase…"
+        },
+        {
+          "name": "initialState",
+          "type": "GraphDataView<\"float32x4\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional reset state [eta, east face velocity, south face velocity, u…"
+        },
+        {
+          "name": "useManningParameter",
+          "type": "boolean | undefined",
+          "optional": true,
+          "jsdoc": "Read Manning roughness from parameter word 11."
+        },
+        {
+          "name": "output",
+          "type": "GPUNearshoreWavesOutput",
+          "optional": false,
+          "jsdoc": "Caller-owned solver and diagnostic views."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "surfaceElevation",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Free-surface elevation relative to still water in metres; dry cells h…"
+        },
+        {
+          "name": "wet",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One when the local water depth is greater than the wet threshold, zer…"
+        },
+        {
+          "name": "velocity",
+          "type": "GraphDataView<\"float32x2\">",
+          "optional": false,
+          "jsdoc": "Cell-centred, depth-averaged current in grid axes [column, row], in m…"
+        },
+        {
+          "name": "breaking",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional instantaneous breaking intensity, between zero and one."
+        },
+        {
+          "name": "status",
+          "type": "{ unstable: GPUStatusScalar; }",
+          "optional": false,
+          "jsdoc": "Sticky failure flag."
+        },
+        {
+          "name": "statistics",
+          "type": "GPUNearshoreWavesStatistics | undefined",
+          "optional": true,
+          "jsdoc": "Optional destinations for an independently controlled accumulation wi…"
+        },
+        {
+          "name": "gauges",
+          "type": "GPUNearshoreWavesGauges | undefined",
+          "optional": true,
+          "jsdoc": "Optional gauge sample ring."
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Advances one step of a nonlinear depth-integrated, phase-resolving wave model per encoding.",
+      "docsSlug": "api/gpu-raster/nearshore-waves",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "nearshore-waves",
+        "domain": "raster-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "surface",
+          "parameters"
+        ],
+        "outputs": [
+          "surface",
           "summary"
         ]
       },

@@ -17,6 +17,16 @@ pin their SHA-256: `alps-dem`, `celestrak-ground-tracks`, `chicago-311-rats`, `c
 Source code ported from other projects is not listed here; it carries SPDX headers in the files
 themselves (and, for example, `PARCELS-LICENSE.txt` beside the Parcels port).
 
+## Nearshore wave laboratory benchmarks
+
+The Node test fixtures use published experimental summary values. The Ting and Kirby spilling case
+uses the incident height and breaker position, depth and height reported in CACR-94-20. The Berkhoff
+fixture records approximate section 3 and 5 peak heights read from the experimental points plotted
+by Wei and Kirby. The fixtures contain numerical comparisons and analytic bathymetry, with the
+original observations plotted in the linked reports.
+[Ting and Kirby, CACR-94-20, §3.1 and Table 1](https://bpb-us-w2.wpmucdn.com/sites.udel.edu/dist/0/7241/files/2018/03/CACR-94-20-zltfg2.pdf#page=16).
+[Wei and Kirby, CACR-94-02, Fig. 23](https://bpb-us-w2.wpmucdn.com/sites.udel.edu/dist/0/7241/files/2018/03/CACR-94-02-ucbfb7.pdf#page=42).
+
 ## Website demo extracts
 
 The private `website` workspace ships compact data extracts and WebP captures of GPU operations on

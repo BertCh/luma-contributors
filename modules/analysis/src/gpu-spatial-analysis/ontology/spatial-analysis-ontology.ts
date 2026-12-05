@@ -364,6 +364,7 @@ export type GPUSpatialAnalysisStatusKind =
   | 'processedCellCount'
   | 'wholeGridIterationCount'
   | 'stepCount'
+  | 'unstable'
   | 'cflExceeded'
   | 'rejectionCount'
   | 'retryLimitReached'

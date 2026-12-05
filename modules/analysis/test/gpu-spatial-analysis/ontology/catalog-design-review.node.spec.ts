@@ -321,7 +321,8 @@ it('counts tier evidence across the two registration paths and keeps audited tie
     GPU_SPATIAL_ANALYSIS_OPERATORS.filter(operator => operator.tier === 'unknown')
   ).toHaveLength(244);
   // Spatial perception adds 33 scale and seven reference entries, including the query helper.
-  expect(queryGPUAnalysisOperators({tier: 'scale', includeHelpers: true})).toHaveLength(407);
+  // Phase-resolving nearshore waves add one scale entry.
+  expect(queryGPUAnalysisOperators({tier: 'scale', includeHelpers: true})).toHaveLength(408);
   expect(queryGPUAnalysisOperators({tier: 'reference', includeHelpers: true})).toHaveLength(114);
   expect(queryGPUAnalysisOperators({tier: 'unknown', includeHelpers: true})).toHaveLength(514);
   expect(getGPUAnalysisOperator('GPUTrajectoryHampel')?.tier).toBe('unknown');

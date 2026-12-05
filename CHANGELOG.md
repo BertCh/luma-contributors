@@ -4,6 +4,8 @@
 
 First standalone version, split on 2026-11-07 from the luma.gl `map-contributors` branch.
 
+- Added `GPUNearshoreWaves`, its CPU twin and the incident spectrum helper to the raster-analysis export inventory. The solver advances resident wave state and records statistics and gauges.
+- `GPUNearshoreWaves` and its CPU twin accept `lateralWaveMakerSide` (an adjacent side that also makes waves, in deep water only, for oblique seas), `maximumFroude` (a Froude bound at every depth), `manningAtAllDepths` (bed friction in the whole water column) and `breakingViscosity`, `breakingCessationRatio` and `breakingDiffusionLimit`. Defaults are unchanged.
 - `GPUWaveRefraction` and `computeWaveRefractionOnCPU` accept `periodBinCount` (up to eight JONSWAP period
   bins per train) and an optional per-perimeter-cell `boundary` sea; `sampleWaveBoundaryFromParent` nests a
   child grid in a parent solve, and `directionWeighting: 'integrated'` integrates the cos^2s spread over each

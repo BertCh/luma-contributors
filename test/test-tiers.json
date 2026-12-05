@@ -95,6 +95,24 @@
       "reason": "many cases: 11 tests, longest 3.2 s"
     },
     {
+      "file": "modules/analysis/test/gpu-raster/vertical-slice-waves/dispersion.node.spec.ts",
+      "project": "node",
+      "seconds": 31.0,
+      "reason": "three full periods on three grids with retained and reset material volume"
+    },
+    {
+      "file": "modules/analysis/test/gpu-raster/vertical-slice-waves/nearshore-handoff.node.spec.ts",
+      "project": "node",
+      "seconds": 16.7,
+      "reason": "paired incoming head and reflected packet controls at both inlet boundaries"
+    },
+    {
+      "file": "modules/analysis/test/gpu-raster/vertical-slice-waves/plunging-breaker.node.spec.ts",
+      "project": "node",
+      "seconds": 103.0,
+      "reason": "exterior-onset, matched-closure and still-water controls on a 1:15 slope"
+    },
+    {
       "file": "modules/analysis/test/gpu-spatial-analysis/analysis-spacing/gpu-analysis-spacing.spec.ts",
       "project": "headless",
       "seconds": 8.7,

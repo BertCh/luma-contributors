@@ -34,6 +34,8 @@
  * @internal
  */
 export const PHILOX_PURPOSES = {
+  /** Incident nearshore wave phases, counter (component, 0, 0, 0). */
+  nearshoreWavePhase: {id: 0x4e535750, word: 'key'},
   /** Counter-addressed simulation draws with key `(seed, scenario)`. */
   counterRandomStream: {id: 0x43525331, word: 'counter'},
   /** Point-cloud plane proposals, key `(seed, pointCount)`, counter `(proposal, 1, 0, purpose)`. */

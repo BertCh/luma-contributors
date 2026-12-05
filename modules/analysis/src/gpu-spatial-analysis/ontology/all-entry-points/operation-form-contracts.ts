@@ -10754,6 +10754,27 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     source:
       'modules/analysis/src/raster-analysis/rpc-transform/cpu-rpc-pixel-to-geographic-operation.ts'
   },
+  '@luma-contributors/analysis/raster-analysis:computeNearshoreWavesOnCPU': {
+    signature:
+      'function computeNearshoreWavesOnCPU(props: CPUNearshoreWavesProps): CPUNearshoreWavesResult',
+    supportedInputs: ['props: CPUNearshoreWavesProps'],
+    defaults: [
+      'manning = 0.02',
+      'breakingViscosity = 1.2',
+      'breakingCessationRatio = 0.25',
+      'breakingDiffusionLimit = 0.12'
+    ],
+    limits: [
+      'Grid width and height from 2 to 1024 cells, with one elevation per cell.',
+      'Up to 1024 incident wave components, 1024 gauges and 65536 gauge samples.',
+      'Courant number at most 0.4 and still-water depth at most 32 cells.'
+    ],
+    optionHandling: [
+      'Runs every frame in one call on float32 state with JavaScript arithmetic.',
+      'Accepts optional elevation validity, a packed initial state, statistics and a gauge ring.'
+    ],
+    source: 'modules/analysis/src/raster-analysis/nearshore-waves/cpu-nearshore-waves.ts'
+  },
   '@luma-contributors/analysis/raster-analysis:computeWaveRefractionOnCPU': {
     signature:
       'function computeWaveRefractionOnCPU(input: CPUWaveRefractionInput): CPUWaveRefractionResult',

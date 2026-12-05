@@ -1830,6 +1830,20 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     ]
   },
   {
+    id: 'nearshore-waves',
+    title: 'Phase-resolving nearshore waves',
+    status: 'available',
+    domain: 'raster-analysis',
+    stage: 'analyze',
+    summary:
+      'Steps a nearshore wave nest and accumulates time-window statistics and gauge records on the GPU.',
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'summary'],
+    coordinateModels: ['grid'],
+    outputBound: 'mixed',
+    operators: ['GPUNearshoreWaves']
+  },
+  {
     id: 'wave-refraction',
     title: 'Wave refraction, shoaling and breaking',
     status: 'available',

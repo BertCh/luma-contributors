@@ -4209,6 +4209,20 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
       }
     ]
   },
+  '@luma-contributors/analysis/raster-analysis:GPUNearshoreWaves': {
+    arrays: [
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'computeNearshoreWavesOnCPU',
+        signature:
+          'function computeNearshoreWavesOnCPU(props: CPUNearshoreWavesProps): CPUNearshoreWavesResult',
+        supportedInputs: ['props: CPUNearshoreWavesProps'],
+        differences: [
+          'Runs frames in a single call, using float32 state and JavaScript arithmetic.'
+        ]
+      }
+    ]
+  },
   '@luma-contributors/analysis/raster-analysis:GPUWaveRefraction': {
     arrays: [
       {

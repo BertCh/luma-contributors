@@ -157,6 +157,7 @@ values usually belong in a renderer or shader module instead.
 - [Acoustic wave propagation](./acoustic-wave-field.md)
 
 - [Wave refraction](./wave-refraction.md)
+- [Phase-resolving nearshore waves](./nearshore-waves.md)
 
 - [Spectral raster Poisson solve](./spectral-poisson.md)
 

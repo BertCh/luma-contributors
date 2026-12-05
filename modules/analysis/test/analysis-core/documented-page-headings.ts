@@ -535,6 +535,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
   'gpu-raster/spectral-indices.md': ['GPURasterQualityMask'],
   'gpu-raster/tile-reprojection.md': ['GPURasterTileReprojection'],
   'gpu-raster/training-samples.md': ['GPURasterTrainingFold', 'GPURasterTrainingSamples'],
+  'gpu-raster/nearshore-waves.md': ['GPUNearshoreWaves'],
   'gpu-raster/wave-refraction.md': [
     'GPUWaveRefraction',
     'GPUWaveBreaking',

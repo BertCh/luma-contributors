@@ -318,6 +318,7 @@
               "api/gpu-raster/raster-diffusion",
               "api/gpu-raster/acoustic-wave-field",
               "api/gpu-raster/wave-refraction",
+              "api/gpu-raster/nearshore-waves",
               "api/gpu-raster/spectral-poisson",
               "api/gpu-raster/terrain-wind",
               "api/gpu-raster/view-factor-radiosity",

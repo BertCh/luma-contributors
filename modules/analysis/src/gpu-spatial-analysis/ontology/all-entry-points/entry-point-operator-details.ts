@@ -3969,6 +3969,23 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     status: ['converged', 'iterationLimitReached', 'iterationCount'],
     readback: 'none'
   },
+  GPUNearshoreWaves: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Advances a phase-resolving, depth-integrated nearshore wave field with incident forcing, breaking and wetting and drying.',
+    tests: 'modules/analysis/test/gpu-raster/nearshore-waves/nearshore-waves.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/nearshore-waves/nearshore-waves.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/nearshore-waves.md',
+    contract: 'GPUNearshoreWavesProps',
+    dimensionality: '2d',
+    coordinateModels: ['grid'],
+    cardinality: 'mixed',
+    semantics: 'approximate',
+    status: ['unstable'],
+    readback: 'none'
+  },
   GPUWaveRefraction: {
     package: `${PACKAGE}/raster-analysis`,
     summary:

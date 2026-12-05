@@ -255,6 +255,8 @@ it('VAL-12/13 has an exact reviewed phase and structured contract for every reje
     'GPUPlaceRecognition result count above the maximum',
     'GPUCoregionalizationFit extended-variableCount-above-maximum',
     'GPUCoregionalizationFit extended-structureCount-above-maximum',
+    'GPUNearshoreWaves component count above the maximum',
+    'GPUNearshoreWaves gauge sample capacity above the maximum',
     'GPUNetworkTraversalAdapter weighted dense adjacency above the binding limit',
     'GPUNetworkDeltaSteppingRouting bucket count above the maximum',
     'GPUNetworkDeltaSteppingRouting iteration budget above the maximum',

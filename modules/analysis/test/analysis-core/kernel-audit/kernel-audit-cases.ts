@@ -13,6 +13,7 @@ import {SPATIAL_PERCEPTION_POINTCLOUD_AUDIT_CASES} from './cases-spatial-percept
 import {SPATIAL_PERCEPTION_RASTER_AUDIT_CASES} from './cases-spatial-perception-raster';
 import {COMPUTATION_RECORD_AUDIT_CASES} from './cases-computation-record';
 import {QUANTILE_LISA_AUDIT_CASES} from './cases-quantile-lisa';
+import {NEARSHORE_WAVES_AUDIT_CASES} from './cases-nearshore-waves';
 import {COREGIONALIZATION_FIT_AUDIT_CASES} from './cases-coregionalization-fit';
 import {EXACT_NATURAL_BREAKS_AUDIT_CASES} from './cases-exact-natural-breaks';
 import {DORLING_CARTOGRAM_AUDIT_CASES} from './cases-dorling-cartogram';
@@ -113,6 +114,7 @@ import {SPLAT_VOXEL_CASES} from './cases-splat-voxel';
 
 /** Every kernel-audit case, by area file. */
 export const KERNEL_AUDIT_CASES: Readonly<Record<string, readonly KernelAuditCase[]>> = {
+  'nearshore-waves': NEARSHORE_WAVES_AUDIT_CASES,
   'coregionalization-fit': COREGIONALIZATION_FIT_AUDIT_CASES,
   'coverage-global': COVERAGE_GLOBAL_CASES,
   'coverage-network-movement': COVERAGE_NETWORK_MOVEMENT_CASES,

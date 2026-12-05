@@ -243,8 +243,10 @@ function getExpectedForms(): Set<string> {
   ]) {
     expected.add(qualifyForm('raster-analysis', name));
   }
-  // The wave page pairs each contributor with a CPU reference function.
+  // Wave raster contributors pair with standalone CPU references. The nearshore step
+  // uses resident state across encodings, outside the mixed-execution operation bridge.
   for (const stem of [
+    'NearshoreWaves',
     'WaveRefraction',
     'WaveBreaking',
     'SurfZoneMetrics',

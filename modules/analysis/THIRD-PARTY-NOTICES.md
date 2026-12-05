@@ -32,6 +32,14 @@ The A5 point lookup and hierarchy calls use the Apache-2.0
 | `src/raster-analysis/raster-contrast-equalization/contrast-equalization-wgsl.ts` | `MIT AND BSD-3-Clause` | scikit-image; see below |
 | `src/splat-analysis/operations/splat-mesh-table.ts` | `BSD-3-Clause` | scikit-image; see below |
 
+## Celeris-WebGPU
+
+The CPU and WGSL nearshore step implementations in
+`src/raster-analysis/nearshore-waves/ms-wave-step.ts` and
+`src/raster-analysis/nearshore-waves/ms-wave-wgsl.ts` adapt the breaking model and
+directional dispersive solve structure from [Celeris-WebGPU](https://github.com/plynett/plynett.github.io).
+Copyright (c) 2023 plynett. These files retain the [MIT licence](LICENSE).
+
 ## H3
 
 H3 tables and algorithms are derived or adapted from Uber's H3 and h3-js, including generated

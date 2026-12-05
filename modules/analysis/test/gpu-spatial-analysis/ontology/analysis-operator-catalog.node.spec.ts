@@ -1987,6 +1987,7 @@ it('keeps the original exports unchanged and adds the other entry points beside 
       1 + // Local interferometric coherence.
       4 + // Radar backscatter and Sentinel-1 encoder preparation.
       4 + // Wave refraction, breaking, kinematic bathymetry and surf-zone metrics.
+      1 + // Phase-resolving nearshore waves.
       1 + // Raster object classification recipe.
       1 + // Tiled raster export and GPU overviews.
       1 + // Raster band calibration.
@@ -2070,7 +2071,8 @@ it('keeps the original exports unchanged and adds the other entry points beside 
       )
   ).toEqual(GPU_SPATIAL_ANALYSIS_OPERATORS);
   const capabilities = getGPUAnalysisCapabilityCatalog();
-  expect(capabilities).toHaveLength(380 + 1 + 29); // Wave refraction and spatial perception.
+  // One more for phase-resolving nearshore waves.
+  expect(capabilities).toHaveLength(380 + 1 + 29 + 1); // Wave refraction and spatial perception.
   expect(capabilities.slice(0, 49).map(({id}) => id)).toEqual(
     GPU_SPATIAL_ANALYSIS_CAPABILITIES.map(({id}) => id)
   );

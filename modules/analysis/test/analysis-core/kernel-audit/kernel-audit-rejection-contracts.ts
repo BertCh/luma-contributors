@@ -2454,6 +2454,28 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
         contributor: 'ripley-distance-functions'
       }
     },
+  'GPUNearshoreWaves component count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumComponentCount',
+      received: 1025,
+      expected: {minimum: 1, maximum: 1024},
+      id: 'nearshore-waves',
+      contributor: 'nearshore-waves'
+    }
+  },
+  'GPUNearshoreWaves gauge sample capacity above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'output.gauges.sampleCapacity',
+      received: 65537,
+      expected: {minimum: 1, maximum: 65536},
+      id: 'nearshore-waves',
+      contributor: 'nearshore-waves'
+    }
+  },
   'GPUCoregionalizationFit variableCount-above-maximum': {
     phase: 'construction',
     validation: {

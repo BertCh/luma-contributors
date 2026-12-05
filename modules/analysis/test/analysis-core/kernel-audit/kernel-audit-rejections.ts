@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {KERNEL_AUDIT_REJECTION_CONTRACTS} from './kernel-audit-rejection-contracts';
+import {NEARSHORE_WAVES_REJECTIONS} from './cases-nearshore-waves';
 import {COREGIONALIZATION_FIT_REJECTIONS} from './rejections-coregionalization-fit';
 import type {KernelAuditRejection} from './kernel-audit-rejection-type';
 import {CELLS_AND_JOINS_REJECTIONS} from './rejections-cells-and-joins';
@@ -111,6 +112,7 @@ const rejectionTables: readonly KernelAuditRejection[] = [
   },
   ...DATAFRAME_REJECTIONS,
   ...COREGIONALIZATION_FIT_REJECTIONS,
+  ...NEARSHORE_WAVES_REJECTIONS,
   ...STX06_CHANGE_POINTS_STX07_SCAN_REJECTIONS,
   ...STX04_STX05_SPACE_TIME_DENSITY_AND_K_REJECTIONS,
   ...STM08_STM09_HAWKES_AND_SINKHORN_REJECTIONS,

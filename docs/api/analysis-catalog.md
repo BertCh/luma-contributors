@@ -2520,6 +2520,7 @@ with their related task groups.
 - [Raster diffusion](./gpu-raster/raster-diffusion.md)
 - [Acoustic wave propagation](./gpu-raster/acoustic-wave-field.md)
 - [Wave refraction and breaking](./gpu-raster/wave-refraction.md)
+- [Phase-resolving nearshore waves](./gpu-raster/nearshore-waves.md)
 - [Spectral raster Poisson solve](./gpu-raster/spectral-poisson.md)
 
 - [Terrain wind projection](./gpu-raster/terrain-wind.md)

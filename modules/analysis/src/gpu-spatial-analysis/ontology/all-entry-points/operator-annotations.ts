@@ -4021,6 +4021,31 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ]
   },
+  GPUNearshoreWaves: {
+    tier: 'scale',
+    limitation:
+      'Square metre grid and mild-slope dispersion, with fixed pressure work set by the maximum depth to cell-size ratio. CPU reference: computeNearshoreWavesOnCPU.',
+    limits: [
+      {
+        name: 'GPU_NEARSHORE_WAVES_MAXIMUM_COMPONENT_COUNT',
+        maximum: 1024,
+        reason: 'Bounds the per-cell incident spectrum synthesis.',
+        source: 'modules/analysis/src/raster-analysis/nearshore-waves/nearshore-waves-parameters.ts'
+      },
+      {
+        name: 'GPU_NEARSHORE_WAVES_MAXIMUM_DEPTH_IN_CELLS',
+        maximum: 32,
+        reason: 'Bounds the spectral condition number and dispatch count of the pressure solve.',
+        source: 'modules/analysis/src/raster-analysis/nearshore-waves/nearshore-waves-parameters.ts'
+      },
+      {
+        name: 'GPU_NEARSHORE_WAVES_MAXIMUM_GRID_SIDE',
+        maximum: 1024,
+        reason: 'Bounds dispatch size and resident storage.',
+        source: 'modules/analysis/src/raster-analysis/nearshore-waves/nearshore-waves-parameters.ts'
+      }
+    ]
+  },
   GPUWaveRefraction: {
     tier: 'scale',
     limitation:

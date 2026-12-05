@@ -1,0 +1,1722 @@
+{
+  "date": "2026-12-04",
+  "runtime": "Node 22.23.4, Apple M3 Pro",
+  "method": "Float64 2D weakly compressible MLS-MPM, quadratic transfers, water per unit width",
+  "reproduce": "node scripts/experiments/vertical-slice-controls.mjs <name> [...]. Use --list for case names.",
+  "units": "SI; x and z in metres, time in seconds, speed in m/s. Wave heights above still water.",
+  "interpretation": "All breakpoint runs use the 1:15 beach, d=1, incident H=0.45, U limit=6, 1/95 s sampling, 6 s limit or first material cavity. Missing event fields mean no observation before the run ended. A failure retains prior observations. Wall seconds include concurrent load.",
+  "impact": "Pick & Feddersen 2026, Eq. 3.7, doi:10.1017/jfm.2026.11869. 50% volume occupancy at quarter-cell spacing. First closure requires at least half the resolved pocket to overlap atmosphere-connected air under the jet in the preceding crest-relative frame.",
+  "scaleFields": [
+    "x",
+    "z",
+    "velocityX",
+    "velocityZ",
+    "gradientXX",
+    "gradientXZ",
+    "gradientZX",
+    "gradientZZ",
+    "volumeRatio",
+    "mass",
+    "surfaceColumn"
+  ],
+  "runup": "1:19.85, H/d=0.0185 or rest, 10 cm, 40 s, 0.25 s samples. trace gives connected wet-edge elevations at 1 s intervals.",
+  "data": [
+    {
+      "name": "contact10",
+      "seconds": 6.889736207999987,
+      "result": {
+        "cellSize": 0.1,
+        "count": 8552,
+        "toeHeight": 0.423778804611191,
+        "predictedDepth": 0.26361713452174496,
+        "predictedHeight": 0.5851808562127828,
+        "predictedX": 23.045742982173827,
+        "largest": 0,
+        "firstVertical": {
+          "x": 23.673232149208168,
+          "height": 0.4717438968778682,
+          "depth": 0.2217845233861221,
+          "time": 4.515789473684172
+        },
+        "maximumGap": 0,
+        "greatestCrest": 0.4849421695159586,
+        "lastCrestX": 25.00255016338995,
+        "failure": "Error: vertical-slice-waves: invalid state at 5.294736842104931 s (J=1.0000682482614307, speed=6.000059989999258/6, x=27.153960868677732, z=1.236943994445943/2)",
+        "exterior": {
+          "atTangent": {
+            "time": 4.515789473684172,
+            "peakReach": 0,
+            "frontX": null,
+            "height": 0.5250000000000001
+          },
+          "incipient": {
+            "time": 4.810526315789324,
+            "peakReach": 0.0012647195120258914,
+            "frontX": 24.791162072963566,
+            "height": 0.4750000000000001
+          },
+          "first": {
+            "time": 4.989473684210309,
+            "peakReach": 0.104407739354766,
+            "frontX": 25.520907139364546,
+            "height": 0.3500000000000001
+          },
+          "last": {
+            "time": 5.294736842104931,
+            "peakReach": 0,
+            "frontX": null,
+            "height": 0.27500000000000013
+          }
+        }
+      }
+    },
+    {
+      "name": "contact2.5",
+      "seconds": 499.89533462500003,
+      "result": {
+        "cellSize": 0.025,
+        "count": 136750,
+        "toeHeight": 0.45889501788677256,
+        "predictedDepth": 0.26361713452174496,
+        "predictedHeight": 0.5851808562127828,
+        "predictedX": 23.045742982173827,
+        "largest": 0.03447944630704214,
+        "firstVertical": {
+          "x": 22.54008340169295,
+          "height": 0.5493121198450959,
+          "depth": 0.29732777322047,
+          "time": 4.242105263156713
+        },
+        "onset": {
+          "x": 23.850839337468084,
+          "height": 0.5196801159686908,
+          "depth": 0.20994404416879442,
+          "time": 4.547368421051335
+        },
+        "maximumGap": 0.09062500000000001,
+        "resolvedAir": {
+          "x": 23.850839337468084,
+          "height": 0.5196801159686908,
+          "depth": 0.20994404416879442,
+          "time": 4.547368421051335
+        },
+        "jet": {
+          "reach": 0.03447944630704214,
+          "drop": 0.07951228642411401,
+          "gap": 0.09062500000000001
+        },
+        "greatestCrest": 0.5542837946539074,
+        "lastCrestX": 23.6519177222274,
+        "exterior": {
+          "atTangent": {
+            "time": 4.242105263156713,
+            "peakReach": 0,
+            "frontX": null,
+            "height": 0.5625
+          },
+          "incipient": {
+            "time": 4.442105263156638,
+            "peakReach": 0.00021832434244828391,
+            "frontX": 23.45183697922775,
+            "height": 0.5562499999999999
+          },
+          "first": {
+            "time": 4.505263157893456,
+            "peakReach": 0.02543482820918186,
+            "frontX": 23.706126668763574,
+            "height": 0.54375
+          },
+          "last": {
+            "time": 4.547368421051335,
+            "peakReach": 0.05870436755369113,
+            "frontX": 23.88735444956623,
+            "height": 0.53125
+          }
+        }
+      }
+    },
+    {
+      "name": "contact5",
+      "seconds": 49.813271708999935,
+      "result": {
+        "cellSize": 0.05,
+        "count": 34189,
+        "toeHeight": 0.4479944955679498,
+        "predictedDepth": 0.26361713452174496,
+        "predictedHeight": 0.5851808562127828,
+        "predictedX": 23.045742982173827,
+        "largest": 0.07719492815703077,
+        "firstVertical": {
+          "x": 23.09877547187119,
+          "height": 0.530448763828955,
+          "depth": 0.2600816352085874,
+          "time": 4.389473684209705
+        },
+        "onset": {
+          "x": 24.350970907711854,
+          "height": 0.4524596628138613,
+          "depth": 0.17660193948587644,
+          "time": 4.684210526314857
+        },
+        "maximumGap": 0.0625,
+        "resolvedAir": {
+          "x": 24.441026726721212,
+          "height": 0.4438383743806178,
+          "depth": 0.1705982182185859,
+          "time": 4.705263157893796
+        },
+        "jet": {
+          "reach": 0.07719492815703077,
+          "drop": 0.13384804634478686,
+          "gap": 0.0625
+        },
+        "greatestCrest": 0.5309351086185967,
+        "lastCrestX": 24.255204944760397,
+        "exterior": {
+          "atTangent": {
+            "time": 4.389473684209705,
+            "peakReach": 0,
+            "frontX": null,
+            "height": 0.5625
+          },
+          "incipient": {
+            "time": 4.515789473683341,
+            "peakReach": 3.422332358127278e-05,
+            "frontX": 23.745037645235243,
+            "height": 0.5375000000000001
+          },
+          "first": {
+            "time": 4.6210526315780385,
+            "peakReach": 0.0502706647051987,
+            "frontX": 24.16823271076874,
+            "height": 0.5125
+          },
+          "last": {
+            "time": 4.705263157893796,
+            "peakReach": 0.13978052591832224,
+            "frontX": 24.54496238627872,
+            "height": 0.4624999999999999
+          }
+        }
+      }
+    },
+    {
+      "name": "contact5-half",
+      "seconds": 123.635289583,
+      "result": {
+        "cellSize": 0.05,
+        "count": 34189,
+        "toeHeight": 0.44776997411457575,
+        "predictedDepth": 0.26361713452174496,
+        "predictedHeight": 0.5851808562127828,
+        "predictedX": 23.045742982173827,
+        "largest": 0.07386011463011499,
+        "firstVertical": {
+          "x": 23.408792250062287,
+          "height": 0.5287409590154273,
+          "depth": 0.23941384999584747,
+          "time": 4.442105263156638
+        },
+        "onset": {
+          "x": 24.480035366118365,
+          "height": 0.45213089931818673,
+          "depth": 0.16799764225877567,
+          "time": 4.71578947368285
+        },
+        "maximumGap": 0.05,
+        "resolvedAir": {
+          "x": 24.56925124385802,
+          "height": 0.4426514487778095,
+          "depth": 0.16204991707613203,
+          "time": 4.73684210526179
+        },
+        "jet": {
+          "reach": 0.07386011463011499,
+          "drop": 0.12198077224926496,
+          "gap": 0.05
+        },
+        "greatestCrest": 0.5311134857305546,
+        "lastCrestX": 24.370629327157882,
+        "exterior": {
+          "atTangent": {
+            "time": 4.442105263156638,
+            "peakReach": 0,
+            "frontX": null,
+            "height": 0.5625
+          },
+          "incipient": {
+            "time": 4.547368421051335,
+            "peakReach": 0.0003733709335094204,
+            "frontX": 23.869513939516807,
+            "height": 0.5375000000000001
+          },
+          "first": {
+            "time": 4.673684210524971,
+            "peakReach": 0.06068037662501524,
+            "frontX": 24.38347118414253,
+            "height": 0.5
+          },
+          "last": {
+            "time": 4.73684210526179,
+            "peakReach": 0.12540282496743416,
+            "frontX": 24.666618083572544,
+            "height": 0.4624999999999999
+          }
+        }
+      }
+    },
+    {
+      "name": "exterior10",
+      "seconds": 9.690237208,
+      "result": {
+        "cellSize": 0.1,
+        "count": 8552,
+        "toeHeight": 0.37364169457129526,
+        "predictedDepth": 0.26361713452174496,
+        "predictedHeight": 0.5851808562127828,
+        "predictedX": 23.045742982173827,
+        "largest": 0.41126878999905614,
+        "firstVertical": {
+          "x": 21.232005414559346,
+          "height": 0.45356167222992716,
+          "depth": 0.3845329723627102,
+          "time": 3.9263157894738367
+        },
+        "onset": {
+          "x": 25.88502704719326,
+          "height": 0.4710582537594237,
+          "depth": 0.07433153018711591,
+          "time": 5.231578947368113
+        },
+        "maximumGap": 0.15000000000000002,
+        "resolvedAir": {
+          "x": 26.670622704665988,
+          "height": 0.42236548248948313,
+          "depth": 0.021958486355600826,
+          "time": 5.410526315789098
+        },
+        "jet": {
+          "reach": 0.41126878999905614,
+          "drop": 0.2633302200110754,
+          "gap": 0.15000000000000002
+        },
+        "greatestCrest": 0.4865239143580682,
+        "lastCrestX": 26.697178799283247,
+        "exterior": {
+          "atTangent": {
+            "time": 3.9263157894738367,
+            "peakReach": 0,
+            "frontX": null,
+            "height": 0.4500000000000002
+          },
+          "incipient": {
+            "time": 4.663157894736748,
+            "peakReach": 0.0018519569787827095,
+            "frontX": 23.93202305788628,
+            "height": 0.4750000000000001
+          },
+          "first": {
+            "time": 5.073684210526067,
+            "peakReach": 0.10363343332204167,
+            "frontX": 25.340230076479173,
+            "height": 0.4500000000000002
+          },
+          "last": {
+            "time": 5.410526315789098,
+            "peakReach": 0.02965122054478897,
+            "frontX": 26.532606889101384,
+            "height": 0.375
+          }
+        }
+      }
+    },
+    {
+      "name": "exterior2.5",
+      "seconds": 461.674103125,
+      "result": {
+        "cellSize": 0.025,
+        "count": 136750,
+        "toeHeight": 0.4324401243295972,
+        "predictedDepth": 0.26361713452174496,
+        "predictedHeight": 0.5851808562127828,
+        "predictedX": 23.045742982173827,
+        "largest": 0.055746783961328816,
+        "firstVertical": {
+          "x": 21.441426097195375,
+          "height": 0.5259107394355227,
+          "depth": 0.37057159352030833,
+          "time": 3.9157894736831516
+        },
+        "onset": {
+          "x": 22.36282854711868,
+          "height": 0.5298770165670053,
+          "depth": 0.3091447635254212,
+          "time": 4.157894736840955
+        },
+        "maximumGap": 0.040625,
+        "resolvedAir": {
+          "x": 22.67104831280268,
+          "height": 0.5203981295616726,
+          "depth": 0.28859677914648807,
+          "time": 4.231578947367243
+        },
+        "jet": {
+          "reach": 0.04641085991779548,
+          "drop": 0.039990424260884616,
+          "gap": 0.040625
+        },
+        "greatestCrest": 0.5338191965587555,
+        "lastCrestX": 22.580775848268893,
+        "exterior": {
+          "atTangent": {
+            "time": 3.9157894736831516,
+            "peakReach": 0,
+            "frontX": null,
+            "height": 0.5375000000000001
+          },
+          "incipient": {
+            "time": 4.094736842104137,
+            "peakReach": 0.00012616781092233964,
+            "frontX": 22.136717207587438,
+            "height": 0.54375
+          },
+          "first": {
+            "time": 4.221052631577773,
+            "peakReach": 0.029434916116638732,
+            "frontX": 22.63993547611489,
+            "height": 0.53125
+          },
+          "last": {
+            "time": 4.231578947367243,
+            "peakReach": 0.04052535972273219,
+            "frontX": 22.685762769617742,
+            "height": 0.53125
+          }
+        }
+      }
+    },
+    {
+      "name": "exterior5",
+      "seconds": 56.30565725,
+      "result": {
+        "cellSize": 0.05,
+        "count": 34189,
+        "toeHeight": 0.41305558567753464,
+        "predictedDepth": 0.26361713452174496,
+        "predictedHeight": 0.5851808562127828,
+        "predictedX": 23.045742982173827,
+        "largest": 0.27888611177434086,
+        "firstVertical": {
+          "x": 20.74060533239507,
+          "height": 0.49696772522801336,
+          "depth": 0.4172929778403287,
+          "time": 3.757894736841521
+        },
+        "onset": {
+          "x": 21.497930777968744,
+          "height": 0.5012530422648331,
+          "depth": 0.3668046148020837,
+          "time": 3.947368421051976
+        },
+        "maximumGap": 0.07500000000000001,
+        "resolvedAir": {
+          "x": 22.97051517718314,
+          "height": 0.49312101550625953,
+          "depth": 0.26863232152112393,
+          "time": 4.315789473683417
+        },
+        "jet": {
+          "reach": 0.22996702446672757,
+          "drop": 0.20656310909461073,
+          "gap": 0.07500000000000001
+        },
+        "greatestCrest": 0.5197685588396295,
+        "lastCrestX": 22.910867478719947,
+        "exterior": {
+          "atTangent": {
+            "time": 3.757894736841521,
+            "peakReach": 0,
+            "frontX": null,
+            "height": 0.5
+          },
+          "incipient": {
+            "time": 4.063157894736143,
+            "peakReach": 0.0006905487921500253,
+            "frontX": 21.99292963431595,
+            "height": 0.5249999999999999
+          },
+          "first": {
+            "time": 4.294736842104477,
+            "peakReach": 0.05232716549407712,
+            "frontX": 22.890200854238024,
+            "height": 0.5125
+          },
+          "last": {
+            "time": 4.315789473683417,
+            "peakReach": 0.062017784309283286,
+            "frontX": 22.98176476321781,
+            "height": 0.5
+          }
+        }
+      }
+    },
+    {
+      "name": "flat-face10",
+      "seconds": 6.06449275,
+      "result": {
+        "cellSize": 0.1,
+        "beach": false,
+        "estimator": "half occupancy",
+        "speed": 3.770894124740179,
+        "toePeak": 0.46010860587490177,
+        "toeTime": 1.543157894736887,
+        "arrival": 1.591134569553424,
+        "fittedSpeed": 3.810163304634359,
+        "samples": [
+          {
+            "time": 0,
+            "height": 0.44954261805105555,
+            "centre": 5.999999999999997,
+            "amplitude": 0.4498143848261298,
+            "relativeL2": 0.0006424449379469438
+          },
+          {
+            "time": 0.7957894736842215,
+            "height": 0.447314269793615,
+            "centre": 9.025837850845907,
+            "amplitude": 0.4482775269943985,
+            "relativeL2": 0.021109027365204872
+          },
+          {
+            "time": 1.591578947368468,
+            "height": 0.4607929040480756,
+            "centre": 12.064175701691914,
+            "amplitude": 0.4475130505805404,
+            "relativeL2": 0.04763511603860592
+          },
+          {
+            "time": 2.386315789473767,
+            "height": 0.46895331869788515,
+            "centre": 15.092294190301347,
+            "amplitude": 0.44669277019532805,
+            "relativeL2": 0.060520637472525056
+          }
+        ]
+      }
+    },
+    {
+      "name": "flat-face5",
+      "seconds": 45.891563083,
+      "result": {
+        "cellSize": 0.05,
+        "beach": false,
+        "estimator": "half occupancy",
+        "speed": 3.770894124740179,
+        "toePeak": 0.46436057886153703,
+        "toeTime": 1.527368421052688,
+        "arrival": 1.591134569553424,
+        "fittedSpeed": 3.8121404032714383,
+        "samples": [
+          {
+            "time": 0,
+            "height": 0.4498854930523606,
+            "centre": 6.000000000000006,
+            "amplitude": 0.44995359337925267,
+            "relativeL2": 0.00016070554308667947
+          },
+          {
+            "time": 0.795789473684234,
+            "height": 0.4481777634621007,
+            "centre": 9.028962850845964,
+            "amplitude": 0.4483857234609689,
+            "relativeL2": 0.022290293342900315
+          },
+          {
+            "time": 1.5910526315790068,
+            "height": 0.46525491756559134,
+            "centre": 12.065316020573684,
+            "amplitude": 0.4475365139979812,
+            "relativeL2": 0.0521256511172085
+          },
+          {
+            "time": 2.38684210526309,
+            "height": 0.47414172570533797,
+            "centre": 15.103653871419072,
+            "amplitude": 0.44672984955509226,
+            "relativeL2": 0.06666736718999988
+          }
+        ]
+      }
+    },
+    {
+      "name": "flat10",
+      "seconds": 5.790318165999999,
+      "result": {
+        "cellSize": 0.1,
+        "beach": false,
+        "speed": 3.770894124740179,
+        "toePeak": 0.46029289726778555,
+        "toeTime": 1.5273684210526757,
+        "arrival": 1.591134569553424,
+        "fittedSpeed": 3.8062363866449402,
+        "samples": [
+          {
+            "time": 0,
+            "height": 0.4495426179681856,
+            "centre": 5.999999999999997,
+            "amplitude": 0.44981446126791624,
+            "relativeL2": 0.0006438698591165231
+          },
+          {
+            "time": 0.7957894736842215,
+            "height": 0.4473819727353978,
+            "centre": 9.025837850845907,
+            "amplitude": 0.4481125641269511,
+            "relativeL2": 0.022533816214137883
+          },
+          {
+            "time": 1.591578947368468,
+            "height": 0.46038160261893,
+            "centre": 12.057925701691913,
+            "amplitude": 0.4473387276383978,
+            "relativeL2": 0.04847026425478521
+          },
+          {
+            "time": 2.386315789473767,
+            "height": 0.4692413285758157,
+            "centre": 15.092294190301347,
+            "amplitude": 0.446601515731481,
+            "relativeL2": 0.06101807058202537
+          }
+        ]
+      }
+    },
+    {
+      "name": "flat5",
+      "seconds": 44.33634720800001,
+      "result": {
+        "cellSize": 0.05,
+        "beach": false,
+        "speed": 3.770894124740179,
+        "toePeak": 0.46422383343556284,
+        "toeTime": 1.5431578947368993,
+        "arrival": 1.591134569553424,
+        "fittedSpeed": 3.8121404032714383,
+        "samples": [
+          {
+            "time": 0,
+            "height": 0.44988549305100345,
+            "centre": 6.000000000000006,
+            "amplitude": 0.4499535642964168,
+            "relativeL2": 0.00016101617445730311
+          },
+          {
+            "time": 0.795789473684234,
+            "height": 0.4481665336514786,
+            "centre": 9.028962850845964,
+            "amplitude": 0.4484448707673616,
+            "relativeL2": 0.022823369151278233
+          },
+          {
+            "time": 1.5910526315790068,
+            "height": 0.46537131884200456,
+            "centre": 12.065316020573684,
+            "amplitude": 0.44775561115715484,
+            "relativeL2": 0.052562518869413474
+          },
+          {
+            "time": 2.38684210526309,
+            "height": 0.47454570969372956,
+            "centre": 15.103653871419072,
+            "amplitude": 0.44708135665664883,
+            "relativeL2": 0.06698520383769402
+          }
+        ]
+      }
+    },
+    {
+      "name": "flip",
+      "seconds": 25.464694750000024,
+      "result": {
+        "cellSize": 0.1,
+        "count": 8552,
+        "toeHeight": 0.3659590470632281,
+        "predictedDepth": 0.26361713452174496,
+        "predictedHeight": 0.5851808562127828,
+        "predictedX": 23.045742982173827,
+        "largest": 0,
+        "maximumGap": 0,
+        "greatestCrest": 0.36445741662025144,
+        "lastCrestX": 26.318208078065673
+      }
+    },
+    {
+      "name": "gauge-check",
+      "seconds": 0.011828500000000006,
+      "result": {
+        "cellSize": 0.05,
+        "expectedReach": 0.2600000000000001,
+        "monotone": {
+          "peakReach": 0,
+          "frontX": null,
+          "height": 0.6499999999999999
+        },
+        "overhang": {
+          "peakReach": 0.24620786516853954,
+          "frontX": 20.49620786516854,
+          "height": 0.6499999999999999
+        }
+      }
+    },
+    {
+      "name": "half-step",
+      "seconds": 39.39476624999999,
+      "result": {
+        "cellSize": 0.1,
+        "count": 8552,
+        "toeHeight": 0.40343954058800047,
+        "predictedDepth": 0.26361713452174496,
+        "predictedHeight": 0.5851808562127828,
+        "predictedX": 23.045742982173827,
+        "largest": 0,
+        "maximumGap": 0,
+        "greatestCrest": 0.4208387488997034,
+        "lastCrestX": 26.76301459396556
+      }
+    },
+    {
+      "name": "impact10",
+      "seconds": 6.950741249999999,
+      "result": {
+        "cellSize": 0.1,
+        "targetAreaRatio": 0.3899478654754923,
+        "firstEnclosed": {
+          "time": 5.273684210525992,
+          "crestX": 24.954009537748036,
+          "crestHeight": 0.27500000000000013,
+          "area": 0.013750000000000002,
+          "width": 0.12500000000000142,
+          "height": 0.17500000000000002,
+          "areaRatio": 0.18181818181818168,
+          "previousOpenFraction": 0
+        },
+        "largest": {
+          "time": 5.273684210525992,
+          "crestX": 24.954009537748036,
+          "crestHeight": 0.27500000000000013,
+          "area": 0.013750000000000002,
+          "width": 0.12500000000000142,
+          "height": 0.17500000000000002,
+          "areaRatio": 0.18181818181818168,
+          "previousOpenFraction": 0
+        },
+        "endTime": 5.294736842104931,
+        "failure": "Error: vertical-slice-waves: invalid state at 5.294736842104931 s (J=1.0000682482614307, speed=6.000059989999258/6, x=27.153960868677732, z=1.236943994445943/2)"
+      }
+    },
+    {
+      "name": "impact5",
+      "seconds": 51.538215750000006,
+      "result": {
+        "cellSize": 0.05,
+        "targetAreaRatio": 0.3899478654754923,
+        "firstEnclosed": {
+          "time": 4.6210526315780385,
+          "crestX": 23.953443089769916,
+          "crestHeight": 0.5125,
+          "area": 0.004843750000000001,
+          "width": 0.08749999999999929,
+          "height": 0.08749999999999995,
+          "areaRatio": 0.01844140392623439,
+          "previousOpenFraction": 0
+        },
+        "firstClosure": {
+          "time": 4.894736842104251,
+          "crestX": 24.612526585145815,
+          "crestHeight": 0.38749999999999996,
+          "area": 0.033906250000000006,
+          "width": 0.30000000000000143,
+          "height": 0.2,
+          "areaRatio": 0.22580645161290333,
+          "previousOpenFraction": 0.9815668202764977
+        },
+        "largest": {
+          "time": 4.894736842104251,
+          "crestX": 24.612526585145815,
+          "crestHeight": 0.38749999999999996,
+          "area": 0.033906250000000006,
+          "width": 0.30000000000000143,
+          "height": 0.2,
+          "areaRatio": 0.22580645161290333,
+          "previousOpenFraction": 0.9815668202764977
+        },
+        "endTime": 4.9005263157884595,
+        "failure": "Error: vertical-slice-waves: invalid state at 4.9005263157884595 s (J=1.0060110080581537, speed=6.005957136503868/6, x=25.35513796737607, z=1.1353318866427078/2)"
+      }
+    },
+    {
+      "name": "interpolated",
+      "seconds": 18.872256209,
+      "result": {
+        "cellSize": 0.1,
+        "count": 8552,
+        "toeHeight": 0.42126864519983775,
+        "predictedDepth": 0.26361713452174496,
+        "predictedHeight": 0.5851808562127828,
+        "predictedX": 23.045742982173827,
+        "largest": 0,
+        "firstVertical": {
+          "x": 23.875323525769485,
+          "height": 0.4695066797201686,
+          "depth": 0.20831176494870107,
+          "time": 4.589473684209629
+        },
+        "maximumGap": 0,
+        "greatestCrest": 0.4741808537593861,
+        "lastCrestX": 25.755988214952687,
+        "failure": "Error: vertical-slice-waves: invalid state at 5.414210526314582 s (J=1.000056318214965, speed=6.001849698494336/6, x=27.470382756469643, z=1.0313580291003763/2)"
+      }
+    },
+    {
+      "name": "legacy-shift",
+      "seconds": 10.762663582999998,
+      "result": {
+        "cellSize": 0.1,
+        "count": 8552,
+        "toeHeight": 0.3855117646697104,
+        "predictedDepth": 0.26361713452174496,
+        "predictedHeight": 0.5851808562127828,
+        "predictedX": 23.045742982173827,
+        "largest": 0,
+        "firstVertical": {
+          "x": 25.255300170728926,
+          "height": 0.41518264606015864,
+          "depth": 0.11631332195140498,
+          "time": 4.96842105263137
+        },
+        "maximumGap": 0,
+        "greatestCrest": 0.5283584424110674,
+        "lastCrestX": 26.838282657688474
+      }
+    },
+    {
+      "name": "legacy2.5",
+      "seconds": 366.49263308300004,
+      "result": {
+        "cellSize": 0.025,
+        "count": 136750,
+        "toeHeight": 0.4324401245944154,
+        "predictedDepth": 0.26361713452174496,
+        "predictedHeight": 0.5851808562127828,
+        "predictedX": 23.045742982173827,
+        "largest": 0.04967013227916439,
+        "firstVertical": {
+          "x": 21.441696948467758,
+          "height": 0.5255683275508176,
+          "depth": 0.3705535367688162,
+          "time": 3.9157894736831516
+        },
+        "onset": {
+          "x": 22.362888144007687,
+          "height": 0.5299511636578456,
+          "depth": 0.3091407903994875,
+          "time": 4.157894736840955
+        },
+        "maximumGap": 0.040625,
+        "resolvedAir": {
+          "x": 22.67122940918717,
+          "height": 0.5203002833964532,
+          "depth": 0.28858470605418873,
+          "time": 4.231578947367243
+        },
+        "greatestCrest": 0.5340080706806558,
+        "lastCrestX": 22.580889582964357
+      }
+    },
+    {
+      "name": "legacy9",
+      "seconds": 20.179837291999995,
+      "result": {
+        "cellSize": 0.1,
+        "count": 19222,
+        "toeHeight": 0.39172445124164557,
+        "predictedDepth": 0.26361713452174496,
+        "predictedHeight": 0.5851808562127828,
+        "predictedX": 23.045742982173827,
+        "largest": 0.3833619806537527,
+        "firstVertical": {
+          "x": 21.382205025815622,
+          "height": 0.4619508277122484,
+          "depth": 0.37451966494562516,
+          "time": 3.9789473684212076
+        },
+        "onset": {
+          "x": 26.055942498068276,
+          "height": 0.49148361467253654,
+          "depth": 0.06293716679544825,
+          "time": 5.263157894736522
+        },
+        "maximumGap": 0.07500000000000001,
+        "greatestCrest": 0.5080558588401971,
+        "lastCrestX": 26.9296776656246,
+        "failure": "Error: vertical-slice-waves: invalid state at 5.623157894736386 s (J=0.9999540248513389, speed=6.005086909435717/6, x=27.8157135980061, z=1.3665834371143193/2)"
+      }
+    },
+    {
+      "name": "middle",
+      "seconds": 35.83953449999999,
+      "result": {
+        "cellSize": 0.1,
+        "count": 8552,
+        "toeHeight": 0.4030813581718138,
+        "predictedDepth": 0.26361713452174496,
+        "predictedHeight": 0.5851808562127828,
+        "predictedX": 23.045742982173827,
+        "largest": 0,
+        "maximumGap": 0,
+        "greatestCrest": 0.4213713143048732,
+        "lastCrestX": 26.74571783196666
+      }
+    },
+    {
+      "name": "ppc16",
+      "seconds": 78.21500837500001,
+      "result": {
+        "cellSize": 0.1,
+        "count": 34189,
+        "toeHeight": 0.41649922167969233,
+        "predictedDepth": 0.26361713452174496,
+        "predictedHeight": 0.5851808562127828,
+        "predictedX": 23.045742982173827,
+        "largest": 0,
+        "maximumGap": 0,
+        "greatestCrest": 0.4498448007354079,
+        "lastCrestX": 26.95204936537998
+      }
+    },
+    {
+      "name": "ppc9",
+      "seconds": 45.901139834,
+      "result": {
+        "cellSize": 0.1,
+        "count": 19222,
+        "toeHeight": 0.41020378590228157,
+        "predictedDepth": 0.26361713452174496,
+        "predictedHeight": 0.5851808562127828,
+        "predictedX": 23.045742982173827,
+        "largest": 0,
+        "maximumGap": 0,
+        "greatestCrest": 0.44458534288394946,
+        "lastCrestX": 26.96260833339638
+      }
+    },
+    {
+      "name": "reference",
+      "seconds": 20.769188666,
+      "result": {
+        "cellSize": 0.1,
+        "count": 8552,
+        "toeHeight": 0.3935835287562872,
+        "predictedDepth": 0.26361713452174496,
+        "predictedHeight": 0.5851808562127828,
+        "predictedX": 23.045742982173827,
+        "largest": 0,
+        "maximumGap": 0,
+        "greatestCrest": 0.43689036293081296,
+        "lastCrestX": 26.750309337647632
+      }
+    },
+    {
+      "name": "rest-flat10",
+      "seconds": 10.533085291999999,
+      "result": {
+        "cellSize": 0.1,
+        "bedContact": "nodal",
+        "beach": false,
+        "samples": [
+          {
+            "time": 0,
+            "pinnedDepth": 0,
+            "geometricMean": 3.608224830031759e-17,
+            "depthDiscrepancyRms": 6.405611635743482e-15,
+            "numberOfGauges": 80
+          },
+          {
+            "time": 1.0000000000000202,
+            "pinnedDepth": 0,
+            "geometricMean": 1.3145919929014038e-06,
+            "depthDiscrepancyRms": 1.4944420128615315e-07,
+            "numberOfGauges": 80
+          },
+          {
+            "time": 2.0000000000000653,
+            "pinnedDepth": 0,
+            "geometricMean": 9.868288919023805e-07,
+            "depthDiscrepancyRms": 1.506643344417748e-07,
+            "numberOfGauges": 80
+          },
+          {
+            "time": 3.0000000000001106,
+            "pinnedDepth": 0,
+            "geometricMean": 1.1611409758027768e-06,
+            "depthDiscrepancyRms": 1.4996554931756574e-07,
+            "numberOfGauges": 80
+          },
+          {
+            "time": 4.000000000000155,
+            "pinnedDepth": 0,
+            "geometricMean": 1.0433405070398028e-06,
+            "depthDiscrepancyRms": 1.5037258756234208e-07,
+            "numberOfGauges": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "rest-interpolated10",
+      "seconds": 6.474310458,
+      "result": {
+        "cellSize": 0.1,
+        "bedContact": "interpolated",
+        "beach": true,
+        "samples": [
+          {
+            "time": 0,
+            "pinnedDepth": 0,
+            "geometricMean": 6.405239883502944e-07,
+            "depthDiscrepancyRms": 2.534183939076233e-06,
+            "numberOfGauges": 80
+          },
+          {
+            "time": 1.0000000000000202,
+            "pinnedDepth": 0,
+            "geometricMean": -0.0004244611848501209,
+            "depthDiscrepancyRms": 0.0012043894009738027,
+            "numberOfGauges": 80
+          },
+          {
+            "time": 2.0000000000000653,
+            "pinnedDepth": 0,
+            "geometricMean": -0.0006880356043813165,
+            "depthDiscrepancyRms": 0.0020641011541674345,
+            "numberOfGauges": 80
+          },
+          {
+            "time": 3.0000000000001106,
+            "pinnedDepth": 0,
+            "geometricMean": -0.0008598590433453402,
+            "depthDiscrepancyRms": 0.002973985239564512,
+            "numberOfGauges": 80
+          },
+          {
+            "time": 4.000000000000155,
+            "pinnedDepth": 0,
+            "geometricMean": -0.0011298839955797002,
+            "depthDiscrepancyRms": 0.0040401861755034844,
+            "numberOfGauges": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "rest-slope10",
+      "seconds": 6.290130625,
+      "result": {
+        "cellSize": 0.1,
+        "bedContact": "nodal",
+        "beach": true,
+        "samples": [
+          {
+            "time": 0,
+            "pinnedDepth": 0,
+            "geometricMean": 6.405239883502944e-07,
+            "depthDiscrepancyRms": 2.534183939076233e-06,
+            "numberOfGauges": 80
+          },
+          {
+            "time": 1.0000000000000202,
+            "pinnedDepth": 0.03223060091833577,
+            "geometricMean": -0.03093229776607547,
+            "depthDiscrepancyRms": 0.03634487040911184,
+            "numberOfGauges": 80
+          },
+          {
+            "time": 2.0000000000000653,
+            "pinnedDepth": 0.04275158025814137,
+            "geometricMean": -0.050814768206299696,
+            "depthDiscrepancyRms": 0.05275111643632104,
+            "numberOfGauges": 80
+          },
+          {
+            "time": 3.0000000000001106,
+            "pinnedDepth": 0.04741903683403666,
+            "geometricMean": -0.06392742655545454,
+            "depthDiscrepancyRms": 0.06498874937846272,
+            "numberOfGauges": 80
+          },
+          {
+            "time": 4.000000000000155,
+            "pinnedDepth": 0.052040326298358267,
+            "geometricMean": -0.07541079087516993,
+            "depthDiscrepancyRms": 0.07731185420412684,
+            "numberOfGauges": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "rest-slope5",
+      "seconds": 52.10337820800001,
+      "result": {
+        "cellSize": 0.05,
+        "bedContact": "nodal",
+        "beach": true,
+        "samples": [
+          {
+            "time": 0,
+            "pinnedDepth": 0,
+            "geometricMean": 3.0082057587976774e-08,
+            "depthDiscrepancyRms": 1.6836712944701953e-07,
+            "numberOfGauges": 160
+          },
+          {
+            "time": 1.0000000000000326,
+            "pinnedDepth": 0.020982560394346924,
+            "geometricMean": -0.024398154385574196,
+            "depthDiscrepancyRms": 0.027173494486579058,
+            "numberOfGauges": 160
+          },
+          {
+            "time": 2.0000000000000777,
+            "pinnedDepth": 0.025293776009840813,
+            "geometricMean": -0.03594640494576357,
+            "depthDiscrepancyRms": 0.04064063599169247,
+            "numberOfGauges": 160
+          },
+          {
+            "time": 2.999999999999701,
+            "pinnedDepth": 0.027730765485658688,
+            "geometricMean": -0.04366612753710275,
+            "depthDiscrepancyRms": 0.05610618669390989,
+            "numberOfGauges": 160
+          },
+          {
+            "time": 3.9999999999993245,
+            "pinnedDepth": 0.029303168097038677,
+            "geometricMean": -0.05000114029943555,
+            "depthDiscrepancyRms": 0.07075625383120053,
+            "numberOfGauges": 160
+          }
+        ]
+      }
+    },
+    {
+      "name": "runup-interpolated-pulse",
+      "seconds": 230.56940120900003,
+      "result": {
+        "bedContact": "interpolated",
+        "forced": true,
+        "prediction": 0.08605671925272625,
+        "peak": 0.04224970005482653,
+        "peakTime": 40.0000000000136,
+        "peakParticle": 0.03424253068000249,
+        "trace": [
+          0.0009916668690266306,
+          9.113093321411192e-05,
+          -0.0011578511697790672,
+          -0.0028846831961015784,
+          -0.004092756921066254,
+          -0.006927279507497275,
+          -0.008629699008178449,
+          -0.012504650104491088,
+          -0.013934077599695782,
+          -0.018061343276068897,
+          -0.021364228684219833,
+          -0.024209417858495397,
+          -0.028503733114133234,
+          -0.03310453298765237,
+          -0.03656948402720017,
+          -0.03800446123520729,
+          -0.03793563567223901,
+          -0.03311164819935952,
+          -0.023339701098068488,
+          -0.01345407345873062,
+          -0.00816346819535363,
+          -0.012700929372587821,
+          -0.02296375892658198,
+          -0.04299577315715131,
+          -0.06323386974411749,
+          -0.06336358902608397,
+          -0.04894003074822406,
+          -0.04300187665654753,
+          -0.03826832088344645,
+          -0.028207512604868534,
+          -0.022964690074726013,
+          -0.0228606861465539,
+          -0.01766205581234892,
+          -0.017961460746369284,
+          -0.004386702493591854,
+          -0.018003198198725867,
+          -0.007741509525610701,
+          -0.0027468618698764935,
+          0.01584145760309541,
+          0.03268385722196654,
+          0.04224970005482653
+        ],
+        "sampleSeconds": 1
+      }
+    },
+    {
+      "name": "runup-interpolated-rest",
+      "seconds": 214.031768625,
+      "result": {
+        "bedContact": "interpolated",
+        "forced": false,
+        "prediction": 0.08605671925272625,
+        "peak": 0.05235888920055243,
+        "peakTime": 40.0000000000136,
+        "peakParticle": 0.04459193961840979,
+        "trace": [
+          0.0009911838790932492,
+          9.022952444137644e-05,
+          -0.0011594974307802541,
+          -0.0028850136392234438,
+          -0.004094603089685234,
+          -0.006941458634756925,
+          -0.00863452836939993,
+          -0.012528441787714062,
+          -0.013950309211403278,
+          -0.01808045288028015,
+          -0.021694501868080418,
+          -0.024420427078321483,
+          -0.02884168233300688,
+          -0.03360318914056848,
+          -0.03825318232702579,
+          -0.04289829760126451,
+          -0.04504040526258546,
+          -0.04915063841314549,
+          -0.05800966667718821,
+          -0.06338481194805379,
+          -0.06879617863848853,
+          -0.07320624924597607,
+          -0.06815404541096803,
+          -0.05385727365848725,
+          -0.04603213826697716,
+          -0.039405316478978825,
+          -0.03789241003206578,
+          -0.0329778758714917,
+          -0.023275910939245636,
+          -0.017718033369265695,
+          -0.013434116928302986,
+          -0.009798764575105423,
+          0.0018798777227932995,
+          0.006927991709047898,
+          -0.006531375139610884,
+          -0.002699977296630185,
+          0.021828333237882136,
+          0.0024715697184223284,
+          0.022129370113622704,
+          0.03737813807695911,
+          0.05235888920055243
+        ],
+        "sampleSeconds": 1
+      }
+    },
+    {
+      "name": "runup-nodal-pulse",
+      "seconds": 223.004618792,
+      "result": {
+        "bedContact": "nodal",
+        "forced": true,
+        "prediction": 0.08605671925272625,
+        "peak": 0.16915993260128626,
+        "peakTime": 6.999999999999026,
+        "peakParticle": 0.21974054130302867,
+        "trace": [
+          0.0009916668690266306,
+          0.023914545214024363,
+          0.05763443536484325,
+          0.09292403968816032,
+          0.1228363012419631,
+          0.14630198707758546,
+          0.16126604436603897,
+          0.16915993260128626,
+          0.1576270741262562,
+          0.1275314350529828,
+          0.09200418582365688,
+          0.03233496298106919,
+          -0.018766157224436752,
+          -0.10861927072696753,
+          -0.17012525907452603,
+          -0.11962729710497322,
+          -0.10362457886673604,
+          -0.05700378413259366,
+          -0.01838356235969063,
+          0.017092923104489177,
+          0.04610958385273567,
+          0.06562358184324846,
+          0.05770100290461566,
+          0.0673720744826336,
+          0.05748051990192682,
+          0.04754836191800238,
+          0.052458001224641615,
+          0.05211802533739429,
+          0.06496982059883205,
+          0.0649180171353716,
+          0.06287415344299996,
+          0.08011351723584759,
+          0.08239181352857394,
+          0.08248672912242139,
+          0.07249961568133423,
+          0.09005349229560244,
+          0.08282683022523063,
+          0.09064247700265171,
+          0.09517150918539552,
+          0.0926426504504696,
+          0.09312931292594562
+        ],
+        "sampleSeconds": 1
+      }
+    },
+    {
+      "name": "runup-nodal-rest",
+      "seconds": 225.99475162500002,
+      "result": {
+        "bedContact": "nodal",
+        "forced": false,
+        "prediction": 0.08605671925272625,
+        "peak": 0.16914209710047468,
+        "peakTime": 6.999999999999026,
+        "peakParticle": 0.17575415043851872,
+        "trace": [
+          0.0009911838790932492,
+          0.02391386521875072,
+          0.05763395976651964,
+          0.09292319262473314,
+          0.12283437604016312,
+          0.14629859207055151,
+          0.16126255298224024,
+          0.16914209710047468,
+          0.15762846317041124,
+          0.1275285024078896,
+          0.09199637089301405,
+          0.03231974076451216,
+          -0.018716211055655796,
+          -0.10865372238977289,
+          -0.17885916470653473,
+          -0.13440597745747784,
+          -0.12392784102537768,
+          -0.08364301459267376,
+          -0.04837278130285294,
+          -0.01789816211899964,
+          0.00980904100861446,
+          0.012395771060137895,
+          0.031665757034004205,
+          0.050062947256562795,
+          0.05200567925155131,
+          0.06443851878294571,
+          0.067059119801544,
+          0.07452079693111657,
+          0.08013745062141076,
+          0.07994605960402179,
+          0.07769124169502795,
+          0.07757917514743506,
+          0.07806990732975749,
+          0.08494390638757432,
+          0.08796706702926871,
+          0.09298059117076307,
+          0.09261348223956056,
+          0.09163827150888304,
+          0.08630829169126208,
+          0.06797281593322757,
+          0.05749524572358866
+        ],
+        "sampleSeconds": 1
+      }
+    },
+    {
+      "name": "scale",
+      "seconds": 15.379880292000017,
+      "result": {
+        "lengthScale": 4,
+        "timeScale": 2,
+        "steps": 5225,
+        "checkpoints": 55,
+        "count": 8552,
+        "baseTime": 5.4999999999995905,
+        "scaledTime": 10.999999999999181,
+        "maxError": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "scale-contact",
+      "seconds": 108.56591954199999,
+      "result": {
+        "lengthScale": 4,
+        "timeScale": 2,
+        "steps": 9310,
+        "checkpoints": 49,
+        "count": 34189,
+        "baseTime": 4.899999999998986,
+        "scaledTime": 9.799999999997972,
+        "maxError": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "shifted",
+      "seconds": 19.788703540999965,
+      "result": {
+        "cellSize": 0.1,
+        "count": 8552,
+        "toeHeight": 0.39413385944432755,
+        "predictedDepth": 0.26361713452174496,
+        "predictedHeight": 0.5851808562127828,
+        "predictedX": 23.045742982173827,
+        "largest": 0,
+        "firstVertical": {
+          "x": 26.752624791504267,
+          "height": 0.3966670413315354,
+          "depth": 0.016491680566382172,
+          "time": 5.515789473682965
+        },
+        "maximumGap": 0,
+        "greatestCrest": 0.4157786628926272,
+        "lastCrestX": 26.937882729738067
+      }
+    },
+    {
+      "name": "short32",
+      "seconds": 21.010628167000004,
+      "result": {
+        "cellSize": 0.1,
+        "count": 8552,
+        "toeHeight": 0.3877201390832561,
+        "predictedDepth": 0.26361713452174496,
+        "predictedHeight": 0.5851808562127828,
+        "predictedX": 23.045742982173827,
+        "largest": 0,
+        "maximumGap": 0,
+        "greatestCrest": 0.4396436162315489,
+        "lastCrestX": 26.712191771089188
+      }
+    },
+    {
+      "name": "soft",
+      "seconds": 35.869573833000004,
+      "result": {
+        "cellSize": 0.1,
+        "count": 8552,
+        "toeHeight": 0.40100415062244865,
+        "predictedDepth": 0.26361713452174496,
+        "predictedHeight": 0.5851808562127828,
+        "predictedX": 23.045742982173827,
+        "largest": 0,
+        "maximumGap": 0,
+        "greatestCrest": 0.420997089554233,
+        "lastCrestX": 26.72792230093527
+      }
+    },
+    {
+      "name": "stiff",
+      "seconds": 41.34835250000001,
+      "result": {
+        "cellSize": 0.1,
+        "count": 8552,
+        "toeHeight": 0.4047819896383196,
+        "predictedDepth": 0.26361713452174496,
+        "predictedHeight": 0.5851808562127828,
+        "predictedX": 23.045742982173827,
+        "largest": 0,
+        "maximumGap": 0,
+        "greatestCrest": 0.4198184900990034,
+        "lastCrestX": 26.748174095996443
+      }
+    },
+    {
+      "name": "toe-face-contact10",
+      "seconds": 4.373739875,
+      "result": {
+        "cellSize": 0.1,
+        "beach": true,
+        "estimator": "half occupancy",
+        "speed": 3.770894124740179,
+        "toePeak": 0.4642201278836364,
+        "toeTime": 1.543157894736887,
+        "arrival": 1.591134569553424,
+        "fittedSpeed": 3.8023094686555226,
+        "samples": [
+          {
+            "time": 0,
+            "height": 0.44954261805105555,
+            "centre": 5.999999999999997,
+            "amplitude": 0.4498143848261298,
+            "relativeL2": 0.0006424449379469438
+          },
+          {
+            "time": 0.7957894736842215,
+            "height": 0.44759106034508434,
+            "centre": 9.025837850845907,
+            "amplitude": 0.44863081005703603,
+            "relativeL2": 0.021216353563618815
+          },
+          {
+            "time": 1.591578947368468,
+            "height": 0.4656604485711655,
+            "centre": 12.051675701691913,
+            "amplitude": 0.4517496472698738,
+            "relativeL2": 0.05187444471338379
+          },
+          {
+            "time": 2.386315789473767,
+            "height": 0.47872310445197197,
+            "centre": 14.979794190301346,
+            "amplitude": 0.45334615067951894,
+            "relativeL2": 0.09688823465761617
+          }
+        ]
+      }
+    },
+    {
+      "name": "toe-face-contact5",
+      "seconds": 32.779767709,
+      "result": {
+        "cellSize": 0.05,
+        "beach": true,
+        "estimator": "half occupancy",
+        "speed": 3.770894124740179,
+        "toePeak": 0.46849033642116944,
+        "toeTime": 1.5431578947368993,
+        "arrival": 1.591134569553424,
+        "fittedSpeed": 3.8082121862684613,
+        "samples": [
+          {
+            "time": 0,
+            "height": 0.4498854930523606,
+            "centre": 6.000000000000006,
+            "amplitude": 0.44995359337925267,
+            "relativeL2": 0.00016070554308667947
+          },
+          {
+            "time": 0.795789473684234,
+            "height": 0.44832029732856693,
+            "centre": 9.028962850845964,
+            "amplitude": 0.44860224181039415,
+            "relativeL2": 0.02213321921090639
+          },
+          {
+            "time": 1.5910526315790068,
+            "height": 0.47007879772047634,
+            "centre": 12.059066020573685,
+            "amplitude": 0.45187911574855333,
+            "relativeL2": 0.0555882226676675
+          },
+          {
+            "time": 2.38684210526309,
+            "height": 0.48144484325571835,
+            "centre": 14.99115387141907,
+            "amplitude": 0.4529268040870987,
+            "relativeL2": 0.1024474493193503
+          }
+        ]
+      }
+    },
+    {
+      "name": "toe-face10",
+      "seconds": 3.9169285419999995,
+      "result": {
+        "cellSize": 0.1,
+        "beach": true,
+        "estimator": "half occupancy",
+        "speed": 3.770894124740179,
+        "toePeak": 0.4075118339768722,
+        "toeTime": 1.543157894736887,
+        "arrival": 1.591134569553424,
+        "fittedSpeed": 3.6727211750047335,
+        "samples": [
+          {
+            "time": 0,
+            "height": 0.44954261805105555,
+            "centre": 5.999999999999997,
+            "amplitude": 0.4498143848261298,
+            "relativeL2": 0.0006424449379469438
+          },
+          {
+            "time": 0.7957894736842215,
+            "height": 0.4499483145990737,
+            "centre": 9.025837850845907,
+            "amplitude": 0.45054667743791876,
+            "relativeL2": 0.05666152287186348
+          },
+          {
+            "time": 1.591578947368468,
+            "height": 0.40228012895224396,
+            "centre": 11.845425701691914,
+            "amplitude": 0.4062698018703531,
+            "relativeL2": 0.11779765758783979
+          },
+          {
+            "time": 2.386315789473767,
+            "height": 0.43462304439958954,
+            "centre": 15.036044190301347,
+            "amplitude": 0.36017266839988593,
+            "relativeL2": 0.24856174403135983
+          }
+        ]
+      }
+    },
+    {
+      "name": "toe-face5",
+      "seconds": 33.296019334,
+      "result": {
+        "cellSize": 0.05,
+        "beach": true,
+        "estimator": "half occupancy",
+        "speed": 3.770894124740179,
+        "toePeak": 0.4315970889618028,
+        "toeTime": 1.527368421052688,
+        "arrival": 1.591134569553424,
+        "fittedSpeed": 3.745360714220828,
+        "samples": [
+          {
+            "time": 0,
+            "height": 0.4498854930523606,
+            "centre": 6.000000000000006,
+            "amplitude": 0.44995359337925267,
+            "relativeL2": 0.00016070554308667947
+          },
+          {
+            "time": 0.795789473684234,
+            "height": 0.44858497244128914,
+            "centre": 9.010212850845964,
+            "amplitude": 0.44698888648554325,
+            "relativeL2": 0.04390564408498151
+          },
+          {
+            "time": 1.5910526315790068,
+            "height": 0.4290779903112951,
+            "centre": 11.959066020573683,
+            "amplitude": 0.41855857626780935,
+            "relativeL2": 0.0969280006520453
+          },
+          {
+            "time": 2.38684210526309,
+            "height": 0.45279794487910907,
+            "centre": 15.019278871419072,
+            "amplitude": 0.39396093854333,
+            "relativeL2": 0.19863536668495377
+          }
+        ]
+      }
+    },
+    {
+      "name": "toe10",
+      "seconds": 3.744787166,
+      "result": {
+        "cellSize": 0.1,
+        "beach": true,
+        "speed": 3.770894124740179,
+        "toePeak": 0.5148551457071757,
+        "toeTime": 1.7021052631579467,
+        "arrival": 1.591134569553424,
+        "fittedSpeed": 3.818017140613194,
+        "samples": [
+          {
+            "time": 0,
+            "height": 0.4495426179681856,
+            "centre": 5.999999999999997,
+            "amplitude": 0.44981446126791624,
+            "relativeL2": 0.0006438698591165231
+          },
+          {
+            "time": 0.7957894736842215,
+            "height": 0.4491898058746664,
+            "centre": 9.038337850845908,
+            "amplitude": 0.4515032850029368,
+            "relativeL2": 0.030431700468923673
+          },
+          {
+            "time": 1.591578947368468,
+            "height": 0.5338776299347356,
+            "centre": 12.076675701691913,
+            "amplitude": 0.45123154932196674,
+            "relativeL2": 0.11234849097610881
+          },
+          {
+            "time": 2.386315789473767,
+            "height": 0.5302490282495513,
+            "centre": 15.023544190301346,
+            "amplitude": 0.4628529243254189,
+            "relativeL2": 0.1891420952699443
+          }
+        ]
+      }
+    },
+    {
+      "name": "toe5",
+      "seconds": 28.83642666700001,
+      "result": {
+        "cellSize": 0.05,
+        "beach": true,
+        "speed": 3.770894124740179,
+        "toePeak": 0.4704467760499329,
+        "toeTime": 1.432105263157947,
+        "arrival": 1.591134569553424,
+        "fittedSpeed": 3.8494584647997194,
+        "samples": [
+          {
+            "time": 0,
+            "height": 0.44988549305100345,
+            "centre": 6.000000000000006,
+            "amplitude": 0.4499535642964168,
+            "relativeL2": 0.00016101617445730311
+          },
+          {
+            "time": 0.795789473684234,
+            "height": 0.4486091141391877,
+            "centre": 9.028962850845964,
+            "amplitude": 0.44888768177384847,
+            "relativeL2": 0.029762856374268412
+          },
+          {
+            "time": 1.5910526315790068,
+            "height": 0.5686096814991195,
+            "centre": 12.124691020573684,
+            "amplitude": 0.4561277156851043,
+            "relativeL2": 0.09374791015396217
+          },
+          {
+            "time": 2.38684210526309,
+            "height": 0.5309700985221855,
+            "centre": 15.025528871419072,
+            "amplitude": 0.47261664728647645,
+            "relativeL2": 0.17909575428862987
+          }
+        ]
+      }
+    }
+  ]
+}
