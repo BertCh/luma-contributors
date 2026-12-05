@@ -245,6 +245,54 @@ export type {
   GPUVertexCountStatusPort,
   GPUVerticalDatumMetadata
 } from './contracts/index';
+export {
+  GPUPoseRecordConvert,
+  GPU_BACKGROUND_LABEL,
+  GPU_BROWN_CONRADY_RECORD_LAYOUT,
+  GPU_CAMERA_AVAILABILITY,
+  GPU_CAMERA_GEOMETRY_WGSL,
+  GPU_FRAME_STAMP_LAYOUT,
+  GPU_PINHOLE_RECORD_LAYOUT,
+  GPU_POSE_RECORD_CONVERT_ROW_STATUS,
+  GPU_POSE_RECORD_LAYOUT,
+  GPU_POSE_RIGIDITY_TOLERANCE,
+  GPU_QUATERNION_POSE_RECORD_LAYOUT,
+  MAXIMUM_GPU_POSE_INVERSION_TRANSLATION,
+  MAXIMUM_GPU_POSE_RECORD_CONVERT_COUNT,
+  composePoseRecords,
+  getGPUCameraRecordLoadWGSL,
+  invertPoseRecord,
+  packGPUBrownConradyRecord,
+  packGPUCameraAvailability,
+  packGPUFrameStamp,
+  packGPUPinholeRecord,
+  packGPUPoseRecord,
+  packGPUQuaternionPoseRecord,
+  pixelCentreToEdge,
+  pixelEdgeToCentre,
+  projectPinhole,
+  quaternionToRotation,
+  rotationToQuaternion,
+  transformPosePoint,
+  unprojectPinhole,
+  validateGPUBrownConradyRecord,
+  validateGPUFrameGap,
+  validateGPUPinholeRecord,
+  validateGPUPoseRecord,
+  validateGPUQuaternionPoseRecord
+} from './contracts/index';
+export type {
+  GPUBrownConradyDistortion,
+  GPUCameraFrameStamp,
+  GPUCameraPixel,
+  GPUCameraPoint,
+  GPUCameraQuaternion,
+  GPUPinholeIntrinsics,
+  GPUPoseRecordConvertMode,
+  GPUPoseRecordConvertOutput,
+  GPUPoseRecordConvertProps
+} from './contracts/index';
+
 export type {
   GPUParameterBufferProps,
   GPUParameterFormat,
@@ -408,45 +456,80 @@ export type {
 } from './kernels/pose-least-squares/index';
 
 export {
+  BYTE_PAIR_TOKENIZER_LIMITS,
+  BytePairTokenizer,
   GPUNeuralActivation,
   GPUNeuralConvolution,
+  GPUNeuralDecodeAttention,
   GPUNeuralDeformableConvolution,
   GPUNeuralDepthwiseConvolution,
   GPUNeuralFlashAttention,
   GPUNeuralKernelSet,
+  GPUNeuralKeyValueCache,
   GPUNeuralMatMul,
+  GPUNeuralMatVec,
+  GPUNeuralRMSNorm,
   GPUNeuralResidualLayerNorm,
   GPUNeuralRotaryEmbedding,
+  GPUNeuralSwiGLU,
+  GPUNeuralTokenSampling,
+  buildFlorence2Prompt,
+  buildSmolVLMPrompt,
+  getFlorence2BaseAddedTokens,
   getGPUNeuralAttentionParameterValues,
   getGPUNeuralLayerNormParameterValues,
+  getGPUNeuralRMSNormParameterValues,
   getGPUNeuralRotaryParameterValues,
+  getGPUNeuralTokenSamplingParameterValues,
   getNeuralConvolutionOutputShape,
   getNeuralSafetensorsFloat32,
   getNeuralSafetensorsQuantizedWeight,
   packNeuralQuantizedWeights,
+  parseFlorence2Locations,
   parseNeuralSafetensors
 } from './neural-kernels/index';
 export type {
+  BytePairAddedToken,
+  BytePairDecodeOptions,
+  BytePairEncodeOptions,
+  BytePairEncodeResult,
+  Florence2LocationResult,
+  Florence2PixelBox,
+  Florence2PixelPoint,
+  Florence2Task,
   GPUNeuralActivationKind,
   GPUNeuralActivationProps,
   GPUNeuralAttentionMask,
   GPUNeuralConvolutionProps,
+  GPUNeuralDecodeAttentionProps,
   GPUNeuralDeformableConvolutionProps,
   GPUNeuralDepthwiseConvolutionProps,
   GPUNeuralFlashAttentionProps,
   GPUNeuralKernelOutput,
   GPUNeuralKernelSetProps,
+  GPUNeuralKeyValueCacheOutput,
+  GPUNeuralKeyValueCacheProps,
+  GPUNeuralKeyValueCacheState,
   GPUNeuralMatMulProps,
+  GPUNeuralMatVecProps,
+  GPUNeuralRMSNormProps,
   GPUNeuralResidualLayerNormOutput,
   GPUNeuralResidualLayerNormProps,
   GPUNeuralRotaryEmbeddingProps,
   GPUNeuralRotaryTable,
+  GPUNeuralSwiGLUProps,
+  GPUNeuralTokenSamplingOutput,
+  GPUNeuralTokenSamplingParameters,
+  GPUNeuralTokenSamplingProps,
   GPUNeuralWeights,
   NeuralConvolutionShape,
   NeuralQuantizedWeightLayout,
   NeuralSafetensors,
   NeuralSafetensorsDtype,
-  NeuralSafetensorsTensor
+  NeuralSafetensorsTensor,
+  SmolVLMChatMessage,
+  SmolVLMChatPart,
+  SmolVLMPromptOptions
 } from './neural-kernels/index';
 
 export {
@@ -673,3 +756,29 @@ export type {
 } from './contracts/analysis-execution-planning';
 
 export {declarePreparedAnalysisStages} from './graph-support/prepared-recipe';
+
+export {
+  PerceptionScheduler,
+  PerceptionGraphRunner,
+  PERCEPTION_SCHEDULER_MAXIMUM_RESOLUTIONS,
+  PERCEPTION_SCHEDULER_MAXIMUM_STAGES
+} from './perception-scheduler/index';
+export type {
+  PerceptionCachedOutput,
+  PerceptionClockStatus,
+  PerceptionFrame,
+  PerceptionFrameResult,
+  PerceptionGraphCompletion,
+  PerceptionGraphFrameResult,
+  PerceptionGraphRunnerProps,
+  PerceptionGraphStage,
+  PerceptionResolution,
+  PerceptionSchedulerProps,
+  PerceptionStage,
+  PerceptionStageDependency,
+  PerceptionStageRun,
+  PerceptionStageStatus,
+  PerceptionStageSubmission,
+  PerceptionTiming,
+  PerceptionTimestampMicroseconds
+} from './perception-scheduler/index';

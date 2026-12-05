@@ -48,3 +48,48 @@ export type {
   NeuralSafetensorsDtype,
   NeuralSafetensorsTensor
 } from './safetensors';
+
+export {
+  GPUNeuralKeyValueCache,
+  GPUNeuralDecodeAttention,
+  GPUNeuralMatVec,
+  GPUNeuralRMSNorm,
+  GPUNeuralSwiGLU,
+  GPUNeuralTokenSampling,
+  getGPUNeuralRMSNormParameterValues,
+  getGPUNeuralTokenSamplingParameterValues
+} from './decode/index';
+export type {
+  GPUNeuralKeyValueCacheState,
+  GPUNeuralKeyValueCacheOutput,
+  GPUNeuralKeyValueCacheProps,
+  GPUNeuralDecodeAttentionProps,
+  GPUNeuralMatVecProps,
+  GPUNeuralRMSNormProps,
+  GPUNeuralSwiGLUProps,
+  GPUNeuralTokenSamplingOutput,
+  GPUNeuralTokenSamplingProps,
+  GPUNeuralTokenSamplingParameters
+} from './decode/index';
+
+export {
+  BYTE_PAIR_TOKENIZER_LIMITS,
+  BytePairTokenizer,
+  buildFlorence2Prompt,
+  buildSmolVLMPrompt,
+  getFlorence2BaseAddedTokens,
+  parseFlorence2Locations
+} from './tokenizer/index';
+export type {
+  BytePairAddedToken,
+  BytePairDecodeOptions,
+  BytePairEncodeOptions,
+  BytePairEncodeResult,
+  Florence2LocationResult,
+  Florence2PixelBox,
+  Florence2PixelPoint,
+  Florence2Task,
+  SmolVLMChatMessage,
+  SmolVLMChatPart,
+  SmolVLMPromptOptions
+} from './tokenizer/index';

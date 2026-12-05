@@ -241,3 +241,55 @@ export type {
   GPURegressionModelStatus,
   GPURegressionRegularization
 } from './model-result';
+
+export {
+  GPU_BACKGROUND_LABEL,
+  GPU_BROWN_CONRADY_RECORD_LAYOUT,
+  GPU_CAMERA_AVAILABILITY,
+  GPU_CAMERA_GEOMETRY_WGSL,
+  GPU_FRAME_STAMP_LAYOUT,
+  GPU_PINHOLE_RECORD_LAYOUT,
+  GPU_POSE_RECORD_LAYOUT,
+  GPU_POSE_RIGIDITY_TOLERANCE,
+  GPU_QUATERNION_POSE_RECORD_LAYOUT,
+  MAXIMUM_GPU_POSE_INVERSION_TRANSLATION,
+  composePoseRecords,
+  getGPUCameraRecordLoadWGSL,
+  invertPoseRecord,
+  packGPUBrownConradyRecord,
+  packGPUCameraAvailability,
+  packGPUFrameStamp,
+  packGPUPinholeRecord,
+  packGPUPoseRecord,
+  packGPUQuaternionPoseRecord,
+  pixelCentreToEdge,
+  pixelEdgeToCentre,
+  projectPinhole,
+  quaternionToRotation,
+  rotationToQuaternion,
+  transformPosePoint,
+  unprojectPinhole,
+  validateGPUBrownConradyRecord,
+  validateGPUFrameGap,
+  validateGPUPinholeRecord,
+  validateGPUPoseRecord,
+  validateGPUQuaternionPoseRecord
+} from './camera-geometry';
+export type {
+  GPUBrownConradyDistortion,
+  GPUCameraFrameStamp,
+  GPUCameraPixel,
+  GPUCameraPoint,
+  GPUCameraQuaternion,
+  GPUPinholeIntrinsics
+} from './camera-geometry';
+export {
+  GPUPoseRecordConvert,
+  GPU_POSE_RECORD_CONVERT_ROW_STATUS,
+  MAXIMUM_GPU_POSE_RECORD_CONVERT_COUNT
+} from './gpu-pose-record-convert';
+export type {
+  GPUPoseRecordConvertMode,
+  GPUPoseRecordConvertOutput,
+  GPUPoseRecordConvertProps
+} from './gpu-pose-record-convert';
