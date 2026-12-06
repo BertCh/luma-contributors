@@ -69343,7 +69343,7 @@
           "name": "frameGap",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
-          "jsdoc": "Optional one-word uint32 source-frame gap of at least one."
+          "jsdoc": "Optional one-word uint32 source-frame gap."
         },
         {
           "name": "parameters",
@@ -69530,6 +69530,12 @@
           "type": "GraphDataView<\"uint32\">",
           "optional": false,
           "jsdoc": "Packed SP-OBJ3D-01 v1 records in one metric Cartesian frame."
+        },
+        {
+          "name": "liveCount",
+          "type": "GPUStatusScalar | undefined",
+          "optional": true,
+          "jsdoc": "Optional live prefix length, such as the count from box fusion."
         },
         {
           "name": "inputComplete",
@@ -72985,7 +72991,7 @@
         }
       ],
       "outputsExtracted": true,
-      "summary": "Samples MoGe-style geometry at finite pixel centers within the closed image-center rectangle.",
+      "summary": "Samples MoGe-style geometry at finite coordinates inside the half-open pixel footprint.",
       "docsSlug": "api/gpu-raster/point-attribute-sample",
       "lensScenarios": [],
       "ontology": {
@@ -138737,6 +138743,12 @@
           "type": "GPUModelTensorSize | undefined",
           "optional": true,
           "jsdoc": "Fixed [width, height] network grid, overriding the preset's default g…"
+        },
+        {
+          "name": "smolvlmInitialResize",
+          "type": "boolean | undefined",
+          "optional": true,
+          "jsdoc": "Enable the checkpoint's 2048-long-edge pass for full-frame SmolVLM si…"
         },
         {
           "name": "sourceCrop",
