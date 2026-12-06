@@ -172,6 +172,7 @@ const browserProject = {
       '@loaders.gl/core/loader-utils',
       '@loaders.gl/core/schema',
       '@loaders.gl/core/schema-utils',
+      '@loaders.gl/images/image',
       '@loaders.gl/mvt',
       '@loaders.gl/ogc/stac',
       '@loaders.gl/ogc/stac-loader',
