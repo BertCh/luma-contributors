@@ -307,10 +307,27 @@ export function buildVerticalSliceInitialState(props: VerticalSliceProps): Slice
           sampleLine(props.bedElevation, (node / props.columns) * intervals)
         );
   const bedSamplesPerMetre = props.columns / width;
+  const packedSurface = props.surfaceElevation instanceof Float32Array;
+  const packedWaterLevel = Math.fround(props.waterLevel);
+  const parentDepths = Float64Array.from(props.bedElevation, (bed, sample) => {
+    const relativeBed = bed - props.waterLevel;
+    const surface = props.surfaceElevation[sample];
+    const depth = surface - (packedSurface ? Math.fround(relativeBed) : relativeBed);
+    // The nearshore solver packs the datum before subtraction. Its exact dry
+    // encoding can appear positive when compared against the caller's datum.
+    if (packedSurface && depth > 0 && surface === Math.fround(bed - packedWaterLevel)) {
+      return 0;
+    }
+    return depth;
+  });
   for (let column = 0; column < (props.particlesPerAxis ?? 2) * props.columns; column++) {
     const x = ((column + 0.5) * props.cellSize) / (props.particlesPerAxis ?? 2);
     const coordinate = x * samplesPerMetre;
     const left = Math.min(intervals - 1, Math.floor(coordinate));
+    // Test wetness in the parent's relative precision before adding the datum or
+    // sampling the coarser contact bed. A packed dry level must stay dry.
+    if (!(sampleLine(parentDepths, coordinate) > 0)) continue;
+    const surface = props.waterLevel + sampleLine(props.surfaceElevation, coordinate);
     const bedCoordinate = x * bedSamplesPerMetre;
     const bedLeft = Math.min(props.columns - 1, Math.floor(bedCoordinate));
     const bedSlope = (bedLine[bedLeft + 1] - bedLine[bedLeft]) * bedSamplesPerMetre;
@@ -321,7 +338,7 @@ export function buildVerticalSliceInitialState(props: VerticalSliceProps): Slice
       props,
       x,
       sampleLine(bedLine, bedCoordinate),
-      props.waterLevel + sampleLine(props.surfaceElevation, coordinate),
+      surface,
       sampleLine(props.meanVelocity, coordinate),
       velocityDerivative,
       bedSlope,

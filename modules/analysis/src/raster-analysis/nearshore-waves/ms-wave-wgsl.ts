@@ -31,9 +31,26 @@ fn adjacent(cell: u32, axis: u32, ahead: bool) -> u32 {
 fn speed(depth: f32, discharge: f32) -> f32 {
   if (depth <= MINIMUM_WET || !isFiniteValue(depth)) { return 0.0; }
   if (depth >= VELOCITY_DEPTH) { return discharge / depth; }
-  let squared = depth * depth;
-  let epsilonSquared = VELOCITY_DEPTH * VELOCITY_DEPTH;
-  return 1.4142135623730951 * depth * discharge * inverseSqrt(squared * squared + epsilonSquared * epsilonSquared);
+  let numeratorScale = 1.4142135623730951 * depth;
+  // Guard before multiplying: WGSL leaves runtime overflow indeterminate.
+  // Half the float32 range leaves rounding room. Compare the magnitude bits
+  // so the guard cannot be reassociated into the product it is protecting.
+  let safeDischarge = ${getWGSLFloatLiteral(2 ** 127)} / max(1.0, numeratorScale);
+  if ((bitcast<u32>(discharge) & 0x7fffffffu) <= bitcast<u32>(safeDischarge)) {
+    let squared = depth * depth;
+    let epsilonSquared = VELOCITY_DEPTH * VELOCITY_DEPTH;
+    return numeratorScale * discharge * inverseSqrt(squared * squared + epsilonSquared * epsilonSquared);
+  }
+  let normalizedDepth = depth / VELOCITY_DEPTH;
+  let normalizedSquared = normalizedDepth * normalizedDepth;
+  // sqrt(2) * r / sqrt(1 + r^4) <= 1. Clamp roundoff before applying discharge.
+  let filmResponse = min(1.0, 1.4142135623730951 * normalizedDepth *
+    inverseSqrt(1.0 + normalizedSquared * normalizedSquared));
+  if (VELOCITY_DEPTH >= 1.0) {
+    // Both operations can only reduce the magnitude, in either order.
+    return (discharge * filmResponse) / VELOCITY_DEPTH;
+  }
+  return discharge / (VELOCITY_DEPTH / filmResponse);
 }
 `;
 
@@ -60,7 +77,9 @@ fn dispersionNeighbour(cell: u32, centreDepth: f32, level: f32) -> vec2<f32> {
 
 export const WAVE_PREPARE_BODY = /* wgsl */ `
   let level = settings[settingsOffset];
-  let localBed = bedAt(index, level);
+  let relativeBed = rawRelativeBedAt(index, level);
+  if (relativeBedOverflowed(relativeBed)) { atomicStore(&fault[faultOffset], 1u); }
+  let localBed = select(getNaN(), relativeBed, isFiniteValue(relativeBed));
   let baseOffsetWord = baseOffset + 5u * index;
   let geometryWord = mediumOffset + MEDIUM_WORDS * index;
   medium[geometryWord] = localBed;
@@ -350,7 +369,7 @@ fn spongeRate(cell: u32, depth: f32, bed: f32, discharge: vec2<f32>) -> vec3<f32
     var ramp = 1.0;
     if (duration > 0.0) { ramp = min(1.0, (clock + elapsed) / duration); }
     force = forcing * damp * ramp / total;
-    let location = position * CELL_SIZE;
+    let location = (position + vec2<f32>(SAMPLE_OFFSET - 0.5)) * CELL_SIZE;
     let count = min(COMPONENT_LIMIT, u32(settings[settingsOffset + 3u]));
     for (var component = 0u; component < COMPONENT_LIMIT; component++) {
       if (component >= count) { break; }

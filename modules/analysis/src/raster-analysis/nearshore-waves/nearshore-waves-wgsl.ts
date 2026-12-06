@@ -7,6 +7,7 @@ import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes
 import {WAVE_DISPERSION_WGSL, WAVE_GRAVITY} from '../wave-refraction/wave-dispersion';
 import {
   GPU_NEARSHORE_WAVES_MAXIMUM_COURANT,
+  getPackedNearshoreWavesTimeStep,
   MINIMUM_WET_DEPTH,
   type NearshoreWavesConfiguration
 } from './nearshore-waves-parameters';
@@ -52,7 +53,8 @@ export function getWaveGridWGSL(configuration: NearshoreWavesConfiguration): str
     breakingViscosity,
     breakingCessationRatio,
     breakingDiffusionLimit,
-    north,
+    gridRowWord,
+    sampleOffset,
     solid
   } = configuration;
   return /* wgsl */ `
@@ -64,6 +66,8 @@ const CELL_COUNT: u32 = WIDTH * HEIGHT;
 const MEDIUM_WORDS: u32 = ${WAVE_MEDIUM_WORDS}u;
 const CELL_SIZE: f32 = ${getWGSLFloatLiteral(cellSize)};
 const MAXIMUM_DEPTH: f32 = ${getWGSLFloatLiteral(maximumDepth)};
+const MAXIMUM_TIME_STEP: f32 = ${getWGSLFloatLiteral(getPackedNearshoreWavesTimeStep(cellSize, maximumDepth))};
+const SAMPLE_OFFSET: f32 = ${getWGSLFloatLiteral(sampleOffset)};
 const COMPONENT_LIMIT: u32 = ${maximumComponentCount}u;
 const SPONGE_WIDTH: f32 = ${getWGSLFloatLiteral(spongeWidth)};
 const WAVE_MAKER: i32 = ${maker};
@@ -73,7 +77,8 @@ const MANNING_AT_ALL_DEPTHS: bool = ${manningAtAllDepths};
 const BREAKING_VISCOSITY: f32 = ${getWGSLFloatLiteral(breakingViscosity)};
 const BREAKING_MATURITY_DROP: f32 = ${getWGSLFloatLiteral(1 - breakingCessationRatio)};
 const BREAKING_DIFFUSION_LIMIT: f32 = ${getWGSLFloatLiteral(breakingDiffusionLimit)};
-const NORTH_SIGN: f32 = ${getWGSLFloatLiteral(north)};
+const GRID_ROW_WORD: f32 = ${getWGSLFloatLiteral(gridRowWord)};
+const NORTH_SIGN: f32 = ${getWGSLFloatLiteral(Math.sign(gridRowWord))};
 const SOLID: vec4<bool> = vec4<bool>(${solid.join(', ')});
 const MINIMUM_WET: f32 = ${getWGSLFloatLiteral(MINIMUM_WET_DEPTH)};
 const MAXIMUM_COURANT: f32 = ${getWGSLFloatLiteral(GPU_NEARSHORE_WAVES_MAXIMUM_COURANT)};
@@ -92,12 +97,21 @@ fn centre(cell: u32) -> vec2<f32> {
 
 export function getBedWGSL(validity: boolean): string {
   return /* wgsl */ `
-fn bedAt(cell: u32, level: f32) -> f32 {
+fn rawRelativeBedAt(cell: u32, level: f32) -> f32 {
+  if (cell == OUTSIDE) { return getNaN(); }
   let elevationValue = elevation[elevationOffset + cell];
   if (!isFiniteValue(elevationValue) ${validity ? '|| bedValidity[bedValidityOffset + cell] == 0u' : ''}) {
     return getNaN();
   }
   return elevationValue - level;
+}
+fn bedAt(cell: u32, level: f32) -> f32 {
+  let relativeBed = rawRelativeBedAt(cell, level);
+  return select(getNaN(), relativeBed, isFiniteValue(relativeBed));
+}
+fn relativeBedOverflowed(relativeBed: f32) -> bool {
+  // Absent or masked terrain returns a quiet NaN; infinity is finite-input overflow.
+  return (bitcast<u32>(relativeBed) & 0x7fffffffu) == 0x7f800000u;
 }
 `;
 }
@@ -132,7 +146,7 @@ export const WAVE_PARSE_COMPONENTS_BODY = /* wgsl */ `
   let speed = getWaveSpeeds(frequency, depth).x;
   let waveNumber = frequency / speed;
   let bearing = ((direction % 360.0) + 180.0) * (TAU / 360.0);
-  let travel = vec2<f32>(sin(bearing), cos(bearing) * settings[settingsOffset + 10u]);
+  let travel = vec2<f32>(sin(bearing), cos(bearing) * NORTH_SIGN);
   if (!isFiniteValue(waveNumber) || !isFiniteValue(speed / depth) || waveNumber <= 0.0) {
     atomicStore(&fault[faultOffset], 1u);
     return;

@@ -15,7 +15,15 @@ import {
   getWaveNumber,
   WAVE_GRAVITY
 } from '../../../src/raster-analysis/wave-refraction/wave-dispersion';
-import {getBerkhoffHeights, makeBerkhoffPeakFixture} from './berkhoff-fixture';
+import {
+  addBerkhoffSection3Probes,
+  BERKHOFF_SECTION_3_OBSERVATIONS,
+  getBerkhoffHeights,
+  getBerkhoffProbe,
+  getBerkhoffProbeSamples,
+  makeBerkhoffPeakFixture,
+  makeBerkhoffSection3Errors
+} from './berkhoff-fixture';
 
 const CHANNEL_WALLS = ['first-row', 'last-row'] as const;
 const FULL_CIRCLE = 2 * Math.PI;
@@ -143,9 +151,9 @@ it.each([
 }, 60000);
 
 function getBoundCoefficient(depth: number, relativeDepth: number, extraInertia: number) {
-  const inertia = (value: number) =>
-    1 + MADSEN_SORENSEN_INERTIA * value ** 2 + extraInertia * value ** 4;
-  const ratio = (value: number) => (1 + MADSEN_SORENSEN_DISPERSION * value ** 2) / inertia(value);
+  // Classical Madsen–Sørensen B = 1/15 gives inertia 1/3 + B = 2/5.
+  const inertia = (value: number) => 1 + (2 / 5) * value ** 2 + extraInertia * value ** 4;
+  const ratio = (value: number) => (1 + value ** 2 / 15) / inertia(value);
   return (
     (0.25 + 0.5 * ratio(relativeDepth)) /
     (depth * inertia(2 * relativeDepth) * (ratio(relativeDepth) - ratio(2 * relativeDepth)))
@@ -185,14 +193,17 @@ it.each([
   const steps = Math.ceil(
     (2 * period * Math.sqrt(WAVE_GRAVITY * 1.02 * depth)) / (0.25 * cellSize)
   );
+  const timeStep = (2 * period) / steps;
   const result = computeNearshoreWavesOnCPU({
     grid: makeGPURasterMetadata({width, height: 2, cellSize}),
     elevation: new Float32Array(2 * width).fill(-depth),
     initialState,
     maximumDepth: depth * 1.02,
-    frames: [{timeStep: (2 * period) / steps, steps}]
+    frames: [{timeStep, steps}]
   });
   expect(result.unstable).toBe(false);
+  // These few hundred additions of one packed float32 value are exact in float64.
+  expect(result.time).toBe(steps * Math.fround(timeStep));
   const fundamental = getHarmonic(
     result.surfaceElevation,
     1,
@@ -215,6 +226,79 @@ it.each([
   expect(Math.abs(measured / corrected - 1)).toBeLessThan(0.12);
   expect(Math.abs(measured / ordinary - 1)).toBeLessThan(0.18);
   if (relativeDepth === 0.5) expect(Math.abs(measured / stokes - 1)).toBeLessThan(0.16);
+
+  // Away from the walls, the second snapshot must move at the independently computed
+  // Airy phase speed. A static surface is more than 2 radians off at this time.
+  const laterSteps = Math.round(1.1875 * steps);
+  const later = computeNearshoreWavesOnCPU({
+    grid: makeGPURasterMetadata({width, height: 2, cellSize}),
+    elevation: new Float32Array(2 * width).fill(-depth),
+    initialState,
+    maximumDepth: depth * 1.02,
+    frames: [{timeStep, steps: laterSteps}]
+  });
+  expect(later.unstable).toBe(false);
+  const airyFrequency = Math.sqrt(9.80665 * waveNumber * Math.tanh(waveNumber * depth));
+  const elapsed = laterSteps * Math.fround(timeStep);
+  expect(later.time).toBe(elapsed);
+  const frozen = initialState.filter((_, word) => word % 4 === 0);
+  const getPhaseError = (phase: number, start: number, order: number) => {
+    const expected =
+      order * (airyFrequency * elapsed - (FULL_CIRCLE * (start + 0.5)) / samplesPerWave);
+    const error = phase - expected;
+    return Math.abs(Math.atan2(Math.sin(error), Math.cos(error)));
+  };
+  for (const position of [4.25, 6.375]) {
+    const start = Math.round(position * samplesPerWave);
+    const first = getHarmonic(later.surfaceElevation, 1, start, samplesPerWave, samplesPerWave);
+    const frozenFirst = getHarmonic(frozen, 1, start, samplesPerWave, samplesPerWave);
+    // 0.16 radians allows ~1% dispersion error across 2.375 cycles.
+    expect(getPhaseError(first.phase, start, 1)).toBeLessThan(0.16);
+    expect(getPhaseError(frozenFirst.phase, start, 1)).toBeGreaterThan(0.16);
+  }
+  const phaseSite = Math.round(4.25 * samplesPerWave);
+  const firstLater = getHarmonic(
+    later.surfaceElevation,
+    1,
+    phaseSite,
+    samplesPerWave,
+    samplesPerWave
+  );
+  const secondLater = getHarmonic(
+    later.surfaceElevation,
+    1,
+    phaseSite,
+    samplesPerWave,
+    samplesPerWave,
+    2
+  );
+  const frozenSecond = getHarmonic(frozen, 1, phaseSite, samplesPerWave, samplesPerWave, 2);
+  // A bound harmonic advances at twice the fundamental phase, doubling its phase allowance.
+  expect(getPhaseError(secondLater.phase, phaseSite, 2)).toBeLessThan(2 * 0.16);
+  expect(getPhaseError(frozenSecond.phase, phaseSite, 2)).toBeGreaterThan(2 * 0.16);
+  const laterCoefficient = secondLater.amplitude / firstLater.amplitude ** 2;
+  expect(Math.abs(laterCoefficient / ordinary - 1)).toBeLessThan(0.18);
+  if (relativeDepth === 0.5) expect(Math.abs(laterCoefficient / stokes - 1)).toBeLessThan(0.16);
+
+  const secondSite = 6 * samplesPerWave;
+  const siteFundamental = getHarmonic(
+    result.surfaceElevation,
+    1,
+    secondSite,
+    samplesPerWave,
+    samplesPerWave
+  );
+  const siteHarmonic = getHarmonic(
+    result.surfaceElevation,
+    1,
+    secondSite,
+    samplesPerWave,
+    samplesPerWave,
+    2
+  );
+  const coefficient = siteHarmonic.amplitude / siteFundamental.amplitude ** 2;
+  expect(Math.abs(coefficient / ordinary - 1)).toBeLessThan(0.18);
+  if (relativeDepth === 0.5) expect(Math.abs(coefficient / stokes - 1)).toBeLessThan(0.16);
 }, 60000);
 
 it('reproduces Ting and Kirby spilling onset, breaker height and setup on the 1:35 beach', () => {
@@ -292,6 +376,57 @@ it('reproduces Ting and Kirby spilling onset, breaker height and setup on the 1:
   expect(heights[setupColumn]).toBeLessThan(0.5 * breakerHeight);
 }, 120000);
 
+it('interpolates Berkhoff wave time series at the signed instrument coordinates', () => {
+  const grid = makeGPURasterMetadata({width: 7, height: 5, origin: [2, 3]});
+  const east = 5.25;
+  const ordinate = 0.125;
+  const {cells, weights} = getBerkhoffProbe(grid, east, ordinate);
+  expect(cells).toEqual([16, 17, 23, 24]);
+  // A bilinear field is reproduced at the exact coordinate before extrema are taken.
+  // The time-dependent spatial term gives opposite crest phases in parts of the raster.
+  const field = (x: number, y: number, sample: number) =>
+    2 * x + 3 * y + (x * y - 0.25) * [1, 0, -1, 0][sample];
+  const series = Float32Array.from({length: 4 * cells.length}, (_, word) => {
+    const cell = cells[word % cells.length];
+    return field(2.5 + (cell % 7), 2.5 - Math.floor(cell / 7), Math.floor(word / cells.length));
+  });
+  const interpolated = getBerkhoffProbeSamples(series, cells.length, [
+    {ordinate, slots: [0, 1, 2, 3], weights}
+  ]);
+  expect(Array.from(interpolated)).toEqual(
+    Array.from({length: 4}, (_, sample) => field(east, -ordinate, sample))
+  );
+  expect(getBerkhoffHeights(interpolated, 1, 4, 2)[0]).toBe(0.25 + east * ordinate);
+});
+
+it('rejects a stronger Berkhoff lobe outside the central instrument positions', () => {
+  const grid = makeGPURasterMetadata({width: 8, height: 48, cellSize: 0.25, origin: [4, 6]});
+  const {cells, probes} = addBerkhoffSection3Probes(grid, []);
+  const strongestOrdinate = 4.125;
+  const samples = Float32Array.from({length: 4 * cells.length}, (_, word) => {
+    const row = Math.floor(cells[word % cells.length] / grid.width);
+    const ordinate = -6 + (row + 0.5) / 4;
+    const central = 2.20744 * Math.exp(-(((ordinate - 0.233874) / 0.88) ** 2));
+    const offshoreLobe = 2.55 * Math.max(0, 1 - Math.abs(ordinate - strongestOrdinate) / 0.5);
+    const phase = [1, 0, -1, 0][Math.floor(word / cells.length)];
+    return 0.5 * Math.max(central, offshoreLobe) * phase;
+  });
+  const {observations, peakOrdinate, peakHeight} = makeBerkhoffSection3Errors(
+    samples,
+    cells.length,
+    probes,
+    4,
+    1
+  );
+  for (const observation of observations) expect(observation.relativeError).toBeLessThan(0.2);
+  expect(peakOrdinate).toBe(strongestOrdinate);
+  expect(peakHeight).toBe(Math.fround(2.55));
+  expect(Math.abs(peakHeight / BERKHOFF_SECTION_3_OBSERVATIONS[1].height - 1)).toBeLessThan(0.2);
+  expect(Math.abs(peakOrdinate - BERKHOFF_SECTION_3_OBSERVATIONS[1].ordinate)).toBeGreaterThan(
+    0.25
+  );
+});
+
 // Run the full basin at laboratory resolution outside the fast Node checks.
 it.runIf(process.env['COAST07_BERKHOFF'] === '1')(
   'compares both Berkhoff focus peaks to the measured heights within 20%',
@@ -305,6 +440,7 @@ it.runIf(process.env['COAST07_BERKHOFF'] === '1')(
       heightIncident,
       gauges,
       sections,
+      probes,
       upstreamCount
     } = makeBerkhoffPeakFixture(0.125);
     const result = computeNearshoreWavesOnCPU({
@@ -321,6 +457,24 @@ it.runIf(process.env['COAST07_BERKHOFF'] === '1')(
       periodSteps,
       heightIncident
     );
+    const {observations, peakOrdinate, peakHeight} = makeBerkhoffSection3Errors(
+      result.gauges!.surfaceElevation,
+      gauges.cells.length,
+      probes,
+      periodSteps,
+      heightIncident
+    );
+    expect(result.gauges!.cursor).toEqual(Uint32Array.of(0, 5 * periodSteps));
+    for (const observation of observations) {
+      console.log(
+        `Berkhoff section 3 at plotted y=${observation.ordinate}: H/H0 ${observation.measured.toFixed(3)} vs ${observation.height}`
+      );
+      expect.soft(observation.relativeError).toBeLessThan(0.2);
+    }
+    const observedPeak = BERKHOFF_SECTION_3_OBSERVATIONS[1];
+    expect.soft(Math.abs(peakHeight / observedPeak.height - 1)).toBeLessThan(0.2);
+    // The nearest neighboring digitized observations localize the measured peak to ~0.25 m.
+    expect.soft(Math.abs(peakOrdinate - observedPeak.ordinate)).toBeLessThan(0.25);
     const incident = mean(Array.from(heights.subarray(0, upstreamCount)));
     expect(Math.abs(incident - 1)).toBeLessThan(0.05);
     for (const measured of sections) {

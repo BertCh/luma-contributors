@@ -618,8 +618,9 @@ export class MadsenSorensenStep {
       // The lateral strip runs to the shore: it forces only where the water is near the maker depth.
       const gate = Math.min(1, Math.max(0, (Math.max(0, -bed) / this.settings[2] - 0.6) / 0.3));
       const drive = (this.sponge[3 * cell + 1] + this.sponge[3 * cell + 2] * gate) * scale * ramp;
-      const column = ((cell % this.configuration.width) + 0.5) / this.inverseCellSize;
-      const row = (Math.floor(cell / this.configuration.width) + 0.5) / this.inverseCellSize;
+      const {width, sampleOffset} = this.configuration;
+      const column = ((cell % width) + sampleOffset) / this.inverseCellSize;
+      const row = (Math.floor(cell / width) + sampleOffset) / this.inverseCellSize;
       let incident = 0;
       let columnVelocity = 0;
       let rowVelocity = 0;

@@ -5,7 +5,7 @@
 import {beforeAll, describe, expect, it} from 'vitest';
 import {measureBeachRest} from './slice-fixtures';
 import {trackExteriorOnset} from './exterior-fixture';
-import {measureImpact} from './impact-fixture';
+import {measureEnclosedCavities, measureImpact} from './impact-fixture';
 import {runPlungingWave} from './plunging-fixture';
 
 describe.each([0.1, 0.05])('solitary wave on a 1:15 slope at %f m', cellSize => {
@@ -62,3 +62,31 @@ it('limits median still-water motion over the slope to one particle spacing at 3
   const result = measureBeachRest(0.1, 'interpolated', 'retain');
   expect(result.median).toBeLessThan(result.cellSize / 2);
 }, 120_000);
+
+it('counts the exact pixel area of an asymmetric enclosed cavity and excludes exterior air', () => {
+  const columns = 8;
+  const rows = 7;
+  const spacing = 0.125;
+  const fill = new Float64Array(columns * rows).fill(1);
+  const enclosed = [2 * columns + 3, 2 * columns + 4, 3 * columns + 3];
+  const exterior = [4 * columns, 4 * columns + 1];
+  const bed = [columns + 5, columns + 6];
+  for (const pixel of [...enclosed, ...exterior, ...bed]) fill[pixel] = 0;
+  const previousOpen = new Uint8Array(fill.length);
+  previousOpen[enclosed[0]] = previousOpen[enclosed[2]] = 1;
+  const {cavities, openUnderLip} = measureEnclosedCavities(
+    fill,
+    {columns, rows, spacing, firstX: 12, firstZ: -0.125, crestX: 12.35},
+    previousOpen
+  );
+  expect(cavities).toEqual([
+    {
+      area: 3 * spacing ** 2,
+      width: 2 * spacing,
+      height: 2 * spacing,
+      cavityCentreX: (12.375 + 12.5 + 12.375) / 3,
+      previousOpenFraction: 2 / 3
+    }
+  ]);
+  expect(Array.from(openUnderLip.keys()).filter(pixel => openUnderLip[pixel])).toEqual(exterior);
+});

@@ -226,7 +226,7 @@ export function createNearshoreWaveNodes<Parameters>(
       let accumulate = settings[settingsOffset + 8u];
       let manning = ${manningValue};
       let valid = isFiniteValue(level) && isFiniteValue(timeStep) && timeStep >= 0.0
-        && timeStep <= MAXIMUM_COURANT * CELL_SIZE / sqrt(GRAVITY * MAXIMUM_DEPTH) + 0.00000001
+        && timeStep <= MAXIMUM_TIME_STEP
         && isFiniteValue(makerDepth) && makerDepth >= ${MINIMUM_MAKER_DEPTH}
         && isFiniteValue(componentCount) && componentCount == floor(componentCount)
         && componentCount >= 0.0 && componentCount <= f32(COMPONENT_LIMIT)
@@ -237,7 +237,7 @@ export function createNearshoreWaveNodes<Parameters>(
         && (resetStatistics == 0.0 || resetStatistics == 1.0)
         && (accumulate == 0.0 || accumulate == 1.0)
         && isFiniteValue(manning) && manning >= 0.0 && manning <= ${MAXIMUM_MANNING}
-        && settings[settingsOffset + 9u] == CELL_SIZE && settings[settingsOffset + 10u] == NORTH_SIGN;
+        && settings[settingsOffset + 9u] == CELL_SIZE && settings[settingsOffset + 10u] == GRID_ROW_WORD;
       control[controlOffset + control_frameOK] = select(0u, 1u, valid);
       ${gateBody('resetDispatch', resetGate, false)}
       if (valid && reset == 1.0) {
@@ -272,7 +272,8 @@ export function createNearshoreWaveNodes<Parameters>(
     ],
     declarations: declarations + bedWGSL,
     body: /* wgsl */ `
-      let bed = bedAt(index, settings[settingsOffset]);
+      let level = settings[settingsOffset];
+      let bed = rawRelativeBedAt(index, level);
       let offset = 5u * index;
       var local = vec3<f32>(0.0);
       if (isFiniteValue(bed)) {
@@ -282,12 +283,12 @@ export function createNearshoreWaveNodes<Parameters>(
         let initialWord = initialStateOffset + 4u * index;
         let westCell = west(index);
         let northCell = north(index);
-        let eastFace = select(initialState[initialWord + 1u], 0.0, east(index) == OUTSIDE);
-        let southFace = select(initialState[initialWord + 2u], 0.0, south(index) == OUTSIDE);
+        let eastFace = select(initialState[initialWord + 1u], 0.0, !isFiniteValue(bedAt(east(index), level)));
+        let southFace = select(initialState[initialWord + 2u], 0.0, !isFiniteValue(bedAt(south(index), level)));
         var westFace = 0.0;
         var northFace = 0.0;
-        if (westCell != OUTSIDE) { westFace = initialState[initialStateOffset + 4u * westCell + 1u]; }
-        if (northCell != OUTSIDE) { northFace = initialState[initialStateOffset + 4u * northCell + 2u]; }
+        if (isFiniteValue(bedAt(westCell, level))) { westFace = initialState[initialStateOffset + 4u * westCell + 1u]; }
+        if (isFiniteValue(bedAt(northCell, level))) { northFace = initialState[initialStateOffset + 4u * northCell + 2u]; }
         local = vec3<f32>(initialState[initialWord], 0.5 * (eastFace + westFace), 0.5 * (southFace + northFace));
         if (!isFiniteValue(local.x) || !isFiniteValue(local.y) || !isFiniteValue(local.z)) {
           atomicStore(&fault[faultOffset], 1u);
@@ -299,8 +300,16 @@ export function createNearshoreWaveNodes<Parameters>(
         local.x = max(local.x, bed);
         let depth = local.x - bed;
         if (depth > MAXIMUM_DEPTH) { atomicStore(&fault[faultOffset], 1u); }
-        local = vec3<f32>(local.x, local.yz * select(0.0, depth, depth > MINIMUM_WET));
+        let discharge = local.yz * select(0.0, depth, depth > MINIMUM_WET);
+        if (isFiniteValue(discharge.x) && isFiniteValue(discharge.y) &&
+            isFiniteValue(speed(depth, discharge.x)) && isFiniteValue(speed(depth, discharge.y))) {
+          local = vec3<f32>(local.x, discharge);
+        } else {
+          atomicStore(&fault[faultOffset], 1u);
+          local = vec3<f32>(local.x, 0.0, 0.0);
+        }
       } else {
+        if (relativeBedOverflowed(bed)) { atomicStore(&fault[faultOffset], 1u); }
         local.x = getNaN();
       }
       state[stateOffset + offset] = local.x;

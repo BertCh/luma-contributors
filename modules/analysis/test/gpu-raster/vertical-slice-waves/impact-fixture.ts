@@ -7,6 +7,102 @@ import {PARTICLE} from '../../../src/raster-analysis/vertical-slice-waves/vertic
 import {measureExterior, rasterizeWater, trackExteriorOnset} from './exterior-fixture';
 import {makeSolitaryFlume, measureSurface} from './slice-fixtures';
 
+/** Flood-fill the raster in place and measure air pockets enclosed by water. */
+export function measureEnclosedCavities(
+  fill: Float64Array,
+  geometry: {
+    columns: number;
+    rows: number;
+    spacing: number;
+    firstX: number;
+    firstZ: number;
+    crestX: number;
+  },
+  previousOpen?: Uint8Array
+) {
+  const {columns, rows, spacing, firstX, firstZ, crestX} = geometry;
+  const cavities: {
+    area: number;
+    width: number;
+    height: number;
+    cavityCentreX: number;
+    previousOpenFraction: number;
+  }[] = [];
+  const queue = new Uint32Array(fill.length);
+  const openUnderLip = new Uint8Array(fill.length);
+  const beneath = new Uint8Array(fill.length);
+  for (let column = 0; column < columns; column++) {
+    let waterAbove = false;
+    for (let row = rows - 1; row >= 0; row--) {
+      const pixel = row * columns + column;
+      if (fill[pixel] >= 0.5) waterAbove = true;
+      else if (waterAbove) beneath[pixel] = 1;
+    }
+  }
+  for (let seed = 0; seed < fill.length; seed++) {
+    if (fill[seed] >= 0.5) continue;
+    let size = 1;
+    queue[0] = seed;
+    fill[seed] = 1;
+    let exterior = false;
+    let touchesEdge = false;
+    let previousOpenCount = 0;
+    let sumX = 0;
+    let minimumX = Infinity,
+      maximumX = -Infinity,
+      minimumZ = Infinity,
+      maximumZ = -Infinity;
+    const visit = (node: number) => {
+      if (fill[node] < 0.5) {
+        queue[size++] = node;
+        fill[node] = 1;
+      }
+    };
+    for (let index = 0; index < size; index++) {
+      const node = queue[index];
+      const row = Math.floor(node / columns),
+        column = node % columns;
+      previousOpenCount += previousOpen?.[node] ?? 0;
+      if (column === 0 || column === columns - 1 || row === 0 || row === rows - 1)
+        touchesEdge = true;
+      const x = firstX + column * spacing,
+        z = firstZ + row * spacing;
+      sumX += x;
+      minimumX = Math.min(minimumX, x);
+      maximumX = Math.max(maximumX, x);
+      minimumZ = Math.min(minimumZ, z);
+      maximumZ = Math.max(maximumZ, z);
+      if (
+        column === 0 ||
+        column === columns - 1 ||
+        row === 0 ||
+        row === rows - 1 ||
+        z <= (x - 12) / 15 + 0.05
+      )
+        exterior = true;
+      if (column > 0) visit(node - 1);
+      if (column + 1 < columns) visit(node + 1);
+      if (row > 0) visit(node - columns);
+      if (row + 1 < rows) visit(node + columns);
+    }
+    if (touchesEdge)
+      for (let index = 0; index < size; index++) openUnderLip[queue[index]] = beneath[queue[index]];
+    const area = size * spacing ** 2;
+    const width = maximumX - minimumX + spacing,
+      height = maximumZ - minimumZ + spacing;
+    if (!exterior && minimumX >= crestX - 0.1 && area >= 0.01 && width >= 0.1 && height >= 0.1) {
+      cavities.push({
+        area,
+        width,
+        height,
+        cavityCentreX: sumX / size,
+        previousOpenFraction: previousOpenCount / size
+      });
+    }
+  }
+  return {openUnderLip, cavities};
+}
+
 // Identify the first water-enclosed void under a previously overturned face.
 // Pick & Feddersen (2026), Eq. 3.7, define overturn area at first jet impact. Exclude exterior air,
 // bed contacts and subcell holes. The pixel count gives area per unit width.
@@ -101,88 +197,25 @@ export function measureImpact(
     const columns = Math.ceil(1.75 / spacing) + 1;
     const rows = Math.ceil(1.25 / spacing) + 1;
     const fill = rasterizeWater(model, cellSize, firstX, firstZ, columns, rows);
-    const queue = new Uint32Array(fill.length);
-    const openUnderLip = new Uint8Array(fill.length);
-    const beneath = new Uint8Array(fill.length);
-    for (let column = 0; column < columns; column++) {
-      let waterAbove = false;
-      for (let row = rows - 1; row >= 0; row--) {
-        const pixel = row * columns + column;
-        if (fill[pixel] >= 0.5) waterAbove = true;
-        else if (waterAbove) beneath[pixel] = 1;
-      }
-    }
-    for (let seed = 0; seed < fill.length; seed++) {
-      if (fill[seed] >= 0.5) continue;
-      let size = 1;
-      queue[0] = seed;
-      fill[seed] = 1;
-      let exterior = false;
-      let touchesEdge = false;
-      let previousOpenCount = 0;
-      let sumX = 0;
-      let minimumX = Infinity,
-        maximumX = -Infinity,
-        minimumZ = Infinity,
-        maximumZ = -Infinity;
-      const visit = (node: number) => {
-        if (fill[node] < 0.5) {
-          queue[size++] = node;
-          fill[node] = 1;
-        }
+    const {openUnderLip, cavities} = measureEnclosedCavities(
+      fill,
+      {columns, rows, spacing, firstX, firstZ, crestX},
+      previousOpen
+    );
+    for (const cavity of cavities) {
+      const pocket = {
+        ...cavity,
+        time: model.time,
+        markerCrestX: crestX,
+        crestX: face.crestX,
+        crestHeight: face.height,
+        areaRatio: cavity.area / face.height ** 2
       };
-      for (let index = 0; index < size; index++) {
-        const node = queue[index];
-        const row = Math.floor(node / columns),
-          column = node % columns;
-        previousOpenCount += previousOpen?.[node] ?? 0;
-        if (column === 0 || column === columns - 1 || row === 0 || row === rows - 1)
-          touchesEdge = true;
-        const x = firstX + column * spacing,
-          z = firstZ + row * spacing;
-        sumX += x;
-        minimumX = Math.min(minimumX, x);
-        maximumX = Math.max(maximumX, x);
-        minimumZ = Math.min(minimumZ, z);
-        maximumZ = Math.max(maximumZ, z);
-        if (
-          column === 0 ||
-          column === columns - 1 ||
-          row === 0 ||
-          row === rows - 1 ||
-          z <= (x - 12) / 15 + 0.05
-        )
-          exterior = true;
-        if (column > 0) visit(node - 1);
-        if (column + 1 < columns) visit(node + 1);
-        if (row > 0) visit(node - columns);
-        if (row + 1 < rows) visit(node + columns);
-      }
-      if (touchesEdge)
-        for (let index = 0; index < size; index++)
-          openUnderLip[queue[index]] = beneath[queue[index]];
-      const area = size * spacing ** 2;
-      const width = maximumX - minimumX + spacing,
-        height = maximumZ - minimumZ + spacing;
-      if (!exterior && minimumX >= crestX - 0.1 && area >= 0.01 && width >= 0.1 && height >= 0.1) {
-        const pocket = {
-          time: model.time,
-          markerCrestX: crestX,
-          crestX: face.crestX,
-          cavityCentreX: sumX / size,
-          crestHeight: face.height,
-          area,
-          width,
-          height,
-          areaRatio: area / face.height ** 2,
-          previousOpenFraction: previousOpenCount / size
-        };
-        firstEnclosed ??= pocket;
-        // In the crest frame most of this void must have been connected to
-        // exterior air under water one observation earlier.
-        if (onset && !firstClosure && pocket.previousOpenFraction >= 0.5) firstClosure = pocket;
-        if (!largest || pocket.area > largest.area) largest = pocket;
-      }
+      firstEnclosed ??= pocket;
+      // In the crest frame most of this void must have been connected to
+      // exterior air under water one observation earlier.
+      if (onset && !firstClosure && pocket.previousOpenFraction >= 0.5) firstClosure = pocket;
+      if (!largest || pocket.area > largest.area) largest = pocket;
     }
     previousOpen = openUnderLip;
     if (firstClosure && model.time >= firstClosure.time + 0.25) break;

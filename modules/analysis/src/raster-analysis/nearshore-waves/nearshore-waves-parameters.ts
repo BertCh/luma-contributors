@@ -121,6 +121,11 @@ export type GPUNearshoreWavesSettings = {
   accumulateStatistics?: boolean;
 };
 
+/** Sign is the affine row direction; magnitude distinguishes area and point registrations. */
+function getNearshoreGridRowWord(grid: GPURasterMetadata): number {
+  return Math.sign(grid.affine[4]) * (grid.pixelInterpretation === 'point' ? 2 : 1);
+}
+
 /** Returns the packed frame values. The GPU checks compiled bounds and local CFL on use. */
 export function getGPUNearshoreWavesParameterValues(
   settings: GPUNearshoreWavesSettings,
@@ -154,7 +159,7 @@ export function getGPUNearshoreWavesParameterValues(
     Number(resetStatistics),
     Number(accumulateStatistics),
     cellSize,
-    Math.sign(grid.affine[4]),
+    getNearshoreGridRowWord(grid),
     ...(manning === undefined ? [] : [manning])
   ]);
   validateFiniteNumber(id, 'waterLevel', result[0]);
@@ -169,7 +174,8 @@ export function getGPUNearshoreWavesParameterValues(
   );
   validateFiniteNumber(id, 'rampDuration', result[4], 0);
   validateFiniteNumber(id, 'breakingThreshold', result[5], Math.fround(MINIMUM_WET_DEPTH), 1);
-  if (manning !== undefined) validateFiniteNumber(id, 'manning', manning, 0, MAXIMUM_MANNING);
+  if (manning !== undefined)
+    validateFiniteNumber(id, 'manning', manning, 0, Math.fround(MAXIMUM_MANNING));
   return result;
 }
 
@@ -257,7 +263,7 @@ export function resolveNearshoreWavesOptions(
   const breakingViscosity = options.breakingViscosity ?? DEFAULT_BREAKING_VISCOSITY;
   validateFiniteNumber(id, 'breakingViscosity', breakingViscosity, 0, 10);
   const breakingCessationRatio = options.breakingCessationRatio ?? DEFAULT_BREAKING_CESSATION_RATIO;
-  validateFiniteNumber(id, 'breakingCessationRatio', breakingCessationRatio, 0.01, 1);
+  validateFiniteNumber(id, 'breakingCessationRatio', breakingCessationRatio, Math.fround(0.01), 1);
   const breakingDiffusionLimit = options.breakingDiffusionLimit ?? DEFAULT_BREAKING_DIFFUSION_LIMIT;
   validateFiniteNumber(
     id,
@@ -270,7 +276,8 @@ export function resolveNearshoreWavesOptions(
     width: grid.width,
     height: grid.height,
     cellSize,
-    north: Math.sign(grid.affine[4]),
+    gridRowWord: getNearshoreGridRowWord(grid),
+    sampleOffset: grid.pixelInterpretation === 'point' ? 0 : 0.5,
     maximumDepth,
     maximumComponentCount,
     spongeWidth,
@@ -297,4 +304,13 @@ export function getNearshoreWavesTimeStep(
     (GPU_NEARSHORE_WAVES_MAXIMUM_COURANT * cellSize) /
     (Math.sqrt(WAVE_GRAVITY * maximumDepth) + maximumSpeed)
   );
+}
+
+/** Shared host-encoded ceiling so the CPU and shader accept the same packed timestep. */
+export function getPackedNearshoreWavesTimeStep(cellSize: number, maximumDepth: number): number {
+  const bound = getNearshoreWavesTimeStep(cellSize, maximumDepth);
+  // One float32 relative ULP covers rounding the caller's cell size and depth before
+  // evaluating the bound. The local CFL check still tests the actual advancing state.
+  const maximumFloat32 = (2 - 2 ** -23) * 2 ** 127;
+  return Math.fround(Math.min(maximumFloat32, bound * (1 + 2 ** -23)));
 }

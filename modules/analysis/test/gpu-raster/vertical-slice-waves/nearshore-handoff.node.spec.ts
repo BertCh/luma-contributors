@@ -3,11 +3,14 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
+import {computeNearshoreWavesOnCPU} from '../../../src/raster-analysis/nearshore-waves/index';
+import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/gpu-raster-grid';
 import {
   computeVerticalSliceWavesOnCPU,
   CPUVerticalSliceModel
 } from '../../../src/raster-analysis/vertical-slice-waves/cpu-vertical-slice-waves';
 import {
+  buildVerticalSliceInitialState,
   PARTICLE,
   WATER_DENSITY
 } from '../../../src/raster-analysis/vertical-slice-waves/vertical-slice-initial-state';
@@ -161,3 +164,81 @@ it('accepts a head-only forcing and reduces long-wave reflection at the characte
   expect(characteristic.headOnlyPeak).toBeGreaterThan(characteristic.restMaximum);
   expect(characteristic.amplitudeRatio).toBeLessThan(0.5 * prescribed.amplitudeRatio);
 }, 120_000);
+
+it('seeds no particles when a completely dry parent ridge falls between slice grid nodes', () => {
+  const props = makeFlume(2, 2, 1, 0);
+  props.bedElevation = Float64Array.of(0, 1, 0, 0, 0);
+  props.surfaceElevation = props.bedElevation.slice();
+  props.meanVelocity = new Float64Array(5);
+  props.soundSpeed = 32;
+  expect(buildVerticalSliceInitialState(props).count).toBe(0);
+});
+
+it('seeds zero mass from a dry packed nearshore transect at a nonzero datum', () => {
+  const props = makeFlume(2, 2, 1, 0);
+  const bed = Float32Array.of(0, 1, 0, 0, 0);
+  const waterLevel = Math.fround(-0.1);
+  const parent = computeNearshoreWavesOnCPU({
+    grid: makeGPURasterMetadata({width: 5, height: 2}),
+    elevation: Float32Array.from([...bed, ...bed]),
+    maximumDepth: 2,
+    frames: [{reset: true, waterLevel}]
+  });
+  expect(parent.unstable).toBe(false);
+  expect(parent.wet).toEqual(new Uint32Array(10));
+  const particles = buildVerticalSliceInitialState({
+    ...props,
+    bedElevation: bed,
+    waterLevel,
+    soundSpeed: 32,
+    surfaceElevation: parent.surfaceElevation.subarray(0, 5),
+    meanVelocity: parent.velocity.filter((_, word) => word < 10 && word % 2 === 0)
+  });
+  expect(particles.count).toBe(0);
+  const mass = particles.data.reduce(
+    (sum, value, word) => (word % PARTICLE.stride === PARTICLE.mass ? sum + value : sum),
+    0
+  );
+  expect(mass).toBe(0);
+});
+
+it.each([
+  {name: 'dry ridge', bed: [10.5, 11.5, 10.5, 10.5, 10.5], wet: 0},
+  {name: 'wet flat bed', bed: [10, 10, 10, 10, 10], wet: 1}
+])('uses the same decimal datum for the nearshore handoff over a $name', ({bed, wet}) => {
+  const waterLevel = 10.2;
+  const packedBed = Float32Array.from(bed);
+  const parent = computeNearshoreWavesOnCPU({
+    grid: makeGPURasterMetadata({width: 5, height: 2}),
+    elevation: Float32Array.from([...packedBed, ...packedBed]),
+    maximumDepth: 2,
+    frames: [{reset: true, waterLevel}]
+  });
+  expect(parent.unstable).toBe(false);
+  expect(parent.wet).toEqual(new Uint32Array(10).fill(wet));
+
+  const props = makeFlume(2, 3, 1, waterLevel);
+  const particles = buildVerticalSliceInitialState({
+    ...props,
+    floorElevation: 9.5,
+    bedElevation: packedBed,
+    surfaceElevation: parent.surfaceElevation.subarray(0, 5),
+    meanVelocity: parent.velocity.filter((_, word) => word < 10 && word % 2 === 0)
+  });
+  const mass = particles.data.reduce(
+    (sum, value, word) => (word % PARTICLE.stride === PARTICLE.mass ? sum + value : sum),
+    0
+  );
+  expect.soft(particles.count).toBe(4 * wet);
+  if (wet) {
+    const depth = waterLevel - bed[0];
+    // Four midpoint columns, each half a metre wide, with one hydrostatic layer.
+    const expectedMass =
+      2 * depth * WATER_DENSITY * Math.exp((WAVE_GRAVITY * depth) / (2 * props.soundSpeed ** 2));
+    // The sum and the independently grouped hydrostatic expression need fewer
+    // than eight binary64 roundoffs at this scale.
+    expect(Math.abs(mass / expectedMass - 1)).toBeLessThan(8 * Number.EPSILON);
+  } else {
+    expect(mass).toBe(0);
+  }
+});

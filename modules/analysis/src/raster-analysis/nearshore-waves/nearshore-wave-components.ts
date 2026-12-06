@@ -47,6 +47,7 @@ export type NearshoreWaveTrain = WaveSpectrumOptions & {
  * Builds period-major [amplitude, period, direction-from, phase] rows from the parent spectrum.
  * The normalized bin weights already include the bin widths. The rows carry total variance
  * (significantHeight / 4)^2 * energyRatio, with successive Philox draws supplying the phases.
+ * Coincident float32 modes share one row and the first bin's phase.
  */
 export function buildNearshoreWaveComponents(train: NearshoreWaveTrain): Float32Array {
   const id = NEARSHORE_WAVES_ID;
@@ -81,7 +82,7 @@ export function buildNearshoreWaveComponents(train: NearshoreWaveTrain): Float32
   );
   const directions = getWaveDirectionBins(
     spreadingExponent,
-    directionBinCount,
+    spreadingExponent === undefined ? 1 : directionBinCount,
     train.directionWeighting
   );
   const components = new Float32Array(
@@ -89,26 +90,42 @@ export function buildNearshoreWaveComponents(train: NearshoreWaveTrain): Float32
   );
   const scale = (significantHeight * Math.sqrt(energyRatio * 2)) / 4;
   validateFiniteNumber(id, 'amplitude scale', scale, 0);
-  let index = 0;
+  const modes = new Map<string, {offset: number; weight: number}>();
+  let bin = 0;
+  let count = 0;
   for (const period of periods) {
+    const packedPeriod = Math.fround((2 * Math.PI) / period.angularFrequency);
     for (const direction of directions) {
-      const word = getPhilox4x32(
-        [index, 0, 0, 0],
-        [seed, PHILOX_PURPOSES.nearshoreWavePhase.id]
-      )[0];
       const bearing =
         ((directionFromDegrees % 360) + 360 + (direction.offset * 180) / Math.PI) % 360;
-      components.set(
-        [
-          scale * Math.sqrt(period.weight * direction.weight),
-          (2 * Math.PI) / period.angularFrequency,
-          bearing,
-          2 * Math.PI * getPhiloxUnitFloat(word)
-        ],
-        NEARSHORE_WAVE_COMPONENT_STRIDE * index
-      );
-      index++;
+      const packedBearing = Math.fround(bearing < 0 ? bearing + 360 : bearing);
+      const key = `${packedPeriod}/${packedBearing % 360}`;
+      const weight = period.weight * direction.weight;
+      const mode = modes.get(key);
+      if (mode) {
+        mode.weight += weight;
+        components[mode.offset] = scale * Math.sqrt(mode.weight);
+      } else {
+        const word = getPhilox4x32(
+          [bin, 0, 0, 0],
+          [seed, PHILOX_PURPOSES.nearshoreWavePhase.id]
+        )[0];
+        const offset = count * NEARSHORE_WAVE_COMPONENT_STRIDE;
+        components.set(
+          [
+            scale * Math.sqrt(weight),
+            packedPeriod,
+            packedBearing,
+            2 * Math.PI * getPhiloxUnitFloat(word)
+          ],
+          offset
+        );
+        modes.set(key, {offset, weight});
+        count++;
+      }
+      // Later distinct modes keep their original Philox draw even after a merge.
+      bin++;
     }
   }
-  return components;
+  return count === bin ? components : components.slice(0, count * NEARSHORE_WAVE_COMPONENT_STRIDE);
 }

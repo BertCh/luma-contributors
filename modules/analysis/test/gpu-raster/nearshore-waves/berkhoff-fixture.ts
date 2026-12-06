@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/gpu-raster-grid';
 import type {CPUNearshoreWavesFrame} from '../../../src/raster-analysis/nearshore-waves/index';
 
@@ -74,15 +75,17 @@ export function makeBerkhoffPeakFixture(cellSize: number) {
     Math.floor((grid.affine[5] - north) / cellSize) * grid.width +
     Math.floor((column - grid.affine[2]) / cellSize);
   const upstream = [-9, -8, -7].map(column => getCell(column, 0));
-  const cells = Uint32Array.from([
+  const nearestCells = [
     ...upstream,
     ...BERKHOFF_MEASURED_PEAKS.flatMap(({column}) =>
       Array.from({length: samplesPerSection}, (_, row) => getCell(column, 5 - row * cellSize))
     )
-  ]);
+  ];
+  const {cells, probes} = addBerkhoffSection3Probes(grid, nearestCells);
   return {
     ...fixture,
     gauges: {cells, sampleCapacity: 5 * periodSteps},
+    probes,
     sections: BERKHOFF_MEASURED_PEAKS.map((measured, index) => {
       const start = upstream.length + index * samplesPerSection;
       return {...measured, start, end: start + samplesPerSection};
@@ -93,7 +96,7 @@ export function makeBerkhoffPeakFixture(cellSize: number) {
 
 /** Average per-period crest-to-trough height relative to the specified incident height. */
 export function getBerkhoffHeights(
-  samples: Float32Array,
+  samples: Float32Array | Float64Array,
   gaugeCount: number,
   periodSteps: number,
   incidentHeight: number
@@ -113,4 +116,115 @@ export function getBerkhoffHeights(
     }
     return total / (periods * incidentHeight);
   });
+}
+
+// Digitized open-circle observations: https://basilisk.fr/src/examples/section-3
+// Basin north is minus the plotted ordinate: https://basilisk.dalembert.upmc.fr/src/examples/shoal.c
+const BERKHOFF_SECTION_3_RANGE = [-4.30775, 4.28165] as const;
+export const BERKHOFF_SECTION_3_OBSERVATIONS = [
+  {ordinate: -0.769676, height: 0.601559},
+  {ordinate: 0.233874, height: 2.20744},
+  {ordinate: 0.982622, height: 1.07738}
+] as const;
+
+export function getBerkhoffProbe(grid: GPURasterMetadata, east: number, plottedOrdinate: number) {
+  const column = (east - grid.affine[2]) / grid.affine[0] - 0.5;
+  const row = (-plottedOrdinate - grid.affine[5]) / grid.affine[4] - 0.5;
+  const left = Math.floor(column);
+  const top = Math.floor(row);
+  const across = column - left;
+  const down = row - top;
+  const first = top * grid.width + left;
+  return {
+    cells: [first, first + 1, first + grid.width, first + grid.width + 1],
+    weights: [(1 - across) * (1 - down), across * (1 - down), (1 - across) * down, across * down]
+  };
+}
+
+type BerkhoffProbe = {ordinate: number; slots: number[]; weights: number[]};
+
+export function addBerkhoffSection3Probes(grid: GPURasterMetadata, existing: ArrayLike<number>) {
+  const cells = Array.from(existing);
+  const slotsByCell = new Map(cells.map((cell, index) => [cell, index]));
+  const [first, last] = BERKHOFF_SECTION_3_RANGE;
+  // Within a row interval, the interpolated time series is affine in ordinate.
+  // Crest minus trough is convex there, so a global maximum is attained at a
+  // row centre or one of the two measured section endpoints.
+  const rowCentres = Array.from(
+    {length: grid.height},
+    (_, row) => -(grid.affine[5] + (row + 0.5) * grid.affine[4])
+  ).filter(ordinate => ordinate > first && ordinate < last);
+  const ordinates = [
+    ...BERKHOFF_SECTION_3_OBSERVATIONS.map(observation => observation.ordinate),
+    first,
+    ...rowCentres,
+    last
+  ];
+  const probes = ordinates.map(ordinate => {
+    const probe = getBerkhoffProbe(grid, 5, ordinate);
+    const slots = probe.cells.map(cell => {
+      const previous = slotsByCell.get(cell);
+      if (previous !== undefined) return previous;
+      const slot = cells.length;
+      cells.push(cell);
+      slotsByCell.set(cell, slot);
+      return slot;
+    });
+    return {ordinate, slots, weights: probe.weights};
+  });
+  return {cells: Uint32Array.from(cells), probes};
+}
+
+export function getBerkhoffProbeSamples(
+  samples: Float32Array,
+  gaugeCount: number,
+  probes: readonly BerkhoffProbe[]
+) {
+  return Float64Array.from({length: (samples.length / gaugeCount) * probes.length}, (_, word) => {
+    const probe = probes[word % probes.length];
+    const sampleStart = Math.floor(word / probes.length) * gaugeCount;
+    return probe.slots.reduce(
+      (sum, slot, index) => sum + probe.weights[index] * samples[sampleStart + slot],
+      0
+    );
+  });
+}
+
+export function measureBerkhoffSection3(
+  samples: Float32Array,
+  gaugeCount: number,
+  probes: readonly BerkhoffProbe[],
+  periodSteps: number,
+  heightIncident: number
+) {
+  const interpolated = getBerkhoffProbeSamples(samples, gaugeCount, probes);
+  const heights = getBerkhoffHeights(interpolated, probes.length, periodSteps, heightIncident);
+  const peak = heights.indexOf(Math.max(...heights));
+  return {
+    fixedHeights: heights.subarray(0, BERKHOFF_SECTION_3_OBSERVATIONS.length),
+    peakOrdinate: probes[peak].ordinate,
+    peakHeight: heights[peak]
+  };
+}
+
+export function makeBerkhoffSection3Errors(
+  samples: Float32Array,
+  gaugeCount: number,
+  probes: readonly BerkhoffProbe[],
+  periodSteps: number,
+  heightIncident: number
+) {
+  const {fixedHeights, peakOrdinate, peakHeight} = measureBerkhoffSection3(
+    samples,
+    gaugeCount,
+    probes,
+    periodSteps,
+    heightIncident
+  );
+  const observations = BERKHOFF_SECTION_3_OBSERVATIONS.map((observation, index) => ({
+    ...observation,
+    measured: fixedHeights[index],
+    relativeError: Math.abs(fixedHeights[index] / observation.height - 1)
+  }));
+  return {observations, peakOrdinate, peakHeight};
 }

@@ -130,3 +130,264 @@ it('requires the extended view only for graphs reading per-frame Manning roughne
     context.device.destroy();
   }
 });
+
+it('accepts the inclusive breaking cessation floor and rejects its next float32 neighbor', () => {
+  const context = createKernelAuditContext('nearshore-breaking-cessation');
+  const props = createNearshoreAuditProps(context, false);
+  try {
+    const contributor = new GPUNearshoreWaves({
+      ...props,
+      breakingCessationRatio: 0.01
+    });
+    contributor.destroy();
+    const below = Math.fround(0.01) - 2 ** -30;
+    expect(() => new GPUNearshoreWaves({...props, breakingCessationRatio: below})).toThrow(
+      `nearshore-waves breakingCessationRatio must be a finite number in [${Math.fround(0.01)}, 1]`
+    );
+  } finally {
+    context.device.destroy();
+  }
+});
+
+it('reports named grid, option and packed-port limits at construction', () => {
+  const context = createKernelAuditContext('nearshore-validation');
+  const props = createNearshoreAuditProps(context, false);
+  const {grid, output, elevation} = props;
+  const gauges = output.gauges!;
+  const statistics = output.statistics!;
+  const checks: ReadonlyArray<readonly [object, string]> = [
+    [{grid: undefined}, 'grid must provide an affine'],
+    [{grid: {...grid, width: 0}}, 'grid dimensions must be positive integers'],
+    [{grid: {...grid, width: 1}}, 'grid.width must be an integer in [2, 1024]'],
+    [{grid: {...grid, height: 1025}}, 'grid.height must be an integer in [2, 1024]'],
+    [
+      {grid: {...grid, affine: [1, 0, Infinity, 0, -1, 0]}},
+      'grid affine must be six finite values'
+    ],
+    [
+      {grid: {...grid, affine: [0, 0, 0, 0, -1, 0]}},
+      'grid.affine pixel-axis lengths must be positive and finite'
+    ],
+    [{grid: {...grid, affine: [1, 1, 0, 0, -1, 0]}}, 'grid.affine must have orthogonal pixel axes'],
+    [
+      {grid: {...grid, affine: [0, 1, 0, 1, 0, 0]}},
+      'grid must be axis aligned with columns advancing east'
+    ],
+    [{grid: {...grid, affine: [1, 0, 0, 0, 2, 0]}}, 'grid cells must be square'],
+    [
+      {grid: {...grid, affine: [1e-5, 0, 0, 0, -1e-5, 0]}},
+      'grid cell size must be a finite number in ['
+    ],
+    [{maximumDepth: 33}, `maximumDepth must be a finite number in [${Math.fround(0.0001)}, 32]`],
+    [{maximumComponentCount: 0}, 'maximumComponentCount must be an integer in [1, 1024]'],
+    [{solidSides: ['up']}, 'solidSides must contain grid sides'],
+    [{spongeWidth: 5}, 'spongeWidth must be an integer in [0, 4]'],
+    [{waveMakerSide: 'west'}, 'waveMakerSide must be an open grid side with positive spongeWidth'],
+    [
+      {lateralWaveMakerSide: 'last-row'},
+      'lateralWaveMakerSide must be an open grid side adjacent to waveMakerSide'
+    ],
+    [{maximumFroude: 101}, 'maximumFroude must be a finite number in [1, 100]'],
+    [{breakingViscosity: 11}, 'breakingViscosity must be a finite number in [0, 10]'],
+    [{breakingDiffusionLimit: 0.26}, 'breakingDiffusionLimit must be a finite number in [0, 0.25]'],
+    [{useManningParameter: 1}, 'useManningParameter must be a boolean'],
+    [
+      {elevation: {...elevation, scale: 2}},
+      'elevation must be a packed float32 buffer band with identity calibration'
+    ],
+    [
+      {elevation: {...elevation, validity: context.view('uint32', 63)}},
+      'elevation.validity must have at least 64 rows'
+    ],
+    [
+      {
+        elevation: {
+          ...elevation,
+          storage: {kind: 'buffer', values: context.view('uint32', 64)}
+        }
+      },
+      'elevation.storage.values must be packed, uint32-aligned float32 GPU data; received uint32'
+    ],
+    [{parameters: context.view('float32', 10)}, 'parameters must have at least 11 rows'],
+    [{components: undefined}, 'components must be a packed float32x4 view of length at least 3'],
+    [{components: context.view('float32', 11)}, 'components must have at least 12 rows'],
+    [{components: context.view('float32x4', 2)}, 'components must have at least 3 rows'],
+    [{initialState: context.view('float32x4', 63)}, 'initialState must have at least 64 rows'],
+    [{output: {...output, status: undefined}}, 'output.status.unstable must be provided'],
+    [
+      {
+        output: {
+          ...output,
+          status: {...output.status, overflow: output.status.unstable}
+        }
+      },
+      'output.status.overflow is unsupported (allowed: unstable)'
+    ],
+    [
+      {output: {...output, status: {}}},
+      'output.status.unstable must be a packed uint32 view of length at least 1'
+    ],
+    [
+      {
+        output: {...output, status: {unstable: context.view('uint32', 2)}}
+      },
+      'output.status.unstable.length must be an integer in [1, 1]'
+    ],
+    [
+      {output: {...output, surfaceElevation: undefined}},
+      'output.surfaceElevation must be a packed float32 view of length at least 64'
+    ],
+    [
+      {output: {...output, wet: context.view('uint32', 63)}},
+      'output.wet must have at least 64 rows'
+    ],
+    [
+      {output: {...output, velocity: context.view('float32x2', 63)}},
+      'output.velocity must have at least 64 rows'
+    ],
+    [
+      {output: {...output, breaking: context.view('float32', 63)}},
+      'output.breaking must have at least 64 rows'
+    ],
+    [
+      {output: {...output, gauges: {...gauges, cells: undefined}}},
+      'output.gauges.cells must be a packed uint32 view of length at least 1'
+    ],
+    [
+      {
+        output: {
+          ...output,
+          gauges: {...gauges, cells: context.view('uint32', 1025)}
+        }
+      },
+      'output.gauges.cells.length must be an integer in [1, 1024]'
+    ],
+    [
+      {output: {...output, gauges: {...gauges, sampleCapacity: 0}}},
+      'output.gauges.sampleCapacity must be an integer in [1, 65536]'
+    ],
+    [
+      {
+        output: {
+          ...output,
+          gauges: {...gauges, surfaceElevation: context.view('float32', 26)}
+        }
+      },
+      'output.gauges.surfaceElevation must have at least 27 rows'
+    ],
+    [
+      {
+        output: {
+          ...output,
+          gauges: {...gauges, time: context.view('float32', 8)}
+        }
+      },
+      'output.gauges.time must have at least 9 rows'
+    ],
+    [
+      {
+        output: {
+          ...output,
+          gauges: {...gauges, cursor: context.view('uint32x2', 2)}
+        }
+      },
+      'output.gauges.cursor.length must be an integer in [1, 1]'
+    ],
+    ...Object.entries(statistics).map(
+      ([name, view]) =>
+        [
+          {
+            output: {
+              ...output,
+              statistics: {
+                ...statistics,
+                [name]: context.view(view.format, 63)
+              }
+            }
+          },
+          `output.statistics.${name} must have at least 64 rows`
+        ] as const
+    )
+  ];
+  try {
+    expect(() => new GPUNearshoreWaves(null as unknown as GPUNearshoreWavesProps)).toThrow(
+      'nearshore-waves props must be a record'
+    );
+    for (const [override, message] of checks) {
+      expect(() => new GPUNearshoreWaves({...props, ...override}), message).toThrow(
+        `nearshore-waves ${message}`
+      );
+    }
+    expect(
+      () =>
+        new GPUNearshoreWaves({
+          ...props,
+          output: {...output, breaking: output.surfaceElevation}
+        })
+    ).toThrow(
+      /nearshore-waves .*output.surfaceElevation.*output.breaking.*overlap|nearshore-waves .*output.breaking.*output.surfaceElevation.*overlap/
+    );
+    expect(
+      () =>
+        new GPUNearshoreWaves({
+          ...props,
+          output: {
+            ...output,
+            surfaceElevation:
+              elevation.storage.kind === 'buffer'
+                ? (elevation.storage.values as GPUNearshoreWavesProps['output']['surfaceElevation'])
+                : output.surfaceElevation
+          }
+        })
+    ).toThrow(
+      'nearshore-waves outputs must not share buffers with inputs: output.surfaceElevation conflicts with elevation.storage.values'
+    );
+  } finally {
+    context.device.destroy();
+  }
+});
+
+it('checks resident graph ownership, declaration count and gauge binding size', () => {
+  const context = createKernelAuditContext('nearshore-declaration-limits');
+  const foreign = createKernelAuditContext('nearshore-foreign-graph');
+  const contributor = new GPUNearshoreWaves(createNearshoreAuditProps(context, false));
+  try {
+    expect(() => contributor.getCommandNodes(foreign.graph)).toThrow(
+      'nearshore-waves views must belong to the target graph'
+    );
+    expect(contributor.getCommandNodes(context.graph)).toHaveLength(
+      contributor.estimatedCommandNodeCount
+    );
+    expect(() => contributor.getCommandNodes(context.graph)).toThrow(
+      'nearshore-waves a resident solver must be declared once before destroy'
+    );
+
+    const props = createNearshoreAuditProps(context);
+    const gauges = props.output.gauges!;
+    const sampleCapacity = gauges.sampleCapacity + 1;
+    const surfaceElevation = context.view('float32', gauges.cells.length * sampleCapacity);
+    const oversized = new GPUNearshoreWaves({
+      ...props,
+      output: {
+        ...props.output,
+        gauges: {
+          ...gauges,
+          surfaceElevation,
+          sampleCapacity,
+          time: context.view('float32', sampleCapacity)
+        }
+      }
+    });
+    try {
+      expect(() => oversized.getCommandNodes(context.graph)).toThrow(
+        'nearshore-waves output.gauges.surfaceElevation needs 134221824 bytes in one binding (limit 134217728)'
+      );
+    } finally {
+      oversized.destroy();
+    }
+  } finally {
+    contributor.destroy();
+    foreign.device.destroy();
+    context.device.destroy();
+  }
+});

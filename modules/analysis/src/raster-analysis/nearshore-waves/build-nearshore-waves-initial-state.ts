@@ -75,15 +75,17 @@ export function buildNearshoreWavesInitialState(
   );
 
   const result = new Float32Array(4 * cellCount);
-  const bed = elevation.map((value, index) =>
-    !validity || validity[index] ? Math.fround(value - level) : NaN
-  );
+  const bed = elevation.map((value, index) => {
+    const relativeBed = Math.fround(value - level);
+    return (!validity || validity[index]) && Number.isFinite(relativeBed) ? relativeBed : NaN;
+  });
+  const sampleOffset = grid.pixelInterpretation === 'point' ? 0 : 0.5;
   for (let cell = 0; cell < cellCount; cell++) {
     if (!(Number.isFinite(bed[cell]) && bed[cell] < -MINIMUM_WET_DEPTH)) continue;
     const column = cell % width;
     const row = Math.floor(cell / width);
-    const columnMetres = (column + 0.5) * cellSize;
-    const rowMetres = (row + 0.5) * cellSize;
+    const columnMetres = (column + sampleOffset) * cellSize;
+    const rowMetres = (row + sampleOffset) * cellSize;
     const eastSill = column + 1 < width ? Math.max(bed[cell], bed[cell + 1]) : NaN;
     const southSill = row + 1 < height ? Math.max(bed[cell], bed[cell + width]) : NaN;
     let surface = 0;
@@ -111,6 +113,11 @@ export function buildNearshoreWavesInitialState(
     result[4 * cell] = surface;
     if (eastSurface - eastSill > MINIMUM_WET_DEPTH) result[4 * cell + 1] = eastVelocity;
     if (southSurface - southSill > MINIMUM_WET_DEPTH) result[4 * cell + 2] = southVelocity;
+  }
+  const wet = (cell: number) => result[4 * cell] - bed[cell] > MINIMUM_WET_DEPTH;
+  for (let cell = 0; cell < cellCount; cell++) {
+    if (!wet(cell) || cell % width === width - 1 || !wet(cell + 1)) result[4 * cell + 1] = 0;
+    if (!wet(cell) || cell + width >= cellCount || !wet(cell + width)) result[4 * cell + 2] = 0;
   }
   return result;
 }

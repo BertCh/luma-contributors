@@ -158,3 +158,97 @@ it('recompresses dilated material without pressure until its occupied support cl
   expect(clipped[17].pressure).toBeGreaterThan(0);
   expect(kept[32].pressure).toBeGreaterThan(0);
 });
+
+it('gives the same aligned-bed contact after shifting the vertical datum', () => {
+  const run = (floorElevation: number) => {
+    const props = makeFlume(2, 2, 0.1);
+    const model = new CPUVerticalSliceModel({
+      ...props,
+      floorElevation,
+      waterLevel: floorElevation + 1.2,
+      bedElevation: new Float64Array(props.columns + 1).fill(floorElevation + 0.2),
+      soundSpeed: 32,
+      speedBudget: 6
+    });
+    model.advance(10);
+    return model.particles;
+  };
+  const plain = run(0);
+  const shifted = run(12);
+  expect(plain.count).toBeGreaterThan(0);
+  expect(shifted.count).toBe(plain.count);
+  let maximumError = 0;
+  for (let start = 0; start < plain.count * PARTICLE.stride; start += PARTICLE.stride) {
+    for (const word of [PARTICLE.x, PARTICLE.z, PARTICLE.velocityX, PARTICLE.velocityZ]) {
+      const shift = word === PARTICLE.z ? 12 : 0;
+      maximumError = Math.max(
+        maximumError,
+        Math.abs(shifted.data[start + word] - shift - plain.data[start + word])
+      );
+    }
+  }
+  // Ten double-precision acoustic steps allow 1e-8 for datum subtraction amplified by c².
+  expect(maximumError).toBeLessThan(1e-8);
+});
+
+it.each([
+  Float32Array,
+  Float64Array
+])('keeps aligned contact for shifted %s bed samples', SampleArray => {
+  const datumShift = 12.2;
+  const cellSize = 0.1;
+  const soundSpeed = 32;
+  const speedBudget = 6;
+  const steps = 10;
+  const run = (
+    datum: number,
+    bed: number,
+    bedContact: 'nodal' | 'interpolated' = 'interpolated'
+  ) => {
+    const props = makeFlume(2, 2, cellSize);
+    const model = new CPUVerticalSliceModel({
+      ...props,
+      floorElevation: datum - 0.2,
+      waterLevel: datum + bed + 1,
+      bedElevation: new SampleArray(props.columns + 1).fill(datum + bed),
+      bedContact,
+      soundSpeed,
+      speedBudget
+    });
+    model.advance(steps);
+    return model.particles;
+  };
+  const aligned = run(0, 0);
+  const shifted = run(datumShift, 0);
+  const offGrid = run(datumShift, 0.025);
+  const nodal = run(datumShift, 0.025, 'nodal');
+  expect(shifted.count).toBe(aligned.count);
+  const inputError = Math.abs(new SampleArray([datumShift])[0] - datumShift);
+  const elapsed = (steps * 0.4 * cellSize) / (soundSpeed + speedBudget);
+  // Hydrostatic head error perturbs pressure by O(g * inputError). A quadratic
+  // stencil's 4 / cellSize gradient scale bounds the induced velocity over ten steps.
+  const velocityBound = 1e-8 + (4 * WAVE_GRAVITY * inputError * elapsed) / cellSize;
+  const positionBound = 1e-8 + inputError + velocityBound * elapsed;
+  let contactDifference = 0;
+  for (let word = 0; word < aligned.count * PARTICLE.stride; word += PARTICLE.stride) {
+    const verticalPosition = shifted.data[word + PARTICLE.z] - datumShift;
+    expect(Math.abs(verticalPosition - aligned.data[word + PARTICLE.z])).toBeLessThan(
+      positionBound
+    );
+    expect(
+      Math.abs(shifted.data[word + PARTICLE.x] - aligned.data[word + PARTICLE.x])
+    ).toBeLessThan(positionBound);
+    for (const axis of [PARTICLE.velocityX, PARTICLE.velocityZ]) {
+      expect(Math.abs(shifted.data[word + axis] - aligned.data[word + axis])).toBeLessThan(
+        velocityBound
+      );
+    }
+    contactDifference = Math.max(
+      contactDifference,
+      Math.abs(offGrid.data[word + PARTICLE.velocityZ] - nodal.data[word + PARTICLE.velocityZ])
+    );
+  }
+  // At a quarter-cell offset, the interpolated and nodal contacts respond
+  // differently. Resolve a tenth of the free gravity impulse per unit mass.
+  expect(contactDifference).toBeGreaterThan(0.1 * WAVE_GRAVITY * elapsed);
+});

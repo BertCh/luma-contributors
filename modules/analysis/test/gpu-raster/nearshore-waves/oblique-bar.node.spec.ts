@@ -40,6 +40,29 @@ function getLargestFrontSpan(cells: Set<number>, width: number, cellSize: number
   return largest;
 }
 
+it('measures the transverse span of the largest diagonally connected breaking front', () => {
+  const width = 13;
+  const cellSize = 2;
+  const front = [
+    [3, 1],
+    [4, 2],
+    [5, 3],
+    [4, 4],
+    [3, 5],
+    [9, 6],
+    [9, 7],
+    [10, 7],
+    [11, 7],
+    [10, 8],
+    [11, 8]
+  ];
+  const flagged = new Set(front.map(([column, row]) => row * width + column));
+  // Rows 1–5 form one diagonal chain. The other component has more cells but spans only rows 6–8.
+  expect(getLargestFrontSpan(flagged, width, cellSize)).toBe(5 * cellSize);
+  expect(getLargestFrontSpan(new Set(), width, cellSize)).toBe(0);
+  expect(getLargestFrontSpan(new Set([4 * width + 7]), width, cellSize)).toBe(cellSize);
+});
+
 // From the second review. Use the same physical region and timestep at both resolutions.
 const BAR_CASES = [
   {cellSize: 4, minimumFlaggedShare: 0.07, minimumFrontSpan: 32},

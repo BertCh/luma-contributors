@@ -100,9 +100,20 @@ export class CPUVerticalSliceModel {
         (this.bed[Math.min(this.stride - 1, column + 1)] - this.bed[Math.max(0, column - 1)]) /
         (2 * props.cellSize)
     );
+    const packedBed = props.bedElevation instanceof Float32Array;
     this.flatBedRow = Int32Array.from(this.bed, (elevation, column) => {
+      if (this.slope[column] !== 0) return -1;
       const row = (elevation - props.floorElevation) / props.cellSize;
-      return this.slope[column] === 0 && Number.isInteger(row) ? row + 1 : -1;
+      const nearest = Math.round(row);
+      // Include roundoff in the supplied elevations and the conversion to cell units.
+      const roundoff =
+        Number.EPSILON *
+        ((Math.abs(elevation) + Math.abs(props.floorElevation)) / props.cellSize + Math.abs(row));
+      // A binary32 bed sample can differ from its exact datum by half a ULP.
+      const sampleRoundoff = packedBed
+        ? 2 ** (Math.max(-126, Math.floor(Math.log2(Math.abs(elevation)))) - 24) / props.cellSize
+        : 0;
+      return Math.abs(row - nearest) <= roundoff + sampleRoundoff ? nearest + 1 : -1;
     });
   }
 
@@ -195,7 +206,8 @@ export class CPUVerticalSliceModel {
         this.transferGrid.z[node] /= mass;
       }
       const column = node % this.stride;
-      const elevation = floorElevation + (Math.floor(node / this.stride) - 1) * cellSize;
+      const row = Math.floor(node / this.stride);
+      const elevation = floorElevation + (row - 1) * cellSize;
       const beforeX = this.gridX[node] / mass;
       const beforeZ = this.gridZ[node] / mass - WAVE_GRAVITY * this.timeStep;
       let horizontal = beforeX;
@@ -216,14 +228,15 @@ export class CPUVerticalSliceModel {
       const slope = this.slope[column];
       const inward = vertical - slope * horizontal;
       if (
-        elevation <= this.bed[column] &&
+        (this.flatBedRow[column] < 0
+          ? elevation <= this.bed[column]
+          : row === this.flatBedRow[column]) &&
         !(
           this.props.bedContact === 'interpolated' &&
           this.flatBedRow[column] < 0 &&
           this.bed[column] - elevation < cellSize
         ) &&
-        inward < 0 &&
-        (this.flatBedRow[column] < 0 || Math.floor(node / this.stride) >= this.flatBedRow[column])
+        inward < 0
       ) {
         const correction = inward / (1 + slope ** 2);
         horizontal += slope * correction;

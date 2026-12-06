@@ -32,7 +32,11 @@ implicit dispersion solve uses cells whose still and instantaneous water depths
 both exceed `ε` at the start of the step. The explicit dispersive source and
 the breaking-viscosity exchange also check instantaneous stage depths.
 Breaking intensity can still be reported in these cells. Reset converts each
-supplied velocity to discharge with the physical water depth.
+supplied velocity to discharge with the physical water depth. Faces against
+no-data or outside the grid contribute zero velocity. If reset discharge or the resulting wet
+velocity is unrepresentable in float32, the solver zeros that cell's discharge and sets
+instability. If subtracting the finite water level from finite, unmasked terrain overflows,
+reset publishes that cell as no-data and sets instability.
 
 Each RK stage applies semi-implicit Manning drag and limits the magnitude of
 film discharge to `3 H sqrt(g H)`. Both effects taper between `ε` and
@@ -92,7 +96,7 @@ The output intensity is evaluated at the accepted end of the step.
 | `solidSides` | Closed, reflective sides. Omit to allow sponges on all sides. |
 | `maximumFroude` | Optional compiled bound, from 1 to 100, on the Froude number of every cell at the end of a stage. Momentum above it is removed. Unset leaves only the bound in thin films. Celeris bounds face velocities at 3. |
 | `manningAtAllDepths` | Optional compiled flag. Applies the Manning drag at every depth, where the default applies it only in thin films. Wave-driven mean currents are held by this drag. Celeris applies a friction factor of 0.001 to 0.0025 everywhere, which a roughness of 0.02 gives in 2 to 10 m of water. |
-| `breakingViscosity`, `breakingCessationRatio`, `breakingDiffusionLimit` | Optional compiled constants of the breaking closure: eddy viscosity as a multiple of depth times surface rise rate (default 1.2, at most 10), the mature threshold as a fraction of onset (default 0.25) and the cap on viscosity times step over cell area (default 0.12, at most 0.25). Celeris uses 2, 0.3 and its explicit limit. |
+| `breakingViscosity`, `breakingCessationRatio`, `breakingDiffusionLimit` | Optional compiled constants of the breaking closure: eddy viscosity as a multiple of depth times surface rise rate (default 1.2, at most 10), the mature threshold as a fraction of onset (default 0.25, inclusive float32 bounds 0.01 to 1) and the cap on viscosity times step over cell area (default 0.12, at most 0.25). Celeris uses 2, 0.3 and its explicit limit. |
 | `spongeWidth` | Compiled width, in cells, at most half the shortest open-normal grid extent. Defaults to zero, which gives a reflecting boundary. A wave maker requires a positive width on an open side. |
 | `initialState` | Optional packed float32x4 reset state, one row per cell. Words are eta, east-face velocity, increasing-row-face velocity and an unused word. The solver averages adjacent supplied face velocities into cell-centred discharge. With no input, reset starts at rest. |
 | `useManningParameter` | Optional graph flag. When set, allocate `GPU_NEARSHORE_WAVES_MANNING_PARAMETER_LENGTH` (12) words and supply `manning` on every frame, including reset-only writes. The coefficient occupies word 11. Existing 11-word graphs use the default coefficient. |
@@ -105,7 +109,10 @@ and component buffer contents are identical. Submit them before rewriting buffer
 batch. Set `accumulateStatistics: false` to freeze the window while the solver and gauges continue.
 
 Use `getNearshoreWavesTimeStep(cellSize, maximumDepth, maximumSpeed)` to choose a step with
-a Courant factor of 0.4. Leave margin for the largest expected face speed. The GPU checks the compiled depth limit and the local Courant factor over reconstructed states on all four faces before commit. A step that fails before
+a Courant factor of 0.4. Leave margin for the largest expected face speed. The GPU and CPU use the
+same float32 ceiling derived from the zero-speed bound with a relative allowance of `2^-23`.
+The GPU checks the compiled depth limit and the local Courant factor over reconstructed states on
+all four faces before commit. A step that fails before
 commit preserves the last accepted simulation state and stops subsequent steps until reset. A valid reset request reinitializes the state and clock, even if the resulting water depth exceeds the compiled limit and immediately sets the instability flag.
 The wave maker uses elapsed seconds since reset. The tide shifts the reference surface
 uniformly on a positive-duration step, preserving the previous wet cells’ relative eta where
@@ -124,16 +131,18 @@ Changing cell size requires a new contributor and graph even at the same width
 and height. Word 9 carries the float32 cell size and must match the compiled
 WGSL constant. Cell size sets the spatial differences, wave-maker coordinates,
 sponge rates, shallow-film depth and depth-to-cell-size line-solve budget.
-Word 10 must match the compiled sign of the affine row step.
+Word 10 must match the compiled affine row sign multiplied by 1 for area registration or 2 for
+point registration.
 
-Recompile when changing grid dimensions, the row sign, `maximumDepth`,
+Recompile when changing grid dimensions, the row sign, `pixelInterpretation`, `maximumDepth`,
 `maximumComponentCount`, maker side, solid sides, sponge width, the Manning
 layout flag, or bound view identities, formats and capacities. This includes
 adding or removing validity, initial state, breaking, statistics or gauges.
-The affine origin is absent from the kernel because incident phase uses
-coordinates relative to the first corner. A same-size, same-spacing nest can
-reuse the graph by writing its bound buffers and resetting. For a new origin,
-update each component phase to represent the incident field at that corner.
+The kernel uses incident phase relative to the registered affine origin. For area registration
+that origin is the first cell corner. For point registration it is the first sample. A nest with
+the same size, spacing, row sign, and registration can reuse the graph by writing its bound
+buffers and resetting. For a new origin, update each component phase to represent the incident
+field at that registered origin.
 
 #### Sponge width
 
@@ -172,7 +181,9 @@ sea remains unqualified.
 
 The four component words are `[amplitude metres, period seconds, directionFromDegrees, phase radians]`.
 A component contributes `a cos(omega t - k · (position - origin) + phase)`, where the origin
-is the affine's first corner and the position is the cell centre in grid metres. `omega = 2π / period`. `|k|` comes from Airy dispersion at `waveMakerDepth`.
+is the first sample for a point raster or the first outer corner for an area raster. The position
+is the cell's sample location in grid metres. `omega = 2π / period`. `|k|` comes from Airy dispersion
+at `waveMakerDepth`.
 Directions are measured clockwise from grid north and describe where the waves come from.
 Travel is 180° opposite. North is decreasing rows for a negative affine row step.
 
@@ -188,7 +199,7 @@ The packed settings contain eleven float32 words in this order.
 | 5 | `breakingThreshold`, dimensionless front onset threshold from 0.0001 to 1 |
 | 6–8 | `reset`, `resetStatistics`, `accumulateStatistics`, one for true |
 | 9 | Cell size in metres derived from the affine |
-| 10 | Grid north sign in row coordinates derived from the affine |
+| 10 | Affine row step sign times 1 for area registration or 2 for point registration |
 
 ### Outputs
 
@@ -201,7 +212,7 @@ views. Allocate distinct storage for writable and readable ports.
 | `wet` | uint32, one when water depth exceeds 0.0001 m. |
 | `velocity` | float32x2 depth-averaged m/s in increasing column and row directions. Dry cells carry zero velocity. |
 | `breaking` | Optional float32 intensity in [0, 1]. |
-| `status.unstable` | One uint32. One marks a bad parameter, local CFL or depth violation, nonfinite calculation, or a missing initial reset. Sticky until a valid reset. |
+| `status.unstable` | One uint32. One marks a bad parameter, local CFL or depth violation, nonfinite calculation, or a missing initial reset. This includes unrepresentable wet velocity and overflow when subtracting the water level from finite, unmasked terrain. Sticky until a valid reset. |
 | `statistics.significantHeight` | float32 `4 * sqrt(populationVariance(eta))`. |
 | `statistics.maximumCrest` | float32 largest sampled eta in metres. Empty windows and no-data cells hold NaN. |
 | `statistics.breakingShare` | float32 fraction of samples with positive breaking intensity. |
@@ -260,7 +271,11 @@ and cleanup. Retain the contributor so its resident buffers can be destroyed.
 `buildNearshoreWaveComponents(train)` combines the parent solver’s normalized period and
 direction bin weights. It assumes `m0 = (significantHeight/4)²` and packs
 `a = sqrt(2 * m0 * periodWeight * directionWeight * energyRatio)` in period-major order.
-The weights already incorporate each frequency and angular bin width. Sample any parent
+The weights already incorporate each frequency and angular bin width. An unspread train emits
+one direction row per period when `spreadingExponent` is omitted, regardless of the requested
+direction-bin count. Bins with the same packed period and equivalent packed bearing combine
+their variance weights and keep the first bin's phase. Derive the active `componentCount` from
+`components.length / 4`. Sample any parent
 `energyRatio` at the nest edge before calling it. Use one seed per independently phased train
 and keep the seed stable across updates. The packed list follows the same phase convention
 as the wave maker.
@@ -270,8 +285,9 @@ componentCount, waveMakerDepth, waterLevel})` produces the packed float32x4
 reset rows for either solver. It samples the maker's Airy field at time zero
 at cell centres for eta and at the east and increasing-row faces for velocity.
 It uses the supplied maker depth throughout the grid. It has no shoaling
-correction. The helper zeros dry or masked cells, boundary faces and faces
-blocked by a dry or masked cell. Give the reset and the subsequent frame the
+correction. The helper zeros velocities on boundary faces and on faces beside
+masked, nonfinite-terrain or dry cells. The dry test uses the stored surface after
+adding the incident wave. Give the reset and the subsequent frame the
 same still water level, and start the maker with the same depth and active
 components and `rampDuration: 0`. The reset field contains the incident wave.
 The scattered field from the interior bathymetry develops during the run.
@@ -304,12 +320,15 @@ crest shape near `kh = 1` remains outside the tested operating envelope.
 
 The Berkhoff laboratory fixture reproduces the elliptic shoal on the rotated slope. The
 CPU benchmark compares peaks with approximate open-circle values in sections 3 and 5.
-On 0.10 m cells the CPU peak on section 3 is within 20% of the plotted value.
-Section 5 increases from 0.79 times the incident height on 0.20 m cells to 1.51
-on 0.10 m cells, compared with about 1.9 in the experiment. Finer-grid
-convergence remains open.
-The WebGPU spec compares eight transects with the CPU twin. A full laboratory comparison
-requires surveyed gauge positions and heights or digitized experimental points.
+On 0.10 m cells the CPU peak on section 3 is within 20% of the plotted value. Section 5
+increases from 0.79 times the incident height on 0.20 m cells to 1.512 in the archived
+0.10 m run, below the 1.52 acceptance floor against a measured peak near 1.9.
+At the plotted section 3 position `y = +0.233874 m`, the 0.20 m CPU run gives
+`H/H₀ = 0.904` versus 2.207 measured. The WebGPU spec compares eight transects with the CPU
+twin. The archived 0.0625 m GPU opt-in passed both peak checks with 2.215 and 1.595 for
+sections 3 and 5. That pass predates the fixed-position checks, so instrument-location
+agreement on that grid remains unverified. The diagonal WebGPU opt-in passed within 2%
+of standard Madsen–Sørensen phase speed at `kh = 3`.
 [Berkhoff, Booij and Radder (1982)](https://doi.org/10.1016/0378-3839%2882%2990022-9).
 [Wei and Kirby, CACR-94-02, Fig. 23](https://bpb-us-w2.wpmucdn.com/sites.udel.edu/dist/0/7241/files/2018/03/CACR-94-02-ucbfb7.pdf#page=42).
 

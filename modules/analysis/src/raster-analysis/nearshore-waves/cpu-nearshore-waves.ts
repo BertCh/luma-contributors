@@ -10,7 +10,7 @@ import {
 import {CPUWaveModel, resolveNearshoreComponents} from './cpu-wave-model';
 import {
   getGPUNearshoreWavesParameterValues,
-  getNearshoreWavesTimeStep,
+  getPackedNearshoreWavesTimeStep,
   GPU_NEARSHORE_WAVES_MAXIMUM_GAUGE_COUNT,
   GPU_NEARSHORE_WAVES_MAXIMUM_GAUGE_SAMPLES,
   MAXIMUM_EXACT_SAMPLE_COUNT,
@@ -97,6 +97,10 @@ export function computeNearshoreWavesOnCPU(props: CPUNearshoreWavesProps): CPUNe
   const statistics = props.statistics ? createWaveStatistics(cellCount) : undefined;
   const gauges = props.gauges ? createGaugeRing(props.gauges) : undefined;
   model.reset(Math.fround(props.frames[0]?.waterLevel ?? 0), props.initialState);
+  const maximumTimeStep = getPackedNearshoreWavesTimeStep(
+    configuration.cellSize,
+    configuration.maximumDepth
+  );
   for (const frame of props.frames) {
     const parameters = getGPUNearshoreWavesParameterValues(frame, props.grid);
     const steps = frame.steps ?? Number(parameters[1] > 0);
@@ -110,8 +114,7 @@ export function computeNearshoreWavesOnCPU(props: CPUNearshoreWavesProps): CPUNe
     if (
       count > configuration.maximumComponentCount ||
       (count > 0 && configuration.maker < 0) ||
-      parameters[1] >
-        getNearshoreWavesTimeStep(configuration.cellSize, configuration.maximumDepth) + 1e-8
+      parameters[1] > maximumTimeStep
     ) {
       model.unstable = true;
       continue;

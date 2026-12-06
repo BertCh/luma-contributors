@@ -91,26 +91,37 @@ export class CPUWaveModel {
     this.equations = new MadsenSorensenStep(configuration);
   }
 
+  private getBed(cell: number, waterLevel: number): number {
+    return Math.fround(this.elevation[cell] - waterLevel);
+  }
+
   reset(waterLevel: number, initialState?: Float32Array): void {
     this.time = 0;
     this.unstable = false;
     const {width, height, maximumDepth} = this.configuration;
+    const face = (neighbor: number, word: number) =>
+      initialState && Number.isFinite(this.getBed(neighbor, waterLevel))
+        ? (initialState[word] ?? 0)
+        : 0;
     for (let cell = 0; cell < this.surface.length; cell++) {
-      const bed = Math.fround(this.elevation[cell] - waterLevel);
+      const bed = this.getBed(cell, waterLevel);
       const offset = WAVE_STATE_STRIDE * cell;
-      this.bed[cell] = bed;
+      this.bed[cell] = Number.isFinite(bed) ? bed : NaN;
       this.state[offset] = NaN;
       this.state[offset + 1] =
         this.state[offset + 2] =
         this.state[offset + 3] =
         this.state[offset + 4] =
           0;
-      if (!Number.isFinite(bed)) continue;
+      if (!Number.isFinite(bed)) {
+        if (Number.isFinite(this.elevation[cell])) this.unstable = true;
+        continue;
+      }
       let surface = initialState?.[4 * cell] ?? 0;
-      let east = (cell % width) + 1 < width ? (initialState?.[4 * cell + 1] ?? 0) : 0;
-      let west = cell % width > 0 ? (initialState?.[4 * (cell - 1) + 1] ?? 0) : 0;
-      let south = cell + width < width * height ? (initialState?.[4 * cell + 2] ?? 0) : 0;
-      let north = cell >= width ? (initialState?.[4 * (cell - width) + 2] ?? 0) : 0;
+      let east = (cell % width) + 1 < width ? face(cell + 1, 4 * cell + 1) : 0;
+      let west = cell % width > 0 ? face(cell - 1, 4 * (cell - 1) + 1) : 0;
+      let south = cell + width < width * height ? face(cell + width, 4 * cell + 2) : 0;
+      let north = cell >= width ? face(cell - width, 4 * (cell - width) + 2) : 0;
       if (
         !(
           Number.isFinite(surface) &&
@@ -127,8 +138,19 @@ export class CPUWaveModel {
       const depth = this.state[offset] - bed;
       if (depth > maximumDepth) this.unstable = true;
       if (depth > MINIMUM_WET_DEPTH) {
-        this.state[offset + 1] = 0.5 * (east + west) * depth;
-        this.state[offset + 2] = 0.5 * (south + north) * depth;
+        const columnDischarge = Math.fround(0.5 * (east + west) * depth);
+        const rowDischarge = Math.fround(0.5 * (south + north) * depth);
+        if (
+          Number.isFinite(columnDischarge) &&
+          Number.isFinite(rowDischarge) &&
+          Number.isFinite(Math.fround(this.equations.speed(depth, columnDischarge))) &&
+          Number.isFinite(Math.fround(this.equations.speed(depth, rowDischarge)))
+        ) {
+          this.state[offset + 1] = columnDischarge;
+          this.state[offset + 2] = rowDischarge;
+        } else {
+          this.unstable = true;
+        }
       }
     }
     this.publish();
@@ -139,7 +161,12 @@ export class CPUWaveModel {
     const equations = this.equations;
     for (let cell = 0; cell < this.surface.length; cell++) {
       const offset = WAVE_STATE_STRIDE * cell;
-      const bed = Math.fround(this.elevation[cell] - settings[0]);
+      const relativeBed = this.getBed(cell, settings[0]);
+      const bed = Number.isFinite(relativeBed) ? relativeBed : NaN;
+      if (!Number.isFinite(relativeBed) && Number.isFinite(this.elevation[cell])) {
+        this.unstable = true;
+        return false;
+      }
       const oldBed = this.bed[cell];
       const oldSurface = this.state[offset];
       const wasWet = oldSurface > oldBed;
