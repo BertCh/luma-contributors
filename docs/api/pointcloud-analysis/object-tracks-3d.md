@@ -21,7 +21,7 @@ grid for geometry, labels and tracks.
 | `labelSlotObjectIds` | Optional packed `uint32[frame, label slot]` stable-ID table for slot-mode `labels`. The slot count is inferred from its length. A slot can refer to a different stable ID in each frame. The missing sentinel and unselected mapped IDs admit no samples. Zero is a valid ID. |
 | `pointTracks` | Optional packed scalar float32 `positions[query, frame, xy]` in integer-centre coordinates and float32 `occlusion[query, frame]` logits. Supply `validity[query, frame]` and one caller-associated ID per query. A finite logit above zero marks hidden, including a prediction outside the image. |
 | `geometry` | Provide either `depth[frame, y, x]` plus `intrinsics[frame]` as float32x4 `(fx, fy, cx, cy)`, or a float32x3 `pointMap[frame, y, x]`. Optional per-pixel validity is uint32. Depth is positive axial Z in metres. |
-| `cameraToWorld` | Optional `transform[frame, 3, 4]` as row-major float32 `[R \| t]`, where translation is in metres. An optional `validity[frame]` excludes frames with unusable poses. |
+| `cameraToWorld` | Optional `transform[frame, 3, 4]` as row-major float32 `[R \| t]`, where translation is in metres. The contributor rejects nonfinite poses and rotations that fail the row Gram, column Gram or determinant checks at the shared 0.002 rigidity tolerance. Optional `validity[frame]` can also exclude a frame. Rejected frames contribute no geometry. |
 | `inputComplete` | Optional one-word clip certificate. One permits `output.status.complete = 1` if the ID and stamp tables are also accepted. Partial observations remain available when the certificate is zero. |
 
 Positions and intrinsics use the shared integer-centre convention with the first pixel centre at
@@ -44,7 +44,10 @@ across skipped frames. The first observation and missing observations carry NaN 
 With poses, the median `m` is computed after rotation and the published float32 XYZ is `m + t`. A
 translation common to all samples commutes with the coordinate-wise median. The velocity numerator
 is `(m_current - m_previous) + (t_current - t_previous)`, so a constant large origin cancels before
-it can erase small motions. Published XYZ still rounds to the precision of its world coordinates.
+it can erase small motions. The even-median remainder can recover low bits exposed by translation.
+With equal translations, velocity uses the rounded medians unless cancellation with the common
+translation makes a discarded midpoint bit visible in a published position. Published XYZ
+rounds to the precision of its world coordinates.
 
 Use `validity` for usable spatial observations and `gap` for missing rows. `occlusion` is one on
 missing rows with a valid hidden query and no valid visible in-frame query. A missing mask alone is
@@ -70,7 +73,9 @@ the command graph between those two stages. The default ID is `gpu-point-track-p
 | `positions` | Packed scalar `float32` XY pairs in `[query, frame, xy]` order. Supply 1 to 4,194,304 pairs. |
 | `output` | A packed `float32` destination of the same length in a separate buffer from `positions`. |
 
-The conversion subtracts 0.5 from each coordinate and preserves pair order. Pass the tracker’s
+The conversion subtracts 0.5 from each coordinate and preserves pair order. A negative edge
+coordinate that would round to −0.5 uses the next lower float32 value to keep it outside the image.
+Pass the tracker’s
 validity and occlusion views directly to the consumer. The input and output views are fixed at
 declaration and can be reused across submissions.
 

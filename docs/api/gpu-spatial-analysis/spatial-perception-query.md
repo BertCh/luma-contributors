@@ -15,6 +15,7 @@ coherent scene snapshot and releases query-local resources after publication. Sc
 caller-owned.
 
 For these calls, bind the scene's `objects` port, including `labels` to export masks.
+Each name in `objects.classNames` must be unique. The scene captures the class names for the query.
 
 ```ts
 import type {Device} from '@luma.gl/core';
@@ -37,7 +38,7 @@ const json = await query.dispatchGrounding(
 | Tool | Arguments | Bound stages and result |
 | --- | --- | --- |
 | `findObjects` | `{class}` or `{text}` | Select sparse box rows or route native `GPUTextPointing`, preserving instance IDs and confidence. |
-| `measure` | `{a, b}`, each `{kind: 'object', objectId}` or `{kind: 'point', point: {x, y, view}}` | Uses ordered solid clearance for distinct boxes and checks a box against itself for a valid zero. Point and mixed distances use packed XYZ and validity in a common metric frame. Published depth is axial camera Z from the point's XYZ. A point grid selects the nearest raster pixel for a fractional query and reports approximation. |
+| `measure` | `{a, b}`, each `{kind: 'object', objectId}` or `{kind: 'point', point: {x, y, view}}` | Uses ordered solid clearance for distinct boxes and checks a box against itself for a valid zero. Point and mixed distances use packed XYZ and validity in a common metric frame. Published depth comes from the separate observing-camera axial depth view. A point grid selects the nearest raster pixel for a fractional query and reports approximation. |
 | `relate` | `{a, b}` object IDs | Select the ordered relation row and propagate producer status. `visible` and `nearest-of-class` require a complete relation-scene certificate. Pair-local flags and clearance remain available when valid. |
 | `count` | `{class}` | Reduce GPU class membership to a scalar using the published `GPUReduction`. Class filters retain scene loss flags and omit the scene-wide required count. |
 | `locateInView` | `{point: {x, y, view}, viewB}` | Publish a `GPUCrossViewPointQuery` row with visibility and an optional epipolar line. Feed the returned native pixel coordinates into another query by naming the destination view as its source. |
@@ -47,8 +48,17 @@ const json = await query.dispatchGrounding(
 A native answer retains supplied status fields, including a zero completeness certificate and
 capacity loss. Unconfigured stages raise an error identifying the required binding. For custom
 `SpatialPerceptionQuery` bindings, a stage callback returns a deferred publication and identical-ID
-box measurements use `selfDistance`. Dense data stays GPU-resident through graph construction and
-submission. Only JSON mask export on `findObjects` or `describeScene` requests the segmentation
+box measurements use `selfDistance`. Both point bindings use the half-open footprint
+`[-0.5, size - 0.5)` in the original host coordinates. An in-bounds coordinate rounding up to
+the excluded upper edge is packed as the preceding float32 for the on-demand sampler. A
+cross-view `invalidInput` row with `complete: 1` can retain a finite epipolar line and a null
+point. Dense data stays GPU-resident through graph construction and
+submission. For `pointGrid` and `samplePoints`, supply `positions` in the declared `metricFrame`,
+`depth` as one float32 axial Z in metres per sample in the observing camera, and `normals` in
+that camera's axes. A transform applied to `positions` for metric distance leaves the depth and
+normal ports in the observing camera frame. A two-sampler point measurement requires both completeness certificates. When the
+samplers share the same unresolved-count word, it is counted once. Only JSON mask export on
+`findObjects` or `describeScene` requests the segmentation
 readback. The labels port has its own media metadata.
 
 ## `GPUQueryScope`
@@ -64,7 +74,12 @@ publication. Call `close()` when the readback buffers are no longer needed.
 box masks, and supplies Ai2's camera-frame `center` from a compatible alias. Conflicting metric
 centers are rejected. The query formatter converts native points and 2D box centers to
 original-image edge coordinates. Native timestamps in integer microseconds become clip seconds for
-video points, boxes and tracks. The optional `spatial_query_status` field retains answer and
+video points, boxes and tracks. Video measurement points in `points_3d` and `points_normal` may
+carry a nonnegative `time` in clip seconds. Image measurement points omit it. Video segmentations
+use `times`, with one nonnegative clip time per mask in mask order. Timed export throws
+`video grounding timestamp cannot be represented in float64 clip seconds at microsecond precision`
+if rounding the float64 clip seconds back to integer microseconds would change the source
+timestamp. The optional `spatial_query_status` field retains answer and
 segmentation evidence. Negative point depth and all-null normals use the processor's missing-data
 conventions. Track export uses observed original-frame pixels where available.
 

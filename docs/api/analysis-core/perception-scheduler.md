@@ -56,20 +56,33 @@ budget admissions. Every-frame stages take priority, followed by held demands an
 stages. Ties use the oldest submission and then declaration order. The policy admits complete
 prerequisite bundles by minimum predicted cost and uses remaining time for preferred resolution
 upgrades. If a stage skips or fails before enqueue, deferred stages can use its released allowance
-on the same frame. The scheduler attempts each stage at most once per frame. Fresh dependency
+on the same frame. The scheduler attempts each stage at most once per frame. Once a consumer
+submits, replanning cannot schedule one of its dependencies later on that frame. Fresh dependency
 bundles above budget remain deferred. The policy is greedy and does not guarantee frequency or
 optimal throughput.
+
+Set `fallbackFor` to the stage ID of a cached dependency to run a fallback on frames without a
+fresh primary publication. The fallback needs a prior primary output and follows its own cadence
+and budget checks. A due primary can replace a reserved fallback on the same frame if the primary
+and its prerequisites fit in the available budget with that reservation released. If the primary
+skips, fails before enqueue, or enqueues without publishing, the scheduler can reconsider the
+fallback using the remaining budget. Once the fallback publishes, the primary cannot publish
+later on the same frame. A primary can have only one
+fallback, and the fallback cannot have dependents or name another fallback as its primary.
 
 ## `PerceptionGraphRunner`
 
 Bind a runner to one scheduler and one WebGPU device. After queueing display work, call
-`runner.runFrame(frame)`. Its `prepareStage(run)` callback supplies a compiled graph and encode
+`runner.runFrame(frame)`. Its `prepareStage(run, reportOutputWrite)` callback supplies a compiled graph and encode
 options for the chosen size. Prepare compiled graphs ahead of the frame and bind caller-owned
-resident inputs and outputs. For a multi-node graph with conditions, provide `outputNodeId` for a
-writer whose execution is known at encode time. A single-node graph uses its sole node as writer. An
+resident inputs and outputs. For a multi-node graph with conditions or indirect work, provide
+`outputNodeId`. The writer's execution must be certifiable at encode time, so the writer cannot
+use a GPU condition or indirect work. A single-node graph uses its sole node as writer. An
 unconditional multi-node graph can omit the ID when its successful encoding publishes the slot. The
 skipped-writer route must preserve the previous slot contents. A graph with no encoded nodes skips
-publication.
+publication. Call `reportOutputWrite()` before any preparation-time queue operation that may
+modify the output slot. If preparation reports a write and the writer then skips or submission
+fails, the runner invalidates the cached output and tracks the queue work.
 
 The runner enqueues synchronously and uses the public graph pacer and a device fence to keep one
 perception batch outstanding. It returns cache metadata immediately. `queueCompletion` gives the
@@ -96,5 +109,6 @@ perception benchmark can pass their integer source timestamps directly in `times
 
 The perception budget benchmark compares isolated and competing queue runs and records stage
 admissions, cached source IDs and timing coverage. The resident memory estimate covers declared
-buffers, textures and graph scratch. The benchmark lives outside the ordinary test projects.
+buffers, textures and graph scratch. Each capture is written as JSON under
+`.typecheck/perception-budget/`. The benchmark lives outside the ordinary test projects.
 [Benchmark source](https://github.com/visgl/luma-contributors/blob/master/modules/analysis/test/gpu-raster/perception-budget/perception-budget-bench.spec.ts)

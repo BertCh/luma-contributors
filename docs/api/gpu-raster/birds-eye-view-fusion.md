@@ -7,7 +7,8 @@ Import the public API from `@luma-contributors/analysis/raster-analysis`.
 ## `GPUBirdsEyeViewFusion`
 
 Add the producer to a `GPUCommandGraph` after the cameras’ depth and probability producers. Allocate
-all outputs on that graph before construction. Use the caller’s packed `float32` axial depth in
+all outputs on that graph before construction. Writable views must have disjoint aligned binding
+ranges even when separate graph handles wrap the same native buffer. Use the caller’s packed `float32` axial depth in
 metres. Depth values are already calibrated and no-data is represented via the band validity. Zero
 validity excludes a pixel. An admitted nonfinite or nonpositive depth or an unrepresentable
 projected return increments `status.invalidCount`.
@@ -26,7 +27,8 @@ Bind each camera's `intrinsics` and `cameraToRig` as separate packed `float32` v
 `[fx, fy, cx, cy]` pinhole record and row-major 3 × 4 pose record. Bind the rig-to-world transform
 as `rigToWorld` using the same pose layout. A one-record subview of the calibrator's packed
 `output.cameraToRig` binds directly. Use `packGPUPinholeRecord` and `packGPUPoseRecord` for host
-calibration. The shared input uses the common rigidity tolerance with a small GPU rounding margin.
+calibration. The shared `cameraToRig` and `rigToWorld` matrices use the inclusive `1/500` bound
+on encoded Gram and determinant residuals.
 The top-left pixel centre is `(0, 0)`, and calibrated images are rectified and zero-skew. Rotate the
 camera displacement first into the rig and then into world axes, and add the world camera centre
 once.

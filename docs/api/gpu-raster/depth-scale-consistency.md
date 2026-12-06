@@ -30,7 +30,8 @@ denominator yields an invalid pixel. Shift is expressed in the fit domain, in de
 input or reciprocal depth units for inverse input.
 
 For scale-only alignment, the observation is the lower weighted median of the log of the reference
-value in the fit domain minus the log of the model value. Bounds restrict log-scale to ±log(1e6).
+value in the fit domain minus the log of the model value. The reference-to-model ratio must lie in
+`[1e-6, 1e6]`, inclusive, before the log vote is used.
 Equal scores keep input order and a half-weight tie selects the lower score. The prefix sum uses
 integer arithmetic.
 

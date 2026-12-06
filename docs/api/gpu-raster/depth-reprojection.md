@@ -58,9 +58,9 @@ are unavailable.
 These codes describe raster coverage and provenance. Visibility callers use their own named
 visibility enumerations. Use the separate `validity` band to test whether a depth is available.
 
-Outside coverage uses camera geometry independently of missing measurements. Coincident camera
-centers use the rotated ray and half-open source pixel bounds. Translated rays use a conservative
-frustum intersection with closed planes. Uncertain overlap remains eligible for hole fill.
+Outside coverage uses camera geometry independently of missing measurements. It uses the inverse
+of the accepted forward pose and the half-open source footprint on both axes. For translated
+cameras, it clips the ray using the supported metric axial-depth interval in each camera.
 
 The disocclusion estimate projects both adjacent source depths at the midpoint ray and uses the
 projected far-side tangent to distinguish opening from closing. Projected segments can begin or end

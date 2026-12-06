@@ -69,7 +69,9 @@ directly as `{transform, validity}`. Its first 12 words have the same layout and
 must be 1. Each solve takes caller 3D points expressed in the same metric target frame and pixel
 observations in that camera. The cameras can observe disjoint target landmarks. For target-to-camera
 transforms \(A_l,A_r\), the measurement maps right-camera coordinates to left-camera coordinates via
-\(A_l A_r^{-1}\). The target can move between frame sets. A single target coordinate frame must
+\(A_l A_r^{-1}\). The GPU checks both Gram matrices and the determinant of each supplied rotation
+at the shared 0.002 rigidity tolerance. The 100,000 m limit per translation component applies to
+the composed measurement. The target can move between frame sets. A single target coordinate frame must
 describe both solves within a set. This handoff keeps the raster contributor independent of the
 downstream GPU-spatial-analysis entry and requires no readback.
 
@@ -91,12 +93,21 @@ residual report.
 
 Joint damped Gauss–Newton fits the camera-zero component with radial Huber weighting of rotation-log
 and metric translation residuals. It uses shared Cholesky and the left retraction and
-normal-equation conventions from `GPUPoseLeastSquares`. The line search caps the rotation angle of
-each initial trial at 0.5 radians. It accepts translation updates based on loss decrease.
-Convergence requires the scaled step and every component of the Huber gradient to pass their
+normal-equation conventions from `GPUPoseLeastSquares`. It switches to camera-centred steps when
+`dot(t / translationScale, t / translationScale) * 0.0001 > 1` for any camera translation
+`t`. If an anchored edge between two nonzero cameras crosses the same threshold for their
+relative displacement, refinement moves subtrees of a camera-zero spanning tree. The tree
+prefers edges with more support, and each subtree rotates about its selected edge's right camera.
+The line search caps the rotation angle of each initial trial at 0.5 radians and accepts updates
+that decrease the loss.
+Ordinary convergence requires the scaled step and every component of the Huber gradient to pass their
 thresholds. Each gradient component is measured against the sum of its incident Huber derivative
-bounds, with a relative tolerance floor of 0.004 for float32 pose resolution. The output residuals
-are unweighted edge discrepancies in radians and metres.
+bounds, with a relative tolerance floor of 0.004 for float32 pose resolution. When an initial trial
+has zero loss change, the solver can double it up to the angular cap to reach a representable
+change. If the line search finds no decrease, it can still certify convergence when the scaled
+step and the angular gradient meet their thresholds and changing any nonzero translation
+component to either adjacent float32 value yields a finite, nonnegative loss change. The output
+residuals are unweighted edge discrepancies in radians and metres.
 
 | Destination | Packed layout |
 | --- | --- |

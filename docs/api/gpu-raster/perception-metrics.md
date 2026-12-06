@@ -10,7 +10,8 @@ Declare one contributor per metric with a distinct graph ID and add it via `grap
 GPUPerceptionMetrics(props))`. Allocate the typed outputs on that graph. Per-frame buffer contents
 may change across submissions. Metric choice, optional port presence, dimensions, coordinate
 metadata, alignment mode, and missing-normal policy are fixed at construction. Buffers must be
-packed, with caller-owned writable ranges disjoint from each other and the inputs. Every nonempty
+packed. Caller-owned writable ranges must be disjoint from each other. Output and input views
+must use physically distinct buffers even when their aligned byte ranges are disjoint. Every nonempty
 port must support storage binding. The AP result uses a buffer distinct from the pair-IoU matrix
 because the AP dispatch reads that matrix.
 
@@ -52,8 +53,9 @@ positive normal float32 (2⁻¹²⁶). Certified masks still produce labels on a
 Declare 1 to 256 frames with at least one pixel per frame and at most 4,194,304 pixels across the
 clip. The command-node budget allows up to 32,768 nodes for one status initialization, one clear
 per frame and one dispatch per listed mask. The slots, counts and views are fixed at declaration.
-Logits and certificates can change across submissions. Keep the two writable ranges disjoint and
-use output buffers separate from all input buffers.
+Logits and certificates can change across submissions. Keep the two writable ranges disjoint.
+Each writable view must use a physical buffer distinct from every input buffer, including when
+its aligned byte range is disjoint from the input range.
 
 ### computePerceptionHOTAOnCPU
 
@@ -66,7 +68,9 @@ or 3D IoU, point-in-mask membership, or another caller-provided [0, 1] localizat
 For snapshots with separate packed frame timelines, use
 `getPerceptionHOTAFramesFromStampedObjectTracks` to align exact frame indices or timestamps. The
 helper uses `readPerceptionHOTAFrameTimeline` to decode the four-word records to bigint and check
-that both fields increase strictly.
+that both fields increase strictly. An empty aligned selection is valid. Both adapters require a
+uint32 validity word for every allocated slot and frame. The 256-detection cap applies after
+compaction of observed rows per side and frame.
 When using the box GPU metric, transpose its prediction-major result before passing it to the CPU
 helper. The helper computes TrackEval's normalized global alignment and solves a rectangular
 maximum-weight assignment for each frame in float64. It thresholds the same assignment at 0.05

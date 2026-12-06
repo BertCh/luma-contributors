@@ -20,7 +20,10 @@ failed certificate or any zero validity word suppresses token publication. The m
 prepared values directly into the convolutional patch embedding. The 12 SigLIP-style transformer
 blocks feed a connector that packs each spatial 4 × 4 patch block before projection.
 
-Supply expanded token IDs or a caller-provided `BytePairTokenizer` and chat messages. The graph
+Supply expanded token IDs or a caller-provided `BytePairTokenizer` and chat messages. If the
+rendered prompt contains `<image>`, its tokenizer ID must equal `model.imageTokenId`. The
+tokenizer encodes the full prompt as one sequence. Each reserved image ID must originate at a
+rendered placeholder, and every rendered placeholder must supply its slot. The graph
 replaces image marker occurrences with ordered vision rows and prefills the causal cache. It uses
 split-half RoPE, RMSNorm, grouped-query attention and SwiGLU. Each initial graph encoding restarts
 generation and encodes the prepared images once.
@@ -39,6 +42,15 @@ For SmolVLM-256M, each float32 embedding or language-model head view needs a
 113,541,120-byte storage binding.
 [SmolVLM-256M-Instruct checkpoint](https://huggingface.co/HuggingFaceTB/SmolVLM-256M-Instruct)
 
+### Checkpoint qualification
+
+On 2026-12-05, headless Chromium on Apple Metal passed the SmolVLM-256M-Instruct checkpoint test
+at revision `d039ab0d4b9311b617e8ffec1d06c8464364aeb3` in 12.4 s. The test compares sampled
+vision, connector and decoder activations, the full first-step logit vector, and all 16 cached
+greedy tokens against a float32 PyTorch reference for one prepared image tile. Set
+`VITE_SMOLVLM_WEIGHTS` to the absolute path of the staged checkpoint and reference directory, then
+run `yarn vitest run --project headless gpu-smolvlm-checkpoint.spec.ts` from the repository root.
+
 ## `GPUSmolVLMDecodeStep`
 
 To continue a sequence beyond the initial graph's command budget, reserve a non-transient
@@ -53,7 +65,10 @@ returns `importToGraph` for borrowing the same checkpoint buffers in the step gr
 Compile the step graph once and submit it after the initial graph on the same queue. Repeated step
 submissions append the previous token and emit at most one token per submission. Preserve the model,
 checkpoint and state buffer identities for the sequence. The step's `count` is zero or one, and its
-`iterationLimitReached` reports cache capacity. EOS and cache exhaustion leave the existing prefix
+`iterationLimitReached` reports cache capacity. Before appending, every layer's count must equal
+the current `position`, and the previous generated count must be positive and at most
+`position`. Failure clears step health before any layer writes to its cache.
+EOS and cache exhaustion leave the existing prefix
 in place. A new initial graph submission restarts the sequence. Each contributor retains the shared
 command-node ceiling.
 

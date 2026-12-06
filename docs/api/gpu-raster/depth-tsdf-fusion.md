@@ -35,9 +35,14 @@ The distance and colour averages apply the cap after the new measurement, so bot
 saturation.
 
 A cell beyond the measured surface by more than truncation gains no evidence. A front cell can gain
-positive free-space evidence. Colour accumulates within the truncation band. Truncation admission
-uses the camera-space grid corner, its origin-subtraction remainder, and the voxel displacement
-separately. Near the boundary the comparison uses the same dyadic arithmetic as splat projection.
+positive free-space evidence. Colour accumulates within the truncation band. The projected voxel
+selects the nearest pixel centre, with half ties toward the increasing index and a half-open image
+footprint. Near a pixel boundary, a truncation edge or zero signed residual, the shader
+recomputes the relevant voxel geometry from the original grid corner, camera origin and
+voxel index using the dyadic arithmetic shared with splat projection. Close to zero, the
+published residual can use this recovery for axial depth and for range rays with both
+normalized lateral slopes at most `2^-12` in magnitude. Other range rays use the ordinary
+float32 range-to-axial conversion.
 `output.validity` is derived from the persistent geometry. `status.count` records geometrical
 updates and `status.invalidCount` counts eligible per-voxel lookups rejected for a malformed depth
 or unusable prior. `status.complete` certifies the latest update under these rules. It does not

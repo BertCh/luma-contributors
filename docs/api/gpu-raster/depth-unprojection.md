@@ -55,7 +55,8 @@ normal magnitudes span `[2^-60, 2^60]`, interpreted as bounds on the largest abs
 Calibrated depth spans `[2^-126, 2^48]`, focal lengths span `[2^-16, 2^20]`, and principal, skew and
 translation magnitudes are bounded by `2^20`, `2^20` and `2^48`, respectively. Both calibration
 forms use the shared pose rigidity tolerance of 0.002 on row and column Gram matrices and the
-determinant. GPU validation adds `2^-17` of rounding margin. Distortion coefficient magnitudes are
+determinant. The resident GPU check compares borderline residuals of the encoded matrix
+against the exact inclusive `1/500` cutoff. Distortion coefficient magnitudes are
 bounded by 4, the normalized coordinate limit is 8 per axis, the minimum radial factor is `2^-12`
 and the normalized residual tolerance spans `[2^-20, 2^-4]`. Relative input magnitudes are bounded
 by `2^96`, and the scale and shift magnitudes by `2^24`. Relative scale-shift and near-cancelling

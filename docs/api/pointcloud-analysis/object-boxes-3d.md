@@ -38,20 +38,29 @@ The camera +X axis projected perpendicular to up is the zero-yaw heading. Use ca
 axis and the height axis. Rank arithmetic uses the exact packed binary32 fraction. Pixels survive
 when all three projected values lie in their inclusive rank intervals. Reproject the retained camera
 points relative to the retained point with the smallest sorted planar key before constructing the
-hull. The hull uses certified orientation signs and scores its edge directions with projection
+hull. In a cardinal fit basis, the fitter uses zero on a planar camera axis if subtracting the
+anchor loses at least `minimumExtent / 256`. It keeps the anchor on the height axis and on all
+axes for a tilted basis, such as up `(3, 4, 0)`. The hull uses certified orientation signs and
+scores its edge directions with projection
 bounds over hull vertices. The perpendicular distance calculation uses the determinant magnitude
 fallback when the float32 turn is uncertain. Usually the box's heading is its longer planar side.
 For sides equal within eight parts in ten million, prefer the direction with the larger absolute
 component along the zero-yaw reference. Projected coordinates and output metrics use float32.
 Supported projected geometry uses normal float32 values or zero. Hull edge directions require a
-component of at least 2^-120 meters in magnitude.
+component of at least 2^-120 meters in magnitude. If the smaller planar extent is less than
+`2^-18` times the larger, the fitter checks the retained hull and height extrema in the stored
+center and yaw frame, expanding the extents where needed. It also checks those extrema for
+cardinal up and zero yaw. Cardinal face distances use only the coordinate normal to the face,
+so an exactly representable distance needs no padding from the other coordinates.
 
 Status is `ok`, `partial`, `tooFewPoints` when too few pixels survive trimming, or `degenerate` when
 an extent is below the floor, up or parameters are unavailable, hull capacity is exceeded, or a hull
 turn or edge distance is uncertifiable. Failure geometry contains NaN. A border label or an invalid
 fraction strictly greater than the exact packed threshold marks otherwise usable geometry partial.
 Flags preserve those conditions on failed fits, including when a different parameter prevented
-fitting. Bit 64 is `uncertifiedGeometry`. Support count is pre-trim usable pixels. Confidence is
+fitting. Bit 64 is `uncertifiedGeometry`. Bit 12 (`4096`), `occupied`, records that at least one pixel
+carried the label, including when the fit has zero usable support. It is independent of fit
+quality. Support count is pre-trim usable pixels. Confidence is
 retained pixels divided by labeled pixels, halved if the label touches the border, and zero on
 failed fits. This is an observation-quality score. The box encloses retained observations and does
 not estimate the unseen extents of an occluded object.

@@ -30,7 +30,10 @@ own positions with `GPUNeuralRotaryEmbedding` before append. Supply the same tab
 `queryPosition` to rotate the query in attention, or supply an already-rotated query. The rotation
 table must cover the cache capacity. An invalid count, an out-of-capacity query position or an
 incomplete supplied `cacheComplete` suppresses the result with NaNs and clears `complete`. The
-shared flash attention kernel converts each included scaled dot product to float32 before
+decode kernel recovers residuals in cancellation-sensitive dots of two or more channels by
+summing exact products of the encoded float32 inputs. For a width-four dot,
+`4097² − 4096 × 4098 = 1` with the other two products zero, so the default scale of
+`1 / sqrt(4)` gives a score of `0.5`. It converts each included scaled dot product to float32 before
 subtracting the maximum. An absolute logit outside the finite float32 range produces NaNs for the
 affected query head and clears `complete`, even if the centered logit would fit.
 

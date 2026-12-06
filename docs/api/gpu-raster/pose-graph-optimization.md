@@ -28,7 +28,8 @@ accepted decrease and quadruples on rejection, with positive damping bounded by 
 default budgets are 12 outer rounds and 32 linear iterations. Counts, budgets, spatial context, and
 the selected edge port are fixed at declaration. Contents of all views can change on replay. Every
 port requires storage-buffer usage. Outputs must be physically distinct from one another and from
-all inputs, including when two luma.gl wrappers share a native allocation.
+all inputs, including when two luma.gl wrappers share a native allocation. If spatial frame
+metadata declares `unit.metersPerUnit`, it must equal one.
 
 Absolute pose conversion uses `GPUPoseRecordConvert`. Internally, T maps a node's local frame to
 world and the solver keeps quaternion records. It converts accepted estimates back to
@@ -61,13 +62,14 @@ float32 precision.
 | --- | --- |
 | `ok` (0) | The assembled gradient norm meets its threshold. `validity` and `converged` are 1. |
 | `notConverged` (1) | The outer budget ended before a gradient convergence observation. `validity` and `iterationLimitReached` are 1. A zero budget evaluates the initial objective and retains every initial pose. |
-| `diverged` (2) | Initial numerical failure, unusable normal equations, or failure to obtain a decrease in Gauss–Newton mode or at the damping ceiling. |
+| `diverged` (2) | Initial numerical failure, unusable normal equations, failure to obtain a decrease in Gauss–Newton mode or at the damping ceiling, or failure to convert the retained poses for publication. |
 | `singular` (3) | The usable graph has an unanchored component, an undamped block lost rank, or the linear solve encountered nonpositive preconditioned norm or curvature above tolerance. |
 | `invalidInput` (4) | Invalid topology, information, pose words or parameters. |
 
 `iterationCount` counts outer linearizations actually attempted, including the final gradient check.
 All error codes have zero validity and convergence flags. Poses retain the latest accepted state, or
-the original input if no proposal was accepted. The retained objective remains available after a
+the original input if no proposal was accepted. If retained-pose conversion fails, publication
+copies the original input poses and writes a NaN objective. The retained objective remains available after a
 singular exit or a failed proposal if an objective was already evaluated. The solver is local to the
 initialization and optimized for bounded keyframe graphs. Reachability declares up to `nodeCount -
 1` propagation rounds. Reachability, outer iterations and PCG use alternating indirect banks with

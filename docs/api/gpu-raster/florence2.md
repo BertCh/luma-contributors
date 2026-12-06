@@ -44,7 +44,8 @@ matrix multiplication, attention, K/V cache and argmax kernels.
   prompt rows. All are BART encoder outputs. An unsuccessful encode fills memory with NaN.
   Also supply `encode.output.crossAttention` with one key/value pair per decoder layer. Each
   view has the same word count as encoder memory and is ordered [decoder head, encoder row,
-  head channel]. Import those same physical buffers as `decode.crossAttention` and wire the
+  head channel]. For each layer, the key and value views must use distinct persistent default
+  buffer imports. Import those same physical buffers as `decode.crossAttention` and wire the
   encoder's `status.complete` to `decode.memoryComplete`. Retain the cross-attention buffers
   through decoder replay and re-encode whenever the image, prompt or encoder weights change.
 - Allocate one K/V buffer pair per decoder layer. Import the key and value buffers with
@@ -52,10 +53,12 @@ matrix multiplication, attention, K/V cache and argmax kernels.
   Each view has `cacheCapacity * model.width`
   float32 words, interpreted as [head, cache position, head channel]. Allocate one float32
   logit per vocabulary token and uint32 scalar destinations for the selected token and status.
-- Start at position 0 with input token 2. The caller can force BOS 0 as the first generated
-  token to follow the Microsoft generation configuration. On each successful step, append the
-  selected token to the generated sequence, feed it into the next step, and advance position.
-  Stop on EOS 2 or before reaching cache capacity. Position is the committed cache prefix.
+- Each native step publishes the lowest-ID argmax of the raw logits. Start at position 0 with
+  decoder input `2`. For the raw qualification sequence, force BOS `0` as the first emitted
+  token, then feed back the raw argmax on each successful step. Stop on EOS `2` or at the token
+  budget. This route uses one hypothesis, with no sampling, repeated-trigram blocking, or forced
+  final EOS.
+  Keep the position within the cache capacity. Position is the committed cache prefix.
   A failed step writes a sentinel token and clears its certificate. Earlier layers may already
   have written the attempted slot. Retry at the same position or reset to position 0 for a new
   image or prompt. Cache positions below the committed prefix remain usable.
@@ -65,10 +68,9 @@ matrix multiplication, attention, K/V cache and argmax kernels.
   the centre of one of 1000 bins on each axis. Pass `{width, height}` for a full-frame stretch
   or the matching `GPUVideoFrameTensor.getFrameIdentity(...)` result for a crop or letterbox.
   The frame identity supplies `tensorSize` and `cropTransform.tensorToSource`. The current
-  decoder applies that affine to the numeric location-parser result and then subtracts 0.5
-  on each axis. The location parser already returns centre coordinates. This can shift boxes
-  relative to geometry projected with the shared camera convention. For a full-frame width
-  of 200, the location parser gives 99.6 for `<loc_500>`. The additional conversion yields 99.1.
+  decoder adds 0.5 to convert the parser's centre coordinates to edges, applies the affine, then
+  subtracts 0.5 to return to centre coordinates. With a width of 200, `<loc_500>` yields 99.6
+  for both full-frame and identity-affine decoding.
   Boxes are left unclipped. If generation ends before EOS,
   the decoder preserves complete leading tuples in a canonical trailing location run and reports
   a partial tuple as invalid. Caption grounding applies Microsoft's phrase exclusions, while
@@ -88,3 +90,25 @@ limit. Dense BART encoder attention can require more binding space as the prompt
 position-table limit. Attention scratch sizes are checked before graph resources are declared.
 Spatial averaging adds positioned features in float32. If a partial sum becomes nonfinite, the
 encoder clears `status.complete` and fills its published memory with NaN.
+
+### Checkpoint qualification
+
+On 2026-12-05, headless Chromium on Apple Metal passed the Florence-2-base checkpoint test at
+revision `5ca5edf5bd017b9919c05d08aebef5e4c7ac3bac` in 17.4 s. The test compares sampled vision,
+projector and language activations, the full raw first-step logit vector, and all 16 cached
+tokens against a float32 PyTorch reference for one caption-grounding prompt. The pinned
+checkpoint's `generate()` defaults use three beams, repeated-trigram blocking, and forced EOS
+at the length limit.
+
+For opt-in single-hypothesis decoding, call `selectFlorence2GenerationToken` on a certified logit
+row with the prefix consisting of decoder start and previously emitted tokens. Set
+`noRepeatNgramSize: 3` and `forceEndToken: true` to apply the two constraints. Omission allows
+repeated n-grams and leaves EOS to the selected logits. The helper selects the lowest-ID eligible
+argmax and returns `0xffffffff` when no finite eligible logit remains. With forced EOS enabled
+it returns EOS at the final emission slot. The caller still handles the initial forced BOS and
+stops on EOS or at `maximumNewTokens`. A separate qualification
+compares this policy with the pinned checkpoint configured for one beam and 16 new tokens.
+
+Set `VITE_FLORENCE2_WEIGHTS` to the absolute path of the staged checkpoint and reference directory.
+The raw route is tested in `gpu-florence2-checkpoint.spec.ts` and the constrained route in
+`gpu-florence2-generation.spec.ts`.

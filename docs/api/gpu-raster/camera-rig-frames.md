@@ -33,7 +33,9 @@ a seek or source replacement. The synchronizer adds the configured offset, picks
 skew, prefers the earlier timestamp on ties, and then takes the lowest index at that timestamp. The
 tolerance includes its endpoints. Corrected time, signed skew and elapsed capture time use bigint
 microseconds. Use the frame-index stamp for propagation age in frames. The nominal rate can inform
-caller scheduling.
+caller scheduling. The reference tick must be a safe integer number or bigint. A selected frame
+within tolerance must have a safe nonnegative integer index and a timestamp that fits a signed
+64-bit microsecond stamp.
 
 | Status | Meaning |
 | --- | --- |
@@ -51,7 +53,8 @@ the caller. Alignment can run independently through `CameraRigFrameSynchronizer`
 
 Use one stable source binding per camera in `GPUCameraRigFrames`. At submission copy selected
 `VideoFrame`s into sampled textures with luma.gl `Texture.copyExternalImage`, supply graph texture
-replacements, or bind fresh luma.gl external textures. Leave a valid bound texture in rejected
+replacements, or bind fresh luma.gl external textures. External sources accept the video tensor
+source's `alphaMode`, which defaults to `'straight'`. Leave a valid bound texture in rejected
 copied slots. An external slot always requires a fresh per-encoding binding, so use a
 caller-provided placeholder for a rejected external slot. Write
 `getGPUCameraRigFramesParameterValues(frameSet)` into the caller-owned uint32 `GPUParameterBuffer`
@@ -73,7 +76,9 @@ contributed to the tensor. The source timestamp preserves the recorded media clo
 capture time and reference tick remain separate fields on the host frame set.
 
 Choose a shared `GPUVideoFrameTensorSettings` preset and fixed `tensorSize` when different inputs
-would infer different model grids. The model settings supply default normalization. To change RGB
+would infer different model grids. The shared settings accept `smolvlmInitialResize` under the
+[same full-source stretch requirements](./video-frame-tensor.md#gpuvideoframetensor) as the
+standalone tensor producer. The model settings supply default normalization. To change RGB
 mean, standard deviation or normalized fill between submissions, pass the optional
 `normalizationParameters` view. Write seven float32 words with
 `getGPUVideoFrameTensorParameterValues` before each submission that changes them, including the

@@ -30,8 +30,10 @@ former target to the former source using `[Rᵀ | −Rᵀt]`. Each input and res
 of `invert` must have magnitude at most `MAXIMUM_GPU_POSE_INVERSION_TRANSLATION` (2^125 metres). The
 input limit also gives standalone WGSL callers a bound for the inverse translation dot products.
 
-The pose validator checks both the row and column Gram matrices and evaluates the determinant in
-both orientations, so a transpose is subject to the same criteria. The quaternion packer and
+The pose validator checks both the row and column Gram matrices against identity and the
+determinant against +1. The tolerance is exactly
+`1/500`, inclusive. The GPU resolves borderline Gram and determinant residuals using the exact
+values encoded by the input matrix. The quaternion packer and
 converter validate the same float32 words by truncating absolute components to multiples of 2^-24
 and summing their squares exactly on that grid. The conversion itself uses the original components.
 Rows that fail validation produce NaN record words and `invalidInput` (1). Usable rows report `ok`

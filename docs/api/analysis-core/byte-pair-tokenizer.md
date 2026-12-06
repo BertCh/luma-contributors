@@ -41,8 +41,9 @@ The consuming regex subset translates `\d` and `\D` as Unicode decimal digits an
 and `\s` and `\S` as Unicode whitespace and its complement. It also preserves Qwen's scoped
 contraction fold and the GPT-2/Qwen trailing-whitespace rule. Standalone assertions, anchors,
 wildcard dots, word shorthands and boundaries, backreferences, and nested or intersected character
-classes are refused at construction. Regexes come from trusted model metadata and execute on the
-JavaScript regex engine.
+classes are refused at construction. The translator also refuses non-ASCII `\xHH` byte escapes
+(`\x80` through `\xFF`) and `\uHHHH` surrogate escapes (`\uD800` through `\uDFFF`). Regexes come
+from trusted model metadata and execute on the JavaScript regex engine.
 
 ### SmolVLM prompts
 
@@ -60,7 +61,8 @@ model contributor supplies vision embeddings in slot order.
 
 Use `buildFlorence2Prompt('<OD>')` or `buildFlorence2Prompt('<CAPTION_TO_PHRASE_GROUNDING>',
 caption)` to produce text. The grounding template preserves the caller's caption verbatim. The
-Florence-2 helper `encodeFlorence2Prompt` validates the checkpoint's BOS and EOS IDs and adds one
+Florence-2 helper `encodeFlorence2Prompt` from `@luma-contributors/analysis/raster-analysis`
+validates the checkpoint's BOS and EOS IDs and adds one
 pair of boundaries to the body. `BytePairTokenizer.encodeWithStatus` reports byte coverage and
 follows its configured post-processor for sequence markers. The published
 `microsoft/Florence-2-base` tokenizer JSON leaves processor-added tokens out. Append the descriptors

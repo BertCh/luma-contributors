@@ -40,9 +40,10 @@ Create the parameter view with `GPUParameterBuffer` using
 may be updated between encodings. Drift is one when either component's float32 maximum minus minimum
 strictly exceeds the float32 threshold. Seed ages at zero for fresh inference. Write the positive
 source frame-index difference to the optional packed one-word uint32 `frameGap` before encoding. The
-caller has the source frame stamps and supplies their difference. An absent or zero gap word uses
-one. Live ages advance with uint32 saturation even when the update is unresolved. Padding ages are
-zero.
+caller has the source frame stamps and supplies their difference. Omitting `frameGap` uses one.
+A supplied zero retains live ages, withholds box, mask and flow-history propagation, and clears
+completeness. Positive gaps advance live ages with uint32 saturation even when the update is
+unresolved. Padding ages are zero.
 
 A valid reference box with no usable update is copied with `validity = 0`. A malformed box or
 padding row publishes a zero box. `status.unresolvedCount` counts live rows without a usable
@@ -60,7 +61,8 @@ into `previousToReference`, keep `output.currentToReference` wired to a distinct
 carry forward the latest object IDs and ages. The backward field composes as `currentToPrevious(p) +
 previousToReference(p + currentToPrevious(p))`. It samples the previous field bilinearly within its
 half-pixel image domain with replicated outer centers. Missing positive-weight history, current
-occlusion, or a rejected certificate yields NaN history. Restart with fresh reference inputs and age
+occlusion, a rejected certificate, or a composed endpoint outside the reference image's half-open
+footprint yields NaN history. Restart with fresh reference inputs and age
 zero. The box model handles translation. Rotation, deformation and consistent-but-wrong flow can
 escape the drift threshold. No CPU transfer is needed between stages.
 

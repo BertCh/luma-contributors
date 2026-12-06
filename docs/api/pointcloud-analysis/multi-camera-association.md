@@ -17,7 +17,9 @@ camera, zero masks its raster and box evidence, and other words invalidate the f
 Stale-frame policy is applied by the caller or the rig. The packed 16/17-float `calibration` input
 remains available for legacy callers, with an inline availability float accepted only on the
 17-float route without the separate view. Image dimensions, capacities and view topology are fixed
-at graph declaration.
+at graph declaration. `spatialContext` uses a local Cartesian frame in metres. Omitted units
+resolve to metres and any explicit frame scale must agree. Every bound buffer must support storage
+usage.
 
 For each camera, supply packed integer-word detections, packed [3D object box
 records](./object-boxes-3d.md#gpuobjectboxes3d), or both. Use `GPU_MULTI_CAMERA_DETECTION_LAYOUT`
@@ -39,7 +41,9 @@ does not clear completeness. The optional scalar accepts additional aggregate up
 
 Initialize a dedicated non-transient STORAGE view to zero using the size returned by
 `getGPUMultiCameraAssociationTrackStateWordCount`. Bind it to `trackState` and keep it across
-ordered submissions. The sequence starts at ID 0 and does not reuse expired IDs.
+ordered submissions. The returned size includes three float32 residual words per track to retain
+centre detail for temporal matching. Legacy state views with those words omitted still bind and
+match using the stored float32 centres. The sequence starts at ID 0 and does not reuse expired IDs.
 `MULTI_CAMERA_MISSING` (the shared `0xffffffff` sentinel) is available from the directory index.
 Write packed settings to the caller-owned parameters view with
 `getGPUMultiCameraAssociationParameterValues`. A reset word of one restarts the sequence on that
@@ -80,8 +84,9 @@ explicitly. The count is a live total rather than a prefix length. In `[track sl
 outputs, member rows name an actual detection and `0xffffffff` marks missing membership.
 `GPU_MULTI_CAMERA_VISIBILITY` distinguishes an observed member, a centre outside the view, a depth
 occlusion, an unobserved in-frame centre, and an unavailable result. The half-open image bounds are
-`[-0.5, size - 0.5)`. Optional occluder depth is indexed at the nearest integer centre using
-`floor(pixel + 0.5)` on each axis. A foreground surface must be nearer than the tolerance to provide
+`[-0.5, size - 0.5)`. Optional occluder depth is indexed at the nearest integer centre. Each axis
+compares its fractional part with 0.5 and exact ties select the higher index. A foreground surface
+must be nearer than the tolerance to provide
 occlusion evidence. This evidence concerns the centre alone. The visibility values `unavailable =
 0`, `observed = 1`, `centerOccluded = 2` and `outsideImage = 3` align numerically with the
 corresponding cross-view outcomes. Use the named enums because association reports detection
@@ -92,14 +97,20 @@ metric observations in the current frame contribute. Association rewrites their 
 global ID, then `GPUObjectBoxTransform` rotates the boxes and fuses equal IDs using a
 support-weighted centre and an enclosure on the first usable box's axes. Fused centres can differ
 from the tracking centre. Inspect the record flags for merge approximation. A track with no current
-usable shape, including a retained track through missed frames, gets a missing record with
-`tooFewPoints` status. The input `frameStamp`, when supplied, identifies the result frame and the
+shape observation, including a retained track through missed frames, gets a missing record with
+`tooFewPoints` status. If an admitted shape transform is attempted and every current shape
+fails to yield a usable box, publication retains the first matching degenerate record with the
+track ID and its failure flags. The input `frameStamp`, when supplied, identifies the result frame and the
 sibling track row carries `missedFrames`. The association certificate covers detections and track
 assignment. The box-record status and flags describe shape-specific results.
 
 `requiredCount` counts retained live tracks plus eligible new localized groups even when dropped.
 `overflow` covers exhausted track slots or ID space. The optional `candidateOverflow` destination
-reports inherited box capacity loss. `unresolvedCount` counts usable detections left unassigned.
+reports inherited box capacity loss. The producer flags of available cameras are read even when
+their calibration is invalid. The fitter's `occupied` flag establishes occupancy even for an
+interior label with zero support. Positive support, an exceeded invalid fraction, and a border
+flag also establish occupancy for older v1 records. An occupied failed fit clears completeness. `unresolvedCount`
+counts usable detections left unassigned.
 `iterationLimitReached` reports any considered DLT exhausting its fixed Jacobi budget. `converged`
 is zero on that route. The operation still publishes accepted tracks on all these exits. `complete`
 also requires valid available calibration and parameters, no malformed observations, and a supplied

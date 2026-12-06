@@ -41,8 +41,12 @@ quantized normal origin of the published up vector.
 With `merge: true`, use application object IDs shared across source cameras. Fits from independent
 cameras need a global identity assignment before fusion. The first usable occurrence of each equal,
 nonmissing object ID provides yaw, up, class, confidence, and the representative `sourceRows` value.
-The weighted sum is anchored at the first positive-support center. All-zero groups use equal
-weights. The projected corner union determines extents along the representative axes. The extents
+Each merged center coordinate is the support-weighted mean of the transformed float32 centers.
+The kernel sums the weighted words exactly and rounds the quotient once to nearest-even
+float32, independently of input order. All-zero groups use equal weights. For example, centers
+`65536` and `1` with supports `1` and `511` produce `128.998046875` in either order.
+The projected corner union
+determines extents along the representative axes. The extents
 expand symmetrically about the weighted center, so the result can be larger than a midpoint-centered
 union or a refit with different axes. This enclosure is subject to float32 precision. Support counts
 sum with uint32 saturation. Evidence flags are combined, with the quantized-up provenance taken from
@@ -57,6 +61,32 @@ is the written count, and `overflow` marks capacity loss. `approximation` report
 non-rigid geometry, or a finite up vector with quantized provenance, in `[0, count)`. Status is
 refreshed on every replay. Geometry and status may share a backing buffer across dispatches if their
 logical ranges are disjoint. Outputs bound together must also have disjoint aligned binding ranges.
+
+For a compact handoff to [object relations](./object-relations.md), bind the merge
+`output.boxes` as relations `boxes` and merge `output.status.count` as relations `liveCount`.
+Bind only the merge-capacity box view if the allocation is larger, and size the relation outputs
+using that capacity as the stride. The count excludes stale tail records. Check merge
+`output.status.overflow` separately for truncation.
+
+```ts
+import {
+  GPUObjectRelations,
+  type GPUObjectBoxTransformOutput,
+  type GPUObjectRelationsProps
+} from '@luma-contributors/analysis/pointcloud-analysis';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+declare const graph: GPUCommandGraph;
+declare const mergeOutput: GPUObjectBoxTransformOutput &
+  Required<Pick<GPUObjectBoxTransformOutput, 'status'>>;
+declare const output: GPUObjectRelationsProps['output'];
+
+graph.add(new GPUObjectRelations({
+  boxes: mergeOutput.boxes,
+  liveCount: mergeOutput.status.count,
+  output
+}));
+```
 
 The graph owns internal scratch. Inputs, destinations, submission and readback belong to the caller.
 Pose and box contents can change between submissions. View shapes, merge mode and `objectCount` are

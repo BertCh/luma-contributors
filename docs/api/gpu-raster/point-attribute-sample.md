@@ -10,7 +10,7 @@ Pass the MoGe-2 outputs `pointMap`, `normals` and `validity` directly into the c
 `geometry.status.complete` as `inputComplete` when the caller requires a complete upstream estimate.
 A present certificate admits a frame only when its word equals one. `pixelOrigin` defaults to
 `'center'`, the only supported convention. Query `(0, 0)` addresses the center of the top-left
-pixel. The valid image domain is the closed rectangle from `(0, 0)` to `(width − 1, height − 1)`.
+pixel. The valid image domain is `[-0.5, width − 0.5) × [-0.5, height − 0.5)`.
 Every input and output is one packed view. The output views are caller-owned and must have the exact
 row counts of `points` and `pairs.indices`.
 
@@ -23,7 +23,8 @@ contracts](../analysis-core/camera-geometry.md)
 
 The sampler requires each nonzero-weight bilinear corner to have a nonzero validity word, finite
 metric XYZ with positive Z, and a finite normal of length at least `1e-12`. It normalizes the
-weighted normal. When support is missing or the blend is unusable, it searches the inclusive
+weighted normal. Queries in the outer half-pixels skip bilinear sampling. Those queries, missing
+bilinear support and unusable blends use the inclusive
 Euclidean pixel radius (`searchRadius`, integer 0–8, default 2). It resolves close squared-distance
 comparisons using the exact dyadic pixel predicate, then breaks actual ties by uppermost row and
 then leftmost column. A zero radius disables fallback for fractional coordinates. Out-of-image and

@@ -50,8 +50,10 @@ defaults to zero. An insert is requested by default and requires source certific
 index greater than the last indexed frame. Query-only submissions can revisit older indices. The
 search runs before an accepted insertion, so the oldest retained frame is still eligible on the
 submission that replaces it. Search uses each live slot's bounded chronological rank as its stable
-ID so equal cosine scores sort by ascending full source frame index even after rollover or eviction.
-The gather converts winning ranks back to ring slots and publishes both index words.
+ID so equal computed cosine scores sort by ascending full source frame index even after rollover
+or eviction. Ranking and output use the delegated float32 scores, which can round slightly
+outside the cosine interval. The gather converts winning ranks back to ring slots and publishes
+both index words.
 
 `requiredCount` is the number of eligible resident descriptors, `count` is the number returned, and
 `overflow` indicates the intentional top-k cutoff. `complete = 1` certifies the source and the
@@ -108,7 +110,9 @@ Parameter-buffer settings packed by `getGPUPlaceRecognitionParameterValues`:
 
 Gather fixed-capacity absolute-pose inputs from resident LightGlue matches and rectified candidate
 depth. The default ID is `loop-pose-correspondences`. An optional `spatialContext` describes a
-local Cartesian world frame in metres.
+local Cartesian world frame in metres. Explicit angular units and known angular CRS identifiers
+are rejected. When a linear scale is declared or inferred from the CRS, it must be one metre per
+unit.
 
 | Port | Layout |
 | --- | --- |
@@ -119,8 +123,10 @@ local Cartesian world frame in metres.
 | `candidateDepth` | Fixed `width` and `height`, packed metric axial `depth` and `uint32` `validity`, a four-word frame stamp, a four-float `intrinsics` record, a 12-float `cameraToWorld` pose and a one-word `uint32` `status.complete`. Depth and calibration use the rectified candidate feature grid. |
 | `output` | One `float32x3` world point, `float32x2` current pixel and `uint32` validity per match slot, plus one `uint32` `status.complete` for the gather. |
 
-The contributor checks the 64-bit frame indices against retrieval, matching and depth, then
-checks source certificates and candidate calibration. It lifts each candidate keypoint with the
+The contributor compares the selected two-word retrieval ID with the frame index in the candidate
+match stamp. It then compares all four words, including timestamp, of the candidate match stamp
+with the candidate depth stamp and of the current match stamp with the retrieval query stamp.
+It also checks source certificates and candidate calibration. It lifts each candidate keypoint with the
 depth at its nearest pixel centre and the ray through its original subpixel position. World XYZ
 is NaN when a candidate point cannot be lifted. Current XY preserves the subpixel position when
 both sides are usable and is NaN otherwise. Use `output.validity` as the correspondence mask for
@@ -150,7 +156,8 @@ ID is `loop-pose-edge`.
 
 Acceptance requires `absolutePose.validity = 1`, a positive finite focal multiplier, qualifying
 inlier count and cost, and usable rigid poses and their required inverses. Translation components
-are bounded in magnitude by `MAXIMUM_GPU_POSE_INVERSION_TRANSLATION` (2¹²⁵ m). A rejection
+are bounded in magnitude by `MAXIMUM_GPU_POSE_INVERSION_TRANSLATION` (2¹²⁵ m). Bit-identical
+accepted candidate and current pose records yield exact identity. A rejection
 writes NaNs to the measurement and clears validity. On acceptance, bind the measurement to the
 corresponding direction port of `GPUPoseGraphOptimization`. The caller supplies graph topology
 and information matrices. Use disjoint writable output views in buffers separate from inputs.

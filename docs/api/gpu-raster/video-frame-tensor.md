@@ -23,10 +23,33 @@ width, height})` and `source: {kind: 'external', texture: handle}`. Acquire with
 live. The contributor samples the opaque input in a graph render pass into a reusable `rgba16float`
 attachment. Both source routes then use the same compute passes. The opaque route adds one
 full-frame attachment at eight bytes per pixel and stores straight RGBA as binary16 before
-filtering. Supply straight alpha in a copied or uploaded texture for the SmolVLM profile. The graph
+filtering. An external source accepts optional `alphaMode: 'straight' | 'premultiplied'`, defaulting
+to `'straight'`. Set it to `'premultiplied'` when the binding returns premultiplied RGB so the
+render pass can recover straight colour. Supply straight alpha in a copied or uploaded texture
+for the SmolVLM profile. The graph
 requires a fresh wrapper and a strictly increasing encoding frame ID. Media ownership, presentation,
 and decoder or camera scheduling belong to the caller. The source may be a WebCodecs `VideoFrame` or
 an `HTMLVideoElement` on either path.
+
+For a Chromium WebCodecs `VideoFrame` whose external binding returns premultiplied RGB, use:
+
+```ts
+import type {Device} from '@luma.gl/core';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+declare const device: Device;
+declare const graph: GPUCommandGraph;
+declare const frame: VideoFrame;
+declare const frameId: number;
+
+const {displayWidth: width, displayHeight: height} = frame;
+const handle = graph.importExternalTexture({id: 'camera-frame', width, height});
+const source = {kind: 'external', texture: handle, alphaMode: 'premultiplied'} as const;
+const texture = device.createExternalTexture({source: frame, colorSpace: 'srgb'});
+const externalTextures = {[handle.id]: {texture, frameId}};
+```
+
+Pass `source` to the tensor contributor and `externalTextures` when encoding the graph.
 
 | Preset | Grid and resize | Default normalization |
 | --- | --- | --- |
@@ -42,10 +65,15 @@ an `HTMLVideoElement` on either path.
 | `dinov2-classification` | Classification evaluation defaults, 256 short-edge resize and 224 center crop with antialiased byte cubic | ImageNet RGB |
 | `tinyclip` | 224 short-edge resize and center crop with antialiased byte cubic | OpenAI CLIP RGB |
 | `florence-2` | 768×768 stretch with antialiased byte bicubic and no centre crop | ImageNet RGB |
-| `smolvlm-single-view` | 512 square single view with white compositing of straight RGBA followed by antialiased byte Lanczos-3 | Mean and deviation 0.5 per channel |
+| `smolvlm-single-view` | 512 square single view with antialiased byte Lanczos-3 resize of premultiplied RGBA, then white compositing | Mean and deviation 0.5 per channel |
 
-`smolvlm-single-view` targets a processor configuration with image splitting and the initial
-longest-edge resize disabled. Use [`GPUSmolVLMFrameTiles`](#gpusmolvlmframetiles) for the 256M
+`smolvlm-single-view` defaults to one stretch with image splitting and the initial longest-edge
+resize disabled. Set `smolvlmInitialResize: true` to add the checkpoint's 2,048-pixel long-edge
+byte resize before the final stretch. This option requires the full source, the
+`smolvlm-single-view` preset and `resizeMode: 'stretch'`. The plan reports `initialResizeSize`.
+The short edge is scaled proportionally, truncated and rounded up to an even pixel count, with
+a minimum of one. The published affine still maps back to the original source.
+Use [`GPUSmolVLMFrameTiles`](#gpusmolvlmframetiles) for the 256M
 checkpoint's default split-image preprocessing. A 1024×512 source first resizes to 2048×1024 and
 produces eight local tiles and one global image. Pass `tensorSize` to select a fixed consumer grid,
 such as 512 square for RF-DETR Small.
@@ -56,7 +84,7 @@ profiles round to RGB bytes between the separable passes.
 
 ### Prepared versus raw image inputs
 
-- For `GPUFlorence2` encode, use `florence-2`, `imageSize: 768`, and pass the video output's float32 NCHW tensor, validity and `status.complete` as `image`. For `GPUSmolVLM`, use `smolvlm-single-view` and pass the same three views as one entry in `tiles`. The default model expects each tile to be float32 NCHW at 512×512. Both consumers check completeness and reject an image with any invalid pixel. Their prepared input paths skip resizing and normalization.
+- For `GPUFlorence2` encode, use `florence-2`, `imageSize: 768`, and pass the video output's float32 NCHW tensor, validity and `status.complete` as `image`. For `GPUSmolVLM`, use `smolvlm-single-view` and pass the same three views as one entry in `tiles`. Set `smolvlmInitialResize: true` to match the pinned checkpoint's preprocessing with image splitting disabled. The default model expects each tile to be float32 NCHW at 512×512. Both consumers check completeness and reject an image with any invalid pixel. Their prepared input paths skip resizing and normalization.
 - `GPURasterMonocularDepth`, `GPUImageGeometryEstimate`, and `GPUImageDenseFeatures` currently take raw planar RGB in [0, 1] and run their own model preprocessing. Use `moge-2-raw` for native MoGe-2. For the others, use `custom` with unit RGB and a grid accepted by the consumer. `GPUImageSegmentAnything2` takes planar RGB bands in [0, 255] and runs its own preprocessing. For raw byte-valued bands, use `custom` with standard deviations of 1/255 and zero means.
 
 For the native MoGe-2 contributor, use `moge-2-raw` with its default NCHW float32 layout and unit
@@ -96,11 +124,14 @@ values within the unsigned 64-bit frame index and signed 64-bit microsecond time
 publish identity on GPU, write the four words from `getGPUVideoFrameStampWords` into `frameStamp`
 before encoding and supply a 20-word `output.frameIdentity`. The GPU record contains low/high words
 for index and signed timestamp, source and tensor dimensions, the requested crop rectangle, the
-content rectangle, and float32 affine words. An invalid crop writes zeros to the four affine words.
+content rectangle, and float32 affine words. Each affine offset is rounded to float32 after
+combining it with the crop origin. An invalid crop writes zeros to the four affine words.
 Invalid normalization still records a valid crop geometry. For a tensor point in edge coordinates,
 multiply by the returned axis scale and add the offset. For a center index, first add 0.5 and
 subtract 0.5 after the affine. Clip boxes or masks to the content rectangle before mapping when
-padding is present.
+padding is present. Use `getGPUVideoFrameTensorIntrinsics` to map source pinhole calibration
+onto the tensor grid. It accepts the `{fx, fy, cx, cy}` object or the camera-rig
+`[fx, fy, cx, cy]` tuple and returns an object with integer-centre calibration.
 
 {/* parameters: GPUVideoFrameTensor generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 

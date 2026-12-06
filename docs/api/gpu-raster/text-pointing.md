@@ -32,7 +32,8 @@ when the crop origin changes. The graph rejects patch centers outside the half-o
 rectangle, then assigns remaining centers by the packed tensor-to-source affine. Omitting this port
 means patches tile the entire detector image evenly.
 
-For Florence, call `packGPUTextPointingPhraseProposals(decodeResult, phrase)` and pass the packed
+For Florence, call
+`packGPUTextPointingPhraseProposals(getFlorence2TextPointingProposals(decodeResult), phrase)` and pass the packed
 result to `uploadGPUTextPointingPhraseProposals(graph, packed)`. The adapter returns graph-ready
 `detections` and a `phrase-selected` query. Call its `destroy()` after the graph finishes using the
 uploaded buffers. Masks follow packed slot order. `output.instance` maps back to the original
@@ -43,7 +44,9 @@ Pack per-frame parameters with `getGPUTextPointingParameterValues`. The embeddin
 inclusive. Fit the cutoff and logistic confidence midpoint and scale on separate representative data
 for the chosen embedding route. `confidence = sigmoid(confidenceScale * (cosine -
 confidenceMidpoint))`. Hard NMS uses clipped boxes and walks scores descending, breaking ties by
-source row. IoU strictly above the threshold suppresses the lower-ranked row.
+source row. The lower-ranked row is suppressed when IoU from the packed box endpoints,
+rounded to nearest-even float32, strictly exceeds the packed cutoff. Near the cutoff the kernel
+uses exact endpoint products to decide which side the rounded ratio lies on.
 
 Leave an entry of `masks` unspecified to use the clipped box center. Box fallback uses subpixel
 center coordinates clamped to the first and last pixel centers on each axis for geometry sampling.
@@ -56,7 +59,10 @@ row-major foreground pixel. A supplied empty mask, failed certificate or nonfini
 that proposal before NMS.
 
 Read `points`, `confidence` and `instance` only below `output.status.count`. Each point is
-`[xCentre, yCentre, (xCentre + 0.5) / width, (yCentre + 0.5) / height]`. Supply `output.pixelPoints`
+`[xCentre, yCentre, xNorm, yNorm]`. Each normalized coordinate starts at
+`(centre + 0.5) / size`. Near a pixel edge the kernel can adjust the normalized word so
+converting back with the image size selects the same half-open pixel as the native coordinate.
+Supply `output.pixelPoints`
 to publish the same XY into a packed geometry query buffer. Its padded rows are NaN, so
 fixed-capacity geometry consumers can reject their tails. Convert live rows at serialization time
 with `getGPUTextPointingMolmoPoint(row, mediaIndex)`. Omit a nonfinite confidence from the Molmo
