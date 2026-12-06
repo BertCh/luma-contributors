@@ -206,6 +206,44 @@ Checked 2026-12-05 against the Ai2 blog and the Molmo3-4B and Molmo3-8B Hugging 
 - Camera coordinates use X right, Y down and Z forward in metres. Native pixels use integer centres and Molmo JSON uses an edge origin. Sampled depth is axial Z, with Euclidean range available separately. Shared GPU poses use 12 row-major float32 words, with four words for pinhole intrinsics and a separate five-word Brown–Conrady record in `k1, k2, p1, p2, k3` order. [Camera geometry contract](../modules/analysis/src/analysis-core/contracts/camera-geometry.ts)
 - Frame stamps use four `uint32` words for a 64-bit frame index and a signed 64-bit microsecond timestamp. Age uses source-frame differences. Camera availability is one word per camera, with stale reuse opt-in. Label slot zero is valid and `0xffffffff` marks background or missing IDs. The v1 object box uses 16 words, with extents along heading, up and their perpendicular. [Camera geometry contract](../modules/analysis/src/analysis-core/contracts/camera-geometry.ts) · [Object-box layout](../modules/analysis/src/pointcloud-analysis/object-boxes-3d/object-box-record.ts)
 - Grounding masks use compressed column-major COCO RLE. The AP3D comparison adapter expresses both box sources in a common +Z-up frame. [Mask encoding](../modules/analysis/src/gpu-spatial-analysis/spatial-perception-query/coco-mask-rle.ts) · [AP3D adapter](../examples/perception/molmo-reference/src/ap3d-box-adapter.ts)
+- The 2026-12-06 SP-BUDGET-01 rerun on Apple Metal wrote `.typecheck/perception-budget/perception-budget-2026-12-06t06-13-47-290z_apple_0355cccc9_2db1eaa9-32ce-4f73-ab4a-8a2dda4d9af4.json`. The capture records a dirty checkout at `0355cccc9` and timestamp-query availability. [Report path builder](../modules/analysis/test/gpu-raster/perception-budget/replay-report.ts)
+- The first pinned SmolVLM-256M-Instruct and Florence-2-base checkpoint runs passed on Apple Metal in headless Chromium on 2026-12-05 (12.4 s and 17.4 s). Each matched sampled stage activations and first-step logits within the test tolerances, with exact parity for 16 cached greedy tokens. These runs used one fixed prepared image per model and Florence's forced-BOS greedy policy. [SmolVLM qualification](../docs/api/gpu-raster/smolvlm.md#checkpoint-qualification) · [Florence-2 qualification](../docs/api/gpu-raster/florence2.md#checkpoint-qualification)
+
+### Testing pass 2026-12-06
+
+Three independent review rounds across 13 lanes reported 135, 115 and 47 findings,
+including 21, 16 and 18 marked blocker, respectively. The lanes wrote regression tests
+before fixes. Every lane's Node and WebGPU specs were rerun on Apple Metal after each round.
+
+The pinned SmolVLM-256M-Instruct and Florence-2-base checkpoints matched PyTorch. Maximum
+sampled relative L2 errors were 7.6e-6 and 1.3e-5, and maximum absolute first-step logit
+errors were 1.1e-4 and 3.1e-5, respectively. Both matched all 16 greedy tokens. Set
+`VITE_SMOLVLM_WEIGHTS` and `VITE_FLORENCE2_WEIGHTS` to opt in.
+[SmolVLM qualification](../docs/api/gpu-raster/smolvlm.md#checkpoint-qualification) ·
+[Florence-2 qualification](../docs/api/gpu-raster/florence2.md#checkpoint-qualification)
+
+The SmolVLM processor can resize the long edge to 2,048 pixels before the final stretch
+even with splitting disabled. The full-source single-view route supports that first byte
+resize with `smolvlmInitialResize: true`. Florence-2 defaults to three beams, repeated-trigram
+blocking and forced EOS at the length limit. The raw decoder keeps caller-controlled token
+feedback. The opt-in `selectFlorence2GenerationToken` helper applies n-gram blocking and
+forced EOS to a single greedy trajectory, with forced BOS handled by the caller.
+[Video tensor API](../docs/api/gpu-raster/video-frame-tensor.md#gpuvideoframetensor) ·
+[Generation helper](../modules/analysis/src/raster-analysis/florence2/florence2-generation.ts)
+
+The first SP-BUDGET-01 per-device benchmark failed. It passed after the scheduler fix.
+Benchmark JSON reports are written under `.typecheck/perception-budget/`.
+
+The wave opt-ins passed. Diagonal phase speed stayed within 2% at `kh = 3`, and both
+Berkhoff peak checks passed on the 0.0625 m GPU grid. At section 3 and plotted
+`y = +0.233874 m`, the 0.20 m CPU run gave `H/H₀ = 0.904` versus 2.207 measured.
+The archived 0.10 m CPU section 5 peak was 1.512, below the 1.52 floor. The archived GPU
+peak pass predates fixed-position checks, leaving agreement at the instrument locations
+unverified. [Nearshore qualification](../docs/api/gpu-raster/nearshore-waves.md)
+
+Some first-round float32 threshold fixes changed previously correct ordinary results.
+The second review caught them by comparing the old and new arithmetic on ordinary inputs
+as well as at the threshold.
 
 ## GPU-native spatial computing (research of 2026-12-01)
 

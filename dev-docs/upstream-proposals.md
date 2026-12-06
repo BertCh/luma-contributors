@@ -379,3 +379,17 @@ reserving a name or changing a handle. Test it against imported and transient bu
 textures, external textures and a free ID. Analysis contributors currently retry their own
 single-resource declarations through the public factories. The query would support early
 collision checks when composing published primitives with predictable resource names.
+
+### 47. Keep cosine scores in range before ranking
+
+The published `GPUSimilaritySearch` cosine scorer can exceed 1 on near-collinear inputs
+and rank a near match ahead of an identical descriptor. In luma.gl 10.0.0, the float32
+scorer trace for a query `[1,4]` against `[1,4+2^-14]` gives `1.0000001192092896`.
+The identical `[1,4]` candidate scores 1. The result can vary by backend.
+
+Reproduce through the public cosine search with those candidates in that order and
+top-k one. First request both scores to check the scorer, then use top-k one to check
+selection. Keep finite cosine scores in `[-1,1]` and give identical nonzero descriptors 1.
+Apply the correction before candidate ranking and merging, and verify that the earlier
+candidate wins the tie when both scores round to 1. Rerun the downstream chronological
+tie case in `gpu-place-recognition.spec.ts`.
