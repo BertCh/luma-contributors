@@ -10,19 +10,17 @@ import {
   type GPUPerceptionMetricsProps
 } from '../../../../modules/analysis/src/raster-analysis/perception-metrics/index';
 import {prepareMolmoReferenceMasks} from '../../molmo-reference/src/reference-evaluation';
-import type {
-  MolmoReferenceAnswer,
-  MolmoReferenceEntry
+import {
+  isVerifiedMolmoReferencePair,
+  type MolmoReferenceAnswer,
+  type MolmoReferenceEntry
 } from '../../molmo-reference/src/reference-loader';
 import type {ImageSize} from './room';
 import type {SceneBuffers} from './scene-buffers';
 
 type CompactPointMetricsOutput = Extract<
   GPUPerceptionMetricsProps,
-  {
-    metric: 'points';
-    compactPrediction: GPUPerceptionCompactPointRows;
-  }
+  {metric: 'points'; compactPrediction: GPUPerceptionCompactPointRows}
 >['output'];
 
 export type PointReferenceMasks = {
@@ -56,6 +54,11 @@ export function addPointReferenceComparison(
       /^[0-9a-f]{64}$/.test(prediction.sourceSha256) &&
       entry.sha256 === prediction.sourceSha256,
     'reference.entry.sha256 must match the SHA-256 digest in prediction.sourceSha256'
+  );
+  validateRequirement(
+    id,
+    isVerifiedMolmoReferencePair(entry, answer),
+    'reference.answer must be loaded and verified against reference.entry.answerSha256'
   );
   const masks = prepareMolmoReferenceMasks(
     entry,

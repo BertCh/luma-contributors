@@ -5,6 +5,7 @@
 // Sprint-local entry points. The lead will add these exports to the public family barrels.
 import {
   getGPUObjectBoxAxes,
+  GPU_OBJECT_BOX_FLAGS,
   GPU_OBJECT_BOX_RECORD_LAYOUT,
   GPU_OBJECT_BOX_STATUS,
   GPUObjectBoxes3D
@@ -84,6 +85,12 @@ export function addObjectScene(
 }
 
 export type ObjectScene = ReturnType<typeof addObjectScene>;
+
+export function isObservedSceneBox(words: Uint32Array, row: number): boolean {
+  return (
+    (words[row * BOX_LAYOUT.strideWords + BOX_LAYOUT.flags] & GPU_OBJECT_BOX_FLAGS.occupied) !== 0
+  );
+}
 
 export function readSceneBoxes(words: Uint32Array): SceneBox[] {
   const floats = new Float32Array(words.buffer, words.byteOffset, words.length);

@@ -22,6 +22,10 @@ def is_finite_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def is_clip_time(value):
+    return is_finite_number(value) and value >= 0
+
+
 def is_index(value):
     return is_finite_number(value) and 0 <= value <= MAXIMUM_SAFE_INDEX and value == int(value)
 
@@ -84,6 +88,8 @@ def validate_coordinate(coordinate, kind, path):
             require(is_finite_number(coordinate.get(name)), f"{path}.{name}", "must be finite")
             normalized = coordinate.get(f"{name}_norm")
             require(normalized is None or is_finite_number(normalized), f"{path}.{name}_norm", "must be finite or null")
+    if kind in ("points_3d", "points_normal") and "time" in coordinate:
+        require(is_clip_time(coordinate["time"]), f"{path}.time", "must be finite and nonnegative")
     if kind == "points_3d":
         require(is_finite_number(coordinate.get("depth")), f"{path}.depth", "must be finite")
     elif kind == "points_normal":
@@ -92,8 +98,7 @@ def validate_coordinate(coordinate, kind, path):
                 all(name in coordinate and coordinate[name] is None for name in fields),
                 path, "must supply three finite normal components or three nulls")
     elif kind in ("video_points", "video_tracks"):
-        time = coordinate.get("time")
-        require(is_finite_number(time) and time >= 0, f"{path}.time", "must be finite and nonnegative")
+        require(is_clip_time(coordinate.get("time")), f"{path}.time", "must be finite and nonnegative")
         if kind == "video_tracks" or "object_id" in coordinate:
             require(is_index(coordinate.get("object_id")), f"{path}.object_id", "must be a nonnegative safe integer")
     elif kind == "camera_intrinsics":
@@ -142,6 +147,10 @@ def validate_wire_element(element, index):
         require(isinstance(masks, list), f"{path}.masks", "must be an array")
         require(media_indices is None or (isinstance(media_indices, list) and len(media_indices) == len(masks)
                 and all(map(is_index, media_indices))), f"{path}.mm_ids", "must have one nonnegative index per mask or be null")
+        if "times" in element:
+            times = element["times"]
+            require(isinstance(times, list) and len(times) == len(masks) and all(map(is_clip_time, times)),
+                    f"{path}.times", "must contain one nonnegative clip time per mask")
         for mask_index, mask in enumerate(masks):
             validate_mask(mask, f"{path}.masks[{mask_index}]")
         return

@@ -29,6 +29,7 @@ type Session = {
   frameStartedAt: number;
   lastVideoTime: number;
   startedAt?: number;
+  lastCompletedAt?: number;
 };
 
 function element<ElementType extends HTMLElement>(id: string): ElementType {
@@ -189,6 +190,8 @@ async function start(): Promise<void> {
     step = false;
     answer.textContent = '';
     question.value = 'scene';
+    destinationColumn.value = String(pipeline.goalIndex % MAP.width);
+    destinationRow.value = String(Math.floor(pipeline.goalIndex / MAP.width));
     const depthRowLabel = timingRows.get('reproject')?.[0].parentElement?.querySelector('th');
     if (depthRowLabel)
       depthRowLabel.textContent = video ? 'Display depth transport' : 'Depth reprojection';
@@ -343,7 +346,10 @@ async function start(): Promise<void> {
       : `Frame ${Math.max(0, frame + 1)} / ${REPLAY_FRAMES} · ${(Math.max(0, frame) / REPLAY_RATE).toFixed(2)} s`;
     if (now - lastTimingUpdate < 180) return;
     lastTimingUpdate = now;
-    const elapsed = Math.max(0.25, (now - (current.startedAt ?? now)) / 1000);
+    // A pending submission already contributes to stage counts. Freeze the clock
+    // at the latest completion only once playback is paused and the frame is idle.
+    const endpoint = playing || current.busy ? now : (current.lastCompletedAt ?? now);
+    const elapsed = Math.max(0.25, (endpoint - (current.startedAt ?? now)) / 1000);
     const readings = new Map(
       current.pipeline.stageReadings.map(reading => [reading.name, reading])
     );
@@ -385,6 +391,7 @@ async function start(): Promise<void> {
         current,
         queue.onSubmittedWorkDone(),
         () => {
+          current.lastCompletedAt = performance.now();
           if (session === current && !playing && !current.stopped) {
             try {
               current.pipeline.route();

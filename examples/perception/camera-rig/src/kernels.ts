@@ -3,9 +3,13 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  getGPUCameraRecordLoadWGSL,
   GPU_CAMERA_AVAILABILITY,
+  GPU_POSE_RECORD_LAYOUT,
   GPU_CAMERA_GEOMETRY_WGSL
 } from '../../../../modules/analysis/src/analysis-core/contracts/camera-geometry';
+import {VALID_MATRIX_POSE_BASIS_WGSL} from '../../../../modules/analysis/src/analysis-core/contracts/pose-record-convert-kernels';
+import {IS_FINITE_VALUE_WGSL} from '../../../../modules/analysis/src/analysis-core/kernels/wgsl-common';
 import {
   GPU_OBJECT_BOX_FLAGS,
   GPU_OBJECT_BOX_RECORD_LAYOUT as BOX,
@@ -155,6 +159,10 @@ export function detectionRecords(cameraIndex: number): string {
   let centre = project(camera, (box.minimum + box.maximum) * 0.5);
   let projected = projectPinhole(vec3f(centre.xy, max(centre.z, 1e-6)), INTRINSICS);
   let packedSupport = support[cameraIndex * ${TRACK_CAPACITY}u + box.label];
+  let supportCount = packedSupport & 0x7fffffffu;
+  let touchesBorder = (packedSupport & 0x80000000u) != 0u;
+  let evidence = select(0u, ${GPU_OBJECT_BOX_FLAGS.touchesImageBorder}u, touchesBorder) |
+    select(0u, ${GPU_OBJECT_BOX_FLAGS.occupied}u, supportCount > 0u);
   var seen = false;
   if (cameraValidity[cameraIndex] == ${GPU_CAMERA_AVAILABILITY.available}u && centre.z > 0.0 &&
     all(projected >= vec2f(-0.5)) && all(projected < vec2f(f32(WIDTH), f32(HEIGHT)) - vec2f(0.5))) {
@@ -170,9 +178,11 @@ export function detectionRecords(cameraIndex: number): string {
   if (!seen) {
     for (var word = 0u; word <= ${BOX.yaw}u; word++) { boxes[base + word] = 0x7fc00000u; }
     for (var word = ${BOX.supportPixelCount}u; word < ${BOX.strideWords}u; word++) { boxes[base + word] = 0u; }
+    boxes[base + ${BOX.supportPixelCount}u] = supportCount;
     boxes[base + ${BOX.status}u] = ${BOX_STATUS.tooFewPoints}u;
     boxes[base + ${BOX.objectId}u] = ${BACKGROUND_LABEL}u;
     boxes[base + ${BOX.classId}u] = ${BACKGROUND_LABEL}u;
+    boxes[base + ${BOX.flags}u] = evidence;
     return;
   }
 
@@ -190,17 +200,56 @@ export function detectionRecords(cameraIndex: number): string {
   if (cosine > 0.0) {
     yaw = clamp(atan2(sine, cosine), -1.5707963, 1.5707963);
   }
-  let touchesBorder = (packedSupport & 0x80000000u) != 0u;
   for (var axis = 0u; axis < 3u; axis++) {
     boxes[base + ${BOX.center}u + axis] = bitcast<u32>(centre[axis]);
     boxes[base + ${BOX.size}u + axis] = bitcast<u32>(extent[axis]);
   }
   boxes[base + ${BOX.yaw}u] = bitcast<u32>(yaw);
-  boxes[base + ${BOX.supportPixelCount}u] = packedSupport & 0x7fffffffu;
+  boxes[base + ${BOX.supportPixelCount}u] = supportCount;
   boxes[base + ${BOX.status}u] = select(${BOX_STATUS.ok}u, ${BOX_STATUS.partial}u, touchesBorder);
   boxes[base + ${BOX.confidence}u] = bitcast<u32>(1.0);
   boxes[base + ${BOX.classId}u] = 1u;
   boxes[base + ${BOX.objectId}u] = box.label;
-  boxes[base + ${BOX.flags}u] = select(0u, ${GPU_OBJECT_BOX_FLAGS.touchesImageBorder}u, touchesBorder);
+  boxes[base + ${BOX.flags}u] = evidence;
 `;
 }
+
+// The startup column stores the rig anchor, the camera-to-rig table, then the
+// existing CPU-packed camera-to-world table. Reuse those exact float32 words
+// when the resident pose has not changed.
+export const RIG_RECONSTRUCTION_POSE_DECLARATIONS = /* wgsl */ `
+${GPU_CAMERA_GEOMETRY_WGSL}
+${IS_FINITE_VALUE_WGSL}
+${VALID_MATRIX_POSE_BASIS_WGSL}
+${getGPUCameraRecordLoadWGSL('cameraToRig', 'pose')}
+${getGPUCameraRecordLoadWGSL('rigToWorld', 'pose')}
+fn usableRigPose(pose: array<f32, ${GPU_POSE_RECORD_LAYOUT.wordCount}>) -> bool {
+  let translation = poseRecordTranslation(pose);
+  return poseConvertIsRigid(poseRecordRotation(pose)) &&
+    isFiniteValue(translation.x) && isFiniteValue(translation.y) && isFiniteValue(translation.z);
+}
+`;
+
+export const RIG_RECONSTRUCTION_POSE = /* wgsl */ `
+  let poseWords = ${GPU_POSE_RECORD_LAYOUT.wordCount}u;
+  let row = index * poseWords;
+  let camera = load_cameraToRig(cameraToRigOffset + row);
+  let world = load_rigToWorld(rigToWorldOffset);
+  var result: array<f32, ${GPU_POSE_RECORD_LAYOUT.wordCount}>;
+  if (usableRigPose(camera) && usableRigPose(world)) {
+    var atStartup = true;
+    for (var word = 0u; word < poseWords; word++) {
+      atStartup = atStartup &&
+        bitcast<u32>(world[word]) == bitcast<u32>(startup[startupOffset + word]) &&
+        bitcast<u32>(camera[word]) == bitcast<u32>(startup[startupOffset + poseWords + row + word]);
+    }
+    if (atStartup) {
+      let start = startupOffset + (${CAMERAS.length}u + 1u) * poseWords + row;
+      for (var word = 0u; word < poseWords; word++) { result[word] = startup[start + word]; }
+    } else {
+      result = composePoseRecords(camera, world);
+    }
+  }
+  // The zero record rejects an invalid pose in TSDF's existing pose validator.
+  for (var word = 0u; word < poseWords; word++) { cameraToWorld[cameraToWorldOffset + row + word] = result[word]; }
+`;

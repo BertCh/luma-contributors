@@ -7,9 +7,7 @@ import {
   GPU_FRAME_STAMP_LAYOUT,
   packGPUFrameStamp,
   packGPUPinholeRecord,
-  packGPUPoseRecord,
-  transformPosePoint,
-  unprojectPinhole
+  packGPUPoseRecord
 } from '../../../modules/analysis/src/analysis-core/contracts/camera-geometry';
 import {submitGPUCommandGraphWithTimings} from '@luma-contributors/analysis/computation-record';
 import {readMolmoGrounding} from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -23,15 +21,28 @@ import {
 } from '../../../modules/analysis/src/pointcloud-analysis/object-boxes-3d/object-box-record';
 import {
   referenceFittedCratePlinthGap,
+  referenceReplayBounds,
   referenceReplayPixel,
+  referenceReplayPointToWorld,
   referenceReplayRgb,
   referenceVisibleCratePlinthGap
 } from './replay-reference';
 import {addWalkaroundDepthScale} from './src/depth-scale';
-import {addWalkaroundKernel, getBindings, IMAGE_WGSL, VIDEO_TRANSPORT_DEPTH} from './src/kernels';
+import {
+  addWalkaroundKernel,
+  getBindings,
+  IMAGE_WGSL,
+  ANCHOR_FLOW,
+  REPLAY_INGEST,
+  SCENE_WGSL,
+  VIDEO_FLOW,
+  VIDEO_TRANSPORT_DEPTH
+} from './src/kernels';
 import {
   ACCEPTED_OBJECT_OBSERVATION_WGSL,
+  addReplayImageExtents,
   addWalkaroundImageBoxes,
+  addWalkaroundLabelPublication,
   addWalkaroundLiveObjects
 } from './src/object-masks';
 import {addLiveObjectObservations, initialObjectRecords} from './src/object-records';
@@ -51,8 +62,6 @@ import {
   MAP,
   MAP_CELLS,
   NO_CELL,
-  packReplayCameraToWorld,
-  PINHOLE,
   PIXELS,
   VOLUME
 } from './src/scene';
@@ -106,7 +115,26 @@ it('runs the scheduled RGB-D replay through depth alignment, mask motion and sig
   try {
     expect(pipeline.step(0)).toEqual(['ingest', ...FRESH]);
     const {columns} = pipeline;
+    const jadeBox = (column: typeof columns.boxes) =>
+      Promise.all([4, 5, 6, 7].map(word => readFloat(column, word)));
+    const exactJadeBounds = async () => {
+      const labels = await readMask(columns.exactLabels);
+      const bounds = [160, 96, -1, -1];
+      labels.forEach((label, pixel) => {
+        if (label !== 1) return;
+        const column = pixel % 160;
+        const row = Math.floor(pixel / 160);
+        bounds[0] = Math.min(bounds[0], column);
+        bounds[1] = Math.min(bounds[1], row);
+        bounds[2] = Math.max(bounds[2], column);
+        bounds[3] = Math.max(bounds[3], row);
+      });
+      return bounds.map((coordinate, edge) => coordinate + (edge < 2 ? -0.5 : 0.5));
+    };
     const exactLabels = await readMask(columns.labels);
+    const background = 30 * IMAGE.width + 79;
+    expect(exactLabels[background]).toBe(GPU_BACKGROUND_LABEL);
+    expect(await readUint(columns.labelValidity, background)).toBe(1);
     const center = 48 * IMAGE.width + 80;
     for (const [column, row] of [
       [40, 64],
@@ -119,14 +147,20 @@ it('runs the scheduled RGB-D replay through depth alignment, mask motion and sig
       const address = row * IMAGE.width + column;
       expect(exactLabels[address]).toBe(expected.label);
       expect(await readFloat(columns.depth, address)).toBeCloseTo(expected.depth, 4);
-      if (expected.label !== GPU_BACKGROUND_LABEL) {
-        for (const [channel, component] of referenceReplayRgb(column, row).entries()) {
-          expect(await readFloat(columns.rgb, channel * PIXELS + address)).toBeCloseTo(
-            component,
-            3
-          );
-        }
+      for (const [channel, component] of referenceReplayRgb(column, row).entries()) {
+        expect(await readFloat(columns.rgb, channel * PIXELS + address)).toBeCloseTo(component, 3);
       }
+    }
+    // Independently evaluated RGBA8 channels for floor and back wall, before normalization.
+    for (const [column, row, rgb8] of [
+      [80, 90, [70, 90, 111]],
+      [79, 30, [111, 136, 166]]
+    ] as const) {
+      const address = row * IMAGE.width + column;
+      const channels = await Promise.all(
+        [0, 1, 2].map(channel => readFloat(columns.rgb, channel * PIXELS + address))
+      );
+      expect(channels.map(value => Math.round(255 * value))).toEqual(rgb8);
     }
     expect(await readUint(columns.tsdfValidity, voxel(16, 6, 22))).toBe(1);
     expect(await readFloat(columns.tsdf, voxel(16, 6, 22))).toBeCloseTo((4.63 - 4.625) / 0.38, 4);
@@ -154,6 +188,16 @@ it('runs the scheduled RGB-D replay through depth alignment, mask motion and sig
     ]);
 
     expect(pipeline.step(1)).toEqual(PROPAGATED);
+    const discontinuity = 40 * IMAGE.width + 96;
+    expect(referenceReplayPixel(getReplayCamera(1), 96, 40).label).toBe(GPU_BACKGROUND_LABEL);
+    expect(await readUint(columns.exactLabels, discontinuity)).toBe(GPU_BACKGROUND_LABEL);
+    expect(await readUint(columns.labels, discontinuity)).toBe(GPU_BACKGROUND_LABEL);
+    expect(await readUint(columns.labelValidity, discontinuity)).toBe(0);
+    expect(await readUint(columns.labels, background)).toBe(GPU_BACKGROUND_LABEL);
+    expect(await readUint(columns.labelValidity, background)).toBe(1);
+    const uncovered = 30 * IMAGE.width + 159; // Right border moves beyond the previous image.
+    expect(await readUint(columns.labels, uncovered)).toBe(GPU_BACKGROUND_LABEL);
+    expect(await readUint(columns.labelValidity, uncovered)).toBe(0);
     expect(await readUint(columns.age, center)).toBe(1);
     const currentDepth = await readFloat(columns.depth, center);
     const expectedDepth = referenceReplayPixel(getReplayCamera(1), 80, 48).depth;
@@ -168,6 +212,9 @@ it('runs the scheduled RGB-D replay through depth alignment, mask motion and sig
     expect(await readUint(columns.labels, silhouette)).toBe(2);
     expect(await readUint(columns.boxAge, 2)).toBe(5);
     expect(await readFloat(columns.referenceFlowU, center)).toBeGreaterThan(3.5);
+    expect(await exactJadeBounds()).toEqual(referenceReplayBounds(getReplayCamera(5), 1));
+    expect(await jadeBox(columns.boxes)).toEqual(await jadeBox(columns.warpedBoxes));
+    expect(await readUint(columns.boxAge, 1)).toBe(5);
 
     expect(pipeline.step(6)).toEqual(['ingest', 'flow', 'reproject', ...FRESH]);
     const metric = referenceReplayPixel(getReplayCamera(6), 80, 48).depth;
@@ -181,7 +228,28 @@ it('runs the scheduled RGB-D replay through depth alignment, mask motion and sig
     // prior is 0.02, and the filter has elapsed one bootstrap frame plus six source frames.
     const varianceAtSix = 0.02 + 7 / 300;
     expect(await readFloat(columns.scaleVariance, 0)).toBeCloseTo(varianceAtSix, 5);
-    expect(pipeline.step(7, undefined, {sequence: 10, timestampMicroseconds: 333333})).toEqual(
+    expect(pipeline.step(7)).toEqual(PROPAGATED);
+    const jadeEdge = 64 * 160 + 115;
+    // The exact Jade point on column 115 projects into frame-six background at (116, 64).
+    expect(referenceReplayPixel(getReplayCamera(7), 115, 64).label).toBe(1);
+    expect(referenceReplayPixel(getReplayCamera(6), 116, 64).label).toBe(GPU_BACKGROUND_LABEL);
+    expect(await readUint(columns.exactLabels, jadeEdge)).toBe(1);
+    expect(await readUint(columns.labels, jadeEdge)).toBe(GPU_BACKGROUND_LABEL);
+    expect(await readUint(columns.labelValidity, jadeEdge)).toBe(0);
+    const exactBounds = await exactJadeBounds();
+    expect(exactBounds).toEqual(referenceReplayBounds(getReplayCamera(7), 1));
+    expect(exactBounds[2]).toBe(115.5);
+    expect(await readUint(columns.warpedBoxValidity, 1)).toBe(1);
+    expect(await readUint(columns.boxValidity, 1)).toBe(1);
+    const propagatedBounds = await jadeBox(columns.boxes);
+    expect(propagatedBounds).toEqual(await jadeBox(columns.warpedBoxes));
+    // Independent rays give the reference edge 115.5 and a median shift of -0.891 px.
+    expect(propagatedBounds[2]).toBeGreaterThan(114.5);
+    expect(propagatedBounds[2]).toBeLessThan(115);
+    expect(await readUint(columns.warpedBoxAge, 1)).toBe(1);
+    expect(await readUint(columns.boxAge, 1)).toBe(1);
+    expect(await readUint(columns.boxDrift, 1)).toBe(0); // Flow range is below 0.069 px, threshold 3.
+    expect(pipeline.step(8, undefined, {sequence: 10, timestampMicroseconds: 333333})).toEqual(
       PROPAGATED
     );
     expect(await readFloat(columns.scaleVariance, 0)).toBeCloseTo(varianceAtSix, 5);
@@ -205,6 +273,26 @@ it('runs the scheduled RGB-D replay through depth alignment, mask motion and sig
     expect(
       await readUint(columns.frameIdentity, GPU_FRAME_STAMP_LAYOUT.timestampMicrosecondsLow)
     ).toBe(1100000);
+
+    pipeline.step(306);
+    expect((await readMask(columns.previousLabels)).includes(1)).toBe(false);
+    expect(await readUint(columns.boxValidity, 1)).toBe(0);
+    pipeline.step(307);
+    const jadePixels = [...(await readMask(columns.exactLabels)).entries()].flatMap(
+      ([pixel, label]) => (label === 1 ? [pixel] : [])
+    );
+    expect(jadePixels).toEqual(Array.from({length: 60}, (_, row) => (row + 36) * 160 + 159));
+    expect((await readMask(columns.labels)).includes(1)).toBe(false);
+    expect(await readUint(columns.warpedBoxValidity, 1)).toBe(0);
+    expect(await readUint(columns.boxValidity, 1)).toBe(0);
+    expect(await readUint(columns.boxAge, 1)).toBe(1); // elapsed since reference, even when unavailable
+
+    pipeline.step(354);
+    pipeline.step(359);
+    expect(await readUint(columns.boxValidity, 1)).toBe(1);
+    expect(await readUint(columns.boxAge, 1)).toBe(5);
+    expect(await exactJadeBounds()).toEqual(referenceReplayBounds(getReplayCamera(359), 1));
+    expect(await jadeBox(columns.boxes)).toEqual(await jadeBox(columns.warpedBoxes));
   } finally {
     pipeline.destroy();
   }
@@ -323,6 +411,23 @@ it('clears a stale route on the next ordinary map update and refuses seeds acros
     pipeline.route();
     expect(await readUint(columns.routeSeed)).toBe(NO_CELL);
     expect(await readMask(columns.routeMask)).toEqual(new Uint32Array(MAP_CELLS));
+
+    pipeline.step(18);
+    expect(await readUint(columns.source)).toBe(144);
+    const adjacent = new Uint32Array(MAP_CELLS);
+    adjacent.fill(1, 144, 146);
+    columns.map.buffer.write(adjacent);
+    columns.traversable.buffer.write(adjacent);
+    pipeline.setGoal(145);
+    pipeline.route();
+    expect(await readUint(columns.routeSeed)).toBe(144);
+    expect(await readMask(columns.routeMask)).toEqual(adjacent);
+    pipeline.step(21);
+    expect(await readUint(columns.source)).toBe(145);
+    expect(await readUint(columns.routeSeed)).toBe(145);
+    const expectedRoute = new Uint32Array(MAP_CELLS);
+    expectedRoute[145] = 1;
+    expect(await readMask(columns.routeMask)).toEqual(expectedRoute);
   } finally {
     pipeline.destroy();
   }
@@ -498,6 +603,92 @@ it('reports current live center depth only for certified fresh pixels and preser
     run(replay);
     expect(await readFloat(columns.answer, QUERY_ANSWER_LAYOUT.centerDepth)).toBe(4);
 
+    const depths = new Float32Array(PIXELS).fill(4);
+    const previousValidity = new Uint32Array(PIXELS).fill(1);
+    const flow = new Float32Array(2 * PIXELS);
+    depths.set([2, 8, 0, -1, NaN, Infinity, 3, 5]);
+    previousValidity[6] = 0;
+    flow[0] = 0.4999999701976776; // Largest float32 below 0.5 at the first column.
+    flow[IMAGE.width] = 0.5; // Exactly on the boundary, with the same source depths.
+    flow[PIXELS + IMAGE.width] = -1;
+    flow[7] = NaN;
+    flow[IMAGE.width - 1] = 0.5;
+    columns.previousDepth.buffer.write(depths);
+    columns.previousValidity.buffer.write(previousValidity);
+    columns.flow.buffer.write(flow);
+    run(transported);
+    expect(await readFloat(columns.depth, 0)).toBe(2);
+    expect(await readFloat(columns.depth, IMAGE.width)).toBe(8);
+    expect(await readUint(columns.validity, 0)).toBe(1);
+    expect(await readUint(columns.validity, IMAGE.width)).toBe(1);
+    for (const pixel of [2, 3, 4, 5, 6, 7, IMAGE.width - 1]) {
+      expect(await readFloat(columns.depth, pixel)).toBe(0);
+      expect(await readUint(columns.validity, pixel)).toBe(0);
+      expect(await readUint(columns.age, pixel)).toBe(0);
+    }
+
+    // A single kernel dispatch covers 24 seeded spatial taps with negative,
+    // positive and exact half-pixel movement, varied history age, and invalid data.
+    const age = new Uint32Array(PIXELS);
+    const samplePixels: number[] = [];
+    for (let pixel = 0; pixel < PIXELS; pixel++) {
+      depths[pixel] = 1 + (pixel % 107) / 16;
+      previousValidity[pixel] = Number(pixel % 13 !== 0);
+      age[pixel] = pixel % 37;
+    }
+    flow.fill(0);
+    const displacements = [-1.5, -0.5000000596046448, -0.5, -0.25, 0.4999999701976776, 0.5, 1.75];
+    let seed = 24859;
+    for (let testCase = 0; testCase < 24; testCase++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const column = 5 + ((seed >>> 17) % 146);
+      const row = 3 + 3 * testCase;
+      const pixel = row * IMAGE.width + column;
+      samplePixels.push(pixel);
+      flow[pixel] = displacements[testCase % 7];
+      flow[pixel + PIXELS] = displacements[(Math.floor(testCase / 7) * 3 + testCase + 2) % 7];
+    }
+    samplePixels.push(0, 1, 2, IMAGE.width - 1);
+    // The lower edge is closed and the upper edge is open. Exactly 30 frames is usable.
+    flow[0] = -0.5;
+    flow[1] = -0.5000000596046448;
+    flow[IMAGE.width - 1] = 0.5;
+    previousValidity[0] = 1;
+    age[0] = 23;
+    age[1] = 24;
+    columns.previousDepth.buffer.write(depths);
+    columns.previousValidity.buffer.write(previousValidity);
+    columns.previousAge.buffer.write(age);
+    columns.frameGap.buffer.write(Uint32Array.of(7));
+    columns.flow.buffer.write(flow);
+    run(transported);
+    const [actualDepth, actualValidity, actualAge] = await Promise.all([
+      columns.depth.buffer.readAsync(),
+      readMask(columns.validity),
+      readMask(columns.age)
+    ]);
+    const computed = new Float32Array(actualDepth.buffer, actualDepth.byteOffset, PIXELS);
+    for (const pixel of samplePixels) {
+      // Float64 can express integer plus each of the selected binary32 offsets
+      // exactly. The shader copies depth bits, so exact output equality is required.
+      const column = Math.floor((pixel % IMAGE.width) + flow[pixel] + 0.5);
+      const row = Math.floor(Math.floor(pixel / IMAGE.width) + flow[pixel + PIXELS] + 0.5);
+      const source = row * IMAGE.width + column;
+      const usable =
+        column >= 0 &&
+        column < IMAGE.width &&
+        row >= 0 &&
+        row < IMAGE.height &&
+        previousValidity[source] === 1 &&
+        age[source] + 7 <= 30;
+      expect(computed[pixel]).toBe(usable ? depths[source] : 0);
+      expect(actualValidity[pixel]).toBe(Number(usable));
+      expect(actualAge[pixel]).toBe(usable ? age[source] + 7 : 0);
+    }
+    columns.frameGap.buffer.write(Uint32Array.of(0));
+    run(transported);
+    expect(await readMask(columns.validity)).toEqual(new Uint32Array(PIXELS));
+
     columns.rawDepth.buffer.write(new Float32Array(PIXELS).fill(3));
     columns.rawValidity.buffer.write(new Uint32Array(PIXELS).fill(1));
     columns.depthComplete.buffer.write(Uint32Array.of(0));
@@ -620,6 +811,13 @@ it('withholds an anchor until depth, rank and subsequent tracking are certified'
     run();
     expect(await readUint(columns.poseValidity)).toBe(1);
     expect(await readFloat(columns.anchorDepth, 0)).toBe(nextDepth[0]);
+
+    // Last sample in the first odometry row has X=153 and Y=5. Its
+    // displacement is strictly below 6.5, but the absolute sum rounds to 159.5.
+    const matchPixel = 5 * 160 + 153;
+    columns.matchFlow.buffer.write(Float32Array.of(6.499999523162842), matchPixel * 4);
+    run();
+    expect(await readFloat(columns.previousCoordinates, 2 * 23)).toBe(159.5 - 2 ** -16);
   } finally {
     compiled.destroy();
     buffers.destroy();
@@ -685,14 +883,16 @@ it('uses shared camera-to-world geometry for ray endpoints and stamps the transf
     pipeline.step(0);
     pipeline.step(6);
     const {columns} = pipeline;
-    const pose = packReplayCameraToWorld(getReplayCamera(6));
+    const camera = getReplayCamera(6);
     expect(await readUint(columns.cameraAvailability)).toBe(1);
     expect(await readUint(columns.rayMask)).toBe(1);
     // GPUDepthUnprojection's stride-four grid starts at pixel (0, 0).
-    const expectedRay = transformPosePoint(
-      pose,
-      unprojectPinhole([0, 0], await readFloat(columns.depth, 0), PINHOLE)
-    );
+    const axialDepth = await readFloat(columns.depth, 0);
+    const expectedRay = referenceReplayPointToWorld(camera, [
+      -0.795 * axialDepth,
+      -0.475 * axialDepth,
+      axialDepth
+    ]);
     const {center, status, objectId} = GPU_OBJECT_BOX_RECORD_LAYOUT;
     expect(await readUint(columns.cameraBoxRecords, status)).toBeLessThanOrEqual(
       GPU_OBJECT_BOX_STATUS.partial
@@ -700,7 +900,7 @@ it('uses shared camera-to-world geometry for ray endpoints and stamps the transf
     const boxCenter = await Promise.all(
       [0, 1, 2].map(axis => readFloat(columns.cameraBoxRecords, center + axis))
     );
-    const expectedBox = transformPosePoint(pose, [boxCenter[0], boxCenter[1], boxCenter[2]]);
+    const expectedBox = referenceReplayPointToWorld(camera, boxCenter);
     for (const axis of [0, 1, 2]) {
       expect(await readFloat(columns.rayEnds, axis)).toBeCloseTo(expectedRay[axis], 4);
       expect(await readFloat(columns.objectRecords, center + axis)).toBeCloseTo(
@@ -962,12 +1162,33 @@ it('withholds truncated component adoption and uses map height, map up and remap
     expect(await readMask(columns.objectRecords)).toEqual(retained);
     expect(await readMask(columns.objectStamps)).toEqual(retainedStamps);
 
+    submit(14, []);
+    expect(await readUint(observations.componentCount)).toBe(0);
+    expect(await readUint(observations.componentComplete)).toBe(1);
+    expect(await readUint(columns.freshObjectObservation)).toBe(1);
+    expect(await readMask(columns.boxValidity)).toEqual(Uint32Array.of(0, 0, 0));
+    expect(await readMask(columns.objectRecords)).toEqual(retained);
+    expect(await readMask(columns.objectStamps)).toEqual(retainedStamps);
+
     // Slot one was reacquired from component zero and now occupies the first visible result row.
     columns.objectRecords.buffer.write(
       Uint32Array.of(GPU_OBJECT_BOX_STATUS.tooFewPoints),
       4 * record.status
     );
     await expect(askWalkaround(liveQuery, 'scene')).resolves.toBe('Obstacle 2');
+
+    submit(15, [
+      [20, 20, 2],
+      [100, 30, 2.7],
+      [60, 32, 3.4]
+    ]);
+    expect(await readUint(observations.componentCount)).toBe(3);
+    expect(await readUint(observations.componentComplete)).toBe(1);
+    expect(await readUint(columns.freshObjectObservation)).toBe(1);
+    expect(await readUint(observations.stableLabels, left)).toBe(0);
+    expect(await readUint(observations.stableLabels, right)).toBe(1);
+    expect(await readUint(observations.stableLabels, 32 * IMAGE.width + 60)).toBe(2);
+    expect(await readBox(2)).toEqual([59.5, 31.5, 69.5, 41.5]);
 
     const cosine = Math.sqrt(3) / 2;
     columns.objectRecords.buffer.write(initialObjectRecords());
@@ -993,3 +1214,209 @@ it('withholds truncated component adoption and uses map height, map up and remap
     buffers.destroy();
   }
 }, 120_000);
+
+it('fits the final replay silhouette in pixel-centre coordinates and exactly repeats the raster', async context => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device, context);
+  const buffers = new WalkaroundBuffers(device);
+  const {columns, compiled} = (() => {
+    const columns = allocateWalkaround(buffers);
+    const graph = new WalkaroundGraph(device);
+    addWalkaroundKernel(
+      graph,
+      'trace-replay',
+      PIXELS,
+      getBindings(columns, ['frame'], ['replayColor', 'exactDepth', 'exactLabels']),
+      REPLAY_INGEST,
+      IMAGE_WGSL + SCENE_WGSL
+    );
+    const extents = addReplayImageExtents(graph, buffers, columns);
+    addWalkaroundImageBoxes(graph, columns, extents, ['frame'], 'frame[8] != 0.0');
+    return {columns, compiled: graph.compile()};
+  })();
+  const render = async (frame: number) => {
+    const camera = getReplayCamera(frame);
+    columns.frame.buffer.write(
+      Float32Array.of(...camera.position, camera.yaw, 0, 0, 0, 0, 1, frame, 1)
+    );
+    submitGPUCommandGraphWithTimings(
+      device,
+      compiled,
+      {parameters: undefined},
+      {timestamps: false}
+    ).destroy();
+    return Promise.all(
+      [columns.replayColor, columns.exactDepth, columns.exactLabels, columns.boxes].map(column =>
+        column.buffer.readAsync()
+      )
+    );
+  };
+  try {
+    const initial = await render(359);
+    const [, depth, labels, boxes] = initial.map(
+      bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    );
+    const camera = getReplayCamera(359);
+    expect([4, 5, 6, 7].map(word => boxes.getFloat32(word * 4, true))).toEqual(
+      referenceReplayBounds(camera, 1)
+    );
+    expect(await readUint(columns.boxValidity, 1)).toBe(1);
+    expect(await readUint(columns.boxAge, 1)).toBe(0);
+
+    let seed = 27344;
+    for (let testCase = 0; testCase < 24; testCase++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const column = (seed >>> 8) % 160;
+      const row = (seed >>> 16) % 96;
+      const address = row * 160 + column;
+      const expected = referenceReplayPixel(camera, column, row);
+      expect(labels.getUint32(address * 4, true)).toBe(expected.label);
+      // Scene distances are ≤7 m, ray/slab input needs under ten rounded operations,
+      // and a visible limiting face has direction magnitude greater than 0.08.
+      expect(Math.abs(depth.getFloat32(address * 4, true) - expected.depth)).toBeLessThan(
+        (12 * 7 * 2 ** -24) / 0.08
+      );
+    }
+
+    const intervening = await render(31);
+    expect(intervening[2]).not.toEqual(initial[2]);
+    expect(await render(359)).toEqual(initial);
+  } finally {
+    compiled.destroy();
+    buffers.destroy();
+  }
+}, 120_000);
+
+it('preserves observed live background through identity transport and rejects an unsupported sample', async context => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device, context);
+  const buffers = new WalkaroundBuffers(device);
+  const columns = allocateWalkaround(buffers);
+  const graph = new WalkaroundGraph(device);
+  addWalkaroundLabelPublication(
+    graph,
+    buffers,
+    columns,
+    columns.exactLabels,
+    ['freshObjectObservation'],
+    ACCEPTED_OBJECT_OBSERVATION_WGSL,
+    true
+  );
+  const compiled = graph.compile();
+  const start = 31 * IMAGE.width + 19;
+  try {
+    // The categorical gather leaves background unresolved, but ID zero is foreground.
+    const labels = Uint32Array.of(
+      GPU_BACKGROUND_LABEL,
+      GPU_BACKGROUND_LABEL,
+      0,
+      GPU_BACKGROUND_LABEL
+    );
+    const run = () =>
+      submitGPUCommandGraphWithTimings(
+        device,
+        compiled,
+        {parameters: undefined},
+        {timestamps: false}
+      ).destroy();
+    const freshValidity = Uint32Array.of(1, 0, 1, 1);
+    columns.freshObjectObservation.buffer.write(Uint32Array.of(1));
+    columns.exactLabels.buffer.write(labels, start * 4);
+    columns.validity.buffer.write(freshValidity, start * 4);
+    run();
+    const referenceLabels = (await readMask(columns.labels)).slice(start, start + 4);
+    const referenceValidity = (await readMask(columns.labelValidity)).slice(start, start + 4);
+    expect(referenceLabels).toEqual(labels);
+    expect(referenceValidity).toEqual(freshValidity);
+    columns.previousLabels.buffer.write(referenceLabels, start * 4);
+    columns.previousLabelValidity.buffer.write(referenceValidity, start * 4);
+    columns.freshObjectObservation.buffer.write(Uint32Array.of(0));
+    columns.warpedLabels.buffer.write(labels, start * 4);
+    columns.warpedValidity.buffer.write(Uint32Array.of(0, 0, 1, 0), start * 4);
+    columns.composedFlowU.buffer.write(Float32Array.of(0, 0, 0, NaN), start * 4);
+    columns.composedFlowV.buffer.write(Float32Array.of(0, 0, 0, 0), start * 4);
+    run();
+    expect((await readMask(columns.labels)).slice(start, start + 4)).toEqual(labels);
+    expect((await readMask(columns.labelValidity)).slice(start, start + 4)).toEqual(
+      Uint32Array.of(1, 0, 1, 0)
+    );
+  } finally {
+    compiled.destroy();
+    buffers.destroy();
+  }
+});
+
+it('keeps the float32 predecessor of the outer half-pixel through flow packing and depth transport', async context => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device, context);
+  const buffers = new WalkaroundBuffers(device);
+  const columns = allocateWalkaround(buffers);
+  const graph = new WalkaroundGraph(device);
+  addWalkaroundKernel(
+    graph,
+    'pack-lucas-kanade-flow',
+    PIXELS,
+    getBindings(
+      columns,
+      ['displacement', 'displacementValidity', 'confidence'],
+      ['flow', 'flowValidity', 'visibility']
+    ),
+    VIDEO_FLOW,
+    IMAGE_WGSL
+  );
+  addWalkaroundKernel(
+    graph,
+    'pack-anchor-flow',
+    PIXELS,
+    getBindings(
+      columns,
+      ['displacement', 'displacementValidity', 'confidence'],
+      ['matchFlow', 'matchFlowValidity']
+    ),
+    ANCHOR_FLOW,
+    IMAGE_WGSL
+  );
+  addWalkaroundKernel(
+    graph,
+    'transport-display-depth',
+    PIXELS,
+    getBindings(
+      columns,
+      ['previousDepth', 'previousValidity', 'previousAge', 'flow', 'frameGap'],
+      ['age', 'depth', 'validity']
+    ),
+    VIDEO_TRANSPORT_DEPTH,
+    IMAGE_WGSL
+  );
+  const compiled = graph.compile();
+  try {
+    const cases = [
+      {pixel: 17 * 160 + 159, displacement: 0.4999999701976776, depth: 2, expected: 1},
+      {pixel: 33 * 160 + 159, displacement: 0.5, depth: 4, expected: 0},
+      {pixel: 57 * 160 + 159, displacement: 0.25, depth: 8, expected: 1}
+    ];
+    for (const {pixel, displacement, depth} of cases) {
+      columns.displacement.buffer.write(Float32Array.of(0, displacement), 8 * pixel);
+      columns.displacementValidity.buffer.write(Uint32Array.of(1), 4 * pixel);
+      columns.confidence.buffer.write(Float32Array.of(1), 4 * pixel);
+      columns.previousDepth.buffer.write(Float32Array.of(depth), 4 * pixel);
+      columns.previousValidity.buffer.write(Uint32Array.of(1), 4 * pixel);
+    }
+    submitGPUCommandGraphWithTimings(
+      device,
+      compiled,
+      {parameters: undefined},
+      {timestamps: false}
+    ).destroy();
+    for (const {pixel, depth, expected} of cases) {
+      expect(await readUint(columns.flowValidity, pixel)).toBe(expected);
+      expect(await readUint(columns.matchFlowValidity, pixel)).toBe(expected);
+      expect(await readUint(columns.visibility, pixel)).toBe(expected);
+      expect(await readUint(columns.validity, pixel)).toBe(expected);
+      expect(await readFloat(columns.depth, pixel)).toBe(expected ? depth : 0);
+    }
+  } finally {
+    compiled.destroy();
+    buffers.destroy();
+  }
+});

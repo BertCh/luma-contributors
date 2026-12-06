@@ -17,7 +17,12 @@ import {
   scoreMolmoReferenceVideoTracks,
   type MolmoReferenceMaskAnnotation
 } from './reference-evaluation';
-import type {MolmoReferenceAnswer, MolmoReferenceEntry} from './reference-loader';
+import {
+  digestReferenceBytes,
+  loadMolmoReferenceAnswer,
+  type MolmoReferenceAnswer,
+  type MolmoReferenceEntry
+} from './reference-loader';
 
 const FRAME_COUNT = 2;
 const OBJECT_COUNT = 2;
@@ -74,6 +79,15 @@ const answer: MolmoReferenceAnswer = {
     }
   ]
 };
+
+async function loadReplayTrackReference() {
+  const bytes = new TextEncoder().encode(JSON.stringify(answer));
+  const replayEntry = {...entry, answerSha256: await digestReferenceBytes(bytes)};
+  return {
+    entry: replayEntry,
+    answer: await loadMolmoReferenceAnswer(new Blob([bytes]), replayEntry)
+  };
+}
 
 function prepareReplayReferenceMasks(
   objectIds: Uint32Array,
@@ -168,6 +182,7 @@ export function createTrackMaskReplay(device: Device) {
 
   try {
     const maskReady = words('mask-ready', 1);
+    const maskInventoryReady = words('mask-inventory-ready', 1);
     const lastMaskReady = words('last-mask-ready', 1);
     const trackerReady = words('tracker-ready', 1);
     const geometryReady = words('geometry-ready', 1);
@@ -251,7 +266,7 @@ export function createTrackMaskReplay(device: Device) {
       cellCount: WIDTH,
       objectCount: OBJECT_COUNT,
       frames: stable.frames,
-      inputComplete: words('old-mask-clip-complete', 0).view,
+      inputComplete: maskInventoryReady.view,
       output: {labels: labels.view, status: {complete: labelComplete.view}}
     };
     addTrackMaskEvaluation(graph, {
@@ -284,9 +299,11 @@ export function createTrackMaskReplay(device: Device) {
       const bytes = await buffer.readAsync();
       return new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
     };
+    let verifiedTracks: ReturnType<typeof loadReplayTrackReference> | undefined;
     return {
       async run({
         maskComplete = true,
+        maskInventoryComplete = true,
         pointTracksComplete = true,
         geometryComplete = true,
         invalidateFirstQuery = false,
@@ -295,6 +312,7 @@ export function createTrackMaskReplay(device: Device) {
         annotation
       }: {
         maskComplete?: boolean;
+        maskInventoryComplete?: boolean;
         pointTracksComplete?: boolean;
         geometryComplete?: boolean;
         invalidateFirstQuery?: boolean;
@@ -307,6 +325,7 @@ export function createTrackMaskReplay(device: Device) {
           : originalReference;
         reference.buffer.write(nextReference.stack);
         annotationMask.buffer.write(nextReference.annotationMask);
+        maskInventoryReady.buffer.write(Uint32Array.of(Number(maskInventoryComplete)));
         lastMaskReady.buffer.write(Uint32Array.of(Number(maskComplete)));
         trackerReady.buffer.write(Uint32Array.of(Number(pointTracksComplete)));
         geometryReady.buffer.write(Uint32Array.of(Number(geometryComplete)));
@@ -344,32 +363,32 @@ export function createTrackMaskReplay(device: Device) {
           readFloats(xyz.buffer),
           diagnosticsReadback
         ]);
-        const hota =
-          tracksCertified === 1
-            ? scoreMolmoReferenceVideoTracks(
-                entry,
-                answer,
-                0,
-                {
-                  objectId: trackIds,
-                  validity: observed,
-                  frameStamps: stamps,
-                  timeline,
-                  complete: tracksCertified
-                },
-                (reference, frame, slot) => {
-                  const row = (slot * FRAME_COUNT + frame) * 3;
-                  const pixel = projectPinhole(
-                    [positions[row], positions[row + 1], positions[row + 2]],
-                    intrinsics
-                  );
-                  return Number(
-                    Math.hypot(pixel[0] - reference.pixel[0], pixel[1] - reference.pixel[1]) <=
-                      0.125
-                  );
-                }
-              )
-            : undefined;
+        if (tracksCertified === 1 && !verifiedTracks) verifiedTracks = loadReplayTrackReference();
+        const trackReference = tracksCertified === 1 ? await verifiedTracks : undefined;
+        const hota = trackReference
+          ? scoreMolmoReferenceVideoTracks(
+              trackReference.entry,
+              trackReference.answer,
+              0,
+              {
+                objectId: trackIds,
+                validity: observed,
+                frameStamps: stamps,
+                timeline,
+                complete: tracksCertified
+              },
+              (reference, frame, slot) => {
+                const row = (slot * FRAME_COUNT + frame) * 3;
+                const pixel = projectPinhole(
+                  [positions[row], positions[row + 1], positions[row + 2]],
+                  intrinsics
+                );
+                return Number(
+                  Math.hypot(pixel[0] - reference.pixel[0], pixel[1] - reference.pixel[1]) <= 0.125
+                );
+              }
+            )
+          : undefined;
         return {maskIoU, masksCertified, tracksCertified, trackIds, positions, hota, evidence};
       },
       destroy

@@ -16,6 +16,10 @@ import {
   GPU_OBJECT_BOX_RECORD_LAYOUT,
   GPU_OBJECT_BOX_STATUS
 } from '../../../../modules/analysis/src/pointcloud-analysis/object-boxes-3d/index';
+import {
+  OBJECT_BOX_YAW_MAXIMUM,
+  OBJECT_BOX_YAW_MINIMUM
+} from '../../../../modules/analysis/src/pointcloud-analysis/object-boxes-3d/object-box-record';
 import {MAXIMUM_PERCEPTION_BOX_HORIZONTAL_ASPECT_RATIO} from '../../../../modules/analysis/src/raster-analysis/perception-metrics/index';
 
 const ID = 'ap3d-box-adapter';
@@ -30,6 +34,9 @@ export type AP3DGravityFrame = {
   readonly horizontalY: SpatialVector3;
   readonly up: SpatialVector3;
 };
+
+/** The resident comparison's frame input. Both routes share the physical CPU frame. */
+export type AP3DScoringRoute = 'cameraToGravity' | 'parameters';
 
 /** One row of each GPUPerceptionBoxRows geometry view, rounded to binary32. */
 export type AP3DBox = {
@@ -121,6 +128,7 @@ function adaptBox(
 ): AP3DBoxAdaptation {
   const tilt = Math.hypot(dot(vertical, frame.horizontalX), dot(vertical, frame.horizontalY));
   if (tilt > Math.sin(AP3D_MAXIMUM_TILT_RADIANS)) return {status: 'unsupportedTilt'};
+  // Compute physical scoring coordinates before rounding the output row to binary32.
   const gravityCenter = transformPosePoint(getCameraToGravity(frame), center);
   const yaw = Math.atan2(dot(heading, frame.horizontalY), dot(heading, frame.horizontalX));
   const centerYaw = [
@@ -148,7 +156,8 @@ function adaptBox(
 export function adaptObjectBoxForAP3D(
   records: Uint32Array,
   rowIndex: number,
-  frame: AP3DGravityFrame
+  frame: AP3DGravityFrame,
+  _route: AP3DScoringRoute = 'cameraToGravity'
 ): AP3DBoxAdaptation {
   const layout = GPU_OBJECT_BOX_RECORD_LAYOUT;
   validateRequirement(
@@ -175,10 +184,16 @@ export function adaptObjectBoxForAP3D(
   );
   const recordedUp = readVector(values, layout.up);
   const yaw = values[layout.yaw];
+  const confidence = values[layout.confidence];
   if (
     !recordedUp.every(Number.isFinite) ||
     !recordedUp.some(value => value !== 0) ||
-    !Number.isFinite(yaw)
+    !(
+      yaw >= Math.fround(OBJECT_BOX_YAW_MINIMUM) &&
+      yaw <= OBJECT_BOX_YAW_MAXIMUM &&
+      confidence >= 0 &&
+      confidence <= 1
+    )
   ) {
     return {status: 'invalidGeometry'};
   }
@@ -197,7 +212,11 @@ function readVector(values: Float32Array, offset: number): SpatialVector3 {
 }
 
 /** Adapt one SP-QUERY-01-validated Molmo 3D box in the supplied camera's frame. */
-export function adaptMolmoBoxForAP3D(box: MolmoBox3D, frame: AP3DGravityFrame): AP3DBoxAdaptation {
+export function adaptMolmoBoxForAP3D(
+  box: MolmoBox3D,
+  frame: AP3DGravityFrame,
+  _route: AP3DScoringRoute = 'cameraToGravity'
+): AP3DBoxAdaptation {
   const center = box.center === undefined ? box.camera_center : box.center;
   if (center == null) return {status: 'missingCenter'};
 

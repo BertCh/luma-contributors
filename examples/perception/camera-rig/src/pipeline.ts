@@ -49,6 +49,8 @@ import {
   DETECTION_SUPPORT,
   SCENE_DECLARATIONS,
   RENDER,
+  RIG_RECONSTRUCTION_POSE,
+  RIG_RECONSTRUCTION_POSE_DECLARATIONS,
   detectionRecords
 } from './kernels';
 import {
@@ -76,6 +78,7 @@ import {
   TRACK_CAPACITY,
   VOLUME,
   cameraToWorld,
+  viewAToViewB,
   type Camera,
   type Position
 } from './scene';
@@ -139,6 +142,7 @@ export type RigSnapshot = {
 export class ReplayPipeline {
   private readonly resources: RigResources;
   private readonly rigToWorld: Float32Array;
+  private readonly startupCameraToRig: Float32Array;
   private readonly graphs = new Map<Stage, CompiledGPUCommandGraph<undefined>>();
   private scheduler = makeScheduler();
   private readonly synchronizer = makeSynchronizer();
@@ -178,6 +182,14 @@ export class ReplayPipeline {
     validateCapacity('camera-rig', 'cameras.length', cameras.length, 2, MAXIMUM_RIG_CAMERA_COUNT);
     validateViewLength('camera-rig', 'cameras', cameras, CAMERAS.length);
     this.rigToWorld = cameraToWorld(cameras[0]);
+    const worldToRig = invertPoseRecord(this.rigToWorld);
+    this.startupCameraToRig =
+      resident?.calibration.startupCameraToRig ??
+      Float32Array.from(
+        cameras.flatMap(camera => [
+          ...packGPUPoseRecord(composePoseRecords(cameraToWorld(camera), worldToRig))
+        ])
+      );
     this.resources = resident?.resources ?? new RigResources(device);
     try {
       this.columns = this.makeColumns(resident?.calibration);
@@ -206,8 +218,10 @@ export class ReplayPipeline {
     this.routedGoal = undefined;
     this.replayGeneration = Symbol();
     this.residentSnapshot = undefined;
-    // Zero weight ends the lifetime of every previously integrated voxel.
-    this.columns.tsdfWeights.buffer.write(new Float32Array(VOXEL_COUNT));
+    const empty = new Uint32Array(VOXEL_COUNT);
+    this.columns.tsdf.buffer.write(empty);
+    this.columns.tsdfWeights.buffer.write(empty);
+    this.columns.tsdfValidity.buffer.write(empty);
   }
 
   setGoal(goal: number): void {
@@ -217,6 +231,27 @@ export class ReplayPipeline {
 
   requireCurrentSnapshot(snapshot: RigSnapshot): void {
     if (this.residentSnapshot !== snapshot) throw new Error('Camera rig snapshot has expired');
+  }
+
+  /** Preserve the startup projection's encoded pose when both resident records still match it. */
+  crossViewPose(first: number, second: number, records: DataView): Float32Array {
+    const {wordCount} = GPU_POSE_RECORD_LAYOUT;
+    const read = (index: number) =>
+      packGPUPoseRecord(
+        Float32Array.from({length: wordCount}, (_, word) =>
+          records.getFloat32((index * wordCount + word) * 4, true)
+        ),
+        'camera-rig'
+      );
+    const source = read(first);
+    const destination = read(second);
+    const atStartup = (record: Float32Array, index: number) =>
+      record.every((value, word) =>
+        Object.is(value, this.startupCameraToRig[index * wordCount + word])
+      );
+    return atStartup(source, first) && atStartup(destination, second)
+      ? viewAToViewB(this.cameras[first], this.cameras[second])
+      : packGPUPoseRecord(composePoseRecords(source, invertPoseRecord(destination)), 'camera-rig');
   }
 
   private requireIdle(): void {
@@ -346,8 +381,11 @@ export class ReplayPipeline {
       this.map && this.routedGoal !== this.goal ? this.routeOnMap() : undefined
     ]);
     const layout = GPU_MULTI_CAMERA_TRACK_LAYOUT;
+    // ID zero is a valid track ID. A zero-initialized row only represents a track
+    // when association published a count for it.
+    const trackCount = count.getUint32(0, true);
     const tracks: Track[] = [];
-    for (let slot = 0; slot < TRACK_CAPACITY; slot++) {
+    for (let slot = 0; slot < TRACK_CAPACITY && tracks.length < trackCount; slot++) {
       const start = 4 * slot * layout.strideWords;
       const id = trackWords.getUint32(start + 4 * layout.objectId, true);
       if (id === BACKGROUND_LABEL) continue;
@@ -374,9 +412,11 @@ export class ReplayPipeline {
       mapFrame: this.map?.frame ?? -1,
       mapComplete: this.map?.complete ?? false,
       trackComplete: complete.getUint32(0, true) === 1,
-      trackCount: count.getUint32(0, true),
+      trackCount,
       centreDistance:
-        measurement.getFloat32(4, true) === 1 && Number.isFinite(centreDistance)
+        tracks.length >= 2 &&
+        measurement.getFloat32(4, true) === 1 &&
+        Number.isFinite(centreDistance)
           ? centreDistance
           : null
     };
@@ -416,7 +456,6 @@ export class ReplayPipeline {
     const column = this.resources.column.bind(this.resources);
     const {wordCount: poseWords} = GPU_POSE_RECORD_LAYOUT;
     const {wordCount: pinholeWords} = GPU_PINHOLE_RECORD_LAYOUT;
-    const worldToRig = invertPoseRecord(this.rigToWorld);
     return {
       framePhases: column('cart-animation-phase', 'float32', CAMERAS.length),
       cameraValidity: column('camera-availability', 'uint32', CAMERAS.length),
@@ -442,16 +481,7 @@ export class ReplayPipeline {
       ),
       cameraToRig:
         calibration?.cameraToRig ??
-        column(
-          'camera-to-rig',
-          'float32',
-          CAMERAS.length * poseWords,
-          Float32Array.from(
-            this.cameras.flatMap(camera => [
-              ...packGPUPoseRecord(composePoseRecords(cameraToWorld(camera), worldToRig))
-            ])
-          )
-        ),
+        column('camera-to-rig', 'float32', CAMERAS.length * poseWords, this.startupCameraToRig),
       intrinsics: column(
         'rectified-intrinsics',
         'float32',
@@ -560,6 +590,36 @@ export class ReplayPipeline {
     const columns = this.columns;
     const layout = GPU_MULTI_CAMERA_TRACK_LAYOUT;
     this.addStage('track', graph => {
+      const certifiedAvailability = graph.view(
+        this.resources.column('association-camera-availability', 'uint32', CAMERAS.length)
+      );
+      const associationComplete = graph.view(
+        this.resources.column('association-input-complete', 'uint32', 1)
+      );
+      addRigKernel(
+        graph,
+        'gate-association-camera-availability',
+        1,
+        [
+          ['availability', graph.view(columns.cameraValidity)],
+          ['cameraCertificate', graph.view(columns.cameraInputComplete)],
+          ['rigCertificate', graph.view(columns.calibrationComplete)],
+          ['certified', certifiedAvailability, 'write'],
+          ['inputComplete', associationComplete, 'write']
+        ],
+        '',
+        /* wgsl */ `
+        let rigReady = rigCertificate[0] == 1u;
+        var complete = rigReady;
+        for (var camera = 0u; camera < ${CAMERAS.length}u; camera++) {
+          let fresh = availability[camera] == ${GPU_CAMERA_AVAILABILITY.available}u;
+          let ready = cameraCertificate[camera] == 1u;
+          certified[camera] = u32(fresh && ready && rigReady);
+          complete = complete && (!fresh || ready);
+        }
+        inputComplete[0] = u32(complete);
+      `
+      );
       const support = graph.view(columns.detectionSupport);
       addRigKernel(
         graph,
@@ -587,7 +647,7 @@ export class ReplayPipeline {
           TRACK_CAPACITY,
           [
             ['framePhases', graph.view(columns.framePhases)],
-            ['cameraValidity', graph.view(columns.cameraValidity)],
+            ['cameraValidity', certifiedAvailability],
             ['labels', graph.view(columns.labels)],
             ['support', support],
             ['boxes', graph.view(detections), 'write']
@@ -600,17 +660,17 @@ export class ReplayPipeline {
       graph.add(
         new GPUMultiCameraAssociation({
           spatialContext: RIG_SPATIAL_CONTEXT,
-          cameras: columns.detections.map((detections, index) => ({
+          cameras: columns.detections.map((boxes, index) => ({
             width: IMAGE.width,
             height: IMAGE.height,
-            objectBoxes: graph.view(detections),
+            objectBoxes: graph.view(boxes),
             occlusionDepth: graph.view(columns.depth, PIXELS, index * PIXELS)
           })),
           cameraToRig: graph.view(columns.cameraToRig),
           intrinsics: graph.view(columns.intrinsics),
-          cameraValidity: graph.view(columns.cameraValidity),
+          cameraValidity: certifiedAvailability,
           frameStamp: graph.view(columns.frameStamp),
-          inputComplete: graph.view(columns.calibrationComplete),
+          inputComplete: associationComplete,
           trackCapacity: TRACK_CAPACITY,
           trackState: graph.view(
             this.resources.column(
@@ -687,6 +747,36 @@ export class ReplayPipeline {
         graph.view(columns.calibrationComplete),
         graph.view(cameraCertificates)
       );
+      const {wordCount: poseWords} = GPU_POSE_RECORD_LAYOUT;
+      const worldPoses = this.resources.column(
+        'reconstruction-camera-to-world',
+        'float32',
+        CAMERAS.length * poseWords
+      );
+      const startupPoses = Float32Array.from([
+        ...this.rigToWorld,
+        ...this.startupCameraToRig,
+        ...this.cameras.flatMap(camera => [...cameraToWorld(camera)])
+      ]);
+      const startup = this.resources.column(
+        'reconstruction-startup-poses',
+        'float32',
+        startupPoses.length,
+        startupPoses
+      );
+      addRigKernel(
+        graph,
+        'prepare-reconstruction-camera-poses',
+        CAMERAS.length,
+        [
+          ['cameraToRig', graph.view(columns.cameraToRig)],
+          ['rigToWorld', graph.view(columns.rigToWorld)],
+          ['startup', graph.view(startup)],
+          ['cameraToWorld', graph.view(worldPoses), 'write']
+        ],
+        RIG_RECONSTRUCTION_POSE_DECLARATIONS,
+        RIG_RECONSTRUCTION_POSE
+      );
       const {wordCount: pinholeWords} = GPU_PINHOLE_RECORD_LAYOUT;
       const intrinsics = (index: number) =>
         graph.view(columns.intrinsics, pinholeWords, index * pinholeWords);
@@ -717,8 +807,9 @@ export class ReplayPipeline {
               graph.view(columns.depth, PIXELS, index * PIXELS),
               graph.view(columns.staticValidity, PIXELS, index * PIXELS)
             ),
-            cameraToWorld: cameraToWorld(camera),
+            cameraToWorld: graph.view(worldPoses, poseWords, index * poseWords),
             intrinsics: intrinsics(index),
+            inputComplete: graph.view(cameraCertificates, 1, index),
             truncation: 0.65,
             maximumWeight: 24,
             output: {
@@ -737,7 +828,6 @@ export class ReplayPipeline {
         );
       }
 
-      const {wordCount: poseWords} = GPU_POSE_RECORD_LAYOUT;
       graph.add(
         new GPUBirdsEyeViewFusion({
           grid: MAP_GRID,

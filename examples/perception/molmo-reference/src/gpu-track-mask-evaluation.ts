@@ -76,7 +76,7 @@ export type TrackMaskEvaluationProps = {
     GPUObjectTracks3DProps,
     'id' | 'labels' | 'labelEncoding' | 'labelSlotObjectIds' | 'pointTracks'
   >;
-  labels: Pick<GPUPerceptionMaskLabelStackProps, 'frames' | 'output'>;
+  labels: Pick<GPUPerceptionMaskLabelStackProps, 'frames' | 'inputComplete' | 'output'>;
   pointTracks?: {
     source: Pick<GPUVideoPointTrackingOutput, 'positions' | 'occlusion' | 'validity'> & {
       status: Pick<GPUVideoPointTrackingOutput['status'], 'complete'>;
@@ -128,6 +128,7 @@ export function addTrackMaskEvaluation<Parameters>(
     'tracks.objectIds': objectIds,
     'tracks.frameStamps': frameStamps,
     'tracks.inputComplete': inputComplete,
+    'labels.inputComplete': labels.inputComplete,
     'tracks.geometry.validity': geometry.validity,
     'tracks.geometry.depth': geometry.kind === 'depth' ? geometry.depth : undefined,
     'tracks.geometry.intrinsics': geometry.kind === 'depth' ? geometry.intrinsics : undefined,
@@ -197,6 +198,7 @@ export function addTrackMaskEvaluation<Parameters>(
     cellCount: width * height,
     objectCount,
     frames: labels.frames,
+    inputComplete: labels.inputComplete,
     output: labels.output
   });
   const expansion =

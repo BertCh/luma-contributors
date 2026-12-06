@@ -11,9 +11,9 @@ import type {
 import {
   getGPUCameraRecordLoadWGSL,
   GPU_CAMERA_GEOMETRY_WGSL,
-  GPU_POSE_RECORD_LAYOUT,
-  GPU_POSE_RIGIDITY_TOLERANCE
+  GPU_POSE_RECORD_LAYOUT
 } from '../../../../modules/analysis/src/analysis-core/contracts/camera-geometry';
+import {VALID_MATRIX_POSE_BASIS_WGSL} from '../../../../modules/analysis/src/analysis-core/contracts/pose-record-convert-kernels';
 import {
   createWGSLKernelNode,
   getWGSLKernelBinding,
@@ -43,6 +43,10 @@ import {
   type GPUPerceptionBoxRecordAdapterOutput,
   type GPUPerceptionBoxRecordAdapterProps
 } from '../../../../modules/analysis/src/pointcloud-analysis/perception-metrics-adapters/index';
+import {
+  OBJECT_BOX_YAW_MAXIMUM,
+  OBJECT_BOX_YAW_MINIMUM
+} from '../../../../modules/analysis/src/pointcloud-analysis/object-boxes-3d/object-box-record';
 import {AP3D_MAXIMUM_TILT_RADIANS} from './ap3d-box-adapter';
 
 /** Per-object status. Unusable rows publish NaNs in the scoring views. */
@@ -97,7 +101,7 @@ export class GPUAP3DBoxAdapter implements GPUCommandNodeProducer {
     const identity = {id, contributor: 'GPUAP3DBoxAdapter'};
     validateSinglePackedView(boxes, ['uint32'], identity, 'boxes');
     const rowCount = boxes.length / RECORD.strideWords;
-    validateCapacity(id, 'boxes row count', rowCount, 1, MAXIMUM_PERCEPTION_METRIC_INSTANCES);
+    validateCapacity(id, 'boxes row count', rowCount, 0, MAXIMUM_PERCEPTION_METRIC_INSTANCES);
     this.rowCount = rowCount;
     validateSinglePackedView(cameraToGravity, ['float32'], identity, 'cameraToGravity');
     validateViewLength(id, 'cameraToGravity', cameraToGravity, GPU_POSE_RECORD_LAYOUT.wordCount);
@@ -120,6 +124,7 @@ export class GPUAP3DBoxAdapter implements GPUCommandNodeProducer {
     const ports = {boxes: this.boxes, cameraToGravity: this.cameraToGravity, ...this.output};
     validateGraphViewsBelongToGraph(this.id, graph, Object.values(ports));
     validateGraphChunkBindingRanges(graph, this.id, ports);
+    if (this.rowCount === 0) return [];
     const binding = getWGSLKernelBinding;
     return [
       createWGSLKernelNode(graph, {
@@ -145,14 +150,7 @@ fn readFitterVector(word: u32) -> vec3f {
 fn finiteBoxVector(value: vec3f) -> bool {
   return all((bitcast<vec3u>(value) & vec3u(0x7f800000u)) != vec3u(0x7f800000u));
 }
-fn properCameraRotation(rotation: mat3x3f) -> bool {
-  let tolerance = ${GPU_POSE_RIGIDITY_TOLERANCE};
-  let gram = transpose(rotation) * rotation;
-  return abs(determinant(rotation) - 1.0) <= tolerance &&
-    all(abs(gram[0] - vec3f(1.0, 0.0, 0.0)) <= vec3f(tolerance)) &&
-    all(abs(gram[1] - vec3f(0.0, 1.0, 0.0)) <= vec3f(tolerance)) &&
-    all(abs(gram[2] - vec3f(0.0, 0.0, 1.0)) <= vec3f(tolerance));
-}`,
+${VALID_MATRIX_POSE_BASIS_WGSL}`,
         body: /* wgsl */ `
 let recordWord = boxesOffset + index * ${RECORD.strideWords}u;
 let centerWord = centerYawOffset + index * 4u;
@@ -180,12 +178,13 @@ let confidence = bitcast<f32>(boxes[recordWord + ${RECORD.confidence}u]);
 let recordedUp = readFitterVector(recordWord + ${RECORD.up}u);
 if (!finiteBoxVector(fittedSize) || !all(fittedSize > vec3f(0.0)) ||
     max(fittedSize.x, fittedSize.y) > min(fittedSize.x, fittedSize.y) * ${MAXIMUM_PERCEPTION_BOX_HORIZONTAL_ASPECT_RATIO}.0 ||
-    !(abs(fittedYaw) <= 1.5707964 && confidence >= 0.0 && confidence <= 1.0) ||
+    !(fittedYaw >= ${OBJECT_BOX_YAW_MINIMUM} && fittedYaw <= ${OBJECT_BOX_YAW_MAXIMUM} &&
+      confidence >= 0.0 && confidence <= 1.0) ||
     !finiteBoxVector(recordedUp) || !any(recordedUp != vec3f(0.0))) { return; }
 
 let pose = load_cameraToGravity(cameraToGravityOffset);
 let rotation = poseRecordRotation(pose);
-if (!properCameraRotation(rotation)) { return; }
+if (!poseConvertIsRigid(rotation)) { return; }
 let center = applyPoseRecord(pose, readFitterVector(recordWord + ${RECORD.center}u));
 if (!finiteBoxVector(center)) { return; }
 let axes = getObjectBoxAxes(recordedUp, fittedYaw);

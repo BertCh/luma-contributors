@@ -78,6 +78,7 @@ let sourceController: AbortController | undefined;
 let pending: (() => Promise<void>) | undefined;
 let animation = 0;
 let disposed = false;
+let suspended = false;
 
 function failure(reason: unknown): void {
   status.textContent = reason instanceof Error ? reason.message : String(reason);
@@ -311,35 +312,39 @@ async function advanceReplay(): Promise<void> {
   element('frame').textContent = `Frame ${frame + 1} / ${FRAME_COUNT}`;
   showTracks();
   updateButtons();
-  if (!liveModeEnabled) drawReplay();
+  if (!suspended && !liveModeEnabled) drawReplay();
 }
 
-function scheduleQuery(action: () => Promise<void>): void {
+function scheduleQuery(
+  action: (pipeline: ReplayPipeline, presented: RigSnapshot) => Promise<void>
+): void {
   if (!replay || !snapshot) return;
+  const pipeline = replay;
+  const presented = snapshot;
   playing = false;
-  pending = action;
+  pending = () => action(pipeline, presented);
   updateButtons();
 }
 
-locateButton.addEventListener('click', () =>
-  scheduleQuery(async () => {
-    if (!replay || !snapshot || !chosenPixel) return;
-    const viewB = destination.value;
-    const location = await rigQuery(replay, snapshot, history).dispatch({
+locateButton.addEventListener('click', () => {
+  const point = chosenPixel;
+  const viewB = destination.value;
+  if (!point) return;
+  scheduleQuery(async (pipeline, presented) => {
+    const location = await rigQuery(pipeline, presented, history).dispatch({
       name: 'locateInView',
-      arguments: {point: chosenPixel, viewB}
+      arguments: {point, viewB}
     });
     const projectedPoint = location.value.point;
     queryResult.textContent = location.status.inputIncomplete
-      ? 'Both cameras need a fresh depth frame.'
+      ? 'Both cameras need fresh depth and valid calibration.'
       : `${viewB} · ${location.value.visibility}${projectedPoint ? ` at (${projectedPoint.x.toFixed(1)}, ${projectedPoint.y.toFixed(1)})` : ''}`;
-  })
-);
+  });
+});
 
 countButton.addEventListener('click', () =>
-  scheduleQuery(async () => {
-    if (!replay || !snapshot) return;
-    const answer = await rigQuery(replay, snapshot, history).dispatch({
+  scheduleQuery(async (pipeline, presented) => {
+    const answer = await rigQuery(pipeline, presented, history).dispatch({
       name: 'count',
       arguments: {class: CLASS_NAME}
     });
@@ -347,22 +352,23 @@ countButton.addEventListener('click', () =>
   })
 );
 
-trackButton.addEventListener('click', () =>
-  scheduleQuery(async () => {
-    if (!replay || !snapshot || chosenObject === undefined) return;
-    const answer = await rigQuery(replay, snapshot, history).dispatch({
+trackButton.addEventListener('click', () => {
+  const object = chosenObject;
+  if (object === undefined) return;
+  scheduleQuery(async (pipeline, presented) => {
+    const answer = await rigQuery(pipeline, presented, history).dispatch({
       name: 'track',
-      arguments: {object: chosenObject}
+      arguments: {object}
     });
     const samples = answer.value.samples;
     const last = samples.at(-1);
     queryResult.textContent = last?.position
-      ? `Cart ${chosenObject} · ${samples.length} samples · ${last.visibility} at (${last.position.map(value => value.toFixed(2)).join(', ')}) m`
+      ? `Cart ${object} · ${samples.length} samples · ${last.visibility} at (${last.position.map(value => value.toFixed(2)).join(', ')}) m`
       : last
-        ? `Cart ${chosenObject} · ${samples.length} samples · last sample ${last.visibility}`
+        ? `Cart ${object} · ${samples.length} samples · last sample ${last.visibility}`
         : 'No retained samples for that ID';
-  })
-);
+  });
+});
 
 playButton.addEventListener('click', () => {
   playing = !playing;
@@ -537,6 +543,7 @@ function showLiveFrame(rig: LiveRig, frame: LiveFrame): void {
 }
 
 function animate(now: number): void {
+  if (suspended || disposed) return;
   animation = requestAnimationFrame(animate);
   if (liveModeEnabled) {
     if (!live || !liveDisplay || now < liveTime) return;
@@ -574,7 +581,7 @@ function animate(now: number): void {
     routeRequested = false;
     task = async () => {
       route = await replay!.planLatestMap();
-      if (!disposed && !liveModeEnabled) drawReplay();
+      if (!suspended && !disposed && !liveModeEnabled) drawReplay();
     };
   } else if (shouldStep || (playing && now >= nextTime)) {
     shouldStep = false;
@@ -642,18 +649,25 @@ async function startReplay(): Promise<void> {
   updateButtons();
 }
 
-window.addEventListener(
-  'pagehide',
-  () => {
-    disposed = true;
-    cancelAnimationFrame(animation);
-    stopLive();
-    display?.destroy();
-    replay?.destroy();
-    device?.destroy();
-  },
-  {once: true}
-);
+window.addEventListener('pagehide', event => {
+  if (disposed) return;
+  cancelAnimationFrame(animation);
+  if (event.persisted) {
+    suspended = true;
+    return;
+  }
+  disposed = true;
+  stopLive();
+  display?.destroy();
+  replay?.destroy();
+  device?.destroy();
+});
+window.addEventListener('pageshow', event => {
+  if (!event.persisted || !suspended || disposed) return;
+  suspended = false;
+  dirtyDisplay = true;
+  animation = requestAnimationFrame(animate);
+});
 
 animation = requestAnimationFrame(animate);
 void startReplay().catch(failure);

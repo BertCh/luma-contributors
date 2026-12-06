@@ -291,6 +291,63 @@ describe('PerceptionWeightCache', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('discards verified OPFS bytes when cancelled between staging and commit', async () => {
+    const controller = new AbortController();
+    const reason = new DOMException('Stopped before OPFS commit', 'AbortError');
+    const {root} = mockOPFS();
+    const namespace = await root.getDirectoryHandle('luma-perception-weights', {create: true});
+    const directory = await namespace.getDirectoryHandle(VERSION, {create: true});
+    let markStaged!: () => void;
+    let releaseWrite!: () => void;
+    const staged = new Promise<void>(resolve => {
+      markStaged = resolve;
+    });
+    const pendingWrite = new Promise<void>(resolve => {
+      releaseWrite = resolve;
+    });
+    const openFile = directory.getFileHandle.bind(directory);
+    const close = vi.fn();
+    const abort = vi.fn();
+    vi.spyOn(directory, 'getFileHandle')
+      .mockImplementationOnce(openFile)
+      .mockImplementationOnce(async (...args) => {
+        const file = await openFile(...args);
+        return {
+          ...file,
+          createWritable: async () => {
+            const writer = await file.createWritable();
+            return {
+              write: async bytes => {
+                await writer.write(bytes);
+                expect(new Uint8Array(bytes)).toEqual(encode('abc'));
+                markStaged();
+                await pendingWrite;
+              },
+              abort: async () => {
+                abort();
+                await writer.abort();
+              },
+              close: async () => {
+                close();
+                await writer.close();
+              }
+            };
+          }
+        };
+      });
+    fetchMock.mockImplementation(async () => streamResponse('abc'));
+    const load = createCache().load('depth', {signal: controller.signal});
+    const rejected = expect(load).rejects.toBe(reason);
+    await Promise.race([staged, load]);
+    controller.abort(reason);
+    releaseWrite();
+    await rejected;
+    expect(abort).toHaveBeenCalledOnce();
+    expect(close).not.toHaveBeenCalled();
+    expect(new Uint8Array(await createCache().load('depth'))).toEqual(encode('abc'));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('returns verified bytes when both storage APIs are unavailable', async () => {
     fetchMock.mockResolvedValueOnce(streamResponse('abc'));
     expect(new Uint8Array(await createCache().load('depth'))).toEqual(encode('abc'));

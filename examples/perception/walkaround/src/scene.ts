@@ -64,6 +64,16 @@ export const NO_CELL = 0xffffffff;
 
 type Position = readonly [number, number, number];
 
+/** Match the scripted map kernel's float32 subtraction before flooring each grid axis. */
+export function getScriptedRouteCell(position: Position): number {
+  const [x, , z] = position;
+  const column = Math.floor(Math.fround(Math.fround(x) - VOLUME.origin[0]) / VOLUME.cellSize);
+  const row = Math.floor(Math.fround(Math.fround(z) - VOLUME.origin[2]) / VOLUME.cellSize);
+  return column >= 0 && column < MAP.width && row >= 0 && row < MAP.height
+    ? row * MAP.width + column
+    : NO_CELL;
+}
+
 // World axes match the initial pinhole: +X right, +Y down, +Z forward. All lengths are metres.
 export const OBJECTS = [
   {
@@ -192,6 +202,28 @@ fn insideImage(pixel: vec2f) -> bool {
 fn nearestPixelIndex(pixel: vec2f) -> u32 {
   let cell = vec2u(floor(pixel + 0.5));
   return cell.y * IMAGE_WIDTH + cell.x;
+}
+fn isDisplacementInImage(pixel: vec2i, displacement: vec2f) -> bool {
+  let firstEdge = vec2f(-pixel) - 0.5;
+  let endEdge = vec2f(vec2i(i32(IMAGE_WIDTH), i32(IMAGE_HEIGHT)) - pixel) - 0.5;
+  return all(displacement >= firstEdge) && all(displacement < endEdge);
+}
+// Odometry's coordinate port needs a float32 endpoint. The caller has already
+// admitted the displacement, so round an upper-edge tie back inside that pixel.
+fn liveDisplacedPosition(pixel: vec2f, displacement: vec2f) -> vec2f {
+  let upperEdge = vec2f(f32(IMAGE_WIDTH), f32(IMAGE_HEIGHT)) - 0.5;
+  let insideUpperEdge = bitcast<vec2f>(bitcast<vec2u>(upperEdge) - vec2u(1u));
+  return min(pixel + displacement, insideUpperEdge);
+}
+// Round the offset before adding the integer centre to preserve float32 values
+// immediately on either side of a half-pixel edge (also at nonzero columns).
+fn displacedPixelIndex(index: u32, displacement: vec2f) -> u32 {
+  let pixel = vec2i(i32(index % IMAGE_WIDTH), i32(index / IMAGE_WIDTH));
+  if (!isDisplacementInImage(pixel, displacement)) { return PIXELS; }
+  let lower = floor(displacement);
+  let stepUp = select(vec2i(0), vec2i(1), displacement >= lower + vec2f(0.5));
+  let cell = vec2u(pixel + vec2i(lower) + stepUp);
+  return cell.x + IMAGE_WIDTH * cell.y;
 }
 fn validDepth(depth: f32) -> bool {
   return depth >= 0.12 && depth <= 12.0;

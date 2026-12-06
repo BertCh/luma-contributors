@@ -8,6 +8,8 @@ import {
   FLOOR_LABEL,
   IMAGE,
   MAP,
+  STRUCTURE_LABEL,
+  VOLUME,
   getBoxes,
   type Bounds,
   type Camera,
@@ -105,20 +107,26 @@ export function oracleCostField(friction: Float32Array, start: number): number[]
   }
 }
 
-/** Friction from each admitted camera's exact ray/face hits and exhaustive ray/cell intersections. */
-export function oracleFrameFriction(
-  captures: readonly {camera: Camera; timeMilliseconds: number}[]
-): Float32Array {
-  const free = new Set<number>();
-  const occupied = new Set<number>();
+/** Exact per-ray hit/free evidence from face hits and exhaustive ray/cell intersections. */
+export function oracleFrameEvidence(
+  captures: readonly {camera: Camera; sensorCamera?: Camera; timeMilliseconds: number}[]
+) {
+  const free = new Uint32Array(MAP.width * MAP.height);
+  const occupied = new Uint32Array(free.length);
+  const cartCells = [new Set<number>(), new Set<number>()];
+  const structureCells = new Set<number>();
   const lowerHeight = 0.1;
   const upperHeight = 2.15;
-  for (const {camera, timeMilliseconds} of captures) {
+  for (const {camera, sensorCamera = camera, timeMilliseconds} of captures) {
     const boxes = getBoxes(timeMilliseconds);
     for (let row = 0; row < IMAGE.height; row++) {
       for (let column = 0; column < IMAGE.width; column++) {
         const direction = oracleRay(camera, column, row);
-        const surface = oracleTrace(camera.origin, direction, boxes);
+        const surface = oracleTrace(
+          sensorCamera.origin,
+          oracleRay(sensorCamera, column, row),
+          boxes
+        );
         if (surface.label === BACKGROUND_LABEL) continue;
         const [endX, endY, endZ] = camera.origin.map(
           (start, axis) => start + surface.depth * direction[axis]
@@ -134,7 +142,11 @@ export function oracleFrameFriction(
           hitRow < MAP.height
             ? hitColumn + hitRow * MAP.width
             : -1;
-        if (hit >= 0) occupied.add(hit);
+        if (hit >= 0) {
+          occupied[hit]++;
+          if (surface.label < 2) cartCells[surface.label].add(hit);
+          if (surface.label === STRUCTURE_LABEL) structureCells.add(hit);
+        }
         for (let cell = 0; cell < MAP.width * MAP.height; cell++) {
           if (cell === hit) continue;
           const west = MAP.minimum + (cell % MAP.width) * MAP.cellSize;
@@ -160,16 +172,53 @@ export function oracleFrameFriction(
             start = Math.max(start, Math.min(crossingLow, crossingHigh));
             end = Math.min(end, Math.max(crossingLow, crossingHigh));
           }
-          if (end > start) free.add(cell);
+          if (end > start) free[cell]++;
         }
       }
     }
   }
-  return Float32Array.from({length: MAP.width * MAP.height}, (_, cell) =>
-    free.has(cell) && !occupied.has(cell) ? 1 : NaN
-  );
+  return {free, occupied, cartCells, structureCells};
+}
+
+export function oracleFrameFriction(
+  captures: readonly {camera: Camera; timeMilliseconds: number}[]
+): Float32Array {
+  const {free, occupied} = oracleFrameEvidence(captures);
+  return Float32Array.from(free, (visits, cell) => (visits > 0 && occupied[cell] === 0 ? 1 : NaN));
+}
+
+export function oracleCameraCoordinates(camera: Camera, point: Position): Position {
+  const relative = point.map((value, axis) => value - camera.origin[axis]);
+  return [camera.right, camera.down, camera.forward].map(axis =>
+    axis.reduce((total, coefficient, component) => total + coefficient * relative[component], 0)
+  ) as Position;
 }
 
 export function oracleFrameZeroFriction(): Float32Array {
   return oracleFrameFriction(CAMERAS.map(camera => ({camera, timeMilliseconds: 0})));
+}
+
+/** Frame-zero TSDF samples in declaration order, using float64 camera axes and face hits. */
+export function oracleReplayVoxel(column: number, row: number, level: number) {
+  const voxel: Position = [
+    VOLUME.minimum + (column + 0.5) * VOLUME.voxelSize,
+    VOLUME.minimum + (row + 0.5) * VOLUME.voxelSize,
+    (level - 0.5) * VOLUME.voxelSize
+  ];
+  const samples = CAMERAS.flatMap(camera => {
+    const [across, down, axial] = oracleCameraCoordinates(camera, voxel);
+    if (axial <= 0) return [];
+    const column = Math.round(IMAGE.column + (IMAGE.focal * across) / axial);
+    const row = Math.round(IMAGE.row + (IMAGE.focal * down) / axial);
+    if (column < 0 || column >= IMAGE.width || row < 0 || row >= IMAGE.height) return [];
+    const surface = oracleTrace(camera.origin, oracleRay(camera, column, row), getBoxes(0));
+    if (
+      (surface.label !== FLOOR_LABEL && surface.label !== STRUCTURE_LABEL) ||
+      surface.depth - axial < -0.65
+    )
+      return [];
+    return [Math.min(1, (surface.depth - axial) / 0.65)];
+  });
+  const mean = samples.reduce((sum, value) => sum + value, 0) / samples.length;
+  return {mean, count: samples.length, samples};
 }

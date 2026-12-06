@@ -273,35 +273,45 @@ export class LiveRig {
       ])
     );
     const selection = this.cameraRig.synchronize(reference, windows, this.previous);
-    this.previous = selection;
     const accepted = getGPUCameraRigFramesParameterValues(selection);
+    let rejectedUpload = false;
     for (const [index, entry] of selection.cameras.entries()) {
       if (entry.status !== 'fresh') continue;
       const image = entry.frame.source;
       const texture = this.textures[index];
       if (image.displayWidth !== texture.width || image.displayHeight !== texture.height) {
         accepted[index] = GPU_CAMERA_AVAILABILITY.unavailable;
+        rejectedUpload = true;
         continue;
       }
       texture.copyExternalImage({image, width: texture.width, height: texture.height});
     }
+    const publication = rejectedUpload
+      ? Object.freeze({
+          ...selection,
+          cameras: Object.freeze(
+            selection.cameras.map((entry, index) =>
+              entry.status === 'fresh' && accepted[index] !== GPU_CAMERA_AVAILABILITY.available
+                ? Object.freeze({cameraId: entry.cameraId, status: 'dropped' as const})
+                : entry
+            )
+          )
+        })
+      : selection;
+    this.previous = publication;
     this.batchParameters.buffer.write(accepted);
-    this.captureStamps.buffer.write(getGPUCameraRigFrameStampValues(selection));
+    this.captureStamps.buffer.write(getGPUCameraRigFrameStampValues(publication));
     const requestedStageIds =
       this.hasModel && liveDepthDue(now, this.lastDepthMilliseconds) ? ['depth'] : [];
     const scheduled = this.scheduler.runFrame(
-      {
-        frameId: this.currentFrame++,
-        timeMilliseconds: now,
-        requestedStageIds
-      },
+      {frameId: this.currentFrame++, timeMilliseconds: now, requestedStageIds},
       ({stageId}) => {
         if (stageId === 'batch') {
           submitRigGraph(this.device, this.batchGraph);
           return true;
         }
         if (!this.hasModel) return false;
-        const updates = depthUpdates(selection, accepted, this.depthSources);
+        const updates = depthUpdates(publication, accepted, this.depthSources);
         if (!updates.some(Boolean)) return false;
         for (const [index, graph] of this.depthGraphs.entries()) {
           const source = updates[index];
@@ -314,7 +324,7 @@ export class LiveRig {
       }
     );
     if (scheduled.errors.size) throw scheduled.errors.values().next().value;
-    return selection;
+    return publication;
   }
 
   private rewindFiles(): void {

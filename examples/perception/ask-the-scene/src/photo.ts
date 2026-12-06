@@ -217,14 +217,12 @@ export function addPhotoMasks(
       value: `${GPU_BACKGROUND_LABEL}u`
     })
   );
-  if (liveCount === 0) return {labels, complete: detector.status.complete};
-
-  const decoder = createDecoder(buffers, size, image, weights, detector);
-  const bestScore = buffers.view('sam-best-pixel-score', 'float32', pixelCount);
+  const decoder =
+    liveCount > 0 ? createDecoder(buffers, size, image, weights, detector) : undefined;
   const complete = buffers.view('photo-geometry-complete', 'uint32', 1);
   buffers.graph.add(
     createWGSLKernelNode(buffers.graph, {
-      id: 'sam-initialize-certificate',
+      id: decoder ? 'sam-initialize-certificate' : 'photo-empty-geometry-certificate',
       operation: 'ask-the-scene-photo',
       invocationCount: 1,
       constants: {LIVE_ROWS: liveCount},
@@ -235,7 +233,9 @@ export function addPhotoMasks(
         {name: 'overflow', view: detector.status.overflow, type: 'u32', access: 'read'},
         {name: 'invalidCount', view: detector.status.invalidCount, type: 'u32', access: 'read'},
         {name: 'detectorComplete', view: detector.status.complete, type: 'u32', access: 'read'},
-        {name: 'encoded', view: decoder.encoded, type: 'u32', access: 'read'},
+        ...(decoder
+          ? [{name: 'encoded', view: decoder.encoded, type: 'u32', access: 'read'} as const]
+          : []),
         {name: 'geometryComplete', view: geometryComplete, type: 'u32', access: 'read'},
         {name: 'complete', view: complete, type: 'u32', access: 'read_write'}
       ],
@@ -243,9 +243,11 @@ export function addPhotoMasks(
   complete[completeOffset] = u32(count[countOffset] == LIVE_ROWS &&
     requiredCount[requiredCountOffset] == LIVE_ROWS && overflow[overflowOffset] == 0u &&
     invalidCount[invalidCountOffset] == 0u && detectorComplete[detectorCompleteOffset] == 1u &&
-    encoded[encodedOffset] == 1u && geometryComplete[geometryCompleteOffset] == 1u);`
+    ${decoder ? 'encoded[encodedOffset] == 1u &&' : ''} geometryComplete[geometryCompleteOffset] == 1u);`
     })
   );
+  if (!decoder) return {labels, complete};
+  const bestScore = buffers.view('sam-best-pixel-score', 'float32', pixelCount);
   for (let slot = 0; slot < liveCount; slot++) {
     const {decoded, logits, score} = decoder.decode(slot);
     buffers.graph.add(

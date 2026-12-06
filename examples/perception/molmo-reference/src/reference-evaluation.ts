@@ -30,10 +30,11 @@ import {
   readPerceptionHOTAFrameTimeline,
   type PerceptionHOTAStampedTracks
 } from '../../../../modules/analysis/src/raster-analysis/perception-metrics/index';
-import type {
-  MolmoReferenceAnswer,
-  MolmoReferenceEntry,
-  MolmoReferenceQuestion
+import {
+  isVerifiedMolmoReferencePair,
+  type MolmoReferenceAnswer,
+  type MolmoReferenceEntry,
+  type MolmoReferenceQuestion
 } from './reference-loader';
 
 const ID = 'molmo-reference-evaluation';
@@ -57,15 +58,17 @@ function getMediaIndex(
 function selectGroundingMedia(
   element: MolmoGroundingElement,
   mediaIndex: number,
-  mediaCount: number
+  mediaCount: number,
+  onlyQuestionInput: boolean
 ): MolmoGroundingElement | undefined {
   const coordinatesFromMedia = <Point extends {mm_ix: number}>(coordinates: readonly Point[]) =>
     coordinates.filter(coordinate => coordinate.mm_ix === mediaIndex);
   switch (element.type) {
     case 'segmentation': {
       const {masks, mm_ids: mediaIds} = element;
-      if (mediaIds == null)
-        return mediaCount === 1 && mediaIndex === 0 && masks.length > 0 ? element : undefined;
+      if (masks.length === 0 && onlyQuestionInput) return element;
+      if (mediaCount === 1 && mediaIndex === 0 && mediaIds == null) return element;
+      if (mediaIds == null) return undefined;
       const selectedMasks = masks.filter((_, index) => mediaIds[index] === mediaIndex);
       return selectedMasks.length > 0
         ? {...element, masks: selectedMasks, mm_ids: mediaIds.filter(index => index === mediaIndex)}
@@ -135,7 +138,12 @@ export function selectMolmoReferenceQuestion(
   if (question.status === 'grounded') {
     for (const element of answer.multi_modal.slice(question.elementStart, end)) {
       if (element.type !== question.expectedType) continue;
-      const selected = selectGroundingMedia(element, mediaIndex, entry.mediaOrder.length);
+      const selected = selectGroundingMedia(
+        element,
+        mediaIndex,
+        entry.mediaOrder.length,
+        question.media.length === 1
+      );
       if (selected) elements.push(selected);
     }
   }
@@ -259,18 +267,20 @@ export function prepareMolmoReferenceMasks(
     element.type === 'segmentation' ? element.masks : []
   );
   const cellCount = entry.width * entry.height;
+  validateCapacity(ID, 'width * height', cellCount, 1, MAXIMUM_PERCEPTION_METRIC_ROWS);
+  const minimumSlots = annotation === undefined ? 0 : 1;
   validateCapacity(
     ID,
     'orderedObjectIds.length',
     orderedObjectIds.length,
-    1,
+    minimumSlots,
     MAXIMUM_PERCEPTION_METRIC_INSTANCES
   );
   validateCapacity(
     ID,
     'width * height * orderedObjectIds.length',
     cellCount * orderedObjectIds.length,
-    1,
+    minimumSlots,
     MAXIMUM_PERCEPTION_METRIC_ROWS
   );
   validateRequirement(
@@ -355,6 +365,11 @@ export function scoreMolmoReferenceVideoTracks(
       timestamps !== undefined,
     'a complete video_tracks question with sampled timestamps is required'
   );
+  validateRequirement(
+    ID,
+    isVerifiedMolmoReferencePair(entry, answer),
+    'answer must be loaded and verified against entry.answerSha256'
+  );
   const predictionFrames = readPerceptionHOTAFrameTimeline(prediction.timeline);
   validateCapacity(ID, 'timestamps.length', timestamps.length, 1, MAXIMUM_HOTA_FRAMES);
   const usedTimes = new Set<bigint>();
@@ -391,48 +406,59 @@ export function scoreMolmoReferenceVideoTracks(
   const coordinates: MolmoVideoTrackPoint[] = selection.elements.flatMap(element =>
     element.type === 'video_tracks' ? element.coordinates : []
   );
-  const ids = [...new Set(coordinates.map(point => point.object_id))].sort(
-    (first, second) => first - second
-  );
-  validateCapacity(ID, 'reference track count', ids.length, 1, MAXIMUM_HOTA_FRAME_DETECTIONS);
-  ids.forEach(objectId =>
-    validateCapacity(ID, 'reference object_id', objectId, 0, GPU_BACKGROUND_LABEL - 1)
-  );
-  const slots = new Map(ids.map((objectId, slot) => [objectId, slot]));
-  const rows = ids.length * timestamps.length;
-  const frameStamps = new Uint32Array(ids.length * timeline.length);
-  const objectId = new Uint32Array(rows);
-  const validity = new Uint32Array(rows);
-  const points: (MolmoReferenceTrackPoint | undefined)[] = new Array(rows);
-  for (const [slot, identity] of ids.entries()) {
-    frameStamps.set(timeline, slot * timeline.length);
-    objectId.fill(identity, slot * timestamps.length, (slot + 1) * timestamps.length);
-  }
+  validateRequirement(ID, coordinates.length > 0, 'at least one reference track is required');
+  const pointsByFrame = timestamps.map(() => new Map<number, MolmoReferenceTrackPoint>());
   for (const point of coordinates) {
     const frame = frameByTime.get(point.time);
-    const slot = slots.get(point.object_id);
     validateRequirement(
       ID,
-      frame !== undefined && slot !== undefined,
+      frame !== undefined,
       'video track point must identify a sampled frame and track'
     );
-    const row = slot * timestamps.length + frame;
+    const points = pointsByFrame[frame];
+    validateCapacity(ID, 'reference object_id', point.object_id, 0, GPU_BACKGROUND_LABEL - 1);
     validateRequirement(
       ID,
-      validity[row] === 0,
+      !points.has(point.object_id),
       'video track object IDs must be unique within each frame'
     );
-    points[row] = {
+    validateCapacity(
+      ID,
+      'reference detections per frame',
+      points.size + 1,
+      1,
+      MAXIMUM_HOTA_FRAME_DETECTIONS
+    );
+    points.set(point.object_id, {
       objectId: point.object_id,
       pixel: [pixelEdgeToCentre(point.x), pixelEdgeToCentre(point.y)]
-    };
-    validity[row] = 1;
+    });
+  }
+  const slotCount = Math.max(...pointsByFrame.map(points => points.size));
+  const rows = slotCount * timestamps.length;
+  const frameStamps = new Uint32Array(slotCount * timeline.length);
+  const objectId = new Uint32Array(rows);
+  const validity = new Uint32Array(rows);
+  const points = pointsByFrame.map(frame =>
+    [...frame.values()].sort((first, second) => first.objectId - second.objectId)
+  );
+  // Slots can be reused at different timestamps. HOTA reads the persistent ID
+  // from each observed row and associates by ID across frames.
+  for (let slot = 0; slot < slotCount; slot++) {
+    frameStamps.set(timeline, slot * timeline.length);
+  }
+  for (const [frame, observations] of points.entries()) {
+    for (const [slot, point] of observations.entries()) {
+      const row = slot * timestamps.length + frame;
+      objectId[row] = point.objectId;
+      validity[row] = 1;
+    }
   }
   const frames = getPerceptionHOTAFramesFromStampedObjectTracks(
     {objectId, validity, frameStamps, timeline, complete: 1},
     prediction,
     (referenceFrame, predictionFrame, referenceSlot, predictionSlot) => {
-      const point = points[referenceSlot * timestamps.length + referenceFrame];
+      const point = points[referenceFrame][referenceSlot];
       validateRequirement(ID, point !== undefined, 'observed reference row must have a point');
       return similarityAt(point, predictionFrame, predictionSlot);
     },

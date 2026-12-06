@@ -20,7 +20,12 @@ export {
   createAP3DGravityFrame,
   packAP3DCameraToGravity
 } from './ap3d-box-adapter';
-export type {AP3DBox, AP3DBoxAdaptation, AP3DGravityFrame} from './ap3d-box-adapter';
+export type {
+  AP3DBox,
+  AP3DBoxAdaptation,
+  AP3DGravityFrame,
+  AP3DScoringRoute
+} from './ap3d-box-adapter';
 export {addAP3DBoxComparison, GPUAP3DBoxAdapter, GPU_AP3D_BOX_STATUS} from './gpu-ap3d-box-adapter';
 export type {
   AP3DBoxComparisonProps,

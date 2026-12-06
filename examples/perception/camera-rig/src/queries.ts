@@ -6,7 +6,11 @@ import {
   GPUCrossViewPointQuery,
   getGPUCrossViewPointQueryParameterValues
 } from '../../../../modules/analysis/src/raster-analysis/cross-view-point-query/index';
-import type {GPUPinholeIntrinsics} from '../../../../modules/analysis/src/analysis-core/contracts/camera-geometry';
+import {AnalysisValidationError} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPU_PINHOLE_RECORD_LAYOUT,
+  type GPUPinholeIntrinsics
+} from '../../../../modules/analysis/src/analysis-core/contracts/camera-geometry';
 import {
   createGPUQueryScene,
   SpatialPerceptionQuery,
@@ -17,23 +21,17 @@ import {
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {GPU_MULTI_CAMERA_VISIBILITY} from '../../../../modules/analysis/src/pointcloud-analysis/multi-camera-association/index';
 import type {ReplayPipeline, RigSnapshot} from './pipeline';
-import {rasterBand, RigResources, type Column} from './resources';
-import {
-  CAMERAS,
-  CLASS_NAME,
-  IMAGE,
-  PIXELS,
-  STEP_MILLISECONDS,
-  viewAToViewB,
-  type Position
-} from './scene';
+import {rasterBand, readWords, RigResources, type Column} from './resources';
+import {CAMERAS, CLASS_NAME, IMAGE, PIXELS, STEP_MILLISECONDS, type Position} from './scene';
 
-const QUERY_PINHOLE: GPUPinholeIntrinsics = {
-  fx: IMAGE.focal,
-  fy: IMAGE.focal,
-  cx: IMAGE.column,
-  cy: IMAGE.row
-};
+function readPinhole(records: DataView, camera: number): GPUPinholeIntrinsics {
+  const {wordCount, fx, fy, cx, cy} = GPU_PINHOLE_RECORD_LAYOUT;
+  const read = (word: number) => records.getFloat32((camera * wordCount + word) * 4, true);
+  return {fx: read(fx), fy: read(fy), cx: read(cx), cy: read(cy)};
+}
+
+const incompleteLocation = (visibility: 'no-depth' | 'invalid') =>
+  ({value: {point: null, visibility}, status: {complete: 0, inputIncomplete: 1}}) as const;
 
 type HistoryFrame = Pick<RigSnapshot, 'replayGeneration' | 'frame'>;
 type TrackSample = Omit<SpatialQueryTrack['samples'][number], 'time' | 'position'> & {
@@ -109,17 +107,40 @@ export function rigQuery(pipeline: ReplayPipeline, snapshot: RigSnapshot, histor
           const source = snapshot.selection.cameras[first];
           const destination = snapshot.selection.cameras[second];
           if (source.status !== 'fresh' || destination.status !== 'fresh') {
-            return {
-              read: () => ({
-                value: {point: null, visibility: 'no-depth'},
-                status: {complete: 0, inputIncomplete: 1}
-              })
-            };
+            return {read: () => incompleteLocation('no-depth')};
           }
           const captureTimes = [source.frame.source, destination.frame.source];
           return {
             read: async () => {
               pipeline.requireCurrentSnapshot(snapshot);
+              const {cameraInputComplete, calibrationComplete} = pipeline.columns;
+              const [cameraCertificates, rigCertificate] = await Promise.all(
+                [cameraInputComplete, calibrationComplete].map(readWords)
+              );
+              pipeline.requireCurrentSnapshot(snapshot);
+              if (
+                rigCertificate.getUint32(0, true) !== 1 ||
+                cameraCertificates.getUint32(first * 4, true) !== 1 ||
+                cameraCertificates.getUint32(second * 4, true) !== 1
+              )
+                return incompleteLocation('invalid');
+              const [cameraPoses, pinholes] = await Promise.all(
+                [pipeline.columns.cameraToRig, pipeline.columns.intrinsics].map(readWords)
+              );
+              pipeline.requireCurrentSnapshot(snapshot);
+              let transform: Float32Array;
+              let settings: Float32Array;
+              try {
+                transform = pipeline.crossViewPose(first, second, cameraPoses);
+                settings = getGPUCrossViewPointQueryParameterValues({
+                  first: readPinhole(pinholes, first),
+                  second: readPinhole(pinholes, second),
+                  relativeDepthTolerance: 0.025
+                });
+              } catch (reason) {
+                if (reason instanceof AnalysisValidationError) return incompleteLocation('invalid');
+                throw reason;
+              }
               const resources = new RigResources(pipeline.device);
               try {
                 const sceneQuery = createGPUQueryScene({
@@ -179,15 +200,6 @@ export function rigQuery(pipeline: ReplayPipeline, snapshot: RigSnapshot, histor
                     return {
                       views,
                       projectPoint(_viewA, _viewB, queryPixels) {
-                        const settings = getGPUCrossViewPointQueryParameterValues({
-                          first: QUERY_PINHOLE,
-                          second: QUERY_PINHOLE,
-                          relativeDepthTolerance: 0.025
-                        });
-                        const transform = viewAToViewB(
-                          pipeline.cameras[first],
-                          pipeline.cameras[second]
-                        );
                         const output = {
                           pixels: view(
                             'projected-pixel',

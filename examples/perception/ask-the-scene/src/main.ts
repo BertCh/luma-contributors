@@ -250,6 +250,7 @@ async function replaceScene(build: () => Promise<SceneRun>): Promise<void> {
       status.textContent = '';
     }
   } catch (error) {
+    if (disposed || !device) return;
     status.textContent = activePhoto?.signal.aborted ? 'Photo load cancelled.' : errorText(error);
     if (!current) summary.textContent = 'Scene unavailable.';
   } finally {

@@ -45,6 +45,7 @@ import {submitGPUCommandGraphWithTimings} from '@luma-contributors/analysis/comp
 import {
   addWalkaroundKernel,
   CAMERA_PACK,
+  ANCHOR_FLOW,
   COLLAPSE_OCCUPANCY,
   CONNECTED_ROUTE_SEED,
   DERIVE_LUMINANCE,
@@ -53,7 +54,6 @@ import {
   IMAGE_WGSL,
   MAP_WGSL,
   packCameraBody,
-  publishLabels,
   REPLAY_INGEST,
   SCENE_WGSL,
   TRAVERSABILITY,
@@ -68,6 +68,7 @@ import {
   ACCEPTED_OBJECT_OBSERVATION_WGSL,
   addReplayImageExtents,
   addWalkaroundImageBoxes,
+  addWalkaroundLabelPublication,
   addWalkaroundLiveObjects
 } from './object-masks';
 import {
@@ -80,6 +81,7 @@ import {
 import {
   DEPTH_INTERVAL,
   getReplayCamera,
+  getScriptedRouteCell,
   getWalkaroundVideoIntrinsics,
   IMAGE,
   IMAGE_GRID,
@@ -148,7 +150,10 @@ export class WalkaroundPipeline {
   private readonly sourceTexture?: Texture;
   private readonly pendingTimings = new Set<ReturnType<typeof submitGPUCommandGraphWithTimings>>();
   private readonly mode: Input['kind'];
+  private readonly scriptedMapping: boolean;
+  private goal = DEFAULT_GOAL;
   private readonly readings = new Map<StageName, WalkaroundStageReading>();
+  private readonly lastTimedSource = new Map<StageName, number>();
   private readonly scheduler: PerceptionScheduler;
   private readonly timings: PerceptionTiming[] = [];
   private readonly measuredBundles = new Map<
@@ -169,6 +174,7 @@ export class WalkaroundPipeline {
     input: Input = {kind: 'replay'}
   ) {
     this.mode = input.kind;
+    this.scriptedMapping = input.kind === 'replay' && !input.mapWithEstimatedPose;
     this.scheduler = createWalkaroundScheduler(input.kind === 'video');
     this.intrinsics = input.kind === 'video' ? getWalkaroundVideoIntrinsics(input) : INTRINSICS;
     this.buffers = new WalkaroundBuffers(device);
@@ -219,10 +225,14 @@ export class WalkaroundPipeline {
     return [...this.readings.values()];
   }
 
+  get goalIndex(): number {
+    return this.goal;
+  }
+
   setGoal(index: number): void {
-    this.columns.goal.buffer.write(
-      Uint32Array.of(Number.isInteger(index) && index >= 0 && index < MAP_CELLS ? index : NO_CELL)
-    );
+    const goal = Number.isInteger(index) && index >= 0 && index < MAP_CELLS ? index : NO_CELL;
+    this.columns.goal.buffer.write(Uint32Array.of(goal));
+    this.goal = goal;
     this.routeRequested = true;
     if (this.lastFrame >= 0)
       this.run('invalidate-route', this.previousSourceFrame, this.previousSourceFrame, false);
@@ -244,10 +254,7 @@ export class WalkaroundPipeline {
   ): readonly StageName[] {
     const live = this.isVideo;
     const stamp = packGPUFrameStamp(
-      {
-        frameIndex: identity.sequence,
-        timestampMicroseconds: identity.timestampMicroseconds
-      },
+      {frameIndex: identity.sequence, timestampMicroseconds: identity.timestampMicroseconds},
       WALKAROUND_ID
     );
     if (identity.sequence <= this.startedSourceFrame) {
@@ -261,9 +268,13 @@ export class WalkaroundPipeline {
     const first = this.lastFrame < 0;
     // The live scheduler decides whether a keyframe is due using its source clock and budget.
     const fresh = live || first || frameIndex - this.lastFreshFrame >= DEPTH_INTERVAL;
-    const plan = planFrame({frameIndex, fresh, routeRequested: this.routeRequested});
     const current = live ? {position: [0, 0, 0] as const, yaw: 0} : getReplayCamera(frameIndex);
     const previous = live || first ? current : getReplayCamera(this.lastFrame);
+    const routeRequested =
+      this.routeRequested ||
+      (this.scriptedMapping &&
+        getScriptedRouteCell(current.position) !== getScriptedRouteCell(previous.position));
+    const plan = planFrame({frameIndex, fresh, routeRequested});
     if (live) {
       if (!source || !this.sourceTexture)
         throw new Error('walkaround video must supply a ready frame');
@@ -313,7 +324,7 @@ export class WalkaroundPipeline {
       },
       live,
       plan,
-      this.routeRequested,
+      routeRequested,
       (name, run, publishedFresh) => {
         if (name === 'scale') {
           this.columns.scaleParameters.buffer.write(packWalkaroundScaleParameters(gaps.scale));
@@ -416,7 +427,11 @@ export class WalkaroundPipeline {
         if (this.destroyed) return;
         const latest = this.readings.get(name);
         if (latest && report?.gpuTimeMilliseconds !== undefined) {
-          latest.gpuMs = report.gpuTimeMilliseconds;
+          const previousSample = this.lastTimedSource.get(name);
+          if (previousSample === undefined || sourceFrameId >= previousSample) {
+            this.lastTimedSource.set(name, sourceFrameId);
+            latest.gpuMs = report.gpuTimeMilliseconds;
+          }
           if (this.isVideo && (FRAME_BUNDLES.keyframe as readonly StageName[]).includes(name)) {
             const measured = this.measuredBundles.get(submittedFrameId) ?? {
               count: 0,
@@ -510,6 +525,7 @@ export class WalkaroundPipeline {
     const bind = getBindings.bind(null, columns);
     const add = addWalkaroundKernel;
 
+    const useEstimatedPose = !this.scriptedMapping;
     this.stage('ingest', graph => {
       const sourceTexture = this.sourceTexture;
       if (!sourceTexture)
@@ -525,6 +541,16 @@ export class WalkaroundPipeline {
         sourceTexture
       );
       if (input.kind === 'replay') {
+        if (!useEstimatedPose) {
+          add(
+            graph,
+            'publish-scripted-route-source',
+            1,
+            bind(['frame'], ['source']),
+            'source[0] = mapIndex(vec3f(frame[0], frame[1], frame[2]));',
+            MAP_WGSL
+          );
+        }
         add(
           graph,
           'trace-replay-room',
@@ -697,8 +723,6 @@ export class WalkaroundPipeline {
     this.stage('scale', graph => addWalkaroundDepthScale(graph, this.buffers, columns, input.kind));
 
     this.addObjects(live);
-    const useEstimatedPose =
-      live || (input.kind === 'replay' && input.mapWithEstimatedPose === true);
     this.addOdometry(live);
     this.addMapping(useEstimatedPose);
     this.addRoute();
@@ -740,7 +764,6 @@ export class WalkaroundPipeline {
   private addObjects(live: boolean): void {
     const {columns, buffers} = this;
     const buffer = buffers.column.bind(buffers);
-    const bind = getBindings.bind(null, columns);
     const build = (graph: WalkaroundGraph, detectFresh: boolean) => {
       if (detectFresh) this.addMapCameraAndValidity(graph, true, false);
       const detection = detectFresh ? addWalkaroundLiveObjects(graph, buffers, columns) : undefined;
@@ -806,19 +829,14 @@ export class WalkaroundPipeline {
           }
         })
       );
-      addWalkaroundKernel(
+      addWalkaroundLabelPublication(
         graph,
-        'publish-instance-mask',
-        PIXELS,
-        [
-          ['freshLabels', freshLabels],
-          ...bind(
-            [...freshnessInputs, 'validity', 'warpedLabels', 'warpedValidity'],
-            ['labels', 'labelValidity']
-          )
-        ],
-        publishLabels(live, freshCondition),
-        IMAGE_WGSL
+        buffers,
+        columns,
+        freshLabels,
+        freshnessInputs,
+        freshCondition,
+        live
       );
       addWalkaroundImageBoxes(graph, columns, extents, freshnessInputs, freshCondition);
       if (live) this.addLiveObjectHistory(graph, detectFresh);
@@ -891,13 +909,7 @@ export class WalkaroundPipeline {
             ['displacement', 'displacementValidity', 'confidence'],
             ['matchFlow', 'matchFlowValidity']
           ),
-          /* wgsl */ `
-  let delta = vec2f(displacement[2u * index + 1u], displacement[2u * index]);
-  matchFlow[index] = delta.x;
-  matchFlow[PIXELS + index] = delta.y;
-  matchFlowValidity[index] = u32(displacementValidity[index] != 0u && confidence[index] > 0.000001 &&
-    insideImage(pixelAt(index) + delta));
-`,
+          ANCHOR_FLOW,
           IMAGE_WGSL
         );
       } else {

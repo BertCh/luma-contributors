@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import base64
 import hashlib
+import re
 import json
 import unittest
 from contextlib import nullcontext
@@ -13,6 +15,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 from run_reference import (
     combine_answers,
+    decode_image,
     get_inference_dtype,
     plan_questions,
     prepare_question,
@@ -38,6 +41,16 @@ class BatchInputs(dict):
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_png_decodes_the_same_as_the_browser_gray_matte(self):
+        # Shared with Ask the Scene's photo-band fixture. The bytes include hidden red.
+        fixture = Path(__file__).parents[1] / "ask-the-scene" / "test" / "asymmetric-photo.base64"
+        image = decode_image(base64.b64decode(fixture.read_text()))
+        self.assertEqual(image.size, (3, 2))
+        self.assertEqual(list(image.getdata()), [
+            (255, 0, 0), (13, 199, 71), (128, 128, 128),
+            (8, 32, 241), (204, 11, 107), (114, 189, 74),
+        ])
+
     def test_wire_cases_shared_with_spatial_query_reader(self):
         cases = json.loads(Path(__file__).with_name("wire-element-cases.json").read_text())
         for case in cases:
@@ -79,6 +92,22 @@ class ReferenceTest(unittest.TestCase):
             ],
         })
         self.assertEqual(boxes["multi_modal"][0]["grounding_id"], 1)
+
+    def test_calibrations_from_two_questions_do_not_assign_the_second_to_a_peer(self):
+        def camera(fov):
+            return document(f'<camera hfov={fov} vfov={fov} />', [
+                {"type": "camera_intrinsics", "coordinates": [{"mm_ix": 0, "hfov": fov, "vfov": fov}]},
+            ])
+
+        box_camera, direct_camera = camera(60), camera(90)
+        combined = combine_answers([box_camera, direct_camera, point_answer()], ["a.png", "b.png"])
+        # The pinned renderer elides structured cameras; decode assigns each tag to its
+        # zero-based ordinal in the text. The first tag keeps the box prompt's calibration.
+        replay = re.findall(r'<camera\s+hfov=([\d.]+)\s+vfov=([\d.]+)\s*/?>', combined["text"])
+        self.assertEqual([(combined["mediaOrder"][index], float(horizontal), float(vertical))
+                          for index, (horizontal, vertical) in enumerate(replay)], [("a.png", 60, 60)])
+        self.assertEqual([element["coordinates"][0]["hfov"] for element in combined["multi_modal"][:2]], [60, 90])
+        self.assertEqual(direct_camera["text"], '<camera hfov=90 vfov=90 />')
 
     def test_cross_view_encodes_the_source_point_and_orders_the_media(self):
         media = {name: Path(name) for name in ("scene/left.png", "scene/right.jpg", "video.mp4")}
@@ -167,9 +196,19 @@ class WriteReferenceRunTest(unittest.TestCase):
         source = self.add_image("a.png")
         first_peer = self.add_image("b.png")
         second_peer = self.add_image("c.png")
+        for image in (source, first_peer, second_peer):
+            image.size = (378, 378)
+        # Pinned one-tile layout: 196 global + 196 high-resolution pooled patches per image.
+        self.processor._mm_metadata.side_effect = lambda images, video: [
+            {"token_pooling": range(392)} for image in images
+        ]
         with_mask = point_answer()
+        with_mask["multi_modal"][0]["text"] = (
+            '<points coords="<|PATCH_588|><|SUBPATCH_0|><|LOC_0|>1<|PATCH_32768|>">cube</points>'
+        )
         with_mask["multi_modal"].append({
             "type": "segmentation", "masks": [{"size": [1, 1], "counts": "01"}], "mm_ids": [1],
+            "text": '<seg coords="<|PATCH_601|><|MASK|>">cube</seg>',
         })
         self.processor.decode.side_effect = [document()] * 6 + [point_answer(), with_mask] + [document()] * 12
         self.assertEqual(self.run_fixture({"a.png": [("b.png", (0.2, 0.8)), ("c.png", (0.3, 0.7))]}), 0)
@@ -186,6 +225,13 @@ class WriteReferenceRunTest(unittest.TestCase):
         first, second, mask = answer["multi_modal"]
         self.assertEqual([first["coordinates"][0]["mm_ix"], second["coordinates"][0]["mm_ix"]], [1, 2])
         self.assertEqual(mask["mm_ids"], [2])
+        patch, end = [int(value) for value in re.findall(r"<\|PATCH_(\d+)\|>", second["text"])]
+        self.assertEqual((patch, end), (980, 32768))
+        self.assertEqual(answer["mediaOrder"][patch // 392], "c.png")
+        self.assertIn("<|PATCH_993|><|MASK|>", mask["text"])
+        self.assertEqual(entry["answerSha256"], hashlib.sha256(
+            (self.options.output / entry["answer"]).read_bytes()
+        ).hexdigest())
 
     def test_box_camera_is_selected_when_direct_fov_answer_is_text(self):
         self.add_image("a.png")
@@ -204,6 +250,45 @@ class WriteReferenceRunTest(unittest.TestCase):
         self.assertEqual(entry["questions"][selection["sourceQuestion"]]["prompt"], "Find the 3D boxes for the cube.")
         self.assertEqual(entry["questions"][5]["text"], "70° horizontal, 60° vertical")
         self.assertEqual(entry["questions"][5]["status"], "noExpectedGrounding")
+
+    def test_box_camera_is_selected_when_the_direct_camera_has_no_coordinates(self):
+        self.add_image("a.png")
+        boxes = document(elements=[
+            {"type": "camera_intrinsics", "coordinates": [{"mm_ix": 0, "hfov": 90, "vfov": 90}]},
+        ])
+        direct = document(elements=[{"type": "camera_intrinsics", "coordinates": []}])
+        self.processor.decode.side_effect = [document()] * 4 + [boxes, direct]
+        self.assertEqual(self.run_fixture(), 0)
+        self.assertEqual(self.read_output()["entries"][0]["cameraEvaluation"],
+                         {"status": "grounded", "sourceQuestion": 4, "elementIndices": [0]})
+
+    def test_empty_camera_selection_is_unavailable_but_the_sibling_answer_survives(self):
+        self.add_image("a.png")
+        point = document('<points id="1">cube</points>', [
+            {"type": "points", "grounding_id": 1, "coordinates": [{"mm_ix": 0, "x": 3, "y": 1}]},
+        ])
+        empty_camera = document(elements=[{"type": "camera_intrinsics", "coordinates": []}])
+        self.processor.decode.side_effect = [point] + [document()] * 4 + [empty_camera]
+        self.assertEqual(self.run_fixture(), 0)
+        entry = self.read_output()["entries"][0]
+        self.assertEqual(entry["cameraEvaluation"],
+                         {"status": "unavailable", "sourceQuestion": None, "elementIndices": []})
+        self.assertEqual(entry["questions"][5]["status"], "grounded")
+        self.assertEqual(self.read_output(entry["answer"])["multi_modal"][0], point["multi_modal"][0])
+
+    def test_template_key_error_is_local_and_later_questions_are_published(self):
+        self.add_image("a.png")
+        valid = self.processor.apply_chat_template.return_value
+        self.processor.apply_chat_template.side_effect = [KeyError("image_sizes")] + [valid] * 5
+        self.assertEqual(self.run_fixture(), 1)
+        self.assertEqual(self.processor.apply_chat_template.call_count, 6)
+        self.assertEqual(self.processor.decode.call_count, 5)
+        manifest = self.read_output()
+        self.assertEqual(manifest["errorCount"], 1)
+        failed, *later = manifest["entries"][0]["questions"]
+        self.assertEqual((failed["status"], failed["elementStart"], failed["elementCount"]), ("error", 0, 0))
+        self.assertIn("image_sizes", failed["error"])
+        self.assertEqual([question["status"] for question in later], ["noExpectedGrounding"] * 5)
 
     def test_invalid_camera_index_and_decoder_key_error_publish_empty_ranges_then_continue(self):
         for name in ("a.png", "b.png", "c.png"):

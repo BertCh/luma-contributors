@@ -15,9 +15,20 @@ import type {
   GPUComputationCapture,
   GPUCommandGraphDescription
 } from '@luma-contributors/analysis/computation-record';
-import {pixelEdgeToCentre} from '../../../../modules/analysis/src/analysis-core/contracts/camera-geometry';
+import {
+  GPU_BACKGROUND_LABEL,
+  pixelEdgeToCentre
+} from '../../../../modules/analysis/src/analysis-core/contracts/camera-geometry';
+import {createWGSLKernelNode} from '../../../../modules/analysis/src/analysis-core/index';
 import type {GPUQueryStatusViews} from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {addObjectScene, readSceneBoxes, type SceneClasses} from './object-scene';
+import {GPU_OBJECT_BOX_FLAGS} from '../../../../modules/analysis/src/pointcloud-analysis/object-boxes-3d/index';
+import {
+  addObjectScene,
+  BOX_LAYOUT,
+  isObservedSceneBox,
+  readSceneBoxes,
+  type SceneClasses
+} from './object-scene';
 import {addPresentationBuffers, PREVIEW_AREA, PREVIEW_NAMES} from './presentation-buffers';
 import {createSceneQuery, originalCamera, type TextSelection} from './query';
 import {
@@ -47,10 +58,7 @@ export type SceneInput = {
   fieldOfView?: GraphDataView<'float32x2'>;
   textSelection?: TextSelection;
   retained?: readonly GraphDataView[];
-  detections?: {
-    boxes: GraphDataView<'float32x4'>;
-    embeddingsComplete?: GraphDataView<'uint32'>;
-  };
+  detections?: {boxes: GraphDataView<'float32x4'>; embeddingsComplete?: GraphDataView<'uint32'>};
   revision?: string;
   sourceGraphs?: readonly GPUCommandGraphDescription[];
 };
@@ -76,8 +84,28 @@ export async function runScene(
       'scene-query-identities',
       'uint32x2',
       geometry.objectCount,
-      Uint32Array.from({length: 2 * geometry.objectCount}, (_, word) => Math.floor(word / 2))
+      input.kind === 'synthetic'
+        ? undefined
+        : Uint32Array.from({length: 2 * geometry.objectCount}, (_, word) => Math.floor(word / 2))
     );
+    if (input.kind === 'synthetic' && geometry.objectCount > 0) {
+      buffers.graph.add(
+        createWGSLKernelNode(buffers.graph, {
+          id: 'room-observed-object-identities',
+          operation: 'ask-the-scene-room',
+          invocationCount: geometry.objectCount,
+          bindings: [
+            {name: 'boxes', view: geometry.boxes, type: 'u32', access: 'read'},
+            {name: 'identities', view: identities, type: 'u32', access: 'read_write'}
+          ],
+          body: /* wgsl */ `
+  let flags = boxes[boxesOffset + index * ${BOX_LAYOUT.strideWords}u + ${BOX_LAYOUT.flags}u];
+  let occupied = (flags & ${GPU_OBJECT_BOX_FLAGS.occupied}u) != 0u;
+  identities[identitiesOffset + index * 2u] = select(${GPU_BACKGROUND_LABEL}u, index, occupied);
+  identities[identitiesOffset + index * 2u + 1u] = index;`
+        })
+      );
+    }
     compiled = await buffers.graph.compileAsync();
     const described = describeGPUCommandGraph(compiled, {recorder});
     const record = createGPUComputationRecord({
@@ -196,6 +224,13 @@ export async function runScene(
       owner: buffers,
       scene: geometry,
       identities,
+      // Mirror the identity writer using the box records already read for the scene.
+      observedObjectRows: Object.freeze(
+        Array.from(
+          {length: geometry.objectCount},
+          (_, row) => input.kind === 'photo' || isObservedSceneBox(boxWords, row)
+        )
+      ),
       classes: input.classes,
       mediaSize: originalSize,
       sourceSha256: input.sourceSha256,

@@ -5,11 +5,18 @@
 import {describe, expect, it, vi} from 'vitest';
 import {createGPUComputationRecord} from '@luma-contributors/analysis/computation-record';
 import {getFlorence2TextPointingProposals} from '../../../../modules/analysis/src/raster-analysis/florence2/index';
+import {GPU_OBJECT_BOX_FLAGS} from '../../../../modules/analysis/src/pointcloud-analysis/object-boxes-3d/index';
 import {getMobileSAMPackedWeightByteLengths} from '../../../../modules/analysis/src/raster-analysis/segment-anything/index';
 import {packGPUTextPointingPhraseProposals} from '../../../../modules/analysis/src/raster-analysis/text-pointing/index';
 import {prepareMolmoReferenceMasks} from '../../molmo-reference/src/reference-evaluation';
 import {addFlorencePhotoPointing} from '../src/florence-pointing';
-import {getBoxAxes, readSceneBoxes, BOX_LAYOUT, BOX_STATUS} from '../src/object-scene';
+import {
+  getBoxAxes,
+  isObservedSceneBox,
+  readSceneBoxes,
+  BOX_LAYOUT,
+  BOX_STATUS
+} from '../src/object-scene';
 import {addPointReferenceComparison} from '../src/point-reference-comparison';
 import {
   checkpointIdentity,
@@ -19,13 +26,16 @@ import {
   verifyMobileSAMPackedWeights,
   verifyTinyCLIPLayout
 } from '../src/photo-weights';
-import {photoSceneIdentity, readDetectorPrefix} from '../src/photo';
+import {addPhotoMasks, photoSceneIdentity, readDetectorPrefix} from '../src/photo';
 import {originalCamera} from '../src/query';
 import {addRoomFrame} from '../src/room';
-import type {SceneBuffers} from '../src/scene-buffers';
+import {SceneBuffers} from '../src/scene-buffers';
+import {createNullWebGPUDevice} from '../../../../modules/analysis/src/testing/index';
 import {
   FLORENCE_SOURCE_SHA256,
   FLORENCE_SOURCE_SIZE,
+  loadEmptyPointReference,
+  loadFlorenceReferenceMasks,
   makeCroppedFlorenceProposals,
   makeFlorenceReferenceMasks
 } from './florence-pointing-fixture';
@@ -78,6 +88,18 @@ describe('ask the scene', () => {
     );
   });
 
+  it('declares all room rasters at both dimension limits', () => {
+    for (const side of [1, 512]) {
+      const buffers = new SceneBuffers(createNullWebGPUDevice());
+      try {
+        const frame = addRoomFrame(buffers, {width: side, height: side});
+        for (const view of Object.values(frame)) expect(view.length).toBe(side * side);
+      } finally {
+        buffers.destroy();
+      }
+    }
+  });
+
   it('rejects a parallel ray outside each side cuboid when the ray also misses the back wall', () => {
     const {size, column, row} = ODD_WIDTH_MISS;
     expect(intersectRoomOnCPU(size, column, row)).toBeUndefined();
@@ -94,6 +116,264 @@ describe('ask the scene', () => {
     );
     expect(camera.intrinsics).toEqual([600, 450, 799.5, 404.5]);
     expect(camera.media).toEqual({kind: 'image', width: 1600, height: 1000, mediaIndex: 0});
+  });
+
+  it('preserves rays through independent anisotropic resizes over 24 seeded cameras', () => {
+    let state = 0x3057bc84;
+    const draw = (limit: number) => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return (state >>> 16) % limit;
+    };
+    for (let trial = 0; trial < 24; trial++) {
+      const width = 1 + draw(511);
+      const height = 1 + draw(509);
+      const targetWidth = 513 + draw(3500);
+      const targetHeight = 1 + draw(4095);
+      const source = [
+        11 + draw(500),
+        23 + draw(313),
+        draw(width) - 0.25,
+        draw(height) + 0.125
+      ] as const;
+      const camera = originalCamera(
+        {width, height},
+        {width: targetWidth, height: targetHeight},
+        source
+      );
+      const [focalX, focalY, centerX, centerY] = camera.intrinsics;
+      expect(camera.media).toEqual({
+        kind: 'image',
+        mediaIndex: 0,
+        width: targetWidth,
+        height: targetHeight
+      });
+      // A ray through an image-edge coordinate has unit-free slope (edge - principalEdge) / focal.
+      // At most two f32 half-ULPs contribute: one in the centre, one in the focal denominator.
+      for (const [sourceSize, targetSize, focal, center, newFocal, newCenter] of [
+        [width, targetWidth, source[0], source[2], focalX, centerX],
+        [height, targetHeight, source[1], source[3], focalY, centerY]
+      ]) {
+        for (const fraction of [0, 0.125, 0.51, 1]) {
+          const expected = (fraction * sourceSize - 0.5 - center) / focal;
+          const actual = (fraction * targetSize - 0.5 - newCenter) / newFocal;
+          const exactCenter = ((center + 0.5) * targetSize) / sourceSize - 0.5;
+          const bound =
+            (2 ** -24 * Math.abs(exactCenter)) / newFocal + Math.abs(expected) * 2 ** -23;
+          expect(Math.abs(actual - expected)).toBeLessThanOrEqual(
+            bound + 8 * Number.EPSILON * (1 + Math.abs(expected))
+          );
+        }
+      }
+    }
+  });
+
+  it('owns transferred buffers once and leaves borrowed buffers with their source scene', () => {
+    const device = createNullWebGPUDevice();
+    const owner = new SceneBuffers(device, 'source');
+    const destination = new SceneBuffers(device, 'destination');
+    const owned = owner.view('owned', 'uint32', 2, Uint32Array.of(7, 42));
+    const retained = owner.view('retained', 'float32', 2, Float32Array.of(1.25, -9));
+    const ownedDestroy = vi.spyOn(owner.buffer(owned), 'destroy');
+    const retainedDestroy = vi.spyOn(owner.buffer(retained), 'destroy');
+    const borrowed = destination.borrow(owner, 'borrowed', retained, 1);
+    const transferred = destination.transfer(owner, 'transferred', owned);
+    expect(borrowed.length).toBe(1);
+    expect(destination.buffer(borrowed)).toBe(owner.buffer(retained));
+    expect(destination.buffer(transferred)).toBe(owner.buffer(owned));
+    destination.destroy();
+    destination.destroy();
+    expect(ownedDestroy).toHaveBeenCalledOnce();
+    expect(retainedDestroy).not.toHaveBeenCalled();
+    owner.destroy();
+    owner.destroy();
+    expect(ownedDestroy).toHaveBeenCalledOnce();
+    expect(retainedDestroy).toHaveBeenCalledOnce();
+  });
+
+  it('uploads loss of proposal association independently of the active point prefix', () => {
+    const device = createNullWebGPUDevice();
+    const createBuffer = device.createBuffer.bind(device);
+    const uploads = new Map<string, ReturnType<typeof vi.spyOn>>();
+    vi.spyOn(device, 'createBuffer').mockImplementation(properties => {
+      const buffer = createBuffer(properties);
+      if ('id' in properties && properties.id)
+        uploads.set(properties.id, vi.spyOn(buffer, 'write'));
+      return buffer;
+    });
+    const buffers = new SceneBuffers(device);
+    try {
+      const result = addFlorencePhotoPointing(buffers, {
+        sourceSize: FLORENCE_SOURCE_SIZE,
+        sourceSha256: FLORENCE_SOURCE_SHA256,
+        proposals: makeCroppedFlorenceProposals(),
+        phrase: 'chair',
+        proposalObjectRows: Uint32Array.of(0xffffffff, 0xffffffff, 0)
+      });
+      const prefix = 'ask-the-scene-florence-pointing-proposals';
+      expect(uploads.get(`${prefix}-count`)).toHaveBeenCalledWith(Uint32Array.of(1));
+      expect(uploads.get(`${prefix}-source-rows`)).toHaveBeenCalledWith(Uint32Array.of(2));
+      expect(uploads.get(`${prefix}-complete`)).toHaveBeenCalledWith(Uint32Array.of(0));
+      expect(result.status.unresolvedCount).toBeDefined();
+    } finally {
+      buffers.destroy();
+    }
+  });
+
+  it('distinguishes occupied zero-support box records from vacant slots', () => {
+    const records = new Uint32Array(2 * BOX_LAYOUT.strideWords);
+    records[BOX_LAYOUT.flags] = GPU_OBJECT_BOX_FLAGS.occupied;
+    expect(records[BOX_LAYOUT.supportPixelCount]).toBe(0);
+    expect(records[BOX_LAYOUT.strideWords + BOX_LAYOUT.supportPixelCount]).toBe(0);
+    expect([isObservedSceneBox(records, 0), isObservedSceneBox(records, 1)]).toEqual([true, false]);
+  });
+
+  it('preserves a direct Florence proposal on row zero without altering caller-provided row order', () => {
+    const device = createNullWebGPUDevice();
+    const createBuffer = device.createBuffer.bind(device);
+    const uploads = new Map<string, ReturnType<typeof vi.spyOn>>();
+    vi.spyOn(device, 'createBuffer').mockImplementation(properties => {
+      const buffer = createBuffer(properties);
+      if ('id' in properties && properties.id)
+        uploads.set(properties.id, vi.spyOn(buffer, 'write'));
+      return buffer;
+    });
+    const buffers = new SceneBuffers(device);
+    try {
+      const {boxes, status} = makeCroppedFlorenceProposals();
+      const pointing = addFlorencePhotoPointing(buffers, {
+        sourceSize: FLORENCE_SOURCE_SIZE,
+        sourceSha256: FLORENCE_SOURCE_SHA256,
+        proposals: {boxes: [boxes[2]], status},
+        phrase: 'chair',
+        proposalObjectRows: Uint32Array.of(0)
+      });
+      const prefix = 'ask-the-scene-florence-pointing';
+      expect(uploads.get(`${prefix}-proposals-count`)).toHaveBeenCalledWith(Uint32Array.of(1));
+      expect(uploads.get(`${prefix}-proposals-complete`)).toHaveBeenCalledWith(Uint32Array.of(1));
+      expect(uploads.get(`${prefix}-scene-rows`)).toHaveBeenCalledWith(Uint32Array.of(0));
+      expect(pointing.status.unresolvedCount).toBeUndefined();
+    } finally {
+      buffers.destroy();
+    }
+  });
+
+  it('filters unobserved and out-of-range rows from the packed Florence prefix', () => {
+    const device = createNullWebGPUDevice();
+    const createBuffer = device.createBuffer.bind(device);
+    const uploads = new Map<string, ReturnType<typeof vi.spyOn>>();
+    vi.spyOn(device, 'createBuffer').mockImplementation(properties => {
+      const buffer = createBuffer(properties);
+      if ('id' in properties && properties.id)
+        uploads.set(properties.id, vi.spyOn(buffer, 'write'));
+      return buffer;
+    });
+    const buffers = new SceneBuffers(device, 'association-test', undefined, [true, false]);
+    try {
+      const {boxes, status} = makeCroppedFlorenceProposals();
+      const actual = addFlorencePhotoPointing(buffers, {
+        sourceSize: FLORENCE_SOURCE_SIZE,
+        sourceSha256: FLORENCE_SOURCE_SHA256,
+        proposals: {boxes: [boxes[2], boxes[2], boxes[2], boxes[2]], status},
+        phrase: 'chair',
+        proposalObjectRows: Uint32Array.of(2, 1, 0xffffffff, 0)
+      });
+      const prefix = 'ask-the-scene-florence-pointing';
+      expect(uploads.get(`${prefix}-proposals-count`)).toHaveBeenCalledWith(Uint32Array.of(1));
+      expect(uploads.get(`${prefix}-proposals-source-rows`)).toHaveBeenCalledWith(
+        Uint32Array.of(3)
+      );
+      expect(uploads.get(`${prefix}-proposals-complete`)).toHaveBeenCalledWith(Uint32Array.of(0));
+      expect(actual.status.unresolvedCount).toBeDefined();
+      expect(uploads.get(`${prefix}-unassociated-count`)).toHaveBeenCalledWith(Uint32Array.of(3));
+    } finally {
+      buffers.destroy();
+    }
+  });
+
+  it('declares point comparison against a verified explicit zero-instance image', async () => {
+    const reference = await loadEmptyPointReference();
+    const buffers = new SceneBuffers(createNullWebGPUDevice());
+    try {
+      addPointReferenceComparison(
+        buffers,
+        {
+          points: buffers.view('point', 'float32x4', 1, Float32Array.of(0, 0, 0.25, 0.5)),
+          confidence: buffers.view('confidence', 'float32', 1, Float32Array.of(1)),
+          status: {count: buffers.view('count', 'uint32', 1, Uint32Array.of(1))},
+          coordinateConvention: 'pixel-centre',
+          sourceSize: FLORENCE_SOURCE_SIZE,
+          sourceSha256: reference.entry.sha256
+        },
+        reference,
+        {
+          metrics: buffers.view('metrics', 'float32x3', 1),
+          pairCounts: buffers.view('pair-counts', 'uint32x3', 1),
+          status: {complete: buffers.view('complete', 'uint32', 1)}
+        }
+      );
+    } finally {
+      buffers.destroy();
+    }
+  });
+
+  it('exposes Florence host truncation even if retained rows fit the GPU output', () => {
+    for (const capacity of [0, 1]) {
+      const buffers = new SceneBuffers(createNullWebGPUDevice());
+      try {
+        const result = addFlorencePhotoPointing(buffers, {
+          sourceSize: FLORENCE_SOURCE_SIZE,
+          sourceSha256: FLORENCE_SOURCE_SHA256,
+          proposals: makeCroppedFlorenceProposals(),
+          phrase: 'chair',
+          proposalObjectRows: Uint32Array.of(0xffffffff, 1, 0),
+          capacity
+        });
+        expect(result.points.length).toBe(capacity);
+        expect(buffers.buffer(result.status.overflow).id).toBe(
+          'ask-the-scene-florence-pointing-packed-overflow'
+        );
+      } finally {
+        buffers.destroy();
+      }
+    }
+  });
+
+  it('declares a separate geometry certificate even for an empty detector prefix', () => {
+    const buffers = new SceneBuffers(createNullWebGPUDevice());
+    try {
+      const detector = {
+        boxes: buffers.view('boxes', 'float32x4', 0),
+        scores: buffers.view('scores', 'float32', 0),
+        classIds: buffers.view('classes', 'uint32', 0),
+        queryIds: buffers.view('queries', 'uint32', 0),
+        status: buffers.status(
+          'detector',
+          'count',
+          'requiredCount',
+          'overflow',
+          'invalidCount',
+          'complete'
+        )
+      };
+      const geometryComplete = buffers.view('geometry-complete', 'uint32', 1);
+      const decode = vi.fn(() => {
+        throw new Error('Empty detector must never invoke the decoder');
+      });
+      const result = addPhotoMasks(
+        buffers,
+        {width: 1, height: 1},
+        [] as unknown as Parameters<typeof addPhotoMasks>[2],
+        {},
+        detector,
+        geometryComplete,
+        decode
+      );
+      expect(result.complete).not.toBe(detector.status.complete);
+      expect(result.complete).not.toBe(geometryComplete);
+      expect(decode).not.toHaveBeenCalled();
+    } finally {
+      buffers.destroy();
+    }
   });
 
   it('packs Florence centre-coordinate proposals at the detector edge boundary with their source row', () => {
@@ -195,6 +475,23 @@ describe('ask the scene', () => {
     );
   });
 
+  it('refuses a stored answer paired with an entry whose digest was changed before scoring', async () => {
+    const reference = await loadFlorenceReferenceMasks();
+    const alternate = await loadFlorenceReferenceMasks(true);
+    const prediction = {
+      sourceSize: FLORENCE_SOURCE_SIZE,
+      sourceSha256: FLORENCE_SOURCE_SHA256
+    } as Parameters<typeof addPointReferenceComparison>[1];
+    expect(() =>
+      addPointReferenceComparison(
+        {} as SceneBuffers,
+        prediction,
+        {...reference, answer: alternate.answer},
+        {} as Parameters<typeof addPointReferenceComparison>[3]
+      )
+    ).toThrow('reference.answer must be loaded and verified against reference.entry.answerSha256');
+  });
+
   it('keys a photo scene on both the media digest and all verified checkpoint digests', async () => {
     const manifest = (detectorDigest: string) =>
       readPhotoManifest({
@@ -218,6 +515,18 @@ describe('ask the scene', () => {
       }).runId;
     expect(run('first-photo', identity)).not.toBe(run('other-photo', identity));
     expect(run('first-photo', identity)).not.toBe(run('first-photo', changed));
+    const ordered = readPhotoManifest({...checkpointManifest(), classNames: ['Chair', 'Lamp']});
+    const reversedGroups = Object.fromEntries(
+      Object.entries(ordered.mobileSamPackedBytes).reverse()
+    );
+    expect(Object.keys(reversedGroups)).not.toEqual(Object.keys(ordered.mobileSamPackedBytes));
+    const orderedIdentity = await checkpointIdentity(ordered);
+    expect(await checkpointIdentity({...ordered, mobileSamPackedBytes: reversedGroups})).toBe(
+      orderedIdentity
+    );
+    expect(await checkpointIdentity({...ordered, classNames: ['Lamp', 'Chair']})).not.toBe(
+      orderedIdentity
+    );
     const reordered = manifest('2');
     expect(await checkpointIdentity({...reordered, models: [...reordered.models].reverse()})).toBe(
       identity
@@ -370,10 +679,7 @@ describe('ask the scene', () => {
       await expect(
         loadPhotoWeights(
           manifestFile(configuration),
-          {
-            maxBufferSize: 128 * 1024 ** 2,
-            maxStorageBufferBindingSize: 128 * 1024 ** 2
-          },
+          {maxBufferSize: 128 * 1024 ** 2, maxStorageBufferBindingSize: 128 * 1024 ** 2},
           {}
         )
       ).rejects.toThrow(/manifest\.tinyclip must be a model configuration object/);

@@ -33,7 +33,9 @@ export class SceneBuffers {
   constructor(
     readonly device: Device,
     id = 'ask-the-scene',
-    graph?: GPUCommandGraph
+    graph?: GPUCommandGraph,
+    /** Query-time snapshot of which scene rows have an observed identity. */
+    readonly observedObjectRows?: readonly boolean[]
   ) {
     this.graph = graph ?? new GPUCommandGraph(device, {id});
   }

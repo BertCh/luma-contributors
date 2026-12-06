@@ -69,12 +69,16 @@ export function addFlorencePhotoPointing(buffers: SceneBuffers, props: FlorenceP
       (typeof proposalMaskRevision === 'string' && proposalMaskRevision.trim().length > 0),
     'proposalMaskRevision must identify the supplied GPU masks and their status'
   );
+  const observed = buffers.observedObjectRows;
+  const associatedRows = observed
+    ? proposalObjectRows.map(row => (observed[row] === true ? row : GPU_BACKGROUND_LABEL))
+    : proposalObjectRows;
   const edgeProposals = getFlorence2TextPointingProposals(proposals);
   const originalRows: number[] = [];
   let unresolvedCount = 0;
   const associated = edgeProposals.boxes.filter((proposal, row) => {
     if (proposal.phrase !== phrase) return false;
-    if (proposalObjectRows[row] === GPU_BACKGROUND_LABEL) {
+    if (associatedRows[row] === GPU_BACKGROUND_LABEL) {
       unresolvedCount++;
       return false;
     }
@@ -82,7 +86,10 @@ export function addFlorencePhotoPointing(buffers: SceneBuffers, props: FlorenceP
     return true;
   });
   const packed = packGPUTextPointingPhraseProposals(
-    {boxes: associated, status: edgeProposals.status},
+    {
+      boxes: associated,
+      status: unresolvedCount === 0 ? edgeProposals.status : {...edgeProposals.status, complete: 0}
+    },
     phrase,
     capacity
   );
@@ -132,7 +139,7 @@ export function addFlorencePhotoPointing(buffers: SceneBuffers, props: FlorenceP
         proposals.boxes.map(({phrase, box}) => [phrase, box]),
         proposals.status.complete,
         proposals.status.invalidCount,
-        Array.from(proposalObjectRows),
+        Array.from(associatedRows),
         proposalMasks?.map(mask => mask !== undefined),
         proposalMaskRevision
       ])
@@ -142,6 +149,11 @@ export function addFlorencePhotoPointing(buffers: SceneBuffers, props: FlorenceP
     ...pointing.output,
     status: {
       ...pointing.output.status,
+      // NMS sees only the packed prefix, so its overflow does not account for host truncation.
+      overflow:
+        packed.status.overflow[0] === 1
+          ? buffers.view(`${ID}-packed-overflow`, 'uint32', 1, packed.status.overflow)
+          : pointing.output.status.overflow,
       ...(unresolvedCount > 0 && {
         unresolvedCount: buffers.view(
           `${ID}-unassociated-count`,
@@ -156,8 +168,8 @@ export function addFlorencePhotoPointing(buffers: SceneBuffers, props: FlorenceP
     detectorObjectRows: buffers.view(
       `${ID}-scene-rows`,
       'uint32',
-      proposalObjectRows.length,
-      proposalObjectRows
+      associatedRows.length,
+      associatedRows
     )
   };
 }

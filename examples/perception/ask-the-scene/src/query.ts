@@ -71,6 +71,7 @@ export function createSceneQuery({
   owner,
   scene,
   identities,
+  observedObjectRows,
   classes,
   mediaSize,
   sourceSha256,
@@ -83,6 +84,7 @@ export function createSceneQuery({
   owner: SceneBuffers;
   scene: ObjectScene;
   identities: GraphDataView<'uint32x2'>;
+  observedObjectRows: readonly boolean[];
   classes: SceneClasses;
   mediaSize: ImageSize;
   sourceSha256?: string;
@@ -99,14 +101,20 @@ export function createSceneQuery({
     ...(approximation ? [approximation] : [])
   ];
 
-  async function execute(call: SpatialPerceptionToolCall): Promise<QueryExecution> {
+  async function execute(request: SpatialPerceptionToolCall): Promise<QueryExecution> {
+    const call = structuredClone(request);
     let described: GPUCommandGraphDescription | undefined;
     const queryResources: {buffers?: SceneBuffers} = {};
     const dispatcher = createGPUQueryScene({
       id: 'ask-the-scene-query',
       device: owner.device,
       bindScene(graph) {
-        const queryBuffers = new SceneBuffers(owner.device, 'ask-the-scene-query', graph);
+        const queryBuffers = new SceneBuffers(
+          owner.device,
+          'ask-the-scene-query',
+          graph,
+          observedObjectRows
+        );
         queryResources.buffers = queryBuffers;
         const recorder = new GPUComputationRecorder();
         recorder.recordKernels(graph);

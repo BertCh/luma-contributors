@@ -30,6 +30,17 @@ it('composes tracker pixels, stable labels, mask IoU and stamped HOTA and clears
     expect(baseline.maskIoU[1]).toBeCloseTo(1 / 3, 6);
     expect(baseline.hota?.hota).toBe(1);
 
+    const clipOnly = {maskInventoryComplete: false, diagnostics: true};
+    const incompleteInventory = await replay.run(clipOnly);
+    expect(incompleteInventory.evidence!.labels).toEqual(baseline.evidence!.labels);
+    expect(incompleteInventory.positions).toEqual(baseline.positions);
+    expect(incompleteInventory.maskIoU).toEqual(baseline.maskIoU);
+    expect(incompleteInventory.masksCertified).toBe(0);
+    expect(incompleteInventory.tracksCertified).toBe(0);
+    expect(incompleteInventory.hota).toBeUndefined();
+    const completeInventory = await replay.run({diagnostics: true});
+    expect(completeInventory).toEqual(baseline);
+
     const missingMask = await replay.run({maskComplete: false, diagnostics: true});
     expect(Array.from(missingMask.evidence!.labels)).toEqual([
       0,

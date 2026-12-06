@@ -7,6 +7,7 @@ import {
   getFlorence2BaseAddedTokens
 } from '../../../../modules/analysis/src/analysis-core/neural-kernels/tokenizer/index';
 import {decodeFlorence2Boxes} from '../../../../modules/analysis/src/raster-analysis/florence2/index';
+import {loadMolmoReferenceAnswer} from '../../molmo-reference/src/reference-loader';
 import type {PointReferenceMasks} from '../src/point-reference-comparison';
 
 export const FLORENCE_SOURCE_SIZE = {width: 12, height: 10};
@@ -97,4 +98,44 @@ export function makeFlorenceReferenceMasks(shifted = false): PointReferenceMasks
     maskObjectIds: [20, 10],
     orderedObjectIds: [10, 20]
   };
+}
+
+/** Verify the same fixture as exact file bytes before passing it to the scoring adapter. */
+export async function loadFlorenceReferenceMasks(
+  shifted = false,
+  secondOnly = false
+): Promise<PointReferenceMasks> {
+  const fixture = makeFlorenceReferenceMasks(shifted);
+  if (secondOnly) {
+    const [mask] = fixture.answer.multi_modal;
+    if (mask.type !== 'segmentation') throw new Error('Expected fixture masks.');
+    fixture.answer = {
+      ...fixture.answer,
+      multi_modal: [{...mask, masks: mask.masks.slice(1), mm_ids: [0]}]
+    };
+    fixture.maskObjectIds = [10];
+    fixture.orderedObjectIds = [10];
+  }
+  return verifyPointReferenceFixture(fixture);
+}
+
+export function loadEmptyPointReference(): Promise<PointReferenceMasks> {
+  const fixture = makeFlorenceReferenceMasks();
+  return verifyPointReferenceFixture({
+    ...fixture,
+    answer: {...fixture.answer, multi_modal: [{type: 'segmentation', masks: [], mm_ids: []}]},
+    maskObjectIds: [],
+    orderedObjectIds: []
+  });
+}
+
+async function verifyPointReferenceFixture(
+  fixture: PointReferenceMasks
+): Promise<PointReferenceMasks> {
+  const bytes = new TextEncoder().encode(JSON.stringify(fixture.answer));
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  const answerSha256 = Array.from(digest, value => value.toString(16).padStart(2, '0')).join('');
+  const entry = {...fixture.entry, answerSha256};
+  const answer = await loadMolmoReferenceAnswer(new Blob([bytes]), entry);
+  return {...fixture, entry, answer};
 }

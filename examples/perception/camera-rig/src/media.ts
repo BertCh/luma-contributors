@@ -68,7 +68,8 @@ function stopStream(stream: MediaStream): void {
 export class MediaCapture {
   readonly frames: GPUCameraRigFrame<VideoFrame>[] = [];
   private callback?: number;
-  private nextIndex = 0;
+  private lastFrameIndex = -1;
+  private lastPresentedFrame?: number;
   private stream?: MediaStream;
   private url?: string;
   private closed = false;
@@ -130,6 +131,7 @@ export class MediaCapture {
     this.signal.throwIfAborted();
     if (this.closed) throw new Error('Camera rig capture is closed');
     this.clearFrames();
+    this.lastPresentedFrame = undefined;
     this.video.pause();
     if (this.video.currentTime !== 0) this.video.currentTime = 0;
     await waitForMedia(this.video, 'seeked', () => !this.video.seeking, this.signal);
@@ -171,7 +173,15 @@ export class MediaCapture {
     if (this.video.videoWidth === 0 || this.video.videoHeight === 0) return;
     try {
       const source = new VideoFrame(this.video, {timestamp: time});
-      this.frames.push({timestampMicroseconds: time, frameIndex: this.nextIndex++, source});
+      // Count compositor frames skipped between successful captures, including missed callbacks.
+      const presentedFrame = metadata.presentedFrames;
+      const gap =
+        this.lastPresentedFrame === undefined
+          ? 1
+          : Math.max(1, presentedFrame - this.lastPresentedFrame);
+      this.lastPresentedFrame = presentedFrame;
+      this.lastFrameIndex += gap;
+      this.frames.push({timestampMicroseconds: time, frameIndex: this.lastFrameIndex, source});
       while (this.frames.length > 6) this.frames.shift()?.source.close();
     } catch (reason) {
       if (!(reason instanceof DOMException && reason.name === 'InvalidStateError')) throw reason;

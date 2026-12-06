@@ -6,9 +6,12 @@ import {expect, it, vi} from 'vitest';
 import {
   captureTimestampMicroseconds,
   fileReplayClock,
+  MediaCapture,
   openMediaCaptures,
   restartFileCaptures
 } from './src/media';
+import {getGPUCameraRigFrameStampValues} from '../../../modules/analysis/src/raster-analysis/camera-rig-frames/index';
+import {depthAgeFrames, depthUpdates} from './src/live-publication';
 import {makeSynchronizer} from './src/synchronization';
 
 function deferred<Value>() {
@@ -127,4 +130,66 @@ it('waits until every file has rewound before playing any of the next cycle', as
   await restarting;
   expect(first.start).toHaveBeenCalledTimes(1);
   expect(second.start).toHaveBeenCalledTimes(1);
+});
+
+it('preserves elapsed source frames from video callbacks through GPU stamps and depth age', async () => {
+  let callback: VideoFrameRequestCallback;
+  class MockVideo extends EventTarget {
+    static HAVE_METADATA = 1;
+    static HAVE_CURRENT_DATA = 2;
+    readonly readyState = 2;
+    readonly videoWidth = 640;
+    readonly videoHeight = 480;
+    readonly play = vi.fn(async () => {});
+    readonly pause = vi.fn();
+    readonly load = vi.fn();
+    readonly removeAttribute = vi.fn();
+    readonly cancelVideoFrameCallback = vi.fn();
+    requestVideoFrameCallback(next: VideoFrameRequestCallback) {
+      callback = next;
+      return 1;
+    }
+  }
+  const stop = vi.fn();
+  const close = vi.fn();
+  const video = new MockVideo();
+  vi.stubGlobal('HTMLMediaElement', MockVideo);
+  vi.stubGlobal(
+    'VideoFrame',
+    class {
+      close = close;
+    }
+  );
+  vi.stubGlobal('document', {createElement: () => video});
+  vi.stubGlobal('navigator', {
+    mediaDevices: {getUserMedia: async () => ({getTracks: () => [{stop}]})}
+  });
+  const controller = new AbortController();
+  try {
+    const capture = await MediaCapture.open({kind: 'device', id: 'north'}, controller.signal);
+    await capture.start();
+    const synchronizer = makeSynchronizer(40, true);
+    const collect = (presentedFrames: number, expectedDisplayTime: number) => {
+      callback(0, {presentedFrames, expectedDisplayTime} as VideoFrameCallbackMetadata);
+      return synchronizer.synchronize(
+        expectedDisplayTime * 1000,
+        new Map([['North', capture.frames]])
+      );
+    };
+    const first = collect(11, 1000);
+    const depth = depthUpdates(first, Uint32Array.of(1, 0, 0, 0), [])[0]!;
+    const second = collect(15, 1133);
+    const firstStamp = getGPUCameraRigFrameStampValues(first);
+    const secondStamp = getGPUCameraRigFrameStampValues(second);
+    expect(firstStamp[0]).toBe(0);
+    expect(secondStamp[0] - firstStamp[0]).toBe(4);
+    expect(depthAgeFrames(depth, capture.frames.at(-1)?.frameIndex)).toBe(4);
+    capture.destroy();
+    capture.destroy();
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(stop).toHaveBeenCalledTimes(1);
+  } finally {
+    controller.abort();
+    vi.unstubAllGlobals();
+  }
 });

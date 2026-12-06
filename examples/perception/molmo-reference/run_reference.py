@@ -4,6 +4,8 @@
 
 """Generate local Molmo3-4B grounding fixtures on caller-owned media."""
 
+from bisect import bisect_right
+
 import argparse
 import hashlib
 import io
@@ -13,6 +15,7 @@ import re
 import shutil
 import sys
 from dataclasses import dataclass
+from decimal import Decimal
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -30,6 +33,11 @@ VIDEO_MAXIMUM_FRAMES = 16
 VIDEO_MAXIMUM_FPS = 2.0
 MAXIMUM_NEW_TOKENS = 512
 CENTER_POINT = (0.5, 0.5)
+EXTENDED_PATCH = re.compile(r'<\|((?:CENTER_)?PATCH_)(\d+)\|>')
+END_OF_PATCHES = 32768
+CAMERA_TAG = re.compile(r'<camera\s+hfov=(-?[\d.]+)\s+vfov=(-?[\d.]+)\s*/?>')
+INTRINSICS_TAG = re.compile(r'<intr .*?vals="([^"]*)"/?>')
+CAMERA_MARKUP = re.compile(f'{CAMERA_TAG.pattern}|{INTRINSICS_TAG.pattern}')
 GROUNDING_MARKER = re.compile(r'(<(?:points|points3d|pointsn|tracks|seg|box3d|dopoints) id=")(\d+)(">)')
 
 
@@ -104,7 +112,43 @@ def plan_questions(name, is_video, subject, pairs):
     ]
 
 
-def remap_answer_media(answer, question_media, media_order, timestamps):
+def rebase_patch_tags(elements, indices, media_order, media_sizes, processor):
+    if indices == list(range(len(indices))) or not any(
+        isinstance(element.get("text"), str) and EXTENDED_PATCH.search(element["text"])
+        for element in elements
+    ):
+        return elements
+
+    def patch_offsets(names):
+        metadata = processor._mm_metadata([media_sizes[name] for name in names], None)
+        offsets = [0]
+        for image in metadata:
+            offsets.append(offsets[-1] + len(image["token_pooling"]))
+        return offsets
+
+    local_offsets = patch_offsets([media_order[index] for index in indices])
+    file_offsets = patch_offsets(media_order[:max(indices) + 1])
+
+    def rebase_patch(match):
+        patch = int(match[2])
+        if patch == END_OF_PATCHES:
+            return match[0]
+        if patch >= local_offsets[-1]:
+            raise ValueError("grounding patch must refer to a question input")
+        image_index = bisect_right(local_offsets, patch) - 1
+        patch += file_offsets[indices[image_index]] - local_offsets[image_index]
+        if patch >= END_OF_PATCHES:
+            raise ValueError("file-wide grounding patch exceeds the extended token limit")
+        return f"<|{match[1]}{patch}|>"
+
+    return [
+        {**element, "text": EXTENDED_PATCH.sub(rebase_patch, element["text"])}
+        if isinstance(element.get("text"), str) else element
+        for element in elements
+    ]
+
+
+def remap_answer_media(answer, question_media, media_order, timestamps, *, media_sizes=None, processor=None):
     """Check decoder indices in their original scope before promoting them to file indices."""
     indices = [media_order.index(name) for name in question_media]
     sampled_times = frozenset(timestamps)
@@ -139,9 +183,57 @@ def remap_answer_media(answer, question_media, media_order, timestamps):
             coordinates.append({**coordinate, "mm_ix": remap_index(coordinate.get("mm_ix"))})
         elements.append({**element, "coordinates": coordinates})
     # JSON has no representation for a non-finite model prediction.
+    if media_sizes is not None:
+        elements = rebase_patch_tags(elements, indices, media_order, media_sizes, processor)
     remapped = {**answer, "multi_modal": elements}
     json.dumps(remapped, allow_nan=False)
     return remapped
+
+
+def align_replay_camera_tags(text, elements):
+    # The renderer ignores structured camera rows. Its decoder assigns text tags by ordinal.
+    by_media = {}
+    for element in elements:
+        if element["type"] == "camera_intrinsics":
+            for camera in element.get("coordinates", []):
+                # The runner asks for boxes before direct calibration. Keep the first
+                # calibration so replay of those box tags uses their original pinhole.
+                by_media.setdefault(camera["mm_ix"], (camera["hfov"], camera["vfov"]))
+    if not by_media or not CAMERA_MARKUP.search(text):
+        return text
+
+    def read_pair(horizontal, vertical):
+        try:
+            pair = float(horizontal), float(vertical)
+        except ValueError:
+            return None
+        return pair if all(0 < angle < 180 for angle in pair) else None
+
+    actual = [read_pair(*match) for match in CAMERA_TAG.findall(text)]
+    if not actual and (intrinsics := INTRINSICS_TAG.search(text)):
+        for record in re.split(r"[;\t:,]", intrinsics[1]):
+            fields = record.split()
+            if len(fields) == 3 and fields[0].isdigit():
+                actual.append(read_pair(*fields[1:]))
+    expected = [by_media.get(index) for index in range(max(by_media) + 1)]
+    if actual == expected:
+        return text
+
+    def format_angle(value):
+        # The pinned decoder's camera token accepts decimal notation only.
+        return format(Decimal(str(value)), "f")
+
+    aligned = " ".join(
+        f"<camera hfov={format_angle(hfov)} vfov={format_angle(vfov)} />"
+        for hfov, vfov in (camera or (0, 0) for camera in expected)
+    )
+
+    def replace_tag(_match):
+        nonlocal aligned
+        first, aligned = aligned, ""
+        return first
+
+    return CAMERA_MARKUP.sub(replace_tag, text)
 
 
 def combine_answers(answers, media_order):
@@ -163,7 +255,8 @@ def combine_answers(answers, media_order):
             return match[0] if identifier is None else f"{match[1]}{identifier}{match[3]}"
 
         texts.append(GROUNDING_MARKER.sub(replace_marker, answer["text"]))
-    return {"type": "text", "text": "\n\n".join(texts), "multi_modal": elements, "mediaOrder": media_order}
+    text = align_replay_camera_tags("\n\n".join(texts), elements)
+    return {"type": "text", "text": text, "multi_modal": elements, "mediaOrder": media_order}
 
 
 def select_camera_evaluation(questions, elements):
@@ -176,10 +269,14 @@ def select_camera_evaluation(questions, elements):
                 direct_status = question["status"]
             start = question["elementStart"]
             end = start + question["elementCount"]
-            camera_indices = [index for index in range(start, end) if elements[index]["type"] == "camera_intrinsics"]
+            camera_indices = [
+                index for index in range(start, end)
+                if elements[index]["type"] == "camera_intrinsics" and elements[index].get("coordinates")
+            ]
             if camera_indices:
                 return {"status": "grounded", "sourceQuestion": source_question, "elementIndices": camera_indices}
-    return {"status": direct_status, "sourceQuestion": None, "elementIndices": []}
+    status = "unavailable" if direct_status == "grounded" else direct_status
+    return {"status": status, "sourceQuestion": None, "elementIndices": []}
 
 
 def write_json(path, value):
@@ -190,7 +287,11 @@ def decode_image(image_bytes):
     from PIL import Image, ImageOps
 
     with Image.open(io.BytesIO(image_bytes)) as image:
-        return ImageOps.exif_transpose(image).convert("RGB")
+        oriented = ImageOps.exif_transpose(image)
+        if "A" not in oriented.getbands() and "transparency" not in oriented.info:
+            return oriented.convert("RGB")
+        rgba = oriented.convert("RGBA")
+        return Image.alpha_composite(Image.new("RGBA", rgba.size, (128, 128, 128, 255)), rgba).convert("RGB")
 
 
 def get_file_digest(path):
@@ -353,13 +454,14 @@ def write_reference_run(options, media, pairs, torch, model, processor, manifest
         if video is not None:
             entry["timestamps"] = timestamps
 
-        answers, element_count = [], 0
+        answers, element_count, media_sizes = [], 0, {}
         for question in questions:
             images = None
             if not is_video:
                 peers = [media[peer] for peer in question.media[1:]]
                 images = [primary_image, *(read_image_snapshot(peer, image_digests) for peer in peers)]
                 reused_peers.update(peers)
+                media_sizes.update((name, image.size) for name, image in zip(question.media, images))
             record = {
                 "capability": question.capability, "expectedType": question.expected_type,
                 "promptTemplate": question.template, "media": question.media, "point": question.point,
@@ -370,8 +472,11 @@ def write_reference_run(options, media, pairs, torch, model, processor, manifest
                 prompt, message = prepare_question(processor, question, images, video)
                 record["prompt"] = prompt
                 answer, generation = generate_answer(torch, model, processor, message, images, video)
-                answer = remap_answer_media(answer, question.media, media_order, timestamps)
-            except (RuntimeError, ValueError, OverflowError, TypeError) as error:
+                answer = remap_answer_media(
+                    answer, question.media, media_order, timestamps,
+                    media_sizes=media_sizes if images is not None else None, processor=processor,
+                )
+            except (RuntimeError, ValueError, OverflowError, TypeError, KeyError, IndexError, AttributeError) as error:
                 errors += 1
                 record.update(status="error", error=str(error), seconds=perf_counter() - question_started)
                 print(f"{name} ({question.capability}): {error}", file=sys.stderr)
@@ -388,6 +493,7 @@ def write_reference_run(options, media, pairs, torch, model, processor, manifest
         if not is_video:
             entry["cameraEvaluation"] = select_camera_evaluation(entry["questions"], document["multi_modal"])
         write_json(options.output / answer_path, document)
+        entry["answerSha256"] = get_file_digest(options.output / answer_path)
         manifest["entries"].append(entry)
     for path in sorted(reused_peers):
         if get_file_digest(path) != image_digests[path]:

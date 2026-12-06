@@ -93,9 +93,9 @@ export function referenceReplayRgb(column: number, row: number): readonly number
     (Math.floor(2 * horizontal) + Math.floor(2 * vertical) + Math.floor(2 * depth)) & 1;
   const shade =
     (parity ? 1 : 0.8) + 0.075 * Math.sin(23 * horizontal) * Math.sin(19 * depth + 21 * vertical);
-  return colors[label === GPU_BACKGROUND_LABEL ? 0 : label + 1].map(
-    component => Math.round(Math.min(1, component * shade) * 255) / 255
-  );
+  const floor = label === GPU_BACKGROUND_LABEL && Math.abs(vertical - 1.25) < 1e-12;
+  const base = floor ? [0.27, 0.35, 0.43] : colors[label === GPU_BACKGROUND_LABEL ? 0 : label + 1];
+  return base.map(component => Math.round(Math.min(1, component * shade) * 255) / 255);
 }
 
 /** Axis-aligned separation of the first-frame visible extrema. */
@@ -148,4 +148,31 @@ export function referenceFittedCratePlinthGap(crateLeftwardShift = 0): number {
   // The height intervals overlap. These footprint corners remain the closest
   // pair as the crate moves left.
   return Math.hypot(plinthLeft - (crateRight - crateLeftwardShift), plinthLeftDepth - crateBack);
+}
+
+/** Rotate a camera-frame point about world Y, then translate it in metres. */
+export function referenceReplayPointToWorld(
+  {position, yaw}: ReplayCamera,
+  [x, y, z]: readonly number[]
+): readonly number[] {
+  return [
+    position[0] + Math.cos(yaw) * x + Math.sin(yaw) * z,
+    position[1] + y,
+    position[2] - Math.sin(yaw) * x + Math.cos(yaw) * z
+  ];
+}
+
+/** Pixel-centre bounds of all raster samples that hit one object. */
+export function referenceReplayBounds(camera: ReplayCamera, label: number): readonly number[] {
+  const bounds = [160, 96, -1, -1];
+  for (let row = 0; row < 96; row++) {
+    for (let column = 0; column < 160; column++) {
+      if (referenceReplayPixel(camera, column, row).label !== label) continue;
+      bounds[0] = Math.min(bounds[0], column);
+      bounds[1] = Math.min(bounds[1], row);
+      bounds[2] = Math.max(bounds[2], column);
+      bounds[3] = Math.max(bounds[3], row);
+    }
+  }
+  return bounds.map((coordinate, edge) => coordinate + (edge < 2 ? -0.5 : 0.5));
 }

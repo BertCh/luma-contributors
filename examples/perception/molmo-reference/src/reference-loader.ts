@@ -31,7 +31,7 @@ export type MolmoReferenceQuestion = {
 };
 
 export type MolmoReferenceCameraEvaluation = {
-  readonly status: MolmoReferenceQuestion['status'];
+  readonly status: MolmoReferenceQuestion['status'] | 'unavailable';
   /** Index into the entry's questions when a structured prediction was found. */
   readonly sourceQuestion: number | null;
   readonly elementIndices: readonly number[];
@@ -44,6 +44,8 @@ export type MolmoReferenceEntry = {
   readonly height: number;
   readonly sha256: string;
   readonly answer: string;
+  /** SHA-256 of the exact answer file bytes. Legacy entries may omit it for inspection. */
+  readonly answerSha256?: string;
   readonly mediaLoadSeconds: number;
   /** The file-wide index for each asset. mm_ix and mm_ids index this array. */
   readonly mediaOrder: readonly string[];
@@ -177,6 +179,7 @@ function validateEntry(entry: unknown, index: number): asserts entry is MolmoRef
     height,
     sha256,
     answer,
+    answerSha256,
     mediaLoadSeconds,
     timestamps,
     questions,
@@ -202,6 +205,12 @@ function validateEntry(entry: unknown, index: number): asserts entry is MolmoRef
     ID,
     typeof sha256 === 'string' && /^[0-9a-f]{64}$/.test(sha256),
     `${path}.sha256 must be a SHA-256 digest`
+  );
+  validateRequirement(
+    ID,
+    answerSha256 === undefined ||
+      (typeof answerSha256 === 'string' && /^[0-9a-f]{64}$/.test(answerSha256)),
+    `${path}.answerSha256 must be a lowercase SHA-256 digest when supplied`
   );
   validateRequirement(
     ID,
@@ -303,8 +312,10 @@ function validateEntry(entry: unknown, index: number): asserts entry is MolmoRef
   } else {
     validateRequirement(
       ID,
-      status === directCamera.status && sourceQuestion === null && elementIndices.length === 0,
-      `${cameraPath} without a prediction must have the direct camera status and an empty selection`
+      status === (directCamera.status === 'grounded' ? 'unavailable' : directCamera.status) &&
+        sourceQuestion === null &&
+        elementIndices.length === 0,
+      `${cameraPath} without a prediction must have the corresponding unavailable or direct camera status and an empty selection`
     );
   }
 }
@@ -421,7 +432,9 @@ function validateCameraSelection(
       const elementIndices: number[] = [];
       const end = question.elementStart + question.elementCount;
       for (let index = question.elementStart; index < end; index++) {
-        if (document.multi_modal[index].type === 'camera_intrinsics') elementIndices.push(index);
+        const element = document.multi_modal[index];
+        if (element.type === 'camera_intrinsics' && element.coordinates.length > 0)
+          elementIndices.push(index);
       }
       if (elementIndices.length === 0) continue;
       validateRequirement(
@@ -434,11 +447,67 @@ function validateCameraSelection(
       return;
     }
   }
+  // Older v2 runners selected empty camera elements by type. Keep those selections
+  // inspectable, while requiring digest-bearing runs to use the explicit unavailable status.
+  const legacyEmptySelection =
+    entry.answerSha256 === undefined &&
+    selection.sourceQuestion !== null &&
+    selection.elementIndices.length > 0 &&
+    selection.elementIndices.every(index => {
+      const element = document.multi_modal[index];
+      return element?.type === 'camera_intrinsics' && element.coordinates.length === 0;
+    });
   validateRequirement(
     ID,
-    selection.status !== 'grounded',
+    selection.status !== 'grounded' || legacyEmptySelection,
     'cameraEvaluation groundings must exist in the answer'
   );
+}
+
+const verifiedEntries = new WeakMap<MolmoReferenceAnswer, string>();
+
+function getEntrySnapshot(entry: MolmoReferenceEntry): string {
+  return JSON.stringify(entry, (_key, value: unknown) =>
+    isRecord(value)
+      ? Object.fromEntries(
+          Object.keys(value)
+            .sort()
+            .map(key => [key, value[key]])
+        )
+      : value
+  );
+}
+
+/** True only for an unchanged entry paired with the immutable answer loaded against its digest. */
+export function isVerifiedMolmoReferencePair(
+  entry: MolmoReferenceEntry,
+  answer: MolmoReferenceAnswer
+): boolean {
+  const snapshot = verifiedEntries.get(answer);
+  return snapshot !== undefined && snapshot === getEntrySnapshot(entry);
+}
+
+function freezeAnswer(value: unknown): void {
+  if (!value || typeof value !== 'object') return;
+  for (const child of Object.values(value)) freezeAnswer(child);
+  Object.freeze(value);
+}
+
+async function readAnswerBytes(source: string | Blob): Promise<ArrayBuffer> {
+  if (typeof source !== 'string') return source.arrayBuffer();
+  const response = await fetch(source);
+  validateRequirement(ID, response.ok, `answer request must succeed (HTTP ${response.status})`);
+  return response.arrayBuffer();
+}
+
+export async function digestReferenceBytes(bytes: BufferSource): Promise<string> {
+  validateRequirement(
+    ID,
+    globalThis.crypto?.subtle !== undefined,
+    'answerSha256 verification requires crypto.subtle'
+  );
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', bytes));
+  return Array.from(digest, value => value.toString(16).padStart(2, '0')).join('');
 }
 
 /** Use the SP-QUERY-01 reader and optionally check the originating manifest entry. */
@@ -446,7 +515,30 @@ export async function loadMolmoReferenceAnswer(
   source: string | Blob,
   entry?: MolmoReferenceEntry
 ): Promise<MolmoReferenceAnswer> {
-  const document = readMolmoGrounding(await loadReferenceJson(source));
+  let raw: unknown;
+  let verifiedEntry: string | undefined;
+  if (entry?.answerSha256 !== undefined) {
+    // Hash and parse the same snapshot, even if a URL changes between requests.
+    const entrySnapshot = getEntrySnapshot(entry);
+    const expected = entry.answerSha256;
+    const bytes = await readAnswerBytes(source);
+    const actual = await digestReferenceBytes(bytes);
+    validateRequirement(
+      ID,
+      actual === expected,
+      'answerSha256 must match the exact answer file bytes'
+    );
+    raw = await parse(bytes, JSONLoader);
+    validateRequirement(
+      ID,
+      getEntrySnapshot(entry) === entrySnapshot,
+      'manifest entry changed while loading the answer'
+    );
+    verifiedEntry = entrySnapshot;
+  } else {
+    raw = await loadReferenceJson(source);
+  }
+  const document = readMolmoGrounding(raw);
   let mediaOrder: string[] | undefined;
   if ('mediaOrder' in document) {
     validateRequirement(
@@ -519,5 +611,10 @@ export async function loadMolmoReferenceAnswer(
     );
     validateCameraSelection(document, entry);
   }
-  return mediaOrder ? {...document, mediaOrder} : document;
+  const answer = mediaOrder ? {...document, mediaOrder} : document;
+  if (verifiedEntry !== undefined) {
+    freezeAnswer(answer);
+    verifiedEntries.set(answer, verifiedEntry);
+  }
+  return answer;
 }

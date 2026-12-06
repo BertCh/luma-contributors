@@ -137,11 +137,21 @@ export async function checkpointIdentity(manifest: PhotoManifest): Promise<strin
     .sort(([left], [right]) => left.localeCompare(right));
   const configurationSha256 = await sha256Hex(
     new TextEncoder().encode(
-      JSON.stringify({
-        classNames: manifest.classNames,
-        mobileSamPackedBytes: manifest.mobileSamPackedBytes,
-        tinyclip: manifest.tinyclip
-      })
+      JSON.stringify(
+        {
+          classNames: manifest.classNames,
+          mobileSamPackedBytes: manifest.mobileSamPackedBytes,
+          tinyclip: manifest.tinyclip
+        },
+        (_name, value: unknown) =>
+          isRecord(value)
+            ? Object.fromEntries(
+                Object.keys(value)
+                  .sort()
+                  .map(key => [key, value[key]])
+              )
+            : value
+      )
     )
   );
   return JSON.stringify({

@@ -67,7 +67,8 @@ export function addWalkaroundOdometryFit(
   let address = nearestPixelIndex(pixel);
   let bootstrap = anchorReady[0] == 0u;
   let delta = select(vec2f(matchFlow[address], matchFlow[PIXELS + address]), vec2f(0.0), bootstrap);
-  let previous = select(vec2f(-1.0), pixel + delta, bootstrap || matchFlowValidity[address] != 0u);
+  let previous = select(vec2f(-1.0), ${live ? 'liveDisplacedPosition(pixel, delta)' : 'pixel + delta'},
+    bootstrap || matchFlowValidity[address] != 0u);
   let offset = 2u * index;
   previousCoordinates[offset] = previous.x;
   previousCoordinates[offset + 1u] = previous.y;

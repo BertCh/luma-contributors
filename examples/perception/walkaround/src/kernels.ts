@@ -98,7 +98,7 @@ export const VIDEO_FLOW = /* wgsl */ `
   let offset = 2u * index;
   let delta = vec2f(displacement[offset + 1u], displacement[offset]);
   let usable = displacementValidity[index] != 0u && confidence[index] > 0.000001 &&
-    insideImage(pixelAt(index) + delta);
+    isDisplacementInImage(vec2i(pixelAt(index)), delta);
   // A runtime variable: Chromium rejects a NaN produced by a constant expression.
   var missingBits = 0x7fc00000u;
   let missing = bitcast<f32>(missingBits);
@@ -108,16 +108,25 @@ export const VIDEO_FLOW = /* wgsl */ `
   visibility[index] = u32(usable);
 `;
 
+export const ANCHOR_FLOW = /* wgsl */ `
+  let delta = vec2f(displacement[2u * index + 1u], displacement[2u * index]);
+  matchFlow[index] = delta.x;
+  matchFlow[PIXELS + index] = delta.y;
+  matchFlowValidity[index] = u32(displacementValidity[index] != 0u && confidence[index] > 0.000001 &&
+    isDisplacementInImage(vec2i(pixelAt(index)), delta));
+`;
+
 export const VIDEO_TRANSPORT_DEPTH = /* wgsl */ `
-  let previousPixel = pixelAt(index) + vec2f(flow[index], flow[PIXELS + index]);
+  let previousSample = displacedPixelIndex(index, vec2f(flow[index], flow[PIXELS + index]));
   age[index] = 0u;
   depth[index] = 0.0;
   validity[index] = 0u;
-  if (!insideImage(previousPixel)) { return; }
-  let oldIndex = nearestPixelIndex(previousPixel);
-  if (previousValidity[oldIndex] != 0u && frameGap[0] > 0u && frameGap[0] <= 30u && previousAge[oldIndex] <= 30u - frameGap[0]) {
-    depth[index] = previousDepth[oldIndex];
-    age[index] = previousAge[oldIndex] + frameGap[0];
+  if (previousSample == PIXELS) { return; }
+  let sampleDepth = previousDepth[previousSample];
+  if (previousValidity[previousSample] != 0u && validDepth(sampleDepth) &&
+      frameGap[0] > 0u && frameGap[0] <= 30u && previousAge[previousSample] <= 30u - frameGap[0]) {
+    depth[index] = sampleDepth;
+    age[index] = previousAge[previousSample] + frameGap[0];
     validity[index] = 1u;
   }
 `;
@@ -130,13 +139,43 @@ export const PUBLISH_SCALE = /* wgsl */ `
   age[index] = 0u;
 `;
 
+export const CERTIFY_REPLAY_LABEL_SAMPLE = /* wgsl */ `
+  sampleMatches[index] = 0u;
+  if (frame[8] != 0.0) { return; }
+  let sample = displacedPixelIndex(index, vec2f(composedFlowU[index], composedFlowV[index]));
+  if (sample < PIXELS && previousLabelValidity[sample] != 0u) {
+    // The flow's continuous ray and nearest raster sample can hit different surfaces.
+    sampleMatches[index] = u32(previousLabels[sample] == exactLabels[index]);
+  }
+`;
+
+export const CERTIFY_LIVE_BACKGROUND_SAMPLE = /* wgsl */ `
+  sampleMatches[index] = 0u;
+  let sample = displacedPixelIndex(index, vec2f(composedFlowU[index], composedFlowV[index]));
+  if (sample < PIXELS) {
+    sampleMatches[index] = u32(previousLabelValidity[sample] != 0u && previousLabels[sample] == BACKGROUND_LABEL);
+  }
+`;
+
 export const publishLabels = (live: boolean, freshCondition: string) => /* wgsl */ `
   if (${freshCondition}) {
     labels[index] = freshLabels[index];
     labelValidity[index] = ${live ? 'validity[index]' : '1u'};
   } else {
+    ${
+      live
+        ? /* wgsl */ `
     labels[index] = warpedLabels[index];
-    labelValidity[index] = warpedValidity[index];
+    labelValidity[index] = max(warpedValidity[index], sampleMatches[index]);
+    `
+        : /* wgsl */ `
+    let background = freshLabels[index] == BACKGROUND_LABEL;
+    let matches = sampleMatches[index] == 1u;
+    let observed = matches && (background || warpedValidity[index] == 1u);
+    labels[index] = select(BACKGROUND_LABEL, warpedLabels[index], observed && !background);
+    labelValidity[index] = u32(observed);
+    `
+    }
   }
 `;
 

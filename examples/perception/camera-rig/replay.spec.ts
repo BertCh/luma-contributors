@@ -62,35 +62,26 @@ import {
 } from './src/scene';
 import {
   oracleCostField,
+  oracleFrameEvidence,
   oracleFrameFriction,
   oracleFrameZeroFriction,
   oracleRay,
+  oracleReplayVoxel,
   oracleTrace
 } from './rig-oracle';
 import {getReplayFrameInputs} from './src/synchronization';
 
-function voxelOracle(column: number, row: number, level: number) {
-  const voxel: Position = [
-    VOLUME.minimum + (column + 0.5) * VOLUME.voxelSize,
-    VOLUME.minimum + (row + 0.5) * VOLUME.voxelSize,
-    (level - 0.5) * VOLUME.voxelSize
-  ];
-  const samples = CAMERAS.flatMap(camera => {
-    const [across, down, axial] = worldToCamera(camera, voxel);
-    if (axial <= 0) return [];
-    const column = Math.round(IMAGE.column + (IMAGE.focal * across) / axial);
-    const row = Math.round(IMAGE.row + (IMAGE.focal * down) / axial);
-    if (column < 0 || column >= IMAGE.width || row < 0 || row >= IMAGE.height) return [];
-    const surface = oracleTrace(camera.origin, oracleRay(camera, column, row), getBoxes(0));
-    if (
-      (surface.label !== FLOOR_LABEL && surface.label !== STRUCTURE_LABEL) ||
-      surface.depth - axial < -0.65
-    )
-      return [];
-    return [Math.min(1, (surface.depth - axial) / 0.65)];
-  });
-  const mean = samples.reduce((sum, value) => sum + value, 0) / samples.length;
-  return {mean, count: samples.length, samples};
+function oracleSupport(cameraIndex: number, timeMilliseconds: number, slot: number): number[] {
+  const camera = CAMERAS[cameraIndex];
+  const boxes = getBoxes(timeMilliseconds);
+  return Array.from({length: PIXELS}, (_, pixel) => pixel).filter(
+    pixel =>
+      oracleTrace(
+        camera.origin,
+        oracleRay(camera, pixel % IMAGE.width, Math.floor(pixel / IMAGE.width)),
+        boxes
+      ).label === slot
+  );
 }
 
 it('refines camera extrinsics with a conflicting redundant edge from a second noisy target capture', async context => {
@@ -100,7 +91,8 @@ it('refines camera extrinsics with a conflicting redundant edge from a second no
   try {
     const frame = await pipeline.step(0);
     expect(frame.mapComplete).toBe(true);
-    expect(frame.trackComplete).toBe(true);
+    expect(frame.trackComplete).toBe(false);
+    expect(frame.trackCount).toBe(2);
     expect(frame.tracks).toHaveLength(2);
     expect(pipeline.columns.cameraToRig.buffer).toBe(calibration.cameraToRig.buffer);
     const records = await readWords(calibration.cameraToRig);
@@ -118,6 +110,54 @@ it('refines camera extrinsics with a conflicting redundant edge from a second no
         Math.hypot(...track.position.map((value, axis) => value - expectedCentres[index][axis]))
       ).toBeLessThan(0.18);
     }
+    expect((await pipeline.step(30)).mapComplete).toBe(false);
+    expect((await pipeline.step(31)).mapFrame).toBe(31);
+    const map79 = await pipeline.step(79);
+    expect(map79.mapFrame).toBe(79);
+    const frame81 = await pipeline.step(80);
+    expect(frame81.mapComplete).toBe(true);
+    expect(frame81.mapFrame).toBe(79);
+    // Rendering uses the procedural sensor poses, then BEV places the exact axial
+    // samples with the solved calibration. The scene is also at the capture's PTS.
+    const captures = map79.selection.cameras.flatMap((entry, index) =>
+      entry.status === 'fresh'
+        ? [
+            {
+              camera: estimates[index].camera,
+              sensorCamera: CAMERAS[index],
+              timeMilliseconds: entry.frame.source / 1000
+            }
+          ]
+        : []
+    );
+    expect(captures).toHaveLength(4);
+    const evidence = oracleFrameEvidence(captures);
+    const [validity, friction] = await Promise.all(
+      [pipeline.columns.mapValidity, pipeline.columns.friction].map(readWords)
+    );
+    for (const cell of [103, 104, 119, 120, 135, 136, 151, 152]) {
+      expect(validity.getUint32(cell * 4, true)).toBe(1);
+      expect(friction.getFloat32(cell * 4, true)).toBeNaN();
+    }
+    const actualBlocked: number[] = [];
+    const expectedBlocked: number[] = [];
+    for (let row = 1; row < 15; row++) {
+      for (let column = 1; column < 15; column++) {
+        const cell = 16 * row + column;
+        if (evidence.occupied[cell] > 0) expectedBlocked.push(cell);
+        if (validity.getUint32(cell * 4, true) === 1 && friction.getFloat32(cell * 4, true) !== 1)
+          actualBlocked.push(cell);
+      }
+    }
+    expect(actualBlocked).toEqual(expectedBlocked);
+    for (const cell of [51, 52, 67, 68]) {
+      expect(evidence.occupied[cell]).toBe(0);
+      expect(evidence.free[cell]).toBeGreaterThan(0);
+      expect(validity.getUint32(cell * 4, true)).toBe(1);
+      expect(friction.getFloat32(cell * 4, true)).toBe(1);
+    }
+    pipeline.reset();
+
     // Only South supplies frame 18. A malformed South record in the retained buffer must
     // reach both consumers even though the CPU startup estimates and certificates stay valid.
     const {wordCount} = GPU_POSE_RECORD_LAYOUT;
@@ -125,6 +165,13 @@ it('refines camera extrinsics with a conflicting redundant edge from a second no
     const malformed = await pipeline.step(18);
     expect(malformed.trackComplete).toBe(false);
     expect(malformed.mapComplete).toBe(false);
+    const southVoxel = 15 + 32 * 6 + 32 * 32 * 2;
+    expect((await readWords(pipeline.columns.tsdfWeights)).getFloat32(southVoxel * 4, true)).toBe(
+      0
+    );
+    expect((await readWords(pipeline.columns.tsdfValidity)).getUint32(southVoxel * 4, true)).toBe(
+      0
+    );
     expect(malformed.route).toEqual({cells: [], status: 'map-incomplete'});
   } finally {
     pipeline.destroy();
@@ -238,13 +285,7 @@ it.for([4, 0])(
         new Map(
           cameras.map(({id}, index) => [
             id,
-            [
-              {
-                frameIndex: 20 + index,
-                timestampMicroseconds: 100 + index,
-                source: index
-              }
-            ]
+            [{frameIndex: 20 + index, timestampMicroseconds: 100 + index, source: index}]
           ])
         )
       );
@@ -345,10 +386,7 @@ it.for([4, 0])(
           ),
           parameters: uints(
             'association-parameters',
-            getGPUMultiCameraAssociationParameterValues({
-              reset: 1,
-              maximumReprojectionError: 0.25
-            })
+            getGPUMultiCameraAssociationParameterValues({reset: 1, maximumReprojectionError: 0.25})
           ),
           output: {
             objectIds: scalar('object-ids'),
@@ -503,7 +541,8 @@ it('composes exact axial depth, static TSDF, global IDs, GPU routing and cross-v
     const first = await pipeline.step(0);
     history.push(first);
     expect(first.mapComplete).toBe(true);
-    expect(first.trackComplete).toBe(true);
+    expect(first.trackComplete).toBe(false);
+    expect(first.trackCount).toBe(2);
     expect(first.tracks).toHaveLength(2);
     expect(first.mapFrame).toBe(0);
     const stamps = await readWords(pipeline.columns.frameStamps);
@@ -555,6 +594,23 @@ it('composes exact axial depth, static TSDF, global IDs, GPU routing and cross-v
     );
 
     const records = await Promise.all(pipeline.columns.detections.map(readWords));
+    // North slot 0 and East slot 1 have visible edges with off-image centres.
+    // A failed box retains both its support and the evidence that it touches the image border.
+    expect(records[0].getUint32(BOX.status * 4, true)).toBe(BOX_STATUS.tooFewPoints);
+    expect(records[0].getUint32(BOX.supportPixelCount * 4, true)).toBe(19);
+    expect(records[1].getUint32(BOX.status * 4, true)).toBe(BOX_STATUS.tooFewPoints);
+    expect(records[1].getUint32(BOX.supportPixelCount * 4, true)).toBe(106);
+    for (const [camera, slot, borderCount] of [
+      [0, 0, 8],
+      [1, 1, 19]
+    ]) {
+      const onBorder = (pixel: number) =>
+        pixel % 64 === 0 || pixel % 64 === 63 || pixel < 64 || pixel >= 64 * 47;
+      expect(oracleSupport(camera, 0, slot).filter(onBorder)).toHaveLength(borderCount);
+      expect(records[camera].getUint32(BOX.flags * 4, true)).toBe(
+        GPU_OBJECT_BOX_FLAGS.touchesImageBorder | GPU_OBJECT_BOX_FLAGS.occupied
+      );
+    }
     const detectedIds = new Set<number>();
     for (const [cameraIndex, output] of records.entries()) {
       const camera = CAMERAS[cameraIndex];
@@ -563,10 +619,12 @@ it('composes exact axial depth, static TSDF, global IDs, GPU routing and cross-v
           output.getUint32(4 * (row * BOX.strideWords + offset), true);
         const float = (offset: number) =>
           output.getFloat32(4 * (row * BOX.strideWords + offset), true);
+        const expectedSlot = (row + cameraIndex) % TRACK_CAPACITY;
+        const supportPixels = oracleSupport(cameraIndex, 0, expectedSlot);
+        expect(word(BOX.supportPixelCount)).toBe(supportPixels.length);
         if (word(BOX.status) === BOX_STATUS.tooFewPoints) {
           expect(word(BOX.objectId)).toBe(BACKGROUND_LABEL);
           expect(word(BOX.classId)).toBe(BACKGROUND_LABEL);
-          expect(word(BOX.supportPixelCount)).toBe(0);
           expect(float(BOX.confidence)).toBe(0);
           for (let offset = BOX.center; offset <= BOX.yaw; offset++)
             expect(float(offset)).toBeNaN();
@@ -615,7 +673,10 @@ it('composes exact axial depth, static TSDF, global IDs, GPU routing and cross-v
         expect(word(BOX.supportPixelCount)).toBe(support);
         expect(support).toBeGreaterThan(0);
         expect(word(BOX.status)).toBe(touchesBorder ? BOX_STATUS.partial : BOX_STATUS.ok);
-        expect(word(BOX.flags)).toBe(touchesBorder ? GPU_OBJECT_BOX_FLAGS.touchesImageBorder : 0);
+        expect(word(BOX.flags)).toBe(
+          GPU_OBJECT_BOX_FLAGS.occupied |
+            (touchesBorder ? GPU_OBJECT_BOX_FLAGS.touchesImageBorder : 0)
+        );
       }
     }
     expect(detectedIds).toEqual(new Set([0, 1]));
@@ -625,7 +686,7 @@ it('composes exact axial depth, static TSDF, global IDs, GPU routing and cross-v
     for (const level of [1, 2, 3, 4, 5, 6]) {
       for (const row of [6, 10, 14, 17, 21, 25]) {
         for (const column of [6, 11, 15, 17, 20, 25]) {
-          const expected = voxelOracle(column, row, level);
+          const expected = oracleReplayVoxel(column, row, level);
           if (expected.count < 2 || Math.abs(expected.mean) > 0.95) continue;
           const index = column + VOLUME.width * (row + VOLUME.height * level);
           expect(weights.getFloat32(index * 4, true)).toBe(expected.count);
@@ -687,6 +748,7 @@ it('composes exact axial depth, static TSDF, global IDs, GPU routing and cross-v
     const query = rigQuery(pipeline, first, history);
     const count = await query.dispatch({name: 'count', arguments: {class: CLASS_NAME}});
     expect(count.value).toBe(2);
+    expect(count.status.complete).toBe(0);
     const firstCamera = CAMERAS[0];
     const secondCamera = CAMERAS[1];
     let hiddenPixel: {x: number; y: number; expected: number[]} | undefined;
@@ -714,13 +776,27 @@ it('composes exact axial depth, static TSDF, global IDs, GPU routing and cross-v
     }
     expect(hiddenPixel).toBeDefined();
     if (!hiddenPixel) throw new Error('Fixture must include a North pixel occluded in East');
-    const located = await query.dispatch({
-      name: 'locateInView',
-      arguments: {
-        point: {view: firstCamera.name, x: hiddenPixel.x, y: hiddenPixel.y},
-        viewB: secondCamera.name
-      }
-    });
+    const readPoses = vi.spyOn(pipeline.columns.cameraToRig.buffer, 'readAsync');
+    const readPinholes = vi.spyOn(pipeline.columns.intrinsics.buffer, 'readAsync');
+    const located = await query
+      .dispatch({
+        name: 'locateInView',
+        arguments: {
+          point: {view: firstCamera.name, x: hiddenPixel.x, y: hiddenPixel.y},
+          viewB: secondCamera.name
+        }
+      })
+      .then(async answer => {
+        expect(readPoses.mock.calls).toEqual([[]]);
+        expect(readPinholes.mock.calls).toEqual([[]]);
+        expect((await readPoses.mock.results[0].value).byteLength).toBe(192);
+        expect((await readPinholes.mock.results[0].value).byteLength).toBe(64);
+        return answer;
+      })
+      .finally(() => {
+        readPoses.mockRestore();
+        readPinholes.mockRestore();
+      });
     expect(located.status.complete).toBe(1);
     expect(located.value.visibility).toBe('hidden');
     expect(located.value.point?.x).toBeCloseTo(hiddenPixel.expected[0], 3);
@@ -736,6 +812,26 @@ it('composes exact axial depth, static TSDF, global IDs, GPU routing and cross-v
       arguments: {point: {view: 'North', x: Number.MAX_VALUE, y: 23}, viewB: 'East'}
     });
     expect(invalid.value).toMatchObject({visibility: 'invalid', point: null});
+
+    const poseWords = GPU_POSE_RECORD_LAYOUT.wordCount;
+    const originalEast = await pipeline.columns.cameraToRig.buffer.readAsync(
+      poseWords * 4,
+      poseWords * 4
+    );
+    pipeline.columns.cameraToRig.buffer.write(new Float32Array(poseWords), poseWords * 4);
+    try {
+      await expect(
+        query.dispatch({
+          name: 'locateInView',
+          arguments: {point: {view: 'North', x: 30, y: 36}, viewB: 'East'}
+        })
+      ).resolves.toMatchObject({
+        value: {point: null, visibility: 'invalid'},
+        status: {complete: 0, inputIncomplete: 1}
+      });
+    } finally {
+      pipeline.columns.cameraToRig.buffer.write(originalEast, poseWords * 4);
+    }
 
     const firstIds = [...first.tracks]
       .sort((left, right) => left.position[1] - right.position[1])
@@ -797,6 +893,16 @@ it('composes exact axial depth, static TSDF, global IDs, GPU routing and cross-v
         ).toEqual([active]);
       }
       if (frame === 19) {
+        const west = await readWords(pipeline.columns.detections[3]);
+        const westSelection = snapshot.selection.cameras[3];
+        expect(westSelection.status).toBe('fresh');
+        if (westSelection.status !== 'fresh') throw new Error('West capture is required');
+        const westSupport = oracleSupport(3, westSelection.frame.source / 1000, 1);
+        expect(westSupport).toEqual([915, 979, 1043, 1108, 1172, 1236, 1300]);
+        // The camera's permuted storage places slot 1 at row 0.
+        expect(west.getUint32(BOX.status * 4, true)).toBe(BOX_STATUS.tooFewPoints);
+        expect(west.getUint32(BOX.supportPixelCount * 4, true)).toBe(westSupport.length);
+        expect(west.getFloat32(BOX.center * 4, true)).toBeNaN();
         const south = await readWords(pipeline.columns.detections[2]);
         for (let row = 0; row < TRACK_CAPACITY; row++) {
           const start = row * BOX.strideBytes;
@@ -835,6 +941,82 @@ it('composes exact axial depth, static TSDF, global IDs, GPU routing and cross-v
       arguments: {object: firstIds[0]}
     });
     expect(historyAnswer.value.samples).toHaveLength(30);
+
+    // The 81st displayed replay frame uses ordinal 80. Check the actual per-camera
+    // acquisition times, then intersect independent world-space rays with the scene.
+    const frame81 = await pipeline.step(80);
+    expect(frame81.mapFrame).toBe(80);
+    expect(frame81.mapComplete).toBe(true);
+    const captures = frame81.selection.cameras.flatMap((entry, index) =>
+      entry.status === 'fresh'
+        ? [{camera: CAMERAS[index], timeMilliseconds: entry.frame.source / 1000}]
+        : []
+    );
+    expect(captures).toHaveLength(4);
+    const evidence = oracleFrameEvidence(captures);
+    const [odds, validity, costs, depth81, surfaces81] = await Promise.all(
+      [
+        pipeline.columns.logOdds,
+        pipeline.columns.mapValidity,
+        pipeline.columns.friction,
+        pipeline.columns.depth,
+        pipeline.columns.surfaces
+      ].map(readWords)
+    );
+    const blocked: number[] = [];
+    for (let row = 1; row < 15; row++) {
+      for (let column = 1; column < 15; column++) {
+        const cell = row * 16 + column;
+        const valid = validity.getUint32(cell * 4, true);
+        expect([0, 1]).toContain(valid);
+        const friction = costs.getFloat32(cell * 4, true);
+        if (valid === 0) expect(friction).toBeNaN();
+        else if (friction !== 1) {
+          expect(friction).toBeNaN();
+          blocked.push(cell);
+        }
+        if (evidence.occupied[cell] === 0) continue;
+        const signedHalfUnits = 2 * evidence.occupied[cell] - evidence.free[cell];
+        expect(Math.abs(signedHalfUnits)).toBeGreaterThan(8);
+        expect(odds.getInt32(cell * 4, true)).toBe(Math.sign(signedHalfUnits) * 4096);
+      }
+    }
+    // The 2×4 partition and the two 2×2 cart footprints. Either axis reversal
+    // or confusing negative log odds with traversability moves or deletes cells.
+    expect(blocked).toEqual([
+      74, 75, 90, 91, 103, 104, 119, 120, 135, 136, 151, 152, 165, 166, 181, 182
+    ]);
+
+    let seed = 76543;
+    for (let testCase = 0; testCase < 24; testCase++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const column = (seed >>> 7) % 64;
+      const row = (seed >>> 16) % 48;
+      const cameraIndex = testCase % 4;
+      const {camera, timeMilliseconds} = captures[cameraIndex];
+      const expected = oracleTrace(
+        camera.origin,
+        oracleRay(camera, column, row),
+        getBoxes(timeMilliseconds)
+      );
+      const address = cameraIndex * PIXELS + row * 64 + column;
+      expect(surfaces81.getUint32(address * 4, true)).toBe(expected.label);
+      const actual = depth81.getFloat32(address * 4, true);
+      // The ray direction uses up to eight rounded operations per axis followed by
+      // one division. At ≤14 m and a face normal component above 0.08, a bound
+      // of 12 × 14 × 2⁻²⁴ / 0.08 covers encoded pose and intersection error.
+      expect(Math.abs(actual - expected.depth)).toBeLessThan((12 * 14 * 2 ** -24) / 0.08);
+    }
+    pipeline.reset();
+    const westOnly = await pipeline.step(19);
+    expect(westOnly.tracks.filter(track => track.measured)).toHaveLength(1);
+    expect(westOnly.trackComplete).toBe(false);
+    await expect(
+      rigQuery(pipeline, westOnly, new RigHistory()).dispatch({
+        name: 'count',
+        arguments: {class: CLASS_NAME}
+      })
+    ).resolves.toMatchObject({value: 1, status: {complete: 0}});
   } finally {
     pipeline.destroy();
   }
@@ -928,13 +1110,69 @@ it('routes only on certified BEV and ignores a failed certificate for a dropped 
     cameraInputComplete.buffer.write(Uint32Array.of(1, 1, 1, 1));
     calibrationComplete.buffer.write(Uint32Array.of(0));
     const uncertifiedRig = await pipeline.step(20);
+    await expect(
+      rigQuery(pipeline, uncertifiedRig, new RigHistory()).dispatch({
+        name: 'locateInView',
+        arguments: {point: {view: 'North', x: 30, y: 36}, viewB: 'East'}
+      })
+    ).resolves.toMatchObject({status: {complete: 0, inputIncomplete: 1}, value: {point: null}});
     expect(uncertifiedRig.mapComplete).toBe(false);
     expect(uncertifiedRig.trackComplete).toBe(false);
+    expect(uncertifiedRig.tracks.every(track => !track.measured)).toBe(true);
     expect(uncertifiedRig.route).toEqual({status: 'map-incomplete', cells: []});
     expect((await readWords(mapInputIncomplete)).getUint32(0, true)).toBe(1);
     expect(pathCount).toHaveBeenCalledTimes(1);
   } finally {
     pathCount.mockRestore();
+    pipeline.destroy();
+  }
+}, 120_000);
+
+it('excludes a fresh South camera with an invalid calibration from TSDF and measured tracks', async context => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device, context);
+  const pipeline = new ReplayPipeline(device, CAMERAS);
+  try {
+    const {cameraInputComplete, tsdf, tsdfWeights, tsdfValidity} = pipeline.columns;
+    const voxel = 15 + 32 * 6 + 32 * 32 * 2;
+    cameraInputComplete.buffer.write(Uint32Array.of(1, 1, 0, 1));
+    const rejected = await pipeline.step(18);
+    expect(rejected.selection.cameras.map(camera => camera.status)).toEqual([
+      'dropped',
+      'dropped',
+      'fresh',
+      'dropped'
+    ]);
+    expect(rejected.tracks.filter(track => track.measured)).toEqual([]);
+    expect(rejected.trackComplete).toBe(false);
+    await expect(
+      rigQuery(pipeline, rejected, new RigHistory()).dispatch({
+        name: 'count',
+        arguments: {class: CLASS_NAME}
+      })
+    ).resolves.toMatchObject({value: 0, status: {complete: 0}});
+    expect(
+      rejected.tracks.every(track => track.views[2] !== GPU_MULTI_CAMERA_VISIBILITY.observed)
+    ).toBe(true);
+    expect((await readWords(tsdfWeights)).getFloat32(voxel * 4, true)).toBe(0);
+    expect((await readWords(tsdfValidity)).getUint32(voxel * 4, true)).toBe(0);
+
+    pipeline.reset();
+    cameraInputComplete.buffer.write(Uint32Array.of(1, 1, 1, 0));
+    const certified = await pipeline.step(18);
+    expect(certified.trackComplete).toBe(true);
+    expect(certified.tracks.filter(track => track.measured)).toHaveLength(2);
+    await expect(
+      rigQuery(pipeline, certified, new RigHistory()).dispatch({
+        name: 'count',
+        arguments: {class: CLASS_NAME}
+      })
+    ).resolves.toMatchObject({value: 2, status: {complete: 1}});
+    expect((await readWords(tsdfWeights)).getFloat32(voxel * 4, true)).toBe(1);
+    expect((await readWords(tsdfValidity)).getUint32(voxel * 4, true)).toBe(1);
+    // The closed-form South ray hits the floor more than one truncation distance behind the voxel.
+    expect((await readWords(tsdf)).getFloat32(voxel * 4, true)).toBe(1);
+  } finally {
     pipeline.destroy();
   }
 }, 120_000);
@@ -973,7 +1211,26 @@ it('retains tracks across a two-frame gap after starting replay at a nonzero ord
   const pipeline = new ReplayPipeline(device, CAMERAS);
   const history = new RigHistory();
   try {
+    const {tsdf, tsdfWeights, tsdfValidity, tracks, trackViews, trackCount, trackComplete} =
+      pipeline.columns;
+    const reconstruction = [tsdf, tsdfWeights, tsdfValidity];
+    const publication = [...reconstruction, tracks, trackViews, trackCount, trackComplete];
+    const byteReadback = () => Promise.all(publication.map(column => column.buffer.readAsync()));
+    const expectPublication = async (expected: Uint8Array[]) => {
+      for (const [index, bytes] of (await byteReadback()).entries()) {
+        expect(bytes.length).toBe(expected[index].length);
+        expect(
+          bytes.findIndex((byte, address) => byte !== expected[index][address]),
+          publication[index].buffer.id
+        ).toBe(-1);
+      }
+    };
+
+    await pipeline.step(30);
+    const coldOutage = await byteReadback();
+    pipeline.reset();
     const initial = await pipeline.step(28);
+    const original = await byteReadback();
     expect(initial.tracks).toHaveLength(2);
     expect(initial.mapComplete).toBe(true);
     const objectId = initial.tracks[0].id;
@@ -1012,8 +1269,14 @@ it('retains tracks across a two-frame gap after starting replay at a nonzero ord
     expect(answer.value.samples[1]).toMatchObject({position: null, visibility: 'missing'});
 
     pipeline.reset();
+    const voxel = 15 + 32 * 6 + 32 * 32 * 2;
+    expect((await readWords(tsdfValidity)).getUint32(4 * voxel, true)).toBe(0);
     const restarted = await pipeline.step(28);
     expect(restarted.frame).toBe(initial.frame);
+    await expectPublication(original);
+    pipeline.reset();
+    await pipeline.step(30);
+    await expectPublication(coldOutage);
     await expect(
       firstQuery.dispatch({name: 'count', arguments: {class: CLASS_NAME}})
     ).rejects.toThrow('snapshot has expired');
@@ -1038,7 +1301,7 @@ it('integrates saturated TSDF observations in camera order on shared volume buff
     for (const level of [1, 2, 3, 4, 5, 6]) {
       for (const row of [6, 10, 14, 17, 21, 25]) {
         for (const column of [6, 11, 15, 17, 20, 25]) {
-          const {samples} = voxelOracle(column, row, level);
+          const {samples} = oracleReplayVoxel(column, row, level);
           const expected = fold(samples);
           if (Math.abs(expected - fold([...samples].reverse())) < 2e-4) continue;
           const cell = column + VOLUME.width * (row + VOLUME.height * level);

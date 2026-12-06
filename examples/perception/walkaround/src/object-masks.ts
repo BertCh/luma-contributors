@@ -7,7 +7,14 @@ import {
   getGPUCameraRecordLoadWGSL,
   GPU_CAMERA_AVAILABILITY
 } from '../../../../modules/analysis/src/analysis-core/contracts/camera-geometry';
-import {addWalkaroundKernel, getBindings, IMAGE_WGSL} from './kernels';
+import {
+  addWalkaroundKernel,
+  CERTIFY_LIVE_BACKGROUND_SAMPLE,
+  CERTIFY_REPLAY_LABEL_SAMPLE,
+  getBindings,
+  IMAGE_WGSL,
+  publishLabels
+} from './kernels';
 import {addLiveObjectObservations, OBJECT_COUNT} from './object-records';
 import type {Column, WalkaroundBuffers, WalkaroundColumns, WalkaroundGraph} from './resources';
 import {IMAGE_GRID, PIXELS} from './scene';
@@ -136,6 +143,61 @@ export function addWalkaroundLiveObjects(
 `
   );
   return {stableLabels, extents, componentCount, componentComplete};
+}
+
+/** Use the composed flow to distinguish an observed background from a missing sample. */
+export function addWalkaroundLabelPublication(
+  graph: WalkaroundGraph,
+  buffers: WalkaroundBuffers,
+  columns: WalkaroundColumns,
+  freshLabels: Column<'uint32'>,
+  freshnessInputs: readonly ('frame' | 'freshObjectObservation')[],
+  freshCondition: string,
+  live: boolean
+): void {
+  const sampleMatches = buffers.column('label-sample-matches', 'uint32', PIXELS);
+  addWalkaroundKernel(
+    graph,
+    'certify-label-sample',
+    PIXELS,
+    [
+      ...getBindings(
+        columns,
+        [
+          ...(live ? [] : (['frame', 'exactLabels'] as const)),
+          'composedFlowU',
+          'composedFlowV',
+          'previousLabels',
+          'previousLabelValidity'
+        ],
+        []
+      ),
+      ['sampleMatches', sampleMatches, 'write']
+    ],
+    live ? CERTIFY_LIVE_BACKGROUND_SAMPLE : CERTIFY_REPLAY_LABEL_SAMPLE,
+    IMAGE_WGSL
+  );
+  addWalkaroundKernel(
+    graph,
+    'publish-instance-mask',
+    PIXELS,
+    [
+      ['freshLabels', freshLabels],
+      ...getBindings(
+        columns,
+        [
+          ...freshnessInputs,
+          ...(live ? (['validity'] as const) : []),
+          'warpedLabels',
+          'warpedValidity'
+        ],
+        ['labels', 'labelValidity']
+      ),
+      ['sampleMatches', sampleMatches]
+    ],
+    publishLabels(live, freshCondition),
+    IMAGE_WGSL
+  );
 }
 
 /** One exact parallel grouped reduction over the three scripted fixture labels. */

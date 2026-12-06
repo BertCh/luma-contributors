@@ -10,6 +10,8 @@ import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {ImageLoader} from '@loaders.gl/images/image';
 import {expect, it} from 'vitest';
 import {GPU_BACKGROUND_LABEL} from '../../../../modules/analysis/src/analysis-core/contracts/camera-geometry';
+import {GPU_OBJECT_BOX_FLAGS} from '../../../../modules/analysis/src/pointcloud-analysis/object-boxes-3d/index';
+import {BOX_LAYOUT} from '../src/object-scene';
 import {formatSpatialPerceptionGrounding} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {getGPUTextPointingParameterValues} from '../../../../modules/analysis/src/raster-analysis/text-pointing/index';
 import {requireTestDevice} from '../../../../modules/analysis/src/testing/require-test-device';
@@ -26,11 +28,13 @@ import {
   FLORENCE_MASK_POINT,
   FLORENCE_SOURCE_SHA256,
   FLORENCE_SOURCE_SIZE,
-  makeCroppedFlorenceProposals,
-  makeFlorenceReferenceMasks
+  loadEmptyPointReference,
+  loadFlorenceReferenceMasks,
+  makeCroppedFlorenceProposals
 } from './florence-pointing-fixture';
 import {FIXTURE_IMAGE_SIZE, intersectRoomOnCPU, ODD_WIDTH_MISS, PROBES} from './room-oracle';
 import manifest from '../package.json';
+import asymmetricPhoto from './asymmetric-photo.base64?raw';
 
 it('renders GPU depth, normals, XYZ, validity and IDs matching a float64 slab oracle', async () => {
   const device = await getWebGPUTestDevice();
@@ -59,6 +63,28 @@ it('renders GPU depth, normals, XYZ, validity and IDs matching a float64 slab or
       );
       for (let axis = 0; axis < 3; axis++) {
         expect(positions[index * 3 + axis]).toBeCloseTo(result?.position[axis] ?? 0, 5);
+      }
+    }
+    let seed = 0x1ca19eee;
+    for (let probe = 0; probe < 32; probe++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const index = (seed >>> 8) % validity.length;
+      const column = index % FIXTURE_IMAGE_SIZE.width;
+      const row = Math.floor(index / FIXTURE_IMAGE_SIZE.width);
+      const result = intersectRoomOnCPU(FIXTURE_IMAGE_SIZE, column, row);
+      expect(validity[index]).toBe(Number(result !== undefined));
+      expect(labels[index]).toBe(result?.label ?? GPU_BACKGROUND_LABEL);
+      expect(Array.from(normals.subarray(index * 3, index * 3 + 3))).toEqual(
+        result?.normal ?? [0, 0, 0]
+      );
+      // Ray components use about six f32 operations, followed by division and a product.
+      // The positive camera depths are at most eight metres. Allow 32 unit roundoffs at 8 m.
+      const bound = 32 * 8 * 2 ** -24;
+      expect(Math.abs(depths[index] - (result?.depth ?? 0))).toBeLessThanOrEqual(bound);
+      for (const axis of [0, 1, 2]) {
+        expect(
+          Math.abs(positions[index * 3 + axis] - (result?.position[axis] ?? 0))
+        ).toBeLessThanOrEqual(bound);
       }
     }
     const table = rgba[35 * FIXTURE_IMAGE_SIZE.width + 48];
@@ -106,6 +132,35 @@ it('stretches a non-square photo to the RF-DETR grid with centre-correct RGB int
     expect(reds[index]).toBeCloseTo((1 - horizontal) * (1 - vertical), 6);
     expect(blues[index]).toBeCloseTo(horizontal * (1 - vertical), 6);
     expect(greens[index]).toBeCloseTo(vertical, 6);
+
+    const channelGrids = [
+      [1, 1, 0, 0, 0, 0],
+      [0, 0, 0, 1, 1, 1],
+      [0, 0, 1, 0, 0, 0]
+    ];
+    let seed = 0x12470322;
+    const probes = [0, 383, bottom, index];
+    for (let probe = 0; probe < 24; probe++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      probes.push((seed >>> 8) % reds.length);
+    }
+    for (const cell of probes) {
+      const x = ((cell % 384) + 0.5) / 128 - 0.5;
+      const y = (Math.floor(cell / 384) + 0.5) / 192 - 0.5;
+      const tent = (offset: number) => Math.max(0, 1 - Math.abs(offset));
+      for (const [channel, actual] of [reds, greens, blues].entries()) {
+        let expected = 0;
+        for (let row = -1; row <= 2; row++) {
+          for (let column = -1; column <= 3; column++) {
+            const sample = Math.max(0, Math.min(1, row)) * 3 + Math.max(0, Math.min(2, column));
+            expected += channelGrids[channel][sample] * tent(x - column) * tent(y - row);
+          }
+        }
+        // Roundoff through scaled coordinates (magnitudes < 3) and three unit-range mixes.
+        // Six coordinate errors and twelve interpolation errors fit under 32 unit roundoffs.
+        expect(Math.abs(actual[cell] - expected)).toBeLessThanOrEqual(32 * 2 ** -24);
+      }
+    }
   } finally {
     compiled?.destroy();
     buffers.destroy();
@@ -208,6 +263,45 @@ function addCornerFixture(
   };
 }
 
+it('decodes an asymmetric PNG into all source colour bands with the gray alpha matte', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const bytes = Uint8Array.from(atob(asymmetricPhoto.trim()), character => character.charCodeAt(0));
+  const photo = await decodePhoto(
+    new File([bytes], 'fixture.png', {type: 'image/png'}),
+    new AbortController().signal
+  );
+  const buffers = new SceneBuffers(device);
+  let compiled: ReturnType<typeof buffers.graph.compile> | undefined;
+  try {
+    expect(photo.originalSize).toEqual({width: 3, height: 2});
+    const bands = addPhotoBands(buffers, photo.bitmap);
+    compiled = await buffers.graph.compileAsync();
+    await submitGraph(device, compiled);
+    const pixels = [
+      [255, 0, 0],
+      [13, 199, 71],
+      [127.5, 127.5, 127.5],
+      [8, 32, 241],
+      [204, 11, 107],
+      [114, 189, 74]
+    ];
+    for (const [channel, band] of bands.normalized.entries()) {
+      const unit = new Float32Array(await buffers.read(band.storage.values));
+      const bytes = new Float32Array(await buffers.read(bands.bytes[channel].storage.values));
+      for (const [pixel, expected] of pixels.entries()) {
+        // Allow three f32 ULP for 8-bit normalized conversion and one for byte scaling.
+        expect(Math.abs(unit[pixel] - expected[channel] / 255)).toBeLessThanOrEqual(4 * 2 ** -24);
+        expect(Math.abs(bytes[pixel] - expected[channel])).toBeLessThanOrEqual(4 * 2 ** -16);
+      }
+    }
+  } finally {
+    compiled?.destroy();
+    photo.bitmap.close();
+    buffers.destroy();
+  }
+});
+
 it('publishes sparse class, order and box clearance answers from the resident graph', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
@@ -298,10 +392,50 @@ it('counts the room chairs through rendered instance labels and fitted boxes', a
   try {
     const count = await result.query.dispatch({name: 'count', arguments: {class: 'Chair'}});
     expect(count).toMatchObject({name: 'count', value: 2});
+    const request = {name: 'count', arguments: {class: 'Chair'}};
+    const pending = result.query.dispatchRecorded(request);
+    request.arguments.class = 'Lamp';
+    const execution = await pending;
+    expect(execution.answer).toEqual({name: 'count', value: 2, status: {complete: 1}});
+    expect(execution.call.arguments).toEqual({class: 'Chair'});
+    expect(execution.record.parameters?.['arguments']).toBe('{"class":"Chair"}');
+    request.arguments.class = 'Table';
+    expect(execution.call.arguments).toEqual({class: 'Chair'});
+    expect(await result.query.dispatch({name: 'count', arguments: {class: 'Lamp'}})).toEqual({
+      name: 'count',
+      value: 1,
+      status: {complete: 1}
+    });
     const lamp = await result.query.dispatch({name: 'findObjects', arguments: {class: 'Lamp'}});
     expect(lamp).toMatchObject({name: 'findObjects', value: {objects: [{objectId: 3}]}});
   } finally {
     result.destroy();
+  }
+}, 30_000);
+
+it('counts zero chairs when the only room pixel sees an unlabelled wall', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  let readLabels: (() => Promise<ArrayBuffer>) | undefined;
+  const scene = await runScene(device, buffers => {
+    const input = addSyntheticInput(buffers, {width: 1, height: 1});
+    readLabels = () => buffers.read(input.frame.labels);
+    return {...input, retained: [input.frame.labels]};
+  });
+  try {
+    expect(intersectRoomOnCPU({width: 1, height: 1}, 0, 0)).toMatchObject({
+      depth: 8,
+      label: GPU_BACKGROUND_LABEL,
+      position: [0, 0.2, 8]
+    });
+    expect(new Uint32Array(await readLabels!())).toEqual(Uint32Array.of(GPU_BACKGROUND_LABEL));
+    expect(await scene.query.dispatch({name: 'count', arguments: {class: 'Chair'}})).toEqual({
+      name: 'count',
+      value: 0,
+      status: {complete: 1}
+    });
+  } finally {
+    scene.destroy();
   }
 }, 30_000);
 
@@ -403,19 +537,12 @@ it('never declares MobileSAM or TinyCLIP inference for a zero-length detector pr
         complete: buffers.view('detector-complete', 'uint32', 1, Uint32Array.of(1))
       }
     };
+    const geometryComplete = buffers.view('moge-complete', 'uint32', 1, Uint32Array.of(1));
     const rgb = buffers.view('empty-photo-rgb', 'uint32', 4);
     const image = [] as unknown as MobileSAMImageBands;
-    const emptyMasks = addPhotoMasks(
-      buffers,
-      size,
-      image,
-      {},
-      detector,
-      detector.status.complete,
-      () => {
-        throw new Error('An empty prefix must not initialize an encoder.');
-      }
-    );
+    const emptyMasks = addPhotoMasks(buffers, size, image, {}, detector, geometryComplete, () => {
+      throw new Error('An empty prefix must not initialize an encoder.');
+    });
     expect(
       addTinyCLIPPhotoSearch(
         buffers,
@@ -426,17 +553,77 @@ it('never declares MobileSAM or TinyCLIP inference for a zero-length detector pr
       )
     ).toBeUndefined();
     compiled = await buffers.graph.compileAsync();
-    expect(compiled.preflight.nodes.map(node => node.id)).toEqual(['sam-initialize-labels']);
-    await submitGraph(device, compiled);
-    expect(new Uint32Array(await buffers.read(emptyMasks.labels))).toEqual(
-      new Uint32Array(4).fill(0xffffffff)
-    );
-    expect(new Uint32Array(await buffers.read(emptyMasks.complete))[0]).toBe(1);
+    expect(compiled.preflight.nodes.map(node => node.id).sort()).toEqual([
+      'photo-empty-geometry-certificate',
+      'sam-initialize-labels'
+    ]);
+    for (const [detectorReady, geometryReady] of [
+      [1, 0],
+      [1, 1],
+      [0, 1],
+      [0, 0]
+    ]) {
+      buffers.buffer(detector.status.complete).write(Uint32Array.of(detectorReady));
+      buffers.buffer(geometryComplete).write(Uint32Array.of(geometryReady));
+      await submitGraph(device, compiled);
+      expect(new Uint32Array(await buffers.read(emptyMasks.labels))).toEqual(
+        new Uint32Array(4).fill(GPU_BACKGROUND_LABEL)
+      );
+      expect(new Uint32Array(await buffers.read(detector.status.count))[0]).toBe(0);
+      expect(new Uint32Array(await buffers.read(detector.status.complete))[0]).toBe(detectorReady);
+      expect(new Uint32Array(await buffers.read(emptyMasks.complete))[0]).toBe(
+        detectorReady & geometryReady
+      );
+    }
   } finally {
     compiled?.destroy();
     buffers.destroy();
   }
 });
+
+it('keeps the zero photo count certified while withholding scene relations after geometry failure', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const scene = await runScene(device, buffers => {
+    const input = addCornerFixture(buffers, {liveObjectCount: 0, photo: true});
+    const status = {
+      ...buffers.status('empty-detector', 'count', 'requiredCount', 'overflow', 'invalidCount'),
+      complete: buffers.view('empty-detector-complete', 'uint32', 1, Uint32Array.of(1))
+    };
+    const detector: GPUImageObjectDetectionOutput = {
+      boxes: buffers.view('empty-boxes', 'float32x4', 0),
+      scores: buffers.view('empty-scores', 'float32', 0),
+      queryIds: buffers.view('empty-queries', 'uint32', 0),
+      classIds: buffers.prefix(input.classIds, 0),
+      status
+    };
+    const masks = addPhotoMasks(
+      buffers,
+      input.size,
+      [] as unknown as MobileSAMImageBands,
+      {},
+      detector,
+      buffers.view('failed-geometry', 'uint32', 1, Uint32Array.of(0))
+    );
+    return {
+      ...input,
+      frame: {...input.frame, labels: masks.labels},
+      complete: masks.complete,
+      objectStatus: {complete: status.complete}
+    };
+  });
+  try {
+    expect(scene.relationComplete).toBe(false);
+    expect(scene.boxes).toEqual([]);
+    expect(await scene.query.dispatch({name: 'count', arguments: {class: 'Chair'}})).toEqual({
+      name: 'count',
+      value: 0,
+      status: {complete: 1}
+    });
+  } finally {
+    scene.destroy();
+  }
+}, 30_000);
 
 it('lets the first extreme finite mask score claim a pixel and preserves the earlier row on ties', async () => {
   const device = await getWebGPUTestDevice();
@@ -446,7 +633,20 @@ it('lets the first extreme finite mask score claim a pixel and preserves the ear
   try {
     const liveCount = buffers.view('live-count', 'uint32', 1, Uint32Array.of(2));
     const yes = buffers.view('successful-decode', 'uint32', 1, Uint32Array.of(1));
-    const scores = buffers.view('extreme-score', 'float32', 1, Float32Array.of(-3e38));
+    const scores = [
+      buffers.view('first-score', 'float32', 1, Float32Array.of(-3e38)),
+      buffers.view('second-score', 'float32', 1, Float32Array.of(-3e38))
+    ];
+    const width = 26;
+    let seed = 0x611298cf;
+    const draw = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return [NaN, -Infinity, -1, 0, 1, 3][(seed >>> 16) % 6];
+    };
+    const maskSamples = [
+      [1, -1],
+      [1, 1]
+    ].map(initial => Float32Array.from([...initial, ...Array.from({length: width - 2}, draw)]));
     const detector: GPUImageObjectDetectionOutput = {
       boxes: buffers.prefix(buffers.view('detector-capacity', 'float32x4', 8), 2),
       scores: buffers.view('detector-scores', 'float32', 2),
@@ -459,14 +659,13 @@ it('lets the first extreme finite mask score claim a pixel and preserves the ear
         ...buffers.status('detector', 'invalidCount', 'overflow')
       }
     };
-    const logits = [
-      buffers.view('first-logits', 'float32', 2, Float32Array.of(1, -1)),
-      buffers.view('second-logits', 'float32', 2, Float32Array.of(1, 1))
-    ];
+    const logits = maskSamples.map((values, slot) =>
+      buffers.view(`mask-logits-${slot}`, 'float32', width, values)
+    );
     const declared: number[] = [];
     const masks = addPhotoMasks(
       buffers,
-      {width: 2, height: 1},
+      {width, height: 1},
       [] as unknown as MobileSAMImageBands,
       {},
       detector,
@@ -475,15 +674,40 @@ it('lets the first extreme finite mask score claim a pixel and preserves the ear
         encoded: yes,
         decode(slot) {
           declared.push(slot);
-          return {decoded: yes, logits: logits[slot], score: scores};
+          return {decoded: yes, logits: logits[slot], score: scores[slot]};
         }
       })
     );
     expect(declared).toEqual([0, 1]);
     compiled = await buffers.graph.compileAsync();
     await submitGraph(device, compiled);
-    expect(new Uint32Array(await buffers.read(masks.labels))).toEqual(Uint32Array.of(0, 1));
+    const initialLabels = new Uint32Array(await buffers.read(masks.labels));
+    expect(initialLabels.subarray(0, 2)).toEqual(Uint32Array.of(0, 1));
     expect(new Uint32Array(await buffers.read(masks.complete))[0]).toBe(1);
+    for (const [first, second] of [
+      [-3e38, -3e38],
+      [2, 5],
+      [8, -2],
+      [NaN, 5],
+      [Infinity, NaN]
+    ]) {
+      buffers.buffer(scores[0]).write(Float32Array.of(first));
+      buffers.buffer(scores[1]).write(Float32Array.of(second));
+      await submitGraph(device, compiled);
+      const ranking = [first, second].map(Math.fround);
+      const expected = Uint32Array.from(
+        {length: width},
+        (_, cell) =>
+          [0, 1]
+            .filter(slot => Number.isFinite(ranking[slot]) && maskSamples[slot][cell] > 0)
+            .sort((a, b) => ranking[b] - ranking[a] || a - b)[0] ?? GPU_BACKGROUND_LABEL
+      );
+      expect(new Uint32Array(await buffers.read(masks.labels))).toEqual(expected);
+      expect(new Uint32Array(await buffers.read(masks.complete))[0]).toBe(
+        Number(ranking.every(Number.isFinite))
+      );
+      if (first === -3e38) expect(expected).toEqual(initialLabels);
+    }
   } finally {
     compiled?.destroy();
     buffers.destroy();
@@ -613,11 +837,12 @@ it('scores cropped Florence compact points and publishes the same source pixels 
   let publishedSha256 = FLORENCE_SOURCE_SHA256;
   let proposalObjectRows = Uint32Array.of(GPU_BACKGROUND_LABEL, 1, 0);
   let proposalMaskRevision = 'fixture:lamp-and-chair-foreground-v1';
+  let capacity = 3;
   try {
     const metrics = scoreBuffers.view('metrics', 'float32x3', 1);
     const pairCounts = scoreBuffers.view('pair-counts', 'uint32x3', 1);
     const complete = scoreBuffers.view('complete', 'uint32', 1);
-    let reference = makeFlorenceReferenceMasks();
+    let reference = await loadFlorenceReferenceMasks();
     const chairMask = new Uint32Array(width * height);
     for (let row = 5; row <= 7; row++) {
       chairMask.fill(1, row * width + 7, row * width + 10);
@@ -640,7 +865,7 @@ it('scores cropped Florence compact points and publishes the same source pixels 
             {mask: queryBuffers.view('chair-mask', 'uint32', chairMask.length, chairMask)}
           ],
           proposalMaskRevision,
-          capacity: 3
+          capacity
         });
         addPointReferenceComparison(queryBuffers, prediction, reference, {
           metrics: queryBuffers.borrow(scoreBuffers, 'point-metrics', metrics),
@@ -702,12 +927,43 @@ it('scores cropped Florence compact points and publishes the same source pixels 
     }
     expect(runIds[0]).not.toBe(runIds[1]);
 
-    ended = true;
     const call = {name: 'findObjects', arguments: {text: 'chair'}};
+    proposalObjectRows = Uint32Array.of(GPU_BACKGROUND_LABEL, GPU_BACKGROUND_LABEL, 0);
+    for (const endedNormally of [true, false]) {
+      ended = endedNormally;
+      scoreBuffers.buffer(complete).write(Uint32Array.of(99));
+      const answer = await scene.query.dispatch(call);
+      expect(answer).toMatchObject({
+        value: {objects: [{objectId: 0}]},
+        status: {complete: 0, unresolvedCount: 1}
+      });
+      // Only the second chair has an associated row. Its point hits (3,3), leaving the other mask unmatched.
+      expect(new Uint32Array(await scoreBuffers.read(pairCounts))).toEqual(Uint32Array.of(1, 0, 1));
+      expect(new Uint32Array(await scoreBuffers.read(complete))).toEqual(Uint32Array.of(0));
+    }
+    ended = true;
     proposalObjectRows = Uint32Array.of(GPU_BACKGROUND_LABEL, 0, 1);
     const swapped = await scene.query.dispatchRecorded(call);
     expect(swapped.answer).toMatchObject({value: {objects: [{objectId: 0}, {objectId: 1}]}});
     expect(swapped.record.runId).not.toBe(runIds[0]);
+    expect(swapped.answer.status.complete).toBe(1);
+    expect(new Uint32Array(await scoreBuffers.read(complete))).toEqual(Uint32Array.of(1));
+
+    for (const slots of [2, 1, 0]) {
+      capacity = slots;
+      const result = await scene.query.dispatch(call);
+      expect(result).toMatchObject({
+        value: {objects: [{objectId: 0, point: {x: 8, y: 6}}, {objectId: 1}].slice(0, slots)},
+        status: {complete: Number(slots === 2), overflow: Number(slots < 2)}
+      });
+      expect(new Uint32Array(await scoreBuffers.read(pairCounts))).toEqual(
+        Uint32Array.of(slots, 0, 2 - slots)
+      );
+      expect(new Uint32Array(await scoreBuffers.read(complete))).toEqual(
+        Uint32Array.of(Number(slots === 2))
+      );
+    }
+    capacity = 3;
 
     // Both disjoint proposals remain live for scoring. Object publication keeps the first point.
     proposalObjectRows = Uint32Array.of(GPU_BACKGROUND_LABEL, 0, 0);
@@ -723,7 +979,7 @@ it('scores cropped Florence compact points and publishes the same source pixels 
     expect(deduplicated.multi_modal.filter(element => element.type === 'points')).toHaveLength(1);
     expect(new Uint32Array(await scoreBuffers.read(pairCounts))).toEqual(Uint32Array.of(2, 0, 0));
 
-    reference = makeFlorenceReferenceMasks(true);
+    reference = await loadFlorenceReferenceMasks(true);
     const rescored = await scene.query.dispatchRecorded(call);
     expect(rescored.record.runId).not.toBe(duplicateRecord.runId);
     expect(new Uint32Array(await scoreBuffers.read(pairCounts))).toEqual(Uint32Array.of(1, 1, 1));
@@ -757,8 +1013,14 @@ it('scores cropped Florence compact points and publishes the same source pixels 
 it('suppresses overlapping Florence proposals after excluding an unassociated first row', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
+  const scores = new SceneBuffers(device, 'overlapping-florence-results');
+  const metrics = scores.view('metrics', 'float32x3', 1);
+  const counts = scores.view('counts', 'uint32x3', 1);
+  const complete = scores.view('complete', 'uint32', 1);
+  let ended = true;
+  let rows = Uint32Array.of(GPU_BACKGROUND_LABEL, 0);
+  const reference = await loadFlorenceReferenceMasks(false, true);
   const scene = await runScene(device, buffers => {
-    const {boxes, status} = makeCroppedFlorenceProposals();
     return {
       ...addCornerFixture(buffers, {photo: true}),
       originalSize: FLORENCE_SOURCE_SIZE,
@@ -766,13 +1028,20 @@ it('suppresses overlapping Florence proposals after excluding an unassociated fi
         complete: buffers.view('fixture-membership-complete', 'uint32', 1, Uint32Array.of(1))
       },
       textSelection(queryBuffers, phrase) {
-        return addFlorencePhotoPointing(queryBuffers, {
+        const {boxes, status} = makeCroppedFlorenceProposals(ended);
+        const prediction = addFlorencePhotoPointing(queryBuffers, {
           sourceSize: FLORENCE_SOURCE_SIZE,
           sourceSha256: FLORENCE_SOURCE_SHA256,
           phrase,
           proposals: {boxes: [boxes[2], boxes[2]], status},
-          proposalObjectRows: Uint32Array.of(GPU_BACKGROUND_LABEL, 0)
+          proposalObjectRows: rows
         });
+        addPointReferenceComparison(queryBuffers, prediction, reference, {
+          metrics: queryBuffers.borrow(scores, 'point-metrics', metrics),
+          pairCounts: queryBuffers.borrow(scores, 'point-counts', counts),
+          status: {complete: queryBuffers.borrow(scores, 'point-certificate', complete)}
+        });
+        return prediction;
       }
     };
   });
@@ -786,6 +1055,171 @@ it('suppresses overlapping Florence proposals after excluding an unassociated fi
     const {point} = answer.value.objects[0];
     expect(point?.x).toBeCloseTo(FLORENCE_BOX_POINT[0], 5);
     expect(point?.y).toBeCloseTo(FLORENCE_BOX_POINT[1], 5);
+
+    // NMS keeps a single point on the only mask. Both independent sources of incompleteness
+    // must clear the score and query certificates without changing the numeric matches.
+    for (const [streamEnded, associated, certified] of [
+      [true, false, 0],
+      [false, false, 0],
+      [false, true, 0],
+      [true, true, 1]
+    ] as const) {
+      ended = streamEnded;
+      rows = Uint32Array.of(associated ? 0 : GPU_BACKGROUND_LABEL, 0);
+      scores.buffer(complete).write(Uint32Array.of(0xdeadbeef));
+      const result = await scene.query.dispatch({name: 'findObjects', arguments: {text: 'chair'}});
+      expect(result.status.complete).toBe(certified);
+      expect(new Uint32Array(await scores.read(counts))).toEqual(Uint32Array.of(1, 0, 0));
+      expect(new Float32Array(await scores.read(metrics))).toEqual(Float32Array.of(1, 1, 1));
+      expect(new Uint32Array(await scores.read(complete))).toEqual(Uint32Array.of(certified));
+    }
+  } finally {
+    scene.destroy();
+    scores.destroy();
+  }
+}, 30_000);
+
+it('scores only observed Florence associations and handles a verified empty reference on the same query graph', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const scores = new SceneBuffers(device, 'florence-association-results');
+  const metrics = scores.view('metrics', 'float32x3', 1);
+  const pairCounts = scores.view('counts', 'uint32x3', 1);
+  const complete = scores.view('complete', 'uint32', 1);
+  const data = makeCroppedFlorenceProposals();
+  const normalReference = await loadFlorenceReferenceMasks(false, true);
+  const emptyReference = await loadEmptyPointReference();
+  let reference = normalReference;
+  let proposalObjectRow = 0;
+  let propose = true;
+  try {
+    // Both fixtures have support in row 0. The synthetic fixture has a second catalog
+    // slot without any label pixels, so its GPU identity is the missing sentinel.
+    for (const synthetic of [false, true]) {
+      const scene = await runScene(device, buffers => ({
+        ...addCornerFixture(buffers, {photo: !synthetic, liveObjectCount: 1}),
+        liveObjectCount: synthetic ? 2 : 1,
+        originalSize: FLORENCE_SOURCE_SIZE,
+        sourceSha256: FLORENCE_SOURCE_SHA256,
+        textSelection(queryBuffers, phrase) {
+          const prediction = addFlorencePhotoPointing(queryBuffers, {
+            sourceSize: FLORENCE_SOURCE_SIZE,
+            sourceSha256: FLORENCE_SOURCE_SHA256,
+            proposals: {boxes: propose ? [data.boxes[2]] : [], status: data.status},
+            phrase,
+            proposalObjectRows: propose ? Uint32Array.of(proposalObjectRow) : new Uint32Array()
+          });
+          addPointReferenceComparison(queryBuffers, prediction, reference, {
+            metrics: queryBuffers.borrow(scores, 'point-metrics', metrics),
+            pairCounts: queryBuffers.borrow(scores, 'point-counts', pairCounts),
+            status: {complete: queryBuffers.borrow(scores, 'point-complete', complete)}
+          });
+          return prediction;
+        }
+      }));
+      try {
+        reference = normalReference;
+        propose = true;
+        for (const row of synthetic ? [1] : [0, 1, GPU_BACKGROUND_LABEL]) {
+          proposalObjectRow = row;
+          const answer = await scene.query.dispatch({
+            name: 'findObjects',
+            arguments: {text: 'chair'}
+          });
+          expect(answer).toMatchObject({
+            value: {objects: row === 0 ? [{objectId: 0}] : []},
+            status: {complete: Number(row === 0), unresolvedCount: Number(row !== 0)}
+          });
+          // The observed point is in the single reference pixel (3,3).
+          const expected = row === 0 ? Uint32Array.of(1, 0, 0) : Uint32Array.of(0, 0, 1);
+          expect(new Uint32Array(await scores.read(pairCounts))).toEqual(expected);
+          expect(new Uint32Array(await scores.read(complete))).toEqual(
+            Uint32Array.of(Number(row === 0))
+          );
+        }
+        if (!synthetic) {
+          reference = emptyReference;
+          proposalObjectRow = 0;
+          for (const hasPoint of [true, false]) {
+            propose = hasPoint;
+            const answer = await scene.query.dispatch({
+              name: 'findObjects',
+              arguments: {text: 'chair'}
+            });
+            expect(answer.status.complete).toBe(1);
+            expect(new Uint32Array(await scores.read(pairCounts))).toEqual(
+              Uint32Array.of(0, Number(hasPoint), 0)
+            );
+            expect(new Float32Array(await scores.read(metrics))).toEqual(
+              hasPoint ? Float32Array.of(0, 0, 0) : Float32Array.of(1, 1, 1)
+            );
+            expect(new Uint32Array(await scores.read(complete))).toEqual(Uint32Array.of(1));
+          }
+        }
+      } finally {
+        scene.destroy();
+      }
+    }
+  } finally {
+    scores.destroy();
+  }
+}, 30_000);
+
+it('counts a labelled chair without depth and keeps its 3D geometry unavailable', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const {strideWords, flags, supportPixelCount} = BOX_LAYOUT;
+  // The single labelled pixel is interior. Zero validity excludes it from the fit.
+  const background = GPU_BACKGROUND_LABEL;
+  const labels = Uint32Array.of(
+    background,
+    background,
+    background,
+    background,
+    0,
+    background,
+    background,
+    background,
+    background
+  );
+  const scene = await runScene(device, buffers => ({
+    kind: 'synthetic',
+    size: {width: 3, height: 3},
+    frame: {
+      pointMap: buffers.view('points', 'float32x3', 9, new Float32Array(27)),
+      labels: buffers.view('labels', 'uint32', 9, labels),
+      depth: buffers.view('depth', 'float32', 9, new Float32Array(9)),
+      normals: buffers.view('normals', 'float32x3', 9, new Float32Array(27)),
+      rgb: buffers.view('rgb', 'uint32', 9, new Uint32Array(9)),
+      validity: buffers.view('validity', 'uint32', 9, new Uint32Array(9))
+    },
+    classIds: buffers.view('classes', 'uint32', 2, Uint32Array.of(0, 1)),
+    classes: {0: 'Chair', 1: 'Lamp'},
+    nameObject: objectId => String(objectId)
+  }));
+  try {
+    const fitted = scene.captures.snapshots.find(snapshot => snapshot.id === 'box-records')?.values;
+    expect([fitted?.[supportPixelCount], fitted?.[strideWords + supportPixelCount]]).toEqual([
+      0, 0
+    ]);
+    expect(Number(fitted?.[flags]) & GPU_OBJECT_BOX_FLAGS.occupied).toBe(
+      GPU_OBJECT_BOX_FLAGS.occupied
+    );
+    expect(Number(fitted?.[strideWords + flags]) & GPU_OBJECT_BOX_FLAGS.occupied).toBe(0);
+    expect(scene.boxes).toEqual([]);
+    expect(await scene.query.dispatch({name: 'count', arguments: {class: 'Chair'}})).toMatchObject({
+      value: 1,
+      status: {complete: 1}
+    });
+    expect(await scene.query.dispatch({name: 'count', arguments: {class: 'Lamp'}})).toMatchObject({
+      value: 0,
+      status: {complete: 1}
+    });
+    const found = await scene.query.dispatch({name: 'findObjects', arguments: {class: 'Chair'}});
+    if (found.name !== 'findObjects') throw new Error('Expected an object selection.');
+    expect(found.value.objects.map(object => object.objectId)).toEqual([0]);
+    expect(found.value.objects[0].geometryStatus).toBe('too-few-points');
+    expect(found.value.objects[0].box).toBeUndefined();
   } finally {
     scene.destroy();
   }

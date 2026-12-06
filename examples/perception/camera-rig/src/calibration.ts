@@ -52,6 +52,7 @@ export type CameraEstimate = {
 
 export type ReplayCalibration = {
   cameraToRig: Column<'float32'>;
+  startupCameraToRig: Float32Array;
   validity: Column<'uint32'>;
   complete: Column<'uint32'>;
 };
@@ -336,7 +337,10 @@ export async function calibrateReplayRig(
         initialResidualMeters: initialResiduals.getFloat32(cameraIndex * 8 + 4, true)
       };
     });
-    return {estimates, calibration: {cameraToRig, validity, complete}};
+    const startupCameraToRig = Float32Array.from({length: cameraToRig.length}, (_, word) =>
+      poseValues.getFloat32(word * 4, true)
+    );
+    return {estimates, calibration: {cameraToRig, startupCameraToRig, validity, complete}};
   } finally {
     resources.destroy();
   }
