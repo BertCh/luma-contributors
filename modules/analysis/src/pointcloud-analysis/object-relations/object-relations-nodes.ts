@@ -38,9 +38,10 @@ export function getObjectRelationsNodes<Parameters>(
   objectCount: number,
   {
     boxes,
+    liveCount,
     inputComplete,
     output
-  }: Pick<GPUObjectRelationsProps, 'boxes' | 'inputComplete' | 'output'>,
+  }: Pick<GPUObjectRelationsProps, 'boxes' | 'liveCount' | 'inputComplete' | 'output'>,
   perFrameParameters: GraphDataView<'float32'> | Float32Array
 ): GPUCommandNode<Parameters>[] {
   const {status, visibility, flags, distance, nearestRows} = output;
@@ -57,6 +58,7 @@ export function getObjectRelationsNodes<Parameters>(
     nodes.push(createWGSLKernelNode(graph, {...kernel, id: `${id}-${name}`, operation: id}));
   };
   const inputCompleteBindings = inputComplete ? [read('inputComplete', inputComplete)] : [];
+  const liveCountBindings = liveCount ? [read('liveCount', liveCount)] : [];
   const upstreamComplete = inputComplete ? 'inputComplete[inputCompleteOffset] == 1u' : 'true';
   const statusOutputs = [
     write('complete', status.complete),
@@ -66,9 +68,9 @@ export function getObjectRelationsNodes<Parameters>(
   if (objectCount === 0) {
     addKernel('empty', {
       invocationCount: 1,
-      bindings: [...inputCompleteBindings, ...statusOutputs],
+      bindings: [...liveCountBindings, ...inputCompleteBindings, ...statusOutputs],
       body: /* wgsl */ `
-        complete[completeOffset] = select(0u, 1u, ${upstreamComplete});
+        complete[completeOffset] = select(0u, 1u, ${upstreamComplete} && ${liveCount ? 'liveCount[liveCountOffset] == 0u' : 'true'});
         invalidCount[invalidCountOffset] = 0u;
         unresolvedCount[unresolvedCountOffset] = 0u;
       `
@@ -82,12 +84,12 @@ export function getObjectRelationsNodes<Parameters>(
   nodes.push(...packedSettings.nodes);
   const pairScratch = (name: string) =>
     createContributorTransientView(graph, `${internalId}-${name}`, 'uint32', pairCount);
-  // The final word is immutable for the frame and records runtime parameter validity.
+  // The final two words record runtime parameter validity and the length of the live prefix.
   const occluded = createContributorTransientView(
     graph,
     `${internalId}-occluded`,
     'uint32',
-    objectCount + 1
+    objectCount + 2
   );
   const distanceKeys = pairScratch('distance-keys');
   const rows = pairScratch('rows');
@@ -105,17 +107,26 @@ export function getObjectRelationsNodes<Parameters>(
     let subjectRow = index / OBJECT_COUNT;
     let referenceRow = index % OBJECT_COUNT;
     let settingsUsableIndex = occludedOffset + OBJECT_COUNT;
-    let subject = getObjectBox(subjectRow);
+    let liveCountIndex = settingsUsableIndex + 1u;
   `;
 
   addKernel('initialize', {
     invocationCount: objectCount,
-    bindings: [parameters, ...inputCompleteBindings, ...statusOutputs, write('occluded', occluded)],
+    bindings: [
+      parameters,
+      ...liveCountBindings,
+      ...inputCompleteBindings,
+      ...statusOutputs,
+      write('occluded', occluded)
+    ],
     declarations: `${objectCountDeclaration}\n${OBJECT_RELATIONS_PARAMETERS_WGSL}`,
     body: /* wgsl */ `
       occluded[occludedOffset + index] = 0u;
       if (index == 0u) {
-        let settingsUsable = haveUsableSettings();
+        let reportedCount = ${liveCount ? 'liveCount[liveCountOffset]' : 'OBJECT_COUNT'};
+        let countUsable = reportedCount <= OBJECT_COUNT;
+        let settingsUsable = haveUsableSettings() && countUsable;
+        occluded[occludedOffset + OBJECT_COUNT + 1u] = select(0u, reportedCount, countUsable);
         occluded[occludedOffset + OBJECT_COUNT] = select(0u, 1u, settingsUsable);
         complete[completeOffset] = select(0u, 1u, settingsUsable && ${upstreamComplete});
         invalidCount[invalidCountOffset] = 0u;
@@ -136,6 +147,9 @@ export function getObjectRelationsNodes<Parameters>(
     declarations: `${geometryDeclarations}\n${OBJECT_RELATIONS_RAY_WGSL}`,
     body: /* wgsl */ `
       ${unpackPair}
+      let live = atomicLoad(&occluded[liveCountIndex]);
+      if (subjectRow >= live || referenceRow >= live) { return; }
+      let subject = getObjectBox(subjectRow);
       if (subjectRow == referenceRow) {
         if (!subject.usable) { atomicAdd(&invalidCount[invalidCountOffset], 1u); }
         if (!subject.usable || subject.partial) { atomicAnd(&complete[completeOffset], 0u); }
@@ -169,6 +183,9 @@ export function getObjectRelationsNodes<Parameters>(
       ${OBJECT_RELATIONS_MIXED_BOX_DISTANCE_WGSL}\n${GET_NAN_WGSL}`,
     body: /* wgsl */ `
       ${unpackPair}
+      let live = occluded[liveCountIndex];
+      var subject: ObjectBox;
+      if (subjectRow < live) { subject = getObjectBox(subjectRow); }
       let settingsUsable = occluded[settingsUsableIndex] != 0u;
       let visible = settingsUsable && subject.usable && occluded[occludedOffset + subjectRow] == 0u;
       var relation = BoxRelation(0u, getNaN());
@@ -176,7 +193,7 @@ export function getObjectRelationsNodes<Parameters>(
       var rankedRow = MISSING_ROW;
       if (subjectRow == referenceRow) {
         visibility[visibilityOffset + subjectRow] = select(0u, 1u, visible);
-      } else if (settingsUsable && subject.usable) {
+      } else if (settingsUsable && subject.usable && referenceRow < live) {
         let reference = getObjectBox(referenceRow);
         if (reference.usable) {
           if (haveIdenticalUpBasis(subject, reference)) {

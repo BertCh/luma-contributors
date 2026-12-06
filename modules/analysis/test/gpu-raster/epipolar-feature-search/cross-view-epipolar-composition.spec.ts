@@ -223,3 +223,125 @@ it.each([
     fixture.destroy();
   }
 }, 30_000);
+
+it('finds the predicted top-row pixel through the rectified line with the next row masked', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const {graph, view} = fixture;
+    const grid = {width: 2, height: 16};
+    const query = view('float32', Float32Array.of(0, 0));
+    const queryPixels = graph.createDataView(query.view.buffer, {
+      format: 'float32x2',
+      length: 1
+    });
+    const prediction = view('float32', Float32Array.of(99, 99));
+    const line = view('float32x3', Float32Array.of(99, 99, 99));
+    const rowStatus = view('uint32', Uint32Array.of(99));
+    const complete = view('uint32', Uint32Array.of(99));
+    const predictionApproximation = view('uint32', Uint32Array.of(99));
+    const intrinsics = {fx: 1, fy: 7, cx: 0, cy: 7};
+    const mappedIntrinsics = {...intrinsics, fy: 14, cy: 14};
+    const parameters = view(
+      'float32',
+      getGPUCrossViewPointQueryParameterValues({
+        first: intrinsics,
+        second: intrinsics
+      })
+    );
+    graph.add(
+      new GPUCrossViewPointQuery({
+        firstGrid: grid,
+        secondGrid: grid,
+        queryPixels,
+        firstDepth: {
+          id: 'rectified-a',
+          format: 'float32',
+          storage: {
+            kind: 'buffer',
+            values: view('float32', new Float32Array(32).fill(1)).view
+          }
+        },
+        parameters: parameters.view,
+        viewAToViewB: view('float32', packGPUPoseRecord([1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0])).view,
+        output: {
+          pixels: graph.createDataView(prediction.view.buffer, {
+            format: 'float32x2',
+            length: 1
+          }),
+          epipolarLines: line.view,
+          rowStatus: rowStatus.view,
+          status: {
+            complete: complete.view,
+            approximation: predictionApproximation.view
+          }
+        }
+      })
+    );
+    const embeddingsA = new Float32Array(64);
+    embeddingsA.set([1, 0]);
+    const embeddingsB = new Float32Array(64);
+    embeddingsB.set([0, 1, 1, 0]);
+    const maskB = new Uint32Array(32).fill(1);
+    maskB.fill(0, 2, 4);
+    const matches = view('float32', Float32Array.of(99, 99, 99, 99));
+    const matchStatus = view('uint32', Uint32Array.of(99));
+    const approximation = view('uint32', Uint32Array.of(99));
+    graph.add(
+      new GPUEpipolarFeatureSearch({
+        viewA: {
+          ...grid,
+          patchSize: 1,
+          patchEmbeddings: view('float32', embeddingsA).view
+        },
+        viewB: {
+          ...grid,
+          patchSize: 1,
+          patchEmbeddings: view('float32', embeddingsB).view,
+          patchValidity: view('uint32', maskB).view
+        },
+        queryPixels,
+        epipolarLines: line.view,
+        parameters: view('float32', getGPUEpipolarFeatureSearchLineParameterValues()).view,
+        embeddingWidth: 2,
+        maximumSteps: 2,
+        output: {
+          matches: graph.createDataView(matches.view.buffer, {
+            format: 'float32x4',
+            length: 1
+          }),
+          matchStatus: matchStatus.view,
+          status: {approximation: approximation.view}
+        }
+      })
+    );
+    for (const second of [intrinsics, mappedIntrinsics]) {
+      parameters.buffer.write(
+        getGPUCrossViewPointQueryParameterValues({first: intrinsics, second})
+      );
+      await fixture.run();
+      // (0,-1,1) maps to (1,-1,1). Every point on the source ray has y/z=-1.
+      const pixel = await readFloats(prediction.buffer);
+      expect(pixel).toEqual([1, 0]);
+      const [horizontal, vertical, constant] = await readFloats(line.buffer);
+      expect(Math.abs(horizontal * pixel[0] + vertical * pixel[1] + constant)).toBe(0);
+      // Unit normalization uses a length and a division, allowed up to eight unit roundoffs.
+      expect(Math.abs(Math.abs(vertical) - 1)).toBeLessThanOrEqual(8 * 2 ** -24);
+      expect(await readIntegers(rowStatus.buffer)).toEqual([
+        GPU_CROSS_VIEW_POINT_QUERY_ROW_STATUS.predicted
+      ]);
+      expect(await readIntegers(complete.buffer)).toEqual([1]);
+      expect(await readIntegers(predictionApproximation.buffer)).toEqual([1]);
+      expect(await readIntegers(approximation.buffer)).toEqual([1]);
+      expect(await readIntegers(matchStatus.buffer)).toEqual([
+        EPIPOLAR_FEATURE_SEARCH_STATUS.found
+      ]);
+      const [column, row, cosine, ratio] = await readFloats(matches.buffer);
+      expect([column, row, ratio]).toEqual([1, 0, 0]);
+      expect(Math.abs(cosine - 1)).toBeLessThanOrEqual(8 * 2 ** -24);
+    }
+  } finally {
+    fixture.destroy();
+  }
+});

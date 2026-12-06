@@ -74,7 +74,9 @@ export const GPU_MULTI_CAMERA_VISIBILITY = {
 
 export const MULTI_CAMERA_MISSING = GPU_BACKGROUND_LABEL;
 
-export const OBSERVATION_WORDS = 9;
+export const OBSERVATION_WORDS = 12;
+// Header fields for a group row, followed by camera membership and the centre residual.
+export const GROUP_FIXED_WORDS = 10;
 export const GROUP_HEADER_WORDS = 4;
 export const REPORT_HEADER_WORDS = 10;
 // Store the last issued ID plus one, and the committed split frame index for stamped replay.
@@ -84,11 +86,15 @@ export const TRACK_STATE_FRAME_LOW = 2;
 export const TRACK_STATE_FRAME_HIGH = 3;
 export const TRACK_STATE_HEADER_WORDS = 4;
 export const TRACK_STATE_RECORD_WORDS = 7;
+export const TRACK_STATE_RESIDUAL_WORDS = 3;
 
 /** Allocate this many zero-initialized, persistent uint32 words for a fresh ID sequence. */
 export function getGPUMultiCameraAssociationTrackStateWordCount(
   trackCapacity: number,
   embeddingDimension = 0
 ): number {
-  return TRACK_STATE_HEADER_WORDS + trackCapacity * (TRACK_STATE_RECORD_WORDS + embeddingDimension);
+  return (
+    TRACK_STATE_HEADER_WORDS +
+    trackCapacity * (TRACK_STATE_RECORD_WORDS + embeddingDimension + TRACK_STATE_RESIDUAL_WORDS)
+  );
 }

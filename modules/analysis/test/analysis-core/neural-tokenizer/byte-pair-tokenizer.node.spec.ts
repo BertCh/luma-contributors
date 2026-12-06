@@ -5,6 +5,7 @@
 
 import {expect, it} from 'vitest';
 import {BYTE_ALPHABET} from '../../../src/analysis-core/neural-kernels/tokenizer/byte-alphabet';
+import {encodeWithLiteralTokenStatus} from '../../../src/analysis-core/neural-kernels/tokenizer/byte-pair-tokenizer';
 import {
   BYTE_PAIR_TOKENIZER_LIMITS,
   BytePairTokenizer
@@ -45,6 +46,91 @@ it('matches the hand-derived ranks, word boundaries and UTF-8 bytes', () => {
   }
   expect(tokenizer.decode([13])).toBe('\ufffd');
   expect(tokenizer.decode([13, 14, 15, 16])).toBe('😀');
+});
+
+it('checks BPE token provenance across normalization, digit splitting and UTF-8 offsets', () => {
+  const {model} = getTokenizerFixture();
+  const tokenizer = new BytePairTokenizer({
+    model,
+    normalizer: {type: 'NFKC'},
+    pre_tokenizer: {
+      type: 'Sequence',
+      pretokenizers: [
+        {type: 'Digits', individual_digits: false},
+        {type: 'ByteLevel', add_prefix_space: true, use_regex: false}
+      ]
+    }
+  });
+  // e + combining acute becomes é. Digit splitting starts three ByteLevel
+  // pieces, each with a synthetic space. The emoji contributes four bytes.
+  const prefix = [8, 12, 20, 18, 8, 13, 14, 15, 16];
+  const status = {complete: 1, invalidCount: 0};
+  expect(encodeWithLiteralTokenStatus(tokenizer, 'e\u030112😀ab', 'ab', 3)).toEqual({
+    tokenIds: Uint32Array.of(...prefix, 3),
+    status,
+    literalTokensMatch: true
+  });
+  // The literal ab merges into abc (5). The only ID 3 comes from fullwidth ａb.
+  expect(encodeWithLiteralTokenStatus(tokenizer, 'e\u030112😀ａbabc', 'ab', 3)).toEqual({
+    tokenIds: Uint32Array.of(...prefix, 3, 5),
+    status,
+    literalTokensMatch: false
+  });
+});
+
+it('agrees with exhaustive adjacent-pair rescanning over seeded overlapping merges', () => {
+  const fixture = getTokenizerFixture();
+  const {model} = fixture;
+  const tokenizer = new BytePairTokenizer({
+    model,
+    pre_tokenizer: {...fixture.pre_tokenizer, use_regex: false}
+  });
+  const alphabet = ['a', 'b', 'c', 'a', 'é', '😀', ' ', '\n'];
+  // Literal GPT-2 byte spellings of the only nonidentity bytes in this fixture.
+  const byteSpellings: Record<number, string> = {
+    10: 'Ċ',
+    32: 'Ġ',
+    0x80: 'Ģ',
+    0x98: 'ĺ',
+    0x9f: 'Ł',
+    0xa9: '©',
+    0xc3: 'Ã',
+    0xf0: 'ð'
+  };
+  const ranks = model.merges.map(row => (typeof row === 'string' ? row.split(' ') : row));
+  const encoder = new TextEncoder();
+  let state = 217;
+  for (let caseIndex = 0; caseIndex < 32; caseIndex++) {
+    const input = Array.from({length: caseIndex}, () => {
+      state = (state * 16807) % 2147483647;
+      return alphabet[state % alphabet.length];
+    }).join('');
+    const pieces = Array.from(
+      encoder.encode(input),
+      byte => byteSpellings[byte] ?? String.fromCharCode(byte)
+    );
+    for (;;) {
+      let bestIndex = -1;
+      let bestRank = ranks.length;
+      for (let index = 0; index + 1 < pieces.length; index++) {
+        const rank = ranks.findIndex(
+          ([left, right]) => left === pieces[index] && right === pieces[index + 1]
+        );
+        if (rank >= 0 && rank < bestRank) {
+          bestRank = rank;
+          bestIndex = index;
+        }
+      }
+      if (bestIndex < 0) break;
+      pieces.splice(bestIndex, 2, pieces[bestIndex] + pieces[bestIndex + 1]);
+    }
+    const expected = Uint32Array.from(pieces, piece => model.vocab[piece]);
+    expect(tokenizer.encodeWithStatus(input), JSON.stringify(input)).toEqual({
+      tokenIds: expected,
+      status: {complete: 1, invalidCount: 0}
+    });
+    expect(tokenizer.decode(expected)).toBe(input);
+  }
 });
 
 it('applies SmolLM digit splitting before ByteLevel splitting', () => {
@@ -136,6 +222,45 @@ it('isolates Unicode decimal digits before BPE can merge across their byte bound
   }
 });
 
+it('refuses an Oniguruma byte escape that JavaScript would interpret as a character', () => {
+  const model = {vocab: {a: 0, Ã: 1, '©': 2, aÃ: 3}, merges: ['a Ã']};
+  const byteLevel = {type: 'ByteLevel', add_prefix_space: false, use_regex: false};
+  expect(new BytePairTokenizer({model, pre_tokenizer: byteLevel}).encode('aé')).toEqual(
+    Uint32Array.of(3, 2)
+  );
+  const makeTokenizer = (pattern: string) =>
+    new BytePairTokenizer({
+      model,
+      pre_tokenizer: {
+        type: 'Sequence',
+        pretokenizers: [{type: 'Split', behavior: 'Isolated', pattern: {Regex: pattern}}, byteLevel]
+      }
+    });
+  expect(makeTokenizer('é').encode('aé')).toEqual(Uint32Array.of(0, 1, 2));
+  expect(() => makeTokenizer(String.raw`\xC3\xA9`)).toThrow(
+    /^byte-pair-tokenizer.*pattern.Regex must use supported Unicode regex syntax/
+  );
+});
+
+it('refuses UTF-16 surrogate escapes while preserving literal astral Split patterns', () => {
+  const model = {vocab: {a: 0, ð: 1, Ł: 2, ĺ: 3, Ģ: 4, að: 5}, merges: ['a ð']};
+  const byteLevel = {type: 'ByteLevel', add_prefix_space: false, use_regex: false};
+  const makeTokenizer = (pattern: string) =>
+    new BytePairTokenizer({
+      model,
+      pre_tokenizer: {
+        type: 'Sequence',
+        pretokenizers: [{type: 'Split', behavior: 'Isolated', pattern: {Regex: pattern}}, byteLevel]
+      }
+    });
+  // The four UTF-8 bytes of 😀 are F0 9F 98 80. Splitting prevents the only merge.
+  expect(makeTokenizer('😀').encode('a😀')).toEqual(Uint32Array.of(0, 1, 2, 3, 4));
+  // Native Tokenizers does not treat these two escapes as a Unicode scalar.
+  expect(() => makeTokenizer(String.raw`\uD83D\uDE00`)).toThrow(
+    /^byte-pair-tokenizer.*pattern.Regex must use supported Unicode regex syntax/
+  );
+});
+
 it('distinguishes omitted ByteLevel stages from explicitly disabled stages', () => {
   const model = {vocab: {a: 0, b: 1, ab: 2, 'ab!': 3, '!': 4}, merges: ['a b', 'ab !']};
   const tokenizer = new BytePairTokenizer({model});
@@ -175,6 +300,21 @@ it('matches a literal leading space even when the previous token strips it', () 
   });
   expect(tokenizer.encode('A B')).toEqual(Uint32Array.of(100, 101));
   expect(tokenizer.encode('A  B')).toEqual(Uint32Array.of(100, 101));
+});
+
+it('retains the tab after a literal space token supersedes an earlier right strip', () => {
+  const tokenizer = new BytePairTokenizer({
+    model: {vocab: {A: 0, B: 1, ĉ: 2}, merges: []},
+    added_tokens: [
+      {id: 0, content: 'A', normalized: false, rstrip: true},
+      {id: 3, content: ' ', normalized: false}
+    ]
+  });
+  // Hugging Face Tokenizers 0.23.2 leaves the unmatched tab after the literal space.
+  expect(tokenizer.encodeWithStatus('A \tB')).toEqual({
+    tokenIds: Uint32Array.of(0, 3, 2, 1),
+    status: {complete: 1, invalidCount: 0}
+  });
 });
 
 it('matches raw additions before NFC and normalized additions after NFC', () => {

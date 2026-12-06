@@ -6509,6 +6509,7 @@
   "type DepthUnprojectionOperationProps",
   "type DepthUnprojectionRasterPorts",
   "EFFICIENT_TAM_CONFIGURATION",
+  "EPIPOLAR_FEATURE_SEARCH_CALIBRATED_PARAMETER_LENGTH",
   "EPIPOLAR_FEATURE_SEARCH_LINE_PARAMETER_LENGTH",
   "EPIPOLAR_FEATURE_SEARCH_PARAMETER_LENGTH",
   "EPIPOLAR_FEATURE_SEARCH_STATUS",
@@ -6518,6 +6519,7 @@
   "FLORENCE2_BASE_MODEL",
   "FLORENCE2_BASE_TOKEN_IDS",
   "type Florence2BoxCoordinates",
+  "type Florence2GenerationOptions",
   "type Florence2Model",
   "type Florence2PixelBox",
   "type Florence2Stage",
@@ -9026,6 +9028,7 @@
   "replayCameraRigFrames",
   "resolveGPURasterStandardizedIndexZeroAtom",
   "sampleWaveBoundaryFromParent",
+  "selectFlorence2GenerationToken",
   "uploadGPUTextPointingPhraseProposals",
   "validateGPUModelCapability"
  ],

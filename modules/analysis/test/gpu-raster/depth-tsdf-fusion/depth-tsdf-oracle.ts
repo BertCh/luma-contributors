@@ -26,7 +26,10 @@ type OracleFrameMetadata = {
   noDataValue?: number;
 };
 
-type OracleAxialFrame = OracleFrameMetadata & {depth: Float32Array; range?: never};
+type OracleAxialFrame = OracleFrameMetadata & {
+  depth: Float32Array;
+  range?: never;
+};
 export type OracleFrame =
   | OracleAxialFrame
   | (OracleFrameMetadata & {range: Float32Array; depth?: never});
@@ -95,7 +98,7 @@ type OracleVolume = {
   invalidCount: number;
 };
 
-/** Float64 fixture arithmetic with an explicit world-space centre and matrix transpose. */
+/** Float64 fixture arithmetic with a relative voxel centre and matrix transpose. */
 export function fuseDepthOnCPU(
   grid: OracleGrid,
   frame: OracleFrame,
@@ -107,7 +110,7 @@ export function fuseDepthOnCPU(
   const cellCount = columns * rows * layers;
   const distances = previous?.distances.slice() ?? new Float64Array(cellCount).fill(1);
   const weights = previous?.weights.slice() ?? new Float64Array(cellCount);
-  const validity = previous?.validity.slice() ?? new Uint32Array(cellCount);
+  const validity = new Uint32Array(cellCount);
   const color = previous?.color.slice() ?? new Float64Array(cellCount * 4);
   const {intrinsics, cameraToWorld: pose} = frame.camera;
   const [focalColumn, focalRow, principalColumn, principalRow] = intrinsics;
@@ -119,10 +122,10 @@ export function fuseDepthOnCPU(
   for (let layer = 0; layer < layers; layer++) {
     for (let row = 0; row < rows; row++) {
       for (let column = 0; column < columns; column++) {
-        const delta = [column, row, layer].map(
-          (coordinate, axis) =>
-            grid.origin[axis] + grid.voxelSize * (coordinate + 0.5) - pose[4 * axis + 3]
-        );
+        const delta = [column, row, layer].map((coordinate, axis) => {
+          const relativeOrigin = grid.origin[axis] - pose[4 * axis + 3];
+          return relativeOrigin + grid.voxelSize * (coordinate + 0.5);
+        });
         const [cameraColumn, cameraRow, cameraDepth] = [0, 1, 2].map(component =>
           delta.reduce((sum, value, axis) => sum + value * pose[4 * axis + component], 0)
         );
@@ -159,12 +162,15 @@ export function fuseDepthOnCPU(
         const cell = getCellRow(grid.dimensions, column, row, layer);
         const observation = Math.min(1, (measuredDepth - cameraDepth) / truncation);
         const priorWeight = weights[cell];
+        if (priorWeight !== 0 && !isObservedGeometry(distances[cell], priorWeight)) {
+          invalidCount++;
+          continue;
+        }
         distances[cell] =
           priorWeight === 0
             ? observation
             : (distances[cell] * priorWeight + observation) / (priorWeight + 1);
         weights[cell] = Math.min(maximumWeight, weights[cell] + 1);
-        validity[cell] = 1;
         count++;
         if (frame.color && Math.abs(behind) <= truncation) {
           const rgb = frame.color.subarray(pixel * 3, pixel * 3 + 3);
@@ -183,18 +189,29 @@ export function fuseDepthOnCPU(
       }
     }
   }
+  for (let cell = 0; cell < cellCount; cell++) {
+    validity[cell] = Number(isObservedGeometry(distances[cell], weights[cell]));
+  }
   return {distances, weights, validity, color, count, invalidCount};
+}
+
+function isObservedGeometry(distance: number, weight: number): boolean {
+  return Math.abs(distance) <= 1 && weight >= 2 ** -126 && weight <= 2 ** 23;
 }
 
 /** Enumerates each edge exactly once and applies an all-seeds minimum in float64. */
 export function computeSphereESDFOracle(
   grid: OracleGrid,
-  field: {readonly distances: ArrayLike<number>; readonly validity: ArrayLike<number>},
+  field: {
+    readonly distances: ArrayLike<number>;
+    readonly validity: ArrayLike<number>;
+  },
   radius: number
 ) {
   const [columns, rows, layers] = grid.dimensions;
   const positions: Coordinates[] = [];
   const seeds: Coordinates[] = [];
+  const splitSeeds: {anchor: Coordinates; axis: number; offset: number}[] = [];
   for (let layer = 0; layer < layers; layer++) {
     for (let row = 0; row < rows; row++) {
       for (let column = 0; column < columns; column++) {
@@ -209,7 +226,10 @@ export function computeSphereESDFOracle(
   for (const [cell, position] of positions.entries()) {
     if (!observed(cell)) continue;
     const value = field.distances[cell];
-    if (value === 0) seeds.push(position);
+    if (value === 0) {
+      seeds.push(position);
+      splitSeeds.push({anchor: position, axis: 0, offset: 0});
+    }
     for (let axis = 0; axis < 3; axis++) {
       const next: [number, number, number] = [...position];
       next[axis]++;
@@ -220,6 +240,11 @@ export function computeSphereESDFOracle(
         const crossing: [number, number, number] = [...position];
         crossing[axis] += value / (value - neighbor);
         seeds.push(crossing);
+        if (Math.abs(value) <= Math.abs(neighbor)) {
+          splitSeeds.push({anchor: position, axis, offset: value / (value - neighbor)});
+        } else {
+          splitSeeds.push({anchor: next, axis, offset: neighbor / (value - neighbor)});
+        }
       }
     }
   }
@@ -227,18 +252,163 @@ export function computeSphereESDFOracle(
   const validity = new Uint32Array(positions.length);
   for (const [cell, position] of positions.entries()) {
     if (!observed(cell)) continue;
-    const distance = seeds.reduce(
-      (minimum, seed) =>
-        Math.min(
-          minimum,
-          Math.hypot(seed[0] - position[0], seed[1] - position[1], seed[2] - position[2])
-        ),
-      Infinity
-    );
-    if (distance <= radius) {
+    let distance = Infinity;
+    for (const {anchor, axis, offset} of splitSeeds) {
+      const displacement = anchor.map((coordinate, component) => coordinate - position[component]);
+      const integral = displacement.reduce((square, component) => square + component ** 2, 0);
+      const correction = (2 * displacement[axis] + offset) * offset;
+      // Compare to the remaining integer budget before adding the subvoxel term.
+      if (correction <= radius ** 2 - integral) {
+        displacement[axis] += offset;
+        distance = Math.min(distance, Math.hypot(...displacement));
+      }
+    }
+    if (Number.isFinite(distance)) {
       distances[cell] = Math.sign(field.distances[cell]) * distance * grid.voxelSize;
       validity[cell] = 1;
     }
   }
   return {distances, validity, seeds};
+}
+
+/** Two X-neighbour voxels view different image rows through a quarter-turn pose. */
+export function createSeededDepthSamples(asRange: boolean) {
+  let seed = 0xfaed7d9d;
+  const sample = (length: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return (seed >>> 16) % length;
+  };
+  return Array.from({length: 24}, (_, index) => {
+    const cameraDepth = (8 + sample(9)) / 8;
+    const translation = [(sample(17) - 8) / 8, (sample(17) - 8) / 8, (sample(17) - 8) / 8];
+    const grid: OracleGrid = {
+      dimensions: [2, 1, 1],
+      origin: [translation[0] - 0.75, translation[1] + 0.25, translation[2] + cameraDepth - 0.25],
+      voxelSize: 0.5
+    };
+    const samples = Float32Array.of(Infinity, 0, NaN, 0);
+    const validity = Uint32Array.of(1, 1, 1, 1);
+    if (index % 6 === 0) validity[1] = 0;
+    // Rz(90) maps camera +X to world +Y and camera +Y to world -X.
+    // The two centres project exactly to pixels (1,1) and (1,0), at the same Z.
+    const observedPixels = [3, 1];
+    const rayLengths = [
+      Math.sqrt(1 + 2 * (0.5 / cameraDepth) ** 2),
+      Math.sqrt(1 + (0.5 / cameraDepth) ** 2)
+    ];
+    for (const [cell, pixel] of observedPixels.entries()) {
+      const offset = (sample(13) - 5) / 8;
+      samples[pixel] = (cameraDepth + offset) * (asRange ? rayLengths[cell] : 1);
+    }
+    if (index % 6 === 1) samples[3] = NaN;
+    if (index % 6 === 2) samples[1] = -1;
+    if (index % 6 === 3) samples[3] = Infinity;
+    if (index % 6 === 4) samples[3] = 0;
+    // Stay away from a rounding-sensitive truncation edge. Dedicated regressions test it.
+    const truncation = 0.5625;
+    const maximumWeight = 1 + sample(4);
+    const frame: OracleFrame = {
+      width: 2,
+      height: 2,
+      validity,
+      camera: {
+        intrinsics: [2 * cameraDepth, 2 * cameraDepth, 0, 0],
+        cameraToWorld: [0, -1, 0, translation[0], 1, 0, 0, translation[1], 0, 0, 1, translation[2]]
+      },
+      ...(asRange ? {range: samples} : {depth: samples})
+    };
+    const expected = {
+      distances: new Float64Array(2).fill(1),
+      weights: new Float64Array(2),
+      color: new Float64Array(8),
+      validity: new Uint32Array(2),
+      count: 0,
+      invalidCount: 0
+    };
+    for (const [cell, pixel] of observedPixels.entries()) {
+      const raw = samples[pixel];
+      if (validity[pixel] === 0 || Number.isNaN(raw)) continue;
+      if (!Number.isFinite(raw) || raw <= 0) {
+        expected.invalidCount++;
+        continue;
+      }
+      const residual = raw / (asRange ? rayLengths[cell] : 1) - cameraDepth;
+      if (residual < -truncation) continue;
+      expected.distances[cell] = Math.min(1, residual / truncation);
+      expected.weights[cell] = 1;
+      expected.validity[cell] = 1;
+      expected.count++;
+    }
+    return {grid, frame, truncation, maximumWeight, expected};
+  });
+}
+
+/** One crossing in a randomly oriented edge of an asymmetric lattice. */
+export function createSeededESDFSamples() {
+  let seed = 0x4854097c;
+  const sample = (length: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return (seed >>> 16) % length;
+  };
+  const grid: OracleGrid = {
+    dimensions: [4, 3, 2],
+    origin: [-1, 2, -3],
+    voxelSize: 0.375
+  };
+  const cellCount = 24;
+  const radius = 2;
+  return Array.from({length: 24}, (_, index) => {
+    const axis = index % 3;
+    const first = grid.dimensions.map((dimension, component) =>
+      sample(dimension - Number(axis === component))
+    );
+    const stride = [1, 4, 12][axis];
+    const lower = first[0] + 4 * first[1] + 12 * first[2];
+    const upper = lower + stride;
+    const distances = new Float32Array(cellCount).fill(NaN);
+    const validity = new Uint32Array(cellCount);
+    distances[lower] = (1 + sample(8)) / 8;
+    distances[upper] = -(1 + sample(8)) / 8;
+    const fraction = distances[lower] / (distances[lower] - distances[upper]);
+    const crossing = first.map((value, component) => value + (component === axis ? fraction : 0));
+    validity[lower] = validity[upper] = 1;
+    const query = (lower + 7 + sample(7)) % cellCount;
+    const neighbours = [1, 4, 12].some(
+      step => Math.abs(query - lower) === step || Math.abs(query - upper) === step
+    );
+    if (query !== lower && query !== upper && !neighbours) {
+      distances[query] = sample(2) === 0 ? -0.75 : 0.5;
+      validity[query] = 1;
+    }
+    if (index === 0) {
+      validity.fill(0);
+    } else if (index === 1) {
+      validity.fill(0);
+      distances[lower] = 0;
+      validity[lower] = 1;
+    } else if (index % 6 === 2) {
+      validity[upper] = 0;
+    }
+    const expected = {
+      distances: new Float64Array(cellCount).fill(NaN),
+      validity: new Uint32Array(cellCount)
+    };
+    for (let cell = 0; cell < cellCount; cell++) {
+      if (!validity[cell]) continue;
+      if (index === 1) {
+        expected.distances[cell] = 0;
+        expected.validity[cell] = 1;
+      } else if (validity[upper] !== 0) {
+        const column = cell % 4;
+        const row = Math.floor(cell / 4) % 3;
+        const layer = Math.floor(cell / 12);
+        const distance = Math.hypot(column - crossing[0], row - crossing[1], layer - crossing[2]);
+        if (distance <= radius) {
+          expected.distances[cell] = Math.sign(distances[cell]) * distance * grid.voxelSize;
+          expected.validity[cell] = 1;
+        }
+      }
+    }
+    return {grid, radius, distances, validity, expected};
+  });
 }

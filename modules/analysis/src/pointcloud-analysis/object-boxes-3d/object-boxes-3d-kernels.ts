@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPU_BACKGROUND_LABEL} from '../../analysis-core/contracts/camera-geometry';
+import {ADDITION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/addition-rounding-error-wgsl';
 import {getBinarySearchWGSL} from '../../analysis-core/kernels/binary-search-wgsl';
 import {
   EXACT_ORIENTATION_MAGNITUDE_WGSL,
@@ -20,7 +21,9 @@ import {
   GPU_OBJECT_BOX_AXES_WGSL,
   GPU_OBJECT_BOX_FLAGS,
   GPU_OBJECT_BOX_RECORD_LAYOUT,
-  GPU_OBJECT_BOX_STATUS
+  GPU_OBJECT_BOX_STATUS,
+  OBJECT_BOX_YAW_MAXIMUM,
+  OBJECT_BOX_YAW_MINIMUM
 } from './object-box-record';
 import {
   GPU_OBJECT_BOXES_3D_MAXIMUM_CHAIN_VERTICES,
@@ -30,13 +33,15 @@ import {
   OBJECT_BOXES_3D_MINIMUM_NORMAL_COMPONENT
 } from './object-boxes-3d-parameters';
 
-// Labeled count, valid count, retained anchor rank/pixel, border flag, retained count.
-export const OBJECT_DIAGNOSTIC_WORDS = 5;
+// Labeled count, valid count, retained anchor rank/pixel, border flag, retained count, anchor mask.
+export const OBJECT_DIAGNOSTIC_WORDS = 6;
 export const FRAME_WORDS = 16;
 export const TRIM_WORDS = 6;
 export const CHAIN_CAPACITY = GPU_OBJECT_BOXES_3D_MAXIMUM_CHAIN_VERTICES;
 export const HULL_TILE_PIXELS = CHAIN_CAPACITY;
-export const HULL_TILE_WORDS = 5 + 2 * CHAIN_CAPACITY;
+// Chain lengths, retained count, projected height endpoints and their source pixels.
+const HULL_TILE_HEADER_WORDS = 7;
+export const HULL_TILE_WORDS = HULL_TILE_HEADER_WORDS + 2 * CHAIN_CAPACITY;
 export const RECTANGLE_SLOTS = 2 * (CHAIN_CAPACITY - 1);
 export const RECTANGLE_WORDS = 7;
 
@@ -354,13 +359,51 @@ if (rank != 0xffffffffu) {
 counts[countsOffset + index] = diagnostics[diagnosticBase + 4u];
 `;
 
-export const FIT_PROJECTION_DECLARATIONS = `${CAMERA_POINTS_WGSL}${READ_FRAME_WGSL}${ORDERED_KEYS_WGSL}`;
+const CARDINAL_FIT_AXIS_WGSL = /* wgsl */ `
+fn isCardinalFitAxis(axis: vec3f) -> bool {
+  let nonzero = u32(axis.x != 0.0) + u32(axis.y != 0.0) + u32(axis.z != 0.0);
+  return nonzero == 1u && max(abs(axis.x), max(abs(axis.y), abs(axis.z))) == 1.0;
+}
+`;
+
+export const CHECK_FIT_ORIGIN_DECLARATIONS = `${CAMERA_POINTS_WGSL}${READ_FRAME_WGSL}${CARDINAL_FIT_AXIS_WGSL}${ADDITION_ROUNDING_ERROR_WGSL}`;
+export const CHECK_FIT_ORIGIN_BODY = /* wgsl */ `
+let object = retainedLabels[retainedLabelsOffset + index];
+if (object >= OBJECT_COUNT) { return; }
+// Recover detail only in the planar projection of a signed axis permutation.
+// Keep the original height anchor so midpoint rounding stays in the same frame.
+// In a tilted basis, a zero anchor can drown out a different component's variation.
+let up = readFrameVector(0u);
+if (!isCardinalFitAxis(up)) { return; }
+let base = diagnosticsOffset + object * ${OBJECT_DIAGNOSTIC_WORDS}u;
+let anchor = readPoint(atomicLoad(&diagnostics[base + 2u]));
+let point = readPoint(index);
+let delta = point - anchor;
+var mask = 0u;
+for (var axis = 0u; axis < 3u; axis++) {
+  if (up[axis] != 0.0) { continue; }
+  let lost = getAdditionRoundingError(point[axis], -anchor[axis], delta[axis]);
+  // Retain the relative origin for errors less than 1/256 of the usable extent.
+  if (abs(lost) >= frame[frameOffset + 15u] * 0x1p-8f) { mask |= 1u << axis; }
+}
+if (mask != 0u) { atomicOr(&diagnostics[base + 5u], mask); }
+`;
+
+const FIT_ORIGIN_WGSL = /* wgsl */ `
+fn getFitOrigin(base: u32) -> vec3f {
+  let mask = diagnostics[base + 5u];
+  let keep = (vec3u(mask) & vec3u(1u, 2u, 4u)) == vec3u(0u);
+  return select(vec3f(0.0), readPoint(diagnostics[base + 2u]), keep);
+}
+`;
+
+export const FIT_PROJECTION_DECLARATIONS = `${CAMERA_POINTS_WGSL}${READ_FRAME_WGSL}${FIT_ORIGIN_WGSL}${ORDERED_KEYS_WGSL}`;
 export const FIT_PROJECTION_BODY = /* wgsl */ `
 let object = retainedLabels[retainedLabelsOffset + index];
 var projection = vec3f(0.0);
 if (object < OBJECT_COUNT) {
-  let anchor = diagnostics[diagnosticsOffset + object * ${OBJECT_DIAGNOSTIC_WORDS}u + 2u];
-  projection = projectPoint(readPoint(index) - readPoint(anchor));
+  let origin = getFitOrigin(diagnosticsOffset + object * ${OBJECT_DIAGNOSTIC_WORDS}u);
+  projection = projectPoint(readPoint(index) - origin);
 }
 let destination = projectedOffset + 3u * index;
 projected[destination] = projection.x;
@@ -382,7 +425,7 @@ const CHAIN_CAPACITY: u32 = ${CHAIN_CAPACITY}u;
 const NO_CHAIN: u32 = 0xffffffffu;
 const UNCERTIFIED_CHAIN: u32 = 0xfffffffeu;
 fn tileBase(slot: u32) -> u32 { return hullTilesOffset + slot * TILE_WORDS; }
-fn chainBase(base: u32, side: u32) -> u32 { return base + 5u + side * CHAIN_CAPACITY; }
+fn chainBase(base: u32, side: u32) -> u32 { return base + ${HULL_TILE_HEADER_WORDS}u + side * CHAIN_CAPACITY; }
 fn slotsForPoints(count: u32) -> u32 { return (count + TILE_PIXELS - 1u) / TILE_PIXELS; }
 `;
 const TILE_OWNER_BODY = /* wgsl */ `
@@ -440,6 +483,8 @@ let tileCount = min(TILE_PIXELS, count - slot * TILE_PIXELS);
 var retainedCount = 0u;
 var lowHeight = 0.0;
 var highHeight = 0.0;
+var lowPixel = 0u;
+var highPixel = 0u;
 var stack: HullStack;
 for (var side = 0u; side < 2u; side++) {
   var chainLength = 0u;
@@ -452,6 +497,8 @@ for (var side = 0u; side < 2u; side++) {
       chainLength = appendHullPoint(&stack, chainLength, pixel);
     }
     if (side == 0u) {
+      if (retainedCount == 0u || projection.z < lowHeight) { lowPixel = pixel; }
+      if (retainedCount == 0u || projection.z > highHeight) { highPixel = pixel; }
       lowHeight = select(min(lowHeight, projection.z), projection.z, retainedCount == 0u);
       highHeight = select(max(highHeight, projection.z), projection.z, retainedCount == 0u);
       retainedCount += 1u;
@@ -462,6 +509,8 @@ for (var side = 0u; side < 2u; side++) {
 hullTiles[base + 2u] = retainedCount;
 hullTiles[base + 3u] = bitcast<u32>(lowHeight);
 hullTiles[base + 4u] = bitcast<u32>(highHeight);
+hullTiles[base + 5u] = lowPixel;
+hullTiles[base + 6u] = highPixel;
 `;
 
 export const MERGE_HULL_DECLARATIONS = /* wgsl */ `
@@ -486,6 +535,8 @@ let leftHigh = bitcast<f32>(hullTiles[base + 4u]);
 hullTiles[base + 2u] = leftCount + rightCount;
 hullTiles[base + 3u] = bitcast<u32>(select(min(leftLow, rightLow), rightLow, leftCount == 0u));
 hullTiles[base + 4u] = bitcast<u32>(select(max(leftHigh, rightHigh), rightHigh, leftCount == 0u));
+if (leftCount == 0u || rightLow < leftLow) { hullTiles[base + 5u] = hullTiles[right + 5u]; }
+if (leftCount == 0u || rightHigh > leftHigh) { hullTiles[base + 6u] = hullTiles[right + 6u]; }
 var stack: HullStack;
 // A vertex off a child's lower (upper) chain cannot become exposed on that
 // same chain of the union. The child runs are already ordered by projected X/Y.
@@ -599,10 +650,41 @@ const FLAGS = GPU_OBJECT_BOX_FLAGS;
 export const PUBLISH_DECLARATIONS = /* wgsl */ `
 ${CAMERA_POINTS_WGSL}
 ${READ_FRAME_WGSL}
+${CARDINAL_FIT_AXIS_WGSL}
+${ADDITION_ROUNDING_ERROR_WGSL}
+${FIT_ORIGIN_WGSL}
+${GPU_OBJECT_BOX_AXES_WGSL}
 ${TILE_OWNERSHIP_WGSL}
 ${PACKED_FRACTION_PRODUCT_WGSL}
 ${GUARDED_ATAN2_WGSL}
 ${GET_NAN_WGSL}
+fn getCardinalAxisIndex(axis: vec3f) -> u32 {
+  return select(select(2u, 1u, axis.y != 0.0), 0u, axis.x != 0.0);
+}
+
+fn getOutwardAxisDistance(position: f32, center: f32) -> f32 {
+  let difference = position - center;
+  let error = getAdditionRoundingError(position, -center, difference);
+  let outward = select(error, -error, difference < 0.0) > 0.0;
+  return bitcast<f32>(bitcast<u32>(abs(difference)) + u32(outward));
+}
+
+fn getEncodedFaceRadius(point: vec3f, center: vec3f, axes: mat3x3f, candidate: vec3f) -> vec3f {
+  let delta = point - center;
+  // Eight float32 ulps per component cover subtraction, basis construction, trig and dot rounding.
+  let rounding = 0x1p-20f * (abs(delta.x) + abs(delta.y) + abs(delta.z));
+  var radius = candidate;
+  for (var axis = 0u; axis < 3u; axis++) {
+    if (isCardinalFitAxis(axes[axis])) {
+      let component = getCardinalAxisIndex(axes[axis]);
+      radius[axis] = max(radius[axis], getOutwardAxisDistance(point[component], center[component]));
+    } else {
+      radius[axis] = max(radius[axis], abs(dot(delta, axes[axis])) + rounding);
+    }
+  }
+  return radius;
+}
+
 fn storeBoxVector(base: u32, vector: vec3f) {
   boxes[base] = bitcast<u32>(vector.x);
   boxes[base + 1u] = bitcast<u32>(vector.y);
@@ -629,7 +711,8 @@ var flags = select(0u, ${FLAGS.touchesImageBorder}u, border) |
   select(0u, ${FLAGS.upUnavailable}u, !upAvailable) |
   select(0u, ${FLAGS.invalidParameters}u, !inputValid) |
   select(0u, ${FLAGS.approximation}u, inferredUp) |
-  select(0u, ${FLAGS.invalidObjectIds}u, !idsValid);
+  select(0u, ${FLAGS.invalidObjectIds}u, !idsValid) |
+  select(0u, ${FLAGS.occupied}u, labeled > 0u);
 let missing = getNaN();
 var center = vec3f(missing);
 var size = vec3f(missing);
@@ -673,12 +756,33 @@ if (anchorPixel != 0xffffffffu) {
     if (bestArea >= 0.0 && (flags & ${FLAGS.uncertifiedGeometry}u) == 0u) {
       let extents = vec3f(rectangles[best + 5u], height, rectangles[best + 6u]);
       if (all(extents >= vec3f(frame[frameOffset + 15u]))) {
-        let anchor = readPoint(anchorPixel);
+        let anchor = getFitOrigin(diagnosticBase);
         let midpoint = vec2f(rectangles[best + 3u], rectangles[best + 4u]);
         center = anchor + midpoint.x * readFrameVector(3u) + midpoint.y * readFrameVector(6u) +
           (lowHeight + 0.5 * height) * readFrameVector(0u);
         size = extents;
-        yaw = clamp(guardedAtan2(bestHeading.y, bestHeading.x), -1.5707963267948966, 1.570796251296997);
+        yaw = clamp(guardedAtan2(bestHeading.y, bestHeading.x), ${OBJECT_BOX_YAW_MINIMUM}, ${OBJECT_BOX_YAW_MAXIMUM});
+        let storedUp = readFrameVector(0u);
+        let cardinalUp = isCardinalFitAxis(storedUp);
+        let cardinalPlanar = cardinalUp && yaw == 0.0;
+        let thin = min(extents.x, extents.z) < max(extents.x, extents.z) * 0x1p-18f;
+        // Cardinal faces are checked without any contribution from orthogonal coordinates.
+        // Thin oblique faces need a rounding bound for their encoded frame.
+        if (cardinalPlanar || thin) {
+          let axes = getObjectBoxAxes(storedUp, yaw);
+          var radius = 0.5 * extents;
+          for (var side = 0u; side < 2u; side++) {
+            let count = hullTiles[hullBase + side];
+            for (var vertex = 0u; vertex < CHAIN_CAPACITY && vertex < count; vertex++) {
+              let point = readPoint(hullTiles[chainBase(hullBase, side) + vertex]);
+              radius = getEncodedFaceRadius(point, center, axes, radius);
+            }
+            // Height extrema need not be vertices of the planar hull.
+            let heightPoint = readPoint(hullTiles[hullBase + 5u + side]);
+            radius = getEncodedFaceRadius(heightPoint, center, axes, radius);
+          }
+          size = 2.0 * radius;
+        }
         confidence = f32(retained) / f32(labeled) * select(1.0, 0.5, border);
         status = select(${STATUS.ok}u, ${STATUS.partial}u, border || invalidFractionExceeded || inferredUp);
       }

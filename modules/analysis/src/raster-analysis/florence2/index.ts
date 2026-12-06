@@ -27,3 +27,7 @@ export type {
   Florence2PixelBox,
   Florence2Task
 } from '../../analysis-core/neural-kernels/tokenizer/index';
+export {
+  selectFlorence2GenerationToken,
+  type Florence2GenerationOptions
+} from './florence2-generation';

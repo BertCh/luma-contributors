@@ -79,7 +79,7 @@ fn edgeRigResidual(predicted: RigidPose, edge: RigEdge) -> RigResidual {
   let translation = predicted.translation - edge.measurement.translation;
   // The principal rotation log has no derivative at angle pi.
   return RigResidual(rotation, translation,
-    principal.w > 1e-6 && finiteVec3(rotation) && finiteVec3(translation));
+    principal.w > 0.0 && finiteVec3(rotation) && finiteVec3(translation));
 }
 `;
 }
@@ -163,9 +163,13 @@ export function getRigRefinementWGSL(cameraCount: number): string {
 ${getDenseCholeskyWGSL(dimension)}
 const DIMENSION = ${dimension}u;
 const MAXIMUM_TRIAL_COUNT = 8u;
+// A metric step can be below one ULP even when the optimum is a metre away.
+const MAXIMUM_QUANTIZED_EXPANSION_COUNT = 32u;
+const RIG_DIAGONAL_DAMPING = 0.0001;
 alias RigNormal = array<f32, ${dimension * dimension}>;
 alias RigVector = array<f32, ${dimension}>;
 alias RigTangent = array<f32, 6>;
+alias RigCameraIndices = array<u32, CAMERA_COUNT>;
 
 fn rigTangent(rotation: vec3f, translation: vec3f) -> RigTangent {
   return RigTangent(rotation.x, rotation.y, rotation.z, translation.x, translation.y, translation.z);
@@ -184,14 +188,14 @@ fn rightRigRotationLogDerivative(rotation: vec3f, direction: vec3f) -> vec3f {
 }
 
 // Same local left retraction as GPUPoseLeastSquares, in the rig frame.
-fn applyRigStep(pose: RigidPose, angular: vec3f, translation: vec3f) -> RigidPose {
+fn applyRigStep(pose: RigidPose, angular: vec3f, translation: vec3f, centerRetraction: bool) -> RigidPose {
   let squaredAngle = dot(angular, angular);
   let halfAngle = 0.5 * sqrt(squaredAngle);
   var factor = 0.5 - squaredAngle / 48.0;
   if (squaredAngle > 1e-4) { factor = 0.5 * sin(halfAngle) / halfAngle; }
   let increment = normalize(vec4f(factor * angular, cos(halfAngle)));
   return RigidPose(composeRigRotation(increment, pose.rotation),
-    rotateRigVector(increment, pose.translation) + translation);
+    select(rotateRigVector(increment, pose.translation), pose.translation, centerRetraction) + translation);
 }
 
 fn dotRigTangent(first: RigTangent, second: RigTangent) -> f32 {
@@ -199,10 +203,53 @@ fn dotRigTangent(first: RigTangent, second: RigTangent) -> f32 {
     dot(vec3f(first[3], first[4], first[5]), vec3f(second[3], second[4], second[5]));
 }
 
+// Parameterize stiff chains by motions of whole subtrees. A shared motion of
+// both endpoints cancels exactly in an edge residual. Each selected tree edge
+// sees its own relative rotation about the right endpoint, with zero lever.
+fn getRigSubtrees(
+  edgesReached: u32, masks: ptr<function, RigCameraIndices>,
+  pivots: ptr<function, RigCameraIndices>, order: ptr<function, RigCameraIndices>
+) {
+  var parents: RigCameraIndices;
+  var visited = 1u;
+  var count = 0u;
+  for (var rank = 1u; rank < CAMERA_COUNT; rank++) {
+    var best = EDGE_COUNT;
+    var support = 0u;
+    for (var edgeIndex = 0u; edgeIndex < EDGE_COUNT; edgeIndex++) {
+      let edge = readRigEdge(edgeIndex);
+      if (!edgeIsAnchored(edge, edgesReached)) { continue; }
+      let leftReached = (visited & cameraBit(edge.leftCamera)) != 0u;
+      let rightReached = (visited & cameraBit(edge.rightCamera)) != 0u;
+      if (leftReached != rightReached && (best == EDGE_COUNT || edge.support > support)) {
+        best = edgeIndex;
+        support = edge.support;
+      }
+    }
+    if (best == EDGE_COUNT) { break; }
+    let edge = readRigEdge(best);
+    let leftReached = (visited & cameraBit(edge.leftCamera)) != 0u;
+    let child = select(edge.leftCamera, edge.rightCamera, leftReached);
+    let parent = select(edge.rightCamera, edge.leftCamera, leftReached);
+    parents[child] = parent;
+    (*masks)[child] = cameraBit(child);
+    (*pivots)[child] = edge.rightCamera;
+    (*order)[count] = child;
+    visited |= cameraBit(child);
+    count++;
+  }
+  for (var rank = count; rank > 0u; rank--) {
+    let child = (*order)[rank - 1u];
+    (*masks)[parents[child]] |= (*masks)[child];
+  }
+}
+
 fn accumulateRigEdge(
   lower: ptr<function, RigNormal>, rightHandSide: ptr<function, RigVector>,
   gradientBounds: ptr<function, RigVector>,
-  edge: RigEdge, leftPose: RigidPose, rightPose: RigidPose, translationScale: f32, huber: f32
+  edge: RigEdge, leftPose: RigidPose, rightPose: RigidPose, translationScale: f32, huber: f32,
+  centerRetraction: bool, hierarchy: bool, poses: ptr<function, RigPoses>,
+  masks: ptr<function, RigCameraIndices>, pivots: ptr<function, RigCameraIndices>
 ) -> bool {
   let error = edgeRigResidual(relativeRigPose(leftPose, rightPose), edge);
   if (!error.differentiable) { return false; }
@@ -211,14 +258,19 @@ fn accumulateRigEdge(
   if (!isFiniteValue(radius)) { return false; }
   let weight = huber / max(huber, radius);
 
-  var columns: array<RigTangent, 12>;
-  var variables: array<u32, 12>;
+  var columns: array<RigTangent, DIMENSION>;
+  var variables: array<u32, DIMENSION>;
   var count = 0u;
-  for (var side = 0u; side < 2u; side++) {
-    let camera = select(edge.leftCamera, edge.rightCamera, side == 1u);
-    if (camera == 0u) { continue; }
+  for (var camera = 1u; camera < CAMERA_COUNT; camera++) {
+    let mask = select(cameraBit(camera), (*masks)[camera], hierarchy);
+    let affectsLeft = (mask & cameraBit(edge.leftCamera)) != 0u;
+    let affectsRight = (mask & cameraBit(edge.rightCamera)) != 0u;
+    if (affectsLeft == affectsRight) { continue; }
+    let sign = select(-1.0, 1.0, affectsRight);
+    let baseline = select(rightPose.translation - leftPose.translation, vec3f(0.0), affectsRight);
+    let centerLever = select(baseline, rightPose.translation - (*poses)[(*pivots)[camera]].translation, hierarchy);
+    let lever = select(rightPose.translation, centerLever, centerRetraction);
     for (var component = 0u; component < 6u; component++) {
-      let sign = select(-1.0, 1.0, side == 1u);
       var angular = vec3f(0.0);
       var translation = vec3f(0.0);
       if (component < 3u) { angular[component] = sign; }
@@ -227,7 +279,7 @@ fn accumulateRigEdge(
       // is Ri^-1 (omega x tj + v). Perturbing the left endpoint reverses both signs.
       let rotationDirection = rotateRigVector(conjugateRigRotation(rightPose.rotation), angular);
       let positionDirection = rotateRigVector(conjugateRigRotation(leftPose.rotation),
-        cross(angular, rightPose.translation) + translation);
+        cross(angular, lever) + translation);
       columns[count] = rigTangent(rightRigRotationLogDerivative(error.rotation, rotationDirection),
         positionDirection / translationScale);
       variables[count] = 6u * (camera - 1u) + component;
@@ -250,12 +302,22 @@ fn accumulateRigEdge(
   return true;
 }
 
-fn rigLossChange(previous: RigTangent, trial: RigTangent, huber: f32) -> f32 {
+fn rigLossChange(previous: RigTangent, trial: RigTangent, huber: f32, motion: vec3f, useMotion: bool) -> f32 {
   let oldRadius = sqrt(dotRigTangent(previous, previous));
   let newRadius = sqrt(dotRigTangent(trial, trial));
   var squaredChange = 0.0;
   for (var component = 0u; component < 6u; component++) {
     squaredChange += (trial[component] - previous[component]) * (trial[component] + previous[component]);
+  }
+  if (useMotion) {
+    // Subtract the two predicted positions before the large measurement. A far
+    // clipped residual can otherwise round to the same word on both trials.
+    let oldPosition = vec3f(previous[3], previous[4], previous[5]);
+    squaredChange =
+      (trial[0] - previous[0]) * (trial[0] + previous[0]) +
+      (trial[1] - previous[1]) * (trial[1] + previous[1]) +
+      (trial[2] - previous[2]) * (trial[2] + previous[2]) +
+      dot(motion, 2.0 * oldPosition + motion);
   }
   if (min(oldRadius, newRadius) >= huber) {
     return huber * squaredChange / (oldRadius + newRadius);
@@ -271,33 +333,91 @@ fn rigLossChange(previous: RigTangent, trial: RigTangent, huber: f32) -> f32 {
 
 fn getRigTrialChange(
   poses: ptr<function, RigPoses>, trial: ptr<function, RigPoses>, reached: u32,
-  translationScale: f32, huber: f32
+  translationScale: f32, huber: f32, useMotion: bool
 ) -> f32 {
   var change = 0.0;
   for (var edgeIndex = 0u; edgeIndex < EDGE_COUNT; edgeIndex++) {
     let edge = readRigEdge(edgeIndex);
     if (!edgeIsAnchored(edge, reached)) { continue; }
-    let previous = edgeRigResidual(relativeRigPose((*poses)[edge.leftCamera], (*poses)[edge.rightCamera]), edge);
-    let proposal = edgeRigResidual(relativeRigPose((*trial)[edge.leftCamera], (*trial)[edge.rightCamera]), edge);
+    let oldPrediction = relativeRigPose((*poses)[edge.leftCamera], (*poses)[edge.rightCamera]);
+    let newPrediction = relativeRigPose((*trial)[edge.leftCamera], (*trial)[edge.rightCamera]);
+    let previous = edgeRigResidual(oldPrediction, edge);
+    let proposal = edgeRigResidual(newPrediction, edge);
     if (!previous.differentiable || !proposal.differentiable) { return getNaN(); }
     change += rigLossChange(rigTangent(previous.rotation, previous.translation / translationScale),
-      rigTangent(proposal.rotation, proposal.translation / translationScale), huber);
+      rigTangent(proposal.rotation, proposal.translation / translationScale), huber,
+      (newPrediction.translation - oldPrediction.translation) / translationScale, useMotion);
   }
   return change;
 }
 
 fn applyRigTrial(
   poses: ptr<function, RigPoses>, trial: ptr<function, RigPoses>, step: ptr<function, RigVector>,
-  fraction: f32, translationScale: f32
+  fraction: f32, translationScale: f32, centerRetraction: bool, hierarchy: bool,
+  masks: ptr<function, RigCameraIndices>, pivots: ptr<function, RigCameraIndices>,
+  order: ptr<function, RigCameraIndices>
 ) {
+  if (hierarchy) {
+    for (var camera = 0u; camera < CAMERA_COUNT; camera++) {
+      (*trial)[camera] = RigidPose((*poses)[camera].rotation, (*poses)[camera].translation);
+    }
+    // Descendants move first. Moving a parent afterwards rotates the whole subtree.
+    for (var rank = CAMERA_COUNT - 1u; rank > 0u; rank--) {
+      let root = (*order)[rank - 1u];
+      if (root == 0u) { continue; }
+      let base = 6u * (root - 1u);
+      let angular = fraction * vec3f((*step)[base], (*step)[base + 1u], (*step)[base + 2u]);
+      let linear = (fraction * translationScale) * vec3f((*step)[base + 3u], (*step)[base + 4u], (*step)[base + 5u]);
+      if (all(angular == vec3f(0.0)) && all(linear == vec3f(0.0))) { continue; }
+      let pivot = (*poses)[(*pivots)[root]].translation;
+      for (var camera = 1u; camera < CAMERA_COUNT; camera++) {
+        if (((*masks)[root] & cameraBit(camera)) == 0u) { continue; }
+        let pose = (*trial)[camera];
+        let local = applyRigStep(RigidPose(pose.rotation, pose.translation - pivot), angular, linear, false);
+        (*trial)[camera] = RigidPose(local.rotation, pivot + local.translation);
+      }
+    }
+    return;
+  }
   (*trial)[0] = (*poses)[0];
   for (var camera = 1u; camera < CAMERA_COUNT; camera++) {
     let base = 6u * (camera - 1u);
     (*trial)[camera] = applyRigStep((*poses)[camera],
       fraction * vec3f((*step)[base], (*step)[base + 1u], (*step)[base + 2u]),
-      (fraction * translationScale) * vec3f((*step)[base + 3u], (*step)[base + 4u], (*step)[base + 5u])
+      (fraction * translationScale) * vec3f((*step)[base + 3u], (*step)[base + 4u], (*step)[base + 5u]),
+      centerRetraction
     );
   }
+}
+
+// Only certify a quantized minimum if no single adjacent translation word improves the loss.
+fn isRoundedRigTranslationMinimum(
+  poses: ptr<function, RigPoses>, reached: u32,
+  translationScale: f32, huber: f32
+) -> bool {
+  var neighbour: RigPoses;
+  for (var camera = 0u; camera < CAMERA_COUNT; camera++) {
+    neighbour[camera] = RigidPose((*poses)[camera].rotation, (*poses)[camera].translation);
+  }
+  for (var camera = 1u; camera < CAMERA_COUNT; camera++) {
+    if ((reached & cameraBit(camera)) == 0u) { continue; }
+    let translation = (*poses)[camera].translation;
+    for (var axis = 0u; axis < 3u; axis++) {
+      let current = translation[axis];
+      let bits = bitcast<u32>(current);
+      // For zero the adjacent subnormals are both below the arithmetic's usable scale.
+      if (current == 0.0) { continue; }
+      var position = translation;
+      for (var direction = 0u; direction < 2u; direction++) {
+        position[axis] = bitcast<f32>(select(bits - 1u, bits + 1u, direction == 1u));
+        neighbour[camera] = RigidPose((*poses)[camera].rotation, position);
+        let loss = getRigTrialChange(poses, &neighbour, reached, translationScale, huber, true);
+        if (!isFiniteValue(loss) || loss < 0.0) { return false; }
+      }
+      neighbour[camera] = RigidPose((*poses)[camera].rotation, translation);
+    }
+  }
+  return true;
 }
 
 fn rigRefinementStep(reached: u32) -> u32 {
@@ -309,24 +429,47 @@ fn rigRefinementStep(reached: u32) -> u32 {
   var gradientBounds: RigVector;
   var poses: RigPoses;
   var trial: RigPoses;
-  for (var camera = 0u; camera < CAMERA_COUNT; camera++) { poses[camera] = readRigPose(camera); }
+  var centerRetraction = false;
+  for (var camera = 0u; camera < CAMERA_COUNT; camera++) {
+    poses[camera] = readRigPose(camera);
+    let scaledCentre = poses[camera].translation / translationScale;
+    // Beyond this lever the diagonal damping costs as much as a unit angular
+    // residual, even for a rotation compensated by translation. Work at the centres.
+    centerRetraction = centerRetraction || dot(scaledCentre, scaledCentre) * RIG_DIAGONAL_DAMPING > 1.0;
+  }
+  var hierarchy = false;
+  var masks: RigCameraIndices;
+  var pivots: RigCameraIndices;
+  var order: RigCameraIndices;
+  if (centerRetraction) {
+    for (var edgeIndex = 0u; edgeIndex < EDGE_COUNT; edgeIndex++) {
+      let edge = readRigEdge(edgeIndex);
+      if (edge.leftCamera == 0u || !edgeIsAnchored(edge, reached)) { continue; }
+      let lever = (poses[edge.rightCamera].translation - poses[edge.leftCamera].translation) / translationScale;
+      hierarchy = hierarchy || dot(lever, lever) * RIG_DIAGONAL_DAMPING > 1.0;
+    }
+    if (hierarchy) { getRigSubtrees(reached, &masks, &pivots, &order); }
+  }
   for (var edgeIndex = 0u; edgeIndex < EDGE_COUNT; edgeIndex++) {
     let edge = readRigEdge(edgeIndex);
     if (!edgeIsAnchored(edge, reached)) { continue; }
     if (!accumulateRigEdge(&lower, &step, &gradientBounds, edge, poses[edge.leftCamera], poses[edge.rightCamera],
-      translationScale, huber)) { return 2u; }
+      translationScale, huber, centerRetraction, hierarchy, &poses, &masks, &pivots)) { return 2u; }
   }
   var stationary = true;
+  var angularStationary = true;
   // The relative floor allows float32 pose quantization near small Huber radii.
   let gradientTolerance = max(tolerance, ${RIG_HUBER_GRADIENT_TOLERANCE_FLOOR});
   for (var component = 0u; component < DIMENSION; component++) {
-    stationary = stationary && abs(step[component]) <= gradientTolerance * gradientBounds[component];
+    let withinBound = abs(step[component]) <= gradientTolerance * gradientBounds[component];
+    stationary = stationary && withinBound;
+    angularStationary = angularStationary && (component % 6u >= 3u || withinBound);
     let diagonal = component * (DIMENSION + 1u);
     let camera = 1u + component / 6u;
     if ((reached & cameraBit(camera)) == 0u) {
       lower[diagonal] = 1.0;
     } else {
-      lower[diagonal] *= 1.0001;
+      lower[diagonal] *= 1.0 + RIG_DIAGONAL_DAMPING;
     }
   }
   var factor = factorDenseCholesky_${dimension}(&lower, DIMENSION, true, 0.0);
@@ -339,34 +482,73 @@ fn rigRefinementStep(reached: u32) -> u32 {
 
   // Cap large angles before backtracking so a weak initialization cannot jump around the log cut.
   var maximumAngle = 0.0;
-  for (var base = 0u; base < DIMENSION; base += 6u) {
-    maximumAngle = max(maximumAngle, length(vec3f(step[base], step[base + 1u], step[base + 2u])));
+  if (hierarchy) {
+    // A descendant receives all of its ancestor's rotations. Bound their
+    // composition by the sum of the angles before capping the trial.
+    for (var camera = 1u; camera < CAMERA_COUNT; camera++) {
+      var totalAngle = 0.0;
+      for (var root = 1u; root < CAMERA_COUNT; root++) {
+        if ((masks[root] & cameraBit(camera)) == 0u) { continue; }
+        let base = 6u * (root - 1u);
+        totalAngle += length(vec3f(step[base], step[base + 1u], step[base + 2u]));
+      }
+      maximumAngle = max(maximumAngle, totalAngle);
+    }
+  } else {
+    for (var base = 0u; base < DIMENSION; base += 6u) {
+      maximumAngle = max(maximumAngle, length(vec3f(step[base], step[base + 1u], step[base + 2u])));
+    }
   }
   var fraction = 1.0 / max(1.0, 2.0 * maximumAngle);
   for (var attempt = 0u; attempt < MAXIMUM_TRIAL_COUNT; attempt++) {
-    applyRigTrial(&poses, &trial, &step, fraction, translationScale);
-    let change = getRigTrialChange(&poses, &trial, reached, translationScale, huber);
+    applyRigTrial(&poses, &trial, &step, fraction, translationScale, centerRetraction, hierarchy, &masks, &pivots, &order);
+    var change = getRigTrialChange(&poses, &trial, reached, translationScale, huber, false);
+    // Keep the ordinary loss path for descending trials. Check a stalled trial
+    // with position differences that have not already lost bits to a far edge.
+    let useMotion = change >= 0.0;
+    if (useMotion) { change = getRigTrialChange(&poses, &trial, reached, translationScale, huber, true); }
+    var acceptedFraction = fraction;
+    // A nonzero step can round back to the same pose. Try to reach a representable
+    // neighbour before backtracking; every smaller step would also round away.
+    let quantized = attempt == 0u && change == 0.0;
+    if (quantized) {
+      for (var expansion = 1u; expansion < MAXIMUM_QUANTIZED_EXPANSION_COUNT; expansion++) {
+        acceptedFraction *= 2.0;
+        if (acceptedFraction * maximumAngle > 0.5) { break; }
+        applyRigTrial(&poses, &trial, &step, acceptedFraction, translationScale, centerRetraction, hierarchy, &masks, &pivots, &order);
+        change = getRigTrialChange(&poses, &trial, reached, translationScale, huber, true);
+        if (change != 0.0) { break; }
+      }
+    }
     if (isFiniteValue(change) && change < 0.0) {
       // A small step with a nonstationary gradient can waste iterations in clipped Huber regions.
       // Extend only while the actual loss improves and the trial stays within the angular cap.
-      if (attempt == 0u && maximumComponent <= tolerance) {
+      if (attempt == 0u && (maximumComponent <= tolerance || quantized)) {
         var bestChange = change;
-        var extendedFraction = fraction;
+        var extendedFraction = acceptedFraction;
         var extended: RigPoses;
-        for (var expansion = 1u; expansion < MAXIMUM_TRIAL_COUNT; expansion++) {
+        let expansionLimit = select(MAXIMUM_TRIAL_COUNT, MAXIMUM_QUANTIZED_EXPANSION_COUNT, quantized);
+        for (var expansion = 1u; expansion < expansionLimit; expansion++) {
           extendedFraction *= 2.0;
           if (extendedFraction * maximumAngle > 0.5) { break; }
-          applyRigTrial(&poses, &extended, &step, extendedFraction, translationScale);
-          let extendedChange = getRigTrialChange(&poses, &extended, reached, translationScale, huber);
+          applyRigTrial(&poses, &extended, &step, extendedFraction, translationScale, centerRetraction, hierarchy, &masks, &pivots, &order);
+          let extendedChange = getRigTrialChange(&poses, &extended, reached, translationScale, huber, useMotion);
+          if (quantized && extendedChange == bestChange) { continue; }
           if (!isFiniteValue(extendedChange) || extendedChange >= bestChange) { break; }
           bestChange = extendedChange;
-          trial = extended;
+          acceptedFraction = extendedFraction;
         }
+        applyRigTrial(&poses, &trial, &step, acceptedFraction, translationScale, centerRetraction, hierarchy, &masks, &pivots, &order);
       }
       for (var camera = 1u; camera < CAMERA_COUNT; camera++) { writeRigPose(camera, trial[camera]); }
       return 0u;
     }
     fraction *= 0.5;
+  }
+  // Rotation must still pass the gradient check when translation is limited by its float32 grid.
+  if (angularStationary && maximumComponent <= tolerance &&
+      isRoundedRigTranslationMinimum(&poses, reached, translationScale, huber)) {
+    return 1u;
   }
   return 2u;
 }

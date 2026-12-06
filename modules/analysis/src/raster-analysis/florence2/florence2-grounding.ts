@@ -10,6 +10,7 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   buildFlorence2Prompt,
+  BYTE_PAIR_TOKENIZER_LIMITS,
   parseFlorence2Locations,
   type BytePairTokenizer,
   type Florence2PixelBox,
@@ -112,6 +113,8 @@ const CAPTION_GROUNDING_EXCLUSIONS = new Set([
 ]);
 
 const LOCATION_PARTS = /<loc_[^<>]*>?|[^<]+|</gu;
+const GENERATED_LOCATION_PARTS = /<loc_[^<>]*>?|<[^<>]*>|[^<]+|</gu;
+const BOX_WRAPPERS = new Set(['<box>', '</box>', '<bbox>', '</bbox>']);
 const CANONICAL_LOCATION = /^<loc_(?:0|[1-9][0-9]{0,2})>$/u;
 // A valid scale stays positive in the producer's float32 frame identity.
 const MINIMUM_POSITIVE_TRANSFORM_SCALE = 2 ** -149;
@@ -145,6 +148,40 @@ export function encodeFlorence2Prompt(
   tokenIds.set(body, 1);
   tokenIds[tokenIds.length - 1] = end;
   return {tokenIds, status};
+}
+
+// Generated tokens are bounded by the decoder, but a label can expand past the prompt text
+// limit. Feed only the location runs to the shared parser and retain their full labels here.
+function parseLongGeneratedBoxes(text: string, imageSize: {width: number; height: number}) {
+  const boxes: Florence2PixelBox[] = [];
+  let phrase = '';
+  let invalidCount = 0;
+  const run: string[] = [];
+  function publishRun() {
+    if (run.length % 4 !== 0) {
+      invalidCount++;
+    } else {
+      // Keep complete tuples together. Even 4,096 nine-character tags fit the parser's bound.
+      for (let start = 0; start < run.length; start += 4096) {
+        const parsed = parseFlorence2Locations(run.slice(start, start + 4096).join(''), imageSize);
+        invalidCount += parsed.status.invalidCount;
+        for (const {box} of parsed.boxes) boxes.push({phrase, box});
+      }
+    }
+    run.length = 0;
+  }
+  // Validate dimensions even if the only generated content is a label or an invalid run.
+  parseFlorence2Locations('', imageSize);
+  for (const [part] of text.matchAll(GENERATED_LOCATION_PARTS)) {
+    if (part.startsWith('<loc_')) {
+      run.push(CANONICAL_LOCATION.test(part) ? part : '<loc_>');
+    } else if (part.trim().length > 0) {
+      publishRun();
+      if (!BOX_WRAPPERS.has(part)) phrase = part.startsWith('<') ? '' : part.trim();
+    }
+  }
+  publishRun();
+  return {boxes, status: {invalidCount}};
 }
 
 /**
@@ -237,7 +274,10 @@ export function decodeFlorence2Boxes(
       incompleteTail = 1;
     }
   }
-  const {boxes, status} = parseFlorence2Locations(text, imageSize);
+  const {boxes, status} =
+    text.length <= BYTE_PAIR_TOKENIZER_LIMITS.maximumTextLength
+      ? parseFlorence2Locations(text, imageSize)
+      : parseLongGeneratedBoxes(text, imageSize);
   const labelledBoxes = boxes.filter(result => result.phrase.length > 0);
   const invalidCount = status.invalidCount + boxes.length - labelledBoxes.length + incompleteTail;
   const taskBoxes =

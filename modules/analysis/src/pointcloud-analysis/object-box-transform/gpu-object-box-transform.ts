@@ -89,8 +89,9 @@ export type GPUObjectBoxTransformProps = GPUObjectBoxTransformSettings & {
  * confidence and IDs are copied in transform-only mode. Check flags for non-rigid or invalid poses.
  *
  * Merge mode uses at most 256 source rows. It retains the first usable member's axes and class,
- * places the center at the support-weighted mean, and symmetrically encloses all member corners
- * on those axes. Failed rows and missing object IDs do not participate in fusion.
+ * and symmetrically encloses all member corners on those axes. The support-weighted center
+ * uses order-independent accumulation and rounds to nearest-even float32. All-zero groups
+ * use equal weights. Failed rows and missing object IDs do not participate in fusion.
  *
  * Compile-time: objectCount, merge, spatialContext, port presence and view shapes.
  * Per-frame: all view contents, including sourceToTarget, poseIndices and rigidityTolerance.

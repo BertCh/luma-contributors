@@ -6,10 +6,12 @@ import {
   getGPUCameraRecordLoadWGSL,
   GPU_CAMERA_AVAILABILITY,
   GPU_CAMERA_GEOMETRY_WGSL,
-  GPU_PINHOLE_RECORD_LAYOUT,
-  GPU_POSE_RIGIDITY_TOLERANCE
+  GPU_PINHOLE_RECORD_LAYOUT
 } from '../../analysis-core/contracts/camera-geometry';
+import {VALID_MATRIX_POSE_BASIS_WGSL} from '../../analysis-core/contracts/pose-record-convert-kernels';
+import {EXACT_ORIENTATION_WGSL} from '../../analysis-core/kernels/exact-orientation-wgsl';
 import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
+import {VOXEL_PLANE_ARITHMETIC_WGSL} from '../../analysis-core/kernels/voxel-plane-arithmetic-wgsl';
 import {
   DEPTH_REPROJECTION_MAXIMUM_AGE,
   DEPTH_REPROJECTION_MISSING_AGE,
@@ -141,19 +143,12 @@ fn validRotationColumn(column: vec3f) -> bool {
   return isFiniteTriple(column) && all(abs(column) <= vec3f(2.0));
 }
 
-fn hasOrthonormalRows(rotation: mat3x3f) -> bool {
-  let tolerance = vec3f(${GPU_POSE_RIGIDITY_TOLERANCE});
-  let gram = rotation * transpose(rotation);
-  return all(abs(gram[0] - vec3f(1.0, 0.0, 0.0)) <= tolerance) &&
-    all(abs(gram[1] - vec3f(0.0, 1.0, 0.0)) <= tolerance) &&
-    all(abs(gram[2] - vec3f(0.0, 0.0, 1.0)) <= tolerance);
-}
+${VALID_MATRIX_POSE_BASIS_WGSL}
 
 fn isProperRotation(rotation: mat3x3f) -> bool {
   if (!validRotationColumn(rotation[0]) || !validRotationColumn(rotation[1]) ||
       !validRotationColumn(rotation[2])) { return false; }
-  return abs(determinant(rotation) - 1.0) <= ${GPU_POSE_RIGIDITY_TOLERANCE} &&
-    hasOrthonormalRows(rotation) && hasOrthonormalRows(transpose(rotation));
+  return poseConvertIsRigid(rotation);
 }
 
 fn cameraMode() -> u32 {
@@ -193,7 +188,23 @@ ${OUTPUT_GRID_DECLARATIONS}
 ${DEPTH_RANGE_WGSL}
 ${CAMERA_WGSL}
 ${FORWARD_WGSL}
+${VOXEL_PLANE_ARITHMETIC_WGSL}
 override WIDTH: u32;
+
+// Sign of focal * (rayAxis * sourceDepth + translationAxis) minus
+// (binBoundary - principal) * (rayZ * sourceDepth + translationZ).
+// Keep all six binary32 products as integers to preserve the sign through cancellation.
+fn projectedTieRoundsUp(focal: f32, ray: vec2f, translation: vec2f, sourceDepth: f32,
+                       binBoundary: f32, principal: f32) -> bool {
+  var boundaryResidual: VoxelSum;
+  addVoxelProduct(&boundaryResidual, vec3f(focal, ray.x, sourceDepth), false);
+  addVoxelProduct(&boundaryResidual, vec3f(focal, translation.x, 1.0), false);
+  addVoxelProduct(&boundaryResidual, vec3f(binBoundary, ray.y, sourceDepth), true);
+  addVoxelProduct(&boundaryResidual, vec3f(binBoundary, translation.y, 1.0), true);
+  addVoxelProduct(&boundaryResidual, vec3f(principal, ray.y, sourceDepth), false);
+  addVoxelProduct(&boundaryResidual, vec3f(principal, translation.y, 1.0), false);
+  return voxelSumSign(&boundaryResidual) >= 0;
+}
 `,
     body: /* wgsl */ `
 let record = projectedOffset + ${PROJECTED_WORDS}u * index;
@@ -206,7 +217,8 @@ if (!isUsableDepthKey(bitcast<u32>(sourceDepth))) { return; }
 
 let camera = readCamera();
 let pixel = vec2f(f32(index % WIDTH), f32(index / WIDTH));
-let point = pointAlongRay(camera, transformedRay(camera, pixel), sourceDepth);
+let ray = transformedRay(camera, pixel);
+let point = pointAlongRay(camera, ray, sourceDepth);
 let key = bitcast<u32>(point.z);
 if (!isUsableDepthKey(key)) { return; }
 let extent = vec2f(f32(OUTPUT_WIDTH), f32(OUTPUT_HEIGHT));
@@ -214,9 +226,23 @@ let lower = floor(projectPinhole(point, camera.currentIntrinsics));
 if (any(lower < vec2f(-1.0)) || any(lower >= extent)) { return; }
 // Use the rounded projection only to choose the integer bin. Compare the half-pixel
 // boundary before adding the principal point or dividing by depth can hide a small offset.
-let halfBoundary = (lower + vec2f(0.5)) - principalPointOf(camera.currentIntrinsics);
-let numerator = focalLengthOf(camera.currentIntrinsics) * point.xy;
-let center = lower + select(vec2f(0.0), vec2f(1.0), numerator >= halfBoundary * point.z);
+let binBoundary = lower + vec2f(0.5);
+let principal = principalPointOf(camera.currentIntrinsics);
+let halfBoundary = binBoundary - principal;
+let focal = focalLengthOf(camera.currentIntrinsics);
+let numerator = focal * point.xy;
+let boundaryAtDepth = halfBoundary * point.z;
+// Leave the original comparison in place on each axis with distinct products.
+var roundUp = numerator >= halfBoundary * point.z;
+if (numerator.x == boundaryAtDepth.x) {
+  roundUp.x = projectedTieRoundsUp(focal.x, ray.xz, camera.translation.xz, sourceDepth,
+                                   binBoundary.x, principal.x);
+}
+if (numerator.y == boundaryAtDepth.y) {
+  roundUp.y = projectedTieRoundsUp(focal.y, ray.yz, camera.translation.yz, sourceDepth,
+                                   binBoundary.y, principal.y);
+}
+let center = lower + select(vec2f(0.0), vec2f(1.0), roundUp);
 if (any(center < vec2f(0.0)) || any(center >= extent)) {
   return;
 }
@@ -378,14 +404,102 @@ stampEdge(downEdges[downRecord], bitcast<f32>(downEdges[downRecord + 1u]),
 };
 
 const COVERAGE_WGSL = /* wgsl */ `
-// Parameterize the segment of the current ray between the supported metric depth limits in
-// previous-camera coordinates. Clip it against the previous image frustum in homogeneous form.
-fn clipHalfSpace(interval: vec2f, first: f32, second: f32) -> vec2f {
-  if (first < 0.0 && second < 0.0) { return vec2f(2.0, -1.0); }
-  if (first >= 0.0 && second >= 0.0) { return interval; }
-  let crossing = first / (first - second);
-  if (first < 0.0) { return vec2f(max(interval.x, crossing), interval.y); }
-  return vec2f(interval.x, min(interval.y, crossing));
+struct ProjectionSignificand {
+  bits: u32,
+  exponent: i32,
+}
+
+fn projectionSignificand(value: f32) -> ProjectionSignificand {
+  let magnitude = bitcast<u32>(value) & 0x7fffffffu;
+  let exponent = magnitude >> 23u;
+  let fraction = magnitude & 0x7fffffu;
+  if (exponent != 0u) {
+    return ProjectionSignificand(0x800000u | fraction, i32(exponent));
+  }
+  let shift = countLeadingZeros(fraction) - 8u;
+  return ProjectionSignificand(fraction << shift, 1 - i32(shift));
+}
+
+struct ProjectionProduct {
+  words: vec2u,
+  exponent: i32,
+}
+
+fn projectionProduct(first: vec2f) -> ProjectionProduct {
+  let left = projectionSignificand(first.x);
+  let right = projectionSignificand(first.y);
+  let product = multiply24(left.bits, right.bits);
+  let exponent = left.exponent + right.exponent;
+  // The 48-bit product leads at bit 46 or 47. Align both at bit 47.
+  if (product.y < 0x8000u) {
+    return ProjectionProduct(vec2u(product.x << 1u, (product.y << 1u) | (product.x >> 31u)),
+                             exponent - 1);
+  }
+  return ProjectionProduct(product, exponent);
+}
+
+fn compareProjectionProducts(first: vec2f, second: vec2f) -> i32 {
+  let firstSign = i32(sign(first.x) * sign(first.y));
+  let secondSign = i32(sign(second.x) * sign(second.y));
+  if (firstSign != secondSign) { return select(-1, 1, firstSign > secondSign); }
+  if (firstSign == 0) { return 0; }
+  let left = projectionProduct(first);
+  let right = projectionProduct(second);
+  if (left.exponent != right.exponent) {
+    return firstSign * select(-1, 1, left.exponent > right.exponent);
+  }
+  if (left.words.y != right.words.y) {
+    return firstSign * select(-1, 1, left.words.y > right.words.y);
+  }
+  if (left.words.x != right.words.x) {
+    return firstSign * select(-1, 1, left.words.x > right.words.x);
+  }
+  return 0;
+}
+
+// Bounds store (numerator, positive denominator, open flag). Keep the ratio
+// itself so two crossings which round to the same metric depth remain distinct.
+struct DepthInterval {
+  lower: vec3f,
+  upper: vec3f,
+  valid: u32,
+}
+
+fn compareDepthBounds(first: vec3f, second: vec3f) -> i32 {
+  let firstDepth = first.x / first.y;
+  let secondDepth = second.x / second.y;
+  // Two f32 divisions can each round by a few ulps. Compare the integer
+  // cross-products when the rounded quotients are close.
+  let uncertainty = 0.00000095367431640625 * max(abs(firstDepth), abs(secondDepth));
+  if (abs(firstDepth - secondDepth) > uncertainty) {
+    return select(-1, 1, firstDepth > secondDepth);
+  }
+  return compareProjectionProducts(vec2f(first.x, second.y), vec2f(second.x, first.y));
+}
+
+fn clipHalfSpace(interval: DepthInterval, offset: f32, slope: f32,
+                 strictBoundary: bool) -> DepthInterval {
+  if (interval.valid == 0u) { return interval; }
+  if (slope == 0.0) {
+    return DepthInterval(interval.lower, interval.upper,
+      select(0u, 1u, offset > 0.0 || (offset == 0.0 && !strictBoundary)));
+  }
+  let bound = vec3f(select(offset, -offset, slope > 0.0), abs(slope),
+                   select(0.0, 1.0, strictBoundary));
+  var lower = interval.lower;
+  var upper = interval.upper;
+  if (slope > 0.0) {
+    let order = compareDepthBounds(bound, lower);
+    if (order < 0 || (order == 0 && (!strictBoundary || lower.z == 1.0))) { return interval; }
+    lower = bound;
+  } else {
+    let order = compareDepthBounds(bound, upper);
+    if (order > 0 || (order == 0 && (!strictBoundary || upper.z == 1.0))) { return interval; }
+    upper = bound;
+  }
+  let order = compareDepthBounds(lower, upper);
+  return DepthInterval(lower, upper, select(0u, 1u,
+    order < 0 || (order == 0 && lower.z == 0.0 && upper.z == 0.0)));
 }
 
 fn sourcePlanes(point: vec3f, camera: CameraMapping) -> vec4f {
@@ -397,30 +511,66 @@ fn sourcePlanes(point: vec3f, camera: CameraMapping) -> vec4f {
   return vec4f(minimum, maximum);
 }
 
+// A plane with only one lateral term has a single focal denominator.
+// Avoid multiplying it by the other focal length before evaluating its sign.
+fn separablePlaneSign(horizontal: vec2f, vertical: vec2f, axial: f32,
+                      focal: vec2f, fallback: f32) -> f32 {
+  let hasHorizontal = horizontal.x != 0.0 && horizontal.y != 0.0;
+  let hasVertical = vertical.x != 0.0 && vertical.y != 0.0;
+  if (hasHorizontal && hasVertical) { return fallback; }
+  if (!hasHorizontal && !hasVertical) { return axial; }
+  let term = select(vertical, horizontal, hasHorizontal);
+  let focus = select(focal.y, focal.x, hasHorizontal);
+  return f32(compareProjectionProducts(term, vec2f(-axial, focus)));
+}
+
 fn isOutside(pixel: vec2f) -> bool {
   let mode = cameraState[cameraStateOffset];
   if (mode == 0u) { return false; }
   let camera = readCamera();
-  let inverseRotation = transpose(camera.rotation);
-  let ray = inverseRotation * unprojectPinhole(pixel, 1.0, camera.currentIntrinsics);
+  // Accepted rotations can deviate from orthonormality. The cofactors invert the
+  // actual forward map, and the validated determinant is positive.
+  let rotation = camera.rotation;
+  let cofactors = mat3x3f(cross(rotation[1], rotation[2]),
+                        cross(rotation[2], rotation[0]),
+                        cross(rotation[0], rotation[1]));
+  let adjugate = transpose(cofactors);
+  let focal = focalLengthOf(camera.currentIntrinsics);
+  let centered = pixel - principalPointOf(camera.currentIntrinsics);
+  let rayScale = focal.x * focal.y;
+  // Keep the positive focal denominator out of the ray. Early division can turn
+  // an exact open-edge tie (for example fx=82 against fx=41) into an interior point.
+  let homogeneousTargetRay = vec3f(centered * focal.yx, rayScale);
+  let direction = adjugate * homogeneousTargetRay;
+  let slopes = sourcePlanes(direction, camera);
   if (mode == 1u) {
-    if (ray.z <= 0.0) { return true; }
-    let planes = sourcePlanes(ray, camera);
-    return any(planes.xy < vec2f(0.0)) || any(planes.zw <= vec2f(0.0));
+    if (direction.z <= 0.0) { return true; }
+    let horizontal = sourcePlanes(adjugate[0], camera);
+    let vertical = sourcePlanes(adjugate[1], camera);
+    let axial = sourcePlanes(adjugate[2], camera);
+    for (var plane = 0u; plane < 4u; plane++) {
+      let side = separablePlaneSign(vec2f(horizontal[plane], centered.x),
+                                   vec2f(vertical[plane], centered.y),
+                                   axial[plane], focal, slopes[plane]);
+      if (side < 0.0 || (side == 0.0 && plane >= 2u)) { return true; }
+    }
+    return false;
   }
-  let origin = -(inverseRotation * camera.translation);
-  let first = origin + MINIMUM_DEPTH * ray;
-  let second = origin + MAXIMUM_DEPTH * ray;
-  let firstPlanes = sourcePlanes(first, camera);
-  let secondPlanes = sourcePlanes(second, camera);
-  var interval = clipHalfSpace(vec2f(0.0, 1.0), first.z - MINIMUM_DEPTH, second.z - MINIMUM_DEPTH);
-  interval = clipHalfSpace(interval, MAXIMUM_DEPTH - first.z, MAXIMUM_DEPTH - second.z);
-  interval = clipHalfSpace(interval, firstPlanes.x, secondPlanes.x);
-  interval = clipHalfSpace(interval, firstPlanes.y, secondPlanes.y);
-  interval = clipHalfSpace(interval, firstPlanes.z, secondPlanes.z);
-  interval = clipHalfSpace(interval, firstPlanes.w, secondPlanes.w);
-  // Closed planes and slack on translated rays keep uncertain coverage eligible for hole fill.
-  return interval.x > interval.y + 0.000001;
+
+  let origin = -(adjugate * camera.translation);
+  let depthScale = dot(rotation[0], cofactors[0]) * rayScale;
+  let offsets = sourcePlanes(origin, camera) * rayScale;
+  let full = DepthInterval(vec3f(MINIMUM_DEPTH, 1.0, 0.0),
+                           vec3f(MAXIMUM_DEPTH, 1.0, 0.0), 1u);
+  var interval = clipHalfSpace(full,
+    origin.z * rayScale - MINIMUM_DEPTH * depthScale, direction.z, false);
+  interval = clipHalfSpace(interval, MAXIMUM_DEPTH * depthScale - origin.z * rayScale,
+                           -direction.z, false);
+  interval = clipHalfSpace(interval, offsets.x, slopes.x, false);
+  interval = clipHalfSpace(interval, offsets.y, slopes.y, false);
+  interval = clipHalfSpace(interval, offsets.z, slopes.z, true);
+  interval = clipHalfSpace(interval, offsets.w, slopes.w, true);
+  return interval.valid == 0u;
 }
 `;
 
@@ -431,6 +581,7 @@ ${MISSING_DECLARATIONS}
 ${STATUS_DECLARATIONS}
 ${DEPTH_RANGE_WGSL}
 ${CAMERA_WGSL}
+${EXACT_ORIENTATION_WGSL}
 ${COVERAGE_WGSL}
 override OUTPUT_WIDTH: u32;
 override WIDTH: u32;

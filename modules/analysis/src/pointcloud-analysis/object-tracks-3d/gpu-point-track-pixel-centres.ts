@@ -80,7 +80,13 @@ export class GPUPointTrackPixelCentres implements GPUCommandNodeProducer {
           getWGSLKernelBinding('centres', output, 'read_write')
         ],
         declarations: GPU_CAMERA_GEOMETRY_WGSL,
-        body: 'centres[centresOffset + index] = pixelEdgeToCentre(positions[positionsOffset + index]);'
+        body: /* wgsl */ `
+          let edge = positions[positionsOffset + index];
+          let centre = pixelEdgeToCentre(edge);
+          // Keep an out-of-frame edge coordinate below the top-left pixel's inclusive bound.
+          centres[centresOffset + index] = select(
+            centre, -0.5000000596046448, edge < 0.0 && centre == -0.5
+          );`
       })
     ];
   }

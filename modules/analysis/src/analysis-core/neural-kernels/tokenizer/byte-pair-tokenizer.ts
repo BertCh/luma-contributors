@@ -39,7 +39,25 @@ export type BytePairEncodeResult = {
   };
 };
 
+type LiteralTokenTracker = {
+  literal: string;
+  tokenId: number;
+  byteLength: number;
+  matchedCount: number;
+};
+
 const ALPHABET_BYTES = new Map(BYTE_ALPHABET.map((character, byte) => [character, byte] as const));
+let encodeLiteralTokenStatus: typeof encodeWithLiteralTokenStatus;
+
+/** Encodes without post-processing and verifies a reserved token's literal source. @internal */
+export function encodeWithLiteralTokenStatus(
+  tokenizer: BytePairTokenizer,
+  text: string,
+  literal: string,
+  tokenId: number
+): BytePairEncodeResult & {literalTokensMatch: boolean} {
+  return encodeLiteralTokenStatus(tokenizer, text, literal, tokenId);
+}
 
 function readModel(value: unknown) {
   validateRequirement(TOKENIZER_ID, isRecord(value), 'model must be a BPE object');
@@ -146,6 +164,12 @@ export class BytePairTokenizer {
   private readonly encoder = new TextEncoder();
   private readonly decoder = new TextDecoder('utf-8', {ignoreBOM: true});
 
+  static {
+    // Share the private encoder with the implementation helper without adding a public method.
+    encodeLiteralTokenStatus = (tokenizer, text, literal, tokenId) =>
+      tokenizer.encodeWithLiteralTokenStatus(text, literal, tokenId);
+  }
+
   constructor(tokenizerJSON: unknown) {
     validateRequirement(TOKENIZER_ID, isRecord(tokenizerJSON), 'tokenizerJSON must be an object');
     validateRequirement(
@@ -196,6 +220,38 @@ export class BytePairTokenizer {
 
   /** Reports vocabulary coverage for inputs containing bytes missing from the model. */
   encodeWithStatus(text: string, options: BytePairEncodeOptions = {}): BytePairEncodeResult {
+    return this.encodeText(text, options);
+  }
+
+  private encodeWithLiteralTokenStatus(text: string, literal: string, tokenId: number) {
+    validateRequirement(
+      TOKENIZER_ID,
+      literal.length > 0 && !literal.startsWith(' '),
+      'literal must be nonempty and must not begin with a ByteLevel prefix space'
+    );
+    const tracker = {
+      literal,
+      tokenId,
+      byteLength: this.encoder.encode(literal).length,
+      matchedCount: 0
+    };
+    const encoded = this.encodeText(text, {addSpecialTokens: false}, tracker);
+    let tokenCount = 0;
+    for (const id of encoded.tokenIds) {
+      if (id === tokenId) tokenCount++;
+    }
+    return {
+      ...encoded,
+      literalTokensMatch:
+        tracker.matchedCount === tokenCount && tokenCount === text.split(literal).length - 1
+    };
+  }
+
+  private encodeText(
+    text: string,
+    options: BytePairEncodeOptions,
+    tracker?: LiteralTokenTracker
+  ): BytePairEncodeResult {
     validateRequirement(TOKENIZER_ID, typeof text === 'string', 'text must be a Unicode string');
     validateTextLength(text, 'text.length');
     const markers = (options.addSpecialTokens ?? true) ? this.markers : undefined;
@@ -214,14 +270,52 @@ export class BytePairTokenizer {
         BYTE_PAIR_TOKENIZER_LIMITS.maximumTextLength
       );
       if ('id' in raw) {
+        if (
+          tracker &&
+          raw.id === tracker.tokenId &&
+          text.slice(raw.start, raw.end) === tracker.literal
+        ) {
+          tracker.matchedCount++;
+        }
         output.push(raw.id);
         continue;
       }
+      const literalStarts =
+        tracker && this.getNormalizedLiteralStarts(raw.text, normalized, tracker.literal);
       for (const part of splitAddedTokens(normalized, this.added.normalized)) {
-        if ('id' in part) output.push(part.id);
-        else {
-          for (const piece of this.preTokenize(part.text))
-            invalidCount += this.encodePiece(piece, output);
+        if ('id' in part) {
+          if (
+            tracker &&
+            part.id === tracker.tokenId &&
+            literalStarts?.has(part.start) &&
+            part.end - part.start === tracker.literal.length
+          ) {
+            tracker.matchedCount++;
+          }
+          output.push(part.id);
+        } else {
+          const starts: number[] | undefined = literalStarts && [];
+          for (const [index, piece] of this.preTokenize(part.text, starts).entries()) {
+            const firstToken = output.length;
+            const invalidBytes = this.encodePiece(piece, output);
+            invalidCount += invalidBytes;
+            if (
+              tracker &&
+              literalStarts &&
+              starts &&
+              invalidBytes === 0 &&
+              output.includes(tracker.tokenId, firstToken)
+            ) {
+              this.trackLiteralPiece(
+                tracker,
+                literalStarts,
+                piece,
+                part.start + starts[index],
+                output,
+                firstToken
+              );
+            }
+          }
         }
       }
     }
@@ -230,6 +324,66 @@ export class BytePairTokenizer {
       tokenIds: Uint32Array.from(output),
       status: {complete: invalidCount === 0 ? 1 : 0, invalidCount}
     };
+  }
+
+  private getNormalizedLiteralStarts(
+    text: string,
+    normalized: string,
+    literal: string
+  ): ReadonlySet<number> | undefined {
+    const sections = text.split(literal);
+    if (sections.length === 1) return undefined;
+    // Locate those same occurrences after normalization. Keep the full normalized
+    // chunk for pre-tokenization, where prefix insertion and merges depend on context.
+    const normalizedSections =
+      text === normalized ? sections : sections.map(section => this.normalize(section));
+    if (normalizedSections.join(literal) !== normalized) return undefined;
+    const starts = new Set<number>();
+    let offset = 0;
+    for (let index = 0; index < normalizedSections.length - 1; index++) {
+      offset += normalizedSections[index].length;
+      starts.add(offset);
+      offset += literal.length;
+    }
+    return starts;
+  }
+
+  private trackLiteralPiece(
+    tracker: LiteralTokenTracker,
+    literalStarts: ReadonlySet<number>,
+    piece: string,
+    sourceStart: number,
+    output: readonly number[],
+    firstToken: number
+  ): void {
+    const byteStarts = new Set<number>();
+    let previousStart = 0;
+    let byteOffset = 0;
+    for (
+      let start = piece.indexOf(tracker.literal);
+      start >= 0;
+      start = piece.indexOf(tracker.literal, start + tracker.literal.length)
+    ) {
+      if (literalStarts.has(sourceStart + start)) {
+        byteOffset += this.encoder.encode(piece.slice(previousStart, start)).length;
+        byteStarts.add(byteOffset);
+        previousStart = start;
+      }
+    }
+    byteOffset = 0;
+    for (let index = firstToken; index < output.length; index++) {
+      const id = output[index];
+      // A complete BPE piece has one byte per character of its model spelling.
+      const byteLength = this.model.tokenPieces.get(id)!.length;
+      if (
+        id === tracker.tokenId &&
+        byteLength === tracker.byteLength &&
+        byteStarts.has(byteOffset)
+      ) {
+        tracker.matchedCount++;
+      }
+      byteOffset += byteLength;
+    }
   }
 
   /** Joins bytes before UTF-8 decoding, even when a code point straddles token boundaries. */

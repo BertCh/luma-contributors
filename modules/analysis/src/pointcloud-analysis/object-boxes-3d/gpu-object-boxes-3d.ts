@@ -99,7 +99,9 @@ type ObjectBoxPorts = Pick<
  * Fits gravity-aligned 3D boxes to visible, labeled camera-space geometry. Each object's
  * coordinatewise quantiles are taken in one common gravity frame. Retained camera points are
  * reprojected around a retained point, then the footprint hull edges give the minimum-area
- * rectangle. No unseen support is extrapolated.
+ * rectangle. With cardinal up, a planar camera-axis origin can switch to zero if subtracting
+ * the anchor loses at least `minimumExtent / 256`. The height axis and tilted frames keep the
+ * retained-point anchor. No unseen support is extrapolated.
  *
  * Compile-time: grid, objectCount, labelEncoding, spatialContext, view shapes and optional port presence.
  * Per-frame: all view contents, including up, percentiles, invalidFractionThreshold,

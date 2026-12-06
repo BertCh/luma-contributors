@@ -36,12 +36,14 @@ import type {
   SpatialQueryStatus,
   SpatialQueryTrack
 } from './spatial-query-stages';
+import {getGraphViewPhysicalBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
 import type {SpatialQueryPixel} from './spatial-perception-tools';
 
 export type GPUQueryEndpoint = {
   readonly words: GPUQueryUintView;
   readonly frame: string;
   readonly point?: SpatialQueryPoint;
+  readonly unresolvedCountView?: GPUQueryUintView;
   readonly readStatus: () => Promise<SpatialQueryStatus>;
 };
 
@@ -52,13 +54,44 @@ function checkSamples(scope: GPUQueryScope, samples: GPUQueryPointSamples, lengt
   scope.check('pointSamples.validity', samples.validity, 'uint32', length);
 }
 
+function isInsidePixelAxis(coordinate: number, size: number): boolean {
+  return coordinate >= -0.5 && coordinate < size - 0.5;
+}
+
+/** Keep the packed coordinate on the same side of the sampler's half-open image boundary. */
+function packSamplingCoordinate(coordinate: number, size: number, inside: boolean): number {
+  const rounded = Math.fround(coordinate);
+  const upper = size - 0.5;
+  if (inside && rounded === upper) {
+    const word = Float32Array.of(rounded);
+    new Uint32Array(word.buffer)[0]--;
+    return word[0];
+  }
+  // -0.5 itself is in bounds. Its next smaller float32 is one ULP farther from zero.
+  if (!inside && rounded === -0.5) return -0.5 - 2 ** -24;
+  return rounded;
+}
+
 export function sampleQueryPoint(
   scope: GPUQueryScope,
   view: GPUQueryView,
   point: SpatialQueryPixel
 ): GPUQueryEndpoint {
   const {media, metricFrame, pointGrid, samplePoints} = view;
-  const pixels = scope.pixels(point.x, point.y);
+  // Rounding a JS coordinate to f32 before choosing the cell can cross a half-pixel boundary.
+  // The integer grid indices are exact in the packed view for all supported image dimensions.
+  const cell = (coordinate: number) => {
+    const lower = Math.floor(coordinate);
+    return lower + Number(coordinate >= lower + 0.5);
+  };
+  const insideHorizontal = isInsidePixelAxis(point.x, media.width);
+  const insideVertical = isInsidePixelAxis(point.y, media.height);
+  const pixels = samplePoints
+    ? scope.pixels(
+        packSamplingCoordinate(point.x, media.width, insideHorizontal),
+        packSamplingCoordinate(point.y, media.height, insideVertical)
+      )
+    : scope.pixels(cell(point.x), cell(point.y));
   const samples = samplePoints ? samplePoints(pixels) : pointGrid;
   validateRequirement(
     scope.id,
@@ -69,8 +102,17 @@ export function sampleQueryPoint(
   const words = createTransientView(scope.graph, scope.name('sampled-endpoint'), 'uint32', 8);
   scope.kernel('gather-point-sample', {
     invocationCount: 1,
-    constants: {WIDTH: media.width, HEIGHT: media.height, USE_GRID: Number(!samplePoints)},
-    declarations: 'override WIDTH: u32; override HEIGHT: u32; override USE_GRID: u32;',
+    constants: {
+      WIDTH: media.width,
+      HEIGHT: media.height,
+      USE_GRID: Number(!samplePoints),
+      INSIDE_FOOTPRINT: Number(insideHorizontal && insideVertical)
+    },
+    declarations: `${IS_FINITE_VALUE_WGSL}
+override WIDTH: u32;
+override HEIGHT: u32;
+override USE_GRID: u32;
+override INSIDE_FOOTPRINT: u32;`,
     bindings: [
       readWords('queryWords', pixels),
       readWords('positionWords', samples.positions),
@@ -81,22 +123,27 @@ export function sampleQueryPoint(
     ],
     body: `
 for (var word = 0u; word < 8u; word++) { answerWords[answerWordsOffset + word] = 0u; }
+if (INSIDE_FOOTPRINT == 0u) { return; }
 var row = 0u;
 if (USE_GRID != 0u) {
   let x = bitcast<f32>(queryWords[queryWordsOffset]);
   let y = bitcast<f32>(queryWords[queryWordsOffset + 1u]);
-  if (!(x >= -0.5 && y >= -0.5 && x < f32(WIDTH) - 0.5 && y < f32(HEIGHT) - 0.5)) { return; }
-  let lower = floor(vec2f(x, y));
-  let nearest = lower + select(vec2f(0.0), vec2f(1.0), vec2f(x, y) - lower >= vec2f(0.5));
-  row = u32(nearest.y) * WIDTH + u32(nearest.x);
+  if (!(x >= 0.0 && y >= 0.0 && x < f32(WIDTH) && y < f32(HEIGHT))) { return; }
+  row = u32(y) * WIDTH + u32(x);
 }
 if (validityWords[validityWordsOffset + row] == 0u) { return; }
+let depthWord = depthWords[depthWordsOffset + row];
+if (!isFiniteValueBits(depthWord) || bitcast<f32>(depthWord) <= 0.0) { return; }
+let positionBase = positionWordsOffset + 3u * row;
+if (!isFiniteValueBits(positionWords[positionBase]) ||
+    !isFiniteValueBits(positionWords[positionBase + 1u]) ||
+    !isFiniteValueBits(positionWords[positionBase + 2u])) { return; }
 for (var axis = 0u; axis < 3u; axis++) {
-  answerWords[answerWordsOffset + axis] = positionWords[positionWordsOffset + 3u * row + axis];
+  answerWords[answerWordsOffset + axis] = positionWords[positionBase + axis];
   answerWords[answerWordsOffset + 5u + axis] = normalWords[normalWordsOffset + 3u * row + axis];
 }
 answerWords[answerWordsOffset + 3u] = 1u;
-answerWords[answerWordsOffset + 4u] = depthWords[depthWordsOffset + row];
+answerWords[answerWordsOffset + 4u] = depthWord;
 `
   });
   const readStatus = scope.status(queryStatusWithoutRequiredCount(samples.status));
@@ -105,6 +152,7 @@ answerWords[answerWordsOffset + 4u] = depthWords[depthWordsOffset + row];
     words,
     frame: metricFrame,
     point: queryPixel(media, point.x, point.y),
+    unresolvedCountView: samples.status?.unresolvedCount,
     readStatus: approximate ? async () => ({...(await readStatus()), approximation: 1}) : readStatus
   };
 }
@@ -224,14 +272,36 @@ answerWords[answerWordsOffset + 11u] = u32((${firstFitComplete}) && (${secondFit
           ? [{...point, nx, ny, nz}]
           : [{...point, nx: null, ny: null, nz: null}];
       });
-      const status = combineQueryStatus(await first.readStatus(), await second.readStatus());
+      const firstStatus = await first.readStatus();
+      const secondStatus = await second.readStatus();
+      const firstUnresolved = first.unresolvedCountView;
+      const secondUnresolved = second.unresolvedCountView;
+      const sharedUnresolved =
+        firstUnresolved &&
+        secondUnresolved &&
+        firstUnresolved.byteOffset === secondUnresolved.byteOffset &&
+        getGraphViewPhysicalBufferIdentity(firstUnresolved) ===
+          getGraphViewPhysicalBufferIdentity(secondUnresolved);
+      const status = combineQueryStatus(
+        firstStatus,
+        sharedUnresolved ? {...secondStatus, unresolvedCount: undefined} : secondStatus
+      );
+      // A usable box fit is checked on the device. Each pixel sampler must
+      // supply its own certificate, including for a missing pixel in a mixed query.
+      const uncertifiedSampler =
+        (first.point !== undefined && firstStatus.complete !== 1) ||
+        (second.point !== undefined && secondStatus.complete !== 1);
+      const complete = status.complete === 1 && uncertifiedSampler ? undefined : status.complete;
       return {
         value: {
           distanceMeters: Number.isFinite(floats[0]) ? floats[0] : null,
           depthPoints,
           normalPoints
         },
-        status: words[11] === 0 || hasQueryCoverageLoss(status) ? {...status, complete: 0} : status
+        status: {
+          ...status,
+          complete: words[11] === 0 || hasQueryCoverageLoss(status) ? 0 : complete
+        }
       };
     }
   };
@@ -271,8 +341,11 @@ export function publishCrossView(
       const [x, y] = asFloatWords(await readPixels());
       const line = readLine && vector(asFloatWords(await readLine()), 0);
       const visibility = CROSS_VIEW_STATUS[code] ?? 'invalid';
-      const epipolarLine =
-        visibility !== 'invalid' && line?.every(Number.isFinite) ? line : undefined;
+      const rowStatus = await status();
+      const hasLine =
+        visibility !== 'invalid' ||
+        (code === GPU_CROSS_VIEW_POINT_QUERY_ROW_STATUS.invalidInput && rowStatus.complete === 1);
+      const epipolarLine = hasLine && line?.every(Number.isFinite) ? line : undefined;
       return {
         value: {
           visibility,
@@ -282,7 +355,7 @@ export function publishCrossView(
               : null,
           epipolarLine
         },
-        status: await status()
+        status: rowStatus
       };
     }
   };
@@ -294,6 +367,7 @@ export function publishQueryTrack(
   objectId: number
 ): SpatialQueryPublication<SpatialQueryTrack> {
   const {frameCount, frame, projection} = track;
+  const projectionMedia = projection && {...projection.media};
   // Match the producer's bounded frame count. Only one object track is published.
   validateCapacity(scope.id, 'tracks.frameCount', frameCount, 1, MAXIMUM_TRACK_FRAMES);
   const rowCount = track.objectId.length;
@@ -396,12 +470,12 @@ if (selectedRow != ${GPU_BACKGROUND_LABEL}u) {
         const velocity = words[base + 2] ? vector(floats, base + 7) : null;
         const visibility = position ? 'observed' : words[base + 3] ? 'occluded' : 'missing';
         const point =
-          projection &&
+          projectionMedia &&
           pixels &&
           Number.isFinite(pixels[index * 2]) &&
           Number.isFinite(pixels[index * 2 + 1])
             ? queryPixel(
-                {...projection.media, frameIndex, timestampMicroseconds},
+                {...projectionMedia, frameIndex, timestampMicroseconds},
                 pixels[index * 2],
                 pixels[index * 2 + 1]
               )

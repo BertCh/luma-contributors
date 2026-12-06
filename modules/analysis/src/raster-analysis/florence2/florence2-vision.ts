@@ -123,7 +123,8 @@ function applyDepthwise<Parameters>(
   return moveChannels(builder, {...source, values}, false);
 }
 
-function windowAttention<Parameters>(
+/** @internal Declares the partition, attention and crop for each window batch. */
+export function windowAttention<Parameters>(
   builder: Florence2Nodes<Parameters>,
   source: VisionTensor,
   name: string,

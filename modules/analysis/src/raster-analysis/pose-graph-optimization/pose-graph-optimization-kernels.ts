@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPU_QUATERNION_POSE_RECORD_LAYOUT} from '../../analysis-core/contracts/camera-geometry';
+import {
+  getGPUCameraRecordLoadWGSL,
+  GPU_CAMERA_GEOMETRY_WGSL,
+  GPU_POSE_RECORD_LAYOUT,
+  GPU_QUATERNION_POSE_RECORD_LAYOUT
+} from '../../analysis-core/contracts/camera-geometry';
 import {getDenseCholeskyWGSL} from '../../analysis-core/kernels/dense-solve-wgsl';
 import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {POSE_GRAPH_LIE_WGSL} from './pose-graph-lie-wgsl';
@@ -311,6 +316,22 @@ fn squaredWideResidual(residual: WideTangent) -> f32 {
   return dotTangent(rounded, rounded);
 }
 
+fn getWideSquaredRadius(residual: WideTangent) -> vec2f {
+  var sum = vec2f(0.0);
+  for (var word = 0u; word < 6u; word++) {
+    sum = sum_fp64(sum, mul_fp64(residual[word], residual[word]));
+  }
+  return sum;
+}
+
+fn getWideRadius(squared: vec2f, rounded: f32) -> vec2f {
+  let radius = vec2f(rounded, 0.0);
+  let remainder = sub_fp64(squared, mul_fp64(radius, radius));
+  // Rationalize sqrt(squared) - rounded. Replacing the denominator by 2 * rounded
+  // introduces a second-order error in the low word.
+  return sum_fp64(radius, vec2f(remainder.x / (2.0 * rounded), 0.0));
+}
+
 fn dotWideResidual(column: PoseTangent, residual: WideTangent) -> vec2f {
   var total = vec2f(0.0);
   for (var word = 0u; word < 6u; word++) {
@@ -341,8 +362,22 @@ fn getEdgeLossChange(before: WideTangent, after: WideTangent, afterSquared: f32,
     if (beforeRadius >= scale && afterRadius >= scale) {
       return mul_fp64(squaredChange, vec2f(scale / (beforeRadius + afterRadius), 0.0));
     }
-    // Remove the excess-radius square from the quadratic change on the outlying side.
-    let outlying = max(beforeRadius, afterRadius) - scale;
+    let outerRadius = max(beforeRadius, afterRadius);
+    if (scale < 0.5 * outerRadius) {
+      // Subtract the two losses on the scale of the linear tail. Combining an outer
+      // quadratic and an excess square here would cancel the entire Huber decrease.
+      let beforeWideSquared = getWideSquaredRadius(before);
+      let afterWideSquared = getWideSquaredRadius(after);
+      let grows = afterRadius > scale;
+      let outerSquared = select(beforeWideSquared, afterWideSquared, grows);
+      let innerSquared = select(afterWideSquared, beforeWideSquared, grows);
+      let offset = sum_fp64(mul_fp64(vec2f(scale, 0.0), vec2f(scale, 0.0)), innerSquared);
+      let magnitude = sub_fp64(mul_fp64(vec2f(scale, 0.0), getWideRadius(outerSquared, outerRadius)),
+        offset * 0.5);
+      return select(-magnitude, magnitude, grows);
+    }
+    // Near the transition the excess square correction is small and retains the wide change.
+    let outlying = outerRadius - scale;
     let correction = 0.5 * outlying * outlying;
     return sum_fp64(squaredChange * 0.5, vec2f(select(correction, -correction, afterRadius > scale), 0.0));
   }
@@ -371,15 +406,15 @@ fn loadInformationFactor(edge: u32) -> PoseMatrix {
 `;
 
 export const POSE_GRAPH_VALIDATE_EDGES_WGSL =
-  edgeEvaluationWGSL('poses') +
+  POSE_GRAPH_LIE_WGSL +
+  loadPoseWGSL('relativePoses') +
+  POSE_GRAPH_TOPOLOGY_WGSL +
+  getDenseCholeskyWGSL(6) +
   /* wgsl */ `
 override NODE_COUNT: u32;
-${POSE_GRAPH_TOPOLOGY_WGSL}
-${getDenseCholeskyWGSL(6)}
 `;
 
 export const POSE_GRAPH_VALIDATE_EDGES_BODY = /* wgsl */ `
-  initialLoss[initialLossOffset + index] = 0.0;
   let source = edgeNodes[edgeNodesOffset + index * 2u];
   let destination = edgeNodes[edgeNodesOffset + index * 2u + 1u];
   if (source >= NODE_COUNT || destination >= NODE_COUNT || source == destination ||
@@ -387,7 +422,7 @@ export const POSE_GRAPH_VALIDATE_EDGES_BODY = /* wgsl */ `
     atomicOr(&topologyState[topologyStateOffset + TOPOLOGY_INVALID], 1u);
     return;
   }
-  var factor: PoseMatrix;
+  var factor: array<f32, 36>;
   var word = informationOffset + index * 21u;
   for (var row = 0u; row < 6u; row++) {
     for (var column = 0u; column <= row; column++) {
@@ -403,10 +438,90 @@ export const POSE_GRAPH_VALIDATE_EDGES_BODY = /* wgsl */ `
   for (var component = 0u; component < 36u; component++) {
     informationFactors[informationFactorsOffset + index * 36u + component] = factor[component];
   }
+`;
+
+export const POSE_GRAPH_INITIAL_OBJECTIVE_WGSL =
+  edgeEvaluationWGSL('poses') +
+  LOAD_INFORMATION_FACTOR_WGSL +
+  POSE_GRAPH_WIDE_RESIDUAL_WGSL +
+  POSE_GRAPH_TOPOLOGY_WGSL +
+  GPU_CAMERA_GEOMETRY_WGSL +
+  getGPUCameraRecordLoadWGSL('initialRecords', 'pose') +
+  /* wgsl */ `
+fn getWideCameraCentre(rotation: mat3x3f, translation: vec3f) -> WidePosition {
+  var centre: WidePosition;
+  for (var axis = 0u; axis < 3u; axis++) {
+    let column = rotation[axis];
+    centre[axis] = sum_fp64(sum_fp64(mul_fp64(vec2f(-column.x, 0.0), vec2f(translation.x, 0.0)),
+      mul_fp64(vec2f(-column.y, 0.0), vec2f(translation.y, 0.0))),
+      mul_fp64(vec2f(-column.z, 0.0), vec2f(translation.z, 0.0)));
+  }
+  return centre;
+}
+
+fn getInitialErrorTranslation(
+  source: u32, destination: u32, sourcePose: RigidPose, measurement: RigidPose
+) -> WidePosition {
+  let sourceRecord = load_initialRecords(initialRecordsOffset + source * ${GPU_POSE_RECORD_LAYOUT.wordCount}u);
+  let destinationRecord = load_initialRecords(initialRecordsOffset + destination * ${GPU_POSE_RECORD_LAYOUT.wordCount}u);
+  let sourceRotation = poseRecordRotation(sourceRecord);
+  let destinationRotation = poseRecordRotation(destinationRecord);
+  let sourceTranslation = poseRecordTranslation(sourceRecord);
+  let destinationTranslation = poseRecordTranslation(destinationRecord);
+  var relative: WidePosition;
+  if (all(sourceRotation[0] == destinationRotation[0]) &&
+      all(sourceRotation[1] == destinationRotation[1]) &&
+      all(sourceRotation[2] == destinationRotation[2])) {
+    // A common rotation cancels. Do not rotate the public difference through two
+    // rounded bases just to recover the source-frame translation.
+    for (var axis = 0u; axis < 3u; axis++) {
+      relative[axis] = sub_fp64(vec2f(sourceTranslation[axis], 0.0),
+        vec2f(destinationTranslation[axis], 0.0));
+    }
+  } else {
+    let sourceCentre = getWideCameraCentre(sourceRotation, sourceTranslation);
+    let destinationCentre = getWideCameraCentre(destinationRotation, destinationTranslation);
+    var difference: WidePosition;
+    for (var axis = 0u; axis < 3u; axis++) {
+      difference[axis] = sub_fp64(destinationCentre[axis], sourceCentre[axis]);
+    }
+    relative = wideRotation(conjugateQuaternion(normalize(sourcePose.rotation)), difference);
+  }
+  for (var axis = 0u; axis < 3u; axis++) {
+    relative[axis] = sub_fp64(relative[axis], vec2f(measurement.translation[axis], 0.0));
+  }
+  return wideRotation(conjugateQuaternion(normalize(measurement.rotation)), relative);
+}
+`;
+
+export const POSE_GRAPH_INITIAL_OBJECTIVE_BODY = /* wgsl */ `
+  initialLoss[initialLossOffset + index] = 0.0;
   if (atomicLoad(&topologyState[topologyStateOffset + TOPOLOGY_INVALID]) != 0u) { return; }
-  let logarithm = poseLog(getEdgeError(getPredictedPose(index), index));
+  let source = edgeNodes[edgeNodesOffset + index * 2u];
+  let destination = edgeNodes[edgeNodesOffset + index * 2u + 1u];
+  let factor = loadInformationFactor(index);
+  let sourcePose = load_poses(source);
+  let destinationPose = load_poses(destination);
+  let measurement = load_relativePoses(index);
+  var error = getEdgeError(getPredictedPose(index), index);
+  var logarithm = poseLog(error);
   let residual = whiten(factor, tangentWords(logarithm.twist));
-  let squared = dotTangent(residual, residual);
+  var squared = dotTangent(residual, residual);
+  // Keep the established float32 objective where translation subtraction is well
+  // conditioned. For a cancelled component consult the same paired residual as the solver.
+  let operand = max(max(abs(sourcePose.translation), abs(destinationPose.translation)),
+    abs(measurement.translation));
+  let scale = max(operand.x, max(operand.y, operand.z));
+  let sensitive = abs(error.translation) <= vec3f(scale * 0x1p-18f);
+  if (scale > 0.0 && any(sensitive)) {
+    let position = getInitialErrorTranslation(source, destination, sourcePose, measurement);
+    let corrected = vec3f(position[0].x, position[1].x, position[2].x);
+    if (any(select(vec3<bool>(false), corrected != error.translation, sensitive))) {
+      error.translation = corrected;
+      logarithm = poseLog(error);
+      squared = squaredWideResidual(whitenWideResidual(factor, logarithm, position));
+    }
+  }
   let loss = getEdgeLoss(squared);
   if (!logarithm.valid || !isFiniteValue(squared) || !isFiniteValue(loss.objective)) {
     atomicOr(&topologyState[topologyStateOffset + INITIAL_NUMERICAL_FAILURE], 1u);

@@ -86,7 +86,12 @@ export const QUATERNION_NORM_FIXED_POINT = Object.freeze({
 export type GPUCameraPoint = readonly [number, number, number];
 export type GPUCameraPixel = readonly [number, number];
 export type GPUCameraQuaternion = readonly [number, number, number, number];
-export type GPUPinholeIntrinsics = Readonly<{fx: number; fy: number; cx: number; cy: number}>;
+export type GPUPinholeIntrinsics = Readonly<{
+  fx: number;
+  fy: number;
+  cx: number;
+  cy: number;
+}>;
 export type GPUBrownConradyDistortion = Readonly<{
   k1: number;
   k2: number;
@@ -538,7 +543,16 @@ fn composePoseRecords(
 }
 
 fn quaternionToRotation(quaternion: vec4f) -> mat3x3f {
-  let unit = normalize(quaternion);
+  let components = abs(quaternion);
+  let maximum = max(max(components.x, components.y), max(components.z, components.w));
+  var scaled = quaternion;
+  // Outside this range the sum of squares can overflow or lose normal precision.
+  // Leave the ordinary path intact and rescale extreme runtime values by a power of two.
+  if (maximum > 0.0 && (maximum < ${2 ** -60} || maximum > ${2 ** 60}.0)) {
+    let exponent = frexp(maximum).exp;
+    scaled = ldexp(quaternion, vec4i(-exponent));
+  }
+  let unit = normalize(scaled);
   let x = unit.x;
   let y = unit.y;
   let z = unit.z;

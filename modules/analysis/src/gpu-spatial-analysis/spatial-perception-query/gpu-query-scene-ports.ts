@@ -8,7 +8,9 @@ import type {MolmoCameraIntrinsics} from './molmo-grounding';
 import type {SpatialQueryMedia, SpatialQueryStatus} from './spatial-query-stages';
 
 export type GPUQueryUintView = GraphDataView<'uint32'>;
-export type GPUQueryStatusViews = {[Field in keyof SpatialQueryStatus]?: GPUQueryUintView};
+export type GPUQueryStatusViews = {
+  [Field in keyof SpatialQueryStatus]?: GPUQueryUintView;
+};
 
 export type GPUQueryMedia = Exclude<
   SpatialQueryMedia,
@@ -74,6 +76,7 @@ export type GPUQueryScene = {
     /** [persistent object ID, mask label] per box row. 0xffffffff marks a vacant ID or absent label. */
     readonly identities: GraphDataView<'uint32x2'>;
     readonly status?: GPUQueryStatusViews;
+    /** Class catalog captured per query. Published names must be unique. */
     readonly classNames: ReadonlyMap<number, string>;
     /** Names the common camera, rig or world frame. Transform boxes before binding a mixed-frame scene. */
     readonly metricFrame: string;

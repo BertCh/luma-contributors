@@ -46,16 +46,8 @@ export type GPUNeuralFlashAttentionProps = GPUNeuralKernelProps & {
   };
 };
 
-/**
- * Tiled multi-head attention with online softmax and optional fused rotary embedding of Q and K.
- * Fully masked rows are zeros. Nonfinite unmasked logits invalidate their output row.
- * Long key rows merge bounded tile summaries in a fixed binary tree. Wide channels use
- * lane-striped global loads. Compile-time: tensor and mask shapes, rotary layout and port
- * presence. Per-frame: all view contents, including scale and rotary offsets. The largest
- * summary binding is query rows × key tiles × (valueWidth + 3) float32 words.
- */
-export class GPUNeuralFlashAttention extends NeuralKernel implements GPUCommandNodeProducer {
-  constructor(props: GPUNeuralFlashAttentionProps) {
+class NeuralFlashAttention extends NeuralKernel implements GPUCommandNodeProducer {
+  constructor(props: GPUNeuralFlashAttentionProps, recoverCancelledDot: boolean) {
     const {
       id = 'neural-flash-attention',
       device,
@@ -178,7 +170,8 @@ export class GPUNeuralFlashAttention extends NeuralKernel implements GPUCommandN
       ...dimensions,
       maskStrides,
       parameters: parameters !== undefined,
-      rotary: rotation
+      rotary: rotation,
+      recoverCancelledDot: recoverCancelledDot && rotation === undefined && queryWidth > 1
     };
     const layout = planNeuralAttention(id, device, plan);
     super(id, device, output, outputLength, {
@@ -192,4 +185,25 @@ export class GPUNeuralFlashAttention extends NeuralKernel implements GPUCommandN
       })
     });
   }
+}
+
+/**
+ * Tiled multi-head attention with online softmax and optional fused rotary embedding of Q and K.
+ * Fully masked rows are zeros. Nonfinite unmasked logits invalidate their output row.
+ * Long key rows merge bounded tile summaries in a fixed binary tree. Wide channels use
+ * lane-striped global loads. Compile-time: tensor and mask shapes, rotary layout and port
+ * presence. Per-frame: all view contents, including scale and rotary offsets. The largest
+ * summary binding is query rows × key tiles × (valueWidth + 3) float32 words.
+ */
+export class GPUNeuralFlashAttention extends NeuralFlashAttention {
+  constructor(props: GPUNeuralFlashAttentionProps) {
+    super(props, false);
+  }
+}
+
+/** Uses the cached decoder's dot recovery for an already rotated causal prefix. @internal */
+export function createGPUNeuralPrefillAttention(
+  props: Omit<GPUNeuralFlashAttentionProps, 'rotary'>
+): NeuralKernel {
+  return new NeuralFlashAttention(props, true);
 }

@@ -202,7 +202,7 @@ export class GPUObjectTracks3D implements GPUCommandNodeProducer {
   ): readonly GPUCommandNode<Parameters>[] {
     const cached = this.commandNodes.get(graph);
     if (cached) return cached as readonly GPUCommandNode<Parameters>[];
-    const {id, sampleCount, rowCount, frameCount, views} = this.plan;
+    const {id, sampleCount, rowCount, frameCount, cameraToWorld, views} = this.plan;
     const {device} = graph;
     validateGraphViewsBelongToGraph(id, graph, Object.values(views));
     for (const [name, view] of Object.entries(views)) {
@@ -234,7 +234,7 @@ export class GPUObjectTracks3D implements GPUCommandNodeProducer {
       device,
       id,
       'trajectory XYZ scratch',
-      12 * rowCount,
+      (cameraToWorld ? 24 : 12) * rowCount,
       'reduce the frame or object count'
     );
     validateGPUStorageBindingByteLength(

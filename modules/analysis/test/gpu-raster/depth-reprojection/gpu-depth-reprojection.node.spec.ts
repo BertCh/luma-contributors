@@ -5,8 +5,12 @@
 import {Buffer} from '@luma.gl/core';
 import type {GraphDataView} from '@luma.gl/graph/gpu-core';
 import {afterEach, expect, it} from 'vitest';
-import {WgslReflect} from 'wgsl_reflect';
+import {WgslExec, WgslParser, WgslReflect} from 'wgsl_reflect';
 import {packGPUPinholeRecord} from '../../../src/analysis-core/contracts/camera-geometry';
+import {
+  getDepthReprojectionProjectWGSL,
+  getDepthReprojectionResolveWGSL
+} from '../../../src/raster-analysis/depth-reprojection/depth-reprojection-kernels';
 import {
   GPUDepthReprojection,
   GPUDepthReprojectionOperation,
@@ -18,6 +22,7 @@ import {
   createKernelAuditContext,
   getAuditResourceCounts
 } from '../../analysis-core/kernel-audit/kernel-audit-context';
+import {installInterpreterFixes} from '../../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
 import {
   getGPUCommandNodeKernelSources,
   getStorageBindingCount
@@ -31,16 +36,24 @@ import {
   atPixelBoundary,
   clippedDepthStep,
   depthStep,
+  disjointSourceRay,
   equalCollision,
   makeFrameGapScene,
   magnifiedDepthStep,
+  independentFocalEdge,
   missingBorder,
+  narrowSourceInterval,
   nearCollision,
+  nearRigidSourceRay,
+  offAxisTie,
+  openSourceEdge,
   referenceDepthReprojection,
   rolledPlane,
+  seededRollScenes,
   rotatedCollision,
   shiftedPrincipalPoints,
   sparsePlane,
+  translatedAxialTie,
   translatedPixelBoundary,
   translatedPlane,
   translation
@@ -423,9 +436,15 @@ it('declares separated depth and tie atomics with bounded scratch and captures t
     expect(new WgslReflect(source).entry.compute, id).toHaveLength(1);
     expect(getStorageBindingCount(source), id).toBeLessThanOrEqual(8);
   }
-  expect(sources[0].source).toContain('determinant(rotation) - 1.0');
-  expect(sources[0].source).toContain('let gram = rotation * transpose(rotation)');
-  expect(sources[0].source).toContain('hasOrthonormalRows(transpose(rotation))');
+  expect(sources[0].source).toContain(
+    'determinantError = abs(dot(rotation[0], cross(rotation[1], rotation[2])) - 1.0)'
+  );
+  expect(sources[0].source).toContain(
+    'columnError = matrixPoseGramError(rotation[0], rotation[1], rotation[2])'
+  );
+  expect(sources[0].source).toContain('rowError = matrixPoseGramError(rows[0], rows[1], rows[2])');
+  expect(sources[0].source).toContain('return hasValidSharedMappingRotation(rotation)');
+  expect(sources[0].source).toContain('return poseConvertIsRigid(rotation)');
   expect(sources[1].source).toContain('atomicMin(&nearestDepth');
   expect(sources[1].source).toContain('numerator >= halfBoundary * point.z');
   expect(sources[1].constants).toMatchObject({WIDTH: 3, OUTPUT_WIDTH: 4, OUTPUT_HEIGHT: 2});
@@ -466,6 +485,21 @@ it('declares distinct logical outputs on the current grid in the operation form'
     () =>
       new GPUDepthReprojectionOperation({...props, output: {...props.output, depth: 'previous'}})
   ).toThrow(/^depth-reprojection outputs\.depth.*no other port uses/);
+  const id = 'operation-validation';
+  const refuse = (changes: Partial<DepthReprojectionOperationProps>, message: RegExp) =>
+    expect(() => new GPUDepthReprojectionOperation({...props, id, ...changes})).toThrow(message);
+  refuse({input: null as never}, /^operation-validation input must declare a depth value name/);
+  refuse(
+    {freshDepth: null as never},
+    /^operation-validation freshDepth must declare a depth value name/
+  );
+  refuse({output: null as never}, /^operation-validation output must declare depth, validity, age/);
+  refuse(
+    {output: {...props.output, status: null as never}},
+    /^operation-validation output\.status must map approximation to a scalar value name/
+  );
+  refuse({outputGrid: {width: 4097, height: 1}}, /^operation-validation outputGrid\.width.*4096/);
+  refuse({fillRadius: 5}, /^operation-validation fillRadius.*0.*4/);
   operation.destroy();
 });
 
@@ -630,4 +664,285 @@ it('rejects reflections and both row and column rigidity failures while retainin
       0
     ]);
   }
+});
+
+it('does not fill when even the closed horizontal and vertical depth intervals are disjoint', () => {
+  // At (1,1), source X requires z <= 2 and source Y requires z >= 8/3.
+  const result = referenceDepthReprojection(disjointSourceRay());
+  expect([result.pixelStatus[3], result.validity[3], result.depth[3], result.age[3]]).toEqual([
+    3,
+    0,
+    NaN,
+    MISSING_AGE
+  ]);
+  expect([result.pixelStatus[2], result.validity[2], result.depth[2], result.age[2]]).toEqual([
+    0, 1, 4, 1
+  ]);
+});
+
+it('inverts the actual accepted near-rigid forward pose to classify the outer ray', () => {
+  // 513 / (1 + 1/1024) is inside the source, while multiplying puts it outside.
+  const result = referenceDepthReprojection(nearRigidSourceRay());
+  expect([result.pixelStatus[513], result.validity[513], result.depth[513]]).toEqual([1, 0, NaN]);
+});
+
+it('distinguishes an off-axis point below a half-pixel from the exact tie', () => {
+  expect(Array.from(referenceDepthReprojection(offAxisTie(0.5 - 2 ** -25)).depth)).toEqual([
+    NaN,
+    1,
+    NaN
+  ]);
+  expect(Array.from(referenceDepthReprojection(offAxisTie(0.5)).depth)).toEqual([NaN, NaN, 1]);
+  expect(Array.from(referenceDepthReprojection(openSourceEdge()).pixelStatus)).toEqual([0, 3]);
+});
+
+it('guards the forward and backward calculations against rounded half-pixel ties', () => {
+  const {graph, props} = fixture();
+  const kernels = getGPUCommandNodeKernelSources(
+    new GPUDepthReprojection(props).getCommandNodes(graph)
+  );
+  // The shader's original arithmetic loses each distinction before the boundary test.
+  expect(Math.fround(1 + offAxisTie(0.5 - 2 ** -25).transform[3])).toBe(1.5);
+  expect(Math.fround(Math.fround(1 / 82) * 41)).toBe(0.5 - 2 ** -25);
+  const forward = kernels.find(kernel => kernel.id === 'reprojection-check-project')!.source;
+  const backward = kernels.find(kernel => kernel.id === 'reprojection-check-resolve')!.source;
+  expect(forward).toContain('boundaryResidual');
+  expect(backward).toContain('homogeneousTargetRay');
+  expect(backward).not.toContain('interval.y + 0.000001');
+  expect(backward).not.toContain('inverseRotation = transpose(camera.rotation)');
+});
+
+it('matches 24 seeded asymmetric lattice rolls against the exact inverse coordinate map', () => {
+  for (const {scene, expected} of seededRollScenes()) {
+    // A signed permutation of axis-aligned rays leaves each float32 depth word intact.
+    expect(referenceDepthReprojection(scene)).toEqual(expected);
+  }
+});
+
+it('keeps the horizontal frustum edge independent of the other axis', () => {
+  for (const focal of [512, 716.8]) {
+    const expected = referenceDepthReprojection(independentFocalEdge(focal));
+    expect([expected.pixelStatus[3], expected.validity[3], expected.depth[3]]).toEqual([3, 0, NaN]);
+  }
+  // The stored homogeneous direction uses two differently rounded products.
+  const verticalFocal = Math.fround(716.8);
+  const directionX = Math.fround(3 * verticalFocal);
+  const directionZ = Math.fround(1344 * verticalFocal);
+  expect(Math.fround(directionZ / 2 - Math.fround(224 * directionX))).toBe(0.03125);
+  const {graph, props} = fixture();
+  const resolve = getGPUCommandNodeKernelSources(
+    new GPUDepthReprojection(props)
+      .getCommandNodes(graph)
+      .filter(node => node.id.endsWith('-resolve'))
+  )[0].source;
+  expect(resolve).toContain('separablePlaneSign');
+  const declarations = resolve.slice(
+    resolve.indexOf('const ORIENT_MAXIMUM_SPAN:'),
+    resolve.indexOf('fn isOutside')
+  );
+  const source = `
+    @group(0) @binding(0) var<storage, read> input: array<f32>;
+    @group(0) @binding(1) var<storage, read_write> output: array<f32>;
+    struct CameraMapping { previousIntrinsics: array<f32, 4> }
+    const WIDTH = 1u;
+    const HEIGHT = 1u;
+    fn focalLengthOf(intrinsics: array<f32, 4>) -> vec2f { return vec2f(intrinsics[0], intrinsics[1]); }
+    fn principalPointOf(intrinsics: array<f32, 4>) -> vec2f { return vec2f(intrinsics[2], intrinsics[3]); }
+    ${declarations}
+    @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) invocation: vec3u) {
+      let caseOffset = 2u * invocation.x;
+      let focal = vec2f(input[caseOffset], input[caseOffset + 1u]);
+      output[invocation.x] = separablePlaneSign(vec2f(-224.0, 3.0), vec2f(0.0),
+        0.5, focal, 0.5 * (focal.x * focal.y) - 224.0 * (3.0 * focal.y));
+    }
+  `;
+  const signs = Float32Array.of(99, 99, 99, 99);
+  const restore = installInterpreterFixes();
+  try {
+    new WgslExec(new WgslParser().parse(source)).dispatchWorkgroups('main', 4, {
+      0: {0: Float32Array.of(1344, 512, 1344, 716.8, 1536, 716.8, 1024, 716.8), 1: signs}
+    });
+  } finally {
+    restore();
+  }
+  // Signs of current fx / 2 minus 224 * 3. Zero is the excluded edge.
+  expect(Array.from(signs)).toEqual([0, 0, 1, -1]);
+});
+
+it('keeps a representable witness between two frustum crossings that round to the same depth', () => {
+  const scene = narrowSourceInterval();
+  const witness = 1 + 2 ** -23;
+  expect(witness).toBeGreaterThan(scene.transform[7] / 2.5);
+  expect(witness).toBeLessThan(scene.transform[3] / 1.5);
+  const expected = referenceDepthReprojection(scene);
+  expect([expected.pixelStatus[8], expected.validity[8], expected.depth[8]]).toEqual([1, 1, 2]);
+
+  const {declarations} = getDepthReprojectionResolveWGSL(false, false);
+  const clipping = declarations.slice(
+    declarations.indexOf('const ORIENT_MAXIMUM_SPAN:'),
+    declarations.indexOf('fn sourcePlanes')
+  );
+  const source = `
+    @group(0) @binding(0) var<storage, read> input: array<f32>;
+    @group(0) @binding(1) var<storage, read_write> output: array<u32>;
+    ${clipping}
+    @compute @workgroup_size(1) fn main() {
+      let full = DepthInterval(vec3f(0.25, 1.0, 0.0), vec3f(2.0, 1.0, 0.0), 1u);
+      let lower = clipHalfSpace(full, -input[1], 2.5, false);
+      let interval = clipHalfSpace(lower, input[0], -1.5, true);
+      output[0] = interval.valid;
+    }
+  `;
+  const result = Uint32Array.of(99);
+  const restore = installInterpreterFixes();
+  try {
+    const interpreter = new WgslExec(new WgslParser().parse(source));
+    for (const [upperNumerator, lowerNumerator, valid] of [
+      [scene.transform[3], scene.transform[7], 1],
+      [1.5, scene.transform[7], 0],
+      [1.5 - 2 ** -23, scene.transform[7], 0],
+      [1.5, 2.5, 0]
+    ]) {
+      interpreter.dispatchWorkgroups('main', 1, {
+        0: {0: Float32Array.of(upperNumerator, lowerNumerator), 1: result}
+      });
+      expect(result[0]).toBe(valid);
+    }
+  } finally {
+    restore();
+  }
+});
+
+type HorizontalSplat = {
+  ray: number;
+  translation: number;
+  axialTranslation: number;
+  depth: number;
+  focal: number;
+  binBoundary: number;
+  principal: number;
+};
+
+function probeHorizontalSplat(cases: readonly HorizontalSplat[]): number[] {
+  const {declarations, body} = getDepthReprojectionProjectWGSL(false);
+  const exactArithmetic = declarations.slice(
+    declarations.indexOf('alias VoxelMagnitude'),
+    declarations.indexOf('override WIDTH:')
+  );
+  const tieDecision = declarations.slice(declarations.indexOf('fn projectedTieRoundsUp'));
+  // Execute the emitted X-axis branch. The interpreter's select only handles scalar conditions.
+  const horizontalDecision = body
+    .slice(body.indexOf('let numerator'), body.indexOf('if (numerator.y'))
+    .replaceAll('point.xy', 'point.x')
+    .replaceAll('numerator.x', 'numerator')
+    .replaceAll('boundaryAtDepth.x', 'boundaryAtDepth')
+    .replaceAll('roundUp.x', 'roundUp')
+    .replaceAll('focal.x', 'focal')
+    .replaceAll('binBoundary.x', 'binBoundary')
+    .replaceAll('principal.x', 'principal');
+  const source = `
+    @group(0) @binding(0) var<storage, read> input: array<f32>;
+    @group(0) @binding(1) var<storage, read_write> output: array<f32>;
+    ${exactArithmetic}
+    ${tieDecision}
+    struct Translation { translation: vec3f }
+    @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) invocation: vec3u) {
+      let base = 7u * invocation.x;
+      let camera = Translation(vec3f(input[base + 1u], 0.0, input[base + 2u]));
+      let sourceDepth = input[base + 3u];
+      let focal = input[base + 4u];
+      let binBoundary = input[base + 5u];
+      let principal = input[base + 6u];
+      let halfBoundary = binBoundary - principal;
+      let ray = vec3f(input[base], 0.0, 1.0);
+      let point = ray * sourceDepth + camera.translation;
+      ${horizontalDecision}
+      output[invocation.x] = select(0.0, 1.0, roundUp);
+    }
+  `;
+  const input = Float32Array.from(
+    cases.flatMap(sample => [
+      sample.ray,
+      sample.translation,
+      sample.axialTranslation,
+      sample.depth,
+      sample.focal,
+      sample.binBoundary,
+      sample.principal
+    ])
+  );
+  const output = new Float32Array(cases.length).fill(99);
+  const restore = installInterpreterFixes();
+  try {
+    new WgslExec(new WgslParser().parse(source)).dispatchWorkgroups('main', cases.length, {
+      0: {0: input, 1: output}
+    });
+  } finally {
+    restore();
+  }
+  return Array.from(output);
+}
+
+it('resolves the axial-translation splat from both sides of its half-pixel boundary', () => {
+  const movements = Float32Array.of(-0.25 - 2 ** -25, -0.25, -0.375, 0);
+  expect(Array.from(referenceDepthReprojection(translatedAxialTie(movements[0])).depth)).toEqual([
+    1,
+    NaN
+  ]);
+  expect(Array.from(referenceDepthReprojection(translatedAxialTie(movements[1])).depth)).toEqual([
+    NaN,
+    1
+  ]);
+  const cases = Array.from(movements, translation => ({
+    ray: 3,
+    translation,
+    axialTranslation: 0.75,
+    depth: 0.25,
+    focal: 1,
+    binBoundary: 0.5,
+    principal: 0
+  }));
+  expect(probeHorizontalSplat(cases)).toEqual([0, 1, 0, 1]);
+});
+
+it('picks the lower bin for the production ray one depth ULP below the half-pixel tie', () => {
+  // The replay's column 4 has ray X=(4-2)/64 and moves by -1/64 m.
+  // Its homogeneous residual simplifies exactly to Z/2 - 1.
+  const depthBelow = 2 - 2 ** -23;
+  const depths = [depthBelow, 2, 2 + 2 ** -22];
+  expect(depths.map(depth => depth / 2 - 1)).toEqual([-(2 ** -24), 0, 2 ** -23]);
+  const cases = depths.map(depth => ({
+    ray: 1 / 32,
+    translation: -1 / 64,
+    axialTranslation: 0,
+    depth,
+    focal: 64,
+    binBoundary: 3.5,
+    principal: 2
+  }));
+  expect(probeHorizontalSplat(cases)).toEqual([0, 1, 1]);
+});
+
+it('preserves the rounded comparison when the rounded products differ', () => {
+  const shared = {
+    ray: 0.125,
+    depth: 0.5 - 2 ** -24,
+    focal: 1.25,
+    axialTranslation: 0.375,
+    binBoundary: 0.5
+  };
+  const cases = [
+    {...shared, principal: 0.125, translation: Math.fround(0.2 - 2 ** -26)},
+    {...shared, principal: 0.25, translation: Math.fround(0.1125)}
+  ];
+  // Here the exact residual would give the opposite answer in both directions.
+  // These small dyadic terms give an exact residual even in binary64.
+  expect(
+    cases.map(
+      sample =>
+        sample.focal * (sample.ray * sample.depth + sample.translation) -
+        (sample.binBoundary - sample.principal) * (sample.depth + sample.axialTranslation)
+    )
+  ).toEqual([-(2 ** -29), 2 ** -29]);
+  expect(probeHorizontalSplat(cases)).toEqual([1, 0]);
 });

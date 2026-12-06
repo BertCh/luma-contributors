@@ -72,3 +72,96 @@ export const QUATERNION_NORM_BOUNDARY_CASES = [
   {words: Float32Array.of(1, 0.0447213, 0, 0, 0, 0, 0), accepted: true},
   {words: Float32Array.of(1, 0.0447215, 0, 0, 0, 0, 0), accepted: false}
 ] as const;
+
+/** Deterministic asymmetric poses constructed by rotating basis vectors with Rodrigues' formula. */
+export function getSeededCameraCases() {
+  let seed = 0xc7a45cc2;
+  function uniform() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  }
+  type Vector = readonly [number, number, number];
+  const basis: readonly Vector[] = [
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1]
+  ];
+  return Array.from({length: 24}, (_, index) => {
+    const axis: Vector = [0.2 + uniform(), uniform() - 0.85, uniform() - 0.35];
+    const length = Math.hypot(...axis);
+    const [axisX, axisY, axisZ] = axis.map(value => value / length);
+    const angle = (index % 2 === 0 ? -1 : 1) * (0.35 + uniform() * 2);
+    const cosine = Math.cos(angle);
+    const sine = Math.sin(angle);
+    function rotate([x, y, z]: Vector, direction = 1): Vector {
+      const axialComponent = (axisX * x + axisY * y + axisZ * z) * (1 - cosine);
+      return [
+        cosine * x + (axisY * z - axisZ * y) * sine * direction + axisX * axialComponent,
+        cosine * y + (axisZ * x - axisX * z) * sine * direction + axisY * axialComponent,
+        cosine * z + (axisX * y - axisY * x) * sine * direction + axisZ * axialComponent
+      ];
+    }
+    const translation: Vector = [1 - uniform() * 2, 2 + uniform(), -2 - uniform()];
+    const columns = basis.map(vector => rotate(vector));
+    const inverseColumns = basis.map(vector => rotate(vector, -1));
+    const inverseTranslation = rotate([-translation[0], -translation[1], -translation[2]], -1);
+    const matrix = translation.flatMap((value, row) => [
+      ...columns.map(column => column[row]),
+      value
+    ]);
+    const inverse = inverseTranslation.flatMap((value, row) => [
+      ...inverseColumns.map(column => column[row]),
+      value
+    ]);
+    const halfSine = Math.sin(angle / 2);
+    const quaternion = [
+      axisX * halfSine,
+      axisY * halfSine,
+      axisZ * halfSine,
+      Math.cos(angle / 2),
+      ...translation
+    ];
+    const rotation = matrix.filter((_, word) => word % 4 !== 3);
+    const point: Vector = [-3 * uniform(), 2 + uniform(), 4 + 2 * uniform()];
+    const applyPose = (vector: Vector): Vector => {
+      const [x, y, z] = rotate(vector);
+      return [x + translation[0], y + translation[1], z + translation[2]];
+    };
+    const worldPoint = applyPose(point);
+    const twicePoint = applyPose(worldPoint);
+    const intrinsics = [40 + 10 * uniform(), 23 + 5 * uniform(), -0.5 + uniform(), 9 + uniform()];
+    const [focalX, focalY, centreX, centreY] = intrinsics;
+    const pixel: readonly [number, number] = [
+      (point[0] * focalX) / point[2] + centreX,
+      (point[1] * focalY) / point[2] + centreY
+    ];
+    return {
+      matrix,
+      inverse,
+      quaternion,
+      rotation,
+      translation,
+      point,
+      worldPoint,
+      twicePoint,
+      intrinsics,
+      pixel
+    };
+  });
+}
+
+/** The exact product of the packed diagonal and shear is below 0.002; binary32 rounds it up. */
+export const ROUNDED_GRAM_BOUNDARY_POSE = Float32Array.of(
+  0.9999979734420776,
+  0.0020000040531158447,
+  0,
+  0,
+  0,
+  0.9999979734420776,
+  0,
+  0,
+  0,
+  0,
+  1,
+  0
+);

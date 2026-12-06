@@ -9,6 +9,7 @@ import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {GPUSmolVLMFrameTiles} from '../../../src/raster-analysis/video-frame-tensor/index';
 import {createOutputBuffer, readUint32, submitGraph} from '../../utils/gpu-contributor-test-utils';
+import {createSeededRandom} from '../../utils/wgsl-module-harness';
 import {requireTestDevice} from '../../utils/require-test-device';
 import {
   referenceSmolVLMFrameTile,
@@ -100,11 +101,23 @@ it('recomputes ordered RGBA tiles after an unavailable frame or a malformed avai
     expect(referenceSmolVLMFrameTile(SMOLVLM_TEST_RGBA, 0, 0, 0, 0)).not.toEqual(
       referenceSmolVLMFrameTile(secondFrame, 0, 0, 0, 0)
     );
+    const random = createSeededRandom(0x881f92);
+    const randomFrame = Uint8Array.from(SMOLVLM_TEST_RGBA, () => Math.floor(random() * 256));
+    const probes = Array.from({length: 24}, (_, index) => ({
+      column: index % 3 === 0 ? 0 : Math.floor(random() * 512),
+      row: index % 3 === 1 ? 511 : Math.floor(random() * 512),
+      channel: index % 3,
+      tile: index % 9
+    }));
+    let firstSamples: number[] | undefined;
     for (const [availabilityWord, bytes] of [
       [1, SMOLVLM_TEST_RGBA],
       [0, SMOLVLM_TEST_RGBA],
       [2, SMOLVLM_TEST_RGBA],
-      [1, secondFrame]
+      [1, secondFrame],
+      [1, randomFrame],
+      [0xffffffff, randomFrame],
+      [1, randomFrame]
     ] as const) {
       texture.writeData(bytes);
       availability.write(Uint32Array.of(availabilityWord));
@@ -125,6 +138,21 @@ it('recomputes ordered RGBA tiles after an unavailable frame or a malformed avai
             6
           );
         }
+      }
+      if (bytes === randomFrame) {
+        const samples: number[] = [];
+        for (const {tile, column, row, channel} of probes) {
+          const {color, valid} = await destinations.probe(tile, column, row, channel);
+          const expected = usable
+            ? referenceSmolVLMFrameTile(bytes, tile, column, row, channel)
+            : 0;
+          // Both filters round to exact bytes; normalization uses at most three f32 unit roundoffs.
+          expect(Math.abs(color - expected)).toBeLessThanOrEqual(6 * 2 ** -24);
+          expect(valid).toBe(usable);
+          samples.push(color);
+        }
+        if (usable && firstSamples) expect(samples).toEqual(firstSamples);
+        else if (usable) firstSamples = samples;
       }
     }
   } finally {

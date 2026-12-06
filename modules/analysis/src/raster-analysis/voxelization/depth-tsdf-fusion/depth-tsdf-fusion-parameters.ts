@@ -7,10 +7,10 @@ import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
 import {
   GPU_PINHOLE_RECORD_LAYOUT,
   GPU_POSE_RECORD_LAYOUT,
-  GPU_POSE_RIGIDITY_TOLERANCE,
   packGPUPinholeRecord,
   packGPUPoseRecord
 } from '../../../analysis-core/contracts/camera-geometry';
+import {VALID_MATRIX_POSE_BASIS_WGSL} from '../../../analysis-core/contracts/pose-record-convert-kernels';
 import {
   validateCapacity,
   validateFiniteNumber,
@@ -275,26 +275,16 @@ fn hasUsableTSDFPlacement() -> bool {
 
 export const DEPTH_TSDF_CAMERA_LIMITS_WGSL = /* wgsl */ `
 const TSDF_MAXIMUM_WEIGHT: f32 = ${MAXIMUM_WEIGHT}.0;
+${VALID_MATRIX_POSE_BASIS_WGSL}
 fn hasUsableTSDFIntrinsics(focal: vec2f, principal: vec2f) -> bool {
   return isFinitePosition(vec3f(focal, principal.x)) && isFiniteValue(principal.y) &&
     all(focal >= vec2f(${MINIMUM_FOCAL_LENGTH})) && all(focal <= vec2f(${MAXIMUM_PIXEL_PARAMETER}.0)) &&
     all(abs(principal) <= vec2f(${MAXIMUM_PIXEL_PARAMETER}.0));
 }
-fn hasUsableTSDFBasis(first: vec3f, second: vec3f, third: vec3f) -> bool {
-  if (!isFinitePosition(first) || !isFinitePosition(second) || !isFinitePosition(third) ||
-      any(abs(first) > vec3f(2.0)) || any(abs(second) > vec3f(2.0)) || any(abs(third) > vec3f(2.0))) {
-    return false;
-  }
-  // Include packed dot-product rounding above the tolerance used by the float64 packer.
-  let tolerance = ${GPU_POSE_RIGIDITY_TOLERANCE + 2 ** -20};
-  return abs(dot(first, first) - 1.0) <= tolerance && abs(dot(second, second) - 1.0) <= tolerance &&
-    abs(dot(third, third) - 1.0) <= tolerance && abs(dot(first, second)) <= tolerance &&
-    abs(dot(first, third)) <= tolerance && abs(dot(second, third)) <= tolerance &&
-    abs(dot(cross(first, second), third) - 1.0) <= tolerance;
-}
 fn hasUsableTSDFRotation(rotation: mat3x3f) -> bool {
-  let rows = transpose(rotation);
-  return hasUsableTSDFBasis(rows[0], rows[1], rows[2]) &&
-    hasUsableTSDFBasis(rotation[0], rotation[1], rotation[2]);
+  return isFinitePosition(rotation[0]) && isFinitePosition(rotation[1]) &&
+    isFinitePosition(rotation[2]) && all(abs(rotation[0]) <= vec3f(2.0)) &&
+    all(abs(rotation[1]) <= vec3f(2.0)) && all(abs(rotation[2]) <= vec3f(2.0)) &&
+    poseConvertIsRigid(rotation);
 }
 `;

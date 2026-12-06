@@ -78,6 +78,10 @@ function transform(vector: Triple, pose: ArrayLike<number>, isPoint: boolean): T
 export function unprojectDepthReference(input: ReferenceInput) {
   const {width, height, stride = 1, parameters, depthKind = 'z-depth'} = input;
   const intrinsics = parameters.intrinsics;
+  const [focalColumn, focalRow, principalColumn, principalRow, skew] =
+    intrinsics.length === 4
+      ? [intrinsics[0], intrinsics[1], intrinsics[2], intrinsics[3], 0]
+      : [intrinsics[0], intrinsics[4], intrinsics[2], intrinsics[5], intrinsics[1]];
   const pose = parameters.cameraToWorld ?? IDENTITY_POSE;
   const rows = [];
   for (let row = 0; row < height; row += stride) {
@@ -88,9 +92,9 @@ export function unprojectDepthReference(input: ReferenceInput) {
         depthKind === 'relative'
           ? source * (parameters.depthScale ?? 1) + (parameters.depthShift ?? 0)
           : source;
-      const observedRow = (row - intrinsics[5]) / intrinsics[4];
+      const observedRow = (row - principalRow) / focalRow;
       const observed = [
-        (column - intrinsics[2] - intrinsics[1] * observedRow) / intrinsics[0],
+        (column - principalColumn - skew * observedRow) / focalColumn,
         observedRow
       ] as const;
       const undistorted = parameters.distortion
@@ -100,8 +104,10 @@ export function unprojectDepthReference(input: ReferenceInput) {
         (input.inputComplete === undefined || input.inputComplete === 1) &&
         (input.mask === undefined || input.mask[pixelRow] !== 0) &&
         Number.isFinite(depth) &&
-        depth > 0 &&
-        undistorted !== undefined;
+        depth >= 2 ** -126 &&
+        depth <= 2 ** 48 &&
+        undistorted !== undefined &&
+        undistorted.every(Number.isFinite);
       let position: Triple = [NaN, NaN, NaN];
       let color = [0, 0, 0, 0];
       let normal = [0, 0, 0];
@@ -121,15 +127,19 @@ export function unprojectDepthReference(input: ReferenceInput) {
         }
         if (input.normals && (input.normalMask === undefined || input.normalMask[pixelRow] !== 0)) {
           const base = pixelRow * 3;
-          const direction = transform(
-            [input.normals[base], input.normals[base + 1], input.normals[base + 2]],
-            pose,
-            false
-          );
-          const length = Math.hypot(...direction);
-          if (Number.isFinite(length) && length > 0) {
-            normal = direction.map(component => component / length);
-            normalValidity = 1;
+          const sourceNormal: Triple = [
+            input.normals[base],
+            input.normals[base + 1],
+            input.normals[base + 2]
+          ];
+          const sourceMagnitude = Math.max(...sourceNormal.map(Math.abs));
+          if (sourceMagnitude >= 2 ** -60 && sourceMagnitude <= 2 ** 60) {
+            const direction = transform(sourceNormal, pose, false);
+            const length = Math.hypot(...direction);
+            if (Number.isFinite(length) && length > 0) {
+              normal = direction.map(component => component / length);
+              normalValidity = 1;
+            }
           }
         }
       }

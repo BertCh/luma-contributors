@@ -76,7 +76,8 @@ export type GPUCameraRigFrameAvailabilityOptions = Readonly<{
  * Alignment consumes only integer microsecond timestamps and the offsets. It does not undistort,
  * convert time origins, infer a hardware dropout from cadence, or borrow a frame from outside
  * the supplied windows. Source and reference times are safe integer numbers or bigint
- * microseconds. Frame indices are safe nonnegative integer numbers.
+ * microseconds. A usable frame must fit the signed 64-bit source stamp. Frame indices are
+ * safe nonnegative integer numbers.
  */
 export class CameraRigFrameSynchronizer {
   readonly id: string;
@@ -124,6 +125,12 @@ export class CameraRigFrameSynchronizer {
     windows: GPUCameraRigFrameWindows<Frame, Timestamp>,
     previousFrameSet?: GPUCameraRigFrameSet<Frame, FrameTime, FrameTime>
   ): GPUCameraRigFrameSet<Frame, Timestamp, ReferenceTimestamp> {
+    validateRequirement(
+      this.id,
+      typeof referenceTimestampMicroseconds === 'bigint' ||
+        Number.isSafeInteger(referenceTimestampMicroseconds),
+      'referenceTimestampMicroseconds must be a safe integer number or bigint'
+    );
     const reference = BigInt(referenceTimestampMicroseconds);
     const cameras = this.cameras.map(
       (camera, cameraIndex): GPUCameraRigFrameSelection<Frame, Timestamp> => {
@@ -150,6 +157,7 @@ export class CameraRigFrameSynchronizer {
           });
         }
 
+        packGPUFrameStamp({frameIndex, timestampMicroseconds}, this.id);
         const previous = previousFrameSet?.cameras[cameraIndex];
         const stale =
           previous?.cameraId === cameraId &&

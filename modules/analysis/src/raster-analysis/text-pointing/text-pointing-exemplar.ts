@@ -7,6 +7,8 @@ import {
   type GPUCommandGraph,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
+import {getExactFloat32ProductWGSL} from '../../analysis-core/kernels/exact-float32-product-wgsl';
+import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
 import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {RECTANGULAR_GRID_COORDINATE_WGSL} from '../../analysis-core/kernels/rectangular-grid-coordinate';
 import {UINT64_WGSL} from '../../analysis-core/kernels/uint64-wgsl';
@@ -183,7 +185,75 @@ export function createTextPointingExemplarNodes<Parameters>(
       queries: exemplarEmbedding,
       metric: 'cosine',
       output: {similarity: patchScores}
-    }).getCommandNodes(graph)
+    }).getCommandNodes(graph),
+    createWGSLKernelNode(graph, {
+      id: `${id}-recover-cancelled-cosine`,
+      operation: TEXT_POINTING_ID,
+      invocationCount: patchCount,
+      bindings: [
+        binding('exemplar', exemplarEmbedding),
+        binding('patches', patchEmbeddings),
+        binding('queryComplete', queryComplete),
+        binding('scores', patchScores, 'read_write')
+      ],
+      declarations:
+        IS_FINITE_VALUE_WGSL + UINT64_WGSL + getExactFloat32ProductWGSL(18) + SCALED_QUOTIENT_WGSL,
+      body: /* wgsl */ `
+// Cauchy-Schwarz bounds the sum of absolute dot terms by the product of the norms.
+// With float32 unit roundoff u, the n additions contribute gamma(n), and scaled
+// division, product and norm rounding add fixed and n-dependent error. At widths
+// up to 1024, 8*(n+8)*u covers these errors with headroom for relaxed division.
+let destination = scoresOffset + index;
+let score = scores[destination];
+let signUncertainty = f32(${embeddingWidth + 8}u) * ${2 ** -21};
+if (queryComplete[queryCompleteOffset] != 1u || !isFiniteValue(score) ||
+    abs(score) > signUncertainty) { return; }
+let first = patchesOffset + index * ${embeddingWidth}u;
+var exemplarScale = 0.0;
+var patchScale = 0.0;
+// At most 1024 finite float32 products have total magnitude below 2^266.
+// With units of 2^-298, 18 words hold the signed dot without overflow.
+var product: array<u32, 18>;
+for (var band = 0u; band < ${embeddingWidth}u; band++) {
+  let left = exemplar[exemplarOffset + band];
+  let right = patches[first + band];
+  exemplarScale = max(exemplarScale, abs(left));
+  patchScale = max(patchScale, abs(right));
+  addExactFloat32Product(&product, bitcast<u32>(left), bitcast<u32>(right), 1u, false);
+}
+let negative = (product[17] & 0x80000000u) != 0u;
+var carry = u32(negative);
+var leadingWord = 0u;
+for (var word = 0u; word < 18u; word++) {
+  let bits = select(product[word], ~product[word], negative);
+  let magnitude = bits + carry;
+  carry = u32(magnitude < bits);
+  product[word] = magnitude;
+  if (magnitude != 0u) { leadingWord = word + 1u; }
+}
+if (leadingWord == 0u) {
+  if (score != 0.0) { scores[destination] = 0.0; }
+  return;
+}
+// Keep delegated magnitudes when their nonzero sign already agrees with the exact dot.
+if (score != 0.0 && (score < 0.0) == negative) { return; }
+var exemplarLength = 0.0;
+var patchLength = 0.0;
+for (var band = 0u; band < ${embeddingWidth}u; band++) {
+  let left = getScaledQuotient(exemplar[exemplarOffset + band], exemplarScale, 1.0, 0);
+  let right = getScaledQuotient(patches[first + band], patchScale, 1.0, 0);
+  exemplarLength += left * left;
+  patchLength += right * right;
+}
+let high = leadingWord - 1u;
+let low = select(0u, product[max(high, 1u) - 1u], high > 0u);
+let mantissa = f32(product[high]) + f32(low) * 2.3283064365386963e-10;
+let scaledDot = getScaledQuotient(mantissa, exemplarScale, patchScale, i32(32u * high) - 298);
+let cosine = scaledDot / sqrt(exemplarLength * patchLength);
+// Keep a negative sign observable at a zero cutoff even if conversion flushes the magnitude.
+scores[destination] = select(cosine, -max(cosine, 1.1754943508222875e-38), negative);
+`
+    })
   ];
   if (capacity > 0) {
     nodes.push(

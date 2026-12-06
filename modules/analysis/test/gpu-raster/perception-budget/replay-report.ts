@@ -48,5 +48,5 @@ export function getPerceptionReportPath(
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '')
       .slice(0, 64) || 'unknown';
-  return `.typecheck/sp/streams/bench/perception-budget-${fields.map(slug).join('_')}.json`;
+  return `.typecheck/perception-budget/perception-budget-${fields.map(slug).join('_')}.json`;
 }

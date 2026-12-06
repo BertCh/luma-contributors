@@ -4,6 +4,11 @@
 
 import {createGPUComputeCommandNode, type GraphDataView} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
+import {ScalarData, WgslExec, WgslParser} from 'wgsl_reflect';
+import {
+  getDecodeSamplingDrawWGSL,
+  getDecodeSamplingLeavesWGSL
+} from '../../../src/analysis-core/neural-kernels/decode/decode-sampling-wgsl';
 import {
   GPUNeuralDecodeAttention,
   GPUNeuralKeyValueCache,
@@ -23,11 +28,14 @@ import {
 } from '../../../src/analysis-core/neural-kernels/decode/sampler-dispatch';
 import {
   createKernelAuditContext,
+  getAuditResourceCounts,
   type KernelAuditContext
 } from '../kernel-audit/kernel-audit-context';
 import {getParsedKernelSources} from '../../utils/gpu-contributor-test-utils';
+import {makeDecodeScoreProbe} from './decode-score-probe';
 import {
   appendReferenceCache,
+  CANCELLING_ATTENTION_CASES,
   rewindReferenceCache,
   referenceDecodeAttention,
   referenceMatVec,
@@ -453,6 +461,61 @@ it('delegates plain float32 MatVec with wide inputs and preflights the published
   }
 });
 
+it('packs exact parameter words over seeded asymmetric counter addresses', () => {
+  const bytes = new DataView(new ArrayBuffer(4));
+  const floatBits = (value: number) => {
+    bytes.setFloat32(0, value, false);
+    return bytes.getUint32(0, false);
+  };
+  let state = 943519;
+  const next = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state;
+  };
+  for (let caseIndex = 0; caseIndex < 24; caseIndex++) {
+    const seed = next();
+    const scenario = next();
+    const cell = next();
+    const step = next();
+    const draw = next();
+    const topK = caseIndex === 0 ? 0 : caseIndex === 23 ? 262144 : next() % 262145;
+    const topP = (next() + 1) / 2 ** 32;
+    const temperature = (1 + next() / 2 ** 32) * 2 ** (caseIndex - 12);
+    expect(
+      getGPUNeuralTokenSamplingParameterValues({
+        seed,
+        scenario,
+        cell,
+        step,
+        draw,
+        topK,
+        topP,
+        temperature
+      })
+    ).toEqual(
+      Uint32Array.of(
+        topK,
+        floatBits(topP),
+        floatBits(temperature),
+        seed,
+        scenario,
+        cell,
+        step,
+        draw
+      )
+    );
+    expect(getGPUNeuralRMSNormParameterValues(temperature)[0]).toBe(Math.fround(temperature));
+  }
+  for (const prop of ['seed', 'scenario', 'cell', 'step', 'draw'] as const) {
+    const words = {seed: 0, scenario: 0, cell: 0, step: 0, draw: 0};
+    for (const value of [-1, 2 ** 32, NaN, Infinity]) {
+      expect(() => getGPUNeuralTokenSamplingParameterValues({...words, [prop]: value})).toThrow(
+        `neural-token-sampling ${prop} must be an integer in [0, 4294967295]`
+      );
+    }
+  }
+});
+
 it('captures cache shape and declares the fixed tree and GPU-published status in bounded nodes', () => {
   const context = makeContext();
   const {device, graph, view} = context;
@@ -512,6 +575,190 @@ it('captures cache shape and declares the fixed tree and GPU-published status in
       .join('\n');
     expect(samplingSource).toContain('counterRandomUniform(key)');
     expect(samplingSource).toContain('LEAF_COUNT: u32 = 512u');
+  } finally {
+    device.destroy();
+  }
+});
+
+it('retains an exact unit residual in the generated decode dot reduction', () => {
+  const context = makeContext();
+  const {device, graph, view} = context;
+  try {
+    const attention = new GPUNeuralDecodeAttention({
+      device,
+      queryHeadCount: 1,
+      query: view('float32', 4),
+      cache: {
+        capacity: 2,
+        keyValueHeadCount: 1,
+        queryWidth: 4,
+        valueWidth: 1,
+        key: view('float32', 8),
+        values: view('float32', 2),
+        status: {count: view('uint32', 1)}
+      },
+      output: makeOutput(context, 1)
+    });
+    const node = attention
+      .getCommandNodes(graph)
+      .find(candidate => candidate.id.endsWith('-attention-compute'))!;
+    const [kernel] = getParsedKernelSources([node]).configurations;
+    const run = makeDecodeScoreProbe(kernel.source);
+    expect(run([4096, 4096, 1, 0], [0, 0, 0, 0, 4096, -4096, 1, 0])).toEqual([0, 1, 0.5, 1]);
+    for (const [caseIndex, {query, first, second, dots}] of CANCELLING_ATTENTION_CASES.entries()) {
+      for (const order of [
+        [0, 1, 2, 3],
+        [0, 2, 1, 3],
+        [3, 0, 2, 1]
+      ]) {
+        const permute = (row: readonly number[]) => order.map(channel => row[channel]);
+        expect
+          .soft(
+            run(permute(query), [...permute(first), ...permute(second)]),
+            `case ${caseIndex}, channels ${order.join(',')}`
+          )
+          .toEqual([dots[0] / 2, 1, dots[1] / 2, 1]);
+      }
+    }
+    let seed = 731;
+    for (let caseIndex = 0; caseIndex < 20; caseIndex++) {
+      seed = (seed * 16807) % 2147483647;
+      const large = 2 ** (13 + (seed % 25));
+      const residual = ((caseIndex % 2 ? -1 : 1) * (1 + (seed % 29))) / 8;
+      // The two powers cancel exactly. The signed dyadic residual scales by 1/2
+      // without rounding, even though it is absent from the large positive partial.
+      expect(run([large, large, 1, 0], [0, 0, 0, 0, large, -large, residual, 0])).toEqual([
+        0,
+        1,
+        residual / 2,
+        1
+      ]);
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+it('keeps a normal temperature-scaled logit difference when subtraction flushes subnormals', () => {
+  const {declarations} = getDecodeSamplingLeavesWGSL(2, 2);
+  const source = `
+    ${declarations}
+    @group(0) @binding(0) var<storage, read> inputs: array<f32>;
+    @group(0) @binding(1) var<storage, read_write> mass: array<f32>;
+    @compute @workgroup_size(1, 1, 1)
+    fn main() {
+      mass[0] = softmaxMass(bitcast<u32>(inputs[0]), bitcast<u32>(inputs[1]), inputs[2]);
+    }
+  `.replace(
+    /0x1p([+-]?\d+)f/gu,
+    (_, exponent: string) => `${(2 ** Number(exponent)).toExponential()}f`
+  );
+  const normalMinimum = 2 ** -126;
+  const output = new Float32Array(1);
+  const execution = new WgslExec(new WgslParser().parse(source));
+  const evaluate = execution._evalBinaryOp.bind(execution);
+  // Model a WGSL-permitted backend that flushes the result of f32 subtraction.
+  execution._evalBinaryOp = (node, context) => {
+    const result = evaluate(node, context);
+    return node.operator === '-' &&
+      result instanceof ScalarData &&
+      result.typeInfo.name === 'f32' &&
+      Math.abs(result.value) < normalMinimum
+      ? new ScalarData(0, result.typeInfo)
+      : result;
+  };
+  execution.dispatchWorkgroups('main', 1, {
+    0: {0: Float32Array.of(normalMinimum, 1.5 * normalMinimum, normalMinimum), 1: output}
+  });
+  // Exact scaled difference -0.5, with four exp ULPs at an output in [0.5, 1).
+  expect(Math.abs(output[0] - Math.exp(-0.5))).toBeLessThanOrEqual(4 * 2 ** -24);
+});
+
+it('keeps sorted subnormal logits distinct when subtraction flushes its operands', () => {
+  const leaves = getDecodeSamplingLeavesWGSL(2, 2);
+  const draw = getDecodeSamplingDrawWGSL(2);
+  const uniform = (0xad5b7105 >>> 8) / 2 ** 24;
+  const source = /* wgsl */ `
+    const sortedKeysOffset = 0u;
+    const sortedTokensOffset = 0u;
+    const parametersOffset = 0u;
+    const massesOffset = 0u;
+    const tokenOffset = 0u;
+    const completeOffset = 0u;
+    @group(0) @binding(0) var<storage, read> sortedKeys: array<u32>;
+    @group(0) @binding(1) var<storage, read> sortedTokens: array<u32>;
+    @group(0) @binding(2) var<storage, read> parameters: array<u32>;
+    @group(0) @binding(3) var<storage, read_write> masses: array<f32>;
+    @group(0) @binding(4) var<storage, read_write> token: array<u32>;
+    @group(0) @binding(5) var<storage, read_write> complete: array<u32>;
+    fn flushOperand(sample: f32) -> f32 {
+      return select(sample, 0.0, (bitcast<u32>(sample) & 0x7f800000u) == 0u);
+    }
+    ${leaves.declarations.replace(
+      /let (scaledDifference|difference) = ([^;]+) - ([^;]+);/gu,
+      'let $1 = flushOperand($2) - flushOperand($3);'
+    )}
+    ${draw.declarations}
+    @compute @workgroup_size(1, 1, 1)
+    fn main(@builtin(workgroup_id) group: vec3u) {
+      let index = group.x;
+      ${leaves.body}
+    }
+    @compute @workgroup_size(1, 1, 1)
+    fn choose() {
+      masses[1] = masses[2] + masses[3];
+      ${draw.body.replace('counterRandomUniform(key)', String(uniform))}
+    }
+  `.replace(
+    /0x1p([+-]?\d+)f/gu,
+    (_, exponent: string) => `${(2 ** Number(exponent)).toExponential()}f`
+  );
+  // The sorted bit keys for +0.75m and -0.75m, in descending order.
+  const keys = Uint32Array.of(0x80600000, 0x7f9fffff);
+  const parameters = Uint32Array.of(0, 0x3f800000, 0x00800000, 0, 0, 0, 0, 0);
+  const masses = new Float32Array(4);
+  const token = Uint32Array.of(99);
+  const complete = Uint32Array.of(99);
+  const program = new WgslExec(new WgslParser().parse(source));
+  const bindings = {
+    0: {0: keys, 1: Uint32Array.of(0, 1), 2: parameters, 3: masses, 4: token, 5: complete}
+  };
+  program.dispatchWorkgroups('main', [2, 1, 1], bindings);
+  program.dispatchWorkgroups('choose', 1, bindings);
+  const expectedMass = Math.exp(-1.5);
+  const firstTokenBoundary = 1 / (1 + expectedMass);
+  expect(uniform).toBeGreaterThan(0.5);
+  expect(uniform).toBeLessThan(firstTokenBoundary);
+  // The interpreter divides these operands exactly. Allow six exp ULPs in [1/8, 1/4).
+  expect(Math.abs(masses[3] - expectedMass)).toBeLessThanOrEqual(6 * 2 ** -26);
+  expect(masses[2]).toBe(1);
+  expect(token[0]).toBe(0);
+  expect(complete[0]).toBe(1);
+});
+
+it.each([
+  'greedy',
+  'sample'
+] as const)('registers an inspected %s sampler without duplicating scratch', mode => {
+  const context = makeContext();
+  const {device, graph, view} = context;
+  try {
+    const sampler = new GPUNeuralTokenSampling({
+      device,
+      vocabularySize: 8,
+      logits: view('float32', 8),
+      output: {token: view('uint32', 1), status: {complete: view('uint32', 1)}},
+      ...(mode === 'sample' ? {mode, parameters: view('uint32', 8)} : {mode})
+    });
+    const inspected = sampler.getCommandNodes(graph);
+    expect(inspected.length).toBeGreaterThan(0);
+    const before = getAuditResourceCounts(context);
+    graph.add(sampler);
+    expect(getAuditResourceCounts(context)).toEqual({
+      ...before,
+      nodes: before.nodes + inspected.length
+    });
+    expect(sampler.getCommandNodes(graph)).toBe(inspected);
   } finally {
     device.destroy();
   }

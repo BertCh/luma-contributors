@@ -24,6 +24,7 @@ import {
   validateMaximumCount,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import {encodeWithLiteralTokenStatus} from '../../analysis-core/neural-kernels/tokenizer/byte-pair-tokenizer';
 import {
   buildSmolVLMPrompt,
   type BytePairTokenizer,
@@ -196,13 +197,29 @@ export function resolveSmolVLMProps(props: GPUSmolVLMProps) {
   } else {
     const {tokenizer, messages} = prompt;
     const text = buildSmolVLMPrompt(messages, {imageTokenCount: model.imageTokenCount});
-    const encoded = tokenizer.encodeWithStatus(text, {addSpecialTokens: false});
+    const imagePlaceholder = '<image>';
+    const imageTokenId = model.imageTokenId;
+    if (text.includes(imagePlaceholder)) {
+      const tokenizerImageTokenId = tokenizer.getTokenId(imagePlaceholder);
+      validateRequirement(
+        id,
+        tokenizerImageTokenId === imageTokenId,
+        `model.imageTokenId must equal the tokenizer's <image> ID (received tokenizer ID ${tokenizerImageTokenId})`
+      );
+    }
+    const encoded = encodeWithLiteralTokenStatus(tokenizer, text, imagePlaceholder, imageTokenId);
     validateRequirement(
       id,
       encoded.status.complete === 1,
       'prompt must be fully covered by the supplied tokenizer vocabulary'
     );
     sourceIds = encoded.tokenIds;
+    // A swallowed placeholder can otherwise balance an image ID from normalized user text.
+    validateRequirement(
+      id,
+      encoded.literalTokensMatch,
+      'prompt image slot IDs must originate at rendered <image> placeholders'
+    );
   }
 
   const promptLimit = Math.min(

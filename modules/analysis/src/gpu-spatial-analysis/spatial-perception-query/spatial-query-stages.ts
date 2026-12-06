@@ -31,7 +31,10 @@ export type SpatialQueryMedia = {
   readonly height: number;
 } & (
   | {readonly kind: 'image'}
-  | ({readonly kind: 'video'; readonly frameIndex?: GPUCameraFrameStamp['frameIndex']} & (
+  | ({
+      readonly kind: 'video';
+      readonly frameIndex?: GPUCameraFrameStamp['frameIndex'];
+    } & (
       | {
           readonly timestampMicroseconds: GPUCameraFrameStamp['timestampMicroseconds'];
           readonly time?: never;
@@ -147,6 +150,7 @@ export type SpatialQueryLabelMask = {
   readonly objectId: number;
   /** Raster label value, independent of persistent object ID and detector row. */
   readonly labelValue: number;
+  readonly timestampMicroseconds?: GPUCameraFrameStamp['timestampMicroseconds'];
 };
 
 export type SpatialPerceptionToolValues = {

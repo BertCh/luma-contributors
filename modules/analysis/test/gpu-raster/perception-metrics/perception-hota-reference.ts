@@ -8,7 +8,12 @@ type Frame = {
   similarities: readonly number[];
 };
 
-type Pair = {referenceId: number; predictionId: number; similarity: number; weight: number};
+type Pair = {
+  referenceId: number;
+  predictionId: number;
+  similarity: number;
+  weight: number;
+};
 
 function bestExhaustiveMatch(
   rows: readonly Pair[][],
@@ -47,7 +52,7 @@ export function referenceHOTA(frames: readonly Frame[], thresholds: readonly num
             : 0),
         0
       );
-      return sum + (union > Number.EPSILON ? similarity / union : 0);
+      return sum + (union > 0 ? similarity / union : 0);
     }, 0);
 
   const matches = frames.flatMap(

@@ -67,6 +67,7 @@ it('passes fresh and propagated B depth through cross-view classification to loc
     const age = output(3);
     const pixelStatus = output(3);
     const pixels = output(2);
+    const lines = output(3);
     const rowStatus = output(1);
     const complete = output(1);
     const approximation = output(1);
@@ -74,7 +75,7 @@ it('passes fresh and propagated B depth through cross-view classification to loc
       ['a', {media: {...grid, kind: 'image', mediaIndex: 0}, metricFrame: 'camera metres'}],
       ['b', {media: {...grid, kind: 'image', mediaIndex: 1}, metricFrame: 'camera metres'}]
     ]);
-    const createScene = (excludePropagatedDepth: boolean) =>
+    const createScene = (excludePropagatedDepth: boolean, useSecondDepth = true) =>
       createGPUQueryScene({
         device,
         bindScene(graph) {
@@ -112,6 +113,11 @@ it('passes fresh and propagated B depth through cross-view classification to loc
               const result = {
                 pixels: importGraphBuffer(graph, 'projected-pixels', pixels, 'float32x2'),
                 rowStatus: uint('row-status', rowStatus),
+                ...(useSecondDepth
+                  ? {}
+                  : {
+                      epipolarLines: importGraphBuffer(graph, 'epipolar-lines', lines, 'float32x3')
+                    }),
                 status: {
                   complete: uint('complete', complete),
                   approximation: uint('approximation', approximation)
@@ -123,12 +129,14 @@ it('passes fresh and propagated B depth through cross-view classification to loc
                   secondGrid: grid,
                   queryPixels,
                   firstDepth: band('depth-a', depthA),
-                  secondDepth: {
-                    id: 'depth-b',
-                    format: 'float32',
-                    storage: {kind: 'buffer', values: reprojected.depth},
-                    validity: reprojected.validity
-                  },
+                  secondDepth: useSecondDepth
+                    ? {
+                        id: 'depth-b',
+                        format: 'float32',
+                        storage: {kind: 'buffer', values: reprojected.depth},
+                        validity: reprojected.validity
+                      }
+                    : undefined,
                   secondDepthPropagatedFraction: excludePropagatedDepth
                     ? reprojected.propagatedFraction
                     : undefined,
@@ -173,9 +181,15 @@ it('passes fresh and propagated B depth through cross-view classification to loc
       {type: 'points', coordinates: [{mm_ix: 1, x: 1.5, y: 0.5}]}
     ]);
 
+    // Exercise the line-producing mode for both invalid-projection cases.
+    const lineScene = createScene(false, false);
     // A malformed focal length arriving through the GPU parameter view invalidates the frame.
     crossParameters.write(Float32Array.of(0));
     expect(await scene.dispatch(call(1))).toMatchObject({
+      value: {visibility: 'invalid', point: null, epipolarLine: undefined},
+      status: {complete: 0, approximation: 0}
+    });
+    expect(await lineScene.dispatch(call(1))).toMatchObject({
       value: {visibility: 'invalid', point: null, epipolarLine: undefined},
       status: {complete: 0, approximation: 0}
     });
@@ -184,6 +198,24 @@ it('passes fresh and propagated B depth through cross-view classification to loc
     expect(invalid.multi_modal).toEqual([]);
     crossParameters.write(calibration);
     expect((await scene.dispatch(call(0))).value.visibility).toBe('hidden');
+
+    // Calibration is valid, but 4 / 2^-126 exceeds the projection cap. The ray
+    // still defines the epipolar line y = 0.
+    const unitPinhole = {fx: 1, fy: 1, cx: 0, cy: 0};
+    crossParameters.write(
+      getGPUCrossViewPointQueryParameterValues({
+        first: unitPinhole,
+        second: unitPinhole
+      })
+    );
+    crossPose.write(packGPUPoseRecord([1, 0, 0, 4, 0, 1, 0, 0, 0, 0, 1, 0]));
+    depthA.write(Float32Array.of(2 ** -126));
+    const outsideProjectionRange = await lineScene.dispatch(call(0));
+    expect(outsideProjectionRange).toMatchObject({
+      value: {visibility: 'invalid', point: null},
+      status: {complete: 1}
+    });
+    expect(outsideProjectionRange.value.epipolarLine?.map(word => word + 0)).toEqual([0, -1, 0]);
   } finally {
     for (const buffer of buffers) buffer.destroy();
   }

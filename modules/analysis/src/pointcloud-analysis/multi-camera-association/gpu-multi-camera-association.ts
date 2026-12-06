@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {Buffer} from '@luma.gl/core';
 import {
   getViewElementOffset,
   type GPUCommandGraph,
@@ -18,13 +19,15 @@ import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
+import {createGPUSpatialFrameFromCRS} from '../../analysis-core/contracts/spatial-frame-crs';
 import type {
   GPUBoundedResultStatusPort,
   GPUStatusScalar
 } from '../../analysis-core/contracts/status';
 import {
   captureConstructionFields,
-  captureWritableStatusFields
+  captureWritableStatusFields,
+  snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
@@ -45,7 +48,9 @@ import {
   GPU_MULTI_CAMERA_CALIBRATION_LAYOUT,
   GPU_MULTI_CAMERA_DETECTION_LAYOUT,
   GPU_MULTI_CAMERA_TRACK_LAYOUT,
+  GROUP_FIXED_WORDS,
   GROUP_HEADER_WORDS,
+  TRACK_STATE_RESIDUAL_WORDS,
   OBSERVATION_WORDS,
   REPORT_HEADER_WORDS
 } from './multi-camera-association-layout';
@@ -143,6 +148,8 @@ export type GPUMultiCameraAssociationProps = {
   /**
    * Caller-owned non-transient read/write state. Start with all words zero; preserve it between
    * ordered frame submissions. Each state buffer must have one writer and one track capacity/layout.
+   * Allocate with getGPUMultiCameraAssociationTrackStateWordCount for sub-ULP temporal matching.
+   * Earlier state allocations remain usable at float32 world-centre precision.
    * Do not use it as a published track table.
    */
   trackState: GraphDataView<'uint32'>;
@@ -184,6 +191,11 @@ export class GPUMultiCameraAssociation implements GPUCommandNodeProducer {
     validateMaximumCount(id, 'storage bindings', 8, device.limits.maxStorageBuffersPerShaderStage);
     for (const [name, view] of Object.entries(views)) {
       if (!view) continue;
+      validateRequirement(
+        id,
+        (view.buffer.usage & Buffer.STORAGE) !== 0,
+        `${name} buffer usage must include Buffer.STORAGE`
+      );
       validateMaximumCount(
         id,
         `${name} buffer bytes`,
@@ -203,7 +215,7 @@ export class GPUMultiCameraAssociation implements GPUCommandNodeProducer {
       detectionCount * embeddingDimension,
       detectionCount * detectionCount,
       detectionCount * trackCapacity,
-      GROUP_HEADER_WORDS + detectionCount * (7 + this.plan.cameras.length),
+      GROUP_HEADER_WORDS + detectionCount * (GROUP_FIXED_WORDS + this.plan.cameras.length),
       REPORT_HEADER_WORDS + detectionCount + trackCapacity,
       this.plan.output.boxes ? detectionCount * GPU_OBJECT_BOX_RECORD_LAYOUT.strideWords : 0
     );
@@ -228,8 +240,8 @@ export type MultiCameraAssociationPlan = ReturnType<typeof resolveMultiCameraAss
 
 // Each 32-bit published radix sort has eight passes with at most seven nodes per pass.
 const SORT_NODE_ALLOWANCE = 56;
-// Delegated indexed box transform/merge, including its parameter upload and scan.
-const BOX_TRANSFORM_NODE_ALLOWANCE = 16;
+// Delegated transform diagnostics and merge, including parameter uploads and scan.
+const BOX_TRANSFORM_NODE_ALLOWANCE = 18;
 
 function resolveMultiCameraAssociationProps(props: GPUMultiCameraAssociationProps) {
   const {
@@ -291,11 +303,37 @@ function resolveMultiCameraAssociationProps(props: GPUMultiCameraAssociationProp
     0,
     GPU_MULTI_CAMERA_MAXIMUM_EMBEDDING_DIMENSION
   );
+  const context = spatialContext && snapshotConstructionSpatialContext(spatialContext);
   resolveGPUSpatialContext(
     `${id} spatialContext`,
-    spatialContext ?? {coordinateSpace: 'planar', metric: 'native', units: 'meters'},
-    {coordinateSpaces: ['planar'], metrics: ['native'], units: ['meters'], measure: 'distance'}
+    {
+      ...(context ?? {coordinateSpace: 'planar', metric: 'native'}),
+      units: context?.units === undefined ? 'meters' : context.units
+    },
+    {
+      coordinateSpaces: ['planar'],
+      metrics: ['native'],
+      units: ['meters'],
+      measure: 'distance'
+    }
   );
+  const frame = context?.frame;
+  const unit = frame?.unit;
+  if (unit && unit.metersPerUnit === undefined) {
+    validateRequirement(
+      id,
+      /^(?:m|metre|metres|meter|meters)$/i.test(unit.name.trim()),
+      'spatialContext frame unit ' + unit.name + ' must identify metres or have metersPerUnit 1'
+    );
+  }
+  if (frame?.crs?.trim().startsWith('+')) {
+    const declaredUnit = createGPUSpatialFrameFromCRS(frame.crs).unit;
+    validateRequirement(
+      id,
+      !declaredUnit || declaredUnit.metersPerUnit === 1,
+      'spatialContext frame CRS unit ' + declaredUnit?.name + ' must be metres'
+    );
+  }
   const geometry = resolveCameraGeometry(
     id,
     cameraCount,
@@ -309,12 +347,22 @@ function resolveMultiCameraAssociationProps(props: GPUMultiCameraAssociationProp
   if (cameraValidity !== undefined)
     checkView(id, 'cameraValidity', cameraValidity, 'uint32', cameraCount);
   checkView(id, 'parameters', parameters, 'uint32', GPU_MULTI_CAMERA_PARAMETER_LAYOUT.wordCount);
-  checkView(
-    id,
-    'trackState',
+  validateSinglePackedView(
     trackState,
-    'uint32',
-    getGPUMultiCameraAssociationTrackStateWordCount(trackCapacity, embeddingDimension)
+    ['uint32'],
+    {id, contributor: 'GPUMultiCameraAssociation'},
+    'trackState'
+  );
+  const stateWords = getGPUMultiCameraAssociationTrackStateWordCount(
+    trackCapacity,
+    embeddingDimension
+  );
+  const legacyStateWords = stateWords - trackCapacity * TRACK_STATE_RESIDUAL_WORDS;
+  const hasStateResidual = trackState.length === stateWords;
+  validateRequirement(
+    id,
+    hasStateResidual || trackState.length === legacyStateWords,
+    'trackState must have ' + stateWords + ' rows or ' + legacyStateWords + ' rows for legacy state'
   );
   validateRequirement(
     id,
@@ -478,6 +526,7 @@ function resolveMultiCameraAssociationProps(props: GPUMultiCameraAssociationProp
     trackCapacity,
     embeddingDimension,
     trackState,
+    hasStateResidual,
     inputComplete,
     output: result,
     inputViews,

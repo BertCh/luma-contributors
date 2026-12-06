@@ -11,6 +11,7 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {createLoadBalancedForEachNode} from '../../analysis-core/kernels/load-balanced-for-each';
 import {createSaturatedCountScanNodes} from '../../analysis-core/kernels/scan-total';
+import {VOXEL_PLANE_ARITHMETIC_WGSL} from '../../analysis-core/kernels/voxel-plane-arithmetic-wgsl';
 import {
   createFillNode,
   createWGSLKernelNode,
@@ -38,10 +39,7 @@ import {
   TRIANGLE_SURFACE_BOUNDS_WGSL,
   TRIANGLE_SURFACE_WGSL
 } from './voxelization-mesh-wgsl';
-import {
-  VOXEL_GRID_COMPARISON_WGSL,
-  VOXEL_PLANE_ARITHMETIC_WGSL
-} from './voxelization-predicates-wgsl';
+import {VOXEL_GRID_COMPARISON_WGSL} from './voxelization-predicates-wgsl';
 
 export function getVolumeTriangleCount(input: GPUVolumeVoxelizationTriangleMesh): number {
   return input.indices?.length ?? input.positions.length / 3;

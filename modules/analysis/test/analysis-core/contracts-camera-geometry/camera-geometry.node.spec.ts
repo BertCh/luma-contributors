@@ -4,6 +4,20 @@
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {describe, expect, it} from 'vitest';
+import {Function as WgslFunction, Struct, WgslExec, WgslParser} from 'wgsl_reflect';
+import {CROSS_VIEW_PREPARE_DECLARATIONS} from '../../../src/raster-analysis/cross-view-point-query/cross-view-point-query-kernels';
+import {getDepthReprojectionClearWGSL} from '../../../src/raster-analysis/depth-reprojection/depth-reprojection-kernels';
+import {RIG_POSE_WGSL} from '../../../src/raster-analysis/rig-extrinsic-calibration/rig-pose-wgsl';
+import {DEPTH_SCALE_DRIFT_DECLARATIONS} from '../../../src/raster-analysis/depth-scale-consistency/depth-scale-consistency-kernels';
+import {OBJECT_TRACKS_POSE_VALIDATION_WGSL} from '../../../src/pointcloud-analysis/object-tracks-3d/object-tracks-3d-kernels';
+import {
+  ASSOCIATION_DECLARATIONS,
+  CAMERA_DECLARATIONS
+} from '../../../src/pointcloud-analysis/multi-camera-association/multi-camera-association-kernels';
+
+import {VALID_MATRIX_POSE_BASIS_WGSL} from '../../../src/analysis-core/contracts/pose-record-convert-kernels';
+import {DEPTH_TSDF_CAMERA_LIMITS_WGSL} from '../../../src/raster-analysis/voxelization/depth-tsdf-fusion/depth-tsdf-fusion-parameters';
+import {SPLAT_FRAME_CAMERA_WGSL} from '../../../src/splat-analysis/operations/splat-frame-projection-wgsl';
 import {
   composePoseRecords,
   getGPUCameraRecordLoadWGSL,
@@ -47,12 +61,14 @@ import {
 import {
   COMPOSED_POSE,
   DETERMINANT_ONE_SHEAR,
+  getSeededCameraCases,
   IDENTITY_POSE,
   NEAR_RIGID_POSE,
   ONE_SIDED_POSE,
   ONE_SIDED_POSE_TRANSPOSE,
   POSE_RECORD_CASES,
   QUATERNION_NORM_BOUNDARY_CASES,
+  ROUNDED_GRAM_BOUNDARY_POSE,
   SECOND_POSE
 } from './camera-geometry-oracle';
 
@@ -434,4 +450,180 @@ describe('GPUPoseRecordConvert construction and declaration', () => {
       device.destroy();
     }
   });
+});
+
+it('emits a matrix tolerance that rejects the first float32 shear beyond 0.002', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const converter = new GPUPoseRecordConvert(makeProps(graph));
+    const [{source}] = getGPUCommandNodeKernelSources(converter.getCommandNodes(graph));
+    const encodedTolerance = 1 / Number(source.match(/const denominator: u32 = (\d+)u;/)?.[1]);
+    const above = Math.fround(0.002);
+    const below = above - 2 ** -32;
+    for (const [shear, valid] of [
+      [below, true],
+      [above, false]
+    ] as const) {
+      const pose = Float32Array.from(IDENTITY_POSE);
+      pose[1] = shear;
+      // An identity shear has determinant 1 and an off-diagonal Gram entry exactly equal to shear.
+      expect(shear <= encodedTolerance).toBe(valid);
+      if (valid) expect(packGPUPoseRecord(pose)).toEqual(pose);
+      else expect(() => packGPUPoseRecord(pose)).toThrow('within 0.002');
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+it('matches independent float64 rotations, translations and pinhole arithmetic across a seeded batch', () => {
+  for (const row of getSeededCameraCases()) {
+    const {
+      matrix,
+      inverse,
+      quaternion,
+      rotation,
+      point,
+      worldPoint,
+      twicePoint,
+      intrinsics,
+      pixel
+    } = row;
+    const compare = (actual: ArrayLike<number>, expected: ArrayLike<number>) => {
+      expect(actual.length).toBe(expected.length);
+      for (let word = 0; word < actual.length; word++) {
+        // The seeded angles avoid singular quaternion branches. Budget 64 binary64
+        // roundoff contributions with input/intermediate magnitudes below 128.
+        expect(Math.abs(actual[word] - expected[word])).toBeLessThanOrEqual(64 * 2 ** -53 * 128);
+      }
+    };
+    const [x, y, z, w] = quaternion;
+    compare(quaternionToRotation([x, y, z, w]), rotation);
+    compare(rotationToQuaternion(rotation), [x, y, z, w]);
+    compare(transformPosePoint(matrix, point), worldPoint);
+    compare(invertPoseRecord(matrix), inverse);
+    compare(transformPosePoint(composePoseRecords(matrix, matrix), point), twicePoint);
+    compare(projectPinhole(point, intrinsics), pixel);
+    compare(unprojectPinhole(pixel, point[2], intrinsics), point);
+    expect(packGPUPoseRecord(matrix)).toEqual(Float32Array.from(matrix));
+    expect(packGPUQuaternionPoseRecord(quaternion)).toEqual(Float32Array.from(quaternion));
+    const [fx, fy, cx, cy] = intrinsics;
+    expect(packGPUPinholeRecord({fx, fy, cx, cy})).toEqual(Float32Array.from(intrinsics));
+    const [horizontal, vertical] = pixel;
+    expect(pixelCentreToEdge(horizontal)).toBe(horizontal + 0.5);
+    expect(pixelEdgeToCentre(vertical)).toBe(vertical - 0.5);
+  }
+});
+
+it('emits scale-before-normalize for quaternions whose binary32 squared norm overflows or underflows', () => {
+  const [large, small] = [2 ** 80, 2 ** -80];
+  expect(Math.fround(large * large)).toBe(Infinity);
+  expect(Math.fround(small * small)).toBe(0);
+  expect(GPU_CAMERA_GEOMETRY_WGSL).toMatch(
+    /ldexp\(quaternion,[^\n]+\);\s*}\s*let unit = normalize\(scaled\)/
+  );
+});
+
+it('accepts exactly the largest declared pose batch without allocating a device buffer', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const poseCount = MAXIMUM_GPU_POSE_RECORD_CONVERT_COUNT;
+    const conversion = new GPUPoseRecordConvert({
+      mode: 'invert',
+      poseCount,
+      records: createTransientView(graph, 'maximum-input', 'float32', poseCount * 12),
+      output: {
+        records: createTransientView(graph, 'maximum-output', 'float32', poseCount * 12),
+        rowStatus: createTransientView(graph, 'maximum-status', 'uint32', poseCount)
+      }
+    });
+    const [node] = conversion.getCommandNodes(graph);
+    expect(node.workload?.maximumInvocationCount).toBe(poseCount);
+  } finally {
+    device.destroy();
+  }
+});
+
+it.each([
+  ['conversion', VALID_MATRIX_POSE_BASIS_WGSL, 'poseConvertIsRigid(rotation)'],
+  [
+    'reprojection',
+    getDepthReprojectionClearWGSL(false, false).declarations,
+    'isProperRotation(rotation)'
+  ],
+  ['cross-view', CROSS_VIEW_PREPARE_DECLARATIONS, 'acceptsRotation(rotation)'],
+  ['rig calibration', RIG_POSE_WGSL, 'rigRotationIsProper(rotation)'],
+  ['scale drift', DEPTH_SCALE_DRIFT_DECLARATIONS, 'usableDriftPose(pose)'],
+  [
+    'object trajectory',
+    `${OBJECT_TRACKS_POSE_VALIDATION_WGSL}
+    ${GPU_CAMERA_GEOMETRY_WGSL}
+    fn isFinitePosition(value: vec3f) -> bool { return all(abs(value) <= vec3f(2.0)); }`,
+    'validPose(pose)'
+  ],
+  [
+    'association',
+    ASSOCIATION_DECLARATIONS +
+      CAMERA_DECLARATIONS.replace(
+        /fn validCamera\(camera: RigCamera\) -> bool \{[\s\S]*?let rotation = camera.cameraToOutput;/,
+        'fn validCamera(rotation: mat3x3f) -> bool {'
+      ),
+    'validCamera(rotation)'
+  ]
+])('matches the host on the same boundary pose words in %s', (_name, declarations, predicate) => {
+  const packed = ROUNDED_GRAM_BOUNDARY_POSE;
+  const product = packed[0] * packed[1];
+  expect(product).toBeLessThan(0.002);
+  expect(Math.fround(product)).toBe(Math.fround(0.002));
+  expect(packGPUPoseRecord(packed)).toEqual(packed);
+  const above = Float32Array.from(IDENTITY_POSE);
+  above[1] = Math.fround(0.002);
+  const below = above.slice();
+  below[1] -= 2 ** -32;
+  const diagonal = Float32Array.from(IDENTITY_POSE);
+  diagonal[4] = Math.fround(Math.sqrt(0.002));
+  diagonal[1] = -diagonal[4];
+  expect(diagonal[4] ** 2).toBeGreaterThan(0.002);
+  expect(() => packGPUPoseRecord(diagonal)).toThrow('within 0.002');
+  const input = Float32Array.of(...packed, ...IDENTITY_POSE, ...below, ...above, ...diagonal);
+  const output = new Uint32Array(5).fill(0xdeadbeef);
+  const source = /* wgsl */ `
+    @group(0) @binding(0) var<storage, read> records: array<f32>;
+    @group(0) @binding(1) var<storage, read_write> usable: array<u32>;
+    ${declarations}
+    @compute @workgroup_size(1)
+    fn main(@builtin(global_invocation_id) index: vec3u) {
+      let start = 12u * index.x;
+      var pose: array<f32, 12>;
+      for (var word = 0u; word < 12u; word++) { pose[word] = records[start + word]; }
+      let rotation = mat3x3f(vec3f(records[start], records[start + 4u], 0.0),
+        vec3f(records[start + 1u], records[start + 5u], 0.0), vec3f(0.0, 0.0, 1.0));
+      usable[index.x] = u32(${predicate});
+    }`;
+  new WgslExec(new WgslParser().parse(source)).dispatchWorkgroups('main', [5, 1, 1], {
+    0: {0: input, 1: output}
+  });
+  expect([...output]).toEqual([1, 1, 1, 0, 0]);
+});
+
+it('composes the TSDF pose validator and camera projection without redeclaring WGSL names', () => {
+  // The prepare kernel concatenates these fragments into one module. WgslParser
+  // retains repeated declarations, so check the module namespace explicitly.
+  const source = DEPTH_TSDF_CAMERA_LIMITS_WGSL + SPLAT_FRAME_CAMERA_WGSL;
+  const declarations = new WgslParser()
+    .parse(source)
+    .flatMap(statement =>
+      statement instanceof WgslFunction || statement instanceof Struct ? [statement.name] : []
+    );
+  expect(declarations).toContain('hasUsableTSDFRotation');
+  expect(declarations).toContain('getFrameCameraCoordinate');
+  const names = new Set<string>();
+  const duplicates = declarations.filter(name => {
+    if (names.has(name)) return true;
+    names.add(name);
+    return false;
+  });
+  expect(duplicates).toEqual([]);
 });

@@ -12,15 +12,20 @@ import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {createOutputBuffer, readUint32, submitGraph} from '../../utils/gpu-contributor-test-utils';
 import {
   competingDisplacementsFrame,
+  composeObjectFlowReference,
   float32DriftBoundaryFrame,
+  fourTapObjectFlow,
+  fullFrameObject,
   halfPixelOriginFrame,
   independentlyOrderedAxesFrame,
   integerCentreMembershipFrame,
   propagateObjectsReference,
   quarterPixelFrame,
   repeatedMatchesFrame,
+  seededObjectFrames,
   translatedObjectsFrame,
   zeroBasedObjectsFrame,
+  type FlowHistory,
   type ObjectPropagationFrame
 } from './object-propagation-reference';
 
@@ -68,6 +73,7 @@ it('propagates dense labels starting at zero and rewrites ages when the source g
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const frame = zeroBasedObjectsFrame();
+  // The first labeled object's supplied age is 7, with a skipped-frame gap of four.
   await compareFrames(device, [
     {...frame, frameGap: 1},
     frame,
@@ -207,7 +213,20 @@ it.each([
   }
 });
 
-async function compareFrames(device: Device, frames: readonly ObjectPropagationFrame[]) {
+type HistoryCheck = {
+  initial: FlowHistory;
+  feedback?: boolean;
+  taps: readonly (readonly [number, number])[];
+  inputs?: readonly (FlowHistory | undefined)[];
+  certified?: readonly number[];
+};
+
+async function compareFrames(
+  device: Device,
+  frames: readonly ObjectPropagationFrame[],
+  history?: HistoryCheck,
+  expectedFrames?: readonly ReturnType<typeof propagateObjectsReference>[]
+) {
   const first = frames[0];
   const pixelCount = first.labels.length;
   const objectCount = first.objectIds.length;
@@ -230,6 +249,12 @@ async function compareFrames(device: Device, frames: readonly ObjectPropagationF
     const flowComplete = makePort('flow-complete', 'uint32', 1);
     const frameGap = makePort('frame-gap', 'uint32', 1);
     const parameters = makePort('parameters', 'float32', 1);
+    const makeFlowPorts = (id: string) => ({
+      u: makePort(`${id}-u`, 'float32', pixelCount),
+      v: makePort(`${id}-v`, 'float32', pixelCount)
+    });
+    const priorFlow = history && makeFlowPorts('prior-flow');
+    const nextFlow = history && makeFlowPorts('next-flow');
 
     const output = {
       boxes: makePort('next-boxes', 'float32x4', objectCount),
@@ -265,6 +290,10 @@ async function compareFrames(device: Device, frames: readonly ObjectPropagationF
           validity: sourceValidity.view
         },
         flow: {u: horizontal.view, v: vertical.view},
+        previousToReference: priorFlow && {
+          u: priorFlow.u.view,
+          v: priorFlow.v.view
+        },
         flowValidity: flowValidity.view,
         visibility: visibility.view,
         inputComplete: inputComplete.view,
@@ -279,13 +308,29 @@ async function compareFrames(device: Device, frames: readonly ObjectPropagationF
           validity: output.validity.view,
           drift: output.drift.view,
           mask,
-          status: {complete: output.complete.view, unresolvedCount: output.unresolvedCount.view}
+          currentToReference: nextFlow && {
+            u: nextFlow.u.view,
+            v: nextFlow.v.view
+          },
+          status: {
+            complete: output.complete.view,
+            unresolvedCount: output.unresolvedCount.view
+          }
         }
       })
     );
     const compiledGraph = graph.compile();
     compiled = compiledGraph;
-    for (const frame of frames) {
+    let firstOutput: Awaited<ReturnType<typeof readOutputs>> | undefined;
+    const readOutputs = () => Promise.all(Object.values(output).map(port => port.readWords()));
+    let referenceHistory = history?.initial;
+    let replayHistory = history?.initial;
+    for (const [index, frame] of frames.entries()) {
+      const inputHistory = history?.inputs?.[index] ?? replayHistory;
+      if (inputHistory && priorFlow) {
+        priorFlow.u.write(inputHistory.horizontal);
+        priorFlow.v.write(inputHistory.vertical);
+      }
       objectIds.write(frame.objectIds);
       boxes.write(frame.boxes);
       age.write(frame.age);
@@ -303,7 +348,28 @@ async function compareFrames(device: Device, frames: readonly ObjectPropagationF
       output.maskUnresolvedCount.write(Uint32Array.of(123));
       submitGraph(device, compiledGraph);
 
-      const expected = propagateObjectsReference(frame);
+      const prior = history?.inputs?.[index] ?? referenceHistory;
+      const composed = prior && composeObjectFlowReference(frame, prior);
+      if (history && nextFlow && composed) {
+        const [horizontal, vertical] = await Promise.all([nextFlow.u.read(), nextFlow.v.read()]);
+        // All input and weight products in these fixtures are small dyadic fractions.
+        expect(horizontal).toEqual(Array.from(composed.horizontal));
+        expect(vertical).toEqual(Array.from(composed.vertical));
+        expect([horizontal[0], vertical[0]]).toEqual(history.taps[index]);
+        if (history.feedback) {
+          replayHistory = {
+            horizontal: Float32Array.from(horizontal),
+            vertical: Float32Array.from(vertical)
+          };
+          referenceHistory = composed;
+        }
+      }
+      const expected =
+        expectedFrames?.[index] ?? propagateObjectsReference({...frame, ...composed});
+      if (expectedFrames && index === 0) firstOutput = await readOutputs();
+      if (expectedFrames && index > 0 && frame === first) {
+        expect(await readOutputs()).toEqual(firstOutput);
+      }
       for (const name of [
         'objectIds',
         'age',
@@ -316,6 +382,23 @@ async function compareFrames(device: Device, frames: readonly ObjectPropagationF
         expect(await output[name].read(), name).toEqual(expected[name]);
       }
       expect(await output.complete.read()).toEqual([expected.complete]);
+      if (frame.frameGap === 0) {
+        expect(await output.age.read()).toEqual(
+          Array.from(frame.age, (age, row) => (frame.objectIds[row] === 0xffffffff ? 0 : age))
+        );
+        expect(await output.complete.read()).toEqual([0]);
+      }
+      const certified = history?.certified?.[index];
+      if (certified !== undefined) {
+        expect(await output.maskValidity.read()).toEqual([certified]);
+        expect(await output.propagatedFraction.read()).toEqual([certified]);
+        expect(await output.complete.read()).toEqual([certified]);
+      }
+      if (history?.feedback && index === 2 && !history.certified) {
+        expect(await output.maskValidity.read()).toEqual([0]);
+        expect(await output.propagatedFraction.read()).toEqual([0]);
+        expect(await output.complete.read()).toEqual([0]);
+      }
       expect(await output.unresolvedCount.read()).toEqual([expected.unresolvedCount]);
       const unavailable = expected.maskValidity.filter(value => value === 0).length;
       expect(await output.maskComplete.read()).toEqual([Number(unavailable === 0)]);
@@ -359,6 +442,9 @@ function createPortFactory(device: Device, graph: GPUCommandGraph, buffers: Buff
       write(values: Float32Array | Uint32Array) {
         buffer.write(values, byteOffset);
       },
+      async readWords() {
+        return (await readUint32(buffer)).slice(1, -1);
+      },
       async read() {
         const words = await readUint32(buffer);
         expect(words).toHaveLength(wordCount + 2);
@@ -370,3 +456,87 @@ function createPortFactory(device: Device, graph: GPUCommandGraph, buffers: Buff
     };
   };
 }
+
+it('cannot recover a one-pixel object from an out-of-image composed history', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const frame = fullFrameObject(1, 1);
+  await compareFrames(
+    device,
+    [-3 / 8, -3 / 8, 3 / 8].map(movement => ({
+      ...frame,
+      horizontal: Float32Array.of(movement)
+    })),
+    {
+      initial: {horizontal: Float32Array.of(0), vertical: Float32Array.of(0)},
+      feedback: true,
+      taps: [
+        [-3 / 8, 0],
+        [NaN, NaN],
+        [NaN, NaN]
+      ]
+    }
+  );
+});
+
+it('uses all four history taps and ignores a missing tap only at zero weight', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const {frame, history} = fourTapObjectFlow();
+  const invalid = {...history, horizontal: history.horizontal.slice()};
+  invalid.horizontal[2] = NaN;
+  const centered = {
+    ...frame,
+    horizontal: new Float32Array(4),
+    vertical: new Float32Array(4)
+  };
+  // Tap weights (3,1,9,3)/16 give added flow (-1/64,-5/32).
+  await compareFrames(device, [frame, frame, centered], {
+    initial: history,
+    inputs: [history, invalid, invalid],
+    taps: [
+      [15 / 64, 19 / 32],
+      [NaN, NaN],
+      [0, 0]
+    ]
+  });
+});
+
+it('replays 24 seeded asymmetric object masks with invalid flows and bit-identical output', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const cases = seededObjectFrames();
+  const replay = [...cases, cases[0]];
+  await compareFrames(
+    device,
+    replay.map(sample => sample.frame),
+    undefined,
+    replay.map(sample => sample.expected)
+  );
+}, 30_000);
+
+it('rejects a composed point strictly below the included left edge and accepts the exact edge', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const frame = fullFrameObject(1, 1);
+  const initial = {horizontal: Float32Array.of(0), vertical: Float32Array.of(0)};
+  await compareFrames(
+    device,
+    [-(2 ** -26), -0.5, 0, -0.5].map(movement => ({
+      ...frame,
+      horizontal: Float32Array.of(movement)
+    })),
+    {
+      initial,
+      feedback: true,
+      inputs: [initial, undefined, initial, undefined],
+      taps: [
+        [-(2 ** -26), 0],
+        [NaN, NaN],
+        [0, 0],
+        [-0.5, 0]
+      ],
+      certified: [1, 0, 1, 1]
+    }
+  );
+});

@@ -12,7 +12,7 @@ import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
-import {getKnownGPUSpatialFrameUnit} from '../../analysis-core/contracts/spatial-frame';
+import {createGPUSpatialFrameFromCRS} from '../../analysis-core/contracts/spatial-frame-crs';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
@@ -34,8 +34,6 @@ export const MAXIMUM_DEPTH = 2 ** 48;
 export const MAXIMUM_RELATIVE_INPUT_MAGNITUDE = 2 ** 96;
 export const MAXIMUM_DEPTH_MAPPING_MAGNITUDE = 2 ** 24;
 export const MAXIMUM_TRANSLATION_MAGNITUDE = 2 ** 48;
-// Allow float32 rounding of the Gram products and the signed products in the determinant.
-export const ROTATION_ROUNDING_MARGIN = 2 ** -17;
 export const MAXIMUM_DISTORTION_COEFFICIENT = 4;
 export const MINIMUM_DISTORTION_TOLERANCE = 2 ** -20;
 export const MAXIMUM_DISTORTION_TOLERANCE = 2 ** -4;
@@ -218,21 +216,21 @@ export function resolveDepthUnprojectionShape(input: DepthUnprojectionShape) {
     metrics: ['none', 'native']
   });
   const frame = declaredContext.frame;
-  const registryUnit = frame?.crs
-    ? getKnownGPUSpatialFrameUnit(frame.crs.trim().toUpperCase())
-    : undefined;
+  const registryUnit = frame?.crs ? createGPUSpatialFrameFromCRS(frame.crs.trim()).unit : undefined;
   validateRequirement(
     id,
     frame?.unit?.degreesPerUnit === undefined && registryUnit?.degreesPerUnit === undefined,
     'spatialContext.frame must use linear units for world XYZ'
   );
-  const frameScale = frame?.unit?.metersPerUnit ?? registryUnit?.metersPerUnit;
+
   validateRequirement(
     id,
     (declaredContext.units === undefined ||
       declaredContext.units === 'native' ||
       declaredContext.units === 'meters') &&
-      (frameScale === undefined || frameScale === 1),
+      [frame?.unit, registryUnit].every(
+        unit => unit?.metersPerUnit === undefined || unit.metersPerUnit === 1
+      ),
     'spatialContext must use metres for depth, pose translation and world XYZ'
   );
   const spatialContext = Object.freeze({...declaredContext, units: 'meters' as const});

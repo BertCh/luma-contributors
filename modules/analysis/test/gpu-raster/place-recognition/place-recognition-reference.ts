@@ -45,10 +45,19 @@ export function computePlaceDescriptorReference(
   const normalized = normalize(pooled);
   if (!whitening || !normalized) return normalized;
   const centered = normalized.map((value, channel) => value - whitening.mean[channel]);
+  // Neumaier compensation preserves the small summands in the wide-gap cancellation fixture.
   return normalize(
-    whitening.matrix.map(row =>
-      row.reduce((sum, coefficient, channel) => sum + coefficient * centered[channel], 0)
-    )
+    whitening.matrix.map(row => {
+      let sum = 0;
+      let error = 0;
+      for (const [channel, coefficient] of row.entries()) {
+        const term = coefficient * centered[channel];
+        const next = sum + term;
+        error += Math.abs(sum) >= Math.abs(term) ? sum - next + term : term - next + sum;
+        sum = next;
+      }
+      return sum + error;
+    })
   );
 }
 

@@ -4,7 +4,8 @@
 
 import {
   GPU_CAMERA_GEOMETRY_WGSL,
-  GPU_QUATERNION_POSE_RECORD_LAYOUT
+  GPU_QUATERNION_POSE_RECORD_LAYOUT,
+  MAXIMUM_GPU_POSE_INVERSION_TRANSLATION
 } from '../../analysis-core/contracts/camera-geometry';
 import {getDenseCholeskyWGSL} from '../../analysis-core/kernels/dense-solve-wgsl';
 import {COMPENSATED_SUM_WGSL} from '../../analysis-core/kernels/compensated-sum-wgsl';
@@ -300,8 +301,11 @@ export const POSE_GRAPH_PROPOSAL_BODY = /* wgsl */ `
   let pose = applyRightPoseStep(load_poses(index), direction);
   // Reject a step if its public world-to-local record cannot be represented.
   // Every free node belongs to an edge, so the trial loss sees this invalid row.
+  let limit = vec3f(${MAXIMUM_GPU_POSE_INVERSION_TRANSLATION});
   let worldToLocal = invertPoseRecord(makePoseRecord(quaternionToRotation(pose.rotation), pose.translation));
-  let usable = poseIsValid(pose) && finiteVec3(poseRecordTranslation(worldToLocal));
+  let inverseTranslation = poseRecordTranslation(worldToLocal);
+  let usable = poseIsValid(pose) && finiteVec3(inverseTranslation) &&
+    all(abs(pose.translation) <= limit) && all(abs(inverseTranslation) <= limit);
   for (var word = 0u; word < 4u; word++) {
     trialPoses[trialBase + word] = select(0x7fc00000u, bitcast<u32>(pose.rotation[word]), usable);
   }

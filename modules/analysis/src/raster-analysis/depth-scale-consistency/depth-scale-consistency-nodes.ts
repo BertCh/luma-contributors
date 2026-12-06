@@ -96,7 +96,12 @@ export function createDepthScaleConsistencyNodes<Parameters>(
   const refinedShift = estimateShift ? scratch('refined-shift', 'float32', 1) : undefined;
   const inliers = scratch('inlier-flags', 'uint32', sampleCount);
   const invalid = scratch('invalid-flags', 'uint32', sampleCount);
-  const filtered = scratch('filtered', 'float32', DEPTH_SCALE_RESULT_LENGTH);
+  // Affine filtering carries the intercept gain to the commit pass alongside the result words.
+  const filtered = scratch(
+    'filtered',
+    'float32',
+    DEPTH_SCALE_RESULT_LENGTH + 2 * Number(estimateShift)
+  );
   const result = scratch('result', 'float32', DEPTH_SCALE_RESULT_LENGTH);
   // [first supporting pair, endpoint exclusion bits]. Both words are initialized on replay.
   const pairSupport = estimateShift ? scratch('pair-support', 'uint32', 2) : undefined;
@@ -185,7 +190,7 @@ export function createDepthScaleConsistencyNodes<Parameters>(
   weightedMedian(
     'log-scale',
     pairCount || sampleCount,
-    [],
+    estimateShift ? [] : [binding('parameters', parameters)],
     getDepthScaleLogVoteBody(sampleCount, estimateShift),
     rawLogScale,
     estimateShift ? DEPTH_SCALE_AFFINE_VOTE_DECLARATIONS : DEPTH_SCALE_VOTE_DECLARATIONS

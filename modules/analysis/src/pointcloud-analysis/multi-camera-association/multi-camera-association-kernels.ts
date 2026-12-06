@@ -9,9 +9,10 @@ import {
   GPU_CAMERA_GEOMETRY_WGSL,
   GPU_FRAME_STAMP_LAYOUT,
   GPU_PINHOLE_RECORD_LAYOUT,
-  GPU_POSE_RECORD_LAYOUT,
-  GPU_POSE_RIGIDITY_TOLERANCE
+  GPU_POSE_RECORD_LAYOUT
 } from '../../analysis-core/contracts/camera-geometry';
+import {VALID_MATRIX_POSE_BASIS_WGSL} from '../../analysis-core/contracts/pose-record-convert-kernels';
+import {ADDITION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/addition-rounding-error-wgsl';
 import {DENSE_SOLVE_STATUS_WGSL} from '../../analysis-core/kernels/dense-solve-wgsl';
 import {getSymmetricEigenWGSL} from '../../analysis-core/kernels/symmetric-eigen-wgsl';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
@@ -56,6 +57,10 @@ fn inRange(value: f32, lower: f32, upper: f32) -> bool {
 
 fn maxMagnitude(point: vec3<f32>) -> f32 {
   return max(abs(point.x), max(abs(point.y), abs(point.z)));
+}
+
+fn finitePoint(point: vec3<f32>) -> bool {
+  return isFiniteValue(point.x) && isFiniteValue(point.y) && isFiniteValue(point.z);
 }
 
 fn boundedPoint(point: vec3<f32>) -> bool {
@@ -118,33 +123,52 @@ fn readCamera(cameraIndex: u32) -> RigCamera {
     loadCameraIntrinsics(start + ${CALIBRATION.intrinsics}u));
 }
 
-fn cameraGramError(gram: mat3x3<f32>) -> f32 {
-  return max(
-    maxMagnitude(gram[0] - vec3<f32>(1.0, 0.0, 0.0)),
-    max(maxMagnitude(gram[1] - vec3<f32>(0.0, 1.0, 0.0)),
-        maxMagnitude(gram[2] - vec3<f32>(0.0, 0.0, 1.0)))
-  );
-}
-
+${VALID_MATRIX_POSE_BASIS_WGSL}
 fn validCamera(camera: RigCamera) -> bool {
-  if (!boundedPoint(camera.origin) ||
-      !inRange(camera.intrinsics[${GPU_PINHOLE_RECORD_LAYOUT.fx}], 0.001, 1000000.0) ||
-      !inRange(camera.intrinsics[${GPU_PINHOLE_RECORD_LAYOUT.fy}], 0.001, 1000000.0) ||
-      !inRange(camera.intrinsics[${GPU_PINHOLE_RECORD_LAYOUT.cx}], -100000.0, 100000.0) ||
-      !inRange(camera.intrinsics[${GPU_PINHOLE_RECORD_LAYOUT.cy}], -100000.0, 100000.0)) {
+  if (!finitePoint(camera.origin) ||
+      !inRange(camera.intrinsics[${GPU_PINHOLE_RECORD_LAYOUT.fx}], 0x1p-126f, 3.402823466e38) ||
+      !inRange(camera.intrinsics[${GPU_PINHOLE_RECORD_LAYOUT.fy}], 0x1p-126f, 3.402823466e38) ||
+      !isFiniteValue(camera.intrinsics[${GPU_PINHOLE_RECORD_LAYOUT.cx}]) ||
+      !isFiniteValue(camera.intrinsics[${GPU_PINHOLE_RECORD_LAYOUT.cy}])) {
     return false;
   }
   let rotation = camera.cameraToOutput;
   if (!boundedPoint(rotation[0]) || !boundedPoint(rotation[1]) || !boundedPoint(rotation[2])) {
     return false;
   }
-  let rotationTranspose = transpose(rotation);
-  let error = max(cameraGramError(rotationTranspose * rotation), cameraGramError(rotation * rotationTranspose));
-  return max(error, abs(determinant(rotation) - 1.0)) <= ${GPU_POSE_RIGIDITY_TOLERANCE};
+  return poseConvertIsRigid(rotation);
 }
 
-fn cameraPoint(camera: RigCamera, point: vec3<f32>) -> vec3<f32> {
-  return transpose(camera.cameraToOutput) * (point - camera.origin);
+${ADDITION_ROUNDING_ERROR_WGSL}
+struct SplitCenter {
+  point: vec3<f32>,
+  residual: vec3<f32>,
+}
+
+fn centerAdditionError(first: vec3<f32>, second: vec3<f32>, sum: vec3<f32>) -> vec3<f32> {
+  return vec3<f32>(
+    getAdditionRoundingError(first.x, second.x, sum.x),
+    getAdditionRoundingError(first.y, second.y, sum.y),
+    getAdditionRoundingError(first.z, second.z, sum.z)
+  );
+}
+
+fn addCenterDisplacement(center: SplitCenter, displacement: vec3<f32>) -> SplitCenter {
+  let sum = center.point + displacement;
+  let remainder = centerAdditionError(center.point, displacement, sum) + center.residual;
+  let point = sum + remainder;
+  return SplitCenter(point, centerAdditionError(sum, remainder, point));
+}
+
+fn centerDifference(first: SplitCenter, second: SplitCenter) -> vec3<f32> {
+  let residual = first.residual - second.residual;
+  // A common rounded coordinate can still have a nonzero sub-ULP separation.
+  return select(fma(first.point - second.point, vec3<f32>(1.0), residual),
+    residual, first.point == second.point);
+}
+fn cameraPoint(camera: RigCamera, center: SplitCenter) -> vec3<f32> {
+  return transpose(camera.cameraToOutput) *
+    centerDifference(center, SplitCenter(camera.origin, vec3<f32>(0.0)));
 }
 
 fn project(camera: RigCamera, localPoint: vec3<f32>) -> vec2<f32> {
@@ -173,7 +197,7 @@ fn readCameraValidity(cameraIndex: u32) -> u32 {
 
 export const CAMERA_REPROJECTION_DECLARATIONS = /* wgsl */ `
 fn pixelResidualCost(camera: RigCamera, localPoint: vec3<f32>, pixel: vec2<f32>) -> f32 {
-  if (localPoint.z <= 0.00001) { return -1.0; }
+  if (!(localPoint.z > 0.0)) { return -1.0; }
   let residual = project(camera, localPoint) - pixel;
   let bound = parameter(1u);
   if (!inRange(residual.x, -bound, bound) || !inRange(residual.y, -bound, bound)) {
@@ -202,7 +226,26 @@ var classId = MISSING;
 var score = 0.0;
 var pixel = vec2<f32>(0.0);
 var point = vec3<f32>(0.0);
-if (readCameraValidity(${cameraIndex}u) == CAMERA_AVAILABLE && parametersValid() && validCamera(camera)) {
+var residual = vec3<f32>(0.0);
+if (readCameraValidity(${cameraIndex}u) == CAMERA_AVAILABLE) {
+  ${
+    objectBoxes
+      ? /* wgsl */ `
+  let boxStart = boxesOffset + index * ${BOX.strideWords}u;
+  let boxStatus = boxes[boxStart + ${BOX.status}u];
+  let boxEvidence = boxes[boxStart + ${BOX.flags}u];
+  let support = boxes[boxStart + ${BOX.supportPixelCount}u];
+  if ((boxEvidence & ${BOX_FLAGS.candidateOverflow}u) != 0u) { flags |= BOX_CANDIDATE_OVERFLOW; }
+  let occupied = support > 0u ||
+    (boxEvidence & ${BOX_FLAGS.occupied | BOX_FLAGS.invalidFractionExceeded | BOX_FLAGS.touchesImageBorder}u) != 0u;
+  let failed = boxStatus == ${BOX_STATUS.tooFewPoints}u || boxStatus == ${BOX_STATUS.degenerate}u;
+  if ((boxEvidence & ${BOX_FLAGS.invalidParameters | BOX_FLAGS.uncertifiedGeometry | BOX_FLAGS.invalidObjectIds}u) != 0u ||
+      (occupied && (failed || (boxEvidence & ${BOX_FLAGS.upUnavailable}u) != 0u))) {
+    flags |= BOX_INPUT_INCOMPLETE;
+  }`
+      : ''
+  }
+  if (parametersValid() && validCamera(camera)) {
   ${
     detections
       ? /* wgsl */ `
@@ -235,17 +278,6 @@ if (readCameraValidity(${cameraIndex}u) == CAMERA_AVAILABLE && parametersValid()
   ${
     objectBoxes
       ? /* wgsl */ `
-  let boxStart = boxesOffset + index * ${BOX.strideWords}u;
-  let boxStatus = boxes[boxStart + ${BOX.status}u];
-  let boxEvidence = boxes[boxStart + ${BOX.flags}u];
-  let support = boxes[boxStart + ${BOX.supportPixelCount}u];
-  if ((boxEvidence & ${BOX_FLAGS.candidateOverflow}u) != 0u) { flags |= BOX_CANDIDATE_OVERFLOW; }
-  let occupied = support > 0u || (boxEvidence & ${BOX_FLAGS.invalidFractionExceeded}u) != 0u;
-  let failed = boxStatus == ${BOX_STATUS.tooFewPoints}u || boxStatus == ${BOX_STATUS.degenerate}u;
-  if ((boxEvidence & ${BOX_FLAGS.invalidParameters | BOX_FLAGS.uncertifiedGeometry}u) != 0u ||
-      (occupied && (failed || (boxEvidence & ${BOX_FLAGS.upUnavailable}u) != 0u))) {
-    flags |= BOX_INPUT_INCOMPLETE;
-  }
   if (boxStatus <= ${BOX_STATUS.partial}u && (flags & (BOX_CANDIDATE_OVERFLOW | BOX_INPUT_INCOMPLETE)) == 0u) {
     let confidence = bitcast<f32>(boxes[boxStart + ${BOX.confidence}u]);
     if (!inRange(confidence, 0.0, 1.0)) {
@@ -260,11 +292,13 @@ if (readCameraValidity(${cameraIndex}u) == CAMERA_AVAILABLE && parametersValid()
       if (!boundedPoint(localPoint) || localPoint.z <= 0.0 || !classCompatible(classId, boxClass)) {
         flags |= MALFORMED;
       } else {
-        point = camera.cameraToOutput * localPoint + camera.origin;
+        let offset = camera.cameraToOutput * localPoint;
+        point = offset + camera.origin;
+        residual = centerAdditionError(offset, camera.origin, point);
         // Gate the supplied centre in its native camera frame before admitting metric evidence.
         let conflicts = (flags & HAS_RAY) != 0u &&
           pixelResidualCost(camera, localPoint, pixel) < 0.0;
-        if (boundedPoint(point) && !conflicts) {
+        if (finitePoint(point) && !conflicts) {
           flags |= HAS_POINT;
           if (classId == MISSING) { classId = boxClass; }
           score = max(score, confidence);
@@ -312,6 +346,7 @@ if (readCameraValidity(${cameraIndex}u) == CAMERA_AVAILABLE && parametersValid()
       : ''
   }
 }
+}
 observations[destination] = ${cameraIndex}u;
 observations[destination + 1u] = flags;
 observations[destination + 2u] = classId;
@@ -321,6 +356,9 @@ observations[destination + 5u] = bitcast<u32>(pixel.y);
 observations[destination + 6u] = bitcast<u32>(point.x);
 observations[destination + 7u] = bitcast<u32>(point.y);
 observations[destination + 8u] = bitcast<u32>(point.z);
+observations[destination + 9u] = bitcast<u32>(residual.x);
+observations[destination + 10u] = bitcast<u32>(residual.y);
+observations[destination + 11u] = bitcast<u32>(residual.z);
 `;
 }
 
@@ -331,7 +369,7 @@ struct Observation {
   classId: u32,
   score: f32,
   pixel: vec2<f32>,
-  point: vec3<f32>,
+  center: SplitCenter,
 }
 
 fn readObservation(row: u32) -> Observation {
@@ -340,19 +378,25 @@ fn readObservation(row: u32) -> Observation {
     observations[start], observations[start + 1u], observations[start + 2u],
     bitcast<f32>(observations[start + 3u]),
     vec2<f32>(bitcast<f32>(observations[start + 4u]), bitcast<f32>(observations[start + 5u])),
-    vec3<f32>(bitcast<f32>(observations[start + 6u]), bitcast<f32>(observations[start + 7u]),
-              bitcast<f32>(observations[start + 8u]))
+    SplitCenter(
+      bitcast<vec3<f32>>(vec3<u32>(observations[start + 6u], observations[start + 7u], observations[start + 8u])),
+      bitcast<vec3<f32>>(vec3<u32>(observations[start + 9u], observations[start + 10u], observations[start + 11u]))
+    )
   );
 }
 
-fn reprojectionCost(observation: Observation, point: vec3<f32>) -> f32 {
+fn reprojectionCost(observation: Observation, center: SplitCenter) -> f32 {
   let camera = readCamera(observation.cameraIndex);
-  return pixelResidualCost(camera, cameraPoint(camera, point), observation.pixel);
+  return pixelResidualCost(camera, cameraPoint(camera, center), observation.pixel);
 }
 
-fn membersDistanceCost(leftPoint: vec3<f32>, rightPoint: vec3<f32>) -> f32 {
-  let cost = distance(leftPoint, rightPoint) / parameter(0u);
+fn centerDistanceCost(separation: f32) -> f32 {
+  let cost = separation / parameter(0u);
   return select(-1.0, cost, cost <= 1.0);
+}
+
+fn membersDistanceCost(leftCenter: SplitCenter, rightCenter: SplitCenter) -> f32 {
+  return centerDistanceCost(length(centerDifference(leftCenter, rightCenter)));
 }
 `;
 
@@ -377,13 +421,18 @@ const FIT_EXHAUSTED = 2u;
 const FIT_UNINFORMATIVE = 3u;
 
 struct CenterFit {
-  point: vec3<f32>,
+  center: SplitCenter,
   cost: f32,
   code: u32,
 }
 
-fn triangulateMembers(members: array<u32, CAMERA_COUNT>, origin: vec3<f32>, normalizationScale: f32) -> CenterFit {
+fn failedFit(code: u32) -> CenterFit {
+  return CenterFit(SplitCenter(vec3<f32>(0.0), vec3<f32>(0.0)), 0.0, code);
+}
+
+fn triangulateMembers(members: array<u32, CAMERA_COUNT>, anchorIndex: u32, normalizationScale: f32) -> CenterFit {
   // A shared local origin and scale normalize every camera translation in the same frame.
+  let origin = readCamera(anchorIndex).origin;
   var entries: array<f32, 16>;
   for (var cameraIndex = 0u; cameraIndex < CAMERA_COUNT; cameraIndex++) {
     let member = members[cameraIndex];
@@ -400,22 +449,30 @@ fn triangulateMembers(members: array<u32, CAMERA_COUNT>, origin: vec3<f32>, norm
   var vectors: array<f32, 16>;
   let decomposition = getSymmetricEigen_4(&entries, &vectors, 4u, ${MAXIMUM_DLT_SWEEPS}u, 0.000001);
   if (decomposition.status == DENSE_SOLVE_NOT_CONVERGED) {
-    return CenterFit(vec3<f32>(0.0), 0.0, FIT_EXHAUSTED);
+    return failedFit(FIT_EXHAUSTED);
   }
   if (decomposition.status != DENSE_SOLVE_OK || decomposition.values[3] <= 0.0) {
-    return CenterFit(vec3<f32>(0.0), 0.0, FIT_REJECTED);
+    return failedFit(FIT_REJECTED);
   }
   let homogeneous = vec4<f32>(vectors[0], vectors[4], vectors[8], vectors[12]);
   if (decomposition.values[1] - max(0.0, decomposition.values[0]) <= 0.000001 * decomposition.values[3] ||
       abs(homogeneous.w) <= 0.00001) {
-    return CenterFit(vec3<f32>(0.0), 0.0, FIT_UNINFORMATIVE);
+    return failedFit(FIT_UNINFORMATIVE);
   }
-  return CenterFit(origin + normalizationScale * (homogeneous.xyz / homogeneous.w), 0.0, FIT_VALID);
+  let offset = normalizationScale * (homogeneous.xyz / homogeneous.w);
+  let point = origin + offset;
+  return CenterFit(SplitCenter(point, centerAdditionError(origin, offset, point)), 0.0, FIT_VALID);
 }
 
 fn fitMembers(members: array<u32, CAMERA_COUNT>) -> CenterFit {
-  var total = vec3<f32>(0.0);
   var metricCount = 0u;
+  var metricReference = SplitCenter(vec3<f32>(0.0), vec3<f32>(0.0));
+  var coincidentCenters = true;
+  var inCommittedRange = true;
+  var worldTotal = vec3<f32>(0.0);
+  var residualTotal = vec3<f32>(0.0);
+  var totalDisplacement = vec3<f32>(0.0);
+  var rayAnchor = MISSING;
   var rayCount = 0u;
   var origin = vec3<f32>(0.0);
   var baseline = 0.0;
@@ -426,12 +483,18 @@ fn fitMembers(members: array<u32, CAMERA_COUNT>) -> CenterFit {
     if (member == MISSING) { continue; }
     let observation = readObservation(member);
     if ((observation.flags & HAS_POINT) != 0u) {
-      total += observation.point;
+      if (metricCount == 0u) { metricReference = observation.center; }
+      coincidentCenters = coincidentCenters && all(observation.center.point == metricReference.point) &&
+        all(observation.center.residual == metricReference.residual);
+      inCommittedRange = inCommittedRange && boundedPoint(observation.center.point);
+      worldTotal += observation.center.point;
+      residualTotal += observation.center.residual;
+      totalDisplacement += centerDifference(observation.center, metricReference);
       metricCount++;
     }
     if ((observation.flags & HAS_RAY) != 0u) {
       let camera = readCamera(cameraIndex);
-      if (rayCount == 0u) { origin = camera.origin; }
+      if (rayCount == 0u) { rayAnchor = cameraIndex; origin = camera.origin; }
       for (var previousRay = 0u; previousRay < rayCount; previousRay++) {
         baseline = max(baseline, length(camera.origin - rayOrigins[previousRay]));
       }
@@ -441,30 +504,41 @@ fn fitMembers(members: array<u32, CAMERA_COUNT>) -> CenterFit {
     }
   }
 
-  let rejected = CenterFit(vec3<f32>(0.0), 0.0, FIT_REJECTED);
+  let rejected = failedFit(FIT_REJECTED);
   var fit = rejected;
   if (metricCount > 0u) {
-    fit = CenterFit(total / f32(metricCount), 0.0, FIT_VALID);
+    let count = f32(metricCount);
+    var center = metricReference;
+    if (!coincidentCenters) {
+      if (inCommittedRange) {
+        // Keep the committed float32 accumulation order in its original coordinate range.
+        center = SplitCenter(worldTotal / count, residualTotal / count);
+      } else {
+        // At extended world coordinates, keep the common translation out of the sum.
+        center = addCenterDisplacement(metricReference, totalDisplacement / count);
+      }
+    }
+    fit = CenterFit(center, 0.0, FIT_VALID);
   } else if (rayCount >= 2u) {
     if (baseline < 0.00001) {
-      return CenterFit(vec3<f32>(0.0), 0.0, FIT_UNINFORMATIVE);
+      return failedFit(FIT_UNINFORMATIVE);
     }
-    fit = triangulateMembers(members, origin, normalizationScale);
+    fit = triangulateMembers(members, rayAnchor, normalizationScale);
   }
   if (fit.code != FIT_VALID) { return fit; }
-  if (!boundedPoint(fit.point)) { return rejected; }
+  if (!finitePoint(fit.center.point) || !finitePoint(fit.center.residual)) { return rejected; }
 
   for (var cameraIndex = 0u; cameraIndex < CAMERA_COUNT; cameraIndex++) {
     let member = members[cameraIndex];
     if (member == MISSING) { continue; }
     let observation = readObservation(member);
     if ((observation.flags & HAS_POINT) != 0u) {
-      let cost = membersDistanceCost(observation.point, fit.point);
+      let cost = membersDistanceCost(observation.center, fit.center);
       if (cost < 0.0) { return rejected; }
       fit.cost = max(fit.cost, cost);
     }
     if ((observation.flags & HAS_RAY) != 0u) {
-      let cost = reprojectionCost(observation, fit.point);
+      let cost = reprojectionCost(observation, fit.center);
       if (cost < 0.0) { return rejected; }
       fit.cost = max(fit.cost, cost);
     }
@@ -486,7 +560,7 @@ if (left.cameraIndex == right.cameraIndex || (left.flags & GEOMETRY) == 0u ||
 
 var distanceCost = 0.0;
 if ((left.flags & HAS_POINT) != 0u && (right.flags & HAS_POINT) != 0u) {
-  distanceCost = membersDistanceCost(left.point, right.point);
+  distanceCost = membersDistanceCost(left.center, right.center);
   if (distanceCost < 0.0) { return; }
 }
 var descriptorCost = 0.0;

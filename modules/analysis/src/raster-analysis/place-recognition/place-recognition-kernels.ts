@@ -5,6 +5,7 @@
 import {GPU_FRAME_STAMP_LAYOUT} from '../../analysis-core/contracts/camera-geometry';
 import {UINT64_WGSL} from '../../analysis-core/kernels/uint64-wgsl';
 import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
+import {VIEW_EXACT_SUM_WGSL} from '../cross-view-point-query/view-exact-sum-wgsl';
 import {
   MAXIMUM_POWER,
   MINIMUM_POWER,
@@ -169,6 +170,39 @@ if (lane == 0u) {
 
 export const CENTER_BODY = /* wgsl */ `
 centered[centeredOffset + index] = descriptor[descriptorOffset + index] - mean[meanOffset + index];
+`;
+
+export const WHITENING_SIGN_RECOVERY_DECLARATIONS = /* wgsl */ `
+${IS_FINITE_VALUE_WGSL}
+${VIEW_EXACT_SUM_WGSL}
+override EMBEDDING_WIDTH: u32;
+`;
+
+export const WHITENING_SIGN_RECOVERY_BODY = /* wgsl */ `
+let destination = projectedOffset + index;
+let projectedValue = projected[destination];
+if (!isFiniteValue(projectedValue)) { return; }
+let row = projectionMatrixOffset + index * EMBEDDING_WIDTH;
+var magnitude = 0.0;
+for (var channel = 0u; channel < EMBEDDING_WIDTH; channel++) {
+  magnitude += abs(projectionMatrix[row + channel] * centered[centeredOffset + channel]);
+}
+// The channel-order dot has at most (width + 1) roundings along any term.
+// Four unit roundoffs per step cover both sums, plus a floor for flushed products.
+let error = magnitude * (0x1p-22 * f32(EMBEDDING_WIDTH + 1u)) + 0x1p-115;
+if (abs(projectedValue) > error) { return; }
+var exact: ViewExactSum;
+for (var channel = 0u; channel < EMBEDDING_WIDTH; channel++) {
+  let coefficient = projectionMatrix[row + channel];
+  let value = centered[centeredOffset + channel];
+  if (!isFiniteValue(coefficient) || !isFiniteValue(value)) { return; }
+  addViewExactProduct(&exact, coefficient, value);
+}
+let recovered = getFrameDyadicValue(getViewExactSum(exact));
+// Preserve the original matmul bits whenever it has the correct nonzero sign.
+if (sign(projectedValue) != sign(recovered)) {
+  projected[destination] = recovered;
+}
 `;
 
 export const DATABASE_DECLARATIONS = /* wgsl */ `

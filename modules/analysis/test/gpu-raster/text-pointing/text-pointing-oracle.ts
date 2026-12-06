@@ -91,12 +91,14 @@ function dot(left: readonly number[], right: readonly number[]): number {
 }
 
 function midpoint(lower: number, upper: number, imageSize: number): number {
-  const rounded = Float32Array.of((lower + upper) / 2);
-  if (rounded[0] === upper) {
-    const words = new Uint32Array(rounded.buffer);
-    words[0]--;
+  const native = Math.max(0, Math.min(imageSize - 1, (lower + upper - 1) / 2));
+  const rounded = Float32Array.of(native);
+  const containingPixel = (centre: number) => Math.floor(centre + 0.5);
+  if (containingPixel(rounded[0]) > containingPixel(native)) {
+    // Move one float32 toward the exact midpoint when round-to-even crossed its pixel edge.
+    new Uint32Array(rounded.buffer)[0]--;
   }
-  return Math.fround(Math.max(0, Math.min(imageSize - 1, rounded[0] - 0.5)));
+  return rounded[0];
 }
 
 function scoreBox(scene: PointingScene, box: Box, sourceRow: number): number {
@@ -208,14 +210,18 @@ export function computePointingOnCPU(scene: PointingScene) {
       }
     }
   }
+  const originalRow = (slot: number) =>
+    query.kind === 'phrase-selected' ? query.sourceRows[slot] : slot;
+  const packedThreshold = Math.fround(parameters.intersectionOverUnionThreshold);
   const survivors: typeof candidates = [];
   for (const candidate of candidates.sort(
-    (left, right) => right.score - left.score || left.instance - right.instance
+    (left, right) =>
+      right.score - left.score || originalRow(left.instance) - originalRow(right.instance)
   )) {
+    // Evaluate endpoint geometry in float64, then round the quotient once for the strict cutoff.
     if (
       survivors.every(
-        keep =>
-          rectangleOverlap(candidate.box, keep.box) <= parameters.intersectionOverUnionThreshold
+        keep => Math.fround(rectangleOverlap(candidate.box, keep.box)) <= packedThreshold
       )
     ) {
       survivors.push(candidate);
@@ -487,4 +493,169 @@ export function createPhrasePointingScene() {
     query: {kind: 'phrase-selected', sourceRows: [1, 2], confidence: [NaN, 0.25]}
   };
   return {result, scene};
+}
+
+export function createMidpointBoundaryScene(): PointingScene {
+  return {
+    ...createPixelCentreScene(2),
+    height: 1,
+    capacity: 1,
+    masks: undefined,
+    boxes: [[0.75 - 2 ** -24, 0, 1.25, 1]]
+  };
+}
+
+export function createSourceOrderScene(sourceRows: readonly number[]): PointingScene {
+  return {
+    width: 1,
+    height: 2,
+    boxes: [
+      [0, 0, 1, 1],
+      [0, 0, 1, 1]
+    ],
+    liveCount: 2,
+    detectorComplete: true,
+    capacity: 2,
+    parameters: {
+      ...createTinyCLIPPointingScene().parameters,
+      intersectionOverUnionThreshold: 0.5
+    },
+    query: {kind: 'phrase-selected', sourceRows, confidence: [NaN, NaN]}
+  };
+}
+
+export function createCancellingCosineScene(): PointingScene {
+  return {
+    ...createPixelCentreScene(1),
+    capacity: 1,
+    masks: undefined,
+    parameters: {
+      ...createTinyCLIPPointingScene().parameters,
+      minimumSimilarity: 0
+    },
+    query: {
+      kind: 'dinov2',
+      exemplar: [1, 2 ** -13, 1],
+      patches: [[1, -(2 ** -13), -1]],
+      patchValidity: [1],
+      columns: 1,
+      rows: 1,
+      complete: true,
+      featureComplete: true
+    }
+  };
+}
+
+// Four disjoint boxes each contain exactly one of the equally spaced patch centres.
+// This lets a closed-form ranking independently check the exhaustive oracle.
+export function createSeededPointingCases(kind: OracleQuery['kind']) {
+  let state = 0xa20f38b5;
+  function sample(limit: number) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return (state >>> 8) % limit;
+  }
+  return Array.from({length: 24}, (_, caseIndex) => {
+    const width = 13;
+    const height = 7;
+    const boxes: Box[] = Array.from({length: 4}, (_, row) => [
+      (13 * row + sample(4)) / 4,
+      sample(7) / 4,
+      (13 * (row + 1) - sample(4)) / 4,
+      4 + sample(13) / 4
+    ]);
+    const rankingValues = [0.875, 0.5, 0.25, -0.75];
+    for (let row = 3; row > 0; row--) {
+      const other = sample(row + 1);
+      [rankingValues[other], rankingValues[row]] = [rankingValues[row], rankingValues[other]];
+    }
+    const liveCount = [4, 3, 1, 0, 4, 4][caseIndex % 6];
+    const invalidRows = new Set<number>();
+    const availability = [1, 1, 1, 1];
+    const sourceRows = [17, 3, 42, 1];
+    const confidences = rankingValues.map(value => (value < 0 ? NaN : value));
+    if (caseIndex % 6 === 4) {
+      boxes[0] = [NaN, 0, 3, 7];
+      boxes[1] = [3, 0, Infinity, 7];
+      availability[2] = kind === 'tinyclip' ? 2 : 0;
+      sourceRows[2] = 0xffffffff;
+      invalidRows.add(0).add(1).add(2);
+    }
+    const complete = caseIndex % 6 !== 5;
+    if (!complete && kind === 'phrase-selected') {
+      confidences[1] = Infinity;
+      invalidRows.add(1);
+    }
+    const sideComponent = (2 + sample(4)) / 8;
+    const vectors = rankingValues.map(value => [value, sideComponent]);
+    const query: OracleQuery =
+      kind === 'phrase-selected'
+        ? {kind, sourceRows, confidence: confidences}
+        : kind === 'tinyclip'
+          ? {
+              kind,
+              embedding: [1, 0],
+              imageEmbeddings: vectors,
+              imageComplete: availability,
+              complete
+            }
+          : {
+              kind,
+              exemplar: [1, 0],
+              patches: vectors,
+              patchValidity: availability,
+              columns: 4,
+              rows: 1,
+              complete,
+              featureComplete: true
+            };
+    const scene: PointingScene = {
+      width,
+      height,
+      boxes,
+      liveCount,
+      capacity: 3,
+      detectorComplete: true,
+      query,
+      parameters: {
+        minimumSimilarity: -1,
+        intersectionOverUnionThreshold: 0.5,
+        confidenceMidpoint: -0.125,
+        confidenceScale: 1.5
+      }
+    };
+    const expectedRows =
+      !complete && kind !== 'phrase-selected'
+        ? []
+        : Array.from({length: liveCount}, (_, row) => row)
+            .filter(row => !invalidRows.has(row))
+            .sort((left, right) => rankingValues[right] - rankingValues[left]);
+    const overflow = Number(expectedRows.length > scene.capacity);
+    const expected = {
+      points: expectedRows.slice(0, scene.capacity).map(row => {
+        const [left, top, right, bottom] = boxes[row];
+        const point = [(left + right - 1) / 2, (top + bottom - 1) / 2];
+        const signal = rankingValues[row];
+        const cosine =
+          kind === 'dinov2' ? signal / Math.sqrt(signal ** 2 + sideComponent ** 2) : signal;
+        return {
+          point: [...point, (point[0] + 0.5) / 13, (point[1] + 0.5) / 7],
+          instance: kind === 'phrase-selected' ? sourceRows[row] : row,
+          confidence:
+            kind === 'phrase-selected'
+              ? confidences[row]
+              : 1 / (1 + Math.exp(-1.5 * (cosine + 0.125)))
+        };
+      }),
+      status: {
+        count: Math.min(scene.capacity, expectedRows.length),
+        requiredCount: expectedRows.length,
+        overflow,
+        invalidCount: invalidRows.size,
+        complete: Number(
+          (complete || kind === 'phrase-selected') && invalidRows.size === 0 && !overflow
+        )
+      }
+    };
+    return {scene, expected};
+  });
 }

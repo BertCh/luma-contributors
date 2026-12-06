@@ -36,6 +36,7 @@ import {
   validateModelTensorScratch,
   validateModelTensorView
 } from '../model-tensor/model-tensor-kernels';
+import {captureVideoFrameTextureSource} from '../video-frame-tensor/gpu-video-frame-tensor';
 import {
   GPUVideoFrameTensor,
   getGPUVideoFrameTensorParameterValues,
@@ -477,6 +478,7 @@ function captureModelSettings(
   const fields = captureConstructionFields(input, [
     'preset',
     'tensorSize',
+    'smolvlmInitialResize',
     'sourceCrop',
     'resizeMode',
     'filter',
@@ -540,7 +542,11 @@ function captureTextureSource(
       texture instanceof GraphExternalTextureHandle && texture.graph === graph,
       `${path}.texture must be an external texture in the caller graph`
     );
-    return Object.freeze({kind: 'external', texture});
+    return captureVideoFrameTextureSource(
+      id,
+      {kind: input.kind, texture, alphaMode: input.alphaMode},
+      path
+    );
   }
   const {view} = input;
   validateRequirement(

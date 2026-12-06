@@ -452,17 +452,25 @@ let high = ${GPU_FRAME_STAMP_LAYOUT.frameIndexHigh}u;
 let matchCandidateLow = matchStamps[matchStampsOffset + low];
 let matchCandidateHigh = matchStamps[matchStampsOffset + high];
 let matchCurrent = matchStampsOffset + ${FRAME_STAMP_WORD_COUNT}u;
-let sameCandidate = matchCandidateLow == frameIndices[candidate] &&
-  matchCandidateHigh == frameIndices[candidate + 1u] &&
-  matchCandidateLow == depthStamp[depthStampOffset + low] &&
-  matchCandidateHigh == depthStamp[depthStampOffset + high];
-let sameCurrent = matchStamps[matchCurrent + low] == queryStamp[queryStampOffset + low] &&
-  matchStamps[matchCurrent + high] == queryStamp[queryStampOffset + high];
-ready[readyOffset] = select(0u, 1u, sameCandidate && sameCurrent);`
+let sameCandidateIndex = matchCandidateLow == frameIndices[candidate] &&
+  matchCandidateHigh == frameIndices[candidate + 1u];
+let sameCandidate = ${Array.from(
+          {length: FRAME_STAMP_WORD_COUNT},
+          (_, word) =>
+            `matchStamps[matchStampsOffset + ${word}u] == depthStamp[depthStampOffset + ${word}u]`
+        ).join(' &&\n  ')};
+let sameCurrent = ${Array.from(
+          {length: FRAME_STAMP_WORD_COUNT},
+          (_, word) =>
+            `matchStamps[matchCurrent + ${word}u] == queryStamp[queryStampOffset + ${word}u]`
+        ).join(' &&\n  ')};
+ready[readyOffset] = select(0u, 1u, sameCandidateIndex && sameCandidate && sameCurrent);`
       }),
       createWGSLKernelNode(graph, {
         id: `${id}-source-status`,
         operation: OPERATION,
+        // The shared exact rigidity fallback checks 12 Gram entries and 1 determinant for one pose.
+        // contract-allow: single-invocation Each exact product or sign check traverses at most 71 words.
         invocationCount: 1,
         bindings: [
           matchCount,

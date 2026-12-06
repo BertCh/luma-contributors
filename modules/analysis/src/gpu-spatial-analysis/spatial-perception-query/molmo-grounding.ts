@@ -19,14 +19,21 @@ export type MolmoPoint = {
   readonly y_norm?: number | null;
 };
 
-export type MolmoDepthPoint = MolmoPoint & {readonly depth: number};
-export type MolmoNormalPoint = MolmoPoint &
-  (
+export type MolmoDepthPoint = MolmoPoint & {
+  readonly depth: number;
+  readonly time?: number;
+};
+export type MolmoNormalPoint = MolmoPoint & {readonly time?: number} & (
     | {readonly nx: number; readonly ny: number; readonly nz: number}
     | {readonly nx: null; readonly ny: null; readonly nz: null}
   );
-export type MolmoVideoPoint = MolmoPoint & {readonly time: number; readonly object_id?: number};
-export type MolmoVideoTrackPoint = MolmoVideoPoint & {readonly object_id: number};
+export type MolmoVideoPoint = MolmoPoint & {
+  readonly time: number;
+  readonly object_id?: number;
+};
+export type MolmoVideoTrackPoint = MolmoVideoPoint & {
+  readonly object_id: number;
+};
 
 export type MolmoBox3D = {
   readonly mm_ix: number;
@@ -69,24 +76,38 @@ export type MolmoGroundingElement = MolmoGroundingMetadata &
         readonly coordinates: readonly MolmoPoint[];
         readonly ordered?: boolean;
       }
-    | {readonly type: 'points_3d'; readonly coordinates: readonly MolmoDepthPoint[]}
+    | {
+        readonly type: 'points_3d';
+        readonly coordinates: readonly MolmoDepthPoint[];
+      }
     | {
         readonly type: 'points_normal';
         readonly coordinates: readonly MolmoNormalPoint[];
         readonly flags?: readonly number[] | null;
       }
-    | {readonly type: 'video_points'; readonly coordinates: readonly MolmoVideoPoint[]}
-    | {readonly type: 'video_tracks'; readonly coordinates: readonly MolmoVideoTrackPoint[]}
+    | {
+        readonly type: 'video_points';
+        readonly coordinates: readonly MolmoVideoPoint[];
+      }
+    | {
+        readonly type: 'video_tracks';
+        readonly coordinates: readonly MolmoVideoTrackPoint[];
+      }
     | {
         readonly type: 'bounding_boxes_3d';
         readonly coordinates: readonly MolmoBox3D[];
         readonly K?: SpatialMatrix3 | null;
       }
-    | {readonly type: 'camera_intrinsics'; readonly coordinates: readonly MolmoCameraIntrinsics[]}
+    | {
+        readonly type: 'camera_intrinsics';
+        readonly coordinates: readonly MolmoCameraIntrinsics[];
+      }
     | {
         readonly type: 'segmentation';
         readonly masks: readonly CocoMaskRLE[];
         readonly mm_ids?: readonly number[] | null;
+        /** Spatial query extension. Clip seconds in mask order for a video export. */
+        readonly times?: readonly number[];
       }
   );
 
@@ -183,6 +204,14 @@ function isFieldOfView(value: unknown): boolean {
   return isFiniteNumber(value) && value > 0 && value < 180;
 }
 
+function isClipTime(value: unknown): value is number {
+  return isFiniteNumber(value) && value >= 0;
+}
+
+function hasOptionalClipTime(coordinate: Fields): boolean {
+  return coordinate['time'] === undefined || isClipTime(coordinate['time']);
+}
+
 function isVideoPoint(coordinate: Fields): boolean {
   return (
     isPoint(coordinate) &&
@@ -194,8 +223,10 @@ function isVideoPoint(coordinate: Fields): boolean {
 
 const COORDINATE_VALIDATORS = {
   points: isPoint,
-  points_3d: (coordinate: Fields) => isPoint(coordinate) && isFiniteNumber(coordinate['depth']),
-  points_normal: (coordinate: Fields) => isPoint(coordinate) && isNormal(coordinate),
+  points_3d: (coordinate: Fields) =>
+    isPoint(coordinate) && isFiniteNumber(coordinate['depth']) && hasOptionalClipTime(coordinate),
+  points_normal: (coordinate: Fields) =>
+    isPoint(coordinate) && isNormal(coordinate) && hasOptionalClipTime(coordinate),
   video_points: isVideoPoint,
   video_tracks: (coordinate: Fields) =>
     isVideoPoint(coordinate) && isIndex(coordinate['object_id']),
@@ -247,7 +278,7 @@ function validateElement(element: unknown, index: number): void {
   );
 
   if (type === 'segmentation') {
-    const {masks, mm_ids: mediaIds} = element;
+    const {masks, mm_ids: mediaIds, times} = element;
     validateRequirement(ID, Array.isArray(masks), `${path}.masks must be an array`);
     validateRequirement(
       ID,
@@ -256,6 +287,14 @@ function validateElement(element: unknown, index: number): void {
           mediaIds.length === masks.length &&
           Array.from(mediaIds).every(isIndex)),
       `${path}.mm_ids must contain one nonnegative media index per mask or be null`
+    );
+    validateRequirement(
+      ID,
+      times === undefined ||
+        (Array.isArray(times) &&
+          times.length === masks.length &&
+          Array.from(times).every(isClipTime)),
+      `${path}.times must contain one nonnegative clip time per mask`
     );
     Array.from(masks).forEach((mask, maskIndex) =>
       validateMask(mask, `${path}.masks[${maskIndex}]`)

@@ -61,6 +61,38 @@ export const TINYCLIP_BYTE_BOUNDARY_CASES = [
   {text: '\u00ae', tokenIds: [1, 4, 7, 2], endTokenPosition: 3}
 ];
 
+export function makeSeededTinyCLIPBoundaryPrompts(contextLength: number) {
+  const words = [
+    {text: '\u00ac', pieces: [4, 5]},
+    {text: '\u00ad', pieces: [3]},
+    {text: '\u00ae', pieces: [4, 7]}
+  ];
+  let state = 0x8aa4b514;
+  return Array.from({length: 24}, (_, index) => {
+    const selected = Array.from({length: index % 6}, () => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return words[(state >>> 8) % words.length];
+    });
+    const pieces = selected.flatMap(word => word.pieces);
+    const content = pieces.slice(0, contextLength - 2);
+    const endTokenPosition = content.length + 1;
+    const tokenIds = [
+      1,
+      ...content,
+      2,
+      ...new Array<number>(contextLength - content.length - 2).fill(0)
+    ];
+    // Spaces separate the punctuation into independent CLIP words, so their literal IDs
+    // concatenate regardless of how the shared alphabet or BPE implementation is structured.
+    return {
+      text: selected.map(word => word.text).join(' '),
+      tokenIds,
+      endTokenPosition,
+      truncated: pieces.length > content.length
+    };
+  });
+}
+
 const identity: Matrix = [
   [1, 0, 0, 0],
   [0, 1, 0, 0],

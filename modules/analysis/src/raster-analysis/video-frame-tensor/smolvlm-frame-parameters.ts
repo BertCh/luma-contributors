@@ -4,16 +4,17 @@
 
 import {
   captureVideoFrameSize,
+  getSmolVLMInitialResizeSize,
+  SMOLVLM_LONGEST_EDGE,
   VIDEO_FRAME_CROP_PIXEL_ORIGIN,
   type GPUVideoFrameCropTransform,
   type GPUVideoFrameCropOrigin
 } from './video-frame-tensor-parameters';
 
 export const SMOLVLM_FRAME_ID = 'smolvlm-frame-tiles';
-const CHECKPOINT_LONGEST_EDGE = 2048;
 export const SMOLVLM_FRAME_TILE_SIZE = 512;
 export const SMOLVLM_MAXIMUM_FRAME_TILE_COUNT =
-  (CHECKPOINT_LONGEST_EDGE / SMOLVLM_FRAME_TILE_SIZE) ** 2 + 1;
+  (SMOLVLM_LONGEST_EDGE / SMOLVLM_FRAME_TILE_SIZE) ** 2 + 1;
 type FrameSize = readonly [width: number, height: number];
 
 export type GPUSmolVLMFrameTile = Readonly<{
@@ -41,18 +42,7 @@ export function getGPUSmolVLMFramePlan(
 ): GPUSmolVLMFramePlan {
   const sourceSize = captureVideoFrameSize(id, 'sourceSize', sourceDimensions);
   const [sourceWidth, sourceHeight] = sourceSize;
-  const aspect = sourceWidth / sourceHeight;
-  const wide = sourceWidth >= sourceHeight;
-  // The first resize truncates the proportional short edge and then rounds odd sizes up.
-  const shortEdge = Math.floor(
-    wide ? CHECKPOINT_LONGEST_EDGE / aspect : CHECKPOINT_LONGEST_EDGE * aspect
-  );
-  const roundedShortEdge = Math.max(1, shortEdge + (shortEdge % 2));
-  const firstResizeSize = Object.freeze(
-    wide
-      ? ([CHECKPOINT_LONGEST_EDGE, roundedShortEdge] as const)
-      : ([roundedShortEdge, CHECKPOINT_LONGEST_EDGE] as const)
-  );
+  const firstResizeSize = getSmolVLMInitialResizeSize(sourceSize);
   // The long edge already divides evenly by the tile size. Only the short edge changes here.
   const side = SMOLVLM_FRAME_TILE_SIZE;
   const columns = Math.ceil(firstResizeSize[0] / side);

@@ -2,7 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-type ReferenceRow = {model: number; metric: number; weight: number; sourceRow: number};
+import {createSeededRandom} from '../../utils/wgsl-module-harness';
+
+type ReferenceRow = {
+  model: number;
+  metric: number;
+  weight: number;
+  sourceRow: number;
+};
 type WeightedValue = {value: number; weight: number};
 export type DepthScaleReferenceFrame = {
   model: readonly number[];
@@ -133,7 +140,10 @@ function makeRows(frame: DepthScaleReferenceFrame): (ReferenceRow | undefined)[]
 }
 
 function affineSlopes(rows: ReferenceRow[]) {
-  const votes: (WeightedValue & {first: ReferenceRow; second: ReferenceRow})[] = [];
+  const votes: (WeightedValue & {
+    first: ReferenceRow;
+    second: ReferenceRow;
+  })[] = [];
   for (const [index, first] of rows.entries()) {
     for (const second of rows.slice(index + 1)) {
       const modelSpan = second.model - first.model;
@@ -255,10 +265,16 @@ export function referenceDepthScale(
         ? posterior.logScale
         : ((posterior?.logScale ?? 0) * priorPrecision + observation * observationPrecision) *
           variance;
+    const refittedShift = affine ? findShift(inliers, Math.exp(logScale)) : 0;
+    const shift =
+      frame.propagated && posterior && affine
+        ? (measurementNoise * posterior.shift + posterior.variance * refittedShift) /
+          (measurementNoise + posterior.variance)
+        : refittedShift;
     posterior = {
       logScale,
       variance: frame.propagated && posterior ? posterior.variance : variance,
-      shift: affine ? findShift(inliers, Math.exp(logScale)) : 0
+      shift
     };
   }
   const correction = validParameters ? posterior : undefined;
@@ -305,4 +321,88 @@ export function referencePoseDrift(estimated: readonly number[], known: readonly
     0
   );
   return [distance, Math.acos(Math.max(-1, Math.min(1, (rotationTrace - 1) / 2)))];
+}
+
+export const SCALE_CASE_MODES = [
+  {estimateShift: false, inverse: false, landmarks: false},
+  {estimateShift: true, inverse: false, landmarks: true},
+  {estimateShift: false, inverse: true, landmarks: true},
+  {estimateShift: true, inverse: true, landmarks: false}
+] as const;
+
+export function seededScaleFrames(mode: (typeof SCALE_CASE_MODES)[number]) {
+  const random = createSeededRandom(0xb190a616);
+  const integer = (limit: number) => Math.floor(random() * limit);
+  return Array.from({length: 24}, (_, index) => {
+    const scales = [0.375, 0.625, 1.25, 1.75, 2.5, 3.5];
+    const scale = scales[integer(scales.length)];
+    const shift = mode.estimateShift ? (1 + integer(7)) / 4 : 0;
+    const model = Array.from({length: 6}, (_, row) => 0.75 + row * 0.75 + integer(3) / 8);
+    const corrected = model.map(value => {
+      const fit = scale * value + shift;
+      return mode.inverse ? 1 / fit : fit;
+    });
+    const modelValidity = [1, 1, 0, 1, 1, 1];
+    model[2] = [NaN, Infinity, 0, -1][index % 4];
+    const permutation = [4, 0, 3, 1, 5];
+    const referenceValidity = mode.landmarks ? [1, 1, 1, 1, 1] : [1, 1, 1, 1, 1, 1];
+    const weights = mode.landmarks ? [3, 2, 1, 7, 0] : [1, 1, 1, 3, 0, 5];
+    const metric = mode.landmarks ? permutation.map(row => corrected[row]) : corrected.slice();
+    if (mode.landmarks) metric[4] = Infinity;
+    else metric[2] = index % 2 ? -1 : 0;
+    corrected[2] = NaN;
+    const frame: DepthScaleReferenceFrame = {
+      model,
+      modelValidity,
+      metric,
+      referenceValidity,
+      weights,
+      pixelRows: mode.landmarks ? permutation : undefined,
+      packedLandmarks: mode.landmarks,
+      estimateShift: mode.estimateShift,
+      depthRepresentation: mode.inverse ? 'inverse-depth' : 'axial-depth'
+    };
+    const expected: ReturnType<typeof referenceDepthScale> = {
+      posterior: {logScale: Math.log(scale), variance: 0.25, shift},
+      scale,
+      shift,
+      variance: 0.25,
+      depth: corrected,
+      validity: modelValidity,
+      usable: 1,
+      inlierCount: 4,
+      invalidCount: mode.landmarks ? 1 : 2,
+      inputIncomplete: 0,
+      approximation: Number(mode.estimateShift),
+      complete: 1
+    };
+    return {frame, expected};
+  });
+}
+
+export function seededDriftPoses() {
+  const random = createSeededRandom(0x721daee);
+  const integer = (limit: number) => Math.floor(random() * limit);
+  const cosine = [1, 0, -1, 0];
+  const sine = [0, 1, 0, -1];
+  const makePose = (turn: number, center: number[]) => {
+    const [x, y, z] = center;
+    const c = cosine[turn];
+    const s = sine[turn];
+    return [c, -s, 0, s * y - c * x, s, c, 0, -s * x - c * y, 0, 0, 1, -z];
+  };
+  return Array.from({length: 24}, () => {
+    const knownCenter = Array.from({length: 3}, () => (integer(33) - 16) / 8);
+    const delta = Array.from({length: 3}, () => (integer(13) - 6) / 8);
+    const estimatedCenter = knownCenter.map((value, axis) => value + delta[axis]);
+    const knownTurn = integer(4);
+    const turnDistance = integer(4);
+    const estimatedTurn = (knownTurn + turnDistance) % 4;
+    return {
+      estimated: makePose(estimatedTurn, estimatedCenter),
+      known: makePose(knownTurn, knownCenter),
+      distance: Math.hypot(...delta),
+      angle: (Math.min(turnDistance, 4 - turnDistance) * Math.PI) / 2
+    };
+  });
 }

@@ -38,11 +38,13 @@ import {
   validateModelTensorView
 } from '../model-tensor/model-tensor-kernels';
 import {getVideoFrameFilters} from './video-frame-filters';
+import {declareSmolVLMByteResize, planSmolVLMByteResize} from './smolvlm-frame-kernels';
 import {
   createExternalVideoFrameRenderNode,
   getVideoFrameHalfPackingKernel,
   getVideoFrameHorizontalKernel,
   getVideoFramePublicationKernel,
+  getVideoFrameResizeChannelCount,
   getVideoFrameVerticalKernel,
   VIDEO_FRAME_RENDER_FORMAT
 } from './video-frame-tensor-kernels';
@@ -67,7 +69,12 @@ import {
 /** Published graph texture view of encoded RGBA/BGRA, or per-encoding external image import. */
 export type GPUVideoFrameTextureSource =
   | Readonly<{kind: 'texture'; view: GraphTextureView}>
-  | Readonly<{kind: 'external'; texture: GraphExternalTextureHandle}>;
+  | Readonly<{
+      kind: 'external';
+      texture: GraphExternalTextureHandle;
+      /** Alpha encoding of the imported binding. Defaults to WebGPU's straight-alpha contract. */
+      alphaMode?: 'straight' | 'premultiplied';
+    }>;
 
 export type GPUVideoFrameTensorOutput = GPUModelTensorInputOutput & {
   /**
@@ -100,7 +107,7 @@ export type GPUVideoFrameTensorProps = GPUVideoFrameTensorSettings & {
  * Padding writes the normalized fill and validity zero. Invalid replay parameters clear the tensor,
  * validity and status.complete. Otherwise status.complete certifies the dense publication.
  * Identity reports the requested crop origin and zeros its affine if that origin is invalid.
- * The SmolVLM single-view profile composites straight alpha onto white before resize.
+ * The SmolVLM single-view profile resizes premultiplied RGBA before compositing onto white.
  */
 export class GPUVideoFrameTensor implements GPUCommandNodeProducer {
   readonly id: string;
@@ -115,9 +122,12 @@ export class GPUVideoFrameTensor implements GPUCommandNodeProducer {
   private readonly hasDynamicCrop: boolean;
   private readonly frameStamp?: GraphDataView<'uint32'>;
   private readonly coefficientWords: Uint32Array;
+  private readonly filterPlan: GPUVideoFrameTensorPlan;
+  private readonly initialResize?: ReturnType<typeof planSmolVLMByteResize>;
   private readonly horizontalStride: number;
   private readonly verticalStride: number;
   private readonly verticalStart: number;
+  private readonly affineOffsetsStart?: number;
   private readonly scratch: Readonly<Record<string, number>>;
 
   constructor(inputProps: GPUVideoFrameTensorProps) {
@@ -127,6 +137,7 @@ export class GPUVideoFrameTensor implements GPUCommandNodeProducer {
       'source',
       'preset',
       'tensorSize',
+      'smolvlmInitialResize',
       'sourceCrop',
       'resizeMode',
       'filter',
@@ -229,9 +240,27 @@ export class GPUVideoFrameTensor implements GPUCommandNodeProducer {
         'output.frameIdentity': output.frameIdentity
       }
     );
-    const horizontalPixelCount = tensorContent.width * sourceCrop.height;
+    // The public affine always maps all the way to the caller's source. The final
+    // filters run on the intermediate byte grid when the checkpoint resize is enabled.
+    const initialSize = plan.initialResizeSize;
+    const initialResize = initialSize
+      ? planSmolVLMByteResize(id, plan.sourceSize, initialSize)
+      : undefined;
+    const filterPlan = initialSize
+      ? planVideoFrameTensor(id, initialSize, {
+          ...props,
+          sourceCrop: undefined,
+          smolvlmInitialResize: false
+        })
+      : plan;
+    if (initialResize) {
+      validateModelTensorDispatch(id, device, initialResize.horizontalPixelCount, 3);
+      validateModelTensorDispatch(id, device, initialResize.destinationPixelCount, 3);
+    }
+    const horizontalPixelCount = tensorContent.width * filterPlan.cropTransform.sourceCrop.height;
+    const horizontalChannels = getVideoFrameResizeChannelCount(filterPlan);
     const isHalf = plan.dtype === 'float16';
-    validateModelTensorDispatch(id, device, horizontalPixelCount, 3);
+    validateModelTensorDispatch(id, device, horizontalPixelCount, initialResize ? 4 : 3);
     validateMaximumCount(
       id,
       'horizontal bindings per bind group',
@@ -239,15 +268,29 @@ export class GPUVideoFrameTensor implements GPUCommandNodeProducer {
       limits.maxBindingsPerBindGroup
     );
     validateModelTensorDispatch(id, device, pixelCount, 6);
-    validateModelTensorDispatch(id, device, 1, props.frameStamp === undefined ? 3 : 5);
+    validateModelTensorDispatch(id, device, 1, props.frameStamp === undefined ? 3 : 6);
     if (isHalf) validateModelTensorDispatch(id, device, plan.tensorWordCount, 2);
-    const [horizontal, vertical] = getVideoFrameFilters(id, plan);
-    const coefficientWords = new Uint32Array(horizontal.words.length + vertical.words.length);
+    const [horizontal, vertical] = getVideoFrameFilters(id, filterPlan);
+    const coefficientCount = horizontal.words.length + vertical.words.length;
+    const affineOffsets =
+      props.frameStamp === undefined ? undefined : packVideoFrameCropAffineOffsets(plan);
+    const coefficientWords = new Uint32Array(coefficientCount + (affineOffsets?.length ?? 0));
     coefficientWords.set(horizontal.words);
     coefficientWords.set(vertical.words, horizontal.words.length);
+    if (affineOffsets) coefficientWords.set(affineOffsets, coefficientCount);
     this.scratch = Object.freeze({
+      ...(initialResize
+        ? {
+            'initial resize coefficients': initialResize.coefficients.byteLength,
+            'initial horizontal byte RGBA':
+              initialResize.horizontalPixelCount * Uint32Array.BYTES_PER_ELEMENT,
+            'initial vertical byte RGBA':
+              initialResize.destinationPixelCount * Uint32Array.BYTES_PER_ELEMENT
+          }
+        : {}),
       'resize coefficients': coefficientWords.byteLength,
-      'horizontal resize': horizontalPixelCount * 3 * Float32Array.BYTES_PER_ELEMENT,
+      'horizontal resize':
+        horizontalPixelCount * horizontalChannels * Float32Array.BYTES_PER_ELEMENT,
       ...(props.parameters === undefined ? {parameters: parameterValues.byteLength} : {}),
       ...(props.cropOrigin === undefined
         ? {'crop origin': VIDEO_FRAME_CROP_ORIGIN_WORD_COUNT * Uint32Array.BYTES_PER_ELEMENT}
@@ -256,6 +299,7 @@ export class GPUVideoFrameTensor implements GPUCommandNodeProducer {
     });
     const estimatedCommandNodeCount =
       4 +
+      (initialResize ? 3 : 0) +
       Number(props.parameters === undefined) +
       Number(props.cropOrigin === undefined) +
       Number(isHalf) +
@@ -272,9 +316,12 @@ export class GPUVideoFrameTensor implements GPUCommandNodeProducer {
     this.hasDynamicCrop = props.cropOrigin !== undefined;
     this.frameStamp = props.frameStamp;
     this.coefficientWords = coefficientWords;
+    this.filterPlan = filterPlan;
+    this.initialResize = initialResize;
     this.horizontalStride = horizontal.stride;
     this.verticalStride = vertical.stride;
     this.verticalStart = horizontal.words.length;
+    this.affineOffsetsStart = affineOffsets ? coefficientCount : undefined;
   }
 
   /** Host identity. Supply the submitted crop origin when using a replay crop view. */
@@ -320,7 +367,7 @@ export class GPUVideoFrameTensor implements GPUCommandNodeProducer {
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    const {id, plan, source, output, frameStamp} = this;
+    const {id, plan, filterPlan, initialResize, source, output, frameStamp} = this;
     validateRequirement(id, graph === this.graph, 'graph must match the graph of the caller views');
     validateGraphChunkBindingRanges(graph, id, this.callerViews);
     validateModelTensorScratch(id, graph.device, this.scratch);
@@ -337,14 +384,15 @@ export class GPUVideoFrameTensor implements GPUCommandNodeProducer {
     const coefficients = coefficientUpload.parameters;
     const parameters = parameterUpload.parameters;
     const cropOrigin = cropUpload.parameters;
-    const {tensorContent, sourceCrop} = plan.cropTransform;
+    const {tensorContent, sourceCrop} = filterPlan.cropTransform;
     const horizontalPixelCount = tensorContent.width * sourceCrop.height;
+    const horizontalChannels = getVideoFrameResizeChannelCount(filterPlan);
     const pixelCount = plan.tensorSize[0] * plan.tensorSize[1];
     const intermediate = createContributorTransientView(
       graph,
       `${id}-internal-horizontal`,
       'float32',
-      3 * horizontalPixelCount
+      horizontalChannels * horizontalPixelCount
     );
     const tensorValues =
       plan.dtype === 'float16'
@@ -352,6 +400,9 @@ export class GPUVideoFrameTensor implements GPUCommandNodeProducer {
         : output.tensor;
     const nodes = [...coefficientUpload.nodes, ...parameterUpload.nodes, ...cropUpload.nodes];
     const sampledVideo = declareSampledVideoFrame(graph, id, source, nodes);
+    const resizedVideo = initialResize
+      ? declareSmolVLMByteResize(graph, id, 'initial-resize', initialResize, sampledVideo, nodes)
+      : undefined;
     nodes.push(
       createWGSLKernelNode(graph, {
         id: `${id}-horizontal`,
@@ -362,10 +413,17 @@ export class GPUVideoFrameTensor implements GPUCommandNodeProducer {
         bindings: [
           getWGSLKernelBinding('coefficients', coefficients),
           getWGSLKernelBinding('cropOrigin', cropOrigin),
-          getWGSLKernelBinding('intermediate', intermediate, 'read_write')
+          getWGSLKernelBinding('intermediate', intermediate, 'read_write'),
+          ...(resizedVideo ? [getWGSLKernelBinding('sourcePixels', resizedVideo)] : [])
         ],
-        textures: [{name: 'videoImage', texture: sampledVideo, sampleType: 'float'}],
-        ...getVideoFrameHorizontalKernel(plan, this.horizontalStride)
+        textures: resizedVideo
+          ? []
+          : [{name: 'videoImage', texture: sampledVideo, sampleType: 'float'}],
+        ...getVideoFrameHorizontalKernel(
+          filterPlan,
+          this.horizontalStride,
+          initialResize?.destination[0]
+        )
       })
     );
     nodes.push(
@@ -383,7 +441,7 @@ export class GPUVideoFrameTensor implements GPUCommandNodeProducer {
           getWGSLKernelBinding('pixelValidity', output.validity, 'read_write'),
           getWGSLKernelBinding('cropOrigin', cropOrigin)
         ],
-        ...getVideoFrameVerticalKernel(plan, this.verticalStart, this.verticalStride)
+        ...getVideoFrameVerticalKernel(filterPlan, this.verticalStart, this.verticalStride)
       })
     );
     if (plan.dtype === 'float16') {
@@ -413,12 +471,13 @@ export class GPUVideoFrameTensor implements GPUCommandNodeProducer {
           getWGSLKernelBinding('complete', output.status.complete, 'read_write'),
           ...(frameStamp && output.frameIdentity
             ? [
+                getWGSLKernelBinding('coefficients', coefficients),
                 getWGSLKernelBinding('frameStamp', frameStamp),
                 getWGSLKernelBinding('frameIdentity', output.frameIdentity, 'read_write')
               ]
             : [])
         ],
-        ...getVideoFramePublicationKernel(plan, frameStamp !== undefined)
+        ...getVideoFramePublicationKernel(plan, this.affineOffsetsStart)
       }),
       // The certificate follows the final writer, even with no same-buffer hazard.
       dependsOn: [`${id}-${plan.dtype === 'float16' ? 'pack-float16' : 'vertical'}`]
@@ -430,24 +489,28 @@ export class GPUVideoFrameTensor implements GPUCommandNodeProducer {
 /** Snapshot the binding selector while retaining the graph resource identity. */
 export function captureVideoFrameTextureSource(
   id: string,
-  input: GPUVideoFrameTextureSource
+  input: GPUVideoFrameTextureSource,
+  path = 'source'
 ): GPUVideoFrameTextureSource {
   const kind = input?.kind;
   validateRequirement(
     id,
     kind === 'texture' || kind === 'external',
-    'source.kind must be texture or external'
+    `${path}.kind must be texture or external`
   );
-  const source: GPUVideoFrameTextureSource =
-    input.kind === 'texture'
-      ? Object.freeze({kind: 'texture', view: input.view})
-      : Object.freeze({kind: 'external', texture: input.texture});
+  if (kind === 'texture') {
+    const {view} = input;
+    validateRequirement(id, Boolean(view), `${path} must supply a graph texture binding`);
+    return Object.freeze({kind, view});
+  }
+  const {texture, alphaMode = 'straight'} = input;
+  validateRequirement(id, Boolean(texture), `${path} must supply a graph texture binding`);
   validateRequirement(
     id,
-    Boolean(source.kind === 'texture' ? source.view : source.texture),
-    'source must supply a graph texture binding'
+    alphaMode === 'straight' || alphaMode === 'premultiplied',
+    `${path}.alphaMode must be straight or premultiplied`
   );
-  return source;
+  return Object.freeze({kind, texture, alphaMode});
 }
 
 export function validateVideoFrameTextureSource(
@@ -494,6 +557,24 @@ export function validateVideoFrameTextureSource(
   );
 }
 
+// Each valid origin shares the same geometry, so the lookup is O(width + height).
+// Round the complete host affine once; a float32 sum on the GPU loses bits near cancellation.
+export function packVideoFrameCropAffineOffsets(plan: GPUVideoFrameTensorPlan): Uint32Array {
+  const {
+    sourceCrop,
+    tensorContent,
+    tensorToSource: [scaleX, scaleY]
+  } = plan.cropTransform;
+  const columns = plan.sourceSize[0] - sourceCrop.width + 1;
+  const rows = plan.sourceSize[1] - sourceCrop.height + 1;
+  const offsets = new Float32Array(columns + rows);
+  const horizontal = (plan.resizedOrigin[0] - tensorContent.left) * scaleX;
+  const vertical = (plan.resizedOrigin[1] - tensorContent.top) * scaleY;
+  for (let column = 0; column < columns; column++) offsets[column] = column + horizontal;
+  for (let row = 0; row < rows; row++) offsets[columns + row] = row + vertical;
+  return new Uint32Array(offsets.buffer);
+}
+
 export function declareSampledVideoFrame<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
@@ -511,6 +592,13 @@ export function declareSampledVideoFrame<Parameters>(
     })
   );
   const sampledVideo = graph.createTextureView(staging);
-  nodes.push(createExternalVideoFrameRenderNode<Parameters>(id, source.texture, sampledVideo));
+  nodes.push(
+    createExternalVideoFrameRenderNode<Parameters>(
+      id,
+      source.texture,
+      sampledVideo,
+      source.alphaMode === 'premultiplied'
+    )
+  );
   return sampledVideo;
 }

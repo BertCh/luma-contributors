@@ -139,7 +139,7 @@ export class PerceptionScheduler {
       clockStatus === 'reset' ? [] : (frame.timings ?? []).map(timing => ({...timing}));
     const submittedTimestampMicroseconds = getHostMicroseconds(timestampMicroseconds);
     const submittedTimeMilliseconds = Number(timestampMicroseconds) / MICROSECONDS_PER_MILLISECOND;
-    const {stages, dependencyOrder} = this.configuration;
+    const {stages, dependencyOrder, fallbacksByPrimary} = this.configuration;
     const policy = planPerceptionFrame(
       this.configuration,
       {outputs: this.outputs, requests: this.requests, timings: this.timings},
@@ -156,6 +156,8 @@ export class PerceptionScheduler {
     }
 
     const attempted = new Set<string>();
+    const dueStages = new Set(policy.due.map(({stageId}) => stageId));
+    const submittedDependencies = new Set<string>();
     let remainingNanoseconds = budgetNanoseconds;
     let reconsider: boolean;
     do {
@@ -164,12 +166,42 @@ export class PerceptionScheduler {
         this.configuration,
         policy,
         this.outputs,
-        attempted,
+        new Set([...attempted, ...submittedDependencies]),
         frameId,
         remainingNanoseconds
       );
       for (const stageId of unavailable) status.set(stageId, 'dependency-unavailable');
+      // Try other reservations before a consumer commits to an older cached producer.
+      // A skip may release enough budget to run the producer first. Keep dependencies
+      // ordered within each group, including consumers descended from a waiting stage.
+      const waiting = new Set<string>();
+      const ready: string[] = [];
       for (const stageId of dependencyOrder) {
+        const selected = scheduled.get(stageId);
+        if (!selected) continue;
+        const hasWaitingDependency = stages
+          .get(stageId)!
+          .dependencies.some(({stageId: producer}) => {
+            // A fallback declared before this reader may write the same resident
+            // data. Keep their order even when only the fallback would wait.
+            const fallback = fallbacksByPrimary.get(producer);
+            if (waiting.has(producer) || (fallback !== undefined && waiting.has(fallback))) {
+              return true;
+            }
+            if (
+              !dueStages.has(producer) ||
+              scheduled.has(producer) ||
+              attempted.has(producer) ||
+              submittedDependencies.has(producer)
+            )
+              return false;
+            const {costs, cheapest} = policy.resolutionCosts.get(producer)!;
+            return selected.costNanoseconds + costs[cheapest] <= remainingNanoseconds;
+          });
+        if (hasWaitingDependency) waiting.add(stageId);
+        else ready.push(stageId);
+      }
+      for (const stageId of [...ready, ...waiting]) {
         const selected = scheduled.get(stageId);
         if (!selected) continue;
         attempted.add(stageId);
@@ -187,7 +219,7 @@ export class PerceptionScheduler {
         if (dependencies.length !== stage.dependencies.length) {
           status.set(stageId, 'dependency-unavailable');
           reconsider = true;
-          continue;
+          break;
         }
 
         const {resolutionIndex, costNanoseconds} = selected;
@@ -223,12 +255,12 @@ export class PerceptionScheduler {
           errors.set(stageId, error);
           status.set(stageId, 'failed');
           reconsider = true;
-          continue;
+          break;
         }
         if (!submission) {
           status.set(stageId, 'skipped');
           reconsider = true;
-          continue;
+          break;
         }
         remainingNanoseconds -= costNanoseconds;
         if (submission !== true) {
@@ -240,6 +272,12 @@ export class PerceptionScheduler {
           } else {
             status.set(stageId, 'skipped');
           }
+          if (fallbacksByPrimary.has(stageId)) {
+            // The fallback reservation was released for this writer. Reconsider
+            // it against the remaining budget and the actual cached publication.
+            reconsider = true;
+            break;
+          }
           continue;
         }
 
@@ -247,8 +285,18 @@ export class PerceptionScheduler {
         this.outputs.set(stageId, output);
         outputs.set(stage.outputSlot, output);
         submissions.push(run);
+        // Lock only the slots this submission actually read. A cached intermediate
+        // can remain in use while an earlier producer refreshes its own slot.
+        for (const dependency of dependencies) submittedDependencies.add(dependency.stageId);
         requests.delete(stageId);
         status.set(stageId, 'submitted');
+        const fallback = fallbacksByPrimary.get(stageId);
+        if (fallback !== undefined) {
+          const fallbackStatus = status.get(fallback);
+          if (fallbackStatus === 'budget' || fallbackStatus === 'dependency-unavailable') {
+            status.set(fallback, 'skipped');
+          }
+        }
       }
     } while (reconsider);
 

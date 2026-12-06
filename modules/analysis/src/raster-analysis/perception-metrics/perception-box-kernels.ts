@@ -5,6 +5,7 @@
 import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {MAXIMUM_PERCEPTION_BOX_HORIZONTAL_ASPECT_RATIO} from './perception-metrics-parameters';
+import {METRIC_PAIR_WGSL} from './perception-metric-precision-wgsl';
 
 export const BOX_VALIDITY_WGSL = /* wgsl */ `
 ${IS_FINITE_VALUE_WGSL}
@@ -19,6 +20,7 @@ fn validMetricBox(centerYaw: vec4f, size: vec3f) -> bool {
 export const BOX_INTERSECTION_WGSL = /* wgsl */ `
 ${GET_NAN_WGSL}
 ${BOX_VALIDITY_WGSL}
+${METRIC_PAIR_WGSL}
 
 struct Footprint {
   // A rectangle clipped by four half planes has at most eight cyclic vertices.
@@ -76,10 +78,42 @@ fn normalizedCenterDifference(first: f32, second: f32, units: f32) -> f32 {
   return first / units - second / units;
 }
 
+// The common footprint cancels. Preserve the low terms of the interval
+// lengths through the volume quotient so independently rounded operands
+// cannot move the result across an AP threshold.
+fn coincidentFootprintIoU(firstZ: f32, firstHeight: f32, secondZ: f32, secondHeight: f32) -> f32 {
+  let verticalDifference = firstZ - secondZ;
+  let largestHeight = max(firstHeight, secondHeight);
+  if (!isFiniteValue(verticalDifference) || abs(verticalDifference) > largestHeight) { return 0.0; }
+  // Normalize by an exact power of two. Clamp its exponent so the factor
+  // remains normal even when both heights are at the ends of the f32 range.
+  let heightExponent = clamp(bitcast<u32>(largestHeight) >> 23u, 2u, 252u);
+  let scale = bitcast<f32>((254u - heightExponent) << 23u);
+  let heights = vec2f(firstHeight, secondHeight) * scale;
+  let separation = addMetricPairs(vec2f(firstZ, 0.0), vec2f(-secondZ, 0.0)) *
+    select(-scale, scale, verticalDifference >= 0.0);
+  let halfSum = addMetricPairs(vec2f(0.5 * heights.x, 0.0), vec2f(0.5 * heights.y, 0.0));
+  var intersection = addMetricPairs(halfSum, -separation);
+  if (intersection.x <= 0.0) { return 0.0; }
+  let smallerHeight = min(heights.x, heights.y);
+  if (intersection.x > smallerHeight || (intersection.x == smallerHeight && intersection.y > 0.0)) {
+    intersection = vec2f(smallerHeight, 0.0);
+  }
+  let unionHeight = addMetricPairs(2.0 * halfSum, -intersection);
+  let quotient = intersection.x / unionHeight.x;
+  let product = addMetricPairs(metricProduct(quotient, unionHeight.x), vec2f(quotient * unionHeight.y, 0.0));
+  let residual = addMetricPairs(intersection, -product);
+  return clamp(quotient + residual.x / unionHeight.x, 0.0, 1.0);
+}
+
 fn metricBoxIoU(
   predictionCenter: vec4f, predictionSize: vec3f, referenceCenter: vec4f, referenceSize: vec3f
 ) -> f32 {
   if (all(predictionCenter == referenceCenter) && all(predictionSize == referenceSize)) { return 1.0; }
+  if (all(predictionCenter.xy == referenceCenter.xy) &&
+      predictionCenter.w == referenceCenter.w && all(predictionSize.xy == referenceSize.xy)) {
+    return coincidentFootprintIoU(predictionCenter.z, predictionSize.z, referenceCenter.z, referenceSize.z);
+  }
   // A common horizontal scale preserves yaw, and an independent vertical scale
   // cancels out of the volume ratio. Subtract centers before applying either scale.
   let horizontalUnits = max(max(predictionSize.x, predictionSize.y), max(referenceSize.x, referenceSize.y));
@@ -106,18 +140,46 @@ fn metricBoxIoU(
   let horizontalHalfEdge = relativeXAxis * (0.5 * predicted.x);
   let verticalHalfEdge = relativeYAxis * (0.5 * predicted.y);
   let referenceHalfSize = 0.5 * expected.xy;
-  var footprint = Footprint(array<vec2f, 8>(
-    center - horizontalHalfEdge - verticalHalfEdge, center + horizontalHalfEdge - verticalHalfEdge,
-    center + horizontalHalfEdge + verticalHalfEdge, center - horizontalHalfEdge + verticalHalfEdge,
-    vec2f(0.0), vec2f(0.0), vec2f(0.0), vec2f(0.0)), 4u);
-  footprint = clipFootprint(footprint, 0u, 1.0, referenceHalfSize.x);
-  footprint = clipFootprint(footprint, 0u, -1.0, referenceHalfSize.x);
-  footprint = clipFootprint(footprint, 1u, 1.0, referenceHalfSize.y);
-  footprint = clipFootprint(footprint, 1u, -1.0, referenceHalfSize.y);
+  var area = 0.0;
+  // At high size disparity, adding small offsets to the center can erase its
+  // corners. Test strict interior containment in both box frames before clipping.
+  // The margin exceeds the projection roundoff and keeps boundary cases on the clip path.
+  let containmentMargin = 1.0 - 0.00000095367431640625;
+  let predictionHalfSize = 0.5 * predicted.xy;
+  let disparity = 0.00000095367431640625;
+  if (predictionCenter.w == 0.0 && referenceCenter.w == 0.0 &&
+      min(min(predicted.x, predicted.y), min(expected.x, expected.y)) <= disparity) {
+    // Subtract the displacement from the larger half extent before adding
+    // the smaller one. Near an outer face the subtraction retains the gap
+    // even when adding the small box's half extent to its center loses it.
+    let narrower = min(predicted.xy, expected.xy);
+    let wider = max(predicted.xy, expected.xy);
+    let overlap = clamp((0.5 * wider - abs(delta.xy)) + 0.5 * narrower, vec2f(0.0), narrower);
+    area = overlap.x * overlap.y;
+  } else if (min(predicted.x, predicted.y) <= disparity &&
+      all(abs(center) + abs(horizontalHalfEdge) + abs(verticalHalfEdge) <
+        containmentMargin * referenceHalfSize)) {
+    area = predicted.x * predicted.y;
+  } else if (min(expected.x, expected.y) <= disparity &&
+      all(vec2f(abs(dot(center, relativeXAxis)), abs(dot(center, relativeYAxis))) +
+        abs(relativeXAxis) * referenceHalfSize.x + abs(relativeYAxis) * referenceHalfSize.y <
+        containmentMargin * predictionHalfSize)) {
+    area = expected.x * expected.y;
+  } else {
+    var footprint = Footprint(array<vec2f, 8>(
+      center - horizontalHalfEdge - verticalHalfEdge, center + horizontalHalfEdge - verticalHalfEdge,
+      center + horizontalHalfEdge + verticalHalfEdge, center - horizontalHalfEdge + verticalHalfEdge,
+      vec2f(0.0), vec2f(0.0), vec2f(0.0), vec2f(0.0)), 4u);
+    footprint = clipFootprint(footprint, 0u, 1.0, referenceHalfSize.x);
+    footprint = clipFootprint(footprint, 0u, -1.0, referenceHalfSize.x);
+    footprint = clipFootprint(footprint, 1u, 1.0, referenceHalfSize.y);
+    footprint = clipFootprint(footprint, 1u, -1.0, referenceHalfSize.y);
 
+    area = footprintArea(footprint);
+  }
   let predictionVolume = predicted.x * predicted.y * predicted.z;
   let referenceVolume = expected.x * expected.y * expected.z;
-  let intersection = min(min(predictionVolume, referenceVolume), footprintArea(footprint) * verticalOverlap);
+  let intersection = min(min(predictionVolume, referenceVolume), area * verticalOverlap);
   let unionVolume = max(predictionVolume, referenceVolume) + (min(predictionVolume, referenceVolume) - intersection);
   if (unionVolume <= 0.0 || !isFiniteValue(unionVolume)) { return getNaN(); }
   return clamp(intersection / unionVolume, 0.0, 1.0);

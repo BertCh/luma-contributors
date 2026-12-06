@@ -29,6 +29,7 @@ import {
   makeIntegerPixelCentreFixture,
   makeObservedDepthFixture,
   makePrincipalPointFixture,
+  makeSeededCrossViewFixture,
   makeTwoPlaneFixture,
   makeVerticalTranslationDepthEdgeFixture,
   referenceCrossViewPoint,
@@ -54,6 +55,8 @@ function compareValues(actual: number[], expected: number[], label: string) {
       expect(actual[index], `${label}[${index}]`).toBeNaN();
     } else {
       expect(Number.isFinite(actual[index]), `${label}[${index}]`).toBe(true);
+      // The absolute term covers cancellation around a small offset. The relative term
+      // is eight unit roundoffs for the bounded ray, rotation, projection and line math.
       expect(Math.abs(actual[index] - value), `${label}[${index}]`).toBeLessThanOrEqual(
         2e-6 + Math.abs(value) * 2 ** -21
       );
@@ -97,11 +100,14 @@ function makeRig(device: Device, fixture: CrossViewFixture) {
     });
     return {buffer, view, write};
   }
+  const depthPorts = new Map<string, ReturnType<typeof port<'float32'>>>();
   function band(id: string, image: CrossViewFixture['first']): GPURasterBufferBand<'float32'> {
+    const values = port(id, 'float32', 1, image.depth);
+    depthPorts.set(id, values);
     return {
       id,
       format: 'float32',
-      storage: {kind: 'buffer', values: port(id, 'float32', 1, image.depth).view},
+      storage: {kind: 'buffer', values: values.view},
       validity: image.validity
         ? port(`${id}-validity`, 'uint32', 1, image.validity).view
         : undefined
@@ -160,6 +166,7 @@ function makeRig(device: Device, fixture: CrossViewFixture) {
     transform,
     poseValidity,
     propagatedFraction,
+    secondDepth: depthPorts.get('second-depth'),
     async run(certificate: number) {
       submitGraph(device, compiled, undefined);
       expect(await readStatus(complete.buffer)).toBe(certificate);
@@ -387,23 +394,54 @@ it('classifies projections outside the float32 offset limit as invalid', async (
   }
 });
 
-it('lowers the prediction operation and preserves packed vector outputs in a GPUGraph', async () => {
+it('keeps the rectified line when the accepted calibration produces an out-of-range projection', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makePrincipalPointFixture();
+  fixture.useSecondDepth = false;
+  fixture.first.depth[0] = 2 ** -126;
+  fixture.viewAToViewB[3] = 4;
+  const rig = makeRig(device, fixture);
+  try {
+    // 4 / depth = 2^128 exceeds the cap. The horizontal baseline still produces y=0.
+    const result = await rig.run(1);
+    expect(result.pixels).toEqual([NaN, NaN]);
+    expect(result.rowStatus).toEqual([REFERENCE_STATUS.invalidInput]);
+    expect(Math.abs(result.lines[0])).toBe(0);
+    expect(Math.abs(result.lines[2])).toBe(0);
+    // A unit gradient passes through division and length normalization.
+    expect(Math.abs(Math.abs(result.lines[1]) - 1)).toBeLessThanOrEqual(8 * 2 ** -24);
+    rig.poseValidity.write(Uint32Array.of(0));
+    expect((await rig.run(0)).lines).toEqual([NaN, NaN, NaN]);
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('lowers both operation modes and preserves packed vector outputs in a GPUGraph', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = makeEpipolarFixture();
   fixture.queryPixels = Float32Array.of(3, 2);
+  await checkCrossViewOperation(device, fixture);
+  await checkCrossViewOperation(device, makeSeededCrossViewFixture(false));
+  await checkCrossViewOperation(device, makeSeededCrossViewFixture(true));
+});
+
+async function checkCrossViewOperation(device: Device, fixture: CrossViewFixture) {
   const operation = new GPUCrossViewPointQueryOperation({
-    queryCount: 1,
+    queryCount: fixture.queryPixels.length / 2,
     firstGrid: fixture.first.grid,
     secondGrid: fixture.second.grid,
-    firstDepth: {values: 'depthA'},
+    firstDepth: {values: 'depthA', validity: fixture.first.validity ? 'maskA' : undefined},
+    secondDepth: fixture.useSecondDepth ? {values: 'depthB'} : undefined,
     queryPixels: 'queries',
     parameters: 'cameraParameters',
     viewAToViewB: 'pose',
     output: {
       pixels: 'projection',
       rowStatus: 'classification',
-      epipolarLines: 'lines',
+      epipolarLines: fixture.useSecondDepth ? undefined : 'lines',
       status: {complete: 'complete', approximation: 'approximation'}
     }
   });
@@ -412,22 +450,34 @@ it('lowers the prediction operation and preserves packed vector outputs in a GPU
       queries: {format: 'float32x2', values: fixture.queryPixels},
       pose: {format: 'float32', values: fixture.viewAToViewB},
       depthA: {format: 'float32', values: fixture.first.depth},
+      ...(fixture.first.validity && {
+        maskA: {format: 'uint32' as const, values: fixture.first.validity}
+      }),
+      ...(fixture.useSecondDepth && {
+        depthB: {format: 'float32' as const, values: fixture.second.depth}
+      }),
       cameraParameters: {format: 'float32', values: packParameters(fixture)}
     },
     operations: [operation],
-    outputs: ['projection', 'classification', 'lines', 'complete', 'approximation']
+    outputs: [
+      'projection',
+      'classification',
+      'complete',
+      'approximation',
+      ...(fixture.useSecondDepth ? [] : ['lines'])
+    ]
   });
   compareRows(
     {
       pixels: Array.from(result['projection']),
       rowStatus: Array.from(result['classification']),
-      lines: Array.from(result['lines'])
+      lines: fixture.useSecondDepth ? [] : Array.from(result['lines'])
     },
     fixture
   );
   expect(Array.from(result['complete'])).toEqual([1]);
   expect(Array.from(result['approximation'])).toEqual([1]);
-});
+}
 
 it('projects with unequal intrinsics and a rotated pose, and rewrites lines on every replay', async () => {
   const device = await getWebGPUTestDevice();
@@ -486,6 +536,192 @@ it('withholds an epipolar line below the normal cutoff and keeps one above it', 
     expect(result.rowStatus).toEqual([REFERENCE_STATUS.predicted, REFERENCE_STATUS.predicted]);
     expect(result.lines.slice(0, 3)).toEqual([NaN, NaN, NaN]);
     expect(Math.abs(result.lines[4])).toBeCloseTo(1, 6);
+  } finally {
+    rig.destroy();
+  }
+});
+
+it.each([
+  0, 1
+])('excludes the exact upper half-pixel boundary with both principal columns at %i', async principal => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = makeRig(device, {
+    first: {
+      grid: {width: 54 + principal, height: 1},
+      intrinsics: {fx: 400, fy: 1, cx: principal, cy: 0},
+      depth: new Float32Array(54 + principal).fill(1)
+    },
+    second: {
+      grid: {width: 27 + principal, height: 1},
+      intrinsics: {fx: 200, fy: 1, cx: principal, cy: 0},
+      depth: new Float32Array(27 + principal)
+    },
+    useSecondDepth: false,
+    queryPixels: Float32Array.of(53 + principal, 0),
+    viewAToViewB: IDENTITY_TRANSFORM,
+    relativeDepthTolerance: 0
+  });
+  try {
+    const result = await rig.run(1);
+    expect(result.pixels).toEqual([26.5 + principal, 0]);
+    expect(result.rowStatus).toEqual([REFERENCE_STATUS.outsideImage]);
+    expect(result.lines).toEqual([NaN, NaN, NaN]);
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('retains the principal-point shift at minimum normal depth and samples the shifted texel', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const minimumNormalDepth = 2 ** -126;
+  const fixture: CrossViewFixture = {
+    first: {
+      grid: {width: 2, height: 1},
+      intrinsics: {fx: 2 ** 24, fy: 1, cx: 0, cy: 0},
+      depth: Float32Array.of(1, minimumNormalDepth)
+    },
+    second: {
+      grid: {width: 3, height: 1},
+      intrinsics: {fx: 2 ** 24, fy: 1, cx: 1, cy: 0},
+      depth: Float32Array.of(1, 0, 1)
+    },
+    useSecondDepth: false,
+    queryPixels: Float32Array.of(1, 0),
+    viewAToViewB: IDENTITY_TRANSFORM,
+    relativeDepthTolerance: 0
+  };
+  const predictor = makeRig(device, fixture);
+  const classifier = makeRig(device, {...fixture, useSecondDepth: true});
+  try {
+    const prediction = await predictor.run(1);
+    expect(prediction.rowStatus).toEqual([REFERENCE_STATUS.predicted]);
+    expect(prediction.pixels).toEqual([2, 0]);
+    const visible = await classifier.run(1);
+    expect(visible.rowStatus).toEqual([REFERENCE_STATUS.visible]);
+    expect(visible.pixels).toEqual([2, 0]);
+    classifier.secondDepth?.write(Float32Array.of(1, 1, 0));
+    const unavailable = await classifier.run(1);
+    expect(unavailable.rowStatus).toEqual([REFERENCE_STATUS.unavailable]);
+    expect(unavailable.pixels).toEqual([2, 0]);
+  } finally {
+    predictor.destroy();
+    classifier.destroy();
+  }
+});
+
+it('tests visibility with target Z from negative source X under a quarter turn about Y', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = makeRig(device, {
+    first: {
+      grid: {width: 1, height: 1},
+      intrinsics: {fx: 2, fy: 1, cx: 1, cy: 0},
+      depth: Float32Array.of(2)
+    },
+    second: {
+      grid: {width: 3, height: 1},
+      intrinsics: {fx: 1, fy: 1, cx: 0, cy: 0},
+      depth: Float32Array.of(2, 2, 1.5)
+    },
+    useSecondDepth: true,
+    queryPixels: Float32Array.of(0, 0),
+    viewAToViewB: Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0),
+    relativeDepthTolerance: 0
+  });
+  try {
+    // R maps (-1, 0, 2) to (2, 0, 1). Only B column 2 changes on replay.
+    const visible = await rig.run(1);
+    expect(visible.pixels).toEqual([2, 0]);
+    expect(visible.rowStatus).toEqual([REFERENCE_STATUS.visible]);
+    rig.secondDepth?.write(Float32Array.of(2, 2, 0.5));
+    const hidden = await rig.run(1);
+    expect(hidden.pixels).toEqual([2, 0]);
+    expect(hidden.rowStatus).toEqual([REFERENCE_STATUS.hidden]);
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('classifies seeded asymmetric projections and replays identical pixel and status words', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSeededCrossViewFixture(true);
+  const rig = makeRig(device, fixture);
+  try {
+    const result = await rig.run(1);
+    compareRows(result, fixture);
+    expect(result.rowStatus).toContain(REFERENCE_STATUS.visible);
+    expect(result.rowStatus).toContain(REFERENCE_STATUS.hidden);
+    expect(result.rowStatus).toContain(REFERENCE_STATUS.unavailable);
+    expect(result.rowStatus).toContain(REFERENCE_STATUS.invalidInput);
+    expect(await rig.run(1)).toEqual(result);
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('samples the two half-pixel borders of the largest image axis', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const image = {
+    grid: {width: 4096, height: 1},
+    intrinsics: {fx: 1, fy: 1, cx: 0, cy: 0},
+    depth: new Float32Array(4096)
+  };
+  image.depth[0] = 2;
+  image.depth[4095] = 1;
+  const rig = makeRig(device, {
+    first: image,
+    second: {...image, depth: new Float32Array(4096).fill(1)},
+    useSecondDepth: true,
+    queryPixels: Float32Array.of(-0.5, 0, 4095.5 - 2 ** -12, 0, 4095.5, 0),
+    viewAToViewB: IDENTITY_TRANSFORM,
+    relativeDepthTolerance: 0
+  });
+  try {
+    const result = await rig.run(1);
+    expect(result.pixels).toEqual([-0.5, 0, 4095.5 - 2 ** -12, 0, NaN, NaN]);
+    expect(result.rowStatus).toEqual([
+      REFERENCE_STATUS.hidden,
+      REFERENCE_STATUS.visible,
+      REFERENCE_STATUS.outsideImage
+    ]);
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('retains the source ray when a normal translation cancels the principal point at minimum depth', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const depthFloor = 2 ** -126;
+  const rig = makeRig(device, {
+    first: {
+      grid: {width: 2, height: 1},
+      intrinsics: {fx: 2 ** 24, fy: 1, cx: 0, cy: 0},
+      depth: Float32Array.of(depthFloor, depthFloor)
+    },
+    second: {
+      grid: {width: 2, height: 1},
+      intrinsics: {fx: 2 ** 24, fy: 1, cx: -(2 ** 24), cy: 0},
+      depth: Float32Array.of(0, depthFloor)
+    },
+    useSecondDepth: true,
+    queryPixels: Float32Array.of(1, 0),
+    viewAToViewB: Float32Array.of(1, 0, 0, depthFloor, 0, 1, 0, 0, 0, 0, 1, 0),
+    relativeDepthTolerance: 0
+  });
+  try {
+    // fx * tx / z exactly cancels cxB. The source ray contributes one column.
+    const visible = await rig.run(1);
+    expect(visible.pixels).toEqual([1, 0]);
+    expect(visible.rowStatus).toEqual([REFERENCE_STATUS.visible]);
+    rig.secondDepth?.write(Float32Array.of(depthFloor, 0));
+    const missing = await rig.run(1);
+    expect(missing.pixels).toEqual([1, 0]);
+    expect(missing.rowStatus).toEqual([REFERENCE_STATUS.unavailable]);
   } finally {
     rig.destroy();
   }

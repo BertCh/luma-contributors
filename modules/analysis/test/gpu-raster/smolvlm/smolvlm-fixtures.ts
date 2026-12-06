@@ -7,7 +7,7 @@ import {
   getSmolVLMWeightShapes,
   type SmolVLMModel
 } from '../../../src/raster-analysis/smolvlm/smolvlm-parameters';
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GraphDataView, type GPUCommandNode} from '@luma.gl/graph/gpu-core';
 import type {GPUSmolVLMContinuation} from '../../../src/raster-analysis/smolvlm/smolvlm-ports';
 
 export const TINY_MODEL: SmolVLMModel = {
@@ -35,6 +35,20 @@ export const TINY_MODEL: SmolVLMModel = {
 
 export const TINY_PROMPT = Uint32Array.of(1, 18, 18, 18, 18, 3, 18, 18, 18, 18);
 export const MAXIMUM_NEW_TOKENS = 4;
+
+export function getPrefillAttentionRows<Parameters>(
+  nodes: readonly GPUCommandNode<Parameters>[]
+): GraphDataView<'float32'> {
+  const writer = nodes.find(node => node.id.endsWith('-text-attention-rows'));
+  const destination = writer?.resources?.find(
+    resource => resource.usage === 'storage-read-write' && 'buffer' in resource
+  );
+  const view = destination && 'buffer' in destination ? destination.buffer : undefined;
+  if (!(view instanceof GraphDataView) || view.format !== 'float32') {
+    throw new Error('per-head prefill must expose its position-major float32 attention rows');
+  }
+  return view as GraphDataView<'float32'>;
+}
 
 export function createContinuationViews(
   model: SmolVLMModel,

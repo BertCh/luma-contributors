@@ -120,8 +120,14 @@ export function createObjectPropagationNodes<Parameters>(
   });
   // Only a row key smaller than objectCount can reach the dense group table, which has exactly
   // objectCount rows. Its overflow count therefore cannot signal a lost object.
-  const indexWarp = new GPURasterMaskWarp({
+  const frameGap = plan.frameGap && getWGSLKernelBinding('frameGap', plan.frameGap);
+  const gatedFlowValidity = frameGap && integers('positive-gap-flow-validity');
+  const warpProps = {
     ...plan.warpProps,
+    flowValidity: gatedFlowValidity ?? plan.flowValidity
+  };
+  const indexWarp = new GPURasterMaskWarp({
+    ...warpProps,
     id: `${scratchPrefix}-index-warp`,
     input: {
       id: `${scratchPrefix}-index-band`,
@@ -131,7 +137,7 @@ export function createObjectPropagationNodes<Parameters>(
     output: {values: warpedIndices, validity: indexValidity, coverage: indexCoverage}
   });
   const labelWarp = new GPURasterMaskWarp({
-    ...plan.warpProps,
+    ...warpProps,
     id: `${scratchPrefix}-mask`,
     input,
     output: output.mask
@@ -145,12 +151,34 @@ export function createObjectPropagationNodes<Parameters>(
     ...(plan.flowComplete ? [getWGSLKernelBinding('flowCertificate', plan.flowComplete)] : [])
   ];
   const nodes: GPUCommandNode<Parameters>[] = [];
+  if (frameGap && gatedFlowValidity) {
+    const masks = plan.flowValidity ? [getWGSLKernelBinding('flowUsable', plan.flowValidity)] : [];
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        id: `${id}-check-frame-gap`,
+        operation: OPERATION,
+        invocationCount: pixelCount,
+        bindings: [
+          ...masks,
+          frameGap,
+          getWGSLKernelBinding('eligible', gatedFlowValidity, 'read_write')
+        ],
+        body: getFlowHistoryEligibilityWGSL(
+          masks.map(binding => binding.name),
+          [],
+          true
+        )
+      })
+    );
+  }
   if (output.currentToReference) {
     const eligible = integers('history-eligible');
     const history = plan.previousToReference;
     const maskBindings = [
       getWGSLKernelBinding('visibility', plan.visibility),
-      ...(plan.flowValidity ? [getWGSLKernelBinding('flowUsable', plan.flowValidity)] : [])
+      ...(warpProps.flowValidity
+        ? [getWGSLKernelBinding('flowUsable', warpProps.flowValidity)]
+        : [])
     ];
     nodes.push(
       createWGSLKernelNode(graph, {
@@ -164,7 +192,8 @@ export function createObjectPropagationNodes<Parameters>(
         ],
         body: getFlowHistoryEligibilityWGSL(
           maskBindings.map(binding => binding.name),
-          certificateBindings.map(binding => binding.name)
+          certificateBindings.map(binding => binding.name),
+          false
         )
       }),
       createWGSLKernelNode(graph, {
@@ -306,7 +335,7 @@ export function createObjectPropagationNodes<Parameters>(
       bindings: [
         objectIds,
         getWGSLKernelBinding('inputAge', objects.age),
-        ...(plan.frameGap ? [getWGSLKernelBinding('frameGap', plan.frameGap)] : []),
+        ...(frameGap ? [frameGap] : []),
         getWGSLKernelBinding('nextObjectIds', output.objectIds, 'read_write'),
         getWGSLKernelBinding('nextAge', output.age, 'read_write')
       ],
@@ -340,11 +369,15 @@ export function createObjectPropagationNodes<Parameters>(
       bindings: [
         thresholdParameters,
         ...certificateBindings,
+        ...(frameGap ? [frameGap] : []),
         getWGSLKernelBinding('reducedStatus', reducedStatus),
         getWGSLKernelBinding('complete', output.status.complete, 'read_write'),
         getWGSLKernelBinding('unresolvedCount', output.status.unresolvedCount, 'read_write')
       ],
-      ...getPublishObjectPropagationStatusWGSL(certificateBindings.map(binding => binding.name))
+      ...getPublishObjectPropagationStatusWGSL(
+        certificateBindings.map(binding => binding.name),
+        Boolean(frameGap)
+      )
     })
   );
   return nodes;

@@ -35,6 +35,7 @@ import {
   readUint32,
   submitGraph
 } from '../../utils/gpu-contributor-test-utils';
+import {createSeededRandom} from '../../utils/wgsl-module-harness';
 import {runOperationGraph} from '../../utils/mixed-execution-test-utils';
 import {
   bracketFoldedLensRoot,
@@ -292,6 +293,20 @@ it('feeds packed XYZ and validity into the coordinate adapter and rewrites holes
     parameters.buffer.write(malformed);
     submitGraph(device, compiled);
     await expectFrame(suppressed, 0);
+
+    const random = createSeededRandom(0x921571);
+    for (let frame = 0; frame < 4; frame++) {
+      const values = Float32Array.from({length: pixelCount}, () => 0.125 + 4 * random());
+      depth.buffer.write(values);
+      depthValidity.buffer.write(new Uint32Array(pixelCount).fill(1));
+      parameters.buffer.write(parameterValues);
+      submitGraph(device, compiled);
+      const expected = unprojectDepthReference({...fixture, depth: values, mask: undefined});
+      // Dyadic ray coefficients are exact. Each component has one product and
+      // at most one addition, both below 16 m, with at most 2 * 16 * 2^-24 m of error.
+      await expectFrame(expected, 1);
+    }
+    depthValidity.buffer.write(fixture.mask);
 
     const moved = {...fixture.parameters, cameraToWorld: [0, 0, 1, 20, 1, 0, 0, 2, 0, 1, 0, 4]};
     const changedDepth = fixture.depth.slice();
@@ -704,4 +719,107 @@ it('marks a ray incomplete when shared scaling would discard a nonzero axis', as
   expect(Array.from(result['validity'])).toEqual([0]);
   expectFloats(result['positions'], [NaN, NaN, NaN], 0);
   expect(getNamedStatus(result)).toEqual([0, 0, 0, 0]);
+});
+
+it('retains a small principal offset when skew cancels the integer pixel coordinate', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const result = await runCalibration(device, Float32Array.of(0, 1), {
+    intrinsics: [2 ** -16, 1, 2 ** -25, 0, 1, -1, 0, 0, 1]
+  });
+  // ((1 - 2^-25) - 1) / 2^-16 is exactly -2^-9.
+  expectFloats(result['positions'], [NaN, NaN, NaN, -(2 ** -9), 1, 1], 0);
+  expect(Array.from(result['validity'])).toEqual([0, 1]);
+  expect(Array.from(result['pixelRows'])).toEqual([0, 1]);
+  expect(getNamedStatus(result)).toEqual([1, 0, 1, 0]);
+});
+
+it.each([
+  'z-depth',
+  'ray-distance',
+  'relative'
+] as const)('lifts seeded %s with asymmetric pinholes and a rotated world frame', async depthKind => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const random = createSeededRandom(0xabc745);
+  const depth = Float32Array.from({length: 29}, () => 0.5 + 3 * random());
+  depth.set(depthKind === 'relative' ? [4, 10, Infinity, NaN] : [0, -1, Infinity, NaN], 25);
+  const parameters = {
+    intrinsics: [9.5, 0.75, 3.125, 0, 4, -2.5, 0, 0, 1],
+    cameraToWorld: [0, 0, 1, -1, -1, 0, 0, 3, 0, -1, 0, 0.5],
+    depthScale: -0.5,
+    depthShift: 2
+  };
+  const expected = unprojectDepthReference({
+    width: depth.length,
+    height: 1,
+    depth,
+    depthKind,
+    parameters
+  });
+  const result = await runCalibration(device, depth, parameters, {depthKind});
+  // |XYZ| <= 13 m here. Twenty float32 roundoffs cover the scaled ray, inverse square
+  // root for range, depth multiplication and rigid transformation.
+  expectFloats(
+    result['positions'],
+    expected.flatMap(row => row.position),
+    13 * 20 * 2 ** -24
+  );
+  expect(Array.from(result['validity'])).toEqual(expected.map(row => row.validity));
+  expect(Array.from(result['pixelRows'])).toEqual(expected.map(row => row.pixelRow));
+  expect(getNamedStatus(result)).toEqual([1, 0, 1, 0]);
+});
+
+it('lifts the first and last pixels at the maximum raster width and clears rejected attributes', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const width = 16384;
+  const depth = new Float32Array(width);
+  depth[0] = 2 ** -126;
+  depth[width - 1] = 2 ** 48;
+  const normals = new Float32Array(3 * width);
+  normals.set([0, -(2 ** -60), 0]);
+  normals.set([2 ** 61, 0, 0], 3 * (width - 1));
+  const operation = new GPUDepthUnprojectionOperation({
+    grid: {width, height: 1},
+    stride: width - 1,
+    depth: {values: 'samples'},
+    parameters: 'parameters',
+    normals: 'normalInput',
+    output: {...NAMED_OUTPUTS, normals: 'normals', normalValidity: 'normalValidity'}
+  });
+  const result = await runOperationGraph(device, {
+    operations: [operation],
+    inputs: {
+      samples: {format: 'float32', values: depth},
+      parameters: {
+        format: 'float32',
+        values: getGPUDepthUnprojectionParameterValues({
+          intrinsics: [1, 1, 0, 0]
+        })
+      },
+      normalInput: {format: 'float32x3', values: normals}
+    },
+    outputs: ['positions', 'pixelRows', 'validity', 'normals', 'normalValidity', ...STATUS_NAMES]
+  });
+  // All chosen coordinates, depths and their products are exact dyadics.
+  expectFloats(result['positions'], [0, 0, 2 ** -126, (width - 1) * 2 ** 48, 0, 2 ** 48], 0);
+  // Rescaling and inverse square root each have a float32 division error allowance.
+  expectFloats(result['normals'], [0, -1, 0, 0, 0, 0], 8 * 2 ** -24);
+  expect(Array.from(result['pixelRows'])).toEqual([0, width - 1]);
+  expect(Array.from(result['validity'])).toEqual([1, 1]);
+  expect(Array.from(result['normalValidity'])).toEqual([1, 0]);
+  expect(getNamedStatus(result)).toEqual([1, 0, 1, 0]);
+});
+
+it('retains a normal principal word more than 121 bits below the cancelled pixel term', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const result = await runCalibration(device, Float32Array.of(0, 1), {
+    intrinsics: [2 ** -16, 1, 2 ** -123, 0, 1, -1, 0, 0, 1]
+  });
+  // Cancel the unit terms before dividing the remaining -2^-123 by fx=2^-16.
+  expectFloats(result['positions'], [NaN, NaN, NaN, -(2 ** -107), 1, 1], 0);
+  expect(Array.from(result['validity'])).toEqual([0, 1]);
+  expect(getNamedStatus(result)).toEqual([1, 0, 1, 0]);
 });

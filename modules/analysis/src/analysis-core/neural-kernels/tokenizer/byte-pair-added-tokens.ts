@@ -15,7 +15,7 @@ import {
 
 type AddedToken = {id: number; singleWord: boolean; leftStrip: boolean; rightStrip: boolean};
 type TokenTrie = {children: Map<string, TokenTrie>; token?: AddedToken};
-type TextPart = {text: string} | {id: number};
+type TextPart = {text: string; start: number} | {id: number; start: number; end: number};
 
 const WORD_CHARACTER = /[\p{Alphabetic}\p{Mark}\p{Nd}\p{Pc}\u200C\u200D]/u;
 const WHITESPACE = /\p{White_Space}/u;
@@ -105,7 +105,7 @@ export function readAddedTokens(
 export function* splitAddedTokens(text: string, trie: TokenTrie): Iterable<TextPart> {
   if (text.length === 0) return;
   if (trie.children.size === 0) {
-    yield {text};
+    yield {text, start: 0};
     return;
   }
   let cursor = 0;
@@ -131,13 +131,13 @@ export function* splitAddedTokens(text: string, trie: TokenTrie): Iterable<TextP
       while (strippedStart > cursor && WHITESPACE.test(text[strippedStart - 1])) strippedStart--;
     }
     // Keep searching from the literal end. Another registered token can start in the stripped space.
-    let strippedEnd = Math.max(cursor, offset);
+    let strippedEnd = offset;
     if (bestToken.rightStrip) {
       while (strippedEnd < text.length && WHITESPACE.test(text[strippedEnd])) strippedEnd++;
     }
-    if (cursor < strippedStart) yield {text: text.slice(cursor, strippedStart)};
-    yield {id: bestToken.id};
+    if (cursor < strippedStart) yield {text: text.slice(cursor, strippedStart), start: cursor};
+    yield {id: bestToken.id, start, end: offset};
     cursor = strippedEnd;
   }
-  if (cursor < text.length) yield {text: text.slice(cursor)};
+  if (cursor < text.length) yield {text: text.slice(cursor), start: cursor};
 }

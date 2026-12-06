@@ -4,6 +4,7 @@
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
+import {OPERATION_FORM_CONTRACTS} from '../../../src/gpu-spatial-analysis/ontology/all-entry-points/operation-form-contracts';
 import {GPU_OBJECT_BOX_RECORD_LAYOUT} from '../../../src/pointcloud-analysis/object-boxes-3d/object-box-record';
 import {
   GPU_OBJECT_RELATION_FLAGS as RELATION,
@@ -40,7 +41,9 @@ import {
   SEED_THRESHOLD_BOXES,
   SMALL_SEPARATED_BOXES,
   STACKED_BOXES,
-  THIN_CONTAINMENT_BOXES
+  THIN_CONTAINMENT_BOXES,
+  makeSeededAxisRelations,
+  STRICT_VISIBILITY_BOXES
 } from './object-relations-scenes';
 
 function makeNodeFixture(objectCount = 2) {
@@ -484,4 +487,92 @@ it('captures supplied shapes once and declares bounded kernels including both st
     )
   ).toBe(true);
   expect(sources.some(source => source.includes('atomicOr(&occluded'))).toBe(true);
+});
+
+it('compares the one-metre lead between first faces strictly', () => {
+  const records = packRelationFixtureBoxes(STRICT_VISIBILITY_BOXES);
+  // Along +Z, the two first faces are at 10 - 2 and 8 - 1 metres.
+  for (const [tolerance, visible] of [
+    [1, 1],
+    [0.999, 0]
+  ]) {
+    const result = computeObjectRelationsReference(
+      records,
+      getGPUObjectRelationsParameterValues({visibilityTolerance: tolerance})
+    );
+    expect(result.visibility[0]).toBe(visible);
+  }
+});
+
+it('rejects yaw beyond the v1 axial range', () => {
+  const result = computeObjectRelationsReference(
+    packRelationFixtureBoxes([{center: [0, 0, 5], size: [2, 2, 2], yaw: 2}]),
+    getGPUObjectRelationsParameterValues()
+  );
+  expect(result).toMatchObject({
+    invalidCount: 1,
+    complete: 0,
+    visibility: Uint32Array.of(0)
+  });
+});
+
+it('validates the live count as a one-word GPU scalar', () => {
+  const {view, props} = makeNodeFixture();
+  const wrongLength = {liveCount: view('uint32', 2)};
+  expect(() => new GPUObjectRelations({...props, ...wrongLength})).toThrow(
+    /^scene-test liveCount must have 1 rows/
+  );
+  const wrongFormat = view('float32', 1) as unknown as NonNullable<
+    GPUObjectRelationsProps['liveCount']
+  >;
+  expect(() => new GPUObjectRelations({...props, liveCount: wrongFormat})).toThrow(
+    /^scene-test liveCount must be packed.*uint32/
+  );
+  expect(() => new GPUObjectRelations({...props, liveCount: props.output.status.complete})).toThrow(
+    /^scene-test outputs must not share buffers with inputs: output.status.complete conflicts with liveCount/
+  );
+});
+
+it('packs a viewpoint in a rigid transform destination beyond the fitter coordinate limit', () => {
+  const viewpoint = [2 ** 24 + 2, -(2 ** 24), 8] as const;
+  expect([...getGPUObjectRelationsParameterValues({viewpoint}).slice(0, 3)]).toEqual(viewpoint);
+  expect(() => getGPUObjectRelationsParameterValues({viewpoint: [2 ** 32 + 512, 0, 0]})).toThrow(
+    'gpu-object-relations viewpoint[0] must be a finite number in [-4294967296, 4294967296]'
+  );
+});
+
+it('ranks 24 seeded boxes by analytic AABB clearance', () => {
+  const {boxes, clearance, order} = makeSeededAxisRelations();
+  const expected = computeObjectRelationsReference(
+    packRelationFixtureBoxes(boxes),
+    getGPUObjectRelationsParameterValues()
+  );
+  // The reference uses polygon features; two float32 ulps cover the final cast.
+  clearance.forEach((value, row) =>
+    expect(Math.abs(expected.distance[row + 1] - value)).toBeLessThanOrEqual(
+      2 * 2 ** -23 * Math.max(1, value)
+    )
+  );
+  expect([...expected.nearestRows.slice(0, order.length)]).toEqual(order);
+  expect(expected.complete).toBe(1);
+});
+
+it('keeps a singleton fused extent even when it exceeds the settings coordinate limit', () => {
+  const result = computeObjectRelationsReference(
+    packRelationFixtureBoxes([{center: [0, 0, 8], size: [2 ** 24 + 32, 32, 32], flags: 1}]),
+    getGPUObjectRelationsParameterValues()
+  );
+  expect(result.invalidCount).toBe(0);
+  expect(result.complete).toBe(0);
+  expect([...result.visibility]).toEqual([1]);
+});
+
+it('lists the optional compact count in the named relations invocation contract', () => {
+  const contract =
+    OPERATION_FORM_CONTRACTS[
+      '@luma-contributors/analysis/pointcloud-analysis:GPUObjectRelationsOperation'
+    ];
+  expect(contract.supportedInputs).toEqual(
+    expect.arrayContaining([expect.stringContaining('liveCount')])
+  );
 });

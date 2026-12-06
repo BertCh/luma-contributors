@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Device} from '@luma.gl/core';
-import type {
-  CompiledGPUCommandGraph,
-  GPUCommandGraphNodeTiming,
-  GPUCommandGraphTimingReport
+import {Buffer, type Device} from '@luma.gl/core';
+import {
+  GPUCommandGraph,
+  createTransientView,
+  type CompiledGPUCommandGraph,
+  type GPUCommandGraphNodeTiming,
+  type GPUCommandGraphTimingReport
 } from '@luma.gl/graph/gpu-core';
 import {expect, it, vi} from 'vitest';
 import {
@@ -15,6 +17,10 @@ import {
   type PerceptionGraphStage,
   type PerceptionStageRun
 } from '@luma-contributors/analysis/analysis-core';
+
+import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
+import {createFillNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
+import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 const DEPTH_NODE: GPUCommandGraphNodeTiming = {
   id: 'depth-node',
@@ -345,4 +351,257 @@ it('keeps delayed GPU timing from the old clock epoch out of the new schedule', 
   expect(next.timings).toEqual([]);
   expect(next.submissions[0].resolutionIndex).toBe(1);
   await next.completion;
+});
+
+it('rejects an indirect publisher before a zero-work dispatch can claim a cached slot', async () => {
+  const fixture = makeRunner(false);
+  const {runner, compiled, prepareStage, signalFence, submit} = fixture;
+  const first = runner.runFrame({frameId: 0, timestampMicroseconds: 0});
+  signalFence();
+  await first.completion;
+  const unknownWriter = {
+    ...compiled,
+    preflight: {
+      ...compiled.preflight,
+      nodes: [
+        {
+          ...compiled.preflight.nodes[0],
+          resources: [{id: 'dispatch-record', kind: 'buffer', usage: 'indirect'}]
+        }
+      ]
+    }
+  } as unknown as CompiledGPUCommandGraph;
+  prepareStage.mockReturnValueOnce({
+    compiled: unknownWriter,
+    encodeOptions: {parameters: undefined}
+  });
+  const second = runner.runFrame({frameId: 1, timestampMicroseconds: 16_000});
+  expect(second.status.get('depth')).toBe('failed');
+  expect(second.errors.get('depth')).toMatchObject({
+    message:
+      'perception-scheduler prepareStage.outputNodeId must name a writer whose execution is known at encode time'
+  });
+  expect(second.outputs.get('depth')).toMatchObject({
+    submittedFrameId: 0,
+    ageFrames: 1
+  });
+  expect(submit).toHaveBeenCalledTimes(1);
+});
+
+it('invalidates a cached slot when a reported preparation write precedes a binding failure', async () => {
+  const {device, compiled, signalFence, submit} = makeRunner(false);
+  const resolutions = [{width: 1, height: 1, estimatedGPUTimeMilliseconds: 1}];
+  const scheduler = new PerceptionScheduler({
+    gpuTimeBudgetMilliseconds: 2,
+    stages: [
+      {
+        id: 'writer',
+        outputSlot: 'slot',
+        targetRate: 'every-frame',
+        resolutions
+      },
+      {
+        id: 'consumer',
+        outputSlot: 'consumer',
+        targetRate: 'every-frame',
+        resolutions,
+        dependencies: [{stageId: 'writer', freshness: 'cached'}],
+        sourceFrameDependency: 'writer'
+      }
+    ]
+  });
+  let residentWord = 7;
+  const queuedWrite = vi.fn((value: number) => {
+    residentWord = value;
+  });
+  const readCached = vi.fn();
+  const bindingFailure = new Error('binding failed after queue.writeBuffer');
+  const runner = new PerceptionGraphRunner({
+    device,
+    scheduler,
+    timestamps: false,
+    prepareStage(run, reportOutputWrite?: () => void) {
+      if (run.stageId === 'consumer') {
+        readCached(run.sourceFrameId, residentWord);
+        return undefined;
+      }
+      if (run.submittedFrameId === 1) {
+        reportOutputWrite?.();
+        queuedWrite(99);
+        throw bindingFailure;
+      }
+      return {compiled, encodeOptions: {parameters: undefined}};
+    }
+  });
+  const first = runner.runFrame({frameId: 0, timestampMicroseconds: 0});
+  signalFence();
+  await first.completion;
+  expect(readCached.mock.calls).toEqual([[0, 7]]);
+  const second = runner.runFrame({frameId: 1, timestampMicroseconds: 16_000});
+  expect(queuedWrite.mock.calls).toEqual([[99]]);
+  expect(second.status.get('writer')).toBe('failed');
+  expect(second.errors.get('writer')).toBe(bindingFailure);
+  expect(second.outputs.has('slot')).toBe(false);
+  expect(second.status.get('consumer')).toBe('dependency-unavailable');
+  expect(readCached.mock.calls).toEqual([[0, 7]]);
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(second.estimatedGPUTimeMilliseconds).toBe(1);
+  expect(await second.queueCompletion).toEqual({});
+});
+
+it('does not accept the encode statistics of a real zero-command fill as a publication', async () => {
+  const device = createNullWebGPUDevice();
+  const submit = vi.spyOn(device, 'submit').mockImplementation(() => {});
+  vi.spyOn(device, 'createCommandEncoder').mockImplementation(
+    () =>
+      ({
+        device,
+        finish: () => ({}),
+        destroy() {},
+        pushDebugGroup() {},
+        popDebugGroup() {},
+        getTimeProfilingQuerySet: () => undefined,
+        beginComputePass: () => ({props: {}, end() {}, pushDebugGroup() {}, popDebugGroup() {}})
+      }) as unknown as ReturnType<Device['createCommandEncoder']>
+  );
+  vi.spyOn(device, 'createFence').mockImplementation(
+    () => ({signaled: Promise.resolve(), destroy() {}}) as ReturnType<Device['createFence']>
+  );
+  const graph = new GPUCommandGraph(device);
+  graph.add(
+    createFillNode(graph, {
+      id: 'empty-fill',
+      operation: 'PerceptionReplayFixture',
+      view: createTransientView(graph, 'empty-target', 'uint32', 0),
+      componentCount: 0,
+      type: 'u32',
+      value: '99u'
+    })
+  );
+  const compiled = graph.compile();
+  try {
+    expect(compiled.preflight.nodes[0]).toMatchObject({commandCount: 0, writeByteLength: 0});
+    const scheduler = new PerceptionScheduler({
+      gpuTimeBudgetMilliseconds: 1,
+      stages: [
+        {
+          id: 'writer',
+          outputSlot: 'writer',
+          targetRate: 'every-frame',
+          resolutions: [{width: 1, height: 1, estimatedGPUTimeMilliseconds: 1}]
+        }
+      ]
+    });
+    const runner = new PerceptionGraphRunner({
+      device,
+      scheduler,
+      timestamps: false,
+      prepareStage: () => ({compiled, encodeOptions: {parameters: undefined}})
+    });
+    const frame = runner.runFrame({frameId: 0, timestampMicroseconds: 0});
+    expect([...frame.errors.values()]).toEqual([]);
+    expect(frame.status.get('writer')).toBe('skipped');
+    expect(frame.outputs.size).toBe(0);
+    expect(frame.estimatedGPUTimeMilliseconds).toBe(0);
+    expect(submit).not.toHaveBeenCalled();
+  } finally {
+    compiled.destroy();
+    device.destroy();
+  }
+});
+
+it('publishes an unestimated copy and preserves it across an empty fill', async () => {
+  const device = createNullWebGPUDevice();
+  const source = device.createBuffer({
+    usage: Buffer.COPY_SRC,
+    data: Uint32Array.of(41, 42, 43, 44)
+  });
+  const destination = device.createBuffer({
+    usage: Buffer.COPY_DST,
+    data: Uint32Array.of(7, 7, 7, 7)
+  });
+  const submit = vi.spyOn(device, 'submit');
+  vi.spyOn(device, 'createFence').mockImplementation(
+    () => ({signaled: Promise.resolve(), destroy() {}}) as ReturnType<Device['createFence']>
+  );
+  const graph = new GPUCommandGraph(device);
+  graph.add({
+    id: 'copy-frame',
+    type: 'copy',
+    workload: {operation: 'FrameCopy'},
+    compile: () => ({
+      encode: ({commandEncoder}) =>
+        commandEncoder.copyBufferToBuffer({
+          sourceBuffer: source,
+          destinationBuffer: destination,
+          size: 16
+        })
+    })
+  });
+  const emptyGraph = new GPUCommandGraph(device, {id: 'empty-fill-control'});
+  emptyGraph.add(
+    createFillNode(emptyGraph, {
+      id: 'empty-fill',
+      operation: 'PerceptionReplayFixture',
+      view: importGraphBuffer(emptyGraph, 'destination', destination, 'uint32', 4),
+      componentCount: 0,
+      type: 'u32',
+      value: '99u'
+    })
+  );
+  const copied = graph.compile();
+  const empty = emptyGraph.compile();
+  const readDestination = async () => {
+    const bytes = await destination.readAsync();
+    return [...new Uint32Array(bytes.buffer, bytes.byteOffset, 4)];
+  };
+  try {
+    expect(copied.preflight.nodes[0]).toMatchObject({
+      operation: 'FrameCopy',
+      commandCount: 0,
+      resources: []
+    });
+    const scheduler = new PerceptionScheduler({
+      gpuTimeBudgetMilliseconds: 1,
+      stages: [
+        {
+          id: 'writer',
+          outputSlot: 'writer',
+          targetRate: 'every-frame',
+          resolutions: [{width: 1, height: 1, estimatedGPUTimeMilliseconds: 1}]
+        }
+      ]
+    });
+    const runner = new PerceptionGraphRunner({
+      device,
+      scheduler,
+      timestamps: false,
+      prepareStage: run => ({
+        compiled: run.submittedFrameId === 5 ? copied : empty,
+        encodeOptions: {parameters: undefined}
+      })
+    });
+    const frame = runner.runFrame({frameId: 5, timestampMicroseconds: 0});
+    expect(await readDestination()).toEqual([41, 42, 43, 44]);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect([...frame.errors.values()]).toEqual([]);
+    expect(frame.status.get('writer')).toBe('submitted');
+    expect(frame.outputs.get('writer')).toMatchObject({submittedFrameId: 5, ageFrames: 0});
+    expect(frame.estimatedGPUTimeMilliseconds).toBe(1);
+    expect(await frame.queueCompletion).toEqual({});
+
+    const skipped = runner.runFrame({frameId: 6, timestampMicroseconds: 16_000});
+    expect(await readDestination()).toEqual([41, 42, 43, 44]);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect([...skipped.errors.values()]).toEqual([]);
+    expect(skipped.status.get('writer')).toBe('skipped');
+    expect(skipped.outputs.get('writer')).toMatchObject({submittedFrameId: 5, ageFrames: 1});
+    expect(skipped.estimatedGPUTimeMilliseconds).toBe(0);
+  } finally {
+    empty.destroy();
+    copied.destroy();
+    destination.destroy();
+    source.destroy();
+    device.destroy();
+  }
 });

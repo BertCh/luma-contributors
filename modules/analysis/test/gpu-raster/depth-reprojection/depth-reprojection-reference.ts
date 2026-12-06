@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {createSeededRandom} from '../../utils/wgsl-module-harness';
+
 import {validateGPUPoseRecord} from '../../../src/analysis-core/contracts/camera-geometry';
 import type {
   DepthReprojectionGrid,
@@ -238,7 +240,12 @@ function isUsableDepth(value: number): boolean {
   return value >= MINIMUM_DEPTH && value <= MAXIMUM_DEPTH;
 }
 
-type Projection = {source: number; column: number; row: number; depth: number};
+type Projection = {
+  source: number;
+  column: number;
+  row: number;
+  depth: number;
+};
 type Point = readonly [number, number];
 type Coordinate = readonly [number, number, number];
 
@@ -323,9 +330,26 @@ export function referenceDepthReprojection(scene: DepthReprojectionScene) {
   }
 
   function rotateBack(point: Coordinate): Coordinate {
-    const rotated = (axis: number) =>
-      point[0] * transform[axis] + point[1] * transform[axis + 4] + point[2] * transform[axis + 8];
-    return [rotated(0), rotated(1), rotated(2)];
+    // Solve R x = point by pivoted row elimination in float64.
+    const rows = [0, 4, 8].map((offset, row) => [
+      ...transform.slice(offset, offset + 3),
+      point[row]
+    ]);
+    for (let axis = 0; axis < 3; axis++) {
+      let pivot = axis;
+      for (let row = axis + 1; row < 3; row++) {
+        if (Math.abs(rows[row][axis]) > Math.abs(rows[pivot][axis])) pivot = row;
+      }
+      [rows[axis], rows[pivot]] = [rows[pivot], rows[axis]];
+      const diagonal = rows[axis][axis];
+      rows[axis] = rows[axis].map(value => value / diagonal);
+      for (let row = 0; row < 3; row++) {
+        if (row === axis) continue;
+        const factor = rows[row][axis];
+        rows[row] = rows[row].map((value, column) => value - factor * rows[axis][column]);
+      }
+    }
+    return [rows[0][3], rows[1][3], rows[2][3]];
   }
 
   function outsideSource(column: number, row: number): boolean {
@@ -343,11 +367,20 @@ export function referenceDepthReprojection(scene: DepthReprojectionScene) {
       );
     }
     const origin = rotateBack([-originShift[0], -originShift[1], -originShift[2]]);
-    // A half-space requires offset + slope * destinationDepth >= 0.
-    const halfSpaces = [
-      [origin[2] - MINIMUM_DEPTH, direction[2]],
-      [MAXIMUM_DEPTH - origin[2], -direction[2]]
-    ];
+    // Intersect the per-axis depth intervals implied by the rational image coordinates.
+    // Track strict bounds so that a shared endpoint on an open image edge is excluded.
+    const lower = [{depth: MINIMUM_DEPTH, open: false}];
+    const upper = [{depth: MAXIMUM_DEPTH, open: false}];
+    function addBound(offset: number, slope: number, open = false): boolean {
+      if (slope === 0) return open ? offset > 0 : offset >= 0;
+      (slope > 0 ? lower : upper).push({depth: -offset / slope, open});
+      return true;
+    }
+    if (
+      !addBound(origin[2] - MINIMUM_DEPTH, direction[2]) ||
+      !addBound(MAXIMUM_DEPTH - origin[2], -direction[2])
+    )
+      return true;
     for (const [axis, axisLength, focal, principal] of [
       [0, grid.width, previous.fx, previous.cx],
       [1, grid.height, previous.fy, previous.cy]
@@ -356,21 +389,21 @@ export function referenceDepthReprojection(scene: DepthReprojectionScene) {
         [-0.5, 1],
         [axisLength - 0.5, -1]
       ]) {
-        halfSpaces.push([
-          sign * (focal * origin[axis] + (principal - edge) * origin[2]),
-          sign * (focal * direction[axis] + (principal - edge) * direction[2])
-        ]);
+        if (
+          !addBound(
+            sign * (focal * origin[axis] + (principal - edge) * origin[2]),
+            sign * (focal * direction[axis] + (principal - edge) * direction[2]),
+            sign < 0
+          )
+        )
+          return true;
       }
     }
-    let minimum = MINIMUM_DEPTH;
-    let maximum = MAXIMUM_DEPTH;
-    for (const [offset, slope] of halfSpaces) {
-      if (offset + slope * MINIMUM_DEPTH < 0 && offset + slope * MAXIMUM_DEPTH < 0) return true;
-      if (slope > 0) minimum = Math.max(minimum, -offset / slope);
-      if (slope < 0) maximum = Math.min(maximum, -offset / slope);
-    }
-    // Translation introduces a conservative tolerance over the tested depth interval.
-    return minimum - maximum > 1e-6 * MAXIMUM_DEPTH;
+    return lower.some(start =>
+      upper.some(
+        end => start.depth > end.depth || (start.depth === end.depth && (start.open || end.open))
+      )
+    );
   }
 
   const direct = new Map<number, Projection>();
@@ -492,4 +525,144 @@ export function referenceDepthReprojection(scene: DepthReprojectionScene) {
     }
   }
   return output;
+}
+
+export function disjointSourceRay(): DepthReprojectionScene {
+  return {
+    grid: {width: 1, height: 1},
+    outputGrid: {width: 2, height: 2},
+    parameters: UNIT_CAMERAS,
+    transform: translation(1, 4),
+    depth: Float32Array.of(4),
+    fillRadius: 1
+  };
+}
+
+export function nearRigidSourceRay(): DepthReprojectionScene {
+  const transform = translation();
+  transform[0] = 1 + 1 / 1024;
+  return {
+    grid: {width: 514, height: 1},
+    parameters: UNIT_CAMERAS,
+    transform,
+    depth: new Float32Array(514).fill(NaN)
+  };
+}
+
+export function offAxisTie(horizontalTranslation: number): DepthReprojectionScene {
+  return {
+    grid: {width: 2, height: 1},
+    outputGrid: {width: 3, height: 1},
+    parameters: UNIT_CAMERAS,
+    transform: translation(horizontalTranslation),
+    depth: Float32Array.of(NaN, 1)
+  };
+}
+
+export function openSourceEdge(): DepthReprojectionScene {
+  return {
+    grid: {width: 1, height: 1},
+    outputGrid: {width: 2, height: 1},
+    parameters: {
+      previous: {...UNIT_INTRINSICS, fx: 41},
+      current: {...UNIT_INTRINSICS, fx: 82}
+    },
+    transform: translation(),
+    depth: Float32Array.of(4),
+    fillRadius: 1
+  };
+}
+
+export function seededRollScenes() {
+  const random = createSeededRandom(0x38da9111);
+  const grid = {width: 4, height: 3};
+  const outputGrid = {width: 5, height: 6};
+  const sampleCount = grid.width * grid.height;
+  return Array.from({length: 24}, (_, index) => {
+    const roll = index % 2 === 0 ? 1 : -1;
+    const centerColumn = (roll > 0 ? 2 : 0) + Math.floor(2 * random());
+    const centerRow = (roll > 0 ? 0 : 3) + Math.floor(2 * random());
+    const depthChoices = [NaN, Infinity, -1, 0, 2 ** -32, 2 ** 32, 2.125, 4.75, 8.25];
+    const scene: DepthReprojectionScene = {
+      grid,
+      outputGrid,
+      transform: Float32Array.of(0, -roll, 0, 0, roll, 0, 0, 0, 0, 0, 1, 0),
+      parameters: {
+        previous: {...UNIT_INTRINSICS, fx: 2, fy: 4},
+        current: {fx: 4, fy: 2, cx: centerColumn, cy: centerRow}
+      },
+      depth: Float32Array.from(
+        {length: sampleCount},
+        () => depthChoices[Math.floor(random() * depthChoices.length)]
+      ),
+      inputValidity: Uint32Array.from({length: sampleCount}, () => Number(random() >= 0.25)),
+      previousAge: Uint32Array.from({length: sampleCount}, () => Math.floor(20 * random())),
+      frameGap: (index + 1) % 8
+    };
+    const length = outputGrid.width * outputGrid.height;
+    const expected = {
+      depth: new Float32Array(length).fill(NaN),
+      age: new Uint32Array(length).fill(MISSING_AGE),
+      validity: new Uint32Array(length),
+      pixelStatus: new Uint32Array(length).fill(1),
+      propagatedFraction: new Float32Array(length)
+    };
+    for (let target = 0; target < length && scene.frameGap; target++) {
+      // Swapping the focal lengths cancels the normalization after the quarter turn.
+      // Invert the resulting integer lattice map directly.
+      const sourceColumn = roll * (Math.floor(target / outputGrid.width) - centerRow);
+      const sourceRow = -roll * ((target % outputGrid.width) - centerColumn);
+      if (
+        sourceColumn < 0 ||
+        sourceColumn >= grid.width ||
+        sourceRow < 0 ||
+        sourceRow >= grid.height
+      ) {
+        expected.pixelStatus[target] = 3;
+        continue;
+      }
+      const source = sourceRow * grid.width + sourceColumn;
+      const depth = scene.depth[source];
+      if (!scene.inputValidity![source] || depth <= 0 || !Number.isFinite(depth)) continue;
+      expected.depth[target] = depth;
+      expected.age[target] = scene.previousAge![source] + scene.frameGap;
+      expected.validity[target] = 1;
+      expected.pixelStatus[target] = 0;
+      expected.propagatedFraction[target] = 1;
+    }
+    return {scene, expected};
+  });
+}
+
+export function independentFocalEdge(verticalFocal: number): DepthReprojectionScene {
+  return {
+    ...openSourceEdge(),
+    outputGrid: {width: 4, height: 1},
+    parameters: {
+      previous: {...UNIT_INTRINSICS, fx: 224},
+      current: {...UNIT_INTRINSICS, fx: 1344, fy: verticalFocal}
+    },
+    fillRadius: 3
+  };
+}
+
+export function translatedAxialTie(horizontalTranslation: number): DepthReprojectionScene {
+  return {
+    grid: {width: 4, height: 1},
+    outputGrid: {width: 2, height: 1},
+    parameters: UNIT_CAMERAS,
+    transform: translation(horizontalTranslation, 0, 0.75),
+    depth: Float32Array.of(NaN, NaN, NaN, 0.25)
+  };
+}
+
+export function narrowSourceInterval(): DepthReprojectionScene {
+  return {
+    grid: {width: 1, height: 1},
+    outputGrid: {width: 3, height: 3},
+    parameters: UNIT_CAMERAS,
+    transform: translation(1.5 + 2 ** -22, 2.5 + 2 ** -22),
+    depth: Float32Array.of(2),
+    fillRadius: 2
+  };
 }

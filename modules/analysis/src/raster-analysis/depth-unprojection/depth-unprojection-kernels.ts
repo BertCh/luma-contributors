@@ -8,9 +8,9 @@ import {
   GPU_BROWN_CONRADY_RECORD_LAYOUT,
   GPU_CAMERA_GEOMETRY_WGSL,
   GPU_PINHOLE_RECORD_LAYOUT,
-  GPU_POSE_RECORD_LAYOUT,
-  GPU_POSE_RIGIDITY_TOLERANCE
+  GPU_POSE_RECORD_LAYOUT
 } from '../../analysis-core/contracts/camera-geometry';
+import {VALID_MATRIX_POSE_BASIS_WGSL} from '../../analysis-core/contracts/pose-record-convert-kernels';
 import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {
   validateGPUStorageBindingByteLength,
@@ -44,8 +44,7 @@ import {
   MINIMUM_DEPTH,
   MINIMUM_DISTORTION_RADIAL_FACTOR,
   MINIMUM_DISTORTION_TOLERANCE,
-  MINIMUM_FOCAL_LENGTH,
-  ROTATION_ROUNDING_MARGIN
+  MINIMUM_FOCAL_LENGTH
 } from './depth-unprojection-parameters';
 
 const parameterWords = DEPTH_UNPROJECTION_PARAMETER;
@@ -169,18 +168,10 @@ ${FLAGS_WGSL}
 ${POSE_WGSL}
 ${FINITE_VECTORS_WGSL}
 override RELATIVE_DEPTH: bool;
-const POSE_TOLERANCE: f32 = ${floatLiteral(GPU_POSE_RIGIDITY_TOLERANCE + ROTATION_ROUNDING_MARGIN)};
+${VALID_MATRIX_POSE_BASIS_WGSL}
 
 fn boundedVector(vector: vec3f, limit: f32) -> bool {
   return finiteVector(vector) && all(abs(vector) <= vec3f(limit));
-}
-
-fn poseAxesAreOrthonormal(axes: mat3x3f) -> bool {
-  let gram = transpose(axes) * axes;
-  let tolerance = vec3f(POSE_TOLERANCE);
-  return all(abs(gram[0] - vec3f(1.0, 0.0, 0.0)) <= tolerance) &&
-    all(abs(gram[1] - vec3f(0.0, 1.0, 0.0)) <= tolerance) &&
-    all(abs(gram[2] - vec3f(0.0, 0.0, 1.0)) <= tolerance);
 }
 
 fn frameIsReady() -> bool {
@@ -215,8 +206,7 @@ fn frameIsReady() -> bool {
       !boundedVector(poseRecordTranslation(pose), ${floatLiteral(MAXIMUM_TRANSLATION_MAGNITUDE)})) {
     return false;
   }
-  return abs(determinant(rotation) - 1.0) <= POSE_TOLERANCE &&
-    poseAxesAreOrthonormal(rotation) && poseAxesAreOrthonormal(transpose(rotation));
+  return poseConvertIsRigid(rotation);
 }
 `;
 
@@ -301,6 +291,31 @@ fn sumRayTerms(first: FrameDyadic, second: FrameDyadic) -> FrameDyadic {
   return sumFrameTerms(first, second, FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
 }
 
+// Recover ((pixel - principal) - offset) * factor. Cancel the rounded product
+// against the larger input first so alignment cannot truncate a small principal word.
+fn getRayOffsetProductError(pixel: f32, principal: f32, offset: f32, factor: f32) -> FrameDyadic {
+  let pixelTerm = getFrameProduct(pixel, factor);
+  let principalTerm = getFrameProduct(-principal, factor);
+  let roundedTerm = getFrameProduct(-offset, factor);
+  if (abs(pixel) >= abs(principal)) {
+    return sumRayTerms(sumRayTerms(pixelTerm, roundedTerm), principalTerm);
+  }
+  return sumRayTerms(sumRayTerms(principalTerm, roundedTerm), pixelTerm);
+}
+
+fn addRayOffsetErrors(
+  rounded: FrameDyadic, horizontal: FrameDyadic, vertical: FrameDyadic
+) -> FrameDyadic {
+  // Combine the two largest terms first, in case they cancel and expose the smallest.
+  if (rounded.exponent <= min(horizontal.exponent, vertical.exponent)) {
+    return sumRayTerms(sumRayTerms(horizontal, vertical), rounded);
+  }
+  if (horizontal.exponent <= vertical.exponent) {
+    return sumRayTerms(sumRayTerms(rounded, vertical), horizontal);
+  }
+  return sumRayTerms(sumRayTerms(rounded, horizontal), vertical);
+}
+
 fn magnitudeBits(value: f32) -> u32 {
   return bitcast<u32>(value) & 0x7fffffffu;
 }
@@ -323,8 +338,13 @@ fn getCheckedRay(pixel: vec2u, principal: vec2f, focal: vec2f, skew: f32) -> Che
     let oppositeTerms =
       ((bitcast<u32>(offset.x) ^ bitcast<u32>(skew) ^ bitcast<u32>(offset.y)) & 0x80000000u) == 0u;
     if (horizontalNonzero && oppositeTerms && min(left, right) >= 0.5 * max(left, right)) {
-      // Subtract the two exact products before rounding the ray numerator.
-      let numerator = sumRayTerms(getFrameProduct(offset.x, focal.y), getFrameProduct(-skew, offset.y));
+      // Keep the exact products of the rounded offsets, then include the parts
+      // lost when subtracting the principal point on each axis.
+      let roundedNumerator =
+        sumRayTerms(getFrameProduct(offset.x, focal.y), getFrameProduct(-skew, offset.y));
+      let horizontalError = getRayOffsetProductError(f32(pixel.x), principal.x, offset.x, focal.y);
+      let verticalError = getRayOffsetProductError(f32(pixel.y), principal.y, offset.y, -skew);
+      let numerator = addRayOffsetErrors(roundedNumerator, horizontalError, verticalError);
       horizontalNonzero = numerator.words.x != 0u;
       var horizontal = 0.0;
       if (horizontalNonzero) {

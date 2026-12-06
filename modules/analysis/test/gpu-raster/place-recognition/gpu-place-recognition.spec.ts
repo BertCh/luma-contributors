@@ -20,6 +20,7 @@ import {
   submitGraph
 } from '../../../src/testing/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
+import {createSeededRandom} from '../../utils/wgsl-module-harness';
 import {
   PlaceRecognitionReference,
   type ReferenceFrame,
@@ -33,6 +34,9 @@ const RESULT_CAPACITY = 2;
 const DATABASE_GUARD_WORD = 0x4a17f00d;
 
 // Float32 GeM, projection and normalization can each round independently.
+// For the seeded two-patch, three-channel case, 32 unit roundoffs cover the
+// reduction, scaling, power and cosine. The same bound in this harness is
+// looser (about 336 roundoffs) to include the existing 65-patch PCA cases.
 const ABSOLUTE_TOLERANCE = 2e-5;
 
 function frames(
@@ -70,11 +74,17 @@ function harness(
   {
     whitening,
     hasSourceCertificate = true,
-    packIdsAndState = false
+    packIdsAndState = false,
+    resultCapacity = RESULT_CAPACITY,
+    embeddingWidth = whitening?.mean.length ?? EMBEDDING_WIDTH,
+    patchCount = PATCH_COUNT
   }: {
     whitening?: ReferenceWhitening;
     hasSourceCertificate?: boolean;
     packIdsAndState?: boolean;
+    resultCapacity?: number;
+    embeddingWidth?: number;
+    patchCount?: number;
   } = {}
 ) {
   const graph = new GPUCommandGraph(device);
@@ -98,10 +108,9 @@ function harness(
     return {view, buffer};
   }
 
-  const embeddingWidth = whitening?.mean.length ?? EMBEDDING_WIDTH;
   const descriptorWidth = whitening?.matrix.length ?? embeddingWidth;
-  const patches = port('patches', 'float32', PATCH_COUNT * embeddingWidth, 3);
-  const patchValidity = port('patch-validity', 'uint32', PATCH_COUNT);
+  const patches = port('patches', 'float32', patchCount * embeddingWidth, 3);
+  const patchValidity = port('patch-validity', 'uint32', patchCount);
   const patchComplete = hasSourceCertificate ? port('patch-complete', 'uint32', 1) : undefined;
   const frameStamp = port('frame-stamp', 'uint32', 4, 1);
   const parameters = port('parameters', 'uint32', GPU_PLACE_RECOGNITION_PARAMETER_WORD_COUNT);
@@ -133,12 +142,12 @@ function harness(
         buffer: packed.buffer,
         view: graph.createDataView(packed.view.buffer, {
           format: 'uint32x2',
-          length: RESULT_CAPACITY
+          length: resultCapacity
         })
       }
-    : port('ids', 'uint32x2', RESULT_CAPACITY, 2);
+    : port('ids', 'uint32x2', resultCapacity, 2);
   const idsPrefix = packed ? [] : [123, 456];
-  const similarity = port('similarity', 'float32', RESULT_CAPACITY);
+  const similarity = port('similarity', 'float32', resultCapacity);
   const count = port('count', 'uint32', 1);
   const requiredCount = port('required-count', 'uint32', 1);
   const overflow = port('overflow', 'uint32', 1);
@@ -164,7 +173,7 @@ function harness(
   if (idsPrefix.length) ids.buffer.write(Uint32Array.from(idsPrefix));
 
   const contributor = new GPUPlaceRecognition({
-    patchCount: PATCH_COUNT,
+    patchCount,
     embeddingWidth,
     patches: {
       patchEmbeddings: patches.view,
@@ -197,7 +206,7 @@ function harness(
       }
     }
   });
-  const reference = new PlaceRecognitionReference(capacity, RESULT_CAPACITY, uploadedWhitening);
+  const reference = new PlaceRecognitionReference(capacity, resultCapacity, uploadedWhitening);
   let compiled: ReturnType<typeof graph.compile>;
   try {
     graph.add(contributor);
@@ -230,7 +239,7 @@ function harness(
       );
       parameters.buffer.write(encodedParameters ?? getGPUPlaceRecognitionParameterValues(frame));
       const patchValues = Float32Array.from(input.rows.flat());
-      const mask = Uint32Array.from(input.validity ?? new Array(PATCH_COUNT).fill(1));
+      const mask = Uint32Array.from(input.validity ?? new Array(patchCount).fill(1));
       const certificate = Uint32Array.of(input.complete ?? 0);
       patches.buffer.write(patchValues, patches.view.byteOffset);
       patchValidity.buffer.write(mask);
@@ -255,7 +264,7 @@ function harness(
         overflowed,
         certified
       ] = await Promise.all([
-        readUint32(ids.buffer, idsPrefix.length + RESULT_CAPACITY * 2),
+        readUint32(ids.buffer, idsPrefix.length + resultCapacity * 2),
         readFloat32(similarity.buffer),
         readFloat32(descriptor.buffer),
         readUint32(validity.buffer),
@@ -264,7 +273,7 @@ function harness(
         readUint32(overflow.buffer),
         readUint32(complete.buffer)
       ]);
-      const expectedIndexWords = Array.from({length: RESULT_CAPACITY}, (_, index) =>
+      const expectedIndexWords = Array.from({length: resultCapacity}, (_, index) =>
         frameIndexWords(expected.ids[index] ?? 0n)
       ).flat();
       expect(actualIds, label).toEqual([...idsPrefix, ...expectedIndexWords]);
@@ -322,6 +331,12 @@ function harness(
         })),
         power
       );
+    },
+    writeWhiteningMatrix(matrix: number[][]) {
+      if (!whiteningPorts || !uploadedWhitening) throw new Error('expected whitening ports');
+      const values = Float32Array.from(matrix.flat());
+      whiteningPorts.matrix.buffer.write(values);
+      uploadedWhitening.matrix = unpackRows(values, embeddingWidth);
     },
     reset() {
       databaseState.buffer.write(new Uint32Array(stateWords), databaseState.view.byteOffset);
@@ -620,6 +635,122 @@ it('keeps full frame identities, age and chronological ties across uint32 rollov
       complete: 1
     });
     expect((await test.readDatabase()).state).toEqual([2, 2, 0xffffffff, 0xffffffff, 0x40400000]);
+  } finally {
+    test.destroy();
+  }
+});
+
+it('retains the sign of a nonzero whitening residual and inserts it across cancellation orders', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const projections = [
+    [0.5, 0.5 + 2 ** -24, -0.5, -0.5],
+    [0.5, -0.5, 0.5 + 2 ** -24, -0.5],
+    [2 ** 26, 2, -(2 ** 26), -1],
+    [2 ** 65, 2, -(2 ** 65), 0]
+  ];
+  const test = harness(device, 1, {
+    whitening: {matrix: [projections[0]], mean: [0, 0, 0, 0]}
+  });
+  try {
+    for (const projection of projections) {
+      test.reset();
+      test.writeWhiteningMatrix([projection]);
+      // A uniform patch normalizes to [1/2, 1/2, 1/2, 1/2].
+      // The four exact projections are 2^-25, 2^-25, 1/2 and 1.
+      const onePatch = frames([1, 1, 1, 1], undefined, 0);
+      const result = await test.verify(onePatch, {frameIndex: 1, power: 1});
+      expect(result.descriptor).toEqual([1]);
+      expect(result.validity).toBe(1);
+      const database = await test.readDatabase();
+      expect(database.state[0]).toBe(1);
+      expect(database.indices).toEqual([1, 0]);
+      expect(database.descriptorWords).toEqual([DATABASE_GUARD_WORD, 0x3f800000]);
+    }
+  } finally {
+    test.destroy();
+  }
+});
+
+it('ranks an identical keyframe ahead of a near match and bounds the published cosine', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const test = harness(device, 2, {resultCapacity: 1, embeddingWidth: 2});
+  try {
+    const exact = frames([1, 4], undefined, 0);
+    const near = frames([1, 4 + 2 ** -14], undefined, 0);
+    await test.verify(exact, {frameIndex: 1, power: 1});
+    await test.verify(near, {frameIndex: 2, power: 1});
+    // The two rays have determinant 2^-14, so the second cosine is strictly below one.
+    // Chronological order also gives the same winner if the scores round to a tie.
+    const result = await test.verify(exact, {
+      frameIndex: 3,
+      power: 1,
+      insertKeyframe: false
+    });
+    expect(result.ids).toEqual([1n]);
+    for (const score of result.similarity.slice(0, result.count)) {
+      expect(score).toBeGreaterThanOrEqual(-1);
+      expect(score).toBeLessThanOrEqual(1);
+      // A two-component dot, the two norms and their division need at most sixteen
+      // unit roundoffs for this unit-normalized exact match.
+      expect(1 - score).toBeLessThanOrEqual(16 * 2 ** -24);
+    }
+    expect([result.count, result.requiredCount, result.overflow, result.complete]).toEqual([
+      1, 2, 1, 1
+    ]);
+  } finally {
+    test.destroy();
+  }
+});
+
+it('matches the float64 GeM and sorted retrieval over seeded keyframes, gaps and reset', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const test = harness(device, 3);
+  const random = createSeededRandom(0xeef263);
+  const samples = Array.from({length: 24}, () =>
+    frames([2 * random(), random(), 0.1 + random()], [0.1 + random(), 1 + random(), random()])
+  );
+  try {
+    for (const [index, input] of samples.entries()) {
+      // Every step skips a frame. A three-slot ring repeatedly overflows while
+      // two output slots retain the correct highest scores and report required count.
+      const state = {frameIndex: 2 * index + 1, power: 2};
+      await test.verify(input, state);
+    }
+    const query = {frameIndex: 51, power: 2, insertKeyframe: false};
+    const expectedReplay = await test.verify(samples[7], query);
+    expect(await test.verify(samples[7], query)).toEqual(expectedReplay);
+    test.reset();
+    expect(await test.verify(samples[7], query)).toMatchObject({
+      count: 0,
+      requiredCount: 0,
+      complete: 1
+    });
+  } finally {
+    test.destroy();
+  }
+});
+
+it('pools the last patch at maximum capacity and clears an all-masked frame', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const patchCount = 4096;
+  const test = harness(device, 1, {patchCount, embeddingWidth: 1, resultCapacity: 1});
+  try {
+    const rows = Array.from({length: patchCount}, (_, index) => [
+      index + 1 === patchCount ? 4 : NaN
+    ]);
+    const validity = Array.from({length: patchCount}, (_, index) =>
+      Number(index + 1 === patchCount)
+    );
+    const accepted = await test.verify({rows, validity, complete: 1}, {frameIndex: 1, power: 1});
+    expect(accepted).toMatchObject({descriptor: [1], validity: 1, complete: 1, count: 0});
+    validity[patchCount - 1] = 0;
+    const rejected = await test.verify({rows, validity, complete: 1}, {frameIndex: 2, power: 1});
+    expect(rejected).toMatchObject({descriptor: [NaN], validity: 0, complete: 0, count: 0});
+    expect((await test.readDatabase()).indices).toEqual([1, 0]);
   } finally {
     test.destroy();
   }

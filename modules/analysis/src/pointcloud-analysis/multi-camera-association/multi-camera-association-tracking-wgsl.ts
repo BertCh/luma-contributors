@@ -18,6 +18,11 @@ fn groupStart(row: u32) -> u32 {
   return groupsOffset + GROUP_HEADER_WORDS + row * GROUP_WORDS;
 }
 
+fn groupResidual(start: u32) -> vec3<f32> {
+  let offset = start + 7u + CAMERA_COUNT;
+  return bitcast<vec3<f32>>(vec3<u32>(groups[offset], groups[offset + 1u], groups[offset + 2u]));
+}
+
 fn groupPoint(start: u32) -> vec3<f32> {
   return vec3<f32>(
     bitcast<f32>(groups[start + 4u]), bitcast<f32>(groups[start + 5u]),
@@ -27,6 +32,14 @@ fn groupPoint(start: u32) -> vec3<f32> {
 `;
 
 export const GROUP_MUTATION_DECLARATIONS = /* wgsl */ `
+fn storeGroupResidual(start: u32, residual: vec3<f32>) {
+  let offset = start + 7u + CAMERA_COUNT;
+  let words = bitcast<vec3<u32>>(residual);
+  groups[offset] = words.x;
+  groups[offset + 1u] = words.y;
+  groups[offset + 2u] = words.z;
+}
+
 fn readMergeMembers(keep: u32, remove: u32, members: ptr<function, array<u32, CAMERA_COUNT>>) -> bool {
   for (var leftCamera = 0u; leftCamera < CAMERA_COUNT; leftCamera++) {
     let leftMember = groups[keep + 7u + leftCamera];
@@ -63,9 +76,10 @@ fn writeMergedGroup(
   }
   if (groups[keep + 2u] == MISSING) { groups[keep + 2u] = groups[remove + 2u]; }
   groups[keep + 1u] += groups[remove + 1u];
-  groups[keep + 4u] = bitcast<u32>(fit.point.x);
-  groups[keep + 5u] = bitcast<u32>(fit.point.y);
-  groups[keep + 6u] = bitcast<u32>(fit.point.z);
+  groups[keep + 4u] = bitcast<u32>(fit.center.point.x);
+  groups[keep + 5u] = bitcast<u32>(fit.center.point.y);
+  groups[keep + 6u] = bitcast<u32>(fit.center.point.z);
+  storeGroupResidual(keep, fit.center.residual);
   for (var cameraIndex = 0u; cameraIndex < CAMERA_COUNT; cameraIndex++) {
     let member = (*members)[cameraIndex];
     groups[keep + 7u + cameraIndex] = member;
@@ -96,9 +110,10 @@ for (var row = 0u; row < DETECTION_COUNT; row++) {
   groups[start + 1u] = select(0u, 1u, usable);
   groups[start + 2u] = observation.classId;
   groups[start + 3u] = select(MISSING, row, (observation.flags & HAS_EMBEDDING) != 0u);
-  groups[start + 4u] = select(MISSING_FLOAT, bitcast<u32>(observation.point.x), hasPoint);
-  groups[start + 5u] = select(MISSING_FLOAT, bitcast<u32>(observation.point.y), hasPoint);
-  groups[start + 6u] = select(MISSING_FLOAT, bitcast<u32>(observation.point.z), hasPoint);
+  groups[start + 4u] = select(MISSING_FLOAT, bitcast<u32>(observation.center.point.x), hasPoint);
+  groups[start + 5u] = select(MISSING_FLOAT, bitcast<u32>(observation.center.point.y), hasPoint);
+  groups[start + 6u] = select(MISSING_FLOAT, bitcast<u32>(observation.center.point.z), hasPoint);
+  storeGroupResidual(start, observation.center.residual);
   for (var cameraIndex = 0u; cameraIndex < CAMERA_COUNT; cameraIndex++) {
     groups[start + 7u + cameraIndex] = select(MISSING, row, usable && cameraIndex == observation.cameraIndex);
   }
@@ -133,18 +148,18 @@ for (var edge = 0u; edge < DETECTION_COUNT * DETECTION_COUNT; edge++) {
 for (var row = 0u; row < DETECTION_COUNT; row++) {
   let singleStart = groupStart(row);
   if (groups[singleStart] != row || groups[singleStart + 1u] != 1u ||
-      boundedPoint(groupPoint(singleStart))) { continue; }
+      finitePoint(groupPoint(singleStart))) { continue; }
   let observation = readObservation(row);
   var bestRow = MISSING;
   var bestCost = 2.0;
-  var bestFit = CenterFit(vec3<f32>(0.0), 0.0, FIT_REJECTED);
+  var bestFit = failedFit(FIT_REJECTED);
   var bestMembers: array<u32, CAMERA_COUNT>;
   for (var root = 0u; root < DETECTION_COUNT; root++) {
     let localized = groupStart(root);
     if (groups[localized] != root) { continue; }
-    let centre = groupPoint(localized);
-    if (!boundedPoint(centre)) { continue; }
-    let cost = reprojectionCost(observation, centre);
+    let point = groupPoint(localized);
+    if (!finitePoint(point)) { continue; }
+    let cost = reprojectionCost(observation, SplitCenter(point, groupResidual(localized)));
     if (cost < 0.0 || cost >= bestCost) { continue; }
     var members: array<u32, CAMERA_COUNT>;
     if (!readMergeMembers(localized, singleStart, &members)) { continue; }
@@ -177,6 +192,12 @@ fn statePoint(start: u32) -> vec3<f32> {
     bitcast<f32>(state[start + 6u])
   );
 }
+
+fn stateResidual(start: u32) -> vec3<f32> {
+  if (!HAS_STATE_RESIDUAL) { return vec3<f32>(0.0); }
+  let offset = start + 7u + EMBEDDING_DIMENSION;
+  return bitcast<vec3<f32>>(vec3<u32>(state[offset], state[offset + 1u], state[offset + 2u]));
+}
 `;
 
 export const TRACK_COST_BODY = /* wgsl */ `
@@ -194,10 +215,10 @@ let maximumMisses = maximumMissedFrames();
 // The current frame can supply a match. Only intervening frames count in this gate.
 if (misses > maximumMisses || frameGap() - 1u > maximumMisses - misses) { return; }
 let point = groupPoint(group);
-let previous = statePoint(track);
+let previous = SplitCenter(statePoint(track), stateResidual(track));
 var geometryCost = -1.0;
-if (boundedPoint(point)) {
-  geometryCost = membersDistanceCost(point, previous);
+if (finitePoint(point)) {
+  geometryCost = membersDistanceCost(SplitCenter(point, groupResidual(group)), previous);
 } else {
   // An unlocalized root can only be one bearing. It updates membership without moving the track.
   geometryCost = reprojectionCost(readObservation(row), previous);
@@ -233,10 +254,17 @@ fn applyGroup(row: u32, slot: u32) {
   let track = stateStart(slot);
   if (groups[group + 2u] != MISSING) { state[track + 1u] = groups[group + 2u]; }
   state[track + 2u] = 0u;
-  if (boundedPoint(groupPoint(group))) {
+  if (finitePoint(groupPoint(group))) {
     state[track + 4u] = groups[group + 4u];
     state[track + 5u] = groups[group + 5u];
     state[track + 6u] = groups[group + 6u];
+    if (HAS_STATE_RESIDUAL) {
+      let offset = track + 7u + EMBEDDING_DIMENSION;
+      let residual = bitcast<vec3<u32>>(groupResidual(group));
+      state[offset] = residual.x;
+      state[offset + 1u] = residual.y;
+      state[offset + 2u] = residual.z;
+    }
   }
   let descriptor = groups[group + 3u];
   if (descriptor != MISSING) {
@@ -292,7 +320,7 @@ if (settingsValid) {
   for (var row = 0u; row < DETECTION_COUNT; row++) {
     let group = groupStart(row);
     if (groups[group] != row || report[matchByGroup(row)] != MISSING ||
-        !boundedPoint(groupPoint(group))) { continue; }
+        !finitePoint(groupPoint(group))) { continue; }
     for (; emptySlot < TRACK_CAPACITY; emptySlot++) {
       if (state[stateStart(emptySlot)] == 0u) { break; }
     }
@@ -362,7 +390,7 @@ var centerUpdated = false;
 if (root != MISSING) {
   let group = groupStart(root);
   observationCount = groups[group + 1u];
-  centerUpdated = boundedPoint(groupPoint(group));
+  centerUpdated = finitePoint(groupPoint(group));
 }
 tracks[destination] = select(MISSING, state[track] - 1u, live);
 tracks[destination + 1u] = select(MISSING, state[track + 1u], live);
@@ -372,6 +400,15 @@ tracks[destination + 4u] = select(MISSING_FLOAT, state[track + 5u], live);
 tracks[destination + 5u] = select(MISSING_FLOAT, state[track + 6u], live);
 tracks[destination + 6u] = observationCount;
 tracks[destination + 7u] = u32(centerUpdated);
+`;
+
+// Call after checking the half-open image bounds.
+export const NEAREST_IMAGE_CELL_WGSL = /* wgsl */ `
+fn nearestImageCell(pixel: f32) -> u32 {
+  let lower = floor(pixel);
+  // Adding 0.5 before floor can round a pixel up to the adjacent cell.
+  return u32(lower + select(0.0, 1.0, pixel - lower >= 0.5));
+}
 `;
 
 export function getPublishVisibilityBody(
@@ -395,9 +432,9 @@ let toleranceWord = report[reportOffset + ${REPORT_HEADER_WORDS - 1}u];
 if (member != MISSING) {
   code = ${visibility.observed}u;
 } else if (state[track] != 0u && readCameraValidity(${cameraIndex}u) == CAMERA_AVAILABLE && validCamera(camera) && toleranceWord != MISSING_FLOAT) {
-  let localPoint = cameraPoint(camera, statePoint(track));
+  let localPoint = cameraPoint(camera, SplitCenter(statePoint(track), stateResidual(track)));
   code = ${visibility.outsideImage}u;
-  if (localPoint.z > 0.00001) {
+  if (localPoint.z > 0.0) {
     let pixel = project(camera, localPoint);
     let size = vec2<u32>(${width}u, ${height}u);
     if (inImage(pixel, vec2<f32>(size))) {
@@ -405,8 +442,7 @@ if (member != MISSING) {
       ${
         hasDepth
           ? /* wgsl */ `
-      // Clamp a rounded-up float at the upper edge after certifying the half-open bounds.
-      let nearest = min(vec2<u32>(floor(pixel + vec2<f32>(0.5))), size - vec2<u32>(1u));
+      let nearest = vec2<u32>(nearestImageCell(pixel.x), nearestImageCell(pixel.y));
       let depthRow = nearest.y * size.x + nearest.x;
       let depth = occlusionDepth[occlusionDepthOffset + depthRow];
       if (isFiniteValue(depth) && depth > 0.0 && localPoint.z - depth > bitcast<f32>(toleranceWord)) {
@@ -469,6 +505,18 @@ if (ordinal != 0u) {
     for (var word = 0u; word < ${BOX.strideWords}u; word++) {
       trackBoxes[destination + word] = mergedBoxes[source + word];
     }
+    return;
+  }
+  for (var row = 0u; row < DETECTION_COUNT; row++) {
+    let source = transformedBoxesOffset + row * ${BOX.strideWords}u;
+    if (transformedBoxes[source + ${BOX.objectId}u] != ordinal - 1u ||
+        isFiniteValue(bitcast<f32>(transformedBoxes[source + ${BOX.center}u]))) { continue; }
+    for (var word = 0u; word < ${BOX.strideWords}u; word++) {
+      trackBoxes[destination + word] = select(transformedBoxes[source + word], MISSING_FLOAT,
+        word >= ${BOX.center}u && word <= ${BOX.yaw}u);
+    }
+    trackBoxes[destination + ${BOX.status}u] = ${BOX_STATUS.degenerate}u;
+    trackBoxes[destination + ${BOX.confidence}u] = 0u;
     return;
   }
 }

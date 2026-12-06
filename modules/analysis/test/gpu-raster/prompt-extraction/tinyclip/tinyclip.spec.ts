@@ -39,6 +39,7 @@ import {
 } from './tinyclip-fixture';
 import {
   encodeTinyCLIPReference,
+  makeSeededTinyCLIPBoundaryPrompts,
   selectTinyCLIPReference,
   TINYCLIP_BYTE_BOUNDARY_CASES,
   TINYCLIP_BYTE_BOUNDARY_MERGES,
@@ -133,7 +134,8 @@ it('feeds shared-alphabet boundary tokens into TinyCLIP embeddings and end-token
     });
     graph.add(new GPUTinyCLIPEncoder(text));
     compiled = graph.compile();
-    for (const {text: input, tokenIds, endTokenPosition} of TINYCLIP_BYTE_BOUNDARY_CASES) {
+    const cases = [...TINYCLIP_BYTE_BOUNDARY_CASES, ...makeSeededTinyCLIPBoundaryPrompts(4)];
+    for (const {text: input, tokenIds, endTokenPosition} of cases) {
       const prompt = tokenizer.tokenize(input);
       buffers.writeUint('byte-boundary-tokens', Array.from(prompt.tokenIds));
       buffers.writeUint('byte-boundary-end', Array.from(prompt.endTokenPosition));

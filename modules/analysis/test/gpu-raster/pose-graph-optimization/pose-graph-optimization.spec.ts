@@ -40,6 +40,7 @@ import {
 } from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
 import {
+  createSeededPosePairs,
   createSquareLoopFixture,
   createTranslationFixture,
   evaluatePoseGraphObjective,
@@ -262,7 +263,9 @@ function createReplay(
         const matrixPoses = poseWords.slice(1, -1);
         return {
           matrixPoses,
-          poses: getOraclePoseWords(matrixPoses),
+          get poses() {
+            return getOraclePoseWords(matrixPoses);
+          },
           cameraToWorld: consumerWords?.slice(1, -1),
           cameraToWorldStatus: consumerStatus?.slice(1, -1),
           objective: objectives[1],
@@ -657,6 +660,7 @@ it('keeps low residual words when a trial increases the loss while rounded total
   const fixture = createTranslationFixture(measurements, after);
   const graph = new GPUCommandGraph(device);
   const buffers: Buffer[] = [];
+  const inputs = new Map<string, Buffer>();
   const bind = <Format extends 'float32' | 'uint32x2'>(
     name: string,
     format: Format,
@@ -664,6 +668,7 @@ it('keeps low residual words when a trial increases the loss while rounded total
   ) => {
     const buffer = createInputBuffer(device, values);
     buffers.push(buffer);
+    inputs.set(name, buffer);
     return importGraphBuffer(graph, name, buffer, format);
   };
   try {
@@ -748,6 +753,60 @@ it('keeps low residual words when a trial increases the loss while rounded total
       const exactChange = 1.5 * (after - before) * (after + before - (2 * small) / 3);
       expect(change).toBeGreaterThan(0);
       expect(Math.abs(change - exactChange)).toBeLessThan(1e-13);
+
+      // Reuse the same pipeline and keep the other two edges at zero residual.
+      const huber = createTranslationFixture([0, 0, 0], 0);
+      const scale = 2 ** -19;
+      edgeBlocks.fill(0);
+      edgeBlocks[120] = scale * (128 - scale / 2);
+      edgeBlocks[124] = 128;
+      inputs.get('trial')!.write(huber.initialPoses);
+      inputs.get('relative')!.write(huber.relativePoses);
+      inputs.get('current')!.write(edgeBlocks);
+      inputs.get('parameters')!.write(
+        getGPUPoseGraphOptimizationParameterValues({
+          loss: 'huber',
+          lossScale: scale
+        })
+      );
+      submitGraph(device, compiled, undefined);
+      const huberWords = await readFloat32(terms);
+      expect(huberWords[3]).toBe(0);
+      const huberChange = huberWords[1] + huberWords[2];
+      expect(huberChange).toBeLessThan(0);
+      const exactHuberChange = -(2 ** -12) + 2 ** -39;
+      // The products and high/low sum are dyadic. Allow four f32 ulps in the
+      // radius at 128, scaled by the Huber slope, for the GPU square root.
+      expect(Math.abs(huberChange - exactHuberChange)).toBeLessThanOrEqual(4 * 2 ** -16 * scale);
+
+      // Two opposing saturated contributions expose a lost low word in an outer radius.
+      // The third edge starts and finishes with zero residual to reuse this pipeline.
+      const originOffset = 2 ** -19;
+      const opposing = createTranslationFixture([0, 128, 128], 128);
+      edgeBlocks.fill(0);
+      edgeBlocks[120] = originOffset ** 2 / 2;
+      edgeBlocks[124] = originOffset;
+      edgeBlocks[EDGE_BLOCK_WORDS + 120] = 127.5 - originOffset;
+      edgeBlocks[EDGE_BLOCK_WORDS + 124] = -128;
+      edgeBlocks[EDGE_BLOCK_WORDS + 142] = originOffset;
+      inputs.get('trial')!.write(opposing.initialPoses);
+      inputs.get('relative')!.write(opposing.relativePoses);
+      inputs.get('current')!.write(edgeBlocks);
+      inputs.get('parameters')!.write(getGPUPoseGraphOptimizationParameterValues({loss: 'huber'}));
+      submitGraph(device, compiled, undefined);
+      const opposingWords = await readFloat32(terms);
+      let opposingChange = 0;
+      for (let edge = 0; edge < 3; edge++) {
+        expect(opposingWords[edge * EDGE_TERM_WORDS + 3]).toBe(0);
+        opposingChange += opposingWords[edge * EDGE_TERM_WORDS + 1];
+        opposingChange += opposingWords[edge * EDGE_TERM_WORDS + 2];
+      }
+      expect(opposingChange).toBeGreaterThan(0);
+      // A paired f32 sum has about 48 significant bits. Eight units at scale 128
+      // cover forming and summing the two nearly equal edge losses.
+      expect(Math.abs(opposingChange - (originOffset - originOffset ** 2 / 2))).toBeLessThanOrEqual(
+        8 * 128 * 2 ** -48
+      );
     } finally {
       compiled.destroy();
     }
@@ -851,6 +910,55 @@ it('publishes the initial objective, untouched poses and a budget exit for zero 
     expect(cut.iterationCount).toBe(0);
     expectClose(cut.objective, Math.PI ** 2 / 2, 2e-6);
 
+    for (const axis of [1, -1]) {
+      const coupledCut = createTranslationFixture([0], 1);
+      coupledCut.initialPoses.set([axis, 0, 0, 0], 7);
+      coupledCut.information[6] = 0.5;
+      const coupled = await replay.run(coupledCut, parameters);
+      expect(coupled.validity).toBe(1);
+      expect(coupled.iterationCount).toBe(0);
+      // Atan2, Cholesky and the six-word norm contribute fewer than 32 f32 roundoff units.
+      const expected = (Math.PI ** 2 + Math.PI + 1) / 2;
+      expectClose(coupled.objective, expected, 32 * 2 ** -24 * expected);
+    }
+
+    const cancelled = createTranslationFixture([8192], 8192);
+    cancelled.initialPoses[4] = 2 ** -12;
+    cancelled.information[9] = 2 ** 24;
+    const residual = await replay.run(cancelled, parameters);
+    expect(residual).toMatchObject({
+      matrixPoses: [...packMatrixRecords(cancelled.initialPoses, true)],
+      objective: 0.5,
+      code: POSE_GRAPH_TERMINATION.notConverged,
+      validity: 1,
+      iterationCount: 0,
+      converged: 0,
+      iterationLimitReached: 1
+    });
+
+    const encoded = createTranslationFixture([0], 0);
+    encoded.information[14] = 2 ** 32;
+    const cosine = Math.fround(0.6);
+    const sine = Math.fround(0.8);
+    const first = [cosine, -sine, 0, 8192, sine, cosine, 0, 0, 0, 0, 1, 0];
+    const second = first.slice();
+    second[7] = 2 ** -16;
+    const records = Float32Array.from([...first, ...second]);
+    const closeCentres = await replay.run(encoded, parameters, undefined, {
+      initialPoses: records,
+      relativePoses: Float32Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0)
+    });
+    expect(closeCentres).toMatchObject({
+      matrixPoses: [...records],
+      code: POSE_GRAPH_TERMINATION.notConverged,
+      validity: 1,
+      iterationCount: 0,
+      converged: 0,
+      iterationLimitReached: 1
+    });
+    // The identical rotations cancel. Translation-Y whitening is exactly 2^16.
+    expect(closeCentres.objective).toBe(0.5);
+
     // The supported objective domain requires a finite squared whitened radius.
     const extreme = createTranslationFixture([1e20], 0);
     const unsupported = await replay.run(
@@ -863,5 +971,127 @@ it('publishes the initial objective, untouched poses and a budget exit for zero 
     expect(unsupported.iterationCount).toBe(0);
   } finally {
     replay.destroy();
+  }
+}, 60_000);
+
+it('preserves finite input matrices when a trial would exceed the public inversion bound', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const limit = 2 ** 125;
+  const fixture = createTranslationFixture([0], limit);
+  fixture.initialPoses.set([limit, limit], 4);
+  fixture.initialPoses[12] = limit;
+  fixture.relativePoses.set([0, 0, Math.sin(Math.PI / 8), Math.cos(Math.PI / 8)]);
+  const matrices = packMatrixRecords(fixture.initialPoses, true);
+  const replay = createReplay(device, fixture, 1, 1);
+  try {
+    const result = await replay.run(
+      fixture,
+      getGPUPoseGraphOptimizationParameterValues({damping: 0})
+    );
+    // The 45-degree local rotation keeps the centre fixed and would make inverse X = -sqrt(2) L.
+    expect(result.matrixPoses.every(Number.isFinite)).toBe(true);
+    expect(result.matrixPoses).toEqual([...matrices]);
+    expect(result).toMatchObject({
+      code: POSE_GRAPH_TERMINATION.diverged,
+      validity: 0,
+      iterationCount: 1,
+      converged: 0,
+      iterationLimitReached: 0
+    });
+  } finally {
+    replay.destroy();
+  }
+}, 60_000);
+
+it('accepts the undamped Huber step from a large residual to the translation minimizer', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = createTranslationFixture([0], 128);
+  const parameters = getGPUPoseGraphOptimizationParameterValues({
+    damping: 0,
+    loss: 'huber',
+    lossScale: 2 ** -19,
+    gradientTolerance: 1e-8
+  });
+  const replay = createReplay(device, fixture, 1, 1);
+  try {
+    const result = await replay.run(fixture, parameters);
+    const wanted = packMatrixRecords(createTranslationFixture([0], 0).initialPoses, true);
+    // The diagonal solve, updates and inverse use fewer than 32 f32 roundoff units at scale 128.
+    expectPosesClose(result.matrixPoses, wanted, 32 * 2 ** -24 * 128);
+    expect(result).toMatchObject({
+      code: POSE_GRAPH_TERMINATION.notConverged,
+      validity: 1,
+      iterationCount: 1,
+      converged: 0,
+      iterationLimitReached: 1
+    });
+    // The residual is bounded by the position tolerance above. Huber's slope is
+    // at most 2^-19, so the translation contributes at most 2^-31.
+    expect(result.objective).toBeLessThan(2 ** -28);
+  } finally {
+    replay.destroy();
+  }
+}, 60_000);
+
+it('solves 24 closed-form pose pairs in each measurement direction with cached pipelines', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const cases = createSeededPosePairs();
+  for (const port of ['destinationToSource', 'sourceToDestination'] as const) {
+    const replay = createReplay(device, cases[0].fixture, 1, 1, port);
+    try {
+      let last: Awaited<ReturnType<typeof replay.run>> | undefined;
+      for (const testCase of cases) {
+        const {fixture, initialMatrices, wantedMatrices, loss, lossScale} = testCase;
+        const parameters = getGPUPoseGraphOptimizationParameterValues({
+          loss,
+          lossScale,
+          damping: 0
+        });
+        const result = await replay.run(fixture, parameters, undefined, {
+          initialPoses: initialMatrices,
+          relativePoses: testCase[port]
+        });
+        expect(result).toMatchObject({
+          code: POSE_GRAPH_TERMINATION.notConverged,
+          validity: 1,
+          iterationCount: 1,
+          converged: 0,
+          iterationLimitReached: 1
+        });
+        expect(result.matrixPoses.slice(0, MATRIX_WORDS)).toEqual([
+          ...initialMatrices.slice(0, MATRIX_WORDS)
+        ]);
+        // Allow 1024 binary32 roundoff units for the conditioned six-component
+        // Cholesky, PCG, and SE(3) operations with asymmetric translations below 4 m.
+        const tolerance = 1024 * 2 ** -24;
+        expectPosesClose(result.matrixPoses, wantedMatrices, tolerance);
+        // Six residual components, eigenvalues bounded by 4.25, and translations
+        // below 4 m give this conservative quadratic bound for any of the three losses.
+        expect(result.objective).toBeGreaterThanOrEqual(0);
+        expect(result.objective).toBeLessThan(3 * 4.25 * (4 * tolerance) ** 2);
+        last = result;
+      }
+      const testCase = cases[cases.length - 1];
+      expect(
+        await replay.run(
+          testCase.fixture,
+          getGPUPoseGraphOptimizationParameterValues({
+            loss: testCase.loss,
+            lossScale: testCase.lossScale,
+            damping: 0
+          }),
+          undefined,
+          {
+            initialPoses: testCase.initialMatrices,
+            relativePoses: testCase[port]
+          }
+        )
+      ).toEqual(last);
+    } finally {
+      replay.destroy();
+    }
   }
 }, 60_000);

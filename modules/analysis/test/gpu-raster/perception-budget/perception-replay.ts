@@ -38,7 +38,10 @@ export function createReplaySchedule(frameCount: number, depthInterval: DepthInt
   });
 }
 
-export type ReplayStep = ReturnType<typeof createReplaySchedule>[number];
+export type ReplayStep = Omit<
+  ReturnType<typeof createReplaySchedule>[number],
+  'maskSourceFrame' | 'maskAge'
+> & {maskSourceFrame: number | null; maskAge: number | null};
 
 /** Focal length times source-to-current camera translation, before division by depth. */
 export function getReplayFocalTranslation(step: ReplayStep): number {
@@ -148,21 +151,21 @@ export function reprojectDepthOnCPU(
   const projectedDepth = new Float32Array(width * height).fill(Infinity);
   const projectedValidity = new Uint32Array(width * height);
   const translation = Math.fround(focalTranslation);
-  if (!Number.isFinite(translation) || Math.abs(translation) > 4) {
-    projectedDepth.fill(0);
+  // The production adapter bounds the camera translation in metres.
+  if (!Number.isFinite(translation) || Math.abs(translation) > FOCAL_LENGTH * 2 ** 32) {
+    projectedDepth.fill(NaN);
     return {depth: projectedDepth, validity: projectedValidity};
   }
   for (let row = 0; row < height; row++) {
     for (let column = 0; column < width; column++) {
       const source = row * width + column;
       const cameraZ = Math.fround(depth[source]);
-      if (!validity[source] || !Number.isFinite(cameraZ) || cameraZ < 2 ** -126) continue;
-      // Moving the camera along x changes x/z; y and z are invariant.
-      // Round the displacement before adding the integer source column. Compare against
-      // the binary32 midpoint in numerator units, with ties toward increasing columns.
-      const lowerShift = Math.floor(translation / cameraZ);
-      const midpoint = Math.fround((lowerShift + 0.5) * cameraZ);
-      const destinationColumn = column + lowerShift + Number(translation >= midpoint);
+      if (!validity[source] || !(cameraZ >= 2 ** -32 && cameraZ <= 2 ** 32)) continue;
+      // Evaluate the displacement in float64 and round in source-relative coordinates so
+      // adding a large integer column cannot turn a strictly sub-half offset into a tie.
+      const displacement = translation / cameraZ;
+      const lowerShift = Math.floor(displacement);
+      const destinationColumn = column + lowerShift + Number(displacement - lowerShift >= 0.5);
       if (destinationColumn < 0 || destinationColumn >= width) continue;
       const destination = row * width + destinationColumn;
       projectedDepth[destination] = Math.min(projectedDepth[destination], cameraZ);
@@ -170,7 +173,7 @@ export function reprojectDepthOnCPU(
     }
   }
   for (let index = 0; index < projectedDepth.length; index++) {
-    if (!projectedValidity[index]) projectedDepth[index] = 0;
+    if (!projectedValidity[index]) projectedDepth[index] = NaN;
   }
   return {depth: projectedDepth, validity: projectedValidity};
 }

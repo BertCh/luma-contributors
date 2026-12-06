@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {createSeededRandom} from '../../utils/wgsl-module-harness';
 import {getCameraBasis, type Point} from './object-boxes-3d-reference';
 
 export const BOX_CENTER: Point = [7, -2, 12];
@@ -109,4 +110,25 @@ export function makeOverflowScene() {
     pointMap.set([horizontal, column % 2, 16 + horizontal ** 2], pixel * 3);
   }
   return {grid, labels, pointMap, validity, objectCount: 1};
+}
+
+export function makeSeededAxisBoxes() {
+  const random = createSeededRandom(0xb733ed51);
+  const quantized = (scale: number) => Math.floor(scale * random()) / 8;
+  const objectCount = 24;
+  const grid = {width: 10, height: objectCount + 2};
+  const labels = new Uint32Array(grid.width * grid.height).fill(0xffffffff);
+  const pointMap = new Float32Array(labels.length * 3).fill(NaN);
+  const validity = new Uint32Array(labels.length).fill(1);
+  const expected = Array.from({length: objectCount}, (_, object) => {
+    const center: Point = [quantized(64) - 4, quantized(48) - 3, quantized(64) + 8];
+    const size: Point = [5 + quantized(16), 0.5 + quantized(12), 1 + quantized(16)];
+    getBoxCorners(center, size, 0, CAMERA_UP).forEach((corner, index) => {
+      const pixel = (object + 1) * grid.width + index + 1;
+      labels[pixel] = object;
+      pointMap.set(corner, pixel * 3);
+    });
+    return {center, size};
+  });
+  return {grid, labels, pointMap, validity, objectCount, expected};
 }

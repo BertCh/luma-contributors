@@ -336,3 +336,97 @@ export function createRigOriginBoundaryRay(): BirdsEyeViewOracleFrame {
 export function createGramBoundaryPose(offDiagonal: number): number[] {
   return [1, offDiagonal, 0, 0, -offDiagonal, 1, 0, 0, 0, 0, 1, 0];
 }
+
+/**
+ * One axis-aligned ray at a time. Row, sampled column, exact endpoint height,
+ * saturation at the far image border, and dropped frames vary independently.
+ */
+export function createSeededGroundRays() {
+  let seed = 0x6e4ca37b;
+  const sample = (length: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return (seed >>> 16) % length;
+  };
+  return Array.from({length: 24}, (_, frameIndex) => {
+    const row = sample(3);
+    const pixel = sample(2);
+    const depth = (2 * sample(20) + 3) / 8;
+    const probability = sample(17) / 16;
+    const availability = frameIndex % 6 === 0 ? 7 : frameIndex % 6 === 1 ? 0 : 1;
+    const validPixel = frameIndex % 6 !== 2;
+    const decodedDepth =
+      frameIndex % 6 === 3 ? [NaN, Infinity, -1, 0][Math.floor(frameIndex / 6)] : depth;
+    const width = 4;
+    const height = 3;
+    const frame: BirdsEyeViewOracleFrame = {
+      settings: {
+        grid: {
+          width,
+          height,
+          affine: [1, 0, 0, 0, 1, 0],
+          pixelInterpretation: 'area'
+        },
+        minimumHeight: 0,
+        maximumHeight: 5,
+        frameIndex: 2 * frameIndex,
+        reset: true
+      },
+      rigPose: IDENTITY,
+      classCount: 2,
+      cameras: [
+        {
+          imageGrid: {width: 2, height: 1},
+          calibration: {
+            focalLengthX: 2,
+            focalLengthY: 5,
+            principalPointX: 0,
+            principalPointY: 0,
+            cameraToRig: [0, 0, 1, -0.25, 0, 1, 0, row + 0.25, -1, 0, 0, 4]
+          },
+          depth: pixel === 0 ? [decodedDepth, Infinity] : [Infinity, decodedDepth],
+          validity: [Number(validPixel && pixel === 0), Number(validPixel && pixel === 1)],
+          classProbabilities:
+            pixel === 0
+              ? [probability, 1 - probability, 0, 0]
+              : [0, 0, probability, 1 - probability],
+          availability
+        }
+      ]
+    };
+    const usable =
+      availability === 1 && validPixel && Number.isFinite(decodedDepth) && decodedDepth > 0;
+    const invalidCount = Number(availability === 1 && validPixel && !usable);
+    const hitColumn = Math.floor(depth - 0.25);
+    // The ray starts one quarter cell west of the grid. It remains in one row, so it
+    // frees every column strictly before its return and hits the return column if in bounds.
+    const cellFlags = Array.from({length: width * height}, (_, cell) => {
+      const column = cell % width;
+      const inRayRow = usable && Math.floor(cell / width) === row;
+      return {
+        free: inRayRow && column < hitColumn,
+        hit: inRayRow && column === hitColumn
+      };
+    });
+    const coverage = cellFlags.map(({free, hit}) => Number(free || hit));
+    const expected = {
+      logOdds: cellFlags.map(({free, hit}) => (hit ? 1024 : free ? -512 : 0)),
+      validity: coverage,
+      coverageMask: coverage,
+      coverageCount: coverage,
+      maximumHeight: cellFlags.map(({hit}) => (hit ? 4 - (pixel * depth) / 2 : NaN)),
+      lastSeenFrame: coverage.map(covered => (covered ? frame.settings.frameIndex : 0xffffffff)),
+      classProbabilities: cellFlags.flatMap(({hit}) =>
+        hit ? [probability, 1 - probability] : [NaN, NaN]
+      ),
+      friction: cellFlags.map(({free}) => (free ? 1 : NaN)),
+      status: {
+        invalidCount,
+        invalidParameters: 0,
+        inputIncomplete: 0,
+        approximation: 0,
+        complete: Number(invalidCount === 0)
+      }
+    };
+    return {frame, expected};
+  });
+}

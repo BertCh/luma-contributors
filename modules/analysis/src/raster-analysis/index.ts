@@ -1346,6 +1346,7 @@ export type {
 } from './image-dense-features/index';
 
 export {
+  EPIPOLAR_FEATURE_SEARCH_CALIBRATED_PARAMETER_LENGTH,
   EPIPOLAR_FEATURE_SEARCH_LINE_PARAMETER_LENGTH,
   EPIPOLAR_FEATURE_SEARCH_PARAMETER_LENGTH,
   EPIPOLAR_FEATURE_SEARCH_STATUS,
@@ -1446,6 +1447,7 @@ export {
   GPUFlorence2,
   readFlorence2WeightData
 } from './florence2/index';
+export {selectFlorence2GenerationToken, type Florence2GenerationOptions} from './florence2/index';
 export type {
   Florence2BoxCoordinates,
   Florence2Model,

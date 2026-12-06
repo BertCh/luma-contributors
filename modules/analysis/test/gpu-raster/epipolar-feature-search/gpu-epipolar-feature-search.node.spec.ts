@@ -5,8 +5,10 @@
 import {Buffer, type Device} from '@luma.gl/core';
 import type {GraphDataView} from '@luma.gl/graph/gpu-core';
 import {afterEach, expect, it} from 'vitest';
-import {WgslReflect} from 'wgsl_reflect';
+import {WgslExec, WgslParser, WgslReflect} from 'wgsl_reflect';
+import {GPUParameterBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {
+  EPIPOLAR_FEATURE_SEARCH_CALIBRATED_PARAMETER_LENGTH,
   EPIPOLAR_FEATURE_SEARCH_PARAMETER_LENGTH,
   EPIPOLAR_FEATURE_SEARCH_STATUS,
   GPUEpipolarFeatureSearch,
@@ -19,6 +21,7 @@ import {
   createKernelAuditContext,
   getAuditResourceCounts
 } from '../../analysis-core/kernel-audit/kernel-audit-context';
+import {createSeededRandom} from '../../utils/wgsl-module-harness';
 import {getGPUCommandNodeKernelSources} from '../../utils/gpu-contributor-test-utils';
 import {
   computeEpipolarSearchReference,
@@ -319,12 +322,10 @@ it('captures original image sizes for supplied lines without adding storage bind
   expect(source).toContain('INVERSE_SHIFT_B = vec2f(1.5, 0.5)');
   expect(source).toContain('let patchCount = vec2f(3.0, 3.0)');
   expect(source).toContain('let originalSize = vec2f(12.0, 24.0)');
-  expect(source).toContain('fma(pixel, patchCount, (patchCount - originalSize) * 0.5)');
-  expect(source).toContain('numerator == nearestPatch * originalSize');
+  expect(source).toContain('return getResizedFootprintA(pixel);');
   expect(source).toContain(
     '(abs(inputLine.z) + abs(shiftTerms.x) + abs(shiftTerms.y)) / lineScale'
   );
-  expect(source).toContain('getPatchFootprint(getFeaturePatchPositionA(pixel)');
 });
 
 it('snapshots nested ports and emits a bounded cooperative search within eight bindings', () => {
@@ -364,6 +365,168 @@ it('snapshots nested ports and emits a bounded cooperative search within eight b
   expect(
     new GPUEpipolarFeatureSearch(empty.props).getCommandNodes(empty.graph).map(node => node.id)
   ).toEqual(['epipolar-test-publish-approximation']);
+});
+
+it('rejects the exact epipole in a tagged record and ignores its trailer after a raw write', () => {
+  const {graph, props, view} = makeConstructionFixture(1);
+  const [kernel] = getGPUCommandNodeKernelSources(
+    new GPUEpipolarFeatureSearch({
+      ...props,
+      parameters: view('float32', EPIPOLAR_FEATURE_SEARCH_CALIBRATED_PARAMETER_LENGTH)
+    })
+      .getCommandNodes(graph)
+      .slice(0, 1)
+  );
+  const source =
+    kernel.source.split('@compute')[0] +
+    `
+    @compute @workgroup_size(1)
+    fn probe() {
+      let first = readMatrixRow(0u);
+      let second = readMatrixRow(1u);
+      let third = readMatrixRow(2u);
+      let atEpipole = getMatrixLine(vec2f(0.0, 3.0), first, second, third);
+      let neighbour = getMatrixLine(vec2f(0.0, 2.0), first, second, third);
+      matchOutput[0] = atEpipole.x;
+      matchOutput[1] = atEpipole.y;
+      matchOutput[2] = atEpipole.z;
+      matchOutput[3] = neighbour.x;
+      matchOutput[4] = getMatrixMaximumRatio();
+    }`;
+  const pinhole = [5, 3, 0, 0];
+  const calibration = {
+    intrinsicsA: pinhole,
+    intrinsicsB: pinhole,
+    viewAToViewB: [1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1]
+  };
+  const execution = new WgslExec(new WgslParser().parse(source));
+  const storage = new Float32Array(EPIPOLAR_FEATURE_SEARCH_CALIBRATED_PARAMETER_LENGTH);
+  const output = new Float32Array(5).fill(NaN);
+  function run(parameters: Float32Array) {
+    storage.set(parameters);
+    execution.dispatchWorkgroups(
+      'probe',
+      1,
+      {0: {1: storage, 6: output}},
+      {constants: kernel.constants}
+    );
+    return [...output];
+  }
+
+  for (const maximumSecondBestRatio of [0, 0.8, 1]) {
+    const packed = getGPUEpipolarFeatureSearchParameterValues({
+      calibration,
+      preserveExactEpipole: true,
+      maximumSecondBestRatio
+    });
+    const [horizontal, vertical, intercept, nextHorizontal, ratio] = run(packed);
+    // The first ray (0,1,1) is parallel to t. The neighbouring ray defines x=0.
+    expect([horizontal, vertical, intercept]).toEqual([0, 0, 0]);
+    expect(nextHorizontal).toBeGreaterThan(0);
+    expect(ratio).toBe(Math.fround(maximumSecondBestRatio));
+
+    const raw = getGPUEpipolarFeatureSearchParameterValues({
+      fundamentalMatrix: HORIZONTAL_FUNDAMENTAL_MATRIX,
+      maximumSecondBestRatio: 0.5
+    });
+    expect(run(raw)).toEqual([0, -1, 3, 0, 0.5]);
+    expect([...storage.slice(10)]).toEqual([0, 3]);
+  }
+});
+
+it('evaluates a narrow exact line from an ordinary ten-word record', () => {
+  const {graph, props} = makeConstructionFixture();
+  const [kernel] = getGPUCommandNodeKernelSources(
+    new GPUEpipolarFeatureSearch(props).getCommandNodes(graph).slice(0, 1)
+  );
+  const source =
+    kernel.source.split('@compute')[0] +
+    `
+    @compute @workgroup_size(1)
+    fn probe() {
+      let first = readMatrixRow(0u);
+      let second = readMatrixRow(1u);
+      let third = readMatrixRow(2u);
+      let line = getMatrixLine(vec2f(1024.0, 0.0), first, second, third);
+      let atEpipole = getMatrixLine(vec2f(1023.999755859375, 0.0), first, second, third);
+      matchOutput[0] = line.x;
+      matchOutput[1] = line.y;
+      matchOutput[2] = line.z;
+      matchOutput[3] = atEpipole.y;
+    }`;
+  const matrix = Float32Array.of(0, -(2 ** -10), 0, 2 ** -10, 0, -1 + 2 ** -22, 0, 0, 0, 0.8);
+  const output = new Float32Array(4).fill(NaN);
+  new WgslExec(new WgslParser().parse(source)).dispatchWorkgroups(
+    'probe',
+    1,
+    {0: {1: matrix, 6: output}},
+    {constants: kernel.constants}
+  );
+  expect([...output]).toEqual([0, 2 ** -22, 0, 0]);
+});
+
+it('retains positive source patch weight when the resized quotient rounds to an integer', () => {
+  const {graph, props, view} = makeConstructionFixture(1);
+  const [kernel] = getGPUCommandNodeKernelSources(
+    new GPUEpipolarFeatureSearch({
+      ...props,
+      viewA: {
+        width: 3841,
+        height: 1,
+        patchSize: 1,
+        patchEmbeddings: view('float32', 7682),
+        patchValidity: view('uint32', 3841)
+      },
+      originalImageGrids: {
+        viewA: {width: 4000, height: 1},
+        viewB: {width: 9, height: 3}
+      },
+      epipolarLines: view('float32x3', 1),
+      parameters: view('float32', 1)
+    })
+      .getCommandNodes(graph)
+      .slice(0, 1)
+  );
+  const source =
+    kernel.source.split('@compute')[0] +
+    `
+    @compute @workgroup_size(1)
+    fn probe() {
+      let near = getFootprintA(vec2f(3119.0, 0.0));
+      let exact = getFootprintA(vec2f(1999.5, 0.0));
+      matchStatusOutput[0] = near.patches.x;
+      matchStatusOutput[1] = near.patches.y;
+      matchStatusOutput[2] = exact.patches.x;
+      matchOutput[0] = near.weights.x;
+      matchOutput[1] = near.weights.y;
+      matchOutput[2] = exact.weights.x;
+      matchOutput[3] = exact.weights.y;
+    }`;
+  const patches = new Uint32Array(3).fill(0xdeadbeef);
+  const weights = new Float32Array(4).fill(-1);
+  new WgslExec(new WgslParser().parse(source)).dispatchWorkgroups(
+    'probe',
+    1,
+    {0: {6: weights, 7: patches}},
+    {constants: kernel.constants}
+  );
+  expect([...patches]).toEqual([2994, 2995, 1920]);
+  // 1/8000 and its complement each round once to storage. The exact centre has no neighbour.
+  expect([...weights]).toEqual([Math.fround(1 / 8000), Math.fround(7999 / 8000), 1, 0]);
+});
+
+it('declares only the approximation for an empty query at the end of its buffer', () => {
+  const {graph, props, buffer} = makeConstructionFixture(0);
+  const queryPixels = graph.createDataView(buffer(8), {
+    format: 'float32x2',
+    byteOffset: 8,
+    length: 0
+  });
+  const nodes = new GPUEpipolarFeatureSearch({
+    ...props,
+    queryPixels
+  }).getCommandNodes(graph);
+  expect(nodes.map(node => node.id)).toEqual(['epipolar-test-publish-approximation']);
 });
 
 it('allows adjacent status words across dispatches and rejects overlaps within a dispatch', () => {
@@ -605,4 +768,128 @@ it('compares a noisy winner to a distinct correspondence one destination patch a
   expect(adjacent.result[3]).toBeCloseTo((1 - cosine) / (1 - (cosine * 7) / Math.sqrt(50)), 6);
   expect(isolated.status).toBe('found');
   expect(isolated.result[3]).toBeNaN();
+});
+
+it('packs seeded asymmetric cameras whose independently projected points satisfy xB transpose F xA', () => {
+  const random = createSeededRandom(0x713a15);
+  for (let iteration = 0; iteration < 24; iteration++) {
+    const [focalAX, focalAY, focalBX, focalBY] = Array.from({length: 4}, () => 2 + 9 * random());
+    const [principalAX, principalAY, principalBX, principalBY] = Array.from(
+      {length: 4},
+      () => 2 * random() - 1
+    );
+    const [translationX, translationY, translationZ] = Array.from(
+      {length: 3},
+      () => random() - 0.5
+    );
+    const [pointX, pointY, pointZ] = [random() - 0.5, random() - 0.5, 2 + 3 * random()];
+    const [
+      cameraAX,
+      cameraAY,
+      cameraBX,
+      cameraBY,
+      originAX,
+      originAY,
+      originBX,
+      originBY,
+      shiftX,
+      shiftY,
+      shiftZ
+    ] = [
+      focalAX,
+      focalAY,
+      focalBX,
+      focalBY,
+      principalAX,
+      principalAY,
+      principalBX,
+      principalBY,
+      translationX,
+      translationY,
+      translationZ
+    ].map(Math.fround);
+    const packed = getGPUEpipolarFeatureSearchParameterValues({
+      calibration: {
+        intrinsicsA: [focalAX, focalAY, principalAX, principalAY],
+        intrinsicsB: [focalBX, focalBY, principalBX, principalBY],
+        viewAToViewB: [0, -1, 0, translationX, 1, 0, 0, translationY, 0, 0, 1, translationZ]
+      }
+    });
+    // Project a 3D point into each camera directly. R sends (X,Y,Z) to (-Y,X,Z).
+    const imageA = [
+      (cameraAX * pointX) / pointZ + originAX,
+      (cameraAY * pointY) / pointZ + originAY,
+      1
+    ];
+    const imageB = [
+      (cameraBX * (-pointY + shiftX)) / (pointZ + shiftZ) + originBX,
+      (cameraBY * (pointX + shiftY)) / (pointZ + shiftZ) + originBY,
+      1
+    ];
+    const terms = imageB.flatMap((coordinateB, row) =>
+      imageA.map((coordinateA, column) => coordinateB * packed[3 * row + column] * coordinateA)
+    );
+    const residual = terms.reduce((sum, value) => sum + value, 0);
+    // Float64 projects the rounded camera words. Only the nine packed coefficients
+    // incur a float32 rounding, each at most one unit roundoff of its contribution.
+    expect(Math.abs(residual)).toBeLessThanOrEqual(
+      2 ** -23 * terms.reduce((sum, value) => sum + Math.abs(value), 0)
+    );
+  }
+});
+
+it('packs the exact finite epipole independently of cancellation in the normalized F coefficients', () => {
+  const cases = [
+    {intrinsics: [1, 49, 3, 98], baseline: [-3, -2, 1], expected: [0, 0]},
+    {intrinsics: [1, 1, 1024 - 2 ** -12, 0], baseline: [0, 0, 1], expected: [1024 - 2 ** -12, 0]},
+    {intrinsics: [1, 1, 0, 0], baseline: [1, 1, 3], expected: [-1, -1]}
+  ];
+  for (const {intrinsics, baseline, expected} of cases) {
+    const [horizontal, vertical, axial] = baseline;
+    const parameters = getGPUEpipolarFeatureSearchParameterValues({
+      preserveExactEpipole: true,
+      calibration: {
+        intrinsicsA: intrinsics,
+        intrinsicsB: [7, 11, 0, 0],
+        viewAToViewB: [1, 0, 0, horizontal, 0, 1, 0, vertical, 0, 0, 1, axial]
+      }
+    });
+    // Project the baseline into A. A rounded approximation to 1/3 is never an exact epipole.
+    expect.soft([...parameters.slice(10)]).toEqual(expected);
+  }
+});
+
+it('replays raw and calibrated defaults in parameter buffers allocated from either public result', () => {
+  const {device} = makeConstructionFixture();
+  const raw = getGPUEpipolarFeatureSearchParameterValues({
+    fundamentalMatrix: HORIZONTAL_FUNDAMENTAL_MATRIX
+  });
+  const pinhole = [8, 8, 4, 3];
+  const calibrated = getGPUEpipolarFeatureSearchParameterValues({
+    calibration: {
+      intrinsicsA: pinhole,
+      intrinsicsB: pinhole,
+      viewAToViewB: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1]
+    }
+  });
+  // With equal [8,8,4,3] pinholes and an axial baseline, the line coefficients
+  // are proportional to (3 - row, column - 4, 4 * row - 3 * column).
+  expect(calibrated).toEqual(Float32Array.of(0, -0.25, 0.75, 0.25, 0, -1, -0.75, 1, 0, 0.8));
+  for (const [initial, replay] of [
+    [raw, calibrated],
+    [calibrated, raw]
+  ]) {
+    const parameters = new GPUParameterBuffer(device, {
+      id: 'matrix-replay-parameters',
+      format: 'float32',
+      length: initial.length,
+      values: initial
+    });
+    try {
+      expect.soft(() => parameters.write(replay)).not.toThrow();
+      expect.soft(replay).toHaveLength(EPIPOLAR_FEATURE_SEARCH_PARAMETER_LENGTH);
+    } finally {
+      parameters.destroy();
+    }
+  }
 });

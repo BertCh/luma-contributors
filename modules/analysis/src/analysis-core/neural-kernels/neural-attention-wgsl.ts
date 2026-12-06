@@ -14,6 +14,7 @@ import {
 } from '../kernels/gpu-contributor-utils';
 import {createWGSLKernelNode, getWGSLKernelBinding} from '../kernels/wgsl-kernel-nodes';
 import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../kernels/wgsl-common';
+import {getDecodeAttentionSumWGSL} from './decode/decode-attention-sum-wgsl';
 import {
   ATTENTION_SUMMARY_WORDS,
   ATTENTION_VALUE_RANGE_WGSL,
@@ -74,6 +75,8 @@ type NeuralAttentionPlan = {
   maskStrides?: readonly number[];
   parameters: boolean;
   rotary?: {declarations: string; positionCount: number};
+  /** Pre-rotated queries and keys that require matching prefill and decode arithmetic. */
+  recoverCancelledDot?: boolean;
 };
 
 export function planNeuralAttention(id: string, device: Device, plan: NeuralAttentionPlan) {
@@ -205,6 +208,9 @@ function getNeuralAttentionTileShader(
 ) {
   const {headCount, queryCount, keyCount, queryWidth, valueWidth, maskStrides, parameters, rotary} =
     plan;
+  // Decode and its prefill path pack product sign flags and the peak exponent
+  // into the validity word. The invalid sentinel propagates through the merge.
+  const recoverCancelledDot = plan.recoverCancelledDot;
   const {keys, cached} = tile;
   const lanesPerKey = NEURAL_WORKGROUP_SIZE / 2 ** Math.ceil(Math.log2(keys));
   const groupCount = queryRows * tileCount;
@@ -229,6 +235,15 @@ ${IS_FINITE_VALUE_WGSL}
 ${GET_NAN_WGSL}
 ${ATTENTION_VALUE_RANGE_WGSL}
 ${rotary?.declarations ?? ''}
+${
+  recoverCancelledDot
+    ? getDecodeAttentionSumWGSL(
+        queryWidth,
+        NEURAL_WORKGROUP_SIZE / ATTENTION_MAXIMUM_TILE_KEYS,
+        NEURAL_WORKGROUP_SIZE
+      )
+    : ''
+}
 const EXCLUDED_SCORE: u32 = 0xff800000u;
 struct DotPartial { value: PlanarDistanceValue, invalid: u32 }
 var<workgroup> partials: array<DotPartial, ${NEURAL_WORKGROUP_SIZE}>;
@@ -307,9 +322,14 @@ var<workgroup> valueTile: array<f32, ${keys * valueWidth}>;`
       let keySample = ${cached ? `keyTile[localKey * ${queryWidth}u + channel]` : keyValue};
       if (isFiniteValue(querySample) && isFiniteValue(keySample)) {
         let product = multiplyPlanarDistanceValues(getPlanarDistanceValue(querySample, 0), getPlanarDistanceValue(keySample, 0));
+        ${
+          recoverCancelledDot
+            ? 'invalid = mergeDecodeDotFlags(invalid, getDecodeProductFlags(product));'
+            : ''
+        }
         accumulator = addPlanarDistanceValues(accumulator, product);
       } else {
-        invalid = 1u;
+        invalid = ${recoverCancelledDot ? 'DECODE_DOT_INVALID' : '1u'};
       }
     }
   }
@@ -319,7 +339,7 @@ var<workgroup> valueTile: array<f32, ${keys * valueWidth}>;`
     if (channelLane < distance) {
       let first = partials[lane];
       let second = partials[lane + distance];
-      partials[lane] = DotPartial(addPlanarDistanceValues(first.value, second.value), first.invalid | second.invalid);
+      partials[lane] = DotPartial(addPlanarDistanceValues(first.value, second.value), ${recoverCancelledDot ? 'mergeDecodeDotFlags(first.invalid, second.invalid)' : 'first.invalid | second.invalid'});
     }
     workgroupBarrier();
   }
@@ -328,8 +348,14 @@ var<workgroup> valueTile: array<f32, ${keys * valueWidth}>;`
     var status = 0u;
     if (included && validParameters) {
       status = 2u;
-      if (partials[lane].invalid == 0u && isFiniteValue(adjustment)) {
-        let scaled = multiplyPlanarDistanceValues(partials[lane].value, getPlanarDistanceValue(scale, 0));
+      if (partials[lane].invalid ${recoverCancelledDot ? '!= DECODE_DOT_INVALID' : '== 0u'} && isFiniteValue(adjustment)) {
+        ${
+          recoverCancelledDot
+            ? `let dotValue = recoverDecodeDot(partials[lane].value, partials[lane].invalid, scale,
+          queryBase, (headBatch * ${keyCount}u + keyRow) * ${queryWidth}u);`
+            : ''
+        }
+        let scaled = multiplyPlanarDistanceValues(${recoverCancelledDot ? 'dotValue' : 'partials[lane].value'}, getPlanarDistanceValue(scale, 0));
         // The finite mask term cancels when it is the same for every key in the row.
         let adjusted = ${keyStride ? 'addPlanarDistanceValues(scaled, getPlanarDistanceValue(adjustment, 0))' : 'scaled'};
         if (adjusted.exponent <= 128) {

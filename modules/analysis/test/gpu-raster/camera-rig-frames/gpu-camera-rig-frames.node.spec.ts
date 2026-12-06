@@ -23,6 +23,7 @@ import {
   mapGPUVideoFrameTensorPixelToSource,
   VideoFrameReplaySource
 } from '../../../src/raster-analysis/video-frame-tensor/index';
+import {createSeededRandom} from '../../utils/wgsl-module-harness';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {alignCameraRigOnCPU, makeRigCamera} from './camera-rig-frames-reference';
 
@@ -129,6 +130,25 @@ it('selects adjacent bigint microseconds exactly and publishes the original stam
   expect(stale.cameras[0]).toMatchObject({status: 'stale', ageMicroseconds: 1n});
   expect([...getGPUCameraRigFrameStampValues(stale)]).toEqual([1, 0, 1, 0x00200000]);
   expect([...getGPUCameraRigFramesParameterValues(stale)]).toEqual([0]);
+});
+
+it('rejects live stamps that cannot be packed and unsafe numeric reference timestamps', () => {
+  const sync = new CameraRigFrameSynchronizer({
+    cameras: [makeRigCamera('front')],
+    toleranceMicroseconds: 0
+  });
+  const window = (frameIndex: number, timestampMicroseconds: number | bigint) =>
+    new Map([['front', [{frameIndex, timestampMicroseconds, source: 'capture'}]]]);
+  expect.soft(() => sync.synchronize(0, window(-1, 0))).toThrow(/camera-rig-frames.*frameIndex/);
+  expect
+    .soft(() => sync.synchronize(2n ** 63n, window(0, 2n ** 63n)))
+    .toThrow(/camera-rig-frames.*timestampMicroseconds/);
+  expect
+    .soft(() => sync.synchronize(2 ** 53, window(0, 2n ** 53n)))
+    .toThrow(/camera-rig-frames.*referenceTimestampMicroseconds/);
+  const exact = sync.synchronize(2n ** 53n, window(0, 2n ** 53n));
+  expect([...getGPUCameraRigFramesParameterValues(exact)]).toEqual([1]);
+  expect([...getGPUCameraRigFrameStampValues(exact)]).toEqual([0, 0, 0, 0x00200000]);
 });
 
 it('treats numeric and bigint spellings of the same safe capture timestamp as stale', () => {
@@ -447,10 +467,12 @@ it('uses the video adapter to express source pinhole calibration on the letterbo
     model: {...props.model, tensorSize: [4, 4], resizeMode: 'letterbox'},
     output: {...props.output, tensor: view('uint32', 48), validity: view('uint32', 32)}
   });
-  const [fx, fy, cx, cy] = rig.getPinholeIntrinsics(0);
+  const pinhole = rig.getPinholeIntrinsics(0);
+  const [fx, fy, cx, cy] = pinhole;
   const {cropTransform} = rig.cameraPlans[0];
   const tensorIntrinsics = getGPUVideoFrameTensorIntrinsics(cropTransform, {fx, fy, cx, cy});
   expect(tensorIntrinsics).toEqual({fx: 4, fy: 6, cx: 1.5, cy: 2.5});
+  expect(getGPUVideoFrameTensorIntrinsics(cropTransform, pinhole)).toEqual(tensorIntrinsics);
   expect(
     mapGPUVideoFrameTensorPixelToSource(cropTransform, [tensorIntrinsics.cx, tensorIntrinsics.cy])
   ).toEqual([cx, cy]);
@@ -610,4 +632,62 @@ it('refuses an oversized later mapper before declaring any caller graph scratch'
   } finally {
     allocate.mockRestore();
   }
+});
+
+it('matches exhaustive timing, availability and stamp oracles across seeded live windows', () => {
+  const random = createSeededRandom(0x2315cafe);
+  for (let scene = 0; scene < 24; scene++) {
+    const cameraCount = [1, 2, 3, 16][scene % 4];
+    const tolerance = Math.floor(12 * random());
+    const cameras = Array.from({length: cameraCount}, (_, camera) =>
+      makeRigCamera(`camera-${camera}`, Math.floor(13 * random()) - 6)
+    );
+    const sync = new CameraRigFrameSynchronizer({cameras, toleranceMicroseconds: tolerance});
+    const windows = new Map(
+      cameras.map((camera, cameraIndex) => {
+        let timestamp = -20 + cameraIndex;
+        const exposed = Array.from({length: Math.floor(12 * random())}, (_, frame) => {
+          timestamp += Math.floor(8 * random());
+          return {source: frame, frameIndex: 2 ** 32 + frame, timestampMicroseconds: timestamp};
+        });
+        return [camera.id, exposed] as const;
+      })
+    );
+    const ticks = [-20, -20, -13, -2, 0, 9, 25, 100];
+    const seen = [...replayCameraRigFrames(sync, windows, ticks)];
+    expect([...replayCameraRigFrames(sync, windows, ticks)]).toEqual(seen);
+    let previous: (typeof seen)[number] | undefined;
+    for (const [index, tick] of ticks.entries()) {
+      previous = alignCameraRigOnCPU(cameras, tick, tolerance, windows, previous);
+      expect(seen[index]).toEqual(previous);
+      for (const reuseStale of [false, true]) {
+        expect([...getGPUCameraRigFramesParameterValues(seen[index], {reuseStale})]).toEqual(
+          previous.cameras.map(camera =>
+            Number(camera.status === 'fresh' || (reuseStale && camera.status === 'stale'))
+          )
+        );
+      }
+      const expected = new DataView(new ArrayBuffer(16 * cameraCount));
+      for (const [cameraIndex, camera] of previous.cameras.entries()) {
+        const start = 16 * cameraIndex;
+        if ('frame' in camera) {
+          expected.setBigUint64(start, BigInt(camera.frame.frameIndex), true);
+          expected.setBigInt64(start + 8, BigInt(camera.frame.timestampMicroseconds), true);
+        } else {
+          expected.setBigUint64(start, 0xffffffffffffffffn, true);
+        }
+      }
+      expect([...getGPUCameraRigFrameStampValues(seen[index])]).toEqual(
+        Array.from({length: 4 * cameraCount}, (_, word) => expected.getUint32(word * 4, true))
+      );
+    }
+  }
+  expect(
+    () =>
+      new CameraRigFrameSynchronizer({
+        id: 'live-rig',
+        toleranceMicroseconds: 0,
+        cameras: Array.from({length: 17}, (_, index) => makeRigCamera(`camera-${index}`))
+      })
+  ).toThrow(/^live-rig cameras\.length.*16/);
 });

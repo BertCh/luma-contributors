@@ -9,9 +9,11 @@ import {
 
 export const TEXT_POINTING_ID = 'text-pointing';
 
+// Covers the detector's top-300 output; greedy box NMS has quadratic pair work.
+const GPU_TEXT_POINTING_MAXIMUM_OBJECT_COUNT = 300;
+
 export const GPU_TEXT_POINTING_LIMITS = Object.freeze({
-  // Covers the detector's top-300 output; greedy box NMS has quadratic pair work.
-  maximumObjectCount: 300,
+  maximumObjectCount: GPU_TEXT_POINTING_MAXIMUM_OBJECT_COUNT,
   // Bounds pixel coordinates and excludes unrepresentably small output-grid steps.
   maximumImageDimension: 16384,
   // Bound the number and total area of full-resolution transforms per submission.

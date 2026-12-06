@@ -22,7 +22,9 @@ import {
 import {
   DEPTH_ERROR_BODY,
   DEPTH_MEDIAN_RATIO_WGSL,
+  DEPTH_METRIC_QUOTIENT_WGSL,
   DEPTH_METRICS_BODY,
+  DEPTH_PRODUCT_SCALE_WGSL,
   NORMAL_ANGLE_WGSL
 } from './perception-dense-kernels';
 import type {PerceptionMetricProps} from './perception-metrics-types';
@@ -97,6 +99,7 @@ export function createDenseMetricNodes<Parameters>(
 
   if (props.metric === 'normals') {
     const angleRows = scratch('angles', 'float32');
+    const normalFlags = scratch('normal-flags', 'uint32');
     kernel('normal-angles', {
       invocationCount: rowCount,
       bindings: [
@@ -104,29 +107,49 @@ export function createDenseMetricNodes<Parameters>(
         binding('reference', props.reference.values),
         ...validityBindings,
         ...(props.mask ? [binding('evaluationMask', props.mask)] : []),
-        binding('angleRows', angleRows, 'read_write')
+        binding('angleRows', angleRows, 'read_write'),
+        binding('normalFlags', normalFlags, 'read_write')
       ],
       declarations: NORMAL_ANGLE_WGSL,
       body: /* wgsl */ `
         var angle = -1.0;
+        var belowEleven = false;
+        var belowTwentyTwo = false;
+        var belowThirty = false;
         if ((${referencePresent})${props.mask ? ' && evaluationMask[evaluationMaskOffset + index] != 0u' : ''}) {
           let referenceBase = referenceOffset + index * 3u;
-          let expected = normalizedMetricNormal(vec3f(
-            reference[referenceBase], reference[referenceBase + 1u], reference[referenceBase + 2u]));
+          let rawExpected = vec3f(
+            reference[referenceBase], reference[referenceBase + 1u], reference[referenceBase + 2u]);
+          let expected = normalizedMetricNormal(rawExpected);
           if (any(expected != vec3f(0.0))) {
             angle = ${props.missingPrediction === 'exclude' ? '-1.0' : '180.0'};
             if (${predictionPresent}) {
               let predictionBase = predictionOffset + index * 3u;
-              let predicted = normalizedMetricNormal(vec3f(
-                prediction[predictionBase], prediction[predictionBase + 1u], prediction[predictionBase + 2u]));
+              let rawPredicted = vec3f(
+                prediction[predictionBase], prediction[predictionBase + 1u], prediction[predictionBase + 2u]);
+              let predicted = normalizedMetricNormal(rawPredicted);
               if (any(predicted != vec3f(0.0))) {
                 angle = guardedAtan2(length(cross(predicted, expected)), dot(predicted, expected))
                   * 57.29577951308232;
+                belowEleven = angle < 11.25;
+                belowTwentyTwo = angle < 22.5;
+                belowThirty = angle < 30.0;
+                // The f32 dot/cross and atan2 error near these cutoffs is under
+                // 0.001 degrees. Recheck only the nearby cutoff with the packed inputs.
+                if (abs(angle - 11.25) <= 0.001) {
+                  belowEleven = normalBelowCutoff(rawPredicted, rawExpected, 11.25);
+                } else if (abs(angle - 22.5) <= 0.001) {
+                  belowTwentyTwo = normalBelowCutoff(rawPredicted, rawExpected, 22.5);
+                } else if (abs(angle - 30.0) <= 0.001) {
+                  belowThirty = normalBelowCutoff(rawPredicted, rawExpected, 30.0);
+                }
               }
             }
           }
         }
-        angleRows[angleRowsOffset + index] = angle;`
+        angleRows[angleRowsOffset + index] = angle;
+        normalFlags[normalFlagsOffset + index] =
+          u32(belowEleven) | (u32(belowTwentyTwo) << 1u) | (u32(belowThirty) << 2u);`
     });
     const usableAngles = scratch('usable-angles', 'float32');
     const underEleven = scratch('under-eleven', 'uint32');
@@ -136,6 +159,7 @@ export function createDenseMetricNodes<Parameters>(
       invocationCount: rowCount,
       bindings: [
         binding('angleRows', angleRows),
+        binding('normalFlags', normalFlags),
         binding('usableAngles', usableAngles, 'read_write'),
         binding('underEleven', underEleven, 'read_write'),
         binding('underTwentyTwo', underTwentyTwo, 'read_write'),
@@ -146,9 +170,10 @@ export function createDenseMetricNodes<Parameters>(
         let angle = angleRows[angleRowsOffset + index];
         let included = angle >= 0.0;
         usableAngles[usableAnglesOffset + index] = select(0.0, angle, included);
-        underEleven[underElevenOffset + index] = u32(included && angle < 11.25);
-        underTwentyTwo[underTwentyTwoOffset + index] = u32(included && angle < 22.5);
-        underThirty[underThirtyOffset + index] = u32(included && angle < 30.0);
+        let flags = normalFlags[normalFlagsOffset + index];
+        underEleven[underElevenOffset + index] = flags & 1u;
+        underTwentyTwo[underTwentyTwoOffset + index] = (flags >> 1u) & 1u;
+        underThirty[underThirtyOffset + index] = (flags >> 2u) & 1u;
         includedRows[includedRowsOffset + index] = u32(included);`
     });
     kernel('normal-summary', {
@@ -270,6 +295,7 @@ export function createDenseMetricNodes<Parameters>(
     const referenceMaximum = reduce('reference-maximum', referenceValues, 'max');
     const productRows = scratch('scale-products', 'float32');
     const squaredRows = scratch('scale-squares', 'float32');
+    const productExponents = scratch('scale-product-exponents', 'uint32');
     kernel('depth-least-squares-terms', {
       invocationCount: rowCount,
       bindings: [
@@ -278,29 +304,68 @@ export function createDenseMetricNodes<Parameters>(
         binding('predictionMaximum', predictionMaximum),
         binding('referenceMaximum', referenceMaximum),
         binding('productRows', productRows, 'read_write'),
-        binding('squaredRows', squaredRows, 'read_write')
+        binding('squaredRows', squaredRows, 'read_write'),
+        binding('productExponents', productExponents, 'read_write')
       ],
+      declarations: DEPTH_PRODUCT_SCALE_WGSL + DEPTH_METRIC_QUOTIENT_WGSL,
       body: /* wgsl */ `
         let predicted = predictionValues[predictionValuesOffset + index];
         var predictionNormalized = 0.0;
         var referenceNormalized = 0.0;
+        var exponent = 0u;
         if (predicted > 0.0) {
-          predictionNormalized = predicted / predictionMaximum[predictionMaximumOffset];
-          referenceNormalized = referenceValues[referenceValuesOffset + index] / referenceMaximum[referenceMaximumOffset];
+          let expected = referenceValues[referenceValuesOffset + index];
+          predictionNormalized = divideDepthMetric(predicted, predictionMaximum[predictionMaximumOffset]);
+          referenceNormalized = divideDepthMetric(expected, referenceMaximum[referenceMaximumOffset]);
+          exponent = u32(depthExponent(predicted) + depthExponent(expected) + PRODUCT_EXPONENT_BIAS);
         }
         productRows[productRowsOffset + index] = predictionNormalized * referenceNormalized;
-        squaredRows[squaredRowsOffset + index] = predictionNormalized * predictionNormalized;`
+        squaredRows[squaredRowsOffset + index] = predictionNormalized * predictionNormalized;
+        productExponents[productExponentsOffset + index] = exponent;`
+    });
+    const productSum = reduce('scale-product-sum', productRows);
+    const maximumExponent = reduce('scale-maximum-exponent', productExponents, 'max');
+    const fallbackProducts = scratch('fallback-products', 'float32');
+    // Up to 2^22 normalized products may each flush below 2^-126. Their sum
+    // is below one binary32 unit roundoff relative to a product sum >= 2^-80.
+    const fallbackCondition = 'productSum[productSumOffset] < 8.271806125530277e-25';
+    kernel('depth-least-squares-fallback-products', {
+      invocationCount: rowCount,
+      bindings: [
+        binding('predictionValues', predictionValues),
+        binding('referenceValues', referenceValues),
+        binding('maximumExponent', maximumExponent),
+        binding('productSum', productSum),
+        binding('fallbackProducts', fallbackProducts, 'read_write')
+      ],
+      declarations: DEPTH_PRODUCT_SCALE_WGSL,
+      body: /* wgsl */ `
+        let predicted = predictionValues[predictionValuesOffset + index];
+        var product = 0.0;
+        if (predicted > 0.0 && ${fallbackCondition}) {
+          let expected = referenceValues[referenceValuesOffset + index];
+          let predictionExponent = depthExponent(predicted);
+          let referenceExponent = depthExponent(expected);
+          let peakExponent = i32(maximumExponent[maximumExponentOffset]) - PRODUCT_EXPONENT_BIAS;
+          let significand = depthSignificand(predicted, predictionExponent) *
+            depthSignificand(expected, referenceExponent);
+          product = ldexp(significand, predictionExponent + referenceExponent - peakExponent);
+        }
+        fallbackProducts[fallbackProductsOffset + index] = product;`
     });
     kernel('depth-least-squares-scale', {
       invocationCount: 1,
       bindings: [
-        binding('productSum', reduce('scale-product-sum', productRows)),
+        binding('productSum', productSum),
+        binding('maximumExponent', maximumExponent),
+        binding('fallbackSum', reduce('scale-fallback-sum', fallbackProducts)),
         binding('squaredSum', reduce('scale-squared-sum', squaredRows)),
         binding('predictionMaximum', predictionMaximum),
         binding('referenceMaximum', referenceMaximum),
         scaleOutput
       ],
-      declarations: GET_NAN_WGSL + IS_FINITE_VALUE_WGSL,
+      declarations:
+        GET_NAN_WGSL + IS_FINITE_VALUE_WGSL + DEPTH_PRODUCT_SCALE_WGSL + DEPTH_METRIC_QUOTIENT_WGSL,
       body: /* wgsl */ `
         let denominator = squaredSum[squaredSumOffset];
         alignmentScale[alignmentScaleOffset] = getNaN();
@@ -308,12 +373,25 @@ export function createDenseMetricNodes<Parameters>(
         let normalizedScale = productSum[productSumOffset] / denominator;
         let referencePeak = referenceMaximum[referenceMaximumOffset];
         let predictionPeak = predictionMaximum[predictionMaximumOffset];
-        let scaledPeak = referencePeak * normalizedScale;
-        var scale = scaledPeak / predictionPeak;
-        if (!isFiniteValue(scaledPeak) || scaledPeak == 0.0) {
-          scale = (referencePeak / predictionPeak) * normalizedScale;
+        if (${fallbackCondition}) {
+          let predictionExponent = depthExponent(predictionPeak);
+          let predictionSignificand = depthSignificand(predictionPeak, predictionExponent);
+          let peakExponent = i32(maximumExponent[maximumExponentOffset]) - PRODUCT_EXPONENT_BIAS;
+          let significand = fallbackSum[fallbackSumOffset] /
+            (denominator * predictionSignificand * predictionSignificand);
+          let significandExponent = depthExponent(significand);
+          let scaleExponent = peakExponent - 2 * predictionExponent + significandExponent;
+          if (scaleExponent <= 127) {
+            alignmentScale[alignmentScaleOffset] = ldexp(depthSignificand(significand, significandExponent), scaleExponent);
+          }
+          return;
         }
-        alignmentScale[alignmentScaleOffset] = scale;`
+        let scaledPeak = referencePeak * normalizedScale;
+        if (!isFiniteValue(scaledPeak) || scaledPeak == 0.0) {
+          alignmentScale[alignmentScaleOffset] = divideDepthMetric(referencePeak, predictionPeak) * normalizedScale;
+        } else {
+          alignmentScale[alignmentScaleOffset] = divideDepthMetric(scaledPeak, predictionPeak);
+        }`
     });
   } else {
     kernel('depth-identity-scale', {
@@ -351,7 +429,7 @@ export function createDenseMetricNodes<Parameters>(
       binding('squareRows', squareRows, 'read_write'),
       binding('faultRows', faultRows, 'read_write')
     ],
-    declarations: IS_FINITE_VALUE_WGSL,
+    declarations: IS_FINITE_VALUE_WGSL + DEPTH_METRIC_QUOTIENT_WGSL,
     body: DEPTH_METRICS_BODY
   });
   kernel('depth-delta-terms', {

@@ -15,6 +15,7 @@ import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {getModelHalfPackingBody} from '../model-tensor/model-tensor-kernels';
 import {MAXIMUM_FLOAT16} from '../model-tensor/model-tensor-parameters';
 import {COMPOSITE_RGB_BYTE_ON_WHITE_WGSL} from './byte-image-resize';
+import {PREMULTIPLY_RGBA_WGSL, UNPREMULTIPLY_RGBA_WGSL} from './smolvlm-frame-kernels';
 import {getVideoFrameFilterBody, getVideoFrameFilterWGSL} from './video-frame-filters';
 import {
   MAXIMUM_VIDEO_FRAME_ABSOLUTE_MEAN,
@@ -30,27 +31,35 @@ const VIDEO_FRAME_FRAGMENT_VISIBILITY = 0x2;
 
 const VIDEO_FRAME_VERTEX_WGSL = /* wgsl */ `
 @vertex
-fn main(@builtin(vertex_index) vertexIndex: u32) -> @builtin(position) vec4f {
+fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> @builtin(position) vec4f {
   let vertices = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
   return vec4f(vertices[vertexIndex], 0.0, 1.0);
 }
 `;
 
-const VIDEO_FRAME_FRAGMENT_WGSL = /* wgsl */ `
+function getVideoFrameFragmentWGSL(premultipliedAlpha: boolean): string {
+  return /* wgsl */ `
 @group(0) @binding(0) var videoImage: texture_external;
 
 @fragment
-fn main(@builtin(position) coordinate: vec4f) -> @location(0) vec4f {
+fn fragmentMain(@builtin(position) coordinate: vec4f) -> @location(0) vec4f {
   let pixel: vec4f = textureLoad(videoImage, vec2i(coordinate.xy));
-  return clamp(pixel, vec4f(0.0), vec4f(1.0));
+  ${
+    premultipliedAlpha
+      ? `if (pixel.a <= 0.0) { return vec4f(0.0); }
+  return clamp(vec4f(pixel.rgb / pixel.a, pixel.a), vec4f(0.0), vec4f(1.0));`
+      : 'return clamp(pixel, vec4f(0.0), vec4f(1.0));'
+  }
 }
 `;
+}
 
 /** luma.gl command graphs expose opaque external-image bindings on render nodes only. */
 export function createExternalVideoFrameRenderNode<Parameters>(
   id: string,
   source: GraphExternalTextureHandle,
-  destination: GraphTextureView
+  destination: GraphTextureView,
+  premultipliedAlpha = false
 ): GPUCommandNode<Parameters> {
   return createGPURenderCommandNode<Parameters>({
     id: `${id}-sample-external`,
@@ -67,15 +76,15 @@ export function createExternalVideoFrameRenderNode<Parameters>(
         const fragment = device.createShader({
           id: `${id}-external-fragment`,
           stage: 'fragment',
-          source: VIDEO_FRAME_FRAGMENT_WGSL
+          source: getVideoFrameFragmentWGSL(premultipliedAlpha)
         });
         fragmentShader = fragment;
         const pipeline = device.createRenderPipeline({
           id: `${id}-external-render`,
           vs: vertexShader,
-          vertexEntryPoint: 'main',
+          vertexEntryPoint: 'vertexMain',
           fs: fragment,
-          fragmentEntryPoint: 'main',
+          fragmentEntryPoint: 'fragmentMain',
           topology: 'triangle-list',
           colorAttachmentFormats: [VIDEO_FRAME_RENDER_FORMAT],
           shaderLayout: {
@@ -112,29 +121,45 @@ export function createExternalVideoFrameRenderNode<Parameters>(
   });
 }
 
-export function getVideoFrameHorizontalKernel(plan: GPUVideoFrameTensorPlan, stride: number) {
+/** Pillow uses a fourth, premultiplied byte lane whenever either axis is resized. */
+export function getVideoFrameResizeChannelCount(plan: GPUVideoFrameTensorPlan): 3 | 4 {
+  const {sourceCrop} = plan.cropTransform;
+  return plan.preset === 'smolvlm-single-view' &&
+    (sourceCrop.width !== plan.resizedSize[0] || sourceCrop.height !== plan.resizedSize[1])
+    ? 4
+    : 3;
+}
+
+export function getVideoFrameHorizontalKernel(
+  plan: GPUVideoFrameTensorPlan,
+  stride: number,
+  packedSourceWidth?: number
+) {
   const {tensorContent} = plan.cropTransform;
   const {byteResize} = plan;
+  const byteChannels = getVideoFrameResizeChannelCount(plan);
   const compositeWhite = plan.preset === 'smolvlm-single-view';
   return {
     declarations: /* wgsl */ `
 ${getVideoFrameCropWGSL(plan)}
-${getVideoFrameFilterWGSL(byteResize)}
-${getVideoFrameTextureReadWGSL(compositeWhite)}
+${getVideoFrameFilterWGSL(byteResize, byteChannels)}
+${getVideoFrameTextureReadWGSL(compositeWhite, byteChannels, packedSourceWidth)}
 `,
     body: /* wgsl */ `
-  let base = intermediateOffset + 3u * index;
+  let base = intermediateOffset + ${byteChannels}u * index;
   let origin = readCropOrigin();
   if (!validCropOrigin(origin)) {
     intermediate[base] = 0.0;
     intermediate[base + 1u] = 0.0;
     intermediate[base + 2u] = 0.0;
+    ${byteChannels === 4 ? 'intermediate[base + 3u] = 0.0;' : ''}
     return;
   }
   let column = index % ${tensorContent.width}u;
   let row = index / ${tensorContent.width}u;
   ${getVideoFrameFilterBody({
     byteResize,
+    byteChannels,
     stride,
     coordinate: 'column',
     coefficientStart: 0,
@@ -143,15 +168,32 @@ ${getVideoFrameTextureReadWGSL(compositeWhite)}
   intermediate[base] = filtered.r;
   intermediate[base + 1u] = filtered.g;
   intermediate[base + 2u] = filtered.b;
+  ${byteChannels === 4 ? 'intermediate[base + 3u] = filtered.a;' : ''}
 `
   };
 }
 
-export function getVideoFrameTextureReadWGSL(compositeWhite: boolean): string {
+export function getVideoFrameTextureReadWGSL(
+  compositeWhite: boolean,
+  channels: 3 | 4 = 3,
+  packedSourceWidth?: number
+): string {
+  const readPixel =
+    packedSourceWidth === undefined
+      ? 'textureLoad(videoImage, vec2i(texel), 0)'
+      : `unpack4x8unorm(sourcePixels[sourcePixelsOffset + texel.y * ${packedSourceWidth}u + texel.x])`;
+  if (channels === 4) {
+    return /* wgsl */ `
+${PREMULTIPLY_RGBA_WGSL}
+fn readVideoColor(texel: vec2u) -> vec4f {
+  return premultiplyVideoRGBA(${readPixel});
+}
+`;
+  }
   return /* wgsl */ `
 ${compositeWhite ? COMPOSITE_RGB_BYTE_ON_WHITE_WGSL : ''}
 fn readVideoColor(texel: vec2u) -> vec3f {
-  let pixel = textureLoad(videoImage, vec2i(texel), 0);
+  let pixel = ${readPixel};
   ${
     compositeWhite
       ? `let bytes = vec3i(compositeRGBByteOnWhite(pixel, 0u), compositeRGBByteOnWhite(pixel, 1u),
@@ -163,6 +205,17 @@ fn readVideoColor(texel: vec2u) -> vec3f {
 `;
 }
 
+const COMPOSITE_RESIZED_RGBA_ON_WHITE_WGSL = /* wgsl */ `
+${UNPREMULTIPLY_RGBA_WGSL}
+${COMPOSITE_RGB_BYTE_ON_WHITE_WGSL}
+fn compositeResizedRGBAOnWhite(pixel: vec4f) -> vec3f {
+  let straight = unpremultiplyVideoRGBA(pixel);
+  let bytes = vec3i(compositeRGBByteOnWhite(straight, 0u),
+    compositeRGBByteOnWhite(straight, 1u), compositeRGBByteOnWhite(straight, 2u));
+  return vec3f(bytes) / 255.0;
+}
+`;
+
 export function getVideoFrameVerticalKernel(
   plan: GPUVideoFrameTensorPlan,
   coefficientStart: number,
@@ -172,19 +225,25 @@ export function getVideoFrameVerticalKernel(
   const pixelCount = tensorWidth * tensorHeight;
   const {tensorContent} = plan.cropTransform;
   const {byteResize} = plan;
+  const byteChannels = getVideoFrameResizeChannelCount(plan);
   // A convex triangle stays in unit RGB, including on float32 accumulation at a white edge.
   const filteredColor =
-    plan.filter === 'bilinear' && !byteResize
-      ? 'clamp(filtered, vec3f(0.0), vec3f(1.0))'
-      : 'filtered';
+    byteChannels === 4
+      ? 'compositeResizedRGBAOnWhite(filtered)'
+      : plan.filter === 'bilinear' && !byteResize
+        ? 'clamp(filtered, vec3f(0.0), vec3f(1.0))'
+        : 'filtered';
   return {
     declarations: /* wgsl */ `
 ${getVideoFrameCropWGSL(plan)}
 ${getVideoFrameNormalizationWGSL(plan)}
-${getVideoFrameFilterWGSL(byteResize)}
-fn readIntermediate(column: u32, row: u32) -> vec3f {
-  let base = intermediateOffset + 3u * (row * ${tensorContent.width}u + column);
-  return vec3f(intermediate[base], intermediate[base + 1u], intermediate[base + 2u]);
+${getVideoFrameFilterWGSL(byteResize, byteChannels)}
+${byteChannels === 4 ? COMPOSITE_RESIZED_RGBA_ON_WHITE_WGSL : ''}
+fn readIntermediate(column: u32, row: u32) -> vec${byteChannels}f {
+  let base = intermediateOffset + ${byteChannels}u * (row * ${tensorContent.width}u + column);
+  return vec${byteChannels}f(intermediate[base], intermediate[base + 1u], intermediate[base + 2u]${
+    byteChannels === 4 ? ', intermediate[base + 3u]' : ''
+  });
 }
 `,
     body: /* wgsl */ `
@@ -200,6 +259,7 @@ if (inside && parametersValid) {
   let contentRow = row - ${tensorContent.top}u;
   ${getVideoFrameFilterBody({
     byteResize,
+    byteChannels,
     stride,
     coordinate: 'contentRow',
     coefficientStart,
@@ -225,17 +285,12 @@ pixelValidity[pixelValidityOffset + index] = u32(inside && parametersValid);
 
 export function getVideoFramePublicationKernel(
   plan: GPUVideoFrameTensorPlan,
-  publishIdentity: boolean
+  affineOffsetsStart?: number
 ) {
   const {sourceCrop, tensorContent, tensorToSource} = plan.cropTransform;
   const scaleX = getWGSLFloatLiteral(tensorToSource[0]);
   const scaleY = getWGSLFloatLiteral(tensorToSource[1]);
-  const offsetX = getWGSLFloatLiteral(
-    (plan.resizedOrigin[0] - tensorContent.left) * tensorToSource[0]
-  );
-  const offsetY = getWGSLFloatLiteral(
-    (plan.resizedOrigin[1] - tensorContent.top) * tensorToSource[1]
-  );
+  const yOffsetsStart = (affineOffsetsStart ?? 0) + plan.sourceSize[0] - sourceCrop.width + 1;
   const stampWrites = Array.from(
     {length: GPU_FRAME_STAMP_LAYOUT.wordCount},
     (_, word) =>
@@ -248,7 +303,7 @@ let origin = readCropOrigin();
 let cropValid = validCropOrigin(origin);
 complete[completeOffset] = u32(cropValid && videoNormalizationValid(readVideoNormalization()));
 ${
-  publishIdentity
+  affineOffsetsStart !== undefined
     ? `
 ${stampWrites}
 frameIdentity[frameIdentityOffset + 4u] = ${plan.sourceSize[0]}u;
@@ -265,8 +320,12 @@ frameIdentity[frameIdentityOffset + 14u] = ${tensorContent.width}u;
 frameIdentity[frameIdentityOffset + 15u] = ${tensorContent.height}u;
 frameIdentity[frameIdentityOffset + 16u] = select(0u, bitcast<u32>(f32(${scaleX})), cropValid);
 frameIdentity[frameIdentityOffset + 17u] = select(0u, bitcast<u32>(f32(${scaleY})), cropValid);
-frameIdentity[frameIdentityOffset + 18u] = select(0u, bitcast<u32>(f32(origin.x) + ${offsetX}), cropValid);
-frameIdentity[frameIdentityOffset + 19u] = select(0u, bitcast<u32>(f32(origin.y) + ${offsetY}), cropValid);
+frameIdentity[frameIdentityOffset + 18u] = 0u;
+frameIdentity[frameIdentityOffset + 19u] = 0u;
+if (cropValid) {
+  frameIdentity[frameIdentityOffset + 18u] = coefficients[coefficientsOffset + ${affineOffsetsStart}u + origin.x];
+  frameIdentity[frameIdentityOffset + 19u] = coefficients[coefficientsOffset + ${yOffsetsStart}u + origin.y];
+}
 `
     : ''
 }

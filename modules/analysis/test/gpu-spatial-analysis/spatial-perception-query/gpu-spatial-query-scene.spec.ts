@@ -25,6 +25,8 @@ import {
   type MolmoBox3D
 } from '../../../src/gpu-spatial-analysis/spatial-perception-query/molmo-grounding';
 import type {SpatialQueryEndpoint} from '../../../src/gpu-spatial-analysis/spatial-perception-query/spatial-perception-tools';
+import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUPointAttributeSample} from '../../../src/raster-analysis/point-attribute-sample/index';
 import {createInputBuffer} from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
 
@@ -128,6 +130,10 @@ function createSceneFixture(device: Device) {
   const trackOcclusion = input(0, 0, 0, 1);
   const trackPixels = floats(10, 10, 10, 10, 29.5, 39.5, NaN, NaN);
   let identityProjection = false;
+  let classNames = new Map([
+    [9, 'table'],
+    [3, 'chair']
+  ]);
   let boxTimestampMicroseconds: number | undefined;
   let certifyRelations = true;
 
@@ -144,8 +150,18 @@ function createSceneFixture(device: Device) {
         validity: view('sample-validity', sampleValidity, 'uint32'),
         status: {complete: view('sample-complete', sampleComplete, 'uint32')}
       };
+      const labelMedia =
+        boxTimestampMicroseconds === undefined
+          ? MEDIA_A
+          : {
+              kind: 'video' as const,
+              width: 2,
+              height: 2,
+              mediaIndex: 3,
+              timestampMicroseconds: boxTimestampMicroseconds
+            };
       const views = new Map<string, GPUQueryView>([
-        ['a', {media: MEDIA_A, metricFrame: 'camera-a', pointGrid}],
+        ['a', {media: labelMedia, metricFrame: 'camera-a', pointGrid}],
         ['b', {media: MEDIA_B, metricFrame: 'camera-b'}]
       ]);
       return {
@@ -158,10 +174,7 @@ function createSceneFixture(device: Device) {
             approximation: view('box-approximation', approximation, 'uint32'),
             requiredCount: view('scene-required-count', sceneRequired, 'uint32')
           },
-          classNames: new Map([
-            [9, 'table'],
-            [3, 'chair']
-          ]),
+          classNames,
           camera:
             boxTimestampMicroseconds === undefined
               ? {media: MEDIA_A, intrinsics: [1, 1, 0.5, 0.5]}
@@ -176,7 +189,10 @@ function createSceneFixture(device: Device) {
                   },
                   intrinsics: [1, 1, 799.5, 499.5]
                 },
-          labels: {pixels: view('labels', labelRaster, 'uint32'), media: MEDIA_A}
+          labels: {
+            pixels: view('labels', labelRaster, 'uint32'),
+            media: labelMedia
+          }
         },
         relations: {
           flags: view('relations', relationFlags, 'uint32'),
@@ -262,8 +278,22 @@ function createSceneFixture(device: Device) {
     },
     useVideoBoxFrame(timestampMicroseconds: number) {
       boxTimestampMicroseconds = timestampMicroseconds;
+      labelRaster.write(
+        Uint32Array.of(GPU_BACKGROUND_LABEL, 1, GPU_BACKGROUND_LABEL, GPU_BACKGROUND_LABEL)
+      );
       const box = fixtureBox(3, 3, 1, [0.9, -0.4, 0], [4, 2, 1]);
       box[BOX.flags] = GPU_OBJECT_BOX_FLAGS.approximation;
+      boxes.write(box, box.byteLength);
+    },
+    useDuplicateClassNames(order: readonly number[]) {
+      classNames = new Map(order.map(classId => [classId, 'chair']));
+    },
+    useHorizontalBaseline() {
+      samplePositions.write(Float32Array.of(4, 2, 3), 3 * Float32Array.BYTES_PER_ELEMENT);
+    },
+    useMalformedOrientation(yaw: number, up: readonly [number, number, number]) {
+      const box = fixtureBox(3, 3, 1, up, [1, 2, 3]);
+      new Float32Array(box.buffer)[BOX.yaw] = yaw;
       boxes.write(box, box.byteLength);
     },
     markTextOverflow() {
@@ -297,6 +327,33 @@ it('gathers ordered relations and measures valid self, missing self and packed 3
       value: {distanceMeters: 1, relations: ['right', 'nearest-of-class', 'visible']},
       status: {complete: 1, unresolvedCount: 0}
     });
+    const self = {
+      name: 'measure',
+      arguments: {a: object(27), b: object(27)}
+    } as const;
+    expect(await query.dispatch(self)).toMatchObject({
+      value: {distanceMeters: 0},
+      status: {complete: 1}
+    });
+    for (const [yaw, up] of [
+      [NaN, [0, -1, 0]],
+      [0, [0, 0, 0]],
+      [0, [0.5, 0, 0]],
+      [2, [0, -1, 0]],
+      [Math.fround(Math.PI / 2), [0, -1, 0]]
+    ] as const) {
+      fixture.useMalformedOrientation(yaw, up);
+      expect(await query.dispatch(self)).toMatchObject({
+        value: {distanceMeters: null},
+        status: {complete: 0}
+      });
+    }
+    fixture.useMalformedOrientation(Math.fround(Math.PI / 2) - 2 ** -23, [0, -1, 0]);
+    expect(await query.dispatch(self)).toMatchObject({
+      value: {distanceMeters: 0},
+      status: {complete: 1}
+    });
+    fixture.useMalformedOrientation(0, [0, -1, 0]);
     fixture.omitRelationCertificate();
     const uncertified = await query.dispatch({name: 'relate', arguments: {a: 27, b: 5}});
     expect(uncertified.value).toEqual({distanceMeters: 1, relations: ['right']});
@@ -325,6 +382,14 @@ it('gathers ordered relations and measures valid self, missing self and packed 3
     expect(measured.depthPoints?.map(sample => sample.depth)).toEqual([1, 13]);
     expect((await measure(point(0, 0), point(0.25, 0.75))).distanceMeters).toBeCloseTo(13, 5);
     expect(measured.normalPoints?.[1]).toMatchObject({nx: 0, ny: -1, nz: 0});
+    fixture.useHorizontalBaseline();
+    const justBelow = await measure(point(0, 0), point(0.5 - 2 ** -27, 0));
+    expect(justBelow.distanceMeters).toBe(0);
+    expect(justBelow.depthPoints?.[1].x).toBe(0.5 - 2 ** -27);
+    const onBoundary = await measure(point(0, 0), point(0.5, 0));
+    // A single nonzero component gives an exact norm of three metres.
+    expect(onBoundary.distanceMeters).toBe(3);
+    expect(onBoundary.depthPoints?.map(sample => sample.depth)).toEqual([1, 97]);
     expect((await measure(point(0, 1), point(0, 1))).distanceMeters).toBe(0);
     expect((await measure(point(0, 1), point(1, 1))).distanceMeters).toBeNull();
     expect(await measure(object(5), point(0, 0))).toMatchObject({kind: 'center-to-point'});
@@ -479,6 +544,7 @@ it('publishes edge-origin box centers and preserves both timestamps from the sam
   try {
     const timestamps = [0, 500_000];
     const boxes: MolmoBox3D[] = [];
+    const frameGroundings = [];
     for (const timestampMicroseconds of timestamps) {
       fixture.useVideoBoxFrame(timestampMicroseconds);
       const native = await fixture.query.dispatch({
@@ -495,16 +561,54 @@ it('publishes edge-origin box centers and preserves both timestamps from the sam
       });
       expect(native.status.approximation).toBe(1);
       const document = readMolmoGrounding(
-        await fixture.query.dispatchGrounding({
-          name: 'findObjects',
-          arguments: {class: 'chair'}
-        })
+        await fixture.query.dispatchGrounding(
+          {
+            name: 'findObjects',
+            arguments: {class: 'chair'}
+          },
+          {includeMasks: true}
+        )
       );
       const element = document.multi_modal[0];
+      const measurement = readMolmoGrounding(
+        await fixture.query.dispatchGrounding({
+          name: 'measure',
+          arguments: {a: point(0, 0), b: point(0, 1)}
+        })
+      );
+      frameGroundings.push({
+        mask: document.multi_modal[1],
+        measurement: measurement.multi_modal
+      });
       if (element?.type !== 'bounding_boxes_3d') throw new Error('Fixture must export a 3D box');
       boxes.push(element.coordinates[0]);
     }
     expect(boxes.map(({time}) => time)).toEqual([0, 0.5]);
+    for (const [frameIndex, {mask, measurement}] of frameGroundings.entries()) {
+      const time = frameIndex / 2;
+      expect(mask).toMatchObject({
+        type: 'segmentation',
+        mm_ids: [3],
+        times: [time],
+        masks: [{size: [2, 2], counts: '211'}]
+      });
+      expect(measurement).toMatchObject([
+        {
+          type: 'points_3d',
+          coordinates: [
+            {mm_ix: 3, depth: 1, time},
+            {mm_ix: 3, depth: 13, time}
+          ]
+        },
+        {
+          type: 'points_normal',
+          coordinates: [
+            {mm_ix: 3, nx: 0, ny: 0, nz: -1, time},
+            {mm_ix: 3, nx: 0, ny: -1, nz: 0, time}
+          ]
+        }
+      ]);
+    }
     for (const box of boxes) {
       // The optical-axis origin is (800,500) on the wire. X/Z = 1 adds one pixel.
       expect(box).toMatchObject({mm_ix: 2, object_id: 27, center_2d: [801, 500], size: [4, 2, 1]});
@@ -519,3 +623,107 @@ it('publishes edge-origin box centers and preserves both timestamps from the sam
     fixture.destroy();
   }
 }, 30_000);
+
+it('rejects a duplicate class catalog consistently before GPU selection', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = createSceneFixture(device);
+  try {
+    for (const order of [
+      [3, 9],
+      [9, 3]
+    ]) {
+      fixture.useDuplicateClassNames(order);
+      for (const name of ['count', 'findObjects'] as const) {
+        await expect(fixture.query.dispatch({name, arguments: {class: 'chair'}})).rejects.toThrow(
+          /spatial-perception-query objects\.classNames.*unique.*chair/
+        );
+      }
+    }
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it.each([
+  'pointGrid',
+  'samplePoints'
+] as const)('measures the half-open pixel footprint through %s', async binding => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const positions = createInputBuffer(device, Float32Array.of(0, 0, 2));
+  const depth = createInputBuffer(device, Float32Array.of(2));
+  const normals = createInputBuffer(device, Float32Array.of(0, 0, -1));
+  const validity = createInputBuffer(device, Uint32Array.of(1));
+  const grid = {width: 1, height: 1};
+  try {
+    const scene = createGPUQueryScene({
+      device,
+      bindScene(graph) {
+        const pointGrid = {
+          positions: importGraphBuffer(graph, 'positions', positions, 'float32x3'),
+          depth: importGraphBuffer(graph, 'depth', depth, 'float32'),
+          normals: importGraphBuffer(graph, 'normals', normals, 'float32x3'),
+          validity: importGraphBuffer(graph, 'validity', validity, 'uint32')
+        };
+        const view: GPUQueryView = {
+          media: {...grid, kind: 'image', mediaIndex: 0},
+          metricFrame: 'camera metres',
+          ...(binding === 'pointGrid'
+            ? {pointGrid}
+            : {
+                samplePoints(points) {
+                  const output = {
+                    positions: createTransientView(
+                      graph,
+                      `${points.buffer.id}-position`,
+                      'float32x3',
+                      1
+                    ),
+                    depth: createTransientView(graph, `${points.buffer.id}-depth`, 'float32', 1),
+                    normals: createTransientView(
+                      graph,
+                      `${points.buffer.id}-normal`,
+                      'float32x3',
+                      1
+                    ),
+                    validity: createTransientView(
+                      graph,
+                      `${points.buffer.id}-validity`,
+                      'uint32',
+                      1
+                    )
+                  };
+                  graph.add(
+                    new GPUPointAttributeSample({
+                      id: `${points.buffer.id}-sampler`,
+                      grid,
+                      points,
+                      pointMap: pointGrid.positions,
+                      normals: pointGrid.normals,
+                      validity: pointGrid.validity,
+                      searchRadius: 1,
+                      output
+                    })
+                  );
+                  return output;
+                }
+              })
+        };
+        return {views: new Map([['a', view]])};
+      }
+    });
+    for (const [x, expected] of [
+      [0.5 - 2 ** -27, 0],
+      [-0.5 - 2 ** -27, null]
+    ] as const) {
+      const measurement = await scene.dispatch({
+        name: 'measure',
+        arguments: {a: point(0, 0), b: point(x, 0)}
+      });
+      expect(measurement.value.distanceMeters).toBe(expected);
+    }
+  } finally {
+    for (const buffer of [positions, depth, normals, validity]) buffer.destroy();
+  }
+});

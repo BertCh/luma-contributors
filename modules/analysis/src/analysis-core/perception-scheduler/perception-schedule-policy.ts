@@ -99,17 +99,30 @@ export function admitPerceptionStages(
   frameId: number,
   remainingNanoseconds: number
 ) {
-  const {stages} = configuration;
+  const {stages, fallbacksByPrimary} = configuration;
   const {due, resolutionCosts} = policy;
   const scheduled = new Map<string, ScheduledResolution>();
   const unavailable = new Set<string>();
   let remaining = remainingNanoseconds;
   for (const {stageId} of due) {
     if (attempted.has(stageId)) continue;
+    const primary = stages.get(stageId)!.fallbackFor;
+    if (primary !== undefined) {
+      if (scheduled.has(primary)) continue;
+      const cachedPrimary = outputs.get(primary);
+      if (!cachedPrimary) {
+        unavailable.add(stageId);
+        continue;
+      }
+      if (cachedPrimary.submittedFrameId === frameId) continue;
+    }
     const required = new Set<string>();
     function collect(stageId: string): boolean {
       if (scheduled.has(stageId) || required.has(stageId)) return true;
       if (attempted.has(stageId)) return false;
+      const fallback = fallbacksByPrimary.get(stageId);
+      if (fallback !== undefined && outputs.get(fallback)?.submittedFrameId === frameId)
+        return false;
       for (const dependency of stages.get(stageId)!.dependencies) {
         const output = outputs.get(dependency.stageId);
         const available =
@@ -127,6 +140,17 @@ export function admitPerceptionStages(
 
     const bundle = new Map<string, ScheduledResolution>();
     let afterBundle = remaining;
+    // A due producer can replace its reserved fallback. Commit the replacement
+    // only if the whole producer bundle fits after releasing that reservation.
+    const replacedFallbacks: string[] = [];
+    for (const requiredId of required) {
+      const fallback = fallbacksByPrimary.get(requiredId);
+      const reservation = fallback === undefined ? undefined : scheduled.get(fallback);
+      if (fallback !== undefined && reservation) {
+        afterBundle += reservation.costNanoseconds;
+        replacedFallbacks.push(fallback);
+      }
+    }
     for (const requiredId of required) {
       const {costs, cheapest} = resolutionCosts.get(requiredId)!;
       const costNanoseconds = costs[cheapest];
@@ -140,6 +164,7 @@ export function admitPerceptionStages(
     // A partial dependency bundle cannot make this stage runnable.
     if (afterBundle >= 0) {
       remaining = afterBundle;
+      for (const fallback of replacedFallbacks) scheduled.delete(fallback);
       for (const [requiredId, selected] of bundle) scheduled.set(requiredId, selected);
     }
   }

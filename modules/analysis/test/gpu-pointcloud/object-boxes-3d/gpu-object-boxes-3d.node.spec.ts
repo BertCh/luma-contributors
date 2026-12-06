@@ -15,6 +15,7 @@ import {
   type GPUObjectBoxes3DProps
 } from '../../../src/pointcloud-analysis/object-boxes-3d/index';
 import {auditWGSLModule} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
+import {createSeededRandom} from '../../utils/wgsl-module-harness';
 import {
   createNullWebGPUDevice,
   getParsedKernelSources
@@ -27,6 +28,7 @@ import {
   getBoxCorners,
   makeInteriorScene,
   makeScene,
+  makeSeededAxisBoxes,
   TRIM_SETTINGS
 } from './object-boxes-3d-fixtures';
 import {fitReferenceBox, type Point} from './object-boxes-3d-reference';
@@ -115,7 +117,8 @@ it('pins the literal v1 record ABI', () => {
     invalidParameters: 16,
     approximation: 32,
     uncertifiedGeometry: 64,
-    invalidObjectIds: 2048
+    invalidObjectIds: 2048,
+    occupied: 4096
   });
 });
 
@@ -312,7 +315,7 @@ it('snapshots graph shape and ports, exposes a bounded declaration, and audits e
     expect(sources.get('object-box-test-gravity-frame')).toContain('getObjectBoxAxes(up, 0.0)');
     expect(sources.get('object-box-test-retain-points')).toContain('atomicMin(&diagnostics');
     expect(sources.get('object-box-test-project-retained-points')).toContain(
-      'readPoint(index) - readPoint(anchor)'
+      'readPoint(index) - origin'
     );
     expect(sources.get('object-box-test-tile-hulls')).toContain('upperBoundTileStarts');
     expect(sources.get('object-box-test-merge-hulls-0')).toContain('slot + TILE_SPAN >= slotCount');
@@ -349,6 +352,68 @@ it('declares a sort when the preferred analysis-owned scratch ID is preoccupied'
     createTransientView(graph, occupiedId, 'uint32', 256);
     const contributor = new GPUObjectBoxes3D({...props, id: undefined});
     expect(() => graph.add(contributor)).not.toThrow();
+  } finally {
+    device.destroy();
+  }
+});
+
+it('recovers the closed-form dimensions of 24 seeded asymmetric cuboids', () => {
+  const scene = makeSeededAxisBoxes();
+  scene.expected.forEach(({center, size}, object) => {
+    const box = fitReferenceBox(
+      scene.grid,
+      scene.labels,
+      scene.pointMap,
+      scene.validity,
+      object,
+      FULL_PERCENTILE_RANGE
+    );
+    expect(box).toMatchObject({
+      center,
+      size,
+      supportPixelCount: 8,
+      status: 'ok'
+    });
+    expect(Math.abs(box.yaw ?? NaN)).toBe(0);
+  });
+});
+
+it('decodes a seeded set of near-parallel heading axes against the analytic triple product', () => {
+  const random = createSeededRandom(0x0b7cf5d4);
+  for (let sample = 0; sample < 24; sample++) {
+    const slope = (0.5 + random()) * (sample % 2 === 0 ? 1 : -1) * 2 ** -(9 + (sample % 10));
+    const storedSlope = 2 * Math.fround(slope / 2);
+    const [heading, up, across] = getGPUObjectBoxAxes([0.5, storedSlope / 2, 0]);
+    const inverseLength = 1 / Math.hypot(1, storedSlope);
+    const sign = Math.sign(storedSlope);
+    const expected = [sign * storedSlope * inverseLength, -sign * inverseLength, 0];
+    // Six float64 roundoffs cover the three cross products and normalizations.
+    heading.forEach((component, axis) =>
+      expect(Math.abs(component - expected[axis])).toBeLessThanOrEqual(
+        6 * Number.EPSILON * Math.abs(expected[axis])
+      )
+    );
+    expect(Math.abs(up[0] - inverseLength)).toBeLessThanOrEqual(2 * Number.EPSILON);
+    expect(Math.abs(across[2] + sign)).toBeLessThanOrEqual(4 * Number.EPSILON);
+  }
+});
+
+it('accepts the largest declared image and object count at construction', () => {
+  const {device, view, props} = makeNodeFixture();
+  try {
+    const pixels = GPU_OBJECT_BOXES_3D_MAXIMUM_PIXELS;
+    expect(
+      () =>
+        new GPUObjectBoxes3D({
+          ...props,
+          grid: {width: 2048, height: pixels / 2048},
+          objectCount: 256,
+          labels: view('uint32', pixels),
+          pointMap: view('float32x3', pixels),
+          validity: view('uint32', pixels),
+          output: {boxes: view('uint32', 256 * GPU_OBJECT_BOX_RECORD_LAYOUT.strideWords)}
+        })
+    ).not.toThrow();
   } finally {
     device.destroy();
   }

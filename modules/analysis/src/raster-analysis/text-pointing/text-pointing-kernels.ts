@@ -5,6 +5,7 @@
 import {
   GPUMatVec,
   GPUReduction,
+  GPUSort,
   type GPUCommandGraph,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
@@ -13,6 +14,7 @@ import {
   GPU_CAMERA_GEOMETRY_WGSL
 } from '../../analysis-core/contracts/camera-geometry';
 import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
+import {UINT64_WGSL} from '../../analysis-core/kernels/uint64-wgsl';
 import {
   DECODE_ORDERED_KEY_WGSL,
   GET_NAN_WGSL,
@@ -22,11 +24,46 @@ import {
   createWGSLKernelNode,
   getWGSLKernelBinding as binding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {GPUInstanceDeduplication} from '../instance-deduplication/index';
 import type {TextPointingPlan} from './gpu-text-pointing';
 import {createTextPointingExemplarNodes} from './text-pointing-exemplar';
 import {createTextPointingMaskNodes} from './text-pointing-mask';
+import {createTextPointingSuppressionNodes} from './text-pointing-suppression';
 import {TEXT_POINTING_ID, TEXT_POINTING_SCORE_PARAMETERS_WGSL} from './text-pointing-parameters';
+
+const POINT_NORMALIZATION_WGSL = /* wgsl */ `
+${UINT64_WGSL}
+
+fn normalizedBelowPixelEdge(normalized: f32, size: u32, edge: u32) -> bool {
+  // Normalized coordinates are at least 0.5 / 16384, so both scaled operands fit 64 bits.
+  let bits = bitcast<u32>(normalized);
+  let significand = (bits & 0x7fffffu) | 0x800000u;
+  let shift = 150u - (bits >> 23u);
+  let reconstructed = multiplyUint32Wide(significand, size);
+  return isLessUint64(reconstructed, shiftLeftUint64(vec2u(0u, edge), shift));
+}
+
+fn keepNormalizedPointInPixel(coordinate: f32, size: f32, normalized: f32) -> f32 {
+  let base = floor(coordinate);
+  let pixel = u32(base) + u32(coordinate >= pixelCentreToEdge(base));
+  let reconstructed = normalized * size;
+  if (reconstructed > f32(pixel) && reconstructed < f32(pixel + 1u)) { return normalized; }
+  // Use the exact product at a boundary: rounding it to f32 could hide which side it is on.
+  // The edge addition costs at most one quotient ULP, and division at most 2.5. Four
+  // adjacent steps suffice; at the largest size the pixel interval spans over 500 ULPs.
+  var word = bitcast<u32>(normalized);
+  for (var step = 0u; step < 4u; step++) {
+    let candidate = bitcast<f32>(word);
+    if (normalizedBelowPixelEdge(candidate, u32(size), pixel)) {
+      word += 1u;
+    } else if (!normalizedBelowPixelEdge(candidate, u32(size), pixel + 1u)) {
+      word -= 1u;
+    } else {
+      break;
+    }
+  }
+  return bitcast<f32>(word);
+}
+`;
 
 export function createTextPointingNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
@@ -123,11 +160,24 @@ inputState[inputStateOffset + 1u] = u32(live <= ${capacity}u
           IS_FINITE_VALUE_WGSL +
           GPU_CAMERA_GEOMETRY_WGSL +
           /* wgsl */ `
-fn getInteriorMidpoint(lower: f32, upper: f32) -> f32 {
+fn getNativeMidpoint(lower: f32, upper: f32) -> f32 {
   let middle = lower + (upper - lower) * 0.5;
+  // At an integer edge, compare the lower endpoint with its reflection across that edge.
+  // 2*middle - upper is exact by Sterbenz for the endpoint range reaching the boundary.
+  // Preserve the previous result when rounding the edge did not change pixel ownership.
+  if (middle >= 1.0 && middle == floor(middle) && upper <= 2.0 * middle) {
+    let reflected = 2.0 * middle - upper;
+    if (lower < reflected) {
+      let boundary = middle - 0.5;
+      let native = fma(0.5, lower - reflected, boundary);
+      return min(native, bitcast<f32>(bitcast<u32>(boundary) - 1u));
+    }
+  }
   // A valid upper edge is positive. Its predecessor is at least the representable lower edge.
-  if (upper > 0.0 && middle >= upper) { return bitcast<f32>(bitcast<u32>(upper) - 1u); }
-  return middle;
+  if (upper > 0.0 && middle >= upper) {
+    return pixelEdgeToCentre(bitcast<f32>(bitcast<u32>(upper) - 1u));
+  }
+  return pixelEdgeToCentre(middle);
 }
 `,
         body: /* wgsl */ `
@@ -153,10 +203,10 @@ boxes[first + 1u] = clipped.y;
 boxes[first + 2u] = clipped.z;
 boxes[first + 3u] = clipped.w;
 centers[centersOffset + 2u * index] = clamp(
-  pixelEdgeToCentre(getInteriorMidpoint(clipped.x, clipped.z)), 0.0, ${width - 1}.0
+  getNativeMidpoint(clipped.x, clipped.z), 0.0, ${width - 1}.0
 );
 centers[centersOffset + 2u * index + 1u] = clamp(
-  pixelEdgeToCentre(getInteriorMidpoint(clipped.y, clipped.w)), 0.0, ${height - 1}.0
+  getNativeMidpoint(clipped.y, clipped.w), 0.0, ${height - 1}.0
 );
 `
       })
@@ -281,56 +331,99 @@ invalidRows[invalidRowsOffset + index] = invalid;
     );
     nodes.push(...createTextPointingMaskNodes(graph, plan, candidateScores, centers, invalidRows));
 
+    // Hard NMS ranks equal scores by input position. For the phrase route, give it input
+    // positions in original source-row order, then map selected positions back to packed slots.
+    let nmsBoxes = boxes;
+    let nmsScores = candidateScores;
+    let packedRows: GraphDataView<'uint32'> | undefined;
+    if (query.kind === 'phrase-selected') {
+      const slots = createContributorTransientView(
+        graph,
+        `${scratchId}-packed-slots`,
+        'uint32',
+        capacity
+      );
+      const sortedSourceRows = createContributorTransientView(
+        graph,
+        `${scratchId}-sorted-source-rows`,
+        'uint32',
+        capacity
+      );
+      packedRows = createContributorTransientView(
+        graph,
+        `${scratchId}-sorted-packed-slots`,
+        'uint32',
+        capacity
+      );
+      nmsBoxes = createContributorTransientView(
+        graph,
+        `${scratchId}-sorted-boxes`,
+        'float32x4',
+        capacity
+      );
+      nmsScores = createContributorTransientView(
+        graph,
+        `${scratchId}-sorted-scores`,
+        'float32',
+        capacity
+      );
+      nodes.push(
+        createWGSLKernelNode(graph, {
+          id: `${id}-packed-slots`,
+          operation: TEXT_POINTING_ID,
+          invocationCount: capacity,
+          bindings: [binding('slots', slots, 'read_write')],
+          body: 'slots[slotsOffset + index] = index;'
+        }),
+        ...new GPUSort({
+          id: `${scratchId}-source-row-sort`,
+          keys: query.sourceRows,
+          values: slots,
+          outputKeys: sortedSourceRows,
+          outputValues: packedRows,
+          algorithm: 'bitonic'
+        }).getCommandNodes(graph),
+        createWGSLKernelNode(graph, {
+          id: `${id}-gather-phrase-candidates`,
+          operation: TEXT_POINTING_ID,
+          invocationCount: capacity,
+          bindings: [
+            binding('packedRows', packedRows),
+            binding('boxes', boxes),
+            binding('scores', candidateScores),
+            binding('orderedBoxes', nmsBoxes, 'read_write'),
+            binding('orderedScores', nmsScores, 'read_write')
+          ],
+          body: /* wgsl */ `
+let slot = packedRows[packedRowsOffset + index];
+for (var word = 0u; word < 4u; word++) {
+  orderedBoxes[orderedBoxesOffset + 4u * index + word] = boxes[boxesOffset + 4u * slot + word];
+}
+orderedScores[orderedScoresOffset + index] = scores[scoresOffset + slot];
+`
+        })
+      );
+    }
+    const selectedSlot = packedRows
+      ? 'packedRows[packedRowsOffset + selectedRows[selectedRowsOffset + index]]'
+      : 'selectedRows[selectedRowsOffset + index]';
+
     const selectedRows = createContributorTransientView(
       graph,
       `${scratchId}-selected-rows`,
       'uint32',
       outputCapacity
     );
-    const selectedScores = createContributorTransientView(
-      graph,
-      `${scratchId}-selected-scores`,
-      'float32',
-      outputCapacity
-    );
-    const nmsParameters = graph.createDataView(parameters.buffer, {
-      format: 'float32',
-      length: 3,
-      byteOffset: parameters.byteOffset + 3 * Float32Array.BYTES_PER_ELEMENT
-    });
     nodes.push(
-      ...new GPUInstanceDeduplication({
-        id: `${scratchId}-nms`,
-        mode: 'boxes',
-        classAgnostic: true,
-        boxes,
-        scores: candidateScores,
-        classIds: invalidRows,
-        parameters: nmsParameters,
-        output: {
-          ids: selectedRows,
-          scores: selectedScores,
-          status: {
-            count: retainedCount,
-            requiredCount: output.status.requiredCount,
-            overflow: resultOverflow,
-            // The delegate calls every intentionally filtered NaN invalid. The contributor
-            // publishes its own diagnostic and completeness over live, relevant input rows.
-            invalidCount: createContributorTransientView(
-              graph,
-              `${scratchId}-nms-invalid`,
-              'uint32',
-              1
-            ),
-            complete: createContributorTransientView(
-              graph,
-              `${scratchId}-nms-complete`,
-              'uint32',
-              1
-            )
-          }
-        }
-      }).getCommandNodes(graph),
+      ...createTextPointingSuppressionNodes(graph, `${scratchId}-nms`, {
+        boxes: nmsBoxes,
+        scores: nmsScores,
+        parameters,
+        selectedRows,
+        count: retainedCount,
+        requiredCount: output.status.requiredCount,
+        overflow: resultOverflow
+      }),
       ...new GPUReduction({
         id: `${scratchId}-count-invalid`,
         input: invalidRows,
@@ -348,13 +441,14 @@ invalidRows[invalidRowsOffset + index] = invalid;
           bindings: [
             binding('count', retainedCount),
             binding('selectedRows', selectedRows),
+            ...(packedRows ? [binding('packedRows', packedRows)] : []),
             binding('centers', centers),
             binding('points', output.points, 'read_write'),
             ...(output.pixelPoints
               ? [binding('pixelPoints', output.pixelPoints, 'read_write')]
               : [])
           ],
-          declarations: GPU_CAMERA_GEOMETRY_WGSL + GET_NAN_WGSL,
+          declarations: GPU_CAMERA_GEOMETRY_WGSL + GET_NAN_WGSL + POINT_NORMALIZATION_WGSL,
           body: /* wgsl */ `
 if (index >= count[countOffset]) {
   ${
@@ -367,15 +461,15 @@ if (index >= count[countOffset]) {
   }
   return;
 }
-let sourceRow = selectedRows[selectedRowsOffset + index];
+let sourceRow = ${selectedSlot};
 let centerWord = centersOffset + 2u * sourceRow;
 let x = centers[centerWord];
 let y = centers[centerWord + 1u];
 let destination = pointsOffset + 4u * index;
 points[destination] = x;
 points[destination + 1u] = y;
-points[destination + 2u] = pixelCentreToEdge(x) / ${width}.0;
-points[destination + 3u] = pixelCentreToEdge(y) / ${height}.0;
+points[destination + 2u] = keepNormalizedPointInPixel(x, ${width}.0, pixelCentreToEdge(x) / ${width}.0);
+points[destination + 3u] = keepNormalizedPointInPixel(y, ${height}.0, pixelCentreToEdge(y) / ${height}.0);
 ${
   output.pixelPoints
     ? `
@@ -393,7 +487,8 @@ pixelPoints[pixelPointsOffset + 2u * index + 1u] = y;
           bindings: [
             binding('count', retainedCount),
             binding('selectedRows', selectedRows),
-            binding('selectedScores', selectedScores),
+            ...(packedRows ? [binding('packedRows', packedRows)] : []),
+            binding('candidateScores', candidateScores),
             ...(query.kind === 'phrase-selected'
               ? [binding('sourceRows', query.sourceRows)]
               : [binding('parameters', parameters)]),
@@ -403,17 +498,17 @@ pixelPoints[pixelPointsOffset + 2u * index + 1u] = y;
           declarations: GET_NAN_WGSL,
           body: /* wgsl */ `
 if (index >= count[countOffset]) { return; }
-let sourceRow = selectedRows[selectedRowsOffset + index];
+let sourceRow = ${selectedSlot};
 ${
   phraseSelected
     ? /* wgsl */ `
-let score = selectedScores[selectedScoresOffset + index];
+let score = candidateScores[candidateScoresOffset + sourceRow];
 confidence[confidenceOffset + index] = select(getNaN(), score, score >= 0.0);
 instance[instanceOffset + index] = sourceRows[sourceRowsOffset + sourceRow];
 `
     : /* wgsl */ `
 let logit = parameters[parametersOffset + 2u] *
-  (selectedScores[selectedScoresOffset + index] - parameters[parametersOffset + 1u]);
+  (candidateScores[candidateScoresOffset + sourceRow] - parameters[parametersOffset + 1u]);
 let exponential = exp(-abs(logit));
 confidence[confidenceOffset + index] = select(exponential, 1.0, logit >= 0.0) / (1.0 + exponential);
 instance[instanceOffset + index] = sourceRow;

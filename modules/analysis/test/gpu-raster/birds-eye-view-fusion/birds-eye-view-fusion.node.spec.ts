@@ -5,6 +5,7 @@
 import {Buffer, type VertexFormat} from '@luma.gl/core';
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {describe, expect, it} from 'vitest';
+import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {
   GPUBirdsEyeViewFusion,
   getGPUBirdsEyeViewFusionCameraParameterValues,
@@ -22,6 +23,7 @@ import {
   createCornerRay,
   createFloorPlan,
   createGramBoundaryPose,
+  createSeededGroundRays,
   createGridFaceRay
 } from './birds-eye-view-fusion-oracle';
 
@@ -630,11 +632,17 @@ describe('bird’s-eye fusion parameter layouts', () => {
     expect(() =>
       getGPUBirdsEyeViewFusionParameterValues({...settings, frameIndex: 0xffffffff})
     ).toThrow('birds-eye-view-fusion frameIndex must be an integer in [0, 4294967294]');
-    expect(() => getGPUBirdsEyeViewFusionParameterValues({...settings, reset: 1 as never})).toThrow(
-      'birds-eye-view-fusion reset must be a boolean'
-    );
     expect(() =>
-      getGPUBirdsEyeViewFusionCameraParameterValues({...calibration, focalLengthX: 0})
+      getGPUBirdsEyeViewFusionParameterValues({
+        ...settings,
+        reset: 1 as never
+      })
+    ).toThrow('birds-eye-view-fusion reset must be a boolean');
+    expect(() =>
+      getGPUBirdsEyeViewFusionCameraParameterValues({
+        ...calibration,
+        focalLengthX: 0
+      })
     ).toThrow('birds-eye-view-fusion intrinsics.fx must be a finite number');
     expect(() =>
       getGPUBirdsEyeViewFusionRigPoseParameterValues(frame.rigPose.slice(0, 11))
@@ -645,4 +653,209 @@ describe('bird’s-eye fusion parameter layouts', () => {
       'birds-eye-view-fusion rigToWorld rotation must have positive determinant and Gram error per component at most 0.001'
     );
   });
+});
+
+it('rejects distinct wrappers over one native status allocation at construction', ({
+  onTestFinished
+}) => {
+  const {graph, props} = createFixture();
+  const first = graph.device.createBuffer({
+    byteLength: 260,
+    usage: Buffer.STORAGE
+  });
+  const second = graph.device.createBuffer({
+    byteLength: 260,
+    usage: Buffer.STORAGE
+  });
+  onTestFinished(() => {
+    first.destroy();
+    second.destroy();
+  });
+  const status = {
+    ...props.output.status,
+    complete: importGraphBuffer(graph, 'aliased-complete', first, 'uint32', 1),
+    invalidParameters: importGraphBuffer(graph, 'aliased-invalid-parameters', second, 'uint32', 1)
+  };
+  const construct = (invalidParameters = status.invalidParameters) =>
+    new GPUBirdsEyeViewFusion({
+      ...props,
+      output: {...props.output, status: {...status, invalidParameters}}
+    });
+  expect(construct).not.toThrow();
+  const nativeHandle = {};
+  Object.defineProperty(first, 'handle', {value: nativeHandle});
+  Object.defineProperty(second, 'handle', {value: nativeHandle});
+  expect(construct).toThrow(
+    /birds-eye-view-fusion .*output\.status\.(complete|invalidParameters).*output\.status\.(complete|invalidParameters).*overlap/
+  );
+  const statusAt = (byteOffset: number) =>
+    graph.createDataView(status.invalidParameters.buffer, {
+      format: 'uint32',
+      length: 1,
+      byteOffset
+    });
+  // Distinct words within the same aligned binding still overlap. The next
+  // 256-byte binding starts after the complete status's range.
+  expect(() => construct(statusAt(4))).toThrow(/aligned binding byte ranges must not overlap/);
+  expect(() => construct(statusAt(256))).not.toThrow();
+});
+
+it('matches closed-form asymmetric ground rows and camera calibration words on seeded cases', () => {
+  for (const {frame, expected} of createSeededGroundRays()) {
+    // The signed permutation and dyadic ray coordinates are exact, as are integer votes.
+    expect(computeBirdsEyeViewOnCPU(frame)).toEqual(expected);
+    const {grid, minimumHeight, maximumHeight, frameIndex} = frame.settings;
+    const packed = getGPUBirdsEyeViewFusionParameterValues(frame.settings);
+    expect([...new Float32Array(packed.buffer, 0, 5)]).toEqual([
+      0,
+      0,
+      1,
+      minimumHeight,
+      maximumHeight
+    ]);
+    expect([...packed.slice(5)]).toEqual([frameIndex, 1]);
+    const {calibration} = frame.cameras[0];
+    expect([...getGPUBirdsEyeViewFusionCameraParameterValues(calibration)]).toEqual([
+      2,
+      5,
+      0,
+      0,
+      ...calibration.cameraToRig
+    ]);
+    expect([...getGPUBirdsEyeViewFusionRigPoseParameterValues(frame.rigPose)]).toEqual(
+      frame.rigPose
+    );
+    expect(getGPUBirdsEyeViewFusionRasterGrid(grid, {origin: [0, 0], cellSize: 1})).toEqual(grid);
+  }
+});
+
+it('admits exact BEV output and input capacities and diagnoses one past each fixed shape', () => {
+  const {graph, props, camera, view} = createFixture();
+  const grid = {width: 1024, height: 256};
+  const length = grid.width * grid.height;
+  const output = {
+    ...props.output,
+    logOdds: view('maximum-log-odds', 'sint32', length),
+    validity: view('maximum-validity', 'uint32', length),
+    maximumHeight: view('capacity-height', 'float32', length),
+    coverageMask: view('maximum-mask', 'uint32', length),
+    coverageCount: view('maximum-count', 'uint32', length),
+    lastSeenFrame: graph.createDataView(
+      graph.importBuffer({
+        id: 'maximum-seen',
+        byteLength: length * 4,
+        usage: Buffer.STORAGE
+      }),
+      {format: 'uint32', length}
+    ),
+    classProbabilities: undefined,
+    friction: undefined
+  };
+  const depthOnly = {...camera, classProbabilities: undefined};
+  expect(
+    () =>
+      new GPUBirdsEyeViewFusion({
+        ...props,
+        grid,
+        classCount: 0,
+        output,
+        cameras: [depthOnly]
+      })
+  ).not.toThrow();
+  expect(
+    () =>
+      new GPUBirdsEyeViewFusion({
+        ...props,
+        grid: {width: 481, height: 545},
+        classCount: 0,
+        output,
+        cameras: [depthOnly]
+      })
+  ).toThrow('birds-eye-view-fusion grid.width * grid.height must be at most 262144');
+
+  const largeCamera = (width: number, height: number) => ({
+    ...depthOnly,
+    imageGrid: {width, height},
+    depth: {
+      ...depthOnly.depth,
+      storage: {
+        kind: 'buffer' as const,
+        values: view(`depth-${width}-${height}`, 'float32', width * height)
+      },
+      validity: undefined
+    }
+  });
+  const singleCell = {
+    ...props,
+    grid: {width: 1, height: 1},
+    classCount: 0,
+    output: {
+      logOdds: view('single-log-odds', 'sint32', 1),
+      validity: view('single-validity', 'uint32', 1),
+      maximumHeight: view('single-height', 'float32', 1),
+      coverageMask: view('single-mask', 'uint32', 1),
+      coverageCount: view('single-count', 'uint32', 1),
+      lastSeenFrame: graph.createDataView(
+        graph.importBuffer({
+          id: 'single-seen',
+          byteLength: 4,
+          usage: Buffer.STORAGE
+        }),
+        {format: 'uint32' as const, length: 1}
+      ),
+      status: output.status
+    }
+  };
+  const cameras = [largeCamera(1024, 1024), largeCamera(1024, 1023)];
+  expect(
+    () =>
+      new GPUBirdsEyeViewFusion({
+        ...singleCell,
+        cameras: [...cameras, largeCamera(1023, 1)]
+      })
+  ).not.toThrow();
+  expect(
+    () =>
+      new GPUBirdsEyeViewFusion({
+        ...singleCell,
+        cameras: [...cameras, largeCamera(1024, 1)]
+      })
+  ).toThrow('birds-eye-view-fusion cameras total pixel count must be at most 2097151');
+});
+
+it('validates mutually exclusive camera and history layouts and each writable status length', () => {
+  const {props, camera, view} = createFixture();
+  const refused = (patch: Partial<GPUBirdsEyeViewFusionProps>, message: string) =>
+    expect(() => new GPUBirdsEyeViewFusion({...props, ...patch})).toThrow(
+      `birds-eye-view-fusion ${message}`
+    );
+  const intrinsics = view('extra-intrinsics', 'float32', 4);
+  const cameraToRig = view('extra-camera-to-rig', 'float32', 12);
+  refused({rigToWorld: props.rigPose}, 'supply exactly one of rigToWorld and rigPose');
+  refused(
+    {cameras: [{...camera, intrinsics} as never]},
+    'cameras[0].cameraParameters must be supplied without intrinsics and cameraToRig'
+  );
+  refused(
+    {cameras: [{...camera, cameraParameters: undefined, cameraToRig} as never]},
+    'cameras[0].intrinsics must be given'
+  );
+  refused(
+    {cameras: [{...camera, cameraParameters: undefined, intrinsics} as never]},
+    'cameras[0].cameraToRig must be given'
+  );
+  const stamps = view('all-stamps', 'uint32', 80);
+  const output = props.output;
+  refused(
+    {output: {...output, lastSeenFrameStamp: stamps} as never},
+    'supply exactly one of output.lastSeenFrame and output.lastSeenFrameStamp'
+  );
+  refused(
+    {output: {...output, lastSeenFrame: undefined, lastSeenFrameStamp: stamps} as never},
+    'output.lastSeenFrameStamp and output.lastSeenValidity must be supplied together'
+  );
+  for (const field of Object.keys(output.status)) {
+    const status = {...output.status, [field]: view(`wide-status-${field}`, 'uint32', 2)};
+    refused({output: {...output, status}}, `output.status.${field} must have 1 rows`);
+  }
 });

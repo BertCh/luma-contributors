@@ -24,6 +24,7 @@ import {
   getGLMFieldReductionLevelSizes,
   getGLMFieldReductionNodes
 } from '../../analysis-core/kernels/glm-field-reduction';
+import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {validateGPUStorageBindingByteLength} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createFillNode,
@@ -44,6 +45,8 @@ import {
   POSE_GRAPH_CONTROL_WGSL,
   POSE_GRAPH_FINITE_WGSL,
   POSE_GRAPH_INITIALIZE_BODY,
+  POSE_GRAPH_INITIAL_OBJECTIVE_BODY,
+  POSE_GRAPH_INITIAL_OBJECTIVE_WGSL,
   POSE_GRAPH_LINEARIZE_BODY,
   POSE_GRAPH_LINEARIZE_WGSL,
   POSE_GRAPH_PARAMETER_WGSL,
@@ -92,7 +95,12 @@ export function estimatePoseGraphOptimizationNodes(
   maximumIterations: number,
   maximumLinearIterations: number
 ): number {
-  return 38 + 2 * (nodeCount - 1) + maximumIterations * (15 + 10 * maximumLinearIterations);
+  return (
+    39 +
+    (maximumIterations > 0 ? 2 : 0) +
+    2 * (nodeCount - 1) +
+    maximumIterations * (15 + 10 * maximumLinearIterations)
+  );
 }
 
 function read(
@@ -359,18 +367,31 @@ export function getPoseGraphOptimizationNodes<Parameters>(
   add('validate-edges', {
     bindings: [
       edgeNodes,
-      read('poses', poses),
       relativePoses,
       read('information', props.information),
       write('informationFactors', informationFactors, 'f32'),
-      write('initialLoss', initialLoss, 'f32'),
-      parameters,
       topology
     ],
     invocationCount: edgeCount,
     constants: {NODE_COUNT: nodeCount},
     declarations: POSE_GRAPH_VALIDATE_EDGES_WGSL,
     body: POSE_GRAPH_VALIDATE_EDGES_BODY
+  });
+  add('initial-objective', {
+    bindings: [
+      edgeNodes,
+      read('poses', poses),
+      relativePoses,
+      read('informationFactors', informationFactors, 'f32'),
+      read('initialRecords', props.initialWorldToCamera, 'f32'),
+      write('initialLoss', initialLoss, 'f32'),
+      parameters,
+      topology
+    ],
+    invocationCount: edgeCount,
+    declarations: POSE_GRAPH_INITIAL_OBJECTIVE_WGSL,
+    body: POSE_GRAPH_INITIAL_OBJECTIVE_BODY,
+    modules: [fp64arithmetic]
   });
   nodes.push(
     ...new GPUReduction({
@@ -693,7 +714,8 @@ export function getPoseGraphOptimizationNodes<Parameters>(
     maximumIterations > 0
       ? scratch('output-matrices', 'float32', poseWords * nodeCount)
       : undefined;
-  if (outputMatrices) {
+  const publicationFailure = outputMatrices && scratch('publish-conversion-failure', 'uint32', 1);
+  if (outputMatrices && publicationFailure) {
     convert('retained-matrices', 'quaternionToMatrix', poses, poseMatrices, nodeConversionStatus);
     convert(
       'world-to-local-matrices',
@@ -702,19 +724,39 @@ export function getPoseGraphOptimizationNodes<Parameters>(
       outputMatrices,
       nodeConversionStatus
     );
+    // The anchor is published from its input, outside this conversion path.
+    const freeNodeStatus = graph.createDataView(nodeConversionStatus.buffer, {
+      format: 'uint32',
+      byteOffset: nodeConversionStatus.byteOffset + 4,
+      length: nodeCount - 1
+    });
+    nodes.push(
+      ...new GPUReduction({
+        id: `${id}-internal-publish-conversion-failure`,
+        input: freeNodeStatus,
+        output: publicationFailure,
+        operation: 'max'
+      }).getCommandNodes(graph)
+    );
   }
+  const publicationStatus = publicationFailure
+    ? [read('publicationFailure', publicationFailure)]
+    : [];
   add('publish-poses', {
     bindings: [
       read('initialWorldToCamera', props.initialWorldToCamera),
       write('worldToCamera', output.worldToCamera),
-      ...(outputMatrices ? [read('outputMatrices', outputMatrices), controlRead] : [])
+      ...(outputMatrices
+        ? [read('outputMatrices', outputMatrices), controlRead, ...publicationStatus]
+        : [])
     ],
     invocationCount: poseWords * nodeCount,
     declarations: outputMatrices ? POSE_GRAPH_CONTROL_WGSL : '',
     body: outputMatrices
       ? `
       // Preserve the anchor and all no-acceptance results bit for bit.
-      if (index >= ${poseWords}u && control[controlOffset + HAS_ACCEPTED] != 0u) {
+      if (index >= ${poseWords}u && control[controlOffset + HAS_ACCEPTED] != 0u &&
+          publicationFailure[publicationFailureOffset] == 0u) {
         worldToCamera[worldToCameraOffset + index] = outputMatrices[outputMatricesOffset + index];
       } else {
         worldToCamera[worldToCameraOffset + index] = initialWorldToCamera[initialWorldToCameraOffset + index];
@@ -729,14 +771,27 @@ export function getPoseGraphOptimizationNodes<Parameters>(
       write('code', output.status.code),
       write('iterationCount', output.status.iterationCount),
       write('converged', output.status.converged),
-      write('iterationLimitReached', output.status.iterationLimitReached)
+      write('iterationLimitReached', output.status.iterationLimitReached),
+      ...publicationStatus
     ],
     invocationCount: 1,
-    declarations: POSE_GRAPH_CONTROL_WGSL,
+    declarations: POSE_GRAPH_CONTROL_WGSL + (publicationFailure ? GET_NAN_WGSL : ''),
     body: `let outcome = control[controlOffset + OUTCOME];
-      let result = select(outcome, MAX_ITERATIONS, outcome == WORKING);
-      code[codeOffset] = result;
+      let retained = select(outcome, MAX_ITERATIONS, outcome == WORKING);
+      ${
+        publicationFailure
+          ? `
+      let failed = control[controlOffset + HAS_ACCEPTED] != 0u &&
+        publicationFailure[publicationFailureOffset] != 0u;
+      let result = select(retained, DIVERGED, failed);
+      objective[objectiveOffset] = select(controlFloat(OBJECTIVE), getNaN(), failed);
+      `
+          : `
+      let result = retained;
       objective[objectiveOffset] = controlFloat(OBJECTIVE);
+      `
+      }
+      code[codeOffset] = result;
       validity[validityOffset] = select(0u, 1u, result == CONVERGED || result == MAX_ITERATIONS);
       iterationCount[iterationCountOffset] = control[controlOffset + ITERATION_COUNT];
       converged[convergedOffset] = select(0u, 1u, result == CONVERGED);

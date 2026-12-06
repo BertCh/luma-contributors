@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {
-  GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer,
-  GraphDataView
+import {
+  getViewBinding,
+  type GPUCommandGraph,
+  type GPUCommandNode,
+  type GPUCommandNodeProducer,
+  type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPURasterBufferBand} from '@luma.gl/graph/gpu-raster';
 import {
@@ -26,6 +27,10 @@ import {
   captureConstructionFields,
   captureWritableStatusFields
 } from '../../analysis-core/kernels/construction-snapshot';
+import {
+  getCoreDefaultBuffer,
+  getGraphViewPhysicalBufferIdentity
+} from '../../analysis-core/graph-support/buffer-identity';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateCapacity,
@@ -195,7 +200,11 @@ export class GPUBirdsEyeViewFusion implements GPUCommandNodeProducer {
   private readonly configuration: Pick<
     GPUBirdsEyeViewFusionProps,
     'grid' | 'cameras' | 'frameStamp' | 'parameters' | 'output'
-  > & {classCount: number; rigToWorld: GraphDataView<'float32'>; sharedRigPose: boolean};
+  > & {
+    classCount: number;
+    rigToWorld: GraphDataView<'float32'>;
+    sharedRigPose: boolean;
+  };
   private readonly views: readonly (GraphDataView | undefined)[];
 
   constructor(sourceProps: GPUBirdsEyeViewFusionProps) {
@@ -333,6 +342,25 @@ export class GPUBirdsEyeViewFusion implements GPUCommandNodeProducer {
     };
     validateGraphOutputsDisjointFromInputs(id, outputs, inputs);
     validateDisjointWritableViews(id, outputs, {strictAlignedBindings: true});
+    const physicalRanges = new Map<object, {name: string; offset: number; size: number}[]>();
+    for (const [name, view] of Object.entries(outputs)) {
+      // Views without a default import have only a graph handle at construction.
+      // The graph-handle check above already covers their ranges.
+      const defaultBuffer = view?.buffer.defaultBuffer;
+      if (!view || !defaultBuffer) continue;
+      const identity = getGraphViewPhysicalBufferIdentity(view);
+      const ranges = physicalRanges.get(identity) ?? [];
+      const {offset, size} = getViewBinding(view, () => getCoreDefaultBuffer(defaultBuffer));
+      for (const previous of ranges) {
+        validateRequirement(
+          id,
+          offset >= previous.offset + previous.size || offset + size <= previous.offset,
+          `${name} and ${previous.name} aligned binding byte ranges must not overlap`
+        );
+      }
+      ranges.push({name, offset, size});
+      physicalRanges.set(identity, ranges);
+    }
     this.views = [...Object.values(inputs), ...Object.values(outputs)];
     this.configuration = {
       grid,

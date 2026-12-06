@@ -76,13 +76,7 @@ function getDenseTrackSlotCount(
     return 0;
   }
   const count = tracks.objectId.length / frameCount;
-  validateCapacity(
-    id,
-    `${name}.objectId.length / frameCount`,
-    count,
-    0,
-    MAXIMUM_HOTA_FRAME_DETECTIONS
-  );
+  validateCapacity(id, `${name}.objectId.length / frameCount`, count, 0, Number.MAX_SAFE_INTEGER);
   return count;
 }
 
@@ -107,6 +101,14 @@ function buildHOTAFrames(
     prediction,
     predictionFrameCount
   );
+  for (const [name, tracks] of [
+    ['reference', reference],
+    ['prediction', prediction]
+  ] as const) {
+    for (let row = 0; row < tracks.validity.length; row++) {
+      validateCapacity(id, `${name}.validity[${row}]`, tracks.validity[row], 0, 0xffffffff);
+    }
+  }
   const gatherObserved = (
     tracks: PerceptionHOTADenseTracks,
     count: number,
@@ -138,6 +140,20 @@ function buildHOTAFrames(
       predictionCount,
       predictionFrameCount,
       predictionFrame
+    );
+    validateCapacity(
+      id,
+      'reference detections per frame',
+      references.length,
+      0,
+      MAXIMUM_HOTA_FRAME_DETECTIONS
+    );
+    validateCapacity(
+      id,
+      'prediction detections per frame',
+      predictions.length,
+      0,
+      MAXIMUM_HOTA_FRAME_DETECTIONS
     );
     assignmentWork +=
       references.length * predictions.length * Math.min(references.length, predictions.length);
@@ -301,7 +317,7 @@ export function getPerceptionHOTAFramesFromStampedObjectTracks(
       aligned.push({referenceFrame: referenceFrame++, predictionFrame: predictionFrame++});
     }
   }
-  validateCapacity(id, 'aligned frame count', aligned.length, 1, MAXIMUM_HOTA_FRAMES);
+  validateCapacity(id, 'aligned frame count', aligned.length, 0, MAXIMUM_HOTA_FRAMES);
   return buildHOTAFrames(
     id,
     reference,
@@ -506,6 +522,7 @@ export function computePerceptionHOTAOnCPU(
     referenceIndices: number[];
     predictionIndices: number[];
     similarities: ArrayLike<number>;
+    weightScale: number;
   };
   const encoded = frames.map(
     ({referenceIds, predictionIds, similarities}, frameIndex): EncodedFrame => {
@@ -520,6 +537,7 @@ export function computePerceptionHOTAOnCPU(
       const referenceSimilaritySum = new Float64Array(referenceIndices.length);
       const predictionSimilaritySum = new Float64Array(predictionIndices.length);
       const columnCount = predictionIndices.length;
+      let weightScale = 1;
       for (let row = 0; row < referenceIndices.length; row++) {
         for (let column = 0; column < columnCount; column++) {
           const pair = row * columnCount + column;
@@ -529,6 +547,9 @@ export function computePerceptionHOTAOnCPU(
             Number.isFinite(similarity) && similarity >= 0 && similarity <= 1,
             `frames[${frameIndex}].similarities[${pair}] must be in [0, 1]`
           );
+          // A common power-of-two scale leaves the assignment objective unchanged
+          // and gives the smallest positive similarities room before multiplication.
+          if (similarity > 0 && similarity < 2 ** -500) weightScale = 2 ** 512;
           referenceSimilaritySum[row] += similarity;
           predictionSimilaritySum[column] += similarity;
         }
@@ -538,18 +559,18 @@ export function computePerceptionHOTAOnCPU(
           const similarity = similarities[row * columnCount + column];
           const denominator =
             referenceSimilaritySum[row] + predictionSimilaritySum[column] - similarity;
-          if (similarity > 0 && denominator > Number.EPSILON) {
+          if (similarity > 0 && denominator > 0) {
             const key = referenceIndices[row] * predictionTrackCount + predictionIndices[column];
             potential.set(key, (potential.get(key) ?? 0) + similarity / denominator);
           }
         }
       }
-      return {referenceIndices, predictionIndices, similarities};
+      return {referenceIndices, predictionIndices, similarities, weightScale};
     }
   );
 
   const matches: {key: number; similarity: number}[] = [];
-  for (const {referenceIndices, predictionIndices, similarities} of encoded) {
+  for (const {referenceIndices, predictionIndices, similarities, weightScale} of encoded) {
     const rowCount = referenceIndices.length;
     const columnCount = predictionIndices.length;
     const weights = new Float64Array(rowCount * columnCount);
@@ -563,7 +584,7 @@ export function computePerceptionHOTAOnCPU(
           overlap /
           (referencePopulation[referenceIndex] + predictionPopulation[predictionIndex] - overlap);
         const pair = row * columnCount + column;
-        weights[pair] = alignment * similarities[pair];
+        weights[pair] = alignment * (similarities[pair] * weightScale);
       }
     }
     for (const [row, column] of maximizeFrameWeight(rowCount, columnCount, weights)) {

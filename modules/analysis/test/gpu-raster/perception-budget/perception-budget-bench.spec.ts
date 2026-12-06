@@ -96,16 +96,10 @@ function getStage(pipeline: Pipeline, stageName: ReplayStage) {
   return stage;
 }
 
-function submitFrame(device: Device, pipeline: Pipeline, step: ReplayStep, stages: ReplayStage[]) {
-  if (stages.includes('depthReprojection')) {
-    pipeline.prepareDepthReprojection(step.frameIndex, step.depthSourceFrame);
-  }
+function commitFrame(device: Device, pipeline: Pipeline, step: ReplayStep, stages: ReplayStage[]) {
   const encoder = device.createCommandEncoder();
   try {
-    for (const stageName of stages) {
-      getStage(pipeline, stageName).encode(encoder, {parameters: undefined});
-    }
-    pipeline.endFrame(encoder, step);
+    pipeline.endFrame(encoder, step, stages);
     device.submit(encoder.finish());
   } finally {
     encoder.destroy();
@@ -132,7 +126,7 @@ function submitProductionFrame(
       {timestamps: false}
     ).destroy();
   });
-  submitFrame(device, pipeline, step, []);
+  commitFrame(device, pipeline, step, stages);
   return {schedule: step, stages, admissions};
 }
 
@@ -254,6 +248,18 @@ async function measureReplay(
   await Promise.all(pending.values());
   const elapsedMilliseconds = performance.now() - start;
   const scheduledStageCounts = getAdmissionCounts(frameSamples);
+  // Independent counts for a 30 Hz clip starting at frame zero. Detection refreshes
+  // at frames 0, 6, … and the first frame has no optical-flow predecessor.
+  const inferenceCount = Math.ceil(frameCount / depthInterval);
+  expect(scheduledStageCounts).toEqual([
+    frameCount,
+    inferenceCount,
+    frameCount - 1,
+    frameCount - Math.ceil(frameCount / 6),
+    frameCount - inferenceCount,
+    frameCount,
+    frameCount
+  ]);
   const evidence = await verifyReplay(
     pipeline,
     scheduledStageCounts,
@@ -365,7 +371,7 @@ async function profileStages(
         submission.destroy();
       }
     }
-    submitFrame(device, pipeline, step, []);
+    commitFrame(device, pipeline, step, stages);
     await queue.onSubmittedWorkDone();
   }
   const counts = getAdmissionCounts(frames);

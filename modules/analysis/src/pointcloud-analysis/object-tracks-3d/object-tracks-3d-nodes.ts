@@ -31,6 +31,7 @@ import {
   OBJECT_TRACKS_COORDINATE_KEY_WGSL,
   OBJECT_TRACKS_MEDIAN_WGSL,
   OBJECT_TRACKS_POSE_TRANSLATION_WGSL,
+  OBJECT_TRACKS_POSE_VALIDATION_WGSL,
   OBJECT_TRACKS_PUBLISH_CENTROID_WGSL,
   OBJECT_TRACKS_STAMP_VALIDATION_WGSL,
   OBJECT_TRACKS_TRANSFORM_WGSL,
@@ -75,7 +76,7 @@ export function createObjectTracks3DNodes<Parameters>(
   const binding = getWGSLKernelBinding;
 
   const metadata = scratch('metadata', 'uint32', 1);
-  // Shared four-word stamp followed by the original translation bits.
+  // Shared four-word stamp, the original translation bits and validated pose status.
   const frameMotion = scratch(
     'frame-motion',
     'uint32',
@@ -101,7 +102,9 @@ export function createObjectTracks3DNodes<Parameters>(
     invocationCount: Math.max(frameCount, objectCount),
     declarations:
       OBJECT_TRACKS_STAMP_VALIDATION_WGSL +
-      (cameraToWorld ? OBJECT_TRACKS_POSE_TRANSLATION_WGSL : ''),
+      (cameraToWorld
+        ? OBJECT_TRACKS_POSE_TRANSLATION_WGSL + OBJECT_TRACKS_POSE_VALIDATION_WGSL
+        : ''),
     body: getValidateMetadataBody(plan)
   });
 
@@ -176,6 +179,7 @@ export function createObjectTracks3DNodes<Parameters>(
     kernel('apply-camera-poses', {
       bindings: [
         binding('poses', cameraToWorld.transform),
+        binding('frameMotion', frameMotion),
         ...(cameraToWorld.validity ? [binding('poseValidity', cameraToWorld.validity)] : []),
         binding('groupKeys', groupKeys, 'read_write'),
         binding('lifted', lifted, 'read_write')
@@ -192,7 +196,7 @@ export function createObjectTracks3DNodes<Parameters>(
   const sortedGroups = scratch('sorted-groups', 'uint32', sampleCount);
   const sortedCoordinates = scratch('sorted-coordinates', 'uint32', sampleCount);
   const segmentOffsets = scratch('segment-offsets', 'uint32', rowCount + 1);
-  const medians = scratch('medians', 'float32x3', rowCount);
+  const medians = scratch('medians', 'float32x3', cameraToWorld ? rowCount * 2 : rowCount);
   for (const axis of [0, 1, 2]) {
     kernel(`pack-coordinate-${axis}`, {
       bindings: [
@@ -244,7 +248,7 @@ export function createObjectTracks3DNodes<Parameters>(
       ],
       invocationCount: rowCount,
       declarations: OBJECT_TRACKS_MEDIAN_WGSL,
-      body: getMedianBody(axis)
+      body: getMedianBody(axis, Boolean(cameraToWorld))
     });
   }
   kernel('publish-observations', {

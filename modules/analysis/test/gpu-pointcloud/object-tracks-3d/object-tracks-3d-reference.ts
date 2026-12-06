@@ -7,6 +7,7 @@ import {
   GPU_FRAME_STAMP_LAYOUT,
   GPU_PINHOLE_RECORD_LAYOUT,
   GPU_POSE_RECORD_LAYOUT,
+  GPU_POSE_RIGIDITY_TOLERANCE,
   packGPUFrameStamp,
   packGPUPinholeRecord,
   packGPUPoseRecord
@@ -58,6 +59,33 @@ export type ObjectTracks3DReferenceInput = {
 
 const MISSING = [NaN, NaN, NaN] as const;
 
+function isProperPose(matrix: Float32Array): boolean {
+  if (!matrix.every(Number.isFinite)) return false;
+  const rows = [0, 4, 8].map(first => Array.from(matrix.subarray(first, first + 3)));
+  const columns = [0, 1, 2].map(column => rows.map(row => row[column]));
+  const [first, second, third] = rows;
+  const determinant =
+    first[0] * (second[1] * third[2] - second[2] * third[1]) +
+    first[1] * (second[2] * third[0] - second[0] * third[2]) +
+    first[2] * (second[0] * third[1] - second[1] * third[0]);
+  if (Math.abs(determinant - 1) > GPU_POSE_RIGIDITY_TOLERANCE) return false;
+  for (const basis of [rows, columns]) {
+    if (
+      !basis.every((axis, index) =>
+        basis.every(
+          (other, otherIndex) =>
+            Math.abs(
+              axis.reduce((sum, value, component) => sum + value * other[component], 0) -
+                Number(index === otherIndex)
+            ) <= GPU_POSE_RIGIDITY_TOLERANCE
+        )
+      )
+    )
+      return false;
+  }
+  return true;
+}
+
 /** Independent clip oracle. Groups via ID equality and sorts small ordinary arrays in float64. */
 export function computeObjectTracks3DReference(input: ObjectTracks3DReferenceInput) {
   const {
@@ -100,11 +128,16 @@ export function computeObjectTracks3DReference(input: ObjectTracks3DReferenceInp
     let previous: {position: Position; timestamp: bigint} | undefined;
     for (const [frame, {words, timestamp}] of frames.entries()) {
       const observations: Position[] = [];
+      const matrix = cameraToWorld?.transform.subarray(
+        frame * GPU_POSE_RECORD_LAYOUT.wordCount,
+        (frame + 1) * GPU_POSE_RECORD_LAYOUT.wordCount
+      );
+      const poseValid = cameraToWorld?.validity?.[frame] !== 0 && (!matrix || isProperPose(matrix));
       let hidden = false;
       let visible = false;
       const collect = (column: number, row: number, x: number, y: number) => {
         const pixel = frame * pixelCount + row * width + column;
-        if (geometry.validity?.[pixel] === 0 || cameraToWorld?.validity?.[frame] === 0) return;
+        if (geometry.validity?.[pixel] === 0 || !poseValid) return;
         let camera: Position;
         if (geometry.kind === 'point-map') {
           const start = pixel * 3;
@@ -130,15 +163,10 @@ export function computeObjectTracks3DReference(input: ObjectTracks3DReferenceInp
           camera = [(depth * (x - centreX)) / focalX, (depth * (y - centreY)) / focalY, depth];
         }
         if (!camera.every(Number.isFinite) || camera[2] <= 0) return;
-        if (!cameraToWorld) {
+        if (!matrix) {
           observations.push(camera);
           return;
         }
-        const start = frame * GPU_POSE_RECORD_LAYOUT.wordCount;
-        const matrix = cameraToWorld.transform.subarray(
-          start,
-          start + GPU_POSE_RECORD_LAYOUT.wordCount
-        );
         const transformAxis = (axis: number) =>
           matrix[axis * 4 + 3] +
           camera.reduce((sum, value, component) => sum + matrix[axis * 4 + component] * value, 0);
@@ -375,4 +403,46 @@ export function makeSlottedLabelFixture() {
       pointMap: Float32Array.of(10, 2, 4, 1, 3, 5, 990, 990, 990, 3, 4, 6, 13, 1, 8, 980, 980, 980)
     }
   } satisfies ObjectTracks3DReferenceInput;
+}
+
+/** 24 independent clips packed as frames. R maps (x,y,z) to (-y,x,z). */
+export function makeSeededTrajectoryFixture() {
+  let seed = 0x682e1a57;
+  const next = (limit: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return (seed >>> 16) % limit;
+  };
+  const labels: number[] = [];
+  const pointMap: number[] = [];
+  const transforms: number[] = [];
+  const expected: {count: number; xyz: number[]}[] = [];
+  const timestamps: number[] = [];
+  for (let frame = 0; frame < 24; frame++) {
+    const first = [(next(15) - 7) / 8, (next(19) - 9) / 16, 1 + next(9) / 4];
+    const last = [first[0] + 3 / 8, first[1] - 7 / 16, first[2] + 5 / 4];
+    const translation = [16 + frame / 8, -4 - frame / 4, -1 / 2];
+    const count = frame % 3;
+    timestamps.push(frame * 125_000);
+    transforms.push(0, -1, 0, translation[0], 1, 0, 0, translation[1], 0, 0, 1, translation[2]);
+    // The other pixels cover background, invalid depth and non-finite geometry.
+    labels.push(count ? 0 : GPU_BACKGROUND_LABEL, count === 2 ? 0 : GPU_BACKGROUND_LABEL, 0, 0);
+    pointMap.push(...first, ...last, Infinity, 1, 2, 4, 5, frame % 2 ? 0 : -1);
+    const midpoint = count === 2 ? [first[0] + 3 / 16, first[1] - 7 / 32, first[2] + 5 / 8] : first;
+    expected.push({
+      count,
+      xyz: count
+        ? [translation[0] - midpoint[1], translation[1] + midpoint[0], translation[2] + midpoint[2]]
+        : [NaN, NaN, NaN]
+    });
+  }
+  const input: ObjectTracks3DReferenceInput = {
+    width: 2,
+    height: 2,
+    frameStamps: packTrackFixtureStamps(timestamps),
+    objectIds: Uint32Array.of(7),
+    labels: Uint32Array.from(labels),
+    geometry: {kind: 'point-map', pointMap: Float32Array.from(pointMap)},
+    cameraToWorld: {transform: Float32Array.from(transforms)}
+  };
+  return {input, expected};
 }

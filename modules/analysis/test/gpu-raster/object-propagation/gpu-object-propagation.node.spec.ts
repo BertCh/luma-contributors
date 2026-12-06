@@ -4,7 +4,7 @@
 
 import {Buffer} from '@luma.gl/core';
 import {afterEach, expect, it} from 'vitest';
-import {WgslParser} from 'wgsl_reflect';
+import {WgslExec, WgslParser} from 'wgsl_reflect';
 import {
   GPUObjectPropagation,
   getGPUObjectPropagationParameterValues,
@@ -13,17 +13,25 @@ import {
   MAXIMUM_OBJECT_PROPAGATION_PIXELS,
   type GPUObjectPropagationProps
 } from '../../../src/raster-analysis/object-propagation/index';
-import {createKernelAuditContext} from '../../analysis-core/kernel-audit/kernel-audit-context';
+import {getComposeFlowWGSL} from '../../../src/raster-analysis/object-propagation/object-propagation-kernels';
+import {
+  createKernelAuditContext,
+  getAuditResourceCounts
+} from '../../analysis-core/kernel-audit/kernel-audit-context';
+import {installInterpreterFixes} from '../../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
 import {getGPUCommandNodeKernelSources} from '../../utils/gpu-contributor-test-utils';
 import {
   competingDisplacementsFrame,
+  composeObjectFlowReference,
   float32DriftBoundaryFrame,
+  fourTapObjectFlow,
   halfPixelOriginFrame,
   independentlyOrderedAxesFrame,
   integerCentreMembershipFrame,
   manyToOneFrame,
   propagateObjectsReference,
   repeatedMatchesFrame,
+  seededObjectFrames,
   translatedObjectsFrame,
   zeroBasedObjectsFrame
 } from './object-propagation-reference';
@@ -113,7 +121,14 @@ it('uses zero-based component IDs and advances ages across dropped frames', () =
   expect(unresolved.age).toEqual([11, 0xffffffff, 0]);
   expect(unresolved.validity).toEqual([0, 0, 0]);
   expect(unresolved.unresolvedCount).toBe(2);
-  expect(propagateObjectsReference({...frame, frameGap: 0}).age).toEqual([8, 0xfffffffe, 0]);
+  expect(propagateObjectsReference({...frame, frameGap: 0})).toMatchObject({
+    age: [7, 0xfffffffd, 0],
+    validity: [0, 0, 0],
+    maskValidity: [0, 0, 0, 0],
+    propagatedFraction: [0, 0, 0],
+    complete: 0,
+    unresolvedCount: 2
+  });
 });
 
 it('uses integer pixel centres and excludes a centre on the open right edge', () => {
@@ -383,4 +398,203 @@ it('captures nested ports and declares bounded grouped motion and shared mask wa
     }
   }
   expect(propagation.getCommandNodes(graph)).toBe(nodes);
+});
+
+it.each([
+  {steps: [-3 / 8, -3 / 8, 3 / 8], expected: [-3 / 8, NaN, NaN]},
+  {steps: [-(2 ** -26), -0.5], expected: [-(2 ** -26), NaN]},
+  {steps: [0, -0.5], expected: [0, -0.5]}
+])('checks composed reference endpoints for $steps', ({steps, expected}) => {
+  const {declarations, body} = getComposeFlowWGSL(true);
+  const channels = [
+    'eligible',
+    'horizontal',
+    'vertical',
+    'previousHorizontal',
+    'previousVertical',
+    'nextHorizontal',
+    'nextVertical'
+  ];
+  const bindings = channels.map((channel, index) => {
+    const element = index === 0 ? 'u32' : 'f32';
+    const access = index < 5 ? 'read' : 'read_write';
+    return `@group(0) @binding(${index}) var<storage, ${access}> ${channel}: array<${element}>;
+      const ${channel}Offset = 0u;`;
+  });
+  // wgsl_reflect only implements scalar conditions for select. At a 1x1 border all
+  // four taps alias, and the only exact-center axis in this trace is the vertical axis.
+  const source = `
+    ${bindings.join('\n')}
+    ${declarations
+      .replace('override WIDTH: u32;', 'const WIDTH: u32 = 1u;')
+      .replace('override HEIGHT: u32;', 'const HEIGHT: u32 = 1u;')
+      .replace(
+        'select(upperOffset - displacement, vec2f(1.0), lowerOffset == upperOffset)',
+        'vec2f(upperOffset.x - displacement.x, 1.0)'
+      )}
+    @compute @workgroup_size(1) fn main() { let index = 0u; ${body} }
+  `;
+  const restore = installInterpreterFixes();
+  try {
+    const interpreter = new WgslExec(new WgslParser().parse(source));
+    const output = [new Float32Array(1), new Float32Array(1)];
+    for (const [index, movement] of steps.entries()) {
+      interpreter.dispatchWorkgroups('main', 1, {
+        0: [
+          Uint32Array.of(1),
+          Float32Array.of(movement),
+          Float32Array.of(0),
+          output[0].slice(),
+          output[1].slice(),
+          ...output
+        ]
+      });
+      expect(output[0][0]).toBe(expected[index]);
+      expect(output[1][0]).toBe(Number.isNaN(expected[index]) ? NaN : 0);
+    }
+  } finally {
+    restore();
+  }
+});
+
+it('matches 24 seeded subpixel masks against same-cell selection and analytic box clipping', () => {
+  for (const {frame, expected} of seededObjectFrames()) {
+    // Uniform dyadic steps leave the median and box bounds exact. Only the fraction rounds.
+    expect(propagateObjectsReference(frame)).toEqual(expected);
+  }
+});
+
+it('accepts the exact pixel and object capacities and refuses excess before graph declaration', () => {
+  const {graph, device, props, view} = fixture(4096, 512, MAXIMUM_OBJECT_PROPAGATION_OBJECT_COUNT);
+  const contributor = new GPUObjectPropagation({...props, frameGap: view('uint32', 1)});
+  const original = getAuditResourceCounts({graph, device});
+  expect(() => new GPUObjectPropagation({...props, objectCount: props.objectCount + 1})).toThrow(
+    /^object-propagation objectCount.*\[1, 4096\]/
+  );
+  expect(
+    () =>
+      new GPUObjectPropagation({
+        ...props,
+        grid: {width: MAXIMUM_OBJECT_PROPAGATION_PIXELS + 1, height: 1}
+      })
+  ).toThrow(/^object-propagation grid pixel count.*2097152/);
+  expect(getAuditResourceCounts({graph, device})).toEqual(original);
+  const nodes = contributor.getCommandNodes(graph);
+  expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
+  const kernels = getGPUCommandNodeKernelSources(
+    nodes.filter(
+      node =>
+        ['-check-frame-gap', '-publish-identities', '-publish-status'].some(suffix =>
+          node.id.endsWith(suffix)
+        ) && !node.id.includes('-internal-')
+    )
+  );
+  expect(kernels).toHaveLength(3);
+  expect(kernels[1].constants).toMatchObject({INVOCATION_COUNT: 4096});
+  for (const kernel of kernels) {
+    expect(() => new WgslParser().parse(kernel.source), kernel.id).not.toThrow();
+    expect(kernel.source).toContain('frameGap[frameGapOffset]');
+  }
+});
+
+it('uses the closed-form bilinear weights and requires every nonzero tap', () => {
+  const {frame, history} = fourTapObjectFlow();
+  const result = composeObjectFlowReference(frame, history);
+  expect([result.horizontal[0], result.vertical[0]]).toEqual([15 / 64, 19 / 32]);
+  history.horizontal[2] = NaN;
+  const rejected = composeObjectFlowReference(frame, history);
+  expect([rejected.horizontal[0], rejected.vertical[0]]).toEqual([NaN, NaN]);
+  frame.horizontal[0] = 0;
+  frame.vertical[0] = 0;
+  const centered = composeObjectFlowReference(frame, history);
+  expect([centered.horizontal[0], centered.vertical[0]]).toEqual([0, 0]);
+});
+
+it('names the row limits for object, motion, mask, history and decision ports', () => {
+  const {props, view} = fixture();
+  const shortInteger = view('uint32', 1);
+  const shortFloat = view('float32', 1);
+  const longInteger = view('uint32', 2);
+  const history = {u: props.flow.u, v: props.flow.v};
+  const reject = (changes: Partial<GPUObjectPropagationProps>, suffix: string) =>
+    expect(() => new GPUObjectPropagation({...props, ...changes})).toThrow(
+      `object-propagation ${suffix}`
+    );
+  for (const name of ['objectIds', 'age'] as const) {
+    reject({objects: {...props.objects, [name]: shortInteger}}, `objects.${name} must have 2 rows`);
+  }
+  for (const name of [
+    'objectIds',
+    'age',
+    'validity',
+    'drift',
+    'propagatedFraction',
+    'boxes'
+  ] as const) {
+    const shortView =
+      name === 'boxes'
+        ? view('float32x4', 1)
+        : name === 'propagatedFraction'
+          ? shortFloat
+          : shortInteger;
+    reject({output: {...props.output, [name]: shortView}}, `output.${name} must have 2 rows`);
+  }
+  for (const name of ['values', 'validity', 'coverage'] as const) {
+    reject(
+      {output: {...props.output, mask: {...props.output.mask, [name]: shortInteger}}},
+      `output.mask.${name} must have 12 rows`
+    );
+  }
+  for (const name of ['complete', 'unresolvedCount'] as const) {
+    reject(
+      {output: {...props.output, status: {...props.output.status, [name]: longInteger}}},
+      `output.status.${name} must have 1 rows`
+    );
+    reject(
+      {output: {...props.output, mask: {...props.output.mask, status: {[name]: longInteger}}}},
+      `output.mask.status.${name} must have 1 rows`
+    );
+  }
+  for (const name of ['inputComplete', 'flowComplete', 'frameGap'] as const) {
+    reject({[name]: longInteger}, `${name} must have 1 rows`);
+  }
+  for (const name of ['visibility', 'flowValidity'] as const) {
+    reject({[name]: shortInteger}, `${name} must have 12 rows`);
+  }
+  for (const name of ['u', 'v'] as const) {
+    reject({flow: {...props.flow, [name]: shortFloat}}, `flow.${name} must have 12 rows`);
+    reject(
+      {
+        previousToReference: {...history, [name]: shortFloat},
+        output: {
+          ...props.output,
+          currentToReference: {u: view('float32', 12), v: view('float32', 12)}
+        }
+      },
+      `previousToReference.${name} must have 12 rows`
+    );
+    reject(
+      {output: {...props.output, currentToReference: {...history, [name]: shortFloat}}},
+      `output.currentToReference.${name} must have 12 rows`
+    );
+  }
+  reject({input: {...props.input, validity: shortInteger}}, 'input.validity must have 12 rows');
+  reject(
+    {
+      input: {...props.input, storage: {kind: 'buffer', values: shortInteger}}
+    },
+    'input.storage.values must have 12 rows'
+  );
+  reject(
+    {input: {...props.input, noDataValue: 0}},
+    'input.noDataValue must be undefined or 0xffffffff'
+  );
+  reject(
+    {input: {...props.input, offset: 1}},
+    'input.scale and input.offset must be identity (1 and 0)'
+  );
+  reject(
+    {output: {...props.output, mask: {...props.output.mask, status: null as never}}},
+    'output.mask.status must map complete and unresolvedCount to packed uint32 views'
+  );
 });

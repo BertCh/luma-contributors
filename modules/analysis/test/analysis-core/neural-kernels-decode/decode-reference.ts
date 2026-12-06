@@ -2,6 +2,21 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+/** Exact integer dot products before the width-four attention scale of one half. */
+export const CANCELLING_ATTENTION_CASES = [
+  {query: [4096, 4096, 1, 0], first: [0, 0, 0, 0], second: [4096, -4096, 1, 0], dots: [0, 1]},
+  {query: [4096, 4096, 1, 0], first: [0, 0, 2, 0], second: [4096, -4096, 3, 0], dots: [2, 3]},
+  {query: [4096, 4096, 1, 0], first: [0, 0, 16, 0], second: [4096, -4096, 17, 0], dots: [16, 17]},
+  {
+    query: [4096, 4096, 1, 0],
+    first: [0, 0, 8192, 0],
+    second: [4096, -4096, 8193, 0],
+    dots: [8192, 8193]
+  },
+  // 4097 squared exceeds 4096 × 4098 by exactly one.
+  {query: [4097, 4096, 0, 0], first: [0, 0, 0, 0], second: [4097, -4098, 0, 0], dots: [0, 1]}
+] as const;
+
 /** A test-only cache with one array of key/value rows per head. */
 export type DecodeReferenceCache = {
   capacity: number;
@@ -85,6 +100,37 @@ export function referenceRMSNorm(
 
 export function referenceSwiGLU(gate: readonly number[], up: readonly number[]): number[] {
   return gate.map((value, index) => (value / (1 + Math.exp(-value))) * up[index]);
+}
+
+/** Philox4x32-10 using exact 64-bit products from the Random123 round definition. */
+export function referencePhiloxWord({
+  seed,
+  scenario,
+  cell,
+  step,
+  draw
+}: {
+  seed: number;
+  scenario: number;
+  cell: number;
+  step: number;
+  draw: number;
+}): number {
+  const wordMask = (1n << 32n) - 1n;
+  let counter = [BigInt(cell), BigInt(step), BigInt(draw), 0x43525331n];
+  for (let round = 0n; round < 10n; round++) {
+    const keyFirst = (BigInt(seed) + round * 0x9e3779b9n) & wordMask;
+    const keySecond = (BigInt(scenario) + round * 0xbb67ae85n) & wordMask;
+    const first = 0xd2511f53n * counter[0];
+    const second = 0xcd9e8d57n * counter[2];
+    counter = [
+      (second >> 32n) ^ counter[1] ^ keyFirst,
+      second & wordMask,
+      (first >> 32n) ^ counter[3] ^ keySecond,
+      first & wordMask
+    ];
+  }
+  return Number(counter[0]);
 }
 
 export function referenceToken(

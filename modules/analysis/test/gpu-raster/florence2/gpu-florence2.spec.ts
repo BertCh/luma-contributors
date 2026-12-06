@@ -15,6 +15,8 @@ import {
   getFlorence2MemoryRowCount,
   getFlorence2WeightLayout
 } from '../../../src/raster-analysis/florence2/index';
+import {Florence2Nodes} from '../../../src/raster-analysis/florence2/florence2-nodes';
+import {windowAttention} from '../../../src/raster-analysis/florence2/florence2-vision';
 import {GPUVideoFrameTensor} from '../../../src/raster-analysis/video-frame-tensor/index';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {
@@ -193,7 +195,7 @@ it('matches DaViT and BART references with two-layer cache replay and same-posit
         ],
         body: `
         let mode = preparedInputMode[preparedInputModeOffset];
-        let visible = index != 0u || mode != 0u;
+        let visible = mode != 3u && (index != 0u || mode != 0u);
         validity[validityOffset + index] = select(0u, sourceValidity[sourceValidityOffset + index], visible);
         if (index == 0u) {
           complete[completeOffset] = select(sourceComplete[sourceCompleteOffset], 0u, mode == 2u);
@@ -265,7 +267,17 @@ it('matches DaViT and BART references with two-layer cache replay and same-posit
       return expected.token;
     };
 
+    const readCache = () =>
+      Promise.all(
+        cacheBuffers.flatMap(({key, values}) => [
+          readFloat32(key, capacity * model.width),
+          readFloat32(values, capacity * model.width)
+        ])
+      );
+    const headWidth = model.width / model.decoderHeadCount;
     const selected = await checkStep(2);
+    const freshLogits = await readUint32(logits, model.vocabularySize);
+    const freshCache = await readCache();
     expect(selected).toBe(8193);
     bias[8193] = originalBias[8193];
     bias[5] = 10;
@@ -278,13 +290,6 @@ it('matches DaViT and BART references with two-layer cache replay and same-posit
     expect(await readUint32(memoryComplete, 1)).toEqual([1]);
     compareFloats(await readFloat32(memory, memoryWords), memoryReference.flat());
 
-    const readCache = () =>
-      Promise.all(
-        cacheBuffers.flatMap(({key, values}) => [
-          readFloat32(key, capacity * model.width),
-          readFloat32(values, capacity * model.width)
-        ])
-      );
     const expectFailure = async () => {
       submitGraph(device, replay, undefined);
       expect(await readUint32(stepComplete, 1)).toEqual([0]);
@@ -302,13 +307,19 @@ it('matches DaViT and BART references with two-layer cache replay and same-posit
     memoryComplete.write(Uint32Array.of(0));
     await expectFailure();
     expect(await readCache()).toEqual(cacheBeforeFailure);
+    memoryComplete.write(Uint32Array.of(2));
+    await expectFailure();
+    expect(await readCache()).toEqual(cacheBeforeFailure);
     memoryComplete.write(Uint32Array.of(1));
+    token.write(Uint32Array.of(0xffffffff));
+    await expectFailure();
+    expect(await readCache()).toEqual(cacheBeforeFailure);
+    token.write(Uint32Array.of(5));
 
     // The legal-position step reaches the logit epilogue after writing all cache layers.
     weightBuffers[biasName].write(Float32Array.of(NaN));
     await expectFailure();
     const cacheAfterLateFailure = await readCache();
-    const headWidth = model.width / model.decoderHeadCount;
     cacheAfterLateFailure.forEach((values, index) => {
       for (let head = 0; head < model.decoderHeadCount; head++) {
         const start = head * capacity * headWidth;
@@ -333,6 +344,13 @@ it('matches DaViT and BART references with two-layer cache replay and same-posit
     while (prefix.length < model.positionCount) {
       await checkStep(6);
     }
+
+    // The position is absolute. Resubmitting the last slot directly uses the already
+    // committed prefix without playing the intervening commands again.
+    const finalWords = await readUint32(logits, model.vocabularySize);
+    prefix.pop();
+    await checkStep(6);
+    expect(await readUint32(logits, model.vocabularySize)).toEqual(finalWords);
 
     // The same well-formed texture and mask still reach Florence. Only the certificate changes.
     expect(await readUint32(memoryComplete, 1)).toEqual([1]);
@@ -371,6 +389,11 @@ it('matches DaViT and BART references with two-layer cache replay and same-posit
     expect(await readUint32(imageComplete, 1)).toEqual([1]);
     expect(await readUint32(imageValidity, 1)).toEqual([0]);
     expect(await readUint32(memoryComplete, 1)).toEqual([0]);
+    preparedInputMode.write(Uint32Array.of(3));
+    submitGraph(device, encodeCommands, undefined);
+    expect(await readUint32(imageValidity)).toEqual(Array(pixelCount).fill(0));
+    expect(await readUint32(memoryComplete, 1)).toEqual([0]);
+    expect((await readFloat32(memory, memoryWords)).every(Number.isNaN)).toBe(true);
     preparedInputMode.write(Uint32Array.of(1));
 
     weightBuffers[projection].write(Float32Array.of(NaN));
@@ -395,6 +418,98 @@ it('matches DaViT and BART references with two-layer cache replay and same-posit
     submitGraph(device, encodeCommands, undefined);
     expect(await readUint32(memoryComplete, 1)).toEqual([0]);
     expect((await readFloat32(memory, memoryWords)).every(Number.isNaN)).toBe(true);
+
+    // Restore the original input and weights. Every populated tail row gets a distinctive
+    // finite value, so reading any old row at reset or clearing the tail is observable.
+    weightBuffers[columns].write(fixture.weightData[columns]);
+    bias[8193] = 10;
+    bias[6] = originalBias[6];
+    bias[7] = originalBias[7];
+    weightBuffers[biasName].write(bias);
+    submitGraph(device, encodeCommands, undefined);
+    expect(await readUint32(memoryComplete, 1)).toEqual([1]);
+    cacheBuffers
+      .flatMap(({key, values}) => [key, values])
+      .forEach((buffer, cacheIndex) => {
+        buffer.write(
+          Float32Array.from(
+            {length: capacity * model.width},
+            (_, word) => (word + 1) * (cacheIndex + 1) * 0.25
+          )
+        );
+      });
+    const populatedCache = await readCache();
+    prefix.length = 0;
+    expect(await checkStep(2)).toBe(selected);
+    expect(await readUint32(logits, model.vocabularySize)).toEqual(freshLogits);
+    const resetCache = await readCache();
+    resetCache.forEach((words, cacheIndex) => {
+      for (let head = 0; head < model.decoderHeadCount; head++) {
+        const first = head * capacity * headWidth;
+        const next = first + headWidth;
+        const end = first + capacity * headWidth;
+        expect(words.slice(first, next)).toEqual(freshCache[cacheIndex].slice(first, next));
+        expect(words.slice(next, end)).toEqual(populatedCache[cacheIndex].slice(next, end));
+      }
+    });
+
+    bias.set(originalBias);
+    weightBuffers[biasName].write(bias);
+    await checkStep(4);
+    const firstHistory = await readFloat32(logits, model.vocabularySize);
+    prefix.length = 0;
+    await checkStep(5);
+    await checkStep(4);
+    const secondHistory = await readFloat32(logits, model.vocabularySize);
+    const left = referenceDecode(memoryReference, [2, 4], fixture.weightData, model).logits;
+    const right = referenceDecode(memoryReference, [5, 4], fixture.weightData, model).logits;
+    const distinguishingWord = left.reduce(
+      (best, value, word) =>
+        Math.abs(value - right[word]) > Math.abs(left[best] - right[best]) ? word : best,
+      0
+    );
+    // Both per-history logit vectors use the same existing encoder/decoder float32 bound.
+    // A separation greater than twice that bound cannot be explained by the two errors.
+    expect(Math.abs(left[distinguishingWord] - right[distinguishingWord])).toBeGreaterThan(
+      2 * 3e-4
+    );
+    expect(Math.sign(firstHistory[distinguishingWord] - secondHistory[distinguishingWord])).toBe(
+      Math.sign(left[distinguishingWord] - right[distinguishingWord])
+    );
+
+    let state = 0x2b8f35ac;
+    const choose = () => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return 3 + ((state >>> 8) % (model.vocabularySize - 3));
+    };
+    // Reuse both pipelines with dissimilar encoder prompts and decode inputs. A fixed
+    // logit bias separates the argmax while every logit is still tested against BART.
+    bias[8193] = 10;
+    weightBuffers[biasName].write(bias);
+    for (let scene = 0; scene < 20; scene++) {
+      const prompt = Uint32Array.of(0, choose(), 2);
+      const inputToken = choose();
+      tokens.write(prompt);
+      const expectedMemory = referenceEncode({...fixture, prompt}, model);
+      submitGraph(device, encodeCommands, undefined);
+      token.write(Uint32Array.of(inputToken));
+      position.write(Uint32Array.of(0));
+      submitGraph(device, replay, undefined);
+      const expected = referenceDecode(expectedMemory, [inputToken], fixture.weightData, model);
+      const [encoderStatus, decoderStatus, selection, actualMemory, actualLogits] =
+        await Promise.all([
+          readUint32(memoryComplete, 1),
+          readUint32(stepComplete, 1),
+          readUint32(nextToken, 1),
+          readFloat32(memory, memoryWords),
+          readFloat32(logits, model.vocabularySize)
+        ]);
+      expect(encoderStatus).toEqual([1]);
+      expect(decoderStatus).toEqual([1]);
+      expect(selection).toEqual([expected.token]);
+      compareFloats(actualMemory, expectedMemory.flat());
+      compareFloats(actualLogits, expected.logits);
+    }
   } finally {
     decodeCommands?.destroy();
     encodeCommands?.destroy();
@@ -402,3 +517,76 @@ it('matches DaViT and BART references with two-layer cache replay and same-posit
     for (const buffer of owned.reverse()) buffer.destroy();
   }
 }, 240_000);
+
+it('partitions and crops every padded window when one window fits each batch', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const graph = new GPUCommandGraph(device);
+  const owned: Buffer[] = [];
+  const input = (id: string, values: Float32Array) => {
+    const buffer = createInputBuffer(device, values);
+    owned.push(buffer);
+    const resource = graph.importBuffer(
+      {id, byteLength: buffer.byteLength, usage: buffer.usage},
+      buffer
+    );
+    return graph.createDataView(resource, {
+      format: 'float32',
+      length: values.length
+    });
+  };
+  const source = input('grid', Float32Array.of(1, 2, 4, 8, 16, 32, 64, 128, 256));
+  const weights = {
+    'window.qkv.weight': input('qkv-weight', Float32Array.of(0, 0, 1)),
+    'window.qkv.bias': input('qkv-bias', Float32Array.of(0, 0, 0))
+  };
+  const output = createOutputBuffer(device, 9);
+  owned.push(output);
+  let compiled: ReturnType<typeof graph.compile> | undefined;
+  try {
+    const builder = new Florence2Nodes(graph, 'one-window-per-batch', weights);
+    const attended = windowAttention(
+      builder,
+      {values: source, rows: 9, width: 1},
+      'window',
+      3,
+      2,
+      1,
+      1
+    );
+    const destination = graph.createDataView(
+      graph.importBuffer(
+        {
+          id: 'cropped-grid',
+          byteLength: output.byteLength,
+          usage: output.usage
+        },
+        output
+      ),
+      {format: 'float32', length: 9}
+    );
+    builder.kernel(
+      'read-window-batches',
+      9,
+      [
+        ['attended', attended.values],
+        ['output', destination, 'read_write']
+      ],
+      'output[outputOffset + index] = attended[attendedOffset + index];'
+    );
+    for (const node of builder.nodes) graph.add(node);
+    compiled = graph.compile();
+    submitGraph(device, compiled, undefined);
+    // Zero Q and K give equal weights, and the exact sums and divisions by four are dyadic.
+    // Up to four weighted terms, exp at zero and the final division fit a conservative
+    // 16 unit roundoffs per nonnegative result (there is no cancellation).
+    const expected = [27 / 4, 27 / 4, 36 / 4, 27 / 4, 27 / 4, 36 / 4, 192 / 4, 192 / 4, 256 / 4];
+    const actual = await readFloat32(output, 9);
+    for (const [index, value] of expected.entries()) {
+      expect(Math.abs(actual[index] - value)).toBeLessThanOrEqual(value * 16 * 2 ** -24);
+    }
+  } finally {
+    compiled?.destroy();
+    for (const buffer of owned.reverse()) buffer.destroy();
+  }
+});

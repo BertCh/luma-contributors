@@ -28,11 +28,12 @@ import {
 /** Named GPUGraph values for GPUObjectRelations. */
 export type ObjectRelationsOperationProps = Omit<
   GPUObjectRelationsProps,
-  'boxes' | 'inputComplete' | 'parameters' | 'output'
+  'boxes' | 'liveCount' | 'inputComplete' | 'parameters' | 'output'
 > & {
   boxes: string;
   /** Number of 16-word records. Determines the named output lengths. */
   objectCount: number;
+  liveCount?: string;
   inputComplete?: string;
   parameters?: string;
   output: Record<Exclude<keyof GPUObjectRelationsOutput, 'status'>, string> & {
@@ -47,6 +48,7 @@ export class GPUObjectRelationsOperation extends GPUContributorOperation {
       'id',
       'spatialContext',
       'boxes',
+      'liveCount',
       'objectCount',
       'inputComplete',
       'parameters',
@@ -63,7 +65,7 @@ export class GPUObjectRelationsOperation extends GPUContributorOperation {
       'maximumUpAngleDegrees'
     ]);
     const id = props.id ?? OBJECT_RELATIONS_ID;
-    const {objectCount, boxes, inputComplete, parameters, output: outputNames} = props;
+    const {objectCount, boxes, liveCount, inputComplete, parameters, output: outputNames} = props;
     const spatialContext = resolveObjectRelationsSpatialContext(id, props.spatialContext);
     validateCapacity(
       id,
@@ -117,6 +119,7 @@ export class GPUObjectRelationsOperation extends GPUContributorOperation {
       id,
       inputs: {
         boxes,
+        ...(liveCount === undefined ? {} : {liveCount}),
         ...(inputComplete === undefined ? {} : {inputComplete}),
         ...(parameters === undefined ? {} : {parameters})
       },
@@ -143,6 +146,7 @@ export class GPUObjectRelationsOperation extends GPUContributorOperation {
           id,
           spatialContext,
           boxes: boxView,
+          liveCount: liveCount === undefined ? undefined : getView('liveCount', 'uint32'),
           inputComplete:
             inputComplete === undefined ? undefined : getView('inputComplete', 'uint32'),
           parameters: parameters === undefined ? undefined : getView('parameters', 'float32'),

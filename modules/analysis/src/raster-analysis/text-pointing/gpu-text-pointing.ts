@@ -570,9 +570,11 @@ export class GPUTextPointing implements GPUCommandNodeProducer {
     this.plan = capturePlan(props);
     this.id = this.plan.id;
     this.output = this.plan.output;
-    // Includes the delegated box NMS (at most 64), dot or patch stages, reductions and writes.
+    // Includes box NMS (at most 64), dot or patch stages, reductions and writes.
     // Each mask adds at most 64 nodes for the banded transform, argmax reductions and adapter.
-    this.estimatedCommandNodeCount = 96 + 64 * this.plan.masks.length;
+    // Phrase proposals also require a sort by original source-row IDs.
+    this.estimatedCommandNodeCount =
+      96 + 64 * this.plan.masks.length + (this.plan.query.kind === 'phrase-selected' ? 64 : 0);
     validateCommandNodeBudget(this.id, this.estimatedCommandNodeCount);
   }
 
@@ -600,7 +602,7 @@ export class GPUTextPointing implements GPUCommandNodeProducer {
     const scratchSizes: Record<string, number> = {
       'clipped boxes': capacity * 16,
       'NMS pair matrix': capacity * Math.ceil(capacity / 32) * 4,
-      'NMS selected rows and scores': outputCapacity * 4,
+      'NMS selected rows': outputCapacity * 4,
       'patch cosine scores': query.kind === 'dinov2' ? query.patchCount * 4 : 0
     };
     if (masks.length) {

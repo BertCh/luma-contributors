@@ -132,12 +132,15 @@ fn findNearestPixel(pixel: vec2f, pixelWords: vec2u, lower: vec2i) -> PixelGeome
 fn getPixelGeometry(pixelWords: vec2u) -> PixelGeometry {
   let pixel = bitcast<vec2f>(pixelWords);
   if (!isFiniteValue(pixel.x) || !isFiniteValue(pixel.y)) { return missingGeometry(); }
-  if (any(pixel < vec2f(0.0)) || any(pixel > vec2f(f32(WIDTH - 1), f32(HEIGHT - 1)))) {
+  let imageSize = vec2f(f32(WIDTH), f32(HEIGHT));
+  if (any(pixel < vec2f(-0.5)) || any(pixel >= imageSize - vec2f(0.5))) {
     return missingGeometry();
   }
   let lower = vec2i(floor(pixel));
-  let interpolated = interpolatePixel(pixel, lower);
-  if (interpolated.valid) { return interpolated; }
+  if (all(pixel >= vec2f(0.0)) && all(pixel <= imageSize - vec2f(1.0))) {
+    let interpolated = interpolatePixel(pixel, lower);
+    if (interpolated.valid) { return interpolated; }
+  }
   return findNearestPixel(pixel, pixelWords, lower);
 }
 `;

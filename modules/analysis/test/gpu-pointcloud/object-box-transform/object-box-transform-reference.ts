@@ -185,7 +185,7 @@ export function transformReferenceBoxes(
       !bounded(box.size) ||
       box.size.some(extent => extent <= 0) ||
       !(box.yaw >= Math.fround(-Math.PI / 2) && box.yaw <= MAXIMUM_YAW) ||
-      !usableDirection(projectedSeed(sourceUp, box.up))
+      directionLength(projectedSeed(sourceUp, box.up)) < 2 ** -20
     ) {
       return {...box, center: MISSING, yaw: NaN, up, flags: flags | BOX_FLAGS.uncertifiedGeometry};
     }

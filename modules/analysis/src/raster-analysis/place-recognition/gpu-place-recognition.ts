@@ -378,10 +378,10 @@ function resolvePlaceRecognitionProps(props: GPUPlaceRecognitionProps) {
     frameStamp
   });
 
-  // Seven local passes, three optional whitening passes, and the published search's one
+  // Seven local passes, four optional whitening passes, and the published search's one
   // initialization plus prep, count and search passes for each bounded dataset tile.
   const estimatedCommandNodeCount =
-    7 + (whitening ? 3 : 0) + 1 + 3 * Math.ceil(database.capacity / SEARCH_TILE_SIZE);
+    7 + (whitening ? 4 : 0) + 1 + 3 * Math.ceil(database.capacity / SEARCH_TILE_SIZE);
   validateCommandNodeBudget(id, estimatedCommandNodeCount);
   return {
     graph,

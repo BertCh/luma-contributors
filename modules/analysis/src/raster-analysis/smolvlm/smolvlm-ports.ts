@@ -170,7 +170,8 @@ export function captureSmolVLMContinuation(
   const layerWords = capacity * keyValueHeadCount * headWidth;
   const tableWords = (capacity * headWidth) / 2;
   const views: Record<string, GraphDataView> = {};
-  const caches = layers.map((layer: GPUSmolVLMContinuation['layers'][number], index) => {
+  const caches = Array.from({length: model.textLayerCount}, (_, index) => {
+    const layer = layers[index];
     const path = `continuation.layers[${index}]`;
     validateRequirement(id, Boolean(layer), `${path} must supply key, values and count`);
     const {key, values, count} = layer;

@@ -97,7 +97,7 @@ export type GPUObjectPropagationProps = {
   /** Optional reference and step-flow certificates. Each supplied word must equal one. */
   inputComplete?: GraphDataView<'uint32'>;
   flowComplete?: GraphDataView<'uint32'>;
-  /** Optional one-word uint32 source-frame gap of at least one. An absent or zero word uses one. */
+  /** Optional one-word uint32 source-frame gap. Omission uses one; zero withholds propagation. */
   frameGap?: GraphDataView<'uint32'>;
   /** Packed float32 threshold from getGPUObjectPropagationParameterValues, writable on replay. */
   parameters: GraphDataView<'float32'>;

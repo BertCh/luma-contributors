@@ -13,6 +13,8 @@ import {
 } from '../../analysis-core/contracts-camera-geometry/camera-geometry-oracle';
 import {packReferenceBoxes, type ReferenceBox} from './object-box-transform-reference';
 
+import {createSeededRandom} from '../../utils/wgsl-module-harness';
+
 export const IDENTITY_POSE = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
 
 export const TRANSLATED_QUARTER_TURN = new Float32Array([0, -1, 0, 10, 1, 0, 0, 20, 0, 0, 1, 30]);
@@ -229,4 +231,47 @@ export function makeWeightedCenterFixture() {
     {...unsupported, objectId: 18}
   ]);
   return {boxes, objectCount: 4};
+}
+
+export function makeSeededTransformPairs() {
+  const random = createSeededRandom(0x24dfba79);
+  const quantized = (scale: number) => Math.floor(random() * scale) / 8;
+  const pairs = Array.from({length: 24}, (_, objectId) => {
+    const first = makeBox({
+      objectId,
+      center: [2 + quantized(48), -3 + quantized(19), 4 + quantized(45)],
+      size: [2 + quantized(16), 0.5 + quantized(8), 1 + quantized(9)],
+      yaw: 0,
+      supportPixelCount: 1
+    });
+    const second = makeBox({
+      ...first,
+      center: [first.center[0] + 1 + quantized(20), first.center[1] - 0.5, first.center[2] + 0.25],
+      supportPixelCount: 3
+    });
+    return [first, second] as const;
+  });
+  const boxes = pairs.flat();
+  // The quarter turn sends +X to +Y and +Y to -X. Record extents stay in local-axis order.
+  const targetCenter = ([first, second, third]: ReferenceBox['center']): ReferenceBox['center'] => [
+    10 - second,
+    20 + first,
+    30 + third
+  ];
+  const expected = boxes.map(box => ({
+    ...box,
+    center: targetCenter(box.center)
+  }));
+  const fused = pairs.map(([first, second]) => ({
+    center: targetCenter(
+      first.center.map(
+        (component, axis) => (component + 3 * second.center[axis]) / 4
+      ) as unknown as ReferenceBox['center']
+    ),
+    size: first.size.map(
+      (extent, axis) => extent + 1.5 * Math.abs(first.center[axis] - second.center[axis])
+    ),
+    supportPixelCount: 4
+  }));
+  return {boxes, expected, fused};
 }

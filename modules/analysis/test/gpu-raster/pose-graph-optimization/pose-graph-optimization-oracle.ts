@@ -146,7 +146,8 @@ function exponential(tangent: number[]): Pose {
 }
 
 function logarithm(pose: Pose): number[] {
-  const sign = pose.rotation[3] < 0 ? -1 : 1;
+  const firstNonzero = pose.rotation.slice(0, 3).find(component => component !== 0) ?? 0;
+  const sign = pose.rotation[3] < 0 || (pose.rotation[3] === 0 && firstNonzero < 0) ? -1 : 1;
   const sine = Math.hypot(...pose.rotation.slice(0, 3));
   const factor = sine === 0 ? 2 : (2 * Math.atan2(sine, sign * pose.rotation[3])) / sine;
   const rotation = pose.rotation.slice(0, 3).map(value => sign * factor * value);
@@ -346,4 +347,130 @@ export function createSquareLoopFixture(): PoseGraphFixture {
     relativePoses: Float32Array.from(measured.flatMap(packPose)),
     information: Float32Array.from(information)
   };
+}
+
+/** Closed-form pose pairs with noncommuting absolute rotations and a coupled translation cost. */
+export function createSeededPosePairs() {
+  let seed = 0x568dd501;
+  const coordinate = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return (((seed >>> 16) % 25) - 12) / 8;
+  };
+  return Array.from({length: 24}, (_, index) => {
+    const anchor = [coordinate(), coordinate(), coordinate()];
+    const measurement = [coordinate(), coordinate(), coordinate()];
+    const target = [
+      anchor[0] - measurement[1],
+      anchor[1] + measurement[0],
+      anchor[2] + measurement[2]
+    ];
+    const error = [0.125 + Math.abs(coordinate()), coordinate(), coordinate()];
+    const initial = target.map((value, axis) => value + error[axis]);
+    const information = identity(6);
+    information[3][3] = 1.5;
+    information[4][4] = 4;
+    information[5][5] = 2;
+    information[3][4] = information[4][3] = 0.25;
+    const rotationWord = Math.SQRT1_2;
+    const initialPoses = Float32Array.of(
+      0,
+      0,
+      rotationWord,
+      rotationWord,
+      ...anchor,
+      rotationWord,
+      0,
+      0,
+      rotationWord,
+      ...initial
+    );
+    const fixture: PoseGraphFixture = {
+      edgeNodes: Uint32Array.of(0, 1),
+      initialPoses,
+      relativePoses: Float32Array.of(0.5, -0.5, -0.5, 0.5, ...measurement),
+      information: Float32Array.from(packInformation(information))
+    };
+    const initialMatrices = Float32Array.of(
+      0,
+      1,
+      0,
+      -anchor[1],
+      -1,
+      0,
+      0,
+      anchor[0],
+      0,
+      0,
+      1,
+      -anchor[2],
+      1,
+      0,
+      0,
+      -initial[0],
+      0,
+      0,
+      1,
+      -initial[2],
+      0,
+      -1,
+      0,
+      initial[1]
+    );
+    const destinationToSource = Float32Array.of(
+      0,
+      0,
+      -1,
+      measurement[0],
+      -1,
+      0,
+      0,
+      measurement[1],
+      0,
+      1,
+      0,
+      measurement[2]
+    );
+    const sourceToDestination = Float32Array.of(
+      0,
+      -1,
+      0,
+      measurement[1],
+      0,
+      0,
+      1,
+      -measurement[2],
+      -1,
+      0,
+      0,
+      measurement[0]
+    );
+    const wantedMatrices = initialMatrices.slice();
+    wantedMatrices[15] = -target[0];
+    wantedMatrices[19] = -target[2];
+    wantedMatrices[23] = target[1];
+    // World-to-destination is Rx(-90), so the translation residual is (ex, ez, -ey).
+    const [errorX, errorY, errorZ] = error;
+    const squared = 1.5 * errorX ** 2 + 4 * errorZ ** 2 + 2 * errorY ** 2 + 0.5 * errorX * errorZ;
+    const loss = (['quadratic', 'huber', 'cauchy'] as const)[index % 3];
+    const lossScale = 0.5 + (index % 4) / 4;
+    const radius = Math.sqrt(squared);
+    const objective =
+      loss === 'cauchy'
+        ? 0.5 * lossScale ** 2 * Math.log(1 + squared / lossScale ** 2)
+        : loss === 'huber' && radius > lossScale
+          ? lossScale * radius - 0.5 * lossScale ** 2
+          : 0.5 * squared;
+    return {
+      fixture,
+      initialMatrices,
+      wantedMatrices,
+      destinationToSource,
+      sourceToDestination,
+      target,
+      objective,
+      loss,
+      lossScale,
+      lossCode: index % 3
+    };
+  });
 }

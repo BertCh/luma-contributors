@@ -25,15 +25,22 @@ import type {
 export type PerceptionGraphStage<Parameters> = Readonly<{
   compiled: CompiledGPUCommandGraph<Parameters>;
   encodeOptions: GPUCommandGraphEncodeOptions<Parameters>;
-  /** The node that publishes the slot. Required for a multi-node graph with conditions. */
+  /** The slot writer. Required for a multi-node graph containing conditional or indirect nodes. */
   outputNodeId?: string;
 }>;
 
 export type PerceptionGraphRunnerProps<Parameters> = Readonly<{
   device: Device;
   scheduler: PerceptionScheduler;
-  /** Resolve resident bindings and a compiled graph for the selected input shape. */
-  prepareStage: (run: PerceptionStageRun) => PerceptionGraphStage<Parameters> | undefined;
+  /**
+   * Resolve resident bindings and a compiled graph for the selected input shape. Call
+   * reportOutputWrite before any preparation-time queue operation that may mutate the output slot.
+   * Without this notification the runner assumes preparation leaves the cached slot untouched.
+   */
+  prepareStage: (
+    run: PerceptionStageRun,
+    reportOutputWrite: () => void
+  ) => PerceptionGraphStage<Parameters> | undefined;
   /** Defaults to true. Timestamped graphs use separate compute passes. */
   timestamps?: boolean;
 }>;
@@ -126,38 +133,71 @@ export class PerceptionGraphRunner<Parameters = void> {
         timings: [...this.timings, ...(frame.timings ?? [])]
       },
       (run): PerceptionStageSubmission => {
-        const graph = this.prepareStage(run);
-        if (!graph) return false;
-        validateRequirement(
-          this.scheduler.id,
-          graph.compiled.device === this.device,
-          'prepareStage must return a compiled graph on the runner device'
-        );
-        const {compiled, encodeOptions, outputNodeId} = graph;
-        const {nodes, conditionalNodeCount} = compiled.preflight;
-        validateRequirement(
-          this.scheduler.id,
-          nodes.length <= 1 || conditionalNodeCount === 0 || outputNodeId !== undefined,
-          'prepareStage.outputNodeId must identify the writer for a conditional multi-node graph'
-        );
-        const outputNode =
-          outputNodeId === undefined
-            ? nodes.length === 1
-              ? nodes[0]
-              : undefined
-            : nodes.find(node => node.id === outputNodeId);
-        validateRequirement(
-          this.scheduler.id,
-          outputNodeId === undefined || outputNode !== undefined,
-          'prepareStage.outputNodeId must name a node in the compiled graph'
-        );
-        validateRequirement(
-          this.scheduler.id,
-          outputNode?.condition?.source !== 'gpu',
-          'prepareStage.outputNodeId must name a writer whose execution is known at encode time'
-        );
         this.enqueueAttempted = false;
+        let preparationWroteOutput = false;
+        const reportOutputWrite = () => {
+          preparationWroteOutput = true;
+          this.enqueueAttempted = true;
+        };
+        const skippedWriter = () => {
+          validateRequirement(
+            this.scheduler.id,
+            !preparationWroteOutput,
+            'prepareStage must enqueue its writer after modifying a published slot'
+          );
+        };
         try {
+          const graph = this.prepareStage(run, reportOutputWrite);
+          if (!graph) {
+            skippedWriter();
+            return false;
+          }
+          validateRequirement(
+            this.scheduler.id,
+            graph.compiled.device === this.device,
+            'prepareStage must return a compiled graph on the runner device'
+          );
+          const {compiled, encodeOptions, outputNodeId} = graph;
+          const {nodes, conditionalNodeCount} = compiled.preflight;
+          const usesIndirect = (node: (typeof nodes)[number]) =>
+            node.resources?.some(resource => resource.usage === 'indirect');
+          validateRequirement(
+            this.scheduler.id,
+            nodes.length <= 1 || outputNodeId !== undefined || conditionalNodeCount === 0,
+            'prepareStage.outputNodeId must identify the writer for a conditional multi-node graph'
+          );
+          validateRequirement(
+            this.scheduler.id,
+            nodes.length <= 1 || outputNodeId !== undefined || !nodes.some(usesIndirect),
+            'prepareStage.outputNodeId must identify the writer for a multi-node graph with indirect work'
+          );
+          // createFillNode emits this metadata for its zero-component compute
+          // variant. Other nodes can record work with an unspecified command count.
+          const isEmptyFill = (node: (typeof nodes)[number]) =>
+            node.type === 'compute' &&
+            node.variant === 'fill' &&
+            node.commandCount === 0 &&
+            node.resources?.length === 0;
+          const outputNode =
+            outputNodeId === undefined
+              ? nodes.length === 1
+                ? nodes[0]
+                : undefined
+              : nodes.find(node => node.id === outputNodeId);
+          validateRequirement(
+            this.scheduler.id,
+            outputNodeId === undefined || outputNode !== undefined,
+            'prepareStage.outputNodeId must name a node in the compiled graph'
+          );
+          validateRequirement(
+            this.scheduler.id,
+            !outputNode || (outputNode.condition?.source !== 'gpu' && !usesIndirect(outputNode)),
+            'prepareStage.outputNodeId must name a writer whose execution is known at encode time'
+          );
+          if (nodes.every(isEmptyFill)) {
+            skippedWriter();
+            return false;
+          }
           const submitted = submitGPUCommandGraphWithTimings(
             this.submissionDevice,
             compiled,
@@ -167,10 +207,16 @@ export class PerceptionGraphRunner<Parameters = void> {
           const timedStage = {run, submitted, published: false};
           timedStages.push(timedStage);
           const stats = submitted.encoding.stats;
-          if (stats.nodeCount === 0) return false;
+          if (stats.nodeCount === 0) {
+            skippedWriter();
+            return false;
+          }
           if (outputNode) {
             const encoded = stats.nodes.find(node => node.id === outputNode.id);
-            if (!encoded || encoded.condition?.outcome === 'skipped') return {enqueued: true};
+            if (isEmptyFill(outputNode) || !encoded || encoded.condition?.outcome === 'skipped') {
+              skippedWriter();
+              return {enqueued: true};
+            }
           }
           timedStage.published = true;
           return true;

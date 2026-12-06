@@ -3,14 +3,14 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPUCommandGraph, GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
 import {
   getGPUCameraRecordLoadWGSL,
   GPU_CAMERA_AVAILABILITY,
   GPU_CAMERA_GEOMETRY_WGSL,
   GPU_FRAME_STAMP_LAYOUT,
   GPU_PINHOLE_RECORD_LAYOUT,
-  GPU_POSE_RECORD_LAYOUT,
-  GPU_POSE_RIGIDITY_TOLERANCE
+  GPU_POSE_RECORD_LAYOUT
 } from '../../analysis-core/contracts/camera-geometry';
 import {createContributorTransientView} from '../../analysis-core/kernels/contributor-transient-view';
 import {UINT64_WGSL} from '../../analysis-core/kernels/uint64-wgsl';
@@ -27,7 +27,8 @@ import {
   getWGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GPU_VOLUME_OCCUPANCY_FUSION_LOG_ODDS_SCALE} from '../voxelization/occupancy-fusion/occupancy-fusion-parameters';
-import {VOXEL_PLANE_ARITHMETIC_WGSL} from '../voxelization/voxelization-predicates-wgsl';
+import {SPLAT_FRAME_DYADIC_WGSL} from '../../splat-analysis/operations/splat-frame-dyadic-wgsl';
+import {VALID_MATRIX_POSE_BASIS_WGSL} from '../../analysis-core/contracts/pose-record-convert-kernels';
 import {
   BIRDS_EYE_VIEW_PROBABILITY_SCALE,
   BIRDS_EYE_VIEW_PROBABILITY_TOLERANCE_DENOMINATOR,
@@ -86,21 +87,7 @@ ${GPU_CAMERA_GEOMETRY_WGSL}
 `;
 
 const VALIDATE_TRANSFORM_WGSL = /* wgsl */ `
-${VOXEL_PLANE_ARITHMETIC_WGSL}
-
-fn hasValidGramEntry(left: vec3f, right: vec3f, diagonal: bool) -> bool {
-  const denominator: u32 = ${BIRDS_EYE_VIEW_RIGID_TOLERANCE_DENOMINATOR}u;
-  var sum: VoxelSum;
-  for (var component = 0u; component < 3u; component++) {
-    addScaledVoxelProduct(&sum, vec3f(left[component], right[component], 1.0), denominator, false);
-  }
-  let expected = select(0.0, f32(denominator), diagonal);
-  // Compare the exact scaled Gram entry to expected ± 1, without rounding a norm near one.
-  addVoxelProduct(&sum, vec3f(expected + 1.0, 1.0, 1.0), true);
-  if (voxelSumSign(&sum) > 0) { return false; }
-  addVoxelProduct(&sum, vec3f(2.0, 1.0, 1.0), false);
-  return voxelSumSign(&sum) >= 0;
-}
+${VALID_MATRIX_POSE_BASIS_WGSL}
 
 fn isValidTransform(pose: array<f32, ${GPU_POSE_RECORD_LAYOUT.wordCount}>, usesSharedRecord: bool) -> bool {
   let rotation = poseRecordRotation(pose);
@@ -114,22 +101,12 @@ fn isValidTransform(pose: array<f32, ${GPU_POSE_RECORD_LAYOUT.wordCount}>, usesS
       any(abs(third) > vec3f(2.0))) {
     return false;
   }
-  if (usesSharedRecord) {
-    // The margin covers f32 evaluation of the shared host Gram and determinant checks.
-    let tolerance = ${GPU_POSE_RIGIDITY_TOLERANCE} + 0.000002;
-    let identityRows = mat3x3f(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, 1.0));
-    let rowError = rotation * rowsMatrix - identityRows;
-    let columnError = rowsMatrix * rotation - identityRows;
-    for (var axis = 0u; axis < 3u; axis++) {
-      if (any(abs(rowError[axis]) > vec3f(tolerance)) ||
-          any(abs(columnError[axis]) > vec3f(tolerance))) { return false; }
-    }
-    return abs(determinant(rotation) - 1.0) <= tolerance;
-  }
+  if (usesSharedRecord) { return poseConvertIsRigid(rotation); }
   var rows = array<vec3f, 3>(first, second, third);
   for (var left = 0u; left < 3u; left++) {
     for (var right = left; right < 3u; right++) {
-      if (!hasValidGramEntry(rows[left], rows[right], left == right)) { return false; }
+      if (!hasValidMappingGramEntry(rows[left], rows[right], left == right,
+      ${BIRDS_EYE_VIEW_RIGID_TOLERANCE_DENOMINATOR}u)) { return false; }
     }
   }
   // The Gram bound above makes the determinant's magnitude close to one. Only its sign is needed.
@@ -211,7 +188,10 @@ fn depositProbabilityMass(pixelIndex: u32, cellBase: u32) {
   // contract-allow: single-invocation CLASS_COUNT is capped at 32 at construction.
   for (var classIndex = 0u; classIndex < CLASS_COUNT; classIndex++) {
     let probability = classInputs[pixelBase + classIndex];
-    if (!isFiniteValue(probability) || probability < 0.0 || probability > 1.0) {
+    let bits = bitcast<u32>(probability);
+    let magnitude = bits & 0x7fffffffu;
+    // Preserve the sign test on devices that flush subnormal f32 operands.
+    if (magnitude > 0x3f800000u || ((bits >> 31u) != 0u && magnitude != 0u)) {
       atomicAdd(&diagnostics[diagnosticsOffset + INVALID_COUNT_WORD], 1u);
       return;
     }
@@ -448,6 +428,79 @@ override GRID_HEIGHT: u32;
 override IMAGE_WIDTH: u32;
 override MAXIMUM_CELL_VISITS: u32;
 ${BIRDS_EYE_VIEW_TRAVERSAL_WGSL}
+${SCALED_QUOTIENT_WGSL}
+${SPLAT_FRAME_DYADIC_WGSL}
+fn getGroundReturnCell(endpoint: vec3f, placement: GroundPlacement, dimensions: vec2u) -> vec2i {
+  return vec2i(
+    getPointVoxelAxis(endpoint.x, placement.origin.x, placement.cellSize, dimensions.x),
+    getPointVoxelAxis(endpoint.y, placement.origin.y, placement.cellSize, dimensions.y)
+  );
+}
+
+fn isGroundObstacleHeight(height: f32, placement: GroundPlacement) -> bool {
+  let heightKey = getHeightKey(height);
+  return heightKey >= getHeightKey(placement.minimumHeight) &&
+    heightKey <= getHeightKey(placement.maximumHeight);
+}
+
+fn isRoundedGroundReturnOnBoundary(
+  start: vec3f, endpoint: vec3f, cell: vec2i, placement: GroundPlacement, dimensions: vec2u
+) -> bool {
+  for (var axis = 0u; axis < 2u; axis++) {
+    if (endpoint[axis] == start[axis]) { continue; }
+    // A rounded return on the upper border is already outside the grid.
+    let face = select(f32(dimensions[axis]), f32(cell[axis]), cell[axis] >= 0);
+    if (compareVoxelPlane(endpoint[axis], placement.origin[axis], placement.cellSize, face) == 0) {
+      return true;
+    }
+  }
+  return endpoint.z != start.z &&
+    (endpoint.z == placement.minimumHeight || endpoint.z == placement.maximumHeight);
+}
+
+fn getGroundRayRemainder(pixel: f32, principal: f32, depth: f32, focal: f32, rounded: f32) -> f32 {
+  let residual = sumFrameTerms(getFrameProduct(pixel, depth), getFrameProduct(-principal, depth),
+    getFrameProduct(-rounded, focal), FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
+  return getScaledQuotient(getFrameDyadicFraction(residual), focal, 1.0, residual.exponent + 121);
+}
+
+fn getGroundRotatedCoordinate(axis: vec3f, high: vec3f, low: vec3f, origin: f32) -> FrameDyadic {
+  let lowPart = sumFrameTerms(getFrameProduct(axis.x, low.x), getFrameProduct(axis.y, low.y),
+    getFrameProduct(axis.z, low.z), FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
+  return sumFrameTerms(getFrameProduct(axis.x, high.x), getFrameProduct(axis.y, high.y),
+    getFrameProduct(axis.z, high.z), getFrameProduct(origin, 1.0), lowPart);
+}
+
+fn getGroundCoordinateWords(value: FrameDyadic) -> vec2f {
+  let high = getFrameDyadicValue(value);
+  let low = sumFrameTerms(value, getFrameProduct(-high, 1.0),
+    FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
+  return vec2f(high, getFrameDyadicValue(low));
+}
+
+fn getGroundPreciseEndpoint(
+  high: vec3f, low: vec3f, cameraRotation: mat3x3f, rigRotation: mat3x3f, start: vec3f
+) -> vec3f {
+  let cameraAxes = transpose(cameraRotation);
+  let rigAxes = transpose(rigRotation);
+  let first = getGroundCoordinateWords(getGroundRotatedCoordinate(cameraAxes[0], high, low, 0.0));
+  let second = getGroundCoordinateWords(getGroundRotatedCoordinate(cameraAxes[1], high, low, 0.0));
+  let third = getGroundCoordinateWords(getGroundRotatedCoordinate(cameraAxes[2], high, low, 0.0));
+  let rigHigh = vec3f(first.x, second.x, third.x);
+  let rigLow = vec3f(first.y, second.y, third.y);
+  return vec3f(
+    getFrameDyadicValue(getGroundRotatedCoordinate(rigAxes[0], rigHigh, rigLow, start.x)),
+    getFrameDyadicValue(getGroundRotatedCoordinate(rigAxes[1], rigHigh, rigLow, start.y)),
+    getFrameDyadicValue(getGroundRotatedCoordinate(rigAxes[2], rigHigh, rigLow, start.z))
+  );
+}
+
+fn getDepthScaledRayComponent(pixelOffset: f32, depth: f32, focal: f32) -> f32 {
+  let offsetParts = frexp(pixelOffset);
+  let depthParts = frexp(depth);
+  return getScaledQuotient(offsetParts.fract * depthParts.fract, focal, 1.0,
+    offsetParts.exp + depthParts.exp);
+}
 ${classProbabilities ? PROBABILITY_WGSL : ''}
 `,
         body: /* wgsl */ `
@@ -461,15 +514,58 @@ if (!isFiniteValue(axialDepth) || axialDepth <= 0.0) {
 }
 let pixel = vec2f(f32(index % IMAGE_WIDTH), f32(index / IMAGE_WIDTH));
 let packedBase = cameraParametersOffset;
-let cameraPoint = unprojectPinhole(pixel, axialDepth, loadCameraIntrinsics(packedBase));
+let optics = loadCameraIntrinsics(packedBase);
+let cameraPoint = unprojectPinhole(pixel, axialDepth, optics);
 let cameraPose = loadCameraToRig(packedBase + ${pinholeWords}u);
 let worldPose = load_rigToWorld(rigToWorldOffset);
 let start = applyPoseRecord(worldPose, poseRecordTranslation(cameraPose));
-let displacement = poseRecordRotation(worldPose) * (poseRecordRotation(cameraPose) * cameraPoint);
-let endpoint = start + displacement;
+let cameraRotation = poseRecordRotation(cameraPose);
+let rigRotation = poseRecordRotation(worldPose);
+let displacement = rigRotation * (cameraRotation * cameraPoint);
+var endpoint = start + displacement;
 if (!isFiniteVector(start) || !isFiniteVector(endpoint)) {
   atomicAdd(&diagnostics[diagnosticsOffset + INVALID_COUNT_WORD], 1u);
   return;
+}
+let placement = getGroundPlacement();
+let dimensions = vec2u(GRID_WIDTH, GRID_HEIGHT);
+var returnCell = getGroundReturnCell(endpoint, placement, dimensions);
+// The shared unprojection divides before applying depth. Multiplying first, with scaled
+// mantissas, avoids a lost unit at exact lattice faces without changing ordinary ray words.
+let scaledPoint = vec3f(
+  getDepthScaledRayComponent(pixel.x - optics[${GPU_PINHOLE_RECORD_LAYOUT.cx}u], axialDepth,
+    optics[${GPU_PINHOLE_RECORD_LAYOUT.fx}u]),
+  getDepthScaledRayComponent(pixel.y - optics[${GPU_PINHOLE_RECORD_LAYOUT.cy}u], axialDepth,
+    optics[${GPU_PINHOLE_RECORD_LAYOUT.fy}u]),
+  axialDepth
+);
+let onBoundary = isRoundedGroundReturnOnBoundary(start, endpoint, returnCell, placement, dimensions);
+if (onBoundary || any(cameraPoint.xy != scaledPoint.xy)) {
+  let scaledEndpoint = start + rigRotation * (cameraRotation * scaledPoint);
+  if (isFiniteVector(scaledEndpoint)) {
+    let scaledReturnCell = getGroundReturnCell(scaledEndpoint, placement, dimensions);
+    let obstacleAtEndpoint = isGroundObstacleHeight(endpoint.z, placement);
+    if (onBoundary || any(scaledReturnCell != returnCell) ||
+        isGroundObstacleHeight(scaledEndpoint.z, placement) != obstacleAtEndpoint) {
+      // Decide in world space. A closer camera coordinate alone can round onto
+      // the wrong side of a translated face after the final addition.
+      let low = vec3f(
+        getGroundRayRemainder(pixel.x, optics[${GPU_PINHOLE_RECORD_LAYOUT.cx}u], axialDepth,
+          optics[${GPU_PINHOLE_RECORD_LAYOUT.fx}u], scaledPoint.x),
+        getGroundRayRemainder(pixel.y, optics[${GPU_PINHOLE_RECORD_LAYOUT.cy}u], axialDepth,
+          optics[${GPU_PINHOLE_RECORD_LAYOUT.fy}u], scaledPoint.y),
+        0.0);
+      let correctedEndpoint = getGroundPreciseEndpoint(scaledPoint, low, cameraRotation, rigRotation, start);
+      if (isFiniteVector(correctedEndpoint)) {
+        let correctedReturnCell = getGroundReturnCell(correctedEndpoint, placement, dimensions);
+        if (any(correctedReturnCell != returnCell) ||
+            isGroundObstacleHeight(correctedEndpoint.z, placement) != obstacleAtEndpoint) {
+          endpoint = correctedEndpoint;
+          returnCell = correctedReturnCell;
+        }
+      }
+    }
+  }
 }
 let direction = vec3i(
   compareVoxelCoordinates(endpoint.x, start.x),
@@ -480,20 +576,13 @@ if (all(direction == vec3i(0))) {
   atomicAdd(&diagnostics[diagnosticsOffset + INVALID_COUNT_WORD], 1u);
   return;
 }
-let placement = getGroundPlacement();
-let dimensions = vec2u(GRID_WIDTH, GRID_HEIGHT);
-let returnCell = vec2i(
-  getPointVoxelAxis(endpoint.x, placement.origin.x, placement.cellSize, dimensions.x),
-  getPointVoxelAxis(endpoint.y, placement.origin.y, placement.cellSize, dimensions.y)
-);
 var obstacleCell = vec2i(-1);
 if (isInsideGroundGrid(returnCell, dimensions)) {
   let base = getGroundEvidenceBase(returnCell);
   let heightKey = getHeightKey(endpoint.z);
   atomicMax(&evidence[base + HEIGHT_WORD], heightKey);
   atomicOr(&evidence[base + COVERAGE_WORD], cameraBit);
-  if (heightKey >= getHeightKey(placement.minimumHeight) &&
-      heightKey <= getHeightKey(placement.maximumHeight)) {
+  if (isGroundObstacleHeight(endpoint.z, placement)) {
     obstacleCell = returnCell;
     atomicAdd(&evidence[base + HIT_WORD], 1u);
   }

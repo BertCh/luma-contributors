@@ -29,6 +29,11 @@ export type PerceptionStage = Readonly<{
   dependencies?: readonly PerceptionStageDependency[];
   /** Inherit source provenance from this declared dependency. Omission uses the current frame. */
   sourceFrameDependency?: string;
+  /**
+   * Cached producer that supersedes this leaf stage when it publishes on the same frame.
+   * Each producer can have one fallback.
+   */
+  fallbackFor?: string;
   /** In increasing input size, with neither dimension decreasing. One entry fixes the shape. */
   resolutions: readonly PerceptionResolution[];
 }>;

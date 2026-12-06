@@ -7,6 +7,8 @@ import {
   type GPUPinholeIntrinsics
 } from '../../../src/analysis-core/contracts/camera-geometry';
 
+import {createSeededRandom} from '../../utils/wgsl-module-harness';
+
 export const REFERENCE_STATUS = {
   unavailable: 0,
   visible: 1,
@@ -342,5 +344,61 @@ export function makeEpipoleCutoffFixture(): CrossViewFixture {
   fixture.useSecondDepth = false;
   fixture.viewAToViewB[GPU_POSE_RECORD_LAYOUT.translationZ] = 1;
   fixture.queryPixels = Float32Array.of(2 ** -22, 0, 2 ** -19, 0);
+  return fixture;
+}
+
+/** Keep discrete depth lookups away from rounding ties in the randomized geometry. */
+export function makeSeededCrossViewFixture(useSecondDepth: boolean): CrossViewFixture {
+  const random = createSeededRandom(0x58e921);
+  const fixture: CrossViewFixture = {
+    first: {
+      grid: {width: 8, height: 5},
+      intrinsics: {fx: 3.25, fy: 7.5, cx: 2.125, cy: 1.75},
+      depth: Float32Array.from({length: 40}, () => 0.5 + 4 * random()),
+      validity: new Uint32Array(40).fill(1)
+    },
+    second: {
+      grid: {width: 9, height: 7},
+      intrinsics: {fx: 4.75, fy: 2.5, cx: 4.5, cy: 3},
+      depth: Float32Array.from({length: 63}, () => 1 + 4 * random())
+    },
+    useSecondDepth,
+    queryPixels: new Float32Array(0),
+    viewAToViewB: Float32Array.of(0, -1, 0, 0.125, 1, 0, 0, -0.25, 0, 0, 1, 0.375),
+    relativeDepthTolerance: 0
+  };
+  const pixels: number[] = [];
+  while (pixels.length < 48) {
+    const pixel: Pixel = [Math.fround(7 * random()), Math.fround(4 * random())];
+    const result = referenceCrossViewPoint(fixture, pixel);
+    if (
+      result.pixel.some(
+        value => !Number.isFinite(value) || Math.abs(value - 0.5 - Math.round(value - 0.5)) < 1e-4
+      )
+    )
+      continue;
+    pixels.push(...pixel);
+  }
+  fixture.queryPixels = Float32Array.of(
+    ...pixels,
+    NaN,
+    1,
+    Infinity,
+    1,
+    -0.5,
+    0,
+    7.5,
+    0,
+    1,
+    0,
+    2,
+    0,
+    3,
+    0,
+    4,
+    0
+  );
+  fixture.first.depth.set([0, -1, Infinity, NaN]);
+  fixture.first.validity![4] = 0;
   return fixture;
 }

@@ -13,6 +13,7 @@ import {
   type Florence2Task,
   type SmolVLMChatMessage
 } from '@luma-contributors/analysis/analysis-core';
+import {encodeFlorence2Prompt} from '@luma-contributors/analysis/raster-analysis';
 import {
   FLORENCE_BOXES,
   FLORENCE_BOX_TEXT,
@@ -93,6 +94,34 @@ it('refuses SmolVLM text that contributes an image marker without embeddings', (
   }
 });
 
+it('expands seeded asymmetric grids in row order, followed by their global slots', () => {
+  let state = 317;
+  const next = (limit: number) => {
+    state = (state * 16807) % 2147483647;
+    return 1 + (state % limit);
+  };
+  for (let caseIndex = 0; caseIndex < 24; caseIndex++) {
+    const rows = caseIndex === 0 ? 1 : next(6);
+    const columns = caseIndex === 23 ? 6 : next(6);
+    const imageTokenCount = caseIndex === 23 ? 256 : next(7);
+    const text = buildSmolVLMPrompt(
+      [{role: 'user', content: [{type: 'image', tileGrid: {rows, columns}}]}],
+      {imageTokenCount, addGenerationPrompt: false}
+    );
+    const blocks = Array.from(
+      text.matchAll(/<(row_\d+_col_\d+|global-img)>((?:<image>)+)/gu),
+      ([, marker, slots]) => [marker, slots.length / '<image>'.length]
+    );
+    const expected = Array.from({length: rows * columns}, (_, index) => [
+      `row_${Math.floor(index / columns) + 1}_col_${(index % columns) + 1}`,
+      imageTokenCount
+    ]);
+    expected.push(['global-img', imageTokenCount]);
+    expect(blocks).toEqual(expected);
+    expect(text.match(/<image>/gu)).toHaveLength((rows * columns + 1) * imageTokenCount);
+  }
+});
+
 it('renders Florence-2 detection and phrase grounding task prompts', () => {
   expect(buildFlorence2Prompt('<OD>')).toBe('Locate the objects with category name in the image.');
   expect(buildFlorence2Prompt('<CAPTION_TO_PHRASE_GROUNDING>', ' red cat. ')).toBe(
@@ -109,6 +138,25 @@ it('renders Florence-2 detection and phrase grounding task prompts', () => {
   );
 });
 
+it('encodes one BART BOS/EOS pair through the public Florence-2 entry point', () => {
+  const body = 'Locate the objects with category name in the image.';
+  const tokenizer = new BytePairTokenizer({
+    model: {vocab: {'<s>': 0, '</s>': 2}, merges: []},
+    added_tokens: [{id: 17, content: body, normalized: false}],
+    post_processor: {
+      type: 'RobertaProcessing',
+      cls: ['<s>', 0],
+      sep: ['</s>', 2],
+      trim_offsets: true,
+      add_prefix_space: false
+    }
+  });
+  expect(encodeFlorence2Prompt(tokenizer, '<OD>')).toEqual({
+    tokenIds: Uint32Array.of(0, 17, 2),
+    status: {complete: 1, invalidCount: 0}
+  });
+});
+
 it('decodes Florence-2-base processor IDs between exact reserved-token anchors', () => {
   const processorTokens = getFlorence2BaseAddedTokens();
   expect(processorTokens).toHaveLength(1024);
@@ -116,6 +164,14 @@ it('decodes Florence-2-base processor IDs between exact reserved-token anchors',
   expect(processorTokens[4]).toMatchObject({id: 50_269, content: '<loc_0>'});
   expect(processorTokens[1003]).toMatchObject({id: 51_268, content: '<loc_999>'});
   expect(processorTokens[1023]).toMatchObject({id: 51_288, content: '<and>'});
+  expect(processorTokens.slice(4, 1004)).toEqual(
+    Array.from({length: 1000}, (_, bin) => ({
+      id: 50_269 + bin,
+      content: `<loc_${bin}>`,
+      normalized: false,
+      special: true
+    }))
+  );
 
   const fixture = getTokenizerFixture();
   const tokenizer = new BytePairTokenizer({
@@ -160,6 +216,44 @@ it('places the first and last Florence bins at integer sample centers for a 1000
     points: [],
     status: {complete: 1, invalidCount: 0}
   });
+});
+
+it('maps seeded asymmetric Florence bins from half-pixel edge positions on both axes', () => {
+  let state = 223;
+  const random = (limit: number) => {
+    state = (state * 16807) % 2147483647;
+    return state % limit;
+  };
+  for (let caseIndex = 0; caseIndex < 24; caseIndex++) {
+    const width = caseIndex === 0 ? 1 : 1 + random(511);
+    const height = 512 + random(2048);
+    const left = caseIndex === 0 ? 0 : random(500);
+    const top = random(500);
+    const right = caseIndex === 0 ? 999 : 500 + random(500);
+    const bottom = caseIndex === 23 ? 999 : 500 + random(500);
+    const location = (bin: number) => `<loc_${bin}>`;
+    const result = parseFlorence2Locations(
+      `red fin${location(left)}${location(top)}${location(right)}${location(bottom)}`,
+      {width, height}
+    );
+    expect(result.status).toEqual({complete: 1, invalidCount: 0});
+    expect(result.points).toEqual([]);
+    expect(result.boxes).toHaveLength(1);
+    expect(result.boxes[0].phrase).toBe('red fin');
+    for (const [axis, [bin, size]] of [
+      [left, width],
+      [top, height],
+      [right, width],
+      [bottom, height]
+    ].entries()) {
+      // Pixel-centre rational (2 * bin + 1) * size / 2000 - 1/2. Allow four
+      // binary64 ULPs at the axis size for the different order of operations.
+      const expected = ((2 * bin + 1) * size - 1000) / 2000;
+      expect(Math.abs(result.boxes[0].box[axis] - expected)).toBeLessThanOrEqual(
+        4 * Number.EPSILON * size
+      );
+    }
+  }
 });
 
 it('publishes bin 500 on a 200-pixel axis in the native centre convention', () => {

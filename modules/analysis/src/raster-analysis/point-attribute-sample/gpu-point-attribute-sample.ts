@@ -82,8 +82,8 @@ export type GPUPointAttributeSampleProps = PointAttributeSampleShape & {
 };
 
 /**
- * Samples MoGe-style geometry at finite pixel centers within the closed image-center rectangle.
- * Every positive-weight bilinear corner must have usable XYZ and a normal. Holes and canceled
+ * Samples MoGe-style geometry at finite coordinates inside the half-open pixel footprint.
+ * Every positive-weight bilinear corner must have usable XYZ and a normal. Outer half-pixels, holes and canceled
  * normals use the closest usable pixel inside the inclusive Euclidean search radius, with ties
  * resolved in row-major order. Depth is the Z component of positions. Range and pair
  * distance use all three camera axes.

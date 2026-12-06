@@ -50,6 +50,7 @@ import {
 import {getGPUVideoFrameStampWords} from '../../../src/raster-analysis/video-frame-tensor/video-frame-replay-source';
 import {makeSpatialFixture, readFloats, readIntegers} from '../../spatial-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
+import {createSeededRandom} from '../../utils/wgsl-module-harness';
 import {band, outputViews, zeroWeights} from '../image-feature-match-lightglue/lightglue-test-data';
 import {
   getLoopCandidateSubpixel,
@@ -535,6 +536,43 @@ it('composes frame-stamped retrieval, resident LightGlue matches and absolute po
       expect((await readFloats(edge.objective.buffer, OFFSET))[0]).toBeLessThan(1e-4);
     }
 
+    // The full stamps stay at the same frame indices. Change one timestamp word at a time.
+    retainedStamp.buffer.write(
+      getGPUVideoFrameStampWords({
+        ...CANDIDATE_FRAME,
+        timestampMicroseconds: CANDIDATE_FRAME.timestampMicroseconds + 1n
+      }),
+      OFFSET
+    );
+    for (const mismatch of ['candidate', 'current']) {
+      if (mismatch === 'current') {
+        retainedStamp.buffer.write(getGPUVideoFrameStampWords(CANDIDATE_FRAME), OFFSET);
+        matchStamps.buffer.write(
+          getGPUVideoFrameStampWords({
+            ...CURRENT_FRAME,
+            timestampMicroseconds: CURRENT_FRAME.timestampMicroseconds + (1n << 32n)
+          }),
+          OFFSET + 4 * GPU_FRAME_STAMP_LAYOUT.wordCount
+        );
+      }
+      await fixture.run();
+      expect(await readIntegers(complete.buffer, OFFSET), mismatch).toEqual([0]);
+      expect(await readIntegers(validity.buffer, OFFSET)).toEqual(
+        new Array<number>(MATCH_CAPACITY).fill(0)
+      );
+      expect(await readFloats(worldPoints.buffer, OFFSET)).toEqual(
+        new Array<number>(MATCH_CAPACITY * 3).fill(NaN)
+      );
+      expect(await readFloats(currentPixels.buffer, OFFSET)).toEqual(
+        new Array<number>(MATCH_CAPACITY * 2).fill(NaN)
+      );
+    }
+    matchStamps.buffer.write(packMatchStamps(CANDIDATE_FRAME), OFFSET);
+    await fixture.run();
+    expect(await readIntegers(complete.buffer, OFFSET)).toEqual([1]);
+    expect(await readFloats(worldPoints.buffer, OFFSET)).toEqual(gathered);
+    expect(await readFloats(currentPixels.buffer, OFFSET)).toEqual(gatheredPixels);
+
     // Retrieval advances B -> C and still ranks A first, while the certified matches remain A -> B.
     frameStamp.buffer.write(getGPUVideoFrameStampWords(NEXT_FRAME), OFFSET);
     await fixture.run();
@@ -809,6 +847,100 @@ it('canonicalizes near-rigid edge inputs and refuses measurements outside the sh
       );
     }
 
+    const sameCamera = Float32Array.of(0, -1, 0, 65536, 1, 0, 0, 0, 0, 0, 1, 0);
+    worldToCandidate.buffer.write(sameCamera, OFFSET);
+    worldToCurrent.buffer.write(Float32Array.of(...sameCamera, 1), OFFSET);
+    await fixture.run();
+    for (const {measurement, validity} of outputs) {
+      expect(await readIntegers(validity.buffer, OFFSET)).toEqual([1]);
+      const pose = await readFloats(measurement.buffer, OFFSET);
+      // Identical input transforms cancel exactly. Six float32 unit roundoffs allow
+      // for the three products and the quaternion conversion of a rotation word.
+      LOOP_IDENTITY_POSE.forEach((expected, word) => {
+        if (word % 4 === 3) expect(Math.abs(pose[word])).toBe(0);
+        else expect(Math.abs(pose[word] - expected)).toBeLessThanOrEqual(6 * 2 ** -24);
+      });
+    }
+
+    for (const origin of [65536, 2 ** 22]) {
+      const rotation = [0, -1, 0, origin, 1, 0, 0, 0, 0, 0, 1, 0];
+      worldToCurrent.buffer.write(Float32Array.of(...rotation, 1), OFFSET);
+      rotation[3] = origin + 1;
+      worldToCandidate.buffer.write(Float32Array.from(rotation), OFFSET);
+      await fixture.run();
+      for (const [index, {measurement, validity}] of outputs.entries()) {
+        const pose = await readFloats(measurement.buffer, OFFSET);
+        expect(await readIntegers(validity.buffer, OFFSET)).toEqual([1]);
+        // The identical bases cancel exactly, and Sterbenz subtraction gives ±1.
+        LOOP_IDENTITY_POSE.forEach((value, word) =>
+          expect(pose[word] + 0).toBe(word === 3 ? (index === 0 ? 1 : -1) : value)
+        );
+      }
+    }
+
+    const random = createSeededRandom(0xecde51);
+    for (let iteration = 0; iteration < 20; iteration++) {
+      const [candidateX, candidateY, candidateZ, currentX, currentY, currentZ] = Array.from(
+        {length: 6},
+        () => Math.fround(4 * random() - 2)
+      );
+      worldToCandidate.buffer.write(
+        Float32Array.of(0, -1, 0, candidateX, 1, 0, 0, candidateY, 0, 0, 1, candidateZ),
+        OFFSET
+      );
+      worldToCurrent.buffer.write(
+        Float32Array.of(1, 0, 0, currentX, 0, 1, 0, currentY, 0, 0, 1, currentZ, 1),
+        OFFSET
+      );
+      // Current (x,y,z) maps to world by subtracting the current translation.
+      // Turning that world point by +90° about Z maps (X,Y,Z) to (-Y,X,Z).
+      // For the reverse direction, subtract the candidate translation first,
+      // turn by -90° to reach world, then add the current translation.
+      const expected = [
+        [
+          0,
+          -1,
+          0,
+          candidateX + currentY,
+          1,
+          0,
+          0,
+          candidateY - currentX,
+          0,
+          0,
+          1,
+          candidateZ - currentZ
+        ],
+        [
+          0,
+          1,
+          0,
+          currentX - candidateY,
+          -1,
+          0,
+          0,
+          currentY + candidateX,
+          0,
+          0,
+          1,
+          currentZ - candidateZ
+        ]
+      ];
+      await fixture.run();
+      for (const [index, {measurement, validity}] of outputs.entries()) {
+        expect(await readIntegers(validity.buffer, OFFSET)).toEqual([1]);
+        const pose = await readFloats(measurement.buffer, OFFSET);
+        // Normalization and quaternion products can perturb zeros in R. Allow 32
+        // float32 roundoffs times 4, the supremum of the fitted translation difference.
+        expected[index].forEach((value, word) =>
+          expect(
+            Math.abs(pose[word] - value),
+            `iteration ${iteration}, ${DIRECTIONS[index]}, pose word ${word}`
+          ).toBeLessThanOrEqual(32 * 4 * 2 ** -24)
+        );
+      }
+    }
+
     const diagonal = Math.SQRT1_2;
     const limit = MAXIMUM_GPU_POSE_INVERSION_TRANSLATION;
     worldToCandidate.buffer.write(
@@ -824,6 +956,138 @@ it('canonicalizes near-rigid edge inputs and refuses measurements outside the sh
       expect(await readIntegers(validity.buffer, OFFSET)).toEqual([0]);
       expect(await readFloats(measurement.buffer, OFFSET)).toEqual(
         new Array<number>(POSE_WORD_COUNT).fill(NaN)
+      );
+    }
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('gathers seeded subpixel rays at capacity and clears replay outputs on overflow or empty input', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const {fixture, graph, floats, words, scalar, points, pairs, floatOutput, integerOutput} =
+    makeLoopFixture(device);
+  try {
+    const capacity = 24;
+    const width = 8;
+    const height = 4;
+    const random = createSeededRandom(0x53a914);
+    const depthSamples = Float32Array.from({length: width * height}, () => 0.25 + 4 * random());
+    const sourceRows = Array.from(
+      {length: capacity},
+      (_, index) => (7 * index + 1) % (width * height)
+    );
+    const source = sourceRows.map((row, index) => [
+      Math.fround((row % width) + (index === 0 ? -0.5 : 0.4 * random() - 0.2)),
+      Math.fround(Math.floor(row / width) + 0.4 * random() - 0.2)
+    ]);
+    const target = source.map(([x, y]) => [Math.fround(7.375 - x), Math.fround(y + 0.625)]);
+    const order = Array.from({length: capacity}, (_, index) => (5 * index) % capacity);
+    const depth = floats(depthSamples);
+    const sourceValidity = words(new Uint32Array(width * height).fill(1));
+    const live = words([capacity]);
+    const leftRows = words(order);
+    const rightRows = words(order.map(index => capacity - 1 - index));
+    const worldPoints = points(capacity);
+    const currentPixels = floatOutput(capacity * 2);
+    const validity = integerOutput(capacity);
+    const complete = scalar();
+    graph.add(
+      new GPULoopPoseCorrespondences({
+        retrieval: {
+          ids: pairs('uint32x2', words([3, 1])),
+          frameStamp: words(getGPUVideoFrameStampWords(CURRENT_FRAME)).view,
+          status: {count: words([1]).view, complete: words([1]).view}
+        },
+        parameters: words([0]).view,
+        candidateKeypoints: floats(source.flat()).view,
+        currentKeypoints: floats(target.flat()).view,
+        matches: {
+          leftRows: leftRows.view,
+          rightRows: rightRows.view,
+          frameStamps: words(packMatchStamps(CANDIDATE_FRAME)).view,
+          status: {count: live.view, complete: words([1]).view}
+        },
+        candidateDepth: {
+          width,
+          height,
+          depth: depth.view,
+          validity: sourceValidity.view,
+          frameStamp: words(getGPUVideoFrameStampWords(CANDIDATE_FRAME)).view,
+          intrinsics: floats([2.5, 4.25, 2.125, 1.25]).view,
+          cameraToWorld: floats([0, 0, 1, 4, 0, 1, 0, -3, -1, 0, 0, 2]).view,
+          status: {complete: words([1]).view}
+        },
+        output: {
+          worldPoints: worldPoints.view,
+          currentPixels: pairs('float32x2', currentPixels),
+          validity: validity.view,
+          status: {complete: complete.view}
+        }
+      })
+    );
+    await fixture.run();
+    const [xyz, pixels] = await Promise.all([
+      readFloats(worldPoints.buffer, OFFSET),
+      readFloats(currentPixels.buffer, OFFSET)
+    ]);
+    const expected = order.flatMap(index => {
+      const [x, y] = source[index];
+      const axial = depthSamples[sourceRows[index]];
+      // Closed form of the above signed permutation, evaluated without packed calibration.
+      return [axial + 4, ((y - 1.25) * axial) / 4.25 - 3, 2 - ((x - 2.125) * axial) / 2.5];
+    });
+    // A unit-axis transform has no rotational dot cancellation. Ten float32
+    // roundoffs bounded by 12 m cover the lift, principal subtraction and translation.
+    expected.forEach((value, word) =>
+      expect(Math.abs(xyz[word] - value)).toBeLessThanOrEqual(10 * 12 * 2 ** -24)
+    );
+    expect(pixels).toEqual(order.flatMap(index => target[capacity - 1 - index]));
+    expect(await readIntegers(validity.buffer, OFFSET)).toEqual(
+      new Array<number>(capacity).fill(1)
+    );
+    expect(await readIntegers(complete.buffer, OFFSET)).toEqual([1]);
+    await fixture.run();
+    expect(await readFloats(worldPoints.buffer, OFFSET)).toEqual(xyz);
+    expect(await readFloats(currentPixels.buffer, OFFSET)).toEqual(pixels);
+
+    const invalidDepth = depthSamples.slice();
+    [NaN, Infinity, 0, -1].forEach((value, index) => {
+      invalidDepth[sourceRows[order[index]]] = value;
+    });
+    depth.buffer.write(invalidDepth, OFFSET);
+    const mask = new Uint32Array(width * height).fill(1);
+    mask[sourceRows[order[4]]] = 0;
+    sourceValidity.buffer.write(mask, OFFSET);
+    leftRows.buffer.write(Uint32Array.of(0xffffffff), OFFSET + 5 * 4);
+    await fixture.run();
+    expect(await readIntegers(complete.buffer, OFFSET)).toEqual([1]);
+    expect(await readIntegers(validity.buffer, OFFSET)).toEqual([
+      ...new Array<number>(6).fill(0),
+      ...new Array<number>(capacity - 6).fill(1)
+    ]);
+    expect(await readFloats(worldPoints.buffer, OFFSET)).toEqual([
+      ...new Array<number>(18).fill(NaN),
+      ...xyz.slice(18)
+    ]);
+    expect(await readFloats(currentPixels.buffer, OFFSET)).toEqual([
+      ...new Array<number>(12).fill(NaN),
+      ...pixels.slice(12)
+    ]);
+
+    for (const count of [capacity + 1, 0]) {
+      live.buffer.write(Uint32Array.of(count), OFFSET);
+      await fixture.run();
+      expect(await readIntegers(complete.buffer, OFFSET)).toEqual([Number(count === 0)]);
+      expect(await readIntegers(validity.buffer, OFFSET)).toEqual(
+        new Array<number>(capacity).fill(0)
+      );
+      expect(await readFloats(worldPoints.buffer, OFFSET)).toEqual(
+        new Array<number>(capacity * 3).fill(NaN)
+      );
+      expect(await readFloats(currentPixels.buffer, OFFSET)).toEqual(
+        new Array<number>(capacity * 2).fill(NaN)
       );
     }
   } finally {

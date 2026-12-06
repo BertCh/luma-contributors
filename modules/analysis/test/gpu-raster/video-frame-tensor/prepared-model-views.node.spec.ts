@@ -15,6 +15,7 @@ import {
   mapGPUVideoFrameTensorPixelToSource,
   type GPUSmolVLMFrameTilesProps
 } from '../../../src/raster-analysis/video-frame-tensor/index';
+import {createSeededRandom} from '../../utils/wgsl-module-harness';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 function declarations() {
@@ -100,6 +101,28 @@ it('preflights split phases, fixed tile ports, availability and actual node coun
   expect(() => new GPUSmolVLMFrameTiles({...props, output: {tiles: tiles.slice(0, 8)}})).toThrow(
     /smolvlm-frame-tiles.*output.tiles.length.*9/
   );
+  const malformed = [
+    [{device: null}, /device must be WebGPU/],
+    [{output: undefined}, /output\.tiles must supply an array of prepared tiles/],
+    [
+      {output: {tiles: [undefined, ...tiles.slice(1)]}},
+      /output\.tiles\[0\] must supply tensor, validity and status\.complete/
+    ],
+    [
+      {output: {tiles: [{...tiles[0], status: undefined}, ...tiles.slice(1)]}},
+      /output\.tiles\[0\]\.status must supply complete/
+    ],
+    [
+      {source: {kind: 'unavailable', sourceSize: [7, 3]}, availability: view('uint32', 1)},
+      /availability requires a texture source/
+    ],
+    [{output: {tiles: [...tiles, tiles[0]]}}, /output\.tiles\.length.*9/]
+  ] as const;
+  for (const [patch, message] of malformed) {
+    expect(
+      () => new GPUSmolVLMFrameTiles({...props, ...patch} as GPUSmolVLMFrameTilesProps)
+    ).toThrow(new RegExp(`^smolvlm-frame-tiles ${message.source}`));
+  }
   const withFirstTile = (tile: (typeof tiles)[number]) => ({
     ...props,
     output: {tiles: [tile, ...tiles.slice(1)]}
@@ -187,4 +210,77 @@ it('preserves parent offsets, per-camera certification and optional stamps when 
   expect(() =>
     getGPUVideoFrameRGBBands(graph, {...image, tensor: view('float32', 17)}, plan)
   ).toThrow(/video-frame-rgb-bands.*image.tensor.*18/);
+});
+
+it('checks seeded SmolVLM tile grids and camera slices against independent index arithmetic', () => {
+  const random = createSeededRandom(0x7bc123);
+  const {graph, view} = declarations();
+  for (let scene = 0; scene < 24; scene++) {
+    const width = [1, 8192][scene] ?? 2 + Math.floor(random() * 14);
+    const height = [1, 1][scene] ?? 2 + Math.floor(random() * 16);
+    const plan = getGPUSmolVLMFramePlan([width, height]);
+    const long = Math.max(width, height);
+    const firstResize = [width, height].map(length => {
+      const scaled = Math.floor((2048 * length) / long);
+      return Math.max(1, Math.ceil(scaled / 2) * 2);
+    });
+    const [columns, rows] = firstResize.map(length => Math.ceil(length / 512));
+    expect(plan.firstResizeSize).toEqual(firstResize);
+    expect(plan.splitSize).toEqual([columns * 512, rows * 512]);
+    expect(plan.tileGrid).toEqual({rows, columns});
+    expect(plan.tiles).toHaveLength(rows * columns + 1);
+    for (const [index, tile] of plan.tiles.entries()) {
+      const global = index === rows * columns;
+      const column = global ? 0 : (index % columns) * 512;
+      const row = global ? 0 : Math.floor(index / columns) * 512;
+      expect(tile.kind).toBe(global ? 'global' : 'local');
+      expect(tile.origin).toEqual([column, row]);
+      const source = mapGPUVideoFrameTensorPixelToSource(tile.cropTransform, [31.5, 99.5]);
+      const expectedX = ((column + 32) * width) / (global ? 512 : columns * 512) - 0.5;
+      const expectedY = ((row + 100) * height) / (global ? 512 : rows * 512) - 0.5;
+      // Fewer than six float64 operations on positions of at most 8192.
+      expect(Math.abs(source[0] - expectedX)).toBeLessThan(6 * 8192 * 2 ** -53);
+      expect(Math.abs(source[1] - expectedY)).toBeLessThan(6 * 8192 * 2 ** -53);
+    }
+
+    const patchWidth = 1 + Math.floor(7 * random());
+    const patchHeight = 1 + Math.floor(5 * random());
+    const pixels = patchWidth * patchHeight;
+    const cameraCount = 1 + Math.floor(16 * random());
+    const camera = Math.floor(random() * cameraCount);
+    const start = (1 + Math.floor(random() * 11)) * 4;
+    const portion = <Format extends 'float32' | 'uint32'>(format: Format, length: number) =>
+      graph.createDataView(view(format, length + start / 4 + 1).buffer, {
+        format,
+        length,
+        byteOffset: start
+      });
+    const batch = {
+      tensor: portion('float32', 3 * pixels * cameraCount),
+      validity: portion('uint32', pixels * cameraCount),
+      cameraValidity: portion('uint32', cameraCount),
+      ...(scene % 2 ? {frameStamps: portion('uint32', 4 * cameraCount)} : {})
+    };
+    const slicePlan = {
+      tensorSize: [patchWidth, patchHeight],
+      layout: 'NCHW',
+      dtype: 'float32'
+    } as const;
+    const {image, frameStamp} = getGPUVideoFrameBatchCamera(graph, batch, slicePlan, camera);
+    const packed = Array.from({length: cameraCount * 3 * pixels}, (_, index) => index - pixels);
+    const bands = getGPUVideoFrameRGBBands(graph, image, slicePlan);
+    for (const [channel, band] of bands.entries()) {
+      const {values} = band.storage;
+      expect(values.buffer).toBe(batch.tensor.buffer);
+      const address = (values.byteOffset - start) / 4;
+      const firstIndex = camera * 3 * pixels + channel * pixels;
+      expect(packed.slice(address, address + values.length)).toEqual(
+        Array.from({length: pixels}, (_, index) => firstIndex + index - pixels)
+      );
+      expect(band.validity.byteOffset).toBe(start + camera * pixels * 4);
+      expect(band.validity.length).toBe(pixels);
+    }
+    expect(image.status.complete.byteOffset).toBe(start + camera * 4);
+    expect(frameStamp?.byteOffset).toBe(scene % 2 ? start + camera * 16 : undefined);
+  }
 });

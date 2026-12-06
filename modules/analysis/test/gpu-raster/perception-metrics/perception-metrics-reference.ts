@@ -58,7 +58,10 @@ export function referenceNormals(
   expected: readonly number[],
   predictionValidity?: readonly number[],
   referenceValidity?: readonly number[],
-  options: {mask?: readonly number[]; missingPrediction?: 'penalize' | 'exclude'} = {}
+  options: {
+    mask?: readonly number[];
+    missingPrediction?: 'penalize' | 'exclude';
+  } = {}
 ) {
   const angles: number[] = [];
   for (let offset = 0; offset < predicted.length; offset += 3) {
@@ -327,4 +330,12 @@ export function referenceAP3D(
     }
     return score / 101;
   });
+}
+
+/** Reproducible unsigned LCG. Each fixture owns its seed and consumes inputs in order. */
+export function createMetricFixtureRandom(seed: number) {
+  return () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  };
 }

@@ -146,7 +146,7 @@ function captureDecodeStep(props: GPUSmolVLMDecodeStepProps) {
   }
   // The fixed allowance includes dispatch geometry, sampling, control and publication. Each layer allowance
   // includes projection, cache status, and the bounded attention merge tree.
-  const estimatedCommandNodeCount = weightMismatch ? 1 : 128 + 80 * model.textLayerCount;
+  const estimatedCommandNodeCount = weightMismatch ? 1 : 127 + 81 * model.textLayerCount;
   validateCommandNodeBudget(id, estimatedCommandNodeCount);
   return {
     id,
@@ -189,6 +189,23 @@ function createDecodeStep<Parameters>(
 
   const control = createSmolVLMKernelContext(graph, id, 'control', tensors, state);
   control.nodes.push(gate.upload);
+  // Check every caller-owned count before the dispatch gate can enable any cache write.
+  // Read additional layers separately to stay within the storage binding limit.
+  for (const cache of caches.slice(1)) {
+    control.kernel('validate-cache-count', {
+      invocationCount: 1,
+      bindings: [
+        getWGSLKernelBinding('state', state, 'read_write'),
+        getWGSLKernelBinding('position', position),
+        getWGSLKernelBinding('cacheCount', cache.status.count)
+      ],
+      body: `
+  if (state[stateOffset + ${SMOLVLM_STOPPED}u] == 0u &&
+      cacheCount[cacheCountOffset] != position[positionOffset]) {
+    state[stateOffset + ${SMOLVLM_HEALTH}u] = 0u;
+  }`
+    });
+  }
   control.kernel('start-step', {
     invocationCount: 1,
     bindings: [
@@ -205,8 +222,10 @@ function createDecodeStep<Parameters>(
     body: `
   let healthy = state[stateOffset + ${SMOLVLM_HEALTH}u] == 1u;
   let ended = state[stateOffset + ${SMOLVLM_STOPPED}u] != 0u;
-  let priorToken = state[stateOffset + ${SMOLVLM_COUNT}u] > 0u;
+  let generatedCount = state[stateOffset + ${SMOLVLM_COUNT}u];
   let row = position[positionOffset];
+  // position = promptLength + generatedCount - 1, and promptLength is at least one.
+  let priorToken = generatedCount > 0u && generatedCount <= row;
   let valid = row == firstCacheCount[firstCacheCountOffset] && row > 0u &&
     row <= ${capacity}u && token[tokenOffset] < ${model.vocabularySize}u;
   if (healthy && !ended && !(priorToken && valid)) {

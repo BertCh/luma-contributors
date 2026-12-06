@@ -21,10 +21,12 @@ import {GPU_OBJECT_BOX_RECORD_LAYOUT} from '../object-boxes-3d/object-box-record
 import type {MultiCameraAssociationPlan} from './gpu-multi-camera-association';
 import {
   GPU_MULTI_CAMERA_CALIBRATION_LAYOUT,
+  GROUP_FIXED_WORDS,
   GROUP_HEADER_WORDS,
   OBSERVATION_WORDS,
   REPORT_HEADER_WORDS,
   TRACK_STATE_HEADER_WORDS,
+  TRACK_STATE_RESIDUAL_WORDS,
   TRACK_STATE_RECORD_WORDS
 } from './multi-camera-association-layout';
 import {
@@ -48,6 +50,7 @@ import {
   GROUP_BODY,
   GROUP_DECLARATIONS,
   GROUP_MUTATION_DECLARATIONS,
+  NEAREST_IMAGE_CELL_WGSL,
   PUBLISH_BOXES_BODY,
   PUBLISH_IDS_BODY,
   PUBLISH_TRACKS_BODY,
@@ -64,7 +67,7 @@ export function createMultiCameraAssociationNodes<Parameters>(
 ): GPUCommandNode<Parameters>[] {
   const {id, cameras, detectionCount, embeddingDimension, trackCapacity, geometry, output} = plan;
   const cameraCount = cameras.length;
-  const groupWords = 7 + cameraCount;
+  const groupWords = GROUP_FIXED_WORDS + cameraCount;
   const privateId = `${id}-internal`;
   const nodes: GPUCommandNode<Parameters>[] = [];
   const scratch = (name: string, words: number) =>
@@ -92,7 +95,8 @@ const GROUP_WORDS = ${groupWords}u;
 const GROUP_HEADER_WORDS = ${GROUP_HEADER_WORDS}u;
 const REPORT_HEADER_WORDS = ${REPORT_HEADER_WORDS}u;
 const STATE_HEADER_WORDS = ${TRACK_STATE_HEADER_WORDS}u;
-const STATE_WORDS = ${TRACK_STATE_RECORD_WORDS + embeddingDimension}u;
+const HAS_STATE_RESIDUAL = ${plan.hasStateResidual};
+const STATE_WORDS = ${TRACK_STATE_RECORD_WORDS + embeddingDimension + (plan.hasStateResidual ? TRACK_STATE_RESIDUAL_WORDS : 0)}u;
 `;
   const settingsInput = binding('settings', plan.parameters);
   const settingsView = plan.frameStamp
@@ -339,7 +343,10 @@ const STATE_WORDS = ${TRACK_STATE_RECORD_WORDS + embeddingDimension}u;
         ...optionalBinding('occlusionDepth', camera.occlusionDepth)
       ],
       trackCapacity,
-      CAMERA_DECLARATIONS + cameraValidityWGSL + readingState,
+      CAMERA_DECLARATIONS +
+        cameraValidityWGSL +
+        readingState +
+        (camera.occlusionDepth ? NEAREST_IMAGE_CELL_WGSL : ''),
       getPublishVisibilityBody(
         cameraIndex,
         camera.width,
@@ -390,6 +397,19 @@ const STATE_WORDS = ${TRACK_STATE_RECORD_WORDS + embeddingDimension}u;
         getGatherBoxesBody(cameraIndex, camera.firstRow, camera.objectBoxes !== undefined)
       );
     }
+    // The fused prefix drops failed rows. Keep transform-only records so a track with
+    // no usable current shape can report the original transform diagnostic.
+    const transformedBoxes = scratch('transformed-boxes', boxWords);
+    nodes.push(
+      ...new GPUObjectBoxTransform({
+        id: `${privateId}-box-diagnostics`,
+        objectCount: detectionCount,
+        boxes: gathered,
+        poseIndices,
+        sourceToTarget: poseView,
+        output: {boxes: transformedBoxes}
+      }).getCommandNodes(graph)
+    );
     const mergedBoxes = scratch('merged-boxes', boxWords);
     const mergedCount = scratch('merged-box-count', 1);
     nodes.push(
@@ -418,6 +438,7 @@ const STATE_WORDS = ${TRACK_STATE_RECORD_WORDS + embeddingDimension}u;
         binding('state', plan.trackState),
         binding('mergedBoxes', mergedBoxes),
         binding('mergedCount', mergedCount),
+        binding('transformedBoxes', transformedBoxes),
         binding('trackBoxes', output.boxes, 'read_write')
       ],
       trackCapacity,

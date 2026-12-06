@@ -16,6 +16,8 @@ import {
   getStorageBindingCount
 } from '../../utils/gpu-contributor-test-utils';
 import {
+  createAffineSampleFixture,
+  createBorderFixture,
   createPointAttributeFixture,
   createRoundedDistanceFixture,
   FLOAT32_MAXIMUM,
@@ -126,11 +128,27 @@ it.each(pointAttributePredicateFixtures)('$name in the CPU oracle', ({scene, exp
 
 it('accepts a pair that rounds to the maximum and preserves depth when range overflows', () => {
   const result = samplePointAttributesOnCPU(createRoundedDistanceFixture());
-  expect(Array.from(result.distance)).toEqual([FLOAT32_MAXIMUM, NaN, FLOAT32_MAXIMUM - 2 ** 104]);
-  expect(Array.from(result.pairValidity)).toEqual([1, 0, 1]);
-  expect(Array.from(result.depth)).toEqual([1, 1, 1, 1, 1]);
-  expect(Array.from(result.range)).toEqual([FLOAT32_MAXIMUM, 2 ** 102, NaN, 2 ** 103, 2 ** 103]);
-  expect(Array.from(result.validity)).toEqual([1, 1, 1, 1, 1]);
+  expect(Array.from(result.distance)).toEqual([
+    FLOAT32_MAXIMUM,
+    NaN,
+    FLOAT32_MAXIMUM,
+    FLOAT32_MAXIMUM - 2 ** 104
+  ]);
+  expect(new Uint32Array(result.distance.buffer)[2]).toBe(0x7f7fffff);
+  const lowerMidpoint = (2n ** 25n - 3n) * 2n ** 103n;
+  const exactSquared = (BigInt(FLOAT32_MAXIMUM) - 2n ** 103n) ** 2n + 1n;
+  expect(exactSquared - lowerMidpoint ** 2n).toBe(1n);
+  expect(Array.from(result.pairValidity)).toEqual([1, 0, 1, 1]);
+  expect(Array.from(result.depth)).toEqual([1, 1, 1, 1, 1, 1]);
+  expect(Array.from(result.range)).toEqual([
+    FLOAT32_MAXIMUM,
+    2 ** 102,
+    NaN,
+    2 ** 103,
+    2 ** 103,
+    2 ** 103
+  ]);
+  expect(Array.from(result.validity)).toEqual([1, 1, 1, 1, 1, 1]);
 });
 
 it('refuses incompatible coordinate contexts, invalid dimensions and radii, and excess row counts', () => {
@@ -378,4 +396,46 @@ it('preflights operation port names and declared output lengths', () => {
     'point-operation-check inputs.points must be a non-empty graph value name'
   );
   expect(new GPUPointAttributeSampleOperation(props).id).toBe(props.id);
+});
+
+it('samples the half-open footprint at either image axis', () => {
+  const result = samplePointAttributesOnCPU(createBorderFixture());
+  expect([...result.validity]).toEqual([1, 1, 1, 0, 1, 0]);
+  expect([...result.depth]).toEqual([4, 4, 4, NaN, 4, NaN]);
+  expect([...result.range]).toEqual([5, 5, 5, NaN, 5, NaN]);
+});
+
+it('agrees with a closed-form affine field on 24 seeded queries and pairs', () => {
+  const {scene, expected} = createAffineSampleFixture();
+  const actual = samplePointAttributesOnCPU(scene);
+  expect([...actual.validity]).toEqual(expected.validity);
+  expect([...actual.pairValidity]).toEqual(expected.pairValidity);
+  for (const field of ['positions', 'normals', 'depth', 'range', 'distance'] as const) {
+    expect([...actual[field]]).toEqual(expected[field].map(Math.fround));
+  }
+});
+
+it('accepts the largest declared grid, point batch, pair batch and search radius', () => {
+  withGraph(graph => {
+    const capacity = 65_536;
+    const grid = {width: 4096, height: 2048};
+    const pixels = grid.width * grid.height;
+    const props = makeProps(graph, capacity);
+    expect(
+      () =>
+        new GPUPointAttributeSample({
+          ...props,
+          grid,
+          searchRadius: 8,
+          pointMap: createTransientView(graph, 'max-point-map', 'float32x3', pixels),
+          normals: createTransientView(graph, 'max-normal-map', 'float32x3', pixels),
+          validity: createTransientView(graph, 'max-validity-map', 'uint32', pixels),
+          pairs: {
+            indices: createTransientView(graph, 'max-pairs', 'uint32x2', capacity),
+            distance: createTransientView(graph, 'max-pair-distance', 'float32', capacity),
+            validity: createTransientView(graph, 'max-pair-validity', 'uint32', capacity)
+          }
+        })
+    ).not.toThrow();
+  });
 });

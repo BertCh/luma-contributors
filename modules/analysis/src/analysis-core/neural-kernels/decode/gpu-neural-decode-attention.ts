@@ -122,7 +122,8 @@ export class GPUNeuralDecodeAttention extends NeuralKernel implements GPUCommand
       queryWidth,
       valueWidth,
       maskStrides: [0, 0, 0, 1],
-      parameters: false
+      parameters: false,
+      recoverCancelledDot: queryWidth > 1
     };
     const layout = planNeuralAttention(id, device, plan);
     const outputLength = neuralElementCount(

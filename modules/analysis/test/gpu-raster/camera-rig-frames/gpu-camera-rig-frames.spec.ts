@@ -30,6 +30,7 @@ import {
   submitGraph
 } from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
+import {createSeededRandom} from '../../utils/wgsl-module-harness';
 import {
   alignCameraRigOnCPU,
   makeRigCamera,
@@ -345,3 +346,131 @@ function packFixtureHalves(tensor: readonly number[]): number[] {
     return ((lower ?? 0) | ((upper ?? 0) << 16)) >>> 0;
   });
 }
+
+it('matches asymmetric camera rows and clears or restores slots over seeded frames', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const graph = new GPUCommandGraph(device);
+  const cameras = CAMERAS.slice(0, 2);
+  const buffers: Buffer[] = [];
+  const textures: Texture[] = [];
+  let compiled: CompiledGPUCommandGraph<void> | undefined;
+  const allocate = <Format extends 'float32' | 'uint32'>(
+    name: string,
+    format: Format,
+    length: number
+  ) => {
+    const buffer = createOutputBuffer(device, length);
+    buffers.push(buffer);
+    return {buffer, view: importGraphBuffer(graph, name, buffer, format, length)};
+  };
+  try {
+    const sources = [2, 3].map((width, index) => {
+      const descriptor = {
+        id: `seeded-camera-${index}`,
+        width,
+        height: 1,
+        format: 'rgba8unorm' as const,
+        usage: TEXTURE_USAGE
+      };
+      const texture = device.createTexture(descriptor);
+      textures.push(texture);
+      return {
+        kind: 'texture',
+        view: graph.createTextureView(graph.importTexture(descriptor, texture))
+      } as const;
+    });
+    const outputWidth = 4;
+    const tensor = allocate('seeded-tensor', 'float32', 24);
+    const validity = allocate('seeded-pixels', 'uint32', 8);
+    const cameraValidity = allocate('seeded-camera-validity', 'uint32', 2);
+    const complete = allocate('seeded-complete', 'uint32', 1);
+    const parameters = allocate('seeded-availability', 'uint32', 2);
+    const mean = [0.25, 0.5, 0.125] as const;
+    const deviation = [0.5, 1, 2] as const;
+    graph.add(
+      new GPUCameraRigFrames({
+        device,
+        cameras,
+        sources,
+        toleranceMicroseconds: 0,
+        model: {tensorSize: [outputWidth, 1], layout: 'NHWC', mean, standardDeviation: deviation},
+        parameters: parameters.view,
+        output: {
+          tensor: tensor.view,
+          validity: validity.view,
+          cameraValidity: cameraValidity.view,
+          status: {complete: complete.view}
+        }
+      })
+    );
+    compiled = graph.compile();
+    const random = createSeededRandom(0xa24191);
+    const cases = Array.from({length: 24}, (_, frameIndex) => {
+      const sources = [2, 3].map(width =>
+        Uint8Array.from({length: width * 4}, (_, component) =>
+          component % 4 === 3 ? 255 : Math.floor(random() * 256)
+        )
+      );
+      const mask = frameIndex === 0 ? [1, 1] : [frameIndex % 3, Math.floor(random() * 3)];
+      return {sources, mask, frameIndex};
+    });
+    let firstWords: number[] | undefined;
+    for (const {sources, mask, frameIndex} of [...cases, cases[0]]) {
+      sources.forEach((source, index) => textures[index].writeData(source));
+      parameters.buffer.write(Uint32Array.from(mask));
+      submitGraph(device, compiled);
+      const tick = 3 * frameIndex; // Deliberately skip two frame indices between writes.
+      const checked = prepareCameraRowsOnCPU(
+        {
+          referenceTimestampMicroseconds: tick,
+          cameras: cameras.map(({id: cameraId}, index) =>
+            mask[index] === 1
+              ? {
+                  cameraId,
+                  status: 'fresh',
+                  frame: {frameIndex: tick, timestampMicroseconds: tick, source: sources[index]},
+                  rigTimestampMicroseconds: BigInt(tick),
+                  ageMicroseconds: 0n,
+                  skewMicroseconds: 0n
+                }
+              : {cameraId, status: 'dropped'}
+          )
+        },
+        outputWidth,
+        'NHWC',
+        mean,
+        deviation,
+        0,
+        [
+          [0, 4],
+          [0, 4]
+        ],
+        false
+      );
+      const [words, pixels, camerasWritten, status] = await Promise.all([
+        readUint32(tensor.buffer),
+        readUint32(validity.buffer),
+        readUint32(cameraValidity.buffer),
+        readUint32(complete.buffer)
+      ]);
+      const actual = new Float32Array(Uint32Array.from(words).buffer);
+      for (const [index, value] of actual.entries()) {
+        // Two convex f32 taps and byte decoding cost < 5 unit roundoffs,
+        // then subtract a dyadic mean and scale by at most 2.
+        expect(Math.abs(value - checked.tensor[index])).toBeLessThanOrEqual(12 * 2 ** -24);
+      }
+      expect(pixels).toEqual(checked.validity);
+      expect(camerasWritten).toEqual(checked.cameraValidity);
+      expect(status).toEqual([checked.complete]);
+      if (frameIndex === 0) {
+        if (firstWords) expect(words).toEqual(firstWords);
+        else firstWords = words;
+      }
+    }
+  } finally {
+    compiled?.destroy();
+    for (const buffer of buffers) buffer.destroy();
+    for (const texture of textures) texture.destroy();
+  }
+});

@@ -19,18 +19,19 @@ it('decodes each cross-view row code and withholds invalid coordinates and lines
     };
     const codes = GPU_CROSS_VIEW_POINT_QUERY_ROW_STATUS;
     const cases = [
-      [codes.unavailable, 'no-depth'],
-      [codes.visible, 'visible'],
-      [codes.hidden, 'hidden'],
-      [codes.outsideImage, 'outside'],
-      [codes.predicted, 'projected'],
-      [codes.invalidInput, 'invalid'],
-      [0xffffffff, 'invalid']
+      [codes.unavailable, 'no-depth', 1, true],
+      [codes.visible, 'visible', 1, true],
+      [codes.hidden, 'hidden', 1, true],
+      [codes.outsideImage, 'outside', 1, true],
+      [codes.predicted, 'projected', 1, true],
+      [codes.invalidInput, 'invalid', 0, false],
+      [codes.invalidInput, 'invalid', 1, true],
+      [0xffffffff, 'invalid', 0, false],
+      [0xffffffff, 'invalid', 1, false]
     ] as const;
     const media = {kind: 'image', mediaIndex: 1, width: 3, height: 2} as const;
-    for (const [code, visibility] of cases) {
-      const complete = visibility === 'invalid' ? 0 : 1;
-      // Even a finite payload cannot authorize an invalid row.
+    for (const [code, visibility, complete, lineUsable] of cases) {
+      // Even finite coordinates cannot authorize an invalid point.
       const words = new Map<GraphDataView, Uint32Array>([
         [outputs.pixels, new Uint32Array(Float32Array.of(1.25, 0.25).buffer)],
         [outputs.rowStatus, Uint32Array.of(code)],
@@ -60,8 +61,9 @@ it('decodes each cross-view row code and withholds invalid coordinates and lines
       expect(await publication.read()).toMatchObject({
         value: {
           visibility,
-          point: complete ? {x: 1.25, y: 0.25, mm_ix: 1, pixelOrigin: 'center'} : null,
-          epipolarLine: complete ? [0, 1, -0.25] : undefined
+          point:
+            visibility !== 'invalid' ? {x: 1.25, y: 0.25, mm_ix: 1, pixelOrigin: 'center'} : null,
+          epipolarLine: lineUsable ? [0, 1, -0.25] : undefined
         },
         status: {complete}
       });

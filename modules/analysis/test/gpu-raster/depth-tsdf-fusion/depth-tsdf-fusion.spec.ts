@@ -42,6 +42,8 @@ import {requireTestDevice} from '../../utils/require-test-device';
 import {
   BACK_POSE,
   computeSphereESDFOracle,
+  createSeededDepthSamples,
+  createSeededESDFSamples,
   fuseDepthOnCPU,
   IDENTITY_POSE,
   makeSphereCamera,
@@ -217,7 +219,11 @@ function makeFusion(
     output,
     inputComplete,
     pose,
+    pinhole,
+    band,
     placement,
+    readDistances: () => readFloats(distances.buffer, OFFSET),
+    readDistanceBits: () => readIntegers(distances.buffer, OFFSET),
     seedGeometry(distanceValues: ArrayLike<number>, weightValues: ArrayLike<number>) {
       distances.buffer.write(Float32Array.from(distanceValues), OFFSET);
       weights.buffer.write(Float32Array.from(weightValues), OFFSET);
@@ -316,7 +322,7 @@ function addStandaloneESDF(
       output: esdf.output
     })
   );
-  return {source, observed, esdf};
+  return {source, observed, esdf, placement};
 }
 
 function makeColor(pixelCount: number, frame: number) {
@@ -929,7 +935,14 @@ it('keeps strictly out-of-radius crossings invalid even when the squared sum rou
     const distances = Float32Array.of(-1 / 8192, 1, -1 / 8192, 1);
     const validity = Uint32Array.of(1, 1, 1, 0);
     const certificate = fixture.view('uint32', Uint32Array.of(1), OFFSET);
-    const {esdf} = addStandaloneESDF(fixture, grid, 1, distances, validity, certificate.view);
+    const {source, esdf, placement} = addStandaloneESDF(
+      fixture,
+      grid,
+      1,
+      distances,
+      validity,
+      certificate.view
+    );
     const expected = computeSphereESDFOracle(grid, {distances, validity}, 1);
     expect(Math.fround(1 + (1 / 8193) ** 2)).toBe(1);
     expect([...expected.validity]).toEqual([1, 1, 0, 0]);
@@ -938,16 +951,27 @@ it('keeps strictly out-of-radius crossings invalid even when the squared sum rou
     expect((await esdf.readDistances())[2]).toBeNaN();
     await esdf.expectField(expected);
 
+    // The transverse offset already consumes the radius. A positive axial square
+    // excludes this query even when the square itself is below binary32 range.
+    source.buffer.write(Float32Array.of(-(2 ** -100), 1, -(2 ** -100), 1), OFFSET);
+    await fixture.run();
+    expect((await esdf.readValidity()).slice(2)).toEqual([0, 0]);
+    expect((await esdf.readDistances())[2]).toBeNaN();
+    source.buffer.write(distances, OFFSET);
+
     certificate.buffer.write(Uint32Array.of(2), OFFSET);
     await fixture.run();
-    await esdf.expectField(
-      {
-        distances: new Float64Array(4).fill(NaN),
-        validity: new Uint32Array(4)
-      },
-      0,
-      1
-    );
+    const missing = {distances: new Float64Array(4).fill(NaN), validity: new Uint32Array(4)};
+    await esdf.expectField(missing, 0, 1);
+    placement.buffer.write(Float32Array.of(0, 0, 0, 0), OFFSET);
+    await fixture.run();
+    await esdf.expectField(missing, 1, 1);
+    certificate.buffer.write(Uint32Array.of(1), OFFSET);
+    await fixture.run();
+    await esdf.expectField(missing, 1, 0);
+    placement.buffer.write(getGPUVolumeVoxelizationParameterValues(grid), OFFSET);
+    await fixture.run();
+    await esdf.expectField(expected);
   } finally {
     fixture.destroy();
   }
@@ -1234,5 +1258,613 @@ inputComplete[inputCompleteOffset] = select(0u, 1u, usable);`
     expect((await readIntegers(triangleWords.buffer, OFFSET)).slice(0, 6)).toEqual(triangleIndices);
   } finally {
     fixture.destroy();
+  }
+});
+
+it('does not certify an ESDF surface for a strictly positive dyadic TSDF observation', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const grid: OracleGrid = {
+    dimensions: [1, 1, 1],
+    origin: [-0.5, -0.5, -0.25],
+    voxelSize: 1
+  };
+  const frame: OracleFrame = {
+    width: 1,
+    height: 1,
+    camera: AXIAL_CAMERA,
+    depth: Float32Array.of(0.25 + 2 ** -25)
+  };
+  const fusion = makeFusion(device, grid, frame, {
+    truncation: 1 / 32,
+    maximumWeight: 4
+  });
+  try {
+    const esdf = makeESDFOutput(fusion.fixture, 1);
+    fusion.fixture.graph.add(
+      new GPUTSDFESDF({
+        grid: fusion.volumeGrid,
+        distances: fusion.output.distances,
+        validity: fusion.output.validity,
+        inputComplete: fusion.output.status.complete,
+        maximumDistanceInVoxels: 1,
+        output: esdf.output
+      })
+    );
+    await fusion.fixture.run();
+    const expected = fuseDepthOnCPU(grid, frame, 1 / 32, 4);
+    await fusion.expectVolume(expected);
+    expect(await fusion.readDistances()).toEqual([2 ** -20]); // (depth - 1/4) / (1/32)
+    await esdf.expectField({distances: [NaN], validity: Uint32Array.of(0)});
+  } finally {
+    fusion.fixture.destroy();
+  }
+});
+
+it('distinguishes the last point below a rounded half-pixel tie from the tie itself', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const grid: OracleGrid = {
+    dimensions: [1, 1, 1],
+    origin: [-(2 ** -26), -0.5, 0.5],
+    voxelSize: 1
+  };
+  const frame: OracleFrame = {
+    width: 2,
+    height: 1,
+    camera: AXIAL_CAMERA,
+    depth: Float32Array.of(1, 2)
+  };
+  const fusion = makeFusion(device, grid, frame, {
+    truncation: 1,
+    maximumWeight: 4,
+    reset: true
+  });
+  try {
+    await fusion.fixture.run();
+    expect(await fusion.readDistances()).toEqual([0]);
+    await fusion.expectVolume(fuseDepthOnCPU(grid, frame, 1, 4));
+    const tie: OracleGrid = {...grid, origin: [0, -0.5, 0.5]};
+    fusion.placement.buffer.write(getGPUVolumeVoxelizationParameterValues(tie), OFFSET);
+    await fusion.fixture.run();
+    expect(await fusion.readDistances()).toEqual([1]);
+    await fusion.expectVolume(fuseDepthOnCPU(tie, frame, 1, 4));
+  } finally {
+    fusion.fixture.destroy();
+  }
+});
+
+it('rejects the second layer when 1.5 times the voxel size rounds down onto the truncation face', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const voxelSize = 1 + 3 * 2 ** -23;
+  const grid: OracleGrid = {
+    dimensions: [1, 1, 2],
+    origin: [-voxelSize / 2, -voxelSize / 2, 0],
+    voxelSize
+  };
+  const frame: OracleFrame = {
+    width: 1,
+    height: 1,
+    camera: AXIAL_CAMERA,
+    depth: Float32Array.of(1 + 4 * 2 ** -23)
+  };
+  const fusion = makeFusion(device, grid, frame, {
+    truncation: 0.5,
+    maximumWeight: 4
+  });
+  try {
+    // Layer 1 is 1/2 + 2^-24 behind the sample. Layer 0 is in free space.
+    await fusion.fixture.run();
+    await fusion.expectVolume({
+      distances: Float64Array.of(1, 1),
+      weights: Float64Array.of(1, 0),
+      validity: Uint32Array.of(1, 0),
+      color: new Float64Array(8),
+      count: 1,
+      invalidCount: 0
+    });
+  } finally {
+    fusion.fixture.destroy();
+  }
+});
+
+it('rejects a crossing whose axial squared correction alone rounds onto the radius', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const grid: OracleGrid = {
+      dimensions: [3, 2, 2],
+      origin: [0, 0, 0],
+      voxelSize: 1
+    };
+    const distances = new Float32Array(12);
+    distances[0] = 1;
+    distances[10] = 0.7071068286895752;
+    distances[11] = -1;
+    const validity = new Uint32Array(12);
+    for (const row of [0, 10, 11]) validity[row] = 1;
+    const {esdf} = addStandaloneESDF(fixture, grid, 2, distances, validity);
+    const fraction = distances[10] / (1 + distances[10]);
+    expect((1 + fraction) ** 2 + 2).toBeGreaterThan(4);
+    await fixture.run();
+    expect((await esdf.readValidity())[0]).toBe(0);
+    expect((await esdf.readDistances())[0]).toBeNaN();
+    await esdf.expectField(computeSphereESDFOracle(grid, {distances, validity}, 2));
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('rejects the same out-of-tolerance shear through the resident TSDF pose view', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const grid: OracleGrid = {
+    dimensions: [1, 1, 1],
+    origin: [-0.5, -0.5, 0.5],
+    voxelSize: 1
+  };
+  const frame: OracleFrame = {
+    width: 1,
+    height: 1,
+    camera: AXIAL_CAMERA,
+    depth: Float32Array.of(1)
+  };
+  const fusion = makeFusion(device, grid, frame, {
+    truncation: 1,
+    maximumWeight: 4,
+    reset: true
+  });
+  try {
+    const shear = Float32Array.from(IDENTITY_POSE);
+    shear[1] = 0.0020005;
+    const offDiagonal = Math.fround(Math.sqrt(0.002));
+    const gramDiagonal = Float32Array.of(1, -offDiagonal, 0, 0, offDiagonal, 1, 0, 0, 0, 0, 1, 0);
+    for (const encoded of [shear, gramDiagonal]) {
+      fusion.pose.buffer.write(encoded, OFFSET);
+      await fusion.fixture.run();
+      await fusion.expectVolume(
+        {
+          distances: Float64Array.of(1),
+          weights: Float64Array.of(0),
+          validity: Uint32Array.of(0),
+          color: new Float64Array(4),
+          count: 0,
+          invalidCount: 0
+        },
+        1
+      );
+    }
+  } finally {
+    fusion.fixture.destroy();
+  }
+});
+
+it('retains malformed observed TSDF state without certifying it', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const grid: OracleGrid = {
+    dimensions: [1, 1, 1],
+    origin: [-0.5, -0.5, 0.5],
+    voxelSize: 1
+  };
+  const frame: OracleFrame = {
+    width: 1,
+    height: 1,
+    camera: AXIAL_CAMERA,
+    depth: Float32Array.of(1.25)
+  };
+  const fusion = makeFusion(device, grid, frame, {
+    truncation: 1,
+    maximumWeight: 4
+  });
+  try {
+    fusion.seedGeometry([NaN], [1]);
+    await fusion.fixture.run();
+    await fusion.expectVolume({
+      distances: Float64Array.of(NaN),
+      weights: Float64Array.of(1),
+      validity: Uint32Array.of(0),
+      color: new Float64Array(4),
+      count: 0,
+      invalidCount: 1
+    });
+  } finally {
+    fusion.fixture.destroy();
+  }
+});
+
+it('matches 24 signed-depth and range cases per form with one replay pipeline each', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  for (const asRange of [false, true]) {
+    const cases = createSeededDepthSamples(asRange);
+    const [first] = cases;
+    const fusion = makeFusion(device, first.grid, first.frame, {
+      truncation: first.truncation,
+      maximumWeight: first.maximumWeight,
+      reset: true
+    });
+    try {
+      for (const {grid, frame, expected} of cases) {
+        fusion.placement.buffer.write(getGPUVolumeVoxelizationParameterValues(grid), OFFSET);
+        fusion.writeFrame(frame);
+        await fusion.fixture.run();
+        // Projection and the lookup are exact here. Even 48 f32 roundoff units at
+        // the largest sample (under 3.25 m) divided by the band (9/16 m) give < 2e-5.
+        await fusion.expectVolume(expected);
+      }
+      const last = await fusion.readDistanceBits();
+      await fusion.fixture.run();
+      expect(await fusion.readDistanceBits()).toEqual(last);
+    } finally {
+      fusion.fixture.destroy();
+    }
+  }
+}, 45_000);
+
+it('matches 24 single-crossing metric ESDF fields through one replay pipeline', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  const cases = createSeededESDFSamples();
+  try {
+    const [first] = cases;
+    const {source, observed, esdf} = addStandaloneESDF(
+      fixture,
+      first.grid,
+      first.radius,
+      first.distances,
+      first.validity
+    );
+    for (const {distances, validity, expected} of cases) {
+      source.buffer.write(distances, OFFSET);
+      observed.buffer.write(validity, OFFSET);
+      await fixture.run();
+      // One interpolation and the three axis contributions give fewer than 32 binary32
+      // roundoff units at the largest admitted metric distance (2 * 3/8 m).
+      expectFloatRows(await esdf.readDistances(), expected.distances, 32 * 2 ** -24 * 0.75);
+      await esdf.expectField(expected);
+    }
+  } finally {
+    fixture.destroy();
+  }
+}, 45_000);
+
+it('samples the final pixel of the largest declared image axis and excludes its upper face', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const grid: OracleGrid = {
+    dimensions: [1, 1, 1],
+    origin: [-0.5, -0.5, 0.5],
+    voxelSize: 1
+  };
+  const depth = new Float32Array(8192).fill(Infinity);
+  depth[8191] = 1.5;
+  const frame: OracleFrame = {
+    width: depth.length,
+    height: 1,
+    depth,
+    camera: {...AXIAL_CAMERA, intrinsics: [1, 1, 8190.5, 0]}
+  };
+  const fusion = makeFusion(device, grid, frame, {
+    truncation: 1,
+    maximumWeight: 1,
+    reset: true
+  });
+  try {
+    await fusion.fixture.run();
+    await fusion.expectVolume({
+      distances: Float64Array.of(0.5),
+      weights: Float64Array.of(1),
+      color: new Float64Array(4),
+      validity: Uint32Array.of(1),
+      count: 1,
+      invalidCount: 0
+    });
+    fusion.writeFrame({
+      ...frame,
+      camera: {...AXIAL_CAMERA, intrinsics: [1, 1, 8191.5, 0]}
+    });
+    await fusion.fixture.run();
+    await fusion.expectVolume({
+      distances: Float64Array.of(1),
+      weights: Float64Array.of(0),
+      color: new Float64Array(4),
+      validity: Uint32Array.of(0),
+      count: 0,
+      invalidCount: 0
+    });
+  } finally {
+    fusion.fixture.destroy();
+  }
+});
+
+it('includes the last cell within the maximum ESDF radius and excludes the next cell', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const grid: OracleGrid = {
+      dimensions: [34, 1, 1],
+      origin: [0, 0, 0],
+      voxelSize: 0.25
+    };
+    const distances = new Float32Array(34).fill(0.5);
+    distances[0] = 0;
+    const validity = new Uint32Array(34);
+    validity[0] = validity[32] = validity[33] = 1;
+    const {esdf} = addStandaloneESDF(fixture, grid, 32, distances, validity);
+    const expected = {
+      distances: new Float64Array(34).fill(NaN),
+      validity: new Uint32Array(34)
+    };
+    expected.distances[0] = 0;
+    expected.distances[32] = 8;
+    expected.validity[0] = expected.validity[32] = 1;
+    await fixture.run();
+    await esdf.expectField(expected);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+function addFusionESDF(fusion: ReturnType<typeof makeFusion>, radius = 1) {
+  const esdf = makeESDFOutput(fusion.fixture, fusion.cellCount);
+  fusion.fixture.graph.add(
+    new GPUTSDFESDF({
+      grid: fusion.volumeGrid,
+      distances: fusion.output.distances,
+      validity: fusion.output.validity,
+      inputComplete: fusion.output.status.complete,
+      maximumDistanceInVoxels: radius,
+      output: esdf.output
+    })
+  );
+  return esdf;
+}
+
+it('keeps exact off-axis range surfaces as zero seeds for neighbouring ESDF queries', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const width = 800;
+  const height = 240;
+  const ranges = new Float32Array(width * height).fill(3.25);
+  const frame: OracleFrame = {
+    width,
+    height,
+    camera: {...AXIAL_CAMERA, intrinsics: [600, 600, 200, 120]},
+    range: ranges
+  };
+  const grid: OracleGrid = {
+    dimensions: [1, 1, 2],
+    origin: [1.125, -0.125, 2.625],
+    voxelSize: 0.25
+  };
+  const fusion = makeFusion(device, grid, frame, {truncation: 1, maximumWeight: 1, reset: true});
+  try {
+    const esdf = addFusionESDF(fusion, 4);
+    for (const [x, z, range] of [
+      [1.25, 3, 3.25],
+      [2, 3.75, 4.25],
+      [1.75, 6, 6.25]
+    ]) {
+      // Each triple is dyadic and Pythagorean. The second centre projects to an integer pixel.
+      expect(x * x + z * z).toBe(range * range);
+      const column = 200 + (600 * x) / z;
+      expect(Number.isInteger(column)).toBe(true);
+      const placement: OracleGrid = {...grid, origin: [x - 0.125, -0.125, z - 0.375]};
+      ranges.fill(range);
+      fusion.writeFrame(frame);
+      fusion.placement.buffer.write(getGPUVolumeVoxelizationParameterValues(placement), OFFSET);
+      await fusion.fixture.run();
+      expect((await fusion.readDistances())[0]).toBeGreaterThan(0);
+      expect((await fusion.readDistanceBits())[1]).toBe(0);
+      await fusion.expectVolume(fuseDepthOnCPU(placement, frame, 1, 1));
+      expect(await esdf.readDistances()).toEqual([0.25, 0]);
+      await esdf.expectField({distances: [0.25, 0], validity: Uint32Array.of(1, 1)});
+    }
+  } finally {
+    fusion.fixture.destroy();
+  }
+});
+
+it('preserves calibrated axial and range residuals before the ESDF seed decision', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const truncation = 2 ** -25;
+  const grid: OracleGrid = {dimensions: [1, 1, 1], origin: [-0.5, -0.5, 0.5], voxelSize: 1};
+  const cases: OracleFrame[] = [
+    {
+      width: 1,
+      height: 1,
+      camera: AXIAL_CAMERA,
+      depth: Float32Array.of(1),
+      scale: 1,
+      offset: truncation
+    },
+    {
+      width: 1,
+      height: 1,
+      camera: {...AXIAL_CAMERA, intrinsics: [1, 1, -(2 ** -13), 0]},
+      range: Float32Array.of(1)
+    }
+  ];
+  for (const frame of cases) {
+    const fusion = makeFusion(device, grid, frame, {truncation, maximumWeight: 1});
+    try {
+      const esdf = addFusionESDF(fusion);
+      await fusion.fixture.run();
+      const actual = (await fusion.readDistances())[0];
+      if (frame.range === undefined) {
+        expect(actual).toBe(1);
+      } else {
+        // Rationalize 1/sqrt(1+x²) - 1 so the reference keeps the small difference.
+        const square = 2 ** -26;
+        const length = Math.sqrt(1 + square);
+        const wanted = -square / (length * (length + 1) * truncation);
+        expect(actual).toBeLessThan(0);
+        // The candidate and stable denominator use fewer than 16 binary32 rounding units.
+        expect(Math.abs(actual - wanted)).toBeLessThanOrEqual(16 * 2 ** -24 * Math.abs(wanted));
+      }
+      await fusion.expectVolume(fuseDepthOnCPU(grid, frame, truncation, 1));
+      await esdf.expectField({distances: [NaN], validity: Uint32Array.of(0)});
+    } finally {
+      fusion.fixture.destroy();
+    }
+  }
+});
+
+it('repicks the projected sample after a voxel product cancels a grid origin', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const size = 1 + 3 * 2 ** -23;
+  const grid: OracleGrid = {
+    dimensions: [2, 1, 1],
+    origin: [-Math.fround(1.5 * size), -size / 2, 1 / 16 - size / 2],
+    voxelSize: size
+  };
+  const frame: OracleFrame = {
+    width: 2,
+    height: 1,
+    camera: {
+      ...AXIAL_CAMERA,
+      intrinsics: [2 ** 20, 1, 0, 0]
+    },
+    depth: Float32Array.of(1 / 16, 1 + 1 / 16)
+  };
+  const fusion = makeFusion(device, grid, frame, {truncation: 1, maximumWeight: 1});
+  try {
+    const esdf = addFusionESDF(fusion);
+    expect((grid.origin[0] + 1.5 * size) * 2 ** 20 * 16).toBe(1);
+    await fusion.fixture.run();
+    expect(await fusion.readDistances()).toEqual([1, 1]);
+    await fusion.expectVolume({
+      distances: Float64Array.of(1, 1),
+      weights: Float64Array.of(0, 1),
+      validity: Uint32Array.of(0, 1),
+      color: new Float64Array(8),
+      count: 1,
+      invalidCount: 0
+    });
+    await esdf.expectField({distances: [NaN, NaN], validity: Uint32Array.of(0, 0)});
+  } finally {
+    fusion.fixture.destroy();
+  }
+});
+
+it('keeps an observed zero surface under a large common camera and grid translation', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const halfSize = 2 ** -62;
+  const grid: OracleGrid = {
+    dimensions: [1, 1, 1],
+    origin: [-halfSize, -halfSize, 0],
+    voxelSize: 2 * halfSize
+  };
+  const frame: OracleFrame = {
+    width: 1,
+    height: 1,
+    camera: AXIAL_CAMERA,
+    depth: Float32Array.of(halfSize)
+  };
+  const fusion = makeFusion(device, grid, frame, {
+    truncation: halfSize,
+    maximumWeight: 1,
+    reset: true
+  });
+  try {
+    const esdf = addFusionESDF(fusion);
+    for (const translation of [0, 2 ** 60]) {
+      const placement = {...grid, origin: [-halfSize, -halfSize, translation] as const};
+      fusion.placement.buffer.write(getGPUVolumeVoxelizationParameterValues(placement), OFFSET);
+      fusion.writeFrame({
+        ...frame,
+        camera: {...AXIAL_CAMERA, cameraToWorld: [...IDENTITY_POSE.slice(0, 11), translation]}
+      });
+      await fusion.fixture.run();
+      expect(await fusion.readDistanceBits()).toEqual([0]);
+      await fusion.expectVolume({
+        distances: Float64Array.of(0),
+        weights: Float64Array.of(1),
+        validity: Uint32Array.of(1),
+        color: new Float64Array(4),
+        count: 1,
+        invalidCount: 0
+      });
+      await esdf.expectField({distances: [0], validity: Uint32Array.of(1)});
+    }
+  } finally {
+    fusion.fixture.destroy();
+  }
+});
+
+it('rejects the same resident shear in both TSDF and depth unprojection', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const grid: OracleGrid = {dimensions: [1, 1, 1], origin: [-0.5, -0.5, 0.5], voxelSize: 1};
+  const frame: OracleFrame = {width: 1, height: 1, camera: AXIAL_CAMERA, depth: Float32Array.of(1)};
+  const fusion = makeFusion(device, grid, frame, {truncation: 1, maximumWeight: 1});
+  try {
+    const {fixture} = fusion;
+    const pointValidity = fixture.view('uint32', Uint32Array.of(99), OFFSET);
+    const pointStatus = allocateStatus(fixture, [
+      'complete',
+      'approximation',
+      'converged',
+      'iterationLimitReached'
+    ]);
+    fixture.graph.add(
+      new GPUDepthUnprojection({
+        cameraToWorld: fusion.pose.view,
+        intrinsics: fusion.pinhole.view,
+        inputComplete: fusion.inputComplete.view,
+        depth: fusion.band,
+        grid: {width: 1, height: 1},
+        output: {
+          positions: fixture.view('float32x3', new Float32Array(3), OFFSET).view,
+          validity: pointValidity.view,
+          pixelRows: fixture.view('uint32', Uint32Array.of(99), OFFSET).view,
+          status: pointStatus.views
+        }
+      })
+    );
+    const shear = Float32Array.from(IDENTITY_POSE);
+    shear[1] = 0.0020005;
+    fusion.pose.buffer.write(shear, OFFSET);
+    await fixture.run();
+    await fusion.expectVolume(
+      {
+        distances: Float64Array.of(1),
+        weights: Float64Array.of(0),
+        validity: Uint32Array.of(0),
+        color: new Float64Array(4),
+        count: 0,
+        invalidCount: 0
+      },
+      1
+    );
+    expect.soft(await readIntegers(pointValidity.buffer, OFFSET)).toEqual([0]);
+    expect.soft((await pointStatus.read()).complete).toBe(0);
+
+    // This Gram entry exceeds the rounded-down float32 cutoff and is below 1/500.
+    const control = Float32Array.from(IDENTITY_POSE);
+    control[1] = Math.fround(0.002) - 2 ** -32;
+    control[4] = 2 ** -34;
+    fusion.pose.buffer.write(control, OFFSET);
+    await fixture.run();
+    await fusion.expectVolume({
+      distances: Float64Array.of(0),
+      weights: Float64Array.of(1),
+      validity: Uint32Array.of(1),
+      color: new Float64Array(4),
+      count: 1,
+      invalidCount: 0
+    });
+    expect(await readIntegers(pointValidity.buffer, OFFSET)).toEqual([1]);
+    expect((await pointStatus.read()).complete).toBe(1);
+  } finally {
+    fusion.fixture.destroy();
   }
 });

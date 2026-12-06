@@ -19,6 +19,12 @@ export const GPU_OBJECT_RELATIONS_MAXIMUM_OBJECT_COUNT = 128;
 /** Keeps box differences, dot products and squared footprint distances in normal float32 range. */
 export const OBJECT_RELATIONS_MAXIMUM_COORDINATE = 2 ** 24;
 
+/** Includes destinations of rigid transforms with source components and translation bounded by 2^30. */
+export const OBJECT_RELATIONS_MAXIMUM_LOCATION = 2 ** 32;
+
+/** Allows a symmetric fused enclosure of source boxes at opposite rigid-frame limits. */
+export const OBJECT_RELATIONS_MAXIMUM_EXTENT = 2 ** 36;
+
 /** Matches the minimum full extent accepted by SP-OBJ3D-01. */
 export const OBJECT_RELATIONS_MINIMUM_EXTENT = 2 ** -30;
 
@@ -129,13 +135,11 @@ export function packObjectRelationsParameters(
   for (const [name, vector] of Object.entries({viewpoint, cameraRight, cameraForward})) {
     validateRequirement(id, vector?.length === 3, `${name} must contain three components`);
     for (let component = 0; component < 3; component++) {
-      validateFiniteNumber(
-        id,
-        `${name}[${component}]`,
-        vector[component],
-        -OBJECT_RELATIONS_MAXIMUM_COORDINATE,
-        OBJECT_RELATIONS_MAXIMUM_COORDINATE
-      );
+      const maximum =
+        name === 'viewpoint'
+          ? OBJECT_RELATIONS_MAXIMUM_LOCATION
+          : OBJECT_RELATIONS_MAXIMUM_COORDINATE;
+      validateFiniteNumber(id, `${name}[${component}]`, vector[component], -maximum, maximum);
     }
   }
   values.set(viewpoint, OBJECT_RELATIONS_PARAMETER_LAYOUT.viewpoint);

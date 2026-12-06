@@ -23,6 +23,7 @@ import {
 } from '../../../src/gpu-spatial-analysis/spatial-perception-query/index';
 import {
   GPUObjectBoxes3D,
+  GPU_OBJECT_BOX_FLAGS,
   GPU_OBJECT_BOX_RECORD_LAYOUT as BOX
 } from '../../../src/pointcloud-analysis/object-boxes-3d/index';
 import {GPUObjectBoxTransform} from '../../../src/pointcloud-analysis/object-box-transform/index';
@@ -86,6 +87,8 @@ it('feeds fitted and transformed boxes to real relations and binds real point sa
     const poseIndices = upload(Uint32Array.of(1, 0));
     const pairCompleteBuffer = upload(Uint32Array.of(1));
     const completeBuffer = upload(Uint32Array.of(1));
+    const fittedBuffer = createOutputBuffer(device, OBJECT_COUNT * BOX.strideWords);
+    owned.push(fittedBuffer);
     const ranges = POINT_LOCATIONS.map(() => {
       const buffer = createOutputBuffer(device, 1);
       owned.push(buffer);
@@ -109,7 +112,7 @@ it('feeds fitted and transformed boxes to real relations and binds real point sa
         const pairComplete = input('pair-complete', pairCompleteBuffer, 'uint32');
         const membershipComplete = input('object-membership-complete', completeBuffer, 'uint32');
         const length = OBJECT_COUNT * BOX.strideWords;
-        const fitted = createTransientView(graph, 'fitted-boxes', 'uint32', length);
+        const fitted = input('fitted-boxes', fittedBuffer, 'uint32');
         const transformed = createTransientView(graph, 'target-boxes', 'uint32', length);
         graph.add(
           new GPUObjectBoxes3D({
@@ -255,11 +258,17 @@ targetPositions[targetWord + 2u] = sourcePositions[sourceWord + 2u] + 2.0;
     expect(reversed.value.relations).toContain('right');
     const chair = await query.dispatch({name: 'findObjects', arguments: {class: 'chair'}});
     expect(chair.value.metricFrame).toBe('target-camera');
+    const fittedFlags = (
+      await readPackedBuffer(fittedBuffer, (BOX.strideWords + BOX.flags) * 4, 'uint32', 1)
+    )[0];
+    expect(fittedFlags).toBe(GPU_OBJECT_BOX_FLAGS.occupied);
     expect(chair.value.objects[0]).toMatchObject({
       objectId: 27,
-      geometryFlags: 0,
+      geometryFlags: fittedFlags,
       geometryStatus: 'ok'
     });
+    expect(chair.status.complete).toBe(1);
+    expect(chair.status.approximation).toBeUndefined();
     const box = chair.value.objects[0].box;
     if (!box) throw new Error('The transformed chair must project in its common frame.');
     for (const [axis, center] of reference.boxes[1].center.entries()) {
@@ -465,3 +474,69 @@ it('reports gravity leveling for relations and preserves invalid-input counts ac
       buffer.destroy();
   }
 }, 30_000);
+
+it('keeps an in-bounds outer-half-pixel query when the native sampler uses a float32 port', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const points = createInputBuffer(device, Float32Array.of(0, 0, 2, 3, 0, 2));
+  const normals = createInputBuffer(device, Float32Array.of(0, -1, 0, 0, -1, 0));
+  const validity = createInputBuffer(device, Uint32Array.of(1, 1));
+  try {
+    const grid = {width: 2, height: 1};
+    const query = createGPUQueryScene({
+      device,
+      bindScene(graph) {
+        const pointMap = importGraphBuffer(graph, 'point-map', points, 'float32x3');
+        const normalMap = importGraphBuffer(graph, 'normal-map', normals, 'float32x3');
+        const availability = importGraphBuffer(graph, 'validity', validity, 'uint32');
+        let sampleCount = 0;
+        const view: GPUQueryView = {
+          media: {kind: 'image', ...grid, mediaIndex: 0},
+          metricFrame: 'camera',
+          samplePoints(queryPoints) {
+            const name = `border-${sampleCount++}`;
+            const output = {
+              positions: createTransientView(graph, `${name}-xyz`, 'float32x3', 1),
+              normals: createTransientView(graph, `${name}-normal`, 'float32x3', 1),
+              depth: createTransientView(graph, `${name}-depth`, 'float32', 1),
+              validity: createTransientView(graph, `${name}-validity`, 'uint32', 1)
+            };
+            graph.add(
+              new GPUPointAttributeSample({
+                id: name,
+                grid,
+                searchRadius: 1,
+                points: queryPoints,
+                pointMap,
+                normals: normalMap,
+                validity: availability,
+                output
+              })
+            );
+            return output;
+          }
+        };
+        return {views: new Map([['camera', view]])};
+      }
+    });
+    const measure = (x: number) =>
+      query.dispatch({
+        name: 'measure',
+        arguments: {
+          a: {kind: 'point', point: {view: 'camera', x: 0, y: 0}},
+          b: {kind: 'point', point: {view: 'camera', x, y: 0}}
+        }
+      });
+    const inside = 1.5 - 2 ** -27;
+    expect((await measure(inside)).value).toMatchObject({
+      distanceMeters: 3,
+      depthPoints: [{depth: 2}, {x: inside, depth: 2}]
+    });
+    expect((await measure(1.5)).value).toMatchObject({
+      distanceMeters: null,
+      depthPoints: [{depth: 2}, {x: 1.5, depth: -1}]
+    });
+  } finally {
+    for (const buffer of [points, normals, validity]) buffer.destroy();
+  }
+});

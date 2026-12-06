@@ -9072,7 +9072,7 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
   '@luma-contributors/analysis/pointcloud-analysis:GPUObjectRelationsOperation': {
     signature: 'new GPUObjectRelationsOperation(props: ObjectRelationsOperationProps)',
     supportedInputs: [
-      'Resolves the named box table, optional parameters and completeness, and fixed pair and status destinations.'
+      'Resolves the named box table, optional liveCount, parameters and completeness, and fixed pair and status destinations. Omitting liveCount uses the full capacity.'
     ],
     defaults: 'unknown',
     limits: ['GPU_OBJECT_RELATIONS_MAXIMUM_OBJECT_COUNT ≤ 128'],

@@ -25,6 +25,7 @@ import {
   makeInteriorScene,
   makeOverflowScene,
   makeScene,
+  makeSeededAxisBoxes,
   TILTED_UP,
   TRIM_SETTINGS
 } from './object-boxes-3d-fixtures';
@@ -61,6 +62,7 @@ function createPorts(
       output: {boxes}
     },
     validity,
+    pointMap,
     read: async () => new Uint32Array(await readIntegers(destination.buffer, BYTE_OFFSET))
   };
 }
@@ -86,6 +88,7 @@ function expectRecord(
   expect(words[base + RECORD.flags]).toBe(
     (reference.touchesBorder ? FLAGS.touchesImageBorder : 0) |
       (reference.invalidFractionExceeded ? FLAGS.invalidFractionExceeded : 0) |
+      (reference.occupied ? FLAGS.occupied : 0) |
       additionalFlags
   );
   expectFloat(RECORD.confidence, reference.confidence);
@@ -142,7 +145,8 @@ it('fits visible support, merges hull tiles, rewrites records and honors replaye
     expectScene(first);
     // Slot 1 starts at literal word 16 in v1. Its application class and slot ID differ.
     expect(Array.from(first.slice(16 + 10, 16 + 12))).toEqual([8, 1]);
-    expect(Array.from(first.slice(16 + 13, 16 + 16))).toEqual([18, 1, 1]);
+    // Its eight labeled pixels are all on the top image border.
+    expect(Array.from(first.slice(16 + 13, 16 + 16))).toEqual([18, 1, 0x1001]);
     await fixture.run();
     expect(await ports.read()).toEqual(first);
 
@@ -166,7 +170,7 @@ it('fits visible support, merges hull tiles, rewrites records and honors replaye
     await fixture.run();
     const updated = await ports.read();
     expect(updated[5 * RECORD.strideWords + RECORD.status]).toBe(STATUS.ok);
-    expect(updated[5 * RECORD.strideWords + RECORD.flags]).toBe(0);
+    expect(updated[5 * RECORD.strideWords + RECORD.flags]).toBe(FLAGS.occupied);
 
     const invalidSettings = getGPUObjectBoxes3DParameterValues(TRIM_SETTINGS);
     invalidSettings[3] = Number.NaN;
@@ -174,7 +178,7 @@ it('fits visible support, merges hull tiles, rewrites records and honors replaye
     await fixture.run();
     const invalid = await ports.read();
     expect(invalid[RECORD.status]).toBe(STATUS.degenerate);
-    expect(invalid[RECORD.flags]).toBe(FLAGS.invalidParameters);
+    expect(invalid[RECORD.flags]).toBe(FLAGS.invalidParameters | FLAGS.occupied);
 
     settings.buffer.write(getGPUObjectBoxes3DParameterValues(TRIM_SETTINGS), BYTE_OFFSET);
     scene.validity.fill(0);
@@ -226,7 +230,7 @@ it('uses the signed dominant plane in a tilted camera and withholds geometry aft
     const invalidPlane = await ports.read();
     const floats = new Float32Array(invalidPlane.buffer);
     expect(invalidPlane[RECORD.status]).toBe(STATUS.degenerate);
-    expect(invalidPlane[RECORD.flags]).toBe(FLAGS.upUnavailable);
+    expect(invalidPlane[RECORD.flags]).toBe(FLAGS.upUnavailable | FLAGS.occupied);
     expect(invalidPlane[RECORD.supportPixelCount]).toBe(165);
     expect(Number.isNaN(floats[RECORD.up + 1])).toBe(true);
     expect(Number.isNaN(floats[RECORD.center])).toBe(true);
@@ -350,7 +354,7 @@ it('averages hemisphere-aligned scene normals and rejects a frame with no usable
     await fixture.run();
     const missing = await ports.read();
     expect(missing[RECORD.status]).toBe(STATUS.degenerate);
-    expect(missing[RECORD.flags]).toBe(FLAGS.upUnavailable);
+    expect(missing[RECORD.flags]).toBe(FLAGS.upUnavailable | FLAGS.occupied);
   } finally {
     fixture.destroy();
   }
@@ -402,14 +406,15 @@ it('retains a near-collinear hull corner and measures its nonzero perpendicular 
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = makeSpatialFixture(device);
-  const scene = makeInteriorScene([
+  const points: Point[] = [
     [0, 0, 0],
     [4096 / 1024, 0, 4095 / 1024],
     [8193 / 1024, 0, 8191 / 1024],
     [0, -1, 0],
     [4096 / 1024, -1, 4095 / 1024],
     [8193 / 1024, -1, 8191 / 1024]
-  ]);
+  ];
+  const scene = makeInteriorScene(points);
   const ports = createPorts(fixture, scene);
   const contributor = new GPUObjectBoxes3D({
     ...ports.props,
@@ -462,12 +467,46 @@ it('retains a near-collinear hull corner and measures its nonzero perpendicular 
     expect(await readIntegers(chainCounts.buffer)).toEqual([3, 2]);
     const words = await ports.read();
     expect(words[RECORD.status]).toBe(STATUS.ok);
-    expect(words[RECORD.flags]).toBe(0);
-    const width = 2 ** -20 / Math.hypot(8193 / 1024, 8191 / 1024);
-    expect(new Float32Array(words.buffer)[RECORD.size + 2]).toBeCloseTo(width, 12);
+    expect(words[RECORD.flags]).toBe(FLAGS.occupied);
+    const decoded = new Float32Array(words.buffer);
+    const yaw = decoded[RECORD.yaw];
+    const sine = Math.sin(yaw);
+    const cosine = Math.cos(yaw);
+    const edge = [8193 / 1024, 8191 / 1024];
+    expect(decoded[RECORD.size + 2]).toBeGreaterThanOrEqual(
+      Math.abs(cosine * edge[1] - sine * edge[0])
+    );
+    let maximumCrossRadius = 0;
+    let maximumDelta = 0;
+    for (const point of points) {
+      const [horizontal, vertical, depth] = point.map(
+        (value, axis) => value - decoded[RECORD.center + axis]
+      );
+      const projections = [
+        cosine * horizontal + sine * depth,
+        -vertical,
+        cosine * depth - sine * horizontal
+      ];
+      maximumCrossRadius = Math.max(maximumCrossRadius, Math.abs(projections[2]));
+      maximumDelta = Math.max(
+        maximumDelta,
+        Math.abs(horizontal) + Math.abs(vertical) + Math.abs(depth)
+      );
+      projections.forEach((projection, axis) => {
+        // Two subtractions, two products, a sum and trig in binary64 on coordinates bounded by 9.
+        expect(Math.abs(projection)).toBeLessThanOrEqual(
+          decoded[RECORD.size + axis] / 2 + 64 * Number.EPSILON
+        );
+      });
+    }
+    // The encoded dot and the outward allowance each cost at most 16 unit
+    // roundoffs of the absolute delta. The full extent doubles the radius.
+    expect(decoded[RECORD.size + 2]).toBeLessThanOrEqual(
+      2 * maximumCrossRadius + 64 * 2 ** -24 * maximumDelta
+    );
     const failed = await unsupported.read();
     expect(failed[RECORD.status]).toBe(STATUS.degenerate);
-    expect(failed[RECORD.flags]).toBe(FLAGS.uncertifiedGeometry);
+    expect(failed[RECORD.flags]).toBe(FLAGS.uncertifiedGeometry | FLAGS.occupied);
   } finally {
     fixture.destroy();
   }
@@ -551,7 +590,7 @@ it('compares percentile ranks and partial evidence against the exact packed frac
     expect(reference.status).toBe('partial');
     expect(reference.invalidFractionExceeded).toBe(true);
     expect(partial[RECORD.status]).toBe(STATUS.partial);
-    expect(partial[RECORD.flags]).toBe(FLAGS.invalidFractionExceeded);
+    expect(partial[RECORD.flags]).toBe(FLAGS.invalidFractionExceeded | FLAGS.occupied);
     expect(new Float32Array(partial.buffer)[RECORD.confidence]).toBeCloseTo(
       reference.confidence,
       6
@@ -570,7 +609,7 @@ it('compares percentile ranks and partial evidence against the exact packed frac
     const invalid = await ports.read();
     expect(invalid[RECORD.supportPixelCount]).toBe(5);
     expect(invalid[RECORD.status]).toBe(STATUS.degenerate);
-    expect(invalid[RECORD.flags]).toBe(FLAGS.invalidParameters);
+    expect(invalid[RECORD.flags]).toBe(FLAGS.invalidParameters | FLAGS.occupied);
   } finally {
     fixture.destroy();
   }
@@ -594,8 +633,290 @@ it('exposes hull-capacity loss instead of publishing a rectangle from an incompl
     const words = await ports.read();
     expect(words[RECORD.supportPixelCount]).toBe(160);
     expect(words[RECORD.status]).toBe(STATUS.degenerate);
-    expect(words[RECORD.flags]).toBe(FLAGS.candidateOverflow);
+    expect(words[RECORD.flags]).toBe(FLAGS.candidateOverflow | FLAGS.occupied);
     expect(Number.isNaN(new Float32Array(words.buffer)[RECORD.yaw])).toBe(true);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('keeps a triangle whose near-coincident vertices round together after anchor subtraction', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  const offset = 2 ** -16;
+  const scene = makeInteriorScene([
+    [-512, 0, 1],
+    [0, 0, 513],
+    [offset, 0, 513],
+    [-512, 1, 1]
+  ]);
+  const ports = createPorts(fixture, scene);
+  try {
+    fixture.graph.add(new GPUObjectBoxes3D({...ports.props, ...FULL_PERCENTILE_RANGE}));
+    await fixture.run();
+    const words = await ports.read();
+    const decoded = new Float32Array(words.buffer);
+    expect(words[RECORD.status]).toBe(STATUS.ok);
+    expect(words[RECORD.supportPixelCount]).toBe(4);
+    expect(words[RECORD.flags]).toBe(FLAGS.occupied);
+    expect(decoded[RECORD.size + 1]).toBe(1);
+    // The altitude from the middle vertex to the longest edge is the minimum width.
+    expect((512 * offset) / Math.hypot(512 + offset, 512)).toBeGreaterThan(1e-5);
+    expect(decoded[RECORD.size + 2]).toBeGreaterThan(1e-5);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('publishes the near-square tie and micrometre diamond in the encoded yaw frame', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  const squareSize: Point = [1, 1, 1 + 2 ** -22];
+  const radius = Math.fround(5e-7);
+  const corners: Point[] = [
+    [radius, 0, 0],
+    [0, 0, radius],
+    [-radius, 0, 0],
+    [0, 0, -radius]
+  ];
+  const cases = [
+    {
+      points: getBoxCorners([0, 0, 0], squareSize, 0, [0, -1, 0]),
+      yaw: 0,
+      size: squareSize
+    },
+    {
+      points: [
+        ...corners,
+        ...corners.map(([horizontal, , depth]): Point => [horizontal, -1, depth])
+      ],
+      yaw: -Math.PI / 4,
+      size: [Math.SQRT2 * radius, 1, Math.SQRT2 * radius]
+    }
+  ];
+  try {
+    const ports = cases.map(({points}, index) => {
+      const ports = createPorts(fixture, makeInteriorScene(points));
+      fixture.graph.add(
+        new GPUObjectBoxes3D({
+          ...ports.props,
+          id: `encoded-tie-${index}`,
+          ...FULL_PERCENTILE_RANGE,
+          minimumExtent: 1e-8
+        })
+      );
+      return ports;
+    });
+    await fixture.run();
+    for (const [index, {yaw, size}] of cases.entries()) {
+      const words = await ports[index].read();
+      const decoded = new Float32Array(words.buffer);
+      expect(words[RECORD.status]).toBe(STATUS.ok);
+      // Bounds allow 12 unit roundoffs for normalize, atan2, and the projected span.
+      expect(Math.abs(decoded[RECORD.yaw] - yaw)).toBeLessThanOrEqual(12 * 2 ** -24);
+      if (index === 0) expect([...decoded.slice(RECORD.size, RECORD.size + 3)]).toEqual(size);
+      else
+        size.forEach((value, axis) =>
+          expect(Math.abs(decoded[RECORD.size + axis] - value)).toBeLessThanOrEqual(
+            value * 12 * 2 ** -24
+          )
+        );
+    }
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('fits 24 seeded asymmetric cuboids in one dispatch and replays after an unavailable frame', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  const scene = makeSeededAxisBoxes();
+  const ports = createPorts(fixture, scene);
+  try {
+    fixture.graph.add(new GPUObjectBoxes3D({...ports.props, ...FULL_PERCENTILE_RANGE}));
+    await fixture.run();
+    const first = await ports.read();
+    const values = new Float32Array(first.buffer);
+    for (const [object, {center, size}] of scene.expected.entries()) {
+      const base = object * RECORD.strideWords;
+      expect(first[base + RECORD.supportPixelCount]).toBe(8);
+      expect(first[base + RECORD.status]).toBe(STATUS.ok);
+      expect(first[base + RECORD.flags]).toBe(FLAGS.occupied);
+      // Dyadic coordinates are exact for this cardinal fit. Allow four ulps of the
+      // largest possible intermediate (16 m) for projections and writes.
+      expect(Math.abs(values[base + RECORD.yaw])).toBeLessThanOrEqual(4 * 2 ** -24);
+      [...center, ...size].forEach((value, word) =>
+        expect(Math.abs(values[base + word] - value)).toBeLessThanOrEqual(4 * 2 ** -19)
+      );
+    }
+    ports.validity.buffer.write(new Uint32Array(scene.validity.length), BYTE_OFFSET);
+    await fixture.run();
+    const empty = await ports.read();
+    const emptyFloats = new Float32Array(empty.buffer);
+    for (let object = 0; object < scene.objectCount; object++) {
+      const base = object * RECORD.strideWords;
+      expect(empty[base + RECORD.supportPixelCount]).toBe(0);
+      expect(empty[base + RECORD.status]).toBe(STATUS.tooFewPoints);
+      expect(empty[base + RECORD.flags]).toBe(FLAGS.invalidFractionExceeded | FLAGS.occupied);
+      expect(emptyFloats[base + RECORD.center]).toBeNaN();
+      expect(emptyFloats[base + RECORD.confidence]).toBe(0);
+    }
+    const single = new Uint32Array(scene.validity.length);
+    single[scene.grid.width + 1] = 1;
+    ports.validity.buffer.write(single, BYTE_OFFSET);
+    await fixture.run();
+    const one = await ports.read();
+    expect(one[RECORD.supportPixelCount]).toBe(1);
+    expect(one[RECORD.status]).toBe(STATUS.tooFewPoints);
+    expect(one[RECORD.flags]).toBe(FLAGS.invalidFractionExceeded | FLAGS.occupied);
+    expect(new Float32Array(one.buffer)[RECORD.center]).toBeNaN();
+    ports.validity.buffer.write(scene.validity, BYTE_OFFSET);
+    await fixture.run();
+    expect(await ports.read()).toEqual(first);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+function expectEncodedContainment(words: Uint32Array, points: readonly Point[]) {
+  const decoded = new Float32Array(words.buffer);
+  const up = [...decoded.slice(RECORD.up, RECORD.up + 3)];
+  const magnitude = Math.hypot(...up);
+  const unit = up.map(value => value / magnitude);
+  const seed = Math.abs(up[0]) > Math.fround(0.9) ? [0, 0, 1] : [1, 0, 0];
+  const cross = (first: number[], second: number[]) => [
+    first[1] * second[2] - first[2] * second[1],
+    first[2] * second[0] - first[0] * second[2],
+    first[0] * second[1] - first[1] * second[0]
+  ];
+  const seedNormal = cross(unit, seed);
+  const across = seedNormal.map(value => value / Math.hypot(...seedNormal));
+  const reference = cross(across, unit);
+  const yaw = decoded[RECORD.yaw];
+  const heading = reference.map(
+    (value, axis) => value * Math.cos(yaw) + across[axis] * Math.sin(yaw)
+  );
+  const axes = [heading, unit, cross(unit, heading)];
+  for (const point of points) {
+    const delta = point.map((value, axis) => value - decoded[RECORD.center + axis]);
+    for (const [axis, direction] of axes.entries()) {
+      const projection = delta.reduce(
+        (sum, value, component) => sum + value * direction[component],
+        0
+      );
+      // Binary64 cross products, normalization, trig and projection take fewer than 64 unit roundoffs.
+      const error = 64 * Number.EPSILON * Math.max(1, Math.hypot(...delta));
+      expect(Math.abs(projection)).toBeLessThanOrEqual(decoded[RECORD.size + axis] / 2 + error);
+    }
+  }
+}
+
+it('preserves the local footprint detail when a tilted projection mixes coordinates', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  const up: Point = [3, 4, 0];
+  const points: Point[] = [
+    [-512, 0, 1],
+    [-512, 2 ** -17, 1],
+    [-512, 2 ** -16, 1],
+    [2 ** -16, 0, 1025]
+  ];
+  const ports = createPorts(fixture, makeInteriorScene(points));
+  try {
+    fixture.graph.add(
+      new GPUObjectBoxes3D({...ports.props, ...FULL_PERCENTILE_RANGE, up, minimumExtent: 1e-6})
+    );
+    await fixture.run();
+    const words = await ports.read();
+    expect(words[RECORD.status]).toBe(STATUS.ok);
+    expect(words[RECORD.supportPixelCount]).toBe(4);
+    expect(words[RECORD.flags]).toBe(FLAGS.occupied);
+    expectEncodedContainment(words, points);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('rounds out a translated cube while preserving exactly representable cardinal widths', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  const corners = (minimum: Point, maximum: Point): Point[] =>
+    Array.from({length: 8}, (_, index) => [
+      index & 1 ? maximum[0] : minimum[0],
+      index & 2 ? maximum[1] : minimum[1],
+      index & 4 ? maximum[2] : minimum[2]
+    ]);
+  const side = 17 / 16;
+  const cases = [
+    {points: corners([0, 0, 8], [side, side, 8 + side]), width: side, length: side},
+    {
+      points: corners([2 ** 19, 0, 8], [2 ** 19 + side, side, 8 + side]),
+      width: side,
+      length: 1.125
+    },
+    {points: corners([-(2 ** 18), 0, 10], [2 ** 18, 1, 11]), width: 1, length: 2 ** 19}
+  ];
+  const ports = createPorts(fixture, makeInteriorScene(cases[0].points));
+  try {
+    fixture.graph.add(new GPUObjectBoxes3D({...ports.props, ...FULL_PERCENTILE_RANGE}));
+    for (const {points, width, length} of cases) {
+      ports.pointMap.buffer.write(makeInteriorScene(points).pointMap, BYTE_OFFSET);
+      await fixture.run();
+      const words = await ports.read();
+      expect(words[RECORD.status]).toBe(STATUS.ok);
+      expect(words[RECORD.supportPixelCount]).toBe(8);
+      const decoded = new Float32Array(words.buffer);
+      expect(Math.abs(decoded[RECORD.yaw])).toBe(0);
+      expect(decoded[RECORD.size]).toBe(length);
+      expect(decoded[RECORD.size + 2]).toBe(width);
+      expectEncodedContainment(words, points);
+    }
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('keeps both measured height faces of ordinary rotated boxes in the committed height frame', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  const bottom = -8;
+  const points = (top: number): Point[] =>
+    [
+      [0, 10],
+      [8, 16],
+      [-3, 14],
+      [5, 20]
+    ].flatMap(([horizontal, depth]): Point[] => [
+      [horizontal, bottom, depth],
+      [horizontal, top, depth]
+    ]);
+  const ports = createPorts(fixture, makeInteriorScene(points(-3.7)));
+  try {
+    fixture.graph.add(new GPUObjectBoxes3D({...ports.props, ...FULL_PERCENTILE_RANGE}));
+    for (const top of [-3.7, -3.2, -2.7]) {
+      ports.pointMap.buffer.write(makeInteriorScene(points(top)).pointMap, BYTE_OFFSET);
+      await fixture.run();
+      const words = await ports.read();
+      const decoded = new Float32Array(words.buffer);
+      expect(words[RECORD.status]).toBe(STATUS.ok);
+      expect(words[RECORD.supportPixelCount]).toBe(8);
+      const topPacked = Math.fround(top);
+      // The minimum-X observation at Y=-8 supplies the committed height origin.
+      const height = Math.fround(topPacked - bottom);
+      const center = Math.fround(bottom + height / 2);
+      expect(decoded[RECORD.center + 1]).toBe(center);
+      expect(decoded[RECORD.size + 1]).toBe(height);
+      expect(decoded[RECORD.center + 1] - decoded[RECORD.size + 1] / 2).toBeLessThanOrEqual(bottom);
+      expect(decoded[RECORD.center + 1] + decoded[RECORD.size + 1] / 2).toBeGreaterThanOrEqual(
+        topPacked
+      );
+    }
   } finally {
     fixture.destroy();
   }

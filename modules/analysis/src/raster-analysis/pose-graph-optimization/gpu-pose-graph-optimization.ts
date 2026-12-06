@@ -15,6 +15,7 @@ import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
+import {getKnownGPUSpatialFrameUnit} from '../../analysis-core/contracts/spatial-frame';
 import {getGraphViewPhysicalBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
 import {
   captureConstructionFields,
@@ -172,7 +173,22 @@ export class GPUPoseGraphOptimization implements GPUCommandNodeProducer {
       snapshot.spatialContext === undefined
         ? {coordinateSpace: 'planar', metric: 'native', units: 'meters'}
         : snapshot.spatialContext,
-      {coordinateSpaces: ['planar'], metrics: ['native'], units: ['meters'], measure: 'distance'}
+      {
+        coordinateSpaces: ['planar'],
+        metrics: ['native'],
+        units: ['meters'],
+        measure: 'distance'
+      }
+    );
+
+    const frame = spatialContext.frame;
+    const unit =
+      frame?.unit ??
+      (frame?.crs ? getKnownGPUSpatialFrameUnit(frame.crs.trim().toUpperCase()) : undefined);
+    validateRequirement(
+      id,
+      unit?.metersPerUnit === undefined || unit.metersPerUnit === 1,
+      'spatialContext.frame.unit.metersPerUnit must be 1 for metre poses and measurements'
     );
 
     validateRequirement(

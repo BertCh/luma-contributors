@@ -8,6 +8,8 @@ import {
   GPU_CAMERA_GEOMETRY_WGSL,
   GPU_POSE_RECORD_LAYOUT
 } from '../../analysis-core/contracts/camera-geometry';
+import {getExactFloat32ProductWGSL} from '../../analysis-core/kernels/exact-float32-product-wgsl';
+import {UINT64_WGSL} from '../../analysis-core/kernels/uint64-wgsl';
 import {
   GET_NAN_WGSL,
   GUARDED_ATAN2_WGSL,
@@ -18,7 +20,9 @@ import {
   GPU_OBJECT_BOX_AXES_WGSL,
   GPU_OBJECT_BOX_FLAGS as BOX_FLAGS,
   GPU_OBJECT_BOX_RECORD_LAYOUT as BOX,
-  GPU_OBJECT_BOX_STATUS as BOX_STATUS
+  GPU_OBJECT_BOX_STATUS as BOX_STATUS,
+  OBJECT_BOX_YAW_MINIMUM as YAW_MINIMUM,
+  OBJECT_BOX_YAW_MAXIMUM as YAW_MAXIMUM
 } from '../object-boxes-3d/object-box-record';
 import {
   GPU_OBJECT_BOX_TRANSFORM_FLAGS as TRANSFORM_FLAGS,
@@ -33,9 +37,6 @@ export const OBJECT_BOX_TRANSFORM_MAXIMUM_COMPONENT = 2 ** 30;
 export const OBJECT_BOX_TRANSFORM_MINIMUM_DIRECTION_LENGTH = 1e-6;
 // Eight float32 ulps at 1.0, covering rounding in the scaled products near collinearity.
 export const OBJECT_BOX_TRANSFORM_MINIMUM_HEADING_SINE = 2 ** -20;
-// Match the fitter's axial range, including the inward-rounded positive endpoint.
-const YAW_MINIMUM = -1.5707963267948966;
-const YAW_MAXIMUM = 1.570796251296997;
 
 const RECORD_WGSL = /* wgsl */ `
 const BOX_WORDS: u32 = ${BOX.strideWords}u;
@@ -168,10 +169,9 @@ if (!usableBox) { return; }
 let center = readBoxVector(sourceWord + ${BOX.center}u);
 let size = readBoxVector(sourceWord + ${BOX.size}u);
 let yaw = bitcast<f32>(boxes[sourceWord + ${BOX.yaw}u]);
-let sourceSeed = getObjectBoxProjectedYawSeed(recordedUp, sourceUp);
 if (!isBoundedBoxVector(center) || !isBoundedBoxVector(size) || any(size <= vec3f(0.0)) ||
     !isFiniteValue(yaw) || yaw < ${YAW_MINIMUM} || yaw > ${YAW_MAXIMUM} ||
-    dot(sourceSeed, sourceSeed) < MINIMUM_DIRECTION_SQUARED) {
+    !hasUsableObjectBoxYawSeed(recordedUp)) {
   withholdBoxGeometry(resultWord);
   resultBoxes[resultWord + ${BOX.flags}u] = flags | ${BOX_FLAGS.uncertifiedGeometry}u;
   return;
@@ -231,7 +231,13 @@ leaders[leadersOffset + index] = leader;
 keepRows[keepRowsOffset + index] = u32(leader == index);
 `;
 
+// Transformed coordinates are below 2^62, total support is below 2^40,
+// and the fixed-point unit for a binary32 coordinate is 2^-149.
+const MERGED_CENTER_WORDS = 8;
+
 export const OBJECT_BOX_TRANSFORM_MERGE_DECLARATIONS = /* wgsl */ `
+${UINT64_WGSL}
+${getExactFloat32ProductWGSL(MERGED_CENTER_WORDS)}
 ${IS_FINITE_VALUE_BITS_WGSL}
 ${RECORD_WGSL}
 ${GPU_OBJECT_BOX_AXES_WGSL}
@@ -244,6 +250,74 @@ fn getBoxAxes(boxWord: u32) -> mat3x3f {
   let yaw = bitcast<f32>(boxes[boxWord + ${BOX.yaw}u]);
   return getObjectBoxAxes(recordedUp, yaw);
 }
+fn getRoundedMergeCenter(leader: u32, axis: u32, weighted: bool) -> f32 {
+  var numerator: array<u32, ${MERGED_CENTER_WORDS}>;
+  var denominator = vec2u(0u);
+  for (var member = leader; member < MAXIMUM_MERGE_OBJECTS && member < OBJECT_COUNT; member++) {
+    if (leaders[leadersOffset + member] != leader) { continue; }
+    let word = boxesOffset + member * BOX_WORDS;
+    let bits = boxes[word + ${BOX.center}u + axis];
+    let weight = select(1u, boxes[word + ${BOX.supportPixelCount}u], weighted);
+    if (weight == 0u) { continue; }
+    let product = multiplyUint32Wide(getExactFloat32Significand(bits), weight);
+    addExactShiftedMagnitude(&numerator, vec3u(product.y, product.x, 0u),
+      getExactFloat32Shift(bits), (bits & 0x80000000u) != 0u);
+    denominator = addUint64(denominator, vec2u(0u, weight));
+  }
+
+  let sign = numerator[${MERGED_CENTER_WORDS - 1}u] & 0x80000000u;
+  if (sign != 0u) {
+    var carry = 1u;
+    for (var word = 0u; word < ${MERGED_CENTER_WORDS}u; word++) {
+      let inverted = ~numerator[word];
+      let magnitude = inverted + carry;
+      numerator[word] = magnitude;
+      carry = u32(magnitude < inverted);
+    }
+  }
+
+  // Divide in units of the smallest binary32 subnormal. Retain the leading 24
+  // quotient bits plus the guard and sticky evidence for nearest-even rounding.
+  var remainder = vec2u(0u);
+  var topBit = -1;
+  var significand = 0u;
+  var guard = false;
+  var sticky = false;
+  for (var remaining = ${MERGED_CENTER_WORDS * 32}u; remaining > 0u; remaining--) {
+    let bit = remaining - 1u;
+    let incoming = (numerator[bit >> 5u] >> (bit & 31u)) & 1u;
+    if (incoming == 0u && all(remainder == vec2u(0u)) && topBit < 0) { continue; }
+    remainder = vec2u((remainder.x << 1u) | (remainder.y >> 31u),
+      (remainder.y << 1u) | incoming);
+    let quotientBit = compareUint64(remainder, denominator) >= 0;
+    if (quotientBit) {
+      remainder = subtractUint64(remainder, denominator);
+      if (topBit < 0) { topBit = i32(bit); }
+    }
+    if (topBit < 0) { continue; }
+    let offset = topBit - i32(bit);
+    if (offset < 24) {
+      significand = (significand << 1u) | u32(quotientBit);
+    } else if (offset == 24) {
+      guard = quotientBit;
+    } else {
+      sticky = sticky || quotientBit;
+    }
+  }
+
+  sticky = sticky || any(remainder != vec2u(0u));
+  if (topBit < 24) {
+    // When the whole integer quotient fits, its fractional remainder sets the
+    // guard. This also handles rounding to zero and crossing the normal boundary.
+    let midpoint = compareUint64(addUint64(remainder, remainder), denominator);
+    guard = midpoint >= 0;
+    sticky = midpoint > 0;
+  }
+  let roundUp = guard && (sticky || (significand & 1u) != 0u);
+  let encoding = (u32(max(topBit - 23, 0)) << 23u) + significand + u32(roundUp);
+  return bitcast<f32>(sign | encoding);
+}
+
 `;
 
 export const OBJECT_BOX_TRANSFORM_MERGE_BODY = /* wgsl */ `
@@ -260,10 +334,6 @@ var axes: mat3x3f;
 var origin = vec3f(0.0);
 var lower = vec3f(0.0);
 var upper = vec3f(0.0);
-var weightedOrigin = vec3f(0.0);
-var weightedOffset = vec3f(0.0);
-var equalWeightOffset = vec3f(0.0);
-var totalWeight = 0.0;
 var memberCount = 1u;
 var support = boxes[firstWord + ${BOX.supportPixelCount}u];
 var status = boxes[firstWord + ${BOX.status}u];
@@ -275,22 +345,13 @@ for (var member = index + 1u; member < MAXIMUM_MERGE_OBJECTS; member++) {
     // The first match certifies that both records have usable, transformed geometry.
     axes = getBoxAxes(firstWord);
     origin = readBoxVector(firstWord + ${BOX.center}u);
-    weightedOrigin = origin;
     upper = 0.5 * readBoxVector(firstWord + ${BOX.size}u);
     lower = -upper;
-    totalWeight = f32(support);
   }
   let memberWord = boxesOffset + member * BOX_WORDS;
   let memberCenter = readBoxVector(memberWord + ${BOX.center}u);
   let delta = memberCenter - origin;
   let memberSupport = boxes[memberWord + ${BOX.supportPixelCount}u];
-  if (memberSupport > 0u) {
-    if (totalWeight == 0.0) { weightedOrigin = memberCenter; }
-    let memberWeight = f32(memberSupport);
-    weightedOffset += memberWeight * (memberCenter - weightedOrigin);
-    totalWeight += memberWeight;
-  }
-  equalWeightOffset += delta;
   memberCount++;
   if (memberSupport > 0xffffffffu - support) { flags |= ${TRANSFORM_FLAGS.supportCountSaturated}u; }
   support += min(memberSupport, 0xffffffffu - support);
@@ -317,8 +378,11 @@ if (memberCount == 1u) {
   approximationRows[evidenceWord] = u32(approximateUp || approximateBox);
   return;
 }
-var publishedCenter = origin + equalWeightOffset / f32(memberCount);
-if (totalWeight > 0.0) { publishedCenter = weightedOrigin + weightedOffset / totalWeight; }
+let weighted = support > 0u;
+let publishedCenter = vec3f(
+  getRoundedMergeCenter(index, 0u, weighted),
+  getRoundedMergeCenter(index, 1u, weighted),
+  getRoundedMergeCenter(index, 2u, weighted));
 let relativeCenter = transpose(axes) * (publishedCenter - origin);
 writeBoxVector(resultWord + ${BOX.center}u, publishedCenter);
 writeBoxVector(resultWord + ${BOX.size}u, 2.0 * max(relativeCenter - lower, upper - relativeCenter));

@@ -5,9 +5,9 @@
 import {
   getGPUCameraRecordLoadWGSL,
   GPU_CAMERA_GEOMETRY_WGSL,
-  GPU_POSE_RECORD_LAYOUT,
-  GPU_POSE_RIGIDITY_TOLERANCE
+  GPU_POSE_RECORD_LAYOUT
 } from '../../analysis-core/contracts/camera-geometry';
+import {VALID_MATRIX_POSE_BASIS_WGSL} from '../../analysis-core/contracts/pose-record-convert-kernels';
 import {getBinarySearchWGSL} from '../../analysis-core/kernels/binary-search-wgsl';
 import {
   DECODE_ORDERED_KEY_WGSL,
@@ -23,6 +23,7 @@ import {
   MAXIMUM_DEPTH_SCALE_FRAME_GAP,
   MAXIMUM_DEPTH_SCALE_WEIGHT,
   MAXIMUM_INPUT_DEPTH,
+  MAXIMUM_DEPTH_SCALE_RATIO,
   MAXIMUM_LOG_SCALE,
   MAXIMUM_LOG_SCALE_VARIANCE,
   MINIMUM_INLIER_LOG_THRESHOLD,
@@ -85,7 +86,18 @@ records[outputBase + 3u] = f32(referenceRow);
 `;
 }
 
-const READ_RECORDS = /* wgsl */ `
+const LINEAR_SCALE_WGSL = /* wgsl */ `
+fn linearScaleFromLog(logScale: f32) -> f32 {
+  // Use the advertised inclusive limits even if exp(log(limit)) overshoots.
+  if (logScale == ${MAXIMUM_LOG_SCALE}) { return ${MAXIMUM_DEPTH_SCALE_RATIO}.0; }
+  if (logScale == -${MAXIMUM_LOG_SCALE}) { return 1.0 / ${MAXIMUM_DEPTH_SCALE_RATIO}.0; }
+  return exp(logScale);
+}
+`;
+
+const READ_RECORDS =
+  LINEAR_SCALE_WGSL +
+  /* wgsl */ `
 struct DepthSample {
   modelValue: f32,
   referenceValue: f32,
@@ -98,6 +110,44 @@ fn readDepthSample(row: u32) -> DepthSample {
   return DepthSample(
     records[base], records[base + 1u], u32(records[base + 2u]), u32(records[base + 3u])
   );
+}
+
+fn withinScaleRange(metric: f32, model: f32) -> bool {
+  return fma(-${MAXIMUM_DEPTH_SCALE_RATIO}.0, model, metric) <= 0.0 &&
+    fma(-${MAXIMUM_DEPTH_SCALE_RATIO}.0, metric, model) <= 0.0;
+}
+
+fn observationLogRatio(metric: f32, model: f32) -> f32 {
+  let logarithm = log(metric) - log(model);
+  // An exact ceiling can round to either side when the logs are subtracted.
+  // Anchor it to the encoded limit before using the result in votes or residuals.
+  if (abs(logarithm) >= ${MAXIMUM_LOG_SCALE} - 0.000030517578125) {
+    if (fma(-${MAXIMUM_DEPTH_SCALE_RATIO}.0, model, metric) == 0.0) {
+      return ${MAXIMUM_LOG_SCALE};
+    }
+    if (fma(-${MAXIMUM_DEPTH_SCALE_RATIO}.0, metric, model) == 0.0) {
+      return -${MAXIMUM_LOG_SCALE};
+    }
+    if (abs(logarithm) > ${MAXIMUM_LOG_SCALE} && withinScaleRange(metric, model)) {
+      return clamp(logarithm, -${MAXIMUM_LOG_SCALE}, ${MAXIMUM_LOG_SCALE});
+    }
+  }
+  return logarithm;
+}
+
+fn scaleOnlyLogRatio(metric: f32, model: f32, inlierThreshold: f32) -> f32 {
+  let logarithm = observationLogRatio(metric, model);
+  // At the largest input logarithms, rounding log(metric) and log(model)
+  // separately can consume several ulps at 32. Only revisit narrow cutoffs.
+  if (inlierThreshold <= 0.000030517578125) {
+    let stableLogarithm = clamp(log(metric / model), -${MAXIMUM_LOG_SCALE}, ${MAXIMUM_LOG_SCALE});
+    // Spend at most a quarter of the cutoff on each observation's rounding.
+    if (abs(stableLogarithm - logarithm) > 0.25 * inlierThreshold &&
+        withinScaleRange(metric, model)) {
+      return stableLogarithm;
+    }
+  }
+  return logarithm;
 }
 
 fn usableLogScale(value: f32) -> bool {
@@ -129,7 +179,10 @@ fn getAffinePairLogSlope(first: DepthSample, second: DepthSample) -> f32 {
     max(first.referenceValue, second.referenceValue));
   if (abs(modelDifference) < modelFloor || abs(metricDifference) < metricFloor ||
       (modelDifference > 0.0) != (metricDifference > 0.0)) { return getNaN(); }
-  return log(abs(metricDifference)) - log(abs(modelDifference));
+  let metricSpan = abs(metricDifference);
+  let modelSpan = abs(modelDifference);
+  if (!withinScaleRange(metricSpan, modelSpan)) { return getNaN(); }
+  return observationLogRatio(metricSpan, modelSpan);
 }
 `;
 
@@ -157,8 +210,11 @@ let voteValue = getAffinePairLogSlope(first, second);
     : /* wgsl */ `
 let observation = readDepthSample(index);
 let voteWeight = observation.weight;
-if (voteWeight == 0u) { return; }
-let voteValue = log(observation.referenceValue) - log(observation.modelValue);
+if (voteWeight == 0u || !withinScaleRange(observation.referenceValue, observation.modelValue)) {
+  return;
+}
+let voteValue = scaleOnlyLogRatio(observation.referenceValue, observation.modelValue,
+                                  parameters[parametersOffset + 2u]);
 `;
   return /* wgsl */ `
 keys[keysOffset + index] = 0xffffffffu;
@@ -179,7 +235,7 @@ let voteWeight = observation.weight;
 if (voteWeight == 0u) { return; }
 let logScale = ${refine ? 'filtered[filteredOffset]' : 'rawLogScale[rawLogScaleOffset]'};
 if (!usableLogScale(logScale)) { return; }
-let voteValue = observation.referenceValue - exp(logScale) * observation.modelValue;
+let voteValue = observation.referenceValue - linearScaleFromLog(logScale) * observation.modelValue;
 ${WRITE_VOTE}
 `;
 }
@@ -253,11 +309,12 @@ ${
   estimateShift
     ? `let shift = rawShift[rawShiftOffset];
 if (!isFiniteValue(shift)) { return; }
-let scaledModel = exp(logScale) * observation.modelValue;
+let scaledModel = linearScaleFromLog(logScale) * observation.modelValue;
 let corrected = scaledModel + shift;
 if (!usableAffineResult(corrected, scaledModel, shift)) { return; }
 let residual = abs(log(corrected) - log(observation.referenceValue));`
-    : 'let residual = abs(log(observation.referenceValue) - log(observation.modelValue) - logScale);'
+    : `let residual = abs(scaleOnlyLogRatio(observation.referenceValue, observation.modelValue,
+  parameters[parametersOffset + 2u]) - logScale);`
 }
 inliers[inliersOffset + index] = u32(residual <= parameters[parametersOffset + 2u]);
 `;
@@ -315,13 +372,15 @@ atomicOr(&pairSupport[pairSupportOffset + 1u], withoutFirst | (withoutSecond << 
 export const DEPTH_SCALE_FILTER_DECLARATIONS =
   DEPTH_SCALE_FLOAT_DECLARATIONS + PARAMETERS_VALID + SHIFT_VALID;
 
-export const DEPTH_SCALE_COMMIT_DECLARATIONS = DEPTH_SCALE_FLOAT_DECLARATIONS + SHIFT_VALID;
+export const DEPTH_SCALE_COMMIT_DECLARATIONS =
+  DEPTH_SCALE_FLOAT_DECLARATIONS + SHIFT_VALID + LINEAR_SCALE_WGSL;
 
 export function getDepthScaleFilterBody(estimateShift: boolean, hasPropagated: boolean): string {
   return /* wgsl */ `
 var posteriorLogScale = getNaN();
 var posteriorVariance = getNaN();
 var previousShift = getNaN();
+${estimateShift ? 'var shiftGain = 1.0; var shiftPriorWeight = 0.0;' : ''}
 var usable = false;
 var measured = false;
 if (validDepthScaleParameters()) {
@@ -349,6 +408,7 @@ if (validDepthScaleParameters()) {
     if (priorUsable) {
       let denominator = posteriorVariance + measurementNoise;
       let gain = posteriorVariance / denominator;
+      ${estimateShift ? 'if (!independent) { shiftGain = gain; shiftPriorWeight = measurementNoise / denominator; }' : ''}
       posteriorLogScale = clamp(priorLogScale + gain * (observation - priorLogScale),
         -${MAXIMUM_LOG_SCALE}, ${MAXIMUM_LOG_SCALE});
       // Equivalent to (1 - gain) * predicted variance without cancellation near gain = 1.
@@ -368,6 +428,7 @@ filtered[filteredOffset + 1u] = posteriorVariance;
 filtered[filteredOffset + 2u] = previousShift;
 filtered[filteredOffset + 3u] = f32(u32(usable));
 filtered[filteredOffset + 4u] = f32(u32(measured));
+${estimateShift ? 'filtered[filteredOffset + 5u] = shiftGain; filtered[filteredOffset + 6u] = shiftPriorWeight;' : ''}
 `;
 }
 
@@ -383,14 +444,29 @@ ${
   estimateShift
     ? `shift = filtered[filteredOffset + 2u];
 if (measured) {
-  shift = refinedShift[refinedShiftOffset];
+  let shiftGain = filtered[filteredOffset + 5u];
+  let observation = refinedShift[refinedShiftOffset];
+  let priorWeight = filtered[filteredOffset + 6u];
+  if (priorWeight == 0.0) {
+    shift = observation;
+  } else if (shiftGain > 0.0) {
+    let adjustment = shiftGain * (observation - shift);
+    let blended = shift + adjustment;
+    // Near cancellation, use separately normalized weights. Computing the
+    // prior weight as 1 - gain can lose it altogether when gain rounds to one.
+    if (abs(blended) < 0.0009765625 * max(abs(shift), abs(adjustment))) {
+      shift = fma(observation, shiftGain, shift * priorWeight);
+    } else {
+      shift = select(blended, observation, shiftGain == 1.0);
+    }
+  }
 }
 usable = usable && usableShift(shift);
 `
     : ''
 }
 if (usable) {
-  linearScale = exp(logScale);
+  linearScale = linearScaleFromLog(logScale);
   state[stateOffset] = logScale;
   state[stateOffset + 1u] = variance;
   state[stateOffset + 2u] = shift;
@@ -444,13 +520,41 @@ if (estimatedValidity[estimatedValidityOffset] != 0u) {
   if (usable) {
     let estimatedRotation = quaternionToRotation(rotationToQuaternion(poseRecordRotation(estimated)));
     let knownRotation = quaternionToRotation(rotationToQuaternion(poseRecordRotation(known)));
-    let estimatedCenter = poseRecordTranslation(invertPoseRecord(
-      makePoseRecord(estimatedRotation, poseRecordTranslation(estimated))
-    ));
-    let knownCenter = poseRecordTranslation(invertPoseRecord(
-      makePoseRecord(knownRotation, poseRecordTranslation(known))
-    ));
-    distance = length(estimatedCenter - knownCenter);
+    let estimatedTranslation = poseRecordTranslation(estimated);
+    let knownTranslation = poseRecordTranslation(known);
+    let translationDelta = estimatedTranslation - knownTranslation;
+    let translationDistance = length(translationDelta);
+    let originMagnitude = max(length(estimatedTranslation), length(knownTranslation));
+    // Below 2^-10 of the absolute translation, subtracting camera centres can
+    // shed ten or more significand bits. Preserve the usual path elsewhere.
+    if (translationDistance < 0.0009765625 * originMagnitude &&
+        all(estimatedRotation[0] == knownRotation[0]) &&
+        all(estimatedRotation[1] == knownRotation[1]) &&
+        all(estimatedRotation[2] == knownRotation[2])) {
+      // Equal rotations preserve the norm. Difference the input words before
+      // transforming a potentially large common origin.
+      distance = translationDistance;
+    } else {
+      let estimatedCenter = poseRecordTranslation(invertPoseRecord(
+        makePoseRecord(estimatedRotation, estimatedTranslation)
+      ));
+      let knownCenter = poseRecordTranslation(invertPoseRecord(
+        makePoseRecord(knownRotation, knownTranslation)
+      ));
+      distance = length(estimatedCenter - knownCenter);
+      if (distance < 0.0009765625 * originMagnitude) {
+        // Expand R_est^T t_est - R_known^T t_known into differences before
+        // multiplying by the common translation. The omitted minus sign
+        // cancels in the norm.
+        let rotatedDelta = transpose(knownRotation) * translationDelta;
+        let rotationDelta = vec3f(
+          dot(estimatedRotation[0] - knownRotation[0], estimatedTranslation),
+          dot(estimatedRotation[1] - knownRotation[1], estimatedTranslation),
+          dot(estimatedRotation[2] - knownRotation[2], estimatedTranslation)
+        );
+        distance = length(rotatedDelta + rotationDelta);
+      }
+    }
     let difference = transpose(knownRotation) * estimatedRotation;
     let cosine = clamp(0.5 * (difference[0][0] + difference[1][1] + difference[2][2] - 1.0), -1.0, 1.0);
     let sine = clamp(0.5 * length(vec3f(
@@ -476,17 +580,11 @@ export const DEPTH_SCALE_DRIFT_DECLARATIONS =
   GPU_CAMERA_GEOMETRY_WGSL +
   getGPUCameraRecordLoadWGSL('estimatedWorldToCamera', 'pose', 'loadEstimatedWorldToCamera') +
   getGPUCameraRecordLoadWGSL('knownWorldToCamera', 'pose', 'loadKnownWorldToCamera') +
+  VALID_MATRIX_POSE_BASIS_WGSL +
   /* wgsl */ `
 fn boundedDriftVector(value: vec3f, limit: f32) -> bool {
   return isFiniteValue(value.x) && isFiniteValue(value.y) && isFiniteValue(value.z) &&
     all(abs(value) <= vec3f(limit));
-}
-
-fn usableDriftGram(matrix: mat3x3f) -> bool {
-  let tolerance = vec3f(${GPU_POSE_RIGIDITY_TOLERANCE});
-  return all(abs(matrix[0] - vec3f(1.0, 0.0, 0.0)) <= tolerance) &&
-    all(abs(matrix[1] - vec3f(0.0, 1.0, 0.0)) <= tolerance) &&
-    all(abs(matrix[2] - vec3f(0.0, 0.0, 1.0)) <= tolerance);
 }
 
 fn usableDriftPose(pose: array<f32, ${GPU_POSE_RECORD_LAYOUT.wordCount}>) -> bool {
@@ -495,8 +593,6 @@ fn usableDriftPose(pose: array<f32, ${GPU_POSE_RECORD_LAYOUT.wordCount}>) -> boo
   if (!boundedDriftVector(translation, ${MAXIMUM_DEPTH_SCALE_DRIFT_TRANSLATION}.0) ||
       !boundedDriftVector(rotation[0], 2.0) || !boundedDriftVector(rotation[1], 2.0) ||
       !boundedDriftVector(rotation[2], 2.0)) { return false; }
-  return abs(determinant(rotation) - 1.0) <= ${GPU_POSE_RIGIDITY_TOLERANCE} &&
-    usableDriftGram(transpose(rotation) * rotation) &&
-    usableDriftGram(rotation * transpose(rotation));
+  return poseConvertIsRigid(rotation);
 }
 `;

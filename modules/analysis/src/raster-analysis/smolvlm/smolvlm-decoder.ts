@@ -5,10 +5,10 @@
 
 import {getWGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
-  GPUNeuralFlashAttention,
   GPUNeuralRotaryEmbedding,
   type GPUNeuralRotaryTable
 } from '../../analysis-core/neural-kernels/index';
+import {createGPUNeuralPrefillAttention} from '../../analysis-core/neural-kernels/gpu-neural-flash-attention';
 import {
   GPUNeuralDecodeAttention,
   GPUNeuralKeyValueCache,
@@ -259,7 +259,7 @@ ${imageTokens ? `const IMAGE_ORDINALS = array<u32, ${promptCount}>(${imageConsta
       // Consecutive Q heads belonging to a K/V head are stacked as independent query rows.
       // The mask repeats across those groups and broadcasts across K/V heads.
       checked(
-        new GPUNeuralFlashAttention({
+        createGPUNeuralPrefillAttention({
           id: name('prefill-attention'),
           device,
           batchSize: 1,
@@ -283,7 +283,7 @@ ${imageTokens ? `const IMAGE_ORDINALS = array<u32, ${promptCount}>(${imageConsta
         const slice = (view: SmolVLMFloatView, head: number) =>
           smolVLMFloatSlice(graph, view, head * headWords, headWords);
         checked(
-          new GPUNeuralFlashAttention({
+          createGPUNeuralPrefillAttention({
             id: name('prefill-attention-head'),
             device,
             batchSize: 1,

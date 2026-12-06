@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {createSeededRandom} from '../../utils/wgsl-module-harness';
+
 export type PointAttributeFixture = {
   width: number;
   height: number;
@@ -48,7 +50,7 @@ export function samplePointAttributesOnCPU(scene: PointAttributeFixture, complet
   });
   for (let row = 0; row < pointCount && complete === 1; row++) {
     const [column, line] = points.subarray(row * 2, row * 2 + 2);
-    if (!(column >= 0 && column <= width - 1 && line >= 0 && line <= height - 1)) continue;
+    if (!(column >= -0.5 && column < width - 0.5 && line >= -0.5 && line < height - 0.5)) continue;
     const left = Math.floor(column);
     const right = Math.ceil(column);
     const top = Math.floor(line);
@@ -68,7 +70,13 @@ export function samplePointAttributesOnCPU(scene: PointAttributeFixture, complet
       }));
     let position: number[];
     let direction: number[];
-    if (support.every(pixel => pixel.valid)) {
+    if (
+      left >= 0 &&
+      top >= 0 &&
+      right < width &&
+      bottom < height &&
+      support.every(pixel => pixel.valid)
+    ) {
       position = [0, 1, 2].map(axis =>
         support.reduce((sum, pixel) => sum + pixel.position[axis] * pixel.weight, 0)
       );
@@ -104,24 +112,40 @@ export function samplePointAttributesOnCPU(scene: PointAttributeFixture, complet
       row * 3
     );
     result.depth[row] = result.positions[row * 3 + 2];
-    const range = Math.fround(Math.hypot(...result.positions.subarray(row * 3, row * 3 + 3)));
+    const range = roundDistance([...result.positions.subarray(row * 3, row * 3 + 3)], [0, 0, 0]);
     if (Number.isFinite(range)) result.range[row] = range;
     result.validity[row] = 1;
   }
   for (let row = 0; row < pairCount; row++) {
     const [left, right] = pairIndices.subarray(row * 2, row * 2 + 2);
     if (!result.validity[left] || !result.validity[right]) continue;
-    const separation = Math.hypot(
-      result.positions[left * 3] - result.positions[right * 3],
-      result.positions[left * 3 + 1] - result.positions[right * 3 + 1],
-      result.positions[left * 3 + 2] - result.positions[right * 3 + 2]
+    const separation = roundDistance(
+      [...result.positions.subarray(left * 3, left * 3 + 3)],
+      [...result.positions.subarray(right * 3, right * 3 + 3)]
     );
-    if (Number.isFinite(Math.fround(separation))) {
+    if (Number.isFinite(separation)) {
       result.distance[row] = separation;
       result.pairValidity[row] = 1;
     }
   }
   return result;
+}
+
+/** Resolves float32 overflow and its two adjacent bins using exact squared distances. */
+function roundDistance(first: number[], second: number[]): number {
+  const rounded = Math.fround(Math.hypot(...first.map((value, axis) => value - second[axis])));
+  const predecessor = FLOAT32_MAXIMUM - 2 ** 104;
+  if (rounded < predecessor) return rounded;
+  const squared = first.reduce(
+    (sum, value, axis) =>
+      sum + (BigInt(value * PIXEL_SCALE) - BigInt(second[axis] * PIXEL_SCALE)) ** 2n,
+    0n
+  );
+  const midpointUnit = BigInt(2 ** 103 * PIXEL_SCALE);
+  const significand = 2n ** 25n;
+  if (squared >= ((significand - 1n) * midpointUnit) ** 2n) return Infinity;
+  if (squared > ((significand - 3n) * midpointUnit) ** 2n) return FLOAT32_MAXIMUM;
+  return predecessor;
 }
 
 export function createPointAttributeFixture(): PointAttributeFixture {
@@ -177,13 +201,13 @@ export function createPointAttributeFixture(): PointAttributeFixture {
       2, // 8: zero normal despite the mask, then fallback
       4,
       1, // 9: no valid candidate near a negative depth
-      -0.25,
+      -0.75,
       0, // 10: outside
       NaN,
       0, // 11: nonfinite coordinate
       0,
       Infinity, // 12: nonfinite coordinate
-      4.25,
+      4.5,
       2, // 13: outside even though there is a nearby valid neighbor
       2,
       3, // 14: nonfinite normal with no valid neighbor in the radius
@@ -251,7 +275,7 @@ export const pointAttributePredicateFixtures = [
 
 export function createRoundedDistanceFixture(): PointAttributeFixture {
   return {
-    width: 5,
+    width: 6,
     height: 1,
     searchRadius: 0,
     pointMap: Float32Array.of(
@@ -268,13 +292,85 @@ export function createRoundedDistanceFixture(): PointAttributeFixture {
       0,
       1,
       2 ** 103,
+      1,
+      1,
+      2 ** 103,
       0,
       1
     ),
-    normals: Float32Array.of(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0),
-    validity: Uint32Array.of(1, 1, 1, 1, 1),
-    points: Float32Array.of(0, 0, 1, 0, 2, 0, 3, 0, 4, 0),
-    // The last two pairs land exactly at the upper and lower rounding midpoints.
-    pairIndices: Uint32Array.of(0, 1, 0, 3, 0, 4)
+    normals: Float32Array.of(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0),
+    validity: Uint32Array.of(1, 1, 1, 1, 1, 1),
+    points: Float32Array.of(0, 0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0),
+    // The second pair ties at the upper midpoint. The third exceeds the lower midpoint squared by one.
+    pairIndices: Uint32Array.of(0, 1, 0, 3, 0, 4, 0, 5)
   };
+}
+
+export function createBorderFixture(): PointAttributeFixture {
+  return {
+    width: 1,
+    height: 1,
+    searchRadius: 1,
+    pointMap: Float32Array.of(3, 0, 4),
+    normals: Float32Array.of(0, 0, 1),
+    validity: Uint32Array.of(1),
+    points: Float32Array.of(-0.5, 0, -0.25, 0, 0.25, 0, 0.5, 0, 0, -0.25, 0, 0.5),
+    pairIndices: Uint32Array.of(0, 4, 1, 3)
+  };
+}
+
+export function createAffineSampleFixture() {
+  const random = createSeededRandom(0x8cd412ad);
+  const width = 4096;
+  const height = 2;
+  const count = 24;
+  const position = (horizontal: number, vertical: number) => [
+    2 * (horizontal - 4092) - 3 * vertical + 1,
+    -(horizontal - 4092) + 4 * vertical - 2,
+    8 + (horizontal - 4092) + 2 * vertical
+  ];
+  const pointMap = new Float32Array(width * height * 3);
+  const normals = new Float32Array(pointMap.length);
+  const validity = new Uint32Array(width * height);
+  for (let line = 0; line < height; line++) {
+    for (let column = 4092; column < width; column++) {
+      const row = line * width + column;
+      pointMap.set(position(column, line), row * 3);
+      normals.set([2, -3, 6], row * 3);
+      validity[row] = 1;
+    }
+  }
+  // Two invalid in-image rows: zero depth and a plausible XYZ masked unavailable.
+  pointMap.set([10, -3, 0], 4091 * 3);
+  normals.set([2, -3, 6], 4091 * 3);
+  validity[4091] = 1;
+  pointMap.set([10, -3, 5], 4090 * 3);
+  const query = Array.from({length: count}, (_, row) => [
+    row === 0 ? 4095 : 4092 + Math.floor(random() * 24) / 8,
+    row === 0 ? 1 : Math.floor(random() * 9) / 8
+  ]);
+  const pairs = query.flatMap((_, row) => [row, (row + 7) % count]);
+  const truth = query.map(([horizontal, vertical]) => position(horizontal, vertical));
+  const expected = {
+    positions: [...truth.flat(), ...Array(6).fill(NaN)],
+    depth: [...truth.map(value => value[2]), NaN, NaN],
+    normals: [...query.flatMap(() => [2 / 7, -3 / 7, 6 / 7]), ...Array(6).fill(NaN)],
+    range: [...truth.map(value => Math.hypot(...value)), NaN, NaN],
+    validity: [...query.map(() => 1), 0, 0],
+    distance: query.map((_, row) =>
+      Math.hypot(...truth[row].map((value, axis) => value - truth[(row + 7) % count][axis]))
+    ),
+    pairValidity: query.map(() => 1)
+  };
+  const scene: PointAttributeFixture = {
+    width,
+    height,
+    pointMap,
+    normals,
+    validity,
+    points: Float32Array.from([...query.flat(), 4091, 0, 4090, 0]),
+    pairIndices: Uint32Array.from(pairs),
+    searchRadius: 0
+  };
+  return {scene, expected};
 }

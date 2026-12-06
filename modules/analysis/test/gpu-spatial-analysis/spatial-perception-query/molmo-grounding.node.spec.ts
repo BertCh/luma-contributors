@@ -280,3 +280,197 @@ it('rejects wrong mask shape, missing label IDs and malformed counts', () => {
     'counts must cover exactly height * width pixels'
   );
 });
+
+it.each([
+  'center',
+  'edge'
+] as const)('keeps coincident custom box coordinates together for %s origin', pixelOrigin => {
+  const box = {
+    mm_ix: 0,
+    center_2d: [1, 1],
+    reference_point_2d: [1, 1],
+    bbox_2d: [0, 2, 5, 7],
+    depth: 4,
+    size: [2, 3, 5],
+    rotation: ROTATION,
+    pixelOrigin
+  } as const;
+  const document = formatSpatialPerceptionGrounding({
+    name: 'describeScene',
+    value: {objects: [{objectId: 11, box}]},
+    status: {complete: 1}
+  });
+  const shift = pixelOrigin === 'center' ? 0.5 : 0;
+  expect(readMolmoGrounding(writeMolmoGrounding(document)).multi_modal[0]).toMatchObject({
+    type: 'bounding_boxes_3d',
+    coordinates: [
+      {
+        center_2d: [1 + shift, 1 + shift],
+        reference_point_2d: [1 + shift, 1 + shift],
+        bbox_2d: [shift, 2 + shift, 5 + shift, 7 + shift]
+      }
+    ]
+  });
+});
+
+it('round-trips random asymmetric label rasters against column-major membership', () => {
+  let seed = 0x9ca5d13b;
+  const draw = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed;
+  };
+  for (let trial = 0; trial < 24; trial++) {
+    const width = (trial % 6) + 1;
+    const height = Math.floor(trial / 6) * 2 + 1;
+    const labels = Uint32Array.from({length: width * height}, () => (draw() >>> 16) % 4);
+    const selected = trial % 4;
+    const encoded = encodeCocoLabelMask(labels, width, height, selected);
+    const decoded = decodeCocoMaskRuns(encoded).flatMap((length, run) =>
+      new Array<number>(length).fill(run % 2)
+    );
+    const expected = Array.from({length: width}, (_, column) =>
+      Array.from({length: height}, (_, row) => Number(labels[row * width + column] === selected))
+    ).flat();
+    expect(encoded.size).toEqual([height, width]);
+    expect(decoded).toEqual(expected);
+    expect(encodeCocoLabelMask(labels, width, height, selected)).toEqual(encoded);
+  }
+});
+
+it('retains a video mask timestamp independently of its label pixels', () => {
+  const answer = {
+    name: 'findObjects',
+    value: {objects: [{objectId: 0, className: 'chair'}]},
+    status: {complete: 1}
+  } as const;
+  const exportFrame = (timestampMicroseconds: number) =>
+    readMolmoGrounding(
+      writeMolmoGrounding(
+        formatSpatialPerceptionGrounding(answer, {
+          status: {complete: 1},
+          value: [
+            {
+              labels: Uint32Array.of(0),
+              width: 1,
+              height: 1,
+              objectId: 0,
+              labelValue: 0,
+              mediaIndex: 4,
+              timestampMicroseconds
+            }
+          ]
+        })
+      )
+    ).multi_modal[0];
+  expect(exportFrame(0)).toMatchObject({
+    type: 'segmentation',
+    mm_ids: [4],
+    times: [0],
+    masks: [{size: [1, 1], counts: '01'}]
+  });
+  expect(exportFrame(500_000)).toMatchObject({
+    type: 'segmentation',
+    mm_ids: [4],
+    times: [0.5],
+    masks: [{size: [1, 1], counts: '01'}]
+  });
+});
+
+it('refuses to serialize a timestamp that would collide after conversion to clip seconds', () => {
+  const timestampMicroseconds = 2n ** 53n + 1n;
+  const point = {
+    mm_ix: 0,
+    x: 0,
+    y: 0,
+    depth: 3,
+    media: {kind: 'video' as const, width: 1, height: 1, timestampMicroseconds}
+  };
+  expect(() =>
+    formatSpatialPerceptionGrounding({
+      name: 'measure',
+      value: {kind: 'point-to-point', distanceMeters: 0, depthPoints: [point]},
+      status: {complete: 1}
+    })
+  ).toThrow(/spatial-perception-query video grounding timestamp.*microsecond precision/);
+});
+
+it('checks microsecond precision for video points, boxes and tracks', () => {
+  const document = (timestampMicroseconds: number | bigint) => {
+    const point = {
+      mm_ix: 0,
+      x: 0,
+      y: 0,
+      media: {kind: 'video' as const, width: 2, height: 3, timestampMicroseconds}
+    };
+    const box = {
+      mm_ix: 0,
+      center_2d: [0, 0],
+      size: [1, 2, 3],
+      rotation: ROTATION,
+      depth: 4,
+      timestampMicroseconds
+    } as const;
+    return [
+      () =>
+        formatSpatialPerceptionGrounding({
+          name: 'findObjects',
+          value: {objects: [{objectId: 7, point}]},
+          status: {}
+        }),
+      () =>
+        formatSpatialPerceptionGrounding({
+          name: 'findObjects',
+          value: {objects: [{objectId: 7, box}]},
+          status: {}
+        }),
+      () =>
+        formatSpatialPerceptionGrounding({
+          name: 'track',
+          value: {
+            objectId: 7,
+            frame: 'world',
+            samples: [
+              {
+                timestampMicroseconds,
+                position: [0, 1, 4],
+                point,
+                visibility: 'observed'
+              }
+            ]
+          },
+          status: {}
+        })
+    ];
+  };
+  for (const timestamp of [0, 500_000, 2n ** 53n]) {
+    for (const exportFrame of document(timestamp)) {
+      expect(readMolmoGrounding(writeMolmoGrounding(exportFrame())).multi_modal[0]).toMatchObject({
+        coordinates: [{time: Number(timestamp) / 1_000_000}]
+      });
+    }
+  }
+  for (const exportFrame of document(2n ** 53n + 1n)) {
+    expect
+      .soft(exportFrame)
+      .toThrow(/spatial-perception-query video grounding timestamp.*microsecond precision/);
+  }
+});
+
+it('rejects malformed optional clip times while retaining zero-time coordinates and masks', () => {
+  const readElement = (element: unknown) =>
+    readMolmoGrounding({type: 'text', text: '', multi_modal: [element]});
+  for (const [type, coordinate] of [
+    ['points_3d', {...PIXEL, depth: 4}],
+    ['points_normal', {...PIXEL, nx: 0, ny: -1, nz: 0}]
+  ] as const) {
+    expect(() => readElement({type, coordinates: [{...coordinate, time: -1}]})).toThrow();
+    expect(
+      readElement({type, coordinates: [{...coordinate, time: 0}]}).multi_modal[0]
+    ).toMatchObject({coordinates: [{time: 0}]});
+  }
+  const mask = {type: 'segmentation', masks: [{size: [1, 1], counts: '01'}], mm_ids: [0]};
+  expect(() => readElement({...mask, times: []})).toThrow(
+    /times must contain one nonnegative clip time per mask/
+  );
+  expect(readElement({...mask, times: [0]}).multi_modal[0]).toMatchObject({times: [0]});
+});

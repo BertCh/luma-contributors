@@ -18,6 +18,11 @@ import {
   GPU_OBJECT_BOX_STATUS
 } from '../../pointcloud-analysis/object-boxes-3d/index';
 import {
+  OBJECT_BOX_YAW_MAXIMUM,
+  OBJECT_BOX_YAW_MINIMUM
+} from '../../pointcloud-analysis/object-boxes-3d/object-box-record';
+import {OBJECT_RELATIONS_MINIMUM_FRAME_LENGTH} from '../../pointcloud-analysis/object-relations/object-relations-parameters';
+import {
   GPU_OBJECT_RELATION_FLAGS,
   GPU_OBJECT_RELATIONS_MAXIMUM_OBJECT_COUNT
 } from '../../pointcloud-analysis/object-relations/index';
@@ -68,6 +73,7 @@ export type QueryObjectRows = {
 
 const BOX_IDENTITY_WGSL = /* wgsl */ `
 ${IS_FINITE_VALUE_WGSL}
+${GPU_OBJECT_BOX_AXES_WGSL}
 const MISSING_ID: u32 = ${GPU_BACKGROUND_LABEL}u;
 const NAN_WORD: u32 = 0x7fc00000u;
 override OBJECT_COUNT: u32;
@@ -83,11 +89,21 @@ fn boxIsUsable(boxWord: u32) -> bool {
       return false;
     }
   }
-  return true;
+  let yaw = bitcast<f32>(boxWords[boxWord + ${BOX.yaw}u]);
+  let upWord = boxWord + ${BOX.up}u;
+  let up = bitcast<vec3f>(vec3u(boxWords[upWord], boxWords[upWord + 1u], boxWords[upWord + 2u]));
+  let upSquared = dot(up, up);
+  let minimumFrameLengthSquared = ${OBJECT_RELATIONS_MINIMUM_FRAME_LENGTH ** 2};
+  if (!isFiniteValue(yaw) || yaw < ${OBJECT_BOX_YAW_MINIMUM} || yaw > ${OBJECT_BOX_YAW_MAXIMUM} ||
+      !isFiniteValue(upSquared) || upSquared < minimumFrameLengthSquared) {
+    return false;
+  }
+  let perpendicular = cross(up, getObjectBoxYawSeed(up));
+  return dot(perpendicular, perpendicular) >= minimumFrameLengthSquared * upSquared;
 }
 fn boxIsComplete(boxWord: u32) -> bool {
   return boxWords[boxWord + ${BOX.status}u] == ${GPU_OBJECT_BOX_STATUS.ok}u &&
-    boxWords[boxWord + ${BOX.flags}u] == 0u;
+    (boxWords[boxWord + ${BOX.flags}u] & ~${GPU_OBJECT_BOX_FLAGS.occupied}u) == 0u;
 }
 fn findObject(objectId: u32) -> u32 {
   // A graphical relation table has at most 128 rows. Refuse ambiguous IDs.
@@ -105,7 +121,6 @@ fn findObject(objectId: u32) -> u32 {
 
 const WRITE_BOX_WGSL = /* wgsl */ `
 ${BOX_IDENTITY_WGSL}
-${GPU_OBJECT_BOX_AXES_WGSL}
 ${GPU_CAMERA_GEOMETRY_WGSL}
 ${getGPUCameraRecordLoadWGSL('cameraWords', 'pinhole', 'loadBoxCamera')}
 override HAS_CAMERA: u32;
@@ -132,8 +147,6 @@ fn writeObject(row: u32, resultWord: u32) {
   let upWord = boxWord + ${BOX.up}u;
   let upAxis = vec3f(bitcast<f32>(boxWords[upWord]), bitcast<f32>(boxWords[upWord + 1u]),
     bitcast<f32>(boxWords[upWord + 2u]));
-  if (!isFiniteValue(yawAngle) || !isFiniteValue(upAxis.x) || !isFiniteValue(upAxis.y) ||
-      !isFiniteValue(upAxis.z) || dot(upAxis, upAxis) == 0.0) { return; }
   let basis = getObjectBoxAxes(upAxis, yawAngle);
   let heading = basis[0];
   let upDirection = basis[1];
@@ -184,10 +197,18 @@ export function captureQueryObjects(
   validateCapacity(scope.id, 'objects.identities.length', count, 0, MAXIMUM_GPU_QUERY_OBJECTS);
   scope.check('objects.identities', objects.identities, 'uint32x2', count);
   scope.check('objects.boxes', objects.boxes, 'uint32', count * BOX.strideWords);
-  for (const classId of objects.classNames.keys()) {
+  const classNames: ReadonlyMap<number, string> = new Map(objects.classNames);
+  const names = new Set<string>();
+  for (const [classId, name] of classNames) {
     validateCapacity(scope.id, 'objects.classNames class ID', classId, 0, MISSING_ID - 1);
+    validateRequirement(
+      scope.id,
+      !names.has(name),
+      `objects.classNames must have unique names (duplicate "${name}")`
+    );
+    names.add(name);
   }
-  return {...objects, count};
+  return {...objects, classNames, count};
 }
 type QueryObjects = ReturnType<typeof captureQueryObjects>;
 
@@ -282,6 +303,19 @@ export function combineQueryStatus(
   };
 }
 
+/** The scene can invalidate text coverage. Only the detector certifies its observation set. */
+function combineTextQueryStatus(
+  scene: SpatialQueryStatus,
+  detector: SpatialQueryStatus,
+  unresolved: number
+): SpatialQueryStatus {
+  return combineQueryStatus(
+    {...scene, complete: scene.complete === 0 ? 0 : undefined},
+    detector,
+    unresolved
+  );
+}
+
 export function selectQueryObjects(
   scope: GPUQueryScope,
   objects: QueryObjects,
@@ -314,20 +348,26 @@ export function selectQueryObjects(
       text.detectorObjectRows.length
     );
   }
-  if (capacity === 0 || objects.count === 0) {
+  if (capacity === 0 || objects.count === 0 || text?.detectorObjectRows.length === 0) {
     const readCount = text && scope.copyWords(text.status.count, 1);
     return {
       read: async () => ({
         value: [],
         status:
           textStatus && readCount
-            ? combineQueryStatus(await sceneStatus(), await textStatus(), (await readCount())[0])
+            ? combineTextQueryStatus(
+                await sceneStatus(),
+                await textStatus(),
+                (await readCount())[0]
+              )
             : await sceneStatus()
       })
     };
   }
   const packed = scope.output('selected-objects', capacity * RESULT_STRIDE);
   const camera = objects.camera;
+  const cameraMedia = camera && {...camera.media};
+  const textMedia = text && {...text.media};
   const cameraWords = scope.floatInput(
     'camera-parameters',
     camera?.intrinsics ?? [0, 0, 0, 0],
@@ -342,11 +382,6 @@ export function selectQueryObjects(
   const constants = {OBJECT_COUNT: objects.count, HAS_CAMERA: Number(camera !== undefined)};
   let readCount: (count?: number) => Promise<Uint32Array>;
   if (text) {
-    validateRequirement(
-      scope.id,
-      text.detectorObjectRows.length > 0,
-      'textPointing.detectorObjectRows must be nonempty for a nonempty output'
-    );
     readCount = scope.copyWords(text.status.count, 1);
     // First resolve detector indices on GPU. A second node gathers the box and point
     // while staying within WebGPU's guaranteed eight storage bindings per stage.
@@ -456,20 +491,20 @@ if (index < selectedCount[selectedCountOffset]) {
           const confidence = floats[base + BOX_RECORD_OFFSET + BOX.confidence];
           const geometryFlags = words[base + BOX_RECORD_OFFSET + BOX.flags];
           const point =
-            text &&
+            textMedia &&
             Number.isFinite(floats[base + POINT_OFFSET]) &&
             Number.isFinite(floats[base + POINT_OFFSET + 1])
-              ? queryPixel(text.media, floats[base + POINT_OFFSET], floats[base + POINT_OFFSET + 1])
+              ? queryPixel(textMedia, floats[base + POINT_OFFSET], floats[base + POINT_OFFSET + 1])
               : undefined;
           const vector = (offset: number) =>
             [floats[base + offset], floats[base + offset + 1], floats[base + offset + 2]] as const;
           const box =
-            camera &&
+            cameraMedia &&
             floats
               .subarray(base + PROJECTED_CENTER_OFFSET, base + RESULT_STRIDE)
               .every(Number.isFinite)
               ? {
-                  mm_ix: camera.media.mediaIndex,
+                  mm_ix: cameraMedia.mediaIndex,
                   object_id: objectId,
                   center_2d: [
                     floats[base + PROJECTED_CENTER_OFFSET],
@@ -484,9 +519,9 @@ if (index < selectedCount[selectedCountOffset]) {
                     vector(ROTATION_OFFSET + 3),
                     vector(ROTATION_OFFSET + 6)
                   ] as const,
-                  ...(camera.media.kind === 'video' && {
-                    frameIndex: camera.media.frameIndex,
-                    timestampMicroseconds: camera.media.timestampMicroseconds
+                  ...(cameraMedia.kind === 'video' && {
+                    frameIndex: cameraMedia.frameIndex,
+                    timestampMicroseconds: cameraMedia.timestampMicroseconds
                   })
                 }
               : undefined;
@@ -519,7 +554,7 @@ if (index < selectedCount[selectedCountOffset]) {
                 requiredCount: Math.max(value.length, stage.requiredCount - duplicateCount)
               }
             : stage;
-        return {value, status: combineQueryStatus(evidence, selectionStatus, unresolved)};
+        return {value, status: combineTextQueryStatus(evidence, selectionStatus, unresolved)};
       })())
   };
 }

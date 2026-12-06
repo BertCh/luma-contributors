@@ -604,9 +604,26 @@ it('plans the same named float32 byte lengths as the synthetic checkpoint packer
   const {groups} = getSyntheticMobileSAMWeights();
   const planned = getMobileSAMPackedWeightByteLengths(SYNTHETIC_MOBILE_SAM_CONFIGURATION);
   expect(Object.keys(planned)).toContain('prompt_encoder');
+  // Gaussian matrix, four point types, not-a-point and no-mask embeddings, each 16 float32 words.
+  expect(planned.prompt_encoder).toBe(448);
   expect(planned).toEqual(
     Object.fromEntries(Object.entries(groups).map(([name, values]) => [name, values.byteLength]))
   );
+});
+
+it('plans seven prompt tensors of channel width across varied supported configurations', () => {
+  let state = 0x8d8431cf;
+  for (let index = 0; index < 24; index++) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    const embeddingChannels = 8 * (1 + ((state >>> 8) % 32));
+    // Four heads divide half the width, with at most 64 channels per head.
+    const lengths = getMobileSAMPackedWeightByteLengths({
+      ...SYNTHETIC_MOBILE_SAM_CONFIGURATION,
+      embeddingChannels,
+      decoderHeads: 4
+    });
+    expect(lengths.prompt_encoder).toBe(7 * embeddingChannels * 4);
+  }
 });
 
 it('refuses malformed checkpoint ranks, offsets and nonfinite or negative batch-norm values', () => {

@@ -48,14 +48,14 @@ export function planSmolVLMByteResize(id: string, source: FrameSize, destination
 
 // Pillow converts each non-identity RGBA resize to premultiplied bytes, runs both axes,
 // then converts back to straight RGBA. The next resize starts from those straight bytes.
-const PREMULTIPLY_RGBA_WGSL = /* wgsl */ `
+export const PREMULTIPLY_RGBA_WGSL = /* wgsl */ `
 fn premultiplyVideoRGBA(color: vec4f) -> vec4f {
   let bytes = videoByteColor(color);
   let rgb = (bytes.rgb * bytes.a + vec3i(127)) / vec3i(255);
   return vec4f(vec3f(rgb), f32(bytes.a)) / 255.0;
 }
 `;
-const UNPREMULTIPLY_RGBA_WGSL = /* wgsl */ `
+export const UNPREMULTIPLY_RGBA_WGSL = /* wgsl */ `
 fn unpremultiplyVideoRGBA(color: vec4f) -> vec4f {
   let bytes = videoByteColor(color);
   if (bytes.a == 0 || bytes.a == 255) { return color; }

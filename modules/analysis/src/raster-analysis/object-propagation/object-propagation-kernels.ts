@@ -57,11 +57,13 @@ const UNRESOLVED_MASK: u32 = 0xffffu;
 
 export function getFlowHistoryEligibilityWGSL(
   masks: readonly string[],
-  certificates: readonly string[]
+  certificates: readonly string[],
+  hasFrameGap: boolean
 ) {
   const checks = [
     ...masks.map(name => `${name}[${name}Offset + index] != 0u`),
-    ...certificates.map(name => `${name}[${name}Offset] == 1u`)
+    ...certificates.map(name => `${name}[${name}Offset] == 1u`),
+    ...(hasFrameGap ? ['frameGap[frameGapOffset] != 0u'] : [])
   ];
   return /* wgsl */ `
 eligible[eligibleOffset + index] = select(0u, 1u, ${checks.join(' && ')});
@@ -82,6 +84,16 @@ fn isFiniteFlow(displacement: vec2f) -> bool {
 ${
   hasPreviousFlow
     ? /* wgsl */ `
+// Called at a rounded left-edge tie. If the larger operand is more than
+// twice the edge magnitude, the terms cancelled exactly by Sterbenz's lemma.
+// Otherwise subtract the larger operand from the edge exactly and test the other.
+fn belowIncludedEdge(first: f32, second: f32, edge: f32) -> bool {
+  let firstIsLarger = abs(first) >= abs(second);
+  let larger = select(second, first, firstIsLarger);
+  let smaller = select(first, second, firstIsLarger);
+  return 0.5 * abs(larger) <= abs(edge) && smaller < edge - larger;
+}
+
 fn readPreviousFlow(pixel: vec2i) -> vec2f {
   let sourceIndex = u32(pixel.y) * WIDTH + u32(pixel.x);
   return vec2f(previousHorizontal[previousHorizontalOffset + sourceIndex],
@@ -124,10 +136,20 @@ let displacement = vec2f(horizontal[horizontalOffset + index], vertical[vertical
 if (!isFiniteFlow(displacement)) { return; }
 let pixel = vec2i(i32(index % WIDTH), i32(index / WIDTH));
 let lastCenter = vec2i(i32(WIDTH) - 1, i32(HEIGHT) - 1);
-if (any(displacement < vec2f(-pixel) + vec2f(FIRST_IMAGE_EDGE)) ||
-    any(displacement >= vec2f(lastCenter - pixel) - vec2f(FIRST_IMAGE_EDGE))) { return; }
-let composed = ${hasPreviousFlow ? 'displacement + samplePreviousFlow(pixel, displacement, lastCenter)' : 'displacement'};
-if (!isFiniteFlow(composed)) { return; }
+let firstEdge = vec2f(-pixel) + vec2f(FIRST_IMAGE_EDGE);
+let lastEdge = vec2f(lastCenter - pixel) - vec2f(FIRST_IMAGE_EDGE);
+if (any(displacement < firstEdge) || any(displacement >= lastEdge)) { return; }
+${hasPreviousFlow ? 'let carried = samplePreviousFlow(pixel, displacement, lastCenter);' : ''}
+let composed = ${hasPreviousFlow ? 'displacement + carried' : 'displacement'};
+if (!isFiniteFlow(composed) || any(composed < firstEdge) || any(composed >= lastEdge)) { return; }
+${
+  hasPreviousFlow
+    ? `if ((composed.x == firstEdge.x && belowIncludedEdge(displacement.x, carried.x, firstEdge.x)) ||
+    (composed.y == firstEdge.y && belowIncludedEdge(displacement.y, carried.y, firstEdge.y))) {
+  return;
+}`
+    : ''
+}
 nextHorizontal[horizontalAddress] = composed.x;
 nextVertical[verticalAddress] = composed.y;
 `
@@ -264,7 +286,7 @@ export function getPublishObjectIdentitiesWGSL(hasFrameGap: boolean) {
     body: /* wgsl */ `
 let objectId = objectIds[objectIdsOffset + index];
 let previousAge = inputAge[inputAgeOffset + index];
-let elapsedFrames = ${hasFrameGap ? 'max(1u, frameGap[frameGapOffset])' : '1u'};
+let elapsedFrames = ${hasFrameGap ? 'frameGap[frameGapOffset]' : '1u'};
 let age = previousAge + min(elapsedFrames, 0xffffffffu - previousAge);
 nextObjectIds[nextObjectIdsOffset + index] = objectId;
 nextAge[nextAgeOffset + index] = select(age, 0u, objectId == MISSING);
@@ -294,7 +316,10 @@ rowStatus[rowStatusOffset + index] = select(0u, 1u, unresolved) + select(0u, INC
 `
 };
 
-export function getPublishObjectPropagationStatusWGSL(certificates: readonly string[]) {
+export function getPublishObjectPropagationStatusWGSL(
+  certificates: readonly string[],
+  hasFrameGap: boolean
+) {
   const accepted = certificates.map(name => ` && ${name}[${name}Offset] == 1u`).join('');
   return {
     declarations: /* wgsl */ `
@@ -304,7 +329,7 @@ ${THRESHOLD_WGSL}
 `,
     body: /* wgsl */ `
 let total = reducedStatus[reducedStatusOffset];
-let acceptable = total == 0u && isUsableDriftThreshold(parameters[parametersOffset])${accepted};
+let acceptable = total == 0u && isUsableDriftThreshold(parameters[parametersOffset])${accepted}${hasFrameGap ? ' && frameGap[frameGapOffset] != 0u' : ''};
 complete[completeOffset] = select(0u, 1u, acceptable);
 unresolvedCount[unresolvedCountOffset] = total & UNRESOLVED_MASK;
 `

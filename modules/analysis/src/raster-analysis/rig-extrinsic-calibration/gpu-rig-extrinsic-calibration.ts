@@ -283,9 +283,17 @@ export class GPURigExtrinsicCalibration implements GPUCommandNodeProducer {
       MAXIMUM_RIG_OBSERVATION_COUNT
     );
     const observations = Object.freeze(
-      Array.from(snapshot.observations, (observation, index) =>
-        captureObservation(id, `observations[${index}]`, observation)
-      )
+      Array.from(snapshot.observations, (observation, index) => {
+        validateCapacity(id, 'observations.length', index + 1, 1, MAXIMUM_RIG_OBSERVATION_COUNT);
+        return captureObservation(id, `observations[${index}]`, observation);
+      })
+    );
+    validateCapacity(
+      id,
+      'observations.length',
+      observations.length,
+      1,
+      MAXIMUM_RIG_OBSERVATION_COUNT
     );
     const hypothesisCount = snapshot.hypothesisCount ?? DEFAULT_RIG_HYPOTHESIS_COUNT;
     const maximumIterations = snapshot.maximumIterations ?? DEFAULT_RIG_ITERATION_COUNT;

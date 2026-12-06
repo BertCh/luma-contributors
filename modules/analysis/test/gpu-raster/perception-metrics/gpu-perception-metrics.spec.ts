@@ -19,6 +19,7 @@ import {
   computePerceptionHOTAOnCPU,
   GPUPerceptionLabelMaskStack,
   GPUPerceptionMetrics,
+  GPUPerceptionMaskLabelStack,
   MAXIMUM_PERCEPTION_BOX_HORIZONTAL_ASPECT_RATIO,
   type GPUPerceptionBoxRows,
   type GPUPerceptionDepthAlignment,
@@ -27,6 +28,7 @@ import {
 import {readFloat32, readUint32, submitGraph} from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
 import {
+  createMetricFixtureRandom,
   referenceAP3D,
   referenceBoxIoU,
   referenceCompactPoints,
@@ -240,15 +242,46 @@ it('publishes the finite depth median when one middle ratio overflows float32', 
       );
     }
     rig.submit();
+    // Exponent changes are exact for the nonzero scaled operands here. Twelve
+    // f32 roundoffs cover the residuals, divisions, squares, reductions and root.
+    const tolerance = 12 * 2 ** -24;
     for (const {id, predicted, expected} of cases) {
       const metrics = await rig.read(`${id}-metrics`);
       expect(metrics[3]).toBe(large);
       expect(metrics[3]).toBe(
         Math.fround(referenceDepth(predicted, expected, 'median').metrics[3])
       );
+      const scores =
+        id === 'overflowed-middle'
+          ? [large / 2, large * Math.sqrt(5 / 8), 0]
+          : referenceDepth(predicted, expected, 'median').metrics.slice(0, 3);
+      for (const [index, name] of ['AbsRel', 'RMSE'].entries()) {
+        expect(
+          Math.abs(metrics[index] / scores[index] - 1),
+          `${id} ${name}: received ${metrics[index]}, expected ${scores[index]}`
+        ).toBeLessThanOrEqual(tolerance);
+      }
+      expect(metrics[2]).toBe(scores[2]);
       expect(await rig.read(`${id}-count`)).toEqual([predicted.length]);
       expect(await rig.read(`${id}-validity`)).toEqual([1]);
     }
+    // With both references equal to L, the middle ratios are L and 2L.
+    // At their midpoint 3L/2 the absolute errors are L/2 and L/4, so
+    // the large reference divisions now contribute all of AbsRel.
+    rig.write('overflowed-middle-reference', Float32Array.of(large, large));
+    rig.submit();
+    const [relative, rmse, delta, scale] = await rig.read('overflowed-middle-metrics');
+    expect(Math.abs(relative / (3 / 8) - 1), 'large-reference AbsRel').toBeLessThanOrEqual(
+      tolerance
+    );
+    expect(
+      Math.abs(rmse / (large * Math.sqrt(5 / 32)) - 1),
+      'large-reference RMSE'
+    ).toBeLessThanOrEqual(tolerance);
+    expect(delta).toBe(0);
+    expect(scale).toBe((3 / 2) * large);
+    expect(await rig.read('overflowed-middle-count')).toEqual([2]);
+    expect(await rig.read('overflowed-middle-validity')).toEqual([1]);
   } finally {
     rig.destroy();
   }
@@ -577,6 +610,26 @@ it('scores only live compact pointing rows after a two-to-one replay at capacity
     rig.write('compact-complete', Uint32Array.of(0));
     rig.submit();
     await check(1, [1, 0, 1], 0);
+
+    // Overlap gives the first point both planes, but leaves just plane zero
+    // for the second point. Unscored first point must go to the back of the queue.
+    masks[4] = 1;
+    masks[6] = 1;
+    masks[10] = 0;
+    rig.write('compact-reference', Uint32Array.from(masks));
+    rig.write('compact-complete', Uint32Array.of(1));
+    setCount(2);
+    scores.splice(0, 2, 0.95, 0.25);
+    rig.write('compact-confidence', Float32Array.from(scores));
+    rig.submit();
+    await check(2, [1, 1, 1], 1);
+    scores[0] = NaN;
+    rig.write('compact-confidence', Float32Array.from(scores));
+    rig.submit();
+    await check(2, [2, 0, 0], 1);
+    setCount(0);
+    rig.submit();
+    await check(0, [0, 0, 2], 1);
   } finally {
     rig.destroy();
   }
@@ -871,10 +924,30 @@ it('expands slot labels for mask IoU and scores packed points at integer-centre 
         }
       })
     );
+    rig.graph.add(
+      new GPUPerceptionMetrics({
+        id: 'one-boundary-point',
+        metric: 'points',
+        width: 2,
+        height: 1,
+        reference: rig.upload('one-boundary-mask', 'uint32', [0, 1]),
+        prediction: rig.upload('one-boundary-input', 'float32x3', [0.5 - 2 ** -25, 0, 1]),
+        output: {
+          metrics: rig.upload('one-boundary-metrics', 'float32x3', [91, 91, 91]),
+          pairCounts: rig.upload('one-boundary-counts', 'uint32x3', [91, 91, 91])
+        }
+      })
+    );
     rig.submit();
     expect(await rig.read('predicted-masks-planes')).toEqual([0, 1, 0, 0, 0, 1]);
     expect(await rig.read('slot-iou')).toEqual([0.5, 0]);
     expect(await rig.read('centre-counts')).toEqual([2, 1, 0]);
+    expect(await rig.read('one-boundary-counts')).toEqual([0, 1, 1]);
+    expect(await rig.read('one-boundary-metrics')).toEqual([0, 0, 0]);
+    rig.write('one-boundary-input', Float32Array.of(0.5, 0, 1));
+    rig.submit();
+    expect(await rig.read('one-boundary-counts')).toEqual([1, 0, 0]);
+    expect(await rig.read('one-boundary-metrics')).toEqual([1, 1, 1]);
   } finally {
     rig.destroy();
   }
@@ -991,6 +1064,684 @@ it('scores two fitted non-cubic v1 boxes through the GPU adapter and AP3D', asyn
     expect(await rig.read('converted-validity')).toEqual([0, 0]);
     expectMetrics(await rig.read('converted-confidence'), [NaN, NaN], 0);
     expectMetrics(await rig.read('fitted-ap'), [NaN, NaN], 0);
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('admits an exact AP3D hit and rejects the next float32 threshold', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = createRig(device);
+  try {
+    const reference: ReferenceBox = {
+      centerYaw: [0, 0, 0, 0],
+      size: [1, 1, 3]
+    };
+    const prediction: ReferenceBox = {...reference, centerYaw: [0, 0, 1, 0]};
+    rig.graph.add(
+      new GPUPerceptionMetrics({
+        id: 'inclusive-ap',
+        metric: 'boxes',
+        prediction: uploadBoxes(rig, 'inclusive-prediction', [prediction]),
+        reference: uploadBoxes(rig, 'inclusive-reference', [reference]),
+        averagePrecision: {
+          scores: rig.upload('inclusive-scores', 'float32', [1]),
+          thresholds: rig.upload('inclusive-thresholds', 'float32', [0.5, 0.5 + 2 ** -24])
+        },
+        output: {
+          iou: rig.upload('inclusive-iou', 'float32', [91]),
+          averagePrecision: rig.upload('inclusive-ap', 'float32', [91, 91])
+        }
+      })
+    );
+    rig.submit();
+    // Intersection is 2 cubic metres and union is 4 cubic metres.
+    expect(await rig.read('inclusive-iou')).toEqual([0.5]);
+    expect(await rig.read('inclusive-ap')).toEqual([1, 0]);
+    const separation = Math.fround(45 / 7);
+    for (const fixture of [
+      {
+        predictionHeight: 15,
+        referenceHeight: 15,
+        separation,
+        threshold: Math.fround(0.4),
+        step: 2 ** -25
+      },
+      {predictionHeight: 5, referenceHeight: 4, separation: 1.5, threshold: 0.5, step: 2 ** -24}
+    ]) {
+      const sharedHeight =
+        (fixture.predictionHeight + fixture.referenceHeight) / 2 - fixture.separation;
+      const exactIoU =
+        sharedHeight / (fixture.predictionHeight + fixture.referenceHeight - sharedHeight);
+      expect(exactIoU).toBeGreaterThanOrEqual(fixture.threshold);
+      expect(exactIoU).toBeLessThan(fixture.threshold + fixture.step);
+      rig.write('inclusive-prediction-center-yaw', Float32Array.of(0, 0, fixture.separation, 0));
+      rig.write('inclusive-prediction-sizes', Float32Array.of(1, 1, fixture.predictionHeight));
+      rig.write('inclusive-reference-sizes', Float32Array.of(1, 1, fixture.referenceHeight));
+      rig.write(
+        'inclusive-thresholds',
+        Float32Array.of(fixture.threshold, fixture.threshold + fixture.step)
+      );
+      rig.submit();
+      expect(await rig.read('inclusive-ap'), `threshold ${fixture.threshold}`).toEqual([1, 0]);
+      expect(await rig.read('inclusive-iou'), `threshold ${fixture.threshold}`).toEqual([
+        Math.fround(exactIoU)
+      ]);
+    }
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('retains the volume of an offset contained box in either matrix order', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = createRig(device);
+  try {
+    const boxes: ReferenceBox[] = [
+      {centerYaw: [0, 0, 0, 0], size: [2 ** 26, 2 ** 26, 1]},
+      {centerYaw: [2 ** 24, 0, 0, 0], size: [1, 1, 1]}
+    ];
+    rig.graph.add(
+      new GPUPerceptionMetrics({
+        id: 'contained-box',
+        metric: 'boxes',
+        prediction: uploadBoxes(rig, 'contained-prediction', boxes),
+        reference: uploadBoxes(rig, 'contained-reference', boxes),
+        output: {
+          iou: rig.upload('contained-iou', 'float32', [91, 91, 91, 91])
+        }
+      })
+    );
+    for (const center of [2 ** 24, 2 ** 25 - 16]) {
+      rig.write('contained-prediction-center-yaw', Float32Array.of(0, 0, 0, 0, center, 0, 0, 0));
+      rig.write('contained-reference-center-yaw', Float32Array.of(0, 0, 0, 0, center, 0, 0, 0));
+      rig.submit();
+      const values = await rig.read('contained-iou');
+      expect([values[0], values[3]]).toEqual([1, 1]);
+      // Unit intersection and a 2^52 union. Allow four binary32 roundoffs for area and division.
+      const expected = 2 ** -52;
+      for (const value of values.slice(1, 3)) {
+        expect(value).toBeGreaterThan(0);
+        expect(Math.abs(value / expected - 1)).toBeLessThanOrEqual(4 * 2 ** -24);
+      }
+    }
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('distinguishes packed normals on opposite sides of the strict 30 degree threshold', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = createRig(device);
+  try {
+    const predictions = [1, 0.5773502588272095, 0, 5, 2.886751413345337, 0];
+    expect(
+      [0, 3].map(offset => 3 * predictions[offset + 1] ** 2 < predictions[offset] ** 2)
+    ).toEqual([true, false]);
+    rig.graph.add(
+      new GPUPerceptionMetrics({
+        id: 'strict-normals',
+        metric: 'normals',
+        prediction: {
+          values: rig.upload('strict-prediction', 'float32x3', predictions)
+        },
+        reference: {
+          values: rig.upload('strict-reference', 'float32x3', [1, 0, 0, 1, 0, 0])
+        },
+        output: denseOutput(rig, 'strict-normals')
+      })
+    );
+    rig.submit();
+    const metrics = await rig.read('strict-normals-metrics');
+    expect(metrics.slice(1)).toEqual([0, 0, 0.5]);
+    expect(await rig.read('strict-normals-count')).toEqual([2]);
+    expect(await rig.read('strict-normals-validity')).toEqual([1]);
+    for (const {prediction, cutoff, index} of [
+      {
+        prediction: [4, 0.7956494688987732, 0, 5, 0.9945618510246277, 0],
+        cutoff: Math.PI / 16,
+        index: 1
+      },
+      {
+        prediction: [4, 1.656854271888733, 0, 5, 2.0710678100585938, 0],
+        cutoff: Math.PI / 8,
+        index: 2
+      }
+    ]) {
+      const packed = Float32Array.from(prediction);
+      const hits = [0, 3].filter(offset => packed[offset + 1] / packed[offset] < Math.tan(cutoff));
+      expect(hits).toHaveLength(1);
+      rig.write('strict-prediction', packed);
+      rig.submit();
+      expect(
+        (await rig.read('strict-normals-metrics'))[index],
+        `cutoff ${(cutoff * 180) / Math.PI}°`
+      ).toBe(0.5);
+      expect(await rig.read('strict-normals-count')).toEqual([2]);
+      expect(await rig.read('strict-normals-validity')).toEqual([1]);
+    }
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('fits least squares when independent normalization would erase both cross products', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = createRig(device);
+  try {
+    const band = (id: string, values: readonly number[]): GPUPerceptionDepthBand => ({
+      id,
+      format: 'float32',
+      storage: {kind: 'buffer', values: rig.upload(id, 'float32', values)}
+    });
+    rig.graph.add(
+      new GPUPerceptionMetrics({
+        id: 'cross-scale',
+        metric: 'depth',
+        alignment: 'least-squares',
+        prediction: band('cross-scale-prediction', [2 ** 50, 2 ** -110]),
+        reference: band('cross-scale-reference', [2 ** -70, 2 ** 90]),
+        output: denseOutput(rig, 'cross-scale')
+      })
+    );
+    rig.submit();
+    const [relative, rmse, delta, scale] = await rig.read('cross-scale-metrics');
+    // Both products equal 2^-20 and the larger squared prediction is 2^100.
+    expect(scale).toBe(2 ** -119);
+    expect(relative).toBe(1);
+    expect(delta).toBe(0);
+    // Both absolute residuals round to their leading power of two. The smaller
+    // normalized square rounds to zero, leaving a divide, square root and multiply.
+    expect(Math.abs(rmse / (2 ** 90 / Math.SQRT2) - 1)).toBeLessThanOrEqual(5 * 2 ** -24);
+    expect(await rig.read('cross-scale-count')).toEqual([2]);
+    expect(await rig.read('cross-scale-validity')).toEqual([1]);
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('claims the last reference lane only once and clears the claim on replay', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = createRig(device);
+  try {
+    const references = new Array<number>(256).fill(0);
+    references[255] = 1;
+    rig.graph.add(
+      new GPUPerceptionMetrics({
+        id: 'last-plane',
+        metric: 'points',
+        width: 1,
+        height: 1,
+        prediction: rig.upload('last-plane-predictions', 'float32x3', [0, 0, 0.9, 0, 0, 0.1]),
+        reference: rig.upload('last-plane-references', 'uint32', references),
+        output: {
+          metrics: rig.upload('last-plane-metrics', 'float32x3', [91, 91, 91]),
+          pairCounts: rig.upload('last-plane-counts', 'uint32x3', [91, 91, 91])
+        }
+      })
+    );
+    rig.submit();
+    expect(await rig.read('last-plane-counts')).toEqual([1, 1, 255]);
+    const [precision, recall, f1] = await rig.read('last-plane-metrics');
+    expect([precision, recall]).toEqual([0.5, 1 / 256]);
+    // One binary32 division, with up to 2.5 ULP error under WGSL.
+    expect(Math.abs(f1 - 2 / 258)).toBeLessThanOrEqual(3 * 2 ** -31);
+    rig.write('last-plane-references', new Uint32Array(256));
+    rig.submit();
+    expect(await rig.read('last-plane-counts')).toEqual([0, 2, 256]);
+    expect(await rig.read('last-plane-metrics')).toEqual([0, 0, 0]);
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('replays a three-frame mask clip against a per-pixel exhaustive label oracle', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = createRig(device);
+  try {
+    const cellCount = 24;
+    const objectCount = 256;
+    const slots = [255, 2, 0];
+    const random = createMetricFixtureRandom(0x51c55421);
+    const foregroundValues = [NaN, Infinity, -Infinity, -1, 0, 2 ** -149, 2 ** -126, 0.5, 1, 1, 2];
+    const examples = (frame: number) =>
+      slots.map((slot, mask) => ({
+        slot,
+        name: `frame-${frame}-mask-${mask}`,
+        logits: Float32Array.from(
+          {length: cellCount},
+          () => foregroundValues[Math.floor(random() * foregroundValues.length)]
+        ),
+        complete: 1
+      }));
+    const scenes = [examples(0), [], examples(2)];
+    // Distinguish the inclusive smallest normal, the low-slot tie and the last slot.
+    scenes[0][0].logits.set([2, 0.5, 2 ** -126]);
+    scenes[0][1].logits.set([2, NaN, 0]);
+    scenes[0][2].logits.set([0, 0.5, 2 ** -149]);
+    const labels = rig.upload(
+      'clip-labels',
+      'uint32',
+      Array<number>(cellCount * scenes.length).fill(99)
+    );
+    const inputComplete = rig.upload('clip-input-complete', 'uint32', [1]);
+    rig.graph.add(
+      new GPUPerceptionMaskLabelStack({
+        id: 'clip',
+        cellCount,
+        objectCount,
+        inputComplete,
+        frames: scenes.map(masks =>
+          masks.map(({slot, name, logits}) => ({
+            slot,
+            maskLogits: rig.upload(name, 'float32', Array.from(logits)),
+            complete: rig.upload(`${name}-complete`, 'uint32', [1])
+          }))
+        ),
+        output: {
+          labels,
+          status: {complete: rig.upload('clip-complete', 'uint32', [99])}
+        }
+      })
+    );
+    rig.graph.add(
+      new GPUPerceptionLabelMaskStack({
+        id: 'expand-clip',
+        labels,
+        objectCount,
+        output: rig.upload(
+          'clip-planes',
+          'uint32',
+          Array<number>(labels.length * objectCount).fill(99)
+        )
+      })
+    );
+    const compare = async (complete: number) => {
+      const expected = scenes.flatMap(masks =>
+        Array.from({length: cellCount}, (_, pixel) => {
+          const usable = masks.filter(
+            mask =>
+              mask.complete === 1 &&
+              Number.isFinite(mask.logits[pixel]) &&
+              mask.logits[pixel] >= 2 ** -126
+          );
+          usable.sort(
+            (left, right) => right.logits[pixel] - left.logits[pixel] || left.slot - right.slot
+          );
+          return usable[0]?.slot ?? GPU_BACKGROUND_LABEL;
+        })
+      );
+      const expectedPlanes = Array.from({length: objectCount}, (_, slot) =>
+        expected.map(label => Number(label === slot))
+      ).flat();
+      const actual = await Promise.all([
+        rig.read('clip-labels'),
+        rig.read('clip-planes'),
+        rig.read('clip-complete')
+      ]);
+      expect(actual).toEqual([expected, expectedPlanes, [complete]]);
+      return actual;
+    };
+    rig.submit();
+    const first = await compare(1);
+    expect(first[0].slice(0, 3)).toEqual([2, 0, 255]);
+    expect(first[0].slice(cellCount, 2 * cellCount)).toEqual(
+      Array<number>(cellCount).fill(GPU_BACKGROUND_LABEL)
+    );
+
+    const changed = scenes[0][1];
+    changed.complete = 2;
+    rig.write(`${changed.name}-complete`, Uint32Array.of(2));
+    rig.submit();
+    expect((await compare(0))[0][0]).toBe(255);
+
+    const last = scenes[2][0];
+    const previous = last.logits.slice();
+    last.logits.fill(0);
+    rig.write(last.name, last.logits);
+    rig.write('clip-input-complete', Uint32Array.of(0));
+    rig.submit();
+    await compare(0);
+
+    changed.complete = 1;
+    rig.write(`${changed.name}-complete`, Uint32Array.of(1));
+    last.logits.set(previous);
+    rig.write(last.name, last.logits);
+    rig.write('clip-input-complete', Uint32Array.of(1));
+    rig.submit();
+    expect(await compare(1)).toEqual(first);
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('compares packed rotated box pairs and binary mask IoU against independent float64 geometry', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = createRig(device);
+  try {
+    const random = createMetricFixtureRandom(0x449fa120);
+    const boxes = (shift: number): ReferenceBox[] =>
+      Array.from({length: 5}, () => ({
+        centerYaw: [random() + shift, random() * 1.3, random() * 1.1, random() * 2 - 1].map(
+          Math.fround
+        ) as [number, number, number, number],
+        size: [1.8 + random(), 0.8 + random(), 0.6 + random()].map(Math.fround) as [
+          number,
+          number,
+          number
+        ]
+      }));
+    const predictions = boxes(0.2);
+    const references = boxes(-0.3);
+    const matrix = predictions.flatMap(first =>
+      references.map(second => referenceBoxIoU(first, second))
+    );
+    const ordered = [0, ...[...matrix].sort((first, second) => first - second), 1];
+    const thresholds = ordered
+      .slice(1)
+      .flatMap((upper, index) =>
+        upper - ordered[index] > 0.0002 ? [Math.fround((ordered[index] + upper) / 2)] : []
+      );
+    expect(thresholds.length).toBeGreaterThanOrEqual(20);
+    const scores = predictions.map(() => Math.fround(random()));
+    rig.graph.add(
+      new GPUPerceptionMetrics({
+        id: 'seeded-boxes',
+        metric: 'boxes',
+        prediction: uploadBoxes(rig, 'seeded-prediction-boxes', predictions),
+        reference: uploadBoxes(rig, 'seeded-reference-boxes', references),
+        averagePrecision: {
+          scores: rig.upload('seeded-box-scores', 'float32', scores),
+          thresholds: rig.upload('seeded-box-thresholds', 'float32', thresholds)
+        },
+        output: {
+          iou: rig.upload('seeded-box-iou', 'float32', Array<number>(25).fill(91)),
+          averagePrecision: rig.upload(
+            'seeded-box-ap',
+            'float32',
+            thresholds.map(() => 91)
+          )
+        }
+      })
+    );
+    const cellCount = 7;
+    const maskRows = () => Array.from({length: cellCount * 24}, () => (random() < 0.55 ? 0 : 7));
+    const predictionMasks = maskRows();
+    const referenceMasksRows = maskRows();
+    predictionMasks.fill(0, 0, 7);
+    referenceMasksRows.fill(0, 0, 7);
+    rig.graph.add(
+      new GPUPerceptionMetrics({
+        id: 'seeded-masks',
+        metric: 'masks',
+        cellCount,
+        prediction: rig.upload('seeded-mask-prediction', 'uint32', predictionMasks),
+        reference: rig.upload('seeded-mask-reference', 'uint32', referenceMasksRows),
+        output: {
+          iou: rig.upload('seeded-mask-iou', 'float32', Array<number>(24).fill(91))
+        }
+      })
+    );
+    rig.submit();
+    // On these unit-scale, well-conditioned rectangles, allow 128 binary32 unit
+    // roundoffs for trigonometry, clipping and area accumulation over up to eight vertices.
+    expectMetrics(await rig.read('seeded-box-iou'), matrix, 128 * 2 ** -24);
+    // The precision envelope sums at most 101 terms in [0,1]. Budget one
+    // unit roundoff per addition and the remaining divisions after normalization.
+    expectMetrics(
+      await rig.read('seeded-box-ap'),
+      referenceAP3D(predictions, references, scores, thresholds),
+      110 * 2 ** -24
+    );
+    // Counts are exact integers through seven. WGSL division allows 2.5 ULP.
+    expectMetrics(
+      await rig.read('seeded-mask-iou'),
+      referenceMasks(predictionMasks, referenceMasksRows, cellCount),
+      5 * 2 ** -24
+    );
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('matches float64 depth, normals and point scores across 24 seeded replays', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = createRig(device);
+  try {
+    const rowCount = 6;
+    const predictionDepth = rig.upload(
+      'replay-depth-prediction',
+      'float32',
+      Array<number>(rowCount).fill(0)
+    );
+    const referenceDepthValues = rig.upload(
+      'replay-depth-reference',
+      'float32',
+      Array<number>(rowCount).fill(0)
+    );
+    const validity = rig.upload(
+      'replay-prediction-validity',
+      'uint32',
+      Array<number>(rowCount).fill(0)
+    );
+    const band = (
+      values: GraphDataView<'float32'>,
+      available?: GraphDataView<'uint32'>
+    ): GPUPerceptionDepthBand => ({
+      id: 'plane',
+      format: 'float32',
+      storage: {kind: 'buffer', values},
+      validity: available
+    });
+    const alignments = ['none', 'median', 'least-squares'] as const;
+    for (const alignment of alignments) {
+      rig.graph.add(
+        new GPUPerceptionMetrics({
+          id: alignment,
+          metric: 'depth',
+          alignment,
+          prediction: band(predictionDepth, validity),
+          reference: band(referenceDepthValues),
+          output: denseOutput(rig, alignment)
+        })
+      );
+    }
+    rig.graph.add(
+      new GPUPerceptionMetrics({
+        id: 'replay-normal',
+        metric: 'normals',
+        prediction: {
+          values: rig.upload(
+            'replay-prediction-normals',
+            'float32x3',
+            Array<number>(3 * rowCount).fill(0)
+          ),
+          validity
+        },
+        reference: {
+          values: rig.upload(
+            'replay-reference-normals',
+            'float32x3',
+            Array<number>(3 * rowCount).fill(0)
+          )
+        },
+        output: denseOutput(rig, 'replay-normal')
+      })
+    );
+    const pointWidth = 3;
+    const pointHeight = 2;
+    const pointPrediction = rig.upload(
+      'replay-point-prediction',
+      'float32x3',
+      Array<number>(15).fill(0)
+    );
+    const pointMasks = rig.upload('replay-point-masks', 'uint32', Array<number>(18).fill(0));
+    rig.graph.add(
+      new GPUPerceptionMetrics({
+        id: 'replay-point',
+        metric: 'points',
+        coordinateConvention: 'pixel-edge',
+        width: pointWidth,
+        height: pointHeight,
+        prediction: pointPrediction,
+        reference: pointMasks,
+        output: {
+          metrics: rig.upload('replay-point-metrics', 'float32x3', [91, 91, 91]),
+          pairCounts: rig.upload('replay-point-counts', 'uint32x3', [91, 91, 91])
+        }
+      })
+    );
+    const random = createMetricFixtureRandom(0x9077bd5c);
+    const pointRandom = createMetricFixtureRandom(0x6e5d2ea7);
+    const cases = Array.from({length: 24}, (_, trial) => {
+      const predicted = Float32Array.from({length: rowCount}, () => 0.5 + 3.5 * random());
+      const factors = [0.41, 0.72, 0.99, 1.37, 1.89, 2.2];
+      const expected = Float32Array.from(
+        predicted,
+        (value, index) => value * factors[(index + trial) % rowCount]
+      );
+      const available = Uint32Array.from({length: rowCount}, (_, index) =>
+        Number(index < trial % 7)
+      );
+      const vector = () => Float32Array.from({length: 3 * rowCount}, () => 4 * random() - 2);
+      const normalPrediction = vector();
+      const normalReference = vector();
+      if (trial > 1) {
+        predicted[trial % rowCount] = [NaN, Infinity, -1, 0][trial % 4];
+        normalPrediction[(trial % rowCount) * 3] = [NaN, Infinity, -1, 0][trial % 4];
+      }
+      return {
+        predicted,
+        expected,
+        available,
+        normalPrediction,
+        normalReference,
+        points: Float32Array.from(
+          Array.from({length: 5}, (_, row) => [
+            Math.floor(pointRandom() * 10) * 0.5 - 0.5,
+            Math.floor(pointRandom() * 7) * 0.5 - 0.5,
+            (trial + row) % 7 === 0 ? NaN : pointRandom()
+          ]).flat()
+        ),
+        pointReferences: Uint32Array.from({length: 18}, () => Number(pointRandom() > 0.65))
+      };
+    });
+    const replay = async ({
+      predicted,
+      expected,
+      available,
+      normalPrediction,
+      normalReference,
+      points,
+      pointReferences
+    }: (typeof cases)[number]) => {
+      rig.write('replay-depth-prediction', predicted);
+      rig.write('replay-depth-reference', expected);
+      rig.write('replay-prediction-validity', available);
+      rig.write('replay-prediction-normals', normalPrediction);
+      rig.write('replay-reference-normals', normalReference);
+      rig.write('replay-point-prediction', points);
+      rig.write('replay-point-masks', pointReferences);
+      rig.submit();
+      const expectedOutputs = [
+        ...alignments.map(id => ({
+          id,
+          reference: referenceDepth(
+            Array.from(predicted),
+            Array.from(expected),
+            id,
+            Array.from(available)
+          )
+        })),
+        {
+          id: 'replay-normal',
+          reference: referenceNormals(
+            Array.from(normalPrediction),
+            Array.from(normalReference),
+            Array.from(available)
+          )
+        }
+      ];
+      const pointResult = referencePoints(
+        Array.from(points),
+        Array.from(pointReferences),
+        pointWidth,
+        pointHeight
+      );
+      const [pointMetrics, pointCounts] = await Promise.all([
+        rig.read('replay-point-metrics'),
+        rig.read('replay-point-counts')
+      ]);
+      // Exact TP/FP/FN counts and one division per score (WGSL allows 2.5 ULP).
+      expect(pointCounts).toEqual(pointResult.pairCounts);
+      expectMetrics(pointMetrics, pointResult.metrics, 5 * 2 ** -24);
+      const denseResults = await Promise.all(
+        expectedOutputs.map(async ({id, reference}) => {
+          const [metrics, count, valid] = await Promise.all([
+            rig.read(`${id}-metrics`),
+            rig.read(`${id}-count`),
+            rig.read(`${id}-validity`)
+          ]);
+          expect(count).toEqual([reference.validCount]);
+          expect(valid).toEqual([Number(reference.validCount > 0)]);
+          if (!reference.validCount) {
+            expect(metrics.every(Number.isNaN)).toBe(true);
+          } else if (id === 'replay-normal') {
+            // The input range is small and the normal length is rescaled. Allow
+            // 32 f32 roundoffs of a half turn for dot, cross, atan2 and reduction.
+            expectMetrics(metrics.slice(0, 1), reference.metrics.slice(0, 1), 32 * 2 ** -24 * 180);
+            expectMetrics(metrics.slice(1), reference.metrics.slice(1), 5 * 2 ** -24);
+          } else {
+            // At most six terms per reduction. Allow 48 roundoffs across the fit,
+            // residual, ratio and summary, with RMSE and scale bounded by 16 here.
+            expectMetrics(metrics, reference.metrics, 48 * 2 ** -24 * 16);
+            expectMetrics(metrics.slice(2, 3), reference.metrics.slice(2, 3), 5 * 2 ** -24);
+          }
+          return [metrics, count, valid];
+        })
+      );
+      return {denseResults, pointMetrics, pointCounts};
+    };
+    const first = await replay(cases[5]);
+    for (const scene of cases) await replay(scene);
+    expect(await replay(cases[5])).toEqual(first);
+  } finally {
+    rig.destroy();
+  }
+}, 30_000);
+
+it('keeps a unit least-squares fit at a depth of 2^127', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = createRig(device);
+  try {
+    const band = (id: string): GPUPerceptionDepthBand => ({
+      id,
+      format: 'float32',
+      storage: {kind: 'buffer', values: rig.upload(id, 'float32', [2 ** 127])}
+    });
+    rig.graph.add(
+      new GPUPerceptionMetrics({
+        id: 'unit-fit',
+        metric: 'depth',
+        alignment: 'least-squares',
+        prediction: band('unit-prediction'),
+        reference: band('unit-reference'),
+        output: denseOutput(rig, 'unit-fit')
+      })
+    );
+    rig.submit();
+    expect(await rig.read('unit-fit-metrics')).toEqual([0, 0, 1, 1]);
+    expect(await rig.read('unit-fit-count')).toEqual([1]);
+    expect(await rig.read('unit-fit-validity')).toEqual([1]);
   } finally {
     rig.destroy();
   }

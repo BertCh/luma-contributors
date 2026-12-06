@@ -61,9 +61,11 @@ const PREPARED_WORD = {
   inputIncomplete: 20,
   band: 21,
   roundingGuard: 25,
-  cornerRemainder: 26
+  cornerRemainder: 26,
+  worldCorner: 29,
+  cameraOrigin: 32
 } as const;
-export const DEPTH_TSDF_PREPARED_LENGTH = PREPARED_WORD.cornerRemainder + 3;
+export const DEPTH_TSDF_PREPARED_LENGTH = PREPARED_WORD.cameraOrigin + 3;
 
 type DepthTSDFRecordSource = GraphDataView<'float32'> | Float32Array;
 type DepthTSDFFrame = {
@@ -215,6 +217,7 @@ export function createDepthTSDFFusionNodes<Parameters>(
     createWGSLKernelNode(graph, {
       id: `${id}-prepare`,
       operation: OPERATION,
+      // contract-allow: single-invocation one 3×3 pose check; each exact product and sign scan is bounded by 71 words.
       invocationCount: 1,
       bindings: [
         getWGSLKernelBinding('parameters', grid.parameters),
@@ -260,6 +263,8 @@ setPreparedVector(${PREPARED_WORD.right}u, right);
 setPreparedVector(${PREPARED_WORD.down}u, down);
 setPreparedVector(${PREPARED_WORD.forward}u, forward);
 let origin = getOrigin();
+setPreparedVector(${PREPARED_WORD.worldCorner}u, origin);
+setPreparedVector(${PREPARED_WORD.cameraOrigin}u, cameraOrigin);
 let relativeCorner = origin - cameraOrigin;
 let remainder = vec3f(
   getAdditionRoundingError(origin.x, -cameraOrigin.x, relativeCorner.x),
@@ -331,20 +336,82 @@ fn getPreparedVector(word: u32) -> vec3f {
 fn recordInvalidLookup(voxelIndex: u32) {
   atomicAdd(&counters[countersOffset + ${COUNTER_SHARDS}u + (voxelIndex & ${COUNTER_SHARDS - 1}u)], 1u);
 }
-fn compareTSDFBand(
-  measured: f32, corner: f32, displacement: f32, correction: f32, residual: f32, boundary: f32
+fn getTSDFPreciseCoordinate(axis: vec3f, centre: vec3f, size: f32) -> FrameDyadic {
+  let origin = getPreparedVector(${PREPARED_WORD.worldCorner}u);
+  let cameraOrigin = getPreparedVector(${PREPARED_WORD.cameraOrigin}u);
+  // Cancel common translation on each world axis before aligning a voxel-sized offset.
+  let cornerX = sumFrameTerms(getFrameProduct(axis.x, origin.x), getFrameProduct(axis.x, -cameraOrigin.x),
+    FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
+  let cornerY = sumFrameTerms(getFrameProduct(axis.y, origin.y), getFrameProduct(axis.y, -cameraOrigin.y),
+    FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
+  let cornerZ = sumFrameTerms(getFrameProduct(axis.z, origin.z), getFrameProduct(axis.z, -cameraOrigin.z),
+    FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
+  let corner = sumFrameTerms(cornerX, cornerY, cornerZ, FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
+  let sizeParts = getFrameFloatParts(size);
+  let sizeMantissa = vec2u(0u, sizeParts.mantissa);
+  let displacement = sumFrameTerms(
+    getFrameScaledProduct(axis.x, centre.x, sizeMantissa, sizeParts.exponent),
+    getFrameScaledProduct(axis.y, centre.y, sizeMantissa, sizeParts.exponent),
+    getFrameScaledProduct(axis.z, centre.z, sizeMantissa, sizeParts.exponent),
+    FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
+  return sumFrameTerms(corner, displacement, FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
+}
+
+fn getTSDFCoordinateWords(coordinate: FrameDyadic) -> vec2f {
+  let high = getFrameDyadicValue(coordinate);
+  let remainder = sumFrameTerms(coordinate, getFrameProduct(high, -1.0),
+    FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
+  return vec2f(high, getFrameDyadicValue(remainder));
+}
+
+fn isPixelAtOrAboveBoundary(
+  coordinate: FrameDyadic, depth: vec2f, focal: f32, principal: f32, boundary: f32
+) -> bool {
+  let position = getTSDFCoordinateWords(coordinate);
+  // The sign of focal * coordinate + (principal - boundary) * depth determines
+  // half-open ownership. Keep principal and boundary separate through cancellation.
+  let principalResidual = sumFrameTerms(
+    getFrameProduct(depth.x, principal), getFrameProduct(depth.y, principal),
+    getFrameProduct(depth.x, -boundary), getFrameProduct(depth.y, -boundary), FRAME_DYADIC_ZERO);
+  let delta = sumFrameTerms(getFrameProduct(position.x, focal), getFrameProduct(position.y, focal),
+    principalResidual, FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
+  return delta.negative == 0u;
+}
+
+fn getPreciseTSDFPixel(
+  position: FrameDyadic, depth: vec2f, focal: f32, principal: f32, imageSize: u32
 ) -> i32 {
-  // Near a band edge, compare the split terms with the splat projection's dyadic accumulator.
-  let largest = max(max(abs(measured), abs(corner)),
-    max(max(abs(displacement), abs(correction)), abs(boundary)));
-  if (abs(residual - boundary) > largest * 0x1p-21f) {
-    return select(1, -1, residual < boundary);
+  var lower = 0u;
+  var upper = imageSize + 1u;
+  // One search over at most 8193 half-pixel faces, including the image bounds.
+  for (var step = 0u; step < 14u && lower < upper; step++) {
+    let middle = (lower + upper) / 2u;
+    if (isPixelAtOrAboveBoundary(position, depth, focal, principal, f32(middle) - 0.5)) {
+      lower = middle + 1u;
+    } else {
+      upper = middle;
+    }
   }
-  let delta = sumFrameTerms(getFrameProduct(measured, 1.0), getFrameProduct(corner, -1.0),
-    getFrameProduct(displacement, -1.0), getFrameProduct(boundary, -1.0),
-    getFrameProduct(correction, -1.0));
+  return i32(lower) - 1;
+}
+
+fn compareTSDFResidualToBoundary(difference: FrameDyadic, boundary: f32, divisor: vec2f) -> i32 {
+  let delta = sumFrameTerms(difference, getFrameProduct(-boundary, divisor.x),
+    getFrameProduct(-boundary, divisor.y), FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
   if (delta.words.x == 0u) { return 0; }
   return select(1, -1, delta.negative != 0u);
+}
+
+fn subtractTSDFDepth(product: FrameDyadic, offset: FrameDyadic, negativeDepth: FrameDyadic) -> FrameDyadic {
+  // Cancel the larger calibration term with the depth before aligning the smaller term.
+  var larger = product;
+  var smaller = offset;
+  if (offset.exponent > product.exponent) {
+    larger = offset;
+    smaller = product;
+  }
+  let residual = sumFrameTerms(larger, negativeDepth, FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
+  return sumFrameTerms(residual, smaller, FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
 }
 `,
       body: /* wgsl */ `
@@ -375,24 +442,71 @@ let cell = vec3u(index % WIDTH, (index / WIDTH) % HEIGHT, index / (WIDTH * HEIGH
 if (cell.z >= DEPTH) { return; }
 let cameraCorner = getPreparedVector(${PREPARED_WORD.cameraCorner}u);
 let cornerRemainder = getPreparedVector(${PREPARED_WORD.cornerRemainder}u);
-let voxelOffset = (vec3f(cell) + vec3f(0.5)) * prepared[preparedOffset + ${PREPARED_WORD.voxelSize}u];
-let cameraDisplacement = vec3f(
-  dot(voxelOffset, getPreparedVector(${PREPARED_WORD.right}u)),
-  dot(voxelOffset, getPreparedVector(${PREPARED_WORD.down}u)),
-  dot(voxelOffset, getPreparedVector(${PREPARED_WORD.forward}u))
-);
+let centre = vec3f(cell) + vec3f(0.5);
+let size = prepared[preparedOffset + ${PREPARED_WORD.voxelSize}u];
+let voxelOffset = centre * size;
+let right = getPreparedVector(${PREPARED_WORD.right}u);
+let down = getPreparedVector(${PREPARED_WORD.down}u);
+let forward = getPreparedVector(${PREPARED_WORD.forward}u);
+let cameraDisplacement = vec3f(dot(voxelOffset, right), dot(voxelOffset, down), dot(voxelOffset, forward));
 let cameraPoint = cameraCorner + (cameraDisplacement + cornerRemainder);
-if (cameraPoint.z < ${MINIMUM_NORMAL}) { return; }
 let focal = vec2f(prepared[preparedOffset + ${PREPARED_WORD.focalColumn}u], prepared[preparedOffset + ${PREPARED_WORD.focalRow}u]);
 let principal = vec2f(prepared[preparedOffset + ${PREPARED_WORD.principalColumn}u], prepared[preparedOffset + ${PREPARED_WORD.principalRow}u]);
-let pixel = vec2f(
-  getSplatPerspectivePixelCoordinate(cameraPoint.x, focal.x, cameraPoint.z),
-  getSplatPerspectivePixelCoordinate(cameraPoint.y, focal.y, cameraPoint.z)
-) + principal;
-if (!isFiniteValue(pixel.x) || !isFiniteValue(pixel.y) || any(pixel < vec2f(-0.5)) ||
-    any(pixel >= vec2f(f32(IMAGE_WIDTH), f32(IMAGE_HEIGHT)) - vec2f(0.5))) { return; }
+let imageSize = vec2u(IMAGE_WIDTH, IMAGE_HEIGHT);
+var pixel = vec2f(0.0);
+if (cameraPoint.z >= ${MINIMUM_NORMAL}) {
+  pixel = vec2f(
+    getSplatPerspectivePixelCoordinate(cameraPoint.x, focal.x, cameraPoint.z),
+    getSplatPerspectivePixelCoordinate(cameraPoint.y, focal.y, cameraPoint.z)
+  ) + principal;
+}
+let relativeCorner = getPreparedVector(${PREPARED_WORD.worldCorner}u) - getPreparedVector(${PREPARED_WORD.cameraOrigin}u);
+let operandMagnitude = abs(relativeCorner) + abs(voxelOffset);
+let coordinateError = 0x1p-20f * vec3f(
+  dot(operandMagnitude, abs(right)), dot(operandMagnitude, abs(down)), dot(operandMagnitude, abs(forward))
+);
+let projectedOffset = abs(pixel - principal);
+let screenScale = max(vec2f(1.0), max(abs(principal), projectedOffset));
+// Bound the propagated camera-coordinate roundoff by the smallest possible positive Z.
+// If it spans a pixel boundary, the rounded voxel centre cannot decide the sample alone.
+let smallestDepth = cameraPoint.z - coordinateError.z;
+var pixelError = vec2f(1.0);
+let finitePixel = isFiniteValue(pixel.x) && isFiniteValue(pixel.y);
+if (smallestDepth >= ${MINIMUM_NORMAL} && finitePixel) {
+  pixelError = (focal * coordinateError.xy + projectedOffset * coordinateError.z) / smallestDepth +
+    screenScale * 0x1p-21f;
+  if (any(pixel + pixelError < vec2f(-0.5)) ||
+      any(pixel - pixelError >= vec2f(imageSize) - vec2f(0.5))) { return; }
+}
 let lower = floor(pixel);
-let address = vec2u(lower + select(vec2f(0.0), vec2f(1.0), pixel >= lower + vec2f(0.5)));
+let boundary = lower + vec2f(0.5);
+let uncertain = abs(pixel - boundary) <= pixelError;
+var pixelAddress: vec2i;
+if (smallestDepth < ${MINIMUM_NORMAL} || !finitePixel || any(pixelError >= vec2f(0.5))) {
+  let preciseDepth = getTSDFCoordinateWords(getTSDFPreciseCoordinate(forward, centre, size));
+  if (preciseDepth.x < ${MINIMUM_NORMAL}) { return; }
+  pixelAddress = vec2i(
+    getPreciseTSDFPixel(getTSDFPreciseCoordinate(right, centre, size), preciseDepth, focal.x, principal.x, IMAGE_WIDTH),
+    getPreciseTSDFPixel(getTSDFPreciseCoordinate(down, centre, size), preciseDepth, focal.y, principal.y, IMAGE_HEIGHT)
+  );
+} else {
+  if (any(pixel < vec2f(-1.0)) || any(pixel >= vec2f(imageSize))) { return; }
+  var upper = pixel >= boundary;
+  if (any(uncertain)) {
+    let preciseDepth = getTSDFCoordinateWords(getTSDFPreciseCoordinate(forward, centre, size));
+    if (uncertain.x) {
+      upper.x = isPixelAtOrAboveBoundary(getTSDFPreciseCoordinate(right, centre, size),
+        preciseDepth, focal.x, principal.x, boundary.x);
+    }
+    if (uncertain.y) {
+      upper.y = isPixelAtOrAboveBoundary(getTSDFPreciseCoordinate(down, centre, size),
+        preciseDepth, focal.y, principal.y, boundary.y);
+    }
+  }
+  pixelAddress = vec2i(lower) + select(vec2i(0), vec2i(1), upper);
+}
+if (any(pixelAddress < vec2i(0)) || any(pixelAddress >= vec2i(imageSize))) { return; }
+let address = vec2u(pixelAddress);
 let pixelIndex = address.x + IMAGE_WIDTH * address.y;
 ${depthValidity === undefined ? '' : 'if (depthValidity[depthValidityOffset + pixelIndex] == 0u) { return; }'}
 let rawDepth = depthValues[depthValuesOffset + pixelIndex];
@@ -418,7 +532,11 @@ ${
     ? `
 let sourceRay = unprojectPinhole(vec2f(address), 1.0,
   array<f32, 4>(focal.x, focal.y, principal.x, principal.y));
-measuredDepth /= length(sourceRay);
+let rayLength = length(sourceRay);
+// With both slopes at most 2^-12, length - 1 is at most 2^-24,
+// half a binary32 ulp at one. Only this regime needs the small-length correction.
+let nearAxialRange = max(abs(sourceRay.x), abs(sourceRay.y)) <= 0x1p-12f;
+measuredDepth /= rayLength;
 if (measuredDepth < ${MINIMUM_NORMAL}) {
   recordInvalidLookup(index);
   return;
@@ -430,11 +548,54 @@ let truncation = prepared[preparedOffset + ${PREPARED_WORD.truncation}u];
 // A separate GPU-written zero pins the first subtraction against reassociation.
 let runtimeZero = bitcast<u32>(prepared[preparedOffset + ${PREPARED_WORD.roundingGuard}u]);
 let cornerResidual = getRoundedDifference(measuredDepth, cameraCorner.z, runtimeZero);
-let difference = cornerResidual - (cameraDisplacement.z + cornerRemainder.z);
-if (compareTSDFBand(measuredDepth, cameraCorner.z, cameraDisplacement.z, cornerRemainder.z,
-    difference, -truncation) < 0) {
-  return;
+var difference = cornerResidual - (cameraDisplacement.z + cornerRemainder.z);
+let residualScale = max(max(abs(measuredDepth), abs(cameraCorner.z)),
+  max(max(abs(cameraDisplacement.z), abs(cornerRemainder.z)), truncation));
+let roundingBand = residualScale * 0x1p-21f;
+var insideBackBand = difference >= -truncation;
+${hasColor ? 'var insideColorBand = difference <= truncation;' : ''}
+if (abs(difference + truncation) <= roundingBand || abs(difference) <= roundingBand
+    ${hasColor ? '|| abs(difference - truncation) <= roundingBand' : ''}) {
+  let preciseDepth = getTSDFPreciseCoordinate(forward, centre, size);
+  let negativeDepth = FrameDyadic(preciseDepth.words, preciseDepth.exponent, preciseDepth.negative ^ 1u);
+  let calibratedProduct = getFrameProduct(rawDepth, prepared[bandWord]);
+  let calibratedOffset = getFrameProduct(prepared[bandWord + 1u], 1.0);
+  ${
+    rangeInput
+      ? `
+  // Keep the ordinary rounded axial conversion. Squaring the rounded ray slopes
+  // to refine that conversion can move a Pythagorean surface away from zero.
+  var divisor = vec2f(1.0, 0.0);
+  var preciseDifference = subtractTSDFDepth(getFrameProduct(measuredDepth, 1.0),
+    FRAME_DYADIC_ZERO, negativeDepth);
+  if (nearAxialRange) {
+    // Rationalize length - 1 so the sub-ulp term survives a rounded unit length.
+    let transverseSquare = sumFrameTerms(getFrameProduct(sourceRay.x, sourceRay.x),
+      getFrameProduct(sourceRay.y, sourceRay.y), FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
+    divisor.y = getScaledQuotient(getFrameDyadicValue(transverseSquare), rayLength + 1.0, 1.0, 0);
+    let depthWords = getTSDFCoordinateWords(preciseDepth);
+    let depthRemainder = sumFrameTerms(getFrameProduct(-depthWords.x, divisor.y),
+      getFrameProduct(-depthWords.y, 1.0), getFrameProduct(-depthWords.y, divisor.y),
+      FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
+    let calibratedResidual = subtractTSDFDepth(calibratedProduct, calibratedOffset,
+      getFrameProduct(-depthWords.x, 1.0));
+    preciseDifference = sumFrameTerms(calibratedResidual, depthRemainder,
+      FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
+  }
+`
+      : `
+  let divisor = vec2f(1.0, 0.0);
+  let preciseDifference = subtractTSDFDepth(calibratedProduct, calibratedOffset, negativeDepth);
+`
+  }
+  insideBackBand = compareTSDFResidualToBoundary(preciseDifference, -truncation, divisor) >= 0;
+  ${hasColor ? 'insideColorBand = compareTSDFResidualToBoundary(preciseDifference, truncation, divisor) <= 0;' : ''}
+  // Resolve zero before normalizing: the ESDF treats an observed zero as a surface seed.
+  if (abs(difference) <= roundingBand ${rangeInput ? '&& nearAxialRange' : ''}) {
+    difference = getScaledQuotient(getFrameDyadicValue(preciseDifference), divisor.x, 1.0, 0);
+  }
 }
+if (!insideBackBand) { return; }
 var observation = 1.0;
 if (difference < truncation) {
   observation = clamp(getScaledQuotient(difference, truncation, 1.0, 0), -1.0, 1.0);
@@ -457,8 +618,7 @@ weights[weightWord] = min(nextWeight, maximumWeight);
 ${
   hasColor
     ? `
-if (compareTSDFBand(measuredDepth, cameraCorner.z, cameraDisplacement.z, cornerRemainder.z,
-    difference, truncation) <= 0) {
+if (insideColorBand) {
   accumulateTSDFColor(index, pixelIndex, maximumWeight);
 }
 `

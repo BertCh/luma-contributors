@@ -65,7 +65,7 @@ function featurePixel(transform: Matrix, pixel: Pixel): Homogeneous {
   return apply(transform, [pixel[0], pixel[1], 1]);
 }
 
-it('hands off geometry through unequal feature resizes and maps the winning pixel back', () => {
+it('derives the line and round trip through unequal feature resizes', () => {
   const firstGrid = {width: 640, height: 480};
   const secondGrid = {width: 800, height: 600};
   const originalA: Pixel = [400, 120];
@@ -142,7 +142,8 @@ it('hands off geometry through unequal feature resizes and maps the winning pixe
     );
   }
 
-  // Planted winning position in the feature search's output coordinates.
+  // Analytic projected position in the feature search's coordinates. The
+  // cross-view epipolar composition spec separately executes the actual handoff.
   const winner: Homogeneous = [119.875, 135.625, 1];
   expect(featurePixel(resizeB.originalToFeature, geometry.pixel)).toEqual(winner);
   const axialDepth = 4;

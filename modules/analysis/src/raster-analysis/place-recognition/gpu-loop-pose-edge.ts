@@ -215,6 +215,8 @@ export class GPULoopPoseEdge implements GPUCommandNodeProducer {
       createWGSLKernelNode(graph, {
         id: `${id}-publish`,
         operation: OPERATION,
+        // The shared exact rigidity fallback checks 12 Gram entries and 1 determinant per pose, for at most 6 poses.
+        // contract-allow: single-invocation Each exact product or sign check traverses at most 71 words.
         invocationCount: 1,
         bindings: [
           binding('worldToCandidate', worldToCandidate),
@@ -269,7 +271,19 @@ if (!isUsableLoopPose(candidate) || !isUsableLoopPose(current)) { return; }
 // transpose for inversion, then derive both directions from one relative transform.
 let currentToWorld = invertPoseRecord(canonicalizeLoopPose(current));
 if (!isUsableLoopPose(currentToWorld)) { return; }
-let canonical = composePoseRecords(currentToWorld, canonicalizeLoopPose(candidate));
+let currentRotation = poseRecordRotation(current);
+let candidateRotation = poseRecordRotation(candidate);
+let commonBasis = all(currentRotation[0] == candidateRotation[0]) &&
+  all(currentRotation[1] == candidateRotation[1]) && all(currentRotation[2] == candidateRotation[2]);
+var canonical: array<f32, ${POSE_WORD_COUNT}>;
+if (commonBasis) {
+  // Even the same canonicalized float32 basis can drift from orthogonality.
+  // Cancel the common rotation before it can act on either large translation.
+  canonical = makePoseRecord(mat3x3f(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0),
+    vec3f(0.0, 0.0, 1.0)), poseRecordTranslation(candidate) - poseRecordTranslation(current));
+} else {
+  canonical = composePoseRecords(currentToWorld, canonicalizeLoopPose(candidate));
+}
 if (!isUsableLoopPose(canonical)) { return; }
 let reverse = invertPoseRecord(canonical);
 if (!isUsableLoopPose(reverse)) { return; }

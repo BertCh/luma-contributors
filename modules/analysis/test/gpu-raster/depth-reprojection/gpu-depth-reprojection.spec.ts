@@ -24,16 +24,24 @@ import {
   atPixelBoundary,
   clippedDepthStep,
   depthStep,
+  disjointSourceRay,
   equalCollision,
   makeFrameGapScene,
   magnifiedDepthStep,
+  independentFocalEdge,
   missingBorder,
+  narrowSourceInterval,
   nearCollision,
+  nearRigidSourceRay,
+  offAxisTie,
+  openSourceEdge,
   referenceDepthReprojection,
   rolledPlane,
+  seededRollScenes,
   rotatedCollision,
   shiftedPrincipalPoints,
   sparsePlane,
+  translatedAxialTie,
   translatedPixelBoundary,
   translatedPlane,
   translation,
@@ -93,8 +101,28 @@ function createRig(device: Device, scene: DepthReprojectionScene) {
     write(name: string, values: Float32Array | Uint32Array) {
       getBuffer(name).write(values, WORD_BYTES);
     },
-    async compare(expectedScene: DepthReprojectionScene) {
-      const expected = referenceDepthReprojection(expectedScene);
+    async readPixel(index: number) {
+      return [
+        (await readUint32(getBuffer('pixelStatus')))[index + 1],
+        (await readUint32(getBuffer('validity')))[index + 1],
+        (await readFloat32(getBuffer('depth')))[index + 1]
+      ];
+    },
+    async readOutputWords() {
+      const names = [
+        'depth',
+        'validity',
+        'age',
+        'pixelStatus',
+        'propagatedFraction',
+        'approximation'
+      ];
+      return Promise.all(names.map(name => readUint32(getBuffer(name))));
+    },
+    async compare(
+      expectedScene: DepthReprojectionScene,
+      expected = referenceDepthReprojection(expectedScene)
+    ) {
       compiled ??= graph.compile();
       submitGraph(device, compiled, undefined);
       const depth = await readFloat32(getBuffer('depth'));
@@ -419,6 +447,155 @@ it('replays with fresh-depth overrides, invalid poses, moving intrinsics and cle
 
     rig.write('previous', shifted.depth);
     await rig.compare(shifted);
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('keeps disjoint frustum intervals, the open edge, and an accepted near-rigid ray distinct', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  for (const [scene, pixels] of [
+    [
+      disjointSourceRay(),
+      [
+        [2, 0, 1, 4],
+        [3, 3, 0, NaN]
+      ]
+    ],
+    [
+      openSourceEdge(),
+      [
+        [0, 0, 1, 4],
+        [1, 3, 0, NaN]
+      ]
+    ],
+    [nearRigidSourceRay(), [[513, 1, 0, NaN]]]
+  ] as const) {
+    const rig = createRig(device, scene);
+    try {
+      await rig.compare(scene);
+      for (const [pixel, status, validity, depth] of pixels) {
+        expect(await rig.readPixel(pixel)).toEqual([status, validity, depth]);
+      }
+    } finally {
+      rig.destroy();
+    }
+  }
+});
+
+it('replays an off-axis splat below and at a half-pixel tie', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const scene = offAxisTie(0.5 - 2 ** -25);
+  const rig = createRig(device, scene);
+  try {
+    for (const [movement, winner] of [
+      [scene.transform[3], 1],
+      [0.5, 2]
+    ] as const) {
+      const next = offAxisTie(movement);
+      rig.write('transform', next.transform);
+      await rig.compare(next);
+      for (let pixel = 0; pixel < 3; pixel++) {
+        const result = await rig.readPixel(pixel);
+        expect(result.slice(1)).toEqual(pixel === winner ? [1, 1] : [0, NaN]);
+      }
+    }
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('replays 24 seeded rectangular camera cases and reproduces every output bit', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const cases = seededRollScenes();
+  const [first] = cases;
+  const rig = createRig(device, first.scene);
+  try {
+    let firstWords: Awaited<ReturnType<typeof rig.readOutputWords>> | undefined;
+    for (const {scene, expected} of [...cases, first]) {
+      rig.write('transform', scene.transform);
+      rig.write('parameters', getGPUDepthReprojectionParameterValues(scene.parameters));
+      rig.write('previousValidity', scene.inputValidity!);
+      rig.write('previousAge', scene.previousAge!);
+      rig.write('previous', scene.depth);
+      rig.write('frameGap', Uint32Array.of(scene.frameGap!));
+      await rig.compare(scene, expected);
+      if (!firstWords) {
+        firstWords = await rig.readOutputWords();
+      }
+    }
+    expect(await rig.readOutputWords()).toEqual(firstWords);
+  } finally {
+    rig.destroy();
+  }
+}, 30_000);
+
+it('writes the first and last columns of the largest supported camera axis', async () => {
+  const depth = new Float32Array(4096).fill(NaN);
+  depth[0] = 2;
+  depth[4095] = 7;
+  await compareScenes([
+    {
+      grid: {width: 4096, height: 1},
+      depth,
+      transform: translation(),
+      parameters: UNIT_CAMERAS
+    }
+  ]);
+});
+
+it('keeps an exact open horizontal edge excluded as the vertical focal length changes', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = createRig(device, independentFocalEdge(512));
+  try {
+    for (const verticalFocal of [512, 716.8]) {
+      const scene = independentFocalEdge(verticalFocal);
+      rig.write('parameters', getGPUDepthReprojectionParameterValues(scene.parameters));
+      await rig.compare(scene);
+      expect(await rig.readPixel(0)).toEqual([0, 1, 4]);
+      expect(await rig.readPixel(3)).toEqual([3, 0, NaN]);
+    }
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('preserves the below-half result when axial translation also contributes to the boundary', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = createRig(device, translatedAxialTie(-0.25));
+  try {
+    for (const [horizontalTranslation, winner] of [
+      [-0.25 - 2 ** -25, 0],
+      [-0.25, 1],
+      [-0.375, 0],
+      [0, 1]
+    ]) {
+      const scene = translatedAxialTie(horizontalTranslation);
+      rig.write('transform', scene.transform);
+      await rig.compare(scene);
+      for (let pixel = 0; pixel < 2; pixel++) {
+        expect((await rig.readPixel(pixel)).slice(1)).toEqual(pixel === winner ? [1, 1] : [0, NaN]);
+      }
+    }
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('fills a narrow but nonempty translated interval with a representable witness depth', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const scene = narrowSourceInterval();
+  const rig = createRig(device, scene);
+  try {
+    await rig.compare(scene);
+    expect(await rig.readPixel(4)).toEqual([0, 1, 2]);
+    expect(await rig.readPixel(8)).toEqual([1, 1, 2]);
   } finally {
     rig.destroy();
   }

@@ -4,6 +4,8 @@
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
+import {WgslExec, WgslParser} from 'wgsl_reflect';
+import {OBJECT_BOX_TRANSFORM_MERGE_DECLARATIONS} from '../../../src/pointcloud-analysis/object-box-transform/object-box-transform-kernels';
 import {GPU_POSE_RECORD_LAYOUT} from '../../../src/analysis-core/contracts/camera-geometry';
 import {
   getGPUObjectBoxTransformParameterValues,
@@ -28,6 +30,8 @@ import {
   IDENTITY_POSE,
   makeBox,
   makeMergeFixture,
+  makeSeededTransformPairs,
+  TRANSLATED_QUARTER_TURN,
   makeTransformFixture,
   makeWeightedCenterFixture,
   SMALL_ROTATION_PERTURBATION,
@@ -35,6 +39,7 @@ import {
 } from './object-box-transform-fixtures';
 import {
   mergeReferenceBoxes,
+  packReferenceBoxes,
   transformReferenceBoxes,
   unpackReferenceBoxes
 } from './object-box-transform-reference';
@@ -396,4 +401,114 @@ it('snapshots shapes and bindings and declares bounded, auditable kernel variant
   } finally {
     device.destroy();
   }
+});
+
+it('matches analytic quarter-turn poses and weighted unions for 24 seeded pairs', () => {
+  const {boxes, expected, fused} = makeSeededTransformPairs();
+  const transformed = transformReferenceBoxes(boxes, TRANSLATED_QUARTER_TURN);
+  const merged = mergeReferenceBoxes(transformed);
+  transformed.forEach((box, row) => {
+    expect(box.center).toEqual(expected[row].center);
+    expect(box.size).toEqual(expected[row].size);
+    expect(box.up).toEqual([1, 0, 0]);
+  });
+  expect(merged).toMatchObject({
+    count: 24,
+    requiredCount: 24,
+    overflow: 0,
+    approximation: 1
+  });
+  merged.boxes.forEach((box, row) => {
+    expect(box.center).toEqual(fused[row].center);
+    // The float64 reference rotates the explicit corners. Twelve roundoffs on
+    // coordinates below 64 m cover the matrix and subsequent subtractions.
+    box.size.forEach((extent, axis) =>
+      expect(Math.abs(extent - fused[row].size[axis])).toBeLessThanOrEqual(12 * 64 * Number.EPSILON)
+    );
+  });
+});
+
+it('executes the merge accumulator against exact weighted means in both orders', () => {
+  const source = `
+    fn interpreterUnsignedShift(value: u32, count: u32) -> u32 {
+      let low = (value & 0x7fffffffu) >> count;
+      return low | (u32((value & 0x80000000u) != 0u) << (31u - count));
+    }
+    const boxesOffset: u32 = 0u;
+    const leadersOffset: u32 = 0u;
+    const resultBoxesOffset: u32 = 0u;
+    @group(0) @binding(0) var<storage, read> boxes: array<u32>;
+    @group(0) @binding(1) var<storage, read> leaders: array<u32>;
+    @group(0) @binding(2) var<storage, read_write> resultBoxes: array<u32>;
+    ${OBJECT_BOX_TRANSFORM_MERGE_DECLARATIONS}
+    @compute @workgroup_size(1) fn main() {
+      resultBoxes[0] = bitcast<u32>(getRoundedMergeCenter(0u, 0u, true));
+    }
+  `;
+  // The interpreter can alias an array element read and sign-extend a component
+  // in a vector shift. Use equivalent scalar-copy and logical-shift expressions.
+  const executable = new WgslExec(
+    new WgslParser().parse(
+      source
+        .replace(
+          'let previous = (*accumulator)[word];',
+          'let previous = (*accumulator)[word] + 0u;'
+        )
+        .replace(
+          'vec4u(0u, magnitude) >> vec4u(32u - bit)',
+          'vec4u(0u, interpreterUnsignedShift(magnitude.x, 32u - bit), interpreterUnsignedShift(magnitude.y, 32u - bit), interpreterUnsignedShift(magnitude.z, 32u - bit))'
+        )
+    )
+  );
+  for (const [first, second, firstWeight, secondWeight, expected] of [
+    [1, -1 + 2 ** -24, 1, 1, 2 ** -25],
+    [-1 + 2 ** -24, 1, 1, 1, 2 ** -25],
+    [65536, 1, 1, 511, 128.998046875],
+    [1, 65536, 511, 1, 128.998046875],
+    [1, 1 + 2 ** -23, 1, 1, 1],
+    [1 + 2 ** -22, 1 + 2 ** -23, 1, 1, 1 + 2 ** -22],
+    [-(1 + 2 ** -22), -(1 + 2 ** -23), 1, 1, -(1 + 2 ** -22)]
+  ]) {
+    const boxes = packReferenceBoxes([
+      makeBox({center: [first, 0, 4], supportPixelCount: firstWeight}),
+      makeBox({center: [second, 0, 4], supportPixelCount: secondWeight})
+    ]);
+    const result = Uint32Array.of(0xdeadbeef);
+    executable.dispatchWorkgroups(
+      'main',
+      [1, 1, 1],
+      {
+        0: {0: boxes, 1: Uint32Array.of(0, 0), 2: result}
+      },
+      {constants: {OBJECT_COUNT: 2, OUTPUT_CAPACITY: 1}}
+    );
+    expect(new Float32Array(result.buffer)[0], `first center ${first}`).toBe(expected);
+  }
+});
+
+it('accepts the last legal dense transform row at construction', () => {
+  const {device, view, props} = makeNodeFixture();
+  try {
+    const objectCount = GPU_OBJECT_BOX_TRANSFORM_MAXIMUM_OBJECTS;
+    const words = objectCount * BOX.strideWords;
+    expect(
+      () =>
+        new GPUObjectBoxTransform({
+          ...props,
+          objectCount,
+          boxes: view('uint32', words),
+          output: {boxes: view('uint32', words)}
+        })
+    ).not.toThrow();
+  } finally {
+    device.destroy();
+  }
+});
+
+it('preserves a usable v1 source yaw seed between the seed and pose cutoffs', () => {
+  const source = makeBox({up: [0.5, 65 * 2 ** -27, 0], yaw: 0});
+  const [result] = transformReferenceBoxes([source], IDENTITY_POSE);
+  expect(result.flags).toBe(0);
+  expect(result.center).toEqual(source.center);
+  expect(Number.isFinite(result.yaw)).toBe(true);
 });

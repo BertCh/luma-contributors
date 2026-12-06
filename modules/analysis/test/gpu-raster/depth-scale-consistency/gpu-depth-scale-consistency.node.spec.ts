@@ -5,7 +5,23 @@
 import {Buffer} from '@luma.gl/core';
 import type {GraphDataView} from '@luma.gl/graph/gpu-core';
 import {afterEach, expect, it} from 'vitest';
-import {WgslReflect} from 'wgsl_reflect';
+import {WgslExec, WgslParser, WgslReflect} from 'wgsl_reflect';
+import {
+  DEPTH_SCALE_AFFINE_CONDITIONING,
+  DEPTH_SCALE_AFFINE_VOTE_DECLARATIONS,
+  DEPTH_SCALE_CLASSIFY_DECLARATIONS,
+  DEPTH_SCALE_COMMIT_DECLARATIONS,
+  DEPTH_SCALE_FILTER_DECLARATIONS,
+  DEPTH_SCALE_SUPPORT_DECLARATIONS,
+  DEPTH_SCALE_VOTE_DECLARATIONS,
+  getDepthScaleApplyBody,
+  getDepthScaleClassifyBody,
+  getDepthScaleCommitBody,
+  getDepthScaleDepthDeclarations,
+  getDepthScaleFilterBody,
+  getDepthScaleLogVoteBody,
+  getDepthScaleSupportBody
+} from '../../../src/raster-analysis/depth-scale-consistency/depth-scale-consistency-kernels';
 import {
   DEPTH_SCALE_PARAMETER_COUNT,
   GPUDepthScaleConsistency,
@@ -19,6 +35,10 @@ import {
   getAuditResourceCounts
 } from '../../analysis-core/kernel-audit/kernel-audit-context';
 import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
+import {
   getGPUCommandNodeKernelSources,
   getStorageBindingCount
 } from '../../utils/gpu-contributor-test-utils';
@@ -27,12 +47,15 @@ import {
   ESTIMATED_POSE,
   INVERSE_DEPTH_FRAMES,
   KNOWN_POSE,
+  SCALE_CASE_MODES,
   SCALE_NOISE,
   UNBALANCED_AFFINE_FRAME,
   makeAffineFrame,
   makeScaleFrame,
   referenceDepthScale,
-  referencePoseDrift
+  referencePoseDrift,
+  seededDriftPoses,
+  seededScaleFrames
 } from './depth-scale-consistency-reference';
 
 const devices: ReturnType<typeof createKernelAuditContext>['device'][] = [];
@@ -51,8 +74,14 @@ function fixture(sampleCount = 7) {
     storage: {kind: 'buffer' as const, values: view('float32', count)},
     validity: view('uint32', count)
   });
-  const stateHandle = graph.importBuffer({id: 'state', byteLength: 16, usage: Buffer.STORAGE});
-  const props: GPUDepthScaleConsistencyProps & {depth: ReturnType<typeof band>} = {
+  const stateHandle = graph.importBuffer({
+    id: 'state',
+    byteLength: 16,
+    usage: Buffer.STORAGE
+  });
+  const props: GPUDepthScaleConsistencyProps & {
+    depth: ReturnType<typeof band>;
+  } = {
     id: 'test-scale',
     grid: {width: 5, height: 2},
     depth: band(10),
@@ -400,4 +429,394 @@ it('uses frame gaps, refuses an invalid certificate and counts unique raster sup
     SCALE_NOISE
   );
   expect(duplicate).toMatchObject({inlierCount: 2, complete: 0, usable: 0});
+});
+
+it('keeps a quarter-metre camera displacement at a large common translation', () => {
+  const {graph, props} = fixture();
+  const rotation = Math.fround(Math.SQRT1_2);
+  const estimate = (origin: number, offset: number) =>
+    Float32Array.of(rotation, -rotation, 0, origin, rotation, rotation, 0, offset, 0, 0, 1, 0);
+  const nodes = new GPUDepthScaleConsistency(props)
+    .getCommandNodes(graph)
+    .filter(node => node.id.endsWith('-pose-drift'));
+  expect(nodes).toHaveLength(1);
+  const memory = createCPUGraphMemory();
+  memory.write(props.estimatedWorldToCamera!.validity, Uint32Array.of(1));
+  for (const origin of [0, 2 ** 23]) {
+    memory.write(props.estimatedWorldToCamera!.transform, estimate(origin, 0.25));
+    memory.write(props.knownWorldToCamera!, estimate(origin, 0));
+    executeCommandNodesOnCPU(nodes, memory);
+    expect(Array.from(memory.readUint32(props.output.drift!.validity))).toEqual([1]);
+    const [distance, angle] = memory.readFloat32(props.output.drift!.values);
+    // Float32 norm of a quarter-metre vector requires only a few rounded products and a sqrt.
+    expect(Math.abs(distance - 0.25)).toBeLessThanOrEqual(1e-6);
+    expect(angle).toBe(0);
+  }
+});
+
+it('uses the quarter Kalman gain on a propagated affine intercept', () => {
+  const frame = {
+    model: [1, 2, 3],
+    metric: [2, 3, 4],
+    propagated: true,
+    estimateShift: true
+  };
+  const noise = {...SCALE_NOISE, processNoise: 0, measurementNoise: 0.75};
+  const result = referenceDepthScale(frame, noise, {
+    logScale: 0,
+    shift: 0,
+    variance: 0.25
+  });
+  expect(result).toMatchObject({
+    scale: 1,
+    shift: 0.25,
+    variance: 0.25,
+    complete: 1
+  });
+  expect(result.posterior).toEqual({
+    logScale: 0,
+    shift: 0.25,
+    variance: 0.25
+  });
+});
+
+it('enforces the inclusive scale ceiling even when subtracting the rounded logs loses a ULP', () => {
+  const source = `
+    @group(0) @binding(0) var<storage, read> records: array<f32>;
+    @group(0) @binding(1) var<storage, read_write> keys: array<u32>;
+    @group(0) @binding(2) var<storage, read_write> voteWeights: array<u32>;
+    @group(0) @binding(3) var<storage, read> parameters: array<f32>;
+    const parametersOffset = 0u;
+    const recordsOffset = 0u;
+    const keysOffset = 0u;
+    const voteWeightsOffset = 0u;
+    ${DEPTH_SCALE_VOTE_DECLARATIONS}
+    @compute @workgroup_size(1)
+    fn main(@builtin(global_invocation_id) invocation: vec3u) {
+      let index = invocation.x;
+      ${getDepthScaleLogVoteBody(1, false)}
+    }
+  `;
+  expect(
+    Math.fround(Math.fround(Math.log(13_000_000)) - Math.fround(Math.log(13)))
+  ).toBeGreaterThan(Math.fround(Math.log(1_000_000)));
+  const weights = Uint32Array.of(99, 99);
+  new WgslExec(new WgslParser().parse(source)).dispatchWorkgroups('main', 2, {
+    0: {
+      0: Float32Array.of(13, 13_000_000, 1, 0, 13, 13_000_064, 1, 1),
+      1: new Uint32Array(2),
+      2: weights,
+      3: Float32Array.of(0, 0.25, 0.05, 1, 1)
+    }
+  });
+  expect(Array.from(weights)).toEqual([1, 0]);
+});
+
+it.each(
+  SCALE_CASE_MODES
+)('matches 24 analytic scale fits with shift=$estimateShift inverse=$inverse landmarks=$landmarks', mode => {
+  for (const {frame, expected} of seededScaleFrames(mode)) {
+    const actual = referenceDepthScale(frame, SCALE_NOISE);
+    // The inputs are exact dyadics or their float64 reciprocals. A few operations
+    // over well-separated samples keep double-precision error below 128 epsilons.
+    for (const name of ['scale', 'shift', 'variance'] as const) {
+      expect(Math.abs(actual[name] - expected[name])).toBeLessThanOrEqual(128 * Number.EPSILON);
+    }
+    for (const [index, value] of expected.depth.entries()) {
+      if (Number.isNaN(value)) expect(actual.depth[index]).toBeNaN();
+      else
+        expect(Math.abs(actual.depth[index] - value)).toBeLessThanOrEqual(
+          128 * Number.EPSILON * Math.max(1, value)
+        );
+    }
+    expect(actual).toMatchObject({
+      validity: expected.validity,
+      usable: 1,
+      inlierCount: 4,
+      invalidCount: expected.invalidCount,
+      inputIncomplete: 0,
+      approximation: expected.approximation,
+      complete: 1
+    });
+  }
+});
+
+it.each([
+  {capacity: 256, estimateShift: true},
+  {capacity: 2 ** 20, estimateShift: false}
+])('constructs exactly $capacity samples and rejects the next row without touching the graph', ({
+  capacity,
+  estimateShift
+}) => {
+  const {graph, device, props, view, band} = fixture(capacity);
+  const original = getAuditResourceCounts({graph, device});
+  const contributor = new GPUDepthScaleConsistency({...props, estimateShift});
+  const largerReference = {
+    layout: 'landmarks' as const,
+    pixelRows: view('uint32', capacity + 1),
+    depth: band(capacity + 1)
+  };
+  const withExtraInputs = getAuditResourceCounts({graph, device});
+  expect(withExtraInputs).not.toEqual(original);
+  expect(
+    () => new GPUDepthScaleConsistency({...props, reference: largerReference, estimateShift})
+  ).toThrow(
+    estimateShift
+      ? 'test-scale affine reference sample count must be an integer in [3, 256]'
+      : 'test-scale reference sample count must be an integer in [1, 1048576]'
+  );
+  expect(getAuditResourceCounts({graph, device})).toEqual(withExtraInputs);
+  expect(contributor.getCommandNodes(graph).length).toBeLessThanOrEqual(
+    contributor.estimatedCommandNodeCount
+  );
+});
+
+it('matches 24 signed quarter-turn poses against their camera-center and angle construction', () => {
+  for (const {estimated, known, distance, angle} of seededDriftPoses()) {
+    const result = referencePoseDrift(estimated, known);
+    expect(result).toEqual([distance, angle]);
+  }
+});
+
+it('packs independent float32 words for 24 valid noise and frame-gap combinations', () => {
+  const noiseValues = [0, 0.25, 1];
+  const gapValues = [1, 7, 2 ** 24];
+  for (let index = 0; index < 24; index++) {
+    const noise = {
+      processNoise: noiseValues[index % 3],
+      measurementNoise: index % 2 ? 1 : Math.fround(1e-8),
+      inlierLogThreshold: index % 4 ? index / 8 : Math.fround(1e-6),
+      minimumInlierCount: index % 5 ? index + 1 : 2 ** 20,
+      frameGap: gapValues[Math.floor(index / 3) % 3]
+    };
+    expect(getGPUDepthScaleConsistencyParameterValues(noise)).toEqual(
+      Float32Array.of(
+        noise.processNoise,
+        noise.measurementNoise,
+        noise.inlierLogThreshold,
+        noise.minimumInlierCount,
+        noise.frameGap
+      )
+    );
+  }
+});
+
+it('names scalar, band, drift and status row limits at construction', () => {
+  const {props, band, view} = fixture();
+  const longInteger = view('uint32', 2);
+  const longFloat = view('float32', 2);
+  const reject = (changes: Partial<GPUDepthScaleConsistencyProps>, suffix: string) =>
+    expect(
+      () => new GPUDepthScaleConsistency({...props, ...changes} as GPUDepthScaleConsistencyProps)
+    ).toThrow(`test-scale ${suffix}`);
+  for (const name of ['scale', 'shift', 'variance'] as const) {
+    reject({output: {...props.output, [name]: longFloat}}, `output.${name} must have 1 rows`);
+  }
+  for (const name of ['inlierCount', 'validity'] as const) {
+    reject({output: {...props.output, [name]: longInteger}}, `output.${name} must have 1 rows`);
+  }
+  for (const name of ['complete', 'invalidCount', 'inputIncomplete', 'approximation'] as const) {
+    reject(
+      {output: {...props.output, status: {...props.output.status, [name]: longInteger}}},
+      `output.status.${name} must have 1 rows`
+    );
+  }
+  reject({grid: undefined as never}, 'grid must supply width and height');
+  reject({reference: undefined as never}, 'reference must supply a depth band');
+  reject({output: undefined as never}, 'output must supply depth, scale, variance');
+  reject(
+    {output: {...props.output, status: undefined as never}},
+    'output.status must supply complete'
+  );
+  reject({depth: {...props.depth, storage: null as never}}, 'depth must be a float32 buffer band');
+  reject(
+    {output: {...props.output, depth: {...band(10), validity: longInteger}}},
+    'output.depth.validity must have 10 rows'
+  );
+  reject(
+    {reference: {...props.reference, depth: {...band(7), validity: longInteger}}},
+    'reference.depth.validity must have 7 rows'
+  );
+  reject(
+    {estimatedWorldToCamera: {...props.estimatedWorldToCamera!, validity: longInteger}},
+    'estimatedWorldToCamera.validity must have 1 rows'
+  );
+  reject(
+    {output: {...props.output, drift: {...props.output.drift!, validity: longInteger}}},
+    'output.drift.validity must have 1 rows'
+  );
+});
+
+function executeScalePass(
+  declarations: string,
+  body: string,
+  inputs: Record<string, Float32Array | Uint32Array>,
+  outputs: Record<string, Float32Array | Uint32Array>,
+  count = 1
+) {
+  const ports = Object.entries({...inputs, ...outputs});
+  const bindings = ports.map(([name, data], index) => {
+    const access = name in outputs ? 'read_write' : 'read';
+    const type =
+      name === 'pairSupport' && access === 'read_write'
+        ? 'atomic<u32>'
+        : data instanceof Float32Array
+          ? 'f32'
+          : 'u32';
+    return `@group(0) @binding(${index}) var<storage, ${access}> ${name}: array<${type}>;
+      const ${name}Offset = 0u;`;
+  });
+  const source = `
+    ${bindings.join('\n')}
+    ${declarations}
+    @compute @workgroup_size(1)
+    fn main(@builtin(global_invocation_id) invocation: vec3u) {
+      let index = invocation.x;
+      ${body}
+    }
+  `;
+  new WgslExec(new WgslParser().parse(source)).dispatchWorkgroups('main', count, {
+    0: ports.map(([, data]) => data)
+  });
+}
+
+it('retains a sub-metre affine shift after blending a large prior with nearly unit gain', () => {
+  const prior = -8388607.5;
+  const measurementVariance = 2 ** -24;
+  const predictedVariance = 1 - measurementVariance;
+  const observation = 0.625;
+  const expectedShift = Math.fround(
+    (prior * measurementVariance + observation * predictedVariance) /
+      (measurementVariance + predictedVariance)
+  );
+  const state = Float32Array.of(0, predictedVariance, prior, 1);
+  const filtered = new Float32Array(7).fill(NaN);
+  executeScalePass(
+    DEPTH_SCALE_FILTER_DECLARATIONS,
+    getDepthScaleFilterBody(true, true),
+    {
+      state,
+      rawLogScale: Float32Array.of(0),
+      inlierCount: Uint32Array.of(3),
+      propagated: Uint32Array.of(1),
+      pairSupport: Uint32Array.of(1, 3),
+      parameters: Float32Array.of(0, measurementVariance, 0.05, 3, 1)
+    },
+    {filtered}
+  );
+  const result = new Float32Array(5).fill(NaN);
+  executeScalePass(
+    DEPTH_SCALE_COMMIT_DECLARATIONS,
+    getDepthScaleCommitBody(true),
+    {
+      filtered,
+      refinedShift: Float32Array.of(observation)
+    },
+    {state, result}
+  );
+  const correctedDepth = new Float32Array(3);
+  const correctedValidity = new Uint32Array(3);
+  executeScalePass(
+    getDepthScaleDepthDeclarations(true) + DEPTH_SCALE_AFFINE_CONDITIONING,
+    getDepthScaleApplyBody(false, true, false),
+    {modelDepth: Float32Array.of(0, 1, 2), result},
+    {correctedDepth, correctedValidity},
+    3
+  );
+  // The prior product is exact. Rounding the other product near 0.625 costs at
+  // most 2^-25, even if the GPU does not fuse that multiply and the final add.
+  expect(Math.abs(state[2] - expectedShift)).toBeLessThanOrEqual(2 ** -25);
+  expect(Math.abs(correctedDepth[0] - expectedShift)).toBeLessThanOrEqual(2 ** -25);
+  expect(Array.from(correctedValidity)).toEqual([1, 1, 1]);
+  expect(Array.from(result.slice(3))).toEqual([1, 1]);
+});
+
+it('preserves small drift from different rotations before rounding either camera centre', () => {
+  const {graph, props} = fixture();
+  const origin = 2 ** 23;
+  const sine = 2 ** -26;
+  const known = Float32Array.of(1, 0, 0, origin, 0, 1, 0, origin, 0, 0, 1, 0);
+  const estimated = Float32Array.of(1, -sine, 0, origin, sine, 1, 0, origin, 0, 0, 1, 0);
+  const nodes = new GPUDepthScaleConsistency(props)
+    .getCommandNodes(graph)
+    .filter(node => node.id.endsWith('-pose-drift'));
+  const memory = createCPUGraphMemory();
+  memory.write(props.estimatedWorldToCamera!.validity, Uint32Array.of(1));
+  memory.write(props.estimatedWorldToCamera!.transform, estimated);
+  memory.write(props.knownWorldToCamera!, known);
+  executeCommandNodesOnCPU(nodes, memory);
+  const [distance, angle] = memory.readFloat32(props.output.drift!.values);
+  // The leading centre changes are dyadic, and the norm rounds once at 0.177.
+  expect(Math.abs(distance - Math.hypot(0.125, -0.125))).toBeLessThanOrEqual(8 * 2 ** -26);
+  expect(Math.abs(angle - Math.atan(sine))).toBeLessThanOrEqual(8 * 2 ** -49);
+  expect(memory.readUint32(props.output.drift!.validity)[0]).toBe(1);
+});
+
+it.each([
+  {model: [0, 13, 26], metric: [64, 13_000_064, 26_000_064], accepted: true},
+  {model: [0, 1, 2], metric: [1, 1_000_001.0625, 2_000_001.125], accepted: false}
+])('checks the ceiling on all affine votes and independent pairs for $model', ({
+  model,
+  metric,
+  accepted
+}) => {
+  const records = Float32Array.from(model.flatMap((value, row) => [value, metric[row], 1, row]));
+  const keys = new Uint32Array(9);
+  const voteWeights = new Uint32Array(9).fill(99);
+  executeScalePass(
+    DEPTH_SCALE_AFFINE_VOTE_DECLARATIONS,
+    getDepthScaleLogVoteBody(3, true),
+    {records},
+    {keys, voteWeights},
+    9
+  );
+  const inliers = Uint32Array.of(1, 1, 1);
+  const pairSupport = Uint32Array.of(0xffffffff, 0);
+  const parameters = Float32Array.of(0, 0.25, 0.05, 3, 1);
+  const rawLogScale = Float32Array.of(Math.log(1e6));
+  for (const selectFirstPair of [true, false]) {
+    executeScalePass(
+      DEPTH_SCALE_SUPPORT_DECLARATIONS,
+      getDepthScaleSupportBody(3, selectFirstPair),
+      {records, inliers, parameters, rawLogScale},
+      {pairSupport},
+      9
+    );
+  }
+  expect(Array.from(voteWeights)).toEqual(
+    accepted ? [0, 1, 1, 0, 0, 1, 0, 0, 0] : new Array(9).fill(0)
+  );
+  expect(Array.from(pairSupport)).toEqual(accepted ? [1, 3] : [0xffffffff, 0]);
+  if (accepted) {
+    const ceiling = new Uint32Array(rawLogScale.buffer)[0] | 0x80000000;
+    expect([keys[1], keys[2], keys[5]]).toEqual(new Array(3).fill(ceiling >>> 0));
+  }
+});
+
+it.each([1, 2 ** 24])('counts three identical ratios at depth multiplier %d', multiplier => {
+  const parameters = Float32Array.of(0, 0.25, 1e-6, 3, 1);
+  const records = Float32Array.from(
+    [1, 2, 4].flatMap((value, row) => [value * multiplier, 2 * value * multiplier, 1, row])
+  );
+  const keys = new Uint32Array(3);
+  const voteWeights = new Uint32Array(3);
+  executeScalePass(
+    DEPTH_SCALE_VOTE_DECLARATIONS,
+    getDepthScaleLogVoteBody(3, false),
+    {records, parameters},
+    {keys, voteWeights},
+    3
+  );
+  expect(Array.from(voteWeights)).toEqual([1, 1, 1]);
+  // Three equal-weight positive votes select the middle ordered key.
+  const median = Uint32Array.of(Array.from(keys).sort((a, b) => a - b)[1] ^ 0x80000000);
+  const inliers = new Uint32Array(3).fill(99);
+  executeScalePass(
+    DEPTH_SCALE_CLASSIFY_DECLARATIONS,
+    getDepthScaleClassifyBody(false, false),
+    {records, parameters, rawLogScale: new Float32Array(median.buffer)},
+    {inliers, invalid: new Uint32Array(3)},
+    3
+  );
+  expect(Array.from(inliers)).toEqual([1, 1, 1]);
 });

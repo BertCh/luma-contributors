@@ -9,7 +9,10 @@ export type Pixel = readonly [number, number];
 export type Camera = {
   axes: readonly [Point, Point, Point];
   origin: Point;
-  available: boolean;
+  available: boolean | 2;
+  width?: number;
+  height?: number;
+  intrinsics?: {fx: number; fy: number; cx: number; cy: number};
   occluders?: Readonly<Record<number, number>>;
 };
 export type Detection = {
@@ -80,13 +83,25 @@ export function toCamera(camera: Camera, point: Point): Point {
   return [dot(camera.axes[0], offset), dot(camera.axes[1], offset), dot(camera.axes[2], offset)];
 }
 
-function project(local: Point): Pixel {
-  return [(FOCAL * local[0]) / local[2] + PRINCIPAL, (FOCAL * local[1]) / local[2] + PRINCIPAL];
+function project(camera: Camera, local: Point): Pixel {
+  const {fx, fy, cx, cy} = camera.intrinsics ?? {
+    fx: FOCAL,
+    fy: FOCAL,
+    cx: PRINCIPAL,
+    cy: PRINCIPAL
+  };
+  return [(fx * local[0]) / local[2] + cx, (fy * local[1]) / local[2] + cy];
 }
 
 function rayDirection(camera: Camera, pixel: Pixel): Point {
-  const scaledX = (pixel[0] - PRINCIPAL) / FOCAL;
-  const scaledY = (pixel[1] - PRINCIPAL) / FOCAL;
+  const {fx, fy, cx, cy} = camera.intrinsics ?? {
+    fx: FOCAL,
+    fy: FOCAL,
+    cx: PRINCIPAL,
+    cy: PRINCIPAL
+  };
+  const scaledX = (pixel[0] - cx) / fx;
+  const scaledY = (pixel[1] - cy) / fy;
   const norm = Math.hypot(scaledX, scaledY, 1);
   const [right, down, forward] = camera.axes;
   return [
@@ -96,8 +111,12 @@ function rayDirection(camera: Camera, pixel: Pixel): Point {
   ];
 }
 
+function cameraIndexOf(scene: Scene, row: number): number {
+  return Math.floor(row / (scene.rows.length / scene.cameras.length));
+}
+
 function cameraOf(scene: Scene, row: number): Camera {
-  return scene.cameras[Math.floor(row / SLOTS_PER_CAMERA)];
+  return scene.cameras[cameraIndexOf(scene, row)];
 }
 
 /**
@@ -180,6 +199,7 @@ export function createAssociationReference(
       maximumDistance = 0.75,
       maximumReprojectionError = 3,
       minimumCosineSimilarity = 0.6,
+      minimumScore = 0,
       appearanceWeight = 1,
       maximumMissedFrames = 2,
       occlusionTolerance = 0.1,
@@ -191,7 +211,7 @@ export function createAssociationReference(
       lastId = -1;
     }
     const availableRows = frame.rows.filter(
-      (row, index) => row && cameraOf(frame, index).available
+      (row, index) => row && cameraOf(frame, index).available === true
     );
     const candidateOverflow = availableRows.some(row => row?.boxFailure === 'candidateOverflow');
     const incompleteBoxes = availableRows.some(
@@ -202,15 +222,22 @@ export function createAssociationReference(
     );
     let invalidCount = 0;
     const rows = frame.rows.map((supplied, index) => {
-      if (!supplied || !cameraOf(frame, index).available) return null;
-      const row = supplied.boxFailure ? {...supplied, point: undefined} : supplied;
+      const camera = cameraOf(frame, index);
+      if (!supplied || camera.available !== true) return null;
+      const score = supplied.score ?? 1;
+      if (!Number.isFinite(score) || score < 0 || score > 1) {
+        invalidCount++;
+        return null;
+      }
+      if (score < minimumScore) return null;
+      const row = supplied.boxFailure || score === 0 ? {...supplied, point: undefined} : supplied;
       if (!row.point) return row.pixel ? row : null;
-      const local = toCamera(cameraOf(frame, index), row.point);
-      const projected = local[2] > 0 ? project(local) : undefined;
+      const local = toCamera(camera, row.point);
+      const projected =
+        local.every(Number.isFinite) && local[2] > 0 ? project(camera, local) : undefined;
       const conflict =
         row.pixel &&
-        (local[2] <= 1e-5 ||
-          !projected ||
+        (!projected ||
           Math.hypot(projected[0] - row.pixel[0], projected[1] - row.pixel[1]) >
             maximumReprojectionError);
       if (!projected || conflict) {
@@ -230,9 +257,10 @@ export function createAssociationReference(
       return cosine < minimumCosineSimilarity ? Infinity : (appearanceWeight * (1 - cosine)) / 2;
     };
     const bearingCost = (row: number, point: Point) => {
-      const local = toCamera(cameraOf(scene, row), point);
-      if (local[2] <= 1e-5) return Infinity;
-      const pixel = project(local);
+      const camera = cameraOf(scene, row);
+      const local = toCamera(camera, point);
+      if (local[2] <= 0) return Infinity;
+      const pixel = project(camera, local);
       const observed = scene.rows[row]!.pixel!;
       return Math.hypot(pixel[0] - observed[0], pixel[1] - observed[1]) / maximumReprojectionError;
     };
@@ -262,7 +290,7 @@ export function createAssociationReference(
         const rightDetection = scene.rows[right]!;
         if (
           left >= right ||
-          cameraOf(scene, left) === cameraOf(scene, right) ||
+          cameraIndexOf(scene, left) === cameraIndexOf(scene, right) ||
           !compatible(leftDetection.classId, rightDetection.classId)
         )
           continue;
@@ -399,7 +427,7 @@ export function createAssociationReference(
     for (const [root, group] of groups) {
       if (assigned.has(root) || !group.point) continue;
       const slot = tracks.indexOf(undefined);
-      if (slot < 0) {
+      if (slot < 0 || lastId >= MISSING - 1) {
         dropped++;
         continue;
       }
@@ -424,27 +452,35 @@ export function createAssociationReference(
         });
       for (const [cameraIndex, camera] of scene.cameras.entries()) {
         const member =
-          group?.rows.find(row => Math.floor(row / SLOTS_PER_CAMERA) === cameraIndex) ?? MISSING;
+          group?.rows.find(row => cameraIndexOf(scene, row) === cameraIndex) ?? MISSING;
         membership.push(member);
         if (member !== MISSING) {
           visibility.push(1);
-        } else if (!track || !camera.available) {
+        } else if (!track || camera.available !== true) {
           visibility.push(0);
         } else {
           const local = toCamera(camera, track.point);
-          const [column, row] = project(local);
+          const [column, row] = project(camera, local);
+          const {width = IMAGE_SIZE, height = IMAGE_SIZE} = camera;
           if (
-            local[2] <= 1e-5 ||
+            local[2] <= 0 ||
             column < -0.5 ||
-            column >= IMAGE_SIZE - 0.5 ||
+            column >= width - 0.5 ||
             row < -0.5 ||
-            row >= IMAGE_SIZE - 0.5
+            row >= height - 0.5
           ) {
             visibility.push(3);
           } else {
-            const cell = Math.floor(row + 0.5) * IMAGE_SIZE + Math.floor(column + 0.5);
+            const cell = Math.floor(row + 0.5) * width + Math.floor(column + 0.5);
             const depth = camera.occluders?.[cell];
-            visibility.push(depth && local[2] - depth > occlusionTolerance ? 2 : 4);
+            visibility.push(
+              depth !== undefined &&
+                Number.isFinite(depth) &&
+                depth > 0 &&
+                local[2] - depth > occlusionTolerance
+                ? 2
+                : 4
+            );
           }
         }
       }
@@ -480,7 +516,8 @@ export function createAssociationReference(
             !invalidCount &&
             !candidateOverflow &&
             !incompleteBoxes &&
-            scene.complete !== false
+            scene.complete !== false &&
+            scene.cameras.every(camera => camera.available === true || camera.available === false)
         )
       }
     };
@@ -488,7 +525,7 @@ export function createAssociationReference(
 }
 
 function ray(camera: Camera, point: Point, classId: number, interior = false): Detection {
-  return {classId, pixel: project(toCamera(camera, point)), interior};
+  return {classId, pixel: project(camera, toCamera(camera, point)), interior};
 }
 
 export function makeHandoverScenes(): Scene[] {
@@ -679,4 +716,40 @@ export function makeNearestCentreScene(pixel: number, occluderColumn: number): S
       null
     ]
   };
+}
+
+/** Two independently labelled points viewed by translated and quarter-turned cameras. */
+export function makeSeededAssociationScenes(): Scene[] {
+  let seed = 0x715ba721;
+  const next = (limit: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return (seed >>> 16) % limit;
+  };
+  return Array.from({length: 24}, () => {
+    const cameras: Camera[] = [
+      {
+        axes: IDENTICAL_AXES,
+        origin: [next(4) / 8, -1 / 4, 0],
+        available: true
+      },
+      {
+        axes: [
+          [0, 1, 0],
+          [-1, 0, 0],
+          [0, 0, 1]
+        ],
+        origin: [1 / 2, next(4) / 8, 1 / 4],
+        available: true
+      }
+    ];
+    const first: Detection = {
+      classId: 11,
+      point: [next(9) / 16, -(1 + next(5)) / 8, 3 + next(11) / 8]
+    };
+    const second: Detection = {
+      classId: 17,
+      point: [-(1 + next(7)) / 8, (1 + next(5)) / 8, 5 + next(7) / 8]
+    };
+    return {cameras, rows: [first, second, second, first]};
+  });
 }

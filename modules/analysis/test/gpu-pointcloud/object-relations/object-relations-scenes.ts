@@ -4,6 +4,8 @@
 
 import type {RelationFixtureBox} from './object-relations-reference';
 
+import {createSeededRandom} from '../../utils/wgsl-module-harness';
+
 export const STACKED_BOXES: readonly RelationFixtureBox[] = [
   {center: [0, 1, 8], size: [4, 2, 4], classId: 1},
   {center: [0, -1, 8], size: [2, 2, 2], yaw: Math.PI / 4, classId: 2},
@@ -27,7 +29,7 @@ export const PARALLEL_ROTATED_STRIPS: readonly RelationFixtureBox[] = [
 // The positive-area crossing contains none of either rectangle's corners.
 export const CROSSING_SUPPORT_BOXES: readonly RelationFixtureBox[] = [
   {center: [0, 1, 8], size: [4, 2, 1]},
-  {center: [0, -1, 8], size: [4, 2, 1], yaw: Math.PI / 2}
+  {center: [0, -1, 8], size: [4, 2, 1], yaw: -Math.PI / 2}
 ];
 
 export const EQUAL_ENTRY_BOXES: readonly RelationFixtureBox[] = [
@@ -108,3 +110,64 @@ export const SMALL_SEPARATED_BOXES: readonly RelationFixtureBox[] = [
   {center: [0, 0, 0], size: [2 ** -20, 2 ** -30, 2 ** -20]},
   {center: [3 * 2 ** -21, 0, 0], size: [2 ** -20, 2 ** -30, 2 ** -20]}
 ];
+
+export const STRICT_VISIBILITY_BOXES: readonly RelationFixtureBox[] = [
+  {center: [0, 0, 10], size: [2, 2, 4]},
+  {center: [0, 0, 8], size: [2, 2, 2]}
+];
+
+export const HALF_OVERLAP_BOXES: readonly RelationFixtureBox[] = [
+  {center: [0, 0, 8], size: [2, 2, 2]},
+  {center: [1, -2, 8], size: [0.6, 2, 1]},
+  {center: [0, -1, 8], size: [1, 0.6, 1]}
+];
+
+export const SUB_ULP_CLEARANCE_BOXES: readonly RelationFixtureBox[] = [
+  {center: [-1, 0, 5], size: [2, 2, 2], classId: 9},
+  {center: [1 + 2 ** -23, 0, 5], size: [2, 2, 2], classId: 4},
+  {center: [-3, 0, 5], size: [2, 2, 2], classId: 4}
+];
+
+export const NEAR_PARALLEL_SEED_BOXES: readonly RelationFixtureBox[] = [
+  {center: [0, 0, 5], size: [2 ** -8, 64, 1], up: [0.5, 2 ** -13, 0]},
+  {center: [32, 0, 5], size: [2 ** -8, 64, 1], up: [0.5, 2 ** -13, 0]},
+  {center: [16, 0, 5], size: [2 ** -8, 64, 1], up: [0.5, 0, 0]}
+];
+
+export function makeSeededAxisRelations() {
+  const random = createSeededRandom(0x2fded639);
+  const quantized = (scale: number) => Math.floor(scale * random()) / 8;
+  const origin: RelationFixtureBox = {
+    center: [1, -2, 9],
+    size: [2, 3, 1],
+    classId: 2
+  };
+  const boxes: RelationFixtureBox[] = [
+    origin,
+    ...Array.from(
+      {length: 24},
+      (_, index): RelationFixtureBox => ({
+        center: [quantized(100) - 6, quantized(90) - 6, quantized(112) + 1],
+        size: [0.5 + quantized(16), 1 + quantized(24), 0.25 + quantized(8)],
+        classId: index % 3
+      })
+    )
+  ];
+  const clearance = boxes
+    .slice(1)
+    .map(box =>
+      Math.hypot(
+        ...box.center.map((coordinate, axis) =>
+          Math.max(
+            0,
+            Math.abs(coordinate - origin.center[axis]) - (box.size[axis] + origin.size[axis]) / 2
+          )
+        )
+      )
+    );
+  const order = clearance
+    .map((value, index) => ({value: Math.fround(value), row: index + 1}))
+    .sort((first, second) => first.value - second.value || first.row - second.row)
+    .map(entry => entry.row);
+  return {boxes, clearance, order};
+}

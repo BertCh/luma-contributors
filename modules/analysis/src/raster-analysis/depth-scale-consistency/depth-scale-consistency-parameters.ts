@@ -27,7 +27,8 @@ export const MAXIMUM_DEPTH_SCALE_FRAME_GAP = 2 ** 24;
 // Keep log and affine arithmetic away from float32 denormals and overflow.
 export const MINIMUM_POSITIVE_DEPTH = Math.fround(1e-12);
 export const MAXIMUM_INPUT_DEPTH = 1e12;
-export const MAXIMUM_LOG_SCALE = Math.fround(Math.log(1e6));
+export const MAXIMUM_DEPTH_SCALE_RATIO = 1e6;
+export const MAXIMUM_LOG_SCALE = Math.fround(Math.log(MAXIMUM_DEPTH_SCALE_RATIO));
 // The two subtractions in the affine slope must resolve a depth difference at this relative scale.
 export const MINIMUM_RELATIVE_DEPTH_DIFFERENCE = 1e-5;
 // Reject near cancellation of the float32 scale product and separately stored affine intercept.

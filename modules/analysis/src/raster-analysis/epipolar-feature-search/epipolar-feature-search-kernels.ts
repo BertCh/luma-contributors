@@ -5,14 +5,19 @@
 import {pixelCentreToEdge, pixelEdgeToCentre} from '../../analysis-core/contracts/camera-geometry';
 import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {SPLAT_FRAME_DYADIC_WGSL} from '../../splat-analysis/operations/splat-frame-dyadic-wgsl';
 import type {
   GPUEpipolarFeatureSearchGrid,
   GPUEpipolarFeatureSearchProps
 } from './gpu-epipolar-feature-search';
 import {
   EPIPOLAR_BORDER_ROUNDING_FACTOR,
+  EPIPOLAR_FEATURE_SEARCH_PARAMETER_LENGTH,
   EPIPOLAR_FEATURE_SEARCH_STATUS,
+  EPIPOLAR_RATIO_WORD,
   EPIPOLAR_SEARCH_WORKGROUP_SIZE,
+  EPIPOLAR_TAGGED_RATIO_FIRST_WORD,
+  EPIPOLAR_TAGGED_RATIO_LAST_WORD,
   MAXIMUM_EPIPOLAR_BORDER_ALLOWANCE_PIXELS,
   MAXIMUM_EPIPOLAR_FEATURE_COMPONENT,
   MINIMUM_EPIPOLAR_FEATURE_NORM_SQUARED
@@ -25,7 +30,8 @@ export function getEpipolarFeatureSearchWGSL(
   maximumSteps: number,
   minimumRunnerUpSeparation: number,
   hasEpipolarLines: boolean,
-  originalImageGrids?: GPUEpipolarFeatureSearchProps['originalImageGrids']
+  originalImageGrids?: GPUEpipolarFeatureSearchProps['originalImageGrids'],
+  hasEpipoleCoordinates = false
 ): string {
   const status = EPIPOLAR_FEATURE_SEARCH_STATUS;
   const queryGrid = originalImageGrids?.viewA ?? viewA;
@@ -49,7 +55,6 @@ const INVALID_DISTANCE = 5.0;
 const MINIMUM_LINE_NORMAL = 1.1754943508222875e-38;
 const IMAGE_EXTENT_A = vec2f(${queryGrid.width - 1}.0, ${queryGrid.height - 1}.0);
 const IMAGE_EXTENT_B = vec2f(${viewB.width - 1}.0, ${viewB.height - 1}.0);
-${originalImageGrids ? getCentreResizeWGSL(viewA, viewB, originalImageGrids) : ''}
 
 struct SearchSegment {
   first: vec2f,
@@ -79,16 +84,23 @@ fn getPatchFootprint(position: vec2f, dimensions: vec2u) -> PatchFootprint {
   let lower = vec2u(floor(patchPosition));
   let upper = min(lower + vec2u(1u), dimensions - vec2u(1u));
   let fraction = patchPosition - vec2f(lower);
-  let firstRowBase = lower.y * dimensions.x;
-  let lastRowBase = upper.y * dimensions.x;
+  return makePatchFootprint(lower, upper, 1.0 - fraction, fraction, dimensions.x);
+}
+
+fn makePatchFootprint(
+  lower: vec2u, upper: vec2u, lowerWeight: vec2f, upperWeight: vec2f, width: u32
+) -> PatchFootprint {
+  let firstRowBase = lower.y * width;
+  let lastRowBase = upper.y * width;
   return PatchFootprint(
     vec4u(firstRowBase + lower.x, firstRowBase + upper.x,
           lastRowBase + lower.x, lastRowBase + upper.x),
-    vec4f((1.0 - fraction.x) * (1.0 - fraction.y), fraction.x * (1.0 - fraction.y),
-          (1.0 - fraction.x) * fraction.y, fraction.x * fraction.y)
+    vec4f(lowerWeight.x * lowerWeight.y, upperWeight.x * lowerWeight.y,
+          lowerWeight.x * upperWeight.y, upperWeight.x * upperWeight.y)
   );
 }
 
+${originalImageGrids ? getCentreResizeWGSL(viewA, viewB, originalImageGrids) : ''}
 ${getFeatureSamplingWGSL('A', viewA, Boolean(originalImageGrids))}
 ${getFeatureSamplingWGSL('B', viewB)}
 ${
@@ -103,6 +115,66 @@ fn readMatrixRow(row: u32) -> vec3f {
 fn isNormalizedMatrixRow(row: vec3f) -> bool {
   return isFiniteValue(row.x) && isFiniteValue(row.y) && isFiniteValue(row.z) &&
     all(abs(row) <= vec3f(1.0));
+}
+
+${
+  hasEpipoleCoordinates
+    ? /* wgsl */ `
+fn hasTaggedEpipole(ratioBits: u32) -> bool {
+  return ratioBits >= ${EPIPOLAR_TAGGED_RATIO_FIRST_WORD}u &&
+    ratioBits <= ${EPIPOLAR_TAGGED_RATIO_LAST_WORD}u;
+}
+
+fn isUnresolvedEpipolarLine(
+  line: vec3f, firstRow: vec3f, secondRow: vec3f, thirdRow: vec3f, homogeneousPixel: vec3f
+) -> bool {
+  // Packing F and evaluating a three-term dot product can leave a residual at its nullspace.
+  // Eight unit roundoffs bound coefficient packing, products and additions, even without FMA.
+  let evaluationMagnitude = vec3f(dot(abs(firstRow), homogeneousPixel),
+    dot(abs(secondRow), homogeneousPixel), dot(abs(thirdRow), homogeneousPixel));
+  let allowance = BORDER_ROUNDING_FACTOR * evaluationMagnitude;
+  return abs(line.x) <= allowance.x && abs(line.y) <= allowance.y && abs(line.z) <= allowance.z;
+}
+`
+    : ''
+}
+
+fn getMatrixMaximumRatio() -> f32 {
+  let word = parameters[parametersOffset + ${EPIPOLAR_RATIO_WORD}u];
+  ${
+    hasEpipoleCoordinates
+      ? /* wgsl */ `
+  let bits = bitcast<u32>(word);
+  if (hasTaggedEpipole(bits)) { return bitcast<f32>(bits - ${EPIPOLAR_TAGGED_RATIO_FIRST_WORD}u); }
+  `
+      : ''
+  }
+  return word;
+}
+
+fn getMatrixLine(pixel: vec2f, firstRow: vec3f, secondRow: vec3f, thirdRow: vec3f) -> vec3f {
+  let homogeneousPixel = vec3f(pixel, 1.0);
+  let line = vec3f(dot(firstRow, homogeneousPixel), dot(secondRow, homogeneousPixel),
+    dot(thirdRow, homogeneousPixel));
+  ${
+    hasEpipoleCoordinates
+      ? /* wgsl */ `
+  // A valid short write overwrites the ratio tag, even when it leaves the trailer in storage.
+  if (hasTaggedEpipole(bitcast<u32>(parameters[parametersOffset + ${EPIPOLAR_RATIO_WORD}u]))) {
+    let epipole = vec2f(parameters[parametersOffset + ${EPIPOLAR_FEATURE_SEARCH_PARAMETER_LENGTH}u],
+      parameters[parametersOffset + ${EPIPOLAR_FEATURE_SEARCH_PARAMETER_LENGTH + 1}u]);
+    if (all(pixel == epipole)) { return vec3f(0.0); }
+    if (all(epipole >= vec2f(0.0)) &&
+        isUnresolvedEpipolarLine(line, firstRow, secondRow, thirdRow, homogeneousPixel)) {
+      // Evaluate relative to the known null point when the intercept would lose precision.
+      let offset = pixel - epipole;
+      return vec3f(dot(firstRow.xy, offset), dot(secondRow.xy, offset), dot(thirdRow.xy, offset));
+    }
+  }
+  `
+      : ''
+  }
+  return line;
 }
 `
 }
@@ -154,8 +226,7 @@ fn getSearchSegment(pixel: vec2f, queryRow: u32, maximumRatio: f32) -> SearchSeg
   }
 
   let homogeneousPixel = vec3f(pixel, 1.0);
-  let line = vec3f(dot(firstRow, homogeneousPixel), dot(secondRow, homogeneousPixel),
-    dot(thirdRow, homogeneousPixel));
+  let line = getMatrixLine(pixel, firstRow, secondRow, thirdRow);
   `
   }
   // Parameterize by x for a shallow line (including slope +/-1), otherwise by y.
@@ -171,6 +242,22 @@ fn getSearchSegment(pixel: vec2f, queryRow: u32, maximumRatio: f32) -> SearchSeg
   }
   let primaryCoefficient = orientationSign * select(line.x, line.y, swapAxes);
   let orientedOffset = orientationSign * line.z;
+  ${
+    hasEpipolarLines && originalImageGrids
+      ? /* wgsl */ `
+  if (select(suppliedLine.x, suppliedLine.y, swapAxes) == 0.0) {
+    let snapped = getExactDestinationPatchCentre(
+      select(suppliedLine.y, suppliedLine.x, swapAxes), suppliedLine.z,
+      -orientedOffset / denominator, swapAxes);
+    if (snapped >= 0.0) {
+      let first = vec2f(0.0, snapped);
+      let last = vec2f(extent.x, snapped);
+      return SearchSegment(select(first, first.yx, swapAxes), select(last, last.yx, swapAxes), FOUND);
+    }
+  }
+  `
+      : ''
+  }
 
   // With dependent coordinate = -numerator / denominator, clipping keeps the
   // numerator in [-denominator * dependentExtent, 0] along the primary axis.
@@ -311,17 +398,70 @@ function getCentreResizeWGSL(
   return /* wgsl */ `
 const INVERSE_SCALE_B = ${vector(inverseScaleX, inverseScaleY)};
 const INVERSE_SHIFT_B = ${vector(shift(inverseScaleX), shift(inverseScaleY))};
+${SPLAT_FRAME_DYADIC_WGSL}
 
-fn getFeaturePatchPositionA(pixel: vec2f) -> vec2f {
+// Snap only when the original supplied line passes exactly through the inverse
+// resize of the candidate centre. Cross-multiply; neither a rounded inverse
+// scale nor a tolerance may turn a genuinely positive neighbour weight into zero.
+fn getExactDestinationPatchCentre(normal: f32, constant: f32, position: f32, column: bool) -> f32 {
+  let patchSize = ${viewB.patchSize}u;
+  let patchCount = select(${viewB.height / viewB.patchSize}u, ${viewB.width / viewB.patchSize}u, column);
+  let originalSize = select(${originalGrids.viewB.height}u, ${originalGrids.viewB.width}u, column);
+  let firstCentre = f32(patchSize - 1u) * 0.5;
+  let index = u32(clamp(round((position - firstCentre) / f32(patchSize)), 0.0, f32(patchCount - 1u)));
+  // The centre's inverse-resized original pixel is numerator / (2*patchCount).
+  let scaledIndex = multiplyUint32Wide(2u * index + 1u, originalSize);
+  let countWords = vec2u(0u, patchCount);
+  let negative = isLessUint64(scaledIndex, countWords);
+  let numerator = select(subtractUint64(scaledIndex, countWords),
+    subtractUint64(countWords, scaledIndex), negative);
+  let positionTerm = getFrameScaledProduct(select(normal, -normal, negative), 1.0, numerator, 0);
+  let offsetTerm = getFrameProduct(constant, f32(2u * patchCount));
+  let residual = sumFrameTerms(positionTerm, offsetTerm,
+    FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
+  return select(-1.0, f32(index * patchSize) + firstCentre, residual.words.x == 0u);
+}
+
+// Return lower/upper patch indices and their weights for a single axis.
+fn getResizedPatchAxis(pixel: f32, patchCount: f32, originalSize: f32) -> vec4f {
+  let numerator = fma(pixel, patchCount, (patchCount - originalSize) * 0.5);
+  let position = numerator / originalSize;
+  let nearest = round(position);
+  let last = patchCount - 1.0;
+  if (abs(position - nearest) <= 0x1p-6) {
+    let pixelInteger = trunc(pixel);
+    // Compute 2 * (numerator - nearest * originalSize) in integer units first.
+    // Individual products can wrap u32. Near the centre their difference is bounded
+    // by 2 * originalSize * (1 + 1/64), so its signed interpretation is exact.
+    let integerResidual = (2u * bitcast<u32>(i32(pixelInteger)) + 1u) * u32(patchCount) -
+      (2u * bitcast<u32>(i32(nearest)) + 1u) * u32(originalSize);
+    let displacement = fma(pixel - pixelInteger, patchCount, f32(bitcast<i32>(integerResidual)) * 0.5) /
+      originalSize;
+    if (displacement == 0.0 || position == nearest || numerator == nearest * originalSize) {
+      if ((nearest <= 0.0 && displacement <= 0.0) || (nearest >= last && displacement >= 0.0)) {
+        let border = clamp(nearest, 0.0, last);
+        return vec4f(border, border, 1.0, 0.0);
+      }
+      if (displacement < 0.0) {
+        return vec4f(nearest - 1.0, nearest, -displacement, 1.0 + displacement);
+      }
+      return vec4f(nearest, min(nearest + 1.0, last), 1.0 - displacement, displacement);
+    }
+  }
+  let clamped = clamp(position, 0.0, last);
+  let lower = floor(clamped);
+  let fraction = clamped - lower;
+  return vec4f(lower, min(lower + 1.0, last), 1.0 - fraction, fraction);
+}
+
+fn getResizedFootprintA(pixel: vec2f) -> PatchFootprint {
   let patchCount = ${vector(viewA.width / viewA.patchSize, viewA.height / viewA.patchSize)};
   let originalSize = ${vector(originalGrids.viewA.width, originalGrids.viewA.height)};
-  // In patch units, the half-pixel resize uses the patch count as its destination size.
-  // Form the numerator with exact integer counts and half-integer offsets before division.
-  let numerator = fma(pixel, patchCount, (patchCount - originalSize) * 0.5);
-  let patchPosition = numerator / originalSize;
-  let nearestPatch = round(patchPosition);
-  // Check in numerator units before the quotient can put an exact centre on the wrong side.
-  return select(patchPosition, nearestPatch, numerator == nearestPatch * originalSize);
+  let horizontal = getResizedPatchAxis(pixel.x, patchCount.x, originalSize.x);
+  let vertical = getResizedPatchAxis(pixel.y, patchCount.y, originalSize.y);
+  return makePatchFootprint(vec2u(u32(horizontal.x), u32(vertical.x)),
+    vec2u(u32(horizontal.y), u32(vertical.y)), vec2f(horizontal.z, vertical.z),
+    vec2f(horizontal.w, vertical.w), u32(patchCount.x));
 }
 `;
 }
@@ -333,12 +473,13 @@ function getFeatureSamplingWGSL(
 ): string {
   const {width, height, patchSize, patchValidity} = grid;
   // Patch zero is centred at (patchSize - 1) / 2 in integer-centred feature image pixels.
-  const patchPosition = usesOriginalImageGrids
-    ? 'getFeaturePatchPositionA(pixel)'
-    : `(pixel - vec2f((${patchSize}.0 - 1.0) * 0.5)) / ${patchSize}.0`;
+  const footprint = usesOriginalImageGrids
+    ? 'getResizedFootprintA(pixel)'
+    : `getPatchFootprint((pixel - vec2f((${patchSize}.0 - 1.0) * 0.5)) / ${patchSize}.0,
+      vec2u(${width / patchSize}u, ${height / patchSize}u))`;
   return /* wgsl */ `
 fn getFootprint${view}(pixel: vec2f) -> PatchFootprint {
-  return getPatchFootprint(${patchPosition}, vec2u(${width / patchSize}u, ${height / patchSize}u));
+  return ${footprint};
 }
 fn isUsableFootprint${view}(footprint: PatchFootprint) -> bool {
   ${
@@ -383,7 +524,7 @@ let queryPixel = vec2f(queryPixels[queryWord], queryPixels[queryWord + 1u]);
 ${
   hasEpipolarLines
     ? 'let segment = getSearchSegment(queryPixel, workgroupIndex, 1.0);'
-    : `let maximumRatio = parameters[parametersOffset + 9u];
+    : `let maximumRatio = getMatrixMaximumRatio();
 let segment = getSearchSegment(queryPixel, workgroupIndex, maximumRatio);`
 }
 

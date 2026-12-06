@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateRequirement
@@ -110,8 +111,31 @@ export function resolveFlorence2Model(id: string, supplied: Florence2Model): Flo
   validateRequirement(id, Array.isArray(stages), 'model.visionStages must be an array');
   validateCapacity(id, 'model.visionStages.length', stages.length, 1, MAXIMUM_VISION_STAGES);
   const model: Florence2Model = {
-    ...supplied,
-    visionStages: Array.from(stages, (stage: Florence2VisionStage) => ({...stage}))
+    ...captureConstructionFields(supplied, [
+      'windowSize',
+      'imagePositionCount',
+      'width',
+      'vocabularySize',
+      'positionCount',
+      'encoderHeadCount',
+      'decoderHeadCount',
+      'encoderLayerCount',
+      'decoderLayerCount',
+      'encoderFeedForwardWidth',
+      'decoderFeedForwardWidth'
+    ]),
+    visionStages: Array.from(stages, (stage: Florence2VisionStage) =>
+      captureConstructionFields(Object(stage) as Florence2VisionStage, [
+        'width',
+        'headCount',
+        'groupCount',
+        'depth',
+        'patchSize',
+        'patchStride',
+        'patchPadding',
+        'patchPrenorm'
+      ])
+    )
   };
   validateCapacity(id, 'model.windowSize', model.windowSize, 1, MAXIMUM_WINDOW_SIZE);
   validateCapacity(

@@ -63,7 +63,7 @@ function bindStages(
   scene: GPUQueryScene
 ): SpatialPerceptionQueryStages<GPUQueryEndpoint, QueryObjectRows> {
   const objects = scene.objects && captureQueryObjects(scope, scene.objects);
-  const {views, textPointing, projectPoint, relations, tracks, cameraIntrinsics} = scene;
+  const {views, textPointing, projectPoint, relations, tracks} = scene;
 
   if (objects?.camera) {
     checkMedia(scope, objects.camera.media, 'objects.camera.media');
@@ -82,6 +82,7 @@ function bindStages(
     text?: ReturnType<NonNullable<GPUQueryScene['textPointing']>>
   ) {
     if (text) checkMedia(scope, text.media, 'textPointing.media');
+    const cameraIntrinsics = scene.cameraIntrinsics?.map(intrinsics => ({...intrinsics}));
     const rows = selectQueryObjects(scope, objectInputs, className, text);
     return {
       rows,
@@ -118,6 +119,7 @@ function bindStages(
       (objectId => ({
         words: queryObjectCenter(scope, objects, objectId, true),
         frame: objects.metricFrame,
+        unresolvedCountView: objects.status?.unresolvedCount,
         readStatus: scope.status(queryStatusWithoutRequiredCount(objects.status))
       })),
     selfDistance:
@@ -146,15 +148,15 @@ function bindStages(
       projectPoint &&
       ((point, viewB) => {
         getView(point.view);
-        const destination = getView(viewB);
+        const destinationMedia = {...getView(viewB).media};
         const input = scope.pixels(point.x, point.y);
-        return publishCrossView(scope, projectPoint(point.view, viewB, input), destination.media);
+        return publishCrossView(scope, projectPoint(point.view, viewB, input), destinationMedia);
       }),
     objectTrack: tracks && (objectId => publishQueryTrack(scope, tracks, objectId)),
     selectMasks:
       labels &&
       (rows => {
-        const maskMedia = labels.media;
+        const maskMedia = {...labels.media};
         checkMedia(scope, maskMedia, 'objects.labels.media');
         const pixelCount = maskMedia.width * maskMedia.height;
         validateCapacity(
@@ -179,6 +181,9 @@ function bindStages(
                   width: maskMedia.width,
                   height: maskMedia.height,
                   mediaIndex: maskMedia.mediaIndex,
+                  ...(maskMedia.kind === 'video' && {
+                    timestampMicroseconds: maskMedia.timestampMicroseconds
+                  }),
                   objectId: object.objectId,
                   labelValue
                 }))

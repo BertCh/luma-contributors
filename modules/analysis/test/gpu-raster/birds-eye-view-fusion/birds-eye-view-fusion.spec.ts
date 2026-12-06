@@ -32,6 +32,7 @@ import {
   createCornerRay,
   createFloorPlan,
   createGramBoundaryPose,
+  createSeededGroundRays,
   createGridFaceRay,
   createRigOriginBoundaryRay,
   type BirdsEyeViewOracleFrame
@@ -229,6 +230,7 @@ function createFixture(
         rigPose?: Float32Array;
         firstCameraCalibration?: Float32Array;
         frameStamp?: GPUCameraFrameStamp;
+        exactFloats?: boolean;
       } = {}
     ) {
       parameters.write(
@@ -281,10 +283,13 @@ function createFixture(
       expect(await coverageMask.read()).toEqual(expected.coverageMask);
       expect(await coverageCount.read()).toEqual(expected.coverageCount);
       if (lastSeenFrame) expect(await lastSeenFrame.read()).toEqual(expected.lastSeenFrame);
-      expectFloats(await maximumHeight.read(), expected.maximumHeight);
-      expectFloats(await friction.read(), expected.friction);
+      const assertFloats = rawInputs.exactFloats
+        ? (actual: number[], wanted: number[]) => expect(actual).toEqual(wanted)
+        : expectFloats;
+      assertFloats(await maximumHeight.read(), expected.maximumHeight);
+      assertFloats(await friction.read(), expected.friction);
       if (classProbabilities) {
-        expectFloats(await classProbabilities.read(), expected.classProbabilities);
+        assertFloats(await classProbabilities.read(), expected.classProbabilities);
       }
       expect(await invalidCount.read()).toEqual([expected.status.invalidCount]);
       expect(await invalidParameters.read()).toEqual([expected.status.invalidParameters]);
@@ -446,6 +451,20 @@ it('consumes separate shared camera records and retains the newest full frame st
       frameStamp: {frameIndex: 0xffffffffn, timestampMicroseconds: 7n}
     });
     expect(await fixture.readStampHistory()).toEqual(history);
+    const stampCases = [
+      {frameIndex: 5n, timestampMicroseconds: 100n, words: [5, 0, 100, 0], reset: true},
+      {frameIndex: 5n, timestampMicroseconds: 101n, words: [5, 0, 100, 0], reset: false},
+      {frameIndex: 6n, timestampMicroseconds: 90n, words: [6, 0, 90, 0], reset: false},
+      {frameIndex: 8n, timestampMicroseconds: 89n, words: [8, 0, 89, 0], reset: false},
+      {frameIndex: 8n, timestampMicroseconds: 89n, words: [8, 0, 89, 0], reset: false}
+    ];
+    for (const {words, reset: resetHistory, ...frameStamp} of stampCases) {
+      await fixture.expectFrame(resetHistory ? frame : replay, expected, {frameStamp});
+      expect(await fixture.readStampHistory()).toEqual({
+        stamps: history.validity.flatMap(valid => (valid === 1 ? words : [0, 0, 0, 0])),
+        validity: history.validity
+      });
+    }
     const reset = {
       ...frame,
       cameras: frame.cameras.map((camera, index) => ({
@@ -625,7 +644,8 @@ it('checks the exact probability sum at both tolerance edges and rounds half-uni
     {probabilities: [0.5, Math.fround(0.48999998)], firstMass: 0, secondMass: 0},
     {probabilities: [1, halfUnit - 2 ** -35], firstMass: 1024, secondMass: 0},
     {probabilities: [1, halfUnit], firstMass: 1024, secondMass: 1},
-    {probabilities: [1, halfUnit + 2 ** -34], firstMass: 1024, secondMass: 1}
+    {probabilities: [1, halfUnit + 2 ** -34], firstMass: 1024, secondMass: 1},
+    {probabilities: [-(2 ** -149), 1], firstMass: 0, secondMass: 0}
   ];
   const fixture = createFixture(device, withProbabilities(cases[0].probabilities));
   try {
@@ -665,3 +685,184 @@ it('retains bit 31 and clamps evidence after all cameras have voted', async () =
     fixture.destroy();
   }
 }, 30_000);
+
+it('places an exact unprojected return on the positive side of a grid face', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const base = createGridFaceRay();
+  const frame: BirdsEyeViewOracleFrame = {
+    ...base,
+    settings: {
+      ...base.settings,
+      grid: {
+        width: 2,
+        height: 1,
+        affine: [1 / 32, 0, 0, 0, 1 / 32, 0],
+        pixelInterpretation: 'area'
+      },
+      minimumHeight: 0,
+      maximumHeight: 2
+    },
+    cameras: [
+      {
+        imageGrid: {width: 2, height: 1},
+        calibration: {
+          focalLengthX: 41,
+          focalLengthY: 41,
+          principalPointX: 0,
+          principalPointY: 0,
+          cameraToRig: base.rigPose
+        },
+        depth: [NaN, 41 / 32],
+        validity: [0, 1]
+      }
+    ]
+  };
+  const fixture = createFixture(device, frame);
+  try {
+    // (41/32)/41 = 1/32 exactly. The open ray segment crosses cell 0.
+    await fixture.expectFrame(frame, {
+      ...computeBirdsEyeViewOnCPU(frame),
+      logOdds: [-512, 1024],
+      friction: [1, NaN],
+      validity: [1, 1],
+      coverageMask: [1, 1],
+      coverageCount: [1, 1],
+      maximumHeight: [NaN, 41 / 32]
+    });
+    const [camera] = frame.cameras;
+    const origin = -1 / 16;
+    const size = Math.fround(3 / 29);
+    const below: BirdsEyeViewOracleFrame = {
+      ...frame,
+      settings: {
+        ...frame.settings,
+        grid: {...frame.settings.grid, affine: [size, 0, origin, 0, size, 0]},
+        maximumHeight: 4
+      },
+      cameras: [
+        {
+          ...camera,
+          calibration: {
+            ...camera.calibration,
+            focalLengthX: 29,
+            cameraToRig: [1, 0, 0, origin, 0, 1, 0, 0, 0, 0, 1, 0]
+          },
+          depth: [NaN, 3]
+        }
+      ]
+    };
+    expect(origin + 3 / 29).toBeLessThan(origin + size);
+    await fixture.expectFrame(below, {
+      ...computeBirdsEyeViewOnCPU(below),
+      logOdds: [1024, 0],
+      friction: [NaN, NaN]
+    });
+    const atHeight: BirdsEyeViewOracleFrame = {
+      ...frame,
+      settings: {
+        ...frame.settings,
+        grid: {...frame.settings.grid, affine: [1, 0, 0, 0, 1, 0]},
+        minimumHeight: 1 / 32,
+        maximumHeight: 1
+      },
+      cameras: [
+        {
+          ...camera,
+          calibration: {...camera.calibration, cameraToRig: [0, 0, 1, 0, 0, -1, 0, 0, 1, 0, 0, 0]}
+        }
+      ]
+    };
+    await fixture.expectFrame(
+      atHeight,
+      {
+        ...computeBirdsEyeViewOnCPU(atHeight),
+        logOdds: [0, 1024],
+        maximumHeight: [NaN, 1 / 32]
+      },
+      {exactFloats: true}
+    );
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('matches 24 closed-form ground rays on both camera record layouts using replay', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const cases = createSeededGroundRays();
+  for (const sharedRecords of [false, true]) {
+    const fixture = createFixture(device, cases[0].frame, undefined, sharedRecords);
+    try {
+      for (const {frame, expected} of cases) {
+        // The test geometry uses dyadics and an axis permutation, so the float outputs
+        // are exactly representable. The fixture also compares all integer words exactly.
+        await fixture.expectFrame(frame, expected, {
+          frameStamp: {
+            frameIndex: frame.settings.frameIndex,
+            timestampMicroseconds: -frame.settings.frameIndex
+          },
+          exactFloats: true
+        });
+        if (sharedRecords) {
+          expect(await fixture.readStampHistory()).toEqual({
+            stamps: expected.coverageMask.flatMap(covered => {
+              const index = frame.settings.frameIndex;
+              return covered
+                ? [index, 0, (0 - index) >>> 0, index === 0 ? 0 : 0xffffffff]
+                : [0, 0, 0, 0];
+            }),
+            validity: expected.coverageMask
+          });
+        }
+      }
+    } finally {
+      fixture.destroy();
+    }
+  }
+}, 45_000);
+
+it('uses the exact shared Gram cutoff on the resident camera port', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const base = createRigOriginBoundaryRay();
+  const frame = {...base, cameras: [{...base.cameras[0], availability: 1}]};
+  const fixture = createFixture(device, frame, undefined, true);
+  const shear = Float32Array.from(base.rigPose);
+  shear[1] = 0.0020005;
+  try {
+    const expected = computeBirdsEyeViewOnCPU({...frame, cameras: []});
+    expected.status = {...expected.status, invalidParameters: 1, complete: 0};
+    await fixture.expectFrame(frame, expected, {
+      firstCameraCalibration: shear,
+      frameStamp: {frameIndex: 0n, timestampMicroseconds: 0n}
+    });
+
+    const control = Float32Array.from(base.rigPose);
+    control[1] = Math.fround(0.002) - 2 ** -32;
+    control[4] = 2 ** -34;
+    const gram = control[1] + control[4];
+    expect(gram).toBeGreaterThan(control[1]);
+    expect(gram).toBeLessThan(1 / 500);
+    expect(packGPUPoseRecord(control)).toEqual(control);
+    const [camera] = frame.cameras;
+    const admitted = {
+      ...frame,
+      cameras: [{...camera, calibration: {...camera.calibration, cameraToRig: [...control]}}]
+    };
+    await fixture.expectFrame(
+      admitted,
+      {
+        ...computeBirdsEyeViewOnCPU(admitted),
+        logOdds: [1024, 0],
+        friction: [NaN, NaN]
+      },
+      {
+        firstCameraCalibration: control,
+        frameStamp: {frameIndex: 1n, timestampMicroseconds: 1n}
+      }
+    );
+  } finally {
+    fixture.destroy();
+  }
+});

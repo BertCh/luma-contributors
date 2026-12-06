@@ -6,9 +6,10 @@ import {
   getGPUCameraRecordLoadWGSL,
   GPU_CAMERA_GEOMETRY_WGSL,
   GPU_PINHOLE_RECORD_LAYOUT,
-  GPU_POSE_RECORD_LAYOUT,
-  GPU_POSE_RIGIDITY_TOLERANCE
+  GPU_POSE_RECORD_LAYOUT
 } from '../../analysis-core/contracts/camera-geometry';
+import {VALID_MATRIX_POSE_BASIS_WGSL} from '../../analysis-core/contracts/pose-record-convert-kernels';
+import {VIEW_EXACT_SUM_WGSL} from './view-exact-sum-wgsl';
 import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
@@ -68,24 +69,10 @@ fn acceptsIntrinsics(focal: vec2f, principal: vec2f) -> bool {
     all(abs(principal) <= vec2f(${getWGSLFloatLiteral(MAXIMUM_CROSS_VIEW_INTRINSIC_MAGNITUDE)}));
 }
 
-fn isOrthonormal(basis: mat3x3f) -> bool {
-  let axisX = basis[0];
-  let axisY = basis[1];
-  let axisZ = basis[2];
-  if (!isFinitePoint(axisX) || !isFinitePoint(axisY) || !isFinitePoint(axisZ) ||
-      any(abs(axisX) > vec3f(2.0)) || any(abs(axisY) > vec3f(2.0)) ||
-      any(abs(axisZ) > vec3f(2.0))) {
-    return false;
-  }
-  let normError = vec3f(dot(axisX, axisX), dot(axisY, axisY), dot(axisZ, axisZ)) - vec3f(1.0);
-  let crossTerms = vec3f(dot(axisX, axisY), dot(axisY, axisZ), dot(axisZ, axisX));
-  let tolerance = vec3f(${getWGSLFloatLiteral(GPU_POSE_RIGIDITY_TOLERANCE)});
-  return all(abs(normError) <= tolerance) && all(abs(crossTerms) <= tolerance);
-}
-
+${VALID_MATRIX_POSE_BASIS_WGSL}
 fn acceptsRotation(rotation: mat3x3f) -> bool {
-  return isOrthonormal(rotation) && isOrthonormal(transpose(rotation)) &&
-    abs(determinant(rotation) - 1.0) <= ${getWGSLFloatLiteral(GPU_POSE_RIGIDITY_TOLERANCE)};
+  return isFinitePoint(rotation[0]) && isFinitePoint(rotation[1]) && isFinitePoint(rotation[2]) &&
+    poseConvertIsRigid(rotation);
 }
 `;
 
@@ -133,6 +120,45 @@ export function getCrossViewPrepareBody(hasPoseValidity: boolean): string {
   }
 `;
 }
+
+const PROJECTION_RECOVERY_WGSL = /* wgsl */ `
+${VIEW_EXACT_SUM_WGSL}
+
+// Test the centre or half-pixel in numerator units so a rounded coordinate
+// only changes the sampling path if the calibrated coordinate is exactly there.
+fn getExactRectifiedKnot(
+  pixel: f32, firstFocal: f32, secondFocal: f32, firstPrincipal: f32, secondPrincipal: f32
+) -> f32 {
+  let ratio = secondFocal / firstFocal;
+  let approximate = (pixel - firstPrincipal) * ratio + secondPrincipal;
+  let nearbyKnot = round(2.0 * approximate) * 0.5;
+  // Sixteen unit roundoffs cover the division and the three affine operations.
+  let allowance = 0x1p-20 * ((abs(pixel) + abs(firstPrincipal)) * ratio + abs(secondPrincipal));
+  if (abs(approximate - nearbyKnot) > allowance) { return getNaN(); }
+  var sum: ViewExactSum;
+  addViewExactProduct(&sum, pixel, secondFocal);
+  addViewExactProduct(&sum, -firstPrincipal, secondFocal);
+  addViewExactProduct(&sum, secondPrincipal, firstFocal);
+  let numerator = getFrameDyadicValue(getViewExactSum(sum));
+  let nearest = round(2.0 * (numerator / firstFocal)) * 0.5;
+  addViewExactProduct(&sum, -nearest, firstFocal);
+  return select(getNaN(), nearest, getViewExactSum(sum).words.x == 0u);
+}
+
+// Divide the translation/principal residual only after cancellation. An axial
+// depth near the normal floor can make both numerator terms subnormal.
+fn projectShallowTranslatedAxis(
+  depth: f32, lateral: f32, focal: f32, principal: f32, rayOffset: f32
+) -> f32 {
+  let offset = sumFrameTerms(getFrameProduct(lateral, focal), getFrameProduct(depth, principal),
+    FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
+  if (offset.words.x == 0u) { return rayOffset; }
+  let divisor = frexp(depth);
+  let displacement = ldexp(getFrameDyadicFraction(offset) / divisor.fract,
+    offset.exponent + 121 - divisor.exp);
+  return displacement + rayOffset;
+}
+`;
 
 const EPIPOLAR_LINE_WGSL = /* wgsl */ `
 fn maximumComponentMagnitude(point: vec3f) -> f32 {
@@ -197,6 +223,7 @@ fn nearestDepthIndex(pixel: vec2f, width: u32) -> u32 {
 fn acceptsDepth(depth: f32) -> bool {
   return isFiniteValue(depth) && depth > 0.0 && depth <= ${METRIC_LIMIT};
 }
+${PROJECTION_RECOVERY_WGSL}
 ${hasSecondDepth ? '' : EPIPOLAR_LINE_WGSL}
 `;
   const secondDepthTest = /* wgsl */ `
@@ -239,17 +266,48 @@ ${hasSecondDepth ? '' : EPIPOLAR_LINE_WGSL}
 
   let firstIntrinsics = loadIntrinsics(calibrationOffset + ${FIRST_INTRINSICS_OFFSET}u);
   let secondIntrinsics = loadIntrinsics(calibrationOffset + ${SECOND_INTRINSICS_OFFSET}u);
+  let firstFocal = getFocalLength(firstIntrinsics);
+  let firstPrincipal = getPrincipalPoint(firstIntrinsics);
   let secondFocal = getFocalLength(secondIntrinsics);
   let secondPrincipal = getPrincipalPoint(secondIntrinsics);
   let pose = loadViewAToViewB(calibrationOffset + ${TRANSFORM_OFFSET}u);
   let translation = poseRecordTranslation(pose);
+  let rotation = poseRecordRotation(pose);
   let ray = unprojectPinhole(pixelA, 1.0, firstIntrinsics);
-  let rotatedRay = poseRecordRotation(pose) * ray;
+  let rotatedRay = rotation * ray;
+  let sameAxes = translation.z == 0.0 &&
+    all(rotation[0] == vec3f(1.0, 0.0, 0.0)) &&
+    all(rotation[1] == vec3f(0.0, 1.0, 0.0)) &&
+    all(rotation[2] == vec3f(0.0, 0.0, 1.0));
+  var rectifiedKnots = vec2f(getNaN());
+  if (frameMode == 2.0) { rectifiedKnots.x = pixelA.x; }
+  if (frameMode == 3.0) { rectifiedKnots.y = pixelA.y; }
+  if (sameAxes && frameMode != 4.0) {
+    if (translation.x == 0.0 && frameMode != 2.0) {
+      rectifiedKnots.x = getExactRectifiedKnot(pixelA.x, firstFocal.x, secondFocal.x,
+        firstPrincipal.x, secondPrincipal.x);
+    }
+    if (translation.y == 0.0 && frameMode != 3.0) {
+      rectifiedKnots.y = getExactRectifiedKnot(pixelA.y, firstFocal.y, secondFocal.y,
+        firstPrincipal.y, secondPrincipal.y);
+    }
+  }
+
   ${
     hasSecondDepth
       ? ''
       : `
-    let line = getEpipolarLine(rotatedRay, translation, secondFocal, secondPrincipal);
+    var line = getEpipolarLine(rotatedRay, translation, secondFocal, secondPrincipal);
+    // The preserved axis has the same pixel coordinate everywhere along this ray.
+    // Use that exact intercept once the plane has passed the normal cutoff.
+    if (isFinitePoint(line)) {
+      if (isFiniteValue(rectifiedKnots.x) && line.y == 0.0 && line.z != -(line.x * rectifiedKnots.x)) {
+        line.z = -(line.x * rectifiedKnots.x);
+      }
+      if (isFiniteValue(rectifiedKnots.y) && line.x == 0.0 && line.z != -(line.y * rectifiedKnots.y)) {
+        line.z = -(line.y * rectifiedKnots.y);
+      }
+    }
     epipolarLines[lineBase] = line.x;
     epipolarLines[lineBase + 1u] = line.y;
     epipolarLines[lineBase + 2u] = line.z;
@@ -280,8 +338,36 @@ ${hasSecondDepth ? '' : EPIPOLAR_LINE_WGSL}
       return;
     }
     // Divide the guarded focal-scaled numerator so the bound also covers the intermediate.
-    let projected = numerator / depthB + secondPrincipal;
-    pixelB = select(projected, pixelA, vec2<bool>(frameMode == 2.0, frameMode == 3.0));
+    let projectedOffset = numerator / depthB;
+    var projected = projectedOffset + secondPrincipal;
+    if (depth < 0x1p-100) {
+      // When a lateral component underflows, scale the ray before multiplying by
+      // depth. The positive normal depthB bounds depth/depthB here by 2^26.
+      let underflow = vec2<bool>(
+        abs(pointB.x) < 0x1p-126 && translation.x == 0.0 && rotatedRay.x != 0.0,
+        abs(pointB.y) < 0x1p-126 && translation.y == 0.0 && rotatedRay.y != 0.0
+      );
+      let ratio = select(depth / depthB, 1.0, depth == depthB);
+      var recovered = (secondFocal * rotatedRay.xy) * ratio;
+      if (sameAxes) {
+        recovered = select(recovered, pixelA - firstPrincipal, firstFocal == secondFocal);
+      }
+      projected = select(projected, recovered + secondPrincipal, underflow);
+    }
+    if (sameAxes && depth < 0x1p-100) {
+      let rayOffset = select(secondFocal * rotatedRay.xy, pixelA - firstPrincipal,
+        firstFocal == secondFocal);
+      if (translation.x != 0.0) {
+        projected.x = projectShallowTranslatedAxis(depth, translation.x, secondFocal.x,
+          secondPrincipal.x, rayOffset.x);
+      }
+      if (translation.y != 0.0) {
+        projected.y = projectShallowTranslatedAxis(depth, translation.y, secondFocal.y,
+          secondPrincipal.y, rayOffset.y);
+      }
+    }
+    pixelB = select(projected, rectifiedKnots, vec2<bool>(
+      isFiniteValue(rectifiedKnots.x), isFiniteValue(rectifiedKnots.y)));
   }
   pixels[pixelBase] = pixelB.x;
   pixels[pixelBase + 1u] = pixelB.y;

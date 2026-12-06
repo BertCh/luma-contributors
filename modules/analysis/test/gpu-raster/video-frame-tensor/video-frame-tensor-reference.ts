@@ -134,3 +134,32 @@ function referenceKernel(
 // Manually pinned from Pillow's 22-bit coefficient and 8-bit accumulator definitions.
 // Source red is [0, 6]. At column 3 the right coefficient is 349525, below the rounding tie.
 export const SAM_TIE_BYTES = [0, 0, 0, 0, 2, 3, 3, 5, 6, 6, 6, 6] as const;
+
+export const ALPHA_CROP_SOURCE_SIZE = [4, 2] as const;
+export const ALPHA_CROP_RGBA = Uint8Array.from(
+  [
+    // Row 0. Magenta halo.
+    [255, 0, 255, 255],
+    [255, 0, 255, 255],
+    [255, 0, 255, 255],
+    [255, 0, 255, 255],
+    // Row 1. The crop samples opaque green at x=1 and half-alpha red at x=2.
+    [40, 32, 200, 255],
+    [0, 255, 0, 255],
+    [255, 0, 0, 128],
+    [0, 0, 255, 255]
+  ].flat()
+);
+export const SMOLVLM_ALPHA_SETTINGS = {
+  preset: 'smolvlm-single-view',
+  sourceCrop: {left: 1, top: 1, width: 2, height: 1},
+  tensorSize: [4, 1]
+} as const;
+
+export function getBlackSmolVLMAlphaCrop(): Uint8Array {
+  const bytes = ALPHA_CROP_RGBA.slice();
+  const {left, top} = SMOLVLM_ALPHA_SETTINGS.sourceCrop;
+  // Black at alpha 128 isolates the resize's handling of the alpha lane.
+  bytes[(top * ALPHA_CROP_SOURCE_SIZE[0] + left + 1) * 4] = 0;
+  return bytes;
+}

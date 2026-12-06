@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {expect, it} from 'vitest';
+import {expect, it, vi} from 'vitest';
 import {
   PerceptionScheduler,
   type PerceptionSchedulerProps,
@@ -140,6 +140,7 @@ it('replays a multi-rate clock and ages cached results across dropped and busy f
   };
   const frames = replay();
   expect(frames).toEqual(replay());
+  expect(frames.map(frame => frame.estimatedGPUTimeMilliseconds)).toEqual([5.5, 4, 3.5, 5, 0, 4]);
   for (const [index, result] of frames.entries()) {
     const expected = REPLAY_ORACLE[index];
     expect(result.submissions.map(run => run.stageId)).toEqual(expected.submissions);
@@ -511,4 +512,251 @@ it('snapshots nested construction inputs and can preserve a zero submission budg
   expect(suspended.status.get('depth')).toBe('budget');
   expect(suspended.outputs.size).toBe(0);
   expect(suspended.estimatedGPUTimeMilliseconds).toBe(0);
+});
+
+it.each([
+  false,
+  true
+])('refreshes a consumer across five empty reservations (skipper declared last: %s)', skipperLast => {
+  const producer: PerceptionStage = {
+    id: 'producer',
+    outputSlot: 'producer',
+    targetRate: 10,
+    resolutions: [{width: 1, height: 1, estimatedGPUTimeMilliseconds: 2}]
+  };
+  const skipper: PerceptionStage = {
+    ...producer,
+    id: 'skipper',
+    outputSlot: 'skipper',
+    targetRate: 'every-frame'
+  };
+  const consumer: PerceptionStage = {
+    id: 'consumer',
+    outputSlot: 'consumer',
+    targetRate: 'every-frame',
+    resolutions: [{width: 1, height: 1, estimatedGPUTimeMilliseconds: 1}],
+    dependencies: [{stageId: 'producer', freshness: 'cached'}],
+    sourceFrameDependency: 'producer'
+  };
+  const scheduler = new PerceptionScheduler({
+    gpuTimeBudgetMilliseconds: 3,
+    stages: skipperLast ? [producer, consumer, skipper] : [producer, skipper, consumer]
+  });
+  for (const frameId of [0, 1, 2, 3, 4]) {
+    const result = scheduler.runFrame(
+      {frameId, timestampMicroseconds: 100_000 * frameId},
+      run => run.stageId !== 'skipper'
+    );
+    expect(result.submissions.map(run => run.stageId)).toEqual(['producer', 'consumer']);
+    expect(result.submissions[1].dependencies[0].submittedFrameId).toBe(frameId);
+    expect(result.outputs.get('consumer')).toMatchObject({
+      sourceFrameId: frameId,
+      ageFrames: 0
+    });
+    expect(result.estimatedGPUTimeMilliseconds).toBe(3);
+    expect(result.status.get('skipper')).toBe(skipperLast && frameId === 0 ? 'budget' : 'skipped');
+  }
+});
+
+it('uses the cached producer when an independent stage spends the available budget', () => {
+  const cheap = [{width: 1, height: 1, estimatedGPUTimeMilliseconds: 1}];
+  const producer: PerceptionStage = {
+    id: 'producer',
+    outputSlot: 'producer',
+    targetRate: 10,
+    resolutions: [{...cheap[0], estimatedGPUTimeMilliseconds: 2}]
+  };
+  const consumer: PerceptionStage = {
+    id: 'consumer',
+    outputSlot: 'consumer',
+    targetRate: 'every-frame',
+    resolutions: cheap,
+    dependencies: [{stageId: 'producer'}],
+    sourceFrameDependency: 'producer'
+  };
+  const skipper: PerceptionStage = {
+    id: 'skipper',
+    outputSlot: 'skipper',
+    targetRate: 'every-frame',
+    resolutions: producer.resolutions
+  };
+  const scheduler = new PerceptionScheduler({
+    gpuTimeBudgetMilliseconds: 3,
+    stages: [producer, consumer, skipper]
+  });
+  scheduler.runFrame({frameId: 0, timestampMicroseconds: 0}, ACCEPT);
+  const second = scheduler.runFrame({frameId: 1, timestampMicroseconds: 100_000}, ACCEPT);
+  expect(second.submissions.map(run => run.stageId)).toEqual(['skipper', 'consumer']);
+  expect(second.outputs.get('consumer')).toMatchObject({sourceFrameId: 0, ageFrames: 1});
+  expect(second.status.get('producer')).toBe('budget');
+  expect(second.status.get('skipper')).toBe('submitted');
+  expect(second.estimatedGPUTimeMilliseconds).toBe(3);
+});
+
+it('admits exactly the declared maximum configuration with the matching integer charge', () => {
+  const stages: PerceptionStage[] = Array.from({length: 64}, (_, index) => ({
+    id: `stage-${index}`,
+    outputSlot: `slot-${index}`,
+    targetRate: 'every-frame',
+    resolutions: Array.from({length: 8}, (_, shape) => ({
+      width: 1 + shape,
+      height: 1,
+      estimatedGPUTimeMilliseconds: 1 + shape
+    }))
+  }));
+  const scheduler = new PerceptionScheduler({gpuTimeBudgetMilliseconds: 64, stages});
+  const result = scheduler.runFrame({frameId: 0, timestampMicroseconds: 0}, ACCEPT);
+  expect(result.submissions.map(run => [run.stageId, run.resolution.width])).toEqual(
+    Array.from({length: 64}, (_, index) => [`stage-${index}`, 1])
+  );
+  expect([...result.status.values()]).toEqual(Array.from({length: 64}, () => 'submitted'));
+  expect(result.estimatedGPUTimeMilliseconds).toBe(64);
+});
+
+it('reconsiders an alternate writer after a primary enqueues without publishing', () => {
+  const producer: PerceptionStage = {
+    id: 'primary',
+    outputSlot: 'primary',
+    targetRate: 10,
+    resolutions: [{width: 1, height: 1, estimatedGPUTimeMilliseconds: 2}]
+  };
+  const fallback: PerceptionStage = {
+    id: 'fallback',
+    outputSlot: 'fallback',
+    targetRate: 'every-frame',
+    fallbackFor: 'primary',
+    dependencies: [{stageId: 'primary', freshness: 'cached'}],
+    sourceFrameDependency: 'primary',
+    resolutions: [{width: 1, height: 1, estimatedGPUTimeMilliseconds: 1}]
+  };
+  const scheduler = new PerceptionScheduler({
+    gpuTimeBudgetMilliseconds: 3,
+    stages: [producer, fallback]
+  });
+  const first = scheduler.runFrame({frameId: 0, timestampMicroseconds: 0}, ACCEPT);
+  expect(first.submissions.map(run => run.stageId)).toEqual(['primary']);
+  expect(first.status.get('fallback')).toBe('skipped');
+  const second = scheduler.runFrame({frameId: 1, timestampMicroseconds: 100_000}, run =>
+    run.stageId === 'primary' ? {enqueued: true} : true
+  );
+  expect(second.submissions.map(run => run.stageId)).toEqual(['fallback']);
+  expect(second.status.get('primary')).toBe('skipped');
+  expect(second.outputs.get('fallback')).toMatchObject({submittedFrameId: 1, sourceFrameId: 0});
+  expect(second.estimatedGPUTimeMilliseconds).toBe(3);
+});
+
+it('validates fallback declarations before scheduling work', () => {
+  const primary: PerceptionStage = {...STAGE, id: 'primary', outputSlot: 'primary'};
+  const fallback: PerceptionStage = {
+    ...STAGE,
+    id: 'fallback',
+    outputSlot: 'fallback',
+    fallbackFor: 'primary',
+    dependencies: [{stageId: 'primary', freshness: 'cached'}]
+  };
+  const consumer: PerceptionStage = {
+    ...STAGE,
+    id: 'consumer',
+    outputSlot: 'consumer',
+    dependencies: [{stageId: 'fallback'}]
+  };
+  const make = (stages: PerceptionStage[]) =>
+    new PerceptionScheduler({id: 'routes', gpuTimeBudgetMilliseconds: 4, stages});
+  expect(() =>
+    make([primary, {...fallback, dependencies: [{stageId: 'primary', freshness: 'current-frame'}]}])
+  ).toThrow(
+    'routes stage "fallback" fallbackFor must name a cached dependency with no other fallback'
+  );
+  expect(() => make([primary, fallback, {...fallback, id: 'other', outputSlot: 'other'}])).toThrow(
+    'routes stage "other" fallbackFor must name a cached dependency with no other fallback'
+  );
+  expect(() => make([primary, fallback, consumer])).toThrow(
+    'routes stage "fallback" fallbackFor is supported on stages without dependents'
+  );
+});
+
+it.each([
+  5, 5.5, 5.75
+])('refreshes depth while a display reads an old mesh at a %s ms allowance', gpuTimeBudgetMilliseconds => {
+  const stages: PerceptionStage[] = [
+    {
+      id: 'depth',
+      outputSlot: 'depth',
+      targetRate: 10,
+      resolutions: [{width: 1, height: 1, estimatedGPUTimeMilliseconds: 2.5}]
+    },
+    {
+      id: 'mesh',
+      outputSlot: 'mesh',
+      targetRate: 'on-demand',
+      dependencies: [{stageId: 'depth', freshness: 'cached'}],
+      sourceFrameDependency: 'depth',
+      resolutions: [{width: 1, height: 1, estimatedGPUTimeMilliseconds: 1}]
+    },
+    {
+      id: 'display',
+      outputSlot: 'display',
+      targetRate: 'every-frame',
+      dependencies: [{stageId: 'mesh', freshness: 'cached'}],
+      sourceFrameDependency: 'mesh',
+      resolutions: [{width: 1, height: 1, estimatedGPUTimeMilliseconds: 1}]
+    },
+    {
+      id: 'optional',
+      outputSlot: 'optional',
+      targetRate: 'every-frame',
+      resolutions: [{width: 1, height: 1, estimatedGPUTimeMilliseconds: 3.5}]
+    }
+  ];
+  const scheduler = new PerceptionScheduler({gpuTimeBudgetMilliseconds, stages});
+  const seed = scheduler.runFrame(
+    {frameId: 0, timestampMicroseconds: 0, requestedStageIds: ['mesh']},
+    run => run.stageId !== 'optional'
+  );
+  expect(seed.submissions.map(run => run.stageId)).toEqual(['depth', 'mesh', 'display']);
+  expect(seed.estimatedGPUTimeMilliseconds).toBe(4.5);
+  for (const frameId of [1, 2, 3, 4, 5]) {
+    const result = scheduler.runFrame(
+      {frameId, timestampMicroseconds: frameId * 110_000},
+      run => run.stageId !== 'optional'
+    );
+    expect(result.submissions.map(run => run.stageId)).toEqual(['display', 'depth']);
+    expect(result.outputs.get('mesh')).toMatchObject({submittedFrameId: 0, ageFrames: frameId});
+    expect(result.outputs.get('depth')).toMatchObject({submittedFrameId: frameId, ageFrames: 0});
+    expect(result.submissions[0].dependencies[0]).toMatchObject({
+      stageId: 'mesh',
+      submittedFrameId: 0
+    });
+    expect(result.status.get('optional')).toBe('skipped');
+    expect(result.estimatedGPUTimeMilliseconds).toBe(3.5);
+  }
+});
+
+it.each([
+  8, 12, 16
+])('reports an unavailable cold fallback at a %s ms allowance', gpuTimeBudgetMilliseconds => {
+  const stages: PerceptionStage[] = [
+    {
+      id: 'depth',
+      outputSlot: 'depth',
+      targetRate: 10,
+      resolutions: [{width: 1, height: 1, estimatedGPUTimeMilliseconds: 2}]
+    },
+    {
+      id: 'warp',
+      outputSlot: 'warp',
+      targetRate: 'every-frame',
+      fallbackFor: 'depth',
+      dependencies: [{stageId: 'depth', freshness: 'cached'}],
+      resolutions: [{width: 1, height: 1, estimatedGPUTimeMilliseconds: 1}]
+    }
+  ];
+  const scheduler = new PerceptionScheduler({gpuTimeBudgetMilliseconds, stages});
+  const attempt = vi.fn(() => false);
+  const result = scheduler.runFrame({frameId: 0, timestampMicroseconds: 0}, attempt);
+  expect(attempt).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({stageId: 'depth'}));
+  expect(result.status.get('depth')).toBe('skipped');
+  expect(result.status.get('warp')).toBe('dependency-unavailable');
+  expect(result.outputs.size).toBe(0);
+  expect(result.estimatedGPUTimeMilliseconds).toBe(0);
 });

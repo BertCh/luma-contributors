@@ -7,7 +7,7 @@ import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
-import {getKnownGPUSpatialFrameUnit} from '../../analysis-core/contracts/spatial-frame';
+import {createGPUSpatialFrameFromCRS} from '../../analysis-core/contracts/spatial-frame-crs';
 import {
   validateRequirement,
   validateSinglePackedView,
@@ -38,13 +38,14 @@ export function resolveLoopPoseSpatialContext(
     units: ['native', 'meters']
   });
   const frame = context.frame;
-  const unit =
-    frame?.unit ??
-    (frame?.crs ? getKnownGPUSpatialFrameUnit(frame.crs.trim().toUpperCase()) : undefined);
+  const registryUnit = frame?.crs ? createGPUSpatialFrameFromCRS(frame.crs.trim()).unit : undefined;
   validateRequirement(
     id,
-    unit?.degreesPerUnit === undefined &&
-      (unit?.metersPerUnit === undefined || unit.metersPerUnit === 1),
+    [frame?.unit, registryUnit].every(
+      unit =>
+        unit?.degreesPerUnit === undefined &&
+        (unit?.metersPerUnit === undefined || unit.metersPerUnit === 1)
+    ),
     'spatialContext.frame.unit must use a linear metre scale'
   );
   return context;

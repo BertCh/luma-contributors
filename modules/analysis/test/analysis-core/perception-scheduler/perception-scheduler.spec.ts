@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Buffer, Device} from '@luma.gl/core';
+import {Buffer, type Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  type CompiledGPUCommandGraph,
+  type GPUCommandGraphComputeExecutable
+} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {
   PerceptionGraphRunner,
@@ -12,11 +16,15 @@ import {
   type PerceptionGraphCompletion
 } from '../../../src/analysis-core/perception-scheduler/index';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
-import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  createFillNode,
+  createWGSLKernelNode
+} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {
   createInputBuffer,
   createOutputBuffer,
-  readUint32
+  readUint32,
+  submitGraph
 } from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
 import {
@@ -225,6 +233,146 @@ it.each([
     auxiliary?.destroy();
     consumer.destroy();
     depth.destroy();
+    clock.destroy();
+  }
+});
+
+it('does not publish a declared indirect writer with zero GPU workgroups', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const clock = createInputBuffer(device, Uint32Array.of(0));
+  const resident = createOutputBuffer(device, 1);
+  const consumer = createOutputBuffer(device, 1);
+  const dispatch = device.createBuffer({
+    data: Uint32Array.of(1, 1, 1),
+    usage: Buffer.INDIRECT | Buffer.COPY_DST
+  });
+  const graphs: CompiledGPUCommandGraph[] = [];
+  try {
+    const initial = compileStage(device, 'seed', clock, resident, 7);
+    graphs.push(initial);
+    const readCurrent = compileStage(device, 'consume', resident, consumer, 3);
+    graphs.push(readCurrent);
+    const graph = new GPUCommandGraph(device, {id: 'raw-indirect-writer'});
+    const indirect = importGraphBuffer(graph, 'dispatch', dispatch, 'uint32', 3);
+    const destination = importGraphBuffer(graph, 'resident', resident, 'uint32', 1);
+    const writer = createWGSLKernelNode(graph, {
+      id: 'indirect-writer',
+      operation: 'PerceptionReplayFixture',
+      invocationCount: 1,
+      bindings: [{name: 'word', view: destination, type: 'u32', access: 'read_write'}],
+      extraResources: [{buffer: indirect, usage: 'indirect'}],
+      body: 'word[wordOffset] = 99u;'
+    });
+    if (writer.type !== 'compute') throw new Error('Expected an indirect compute writer');
+    graph.add({
+      ...writer,
+      compile(context): GPUCommandGraphComputeExecutable<void> {
+        const executable = writer.compile(context);
+        return {
+          ...executable,
+          encode(encoding) {
+            const computePass = new Proxy(encoding.computePass, {
+              get(pass, property) {
+                if (property === 'dispatch') {
+                  return () =>
+                    pass.dispatchIndirect(encoding.getBuffer(indirect), indirect.byteOffset);
+                }
+                const value = Reflect.get(pass, property, pass);
+                return typeof value === 'function' ? value.bind(pass) : value;
+              }
+            });
+            executable.encode({...encoding, computePass});
+          }
+        };
+      }
+    });
+    const unknownWriter = graph.compile();
+    graphs.push(unknownWriter);
+    const emptyGraph = new GPUCommandGraph(device, {id: 'empty-writer'});
+    emptyGraph.add(
+      createFillNode(emptyGraph, {
+        id: 'empty-fill',
+        operation: 'PerceptionReplayFixture',
+        view: importGraphBuffer(emptyGraph, 'target', resident, 'uint32', 1),
+        componentCount: 0,
+        type: 'u32',
+        value: '99u'
+      })
+    );
+    const emptyWriter = emptyGraph.compile();
+    graphs.push(emptyWriter);
+    const resolutions = [{width: 1, height: 1, estimatedGPUTimeMilliseconds: 1}];
+    const scheduler = new PerceptionScheduler({
+      gpuTimeBudgetMilliseconds: 2,
+      stages: [
+        {
+          id: 'write',
+          outputSlot: 'resident',
+          targetRate: 'every-frame',
+          resolutions
+        },
+        {
+          id: 'read',
+          outputSlot: 'consumer',
+          targetRate: 'every-frame',
+          resolutions,
+          dependencies: [{stageId: 'write', freshness: 'current-frame'}]
+        }
+      ]
+    });
+    const runner = new PerceptionGraphRunner({
+      device,
+      scheduler,
+      timestamps: false,
+      prepareStage: run => ({
+        compiled:
+          run.stageId === 'read'
+            ? readCurrent
+            : run.submittedFrameId === 0
+              ? initial
+              : run.submittedFrameId === 1
+                ? unknownWriter
+                : emptyWriter,
+        encodeOptions: {parameters: undefined}
+      })
+    });
+    // Exercise the actual raw dispatch at count one before testing its zero-count publication.
+    submitGraph(device, unknownWriter);
+    expect(await readUint32(resident)).toEqual([99]);
+
+    const first = runner.runFrame({frameId: 0, timestampMicroseconds: 0});
+    expect(await first.queueCompletion).toEqual({});
+    expect(first.outputs.get('resident')?.submittedFrameId).toBe(0);
+    expect(await readUint32(resident)).toEqual([7]);
+    expect(await readUint32(consumer)).toEqual([73]);
+
+    dispatch.write(Uint32Array.of(0, 1, 1));
+    const second = runner.runFrame({
+      frameId: 1,
+      timestampMicroseconds: 16_000
+    });
+    expect(second.status.get('write')).toBe('failed');
+    expect(second.status.get('read')).toBe('dependency-unavailable');
+    expect(second.outputs.get('resident')).toMatchObject({
+      submittedFrameId: 0,
+      ageFrames: 1
+    });
+    expect(await readUint32(resident)).toEqual([7]);
+    expect(await readUint32(consumer)).toEqual([73]);
+
+    const empty = runner.runFrame({frameId: 2, timestampMicroseconds: 32_000});
+    expect(empty.status.get('write')).toBe('skipped');
+    expect(empty.status.get('read')).toBe('dependency-unavailable');
+    expect(empty.outputs.get('resident')).toMatchObject({submittedFrameId: 0, ageFrames: 2});
+    expect(empty.estimatedGPUTimeMilliseconds).toBe(0);
+    expect(await readUint32(resident)).toEqual([7]);
+    expect(await readUint32(consumer)).toEqual([73]);
+  } finally {
+    for (const graph of graphs) graph.destroy();
+    dispatch.destroy();
+    consumer.destroy();
+    resident.destroy();
     clock.destroy();
   }
 });

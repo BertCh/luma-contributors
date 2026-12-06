@@ -32,6 +32,7 @@ export type PerceptionSchedulerConfiguration = Readonly<{
   gpuTimeBudgetMilliseconds: number;
   stages: ReadonlyMap<string, ConfiguredStage>;
   dependencyOrder: readonly string[];
+  fallbacksByPrimary: ReadonlyMap<string, string>;
 }>;
 
 export function getPerceptionSchedulerConfiguration(
@@ -73,6 +74,7 @@ export function getPerceptionSchedulerConfiguration(
       outputSlot,
       targetRate,
       sourceFrameDependency,
+      fallbackFor,
       resolutions: declaredResolutions,
       dependencies = []
     } = stage;
@@ -179,10 +181,35 @@ export function getPerceptionSchedulerConfiguration(
           ? BigInt(Math.ceil(MICROSECONDS_PER_SECOND / targetRate))
           : undefined,
       sourceFrameDependency,
+      fallbackFor,
       dependencies: capturedDependencies,
       resolutions
     });
     outputSlots.add(outputSlot);
+  }
+
+  const fallbacksByPrimary = new Map<string, string>();
+  for (const stage of stages.values()) {
+    const primary = stage.fallbackFor;
+    if (primary === undefined) continue;
+    validateRequirement(
+      id,
+      stage.dependencies.some(
+        dependency => dependency.stageId === primary && dependency.freshness !== 'current-frame'
+      ) &&
+        stages.has(primary) &&
+        stages.get(primary)?.fallbackFor === undefined &&
+        !fallbacksByPrimary.has(primary),
+      `stage "${stage.id}" fallbackFor must name a cached dependency with no other fallback`
+    );
+    validateRequirement(
+      id,
+      ![...stages.values()].some(candidate =>
+        candidate.dependencies.some(dependency => dependency.stageId === stage.id)
+      ),
+      `stage "${stage.id}" fallbackFor is supported on stages without dependents`
+    );
+    fallbacksByPrimary.set(primary, stage.id);
   }
 
   const dependencyOrder: string[] = [];
@@ -209,5 +236,5 @@ export function getPerceptionSchedulerConfiguration(
   }
 
   for (const stageId of stages.keys()) visit(stageId);
-  return {id, gpuTimeBudgetMilliseconds, stages, dependencyOrder};
+  return {id, gpuTimeBudgetMilliseconds, stages, dependencyOrder, fallbacksByPrimary};
 }

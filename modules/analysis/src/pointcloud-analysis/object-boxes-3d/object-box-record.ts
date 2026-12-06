@@ -58,7 +58,9 @@ export const GPU_OBJECT_BOX_FLAGS = {
   /** A hull turn or edge distance could not be certified in the supported numeric range. */
   uncertifiedGeometry: 64,
   /** The supplied objectIds table is duplicate, unsorted or contains the missing ID. */
-  invalidObjectIds: 2048
+  invalidObjectIds: 2048,
+  /** At least one pixel carried this label, even when none supported the fit. */
+  occupied: 4096
 } as const;
 
 // The threshold compares against a stored float32 on both the host and the GPU.
@@ -82,9 +84,11 @@ export function getGPUObjectBoxAxes(
   const upLength = Math.hypot(...scaled);
   const up: GPUCameraPoint = [scaled[0] / upLength, scaled[1] / upLength, scaled[2] / upLength];
   const seedAxis = Math.abs(Math.fround(recordedUp[0])) > BOX_YAW_SEED_THRESHOLD ? 2 : 0;
-  const projected = up.map(
-    (component, axis) => Number(axis === seedAxis) - up[seedAxis] * component
-  );
+  const seed: GPUCameraPoint = seedAxis === 0 ? [1, 0, 0] : [0, 0, 1];
+  const projected =
+    Math.abs(up[seedAxis]) > 0.99
+      ? crossAxes(up, crossAxes(seed, up))
+      : up.map((component, axis) => seed[axis] - up[seedAxis] * component);
   const referenceLength = Math.hypot(...projected);
   const reference: GPUCameraPoint = [
     projected[0] / referenceLength,
@@ -110,6 +114,13 @@ function crossAxes(first: GPUCameraPoint, second: GPUCameraPoint): GPUCameraPoin
   ];
 }
 
+// The negative endpoint rounds outward. The positive endpoint rounds inward.
+export const OBJECT_BOX_YAW_MINIMUM = -1.5707963267948966;
+export const OBJECT_BOX_YAW_MAXIMUM = 1.570796251296997;
+
+// The usable projected unit seed begins at this sine of the seed/up angle.
+const OBJECT_BOX_MINIMUM_YAW_SEED_LENGTH = 2 ** -20;
+
 /** WGSL equivalent of getGPUObjectBoxAxes. The columns are heading, up and cross(up, heading). */
 export const GPU_OBJECT_BOX_AXES_WGSL = /* wgsl */ `
 fn getObjectBoxUnitUp(recordedUp: vec3f) -> vec3f {
@@ -121,8 +132,19 @@ fn getObjectBoxYawSeed(recordedUp: vec3f) -> vec3f {
   return select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), abs(recordedUp.x) > ${BOX_YAW_SEED_THRESHOLD});
 }
 
+fn hasUsableObjectBoxYawSeed(recordedUp: vec3f) -> bool {
+  let perpendicular = cross(recordedUp, getObjectBoxYawSeed(recordedUp));
+  let minimumLength = ${OBJECT_BOX_MINIMUM_YAW_SEED_LENGTH};
+  return dot(perpendicular, perpendicular) >= minimumLength * minimumLength * dot(recordedUp, recordedUp);
+}
+
 fn getObjectBoxProjectedYawSeed(recordedUp: vec3f, unitUp: vec3f) -> vec3f {
   let seed = getObjectBoxYawSeed(recordedUp);
+  // Near a parallel seed, projection by subtraction loses the leading component.
+  // The triple product retains it as the product of the two small components.
+  if (abs(dot(seed, unitUp)) > 0.99) {
+    return cross(unitUp, cross(seed, unitUp));
+  }
   return seed - dot(seed, unitUp) * unitUp;
 }
 

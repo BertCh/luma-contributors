@@ -9,6 +9,7 @@ import {
   GPU_POSE_RIGIDITY_TOLERANCE,
   GPU_QUATERNION_POSE_RECORD_LAYOUT
 } from '../../analysis-core/contracts/camera-geometry';
+import {VALID_MATRIX_POSE_BASIS_WGSL} from '../../analysis-core/contracts/pose-record-convert-kernels';
 import {GUARDED_ATAN2_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 
 export const RIG_POSE_WGSL = /* wgsl */ `
@@ -69,16 +70,23 @@ fn relativeRigPose(left: RigidPose, right: RigidPose) -> RigidPose {
     rotateRigVector(reverse, right.translation - left.translation));
 }
 
+${VALID_MATRIX_POSE_BASIS_WGSL}
+
 fn rigRotationIsProper(rotation: mat3x3f) -> bool {
   if (!finiteVec3(rotation[0]) || !finiteVec3(rotation[1]) || !finiteVec3(rotation[2])) {
     return false;
   }
-  let tolerance = vec3f(${GPU_POSE_RIGIDITY_TOLERANCE});
-  let gram = transpose(rotation) * rotation;
-  return abs(determinant(rotation) - 1.0) <= tolerance.x &&
-    all(abs(gram[0] - vec3f(1.0, 0.0, 0.0)) <= tolerance) &&
-    all(abs(gram[1] - vec3f(0.0, 1.0, 0.0)) <= tolerance) &&
-    all(abs(gram[2] - vec3f(0.0, 0.0, 1.0)) <= tolerance);
+  return poseConvertIsRigid(rotation);
+}
+
+fn relativeRigTargetRotation(first: mat3x3f, second: mat3x3f) -> mat3x3f {
+  let rows = transpose(first);
+  let axes = transpose(second);
+  return mat3x3f(
+    vec3f(dot(rows[0], axes[0]), dot(rows[1], axes[0]), dot(rows[2], axes[0])),
+    vec3f(dot(rows[0], axes[1]), dot(rows[1], axes[1]), dot(rows[2], axes[1])),
+    vec3f(dot(rows[0], axes[2]), dot(rows[1], axes[2]), dot(rows[2], axes[2]))
+  );
 }
 
 fn rigPoseWords(pose: RigidPose) -> array<f32, ${GPU_QUATERNION_POSE_RECORD_LAYOUT.wordCount}> {
@@ -123,7 +131,7 @@ fn load_${binding}() -> RigidPose {
   let position = poseRecordTranslation(pose);
   if (${hasFocalScale ? `${binding}[offset + ${GPU_POSE_RECORD_LAYOUT.wordCount}u] != 1.0 ||` : ''}
       !rigRotationIsProper(rotation) ||
-      !finiteVec3(position) || any(abs(position) > vec3f(100000.0))) {
+      !finiteVec3(position)) {
     return RigidPose(vec4f(0.0), vec3f(0.0));
   }
   return RigidPose(rotationToQuaternion(rotation), position);
@@ -147,8 +155,28 @@ if (leftValidity[leftValidityOffset] != 0u && rightValidity[rightValidityOffset]
   if (poseIsValid(left) && poseIsValid(right)) {
     // A_left and A_right map target coordinates to camera coordinates. A_left A_right^-1
     // maps the right camera into the left camera, independent of the target's placement.
-    let rotation = composeRigRotation(left.rotation, conjugateRigRotation(right.rotation));
-    measurement = RigidPose(rotation, left.translation - rotateRigVector(rotation, right.translation));
+    var rotation = composeRigRotation(left.rotation, conjugateRigRotation(right.rotation));
+    let largeOrigin = any(max(abs(left.translation), abs(right.translation)) > vec3f(100000.0));
+    // The scalar of a near-pi quaternion is the difference of nearly equal products
+    // when composed from two quaternions. Recompute from the skew of the relative matrix.
+    // Four binary32 unit roundoffs cover the scalar cancellation in the normalized product.
+    let nearCut = abs(rotation.w) <= 2.384185791015625e-7;
+    var translation = left.translation - rotateRigVector(rotation, right.translation);
+    if (largeOrigin || nearCut) {
+      let first = poseRecordRotation(read_leftTransform(leftTransformOffset));
+      let second = poseRecordRotation(read_rightTransform(rightTransformOffset));
+      var relative = relativeRigTargetRotation(first, second);
+      if (LEFT_CAMERA > RIGHT_CAMERA) { relative = relativeRigTargetRotation(second, first); }
+      // Preserve the encoded axes in the large absolute terms before subtracting.
+      if (largeOrigin) {
+        let rows = transpose(relative);
+        let position = right.translation;
+        let rotated = vec3f(dot(rows[0], position), dot(rows[1], position), dot(rows[2], position));
+        translation = left.translation - rotated;
+      }
+      if (nearCut) { rotation = rotationToQuaternion(relative); }
+    }
+    measurement = RigidPose(rotation, translation);
     if (poseIsValid(measurement) && all(abs(measurement.translation) <= vec3f(100000.0))) {
       code = EDGE_OK;
     }

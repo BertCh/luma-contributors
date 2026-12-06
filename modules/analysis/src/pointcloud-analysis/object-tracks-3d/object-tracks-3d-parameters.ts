@@ -38,7 +38,7 @@ export const OBJECT_TRACKS_3D_SCAN_NODE_ALLOWANCE = 5;
 
 export const OBJECT_TRACKS_3D_INVALID_IDS = 1;
 export const OBJECT_TRACKS_3D_INVALID_STAMPS = 2;
-export const OBJECT_TRACKS_3D_FRAME_MOTION_WORD_COUNT = GPU_FRAME_STAMP_LAYOUT.wordCount + 3;
+export const OBJECT_TRACKS_3D_FRAME_MOTION_WORD_COUNT = GPU_FRAME_STAMP_LAYOUT.wordCount + 4;
 
 export function resolveObjectTracks3DGrid(
   id: string,

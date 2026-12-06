@@ -16,6 +16,12 @@ import {
 
 export const EPIPOLAR_FEATURE_SEARCH_ID = 'epipolar-feature-search';
 export const EPIPOLAR_FEATURE_SEARCH_PARAMETER_LENGTH = 10;
+export const EPIPOLAR_FEATURE_SEARCH_CALIBRATED_PARAMETER_LENGTH = 12;
+export const EPIPOLAR_RATIO_WORD = 9;
+// In the extended record, map the nonnegative float32 threshold bit range to finite
+// values above one. A verbatim ten-word write always overwrites this mode tag.
+export const EPIPOLAR_TAGGED_RATIO_FIRST_WORD = 0x3f800001;
+export const EPIPOLAR_TAGGED_RATIO_LAST_WORD = EPIPOLAR_TAGGED_RATIO_FIRST_WORD + 0x3f800000;
 export const EPIPOLAR_FEATURE_SEARCH_LINE_PARAMETER_LENGTH = 1;
 
 // Keeps the candidate and channel loops bounded and workgroup storage within 5 KiB.
@@ -68,18 +74,29 @@ export type GPUEpipolarFeatureSearchParameters = {
       /** Row-major 3×3 F with x_B^T F x_A = 0, in undistorted integer-centred pixels. */
       fundamentalMatrix: ArrayLike<number>;
       calibration?: never;
+      preserveExactEpipole?: never;
     }
-  | {fundamentalMatrix?: never; calibration: GPUEpipolarFeatureSearchCalibration}
+  | {
+      fundamentalMatrix?: never;
+      calibration: GPUEpipolarFeatureSearchCalibration;
+      /** Opt into a twelve-word record that distinguishes an exact A epipole from nearby rays. */
+      preserveExactEpipole?: boolean;
+    }
 );
 
 /**
  * Packs nine row-major F coefficients, scaled by a power of two into [-1, 1], then one
  * ambiguity threshold (default 0.8) for a caller-owned float32 GPUParameterBuffer. Repack and
  * write when the cameras or threshold change. Both intrinsics use the feature images' pixels.
+ * Raw matrices and calibration both return ten words by default and share a replay buffer.
+ * With preserveExactEpipole, use a twelve-word view. The tagged threshold is followed by an
+ * exactly representable A epipole or [-1, -1] when none is in the supported image domain.
+ * A subsequent ten-word write also resets the mode to matrix evaluation.
  */
 export function getGPUEpipolarFeatureSearchParameterValues({
   fundamentalMatrix,
   calibration,
+  preserveExactEpipole,
   maximumSecondBestRatio = DEFAULT_MAXIMUM_SECOND_BEST_RATIO
 }: GPUEpipolarFeatureSearchParameters): Float32Array {
   const id = EPIPOLAR_FEATURE_SEARCH_ID;
@@ -90,12 +107,26 @@ export function getGPUEpipolarFeatureSearchParameterValues({
     'parameters must supply exactly one of fundamentalMatrix or calibration'
   );
 
-  const matrix =
-    calibration === undefined
-      ? readFiniteValues('fundamentalMatrix', fundamentalMatrix, 9)
-      : deriveFundamentalMatrix(calibration);
+  if (calibration === undefined) {
+    const matrix = readFiniteValues('fundamentalMatrix', fundamentalMatrix, 9);
+    return new Float32Array([
+      ...scaleByPowerOfTwo('fundamentalMatrix', matrix),
+      maximumSecondBestRatio
+    ]);
+  }
+  const {matrix, pose, pinholeA} = deriveFundamentalMatrix(calibration);
   const normalized = scaleByPowerOfTwo('fundamentalMatrix', matrix);
-  return new Float32Array([...normalized, maximumSecondBestRatio]);
+  if (!preserveExactEpipole) {
+    return new Float32Array([...normalized, maximumSecondBestRatio]);
+  }
+  const packed = new Float32Array([
+    ...normalized,
+    maximumSecondBestRatio + 0,
+    ...getExactSourceEpipole(pose, pinholeA)
+  ]);
+  const words = new Uint32Array(packed.buffer);
+  words[EPIPOLAR_RATIO_WORD] += EPIPOLAR_TAGGED_RATIO_FIRST_WORD;
+  return packed;
 }
 
 /** Packs the ambiguity threshold for a search with a per-query epipolarLines view. */
@@ -112,18 +143,17 @@ export function getGPUEpipolarFeatureSearchLineParameterValues(
   return new Float32Array([maximumSecondBestRatio]);
 }
 
-function deriveFundamentalMatrix(calibration: GPUEpipolarFeatureSearchCalibration): number[] {
+function deriveFundamentalMatrix(calibration: GPUEpipolarFeatureSearchCalibration) {
   const id = EPIPOLAR_FEATURE_SEARCH_ID;
   validateRequirement(
     id,
     Boolean(calibration) && typeof calibration === 'object',
     'calibration must supply intrinsicsA, intrinsicsB and viewAToViewB'
   );
-  const inverseA = getInverseIntrinsics('calibration.intrinsicsA', calibration.intrinsicsA);
-  const inverseTransposeB = getInverseIntrinsics(
-    'calibration.intrinsicsB',
-    calibration.intrinsicsB
-  ).transpose();
+  const pinholeA = readPinhole('calibration.intrinsicsA', calibration.intrinsicsA);
+  const pinholeB = readPinhole('calibration.intrinsicsB', calibration.intrinsicsB);
+  const inverseA = getInverseIntrinsics(pinholeA);
+  const inverseTransposeB = getInverseIntrinsics(pinholeB).transpose();
   const pose = packGPUPoseRecord(calibration.viewAToViewB, `${id} calibration.viewAToViewB`);
   const {rowStride, translationX, translationY, translationZ} = GPU_POSE_RECORD_LAYOUT;
   const rotation = new Matrix3().setRowMajor(
@@ -160,10 +190,19 @@ function deriveFundamentalMatrix(calibration: GPUEpipolarFeatureSearchCalibratio
     .multiplyRight(crossTranslation)
     .multiplyRight(rotation)
     .multiplyRight(inverseA);
-  return Array.from(matrix.transpose()); // Convert the column-major Matrix3 back to row-major words.
+  return {matrix: Array.from(matrix.transpose()), pose, pinholeA};
 }
 
-function getInverseIntrinsics(name: string, input: ArrayLike<number>): Matrix3 {
+function getInverseIntrinsics([
+  focalX,
+  focalY,
+  principalX,
+  principalY
+]: readonly number[]): Matrix3 {
+  return new Matrix3().setRowMajor(focalX, 0, principalX, 0, focalY, principalY, 0, 0, 1).invert();
+}
+
+function readPinhole(name: string, input: ArrayLike<number>) {
   const id = EPIPOLAR_FEATURE_SEARCH_ID;
   const {wordCount, fx, fy, cx, cy} = GPU_PINHOLE_RECORD_LAYOUT;
   const intrinsics = readFiniteValues(name, input, wordCount);
@@ -188,7 +227,46 @@ function getInverseIntrinsics(name: string, input: ArrayLike<number>): Matrix3 {
     -MAXIMUM_INTRINSIC_MAGNITUDE,
     MAXIMUM_INTRINSIC_MAGNITUDE
   );
-  return new Matrix3().setRowMajor(focalX, 0, principalX, 0, focalY, principalY, 0, 0, 1).invert();
+  return [focalX, focalY, principalX, principalY] as const;
+}
+
+function getExactSourceEpipole(pose: Float32Array, pinhole: readonly number[]): readonly number[] {
+  // Use integer multiples of 2^-149 so the zero test survives arbitrary cancellation.
+  // Cramer's rule gives R^-1 t up to a common determinant, which cancels in projection.
+  const storage = new Float32Array(1);
+  const bits = new Uint32Array(storage.buffer);
+  function units(value: number): bigint {
+    storage[0] = value;
+    const word = bits[0];
+    const exponent = (word >>> 23) & 255;
+    const fraction = (word & 0x7fffff) | (exponent ? 0x800000 : 0);
+    return (
+      (word >>> 31 ? -BigInt(fraction) : BigInt(fraction)) << BigInt(Math.max(0, exponent - 1))
+    );
+  }
+  const stride = GPU_POSE_RECORD_LAYOUT.rowStride;
+  const [horizontal, vertical, axial, translation] = [0, 1, 2, 3].map(column =>
+    [0, stride, 2 * stride].map(row => units(pose[row + column]))
+  );
+  const determinant = (first: bigint[], second: bigint[], third: bigint[]) =>
+    first[0] * (second[1] * third[2] - second[2] * third[1]) +
+    first[1] * (second[2] * third[0] - second[0] * third[2]) +
+    first[2] * (second[0] * third[1] - second[1] * third[0]);
+  const depth = determinant(horizontal, vertical, translation);
+  if (depth === 0n) return [-1, -1];
+  const x = determinant(translation, vertical, axial);
+  const y = determinant(horizontal, translation, axial);
+  const denominator = depth << 149n;
+  const coordinates = [x, y].map((component, axis) => {
+    const numerator = units(pinhole[axis]) * component + units(pinhole[axis + 2]) * depth;
+    const rounded = Math.fround(Number(numerator) / Number(denominator));
+    return rounded >= 0 &&
+      rounded < MAXIMUM_EPIPOLAR_IMAGE_AXIS &&
+      units(rounded) * depth === numerator
+      ? rounded
+      : -1;
+  });
+  return coordinates.every(coordinate => coordinate >= 0) ? coordinates : [-1, -1];
 }
 
 function readFiniteValues(

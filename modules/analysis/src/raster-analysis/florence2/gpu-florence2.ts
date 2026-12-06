@@ -10,6 +10,7 @@ import type {
   GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCompletenessStatusPort} from '../../analysis-core/contracts/status';
+import {getGraphViewPhysicalBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
 import {
   captureConstructionFields,
   captureWritableStatusFields
@@ -207,6 +208,7 @@ export class GPUFlorence2 implements GPUCommandNodeProducer {
         Array.isArray(layers) && layers.length === model.decoderLayerCount,
         `${port} must have ${model.decoderLayerCount} layers`
       );
+      const ranges = new Map<object, {start: number; end: number; path: string}[]>();
       return Array.from(layers, (layer: GPUFlorence2CacheLayer, index) => {
         validateRequirement(id, Boolean(layer), `${port}[${index}] must supply key and values`);
         const {key, values} = captureConstructionFields(layer, ['key', 'values']);
@@ -214,12 +216,32 @@ export class GPUFlorence2 implements GPUCommandNodeProducer {
         for (const [name, view] of Object.entries({key, values})) {
           const path = `${port}[${index}].${name}`;
           register(writable ? outputs : inputs, path, view, 'float32', expectedWords);
-          if (!writable)
+          validateRequirement(
+            id,
+            !view.buffer.transient && Boolean(view.buffer.defaultBuffer),
+            `${path} must use a persistent imported buffer`
+          );
+        }
+        validateRequirement(
+          id,
+          getGraphViewPhysicalBufferIdentity(key) !== getGraphViewPhysicalBufferIdentity(values),
+          `${port}[${index}].values must use a different persistent buffer from ${port}[${index}].key`
+        );
+        for (const [name, view] of Object.entries({key, values})) {
+          const physicalBuffer = getGraphViewPhysicalBufferIdentity(view);
+          const previous = ranges.get(physicalBuffer) ?? [];
+          const path = `${port}[${index}].${name}`;
+          const start = view.byteOffset;
+          const end = start + view.length * view.rowByteLength;
+          for (const range of previous) {
             validateRequirement(
               id,
-              !view.buffer.transient && Boolean(view.buffer.defaultBuffer),
-              `${path} must use a persistent imported buffer`
+              end <= range.start || start >= range.end,
+              `${path} byte range must not overlap ${range.path}`
             );
+          }
+          previous.push({path, start, end});
+          ranges.set(physicalBuffer, previous);
         }
         return {key, values};
       });

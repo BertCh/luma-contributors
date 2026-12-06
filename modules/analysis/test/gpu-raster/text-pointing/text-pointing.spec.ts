@@ -8,6 +8,7 @@ import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {
+  getGPUTextPointingMolmoPoint,
   getGPUTextPointingParameterValues,
   getGPUTextPointingPatchTransformValues,
   GPUTextPointing,
@@ -16,6 +17,14 @@ import {
   type GPUTextPointingMask,
   type GPUTextPointingQuery
 } from '../../../src/raster-analysis/text-pointing/index';
+import {
+  BytePairTokenizer,
+  getFlorence2BaseAddedTokens
+} from '../../../src/analysis-core/neural-kernels/tokenizer/index';
+import {
+  decodeFlorence2Boxes,
+  getFlorence2TextPointingProposals
+} from '../../../src/raster-analysis/florence2/index';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {
   createInputBuffer,
@@ -29,6 +38,10 @@ import {
   createCroppedPatchScene,
   createDINOv2PointingScene,
   createNarrowBoxScene,
+  createMidpointBoundaryScene,
+  createSourceOrderScene,
+  createSeededPointingCases,
+  createCancellingCosineScene,
   createPatchEdgeScene,
   createPhrasePointingScene,
   createPixelCentreScene,
@@ -58,9 +71,30 @@ function buildPointingGraph(
     return {buffer, view: importGraphBuffer(graph, name, buffer, 'uint32', 1)};
   };
   const packed = (vectors: readonly (readonly number[])[]) => Float32Array.from(vectors.flat());
-  const floatInput = (name: string, values: Float32Array) =>
-    importGraphBuffer(graph, name, createInput(values), 'float32');
   const uploaded = proposals ? uploadGPUTextPointingPhraseProposals(graph, proposals) : undefined;
+  const phraseRows =
+    scene.query.kind === 'phrase-selected' && !uploaded
+      ? createInput(Uint32Array.from(scene.query.sourceRows))
+      : undefined;
+  const phraseScores =
+    scene.query.kind === 'phrase-selected' &&
+    !uploaded &&
+    scene.query.confidence.some(Number.isFinite)
+      ? createInput(Float32Array.from(scene.query.confidence))
+      : undefined;
+  const patchEmbeddings =
+    scene.query.kind === 'dinov2' ? createInput(packed(scene.query.patches)) : undefined;
+  const detectorBoxes = !uploaded ? createInput(packed(scene.boxes)) : undefined;
+  const imageEmbeddings =
+    scene.query.kind === 'tinyclip' ? createInput(packed(scene.query.imageEmbeddings)) : undefined;
+  const imageComplete =
+    scene.query.kind === 'tinyclip'
+      ? createInput(Uint32Array.from(scene.query.imageComplete))
+      : undefined;
+  const patchValidity =
+    scene.query.kind === 'dinov2'
+      ? createInput(Uint32Array.from(scene.query.patchValidity))
+      : undefined;
   const detectorCount = uploaded ? undefined : scalar('detector-count', scene.liveCount);
   const detectorComplete =
     scene.detectorComplete === undefined || uploaded
@@ -114,8 +148,15 @@ function buildPointingGraph(
   const transformBuffer = mapping && createInput(getGPUTextPointingPatchTransformValues(mapping));
   let query: GPUTextPointingQuery;
   if (scene.query.kind === 'phrase-selected') {
-    if (!uploaded) throw new Error('Expected uploaded phrase proposals');
-    query = uploaded.query;
+    query = uploaded?.query ?? {
+      kind: 'phrase-selected',
+      sourceRows: importGraphBuffer(graph, 'phrase-rows', phraseRows!, 'uint32'),
+      ...(phraseScores
+        ? {
+            confidence: importGraphBuffer(graph, 'phrase-scores', phraseScores, 'float32')
+          }
+        : {})
+    };
   } else if (scene.query.kind === 'tinyclip') {
     query = {
       kind: 'tinyclip',
@@ -124,13 +165,8 @@ function buildPointingGraph(
         embedding: queryEmbedding!,
         status: {complete: queryComplete!.view}
       },
-      imageEmbeddings: floatInput('image-embeddings', packed(scene.query.imageEmbeddings)),
-      imageComplete: importGraphBuffer(
-        graph,
-        'image-complete',
-        createInput(Uint32Array.from(scene.query.imageComplete)),
-        'uint32'
-      )
+      imageEmbeddings: importGraphBuffer(graph, 'image-embeddings', imageEmbeddings!, 'float32'),
+      imageComplete: importGraphBuffer(graph, 'image-complete', imageComplete!, 'uint32')
     };
   } else {
     query = {
@@ -149,13 +185,8 @@ function buildPointingGraph(
           }
         : {}),
       features: {
-        patchEmbeddings: floatInput('patch-embeddings', packed(scene.query.patches)),
-        patchValidity: importGraphBuffer(
-          graph,
-          'patch-validity',
-          createInput(Uint32Array.from(scene.query.patchValidity)),
-          'uint32'
-        ),
+        patchEmbeddings: importGraphBuffer(graph, 'patch-embeddings', patchEmbeddings!, 'float32'),
+        patchValidity: importGraphBuffer(graph, 'patch-validity', patchValidity!, 'uint32'),
         ...(featureComplete ? {status: {complete: featureComplete.view}} : {})
       }
     };
@@ -187,12 +218,7 @@ function buildPointingGraph(
     width: scene.width,
     height: scene.height,
     detections: uploaded?.detections ?? {
-      pixelBoxes: importGraphBuffer(
-        graph,
-        'detector-boxes',
-        createInput(packed(scene.boxes)),
-        'float32x4'
-      ),
+      pixelBoxes: importGraphBuffer(graph, 'detector-boxes', detectorBoxes!, 'float32x4'),
       status: {
         count: detectorCount!.view,
         ...(detectorComplete ? {complete: detectorComplete.view} : {})
@@ -263,14 +289,32 @@ function buildPointingGraph(
         coordinateConvention: contributor.output.coordinateConvention
       };
     },
+    readOutputWords() {
+      return Promise.all(
+        [pointBuffer, projectionBuffer, confidenceBuffer, instanceBuffer, statusBuffer].map(
+          buffer => readUint32(buffer)
+        )
+      );
+    },
     update() {
+      detectorBoxes?.write(packed(scene.boxes));
       detectorCount?.buffer.write(Uint32Array.of(scene.liveCount));
       detectorComplete?.buffer.write(Uint32Array.of(Number(scene.detectorComplete)));
       if (scene.query.kind !== 'phrase-selected') {
         queryComplete?.buffer.write(Uint32Array.of(Number(scene.query.complete)));
         queryBuffer?.write(queryVector(scene.query));
       }
+      if (scene.query.kind === 'phrase-selected') {
+        phraseRows?.write(Uint32Array.from(scene.query.sourceRows));
+        phraseScores?.write(Float32Array.from(scene.query.confidence));
+      }
+      if (scene.query.kind === 'tinyclip') {
+        imageEmbeddings?.write(packed(scene.query.imageEmbeddings));
+        imageComplete?.write(Uint32Array.from(scene.query.imageComplete));
+      }
       if (scene.query.kind === 'dinov2') {
+        patchValidity?.write(Uint32Array.from(scene.query.patchValidity));
+        patchEmbeddings?.write(packed(scene.query.patches));
         featureComplete?.buffer.write(Uint32Array.of(Number(scene.query.featureComplete)));
         if (scene.query.mapping)
           transformBuffer?.write(getGPUTextPointingPatchTransformValues(scene.query.mapping));
@@ -668,6 +712,387 @@ it('declares compact native point rows for evaluation and leaves spare rows outs
     const labels = Uint32Array.of(0, 1, 0, 0);
     const [x, y] = actual.points.slice(4, 6);
     expect(labels[Math.floor(y + 0.5) * scene.width + Math.floor(x + 0.5)]).toBe(1);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('publishes the native midpoint of actual Florence grounding IDs', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const tokenizer = new BytePairTokenizer({
+    model: {type: 'BPE', vocab: {cat: 8729}, merges: []},
+    added_tokens: getFlorence2BaseAddedTokens()
+  });
+  const decoded = decodeFlorence2Boxes(tokenizer, '<OD>', [8729, 50279, 50289, 50282, 50292, 2], {
+    width: 1000,
+    height: 1000
+  });
+  const proposals = packGPUTextPointingPhraseProposals(
+    getFlorence2TextPointingProposals(decoded),
+    'cat'
+  );
+  const scene = {
+    ...createSourceOrderScene([0]),
+    width: 1000,
+    height: 1000,
+    liveCount: 1,
+    capacity: 1
+  };
+  const fixture = buildPointingGraph(device, scene, proposals);
+  try {
+    const actual = await fixture.run();
+    expect(actual.pixelPoints).toEqual([11.5, 21.5]);
+    expect(actual.points.slice(4, 6)).toEqual([11.5, 21.5]);
+    expect(actual.pixelPoints.map(value => Math.floor(value + 0.5))).toEqual([12, 22]);
+    expect(actual.instance).toEqual([0]);
+    expect(actual.confidence[0]).toBeNaN();
+    expect(actual.status).toEqual({
+      count: 1,
+      requiredCount: 1,
+      overflow: 0,
+      invalidCount: 0,
+      complete: 1
+    });
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('keeps contained boxes whose exact IoU is the strict cutoff', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const scene = createSourceOrderScene([0, 1]);
+  const width = Math.fround(0.7);
+  scene.boxes = [
+    [0, 0, width, 2],
+    [0, 0, width, 1]
+  ];
+  const fixture = buildPointingGraph(device, scene);
+  try {
+    const actual = await fixture.run();
+    // Containment and equal width make the exact ratio 1/2 for the stored box words.
+    expect(actual.instance).toEqual([0, 1]);
+    expect(actual.status).toEqual({
+      count: 2,
+      requiredCount: 2,
+      overflow: 0,
+      invalidCount: 0,
+      complete: 1
+    });
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('suppresses a contained box whose exact outer span makes IoU exceed the cutoff', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const scene = createSourceOrderScene([0, 1]);
+  scene.width = 2;
+  scene.boxes = [
+    [2 ** -24, 2 ** -24, 2, 2],
+    [1, 1, 2, 2]
+  ];
+  scene.parameters.intersectionOverUnionThreshold = 0.25;
+  const fixture = buildPointingGraph(device, scene);
+  try {
+    const actual = await fixture.run();
+    // Containment gives a unit intersection and union (2 - 2^-24)^2.
+    expect(actual.instance).toEqual([0, UINT_TAIL]);
+    expect(actual.status).toEqual({
+      count: 1,
+      requiredCount: 1,
+      overflow: 0,
+      invalidCount: 0,
+      complete: 1
+    });
+
+    // The exact ratio now lies above 0.25 but below its rounding midpoint. Both
+    // boxes survive the strict comparison against correctly rounded float32 IoU.
+    scene.boxes = [
+      [0, 2 ** -25, 2, 2],
+      [1, 1, 2, 2]
+    ];
+    fixture.update();
+    const roundedEqual = await fixture.run();
+    expect(roundedEqual.instance).toEqual([0, 1]);
+    expect(roundedEqual.status).toEqual({
+      count: 2,
+      requiredCount: 2,
+      overflow: 0,
+      invalidCount: 0,
+      complete: 1
+    });
+    expectOracle(roundedEqual, scene);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('keeps the lowest original source row across tied packed permutations', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const sourceRows = [9, 2];
+  const scene = createSourceOrderScene(sourceRows);
+  const fixture = buildPointingGraph(device, scene);
+  try {
+    for (const order of [
+      [9, 2],
+      [2, 9],
+      [9, 2]
+    ]) {
+      sourceRows.splice(0, 2, ...order);
+      fixture.update();
+      const actual = await fixture.run();
+      expect(actual.instance).toEqual([2, UINT_TAIL]);
+      expect(actual.confidence).toEqual([NaN, FLOAT_TAIL]);
+      expect(actual.status).toEqual({
+        count: 1,
+        requiredCount: 1,
+        overflow: 0,
+        invalidCount: 0,
+        complete: 1
+      });
+    }
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('keeps the native midpoint just below a half-pixel boundary in both geometry ports', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = buildPointingGraph(device, createMidpointBoundaryScene());
+  try {
+    const actual = await fixture.run();
+    expect(actual.points.slice(4, 6)).toEqual([0.4999999701976776, 0]);
+    expect(actual.pixelPoints).toEqual([0.4999999701976776, 0]);
+    expect(actual.status).toEqual({
+      count: 1,
+      requiredCount: 1,
+      overflow: 0,
+      invalidCount: 0,
+      complete: 1
+    });
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('publishes consistent native, normalized and Molmo coordinates around pixel edges', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const scene = createMidpointBoundaryScene();
+  scene.width = 3;
+  const fixture = buildPointingGraph(device, scene);
+  try {
+    const first = await fixture.run();
+    const row = first.points.slice(4, 8);
+    expect(row).toEqual([0.4999999701976776, 0, 0.3333333134651184, 0.5]);
+    expect(first.pixelPoints).toEqual([row[0], row[1]]);
+    const molmo = getGPUTextPointingMolmoPoint(row, 2);
+    expect(molmo).toEqual({
+      mm_ix: 2,
+      x: 0.9999999701976776,
+      y: 0.5,
+      x_norm: 0.3333333134651184,
+      y_norm: 0.5
+    });
+    expect(Math.floor(molmo.x)).toBe(0);
+    expect(Math.floor(molmo.x_norm * 3)).toBe(0);
+
+    scene.boxes = [[2 - 2 ** -23, 0, 2, 1]];
+    fixture.update();
+    const adjacent = await fixture.run();
+    expectOracle(adjacent, scene);
+    expect(adjacent.pixelPoints).toEqual([1.4999998807907104, 0]);
+    expect(Math.floor(adjacent.pixelPoints[0] + 0.5)).toBe(1);
+    expect(Math.floor(adjacent.points[6] * 3)).toBe(1);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('rejects a DINO cosine rounded to the wrong sign in both channel orders', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const scene = createCancellingCosineScene();
+  if (scene.query.kind !== 'dinov2') throw new Error('Expected DINOv2 scene');
+  scene.query.exemplar = [1, 1, 1, 1];
+  scene.query.patches = [[1, -(2 ** -26), -1, 2 ** -27]];
+  const fixture = buildPointingGraph(device, scene);
+  try {
+    const cases = [
+      {exemplar: [1, 1, 1, 1], patch: [1, -(2 ** -26), -1, 2 ** -27]},
+      {exemplar: [1, 1, 1, 1], patch: [1, -1, -(2 ** -26), 2 ** -27]},
+      {
+        exemplar: [0, 1, Math.fround(0.7), 1],
+        patch: [1, 0, Math.fround(0.8), -Math.fround(Math.fround(0.7) * Math.fround(0.8))]
+      }
+    ];
+    for (const {exemplar, patch} of cases) {
+      scene.query.exemplar = exemplar;
+      scene.query.patches = [patch];
+      fixture.update();
+      const actual = await fixture.run();
+      // The first two orders leave -2^-27. In the last case the rounded product
+      // cancels, but the exact product is 3.5762788286319847e-9 below it.
+      expect(actual.status).toEqual({
+        count: 0,
+        requiredCount: 0,
+        overflow: 0,
+        invalidCount: 0,
+        complete: 1
+      });
+      expect(actual.pixelPoints).toEqual([NaN, NaN]);
+      expect(actual.instance).toEqual([UINT_TAIL]);
+    }
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('rejects negative cosine at zero cutoff in both channel orders', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const scene = createCancellingCosineScene();
+  if (scene.query.kind !== 'dinov2') throw new Error('Expected DINOv2 scene');
+  const fixture = buildPointingGraph(device, scene);
+  try {
+    for (const smallTermFirst of [true, false]) {
+      const small = 2 ** -13;
+      scene.query.exemplar = smallTermFirst ? [1, small, 1] : [1, 1, small];
+      scene.query.patches = [smallTermFirst ? [1, -small, -1] : [1, -1, -small]];
+      fixture.update();
+      const actual = await fixture.run();
+      // The unit products cancel and the third product is -2^-26.
+      expect(actual.status).toEqual({
+        count: 0,
+        requiredCount: 0,
+        overflow: 0,
+        invalidCount: 0,
+        complete: 1
+      });
+      expect(actual.pixelPoints).toEqual([NaN, NaN]);
+      expect(actual.instance).toEqual([UINT_TAIL]);
+    }
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it.each([
+  'tinyclip',
+  'dinov2',
+  'phrase-selected'
+] as const)('replays 24 seeded %s scenes against independent geometry, ranking and status', async kind => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const cases = createSeededPointingCases(kind);
+  const current = {...cases[0].scene};
+  const fixture = buildPointingGraph(device, current);
+  try {
+    await fixture.run();
+    const initial = await fixture.readOutputWords();
+    for (const {scene, expected} of cases) {
+      Object.assign(current, scene);
+      fixture.update();
+      const actual = await fixture.run();
+      expect(actual.status).toEqual(expected.status);
+      for (const [row, point] of expected.points.entries()) {
+        expect(actual.instance[row]).toBe(point.instance);
+        expect(actual.pixelPoints.slice(row * 2, row * 2 + 2)).toEqual(point.point.slice(0, 2));
+        expect(actual.points.slice(4 + row * 4, 6 + row * 4)).toEqual(point.point.slice(0, 2));
+        // In this dyadic fixture, the coordinates and edge shift are exact. Normalization
+        // has one division (WGSL allows 2.5 ULP); the unit-scale bound is 3 * 2^-23.
+        for (const axis of [2, 3]) {
+          expect(
+            Math.abs(actual.points[4 + row * 4 + axis] - point.point[axis])
+          ).toBeLessThanOrEqual(3 * 2 ** -23);
+        }
+        if (Number.isNaN(point.confidence)) {
+          expect(actual.confidence[row]).toBeNaN();
+        } else {
+          // Length uses two squares, an addition and sqrt on components in [1/4, 7/8].
+          // Allow 16 unit roundoffs for cosine, 1/4-Lipschitz sigmoid and shader exp/divide.
+          expect(Math.abs(actual.confidence[row] - point.confidence)).toBeLessThanOrEqual(
+            16 * 2 ** -24
+          );
+        }
+      }
+      expect(actual.pixelPoints.slice(2 * expected.status.count).every(Number.isNaN)).toBe(true);
+    }
+    Object.assign(current, cases[0].scene);
+    fixture.update();
+    await fixture.run();
+    expect(await fixture.readOutputWords()).toEqual(initial);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('points at the last pixel of the largest declared image axis with a one-box dispatch', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const scene = createMidpointBoundaryScene();
+  scene.width = 16_384;
+  scene.boxes = [[16_383.5, 0, 16_384, 1]];
+  const fixture = buildPointingGraph(device, scene);
+  try {
+    const actual = await fixture.run();
+    expect(actual.pixelPoints).toEqual([16_383, 0]);
+    expect(actual.points.slice(4)).toEqual([16_383, 0, 1 - 2 ** -15, 0.5]);
+    expect(actual.status).toEqual({
+      count: 1,
+      requiredCount: 1,
+      overflow: 0,
+      invalidCount: 0,
+      complete: 1
+    });
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('matches exhaustive mask clearance on 24 seeded replays of one asymmetric image', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const width = 9;
+  const height = 6;
+  const values = new Float32Array(width * height);
+  const mask = {values, complete: true};
+  const scene: PointingScene = {
+    ...createPixelCentreScene(1),
+    width,
+    height,
+    boxes: [[0, 0, width, height]],
+    masks: [mask]
+  };
+  const fixture = buildPointingGraph(device, scene);
+  try {
+    let seed = 0xd5912437;
+    for (let frame = 0; frame < 24; frame++) {
+      for (let pixel = 0; pixel < values.length; pixel++) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        values[pixel] = seed >>> 28 < 12 ? 1 : -1;
+      }
+      mask.complete = frame !== 3;
+      if (frame === 0) values.fill(0);
+      if (frame === 1) {
+        values.fill(-1);
+        values[width + 7] = 1;
+      }
+      if (frame === 2) values.fill(1);
+      if (frame === 4) values[8] = Infinity;
+      fixture.update();
+      const actual = await fixture.run();
+      // The oracle enumerates distances to every background and exterior cell and selects
+      // the earliest row-major maximizer. Squared integer distances here are exact.
+      expectOracle(actual, scene);
+      if (frame === 1) expect(actual.pixelPoints.slice(0, 2)).toEqual([7, 1]);
+      if (frame === 2) expect(actual.pixelPoints.slice(0, 2)).toEqual([2, 2]);
+    }
   } finally {
     fixture.destroy();
   }

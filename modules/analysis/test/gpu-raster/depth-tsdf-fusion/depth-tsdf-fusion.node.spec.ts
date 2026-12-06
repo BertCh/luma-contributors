@@ -20,6 +20,8 @@ import {
 } from '../../utils/gpu-contributor-test-utils';
 import {
   computeSphereESDFOracle,
+  createSeededDepthSamples,
+  createSeededESDFSamples,
   fuseDepthOnCPU,
   IDENTITY_POSE,
   renderSphereFrame,
@@ -550,4 +552,219 @@ describe('depth TSDF construction', () => {
         })
     ).toThrow('tsdf-esdf output.status.approximation must have 1 rows');
   });
+});
+
+it('rejects a float32 shear beyond the shared rigidity tolerance on the host route', () => {
+  const {props} = createFixture();
+  const shear = Float32Array.from(IDENTITY_POSE);
+  shear[1] = 0.0020005;
+  expect(shear[1]).toBeGreaterThan(0.002);
+  expect(() => new GPUDepthTSDFFusion({...props, cameraToWorld: shear})).toThrow(
+    /^depth-tsdf-fusion (pose|cameraToWorld) rotation.*orthonormal.*0\.002/
+  );
+});
+
+it('matches closed-form depth and range samples on 24 reprojected frames per form', () => {
+  for (const asRange of [false, true]) {
+    for (const {grid, frame, truncation, maximumWeight, expected} of createSeededDepthSamples(
+      asRange
+    )) {
+      const actual = fuseDepthOnCPU(grid, frame, truncation, maximumWeight);
+      expect({...actual, distances: expected.distances}).toEqual(expected);
+      // The independent fixed-pixel formula and the camera path use fewer than 32 f64
+      // roundoff units at the fixture's maximum depth and normalizing scale.
+      const tolerance = (32 * Number.EPSILON * 3) / truncation;
+      for (const [cell, distance] of actual.distances.entries()) {
+        expect(Math.abs(distance - expected.distances[cell])).toBeLessThanOrEqual(tolerance);
+      }
+      expect([...getGPUDepthTSDFFusionParameterValues({truncation, maximumWeight})]).toEqual([
+        truncation,
+        maximumWeight
+      ]);
+    }
+  }
+});
+
+it('agrees with an analytic single crossing on each axis and skips an unobserved endpoint', () => {
+  for (const {grid, radius, distances, validity, expected} of createSeededESDFSamples()) {
+    const actual = computeSphereESDFOracle(grid, {distances, validity}, radius);
+    expect(actual.validity).toEqual(expected.validity);
+    for (const [cell, distance] of actual.distances.entries()) {
+      if (expected.validity[cell] === 0) {
+        expect(distance).toBeNaN();
+      } else {
+        // One divide, three squares and their norm at radius at most two voxels.
+        expect(Math.abs(distance - expected.distances[cell])).toBeLessThanOrEqual(
+          16 * Number.EPSILON
+        );
+      }
+    }
+  }
+});
+
+it('does not mark malformed nonzero prior state valid in the float64 reference', () => {
+  const [fixture] = createSeededDepthSamples(false);
+  const grid: OracleGrid = {
+    origin: [-0.5, -0.5, 0.5],
+    dimensions: [1, 1, 1],
+    voxelSize: 1
+  };
+  const frame: OracleFrame = {
+    width: 1,
+    height: 1,
+    camera: CAMERA,
+    depth: Float32Array.of(1.25)
+  };
+  const prior = {
+    distances: Float64Array.of(NaN),
+    weights: Float64Array.of(1),
+    validity: Uint32Array.of(1),
+    color: new Float64Array(4),
+    count: 1,
+    invalidCount: 0
+  };
+  expect(fuseDepthOnCPU(grid, frame, fixture.truncation, fixture.maximumWeight, prior)).toEqual({
+    ...prior,
+    validity: Uint32Array.of(0),
+    count: 0,
+    invalidCount: 1
+  });
+});
+
+it('admits the exact fixed TSDF cell and image limits before validating output lengths', () => {
+  const {graph, props, view} = createFixture();
+  const length = 4194304;
+  const persistent = (id: string) =>
+    graph.createDataView(graph.importBuffer({id, byteLength: length * 4, usage: Buffer.STORAGE}), {
+      format: 'float32',
+      length
+    });
+  const maximum = {
+    ...props,
+    grid: {...props.grid, dimensions: [8192, 512, 1] as const},
+    image: {width: 8192, height: 512},
+    depth: {
+      ...props.depth,
+      validity: undefined,
+      storage: {
+        kind: 'buffer' as const,
+        values: view('maximum-depth', 'float32', length)
+      }
+    },
+    output: {
+      ...props.output,
+      distances: persistent('maximum-distances'),
+      weights: persistent('maximum-weights'),
+      validity: view('maximum-validity', 'uint32', length)
+    }
+  };
+  expect(new GPUDepthTSDFFusion(maximum).cellCount).toBe(length);
+  expect(() => new GPUDepthTSDFFusion({...maximum, image: {width: 8193, height: 1}})).toThrow(
+    'depth-tsdf-fusion image.width must be an integer in [1, 8192]'
+  );
+  expect(
+    () =>
+      new GPUDepthTSDFFusion({
+        ...maximum,
+        grid: {...maximum.grid, dimensions: [1, 8193, 1]}
+      })
+  ).toThrow('depth-tsdf-fusion grid.dimensions[1] must be an integer in [1, 8192]');
+});
+
+it('maps 24 asymmetric corner grids to their analytic first and last voxel centres', () => {
+  let seed = 0x8474a1c9;
+  const sample = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed >>> 24;
+  };
+  for (let sampleIndex = 0; sampleIndex < 24; sampleIndex++) {
+    const dimensions = [2 + (sample() % 9), 11 + (sample() % 9), 21 + (sample() % 9)] as const;
+    const origin = [-1 - sample() / 16, 1 + sample() / 8, 3 + sample() / 2] as const;
+    const voxelSize = 2 ** ((sample() % 6) - 4);
+    const surface = getGPUDepthTSDFSurfaceGrid(dimensions, {
+      origin,
+      voxelSize
+    });
+    expect([surface.nx, surface.ny, surface.nz]).toEqual([...dimensions]);
+    expect(surface.spacing).toEqual([voxelSize, voxelSize, voxelSize]);
+    // All placement coordinates and displacements are exactly representable dyadics.
+    for (const [axis, count] of dimensions.entries()) {
+      expect(surface.origin[axis]).toBe(origin[axis] + voxelSize / 2);
+      expect(surface.origin[axis] + surface.spacing[axis] * (count - 1)).toBe(
+        origin[axis] + voxelSize * (count - 0.5)
+      );
+    }
+  }
+});
+
+it('reports missing output, conflicting parameter forms, and each status word layout', () => {
+  const {props, esdfProps, view} = createFixture();
+  expect(() => new GPUDepthTSDFFusion({...props, output: undefined as never})).toThrow(
+    'depth-tsdf-fusion output must be given'
+  );
+  expect(
+    () =>
+      new GPUDepthTSDFFusion({
+        ...props,
+        parameters: view('conflicting-settings', 'float32', 2) as never
+      })
+  ).toThrow('depth-tsdf-fusion parameters must be supplied without truncation or maximumWeight');
+  expect(() => new GPUTSDFESDF({...esdfProps, output: undefined as never})).toThrow(
+    'tsdf-esdf output must be given'
+  );
+  for (const field of Object.keys(props.output.status)) {
+    const status = {...props.output.status, [field]: view(`wide-fusion-${field}`, 'uint32', 2)};
+    expect(() => new GPUDepthTSDFFusion({...props, output: {...props.output, status}})).toThrow(
+      `depth-tsdf-fusion output.status.${field} must have 1 rows`
+    );
+  }
+  for (const field of Object.keys(esdfProps.output.status)) {
+    const status = {...esdfProps.output.status, [field]: view(`wide-esdf-${field}`, 'uint32', 2)};
+    expect(() => new GPUTSDFESDF({...esdfProps, output: {...esdfProps.output, status}})).toThrow(
+      `tsdf-esdf output.status.${field} must have 1 rows`
+    );
+  }
+});
+
+it('rejects the same encoded Gram-diagonal excess on the host route', () => {
+  const {props} = createFixture();
+  const offDiagonal = Math.fround(Math.sqrt(0.002));
+  const pose = Float32Array.of(1, -offDiagonal, 0, 0, offDiagonal, 1, 0, 0, 0, 0, 1, 0);
+  expect(offDiagonal ** 2).toBeGreaterThan(0.002);
+  expect(Math.fround(1 + offDiagonal ** 2) - 1).toBeLessThan(0.002);
+  expect(() => new GPUDepthTSDFFusion({...props, cameraToWorld: pose})).toThrow(
+    /^depth-tsdf-fusion pose rotation.*0\.002/
+  );
+});
+
+it('keeps a positive squared offset when a transverse axis consumes all of the ESDF radius', () => {
+  const grid: OracleGrid = {dimensions: [2, 2, 1], origin: [0, 0, 0], voxelSize: 1};
+  const tiny = 2 ** -100;
+  const field = {
+    distances: Float32Array.of(-tiny, 1, -tiny, 1),
+    validity: Uint32Array.of(1, 1, 1, 0)
+  };
+  const result = computeSphereESDFOracle(grid, field, 1);
+  expect(result.validity[2]).toBe(0);
+  expect(result.distances[2]).toBeNaN();
+});
+
+it('retains a zero surface in the float64 oracle after a common translation', () => {
+  const halfSize = 2 ** -62;
+  for (const translation of [0, 2 ** 60]) {
+    const grid: OracleGrid = {
+      dimensions: [1, 1, 1],
+      origin: [-halfSize, -halfSize, translation],
+      voxelSize: 2 * halfSize
+    };
+    const frame: OracleFrame = {
+      width: 1,
+      height: 1,
+      camera: {...CAMERA, cameraToWorld: [...IDENTITY_POSE.slice(0, 11), translation]},
+      depth: Float32Array.of(halfSize)
+    };
+    const volume = fuseDepthOnCPU(grid, frame, halfSize, 1);
+    expect([...volume.distances]).toEqual([0]);
+    expect([...volume.validity]).toEqual([1]);
+  }
 });

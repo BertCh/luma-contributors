@@ -16,7 +16,23 @@ import {
   type SpatialPerceptionToolCall,
   type SpatialQueryPublication
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {GPU_BACKGROUND_LABEL} from '../../../src/analysis-core/contracts/camera-geometry';
+import {GPUQueryScope} from '../../../src/gpu-spatial-analysis/spatial-perception-query/gpu-query-scope';
+import {
+  captureQueryObjects,
+  selectQueryObjects
+} from '../../../src/gpu-spatial-analysis/spatial-perception-query/gpu-query-objects';
+import {formatSpatialPerceptionGrounding} from '../../../src/gpu-spatial-analysis/spatial-perception-query/spatial-query-grounding';
+import {writeMolmoGrounding} from '../../../src/gpu-spatial-analysis/spatial-perception-query/molmo-grounding';
+import {
+  GPU_OBJECT_BOX_RECORD_LAYOUT as BOX,
+  GPU_OBJECT_BOX_STATUS
+} from '../../../src/pointcloud-analysis/object-boxes-3d/object-box-record';
+import {GPU_CROSS_VIEW_POINT_QUERY_ROW_STATUS} from '../../../src/raster-analysis/cross-view-point-query/index';
+import {createKernelAuditContext} from '../../analysis-core/kernel-audit/kernel-audit-context';
+import {
+  GPU_BACKGROUND_LABEL,
+  packGPUFrameStamp
+} from '../../../src/analysis-core/contracts/camera-geometry';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
   FIRST_PIXEL,
@@ -582,4 +598,541 @@ it('marks unresolved relations and standalone mask loss incomplete', async () =>
     answer: {complete: 1},
     segmentation: {requiredCount: 1}
   });
+});
+
+it('round-trips the frame time of both video measurement coordinate types', () => {
+  const times = [0, 500_000];
+  const points = times.map(timestampMicroseconds => ({
+    x: 1,
+    y: 2,
+    mm_ix: 3,
+    media: {
+      kind: 'video' as const,
+      width: 4,
+      height: 8,
+      timestampMicroseconds
+    }
+  }));
+  const document = formatSpatialPerceptionGrounding({
+    name: 'measure',
+    value: {
+      kind: 'point-to-point',
+      distanceMeters: 0,
+      depthPoints: points.map(point => ({...point, depth: 4})),
+      normalPoints: points.map(point => ({...point, nx: 0, ny: -1, nz: 0}))
+    },
+    status: {complete: 1}
+  });
+  const wire = readMolmoGrounding(writeMolmoGrounding(document));
+  expect(wire.multi_modal).toMatchObject([
+    {
+      type: 'points_3d',
+      coordinates: [
+        {mm_ix: 3, x: 1.5, y: 2.5, depth: 4, time: 0},
+        {mm_ix: 3, x: 1.5, y: 2.5, depth: 4, time: 0.5}
+      ]
+    },
+    {
+      type: 'points_normal',
+      coordinates: [
+        {mm_ix: 3, nx: 0, ny: -1, nz: 0, time: 0},
+        {mm_ix: 3, nx: 0, ny: -1, nz: 0, time: 0.5}
+      ]
+    }
+  ]);
+});
+
+it('keeps class names with the query snapshot across deferred readback', async () => {
+  const {device} = createKernelAuditContext('class-snapshot');
+  const scope = new GPUQueryScope(device, 'class-snapshot');
+  const view = <Format extends 'uint32' | 'uint32x2' | 'float32' | 'float32x4'>(
+    format: Format,
+    length: number
+  ) => createTransientView(scope.graph, scope.name('fixture'), format, length);
+  const classNames = new Map([[9, 'chair']]);
+  const bindings = {
+    identities: view('uint32x2', 1),
+    boxes: view('uint32', BOX.strideWords),
+    classNames,
+    metricFrame: 'world'
+  };
+  const output = scope.output.bind(scope);
+  vi.spyOn(scope, 'output').mockImplementation((name, length) => {
+    const result = output(name, length);
+    if (name === 'selected-objects') {
+      return {
+        ...result,
+        read: async () => {
+          const words = new Uint32Array(length);
+          words[0] = 23;
+          words[2 + BOX.classId] = 9;
+          return words;
+        }
+      };
+    }
+    return {...result, read: async () => Uint32Array.of(1)};
+  });
+  try {
+    const first = selectQueryObjects(scope, captureQueryObjects(scope, bindings), 'chair').read();
+    classNames.set(9, 'table');
+    expect((await first).value[0].object).toMatchObject({
+      objectId: 23,
+      className: 'chair'
+    });
+    const next = selectQueryObjects(scope, captureQueryObjects(scope, bindings), 'table');
+    expect((await next.read()).value[0].object).toMatchObject({
+      objectId: 23,
+      className: 'table'
+    });
+  } finally {
+    scope.close();
+    device.destroy();
+  }
+});
+
+it('reports a certified empty text selection when no detector rows map to a spare output slot', async () => {
+  const {device} = createKernelAuditContext('empty-text');
+  const scope = new GPUQueryScope(device, 'empty-text');
+  const view = <Format extends 'uint32' | 'uint32x2' | 'float32' | 'float32x4'>(
+    format: Format,
+    length: number
+  ) => createTransientView(scope.graph, scope.name('fixture'), format, length);
+  const count = view('uint32', 1);
+  const complete = view('uint32', 1);
+  vi.spyOn(scope, 'copyWords').mockImplementation(
+    source => async () => Uint32Array.of(source === complete ? 1 : 0)
+  );
+  try {
+    const objects = captureQueryObjects(scope, {
+      identities: view('uint32x2', 1),
+      boxes: view('uint32', BOX.strideWords),
+      classNames: new Map(),
+      metricFrame: 'world',
+      status: {complete}
+    });
+    const read = (liveCount: 0 | 1, certified = true) => {
+      vi.mocked(scope.copyWords).mockImplementation(
+        source => async () => Uint32Array.of(source === complete ? 1 : liveCount)
+      );
+      return selectQueryObjects(scope, objects, undefined, {
+        points: view('float32x4', 1),
+        confidence: view('float32', 1),
+        instance: view('uint32', 1),
+        detectorObjectRows: view('uint32', 0),
+        status: {count, complete: certified ? complete : undefined},
+        media: {kind: 'image', width: 1, height: 1, mediaIndex: 0}
+      }).read();
+    };
+    const unknown = await read(0, false);
+    expect(unknown.value).toEqual([]);
+    expect.soft(unknown.status.complete).toBeUndefined();
+    expect(await read(0)).toEqual({
+      value: [],
+      status: expect.objectContaining({complete: 1, unresolvedCount: 0})
+    });
+    expect(await read(1)).toEqual({
+      value: [],
+      status: expect.objectContaining({complete: 0, unresolvedCount: 1})
+    });
+  } finally {
+    scope.close();
+    device.destroy();
+  }
+});
+
+it('rejects duplicate class names in either catalog order', () => {
+  const {device} = createKernelAuditContext('duplicate-catalog');
+  const scope = new GPUQueryScope(device, 'duplicate-catalog');
+  try {
+    const identities = createTransientView(scope.graph, 'catalog-identities', 'uint32x2', 2);
+    const boxes = createTransientView(scope.graph, 'catalog-boxes', 'uint32', 2 * BOX.strideWords);
+    for (const order of [
+      [3, 9],
+      [9, 3]
+    ]) {
+      expect(() =>
+        captureQueryObjects(scope, {
+          identities,
+          boxes,
+          metricFrame: 'world',
+          classNames: new Map(order.map(id => [id, 'chair']))
+        })
+      ).toThrow(/duplicate-catalog objects\.classNames.*unique.*chair/);
+    }
+  } finally {
+    scope.close();
+    device.destroy();
+  }
+});
+
+it('names the media and point-port limits before submitting a malformed scene', async () => {
+  const {device} = createKernelAuditContext('scene-contract');
+  const media = {kind: 'image', width: 2, height: 3, mediaIndex: 0} as const;
+  const request = {
+    name: 'measure',
+    arguments: {
+      a: {kind: 'point', point: {x: 0, y: 0, view: 'first'}},
+      b: {kind: 'point', point: {x: 1, y: 2, view: 'second'}}
+    }
+  } as const;
+  const submit = vi.spyOn(device, 'submit');
+  try {
+    for (const [changedMedia, message] of [
+      [{...media, width: 4097}, /scene-contract view\.media\.width.*4096/],
+      [{...media, height: 0}, /scene-contract view\.media\.height.*4096/],
+      [
+        {...media, mediaIndex: GPU_BACKGROUND_LABEL},
+        /scene-contract view\.media\.mediaIndex.*4294967294/
+      ],
+      [
+        {...media, kind: 'video' as const, timestampMicroseconds: -1},
+        /scene-contract view\.media\.timestampMicroseconds.*nonnegative/
+      ]
+    ] as const) {
+      const query = createGPUQueryScene({
+        device,
+        id: 'scene-contract',
+        bindScene: () => ({
+          views: new Map([['first', {media: changedMedia, metricFrame: 'world'}]])
+        })
+      });
+      await expect(query.dispatch(request)).rejects.toThrow(message);
+    }
+    for (const [port, message] of [
+      ['positions', /scene-contract pointSamples\.positions.*6 rows/],
+      ['depth', /scene-contract pointSamples\.depth.*6 rows/],
+      ['normals', /scene-contract pointSamples\.normals.*6 rows/],
+      ['validity', /scene-contract pointSamples\.validity.*6 rows/]
+    ] as const) {
+      const query = createGPUQueryScene({
+        device,
+        id: 'scene-contract',
+        bindScene(graph) {
+          const pointGrid = {
+            positions: createTransientView(
+              graph,
+              'test-positions',
+              'float32x3',
+              port === 'positions' ? 5 : 6
+            ),
+            depth: createTransientView(graph, 'test-depth', 'float32', port === 'depth' ? 5 : 6),
+            normals: createTransientView(
+              graph,
+              'test-normals',
+              'float32x3',
+              port === 'normals' ? 5 : 6
+            ),
+            validity: createTransientView(
+              graph,
+              'test-validity',
+              'uint32',
+              port === 'validity' ? 5 : 6
+            )
+          };
+          return {views: new Map([['first', {media, metricFrame: 'world', pointGrid}]])};
+        }
+      });
+      await expect(query.dispatch(request)).rejects.toThrow(message);
+    }
+    expect(submit).not.toHaveBeenCalled();
+  } finally {
+    device.destroy();
+  }
+});
+
+it('publishes text, box and mask metadata from the frame captured before pending GPU readback', async () => {
+  const {device} = createKernelAuditContext('frame-snapshot');
+  const media = {
+    kind: 'video' as const,
+    width: 1,
+    height: 2,
+    mediaIndex: 2,
+    timestampMicroseconds: 0
+  };
+  const readbacks = new Map<object, Uint32Array>();
+  let unblock = () => {};
+  let signalReadback = () => {};
+  const blocked = new Promise<void>(resolve => {
+    unblock = resolve;
+  });
+  const reading = new Promise<void>(resolve => {
+    signalReadback = resolve;
+  });
+  let firstRead = true;
+  const output = GPUQueryScope.prototype.output;
+  const mockOutput = vi.spyOn(GPUQueryScope.prototype, 'output').mockImplementation(function (
+    this: GPUQueryScope,
+    name,
+    length
+  ) {
+    const result = output.call(this, name, length);
+    if (name !== 'selected-objects') return result;
+    return {
+      ...result,
+      read: async () => {
+        if (firstRead) {
+          firstRead = false;
+          signalReadback();
+          await blocked;
+        }
+        const words = new Uint32Array(length);
+        const floats = new Float32Array(words.buffer);
+        words.set([7, 11]);
+        floats.set([0, 0, 3], 2 + BOX.center);
+        floats.set([1, 2, 3], 2 + BOX.size);
+        const projected = 2 + BOX.strideWords + 2;
+        floats.set([0, 1], projected);
+        floats.set([1, 0, 0, 0, 1, 0, 0, 0, 1], projected + 2);
+        return words;
+      }
+    };
+  });
+  const mockCopy = vi
+    .spyOn(GPUQueryScope.prototype, 'copyWords')
+    .mockImplementation(source => async () => readbacks.get(source) ?? Uint32Array.of(1));
+  const mockSubmit = vi.spyOn(GPUQueryScope.prototype, 'submit').mockImplementation(() => {});
+  try {
+    const query = createGPUQueryScene({
+      device,
+      bindScene(graph) {
+        const pixels = createTransientView(graph, 'labels', 'uint32', 2);
+        readbacks.set(
+          pixels,
+          media.timestampMicroseconds === 0
+            ? Uint32Array.of(11, GPU_BACKGROUND_LABEL)
+            : Uint32Array.of(GPU_BACKGROUND_LABEL, 11)
+        );
+        return {
+          objects: {
+            identities: createTransientView(graph, 'identities', 'uint32x2', 1),
+            boxes: createTransientView(graph, 'boxes', 'uint32', BOX.strideWords),
+            classNames: new Map(),
+            metricFrame: 'world',
+            labels: {pixels, media},
+            camera: {media, intrinsics: [2, 3, 0, 0]}
+          },
+          textPointing: () => ({
+            points: createTransientView(graph, 'points', 'float32x4', 1),
+            confidence: createTransientView(graph, 'confidence', 'float32', 1),
+            instance: createTransientView(graph, 'instance', 'uint32', 1),
+            detectorObjectRows: createTransientView(graph, 'detector', 'uint32', 1),
+            media,
+            status: {count: createTransientView(graph, 'count', 'uint32', 1)}
+          })
+        };
+      }
+    });
+    const call = {name: 'findObjects', arguments: {text: 'chair'}};
+    const first = query.dispatchGrounding(call, {includeMasks: true});
+    await reading;
+    Object.assign(media, {timestampMicroseconds: 500_000, mediaIndex: 4, width: 2, height: 1});
+    unblock();
+    expect(readMolmoGrounding(await first).multi_modal).toMatchObject([
+      {type: 'video_points', coordinates: [{mm_ix: 2, time: 0, x_norm: 0.5, y_norm: 0.25}]},
+      {type: 'bounding_boxes_3d', coordinates: [{mm_ix: 2, time: 0, center_2d: [0.5, 1.5]}]},
+      {type: 'segmentation', times: [0], mm_ids: [2], masks: [{size: [2, 1], counts: '011'}]}
+    ]);
+    expect(
+      readMolmoGrounding(await query.dispatchGrounding(call, {includeMasks: true})).multi_modal
+    ).toMatchObject([
+      {type: 'video_points', coordinates: [{mm_ix: 4, time: 0.5, x_norm: 0.25, y_norm: 0.5}]},
+      {type: 'bounding_boxes_3d', coordinates: [{mm_ix: 4, time: 0.5, center_2d: [0.5, 1.5]}]},
+      {type: 'segmentation', times: [0.5], mm_ids: [4], masks: [{size: [1, 2], counts: '11'}]}
+    ]);
+  } finally {
+    unblock();
+    mockSubmit.mockRestore();
+    mockCopy.mockRestore();
+    mockOutput.mockRestore();
+    device.destroy();
+  }
+});
+
+it('keeps location, track and scene metadata from each pending query snapshot', async () => {
+  const {device} = createKernelAuditContext('pending-metadata');
+  const media = {
+    kind: 'video' as const,
+    width: 640,
+    height: 480,
+    mediaIndex: 1,
+    timestampMicroseconds: 0
+  };
+  const intrinsics = [{mm_ix: 1, hfov: 60, vfov: 45}];
+  const projected = new Uint32Array(Float32Array.of(159.5, 119.5).buffer);
+  const readbacks = new Map<object, Uint32Array>();
+  let release = () => {};
+  const pending = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const submit = vi.spyOn(GPUQueryScope.prototype, 'submit').mockImplementation(() => pending);
+  const copy = vi.spyOn(GPUQueryScope.prototype, 'copyWords').mockImplementation(source => {
+    const words = readbacks.get(source);
+    if (!words) throw new Error('Unexpected fixture readback');
+    return async () => words;
+  });
+  const originalOutput = GPUQueryScope.prototype.output;
+  const output = vi.spyOn(GPUQueryScope.prototype, 'output').mockImplementation(function (
+    this: GPUQueryScope,
+    name,
+    length
+  ) {
+    const result = originalOutput.call(this, name, length);
+    switch (name) {
+      case 'track-frames':
+        return {...result, read: async () => Uint32Array.of(1, 1, 0, 0, 0, 0, 0, 0, 0, 0)};
+      case 'track-video-pixels':
+        return {...result, read: async () => projected};
+      default:
+        throw new Error(`Unexpected fixture output ${name}`);
+    }
+  });
+  try {
+    const query = createGPUQueryScene({
+      device,
+      bindScene(graph) {
+        const projectedPixels = createTransientView(graph, 'pixels', 'float32x2', 1);
+        const rowStatus = createTransientView(graph, 'row-status', 'uint32', 1);
+        const stamps = createTransientView(graph, 'stamps', 'uint32x4', 1);
+        readbacks.set(projectedPixels, projected);
+        readbacks.set(rowStatus, Uint32Array.of(GPU_CROSS_VIEW_POINT_QUERY_ROW_STATUS.visible));
+        readbacks.set(
+          stamps,
+          packGPUFrameStamp({
+            frameIndex: media.mediaIndex,
+            timestampMicroseconds: media.timestampMicroseconds
+          })
+        );
+        return {
+          views: new Map([
+            [
+              'source',
+              {media: {kind: 'image', width: 8, height: 4, mediaIndex: 0}, metricFrame: 'world'}
+            ],
+            ['video', {media, metricFrame: 'world'}]
+          ]),
+          projectPoint: () => ({pixels: projectedPixels, rowStatus}),
+          tracks: {
+            frameCount: 1,
+            frame: 'world',
+            frameStamps: stamps,
+            objectId: createTransientView(graph, 'ids', 'uint32', 1),
+            xyz: createTransientView(graph, 'xyz', 'float32x3', 1),
+            velocity: createTransientView(graph, 'velocity', 'float32x3', 1),
+            validity: createTransientView(graph, 'validity', 'uint32', 1),
+            velocityValidity: createTransientView(graph, 'velocity-validity', 'uint32', 1),
+            occlusion: createTransientView(graph, 'occlusion', 'uint32', 1),
+            projection: {pixels: projectedPixels, media}
+          },
+          objects: {
+            boxes: createTransientView(graph, 'empty-boxes', 'uint32', 0),
+            identities: createTransientView(graph, 'empty-identities', 'uint32x2', 0),
+            metricFrame: 'world',
+            classNames: new Map()
+          },
+          cameraIntrinsics: intrinsics
+        };
+      }
+    });
+    const calls: SpatialPerceptionToolCall[] = [
+      {name: 'locateInView', arguments: {point: {x: 1, y: 2, view: 'source'}, viewB: 'video'}},
+      {name: 'track', arguments: {object: 27}},
+      {name: 'describeScene', arguments: {}}
+    ];
+    const first = calls.map(call => query.dispatchGrounding(call));
+    expect(submit).toHaveBeenCalledTimes(3);
+    Object.assign(media, {width: 320, height: 240, mediaIndex: 2, timestampMicroseconds: 500_000});
+    Object.assign(intrinsics[0], {mm_ix: 2, hfov: 75, vfov: 55});
+    release();
+    const second = calls.map(call => query.dispatchGrounding(call));
+    // The same integer-centred readback becomes (160, 120) in edge-origin pixels.
+    for (const {results, mediaIndex, time, normalized, hfov, vfov} of [
+      {results: first, mediaIndex: 1, time: 0, normalized: 0.25, hfov: 60, vfov: 45},
+      {results: second, mediaIndex: 2, time: 0.5, normalized: 0.5, hfov: 75, vfov: 55}
+    ]) {
+      const [location, track, scene] = (await Promise.all(results)).map(readMolmoGrounding);
+      const point = {
+        mm_ix: mediaIndex,
+        time,
+        x: 160,
+        y: 120,
+        x_norm: normalized,
+        y_norm: normalized
+      };
+      expect
+        .soft(location.multi_modal)
+        .toMatchObject([{type: 'video_points', coordinates: [point]}]);
+      expect
+        .soft(track.multi_modal)
+        .toMatchObject([{type: 'video_tracks', coordinates: [{...point, object_id: 27}]}]);
+      expect
+        .soft(scene.multi_modal)
+        .toMatchObject([
+          {type: 'camera_intrinsics', coordinates: [{mm_ix: mediaIndex, hfov, vfov}]}
+        ]);
+    }
+  } finally {
+    release();
+    output.mockRestore();
+    copy.mockRestore();
+    submit.mockRestore();
+    device.destroy();
+  }
+});
+
+it('publishes the full v1 box flags word and reports approximation independently', async () => {
+  const {device} = createKernelAuditContext('record-flag-publication');
+  const originalOutput = GPUQueryScope.prototype.output;
+  const submit = vi.spyOn(GPUQueryScope.prototype, 'submit').mockImplementation(() => {});
+  const copy = vi
+    .spyOn(GPUQueryScope.prototype, 'copyWords')
+    .mockImplementation(() => async () => Uint32Array.of(1));
+  let flags = 0;
+  const output = vi.spyOn(GPUQueryScope.prototype, 'output').mockImplementation(function (
+    this: GPUQueryScope,
+    name,
+    length
+  ) {
+    const result = originalOutput.call(this, name, length);
+    if (name === 'selected-count') return {...result, read: async () => Uint32Array.of(1)};
+    if (name !== 'selected-objects') throw new Error(`Unexpected fixture output ${name}`);
+    const words = new Uint32Array(length);
+    words.set([27, 11]);
+    words[2 + BOX.flags] = flags;
+    words[2 + BOX.status] = GPU_OBJECT_BOX_STATUS.ok;
+    return {...result, read: async () => words};
+  });
+  try {
+    const query = createGPUQueryScene({
+      device,
+      bindScene(graph) {
+        return {
+          objects: {
+            boxes: createTransientView(graph, 'boxes', 'uint32', BOX.strideWords),
+            identities: createTransientView(graph, 'identities', 'uint32x2', 1),
+            status: {complete: createTransientView(graph, 'scene-complete', 'uint32', 1)},
+            metricFrame: 'world',
+            classNames: new Map()
+          }
+        };
+      }
+    });
+    for (const [word, approximation] of [
+      [4096, undefined],
+      [4097, undefined],
+      [4128, 1]
+    ] as const) {
+      flags = word;
+      const answer = await query.dispatch({name: 'describeScene', arguments: {}});
+      expect
+        .soft(answer.value.objects)
+        .toMatchObject([{objectId: 27, geometryStatus: 'ok', geometryFlags: word}]);
+      expect(answer.status.complete).toBe(1);
+      expect(answer.status.approximation).toBe(approximation);
+    }
+  } finally {
+    output.mockRestore();
+    copy.mockRestore();
+    submit.mockRestore();
+    device.destroy();
+  }
 });

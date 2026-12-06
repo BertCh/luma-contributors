@@ -10,6 +10,8 @@ import {
   GPU_PINHOLE_RECORD_LAYOUT,
   GPU_POSE_RECORD_LAYOUT
 } from '../../analysis-core/contracts/camera-geometry';
+import {VALID_MATRIX_POSE_BASIS_WGSL} from '../../analysis-core/contracts/pose-record-convert-kernels';
+import {ADDITION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/addition-rounding-error-wgsl';
 import {getBinarySearchWGSL} from '../../analysis-core/kernels/binary-search-wgsl';
 import {UINT64_LESS_SHADER_MODULE} from '../../analysis-core/kernels/uint64-wgsl';
 import {
@@ -62,6 +64,18 @@ fn readCameraToWorld(frame: u32) -> array<f32, ${GPU_POSE_RECORD_LAYOUT.wordCoun
 }
 `;
 
+export const OBJECT_TRACKS_POSE_VALIDATION_WGSL = /* wgsl */ `
+${FINITE_POSITION_WGSL}
+${VALID_MATRIX_POSE_BASIS_WGSL}
+fn validPose(pose: array<f32, ${GPU_POSE_RECORD_LAYOUT.wordCount}>) -> bool {
+  let rotation = poseRecordRotation(pose);
+  if (!isFinitePosition(poseRecordTranslation(pose)) ||
+      !isFinitePosition(rotation[0]) || !isFinitePosition(rotation[1]) ||
+      !isFinitePosition(rotation[2])) { return false; }
+  return poseConvertIsRigid(rotation);
+}
+`;
+
 const FRAME_MOTION_WGSL = /* wgsl */ `
 fn readFrameTranslation(frame: u32) -> vec3f {
   let start = frameMotionOffset + frame * ${MOTION_WORD_COUNT}u + ${STAMP.wordCount}u;
@@ -92,7 +106,15 @@ export function getValidateMetadataBody(plan: ObjectTracks3DPlan): string {
   }
   if (index < ${frameCount}u) {
     let stamp = inputFrameStamp(index);
-    let translation = ${cameraToWorld ? 'poseRecordTranslation(readCameraToWorld(index))' : 'vec3f(0.0)'};
+    ${
+      cameraToWorld
+        ? /* wgsl */ `
+    let pose = readCameraToWorld(index);
+    let translation = poseRecordTranslation(pose);
+    let poseValid = validPose(pose);
+    `
+        : 'let translation = vec3f(0.0); let poseValid = true;'
+    }
     let start = frameMotionOffset + index * ${MOTION_WORD_COUNT}u;
     frameMotion[start + ${STAMP.frameIndexLow}u] = stamp.x;
     frameMotion[start + ${STAMP.frameIndexHigh}u] = stamp.y;
@@ -101,6 +123,7 @@ export function getValidateMetadataBody(plan: ObjectTracks3DPlan): string {
     frameMotion[start + ${STAMP.wordCount}u] = bitcast<u32>(translation.x);
     frameMotion[start + ${STAMP.wordCount + 1}u] = bitcast<u32>(translation.y);
     frameMotion[start + ${STAMP.wordCount + 2}u] = bitcast<u32>(translation.z);
+    frameMotion[start + ${STAMP.wordCount + 3}u] = u32(poseValid);
     if (index > 0u) {
       let previous = inputFrameStamp(index - 1u);
       if (!isLessUint64(previous.yx, stamp.yx) || timeWordsCompare(previous.zw, stamp.zw) >= 0i) {
@@ -253,6 +276,10 @@ export function getTransformBody(plan: ObjectTracks3DPlan): string {
   let trajectoryRow = groupKeys[groupKeysOffset + index];
   if (trajectoryRow == ${plan.rowCount}u) { return; }
   let frame = trajectoryRow % ${plan.frameCount}u;
+  if (frameMotion[frameMotionOffset + frame * ${MOTION_WORD_COUNT}u + ${STAMP.wordCount + 3}u] == 0u) {
+    groupKeys[groupKeysOffset + index] = ${plan.rowCount}u;
+    return;
+  }
   ${
     plan.cameraToWorld?.validity
       ? /* wgsl */ `
@@ -297,6 +324,7 @@ export const OBJECT_TRACKS_MEDIAN_WGSL = /* wgsl */ `
 ${DECODE_ORDERED_KEY_WGSL}
 ${GET_QUIET_NAN_WGSL}
 ${FLOAT32_SCALE_DOWN_WGSL}
+${ADDITION_ROUNDING_ERROR_WGSL}
 fn middleValue(lower: f32, upper: f32) -> f32 {
   // Sum first for one rounding at ordinary magnitudes. Use exponent scaling in the large
   // same-sign case so reassociation cannot form the unscaled sum.
@@ -307,17 +335,33 @@ fn middleValue(lower: f32, upper: f32) -> f32 {
 }
 `;
 
-export function getMedianBody(axis: number): string {
+export function getMedianBody(axis: number, hasPoses: boolean): string {
   return /* wgsl */ `
   let first = segmentOffsets[segmentOffsetsOffset + index];
   let end = segmentOffsets[segmentOffsetsOffset + index + 1u];
   let count = end - first;
-  let destination = mediansOffset + index * 3u + ${axis}u;
+  let destination = mediansOffset + index * ${hasPoses ? 6 : 3}u + ${axis}u;
   medians[destination] = getQuietNaN();
+  ${hasPoses ? 'medians[destination + 3u] = 0.0;' : ''}
   if (count > 0u) {
     let lower = decodeOrderedKey(sortedCoordinates[sortedCoordinatesOffset + first + (count - 1u) / 2u]);
     let upper = decodeOrderedKey(sortedCoordinates[sortedCoordinatesOffset + first + count / 2u]);
-    medians[destination] = middleValue(lower, upper);
+    let midpoint = middleValue(lower, upper);
+    medians[destination] = midpoint;
+    ${
+      hasPoses
+        ? /* wgsl */ `
+    // Keep the discarded low bits until the pose translation and temporal difference.
+    if ((lower < 0.0) == (upper < 0.0) && max(abs(lower), abs(upper)) > 1.7014117e38) {
+      medians[destination + 3u] = getAdditionRoundingError(
+        scaleDownFloat32(lower, 1u), scaleDownFloat32(upper, 1u), midpoint
+      );
+    } else {
+      medians[destination + 3u] = getAdditionRoundingError(lower, upper, midpoint * 2.0) * 0.5;
+    }
+    `
+        : ''
+    }
   }
 `;
 }
@@ -333,9 +377,20 @@ export function getPublishObservationBody(hasPointTracks: boolean): string {
 `;
 }
 
+const TRANSLATED_MEDIAN_WGSL = /* wgsl */ `
+fn translatedMedian(midpoint: f32, translation: f32, correction: f32) -> f32 {
+  let translated = midpoint + translation;
+  if (correction == 0.0) { return translated; }
+  if (translated == 0.0) { return correction; }
+  return translated + (getAdditionRoundingError(midpoint, translation, translated) + correction);
+}
+`;
+
 export const OBJECT_TRACKS_PUBLISH_CENTROID_WGSL = /* wgsl */ `
 ${IS_FINITE_VALUE_WGSL}
 ${FRAME_MOTION_WGSL}
+${ADDITION_ROUNDING_ERROR_WGSL}
+${TRANSLATED_MEDIAN_WGSL}
 `;
 
 export function getPublishCentroidBody(frameCount: number, hasPoses: boolean): string {
@@ -354,9 +409,22 @@ export function getPublishCentroidBody(frameCount: number, hasPoses: boolean): s
     ${GPU_BACKGROUND_LABEL}u, objectIds[objectIdsOffset + slot], idsValid
   );
   let component = index * 3u;
-  let start = mediansOffset + component;
+  let start = mediansOffset + index * ${hasPoses ? 6 : 3}u;
   var position = vec3f(medians[start], medians[start + 1u], medians[start + 2u]);
-  ${hasPoses ? 'if (isFiniteValue(position.x)) { position += readFrameTranslation(frame); }' : ''}
+  ${
+    hasPoses
+      ? /* wgsl */ `
+  if (isFiniteValue(position.x)) {
+    let translation = readFrameTranslation(frame);
+    position = vec3f(
+      translatedMedian(position.x, translation.x, medians[start + 3u]),
+      translatedMedian(position.y, translation.y, medians[start + 4u]),
+      translatedMedian(position.z, translation.z, medians[start + 5u])
+    );
+  }
+  `
+      : ''
+  }
   xyz[xyzOffset + component] = position.x;
   xyz[xyzOffset + component + 1u] = position.y;
   xyz[xyzOffset + component + 2u] = position.z;
@@ -369,6 +437,8 @@ ${GET_QUIET_NAN_WGSL}
 ${FRAME_MOTION_WGSL}
 ${TIME_WORDS_WGSL}
 ${FLOAT32_SCALE_DOWN_WGSL}
+${ADDITION_ROUNDING_ERROR_WGSL}
+${TRANSLATED_MEDIAN_WGSL}
 fn differenceMayOverflow(first: f32, second: f32) -> bool {
   return ((first < 0.0) != (second < 0.0)) && max(abs(first), abs(second)) > 1.7014117e38;
 }
@@ -383,21 +453,66 @@ fn differenceRate(current: f32, previous: f32, elapsed: f32) -> f32 {
   return (current - previous) / elapsed;
 }
 
+fn exposesMedianCorrection(midpoint: f32, translation: f32, correction: f32) -> bool {
+  if (correction == 0.0) { return false; }
+  let translated = midpoint + translation;
+  return abs(translated) < abs(midpoint) &&
+    translatedMedian(midpoint, translation, correction) != translated;
+}
+
 fn worldDifferenceRate(
-  current: f32, previous: f32, currentTranslation: f32, previousTranslation: f32, elapsed: f32
+  current: f32, previous: f32, currentTranslation: f32, previousTranslation: f32,
+  currentCorrection: f32, previousCorrection: f32, elapsed: f32
 ) -> f32 {
+  let correction = currentCorrection - previousCorrection;
   if (currentTranslation == previousTranslation) {
-    return differenceRate(current, previous, elapsed);
+    // Keep the committed rounded-median rate unless cancelling the common translation
+    // makes a discarded midpoint bit observable in a published world position.
+    if (correction == 0.0 ||
+        !(exposesMedianCorrection(current, currentTranslation, currentCorrection) ||
+          exposesMedianCorrection(previous, previousTranslation, previousCorrection))) {
+      return differenceRate(current, previous, elapsed);
+    }
+    if (current == previous) { return correction / elapsed; }
+    if (differenceMayOverflow(current, previous)) {
+      let halfDifference = scaleDownFloat32(current, 1u) - scaleDownFloat32(previous, 1u);
+      return (halfDifference + correction * 0.5) / (elapsed * 0.5);
+    }
+    let difference = current - previous;
+    let residual = getAdditionRoundingError(current, -previous, difference) + correction;
+    return (difference + residual) / elapsed;
   }
   if (differenceMayOverflow(current, previous) ||
       differenceMayOverflow(currentTranslation, previousTranslation)) {
     let rotatedHalf = scaleDownFloat32(current, 1u) - scaleDownFloat32(previous, 1u);
     let translationHalf = scaleDownFloat32(currentTranslation, 1u) - scaleDownFloat32(previousTranslation, 1u);
-    return differenceRate(rotatedHalf, -translationHalf, elapsed * 0.5);
+    if (correction == 0.0) {
+      return differenceRate(rotatedHalf, -translationHalf, elapsed * 0.5);
+    }
+    return ((rotatedHalf + translationHalf) + correction * 0.5) / (elapsed * 0.5);
   }
   let rotatedDifference = current - previous;
   let translationDifference = currentTranslation - previousTranslation;
-  return differenceRate(rotatedDifference, -translationDifference, elapsed);
+  // Opposing motion can cancel the rounded differences and expose their discarded bits.
+  if ((rotatedDifference < 0.0 && translationDifference > 0.0) ||
+      (rotatedDifference > 0.0 && translationDifference < 0.0)) {
+    let displacement = rotatedDifference + translationDifference;
+    let motionError = getAdditionRoundingError(current, -previous, rotatedDifference) +
+      getAdditionRoundingError(currentTranslation, -previousTranslation, translationDifference);
+    if (motionError != 0.0) {
+      let residual = motionError + correction;
+      if (displacement == 0.0) { return residual / elapsed; }
+      return (displacement + residual) / elapsed;
+    }
+  }
+  if (correction == 0.0) {
+    return differenceRate(rotatedDifference, -translationDifference, elapsed);
+  }
+  if (differenceMayOverflow(rotatedDifference, -translationDifference)) {
+    let halfDifference = scaleDownFloat32(rotatedDifference, 1u) + scaleDownFloat32(translationDifference, 1u);
+    return (halfDifference + correction * 0.5) / (elapsed * 0.5);
+  }
+  return ((rotatedDifference + translationDifference) + correction) / elapsed;
 }
 `;
 
@@ -418,17 +533,17 @@ export function getVelocityBody(frameCount: number, hasPoses: boolean): string {
   let previousFrame = predecessor % ${frameCount}u;
   let elapsed = timeWordsDifferenceToF32(readFrameTime(frame), readFrameTime(previousFrame)) * 0.000001;
   if (!(elapsed > 0.0)) { return; }
-  let current = mediansOffset + 3u * index;
-  let previous = mediansOffset + 3u * predecessor;
+  let current = mediansOffset + ${hasPoses ? 6 : 3}u * index;
+  let previous = mediansOffset + ${hasPoses ? 6 : 3}u * predecessor;
   ${
     hasPoses
       ? /* wgsl */ `
   let translation = readFrameTranslation(frame);
   let previousTranslation = readFrameTranslation(previousFrame);
   let rate = vec3f(
-    worldDifferenceRate(medians[current], medians[previous], translation.x, previousTranslation.x, elapsed),
-    worldDifferenceRate(medians[current + 1u], medians[previous + 1u], translation.y, previousTranslation.y, elapsed),
-    worldDifferenceRate(medians[current + 2u], medians[previous + 2u], translation.z, previousTranslation.z, elapsed)
+    worldDifferenceRate(medians[current], medians[previous], translation.x, previousTranslation.x, medians[current + 3u], medians[previous + 3u], elapsed),
+    worldDifferenceRate(medians[current + 1u], medians[previous + 1u], translation.y, previousTranslation.y, medians[current + 4u], medians[previous + 4u], elapsed),
+    worldDifferenceRate(medians[current + 2u], medians[previous + 2u], translation.z, previousTranslation.z, medians[current + 5u], medians[previous + 5u], elapsed)
   );
   `
       : /* wgsl */ `

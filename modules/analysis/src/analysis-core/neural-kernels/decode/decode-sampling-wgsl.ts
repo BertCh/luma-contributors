@@ -4,7 +4,6 @@
 
 import {COUNTER_RANDOM_STREAM_WGSL} from '../../counter-random-stream/counter-random-stream-kernels';
 import {
-  DECODE_ORDERED_KEY_WGSL,
   GET_ORDERED_KEY_FROM_BITS_WGSL,
   GET_ZERO_NORMALIZED_ORDERED_KEY_FROM_BITS_WGSL,
   IS_FINITE_VALUE_BITS_WGSL,
@@ -26,9 +25,39 @@ export function getDecodeSamplingLeavesWGSL(vocabularySize: number, leafCount: n
   return {
     declarations:
       IS_FINITE_VALUE_WGSL +
-      DECODE_ORDERED_KEY_WGSL +
       /* wgsl */ `
-fn softmaxMass(score: f32, maximum: f32, temperature: f32) -> f32 {
+fn decodeSamplingLogitBits(key: u32) -> u32 {
+  return select(~key, key ^ 0x80000000u, (key & 0x80000000u) != 0u);
+}
+
+fn scaleTinyLogit(word: u32) -> f32 {
+  let magnitude = word & 0x7fffffffu;
+  if (magnitude < 0x00800000u) {
+    let scaled = f32(magnitude) * 0x1p-125f;
+    return select(scaled, -scaled, (word >> 31u) != 0u);
+  }
+  // Raise the exponent of a small normal float by 24. Working on the bits
+  // keeps the backend from factoring a scale out of the subsequent subtraction.
+  return bitcast<f32>(word + 0x0c000000u);
+}
+
+fn softmaxMass(scoreWord: u32, maximumWord: u32, temperature: f32) -> f32 {
+  let scoreMagnitude = scoreWord & 0x7fffffffu;
+  let maximumMagnitude = maximumWord & 0x7fffffffu;
+  // Adjacent floats above 2^-103 are at least one minimum normal apart.
+  // Keep both operands in integer form until they can be rescaled. A normal
+  // difference can still be wrong if subtraction flushes a subnormal operand.
+  if (temperature <= 1.0 && max(scoreMagnitude, maximumMagnitude) <= 0x0c000000u) {
+    let scaledDifference = scaleTinyLogit(scoreWord) - scaleTinyLogit(maximumWord);
+    if (min(scoreMagnitude, maximumMagnitude) < 0x00800000u ||
+        (scaledDifference < 0.0 && scaledDifference > -0x1p-102f)) {
+      let scaledTemperature = temperature * 0x1p24f;
+      if (scaledDifference * (1.0 / 128.0) <= -scaledTemperature) { return 0.0; }
+      return exp(scaledDifference / scaledTemperature);
+    }
+  }
+  let score = bitcast<f32>(scoreWord);
+  let maximum = bitcast<f32>(maximumWord);
   if (score < 0.0 && maximum > 0.0 && (score <= -0x1p127f || maximum >= 0x1p127f)) {
     // The unscaled difference can overflow. A shift of -128 or less has zero f32 mass.
     if (temperature < 1.0) { return 0.0; }
@@ -53,9 +82,10 @@ fn softmaxMass(score: f32, maximum: f32, temperature: f32) -> f32 {
       isFiniteValue(temperature) && temperature >= 0x1p-126f) {
     let key = sortedKeys[sortedKeysOffset + index];
     if (key != 0u) {
-      let score = decodeOrderedKey(key);
-      let maximum = decodeOrderedKey(sortedKeys[sortedKeysOffset]);
-      mass = softmaxMass(score, maximum, temperature);
+      mass = softmaxMass(
+        decodeSamplingLogitBits(key),
+        decodeSamplingLogitBits(sortedKeys[sortedKeysOffset]),
+        temperature);
     }
   }
   masses[massesOffset + ${leafCount}u + index] = mass;

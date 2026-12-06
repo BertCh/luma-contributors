@@ -26,6 +26,7 @@ import {
   validateCapacity,
   validateFiniteNumber,
   validateGraphOutputsDisjointFromInputs,
+  validateGraphViewsBelongToGraph,
   validateMaximumCount,
   validateRequirement,
   validateSinglePackedView,
@@ -38,6 +39,7 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   DEFAULT_EPIPOLAR_SEARCH_STEPS,
+  EPIPOLAR_FEATURE_SEARCH_CALIBRATED_PARAMETER_LENGTH,
   EPIPOLAR_FEATURE_SEARCH_ID,
   EPIPOLAR_FEATURE_SEARCH_LINE_PARAMETER_LENGTH,
   EPIPOLAR_FEATURE_SEARCH_PARAMETER_LENGTH,
@@ -121,7 +123,8 @@ export type GPUEpipolarFeatureSearchProps = {
   originalImageGrids?: {viewA: ImageSize; viewB: ImageSize};
   /**
    * With epipolarLines, one float32 word from getGPUEpipolarFeatureSearchLineParameterValues.
-   * Otherwise, ten float32 words from getGPUEpipolarFeatureSearchParameterValues.
+   * Otherwise, ten matrix words from getGPUEpipolarFeatureSearchParameterValues.
+   * Use a twelve-word view for calibrated records packed with preserveExactEpipole.
    */
   parameters: GraphDataView<'float32'>;
   output: GPUEpipolarFeatureSearchOutput;
@@ -165,10 +168,16 @@ export class GPUEpipolarFeatureSearch implements GPUCommandNodeProducer {
       minimumRunnerUpSeparation,
       originalImageGrids
     } = this.plan;
-    validateGraphChunkBindingRanges(graph, id, {
-      ...getInputViews(this.plan),
-      ...getOutputViews(output)
-    });
+    const views = {...getInputViews(this.plan), ...getOutputViews(output)};
+    if (queryPixels.length === 0) {
+      validateGraphViewsBelongToGraph(id, graph, Object.values(views));
+    }
+    // Empty views declare no search bindings, so they do not need a backing row.
+    validateGraphChunkBindingRanges(
+      graph,
+      id,
+      Object.fromEntries(Object.entries(views).filter(([, view]) => view?.length !== 0))
+    );
     const nodes: GPUCommandNode<Parameters>[] = [];
     if (queryPixels.length > 0) {
       validateMaximumCount(
@@ -211,7 +220,8 @@ export class GPUEpipolarFeatureSearch implements GPUCommandNodeProducer {
             maximumSteps,
             minimumRunnerUpSeparation,
             Boolean(epipolarLines),
-            originalImageGrids
+            originalImageGrids,
+            parameters.length === EPIPOLAR_FEATURE_SEARCH_CALIBRATED_PARAMETER_LENGTH
           ),
           body: getEpipolarFeatureSearchBody(Boolean(epipolarLines))
         })
@@ -311,7 +321,9 @@ function resolveEpipolarFeatureSearchProps(props: GPUEpipolarFeatureSearchProps)
     'float32',
     epipolarLines
       ? EPIPOLAR_FEATURE_SEARCH_LINE_PARAMETER_LENGTH
-      : EPIPOLAR_FEATURE_SEARCH_PARAMETER_LENGTH
+      : parameters?.length === EPIPOLAR_FEATURE_SEARCH_CALIBRATED_PARAMETER_LENGTH
+        ? EPIPOLAR_FEATURE_SEARCH_CALIBRATED_PARAMETER_LENGTH
+        : EPIPOLAR_FEATURE_SEARCH_PARAMETER_LENGTH
   );
 
   validateRequirement(

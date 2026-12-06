@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
+import {DynamicBuffer} from '@luma.gl/core/dynamic';
 import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {
@@ -18,9 +19,11 @@ import {
   getFlorence2WeightLayout,
   GPUFlorence2,
   readFlorence2WeightData,
+  selectFlorence2GenerationToken,
   type GPUFlorence2DecodeProps,
   type GPUFlorence2EncodeProps
 } from '../../../src/raster-analysis/florence2/index';
+import {packGPUTextPointingPhraseProposals} from '../../../src/raster-analysis/text-pointing/index';
 import {Florence2Nodes} from '../../../src/raster-analysis/florence2/florence2-nodes';
 import {
   createKernelAuditContext,
@@ -242,6 +245,261 @@ it('validates image and language sizes, tensor storage, cache shapes and aliasin
   }
 });
 
+it.each(['key', 'values'] as const)('rejects a transient encoder cross-attention %s', port => {
+  const context = createFlorence2DeclarationContext('florence-cross-persistence');
+  const buffers: Buffer[] = [];
+  try {
+    const {encode} = makeProps(context, buffers);
+    const [first, ...remaining] = encode.output.crossAttention;
+    const crossAttention = [{...first, [port]: context.view('float32', 78)}, ...remaining];
+    expect(
+      () =>
+        new GPUFlorence2({
+          ...encode,
+          output: {...encode.output, crossAttention}
+        })
+    ).toThrow(
+      new RegExp(
+        `^florence-audit output\\.crossAttention\\[0\\]\\.${port} must use a persistent imported buffer`
+      )
+    );
+  } finally {
+    buffers.forEach(buffer => buffer.destroy());
+    context.device.destroy();
+  }
+});
+
+it.each([
+  'same view',
+  'separate imports'
+] as const)('rejects decoder cross-attention aliases via %s', kind => {
+  const context = createFlorence2DeclarationContext('florence-cross-alias');
+  const buffers: Buffer[] = [];
+  try {
+    const {decode} = makeProps(context, buffers);
+    const [first, ...remaining] = decode.crossAttention;
+    const allocation = first.key.buffer.defaultBuffer!;
+    const values =
+      kind === 'same view'
+        ? first.key
+        : context.graph.createDataView(
+            context.graph.importBuffer(
+              {
+                id: 'cross-value-duplicate',
+                byteLength: allocation.byteLength,
+                usage: allocation.usage
+              },
+              allocation
+            ),
+            {format: 'float32', length: 78}
+          );
+    expect(
+      () =>
+        new GPUFlorence2({
+          ...decode,
+          crossAttention: [{...first, values}, ...remaining]
+        })
+    ).toThrow(
+      /^florence-decode-audit crossAttention\[0\]\.values must use a different persistent buffer from crossAttention\[0\]\.key/
+    );
+  } finally {
+    buffers.forEach(buffer => buffer.destroy());
+    context.device.destroy();
+  }
+});
+
+it('rejects encoder key and value destinations on distinct ranges of the same allocation', () => {
+  const context = createFlorence2DeclarationContext('florence-cross-shared-allocation');
+  const {device, graph} = context;
+  const buffers: Buffer[] = [];
+  try {
+    const {encode} = makeProps(context, buffers);
+    const allocation = device.createBuffer({byteLength: 1024, usage: Buffer.STORAGE});
+    buffers.push(allocation);
+    const cacheView = (id: string, byteOffset: number) =>
+      graph.createDataView(
+        graph.importBuffer(
+          {id, byteLength: allocation.byteLength, usage: allocation.usage},
+          allocation
+        ),
+        {format: 'float32', length: 78, byteOffset}
+      );
+    const layer = {
+      key: cacheView('shared-cross-key', 0),
+      values: cacheView('shared-cross-values', 512)
+    };
+    const crossAttention = [layer, ...encode.output.crossAttention.slice(1)];
+    expect(() => new GPUFlorence2({...encode, output: {...encode.output, crossAttention}})).toThrow(
+      /^florence-audit output\.crossAttention\[0\]\.values must use a different persistent buffer from output\.crossAttention\[0\]\.key/
+    );
+  } finally {
+    buffers.forEach(buffer => buffer.destroy());
+    device.destroy();
+  }
+});
+
+it.each([
+  'dynamic wrapper',
+  'shared native handle'
+] as const)('rejects a physical cross-attention alias through a %s', kind => {
+  const context = createFlorence2DeclarationContext('florence-cross-physical-alias');
+  const {device, graph} = context;
+  const buffers: Buffer[] = [];
+  let dynamic: DynamicBuffer | undefined;
+  try {
+    const {encode, decode} = makeProps(context, buffers);
+    const [first, ...remaining] = decode.crossAttention;
+    const key = first.key.buffer.defaultBuffer as Buffer;
+    const descriptor = {byteLength: key.byteLength, usage: key.usage};
+    let alias: Buffer | DynamicBuffer;
+    if (kind === 'dynamic wrapper') {
+      alias = dynamic = new DynamicBuffer(device, {buffer: key, ownsBuffer: false});
+    } else {
+      alias = device.createBuffer(descriptor);
+      buffers.push(alias);
+      const physicalHandle = {};
+      Object.defineProperty(key, 'handle', {value: physicalHandle});
+      Object.defineProperty(alias, 'handle', {value: physicalHandle});
+    }
+    const values = graph.createDataView(
+      graph.importBuffer({...descriptor, id: 'cross-physical-alias'}, alias),
+      {format: 'float32', length: 78}
+    );
+    const crossAttention = [{...first, values}, ...remaining];
+    expect
+      .soft(() => new GPUFlorence2({...decode, crossAttention}))
+      .toThrow(
+        /^florence-decode-audit crossAttention\[0\]\.values must use a different persistent buffer/
+      );
+    expect(() => new GPUFlorence2({...encode, output: {...encode.output, crossAttention}})).toThrow(
+      /^florence-audit output\.crossAttention\[0\]\.values must use a different persistent buffer/
+    );
+  } finally {
+    dynamic?.destroy();
+    buffers.forEach(buffer => buffer.destroy());
+    device.destroy();
+  }
+});
+
+it('rejects overlapping cross-layer memory but accepts disjoint ranges of one allocation', () => {
+  const context = createFlorence2DeclarationContext('florence-cross-layer-ranges');
+  const {device, graph} = context;
+  const buffers: Buffer[] = [];
+  try {
+    const {encode, decode} = makeProps(context, buffers);
+    const descriptor = {byteLength: 1024, usage: Buffer.STORAGE};
+    const first = device.createBuffer(descriptor);
+    const second = device.createBuffer(descriptor);
+    buffers.push(first, second);
+    const sharedNativeHandle = {};
+    Object.defineProperty(first, 'handle', {value: sharedNativeHandle});
+    Object.defineProperty(second, 'handle', {value: sharedNativeHandle});
+    const key = (id: string, buffer: Buffer, byteOffset: number) =>
+      graph.createDataView(graph.importBuffer({...descriptor, id}, buffer), {
+        format: 'float32',
+        length: 78,
+        byteOffset
+      });
+    const crossAttention = [
+      {...decode.crossAttention[0], key: key('key-layer-0', first, 0)},
+      {...decode.crossAttention[1], key: key('key-layer-1-overlap', second, 256)}
+    ];
+    // The 312-byte ranges overlap in bytes [256, 312), despite distinct wrappers.
+    expect
+      .soft(() => new GPUFlorence2({...decode, crossAttention}))
+      .toThrow(
+        /^florence-decode-audit crossAttention\[1\]\.key .*overlap.*crossAttention\[0\]\.key/
+      );
+    expect
+      .soft(() => new GPUFlorence2({...encode, output: {...encode.output, crossAttention}}))
+      .toThrow(
+        /^florence-audit output\.crossAttention\[1\]\.key .*overlap.*output\.crossAttention\[0\]\.key/
+      );
+    expect(
+      () =>
+        new GPUFlorence2({
+          ...decode,
+          crossAttention: [decode.crossAttention[0], decode.crossAttention[0]]
+        })
+    ).toThrow(/^florence-decode-audit crossAttention\[1\]\.key .*overlap/);
+
+    crossAttention[1] = {...crossAttention[1], key: key('key-layer-1-disjoint', second, 512)};
+    expect(new GPUFlorence2({...decode, crossAttention}).memoryRowCount).toBe(13);
+    expect(
+      new GPUFlorence2({...encode, output: {...encode.output, crossAttention}}).memoryRowCount
+    ).toBe(13);
+  } finally {
+    buffers.forEach(buffer => buffer.destroy());
+    device.destroy();
+  }
+});
+
+it('reads inherited Florence model and patch stage fields', () => {
+  expect(getFlorence2MemoryRowCount(768, 3, Object.create(FLORENCE2_BASE_MODEL))).toBe(580);
+  const visionStages = FLORENCE2_BASE_MODEL.visionStages.map(stage => Object.create(stage));
+  expect(
+    getFlorence2MemoryRowCount(768, 3, {
+      ...FLORENCE2_BASE_MODEL,
+      visionStages
+    })
+  ).toBe(580);
+});
+
+it('keeps a valid generated label whose decoded text exceeds the encode text limit', () => {
+  const token = 'Ġ' + '='.repeat(65);
+  const tokenizer = new BytePairTokenizer({
+    model: {type: 'BPE', vocab: {[token]: 44793}, merges: []},
+    added_tokens: getFlorence2BaseAddedTokens()
+  });
+  const generated = [...Array<number>(993).fill(44793), 50269, 50269, 50270, 50270, 2];
+  expect(generated).toHaveLength(998);
+  expect(
+    decodeFlorence2Boxes(tokenizer, '<OD>', generated, {
+      width: 1000,
+      height: 1000
+    })
+  ).toEqual({
+    boxes: [{phrase: (' ' + '='.repeat(65)).repeat(993).trim(), box: [0, 0, 1, 1]}],
+    status: {complete: 1, invalidCount: 0}
+  });
+});
+
+it('converts generated Florence centres before packing proposals for pointing', () => {
+  const tokenizer = new BytePairTokenizer({
+    model: {type: 'BPE', vocab: {cat: 8729}, merges: []},
+    added_tokens: getFlorence2BaseAddedTokens()
+  });
+  const generated = [8729, 50279, 50289, 50282, 50292, 2];
+  const decoded = decodeFlorence2Boxes(tokenizer, '<OD>', generated, {
+    width: 1000,
+    height: 1000
+  });
+  expect(decoded).toEqual({
+    boxes: [{phrase: 'cat', box: [10, 20, 13, 23]}],
+    status: {complete: 1, invalidCount: 0}
+  });
+  const packed = packGPUTextPointingPhraseProposals(
+    getFlorence2TextPointingProposals(decoded),
+    'cat'
+  );
+  expect(packed.pixelBoxes).toEqual(Float32Array.of(10.5, 20.5, 13.5, 23.5));
+  expect(packed.sourceRows).toEqual(Uint32Array.of(0));
+  expect(packed.confidence[0]).toBeNaN();
+  expect(packed.status).toEqual({
+    count: Uint32Array.of(1),
+    requiredCount: Uint32Array.of(1),
+    invalidCount: Uint32Array.of(0),
+    overflow: Uint32Array.of(0),
+    complete: Uint32Array.of(1)
+  });
+  expect(
+    decodeFlorence2Boxes(tokenizer, '<OD>', [8729, ...Array<number>(4).fill(50769), 2], {
+      width: 200,
+      height: 1000
+    }).boxes[0].box
+  ).toEqual([99.60000000000001, 500, 99.60000000000001, 500]);
+});
+
 it('declares bounded graph work and preserves construction snapshots', () => {
   const context = createFlorence2DeclarationContext('florence2');
   const buffers: Buffer[] = [];
@@ -325,6 +583,19 @@ it('declares Florence kernels on a graph with caller parameters', () => {
 
 it('declares the published 768-pixel encoder on 128 MiB storage bindings without checkpoint payloads', () => {
   const {device, graph, view} = createFlorence2DeclarationContext('florence2-base');
+  const cacheBuffers: Buffer[] = [];
+  const persistent = (name: string) => {
+    const length = 580 * FLORENCE2_BASE_MODEL.width;
+    const buffer = device.createBuffer({
+      byteLength: length * 4,
+      usage: Buffer.STORAGE
+    });
+    cacheBuffers.push(buffer);
+    return graph.createDataView(
+      graph.importBuffer({id: name, byteLength: buffer.byteLength, usage: buffer.usage}, buffer),
+      {format: 'float32', length}
+    );
+  };
   try {
     expect(device.limits.maxStorageBufferBindingSize).toBe(128 * 1024 ** 2);
     const weights = Object.fromEntries(
@@ -350,10 +621,13 @@ it('declares the published 768-pixel encoder on 128 MiB storage bindings without
       output: {
         memory: view('float32', 580 * FLORENCE2_BASE_MODEL.width),
         status: {complete: view('uint32', 1)},
-        crossAttention: Array.from({length: FLORENCE2_BASE_MODEL.decoderLayerCount}, () => ({
-          key: view('float32', 580 * FLORENCE2_BASE_MODEL.width),
-          values: view('float32', 580 * FLORENCE2_BASE_MODEL.width)
-        }))
+        crossAttention: Array.from(
+          {length: FLORENCE2_BASE_MODEL.decoderLayerCount},
+          (_, layer) => ({
+            key: persistent(`base-cross-key-${layer}`),
+            values: persistent(`base-cross-values-${layer}`)
+          })
+        )
       }
     });
     const nodes = base.getCommandNodes(graph);
@@ -365,6 +639,7 @@ it('declares the published 768-pixel encoder on 128 MiB storage bindings without
     expect(firstStage[0].source).toContain('localWindow + 0u');
     expect(firstStage[1].source).toContain('localWindow + 184u');
   } finally {
+    cacheBuffers.forEach(buffer => buffer.destroy());
     device.destroy();
   }
 });
@@ -469,6 +744,44 @@ it('maps tied checkpoint weights and fills an omitted final logit bias with zero
   expect(Object.keys(tensors).sort()).toEqual(
     [...Object.keys(checkpoint).filter(name => name !== alias), shared, logitBias].sort()
   );
+
+  const shardedHeader: typeof header = {};
+  let shardedBytes = 0;
+  for (const [name, originalShape] of Object.entries(checkpoint)) {
+    const shape = name === alias ? [8193, 2] : originalShape.map(axis => (axis === 6 ? 2 : axis));
+    const half = name === alias;
+    const byteLength = shape.reduce((product, axis) => product * axis, half ? 2 : 4);
+    shardedHeader[name] = {
+      dtype: half ? 'F16' : 'F32',
+      shape,
+      data_offsets: [shardedBytes, shardedBytes + byteLength]
+    };
+    shardedBytes += byteLength;
+  }
+  const shardedJSON = new TextEncoder().encode(JSON.stringify(shardedHeader));
+  const offset = 17;
+  const archive = new Uint8Array(offset + 8 + shardedJSON.length + shardedBytes).subarray(offset);
+  archive.set(shardedJSON, 8);
+  const payload = new DataView(archive.buffer, archive.byteOffset, archive.byteLength);
+  payload.setBigUint64(0, BigInt(shardedJSON.length), true);
+  [0x3c00, 0xc000, 0x4200, 0xc400].forEach((word, index) => {
+    payload.setUint16(8 + shardedJSON.length + 8191 * 4 + index * 2, word, true);
+  });
+  const shardedModel = {
+    ...TINY_MODEL,
+    vocabularySize: 8193,
+    width: 2,
+    encoderHeadCount: 1
+  };
+  const sharded = Object.fromEntries(
+    Array.from(readFlorence2WeightData(archive, 'decode', shardedModel), entry => [
+      entry.name,
+      entry.values
+    ])
+  );
+  expect(sharded[shared]).toHaveLength(16384);
+  expect(sharded[shared].slice(-2)).toEqual(Float32Array.of(1, -2));
+  expect(sharded['language_model.model.shared.weight.1']).toEqual(Float32Array.of(3, -4));
 });
 
 it('maps repeated boxes to bin centres using original rectangular image dimensions and preserves a valid prefix', () => {
@@ -599,6 +912,11 @@ it('writes exactly one pair of Florence BART prompt boundaries with or without a
   expect(rawEncoding.status.complete).toBe(1);
   expect(rawEncoding.tokenIds.includes(0)).toBe(false);
   expect(rawEncoding.tokenIds.includes(2)).toBe(false);
+  // Every printable character is a single ASCII piece in this synthetic vocabulary.
+  const literalIds = Array.from(text, character =>
+    character === ' ' ? 104 : character.charCodeAt(0) - 23
+  );
+  expect(rawEncoding.tokenIds).toEqual(Uint32Array.from(literalIds));
   const expected = {
     tokenIds: Uint32Array.of(0, ...rawEncoding.tokenIds, 2),
     status: {complete: 1, invalidCount: 0}
@@ -629,4 +947,158 @@ it('writes exactly one pair of Florence BART prompt boundaries with or without a
   expect(unsupported.tokenIds[0]).toBe(0);
   expect(unsupported.tokenIds.at(-1)).toBe(2);
   expect(unsupported.status.complete).toBe(0);
+});
+
+it('matches 24 seeded asymmetric bin tuples through crop, proposal and packing', () => {
+  const tokenizer = new BytePairTokenizer({
+    model: {type: 'BPE', vocab: {cat: 8729}, merges: []},
+    added_tokens: getFlorence2BaseAddedTokens()
+  });
+  let state = 0x8d8431cf;
+  const choose = (limit: number) => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return (state >>> 8) % limit;
+  };
+  for (let index = 0; index < 24; index++) {
+    const horizontalBins = [choose(499), 500 + choose(500)];
+    const verticalBins = [choose(499), 500 + choose(500)];
+    if (index === 0) horizontalBins.splice(0, 2, 0, 999);
+    if (index === 1) verticalBins.splice(0, 2, 0, 999);
+    // Choose dyadic bin steps and affines so every arithmetic result is exact in float64.
+    const stepX = (1 + choose(4)) / 4;
+    const stepY = (5 + choose(4)) / 4;
+    const scaleX = (1 + choose(4)) / 2;
+    const scaleY = (1 + choose(4)) / 8;
+    const offsetX = choose(64) - 32.25;
+    const offsetY = choose(64) + 10.125;
+    const generated = [
+      8729,
+      ...[horizontalBins[0], verticalBins[0], horizontalBins[1], verticalBins[1]].map(
+        bin => 50269 + bin
+      ),
+      2
+    ];
+    const expectedEdges = [
+      (horizontalBins[0] + 0.5) * stepX * scaleX + offsetX,
+      (verticalBins[0] + 0.5) * stepY * scaleY + offsetY,
+      (horizontalBins[1] + 0.5) * stepX * scaleX + offsetX,
+      (verticalBins[1] + 0.5) * stepY * scaleY + offsetY
+    ];
+    const decoded = decodeFlorence2Boxes(tokenizer, '<OD>', generated, {
+      tensorSize: [stepX * 1000, stepY * 1000],
+      cropTransform: {tensorToSource: [scaleX, scaleY, offsetX, offsetY]}
+    });
+    expect(decoded.boxes).toEqual([{phrase: 'cat', box: expectedEdges.map(edge => edge - 0.5)}]);
+    expect(decoded.status).toEqual({complete: 1, invalidCount: 0});
+    expect(
+      packGPUTextPointingPhraseProposals(getFlorence2TextPointingProposals(decoded), 'cat')
+        .pixelBoxes
+    ).toEqual(Float32Array.from(expectedEdges));
+  }
+  expect(getFlorence2MemoryRowCount(1, 1)).toBe(3);
+  expect(getFlorence2MemoryRowCount(1, 1022)).toBe(1024);
+  expect(() => getFlorence2MemoryRowCount(1, 1023)).toThrow(
+    /^florence2 encoder memory row count must be an integer in \[1, 1024\]/
+  );
+});
+
+it('validates every model sizing field against its construction limit', () => {
+  const context = createFlorence2DeclarationContext('florence-model-limits');
+  const buffers: Buffer[] = [];
+  try {
+    const {encode} = makeProps(context, buffers);
+    for (const [prop, value, limit] of [
+      ['windowSize', 13, '[1, 12]'],
+      ['imagePositionCount', 51, '[1, 50]'],
+      ['width', 1, '[2, 1024]'],
+      ['vocabularySize', 65537, '[3, 65536]'],
+      ['positionCount', 1025, '[1, 1024]'],
+      ['encoderHeadCount', 7, '[1, 6]'],
+      ['decoderHeadCount', 0, '[1, 6]'],
+      ['encoderLayerCount', 7, '[1, 6]'],
+      ['decoderLayerCount', 0, '[1, 6]'],
+      ['encoderFeedForwardWidth', 4097, '[1, 4096]'],
+      ['decoderFeedForwardWidth', 0, '[1, 4096]']
+    ] as const) {
+      expect(
+        () =>
+          new GPUFlorence2({
+            ...encode,
+            model: {...TINY_MODEL, [prop]: value}
+          })
+      ).toThrow(`florence-audit model.${prop} must be an integer in ${limit}`);
+    }
+    const [first, last] = TINY_MODEL.visionStages;
+    for (const [prop, value, limit] of [
+      ['width', 1025, '[2, 1024]'],
+      ['headCount', 5, '[1, 4]'],
+      ['groupCount', 0, '[1, 4]'],
+      ['depth', 10, '[1, 9]'],
+      ['patchSize', 8, '[1, 7]'],
+      ['patchStride', 5, '[1, 4]'],
+      ['patchPadding', -1, '[0, 3]']
+    ] as const) {
+      const model = {
+        ...TINY_MODEL,
+        visionStages: [{...first, [prop]: value}, last]
+      };
+      expect(() => new GPUFlorence2({...encode, model})).toThrow(
+        `florence-audit model.visionStages[0].${prop} must be an integer in ${limit}`
+      );
+    }
+    for (const [visionStages, message] of [
+      [[], 'model.visionStages.length must be an integer in [1, 4]'],
+      [[{...first, headCount: 3}, last], 'model.visionStages[0].headCount must divide width (4)'],
+      [[{...first, groupCount: 3}, last], 'model.visionStages[0].groupCount must divide width (4)'],
+      [
+        [{...first, patchPrenorm: true}, last],
+        'model.visionStages[0].patchPrenorm must be boolean and false'
+      ],
+      [[{...first, width: 3, headCount: 1, groupCount: 1}], 'model final vision width must be even']
+    ] as const) {
+      expect(
+        () =>
+          new GPUFlorence2({
+            ...encode,
+            model: {...TINY_MODEL, visionStages}
+          })
+      ).toThrow(`florence-audit ${message}`);
+    }
+  } finally {
+    buffers.forEach(buffer => buffer.destroy());
+    context.device.destroy();
+  }
+});
+
+it('opts into trigram blocking and final EOS while preserving raw greedy feedback by default', () => {
+  // Prefix includes decoder-start 2. Both 3,4,5 and 3,4,8 occurred previously.
+  const prefix = [2, 0, 3, 4, 5, 6, 3, 4, 8, 7, 3, 4];
+  const logits = Float32Array.of(-3, -3, -3, -2, -2, 9, 4, 4, 8, -6);
+  expect(selectFlorence2GenerationToken(logits, prefix, {maximumNewTokens: 16})).toBe(5);
+  expect(
+    selectFlorence2GenerationToken(logits, prefix, {
+      maximumNewTokens: 16,
+      noRepeatNgramSize: 3,
+      forceEndToken: true
+    })
+  ).toBe(6);
+  expect(
+    selectFlorence2GenerationToken(logits, prefix, {
+      maximumNewTokens: 12,
+      noRepeatNgramSize: 3,
+      forceEndToken: true
+    })
+  ).toBe(2);
+  expect(
+    selectFlorence2GenerationToken(logits, prefix, {
+      maximumNewTokens: 12,
+      noRepeatNgramSize: 3
+    })
+  ).toBe(6);
+  expect(
+    selectFlorence2GenerationToken([1, -1, 3, 2], [2, 0], {
+      maximumNewTokens: 4,
+      noRepeatNgramSize: 1
+    })
+  ).toBe(3);
 });

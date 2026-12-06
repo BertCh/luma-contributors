@@ -459,7 +459,8 @@ it('uses full indices for chronological ordering and age in the CPU oracle', () 
   ).toMatchObject({ids: [previous, rollover], requiredCount: 3});
 });
 
-it('composes the 12-word PnP prefix into the optimizer matrix layout', () => {
+it('derives the optimizer layout from the 12-word PnP prefix', () => {
+  // The loop-pose composition spec exercises the resident edge, including its quaternion round trip.
   const worldToCurrentWithFocalScale = Float32Array.of(1, 0, 0, -12, 0, 1, 0, 0, 0, 0, 1, 0, 1.25);
   const wordCount = GPU_POSE_RECORD_LAYOUT.wordCount;
   const worldToCurrent = worldToCurrentWithFocalScale.subarray(0, wordCount);

@@ -24,6 +24,7 @@ import {
   SMOLVLM_256M_INSTRUCT,
   type GPUSmolVLMOutput
 } from '../../../src/raster-analysis/smolvlm/index';
+import type {SmolVLMModel} from '../../../src/raster-analysis/smolvlm/smolvlm-parameters';
 import {resolveSmolVLMProps} from '../../../src/raster-analysis/smolvlm/gpu-smolvlm';
 import {
   createSmolVLMNodes,
@@ -42,6 +43,7 @@ import {
   createContinuationViews,
   createIdentityTransformerWeights,
   createTinyWeights,
+  getPrefillAttentionRows,
   makeWeightFixture,
   MAXIMUM_NEW_TOKENS,
   referenceImage,
@@ -170,6 +172,157 @@ function expectStage(
   }
 }
 
+function createSharedContinuation(device: Device, model: SmolVLMModel, capacity: number) {
+  const buffers = new Map<string, Buffer>();
+  return {
+    buffers,
+    importTo(graph: GPUCommandGraph) {
+      return createContinuationViews(model, capacity, (name, format, length) => {
+        let buffer = buffers.get(name);
+        if (!buffer) {
+          buffer = createOutputBuffer(device, length);
+          buffers.set(name, buffer);
+        }
+        return importGraphBuffer(graph, name, buffer, format, length);
+      });
+    },
+    async readCounts() {
+      return Promise.all(
+        Array.from(
+          {length: model.textLayerCount},
+          async (_, layer) => (await readUint32(buffers.get(`count-${layer}`)!, 1))[0]
+        )
+      );
+    },
+    destroy() {
+      for (const buffer of buffers.values()) buffer.destroy();
+    }
+  };
+}
+
+it('executes per-head causal prefill with distinct grouped value slices', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = createFixture(device, 1);
+  const model = {...TINY_MODEL, headWidth: 66, textWidth: 4, textLayerCount: 1};
+  const weights = createIdentityTransformerWeights(model);
+  const embeddings = weights.get('model.text_model.embed_tokens.weight')!;
+  embeddings[model.textWidth] = 1;
+  embeddings[2 * model.textWidth + 1] = 1;
+  const values = weights.get('model.text_model.layers.0.self_attn.v_proj.weight')!;
+  const rms = Math.sqrt(1 / model.textWidth + model.textEpsilon);
+  values.set([2 * rms, 6 * rms], 0);
+  values.set([10 * rms, 18 * rms], model.headWidth * model.textWidth);
+  const uploaded = loadSmolVLMWeights(fixture.graph, [makeWeightFixture(weights, model)], model);
+  try {
+    const nodes = new GPUSmolVLM({
+      device,
+      model,
+      weights: uploaded.weights,
+      tiles: [],
+      prompt: Uint32Array.of(1, 2),
+      output: fixture.output
+    }).getCommandNodes(fixture.graph);
+    const attentionRows = getPrefillAttentionRows(nodes);
+    fixture.graph.add(nodes);
+    fixture.graph.add(fixture.capture('prefill-heads', attentionRows));
+    fixture.submit();
+    const closedForm = [2, 2, 10, 10, 4, 4, 14, 14].flatMap(value => [
+      value,
+      ...Array<number>(model.headWidth - 1).fill(0)
+    ]);
+    // Zero Q/K gives uniform causal weights. Allow 64 f32 roundoff units for the
+    // sparse projection, RMS inverse and arithmetic on at most two value rows.
+    expectStage(
+      'prefill-heads',
+      await fixture.readCapture('prefill-heads'),
+      closedForm,
+      64 * 2 ** -24,
+      64 * 2 ** -24
+    );
+    expect(await fixture.read()).toEqual({tokens: [0], status: [1, 1, 1, 0, 0]});
+  } finally {
+    fixture.destroy();
+    uploaded.destroy();
+  }
+}, 60_000);
+
+it('rejects a rewind or skipped row in layer one before writing either resident cache', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const prefill = createFixture(device, 1);
+  const step = createFixture(device, 1);
+  const model = TINY_MODEL;
+  const resident = createSharedContinuation(device, model, 3);
+  const weights = createIdentityTransformerWeights(model);
+  const embeddings = weights.get('model.text_model.embed_tokens.weight')!;
+  embeddings[model.textWidth] = 1;
+  embeddings[2 * model.textWidth + 1] = 1;
+  const head = weights.get('lm_head.weight')!;
+  head[2 * model.textWidth] = 1;
+  head[1] = 1;
+  for (const [layer, first, second] of [
+    [0, 3, 7],
+    [1, 2, 10]
+  ]) {
+    const prefix = `model.text_model.layers.${layer}.self_attn`;
+    for (const projection of ['k_proj', 'v_proj']) {
+      weights.get(`${prefix}.${projection}.weight`)!.set([first, second]);
+    }
+  }
+  const uploaded = loadSmolVLMWeights(prefill.graph, [makeWeightFixture(weights)], model);
+  try {
+    prefill.graph.add(
+      new GPUSmolVLM({
+        device,
+        model,
+        weights: uploaded.weights,
+        prompt: Uint32Array.of(1),
+        tiles: [],
+        continuation: resident.importTo(prefill.graph),
+        output: prefill.output
+      })
+    );
+    step.graph.add(
+      new GPUSmolVLMDecodeStep({
+        device,
+        model,
+        weights: uploaded.importToGraph(step.graph),
+        continuation: resident.importTo(step.graph),
+        output: step.output
+      })
+    );
+    const cacheNames = ['key-0', 'values-0', 'key-1', 'values-1'];
+    const cacheBits = () =>
+      Promise.all(
+        cacheNames.map(name =>
+          readUint32(resident.buffers.get(name)!, 3 * model.headWidth * model.keyValueHeadCount)
+        )
+      );
+    for (const wrongCount of [0, 2]) {
+      prefill.submit();
+      expect(await prefill.read()).toEqual({tokens: [2], status: [1, 0, 0, 1, 0]});
+      expect(await resident.readCounts()).toEqual([1, 1]);
+      resident.buffers.get('count-1')!.write(Uint32Array.of(wrongCount));
+      const before = await cacheBits();
+      step.submit();
+      expect(await step.read()).toEqual({tokens: [0xffffffff], status: [0, 0, 0, 0, 0]});
+      expect(await resident.readCounts()).toEqual([1, wrongCount]);
+      expect(await readUint32(resident.buffers.get('continuation-position')!, 1)).toEqual([1]);
+      expect(await cacheBits()).toEqual(before);
+    }
+    prefill.submit();
+    step.submit();
+    expect(await step.read()).toEqual({tokens: [0], status: [1, 1, 1, 0, 0]});
+    expect(await resident.readCounts()).toEqual([2, 2]);
+  } finally {
+    step.destroy();
+    prefill.destroy();
+    uploaded.destroy();
+    resident.destroy();
+  }
+}, 60_000);
+
 it('matches float64 full-prefix greedy decoding on two ordered image tiles and a replay', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
@@ -198,10 +351,18 @@ it('matches float64 full-prefix greedy decoding on two ordered image tiles and a
       output
     });
     graph.add(createSmolVLMNodes(graph, plan, fixture.capture));
-    for (const images of [
+    const cases = [
       [firstImage, secondImage],
       [secondImage, firstImage]
-    ]) {
+    ];
+    let imageSeed = 1259;
+    const seededTile = () => {
+      imageSeed = (imageSeed * 16807) % 2147483647;
+      return referenceImage(imageSeed % 256);
+    };
+    for (let caseIndex = 0; caseIndex < 20; caseIndex++) cases.push([seededTile(), seededTile()]);
+    let original: Awaited<ReturnType<typeof fixture.read>> | undefined;
+    for (const [caseIndex, images] of [...cases, cases[0]].entries()) {
       first.buffer.write(images[0]);
       second.buffer.write(images[1]);
       const referenceStages = new Map<string, number[]>();
@@ -219,9 +380,25 @@ it('matches float64 full-prefix greedy decoding on two ordered image tiles and a
       const actual = await fixture.read();
       expect(actual.tokens).toEqual(expected.tokens);
       expect(actual.status).toEqual([MAXIMUM_NEW_TOKENS, 0, 0, 1, 0]);
-      for (const [stage, values] of referenceStages) {
-        expectStage(stage, await fixture.readCapture(stage), values);
+      if (caseIndex < 2) {
+        for (const [stage, values] of referenceStages) {
+          expectStage(stage, await fixture.readCapture(stage), values);
+        }
+      } else {
+        const stage = 'prefill-logits';
+        // Allow 32 f32 rounding units per channel for the two vision/feed blocks,
+        // two text blocks, and dot products of up to 32 channels across the path.
+        const roundingBudget = 32 * 32 * 8 * 2 ** -24;
+        expectStage(
+          stage,
+          await fixture.readCapture(stage),
+          referenceStages.get(stage)!,
+          roundingBudget,
+          roundingBudget
+        );
       }
+      if (caseIndex === 0) original = actual;
+      if (caseIndex === cases.length) expect(actual).toEqual(original);
     }
   } finally {
     fixture.destroy();
@@ -239,7 +416,7 @@ it('reads prepared NCHW values unchanged and propagates an incomplete certificat
   const uploaded = loadSmolVLMWeights(graph, [makeWeightFixture(weights, model)], model);
   try {
     const pixels = Float32Array.of(-0.75, 0.125, 0.375);
-    const {tile, validity, complete} = fixture.tile(pixels);
+    const {tile, buffer, validity, complete} = fixture.tile(pixels);
     const plan = resolveSmolVLMProps({
       device,
       model,
@@ -253,18 +430,23 @@ it('reads prepared NCHW values unchanged and propagates an incomplete certificat
         stage.endsWith('-pixels') ? fixture.capture(stage, view) : undefined
       )
     );
-    for (const [certified, valid] of [
-      [1, 1],
-      [0, 1],
-      [1, 0],
-      [1, 1]
+    for (const [certified, valid, red] of [
+      [1, 1, pixels[0]],
+      [0, 1, pixels[0]],
+      [1, 0, pixels[0]],
+      [2, 1, pixels[0]],
+      [1, 2, pixels[0]],
+      [1, 1, NaN],
+      [1, 1, Infinity],
+      [1, 1, pixels[0]]
     ]) {
       complete.buffer.write(Uint32Array.of(certified));
       validity.buffer.write(Uint32Array.of(valid));
+      buffer.write(Float32Array.of(red));
       fixture.submit();
-      expect(await fixture.readCapture('vision-0-pixels')).toEqual(Array.from(pixels));
+      expect(await fixture.readCapture('vision-0-pixels')).toEqual([red, pixels[1], pixels[2]]);
       const actual = await fixture.read();
-      const usable = certified && valid;
+      const usable = Number(certified === 1 && valid !== 0 && Number.isFinite(red));
       expect(actual.tokens).toEqual([usable ? 0 : 0xffffffff]);
       expect(actual.status).toEqual([usable, usable, usable, 0, 0]);
     }
@@ -602,6 +784,142 @@ it('samples two equal non-EOS candidates using both the seed and advancing step'
       expect(actual.tokens).toEqual(words.map(word => (word < 0x80000000 ? 1 : 2)));
       expect(actual.status).toEqual([4, 0, 0, 1, 0]);
     }
+  } finally {
+    fixture.destroy();
+    loaded.destroy();
+  }
+}, 60_000);
+
+it('advances Philox across separately submitted decode steps and resets on prefill', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const prefill = createFixture(device, 1);
+  const step = createFixture(device, 1);
+  const model = TINY_MODEL;
+  const resident = createSharedContinuation(device, model, 4);
+  const weights = createIdentityTransformerWeights(model);
+  const embeddings = weights.get('model.text_model.embed_tokens.weight')!;
+  const head = weights.get('lm_head.weight')!;
+  for (const token of [1, 2, 3]) embeddings[token * model.textWidth] = 1;
+  for (const token of [1, 2]) head[token * model.textWidth] = 1;
+  const loaded = loadSmolVLMWeights(prefill.graph, [makeWeightFixture(weights, model)], model);
+  try {
+    const parameters = getGPUNeuralTokenSamplingParameterValues({
+      topK: 2,
+      seed: 127,
+      scenario: 11,
+      cell: 5,
+      step: 9,
+      draw: 3
+    });
+    const initialParameters = prefill.port('sampling-parameters', parameters.length);
+    const stepParameters = step.port('sampling-parameters', parameters.length);
+    initialParameters.buffer.write(parameters);
+    stepParameters.buffer.write(parameters);
+    prefill.graph.add(
+      new GPUSmolVLM({
+        device,
+        model,
+        tiles: [],
+        prompt: Uint32Array.of(3),
+        weights: loaded.weights,
+        output: prefill.output,
+        continuation: resident.importTo(prefill.graph),
+        sampling: {parameters: initialParameters.view}
+      })
+    );
+    step.graph.add(
+      new GPUSmolVLMDecodeStep({
+        device,
+        model,
+        weights: loaded.importToGraph(step.graph),
+        output: step.output,
+        continuation: resident.importTo(step.graph),
+        sampling: {parameters: stepParameters.view}
+      })
+    );
+    // Philox4x32-10 words at steps 9–12 are 1647da10, 9fbd054d, 46b748d9, e0d3032a.
+    // Equal masses split the draw at the high bit, ordered by ascending token ID.
+    for (let replay = 0; replay < 2; replay++) {
+      prefill.submit();
+      expect(await prefill.read()).toEqual({tokens: [1], status: [1, 0, 0, 1, 0]});
+      expect(await resident.readCounts()).toEqual([1, 1]);
+      for (const [index, token] of [2, 1, 2].entries()) {
+        step.submit();
+        expect(await step.read()).toEqual({
+          tokens: [token],
+          status: [1, 0, 0, Number(index === 2), 0]
+        });
+        expect(await resident.readCounts()).toEqual([index + 2, index + 2]);
+      }
+      step.submit();
+      expect(await step.read()).toEqual({tokens: [0xffffffff], status: [0, 0, 0, 1, 0]});
+      expect(await resident.readCounts()).toEqual([4, 4]);
+    }
+    const cacheNames = ['key-0', 'values-0', 'key-1', 'values-1'];
+    const cacheWords = () =>
+      Promise.all(cacheNames.map(name => readUint32(resident.buffers.get(name)!)));
+    for (const corruptCount of [2, 0xffffffff]) {
+      prefill.submit();
+      expect(await prefill.read()).toEqual({tokens: [1], status: [1, 0, 0, 1, 0]});
+      const before = await cacheWords();
+      resident.buffers.get('continuation-state')!.write(Uint32Array.of(corruptCount), 0);
+      step.submit();
+      expect(await step.read()).toEqual({tokens: [0xffffffff], status: [0, 0, 0, 0, 0]});
+      expect(await resident.readCounts()).toEqual([1, 1]);
+      expect(await readUint32(resident.buffers.get('continuation-position')!)).toEqual([1]);
+      expect(await cacheWords()).toEqual(before);
+    }
+  } finally {
+    step.destroy();
+    prefill.destroy();
+    loaded.destroy();
+    resident.destroy();
+  }
+}, 60_000);
+
+it('clears a previous output tail after a nonfinite embedding fails the second token', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = createFixture(device, 3);
+  const model = {...TINY_MODEL, textLayerCount: 1};
+  const weights = createIdentityTransformerWeights(model);
+  const embeddings = weights.get('model.text_model.embed_tokens.weight')!;
+  const head = weights.get('lm_head.weight')!;
+  for (const [channel, token] of [1, 2, 3].entries()) {
+    embeddings[token * model.textWidth + channel] = 1;
+    head[(token + 1) * model.textWidth + channel] = 1;
+  }
+  const loaded = loadSmolVLMWeights(fixture.graph, [makeWeightFixture(weights, model)], model);
+  try {
+    if (!('tensors' in loaded.weights)) throw new Error(loaded.weights.mismatch.join('\n'));
+    const tensors = new Map(loaded.weights.tensors);
+    const input = fixture.input('mutable-embeddings', embeddings);
+    tensors.set('model.text_model.embed_tokens.weight', input.view);
+    fixture.graph.add(
+      new GPUSmolVLM({
+        device,
+        model,
+        weights: {tensors},
+        tiles: [],
+        prompt: Uint32Array.of(1),
+        maximumNewTokens: 3,
+        output: fixture.output
+      })
+    );
+    fixture.submit();
+    expect(await fixture.read()).toEqual({tokens: [2, 3, 4], status: [3, 0, 0, 1, 0]});
+    for (const invalid of [NaN, Infinity]) {
+      input.buffer.write(Float32Array.of(invalid), (2 * model.textWidth + 1) * 4);
+      fixture.submit();
+      expect(await fixture.read()).toEqual({
+        tokens: [2, 0xffffffff, 0xffffffff],
+        status: [1, 0, 0, 0, 0]
+      });
+    }
+    input.buffer.write(embeddings);
+    fixture.submit();
+    expect(await fixture.read()).toEqual({tokens: [2, 3, 4], status: [3, 0, 0, 1, 0]});
   } finally {
     fixture.destroy();
     loaded.destroy();

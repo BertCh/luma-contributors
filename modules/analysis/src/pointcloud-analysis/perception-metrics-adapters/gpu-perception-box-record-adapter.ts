@@ -42,7 +42,8 @@ import {
 } from '../../raster-analysis/perception-metrics/index';
 
 const ID = 'perception-box-record-adapter';
-export const GPU_PERCEPTION_BOX_RECORD_PARAMETER_LENGTH = 10;
+const LEGACY_PARAMETER_LENGTH = 10;
+export const GPU_PERCEPTION_BOX_RECORD_PARAMETER_LENGTH = LEGACY_PARAMETER_LENGTH + 3;
 // Larger tolerances would admit a visibly tilted box into a yaw-only metric.
 const MAXIMUM_GRAVITY_TOLERANCE = Math.fround(0.1);
 const MINIMUM_HORIZONTAL_PROJECTION = 1e-5;
@@ -62,24 +63,26 @@ export function getGPUPerceptionBoxRecordParameterValues(
   frame: GPUPerceptionBoxRecordFrame
 ): Float32Array {
   const {origin = [0, 0, 0] as const, up, horizontalX, gravityTolerance = 1e-4} = frame;
-  function packVector(name: string, vector: GPUCameraPoint, direction: boolean): number[] {
+  function packVector(name: string, vector: GPUCameraPoint): number[] {
     validateRequirement(
       ID,
       vector?.length === 3,
       `${name} must contain exactly three finite values`
     );
-    const values = Array.from(vector, (component, axis) => {
+    return Array.from(vector, (component, axis) => {
       validateFiniteNumber(ID, `${name}[${axis}]`, component);
       return Math.fround(component);
     });
-    if (!direction) return values;
+  }
+  function normalizeDirection(name: string, values: readonly number[]): number[] {
     const magnitude = Math.hypot(...values);
     validateRequirement(ID, magnitude > 0, `${name} must be a finite nonzero direction`);
     return values.map(component => Math.fround(component / magnitude));
   }
-  const translation = packVector('origin', origin, false);
-  const vertical = packVector('up', up, true);
-  const horizontal = packVector('horizontalX', horizontalX, true);
+  const translation = packVector('origin', origin);
+  const encodedUp = packVector('up', up);
+  const vertical = normalizeDirection('up', encodedUp);
+  const horizontal = normalizeDirection('horizontalX', packVector('horizontalX', horizontalX));
   const projection = Math.hypot(
     vertical[1] * horizontal[2] - vertical[2] * horizontal[1],
     vertical[2] * horizontal[0] - vertical[0] * horizontal[2],
@@ -91,7 +94,14 @@ export function getGPUPerceptionBoxRecordParameterValues(
     `horizontalX must have an up-perpendicular projection of at least ${MINIMUM_HORIZONTAL_PROJECTION}`
   );
   validateFiniteNumber(ID, 'gravityTolerance', gravityTolerance, 0, MAXIMUM_GRAVITY_TOLERANCE);
-  return Float32Array.of(...translation, ...vertical, ...horizontal, Math.sin(gravityTolerance));
+  // The shader can exactly compare a raw direction against the same words in the v1 record.
+  return Float32Array.of(
+    ...translation,
+    ...(gravityTolerance === 0 ? encodedUp : vertical),
+    ...horizontal,
+    Math.sin(gravityTolerance),
+    ...encodedUp
+  );
 }
 
 export type GPUPerceptionBoxRecordAdapterOutput = {
@@ -109,7 +119,10 @@ export type GPUPerceptionBoxRecordAdapterProps = {
   id?: string;
   /** Packed shared v1 box records in one linear frame. */
   boxes: GraphDataView<'uint32'>;
-  /** Per-submission frame from getGPUPerceptionBoxRecordParameterValues. */
+  /** Per-submission frame from getGPUPerceptionBoxRecordParameterValues. The extended record
+   * preserves the supplied up direction for exact equality at any gravity tolerance.
+   * Legacy ten-word scoring frames remain accepted.
+   */
   parameters: GraphDataView<'float32'>;
   output: GPUPerceptionBoxRecordAdapterOutput;
 };
@@ -147,7 +160,16 @@ export class GPUPerceptionBoxRecordAdapter implements GPUCommandNodeProducer {
       MAXIMUM_PERCEPTION_METRIC_INSTANCES
     );
     validateSinglePackedView(parameters, ['float32'], `${id} parameters`, id);
-    validateViewLength(id, 'parameters', parameters, GPU_PERCEPTION_BOX_RECORD_PARAMETER_LENGTH);
+    validateRequirement(
+      id,
+      parameters.length === LEGACY_PARAMETER_LENGTH ||
+        parameters.length === GPU_PERCEPTION_BOX_RECORD_PARAMETER_LENGTH,
+      'parameters must have ' +
+        LEGACY_PARAMETER_LENGTH +
+        ' rows (legacy) or ' +
+        GPU_PERCEPTION_BOX_RECORD_PARAMETER_LENGTH +
+        ' rows'
+    );
     const output = {centerYaw, size, confidence, validity};
     validateSinglePackedView(centerYaw, ['float32x4'], `${id} output.centerYaw`, id);
     validateSinglePackedView(size, ['float32x3'], `${id} output.size`, id);
@@ -210,8 +232,12 @@ fn unitOrZero(value: vec3f) -> vec3f {
   return normalize(value / magnitude);
 }
 
+fn sameDirectionWords(first: vec3f, second: vec3f) -> bool {
+  return first.x == second.x && first.y == second.y && first.z == second.z;
+}
+
 fn readBoxVector(word: u32) -> vec3f {
-  return bitcast<vec3f>(vec3u(boxes[word], boxes[word + 1u], boxes[word + 2u]));
+  return vec3f(bitcast<f32>(boxes[word]), bitcast<f32>(boxes[word + 1u]), bitcast<f32>(boxes[word + 2u]));
 }
 
 fn readFrameVector(word: u32) -> vec3f {
@@ -236,15 +262,18 @@ let recordWord = boxesOffset + index * ${RECORD.strideWords}u;
 let boxStatus = boxes[recordWord + ${RECORD.status}u];
 if (boxStatus != ${STATUS.ok}u && boxStatus != ${STATUS.partial}u) { return; }
 let recordedUp = readBoxVector(recordWord + ${RECORD.up}u);
+let frameUp = readFrameVector(parametersOffset + 3u);
+let comparisonUp = ${parameters.length === GPU_PERCEPTION_BOX_RECORD_PARAMETER_LENGTH ? 'readFrameVector(parametersOffset + 10u)' : 'frameUp'};
+let sameInputUp = sameDirectionWords(recordedUp, comparisonUp);
 let boxUp = unitOrZero(recordedUp);
-let up = unitOrZero(readFrameVector(parametersOffset + 3u));
+let up = unitOrZero(frameUp);
 let origin = readFrameVector(parametersOffset);
 let horizontal = unitOrZero(readFrameVector(parametersOffset + 6u));
 let crossDirection = cross(up, horizontal);
 let tolerance = parameters[parametersOffset + 9u];
 if (!isFiniteVector(origin) || !isFiniteValue(tolerance) || tolerance < 0.0 || tolerance > ${getWGSLFloatLiteral(Math.sin(MAXIMUM_GRAVITY_TOLERANCE))} ||
     length(crossDirection) < ${MINIMUM_HORIZONTAL_PROJECTION} ||
-    dot(boxUp, up) <= 0.0 || length(cross(boxUp, up)) > tolerance) { return; }
+    dot(boxUp, up) <= 0.0 || (!sameInputUp && !sameDirectionWords(boxUp, up) && length(cross(boxUp, up)) > tolerance)) { return; }
 
 let horizontalY = normalize(crossDirection);
 let horizontalX = cross(horizontalY, up);
@@ -253,7 +282,7 @@ let center = vec3f(dot(relativeCenter, horizontalX), dot(relativeCenter, horizon
 let extent = readBoxVector(recordWord + ${RECORD.size}u);
 let recordYaw = bitcast<f32>(boxes[recordWord + ${RECORD.yaw}u]);
 if (!isFiniteVector(center) || !isFiniteVector(extent) || any(extent <= vec3f(0.0)) ||
-    !isFiniteValue(recordYaw) ||
+    !isFiniteValue(recordYaw) || recordYaw < -1.5707963267948966 || recordYaw >= 1.5707963267948966 ||
     max(extent.x, extent.z) > min(extent.x, extent.z) * ${MAXIMUM_PERCEPTION_BOX_HORIZONTAL_ASPECT_RATIO}.0) {
   return;
 }

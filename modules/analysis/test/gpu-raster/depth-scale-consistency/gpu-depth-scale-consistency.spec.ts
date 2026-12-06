@@ -15,6 +15,10 @@ import {
   getGPUDepthScaleConsistencyParameterValues,
   type GPUDepthScaleConsistencyProps
 } from '../../../src/raster-analysis/depth-scale-consistency/index';
+import {
+  GPUDepthReprojection,
+  getGPUDepthReprojectionParameterValues
+} from '../../../src/raster-analysis/depth-reprojection/index';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {readFloat32, readUint32, submitGraph} from '../../utils/gpu-contributor-test-utils';
 import {
@@ -23,12 +27,15 @@ import {
   INVERSE_DEPTH_FRAMES,
   KNOWN_POSE,
   SCALED_ROTATION_POSE,
+  SCALE_CASE_MODES,
   SCALE_NOISE,
   UNBALANCED_AFFINE_FRAME,
   makeAffineFrame,
   makeScaleFrame,
   referenceDepthScale,
   referencePoseDrift,
+  seededDriftPoses,
+  seededScaleFrames,
   type DepthScaleReferenceFrame,
   type DepthScaleReferenceNoise
 } from './depth-scale-consistency-reference';
@@ -37,7 +44,12 @@ const GUARD_WORD = 0x12345678;
 const WORD_BYTES = 4;
 type Format = 'float32' | 'uint32';
 
-function makeRig(device: Device, frame: DepthScaleReferenceFrame, withDrift = false) {
+function makeRig(
+  device: Device,
+  frame: DepthScaleReferenceFrame,
+  withDrift = false,
+  withReprojection = false
+) {
   const graph = new GPUCommandGraph(device);
   const buffers = new Map<string, {format: Format; buffer: Buffer}>();
   let compiled: ReturnType<typeof graph.compile> | undefined;
@@ -110,6 +122,33 @@ function makeRig(device: Device, frame: DepthScaleReferenceFrame, withDrift = fa
       floats('metric', frame.metric),
       frame.referenceValidity ? unsigned('reference-validity', frame.referenceValidity) : undefined
     );
+    if (withReprojection) {
+      if (!referenceDepth.validity) throw new Error('Expected a reprojection validity destination');
+      const grid = {width: 2, height: 1};
+      graph.add(
+        new GPUDepthReprojection({
+          grid,
+          outputGrid: {width: 3, height: 1},
+          input: band('previous', floats('previous', [1, 1])),
+          previousToCurrent: floats('previous-to-current', [1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 1]),
+          parameters: floats(
+            'reprojection-parameters',
+            getGPUDepthReprojectionParameterValues({
+              previous: {fx: 1, fy: 1, cx: 0, cy: 0},
+              current: {fx: 2, fy: 1, cx: 0, cy: 0}
+            })
+          ),
+          frameGap: scalar('reprojection-gap', 1),
+          output: {
+            depth: referenceDepth.storage.values,
+            validity: referenceDepth.validity,
+            age: unsigned('reprojection-age', [99, 99, 99]),
+            pixelStatus: unsigned('reprojection-status', [99, 99, 99]),
+            propagatedFraction: floatOutput('reprojection-propagated-fraction', 3)
+          }
+        })
+      );
+    }
     const pixelRows = frame.pixelRows ? unsigned('pixel-rows', frame.pixelRows) : undefined;
     const reference = {
       depth: referenceDepth,
@@ -187,6 +226,23 @@ function makeRig(device: Device, frame: DepthScaleReferenceFrame, withDrift = fa
       const values = format === 'float32' ? await readFloat32(buffer) : await readUint32(buffer);
       return values.slice(1, -1);
     },
+    async readOutputWords() {
+      const names = [
+        'state',
+        'scale',
+        'shift',
+        'variance',
+        'corrected',
+        'corrected-validity',
+        'usable',
+        'inlier-count',
+        'complete',
+        'input-incomplete',
+        'invalid-count',
+        'approximation'
+      ];
+      return Promise.all(names.map(name => readUint32(getBuffer(name).buffer)));
+    },
     async expectGuards(...names: string[]) {
       for (const name of names) {
         const values = await readUint32(getBuffer(name).buffer);
@@ -220,24 +276,24 @@ function expectFloats(actual: readonly number[], expected: readonly number[], na
 }
 
 async function expectScale(rig: Rig, result: ReferenceResult, driftValid = true) {
-  for (const [name, values] of [
+  const floats = [
     ['scale', [result.scale]],
     ['shift', [result.shift]],
     ['variance', [result.variance]],
     ['corrected', result.depth]
-  ] as const) {
-    expectFloats(await rig.read(name), values, name);
-  }
-  for (const [name, value] of [
+  ] as const;
+  const words = [
     ['usable', result.usable],
     ['inlier-count', result.inlierCount],
     ['invalid-count', result.invalidCount],
     ['input-incomplete', result.inputIncomplete],
     ['approximation', result.approximation],
     ['complete', driftValid ? result.complete : 0]
-  ] as const) {
-    expect(await rig.read(name), name).toEqual([value]);
-  }
+  ] as const;
+  await Promise.all([
+    ...floats.map(async ([name, values]) => expectFloats(await rig.read(name), values, name)),
+    ...words.map(async ([name, value]) => expect(await rig.read(name), name).toEqual([value]))
+  ]);
   expect(await rig.read('corrected-validity')).toEqual(result.validity);
 }
 
@@ -273,11 +329,15 @@ it('persists weighted log-scale, predicts through lost support, and compares rig
     rig.write('reference-complete', [1]);
     const nearlyRigid = packGPUPoseRecord(SCALED_ROTATION_POSE);
     rig.write('estimated-pose', nearlyRigid);
-    rig.write('known-pose', nearlyRigid);
+    rig.write('known-pose', [1, 0, 0, 100, 0, 1, 0, 0, 0, 0, 1, 0]);
     rig.submit();
     await expectScale(rig, frameResult({...frame, complete: true}));
     expect(await rig.read('drift-validity')).toEqual([1]);
-    expectFloats(await rig.read('drift'), [0, 0], 'identical accepted poses');
+    expectFloats(
+      await rig.read('drift'),
+      [0, 0],
+      'normalization removes the asymmetric small stretch'
+    );
     const changed = {...makeScaleFrame(8), complete: true};
     rig.write('metric', changed.metric);
     rig.submit();
@@ -510,7 +570,7 @@ it('withholds an affine fit with cancellation below the documented float32 limit
   }
 });
 
-it('preserves absolute-scale variance through GPU identity reprojection', async () => {
+it('preserves absolute-scale variance through copied corrected depth', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const frame = {model: [1, 2, 4], metric: [2, 4, 8], complete: true, propagated: true};
@@ -528,7 +588,7 @@ it('preserves absolute-scale variance through GPU identity reprojection', async 
     await expectScale(rig, expected);
     rig.write('propagated', [1]);
     for (const processNoise of [0, 0, 0.125]) {
-      // With identity motion, reprojection copies the corrected values into the next reference.
+      // Feed the previous corrected values back as a correlated observation.
       rig.copyCorrectedToReference();
       rig.write('parameters', getGPUDepthScaleConsistencyParameterValues({...noise, processNoise}));
       rig.submit();
@@ -593,5 +653,332 @@ it('selects an exact half-weight tie on the lower score and a weighted rank past
     } finally {
       rig.destroy();
     }
+  }
+});
+
+it('uses actual translated reprojection depth and validity as a propagated scale reference', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const frame = {
+    model: [1, 1, 1],
+    metric: [99, 99, 99],
+    referenceValidity: [99, 99, 99],
+    propagated: true,
+    complete: true
+  };
+  const rig = makeRig(device, frame, false, true);
+  try {
+    const noise = {...SCALE_NOISE, processNoise: 0, measurementNoise: 0.25};
+    rig.write('parameters', getGPUDepthScaleConsistencyParameterValues(noise));
+    rig.write('state', [0, 0.25, 0, 1]);
+    rig.submit();
+    // Source columns 0 and 1 give target X=(2 * (X + 1)) / 2 at current Z=2.
+    expect(await rig.read('metric')).toEqual([NaN, 2, 2]);
+    expect(await rig.read('reference-validity')).toEqual([0, 1, 1]);
+    expect(await rig.read('inlier-count')).toEqual([2]);
+    expect(await rig.read('invalid-count')).toEqual([1]);
+    expect(await rig.read('usable')).toEqual([1]);
+    expect(await rig.read('complete')).toEqual([1]);
+    expect(await rig.read('variance')).toEqual([0.25]);
+    // K=1/2, with a log and an exp. Allow 32 float32 ULPs at sqrt(2).
+    expect(Math.abs((await rig.read('scale'))[0] - Math.SQRT2)).toBeLessThanOrEqual(32 * 2 ** -23);
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('preserves sub-metre pose drift at a large origin and after translating it to zero', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = makeRig(device, makeScaleFrame(), true);
+  const rotation = Math.fround(Math.SQRT1_2);
+  try {
+    for (const origin of [2 ** 23, 0]) {
+      const pose = (offset: number) => [
+        rotation,
+        -rotation,
+        0,
+        origin,
+        rotation,
+        rotation,
+        0,
+        offset,
+        0,
+        0,
+        1,
+        0
+      ];
+      rig.write('estimated-pose', pose(0.25));
+      rig.write('known-pose', pose(0));
+      rig.submit();
+      const [distance, angle] = await rig.read('drift');
+      // Rotation preserves the relative vector length. The bound exceeds 16 float32
+      // rounding steps for the small norm and for the normalized matrix products.
+      expect(Math.abs(distance - 0.25)).toBeLessThanOrEqual(1e-6);
+      expect(Math.abs(angle)).toBeLessThanOrEqual(16 * 2 ** -23);
+      expect(await rig.read('drift-validity')).toEqual([1]);
+      expect(await rig.read('complete')).toEqual([1]);
+    }
+    for (const {estimated, known, distance, angle} of seededDriftPoses()) {
+      rig.write('estimated-pose', estimated);
+      rig.write('known-pose', known);
+      rig.submit();
+      const [actualDistance, actualAngle] = await rig.read('drift');
+      // The pose inputs are exact signed permutations and small dyadic translations.
+      // Allow 64 float32 steps at magnitude two for quaternion conversion and atan2.
+      const arithmeticBound = 64 * 2 ** -22;
+      expect(Math.abs(actualDistance - distance)).toBeLessThanOrEqual(arithmeticBound);
+      expect(Math.abs(actualAngle - angle)).toBeLessThanOrEqual(arithmeticBound);
+      expect(await rig.read('drift-validity')).toEqual([1]);
+      expect(await rig.read('complete')).toEqual([1]);
+    }
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('filters a propagated affine shift and retains the predicted variance in resident state', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = makeRig(device, {
+    model: [1, 2, 3],
+    metric: [2, 3, 4],
+    estimateShift: true,
+    propagated: true
+  });
+  try {
+    rig.write(
+      'parameters',
+      getGPUDepthScaleConsistencyParameterValues({
+        ...SCALE_NOISE,
+        processNoise: 0,
+        measurementNoise: 0.75
+      })
+    );
+    rig.write('state', [0, 0.25, 0, 1]);
+    rig.submit();
+    // K=1/4 is exact. Allow 16 float32 ULPs at depth 4 for the exp, affine
+    // subtraction and application even if the device reassociates the arithmetic.
+    const arithmeticBound = 16 * 2 ** -21;
+    const state = await rig.read('state');
+    expect(Math.abs((await rig.read('shift'))[0] - 0.25)).toBeLessThanOrEqual(arithmeticBound);
+    expect(Math.abs(state[0])).toBeLessThanOrEqual(arithmeticBound);
+    expect(Math.abs(state[2] - 0.25)).toBeLessThanOrEqual(arithmeticBound);
+    expect([state[1], state[3]]).toEqual([0.25, 1]);
+    for (const [index, depth] of (await rig.read('corrected')).entries()) {
+      expect(Math.abs(depth - (1.25 + index))).toBeLessThanOrEqual(arithmeticBound);
+    }
+    expect(await rig.read('variance')).toEqual([0.25]);
+    expect(await rig.read('inlier-count')).toEqual([3]);
+    expect(await rig.read('complete')).toEqual([1]);
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('accepts the inclusive scale ceiling and copies the smallest measurement variance exactly', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = makeRig(device, {model: [13], metric: [13_000_000]});
+  try {
+    const variance = Math.fround(1e-8);
+    rig.write(
+      'parameters',
+      getGPUDepthScaleConsistencyParameterValues({
+        ...SCALE_NOISE,
+        measurementNoise: variance,
+        minimumInlierCount: 1
+      })
+    );
+    for (const [metric, support, invalidCount] of [
+      [13_000_000, 1, 0],
+      [13_000_064, 0, 0],
+      [NaN, 0, 1],
+      [Infinity, 0, 1],
+      [-1, 0, 1],
+      [0, 0, 1],
+      [13_000_000, 1, 0]
+    ]) {
+      rig.write('state', [0, 0, 0, 0]);
+      rig.write('metric', [metric]);
+      rig.submit();
+      expect(await rig.read('inlier-count')).toEqual([support]);
+      expect(await rig.read('usable')).toEqual([support]);
+      expect(await rig.read('complete')).toEqual([support]);
+      expect(await rig.read('invalid-count')).toEqual([invalidCount]);
+      expect(await rig.read('corrected-validity')).toEqual([support]);
+      expect(await rig.read('input-incomplete')).toEqual([0]);
+      expect(await rig.read('approximation')).toEqual([0]);
+      if (support) {
+        expect(await rig.read('variance')).toEqual([variance]);
+        const state = await rig.read('state');
+        expect(state.slice(1)).toEqual([variance, 0, 1]);
+        // Near log(1e6), 1 ULP in the log is 2^-20; allow eight such steps in exp
+        // plus normal rounding of the large float32 result.
+        expect(Math.abs((await rig.read('scale'))[0] / 1e6 - 1)).toBeLessThanOrEqual(9 * 2 ** -20);
+      } else {
+        expect(await rig.read('variance')).toEqual([NaN]);
+        expect(await rig.read('state')).toEqual([0, 0, 0, 0]);
+      }
+    }
+  } finally {
+    rig.destroy();
+  }
+});
+
+it.each(
+  SCALE_CASE_MODES
+)('replays 24 analytic depth fits with shift=$estimateShift inverse=$inverse landmarks=$landmarks', async mode => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const cases = seededScaleFrames(mode);
+  const [first] = cases;
+  const rig = makeRig(device, first.frame);
+  try {
+    let original: Awaited<ReturnType<typeof rig.readOutputWords>> | undefined;
+    for (const {frame, expected} of [...cases, first]) {
+      rig.write('state', [0, 0, 0, 0]);
+      rig.write('model', frame.model);
+      rig.write('metric', frame.metric);
+      rig.submit();
+      // The fit spans at least three distinct, well-separated depths. Products,
+      // reciprocals, and log/exp round in f32, while the intercept may subtract
+      // two values up to 17; 2e-5 covers 16 ULPs at that magnitude.
+      await expectScale(rig, expected);
+      original ??= await rig.readOutputWords();
+    }
+    expect(await rig.readOutputWords()).toEqual(original);
+  } finally {
+    rig.destroy();
+  }
+}, 30_000);
+
+it('publishes a positive corrected depth after near-unit gain against a large negative prior shift', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const model = [0, 1, 2];
+  const metric = [0.625, 1.625, 2.625];
+  const rig = makeRig(device, {model, metric, estimateShift: true, propagated: true});
+  try {
+    const measurementVariance = 2 ** -24;
+    const predictedVariance = 1 - measurementVariance;
+    const prior = -8388607.5;
+    const expected = Math.fround(
+      (prior * measurementVariance + metric[0] * predictedVariance) /
+        (measurementVariance + predictedVariance)
+    );
+    rig.write('state', [0, predictedVariance, prior, 1]);
+    rig.write(
+      'parameters',
+      getGPUDepthScaleConsistencyParameterValues({
+        ...SCALE_NOISE,
+        processNoise: 0,
+        measurementNoise: measurementVariance,
+        minimumInlierCount: 3
+      })
+    );
+    rig.submit();
+    // At 0.625 each rounded affine operation is within half an f32 ULP (2^-25).
+    // Cover the residual refit and both weighted products, with or without fusion.
+    const bound = 8 * 2 ** -25;
+    expect(Math.abs((await rig.read('state'))[2] - expected)).toBeLessThanOrEqual(bound);
+    expect(Math.abs((await rig.read('shift'))[0] - expected)).toBeLessThanOrEqual(bound);
+    expect(Math.abs((await rig.read('corrected'))[0] - expected)).toBeLessThanOrEqual(bound);
+    expect(await rig.read('corrected-validity')).toEqual([1, 1, 1]);
+    expect(await rig.read('complete')).toEqual([1]);
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('measures drift from unequal nearly aligned rotations at a large common origin', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = makeRig(device, makeScaleFrame(), true);
+  try {
+    const sine = 2 ** -26;
+    const origin = 2 ** 23;
+    rig.write('known-pose', [1, 0, 0, origin, 0, 1, 0, origin, 0, 0, 1, 0]);
+    rig.write('estimated-pose', [1, -sine, 0, origin, sine, 1, 0, origin, 0, 0, 1, 0]);
+    rig.submit();
+    const [distance, angle] = await rig.read('drift');
+    // Allow several float32 rounding steps for quaternion normalization and the norm.
+    expect(Math.abs(distance - Math.hypot(0.125, -0.125))).toBeLessThanOrEqual(16 * 2 ** -26);
+    expect(Math.abs(angle - Math.atan(sine))).toBeLessThanOrEqual(16 * 2 ** -49);
+    expect(await rig.read('drift-validity')).toEqual([1]);
+    expect(await rig.read('complete')).toEqual([1]);
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('initializes affine state only when the inclusive slope ceiling has independent support', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const model = [0, 13, 26];
+  const metric = [64, 13_000_064, 26_000_064];
+  const rig = makeRig(device, {model, metric, estimateShift: true});
+  try {
+    rig.write(
+      'parameters',
+      getGPUDepthScaleConsistencyParameterValues({
+        ...SCALE_NOISE,
+        minimumInlierCount: 3
+      })
+    );
+    rig.submit();
+    expect(await rig.read('complete')).toEqual([1]);
+    expect(await rig.read('inlier-count')).toEqual([3]);
+    expect(await rig.read('corrected-validity')).toEqual([1, 1, 1]);
+    // At the encoded ceiling the slope is 1e6 and every integer product and
+    // residual in this fixture is exactly representable.
+    expect(await rig.read('scale')).toEqual([1e6]);
+    expect(await rig.read('shift')).toEqual([64]);
+    expect((await rig.read('state'))[3]).toBe(1);
+    rig.write('state', [0, 0, 0, 0]);
+    rig.write('model', [0, 1, 2]);
+    rig.write('metric', [1, 1_000_001.0625, 2_000_001.125]);
+    rig.submit();
+    expect(await rig.read('complete')).toEqual([0]);
+    expect(await rig.read('inlier-count')).toEqual([0]);
+    expect(await rig.read('corrected-validity')).toEqual([0, 0, 0]);
+    expect(await rig.read('state')).toEqual([0, 0, 0, 0]);
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('initializes scale from three identical ratios at both depth magnitudes', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = makeRig(device, {model: [1, 2, 4], metric: [2, 4, 8]});
+  try {
+    rig.write(
+      'parameters',
+      getGPUDepthScaleConsistencyParameterValues({
+        ...SCALE_NOISE,
+        minimumInlierCount: 3,
+        inlierLogThreshold: 1e-6
+      })
+    );
+    for (const magnitude of [2 ** 24, 1]) {
+      rig.write('state', [0, 0, 0, 0]);
+      rig.write(
+        'model',
+        [1, 2, 4].map(value => value * magnitude)
+      );
+      rig.write(
+        'metric',
+        [2, 4, 8].map(value => value * magnitude)
+      );
+      rig.submit();
+      expect(await rig.read('inlier-count')).toEqual([3]);
+      expect(await rig.read('complete')).toEqual([1]);
+      expect(await rig.read('usable')).toEqual([1]);
+      // Four ULP at scale two cover log, exp and storage rounding.
+      expect(Math.abs((await rig.read('scale'))[0] - 2)).toBeLessThanOrEqual(4 * 2 ** -22);
+    }
+  } finally {
+    rig.destroy();
   }
 });

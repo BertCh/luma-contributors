@@ -12,6 +12,7 @@ import {
 import {
   GPUObjectTracks3D,
   GPUObjectTracks3DOperation,
+  GPUPointTrackPixelCentres,
   type GPUObjectTracks3DGeometry,
   type GPUObjectTracks3DProps
 } from '../../../src/pointcloud-analysis/object-tracks-3d/index';
@@ -22,6 +23,7 @@ import {
   computeObjectTracks3DReference,
   makeGapPointMapFixture,
   makeRotatedPointMapFixture,
+  makeSeededTrajectoryFixture,
   makeSlottedLabelFixture,
   packTrackFixtureStamps,
   renderObjectTracks3DFixture,
@@ -32,7 +34,7 @@ const BYTE_OFFSET = 12;
 const ABSOLUTE_TOLERANCE = 0.00001;
 const RELATIVE_TOLERANCE = 0.000002;
 
-function declareTracks(device: Device, fixture: ObjectTracks3DReferenceInput) {
+function declareTracks(device: Device, fixture: ObjectTracks3DReferenceInput, edgeOrigin = false) {
   const harness = makeSpatialFixture(device);
   const {graph, view} = harness;
   const {
@@ -58,6 +60,20 @@ function declareTracks(device: Device, fixture: ObjectTracks3DReferenceInput) {
   const completeBuffer =
     inputComplete === undefined ? undefined : integers(Uint32Array.of(inputComplete));
   const poseValidityBuffer = cameraToWorld?.validity ? integers(cameraToWorld.validity) : undefined;
+  const poseBuffer = cameraToWorld && floats(cameraToWorld.transform);
+  const querySource = pointTracks && floats(pointTracks.positions);
+  const queryPositions =
+    edgeOrigin && querySource
+      ? floats(new Float32Array(pointTracks!.positions.length))
+      : querySource;
+  if (edgeOrigin && querySource && queryPositions) {
+    graph.add(
+      new GPUPointTrackPixelCentres({
+        positions: querySource.view,
+        output: queryPositions.view
+      })
+    );
+  }
   const geometryValidity = geometry.validity && integers(geometry.validity).view;
   const source: GPUObjectTracks3DGeometry =
     geometry.kind === 'depth'
@@ -96,12 +112,12 @@ function declareTracks(device: Device, fixture: ObjectTracks3DReferenceInput) {
     pointTracks: pointTracks && {
       queryCount: pointTracks.objectIds.length,
       objectIds: integers(pointTracks.objectIds).view,
-      positions: floats(pointTracks.positions).view,
+      positions: queryPositions!.view,
       occlusion: floats(pointTracks.occlusion).view,
       validity: integers(pointTracks.validity).view
     },
     cameraToWorld: cameraToWorld && {
-      transform: floats(cameraToWorld.transform).view,
+      transform: poseBuffer!.view,
       validity: poseValidityBuffer?.view
     },
     inputComplete: completeBuffer?.view,
@@ -119,7 +135,16 @@ function declareTracks(device: Device, fixture: ObjectTracks3DReferenceInput) {
     }
   };
   graph.add(new GPUObjectTracks3D(props));
-  return {harness, buffers, stampBuffer, idBuffer, completeBuffer, poseValidityBuffer};
+  return {
+    harness,
+    buffers,
+    stampBuffer,
+    idBuffer,
+    completeBuffer,
+    poseValidityBuffer,
+    poseBuffer,
+    querySource
+  };
 }
 
 async function expectTrajectories(
@@ -630,6 +655,380 @@ it('keeps the even median and finite velocity in range for opposite float32 extr
   try {
     await harness.run();
     await expectTrajectories(buffers, fixture);
+  } finally {
+    harness.destroy();
+  }
+});
+
+it('replays an absent pose-validity view with identity, zero rotation, and identity', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const identity = Float32Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0);
+  const input: ObjectTracks3DReferenceInput = {
+    width: 1,
+    height: 1,
+    frameStamps: packTrackFixtureStamps([0]),
+    objectIds: Uint32Array.of(7),
+    labels: Uint32Array.of(0),
+    geometry: {kind: 'point-map', pointMap: Float32Array.of(1, 2, 3)},
+    cameraToWorld: {transform: identity}
+  };
+  const {harness, buffers, poseBuffer} = declareTracks(device, input);
+  try {
+    for (const [transform, valid] of [
+      [identity, 1],
+      [new Float32Array(12), 0],
+      [identity, 1]
+    ] as const) {
+      poseBuffer!.buffer.write(transform, BYTE_OFFSET);
+      await harness.run();
+      expect(await readFloats(buffers.xyz.buffer, BYTE_OFFSET)).toEqual(
+        valid ? [1, 2, 3] : [NaN, NaN, NaN]
+      );
+      expect(await readIntegers(buffers.pointCount.buffer, BYTE_OFFSET)).toEqual([valid]);
+      expect(await readIntegers(buffers.validity.buffer, BYTE_OFFSET)).toEqual([valid]);
+      expect(await readIntegers(buffers.gap.buffer, BYTE_OFFSET)).toEqual([1 - valid]);
+      expect(await readIntegers(buffers.complete.buffer, BYTE_OFFSET)).toEqual([1]);
+    }
+  } finally {
+    harness.destroy();
+  }
+});
+
+it('keeps a representable even world median and velocity when translation cancels the depth', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const pose = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -1024];
+  const input: ObjectTracks3DReferenceInput = {
+    width: 2,
+    height: 1,
+    frameStamps: packTrackFixtureStamps([0, 1000]),
+    objectIds: Uint32Array.of(7),
+    labels: Uint32Array.of(0, 0, 0, 0),
+    geometry: {
+      kind: 'point-map',
+      pointMap: Float32Array.of(-3, 4, 1024, 5, 2, 1024, -3, 4, 1024, 5, 2, 1024 + 2 ** -13)
+    },
+    cameraToWorld: {transform: Float32Array.of(...pose, ...pose)}
+  };
+  const {harness, buffers} = declareTracks(device, input);
+  try {
+    await harness.run();
+    expect(await readFloats(buffers.xyz.buffer, BYTE_OFFSET)).toEqual([1, 3, 0, 1, 3, 2 ** -14]);
+    const velocity = await readFloats(buffers.velocity.buffer, BYTE_OFFSET);
+    expect(velocity.slice(0, 5)).toEqual([NaN, NaN, NaN, 0, 0]);
+    // The displacement is exact. Four float32 rounding units cover time scaling and division.
+    const expected = 2 ** -14 / 0.001;
+    expect(Math.abs(velocity[5] - expected)).toBeLessThanOrEqual(4 * 2 ** -24 * expected);
+    expect(await readIntegers(buffers.pointCount.buffer, BYTE_OFFSET)).toEqual([2, 2]);
+    expect(await readIntegers(buffers.velocityValidity.buffer, BYTE_OFFSET)).toEqual([0, 1]);
+  } finally {
+    harness.destroy();
+  }
+});
+
+it('connects edge-origin queries without moving a negative input into the top-left pixel', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const input: ObjectTracks3DReferenceInput = {
+    width: 1,
+    height: 1,
+    frameStamps: packTrackFixtureStamps([0]),
+    objectIds: Uint32Array.of(7),
+    geometry: {kind: 'point-map', pointMap: Float32Array.of(1, 2, 3)},
+    pointTracks: {
+      objectIds: Uint32Array.of(7),
+      positions: Float32Array.of(0, 0.5),
+      occlusion: Float32Array.of(-1),
+      validity: Uint32Array.of(1)
+    }
+  };
+  const {harness, buffers, querySource} = declareTracks(device, input, true);
+  try {
+    for (const [edge, valid] of [
+      [-(2 ** -26), 0],
+      [0, 1],
+      [1, 0],
+      [NaN, 0],
+      [Infinity, 0],
+      [0.75, 1]
+    ]) {
+      querySource!.buffer.write(Float32Array.of(edge, 0.5), BYTE_OFFSET);
+      await harness.run();
+      expect(await readIntegers(buffers.pointCount.buffer, BYTE_OFFSET)).toEqual([valid]);
+      expect(await readIntegers(buffers.validity.buffer, BYTE_OFFSET)).toEqual([valid]);
+      expect(await readIntegers(buffers.gap.buffer, BYTE_OFFSET)).toEqual([1 - valid]);
+      expect(await readFloats(buffers.xyz.buffer, BYTE_OFFSET)).toEqual(
+        valid ? [1, 2, 3] : [NaN, NaN, NaN]
+      );
+    }
+  } finally {
+    harness.destroy();
+  }
+});
+
+it('replays seeded asymmetric trajectories with exact dyadic centroids and gap status', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const {input, expected} = makeSeededTrajectoryFixture();
+  const {harness, buffers} = declareTracks(device, input);
+  try {
+    await harness.run();
+    await expectTrajectories(buffers, input);
+    // Signed permutation, translation and averaging of the small dyadic coordinates are exact.
+    expect(await readFloats(buffers.xyz.buffer, BYTE_OFFSET)).toEqual(
+      expected.flatMap(row => row.xyz)
+    );
+    expect(await readIntegers(buffers.pointCount.buffer, BYTE_OFFSET)).toEqual(
+      expected.map(row => row.count)
+    );
+    const snapshot = () =>
+      Promise.all(Object.values(buffers).map(output => readIntegers(output.buffer, BYTE_OFFSET)));
+    const first = await snapshot();
+    await harness.run();
+    expect(await snapshot()).toEqual(first);
+  } finally {
+    harness.destroy();
+  }
+});
+
+it('publishes seeded asymmetric pixel-centre pairs and never rounds a negative edge into bounds', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const harness = makeSpatialFixture(device);
+  let seed = 0x07a3ef42;
+  const next = (limit: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return (seed >>> 16) % limit;
+  };
+  const edges = Float32Array.from(
+    Array.from({length: 24}, () => [next(49) / 8, (next(33) + 5) / 16])
+      .flat()
+      .concat([0, -(2 ** -26), NaN, Infinity])
+  );
+  const positions = harness.view('float32', edges, BYTE_OFFSET);
+  const centers = harness.view('float32', new Float32Array(edges.length).fill(-99), BYTE_OFFSET);
+  try {
+    harness.graph.add(
+      new GPUPointTrackPixelCentres({
+        positions: positions.view,
+        output: centers.view
+      })
+    );
+    await harness.run();
+    const result = await readFloats(centers.buffer, BYTE_OFFSET);
+    // The seeded dyadic values survive subtraction by a dyadic 0.5 without rounding.
+    expect(result.slice(0, 49)).toEqual(
+      Array.from(edges.slice(0, 49), coordinate => coordinate - 0.5)
+    );
+    expect(result[49]).toBe(-0.5 - 2 ** -24);
+    expect(result.slice(50)).toEqual([NaN, Infinity]);
+    const bits = await readIntegers(centers.buffer, BYTE_OFFSET);
+    await harness.run();
+    expect(await readIntegers(centers.buffer, BYTE_OFFSET)).toEqual(bits);
+  } finally {
+    harness.destroy();
+  }
+});
+
+it('lowers the named depth operation against 24 closed-form asymmetric pinhole cases', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const count = 24;
+  const depth = new Float32Array(count * 2);
+  const labels = new Uint32Array(count * 2).fill(GPU_BACKGROUND_LABEL);
+  const intrinsics = new Float32Array(count * 4);
+  const xyz: number[] = [];
+  const valid: number[] = [];
+  for (let frame = 0; frame < count; frame++) {
+    const column = frame % 2;
+    const axial = 2 + ((frame * 11) % 25) / 4;
+    const principalX = ((frame * 7) % 19) / 8;
+    const principalY = -1 - ((frame * 13) % 15) / 8;
+    const pixel = frame * 2 + column;
+    const validDepth = frame % 6 > 2;
+    depth[pixel] = validDepth ? axial : [NaN, Infinity, -1][frame % 6];
+    labels[pixel] = 0;
+    intrinsics.set([4, 2, principalX, principalY], frame * 4);
+    xyz.push(
+      ...(validDepth
+        ? [(axial * (column - principalX)) / 4, (-axial * principalY) / 2, axial]
+        : [NaN, NaN, NaN])
+    );
+    valid.push(Number(validDepth));
+  }
+  const stamps = packTrackFixtureStamps(Array.from({length: count}, (_, frame) => frame * 125_000));
+  const output = {
+    frameStamps: 'row-stamps',
+    objectId: 'row-id',
+    xyz: 'median',
+    velocity: 'velocity',
+    velocityValidity: 'velocity-valid',
+    validity: 'valid',
+    gap: 'gap',
+    occlusion: 'occlusion',
+    pointCount: 'counts',
+    status: {complete: 'complete'}
+  };
+  const operation = new GPUObjectTracks3DOperation({
+    grid: {width: 2, height: 1},
+    frameCount: count,
+    objectCount: 1,
+    objectIds: 'ids',
+    frameStamps: 'stamps',
+    labels: 'labels',
+    geometry: {kind: 'depth', depth: 'depth', intrinsics: 'intrinsics'},
+    output
+  });
+  const {status, ...columns} = output;
+  const rows = await runOperationGraph(device, {
+    inputs: {
+      ids: {format: 'uint32', values: Uint32Array.of(7)},
+      stamps: {format: 'uint32', values: stamps},
+      labels: {format: 'uint32', values: labels},
+      depth: {format: 'float32', values: depth},
+      intrinsics: {format: 'float32x4', values: intrinsics}
+    },
+    operations: [operation],
+    outputs: [...Object.values(columns), status.complete]
+  });
+  // Both focal lengths are powers of two, and the small dyadic products are exact.
+  expect(Array.from(rows[output.xyz])).toEqual(xyz);
+  expect(Array.from(rows[output.pointCount])).toEqual(valid);
+  expect(Array.from(rows[output.validity])).toEqual(valid);
+  expect(Array.from(rows[output.gap])).toEqual(valid.map(value => 1 - value));
+  expect(Array.from(rows[output.objectId])).toEqual(Array(count).fill(7));
+  expect(Array.from(rows[output.frameStamps])).toEqual(Array.from(stamps));
+  expect(Array.from(rows[output.occlusion])).toEqual(Array(count).fill(0));
+  expect(Array.from(rows[status.complete])).toEqual([1]);
+  const velocity = Array.from(rows[output.velocity]);
+  const velocityValid = Array.from(rows[output.velocityValidity]);
+  let previous = -1;
+  for (let frame = 0; frame < count; frame++) {
+    const actual = velocity.slice(frame * 3, frame * 3 + 3);
+    if (!valid[frame] || previous < 0) {
+      expect(velocityValid[frame]).toBe(0);
+      expect(actual).toEqual([NaN, NaN, NaN]);
+    } else {
+      expect(velocityValid[frame]).toBe(1);
+      for (let axis = 0; axis < 3; axis++) {
+        const reference =
+          (xyz[3 * frame + axis] - xyz[3 * previous + axis]) / ((frame - previous) / 8);
+        // Displacements are exact. Four rounding units cover converting/scaling time and division.
+        expect(Math.abs(actual[axis] - reference)).toBeLessThanOrEqual(
+          4 * 2 ** -24 * Math.abs(reference)
+        );
+      }
+    }
+    if (valid[frame]) previous = frame;
+  }
+});
+
+it('recovers exact velocity when a moving translation cancels a large local midpoint', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const previous = 2 ** -15;
+  const current = 2 ** -14;
+  const input: ObjectTracks3DReferenceInput = {
+    width: 2,
+    height: 1,
+    frameStamps: packTrackFixtureStamps([0, 1_000_000]),
+    objectIds: Uint32Array.of(7),
+    labels: Uint32Array.of(0, 0, 0, 0),
+    geometry: {
+      kind: 'point-map',
+      pointMap: Float32Array.of(previous, 0, 4, previous, 0, 4, 1024, 0, 4, 1024 + 2 ** -13, 0, 4)
+    },
+    cameraToWorld: {
+      transform: Float32Array.of(
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1,
+        0,
+        0,
+        -1024,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0
+      )
+    }
+  };
+  const {harness, buffers} = declareTracks(device, input);
+  try {
+    await harness.run();
+    expect(await readFloats(buffers.xyz.buffer, BYTE_OFFSET)).toEqual([
+      previous,
+      0,
+      4,
+      current,
+      0,
+      4
+    ]);
+    expect(await readFloats(buffers.velocity.buffer, BYTE_OFFSET)).toEqual([
+      NaN,
+      NaN,
+      NaN,
+      current - previous,
+      0,
+      0
+    ]);
+    expect(await readIntegers(buffers.velocityValidity.buffer, BYTE_OFFSET)).toEqual([0, 1]);
+  } finally {
+    harness.destroy();
+  }
+});
+
+it('preserves the committed velocity words for even medians at the same pose', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const clips = [
+    [0.1, 0.1, 0.2, 1],
+    [0.1, 0.3, 0.1, 0.8],
+    [0.3, 0.6, 0.7, 1.2],
+    [0.1, 0.1, 0.1, 0.2]
+  ];
+  const timestamps = clips.flatMap((_, index) => [
+    index * 2_000_000,
+    index * 2_000_000 + 1_000_000
+  ]);
+  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+  const input: ObjectTracks3DReferenceInput = {
+    width: 2,
+    height: 1,
+    frameStamps: packTrackFixtureStamps(timestamps),
+    objectIds: Uint32Array.of(7),
+    labels: new Uint32Array(timestamps.length * 2),
+    geometry: {
+      kind: 'point-map',
+      pointMap: Float32Array.from(clips.flatMap(clip => clip.flatMap(x => [x, 0, 4])))
+    },
+    cameraToWorld: {transform: Float32Array.from(timestamps.flatMap(() => identity))}
+  };
+  const {harness, buffers} = declareTracks(device, input);
+  try {
+    await harness.run();
+    const rates = await readFloats(buffers.velocity.buffer, BYTE_OFFSET);
+    const validity = await readIntegers(buffers.velocityValidity.buffer, BYTE_OFFSET);
+    for (const [index, expected] of [0.5, 0.25, 0.5, 0.05000000447034836].entries()) {
+      const targetFrame = 2 * index + 1;
+      expect(rates[targetFrame * 3]).toBe(expected);
+      expect(validity[targetFrame]).toBe(1);
+    }
   } finally {
     harness.destroy();
   }

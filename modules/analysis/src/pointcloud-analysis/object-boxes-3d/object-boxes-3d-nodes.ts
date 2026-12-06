@@ -21,6 +21,8 @@ import {
 import type {GPUObjectBoxes3DProps} from './gpu-object-boxes-3d';
 import {
   CLASSIFY_DECLARATIONS,
+  CHECK_FIT_ORIGIN_BODY,
+  CHECK_FIT_ORIGIN_DECLARATIONS,
   FIT_PROJECTION_BODY,
   FIT_PROJECTION_DECLARATIONS,
   FRAME_DECLARATIONS,
@@ -359,6 +361,17 @@ export function getObjectBoxes3DNodes<Parameters>(
       output: starts
     }).getCommandNodes(graph)
   );
+  addKernel('check-fit-origin', {
+    invocationCount: pixelCount,
+    bindings: [
+      read('retainedLabels', retainedLabels),
+      read('diagnostics', diagnostics, 'atomic'),
+      read('pointMap', pointMap),
+      read('frame', frame)
+    ],
+    declarations: `${objectShape}\n${CHECK_FIT_ORIGIN_DECLARATIONS}`,
+    body: CHECK_FIT_ORIGIN_BODY
+  });
   addKernel('project-retained-points', {
     invocationCount: pixelCount,
     bindings: [

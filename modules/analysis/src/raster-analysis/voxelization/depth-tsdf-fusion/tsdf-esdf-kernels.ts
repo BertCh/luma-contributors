@@ -5,6 +5,8 @@
 import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
 import type {GPUStatusScalar} from '../../../analysis-core/contracts/status';
 import {createContributorTransientView} from '../../../analysis-core/kernels/contributor-transient-view';
+import {SCALED_QUOTIENT_WGSL} from '../../../analysis-core/kernels/scaled-quotient-wgsl';
+import {SPLAT_FRAME_DYADIC_WGSL} from '../../../splat-analysis/operations/splat-frame-dyadic-wgsl';
 import {GET_NAN_WGSL} from '../../../analysis-core/kernels/wgsl-common';
 import {
   createWGSLKernelNode,
@@ -40,6 +42,8 @@ fn isObservedSample(row: u32) -> bool {
 `;
 
 const CROSSING_WGSL = /* wgsl */ `
+${SCALED_QUOTIENT_WGSL}
+${SPLAT_FRAME_DYADIC_WGSL}
 // Scale by 2^126 without float arithmetic on subnormal operands. For a normal
 // magnitude the exponent adjustment is exact. A subnormal mantissa counts units of 2^-149.
 fn getScaledSeedMagnitude(magnitude: u32) -> f32 {
@@ -58,27 +62,70 @@ fn getTSDFCrossingFraction(nearMagnitude: u32, farMagnitude: u32) -> f32 {
   let farValue = bitcast<f32>(farMagnitude);
   return nearValue / (nearValue + farValue);
 }
-fn getAxialSquaredDistance(anchor: f32, fraction: f32) -> vec2f {
+fn getWeightedSeedProduct(first: f32, second: f32, coefficient: f32) -> FrameDyadic {
+  let parts = getFrameFloatParts(coefficient);
+  let product = getFrameScaledProduct(first, second, vec2u(0u, parts.mantissa), parts.exponent);
+  return FrameDyadic(product.words, product.exponent, product.negative ^ parts.negative);
+}
+
+fn getAxialSquaredRemainder(
+  anchor: f32, direction: f32, nearMagnitude: u32, farMagnitude: u32, whole: f32
+) -> f32 {
+  // If the unsigned seed magnitudes are n and f, expand
+  // ((2 * anchor * direction) * n * (n+f) + n*n - whole * (n+f)^2) / (n+f)^2.
+  // The numerator decides radius admission before any rounded division.
+  let nearValue = bitcast<f32>(nearMagnitude);
+  let farValue = bitcast<f32>(farMagnitude);
+  let crossCoefficient = 2.0 * anchor * direction;
+  let delta = sumFrameTerms(
+    getWeightedSeedProduct(nearValue, nearValue, crossCoefficient + 1.0 - whole),
+    getWeightedSeedProduct(nearValue, farValue, crossCoefficient - 2.0 * whole),
+    getWeightedSeedProduct(farValue, farValue, -whole), FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
+  let total = sumFrameTerms(getFrameProduct(nearValue, 1.0), getFrameProduct(farValue, 1.0),
+    FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO, FRAME_DYADIC_ZERO);
+  let totalFraction = getFrameDyadicFraction(total);
+  return getScaledQuotient(getFrameDyadicFraction(delta), totalFraction, totalFraction,
+    delta.exponent - 2 * total.exponent - 121);
+}
+
+fn getAxialSquaredDistance(
+  anchor: f32, fraction: f32, direction: f32, nearMagnitude: u32, farMagnitude: u32
+) -> vec2f {
   // Expand (anchor + fraction)^2 without rounding the fraction into the anchor.
   // Normalize to an integer and a remainder in [-0.5, 0.5) for lexicographic minima.
-  let correction = (2.0 * anchor + fraction) * fraction;
+  let signedFraction = direction * fraction;
+  let correction = (2.0 * anchor + signedFraction) * signedFraction;
   let integerCorrection = round(correction);
-  let remainder = correction - integerCorrection;
+  var remainder = correction - integerCorrection;
+  // An integer transverse budget can only be ambiguous next to a nonzero
+  // integer axial correction. The fraction and polynomial lose up to several ulps.
+  if (integerCorrection != 0.0 && abs(remainder) <= abs(integerCorrection) * 0x1p-20f) {
+    remainder = getAxialSquaredRemainder(anchor, direction, nearMagnitude, farMagnitude, integerCorrection);
+  }
   let carry = remainder == 0.5;
   return vec2f(
     anchor * anchor + integerCorrection + select(0.0, 1.0, carry),
-    select(remainder, -0.5, carry)
+    select(select(remainder, UNDERFLOWED_SQUARED_REMAINDER, anchor == 0.0 && correction == 0.0), -0.5, carry)
   );
 }
 `;
 
 const DISTANCE_PAIR_WGSL = /* wgsl */ `
 override RADIUS: u32;
+// Normalized remainders are in [-0.5, 0.5). Reserve one value for a strictly
+// positive square that flushed to zero. Transverse passes copy it without arithmetic.
+const UNDERFLOWED_SQUARED_REMAINDER: f32 = 1.0;
 fn getMissingSquaredDistance() -> vec2f {
   return vec2f(f32(RADIUS * RADIUS + 1u), 0.0);
 }
 fn nearerSquaredDistance(first: vec2f, second: vec2f) -> vec2f {
-  return select(first, second, second.x < first.x || (second.x == first.x && second.y < first.y));
+  let firstUnderflowed = first.y == UNDERFLOWED_SQUARED_REMAINDER;
+  let secondUnderflowed = second.y == UNDERFLOWED_SQUARED_REMAINDER;
+  let firstRemainder = select(first.y, 0.0, firstUnderflowed);
+  let secondRemainder = select(second.y, 0.0, secondUnderflowed);
+  let nearerRemainder = secondRemainder < firstRemainder ||
+    (secondRemainder == firstRemainder && firstUnderflowed && !secondUnderflowed);
+  return select(first, second, second.x < first.x || (second.x == first.x && nearerRemainder));
 }
 `;
 
@@ -194,11 +241,13 @@ for (var coordinate = getFirstCandidate(centre); coordinate <= last; coordinate+
   let upperMagnitude = upperBits & TSDF_MAGNITUDE_MASK;
   if (upperMagnitude != 0u && ((lowerBits ^ upperBits) >> 31u) != 0u) {
     let fromUpper = upperMagnitude < lowerMagnitude;
-    let fraction = getTSDFCrossingFraction(min(lowerMagnitude, upperMagnitude),
-      max(lowerMagnitude, upperMagnitude));
+    let nearMagnitude = min(lowerMagnitude, upperMagnitude);
+    let farMagnitude = max(lowerMagnitude, upperMagnitude);
+    let fraction = getTSDFCrossingFraction(nearMagnitude, farMagnitude);
     let anchor = offset + select(0.0, 1.0, fromUpper);
-    let signedFraction = select(fraction, -fraction, fromUpper);
-    minimum = nearerSquaredDistance(minimum, getAxialSquaredDistance(anchor, signedFraction));
+    let direction = select(1.0, -1.0, fromUpper);
+    minimum = nearerSquaredDistance(minimum,
+      getAxialSquaredDistance(anchor, fraction, direction, nearMagnitude, farMagnitude));
   }
 }
 let outputWord = minimaOffset + 2u * index;
@@ -270,8 +319,11 @@ var usable = false;
 if (prepared[preparedOffset] == 0.0 && prepared[preparedOffset + 1u] == 0.0 && isObservedSample(index)) {
   let distanceWord = bestOffset + 2u * index;
   let integral = best[distanceWord];
-  let remainder = best[distanceWord + 1u];
-  if (remainder <= f32(RADIUS * RADIUS) - integral) {
+  let remainderWord = best[distanceWord + 1u];
+  let underflowed = remainderWord == UNDERFLOWED_SQUARED_REMAINDER;
+  let remainder = select(remainderWord, 0.0, underflowed);
+  let remaining = f32(RADIUS * RADIUS) - integral;
+  if (remainder <= remaining && (!underflowed || remaining > 0.0)) {
     let valueBits = bitcast<u32>(tsdf[tsdfOffset + index]);
     let distanceMagnitude = sqrt(integral + remainder) * prepared[preparedOffset + 2u];
     // Only observed TSDF zero centres may publish zero. If squaring or applying the

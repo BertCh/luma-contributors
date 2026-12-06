@@ -137,9 +137,16 @@ function translateRegex(source: string, path: string): string {
       offset++;
       const escapedCharacter = source[offset];
       // Word classes, boundaries and references do not share a portable meaning across engines.
+      // Non-ASCII Oniguruma byte escapes may form a UTF-8 sequence. JavaScript reads them
+      // as individual code points, so only the equivalent single-byte ASCII escapes are safe.
+      const hexEscape = source.slice(offset + 1, offset + 5);
       validateRequirement(
         TOKENIZER_ID,
-        escapedCharacter !== undefined && !/[wWbB1-9k]/u.test(escapedCharacter),
+        escapedCharacter !== undefined &&
+          !/[wWbB1-9k]/u.test(escapedCharacter) &&
+          (escapedCharacter !== 'x' || /^[0-7][0-9a-f]$/iu.test(hexEscape.slice(0, 2))) &&
+          // ECMAScript combines surrogate escapes in Unicode mode. Oniguruma does not.
+          (escapedCharacter !== 'u' || !/^d[89a-f][0-9a-f]{2}$/iu.test(hexEscape)),
         requirement
       );
       pattern += UNICODE_SHORTHANDS[escapedCharacter] ?? `\\${escapedCharacter}`;
@@ -231,7 +238,7 @@ function readSplitStage(value: unknown, path: string): Split {
   return text => splitMatches(text, regex);
 }
 
-export function createPreTokenizer(value: unknown): Split {
+export function createPreTokenizer(value: unknown): (text: string, starts?: number[]) => string[] {
   const stages =
     isRecord(value) && value['type'] === 'Sequence'
       ? readStages(value['pretokenizers'], 'pre_tokenizer.pretokenizers')
@@ -251,15 +258,24 @@ export function createPreTokenizer(value: unknown): Split {
   const splitters = stages
     .slice(0, -1)
     .map((stage, index) => readSplitStage(stage, `pre_tokenizer.pretokenizers[${index}]`));
-  if (useRegex) {
-    const regex = createRegex(GPT2_PATTERN, 'pre_tokenizer ByteLevel regex');
-    return text =>
-      applySplitters(text, splitters).flatMap(piece =>
-        splitMatches(withPrefixSpace(piece, addPrefixSpace), regex)
-      );
-  }
-  return text =>
-    applySplitters(text, splitters).map(piece => withPrefixSpace(piece, addPrefixSpace));
+  const regex = useRegex ? createRegex(GPT2_PATTERN, 'pre_tokenizer ByteLevel regex') : undefined;
+  return (text, starts) => {
+    let sourceOffset = 0;
+    return applySplitters(text, splitters).flatMap(piece => {
+      const prefixed = withPrefixSpace(piece, addPrefixSpace);
+      const pieces = regex ? splitMatches(prefixed, regex) : [prefixed];
+      if (starts) {
+        // A synthetic leading space sits one code unit before this piece's source start.
+        let pieceOffset = sourceOffset + piece.length - prefixed.length;
+        for (const part of pieces) {
+          starts.push(pieceOffset);
+          pieceOffset += part.length;
+        }
+        sourceOffset += piece.length;
+      }
+      return pieces;
+    });
+  };
 }
 
 function applySplitters(text: string, splitters: readonly Split[]): string[] {

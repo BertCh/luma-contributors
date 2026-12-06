@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {MAPPING_RIGID_POSE_WGSL} from './mapping-rigid-pose-wgsl';
 import {UINT64_WGSL} from '../kernels/uint64-wgsl';
 import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../kernels/wgsl-common';
 import {
   getGPUCameraRecordLoadWGSL,
   GPU_CAMERA_GEOMETRY_WGSL,
   GPU_POSE_RECORD_LAYOUT,
-  GPU_POSE_RIGIDITY_TOLERANCE,
   GPU_QUATERNION_POSE_RECORD_LAYOUT,
   MAXIMUM_GPU_POSE_INVERSION_TRANSLATION,
   QUATERNION_NORM_FIXED_POINT
@@ -16,26 +16,41 @@ import {
 import type {GPUPoseRecordConvertMode} from './gpu-pose-record-convert';
 
 /** Per-pose status, independent of the other rows in the batch. */
-export const GPU_POSE_RECORD_CONVERT_ROW_STATUS = Object.freeze({ok: 0, invalidInput: 1} as const);
+export const GPU_POSE_RECORD_CONVERT_ROW_STATUS = Object.freeze({
+  ok: 0,
+  invalidInput: 1
+} as const);
 
 /** Shared rigid-basis validation for consumers of resident matrix poses. @internal */
 export const VALID_MATRIX_POSE_BASIS_WGSL = /* wgsl */ `
-fn poseConvertHasRigidBasis(rotation: mat3x3f) -> bool {
-  let tolerance = vec3f(${GPU_POSE_RIGIDITY_TOLERANCE});
-  let gram = rotation * transpose(rotation);
-  return abs(determinant(rotation) - 1.0) <= tolerance.x &&
-    all(abs(gram[0] - vec3f(1.0, 0.0, 0.0)) <= tolerance) &&
-    all(abs(gram[1] - vec3f(0.0, 1.0, 0.0)) <= tolerance) &&
-    all(abs(gram[2] - vec3f(0.0, 0.0, 1.0)) <= tolerance);
+${MAPPING_RIGID_POSE_WGSL}
+
+fn matrixPoseGramError(first: vec3f, second: vec3f, third: vec3f) -> f32 {
+  let diagonal = abs(vec3f(dot(first, first), dot(second, second), dot(third, third)) - vec3f(1.0));
+  let offDiagonal = abs(vec3f(dot(first, second), dot(first, third), dot(second, third)));
+  let error = max(diagonal, offDiagonal);
+  return max(error.x, max(error.y, error.z));
 }
 
 fn poseConvertIsRigid(rotation: mat3x3f) -> bool {
-  let componentLimit = vec3f(2.0);
-  if (any(abs(rotation[0]) > componentLimit) || any(abs(rotation[1]) > componentLimit) ||
-      any(abs(rotation[2]) > componentLimit)) {
-    return false;
-  }
-  return poseConvertHasRigidBasis(rotation) && poseConvertHasRigidBasis(transpose(rotation));
+  // A component above 2 cannot have squared norm within 1/500 of one.
+  // The ordered comparisons also screen out nonfinite values.
+  let limit = vec3f(2.0);
+  if (!all(abs(rotation[0]) <= limit) || !all(abs(rotation[1]) <= limit) ||
+      !all(abs(rotation[2]) <= limit)) { return false; }
+
+  let rows = transpose(rotation);
+  let columnError = matrixPoseGramError(rotation[0], rotation[1], rotation[2]);
+  let rowError = matrixPoseGramError(rows[0], rows[1], rows[2]);
+  let determinantError = abs(dot(rotation[0], cross(rotation[1], rotation[2])) - 1.0);
+  let error = max(determinantError, max(columnError, rowError));
+  // With components bounded by 2, the determinant sums six signed terms of
+  // magnitude at most 8. Seven rounded operations along any term's path,
+  // including the final subtraction, give an error < (48 + 1) * gamma(7).
+  // 2^-15 bounds that error and the smaller Gram errors.
+  if (error < 0.002 - ${2 ** -15}) { return true; }
+  if (error > 0.002 + ${2 ** -15}) { return false; }
+  return hasValidSharedMappingRotation(rotation);
 }
 `;
 

@@ -55,7 +55,7 @@ export function getObjectPropagationCommandNodeCount(
 ): number {
   const maskReductionLevels = Math.max(1, Math.ceil(Math.log2(pixelCount) / 8));
   const reductionLevels = Math.max(1, Math.ceil(Math.log2(objectCount) / 8));
-  // The fixed allowance includes optional history composition, both warps, and reduction
-  // finalizers. The two level counts cover object status and optional mask status.
-  return GROUPED_MOTION_NODE_ALLOWANCE + 24 + reductionLevels + maskReductionLevels;
+  // The fixed allowance includes the gap check, history composition, both warps, and
+  // reduction finalizers. The two level counts cover object status and optional mask status.
+  return GROUPED_MOTION_NODE_ALLOWANCE + 25 + reductionLevels + maskReductionLevels;
 }

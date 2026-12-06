@@ -25,8 +25,9 @@ import {
   findReservedIdentifiers,
   stripWGSLComments
 } from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
-import {getGPUCommandNodeKernelSources} from '../../utils/gpu-contributor-test-utils';
+import {getParsedKernelSources} from '../../utils/gpu-contributor-test-utils';
 import {
+  createSeededPosePairs,
   createSquareLoopFixture,
   createTranslationFixture,
   evaluatePoseGraphObjective,
@@ -351,7 +352,7 @@ it('captures shapes and ports, gates PCG and keeps normal equations free of atom
     expect(writes).not.toContain(condition.buffer);
   }
 
-  const kernels = getGPUCommandNodeKernelSources(nodes);
+  const kernels = getParsedKernelSources(nodes).configurations;
   const productionSources = new Set(
     kernels
       .filter(kernel => kernel.operation === 'GPUPoseGraphOptimization')
@@ -418,4 +419,110 @@ it('leaves a positive closure error on a fully coupled noisy square and decrease
   expect(refined.objective).toBeGreaterThan(0);
   expect(refined.objective).toBeLessThan(first.objective);
   expect([...refined.poses.slice(0, 7)]).toEqual([...fixture.initialPoses.slice(0, 7)]);
+});
+
+it('requires metre scaling when a planar frame declares a unit without top-level units', () => {
+  const props = createProps(createKernelAuditContext('pose-graph-metres'));
+  const make = (metersPerUnit: number) =>
+    new GPUPoseGraphOptimization({
+      ...props,
+      spatialContext: {
+        coordinateSpace: 'planar',
+        metric: 'native',
+        frame: {id: 'feet', kind: 'crs', unit: {name: 'foot', metersPerUnit}}
+      }
+    });
+  expect(() => make(0.3048)).toThrow(
+    /^pose-graph-optimization spatialContext\.frame\.unit\.metersPerUnit must be 1/
+  );
+  expect(make(1).props.spatialContext?.frame?.unit?.metersPerUnit).toBe(1);
+});
+
+it('uses the positive axis at the half-turn for either equivalent quaternion encoding', () => {
+  for (const axis of [1, -1]) {
+    const fixture = createTranslationFixture([0], 1);
+    fixture.initialPoses.set([axis, 0, 0, 0], 7);
+    fixture.information[6] = 0.5;
+    const objective = evaluatePoseGraphObjective(
+      fixture,
+      fixture.initialPoses,
+      getGPUPoseGraphOptimizationParameterValues()
+    );
+    // With residual [pi, 0, 0, 1, 0, 0], the symmetric cross term contributes pi.
+    expect(objective).toBeCloseTo((Math.PI ** 2 + Math.PI + 1) / 2, 12);
+  }
+});
+
+it('matches 24 closed-form noncommuting pose pairs, robust objectives and packed parameters', () => {
+  for (const {fixture, target, objective, loss, lossScale, lossCode} of createSeededPosePairs()) {
+    const parameters = getGPUPoseGraphOptimizationParameterValues({
+      loss,
+      lossScale,
+      damping: 0,
+      gradientTolerance: 2 ** -20,
+      linearTolerance: 2 ** -18
+    });
+    expect([...parameters]).toEqual([lossCode, lossScale, 0, 2 ** -20, 2 ** -18]);
+    const actual = evaluatePoseGraphObjective(fixture, fixture.initialPoses, parameters);
+    // Bounded pose composition, whitening and loss need fewer than 128 f64 roundoff units.
+    expect(Math.abs(actual - objective)).toBeLessThan(
+      128 * Number.EPSILON * Math.max(1, objective)
+    );
+    const solution = optimizePoseGraphOnCPU(fixture, parameters, 1);
+    expect([...solution.poses.slice(0, 7)]).toEqual([...fixture.initialPoses.slice(0, 7)]);
+    // The central difference uses h=2e-6. Allow 16 eps/h for cancellation and
+    // the conditioned 6x6 pivoted solve, plus ten h^2 for the truncation term.
+    const tolerance = (16 * Number.EPSILON) / 2e-6 + 10 * 2e-6 ** 2;
+    for (const [axis, wanted] of target.entries()) {
+      expect(Math.abs(solution.poses[11 + axis] - wanted)).toBeLessThan(tolerance);
+    }
+    expect(solution.objective).toBeLessThan(64 * tolerance ** 2);
+  }
+});
+
+it('admits exact node and edge maxima with the required packed layouts', () => {
+  const context = createKernelAuditContext('pose-graph-maximum-counts');
+  const props = createProps(context);
+  const {view} = context;
+  const nodeCount = POSE_GRAPH_MAXIMUM_NODE_COUNT;
+  const edgeCount = POSE_GRAPH_MAXIMUM_EDGE_COUNT;
+  const maximum = {
+    ...props,
+    nodeCount,
+    edgeCount,
+    maximumIterations: 0,
+    maximumLinearIterations: POSE_GRAPH_MAXIMUM_LINEAR_ITERATIONS,
+    initialWorldToCamera: view('float32', nodeCount * POSE_GRAPH_WORDS_PER_POSE),
+    edgeNodes: view('uint32x2', edgeCount),
+    destinationToSource: view('float32', edgeCount * POSE_GRAPH_WORDS_PER_POSE),
+    information: view('float32', edgeCount * 21),
+    rowOffsets: view('uint32', nodeCount + 1),
+    incidences: view('uint32', edgeCount * 2),
+    output: {
+      ...props.output,
+      worldToCamera: view('float32', nodeCount * POSE_GRAPH_WORDS_PER_POSE)
+    }
+  };
+  expect(new GPUPoseGraphOptimization(maximum).props).toMatchObject({
+    nodeCount,
+    edgeCount
+  });
+});
+
+it('requires all pose graph output and status words with the declared sizes', () => {
+  const context = createKernelAuditContext('pose-graph-required-outputs');
+  const props = createProps(context);
+  const {output} = props;
+  expect(() => new GPUPoseGraphOptimization({...props, output: undefined as never})).toThrow(
+    'pose-graph-optimization output must supply worldToCamera, objective and status views'
+  );
+  expect(
+    () => new GPUPoseGraphOptimization({...props, output: {...output, status: undefined as never}})
+  ).toThrow('pose-graph-optimization output.status');
+  for (const field of Object.keys(output.status)) {
+    const status = {...output.status, [field]: context.view('uint32', 2)};
+    expect(() => new GPUPoseGraphOptimization({...props, output: {...output, status}})).toThrow(
+      `pose-graph-optimization output.status.${field} must have 1 rows`
+    );
+  }
 });

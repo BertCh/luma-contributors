@@ -8,6 +8,7 @@ import {describe, expect, it} from 'vitest';
 import {
   getGPUCameraRecordLoadWGSL,
   GPU_CAMERA_GEOMETRY_WGSL,
+  packGPUPoseRecord,
   packGPUQuaternionPoseRecord
 } from '../../../src/analysis-core/contracts/camera-geometry';
 import {
@@ -27,6 +28,7 @@ import {requireTestDevice} from '../../utils/require-test-device';
 import {
   COMPOSED_POSE,
   DETERMINANT_ONE_SHEAR,
+  getSeededCameraCases,
   IDENTITY_POSE,
   NEAR_RIGID_POSE,
   ONE_SIDED_POSE,
@@ -76,8 +78,29 @@ describe('GPUPoseRecordConvert on WebGPU', () => {
     it(`matches independent rotations for ${mode} and overwrites status on replay`, async () => {
       const device = await getWebGPUTestDevice();
       requireTestDevice(device);
-      const graph = new GPUCommandGraph(device, {id: `pose-record-convert-${mode}`});
-      const {input, expected, invalid} = getConversionCase(mode);
+      const graph = new GPUCommandGraph(device, {
+        id: `pose-record-convert-${mode}`
+      });
+      const fixtures = getConversionCase(mode);
+      const seeded = getSeededCameraCases();
+      const input = [
+        ...fixtures.input,
+        ...seeded.map(row => (mode === 'quaternionToMatrix' ? row.quaternion : row.matrix))
+      ];
+      const expected = [
+        ...fixtures.expected,
+        ...seeded.map(row =>
+          mode === 'quaternionToMatrix'
+            ? row.matrix
+            : mode === 'invert'
+              ? row.inverse
+              : row.quaternion
+        )
+      ];
+      const invalid = [
+        ...fixtures.invalid,
+        ...fixtures.invalid.map(row => [Infinity, ...row.slice(1)])
+      ];
       const poseCount = input.length + invalid.length;
       const inputWordCount = invalid[0].length;
       const outputWordCount = expected[0].length;
@@ -141,17 +164,44 @@ describe('GPUPoseRecordConvert on WebGPU', () => {
               if (invalidRow) {
                 expect(wordsForPose.every(Number.isNaN)).toBe(true);
               } else {
-                expectWords(wordsForPose, expected[replaced ? 0 : row]);
+                const expectedRow = replaced ? 0 : row;
+                if (expectedRow < fixtures.input.length) {
+                  expectWords(wordsForPose, expected[expectedRow]);
+                } else {
+                  // Unit roundoff is 2^-24. Allow 32 such rounding contributions for
+                  // packing, norm, sqrt and matrix terms, scaled by the translation L1 norm.
+                  // The seeded angles keep canonical |w| > 0.38 (no singular sign decision).
+                  const scale =
+                    1 +
+                    seeded[expectedRow - fixtures.input.length].translation.reduce(
+                      (sum, value) => sum + Math.abs(value),
+                      0
+                    );
+                  const tolerance = ((32 * 2 ** -24) / (1 - 32 * 2 ** -24)) * scale;
+                  expect(wordsForPose.every(Number.isFinite)).toBe(true);
+                  for (const [word, value] of wordsForPose.entries()) {
+                    expect(Math.abs(value - expected[expectedRow][word])).toBeLessThanOrEqual(
+                      tolerance
+                    );
+                  }
+                }
               }
             }
           };
           submitGraph(device, compiled, undefined);
           await assertResult(false);
+          const initialWords = await readUint32(destination);
+          const initialCodes = await readUint32(status);
+          const originalInput = inputWords.slice();
           inputWords[1] = NaN;
           inputWords.set(input[0], 1 + input.length * inputWordCount);
           source.write(inputWords);
           submitGraph(device, compiled, undefined);
           await assertResult(true);
+          source.write(originalInput);
+          submitGraph(device, compiled, undefined);
+          expect(await readUint32(destination)).toEqual(initialWords);
+          expect(await readUint32(status)).toEqual(initialCodes);
         } finally {
           compiled.destroy();
         }
@@ -363,4 +413,131 @@ ${getGPUCameraRecordLoadWGSL('cameraWords', 'pinhole', 'loadIntrinsics')}`,
       destination.destroy();
     }
   });
+});
+
+it('loads five Brown–Conrady words at a nonzero offset and normalizes extreme runtime quaternions', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const graph = new GPUCommandGraph(device, {id: 'camera-record-offsets'});
+  const coefficients = [0.125, -0.25, 0.75, -1.5, 2.5];
+  const source = createInputBuffer(
+    device,
+    Float32Array.of(71, -29, ...coefficients, 2 ** 80, 2 ** -80, 83)
+  );
+  const destination = createOutputBuffer(device, 11);
+  try {
+    const input = importGraphBuffer(graph, 'source', source, 'float32');
+    const view = graph.createDataView(input.buffer, {
+      format: 'float32',
+      byteOffset: 8,
+      length: 7
+    });
+    graph.add(
+      createWGSLKernelNode(graph, {
+        id: 'load-distortion-and-rotate',
+        operation: 'CameraGeometryContractTest',
+        invocationCount: 1,
+        bindings: [
+          {name: 'inputWords', view, type: 'f32', access: 'read'},
+          {
+            name: 'outputWords',
+            view: importGraphBuffer(graph, 'output', destination, 'float32'),
+            type: 'f32',
+            access: 'read_write'
+          }
+        ],
+        declarations: `
+${GPU_CAMERA_GEOMETRY_WGSL}
+${getGPUCameraRecordLoadWGSL('inputWords', 'brownConrady', 'loadDistortion')}`,
+        body: /* wgsl */ `
+        let coefficients = loadDistortion(inputWordsOffset);
+        for (var word = 0u; word < 5u; word++) {
+          outputWords[outputWordsOffset + word] = coefficients[word];
+        }
+        for (var row = 0u; row < 2u; row++) {
+          let magnitude = inputWords[inputWordsOffset + 5u + row];
+          let rotated = quaternionToRotation(vec4f(magnitude, magnitude, 0.0, 0.0)) * vec3f(2.0, -3.0, 7.0);
+          let offset = outputWordsOffset + 5u + 3u * row;
+          outputWords[offset] = rotated.x;
+          outputWords[offset + 1u] = rotated.y;
+          outputWords[offset + 2u] = rotated.z;
+        }
+      `
+      })
+    );
+    const compiled = graph.compile();
+    try {
+      submitGraph(device, compiled, undefined);
+      const words = await readFloat32(destination);
+      expect(words.slice(0, 5)).toEqual(coefficients);
+      // Half turn about (1,1,0) exchanges x/y and reverses z. Allow 16 roundoff
+      // contributions through normalization and rotation, scaled by the largest input (7).
+      const tolerance = 16 * 2 ** -24 * 7;
+      for (const [index, expected] of [-3, 2, -7, -3, 2, -7].entries()) {
+        expect(Math.abs(words[5 + index] - expected)).toBeLessThanOrEqual(tolerance);
+      }
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    source.destroy();
+    destination.destroy();
+  }
+});
+
+it('uses the host shear threshold for both adjacent encoded matrix records', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const graph = new GPUCommandGraph(device, {
+    id: 'pose-matrix-shear-boundary'
+  });
+  const above = Float32Array.from(IDENTITY_POSE);
+  above[1] = Math.fround(0.002);
+  const below = above.slice();
+  below[1] -= 2 ** -32;
+  expect(packGPUPoseRecord(below)).toEqual(below);
+  expect(() => packGPUPoseRecord(above)).toThrow('orthonormal rows and columns within 0.002');
+  const input = createInputBuffer(device, Float32Array.of(...below, ...above));
+  const output = createOutputBuffer(device, 24);
+  const status = createOutputBuffer(device, 2);
+  try {
+    graph.add(
+      new GPUPoseRecordConvert({
+        mode: 'invert',
+        poseCount: 2,
+        records: importGraphBuffer(graph, 'input', input, 'float32'),
+        output: {
+          records: importGraphBuffer(graph, 'output', output, 'float32'),
+          rowStatus: importGraphBuffer(graph, 'status', status, 'uint32')
+        }
+      })
+    );
+    const compiled = graph.compile();
+    try {
+      submitGraph(device, compiled, undefined);
+      expect(await readUint32(status)).toEqual([0, 1]);
+      const words = await readFloat32(output);
+      expect(words.slice(0, 12).map(value => (value === 0 ? 0 : value))).toEqual([
+        1,
+        0,
+        0,
+        0,
+        below[1],
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0
+      ]);
+      expect(words.slice(12).every(Number.isNaN)).toBe(true);
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    input.destroy();
+    output.destroy();
+    status.destroy();
+  }
 });

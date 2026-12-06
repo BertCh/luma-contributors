@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {createSeededRandom} from '../../utils/wgsl-module-harness';
+
 import {GPU_BACKGROUND_LABEL as MISSING} from '../../../src/analysis-core/contracts/camera-geometry';
 
 export type ObjectPropagationFrame = {
@@ -28,6 +30,7 @@ export function propagateObjectsReference(frame: ObjectPropagationFrame) {
   const maskValidity = new Array<number>(pixelCount).fill(0);
   const coverage = new Array<number>(pixelCount).fill(0);
   const destinations = new Map<number, number[]>();
+  const frameGap = frame.frameGap ?? 1;
 
   // This direct gather uses double-precision coordinates. Fixtures use exactly representable
   // offsets, with half-up nearest ties, and keep extreme/invalid values out of index arithmetic.
@@ -39,6 +42,7 @@ export function propagateObjectsReference(frame: ObjectPropagationFrame) {
     const horizontal = frame.horizontal[destination];
     const vertical = frame.vertical[destination];
     if (
+      frameGap === 0 ||
       frame.inputComplete !== 1 ||
       frame.flowComplete !== 1 ||
       !frame.flowValidity[destination] ||
@@ -66,7 +70,6 @@ export function propagateObjectsReference(frame: ObjectPropagationFrame) {
   const threshold = Math.fround(frame.driftThreshold);
   const thresholdValid = Number.isFinite(threshold) && threshold >= 0 && threshold <= 2 ** 22;
   const boxes = new Array<number>(frame.boxes.length).fill(0);
-  const frameGap = Math.max(1, frame.frameGap ?? 1);
   const age = objectIds.map((id, row) =>
     id === MISSING ? 0 : Math.min(0xffffffff, frame.age[row] + frameGap)
   );
@@ -148,7 +151,8 @@ export function propagateObjectsReference(frame: ObjectPropagationFrame) {
   const liveRows = objectIds.map((id, row) => ({id, row})).filter(({id}) => id !== MISSING);
   const unresolvedCount = liveRows.filter(({row}) => !validity[row]).length;
   const complete = Number(
-    thresholdValid &&
+    frameGap > 0 &&
+      thresholdValid &&
       frame.inputComplete === 1 &&
       frame.flowComplete === 1 &&
       liveRows.every(
@@ -327,4 +331,137 @@ export function integerCentreMembershipFrame(): ObjectPropagationFrame {
   frame.labels.set([0, 0]);
   frame.horizontal.set([-0.25, 0.25]);
   return frame;
+}
+
+export type FlowHistory = {horizontal: Float32Array; vertical: Float32Array};
+
+/** Float64 bilinear transport using tensor-product weights at the target's previous position. */
+export function composeObjectFlowReference(
+  frame: ObjectPropagationFrame,
+  history: FlowHistory
+): FlowHistory {
+  const {width, height} = frame.grid;
+  const horizontal = new Float32Array(width * height).fill(NaN);
+  const vertical = horizontal.slice();
+  const inside = (column: number, row: number) =>
+    column >= -0.5 && column < width - 0.5 && row >= -0.5 && row < height - 0.5;
+  for (let pixel = 0; pixel < horizontal.length; pixel++) {
+    if (
+      !frame.visibility[pixel] ||
+      !frame.flowValidity[pixel] ||
+      frame.frameGap === 0 ||
+      frame.inputComplete !== 1 ||
+      frame.flowComplete !== 1
+    )
+      continue;
+    const column = pixel % width;
+    const row = Math.floor(pixel / width);
+    const previousColumn = column + frame.horizontal[pixel];
+    const previousRow = row + frame.vertical[pixel];
+    if (!inside(previousColumn, previousRow)) continue;
+    const clamp = (value: number, count: number) => Math.max(0, Math.min(value, count - 1));
+    const firstColumn = Math.floor(previousColumn);
+    const firstRow = Math.floor(previousRow);
+    let referenceColumn = previousColumn;
+    let referenceRow = previousRow;
+    for (const y of [firstRow, firstRow + 1]) {
+      for (const x of [firstColumn, firstColumn + 1]) {
+        const weight = (1 - Math.abs(previousColumn - x)) * (1 - Math.abs(previousRow - y));
+        if (weight === 0) continue;
+        const tap = clamp(y, height) * width + clamp(x, width);
+        referenceColumn += weight * history.horizontal[tap];
+        referenceRow += weight * history.vertical[tap];
+      }
+    }
+    if (inside(referenceColumn, referenceRow)) {
+      horizontal[pixel] = referenceColumn - column;
+      vertical[pixel] = referenceRow - row;
+    }
+  }
+  return {horizontal, vertical};
+}
+
+export function fullFrameObject(width: number, height: number): ObjectPropagationFrame {
+  const frame = makeFrame(width, height, [0], [-0.5, -0.5, width - 0.5, height - 0.5]);
+  frame.labels.fill(0);
+  frame.age[0] = 7;
+  return frame;
+}
+
+export function fourTapObjectFlow(): {
+  frame: ObjectPropagationFrame;
+  history: FlowHistory;
+} {
+  const frame = fullFrameObject(2, 2);
+  frame.horizontal[0] = 0.25;
+  frame.vertical[0] = 0.75;
+  return {
+    frame,
+    history: {
+      horizontal: Float32Array.of(0, -1, 0.25, -0.5),
+      vertical: Float32Array.of(0, 0.5, 0, -1)
+    }
+  };
+}
+
+export function seededObjectFrames() {
+  const random = createSeededRandom(0x57c41115);
+  const integer = (limit: number) => Math.floor(random() * limit);
+  return Array.from({length: 24}, (_, index) => {
+    const width = 4;
+    const height = 3;
+    const frame = fullFrameObject(width, height);
+    const horizontal = (integer(3) - 1) / 4;
+    const vertical = (integer(3) - 1) / 8;
+    frame.frameGap = (index + 1) % 7;
+    frame.horizontal.fill(horizontal);
+    frame.vertical.fill(vertical);
+    frame.age[0] = integer(24);
+    for (let pixel = 0; pixel < frame.labels.length; pixel++) {
+      if (integer(7) === 0) frame.labels[pixel] = MISSING;
+      if (integer(7) === 0) frame.sourceValidity[pixel] = 0;
+      if (integer(9) === 0) frame.horizontal[pixel] = NaN;
+      if (integer(9) === 0) frame.vertical[pixel] = Infinity;
+      if (integer(8) === 0) frame.flowValidity[pixel] = 0;
+      if (integer(8) === 0) frame.visibility[pixel] = 0;
+    }
+    const source = Array.from(frame.labels, (label, pixel) =>
+      Number(label === 0 && frame.sourceValidity[pixel] !== 0)
+    );
+    // A finite displacement smaller than half a pixel always selects the same cell.
+    const maskValidity = source.map((usable, pixel) =>
+      Number(
+        usable &&
+          frame.frameGap &&
+          frame.visibility[pixel] &&
+          frame.flowValidity[pixel] &&
+          Number.isFinite(frame.horizontal[pixel]) &&
+          Number.isFinite(frame.vertical[pixel])
+      )
+    );
+    const recovered = maskValidity.reduce((sum, valid) => sum + valid, 0);
+    const support = source.reduce((sum, valid) => sum + valid, 0);
+    const valid = Number(recovered > 0);
+    const expected = {
+      boxes: valid
+        ? [
+            -0.5 - Math.min(horizontal, 0),
+            -0.5 - Math.min(vertical, 0),
+            width - 0.5 - Math.max(horizontal, 0),
+            height - 0.5 - Math.max(vertical, 0)
+          ]
+        : Array.from(frame.boxes),
+      objectIds: [0],
+      age: [frame.age[0] + frame.frameGap],
+      propagatedFraction: [Math.fround(support ? recovered / support : 0)],
+      validity: [valid],
+      drift: [0],
+      labels: maskValidity.map(usable => (usable ? 0 : MISSING)),
+      maskValidity,
+      coverage: maskValidity.map((usable, pixel) => (frame.visibility[pixel] ? usable : 2)),
+      complete: Number(valid && recovered === support),
+      unresolvedCount: 1 - valid
+    };
+    return {frame, expected};
+  });
 }

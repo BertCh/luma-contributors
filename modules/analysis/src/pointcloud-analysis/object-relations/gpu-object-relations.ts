@@ -67,8 +67,10 @@ export type GPUObjectRelationsOutput = {
    * `invalidCount` counts unusable box rows. `unresolvedCount` counts ordered usable pairs whose
    * gravity-based relations are unavailable because their up directions differ by more than the
    * angular tolerance or their extents span more than 2^20. `complete` additionally requires usable
-   * runtime settings, full unflagged fits, and inputComplete equal to one when supplied. An empty
-   * table only checks the input certificate.
+   * runtime settings, resolved gravity for usable pairs, and `ok` fits with no quality flags.
+   * The informational `occupied` bit is allowed. When supplied, `inputComplete` must equal one.
+   * A zero-capacity table checks only the optional input certificate and requires `liveCount`
+   * to be zero when supplied.
    */
   status: GPUObjectRelationsStatus;
 };
@@ -78,6 +80,8 @@ export type GPUObjectRelationsProps = GPUObjectRelationsSettings & {
   id?: string;
   /** Packed SP-OBJ3D-01 v1 records in one metric Cartesian frame. Transform other frames first. */
   boxes: GraphDataView<'uint32'>;
+  /** Optional live prefix length, such as the count from box fusion. Outputs keep their capacity stride. */
+  liveCount?: GPUStatusScalar;
   /** Optional upstream scene completeness certificate. Only one certifies completeness. */
   inputComplete?: GPUStatusScalar;
   /** Planar, native-distance coordinates in metres. Defaults to a local metric frame. */
@@ -135,7 +139,7 @@ export class GPUObjectRelations implements GPUCommandNodeProducer {
   /** Five custom nodes, two equal-width segmented sorts and at most one parameter upload. */
   readonly estimatedCommandNodeCount = 8;
   private readonly props: Readonly<
-    Pick<GPUObjectRelationsProps, 'boxes' | 'inputComplete' | 'output'>
+    Pick<GPUObjectRelationsProps, 'boxes' | 'liveCount' | 'inputComplete' | 'output'>
   >;
   private readonly inputViews: Readonly<Record<string, GraphDataView | undefined>>;
   private readonly outputViews: Readonly<Record<string, GraphDataView>>;
@@ -145,6 +149,7 @@ export class GPUObjectRelations implements GPUCommandNodeProducer {
     const captured = captureConstructionFields(inputProps, [
       'id',
       'boxes',
+      'liveCount',
       'inputComplete',
       'spatialContext',
       'parameters',
@@ -160,7 +165,7 @@ export class GPUObjectRelations implements GPUCommandNodeProducer {
       'visibilityTolerance',
       'maximumUpAngleDegrees'
     ]);
-    const {boxes, inputComplete, parameters} = captured;
+    const {boxes, liveCount, inputComplete, parameters} = captured;
     const id = captured.id ?? OBJECT_RELATIONS_ID;
     const identity = {id, contributor: OBJECT_RELATIONS_ID};
     this.id = id;
@@ -181,6 +186,10 @@ export class GPUObjectRelations implements GPUCommandNodeProducer {
       'GPU_OBJECT_RELATIONS_MAXIMUM_OBJECT_COUNT'
     );
     this.objectCount = objectCount;
+    if (liveCount !== undefined) {
+      validateSinglePackedView(liveCount, ['uint32'], identity, 'liveCount');
+      validateViewLength(id, 'liveCount', liveCount, 1);
+    }
     if (inputComplete !== undefined) {
       validateSinglePackedView(inputComplete, ['uint32'], identity, 'inputComplete');
       validateViewLength(id, 'inputComplete', inputComplete, 1);
@@ -239,7 +248,7 @@ export class GPUObjectRelations implements GPUCommandNodeProducer {
       validateViewLength(id, name, status[field], 1);
       outputs[name] = status[field];
     }
-    const inputs = {boxes, parameters, inputComplete};
+    const inputs = {boxes, liveCount, parameters, inputComplete};
     const writableOutputs = Object.fromEntries(
       Object.entries(outputs).filter(([, view]) => view.length > 0)
     );
@@ -260,7 +269,7 @@ export class GPUObjectRelations implements GPUCommandNodeProducer {
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     this.inputViews = Object.freeze(inputs);
     this.outputViews = Object.freeze(outputs);
-    this.props = Object.freeze({boxes, inputComplete, output});
+    this.props = Object.freeze({boxes, liveCount, inputComplete, output});
   }
 
   getCommandNodes<Parameters>(graph: GPUCommandGraph<Parameters>): GPUCommandNode<Parameters>[] {

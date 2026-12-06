@@ -27,6 +27,7 @@ import {createInstanceRecipeFixture} from '../../instance-segmentation/instance-
 import {makeTinyCLIPEncoderFixture, makeTinyCLIPSelectionOutput} from './tinyclip-fixture';
 import {
   encodeTinyCLIPReference,
+  makeSeededTinyCLIPBoundaryPrompts,
   projectTinyCLIPImagePatches,
   projectTinyCLIPReference,
   selectTinyCLIPReference,
@@ -104,6 +105,36 @@ it('packs the shared byte boundary using CLIP word endings and ranked merges', (
     endTokenPosition: Uint32Array.of(3),
     truncated: true
   });
+});
+
+it('uses the literal boundary alphabet for seeded prompts at minimum, typical and maximum context', () => {
+  for (const contextLength of [2, 9, 77]) {
+    const tokenizer = new TinyCLIPTokenizer({
+      ...TOKENIZER_PROPS,
+      contextLength,
+      vocabulary: TINYCLIP_BYTE_BOUNDARY_VOCABULARY,
+      merges: TINYCLIP_BYTE_BOUNDARY_MERGES
+    });
+    for (const {text, tokenIds, endTokenPosition, truncated} of makeSeededTinyCLIPBoundaryPrompts(
+      contextLength
+    )) {
+      expect(tokenizer.tokenize(text)).toEqual({
+        tokenIds: Uint32Array.from(tokenIds),
+        endTokenPosition: Uint32Array.of(endTokenPosition),
+        truncated
+      });
+    }
+    expect(tokenizer.tokenize(' '.repeat(1024)).tokenIds.slice(0, 2)).toEqual(Uint32Array.of(1, 2));
+  }
+  for (const merges of [[['a', '\0b']], [Array<string>(1).concat('b')]]) {
+    expect(
+      () =>
+        new TinyCLIPTokenizer({
+          ...TOKENIZER_PROPS,
+          merges: merges as [string, string][]
+        })
+    ).toThrow(/^tinyclip-tokenizer merges\[0\] must contain two nonempty byte pieces without NUL$/);
+  }
 });
 
 it('refuses malformed tokenizer layouts at construction', () => {

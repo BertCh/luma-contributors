@@ -36,7 +36,9 @@ import {
   NORMALIZE_DECLARATIONS,
   POOL_DECLARATIONS,
   PUBLISH_STATUS_BODY,
-  PUBLISH_STATUS_DECLARATIONS
+  PUBLISH_STATUS_DECLARATIONS,
+  WHITENING_SIGN_RECOVERY_BODY,
+  WHITENING_SIGN_RECOVERY_DECLARATIONS
 } from './place-recognition-kernels';
 import {PLACE_RECOGNITION_WORKGROUP_SIZE, SEARCH_TILE_SIZE} from './place-recognition-parameters';
 
@@ -214,6 +216,17 @@ export function createPlaceRecognitionNodes<Parameters>(
         n: 1
       }).getCommandNodes(graph)
     );
+    kernel('recover-whitening-sign', {
+      invocationCount: descriptorWidth,
+      bindings: [
+        binding('projectionMatrix', whitening.matrix),
+        binding('centered', centered),
+        binding('projected', projected, 'read_write')
+      ],
+      constants: {EMBEDDING_WIDTH: embeddingWidth},
+      declarations: WHITENING_SIGN_RECOVERY_DECLARATIONS,
+      body: WHITENING_SIGN_RECOVERY_BODY
+    });
     normalize(
       'normalize-projection',
       projected,

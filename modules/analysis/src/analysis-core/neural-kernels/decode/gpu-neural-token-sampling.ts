@@ -90,6 +90,7 @@ export class GPUNeuralTokenSampling implements GPUCommandNodeProducer {
   private readonly complete: GraphDataView<'uint32'>;
   private readonly parameters?: GraphDataView<'uint32'>;
   private readonly leafCount: number;
+  private readonly commandNodes = new WeakMap<object, unknown>();
 
   constructor(props: GPUNeuralTokenSamplingProps) {
     const {
@@ -182,6 +183,8 @@ export class GPUNeuralTokenSampling implements GPUCommandNodeProducer {
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, vocabularySize, logits, token, complete, parameters, leafCount, device} = this;
     validateRequirement(id, graph.device === device, 'graph.device must match device');
+    const existing = this.commandNodes.get(graph);
+    if (existing) return existing as readonly GPUCommandNode<Parameters>[];
     validateGraphChunkBindingRanges(graph, id, {
       logits,
       'output.token': token,
@@ -228,9 +231,13 @@ export class GPUNeuralTokenSampling implements GPUCommandNodeProducer {
   keys[keysOffset + index] = encodeLogit(logits[logitsOffset + index]);
   ${tokens ? 'tokens[tokensOffset + index] = index;' : ''}`
     });
-    return parameters && tokens
-      ? [encode, ...this.getSampleNodes(graph, keys, tokens, parameters)]
-      : [encode, ...this.getGreedyNodes(graph, keys)];
+    const nodes = Object.freeze(
+      parameters && tokens
+        ? [encode, ...this.getSampleNodes(graph, keys, tokens, parameters)]
+        : [encode, ...this.getGreedyNodes(graph, keys)]
+    );
+    this.commandNodes.set(graph, nodes);
+    return nodes;
   }
 
   private getGreedyNodes<Parameters>(

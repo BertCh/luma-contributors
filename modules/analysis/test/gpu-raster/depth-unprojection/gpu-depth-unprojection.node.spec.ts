@@ -612,4 +612,96 @@ it('refuses angular world coordinates in both graph forms', () => {
       message
     );
   }
+  for (const [crs, message] of [
+    ['urn:ogc:def:crs:EPSG::4326', 'spatialContext.frame must use linear units for world XYZ'],
+    ['+proj=longlat +datum=WGS84', 'spatialContext.frame must use linear units for world XYZ'],
+    ['+proj=utm +zone=32 +units=ft', 'spatialContext must use metres']
+  ]) {
+    const spatialContext = {
+      coordinateSpace: 'planar',
+      metric: 'native',
+      units: 'meters',
+      frame: {id: 'mislabelled-crs', kind: 'crs', crs, unit: {name: 'metre', metersPerUnit: 1}}
+    } as const;
+    expect.soft(() => new GPUDepthUnprojection({...props, spatialContext}), crs).toThrow(message);
+    expect
+      .soft(() => new GPUDepthUnprojectionOperation({...operation, spatialContext}), crs)
+      .toThrow(message);
+  }
+  for (const crs of ['EPSG:32632', 'urn:ogc:def:crs:EPSG::32632', '+proj=utm +zone=32 +units=m']) {
+    const spatialContext = {
+      coordinateSpace: 'planar',
+      metric: 'native',
+      units: 'meters',
+      frame: {id: 'metric-crs', kind: 'crs', crs, unit: {name: 'metre', metersPerUnit: 1}}
+    } as const;
+    expect(() => new GPUDepthUnprojection({...props, spatialContext}), crs).not.toThrow();
+    expect(
+      () => new GPUDepthUnprojectionOperation({...operation, spatialContext}),
+      crs
+    ).not.toThrow();
+  }
+});
+
+it('gives the principal ray the same finite XYZ in both pinhole encodings', () => {
+  for (const intrinsics of [
+    [2, 3, 0, 0],
+    [2, 0, 0, 0, 3, 0, 0, 0, 1]
+  ]) {
+    const [point] = unprojectDepthReference({
+      width: 1,
+      height: 1,
+      depth: Float32Array.of(1),
+      parameters: {intrinsics}
+    });
+    expect.soft(point.position).toEqual([0, 0, 1]);
+    expect.soft(point.validity).toBe(1);
+  }
+});
+
+it('distinguishes axial depth limits from independent attribute limits', () => {
+  const points = unprojectDepthReference({
+    width: 6,
+    height: 1,
+    depth: Float32Array.of(2 ** -127, 2 ** -126, 2 ** 48, 2 ** 49, 1, 1),
+    parameters: {intrinsics: [1, 0, 0, 0, 1, 0, 0, 0, 1]},
+    normals: Float32Array.of(
+      1,
+      0,
+      0,
+      0,
+      -(2 ** -60),
+      0,
+      0,
+      0,
+      2 ** 60,
+      1,
+      0,
+      0,
+      2 ** 61,
+      0,
+      0,
+      0,
+      0,
+      0
+    )
+  });
+  expect.soft(points.map(point => point.validity)).toEqual([0, 1, 1, 0, 1, 1]);
+  expect.soft(points.map(point => point.normalValidity)).toEqual([0, 1, 1, 0, 0, 0]);
+  expect.soft(points.map(point => point.position)).toEqual([
+    [NaN, NaN, NaN],
+    [2 ** -126, 0, 2 ** -126],
+    [2 ** 49, 0, 2 ** 48],
+    [NaN, NaN, NaN],
+    [4, 0, 1],
+    [5, 0, 1]
+  ]);
+  expect(points.map(point => point.normal)).toEqual([
+    [0, 0, 0],
+    [0, -1, 0],
+    [0, 0, 1],
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0]
+  ]);
 });

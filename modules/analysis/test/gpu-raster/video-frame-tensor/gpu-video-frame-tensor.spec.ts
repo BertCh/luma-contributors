@@ -38,10 +38,15 @@ import {
   SYNTHETIC_GEOMETRY_MODEL,
   SYNTHETIC_SHARD_BYTES
 } from '../image-geometry/image-geometry-test-data';
+import {createSeededRandom} from '../../utils/wgsl-module-harness';
 import {requireTestDevice} from '../../utils/require-test-device';
 import {
+  ALPHA_CROP_RGBA,
+  ALPHA_CROP_SOURCE_SIZE,
+  getBlackSmolVLMAlphaCrop,
   prepareVideoFrameOnCPU,
   SAM_TIE_BYTES,
+  SMOLVLM_ALPHA_SETTINGS,
   type VideoFrameReferenceFixture
 } from './video-frame-tensor-reference';
 
@@ -210,6 +215,7 @@ it('samples a non-square RGB texture into both layouts, with cropped halos, padd
       expect(identity.slice(0, 16)).toEqual([
         9, 0x200000, 5, 0x80000000, 3, 2, 5, 3, 1, 0, 2, 2, 1, 0, 3, 3
       ]);
+      expect(identity[18]).toBe(0x3eaaaaab); // Float32 packing of the host affine offset 1/3.
       expectPixels(
         [...new Float32Array(Uint32Array.from(identity.slice(16)).buffer)],
         [2 / 3, 2 / 3, 1 / 3, 0],
@@ -269,7 +275,9 @@ it('samples a non-square RGB texture into both layouts, with cropped halos, padd
     // Raw caller writes bypass the host packer. Both invalid frames must clear prior output.
     for (const invalid of [
       new Float32Array([2 ** 127, 0, 0, 0.25, 1, 1, 7]),
-      new Float32Array([0, 0, 0, 1, 0, 1, 7])
+      new Float32Array([0, 0, 0, 1, 0, 1, 7]),
+      new Float32Array([0, NaN, 0, 1, 1, 1, 7]),
+      new Float32Array([0, 0, 0, 1, 1, Infinity, 7])
     ]) {
       parameters.buffer.write(invalid);
       submitGraph(device, compiled);
@@ -278,6 +286,82 @@ it('samples a non-square RGB texture into both layouts, with cropped halos, padd
         expect(await readUint32(validity.buffer)).toEqual(Array<number>(15).fill(0));
         expect(await readUint32(complete.buffer)).toEqual([0]);
         expect((await readUint32(frameIdentity.buffer)).slice(8, 12)).toEqual([1, 0, 2, 2]);
+      }
+    }
+
+    const random = createSeededRandom(0xc001231);
+    const frames = Array.from({length: 24}, () =>
+      Uint8Array.from(SOURCE_RGBA, (_, component) =>
+        component % 4 === 3 ? 255 : Math.floor(random() * 256)
+      )
+    );
+    const firstWords = new Map<string, number[]>();
+    for (const [frameIndex, rgba] of [...frames, frames[0]].entries()) {
+      const replayIndex = frameIndex % frames.length;
+      const left = replayIndex % 2;
+      texture.writeData(rgba);
+      cropOrigin.buffer.write(Uint32Array.of(left, 0));
+      const normalization = {
+        mean: [0.25, 0.125, 0.5],
+        standardDeviation: [1, 2, 0.5],
+        fillValue: -0.25
+      } as const;
+      parameters.buffer.write(getGPUVideoFrameTensorParameterValues(normalization));
+      frameStamp.buffer.write(
+        getGPUVideoFrameStampWords({
+          frameIndex: replayIndex * 3,
+          timestampMicroseconds: 1000 * replayIndex
+        })
+      );
+      submitGraph(device, compiled);
+      for (const {tensor, validity, complete, frameIdentity, layout} of results) {
+        const expected = prepareVideoFrameOnCPU({
+          ...CROPPED_LETTERBOX_FIXTURE,
+          sourceCrop: {...CROPPED_LETTERBOX_FIXTURE.sourceCrop, left},
+          layout,
+          rgba,
+          ...normalization
+        });
+        const [words, mask, status, identity] = await Promise.all([
+          readUint32(tensor.buffer),
+          readUint32(validity.buffer),
+          readUint32(complete.buffer),
+          readUint32(frameIdentity.buffer)
+        ]);
+        // Two 2-tap cubic passes, each with coefficient L1 norm <= 2, plus
+        // texture decode, subtraction and division by a dyadic value >= 1/2.
+        // 40 float32 unit roundoffs (2.39e-6) bounds the accumulated error.
+        expectPixels(
+          [...new Float32Array(Uint32Array.from(words).buffer)],
+          expected.tensor,
+          40 * 2 ** -24
+        );
+        expect(mask).toEqual(expected.validity);
+        expect(status).toEqual([1]);
+        expect(identity).toEqual([
+          replayIndex * 3,
+          0,
+          1000 * replayIndex,
+          0,
+          3,
+          2,
+          5,
+          3,
+          left,
+          0,
+          2,
+          2,
+          1,
+          0,
+          3,
+          3,
+          0x3f2aaaab,
+          0x3f2aaaab,
+          left ? 0x3eaaaaab : 0xbf2aaaab,
+          0
+        ]);
+        if (frameIndex === 0) firstWords.set(layout, words);
+        if (frameIndex === frames.length) expect(words).toEqual(firstWords.get(layout));
       }
     }
   } finally {
@@ -399,6 +483,19 @@ it('keeps antialiased raw RGB in the dense feature consumer unit interval', asyn
     expectedFilter: ['bilinear', true, false],
     expectedTensor: Array<number>(18).fill(1),
     unitRange: true
+  });
+});
+
+it('samples the last texel on an 8192-pixel axis into a single valid pixel', async () => {
+  const sourceBytes = new Uint8Array(8192 * 4);
+  sourceBytes.set([17, 231, 94, 255], 8191 * 4);
+  await expectTexturePreset({
+    sourceSize: [8192, 1],
+    sourceBytes,
+    settings: {tensorSize: [1, 1], sourceCrop: {left: 8191, top: 0, width: 1, height: 1}},
+    expectedGeometry: {resizedSize: [1, 1], resizeOrigin: [0, 0], content: [0, 0, 1, 1]},
+    expectedFilter: ['bilinear', false, false],
+    expectedTensor: [17 / 255, 231 / 255, 94 / 255]
   });
 });
 
@@ -623,52 +720,16 @@ function decodePositiveHalf(word: number): number {
   return exponent === 0 ? fraction * 2 ** -24 : (1 + fraction / 1024) * 2 ** (exponent - 15);
 }
 
-const ALPHA_CROP_RGBA = Uint8Array.of(
-  255,
-  0,
-  255,
-  255,
-  255,
-  0,
-  255,
-  255,
-  255,
-  0,
-  255,
-  255,
-  255,
-  0,
-  255,
-  255,
-  0,
-  255,
-  0,
-  255,
-  0,
-  0,
-  0,
-  0,
-  255,
-  0,
-  0,
-  128,
-  0,
-  0,
-  255,
-  255
+// Pillow resizes the premultiplied RGBA crop, then unpremultiplies; the processor
+// composites the result on white. These are the Pillow output bytes by channel.
+const normalizeSmolVLMByte = (byte: number) => (2 * byte) / 255 - 1;
+const SMOLVLM_ALPHA_TENSOR = [0, 60, 195, 255, 255, 226, 156, 149, 0, 30, 97, 149].map(
+  normalizeSmolVLMByte
 );
-const SMOLVLM_ALPHA_SETTINGS = {
-  preset: 'smolvlm-single-view',
-  sourceCrop: {left: 1, top: 1, width: 2, height: 1},
-  tensorSize: [4, 1]
-} as const;
-// The red lane stays white. Green and blue composite to [255, 127] before the 2->4 resize.
-const SMOLVLM_ALPHA_LANE = [255, 225, 157, 105].map(byte => (2 * byte) / 255 - 1);
-const SMOLVLM_ALPHA_TENSOR = [1, 1, 1, 1, ...SMOLVLM_ALPHA_LANE, ...SMOLVLM_ALPHA_LANE];
 
-it('composites straight RGBA crop edges onto white before SmolVLM Lanczos resize', async () => {
+it('resizes the straight RGBA crop before compositing it onto white for SmolVLM', async () => {
   await expectTexturePreset({
-    sourceSize: [4, 2],
+    sourceSize: ALPHA_CROP_SOURCE_SIZE,
     sourceBytes: ALPHA_CROP_RGBA,
     settings: SMOLVLM_ALPHA_SETTINGS,
     expectedGeometry: {resizedSize: [4, 1], resizeOrigin: [0, 0], content: [0, 0, 4, 1]},
@@ -677,23 +738,70 @@ it('composites straight RGBA crop edges onto white before SmolVLM Lanczos resize
   });
 });
 
+it('pins the first red byte of the default SmolVLM single-view resize', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = createFixture(device);
+  const {graph, allocate} = fixture;
+  const texture = device.createTexture({
+    format: 'rgba8unorm',
+    width: 2,
+    height: 2,
+    usage: SOURCE_USAGE
+  });
+  try {
+    texture.writeData(Uint8Array.of(0, 0, 0, 64, 255, 0, 0, 255, 0, 0, 0, 64, 255, 0, 0, 255));
+    const view = graph.createTextureView(
+      graph.importTexture(
+        {id: 'rgba-edge', format: 'rgba8unorm', width: 2, height: 2, usage: SOURCE_USAGE},
+        texture
+      )
+    );
+    const pixelCount = 512 ** 2;
+    const tensor = allocate('float32', 3 * pixelCount);
+    const validity = allocate('uint32', pixelCount);
+    const complete = allocate('uint32', 1);
+    graph.add(
+      new GPUVideoFrameTensor({
+        device,
+        preset: 'smolvlm-single-view',
+        source: {kind: 'texture', view},
+        output: {tensor: tensor.view, validity: validity.view, status: {complete: complete.view}}
+      })
+    );
+    submitGraph(device, fixture.compile());
+    // Premultiplied red saturates to zero; resized alpha is 10. Byte normalization
+    // uses at most three float32 operations at magnitude <= 2 (error below 1e-6).
+    const red = await tensor.buffer.readAsync(0, 4);
+    expectPixels(
+      [new DataView(red.buffer, red.byteOffset, 4).getFloat32(0, true)],
+      [normalizeSmolVLMByte(245)],
+      1e-6
+    );
+    const valid = await validity.buffer.readAsync(0, 4);
+    expect(new DataView(valid.buffer, valid.byteOffset, 4).getUint32(0, true)).toBe(1);
+    expect(await readUint32(complete.buffer)).toEqual([1]);
+  } finally {
+    fixture.destroy();
+    texture.destroy();
+  }
+});
+
 it('preserves external-frame alpha through staging for the same SmolVLM crop', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = createFixture(device);
   const {graph, allocate} = fixture;
-  const frameBytes = ALPHA_CROP_RGBA.slice();
-  // Chromium can premultiply RGB while importing a VideoFrame. Black at alpha 128
-  // isolates alpha preservation from that conversion. The texture test covers colored straight RGBA.
-  const {left, top} = SMOLVLM_ALPHA_SETTINGS.sourceCrop;
-  const sourceWidth = 4;
-  frameBytes[(top * sourceWidth + left + 1) * 4] = 0;
-  // Every channel composites to [255, 127] before the same 2->4 Lanczos resize.
-  const expectedTensor = [...SMOLVLM_ALPHA_LANE, ...SMOLVLM_ALPHA_LANE, ...SMOLVLM_ALPHA_LANE];
+  const frameBytes = getBlackSmolVLMAlphaCrop();
+  const [sourceWidth, sourceHeight] = ALPHA_CROP_SOURCE_SIZE;
+  // Pillow resize of green/opaque and black/translucent, followed by white compositing.
+  const expectedTensor = [0, 30, 97, 149, 255, 226, 156, 149, 0, 30, 97, 149].map(
+    normalizeSmolVLMByte
+  );
   const mediaFrame = new VideoFrame(frameBytes, {
     format: 'RGBA',
     codedWidth: sourceWidth,
-    codedHeight: 2,
+    codedHeight: sourceHeight,
     timestamp: 0,
     colorSpace: {primaries: 'bt709', transfer: 'iec61966-2-1', matrix: 'rgb', fullRange: true}
   });
@@ -701,7 +809,7 @@ it('preserves external-frame alpha through staging for the same SmolVLM crop', a
     const external = graph.importExternalTexture({
       id: 'alpha-frame',
       width: sourceWidth,
-      height: 2
+      height: sourceHeight
     });
     const tensor = allocate('float32', 12);
     const validity = allocate('uint32', 4);
@@ -710,7 +818,7 @@ it('preserves external-frame alpha through staging for the same SmolVLM crop', a
       new GPUVideoFrameTensor({
         ...SMOLVLM_ALPHA_SETTINGS,
         device,
-        source: {kind: 'external', texture: external},
+        source: {kind: 'external', texture: external, alphaMode: 'premultiplied'},
         output: {tensor: tensor.view, validity: validity.view, status: {complete: complete.view}}
       })
     );
@@ -735,7 +843,100 @@ it('preserves external-frame alpha through staging for the same SmolVLM crop', a
   }
 });
 
-it('feeds black and white raw bands into the native MoGe-2 patch input', async () => {
+it('preserves straight colored alpha through external staging and uploaded input', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = createFixture(device);
+  const {graph, allocate} = fixture;
+  const frameBytes = Uint8Array.of(255, 0, 0, 128, 64, 96, 122, 128);
+  const sourceWidth = 2;
+  // White contributes 127. The second pixel premultiplies to [32, 48, 61].
+  // Pin both pixels in NCHW order so clipping RGB to 1 cannot mask double premultiplication.
+  const expectedTensor = [255, 159, 127, 175, 127, 188].map(normalizeSmolVLMByte);
+  const uploaded = device.createTexture({
+    format: 'rgba8unorm',
+    width: sourceWidth,
+    height: 1,
+    usage: SOURCE_USAGE
+  });
+  const mediaFrame = new VideoFrame(frameBytes, {
+    format: 'RGBA',
+    codedWidth: sourceWidth,
+    codedHeight: 1,
+    timestamp: 0,
+    colorSpace: {primaries: 'bt709', transfer: 'iec61966-2-1', matrix: 'rgb', fullRange: true}
+  });
+  try {
+    const external = graph.importExternalTexture({
+      id: 'alpha-frame',
+      width: sourceWidth,
+      height: 1
+    });
+    uploaded.writeData(frameBytes);
+    const view = graph.createTextureView(
+      graph.importTexture(
+        {
+          id: 'alpha-upload',
+          format: 'rgba8unorm',
+          width: sourceWidth,
+          height: 1,
+          usage: SOURCE_USAGE
+        },
+        uploaded
+      )
+    );
+    const routes = (
+      [
+        // Chromium's copied external VideoFrame backing contains premultiplied RGBA.
+        {kind: 'external', texture: external, alphaMode: 'premultiplied'},
+        {kind: 'texture', view}
+      ] as const
+    ).map((source, index) => {
+      const tensor = allocate('float32', 3 * sourceWidth);
+      const validity = allocate('uint32', sourceWidth);
+      const complete = allocate('uint32', 1);
+      graph.add(
+        new GPUVideoFrameTensor({
+          id: `red-alpha-${index}`,
+          preset: 'smolvlm-single-view',
+          tensorSize: [sourceWidth, 1],
+          device,
+          source,
+          output: {tensor: tensor.view, validity: validity.view, status: {complete: complete.view}}
+        })
+      );
+      return {tensor, validity, complete};
+    });
+    const compiled = fixture.compile();
+    const acquired = device.createExternalTexture({source: mediaFrame, colorSpace: 'srgb'});
+    try {
+      const encoder = device.createCommandEncoder();
+      compiled.encode(encoder, {
+        parameters: undefined,
+        externalTextures: {[external.id]: {texture: acquired, frameId: 1}}
+      });
+      device.submit(encoder.finish());
+      for (const {tensor, validity, complete} of routes) {
+        // Half staging error is below half a byte; integer compositing and up to
+        // three float32 normalization operations then give less than 1e-6 error.
+        expectPixels(await readFloat32(tensor.buffer), expectedTensor, 1e-6);
+        expect(await readUint32(validity.buffer)).toEqual([1, 1]);
+        expect(await readUint32(complete.buffer)).toEqual([1]);
+      }
+      expect(await readUint32(routes[0].tensor.buffer)).toEqual(
+        await readUint32(routes[1].tensor.buffer)
+      );
+    } finally {
+      acquired.destroy();
+    }
+  } finally {
+    fixture.destroy();
+    uploaded.destroy();
+    mediaFrame.close();
+  }
+});
+
+it('feeds distinct raw RGB bands into the native MoGe-2 patch input', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = createFixture(device);
@@ -745,10 +946,15 @@ it('feeds black and white raw bands into the native MoGe-2 patch input', async (
   const pixelCount = width * height;
   const texture = device.createTexture({format: 'rgba8unorm', width, height, usage: SOURCE_USAGE});
   try {
+    const leftRGB = [0, 67, 231];
+    const rightRGB = [255, 189, 12];
     const bytes = new Uint8Array(pixelCount * 4);
     for (let index = 0; index < pixelCount; index++) {
-      const value = index % width < width / 2 ? 0 : 255;
-      bytes.set([value, value, value, 255], index * 4);
+      const column = index % width;
+      const base = column < width / 2 ? 0 : 255;
+      const colors =
+        column === 1 ? leftRGB : column === width / 2 + 1 ? rightRGB : [base, base, base];
+      bytes.set([...colors, 255], index * 4);
     }
     texture.writeData(bytes);
     const textureView = graph.createTextureView(
@@ -859,9 +1065,109 @@ it('feeds black and white raw bands into the native MoGe-2 patch input', async (
         [-mean[channel] / deviation[channel], (1 - mean[channel]) / deviation[channel]],
         1e-6
       );
+      const expectedRaw = [leftRGB[channel] / 255, rightRGB[channel] / 255];
+      // Unorm-to-float32 conversion at magnitude <= 1 costs at most one ULP.
+      expectPixels(
+        [raw[channel * pixelCount + 1], raw[channel * pixelCount + 15]],
+        expectedRaw,
+        2 ** -24
+      );
+      expectPixels(
+        [nativeInput[channel * patchArea + 1], nativeInput[(3 + channel) * patchArea + 1]],
+        expectedRaw.map(value => (value - mean[channel]) / deviation[channel]),
+        // Conversion/mean error amplified by 1/0.224 plus deviation and division rounding.
+        1e-6
+      );
     }
   } finally {
     fixture.destroy();
     texture.destroy();
   }
 });
+
+const smolvlmCheckpoint = import.meta.env['VITE_SMOLVLM_WEIGHTS'];
+if (smolvlmCheckpoint) {
+  it('matches all pinned checkpoint pixels from the unprocessed procedural chart', async () => {
+    const device = await getWebGPUTestDevice();
+    requireTestDevice(device);
+    const fixture = createFixture(device);
+    const {graph, allocate} = fixture;
+    const side = 512;
+    const pixelCount = side ** 2;
+    const descriptor = {
+      id: 'checkpoint-chart',
+      width: 96,
+      height: 96,
+      format: 'rgba8unorm' as const,
+      usage: SOURCE_USAGE
+    };
+    const source = device.createTexture(descriptor);
+    const chart = Uint8Array.from({length: 96 * 96 * 4}, (_, index) => {
+      const pixel = Math.floor(index / 4);
+      const channel = index % 4;
+      if (channel === 3) return 255;
+      const row = Math.floor(pixel / 96);
+      const column = pixel % 96;
+      if (row % 24 === 0 || column % 24 === 0) return [225, 226, 228][channel];
+      const tile = 4 * Math.floor(row / 24) + Math.floor(column / 24);
+      const offsetX = (column % 24) - 12;
+      const offsetY = (row % 24) - 12;
+      const inside =
+        tile % 2 === 0
+          ? offsetX ** 2 + offsetY ** 2 < 85
+          : Math.abs(offsetX) < 9 && Math.abs(offsetY) < 8;
+      const detail = (column + 3 * row) % 7 === 0 ? 32 : 0;
+      return inside
+        ? [85 + ((tile * 67) % 170), 75 + ((tile * 103) % 180), 75 + ((tile * 43) % 180)][channel]
+        : [34, 43, 60][channel] + detail;
+    });
+    const path = String(smolvlmCheckpoint).replace(/\/$/u, '');
+    const encoded = path.split('/').map(encodeURIComponent).join('/');
+    const checkpointRoot = path.startsWith('/') ? `/@fs${encoded}` : `/${encoded}`;
+    const readReference = async (file: string) => {
+      const response = await fetch(`${checkpointRoot}/reference/${file}`);
+      expect(response.ok, `${response.url}: HTTP ${response.status}`).toBe(true);
+      return response.arrayBuffer();
+    };
+    try {
+      const [referenceBytes, referenceFloats] = await Promise.all([
+        readReference('resized-rgb.u8').then(bytes => new Uint8Array(bytes)),
+        readReference('pixels.f32').then(bytes => new Float32Array(bytes))
+      ]);
+      source.writeData(chart);
+      const tensor = allocate('float32', 3 * pixelCount);
+      const validity = allocate('uint32', pixelCount);
+      const complete = allocate('uint32', 1);
+      graph.add(
+        new GPUVideoFrameTensor({
+          device,
+          preset: 'smolvlm-single-view',
+          smolvlmInitialResize: true,
+          source: {
+            kind: 'texture',
+            view: graph.createTextureView(graph.importTexture(descriptor, source))
+          },
+          output: {tensor: tensor.view, validity: validity.view, status: {complete: complete.view}}
+        })
+      );
+      submitGraph(device, fixture.compile());
+      const actual = await readFloat32(tensor.buffer);
+      expect(actual).toHaveLength(referenceBytes.length);
+      expect(actual).toHaveLength(referenceFloats.length);
+      const bytes = Uint8Array.from(actual, value => Math.round(((value + 1) * 255) / 2));
+      expect(bytes).toEqual(referenceBytes);
+      let maximumError = 0;
+      for (const [index, value] of actual.entries()) {
+        maximumError = Math.max(maximumError, Math.abs(value - referenceFloats[index]));
+      }
+      // Integer filtering and compositing determine the bytes exactly. At |value| <= 1,
+      // four unit roundoffs cover byte decoding, centering and normalization on both sides.
+      expect(maximumError).toBeLessThanOrEqual(4 * 2 ** -24);
+      expect(await readUint32(validity.buffer)).toEqual(Array<number>(pixelCount).fill(1));
+      expect(await readUint32(complete.buffer)).toEqual([1]);
+    } finally {
+      fixture.destroy();
+      source.destroy();
+    }
+  });
+}

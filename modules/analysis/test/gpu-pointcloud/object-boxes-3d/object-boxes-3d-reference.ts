@@ -22,6 +22,7 @@ export type ReferenceBox = {
   status: 'ok' | 'partial' | 'tooFewPoints' | 'degenerate';
   touchesBorder: boolean;
   invalidFractionExceeded: boolean;
+  occupied: boolean;
   confidence: number;
 };
 
@@ -91,7 +92,14 @@ export function fitReferenceBox(
   // A 24-bit significand times the bounded pixel count is exact in binary64.
   const invalidFractionExceeded =
     labeled - supportPixelCount > Math.fround(options.invalidFractionThreshold ?? 0.25) * labeled;
-  const result = {up, supportPixelCount, touchesBorder, invalidFractionExceeded, confidence: 0};
+  const result = {
+    up,
+    supportPixelCount,
+    touchesBorder,
+    invalidFractionExceeded,
+    occupied: labeled > 0,
+    confidence: 0
+  };
   const minimumPointCount = options.minimumPointCount ?? 4;
   if (supportPixelCount < minimumPointCount) return {...result, status: 'tooFewPoints'};
 

@@ -64,7 +64,37 @@ function normalizePoint<Point extends SpatialQueryPoint>(
       media.height > 0,
     'point.media must have positive integer width and height'
   );
-  return {...coordinate, x, y, x_norm: x / media.width, y_norm: y / media.height};
+  return {
+    ...coordinate,
+    x,
+    y,
+    x_norm: x / media.width,
+    y_norm: y / media.height
+  };
+}
+
+function getVideoTime(clock: Parameters<typeof getQueryTimestampMicroseconds>[0]): number {
+  const timestamp = getQueryTimestampMicroseconds(clock);
+  validateRequirement(
+    'spatial-perception-query',
+    timestamp !== undefined && timestamp >= 0,
+    'video grounding must supply a nonnegative timestamp in integer microseconds'
+  );
+  const time = Number(timestamp) / 1_000_000;
+  const recovered = Math.round(time * 1_000_000);
+  validateRequirement(
+    'spatial-perception-query',
+    Number.isFinite(recovered) && BigInt(recovered) === BigInt(timestamp),
+    'video grounding timestamp cannot be represented in float64 clip seconds at microsecond precision'
+  );
+  return time;
+}
+
+function normalizeMeasurementPoint<Point extends SpatialQueryPoint>(point: Point) {
+  return {
+    ...normalizePoint(point),
+    ...(point.media?.kind === 'video' && {time: getVideoTime(point.media)})
+  };
 }
 
 /**
@@ -85,17 +115,11 @@ export function formatSpatialPerceptionGrounding(
   ): void {
     const coordinate = normalizePoint(point);
     if (point.media?.kind === 'video') {
-      const timestamp = getQueryTimestampMicroseconds(point.media);
-      validateRequirement(
-        'spatial-perception-query',
-        timestamp !== undefined,
-        'point.media must supply a video timestamp in integer microseconds'
-      );
       append({
         type: 'video_points',
         label,
         confidence,
-        coordinates: [{...coordinate, time: Number(timestamp) / 1_000_000, object_id: objectId}]
+        coordinates: [{...coordinate, time: getVideoTime(point.media), object_id: objectId}]
       });
     } else {
       append({type: 'points', label, confidence, coordinates: [coordinate]});
@@ -145,10 +169,21 @@ export function formatSpatialPerceptionGrounding(
                     pixelCentreToEdge(box.center_2d[0]),
                     pixelCentreToEdge(box.center_2d[1])
                   ] as const,
-                  center_2d_norm: undefined
+                  center_2d_norm: undefined,
+                  ...(box.reference_point_2d && {
+                    reference_point_2d: box.reference_point_2d.map(pixelCentreToEdge) as [
+                      number,
+                      number
+                    ],
+                    reference_point_2d_norm: undefined
+                  }),
+                  ...(box.bbox_2d && {
+                    bbox_2d: box.bbox_2d.map(pixelCentreToEdge) as [number, number, number, number],
+                    bbox_2d_norm: undefined
+                  })
                 }),
                 ...(timestampMicroseconds !== undefined && {
-                  time: Number(timestampMicroseconds) / 1_000_000
+                  time: getVideoTime({timestampMicroseconds})
                 })
               }
             ]
@@ -167,7 +202,10 @@ export function formatSpatialPerceptionGrounding(
           label: object.className ?? `Object ${mask.objectId}`,
           confidence: object.confidence,
           masks: [encodeCocoLabelMask(mask.labels, mask.width, mask.height, mask.labelValue)],
-          mm_ids: [mask.mediaIndex]
+          mm_ids: [mask.mediaIndex],
+          ...(mask.timestampMicroseconds !== undefined && {
+            times: [getVideoTime(mask)]
+          })
         });
       }
       if (cameraIntrinsics?.length) {
@@ -181,11 +219,14 @@ export function formatSpatialPerceptionGrounding(
       description =
         distanceMeters === null ? 'Distance unavailable.' : `Distance: ${distanceMeters} m.`;
       if (depthPoints?.length)
-        append({type: 'points_3d', coordinates: depthPoints.map(normalizePoint)});
+        append({
+          type: 'points_3d',
+          coordinates: depthPoints.map(normalizeMeasurementPoint)
+        });
       if (normalPoints?.length)
         append({
           type: 'points_normal',
-          coordinates: normalPoints.map(normalizePoint) as readonly MolmoNormalPoint[]
+          coordinates: normalPoints.map(normalizeMeasurementPoint) as readonly MolmoNormalPoint[]
         });
       break;
     }
@@ -224,7 +265,7 @@ export function formatSpatialPerceptionGrounding(
           coordinates.push({
             ...normalizePoint(entry.point),
             object_id: objectId,
-            time: Number(timestamp) / 1_000_000
+            time: getVideoTime(entry)
           });
         }
       }

@@ -21,6 +21,7 @@ import {
   IDENTITY_POSE,
   makeBox,
   makeMergeFixture,
+  makeSeededTransformPairs,
   makeTransformFixture,
   makeWeightedCenterFixture,
   TRANSLATED_QUARTER_TURN
@@ -396,7 +397,164 @@ it('keeps the representable positive-support center when a distant row supplies 
       [2 ** -10, 0, 0]
     ]);
     expect(records.map(box => box.supportPixelCount)).toEqual([1, 1]);
-    expect(actual).toMatchObject({count: 2, requiredCount: 2, overflow: 0, approximation: 1});
+    expect(actual).toMatchObject({
+      count: 2,
+      requiredCount: 2,
+      overflow: 0,
+      approximation: 1
+    });
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('includes the last legal merge member and preserves a representable mean after reordering', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  const cube = (horizontal: number, objectId: number) =>
+    makeBox({
+      center: [horizontal, 0, 4],
+      size: [2, 2, 2],
+      supportPixelCount: 1,
+      yaw: 0,
+      objectId
+    });
+  const rows = Array.from({length: 256}, (_, row) => cube(row === 255 ? 256 : 0, 7));
+  const source = fixture.view('uint32', packReferenceBoxes(rows), BYTE_OFFSET);
+  const pose = fixture.view('float32', IDENTITY_POSE, BYTE_OFFSET);
+  const destination = createMergeOutput(fixture, 1);
+  try {
+    fixture.graph.add(
+      new GPUObjectBoxTransform({
+        boxes: source.view,
+        sourceToTarget: pose.view,
+        objectCount: rows.length,
+        merge: true,
+        output: destination.output
+      })
+    );
+    await fixture.run();
+    const full = await destination.read();
+    expect(full).toMatchObject({
+      count: 1,
+      requiredCount: 1,
+      overflow: 0,
+      approximation: 1
+    });
+    const [box] = unpackReferenceBoxes(Uint32Array.from(full.words));
+    // The centroid is 256 / 256 and the furthest face is at 257.
+    expect(box).toMatchObject({
+      supportPixelCount: 256,
+      center: [1, 0, 4],
+      size: [512, 2, 2]
+    });
+    const positive = cube(1, 7);
+    const negative = cube(-1 + 2 ** -24, 7);
+    // Distinct IDs make the unused rows overflow rather than contribute support to ID 7.
+    const tail = rows.slice(2).map((row, index) => ({...row, objectId: index + 8}));
+    for (const pair of [
+      [positive, negative],
+      [negative, positive],
+      [positive, negative]
+    ]) {
+      source.buffer.write(packReferenceBoxes([...pair, ...tail]), BYTE_OFFSET);
+      await fixture.run();
+      const result = await destination.read();
+      expect(result).toMatchObject({
+        count: 1,
+        requiredCount: 255,
+        overflow: 1,
+        approximation: 1
+      });
+      expect(result.source).toEqual([0, SENTINEL]);
+      expect(result.words.slice(BOX.strideWords)).toEqual([SENTINEL, SENTINEL]);
+      const [merged] = unpackReferenceBoxes(Uint32Array.from(result.words));
+      expect(merged.supportPixelCount).toBe(2);
+      expect(merged.center).toEqual([2 ** -25, 0, 4]);
+    }
+    const distant = cube(65536, 7);
+    const near = {...cube(1, 7), supportPixelCount: 511};
+    // The physical weighted center is (65536 + 511) / 512, exact in binary32.
+    const expectedWord = new Uint32Array(Float32Array.of(128.998046875).buffer)[0];
+    for (const pair of [
+      [distant, near],
+      [near, distant]
+    ]) {
+      source.buffer.write(packReferenceBoxes([...pair, ...tail]), BYTE_OFFSET);
+      await fixture.run();
+      const result = await destination.read();
+      expect(result.words[BOX.center]).toBe(expectedWord);
+      expect(result.words[BOX.supportPixelCount]).toBe(512);
+    }
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('checks transformed and fused outputs for 24 seeded weighted pairs with one shared pose', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  const {boxes, expected, fused} = makeSeededTransformPairs();
+  const packed = packReferenceBoxes(boxes);
+  const source = fixture.view('uint32', packed, BYTE_OFFSET);
+  const parameters = fixture.view('float32', TRANSLATED_QUARTER_TURN, BYTE_OFFSET);
+  const dense = fixture.view('uint32', new Uint32Array(packed.length), BYTE_OFFSET);
+  const compact = createMergeOutput(fixture, fused.length);
+  try {
+    const props = {
+      boxes: source.view,
+      objectCount: boxes.length,
+      sourceToTarget: parameters.view
+    };
+    fixture.graph.add(
+      new GPUObjectBoxTransform({
+        ...props,
+        id: 'seeded-transform',
+        output: {boxes: dense.view}
+      })
+    );
+    fixture.graph.add(
+      new GPUObjectBoxTransform({
+        ...props,
+        id: 'seeded-fusion',
+        merge: true,
+        output: compact.output
+      })
+    );
+    await fixture.run();
+    const denseWords = await readIntegers(dense.buffer, BYTE_OFFSET);
+    const actual = unpackReferenceBoxes(Uint32Array.from(denseWords));
+    actual.forEach((box, row) => {
+      expect(box.center).toEqual(expected[row].center);
+      expect(box.size).toEqual(expected[row].size);
+      expect(box.up).toEqual([1, 0, 0]);
+      expect(box.flags).toBe(0);
+      // Two ulps on the magnitude of the axial boundary cover its float32 encoding.
+      expect(Math.abs(box.yaw + Math.PI / 2)).toBeLessThanOrEqual(2 * 2 ** -23);
+    });
+    const compactWords = await compact.read();
+    expect(compactWords).toMatchObject({
+      count: 24,
+      requiredCount: 24,
+      overflow: 0,
+      approximation: 1
+    });
+    expect(compactWords.source).toEqual([...fused.map((_, row) => 2 * row), SENTINEL]);
+    const records = unpackReferenceBoxes(Uint32Array.from(compactWords.words));
+    records.forEach((box, row) => {
+      expect(box.center).toEqual(fused[row].center);
+      expect(box.supportPixelCount).toBe(fused[row].supportPixelCount);
+      // The stored quarter angle deviates by less than one float32 ulp.
+      // Allow 16 roundoffs on spans and deltas below 8 m for trig, dot products and union.
+      box.size.forEach((extent, axis) =>
+        expect(Math.abs(extent - fused[row].size[axis])).toBeLessThanOrEqual(16 * 8 * 2 ** -24)
+      );
+    });
+    await fixture.run();
+    expect(await compact.read()).toEqual(compactWords);
+    expect(await readIntegers(dense.buffer, BYTE_OFFSET)).toEqual(denseWords);
   } finally {
     fixture.destroy();
   }

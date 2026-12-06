@@ -165,6 +165,14 @@ export function createReplayPipeline(device: Device, withCompetingBuffers = fals
     const flowValidity = allocate('flow-validity', PIXEL_COUNT);
     const maskValues = allocate('mask-values', PIXEL_COUNT);
     const maskValidity = allocate('mask-validity', PIXEL_COUNT);
+    const flowHistory = {
+      horizontal: allocate('previous-to-reference-horizontal', PIXEL_COUNT),
+      vertical: allocate('previous-to-reference-vertical', PIXEL_COUNT)
+    };
+    const composedFlow = {
+      horizontal: allocate('current-to-reference-horizontal', PIXEL_COUNT),
+      vertical: allocate('current-to-reference-vertical', PIXEL_COUNT)
+    };
     const warpValues = allocate('warp-values', PIXEL_COUNT);
     const warpValidity = allocate('warp-validity', PIXEL_COUNT);
     const warpCoverage = allocate('warp-coverage', PIXEL_COUNT);
@@ -209,7 +217,10 @@ export function createReplayPipeline(device: Device, withCompetingBuffers = fals
       objectParameters.length,
       objectParameters
     );
-    const adjacentFrameGap = allocate('object-frame-gap', 1, Uint32Array.of(1));
+    const adjacentFrameGap = allocate('object-frame-gap', 1);
+    const objectFrameGap = new Uint32Array(1);
+    let colorReference: Pick<ReplayStep, 'frameIndex' | 'timestampMicroseconds'> | undefined;
+    let lastFrame: typeof colorReference;
     const points = allocate('points', 3 * PIXEL_COUNT);
     const pointValidity = allocate('point-validity', PIXEL_COUNT);
     const unprojectionComplete = allocate('unprojection-complete', 1);
@@ -360,7 +371,14 @@ export function createReplayPipeline(device: Device, withCompetingBuffers = fals
             storage: {kind: 'buffer', values: view(maskValues, 'uint32')},
             validity: view(maskValidity, 'uint32')
           },
-          flow: {u: view(flowHorizontal, 'float32'), v: view(flowVertical, 'float32')},
+          flow: {
+            u: view(flowHorizontal, 'float32'),
+            v: view(flowVertical, 'float32')
+          },
+          previousToReference: {
+            u: view(flowHistory.horizontal, 'float32'),
+            v: view(flowHistory.vertical, 'float32')
+          },
           flowValidity: view(flowValidity, 'uint32'),
           flowComplete: view(flowComplete, 'uint32'),
           visibility: view(visibility, 'uint32'),
@@ -371,6 +389,10 @@ export function createReplayPipeline(device: Device, withCompetingBuffers = fals
             propagatedFraction: view(allocate('object-propagated-fraction', 1), 'float32'),
             validity: view(allocate('propagated-object-validity', 1), 'uint32'),
             drift: view(allocate('object-drift', 1), 'uint32'),
+            currentToReference: {
+              u: view(composedFlow.horizontal, 'float32'),
+              v: view(composedFlow.vertical, 'float32')
+            },
             mask: {
               values: view(warpValues, 'uint32'),
               validity: view(warpValidity, 'uint32'),
@@ -530,6 +552,17 @@ export function createReplayPipeline(device: Device, withCompetingBuffers = fals
       },
       videoIdentity: videoIdentity.output.buffer,
       objectAge: cachedAge.buffer,
+      propagatedMask: {
+        values: warpValues.buffer,
+        validity: warpValidity.buffer
+      },
+      flowInput: {
+        referenceColor: previousColor.buffer,
+        horizontal: flowHorizontal.buffer,
+        vertical: flowVertical.buffer,
+        validity: flowValidity.buffer,
+        complete: flowComplete.buffer
+      },
       async readExecutionEvidence() {
         finalOutputSummary.buffer.write(outputSummary);
         submitGraph(device, compiledOutputGraph);
@@ -541,6 +574,8 @@ export function createReplayPipeline(device: Device, withCompetingBuffers = fals
         return {counts, competingCopySentinel, ...decodeReplayOutputSummary(summary)};
       },
       reset() {
+        colorReference = undefined;
+        lastFrame = undefined;
         // Zero weight denotes unobserved TSDF; fusion ignores the initial distance at zero weight.
         volumeWeights.buffer.write(volumeReset);
         volumeDistances.buffer.write(volumeReset);
@@ -578,11 +613,28 @@ export function createReplayPipeline(device: Device, withCompetingBuffers = fals
         uploadReplayVideoFrame(texture, frame.rgba, step.timestampMicroseconds);
         cameraToWorld.buffer.write(frame.cameraToWorld);
         videoIdentity.stamp.buffer.write(frame.stamp);
+        if (
+          lastFrame &&
+          (step.frameIndex <= lastFrame.frameIndex ||
+            step.timestampMicroseconds < lastFrame.timestampMicroseconds)
+        ) {
+          colorReference = undefined;
+          cachedAge.buffer.write(scalarReset);
+          flowComplete.buffer.write(scalarReset);
+          maskValidity.buffer.write(rasterReset);
+          warpCoverage.buffer.write(rasterReset);
+        }
         if (step.refreshMask) {
+          // The fresh detection is the reference frame. Seed the history with identity flow.
+          flowHistory.horizontal.buffer.write(rasterReset);
+          flowHistory.vertical.buffer.write(rasterReset);
           maskValues.buffer.write(frame.mask);
           maskValidity.buffer.write(allValid);
           cachedBox.buffer.write(frame.maskBox);
           cachedAge.buffer.write(scalarReset);
+        } else if (colorReference) {
+          objectFrameGap[0] = step.frameIndex - colorReference.frameIndex;
+          adjacentFrameGap.buffer.write(objectFrameGap);
         }
       },
       prepareDepthReprojection(frameIndex: number, sourceFrameIndex: number) {
@@ -591,7 +643,7 @@ export function createReplayPipeline(device: Device, withCompetingBuffers = fals
         frameGap[0] = gap;
         projectionInputs.frameGap.buffer.write(frameGap);
       },
-      endFrame(encoder: CommandEncoder, step: ReplayStep) {
+      endFrame(encoder: CommandEncoder, step: ReplayStep, stages: readonly ReplayStage[]) {
         function copy(source: ResourceWrapper, destination: ResourceWrapper) {
           encoder.copyBufferToBuffer({
             sourceBuffer: source.buffer,
@@ -599,20 +651,26 @@ export function createReplayPipeline(device: Device, withCompetingBuffers = fals
             size: source.buffer.byteLength
           });
         }
-        copy(currentColor, previousColor);
-        copy(colorValidity, previousColorValidity);
+        const propagated = stages.includes('maskPropagation');
+        // Keep the previous image paired with the composed mask flow. Without a
+        // detection the most recent image just seeds the next optical-flow input.
+        if (step.refreshMask || propagated || step.maskSourceFrame === null) {
+          copy(currentColor, previousColor);
+          copy(colorValidity, previousColorValidity);
+          colorReference = step;
+        }
         retainInferredReplayDepth(
           encoder,
           step,
           {depth: currentDepth.buffer, validity: currentDepthValidity.buffer},
           {depth: inferredDepth.buffer, validity: inferredDepthValidity.buffer}
         );
-        if (!step.refreshMask) {
-          copy(warpValues, maskValues);
-          copy(warpValidity, maskValidity);
-          copy(propagatedBox, cachedBox);
+        if (propagated) {
+          copy(composedFlow.horizontal, flowHistory.horizontal);
+          copy(composedFlow.vertical, flowHistory.vertical);
           copy(propagatedAge, cachedAge);
         }
+        lastFrame = step;
       },
       destroy
     };

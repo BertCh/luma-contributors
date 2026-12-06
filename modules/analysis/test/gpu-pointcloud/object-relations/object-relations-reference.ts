@@ -7,9 +7,9 @@ import {
   type GPUCameraPoint
 } from '../../../src/analysis-core/contracts/camera-geometry';
 import {
+  GPU_OBJECT_BOX_FLAGS,
   GPU_OBJECT_BOX_RECORD_LAYOUT as BOX,
-  GPU_OBJECT_BOX_STATUS as BOX_STATUS,
-  getGPUObjectBoxAxes
+  GPU_OBJECT_BOX_STATUS as BOX_STATUS
 } from '../../../src/pointcloud-analysis/object-boxes-3d/object-box-record';
 import {GPU_OBJECT_RELATION_FLAGS as RELATION} from '../../../src/pointcloud-analysis/object-relations/index';
 
@@ -110,17 +110,24 @@ function decodeBox(words: Uint32Array, floats: Float32Array, row: number): Box |
   const status = words[base + BOX.status];
   if (
     (status !== BOX_STATUS.ok && status !== BOX_STATUS.partial) ||
-    [...center, ...size, ...rawUp].some(value => !(Math.abs(value) <= 2 ** 24)) ||
+    center.some(value => !(Math.abs(value) <= 2 ** 32)) ||
+    size.some(value => !(value <= 2 ** 36)) ||
+    rawUp.some(value => !(Math.abs(value) <= 2 ** 24)) ||
     size.some(value => value < 2 ** -30) ||
     Math.hypot(...rawUp) < 2 ** -20 ||
-    !(Math.abs(yaw) <= 3.1415928)
+    !(yaw >= Math.fround(-Math.PI / 2) && yaw <= 1.570796251296997)
   ) {
     return undefined;
   }
   const seed: Point3 = Math.abs(rawUp[0]) > Math.fround(0.9) ? [0, 0, 1] : [1, 0, 0];
   if (Math.hypot(...cross(rawUp, seed)) < Math.hypot(...rawUp) * 2 ** -20) return undefined;
-  const [heading, up, side] = getGPUObjectBoxAxes(rawUp, yaw);
-  const [horizontalReference] = getGPUObjectBoxAxes(rawUp);
+  const up = normalize(rawUp);
+  const horizontalReference = normalize(cross(up, cross(seed, up)));
+  const across = cross(up, horizontalReference);
+  const heading = horizontalReference.map(
+    (component, axis) => component * Math.cos(yaw) + across[axis] * Math.sin(yaw)
+  ) as unknown as Point3;
+  const side = cross(up, heading);
   return {
     center,
     up,
@@ -129,7 +136,9 @@ function decodeBox(words: Uint32Array, floats: Float32Array, row: number): Box |
     halfSize: scale(size, 0.5),
     horizontalReference,
     classId: words[base + BOX.classId],
-    partial: status === BOX_STATUS.partial || words[base + BOX.flags] !== 0
+    partial:
+      status === BOX_STATUS.partial ||
+      (words[base + BOX.flags] & ~GPU_OBJECT_BOX_FLAGS.occupied) !== 0
   };
 }
 
@@ -331,24 +340,27 @@ function getMixedBoxDistance(first: Box, second: Box): number {
 function getFirstRayHit(origin: Point3, endpoint: Point3, box: Box): number {
   const axes = [box.heading, box.up, box.side];
   const localOrigin = axes.map(axis => dot(subtract(origin, box.center), axis));
-  const localDirection = axes.map(axis => dot(subtract(endpoint, origin), axis));
+  const ray = subtract(endpoint, origin);
+  const length = Math.hypot(...ray);
+  const localDirection = axes.map(axis => dot(scale(ray, 1 / length), axis));
   if (localOrigin.every((coordinate, axis) => Math.abs(coordinate) <= box.halfSize[axis])) return 0;
+  if (length === 0) return Number.POSITIVE_INFINITY;
   let firstHit = Number.POSITIVE_INFINITY;
   for (let axis = 0; axis < 3; axis++) {
     if (localDirection[axis] === 0) continue;
     for (const side of [-1, 1]) {
-      const fraction = (side * box.halfSize[axis] - localOrigin[axis]) / localDirection[axis];
+      const meters = (side * box.halfSize[axis] - localOrigin[axis]) / localDirection[axis];
       if (
-        fraction >= 0 &&
-        fraction <= 1 &&
+        meters >= 0 &&
+        meters <= length &&
         localOrigin.every((coordinate, component) => {
-          const step = fraction * localDirection[component];
+          const step = meters * localDirection[component];
           const rounding =
             16 * Number.EPSILON * (Math.abs(coordinate) + Math.abs(step) + box.halfSize[component]);
           return Math.abs(coordinate + step) <= box.halfSize[component] + rounding;
         })
       ) {
-        firstHit = Math.min(firstHit, fraction);
+        firstHit = Math.min(firstHit, meters);
       }
     }
   }
@@ -441,7 +453,7 @@ export function computeObjectRelationsReference(
         parameters[word] >= 0 && parameters[word] <= (word === 11 || word === 12 ? 1 : 2 ** 24)
     ) &&
     upToleranceUsable &&
-    viewpoint.every(component => Math.abs(component) <= 2 ** 24) &&
+    viewpoint.every(component => Math.abs(component) <= 2 ** 32) &&
     Math.abs(dot(cameraRight, cameraRight) - 1) <= 1e-4 &&
     Math.abs(dot(cameraForward, cameraForward) - 1) <= 1e-4 &&
     Math.abs(dot(cameraRight, cameraForward)) <= 1e-4;
@@ -451,14 +463,12 @@ export function computeObjectRelationsReference(
     if (!subject) return;
     if (settingsUsable) {
       const subjectHit = getFirstRayHit(viewpoint, subject.center, subject);
-      const rayLength = Math.hypot(...subtract(subject.center, viewpoint));
       visibility[subjectRow] = Number(
         !boxes.some(
           (blocker, blockerRow) =>
             blocker &&
             blockerRow !== subjectRow &&
-            (subjectHit - getFirstRayHit(viewpoint, subject.center, blocker)) * rayLength >
-              parameters[14]
+            subjectHit - getFirstRayHit(viewpoint, subject.center, blocker) > parameters[14]
         )
       );
     }

@@ -12,6 +12,7 @@ import {
 import {
   GPUObjectTracks3D,
   GPUObjectTracks3DOperation,
+  GPUPointTrackPixelCentres,
   MAXIMUM_OBJECT_TRACKS_3D_FRAME_COUNT,
   MAXIMUM_OBJECT_TRACKS_3D_IMAGE_AXIS,
   MAXIMUM_OBJECT_TRACKS_3D_OBJECT_COUNT,
@@ -28,8 +29,11 @@ import {
 import {
   computeObjectTracks3DReference,
   makeRotatedPointMapFixture,
+  makeSeededTrajectoryFixture,
   renderObjectTracks3DFixture
 } from './object-tracks-3d-reference';
+import {dispatchTrackKernel} from './track-kernel-audit';
+import {OBJECT_TRACKS_VELOCITY_WGSL} from '../../../src/pointcloud-analysis/object-tracks-3d/object-tracks-3d-kernels';
 
 function makeDeclaration() {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
@@ -393,6 +397,66 @@ it('declares logical graph values for the fixed trajectories and checks name col
     operation.destroy();
   }
 
+  for (const [patch, diagnostic] of [
+    [{labels: undefined}, 'labels or pointTracks must be supplied'],
+    [
+      {
+        labels: undefined,
+        labelSlotObjectIds: 'slot-map',
+        pointTracks: {
+          queryCount: 1,
+          positions: 'positions',
+          occlusion: 'hidden',
+          validity: 'query-good',
+          objectIds: 'query-ids'
+        }
+      },
+      'labelSlotObjectIds requires labels'
+    ],
+    [
+      {labelEncoding: 'object-id', labelSlotObjectIds: 'slot-map'},
+      "labelSlotObjectIds requires labelEncoding 'slot'"
+    ],
+    [{geometry: undefined}, "geometry.kind must be 'depth' or 'point-map'"],
+    [{geometry: {kind: 'point-map'}}, 'geometry.pointMap must name a graph value'],
+    [{geometry: {kind: 'depth', intrinsics: 'pinhole'}}, 'geometry.depth must name a graph value'],
+    [{geometry: {kind: 'depth', depth: 'depth'}}, 'geometry.intrinsics must name a graph value'],
+    [{output: undefined}, 'output must supply trajectory value names'],
+    [
+      {output: {...props.output, status: undefined}},
+      'output.status must supply a complete value name'
+    ],
+    [
+      {objectCount: 0},
+      `objectCount must be an integer in [1, ${MAXIMUM_OBJECT_TRACKS_3D_OBJECT_COUNT}]`
+    ],
+    [
+      {frameCount: MAXIMUM_OBJECT_TRACKS_3D_FRAME_COUNT + 1},
+      `frameCount must be an integer in [1, ${MAXIMUM_OBJECT_TRACKS_3D_FRAME_COUNT}]`
+    ]
+  ] as const) {
+    expect(
+      () =>
+        new GPUObjectTracks3DOperation({
+          ...props,
+          ...patch
+        } as GPUObjectTracks3DOperationProps)
+    ).toThrow(`test-track-operation ${diagnostic}`);
+  }
+  const maximum = new GPUObjectTracks3DOperation({
+    ...props,
+    grid: {width: MAXIMUM_OBJECT_TRACKS_3D_IMAGE_AXIS, height: 1},
+    frameCount: MAXIMUM_OBJECT_TRACKS_3D_FRAME_COUNT,
+    objectCount: MAXIMUM_OBJECT_TRACKS_3D_OBJECT_COUNT
+  });
+  try {
+    expect(maximum.outputs['xyz'].length).toBe(
+      MAXIMUM_OBJECT_TRACKS_3D_FRAME_COUNT * MAXIMUM_OBJECT_TRACKS_3D_OBJECT_COUNT
+    );
+  } finally {
+    maximum.destroy();
+  }
+
   let geometryKindReads = 0;
   // Deliberately exercise a JavaScript descriptor that disagrees with its first discriminator read.
   const geometry = {
@@ -415,4 +479,229 @@ it('declares logical graph values for the fixed trajectories and checks name col
 it('uses the sprint contributor ID by default', () => {
   const {props} = makeDeclaration();
   expect(new GPUObjectTracks3D({...props, id: undefined}).id).toBe('gpu-object-tracks-3d');
+});
+
+it('reports a finite zero-matrix pose as a gap independently of metadata', () => {
+  const {input} = makeSeededTrajectoryFixture();
+  const first = input.cameraToWorld!.transform.slice();
+  first.fill(0, 12, 24);
+  const actual = computeObjectTracks3DReference({
+    ...input,
+    cameraToWorld: {transform: first}
+  });
+  expect(actual.rows[1]).toMatchObject({
+    pointCount: 0,
+    validity: 0,
+    gap: 1,
+    xyz: [NaN, NaN, NaN]
+  });
+  expect(actual.complete).toBe(1);
+});
+
+it('matches the closed-form dyadic medians and validity across seeded trajectory clips', () => {
+  const {input, expected} = makeSeededTrajectoryFixture();
+  const actual = computeObjectTracks3DReference(input);
+  expect(actual.complete).toBe(1);
+  for (const [index, row] of actual.rows.entries()) {
+    const {count, xyz} = expected[index];
+    expect(row).toMatchObject({
+      xyz,
+      pointCount: count,
+      validity: Number(count > 0),
+      gap: Number(count === 0)
+    });
+  }
+});
+
+it('checks the pixel-centre adapter at minimum and maximum pair counts and names invalid ports', () => {
+  const {graph, view} = makeDeclaration();
+  const maxPairs = MAXIMUM_OBJECT_TRACKS_3D_FRAME_COUNT * MAXIMUM_OBJECT_TRACKS_3D_QUERY_COUNT;
+  const positions = view('float32', 2);
+  const output = view('float32', 2);
+  const kernel = new GPUPointTrackPixelCentres({positions, output});
+  const nodes = kernel.getCommandNodes(graph);
+  expect(nodes).toHaveLength(1);
+  expect(getParsedKernelSources(nodes).size).toBe(1);
+  expect(
+    nodes[0].resources?.filter(
+      resource =>
+        'buffer' in resource && (resource.buffer === positions || resource.buffer === output)
+    )
+  ).toHaveLength(2);
+  const largestPositions = view('float32', maxPairs * 2);
+  expect(
+    () =>
+      new GPUPointTrackPixelCentres({
+        positions: largestPositions,
+        output: view('float32', maxPairs * 2)
+      })
+  ).not.toThrow();
+  for (const length of [1, 3, maxPairs * 2 + 2]) {
+    expect(
+      () =>
+        new GPUPointTrackPixelCentres({
+          positions: view('float32', length),
+          output
+        })
+    ).toThrow(
+      `gpu-point-track-pixel-centres positions.length / 2 must be an integer in [1, ${maxPairs}]`
+    );
+  }
+  expect(() => new GPUPointTrackPixelCentres({positions, output: view('float32', 4)})).toThrow(
+    'gpu-point-track-pixel-centres output must have 2 rows'
+  );
+  expect(() => new GPUPointTrackPixelCentres({positions, output: positions})).toThrow(
+    /gpu-point-track-pixel-centres .*output.*positions/
+  );
+  expect(
+    () =>
+      new GPUPointTrackPixelCentres({
+        positions: view('uint32', 2) as never,
+        output
+      })
+  ).toThrow(
+    'gpu-point-track-pixel-centres positions must be packed, uint32-aligned float32 GPU data'
+  );
+  expect(() => kernel.getCommandNodes(makeDeclaration().graph)).toThrow(
+    /gpu-point-track-pixel-centres .*belong/
+  );
+});
+
+it('audits the generated pixel conversion across the half-open left edge in Node', () => {
+  const {graph, view} = makeDeclaration();
+  const positions = Float32Array.of(-(2 ** -26), 0.5, 0, 0.5);
+  const centres = new Float32Array(positions.length);
+  const nodes = new GPUPointTrackPixelCentres({
+    positions: view('float32', positions.length),
+    output: view('float32', centres.length)
+  }).getCommandNodes(graph);
+  const [kernel] = getParsedKernelSources(nodes).configurations;
+  dispatchTrackKernel(kernel, {positions, centres});
+  expect(Array.from(centres)).toEqual([-0.5 - 2 ** -24, 0, -0.5, 0]);
+});
+
+it('audits the emitted even-median words through translated position in Node', () => {
+  const {graph, props, rowCount} = makeDeclaration();
+  const nodes = new GPUObjectTracks3D(props).getCommandNodes(graph);
+  const sources = getParsedKernelSources(nodes);
+  const run = (name: string, arrays: Record<string, Uint32Array | Float32Array>) => {
+    const [kernel] = sources.getConfigurations(`test-tracks-${name}`);
+    // The interpreter lacks ldexp. The scale for this fixture is a normal, exact power of two.
+    const source = kernel.source.replace(
+      'ldexp(f32(errorUnits), i32(smallerExponent) - 150)',
+      'f32(errorUnits) * exp2(f32(i32(smallerExponent) - 150))'
+    );
+    try {
+      dispatchTrackKernel({...kernel, source}, arrays);
+    } catch (error) {
+      throw new Error(`Node could not dispatch ${name}`, {cause: error});
+    }
+  };
+  const medians = new Float32Array(rowCount * 6);
+  const endpointWords = new Uint32Array(Float32Array.of(1024, 1024, 1024, 1024 + 2 ** -13).buffer);
+  const sortedCoordinates = endpointWords.map(word => word ^ 0x80000000);
+  const segmentOffsets = new Uint32Array(rowCount + 1).fill(4);
+  segmentOffsets.set([0, 2]);
+  run('median-2', {segmentOffsets, sortedCoordinates, medians});
+  const frameMotion = new Uint32Array(5 * 8);
+  const frameFloats = new Float32Array(frameMotion.buffer);
+  frameFloats[6] = frameFloats[14] = -1024;
+  frameMotion[10] = 1000;
+  const metadata = Uint32Array.of(0);
+  const xyz = new Float32Array(rowCount * 3);
+  run('publish-centroids', {
+    objectIds: Uint32Array.of(7, 8, 9),
+    frameMotion,
+    metadata,
+    medians,
+    xyz,
+    outputObjectId: new Uint32Array(rowCount),
+    outputFrameStamps: new Uint32Array(rowCount * 4)
+  });
+  expect(xyz[2]).toBe(0);
+  expect(xyz[5]).toBe(2 ** -14);
+  expect(medians[5]).toBe(0);
+  expect(medians[11]).toBe(2 ** -14);
+});
+
+it('audits moving and common pose translation cancellation in the emitted WGSL helper', () => {
+  const rates = new Float32Array(2);
+  // The interpreter lacks ldexp. This fixture only uses exact, normal powers of two.
+  const source = OBJECT_TRACKS_VELOCITY_WGSL.replace(
+    'ldexp(f32(errorUnits), i32(smallerExponent) - 150)',
+    'f32(errorUnits) * exp2(f32(i32(smallerExponent) - 150))'
+  );
+  dispatchTrackKernel(
+    {
+      id: 'moving-pose-rate',
+      operation: 'trajectory velocity',
+      constants: {},
+      configurationKey: '',
+      entryPoint: 'main',
+      source: `
+      @group(0) @binding(0) var<storage, read> frameMotion: array<u32>;
+      @group(0) @binding(1) var<storage, read_write> rates: array<f32>;
+      const frameMotionOffset = 0u;
+      ${source}
+      @compute @workgroup_size(1) fn main() {
+        let previous = bitcast<f32>(frameMotion[0]);
+        rates[0] = worldDifferenceRate(1024.0, previous, -1024.0, 0.0, 0.00006103515625, 0.0, 1.0);
+        rates[1] = worldDifferenceRate(1024.0, 1024.0, -1024.0, -1024.0, 0.00006103515625, 0.0, 1.0);
+      }
+    `
+    },
+    {frameMotion: new Uint32Array(Float32Array.of(2 ** -15).buffer), rates}
+  );
+  expect(Array.from(rates)).toEqual([2 ** -15, 2 ** -14]);
+});
+
+it('pins the committed even-median rate with identity poses', () => {
+  const cases = [
+    [0.1, 0.1, 0.2, 1, 0.5],
+    [0.1, 0.3, 0.1, 0.8, 0.25],
+    [0.3, 0.6, 0.7, 1.2, 0.5],
+    [0.1, 0.1, 0.1, 0.2, 0.05000000447034836]
+  ];
+  const encoded = Float32Array.from(
+    cases.flatMap(([first, second, third, fourth]) => {
+      const previous = (Math.fround(first) + Math.fround(second)) / 2;
+      const current = (Math.fround(third) + Math.fround(fourth)) / 2;
+      return [
+        Math.fround(previous),
+        Math.fround(current),
+        previous - Math.fround(previous),
+        current - Math.fround(current)
+      ];
+    })
+  );
+  const rates = new Float32Array(cases.length);
+  const source = OBJECT_TRACKS_VELOCITY_WGSL.replace(
+    'ldexp(f32(errorUnits), i32(smallerExponent) - 150)',
+    'f32(errorUnits) * exp2(f32(i32(smallerExponent) - 150))'
+  );
+  dispatchTrackKernel(
+    {
+      id: 'identity-pose-rate',
+      operation: 'trajectory velocity',
+      constants: {},
+      configurationKey: '',
+      entryPoint: 'main',
+      source: `
+      @group(0) @binding(0) var<storage, read> frameMotion: array<u32>;
+      @group(0) @binding(1) var<storage, read_write> rates: array<f32>;
+      const frameMotionOffset = 0u;
+      ${source}
+      @compute @workgroup_size(4) fn main(@builtin(global_invocation_id) index: vec3u) {
+        let start = index.x * 4u;
+        let previous = bitcast<f32>(frameMotion[start]);
+        let current = bitcast<f32>(frameMotion[start + 1u]);
+        let previousCorrection = bitcast<f32>(frameMotion[start + 2u]);
+        let currentCorrection = bitcast<f32>(frameMotion[start + 3u]);
+        rates[index.x] = worldDifferenceRate(current, previous, 0.0, 0.0, currentCorrection, previousCorrection, 1.0);
+      }
+    `
+    },
+    {frameMotion: new Uint32Array(encoded.buffer), rates}
+  );
+  expect(Array.from(rates)).toEqual(cases.map(([, , , , expected]) => expected));
 });

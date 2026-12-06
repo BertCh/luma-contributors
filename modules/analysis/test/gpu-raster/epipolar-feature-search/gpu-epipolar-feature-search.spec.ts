@@ -6,13 +6,12 @@ import type {Buffer, Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
+import {GPUParameterBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {
   createWGSLKernelNode,
   getWGSLKernelBinding
 } from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {
-  EPIPOLAR_FEATURE_SEARCH_LINE_PARAMETER_LENGTH,
-  EPIPOLAR_FEATURE_SEARCH_PARAMETER_LENGTH,
   EPIPOLAR_FEATURE_SEARCH_STATUS,
   GPUEpipolarFeatureSearch,
   getGPUEpipolarFeatureSearchLineParameterValues,
@@ -20,6 +19,7 @@ import {
   type GPUEpipolarFeatureSearchProps
 } from '../../../src/raster-analysis/epipolar-feature-search/index';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
+import {createSeededRandom} from '../../utils/wgsl-module-harness';
 import {
   createOutputBuffer,
   readFloat32,
@@ -55,7 +55,8 @@ const SINGLE_FEATURE: ReferenceFeatureGrid = {
 function makeHarness(
   device: Device,
   initial: ReferenceEpipolarProblem,
-  originalImageGrids?: GPUEpipolarFeatureSearchProps['originalImageGrids']
+  originalImageGrids?: GPUEpipolarFeatureSearchProps['originalImageGrids'],
+  useParameterBuffer = false
 ) {
   const graph = new GPUCommandGraph(device);
   const buffers: Buffer[] = [];
@@ -104,13 +105,20 @@ function makeHarness(
   const queryPixels = port('float32x2', initial.queryPixels.length, 1);
   const lineSource = initial.epipolarLines && port('float32x3', initial.queryPixels.length, 2);
   const epipolarLines = lineSource && port('float32x3', initial.queryPixels.length, 1);
-  const parameters = port(
-    'float32',
-    lineSource
-      ? EPIPOLAR_FEATURE_SEARCH_LINE_PARAMETER_LENGTH
-      : EPIPOLAR_FEATURE_SEARCH_PARAMETER_LENGTH,
-    3
-  );
+  const parameterBuffer = useParameterBuffer
+    ? new GPUParameterBuffer(device, {
+        id: 'epipolar-replay-parameters',
+        format: 'float32',
+        length: initial.parameters.length,
+        values: initial.parameters
+      })
+    : undefined;
+  const parameters = parameterBuffer
+    ? {
+        view: parameterBuffer.importToGraph(graph),
+        write: (values: Float32Array) => parameterBuffer.write(values)
+      }
+    : port('float32', initial.parameters.length, 3);
   const matches = port('float32x4', initial.queryPixels.length, 3);
   const matchStatus = port('uint32', initial.queryPixels.length, 2);
   const approximation = port('uint32', 1, 1);
@@ -181,6 +189,7 @@ publishedLines[destinationWord + 2u] = fixtureLines[sourceWord + 2u];`
     },
     destroy() {
       compiled?.destroy();
+      parameterBuffer?.destroy();
       for (const buffer of buffers) buffer.destroy();
     }
   };
@@ -224,7 +233,9 @@ it('replays calibration, ambiguity and validity through packed subviews without 
   const planted = makePlantedEpipolarProblem(calibrated);
   const harness = makeHarness(device, planted);
   try {
-    const found = await checkReference(harness, planted);
+    // For these unit cameras t × ray = (0, -1, y), so the target row equals the
+    // query row. Feed the oracle the literal matrix for that equation.
+    const found = await checkReference(harness, planted, makePlantedEpipolarProblem());
     expect(found.pixelsAndScores.slice(0, 2)).toEqual([2, 1.5]);
     expect(found.statuses[2]).toBe(EPIPOLAR_FEATURE_SEARCH_STATUS.noFeature);
 
@@ -600,6 +611,369 @@ it('visits candidate and channel indices beyond one lane stride for independent 
     expect(negative.pixelsAndScores[0]).toBe(33);
     expect(negative.pixelsAndScores[2]).toBeCloseTo(-0.6, 5);
     expect(negative.pixelsAndScores[3]).toBeCloseTo(0.8, 5);
+  } finally {
+    harness.destroy();
+  }
+});
+
+it('withholds the calibrated epipole while searching the same line from a neighbouring ray', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const pinhole = [5, 3, 0, 0] as const;
+  const problem: ReferenceEpipolarProblem = {
+    viewA: {
+      ...SINGLE_FEATURE,
+      height: 4,
+      patchEmbeddings: Float32Array.of(1, 0, 1, 0, 1, 0, 1, 0)
+    },
+    viewB: SINGLE_FEATURE,
+    embeddingWidth: 2,
+    maximumSteps: 2,
+    queryPixels: [
+      [0, 3],
+      [0, 2]
+    ],
+    parameters: getGPUEpipolarFeatureSearchParameterValues({
+      preserveExactEpipole: true,
+      calibration: {
+        intrinsicsA: pinhole,
+        intrinsicsB: pinhole,
+        viewAToViewB: [1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1]
+      }
+    })
+  };
+  const harness = makeHarness(device, problem);
+  try {
+    // At (0,3), t and R ray both equal (0,1,1). At (0,2) their cross product
+    // is (1/3,0,0), defining x=0 in the unit-centred target.
+    const result = await harness.run(problem);
+    expect(result.statuses).toEqual([
+      EPIPOLAR_FEATURE_SEARCH_STATUS.noFeature,
+      EPIPOLAR_FEATURE_SEARCH_STATUS.found
+    ]);
+    expect(result.pixelsAndScores.slice(0, 6)).toEqual([NaN, NaN, NaN, NaN, 0, 0]);
+    expect(result.pixelsAndScores[7]).toBeNaN();
+    // Two norms and the normalized dot divide use at most eight float32 unit roundoffs here.
+    expect(Math.abs(result.pixelsAndScores[6] - 1)).toBeLessThanOrEqual(8 * 2 ** -24);
+  } finally {
+    harness.destroy();
+  }
+});
+
+it('keeps the masked neighbour of an integer query with a large resize numerator', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const patchValidity = new Uint32Array(3841).fill(1);
+  patchValidity[2994] = 0;
+  const problem: ReferenceEpipolarProblem = {
+    viewA: {
+      width: 3841,
+      height: 1,
+      patchSize: 1,
+      patchEmbeddings: Float32Array.from({length: 7682}, (_, word) => Number(word % 2 === 0)),
+      patchValidity
+    },
+    viewB: SINGLE_FEATURE,
+    embeddingWidth: 2,
+    maximumSteps: 2,
+    queryPixels: [[3119, 0]],
+    epipolarLines: Float32Array.of(0, 1, 0),
+    parameters: getGPUEpipolarFeatureSearchLineParameterValues()
+  };
+  const harness = makeHarness(device, problem, {
+    viewA: {width: 4000, height: 1},
+    viewB: SINGLE_PIXEL
+  });
+  try {
+    // The doubled numerator is an integer: 6239 × 3841 - 4000 = 23,959,999,
+    // one unit short of the centre of patch 2995. The neighbour has weight 1/8000.
+    const masked = await harness.run(problem);
+    expect(masked.statuses).toEqual([EPIPOLAR_FEATURE_SEARCH_STATUS.noFeature]);
+    expect(masked.pixelsAndScores).toEqual([NaN, NaN, NaN, NaN]);
+    patchValidity[2994] = 1;
+    const unmasked = await harness.run(problem);
+    expect(unmasked.statuses).toEqual([EPIPOLAR_FEATURE_SEARCH_STATUS.found]);
+    expect(unmasked.pixelsAndScores.slice(0, 2)).toEqual([0, 0]);
+    // Interpolating two unit descriptors needs at most four float32 roundoffs here.
+    expect(Math.abs(unmasked.pixelsAndScores[2] - 1)).toBeLessThanOrEqual(4 * 2 ** -24);
+    expect(unmasked.pixelsAndScores[3]).toBeNaN();
+  } finally {
+    harness.destroy();
+  }
+});
+
+it.each([
+  'supplied',
+  'calibrated'
+] as const)('finds 24 seeded correspondences with %s lines', async mode => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const width = 9;
+  const height = 7;
+  const random = createSeededRandom(0x9a572);
+  const source = new Float32Array(width * height * 3);
+  const target = new Float32Array(source.length);
+  for (let row = 0; row < height; row++) {
+    for (let column = 0; column < width; column++) {
+      // The strictly increasing second channel gives each pixel a unique unit direction.
+      const descriptor = [1, column / 8, random() - 0.5];
+      source.set(descriptor, (row * width + column) * 3);
+      target.set(descriptor, ((6 - row) * width + (8 - column)) * 3);
+    }
+  }
+  const queryPixels = Array.from(
+    {length: 24},
+    (_, index) => [(index + 2 * Math.floor(3 * random())) % width, index % height] as const
+  );
+  const lines = Float32Array.from(queryPixels.flatMap(([, row]) => [0, 1, row - 6]));
+  const reference: ReferenceEpipolarProblem = {
+    viewA: {width, height, patchSize: 1, patchEmbeddings: source},
+    viewB: {width, height, patchSize: 1, patchEmbeddings: target},
+    queryPixels,
+    embeddingWidth: 3,
+    maximumSteps: width,
+    epipolarLines: lines,
+    parameters: Float32Array.of(0.8)
+  };
+  // R flips X and Y, and t lies along X. Thus B row is 6 - A row for all depths.
+  const problem =
+    mode === 'supplied'
+      ? reference
+      : {
+          ...reference,
+          epipolarLines: undefined,
+          parameters: getGPUEpipolarFeatureSearchParameterValues({
+            calibration: {
+              intrinsicsA: [2, 4, 0, 0],
+              intrinsicsB: [2, 4, 0, 6],
+              viewAToViewB: [-1, 0, 0, 1, 0, -1, 0, 0, 0, 0, 1, 0]
+            }
+          })
+        };
+  const harness = makeHarness(device, problem);
+  try {
+    const result = await checkReference(harness, problem, reference);
+    expect(result.statuses).toEqual(
+      new Array<number>(24).fill(EPIPOLAR_FEATURE_SEARCH_STATUS.found)
+    );
+    // All candidate sites are integer axis samples and the planted descriptor is unique.
+    expect(result.pixelsAndScores.filter((_, index) => index % 4 < 2)).toEqual(
+      queryPixels.flatMap(([column, row]) => [8 - column, 6 - row])
+    );
+    expect(await harness.run(problem)).toEqual(result);
+  } finally {
+    harness.destroy();
+  }
+});
+
+it('samples the last patch at the maximum feature extent without reading an out-of-image query', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  // Only two patch embeddings are needed for this 65536-column image.
+  const problem: ReferenceEpipolarProblem = {
+    viewA: {
+      width: 65536,
+      height: 32768,
+      patchSize: 32768,
+      patchEmbeddings: Float32Array.of(0, 1, 1, 0),
+      patchValidity: Uint32Array.of(0, 1)
+    },
+    viewB: SINGLE_FEATURE,
+    embeddingWidth: 2,
+    maximumSteps: 2,
+    queryPixels: [
+      [65535, 0],
+      [65535.5, 0]
+    ],
+    parameters: getGPUEpipolarFeatureSearchLineParameterValues(),
+    epipolarLines: Float32Array.of(0, 1, 0, 0, 1, 0)
+  };
+  const harness = makeHarness(device, problem);
+  try {
+    const result = await harness.run(problem);
+    expect(result.statuses).toEqual([
+      EPIPOLAR_FEATURE_SEARCH_STATUS.found,
+      EPIPOLAR_FEATURE_SEARCH_STATUS.noFeature
+    ]);
+    expect(result.pixelsAndScores).toEqual([0, 0, 1, NaN, NaN, NaN, NaN, NaN]);
+  } finally {
+    harness.destroy();
+  }
+});
+
+it('distinguishes the principal epipole from a nearby exact line after calibration', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const epipole = 1024 - 2 ** -12;
+  const viewA = {
+    width: 1025,
+    height: 1,
+    patchSize: 1,
+    patchEmbeddings: Float32Array.from({length: 2050}, (_, index) => Number(index % 2 === 0))
+  };
+  const calibrated: ReferenceEpipolarProblem = {
+    viewA,
+    viewB: SINGLE_FEATURE,
+    embeddingWidth: 2,
+    maximumSteps: 2,
+    queryPixels: [
+      [1024, 0],
+      [epipole, 0]
+    ],
+    parameters: getGPUEpipolarFeatureSearchParameterValues({
+      preserveExactEpipole: true,
+      calibration: {
+        intrinsicsA: [1, 1, epipole, 0],
+        intrinsicsB: [1, 1, 0, 0],
+        viewAToViewB: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1]
+      }
+    })
+  };
+  const supplied = {
+    ...calibrated,
+    parameters: getGPUEpipolarFeatureSearchLineParameterValues(),
+    epipolarLines: Float32Array.of(0, 1, 0, NaN, NaN, NaN)
+  };
+  // Literal ten-word HEAD record. Both nonzero coefficients are exact dyadics.
+  const matrix = {
+    ...calibrated,
+    parameters: Float32Array.of(0, -(2 ** -10), 0, 2 ** -10, 0, -1 + 2 ** -22, 0, 0, 0, 0.8)
+  };
+  for (const problem of [calibrated, supplied, matrix]) {
+    const harness = makeHarness(device, problem);
+    try {
+      // The first ray is (2^-12,0,1), so t × ray points in Y. The epipole's cross product is zero.
+      const result = await harness.run(problem);
+      expect(result.statuses).toEqual([
+        EPIPOLAR_FEATURE_SEARCH_STATUS.found,
+        EPIPOLAR_FEATURE_SEARCH_STATUS.noFeature
+      ]);
+      expect(result.pixelsAndScores.slice(0, 2)).toEqual([0, 0]);
+      expect(result.pixelsAndScores.slice(4)).toEqual([NaN, NaN, NaN, NaN]);
+    } finally {
+      harness.destroy();
+    }
+  }
+});
+
+it('withholds a singleton match when the unequal pinholes place the epipole at the origin', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const problem: ReferenceEpipolarProblem = {
+    viewA: SINGLE_FEATURE,
+    viewB: SINGLE_FEATURE,
+    embeddingWidth: 2,
+    maximumSteps: 2,
+    queryPixels: [[0, 0]],
+    parameters: getGPUEpipolarFeatureSearchParameterValues({
+      preserveExactEpipole: true,
+      calibration: {
+        intrinsicsA: [1, 49, 3, 98],
+        intrinsicsB: [7, 11, 0, 0],
+        viewAToViewB: [1, 0, 0, -3, 0, 1, 0, -2, 0, 0, 1, 1]
+      }
+    })
+  };
+  const harness = makeHarness(device, problem);
+  try {
+    // The axial ray (-3,-2,1) is exactly the baseline.
+    const result = await harness.run(problem);
+    expect(result.statuses).toEqual([EPIPOLAR_FEATURE_SEARCH_STATUS.noFeature]);
+    expect(result.pixelsAndScores).toEqual([NaN, NaN, NaN, NaN]);
+  } finally {
+    harness.destroy();
+  }
+});
+
+it('samples the exact centre of patch three through an eleven-to-seven destination resize', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const patchValidity = Uint32Array.of(1, 1, 1, 1, 0, 1, 1);
+  const problem: ReferenceEpipolarProblem = {
+    viewA: SINGLE_FEATURE,
+    viewB: {
+      width: 7,
+      height: 1,
+      patchSize: 1,
+      patchValidity,
+      patchEmbeddings: Float32Array.of(0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1)
+    },
+    embeddingWidth: 2,
+    maximumSteps: 2,
+    queryPixels: [[0, 0]],
+    parameters: getGPUEpipolarFeatureSearchLineParameterValues(),
+    epipolarLines: Float32Array.of(1, 0, -5)
+  };
+  const harness = makeHarness(device, problem, {
+    viewA: SINGLE_PIXEL,
+    viewB: {width: 11, height: 1}
+  });
+  try {
+    const maskedNeighbour = await harness.run(problem);
+    // (5 + 1/2)*7/11 - 1/2 is exactly 3.
+    expect(maskedNeighbour.statuses).toEqual([EPIPOLAR_FEATURE_SEARCH_STATUS.found]);
+    expect(maskedNeighbour.pixelsAndScores.slice(0, 2)).toEqual([3, 0]);
+    patchValidity.set([0, 1], 3);
+    const maskedCentre = await harness.run(problem);
+    expect(maskedCentre.statuses).toEqual([EPIPOLAR_FEATURE_SEARCH_STATUS.noFeature]);
+    expect(maskedCentre.pixelsAndScores).toEqual([NaN, NaN, NaN, NaN]);
+  } finally {
+    harness.destroy();
+  }
+});
+
+it.each([
+  'matrix',
+  'calibration',
+  'exact epipole'
+] as const)('replays both public packer results in a buffer first sized by %s', async initialMode => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const width = 9;
+  const height = 7;
+  const image = (matchColumn: number) => ({
+    width,
+    height,
+    patchSize: 1,
+    patchEmbeddings: Float32Array.from({length: 2 * width * height}, (_, word) =>
+      Number((word % 2 === 0) === (Math.floor(word / 2) % width === matchColumn))
+    )
+  });
+  const matrix = getGPUEpipolarFeatureSearchParameterValues({
+    fundamentalMatrix: HORIZONTAL_FUNDAMENTAL_MATRIX
+  });
+  const calibration = getGPUEpipolarFeatureSearchParameterValues({
+    preserveExactEpipole: initialMode === 'exact epipole',
+    calibration: {
+      intrinsicsA: [8, 8, 4, 3],
+      intrinsicsB: [8, 8, 4, 3],
+      viewAToViewB: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1]
+    }
+  });
+  const problem: ReferenceEpipolarProblem = {
+    viewA: image(4),
+    viewB: image(6),
+    embeddingWidth: 2,
+    maximumSteps: 9,
+    queryPixels: [[4, 3]],
+    parameters: initialMode === 'matrix' ? matrix : calibration
+  };
+  const harness = makeHarness(device, problem, undefined, true);
+  try {
+    const sequence =
+      initialMode === 'matrix' ? [matrix, calibration, matrix] : [calibration, matrix, calibration];
+    for (const parameters of sequence) {
+      const result = await harness.run({...problem, parameters});
+      if (parameters === matrix) {
+        // The literal F gives y=3. Only column six has the source direction [1,0].
+        expect(result.statuses).toEqual([EPIPOLAR_FEATURE_SEARCH_STATUS.found]);
+        expect(result.pixelsAndScores.slice(0, 2)).toEqual([6, 3]);
+      } else {
+        // The query is on the axial baseline, and in this symmetric calibration F evaluates to zero.
+        expect(result.statuses).toEqual([EPIPOLAR_FEATURE_SEARCH_STATUS.noFeature]);
+        expect(result.pixelsAndScores).toEqual([NaN, NaN, NaN, NaN]);
+      }
+    }
   } finally {
     harness.destroy();
   }

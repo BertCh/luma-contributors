@@ -23,6 +23,8 @@ import {
 import {runOperationGraph} from '../../utils/mixed-execution-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
 import {
+  createAffineSampleFixture,
+  createBorderFixture,
   createPointAttributeFixture,
   createRoundedDistanceFixture,
   FLOAT32_MAXIMUM,
@@ -65,6 +67,11 @@ async function comparePackedGraph(
   certificates: readonly number[],
   options: {
     sharedNormalDepth?: boolean;
+    compareReplayWords?: boolean;
+    expectFrame?: (
+      actual: Record<keyof ReturnType<typeof samplePointAttributesOnCPU>, number[]>,
+      certificate: number
+    ) => void;
     expectComplete?: (
       actual: Record<keyof ReturnType<typeof samplePointAttributesOnCPU>, number[]>
     ) => void;
@@ -75,6 +82,7 @@ async function comparePackedGraph(
   const device = testDevice;
   const graph = new GPUCommandGraph(device);
   const buffers: Buffer[] = [];
+  const outputBuffers: Buffer[] = [];
   function bind<Format extends FixtureFormat>(
     id: string,
     buffer: Buffer,
@@ -102,6 +110,7 @@ async function comparePackedGraph(
   function output<Format extends FixtureFormat>(id: string, format: Format, length: number) {
     const wordCount = length * getGPUVectorFormatInfo(format).components;
     const buffer = createOutputBuffer(device, wordCount + 2);
+    outputBuffers.push(buffer);
     const integer = format.startsWith('uint32');
     const ArrayType = integer ? Uint32Array : Float32Array;
     buffer.write(new ArrayType(wordCount + 2).fill(SENTINEL));
@@ -118,6 +127,7 @@ async function comparePackedGraph(
   function sharedNormalDepth(pointCount: number) {
     const normalWords = 3 * pointCount;
     const buffer = createOutputBuffer(device, normalWords + pointCount + 1);
+    outputBuffers.push(buffer);
     buffers.push(buffer);
     buffer.write(new Float32Array(normalWords + pointCount + 1).fill(SENTINEL));
     const storage = importGraphBuffer(graph, 'normal-depth', buffer, 'float32');
@@ -180,6 +190,7 @@ async function comparePackedGraph(
       })
     );
     const compiled = graph.compile();
+    let firstCompleteWords: number[][] | undefined;
     try {
       for (const certificate of certificates) {
         complete.buffer.write(Uint32Array.of(certificate), WORD_BYTES);
@@ -194,7 +205,15 @@ async function comparePackedGraph(
           pairValidity: await pairValidity.read()
         };
         expectRows(actual, samplePointAttributesOnCPU(scene, certificate));
-        if (certificate === 1) options.expectComplete?.(actual);
+        options.expectFrame?.(actual, certificate);
+        if (certificate === 1) {
+          options.expectComplete?.(actual);
+          if (options.compareReplayWords) {
+            const words = await Promise.all(outputBuffers.map(buffer => readUint32(buffer)));
+            if (firstCompleteWords) expect(words).toEqual(firstCompleteWords);
+            firstCompleteWords = words;
+          }
+        }
       }
     } finally {
       compiled.destroy();
@@ -269,9 +288,15 @@ it('writes axial depth 4 and separate range 5 for the off-axis point (3, 0, 4)',
 it('accepts a pair that rounds to the maximum and preserves depth when range overflows', async () => {
   await comparePackedGraph(createRoundedDistanceFixture(), [1], {
     expectComplete: actual => {
-      expect(actual.pairValidity).toEqual([1, 0, 1]);
-      expect(actual.distance).toEqual([FLOAT32_MAXIMUM, NaN, FLOAT32_MAXIMUM - 2 ** 104]);
-      expect(actual.validity).toEqual([1, 1, 1, 1, 1]);
+      expect(actual.pairValidity).toEqual([1, 0, 1, 1]);
+      expect(actual.distance).toEqual([
+        FLOAT32_MAXIMUM,
+        NaN,
+        FLOAT32_MAXIMUM,
+        FLOAT32_MAXIMUM - 2 ** 104
+      ]);
+      expect(new Uint32Array(Float32Array.from(actual.distance).buffer)[2]).toBe(0x7f7fffff);
+      expect(actual.validity).toEqual([1, 1, 1, 1, 1, 1]);
       expect(actual.depth[2]).toBe(1);
       expect(actual.range[0]).toBe(FLOAT32_MAXIMUM);
       expect(actual.range[2]).toBeNaN();
@@ -321,10 +346,19 @@ it('writes invalid requested pairs when there are no sampled points', async () =
   await comparePackedGraph({...createPointAttributeFixture(), points: new Float32Array(0)}, [1]);
 });
 
-it('runs the named graph operation with the same layouts without an optional certificate', async () => {
+it.each([
+  {
+    name: 'fallback and invalid pairs',
+    scene: {...createPointAttributeFixture(), searchRadius: 0},
+    expected: undefined
+  },
+  {name: '24 seeded affine samples', ...createAffineSampleFixture()}
+])('runs the named graph operation for $name without an optional certificate', async ({
+  scene,
+  expected
+}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  const scene = {...createPointAttributeFixture(), searchRadius: 0};
   const operation = new GPUPointAttributeSampleOperation({
     grid: {width: scene.width, height: scene.height},
     searchRadius: scene.searchRadius,
@@ -359,4 +393,44 @@ it('runs the named graph operation with the same layouts without an optional cer
     outputs: ['positions', 'depth', 'range', 'normals', 'validity', 'distance', 'pairValidity']
   });
   expectRows(actual, samplePointAttributesOnCPU(scene));
+  if (expected) expectRows(actual, expected);
+});
+
+it('samples converted border points and clears every attribute on a non-one certificate', async () => {
+  const scene = createBorderFixture();
+  scene.points[2] = pixelEdgeToCentre(0.25);
+  scene.points[3] = pixelEdgeToCentre(0.5);
+  await comparePackedGraph(scene, [1, 2, 1], {
+    compareReplayWords: true,
+    expectFrame(actual, certificate) {
+      if (certificate === 2) {
+        expect(actual.validity).toEqual([0, 0, 0, 0, 0, 0]);
+        expect(actual.pairValidity).toEqual([0, 0]);
+        for (const values of [
+          actual.depth,
+          actual.range,
+          actual.positions,
+          actual.normals,
+          actual.distance
+        ]) {
+          expect(values.every(Number.isNaN)).toBe(true);
+        }
+      } else {
+        expect(actual.validity).toEqual([1, 1, 1, 0, 1, 0]);
+        expect(actual.depth).toEqual([4, 4, 4, NaN, 4, NaN]);
+        expectRows(actual, {range: [5, 5, 5, NaN, 5, NaN]});
+        expect(actual.pairValidity).toEqual([1, 0]);
+        expect(actual.distance).toEqual([0, NaN]);
+      }
+    }
+  });
+});
+
+it('samples 24 seeded affine positions using one packed contributor', async () => {
+  const {scene, expected} = createAffineSampleFixture();
+  // Affine positions are exact for these dyadic coordinates. 32 float32 unit
+  // roundoffs cover the vector norms and normalization in expectRows for both entry points.
+  await comparePackedGraph(scene, [1], {
+    expectComplete: actual => expectRows(actual, expected)
+  });
 });

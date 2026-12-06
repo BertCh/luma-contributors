@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
+import {WgslExec, WgslParser} from 'wgsl_reflect';
 import {
   composePoseRecords,
   GPU_FRAME_STAMP_LAYOUT,
@@ -20,6 +21,7 @@ import {
   type GPULoopPoseEdgeProps
 } from '../../../src/raster-analysis/place-recognition/gpu-loop-pose-edge';
 import {getGPUVideoFrameStampWords} from '../../../src/raster-analysis/video-frame-tensor/video-frame-replay-source';
+import {getGPUCommandNodeKernelSources} from '../../utils/gpu-contributor-test-utils';
 import {createKernelAuditContext} from '../../analysis-core/kernel-audit/kernel-audit-context';
 import {drawOraclePoseSample} from '../../gpu-spatial-analysis/absolute-pose-consensus/absolute-pose-oracle';
 import {
@@ -33,6 +35,25 @@ import {
   LOOP_WORLD_TO_CANDIDATE,
   LOOP_WORLD_TO_CURRENT
 } from './loop-pose-composition-fixture';
+
+const ANGULAR_FRAME_WITH_METRE_OVERRIDE = {
+  coordinateSpace: 'planar',
+  metric: 'native',
+  units: 'meters',
+  frame: {
+    id: 'geographic',
+    kind: 'crs',
+    crs: 'EPSG:4326',
+    unit: {name: 'metre', metersPerUnit: 1}
+  }
+} as const;
+
+const NON_METRE_CRS_IDENTIFIERS = [
+  'EPSG:4326',
+  'urn:ogc:def:crs:EPSG::4326',
+  '+proj=longlat +datum=WGS84',
+  '+proj=utm +zone=32 +units=ft'
+];
 
 it('checks frame rollover, integer-centre pinholes, and both edge directions against closed-form values', () => {
   expect([
@@ -119,6 +140,134 @@ it('validates loop correspondence identity, packed widths and disjoint outputs d
     };
     const contributor = new GPULoopPoseCorrespondences(props);
     expect(contributor.getCommandNodes(graph)).toHaveLength(4);
+    // Execute the production scalar admission pass without dispatching a WebGPU device.
+    const [kernel] = getGPUCommandNodeKernelSources(contributor.getCommandNodes(graph).slice(0, 1));
+    const execution = new WgslExec(
+      new WgslParser().parse(kernel.source.replaceAll(/_ = .*?;/g, ''))
+    );
+    const candidate = Uint32Array.of(7, 0, 100, 0);
+    const current = Uint32Array.of(13, 1, 0xfffffffe, 0xffffffff);
+    for (const [candidateTimeDelta, currentHighDelta] of [
+      [0, 0],
+      [1, 0],
+      [0, -1],
+      [0, 0]
+    ]) {
+      const ready = Uint32Array.of(0xdeadbeef);
+      const depthStamp = candidate.slice();
+      depthStamp[GPU_FRAME_STAMP_LAYOUT.timestampMicrosecondsLow] += candidateTimeDelta;
+      const queryStamp = current.slice();
+      queryStamp[GPU_FRAME_STAMP_LAYOUT.timestampMicrosecondsHigh] += currentHighDelta;
+      execution.dispatchWorkgroups(
+        kernel.entryPoint,
+        1,
+        {
+          0: {
+            0: candidate.subarray(0, 2),
+            1: Uint32Array.of(1),
+            2: Uint32Array.of(1),
+            3: Uint32Array.of(0),
+            4: Uint32Array.of(...candidate, ...current),
+            5: depthStamp,
+            6: queryStamp,
+            7: ready
+          }
+        },
+        {constants: kernel.constants}
+      );
+      expect.soft([...ready]).toEqual([Number(candidateTimeDelta === 0 && currentHighDelta === 0)]);
+    }
+    for (const crs of NON_METRE_CRS_IDENTIFIERS) {
+      expect
+        .soft(
+          () =>
+            new GPULoopPoseCorrespondences({
+              ...props,
+              spatialContext: {
+                ...ANGULAR_FRAME_WITH_METRE_OVERRIDE,
+                frame: {...ANGULAR_FRAME_WITH_METRE_OVERRIDE.frame, crs}
+              }
+            }),
+          crs
+        )
+        .toThrow(
+          /loop-pose-correspondences spatialContext.frame.unit must use a linear metre scale/
+        );
+    }
+
+    const malformedPorts: [Partial<GPULoopPoseCorrespondencesProps>, string][] = [
+      [
+        {retrieval: undefined!},
+        'retrieval must supply ids, the query frameStamp, status.count and status.complete'
+      ],
+      [{matches: undefined!}, 'matches must supply rows, frameStamps and matcher status'],
+      [
+        {candidateDepth: undefined!},
+        'candidateDepth must supply axial depth, validity, frameStamp, camera records and status.complete'
+      ],
+      [
+        {output: undefined!},
+        'output must supply worldPoints, currentPixels, validity and status.complete'
+      ],
+      [
+        {currentKeypoints: view('float32', 5)},
+        'currentKeypoints.length / 2 must be an integer in [1, 11184810]'
+      ],
+      [
+        {retrieval: {...props.retrieval, ids: view('uint32x2', 0)}},
+        'retrieval.ids.length must be an integer in [1, 11184810]'
+      ],
+      [
+        {matches: {...props.matches, leftRows: view('uint32', 0)}},
+        'matches.leftRows.length must be an integer in [1, 11184810]'
+      ],
+      [
+        {candidateDepth: {...props.candidateDepth, validity: view('uint32', 3)}},
+        'candidateDepth.validity must have 4 rows'
+      ],
+      [
+        {output: {...props.output, worldPoints: view('float32x3', 2)}},
+        'output.worldPoints must have 3 rows'
+      ],
+      [
+        {output: {...props.output, currentPixels: view('float32x2', 2)}},
+        'output.currentPixels must have 3 rows'
+      ],
+      [{output: {...props.output, validity: view('uint32', 2)}}, 'output.validity must have 3 rows']
+    ];
+    for (const field of ['count', 'complete'] as const) {
+      malformedPorts.push(
+        [
+          {
+            retrieval: {
+              ...props.retrieval,
+              status: {...props.retrieval.status, [field]: view('uint32', 2)}
+            }
+          },
+          `retrieval.status.${field} must have 1 rows`
+        ],
+        [
+          {
+            matches: {
+              ...props.matches,
+              status: {...props.matches.status, [field]: view('uint32', 2)}
+            }
+          },
+          `matches.status.${field} must have 1 rows`
+        ]
+      );
+    }
+    for (const field of ['candidateDepth', 'output'] as const) {
+      malformedPorts.push([
+        {[field]: {...props[field], status: {complete: view('uint32', 2)}}},
+        `${field}.status.complete must have 1 rows`
+      ]);
+    }
+    for (const [override, message] of malformedPorts) {
+      expect(() => new GPULoopPoseCorrespondences({...props, ...override})).toThrow(
+        `loop-pose-correspondences ${message}`
+      );
+    }
     const invalid = [
       [{parameters: view('uint32', 2)}, /loop-pose-correspondences parameters must have 1 rows/],
       [
@@ -224,11 +373,65 @@ it('validates loop-edge thresholds, matrix prefix length and named measurement d
       }
     };
     expect(new GPULoopPoseEdge(props).getCommandNodes(graph)).toHaveLength(1);
+    const invalid: [Partial<GPULoopPoseEdgeProps>, string][] = [
+      [
+        {absolutePose: undefined!},
+        'absolutePose must supply transform, validity, inlierCount and truncatedCost'
+      ],
+      [{output: undefined!}, 'output must supply measurement and status.validity'],
+      [{worldToCandidate: view('float32', 11)}, 'worldToCandidate must have 12 rows'],
+      [{parameters: view('float32', 1)}, 'parameters must have 2 rows'],
+      [
+        {absolutePose: {...props.absolutePose, validity: view('uint32', 2)}},
+        'absolutePose.validity must have 1 rows'
+      ],
+      [
+        {absolutePose: {...props.absolutePose, inlierCount: view('uint32', 2)}},
+        'absolutePose.inlierCount must have 1 rows'
+      ],
+      [
+        {absolutePose: {...props.absolutePose, truncatedCost: view('float32', 2)}},
+        'absolutePose.truncatedCost must have 1 rows'
+      ],
+      [
+        {output: {...props.output, status: {validity: view('uint32', 2)}}},
+        'output.status.validity must have 1 rows'
+      ],
+      [
+        {output: {...props.output, measurement: view('float32', 11)}},
+        'output.measurement must have 12 rows'
+      ]
+    ];
+    for (const [override, message] of invalid) {
+      expect(() => new GPULoopPoseEdge({...props, ...override})).toThrow(
+        `loop-pose-edge ${message}`
+      );
+    }
+
+    for (const crs of NON_METRE_CRS_IDENTIFIERS) {
+      expect
+        .soft(
+          () =>
+            new GPULoopPoseEdge({
+              ...props,
+              spatialContext: {
+                ...ANGULAR_FRAME_WITH_METRE_OVERRIDE,
+                frame: {...ANGULAR_FRAME_WITH_METRE_OVERRIDE.frame, crs}
+              }
+            }),
+          crs
+        )
+        .toThrow(/loop-pose-edge spatialContext.frame.unit must use a linear metre scale/);
+    }
+
     expect(
       () =>
         new GPULoopPoseEdge({
           ...props,
-          spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'none'}
+          spatialContext: {
+            coordinateSpace: 'longitude-latitude',
+            metric: 'none'
+          }
         })
     ).toThrow(/loop-pose-edge spatialContext does not support longitude-latitude coordinates/);
     expect(

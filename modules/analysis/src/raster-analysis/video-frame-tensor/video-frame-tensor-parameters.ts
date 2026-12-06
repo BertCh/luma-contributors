@@ -13,6 +13,7 @@ import {
   validateFiniteNumber,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {GPUCameraRigPinholeIntrinsics} from '../camera-rig-frames/camera-rig-frames-parameters';
 import {IMAGE_GEOMETRY_MAXIMUM_INPUT_SIZE} from '../image-geometry/image-geometry-parameters';
 import type {
   GPUModelTensorDtype,
@@ -78,6 +79,8 @@ export type GPUVideoFrameTensorSettings = GPUVideoFrameTensorNormalization & {
   preset?: GPUVideoFrameTensorPreset;
   /** Fixed [width, height] network grid, overriding the preset's default grid. */
   tensorSize?: GPUModelTensorSize;
+  /** Enable the checkpoint's 2048-long-edge pass for full-frame SmolVLM single-view input. */
+  smolvlmInitialResize?: boolean;
   /** Integer edge-origin crop, applied before resizing and before filter edge handling. */
   sourceCrop?: GPUVideoFrameRectangle;
   /** Overrides the preset's geometry. */
@@ -112,6 +115,8 @@ export type GPUVideoFrameTensorPlan = Readonly<{
   /** True when resize rounds and clips to RGB bytes after each separable pass. */
   byteResize: boolean;
   cropTransform: GPUVideoFrameCropTransform;
+  /** Aspect-preserving byte resize before the final single-view stretch, when enabled. */
+  initialResizeSize?: GPUModelTensorSize;
   /** Virtual resized grid before extracting the center crop or surrounding it with padding. */
   resizedSize: GPUModelTensorSize;
   /** First retained pixel in resizedSize, in [column, row] order. */
@@ -125,6 +130,7 @@ const IMAGENET_MEAN = Object.freeze([0.485, 0.456, 0.406] as const);
 const IMAGENET_DEVIATION = Object.freeze([0.229, 0.224, 0.225] as const);
 const CLIP_MEAN = Object.freeze([0.48145466, 0.4578275, 0.40821073] as const);
 const CLIP_DEVIATION = Object.freeze([0.26862954, 0.26130258, 0.27577711] as const);
+export const SMOLVLM_LONGEST_EDGE = 2048;
 const PATCH_SIZE = 14;
 const MOGE_DEFAULT_TOKEN_COUNT = 3600;
 
@@ -208,14 +214,23 @@ export function mapGPUVideoFrameTensorPixelToSource(
 /** Express source pinhole calibration on the resized tensor grid, in integer pixel centres. */
 export function getGPUVideoFrameTensorIntrinsics(
   transform: GPUVideoFrameCropTransform,
-  sourceIntrinsics: GPUPinholeIntrinsics
+  sourceIntrinsics: GPUPinholeIntrinsics | GPUCameraRigPinholeIntrinsics
 ): GPUPinholeIntrinsics {
   const [scaleX, scaleY, offsetX, offsetY] = transform.tensorToSource;
+  const {fx, fy, cx, cy} =
+    'fx' in sourceIntrinsics
+      ? sourceIntrinsics
+      : {
+          fx: sourceIntrinsics[0],
+          fy: sourceIntrinsics[1],
+          cx: sourceIntrinsics[2],
+          cy: sourceIntrinsics[3]
+        };
   return {
-    fx: sourceIntrinsics.fx / scaleX,
-    fy: sourceIntrinsics.fy / scaleY,
-    cx: pixelEdgeToCentre((pixelCentreToEdge(sourceIntrinsics.cx) - offsetX) / scaleX),
-    cy: pixelEdgeToCentre((pixelCentreToEdge(sourceIntrinsics.cy) - offsetY) / scaleY)
+    fx: fx / scaleX,
+    fy: fy / scaleY,
+    cx: pixelEdgeToCentre((pixelCentreToEdge(cx) - offsetX) / scaleX),
+    cy: pixelEdgeToCentre((pixelCentreToEdge(cy) - offsetY) / scaleY)
   };
 }
 
@@ -226,6 +241,21 @@ export function getGPUVideoFrameTensorPlan(
   id: string = VIDEO_FRAME_DEFAULT_ID
 ): GPUVideoFrameTensorPlan {
   return planVideoFrameTensor(id, sourceSize, settings);
+}
+
+export function getSmolVLMInitialResizeSize([
+  width,
+  height
+]: GPUModelTensorSize): GPUModelTensorSize {
+  const wide = width >= height;
+  const aspect = width / height;
+  const shortEdge = Math.floor(
+    wide ? SMOLVLM_LONGEST_EDGE / aspect : SMOLVLM_LONGEST_EDGE * aspect
+  );
+  const evenShortEdge = Math.max(1, shortEdge + (shortEdge % 2));
+  return Object.freeze(
+    wide ? [SMOLVLM_LONGEST_EDGE, evenShortEdge] : [evenShortEdge, SMOLVLM_LONGEST_EDGE]
+  );
 }
 
 export function planVideoFrameTensor(
@@ -274,6 +304,32 @@ export function planVideoFrameTensor(
   validateCapacity(id, 'sourceCrop.width', width, 1, sourceSize[0] - left);
   validateCapacity(id, 'sourceCrop.height', height, 1, sourceSize[1] - top);
 
+  const {smolvlmInitialResize} = settings;
+  validateRequirement(
+    id,
+    smolvlmInitialResize === undefined || typeof smolvlmInitialResize === 'boolean',
+    'smolvlmInitialResize must be a boolean'
+  );
+  if (smolvlmInitialResize) {
+    validateRequirement(
+      id,
+      preset === 'smolvlm-single-view',
+      'smolvlmInitialResize requires the smolvlm-single-view preset'
+    );
+    validateRequirement(
+      id,
+      width === sourceSize[0] && height === sourceSize[1],
+      'smolvlmInitialResize requires the full source'
+    );
+    validateRequirement(
+      id,
+      resizeMode === 'stretch',
+      'smolvlmInitialResize requires resizeMode stretch'
+    );
+  }
+  const initialResizeSize = smolvlmInitialResize
+    ? getSmolVLMInitialResizeSize(sourceSize)
+    : undefined;
   const tensorSize = captureVideoFrameSize(
     id,
     'tensorSize',
@@ -326,14 +382,14 @@ export function planVideoFrameTensor(
     validateFiniteNumber(
       id,
       'sourceCrop.width / resized width',
-      scaleX,
+      (initialResizeSize?.[0] ?? width) / resizedWidth,
       0,
       MAXIMUM_VIDEO_FRAME_DOWNSCALE
     );
     validateFiniteNumber(
       id,
       'sourceCrop.height / resized height',
-      scaleY,
+      (initialResizeSize?.[1] ?? height) / resizedHeight,
       0,
       MAXIMUM_VIDEO_FRAME_DOWNSCALE
     );
@@ -370,6 +426,7 @@ export function planVideoFrameTensor(
         top + (resizedTop - contentTop) * scaleY
       ] as const)
     }),
+    ...(initialResizeSize ? {initialResizeSize} : {}),
     resizedSize: Object.freeze([resizedWidth, resizedHeight] as const),
     resizedOrigin: Object.freeze([resizedLeft, resizedTop] as const)
   });

@@ -401,12 +401,7 @@ function makeFlorenceProps({device, graph, view}: KernelAuditContext, released =
       key: persistent(`${name}-key-${layer}`, length),
       values: persistent(`${name}-values-${layer}`, length)
     }));
-  const crossAttention = released
-    ? Array.from({length: model.decoderLayerCount}, () => ({
-        key: view('float32', memoryLength),
-        values: view('float32', memoryLength)
-      }))
-    : makeLayers('cross', memoryLength);
+  const crossAttention = makeLayers('cross', memoryLength);
   const encode: GPUFlorence2EncodeProps = {
     stage: 'encode',
     device,
