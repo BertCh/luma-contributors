@@ -623,6 +623,30 @@ it('R2 excludes four opt-in jobs by default and keeps explicitly enabled jobs el
   expect(skipped.output).toContain('No passing test executed');
 });
 
+it.each([
+  ['smolvlm', 'VITE_SMOLVLM_WEIGHTS'],
+  ['florence2', 'VITE_FLORENCE2_WEIGHTS']
+])('includes the %s checkpoint in both projects only when its own flag is nonempty', (model, flag) => {
+  const directory = verificationFixture();
+  const suites = ['smolvlm', 'florence2'].flatMap(contributor =>
+    (['node', 'headless'] as const).map(project => {
+      const suffix = project === 'node' ? '.node.spec.ts' : '.spec.ts';
+      const file = `modules/analysis/test/gpu-raster/${contributor}/gpu-${contributor}-checkpoint${suffix}`;
+      write(directory, file, '');
+      return {contributor, project, file};
+    })
+  );
+  const enabled = {[flag]: join(directory, 'weights', model)};
+  for (const {contributor, project, file} of suites) {
+    for (const environment of [{}, {[flag]: ''}]) {
+      expect(getOptInTestExclusions(environment)).toContain(file);
+      expect(listTestFiles(directory, project, environment)).not.toContain(file);
+    }
+    expect(getOptInTestExclusions(enabled).includes(file)).toBe(contributor !== model);
+    expect(listTestFiles(directory, project, enabled).includes(file)).toBe(contributor === model);
+  }
+});
+
 it('R2 forwards only A5_AB to both direct and reflective browser gates', () => {
   const source = readFileSync(join(ROOT, 'test/utils/verification-opt-in-env.mjs'), 'utf8');
   for (const value of ['', '1']) {

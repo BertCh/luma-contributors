@@ -113,10 +113,12 @@ refuses such receipts. Design and decisions: `dev-docs/findings.md#testing-gates
   must contain exactly its chunk's files and a passing test in each file. Missing files, empty
   runs, wholly skipped files, missing devices and changed file membership cannot certify the gate.
   Each Node area chunk must also contain at least one passing assertion.
-- Optional jobs are excluded from both Vitest and the disk inventory unless enabled: Delaunay and
+- Optional jobs are excluded from both Vitest and the disk inventory unless enabled. Delaunay and
   overlay A/B suites require `A5_AB=1`, the Vecchia study requires a nonempty
   `VITE_VECCHIA_FLOAT32_STUDY`, and lens capture requires `VITE_CAPTURE_LENS_RECORDS=1`.
-  Invoke the desired headless file with its flag to opt in. Lens capture writes records and stays
+  The SmolVLM and Florence-2 checkpoint specs in both projects require nonempty
+  `VITE_SMOLVLM_WEIGHTS` and `VITE_FLORENCE2_WEIGHTS` respectively.
+  Invoke the desired spec with its flag to opt in. Lens capture writes records and stays
   outside the default gate. Only the A5_AB flag is forwarded into the browser process shim.
   `A5_AB=1` also enables, inside its file, the 1000-vertex overlay ring-capacity reproduction in
   `overlay-face-labelling-executed.node.spec.ts`; the ordinary run checks the same overflow on a 40-vertex scene.

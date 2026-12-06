@@ -154,6 +154,26 @@ const OPT_IN_TEST_JOBS = [
     file: 'modules/lenses/test/computation-lenses/capture-records.spec.ts',
     flag: 'VITE_CAPTURE_LENS_RECORDS',
     value: '1'
+  },
+  {
+    file: 'modules/analysis/test/gpu-raster/smolvlm/gpu-smolvlm-checkpoint.spec.ts',
+    flag: 'VITE_SMOLVLM_WEIGHTS'
+  },
+  {
+    file: 'modules/analysis/test/gpu-raster/smolvlm/gpu-smolvlm-checkpoint.node.spec.ts',
+    flag: 'VITE_SMOLVLM_WEIGHTS'
+  },
+  {
+    file: 'modules/analysis/test/gpu-raster/florence2/gpu-florence2-generation.spec.ts',
+    flag: 'VITE_FLORENCE2_WEIGHTS'
+  },
+  {
+    file: 'modules/analysis/test/gpu-raster/florence2/gpu-florence2-checkpoint.spec.ts',
+    flag: 'VITE_FLORENCE2_WEIGHTS'
+  },
+  {
+    file: 'modules/analysis/test/gpu-raster/florence2/gpu-florence2-checkpoint.node.spec.ts',
+    flag: 'VITE_FLORENCE2_WEIGHTS'
   }
 ];
 
